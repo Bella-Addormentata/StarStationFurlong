@@ -250,6 +250,25 @@ describe('flying', () => {
     }
   });
 
+  it('with B held, the staff still swings the moment A is pressed: the stars keep their own time', () => {
+    const s = sky(1, true);
+    flyAt(s, 0, 100, 90);
+    const swings: number[] = [];
+    const thrown: number[] = [];
+    for (let f = 0; f < 120; f++) {
+      const cues: LrCue[] = [];
+      stepLanternRoad(s, only(PAD_B | (f % 30 === 5 ? PAD_A : 0)), cues);
+      if (kinds(cues).includes('swing')) swings.push(f);
+      if (kinds(cues).includes('star')) thrown.push(f);
+    }
+    // Every tap of A swings, however recently a star flew...
+    expect(swings).toEqual([5, 35, 65, 95]);
+    expect(thrown.length).toBeGreaterThanOrEqual(KITE_STARS);
+    expect(thrown.some((t) => swings.some((w) => t < w && w - t < KITE_FIRE))).toBe(true);
+    // ...and no star flies while the staff is out or resting.
+    for (const w of swings) expect(thrown.filter((t) => t >= w && t < w + SWING_FRAMES + SWING_COOL)).toEqual([]);
+  });
+
   it('a knocked-out ninja comes back in the sky by the others, and a newcomer flies in beside them', () => {
     const s = sky(2);
     const [a, b] = s.players as [LrState['players'][0], LrState['players'][0]];
@@ -760,6 +779,9 @@ describe('a whole flight', () => {
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, t: KITE_STAR_FRAMES }] })).not.toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, t: KITE_STAR_FRAMES + 1 }] })).toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: Array.from({ length: LR_SEATS * KITE_STARS + 1 }, () => star) })).toBeNull();
+    const firing = (fire: number) => ({ ...raw, players: raw.players.map((p: object, k: number) => (k === 0 ? { ...p, fire } : p)) });
+    expect(restoreLanternRoad(firing(KITE_FIRE))).not.toBeNull();
+    expect(restoreLanternRoad(firing(KITE_FIRE + 1))).toBeNull();
     const shot = (kind: string, t: number) => ({ ...raw, shots: [{ kind, x: 0, y: 0, vx: 0, vy: 0, t }] });
     expect(restoreLanternRoad(shot('bolt', BOLT_WARN + BOLT_STRIKE))).not.toBeNull();
     expect(restoreLanternRoad(shot('bolt', BOLT_WARN + BOLT_STRIKE + 1))).toBeNull();

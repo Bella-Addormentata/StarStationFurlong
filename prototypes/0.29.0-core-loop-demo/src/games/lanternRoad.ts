@@ -452,7 +452,11 @@ export interface LrPlayer {
   reel: number;
   /** Frames left of the staff's swing (0: not swinging). */
   swing: number;
+  /** Frames before the staff (or a thrown star, on foot) is ready again. */
   cool: number;
+  /** On a kite: frames before B held throws the next star. The staff
+   *  doesn't wait for it. */
+  fire: number;
   /** Knocked out: frames until back on their feet (0: up). */
   ko: number;
   /** Frames the seat has been empty. */
@@ -1009,7 +1013,7 @@ function spawnItems(lv: LrLevel): LrItem[] {
 
 function newPlayer(): LrPlayer {
   return {
-    on: false, x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, hp: MAX_HP, hurt: 0, reel: 0, swing: 0, cool: 0,
+    on: false, x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, hp: MAX_HP, hurt: 0, reel: 0, swing: 0, cool: 0, fire: 0,
     ko: 0, away: 0, drop: 0, step: 0, score: 0, pad: 0, tag: 0, purse: 0, gear: 0, note: 0, noteN: 0, noteT: 0,
     scoop: 0, ice: 0,
   };
@@ -1124,6 +1128,7 @@ function placePlayer(s: LrState, seat: number, fromKo = false): void {
   p.ground = false;
   p.swing = 0;
   p.cool = 0;
+  p.fire = 0;
   p.drop = 0;
   p.reel = 0;
   p.ice = 0;
@@ -1240,6 +1245,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   if (p.hurt > 0) p.hurt--;
   if (p.reel > 0) p.reel--;
   if (p.cool > 0) p.cool--;
+  if (p.fire > 0) p.fire--;
   if (p.drop > 0) p.drop--;
   const lv = levelOf(s);
   if (lv.flight) {
@@ -1293,7 +1299,9 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     if (pressed & PAD_B && p.swing === 0 && p.cool === 0 && !knocked) {
       if (p.scoop > 0 && atTub(lv, p)) {
         dipScoop(s, seat);
-      } else if (!(pad & PAD_UP && p.gear & LR_GEAR.pouch.bit && throwStar(s, seat))) {
+      } else if (pad & PAD_UP && p.gear & LR_GEAR.pouch.bit && throwStar(s, seat)) {
+        p.cool = SWING_COOL;
+      } else {
         p.swing = SWING_FRAMES;
         cue('swing', p.x);
       }
@@ -1392,7 +1400,8 @@ function skyY(s: LrState, seat: number): number {
 
 /** A frame on a kite: fly toward the pad's way, A swings the staff, B
  *  throws stars (held, one every KITE_FIRE frames, KITE_STARS in the air at
- *  most), and a tengu's gale blows them along. */
+ *  most; the stars keep their own time, so A held B or not swings as soon
+ *  as the staff is ready), and a tengu's gale blows them along. */
 function stepFlyer(s: LrState, seat: number, pad: number, pressed: number): void {
   const p = s.players[seat]!;
   const knocked = p.reel > 0;
@@ -1414,8 +1423,8 @@ function stepFlyer(s: LrState, seat: number, pad: number, pressed: number): void
   } else if (pressed & PAD_A && p.cool === 0 && !knocked) {
     p.swing = SWING_FRAMES;
     cue('swing', p.x);
-  } else if (pad & PAD_B && p.cool === 0 && !knocked && throwStar(s, seat, KITE_STARS, KITE_STAR_FRAMES)) {
-    p.cool = KITE_FIRE;
+  } else if (pad & PAD_B && p.cool === 0 && p.fire === 0 && !knocked && throwStar(s, seat, KITE_STARS, KITE_STAR_FRAMES)) {
+    p.fire = KITE_FIRE;
   }
   p.x += p.vx;
   p.y += p.vy;
@@ -2954,7 +2963,6 @@ function throwStar(s: LrState, seat: number, most = 1, frames = STAR_FRAMES): bo
   const p = s.players[seat]!;
   const x = p.face > 0 ? p.x + PLAYER_W - 2 * SUB : p.x - STAR_W + 2 * SUB;
   s.stars.push({ x, y: p.y + 7 * SUB, vx: p.face * STAR_SPEED, seat, t: frames });
-  p.cool = SWING_COOL;
   cue('star', p.x);
   return true;
 }
@@ -3950,7 +3958,7 @@ function isPlayer(v: unknown): v is LrPlayer {
   return isBool(v.on) && isInt(v.x) && isInt(v.y) && isInt(v.vx) && isInt(v.vy) && isFace(v.face)
     && isBool(v.ground) && isInt(v.hp, 0, MAX_HP) && isInt(v.hurt, 0, 0xffff) && isInt(v.reel, 0, 0xff)
     && isInt(v.swing, 0, SWING_FRAMES)
-    && isInt(v.cool, 0, 0xff) && isInt(v.ko, 0, 0xffff) && isInt(v.away, 0, 0xffff) && isInt(v.drop, 0, 0xff)
+    && isInt(v.cool, 0, 0xff) && isInt(v.fire, 0, KITE_FIRE) && isInt(v.ko, 0, 0xffff) && isInt(v.away, 0, 0xffff) && isInt(v.drop, 0, 0xff)
     && isInt(v.step, 0, 0x7fffffff) && isInt(v.score, 0, Number.MAX_SAFE_INTEGER) && isInt(v.pad, 0, 0xff)
     && isInt(v.tag, 0, TAG_FRAMES) && isInt(v.purse, 0, PURSE_MAX) && isInt(v.gear, 0, GEAR_ALL)
     && isInt(v.note, 0, NOTE_LAST) && isInt(v.noteN, 0, 0xffff) && isInt(v.noteT, 0, NOTE_FRAMES)
