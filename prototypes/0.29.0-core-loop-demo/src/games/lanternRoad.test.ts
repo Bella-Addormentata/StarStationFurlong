@@ -258,10 +258,11 @@ describe('the gate', () => {
     expect(s.boss.stage).not.toBe('done');
   });
 
-  it('clears the road, holds the card, then goes on to the post town with scores kept', () => {
+  it('clears the road, holds the card, then goes on to the post town with scores and hearts kept', () => {
     const s = quiet();
     run(s, 2, () => only(0));
     const p = s.players[0]!;
+    p.hp = 1;
     s.boss.stage = 'done';
     s.cam = LR_LEVEL_W - LR_VIEW_W;
     p.x = (LR_GATE_COL - 1) * LR_TILE * SUB;
@@ -279,6 +280,8 @@ describe('the gate', () => {
     expect(s.intro).toBeGreaterThan(0);
     expect(s.cam).toBe(0);
     expect(p.score).toBe(score);
+    // Hearts carry on: the town's tea house is where they come back.
+    expect(p.hp).toBe(1);
     // No yokai and nobody guarding the far gate.
     expect(s.enemies).toEqual([]);
     expect(s.boss.stage).toBe('wait');

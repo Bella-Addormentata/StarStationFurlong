@@ -41,6 +41,8 @@
  * the ninja who wears it (an iron helmet that takes one hit, a longer
  * staff, sandals that walk faster and jump higher, a charm that makes the
  * yokai drop more coins) and is kept until they step away from the cabinet.
+ * Hearts carry on from one stage to the next, so the tea house's are worth
+ * buying; a player knocked out comes back with all three.
  *
  * THE BAMBOO GROVE is dark: the players see by the paper lanterns they
  * carry (the painter's), so a group that keeps together sees more. Its
@@ -166,6 +168,9 @@ export interface LrSpot {
   kind: LrSpotKind;
   /** Its middle, px. */
   x: number;
+  /** The street in front of it, px: UP works with your feet there, not
+   *  from the roof above. */
+  y: number;
   /** The gear sold there (its LR_GEAR bit), else 0. */
   gear: number;
 }
@@ -248,11 +253,12 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
     for (let row = 0; row < LR_ROWS; row++) {
       const c = map[row]![col]!;
       const x = col * LR_TILE + (LR_TILE >> 1);
-      if (c === 'T') spots.push({ kind: 'tea', x, gear: 0 });
-      else if (c === 'F') spots.push({ kind: 'fortune', x, gear: 0 });
-      else if (c in GEAR_BY_CHAR) spots.push({ kind: 'gear', x, gear: LR_GEAR[GEAR_BY_CHAR[c]!].bit });
+      const y = (row + 1) * LR_TILE;
+      if (c === 'T') spots.push({ kind: 'tea', x, y, gear: 0 });
+      else if (c === 'F') spots.push({ kind: 'fortune', x, y, gear: 0 });
+      else if (c in GEAR_BY_CHAR) spots.push({ kind: 'gear', x, y, gear: LR_GEAR[GEAR_BY_CHAR[c]!].bit });
       else if (c === 'R') {
-        spots.push({ kind: 'race', x, gear: 0 });
+        spots.push({ kind: 'race', x, y, gear: 0 });
         start = x;
       } else if (c === 'D') end = x;
     }
@@ -958,9 +964,12 @@ function placePlayer(s: LrState, seat: number): void {
   addPuff(s, p, seat);
 }
 
-/** Someone stepped up to the seat: a new player, from zero. */
+/** Someone stepped up to the seat: a new player, from zero (in a town,
+ *  not in the race, and free to win it whoever won it from this seat). */
 function startPlayer(s: LrState, seat: number): void {
   const p = s.players[seat]!;
+  s.town.racing &= ~(1 << seat);
+  s.town.won &= ~(1 << seat);
   p.on = true;
   p.score = 0;
   p.purse = 0;
@@ -2249,6 +2258,8 @@ function touchBoss(s: LrState): void {
 
 /** How near a stall's middle a player stands to use it, px. */
 const SPOT_REACH = 12;
+/** How far your feet may be from a stall's street, px. */
+const SPOT_STEP = 2;
 /** How near the far gate's middle counts as there, px. */
 const GATE_REACH = 20;
 export const LEAVE_FRAMES = 600;
@@ -2263,6 +2274,8 @@ const DARUMA_CHANT = 70;
 const DARUMA_CHANT_SPAN = 110;
 /** A racer this near the daruma's middle has reached it, px. */
 const DARUMA_REACH = 10;
+/** The daruma's height, px: feet above its head don't touch it. */
+export const DARUMA_H = 30;
 /** A racer this far behind the start post has left the race, px. */
 const RACE_LEAVE = 24;
 
@@ -2283,14 +2296,17 @@ function pay(p: LrPlayer, price: number): boolean {
   return true;
 }
 
-/** UP at a stall: the nearest one within reach, if any. */
+/** UP at a stall: the nearest one within reach, standing on the street in
+ *  front of it (not on a roof above it), if any. */
 function useSpot(s: LrState, seat: number): void {
   const lv = levelOf(s);
   if (lv.spots.length === 0) return;
   const p = s.players[seat]!;
   const mid = (p.x + (PLAYER_W >> 1)) >> 4;
+  const feet = (p.y + PLAYER_H) >> 4;
   let spot: LrSpot | null = null;
   for (const sp of lv.spots) {
+    if (Math.abs(feet - sp.y) > SPOT_STEP) continue;
     const d = Math.abs(sp.x - mid);
     if (d <= SPOT_REACH && (!spot || d < Math.abs(spot.x - mid))) spot = sp;
   }
@@ -2409,16 +2425,8 @@ function stepDaruma(s: LrState, lv: LrLevel): void {
     const bit = 1 << seat;
     if (!(t.racing & bit)) continue;
     const p = s.players[seat]!;
-    if (((p.x + (PLAYER_W >> 1)) >> 4) >= course.end - DARUMA_REACH) {
-      t.racing &= ~bit;
-      t.won |= bit;
-      p.purse = Math.min(PURSE_MAX, p.purse + RACE_PRIZE);
-      p.score += RACE_POINTS;
-      addPop(s, p.x + (PLAYER_W >> 1), p.y, RACE_POINTS, seat);
-      tell(p, LR_NOTE.winner, RACE_PRIZE);
-      cue('win', p.x);
-      continue;
-    }
+    // Seen moving (walking, or in the air) once the grace is up: back to
+    // the start post, even with a hand out to the daruma.
     if (t.watch && t.darT <= DARUMA_WATCH - DARUMA_GRACE && (p.vx !== 0 || !p.ground)) {
       const spot = safeSpot(lv, course.start);
       p.x = spot.x;
@@ -2430,6 +2438,17 @@ function stepDaruma(s: LrState, lv: LrLevel): void {
       addPuff(s, p, seat);
       tell(p, LR_NOTE.caught);
       cue('caught', p.x);
+      continue;
+    }
+    // A touch: up to it, and low enough to touch it (over its head doesn't count).
+    if (((p.x + (PLAYER_W >> 1)) >> 4) >= course.end - DARUMA_REACH && p.y + PLAYER_H > STREET_Y - DARUMA_H * SUB) {
+      t.racing &= ~bit;
+      t.won |= bit;
+      p.purse = Math.min(PURSE_MAX, p.purse + RACE_PRIZE);
+      p.score += RACE_POINTS;
+      addPop(s, p.x + (PLAYER_W >> 1), p.y, RACE_POINTS, seat);
+      tell(p, LR_NOTE.winner, RACE_PRIZE);
+      cue('win', p.x);
     }
   }
 }
@@ -2465,7 +2484,8 @@ function nextStage(s: LrState): void {
   }
 }
 
-/** Everyone at the start of `stage`, scores kept. */
+/** Everyone at the start of `stage`, scores, purses, gear and hearts kept
+ *  (a knocked-out player comes back with all their hearts). */
 function startStage(s: LrState, stage: number): void {
   s.stage = stage;
   const lv = levelOf(s);
@@ -2483,7 +2503,8 @@ function startStage(s: LrState, stage: number): void {
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     if (!p.on) continue;
-    p.hp = MAX_HP;
+    // Hearts carry on, so a rice ball, the tea house and the bath count.
+    if (p.ko > 0 || p.hp <= 0) p.hp = MAX_HP;
     p.ko = 0;
     p.hurt = RESPAWN_SAFE;
     p.face = 1;
