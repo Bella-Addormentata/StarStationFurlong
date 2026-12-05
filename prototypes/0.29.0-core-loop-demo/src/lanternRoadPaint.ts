@@ -17,12 +17,14 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BEATS, BOLT_STRIKE, BOLT_W, BOLT_WARN, BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, FREEZE_FRAMES, GALE_FRAMES,
-  GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES, KETTLE_SLIDE, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS,
-  LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES, PAD_B, PUFF_FRAMES, SCOOP_AHEAD, SCOOP_PRICE, STAR_H,
-  STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, TENGU_FAN, TENGU_TELL, THROWS, THUNDER_MOUTH_X, THUNDER_MOUTH_Y, TUB_HALF,
-  TUCK_FRAMES, YUKI_BREATH, YUKI_TELL, ZAP_CHARGE, ZAP_FRAMES, atTub, bossBox, cloudBolt, cloudPhase, enemyBox, fishOf,
-  gearOfBit, gustOf, isGliding, isLedge, isSolid, isSpring, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox,
+  BEATS, BOLT_STRIKE, BOLT_W, BOLT_WARN, BOSS_DYING_FRAMES, CLANK_EVERY, DARUMA_WATCH, DYING_FRAMES, END_FRAMES,
+  FREEZE_FRAMES, GALE_FRAMES, GATE_LIFT, GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES, KETTLE_SLIDE, LR_GEAR,
+  LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES, PAD_B,
+  PUFF_FRAMES, RAISE_FRAMES, RUNDOWN_FRAMES, SCOOP_AHEAD, SCOOP_PRICE, SLASH_FRAMES, SPEAR_H, SPEAR_UP, SPEAR_WARN,
+  SPIN_FRAMES, STAR_H, STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, TENGU_FAN, TENGU_TELL, THROWS, THUNDER_MOUTH_X,
+  THUNDER_MOUTH_Y, TUB_HALF, TUCK_FRAMES, WIND_FRAMES, YUKI_BREATH, YUKI_TELL, ZAP_CHARGE, ZAP_FRAMES, atTub, bossBody,
+  bossBox, bossCard, cloudBolt, cloudPhase, enemyBox, fishOf, gateWants, gearOfBit, gustOf, isCopy, isGliding, isLedge,
+  isSolid, isSpring, isTheEnd, isUp, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox, spearPhase,
   tanukiLanding, thunderBeam, type LrBoss, type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer,
   type LrShot, type LrStageId, type LrStar, type LrState,
 } from './games/lanternRoad';
@@ -319,7 +321,8 @@ function backdropFor(id: LrStageId): Backdrop {
   if (!b) {
     b = id === 'river' ? buildRiverBackdrop() : id === 'post-town' ? buildTownBackdrop()
       : id === 'grove' ? buildGroveBackdrop() : id === 'hot-spring' ? buildSpringBackdrop()
-        : id === 'snow' ? buildSnowBackdrop() : id === 'kites' ? buildSkyBackdrop() : buildBackdrop();
+        : id === 'snow' ? buildSnowBackdrop() : id === 'kites' ? buildSkyBackdrop()
+          : id === 'castle' ? buildCastleBackdrop() : buildBackdrop();
     backdrops.set(id, b);
   }
   return b;
@@ -521,6 +524,40 @@ function tile(kind: string): HTMLCanvasElement {
       g.fillRect(0, 0, T, 1);
       dot(4, 2, '#dce6f0');
       dot(12, 1, '#dce6f0');
+    }
+  } else if (kind === 'ctop' || kind === 'cdirt' || kind === 'cspear' || kind === 'cplate' || kind === 'cplate-down') {
+    // The castle: dark stone blocks, polished floorboards on top; in a
+    // spear floor, the slots they come up through; a brass plate let into
+    // the floor, down and glowing while it's stood on.
+    g.fillStyle = '#2e2a36';
+    g.fillRect(0, 0, T, T);
+    g.fillStyle = '#221e2a';
+    g.fillRect(0, 9, T, 1);
+    g.fillRect(6, 0, 1, 9);
+    g.fillRect(13, 10, 1, 6);
+    for (let i = 0; i < 6; i++) dot(Math.floor(hash(i + 4801) * T), Math.floor(hash(i + 4901) * T), '#3a3644');
+    if (kind !== 'cdirt') {
+      g.fillStyle = '#6a3e24';
+      g.fillRect(0, 0, T, 5);
+      g.fillStyle = '#8e5a34';
+      g.fillRect(0, 0, T, 1);
+      g.fillStyle = '#4a2a18';
+      g.fillRect(0, 5, T, 1);
+      g.fillRect(9, 1, 1, 4);
+    }
+    if (kind === 'cspear') {
+      g.fillStyle = '#100a0e';
+      for (const x of [2, 7, 12]) g.fillRect(x, 1, 3, 3);
+    } else if (kind === 'cplate' || kind === 'cplate-down') {
+      const down = kind === 'cplate-down';
+      g.fillStyle = INK;
+      g.fillRect(1, 0, T - 2, 5);
+      g.fillStyle = down ? '#ffd870' : '#c8963a';
+      g.fillRect(2, down ? 2 : 1, T - 4, down ? 2 : 3);
+      g.fillStyle = down ? '#fff4c0' : '#f0c868';
+      g.fillRect(2, down ? 2 : 1, T - 4, 1);
+      g.fillStyle = INK;
+      g.fillRect(7, down ? 2 : 1, 2, 2);
     }
   } else if (kind === 'ice') {
     // Ice: glassy, pale on top with streaks of shine, deep blue under.
@@ -1383,6 +1420,10 @@ function drawShot(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: nu
   }
   if (sh.kind === 'gale' || sh.kind === 'leaf' || sh.kind === 'spark' || sh.kind === 'bolt') {
     drawSkyShot(ctx, sh, s, cam);
+    return;
+  }
+  if (sh.kind === 'blade') {
+    drawBlade(ctx, sh, s, cam);
     return;
   }
   if (sh.kind === 'flame') {
@@ -5253,6 +5294,777 @@ function drawThunderBeam(ctx: CanvasRenderingContext2D, s: LrState, cam: number)
   ctx.stroke();
 }
 
+// ── The Clockwork Castle ─────────────────────────────────────────────────────
+
+const LACQUER = '#7a2418';
+const LACQUER_DARK = '#4a140e';
+const BRASS = '#c8963a';
+const BRASS_LIT = '#f0c868';
+const BRASS_DARK = '#7a5420';
+const IRON = '#3e3e4c';
+const IRON_LIT = '#70707e';
+const ARMOUR = '#8a2a1c';
+const ARMOUR_DARK = '#5a1a12';
+const ARMOUR_LIT = '#b8442c';
+
+/** A gear: `teeth` teeth round a wheel of radius `r`, turned `a`, with
+ *  `hole` showing through its hub and spokes. */
+function gear(
+  g: CanvasRenderingContext2D, x: number, y: number, r: number, teeth: number, a: number, fill: string, hole: string,
+): void {
+  const step = Math.PI / teeth;
+  g.fillStyle = fill;
+  g.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const rr = i % 2 === 0 ? r : r * 0.8;
+    const a0 = a + i * step - step / 2;
+    const a1 = a0 + step;
+    if (i === 0) g.moveTo(x + Math.cos(a0) * rr, y + Math.sin(a0) * rr);
+    else g.lineTo(x + Math.cos(a0) * rr, y + Math.sin(a0) * rr);
+    g.lineTo(x + Math.cos(a1) * rr, y + Math.sin(a1) * rr);
+  }
+  g.closePath();
+  g.fill();
+  g.fillStyle = hole;
+  g.beginPath();
+  g.arc(x, y, r * 0.2, 0, Math.PI * 2);
+  g.fill();
+  if (r < 6) return;
+  for (let k = 0; k < 4; k++) {
+    const ang = a + (k * Math.PI) / 2 + Math.PI / 4;
+    g.beginPath();
+    g.arc(x + Math.cos(ang) * r * 0.5, y + Math.sin(ang) * r * 0.5, r * 0.17, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+function buildCastleBackdrop(): Backdrop {
+  // The castle's inner wall at night, and a high round window with the
+  // moon in it: fixed behind everything.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#0c0612');
+  grad.addColorStop(0.6, '#1c1020');
+  grad.addColorStop(1, '#2c1a1c');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  for (let i = 0; i < 40; i++) {
+    s.fillStyle = 'rgba(255,220,190,0.05)';
+    s.fillRect(Math.floor(hash(i + 4101) * LR_VIEW_W), Math.floor(hash(i + 4201) * LR_VIEW_H), 1, 3);
+  }
+  const glow = s.createRadialGradient(410, 46, 6, 410, 46, 60);
+  glow.addColorStop(0, 'rgba(170,190,255,0.22)');
+  glow.addColorStop(1, 'rgba(170,190,255,0)');
+  s.fillStyle = glow;
+  s.fillRect(330, 0, 160, 120);
+  s.fillStyle = INK;
+  s.beginPath();
+  s.arc(410, 46, 25, 0, Math.PI * 2);
+  s.fill();
+  s.fillStyle = '#26305a';
+  s.beginPath();
+  s.arc(410, 46, 22, 0, Math.PI * 2);
+  s.fill();
+  s.fillStyle = '#f2ecd0';
+  s.beginPath();
+  s.arc(416, 40, 10, 0, Math.PI * 2);
+  s.fill();
+  s.fillStyle = INK;
+  for (const d of [-11, 0, 11]) {
+    s.fillRect(410 + d - 1, 24, 2, 44);
+    s.fillRect(388, 46 + d - 1, 44, 2);
+  }
+
+  // Far off in the dark: the great gears of the castle's works. Repeating.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const far: readonly (readonly [number, number, number, number])[] = [
+    [60, 74, 46, 16], [146, 36, 26, 10], [226, 100, 40, 14], [336, 56, 50, 18], [446, 108, 32, 12], [500, 30, 22, 9],
+  ];
+  for (const [x, y, r, n] of far) {
+    for (const dx of [-LR_VIEW_W, 0, LR_VIEW_W]) gear(h, x + dx, y, r, n, hash(x) * Math.PI, '#261818', '#120a10');
+  }
+  h.fillStyle = '#1a1014';
+  h.fillRect(0, 140, LR_VIEW_W, LR_VIEW_H - 140);
+
+  // Nearer: wooden pillars, a beam along the top, paper screens between
+  // them and banners with the castle's gear crest. Repeating.
+  const [near, n] = canvas(LR_VIEW_W, LR_VIEW_H);
+  for (let x = 0; x < LR_VIEW_W; x += 128) {
+    // A paper screen between this pillar and the next.
+    n.fillStyle = '#3a2a24';
+    n.fillRect(x + 14, 104, 114, 56);
+    n.fillStyle = '#c8b894';
+    n.fillRect(x + 16, 106, 110, 52);
+    n.fillStyle = '#8a7258';
+    for (let gx = x + 16; gx < x + 126; gx += 11) n.fillRect(gx, 106, 1, 52);
+    for (let gy = 106; gy < 158; gy += 13) n.fillRect(x + 16, gy, 110, 1);
+    n.fillStyle = 'rgba(255,200,120,0.18)';
+    n.fillRect(x + 16, 106, 110, 52);
+    // A banner hanging from the beam.
+    const bx = x + 60;
+    n.fillStyle = INK;
+    n.fillRect(bx - 1, 30, 22, 48);
+    n.fillStyle = '#26305a';
+    n.fillRect(bx, 31, 20, 44);
+    n.fillStyle = '#1a2244';
+    n.fillRect(bx, 70, 20, 5);
+    gear(n, bx + 10, 48, 7, 8, 0.2, '#f2ecd0', '#26305a');
+    // The pillar.
+    n.fillStyle = INK;
+    n.fillRect(x, 20, 16, 140);
+    n.fillStyle = '#5a2418';
+    n.fillRect(x + 1, 20, 14, 140);
+    n.fillStyle = '#7a3622';
+    n.fillRect(x + 3, 20, 3, 140);
+    n.fillStyle = BRASS_DARK;
+    n.fillRect(x + 1, 150, 14, 3);
+    n.fillRect(x + 1, 40, 14, 2);
+  }
+  n.fillStyle = INK;
+  n.fillRect(0, 18, LR_VIEW_W, 12);
+  n.fillStyle = '#4a1c12';
+  n.fillRect(0, 19, LR_VIEW_W, 9);
+  n.fillStyle = '#6a2a1a';
+  n.fillRect(0, 19, LR_VIEW_W, 2);
+  for (let x = 8; x < LR_VIEW_W; x += 32) {
+    n.fillStyle = BRASS;
+    n.fillRect(x, 22, 3, 3);
+  }
+  return { sky, hills, near };
+}
+
+/** Gears turning on the castle's walls behind the play, meshing in pairs. */
+function drawCastleGears(ctx: CanvasRenderingContext2D, cam: number, t: number): void {
+  const span = 384;
+  const first = Math.floor((cam - 80) / span);
+  for (let k = first; k * span < cam + LR_VIEW_W + 80; k++) {
+    const x = k * span + 200 + Math.floor(hash(k + 4301) * 90) - cam;
+    const y = 58 + Math.floor(hash(k + 4401) * 20);
+    gear(ctx, x, y, 20, 12, t / 90, '#4a3420', '#1c1018');
+    gear(ctx, x + 29, y + 14, 12, 8, -t / 54 + 0.2, '#5a4026', '#1c1018');
+    ctx.fillStyle = BRASS_DARK;
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.arc(x + 29, y + 14, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** Is a player standing on the plate at this tile? */
+function plateDown(s: LrState, col: number, row: number): boolean {
+  return s.players.some((p) => isUp(p) && p.ground && p.y + LR_PLAYER_H === row * LR_TILE * SUB
+    && Math.floor((p.x + LR_PLAYER_W / 2) / (LR_TILE * SUB)) === col);
+}
+
+/** The castle's turning walls: a lacquered panel in an iron frame with a
+ *  brass UP plaque, turning edge-on and round while it spins. */
+function drawRevolvers(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, cam: number, t: number): void {
+  lv.revolvers.forEach((r, i) => {
+    const x = r.col * LR_TILE - cam;
+    if (x < -24 || x > LR_VIEW_W + 8) return;
+    const top = r.top * LR_TILE;
+    const h = (r.bottom + 1 - r.top) * LR_TILE;
+    const spin = s.spins[i] ?? 0;
+    const k = spin > 0 ? 1 - spin / SPIN_FRAMES : 0;
+    const cx = x + LR_TILE / 2;
+    const half = Math.max(1, 7 * Math.abs(Math.cos(Math.PI * k)));
+    // Its head beam and the pin it turns on.
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 10, top - 5, 20, 5);
+    ctx.fillStyle = IRON;
+    ctx.fillRect(cx - 9, top - 4, 18, 3);
+    ctx.fillStyle = IRON_LIT;
+    ctx.fillRect(cx - 9, top - 4, 18, 1);
+    // The panel.
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - half - 1, top, half * 2 + 2, h);
+    ctx.fillStyle = k > 0.5 ? LACQUER_DARK : LACQUER;
+    ctx.fillRect(cx - half, top + 1, half * 2, h - 2);
+    ctx.fillStyle = 'rgba(255,190,150,0.25)';
+    ctx.fillRect(cx - half, top + 1, Math.max(1, half / 3), h - 2);
+    if (half > 4) {
+      ctx.fillStyle = BRASS;
+      for (let y = top + 5; y < top + h - 3; y += 10) {
+        ctx.fillRect(cx - half + 1, y, 2, 2);
+        ctx.fillRect(cx + half - 3, y, 2, 2);
+      }
+      gear(ctx, cx, top + 16, 4.5, 8, t / 40, BRASS_LIT, LACQUER_DARK);
+      // The plaque: UP turns it.
+      const py = top + h - 34;
+      ctx.fillStyle = INK;
+      ctx.fillRect(cx - 6, py - 1, 12, 13);
+      ctx.fillStyle = BRASS;
+      ctx.fillRect(cx - 5, py, 10, 11);
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(cx, py + 2);
+      ctx.lineTo(cx + 3, py + 6);
+      ctx.lineTo(cx - 3, py + 6);
+      ctx.fill();
+      ctx.fillRect(cx - 1, py + 6, 2, 3);
+    }
+    if (spin > 0) {
+      // Air stirred by its turn.
+      ctx.strokeStyle = `rgba(255,236,200,${0.5 * (1 - k)})`;
+      ctx.lineWidth = 1;
+      for (const dy of [-18, 0, 18]) {
+        ctx.beginPath();
+        ctx.ellipse(cx, top + h / 2 + dy, 12, 5, 0, Math.PI * (0.1 + k * 2), Math.PI * (0.7 + k * 2));
+        ctx.stroke();
+      }
+    }
+  });
+}
+
+/** The castle's portcullises: an iron grille wound up into its housing as
+ *  it opens, and over it a lamp for each plate it wants, lit for each one
+ *  stood on (green while it's up). */
+function drawPortcullises(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, cam: number, t: number): void {
+  lv.doors.forEach((d, i) => {
+    const x = d.col * LR_TILE - cam;
+    if (x < -24 || x > LR_VIEW_W + 8) return;
+    const top = d.top * LR_TILE;
+    const h = (d.bottom + 1 - d.top) * LR_TILE;
+    const lift = (s.lifts[i] ?? 0) / GATE_LIFT;
+    // Its posts.
+    ctx.fillStyle = INK;
+    ctx.fillRect(x - 3, top - 2, 4, h + 2);
+    ctx.fillRect(x + LR_TILE - 1, top - 2, 4, h + 2);
+    ctx.fillStyle = '#4a2a1a';
+    ctx.fillRect(x - 2, top - 2, 2, h + 2);
+    ctx.fillRect(x + LR_TILE, top - 2, 2, h + 2);
+    // The grille, wound up by its lift.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, top, LR_TILE, h);
+    ctx.clip();
+    const gy = top - Math.round(lift * h);
+    ctx.fillStyle = 'rgba(10,6,14,0.35)';
+    ctx.fillRect(x, gy, LR_TILE, h);
+    for (const bx of [1, 6, 11]) {
+      ctx.fillStyle = INK;
+      ctx.fillRect(x + bx, gy, 4, h);
+      ctx.fillStyle = IRON;
+      ctx.fillRect(x + bx + 1, gy, 2, h - 3);
+      ctx.fillStyle = IRON_LIT;
+      ctx.fillRect(x + bx + 1, gy, 1, h - 3);
+      // Its spike at the foot.
+      ctx.fillStyle = IRON_LIT;
+      ctx.beginPath();
+      ctx.moveTo(x + bx, gy + h - 4);
+      ctx.lineTo(x + bx + 2, gy + h);
+      ctx.lineTo(x + bx + 4, gy + h - 4);
+      ctx.fill();
+    }
+    for (let by = gy + 8; by < gy + h - 6; by += 16) {
+      ctx.fillStyle = INK;
+      ctx.fillRect(x, by, LR_TILE, 4);
+      ctx.fillStyle = IRON;
+      ctx.fillRect(x, by + 1, LR_TILE, 2);
+    }
+    ctx.restore();
+    // Its housing.
+    ctx.fillStyle = INK;
+    ctx.fillRect(x - 5, top - 14, LR_TILE + 10, 13);
+    ctx.fillStyle = '#4a2a1a';
+    ctx.fillRect(x - 4, top - 13, LR_TILE + 8, 11);
+    ctx.fillStyle = IRON;
+    ctx.fillRect(x - 4, top - 13, LR_TILE + 8, 2);
+    ctx.fillRect(x - 4, top - 4, LR_TILE + 8, 2);
+    // Its lamps.
+    const { need, down } = gateWants(s, lv, i);
+    const lamps = Math.max(1, need);
+    const up = lift >= 1;
+    for (let k = 0; k < lamps; k++) {
+      const lx = x + LR_TILE / 2 + (lamps === 1 ? 0 : k === 0 ? -4 : 4);
+      const lit = up || k < down;
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(lx, top - 8, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = up ? '#7af07a' : lit ? '#ffd36a' : '#3a2418';
+      ctx.beginPath();
+      ctx.arc(lx, top - 8, 2, 0, Math.PI * 2);
+      ctx.fill();
+      if (lit && ((t >> 3) & 1 || up)) {
+        ctx.fillStyle = up ? 'rgba(122,240,122,0.3)' : 'rgba(255,211,106,0.3)';
+        ctx.beginPath();
+        ctx.arc(lx, top - 8, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  });
+}
+
+/** Runs of spears: their tips rattling in the slots as a warning, then
+ *  thrust up out of the floor. */
+function drawSpears(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, cam: number, t: number): void {
+  const most = SPEAR_H / SUB;
+  lv.spears.forEach((run, i) => {
+    const x0 = run.col * LR_TILE - cam;
+    const x1 = (run.end + 1) * LR_TILE - cam;
+    if (x1 < -8 || x0 > LR_VIEW_W + 8) return;
+    const floor = run.row * LR_TILE;
+    const { phase, t: k } = spearPhase(s, i);
+    let reach = 0;
+    // The warning: the tips peep out and rattle, higher as they're about to come.
+    if (phase === 'warn') reach = k > SPEAR_WARN - 12 ? 5 + ((t >> 1) & 1) : 2 + ((t >> 2) & 1);
+    else if (phase === 'up') reach = Math.min(most, (k + 1) * 6, (SPEAR_UP - k) * 5);
+    if (reach <= 0) return;
+    for (let x = x0 + 2; x < x1; x += 5) {
+      const jig = phase === 'warn' ? ((t + x) >> 1) & 1 : 0;
+      ctx.fillStyle = INK;
+      ctx.fillRect(x, floor - reach, 3, reach);
+      ctx.fillStyle = '#8a8a98';
+      ctx.fillRect(x + 1, floor - reach + 3, 1, Math.max(0, reach - 3));
+      ctx.fillStyle = '#e8eef8';
+      ctx.beginPath();
+      ctx.moveTo(x, floor - reach + 4 + jig);
+      ctx.lineTo(x + 1.5, floor - reach - 1 + jig);
+      ctx.lineTo(x + 3, floor - reach + 4 + jig);
+      ctx.fill();
+    }
+    if (phase === 'up' && k < 6) {
+      ctx.fillStyle = `rgba(255,255,255,${0.4 - k * 0.06})`;
+      ctx.fillRect(x0, floor - most - 2, x1 - x0, most + 2);
+    }
+  });
+}
+
+/** The wind-up key in a clockwork back, seen side on: a shaft out of
+ *  (x, y) toward -x, and its bow turning about it. */
+function drawKey(ctx: CanvasRenderingContext2D, x: number, y: number, turn: number, flash: boolean): void {
+  const c = Math.cos(turn);
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 11, y - 2, 12, 4);
+  ctx.fillStyle = flash ? '#fff4e0' : BRASS;
+  ctx.fillRect(x - 10, y - 1, 11, 2);
+  for (const side of [-1, 1]) {
+    const ly = y + side * 6 * Math.abs(c);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(x - 14, ly, 4, Math.max(1, 5 * Math.abs(c)), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = flash ? '#fff4e0' : c * side > 0 ? BRASS_LIT : BRASS;
+    ctx.beginPath();
+    ctx.ellipse(x - 14, ly, 3, Math.max(0.5, 4 * Math.abs(c)), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** A katana from the hand at (hx, hy), its blade along `angle`. */
+function drawKatana(ctx: CanvasRenderingContext2D, hx: number, hy: number, angle: number, flash: boolean): void {
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(angle);
+  ctx.fillStyle = INK;
+  ctx.fillRect(-8, -2, 42, 4);
+  ctx.fillStyle = '#2a1a1a';
+  ctx.fillRect(-7, -1, 7, 2);
+  ctx.fillStyle = '#f2ecd0';
+  for (let k = -6; k < 0; k += 2) ctx.fillRect(k, -1, 1, 1);
+  ctx.fillStyle = BRASS;
+  ctx.fillRect(0, -3, 2, 6);
+  ctx.fillStyle = flash ? '#ffffff' : '#c8d2e2';
+  ctx.fillRect(2, -1, 31, 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(2, 0, 30, 1);
+  ctx.restore();
+}
+
+/** The Wind-up Samurai: lacquered armour, a horned helmet, a mask with
+ *  lamp eyes, a long sword, and the great key turning in its back. */
+function drawWindUpSamurai(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  if (b.stage === 'wait' || b.stage === 'done') return;
+  const W = bossBox('samurai').w / SUB;
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const cx = Math.round(b.x / SUB) - cam + W / 2;
+  const t = s.frame;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(cx, ground, 22, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (b.stage === 'dying') {
+    drawSamuraiFalling(ctx, b, cx, ground);
+    return;
+  }
+  const fight = b.stage === 'fight';
+  const move = fight ? b.move : 'march';
+  const flash = b.hurt > 0 && ((t >> 1) & 1) === 1;
+  const marching = move === 'march';
+  const step = marching ? Math.sin((t / CLANK_EVERY) * Math.PI) : 0;
+  const slump = move === 'dazed' ? Math.min(1, (RUNDOWN_FRAMES - b.t) / 16)
+    : move === 'wind' ? Math.max(0, 1 - (WIND_FRAMES - b.t) / 40) : 0;
+  const raise = move === 'raise' ? Math.min(1, (RAISE_FRAMES - b.t) / 10) : 0;
+  const armour = flash ? '#fff4e0' : ARMOUR;
+  ctx.save();
+  ctx.translate(cx, ground);
+  ctx.scale(b.face, 1);
+  // Its legs: iron greaves and black boots, one up for each clanking step.
+  for (const side of [-1, 1]) {
+    const lift = Math.max(0, step * side) * 4;
+    const lx = side * 7;
+    ctx.fillStyle = INK;
+    ctx.fillRect(lx - 5, -23 - lift, 10, 23);
+    ctx.fillStyle = flash ? '#fff4e0' : IRON;
+    ctx.fillRect(lx - 4, -22 - lift, 8, 16);
+    ctx.fillStyle = IRON_LIT;
+    ctx.fillRect(lx - 4, -22 - lift, 8, 1);
+    ctx.fillRect(lx - 4, -14 - lift, 8, 1);
+    ctx.fillStyle = '#1a1418';
+    ctx.fillRect(lx - 5, -5 - lift, 11, 5);
+  }
+  // From the hips up it slumps forward as its spring runs down.
+  ctx.save();
+  ctx.translate(0, -22);
+  ctx.rotate(slump * 0.32 - raise * 0.1);
+  // The key in its back: turning as it goes, fast while it winds, still
+  // once run down.
+  const turn = move === 'dazed' ? 0.5 : move === 'wind' ? t / 3 : t / 12;
+  drawKey(ctx, -14, -26, turn, flash);
+  // The skirt of plates.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-20, 1);
+  ctx.lineTo(20, 1);
+  ctx.lineTo(16, -13);
+  ctx.lineTo(-16, -13);
+  ctx.fill();
+  ctx.fillStyle = armour;
+  ctx.beginPath();
+  ctx.moveTo(-18, 0);
+  ctx.lineTo(18, 0);
+  ctx.lineTo(15, -12);
+  ctx.lineTo(-15, -12);
+  ctx.fill();
+  ctx.fillStyle = ARMOUR_DARK;
+  for (const y of [-8, -4]) ctx.fillRect(-17, y, 34, 1);
+  ctx.fillRect(-1, -12, 2, 12);
+  ctx.fillStyle = BRASS_LIT;
+  for (let x = -14; x <= 14; x += 4) {
+    ctx.fillRect(x, -10, 1, 1);
+    ctx.fillRect(x + 1, -6, 1, 1);
+    ctx.fillRect(x, -2, 1, 1);
+  }
+  // The chest, laced in gold, the castle's gear crest on it.
+  ctx.fillStyle = INK;
+  ctx.fillRect(-15, -36, 30, 25);
+  ctx.fillStyle = armour;
+  ctx.fillRect(-14, -35, 28, 23);
+  ctx.fillStyle = flash ? '#fff4e0' : ARMOUR_LIT;
+  ctx.fillRect(-14, -35, 28, 2);
+  ctx.fillStyle = ARMOUR_DARK;
+  for (const y of [-29, -23, -17]) ctx.fillRect(-14, y, 28, 1);
+  ctx.fillStyle = BRASS_LIT;
+  for (let x = -12; x <= 12; x += 3) {
+    ctx.fillRect(x, -31, 1, 1);
+    ctx.fillRect(x + 1, -25, 1, 1);
+    ctx.fillRect(x, -19, 1, 1);
+  }
+  gear(ctx, 2, -24, 5, 8, t / 30, BRASS, ARMOUR_DARK);
+  // Shoulder plates.
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side * 15, -34);
+    ctx.rotate(side * 0.18);
+    ctx.fillStyle = INK;
+    ctx.fillRect(-6, 0, 12, 15);
+    ctx.fillStyle = armour;
+    ctx.fillRect(-5, 1, 10, 13);
+    ctx.fillStyle = ARMOUR_DARK;
+    ctx.fillRect(-5, 5, 10, 1);
+    ctx.fillRect(-5, 9, 10, 1);
+    ctx.fillStyle = BRASS_LIT;
+    ctx.fillRect(-4, 2, 8, 1);
+    ctx.restore();
+  }
+  // Its head: neck guard, iron helmet, brass horns, the mask, lamp eyes.
+  ctx.save();
+  ctx.translate(0, -36);
+  ctx.rotate(slump * 0.35);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-14, 1);
+  ctx.lineTo(14, 1);
+  ctx.lineTo(9, -8);
+  ctx.lineTo(-9, -8);
+  ctx.fill();
+  ctx.fillStyle = flash ? '#fff4e0' : IRON;
+  ctx.beginPath();
+  ctx.moveTo(-12, 0);
+  ctx.lineTo(12, 0);
+  ctx.lineTo(8, -7);
+  ctx.lineTo(-8, -7);
+  ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(0, -10, 10, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = flash ? '#fff4e0' : '#2e2e3a';
+  ctx.beginPath();
+  ctx.arc(0, -10, 9, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = IRON_LIT;
+  for (let k = -6; k <= 6; k += 3) ctx.fillRect(k, -18 + Math.abs(k) / 2, 1, 7);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-2, -17);
+  ctx.quadraticCurveTo(-10, -26, -16, -30);
+  ctx.moveTo(2, -17);
+  ctx.quadraticCurveTo(10, -26, 16, -30);
+  ctx.stroke();
+  ctx.strokeStyle = BRASS_LIT;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#241418';
+  ctx.fillRect(-5, -10, 13, 9);
+  ctx.fillStyle = '#3a2028';
+  ctx.fillRect(-5, -4, 13, 3);
+  ctx.fillStyle = '#f2ecd0';
+  ctx.fillRect(1, -3, 6, 1);
+  const lit = move === 'dazed' ? 0 : move === 'wind' ? (t >> 2) & 1 : 1;
+  ctx.fillStyle = lit ? '#ffe36a' : '#3a2a20';
+  ctx.fillRect(0, -9, 3, 2);
+  ctx.fillRect(5, -9, 3, 2);
+  if (lit && move === 'raise') {
+    ctx.fillStyle = 'rgba(255,227,106,0.35)';
+    ctx.fillRect(-1, -10, 10, 4);
+  }
+  ctx.restore();
+  // Its sword arm: low and ready as it marches, up for the tell, swept
+  // down in the slash, the tip on the floor once run down.
+  let hx = 13;
+  let hy = -18;
+  let angle = 0.55;
+  if (move === 'raise') {
+    hx = 13 - raise * 9;
+    hy = -18 - raise * 30;
+    angle = 0.55 - raise * 2.55;
+  } else if (move === 'slash') {
+    const k = Math.min(1, (SLASH_FRAMES - b.t) / 5);
+    hx = 4 + k * 12;
+    hy = -48 + k * 34;
+    angle = -2 + k * 2.9;
+    if (k < 1 || b.t > SLASH_FRAMES - 10) {
+      ctx.strokeStyle = 'rgba(230,244,255,0.6)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(4, -20, 32, -2.2, 0.9);
+      ctx.stroke();
+    }
+  } else if (move === 'dazed') {
+    hx = 11;
+    hy = -8;
+    angle = 1.15;
+  }
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(9, -30);
+  ctx.lineTo(hx, hy);
+  ctx.stroke();
+  ctx.strokeStyle = armour;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  drawKatana(ctx, hx, hy, angle, flash);
+  ctx.restore();
+  // Run down: a sprung spring and a wisp of steam over it.
+  if (move === 'dazed') {
+    const k = (t % 40) / 40;
+    ctx.globalAlpha = 1 - k;
+    ctx.fillStyle = '#e8e4f0';
+    ctx.beginPath();
+    ctx.arc(-14 + k * 6, -70 - k * 14, 3 + k * 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+/** Beaten: it sags into a heap and comes apart, springs, gears and plates
+ *  flying, the helmet tumbling off. */
+function drawSamuraiFalling(ctx: CanvasRenderingContext2D, b: LrBoss, cx: number, ground: number): void {
+  const k = 1 - b.t / BOSS_DYING_FRAMES;
+  const age = k * BOSS_DYING_FRAMES;
+  const sink = Math.min(1, k * 1.8);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, (1 - k) / 0.3));
+  ctx.translate(cx, ground);
+  ctx.scale(b.face * (1 + sink * 0.3), 1 - sink * 0.6);
+  ctx.fillStyle = INK;
+  ctx.fillRect(-19, -46, 38, 46);
+  ctx.fillStyle = ARMOUR;
+  ctx.fillRect(-18, -45, 36, 44);
+  ctx.fillStyle = ARMOUR_DARK;
+  for (const y of [-38, -30, -22, -14]) ctx.fillRect(-18, y, 36, 1);
+  ctx.fillStyle = IRON;
+  ctx.fillRect(-14, -8, 28, 8);
+  ctx.restore();
+  // The pieces.
+  for (let i = 0; i < 12; i++) {
+    const a = age - i * 3;
+    if (a < 0) continue;
+    const px = cx + (hash(i * 7 + 4501) - 0.5) * 2.6 * a;
+    const py = ground - 44 - (1.6 + hash(i * 7 + 4502) * 2.2) * a + 0.05 * a * a;
+    if (py > ground) continue;
+    ctx.globalAlpha = Math.max(0, 1 - k * 0.8);
+    if (i % 3 === 0) {
+      gear(ctx, px, py, 3.5, 7, a / 5, BRASS, INK);
+    } else if (i % 3 === 1) {
+      ctx.strokeStyle = IRON_LIT;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let z = 0; z < 6; z++) ctx.lineTo(px + (z & 1 ? 2 : -2), py - z * 1.5);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = ARMOUR;
+      ctx.fillRect(px - 3, py - 2, 6, 4);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // The helmet, tumbling off to one side.
+  const hk = Math.min(1, k * 1.4);
+  const hx = cx - b.face * hk * 46;
+  const hy = ground - 64 * (1 - hk) - Math.sin(hk * Math.PI) * 22 - 6 * hk;
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(-b.face * hk * 3.6);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(0, 0, 10, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#2e2e3a';
+  ctx.beginPath();
+  ctx.arc(0, 0, 9, Math.PI, 0);
+  ctx.fill();
+  ctx.strokeStyle = BRASS_LIT;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-2, -7);
+  ctx.quadraticCurveTo(-10, -16, -15, -19);
+  ctx.moveTo(2, -7);
+  ctx.quadraticCurveTo(10, -16, 15, -19);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The Wind-up Samurai's blade: a crescent of cold light running along the
+ *  floor, a trail behind it. */
+function drawBlade(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: number): void {
+  const { w, h } = shotBox('blade');
+  const x = Math.round(sh.x / SUB) - cam;
+  const y = Math.round(sh.y / SUB);
+  const W = w / SUB;
+  const H = h / SUB;
+  const dir = sh.vx > 0 ? 1 : -1;
+  ctx.globalAlpha = Math.min(1, sh.t / 12);
+  const trail = ctx.createLinearGradient(x + W / 2 - dir * 34, 0, x + W / 2, 0);
+  trail.addColorStop(0, 'rgba(180,220,255,0)');
+  trail.addColorStop(1, 'rgba(180,220,255,0.45)');
+  ctx.fillStyle = trail;
+  ctx.fillRect(Math.min(x + W / 2 - dir * 34, x + W / 2), y + H - 6, 34, 6);
+  ctx.save();
+  ctx.translate(x + W / 2, y + H);
+  ctx.scale(dir, 1);
+  ctx.strokeStyle = 'rgba(150,200,255,0.6)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(-6, 0, H - 1, -1.4, -0.1);
+  ctx.stroke();
+  ctx.strokeStyle = '#f4fbff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(2 + ((s.frame >> 1) & 1), -3, 2, 2);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+/** A gauntlet's copy is brass: its painter's own drawing, washed in brass
+ *  on a layer of its own, then laid over the picture. */
+let brassLayer: [HTMLCanvasElement, CanvasRenderingContext2D] | null = null;
+function drawBrass(ctx: CanvasRenderingContext2D, w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): void {
+  if (!brassLayer || brassLayer[0].width !== w || brassLayer[0].height !== h) brassLayer = canvas(w, h);
+  const [layer, g] = brassLayer;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.setTransform(w / LR_VIEW_W, 0, 0, h / LR_VIEW_H, 0, 0);
+  g.imageSmoothingEnabled = false;
+  draw(g);
+  g.globalCompositeOperation = 'source-atop';
+  g.globalAlpha = 0.55;
+  g.fillStyle = BRASS;
+  g.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  g.globalAlpha = 0.2;
+  g.fillStyle = BRASS_LIT;
+  g.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H * 0.45);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+  ctx.drawImage(layer, 0, 0, LR_VIEW_W, LR_VIEW_H);
+}
+
+/** A copy's wind-up key, up out of the top of it (not while it's in
+ *  hiding, rolled up or going down). */
+function drawCopyKey(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  if (b.stage !== 'enter' && b.stage !== 'fight') return;
+  if (b.move === 'kettle' || b.move === 'tuck' || b.move === 'roll') return;
+  const body = bossBody(b);
+  const x = Math.round((body.x + body.w / 2) / SUB) - cam;
+  const y = Math.round(body.y / SUB) + (b.kind === 'snowman' ? 4 : 2);
+  const c = Math.cos(s.frame / (b.move === 'dazed' ? 60 : 10));
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 2, y - 9, 4, 10);
+  ctx.fillStyle = BRASS;
+  ctx.fillRect(x - 1, y - 8, 2, 9);
+  for (const side of [-1, 1]) {
+    const lx = x + side * 6 * Math.abs(c);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(lx, y - 12, Math.max(1, 5 * Math.abs(c)), 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = c * side > 0 ? BRASS_LIT : BRASS;
+    ctx.beginPath();
+    ctx.ellipse(lx, y - 12, Math.max(0.5, 4 * Math.abs(c)), 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** THE END: after the castle, over a while of fireworks, the players'
+ *  scores, then word of the next lap. */
+function drawTheEnd(ctx: CanvasRenderingContext2D, s: LrState): void {
+  const k = END_FRAMES - s.phaseT;
+  const fade = Math.min(1, k / 40);
+  ctx.globalAlpha = fade;
+  ctx.fillStyle = 'rgba(8,4,18,0.8)';
+  ctx.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  for (let n = 0; n < 8; n++) {
+    const age = k - n * 64;
+    if (age < 0 || age > 96) continue;
+    const bx = 50 + hash(n * 17 + 4603) * 412;
+    const by = 28 + hash(n * 17 + 4605) * 46;
+    const r = Math.min(1, age / 28) * (22 + hash(n + 4607) * 12);
+    ctx.globalAlpha = fade * Math.max(0, 1 - age / 96);
+    ctx.fillStyle = SEAT_COLOURS[n % LR_SEATS]!.light;
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + n;
+      ctx.fillRect(bx + Math.cos(a) * r, by + Math.sin(a) * r + age * 0.08, 2, 2);
+    }
+  }
+  ctx.globalAlpha = fade;
+  text(ctx, 'THE END', LR_VIEW_W / 2, 86, 30, '#ffd36a', 'center');
+  text(ctx, 'THE CASTLE’S CLOCKS STAND STILL · THE ROAD IS SAFE AGAIN', LR_VIEW_W / 2, 104, 8, '#fff4e0', 'center');
+  const on = s.players.map((p, seat) => ({ p, seat })).filter(({ p }) => p.on);
+  on.forEach(({ p, seat }, i) => {
+    const x = LR_VIEW_W / 2 + (i - (on.length - 1) / 2) * 110;
+    text(ctx, `${seat + 1}P ${String(p.score).padStart(6, '0')}`, x, 132, 10, SEAT_COLOURS[seat]!.main, 'center');
+  });
+  if (k > END_FRAMES / 2 && (k >> 4) & 1) {
+    text(ctx, `LAP ${s.laps + 2} · THE YOKAI COME BACK STRONGER`, LR_VIEW_W / 2, 162, 9, '#ffb07a', 'center');
+  }
+  ctx.globalAlpha = 1;
+}
+
 function text(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, colour: string, align: CanvasTextAlign = 'left'): void {
   ctx.font = `bold ${size}px ${FONT}`;
   ctx.textAlign = align;
@@ -5330,19 +6142,20 @@ function drawBossBar(ctx: CanvasRenderingContext2D, s: LrState): void {
   const b = s.boss;
   if (b.stage !== 'enter' && b.stage !== 'fight' && b.stage !== 'dying') return;
   const lv = levelOf(s);
-  const look = BOSS_BAR[b.kind];
+  const look = isCopy(lv, b) ? BRASS_BAR : BOSS_BAR[b.kind];
+  const card = bossCard(lv, b);
   if (b.stage === 'enter') {
     ctx.globalAlpha = Math.min(1, b.t / 30);
     ctx.fillStyle = 'rgba(10,4,24,0.6)';
     ctx.fillRect(0, 118, LR_VIEW_W, 40);
-    text(ctx, lv.bossName, LR_VIEW_W / 2, 140, 16, look.title, 'center');
-    text(ctx, lv.bossLine, LR_VIEW_W / 2, 152, 8, '#fff4e0', 'center');
+    text(ctx, card.name, LR_VIEW_W / 2, 140, 16, look.title, 'center');
+    text(ctx, card.line, LR_VIEW_W / 2, 152, 8, '#fff4e0', 'center');
     ctx.globalAlpha = 1;
   }
   const w = 200;
   const x = (LR_VIEW_W - w) / 2;
   const fill = b.maxHp > 0 ? Math.max(0, Math.min(1, b.hp / b.maxHp)) : 0;
-  text(ctx, lv.bossName.replace(/^THE /, ''), x - 6, 23, 7, look.label, 'right');
+  text(ctx, card.name.replace(/^THE /, ''), x - 6, 23, 7, look.label, 'right');
   ctx.fillStyle = INK;
   ctx.fillRect(x - 1, 16, w + 2, 7);
   ctx.fillStyle = look.empty;
@@ -5360,7 +6173,11 @@ const BOSS_BAR: Record<LrBossKind, { title: string; label: string; empty: string
   tanuki: { title: '#e8c070', label: '#f0d498', empty: '#2a1a10', bar: '#b8823a', shine: '#ffe6a8' },
   snowman: { title: '#e8f4ff', label: '#c8e0ff', empty: '#1a2a3a', bar: '#9ac8f0', shine: '#ffffff' },
   thunder: { title: '#ffe36a', label: '#fff0a0', empty: '#1c1c3c', bar: '#f0c430', shine: '#fffbe0' },
+  samurai: { title: '#ff8a6a', label: '#ffb09a', empty: '#2a0e0c', bar: '#d8442c', shine: '#ffd0a0' },
 };
+
+/** A gauntlet's brass copies' colours, whoever they copy. */
+const BRASS_BAR = { title: '#f0c868', label: '#f0d498', empty: '#2a1e0c', bar: '#c8963a', shine: '#fff0b0' };
 
 /** The stage's name over the start of its play, fading out at the end. */
 function drawIntro(ctx: CanvasRenderingContext2D, s: LrState): void {
@@ -5374,7 +6191,9 @@ function drawIntro(ctx: CanvasRenderingContext2D, s: LrState): void {
   band.addColorStop(1, 'rgba(10,4,24,0)');
   ctx.fillStyle = band;
   ctx.fillRect(0, 52, LR_VIEW_W, 76);
-  text(ctx, lv.kind === 'town' ? 'A REST ON THE ROAD' : `STAGE ${lv.number}`, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
+  // From the second lap on, the stage's card says which lap it is.
+  const stage = s.laps > 0 ? `STAGE ${lv.number} · LAP ${s.laps + 1}` : `STAGE ${lv.number}`;
+  text(ctx, lv.kind === 'town' ? 'A REST ON THE ROAD' : stage, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
   text(ctx, lv.title, LR_VIEW_W / 2, 98, 20, '#ffd36a', 'center');
   text(ctx, lv.line, LR_VIEW_W / 2, 112, 8, '#ffb07a', 'center');
   ctx.globalAlpha = 1;
@@ -5412,6 +6231,8 @@ export function paintLanternRoad(
 
   ctx.drawImage(backdrop.sky, 0, 0);
   scrolled(ctx, backdrop.hills, cam * 0.15);
+  const castle = lv.id === 'castle';
+  if (castle) drawCastleGears(ctx, cam, t);
   scrolled(ctx, backdrop.near, cam * 0.45);
 
   const c0 = Math.max(0, Math.floor(cam / LR_TILE) - 4);
@@ -5456,16 +6277,21 @@ export function paintLanternRoad(
   }
   // The street, bridges, roofs and barrels (in the grove, its floor and
   // poles; on the pass, snow on rock, ice, and plank bridges).
-  const ground = lv.id === 'grove' ? 'g' : snow ? 's' : '';
+  const ground = lv.id === 'grove' ? 'g' : snow ? 's' : castle ? 'c' : '';
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
       const x = col * LR_TILE - cam;
       const y = row * LR_TILE;
       if (isSolid(lv, col, row)) {
         const ch = map[row]![col];
+        // A turning wall is drawn whole, turning (drawRevolvers).
+        if (ch === '|') continue;
         // Under something solid (or the hot spring's water), no kerb.
-        const covered = (isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B') || isSpring(lv, col, row - 1);
+        const covered = (isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B' && map[row - 1]![col] !== '|')
+          || isSpring(lv, col, row - 1);
         if (ch === 'B') ctx.drawImage(tile('B'), x, y);
+        else if (ch === 'A') ctx.drawImage(tile('cspear'), x, y);
+        else if (ch === 'P') ctx.drawImage(tile(plateDown(s, col, row) ? 'cplate-down' : 'cplate'), x, y);
         else if (ch === '_') ctx.drawImage(tile('ice'), x, y);
         else ctx.drawImage(tile(ground + (covered ? 'dirt' : 'top')), x, y);
       } else if (isLedge(lv, col, row)) {
@@ -5477,16 +6303,31 @@ export function paintLanternRoad(
     }
   }
 
+  if (castle) {
+    drawSpears(ctx, s, lv, cam, t);
+    drawRevolvers(ctx, s, lv, cam, t);
+    drawPortcullises(ctx, s, lv, cam, t);
+  }
   if (river) drawBoat(ctx, s, cam);
   if (town) drawFireflies(ctx, cam, t);
   if (lv.dark) drawFallingLeaves(ctx, cam, t);
   drawItems(ctx, s, cam);
   for (const e of s.enemies) drawEnemy(ctx, e, s, cam);
-  if (s.boss.kind === 'catfish') drawRiverLord(ctx, s.boss, s, cam);
-  else if (s.boss.kind === 'tanuki') drawOldTanuki(ctx, s.boss, s, cam);
-  else if (s.boss.kind === 'snowman') drawSnowDaruma(ctx, s.boss, s, cam);
-  else if (s.boss.kind === 'thunder') drawThunderDrummer(ctx, s.boss, s, cam);
-  else drawBoss(ctx, s.boss, s, cam);
+  const drawGuard = (g: CanvasRenderingContext2D) => {
+    if (s.boss.kind === 'catfish') drawRiverLord(g, s.boss, s, cam);
+    else if (s.boss.kind === 'tanuki') drawOldTanuki(g, s.boss, s, cam);
+    else if (s.boss.kind === 'snowman') drawSnowDaruma(g, s.boss, s, cam);
+    else if (s.boss.kind === 'thunder') drawThunderDrummer(g, s.boss, s, cam);
+    else if (s.boss.kind === 'samurai') drawWindUpSamurai(g, s.boss, s, cam);
+    else drawBoss(g, s.boss, s, cam);
+  };
+  // A gauntlet's copy is brass, with a key in it.
+  if (isCopy(lv, s.boss) && s.boss.stage !== 'wait' && s.boss.stage !== 'done') {
+    drawBrass(ctx, w, h, drawGuard);
+    drawCopyKey(ctx, s.boss, s, cam);
+  } else {
+    drawGuard(ctx);
+  }
   // Fire, snowballs and falling icicles come down in front of the players;
   // in the sky, everything flies in front of them.
   const inFront = (sh: LrShot) => sky || sh.kind === 'fire' || sh.kind === 'snowball' || sh.kind === 'icicle';
@@ -5513,7 +6354,10 @@ export function paintLanternRoad(
   if (hud) drawHi(ctx, s, hud.hi);
   drawBossBar(ctx, s);
   if (s.intro > 0 && s.phase === 'play') drawIntro(ctx, s);
-  if (s.phase === 'clear') drawClear(ctx, s);
+  if (s.phase === 'clear') {
+    if (isTheEnd(s)) drawTheEnd(ctx, s);
+    else drawClear(ctx, s);
+  }
   ctx.restore();
 }
 

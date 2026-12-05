@@ -25,7 +25,9 @@
  * cabinet mid-game plays the right tune: the stage's theme while the group
  * walks or rides (looped), the boss's while it is coming or fighting,
  * silence while it goes down and the gate stands open, and the STAGE CLEAR
- * jingle once through on the card. A stage's theme keeps the game's frame
+ * jingle once through on the card (THE END's tune on the last stage's). The
+ * castle's last guard, the Wind-up Samurai, has a tune of its own; every
+ * other boss fights to the Great Lantern's. A stage's theme keeps the game's frame
  * count and the jingle the card's, so every page at the cabinet is on the
  * same bar, and a page that gets its speaker late comes in where the tune
  * is rather than at bar one. The tunes are data (LR_TUNES), each a few
@@ -36,7 +38,7 @@
  */
 
 import {
-  CLEAR_FRAMES, LR_VIEW_W, levelOf, type LrCue, type LrCueKind, type LrStageId, type LrState,
+  CLEAR_FRAMES, END_FRAMES, LR_VIEW_W, isTheEnd, levelOf, type LrCue, type LrCueKind, type LrStageId, type LrState,
 } from './games/lanternRoad';
 
 /** The game's frames a second: a frame of sound is this long. */
@@ -215,7 +217,22 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
   thunder: [[noise(11000, 400, 44, 0.24)], [tri(72, 30, 40, 0.28)]],
   // The Thunder Drummer's beam: a buzzing crackle the length of it.
   zap: [[pulse(1480, 1320, 60, 0.07, 0.125, 'flutter')], [noise(13000, 8000, 60, 0.06, 'flutter')]],
+  // A turning wall going round: wood creaking on its pin, and the draught.
+  spin: [[tri(150, 95, 22, 0.16, 'flutter')], [noise(1500, 4500, 18, 0.08)]],
+  // A plate going down underfoot: a stone clunk.
+  plate: [[tri(520, 330, 5, 0.22)], [noise(4000, 2500, 3, 0.07)]],
+  // A portcullis dropping shut: iron on stone.
+  shut: [[noise(1800, 450, 20, 0.22)], [tri(95, 40, 22, 0.28)]],
+  // Spears thrusting up out of the floor: schwing.
+  spear: [[noise(9000, 4000, 8, 0.12)], [pulse(700, 1400, 6, 0.08, 0.125)]],
+  // The Wind-up Samurai's footstep: a heavy, hollow clank.
+  clank: [[tri(75, 45, 10, 0.28)], [noise(2200, 900, 6, 0.12)]],
+  // Its key winding it back up: a ratchet clicking round.
+  wind: [[noise(3200, 3200, 14, 0.09, 'flutter')], [pulse(300, 380, 14, 0.06, 0.125, 'flutter')]],
+  // Its blade: a long steel sweep, sharper than a staff's.
+  slash: [[noise(15000, 2500, 12, 0.16)], [pulse(1250, 420, 10, 0.08, 0.125)]],
   clear: [],
+  end: [],
 };
 
 /** Effects sounding at once (a two-layer effect takes two): four players'
@@ -287,11 +304,13 @@ export interface LrTune {
   tracks: readonly LrTrack[];
 }
 
-export type LrTuneId = 'road' | 'town' | 'river' | 'grove' | 'spring' | 'snow' | 'kites' | 'boss' | 'clear';
+export type LrTuneId =
+  | 'road' | 'town' | 'river' | 'grove' | 'spring' | 'snow' | 'kites' | 'castle' | 'boss' | 'samurai' | 'clear' | 'end';
 
 /** Each stage's theme (and each town's). */
 export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = {
   road: 'road', 'post-town': 'town', river: 'river', grove: 'grove', 'hot-spring': 'spring', snow: 'snow', kites: 'kites',
+  castle: 'castle',
 };
 
 /** A noise track's notes. */
@@ -332,6 +351,15 @@ const CREEP_FILL = eighths(K, 0, H, 0, K, H, S, H);
 /** Kite Flight's beat: light, the hats like wind in the strings. */
 const SKY = eighths(K, 0, H, H, S, 0, H, H);
 const SKY_FILL = eighths(K, H, S, H, S, S, K, S);
+/** The castle's: a clock's tick and tock. */
+const TICK = eighths(K, H, 0, H, S, H, 0, H);
+const TICK_FILL = eighths(K, H, S, H, S, S, S, S);
+/** THE END's: a slow march home. */
+const MARCH = eighths(K, 0, S, H, K, 0, S, H);
+/** A bar of sixteenths, two notes ticking in turn: gears in a clock. */
+const ticks = (a: number, b: number, pairs = 8): Notes => Array.from({ length: pairs }, () => [[a, 1], [b, 1]] as const).flat();
+/** A bar of eighths in the bass, a pendulum from the root to its fifth and back. */
+const pendulum = (root: number): Notes => eighths(root, root + 7, root, root + 7, root, root + 7, root, root + 7);
 
 // D minor pentatonic with the festival's flattened second and sixth where
 // the Great Lantern wants them. D4 = 62.
@@ -641,6 +669,47 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       },
     ],
   },
+  // Clockwork Castle: a stately march in E minor, the gears ticking in
+  // sixteenths under it and the bass swinging like a pendulum. Em, G, C, B,
+  // Em, G, C to B, Em.
+  castle: {
+    step: 6,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.25, vol: 0.085,
+        notes: [
+          ...bar([76, 4], [71, 2], [76, 2], [78, 2], [79, 2], [78, 4]),
+          ...bar([76, 4], [74, 2], [71, 2], [74, 8]),
+          ...bar([76, 4], [71, 2], [76, 2], [78, 2], [79, 2], [81, 4]),
+          ...bar([79, 4], [78, 2], [76, 2], [75, 8]),
+          ...bar([83, 4], [81, 2], [79, 2], [78, 2], [79, 2], [81, 4]),
+          ...bar([79, 4], [78, 2], [76, 2], [74, 8]),
+          ...bar([72, 4], [74, 2], [76, 2], [78, 2], [76, 2], [75, 4]),
+          ...bar([76, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.03,
+        notes: [
+          ...ticks(71, 76), ...ticks(71, 74), ...ticks(72, 76), ...ticks(71, 75),
+          ...ticks(71, 76), ...ticks(71, 74), ...ticks(72, 76, 4), ...ticks(71, 75, 4), ...ticks(71, 76),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.13,
+        notes: [
+          ...pendulum(40), ...pendulum(43), ...pendulum(36), ...pendulum(35),
+          ...pendulum(40), ...pendulum(43), ...eighths(36, 43, 36, 43, 35, 42, 35, 42), ...pendulum(40),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.05,
+        notes: [...TICK, ...TICK, ...TICK, ...TICK_FILL, ...TICK, ...TICK, ...TICK, ...TICK_FILL],
+      },
+    ],
+  },
   // The Great Lantern: faster, on the festival scale, a pulse under it.
   boss: {
     step: 5,
@@ -688,6 +757,53 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       },
     ],
   },
+  // The Wind-up Samurai, the castle's last guard: hard and driving, in E
+  // phrygian (the flattened second, F, grinding against E), the gears
+  // whirring and the bass hammering eighths like a piston.
+  samurai: {
+    step: 5,
+    loop: true,
+    clock: 'top',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.5, vol: 0.09,
+        notes: [
+          ...bar([64, 2], [64, 2], [65, 2], [64, 2], [71, 4], [69, 2], [67, 2]),
+          ...bar([65, 2], [64, 2], [62, 2], [64, 2], [64, 8]),
+          ...bar([64, 2], [64, 2], [65, 2], [64, 2], [72, 4], [71, 2], [69, 2]),
+          ...bar([71, 2], [72, 2], [71, 2], [69, 2], [71, 8]),
+          ...bar([76, 2], [76, 2], [77, 2], [76, 2], [83, 4], [81, 2], [79, 2]),
+          ...bar([77, 2], [76, 2], [74, 2], [76, 2], [76, 8]),
+          ...bar([72, 2], [71, 2], [69, 2], [67, 2], [65, 4], [67, 2], [69, 2]),
+          ...bar([71, 4], [65, 4], [64, 8]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.04,
+        notes: [
+          ...ticks(71, 76), ...ticks(71, 76), ...ticks(72, 76), ...ticks(71, 74),
+          ...ticks(71, 76), ...ticks(71, 76), ...ticks(72, 77), ...ticks(71, 76),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.15,
+        notes: [
+          ...eighths(40, 40, 40, 40, 41, 41, 40, 40),
+          ...eighths(40, 40, 40, 40, 40, 40, 41, 40),
+          ...eighths(36, 36, 36, 36, 38, 38, 36, 36),
+          ...eighths(35, 35, 35, 35, 36, 36, 35, 35),
+          ...eighths(40, 40, 40, 40, 41, 41, 40, 40),
+          ...eighths(40, 40, 40, 40, 40, 40, 41, 40),
+          ...eighths(36, 36, 38, 38, 41, 41, 43, 43),
+          ...eighths(35, 35, 41, 41, 40, 40, 40, 40),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.07,
+        notes: [...DRIVE, ...DRIVE, ...DRIVE, ...FILL, ...DRIVE, ...DRIVE, ...DRIVE, ...FILL],
+      },
+    ],
+  },
   // STAGE CLEAR: a fanfare, once, inside the card's time (CLEAR_FRAMES).
   clear: {
     step: 6,
@@ -724,6 +840,44 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       },
     ],
   },
+  // THE END: the road home, once, in D major at last (every stage before
+  // it sat around D minor), inside the last card's time (END_FRAMES). D,
+  // G to D, G, D, A, D.
+  end: {
+    step: 6,
+    loop: false,
+    clock: 'card',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.5, vol: 0.11,
+        notes: [
+          ...bar([62, 2], [66, 2], [69, 2], [74, 6], [73, 2], [74, 2]),
+          ...bar([76, 4], [74, 2], [71, 2], [69, 8]),
+          ...bar([67, 2], [69, 2], [71, 2], [74, 6], [76, 2], [78, 2]),
+          ...bar([79, 4], [78, 2], [76, 2], [78, 8]),
+          ...bar([81, 4], [79, 2], [78, 2], [76, 4], [73, 4]),
+          ...bar([74, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.25, vol: 0.05,
+        notes: [
+          ...roll(62, 66, 69), ...bar([59, 1], [62, 1], [67, 6], [62, 1], [66, 1], [69, 6]), ...roll(59, 62, 67),
+          ...roll(62, 66, 69), ...roll(61, 64, 69), ...bar([62, 1], [66, 1], [69, 1], [74, 9], [0, 4]),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.13,
+        notes: [
+          ...halves(38), ...bar([43, 8], [38, 8]), ...halves(43), ...halves(38), ...halves(45), ...bar([38, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.06,
+        notes: [...MARCH, ...MARCH, ...MARCH, ...MARCH, ...FILL, ...bar([K, 4], [S, 4], [K, 4], [0, 4])],
+      },
+    ],
+  },
 };
 
 /** How many sixteenths a tune lasts (its first track's; the tests check they all agree). */
@@ -733,9 +887,9 @@ export function tuneSteps(tune: LrTune): number {
 
 /** Which tune the state calls for, or none. */
 export function tuneFor(s: LrState): LrTuneId | null {
-  if (s.phase === 'clear') return 'clear';
+  if (s.phase === 'clear') return isTheEnd(s) ? 'end' : 'clear';
   const stage = s.boss.stage;
-  if (stage === 'enter' || stage === 'fight') return 'boss';
+  if (stage === 'enter' || stage === 'fight') return s.boss.kind === 'samurai' ? 'samurai' : 'boss';
   if (stage === 'dying' || stage === 'done') return null;
   return LR_STAGE_THEMES[levelOf(s).id];
 }
@@ -869,12 +1023,13 @@ export function createLanternRoadSound(sampleRate: number, opts: LrSoundOptions 
         tune = want;
         tracks = want ? trackStates(LR_TUNES[want]) : [];
         // Where to come in: a stage's theme keeps the game's clock and the
-        // fanfare the card's (CLEAR_FRAMES down to 0), so a page that first
-        // sees the card late never has it cut off; a boss's starts as it
-        // comes.
+        // fanfare the card's (CLEAR_FRAMES down to 0, END_FRAMES on THE
+        // END's), so a page that first sees the card late never has it cut
+        // off; a boss's starts as it comes.
         const length = tracks[0]?.length ?? 0;
         const clock = want ? LR_TUNES[want].clock : 'top';
-        pos = clock === 'game' && length > 0 ? s.frame % length : clock === 'card' ? Math.max(0, CLEAR_FRAMES - s.phaseT) : 0;
+        const card = isTheEnd(s) ? END_FRAMES : CLEAR_FRAMES;
+        pos = clock === 'game' && length > 0 ? s.frame % length : clock === 'card' ? Math.max(0, card - s.phaseT) : 0;
       }
       // The effects: one of each kind a frame, the first of them.
       const seen = new Set<LrCueKind>();
@@ -932,3 +1087,6 @@ export function createLanternRoadSound(sampleRate: number, opts: LrSoundOptions 
 
 /** Frames the STAGE CLEAR jingle lasts: it must finish inside the card (CLEAR_FRAMES), which the tests check. */
 export const LR_CLEAR_JINGLE_FRAMES = tuneSteps(LR_TUNES.clear) * LR_TUNES.clear.step;
+
+/** Frames THE END's tune lasts: inside its card (END_FRAMES), which the tests check. */
+export const LR_END_TUNE_FRAMES = tuneSteps(LR_TUNES.end) * LR_TUNES.end.step;
