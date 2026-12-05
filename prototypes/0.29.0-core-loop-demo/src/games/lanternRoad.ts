@@ -1162,8 +1162,9 @@ export function safeSpot(lv: LrLevel, px: number): { x: number; y: number } {
     const col = start + (k & 1 ? (k + 1) >> 1 : -(k >> 1));
     if (col < 0 || col >= lv.cols) continue;
     for (let row = 2; row < LR_ROWS; row++) {
+      // Not on a turning wall's top, nor under a portcullis.
       if ((isSolid(lv, col, row) || isLedge(lv, col, row)) && !isSolid(lv, col, row - 1) && !isSolid(lv, col, row - 2)
-        && !isLedge(lv, col, row - 1) && at(lv, col, row - 1) !== 'H') {
+        && !isLedge(lv, col, row - 1) && at(lv, col, row - 1) !== 'H' && at(lv, col, row) !== '|') {
         return { x: col * TILE_SUB + ((TILE_SUB - PLAYER_W) >> 1), y: row * TILE_SUB - PLAYER_H };
       }
     }
@@ -1174,7 +1175,9 @@ export function safeSpot(lv: LrLevel, px: number): { x: number; y: number } {
 /** Where a player comes back on the road, px: at the town gate (a step
  *  apart by seat) while the picture is still there, else beside the others
  *  who are up, else the middle of the picture; in the dark, back from a
- *  knock-out with nobody else up, at the last stone lantern lit. */
+ *  knock-out with nobody else up, at the last stone lantern lit. In the
+ *  castle, never past a portcullis that's down or a turning wall from the
+ *  others (or, alone, from where they fell). */
 function placeX(s: LrState, seat: number, fromKo = false): number {
   if (s.cam === 0) return 40 + seat * 20;
   let sum = 0;
@@ -1192,7 +1195,30 @@ function placeX(s: LrState, seat: number, fromKo = false): number {
     return checkpointX(s, lv) + (seat * 2 - 3) * 10;
   }
   const at = n > 0 ? ((sum / n) | 0) + (seat * 2 - 3) * 10 : s.cam + (LR_VIEW_W >> 1) + (seat - 2) * 24 + 12;
-  return Math.max(s.cam + 24, Math.min(s.cam + LR_VIEW_W - 24, at));
+  const x = Math.max(s.cam + 24, Math.min(s.cam + LR_VIEW_W - 24, at));
+  if (lv.doors.length === 0 && lv.revolvers.length === 0) return x;
+  const p = s.players[seat]!;
+  const from = n > 0 ? (sum / n) | 0 : fromKo ? (p.x + (PLAYER_W >> 1)) >> 4 : x;
+  return sameSide(s, lv, x, from);
+}
+
+/** `x` (px) brought back to `from`'s side of any portcullis that's down,
+ *  and any turning wall, between them (into the tile beside it). */
+function sameSide(s: LrState, lv: LrLevel, x: number, from: number): number {
+  const bars = lv.revolvers.map((w) => w.col);
+  lv.doors.forEach((d, i) => {
+    if (gateShut(s, i)) bars.push(d.col);
+  });
+  for (const col of bars) {
+    const x0 = col * LR_TILE;
+    const x1 = x0 + LR_TILE;
+    if (from < x0 + (LR_TILE >> 1)) {
+      if (x >= x0) x = x0 - (LR_TILE >> 1);
+    } else if (x < x1) {
+      x = x1 + (LR_TILE >> 1);
+    }
+  }
+  return x;
 }
 
 /** A dark stage's checkpoint: the furthest stone lantern lit, else the

@@ -12,8 +12,8 @@ import {
   GATE_OPEN_FRAMES, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MARCH_FRAMES, MAX_HP,
   PAD_A, PAD_B, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, PAD_UP, RAISE_FRAMES, RUNDOWN_FRAMES, SLASHES, SLASH_FLY, SLASH_FRAMES,
   SPEAR_H, SPEAR_PERIOD, SPEAR_STAGGER, SPEAR_UP, SPEAR_WARN, SPIN_FRAMES, SUB, WIND_FRAMES, bossBody, bossBox, bossCard,
-  createLanternRoad, enemyBox, gateShut, gateWants, isCopy, isSolid, isTheEnd, restoreLanternRoad, shotBox, spearPhase,
-  stepLanternRoad, type LrCue, type LrState,
+  createLanternRoad, enemyBox, gateShut, gateWants, isCopy, isSolid, isTheEnd, restoreLanternRoad, safeSpot, shotBox,
+  spearPhase, stepLanternRoad, type LrCue, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
 
@@ -189,6 +189,31 @@ describe('turning walls', () => {
     expect(p1!.x).toBe((L - PW - 20) * SUB);
   });
 
+  it('someone dropping in where a wall stands comes in on the floor beside it, on the group\'s side, never on its top', () => {
+    const s = castle(1);
+    // Seat 4 drops in 30 px to the right of the group: here, in the wall.
+    standAt(s, 0, L - 30 + 3);
+    look(s, L);
+    run(s, 1, () => [PAD_PRESENT, 0, 0, PAD_PRESENT]);
+    const q = s.players[3]!;
+    expect(q.on).toBe(true);
+    expect(q.y + LR_PLAYER_H).toBe(FLOOR);
+    expect(q.x + LR_PLAYER_W).toBeLessThanOrEqual(L * SUB);
+    // And with the group past it, on its far side.
+    const t = castle(1);
+    standAt(t, 0, R + 30 - 3 - PW);
+    look(t, R);
+    run(t, 1, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+    const r = t.players[1]!;
+    expect(r.y + LR_PLAYER_H).toBe(FLOOR);
+    expect(r.x).toBeGreaterThanOrEqual(R * SUB);
+    // Somewhere to stand is never a wall's top.
+    for (const w of CASTLE.revolvers) {
+      const spot = safeSpot(CASTLE, w.col * LR_TILE + LR_TILE / 2);
+      expect(spot.y + LR_PLAYER_H).toBe(FLOOR);
+    }
+  });
+
   it('won\'t turn while its other side is out of the picture: the group comes first', () => {
     const s = castle(1);
     standAt(s, 0, L - PW - 3);
@@ -306,6 +331,37 @@ describe('portcullises', () => {
     standAt(s, 0, X0 + 5);
     run(s, 1, () => only(0));
     expect(s.players[0]!.x).toBe((X0 + LR_TILE) * SUB);
+  });
+
+  it('nobody comes in past one that\'s down: someone dropping in, or back from a knock-out alone, stays on this side', () => {
+    const s = castle(1);
+    // Seat 4 drops in 30 px to the right of the group at the door: past it.
+    standAt(s, 0, X0 - PW);
+    look(s, X0);
+    run(s, 1, () => [PAD_PRESENT, 0, 0, PAD_PRESENT]);
+    expect(gateShut(s, 0)).toBe(true);
+    const q = s.players[3]!;
+    expect(q.y + LR_PLAYER_H).toBe(FLOOR);
+    expect(q.x + LR_PLAYER_W).toBeLessThanOrEqual(X0 * SUB);
+    // Once it's up, beside the group is wherever the step puts them.
+    const t = castle(1);
+    standAt(t, 0, X0 - PW);
+    look(t, X0);
+    t.gates[0] = GATE_HOLD;
+    t.lifts[0] = GATE_LIFT;
+    run(t, 1, () => [PAD_PRESENT, 0, 0, PAD_PRESENT]);
+    expect(t.players[3]!.x).toBeGreaterThanOrEqual((X0 + LR_TILE) * SUB);
+    // Alone, knocked out at the door with the picture's middle past it:
+    // back where they fell, on this side.
+    const u = castle(1);
+    const p = u.players[0]!;
+    standAt(u, 0, X0 - PW - 4);
+    u.cam = X0 + LR_TILE - 200;
+    u.camSub = 0;
+    Object.assign(p, { hp: 0, ko: 1 });
+    run(u, 1, () => only(0));
+    expect(p.ko).toBe(0);
+    expect(p.x + LR_PLAYER_W).toBeLessThanOrEqual(X0 * SUB);
   });
 
   it('keeps yokai out too, and stops a star', () => {
