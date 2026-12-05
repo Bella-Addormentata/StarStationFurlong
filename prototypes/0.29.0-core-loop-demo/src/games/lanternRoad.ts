@@ -1753,8 +1753,10 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
   e.t = (e.t + 1) & 0xffff;
   if (e.stun > 0) e.stun--;
 
+  // The floaters: through everything but a portcullis that's down.
+  const floatFrom = e.x;
   if (e.kind === 'lantern') {
-    // Floats through everything toward the nearest player, bobbing.
+    // Floats toward the nearest player, bobbing.
     const target = nearestUp(s, e.x);
     if (e.stun > 0) {
       e.x += e.vx;
@@ -1765,15 +1767,13 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
       if (Math.abs(dx) < 220 * SUB) e.x += e.face * 6;
     }
     e.y = e.homeY + bob(e.t, 128, 12 * SUB);
+    if (lv.doors.length > 0) shutOut(s, lv, e, box.w, box.h, floatFrom);
     return;
   }
-
-  if (e.kind === 'wisp') {
-    stepWisp(s, e);
-    return;
-  }
-  if (e.kind === 'yuki') {
-    stepYuki(s, e);
+  if (e.kind === 'wisp' || e.kind === 'yuki') {
+    if (e.kind === 'wisp') stepWisp(s, e);
+    else stepYuki(s, e);
+    if (lv.doors.length > 0) shutOut(s, lv, e, box.w, box.h, floatFrom);
     return;
   }
   if (e.kind === 'icicle') {
@@ -1867,8 +1867,9 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
   }
 }
 
-/** A will-o'-wisp floats through everything: at a player who comes near,
- *  across and up or down to them, bobbing; a staff knocks it back. */
+/** A will-o'-wisp floats through everything (but a portcullis that's down):
+ *  at a player who comes near, across and up or down to them, bobbing; a
+ *  staff knocks it back. */
 function stepWisp(s: LrState, e: LrEnemy): void {
   const box = ENEMY_BOX.wisp;
   if (e.stun > 0) {
@@ -4265,28 +4266,26 @@ function roundWall(lv: LrLevel, i: number, p: LrPlayer): number {
 }
 
 /** UP beside a turning wall, on the floor: it spins, and everyone on the
- *  floor leaning on it goes round to its other side (unless that's out of
- *  the picture: the group comes first). True if it turned. */
+ *  floor leaning on it goes round to its other side, together or not at
+ *  all: it won't turn while anyone's way out is out of the picture (the
+ *  group comes first). True if it turned. */
 function spinWall(s: LrState, lv: LrLevel, seat: number): boolean {
   const p = s.players[seat]!;
   const i = wallBeside(lv, p);
   if (i < 0 || s.spins[i]! > 0) return false;
   const minX = (s.cam + EDGE) * SUB;
   const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
-  const fits = (q: LrPlayer) => {
-    const x = roundWall(lv, i, q);
-    return x >= minX && x <= maxX;
-  };
-  if (!fits(p)) return false;
+  const riders = s.players.filter((q) => q === p || (isUp(q) && q.ground && q.reel === 0 && wallBeside(lv, q) === i));
+  const outs = riders.map((q) => roundWall(lv, i, q));
+  if (outs.some((x) => x < minX || x > maxX)) return false;
   s.spins[i] = SPIN_FRAMES;
   cue('spin', lv.revolvers[i]!.col * TILE_SUB + (TILE_SUB >> 1));
-  for (const q of s.players) {
-    if (!isUp(q) || !q.ground || q.reel > 0 || wallBeside(lv, q) !== i || !fits(q)) continue;
-    const x = roundWall(lv, i, q);
+  riders.forEach((q, k) => {
+    const x = outs[k]!;
     q.face = x > q.x ? 1 : -1;
     q.x = x;
     q.vx = 0;
-  }
+  });
   return true;
 }
 

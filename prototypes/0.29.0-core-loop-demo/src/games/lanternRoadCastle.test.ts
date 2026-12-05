@@ -160,6 +160,35 @@ describe('turning walls', () => {
     expect(p3!.x).toBe((L - PW) * SUB);
   });
 
+  it('takes everyone leaning on it round or nobody: one whose way out is past the picture\'s edge holds it', () => {
+    const s = castle(2);
+    const [p0, p1] = s.players;
+    // Both on its left, the first right against it, the second 4 px off it.
+    standAt(s, 0, L - PW);
+    standAt(s, 1, L - PW - 4);
+    // The picture's right edge just past it: room on its far side for the
+    // first (who comes out right against it), not for the second.
+    const edge = () => {
+      s.cam = R + 2 + 4 + PW - LR_VIEW_W;
+      s.camSub = 0;
+    };
+    edge();
+    const cues: LrCue[] = [];
+    run(s, 1, () => [PAD_PRESENT | PAD_UP, PAD_PRESENT, 0, 0], cues);
+    expect(kinds(cues)).not.toContain('spin');
+    expect(s.spins[0]).toBe(0);
+    expect(p0!.x).toBe((L - PW) * SUB);
+    expect(p1!.x).toBe((L - PW - 4) * SUB);
+    // Once the second steps off it, it turns for the first.
+    run(s, 1, () => seats(2));
+    standAt(s, 1, L - PW - 20);
+    edge();
+    run(s, 1, () => [PAD_PRESENT | PAD_UP, PAD_PRESENT, 0, 0], cues);
+    expect(kinds(cues)).toContain('spin');
+    expect(p0!.x).toBe(R * SUB);
+    expect(p1!.x).toBe((L - PW - 20) * SUB);
+  });
+
   it('won\'t turn while its other side is out of the picture: the group comes first', () => {
     const s = castle(1);
     standAt(s, 0, L - PW - 3);
@@ -298,6 +327,40 @@ describe('portcullises', () => {
     }
     expect(past).toBe(false);
     expect(s.stars.length).toBe(0);
+  });
+});
+
+describe('portcullises and floating yokai', () => {
+  const D = CASTLE.doors[0]!;
+  const X0 = D.col * LR_TILE;
+
+  it('keep floating yokai out while they\'re down: a ghost and a wisp wait behind one, then come through once it\'s up', () => {
+    const s = castle(1);
+    look(s, X0);
+    standAt(s, 0, X0 - 60);
+    const from = (stage: string, kind: string) => ({
+      ...createLanternRoad(1, LR_STAGES.findIndex((lv) => lv.id === stage)).enemies.find((e) => e.kind === kind)!,
+    });
+    const ghost = from('castle', 'lantern');
+    const wisp = from('grove', 'wisp');
+    ghost.x = (X0 + LR_TILE + 30) * SUB;
+    wisp.x = (X0 + LR_TILE + 20) * SUB;
+    for (const e of [ghost, wisp]) {
+      e.homeY = FLOOR - LR_PLAYER_H;
+      e.y = e.homeY;
+      e.face = -1;
+    }
+    s.enemies.push(ghost, wisp);
+    run(s, 240, () => only(0));
+    expect(gateShut(s, 0)).toBe(true);
+    for (const e of [ghost, wisp]) expect(e.x).toBeGreaterThanOrEqual((X0 + LR_TILE) * SUB);
+    expect(s.players[0]!.hp).toBe(MAX_HP);
+    // Up: through they float.
+    s.gates[0] = GATE_HOLD;
+    s.lifts[0] = GATE_LIFT;
+    run(s, 120, () => only(0));
+    expect(gateShut(s, 0)).toBe(false);
+    for (const e of [ghost, wisp]) expect(e.x).toBeLessThan(X0 * SUB);
   });
 });
 
