@@ -280,8 +280,11 @@ export const hasGear = (p: LrPlayer, id: LrGearId): boolean => (p.gear & LR_GEAR
 export const PURSE_MAX = 99;
 /** A cup of tea and dango at the tea house: hearts back. */
 export const TEA_PRICE = 2;
-/** A fortune slip from the fortune stand. */
+/** A fortune slip from the fortune stand, and what its slips give. */
 export const FORTUNE_PRICE = 1;
+const FORTUNE_GREAT = 5;
+const FORTUNE_BLESSING = 500;
+const FORTUNE_SMALL = 100;
 /** Mon for each player on the road when a boss goes down. */
 export const BOSS_PURSE = 5;
 /** The Daruma Dash's prize, mon and points, once a visit. */
@@ -305,8 +308,8 @@ export function noteText(note: number, n: number): string {
     case LR_NOTE.full: return 'HEARTS ARE FULL';
     case LR_NOTE.tea: return 'TEA AND DANGO!';
     case LR_NOTE.great: return `GREAT BLESSING! +${n} MON`;
-    case LR_NOTE.blessing: return 'BLESSING!';
-    case LR_NOTE.small: return 'SMALL BLESSING';
+    case LR_NOTE.blessing: return `BLESSING! +${n}`;
+    case LR_NOTE.small: return `SMALL BLESSING +${n}`;
     case LR_NOTE.curse: return 'CURSE! TIE IT TO THE TREE';
     case LR_NOTE.bought: {
       const id = gearOfBit(n);
@@ -1972,20 +1975,17 @@ function drawFortune(s: LrState, seat: number): void {
   const p = s.players[seat]!;
   if (!pay(p, FORTUNE_PRICE)) return;
   const draw = nextRandom(s) % 8;
-  const mid = p.x + (PLAYER_W >> 1);
   if (draw === 0) {
-    p.purse = Math.min(PURSE_MAX, p.purse + 5);
-    tell(p, LR_NOTE.great, 5);
+    p.purse = Math.min(PURSE_MAX, p.purse + FORTUNE_GREAT);
+    tell(p, LR_NOTE.great, FORTUNE_GREAT);
     cue('win', p.x);
   } else if (draw < 3) {
-    p.score += 500;
-    addPop(s, mid, p.y, 500, seat);
-    tell(p, LR_NOTE.blessing);
+    p.score += FORTUNE_BLESSING;
+    tell(p, LR_NOTE.blessing, FORTUNE_BLESSING);
     cue('bonus', p.x);
   } else if (draw < 6) {
-    p.score += 100;
-    addPop(s, mid, p.y, 100, seat);
-    tell(p, LR_NOTE.small);
+    p.score += FORTUNE_SMALL;
+    tell(p, LR_NOTE.small, FORTUNE_SMALL);
     cue('coin', p.x);
   } else {
     tell(p, LR_NOTE.curse);

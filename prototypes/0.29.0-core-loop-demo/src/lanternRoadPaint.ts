@@ -17,10 +17,10 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BOSS_DYING_FRAMES, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE,
-  LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox,
-  enemyBox, isLedge, isSolid, levelOf, raftsOf, shotBox, type LrBoss, type LrBossKind, type LrEnemy, type LrLevel, type LrPlayer,
-  type LrShot, type LrStageId, type LrState,
+  BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W,
+  LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES, PUFF_FRAMES, SUB, SWING_FRAMES,
+  TAG_FRAMES, bossBox, enemyBox, gearOfBit, isLedge, isSolid, levelOf, noteText, raftsOf, shotBox, type LrBoss,
+  type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer, type LrShot, type LrStageId, type LrState,
 } from './games/lanternRoad';
 
 /** The screen canvas the picture is drawn for (2× the game). */
@@ -313,7 +313,7 @@ const backdrops = new Map<LrStageId, Backdrop>();
 function backdropFor(id: LrStageId): Backdrop {
   let b = backdrops.get(id);
   if (!b) {
-    b = id === 'river' ? buildRiverBackdrop() : buildBackdrop();
+    b = id === 'river' ? buildRiverBackdrop() : id === 'post-town' ? buildTownBackdrop() : buildBackdrop();
     backdrops.set(id, b);
   }
   return b;
@@ -707,8 +707,9 @@ function legsFor(p: LrPlayer): keyof typeof LEGS {
 function drawStaff(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: number): void {
   const f = p.face;
   const hand = { x: sx + (f > 0 ? 12 : 3), y: sy + 12 };
+  const long = (p.gear & LR_GEAR.staff.bit) !== 0;
   let ang: number; // radians from pointing forward, up is negative
-  let len = 20;
+  let len = long ? 27 : 20;
   if (p.swing === 0) {
     ang = -2.2; // over the shoulder, pointing back and up
   } else {
@@ -716,7 +717,7 @@ function drawStaff(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: n
     if (into < 4) ang = -2.2 + (into / 4) * 0.9;
     else if (into < 11) ang = -1.3 + ((into - 4) / 7) * 1.9;
     else ang = 0.6;
-    len = into >= 4 && into < 11 ? 24 : 20;
+    len = (into >= 4 && into < 11 ? 24 : 20) + (long ? 8 : 0);
   }
   const dx = Math.cos(ang) * len * f;
   const dy = Math.sin(ang) * len;
@@ -730,6 +731,13 @@ function drawStaff(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: n
   ctx.strokeStyle = '#c08a4a';
   ctx.lineWidth = 1.5;
   ctx.stroke();
+  if (long) {
+    // The iron tip.
+    ctx.fillStyle = INK;
+    ctx.fillRect(Math.round(hand.x + dx * 0.88) - 2, Math.round(hand.y + dy * 0.88) - 2, 5, 5);
+    ctx.fillStyle = '#b8c0cc';
+    ctx.fillRect(Math.round(hand.x + dx * 0.88) - 1, Math.round(hand.y + dy * 0.88) - 1, 3, 3);
+  }
   if (p.swing > 0) {
     const into = SWING_FRAMES - p.swing;
     if (into >= 4 && into < 11) {
@@ -751,6 +759,78 @@ function drawStaff(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: n
       ctx.stroke();
     }
   }
+}
+
+/** What a player was just told, over their head in their colour, rising a
+ *  little and fading at the end. Over their seat tag if that shows too. */
+/** Room a note needs: notes closer than this stack. */
+const NOTE_GAP_Y = 9;
+
+/** About how wide a note's words print (bold 7 px), game pixels. */
+const noteWidth = (words: string): number => words.length * 5 + 2;
+
+/** Where a seat's note prints, before any lift: its middle and baseline,
+ *  game pixels on the screen (null: no note showing). */
+function noteSpot(
+  s: LrState, seat: number, cam: number, tagLift: number,
+): { x: number; y: number; w: number; words: string } | null {
+  const p = s.players[seat]!;
+  if (!p.on || p.note === 0 || p.noteT <= 0) return null;
+  const words = noteText(p.note, p.noteN);
+  if (!words) return null;
+  const w = noteWidth(words);
+  const half = (w >> 1) + 2;
+  const x = Math.max(half, Math.min(LR_VIEW_W - half, Math.round(p.x / SUB) - cam + 5));
+  const rise = Math.min(6, (NOTE_FRAMES - p.noteT) >> 2);
+  const y = Math.round(p.y / SUB) - 8 - rise - (p.tag > 0 ? 10 + tagLift : 0);
+  return { x, y, w, words };
+}
+
+/**
+ * How far above its usual spot each seat's note goes: players standing
+ * together (racers at the post, friends at a stall) get notes at once, so
+ * they stack instead of printing over each other, and the same words in
+ * the same spot print once (-1: not printed). Game pixels, by seat
+ * (exported for its tests).
+ */
+export function noteLifts(s: LrState, cam: number, tagLift: readonly number[] = tagLifts(s)): number[] {
+  const lifts = new Array<number>(LR_SEATS).fill(0);
+  const placed: Array<{ x: number; y: number; w: number; words: string }> = [];
+  const near = (q: { x: number; w: number }, x: number, w: number) => Math.abs(q.x - x) < ((q.w + w) >> 1) + 2;
+  for (let seat = 0; seat < LR_SEATS; seat++) {
+    const at = noteSpot(s, seat, cam, tagLift[seat] ?? 0);
+    if (!at) continue;
+    if (placed.some((q) => q.words === at.words && near(q, at.x, at.w) && Math.abs(q.y - at.y) < NOTE_GAP_Y * 2)) {
+      lifts[seat] = -1;
+      continue;
+    }
+    let lift = 0;
+    while (placed.some((q) => near(q, at.x, at.w) && Math.abs(q.y - (at.y - lift)) < NOTE_GAP_Y)) lift += NOTE_GAP_Y;
+    placed.push({ ...at, y: at.y - lift });
+    lifts[seat] = lift;
+  }
+  return lifts;
+}
+
+/** Where the players' notes print this frame, for the townsfolk's bubbles
+ *  to keep clear of. */
+function noteBoxes(s: LrState, cam: number, tagLift: readonly number[], lift: readonly number[]): Box[] {
+  const boxes: Box[] = [];
+  for (let seat = 0; seat < LR_SEATS; seat++) {
+    const at = lift[seat]! >= 0 ? noteSpot(s, seat, cam, tagLift[seat]!) : null;
+    if (at) boxes.push({ x: at.x - (at.w >> 1), y: at.y - lift[seat]! - 8, w: at.w, h: 10 });
+  }
+  return boxes;
+}
+
+function drawNote(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam: number, tagLift: number, lift: number): void {
+  if (lift < 0) return;
+  const at = noteSpot(s, seat, cam, tagLift);
+  if (!at) return;
+  const p = s.players[seat]!;
+  ctx.globalAlpha = Math.min(1, p.noteT / 20);
+  text(ctx, at.words, at.x, at.y - lift, 7, SEAT_COLOURS[seat]!.light, 'center');
+  ctx.globalAlpha = 1;
 }
 
 /** Room a seat tag needs: tags closer than this stack. */
@@ -815,10 +895,53 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
   if (p.hurt > 0 && (s.frame >> 2) & 1) return; // blinking
   const legs = legsFor(p);
   const key = legs === 'stand' ? 'player' : legs === 'stride' ? 'playerStride' : legs === 'pass' ? 'playerPass' : 'playerJump';
-  const spr = sprite(`p${seat}:${key}`, SPRITE_MAPS[key]!, seatPalette(seat));
+  const sandals = (p.gear & LR_GEAR.sandals.bit) !== 0;
+  const spr = sandals
+    ? sprite(`p${seat}s:${key}`, SPRITE_MAPS[key]!, { ...seatPalette(seat), f: '#7ac8f0' })
+    : sprite(`p${seat}:${key}`, SPRITE_MAPS[key]!, seatPalette(seat));
   if (p.swing === 0) drawStaff(ctx, p, sx, sy);
+  if (sandals && p.ground && p.vx !== 0) {
+    // The wind at their heels.
+    ctx.fillStyle = 'rgba(220,245,255,0.75)';
+    const back = p.face > 0 ? sx - 2 : sx + 14;
+    const k = (s.frame >> 2) & 3;
+    ctx.fillRect(back - p.face * k, sy + 20, 4, 1);
+    ctx.fillRect(back - p.face * (k + 3), sy + 17, 3, 1);
+  }
   ctx.drawImage(p.face > 0 ? spr.right : spr.left, sx, sy);
+  drawWorn(ctx, p, sx, sy);
   if (p.swing > 0) drawStaff(ctx, p, sx, sy);
+}
+
+/** The gear that shows on the ninja's outfit: the iron helmet over the hood,
+ *  the lucky charm at the belt. (The sandals are in the sprite's colours,
+ *  the long staff is drawStaff's.) */
+function drawWorn(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: number): void {
+  const f = p.face;
+  // Columns of the 16-wide sprite, facing right; mirrored facing left.
+  const at = (col: number, w: number) => (f > 0 ? sx + col : sx + 16 - col - w);
+  if (p.gear & LR_GEAR.helmet.bit) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(at(3, 11), sy, 11, 5);
+    ctx.fillRect(at(2, 13), sy + 4, 13, 2);
+    ctx.fillStyle = '#8a92a2';
+    ctx.fillRect(at(4, 9), sy + 1, 9, 3);
+    ctx.fillRect(at(3, 11), sy + 4, 11, 1);
+    ctx.fillStyle = '#c8d0dc';
+    ctx.fillRect(at(5, 3), sy + 1, 3, 1);
+    // The crest at the front.
+    ctx.fillStyle = '#ffd36a';
+    ctx.fillRect(at(11, 2), sy - 3, 2, 4);
+    ctx.fillRect(at(10, 4), sy - 3, 4, 1);
+  }
+  if (p.gear & LR_GEAR.charm.bit) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(at(9, 4), sy + 14, 4, 6);
+    ctx.fillStyle = '#d23a2a';
+    ctx.fillRect(at(10, 2), sy + 15, 2, 4);
+    ctx.fillStyle = '#ffd36a';
+    ctx.fillRect(at(10, 2), sy + 14, 2, 1);
+  }
 }
 
 function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: number): void {
@@ -1616,6 +1739,682 @@ function drawBubble(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: 
   ctx.globalAlpha = 1;
 }
 
+// ── Towns ────────────────────────────────────────────────────────────────────
+
+function buildTownBackdrop(): Backdrop {
+  // A warm summer night: deep blue going green at the hills, stars, a thin moon.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#070a24');
+  grad.addColorStop(0.5, '#132a4a');
+  grad.addColorStop(0.8, '#1f4a52');
+  grad.addColorStop(1, '#3a6a56');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  for (let i = 0; i < 110; i++) {
+    const x = Math.floor(hash(i * 3 + 501) * LR_VIEW_W);
+    const y = Math.floor(hash(i * 3 + 502) * LR_VIEW_H * 0.6);
+    s.fillStyle = hash(i * 3 + 503) > 0.85 ? '#fff6d8' : 'rgba(220,240,255,0.5)';
+    s.fillRect(x, y, 1, 1);
+  }
+  // The thin moon, cut by the sky's own colour.
+  s.fillStyle = 'rgba(255,240,200,0.18)';
+  s.beginPath();
+  s.arc(96, 38, 22, 0, Math.PI * 2);
+  s.fill();
+  s.fillStyle = '#fff0c8';
+  s.beginPath();
+  s.arc(96, 38, 11, 0, Math.PI * 2);
+  s.fill();
+  s.fillStyle = '#0d1636';
+  s.beginPath();
+  s.arc(101, 35, 10, 0, Math.PI * 2);
+  s.fill();
+
+  // Rolling hills with terraced fields, a farmhouse light here and there.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const range = (base: number, amp: number, colour: string, k: number) => {
+    h.fillStyle = colour;
+    h.beginPath();
+    h.moveTo(0, LR_VIEW_H);
+    for (let x = 0; x <= LR_VIEW_W; x += 8) {
+      h.lineTo(x, base - amp * Math.sin((x / LR_VIEW_W) * Math.PI * 2 * (2 + k) + k)
+        - (amp / 3) * Math.sin((x / LR_VIEW_W) * Math.PI * 2 * (6 + k)));
+    }
+    h.lineTo(LR_VIEW_W, LR_VIEW_H);
+    h.fill();
+  };
+  range(112, 16, '#16323a', 0);
+  range(128, 10, '#1a3c34', 1);
+  h.fillStyle = 'rgba(120,180,120,0.12)';
+  for (let y = 122; y < 150; y += 5) h.fillRect(0, y, LR_VIEW_W, 1);
+  for (let i = 0; i < 9; i++) {
+    h.fillStyle = '#ffc870';
+    h.fillRect(Math.floor(hash(i + 611) * LR_VIEW_W), 120 + Math.floor(hash(i + 612) * 20), 2, 1);
+  }
+
+  // The town's back street: low houses with lit windows, strings of little
+  // lanterns between them. Repeating.
+  const [near, t] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const base = 160;
+  let x = 0;
+  let n = 0;
+  while (x < LR_VIEW_W) {
+    const w = 44 + Math.floor(hash(n * 7 + 711) * 30);
+    const hgt = 22 + Math.floor(hash(n * 7 + 712) * 16);
+    const top = base - hgt;
+    t.fillStyle = '#1c2a3a';
+    t.fillRect(x, top, w, hgt);
+    t.fillStyle = '#121c2a';
+    t.beginPath();
+    t.moveTo(x - 6, top + 2);
+    t.lineTo(x + 4, top - 9);
+    t.lineTo(x + w - 4, top - 9);
+    t.lineTo(x + w + 6, top + 2);
+    t.fill();
+    for (let wx = x + 5; wx + 8 < x + w - 4; wx += 12) {
+      const lit = hash(n * 31 + wx + 7) > 0.25;
+      t.fillStyle = lit ? '#ffc870' : '#2a3a4a';
+      t.fillRect(wx, top + 7, 7, 8);
+      t.fillStyle = lit ? '#d8963a' : '#1c2a3a';
+      t.fillRect(wx + 3, top + 7, 1, 8);
+    }
+    // Little lanterns strung to the next roof.
+    t.strokeStyle = 'rgba(40,30,30,0.9)';
+    t.beginPath();
+    t.moveTo(x + w, top - 4);
+    t.quadraticCurveTo(x + w + 5, top + 4, x + w + 10, top - 2);
+    t.stroke();
+    for (let k = 0; k < 3; k++) {
+      t.fillStyle = k === 1 ? '#ff7a4a' : '#ffb04a';
+      t.fillRect(x + w + 2 + k * 3, top - 1 + (k === 1 ? 2 : 0), 2, 3);
+    }
+    x += w + 10;
+    n++;
+  }
+  t.fillStyle = '#1c2a3a';
+  t.fillRect(0, base, LR_VIEW_W, LR_VIEW_H - base);
+  return { sky, hills, near };
+}
+
+/** What the townsfolk say to a player who comes near, in the order they
+ *  stand along the street (the map's n's, then the Outfitter's K). */
+const TOWN_LINES: Readonly<Record<string, readonly string[]>> = {
+  'post-town': [
+    'WELCOME TO FIREFLY POST TOWN!',
+    'PRESS UP AT A STALL TO USE IT.',
+    'COINS FILL YOUR PURSE, TOO.',
+    'THE OUTFITTER! LOOK SHARP.',
+    'KAPPA AHEAD! KEEP TO THE BOAT.',
+    'DARUMA DASH! UP AT THE POST.',
+  ],
+};
+const KEEPER_LINE = 'GEAR YOU CAN SEE ON YOU!';
+
+/** Townsfolk looks, by their place along the street. */
+const FOLK: readonly { robe: string; dark: string; sash: string; hair: string; hat?: 'straw' | 'band'; small?: boolean }[] = [
+  { robe: '#2c4a8a', dark: '#1c2f5c', sash: '#e8d8b0', hair: '#1a1418' },
+  { robe: '#7a7a86', dark: '#55555e', sash: '#3a3a42', hair: '#e8e8f0' },
+  { robe: '#8a3a6a', dark: '#5c2246', sash: '#e0342a', hair: '#1a1418' },
+  { robe: '#a8743c', dark: '#74501e', sash: '#3a2a1e', hair: '#2a1e18', hat: 'straw' },
+  { robe: '#e0663a', dark: '#a8441e', sash: '#ffd36a', hair: '#1a1418', small: true },
+  { robe: '#2e8a5a', dark: '#1c5c3a', sash: '#fff4e0', hair: '#1a1418', hat: 'band' },
+];
+const KEEPER = { robe: '#26304a', dark: '#161c2e', sash: '#f4ead2', hair: '#1a1418', hat: 'band' as const };
+
+/** A townsperson standing with their feet on `groundY`, facing `face`. */
+function drawFolk(ctx: CanvasRenderingContext2D, x: number, groundY: number, look: typeof FOLK[number], face: 1 | -1, bob: number): void {
+  const k = look.small ? 0.8 : 1;
+  const top = groundY - Math.round(22 * k) - bob;
+  const cx = x + 8;
+  // The robe: wider at the hem.
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 6, top + 9, 12, groundY - top - 10);
+  ctx.fillRect(cx - 7, groundY - 5, 14, 4);
+  ctx.fillStyle = look.robe;
+  ctx.fillRect(cx - 5, top + 10, 10, groundY - top - 12);
+  ctx.fillRect(cx - 6, groundY - 5, 12, 3);
+  ctx.fillStyle = look.dark;
+  ctx.fillRect(cx - 5, top + 10, 2, groundY - top - 12);
+  // The collar and the sash.
+  ctx.fillStyle = '#f4ead2';
+  ctx.fillRect(cx - 1 + face, top + 10, 2, 3);
+  ctx.fillStyle = look.sash;
+  ctx.fillRect(cx - 5, top + 15, 10, 2);
+  // Feet.
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 4, groundY - 2, 3, 2);
+  ctx.fillRect(cx + 1, groundY - 2, 3, 2);
+  // The head, the hair, and an eye on the side they face.
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 4, top, 8, 10);
+  ctx.fillStyle = '#f7cfa6';
+  ctx.fillRect(cx - 3, top + 2, 6, 7);
+  ctx.fillStyle = look.hair;
+  ctx.fillRect(cx - 3, top + 1, 6, 2);
+  ctx.fillRect(cx - 3 - face, top + 2, 2, 4);
+  if (look.hair === '#1a1418' && !look.hat) ctx.fillRect(cx - 2 - face * 3, top - 1, 3, 2); // a bun
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx + face * 2 - (face > 0 ? 0 : 1), top + 4, 1, 2);
+  if (look.hat === 'straw') {
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 8, top + 1, 16, 2);
+    ctx.fillRect(cx - 4, top - 3, 8, 4);
+    ctx.fillStyle = '#e0c070';
+    ctx.fillRect(cx - 7, top + 1, 14, 1);
+    ctx.fillRect(cx - 3, top - 2, 6, 3);
+  } else if (look.hat === 'band') {
+    ctx.fillStyle = '#fff4e0';
+    ctx.fillRect(cx - 4, top + 2, 8, 1);
+  }
+}
+
+/** A speech bubble over (x, y), its tail pointing down there. */
+/** A box on the screen, game pixels. */
+interface Box { x: number; y: number; w: number; h: number }
+
+const overlaps = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** A speech bubble with its tail at x, y; not drawn where it would cover
+ *  one of `clear` (the players' notes). */
+function drawSpeech(ctx: CanvasRenderingContext2D, line: string, x: number, y: number, clear: readonly Box[] = []): void {
+  ctx.font = `bold 7px ${FONT}`;
+  const w = Math.ceil(ctx.measureText(line).width) + 8;
+  const left = Math.max(2, Math.min(LR_VIEW_W - w - 2, Math.round(x - w / 2)));
+  const box = { x: left - 1, y: y - 13, w: w + 2, h: 15 };
+  if (clear.some((b) => overlaps(box, b))) return;
+  ctx.fillStyle = INK;
+  ctx.fillRect(left - 1, y - 13, w + 2, 12);
+  ctx.fillRect(x - 2, y - 2, 4, 3);
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(left, y - 12, w, 10);
+  ctx.fillRect(x - 1, y - 2, 2, 2);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = INK;
+  ctx.fillText(line, left + 4, y - 4);
+}
+
+/** The house under a run of roof (a one-way ledge you can stand on): plaster
+ *  and timber, lit paper windows; the tea house's curtain and bench, the
+ *  Outfitter's signboard. */
+function drawTownHouse(ctx: CanvasRenderingContext2D, x0: number, x1: number, roofRow: number, kind: 'tea' | 'shop' | 'house'): void {
+  const top = (roofRow + 1) * LR_TILE;
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  ctx.fillStyle = INK;
+  ctx.fillRect(x0 + 2, top, x1 - x0 - 4, ground - top);
+  ctx.fillStyle = '#e8dcc0';
+  ctx.fillRect(x0 + 3, top, x1 - x0 - 6, ground - top);
+  ctx.fillStyle = '#4a3424';
+  for (let x = x0 + 3; x < x1 - 3; x += 24) ctx.fillRect(x, top, 2, ground - top);
+  ctx.fillRect(x0 + 3, top, x1 - x0 - 6, 2);
+  // Lit paper windows high up.
+  for (let x = x0 + 9; x + 10 < x1 - 4; x += 24) {
+    ctx.fillStyle = '#ffd890';
+    ctx.fillRect(x, top + 4, 10, 7);
+    ctx.fillStyle = '#c8964a';
+    ctx.fillRect(x + 4, top + 4, 1, 7);
+    ctx.fillRect(x, top + 7, 10, 1);
+  }
+  if (kind === 'tea') {
+    // A blue curtain over the door with a dango on it, a red bench, a parasol.
+    const door = Math.round((x0 + x1) / 2) - 12;
+    ctx.fillStyle = '#3a2a1e';
+    ctx.fillRect(door, top + 12, 24, ground - top - 12);
+    ctx.fillStyle = '#ffcf80';
+    ctx.fillRect(door + 2, top + 18, 20, ground - top - 18);
+    ctx.fillStyle = '#2c4a8a';
+    ctx.fillRect(door - 2, top + 12, 28, 9);
+    ctx.fillStyle = '#1c2f5c';
+    ctx.fillRect(door + 8, top + 12, 1, 9);
+    ctx.fillRect(door + 17, top + 12, 1, 9);
+    ctx.fillStyle = '#fff4e0';
+    for (const [dx, c] of [[3, '#ffb0c0'], [6, '#fff4e0'], [9, '#a8d878']] as const) {
+      ctx.fillStyle = c;
+      ctx.fillRect(door + 9 + dx - 3, top + 14, 2, 2);
+    }
+    ctx.fillStyle = INK;
+    ctx.fillRect(door + 9, top + 15, 9, 1);
+    const bench = x1 + 2;
+    ctx.fillStyle = INK;
+    ctx.fillRect(bench - 1, ground - 9, 26, 4);
+    ctx.fillStyle = '#d23a2a';
+    ctx.fillRect(bench, ground - 8, 24, 2);
+    ctx.fillStyle = '#5a2a1a';
+    ctx.fillRect(bench + 2, ground - 6, 2, 6);
+    ctx.fillRect(bench + 20, ground - 6, 2, 6);
+    // The parasol.
+    ctx.fillStyle = '#5a2a1a';
+    ctx.fillRect(bench + 26, ground - 40, 1, 40);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(bench + 8, ground - 34);
+    ctx.lineTo(bench + 26, ground - 46);
+    ctx.lineTo(bench + 44, ground - 34);
+    ctx.fill();
+    ctx.fillStyle = '#e0342a';
+    ctx.beginPath();
+    ctx.moveTo(bench + 10, ground - 35);
+    ctx.lineTo(bench + 26, ground - 45);
+    ctx.lineTo(bench + 42, ground - 35);
+    ctx.fill();
+  } else if (kind === 'shop') {
+    // The Outfitter: its shop open to the street, racks inside, and its
+    // signboard standing up on the roof.
+    const mid = Math.round((x0 + x1) / 2);
+    ctx.fillStyle = '#3a2a1e';
+    ctx.fillRect(x0 + 6, top + 4, x1 - x0 - 12, ground - top - 4);
+    for (let x = x0 + 10; x + 12 < x1 - 8; x += 18) {
+      ctx.fillStyle = '#6a5a4a';
+      ctx.fillRect(x, top + 16, 12, 1);
+      ctx.fillStyle = hash(x) > 0.5 ? '#8a8a96' : '#7a5a3a';
+      ctx.fillRect(x + 2, top + 17, 3, 5);
+      ctx.fillStyle = hash(x + 1) > 0.5 ? '#2c4a8a' : '#a83a2a';
+      ctx.fillRect(x + 7, top + 17, 3, 6);
+    }
+    const board = (roofRow * LR_TILE) - 15;
+    ctx.fillStyle = INK;
+    ctx.fillRect(mid - 30, board + 11, 2, 5);
+    ctx.fillRect(mid + 28, board + 11, 2, 5);
+    ctx.fillRect(mid - 36, board, 72, 12);
+    ctx.fillStyle = '#c89a5a';
+    ctx.fillRect(mid - 35, board + 1, 70, 10);
+    ctx.font = `bold 8px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#2a1a10';
+    ctx.fillText('OUTFITTER', mid, board + 9);
+  }
+}
+
+/** The Outfitter's counter along its front, from `x0` to `x1` (px): the
+ *  keeper stands behind it, the players in front. */
+function drawCounter(ctx: CanvasRenderingContext2D, x0: number, x1: number): void {
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  ctx.fillStyle = INK;
+  ctx.fillRect(x0, ground - 12, x1 - x0, 12);
+  ctx.fillStyle = '#8a6a4a';
+  ctx.fillRect(x0 + 1, ground - 11, x1 - x0 - 2, 11);
+  ctx.fillStyle = '#a8845a';
+  ctx.fillRect(x0 + 1, ground - 11, x1 - x0 - 2, 2);
+  ctx.fillStyle = '#6a4a30';
+  for (let x = x0 + 12; x < x1 - 4; x += 16) ctx.fillRect(x, ground - 8, 1, 8);
+}
+
+/** The fortune stand: a little stall with a box of slips, and a tree hung
+ *  with the bad ones, tied up and left behind. */
+function drawFortuneStand(ctx: CanvasRenderingContext2D, cx: number, t: number): void {
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 18, ground - 36, 36, 4);
+  ctx.fillStyle = '#7a3a24';
+  ctx.fillRect(cx - 17, ground - 35, 34, 2);
+  ctx.fillStyle = '#5a2a1a';
+  ctx.fillRect(cx - 15, ground - 32, 2, 32);
+  ctx.fillRect(cx + 13, ground - 32, 2, 32);
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 16, ground - 14, 32, 3);
+  ctx.fillStyle = '#a8743c';
+  ctx.fillRect(cx - 15, ground - 13, 30, 13);
+  // The box of slips, a slip sticking out.
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 5, ground - 26, 10, 12);
+  ctx.fillStyle = '#c8964a';
+  ctx.fillRect(cx - 4, ground - 25, 8, 10);
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(cx - 1, ground - 30, 2, 5);
+  // A red banner: one mon.
+  ctx.fillStyle = '#e0342a';
+  ctx.fillRect(cx + 7, ground - 31, 5, 14);
+  ctx.fillStyle = '#ffd36a';
+  ctx.fillRect(cx + 9, ground - 28, 1, 1);
+  ctx.fillRect(cx + 8, ground - 26, 3, 1);
+  // The tree, white slips tied to its branches, fluttering.
+  const tx = cx + 34;
+  ctx.fillStyle = '#3a2a1e';
+  ctx.fillRect(tx, ground - 30, 3, 30);
+  ctx.fillRect(tx - 8, ground - 24, 10, 2);
+  ctx.fillRect(tx + 2, ground - 20, 10, 2);
+  ctx.fillStyle = '#2e5a3a';
+  for (const [dx, dy, r] of [[1, -34, 9], [-7, -28, 6], [9, -26, 6]] as const) {
+    ctx.beginPath();
+    ctx.arc(tx + dx, ground + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#fffaf0';
+  for (let i = 0; i < 6; i++) {
+    const flutter = ((t >> 4) + i) & 1;
+    ctx.fillRect(tx - 9 + i * 4, ground - 24 + (i % 2) * 4 + flutter, 2, 3);
+  }
+}
+
+/** An Outfitter's stand: its gear in a display box under the eaves, over
+ *  the heads of whoever stands at it, and its price beside it. */
+function drawGearStand(ctx: CanvasRenderingContext2D, cx: number, bit: number, t: number): void {
+  const id = gearOfBit(bit);
+  if (!id) return;
+  const top = 8 * LR_TILE + 1;
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 9, top, 18, 14);
+  ctx.fillStyle = '#c89a5a';
+  ctx.fillRect(cx - 8, top + 1, 16, 12);
+  ctx.fillStyle = '#2a1e16';
+  ctx.fillRect(cx - 7, top + 2, 14, 10);
+  drawGearIcon(ctx, id, cx, top + 7, t);
+  // The price: a coin and the number.
+  ctx.fillStyle = 'rgba(16,10,24,0.8)';
+  ctx.fillRect(cx + 10, top + 2, 19, 10);
+  coinIcon(ctx, cx + 11, top + 3);
+  text(ctx, String(LR_GEAR[id].price), cx + 19, top + 10, 7, '#ffd36a');
+}
+
+/** A small mon: a round coin with a square hole. */
+function coinIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = '#7a5a10';
+  ctx.fillRect(x, y + 1, 7, 5);
+  ctx.fillRect(x + 1, y, 5, 7);
+  ctx.fillStyle = '#ffd34a';
+  ctx.fillRect(x + 1, y + 1, 5, 5);
+  ctx.fillStyle = '#5a3a08';
+  ctx.fillRect(x + 3, y + 3, 1, 1);
+}
+
+/** A piece of gear as the Outfitter shows it, centred on (cx, cy). */
+function drawGearIcon(ctx: CanvasRenderingContext2D, id: LrGearId, cx: number, cy: number, t: number): void {
+  const shine = ((t >> 3) & 15) === 0;
+  if (id === 'helmet') {
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 5, cy - 2, 10, 6);
+    ctx.fillRect(cx - 6, cy + 2, 12, 3);
+    ctx.fillStyle = '#8a92a2';
+    ctx.fillRect(cx - 4, cy - 1, 8, 4);
+    ctx.fillRect(cx - 5, cy + 3, 10, 1);
+    ctx.fillStyle = shine ? '#ffffff' : '#c8d0dc';
+    ctx.fillRect(cx - 3, cy - 1, 2, 1);
+    ctx.fillStyle = '#ffd36a';
+    ctx.fillRect(cx - 1, cy - 5, 2, 4);
+    ctx.fillRect(cx - 3, cy - 5, 6, 1);
+  } else if (id === 'staff') {
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy + 5);
+    ctx.lineTo(cx + 5, cy - 4);
+    ctx.stroke();
+    ctx.strokeStyle = '#c08a4a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = shine ? '#ffffff' : '#a8b0bc';
+    ctx.fillRect(cx + 3, cy - 6, 3, 3);
+  } else if (id === 'sandals') {
+    for (const dx of [-5, 1]) {
+      ctx.fillStyle = INK;
+      ctx.fillRect(cx + dx - 1, cy, 6, 4);
+      ctx.fillStyle = '#7ac8f0';
+      ctx.fillRect(cx + dx, cy + 1, 4, 2);
+      ctx.fillStyle = '#fffaf0';
+      ctx.fillRect(cx + dx + 1, cy - 1, 2, 2);
+    }
+    ctx.fillStyle = shine ? '#ffffff' : 'rgba(220,245,255,0.8)';
+    ctx.fillRect(cx - 6, cy - 4, 4, 1);
+    ctx.fillRect(cx - 4, cy - 2, 3, 1);
+  } else {
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 3, cy - 3, 7, 9);
+    ctx.fillStyle = '#d23a2a';
+    ctx.fillRect(cx - 2, cy - 2, 5, 7);
+    ctx.fillStyle = '#ffd36a';
+    ctx.fillRect(cx, cy - 5, 1, 3);
+    ctx.fillRect(cx - 1, cy + 1, 3, 1);
+    ctx.fillStyle = shine ? '#ffffff' : '#ff8a6a';
+    ctx.fillRect(cx - 1, cy - 1, 1, 2);
+  }
+}
+
+/** The Daruma Dash's start post, its banner flying while there's a race. */
+function drawRacePost(ctx: CanvasRenderingContext2D, cx: number, racing: boolean, t: number): void {
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 2, ground - 40, 4, 40);
+  ctx.fillStyle = '#8a6a4a';
+  ctx.fillRect(cx - 1, ground - 39, 2, 39);
+  const flap = racing ? ((t >> 3) & 1) : 0;
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx + 1, ground - 40, 26, 12 + flap);
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(cx + 2, ground - 39, 24, 10 + flap);
+  ctx.fillStyle = '#e0342a';
+  ctx.fillRect(cx + 2, ground - 39, 4, 10 + flap);
+  ctx.font = `bold 6px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = INK;
+  ctx.fillText('START', cx + 7, ground - 32);
+  // A line across the street.
+  ctx.fillStyle = 'rgba(255,250,240,0.6)';
+  ctx.fillRect(cx - 8, ground + 1, 16, 2);
+}
+
+/** The daruma at the Dash's finish: its back to the racers while it chants,
+ *  its face to them (eyes wide) while it watches. */
+function drawDaruma(ctx: CanvasRenderingContext2D, cx: number, town: LrState['town'], t: number): void {
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const watching = town.watch && town.racing !== 0;
+  // A wobble as it turns.
+  const turning = town.racing !== 0 && town.watch && town.darT > DARUMA_WATCH - 6;
+  const tilt = turning ? ((t >> 1) & 1 ? 1 : -1) : 0;
+  const top = ground - 30;
+  ctx.fillStyle = '#3a2a1e';
+  ctx.fillRect(cx - 14, ground - 4, 28, 4);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(cx + tilt, top + 14, 13, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d82a22';
+  ctx.beginPath();
+  ctx.ellipse(cx + tilt, top + 14, 12, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (watching) {
+    // Its face: white, two big eyes, bold brows, a gold beard pattern.
+    ctx.fillStyle = '#fffaf0';
+    ctx.beginPath();
+    ctx.ellipse(cx + tilt, top + 11, 8, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 6 + tilt, top + 8, 4, 4);
+    ctx.fillRect(cx + 2 + tilt, top + 8, 4, 4);
+    ctx.fillRect(cx - 7 + tilt, top + 5, 5, 1);
+    ctx.fillRect(cx + 2 + tilt, top + 5, 5, 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - 5 + tilt, top + 9, 1, 1);
+    ctx.fillRect(cx + 3 + tilt, top + 9, 1, 1);
+    ctx.fillStyle = '#ffd36a';
+    ctx.fillRect(cx - 5 + tilt, top + 20, 10, 2);
+    ctx.fillRect(cx - 3 + tilt, top + 23, 6, 1);
+  } else {
+    // Its back: gold sweeps.
+    ctx.fillStyle = '#ffd36a';
+    ctx.fillRect(cx - 4 + tilt, top + 6, 8, 2);
+    ctx.fillRect(cx - 6 + tilt, top + 12, 12, 2);
+    ctx.fillRect(cx - 3 + tilt, top + 18, 6, 2);
+    ctx.fillStyle = '#ff6a5a';
+    ctx.fillRect(cx - 8 + tilt, top + 4, 2, 6);
+  }
+  if (town.racing === 0) return;
+  const wx = Math.max(48, Math.min(LR_VIEW_W - 48, cx));
+  if (watching) {
+    text(ctx, 'KORONDA!', wx, top - 8, 9, '#ff6a5a', 'center');
+  } else {
+    // The chant, a syllable at a time.
+    const said = ['DA', 'DA RU', 'DA RU MA', 'DA RU MA SAN', 'DA RU MA SAN GA...'];
+    const k = Math.min(said.length - 1, ((t >> 4) % (said.length + 2)));
+    text(ctx, said[k]!, wx, top - 8, 7, '#fff4e0', 'center');
+  }
+}
+
+/** The town's far gate: a wooden checkpoint gate, its doors open, the count
+ *  over it once someone is there. */
+function drawTownGate(ctx: CanvasRenderingContext2D, x: number, groundY: number, leave: number, t: number): void {
+  const wood = '#4a3424';
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 28, groundY - 84, 8, 84);
+  ctx.fillRect(x + 20, groundY - 84, 8, 84);
+  ctx.fillStyle = wood;
+  ctx.fillRect(x - 27, groundY - 83, 6, 83);
+  ctx.fillRect(x + 21, groundY - 83, 6, 83);
+  // The doors, swung open against the posts.
+  ctx.fillStyle = '#6a4a30';
+  ctx.fillRect(x - 21, groundY - 70, 5, 70);
+  ctx.fillRect(x + 16, groundY - 70, 5, 70);
+  ctx.fillStyle = '#3a2a1e';
+  for (let y = groundY - 64; y < groundY; y += 12) {
+    ctx.fillRect(x - 21, y, 5, 1);
+    ctx.fillRect(x + 16, y, 5, 1);
+  }
+  // The little roof across the top.
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 36, groundY - 96, 72, 12);
+  ctx.fillStyle = '#2e3a5e';
+  ctx.fillRect(x - 35, groundY - 95, 70, 9);
+  ctx.fillStyle = '#4a5a86';
+  ctx.fillRect(x - 35, groundY - 95, 70, 2);
+  ctx.fillStyle = wood;
+  ctx.fillRect(x - 28, groundY - 84, 56, 5);
+  // The board: where the road goes on.
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 15, groundY - 79, 30, 10);
+  ctx.fillStyle = '#f4ead2';
+  ctx.fillRect(x - 14, groundY - 78, 28, 8);
+  ctx.font = `bold 5px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = INK;
+  ctx.fillText('ON TO THE', x, groundY - 74);
+  ctx.fillText('RIVER', x, groundY - 70);
+  // Lanterns either side.
+  for (const dx of [-32, 28]) {
+    const glow = 0.5 + 0.2 * Math.sin(t / 12 + dx);
+    ctx.fillStyle = `rgba(255,190,110,${glow * 0.4})`;
+    ctx.fillRect(x + dx - 5, groundY - 66, 14, 18);
+    ctx.fillStyle = '#ffb04a';
+    ctx.fillRect(x + dx, groundY - 62, 4, 9);
+  }
+  if (leave >= 0) {
+    const secs = Math.ceil(leave / 60);
+    text(ctx, secs > 1 ? `ON THE ROAD IN ${secs}` : 'ON THE ROAD!', x, groundY - 104, 9, '#ffd36a', 'center');
+  }
+}
+
+/** Fireflies over the street: drifting, blinking, in the picture's own place. */
+function drawFireflies(ctx: CanvasRenderingContext2D, cam: number, t: number): void {
+  for (let i = 0; i < 26; i++) {
+    const home = hash(i * 13 + 901) * 1536;
+    const x = Math.round(((home - cam * 0.9) % 560 + 560) % 560 - 24 + Math.sin(t / 47 + i) * 18);
+    const y = Math.round(70 + hash(i * 13 + 902) * 80 + Math.sin(t / 31 + i * 2) * 10);
+    const on = Math.sin(t / 19 + i * 1.7);
+    if (on < 0) continue;
+    ctx.fillStyle = `rgba(200,255,120,${on * 0.25})`;
+    ctx.fillRect(x - 2, y - 2, 5, 5);
+    ctx.fillStyle = `rgba(230,255,160,${0.4 + on * 0.6})`;
+    ctx.fillRect(x, y, 1, 1);
+  }
+}
+
+/** A town's buildings, stalls and townsfolk, behind the street. */
+function drawTownScenery(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, c0: number, c1: number, cam: number, t: number): void {
+  const map = lv.map;
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  // Houses under the runs of roof.
+  for (let row = 0; row < LR_ROWS; row++) {
+    const line = map[row]!;
+    for (let col = 0; col < lv.cols; col++) {
+      if (line[col] !== '^' || line[col - 1] === '^') continue;
+      let end = col;
+      while (line[end + 1] === '^') end++;
+      if (end < c0 - 2 || col > c1 + 2) continue;
+      const under = (ch: string) => {
+        for (let c = col; c <= end; c++) for (let r = row + 1; r < LR_ROWS; r++) if (map[r]![c] === ch) return true;
+        return false;
+      };
+      const kind = under('T') ? 'tea' : under('1') || under('K') ? 'shop' : 'house';
+      drawTownHouse(ctx, col * LR_TILE - cam, (end + 1) * LR_TILE - cam, row, kind);
+    }
+  }
+  for (let col = c0; col <= c1; col++) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      const ch = map[row]![col];
+      const x = col * LR_TILE - cam;
+      const cx = x + LR_TILE / 2;
+      if (ch === 'F') drawFortuneStand(ctx, cx, t);
+      else if (ch === 'R') drawRacePost(ctx, cx, s.town.racing !== 0, t);
+      else if (ch === 'D') drawDaruma(ctx, cx, s.town, t);
+      else if (ch === 'K') drawFolk(ctx, x, ground - 6, KEEPER, nearestFace(s, cx + cam), 0);
+    }
+  }
+  // The Outfitter's counter, and its stands' gear on show over it.
+  const stands = lv.spots.filter((sp) => sp.kind === 'gear');
+  if (stands.length > 0) {
+    drawCounter(ctx, stands[0]!.x - 20 - cam, stands[stands.length - 1]!.x + 34 - cam);
+    for (const sp of stands) if (sp.x - cam > -40 && sp.x - cam < LR_VIEW_W + 40) drawGearStand(ctx, sp.x - cam, sp.gear, t);
+  }
+  // The townsfolk, each turned to whoever is nearest.
+  folkOf(lv).forEach((f, i) => {
+    const x = f.col * LR_TILE - cam;
+    if (x < -20 || x > LR_VIEW_W + 20) return;
+    const bob = ((t + i * 17) >> 5) & 1;
+    drawFolk(ctx, x, ground, FOLK[i % FOLK.length]!, nearestFace(s, x + 8 + cam), bob);
+  });
+}
+
+/** Which way a townsperson at `x` (px) turns: toward the nearest player up. */
+function nearestFace(s: LrState, x: number): 1 | -1 {
+  let best = Infinity;
+  let face: 1 | -1 = -1;
+  for (const p of s.players) {
+    if (!p.on || p.ko > 0) continue;
+    const d = (p.x + LR_PLAYER_W / 2) / SUB - x;
+    if (Math.abs(d) < best) {
+      best = Math.abs(d);
+      face = d < 0 ? -1 : 1;
+    }
+  }
+  return face;
+}
+
+/** The townsfolk along a town's street (its n's), left to right. */
+const folkCache = new Map<string, { col: number }[]>();
+function folkOf(lv: LrLevel): { col: number }[] {
+  let folk = folkCache.get(lv.id);
+  if (!folk) {
+    folk = [];
+    for (let col = 0; col < lv.cols; col++) for (let row = 0; row < LR_ROWS; row++) if (lv.map[row]![col] === 'n') folk.push({ col });
+    folkCache.set(lv.id, folk);
+  }
+  return folk;
+}
+
+/** What the townsfolk (and the Outfitter) say to a player standing near. */
+function drawTownTalk(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, cam: number, notes: readonly Box[]): void {
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const by = (x: number, p: LrPlayer) => p.on && p.ko === 0 && Math.abs((p.x + LR_PLAYER_W / 2) / SUB - x) < 36;
+  // Someone near is being told something: the townsfolk let them hear it.
+  const near = (x: number) => s.players.some((p) => by(x, p)) && !s.players.some((p) => by(x, p) && p.noteT > 0);
+  const lines = TOWN_LINES[lv.id] ?? [];
+  folkOf(lv).forEach((f, i) => {
+    const x = f.col * LR_TILE + 8;
+    if (x - cam < -40 || x - cam > LR_VIEW_W + 40 || !near(x)) return;
+    const line = lines[i];
+    if (line) drawSpeech(ctx, line, x - cam, ground - 30, notes);
+  });
+  for (let col = 0; col < lv.cols; col++) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      if (lv.map[row]![col] !== 'K') continue;
+      const x = col * LR_TILE + 8;
+      if (near(x)) drawSpeech(ctx, KEEPER_LINE, x - cam, ground - 38, notes);
+    }
+  }
+}
+
 // ── The score panel and the cards ────────────────────────────────────────────
 
 function text(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, colour: string, align: CanvasTextAlign = 'left'): void {
@@ -1658,6 +2457,9 @@ function drawPanel(ctx: CanvasRenderingContext2D, s: LrState): void {
     } else {
       for (let i = 0; i < MAX_HP; i++) heart(ctx, x + 22 + i * 7, 3, i < p.hp);
     }
+    // The purse.
+    coinIcon(ctx, x + 46, 3);
+    text(ctx, String(p.purse), x + 55, 10, 8, '#ffd36a');
     text(ctx, String(p.score).padStart(6, '0'), x + 116, 10, 9, '#fff4e0', 'right');
   }
 }
@@ -1728,7 +2530,7 @@ function drawIntro(ctx: CanvasRenderingContext2D, s: LrState): void {
   band.addColorStop(1, 'rgba(10,4,24,0)');
   ctx.fillStyle = band;
   ctx.fillRect(0, 52, LR_VIEW_W, 76);
-  text(ctx, `STAGE ${lv.index + 1}`, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
+  text(ctx, lv.kind === 'town' ? 'A REST ON THE ROAD' : `STAGE ${lv.number}`, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
   text(ctx, lv.title, LR_VIEW_W / 2, 98, 20, '#ffd36a', 'center');
   text(ctx, lv.line, LR_VIEW_W / 2, 112, 8, '#ffb07a', 'center');
   ctx.globalAlpha = 1;
@@ -1738,7 +2540,7 @@ function drawClear(ctx: CanvasRenderingContext2D, s: LrState): void {
   ctx.fillStyle = 'rgba(10,4,24,0.6)';
   ctx.fillRect(0, 40, LR_VIEW_W, 100);
   text(ctx, 'STAGE CLEAR!', LR_VIEW_W / 2, 74, 22, '#ffd36a', 'center');
-  text(ctx, `STAGE ${s.stage + 1} · ${levelOf(s).title} · LAP ${s.laps + 1}`, LR_VIEW_W / 2, 92, 9, '#fff4e0', 'center');
+  text(ctx, `STAGE ${levelOf(s).number} · ${levelOf(s).title} · LAP ${s.laps + 1}`, LR_VIEW_W / 2, 92, 9, '#fff4e0', 'center');
   const on = s.players.map((p, seat) => ({ p, seat })).filter(({ p }) => p.on);
   on.forEach(({ p, seat }, i) => {
     const x = LR_VIEW_W / 2 + (i - (on.length - 1) / 2) * 110;
@@ -1788,8 +2590,14 @@ export function paintLanternRoad(
       else if (ch === 'S') drawStoneLantern(ctx, x, (row + 1) * LR_TILE);
     }
   }
-  const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
-  drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
+  const town = lv.kind === 'town';
+  if (town) {
+    drawTownScenery(ctx, s, lv, c0, c1, cam, t);
+    drawTownGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, s.town.leave, t);
+  } else {
+    const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
+    drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
+  }
   // The street, bridges, roofs and barrels.
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
@@ -1806,6 +2614,7 @@ export function paintLanternRoad(
   }
 
   if (river) drawBoat(ctx, s, cam);
+  if (town) drawFireflies(ctx, cam, t);
   drawItems(ctx, s, cam);
   for (const e of s.enemies) drawEnemy(ctx, e, s, cam);
   if (s.boss.kind === 'catfish') drawRiverLord(ctx, s.boss, s, cam);
@@ -1815,6 +2624,9 @@ export function paintLanternRoad(
   for (let seat = 0; seat < LR_SEATS; seat++) drawPlayer(ctx, s, seat, cam, lifts[seat]);
   for (const sh of s.shots) if (sh.kind === 'fire') drawShot(ctx, sh, s, cam);
   drawPuffs(ctx, s, cam);
+  const noteLift = noteLifts(s, cam, lifts);
+  if (town) drawTownTalk(ctx, s, lv, cam, noteBoxes(s, cam, lifts, noteLift));
+  for (let seat = 0; seat < LR_SEATS; seat++) drawNote(ctx, s, seat, cam, lifts[seat]!, noteLift[seat]!);
   drawPops(ctx, s, cam);
   drawPanel(ctx, s);
   if (hud) drawHi(ctx, s, hud.hi);

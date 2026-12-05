@@ -313,15 +313,17 @@ describe('the tea house and the fortune stand', () => {
         standAt(s, 0, spotOf('fortune').x);
         p.purse = 10;
         pressUp(s);
-        return { note: p.note, purse: p.purse, score: p.score };
+        return { note: p.note, words: noteText(p.note, p.noteN), purse: p.purse, score: p.score };
       };
       const a = draw();
       expect(draw()).toEqual(a);
       seen.add(a.note);
       if (a.note === LR_NOTE.great) expect(a.purse).toBe(10 - FORTUNE_PRICE + 5);
       else expect(a.purse).toBe(10 - FORTUNE_PRICE);
-      if (a.note === LR_NOTE.blessing) expect(a.score).toBe(500);
-      if (a.note === LR_NOTE.small) expect(a.score).toBe(100);
+      // The slip says what it gave.
+      if (a.note === LR_NOTE.great) expect(a.words).toBe('GREAT BLESSING! +5 MON');
+      if (a.note === LR_NOTE.blessing) expect([a.score, a.words]).toEqual([500, 'BLESSING! +500']);
+      if (a.note === LR_NOTE.small) expect([a.score, a.words]).toEqual([100, 'SMALL BLESSING +100']);
     }
     expect([...seen].sort((x, y) => x - y)).toEqual([LR_NOTE.great, LR_NOTE.blessing, LR_NOTE.small, LR_NOTE.curse]);
   });
