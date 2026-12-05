@@ -49,15 +49,32 @@
  *  q a thundercloud (flashes, then strikes lightning straight down)
  *  @ a puff of cloud (scenery, flown through)
  *
+ * In the Clockwork Castle, the run's last stage:
+ *
+ *  | a turning wall, five tiles tall on the floor (solid, too tall to jump):
+ *    UP beside it spins you round to its other side
+ *  A spears in the floor (solid): they thrust up every few seconds
+ *  P a pressure plate in the floor (solid)   H the stretch's portcullis,
+ *    five tiles tall: it opens while enough of the stretch's plates are
+ *    stood on (two, or one with only one player left this side of it)
+ *
  * A stage ends at its gate, guarded by the stage's boss on its last
  * picture: the gate opens once the boss is beaten. A town has no boss: the
  * group goes on a while after the first of them reaches its far gate.
  */
 
-export type LrStageId = 'road' | 'post-town' | 'river' | 'grove' | 'hot-spring' | 'snow' | 'kites';
+export type LrStageId = 'road' | 'post-town' | 'river' | 'grove' | 'hot-spring' | 'snow' | 'kites' | 'castle';
 
 /** Who guards a stage's gate. */
-export type LrBossKind = 'lantern' | 'catfish' | 'tanuki' | 'snowman' | 'thunder';
+export type LrBossKind = 'lantern' | 'catfish' | 'tanuki' | 'snowman' | 'thunder' | 'samurai';
+
+/** One of the guardians a stage's gauntlet sends before its own boss: its
+ *  kind, and the name and line its card shows as it comes. */
+export interface LrGauntletBoss {
+  kind: LrBossKind;
+  name: string;
+  line: string;
+}
 
 export interface LrStageMap {
   id: LrStageId;
@@ -84,6 +101,9 @@ export interface LrStageMap {
   /** Up in the sky on kites: everyone flies, eight ways, and throws stars
    *  with B (the staff is A's); nothing is solid and nobody falls. */
   flight: boolean;
+  /** Guardians that come one after another before the stage's own boss
+   *  (the castle's clockwork copies of earlier ones); none: just the boss. */
+  gauntlet?: readonly LrGauntletBoss[];
   stretches: readonly (readonly string[])[];
 }
 
@@ -778,5 +798,135 @@ const KITES: LrStageMap = {
   ],
 };
 
+/** Stage 6, the last: inside the Clockwork Castle at night. Turning walls,
+ *  spear floors and gates that want two on their plates, then a gauntlet
+ *  of brass copies of the road's, the grove's and the pass's guardians,
+ *  and the Wind-up Samurai. Clearing it is THE END of the lap. */
+const CASTLE: LrStageMap = {
+  id: 'castle',
+  kind: 'stage',
+  title: 'CLOCKWORK CASTLE',
+  line: 'UP AT A TURNING WALL · TWO ON A GATE’S PLATES',
+  boss: 'samurai',
+  bossName: 'THE WIND-UP SAMURAI',
+  bossLine: 'THE CASTLE’S LAST GUARD',
+  scroll: 0,
+  dark: false,
+  windy: false,
+  flight: false,
+  gauntlet: [
+    { kind: 'lantern', name: 'THE BRASS LANTERN', line: 'A CLOCKWORK COPY OF THE SHRINE’S GUARDIAN' },
+    { kind: 'tanuki', name: 'THE BRASS TANUKI', line: 'A CLOCKWORK COPY OF THE GROVE’S TRICKSTER' },
+    { kind: 'snowman', name: 'THE BRASS DARUMA', line: 'A CLOCKWORK COPY OF THE SUMMIT’S GUARD' },
+  ],
+  stretches: [
+    // 1 · in at the outer gate: an oni, coins, and the first turning wall.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '...........l..........l.........',
+      '..........................|.....',
+      '..........c.c.c...........|.....',
+      '..........................|.....',
+      '..........................|.....',
+      '.......o..........w.......|..c..',
+      '################################',
+      '################################',
+    ],
+    // 2 · the spear hall: three runs of spears, a lantern ghost over them.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.....l..............l...........',
+      '................................',
+      '........c.c.c...........c.c.....',
+      '...............g................',
+      '................................',
+      '..o.............................',
+      '#######AAAA#######AAAA####AAA###',
+      '################################',
+    ],
+    // 3 · the first gate: two plates before it, an umbrella ghost past it.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '....l...................l.......',
+      '..................H.............',
+      '..................H.......c.c...',
+      '..................H.............',
+      '..................H.............',
+      '..................H....h........',
+      '######P#####P###################',
+      '################################',
+    ],
+    // 4 · a turning wall, an oni before it and spears after it.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '..........l................l....',
+      '................|...............',
+      '...c.c..........|...............',
+      '................|.......g.......',
+      '................|...............',
+      '......w.........|.........o.....',
+      '##########AAA###########AAAA####',
+      '################################',
+    ],
+    // 5 · the second gate: its plates either side of a run of spears.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.......l.................l......',
+      '........................H.......',
+      '........................H.......',
+      '...........c.c.c........H.......',
+      '........................H.......',
+      '...h....................H....w..',
+      '########P###AAA####P############',
+      '################################',
+    ],
+    // 6 · the last turning wall, and a long corridor to the great hall.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.............l..........l.......',
+      '......|.........................',
+      '......|.....c.c.c...............',
+      '......|..................g......',
+      '......|.........................',
+      '..o...|.......w.........o.......',
+      '################################',
+      '################################',
+    ],
+    // 7 · the great hall: the gauntlet, the Wind-up Samurai, the last gate.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '......l.........l.........l.....',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.............................G..',
+      '################################',
+      '################################',
+    ],
+  ],
+};
+
 /** The run, in order: clearing the last stage starts the next lap at the first. */
-export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE, HOT_SPRING, SNOW, KITES];
+export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE, HOT_SPRING, SNOW, KITES, CASTLE];

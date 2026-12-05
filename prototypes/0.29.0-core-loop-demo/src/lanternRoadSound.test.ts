@@ -8,10 +8,12 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  CLEAR_FRAMES, LR_STAGES, PAD_PRESENT, PAD_RIGHT, createLanternRoad, stepLanternRoad, type LrCue, type LrCueKind, type LrState,
+  CLEAR_FRAMES, END_FRAMES, LR_STAGES, PAD_PRESENT, PAD_RIGHT, createLanternRoad, isTheEnd, stepLanternRoad, type LrCue, type LrCueKind,
+  type LrState,
 } from './games/lanternRoad';
 import {
-  LR_CLEAR_JINGLE_FRAMES, LR_FX, LR_STAGE_THEMES, LR_TUNES, createLanternRoadSound, tuneFor, tuneSteps, type LrSoundChip,
+  LR_CLEAR_JINGLE_FRAMES, LR_END_TUNE_FRAMES, LR_FX, LR_STAGE_THEMES, LR_TUNES, createLanternRoadSound, tuneFor, tuneSteps,
+  type LrSoundChip,
 } from './lanternRoadSound';
 
 /** `frames` frames of `s`, with `cues` on the first: the two channels. */
@@ -33,6 +35,7 @@ const SNOW_AT = LR_STAGES.findIndex((lv) => lv.id === 'snow');
 const RIVER_AT = LR_STAGES.findIndex((lv) => lv.id === 'river');
 const GROVE_AT = LR_STAGES.findIndex((lv) => lv.id === 'grove');
 const KITES_AT = LR_STAGES.findIndex((lv) => lv.id === 'kites');
+const CASTLE_AT = LR_STAGES.findIndex((lv) => lv.id === 'castle');
 const peak = (xs: readonly number[]): number => xs.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
 const rms = (xs: readonly number[]): number => Math.sqrt(xs.reduce((a, x) => a + x * x, 0) / Math.max(1, xs.length));
 const cue = (kind: LrCueKind, x = 256): LrCue => ({ kind, x });
@@ -42,6 +45,13 @@ const effectsOnly = (rate = 48000): LrSoundChip => createLanternRoadSound(rate, 
 /** A state on the STAGE CLEAR card, `left` frames of it to go. */
 const onCard = (left = CLEAR_FRAMES): LrState => {
   const s = createLanternRoad(1);
+  s.phase = 'clear';
+  s.phaseT = left;
+  return s;
+};
+/** A state on THE END's card, the castle cleared, `left` frames of it to go. */
+const onTheEnd = (left = END_FRAMES): LrState => {
+  const s = createLanternRoad(1, CASTLE_AT);
   s.phase = 'clear';
   s.phaseT = left;
   return s;
@@ -221,7 +231,7 @@ describe('the sound chip', () => {
   });
 
   it('plays each stage\'s own theme, on the game\'s clock, and the boss\'s as its boss comes', () => {
-    expect(LR_STAGES.map((lv) => LR_STAGE_THEMES[lv.id])).toEqual(['road', 'town', 'river', 'grove', 'spring', 'snow', 'kites']);
+    expect(LR_STAGES.map((lv) => LR_STAGE_THEMES[lv.id])).toEqual(['road', 'town', 'river', 'grove', 'spring', 'snow', 'kites', 'castle']);
     const river = createLanternRoad(1, RIVER_AT);
     expect(tuneFor(river)).toBe('river');
     const length = tuneSteps(LR_TUNES.river) * LR_TUNES.river.step;
@@ -287,6 +297,59 @@ describe('the sound chip', () => {
     }
   });
 
+  it('plays the castle\'s ticking march inside, the Great Lantern\'s for its brass copies, and the samurai\'s own for the last guard', () => {
+    const castle = createLanternRoad(1, CASTLE_AT);
+    expect(tuneFor(castle)).toBe('castle');
+    expect(rms(render(createLanternRoadSound(48000), castle, 30).left)).toBeGreaterThan(0.01);
+    expect(castle.boss.kind).not.toBe('samurai');
+    castle.boss.stage = 'enter';
+    expect(tuneFor(castle)).toBe('boss');
+    castle.boss.stage = 'dying';
+    expect(tuneFor(castle)).toBeNull();
+    castle.boss.kind = 'samurai';
+    castle.boss.stage = 'enter';
+    expect(tuneFor(castle)).toBe('samurai');
+    const guard = render(createLanternRoadSound(48000), castle, 30);
+    expect(rms(guard.left)).toBeGreaterThan(0.02);
+    castle.boss.stage = 'fight';
+    expect(tuneFor(castle)).toBe('samurai');
+    // It starts at the top as the samurai comes, like the Great Lantern's.
+    const lantern = createLanternRoad(1);
+    lantern.boss.stage = 'enter';
+    expect(guard.left).not.toEqual(render(createLanternRoadSound(48000), lantern, 30).left);
+    castle.boss.stage = 'done';
+    expect(tuneFor(castle)).toBeNull();
+  });
+
+  it('plays THE END once through on the last card, on its clock, and nothing after', () => {
+    const end = onTheEnd();
+    expect(isTheEnd(end)).toBe(true);
+    expect(tuneFor(end)).toBe('end');
+    expect(tuneFor(onCard())).toBe('clear');
+    expect(LR_END_TUNE_FRAMES).toBeGreaterThan(LR_CLEAR_JINGLE_FRAMES);
+    expect(LR_END_TUNE_FRAMES).toBeLessThan(END_FRAMES);
+    const chip = createLanternRoadSound(48000);
+    const tune = render(chip, end, LR_END_TUNE_FRAMES);
+    expect(rms(tune.left)).toBeGreaterThan(0.02);
+    expect(peak(render(chip, end, END_FRAMES - LR_END_TUNE_FRAMES).left)).toBe(0);
+    // A page that first sees the card with 100 frames of it gone comes in
+    // 100 frames into the tune, and goes quiet when the others do.
+    const late = createLanternRoadSound(48000);
+    expect(rms(render(late, onTheEnd(END_FRAMES - 100), LR_END_TUNE_FRAMES - 100).left)).toBeGreaterThan(0.02);
+    expect(peak(render(late, onTheEnd(END_FRAMES - LR_END_TUNE_FRAMES), 20).left)).toBe(0);
+    // With fewer frames left than the tune has, it is already over.
+    expect(peak(render(createLanternRoadSound(48000), onTheEnd(END_FRAMES - LR_END_TUNE_FRAMES - 1), 20).left)).toBe(0);
+  });
+
+  it('strikes the castle\'s sounds: a wall going round, a plate, a portcullis, spears, the samurai\'s step, key and blade', () => {
+    for (const kind of ['spin', 'plate', 'shut', 'spear', 'clank', 'wind', 'slash'] as const) {
+      const s = createLanternRoad(1, CASTLE_AT);
+      const out = render(createLanternRoadSound(48000), s, 4, [cue(kind)]);
+      const quiet = render(createLanternRoadSound(48000), s, 4);
+      expect(rms(out.left) + rms(out.right), kind).toBeGreaterThan(rms(quiet.left) + rms(quiet.right));
+    }
+  });
+
   it('plays the town\'s theme in a town, where no boss ever comes', () => {
     const town = createLanternRoad(1, TOWN_AT);
     expect(tuneFor(town)).toBe('town');
@@ -297,12 +360,15 @@ describe('the sound chip', () => {
 
   it('loops the stages\' themes and the bosses\', and not the jingle', () => {
     for (const [id, loops] of [
-      ['road', true], ['town', true], ['river', true], ['grove', true], ['spring', true], ['snow', true], ['kites', true], ['boss', true], ['clear', false],
+      ['road', true], ['town', true], ['river', true], ['grove', true], ['spring', true], ['snow', true], ['kites', true], ['castle', true],
+      ['boss', true], ['samurai', true], ['clear', false], ['end', false],
     ] as const) {
       const at = id === 'river' ? RIVER_AT : id === 'town' ? TOWN_AT : id === 'grove' ? GROVE_AT : id === 'spring' ? SPRING_AT
-        : id === 'snow' ? SNOW_AT : id === 'kites' ? KITES_AT : 0;
-      const s = id === 'clear' ? onCard() : createLanternRoad(1, at);
-      if (id === 'boss') s.boss.stage = 'fight';
+        : id === 'snow' ? SNOW_AT : id === 'kites' ? KITES_AT : id === 'castle' || id === 'samurai' ? CASTLE_AT : 0;
+      const s = id === 'clear' ? onCard() : id === 'end' ? onTheEnd() : createLanternRoad(1, at);
+      if (id === 'boss' || id === 'samurai') s.boss.stage = 'fight';
+      if (id === 'samurai') s.boss.kind = 'samurai';
+      expect(tuneFor(s)).toBe(id);
       const tune = LR_TUNES[id];
       const length = tuneSteps(tune) * tune.step;
       const chip = createLanternRoadSound(48000);
@@ -347,8 +413,9 @@ describe('the sound chip', () => {
         }
       }
     }
-    // Only the jingle marks a clear.
+    // Only the jingle marks a clear, and only THE END's tune the end.
     expect(LR_FX.clear).toEqual([]);
+    expect(LR_FX.end).toEqual([]);
   });
 
   it('renders the same samples for the same frames', () => {

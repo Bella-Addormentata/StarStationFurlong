@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W,
+  BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, END_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W,
   LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, PUFF_FRAMES,
   BUBBLE_FRAMES, LR_WATER_Y, LURK_FRAMES, SPOUT_FRAMES, SUB, TAG_FRAMES, WAVE_FRAMES, WET_WAIT, bossBox, checkLanternRoad, createLanternRoad,
-  enemyBox, isLedge, isSolid, isUp, levelOf, raftsOf, restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad,
+  enemyBox, isLedge, isSolid, isTheEnd, isUp, levelOf, raftsOf, restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad,
   type LrCue, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
@@ -288,7 +288,7 @@ describe('the gate', () => {
     expect(s.town.leave).toBe(-1);
   });
 
-  it('after the last stage, the first again, a lap on', () => {
+  it('after the last stage, THE END a while, then the first again, a lap on', () => {
     const last = LR_STAGES.length - 1;
     const s = createLanternRoad(3, last);
     s.enemies = [];
@@ -300,12 +300,27 @@ describe('the gate', () => {
     const p = s.players[0]!;
     p.x = (lv.gateCol - 1) * LR_TILE * SUB;
     p.y = 7 * LR_TILE * SUB;
-    run(s, 60, () => only(PAD_RIGHT));
+    const cues: LrCue[] = [];
+    for (let f = 0; f < 60 && s.phase === 'play'; f++) stepLanternRoad(s, only(PAD_RIGHT), cues);
     expect(s.phase).toBe('clear');
+    expect(isTheEnd(s)).toBe(true);
+    expect(s.phaseT).toBe(END_FRAMES);
+    expect(cues.map((c) => c.kind)).toContain('end');
+    expect(cues.map((c) => c.kind)).not.toContain('clear');
     run(s, CLEAR_FRAMES, () => only(0));
+    expect(s.stage).toBe(last);
+    run(s, END_FRAMES - CLEAR_FRAMES, () => only(0));
+    expect(isTheEnd(s)).toBe(false);
     expect(s.stage).toBe(0);
     expect(s.laps).toBe(1);
     expect(s.boss.kind).toBe('lantern');
+  });
+
+  it('any other stage\'s card is not THE END', () => {
+    const s = createLanternRoad(3, 0);
+    s.phase = 'clear';
+    s.phaseT = CLEAR_FRAMES;
+    expect(isTheEnd(s)).toBe(false);
   });
 
   it('opens for a moment before the card, even with the group already under it', () => {

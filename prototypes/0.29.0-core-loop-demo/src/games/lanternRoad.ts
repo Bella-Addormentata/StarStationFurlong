@@ -85,9 +85,9 @@
  * page that joins late hears nothing of what happened before it.
  */
 
-import { LR_STAGE_MAPS, type LrBossKind, type LrStageId, type LrStageMap } from './lanternRoadMaps';
+import { LR_STAGE_MAPS, type LrBossKind, type LrGauntletBoss, type LrStageId, type LrStageMap } from './lanternRoadMaps';
 
-export type { LrBossKind, LrStageId } from './lanternRoadMaps';
+export type { LrBossKind, LrGauntletBoss, LrStageId } from './lanternRoadMaps';
 
 // ── The picture and the units ────────────────────────────────────────────────
 
@@ -101,7 +101,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 8;
+export const LR_REV = 9;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -160,6 +160,8 @@ const EDGE = 4;
 const WAKE_MARGIN = 64;
 /** Frames the STAGE CLEAR card stays up before the next stage starts. */
 export const CLEAR_FRAMES = 360;
+/** After the last stage, THE END is up this long before the next lap. */
+export const END_FRAMES = 600;
 /** Frames a stage's name card shows over the start of its play. */
 export const INTRO_FRAMES = 150;
 const CLEAR_BONUS = 1000;
@@ -202,6 +204,29 @@ export interface LrSpot {
   y: number;
   /** The gear sold there (its LR_GEAR bit), else 0. */
   gear: number;
+}
+
+/** A turning wall (the castle's): its column, and its rows top to bottom. */
+export interface LrRevolver {
+  col: number;
+  top: number;
+  bottom: number;
+}
+
+/** A portcullis (the castle's): its column and rows, and the plates (tiles)
+ *  of its stretch that open it. */
+export interface LrDoor {
+  col: number;
+  top: number;
+  bottom: number;
+  plates: readonly { col: number; row: number }[];
+}
+
+/** A run of spears in the floor: its first and last columns, and its row. */
+export interface LrSpearRun {
+  col: number;
+  end: number;
+  row: number;
 }
 
 /** A stage as the engine reads it. */
@@ -250,6 +275,17 @@ export interface LrLevel {
   windy: boolean;
   /** Up in the sky on kites (Kite Flight): everyone flies (stepFlyer). */
   flight: boolean;
+  /** The castle's turning walls, left to right (their turns: LrState.spins). */
+  revolvers: readonly LrRevolver[];
+  /** The castle's portcullises, left to right (how long each stays open:
+   *  LrState.gates). */
+  doors: readonly LrDoor[];
+  /** Runs of spears in the floor, left to right (spearPhase). */
+  spears: readonly LrSpearRun[];
+  /** Who comes, one after another, once the group reaches the last
+   *  picture: a gauntlet's guardians, then the stage's own boss. None in a
+   *  town. */
+  lineup: readonly LrGauntletBoss[];
 }
 
 function compileStage(def: LrStageMap, index: number): LrLevel {
@@ -306,11 +342,49 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
       for (let row = 0; row < LR_ROWS; row++) if (map[row]![col] === 'S') lamps.push(col * LR_TILE + (LR_TILE >> 1));
     }
   }
+  // The castle's works: turning walls and portcullises (columns of | and
+  // H; a portcullis is opened by the plates of its stretch), and runs of
+  // spears in the floor.
+  const revolvers: LrRevolver[] = [];
+  const doors: LrDoor[] = [];
+  const stretch = LR_VIEW_W / LR_TILE;
+  for (let col = 0; col < cols; col++) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      const c = map[row]![col];
+      if ((c !== '|' && c !== 'H') || map[row - 1]?.[col] === c) continue;
+      let bottom = row;
+      while (map[bottom + 1]?.[col] === c) bottom++;
+      if (c === '|') {
+        revolvers.push({ col, top: row, bottom });
+        continue;
+      }
+      const from = col - (col % stretch);
+      const plates: { col: number; row: number }[] = [];
+      for (let k = from; k < Math.min(cols, from + stretch); k++) {
+        for (let r = 0; r < LR_ROWS; r++) if (map[r]![k] === 'P') plates.push({ col: k, row: r });
+      }
+      doors.push({ col, top: row, bottom, plates });
+    }
+  }
+  const spears: LrSpearRun[] = [];
+  for (let row = 0; row < LR_ROWS; row++) {
+    const line = map[row]!;
+    for (let col = 0; col < cols; col++) {
+      if (line[col] !== 'A' || line[col - 1] === 'A') continue;
+      let end = col;
+      while (line[end + 1] === 'A') end++;
+      spears.push({ col, end, row });
+    }
+  }
+  spears.sort((a, b) => a.col - b.col || a.row - b.row);
+  const lineup: LrGauntletBoss[] = def.boss
+    ? [...(def.gauntlet ?? []), { kind: def.boss, name: def.bossName, line: def.bossLine }]
+    : [];
   return {
     id: def.id, kind: def.kind, index, number, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName,
     bossLine: def.bossLine, scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts,
     rapids, spots, course: start >= 0 && end > start ? { start, end } : null, dark: def.dark, lamps, windy: def.windy,
-    flight: def.flight,
+    flight: def.flight, revolvers, doors, spears, lineup,
   };
 }
 
@@ -413,11 +487,13 @@ export const levelOf = (s: LrState): LrLevel => LR_STAGES[s.stage]!;
 
 const at = (lv: LrLevel, col: number, row: number): string => lv.map[row]?.[col] ?? '.';
 
-/** Walls and the ground (and ice): nothing passes. Off either end of the stage too. */
+/** Walls and the ground (and ice; the castle's turning walls, its spear
+ *  floors and its plates): nothing passes. Off either end of the stage too.
+ *  A shut portcullis is a wall as well, but that's the state's (shutOut). */
 export function isSolid(lv: LrLevel, col: number, row: number): boolean {
   if (col < 0 || col >= lv.cols) return true;
   const c = at(lv, col, row);
-  return c === '#' || c === 'B' || c === '_';
+  return c === '#' || c === 'B' || c === '_' || c === '|' || c === 'A' || c === 'P';
 }
 
 /** Ice: solid, and slippery underfoot. */
@@ -554,11 +630,15 @@ export type LrBossMove =
   /** The Snow Daruma's (and 'dazed'): */
   | 'stand' | 'throw' | 'tuck' | 'roll' | 'blizzard'
   /** The Thunder Drummer's (and 'dazed'): */
-  | 'float' | 'beat' | 'zap' | 'rain';
+  | 'float' | 'beat' | 'zap' | 'rain'
+  /** The Wind-up Samurai's ('dazed': its spring run down): */
+  | 'march' | 'raise' | 'slash' | 'wind';
 
 /** The stage's boss: the Great Lantern at the shrine, the River Lord in
  *  the deep pool, the Old Tanuki in the bamboo's clearing, the Snow Daruma
- *  on the summit, the Thunder Drummer in the storm's eye. */
+ *  on the summit, the Thunder Drummer in the storm's eye; in the castle's
+ *  great hall, brass copies of three of them one after another, then the
+ *  Wind-up Samurai (LrLevel.lineup). */
 export interface LrBoss {
   kind: LrBossKind;
   /** Waiting for the group, coming, fighting, going down, gone. */
@@ -589,14 +669,19 @@ export interface LrBoss {
    *  the kettles go out in and which fake swaps with it (bits 0-3), and the
    *  fakes knocked over (bits 4 and 5). 0 otherwise. */
   trick: number;
+  /** Which of the stage's lineup it is (LrLevel.lineup): 0 but in the
+   *  castle's gauntlet. */
+  order: number;
 }
 
 /** The Great Lantern's fire in the air, the flames where it lands, a slam's
  *  shock waves, the River Lord's bubbles rolling along the deck, a snow
  *  spirit's frosty breath, the Snow Daruma's snowballs and icicles, a
- *  tengu's gale and leaves, and the Thunder Drummer's sparks and bolts. */
+ *  tengu's gale and leaves, the Thunder Drummer's sparks and bolts, and the
+ *  Wind-up Samurai's blade running along the floor. */
 export interface LrShot {
-  kind: 'fire' | 'flame' | 'wave' | 'bubble' | 'frost' | 'snowball' | 'icicle' | 'gale' | 'leaf' | 'spark' | 'bolt';
+  kind: 'fire' | 'flame' | 'wave' | 'bubble' | 'frost' | 'snowball' | 'icicle' | 'gale' | 'leaf' | 'spark' | 'bolt'
+    | 'blade';
   /** Top-left, in SUB. */
   x: number;
   y: number;
@@ -670,6 +755,13 @@ export interface LrState {
    *  the coming or blowing gust goes. */
   gust: number;
   gustDir: 1 | -1;
+  /** In the castle: frames each portcullis (LrLevel.doors) is held up for
+   *  yet (0: it drops), how far up each is (GATE_LIFT: all the way, and out
+   *  of the way), and frames each turning wall (LrLevel.revolvers) has left
+   *  of its turn. */
+  gates: number[];
+  lifts: number[];
+  spins: number[];
 }
 
 // ── Cues: what a frame did that makes a sound ────────────────────────────────
@@ -709,8 +801,12 @@ export type LrCueKind =
   /** In the sky: a crow turns at someone; a tengu waves its fan; lightning
    *  strikes (a cloud's or the Thunder Drummer's); its beam goes off. */
   | 'caw' | 'fan' | 'thunder' | 'zap'
-  /** The road is cleared. */
-  | 'clear';
+  /** In the castle: a turning wall spins; a plate goes down underfoot; a
+   *  portcullis drops shut; spears thrust up; the Wind-up Samurai's step,
+   *  its key winding it back up, its blade. */
+  | 'spin' | 'plate' | 'shut' | 'spear' | 'clank' | 'wind' | 'slash'
+  /** The road is cleared; the run's last stage is (THE END). */
+  | 'clear' | 'end';
 
 export interface LrCue {
   kind: LrCueKind;
@@ -967,7 +1063,11 @@ function nextRandom(s: LrState): number {
 
 // ── A new road ───────────────────────────────────────────────────────────────
 
-function spawnEnemies(lv: LrLevel): LrEnemy[] {
+/** Every yokai on a stage where the map puts it; from the second lap on,
+ *  each takes another hit (two from the third), but for an icicle or a
+ *  thundercloud. */
+function spawnEnemies(lv: LrLevel, laps = 0): LrEnemy[] {
+  const tougher = Math.min(2, laps);
   const out: LrEnemy[] = [];
   for (let row = 0; row < LR_ROWS; row++) {
     for (let col = 0; col < lv.cols; col++) {
@@ -985,7 +1085,8 @@ function spawnEnemies(lv: LrLevel): LrEnemy[] {
         : kind === 'tanuki' || isSkyKind(kind) ? row * TILE_SUB + ((TILE_SUB - box.h) >> 1)
         : kind === 'icicle' ? row * TILE_SUB : (row + 1) * TILE_SUB - box.h;
       out.push({
-        kind, x, y, vx: 0, vy: 0, face: -1, ground: false, hp: box.hp, stun: 0, dying: 0, gone: false,
+        kind, x, y, vx: 0, vy: 0, face: -1, ground: false,
+        hp: box.hp + (kind === 'icicle' || kind === 'cloud' ? 0 : tougher), stun: 0, dying: 0, gone: false,
         t: kind === 'icicle' ? 0 : (col * 7 + row * 13) & 63, homeY: y, wet,
       });
     }
@@ -1041,6 +1142,9 @@ export function createLanternRoad(seed: number, stage = 0): LrState {
     stars: [],
     gust: 0,
     gustDir: -1,
+    gates: lv.doors.map(() => 0),
+    lifts: lv.doors.map(() => 0),
+    spins: lv.revolvers.map(() => 0),
   };
 }
 
@@ -1055,7 +1159,7 @@ export function safeSpot(lv: LrLevel, px: number): { x: number; y: number } {
     if (col < 0 || col >= lv.cols) continue;
     for (let row = 2; row < LR_ROWS; row++) {
       if ((isSolid(lv, col, row) || isLedge(lv, col, row)) && !isSolid(lv, col, row - 1) && !isSolid(lv, col, row - 2)
-        && !isLedge(lv, col, row - 1)) {
+        && !isLedge(lv, col, row - 1) && at(lv, col, row - 1) !== 'H') {
         return { x: col * TILE_SUB + ((TILE_SUB - PLAYER_W) >> 1), y: row * TILE_SUB - PLAYER_H };
       }
     }
@@ -1300,10 +1404,15 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     } else if (p.swing > 0 && --p.swing === 0) {
       p.cool = SWING_COOL;
     }
-    // UP at a stall (in a town): buy, rest, draw a fortune, join the race.
-    if (pressed & PAD_UP && p.ground && !knocked) useSpot(s, seat);
+    // UP at a turning wall (in the castle) spins it; at a stall (in a
+    // town): buy, rest, draw a fortune, join the race.
+    if (pressed & PAD_UP && p.ground && !knocked && !(lv.revolvers.length > 0 && spinWall(s, lv, seat))) {
+      useSpot(s, seat);
+    }
   }
 
+  const fromX = p.x;
+  const onBefore = lv.doors.length > 0 && onAnyPlate(lv, p);
   if (!frozen) {
     p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
     // The squirrel cape: A held on the way down is a glide.
@@ -1325,6 +1434,11 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   } else if (p.x > maxX) {
     p.x = maxX;
     if (p.vx > 0) p.vx = 0;
+  }
+  // A portcullis that's down stops them; a plate clicks down underfoot.
+  if (lv.doors.length > 0) {
+    if (shutOut(s, lv, p, PLAYER_W, PLAYER_H, fromX)) p.vx = 0;
+    if (!onBefore && onAnyPlate(lv, p)) cue('plate', p.x);
   }
   // Into the river or a gap between roofs: a heart, and back on solid
   // ground (out of any ice).
@@ -1730,8 +1844,10 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     }
   }
   const prevFeet = e.y + box.h;
+  const fromX = e.x;
   if (moveX(lv, e, box.w, box.h, e.vx) && e.stun === 0) e.face = e.face > 0 ? -1 : 1;
   moveY(lv, e, box.w, box.h, e.vy, false);
+  if (lv.doors.length > 0 && shutOut(s, lv, e, box.w, box.h, fromX) && e.stun === 0) e.face = e.face > 0 ? -1 : 1;
   if (lv.rafts.length > 0 && !e.ground) landOnRafts(raftsOf(s), e, box.w, box.h, prevFeet);
   if (sunk(lv, e.y, box.h)) {
     // A kappa knocked into the river swims off to try again; the rest are gone.
@@ -2188,7 +2304,7 @@ export const BOSS_DYING_FRAMES = 150;
  *  can go through, even a group already standing under it. */
 export const GATE_OPEN_FRAMES = 60;
 /** Every player on the road gets this when it goes down. */
-const BOSS_BONUS = 3000;
+export const BOSS_BONUS = 3000;
 export const DAZED_FRAMES = 150;
 const MAX_SHOTS = 16;
 const WAVE_SPEED = 40;
@@ -2338,6 +2454,37 @@ export const RAIN_FRAMES = 170;
 export const RAIN_EVERY = 14;
 const RAIN_FALL = 28;
 
+// The Wind-up Samurai: clockwork armour three ninjas tall, a great key
+// turning in its back.
+const SAMURAI_W = 40 * SUB;
+const SAMURAI_H = 72 * SUB;
+/** Where it stands once it has marched in (its middle, px across the
+ *  hall), and how far right of there it comes in from. */
+const SAMURAI_HOME_X = 380;
+const SAMURAI_WALK_IN = 160;
+/** It marches at the group MARCH_FRAMES (a clank every CLANK_EVERY frames),
+ *  stopping MARCH_STOP px short of their middle; raises its sword
+ *  RAISE_FRAMES; then slashes, and a blade runs along the floor at
+ *  SLASH_SPEED for SLASH_FLY frames (jump it). Every SLASHES slashes its
+ *  spring runs down: it slumps RUNDOWN_FRAMES (the time to beat it), then
+ *  its key winds it back up for WIND_FRAMES, turning every WIND_TURN. */
+export const MARCH_FRAMES = 130;
+const MARCH_SPEED = 10;
+const MARCH_STOP = 56;
+export const CLANK_EVERY = 26;
+export const RAISE_FRAMES = 36;
+export const SLASH_FRAMES = 30;
+const SLASH_SPEED = 48;
+export const SLASH_FLY = 120;
+export const SLASHES = 3;
+export const RUNDOWN_FRAMES = 170;
+export const WIND_FRAMES = 60;
+const WIND_TURN = 15;
+/** A gauntlet's copy going down: every player on the road gets this (and
+ *  a few mon); the stage's own boss is worth the full BOSS_BONUS. */
+export const COPY_BONUS = 1000;
+const COPY_PURSE = 2;
+
 const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   fire: { w: 8 * SUB, h: 8 * SUB },
   flame: { w: 10 * SUB, h: 12 * SUB },
@@ -2351,12 +2498,14 @@ const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   spark: { w: 10 * SUB, h: 10 * SUB },
   // From just under the score panel down to the clouds.
   bolt: { w: 12 * SUB, h: 152 * SUB },
+  blade: { w: 16 * SUB, h: 14 * SUB },
 };
 
 export function bossBox(kind: LrBossKind = 'lantern'): { w: number; h: number } {
   if (kind === 'catfish') return { w: CATFISH_W, h: CATFISH_H };
   if (kind === 'thunder') return { w: THUNDER_W, h: THUNDER_H };
   if (kind === 'snowman') return { w: SNOWMAN_W, h: SNOWMAN_H };
+  if (kind === 'samurai') return { w: SAMURAI_W, h: SAMURAI_H };
   return kind === 'tanuki' ? { w: TANUKI_W, h: TANUKI_H } : { w: BOSS_W, h: BOSS_H };
 }
 
@@ -2386,18 +2535,56 @@ const snowmanHome = (lv: LrLevel): number => (lv.arenaCam + 368) * SUB - (SNOWMA
 const thunderHome = (lv: LrLevel): number => (lv.arenaCam + THUNDER_HOME_X) * SUB - (THUNDER_W >> 1);
 const THUNDER_HOME_Y = 92 * SUB - (THUNDER_H >> 1);
 
-function newBoss(lv: LrLevel): LrBoss {
+/** Where the Wind-up Samurai stands once it has marched in: its left, SUB. */
+const samuraiHome = (lv: LrLevel): number => (lv.arenaCam + SAMURAI_HOME_X) * SUB - (SAMURAI_W >> 1);
+
+/** The stage's boss waiting for the group: the `order`th of its lineup. */
+function newBoss(lv: LrLevel, order = 0): LrBoss {
   // A town has no boss: a Great Lantern that never comes stands in.
-  const kind = lv.boss ?? 'lantern';
+  const kind = lv.lineup[order]?.kind ?? 'lantern';
   const start = kind === 'catfish' ? { move: 'lurk' as const, x: (lv.arenaCam + 224) * SUB, y: CATFISH_HIDE_Y }
     : kind === 'tanuki' ? { move: 'hop' as const, x: (lv.arenaCam + 320) * SUB - (TANUKI_W >> 1), y: -TANUKI_H }
     : kind === 'snowman' ? { move: 'stand' as const, x: snowmanHome(lv) + SNOWMAN_ROLL_IN * SUB, y: STREET_Y - SNOWMAN_H }
     : kind === 'thunder' ? { move: 'float' as const, x: thunderHome(lv), y: -THUNDER_H }
+    : kind === 'samurai' ? { move: 'march' as const, x: samuraiHome(lv) + SAMURAI_WALK_IN * SUB, y: STREET_Y - SAMURAI_H }
     : { move: 'drift' as const, x: (lv.arenaCam + 360) * SUB, y: -BOSS_H };
   return {
     kind, stage: 'wait', move: start.move, x: start.x, y: start.y, vx: 0, vy: 0,
-    hp: 0, maxHp: 0, t: 0, hurt: 0, face: -1, wob: 0, round: 0, trick: 0,
+    hp: 0, maxHp: 0, t: 0, hurt: 0, face: -1, wob: 0, round: 0, trick: 0, order,
   };
+}
+
+/** The name and line on a boss's card and bar: in a gauntlet, its own. */
+export function bossCard(lv: LrLevel, b: LrBoss): { name: string; line: string } {
+  const who = lv.lineup[b.order];
+  return who ? { name: who.name, line: who.line } : { name: lv.bossName, line: lv.bossLine };
+}
+
+/** One of a gauntlet's copies, not the stage's own boss (its last). */
+export const isCopy = (lv: LrLevel, b: LrBoss): boolean => b.order < lv.lineup.length - 1;
+
+/** Its hits: more for every player on the road and every lap (up to four);
+ *  a gauntlet's copy has half of what the stage's own boss has. */
+function bossHp(s: LrState, lv: LrLevel, order: number): number {
+  const on = s.players.filter((p) => p.on).length;
+  const hp = BOSS_HP + BOSS_HP_PER_PLAYER * Math.max(1, on) + BOSS_HP_PER_LAP * Math.min(4, s.laps);
+  return order < lv.lineup.length - 1 ? hp >> 1 : hp;
+}
+
+/** The guardian comes: the yokai flee, and its coming shakes anyone frozen
+ *  out of the ice (the snow spirits' frost blows away with them), so nobody
+ *  is frozen while the picture slides onto the arena, walking stragglers
+ *  along by its edge. */
+function enterBoss(s: LrState, lv: LrLevel): void {
+  const b = s.boss;
+  b.stage = 'enter';
+  b.t = BOSS_ENTER_FRAMES;
+  b.maxHp = bossHp(s, lv, b.order);
+  b.hp = b.maxHp;
+  for (const e of s.enemies) if (!e.gone && e.dying === 0) e.dying = DYING_FRAMES;
+  if (s.shots.some((sh) => sh.kind === 'frost')) s.shots = s.shots.filter((sh) => sh.kind !== 'frost');
+  for (let seat = 0; seat < LR_SEATS; seat++) if (isUp(s.players[seat]!) && s.players[seat]!.ice > 0) thaw(s, seat);
+  cue('boss-enter', b.x + (bossBox(b.kind).w >> 1));
 }
 
 /** The middle of the players who are up, SUB, or null. */
@@ -2441,7 +2628,6 @@ function stepBoss(s: LrState): void {
   if (!lv.boss) return;
   const b = s.boss;
   if (b.hurt > 0) b.hurt--;
-  const w = bossBox(b.kind).w;
   if (b.stage === 'wait') {
     // The group reaches the last picture (on the river, the picture brings
     // them): the yokai flee, and the guardian comes.
@@ -2449,18 +2635,7 @@ function stepBoss(s: LrState): void {
       ? s.cam >= lv.arenaCam && s.players.some(isUp)
       : s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= lv.arenaTriggerX * SUB);
     if (!here) return;
-    const on = s.players.filter((p) => p.on).length;
-    b.stage = 'enter';
-    b.t = BOSS_ENTER_FRAMES;
-    b.maxHp = BOSS_HP + BOSS_HP_PER_PLAYER * Math.max(1, on) + BOSS_HP_PER_LAP * Math.min(4, s.laps);
-    b.hp = b.maxHp;
-    for (const e of s.enemies) if (!e.gone && e.dying === 0) e.dying = DYING_FRAMES;
-    // Its coming shakes anyone frozen out of the ice, and the snow spirits'
-    // frost blows away with them: nobody is frozen while the picture slides
-    // onto the arena, walking stragglers along by its edge.
-    if (s.shots.some((sh) => sh.kind === 'frost')) s.shots = s.shots.filter((sh) => sh.kind !== 'frost');
-    for (let seat = 0; seat < LR_SEATS; seat++) if (isUp(s.players[seat]!) && s.players[seat]!.ice > 0) thaw(s, seat);
-    cue('boss-enter', b.x + (w >> 1));
+    enterBoss(s, lv);
     return;
   }
   if (b.stage === 'enter') {
@@ -2480,6 +2655,12 @@ function stepBoss(s: LrState): void {
       // Down out of the top of the sky, slowing as it comes.
       b.x = thunderHome(lv);
       b.y = THUNDER_HOME_Y - (((THUNDER_HOME_Y + THUNDER_H) * b.t * b.t) / (BOSS_ENTER_FRAMES * BOSS_ENTER_FRAMES) | 0);
+    } else if (b.kind === 'samurai') {
+      // Marching in from the right, clanking.
+      b.x = samuraiHome(lv) + ((SAMURAI_WALK_IN * SUB * b.t) / BOSS_ENTER_FRAMES | 0);
+      b.y = STREET_Y - SAMURAI_H;
+      b.face = -1;
+      if (b.t > 0 && b.t % CLANK_EVERY === 0) cue('clank', b.x + (SAMURAI_W >> 1));
     } else {
       // Up out of the pool to look at them, and back under.
       const k = BOSS_ENTER_FRAMES - b.t;
@@ -2501,6 +2682,9 @@ function stepBoss(s: LrState): void {
       } else if (b.kind === 'thunder') {
         b.y = THUNDER_HOME_Y;
         startMove(b, 'float', FLOAT_FRAMES);
+      } else if (b.kind === 'samurai') {
+        b.x = samuraiHome(lv);
+        startMove(b, 'march', MARCH_FRAMES);
       } else {
         // Its first dive is a leap.
         b.round = 1;
@@ -2522,6 +2706,12 @@ function stepBoss(s: LrState): void {
       }
     }
     if (--b.t <= 0) {
+      if (b.order + 1 < lv.lineup.length) {
+        // A gauntlet: the next of it comes.
+        s.boss = newBoss(lv, b.order + 1);
+        enterBoss(s, lv);
+        return;
+      }
       b.stage = 'done';
       b.t = GATE_OPEN_FRAMES;
       cue('gate', lv.gateCol * TILE_SUB);
@@ -2538,6 +2728,7 @@ function stepBoss(s: LrState): void {
   else if (b.kind === 'catfish') stepRiverLord(s, lv, b);
   else if (b.kind === 'tanuki') stepOldTanuki(s, lv, b);
   else if (b.kind === 'thunder') stepThunderDrummer(s, lv, b);
+  else if (b.kind === 'samurai') stepWindUpSamurai(s, lv, b);
   else stepSnowDaruma(s, lv, b);
 }
 
@@ -2968,7 +3159,8 @@ function stepStars(s: LrState): void {
     st.x += st.vx;
     st.t--;
     const row = (st.y + (STAR_H >> 1)) >> 8;
-    if (isSolid(lv, (st.vx > 0 ? st.x + STAR_W - 1 : st.x) >> 8, row)
+    const col = (st.vx > 0 ? st.x + STAR_W - 1 : st.x) >> 8;
+    if (isSolid(lv, col, row) || (lv.doors.length > 0 && shutAt(s, lv, col, row))
       || st.x + STAR_W < s.cam * SUB || st.x > (s.cam + LR_VIEW_W) * SUB) {
       st.t = 0;
       continue;
@@ -2996,8 +3188,9 @@ function stepStars(s: LrState): void {
       continue;
     }
     const body = bossBody(b);
-    // The Thunder Drummer's storm stops a star even while nothing lands.
-    const stops = bossExposed(b) || b.kind === 'thunder';
+    // The Thunder Drummer's storm stops a star even while nothing lands;
+    // so does the Wind-up Samurai's armour.
+    const stops = bossExposed(b) || b.kind === 'thunder' || b.kind === 'samurai';
     if (b.stage === 'fight' && stops && overlaps(st.x, st.y, STAR_W, STAR_H, body.x, body.y, body.w, body.h)) {
       // It lands if the boss isn't still flashing from the last blow.
       if (b.hurt === 0 && bossExposed(b)) strikeBoss(s, st.seat, st.x + (STAR_W >> 1), st.y);
@@ -3093,6 +3286,67 @@ function dropIcicle(s: LrState, lv: LrLevel): void {
     ? target.x + (PLAYER_W >> 1)
     : (lv.arenaCam + 24 + ((pick >>> 1) % (LR_VIEW_W - 48))) * SUB;
   addShot(s, { kind: 'icicle', x: x - (ice.w >> 1), y: -ice.h, vx: 0, vy: 0, t: 0 });
+}
+
+// The Wind-up Samurai marches at the group, raises its sword and slashes a
+// blade along the floor; every third slash its spring runs down and it
+// slumps (the time to beat it) until its key winds it back up. Staffs and
+// stars land but while its sword is up or coming down (stars clatter off
+// it then); its body hurts but while it's run down.
+
+function stepWindUpSamurai(s: LrState, lv: LrLevel, b: LrBoss): void {
+  const minX = (lv.arenaCam + 16) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 16) * SUB - SAMURAI_W;
+  const mid = b.x + (SAMURAI_W >> 1);
+  switch (b.move) {
+    case 'march': {
+      const centre = groupCentre(s);
+      if (centre !== null) {
+        b.face = centre < mid ? -1 : 1;
+        if (Math.abs(centre - mid) > MARCH_STOP * SUB) b.x = Math.max(minX, Math.min(maxX, b.x + b.face * MARCH_SPEED));
+      }
+      if (b.t > 0 && b.t % CLANK_EVERY === 0) cue('clank', mid);
+      if (b.t === 0) {
+        startMove(b, 'raise', RAISE_FRAMES);
+        cue('boss-shake', mid);
+      }
+      break;
+    }
+    case 'raise':
+      if (b.t === 0) {
+        startMove(b, 'slash', SLASH_FRAMES);
+        slashBlade(s, b);
+      }
+      break;
+    case 'slash':
+      if (b.t > 0) break;
+      b.round = (b.round + 1) & 0xffff;
+      if (b.round % SLASHES === 0) {
+        // Its spring has run down: it slumps where it stands.
+        startMove(b, 'dazed', RUNDOWN_FRAMES);
+        cue('boss-slam', mid);
+      } else {
+        startMove(b, 'march', MARCH_FRAMES);
+      }
+      break;
+    case 'dazed':
+      if (b.t === 0) startMove(b, 'wind', WIND_FRAMES);
+      break;
+    case 'wind':
+      if (b.t % WIND_TURN === 0) cue('wind', mid);
+      if (b.t === 0) startMove(b, 'march', MARCH_FRAMES);
+      break;
+    default:
+      startMove(b, 'march', MARCH_FRAMES);
+  }
+}
+
+/** Its blade, off its sword along the floor the way it faces. */
+function slashBlade(s: LrState, b: LrBoss): void {
+  const blade = SHOT_BOX.blade;
+  const x = b.face > 0 ? b.x + SAMURAI_W : b.x - blade.w;
+  addShot(s, { kind: 'blade', x, y: STREET_Y - blade.h, vx: b.face * SLASH_SPEED, vy: 0, t: SLASH_FLY });
+  cue('slash', x);
 }
 
 // The Thunder Drummer floats level with the group, swaying, and throws
@@ -3224,13 +3478,14 @@ export function thunderBeam(s: LrState): { x: number; y: number; w: number; h: n
 /** Can a staff reach it, and does its body hurt? */
 function bossExposed(b: LrBoss): boolean {
   if (b.kind === 'tanuki') return b.move === 'dazed';
+  if (b.kind === 'samurai') return b.move !== 'raise' && b.move !== 'slash';
   if (b.kind === 'thunder') return b.move !== 'beat' && b.move !== 'rain';
   if (b.kind === 'snowman') return b.move !== 'tuck' && b.move !== 'roll';
   return b.kind === 'lantern' || b.y < CATFISH_EXPOSED_Y;
 }
 
 function bossHurts(b: LrBoss): boolean {
-  if (b.kind === 'lantern' || b.kind === 'thunder') return b.move !== 'dazed';
+  if (b.kind === 'lantern' || b.kind === 'thunder' || b.kind === 'samurai') return b.move !== 'dazed';
   if (b.kind === 'tanuki') return b.move === 'hop' || b.move === 'drum';
   if (b.kind === 'snowman') return b.move === 'roll';
   return b.move === 'leap' || b.move === 'beach';
@@ -3346,12 +3601,14 @@ function strikeBoss(s: LrState, seat: number, x: number, y: number): void {
   b.vy = 0;
   s.shots = [];
   cue('boss-down', b.x + (box.w >> 1));
+  const copy = isCopy(levelOf(s), b);
+  const bonus = copy ? COPY_BONUS : BOSS_BONUS;
   for (let k = 0; k < LR_SEATS; k++) {
     const q = s.players[k]!;
     if (!q.on) continue;
-    q.score += BOSS_BONUS;
-    q.purse = Math.min(PURSE_MAX, q.purse + BOSS_PURSE);
-    addPop(s, q.x + (PLAYER_W >> 1), q.y, BOSS_BONUS, k);
+    q.score += bonus;
+    q.purse = Math.min(PURSE_MAX, q.purse + (copy ? COPY_PURSE : BOSS_PURSE));
+    addPop(s, q.x + (PLAYER_W >> 1), q.y, bonus, k);
   }
 }
 
@@ -3791,7 +4048,7 @@ function startStage(s: LrState, stage: number): void {
   s.intro = INTRO_FRAMES;
   s.cam = 0;
   s.camSub = 0;
-  s.enemies = spawnEnemies(lv);
+  s.enemies = spawnEnemies(lv, s.laps);
   s.items = spawnItems(lv);
   s.pops = [];
   s.puffs = [];
@@ -3802,6 +4059,9 @@ function startStage(s: LrState, stage: number): void {
   s.stars = [];
   s.gust = 0;
   s.gustDir = -1;
+  s.gates = lv.doors.map(() => 0);
+  s.lifts = lv.doors.map(() => 0);
+  s.spins = lv.revolvers.map(() => 0);
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     // A paper scoop doesn't leave the tub.
@@ -3821,6 +4081,9 @@ function startStage(s: LrState, stage: number): void {
  * the frame did that makes a sound is pushed onto `sounds`, if given; the
  * state is the same either way.
  */
+/** THE END: the card after the run's last stage. */
+export const isTheEnd = (s: LrState): boolean => s.phase === 'clear' && s.stage === LR_STAGES.length - 1;
+
 export function stepLanternRoad(s: LrState, pads: readonly number[], sounds?: LrCue[]): void {
   const outer = cues;
   cues = sounds ?? null;
@@ -3863,6 +4126,7 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   if (before) carryRiders(s, before);
   stepWind(s, lv);
   for (let seat = 0; seat < LR_SEATS; seat++) stepPlayer(s, seat, (pads[seat] ?? 0) & 0xff);
+  if (lv.doors.length > 0 || lv.revolvers.length > 0 || lv.spears.length > 0) stepCastle(s, lv);
   stepCamera(s);
   for (const e of s.enemies) stepEnemy(s, e);
   stepBoss(s);
@@ -3888,8 +4152,9 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   // the stage is cleared.
   const gateX = (lv.gateCol * TILE_SUB) + (TILE_SUB >> 1);
   if (s.boss.stage === 'done' && s.boss.t === 0 && s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= gateX)) {
+    const last = s.stage === LR_STAGES.length - 1;
     s.phase = 'clear';
-    s.phaseT = CLEAR_FRAMES;
+    s.phaseT = last ? END_FRAMES : CLEAR_FRAMES;
     for (let seat = 0; seat < LR_SEATS; seat++) {
       const p = s.players[seat]!;
       if (!p.on) continue;
@@ -3897,7 +4162,7 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
       p.vx = 0;
       p.swing = 0;
     }
-    cue('clear', gateX);
+    cue(last ? 'end' : 'clear', gateX);
   }
 }
 
@@ -3922,6 +4187,192 @@ function lightLamps(s: LrState, lv: LrLevel): void {
       addPop(s, x * SUB, STREET_Y - 36 * SUB, LAMP_POINTS, seat);
       cue('light', x * SUB);
       break;
+    }
+  }
+}
+
+// ── The Clockwork Castle ─────────────────────────────────────────────────────
+//
+// Turning walls: UP beside one, on the floor, and it spins round, taking
+// whoever leans on it (either side) through to its other side. Portcullises:
+// up while enough of their stretch's plates are stood on (two; one with only
+// one player left this side of it) and a while after, and never down on
+// anyone. Runs of spears thrust up out of their floors in turn.
+
+/** How near a turning wall's face counts as leaning on it, px. */
+const SPIN_REACH = 4;
+/** Frames a turning wall takes to go round (nobody can turn it meanwhile). */
+export const SPIN_FRAMES = 24;
+/** Frames a portcullis stays up once its plates are let go. */
+export const GATE_HOLD = 300;
+/** Frames it takes to wind all the way up (until then it's in the way),
+ *  and how much of that it drops a frame. */
+export const GATE_LIFT = 20;
+const GATE_DROP = 4;
+/** A run of spears: down, then rattling SPEAR_WARN frames, then up
+ *  SPEAR_UP frames, every SPEAR_PERIOD; each run SPEAR_STAGGER frames
+ *  further into its turn than the one before it. How high they reach out
+ *  of the floor, SUB. */
+export const SPEAR_PERIOD = 150;
+export const SPEAR_WARN = 30;
+export const SPEAR_UP = 36;
+export const SPEAR_STAGGER = 50;
+export const SPEAR_H = 20 * SUB;
+
+export type LrSpearPhase = 'down' | 'warn' | 'up';
+
+/** Where run `i` of the stage's spears (LrLevel.spears) is in its turn, and
+ *  how many frames it has been there; `ahead` frames from now, to look
+ *  ahead (they keep time with the game's frame count, nothing else). */
+export function spearPhase(s: LrState, i: number, ahead = 0): { phase: LrSpearPhase; t: number } {
+  const k = (s.frame + ahead + i * SPEAR_STAGGER) % SPEAR_PERIOD;
+  if (k < SPEAR_WARN) return { phase: 'warn', t: k };
+  if (k < SPEAR_WARN + SPEAR_UP) return { phase: 'up', t: k - SPEAR_WARN };
+  return { phase: 'down', t: k - SPEAR_WARN - SPEAR_UP };
+}
+
+/** Portcullis `i` isn't all the way up: it's in the way. */
+export const gateShut = (s: LrState, i: number): boolean => (s.lifts[i] ?? 0) < GATE_LIFT;
+
+/** The turning wall (index) a player leans on, either side, or -1. */
+function wallBeside(lv: LrLevel, p: LrPlayer): number {
+  for (let i = 0; i < lv.revolvers.length; i++) {
+    const w = lv.revolvers[i]!;
+    if (p.y + PLAYER_H <= w.top * TILE_SUB || p.y >= (w.bottom + 1) * TILE_SUB) continue;
+    const left = w.col * TILE_SUB;
+    const before = left - (p.x + PLAYER_W);
+    const after = p.x - (left + TILE_SUB);
+    if ((before >= 0 && before <= SPIN_REACH * SUB) || (after >= 0 && after <= SPIN_REACH * SUB)) return i;
+  }
+  return -1;
+}
+
+/** Where a player leaning on wall `i` comes out on its other side: as far
+ *  from it as they were, SUB. */
+function roundWall(lv: LrLevel, i: number, p: LrPlayer): number {
+  const left = lv.revolvers[i]!.col * TILE_SUB;
+  const before = left - (p.x + PLAYER_W);
+  return before >= 0 ? left + TILE_SUB + before : left - (p.x - (left + TILE_SUB)) - PLAYER_W;
+}
+
+/** UP beside a turning wall, on the floor: it spins, and everyone on the
+ *  floor leaning on it goes round to its other side (unless that's out of
+ *  the picture: the group comes first). True if it turned. */
+function spinWall(s: LrState, lv: LrLevel, seat: number): boolean {
+  const p = s.players[seat]!;
+  const i = wallBeside(lv, p);
+  if (i < 0 || s.spins[i]! > 0) return false;
+  const minX = (s.cam + EDGE) * SUB;
+  const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
+  const fits = (q: LrPlayer) => {
+    const x = roundWall(lv, i, q);
+    return x >= minX && x <= maxX;
+  };
+  if (!fits(p)) return false;
+  s.spins[i] = SPIN_FRAMES;
+  cue('spin', lv.revolvers[i]!.col * TILE_SUB + (TILE_SUB >> 1));
+  for (const q of s.players) {
+    if (!isUp(q) || !q.ground || q.reel > 0 || wallBeside(lv, q) !== i || !fits(q)) continue;
+    const x = roundWall(lv, i, q);
+    q.face = x > q.x ? 1 : -1;
+    q.x = x;
+    q.vx = 0;
+  }
+  return true;
+}
+
+/** Standing on a plate (its tile's top, their middle over it). */
+const onPlate = (p: LrPlayer, plate: { col: number; row: number }): boolean =>
+  p.ground && p.y + PLAYER_H === plate.row * TILE_SUB && (p.x + (PLAYER_W >> 1)) >> 8 === plate.col;
+
+/** On any of the stage's plates. */
+const onAnyPlate = (lv: LrLevel, p: LrPlayer): boolean => lv.doors.some((d) => d.plates.some((pl) => onPlate(p, pl)));
+
+/** Out of any portcullis that's in the way, back the way the body came
+ *  (else out the nearer side). True if it was in one. */
+function shutOut(s: LrState, lv: LrLevel, b: Body, w: number, h: number, fromX: number): boolean {
+  let moved = false;
+  for (let i = 0; i < lv.doors.length; i++) {
+    if (!gateShut(s, i)) continue;
+    const d = lv.doors[i]!;
+    const x0 = d.col * TILE_SUB;
+    const x1 = x0 + TILE_SUB;
+    if (!overlaps(b.x, b.y, w, h, x0, d.top * TILE_SUB, TILE_SUB, (d.bottom + 1 - d.top) * TILE_SUB)) continue;
+    const back = fromX + w <= x0 ? true : fromX >= x1 ? false : b.x + (w >> 1) < x0 + (TILE_SUB >> 1);
+    b.x = back ? x0 - w : x1;
+    moved = true;
+  }
+  return moved;
+}
+
+/** Is this tile in a portcullis that's in the way? */
+function shutAt(s: LrState, lv: LrLevel, col: number, row: number): boolean {
+  for (let i = 0; i < lv.doors.length; i++) {
+    const d = lv.doors[i]!;
+    if (d.col === col && row >= d.top && row <= d.bottom && gateShut(s, i)) return true;
+  }
+  return false;
+}
+
+/** What portcullis `i` wants: plates stood on, two (one with only one
+ *  player this side of it, none once everyone's through); its plates
+ *  stood on now (each plate a bit, by its place in LrDoor.plates); and
+ *  whether anyone is under it. */
+export function gateWants(s: LrState, lv: LrLevel, i: number): { need: number; down: number; plates: number; under: boolean } {
+  const d = lv.doors[i]!;
+  const x0 = d.col * TILE_SUB;
+  const mid = x0 + (TILE_SUB >> 1);
+  let behind = 0;
+  let under = false;
+  for (const p of s.players) {
+    if (!isUp(p)) continue;
+    if (p.x + (PLAYER_W >> 1) < mid) behind++;
+    if (p.x < x0 + TILE_SUB && p.x + PLAYER_W > x0) under = true;
+  }
+  let down = 0;
+  let plates = 0;
+  d.plates.forEach((plate, k) => {
+    if (!s.players.some((p) => isUp(p) && onPlate(p, plate))) return;
+    down++;
+    plates |= 1 << k;
+  });
+  return { need: Math.min(2, behind), down, plates, under };
+}
+
+/** A frame of the castle's works: the walls' turns run down, each
+ *  portcullis goes up for its plates (or comes down a while after), and
+ *  the spears thrust up through whoever is over them. */
+function stepCastle(s: LrState, lv: LrLevel): void {
+  for (let i = 0; i < s.spins.length; i++) if (s.spins[i]! > 0) s.spins[i]!--;
+  for (let i = 0; i < lv.doors.length; i++) {
+    const mid = lv.doors[i]!.col * TILE_SUB + (TILE_SUB >> 1);
+    const { need, down, under } = gateWants(s, lv, i);
+    if (need > 0 && down >= need) {
+      if (s.gates[i] === 0 && s.lifts[i] === 0) cue('gate', mid);
+      s.gates[i] = GATE_HOLD;
+    } else if (s.gates[i]! > 0 && !under) {
+      s.gates[i]!--;
+    }
+    if (s.gates[i]! > 0) {
+      s.lifts[i] = Math.min(GATE_LIFT, s.lifts[i]! + 1);
+    } else if (s.lifts[i]! > 0 && !under) {
+      s.lifts[i] = Math.max(0, s.lifts[i]! - GATE_DROP);
+      if (s.lifts[i] === 0) cue('shut', mid);
+    }
+  }
+  for (let i = 0; i < lv.spears.length; i++) {
+    const run = lv.spears[i]!;
+    const { phase, t } = spearPhase(s, i);
+    if (phase !== 'up') continue;
+    const x0 = run.col * TILE_SUB;
+    const x1 = (run.end + 1) * TILE_SUB;
+    if (t === 0 && x1 > (s.cam - 16) * SUB && x0 < (s.cam + LR_VIEW_W + 16) * SUB) cue('spear', (x0 + x1) >> 1);
+    const top = run.row * TILE_SUB - SPEAR_H;
+    for (const p of s.players) {
+      if (!isUp(p) || p.hurt > 0) continue;
+      if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, x0 + 2 * SUB, top, x1 - x0 - 4 * SUB, SPEAR_H)) continue;
+      // Thrown up and off them, toward the nearer end of the run.
+      hurtPlayer(p, p.x + (PLAYER_W >> 1) > (x0 + x1) >> 1);
     }
   }
 }
@@ -3994,17 +4445,21 @@ const BOSS_MOVES: Readonly<Record<LrBossKind, readonly unknown[]>> = {
   tanuki: ['hop', 'drum', 'kettle', 'dazed'],
   snowman: ['stand', 'throw', 'tuck', 'roll', 'dazed', 'blizzard'],
   thunder: ['float', 'beat', 'zap', 'rain', 'dazed'],
+  samurai: ['march', 'raise', 'slash', 'dazed', 'wind'],
 };
 
-/** The stage's boss, as a save carries it: `kind` is the stage's. */
-function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
-  if (!isObj(v) || v.kind !== kind) return false;
+/** The stage's boss, as a save carries it: its kind the one its place in
+ *  the stage's lineup says. */
+function isBoss(v: unknown, lv: LrLevel): v is LrBoss {
+  if (!isObj(v) || !isInt(v.order, 0, Math.max(0, lv.lineup.length - 1))) return false;
+  const kind = lv.lineup[v.order as number]?.kind ?? 'lantern';
+  if (v.kind !== kind) return false;
   // Its timer's top depends on the stage: the painter reads it as a fraction.
   const tMax = v.stage === 'enter' ? BOSS_ENTER_FRAMES : v.stage === 'dying' ? BOSS_DYING_FRAMES
     : v.stage === 'done' ? GATE_OPEN_FRAMES
     : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES, HOP_WAIT, DRUM_FRAMES,
       KETTLE_FRAMES, STAND_FRAMES, THROW_FRAMES, TUCK_FRAMES, ROLL_FRAMES, BLIZZARD_FRAMES, FLOAT_FRAMES, BEAT_FRAMES,
-      ZAP_FRAMES, RAIN_FRAMES);
+      ZAP_FRAMES, RAIN_FRAMES, MARCH_FRAMES, RAISE_FRAMES, SLASH_FRAMES, RUNDOWN_FRAMES, WIND_FRAMES);
   return BOSS_STAGES.includes(v.stage) && BOSS_MOVES[kind].includes(v.move)
     && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff) && isInt(v.maxHp, 0, 999)
     && isInt(v.hp, 0, v.maxHp as number)
@@ -4013,12 +4468,14 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
     && ((v.trick as number) & 15) >> 1 < KETTLE_ORDERS.length;
 }
 
-const SHOT_KINDS: readonly unknown[] = ['fire', 'flame', 'wave', 'bubble', 'frost', 'snowball', 'icicle', 'gale', 'leaf', 'spark', 'bolt'];
+const SHOT_KINDS: readonly unknown[] = [
+  'fire', 'flame', 'wave', 'bubble', 'frost', 'snowball', 'icicle', 'gale', 'leaf', 'spark', 'bolt', 'blade',
+];
 
 /** How long each kind of shot lasts at most (0: lobbed, 0 in the air). */
 const SHOT_FRAMES: Readonly<Record<LrShot['kind'], number>> = {
   fire: 0, flame: FLAME_FRAMES, wave: WAVE_FRAMES, bubble: BUBBLE_FRAMES, frost: FROST_FRAMES, snowball: 0, icicle: 0,
-  gale: GALE_FRAMES, leaf: LEAF_FRAMES, spark: SPARK_FRAMES, bolt: BOLT_WARN + BOLT_STRIKE,
+  gale: GALE_FRAMES, leaf: LEAF_FRAMES, spark: SPARK_FRAMES, bolt: BOLT_WARN + BOLT_STRIKE, blade: SLASH_FLY,
 };
 
 function isShot(v: unknown): v is LrShot {
@@ -4041,15 +4498,19 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   if (!isObj(raw)) return null;
   const s = raw;
   if (s.v !== LR_REV || !isInt(s.frame, 0, 0xffffffff) || (s.phase !== 'play' && s.phase !== 'clear')
-    || !isInt(s.phaseT, 0, CLEAR_FRAMES) || !isInt(s.laps, 0, 0xffffff)
+    || !isInt(s.phaseT, 0, Math.max(CLEAR_FRAMES, END_FRAMES)) || !isInt(s.laps, 0, 0xffffff)
     || !isInt(s.stage, 0, LR_STAGES.length - 1) || !isInt(s.intro, 0, INTRO_FRAMES)
     || !isInt(s.cam, 0, LR_STAGES[s.stage as number]!.w - LR_VIEW_W) || !isInt(s.camSub, 0, SUB - 1)
     || !isInt(s.rng)) return null;
   const lv = LR_STAGES[s.stage as number]!;
   if (!Array.isArray(s.players) || s.players.length !== LR_SEATS || !s.players.every(isPlayer)) return null;
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
-  if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss ?? 'lantern') || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
+  if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv) || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
   if (!isTown(s.town) || !isInt(s.lit, 0, 2 ** lv.lamps.length - 1)) return null;
   if (!listOf(s.stars, isStar, LR_SEATS * KITE_STARS) || !isInt(s.gust, 0, GUST_PERIOD - 1) || !isFace(s.gustDir)) return null;
+  // The castle's works: one count for each of its portcullises and turning walls.
+  const counts = (v: unknown, n: number, hi: number) => Array.isArray(v) && v.length === n && v.every((t) => isInt(t, 0, hi));
+  if (!counts(s.gates, lv.doors.length, GATE_HOLD) || !counts(s.lifts, lv.doors.length, GATE_LIFT)
+    || !counts(s.spins, lv.revolvers.length, SPIN_FRAMES)) return null;
   return s as unknown as LrState;
 }

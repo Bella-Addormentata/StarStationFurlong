@@ -6,15 +6,17 @@
  */
 
 import {
-  BEAM_H, BOLT_W, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT,
-  PAD_RIGHT, PAD_UP, SKY_LOW, SKY_TOP, SUB, bossBox, cloudPhase, enemyBox, isLedge, isSolid, isUp, kettleBox, kettlesOf,
-  levelOf, raftsOf, shotBox, thunderMouth, type LrPlayer, type LrState,
+  BEAM_H, BOLT_W, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT,
+  PAD_PRESENT, PAD_RIGHT, PAD_UP, SKY_LOW, SKY_TOP, SUB, bossBox, cloudPhase, enemyBox, gateShut, gateWants, isLedge,
+  isSolid, isUp, kettleBox, kettlesOf, levelOf, raftsOf, shotBox, spearPhase, thunderMouth, type LrPlayer, type LrState,
 } from './lanternRoad';
 
 /** A simple player: run right, jump at walls and gaps, swing often. At the
  *  shrine: go to the Great Lantern, face it, swing, and jump its waves. On
  *  the river: riverBot. In the grove's clearing: tanukiBot. In the sky:
- *  kiteBot. */
+ *  kiteBot. In the castle: castleWay past its works, samuraiBot against its
+ *  last guard, and between a gauntlet's guardians a wait at the hall's left
+ *  for the next. */
 export function bot(s: LrState, seat: number, f: number): number {
   const lv = levelOf(s);
   if (lv.flight) return kiteBot(s, seat, f);
@@ -25,6 +27,10 @@ export function bot(s: LrState, seat: number, f: number): number {
   if (!isUp(p)) return pad;
   const b = s.boss;
   if (b.stage === 'fight' && b.kind === 'tanuki') return tanukiBot(s, seat, f);
+  if (b.stage === 'fight' && b.kind === 'samurai') return samuraiBot(s, seat, f);
+  if (b.stage === 'enter' && lv.lineup.length > 1 || b.stage === 'dying' && b.order + 1 < lv.lineup.length) {
+    return PAD_PRESENT | walkTo(p, (lv.arenaCam + 48 + seat * 22) * SUB, 4 * SUB, (lv.arenaCam + LR_VIEW_W) * SUB);
+  }
   if (b.stage === 'fight') {
     const mid = p.x + LR_PLAYER_W / 2;
     const bossMid = b.x + bossBox().w / 2;
@@ -39,12 +45,135 @@ export function bot(s: LrState, seat: number, f: number): number {
     else if (!p.ground && p.vy < 0) pad |= PAD_A;
     return pad;
   }
+  const works = castleWay(s, seat, f);
+  if (works !== null) return works;
   const col = Math.floor((p.x + LR_PLAYER_W) / (LR_TILE * SUB));
   const feetRow = Math.floor((p.y + LR_PLAYER_H) / (LR_TILE * SUB));
   const wall = isSolid(lv, col + 1, feetRow - 1) || isSolid(lv, col + 1, feetRow - 2);
   const gap = !isSolid(lv, col + 1, feetRow) && !isLedge(lv, col + 1, feetRow) && !isSolid(lv, col + 2, feetRow + 1);
   // Hold A through the jump; let go to land and press again.
   if (p.ground && (wall || gap) && !(p.pad & PAD_A)) pad |= PAD_A;
+  else if (!p.ground && p.vy < 0) pad |= PAD_A;
+  return pad;
+}
+
+/** Past the castle's works, or null where none is in the way (then the
+ *  simple player's running and jumping does). A turning wall ahead: walk
+ *  up to it and press UP. A portcullis that's down: as many as it wants
+ *  of those still this side of it (by seat) stand on its plates, the left
+ *  one to the left plate, and the rest wait at it; once it's up, through,
+ *  a plate's holder last. Spears on the way (either way): over them only
+ *  if they'll stay down all the way over, else wait short of them, and no
+ *  swinging over them or up to them (a swing halves the pace). */
+function castleWay(s: LrState, seat: number, f: number): number | null {
+  const lv = levelOf(s);
+  if (lv.revolvers.length === 0 && lv.doors.length === 0 && lv.spears.length === 0) return null;
+  const p = s.players[seat]!;
+  const T = LR_TILE * SUB;
+  const front = p.x + LR_PLAYER_W;
+  const mid = p.x + LR_PLAYER_W / 2;
+  const swing = f % 20 === seat * 5 ? PAD_B : 0;
+  for (const w of lv.revolvers) {
+    const gap = w.col * T - front;
+    if (gap < 0 || gap > 24 * SUB || p.y + LR_PLAYER_H <= w.top * T || p.y >= (w.bottom + 1) * T) continue;
+    return PAD_PRESENT | PAD_RIGHT | (gap <= 4 * SUB && p.ground && !(p.pad & PAD_UP) ? PAD_UP : 0);
+  }
+  // Where to go: on along the road, or to a spot to stand at.
+  let goal: number | null = null;
+  let faceX = Infinity;
+  for (let i = 0; i < lv.doors.length; i++) {
+    const d = lv.doors[i]!;
+    const doorMid = d.col * T + T / 2;
+    if (mid >= doorMid) continue;
+    if (d.col * T > (s.cam + LR_VIEW_W) * SUB) break;
+    const behind = [0, 1, 2, 3].filter((k) => isUp(s.players[k]!) && s.players[k]!.x + LR_PLAYER_W / 2 < doorMid);
+    const holders = behind.slice(0, gateWants(s, lv, i).need);
+    const rank = holders.indexOf(seat);
+    const plates = [...d.plates].sort((a, c) => a.col - c.col);
+    // The left holder to the left plate; one alone to the one nearest the door.
+    const plate = rank < 0 ? undefined : plates[holders.length === 1 ? plates.length - 1 : rank];
+    const plateMid = plate ? plate.col * T + T / 2 : 0;
+    const onIt = plate !== undefined && Math.abs(plateMid - mid) <= 4 * SUB && p.ground;
+    if (!gateShut(s, i)) {
+      // Up: through it, a holder once it can get there without stopping.
+      if (onIt && !wayClear(s, p, 1, doorMid)) goal = plateMid;
+    } else if (plate) {
+      goal = plateMid;
+    } else {
+      goal = d.col * T - (12 + behind.indexOf(seat) * 14) * SUB;
+    }
+    faceX = doorMid;
+    break;
+  }
+  const dir = goal === null || goal > mid + 2 * SUB ? 1 : goal < mid - 2 * SUB ? -1 : 0;
+  // Spears between here and there.
+  for (let i = 0; i < lv.spears.length && dir !== 0; i++) {
+    const run = lv.spears[i]!;
+    const x0 = run.col * T + 2 * SUB;
+    const x1 = (run.end + 1) * T - 2 * SUB;
+    const near = dir > 0 ? x0 - front : p.x - x1;
+    const far = dir > 0 ? x1 - p.x : front - x0;
+    if (far <= 0 || near > 80 * SUB || (goal !== null && (dir > 0 ? goal < x0 : goal > x1))) continue;
+    // On them, coming up to them, or they'll wait: at a walk, no swinging.
+    if (near <= 0 || near > 40 * SUB || spearsWait(s, i, p, near, far)) return PAD_PRESENT | (dir > 0 ? PAD_RIGHT : PAD_LEFT);
+    // Too soon: stand short of them, facing them.
+    const stop = dir > 0 ? x0 - 10 * SUB - LR_PLAYER_W / 2 : x1 + 10 * SUB + LR_PLAYER_W / 2;
+    return PAD_PRESENT | walkTo(p, stop, 3 * SUB, dir > 0 ? x1 : x0) | swing;
+  }
+  if (goal === null) return null;
+  return PAD_PRESENT | walkTo(p, goal, 2 * SUB, faceX) | swing;
+}
+
+/** Will spear run `i` stay down while `p` walks `near` SUB up to it and on
+ *  `far` SUB until it's past it, at a walk (a few frames' grace either way,
+ *  for getting going)? */
+function spearsWait(s: LrState, i: number, p: LrPlayer, near: number, far: number): boolean {
+  const speed = p.gear & LR_GEAR.sandals.bit ? 32 : 24;
+  const enter = Math.max(0, Math.floor(near / speed) - 4);
+  const leave = Math.ceil(far / speed) + 10;
+  for (let t = enter; t <= leave; t++) if (spearPhase(s, i, t).phase === 'up') return false;
+  return true;
+}
+
+/** Can `p` walk the way `dir` to `x` (SUB) now without being caught by
+ *  spears on the way? */
+function wayClear(s: LrState, p: LrPlayer, dir: 1 | -1, x: number): boolean {
+  const lv = levelOf(s);
+  const T = LR_TILE * SUB;
+  const front = p.x + LR_PLAYER_W;
+  return lv.spears.every((run, i) => {
+    const x0 = run.col * T + 2 * SUB;
+    const x1 = (run.end + 1) * T - 2 * SUB;
+    const near = dir > 0 ? x0 - front : p.x - x1;
+    const far = dir > 0 ? x1 - p.x : front - x0;
+    if (far <= 0 || (dir > 0 ? x < x0 : x > x1)) return true;
+    return spearsWait(s, i, p, Math.max(0, near), far);
+  });
+}
+
+/** In the great hall against the Wind-up Samurai: keep back out of its
+ *  way while it marches, raises its sword and slashes, and jump the blades
+ *  that run along the floor; in close to beat it while it's run down, and
+ *  on at it from a step off while its key winds it back up. */
+function samuraiBot(s: LrState, seat: number, f: number): number {
+  const p = s.players[seat]!;
+  const b = s.boss;
+  const lv = levelOf(s);
+  let pad = PAD_PRESENT;
+  const mid = p.x + LR_PLAYER_W / 2;
+  const box = bossBox('samurai');
+  const cx = b.x + box.w / 2;
+  const side = mid < cx ? -1 : 1;
+  const lo = (lv.arenaCam + 12) * SUB;
+  const hi = (lv.arenaCam + LR_VIEW_W - 12) * SUB;
+  const clampX = (x: number) => Math.max(lo, Math.min(hi, x));
+  const off = b.move === 'dazed' ? 2 : b.move === 'wind' ? 10 : 40 + seat * 14;
+  pad |= walkTo(p, clampX(cx + side * (box.w / 2 + LR_PLAYER_W / 2 + off * SUB)), 3 * SUB, cx);
+  const close = Math.abs(cx - mid) < box.w / 2 + 24 * SUB;
+  if ((b.move === 'dazed' || b.move === 'wind') && close && f % 10 === seat * 2) pad |= PAD_B;
+  const blade = s.shots.some((sh) => sh.kind === 'blade' && Math.abs(sh.x + shotBox('blade').w / 2 - mid) < 48 * SUB
+    && (sh.vx > 0) === (sh.x < p.x));
+  if (p.ground && blade && !(p.pad & PAD_A)) pad |= PAD_A;
   else if (!p.ground && p.vy < 0) pad |= PAD_A;
   return pad;
 }
