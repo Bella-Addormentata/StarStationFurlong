@@ -52,6 +52,21 @@
  * at the last one lit. In its clearing the Old Tanuki hops, drums its
  * belly to send shock waves out, and hides as one of three teakettles.
  *
+ * HOT SPRING VILLAGE, the second town, has a hot spring that gives anyone
+ * sitting in it their hearts back, a goldfish tub (a paper scoop, then B
+ * dips it: a fish caught is mon, and the paper tears in the end) and a
+ * curio shop with rarer gear: a squirrel cape to glide on (hold A while
+ * falling) and a pouch of shuriken (UP with B throws one, one in the air
+ * at a time).
+ *
+ * THE SNOW PASS is windy: every so often a gust blows along the road and
+ * pushes everyone. Its ice is slippery, its icicles fall on whoever walks
+ * under them, and its snow spirits breathe a frost that freezes a ninja
+ * solid: friends' staffs smash the ice, or they wiggle free (any button).
+ * At the top the Snow Daruma throws snowballs, rolls up into a great
+ * snowball and across the summit (jump it; it sits dizzy where it hits),
+ * and huffs a blizzard that blows everyone back and brings icicles down.
+ *
  * THE SOUND is not part of the state. A frame can be stepped with a list to
  * collect its CUES on (a jump, a coin, the Great Lantern landing: LrCue),
  * and the state comes out the same with or without one; the cabinet's
@@ -76,7 +91,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 6;
+export const LR_REV = 7;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -113,6 +128,10 @@ const STAFF_REACH = 18 * SUB;
 const LONG_REACH = 26 * SUB;
 /** Top speed in the wind sandals (LR_GEAR.sandals). */
 const WALK_FAST = 32;
+/** On ice: speeding up and slowing down this much a frame instead. */
+export const ICE_ACCEL = 1;
+/** Falling in the squirrel cape (LR_GEAR.cape) with A held: no faster than this. */
+export const GLIDE_FALL = 14;
 export const MAX_HP = 3;
 /** A beaten enemy's puff of smoke. */
 export const DYING_FRAMES = 24;
@@ -162,7 +181,7 @@ export interface LrRaft {
 }
 
 /** Something to do in a town: UP while standing at it. */
-export type LrSpotKind = 'tea' | 'fortune' | 'gear' | 'race';
+export type LrSpotKind = 'tea' | 'fortune' | 'gear' | 'race' | 'fish';
 
 export interface LrSpot {
   kind: LrSpotKind;
@@ -217,6 +236,8 @@ export interface LrLevel {
   /** On a dark stage, its stone lanterns, left to right: px, their middles.
    *  The players light them, and they are the group's checkpoints. */
   lamps: readonly number[];
+  /** Gusts of wind along the road (the Snow Pass). */
+  windy: boolean;
 }
 
 function compileStage(def: LrStageMap, index: number): LrLevel {
@@ -256,6 +277,7 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
       const y = (row + 1) * LR_TILE;
       if (c === 'T') spots.push({ kind: 'tea', x, y, gear: 0 });
       else if (c === 'F') spots.push({ kind: 'fortune', x, y, gear: 0 });
+      else if (c === 'U') spots.push({ kind: 'fish', x, y, gear: 0 });
       else if (c in GEAR_BY_CHAR) spots.push({ kind: 'gear', x, y, gear: LR_GEAR[GEAR_BY_CHAR[c]!].bit });
       else if (c === 'R') {
         spots.push({ kind: 'race', x, y, gear: 0 });
@@ -275,15 +297,16 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
   return {
     id: def.id, kind: def.kind, index, number, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName,
     bossLine: def.bossLine, scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts,
-    rapids, spots, course: start >= 0 && end > start ? { start, end } : null, dark: def.dark, lamps,
+    rapids, spots, course: start >= 0 && end > start ? { start, end } : null, dark: def.dark, lamps, windy: def.windy,
   };
 }
 
 // ── The purse, the Outfitter's gear, and what a player is told ───────────────
 
-/** What the Outfitter sells. Each shows on the ninja who wears it, and is
- *  kept until they step away from the cabinet (the helmet until it breaks). */
-export type LrGearId = 'helmet' | 'staff' | 'sandals' | 'charm';
+/** What the Outfitter (and the curio shop) sells. Each shows on the ninja
+ *  who wears it, and is kept until they step away from the cabinet (the
+ *  helmet until it breaks). */
+export type LrGearId = 'helmet' | 'staff' | 'sandals' | 'charm' | 'cape' | 'pouch';
 
 export const LR_GEAR: Readonly<Record<LrGearId, { bit: number; price: number; name: string }>> = {
   /** Takes one hit for its wearer, and breaks. */
@@ -294,11 +317,17 @@ export const LR_GEAR: Readonly<Record<LrGearId, { bit: number; price: number; na
   sandals: { bit: 4, price: 8, name: 'WIND SANDALS' },
   /** The yokai its wearer beats drop a coin more often. */
   charm: { bit: 8, price: 5, name: 'LUCKY CHARM' },
+  /** A flying squirrel's: hold A while falling to glide down slowly. */
+  cape: { bit: 16, price: 12, name: 'SQUIRREL CAPE' },
+  /** UP with B throws a shuriken (one in the air at a time). */
+  pouch: { bit: 32, price: 15, name: 'SHURIKEN POUCH' },
 };
-export const LR_GEAR_IDS: readonly LrGearId[] = ['helmet', 'staff', 'sandals', 'charm'];
-const GEAR_ALL = 15;
-/** The Outfitter's stands on a town's map. */
-const GEAR_BY_CHAR: Readonly<Record<string, LrGearId>> = { 1: 'helmet', 2: 'staff', 3: 'sandals', 4: 'charm' };
+export const LR_GEAR_IDS: readonly LrGearId[] = ['helmet', 'staff', 'sandals', 'charm', 'cape', 'pouch'];
+const GEAR_ALL = 63;
+/** The shops' stands on a town's map. */
+const GEAR_BY_CHAR: Readonly<Record<string, LrGearId>> = {
+  1: 'helmet', 2: 'staff', 3: 'sandals', 4: 'charm', 5: 'cape', 6: 'pouch',
+};
 
 /** The gear a bit stands for, or null. */
 export const gearOfBit = (bit: number): LrGearId | null => LR_GEAR_IDS.find((id) => LR_GEAR[id].bit === bit) ?? null;
@@ -318,13 +347,19 @@ export const BOSS_PURSE = 5;
 /** The Daruma Dash's prize, mon and points, once a visit. */
 export const RACE_PRIZE = 5;
 const RACE_POINTS = 500;
+/** A paper scoop at the goldfish tub, and the dips it takes before it tears. */
+export const SCOOP_PRICE = 1;
+export const SCOOP_DIPS = 3;
+/** Mon for a goldfish, and for the golden one (which tears the paper). */
+export const FISH_MON = 1;
+export const GOLD_FISH_MON = 3;
 
 /** What a player is told over their head (LrPlayer.note): noteText. */
 export const LR_NOTE = {
   none: 0, need: 1, yours: 2, full: 3, tea: 4, great: 5, blessing: 6, small: 7, curse: 8, bought: 9, broke: 10,
-  dash: 11, caught: 12, winner: 13, wonAlready: 14,
+  dash: 11, caught: 12, winner: 13, wonAlready: 14, soak: 15, scoop: 16, fish: 17, missed: 18, frozen: 19,
 } as const;
-const NOTE_LAST = 14;
+const NOTE_LAST = 19;
 /** Frames a note shows. */
 export const NOTE_FRAMES = 120;
 
@@ -348,6 +383,11 @@ export function noteText(note: number, n: number): string {
     case LR_NOTE.caught: return 'CAUGHT! BACK TO THE POST';
     case LR_NOTE.winner: return `WINNER! +${n} MON`;
     case LR_NOTE.wonAlready: return 'YOU WON ALREADY';
+    case LR_NOTE.soak: return 'AAH... A HOT SPRING';
+    case LR_NOTE.scoop: return `A PAPER SCOOP! B TO DIP`;
+    case LR_NOTE.fish: return `GOT ONE! +${n} MON`;
+    case LR_NOTE.missed: return n > 0 ? `MISSED! ${n} DIP${n > 1 ? 'S' : ''} LEFT` : 'THE PAPER TORE';
+    case LR_NOTE.frozen: return 'FROZEN! WIGGLE FREE';
     default: return '';
   }
 }
@@ -360,12 +400,18 @@ export const levelOf = (s: LrState): LrLevel => LR_STAGES[s.stage]!;
 
 const at = (lv: LrLevel, col: number, row: number): string => lv.map[row]?.[col] ?? '.';
 
-/** Walls and the ground: nothing passes. Off either end of the stage too. */
+/** Walls and the ground (and ice): nothing passes. Off either end of the stage too. */
 export function isSolid(lv: LrLevel, col: number, row: number): boolean {
   if (col < 0 || col >= lv.cols) return true;
   const c = at(lv, col, row);
-  return c === '#' || c === 'B';
+  return c === '#' || c === 'B' || c === '_';
 }
+
+/** Ice: solid, and slippery underfoot. */
+export const isIce = (lv: LrLevel, col: number, row: number): boolean => at(lv, col, row) === '_';
+
+/** The hot spring's water (a town's): a tile deep, hearts back for whoever sits in it. */
+export const isSpring = (lv: LrLevel, col: number, row: number): boolean => at(lv, col, row) === 'Y';
 
 /** Bridges, roofs and bamboo poles: stood on from above, jumped through
  *  from below. */
@@ -415,9 +461,13 @@ export interface LrPlayer {
   note: number;
   noteN: number;
   noteT: number;
+  /** Dips left in the paper scoop they hold at the goldfish tub (0: none). */
+  scoop: number;
+  /** Frozen solid by a snow spirit's breath: frames left (0: not). */
+  ice: number;
 }
 
-export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp' | 'wisp' | 'tanuki';
+export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp' | 'wisp' | 'tanuki' | 'icicle' | 'yuki';
 
 export interface LrEnemy {
   kind: LrEnemyKind;
@@ -434,13 +484,15 @@ export interface LrEnemy {
   dying: number;
   gone: boolean;
   /** A per-enemy timer: the ghost's bob, the umbrella's hop, a kappa's
-   *  or a carp's wait in the water, a tanuki's time out of its disguise. */
+   *  or a carp's wait in the water, a tanuki's time out of its disguise, an
+   *  icicle's shaking (0 until someone walks under it), a snow spirit's
+   *  breaths. */
   t: number;
   /** Where a lantern ghost or a wisp floats around, and where a kappa or a
    *  carp waits in the water (SUB). */
   homeY: number;
   /** Hidden: a kappa or a carp waiting in the water, a tanuki sitting as a
-   *  coin (it can't hit or be hit). */
+   *  coin, an icicle still hanging (it can't hit or be hit). */
   wet: boolean;
 }
 
@@ -480,10 +532,13 @@ export type LrBossMove =
   /** The River Lord's (and 'dazed'): */
   | 'lurk' | 'leap' | 'spout' | 'beach' | 'slip'
   /** The Old Tanuki's (and 'dazed'): */
-  | 'hop' | 'drum' | 'kettle';
+  | 'hop' | 'drum' | 'kettle'
+  /** The Snow Daruma's (and 'dazed'): */
+  | 'stand' | 'throw' | 'tuck' | 'roll' | 'blizzard';
 
 /** The stage's boss: the Great Lantern at the shrine, the River Lord in
- *  the deep pool, the Old Tanuki in the bamboo's clearing. */
+ *  the deep pool, the Old Tanuki in the bamboo's clearing, the Snow Daruma
+ *  on the summit. */
 export interface LrBoss {
   kind: LrBossKind;
   /** Waiting for the group, coming, fighting, going down, gone. */
@@ -506,7 +561,8 @@ export interface LrBoss {
   wob: number;
   /** The Great Lantern's drifts so far (odd ones end in fire, even ones in
    *  a slam); the River Lord's dives (a leap, a spout, a beaching in turn);
-   *  the Old Tanuki's hops (every third ends in its drum or its kettles). */
+   *  the Old Tanuki's hops (every third ends in its drum or its kettles);
+   *  the Snow Daruma's turns (snowballs, a roll, a blizzard in turn). */
   round: number;
   /** The Old Tanuki's teakettle trick while it hides (kettlesOf): the order
    *  the kettles go out in and which fake swaps with it (bits 0-3), and the
@@ -515,15 +571,29 @@ export interface LrBoss {
 }
 
 /** The Great Lantern's fire in the air, the flames where it lands, a slam's
- *  shock waves, and the River Lord's bubbles rolling along the deck. */
+ *  shock waves, the River Lord's bubbles rolling along the deck, a snow
+ *  spirit's frosty breath, and the Snow Daruma's snowballs and icicles. */
 export interface LrShot {
-  kind: 'fire' | 'flame' | 'wave' | 'bubble';
+  kind: 'fire' | 'flame' | 'wave' | 'bubble' | 'frost' | 'snowball' | 'icicle';
   /** Top-left, in SUB. */
   x: number;
   y: number;
   vx: number;
   vy: number;
-  /** Frames left (flames and waves); a fire that hits someone is spent. */
+  /** Frames left (flames, waves, bubbles, frost); a fire, a snowball or an
+   *  icicle is 0 in the air and -1 once spent (on someone, or the ground). */
+  t: number;
+}
+
+/** A shuriken from a player's pouch (LR_GEAR.pouch), flying level. */
+export interface LrStar {
+  /** Top-left, in SUB. */
+  x: number;
+  y: number;
+  vx: number;
+  /** Whose: they score what it hits. */
+  seat: number;
+  /** Frames left. */
   t: number;
 }
 
@@ -538,6 +608,9 @@ export interface LrTown {
   /** Seats in the race now, and seats that have won it this visit (bits). */
   racing: number;
   won: number;
+  /** The goldfish tub's fish: frames until each is back in it after it was
+   *  caught (0: swimming). The first is the golden one. */
+  fish: number[];
 }
 
 export interface LrState {
@@ -568,6 +641,12 @@ export interface LrState {
   town: LrTown;
   /** The stone lanterns lit on a dark stage: bits, in LrLevel.lamps' order. */
   lit: number;
+  /** The players' shuriken in the air. */
+  stars: LrStar[];
+  /** On a windy stage: frames into the gusts' round (gustOf), and the way
+   *  the coming or blowing gust goes. */
+  gust: number;
+  gustDir: 1 | -1;
 }
 
 // ── Cues: what a frame did that makes a sound ────────────────────────────────
@@ -598,6 +677,12 @@ export type LrCueKind =
   /** In the dark: a stone lantern lit; a tanuki drops its disguise (or the
    *  Old Tanuki takes one up); the Old Tanuki drums its belly. */
   | 'light' | 'trick' | 'drum'
+  /** On the pass: a gust coming (or the Snow Daruma's blizzard); a snow
+   *  spirit's breath; a player frozen solid; the ice broken; an icicle or a
+   *  snowball shattering. */
+  | 'gust' | 'breath' | 'freeze' | 'thaw' | 'shatter'
+  /** A shuriken thrown; the paper scoop dipped at the goldfish tub. */
+  | 'star' | 'dip'
   /** The road is cleared. */
   | 'clear';
 
@@ -624,13 +709,16 @@ const ENEMY_BOX: Readonly<Record<LrEnemyKind, { w: number; h: number; hp: number
   carp: { w: 16 * SUB, h: 10 * SUB, hp: 1, points: 100 },
   wisp: { w: 10 * SUB, h: 12 * SUB, hp: 1, points: 100 },
   tanuki: { w: 14 * SUB, h: 14 * SUB, hp: 2, points: 200 },
+  icicle: { w: 8 * SUB, h: 16 * SUB, hp: 1, points: 50 },
+  yuki: { w: 12 * SUB, h: 18 * SUB, hp: 2, points: 200 },
 };
 
 /** The kinds that live in the river: they wait in the water, leap out, and
  *  go back in when they fall in. */
 const isWaterKind = (kind: LrEnemyKind): boolean => kind === 'kappa' || kind === 'carp';
-/** The kinds that start hidden: in the water, or sitting as a coin. */
-const startsHidden = (kind: LrEnemyKind): boolean => isWaterKind(kind) || kind === 'tanuki';
+/** The kinds that start hidden: in the water, sitting as a coin, or (an
+ *  icicle) hanging out of reach. */
+const startsHidden = (kind: LrEnemyKind): boolean => isWaterKind(kind) || kind === 'tanuki' || kind === 'icicle';
 /** Where a kappa or a carp waits: its top just under the surface (px). */
 const WATER_WAIT_Y = LR_WATER_Y - 4;
 /** Frames a kappa or a carp waits in the water before it can leap again. */
@@ -656,6 +744,31 @@ const TANUKI_NOTICE_Y = 32;
 const TANUKI_REVEAL_HOP = 56;
 const TANUKI_RUN = 14;
 const TANUKI_HOP = 60;
+/** An icicle starts to shake once a player's middle is this near its own
+ *  (px across) and below it; it falls ICICLE_SHAKE frames later. */
+const ICICLE_NOTICE = 20;
+export const ICICLE_SHAKE = 30;
+/** A snow spirit drifts at a player this close (px across), SUB a frame
+ *  across and up or down, keeping a little over their head. */
+const YUKI_REACH = 170;
+const YUKI_DRIFT = 4;
+const YUKI_CLIMB = 2;
+const YUKI_OVER = 20 * SUB;
+/** Every YUKI_BREATH frames it breathes frost at a player this close (px
+ *  across), drawing its breath for YUKI_TELL frames first. The frost gets
+ *  where they were in FROST_AIM frames and lasts FROST_FRAMES. */
+export const YUKI_BREATH = 160;
+export const YUKI_TELL = 30;
+const YUKI_BREATH_REACH = 120;
+const FROST_AIM = 40;
+export const FROST_FRAMES = 90;
+/** Frozen solid: frames until the ice lets go on its own; a press of any
+ *  button takes ICE_MASH off, a friend's staff ICE_SMASH. */
+export const FREEZE_FRAMES = 300;
+export const ICE_MASH = 8;
+export const ICE_SMASH = 100;
+/** For breaking a friend out. */
+export const ICE_FREE_POINTS = 100;
 
 export function enemyBox(kind: LrEnemyKind): { w: number; h: number } {
   return ENEMY_BOX[kind];
@@ -828,17 +941,20 @@ function spawnEnemies(lv: LrLevel): LrEnemy[] {
     for (let col = 0; col < lv.cols; col++) {
       const c = at(lv, col, row);
       const kind: LrEnemyKind | null = c === 'w' ? 'oni' : c === 'g' ? 'lantern' : c === 'h' ? 'kasa'
-        : c === 'k' ? 'kappa' : c === 'f' ? 'carp' : c === 'i' ? 'wisp' : c === 't' ? 'tanuki' : null;
+        : c === 'k' ? 'kappa' : c === 'f' ? 'carp' : c === 'i' ? 'wisp' : c === 't' ? 'tanuki'
+        : c === 'v' ? 'icicle' : c === 'y' ? 'yuki' : null;
       if (!kind) continue;
       const box = ENEMY_BOX[kind];
       const wet = startsHidden(kind);
       const x = col * TILE_SUB + ((TILE_SUB - box.w) >> 1);
-      // A tanuki sits where a coin would, in the middle of its tile.
+      // A tanuki sits where a coin would, in the middle of its tile; an
+      // icicle hangs from the top of its tile (under whatever is above).
       const y = isWaterKind(kind) ? WATER_WAIT_Y * SUB
-        : kind === 'tanuki' ? row * TILE_SUB + ((TILE_SUB - box.h) >> 1) : (row + 1) * TILE_SUB - box.h;
+        : kind === 'tanuki' ? row * TILE_SUB + ((TILE_SUB - box.h) >> 1)
+        : kind === 'icicle' ? row * TILE_SUB : (row + 1) * TILE_SUB - box.h;
       out.push({
         kind, x, y, vx: 0, vy: 0, face: -1, ground: false, hp: box.hp, stun: 0, dying: 0, gone: false,
-        t: (col * 7 + row * 13) & 63, homeY: y, wet,
+        t: kind === 'icicle' ? 0 : (col * 7 + row * 13) & 63, homeY: y, wet,
       });
     }
   }
@@ -863,10 +979,14 @@ function newPlayer(): LrPlayer {
   return {
     on: false, x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, hp: MAX_HP, hurt: 0, reel: 0, swing: 0, cool: 0,
     ko: 0, away: 0, drop: 0, step: 0, score: 0, pad: 0, tag: 0, purse: 0, gear: 0, note: 0, noteN: 0, noteT: 0,
+    scoop: 0, ice: 0,
   };
 }
 
-const newTown = (): LrTown => ({ leave: -1, darT: 0, watch: false, racing: 0, won: 0 });
+/** The goldfish in a town's tub (LrTown.fish). */
+export const FISH_COUNT = 5;
+
+const newTown = (): LrTown => ({ leave: -1, darT: 0, watch: false, racing: 0, won: 0, fish: new Array<number>(FISH_COUNT).fill(0) });
 
 /** The road at its first frame. `seed` is the match's (every copy uses the
  *  same one); `stage` is where the run starts (the first, unless a test
@@ -886,6 +1006,9 @@ export function createLanternRoad(seed: number, stage = 0): LrState {
     shots: [],
     town: newTown(),
     lit: 0,
+    stars: [],
+    gust: 0,
+    gustDir: -1,
   };
 }
 
@@ -969,6 +1092,7 @@ function placePlayer(s: LrState, seat: number, fromKo = false): void {
   p.cool = 0;
   p.drop = 0;
   p.reel = 0;
+  p.ice = 0;
   p.tag = TAG_FRAMES;
   addPuff(s, p, seat);
 }
@@ -986,6 +1110,7 @@ function startPlayer(s: LrState, seat: number): void {
   p.note = 0;
   p.noteN = 0;
   p.noteT = 0;
+  p.scoop = 0;
   p.hp = MAX_HP;
   p.ko = 0;
   p.away = 0;
@@ -1056,6 +1181,11 @@ function presence(s: LrState, seat: number, pad: number): boolean {
   return p.on;
 }
 
+/** Any of these, pressed while frozen, wiggles some of the ice loose. */
+const WIGGLE = PAD_A | PAD_B | PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT;
+/** Out of the ice: frames before anything can hurt them again. */
+const THAW_SAFE = 40;
+
 function stepPlayer(s: LrState, seat: number, pad: number): void {
   const p = s.players[seat]!;
   const pressed = pad & ~p.pad;
@@ -1075,48 +1205,70 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   if (p.reel > 0) p.reel--;
   if (p.cool > 0) p.cool--;
   if (p.drop > 0) p.drop--;
+  const lv = levelOf(s);
 
-  // Walk: accelerate toward the pad's direction (slower mid-swing on the ground).
-  const dir = (pad & PAD_RIGHT ? 1 : 0) - (pad & PAD_LEFT ? 1 : 0);
-  const knocked = p.reel > 0;
-  if (!knocked) {
-    const walk = p.gear & LR_GEAR.sandals.bit ? WALK_FAST : WALK;
-    const top = p.swing > 0 && p.ground ? walk >> 1 : walk;
-    const target = dir * top;
-    if (p.vx < target) p.vx = Math.min(target, p.vx + WALK_ACCEL);
-    else if (p.vx > target) p.vx = Math.max(target, p.vx - WALK_ACCEL);
-    if (dir !== 0 && p.swing === 0) p.face = dir > 0 ? 1 : -1;
-  }
-  p.step = p.ground && p.vx !== 0 ? p.step + 1 : 0;
-
-  // Jump, or drop through a ledge with DOWN held.
-  if (pressed & PAD_A && p.ground && !knocked) {
-    // Down through a bridge, a roof or the boat's cabin roof (never its deck).
-    if (pad & PAD_DOWN && (standsOnLedge(levelOf(s), p) || standingOn(raftsOf(s), p, PLAYER_W, PLAYER_H) > 0)) {
-      p.drop = DROP_FRAMES;
-      p.ground = false;
-      cue('drop', p.x);
-    } else {
-      p.vy = -(p.gear & LR_GEAR.sandals.bit ? JUMP_HIGH : JUMP);
-      p.ground = false;
-      cue('jump', p.x);
+  if (p.ice > 0) {
+    // Frozen solid: no walking, jumping or staff, and every press wiggles
+    // a little more of the ice loose.
+    p.ice = Math.max(0, p.ice - 1 - (pressed & WIGGLE ? ICE_MASH : 0));
+    p.vx = 0;
+    p.swing = 0;
+    p.step = 0;
+    if (p.ice === 0) thaw(s, seat);
+  } else {
+    // Walk: accelerate toward the pad's direction (slower mid-swing on the
+    // ground; slowly either way on ice).
+    const dir = (pad & PAD_RIGHT ? 1 : 0) - (pad & PAD_LEFT ? 1 : 0);
+    const knocked = p.reel > 0;
+    if (!knocked) {
+      const walk = p.gear & LR_GEAR.sandals.bit ? WALK_FAST : WALK;
+      const top = p.swing > 0 && p.ground ? walk >> 1 : walk;
+      const target = dir * top;
+      const accel = p.ground && standsOnIce(lv, p) ? ICE_ACCEL : WALK_ACCEL;
+      if (p.vx < target) p.vx = Math.min(target, p.vx + accel);
+      else if (p.vx > target) p.vx = Math.max(target, p.vx - accel);
+      if (dir !== 0 && p.swing === 0) p.face = dir > 0 ? 1 : -1;
     }
+    p.step = p.ground && p.vx !== 0 ? p.step + 1 : 0;
+
+    // Jump, or drop through a ledge with DOWN held.
+    if (pressed & PAD_A && p.ground && !knocked) {
+      // Down through a bridge, a roof or the boat's cabin roof (never its deck).
+      if (pad & PAD_DOWN && (standsOnLedge(lv, p) || standingOn(raftsOf(s), p, PLAYER_W, PLAYER_H) > 0)) {
+        p.drop = DROP_FRAMES;
+        p.ground = false;
+        cue('drop', p.x);
+      } else {
+        p.vy = -(p.gear & LR_GEAR.sandals.bit ? JUMP_HIGH : JUMP);
+        p.ground = false;
+        cue('jump', p.x);
+      }
+    }
+    if (!(pad & PAD_A) && p.vy < -JUMP_CUT) p.vy = -JUMP_CUT;
+    // B: the staff; with UP held, a shuriken from the pouch; at the
+    // goldfish tub with a paper scoop, a dip.
+    if (pressed & PAD_B && p.swing === 0 && p.cool === 0 && !knocked) {
+      if (p.scoop > 0 && atTub(lv, p)) {
+        dipScoop(s, seat);
+      } else if (!(pad & PAD_UP && p.gear & LR_GEAR.pouch.bit && throwStar(s, seat))) {
+        p.swing = SWING_FRAMES;
+        cue('swing', p.x);
+      }
+    } else if (p.swing > 0 && --p.swing === 0) {
+      p.cool = SWING_COOL;
+    }
+    // UP at a stall (in a town): buy, rest, draw a fortune, join the race.
+    if (pressed & PAD_UP && p.ground && !knocked) useSpot(s, seat);
   }
-  if (!(pad & PAD_A) && p.vy < -JUMP_CUT) p.vy = -JUMP_CUT;
-  // The staff.
-  if (pressed & PAD_B && p.swing === 0 && p.cool === 0 && !knocked) {
-    p.swing = SWING_FRAMES;
-    cue('swing', p.x);
-  } else if (p.swing > 0 && --p.swing === 0) {
-    p.cool = SWING_COOL;
-  }
-  // UP at a stall (in a town): buy, rest, draw a fortune, join the race.
-  if (pressed & PAD_UP && p.ground && !knocked) useSpot(s, seat);
 
   p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
-  const lv = levelOf(s);
+  // The squirrel cape: A held on the way down is a glide.
+  if (p.gear & LR_GEAR.cape.bit && p.ice === 0 && pad & PAD_A && !p.ground && p.vy > GLIDE_FALL) p.vy = GLIDE_FALL;
   const prevFeet = p.y + PLAYER_H;
   if (moveX(lv, p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
+  // The wind pushes (walls still stop it).
+  const push = windOn(s, p);
+  if (push !== 0) moveX(lv, p, PLAYER_W, PLAYER_H, push);
   moveY(lv, p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
   if (lv.rafts.length > 0 && !p.ground) landOnRafts(raftsOf(s), p, PLAYER_W, PLAYER_H, prevFeet, p.drop > 0);
   // Everyone stays in the picture: its edges are walls.
@@ -1129,7 +1281,8 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     p.x = maxX;
     if (p.vx > 0) p.vx = 0;
   }
-  // Into the river or a gap between roofs: a heart, and back on solid ground.
+  // Into the river or a gap between roofs: a heart, and back on solid
+  // ground (out of any ice).
   if (sunk(lv, p.y, PLAYER_H)) {
     if (lv.rafts.length > 0) cue('splash', p.x);
     p.hp -= 1;
@@ -1140,6 +1293,62 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     }
     cue(p.ko > 0 ? 'ko' : 'fall', p.x);
     placePlayer(s, seat);
+  }
+}
+
+/** Gliding on the squirrel cape: falling with A held (the painter spreads it). */
+export const isGliding = (p: LrPlayer): boolean =>
+  isUp(p) && (p.gear & LR_GEAR.cape.bit) !== 0 && p.ice === 0 && !p.ground && (p.pad & PAD_A) !== 0 && p.vy >= GLIDE_FALL;
+
+/** Standing on ice (any of the tiles under their feet). */
+function standsOnIce(lv: LrLevel, p: LrPlayer): boolean {
+  const row = (p.y + PLAYER_H) >> 8;
+  for (let col = p.x >> 8; col <= (p.x + PLAYER_W - 1) >> 8; col++) if (isIce(lv, col, row)) return true;
+  return false;
+}
+
+/** Frozen solid by a snow spirit's breath: stuck, and safe, till it breaks. */
+function freeze(p: LrPlayer): void {
+  p.ice = FREEZE_FRAMES;
+  p.vx = 0;
+  p.swing = 0;
+  p.reel = 0;
+  tell(p, LR_NOTE.frozen);
+  cue('freeze', p.x);
+}
+
+/** Out of the ice. */
+function thaw(s: LrState, seat: number): void {
+  const p = s.players[seat]!;
+  p.ice = 0;
+  p.hurt = Math.max(p.hurt, THAW_SAFE);
+  if (p.note === LR_NOTE.frozen) {
+    p.note = 0;
+    p.noteT = 0;
+  }
+  cue('thaw', p.x);
+}
+
+/** Staffs on frozen friends: each swing's first hitting frame knocks a
+ *  chunk off the ice, and the smash that breaks it scores. */
+function smashIce(s: LrState): void {
+  for (let seat = 0; seat < LR_SEATS; seat++) {
+    const p = s.players[seat]!;
+    if (SWING_FRAMES - p.swing !== SWING_HIT_FROM) continue;
+    const staff = staffBox(p);
+    if (!staff) continue;
+    for (let k = 0; k < LR_SEATS; k++) {
+      const q = s.players[k]!;
+      if (k === seat || !isUp(q) || q.ice === 0) continue;
+      if (!overlaps(staff.x, staff.y, staff.w, staff.h, q.x, q.y, PLAYER_W, PLAYER_H)) continue;
+      q.ice = Math.max(0, q.ice - ICE_SMASH);
+      cue('hit', q.x);
+      if (q.ice === 0) {
+        thaw(s, k);
+        p.score += ICE_FREE_POINTS;
+        addPop(s, q.x + (PLAYER_W >> 1), q.y, ICE_FREE_POINTS, seat);
+      }
+    }
   }
 }
 
@@ -1285,6 +1494,14 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     stepWisp(s, e);
     return;
   }
+  if (e.kind === 'yuki') {
+    stepYuki(s, e);
+    return;
+  }
+  if (e.kind === 'icicle') {
+    stepIcicle(s, e);
+    return;
+  }
   if (e.wet) {
     if (e.kind === 'tanuki') sitAsCoin(s, e);
     else waitInWater(s, e);
@@ -1379,6 +1596,74 @@ function stepWisp(s: LrState, e: LrEnemy): void {
   e.y = e.homeY + bob(e.t, 64, 4 * SUB);
 }
 
+/** A snow spirit floats through everything like a wisp, a little over the
+ *  head of whoever it drifts at, and every YUKI_BREATH frames breathes a
+ *  frost at them that freezes whoever it touches. */
+function stepYuki(s: LrState, e: LrEnemy): void {
+  const box = ENEMY_BOX.yuki;
+  const target = nearestUp(s, e.x);
+  if (e.stun > 0) {
+    e.x += e.vx;
+    e.vx = (e.vx * 7) >> 3;
+  } else if (target && Math.abs(target.x - e.x) < YUKI_REACH * SUB) {
+    const dx = target.x + (PLAYER_W >> 1) - (e.x + (box.w >> 1));
+    if (dx !== 0) e.face = dx < 0 ? -1 : 1;
+    // Not right on top of them: it hangs back a little to breathe.
+    if (Math.abs(dx) > 40 * SUB) e.x += Math.max(-YUKI_DRIFT, Math.min(YUKI_DRIFT, dx));
+    e.homeY += Math.max(-YUKI_CLIMB, Math.min(YUKI_CLIMB, target.y - YUKI_OVER - e.homeY));
+    e.homeY = Math.max(16 * SUB, Math.min(STREET_Y - box.h - 8 * SUB, e.homeY));
+  }
+  e.y = e.homeY + bob(e.t, 64, 3 * SUB);
+  if (e.stun > 0 || e.t % YUKI_BREATH !== 0 || !target) return;
+  const mx = e.x + (box.w >> 1) + e.face * 4 * SUB;
+  const my = e.y + 8 * SUB;
+  const fb = SHOT_BOX.frost;
+  const dx = target.x + (PLAYER_W >> 1) - mx;
+  if (Math.abs(dx) > YUKI_BREATH_REACH * SUB) return;
+  const dy = target.y + (PLAYER_H >> 1) - my;
+  addShot(s, {
+    kind: 'frost', x: mx - (fb.w >> 1), y: my - (fb.h >> 1), vx: (dx / FROST_AIM) | 0, vy: (dy / FROST_AIM) | 0, t: FROST_FRAMES,
+  });
+  cue('breath', mx);
+}
+
+/** An icicle hangs (out of reach, harmless) until a player walks under it,
+ *  shakes ICICLE_SHAKE frames, and falls: it hurts whoever it lands on and
+ *  shatters on the ground. A staff can smash it as it falls. */
+function stepIcicle(s: LrState, e: LrEnemy): void {
+  const box = ENEMY_BOX.icicle;
+  const mid = e.x + (box.w >> 1);
+  if (e.wet) {
+    // t has just gone up: from 0, nobody had come under it yet.
+    if (e.t === 1 && !s.players.some((p) => isUp(p) && p.y > e.y
+      && Math.abs(p.x + (PLAYER_W >> 1) - mid) < ICICLE_NOTICE * SUB)) {
+      e.t = 0;
+      return;
+    }
+    if (e.t >= ICICLE_SHAKE) {
+      e.wet = false;
+      e.vy = 0;
+    }
+    return;
+  }
+  e.vy = Math.min(FALL_MAX, e.vy + GRAVITY);
+  e.y += e.vy;
+  const lv = levelOf(s);
+  const row = (e.y + box.h) >> 8;
+  const col = mid >> 8;
+  if (isSolid(lv, col, row) || isLedge(lv, col, row) || e.y > LR_ROWS * TILE_SUB) {
+    if (row < LR_ROWS) e.y = row * TILE_SUB - box.h;
+    shatter(e);
+  }
+}
+
+/** An icicle breaks on the ground (or on someone). */
+function shatter(e: LrEnemy): void {
+  e.dying = DYING_FRAMES;
+  e.vy = 0;
+  cue('shatter', e.x);
+}
+
 /** A tanuki sitting as a coin: a player coming near makes it give itself
  *  away, hop up out of the disguise, and run at them. */
 function sitAsCoin(s: LrState, e: LrEnemy): void {
@@ -1445,31 +1730,42 @@ function backInWater(e: LrEnemy): void {
   e.t = 0;
 }
 
+/** Can a staff (or a shuriken) hit it now? */
+const hittable = (e: LrEnemy): boolean => !e.gone && e.dying === 0 && e.stun === 0 && !e.wet;
+
 function hitEnemies(s: LrState): void {
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     const staff = staffBox(p);
     if (!staff) continue;
     for (const e of s.enemies) {
-      if (e.gone || e.dying > 0 || e.stun > 0 || e.wet) continue;
+      if (!hittable(e)) continue;
       const box = ENEMY_BOX[e.kind];
       if (!overlaps(staff.x, staff.y, staff.w, staff.h, e.x, e.y, box.w, box.h)) continue;
-      e.hp -= 1;
-      e.stun = 18;
-      e.vx = p.face * 40;
-      if (e.kind !== 'lantern') {
-        e.vy = -40;
-        e.ground = false;
-      }
-      cue('hit', e.x);
-      if (e.hp <= 0) {
-        e.dying = DYING_FRAMES;
-        p.score += box.points;
-        addPop(s, e.x + (box.w >> 1), e.y, box.points, seat);
-        cue('beaten', e.x);
-        dropCoin(s, e, p);
-      }
+      strikeEnemy(s, e, seat, p.face);
     }
+  }
+}
+
+/** A blow from `seat`'s staff or shuriken, from the `dir` side: knocked
+ *  back, and beaten when it runs out of hits (an icicle shatters). */
+function strikeEnemy(s: LrState, e: LrEnemy, seat: number, dir: 1 | -1): void {
+  const p = s.players[seat]!;
+  const box = ENEMY_BOX[e.kind];
+  e.hp -= 1;
+  e.stun = 18;
+  if (e.kind !== 'icicle') e.vx = dir * 40;
+  if (e.kind !== 'lantern' && e.kind !== 'icicle') {
+    e.vy = -40;
+    e.ground = false;
+  }
+  cue('hit', e.x);
+  if (e.hp <= 0) {
+    e.dying = DYING_FRAMES;
+    p.score += box.points;
+    addPop(s, e.x + (box.w >> 1), e.y, box.points, seat);
+    cue(e.kind === 'icicle' ? 'shatter' : 'beaten', e.x);
+    if (e.kind !== 'icicle') dropCoin(s, e, p);
   }
 }
 
@@ -1506,12 +1802,14 @@ function ageDrops(s: LrState): void {
 
 function touchEnemies(s: LrState): void {
   for (const p of s.players) {
-    if (!isUp(p) || p.hurt > 0) continue;
+    // The frozen are safe in their ice.
+    if (!isUp(p) || p.hurt > 0 || p.ice > 0) continue;
     for (const e of s.enemies) {
       if (e.gone || e.dying > 0 || e.stun > 0 || e.wet) continue;
       const box = ENEMY_BOX[e.kind];
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, e.x + SUB * 2, e.y + SUB * 2, box.w - SUB * 4, box.h - SUB * 3)) continue;
       hurtPlayer(p, e.x + (box.w >> 1) < p.x + (PLAYER_W >> 1));
+      if (e.kind === 'icicle') shatter(e);
       break;
     }
   }
@@ -1640,16 +1938,59 @@ const KETTLE_SPOTS: readonly number[] = [96, 256, 416];
 const KETTLE_ORDERS: readonly (readonly number[])[] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 const KETTLE_FOUND_POINTS = 100;
 
+// The Snow Daruma, two great snowballs as tall as the Great Lantern.
+const SNOWMAN_W = 56 * SUB;
+const SNOWMAN_H = 64 * SUB;
+/** Rolled up into a snowball (tucking in, rolling): this across, on the
+ *  ground under the middle of it. Low enough to jump. */
+const SNOWBALL_D = 40 * SUB;
+/** Where it comes rolling in from: this far right of where it stops (px). */
+const SNOWMAN_ROLL_IN = 240;
+/** It stands this long between its turns, facing the group. */
+export const STAND_FRAMES = 60;
+/** Its snowballs: three, thrown at these frames left of its throw. */
+export const THROW_FRAMES = 96;
+export const THROWS: readonly number[] = [80, 56, 32];
+const SNOWBALL_GRAVITY = 2;
+/** Frames a snowball takes to come down to a standing player's middle: it
+ *  is lobbed to get there on them, at most SNOWBALL_SPEED across. */
+const SNOWBALL_FLIGHT = 46;
+const SNOWBALL_SPEED = 56;
+/** Tucking in (the tell), then rolling across the summit until it hits the
+ *  far side (or ROLL_FRAMES run out) and sits dizzy. */
+export const TUCK_FRAMES = 36;
+export const ROLL_FRAMES = 240;
+const ROLL_SPEED = 52;
+/** Its blizzard: everyone blown back from it, an icicle down every
+ *  BLIZZARD_ICICLE frames. */
+export const BLIZZARD_FRAMES = 200;
+export const BLIZZARD_ICICLE = 25;
+export const BLIZZARD_PUSH = 10;
+
 const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   fire: { w: 8 * SUB, h: 8 * SUB },
   flame: { w: 10 * SUB, h: 12 * SUB },
   wave: { w: 14 * SUB, h: 10 * SUB },
   bubble: { w: 12 * SUB, h: 12 * SUB },
+  frost: { w: 12 * SUB, h: 10 * SUB },
+  snowball: { w: 10 * SUB, h: 10 * SUB },
+  icicle: { w: 8 * SUB, h: 16 * SUB },
 };
 
 export function bossBox(kind: LrBossKind = 'lantern'): { w: number; h: number } {
   if (kind === 'catfish') return { w: CATFISH_W, h: CATFISH_H };
+  if (kind === 'snowman') return { w: SNOWMAN_W, h: SNOWMAN_H };
   return kind === 'tanuki' ? { w: TANUKI_W, h: TANUKI_H } : { w: BOSS_W, h: BOSS_H };
+}
+
+/** Where the boss's body is now, SUB: its box, or the Snow Daruma's
+ *  snowball while it is rolled up. */
+export function bossBody(b: LrBoss): { x: number; y: number; w: number; h: number } {
+  if (b.kind === 'snowman' && (b.move === 'tuck' || b.move === 'roll') && b.stage === 'fight') {
+    return { x: b.x + ((SNOWMAN_W - SNOWBALL_D) >> 1), y: STREET_Y - SNOWBALL_D, w: SNOWBALL_D, h: SNOWBALL_D };
+  }
+  const box = bossBox(b.kind);
+  return { x: b.x, y: b.y, w: box.w, h: box.h };
 }
 
 export function kettleBox(): { w: number; h: number } {
@@ -1660,11 +2001,15 @@ export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
   return SHOT_BOX[kind];
 }
 
+/** Where the Snow Daruma stops when it has rolled in: its left, SUB. */
+const snowmanHome = (lv: LrLevel): number => (lv.arenaCam + 368) * SUB - (SNOWMAN_W >> 1);
+
 function newBoss(lv: LrLevel): LrBoss {
   // A town has no boss: a Great Lantern that never comes stands in.
   const kind = lv.boss ?? 'lantern';
   const start = kind === 'catfish' ? { move: 'lurk' as const, x: (lv.arenaCam + 224) * SUB, y: CATFISH_HIDE_Y }
     : kind === 'tanuki' ? { move: 'hop' as const, x: (lv.arenaCam + 320) * SUB - (TANUKI_W >> 1), y: -TANUKI_H }
+    : kind === 'snowman' ? { move: 'stand' as const, x: snowmanHome(lv) + SNOWMAN_ROLL_IN * SUB, y: STREET_Y - SNOWMAN_H }
     : { move: 'drift' as const, x: (lv.arenaCam + 360) * SUB, y: -BOSS_H };
   return {
     kind, stage: 'wait', move: start.move, x: start.x, y: start.y, vx: 0, vy: 0,
@@ -1739,6 +2084,10 @@ function stepBoss(s: LrState): void {
       const k = BOSS_ENTER_FRAMES - b.t;
       b.y = -TANUKI_H + ((STREET_Y * k * k) / (BOSS_ENTER_FRAMES * BOSS_ENTER_FRAMES) | 0);
       if (b.t === 0) cue('boss-slam', b.x + (TANUKI_W >> 1));
+    } else if (b.kind === 'snowman') {
+      // In from the right as a great snowball, slowing to a stop.
+      b.x = snowmanHome(lv) + ((SNOWMAN_ROLL_IN * SUB * b.t * b.t) / (BOSS_ENTER_FRAMES * BOSS_ENTER_FRAMES) | 0);
+      b.y = STREET_Y - SNOWMAN_H;
     } else {
       // Up out of the pool to look at them, and back under.
       const k = BOSS_ENTER_FRAMES - b.t;
@@ -1754,6 +2103,9 @@ function stepBoss(s: LrState): void {
       } else if (b.kind === 'tanuki') {
         b.y = STREET_Y - TANUKI_H;
         startMove(b, 'hop', HOP_WAIT);
+      } else if (b.kind === 'snowman') {
+        b.x = snowmanHome(lv);
+        startMove(b, 'stand', STAND_FRAMES);
       } else {
         // Its first dive is a leap.
         b.round = 1;
@@ -1789,7 +2141,8 @@ function stepBoss(s: LrState): void {
   if (b.t > 0) b.t--;
   if (b.kind === 'lantern') stepGreatLantern(s, lv, b);
   else if (b.kind === 'catfish') stepRiverLord(s, lv, b);
-  else stepOldTanuki(s, lv, b);
+  else if (b.kind === 'tanuki') stepOldTanuki(s, lv, b);
+  else stepSnowDaruma(s, lv, b);
 }
 
 // The Great Lantern drifts over the group, spits fire, and every other
@@ -2154,47 +2507,232 @@ export function kettlesSliding(b: LrBoss): boolean {
 /** Staffs on the teakettles, once they stand at their spots: a fake goes
  *  up in smoke, the real one is the Old Tanuki found out. */
 function hitKettles(s: LrState): void {
-  const b = s.boss;
-  if (kettlesSliding(b)) return;
+  if (!kettlesOut(s.boss)) return;
   for (let seat = 0; seat < LR_SEATS; seat++) {
-    const p = s.players[seat]!;
-    const staff = staffBox(p);
+    const staff = staffBox(s.players[seat]!);
     if (!staff) continue;
     for (const k of kettlesOf(s)) {
       if (!overlaps(staff.x, staff.y, staff.w, staff.h, k.x, k.y, KETTLE_W, KETTLE_H)) continue;
-      if (k.real) {
-        p.score += KETTLE_FOUND_POINTS;
-        addPop(s, k.x + (KETTLE_W >> 1), k.y, KETTLE_FOUND_POINTS, seat);
-        popOut(s, levelOf(s), b, true);
-      } else {
-        b.trick |= 8 << k.id;
-        addPuffAt(s, k.x + (KETTLE_W >> 1), k.y + (KETTLE_H >> 1), seat);
-        cue('nope', k.x);
-      }
+      knockKettle(s, seat, k);
       return;
     }
   }
 }
 
+/** The kettles are out and standing still, to be knocked over (by a
+ *  staff or a shuriken). */
+const kettlesOut = (b: LrBoss): boolean =>
+  b.kind === 'tanuki' && b.stage === 'fight' && b.move === 'kettle' && !kettlesSliding(b);
+
+/** A kettle knocked by `seat`: a fake goes up in smoke, the real one is the
+ *  Old Tanuki found out. */
+function knockKettle(s: LrState, seat: number, k: LrKettle): void {
+  const b = s.boss;
+  const p = s.players[seat]!;
+  if (k.real) {
+    p.score += KETTLE_FOUND_POINTS;
+    addPop(s, k.x + (KETTLE_W >> 1), k.y, KETTLE_FOUND_POINTS, seat);
+    popOut(s, levelOf(s), b, true);
+  } else {
+    b.trick |= 8 << k.id;
+    addPuffAt(s, k.x + (KETTLE_W >> 1), k.y + (KETTLE_H >> 1), seat);
+    cue('nope', k.x);
+  }
+}
+
+// ── Shuriken ─────────────────────────────────────────────────────────────────
+
+export const STAR_W = 6 * SUB;
+export const STAR_H = 6 * SUB;
+const STAR_SPEED = 72;
+export const STAR_FRAMES = 60;
+
+/** UP with B in the shuriken pouch: a star flies from the hand, level, if
+ *  none of theirs is in the air already. True if one was thrown. */
+function throwStar(s: LrState, seat: number): boolean {
+  if (s.stars.some((st) => st.seat === seat)) return false;
+  const p = s.players[seat]!;
+  const x = p.face > 0 ? p.x + PLAYER_W - 2 * SUB : p.x - STAR_W + 2 * SUB;
+  s.stars.push({ x, y: p.y + 7 * SUB, vx: p.face * STAR_SPEED, seat, t: STAR_FRAMES });
+  p.cool = SWING_COOL;
+  cue('star', p.x);
+  return true;
+}
+
+/** The stars fly on: one hits the first yokai, boss or teakettle it meets,
+ *  and stops at a wall or the picture's edge. */
+function stepStars(s: LrState): void {
+  if (s.stars.length === 0) return;
+  const lv = levelOf(s);
+  const b = s.boss;
+  for (const st of s.stars) {
+    st.x += st.vx;
+    st.t--;
+    const row = (st.y + (STAR_H >> 1)) >> 8;
+    if (isSolid(lv, (st.vx > 0 ? st.x + STAR_W - 1 : st.x) >> 8, row)
+      || st.x + STAR_W < s.cam * SUB || st.x > (s.cam + LR_VIEW_W) * SUB) {
+      st.t = 0;
+      continue;
+    }
+    const dir: 1 | -1 = st.vx > 0 ? 1 : -1;
+    const e = s.enemies.find((en) => hittable(en)
+      && overlaps(st.x, st.y, STAR_W, STAR_H, en.x, en.y, ENEMY_BOX[en.kind].w, ENEMY_BOX[en.kind].h));
+    if (e) {
+      strikeEnemy(s, e, st.seat, dir);
+      st.t = 0;
+      continue;
+    }
+    if (kettlesOut(b)) {
+      const k = kettlesOf(s).find((kt) => overlaps(st.x, st.y, STAR_W, STAR_H, kt.x, kt.y, KETTLE_W, KETTLE_H));
+      if (k) {
+        knockKettle(s, st.seat, k);
+        st.t = 0;
+      }
+      continue;
+    }
+    const body = bossBody(b);
+    if (b.stage === 'fight' && bossExposed(b) && overlaps(st.x, st.y, STAR_W, STAR_H, body.x, body.y, body.w, body.h)) {
+      // It lands if the boss isn't still flashing from the last blow.
+      if (b.hurt === 0) strikeBoss(s, st.seat, st.x + (STAR_W >> 1), st.y);
+      st.t = 0;
+    }
+  }
+  s.stars = s.stars.filter((st) => st.t > 0);
+}
+
+// The Snow Daruma stands and stares, then in turn throws three snowballs,
+// tucks in and rolls across the summit (to sit dizzy where it hits the
+// far side), or huffs a blizzard that blows everyone back from it while
+// icicles come down. Staffs reach it whenever it isn't rolled up; only its
+// roll hurts to touch.
+
+function stepSnowDaruma(s: LrState, lv: LrLevel, b: LrBoss): void {
+  const minX = (lv.arenaCam + 8) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 8) * SUB - SNOWMAN_W;
+  const mid = b.x + (SNOWMAN_W >> 1);
+  switch (b.move) {
+    case 'stand': {
+      const c = groupCentre(s);
+      if (c !== null && c !== mid) b.face = c < mid ? -1 : 1;
+      if (b.t > 0) break;
+      const turn = b.round % 3;
+      b.round = (b.round + 1) & 0xffff;
+      if (turn === 0) {
+        startMove(b, 'throw', THROW_FRAMES);
+      } else if (turn === 1) {
+        startMove(b, 'tuck', TUCK_FRAMES);
+        cue('boss-shake', mid);
+      } else {
+        startMove(b, 'blizzard', BLIZZARD_FRAMES);
+        cue('gust', mid);
+      }
+      break;
+    }
+    case 'throw':
+      if (THROWS.includes(b.t)) throwSnowball(s, b);
+      if (b.t === 0) startMove(b, 'stand', STAND_FRAMES);
+      break;
+    case 'tuck':
+      if (b.t > 0) break;
+      // Off toward the far side of the summit from where it stands.
+      b.vx = mid < (lv.arenaCam + (LR_VIEW_W >> 1)) * SUB ? ROLL_SPEED : -ROLL_SPEED;
+      b.face = b.vx > 0 ? 1 : -1;
+      startMove(b, 'roll', ROLL_FRAMES);
+      break;
+    case 'roll':
+      b.x = Math.max(minX, Math.min(maxX, b.x + b.vx));
+      if (b.x === minX || b.x === maxX || b.t === 0) {
+        b.vx = 0;
+        startMove(b, 'dazed', DAZED_FRAMES);
+        cue('boss-slam', b.x + (SNOWMAN_W >> 1));
+      }
+      break;
+    case 'blizzard':
+      if (b.t > 0 && b.t % BLIZZARD_ICICLE === 0) dropIcicle(s, lv);
+      if (b.t === 0) startMove(b, 'stand', STAND_FRAMES);
+      break;
+    case 'dazed':
+      if (b.t === 0) startMove(b, 'stand', STAND_FRAMES);
+      break;
+    default:
+      startMove(b, 'stand', STAND_FRAMES);
+  }
+}
+
+/** A snowball lobbed at a player, from its raised twig of an arm. */
+function throwSnowball(s: LrState, b: LrBoss): void {
+  const target = randomUp(s);
+  if (!target) return;
+  const ball = SHOT_BOX.snowball;
+  const mx = b.x + (SNOWMAN_W >> 1) + b.face * 22 * SUB - (ball.w >> 1);
+  const my = b.y + 18 * SUB;
+  const vx = Math.max(-SNOWBALL_SPEED, Math.min(SNOWBALL_SPEED, ((target.x + (PLAYER_W >> 1) - mx) / SNOWBALL_FLIGHT) | 0));
+  addShot(s, { kind: 'snowball', x: mx, y: my, vx, vy: -36, t: 0 });
+  cue('boss-fire', mx);
+}
+
+/** An icicle down from over the summit: on someone, or anywhere. */
+function dropIcicle(s: LrState, lv: LrLevel): void {
+  const ice = SHOT_BOX.icicle;
+  const pick = nextRandom(s);
+  const target = pick & 1 ? randomUp(s) : null;
+  const x = target
+    ? target.x + (PLAYER_W >> 1)
+    : (lv.arenaCam + 24 + ((pick >>> 1) % (LR_VIEW_W - 48))) * SUB;
+  addShot(s, { kind: 'icicle', x: x - (ice.w >> 1), y: -ice.h, vx: 0, vy: 0, t: 0 });
+}
+
 /** Can a staff reach it, and does its body hurt? */
 function bossExposed(b: LrBoss): boolean {
   if (b.kind === 'tanuki') return b.move === 'dazed';
+  if (b.kind === 'snowman') return b.move !== 'tuck' && b.move !== 'roll';
   return b.kind === 'lantern' || b.y < CATFISH_EXPOSED_Y;
 }
 
 function bossHurts(b: LrBoss): boolean {
   if (b.kind === 'lantern') return b.move !== 'dazed';
   if (b.kind === 'tanuki') return b.move === 'hop' || b.move === 'drum';
+  if (b.kind === 'snowman') return b.move === 'roll';
   return b.move === 'leap' || b.move === 'beach';
 }
 
+/** The wind on a player this frame, SUB across: a gust on a windy stage,
+ *  or the Snow Daruma's blizzard blowing them back from it. */
+function windOn(s: LrState, p: LrPlayer): number {
+  const b = s.boss;
+  if (b.kind === 'snowman' && b.stage === 'fight' && b.move === 'blizzard') {
+    return (p.x + (PLAYER_W >> 1) < b.x + (SNOWMAN_W >> 1) ? -1 : 1) * BLIZZARD_PUSH;
+  }
+  if (gustOf(s).phase !== 'blow') return 0;
+  return s.gustDir * (p.ground ? GUST_PUSH : GUST_PUSH_AIR);
+}
+
+/** A fire, a snowball or an icicle: in the air at 0, spent at -1. */
+const isLobbed = (kind: LrShot['kind']): boolean => kind === 'fire' || kind === 'snowball' || kind === 'icicle';
+
 function stepShots(s: LrState): void {
   if (s.shots.length === 0) return;
-  const lv = levelOf(s);
-  const left = lv.arenaCam * SUB - 32 * SUB;
-  const right = (lv.arenaCam + LR_VIEW_W) * SUB + 32 * SUB;
+  // Off the picture, they're gone (a boss's are in its arena, the picture).
+  const left = (s.cam - 32) * SUB;
+  const right = (s.cam + LR_VIEW_W + 32) * SUB;
   for (const sh of s.shots) {
-    if (sh.kind === 'fire') {
+    if (sh.kind === 'snowball' || sh.kind === 'icicle') {
+      // Lobbed, or falling straight: it shatters where it comes down.
+      if (sh.t < 0) continue;
+      sh.vy = Math.min(FALL_MAX, sh.vy + (sh.kind === 'snowball' ? SNOWBALL_GRAVITY : GRAVITY));
+      sh.x += sh.vx;
+      sh.y += sh.vy;
+      if (sh.y + SHOT_BOX[sh.kind].h >= STREET_Y) {
+        sh.y = STREET_Y - SHOT_BOX[sh.kind].h;
+        sh.t = -1;
+        cue('shatter', sh.x);
+      }
+    } else if (sh.kind === 'frost') {
+      // A breath drifts on, through everything, and fades.
+      sh.x += sh.vx;
+      sh.y += sh.vy;
+      sh.t--;
+    } else if (sh.kind === 'fire') {
       // Spent on someone last frame: it goes, and never lands as a flame.
       if (sh.t < 0) continue;
       sh.vy = Math.min(FALL_MAX, sh.vy + FIRE_GRAVITY);
@@ -2219,7 +2757,7 @@ function stepShots(s: LrState): void {
     }
   }
   s.shots = s.shots.filter((sh) =>
-    (sh.kind === 'fire' ? sh.t >= 0 : sh.t > 0) && sh.x > left && sh.x < right);
+    (isLobbed(sh.kind) ? sh.t >= 0 : sh.t > 0) && sh.x > left && sh.x < right);
 }
 
 /** Staffs on the boss: one hit at a time, then it flashes. */
@@ -2229,60 +2767,80 @@ function hitBoss(s: LrState): void {
     hitKettles(s);
     return;
   }
-  if (b.stage !== 'fight' || b.hurt > 0 || !bossExposed(b)) return;
-  const box = bossBox(b.kind);
+  if (!bossOpen(b)) return;
+  const body = bossBody(b);
   for (let seat = 0; seat < LR_SEATS; seat++) {
-    const p = s.players[seat]!;
-    const staff = staffBox(p);
-    if (!staff || !overlaps(staff.x, staff.y, staff.w, staff.h, b.x, b.y, box.w, box.h)) continue;
-    b.hp -= 1;
-    b.hurt = BOSS_HIT_GAP;
-    p.score += BOSS_HIT_POINTS;
-    addPop(s, staff.x + (staff.w >> 1), staff.y, BOSS_HIT_POINTS, seat);
-    cue('boss-hit', b.x + (box.w >> 1));
-    if (b.hp <= 0) {
-      // It goes down: its fire and bubbles go with it, and everyone on the
-      // road shares the win.
-      b.hp = 0;
-      b.stage = 'dying';
-      b.t = BOSS_DYING_FRAMES;
-      b.vx = 0;
-      b.vy = 0;
-      s.shots = [];
-      cue('boss-down', b.x + (box.w >> 1));
-      for (let k = 0; k < LR_SEATS; k++) {
-        const q = s.players[k]!;
-        if (!q.on) continue;
-        q.score += BOSS_BONUS;
-        q.purse = Math.min(PURSE_MAX, q.purse + BOSS_PURSE);
-        addPop(s, q.x + (PLAYER_W >> 1), q.y, BOSS_BONUS, k);
-      }
-    }
+    const staff = staffBox(s.players[seat]!);
+    if (!staff || !overlaps(staff.x, staff.y, staff.w, staff.h, body.x, body.y, body.w, body.h)) continue;
+    strikeBoss(s, seat, staff.x + (staff.w >> 1), staff.y);
     return;
   }
 }
 
-/** Its body (when it hurts), its fire, its waves and its bubbles hurt. */
+/** Can a blow land on the boss now? */
+const bossOpen = (b: LrBoss): boolean => b.stage === 'fight' && b.hurt === 0 && bossExposed(b);
+
+/** A blow on the boss from `seat`'s staff or shuriken (its score pops at
+ *  x, y): it flashes a while, and goes down when it runs out of hits. */
+function strikeBoss(s: LrState, seat: number, x: number, y: number): void {
+  const b = s.boss;
+  const p = s.players[seat]!;
+  const box = bossBox(b.kind);
+  b.hp -= 1;
+  b.hurt = BOSS_HIT_GAP;
+  p.score += BOSS_HIT_POINTS;
+  addPop(s, x, y, BOSS_HIT_POINTS, seat);
+  cue('boss-hit', b.x + (box.w >> 1));
+  if (b.hp > 0) return;
+  // It goes down: its fire, bubbles and snowballs go with it, and everyone
+  // on the road shares the win.
+  b.hp = 0;
+  b.stage = 'dying';
+  b.t = BOSS_DYING_FRAMES;
+  b.vx = 0;
+  b.vy = 0;
+  s.shots = [];
+  cue('boss-down', b.x + (box.w >> 1));
+  for (let k = 0; k < LR_SEATS; k++) {
+    const q = s.players[k]!;
+    if (!q.on) continue;
+    q.score += BOSS_BONUS;
+    q.purse = Math.min(PURSE_MAX, q.purse + BOSS_PURSE);
+    addPop(s, q.x + (PLAYER_W >> 1), q.y, BOSS_BONUS, k);
+  }
+}
+
+/** Its body (when it hurts) and its shots hurt; a snow spirit's frost
+ *  freezes instead. The frozen are safe in their ice. */
 function touchBoss(s: LrState): void {
   const b = s.boss;
   if (b.stage !== 'fight' && s.shots.length === 0) return;
-  const box = bossBox(b.kind);
+  const body = bossBody(b);
   for (const p of s.players) {
-    if (!isUp(p) || p.hurt > 0) continue;
+    if (!isUp(p) || p.hurt > 0 || p.ice > 0) continue;
     const mid = p.x + (PLAYER_W >> 1);
     if (b.stage === 'fight' && bossHurts(b)
-      && overlaps(p.x, p.y, PLAYER_W, PLAYER_H, b.x + 6 * SUB, b.y + 6 * SUB, box.w - 12 * SUB, box.h - 8 * SUB)) {
-      hurtPlayer(p, b.x + (box.w >> 1) < mid);
+      && overlaps(p.x, p.y, PLAYER_W, PLAYER_H, body.x + 6 * SUB, body.y + 6 * SUB, body.w - 12 * SUB, body.h - 8 * SUB)) {
+      hurtPlayer(p, body.x + (body.w >> 1) < mid);
       continue;
     }
     for (const sh of s.shots) {
       const sb = SHOT_BOX[sh.kind];
-      if (sh.kind === 'fire' && sh.t < 0) continue;
-      if (sh.kind === 'bubble' && sh.t <= 0) continue;
+      if (isLobbed(sh.kind) && sh.t < 0) continue;
+      if ((sh.kind === 'bubble' || sh.kind === 'frost') && sh.t <= 0) continue;
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, sh.x + SUB, sh.y + SUB, sb.w - 2 * SUB, sb.h - SUB)) continue;
+      if (sh.kind === 'frost') {
+        freeze(p);
+        sh.t = 0; // spent
+        break;
+      }
       hurtPlayer(p, sh.x + (sb.w >> 1) < mid);
-      if (sh.kind === 'fire') sh.t = -1; // spent
-      else if (sh.kind === 'bubble') sh.t = 0; // popped
+      if (isLobbed(sh.kind)) {
+        sh.t = -1; // spent
+        if (sh.kind !== 'fire') cue('shatter', sh.x);
+      } else if (sh.kind === 'bubble') {
+        sh.t = 0; // popped
+      }
       break;
     }
   }
@@ -2352,6 +2910,7 @@ function useSpot(s: LrState, seat: number): void {
   if (spot.kind === 'gear') buyGear(s, seat, spot.gear);
   else if (spot.kind === 'tea') drinkTea(p);
   else if (spot.kind === 'fortune') drawFortune(s, seat);
+  else if (spot.kind === 'fish') buyScoop(p);
   else joinRace(s, seat);
 }
 
@@ -2407,6 +2966,114 @@ function drawFortune(s: LrState, seat: number): void {
   } else {
     tell(p, LR_NOTE.curse);
     cue('nope', p.x);
+  }
+}
+
+// ── The goldfish tub ─────────────────────────────────────────────────────────
+
+/** The tub's water reaches this far either side of its middle, px: a
+ *  player in front of any of it can dip. */
+export const TUB_HALF = 22;
+/** A dip catches a fish whose middle is this near the scoop's, px. */
+const FISH_REACH = 6;
+/** The scoop goes in this far in front of the player's middle, px. */
+export const SCOOP_AHEAD = 6;
+/** Frames a fish caught is gone before the keeper tips another in. */
+export const FISH_BACK = 300;
+/** Frames each fish takes to swim the tub and back. The first is the golden one: quick. */
+const FISH_LAPS: readonly number[] = [92, 150, 190, 124, 170];
+
+/** A goldfish in the tub, where it swims this frame. */
+export interface LrFish {
+  /** Which (LrTown.fish): 0 is the golden one. */
+  i: number;
+  /** Its middle, px; the way it swims. */
+  x: number;
+  dir: 1 | -1;
+  gold: boolean;
+}
+
+/** The fish in the stage's tub now (none without one), from the frame:
+ *  each swims across and back at its own pace. */
+export function fishOf(s: LrState): LrFish[] {
+  const tub = levelOf(s).spots.find((sp) => sp.kind === 'fish');
+  if (!tub) return [];
+  const out: LrFish[] = [];
+  for (let i = 0; i < FISH_COUNT; i++) {
+    if (s.town.fish[i]! > 0) continue;
+    const lap = FISH_LAPS[i]!;
+    const half = lap >> 1;
+    const k = (s.frame + i * 37) % lap;
+    const along = k < half ? k : lap - k;
+    out.push({ i, x: tub.x - TUB_HALF + 3 + (((TUB_HALF * 2 - 6) * along) / half | 0), dir: k < half ? 1 : -1, gold: i === 0 });
+  }
+  return out;
+}
+
+/** The goldfish tub a player stands in front of (on its street), or null. */
+export function atTub(lv: LrLevel, p: LrPlayer): LrSpot | null {
+  const mid = (p.x + (PLAYER_W >> 1)) >> 4;
+  const feet = (p.y + PLAYER_H) >> 4;
+  return lv.spots.find((sp) => sp.kind === 'fish' && Math.abs(sp.x - mid) <= TUB_HALF && Math.abs(feet - sp.y) <= SPOT_STEP) ?? null;
+}
+
+/** UP at the tub: a paper scoop for a mon. */
+function buyScoop(p: LrPlayer): void {
+  if (p.scoop > 0) {
+    tell(p, LR_NOTE.yours);
+    cue('nope', p.x);
+    return;
+  }
+  if (!pay(p, SCOOP_PRICE)) return;
+  p.scoop = SCOOP_DIPS;
+  tell(p, LR_NOTE.scoop);
+  cue('buy', p.x);
+}
+
+/** B at the tub with a scoop: a dip, right in front of them. A fish under
+ *  it is caught (the golden one tears the paper, but it's worth it); every
+ *  dip wears the paper, and the last tears it. */
+function dipScoop(s: LrState, seat: number): void {
+  const p = s.players[seat]!;
+  p.scoop -= 1;
+  p.cool = SWING_COOL;
+  cue('dip', p.x);
+  const at = ((p.x + (PLAYER_W >> 1)) >> 4) + p.face * SCOOP_AHEAD;
+  let best: LrFish | null = null;
+  for (const f of fishOf(s)) {
+    if (Math.abs(f.x - at) <= FISH_REACH && (!best || Math.abs(f.x - at) < Math.abs(best.x - at))) best = f;
+  }
+  if (!best) {
+    tell(p, LR_NOTE.missed, p.scoop);
+    return;
+  }
+  s.town.fish[best.i] = FISH_BACK;
+  const mon = best.gold ? GOLD_FISH_MON : FISH_MON;
+  if (best.gold) p.scoop = 0;
+  p.purse = Math.min(PURSE_MAX, p.purse + mon);
+  p.score += mon * 100;
+  addPop(s, best.x * SUB, p.y - 4 * SUB, mon * 100, seat);
+  tell(p, LR_NOTE.fish, mon);
+  cue(best.gold ? 'bonus' : 'coin', best.x * SUB);
+}
+
+// ── The hot spring ───────────────────────────────────────────────────────────
+
+/** Sitting in the hot spring: a heart back every BATH_HEAL frames. */
+export const BATH_HEAL = 60;
+
+/** In the spring: standing on its floor, a tile under the street. */
+function inSpring(lv: LrLevel, p: LrPlayer): boolean {
+  return p.ground && isSpring(lv, (p.x + (PLAYER_W >> 1)) >> 8, ((p.y + PLAYER_H) >> 8) - 1);
+}
+
+function soak(s: LrState, lv: LrLevel): void {
+  if (s.frame % BATH_HEAL !== 0) return;
+  for (const p of s.players) {
+    if (!isUp(p) || p.hp >= MAX_HP || !inSpring(lv, p)) continue;
+    p.hp += 1;
+    tell(p, LR_NOTE.soak);
+    cue('heal', p.x);
   }
 }
 
@@ -2492,9 +3159,11 @@ function stepDaruma(s: LrState, lv: LrLevel): void {
   }
 }
 
-/** A town's frame: the race, then the far gate. */
+/** A town's frame: the race, the spring, the tub, then the far gate. */
 function stepTown(s: LrState, lv: LrLevel): void {
   stepDaruma(s, lv);
+  soak(s, lv);
+  for (let i = 0; i < FISH_COUNT; i++) if (s.town.fish[i]! > 0) s.town.fish[i] = s.town.fish[i]! - 1;
   const t = s.town;
   const gateX = lv.gateCol * LR_TILE + (LR_TILE >> 1);
   const there = (p: LrPlayer): boolean => isUp(p) && ((p.x + (PLAYER_W >> 1)) >> 4) >= gateX - GATE_REACH;
@@ -2508,6 +3177,40 @@ function stepTown(s: LrState, lv: LrLevel): void {
   const up = s.players.filter(isUp);
   if (up.length > 0 && up.every(there)) t.leave = Math.min(t.leave, LEAVE_ALL_FRAMES);
   if (--t.leave <= 0) nextStage(s);
+}
+
+// ── The wind ─────────────────────────────────────────────────────────────────
+//
+// On a windy stage the gusts come round every GUST_PERIOD frames: calm for
+// GUST_CALM, then the snow streaks show which way the next one goes for
+// GUST_WARN, then it blows for the rest. They stop when the boss comes.
+
+export const GUST_PERIOD = 480;
+export const GUST_CALM = 240;
+export const GUST_WARN = 60;
+/** SUB a frame a gust pushes, on the ground and in the air. */
+export const GUST_PUSH = 8;
+export const GUST_PUSH_AIR = 12;
+
+export type LrGustPhase = 'calm' | 'warn' | 'blow';
+
+/** The gusts now: calm, a gust coming, or blowing, the way it goes, and
+ *  frames into its phase. */
+export function gustOf(s: LrState): { phase: LrGustPhase; dir: 1 | -1; t: number } {
+  const g = s.gust;
+  if (!levelOf(s).windy || s.boss.stage !== 'wait' || g < GUST_CALM) return { phase: 'calm', dir: s.gustDir, t: g };
+  if (g < GUST_CALM + GUST_WARN) return { phase: 'warn', dir: s.gustDir, t: g - GUST_CALM };
+  return { phase: 'blow', dir: s.gustDir, t: g - GUST_CALM - GUST_WARN };
+}
+
+/** The gusts' round goes on; each one's way is picked with the game's
+ *  dice as it is about to come (into the group's faces two times in three). */
+function stepWind(s: LrState, lv: LrLevel): void {
+  if (!lv.windy || s.boss.stage !== 'wait') return;
+  s.gust = (s.gust + 1) % GUST_PERIOD;
+  if (s.gust !== GUST_CALM) return;
+  s.gustDir = nextRandom(s) % 3 === 0 ? 1 : -1;
+  cue('gust', (s.cam + (LR_VIEW_W >> 1)) * SUB);
 }
 
 // ── The frame ────────────────────────────────────────────────────────────────
@@ -2539,8 +3242,13 @@ function startStage(s: LrState, stage: number): void {
   s.shots = [];
   s.town = newTown();
   s.lit = 0;
+  s.stars = [];
+  s.gust = 0;
+  s.gustDir = -1;
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
+    // A paper scoop doesn't leave the tub.
+    p.scoop = 0;
     if (!p.on) continue;
     // Hearts carry on, so a rice ball, the tea house and the bath count.
     if (p.ko > 0 || p.hp <= 0) p.hp = MAX_HP;
@@ -2596,12 +3304,15 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   const before = lv.rafts.length > 0 ? raftsAt(lv, s.cam, s.camSub, (s.frame - 1) >>> 0) : null;
   scrollStage(s);
   if (before) carryRiders(s, before);
+  stepWind(s, lv);
   for (let seat = 0; seat < LR_SEATS; seat++) stepPlayer(s, seat, (pads[seat] ?? 0) & 0xff);
   stepCamera(s);
   for (const e of s.enemies) stepEnemy(s, e);
   stepBoss(s);
   stepShots(s);
+  stepStars(s);
   hitEnemies(s);
+  smashIce(s);
   hitBoss(s);
   touchEnemies(s);
   touchBoss(s);
@@ -2684,12 +3395,19 @@ function isPlayer(v: unknown): v is LrPlayer {
     && isInt(v.cool, 0, 0xff) && isInt(v.ko, 0, 0xffff) && isInt(v.away, 0, 0xffff) && isInt(v.drop, 0, 0xff)
     && isInt(v.step, 0, 0x7fffffff) && isInt(v.score, 0, Number.MAX_SAFE_INTEGER) && isInt(v.pad, 0, 0xff)
     && isInt(v.tag, 0, TAG_FRAMES) && isInt(v.purse, 0, PURSE_MAX) && isInt(v.gear, 0, GEAR_ALL)
-    && isInt(v.note, 0, NOTE_LAST) && isInt(v.noteN, 0, 0xffff) && isInt(v.noteT, 0, NOTE_FRAMES);
+    && isInt(v.note, 0, NOTE_LAST) && isInt(v.noteN, 0, 0xffff) && isInt(v.noteT, 0, NOTE_FRAMES)
+    && isInt(v.scoop, 0, SCOOP_DIPS) && isInt(v.ice, 0, FREEZE_FRAMES);
 }
 
 function isTown(v: unknown): v is LrTown {
   return isObj(v) && isInt(v.leave, -1, LEAVE_FRAMES) && isInt(v.darT, 0, Math.max(DARUMA_WATCH, DARUMA_CHANT + DARUMA_CHANT_SPAN))
-    && isBool(v.watch) && isInt(v.racing, 0, (1 << LR_SEATS) - 1) && isInt(v.won, 0, (1 << LR_SEATS) - 1);
+    && isBool(v.watch) && isInt(v.racing, 0, (1 << LR_SEATS) - 1) && isInt(v.won, 0, (1 << LR_SEATS) - 1)
+    && Array.isArray(v.fish) && v.fish.length === FISH_COUNT && v.fish.every((t) => isInt(t, 0, FISH_BACK));
+}
+
+function isStar(v: unknown): v is LrStar {
+  return isObj(v) && isInt(v.x) && isInt(v.y) && (v.vx === STAR_SPEED || v.vx === -STAR_SPEED)
+    && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 1, STAR_FRAMES);
 }
 
 function isEnemy(v: unknown): v is LrEnemy {
@@ -2709,12 +3427,13 @@ function isPuff(v: unknown): v is LrPuff {
   return isObj(v) && isInt(v.x) && isInt(v.y) && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 0, PUFF_FRAMES);
 }
 
-const ENEMY_KINDS: readonly unknown[] = ['oni', 'lantern', 'kasa', 'kappa', 'carp', 'wisp', 'tanuki'];
+const ENEMY_KINDS: readonly unknown[] = ['oni', 'lantern', 'kasa', 'kappa', 'carp', 'wisp', 'tanuki', 'icicle', 'yuki'];
 const BOSS_STAGES: readonly unknown[] = ['wait', 'enter', 'fight', 'dying', 'done'];
 const BOSS_MOVES: Readonly<Record<LrBossKind, readonly unknown[]>> = {
   lantern: ['drift', 'spit', 'shake', 'fall', 'dazed', 'rise'],
   catfish: ['lurk', 'leap', 'spout', 'beach', 'dazed', 'slip'],
   tanuki: ['hop', 'drum', 'kettle', 'dazed'],
+  snowman: ['stand', 'throw', 'tuck', 'roll', 'dazed', 'blizzard'],
 };
 
 /** The stage's boss, as a save carries it: `kind` is the stage's. */
@@ -2724,7 +3443,7 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
   const tMax = v.stage === 'enter' ? BOSS_ENTER_FRAMES : v.stage === 'dying' ? BOSS_DYING_FRAMES
     : v.stage === 'done' ? GATE_OPEN_FRAMES
     : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES, HOP_WAIT, DRUM_FRAMES,
-      KETTLE_FRAMES);
+      KETTLE_FRAMES, STAND_FRAMES, THROW_FRAMES, TUCK_FRAMES, ROLL_FRAMES, BLIZZARD_FRAMES);
   return BOSS_STAGES.includes(v.stage) && BOSS_MOVES[kind].includes(v.move)
     && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff) && isInt(v.maxHp, 0, 999)
     && isInt(v.hp, 0, v.maxHp as number)
@@ -2733,9 +3452,12 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
     && ((v.trick as number) & 15) >> 1 < KETTLE_ORDERS.length;
 }
 
+const SHOT_KINDS: readonly unknown[] = ['fire', 'flame', 'wave', 'bubble', 'frost', 'snowball', 'icicle'];
+
 function isShot(v: unknown): v is LrShot {
-  if (!isObj(v) || (v.kind !== 'fire' && v.kind !== 'flame' && v.kind !== 'wave' && v.kind !== 'bubble')) return false;
-  const tMax = v.kind === 'flame' ? FLAME_FRAMES : v.kind === 'wave' ? WAVE_FRAMES : v.kind === 'bubble' ? BUBBLE_FRAMES : 0;
+  if (!isObj(v) || !SHOT_KINDS.includes(v.kind)) return false;
+  const tMax = v.kind === 'flame' ? FLAME_FRAMES : v.kind === 'wave' ? WAVE_FRAMES : v.kind === 'bubble' ? BUBBLE_FRAMES
+    : v.kind === 'frost' ? FROST_FRAMES : 0;
   return isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff)
     && isInt(v.t, -1, tMax);
 }
@@ -2762,5 +3484,6 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
   if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss ?? 'lantern') || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
   if (!isTown(s.town) || !isInt(s.lit, 0, 2 ** lv.lamps.length - 1)) return null;
+  if (!listOf(s.stars, isStar, LR_SEATS) || !isInt(s.gust, 0, GUST_PERIOD - 1) || !isFace(s.gustDir)) return null;
   return s as unknown as LrState;
 }

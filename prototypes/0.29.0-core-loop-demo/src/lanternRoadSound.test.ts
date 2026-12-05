@@ -28,6 +28,8 @@ function render(chip: LrSoundChip, s: LrState, frames: number, cues: readonly Lr
 }
 
 const TOWN_AT = LR_STAGES.findIndex((lv) => lv.id === 'post-town');
+const SPRING_AT = LR_STAGES.findIndex((lv) => lv.id === 'hot-spring');
+const SNOW_AT = LR_STAGES.findIndex((lv) => lv.id === 'snow');
 const RIVER_AT = LR_STAGES.findIndex((lv) => lv.id === 'river');
 const GROVE_AT = LR_STAGES.findIndex((lv) => lv.id === 'grove');
 const peak = (xs: readonly number[]): number => xs.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
@@ -218,7 +220,7 @@ describe('the sound chip', () => {
   });
 
   it('plays each stage\'s own theme, on the game\'s clock, and the boss\'s as its boss comes', () => {
-    expect(LR_STAGES.map((lv) => LR_STAGE_THEMES[lv.id])).toEqual(['road', 'town', 'river', 'grove']);
+    expect(LR_STAGES.map((lv) => LR_STAGE_THEMES[lv.id])).toEqual(['road', 'town', 'river', 'grove', 'spring', 'snow']);
     const river = createLanternRoad(1, RIVER_AT);
     expect(tuneFor(river)).toBe('river');
     const length = tuneSteps(LR_TUNES.river) * LR_TUNES.river.step;
@@ -247,6 +249,26 @@ describe('the sound chip', () => {
     expect(tuneFor(grove)).toBeNull();
   });
 
+  it('plays the village\'s easy theme by the hot spring, and the pass\'s windswept one up the mountain', () => {
+    const spring = createLanternRoad(1, SPRING_AT);
+    expect(tuneFor(spring)).toBe('spring');
+    expect(rms(render(createLanternRoadSound(48000), spring, 30).left)).toBeGreaterThan(0.01);
+    const snow = createLanternRoad(1, SNOW_AT);
+    expect(tuneFor(snow)).toBe('snow');
+    expect(rms(render(createLanternRoadSound(48000), snow, 30).left)).toBeGreaterThan(0.01);
+    snow.boss.stage = 'enter';
+    expect(tuneFor(snow)).toBe('boss');
+  });
+
+  it('strikes the pass\'s sounds: the wind, a breath, the ice, a shuriken, a dip', () => {
+    for (const kind of ['gust', 'breath', 'freeze', 'thaw', 'shatter', 'star', 'dip'] as const) {
+      const s = createLanternRoad(1, SNOW_AT);
+      const out = render(createLanternRoadSound(48000), s, 4, [cue(kind)]);
+      const quiet = render(createLanternRoadSound(48000), s, 4);
+      expect(rms(out.left) + rms(out.right), kind).toBeGreaterThan(rms(quiet.left) + rms(quiet.right));
+    }
+  });
+
   it('plays the town\'s theme in a town, where no boss ever comes', () => {
     const town = createLanternRoad(1, TOWN_AT);
     expect(tuneFor(town)).toBe('town');
@@ -256,8 +278,11 @@ describe('the sound chip', () => {
   });
 
   it('loops the stages\' themes and the bosses\', and not the jingle', () => {
-    for (const [id, loops] of [['road', true], ['town', true], ['river', true], ['grove', true], ['boss', true], ['clear', false]] as const) {
-      const at = id === 'river' ? RIVER_AT : id === 'town' ? TOWN_AT : id === 'grove' ? GROVE_AT : 0;
+    for (const [id, loops] of [
+      ['road', true], ['town', true], ['river', true], ['grove', true], ['spring', true], ['snow', true], ['boss', true], ['clear', false],
+    ] as const) {
+      const at = id === 'river' ? RIVER_AT : id === 'town' ? TOWN_AT : id === 'grove' ? GROVE_AT : id === 'spring' ? SPRING_AT
+        : id === 'snow' ? SNOW_AT : 0;
       const s = id === 'clear' ? onCard() : createLanternRoad(1, at);
       if (id === 'boss') s.boss.stage = 'fight';
       const tune = LR_TUNES[id];

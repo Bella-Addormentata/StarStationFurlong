@@ -17,11 +17,13 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES, KETTLE_SLIDE, LR_GEAR,
-  LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES,
-  PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox, enemyBox, gearOfBit, isLedge, isSolid, kettleBox, kettlesOf,
-  levelOf, noteText, raftsOf, shotBox, tanukiLanding, type LrBoss,
-  type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer, type LrShot, type LrStageId, type LrState,
+  BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, FREEZE_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES,
+  KETTLE_SLIDE, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP,
+  NOTE_FRAMES, PAD_B, PUFF_FRAMES, SCOOP_AHEAD, SCOOP_PRICE, STAR_H, STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, THROWS,
+  TUB_HALF, TUCK_FRAMES, YUKI_BREATH, YUKI_TELL, atTub, bossBox, enemyBox, fishOf, gearOfBit, gustOf, isGliding,
+  isLedge, isSolid, isSpring, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox, tanukiLanding, type LrBoss,
+  type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer, type LrShot, type LrStageId, type LrStar,
+  type LrState,
 } from './games/lanternRoad';
 
 /** The screen canvas the picture is drawn for (2× the game). */
@@ -315,7 +317,8 @@ function backdropFor(id: LrStageId): Backdrop {
   let b = backdrops.get(id);
   if (!b) {
     b = id === 'river' ? buildRiverBackdrop() : id === 'post-town' ? buildTownBackdrop()
-      : id === 'grove' ? buildGroveBackdrop() : buildBackdrop();
+      : id === 'grove' ? buildGroveBackdrop() : id === 'hot-spring' ? buildSpringBackdrop()
+        : id === 'snow' ? buildSnowBackdrop() : buildBackdrop();
     backdrops.set(id, b);
   }
   return b;
@@ -500,6 +503,58 @@ function tile(kind: string): HTMLCanvasElement {
       dot(11, 1, '#8a7a3a');
       dot(12, 1, '#8a7a3a');
     }
+  } else if (kind === 'stop' || kind === 'sdirt') {
+    // The pass: grey mountain rock, and snow lying deep on top of it.
+    g.fillStyle = '#5a6272';
+    g.fillRect(0, 0, T, T);
+    for (let i = 0; i < 10; i++) dot(Math.floor(hash(i + 2801) * T), Math.floor(hash(i + 2901) * T), '#6c7686');
+    for (let i = 0; i < 6; i++) dot(Math.floor(hash(i + 3001) * T), Math.floor(hash(i + 3101) * T), '#444c5a');
+    if (kind === 'stop') {
+      g.fillStyle = '#f4f8fc';
+      g.fillRect(0, 0, T, 5);
+      // Its edge: ragged, a lump hanging down here and there.
+      for (const [x, w, h] of [[1, 3, 2], [6, 2, 1], [10, 4, 3], [15, 1, 1]] as const) g.fillRect(x, 5, w, h);
+      g.fillStyle = '#c4d2e2';
+      g.fillRect(0, 4, T, 1);
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, T, 1);
+      dot(4, 2, '#dce6f0');
+      dot(12, 1, '#dce6f0');
+    }
+  } else if (kind === 'ice') {
+    // Ice: glassy, pale on top with streaks of shine, deep blue under.
+    g.fillStyle = '#4a7aa8';
+    g.fillRect(0, 0, T, T);
+    g.fillStyle = '#6a9cc8';
+    g.fillRect(0, 0, T, 9);
+    g.fillStyle = '#a8d4f0';
+    g.fillRect(0, 0, T, 4);
+    g.fillStyle = '#e8f8ff';
+    g.fillRect(0, 0, T, 1);
+    g.fillRect(3, 2, 5, 1);
+    g.fillRect(11, 1, 3, 1);
+    g.fillStyle = 'rgba(220,245,255,0.5)';
+    g.fillRect(6, 6, 6, 1);
+    g.fillRect(1, 11, 3, 1);
+    dot(13, 12, '#8ab8e0');
+    dot(9, 14, '#8ab8e0');
+  } else if (kind === 's=') {
+    // A plank bridge on the pass: boards lashed on rope, snow on them.
+    g.fillStyle = INK;
+    g.fillRect(0, 0, T, 6);
+    g.fillStyle = '#7a5a3a';
+    g.fillRect(0, 1, T, 4);
+    g.fillStyle = '#4a3420';
+    g.fillRect(5, 1, 1, 4);
+    g.fillRect(11, 1, 1, 4);
+    g.fillStyle = '#f4f8fc';
+    g.fillRect(0, 0, T, 2);
+    g.fillRect(2, 2, 3, 1);
+    g.fillRect(12, 2, 2, 1);
+    // The rope under it, sagging a little.
+    g.fillStyle = '#c8b080';
+    g.fillRect(0, 7, T, 1);
+    g.fillRect(4, 8, 8, 1);
   } else if (kind.startsWith('-')) {
     // A bamboo pole lashed across: joints along it, rope at its ends.
     g.fillStyle = INK;
@@ -934,13 +989,15 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
     ctx.fillRect(sx + 8, sy - 2, 1, 1);
     ctx.globalAlpha = 1;
   }
-  if (p.hurt > 0 && (s.frame >> 2) & 1) return; // blinking
-  const legs = legsFor(p);
+  const frozen = p.ice > 0;
+  if (p.hurt > 0 && !frozen && (s.frame >> 2) & 1) return; // blinking
+  const legs = frozen ? 'stand' : legsFor(p);
   const key = legs === 'stand' ? 'player' : legs === 'stride' ? 'playerStride' : legs === 'pass' ? 'playerPass' : 'playerJump';
   const sandals = (p.gear & LR_GEAR.sandals.bit) !== 0;
   const spr = sandals
     ? sprite(`p${seat}s:${key}`, SPRITE_MAPS[key]!, { ...seatPalette(seat), f: '#7ac8f0' })
     : sprite(`p${seat}:${key}`, SPRITE_MAPS[key]!, seatPalette(seat));
+  if (p.gear & LR_GEAR.cape.bit) drawCape(ctx, p, sx, sy, isGliding(p), s.frame);
   if (p.swing === 0) drawStaff(ctx, p, sx, sy);
   if (levelOf(s).dark) drawCarriedLantern(ctx, p, sx, sy, s.frame);
   if (sandals && p.ground && p.vx !== 0) {
@@ -953,12 +1010,16 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
   }
   ctx.drawImage(p.face > 0 ? spr.right : spr.left, sx, sy);
   drawWorn(ctx, p, sx, sy);
+  // The staff in a swing; else a paper scoop in hand, if they have one.
   if (p.swing > 0) drawStaff(ctx, p, sx, sy);
+  else if (p.scoop > 0) drawScoop(ctx, s, p, sx, sy);
+  if (frozen) drawIceBlock(ctx, p, sx, sy, s.frame);
 }
 
 /** The gear that shows on the ninja's outfit: the iron helmet over the hood,
- *  the lucky charm at the belt. (The sandals are in the sprite's colours,
- *  the long staff is drawStaff's.) */
+ *  the lucky charm at the belt, the shuriken pouch at the back of it. (The
+ *  sandals are in the sprite's colours, the long staff is drawStaff's, the
+ *  cape drawCape's.) */
 function drawWorn(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: number): void {
   const f = p.face;
   // Columns of the 16-wide sprite, facing right; mirrored facing left.
@@ -985,6 +1046,73 @@ function drawWorn(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: nu
     ctx.fillStyle = '#ffd36a';
     ctx.fillRect(at(10, 2), sy + 14, 2, 1);
   }
+  if (p.gear & LR_GEAR.pouch.bit) {
+    // A leather pouch at the back of the belt, a star's point showing.
+    ctx.fillStyle = INK;
+    ctx.fillRect(at(1, 5), sy + 13, 5, 6);
+    ctx.fillStyle = '#7a4a2a';
+    ctx.fillRect(at(2, 3), sy + 14, 3, 4);
+    ctx.fillStyle = '#a8703a';
+    ctx.fillRect(at(2, 3), sy + 14, 3, 1);
+    ctx.fillStyle = '#d8e0ea';
+    ctx.fillRect(at(3, 1), sy + 12, 1, 2);
+  }
+}
+
+/** The flying-squirrel cape, behind the ninja: hanging down their back
+ *  (swaying as they run), or spread wide between arms and legs in a glide. */
+function drawCape(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: number, spread: boolean, t: number): void {
+  const f = p.face;
+  if (spread) {
+    // Out to either side, the edge scalloped, rippling in the air.
+    const ripple = (t >> 2) & 1;
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(sx - 7, sy + 8);
+    ctx.lineTo(sx + 23, sy + 8);
+    ctx.lineTo(sx + 21, sy + 17 + ripple);
+    ctx.quadraticCurveTo(sx + 15, sy + 13, sx + 8, sy + 18);
+    ctx.quadraticCurveTo(sx + 1, sy + 13, sx - 5, sy + 17 + ripple);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#9a7048';
+    ctx.beginPath();
+    ctx.moveTo(sx - 5, sy + 9);
+    ctx.lineTo(sx + 21, sy + 9);
+    ctx.lineTo(sx + 20, sy + 15 + ripple);
+    ctx.quadraticCurveTo(sx + 15, sy + 12, sx + 8, sy + 16);
+    ctx.quadraticCurveTo(sx + 1, sy + 12, sx - 4, sy + 15 + ripple);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#d8b888';
+    ctx.fillRect(sx - 4, sy + 9, 26, 1);
+    return;
+  }
+  // Folded: from the shoulders down the back, flaring out at the hem
+  // (and out behind them as they run).
+  const flare = p.ground && p.vx !== 0 ? 2 + ((p.step >> 3) & 1) : !p.ground ? 3 : 1;
+  const shoulder = f > 0 ? sx + 4 : sx + 12;
+  const hem = shoulder - f * (4 + flare);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(shoulder, sy + 8);
+  ctx.lineTo(shoulder - f * 3, sy + 8);
+  ctx.lineTo(hem - f * 1, sy + 20);
+  ctx.lineTo(hem + f * 2, sy + 19);
+  ctx.lineTo(hem + f * 4, sy + 20);
+  ctx.lineTo(shoulder, sy + 19);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#9a7048';
+  ctx.beginPath();
+  ctx.moveTo(shoulder - f * 1, sy + 9);
+  ctx.lineTo(shoulder - f * 3, sy + 9);
+  ctx.lineTo(hem, sy + 18);
+  ctx.lineTo(shoulder - f * 1, sy + 18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#d8b888';
+  ctx.fillRect(Math.min(shoulder, shoulder - f * 3), sy + 8, 3, 1);
 }
 
 function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: number): void {
@@ -993,6 +1121,11 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
   const bx = Math.round(e.x / SUB) - cam;
   const by = Math.round(e.y / SUB);
   if (bx < -32 || bx > LR_VIEW_W + 32) return;
+  if (e.kind === 'icicle') {
+    // Hanging, falling, or in bits on the ground.
+    drawIcicle(ctx, e, bx, by);
+    return;
+  }
   if (e.dying > 0) {
     // A puff of smoke.
     const k = DYING_FRAMES - e.dying;
@@ -1025,6 +1158,8 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
     drawWisp(ctx, e, s, bx, by);
   } else if (e.kind === 'tanuki') {
     drawTanuki(ctx, e, s, bx, by);
+  } else if (e.kind === 'yuki') {
+    drawYuki(ctx, e, s, bx, by);
   } else if (e.kind === 'lantern') {
     const glow = ctx.createRadialGradient(bx + 6, by + 7, 2, bx + 6, by + 7, 22);
     glow.addColorStop(0, 'rgba(255,190,110,0.35)');
@@ -1210,6 +1345,10 @@ function drawShot(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: nu
   }
   if (sh.kind === 'bubble') {
     drawBubble(ctx, sh, s, cam);
+    return;
+  }
+  if (sh.kind === 'frost' || sh.kind === 'snowball' || sh.kind === 'icicle') {
+    drawSnowShot(ctx, sh, s, cam);
     return;
   }
   if (sh.kind === 'flame') {
@@ -2630,8 +2769,25 @@ const TOWN_LINES: Readonly<Record<string, readonly string[]>> = {
     'KAPPA AHEAD! KEEP TO THE BOAT.',
     'DARUMA DASH! UP AT THE POST.',
   ],
+  'hot-spring': [
+    'WELCOME TO HOT SPRING VILLAGE!',
+    'A SOAK IN THE SPRING HEALS!',
+    'CAPE ON? HOLD JUMP TO GLIDE.',
+    'A POUCH? UP+STAFF THROWS STARS',
+    'THE PASS IS COLD AND WINDY.',
+    'FROZEN FRIEND? SMASH THE ICE!',
+  ],
 };
-const KEEPER_LINE = 'GEAR YOU CAN SEE ON YOU!';
+/** What the goldfish keeper says. */
+const FISH_LINE = 'GOLDFISH! UP FOR A SCOOP.';
+/** What each town's shopkeeper says, and the board over their shop. */
+const KEEPER_LINE: Readonly<Record<string, string>> = {
+  'post-town': 'GEAR YOU CAN SEE ON YOU!',
+  'hot-spring': 'RARE THINGS FOR THE PASS!',
+};
+const SHOP_SIGN: Readonly<Record<string, string>> = { 'post-town': 'OUTFITTER', 'hot-spring': 'CURIOS' };
+/** Where a town's far gate says the road goes on to. */
+const GATE_BOARD: Readonly<Record<string, string>> = { 'post-town': 'RIVER', 'hot-spring': 'PASS' };
 
 /** Townsfolk looks, by their place along the street. */
 const FOLK: readonly { robe: string; dark: string; sash: string; hair: string; hat?: 'straw' | 'band'; small?: boolean }[] = [
@@ -2718,9 +2874,11 @@ function drawSpeech(ctx: CanvasRenderingContext2D, line: string, x: number, y: n
 }
 
 /** The house under a run of roof (a one-way ledge you can stand on): plaster
- *  and timber, lit paper windows; the tea house's curtain and bench, the
- *  Outfitter's signboard. */
-function drawTownHouse(ctx: CanvasRenderingContext2D, x0: number, x1: number, roofRow: number, kind: 'tea' | 'shop' | 'house'): void {
+ *  and timber, lit paper windows; the tea house's curtain and bench, a
+ *  shop's signboard (`sign`), the inn's curtain by the hot spring. */
+function drawTownHouse(
+  ctx: CanvasRenderingContext2D, x0: number, x1: number, roofRow: number, kind: 'tea' | 'shop' | 'inn' | 'house', sign = '',
+): void {
   const top = (roofRow + 1) * LR_TILE;
   const ground = (LR_ROWS - 2) * LR_TILE;
   ctx.fillStyle = INK;
@@ -2805,7 +2963,9 @@ function drawTownHouse(ctx: CanvasRenderingContext2D, x0: number, x1: number, ro
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#2a1a10';
-    ctx.fillText('OUTFITTER', mid, board + 9);
+    ctx.fillText(sign, mid, board + 9);
+  } else if (kind === 'inn') {
+    drawInnCurtain(ctx, x0, x1, roofRow);
   }
 }
 
@@ -2940,6 +3100,40 @@ function drawGearIcon(ctx: CanvasRenderingContext2D, id: LrGearId, cx: number, c
     ctx.fillStyle = shine ? '#ffffff' : 'rgba(220,245,255,0.8)';
     ctx.fillRect(cx - 6, cy - 4, 4, 1);
     ctx.fillRect(cx - 4, cy - 2, 3, 1);
+  } else if (id === 'cape') {
+    // The flying-squirrel cape, spread as if gliding.
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy - 3);
+    ctx.lineTo(cx + 7, cy - 3);
+    ctx.lineTo(cx + 6, cy + 4);
+    ctx.quadraticCurveTo(cx, cy + 1, cx - 6, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#9a7048';
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, cy - 2);
+    ctx.lineTo(cx + 5, cy - 2);
+    ctx.lineTo(cx + 5, cy + 2);
+    ctx.quadraticCurveTo(cx, cy, cx - 5, cy + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = shine ? '#ffffff' : '#d8b888';
+    ctx.fillRect(cx - 5, cy - 2, 10, 1);
+  } else if (id === 'pouch') {
+    // A leather pouch, a shuriken out on top of it.
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 5, cy - 1, 10, 7);
+    ctx.fillStyle = '#7a4a2a';
+    ctx.fillRect(cx - 4, cy, 8, 5);
+    ctx.fillStyle = '#a8703a';
+    ctx.fillRect(cx - 4, cy, 8, 2);
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 1, cy - 6, 3, 5);
+    ctx.fillRect(cx - 3, cy - 4, 7, 1);
+    ctx.fillStyle = shine ? '#ffffff' : '#c8d0dc';
+    ctx.fillRect(cx, cy - 6, 1, 4);
+    ctx.fillRect(cx - 2, cy - 4, 5, 1);
   } else {
     ctx.fillStyle = INK;
     ctx.fillRect(cx - 3, cy - 3, 7, 9);
@@ -3036,7 +3230,7 @@ function drawDaruma(ctx: CanvasRenderingContext2D, cx: number, town: LrState['to
 
 /** The town's far gate: a wooden checkpoint gate, its doors open, the count
  *  over it once someone is there. */
-function drawTownGate(ctx: CanvasRenderingContext2D, x: number, groundY: number, leave: number, t: number): void {
+function drawTownGate(ctx: CanvasRenderingContext2D, x: number, groundY: number, leave: number, t: number, to: string): void {
   const wood = '#4a3424';
   ctx.fillStyle = INK;
   ctx.fillRect(x - 28, groundY - 84, 8, 84);
@@ -3072,7 +3266,7 @@ function drawTownGate(ctx: CanvasRenderingContext2D, x: number, groundY: number,
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = INK;
   ctx.fillText('ON TO THE', x, groundY - 74);
-  ctx.fillText('RIVER', x, groundY - 70);
+  ctx.fillText(to, x, groundY - 70);
   // Lanterns either side.
   for (const dx of [-32, 28]) {
     const glow = 0.5 + 0.2 * Math.sin(t / 12 + dx);
@@ -3118,10 +3312,13 @@ function drawTownScenery(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel,
         for (let c = col; c <= end; c++) for (let r = row + 1; r < LR_ROWS; r++) if (map[r]![c] === ch) return true;
         return false;
       };
-      const kind = under('T') ? 'tea' : under('1') || under('K') ? 'shop' : 'house';
-      drawTownHouse(ctx, col * LR_TILE - cam, (end + 1) * LR_TILE - cam, row, kind);
+      // The house that stands by the hot spring is its inn.
+      const inn = springsOf(lv).some(([from]) => from > end && from - end <= 6);
+      const kind = under('T') ? 'tea' : under('1') || under('K') ? 'shop' : inn ? 'inn' : 'house';
+      drawTownHouse(ctx, col * LR_TILE - cam, (end + 1) * LR_TILE - cam, row, kind, SHOP_SIGN[lv.id] ?? '');
     }
   }
+  drawSpringBack(ctx, lv, cam, t);
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
       const ch = map[row]![col];
@@ -3131,6 +3328,7 @@ function drawTownScenery(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel,
       else if (ch === 'R') drawRacePost(ctx, cx, s.town.racing !== 0, t);
       else if (ch === 'D') drawDaruma(ctx, cx, s.town, t);
       else if (ch === 'K') drawFolk(ctx, x, ground - 6, KEEPER, nearestFace(s, cx + cam), 0);
+      else if (ch === 'U') drawGoldfishTub(ctx, s, cx, t);
     }
   }
   // The Outfitter's counter, and its stands' gear on show over it.
@@ -3192,9 +3390,1055 @@ function drawTownTalk(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, ca
     for (let row = 0; row < LR_ROWS; row++) {
       if (lv.map[row]![col] !== 'K') continue;
       const x = col * LR_TILE + 8;
-      if (near(x)) drawSpeech(ctx, KEEPER_LINE, x - cam, ground - 38, notes);
+      const line = KEEPER_LINE[lv.id];
+      if (line && near(x)) drawSpeech(ctx, line, x - cam, ground - 38, notes);
     }
   }
+  for (const tub of lv.spots) {
+    if (tub.kind !== 'fish') continue;
+    const x = tub.x + TUB_HALF;
+    if (x - cam > -60 && x - cam < LR_VIEW_W + 60 && near(tub.x)) drawSpeech(ctx, FISH_LINE, x - cam, ground - 30, notes);
+  }
+}
+
+// ── Hot Spring Village ───────────────────────────────────────────────────────
+
+function buildSpringBackdrop(): Backdrop {
+  // Dusk in the hills: violet going to a warm glow, the first stars.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#1e1838');
+  grad.addColorStop(0.45, '#4a2e5a');
+  grad.addColorStop(0.75, '#a8586a');
+  grad.addColorStop(1, '#e89a6a');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  for (let i = 0; i < 50; i++) {
+    const x = Math.floor(hash(i * 3 + 1501) * LR_VIEW_W);
+    const y = Math.floor(hash(i * 3 + 1502) * LR_VIEW_H * 0.35);
+    s.fillStyle = hash(i * 3 + 1503) > 0.8 ? '#fff6d8' : 'rgba(255,240,230,0.45)';
+    s.fillRect(x, y, 1, 1);
+  }
+
+  // Snowy peaks (the pass is next), steam rising out of the valleys.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const peaks = (base: number, step: number, tall: number, rock: string, snow: string, k: number) => {
+    for (let x = -step; x < LR_VIEW_W + step; x += step) {
+      const top = base - tall * (0.6 + 0.4 * hash(x * 7 + k));
+      const half = step * (0.7 + 0.3 * hash(x * 11 + k));
+      h.fillStyle = rock;
+      h.beginPath();
+      h.moveTo(x - half, base + 30);
+      h.lineTo(x, top);
+      h.lineTo(x + half, base + 30);
+      h.fill();
+      // Snow down from the peak, ragged at its edge.
+      h.fillStyle = snow;
+      h.beginPath();
+      h.moveTo(x, top);
+      const cap = (base - top) * 0.45;
+      h.lineTo(x - half * (cap / (base + 30 - top)), top + cap);
+      h.lineTo(x - 3, top + cap - 4);
+      h.lineTo(x + 2, top + cap + 2);
+      h.lineTo(x + half * (cap / (base + 30 - top)), top + cap);
+      h.fill();
+    }
+  };
+  peaks(118, 96, 70, '#3a3450', '#d8cce0', 1601);
+  peaks(132, 70, 44, '#2c2a40', '#b8acc8', 1701);
+  for (let i = 0; i < 7; i++) {
+    const x = hash(i + 1801) * LR_VIEW_W;
+    for (let k = 0; k < 4; k++) {
+      h.fillStyle = `rgba(255,240,240,${0.1 - k * 0.02})`;
+      h.beginPath();
+      h.ellipse(x + k * 4, 138 - k * 12, 10 + k * 5, 6 + k * 2, 0, 0, Math.PI * 2);
+      h.fill();
+    }
+  }
+
+  // The inns along the back street: dark timber, lit paper windows,
+  // snow along the eaves, steam over the fences. Repeating.
+  const [near, t] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const base = 160;
+  let x = 0;
+  let n = 0;
+  while (x < LR_VIEW_W) {
+    const w = 56 + Math.floor(hash(n * 5 + 1901) * 28);
+    const storeys = hash(n * 5 + 1902) > 0.45 ? 2 : 1;
+    const top = base - 20 - storeys * 14;
+    t.fillStyle = '#2a1e22';
+    t.fillRect(x, top, w, base - top);
+    for (let st = 0; st < storeys; st++) {
+      const wy = top + 6 + st * 14;
+      for (let wx = x + 4; wx + 9 < x + w - 3; wx += 12) {
+        const lit = hash(n * 37 + wx + st) > 0.2;
+        t.fillStyle = lit ? '#ffc878' : '#3a2e32';
+        t.fillRect(wx, wy, 9, 7);
+        t.fillStyle = lit ? '#c8884a' : '#2a1e22';
+        t.fillRect(wx + 4, wy, 1, 7);
+      }
+      // A roof over each storey, snow along it.
+      t.fillStyle = '#1a1420';
+      t.fillRect(x - 4, top - 4 + st * 14, w + 8, 4);
+      t.fillStyle = '#e8e0f0';
+      t.fillRect(x - 4, top - 5 + st * 14, w + 8, 1);
+    }
+    t.fillStyle = '#1a1420';
+    t.beginPath();
+    t.moveTo(x - 6, top - 3);
+    t.lineTo(x + 6, top - 13);
+    t.lineTo(x + w - 6, top - 13);
+    t.lineTo(x + w + 6, top - 3);
+    t.fill();
+    t.fillStyle = '#f0e8f4';
+    t.fillRect(x + 6, top - 14, w - 12, 2);
+    // A bamboo fence, steam drifting over it.
+    t.fillStyle = '#5a5a2e';
+    for (let fx = x + w + 1; fx < x + w + 15; fx += 3) t.fillRect(fx, base - 16, 2, 16);
+    t.fillStyle = 'rgba(255,240,235,0.12)';
+    t.beginPath();
+    t.ellipse(x + w + 8, base - 22, 10, 6, 0, 0, Math.PI * 2);
+    t.ellipse(x + w + 4, base - 32, 7, 5, 0, 0, Math.PI * 2);
+    t.fill();
+    x += w + 16;
+    n++;
+  }
+  t.fillStyle = '#2a1e22';
+  t.fillRect(0, base, LR_VIEW_W, LR_VIEW_H - base);
+  return { sky, hills, near };
+}
+
+/** The hot spring's runs of water on a town's map: [first col, last col]. */
+const springCache = new Map<string, [number, number][]>();
+function springsOf(lv: LrLevel): [number, number][] {
+  let runs = springCache.get(lv.id);
+  if (!runs) {
+    runs = [];
+    const row = LR_ROWS - 2;
+    for (let col = 0; col < lv.cols; col++) {
+      if (!isSpring(lv, col, row) || isSpring(lv, col - 1, row)) continue;
+      let end = col;
+      while (isSpring(lv, end + 1, row)) end++;
+      runs.push([col, end]);
+    }
+    springCache.set(lv.id, runs);
+  }
+  return runs;
+}
+
+/** The spring behind whoever sits in it: its stone sides, the water, and
+ *  the snow monkeys having a soak. */
+function drawSpringBack(ctx: CanvasRenderingContext2D, lv: LrLevel, cam: number, t: number): void {
+  const top = (LR_ROWS - 2) * LR_TILE;
+  for (const [c0, c1] of springsOf(lv)) {
+    const x0 = c0 * LR_TILE - cam;
+    const x1 = (c1 + 1) * LR_TILE - cam;
+    if (x1 < -20 || x0 > LR_VIEW_W + 20) continue;
+    // Its stone sides and floor.
+    ctx.fillStyle = '#3a3440';
+    ctx.fillRect(x0, top, x1 - x0, LR_TILE);
+    ctx.fillStyle = '#4a4452';
+    for (let x = x0; x < x1; x += 8) ctx.fillRect(x + ((x >> 3) & 1) * 3, top + 2, 6, 4);
+    // The water, steaming.
+    ctx.fillStyle = '#3e8aa6';
+    ctx.fillRect(x0, top + 5, x1 - x0, LR_TILE - 5);
+    ctx.fillStyle = '#6ab8cc';
+    ctx.fillRect(x0, top + 5, x1 - x0, 1);
+    // Big rocks at either end.
+    for (const [rx, k] of [[x0 - 4, 0], [x1 - 8, 1]] as const) {
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(rx + 6, top + 2, 9, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = k ? '#6a6472' : '#7a7482';
+      ctx.beginPath();
+      ctx.ellipse(rx + 6, top + 1, 8, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f0eef4';
+      ctx.fillRect(rx + 2, top - 4, 8, 2);
+    }
+  }
+  for (let col = 0; col < lv.cols; col++) {
+    if (lv.map[LR_ROWS - 3]![col] !== 'M') continue;
+    const x = col * LR_TILE - cam + 8;
+    if (x < -20 || x > LR_VIEW_W + 20) continue;
+    drawMonkey(ctx, x, top + 6, t + col * 13);
+  }
+}
+
+/** A snow monkey up to its shoulders in the water, eyes shut, a folded
+ *  towel on its head. `waterY` is the surface. */
+function drawMonkey(ctx: CanvasRenderingContext2D, x: number, waterY: number, t: number): void {
+  const bob = (t >> 5) & 1;
+  const y = waterY - bob;
+  // Shoulders and head: grey-brown fur.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 1, 9, 5, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y - 7, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#9a8a7a';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 1, 8, 4, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y - 7, 6, 0, Math.PI * 2);
+  ctx.fill();
+  // The red face, eyes shut with content.
+  ctx.fillStyle = '#e07a74';
+  ctx.beginPath();
+  ctx.ellipse(x, y - 6, 4, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 3, y - 7, 2, 1);
+  ctx.fillRect(x + 1, y - 7, 2, 1);
+  ctx.fillRect(x - 1, y - 4, 2, 1);
+  // The towel.
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(x - 4, y - 14, 8, 3);
+  ctx.fillStyle = '#c8d8e8';
+  ctx.fillRect(x - 4, y - 12, 8, 1);
+}
+
+/** The spring's water over whoever sits in it (so they're in it to the
+ *  waist), and steam rising off it. */
+function drawSpringFront(ctx: CanvasRenderingContext2D, lv: LrLevel, cam: number, t: number): void {
+  const top = (LR_ROWS - 2) * LR_TILE;
+  for (const [c0, c1] of springsOf(lv)) {
+    const x0 = c0 * LR_TILE - cam;
+    const x1 = (c1 + 1) * LR_TILE - cam;
+    if (x1 < -20 || x0 > LR_VIEW_W + 20) continue;
+    ctx.fillStyle = 'rgba(62,138,166,0.72)';
+    ctx.fillRect(x0, top + 6, x1 - x0, LR_TILE - 6);
+    ctx.fillStyle = 'rgba(160,220,235,0.8)';
+    for (let x = x0 + ((t >> 3) % 6); x < x1 - 3; x += 9) ctx.fillRect(x, top + 6, 3, 1);
+    // Steam: wisps rising off it, swelling and fading.
+    for (let i = 0; i < Math.max(3, (x1 - x0) >> 4); i++) {
+      const life = (t + i * 23) % 90;
+      const sx = x0 + 8 + ((i * 37) % Math.max(8, x1 - x0 - 16)) + Math.sin((t + i * 40) / 25) * 3;
+      const sy = top + 4 - life * 0.5;
+      const k = 1 - life / 90;
+      ctx.fillStyle = `rgba(255,255,255,${0.16 * k})`;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 6 + life / 10, 4 + life / 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${0.2 * k})`;
+      ctx.beginPath();
+      ctx.ellipse(sx + Math.sin((t + i * 17) / 11) * 2, sy - 1, 3 + life / 16, 2 + life / 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** The goldfish tub: a wide, shallow wooden tub at the street, its fish
+ *  darting about, the keeper beside it and a banner with the price. */
+function drawGoldfishTub(ctx: CanvasRenderingContext2D, s: LrState, cx: number, t: number): void {
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const cam = s.cam;
+  const half = TUB_HALF + 2;
+  // The keeper, a step behind its right end.
+  drawFolk(ctx, cx + half - 2, ground - 4, FISH_KEEPER, nearestFace(s, cx + cam), 0);
+  // The banner on its pole.
+  const px = cx - half - 6;
+  ctx.fillStyle = INK;
+  ctx.fillRect(px - 1, ground - 46, 3, 46);
+  ctx.fillStyle = '#8a6a4a';
+  ctx.fillRect(px, ground - 45, 1, 45);
+  const flap = (t >> 4) & 1;
+  ctx.fillStyle = INK;
+  ctx.fillRect(px + 2, ground - 46, 12, 30 + flap);
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(px + 3, ground - 45, 10, 28 + flap);
+  // A goldfish on it, and a mon.
+  ctx.fillStyle = '#e8402a';
+  ctx.fillRect(px + 5, ground - 41, 5, 3);
+  ctx.fillRect(px + 10, ground - 42, 2, 5);
+  ctx.fillStyle = INK;
+  ctx.fillRect(px + 6, ground - 41, 1, 1);
+  coinIcon(ctx, px + 5, ground - 33);
+  text(ctx, String(SCOOP_PRICE), px + 8, ground - 20, 7, '#2a1a10', 'center');
+  // The tub: hooped staves, the water inside it, seen from a little above.
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - half - 1, ground - 15, half * 2 + 2, 15);
+  ctx.fillStyle = '#8a6a44';
+  ctx.fillRect(cx - half, ground - 10, half * 2, 10);
+  ctx.fillStyle = '#6a4e30';
+  for (let x = cx - half + 4; x < cx + half; x += 6) ctx.fillRect(x, ground - 10, 1, 10);
+  ctx.fillStyle = '#3a3a46';
+  ctx.fillRect(cx - half, ground - 7, half * 2, 1);
+  ctx.fillRect(cx - half, ground - 3, half * 2, 1);
+  ctx.fillStyle = '#c8a070';
+  ctx.fillRect(cx - half, ground - 14, half * 2, 2);
+  ctx.fillStyle = '#2a78a0';
+  ctx.fillRect(cx - half + 1, ground - 12, half * 2 - 2, 2);
+  ctx.fillStyle = '#4aa0c8';
+  ctx.fillRect(cx - half + 1, ground - 12, half * 2 - 2, 1);
+  // The fish, just under the surface.
+  for (const f of fishOf(s)) {
+    const fx = f.x - cam;
+    const big = f.gold ? 1 : 0;
+    ctx.fillStyle = f.gold ? '#ffd040' : f.i % 2 ? '#e8402a' : '#ff7a3a';
+    ctx.fillRect(fx - 2 - big, ground - 12, 4 + big * 2, 2);
+    ctx.fillRect(fx - f.dir * (3 + big) - (f.dir > 0 ? 1 : 0), ground - 13 + ((t >> 2) & 1), 2, 3);
+    ctx.fillStyle = INK;
+    ctx.fillRect(fx + f.dir * (1 + big) - (f.dir > 0 ? 0 : 1), ground - 12, 1, 1);
+  }
+}
+
+/** The goldfish keeper's look. */
+const FISH_KEEPER = { robe: '#2c6aa8', dark: '#1c4a78', sash: '#fff4e0', hair: '#2a1e18', hat: 'band' as const };
+
+/** A paper scoop in a player's hand: held up, or dipped in the tub in
+ *  front of them while B is held. */
+function drawScoop(ctx: CanvasRenderingContext2D, s: LrState, p: LrPlayer, sx: number, sy: number): void {
+  const dipped = (p.pad & PAD_B) !== 0 && atTub(levelOf(s), p) !== null;
+  const hand = { x: sx + (p.face > 0 ? 12 : 3), y: sy + 13 };
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const at = dipped
+    ? { x: Math.round(p.x / SUB + LR_PLAYER_W / SUB / 2) - s.cam + p.face * SCOOP_AHEAD, y: ground - 13 }
+    : { x: hand.x + p.face * 6, y: hand.y - 7 };
+  ctx.strokeStyle = '#c84a3a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(hand.x, hand.y);
+  ctx.lineTo(at.x, at.y + 2);
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(at.x, at.y, 4, dipped ? 1.5 : 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = p.scoop > 1 ? '#fffaf0' : '#e8e0d0';
+  ctx.beginPath();
+  ctx.ellipse(at.x, at.y, 3, dipped ? 1 : 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (dipped) {
+    ctx.fillStyle = 'rgba(200,240,255,0.8)';
+    ctx.fillRect(at.x - 5, at.y + 1, 2, 1);
+    ctx.fillRect(at.x + 4, at.y + 1, 2, 1);
+  }
+}
+
+/** The inn by the hot spring: a curtain over the door with the hot
+ *  spring's mark (a bowl, three wisps of steam). */
+function drawInnCurtain(ctx: CanvasRenderingContext2D, x0: number, x1: number, roofRow: number): void {
+  const top = (roofRow + 1) * LR_TILE;
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const door = Math.round((x0 + x1) / 2) - 13;
+  ctx.fillStyle = '#3a2a1e';
+  ctx.fillRect(door, top + 12, 26, ground - top - 12);
+  ctx.fillStyle = '#ffcf80';
+  ctx.fillRect(door + 2, top + 20, 22, ground - top - 20);
+  ctx.fillStyle = '#7a2a3a';
+  ctx.fillRect(door - 2, top + 12, 30, 12);
+  ctx.fillStyle = '#5a1a2a';
+  ctx.fillRect(door + 9, top + 12, 1, 12);
+  ctx.fillRect(door + 18, top + 12, 1, 12);
+  ctx.strokeStyle = '#fff4e0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(door + 13, top + 20, 5, 2, 0, 0, Math.PI);
+  for (const dx of [-3, 0, 3]) {
+    ctx.moveTo(door + 13 + dx, top + 19);
+    ctx.quadraticCurveTo(door + 12 + dx, top + 16, door + 14 + dx, top + 14);
+  }
+  ctx.stroke();
+}
+
+// ── The Snow Pass ────────────────────────────────────────────────────────────
+
+function buildSnowBackdrop(): Backdrop {
+  // A grey afternoon up in the mountains, snow on the way.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#6a7e9a');
+  grad.addColorStop(0.55, '#a8b8cc');
+  grad.addColorStop(1, '#dce4ec');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  // Low cloud in bands.
+  for (let i = 0; i < 9; i++) {
+    s.fillStyle = 'rgba(240,244,250,0.18)';
+    s.beginPath();
+    s.ellipse(hash(i + 2101) * LR_VIEW_W, 20 + hash(i + 2102) * 60, 60 + hash(i + 2103) * 50, 7, 0, 0, Math.PI * 2);
+    s.fill();
+  }
+
+  // Jagged peaks under snow, blue in their shadows.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const range = (base: number, step: number, tall: number, rock: string, snow: string, shade: string, k: number) => {
+    for (let x = -step; x < LR_VIEW_W + step; x += step) {
+      const top = base - tall * (0.55 + 0.45 * hash(x * 13 + k));
+      const l = step * (0.6 + 0.4 * hash(x * 17 + k));
+      const r = step * (0.6 + 0.4 * hash(x * 19 + k));
+      h.fillStyle = rock;
+      h.beginPath();
+      h.moveTo(x - l, base + 40);
+      h.lineTo(x, top);
+      h.lineTo(x + r, base + 40);
+      h.fill();
+      h.fillStyle = snow;
+      h.beginPath();
+      h.moveTo(x, top);
+      h.lineTo(x - l * 0.55, top + (base - top) * 0.6);
+      h.lineTo(x - l * 0.2, top + (base - top) * 0.5);
+      h.lineTo(x + r * 0.1, top + (base - top) * 0.7);
+      h.lineTo(x + r * 0.5, top + (base - top) * 0.55);
+      h.fill();
+      h.fillStyle = shade;
+      h.beginPath();
+      h.moveTo(x, top);
+      h.lineTo(x + r * 0.1, top + (base - top) * 0.7);
+      h.lineTo(x + r * 0.5, top + (base - top) * 0.55);
+      h.fill();
+    }
+  };
+  range(110, 110, 80, '#6a7a90', '#f2f6fa', '#c4d0de', 2201);
+  range(132, 80, 50, '#56667c', '#e6edf4', '#b4c2d2', 2301);
+
+  // Pines heavy with snow along the slope below the road. Repeating.
+  const [near, t] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const base = 160;
+  t.fillStyle = '#e8eef4';
+  t.fillRect(0, base - 18, LR_VIEW_W, LR_VIEW_H - base + 18);
+  t.fillStyle = '#d0dae6';
+  for (let x = 0; x < LR_VIEW_W; x += 24) t.fillRect(x + Math.floor(hash(x + 2401) * 12), base - 17, 10, 1);
+  for (let i = 0; i < 22; i++) {
+    const x = Math.floor(hash(i + 2501) * LR_VIEW_W);
+    const tall = 26 + Math.floor(hash(i + 2502) * 26);
+    const foot = base - 12 + Math.floor(hash(i + 2503) * 8);
+    t.fillStyle = '#3a2a22';
+    t.fillRect(x - 1, foot - 6, 3, 6);
+    for (let k = 0; k < 3; k++) {
+      const ty = foot - 4 - k * (tall / 3.4);
+      const w = (tall / 2.4) * (1 - k * 0.24);
+      t.fillStyle = '#1e3a34';
+      t.beginPath();
+      t.moveTo(x - w, ty);
+      t.lineTo(x, ty - tall / 2.6);
+      t.lineTo(x + w, ty);
+      t.fill();
+      t.fillStyle = '#f4f8fc';
+      t.beginPath();
+      t.moveTo(x - w * 0.8, ty - 2);
+      t.lineTo(x, ty - tall / 2.6);
+      t.lineTo(x + w * 0.5, ty - 3);
+      t.lineTo(x, ty - tall / 4);
+      t.fill();
+    }
+  }
+  return { sky, hills, near };
+}
+
+/** A tile's width of the torrent far down in the pass's chasm: dark, cold
+ *  water, slabs of ice going by on it. */
+function drawColdWater(ctx: CanvasRenderingContext2D, x: number, col: number, t: number): void {
+  const top = LR_WATER_Y;
+  ctx.fillStyle = '#1a2e42';
+  ctx.fillRect(x, top, LR_TILE, LR_VIEW_H - top);
+  ctx.fillStyle = '#4a7a9a';
+  ctx.fillRect(x, top, LR_TILE, 1);
+  const k = ((Math.floor(t / 5) + col * 7) % 24 + 24) % 24;
+  if (k < 18) {
+    ctx.fillStyle = '#dcecf8';
+    ctx.fillRect(x + k - 4, top, 7, 2);
+    ctx.fillStyle = '#9ab8d0';
+    ctx.fillRect(x + k - 4, top + 2, 7, 1);
+  }
+  ctx.fillStyle = 'rgba(200,230,250,0.45)';
+  ctx.fillRect(x + ((col * 5 + (t >> 3)) % 12), top + 8, 4, 1);
+  ctx.fillRect(x + ((col * 3 + (t >> 2)) % 12), top + 15, 3, 1);
+}
+
+/** Snow falling over the pass; in a gust it streaks along with the wind,
+ *  and the Snow Daruma's blizzard blows it out from its middle. */
+function drawSnowfall(ctx: CanvasRenderingContext2D, s: LrState, cam: number, t: number): void {
+  const gust = gustOf(s);
+  const b = s.boss;
+  const blizzard = b.kind === 'snowman' && b.stage === 'fight' && b.move === 'blizzard';
+  const blowing = gust.phase === 'blow';
+  const W = LR_VIEW_W + 40;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 0; i < 70; i++) {
+    const fall = 0.35 + hash(i + 2601) * 0.4;
+    const drift = blowing ? gust.dir * (1.5 + hash(i + 2602)) * gust.t + gust.dir * 30 : Math.sin(t / 50 + i) * 6 - t * 0.15;
+    const x = ((hash(i + 2603) * W - cam * 0.8 + drift) % W + W) % W - 20;
+    const y = ((hash(i + 2604) * LR_VIEW_H + t * fall) % LR_VIEW_H);
+    const size = hash(i + 2605) > 0.7 ? 2 : 1;
+    ctx.fillRect(Math.round(x), Math.round(y), size, size);
+  }
+  // Streaks: a few as a gust comes (its way), many while it blows.
+  const streaks = blizzard ? 34 : gust.phase === 'warn' ? 6 : blowing ? 26 : 0;
+  if (streaks === 0) return;
+  const mid = blizzard ? b.x / SUB + bossBox('snowman').w / SUB / 2 - cam : 0;
+  for (let i = 0; i < streaks; i++) {
+    const speed = 5 + hash(i + 2701) * 4;
+    const y = 20 + Math.floor(hash(i + 2702) * 150);
+    const len = 6 + Math.floor(hash(i + 2703) * 10);
+    let x: number;
+    if (blizzard) {
+      // Out either way from its middle.
+      const dir = i & 1 ? 1 : -1;
+      const run = ((hash(i + 2704) * 300 + t * speed) % 300);
+      x = mid + dir * (20 + run) - (dir < 0 ? len : 0);
+    } else {
+      const run = ((hash(i + 2704) * (LR_VIEW_W + 60) + gust.dir * t * speed) % (LR_VIEW_W + 60) + (LR_VIEW_W + 60)) % (LR_VIEW_W + 60);
+      x = run - 30;
+    }
+    // White over a blue-grey shadow, to show on the sky and on the rock.
+    ctx.fillStyle = 'rgba(70,100,140,0.45)';
+    ctx.fillRect(Math.round(x) + 1, y + 1, len, 1);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillRect(Math.round(x), y, len, 1);
+  }
+}
+
+/** An icicle: hanging (shaking once someone is under it), falling, or
+ *  shattering where it came down. */
+function drawIcicle(ctx: CanvasRenderingContext2D, e: LrEnemy, bx: number, by: number): void {
+  if (e.dying > 0) {
+    const k = DYING_FRAMES - e.dying;
+    ctx.globalAlpha = e.dying / DYING_FRAMES;
+    ctx.fillStyle = '#e8f8ff';
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI + (i * Math.PI) / 5;
+      ctx.fillRect(bx + 4 + Math.cos(a) * k * 0.9, by + 14 + Math.sin(a) * k * 0.7 + k * k * 0.03, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+  const shake = e.wet && e.t > 0 ? ((e.t >> 1) & 1 ? 1 : -1) : 0;
+  const x = bx + shake;
+  ctx.fillStyle = '#5a8ab0';
+  ctx.beginPath();
+  ctx.moveTo(x - 1, by);
+  ctx.lineTo(x + 9, by);
+  ctx.lineTo(x + 4, by + 17);
+  ctx.fill();
+  ctx.fillStyle = '#cfeeff';
+  ctx.beginPath();
+  ctx.moveTo(x, by);
+  ctx.lineTo(x + 8, by);
+  ctx.lineTo(x + 4, by + 15);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 2, by + 1, 1, 7);
+  if (e.wet && e.t > 0 && (e.t >> 2) & 1) {
+    // Bits of snow shaken off it.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + 1, by + 3 + (e.t & 7), 1, 1);
+    ctx.fillRect(x + 7, by + 6 + ((e.t + 3) & 7), 1, 1);
+  }
+}
+
+/** A snow spirit: a little hooded ghost of the snow, a pale face in a
+ *  white hood, long black hair, a wisp of a tail; it puffs its cheeks as it
+ *  draws its breath. */
+function drawYuki(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, bx: number, by: number): void {
+  const cx = bx + 6;
+  const glow = ctx.createRadialGradient(cx, by + 8, 2, cx, by + 8, 18);
+  glow.addColorStop(0, 'rgba(190,230,255,0.4)');
+  glow.addColorStop(1, 'rgba(190,230,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - 18, by - 10, 36, 36);
+  const drawing = e.stun === 0 && e.t % YUKI_BREATH > YUKI_BREATH - YUKI_TELL;
+  ctx.save();
+  ctx.translate(cx, by);
+  ctx.scale(e.face, 1);
+  // The tail, swaying.
+  const sway = Math.sin(s.frame / 8 + e.x) * 2;
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-6, 9);
+  ctx.quadraticCurveTo(-4 + sway, 16, sway - 2, 20);
+  ctx.quadraticCurveTo(4 + sway, 15, 6, 9);
+  ctx.fill();
+  ctx.fillStyle = '#f4faff';
+  ctx.beginPath();
+  ctx.moveTo(-5, 9);
+  ctx.quadraticCurveTo(-3 + sway, 15, sway - 2, 18);
+  ctx.quadraticCurveTo(3 + sway, 14, 5, 9);
+  ctx.fill();
+  // The hood and cloak.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 7, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f4faff';
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 6, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8dcf0';
+  ctx.fillRect(-6, 9, 12, 1);
+  // The face, the hair down either side of it.
+  ctx.fillStyle = '#1a1a2a';
+  ctx.fillRect(-4, 1, 8, 9);
+  ctx.fillStyle = '#d8f0ff';
+  ctx.fillRect(-2, 2, 6, 7);
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 4, 1, 2);
+  ctx.fillRect(3, 4, 1, 2);
+  if (drawing) {
+    ctx.fillStyle = '#9ad0f0';
+    ctx.beginPath();
+    ctx.arc(3, 7, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    const k = (s.frame >> 2) & 3;
+    ctx.fillRect(6 + k, 6 - k, 1, 1);
+    ctx.fillRect(7 + k, 8 + (k >> 1), 1, 1);
+  } else {
+    ctx.fillStyle = '#5a7aa8';
+    ctx.fillRect(1, 7, 2, 1);
+  }
+  ctx.restore();
+}
+
+/** Frozen solid: a block of ice round the ninja, cracking as it gives. */
+function drawIceBlock(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: number, t: number): void {
+  const x = sx - 2;
+  const y = sy - 3;
+  const w = 20;
+  const h = 27;
+  ctx.fillStyle = 'rgba(160,215,250,0.55)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#e8f8ff';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillRect(x + 3, y + 3, 1, 8);
+  ctx.fillRect(x + 4, y + 2, 4, 1);
+  ctx.fillRect(x + w - 5, y + h - 9, 1, 5);
+  // Cracks, more as it gives.
+  const cracks = p.ice < FREEZE_FRAMES / 3 ? 3 : p.ice < (FREEZE_FRAMES * 2) / 3 ? 2 : p.ice < FREEZE_FRAMES - 20 ? 1 : 0;
+  ctx.strokeStyle = '#4a7aa8';
+  ctx.beginPath();
+  if (cracks > 0) {
+    ctx.moveTo(x + 2, y + 9);
+    ctx.lineTo(x + 7, y + 12);
+    ctx.lineTo(x + 6, y + 16);
+  }
+  if (cracks > 1) {
+    ctx.moveTo(x + w - 2, y + 5);
+    ctx.lineTo(x + w - 7, y + 9);
+    ctx.lineTo(x + w - 5, y + 14);
+  }
+  if (cracks > 2) {
+    ctx.moveTo(x + 8, y + h - 1);
+    ctx.lineTo(x + 11, y + h - 7);
+    ctx.lineTo(x + 15, y + h - 8);
+  }
+  ctx.stroke();
+  // A sparkle running round it.
+  const k = (t >> 2) % (2 * (w + h));
+  const px = k < w ? x + k : k < w + h ? x + w - 1 : k < 2 * w + h ? x + w - 1 - (k - w - h) : x;
+  const py = k < w ? y : k < w + h ? y + (k - w) : k < 2 * w + h ? y + h - 1 : y + h - 1 - (k - 2 * w - h);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(px, py, 1, 1);
+}
+
+/** A shuriken from a pouch, spinning as it flies. */
+function drawStar(ctx: CanvasRenderingContext2D, st: LrStar, s: LrState, cam: number): void {
+  const x = st.x / SUB - cam + STAR_W / SUB / 2;
+  const y = st.y / SUB + STAR_H / SUB / 2;
+  const a = (s.frame * 0.6) * (st.vx > 0 ? 1 : -1);
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.rotate(a);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i & 1 ? 1.8 : 4.6;
+    const b = (i * Math.PI) / 4;
+    if (i === 0) ctx.moveTo(Math.cos(b) * r, Math.sin(b) * r);
+    else ctx.lineTo(Math.cos(b) * r, Math.sin(b) * r);
+  }
+  ctx.fill();
+  ctx.fillStyle = '#c8d0dc';
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i & 1 ? 1.2 : 3.6;
+    const b = (i * Math.PI) / 4;
+    if (i === 0) ctx.moveTo(Math.cos(b) * r, Math.sin(b) * r);
+    else ctx.lineTo(Math.cos(b) * r, Math.sin(b) * r);
+  }
+  ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.fillRect(-0.5, -0.5, 1, 1);
+  ctx.restore();
+  // A glint trailing it.
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.fillRect(Math.round(x) - (st.vx > 0 ? 8 : -5), Math.round(y), 3, 1);
+}
+
+/** A snow spirit's breath, a snowball, or an icicle coming down (its
+ *  shadow on the ground under it). */
+function drawSnowShot(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: number): void {
+  const { w, h } = shotBox(sh.kind);
+  const x = Math.round(sh.x / SUB) - cam;
+  const y = Math.round(sh.y / SUB);
+  const W = w / SUB;
+  const H = h / SUB;
+  if (sh.kind === 'frost') {
+    const fade = Math.min(1, sh.t / 20);
+    ctx.globalAlpha = fade;
+    // A puff of freezing breath: blue at its edge, white in it, a trail of
+    // crystals behind.
+    const back = sh.vx > 0 ? -1 : 1;
+    ctx.fillStyle = 'rgba(120,180,230,0.5)';
+    for (let i = 1; i <= 3; i++) ctx.fillRect(Math.round(x + W / 2 + back * (W / 2 + i * 3)), Math.round(y + H / 2 + ((s.frame + i) & 2) - 1), 2, 2);
+    ctx.fillStyle = 'rgba(70,130,200,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(x + W / 2, y + H / 2, W / 2 + 1.5, H / 2 + 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(214,240,255,0.9)';
+    ctx.beginPath();
+    ctx.ellipse(x + W / 2, y + H / 2, W / 2, H / 2 - 1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 5; i++) {
+      const a = s.frame / 6 + i * 1.3;
+      ctx.fillRect(Math.round(x + W / 2 + Math.cos(a) * (W / 2 - 1)), Math.round(y + H / 2 + Math.sin(a) * (H / 2 - 1)), 1, 1);
+    }
+    ctx.fillStyle = '#e8f8ff';
+    ctx.fillRect(x + W / 2 - 1, y + H / 2 - 1, 2, 2);
+    ctx.globalAlpha = 1;
+    return;
+  }
+  if (sh.kind === 'snowball') {
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(x + W / 2, y + H / 2, W / 2 + 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f4f8fc';
+    ctx.beginPath();
+    ctx.arc(x + W / 2, y + H / 2, W / 2 - 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c4d0de';
+    ctx.fillRect(x + W / 2, y + H / 2 + 1, 3, 2);
+    return;
+  }
+  // An icicle falling straight: its shadow first.
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const k = Math.max(0.25, Math.min(1, 1 - (ground - (y + H)) / 150));
+  ctx.fillStyle = `rgba(30,40,70,${0.25 + 0.35 * k})`;
+  ctx.beginPath();
+  ctx.ellipse(x + W / 2, ground - 1, 5 * k + 1, 1.5 * k + 0.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#5a8ab0';
+  ctx.beginPath();
+  ctx.moveTo(x - 1, y);
+  ctx.lineTo(x + W + 1, y);
+  ctx.lineTo(x + W / 2, y + H + 1);
+  ctx.fill();
+  ctx.fillStyle = '#cfeeff';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + W, y);
+  ctx.lineTo(x + W / 2, y + H - 1);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 2, y + 1, 1, 6);
+}
+
+// The Snow Daruma.
+const SNOW = '#f4f8fc';
+const SNOW_SHADE = '#c4d2e2';
+const SNOW_DEEP = '#9aaec6';
+
+/** Its body and head (and bucket, scarf and twig arms), standing on `foot`
+ *  at `cx`: the pose from its move. */
+function drawSnowDaruma(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  if (b.stage === 'wait' || b.stage === 'done') return;
+  const { w: bw } = bossBox('snowman');
+  const W = bw / SUB;
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const cx = Math.round(b.x / SUB) - cam + W / 2;
+  const fight = b.stage === 'fight';
+  // Its shadow.
+  ctx.fillStyle = 'rgba(40,60,90,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(cx, ground, 28, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (b.stage === 'dying') {
+    drawSnowDarumaMelting(ctx, b, s, cx, ground);
+    return;
+  }
+  const rolled = (b.stage === 'enter' && b.t > 16) || (fight && b.move === 'roll');
+  if (rolled) {
+    drawRollingSnowball(ctx, b, s, cx, ground);
+    return;
+  }
+  const flash = b.hurt > 0 && (s.frame >> 1) & 1;
+  const tuck = fight && b.move === 'tuck' ? Math.min(1, (TUCK_FRAMES - b.t) / 12) : 0;
+  const pop = b.stage === 'enter' ? 1 - b.t / 16 : 1;
+  const dazed = fight && b.move === 'dazed';
+  const blowing = fight && b.move === 'blizzard';
+  // The throw: an arm up with a snowball in it, for a while before each.
+  const throwing = fight && b.move === 'throw' && THROWS.some((at) => b.t > at && b.t - at < 18);
+  ctx.save();
+  ctx.translate(cx, ground);
+  ctx.scale(b.face * (1 + tuck * 0.12) * (0.7 + 0.3 * pop), (1 - tuck * 0.22) * (0.7 + 0.3 * pop));
+  // The twig arms, behind the body.
+  ctx.strokeStyle = '#4a3020';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-20, -30);
+  ctx.lineTo(-34, blowing ? -40 : -22);
+  ctx.moveTo(-28, blowing ? -36 : -25);
+  ctx.lineTo(-31, blowing ? -44 : -31);
+  if (throwing) {
+    ctx.moveTo(20, -32);
+    ctx.lineTo(27, -52);
+    ctx.moveTo(24, -44);
+    ctx.lineTo(30, -46);
+  } else {
+    ctx.moveTo(20, -30);
+    ctx.lineTo(34, blowing ? -40 : -22);
+    ctx.moveTo(28, blowing ? -36 : -25);
+    ctx.lineTo(32, blowing ? -44 : -31);
+  }
+  ctx.stroke();
+  if (throwing) {
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(27, -56, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = SNOW;
+    ctx.beginPath();
+    ctx.arc(27, -56, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // The body.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(0, -24, 25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = SNOW;
+  ctx.beginPath();
+  ctx.arc(0, -24, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = SNOW_SHADE;
+  ctx.beginPath();
+  ctx.arc(0, -24, 24, 0.1, Math.PI * 0.9);
+  ctx.arc(-4, -28, 22, Math.PI * 0.85, 0.15, true);
+  ctx.fill();
+  ctx.fillStyle = '#2a2a34';
+  for (const by of [-34, -24, -14]) ctx.fillRect(-1, by, 3, 3);
+  // The head, tilted when dizzy.
+  ctx.save();
+  ctx.translate(0, -56 + tuck * 10);
+  if (dazed) ctx.rotate(Math.sin(s.frame / 9) * 0.25);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(0, 0, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = SNOW;
+  ctx.beginPath();
+  ctx.arc(0, 0, 15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = SNOW_SHADE;
+  ctx.beginPath();
+  ctx.arc(0, 0, 15, 0.3, Math.PI * 0.8);
+  ctx.arc(-2, -3, 14, Math.PI * 0.75, 0.35, true);
+  ctx.fill();
+  // The face: a daruma's fierce brows and round coal eyes.
+  ctx.fillStyle = INK;
+  if (dazed) {
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const ex of [-1, 8]) {
+      ctx.moveTo(ex - 3, -6);
+      ctx.lineTo(ex + 2, -1);
+      ctx.moveTo(ex + 2, -6);
+      ctx.lineTo(ex - 3, -1);
+    }
+    ctx.stroke();
+  } else {
+    ctx.fillRect(-4, -6, 5, 5);
+    ctx.fillRect(6, -6, 5, 5);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-3, -5, 1, 1);
+    ctx.fillRect(7, -5, 1, 1);
+    ctx.fillStyle = INK;
+    ctx.fillRect(-6, -10, 7, 2);
+    ctx.fillRect(5, -10, 7, 2);
+    ctx.fillRect(-6, -11, 2, 1);
+    ctx.fillRect(10, -11, 2, 1);
+  }
+  if (blowing) {
+    // Cheeks full, blowing the blizzard out.
+    ctx.fillStyle = '#e8b8c0';
+    ctx.fillRect(-9, 1, 4, 3);
+    ctx.fillRect(10, 1, 4, 3);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(3, 6, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // A grin of coal bits.
+    for (let i = 0; i < 5; i++) ctx.fillRect(-4 + i * 3, 6 + (i === 0 || i === 4 ? -1 : 0), 2, 2);
+  }
+  // The bucket for a hat: knocked askew when dizzy.
+  ctx.save();
+  ctx.translate(1, -13);
+  if (dazed) ctx.rotate(-0.35);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-12, 2);
+  ctx.lineTo(-9, -12);
+  ctx.lineTo(9, -12);
+  ctx.lineTo(12, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#8a5a34';
+  ctx.beginPath();
+  ctx.moveTo(-11, 1);
+  ctx.lineTo(-8, -11);
+  ctx.lineTo(8, -11);
+  ctx.lineTo(11, 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#5a3a20';
+  ctx.fillRect(-10, -3, 20, 2);
+  ctx.fillRect(-8, -9, 16, 2);
+  ctx.fillStyle = '#b07a48';
+  ctx.fillRect(-6, -10, 2, 10);
+  ctx.restore();
+  ctx.restore();
+  // The red scarf at its neck, its end flapping.
+  const flap = Math.sin(s.frame / 6) * 2;
+  ctx.fillStyle = INK;
+  ctx.fillRect(-17, -45 + tuck * 8, 34, 7);
+  ctx.fillStyle = '#d23a2a';
+  ctx.fillRect(-16, -44 + tuck * 8, 32, 5);
+  ctx.fillStyle = '#a82418';
+  ctx.fillRect(-16, -41 + tuck * 8, 32, 1);
+  ctx.fillStyle = '#d23a2a';
+  ctx.beginPath();
+  ctx.moveTo(-12, -40 + tuck * 8);
+  ctx.lineTo(-22 + flap, -30 + tuck * 8);
+  ctx.lineTo(-16 + flap, -28 + tuck * 8);
+  ctx.lineTo(-7, -40 + tuck * 8);
+  ctx.fill();
+  if (flash) {
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.arc(0, -24, 25, 0, Math.PI * 2);
+    ctx.arc(0, -56, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  if (dazed) {
+    // Stars round its bucket.
+    ctx.fillStyle = '#fff6c8';
+    for (let i = 0; i < 3; i++) {
+      const a = s.frame / 9 + (i * Math.PI * 2) / 3;
+      ctx.fillRect(cx + Math.cos(a) * 18 - 1, ground - 82 + Math.sin(a) * 4, 3, 3);
+    }
+  }
+}
+
+/** Rolled up into a great snowball, tumbling over and over. */
+function drawRollingSnowball(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cx: number, ground: number): void {
+  const r = 20;
+  const cy = ground - r;
+  const turn = (b.x / SUB) / r;
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = SNOW;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = SNOW_SHADE;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0.2, Math.PI * 0.8);
+  ctx.arc(cx - 2, cy - 3, r - 2, Math.PI * 0.75, 0.25, true);
+  ctx.fill();
+  // Coal, twigs and the scarf going round with it.
+  for (let i = 0; i < 4; i++) {
+    const a = turn + (i * Math.PI) / 2;
+    const px = cx + Math.cos(a) * (r - 6);
+    const py = cy + Math.sin(a) * (r - 6);
+    if (i === 1) {
+      ctx.strokeStyle = '#4a3020';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + Math.cos(a) * 12, py + Math.sin(a) * 12);
+      ctx.stroke();
+    } else if (i === 3) {
+      ctx.fillStyle = '#d23a2a';
+      ctx.fillRect(Math.round(px) - 3, Math.round(py) - 2, 6, 4);
+    } else {
+      ctx.fillStyle = '#2a2a34';
+      ctx.fillRect(Math.round(px) - 1, Math.round(py) - 1, 3, 3);
+    }
+  }
+  // Snow thrown up behind it.
+  if (b.stage === 'fight') {
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    const back = b.vx > 0 ? -1 : 1;
+    for (let i = 0; i < 4; i++) {
+      const k = (s.frame + i * 5) % 16;
+      ctx.fillRect(cx + back * (r + k), ground - 2 - ((k * (16 - k)) >> 3), 2, 2);
+    }
+  }
+}
+
+/** Beaten: it slumps and melts into a puddle; the bucket and the scarf are
+ *  left lying in it. */
+function drawSnowDarumaMelting(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cx: number, ground: number): void {
+  const k = 1 - b.t / BOSS_DYING_FRAMES;
+  const melt = Math.max(0, (k - 0.1) / 0.9);
+  // The puddle, spreading.
+  ctx.fillStyle = 'rgba(140,190,230,0.75)';
+  ctx.beginPath();
+  ctx.ellipse(cx, ground - 1, 14 + melt * 24, 2 + melt * 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (melt < 1) {
+    const sy = 1 - melt * 0.92;
+    ctx.save();
+    ctx.translate(cx + (k < 0.1 ? Math.sin(s.frame) * 1.5 : 0), ground);
+    ctx.scale(1 + melt * 0.4, sy);
+    ctx.fillStyle = SNOW;
+    ctx.beginPath();
+    ctx.arc(0, -24, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -54, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = SNOW_DEEP;
+    ctx.fillRect(-24, -6, 48, 6);
+    ctx.restore();
+    // Drips.
+    ctx.fillStyle = '#9ad0f0';
+    for (let i = 0; i < 5; i++) {
+      const dy = ((s.frame * 2 + i * 13) % 30);
+      ctx.fillRect(cx - 20 + i * 10, ground - 48 * sy + dy, 1, 2);
+    }
+  }
+  // What it leaves: the bucket on its side, the scarf, two coal eyes.
+  const left = Math.min(1, melt * 1.4);
+  ctx.globalAlpha = left;
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 24, ground - 11, 16, 11);
+  ctx.fillStyle = '#8a5a34';
+  ctx.fillRect(cx - 23, ground - 10, 14, 9);
+  ctx.fillStyle = '#5a3a20';
+  ctx.fillRect(cx - 19, ground - 10, 2, 9);
+  ctx.fillRect(cx - 13, ground - 10, 2, 9);
+  ctx.fillStyle = '#d23a2a';
+  ctx.fillRect(cx + 4, ground - 3, 20, 3);
+  ctx.fillRect(cx + 20, ground - 6, 4, 4);
+  ctx.fillStyle = '#2a2a34';
+  ctx.fillRect(cx - 4, ground - 3, 3, 3);
+  ctx.fillRect(cx + 1, ground - 2, 3, 2);
+  ctx.globalAlpha = 1;
 }
 
 // ── The score panel and the cards ────────────────────────────────────────────
@@ -3304,6 +4548,7 @@ const BOSS_BAR: Record<LrBossKind, { title: string; label: string; empty: string
   lantern: { title: '#ff9a5a', label: '#ffb07a', empty: '#3a1020', bar: '#ff6a2a', shine: '#ffd36a' },
   catfish: { title: '#7ae0c0', label: '#a0f0d8', empty: '#0c2a30', bar: '#3ab89a', shine: '#c8fff0' },
   tanuki: { title: '#e8c070', label: '#f0d498', empty: '#2a1a10', bar: '#b8823a', shine: '#ffe6a8' },
+  snowman: { title: '#e8f4ff', label: '#c8e0ff', empty: '#1a2a3a', bar: '#9ac8f0', shine: '#ffffff' },
 };
 
 /** The stage's name over the start of its play, fading out at the end. */
@@ -3361,9 +4606,13 @@ export function paintLanternRoad(
   const c0 = Math.max(0, Math.floor(cam / LR_TILE) - 4);
   const map = lv.map;
   const c1 = Math.min(lv.cols - 1, Math.ceil((cam + LR_VIEW_W) / LR_TILE) + 4);
-  // Water wherever the street gives way: at dawn on the river, white over the rapids.
+  // Water wherever the street gives way: at dawn on the river, white over
+  // the rapids; on the pass, a cold torrent far down in the chasm.
+  const snow = lv.id === 'snow';
   for (let col = c0; col <= c1; col++) {
-    if (!isSolid(lv, col, LR_ROWS - 1)) drawWater(ctx, col * LR_TILE - cam, col, t, river, lv.rapids[col] === true);
+    if (isSolid(lv, col, LR_ROWS - 1)) continue;
+    if (snow) drawColdWater(ctx, col * LR_TILE - cam, col, t);
+    else drawWater(ctx, col * LR_TILE - cam, col, t, river, lv.rapids[col] === true);
   }
   if (river) {
     drawFloatingLanterns(ctx, c0, c1, cam, t);
@@ -3386,24 +4635,30 @@ export function paintLanternRoad(
   const town = lv.kind === 'town';
   if (town) {
     drawTownScenery(ctx, s, lv, c0, c1, cam, t);
-    drawTownGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, s.town.leave, t);
+    drawTownGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, s.town.leave, t, GATE_BOARD[lv.id] ?? 'ROAD');
   } else {
     const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
     drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
   }
-  // The street, bridges, roofs and barrels (in the grove, its floor and poles).
-  const ground = lv.id === 'grove' ? 'g' : '';
+  // The street, bridges, roofs and barrels (in the grove, its floor and
+  // poles; on the pass, snow on rock, ice, and plank bridges).
+  const ground = lv.id === 'grove' ? 'g' : snow ? 's' : '';
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
       const x = col * LR_TILE - cam;
       const y = row * LR_TILE;
       if (isSolid(lv, col, row)) {
         const ch = map[row]![col];
+        // Under something solid (or the hot spring's water), no kerb.
+        const covered = (isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B') || isSpring(lv, col, row - 1);
         if (ch === 'B') ctx.drawImage(tile('B'), x, y);
-        else ctx.drawImage(tile(ground + (isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B' ? 'dirt' : 'top')), x, y);
+        else if (ch === '_') ctx.drawImage(tile('ice'), x, y);
+        else ctx.drawImage(tile(ground + (covered ? 'dirt' : 'top')), x, y);
       } else if (isLedge(lv, col, row)) {
         const ch = map[row]![col]!;
-        ctx.drawImage(tile(ch === '-' ? `-${map[row]![col - 1] !== '-' ? 'L' : ''}${map[row]![col + 1] !== '-' ? 'R' : ''}` : ch), x, y);
+        const kind = ch === '-' ? `-${map[row]![col - 1] !== '-' ? 'L' : ''}${map[row]![col + 1] !== '-' ? 'R' : ''}`
+          : ch === '=' && snow ? 's=' : ch;
+        ctx.drawImage(tile(kind), x, y);
       }
     }
   }
@@ -3415,12 +4670,18 @@ export function paintLanternRoad(
   for (const e of s.enemies) drawEnemy(ctx, e, s, cam);
   if (s.boss.kind === 'catfish') drawRiverLord(ctx, s.boss, s, cam);
   else if (s.boss.kind === 'tanuki') drawOldTanuki(ctx, s.boss, s, cam);
+  else if (s.boss.kind === 'snowman') drawSnowDaruma(ctx, s.boss, s, cam);
   else drawBoss(ctx, s.boss, s, cam);
-  for (const sh of s.shots) if (sh.kind !== 'fire') drawShot(ctx, sh, s, cam);
+  // Fire, snowballs and falling icicles come down in front of the players.
+  const inFront = (sh: LrShot) => sh.kind === 'fire' || sh.kind === 'snowball' || sh.kind === 'icicle';
+  for (const sh of s.shots) if (!inFront(sh)) drawShot(ctx, sh, s, cam);
   const lifts = tagLifts(s);
   for (let seat = 0; seat < LR_SEATS; seat++) drawPlayer(ctx, s, seat, cam, lifts[seat]);
-  for (const sh of s.shots) if (sh.kind === 'fire') drawShot(ctx, sh, s, cam);
+  for (const sh of s.shots) if (inFront(sh)) drawShot(ctx, sh, s, cam);
+  for (const st of s.stars) drawStar(ctx, st, s, cam);
+  if (town) drawSpringFront(ctx, lv, cam, t);
   drawPuffs(ctx, s, cam);
+  if (snow) drawSnowfall(ctx, s, cam, t);
   if (lv.dark) drawDarkness(ctx, s, cam);
   const noteLift = noteLifts(s, cam, lifts);
   const notes = noteBoxes(s, cam, lifts, noteLift);
