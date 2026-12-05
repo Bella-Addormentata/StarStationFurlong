@@ -648,8 +648,10 @@ describe('the river', () => {
     expect(c.wet).toBe(false);
     let top = c.y;
     let back = -1;
+    const cues: LrCue[] = [];
     for (let f = 0; f < 120; f++) {
-      stepLanternRoad(s, only(0));
+      cues.length = 0;
+      stepLanternRoad(s, only(0), cues);
       top = Math.min(top, c.y);
       if (c.wet) {
         back = f;
@@ -658,6 +660,8 @@ describe('the river', () => {
     }
     expect(back).toBeGreaterThan(20);
     expect(c.homeY - top).toBeGreaterThan(40 * SUB);
+    // Back in with a splash, as it came out.
+    expect(cues.map((cu) => cu.kind)).toContain('splash');
     // Swung at in the air beside a player: one hit does it.
     c.wet = false;
     c.x = p.x + LR_PLAYER_W;
