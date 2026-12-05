@@ -17,9 +17,10 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BOSS_DYING_FRAMES, DYING_FRAMES, GATE_OPEN_FRAMES, LR_COLS, LR_GATE_COL, LR_MAP, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS,
-  LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, MAX_HP, PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox, enemyBox, isLedge,
-  isSolid, shotBox, type LrBoss, type LrEnemy, type LrPlayer, type LrShot, type LrState,
+  BOSS_DYING_FRAMES, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE,
+  LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox,
+  enemyBox, isLedge, isSolid, levelOf, raftsOf, shotBox, type LrBoss, type LrBossKind, type LrEnemy, type LrLevel, type LrPlayer,
+  type LrShot, type LrStageId, type LrState,
 } from './games/lanternRoad';
 
 /** The screen canvas the picture is drawn for (2× the game). */
@@ -172,8 +173,55 @@ const KASA = [
   '.....kkkkkk.....',
 ];
 
+/** A kappa, facing right: the dish on its head, its beak, its shell. */
+const KAPPA_TOP = [
+  '.....kkkkkk.....',
+  '...kkxwwwwxkk...',
+  '..kGkxwwwwxkGk..',
+  '..kGGkkkkkkGGk..',
+  '.kGGGGGGGGGGGGk.',
+  '.kGGGwwkGGGwwkk.',
+  '.kGGGwwkGGGwwkGk',
+  '.kGGGGGGGGGGyyyk',
+  '..kGGGGGGGGkyyk.',
+  '..knnGGGGGGnnk..',
+  '.knnnGGllGGnnnk.',
+  '.knnnGGllGGnnnk.',
+];
+const KAPPA_LEGS = [
+  [
+    '..knnGGllGGnnk..',
+    '...kGGk..kGGk...',
+    '..kGGGk..kGGGk..',
+    '..kkkkk..kkkkk..',
+  ],
+  [
+    '..knnGGllGGnnk..',
+    '....kGGkkGGk....',
+    '...kGGGkkGGGk...',
+    '...kkkkkkkkkk...',
+  ],
+];
+
+/** A carp, facing right: orange and white, a red patch. */
+const CARP = [
+  '......kkkk......',
+  'kk..kkqqqqkk....',
+  'kqkkqqqqqwwqkk..',
+  'kqqqqrrqqwwwqqk.',
+  '.kqqqrrrqqwqqkqk',
+  '.kqqqqqqqqqqqqqk',
+  'kqqqqqqwwqqqqqk.',
+  'kqkkqqqqwwqqkk..',
+  'kk..kkqqqqkk....',
+  '......kkkk......',
+];
+
 /** Every sprite map, for the tests: rows of one width, known characters. */
 export const SPRITE_MAPS: Readonly<Record<string, readonly string[]>> = {
+  kappa: [...KAPPA_TOP, ...KAPPA_LEGS[0]!],
+  kappaStep: [...KAPPA_TOP, ...KAPPA_LEGS[1]!],
+  carp: CARP,
   player: [...PLAYER_TOP, ...LEGS.stand],
   playerStride: [...PLAYER_TOP, ...LEGS.stride],
   playerPass: [...PLAYER_TOP, ...LEGS.pass],
@@ -200,6 +248,10 @@ const BASE: Palette = {
   u: '#8a4bd6',
   v: '#5a2c99',
   g: '#a8743c',
+  G: '#5cae5a',
+  l: '#cfe6a0',
+  n: '#7a5a2a',
+  x: '#b8c4d0',
 };
 
 /** One sprite drawn into its own small canvas, facing right and left. */
@@ -246,12 +298,26 @@ const seatPalette = (seat: number): Palette => {
 // ── The backdrop: drawn once, scrolled ───────────────────────────────────────
 
 interface Backdrop {
+  /** Fixed behind everything. */
   sky: HTMLCanvasElement;
+  /** Far off, scrolled slowly. */
   hills: HTMLCanvasElement;
-  town: HTMLCanvasElement;
+  /** Nearest the street (the town behind it; across the river, the far
+   *  bank), scrolled faster. */
+  near: HTMLCanvasElement;
 }
 
-let backdrop: Backdrop | null = null;
+/** Each stage's backdrop, drawn the first time it shows. */
+const backdrops = new Map<LrStageId, Backdrop>();
+
+function backdropFor(id: LrStageId): Backdrop {
+  let b = backdrops.get(id);
+  if (!b) {
+    b = id === 'river' ? buildRiverBackdrop() : buildBackdrop();
+    backdrops.set(id, b);
+  }
+  return b;
+}
 
 /** A repeatable pseudo-random number from a seed (for the scenery only). */
 const hash = (n: number): number => {
@@ -390,7 +456,7 @@ function buildBackdrop(): Backdrop {
   }
   t.fillStyle = '#24163d';
   t.fillRect(0, base, LR_VIEW_W, LR_VIEW_H - base);
-  return { sky, hills, town };
+  return { sky, hills, near: town };
 }
 
 /** A layer that repeats every 512 px, scrolled to `offset`. */
@@ -594,15 +660,39 @@ function drawGate(ctx: CanvasRenderingContext2D, x: number, groundY: number, ope
   ctx.restore();
 }
 
-function drawWater(ctx: CanvasRenderingContext2D, x: number, t: number): void {
-  const top = (LR_ROWS - 2) * LR_TILE + 6;
-  ctx.fillStyle = '#1c2a5a';
+/** A tile's width of water at screen `x` (its column `col`): at night on the
+ *  street, at dawn on the river, and white over the rapids. */
+function drawWater(ctx: CanvasRenderingContext2D, x: number, col: number, t: number, dawn = false, rapids = false): void {
+  const top = LR_WATER_Y;
+  ctx.fillStyle = rapids ? '#4a7ab0' : dawn ? '#3a5a92' : '#1c2a5a';
   ctx.fillRect(x, top, LR_TILE, LR_VIEW_H - top);
-  ctx.fillStyle = '#2e4a8a';
+  ctx.fillStyle = dawn ? '#7a9ac8' : '#2e4a8a';
   ctx.fillRect(x, top, LR_TILE, 2);
-  ctx.fillStyle = 'rgba(255,214,140,0.5)';
-  const k = Math.floor(t / 10 + x / 16) % 4;
+  ctx.fillStyle = dawn ? 'rgba(255,226,180,0.65)' : 'rgba(255,214,140,0.5)';
+  const k = ((Math.floor(t / 10 + col) % 4) + 4) % 4;
   ctx.fillRect(x + k * 3, top + 5 + (k & 1) * 4, 5, 1);
+  if (!rapids) return;
+  // White water: a stone every third tile, foam piling up on it, crests
+  // tumbling along the top and streaks running under.
+  if (col % 3 === 0) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(x + 3, top - 3, 10, 6);
+    ctx.fillStyle = '#5a5a66';
+    ctx.fillRect(x + 4, top - 2, 8, 4);
+    ctx.fillStyle = '#8a8a96';
+    ctx.fillRect(x + 5, top - 2, 4, 1);
+    ctx.fillStyle = 'rgba(244,250,255,0.9)';
+    ctx.fillRect(x + 1, top + 1, 3, 2);
+    ctx.fillRect(x + 12, top + 1, 3, 2);
+  }
+  const j = ((Math.floor(t / 3) + col * 5) % 8 + 8) % 8;
+  ctx.fillStyle = 'rgba(244,250,255,0.9)';
+  ctx.fillRect(x + ((j * 2) % 16) - 2, top - 2, 7, 2);
+  ctx.fillRect(x + ((j * 2 + 8) % 16) - 2, top - 1, 5, 2);
+  ctx.fillStyle = 'rgba(244,250,255,0.6)';
+  ctx.fillRect(x + ((j * 5) % 14), top + 5 + (j & 3), 5, 1);
+  ctx.fillRect(x + ((j * 3 + 7) % 14), top + 11, 6, 1);
+  ctx.fillRect(x + ((j * 7 + 3) % 14), top + 17, 4, 1);
 }
 
 // ── Players and enemies ──────────────────────────────────────────────────────
@@ -755,6 +845,16 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
     const stepping = e.vx !== 0 && (e.t >> 4) & 1;
     spr = sprite(stepping ? 'oniStep' : 'oni', SPRITE_MAPS[stepping ? 'oniStep' : 'oni']!, BASE);
     ctx.drawImage(e.face > 0 ? spr.right : spr.left, bx - 2, by);
+  } else if (e.kind === 'kappa') {
+    if (e.wet) {
+      drawWetKappa(ctx, e, s, bx);
+    } else {
+      const stepping = e.vx !== 0 && (e.t >> 3) & 1;
+      spr = sprite(stepping ? 'kappaStep' : 'kappa', SPRITE_MAPS[stepping ? 'kappaStep' : 'kappa']!, BASE);
+      ctx.drawImage(e.face > 0 ? spr.right : spr.left, bx - 2, by - 2);
+    }
+  } else if (e.kind === 'carp') {
+    if (!e.wet) drawCarp(ctx, e, bx, by);
   } else if (e.kind === 'lantern') {
     const glow = ctx.createRadialGradient(bx + 6, by + 7, 2, bx + 6, by + 7, 22);
     glow.addColorStop(0, 'rgba(255,190,110,0.35)');
@@ -946,6 +1046,10 @@ function drawShot(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: nu
     ctx.fillRect(x + W / 2 - 1, y + H / 2 - 1, 3, 3);
     return;
   }
+  if (sh.kind === 'bubble') {
+    drawBubble(ctx, sh, s, cam);
+    return;
+  }
   if (sh.kind === 'flame') {
     // A little fire burning on the street, dying down at the end.
     const life = Math.min(1, sh.t / 15);
@@ -997,6 +1101,518 @@ function drawPuffs(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void
       ctx.fill();
     }
   }
+  ctx.globalAlpha = 1;
+}
+
+// ── The river ────────────────────────────────────────────────────────────────
+
+function buildRiverBackdrop(): Backdrop {
+  // Dawn: the night going out of the sky, the sun coming up over the hills.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#26306a');
+  grad.addColorStop(0.34, '#5c5c9c');
+  grad.addColorStop(0.6, '#e2908e');
+  grad.addColorStop(0.82, '#ffc890');
+  grad.addColorStop(1, '#ffe2b0');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  for (let i = 0; i < 28; i++) {
+    const x = Math.floor(hash(i * 5 + 3) * LR_VIEW_W);
+    const y = Math.floor(hash(i * 5 + 4) * LR_VIEW_H * 0.28);
+    s.fillStyle = hash(i * 5 + 5) > 0.7 ? 'rgba(255,246,216,0.8)' : 'rgba(255,240,220,0.35)';
+    s.fillRect(x, y, 1, 1);
+  }
+  const sun = s.createRadialGradient(150, 116, 8, 150, 116, 90);
+  sun.addColorStop(0, 'rgba(255,236,180,0.7)');
+  sun.addColorStop(1, 'rgba(255,236,180,0)');
+  s.fillStyle = sun;
+  s.fillRect(60, 26, 180, 180);
+  s.fillStyle = '#fff2c8';
+  s.beginPath();
+  s.arc(150, 116, 15, 0, Math.PI * 2);
+  s.fill();
+  // Thin pink clouds across the sun's light.
+  for (let i = 0; i < 7; i++) {
+    const cx = Math.floor(hash(i * 7 + 21) * LR_VIEW_W);
+    const cy = 44 + Math.floor(hash(i * 7 + 22) * 56);
+    const cw = 40 + Math.floor(hash(i * 7 + 23) * 60);
+    s.fillStyle = 'rgba(255,196,196,0.5)';
+    s.fillRect(cx, cy, cw, 2);
+    s.fillRect(cx + 8, cy - 2, cw - 20, 2);
+    s.fillStyle = 'rgba(255,232,214,0.45)';
+    s.fillRect(cx + 4, cy + 2, cw - 10, 1);
+  }
+
+  // Far hills in the morning mist: two ranges, the nearer darker.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const range = (base: number, amp: number, colour: string, seed: number) => {
+    h.fillStyle = colour;
+    h.beginPath();
+    h.moveTo(0, LR_VIEW_H);
+    for (let x = 0; x <= LR_VIEW_W; x += 8) {
+      const y = base - amp * Math.sin((x / LR_VIEW_W) * Math.PI * 2 * (2 + seed) + seed)
+        - (amp / 2) * Math.sin((x / LR_VIEW_W) * Math.PI * 2 * (5 + seed) + 2 * seed);
+      h.lineTo(x, y);
+    }
+    h.lineTo(LR_VIEW_W, LR_VIEW_H);
+    h.fill();
+  };
+  range(112, 14, '#9a88b8', 0);
+  range(128, 10, '#7a76a6', 1);
+  const mist = h.createLinearGradient(0, 104, 0, 146);
+  mist.addColorStop(0, 'rgba(255,232,224,0)');
+  mist.addColorStop(0.6, 'rgba(255,232,224,0.4)');
+  mist.addColorStop(1, 'rgba(255,232,224,0.1)');
+  h.fillStyle = mist;
+  h.fillRect(0, 104, LR_VIEW_W, 42);
+
+  // The far bank: willows, reeds and farmhouses; under it the river's far
+  // water, the sun's light lying across it.
+  const [bank, b] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const water = b.createLinearGradient(0, 150, 0, LR_VIEW_H);
+  water.addColorStop(0, '#8a9cc4');
+  water.addColorStop(1, '#4a6a9c');
+  b.fillStyle = water;
+  b.fillRect(0, 150, LR_VIEW_W, LR_VIEW_H - 150);
+  for (let i = 0; i < 18; i++) {
+    const y = 153 + i;
+    const half = 3 + i * 1.6;
+    b.fillStyle = `rgba(255,230,180,${0.55 - i * 0.025})`;
+    b.fillRect(150 - half + ((i * 37) % 7) - 3, y, 2 + ((i * 13) % 5), 1);
+    b.fillRect(150 + half - ((i * 29) % 6), y, 2 + ((i * 7) % 4), 1);
+  }
+  // The bank itself, its edge uneven.
+  b.fillStyle = '#3e5c3e';
+  b.beginPath();
+  b.moveTo(0, 152);
+  for (let x = 0; x <= LR_VIEW_W; x += 4) b.lineTo(x, 142 + Math.floor(hash(x + 501) * 4));
+  b.lineTo(LR_VIEW_W, 152);
+  b.fill();
+  let x = 6;
+  let n = 0;
+  while (x < LR_VIEW_W) {
+    const kind = hash(n * 13 + 77);
+    if (kind < 0.45) {
+      // A willow: a trunk and its hanging strands.
+      b.fillStyle = '#3a2a1e';
+      b.fillRect(x + 9, 116, 3, 30);
+      b.fillStyle = '#56804a';
+      b.beginPath();
+      b.arc(x + 10, 114, 12, 0, Math.PI * 2);
+      b.fill();
+      b.fillStyle = '#6a9a56';
+      for (let k = -10; k <= 10; k += 2) b.fillRect(x + 10 + k, 112, 1, 18 + Math.floor(hash(x + k + 9) * 14) - Math.abs(k));
+      x += 30;
+    } else if (kind < 0.75) {
+      // A farmhouse with a thatched roof, smoke from it.
+      b.fillStyle = '#7a5e44';
+      b.fillRect(x, 130, 30, 14);
+      b.fillStyle = '#e8d8b0';
+      b.fillRect(x + 4, 134, 6, 6);
+      b.fillRect(x + 18, 134, 6, 6);
+      b.fillStyle = '#6a5434';
+      b.beginPath();
+      b.moveTo(x - 4, 131);
+      b.lineTo(x + 15, 116);
+      b.lineTo(x + 34, 131);
+      b.fill();
+      b.fillStyle = 'rgba(240,232,240,0.5)';
+      for (let k = 0; k < 4; k++) b.fillRect(x + 20 + k * 2, 108 - k * 6, 3, 3);
+      x += 44;
+    } else {
+      // Reeds.
+      b.fillStyle = '#4a6a3a';
+      for (let k = 0; k < 7; k++) b.fillRect(x + k * 3, 134 + ((k * 5) % 7), 1, 12);
+      x += 24;
+    }
+    n++;
+  }
+  // Reeds along the water's edge.
+  b.fillStyle = '#35503a';
+  for (let rx = 0; rx < LR_VIEW_W; rx += 5) b.fillRect(rx + Math.floor(hash(rx + 901) * 4), 146, 1, 6);
+  return { sky, hills, near: bank };
+}
+
+/** Paper lanterns set floating on the river (here and there, by column),
+ *  bobbing as the boat goes by. */
+function drawFloatingLanterns(ctx: CanvasRenderingContext2D, c0: number, c1: number, cam: number, t: number): void {
+  for (let col = c0; col <= c1; col++) {
+    if (hash(col * 31 + 7) > 0.1) continue;
+    const x = Math.round(col * LR_TILE - cam + 5 + Math.sin(t / 50 + col) * 2);
+    const y = Math.round(LR_WATER_Y - 5 + Math.sin(t / 23 + col * 2) * 0.8);
+    const glow = ctx.createRadialGradient(x + 3, y + 3, 1, x + 3, y + 3, 12);
+    glow.addColorStop(0, 'rgba(255,200,120,0.4)');
+    glow.addColorStop(1, 'rgba(255,200,120,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - 9, y - 9, 24, 24);
+    ctx.fillStyle = '#5a3a24';
+    ctx.fillRect(x - 1, y + 5, 9, 2);
+    ctx.fillStyle = '#ffe2a8';
+    ctx.fillRect(x, y, 7, 5);
+    ctx.fillStyle = '#e0453a';
+    ctx.fillRect(x + 3, y + 1, 1, 3);
+    ctx.fillStyle = '#5a3a24';
+    ctx.fillRect(x, y - 1, 7, 1);
+  }
+}
+
+/** The river's bridges stand on posts down into the water. */
+function drawBridgePosts(ctx: CanvasRenderingContext2D, lv: LrLevel, c0: number, c1: number, cam: number): void {
+  for (let row = 0; row < LR_ROWS - 2; row++) {
+    const line = lv.map[row]!;
+    for (let col = Math.max(0, c0 - 8); col <= c1; col++) {
+      if (line[col] !== '=' || line[col - 1] === '=') continue;
+      let end = col;
+      while (line[end + 1] === '=') end++;
+      for (const px of [col * LR_TILE + 2, (end + 1) * LR_TILE - 5]) {
+        const x = px - cam;
+        const top = (row + 1) * LR_TILE;
+        ctx.fillStyle = '#7a2a1a';
+        ctx.fillRect(x, top, 3, LR_WATER_Y + 6 - top);
+        ctx.fillStyle = '#b84a2e';
+        ctx.fillRect(x, top, 1, LR_WATER_Y + 6 - top);
+      }
+    }
+  }
+}
+
+/** The boat: the cabin under its roof, the hull and the deck, the wake,
+ *  and the old boatman poling at the stern. Behind everyone on board. */
+function drawBoat(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
+  const rafts = raftsOf(s);
+  const deck = rafts[0];
+  if (!deck) return;
+  const x = Math.round(deck.x / SUB) - cam;
+  const y = Math.round(deck.y / SUB);
+  const w = deck.w / SUB;
+  const roof = rafts[1];
+  if (roof) {
+    const rx = Math.round(roof.x / SUB) - cam;
+    const ry = Math.round(roof.y / SUB);
+    const rw = roof.w / SUB;
+    const wallH = y - ry - 5;
+    // Paper walls with a lattice, lit from inside.
+    ctx.fillStyle = '#efe0bc';
+    ctx.fillRect(rx + 3, ry + 5, rw - 6, wallH);
+    ctx.fillStyle = 'rgba(255,196,110,0.3)';
+    ctx.fillRect(rx + 3, ry + 5, rw - 6, wallH);
+    ctx.fillStyle = '#a88a5a';
+    for (let lx = rx + 3; lx < rx + rw - 3; lx += 7) ctx.fillRect(lx, ry + 5, 1, wallH);
+    ctx.fillRect(rx + 3, ry + 5 + (wallH >> 1), rw - 6, 1);
+    ctx.fillStyle = '#4a2e1a';
+    ctx.fillRect(rx + 1, ry + 3, 3, y - ry - 3);
+    ctx.fillRect(rx + rw - 4, ry + 3, 3, y - ry - 3);
+    // The thatched roof, overhanging.
+    ctx.fillStyle = INK;
+    ctx.fillRect(rx - 5, ry - 1, rw + 10, 7);
+    ctx.fillStyle = '#9a7a44';
+    ctx.fillRect(rx - 4, ry, rw + 8, 5);
+    ctx.fillStyle = '#c8a460';
+    ctx.fillRect(rx - 4, ry, rw + 8, 1);
+    ctx.fillStyle = '#6a5230';
+    for (let tx = rx - 3; tx < rx + rw + 4; tx += 3) ctx.fillRect(tx, ry + 3, 1, 2);
+    // A lantern under the front eave.
+    const lx = rx + rw + 1;
+    ctx.fillStyle = INK;
+    ctx.fillRect(lx + 2, ry + 5, 1, 3);
+    ctx.fillStyle = '#ff9a4a';
+    ctx.fillRect(lx, ry + 8, 5, 6);
+    ctx.fillStyle = '#ffe0a0';
+    ctx.fillRect(lx + 1, ry + 9, 2, 3);
+  }
+  // The hull: dark planks from the deck down into the water, the bow
+  // rising at the front.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(x - 6, y - 2);
+  ctx.lineTo(x + w + 4, y - 2);
+  ctx.lineTo(x + w + 14, y - 9);
+  ctx.lineTo(x + w + 9, y + 4);
+  ctx.lineTo(x + w - 4, y + 14);
+  ctx.lineTo(x + 4, y + 14);
+  ctx.lineTo(x - 6, y + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#6b4426';
+  ctx.beginPath();
+  ctx.moveTo(x - 4, y);
+  ctx.lineTo(x + w + 4, y);
+  ctx.lineTo(x + w + 11, y - 6);
+  ctx.lineTo(x + w + 7, y + 4);
+  ctx.lineTo(x + w - 5, y + 12);
+  ctx.lineTo(x + 5, y + 12);
+  ctx.lineTo(x - 4, y + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#4a2e1a';
+  ctx.fillRect(x - 2, y + 5, w + 6, 1);
+  ctx.fillRect(x + 2, y + 9, w - 2, 1);
+  ctx.fillStyle = '#a8743c';
+  ctx.fillRect(x - 5, y - 1, w + 9, 2);
+  ctx.fillStyle = '#d8b07a';
+  ctx.fillRect(x - 5, y - 1, w + 9, 1);
+  // The river laps over the hull's foot, and while the boat moves, its wake.
+  ctx.fillStyle = 'rgba(58,90,146,0.6)';
+  ctx.fillRect(x - 8, LR_WATER_Y + 1, w + 24, y + 15 - LR_WATER_Y);
+  if (s.cam < levelOf(s).arenaCam && s.intro === 0) {
+    ctx.fillStyle = 'rgba(244,250,255,0.8)';
+    for (let i = 0; i < 5; i++) {
+      const k = (s.frame * 2 + i * 13) % 60;
+      ctx.fillRect(x - 8 - k, LR_WATER_Y + 1 + (i & 1) * 3, 6 - (k >> 4), 1);
+    }
+  }
+  drawBoatman(ctx, x + 1, y, s.frame);
+}
+
+/** An old boatman in a straw hat, leaning into his pole and swinging it
+ *  forward again. */
+function drawBoatman(ctx: CanvasRenderingContext2D, x: number, deckY: number, t: number): void {
+  const k = (t % 120) / 120;
+  const lean = Math.round(Math.sin(k * Math.PI * 2) * 2);
+  ctx.strokeStyle = '#8a6a3a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + 13 + lean, deckY - 30);
+  ctx.lineTo(x - 12 + lean * 3, LR_WATER_Y + 12);
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.fillRect(x + 3, deckY - 8, 2, 8);
+  ctx.fillRect(x + 7, deckY - 8, 2, 8);
+  ctx.fillStyle = '#3a5a8a';
+  ctx.fillRect(x + 2 + lean, deckY - 18, 8, 11);
+  ctx.fillStyle = '#2a3a5a';
+  ctx.fillRect(x + 2 + lean, deckY - 11, 8, 2);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x + 3 + lean, deckY - 23, 6, 5);
+  ctx.fillRect(x + 9 + lean, deckY - 16, 3, 2);
+  ctx.fillStyle = '#d8b060';
+  ctx.beginPath();
+  ctx.moveTo(x - 2 + lean, deckY - 22);
+  ctx.lineTo(x + 6 + lean, deckY - 29);
+  ctx.lineTo(x + 14 + lean, deckY - 22);
+  ctx.fill();
+  ctx.fillStyle = '#a8843c';
+  ctx.fillRect(x - 2 + lean, deckY - 22, 16, 1);
+}
+
+/** A kappa in the river: just its dish and eyes above the surface. */
+function drawWetKappa(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, bx: number): void {
+  const spr = sprite('kappa', SPRITE_MAPS.kappa!, BASE);
+  const y = LR_WATER_Y - 8 + ((e.t >> 4) & 1);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bx - 4, y - 2, 24, LR_WATER_Y + 1 - (y - 2));
+  ctx.clip();
+  ctx.drawImage(e.face > 0 ? spr.right : spr.left, bx - 2, y);
+  ctx.restore();
+  ctx.fillStyle = 'rgba(230,240,255,0.7)';
+  const r = 5 + ((s.frame >> 3) & 3);
+  ctx.fillRect(bx + 6 - r, LR_WATER_Y + 1, r * 2, 1);
+}
+
+/** A carp in the air, nose up as it rises and down as it falls. */
+function drawCarp(ctx: CanvasRenderingContext2D, e: LrEnemy, bx: number, by: number): void {
+  const spr = sprite('carp', CARP, BASE);
+  const tilt = Math.max(-0.7, Math.min(0.7, e.vy / 90)) * e.face;
+  ctx.save();
+  ctx.translate(bx + 8, by + 5);
+  ctx.rotate(tilt);
+  ctx.drawImage(e.face > 0 ? spr.right : spr.left, -8, -5);
+  ctx.restore();
+}
+
+/** The River Lord: a great whiskered catfish. Under the water while it
+ *  lurks (its fin cutting the surface, bubbles where it will come up), half
+ *  out when it spouts, in the air when it leaps, lying on the deck when
+ *  dazed, and belly up when beaten. */
+function drawRiverLord(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  if (b.stage === 'wait' || b.stage === 'done') return;
+  const { w: bw, h: bh } = bossBox('catfish');
+  const W = bw / SUB;
+  const H = bh / SUB;
+  const bx = Math.round(b.x / SUB) - cam;
+  const by = Math.round(b.y / SUB);
+  const cx = bx + W / 2;
+  const fight = b.stage === 'fight';
+  const dying = b.stage === 'dying';
+  if (fight && b.move === 'lurk') {
+    // A dark shape under the surface, its fin cutting through.
+    ctx.fillStyle = 'rgba(14,26,40,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(cx, LR_WATER_Y + 12, W / 2 - 2, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, LR_WATER_Y + 1);
+    ctx.lineTo(cx - 2 * b.face, LR_WATER_Y - 8);
+    ctx.lineTo(cx + 6, LR_WATER_Y + 1);
+    ctx.fill();
+    ctx.fillStyle = '#3a4a32';
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, LR_WATER_Y + 1);
+    ctx.lineTo(cx - 2 * b.face, LR_WATER_Y - 6);
+    ctx.lineTo(cx + 4, LR_WATER_Y + 1);
+    ctx.fill();
+    if (b.t < 45) {
+      // Bubbles rising where it is about to come up.
+      ctx.fillStyle = 'rgba(230,245,255,0.85)';
+      for (let i = 0; i < 6; i++) {
+        const k = (s.frame * 2 + i * 11) % 24;
+        ctx.fillRect(cx - 20 + i * 8 + ((i * 7) % 5), LR_WATER_Y - (k >> 3), 2, 2);
+      }
+    }
+    return;
+  }
+  ctx.save();
+  ctx.globalAlpha = dying ? Math.max(0.15, b.t / BOSS_DYING_FRAMES) : 1;
+  const flop = fight && b.move === 'dazed' ? ((s.frame >> 3) & 1) : 0;
+  ctx.translate(cx, by + H / 2 - flop);
+  const airborne = fight && (b.move === 'leap' || b.move === 'beach');
+  if (airborne) ctx.rotate(Math.max(-0.45, Math.min(0.45, b.vy / 220)) * b.face);
+  ctx.scale(b.face, dying ? -1 : 1);
+  // Facing right from here: the tail at the left, the head at the right.
+  const olive = '#5a6a44';
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-33, -11);
+  ctx.lineTo(-22, 0);
+  ctx.lineTo(-33, 11);
+  ctx.fill();
+  ctx.fillStyle = '#3a4a32';
+  ctx.beginPath();
+  ctx.moveTo(-31, -8);
+  ctx.lineTo(-23, 0);
+  ctx.lineTo(-31, 8);
+  ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-8, -9);
+  ctx.lineTo(0, -17);
+  ctx.lineTo(8, -9);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-2, 1, 27, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(17, 1, 15, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3a4a32';
+  ctx.beginPath();
+  ctx.moveTo(-6, -9);
+  ctx.lineTo(0, -15);
+  ctx.lineTo(6, -9);
+  ctx.fill();
+  ctx.fillStyle = olive;
+  ctx.beginPath();
+  ctx.ellipse(-2, 1, 26, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(17, 1, 14, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d8d0a8';
+  ctx.beginPath();
+  ctx.ellipse(4, 8, 24, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#46553a';
+  for (const [sx, sy] of [[-14, -4], [-6, -6], [2, -3], [-18, 2], [8, -6]] as const) ctx.fillRect(sx, sy, 3, 2);
+  // A fin under the belly.
+  ctx.fillStyle = '#3a4a32';
+  ctx.beginPath();
+  ctx.moveTo(10, 8);
+  ctx.lineTo(4, 15);
+  ctx.lineTo(16, 10);
+  ctx.fill();
+  // The eye: crossed when it is dazed or beaten, shut tight on a hit.
+  const dazed = fight && b.move === 'dazed';
+  if (dazed || dying) {
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(20, -6);
+    ctx.lineTo(25, -1);
+    ctx.moveTo(25, -6);
+    ctx.lineTo(20, -1);
+    ctx.stroke();
+  } else if (b.hurt > 0) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(19, -4, 6, 2);
+  } else {
+    ctx.fillStyle = INK;
+    ctx.fillRect(20, -6, 5, 5);
+    ctx.fillStyle = '#ffe060';
+    ctx.fillRect(21, -5, 3, 3);
+    ctx.fillStyle = INK;
+    ctx.fillRect(23, -4, 1, 2);
+  }
+  // The mouth: wide, gaping when it spits.
+  const spitting = fight && b.move === 'spout' && [90, 66, 42].some((at) => Math.abs(b.t - at) < 6);
+  ctx.fillStyle = INK;
+  if (spitting) {
+    ctx.beginPath();
+    ctx.ellipse(28, 4, 4, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#7a2a2a';
+    ctx.beginPath();
+    ctx.ellipse(28, 4, 3, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillRect(22, 4, 10, 1);
+  }
+  // Whiskers, swaying.
+  const sway = Math.sin(s.frame / 12) * 2;
+  ctx.strokeStyle = '#2a2a1a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(29, 2);
+  ctx.quadraticCurveTo(40, -2 + sway, 44, -10 + sway);
+  ctx.moveTo(29, 5);
+  ctx.quadraticCurveTo(40, 10 - sway, 42, 18 - sway);
+  ctx.moveTo(27, 6);
+  ctx.quadraticCurveTo(32, 12, 30, 16 + sway);
+  ctx.stroke();
+  if (b.hurt > 0 && (s.frame >> 1) & 1) {
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(4, 1, 30, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  // In the water to its waist: the river over the part below the surface.
+  if (by + H > LR_WATER_Y && !airborne) {
+    ctx.fillStyle = 'rgba(58,90,146,0.78)';
+    ctx.fillRect(bx - 6, LR_WATER_Y + 1, W + 20, by + H - LR_WATER_Y + 4);
+    ctx.fillStyle = 'rgba(230,240,255,0.7)';
+    ctx.fillRect(bx - 4 + ((s.frame >> 2) & 3), LR_WATER_Y, W + 12, 1);
+  }
+  if (dazed) {
+    ctx.fillStyle = '#fff6c8';
+    for (let i = 0; i < 3; i++) {
+      const a = s.frame / 9 + (i * Math.PI * 2) / 3;
+      ctx.fillRect(cx + b.face * 18 + Math.cos(a) * 10 - 1, by - 6 + Math.sin(a) * 3, 3, 3);
+    }
+  }
+}
+
+/** One of the River Lord's bubbles, rolling along the deck. */
+function drawBubble(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: number): void {
+  if (sh.t <= 0) return;
+  const { w } = shotBox('bubble');
+  const r = w / SUB / 2;
+  const x = Math.round(sh.x / SUB) - cam + r;
+  const y = Math.round(sh.y / SUB) + r - ((s.frame >> 3) & 1);
+  ctx.globalAlpha = Math.min(1, sh.t / 20);
+  ctx.fillStyle = 'rgba(170,220,255,0.35)';
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(225,245,255,0.95)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, r - 0.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(Math.round(x - r * 0.45), Math.round(y - r * 0.5), 2, 2);
   ctx.globalAlpha = 1;
 }
 
@@ -1070,33 +1686,59 @@ function drawPops(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void 
 function drawBossBar(ctx: CanvasRenderingContext2D, s: LrState): void {
   const b = s.boss;
   if (b.stage !== 'enter' && b.stage !== 'fight' && b.stage !== 'dying') return;
+  const lv = levelOf(s);
+  const look = BOSS_BAR[b.kind];
   if (b.stage === 'enter') {
     ctx.globalAlpha = Math.min(1, b.t / 30);
     ctx.fillStyle = 'rgba(10,4,24,0.6)';
     ctx.fillRect(0, 118, LR_VIEW_W, 40);
-    text(ctx, 'THE GREAT LANTERN', LR_VIEW_W / 2, 140, 16, '#ff9a5a', 'center');
-    text(ctx, 'GUARDIAN OF THE SHRINE', LR_VIEW_W / 2, 152, 8, '#fff4e0', 'center');
+    text(ctx, lv.bossName, LR_VIEW_W / 2, 140, 16, look.title, 'center');
+    text(ctx, lv.bossLine, LR_VIEW_W / 2, 152, 8, '#fff4e0', 'center');
     ctx.globalAlpha = 1;
   }
   const w = 200;
   const x = (LR_VIEW_W - w) / 2;
   const fill = b.maxHp > 0 ? Math.max(0, Math.min(1, b.hp / b.maxHp)) : 0;
-  text(ctx, 'GREAT LANTERN', x - 6, 23, 7, '#ffb07a', 'right');
+  text(ctx, lv.bossName.replace(/^THE /, ''), x - 6, 23, 7, look.label, 'right');
   ctx.fillStyle = INK;
   ctx.fillRect(x - 1, 16, w + 2, 7);
-  ctx.fillStyle = '#3a1020';
+  ctx.fillStyle = look.empty;
   ctx.fillRect(x, 17, w, 5);
-  ctx.fillStyle = b.hurt > 0 && (s.frame >> 1) & 1 ? '#fff4e0' : '#ff6a2a';
+  ctx.fillStyle = b.hurt > 0 && (s.frame >> 1) & 1 ? '#fff4e0' : look.bar;
   ctx.fillRect(x, 17, Math.round(w * fill), 5);
-  ctx.fillStyle = '#ffd36a';
+  ctx.fillStyle = look.shine;
   ctx.fillRect(x, 17, Math.round(w * fill), 1);
+}
+
+/** Each boss's colours for its name card and its life bar. */
+const BOSS_BAR: Record<LrBossKind, { title: string; label: string; empty: string; bar: string; shine: string }> = {
+  lantern: { title: '#ff9a5a', label: '#ffb07a', empty: '#3a1020', bar: '#ff6a2a', shine: '#ffd36a' },
+  catfish: { title: '#7ae0c0', label: '#a0f0d8', empty: '#0c2a30', bar: '#3ab89a', shine: '#c8fff0' },
+};
+
+/** The stage's name over the start of its play, fading out at the end. */
+function drawIntro(ctx: CanvasRenderingContext2D, s: LrState): void {
+  const lv = levelOf(s);
+  const shown = INTRO_FRAMES - s.intro;
+  ctx.globalAlpha = Math.min(1, s.intro / 30, (shown + 1) / 12);
+  const band = ctx.createLinearGradient(0, 52, 0, 128);
+  band.addColorStop(0, 'rgba(10,4,24,0)');
+  band.addColorStop(0.25, 'rgba(10,4,24,0.7)');
+  band.addColorStop(0.75, 'rgba(10,4,24,0.7)');
+  band.addColorStop(1, 'rgba(10,4,24,0)');
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 52, LR_VIEW_W, 76);
+  text(ctx, `STAGE ${lv.index + 1}`, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
+  text(ctx, lv.title, LR_VIEW_W / 2, 98, 20, '#ffd36a', 'center');
+  text(ctx, lv.line, LR_VIEW_W / 2, 112, 8, '#ffb07a', 'center');
+  ctx.globalAlpha = 1;
 }
 
 function drawClear(ctx: CanvasRenderingContext2D, s: LrState): void {
   ctx.fillStyle = 'rgba(10,4,24,0.6)';
   ctx.fillRect(0, 40, LR_VIEW_W, 100);
   text(ctx, 'STAGE CLEAR!', LR_VIEW_W / 2, 74, 22, '#ffd36a', 'center');
-  text(ctx, `THE SHRINE GATE · LAP ${s.laps + 1}`, LR_VIEW_W / 2, 92, 9, '#fff4e0', 'center');
+  text(ctx, `STAGE ${s.stage + 1} · ${levelOf(s).title} · LAP ${s.laps + 1}`, LR_VIEW_W / 2, 92, 9, '#fff4e0', 'center');
   const on = s.players.map((p, seat) => ({ p, seat })).filter(({ p }) => p.on);
   on.forEach(({ p, seat }, i) => {
     const x = LR_VIEW_W / 2 + (i - (on.length - 1) / 2) * 110;
@@ -1113,52 +1755,61 @@ function drawClear(ctx: CanvasRenderingContext2D, s: LrState): void {
 export function paintLanternRoad(
   ctx: CanvasRenderingContext2D, s: LrState, w = LR_CANVAS_W, h = LR_CANVAS_H, hud?: NativeHud,
 ): void {
-  backdrop ??= buildBackdrop();
+  const lv = levelOf(s);
+  const backdrop = backdropFor(lv.id);
   ctx.save();
   ctx.setTransform(w / LR_VIEW_W, 0, 0, h / LR_VIEW_H, 0, 0);
   ctx.imageSmoothingEnabled = false;
   const cam = s.cam;
   const t = s.frame;
+  const river = lv.rafts.length > 0;
 
   ctx.drawImage(backdrop.sky, 0, 0);
   scrolled(ctx, backdrop.hills, cam * 0.15);
-  scrolled(ctx, backdrop.town, cam * 0.45);
+  scrolled(ctx, backdrop.near, cam * 0.45);
 
   const c0 = Math.max(0, Math.floor(cam / LR_TILE) - 4);
-  const c1 = Math.min(LR_COLS - 1, Math.ceil((cam + LR_VIEW_W) / LR_TILE) + 4);
-  // Water wherever the street gives way.
+  const map = lv.map;
+  const c1 = Math.min(lv.cols - 1, Math.ceil((cam + LR_VIEW_W) / LR_TILE) + 4);
+  // Water wherever the street gives way: at dawn on the river, white over the rapids.
   for (let col = c0; col <= c1; col++) {
-    if (!isSolid(col, LR_ROWS - 1)) drawWater(ctx, col * LR_TILE - cam, t);
+    if (!isSolid(lv, col, LR_ROWS - 1)) drawWater(ctx, col * LR_TILE - cam, col, t, river, lv.rapids[col] === true);
+  }
+  if (river) {
+    drawFloatingLanterns(ctx, c0, c1, cam, t);
+    drawBridgePosts(ctx, lv, c0, c1, cam);
   }
   // Scenery behind the players.
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
-      const ch = LR_MAP[row]![col];
+      const ch = map[row]![col];
       const x = col * LR_TILE - cam;
       if (ch === 'l') drawLantern(ctx, x, row * LR_TILE, t);
       else if (ch === 'S') drawStoneLantern(ctx, x, (row + 1) * LR_TILE);
     }
   }
   const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
-  drawGate(ctx, LR_GATE_COL * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
+  drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
   // The street, bridges, roofs and barrels.
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
       const x = col * LR_TILE - cam;
       const y = row * LR_TILE;
-      if (isSolid(col, row)) {
-        const ch = LR_MAP[row]![col];
+      if (isSolid(lv, col, row)) {
+        const ch = map[row]![col];
         if (ch === 'B') ctx.drawImage(tile('B'), x, y);
-        else ctx.drawImage(tile(isSolid(col, row - 1) && LR_MAP[row - 1]![col] !== 'B' ? 'dirt' : 'top'), x, y);
-      } else if (isLedge(col, row)) {
-        ctx.drawImage(tile(LR_MAP[row]![col]!), x, y);
+        else ctx.drawImage(tile(isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B' ? 'dirt' : 'top'), x, y);
+      } else if (isLedge(lv, col, row)) {
+        ctx.drawImage(tile(map[row]![col]!), x, y);
       }
     }
   }
 
+  if (river) drawBoat(ctx, s, cam);
   drawItems(ctx, s, cam);
   for (const e of s.enemies) drawEnemy(ctx, e, s, cam);
-  drawBoss(ctx, s.boss, s, cam);
+  if (s.boss.kind === 'catfish') drawRiverLord(ctx, s.boss, s, cam);
+  else drawBoss(ctx, s.boss, s, cam);
   for (const sh of s.shots) if (sh.kind !== 'fire') drawShot(ctx, sh, s, cam);
   const lifts = tagLifts(s);
   for (let seat = 0; seat < LR_SEATS; seat++) drawPlayer(ctx, s, seat, cam, lifts[seat]);
@@ -1168,6 +1819,7 @@ export function paintLanternRoad(
   drawPanel(ctx, s);
   if (hud) drawHi(ctx, s, hud.hi);
   drawBossBar(ctx, s);
+  if (s.intro > 0 && s.phase === 'play') drawIntro(ctx, s);
   if (s.phase === 'clear') drawClear(ctx, s);
   ctx.restore();
 }
@@ -1176,13 +1828,13 @@ export function paintLanternRoad(
 /** The idle cabinet's street: the town at the road's start, two lanterns,
  *  and the context scaled to game pixels (the caller restores it). */
 function idleStreet(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  backdrop ??= buildBackdrop();
+  const backdrop = backdropFor('road');
   ctx.save();
   ctx.setTransform(w / LR_VIEW_W, 0, 0, h / LR_VIEW_H, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(backdrop.sky, 0, 0);
   scrolled(ctx, backdrop.hills, 0);
-  scrolled(ctx, backdrop.town, 0);
+  scrolled(ctx, backdrop.near, 0);
   for (let col = 0; col < LR_VIEW_W / LR_TILE; col++) {
     ctx.drawImage(tile('top'), col * LR_TILE, (LR_ROWS - 2) * LR_TILE);
     ctx.drawImage(tile('dirt'), col * LR_TILE, (LR_ROWS - 1) * LR_TILE);

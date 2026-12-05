@@ -22,20 +22,22 @@
  * tube rings in the left speaker.
  *
  * MUSIC is read off the state, not the cues, so a page that comes to the
- * cabinet mid-game plays the right tune: the road's theme while the group
- * walks (looped), the Great Lantern's while it is coming down or fighting,
- * silence while it burns out and the gate stands open, and the STAGE CLEAR
- * jingle once through on the card. The road's theme keeps the game's frame
+ * cabinet mid-game plays the right tune: the stage's theme while the group
+ * walks or rides (looped), the boss's while it is coming or fighting,
+ * silence while it goes down and the gate stands open, and the STAGE CLEAR
+ * jingle once through on the card. A stage's theme keeps the game's frame
  * count and the jingle the card's, so every page at the cabinet is on the
  * same bar, and a page that gets its speaker late comes in where the tune
- * is rather than at bar one. Three tunes in data (LR_TUNES), each a few
- * tracks of [note, sixteenths] pairs, written for the game in D minor, the
- * tuned effects in the same key. Music is on by default and can be left
- * out (createLanternRoadSound's `music`), which a cabinet switch can use
- * later.
+ * is rather than at bar one. The tunes are data (LR_TUNES), each a few
+ * tracks of [note, sixteenths] pairs, written for the game around D minor
+ * (the river's in its relative F major), the tuned effects in the same key.
+ * Music is on by default and can be left out (createLanternRoadSound's
+ * `music`), which a cabinet switch can use later.
  */
 
-import { CLEAR_FRAMES, LR_VIEW_W, type LrCue, type LrCueKind, type LrState } from './games/lanternRoad';
+import {
+  CLEAR_FRAMES, LR_VIEW_W, levelOf, type LrCue, type LrCueKind, type LrStageId, type LrState,
+} from './games/lanternRoad';
 
 /** The game's frames a second: a frame of sound is this long. */
 export const LR_SOUND_FPS = 60;
@@ -152,6 +154,7 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
   hurt: [[pulse(420, 140, 14, 0.18, 0.5, 'flutter')]],
   ko: [[pulse(660, 80, 36, 0.18, 0.25)], [noise(4000, 1000, 10, 0.08)]],
   fall: [[pulse(700, 120, 26, 0.14, 0.25, 'hold'), noise(6000, 1500, 12, 0.14)]],
+  splash: [[noise(9000, 1200, 16, 0.15)], [tri(180, 60, 10, 0.12)]],
   puff: [[noise(3000, 800, 10, 0.11)]],
   'boss-enter': [[tri(90, 36, 100, 0.3, 'flutter')], [pulse(110, 55, 70, 0.1, 0.125)]],
   'boss-fire': [[noise(12000, 2500, 16, 0.15)], [pulse(900, 260, 12, 0.09, 0.25)]],
@@ -230,10 +233,19 @@ export interface LrTune {
   step: number;
   /** Round again at the end, or stop. */
   loop: boolean;
+  /**
+   * Where a page comes in: 'game' on the game's frame count (a stage's
+   * theme, the same bar on every page), 'card' on the clear card's clock,
+   * 'top' from bar one when the tune starts (a boss coming).
+   */
+  clock: 'game' | 'card' | 'top';
   tracks: readonly LrTrack[];
 }
 
-export type LrTuneId = 'road' | 'boss' | 'clear';
+export type LrTuneId = 'road' | 'river' | 'boss' | 'clear';
+
+/** Each stage's theme. */
+export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = { road: 'road', river: 'river' };
 
 /** A noise track's notes. */
 export const LR_DRUMS = { kick: 1, snare: 2, hat: 3 } as const;
@@ -256,6 +268,12 @@ const offbeats = (...notes: number[]): Notes => notes.flatMap((n) => [[0, 2], [n
 const BEAT = eighths(K, H, S, H, K, H, S, H);
 const FILL = eighths(K, H, S, S, K, S, S, S);
 const DRIVE = eighths(K, H, K, H, S, H, K, H);
+/** A bar of six-eight: the water running under a chord, up and back. */
+const ripple = (root: number, third: number, fifth: number): Notes => eighths(root, third, fifth, root + 12, fifth, third);
+/** A bar of six-eight in the bass: the root, then its fifth, a stroke of the oar each. */
+const sway = (root: number): Notes => bar([root, 6], [root + 7, 6]);
+const ROW = eighths(K, H, H, S, H, H);
+const ROW_FILL = eighths(K, H, S, K, S, S);
 
 // D minor pentatonic with the festival's flattened second and sixth where
 // the Great Lantern wants them. D4 = 62.
@@ -264,6 +282,7 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
   road: {
     step: 6,
     loop: true,
+    clock: 'game',
     tracks: [
       {
         wave: 'pulse', duty: 0.25, vol: 0.1,
@@ -310,10 +329,65 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       },
     ],
   },
+  // The river: a boat song in six-eight, sixteen bars, the second eight
+  // higher as the sun comes up. F major, the road's relative key.
+  river: {
+    step: 6,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.5, vol: 0.09,
+        notes: [
+          ...bar([72, 4], [74, 2], [72, 4], [69, 2]),
+          ...bar([67, 4], [65, 2], [67, 6]),
+          ...bar([69, 4], [72, 2], [74, 4], [77, 2]),
+          ...bar([74, 6], [72, 6]),
+          ...bar([74, 4], [77, 2], [74, 4], [72, 2]),
+          ...bar([69, 4], [67, 2], [65, 6]),
+          ...bar([67, 4], [69, 2], [72, 4], [67, 2]),
+          ...bar([65, 9], [0, 3]),
+          ...bar([81, 4], [79, 2], [77, 4], [74, 2]),
+          ...bar([77, 4], [74, 2], [72, 6]),
+          ...bar([72, 4], [74, 2], [77, 4], [79, 2]),
+          ...bar([81, 6], [79, 6]),
+          ...bar([81, 4], [84, 2], [81, 4], [79, 2]),
+          ...bar([77, 4], [79, 2], [74, 6]),
+          ...bar([72, 4], [74, 2], [67, 4], [69, 2]),
+          ...bar([65, 9], [0, 3]),
+        ],
+      },
+      {
+        // F, C, Dm, Bb, Gm, F, C, F; then Dm, Bb, F, C, Dm, Bb, C, F.
+        wave: 'pulse', duty: 0.125, vol: 0.04,
+        notes: [
+          ...ripple(65, 69, 72), ...ripple(60, 64, 67), ...ripple(62, 65, 69), ...ripple(58, 62, 65),
+          ...ripple(55, 58, 62), ...ripple(65, 69, 72), ...ripple(60, 64, 67), ...ripple(65, 69, 72),
+          ...ripple(62, 65, 69), ...ripple(58, 62, 65), ...ripple(65, 69, 72), ...ripple(60, 64, 67),
+          ...ripple(62, 65, 69), ...ripple(58, 62, 65), ...ripple(60, 64, 67), ...ripple(65, 69, 72),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.13,
+        notes: [
+          ...sway(41), ...sway(36), ...sway(38), ...sway(34), ...sway(43), ...sway(41), ...sway(36), ...sway(41),
+          ...sway(38), ...sway(34), ...sway(41), ...sway(36), ...sway(38), ...sway(34), ...sway(36), ...sway(41),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.06,
+        notes: [
+          ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW_FILL,
+          ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW_FILL,
+        ],
+      },
+    ],
+  },
   // The Great Lantern: faster, on the festival scale, a pulse under it.
   boss: {
     step: 5,
     loop: true,
+    clock: 'top',
     tracks: [
       {
         wave: 'pulse', duty: 0.5, vol: 0.1,
@@ -360,6 +434,7 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
   clear: {
     step: 6,
     loop: false,
+    clock: 'card',
     tracks: [
       {
         wave: 'pulse', duty: 0.5, vol: 0.12,
@@ -404,7 +479,7 @@ export function tuneFor(s: LrState): LrTuneId | null {
   const stage = s.boss.stage;
   if (stage === 'enter' || stage === 'fight') return 'boss';
   if (stage === 'dying' || stage === 'done') return null;
-  return 'road';
+  return LR_STAGE_THEMES[levelOf(s).id];
 }
 
 /** A note as the sequencer plays it: when it starts, in frames, and for how long. */
@@ -535,12 +610,13 @@ export function createLanternRoadSound(sampleRate: number, opts: LrSoundOptions 
       if (want !== tune) {
         tune = want;
         tracks = want ? trackStates(LR_TUNES[want]) : [];
-        // Where to come in: the road's theme keeps the game's clock and the
+        // Where to come in: a stage's theme keeps the game's clock and the
         // fanfare the card's (CLEAR_FRAMES down to 0), so a page that first
-        // sees the card late never has it cut off; the Great Lantern's
-        // starts as it comes down.
+        // sees the card late never has it cut off; a boss's starts as it
+        // comes.
         const length = tracks[0]?.length ?? 0;
-        pos = want === 'road' && length > 0 ? s.frame % length : want === 'clear' ? Math.max(0, CLEAR_FRAMES - s.phaseT) : 0;
+        const clock = want ? LR_TUNES[want].clock : 'top';
+        pos = clock === 'game' && length > 0 ? s.frame % length : clock === 'card' ? Math.max(0, CLEAR_FRAMES - s.phaseT) : 0;
       }
       // The effects: one of each kind a frame, the first of them.
       const seen = new Set<LrCueKind>();

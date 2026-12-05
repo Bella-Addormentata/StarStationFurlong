@@ -42,6 +42,10 @@
  * page that joins late hears nothing of what happened before it.
  */
 
+import { LR_STAGE_MAPS, type LrBossKind, type LrStageId, type LrStageMap } from './lanternRoadMaps';
+
+export type { LrBossKind, LrStageId } from './lanternRoadMaps';
+
 // ── The picture and the units ────────────────────────────────────────────────
 
 export const LR_VIEW_W = 512;
@@ -54,7 +58,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 3;
+export const LR_REV = 4;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -101,8 +105,10 @@ const CAM_SPEED = 4;
 const EDGE = 4;
 /** Enemies only move within this many px of the picture. */
 const WAKE_MARGIN = 64;
-/** Frames the STAGE CLEAR card stays up before the road starts again. */
+/** Frames the STAGE CLEAR card stays up before the next stage starts. */
 export const CLEAR_FRAMES = 360;
+/** Frames a stage's name card shows over the start of its play. */
+export const INTRO_FRAMES = 150;
 const CLEAR_BONUS = 1000;
 /** Score popups (and puffs of smoke) kept at once. */
 const MAX_FX = 24;
@@ -111,138 +117,110 @@ export const PUFF_FRAMES = 24;
 /** Frames a player's seat tag shows over their head after they drop in. */
 export const TAG_FRAMES = 90;
 
-// ── The road ─────────────────────────────────────────────────────────────────
+// ── The stages ───────────────────────────────────────────────────────────────
 //
-//  . empty          # ground (solid)     B barrel (solid)
-//  = bridge         ^ roof               (both one-way: stand on, jump through)
-//  c coin (mon)     o rice ball (heals)
-//  w oni            g lantern ghost      h umbrella ghost
-//  l hanging lantern   S stone lantern   G the shrine gate: the goal
-//
-// Six stretches of 32 columns, 12 rows each, ground on the bottom two.
-
-const STRETCHES: readonly (readonly string[])[] = [
-  // 1 · the town gate: a bridge to hop onto, the first oni.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '.........................l......',
-    '................................',
-    '................................',
-    '...........c.c.c................',
-    '................................',
-    '..........======................',
-    '....S..................c....w...',
-    '################################',
-    '################################',
-  ],
-  // 2 · barrels up to a rooftop, a lantern ghost.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '.....l..........................',
-    '..................c.c.c.........',
-    '................................',
-    '................^^^^^^^^........',
-    '.......g........................',
-    '..............B.................',
-    '...B......w...BB.......w...c....',
-    '################################',
-    '################################',
-  ],
-  // 3 · the river: a long bridge over it, umbrella ghosts either side.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '..........c...c...c.............',
-    '................................',
-    '..............g.................',
-    '........==============..........',
-    '...h.....................h...o..',
-    '########..............##########',
-    '########..............##########',
-  ],
-  // 4 · over the rooftops: the street drops away below.
-  [
-    '................................',
-    '................................',
-    '................c.c.............',
-    '................................',
-    '................................',
-    '................^^^^^...........',
-    '..........c.....................',
-    '.........^^^^...................',
-    '..............g.................',
-    '..B......................w......',
-    '######.................#########',
-    '######.................#########',
-  ],
-  // 5 · the gauntlet.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '...l...........l...........l....',
-    '................................',
-    '...................g............',
-    '.......g...........=====........',
-    '................................',
-    '..........c.c.c.........o.......',
-    '.....w.....BB....w.....w....h...',
-    '################################',
-    '################################',
-  ],
-  // 6 · the shrine.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '..........g.....................',
-    '................................',
-    '....c.c.c...............G.......',
-    '...=======......................',
-    '.S.......w.....h..w.............',
-    '################################',
-    '################################',
-  ],
-];
+// The maps are data (lanternRoadMaps.ts): stretches of 32 columns, 12 rows
+// each, ground on the bottom two. The engine reads a stage through its
+// compiled level.
 
 export const LR_ROWS = 12;
-/** The road as rows of characters, the stretches side by side. */
-export const LR_MAP: readonly string[] = Array.from({ length: LR_ROWS }, (_, r) => STRETCHES.map((s) => s[r]).join(''));
-export const LR_COLS = LR_MAP[0]!.length;
-export const LR_LEVEL_W = LR_COLS * LR_TILE;
+/** The river's surface wherever it shows, px (on the road, under the bridge). */
+export const LR_WATER_Y = (LR_ROWS - 2) * LR_TILE + 6;
+/** On a stage with a boat, a body whose feet go this far into the water
+ *  (px) has fallen in. On the others, a body falls off the bottom. */
+const SINK_Y = LR_WATER_Y + 12;
 
-const at = (col: number, row: number): string => LR_MAP[row]?.[col] ?? '.';
+/** A part of the boat (a one-way floor), top-left and width in SUB. */
+export interface LrRaft {
+  x: number;
+  y: number;
+  w: number;
+}
 
-/** Walls and the ground: nothing passes. Off either end of the road too. */
-export function isSolid(col: number, row: number): boolean {
-  if (col < 0 || col >= LR_COLS) return true;
-  const c = at(col, row);
+/** A stage as the engine reads it. */
+export interface LrLevel {
+  id: LrStageId;
+  /** Its number in the run, from 0. */
+  index: number;
+  title: string;
+  line: string;
+  boss: LrBossKind;
+  bossName: string;
+  bossLine: string;
+  /** SUB a frame the picture moves on its own (0: it follows the group). */
+  scroll: number;
+  /** Rows of characters, the stretches side by side. */
+  map: readonly string[];
+  cols: number;
+  /** Its width, px. */
+  w: number;
+  /** The gate's column: whoever walks through it once it's open clears the stage. */
+  gateCol: number;
+  /** The picture the boss's fight holds (the stage's last), px. */
+  arenaCam: number;
+  /** Anyone up who gets this far (px) brings the boss down. */
+  arenaTriggerX: number;
+  /** The boat's parts where they start, the deck first: they move with
+   *  the picture. None on a stage without a boat. */
+  rafts: readonly LrRaft[];
+  /** The columns of rapids, where the boat rocks. */
+  rapids: readonly boolean[];
+}
+
+function compileStage(def: LrStageMap, index: number): LrLevel {
+  const map = Array.from({ length: LR_ROWS }, (_, r) => def.stretches.map((s) => s[r] ?? '').join(''));
+  const cols = map[0]!.length;
+  let gateCol = cols - 4;
+  find: for (let col = 0; col < cols; col++) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      if (map[row]![col] === 'G') {
+        gateCol = col;
+        break find;
+      }
+    }
+  }
+  // The boat: each run of b (the deck) or r (the cabin roof) is a part.
+  const rafts: LrRaft[] = [];
+  for (const part of ['b', 'r']) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      const line = map[row]!;
+      for (let col = 0; col < cols; col++) {
+        if (line[col] !== part || line[col - 1] === part) continue;
+        let end = col;
+        while (line[end + 1] === part) end++;
+        rafts.push({ x: col * TILE_SUB, y: row * TILE_SUB, w: (end - col + 1) * TILE_SUB });
+      }
+    }
+  }
+  const rapids = Array.from({ length: cols }, (_, col) => map[LR_ROWS - 1]![col] === '%');
+  const w = cols * LR_TILE;
+  const arenaCam = w - LR_VIEW_W;
+  return {
+    id: def.id, index, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName, bossLine: def.bossLine,
+    scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts, rapids,
+  };
+}
+
+/** The run's stages, in order. */
+export const LR_STAGES: readonly LrLevel[] = LR_STAGE_MAPS.map(compileStage);
+
+/** The stage the state is on. */
+export const levelOf = (s: LrState): LrLevel => LR_STAGES[s.stage]!;
+
+const at = (lv: LrLevel, col: number, row: number): string => lv.map[row]?.[col] ?? '.';
+
+/** Walls and the ground: nothing passes. Off either end of the stage too. */
+export function isSolid(lv: LrLevel, col: number, row: number): boolean {
+  if (col < 0 || col >= lv.cols) return true;
+  const c = at(lv, col, row);
   return c === '#' || c === 'B';
 }
 
 /** Bridges and roofs: stood on from above, jumped through from below. */
-export function isLedge(col: number, row: number): boolean {
-  const c = at(col, row);
+export function isLedge(lv: LrLevel, col: number, row: number): boolean {
+  const c = at(lv, col, row);
   return c === '=' || c === '^';
 }
-
-function findGateCol(): number {
-  for (let col = 0; col < LR_COLS; col++) {
-    for (let row = 0; row < LR_ROWS; row++) if (at(col, row) === 'G') return col;
-  }
-  return LR_COLS - 4;
-}
-/** The shrine gate's column: whoever walks through it clears the road. */
-export const LR_GATE_COL = findGateCol();
 
 // ── State ────────────────────────────────────────────────────────────────────
 
@@ -279,7 +257,7 @@ export interface LrPlayer {
   tag: number;
 }
 
-export type LrEnemyKind = 'oni' | 'lantern' | 'kasa';
+export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp';
 
 export interface LrEnemy {
   kind: LrEnemyKind;
@@ -295,10 +273,14 @@ export interface LrEnemy {
   /** Frames left of going up in smoke (0: alive). */
   dying: number;
   gone: boolean;
-  /** A per-enemy timer: the ghost's bob, the umbrella's hop. */
+  /** A per-enemy timer: the ghost's bob, the umbrella's hop, a kappa's
+   *  or a carp's wait in the water. */
   t: number;
-  /** Where a lantern ghost floats around (SUB). */
+  /** Where a lantern ghost floats around, and where a kappa or a carp
+   *  waits in the water (SUB). */
   homeY: number;
+  /** A kappa or a carp waiting in the water (it can't hit or be hit). */
+  wet: boolean;
 }
 
 export interface LrItem {
@@ -328,16 +310,23 @@ export interface LrPuff {
 }
 
 export type LrBossStage = 'wait' | 'enter' | 'fight' | 'dying' | 'done';
-export type LrBossMove = 'drift' | 'spit' | 'shake' | 'fall' | 'dazed' | 'rise';
+export type LrBossMove =
+  /** The Great Lantern's: */
+  | 'drift' | 'spit' | 'shake' | 'fall' | 'dazed' | 'rise'
+  /** The River Lord's (and 'dazed'): */
+  | 'lurk' | 'leap' | 'spout' | 'beach' | 'slip';
 
-/** The Great Lantern, the shrine's guardian. */
+/** The stage's boss: the Great Lantern at the shrine, the River Lord in
+ *  the deep pool. */
 export interface LrBoss {
-  /** Waiting for the group, coming down, fighting, burning out, gone. */
+  kind: LrBossKind;
+  /** Waiting for the group, coming, fighting, going down, gone. */
   stage: LrBossStage;
   move: LrBossMove;
   /** Top-left, in SUB. */
   x: number;
   y: number;
+  vx: number;
   vy: number;
   hp: number;
   maxHp: number;
@@ -349,13 +338,15 @@ export interface LrBoss {
   face: 1 | -1;
   /** Its float's bob, frames. */
   wob: number;
-  /** Drifts so far: odd ones end in fire, even ones in a slam. */
+  /** The Great Lantern's drifts so far (odd ones end in fire, even ones in
+   *  a slam); the River Lord's dives (a leap, a spout, a beaching in turn). */
   round: number;
 }
 
-/** Its fire in the air, the flames where it lands, a slam's shock waves. */
+/** The Great Lantern's fire in the air, the flames where it lands, a slam's
+ *  shock waves, and the River Lord's bubbles rolling along the deck. */
 export interface LrShot {
-  kind: 'fire' | 'flame' | 'wave';
+  kind: 'fire' | 'flame' | 'wave' | 'bubble';
   /** Top-left, in SUB. */
   x: number;
   y: number;
@@ -371,10 +362,16 @@ export interface LrState {
   phase: 'play' | 'clear';
   /** Frames left of the STAGE CLEAR card. */
   phaseT: number;
-  /** Times the road has been cleared. */
+  /** The stage being played: its index in LR_STAGES. */
+  stage: number;
+  /** Frames left of the stage's name card, over the start of play. */
+  intro: number;
+  /** Times the whole run (every stage) has been cleared. */
   laps: number;
   /** The camera's left edge, in px. */
   cam: number;
+  /** Sixteenths of a px past `cam`, while the picture moves on its own. */
+  camSub: number;
   rng: number;
   players: LrPlayer[];
   enemies: LrEnemy[];
@@ -396,6 +393,9 @@ export type LrCueKind =
   | 'coin' | 'heal' | 'bonus'
   /** A player loses a heart; loses their last one; falls into the river or a gap. */
   | 'hurt' | 'ko' | 'fall'
+  /** Something goes into the river or leaps out of it: a player, a kappa, a
+   *  carp, the River Lord. */
+  | 'splash'
   /** A puff of smoke: someone drops in, steps away, or comes back. */
   | 'puff'
   /** The Great Lantern: comes down, spits fire, trembles before a slam, lands,
@@ -423,7 +423,26 @@ const ENEMY_BOX: Readonly<Record<LrEnemyKind, { w: number; h: number; hp: number
   oni: { w: 12 * SUB, h: 16 * SUB, hp: 2, points: 100 },
   lantern: { w: 12 * SUB, h: 14 * SUB, hp: 1, points: 150 },
   kasa: { w: 12 * SUB, h: 18 * SUB, hp: 2, points: 200 },
+  kappa: { w: 12 * SUB, h: 14 * SUB, hp: 2, points: 150 },
+  carp: { w: 16 * SUB, h: 10 * SUB, hp: 1, points: 100 },
 };
+
+/** The kinds that live in the river: they wait in the water, leap out, and
+ *  go back in when they fall in. */
+const isWaterKind = (kind: LrEnemyKind): boolean => kind === 'kappa' || kind === 'carp';
+/** Where a kappa or a carp waits: its top just under the surface (px). */
+const WATER_WAIT_Y = LR_WATER_Y - 4;
+/** Frames a kappa or a carp waits in the water before it can leap again. */
+export const WET_WAIT = 60;
+/** A kappa leaps at a player this close (px across), landing in about AIR frames. */
+const KAPPA_REACH = 150;
+const KAPPA_LEAP = 72;
+const KAPPA_AIR = 32;
+const KAPPA_WALK = 10;
+/** A carp leaps at a player this close (px across), high, in an arc. */
+const CARP_REACH = 110;
+const CARP_LEAP = 84;
+const CARP_GRAVITY = 3;
 
 export function enemyBox(kind: LrEnemyKind): { w: number; h: number } {
   return ENEMY_BOX[kind];
@@ -443,7 +462,7 @@ interface Body {
 }
 
 /** Move across, stopping at walls. True if it hit one. */
-function moveX(b: Body, w: number, h: number, dx: number): boolean {
+function moveX(lv: LrLevel, b: Body, w: number, h: number, dx: number): boolean {
   if (dx === 0) return false;
   b.x += dx;
   const top = b.y >> 8;
@@ -451,7 +470,7 @@ function moveX(b: Body, w: number, h: number, dx: number): boolean {
   if (dx > 0) {
     const col = (b.x + w - 1) >> 8;
     for (let row = top; row <= bottom; row++) {
-      if (isSolid(col, row)) {
+      if (isSolid(lv, col, row)) {
         b.x = col * TILE_SUB - w;
         return true;
       }
@@ -459,7 +478,7 @@ function moveX(b: Body, w: number, h: number, dx: number): boolean {
   } else {
     const col = b.x >> 8;
     for (let row = top; row <= bottom; row++) {
-      if (isSolid(col, row)) {
+      if (isSolid(lv, col, row)) {
         b.x = (col + 1) * TILE_SUB;
         return true;
       }
@@ -470,7 +489,7 @@ function moveX(b: Body, w: number, h: number, dx: number): boolean {
 
 /** Move up or down, landing on the ground and on ledges (unless dropping
  *  through them) and bumping heads on the solid. */
-function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): void {
+function moveY(lv: LrLevel, b: Body, w: number, h: number, dy: number, dropping: boolean): void {
   const left = b.x >> 8;
   const right = (b.x + w - 1) >> 8;
   if (dy > 0) {
@@ -479,7 +498,7 @@ function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): vo
     const row = (b.y + h - 1) >> 8;
     b.ground = false;
     for (let col = left; col <= right; col++) {
-      if (isSolid(col, row) || (!dropping && row > before && isLedge(col, row) && !isSolid(col, row))) {
+      if (isSolid(lv, col, row) || (!dropping && row > before && isLedge(lv, col, row) && !isSolid(lv, col, row))) {
         b.y = row * TILE_SUB - h;
         b.vy = 0;
         b.ground = true;
@@ -492,7 +511,7 @@ function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): vo
     const row = b.y >> 8;
     if (row < 0) return;
     for (let col = left; col <= right; col++) {
-      if (isSolid(col, row)) {
+      if (isSolid(lv, col, row)) {
         b.y = (row + 1) * TILE_SUB;
         b.vy = 0;
         return;
@@ -502,14 +521,81 @@ function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): vo
 }
 
 /** Is there floor (ground or a ledge) right under this spot (SUB)? */
-function floorAt(x: number, feetY: number): boolean {
+function floorAt(lv: LrLevel, x: number, feetY: number): boolean {
   const col = x >> 8;
   const row = feetY >> 8;
-  return isSolid(col, row) || isLedge(col, row);
+  return isSolid(lv, col, row) || isLedge(lv, col, row);
 }
 
 const overlaps = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number): boolean =>
   ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+
+// ── The boat ─────────────────────────────────────────────────────────────────
+//
+// Its parts (the deck, the cabin roof) are one-way floors that move with
+// the picture, so where they are is a function of the camera and the frame,
+// not state of their own. Whoever stands on one moves with it.
+
+/** How far the boat rocks over rapids, SUB either way. */
+const RAPIDS_ROCK = 3 * SUB;
+/** A one-way floor catches feet up to this far below its top (it may
+ *  have risen past them as it rocked). */
+const RAFT_CATCH = 4 * SUB;
+const NO_RAFTS: readonly LrRaft[] = [];
+
+/** The rock of a deck spanning `x`..`x + w` (SUB): more of it over rapids, more rock. */
+function rapidsRock(lv: LrLevel, x: number, w: number, frame: number): number {
+  const c0 = Math.max(0, x >> 8);
+  const c1 = Math.min(lv.cols - 1, (x + w - 1) >> 8);
+  let n = 0;
+  for (let c = c0; c <= c1; c++) if (lv.rapids[c]) n++;
+  if (n === 0) return 0;
+  return bob(frame, 32, ((RAPIDS_ROCK * n) / (c1 - c0 + 1)) | 0);
+}
+
+/** The boat's parts with the camera at `cam` px and `camSub`, on `frame`. */
+export function raftsAt(lv: LrLevel, cam: number, camSub: number, frame: number): readonly LrRaft[] {
+  if (lv.rafts.length === 0) return NO_RAFTS;
+  const dx = cam * SUB + camSub;
+  const deck = lv.rafts[0]!;
+  const dy = rapidsRock(lv, deck.x + dx, deck.w, frame);
+  return lv.rafts.map((r) => ({ x: r.x + dx, y: r.y + dy, w: r.w }));
+}
+
+/** The boat's parts now. */
+export const raftsOf = (s: LrState): readonly LrRaft[] => raftsAt(levelOf(s), s.cam, s.camSub, s.frame);
+
+/** The part a body stands on, or -1. */
+function standingOn(rafts: readonly LrRaft[], b: Body, w: number, h: number): number {
+  if (!b.ground) return -1;
+  const feet = b.y + h;
+  for (let i = 0; i < rafts.length; i++) {
+    const r = rafts[i]!;
+    if (feet === r.y && b.x < r.x + r.w && r.x < b.x + w) return i;
+  }
+  return -1;
+}
+
+/** Feet coming down onto a part's top land on it; one dropping through the
+ *  cabin roof only lands on the deck (the first part). */
+function landOnRafts(rafts: readonly LrRaft[], b: Body, w: number, h: number, prevFeet: number, dropping = false): void {
+  if (b.vy < 0) return;
+  const feet = b.y + h;
+  for (let i = 0; i < (dropping ? Math.min(1, rafts.length) : rafts.length); i++) {
+    const r = rafts[i]!;
+    if (b.x < r.x + r.w && r.x < b.x + w && prevFeet <= r.y + RAFT_CATCH && feet >= r.y) {
+      b.y = r.y - h;
+      b.vy = 0;
+      b.ground = true;
+      return;
+    }
+  }
+}
+
+/** Has a body (top `y`, height `h`, SUB) gone into the water or off the bottom? */
+function sunk(lv: LrLevel, y: number, h: number): boolean {
+  return lv.rafts.length > 0 ? y + h > SINK_Y * SUB : y > LR_ROWS * TILE_SUB;
+}
 
 // ── Randomness (seeded, integer: mulberry32) ─────────────────────────────────
 
@@ -523,19 +609,21 @@ function nextRandom(s: LrState): number {
 
 // ── A new road ───────────────────────────────────────────────────────────────
 
-function spawnEnemies(): LrEnemy[] {
+function spawnEnemies(lv: LrLevel): LrEnemy[] {
   const out: LrEnemy[] = [];
   for (let row = 0; row < LR_ROWS; row++) {
-    for (let col = 0; col < LR_COLS; col++) {
-      const c = at(col, row);
-      const kind: LrEnemyKind | null = c === 'w' ? 'oni' : c === 'g' ? 'lantern' : c === 'h' ? 'kasa' : null;
+    for (let col = 0; col < lv.cols; col++) {
+      const c = at(lv, col, row);
+      const kind: LrEnemyKind | null = c === 'w' ? 'oni' : c === 'g' ? 'lantern' : c === 'h' ? 'kasa'
+        : c === 'k' ? 'kappa' : c === 'f' ? 'carp' : null;
       if (!kind) continue;
       const box = ENEMY_BOX[kind];
+      const wet = isWaterKind(kind);
       const x = col * TILE_SUB + ((TILE_SUB - box.w) >> 1);
-      const y = (row + 1) * TILE_SUB - box.h;
+      const y = wet ? WATER_WAIT_Y * SUB : (row + 1) * TILE_SUB - box.h;
       out.push({
         kind, x, y, vx: 0, vy: 0, face: -1, ground: false, hp: box.hp, stun: 0, dying: 0, gone: false,
-        t: (col * 7 + row * 13) & 63, homeY: y,
+        t: (col * 7 + row * 13) & 63, homeY: y, wet,
       });
     }
   }
@@ -544,11 +632,11 @@ function spawnEnemies(): LrEnemy[] {
   return out;
 }
 
-function spawnItems(): LrItem[] {
+function spawnItems(lv: LrLevel): LrItem[] {
   const out: LrItem[] = [];
-  for (let col = 0; col < LR_COLS; col++) {
+  for (let col = 0; col < lv.cols; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
-      const c = at(col, row);
+      const c = at(lv, col, row);
       if (c !== 'c' && c !== 'o') continue;
       out.push({ kind: c === 'c' ? 'coin' : 'rice', x: col * TILE_SUB + (TILE_SUB >> 1), y: row * TILE_SUB + (TILE_SUB >> 1), taken: false });
     }
@@ -564,16 +652,20 @@ function newPlayer(): LrPlayer {
 }
 
 /** The road at its first frame. `seed` is the match's (every copy uses the
- *  same one). */
-export function createLanternRoad(seed: number): LrState {
+ *  same one); `stage` is where the run starts (the first, unless a test
+ *  wants another). */
+export function createLanternRoad(seed: number, stage = 0): LrState {
+  const first = Math.max(0, Math.min(LR_STAGES.length - 1, stage | 0));
+  const lv = LR_STAGES[first]!;
   return {
-    v: LR_REV, frame: 0, phase: 'play', phaseT: 0, laps: 0, cam: 0, rng: seed | 0,
+    v: LR_REV, frame: 0, phase: 'play', phaseT: 0, stage: first, intro: INTRO_FRAMES, laps: 0, cam: 0, camSub: 0,
+    rng: seed | 0,
     players: Array.from({ length: LR_SEATS }, newPlayer),
-    enemies: spawnEnemies(),
-    items: spawnItems(),
+    enemies: spawnEnemies(lv),
+    items: spawnItems(lv),
     pops: [],
     puffs: [],
-    boss: newBoss(),
+    boss: newBoss(lv),
     shots: [],
   };
 }
@@ -582,14 +674,14 @@ export function createLanternRoad(seed: number): LrState {
 
 /** A place to stand near `px` (a column with floor and room above it),
  *  searched outward from there; the body's top-left in SUB. */
-export function safeSpot(px: number): { x: number; y: number } {
-  const start = Math.max(0, Math.min(LR_COLS - 1, (px / LR_TILE) | 0));
-  for (let k = 0; k < LR_COLS; k++) {
+export function safeSpot(lv: LrLevel, px: number): { x: number; y: number } {
+  const start = Math.max(0, Math.min(lv.cols - 1, (px / LR_TILE) | 0));
+  for (let k = 0; k < lv.cols; k++) {
     const col = start + (k & 1 ? (k + 1) >> 1 : -(k >> 1));
-    if (col < 0 || col >= LR_COLS) continue;
+    if (col < 0 || col >= lv.cols) continue;
     for (let row = 2; row < LR_ROWS; row++) {
-      if ((isSolid(col, row) || isLedge(col, row)) && !isSolid(col, row - 1) && !isSolid(col, row - 2)
-        && !isLedge(col, row - 1)) {
+      if ((isSolid(lv, col, row) || isLedge(lv, col, row)) && !isSolid(lv, col, row - 1) && !isSolid(lv, col, row - 2)
+        && !isLedge(lv, col, row - 1)) {
         return { x: col * TILE_SUB + ((TILE_SUB - PLAYER_W) >> 1), y: row * TILE_SUB - PLAYER_H };
       }
     }
@@ -614,10 +706,19 @@ function placeX(s: LrState, seat: number): number {
   return Math.max(s.cam + 24, Math.min(s.cam + LR_VIEW_W - 24, at));
 }
 
+/** Somewhere to stand near `px`: on the boat's deck where there is one. */
+function spotNear(s: LrState, px: number): { x: number; y: number } {
+  const lv = levelOf(s);
+  if (lv.rafts.length === 0) return safeSpot(lv, px);
+  const deck = raftsOf(s)[0]!;
+  const x = Math.max(deck.x + 4 * SUB, Math.min(deck.x + deck.w - 4 * SUB - PLAYER_W, px * SUB - (PLAYER_W >> 1)));
+  return { x, y: deck.y - PLAYER_H };
+}
+
 /** Back on the road, in a puff of smoke, with their seat's tag over them. */
 function placePlayer(s: LrState, seat: number): void {
   const p = s.players[seat]!;
-  const spot = safeSpot(placeX(s, seat));
+  const spot = spotNear(s, placeX(s, seat));
   p.x = spot.x;
   p.y = spot.y;
   p.vx = 0;
@@ -721,7 +822,8 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
 
   // Jump, or drop through a ledge with DOWN held.
   if (pressed & PAD_A && p.ground && !knocked) {
-    if (pad & PAD_DOWN && standsOnLedge(p)) {
+    // Down through a bridge, a roof or the boat's cabin roof (never its deck).
+    if (pad & PAD_DOWN && (standsOnLedge(levelOf(s), p) || standingOn(raftsOf(s), p, PLAYER_W, PLAYER_H) > 0)) {
       p.drop = DROP_FRAMES;
       p.ground = false;
       cue('drop', p.x);
@@ -741,8 +843,11 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   }
 
   p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
-  if (moveX(p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
-  moveY(p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
+  const lv = levelOf(s);
+  const prevFeet = p.y + PLAYER_H;
+  if (moveX(lv, p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
+  moveY(lv, p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
+  if (lv.rafts.length > 0 && !p.ground) landOnRafts(raftsOf(s), p, PLAYER_W, PLAYER_H, prevFeet, p.drop > 0);
   // Everyone stays in the picture: its edges are walls.
   const minX = (s.cam + EDGE) * SUB;
   const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
@@ -754,7 +859,8 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     if (p.vx > 0) p.vx = 0;
   }
   // Into the river or a gap between roofs: a heart, and back on solid ground.
-  if (p.y > LR_ROWS * TILE_SUB) {
+  if (sunk(lv, p.y, PLAYER_H)) {
+    if (lv.rafts.length > 0) cue('splash', p.x);
     p.hp -= 1;
     p.hurt = HURT_FRAMES;
     if (p.hp <= 0) {
@@ -766,15 +872,15 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   }
 }
 
-function standsOnLedge(p: LrPlayer): boolean {
+function standsOnLedge(lv: LrLevel, p: LrPlayer): boolean {
   const feet = p.y + PLAYER_H;
   const row = feet >> 8;
   const l = p.x >> 8;
   const r = (p.x + PLAYER_W - 1) >> 8;
   let ledge = false;
   for (let col = l; col <= r; col++) {
-    if (isSolid(col, row)) return false;
-    if (isLedge(col, row)) ledge = true;
+    if (isSolid(lv, col, row)) return false;
+    if (isLedge(lv, col, row)) ledge = true;
   }
   return ledge;
 }
@@ -794,11 +900,14 @@ export function staffBox(p: LrPlayer): { x: number; y: number; w: number; h: num
 // ── The camera ───────────────────────────────────────────────────────────────
 
 function stepCamera(s: LrState): void {
-  // The Great Lantern's fight slides the picture onto the shrine and holds
-  // it there (stragglers are walked along by its left edge).
+  const lv = levelOf(s);
+  // On the river the picture moves on its own (scrollStage).
+  if (lv.scroll > 0) return;
+  // The boss's fight slides the picture onto its arena and holds it there
+  // (stragglers are walked along by its left edge).
   const stage = s.boss.stage;
   if (stage === 'enter' || stage === 'fight' || stage === 'dying') {
-    s.cam = Math.min(LR_ARENA_CAM, s.cam + CAM_SPEED);
+    s.cam = Math.min(lv.arenaCam, s.cam + CAM_SPEED);
     return;
   }
   let lo = Infinity;
@@ -811,13 +920,41 @@ function stepCamera(s: LrState): void {
   }
   if (lo === Infinity) return;
   let target = ((lo + hi) >> 1) - (LR_VIEW_W >> 1);
-  target = Math.max(0, Math.min(LR_LEVEL_W - LR_VIEW_W, target));
+  target = Math.max(0, Math.min(lv.w - LR_VIEW_W, target));
   // Never so far that someone ends up outside the picture.
   target = Math.min(target, lo - (PLAYER_W >> 5) - EDGE);
   target = Math.max(target, hi + (PLAYER_W >> 5) + EDGE - LR_VIEW_W);
-  target = Math.max(0, Math.min(LR_LEVEL_W - LR_VIEW_W, target));
+  target = Math.max(0, Math.min(lv.w - LR_VIEW_W, target));
   if (target > s.cam) s.cam = Math.min(target, s.cam + CAM_SPEED);
   else if (target < s.cam) s.cam = Math.max(target, s.cam - CAM_SPEED);
+}
+
+/** On the river: once the stage's card has gone, the picture moves on at
+ *  the stage's pace, carrying the boat, until it reaches the boss's pool. */
+function scrollStage(s: LrState): void {
+  const lv = levelOf(s);
+  if (lv.scroll === 0 || s.intro > 0 || s.cam >= lv.arenaCam) return;
+  const sub = s.camSub + lv.scroll;
+  s.cam = Math.min(lv.arenaCam, s.cam + (sub >> 4));
+  s.camSub = s.cam === lv.arenaCam ? 0 : sub & 15;
+}
+
+/** Everyone standing on the boat moves with it: `before` is where its
+ *  parts were last frame. */
+function carryRiders(s: LrState, before: readonly LrRaft[]): void {
+  const after = raftsOf(s);
+  const carry = (b: Body, w: number, h: number) => {
+    const i = standingOn(before, b, w, h);
+    if (i < 0) return;
+    b.x += after[i]!.x - before[i]!.x;
+    b.y += after[i]!.y - before[i]!.y;
+  };
+  for (const p of s.players) if (isUp(p)) carry(p, PLAYER_W, PLAYER_H);
+  for (const e of s.enemies) {
+    if (e.gone || e.dying > 0 || e.wet || e.kind === 'lantern' || e.kind === 'carp') continue;
+    const box = ENEMY_BOX[e.kind];
+    carry(e, box.w, box.h);
+  }
 }
 
 // ── Enemies ──────────────────────────────────────────────────────────────────
@@ -850,6 +987,7 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     if (--e.dying === 0) e.gone = true;
     return;
   }
+  const lv = levelOf(s);
   const box = ENEMY_BOX[e.kind];
   const px = e.x >> 4;
   if (px < s.cam - WAKE_MARGIN || px > s.cam + LR_VIEW_W + WAKE_MARGIN) return;
@@ -871,15 +1009,39 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     return;
   }
 
+  if (e.wet) {
+    waitInWater(s, e);
+    return;
+  }
+  if (e.kind === 'carp') {
+    // A carp's leap: an arc through everything, and back into the water.
+    e.vy = Math.min(FALL_MAX, e.vy + CARP_GRAVITY);
+    e.x += e.vx;
+    e.y += e.vy;
+    if (e.vy > 0 && e.y >= e.homeY) {
+      backInWater(e);
+      cue('splash', e.x);
+    }
+    return;
+  }
+
   e.vy = Math.min(FALL_MAX, e.vy + GRAVITY);
   if (e.stun > 0) {
     e.vx = (e.vx * 7) >> 3;
+  } else if (e.kind === 'kappa') {
+    // On board: it waddles at the nearest player, and waits at an edge.
+    if (e.ground) {
+      const target = nearestUp(s, e.x);
+      if (target) e.face = target.x < e.x ? -1 : 1;
+      const ahead = e.face > 0 ? e.x + box.w + 2 * SUB : e.x - 2 * SUB;
+      e.vx = floorUnder(s, ahead, e.y + box.h + 2 * SUB) ? e.face * KAPPA_WALK : 0;
+    }
   } else if (e.kind === 'oni') {
     e.vx = e.face * 8;
-    // Turn round at a ledge's end, too.
+    // Turn round at a ledge's end (or the boat's), too.
     if (e.ground) {
       const ahead = e.face > 0 ? e.x + box.w + 2 * SUB : e.x - 2 * SUB;
-      if (!floorAt(ahead, e.y + box.h + 2 * SUB)) e.face = e.face > 0 ? -1 : 1;
+      if (!floorUnder(s, ahead, e.y + box.h + 2 * SUB)) e.face = e.face > 0 ? -1 : 1;
     }
   } else {
     // The umbrella hops at the nearest player, every second or so.
@@ -894,9 +1056,61 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
       }
     }
   }
-  if (moveX(e, box.w, box.h, e.vx) && e.stun === 0) e.face = e.face > 0 ? -1 : 1;
-  moveY(e, box.w, box.h, e.vy, false);
-  if (e.y > LR_ROWS * TILE_SUB) e.gone = true;
+  const prevFeet = e.y + box.h;
+  if (moveX(lv, e, box.w, box.h, e.vx) && e.stun === 0) e.face = e.face > 0 ? -1 : 1;
+  moveY(lv, e, box.w, box.h, e.vy, false);
+  if (lv.rafts.length > 0 && !e.ground) landOnRafts(raftsOf(s), e, box.w, box.h, prevFeet);
+  if (sunk(lv, e.y, box.h)) {
+    // A kappa knocked into the river swims off to try again; the rest are gone.
+    if (e.kind === 'kappa') backInWater(e);
+    else e.gone = true;
+    if (lv.rafts.length > 0) cue('splash', e.x);
+  }
+}
+
+/** Is there floor (ground, a ledge or the boat) right under this spot (SUB)? */
+function floorUnder(s: LrState, x: number, feetY: number): boolean {
+  if (floorAt(levelOf(s), x, feetY)) return true;
+  for (const r of raftsOf(s)) if (x >= r.x && x < r.x + r.w && feetY >= r.y && feetY < r.y + TILE_SUB) return true;
+  return false;
+}
+
+/** A kappa or a carp in the water: after a wait, it leaps at a player who
+ *  comes near, from inside the picture. */
+function waitInWater(s: LrState, e: LrEnemy): void {
+  if (e.t < WET_WAIT) return;
+  const sx = (e.x >> 4) - s.cam;
+  if (sx < 24 || sx > LR_VIEW_W - 24) return;
+  const target = nearestUp(s, e.x);
+  if (!target) return;
+  const dx = target.x + (PLAYER_W >> 1) - (e.x + (ENEMY_BOX[e.kind].w >> 1));
+  if (e.kind === 'kappa') {
+    if (Math.abs(dx) > KAPPA_REACH * SUB) return;
+    // At where the player will be: the boat moves on with the picture.
+    const lead = s.cam < levelOf(s).arenaCam ? levelOf(s).scroll * KAPPA_AIR : 0;
+    e.vx = Math.max(-28, Math.min(28, ((dx + lead) / KAPPA_AIR) | 0));
+    e.vy = -KAPPA_LEAP;
+  } else {
+    if (Math.abs(dx) > CARP_REACH * SUB) return;
+    e.vx = dx < 0 ? -12 : 12;
+    e.vy = -CARP_LEAP;
+  }
+  e.face = dx < 0 ? -1 : 1;
+  e.wet = false;
+  e.ground = false;
+  e.stun = 0;
+  cue('splash', e.x);
+}
+
+/** Back under the surface where it fell in, to wait before the next leap. */
+function backInWater(e: LrEnemy): void {
+  e.y = e.homeY;
+  e.vx = 0;
+  e.vy = 0;
+  e.stun = 0;
+  e.ground = false;
+  e.wet = true;
+  e.t = 0;
 }
 
 function hitEnemies(s: LrState): void {
@@ -905,7 +1119,7 @@ function hitEnemies(s: LrState): void {
     const staff = staffBox(p);
     if (!staff) continue;
     for (const e of s.enemies) {
-      if (e.gone || e.dying > 0 || e.stun > 0) continue;
+      if (e.gone || e.dying > 0 || e.stun > 0 || e.wet) continue;
       const box = ENEMY_BOX[e.kind];
       if (!overlaps(staff.x, staff.y, staff.w, staff.h, e.x, e.y, box.w, box.h)) continue;
       e.hp -= 1;
@@ -930,7 +1144,7 @@ function touchEnemies(s: LrState): void {
   for (const p of s.players) {
     if (!isUp(p) || p.hurt > 0) continue;
     for (const e of s.enemies) {
-      if (e.gone || e.dying > 0 || e.stun > 0) continue;
+      if (e.gone || e.dying > 0 || e.stun > 0 || e.wet) continue;
       const box = ENEMY_BOX[e.kind];
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, e.x + SUB * 2, e.y + SUB * 2, box.w - SUB * 4, box.h - SUB * 3)) continue;
       hurtPlayer(p, e.x + (box.w >> 1) < p.x + (PLAYER_W >> 1));
@@ -964,18 +1178,15 @@ function collectItems(s: LrState): void {
   }
 }
 
-// ── The Great Lantern ────────────────────────────────────────────────────────
+// ── The bosses ───────────────────────────────────────────────────────────────
+//
+// Each stage's gate has a guardian on the stage's last picture: the Great
+// Lantern at the shrine, the River Lord in the deep pool. They come, fight,
+// go down and open the gate the same way; their moves are their own.
 
-/** The picture the fight holds: the road's last. */
-export const LR_ARENA_CAM = LR_LEVEL_W - LR_VIEW_W;
-/** Anyone up who gets this far (px) brings it down. */
-export const LR_ARENA_TRIGGER_X = LR_ARENA_CAM + 160;
-const BOSS_W = 48 * SUB;
-const BOSS_H = 56 * SUB;
-/** The street's top, SUB: where it lands and where fire burns. */
+/** The street's top, SUB: where the Great Lantern lands and where fire
+ *  burns. The boat's deck is level with it, so waves and bubbles roll there. */
 const STREET_Y = (LR_ROWS - 2) * TILE_SUB;
-/** Its top while it floats: low enough to reach with a jump and a swing. */
-const BOSS_FLOAT_Y = 30 * SUB;
 const BOSS_ENTER_FRAMES = 120;
 /** Hits it takes: more for more players, more each lap (capped). */
 const BOSS_HP = 16;
@@ -988,39 +1199,77 @@ export const BOSS_DYING_FRAMES = 150;
 /** Its seal falling away once it is gone: the gate opens before anyone
  *  can go through, even a group already standing under it. */
 export const GATE_OPEN_FRAMES = 60;
-/** Every player on the road gets this when it burns out. */
+/** Every player on the road gets this when it goes down. */
 const BOSS_BONUS = 3000;
+const DAZED_FRAMES = 150;
+const MAX_SHOTS = 16;
+const WAVE_SPEED = 40;
+export const WAVE_FRAMES = 110;
+
+// The Great Lantern.
+const BOSS_W = 48 * SUB;
+const BOSS_H = 56 * SUB;
+/** Its top while it floats: low enough to reach with a jump and a swing. */
+const BOSS_FLOAT_Y = 30 * SUB;
 const DRIFT_FRAMES = 150;
 const DRIFT_SPEED = 10;
 const SPIT_FRAMES = 100;
 const SHAKE_FRAMES = 40;
 const FALL_ACCEL = 6;
-const DAZED_FRAMES = 150;
 const RISE_SPEED = 12;
-const MAX_SHOTS = 16;
 const FIRE_GRAVITY = 2;
 export const FLAME_FRAMES = 50;
-const WAVE_SPEED = 40;
-export const WAVE_FRAMES = 110;
+
+// The River Lord, a catfish as long as a cart.
+const CATFISH_W = 64 * SUB;
+const CATFISH_H = 28 * SUB;
+/** Its top while it lurks: all of it under the surface. */
+const CATFISH_HIDE_Y = (LR_WATER_Y + 4) * SUB;
+/** Its top while it spouts: its head and back out of the water. */
+const CATFISH_SURFACE_Y = (LR_WATER_Y - 16) * SUB;
+/** Its top as it floats, beaten. */
+const CATFISH_FLOAT_Y = (LR_WATER_Y - 12) * SUB;
+/** Out of the water enough for a staff to reach (its top above this). */
+const CATFISH_EXPOSED_Y = (LR_WATER_Y - 6) * SUB;
+export const LURK_FRAMES = 100;
+const LURK_SWIM = 14;
+/** SUB a frame once it is late for a spout, still swimming to its end. */
+const LURK_HURRY = 40;
+/** How far past the deck's middle the group must be before a spout changes
+ *  ends: about the middle, it keeps the end it is swimming for. */
+const SPOUT_SIDE_MARGIN = 24 * SUB;
+const LEAP_SPEED = 100;
+const LEAP_DRIFT = 6;
+const BEACH_SPEED = 76;
+const BEACH_AIR = 36;
+export const SPOUT_FRAMES = 120;
+/** SUB a frame it comes up and goes down when it spouts. */
+const SURFACE_SPEED = 16;
+const SLIP_SPEED = 12;
+const BUBBLE_SPEED = 36;
+export const BUBBLE_FRAMES = 160;
 
 const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   fire: { w: 8 * SUB, h: 8 * SUB },
   flame: { w: 10 * SUB, h: 12 * SUB },
   wave: { w: 14 * SUB, h: 10 * SUB },
+  bubble: { w: 12 * SUB, h: 12 * SUB },
 };
 
-export function bossBox(): { w: number; h: number } {
-  return { w: BOSS_W, h: BOSS_H };
+export function bossBox(kind: LrBossKind = 'lantern'): { w: number; h: number } {
+  return kind === 'catfish' ? { w: CATFISH_W, h: CATFISH_H } : { w: BOSS_W, h: BOSS_H };
 }
 
 export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
   return SHOT_BOX[kind];
 }
 
-function newBoss(): LrBoss {
+function newBoss(lv: LrLevel): LrBoss {
+  const lantern = lv.boss === 'lantern';
   return {
-    stage: 'wait', move: 'drift', x: (LR_ARENA_CAM + 360) * SUB, y: -BOSS_H, vy: 0, hp: 0, maxHp: 0, t: 0, hurt: 0,
-    face: -1, wob: 0, round: 0,
+    kind: lv.boss, stage: 'wait', move: lantern ? 'drift' : 'lurk',
+    x: (lv.arenaCam + (lantern ? 360 : 224)) * SUB, y: lantern ? -BOSS_H : CATFISH_HIDE_Y, vx: 0, vy: 0,
+    hp: 0, maxHp: 0, t: 0, hurt: 0, face: -1, wob: 0, round: 0,
   };
 }
 
@@ -1046,6 +1295,97 @@ function addShot(s: LrState, shot: LrShot): void {
   if (s.shots.length < MAX_SHOTS) s.shots.push(shot);
 }
 
+function startMove(b: LrBoss, move: LrBossMove, t: number): void {
+  b.move = move;
+  b.t = t;
+}
+
+/** A slam's two shock waves, out along the street (or the deck) both ways. */
+function slamWaves(s: LrState, b: LrBoss): void {
+  const wave = SHOT_BOX.wave;
+  const y = STREET_Y - wave.h;
+  const w = bossBox(b.kind).w;
+  addShot(s, { kind: 'wave', x: b.x - wave.w, y, vx: -WAVE_SPEED, vy: 0, t: WAVE_FRAMES });
+  addShot(s, { kind: 'wave', x: b.x + w, y, vx: WAVE_SPEED, vy: 0, t: WAVE_FRAMES });
+}
+
+function stepBoss(s: LrState): void {
+  const lv = levelOf(s);
+  const b = s.boss;
+  if (b.hurt > 0) b.hurt--;
+  const w = bossBox(b.kind).w;
+  if (b.stage === 'wait') {
+    // The group reaches the last picture (on the river, the picture brings
+    // them): the yokai flee, and the guardian comes.
+    const here = lv.scroll > 0
+      ? s.cam >= lv.arenaCam && s.players.some(isUp)
+      : s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= lv.arenaTriggerX * SUB);
+    if (!here) return;
+    const on = s.players.filter((p) => p.on).length;
+    b.stage = 'enter';
+    b.t = BOSS_ENTER_FRAMES;
+    b.maxHp = BOSS_HP + BOSS_HP_PER_PLAYER * Math.max(1, on) + BOSS_HP_PER_LAP * Math.min(4, s.laps);
+    b.hp = b.maxHp;
+    for (const e of s.enemies) if (!e.gone && e.dying === 0) e.dying = DYING_FRAMES;
+    cue('boss-enter', b.x + (w >> 1));
+    return;
+  }
+  if (b.stage === 'enter') {
+    b.t--;
+    if (b.kind === 'lantern') {
+      b.y = BOSS_FLOAT_Y - (((BOSS_FLOAT_Y + BOSS_H) * b.t) / BOSS_ENTER_FRAMES | 0);
+    } else {
+      // Up out of the pool to look at them, and back under.
+      const k = BOSS_ENTER_FRAMES - b.t;
+      const half = BOSS_ENTER_FRAMES >> 1;
+      const up = k < half ? k : BOSS_ENTER_FRAMES - k;
+      b.y = CATFISH_HIDE_Y - (((CATFISH_HIDE_Y - CATFISH_SURFACE_Y) * up) / half | 0);
+    }
+    if (b.t <= 0) {
+      b.stage = 'fight';
+      b.wob = 0;
+      if (b.kind === 'lantern') {
+        startMove(b, 'drift', DRIFT_FRAMES);
+      } else {
+        // Its first dive is a leap.
+        b.round = 1;
+        startMove(b, 'lurk', LURK_FRAMES);
+      }
+    }
+    return;
+  }
+  if (b.stage === 'dying') {
+    // The River Lord rolls over and floats, belly to the sky: from up in a
+    // leap it falls to the water first.
+    if (b.kind === 'catfish') {
+      if (b.y < CATFISH_FLOAT_Y) {
+        b.vy = Math.min(FALL_MAX, b.vy + GRAVITY);
+        b.y = Math.min(CATFISH_FLOAT_Y, b.y + b.vy);
+      } else {
+        b.vy = 0;
+        b.y = Math.max(CATFISH_FLOAT_Y, b.y - 4);
+      }
+    }
+    if (--b.t <= 0) {
+      b.stage = 'done';
+      b.t = GATE_OPEN_FRAMES;
+      cue('gate', lv.gateCol * TILE_SUB);
+    }
+    return;
+  }
+  if (b.stage === 'done') {
+    if (b.t > 0) b.t--;
+    return;
+  }
+  if (b.stage !== 'fight') return;
+  if (b.t > 0) b.t--;
+  if (b.kind === 'lantern') stepGreatLantern(s, lv, b);
+  else stepRiverLord(s, lv, b);
+}
+
+// The Great Lantern drifts over the group, spits fire, and every other
+// round trembles, falls, sends two shock waves out, and sits dazed.
+
 function spitFire(s: LrState, b: LrBoss): void {
   const target = randomUp(s);
   if (!target) return;
@@ -1057,53 +1397,9 @@ function spitFire(s: LrState, b: LrBoss): void {
   cue('boss-fire', mx);
 }
 
-function startMove(b: LrBoss, move: LrBossMove, t: number): void {
-  b.move = move;
-  b.t = t;
-}
-
-function stepBoss(s: LrState): void {
-  const b = s.boss;
-  if (b.hurt > 0) b.hurt--;
-  if (b.stage === 'wait') {
-    if (!s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= LR_ARENA_TRIGGER_X * SUB)) return;
-    // The group reached the shrine: the street's yokai flee, and down it comes.
-    const on = s.players.filter((p) => p.on).length;
-    b.stage = 'enter';
-    b.t = BOSS_ENTER_FRAMES;
-    b.maxHp = BOSS_HP + BOSS_HP_PER_PLAYER * Math.max(1, on) + BOSS_HP_PER_LAP * Math.min(4, s.laps);
-    b.hp = b.maxHp;
-    for (const e of s.enemies) if (!e.gone && e.dying === 0) e.dying = DYING_FRAMES;
-    cue('boss-enter', b.x + (BOSS_W >> 1));
-    return;
-  }
-  if (b.stage === 'enter') {
-    b.t--;
-    b.y = BOSS_FLOAT_Y - (((BOSS_FLOAT_Y + BOSS_H) * b.t) / BOSS_ENTER_FRAMES | 0);
-    if (b.t <= 0) {
-      b.stage = 'fight';
-      b.wob = 0;
-      startMove(b, 'drift', DRIFT_FRAMES);
-    }
-    return;
-  }
-  if (b.stage === 'dying') {
-    if (--b.t <= 0) {
-      b.stage = 'done';
-      b.t = GATE_OPEN_FRAMES;
-      cue('gate', LR_GATE_COL * TILE_SUB);
-    }
-    return;
-  }
-  if (b.stage === 'done') {
-    if (b.t > 0) b.t--;
-    return;
-  }
-  if (b.stage !== 'fight') return;
-
-  if (b.t > 0) b.t--;
-  const minX = (LR_ARENA_CAM + 12) * SUB;
-  const maxX = (LR_ARENA_CAM + LR_VIEW_W - 12) * SUB - BOSS_W;
+function stepGreatLantern(s: LrState, lv: LrLevel, b: LrBoss): void {
+  const minX = (lv.arenaCam + 12) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 12) * SUB - BOSS_W;
   const float = () => {
     b.wob = (b.wob + 1) & 0xffff;
     b.y = BOSS_FLOAT_Y + bob(b.wob + 16, 64, 6 * SUB);
@@ -1149,10 +1445,7 @@ function stepBoss(s: LrState): void {
         // It lands: shock waves run out along the street both ways.
         b.y = STREET_Y - BOSS_H;
         b.vy = 0;
-        const wave = SHOT_BOX.wave;
-        const y = STREET_Y - wave.h;
-        addShot(s, { kind: 'wave', x: b.x - wave.w, y, vx: -WAVE_SPEED, vy: 0, t: WAVE_FRAMES });
-        addShot(s, { kind: 'wave', x: b.x + BOSS_W, y, vx: WAVE_SPEED, vy: 0, t: WAVE_FRAMES });
+        slamWaves(s, b);
         startMove(b, 'dazed', DAZED_FRAMES);
         cue('boss-slam', b.x + (BOSS_W >> 1));
       }
@@ -1168,13 +1461,153 @@ function stepBoss(s: LrState): void {
         startMove(b, 'drift', DRIFT_FRAMES);
       }
       break;
+    default:
+      startMove(b, 'drift', DRIFT_FRAMES);
   }
+}
+
+// The River Lord lurks under the boat (only its fin and the bubbles show
+// where), then in turn: leaps up through the group and back in; surfaces at
+// one end of the deck and spits bubbles that roll along it; leaps onto the
+// deck itself, sends waves along it, and lies there dazed, the time to hit
+// it, before it slips back in. A staff reaches it whenever it is out of the
+// water; it only hurts in the air.
+
+/** What a dive leads to: a leap, a spout, then a beaching, round again. */
+const nextDive = (round: number): LrBossMove => (round % 3 === 1 ? 'leap' : round % 3 === 2 ? 'spout' : 'beach');
+
+/** The boat's deck in the pool, or null (no boat). */
+const deckOf = (s: LrState): LrRaft | null => raftsOf(s)[0] ?? null;
+
+/** Where it waits under the water before its next move (its left, SUB). */
+function lurkSpot(s: LrState, lv: LrLevel, b: LrBoss): number {
+  const deck = deckOf(s);
+  const left = deck ? deck.x : lv.arenaCam * SUB;
+  const right = deck ? deck.x + deck.w - CATFISH_W : (lv.arenaCam + LR_VIEW_W) * SUB - CATFISH_W;
+  const mid = (left + right + CATFISH_W) >> 1;
+  const centre = groupCentre(s) ?? mid;
+  if (nextDive(b.round) === 'spout') {
+    // At the end of the deck away from the group, to spit along it at them;
+    // with the group about the middle, the end it is already heading for.
+    if (centre < mid - SPOUT_SIDE_MARGIN) return right;
+    if (centre > mid + SPOUT_SIDE_MARGIN) return left;
+    return b.face > 0 ? right : left;
+  }
+  return Math.max(left, Math.min(right, centre - (CATFISH_W >> 1)));
+}
+
+function spitBubble(s: LrState, b: LrBoss): void {
+  const bubble = SHOT_BOX.bubble;
+  const x = b.face > 0 ? b.x + CATFISH_W - 8 * SUB : b.x - bubble.w + 8 * SUB;
+  addShot(s, { kind: 'bubble', x, y: STREET_Y - bubble.h, vx: b.face * BUBBLE_SPEED, vy: 0, t: BUBBLE_FRAMES });
+  cue('boss-fire', x);
+}
+
+function backUnder(b: LrBoss): void {
+  b.y = CATFISH_HIDE_Y;
+  b.vx = 0;
+  b.vy = 0;
+  b.round = (b.round + 1) & 0xffff;
+  startMove(b, 'lurk', LURK_FRAMES);
+  cue('splash', b.x + (CATFISH_W >> 1));
+}
+
+function stepRiverLord(s: LrState, lv: LrLevel, b: LrBoss): void {
+  switch (b.move) {
+    case 'lurk': {
+      b.y = CATFISH_HIDE_Y;
+      const dive = nextDive(b.round);
+      const spot = lurkSpot(s, lv, b);
+      // Its time up but not yet at its end of the deck for a spout: it hurries.
+      const swim = b.t > 0 ? LURK_SWIM : LURK_HURRY;
+      const dx = Math.max(-swim, Math.min(swim, spot - b.x));
+      b.x += dx;
+      if (dx !== 0) b.face = dx < 0 ? -1 : 1;
+      if (b.t > 0) break;
+      // A spout only from its end of the deck: from anywhere else the
+      // bubbles could roll away from the group.
+      if (dive === 'spout' && b.x !== spot) break;
+      cue('splash', b.x + (CATFISH_W >> 1));
+      if (dive === 'leap') {
+        b.vx = b.face * LEAP_DRIFT;
+        b.vy = -LEAP_SPEED;
+        startMove(b, 'leap', 0);
+      } else if (dive === 'spout') {
+        // Face along the deck, toward its far end.
+        const deck = deckOf(s);
+        const mid = deck ? deck.x + (deck.w >> 1) : (lv.arenaCam + (LR_VIEW_W >> 1)) * SUB;
+        b.face = b.x + (CATFISH_W >> 1) < mid ? 1 : -1;
+        startMove(b, 'spout', SPOUT_FRAMES);
+      } else {
+        // Up and onto the deck, onto the middle of the group.
+        const centre = groupCentre(s) ?? b.x + (CATFISH_W >> 1);
+        b.vx = Math.max(-24, Math.min(24, ((centre - (CATFISH_W >> 1) - b.x) / BEACH_AIR) | 0));
+        b.vy = -BEACH_SPEED;
+        startMove(b, 'beach', 0);
+      }
+      break;
+    }
+    case 'leap':
+      b.vy = Math.min(FALL_MAX, b.vy + GRAVITY);
+      b.x += b.vx;
+      b.y += b.vy;
+      if (b.vy > 0 && b.y >= CATFISH_HIDE_Y) backUnder(b);
+      break;
+    case 'spout':
+      // Up, three bubbles along the deck, and down.
+      if (b.t > 24) b.y = Math.max(CATFISH_SURFACE_Y, b.y - SURFACE_SPEED);
+      else b.y = Math.min(CATFISH_HIDE_Y, b.y + SURFACE_SPEED);
+      if (b.t === 90 || b.t === 66 || b.t === 42) spitBubble(s, b);
+      if (b.t === 0) backUnder(b);
+      break;
+    case 'beach': {
+      b.vy = Math.min(FALL_MAX, b.vy + GRAVITY);
+      b.x += b.vx;
+      b.y += b.vy;
+      const deck = deckOf(s);
+      if (b.vy > 0 && deck && b.x < deck.x + deck.w && deck.x < b.x + CATFISH_W
+        && b.y + CATFISH_H >= deck.y && b.y + CATFISH_H - b.vy <= deck.y + RAFT_CATCH) {
+        // It lands across the deck: waves both ways, then it lies there.
+        b.x = Math.max(deck.x, Math.min(deck.x + deck.w - CATFISH_W, b.x));
+        b.y = deck.y - CATFISH_H;
+        b.vx = 0;
+        b.vy = 0;
+        slamWaves(s, b);
+        startMove(b, 'dazed', DAZED_FRAMES);
+        cue('boss-slam', b.x + (CATFISH_W >> 1));
+      } else if (b.vy > 0 && b.y >= CATFISH_HIDE_Y) {
+        backUnder(b);
+      }
+      break;
+    }
+    case 'dazed':
+      if (b.t === 0) startMove(b, 'slip', 0);
+      break;
+    case 'slip':
+      // Over the side and under.
+      b.y += SLIP_SPEED;
+      if (b.y >= CATFISH_HIDE_Y) backUnder(b);
+      break;
+    default:
+      startMove(b, 'lurk', LURK_FRAMES);
+  }
+}
+
+/** Can a staff reach it, and does its body hurt? */
+function bossExposed(b: LrBoss): boolean {
+  return b.kind === 'lantern' || b.y < CATFISH_EXPOSED_Y;
+}
+
+function bossHurts(b: LrBoss): boolean {
+  if (b.kind === 'lantern') return b.move !== 'dazed';
+  return b.move === 'leap' || b.move === 'beach';
 }
 
 function stepShots(s: LrState): void {
   if (s.shots.length === 0) return;
-  const left = LR_ARENA_CAM * SUB - 32 * SUB;
-  const right = (LR_ARENA_CAM + LR_VIEW_W) * SUB + 32 * SUB;
+  const lv = levelOf(s);
+  const left = lv.arenaCam * SUB - 32 * SUB;
+  const right = (lv.arenaCam + LR_VIEW_W) * SUB + 32 * SUB;
   for (const sh of s.shots) {
     if (sh.kind === 'fire') {
       // Spent on someone last frame: it goes, and never lands as a flame.
@@ -1195,6 +1628,7 @@ function stepShots(s: LrState): void {
     } else if (sh.kind === 'flame') {
       sh.t--;
     } else {
+      // Waves and bubbles roll on.
       sh.x += sh.vx;
       sh.t--;
     }
@@ -1203,26 +1637,30 @@ function stepShots(s: LrState): void {
     (sh.kind === 'fire' ? sh.t >= 0 : sh.t > 0) && sh.x > left && sh.x < right);
 }
 
-/** Staffs on the Great Lantern: one hit at a time, then it flashes. */
+/** Staffs on the boss: one hit at a time, then it flashes. */
 function hitBoss(s: LrState): void {
   const b = s.boss;
-  if (b.stage !== 'fight' || b.hurt > 0) return;
+  if (b.stage !== 'fight' || b.hurt > 0 || !bossExposed(b)) return;
+  const box = bossBox(b.kind);
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     const staff = staffBox(p);
-    if (!staff || !overlaps(staff.x, staff.y, staff.w, staff.h, b.x, b.y, BOSS_W, BOSS_H)) continue;
+    if (!staff || !overlaps(staff.x, staff.y, staff.w, staff.h, b.x, b.y, box.w, box.h)) continue;
     b.hp -= 1;
     b.hurt = BOSS_HIT_GAP;
     p.score += BOSS_HIT_POINTS;
     addPop(s, staff.x + (staff.w >> 1), staff.y, BOSS_HIT_POINTS, seat);
-    cue('boss-hit', b.x + (BOSS_W >> 1));
+    cue('boss-hit', b.x + (box.w >> 1));
     if (b.hp <= 0) {
-      // It burns out: the fire goes with it, and everyone on the road shares the win.
+      // It goes down: its fire and bubbles go with it, and everyone on the
+      // road shares the win.
       b.hp = 0;
       b.stage = 'dying';
       b.t = BOSS_DYING_FRAMES;
+      b.vx = 0;
+      b.vy = 0;
       s.shots = [];
-      cue('boss-down', b.x + (BOSS_W >> 1));
+      cue('boss-down', b.x + (box.w >> 1));
       for (let k = 0; k < LR_SEATS; k++) {
         const q = s.players[k]!;
         if (!q.on) continue;
@@ -1234,24 +1672,27 @@ function hitBoss(s: LrState): void {
   }
 }
 
-/** Its body (unless it sits dazed), its fire and its waves hurt. */
+/** Its body (when it hurts), its fire, its waves and its bubbles hurt. */
 function touchBoss(s: LrState): void {
   const b = s.boss;
   if (b.stage !== 'fight' && s.shots.length === 0) return;
+  const box = bossBox(b.kind);
   for (const p of s.players) {
     if (!isUp(p) || p.hurt > 0) continue;
     const mid = p.x + (PLAYER_W >> 1);
-    if (b.stage === 'fight' && b.move !== 'dazed'
-      && overlaps(p.x, p.y, PLAYER_W, PLAYER_H, b.x + 6 * SUB, b.y + 6 * SUB, BOSS_W - 12 * SUB, BOSS_H - 8 * SUB)) {
-      hurtPlayer(p, b.x + (BOSS_W >> 1) < mid);
+    if (b.stage === 'fight' && bossHurts(b)
+      && overlaps(p.x, p.y, PLAYER_W, PLAYER_H, b.x + 6 * SUB, b.y + 6 * SUB, box.w - 12 * SUB, box.h - 8 * SUB)) {
+      hurtPlayer(p, b.x + (box.w >> 1) < mid);
       continue;
     }
     for (const sh of s.shots) {
-      const box = SHOT_BOX[sh.kind];
+      const sb = SHOT_BOX[sh.kind];
       if (sh.kind === 'fire' && sh.t < 0) continue;
-      if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, sh.x + SUB, sh.y + SUB, box.w - 2 * SUB, box.h - SUB)) continue;
-      hurtPlayer(p, sh.x + (box.w >> 1) < mid);
+      if (sh.kind === 'bubble' && sh.t <= 0) continue;
+      if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, sh.x + SUB, sh.y + SUB, sb.w - 2 * SUB, sb.h - SUB)) continue;
+      hurtPlayer(p, sh.x + (sb.w >> 1) < mid);
       if (sh.kind === 'fire') sh.t = -1; // spent
+      else if (sh.kind === 'bubble') sh.t = 0; // popped
       break;
     }
   }
@@ -1259,15 +1700,29 @@ function touchBoss(s: LrState): void {
 
 // ── The frame ────────────────────────────────────────────────────────────────
 
-/** Everyone back at the start of the road, scores kept. */
-function newLap(s: LrState): void {
-  s.laps += 1;
+/** Everyone at the start of the next stage, scores kept: after the last,
+ *  the first again, a lap on. */
+function nextStage(s: LrState): void {
+  if (s.stage + 1 < LR_STAGES.length) {
+    startStage(s, s.stage + 1);
+  } else {
+    s.laps += 1;
+    startStage(s, 0);
+  }
+}
+
+/** Everyone at the start of `stage`, scores kept. */
+function startStage(s: LrState, stage: number): void {
+  s.stage = stage;
+  const lv = levelOf(s);
+  s.intro = INTRO_FRAMES;
   s.cam = 0;
-  s.enemies = spawnEnemies();
-  s.items = spawnItems();
+  s.camSub = 0;
+  s.enemies = spawnEnemies(lv);
+  s.items = spawnItems(lv);
   s.pops = [];
   s.puffs = [];
-  s.boss = newBoss();
+  s.boss = newBoss(lv);
   s.shots = [];
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
@@ -1315,11 +1770,16 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
     if (--s.phaseT <= 0) {
       s.phase = 'play';
       s.phaseT = 0;
-      newLap(s);
+      nextStage(s);
     }
     return;
   }
 
+  // The picture moves on (on the river), and the boat with it.
+  const lv = levelOf(s);
+  const before = lv.rafts.length > 0 ? raftsAt(lv, s.cam, s.camSub, (s.frame - 1) >>> 0) : null;
+  scrollStage(s);
+  if (before) carryRiders(s, before);
   for (let seat = 0; seat < LR_SEATS; seat++) stepPlayer(s, seat, (pads[seat] ?? 0) & 0xff);
   stepCamera(s);
   for (const e of s.enemies) stepEnemy(s, e);
@@ -1333,9 +1793,10 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   if (s.enemies.length > 0 && s.enemies.every((e) => e.gone)) s.enemies = [];
   else if (s.frame % 600 === 0) s.enemies = s.enemies.filter((e) => !e.gone);
 
-  // Through the shrine gate, once its guardian is gone and the gate is open:
-  // the road is cleared.
-  const gateX = (LR_GATE_COL * TILE_SUB) + (TILE_SUB >> 1);
+  // Through the stage's gate, once its guardian is gone and the gate is open:
+  // the stage is cleared.
+  if (s.intro > 0) s.intro--;
+  const gateX = (lv.gateCol * TILE_SUB) + (TILE_SUB >> 1);
   if (s.boss.stage === 'done' && s.boss.t === 0 && s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= gateX)) {
     s.phase = 'clear';
     s.phaseT = CLEAR_FRAMES;
@@ -1380,10 +1841,10 @@ function isPlayer(v: unknown): v is LrPlayer {
 
 function isEnemy(v: unknown): v is LrEnemy {
   if (!isObj(v)) return false;
-  return (v.kind === 'oni' || v.kind === 'lantern' || v.kind === 'kasa')
+  return ENEMY_KINDS.includes(v.kind)
     && isInt(v.x) && isInt(v.y) && isInt(v.vx) && isInt(v.vy) && isFace(v.face) && isBool(v.ground)
     && isInt(v.hp, -8, 8) && isInt(v.stun, 0, 0xff) && isInt(v.dying, 0, DYING_FRAMES) && isBool(v.gone)
-    && isInt(v.t, 0, 0xffff) && isInt(v.homeY);
+    && isInt(v.t, 0, 0xffff) && isInt(v.homeY) && isBool(v.wet) && (!v.wet || isWaterKind(v.kind as LrEnemyKind));
 }
 
 function isItem(v: unknown): v is LrItem {
@@ -1394,23 +1855,30 @@ function isPuff(v: unknown): v is LrPuff {
   return isObj(v) && isInt(v.x) && isInt(v.y) && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 0, PUFF_FRAMES);
 }
 
+const ENEMY_KINDS: readonly unknown[] = ['oni', 'lantern', 'kasa', 'kappa', 'carp'];
 const BOSS_STAGES: readonly unknown[] = ['wait', 'enter', 'fight', 'dying', 'done'];
-const BOSS_MOVES: readonly unknown[] = ['drift', 'spit', 'shake', 'fall', 'dazed', 'rise'];
+const BOSS_MOVES: Readonly<Record<LrBossKind, readonly unknown[]>> = {
+  lantern: ['drift', 'spit', 'shake', 'fall', 'dazed', 'rise'],
+  catfish: ['lurk', 'leap', 'spout', 'beach', 'dazed', 'slip'],
+};
 
-function isBoss(v: unknown): v is LrBoss {
-  if (!isObj(v)) return false;
+/** The stage's boss, as a save carries it: `kind` is the stage's. */
+function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
+  if (!isObj(v) || v.kind !== kind) return false;
   // Its timer's top depends on the stage: the painter reads it as a fraction.
   const tMax = v.stage === 'enter' ? BOSS_ENTER_FRAMES : v.stage === 'dying' ? BOSS_DYING_FRAMES
-    : v.stage === 'done' ? GATE_OPEN_FRAMES : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES);
-  return BOSS_STAGES.includes(v.stage) && BOSS_MOVES.includes(v.move)
-    && isInt(v.x) && isInt(v.y) && isInt(v.vy) && isInt(v.maxHp, 0, 999) && isInt(v.hp, 0, v.maxHp as number)
+    : v.stage === 'done' ? GATE_OPEN_FRAMES
+    : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES);
+  return BOSS_STAGES.includes(v.stage) && BOSS_MOVES[kind].includes(v.move)
+    && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy) && isInt(v.maxHp, 0, 999)
+    && isInt(v.hp, 0, v.maxHp as number)
     && isInt(v.t, 0, tMax) && isInt(v.hurt, 0, BOSS_HIT_GAP) && isFace(v.face) && isInt(v.wob, 0, 0xffff)
     && isInt(v.round, 0, 0xffff);
 }
 
 function isShot(v: unknown): v is LrShot {
-  if (!isObj(v) || (v.kind !== 'fire' && v.kind !== 'flame' && v.kind !== 'wave')) return false;
-  const tMax = v.kind === 'flame' ? FLAME_FRAMES : v.kind === 'wave' ? WAVE_FRAMES : 0;
+  if (!isObj(v) || (v.kind !== 'fire' && v.kind !== 'flame' && v.kind !== 'wave' && v.kind !== 'bubble')) return false;
+  const tMax = v.kind === 'flame' ? FLAME_FRAMES : v.kind === 'wave' ? WAVE_FRAMES : v.kind === 'bubble' ? BUBBLE_FRAMES : 0;
   return isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff)
     && isInt(v.t, -1, tMax);
 }
@@ -1429,9 +1897,12 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   const s = raw;
   if (s.v !== LR_REV || !isInt(s.frame, 0, 0xffffffff) || (s.phase !== 'play' && s.phase !== 'clear')
     || !isInt(s.phaseT, 0, CLEAR_FRAMES) || !isInt(s.laps, 0, 0xffffff)
-    || !isInt(s.cam, 0, LR_LEVEL_W - LR_VIEW_W) || !isInt(s.rng)) return null;
+    || !isInt(s.stage, 0, LR_STAGES.length - 1) || !isInt(s.intro, 0, INTRO_FRAMES)
+    || !isInt(s.cam, 0, LR_STAGES[s.stage as number]!.w - LR_VIEW_W) || !isInt(s.camSub, 0, SUB - 1)
+    || !isInt(s.rng)) return null;
+  const lv = LR_STAGES[s.stage as number]!;
   if (!Array.isArray(s.players) || s.players.length !== LR_SEATS || !s.players.every(isPlayer)) return null;
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
-  if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss) || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
+  if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss) || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
   return s as unknown as LrState;
 }

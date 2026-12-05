@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, LR_ARENA_CAM, LR_COLS, LR_GATE_COL,
-  LR_LEVEL_W, LR_MAP, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT,
-  PAD_PRESENT, PAD_RIGHT, PUFF_FRAMES, SUB, TAG_FRAMES, WAVE_FRAMES, bossBox, checkLanternRoad, createLanternRoad,
-  isLedge, isSolid, isUp, restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad, type LrCue, type LrState,
+  BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W,
+  LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, PUFF_FRAMES,
+  BUBBLE_FRAMES, LR_WATER_Y, LURK_FRAMES, SPOUT_FRAMES, SUB, TAG_FRAMES, WAVE_FRAMES, WET_WAIT, bossBox, checkLanternRoad, createLanternRoad,
+  enemyBox, isLedge, isSolid, isUp, levelOf, raftsOf, restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad,
+  type LrCue, type LrState,
 } from './lanternRoad';
+import { bot } from './lanternRoadBotKit';
+
+/** Stage 1, the festival street, and the numbers the tests used to import. */
+const ROAD = LR_STAGES[0]!;
+const LR_MAP = ROAD.map;
+const LR_COLS = ROAD.cols;
+const LR_LEVEL_W = ROAD.w;
+const LR_GATE_COL = ROAD.gateCol;
+const LR_ARENA_CAM = ROAD.arenaCam;
 
 const run = (s: LrState, frames: number, pads: (f: number) => readonly number[]) => {
   for (let f = 0; f < frames; f++) stepLanternRoad(s, pads(f));
@@ -26,22 +36,59 @@ describe('the road', () => {
     expect(LR_COLS).toBe(192);
     expect(LR_GATE_COL).toBeGreaterThan(LR_COLS - 16);
     // Ground under the start and under the gate.
-    expect(isSolid(2, LR_ROWS - 2)).toBe(true);
-    expect(isSolid(LR_GATE_COL, LR_ROWS - 2)).toBe(true);
-    expect(isLedge(10, 8)).toBe(true);
+    expect(isSolid(ROAD, 2, LR_ROWS - 2)).toBe(true);
+    expect(isSolid(ROAD, LR_GATE_COL, LR_ROWS - 2)).toBe(true);
+    expect(isLedge(ROAD, 10, 8)).toBe(true);
     // Off either end is a wall.
-    expect(isSolid(-1, 5)).toBe(true);
-    expect(isSolid(LR_COLS, 5)).toBe(true);
+    expect(isSolid(ROAD, -1, 5)).toBe(true);
+    expect(isSolid(ROAD, LR_COLS, 5)).toBe(true);
   });
 
   it('finds somewhere to stand, even over the river', () => {
     for (const x of [0, 40, 1100, 1700, 3000]) {
-      const spot = safeSpot(x);
+      const spot = safeSpot(ROAD, x);
       const col = Math.floor((spot.x + LR_PLAYER_W / 2) / (LR_TILE * SUB));
       const row = (spot.y + LR_PLAYER_H) / (LR_TILE * SUB);
-      expect(isSolid(col, row) || isLedge(col, row)).toBe(true);
-      expect(isSolid(col, row - 1)).toBe(false);
+      expect(isSolid(ROAD, col, row) || isLedge(ROAD, col, row)).toBe(true);
+      expect(isSolid(ROAD, col, row - 1)).toBe(false);
     }
+  });
+});
+
+describe('the stages', () => {
+  it('compile to twelve even rows each, with a gate near the end and the fight on the last picture', () => {
+    expect(LR_STAGES.length).toBeGreaterThanOrEqual(1);
+    LR_STAGES.forEach((lv, i) => {
+      expect(lv.index).toBe(i);
+      expect(lv.map).toHaveLength(LR_ROWS);
+      for (const row of lv.map) expect(row).toHaveLength(lv.cols);
+      expect(lv.cols % 32).toBe(0);
+      expect(lv.w).toBe(lv.cols * LR_TILE);
+      expect(lv.gateCol).toBeGreaterThan(lv.cols - 32);
+      expect(lv.arenaCam).toBe(lv.w - LR_VIEW_W);
+      expect(lv.title.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('a new game starts on the first, under its name card for a moment', () => {
+    const s = quiet();
+    expect(s.stage).toBe(0);
+    expect(levelOf(s)).toBe(ROAD);
+    expect(s.intro).toBe(INTRO_FRAMES);
+    run(s, 10, () => only(0));
+    expect(s.intro).toBe(INTRO_FRAMES - 10);
+    run(s, INTRO_FRAMES, () => only(0));
+    expect(s.intro).toBe(0);
+  });
+
+  it('a save names its stage, and one naming a stage that is not there is refused', () => {
+    const s = quiet();
+    run(s, 5, () => only(0));
+    const raw = JSON.parse(JSON.stringify(s));
+    expect(restoreLanternRoad(raw)?.stage).toBe(0);
+    expect(restoreLanternRoad({ ...raw, stage: LR_STAGES.length })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, stage: -1 })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, intro: INTRO_FRAMES + 1 })).toBeNull();
   });
 });
 
@@ -208,7 +255,7 @@ describe('the gate', () => {
     expect(s.boss.stage).not.toBe('done');
   });
 
-  it('clears the road, holds the card, then starts a new lap with scores kept', () => {
+  it('clears the road, holds the card, then goes on to the river with scores kept', () => {
     const s = quiet();
     run(s, 2, () => only(0));
     const p = s.players[0]!;
@@ -222,11 +269,37 @@ describe('the gate', () => {
     expect(score).toBeGreaterThanOrEqual(1000);
     run(s, CLEAR_FRAMES, () => only(0));
     expect(s.phase).toBe('play');
-    expect(s.laps).toBe(1);
+    expect(s.stage).toBe(1);
+    expect(levelOf(s).id).toBe('river');
+    expect(s.laps).toBe(0);
+    // The river's card is still up (the boat waits for it), so the picture hasn't moved.
+    expect(s.intro).toBeGreaterThan(0);
     expect(s.cam).toBe(0);
     expect(p.score).toBe(score);
-    // And the guardian waits at the shrine again.
+    // On the boat's deck, and its guardian waits in the pool.
+    expect(p.y + LR_PLAYER_H).toBe(raftsOf(s)[0]!.y);
+    expect(s.boss.kind).toBe('catfish');
     expect(s.boss.stage).toBe('wait');
+  });
+
+  it('after the last stage, the first again, a lap on', () => {
+    const last = LR_STAGES.length - 1;
+    const s = createLanternRoad(3, last);
+    s.enemies = [];
+    run(s, 2, () => only(0));
+    const lv = levelOf(s);
+    s.boss.stage = 'done';
+    s.cam = lv.arenaCam;
+    s.camSub = 0;
+    const p = s.players[0]!;
+    p.x = (lv.gateCol - 1) * LR_TILE * SUB;
+    p.y = 7 * LR_TILE * SUB;
+    run(s, 60, () => only(PAD_RIGHT));
+    expect(s.phase).toBe('clear');
+    run(s, CLEAR_FRAMES, () => only(0));
+    expect(s.stage).toBe(0);
+    expect(s.laps).toBe(1);
+    expect(s.boss.kind).toBe('lantern');
   });
 
   it('opens for a moment before the card, even with the group already under it', () => {
@@ -401,6 +474,374 @@ describe('the Great Lantern', () => {
   });
 });
 
+/** The river with nothing in it but the boat, past its card. */
+const calmRiver = (seed = 1): LrState => {
+  const s = createLanternRoad(seed, 1);
+  s.enemies = [];
+  s.items = [];
+  s.intro = 0;
+  return s;
+};
+const deck = (s: LrState) => raftsOf(s)[0]!;
+
+describe('the river', () => {
+  it('starts everyone on the boat, which waits for the card, then moves with the picture', () => {
+    const s = createLanternRoad(1, 1);
+    s.enemies = [];
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    const x0 = p.x;
+    run(s, 60, () => only(0));
+    expect(s.cam).toBe(0);
+    expect(p.x).toBe(x0);
+    run(s, INTRO_FRAMES, () => only(0));
+    // Twelve sixteenths a frame: the player rides along without walking.
+    const camAt = s.cam * SUB + s.camSub;
+    const before = p.x;
+    run(s, 160, () => only(0));
+    expect(s.cam * SUB + s.camSub - camAt).toBe(160 * levelOf(s).scroll);
+    expect(p.x - before).toBe(160 * levelOf(s).scroll);
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    expect(p.ground).toBe(true);
+  });
+
+  it('a player can walk the deck, jump onto the cabin roof, and land back on the deck', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    const roof = raftsOf(s)[1]!;
+    expect(roof.y).toBeLessThan(deck(s).y);
+    // Under the roof, jump: up through it, and down onto it.
+    p.x = roof.x + 2 * LR_TILE * SUB;
+    run(s, 2, () => only(0));
+    run(s, 40, (f) => only(f < 20 ? PAD_A : 0));
+    expect(p.y + LR_PLAYER_H).toBe(raftsOf(s)[1]!.y);
+    expect(p.ground).toBe(true);
+    // Off the roof's end and down onto the deck.
+    run(s, 90, () => only(PAD_RIGHT));
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+  });
+
+  it('DOWN with A drops through the cabin roof onto the deck, but never through the deck', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    const roof = raftsOf(s)[1]!;
+    p.x = roof.x + 2 * LR_TILE * SUB;
+    p.y = roof.y - LR_PLAYER_H;
+    run(s, 2, () => only(0));
+    expect(p.y + LR_PLAYER_H).toBe(raftsOf(s)[1]!.y);
+    const cues: LrCue[] = [];
+    stepLanternRoad(s, only(PAD_DOWN | PAD_A), cues);
+    expect(cues.map((c) => c.kind)).toContain('drop');
+    run(s, 40, () => only(PAD_DOWN));
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    expect(p.ground).toBe(true);
+    // On the deck, DOWN with A is a jump, and back down on the deck.
+    const hp = p.hp;
+    const jump: LrCue[] = [];
+    stepLanternRoad(s, only(PAD_DOWN | PAD_A), jump);
+    expect(jump.map((c) => c.kind)).toEqual(['jump']);
+    run(s, 60, () => only(0));
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    expect(p.hp).toBe(hp);
+  });
+
+  it('an oni on the boat walks the deck end to end rather than turning on the spot', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const d = deck(s);
+    const box = enemyBox('oni');
+    s.enemies = [{
+      kind: 'oni', x: d.x + 40 * SUB, y: d.y - box.h, vx: 0, vy: 0, face: 1, ground: true, hp: 2, stun: 0, dying: 0,
+      gone: false, t: 0, homeY: 0, wet: false,
+    }];
+    const oni = s.enemies[0]!;
+    const start = oni.x - deck(s).x;
+    run(s, 60, () => [0, 0, 0, 0]);
+    expect(oni.gone).toBe(false);
+    expect(oni.x - deck(s).x - start).toBeGreaterThan(20 * SUB);
+    expect(oni.y + box.h).toBe(deck(s).y);
+  });
+
+  it('the boat rocks over the rapids, with its riders on it', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const lv = levelOf(s);
+    const first = lv.rapids.indexOf(true);
+    expect(first).toBeGreaterThan(0);
+    // Move the picture on until the deck is over the rapids.
+    s.cam = first * LR_TILE;
+    s.players[0]!.x = deck(s).x + 40 * SUB;
+    s.players[0]!.y = deck(s).y - LR_PLAYER_H;
+    const ys = new Set<number>();
+    run(s, 64, () => {
+      ys.add(deck(s).y);
+      return only(0);
+    });
+    expect(ys.size).toBeGreaterThan(4);
+    for (const y of ys) expect(Math.abs(y - (lv.rafts[0]!.y))).toBeLessThanOrEqual(3 * SUB);
+    expect(s.players[0]!.y + LR_PLAYER_H).toBe(deck(s).y);
+  });
+
+  it('a player who falls in loses a heart with a splash and is back on the deck', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    p.hurt = 0;
+    // Walk off the stern.
+    p.x = deck(s).x + 2 * SUB;
+    const cues: LrCue[] = [];
+    for (let f = 0; f < 90 && p.hp === MAX_HP; f++) stepLanternRoad(s, only(PAD_LEFT), cues);
+    expect(p.hp).toBe(MAX_HP - 1);
+    expect(cues.map((c) => c.kind)).toContain('splash');
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    expect(p.x).toBeGreaterThanOrEqual(deck(s).x);
+  });
+
+  it('a kappa waits in the water, leaps aboard at a player, and swims off when knocked back in', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    p.hurt = 9999;
+    const d = deck(s);
+    // A kappa in the water just ahead of the player.
+    const fresh = createLanternRoad(1, 1).enemies.find((e) => e.kind === 'kappa')!;
+    const k = { ...fresh, x: p.x + 60 * SUB, t: 0 };
+    s.enemies = [k];
+    expect(k.wet).toBe(true);
+    run(s, 30, () => only(0));
+    expect(k.wet).toBe(true); // it waits a moment first
+    let leapt = -1;
+    for (let f = 0; f < 200 && !(k.ground && !k.wet); f++) {
+      stepLanternRoad(s, only(0));
+      if (leapt < 0 && !k.wet) leapt = f;
+    }
+    expect(leapt).toBeGreaterThanOrEqual(0);
+    // Aboard: standing on the deck, and carried along with it.
+    expect(k.y + enemyBox('kappa').h).toBe(deck(s).y);
+    expect(k.x).toBeGreaterThanOrEqual(d.x);
+    // Knocked off past the bow into the river: back in the water, waiting again.
+    k.x = deck(s).x + deck(s).w + 2 * SUB;
+    k.stun = 18;
+    k.vx = 40;
+    k.vy = -20;
+    k.ground = false;
+    for (let f = 0; f < 60 && !k.wet; f++) stepLanternRoad(s, only(0));
+    expect(k.wet).toBe(true);
+    expect(k.gone).toBe(false);
+  });
+
+  it('a carp leaps in an arc out of the water and back in, and a staff beats it', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    p.hurt = 9999;
+    const fresh = createLanternRoad(1, 1).enemies.find((e) => e.kind === 'carp')!;
+    const c = { ...fresh, x: p.x + 30 * SUB, t: WET_WAIT };
+    s.enemies = [c];
+    stepLanternRoad(s, only(0));
+    expect(c.wet).toBe(false);
+    let top = c.y;
+    let back = -1;
+    const cues: LrCue[] = [];
+    for (let f = 0; f < 120; f++) {
+      cues.length = 0;
+      stepLanternRoad(s, only(0), cues);
+      top = Math.min(top, c.y);
+      if (c.wet) {
+        back = f;
+        break;
+      }
+    }
+    expect(back).toBeGreaterThan(20);
+    expect(c.homeY - top).toBeGreaterThan(40 * SUB);
+    // Back in with a splash, as it came out.
+    expect(cues.map((cu) => cu.kind)).toContain('splash');
+    // Swung at in the air beside a player: one hit does it.
+    c.wet = false;
+    c.x = p.x + LR_PLAYER_W;
+    c.y = p.y + 4 * SUB;
+    c.vx = 0;
+    c.vy = -8;
+    p.face = 1;
+    run(s, 12, (f) => only(f === 0 ? PAD_B : 0));
+    expect(c.dying > 0 || c.gone).toBe(true);
+  });
+});
+
+describe('the River Lord', () => {
+  /** Players spread along the deck at the pool, the fight about to start. */
+  const pool = (players = 2): LrState => {
+    const s = calmRiver();
+    run(s, 2, () => [0, 1, 2, 3].map((k) => (k < players ? PAD_PRESENT : 0)));
+    s.cam = levelOf(s).arenaCam;
+    s.camSub = 0;
+    s.players.forEach((p, k) => {
+      if (!p.on) return;
+      p.x = deck(s).x + (60 + k * 70) * SUB;
+      p.y = deck(s).y - LR_PLAYER_H;
+      p.hurt = 9999;
+    });
+    return s;
+  };
+
+  it('comes up out of the pool once the picture gets there, and the yokai flee', () => {
+    const s = pool();
+    const e = createLanternRoad(1, 1).enemies[0]!;
+    s.enemies = [{ ...e, x: (s.cam + 100) * SUB }];
+    stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+    expect(s.boss.stage).toBe('enter');
+    expect(s.boss.maxHp).toBe(16 + 4 * 2);
+    expect(s.enemies[0]!.dying).toBeGreaterThan(0);
+    let highest = s.boss.y;
+    for (let f = 0; f < 130 && s.boss.stage === 'enter'; f++) {
+      stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      highest = Math.min(highest, s.boss.y);
+    }
+    expect(highest).toBeLessThan((LR_WATER_Y - 6) * SUB);
+    expect(s.boss.stage).toBe('fight');
+    expect(s.boss.move).toBe('lurk');
+  });
+
+  it('leaps, spouts bubbles along the deck, then beaches itself and lies dazed', () => {
+    const s = pool();
+    const seen: string[] = [];
+    let bubbles = 0;
+    let waves = 0;
+    for (let f = 0; f < 60 * 20 && seen.filter((m) => m === 'dazed').length < 1; f++) {
+      stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      if (seen[seen.length - 1] !== s.boss.move) seen.push(s.boss.move);
+      bubbles = Math.max(bubbles, s.shots.filter((sh) => sh.kind === 'bubble').length);
+      waves = Math.max(waves, s.shots.filter((sh) => sh.kind === 'wave').length);
+    }
+    expect(seen).toEqual(['lurk', 'leap', 'lurk', 'spout', 'lurk', 'beach', 'dazed']);
+    expect(bubbles).toBeGreaterThan(0);
+    expect(waves).toBe(2);
+    // Lying on the deck.
+    expect(s.boss.y + bossBox('catfish').h).toBe(deck(s).y);
+  });
+
+  it('spouts from the end of the deck away from the group, wherever on the deck the group stands', () => {
+    /** The fight on, a spout next, the River Lord under the group's end of the deck. */
+    const spoutNext = (at: 'left' | 'middle' | 'right'): LrState => {
+      const s = pool();
+      run(s, 200, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      expect(s.boss.stage).toBe('fight');
+      const d = deck(s);
+      const span = d.w - LR_PLAYER_W;
+      const from = at === 'left' ? 10 * SUB : at === 'right' ? span - 50 * SUB : (span >> 1) - 20 * SUB;
+      s.players.forEach((p, k) => {
+        if (!p.on) return;
+        p.x = d.x + from + k * 40 * SUB;
+        p.y = d.y - LR_PLAYER_H;
+        p.vx = 0;
+      });
+      s.shots = [];
+      const b = s.boss;
+      b.round = 2;
+      b.move = 'lurk';
+      b.t = LURK_FRAMES;
+      b.y = (LR_WATER_Y + 4) * SUB;
+      b.x = at === 'left' ? d.x : at === 'right' ? d.x + d.w - bossBox('catfish').w : d.x + ((d.w - bossBox('catfish').w) >> 1);
+      return s;
+    };
+    for (const at of ['left', 'right'] as const) {
+      const s = spoutNext(at);
+      const d = deck(s);
+      const b = s.boss;
+      let waited = 0;
+      while (b.move === 'lurk' && waited < 600) {
+        stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+        waited++;
+      }
+      expect(b.move).toBe('spout');
+      // Past its lurk, but not for long: it swam the deck's length.
+      expect(waited).toBeGreaterThan(LURK_FRAMES);
+      expect(waited).toBeLessThan(LURK_FRAMES * 2);
+      expect(b.x).toBe(at === 'left' ? d.x + d.w - bossBox('catfish').w : d.x);
+      expect(b.face).toBe(at === 'left' ? -1 : 1);
+      // Every bubble rolls toward the group.
+      const rolled: number[] = [];
+      run(s, SPOUT_FRAMES, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      for (const sh of s.shots) if (sh.kind === 'bubble') rolled.push(Math.sign(sh.vx));
+      expect(rolled.length).toBeGreaterThan(0);
+      expect(new Set(rolled)).toEqual(new Set([at === 'left' ? -1 : 1]));
+    }
+    // About the middle, it keeps the end it is heading for and never waits long.
+    const s = spoutNext('middle');
+    let waited = 0;
+    while (s.boss.move === 'lurk' && waited < 600) {
+      stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      waited++;
+    }
+    expect(s.boss.move).toBe('spout');
+    expect(waited).toBeLessThan(LURK_FRAMES * 2);
+  });
+
+  it('can only be hit out of the water, and its bubbles roll along the deck at the players', () => {
+    const s = pool(1);
+    run(s, 130, () => only(0));
+    expect(s.boss.move).toBe('lurk');
+    const p = s.players[0]!;
+    // Under the water a swing goes through nothing.
+    p.x = s.boss.x;
+    const hp = s.boss.hp;
+    run(s, 12, (f) => only(f === 0 ? PAD_B : 0));
+    expect(s.boss.hp).toBe(hp);
+    // A bubble on the deck knocks a player down: jump it.
+    p.hurt = 0;
+    p.x = deck(s).x + 100 * SUB;
+    s.shots = [{ kind: 'bubble', x: p.x + 40 * SUB, y: deck(s).y - shotBox('bubble').h, vx: -36, vy: 0, t: BUBBLE_FRAMES }];
+    run(s, 30, () => only(0));
+    expect(p.hp).toBe(MAX_HP - 1);
+    expect(s.shots.filter((sh) => sh.kind === 'bubble')).toHaveLength(0);
+  });
+
+  it('goes down to staffs while it lies on the deck, floats belly up, and the landing gate opens', () => {
+    const s = pool(1);
+    const b = s.boss;
+    run(s, 130, () => only(0));
+    b.hp = 2;
+    b.move = 'dazed';
+    b.t = 150;
+    b.x = deck(s).x + 120 * SUB;
+    b.y = deck(s).y - bossBox('catfish').h;
+    const p = s.players[0]!;
+    p.x = b.x - LR_PLAYER_W - 2 * SUB;
+    p.face = 1;
+    run(s, 40, (f) => only(f % 16 === 0 ? PAD_B : 0));
+    expect(b.stage).toBe('dying');
+    expect(p.score).toBeGreaterThanOrEqual(3000);
+    run(s, BOSS_DYING_FRAMES + GATE_OPEN_FRAMES, () => only(0));
+    expect(b.stage).toBe('done');
+    // Onto the landing and through the gate.
+    run(s, 300, () => only(PAD_RIGHT));
+    expect(s.phase).toBe('clear');
+  });
+
+  it('beaten at the top of a leap, it falls to the water to float before it goes', () => {
+    const s = pool(1);
+    const b = s.boss;
+    run(s, 130, () => only(0));
+    b.hp = 1;
+    b.move = 'leap';
+    b.vy = 0;
+    b.y = (LR_WATER_Y - 80) * SUB;
+    const p = s.players[0]!;
+    p.x = b.x - LR_PLAYER_W - 2 * SUB;
+    p.y = b.y + 8 * SUB;
+    p.face = 1;
+    p.ground = false;
+    p.swing = 10;
+    run(s, 1, () => only(0));
+    expect(b.stage).toBe('dying');
+    run(s, BOSS_DYING_FRAMES / 2, () => only(0));
+    expect(b.y).toBe((LR_WATER_Y - 12) * SUB);
+  });
+});
+
 describe('dropping in and out', () => {
   it('a player who steps up mid-road drops in beside the others, from zero, in a puff', () => {
     const s = quiet();
@@ -435,38 +876,6 @@ describe('dropping in and out', () => {
   });
 });
 
-/** A simple player: run right, jump at walls and gaps, swing often. At the
- *  shrine: go to the Great Lantern, face it, swing, and jump its waves. */
-function bot(s: LrState, seat: number, f: number): number {
-  const p = s.players[seat]!;
-  let pad = PAD_PRESENT | PAD_RIGHT;
-  if (f % 20 === seat * 5) pad |= PAD_B;
-  if (!isUp(p)) return pad;
-  const b = s.boss;
-  if (b.stage === 'fight') {
-    const mid = p.x + LR_PLAYER_W / 2;
-    const bossMid = b.x + bossBox().w / 2;
-    const gap = bossMid - mid;
-    pad = PAD_PRESENT | (f % 16 === seat * 4 ? PAD_B : 0);
-    // Close in, but a body's width short, and face it.
-    if (Math.abs(gap) > (bossBox().w / 2 + 6 * SUB)) pad |= gap > 0 ? PAD_RIGHT : PAD_LEFT;
-    else if (p.face !== (gap > 0 ? 1 : -1)) pad |= gap > 0 ? PAD_RIGHT : PAD_LEFT;
-    const wave = s.shots.some((sh) => sh.kind === 'wave' && Math.abs(sh.x - p.x) < 40 * SUB
-      && (sh.vx > 0) === (sh.x < p.x));
-    if (p.ground && wave && !(p.pad & PAD_A)) pad |= PAD_A;
-    else if (!p.ground && p.vy < 0) pad |= PAD_A;
-    return pad;
-  }
-  const col = Math.floor((p.x + LR_PLAYER_W) / (LR_TILE * SUB));
-  const feetRow = Math.floor((p.y + LR_PLAYER_H) / (LR_TILE * SUB));
-  const wall = isSolid(col + 1, feetRow - 1) || isSolid(col + 1, feetRow - 2);
-  const gap = !isSolid(col + 1, feetRow) && !isLedge(col + 1, feetRow) && !isSolid(col + 2, feetRow + 1);
-  // Hold A through the jump; let go to land and press again.
-  if (p.ground && (wall || gap) && !(p.pad & PAD_A)) pad |= PAD_A;
-  else if (!p.ground && p.vy < 0) pad |= PAD_A;
-  return pad;
-}
-
 describe('a whole game', () => {
   it('four bots reach the shrine, put out the Great Lantern and go through the gate', () => {
     const s = createLanternRoad(42);
@@ -478,6 +887,31 @@ describe('a whole game', () => {
     }
     expect(s.phase).toBe('clear');
     expect(s.boss.stage).toBe('done');
+  });
+
+  it('four bots ride the river, beat the River Lord and land at the gate', () => {
+    const s = createLanternRoad(42, 1);
+    expect(levelOf(s).id).toBe('river');
+    let f = 0;
+    while (s.phase === 'play' && f < 60 * 60 * 6) {
+      const frame = f;
+      stepLanternRoad(s, [0, 1, 2, 3].map((seat) => bot(s, seat, frame)));
+      f++;
+    }
+    expect(s.phase).toBe('clear');
+    expect(s.boss.kind).toBe('catfish');
+    expect(s.boss.stage).toBe('done');
+  });
+
+  it('one bot alone can ride the river too', () => {
+    const s = createLanternRoad(9, 1);
+    let f = 0;
+    while (s.phase === 'play' && f < 60 * 60 * 8) {
+      const frame = f;
+      stepLanternRoad(s, [bot(s, 0, frame), 0, 0, 0]);
+      f++;
+    }
+    expect(s.phase).toBe('clear');
   });
 
   it('one bot alone can do it too', () => {
@@ -509,6 +943,27 @@ describe('a whole game', () => {
       if (f % 32 === 0) expect(checkLanternRoad(c)).toBe(checkLanternRoad(a));
     }
     expect(JSON.stringify(c)).toBe(JSON.stringify(a));
+  });
+
+  it('on the river too: the same pads give the same ride, and a save mid-river carries on exactly', () => {
+    const pads = (s: LrState, f: number) => [0, 1, 2, 3].map((seat) => (f > seat * 90 ? bot(s, seat, f) : 0));
+    const a = createLanternRoad(11, 1);
+    const b = createLanternRoad(11, 1);
+    for (let f = 0; f < 2000; f++) {
+      stepLanternRoad(a, pads(a, f));
+      stepLanternRoad(b, pads(b, f));
+    }
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    expect(a.cam).toBeGreaterThan(0);
+    const c = restoreLanternRoad(JSON.parse(JSON.stringify(a)))!;
+    expect(c).not.toBeNull();
+    for (let f = 2000; f < 5000; f++) {
+      stepLanternRoad(a, pads(a, f));
+      stepLanternRoad(c, pads(c, f));
+      if (f % 32 === 0) expect(checkLanternRoad(c)).toBe(checkLanternRoad(a));
+    }
+    expect(JSON.stringify(c)).toBe(JSON.stringify(a));
+    expect(a.boss.stage).not.toBe('wait');
   });
 
   it('a different seed is a different game (the umbrellas hop differently)', () => {
@@ -652,7 +1107,7 @@ describe('cues', () => {
     expect(t.phase).toBe('clear');
   });
 
-  it('leave the state exactly as it is without them, through the Great Lantern, the card and a new lap', () => {
+  it('leave the state exactly as it is without them, through the Great Lantern, the card and onto the river', () => {
     const silent = createLanternRoad(7);
     const heard = createLanternRoad(7);
     const cues: LrCue[] = [];
@@ -670,7 +1125,7 @@ describe('cues', () => {
       if (cleared < 0 && silent.phase === 'clear') cleared = f;
     }
     expect(cleared).toBeGreaterThan(0);
-    expect(silent.laps).toBe(1);
+    expect(silent.stage).toBe(1);
     expect(silent.players[3]!.on).toBe(true);
     expect(JSON.stringify(heard)).toBe(JSON.stringify(silent));
     const seen = new Set<string>(cues.map((c) => c.kind));

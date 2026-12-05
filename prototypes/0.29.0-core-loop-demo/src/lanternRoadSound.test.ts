@@ -7,9 +7,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { CLEAR_FRAMES, createLanternRoad, type LrCue, type LrCueKind, type LrState } from './games/lanternRoad';
+import { CLEAR_FRAMES, LR_STAGES, createLanternRoad, type LrCue, type LrCueKind, type LrState } from './games/lanternRoad';
 import {
-  LR_CLEAR_JINGLE_FRAMES, LR_FX, LR_TUNES, createLanternRoadSound, tuneFor, tuneSteps, type LrSoundChip,
+  LR_CLEAR_JINGLE_FRAMES, LR_FX, LR_STAGE_THEMES, LR_TUNES, createLanternRoadSound, tuneFor, tuneSteps, type LrSoundChip,
 } from './lanternRoadSound';
 
 /** `frames` frames of `s`, with `cues` on the first: the two channels. */
@@ -212,9 +212,29 @@ describe('the sound chip', () => {
     expect(atFrame(length * 3 + 100)).toEqual(atFrame(100));
   });
 
-  it('loops the road and the Great Lantern, and not the jingle', () => {
-    for (const [id, loops] of [['road', true], ['boss', true], ['clear', false]] as const) {
-      const s = id === 'clear' ? onCard() : createLanternRoad(1);
+  it('plays each stage\'s own theme, on the game\'s clock, and the boss\'s as its boss comes', () => {
+    expect(LR_STAGES.map((lv) => LR_STAGE_THEMES[lv.id])).toEqual(['road', 'river']);
+    const river = createLanternRoad(1, 1);
+    expect(tuneFor(river)).toBe('river');
+    const length = tuneSteps(LR_TUNES.river) * LR_TUNES.river.step;
+    const atFrame = (frame: number): number[] => {
+      const s = createLanternRoad(1, 1);
+      s.frame = frame;
+      return render(createLanternRoadSound(48000), s, 1).left;
+    };
+    const road = createLanternRoad(1);
+    road.frame = 100;
+    expect(atFrame(100)).not.toEqual(render(createLanternRoadSound(48000), road, 1).left);
+    expect(atFrame(length + 100)).toEqual(atFrame(100));
+    river.boss.stage = 'enter';
+    expect(tuneFor(river)).toBe('boss');
+    river.boss.stage = 'done';
+    expect(tuneFor(river)).toBeNull();
+  });
+
+  it('loops the stages\' themes and the bosses\', and not the jingle', () => {
+    for (const [id, loops] of [['road', true], ['river', true], ['boss', true], ['clear', false]] as const) {
+      const s = id === 'clear' ? onCard() : createLanternRoad(1, id === 'river' ? 1 : 0);
       if (id === 'boss') s.boss.stage = 'fight';
       const tune = LR_TUNES[id];
       const length = tuneSteps(tune) * tune.step;
