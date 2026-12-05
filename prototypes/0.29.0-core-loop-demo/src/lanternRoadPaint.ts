@@ -5592,7 +5592,8 @@ function drawSpears(ctx: CanvasRenderingContext2D, s: LrState, lv: LrLevel, cam:
     const floor = run.row * LR_TILE;
     const { phase, t: k } = spearPhase(s, i);
     let reach = 0;
-    if (phase === 'warn') reach = k > SPEAR_WARN - 12 ? 2 + ((t >> 1) & 1) : (t >> 3) & 1;
+    // The warning: the tips peep out and rattle, higher as they're about to come.
+    if (phase === 'warn') reach = k > SPEAR_WARN - 12 ? 5 + ((t >> 1) & 1) : 2 + ((t >> 2) & 1);
     else if (phase === 'up') reach = Math.min(most, (k + 1) * 6, (SPEAR_UP - k) * 5);
     if (reach <= 0) return;
     for (let x = x0 + 2; x < x1; x += 5) {
@@ -6175,7 +6176,9 @@ function drawIntro(ctx: CanvasRenderingContext2D, s: LrState): void {
   band.addColorStop(1, 'rgba(10,4,24,0)');
   ctx.fillStyle = band;
   ctx.fillRect(0, 52, LR_VIEW_W, 76);
-  text(ctx, lv.kind === 'town' ? 'A REST ON THE ROAD' : `STAGE ${lv.number}`, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
+  // From the second lap on, the stage's card says which lap it is.
+  const stage = s.laps > 0 ? `STAGE ${lv.number} · LAP ${s.laps + 1}` : `STAGE ${lv.number}`;
+  text(ctx, lv.kind === 'town' ? 'A REST ON THE ROAD' : stage, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
   text(ctx, lv.title, LR_VIEW_W / 2, 98, 20, '#ffd36a', 'center');
   text(ctx, lv.line, LR_VIEW_W / 2, 112, 8, '#ffb07a', 'center');
   ctx.globalAlpha = 1;

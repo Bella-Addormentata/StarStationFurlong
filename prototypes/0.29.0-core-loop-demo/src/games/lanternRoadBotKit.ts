@@ -167,7 +167,8 @@ function samuraiBot(s: LrState, seat: number, f: number): number {
   const lo = (lv.arenaCam + 12) * SUB;
   const hi = (lv.arenaCam + LR_VIEW_W - 12) * SUB;
   const clampX = (x: number) => Math.max(lo, Math.min(hi, x));
-  const off = b.move === 'dazed' ? 2 : b.move === 'wind' ? 10 : 40 + seat * 14;
+  // Spread out a little, each still in a staff's reach while it's open.
+  const off = b.move === 'dazed' ? 2 + seat * 3 : b.move === 'wind' ? 6 + seat * 2 : 40 + seat * 14;
   pad |= walkTo(p, clampX(cx + side * (box.w / 2 + LR_PLAYER_W / 2 + off * SUB)), 3 * SUB, cx);
   const close = Math.abs(cx - mid) < box.w / 2 + 24 * SUB;
   if ((b.move === 'dazed' || b.move === 'wind') && close && f % 10 === seat * 2) pad |= PAD_B;
