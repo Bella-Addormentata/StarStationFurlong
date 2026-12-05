@@ -34,6 +34,16 @@
  * do the work. Only once it burns out does the gate open: its seal falls
  * away for a second first, so a group already under it sees it open.
  *
+ * THE TOWNS between some stages have no yokai and no boss: stalls to walk
+ * up to (UP buys or plays), townsfolk, and a far gate the group goes on by.
+ * Coins fill each player's PURSE as well as their score (and beaten yokai
+ * sometimes drop one); the purse buys gear at the Outfitter that shows on
+ * the ninja who wears it (an iron helmet that takes one hit, a longer
+ * staff, sandals that walk faster and jump higher, a charm that makes the
+ * yokai drop more coins) and is kept until they step away from the cabinet.
+ * Hearts carry on from one stage to the next, so the tea house's are worth
+ * buying; a player knocked out comes back with all three.
+ *
  * THE SOUND is not part of the state. A frame can be stepped with a list to
  * collect its CUES on (a jump, a coin, the Great Lantern landing: LrCue),
  * and the state comes out the same with or without one; the cabinet's
@@ -58,7 +68,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 4;
+export const LR_REV = 5;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -81,6 +91,8 @@ const GRAVITY = 4;
 const FALL_MAX = 80;
 /** Jump speed: about 55 px high, three and a half tiles. */
 const JUMP = 84;
+/** In the wind sandals (LR_GEAR.sandals): about 66 px high. */
+const JUMP_HIGH = 92;
 /** Let go of A while still rising faster than this and the jump is cut. */
 const JUMP_CUT = 28;
 /** The staff's swing, its reach, and the frames it can hit in. */
@@ -89,6 +101,10 @@ const SWING_HIT_FROM = 4;
 const SWING_HIT_TO = 11;
 const SWING_COOL = 6;
 const STAFF_REACH = 18 * SUB;
+/** The long staff's reach (LR_GEAR.staff). */
+const LONG_REACH = 26 * SUB;
+/** Top speed in the wind sandals (LR_GEAR.sandals). */
+const WALK_FAST = 32;
 export const MAX_HP = 3;
 /** A beaten enemy's puff of smoke. */
 export const DYING_FRAMES = 24;
@@ -137,14 +153,33 @@ export interface LrRaft {
   w: number;
 }
 
+/** Something to do in a town: UP while standing at it. */
+export type LrSpotKind = 'tea' | 'fortune' | 'gear' | 'race';
+
+export interface LrSpot {
+  kind: LrSpotKind;
+  /** Its middle, px. */
+  x: number;
+  /** The street in front of it, px: UP works with your feet there, not
+   *  from the roof above. */
+  y: number;
+  /** The gear sold there (its LR_GEAR bit), else 0. */
+  gear: number;
+}
+
 /** A stage as the engine reads it. */
 export interface LrLevel {
   id: LrStageId;
-  /** Its number in the run, from 0. */
+  /** A stage, fought through, or a town between stages. */
+  kind: 'stage' | 'town';
+  /** Its place in the run, from 0 (LR_STAGES), and its stage number on the
+   *  cards, from 1 (towns don't count: 0). */
   index: number;
+  number: number;
   title: string;
   line: string;
-  boss: LrBossKind;
+  /** Who guards the gate: none in a town. */
+  boss: LrBossKind | null;
   bossName: string;
   bossLine: string;
   /** SUB a frame the picture moves on its own (0: it follows the group). */
@@ -165,6 +200,10 @@ export interface LrLevel {
   rafts: readonly LrRaft[];
   /** The columns of rapids, where the boat rocks. */
   rapids: readonly boolean[];
+  /** A town's stalls, left to right. */
+  spots: readonly LrSpot[];
+  /** A town's Daruma Dash: the start post and the daruma, px (their middles). */
+  course: { start: number; end: number } | null;
 }
 
 function compileStage(def: LrStageMap, index: number): LrLevel {
@@ -193,12 +232,105 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
     }
   }
   const rapids = Array.from({ length: cols }, (_, col) => map[LR_ROWS - 1]![col] === '%');
+  // A town's stalls and its race.
+  const spots: LrSpot[] = [];
+  let start = -1;
+  let end = -1;
+  for (let col = 0; col < cols; col++) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      const c = map[row]![col]!;
+      const x = col * LR_TILE + (LR_TILE >> 1);
+      const y = (row + 1) * LR_TILE;
+      if (c === 'T') spots.push({ kind: 'tea', x, y, gear: 0 });
+      else if (c === 'F') spots.push({ kind: 'fortune', x, y, gear: 0 });
+      else if (c in GEAR_BY_CHAR) spots.push({ kind: 'gear', x, y, gear: LR_GEAR[GEAR_BY_CHAR[c]!].bit });
+      else if (c === 'R') {
+        spots.push({ kind: 'race', x, y, gear: 0 });
+        start = x;
+      } else if (c === 'D') end = x;
+    }
+  }
   const w = cols * LR_TILE;
   const arenaCam = w - LR_VIEW_W;
+  const number = def.kind === 'stage' ? LR_STAGE_MAPS.slice(0, index + 1).filter((d) => d.kind === 'stage').length : 0;
   return {
-    id: def.id, index, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName, bossLine: def.bossLine,
-    scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts, rapids,
+    id: def.id, kind: def.kind, index, number, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName,
+    bossLine: def.bossLine, scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts,
+    rapids, spots, course: start >= 0 && end > start ? { start, end } : null,
   };
+}
+
+// ── The purse, the Outfitter's gear, and what a player is told ───────────────
+
+/** What the Outfitter sells. Each shows on the ninja who wears it, and is
+ *  kept until they step away from the cabinet (the helmet until it breaks). */
+export type LrGearId = 'helmet' | 'staff' | 'sandals' | 'charm';
+
+export const LR_GEAR: Readonly<Record<LrGearId, { bit: number; price: number; name: string }>> = {
+  /** Takes one hit for its wearer, and breaks. */
+  helmet: { bit: 1, price: 6, name: 'IRON HELMET' },
+  /** Reaches further, iron-tipped. */
+  staff: { bit: 2, price: 10, name: 'LONG STAFF' },
+  /** Faster on foot, and higher jumps. */
+  sandals: { bit: 4, price: 8, name: 'WIND SANDALS' },
+  /** The yokai its wearer beats drop a coin more often. */
+  charm: { bit: 8, price: 5, name: 'LUCKY CHARM' },
+};
+export const LR_GEAR_IDS: readonly LrGearId[] = ['helmet', 'staff', 'sandals', 'charm'];
+const GEAR_ALL = 15;
+/** The Outfitter's stands on a town's map. */
+const GEAR_BY_CHAR: Readonly<Record<string, LrGearId>> = { 1: 'helmet', 2: 'staff', 3: 'sandals', 4: 'charm' };
+
+/** The gear a bit stands for, or null. */
+export const gearOfBit = (bit: number): LrGearId | null => LR_GEAR_IDS.find((id) => LR_GEAR[id].bit === bit) ?? null;
+export const hasGear = (p: LrPlayer, id: LrGearId): boolean => (p.gear & LR_GEAR[id].bit) !== 0;
+
+/** The most a purse holds, in mon (coins). */
+export const PURSE_MAX = 99;
+/** A cup of tea and dango at the tea house: hearts back. */
+export const TEA_PRICE = 2;
+/** A fortune slip from the fortune stand, and what its slips give. */
+export const FORTUNE_PRICE = 1;
+const FORTUNE_GREAT = 5;
+const FORTUNE_BLESSING = 500;
+const FORTUNE_SMALL = 100;
+/** Mon for each player on the road when a boss goes down. */
+export const BOSS_PURSE = 5;
+/** The Daruma Dash's prize, mon and points, once a visit. */
+export const RACE_PRIZE = 5;
+const RACE_POINTS = 500;
+
+/** What a player is told over their head (LrPlayer.note): noteText. */
+export const LR_NOTE = {
+  none: 0, need: 1, yours: 2, full: 3, tea: 4, great: 5, blessing: 6, small: 7, curse: 8, bought: 9, broke: 10,
+  dash: 11, caught: 12, winner: 13, wonAlready: 14,
+} as const;
+const NOTE_LAST = 14;
+/** Frames a note shows. */
+export const NOTE_FRAMES = 120;
+
+/** A note's words: `n` is its number (a price, a prize, the gear's bit). */
+export function noteText(note: number, n: number): string {
+  switch (note) {
+    case LR_NOTE.need: return `NEED ${n} MON`;
+    case LR_NOTE.yours: return 'YOURS ALREADY';
+    case LR_NOTE.full: return 'HEARTS ARE FULL';
+    case LR_NOTE.tea: return 'TEA AND DANGO!';
+    case LR_NOTE.great: return `GREAT BLESSING! +${n} MON`;
+    case LR_NOTE.blessing: return `BLESSING! +${n}`;
+    case LR_NOTE.small: return `SMALL BLESSING +${n}`;
+    case LR_NOTE.curse: return 'CURSE! TIE IT TO THE TREE';
+    case LR_NOTE.bought: {
+      const id = gearOfBit(n);
+      return id ? `${LR_GEAR[id].name}!` : '';
+    }
+    case LR_NOTE.broke: return 'THE HELMET TOOK IT!';
+    case LR_NOTE.dash: return 'GO! FREEZE WHEN IT LOOKS';
+    case LR_NOTE.caught: return 'CAUGHT! BACK TO THE POST';
+    case LR_NOTE.winner: return `WINNER! +${n} MON`;
+    case LR_NOTE.wonAlready: return 'YOU WON ALREADY';
+    default: return '';
+  }
 }
 
 /** The run's stages, in order. */
@@ -255,6 +387,14 @@ export interface LrPlayer {
   pad: number;
   /** Frames left of their seat's tag over their head (just dropped in). */
   tag: number;
+  /** Mon in their purse: coins picked up, prizes; spent in towns. */
+  purse: number;
+  /** The gear they wear (LR_GEAR bits). */
+  gear: number;
+  /** What they're told over their head (LR_NOTE), its number, frames left. */
+  note: number;
+  noteN: number;
+  noteT: number;
 }
 
 export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp';
@@ -289,6 +429,9 @@ export interface LrItem {
   x: number;
   y: number;
   taken: boolean;
+  /** A coin a beaten yokai dropped: frames left before it goes (absent
+   *  for the map's own items, which stay until taken). */
+  t?: number;
 }
 
 /** A score rising off whatever earned it. */
@@ -356,6 +499,19 @@ export interface LrShot {
   t: number;
 }
 
+/** A town's goings-on: the far gate's count and the Daruma Dash. */
+export interface LrTown {
+  /** Frames until the group goes on by the far gate; -1 until one of them reaches it. */
+  leave: number;
+  /** Frames left of the daruma's turn: its back to the racers (chanting),
+   *  or watching them. */
+  darT: number;
+  watch: boolean;
+  /** Seats in the race now, and seats that have won it this visit (bits). */
+  racing: number;
+  won: number;
+}
+
 export interface LrState {
   v: typeof LR_REV;
   frame: number;
@@ -380,6 +536,8 @@ export interface LrState {
   puffs: LrPuff[];
   boss: LrBoss;
   shots: LrShot[];
+  /** The town's goings-on (idle on a stage). */
+  town: LrTown;
 }
 
 // ── Cues: what a frame did that makes a sound ────────────────────────────────
@@ -401,6 +559,12 @@ export type LrCueKind =
   /** The Great Lantern: comes down, spits fire, trembles before a slam, lands,
    *  takes a hit, burns out; then the gate's seal falls. */
   | 'boss-enter' | 'boss-fire' | 'boss-shake' | 'boss-slam' | 'boss-hit' | 'boss-down' | 'gate'
+  /** In a town: gear bought; not enough mon (or nothing to do); the iron
+   *  helmet takes a hit and breaks. */
+  | 'buy' | 'nope' | 'clang'
+  /** The Daruma Dash: the daruma turns round to look; a racer caught moving;
+   *  a racer reaches it (and a great blessing). */
+  | 'turn' | 'caught' | 'win'
   /** The road is cleared. */
   | 'clear';
 
@@ -647,9 +811,11 @@ function spawnItems(lv: LrLevel): LrItem[] {
 function newPlayer(): LrPlayer {
   return {
     on: false, x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, hp: MAX_HP, hurt: 0, reel: 0, swing: 0, cool: 0,
-    ko: 0, away: 0, drop: 0, step: 0, score: 0, pad: 0, tag: 0,
+    ko: 0, away: 0, drop: 0, step: 0, score: 0, pad: 0, tag: 0, purse: 0, gear: 0, note: 0, noteN: 0, noteT: 0,
   };
 }
+
+const newTown = (): LrTown => ({ leave: -1, darT: 0, watch: false, racing: 0, won: 0 });
 
 /** The road at its first frame. `seed` is the match's (every copy uses the
  *  same one); `stage` is where the run starts (the first, unless a test
@@ -667,6 +833,7 @@ export function createLanternRoad(seed: number, stage = 0): LrState {
     puffs: [],
     boss: newBoss(lv),
     shots: [],
+    town: newTown(),
   };
 }
 
@@ -732,11 +899,19 @@ function placePlayer(s: LrState, seat: number): void {
   addPuff(s, p, seat);
 }
 
-/** Someone stepped up to the seat: a new player, from zero. */
+/** Someone stepped up to the seat: a new player, from zero (in a town,
+ *  not in the race, and free to win it whoever won it from this seat). */
 function startPlayer(s: LrState, seat: number): void {
   const p = s.players[seat]!;
+  s.town.racing &= ~(1 << seat);
+  s.town.won &= ~(1 << seat);
   p.on = true;
   p.score = 0;
+  p.purse = 0;
+  p.gear = 0;
+  p.note = 0;
+  p.noteN = 0;
+  p.noteT = 0;
   p.hp = MAX_HP;
   p.ko = 0;
   p.away = 0;
@@ -749,6 +924,19 @@ function startPlayer(s: LrState, seat: number): void {
 export const isUp = (p: LrPlayer): boolean => p.on && p.ko === 0;
 
 function hurtPlayer(p: LrPlayer, fromLeft: boolean): void {
+  if (p.gear & LR_GEAR.helmet.bit) {
+    // The iron helmet takes the blow, and breaks: knocked back, no heart lost.
+    p.gear &= ~LR_GEAR.helmet.bit;
+    p.hurt = HURT_FRAMES;
+    p.reel = REEL_FRAMES;
+    p.swing = 0;
+    p.vx = fromLeft ? 32 : -32;
+    p.vy = -48;
+    p.ground = false;
+    tell(p, LR_NOTE.broke);
+    cue('clang', p.x);
+    return;
+  }
   p.hp -= 1;
   p.hurt = HURT_FRAMES;
   p.reel = REEL_FRAMES;
@@ -795,6 +983,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   p.pad = pad;
   if (!presence(s, seat, pad)) return;
   if (p.tag > 0) p.tag--;
+  if (p.noteT > 0 && --p.noteT === 0) p.note = 0;
   if (p.ko > 0) {
     if (--p.ko === 0) {
       p.hp = MAX_HP;
@@ -812,7 +1001,8 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   const dir = (pad & PAD_RIGHT ? 1 : 0) - (pad & PAD_LEFT ? 1 : 0);
   const knocked = p.reel > 0;
   if (!knocked) {
-    const top = p.swing > 0 && p.ground ? WALK >> 1 : WALK;
+    const walk = p.gear & LR_GEAR.sandals.bit ? WALK_FAST : WALK;
+    const top = p.swing > 0 && p.ground ? walk >> 1 : walk;
     const target = dir * top;
     if (p.vx < target) p.vx = Math.min(target, p.vx + WALK_ACCEL);
     else if (p.vx > target) p.vx = Math.max(target, p.vx - WALK_ACCEL);
@@ -828,7 +1018,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
       p.ground = false;
       cue('drop', p.x);
     } else {
-      p.vy = -JUMP;
+      p.vy = -(p.gear & LR_GEAR.sandals.bit ? JUMP_HIGH : JUMP);
       p.ground = false;
       cue('jump', p.x);
     }
@@ -841,6 +1031,8 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   } else if (p.swing > 0 && --p.swing === 0) {
     p.cool = SWING_COOL;
   }
+  // UP at a stall (in a town): buy, rest, draw a fortune, join the race.
+  if (pressed & PAD_UP && p.ground && !knocked) useSpot(s, seat);
 
   p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
   const lv = levelOf(s);
@@ -892,9 +1084,10 @@ export function staffBox(p: LrPlayer): { x: number; y: number; w: number; h: num
   if (into < SWING_HIT_FROM || into > SWING_HIT_TO) return null;
   const y = p.y + 4 * SUB;
   const h = 14 * SUB;
+  const reach = p.gear & LR_GEAR.staff.bit ? LONG_REACH : STAFF_REACH;
   return p.face > 0
-    ? { x: p.x + PLAYER_W - 2 * SUB, y, w: STAFF_REACH, h }
-    : { x: p.x - STAFF_REACH + 2 * SUB, y, w: STAFF_REACH, h };
+    ? { x: p.x + PLAYER_W - 2 * SUB, y, w: reach, h }
+    : { x: p.x - reach + 2 * SUB, y, w: reach, h };
 }
 
 // ── The camera ───────────────────────────────────────────────────────────────
@@ -1135,9 +1328,41 @@ function hitEnemies(s: LrState): void {
         p.score += box.points;
         addPop(s, e.x + (box.w >> 1), e.y, box.points, seat);
         cue('beaten', e.x);
+        dropCoin(s, e, p);
       }
     }
   }
+}
+
+/** A beaten yokai drops a coin one time in DROP_ODDS, or in LUCKY_ODDS when
+ *  the player who beat it wears the lucky charm (the game's dice: every
+ *  copy drops the same coins). */
+const DROP_ODDS = 4;
+const LUCKY_ODDS = 2;
+/** Frames a dropped coin waits to be picked up (it blinks at the end). */
+export const COIN_WAIT_FRAMES = 360;
+/** Most dropped coins about at once. */
+const MAX_DROPS = 8;
+
+function dropCoin(s: LrState, e: LrEnemy, p: LrPlayer): void {
+  const odds = p.gear & LR_GEAR.charm.bit ? LUCKY_ODDS : DROP_ODDS;
+  if (nextRandom(s) % odds !== 0) return;
+  let about = 0;
+  for (const it of s.items) if (it.t !== undefined) about++;
+  if (about >= MAX_DROPS) return;
+  const box = ENEMY_BOX[e.kind];
+  s.items.push({ kind: 'coin', x: e.x + (box.w >> 1), y: e.y + (box.h >> 1), taken: false, t: COIN_WAIT_FRAMES });
+}
+
+/** Dropped coins wait their while; taken or gone, they leave the list. */
+function ageDrops(s: LrState): void {
+  let done = false;
+  for (const it of s.items) {
+    if (it.t === undefined) continue;
+    it.t--;
+    if (it.t <= 0 || it.taken) done = true;
+  }
+  if (done) s.items = s.items.filter((it) => it.t === undefined || (it.t > 0 && !it.taken));
 }
 
 function touchEnemies(s: LrState): void {
@@ -1163,6 +1388,7 @@ function collectItems(s: LrState): void {
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, it.x - r, it.y - r, r * 2, r * 2)) continue;
       it.taken = true;
       if (it.kind === 'coin') {
+        p.purse = Math.min(PURSE_MAX, p.purse + 1);
         p.score += 50;
         addPop(s, it.x, it.y - r, 50, seat);
         cue('coin', it.x);
@@ -1265,9 +1491,11 @@ export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
 }
 
 function newBoss(lv: LrLevel): LrBoss {
-  const lantern = lv.boss === 'lantern';
+  // A town has no boss: a Great Lantern that never comes stands in.
+  const kind = lv.boss ?? 'lantern';
+  const lantern = kind === 'lantern';
   return {
-    kind: lv.boss, stage: 'wait', move: lantern ? 'drift' : 'lurk',
+    kind, stage: 'wait', move: lantern ? 'drift' : 'lurk',
     x: (lv.arenaCam + (lantern ? 360 : 224)) * SUB, y: lantern ? -BOSS_H : CATFISH_HIDE_Y, vx: 0, vy: 0,
     hp: 0, maxHp: 0, t: 0, hurt: 0, face: -1, wob: 0, round: 0,
   };
@@ -1311,6 +1539,7 @@ function slamWaves(s: LrState, b: LrBoss): void {
 
 function stepBoss(s: LrState): void {
   const lv = levelOf(s);
+  if (!lv.boss) return;
   const b = s.boss;
   if (b.hurt > 0) b.hurt--;
   const w = bossBox(b.kind).w;
@@ -1665,6 +1894,7 @@ function hitBoss(s: LrState): void {
         const q = s.players[k]!;
         if (!q.on) continue;
         q.score += BOSS_BONUS;
+        q.purse = Math.min(PURSE_MAX, q.purse + BOSS_PURSE);
         addPop(s, q.x + (PLAYER_W >> 1), q.y, BOSS_BONUS, k);
       }
     }
@@ -1698,6 +1928,228 @@ function touchBoss(s: LrState): void {
   }
 }
 
+// ── Towns ────────────────────────────────────────────────────────────────────
+//
+// No yokai and no boss: stalls to walk up to, UP to buy or play, and a far
+// gate. The group goes on LEAVE_FRAMES after the first of them reaches it
+// (at once, nearly, when they all have).
+
+/** How near a stall's middle a player stands to use it, px. */
+const SPOT_REACH = 12;
+/** How far your feet may be from a stall's street, px. */
+const SPOT_STEP = 2;
+/** How near the far gate's middle counts as there, px. */
+const GATE_REACH = 20;
+export const LEAVE_FRAMES = 600;
+const LEAVE_ALL_FRAMES = 60;
+/** The daruma watches this long once it turns round; a racer who moves
+ *  after the first DARUMA_GRACE frames of it goes back to the post. */
+export const DARUMA_WATCH = 80;
+export const DARUMA_GRACE = 10;
+/** Its back is turned (it chants) DARUMA_CHANT frames, and up to
+ *  DARUMA_CHANT_SPAN more, picked with the game's dice. */
+const DARUMA_CHANT = 70;
+const DARUMA_CHANT_SPAN = 110;
+/** A racer this near the daruma's middle (either side) has reached it, px. */
+const DARUMA_REACH = 10;
+/** The daruma's height, px: feet above its head don't touch it. */
+export const DARUMA_H = 30;
+/** A racer this far behind the start post has left the race, px. */
+const RACE_LEAVE = 24;
+
+function tell(p: LrPlayer, note: number, n = 0): void {
+  p.note = note;
+  p.noteN = n;
+  p.noteT = NOTE_FRAMES;
+}
+
+/** Pay `price` from the purse, or say how much it takes. */
+function pay(p: LrPlayer, price: number): boolean {
+  if (p.purse < price) {
+    tell(p, LR_NOTE.need, price);
+    cue('nope', p.x);
+    return false;
+  }
+  p.purse -= price;
+  return true;
+}
+
+/** UP at a stall: the nearest one within reach, standing on the street in
+ *  front of it (not on a roof above it), if any. */
+function useSpot(s: LrState, seat: number): void {
+  const lv = levelOf(s);
+  if (lv.spots.length === 0) return;
+  const p = s.players[seat]!;
+  const mid = (p.x + (PLAYER_W >> 1)) >> 4;
+  const feet = (p.y + PLAYER_H) >> 4;
+  let spot: LrSpot | null = null;
+  for (const sp of lv.spots) {
+    if (Math.abs(feet - sp.y) > SPOT_STEP) continue;
+    const d = Math.abs(sp.x - mid);
+    if (d <= SPOT_REACH && (!spot || d < Math.abs(spot.x - mid))) spot = sp;
+  }
+  if (!spot) return;
+  if (spot.kind === 'gear') buyGear(s, seat, spot.gear);
+  else if (spot.kind === 'tea') drinkTea(p);
+  else if (spot.kind === 'fortune') drawFortune(s, seat);
+  else joinRace(s, seat);
+}
+
+/** The Outfitter: on in a puff of smoke, ninja style. */
+function buyGear(s: LrState, seat: number, bit: number): void {
+  const p = s.players[seat]!;
+  const id = gearOfBit(bit);
+  if (!id) return;
+  if (p.gear & bit) {
+    tell(p, LR_NOTE.yours);
+    cue('nope', p.x);
+    return;
+  }
+  if (!pay(p, LR_GEAR[id].price)) return;
+  p.gear |= bit;
+  tell(p, LR_NOTE.bought, bit);
+  addPuff(s, p, seat);
+  cue('buy', p.x);
+}
+
+/** The tea house: tea and dango, hearts back. */
+function drinkTea(p: LrPlayer): void {
+  if (p.hp >= MAX_HP) {
+    tell(p, LR_NOTE.full);
+    cue('nope', p.x);
+    return;
+  }
+  if (!pay(p, TEA_PRICE)) return;
+  p.hp = MAX_HP;
+  tell(p, LR_NOTE.tea);
+  cue('heal', p.x);
+}
+
+/** The fortune stand: a slip drawn with the game's dice, so every copy
+ *  draws the same one. One in eight a great blessing (mon back and more),
+ *  two a blessing, three a small one, two a curse. */
+function drawFortune(s: LrState, seat: number): void {
+  const p = s.players[seat]!;
+  if (!pay(p, FORTUNE_PRICE)) return;
+  const draw = nextRandom(s) % 8;
+  if (draw === 0) {
+    p.purse = Math.min(PURSE_MAX, p.purse + FORTUNE_GREAT);
+    tell(p, LR_NOTE.great, FORTUNE_GREAT);
+    cue('win', p.x);
+  } else if (draw < 3) {
+    p.score += FORTUNE_BLESSING;
+    tell(p, LR_NOTE.blessing, FORTUNE_BLESSING);
+    cue('bonus', p.x);
+  } else if (draw < 6) {
+    p.score += FORTUNE_SMALL;
+    tell(p, LR_NOTE.small, FORTUNE_SMALL);
+    cue('coin', p.x);
+  } else {
+    tell(p, LR_NOTE.curse);
+    cue('nope', p.x);
+  }
+}
+
+/** The Daruma Dash's start post: in the race (the daruma starts chanting
+ *  if nobody was in it). */
+function joinRace(s: LrState, seat: number): void {
+  const p = s.players[seat]!;
+  const t = s.town;
+  const bit = 1 << seat;
+  if (t.won & bit) {
+    tell(p, LR_NOTE.wonAlready);
+    cue('nope', p.x);
+    return;
+  }
+  if (t.racing & bit) return;
+  if (t.racing === 0) {
+    t.watch = false;
+    t.darT = DARUMA_CHANT + (nextRandom(s) % DARUMA_CHANT_SPAN);
+  }
+  t.racing |= bit;
+  tell(p, LR_NOTE.dash);
+  cue('turn', p.x);
+}
+
+/**
+ * The Daruma Dash, red light and green light: while the daruma's back is
+ * turned the racers run at it; when it turns round, anyone it sees moving
+ * (walking or in the air) after a moment's grace goes back to the start
+ * post. The first touch wins RACE_PRIZE mon, once a visit for each player.
+ */
+function stepDaruma(s: LrState, lv: LrLevel): void {
+  const course = lv.course;
+  if (!course) return;
+  const t = s.town;
+  for (let seat = 0; seat < LR_SEATS; seat++) {
+    const bit = 1 << seat;
+    if (!(t.racing & bit)) continue;
+    const p = s.players[seat]!;
+    // Out of the race: gone from the seat, or walked back behind the post.
+    if (!isUp(p) || ((p.x + (PLAYER_W >> 1)) >> 4) < course.start - RACE_LEAVE) t.racing &= ~bit;
+  }
+  if (t.racing === 0) {
+    t.watch = false;
+    t.darT = 0;
+    return;
+  }
+  if (t.darT > 0) t.darT--;
+  if (t.darT === 0) {
+    t.watch = !t.watch;
+    t.darT = t.watch ? DARUMA_WATCH : DARUMA_CHANT + (nextRandom(s) % DARUMA_CHANT_SPAN);
+    if (t.watch) cue('turn', course.end * SUB);
+  }
+  for (let seat = 0; seat < LR_SEATS; seat++) {
+    const bit = 1 << seat;
+    if (!(t.racing & bit)) continue;
+    const p = s.players[seat]!;
+    // Seen moving (walking, or in the air) once the grace is up: back to
+    // the start post, even with a hand out to the daruma.
+    if (t.watch && t.darT <= DARUMA_WATCH - DARUMA_GRACE && (p.vx !== 0 || !p.ground)) {
+      const spot = safeSpot(lv, course.start);
+      p.x = spot.x;
+      p.y = spot.y;
+      p.vx = 0;
+      p.vy = 0;
+      p.ground = true;
+      p.swing = 0;
+      addPuff(s, p, seat);
+      tell(p, LR_NOTE.caught);
+      cue('caught', p.x);
+      continue;
+    }
+    // A touch: beside it, and low enough to touch it (over its head, or
+    // landing past it, doesn't count).
+    if (Math.abs(((p.x + (PLAYER_W >> 1)) >> 4) - course.end) <= DARUMA_REACH && p.y + PLAYER_H > STREET_Y - DARUMA_H * SUB) {
+      t.racing &= ~bit;
+      t.won |= bit;
+      p.purse = Math.min(PURSE_MAX, p.purse + RACE_PRIZE);
+      p.score += RACE_POINTS;
+      addPop(s, p.x + (PLAYER_W >> 1), p.y, RACE_POINTS, seat);
+      tell(p, LR_NOTE.winner, RACE_PRIZE);
+      cue('win', p.x);
+    }
+  }
+}
+
+/** A town's frame: the race, then the far gate. */
+function stepTown(s: LrState, lv: LrLevel): void {
+  stepDaruma(s, lv);
+  const t = s.town;
+  const gateX = lv.gateCol * LR_TILE + (LR_TILE >> 1);
+  const there = (p: LrPlayer): boolean => isUp(p) && ((p.x + (PLAYER_W >> 1)) >> 4) >= gateX - GATE_REACH;
+  if (t.leave < 0) {
+    if (s.players.some(there)) {
+      t.leave = LEAVE_FRAMES;
+      cue('gate', gateX * SUB);
+    }
+    return;
+  }
+  const up = s.players.filter(isUp);
+  if (up.length > 0 && up.every(there)) t.leave = Math.min(t.leave, LEAVE_ALL_FRAMES);
+  if (--t.leave <= 0) nextStage(s);
+}
+
 // ── The frame ────────────────────────────────────────────────────────────────
 
 /** Everyone at the start of the next stage, scores kept: after the last,
@@ -1711,7 +2163,8 @@ function nextStage(s: LrState): void {
   }
 }
 
-/** Everyone at the start of `stage`, scores kept. */
+/** Everyone at the start of `stage`, scores, purses, gear and hearts kept
+ *  (a knocked-out player comes back with all their hearts). */
 function startStage(s: LrState, stage: number): void {
   s.stage = stage;
   const lv = levelOf(s);
@@ -1724,10 +2177,12 @@ function startStage(s: LrState, stage: number): void {
   s.puffs = [];
   s.boss = newBoss(lv);
   s.shots = [];
+  s.town = newTown();
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     if (!p.on) continue;
-    p.hp = MAX_HP;
+    // Hearts carry on, so a rice ball, the tea house and the bath count.
+    if (p.ko > 0 || p.hp <= 0) p.hp = MAX_HP;
     p.ko = 0;
     p.hurt = RESPAWN_SAFE;
     p.face = 1;
@@ -1790,12 +2245,17 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   touchEnemies(s);
   touchBoss(s);
   collectItems(s);
+  ageDrops(s);
   if (s.enemies.length > 0 && s.enemies.every((e) => e.gone)) s.enemies = [];
   else if (s.frame % 600 === 0) s.enemies = s.enemies.filter((e) => !e.gone);
 
+  if (s.intro > 0) s.intro--;
+  if (lv.kind === 'town') {
+    stepTown(s, lv);
+    return;
+  }
   // Through the stage's gate, once its guardian is gone and the gate is open:
   // the stage is cleared.
-  if (s.intro > 0) s.intro--;
   const gateX = (lv.gateCol * TILE_SUB) + (TILE_SUB >> 1);
   if (s.boss.stage === 'done' && s.boss.t === 0 && s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= gateX)) {
     s.phase = 'clear';
@@ -1836,7 +2296,13 @@ function isPlayer(v: unknown): v is LrPlayer {
     && isInt(v.swing, 0, SWING_FRAMES)
     && isInt(v.cool, 0, 0xff) && isInt(v.ko, 0, 0xffff) && isInt(v.away, 0, 0xffff) && isInt(v.drop, 0, 0xff)
     && isInt(v.step, 0, 0x7fffffff) && isInt(v.score, 0, Number.MAX_SAFE_INTEGER) && isInt(v.pad, 0, 0xff)
-    && isInt(v.tag, 0, TAG_FRAMES);
+    && isInt(v.tag, 0, TAG_FRAMES) && isInt(v.purse, 0, PURSE_MAX) && isInt(v.gear, 0, GEAR_ALL)
+    && isInt(v.note, 0, NOTE_LAST) && isInt(v.noteN, 0, 0xffff) && isInt(v.noteT, 0, NOTE_FRAMES);
+}
+
+function isTown(v: unknown): v is LrTown {
+  return isObj(v) && isInt(v.leave, -1, LEAVE_FRAMES) && isInt(v.darT, 0, Math.max(DARUMA_WATCH, DARUMA_CHANT + DARUMA_CHANT_SPAN))
+    && isBool(v.watch) && isInt(v.racing, 0, (1 << LR_SEATS) - 1) && isInt(v.won, 0, (1 << LR_SEATS) - 1);
 }
 
 function isEnemy(v: unknown): v is LrEnemy {
@@ -1848,7 +2314,8 @@ function isEnemy(v: unknown): v is LrEnemy {
 }
 
 function isItem(v: unknown): v is LrItem {
-  return isObj(v) && (v.kind === 'coin' || v.kind === 'rice') && isInt(v.x) && isInt(v.y) && isBool(v.taken);
+  return isObj(v) && (v.kind === 'coin' || v.kind === 'rice') && isInt(v.x) && isInt(v.y) && isBool(v.taken)
+    && (v.t === undefined || (v.kind === 'coin' && isInt(v.t, 1, COIN_WAIT_FRAMES)));
 }
 
 function isPuff(v: unknown): v is LrPuff {
@@ -1903,6 +2370,7 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   const lv = LR_STAGES[s.stage as number]!;
   if (!Array.isArray(s.players) || s.players.length !== LR_SEATS || !s.players.every(isPlayer)) return null;
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
-  if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss) || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
+  if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss ?? 'lantern') || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
+  if (!isTown(s.town)) return null;
   return s as unknown as LrState;
 }

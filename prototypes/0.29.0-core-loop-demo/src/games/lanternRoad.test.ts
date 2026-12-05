@@ -10,6 +10,9 @@ import { bot } from './lanternRoadBotKit';
 
 /** Stage 1, the festival street, and the numbers the tests used to import. */
 const ROAD = LR_STAGES[0]!;
+/** Where the post town and the river are in the run. */
+const TOWN_AT = LR_STAGES.findIndex((lv) => lv.id === 'post-town');
+const RIVER_AT = LR_STAGES.findIndex((lv) => lv.id === 'river');
 const LR_MAP = ROAD.map;
 const LR_COLS = ROAD.cols;
 const LR_LEVEL_W = ROAD.w;
@@ -255,10 +258,11 @@ describe('the gate', () => {
     expect(s.boss.stage).not.toBe('done');
   });
 
-  it('clears the road, holds the card, then goes on to the river with scores kept', () => {
+  it('clears the road, holds the card, then goes on to the post town with scores and hearts kept', () => {
     const s = quiet();
     run(s, 2, () => only(0));
     const p = s.players[0]!;
+    p.hp = 1;
     s.boss.stage = 'done';
     s.cam = LR_LEVEL_W - LR_VIEW_W;
     p.x = (LR_GATE_COL - 1) * LR_TILE * SUB;
@@ -269,17 +273,19 @@ describe('the gate', () => {
     expect(score).toBeGreaterThanOrEqual(1000);
     run(s, CLEAR_FRAMES, () => only(0));
     expect(s.phase).toBe('play');
-    expect(s.stage).toBe(1);
-    expect(levelOf(s).id).toBe('river');
+    expect(s.stage).toBe(TOWN_AT);
+    expect(levelOf(s).id).toBe('post-town');
+    expect(levelOf(s).kind).toBe('town');
     expect(s.laps).toBe(0);
-    // The river's card is still up (the boat waits for it), so the picture hasn't moved.
     expect(s.intro).toBeGreaterThan(0);
     expect(s.cam).toBe(0);
     expect(p.score).toBe(score);
-    // On the boat's deck, and its guardian waits in the pool.
-    expect(p.y + LR_PLAYER_H).toBe(raftsOf(s)[0]!.y);
-    expect(s.boss.kind).toBe('catfish');
+    // Hearts carry on: the town's tea house is where they come back.
+    expect(p.hp).toBe(1);
+    // No yokai and nobody guarding the far gate.
+    expect(s.enemies).toEqual([]);
     expect(s.boss.stage).toBe('wait');
+    expect(s.town.leave).toBe(-1);
   });
 
   it('after the last stage, the first again, a lap on', () => {
@@ -476,7 +482,7 @@ describe('the Great Lantern', () => {
 
 /** The river with nothing in it but the boat, past its card. */
 const calmRiver = (seed = 1): LrState => {
-  const s = createLanternRoad(seed, 1);
+  const s = createLanternRoad(seed, RIVER_AT);
   s.enemies = [];
   s.items = [];
   s.intro = 0;
@@ -486,7 +492,7 @@ const deck = (s: LrState) => raftsOf(s)[0]!;
 
 describe('the river', () => {
   it('starts everyone on the boat, which waits for the card, then moves with the picture', () => {
-    const s = createLanternRoad(1, 1);
+    const s = createLanternRoad(1, RIVER_AT);
     s.enemies = [];
     run(s, 2, () => only(0));
     const p = s.players[0]!;
@@ -607,7 +613,7 @@ describe('the river', () => {
     p.hurt = 9999;
     const d = deck(s);
     // A kappa in the water just ahead of the player.
-    const fresh = createLanternRoad(1, 1).enemies.find((e) => e.kind === 'kappa')!;
+    const fresh = createLanternRoad(1, RIVER_AT).enemies.find((e) => e.kind === 'kappa')!;
     const k = { ...fresh, x: p.x + 60 * SUB, t: 0 };
     s.enemies = [k];
     expect(k.wet).toBe(true);
@@ -638,7 +644,7 @@ describe('the river', () => {
     run(s, 2, () => only(0));
     const p = s.players[0]!;
     p.hurt = 9999;
-    const fresh = createLanternRoad(1, 1).enemies.find((e) => e.kind === 'carp')!;
+    const fresh = createLanternRoad(1, RIVER_AT).enemies.find((e) => e.kind === 'carp')!;
     const c = { ...fresh, x: p.x + 30 * SUB, t: WET_WAIT };
     s.enemies = [c];
     stepLanternRoad(s, only(0));
@@ -689,7 +695,7 @@ describe('the River Lord', () => {
 
   it('comes up out of the pool once the picture gets there, and the yokai flee', () => {
     const s = pool();
-    const e = createLanternRoad(1, 1).enemies[0]!;
+    const e = createLanternRoad(1, RIVER_AT).enemies[0]!;
     s.enemies = [{ ...e, x: (s.cam + 100) * SUB }];
     stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
     expect(s.boss.stage).toBe('enter');
@@ -890,7 +896,7 @@ describe('a whole game', () => {
   });
 
   it('four bots ride the river, beat the River Lord and land at the gate', () => {
-    const s = createLanternRoad(42, 1);
+    const s = createLanternRoad(42, RIVER_AT);
     expect(levelOf(s).id).toBe('river');
     let f = 0;
     while (s.phase === 'play' && f < 60 * 60 * 6) {
@@ -904,7 +910,7 @@ describe('a whole game', () => {
   });
 
   it('one bot alone can ride the river too', () => {
-    const s = createLanternRoad(9, 1);
+    const s = createLanternRoad(9, RIVER_AT);
     let f = 0;
     while (s.phase === 'play' && f < 60 * 60 * 8) {
       const frame = f;
@@ -947,8 +953,8 @@ describe('a whole game', () => {
 
   it('on the river too: the same pads give the same ride, and a save mid-river carries on exactly', () => {
     const pads = (s: LrState, f: number) => [0, 1, 2, 3].map((seat) => (f > seat * 90 ? bot(s, seat, f) : 0));
-    const a = createLanternRoad(11, 1);
-    const b = createLanternRoad(11, 1);
+    const a = createLanternRoad(11, RIVER_AT);
+    const b = createLanternRoad(11, RIVER_AT);
     for (let f = 0; f < 2000; f++) {
       stepLanternRoad(a, pads(a, f));
       stepLanternRoad(b, pads(b, f));
@@ -1107,7 +1113,7 @@ describe('cues', () => {
     expect(t.phase).toBe('clear');
   });
 
-  it('leave the state exactly as it is without them, through the Great Lantern, the card and onto the river', () => {
+  it('leave the state exactly as it is without them, through the Great Lantern, the card and into the post town', () => {
     const silent = createLanternRoad(7);
     const heard = createLanternRoad(7);
     const cues: LrCue[] = [];
@@ -1125,7 +1131,7 @@ describe('cues', () => {
       if (cleared < 0 && silent.phase === 'clear') cleared = f;
     }
     expect(cleared).toBeGreaterThan(0);
-    expect(silent.stage).toBe(1);
+    expect(silent.stage).toBe(TOWN_AT);
     expect(silent.players[3]!.on).toBe(true);
     expect(JSON.stringify(heard)).toBe(JSON.stringify(silent));
     const seen = new Set<string>(cues.map((c) => c.kind));

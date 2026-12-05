@@ -170,6 +170,23 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
     ],
     [tri(587, 587, 40, 0.12)],
   ],
+  // D6 A6, then D7 sparkling: the Outfitter's till.
+  buy: [
+    [pulse(1175, 1175, 3, 0.13, 0.5, 'hold'), pulse(1760, 1760, 3, 0.13, 0.5, 'hold'), pulse(2349, 2349, 14, 0.12, 0.5, 'fade', [0, 7, 12])],
+    [noise(12000, 9000, 6, 0.06)],
+  ],
+  // Two low notes: not enough mon, or nothing doing.
+  nope: [[pulse(220, 220, 6, 0.12, 0.5, 'hold'), pulse(165, 165, 10, 0.12, 0.5)]],
+  // Iron ringing as the helmet takes the blow.
+  clang: [[pulse(1900, 1500, 18, 0.14, 0.125, 'flutter')], [noise(12000, 4000, 8, 0.14)]],
+  // A wood block: the daruma turns round (and a racer is off).
+  turn: [[tri(1000, 800, 5, 0.25)], [noise(6000, 6000, 2, 0.08)]],
+  caught: [[pulse(660, 220, 18, 0.14, 0.25)], [noise(3000, 800, 10, 0.08)]],
+  // F5 A5 C6, then F6 sparkling: a race won, a great blessing.
+  win: [[
+    pulse(698, 698, 3, 0.13, 0.5, 'hold'), pulse(880, 880, 3, 0.13, 0.5, 'hold'), pulse(1047, 1047, 3, 0.13, 0.5, 'hold'),
+    pulse(1397, 1397, 20, 0.13, 0.5, 'fade', [0, 4, 7]),
+  ]],
   clear: [],
 };
 
@@ -242,10 +259,10 @@ export interface LrTune {
   tracks: readonly LrTrack[];
 }
 
-export type LrTuneId = 'road' | 'river' | 'boss' | 'clear';
+export type LrTuneId = 'road' | 'town' | 'river' | 'boss' | 'clear';
 
-/** Each stage's theme. */
-export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = { road: 'road', river: 'river' };
+/** Each stage's theme (and each town's). */
+export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = { road: 'road', 'post-town': 'town', river: 'river' };
 
 /** A noise track's notes. */
 export const LR_DRUMS = { kick: 1, snare: 2, hat: 3 } as const;
@@ -274,6 +291,11 @@ const ripple = (root: number, third: number, fifth: number): Notes => eighths(ro
 const sway = (root: number): Notes => bar([root, 6], [root + 7, 6]);
 const ROW = eighths(K, H, H, S, H, H);
 const ROW_FILL = eighths(K, H, S, K, S, S);
+/** A bar of a koto's slow rolls: two chords, each up from its root. */
+const roll = (a: number, b: number, c: number): Notes => bar([a, 1], [b, 1], [c, 6], [a, 1], [b, 1], [c, 6]);
+/** A bar of the bass in halves: the root, then its fifth. */
+const halves = (root: number): Notes => bar([root, 8], [root + 7, 8]);
+const STROLL = eighths(K, 0, H, 0, 0, 0, H, 0);
 
 // D minor pentatonic with the festival's flattened second and sixth where
 // the Great Lantern wants them. D4 = 62.
@@ -326,6 +348,45 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       {
         wave: 'noise', vol: 0.07,
         notes: [...BEAT, ...BEAT, ...BEAT, ...FILL, ...BEAT, ...BEAT, ...BEAT, ...FILL],
+      },
+    ],
+  },
+  // The post town at night: slow, plucked, the stalls open. D minor
+  // pentatonic over Dm, F, C, Dm, Bb, C, Gm, Dm.
+  town: {
+    step: 7,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.09,
+        notes: [
+          ...bar([74, 2], [0, 2], [72, 2], [69, 2], [67, 4], [69, 4]),
+          ...bar([72, 2], [0, 2], [69, 2], [67, 2], [65, 8]),
+          ...bar([67, 2], [0, 2], [69, 2], [72, 2], [74, 4], [77, 4]),
+          ...bar([74, 2], [72, 2], [69, 4], [0, 8]),
+          ...bar([77, 2], [0, 2], [79, 2], [77, 2], [74, 4], [72, 4]),
+          ...bar([74, 2], [0, 2], [72, 2], [69, 2], [67, 8]),
+          ...bar([65, 2], [67, 2], [69, 2], [72, 2], [69, 4], [67, 4]),
+          ...bar([62, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.25, vol: 0.04,
+        notes: [
+          ...roll(62, 65, 69), ...roll(60, 65, 69), ...roll(60, 64, 67), ...roll(62, 65, 69),
+          ...roll(58, 62, 65), ...roll(60, 64, 67), ...roll(55, 58, 62), ...roll(62, 65, 69),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.12,
+        notes: [
+          ...halves(38), ...halves(41), ...halves(36), ...halves(38), ...halves(34), ...halves(36), ...halves(43), ...halves(38),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.05,
+        notes: [...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL],
       },
     ],
   },
