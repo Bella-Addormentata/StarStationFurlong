@@ -1018,7 +1018,10 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     e.vy = Math.min(FALL_MAX, e.vy + CARP_GRAVITY);
     e.x += e.vx;
     e.y += e.vy;
-    if (e.vy > 0 && e.y >= e.homeY) backInWater(e);
+    if (e.vy > 0 && e.y >= e.homeY) {
+      backInWater(e);
+      cue('splash', e.x);
+    }
     return;
   }
 
