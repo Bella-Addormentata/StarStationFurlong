@@ -6,9 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  BOSS_DYING_FRAMES, BOSS_PURSE, DARUMA_GRACE, DARUMA_WATCH, FORTUNE_PRICE, LEAVE_FRAMES, LR_AWAY_FRAMES, LR_GEAR,
+  BOSS_DYING_FRAMES, BOSS_PURSE, COIN_WAIT_FRAMES, DARUMA_GRACE, DARUMA_WATCH, FORTUNE_PRICE, LEAVE_FRAMES, LR_AWAY_FRAMES, LR_GEAR,
   LR_GEAR_IDS, LR_NOTE, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, NOTE_FRAMES, PAD_B,
-  PAD_PRESENT, PAD_RIGHT, PAD_UP, PURSE_MAX, RACE_PRIZE, SUB, TEA_PRICE, bossBox, createLanternRoad, enemyBox, levelOf,
+  PAD_A, PAD_PRESENT, PAD_RIGHT, PAD_UP, PURSE_MAX, RACE_PRIZE, SUB, TEA_PRICE, bossBox, createLanternRoad, enemyBox, levelOf,
   noteText, restoreLanternRoad, staffBox, stepLanternRoad, type LrCue, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
@@ -88,12 +88,13 @@ describe('the post town', () => {
 });
 
 describe('the purse', () => {
-  it('fills with coins as the score does, two a coin with the lucky charm, up to its top', () => {
+  it('fills with coins as the score does, a mon a coin, up to its top', () => {
     for (const charm of [false, true]) {
       const s = createLanternRoad(1);
       s.enemies = [];
       run(s, 2, () => only(0));
       const p = s.players[0]!;
+      // The charm brings more coins, not more mon a coin.
       if (charm) p.gear = LR_GEAR.charm.bit;
       const coin = s.items.find((it) => it.kind === 'coin')!;
       p.x = coin.x - LR_PLAYER_W / 2;
@@ -101,7 +102,7 @@ describe('the purse', () => {
       s.cam = Math.max(0, (coin.x >> 4) - LR_VIEW_W / 2);
       run(s, 1, () => only(0));
       expect(coin.taken).toBe(true);
-      expect(p.purse).toBe(charm ? 2 : 1);
+      expect(p.purse).toBe(1);
       expect(p.score).toBe(50);
     }
     const s = createLanternRoad(1);
@@ -282,6 +283,109 @@ describe('the gear', () => {
     expect(plain.vx).toBe(24);
     expect(fast.vx).toBe(32);
     expect(fast.d).toBeGreaterThan(plain.d * 1.25);
+  });
+
+  it('the wind sandals jump higher', () => {
+    const jumped = (sandals: boolean) => {
+      const s = createLanternRoad(1);
+      s.enemies = [];
+      run(s, 60, () => only(0));
+      const p = s.players[0]!;
+      if (sandals) p.gear = LR_GEAR.sandals.bit;
+      const y0 = p.y;
+      let top = p.y;
+      for (let f = 0; f < 60; f++) {
+        stepLanternRoad(s, only(PAD_A));
+        top = Math.min(top, p.y);
+      }
+      return (y0 - top) / SUB;
+    };
+    const plain = jumped(false);
+    const high = jumped(true);
+    expect(plain).toBeGreaterThan(50);
+    expect(high - plain).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('coins the yokai drop', () => {
+  /** An oni with one hit left in front of player 0, on the road. */
+  function facingOni(seed: number, charm: boolean): LrState {
+    const s = createLanternRoad(seed);
+    s.enemies = [];
+    s.items = [];
+    run(s, 60, () => only(0));
+    const p = s.players[0]!;
+    if (charm) p.gear = LR_GEAR.charm.bit;
+    p.hurt = 9999;
+    p.face = 1;
+    const box = enemyBox('oni');
+    s.enemies = [{
+      kind: 'oni', x: p.x + LR_PLAYER_W + 4 * SUB, y: p.y + LR_PLAYER_H - box.h, vx: 0, vy: 0, face: -1, ground: true,
+      hp: 1, stun: 0, dying: 0, gone: false, t: 0, homeY: 0, wet: false,
+    }];
+    return s;
+  }
+  /** Beat it with the staff: did it drop a coin? */
+  function drops(seed: number, charm: boolean): boolean {
+    const s = facingOni(seed, charm);
+    run(s, 12, (f) => only(f === 0 ? PAD_B : 0));
+    expect(s.enemies[0]!.dying > 0 || s.enemies.length === 0).toBe(true);
+    return s.items.some((it) => it.kind === 'coin' && it.t !== undefined);
+  }
+
+  it('one beaten yokai in four drops a coin, one in two for the lucky charm, the same on every copy', () => {
+    let plain = 0;
+    let lucky = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const a = drops(seed, false);
+      expect(drops(seed, false)).toBe(a);
+      if (a) plain++;
+      if (drops(seed, true)) lucky++;
+    }
+    expect(plain).toBeGreaterThan(30);
+    expect(plain).toBeLessThan(70);
+    expect(lucky).toBeGreaterThan(80);
+    expect(lucky).toBeLessThan(120);
+  });
+
+  it('is a mon and fifty points to whoever takes it; left alone it goes after a while', () => {
+    const s = facingOni(1, false);
+    s.enemies = [];
+    const p = s.players[0]!;
+    const here = { kind: 'coin' as const, x: p.x + LR_PLAYER_W / 2, y: p.y + LR_PLAYER_H / 2, taken: false, t: COIN_WAIT_FRAMES };
+    const far = { ...here, x: here.x + 200 * SUB, y: here.y - 60 * SUB };
+    s.items = [here, far];
+    run(s, 1, () => only(0));
+    expect([p.purse, p.score]).toEqual([1, 50]);
+    expect(s.items).toEqual([far]);
+    run(s, COIN_WAIT_FRAMES, () => only(0));
+    expect(s.items).toEqual([]);
+  });
+
+  it('no more than eight wait about at once', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = facingOni(seed, true);
+      const p = s.players[0]!;
+      s.items = Array.from({ length: 8 }, (_, k) => ({
+        kind: 'coin' as const, x: p.x - (40 + k * 12) * SUB, y: p.y - 60 * SUB, taken: false, t: COIN_WAIT_FRAMES,
+      }));
+      run(s, 12, (f) => only(f === 0 ? PAD_B : 0));
+      expect(s.items.length).toBe(8);
+    }
+  });
+
+  it('a save while a dropped coin waits carries on exactly, and one waiting too long is refused', () => {
+    const s = facingOni(3, true);
+    const p = s.players[0]!;
+    s.items = [{ kind: 'coin', x: p.x + 120 * SUB, y: p.y, taken: false, t: 100 }];
+    const raw = JSON.parse(JSON.stringify(s));
+    const copy = restoreLanternRoad(raw)!;
+    expect(copy).not.toBeNull();
+    run(s, 200, (f) => only(f % 40 === 0 ? PAD_B : PAD_RIGHT));
+    run(copy, 200, (f) => only(f % 40 === 0 ? PAD_B : PAD_RIGHT));
+    expect(JSON.stringify(copy)).toBe(JSON.stringify(s));
+    expect(restoreLanternRoad({ ...raw, items: [{ ...raw.items[0], t: COIN_WAIT_FRAMES + 1 }] })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, items: [{ ...raw.items[0], kind: 'rice' }] })).toBeNull();
   });
 });
 

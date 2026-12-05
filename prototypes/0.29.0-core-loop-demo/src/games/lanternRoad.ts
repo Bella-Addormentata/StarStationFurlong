@@ -36,10 +36,11 @@
  *
  * THE TOWNS between some stages have no yokai and no boss: stalls to walk
  * up to (UP buys or plays), townsfolk, and a far gate the group goes on by.
- * Coins fill each player's PURSE as well as their score; the purse buys
- * gear at the Outfitter that shows on the ninja who wears it (an iron
- * helmet that takes one hit, a longer staff, faster sandals, a charm that
- * doubles coins) and is kept until they step away from the cabinet.
+ * Coins fill each player's PURSE as well as their score (and beaten yokai
+ * sometimes drop one); the purse buys gear at the Outfitter that shows on
+ * the ninja who wears it (an iron helmet that takes one hit, a longer
+ * staff, sandals that walk faster and jump higher, a charm that makes the
+ * yokai drop more coins) and is kept until they step away from the cabinet.
  *
  * THE SOUND is not part of the state. A frame can be stepped with a list to
  * collect its CUES on (a jump, a coin, the Great Lantern landing: LrCue),
@@ -88,6 +89,8 @@ const GRAVITY = 4;
 const FALL_MAX = 80;
 /** Jump speed: about 55 px high, three and a half tiles. */
 const JUMP = 84;
+/** In the wind sandals (LR_GEAR.sandals): about 66 px high. */
+const JUMP_HIGH = 92;
 /** Let go of A while still rising faster than this and the jump is cut. */
 const JUMP_CUT = 28;
 /** The staff's swing, its reach, and the frames it can hit in. */
@@ -262,9 +265,9 @@ export const LR_GEAR: Readonly<Record<LrGearId, { bit: number; price: number; na
   helmet: { bit: 1, price: 6, name: 'IRON HELMET' },
   /** Reaches further, iron-tipped. */
   staff: { bit: 2, price: 10, name: 'LONG STAFF' },
-  /** Faster on foot. */
+  /** Faster on foot, and higher jumps. */
   sandals: { bit: 4, price: 8, name: 'WIND SANDALS' },
-  /** Every coin is two in the purse. */
+  /** The yokai its wearer beats drop a coin more often. */
   charm: { bit: 8, price: 5, name: 'LUCKY CHARM' },
 };
 export const LR_GEAR_IDS: readonly LrGearId[] = ['helmet', 'staff', 'sandals', 'charm'];
@@ -420,6 +423,9 @@ export interface LrItem {
   x: number;
   y: number;
   taken: boolean;
+  /** A coin a beaten yokai dropped: frames left before it goes (absent
+   *  for the map's own items, which stay until taken). */
+  t?: number;
 }
 
 /** A score rising off whatever earned it. */
@@ -1003,7 +1009,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
       p.ground = false;
       cue('drop', p.x);
     } else {
-      p.vy = -JUMP;
+      p.vy = -(p.gear & LR_GEAR.sandals.bit ? JUMP_HIGH : JUMP);
       p.ground = false;
       cue('jump', p.x);
     }
@@ -1313,9 +1319,41 @@ function hitEnemies(s: LrState): void {
         p.score += box.points;
         addPop(s, e.x + (box.w >> 1), e.y, box.points, seat);
         cue('beaten', e.x);
+        dropCoin(s, e, p);
       }
     }
   }
+}
+
+/** A beaten yokai drops a coin one time in DROP_ODDS, or in LUCKY_ODDS when
+ *  the player who beat it wears the lucky charm (the game's dice: every
+ *  copy drops the same coins). */
+const DROP_ODDS = 4;
+const LUCKY_ODDS = 2;
+/** Frames a dropped coin waits to be picked up (it blinks at the end). */
+export const COIN_WAIT_FRAMES = 360;
+/** Most dropped coins about at once. */
+const MAX_DROPS = 8;
+
+function dropCoin(s: LrState, e: LrEnemy, p: LrPlayer): void {
+  const odds = p.gear & LR_GEAR.charm.bit ? LUCKY_ODDS : DROP_ODDS;
+  if (nextRandom(s) % odds !== 0) return;
+  let about = 0;
+  for (const it of s.items) if (it.t !== undefined) about++;
+  if (about >= MAX_DROPS) return;
+  const box = ENEMY_BOX[e.kind];
+  s.items.push({ kind: 'coin', x: e.x + (box.w >> 1), y: e.y + (box.h >> 1), taken: false, t: COIN_WAIT_FRAMES });
+}
+
+/** Dropped coins wait their while; taken or gone, they leave the list. */
+function ageDrops(s: LrState): void {
+  let done = false;
+  for (const it of s.items) {
+    if (it.t === undefined) continue;
+    it.t--;
+    if (it.t <= 0 || it.taken) done = true;
+  }
+  if (done) s.items = s.items.filter((it) => it.t === undefined || (it.t > 0 && !it.taken));
 }
 
 function touchEnemies(s: LrState): void {
@@ -1341,7 +1379,7 @@ function collectItems(s: LrState): void {
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, it.x - r, it.y - r, r * 2, r * 2)) continue;
       it.taken = true;
       if (it.kind === 'coin') {
-        p.purse = Math.min(PURSE_MAX, p.purse + (p.gear & LR_GEAR.charm.bit ? 2 : 1));
+        p.purse = Math.min(PURSE_MAX, p.purse + 1);
         p.score += 50;
         addPop(s, it.x, it.y - r, 50, seat);
         cue('coin', it.x);
@@ -2185,6 +2223,7 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   touchEnemies(s);
   touchBoss(s);
   collectItems(s);
+  ageDrops(s);
   if (s.enemies.length > 0 && s.enemies.every((e) => e.gone)) s.enemies = [];
   else if (s.frame % 600 === 0) s.enemies = s.enemies.filter((e) => !e.gone);
 
@@ -2253,7 +2292,8 @@ function isEnemy(v: unknown): v is LrEnemy {
 }
 
 function isItem(v: unknown): v is LrItem {
-  return isObj(v) && (v.kind === 'coin' || v.kind === 'rice') && isInt(v.x) && isInt(v.y) && isBool(v.taken);
+  return isObj(v) && (v.kind === 'coin' || v.kind === 'rice') && isInt(v.x) && isInt(v.y) && isBool(v.taken)
+    && (v.t === undefined || (v.kind === 'coin' && isInt(v.t, 1, COIN_WAIT_FRAMES)));
 }
 
 function isPuff(v: unknown): v is LrPuff {

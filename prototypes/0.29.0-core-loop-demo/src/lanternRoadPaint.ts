@@ -996,6 +996,8 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
 function drawItems(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
   for (const it of s.items) {
     if (it.taken) continue;
+    // A dropped coin blinks as its wait runs out.
+    if (it.t !== undefined && it.t < 90 && (it.t >> 3) & 1) continue;
     const x = it.x / SUB - cam;
     const y = it.y / SUB + Math.sin(s.frame / 12 + it.x) * 1.5;
     if (x < -10 || x > LR_VIEW_W + 10) continue;
