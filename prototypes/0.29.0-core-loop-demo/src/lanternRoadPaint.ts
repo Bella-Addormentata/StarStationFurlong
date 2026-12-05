@@ -812,13 +812,13 @@ export function noteLifts(s: LrState, cam: number, tagLift: readonly number[] = 
   return lifts;
 }
 
-/** Where the players' notes print this frame, for the townsfolk's bubbles
- *  to keep clear of. */
-function noteBoxes(s: LrState, cam: number, tagLift: readonly number[], lift: readonly number[]): Box[] {
-  const boxes: Box[] = [];
+/** Where each seat's note prints this frame (null: none), for the
+ *  townsfolk's bubbles and the score pops to keep clear of. */
+function noteBoxes(s: LrState, cam: number, tagLift: readonly number[], lift: readonly number[]): Array<Box | null> {
+  const boxes: Array<Box | null> = [];
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const at = lift[seat]! >= 0 ? noteSpot(s, seat, cam, tagLift[seat]!) : null;
-    if (at) boxes.push({ x: at.x - (at.w >> 1), y: at.y - lift[seat]! - 8, w: at.w, h: 10 });
+    boxes.push(at ? { x: at.x - (at.w >> 1), y: at.y - lift[seat]! - 8, w: at.w, h: 10 } : null);
   }
   return boxes;
 }
@@ -2475,10 +2475,15 @@ function drawHi(ctx: CanvasRenderingContext2D, s: LrState, hi: number): void {
     beaten && (s.frame >> 4) & 1 ? '#fff4e0' : '#ffd36a', 'center');
 }
 
-function drawPops(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
+function drawPops(ctx: CanvasRenderingContext2D, s: LrState, cam: number, notes: ReadonlyArray<Box | null> = []): void {
   for (const pop of s.pops) {
+    const x = pop.x / SUB - cam;
+    let y = pop.y / SUB;
+    // Rising through a note its player is being told: it goes over the note.
+    const note = notes[pop.seat];
+    if (note && x > note.x - 8 && x < note.x + note.w + 8 && y > note.y && y < note.y + note.h + 8) y = note.y - 1;
     ctx.globalAlpha = Math.min(1, pop.t / 12);
-    text(ctx, `+${pop.points}`, pop.x / SUB - cam, pop.y / SUB, 8, SEAT_COLOURS[pop.seat]!.light, 'center');
+    text(ctx, `+${pop.points}`, x, y, 8, SEAT_COLOURS[pop.seat]!.light, 'center');
   }
   ctx.globalAlpha = 1;
 }
@@ -2625,9 +2630,10 @@ export function paintLanternRoad(
   for (const sh of s.shots) if (sh.kind === 'fire') drawShot(ctx, sh, s, cam);
   drawPuffs(ctx, s, cam);
   const noteLift = noteLifts(s, cam, lifts);
-  if (town) drawTownTalk(ctx, s, lv, cam, noteBoxes(s, cam, lifts, noteLift));
+  const notes = noteBoxes(s, cam, lifts, noteLift);
+  if (town) drawTownTalk(ctx, s, lv, cam, notes.filter((b): b is Box => b !== null));
   for (let seat = 0; seat < LR_SEATS; seat++) drawNote(ctx, s, seat, cam, lifts[seat]!, noteLift[seat]!);
-  drawPops(ctx, s, cam);
+  drawPops(ctx, s, cam, notes);
   drawPanel(ctx, s);
   if (hud) drawHi(ctx, s, hud.hi);
   drawBossBar(ctx, s);
