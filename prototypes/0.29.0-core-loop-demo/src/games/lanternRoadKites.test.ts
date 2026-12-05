@@ -768,7 +768,9 @@ describe('a whole flight', () => {
     expect(s.stars.length).toBeGreaterThan(0);
     s.shots.push({ kind: 'gale', x: left(s) + 300 * SUB, y: 60 * SUB, vx: -40, vy: 0, t: GALE_FRAMES });
     const raw = JSON.parse(JSON.stringify(s));
-    const b = restoreLanternRoad(raw)!;
+    // (A restored state is the object it was given: run on a copy, so the
+    // refusals below patch the save as it was.)
+    const b = restoreLanternRoad(JSON.parse(JSON.stringify(raw)))!;
     expect(b).not.toBeNull();
     for (let f = 900; f < 1800; f++) {
       stepLanternRoad(s, [0, 1, 2, 3].map((seat) => (seat < 2 ? bot(s, seat, f) : 0)));
@@ -779,6 +781,10 @@ describe('a whole flight', () => {
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, t: KITE_STAR_FRAMES }] })).not.toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, t: KITE_STAR_FRAMES + 1 }] })).toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: Array.from({ length: LR_SEATS * KITE_STARS + 1 }, () => star) })).toBeNull();
+    // KITE_STARS a seat in the sky, no more.
+    const flock = (n: number, seat: number) => Array.from({ length: n }, () => ({ ...star, seat }));
+    expect(restoreLanternRoad({ ...raw, stars: [0, 1, 2, 3].flatMap((seat) => flock(KITE_STARS, seat)) })).not.toBeNull();
+    expect(restoreLanternRoad({ ...raw, stars: flock(KITE_STARS + 1, 2) })).toBeNull();
     const firing = (fire: number) => ({ ...raw, players: raw.players.map((p: object, k: number) => (k === 0 ? { ...p, fire } : p)) });
     expect(restoreLanternRoad(firing(KITE_FIRE))).not.toBeNull();
     expect(restoreLanternRoad(firing(KITE_FIRE + 1))).toBeNull();

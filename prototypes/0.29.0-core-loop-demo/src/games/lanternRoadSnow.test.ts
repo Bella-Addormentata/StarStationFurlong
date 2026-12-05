@@ -666,7 +666,9 @@ describe('a whole pass', () => {
     expect(s.stars).toHaveLength(1);
     s.gust = GUST_CALM + GUST_WARN + 5;
     const raw = JSON.parse(JSON.stringify(s));
-    const b = restoreLanternRoad(raw)!;
+    // (A restored state is the object it was given: run on a copy, so the
+    // refusals below patch the save as it was.)
+    const b = restoreLanternRoad(JSON.parse(JSON.stringify(raw)))!;
     expect(b).not.toBeNull();
     for (let f = 700; f < 1600; f++) {
       stepLanternRoad(s, [0, 1, 2, 3].map((seat) => (seat < 2 ? bot(s, seat, f) : 0)));
