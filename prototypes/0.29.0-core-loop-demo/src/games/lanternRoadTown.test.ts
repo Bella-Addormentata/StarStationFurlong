@@ -1,0 +1,493 @@
+/**
+ * 🏮🏘 Lantern Road's towns, purse and gear: Firefly Post Town between the
+ * road and the river, its stalls (the Outfitter, the tea house, the fortune
+ * stand), the Daruma Dash, its far gate, and the gear the Outfitter sells
+ * doing what it says on whoever wears it.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  BOSS_DYING_FRAMES, BOSS_PURSE, DARUMA_GRACE, DARUMA_WATCH, FORTUNE_PRICE, LEAVE_FRAMES, LR_AWAY_FRAMES, LR_GEAR,
+  LR_GEAR_IDS, LR_NOTE, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, NOTE_FRAMES, PAD_B,
+  PAD_PRESENT, PAD_RIGHT, PAD_UP, PURSE_MAX, RACE_PRIZE, SUB, TEA_PRICE, bossBox, createLanternRoad, enemyBox, levelOf,
+  noteText, restoreLanternRoad, staffBox, stepLanternRoad, type LrCue, type LrState,
+} from './lanternRoad';
+import { bot } from './lanternRoadBotKit';
+
+const TOWN_AT = LR_STAGES.findIndex((lv) => lv.id === 'post-town');
+const RIVER_AT = LR_STAGES.findIndex((lv) => lv.id === 'river');
+const TOWN = LR_STAGES[TOWN_AT]!;
+const STREET = (LR_ROWS - 2) * LR_TILE * SUB;
+
+const run = (s: LrState, frames: number, pads: (f: number) => readonly number[], cues?: LrCue[]) => {
+  for (let f = 0; f < frames; f++) stepLanternRoad(s, pads(f), cues);
+};
+const only = (pad: number) => [PAD_PRESENT | pad, 0, 0, 0];
+const seats = (n: number, pad = 0) => [0, 1, 2, 3].map((seat) => (seat < n ? PAD_PRESENT | pad : 0));
+
+/** The post town past its card, `n` players in it, its roof coins taken away. */
+function town(n = 1, seed = 1): LrState {
+  const s = createLanternRoad(seed, TOWN_AT);
+  s.items = [];
+  run(s, 2, () => seats(n));
+  s.intro = 0;
+  return s;
+}
+
+/** A player standing on the street with their middle at `x` (px), the
+ *  picture moved to show them. */
+function standAt(s: LrState, seat: number, x: number): void {
+  const lv = levelOf(s);
+  const p = s.players[seat]!;
+  p.x = x * SUB - LR_PLAYER_W / 2;
+  p.y = STREET - LR_PLAYER_H;
+  p.vx = 0;
+  p.vy = 0;
+  p.ground = true;
+  s.cam = Math.max(0, Math.min(lv.w - LR_VIEW_W, x - LR_VIEW_W / 2));
+}
+
+const spotOf = (kind: string, gear = 0) => TOWN.spots.find((sp) => sp.kind === kind && (gear === 0 || sp.gear === gear))!;
+
+/** Press UP once (and let go), returning the cues of the press. */
+function pressUp(s: LrState, seat = 0): LrCue[] {
+  const cues: LrCue[] = [];
+  const pads = [0, 1, 2, 3].map((k) => (s.players[k]!.on ? PAD_PRESENT : 0));
+  stepLanternRoad(s, pads.map((p, k) => (k === seat ? p | PAD_UP : p)), cues);
+  stepLanternRoad(s, pads, cues);
+  return cues;
+}
+const kinds = (cues: readonly LrCue[]) => cues.map((c) => c.kind);
+
+describe('the post town', () => {
+  it('sits between the road and the river, a town: no yokai, no boss, and stage numbers skip it', () => {
+    expect(LR_STAGES.map((lv) => lv.id)).toEqual(['road', 'post-town', 'river']);
+    expect(LR_STAGES.map((lv) => lv.number)).toEqual([1, 0, 2]);
+    expect(TOWN.kind).toBe('town');
+    expect(TOWN.boss).toBeNull();
+    const s = town(1);
+    expect(s.enemies).toEqual([]);
+    // Walk the whole street: nothing comes.
+    run(s, 1200, () => only(PAD_RIGHT));
+    expect(s.boss.stage).toBe('wait');
+    expect(s.shots).toEqual([]);
+  });
+
+  it('has its stalls: the tea house, the fortune stand, the Outfitter\'s four stands, the race\'s post', () => {
+    expect(TOWN.spots.map((sp) => sp.kind)).toEqual(['tea', 'fortune', 'gear', 'gear', 'gear', 'gear', 'race']);
+    expect(TOWN.spots.filter((sp) => sp.kind === 'gear').map((sp) => sp.gear))
+      .toEqual(LR_GEAR_IDS.map((id) => LR_GEAR[id].bit));
+    // Left to right, a picture's width apart at most from the far gate for the race.
+    const course = TOWN.course!;
+    expect(course.start).toBeLessThan(course.end);
+    expect(course.start).toBe(spotOf('race').x);
+    expect(course.start).toBeGreaterThanOrEqual(TOWN.w - LR_VIEW_W + 24);
+    expect(TOWN.gateCol * LR_TILE).toBeGreaterThan(course.end);
+    // No other stage has any.
+    for (const lv of LR_STAGES) if (lv !== TOWN) expect([lv.spots, lv.course]).toEqual([[], null]);
+  });
+});
+
+describe('the purse', () => {
+  it('fills with coins as the score does, two a coin with the lucky charm, up to its top', () => {
+    for (const charm of [false, true]) {
+      const s = createLanternRoad(1);
+      s.enemies = [];
+      run(s, 2, () => only(0));
+      const p = s.players[0]!;
+      if (charm) p.gear = LR_GEAR.charm.bit;
+      const coin = s.items.find((it) => it.kind === 'coin')!;
+      p.x = coin.x - LR_PLAYER_W / 2;
+      p.y = coin.y - LR_PLAYER_H / 2;
+      s.cam = Math.max(0, (coin.x >> 4) - LR_VIEW_W / 2);
+      run(s, 1, () => only(0));
+      expect(coin.taken).toBe(true);
+      expect(p.purse).toBe(charm ? 2 : 1);
+      expect(p.score).toBe(50);
+    }
+    const s = createLanternRoad(1);
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    p.purse = PURSE_MAX;
+    const coin = s.items.find((it) => it.kind === 'coin')!;
+    p.x = coin.x - LR_PLAYER_W / 2;
+    p.y = coin.y - LR_PLAYER_H / 2;
+    s.cam = Math.max(0, (coin.x >> 4) - LR_VIEW_W / 2);
+    run(s, 1, () => only(0));
+    expect(p.purse).toBe(PURSE_MAX);
+  });
+
+  it('gets mon for everyone on the road when a boss goes down', () => {
+    const s = createLanternRoad(3);
+    s.enemies = [];
+    run(s, 2, () => seats(2));
+    const lv = levelOf(s);
+    s.cam = lv.arenaCam;
+    const [p, q] = s.players;
+    for (const [k, pl] of [p!, q!].entries()) {
+      pl.x = (lv.arenaCam + 180 + k * 40) * SUB;
+      pl.y = STREET - LR_PLAYER_H;
+      pl.hurt = 999999;
+    }
+    q!.purse = 3;
+    const b = s.boss;
+    b.stage = 'fight';
+    b.move = 'dazed';
+    b.t = 150;
+    b.maxHp = 20;
+    b.hp = 1;
+    b.x = p!.x + LR_PLAYER_W + 4 * SUB;
+    b.y = STREET - bossBox().h;
+    run(s, 30, (f) => [PAD_PRESENT | (f % 24 === 0 ? PAD_B : 0), PAD_PRESENT, 0, 0]);
+    expect(b.stage).toBe('dying');
+    expect(p!.purse).toBe(BOSS_PURSE);
+    expect(q!.purse).toBe(3 + BOSS_PURSE);
+    run(s, BOSS_DYING_FRAMES, () => seats(2));
+    expect(b.stage).toBe('done');
+  });
+
+  it('goes, with the gear, when a player steps away: back at the seat they start again with nothing', () => {
+    const s = town(1);
+    const p = s.players[0]!;
+    p.purse = 12;
+    p.gear = LR_GEAR.staff.bit | LR_GEAR.charm.bit;
+    run(s, LR_AWAY_FRAMES + 5, () => seats(0));
+    expect(p.on).toBe(false);
+    run(s, 2, () => seats(1));
+    expect(p.on).toBe(true);
+    expect([p.purse, p.gear, p.score]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('the Outfitter', () => {
+  it('sells the gear at a stand for its price, on in a puff of smoke, once', () => {
+    for (const id of LR_GEAR_IDS) {
+      const s = town(1);
+      const p = s.players[0]!;
+      const { bit, price, name } = LR_GEAR[id];
+      standAt(s, 0, spotOf('gear', bit).x + 4);
+      p.purse = price + 3;
+      const cues = pressUp(s);
+      expect(p.gear, id).toBe(bit);
+      expect(p.purse).toBe(3);
+      expect(kinds(cues)).toContain('buy');
+      expect(kinds(cues)).toContain('puff');
+      expect([p.note, p.noteN]).toEqual([LR_NOTE.bought, bit]);
+      expect(noteText(p.note, p.noteN)).toBe(`${name}!`);
+      // Already theirs: nothing more to pay.
+      const again = pressUp(s);
+      expect(p.purse).toBe(3);
+      expect(p.note).toBe(LR_NOTE.yours);
+      expect(kinds(again)).toContain('nope');
+    }
+  });
+
+  it('says how much it takes when the purse is short, and sells nothing', () => {
+    const s = town(1);
+    const p = s.players[0]!;
+    standAt(s, 0, spotOf('gear', LR_GEAR.staff.bit).x);
+    p.purse = LR_GEAR.staff.price - 1;
+    const cues = pressUp(s);
+    expect(p.gear).toBe(0);
+    expect(p.purse).toBe(LR_GEAR.staff.price - 1);
+    expect(noteText(p.note, p.noteN)).toBe(`NEED ${LR_GEAR.staff.price} MON`);
+    expect(kinds(cues)).toContain('nope');
+    // The note goes after a while.
+    run(s, NOTE_FRAMES, () => only(0));
+    expect(p.note).toBe(LR_NOTE.none);
+  });
+
+  it('only on a fresh press of UP, at a stand, on the ground', () => {
+    const s = town(1);
+    const p = s.players[0]!;
+    p.purse = 50;
+    // Between stands: nothing.
+    const between = (spotOf('gear', LR_GEAR.helmet.bit).x + spotOf('gear', LR_GEAR.staff.bit).x) / 2;
+    standAt(s, 0, between);
+    pressUp(s);
+    expect([p.gear, p.purse]).toEqual([0, 50]);
+    // Holding UP at a stand buys once.
+    standAt(s, 0, spotOf('gear', LR_GEAR.helmet.bit).x);
+    run(s, 30, () => only(PAD_UP));
+    expect(p.gear).toBe(LR_GEAR.helmet.bit);
+    expect(p.purse).toBe(50 - LR_GEAR.helmet.price);
+    // In the air over a stand: nothing.
+    standAt(s, 0, spotOf('gear', LR_GEAR.sandals.bit).x);
+    run(s, 1, () => only(0));
+    p.ground = false;
+    p.vy = -60;
+    run(s, 1, () => only(PAD_UP));
+    expect(p.gear & LR_GEAR.sandals.bit).toBe(0);
+  });
+});
+
+describe('the gear', () => {
+  it('the iron helmet takes one hit and breaks; the next costs a heart', () => {
+    const s = createLanternRoad(1);
+    s.enemies = [];
+    run(s, 60, () => only(0));
+    const p = s.players[0]!;
+    p.gear = LR_GEAR.helmet.bit;
+    p.hurt = 0;
+    const oni = () => {
+      const box = enemyBox('oni');
+      s.enemies = [{
+        kind: 'oni', x: p.x, y: p.y + LR_PLAYER_H - box.h, vx: 0, vy: 0, face: -1, ground: true, hp: 2, stun: 0,
+        dying: 0, gone: false, t: 0, homeY: 0, wet: false,
+      }];
+    };
+    oni();
+    const cues: LrCue[] = [];
+    run(s, 1, () => only(0), cues);
+    expect(p.hp).toBe(MAX_HP);
+    expect(p.gear).toBe(0);
+    expect(p.hurt).toBeGreaterThan(0);
+    expect(p.note).toBe(LR_NOTE.broke);
+    expect(kinds(cues)).toContain('clang');
+    expect(kinds(cues)).not.toContain('hurt');
+    s.enemies = [];
+    run(s, 120, () => only(0));
+    p.hurt = 0;
+    oni();
+    run(s, 1, () => only(0));
+    expect(p.hp).toBe(MAX_HP - 1);
+  });
+
+  it('the long staff reaches further', () => {
+    const s = createLanternRoad(1);
+    run(s, 60, () => only(0));
+    const p = s.players[0]!;
+    p.swing = 10;
+    const short = staffBox(p)!.w;
+    p.gear = LR_GEAR.staff.bit;
+    const long = staffBox(p)!.w;
+    expect(long - short).toBe(8 * SUB);
+    // Facing left it reaches out the other way as far.
+    p.face = -1;
+    expect(staffBox(p)!.x).toBe(p.x - long + 2 * SUB);
+  });
+
+  it('the wind sandals walk faster', () => {
+    const walked = (sandals: boolean) => {
+      const s = createLanternRoad(1);
+      s.enemies = [];
+      run(s, 60, () => only(0));
+      const p = s.players[0]!;
+      if (sandals) p.gear = LR_GEAR.sandals.bit;
+      const x0 = p.x;
+      run(s, 40, () => only(PAD_RIGHT));
+      return { d: p.x - x0, vx: p.vx };
+    };
+    const plain = walked(false);
+    const fast = walked(true);
+    expect(plain.vx).toBe(24);
+    expect(fast.vx).toBe(32);
+    expect(fast.d).toBeGreaterThan(plain.d * 1.25);
+  });
+});
+
+describe('the tea house and the fortune stand', () => {
+  it('tea and dango put hearts back for their price, not when hearts are full or the purse short', () => {
+    const s = town(1);
+    const p = s.players[0]!;
+    standAt(s, 0, spotOf('tea').x);
+    p.hp = 1;
+    p.purse = TEA_PRICE + 1;
+    let cues = pressUp(s);
+    expect([p.hp, p.purse, p.note]).toEqual([MAX_HP, 1, LR_NOTE.tea]);
+    expect(kinds(cues)).toContain('heal');
+    cues = pressUp(s);
+    expect([p.purse, p.note]).toEqual([1, LR_NOTE.full]);
+    expect(kinds(cues)).toContain('nope');
+    p.hp = 2;
+    pressUp(s);
+    expect([p.hp, p.purse]).toEqual([2, 1]);
+    expect(noteText(p.note, p.noteN)).toBe(`NEED ${TEA_PRICE} MON`);
+  });
+
+  it('a fortune costs a mon, is drawn with the game\'s dice (two copies draw the same), and every kind turns up', () => {
+    const seen = new Set<number>();
+    for (let seed = 1; seed <= 64; seed++) {
+      const draw = () => {
+        const s = town(1, seed);
+        const p = s.players[0]!;
+        standAt(s, 0, spotOf('fortune').x);
+        p.purse = 10;
+        pressUp(s);
+        return { note: p.note, purse: p.purse, score: p.score };
+      };
+      const a = draw();
+      expect(draw()).toEqual(a);
+      seen.add(a.note);
+      if (a.note === LR_NOTE.great) expect(a.purse).toBe(10 - FORTUNE_PRICE + 5);
+      else expect(a.purse).toBe(10 - FORTUNE_PRICE);
+      if (a.note === LR_NOTE.blessing) expect(a.score).toBe(500);
+      if (a.note === LR_NOTE.small) expect(a.score).toBe(100);
+    }
+    expect([...seen].sort((x, y) => x - y)).toEqual([LR_NOTE.great, LR_NOTE.blessing, LR_NOTE.small, LR_NOTE.curse]);
+  });
+});
+
+describe('the Daruma Dash', () => {
+  /** A town with player 0 in the race at the post. */
+  function racing(n = 1): LrState {
+    const s = town(n);
+    standAt(s, 0, TOWN.course!.start);
+    const cues = pressUp(s);
+    expect(kinds(cues)).toContain('turn');
+    return s;
+  }
+
+  it('UP at the post joins: the daruma turns its back and chants', () => {
+    const s = racing();
+    expect(s.town.racing).toBe(1);
+    expect(s.town.watch).toBe(false);
+    expect(s.town.darT).toBeGreaterThan(0);
+    expect(s.players[0]!.note).toBe(LR_NOTE.dash);
+    // Nobody racing: it stays turned away.
+    const idle = town(1);
+    run(idle, 600, () => only(0));
+    expect(idle.town.watch).toBe(false);
+  });
+
+  it('turns round and back, and sends a racer it sees moving back to the post', () => {
+    const s = racing();
+    const p = s.players[0]!;
+    const course = TOWN.course!;
+    // Walk on while its back is turned, then keep walking as it turns.
+    let turned = -1;
+    const cues: LrCue[] = [];
+    for (let f = 0; f < 400 && turned < 0; f++) {
+      stepLanternRoad(s, only(PAD_RIGHT), cues);
+      if (s.town.watch) turned = f;
+    }
+    expect(turned).toBeGreaterThan(0);
+    expect((p.x + LR_PLAYER_W / 2) / SUB).toBeGreaterThan(course.start + 20);
+    run(s, DARUMA_GRACE + 1, () => only(PAD_RIGHT), cues);
+    expect(kinds(cues)).toContain('caught');
+    expect(Math.abs((p.x + LR_PLAYER_W / 2) / SUB - course.start)).toBeLessThanOrEqual(LR_TILE);
+    expect(p.note).toBe(LR_NOTE.caught);
+    expect(s.town.racing).toBe(1); // still in it
+  });
+
+  it('lets a racer who stands still, or stops within the grace, stay where they are', () => {
+    const s = racing();
+    const p = s.players[0]!;
+    run(s, 40, () => only(PAD_RIGHT));
+    // It turns: they let go at once, and slow to a stop inside the grace.
+    s.town.watch = false;
+    s.town.darT = 1;
+    run(s, 1, () => only(PAD_RIGHT));
+    expect(s.town.watch).toBe(true);
+    const x = p.x;
+    run(s, DARUMA_WATCH - 2, () => only(0));
+    expect(p.note).not.toBe(LR_NOTE.caught);
+    expect(p.x).toBeGreaterThan(x);
+    expect(p.vx).toBe(0);
+  });
+
+  it('pays a racer who reaches it, once a visit', () => {
+    const s = racing();
+    const p = s.players[0]!;
+    p.purse = 2;
+    const course = TOWN.course!;
+    standAt(s, 0, course.end - 12);
+    s.town.watch = false;
+    s.town.darT = 100;
+    const cues: LrCue[] = [];
+    run(s, 4, () => only(PAD_RIGHT), cues);
+    expect(kinds(cues)).toContain('win');
+    expect(p.purse).toBe(2 + RACE_PRIZE);
+    expect(p.score).toBe(500);
+    expect([s.town.racing, s.town.won]).toEqual([0, 1]);
+    expect(noteText(p.note, p.noteN)).toBe(`WINNER! +${RACE_PRIZE} MON`);
+    standAt(s, 0, course.start);
+    pressUp(s);
+    expect([s.town.racing, p.note]).toEqual([0, LR_NOTE.wonAlready]);
+  });
+
+  it('lets a racer go who walks back behind the post', () => {
+    const s = racing();
+    standAt(s, 0, TOWN.course!.start - 40);
+    run(s, 2, () => only(0));
+    expect(s.town.racing).toBe(0);
+  });
+});
+
+describe('the far gate', () => {
+  /** A town with player 0 at the gate and the others at the race's post. */
+  function atGate(n: number): LrState {
+    const s = town(n);
+    const gateX = TOWN.gateCol * LR_TILE + LR_TILE / 2;
+    for (let seat = 1; seat < n; seat++) standAt(s, seat, TOWN.course!.start + seat * 20);
+    standAt(s, 0, gateX);
+    return s;
+  }
+
+  it('the group goes on to the river a while after the first of them reaches it, gear and purses kept', () => {
+    const s = atGate(2);
+    const p = s.players[0]!;
+    p.purse = 7;
+    p.gear = LR_GEAR.sandals.bit;
+    const cues: LrCue[] = [];
+    run(s, 1, () => seats(2), cues);
+    expect(s.town.leave).toBe(LEAVE_FRAMES);
+    expect(kinds(cues)).toContain('gate');
+    run(s, LEAVE_FRAMES - 1, () => seats(2));
+    expect(s.stage).toBe(TOWN_AT);
+    run(s, 1, () => seats(2));
+    expect(s.stage).toBe(RIVER_AT);
+    expect(s.intro).toBeGreaterThan(0);
+    expect([p.purse, p.gear]).toEqual([7, LR_GEAR.sandals.bit]);
+    expect(s.town.leave).toBe(-1);
+  });
+
+  it('at once, nearly, when everyone is there', () => {
+    const s = atGate(2);
+    run(s, 1, () => seats(2));
+    standAt(s, 1, TOWN.gateCol * LR_TILE - 4);
+    run(s, 61, () => seats(2));
+    expect(s.stage).toBe(RIVER_AT);
+  });
+});
+
+describe('a whole town', () => {
+  it('four bots walk through it and on to the river', () => {
+    const s = createLanternRoad(5, TOWN_AT);
+    let f = 0;
+    for (; f < 3000 && s.stage === TOWN_AT; f++) stepLanternRoad(s, [0, 1, 2, 3].map((seat) => (f > seat * 30 ? bot(s, seat, f) : 0)));
+    expect(s.stage).toBe(RIVER_AT);
+    // Bots never buy: the roof coins are in their purses.
+    expect(s.players.reduce((n, p) => n + p.purse, 0)).toBeLessThanOrEqual(TOWN.map.join('').split('c').length - 1);
+  });
+
+  it('a save mid-town, in the race and after a purchase, carries on exactly', () => {
+    const s = town(2, 9);
+    s.players[1]!.purse = 20;
+    standAt(s, 1, spotOf('gear', LR_GEAR.charm.bit).x);
+    pressUp(s, 1);
+    standAt(s, 0, TOWN.course!.start);
+    pressUp(s, 0);
+    const copy = restoreLanternRoad(JSON.parse(JSON.stringify(s)))!;
+    expect(copy).not.toBeNull();
+    const pads = (f: number) => [PAD_PRESENT | (f % 50 < 30 ? PAD_RIGHT : 0), PAD_PRESENT | (f % 70 === 0 ? PAD_UP : 0), 0, 0];
+    run(s, 900, pads);
+    run(copy, 900, pads);
+    expect(JSON.stringify(copy)).toBe(JSON.stringify(s));
+  });
+
+  it('a save with a purse, gear, a note or a town out of range is refused', () => {
+    const s = town(1);
+    const raw = JSON.parse(JSON.stringify(s));
+    expect(restoreLanternRoad(raw)).not.toBeNull();
+    const player = (patch: Record<string, unknown>) => ({ ...raw, players: raw.players.map((p: object, k: number) => (k === 0 ? { ...p, ...patch } : p)) });
+    expect(restoreLanternRoad(player({ purse: PURSE_MAX + 1 }))).toBeNull();
+    expect(restoreLanternRoad(player({ purse: -1 }))).toBeNull();
+    expect(restoreLanternRoad(player({ gear: 16 }))).toBeNull();
+    expect(restoreLanternRoad(player({ note: 99 }))).toBeNull();
+    expect(restoreLanternRoad(player({ noteT: NOTE_FRAMES + 1 }))).toBeNull();
+    expect(restoreLanternRoad({ ...raw, town: undefined })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, town: { ...raw.town, leave: LEAVE_FRAMES + 1 } })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, town: { ...raw.town, racing: 16 } })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, town: { ...raw.town, watch: 1 } })).toBeNull();
+  });
+});

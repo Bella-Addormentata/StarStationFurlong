@@ -18,22 +18,34 @@
  *  k kappa             f carp            (in the water, where they wait)
  *  % rapids, on the bottom row: the boat rocks while it is over them
  *
+ * In a town, where nobody fights (UP at a stall buys or plays):
+ *
+ *  T the tea house's bench (hearts back)   F the fortune stand
+ *  1 2 3 4 the Outfitter's stands: the iron helmet, the long staff, the
+ *          wind sandals, the lucky charm   K the Outfitter behind them
+ *  R the Daruma Dash's start post   D the daruma at its finish
+ *  n townsfolk (each has a line to say)
+ *
  * A stage ends at its gate, guarded by the stage's boss on its last
- * picture: the gate opens once the boss is beaten.
+ * picture: the gate opens once the boss is beaten. A town has no boss: the
+ * group goes on a while after the first of them reaches its far gate.
  */
 
-export type LrStageId = 'road' | 'river';
+export type LrStageId = 'road' | 'post-town' | 'river';
 
 /** Who guards a stage's gate. */
 export type LrBossKind = 'lantern' | 'catfish';
 
 export interface LrStageMap {
   id: LrStageId;
+  /** A stage, fought through, or a town between stages. */
+  kind: 'stage' | 'town';
   /** The stage card's name for it, and the line under the name. */
   title: string;
   line: string;
-  /** Who guards the gate, and the name and line its card shows as it comes. */
-  boss: LrBossKind;
+  /** Who guards the gate (none in a town), and the name and line its card
+   *  shows as it comes. */
+  boss: LrBossKind | null;
   bossName: string;
   bossLine: string;
   /** Sixteenths of a px a frame the picture moves on its own once the
@@ -46,6 +58,7 @@ export interface LrStageMap {
 /** Stage 1: the festival street, from the town gate to the shrine. */
 const ROAD: LrStageMap = {
   id: 'road',
+  kind: 'stage',
   title: 'LANTERN ROAD',
   line: 'THE FESTIVAL STREET TO THE SHRINE',
   boss: 'lantern',
@@ -146,9 +159,69 @@ const ROAD: LrStageMap = {
   ],
 };
 
+/** Between the road and the river: a post town at night, its stalls open. */
+const POST_TOWN: LrStageMap = {
+  id: 'post-town',
+  kind: 'town',
+  title: 'FIREFLY POST TOWN',
+  line: 'A NIGHT OFF THE ROAD · UP AT A STALL',
+  boss: null,
+  bossName: '',
+  bossLine: '',
+  scroll: 0,
+  stretches: [
+    // 1 · in through the town: the tea house, the fortune stand.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '..l..........l...........l......',
+      '................................',
+      '................................',
+      '........c.c.c...................',
+      '.......^^^^^^^^.................',
+      '................................',
+      '.S..n.....T......n....F.....n...',
+      '################################',
+      '################################',
+    ],
+    // 2 · the Outfitter: gear you can see on you.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '....l...............l.......l...',
+      '................................',
+      '................................',
+      '............c.c.c...............',
+      '.....^^^^^^^^^^^^^^^^^^^........',
+      '..............K.................',
+      '..n.....1...2...3...4......n....',
+      '################################',
+      '################################',
+    ],
+    // 3 · the Daruma Dash, and the far gate.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '...l.................l......l...',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.n.R.................D....G...S.',
+      '################################',
+      '################################',
+    ],
+  ],
+};
+
 /** Stage 2: down the river at dawn on a boat the picture carries along. */
 const RIVER: LrStageMap = {
   id: 'river',
+  kind: 'stage',
   title: 'KAPPA RIVER',
   line: 'DOWN THE RIVER AT DAWN',
   boss: 'catfish',
@@ -265,4 +338,4 @@ const RIVER: LrStageMap = {
 };
 
 /** The run, in order: clearing the last stage starts the next lap at the first. */
-export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, RIVER];
+export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER];
