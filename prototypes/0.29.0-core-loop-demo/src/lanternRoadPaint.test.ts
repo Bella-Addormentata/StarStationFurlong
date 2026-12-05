@@ -8,7 +8,7 @@ import {
   LR_NOTE, LR_PLAYER_W, LR_STAGES, LR_VIEW_W, NOTE_FRAMES, PAD_PRESENT, SUB, TAG_FRAMES, createLanternRoad, levelOf,
   stepLanternRoad,
 } from './games/lanternRoad';
-import { LAMP_LIGHT, PLAYER_LIGHT, darknessOf, lightsOf, noteLifts, tagLifts } from './lanternRoadPaint';
+import { LAMP_LIGHT, PLAYER_LIGHT, SPIRIT_LIGHT, darknessOf, lightsOf, noteLifts, spiritRise, tagLifts } from './lanternRoadPaint';
 
 /** Four players just joined, standing where `xs` says (game pixels). */
 function standing(xs: readonly number[]) {
@@ -138,5 +138,25 @@ describe('the dark in the Bamboo Grove', () => {
     expect(at(0).some((l) => Math.abs(l.x - 207) <= 1 && l.r > 0)).toBe(true);
     // Lights off the picture are left out; the picture's moved, so are they.
     expect(at(LR_VIEW_W * 3).filter((l) => l.r === PLAYER_LIGHT)).toHaveLength(0);
+  });
+
+  it('keeps a knocked-out player\'s light on their spirit as it floats up', () => {
+    const s = createLanternRoad(1, GROVE_AT);
+    stepLanternRoad(s, [PAD_PRESENT, 0, 0, 0]);
+    s.enemies = [];
+    const p = s.players[0]!;
+    const lantern = lightsOf(s, 0).find((l) => l.r === PLAYER_LIGHT)!;
+    const spirit = (ko: number) => {
+      p.ko = ko;
+      return lightsOf(s, 0).find((l) => l.r === SPIRIT_LIGHT)!;
+    };
+    // Just knocked out, the spirit is where they fell; it floats 30 px up
+    // over the next 90 frames and stays there, its light going with it.
+    expect(spirit(180).y).toBe(lantern.y);
+    expect(spirit(150).y).toBe(lantern.y - 10);
+    expect(spirit(90).y).toBe(lantern.y - 30);
+    expect(spirit(1).y).toBe(lantern.y - 30);
+    expect(spiritRise(90)).toBe(30);
+    expect(spirit(60).x).toBe(lantern.x);
   });
 });
