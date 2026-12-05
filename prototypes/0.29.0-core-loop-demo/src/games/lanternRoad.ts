@@ -1950,7 +1950,7 @@ export const DARUMA_GRACE = 10;
  *  DARUMA_CHANT_SPAN more, picked with the game's dice. */
 const DARUMA_CHANT = 70;
 const DARUMA_CHANT_SPAN = 110;
-/** A racer this near the daruma's middle has reached it, px. */
+/** A racer this near the daruma's middle (either side) has reached it, px. */
 const DARUMA_REACH = 10;
 /** The daruma's height, px: feet above its head don't touch it. */
 export const DARUMA_H = 30;
@@ -2118,8 +2118,9 @@ function stepDaruma(s: LrState, lv: LrLevel): void {
       cue('caught', p.x);
       continue;
     }
-    // A touch: up to it, and low enough to touch it (over its head doesn't count).
-    if (((p.x + (PLAYER_W >> 1)) >> 4) >= course.end - DARUMA_REACH && p.y + PLAYER_H > STREET_Y - DARUMA_H * SUB) {
+    // A touch: beside it, and low enough to touch it (over its head, or
+    // landing past it, doesn't count).
+    if (Math.abs(((p.x + (PLAYER_W >> 1)) >> 4) - course.end) <= DARUMA_REACH && p.y + PLAYER_H > STREET_Y - DARUMA_H * SUB) {
       t.racing &= ~bit;
       t.won |= bit;
       p.purse = Math.min(PURSE_MAX, p.purse + RACE_PRIZE);
