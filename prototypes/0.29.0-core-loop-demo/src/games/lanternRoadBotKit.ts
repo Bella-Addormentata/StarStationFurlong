@@ -6,15 +6,18 @@
  */
 
 import {
-  LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, PAD_A, PAD_B, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, SUB, bossBox,
-  isLedge, isSolid, isUp, kettleBox, kettlesOf, levelOf, raftsOf, shotBox, type LrPlayer, type LrState,
+  BEAM_H, BOLT_W, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT,
+  PAD_RIGHT, PAD_UP, SKY_LOW, SKY_TOP, SUB, bossBox, cloudPhase, enemyBox, isLedge, isSolid, isUp, kettleBox, kettlesOf,
+  levelOf, raftsOf, shotBox, thunderMouth, type LrPlayer, type LrState,
 } from './lanternRoad';
 
 /** A simple player: run right, jump at walls and gaps, swing often. At the
  *  shrine: go to the Great Lantern, face it, swing, and jump its waves. On
- *  the river: riverBot. In the grove's clearing: tanukiBot. */
+ *  the river: riverBot. In the grove's clearing: tanukiBot. In the sky:
+ *  kiteBot. */
 export function bot(s: LrState, seat: number, f: number): number {
   const lv = levelOf(s);
+  if (lv.flight) return kiteBot(s, seat, f);
   if (lv.rafts.length > 0) return riverBot(s, seat, f);
   const p = s.players[seat]!;
   let pad = PAD_PRESENT | PAD_RIGHT;
@@ -155,5 +158,80 @@ function tanukiBot(s: LrState, seat: number, f: number): number {
     && (sh.vx > 0) === (sh.x < p.x));
   if (p.ground && rolling && !(p.pad & PAD_A)) pad |= PAD_A;
   else if (!p.ground && p.vy < 0) pad |= PAD_A;
+  return pad;
+}
+
+/** On a kite: keep to a lane of our own toward the left of the picture
+ *  with B held, line up with the nearest yokai ahead (or the Thunder
+ *  Drummer while stars land on it), swing at anything close, and get out
+ *  of the way: of lightning (a cloud's or a called bolt's) across, of the
+ *  Drummer's beam and of sparks and leaves coming at us up or down. Once
+ *  the Drummer is beaten, on to the gate. */
+export function kiteBot(s: LrState, seat: number, f: number): number {
+  const p = s.players[seat]!;
+  let pad = PAD_PRESENT;
+  if (!isUp(p)) return pad;
+  const lv = levelOf(s);
+  const b = s.boss;
+  const mx = p.x + LR_PLAYER_W / 2;
+  const my = p.y + LR_PLAYER_H / 2;
+  const lane = (44 + seat * 30) * SUB;
+  let wantX = (s.cam + 64 + seat * 24) * SUB;
+  let wantY = lane;
+  if (b.stage === 'done') {
+    wantX = (lv.gateCol * LR_TILE + 48) * SUB;
+  } else if (b.stage === 'fight') {
+    const box = bossBox('thunder');
+    const open = b.move !== 'beat' && b.move !== 'rain';
+    wantX = (s.cam + 150 + seat * 24) * SUB;
+    if (open) wantY = b.y + box.h / 2 + (seat - 1.5) * 6 * SUB;
+  } else {
+    let best = Infinity;
+    for (const e of s.enemies) {
+      if (e.gone || e.dying > 0 || (e.kind !== 'crow' && e.kind !== 'tengu')) continue;
+      const box = enemyBox(e.kind);
+      if (e.x < p.x || e.x > (s.cam + LR_VIEW_W) * SUB) continue;
+      if (e.x - p.x < best) {
+        best = e.x - p.x;
+        wantY = e.y + box.h / 2;
+      }
+    }
+  }
+  // Lightning across our way: a cloud flashing or striking, a bolt called down.
+  const columns: number[] = [];
+  for (const e of s.enemies) {
+    if (e.kind === 'cloud' && !e.gone && e.dying === 0 && cloudPhase(e) !== 'calm') columns.push(e.x + enemyBox('cloud').w / 2);
+  }
+  for (const sh of s.shots) if (sh.kind === 'bolt') columns.push(sh.x + BOLT_W / 2);
+  for (const c of columns) {
+    if (Math.abs(c - mx) < BOLT_W / 2 + 12 * SUB) wantX = c + (c > mx ? -30 : 30) * SUB;
+  }
+  // The beam along the Drummer's height.
+  if (b.stage === 'fight' && b.move === 'zap' && b.t > 0) {
+    const beamY = thunderMouth(b).y;
+    if (Math.abs(beamY - my) < BEAM_H / 2 + LR_PLAYER_H / 2 + 6 * SUB) {
+      wantY = beamY > (SKY_TOP + SKY_LOW + LR_PLAYER_H) / 2 ? beamY - 36 * SUB : beamY + 36 * SUB;
+    }
+  }
+  // Sparks and leaves heading our way: up or down out of their line.
+  for (const sh of s.shots) {
+    if (sh.kind !== 'spark' && sh.kind !== 'leaf') continue;
+    const box = shotBox(sh.kind);
+    const sx = sh.x + box.w / 2;
+    const sy = sh.y + box.h / 2;
+    const coming = (sh.vx <= 0 && sx > mx - 8 * SUB) || (sh.vx > 0 && sx < mx + 8 * SUB);
+    if (!coming || Math.abs(sx - mx) > 56 * SUB || Math.abs(sy - my) > 18 * SUB) continue;
+    wantY = sy > my || sy > SKY_LOW ? my - 30 * SUB : my + 30 * SUB;
+  }
+  wantY = Math.max(SKY_TOP + LR_PLAYER_H / 2, Math.min(SKY_LOW + LR_PLAYER_H / 2, wantY));
+  if (wantX - mx > 4 * SUB) pad |= PAD_RIGHT;
+  else if (mx - wantX > 4 * SUB) pad |= PAD_LEFT;
+  if (wantY - my > 3 * SUB) pad |= PAD_DOWN;
+  else if (my - wantY > 3 * SUB) pad |= PAD_UP;
+  // Stars always; the staff for anything right on us.
+  pad |= PAD_B;
+  const close = s.enemies.some((e) => !e.gone && e.dying === 0 && e.kind !== 'cloud'
+    && Math.abs(e.x - p.x) < 24 * SUB && Math.abs(e.y - p.y) < 20 * SUB);
+  if (close && f % 8 === seat * 2) pad |= PAD_A;
   return pad;
 }

@@ -67,6 +67,16 @@
  * snowball and across the summit (jump it; it sits dizzy where it hits),
  * and huffs a blizzard that blows everyone back and brings icicles down.
  *
+ * KITE FLIGHT is all sky: each ninja hangs from a kite in their colour and
+ * flies eight ways over a sea of clouds while the picture moves on by
+ * itself. B throws stars (held, it keeps throwing), A swings the staff.
+ * Crows fly at the group, tengu wave fans that blow gales (which carry off
+ * stars) and leaves, and thunderclouds flash before they strike straight
+ * down. In the storm's eye the Thunder Drummer floats level with the group
+ * throwing sparks, and in turn drums lightning down where players were,
+ * charges a beam along its height (then sags, winded), or rises to rain
+ * sparks; while it drums or rains, its storm stops every star.
+ *
  * THE SOUND is not part of the state. A frame can be stepped with a list to
  * collect its CUES on (a jump, a coin, the Great Lantern landing: LrCue),
  * and the state comes out the same with or without one; the cabinet's
@@ -91,7 +101,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 7;
+export const LR_REV = 8;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -122,7 +132,7 @@ const JUMP_CUT = 28;
 export const SWING_FRAMES = 16;
 const SWING_HIT_FROM = 4;
 const SWING_HIT_TO = 11;
-const SWING_COOL = 6;
+export const SWING_COOL = 6;
 const STAFF_REACH = 18 * SUB;
 /** The long staff's reach (LR_GEAR.staff). */
 const LONG_REACH = 26 * SUB;
@@ -238,6 +248,8 @@ export interface LrLevel {
   lamps: readonly number[];
   /** Gusts of wind along the road (the Snow Pass). */
   windy: boolean;
+  /** Up in the sky on kites (Kite Flight): everyone flies (stepFlyer). */
+  flight: boolean;
 }
 
 function compileStage(def: LrStageMap, index: number): LrLevel {
@@ -298,6 +310,7 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
     id: def.id, kind: def.kind, index, number, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName,
     bossLine: def.bossLine, scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts,
     rapids, spots, course: start >= 0 && end > start ? { start, end } : null, dark: def.dark, lamps, windy: def.windy,
+    flight: def.flight,
   };
 }
 
@@ -439,7 +452,11 @@ export interface LrPlayer {
   reel: number;
   /** Frames left of the staff's swing (0: not swinging). */
   swing: number;
+  /** Frames before the staff (or a thrown star, on foot) is ready again. */
   cool: number;
+  /** On a kite: frames before B held throws the next star. The staff
+   *  doesn't wait for it. */
+  fire: number;
   /** Knocked out: frames until back on their feet (0: up). */
   ko: number;
   /** Frames the seat has been empty. */
@@ -467,7 +484,8 @@ export interface LrPlayer {
   ice: number;
 }
 
-export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp' | 'wisp' | 'tanuki' | 'icicle' | 'yuki';
+export type LrEnemyKind =
+  | 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp' | 'wisp' | 'tanuki' | 'icicle' | 'yuki' | 'crow' | 'tengu' | 'cloud';
 
 export interface LrEnemy {
   kind: LrEnemyKind;
@@ -476,6 +494,8 @@ export interface LrEnemy {
   vx: number;
   vy: number;
   face: 1 | -1;
+  /** On its feet. In the sky: a crow that has turned at someone (it cawed),
+   *  a tengu that has reached its post ahead of the group. */
   ground: boolean;
   hp: number;
   /** Frames of being knocked back after a hit (no walking, no hitting). */
@@ -486,10 +506,12 @@ export interface LrEnemy {
   /** A per-enemy timer: the ghost's bob, the umbrella's hop, a kappa's
    *  or a carp's wait in the water, a tanuki's time out of its disguise, an
    *  icicle's shaking (0 until someone walks under it), a snow spirit's
-   *  breaths. */
+   *  breaths, a crow's flaps, a tengu's time at its post (its fan), a
+   *  thundercloud's flashes (cloudPhase). */
   t: number;
-  /** Where a lantern ghost or a wisp floats around, and where a kappa or a
-   *  carp waits in the water (SUB). */
+  /** Where a lantern ghost or a wisp floats around, where a kappa or a carp
+   *  waits in the water, and the height a crow, a tengu or a cloud flies
+   *  at (SUB). */
   homeY: number;
   /** Hidden: a kappa or a carp waiting in the water, a tanuki sitting as a
    *  coin, an icicle still hanging (it can't hit or be hit). */
@@ -534,11 +556,13 @@ export type LrBossMove =
   /** The Old Tanuki's (and 'dazed'): */
   | 'hop' | 'drum' | 'kettle'
   /** The Snow Daruma's (and 'dazed'): */
-  | 'stand' | 'throw' | 'tuck' | 'roll' | 'blizzard';
+  | 'stand' | 'throw' | 'tuck' | 'roll' | 'blizzard'
+  /** The Thunder Drummer's (and 'dazed'): */
+  | 'float' | 'beat' | 'zap' | 'rain';
 
 /** The stage's boss: the Great Lantern at the shrine, the River Lord in
  *  the deep pool, the Old Tanuki in the bamboo's clearing, the Snow Daruma
- *  on the summit. */
+ *  on the summit, the Thunder Drummer in the storm's eye. */
 export interface LrBoss {
   kind: LrBossKind;
   /** Waiting for the group, coming, fighting, going down, gone. */
@@ -557,12 +581,13 @@ export interface LrBoss {
   /** Frames until a staff can hit it again (it flashes). */
   hurt: number;
   face: 1 | -1;
-  /** Its float's bob, frames. */
+  /** Its float's bob, frames (the Thunder Drummer's sway while it floats). */
   wob: number;
   /** The Great Lantern's drifts so far (odd ones end in fire, even ones in
    *  a slam); the River Lord's dives (a leap, a spout, a beaching in turn);
    *  the Old Tanuki's hops (every third ends in its drum or its kettles);
-   *  the Snow Daruma's turns (snowballs, a roll, a blizzard in turn). */
+   *  the Snow Daruma's turns (snowballs, a roll, a blizzard in turn); the
+   *  Thunder Drummer's (its drums, its beam, its rain in turn). */
   round: number;
   /** The Old Tanuki's teakettle trick while it hides (kettlesOf): the order
    *  the kettles go out in and which fake swaps with it (bits 0-3), and the
@@ -572,20 +597,22 @@ export interface LrBoss {
 
 /** The Great Lantern's fire in the air, the flames where it lands, a slam's
  *  shock waves, the River Lord's bubbles rolling along the deck, a snow
- *  spirit's frosty breath, and the Snow Daruma's snowballs and icicles. */
+ *  spirit's frosty breath, the Snow Daruma's snowballs and icicles, a
+ *  tengu's gale and leaves, and the Thunder Drummer's sparks and bolts. */
 export interface LrShot {
-  kind: 'fire' | 'flame' | 'wave' | 'bubble' | 'frost' | 'snowball' | 'icicle';
+  kind: 'fire' | 'flame' | 'wave' | 'bubble' | 'frost' | 'snowball' | 'icicle' | 'gale' | 'leaf' | 'spark' | 'bolt';
   /** Top-left, in SUB. */
   x: number;
   y: number;
   vx: number;
   vy: number;
-  /** Frames left (flames, waves, bubbles, frost); a fire, a snowball or an
-   *  icicle is 0 in the air and -1 once spent (on someone, or the ground). */
+  /** Frames left (flames, waves, bubbles, frost, gales, leaves, sparks, and
+   *  a bolt's warning then its strike); a fire, a snowball or an icicle is 0
+   *  in the air and -1 once spent (on someone, or the ground). */
   t: number;
 }
 
-/** A shuriken from a player's pouch (LR_GEAR.pouch), flying level. */
+/** A shuriken from a player's pouch (LR_GEAR.pouch), or from a kite, flying level. */
 export interface LrStar {
   /** Top-left, in SUB. */
   x: number;
@@ -641,7 +668,7 @@ export interface LrState {
   town: LrTown;
   /** The stone lanterns lit on a dark stage: bits, in LrLevel.lamps' order. */
   lit: number;
-  /** The players' shuriken in the air. */
+  /** The players' shuriken in the air (KITE_STARS each in the sky, else one). */
   stars: LrStar[];
   /** On a windy stage: frames into the gusts' round (gustOf), and the way
    *  the coming or blowing gust goes. */
@@ -683,6 +710,9 @@ export type LrCueKind =
   | 'gust' | 'breath' | 'freeze' | 'thaw' | 'shatter'
   /** A shuriken thrown; the paper scoop dipped at the goldfish tub. */
   | 'star' | 'dip'
+  /** In the sky: a crow turns at someone; a tengu waves its fan; lightning
+   *  strikes (a cloud's or the Thunder Drummer's); its beam goes off. */
+  | 'caw' | 'fan' | 'thunder' | 'zap'
   /** The road is cleared. */
   | 'clear';
 
@@ -711,7 +741,13 @@ const ENEMY_BOX: Readonly<Record<LrEnemyKind, { w: number; h: number; hp: number
   tanuki: { w: 14 * SUB, h: 14 * SUB, hp: 2, points: 200 },
   icicle: { w: 8 * SUB, h: 16 * SUB, hp: 1, points: 50 },
   yuki: { w: 12 * SUB, h: 18 * SUB, hp: 2, points: 200 },
+  crow: { w: 14 * SUB, h: 10 * SUB, hp: 1, points: 100 },
+  tengu: { w: 16 * SUB, h: 22 * SUB, hp: 3, points: 300 },
+  cloud: { w: 40 * SUB, h: 16 * SUB, hp: 1, points: 0 },
 };
+
+/** The kinds that fly in the sky: they sit in the middle of their tile. */
+const isSkyKind = (kind: LrEnemyKind): boolean => kind === 'crow' || kind === 'tengu' || kind === 'cloud';
 
 /** The kinds that live in the river: they wait in the water, leap out, and
  *  go back in when they fall in. */
@@ -942,7 +978,7 @@ function spawnEnemies(lv: LrLevel): LrEnemy[] {
       const c = at(lv, col, row);
       const kind: LrEnemyKind | null = c === 'w' ? 'oni' : c === 'g' ? 'lantern' : c === 'h' ? 'kasa'
         : c === 'k' ? 'kappa' : c === 'f' ? 'carp' : c === 'i' ? 'wisp' : c === 't' ? 'tanuki'
-        : c === 'v' ? 'icicle' : c === 'y' ? 'yuki' : null;
+        : c === 'v' ? 'icicle' : c === 'y' ? 'yuki' : c === 'x' ? 'crow' : c === 'j' ? 'tengu' : c === 'q' ? 'cloud' : null;
       if (!kind) continue;
       const box = ENEMY_BOX[kind];
       const wet = startsHidden(kind);
@@ -950,7 +986,7 @@ function spawnEnemies(lv: LrLevel): LrEnemy[] {
       // A tanuki sits where a coin would, in the middle of its tile; an
       // icicle hangs from the top of its tile (under whatever is above).
       const y = isWaterKind(kind) ? WATER_WAIT_Y * SUB
-        : kind === 'tanuki' ? row * TILE_SUB + ((TILE_SUB - box.h) >> 1)
+        : kind === 'tanuki' || isSkyKind(kind) ? row * TILE_SUB + ((TILE_SUB - box.h) >> 1)
         : kind === 'icicle' ? row * TILE_SUB : (row + 1) * TILE_SUB - box.h;
       out.push({
         kind, x, y, vx: 0, vy: 0, face: -1, ground: false, hp: box.hp, stun: 0, dying: 0, gone: false,
@@ -977,7 +1013,7 @@ function spawnItems(lv: LrLevel): LrItem[] {
 
 function newPlayer(): LrPlayer {
   return {
-    on: false, x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, hp: MAX_HP, hurt: 0, reel: 0, swing: 0, cool: 0,
+    on: false, x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, hp: MAX_HP, hurt: 0, reel: 0, swing: 0, cool: 0, fire: 0,
     ko: 0, away: 0, drop: 0, step: 0, score: 0, pad: 0, tag: 0, purse: 0, gear: 0, note: 0, noteN: 0, noteT: 0,
     scoop: 0, ice: 0,
   };
@@ -1062,9 +1098,11 @@ function checkpointX(s: LrState, lv: LrLevel): number {
   return 40;
 }
 
-/** Somewhere to stand near `px`: on the boat's deck where there is one. */
-function spotNear(s: LrState, px: number): { x: number; y: number } {
+/** Somewhere to stand near `px`: on the boat's deck where there is one; in
+ *  the sky, somewhere to fly (skyY). */
+function spotNear(s: LrState, px: number, seat = 0): { x: number; y: number } {
   const lv = levelOf(s);
+  if (lv.flight) return { x: px * SUB - (PLAYER_W >> 1), y: skyY(s, seat) };
   if (lv.rafts.length === 0) return safeSpot(lv, px);
   const deck = raftsOf(s)[0]!;
   const x = Math.max(deck.x + 4 * SUB, Math.min(deck.x + deck.w - 4 * SUB - PLAYER_W, px * SUB - (PLAYER_W >> 1)));
@@ -1082,7 +1120,7 @@ function placePlayer(s: LrState, seat: number, fromKo = false): void {
     s.cam = Math.max(0, Math.min(lv.w - LR_VIEW_W, x - (LR_VIEW_W >> 2)));
     s.camSub = 0;
   }
-  const spot = spotNear(s, x);
+  const spot = spotNear(s, x, seat);
   p.x = spot.x;
   p.y = spot.y;
   p.vx = 0;
@@ -1090,6 +1128,7 @@ function placePlayer(s: LrState, seat: number, fromKo = false): void {
   p.ground = false;
   p.swing = 0;
   p.cool = 0;
+  p.fire = 0;
   p.drop = 0;
   p.reel = 0;
   p.ice = 0;
@@ -1206,8 +1245,13 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   if (p.hurt > 0) p.hurt--;
   if (p.reel > 0) p.reel--;
   if (p.cool > 0) p.cool--;
+  if (p.fire > 0) p.fire--;
   if (p.drop > 0) p.drop--;
   const lv = levelOf(s);
+  if (lv.flight) {
+    stepFlyer(s, seat, pad, pressed);
+    return;
+  }
 
   // Frozen solid: no walking, jumping or staff, and held where they are
   // (in mid-air too) until the ice lets go; every press wiggles a little
@@ -1255,7 +1299,9 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     if (pressed & PAD_B && p.swing === 0 && p.cool === 0 && !knocked) {
       if (p.scoop > 0 && atTub(lv, p)) {
         dipScoop(s, seat);
-      } else if (!(pad & PAD_UP && p.gear & LR_GEAR.pouch.bit && throwStar(s, seat))) {
+      } else if (pad & PAD_UP && p.gear & LR_GEAR.pouch.bit && throwStar(s, seat)) {
+        p.cool = SWING_COOL;
+      } else {
         p.swing = SWING_FRAMES;
         cue('swing', p.x);
       }
@@ -1300,6 +1346,111 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     }
     cue(p.ko > 0 ? 'ko' : 'fall', p.x);
     placePlayer(s, seat);
+  }
+}
+
+// ── Kite flight ──────────────────────────────────────────────────────────────
+//
+// In the sky every ninja hangs from a kite: the pad flies them eight ways,
+// nothing is solid and nothing falls; the top of the sky, the clouds below
+// and the picture's edges hold them in.
+
+/** Where a flyer's body may go, SUB: its top at the highest, and at the
+ *  lowest, with its feet in the cloud tops. */
+export const SKY_TOP = 28 * SUB;
+export const SKY_LOW = 166 * SUB - PLAYER_H;
+/** SUB a frame across and up or down (faster in the wind sandals), and how
+ *  quickly a kite gets going or stops. */
+const FLY = 24;
+const FLY_FAST = 32;
+const FLY_V = 20;
+const FLY_V_FAST = 24;
+const FLY_ACCEL = 3;
+/** Stars a flyer may have in the air at once, the frames between them
+ *  while B is held, and how long one flies: far enough to cross the
+ *  picture from its left edge while the picture moves on (3.5 px a frame
+ *  across it, not 4.5). */
+export const KITE_STARS = 3;
+export const KITE_FIRE = 10;
+export const KITE_STAR_FRAMES = 150;
+/** SUB a frame a tengu's gale blows whoever it catches. */
+export const GALE_SHOVE = 24;
+
+/** `v` moved toward `to` by at most `step`. */
+const approach = (v: number, to: number, step: number): number => (v < to ? Math.min(to, v + step) : Math.max(to, v - step));
+
+/** Seven eighths of `v`, toward zero (a knock-back easing off). */
+const ease = (v: number): number => ((v * 7) / 8) | 0;
+
+/** Where a flyer comes in, SUB (the top of their body): one above the
+ *  other by seat at the start; else level with the others who are up. */
+function skyY(s: LrState, seat: number): number {
+  if (s.cam === 0) return (44 + seat * 24) * SUB;
+  let sum = 0;
+  let n = 0;
+  for (let k = 0; k < LR_SEATS; k++) {
+    const o = s.players[k]!;
+    if (k === seat || !isUp(o)) continue;
+    sum += o.y;
+    n++;
+  }
+  const y = n > 0 ? ((sum / n) | 0) + (seat * 2 - 3) * 8 * SUB : (72 + (seat - 2) * 12) * SUB;
+  return Math.max(SKY_TOP, Math.min(SKY_LOW, y));
+}
+
+/** A frame on a kite: fly toward the pad's way, A swings the staff, B
+ *  throws stars (held, one every KITE_FIRE frames, KITE_STARS in the air at
+ *  most; the stars keep their own time, so A held B or not swings as soon
+ *  as the staff is ready), and a tengu's gale blows them along. */
+function stepFlyer(s: LrState, seat: number, pad: number, pressed: number): void {
+  const p = s.players[seat]!;
+  const knocked = p.reel > 0;
+  if (knocked) {
+    p.vx = ease(p.vx);
+    p.vy = ease(p.vy);
+  } else {
+    const dx = (pad & PAD_RIGHT ? 1 : 0) - (pad & PAD_LEFT ? 1 : 0);
+    const dy = (pad & PAD_DOWN ? 1 : 0) - (pad & PAD_UP ? 1 : 0);
+    const fast = (p.gear & LR_GEAR.sandals.bit) !== 0;
+    p.vx = approach(p.vx, dx * (fast ? FLY_FAST : FLY), FLY_ACCEL);
+    p.vy = approach(p.vy, dy * (fast ? FLY_V_FAST : FLY_V), FLY_ACCEL);
+    if (dx !== 0 && p.swing === 0) p.face = dx > 0 ? 1 : -1;
+  }
+  p.step = 0;
+  p.ground = false;
+  if (p.swing > 0) {
+    if (--p.swing === 0) p.cool = SWING_COOL;
+  } else if (pressed & PAD_A && p.cool === 0 && !knocked) {
+    p.swing = SWING_FRAMES;
+    cue('swing', p.x);
+  } else if (pad & PAD_B && p.cool === 0 && p.fire === 0 && !knocked && throwStar(s, seat, KITE_STARS, KITE_STAR_FRAMES)) {
+    p.fire = KITE_FIRE;
+  }
+  p.x += p.vx;
+  p.y += p.vy;
+  // A tengu's gale carries whoever it catches along with it.
+  const gale = SHOT_BOX.gale;
+  for (const sh of s.shots) {
+    if (sh.kind !== 'gale' || sh.t <= 0 || !overlaps(p.x, p.y, PLAYER_W, PLAYER_H, sh.x, sh.y, gale.w, gale.h)) continue;
+    p.x += sh.vx < 0 ? -GALE_SHOVE : GALE_SHOVE;
+    break;
+  }
+  // The top of the sky, the clouds below, and the picture's edges.
+  if (p.y < SKY_TOP) {
+    p.y = SKY_TOP;
+    if (p.vy < 0) p.vy = 0;
+  } else if (p.y > SKY_LOW) {
+    p.y = SKY_LOW;
+    if (p.vy > 0) p.vy = 0;
+  }
+  const minX = (s.cam + EDGE) * SUB;
+  const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
+  if (p.x < minX) {
+    p.x = minX;
+    if (p.vx < 0) p.vx = 0;
+  } else if (p.x > maxX) {
+    p.x = maxX;
+    if (p.vx > 0) p.vx = 0;
   }
 }
 
@@ -1417,14 +1568,20 @@ function stepCamera(s: LrState): void {
   else if (target < s.cam) s.cam = Math.max(target, s.cam - CAM_SPEED);
 }
 
-/** On the river: once the stage's card has gone, the picture moves on at
- *  the stage's pace, carrying the boat, until it reaches the boss's pool. */
+/** On the river and in the sky: once the stage's card has gone, the
+ *  picture moves on at the stage's pace, carrying the boat (or, in the sky,
+ *  every kite: let go of the stick and you keep your place in the picture),
+ *  until it reaches the boss's arena. */
 function scrollStage(s: LrState): void {
   const lv = levelOf(s);
   if (lv.scroll === 0 || s.intro > 0 || s.cam >= lv.arenaCam) return;
+  const from = s.cam * SUB + s.camSub;
   const sub = s.camSub + lv.scroll;
   s.cam = Math.min(lv.arenaCam, s.cam + (sub >> 4));
   s.camSub = s.cam === lv.arenaCam ? 0 : sub & 15;
+  if (!lv.flight) return;
+  const moved = s.cam * SUB + s.camSub - from;
+  for (const p of s.players) if (isUp(p)) p.x += moved;
 }
 
 /** Everyone standing on the boat moves with it: `before` is where its
@@ -1507,6 +1664,18 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
   }
   if (e.kind === 'icicle') {
     stepIcicle(s, e);
+    return;
+  }
+  if (e.kind === 'crow') {
+    stepCrow(s, e);
+    return;
+  }
+  if (e.kind === 'tengu') {
+    stepTengu(s, e);
+    return;
+  }
+  if (e.kind === 'cloud') {
+    stepCloud(s, e);
     return;
   }
   if (e.wet) {
@@ -1664,6 +1833,153 @@ function stepIcicle(s: LrState, e: LrEnemy): void {
   }
 }
 
+// The sky's yokai. They fly through everything, and go once they leave the
+// picture by its left edge (a tengu by its top or its right).
+
+/** SUB a frame a crow flies (at the group, leftward), how far ahead of a
+ *  player (px) it turns at them, and how fast it climbs or dives to them. */
+const CROW_FLY = 20;
+const CROW_EYE = 120;
+const CROW_TURN = 8;
+/** A tengu keeps to its post this far in from the picture's right edge (px),
+ *  flies there this fast, and climbs or dives toward a player this fast. */
+const TENGU_POST = 120;
+/** How much further in (px) a second tengu keeps its post. */
+const TENGU_STEP = 56;
+const TENGU_FLY = 24;
+const TENGU_CLIMB = 6;
+/** Frames between its fan's waves at its post (it raises the fan for the
+ *  last TENGU_TELL of them), and the waves before it flies off. */
+export const TENGU_FAN = 100;
+export const TENGU_TELL = 24;
+export const TENGU_WAVES = 4;
+/** A fan's gale: how fast it blows across, for how long; its leaves'. */
+const GALE_SPEED = 40;
+export const GALE_FRAMES = 100;
+const LEAF_SPEED = 44;
+const LEAF_SPREAD = 10;
+export const LEAF_FRAMES = 110;
+/** A thundercloud's drift (SUB a frame), and its round: calm, then flashing
+ *  CLOUD_WARN frames, then striking BOLT_STRIKE frames (cloudPhase). */
+const CLOUD_DRIFT = 4;
+export const CLOUD_PERIOD = 200;
+export const CLOUD_WARN = 50;
+export const BOLT_STRIKE = 16;
+/** A bolt's width, and where the sky meets the clouds below (SUB): where
+ *  lightning stops. */
+export const BOLT_W = 12 * SUB;
+export const SKY_FLOOR = 168 * SUB;
+
+/** Gone once it's off the picture's left edge. */
+function offLeft(s: LrState, e: LrEnemy): boolean {
+  return e.x + ENEMY_BOX[e.kind].w < (s.cam - 16) * SUB;
+}
+
+/** A crow flies left at the group, flapping up and down. Coming up on a
+ *  player ahead of it, it caws and turns to their height. */
+function stepCrow(s: LrState, e: LrEnemy): void {
+  const box = ENEMY_BOX.crow;
+  if (e.stun > 0) {
+    e.x += e.vx;
+    e.vx = ease(e.vx);
+  } else {
+    e.x -= CROW_FLY;
+  }
+  e.face = -1;
+  // The nearest player it hasn't passed yet.
+  let target: LrPlayer | null = null;
+  for (const p of s.players) if (isUp(p) && p.x < e.x && (!target || p.x > target.x)) target = p;
+  if (target && e.stun === 0 && e.x - target.x < CROW_EYE * SUB) {
+    if (!e.ground) {
+      e.ground = true;
+      cue('caw', e.x);
+    }
+    const want = target.y + (PLAYER_H >> 1) - (box.h >> 1);
+    e.homeY += Math.max(-CROW_TURN, Math.min(CROW_TURN, want - e.homeY));
+  }
+  e.homeY = Math.max(SKY_TOP, Math.min(SKY_LOW + PLAYER_H - box.h, e.homeY));
+  e.y = e.homeY + bob(e.t, 32, 4 * SUB);
+  if (offLeft(s, e)) e.gone = true;
+}
+
+/** A tengu flies in to its post ahead of the group and keeps there as the
+ *  picture moves, at a player's height. Every TENGU_FAN frames it waves its
+ *  fan: a gale that blows across at the group (carrying them, and their
+ *  stars, off) and two leaves that cut. After TENGU_WAVES it flies off. */
+function stepTengu(s: LrState, e: LrEnemy): void {
+  const box = ENEMY_BOX.tengu;
+  e.face = -1;
+  if (e.stun > 0) {
+    // Reeling: its fan's count waits for it (no wave goes by unwaved).
+    e.t = (e.t - 1) & 0xffff;
+    e.x += e.vx;
+    e.vx = ease(e.vx);
+    e.y = e.homeY;
+    return;
+  }
+  if (e.ground && e.t >= TENGU_FAN * TENGU_WAVES + TENGU_TELL) {
+    // Off up and away, over the picture's top or right edge.
+    e.x += TENGU_FLY + levelOf(s).scroll;
+    e.homeY -= TENGU_FLY;
+    e.y = e.homeY;
+    if (e.x > (s.cam + LR_VIEW_W + 16) * SUB || e.y + box.h < 0) e.gone = true;
+    return;
+  }
+  // Its post; a step further in if another tengu keeps that one.
+  let post = (s.cam + LR_VIEW_W - TENGU_POST) * SUB;
+  if (s.enemies.some((o) => o !== e && o.kind === 'tengu' && o.ground && !o.gone && o.dying === 0
+    && o.t < TENGU_FAN * TENGU_WAVES + TENGU_TELL && Math.abs(o.x - post) < 8 * SUB)) post -= TENGU_STEP * SUB;
+  e.x = approach(e.x, post, TENGU_FLY + levelOf(s).scroll);
+  if (!e.ground && e.x === post) {
+    e.ground = true;
+    e.t = 0;
+  }
+  const target = nearestUp(s, e.x);
+  if (target) {
+    const want = target.y + (PLAYER_H >> 1) - (box.h >> 1);
+    e.homeY += Math.max(-TENGU_CLIMB, Math.min(TENGU_CLIMB, want - e.homeY));
+    e.homeY = Math.max(SKY_TOP, Math.min(SKY_LOW + PLAYER_H - box.h, e.homeY));
+  }
+  e.y = e.homeY + bob(e.t, 64, 3 * SUB);
+  if (!e.ground || e.t === 0 || e.t % TENGU_FAN !== 0) return;
+  // The fan: a gale from in front of it, and a leaf above and below.
+  const gale = SHOT_BOX.gale;
+  const mid = e.y + (box.h >> 1);
+  addShot(s, { kind: 'gale', x: e.x - gale.w + 4 * SUB, y: mid - (gale.h >> 1), vx: -GALE_SPEED, vy: 0, t: GALE_FRAMES });
+  for (const vy of [-LEAF_SPREAD, LEAF_SPREAD]) {
+    addShot(s, { kind: 'leaf', x: e.x - 6 * SUB, y: mid - 4 * SUB, vx: -LEAF_SPEED, vy, t: LEAF_FRAMES });
+  }
+  cue('fan', e.x);
+}
+
+/** Where a thundercloud is in its round. */
+export function cloudPhase(e: LrEnemy): 'calm' | 'warn' | 'strike' {
+  const k = e.t % CLOUD_PERIOD;
+  if (k >= CLOUD_PERIOD - BOLT_STRIKE) return 'strike';
+  return k >= CLOUD_PERIOD - BOLT_STRIKE - CLOUD_WARN ? 'warn' : 'calm';
+}
+
+/** A thundercloud's lightning while it strikes: straight down from it to
+ *  the clouds below (SUB), or null. */
+export function cloudBolt(e: LrEnemy): { x: number; y: number; w: number; h: number } | null {
+  if (e.kind !== 'cloud' || e.gone || e.dying > 0 || cloudPhase(e) !== 'strike') return null;
+  const box = ENEMY_BOX.cloud;
+  const y = e.y + box.h - 2 * SUB;
+  return { x: e.x + (box.w >> 1) - (BOLT_W >> 1), y, w: BOLT_W, h: Math.max(0, SKY_FLOOR - y) };
+}
+
+/** A thundercloud drifts, flashes for CLOUD_WARN frames, and strikes:
+ *  nothing hurts it, and only its lightning hurts. */
+function stepCloud(s: LrState, e: LrEnemy): void {
+  e.x -= CLOUD_DRIFT;
+  e.y = e.homeY + bob(e.t, 128, 2 * SUB);
+  if (e.t % CLOUD_PERIOD === CLOUD_PERIOD - BOLT_STRIKE) {
+    const sx = (e.x >> 4) - s.cam;
+    if (sx > -40 && sx < LR_VIEW_W) cue('thunder', e.x);
+  }
+  if (offLeft(s, e)) e.gone = true;
+}
+
 /** An icicle breaks on the ground (or on someone). */
 function shatter(e: LrEnemy): void {
   e.dying = DYING_FRAMES;
@@ -1738,7 +2054,7 @@ function backInWater(e: LrEnemy): void {
 }
 
 /** Can a staff (or a shuriken) hit it now? */
-const hittable = (e: LrEnemy): boolean => !e.gone && e.dying === 0 && e.stun === 0 && !e.wet;
+const hittable = (e: LrEnemy): boolean => !e.gone && e.dying === 0 && e.stun === 0 && !e.wet && e.kind !== 'cloud';
 
 function hitEnemies(s: LrState): void {
   for (let seat = 0; seat < LR_SEATS; seat++) {
@@ -1762,7 +2078,8 @@ function strikeEnemy(s: LrState, e: LrEnemy, seat: number, dir: 1 | -1): void {
   e.hp -= 1;
   e.stun = 18;
   if (e.kind !== 'icicle') e.vx = dir * 40;
-  if (e.kind !== 'lantern' && e.kind !== 'icicle') {
+  // Knocked up off its feet; a flyer only back (still at its post).
+  if (e.kind !== 'lantern' && e.kind !== 'icicle' && !isSkyKind(e.kind)) {
     e.vy = -40;
     e.ground = false;
   }
@@ -1813,6 +2130,13 @@ function touchEnemies(s: LrState): void {
     if (!isUp(p) || p.hurt > 0 || p.ice > 0) continue;
     for (const e of s.enemies) {
       if (e.gone || e.dying > 0 || e.stun > 0 || e.wet) continue;
+      if (e.kind === 'cloud') {
+        // A thundercloud is only cloud: its lightning is what hurts.
+        const bolt = cloudBolt(e);
+        if (!bolt || !overlaps(p.x, p.y, PLAYER_W, PLAYER_H, bolt.x, bolt.y, bolt.w, bolt.h)) continue;
+        hurtPlayer(p, bolt.x + (bolt.w >> 1) < p.x + (PLAYER_W >> 1));
+        break;
+      }
       const box = ENEMY_BOX[e.kind];
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, e.x + SUB * 2, e.y + SUB * 2, box.w - SUB * 4, box.h - SUB * 3)) continue;
       hurtPlayer(p, e.x + (box.w >> 1) < p.x + (PLAYER_W >> 1));
@@ -1864,6 +2188,10 @@ const BOSS_HP_PER_PLAYER = 4;
 const BOSS_HP_PER_LAP = 4;
 /** Frames after a hit before the next one lands (from anyone). */
 const BOSS_HIT_GAP = 12;
+/** The Thunder Drummer's: stars reach it from anywhere in the sky, so its
+ *  storm takes longer to gather after each blow. */
+const THUNDER_HIT_GAP = 24;
+const hitGap = (kind: LrBossKind): number => (kind === 'thunder' ? THUNDER_HIT_GAP : BOSS_HIT_GAP);
 const BOSS_HIT_POINTS = 50;
 export const BOSS_DYING_FRAMES = 150;
 /** Its seal falling away once it is gone: the gate opens before anyone
@@ -1977,6 +2305,49 @@ export const BLIZZARD_FRAMES = 200;
 export const BLIZZARD_ICICLE = 25;
 export const BLIZZARD_PUSH = 10;
 
+// The Thunder Drummer: a storm cloud with a face, a ring of drums round it.
+const THUNDER_W = 60 * SUB;
+const THUNDER_H = 48 * SUB;
+/** Its place in the storm's eye: its middle, px across the picture, and how
+ *  far it sways either side of it while it floats. */
+const THUNDER_HOME_X = 396;
+const THUNDER_SWAY = 20 * SUB;
+/** Its top's highest and lowest, SUB, and how fast it rises or sinks. */
+export const THUNDER_TOP = 18 * SUB;
+export const THUNDER_LOW = 170 * SUB - THUNDER_H;
+const THUNDER_DRIFT = 6;
+/** How fast it climbs for its rain, SUB a frame: from its lowest to the
+ *  top well inside RAIN_FRAMES. */
+const RAIN_RISE = 16;
+/** Its mouth, px from its top left: where its sparks and beam come from,
+ *  and where it's drawn. */
+export const THUNDER_MOUTH_X = 22;
+export const THUNDER_MOUTH_Y = 33;
+/** It floats level with the group, throwing a spark at each of SPARK_AT
+ *  frames left of it; then in turn drums, charges its beam, or rains. */
+export const FLOAT_FRAMES = 140;
+export const SPARK_AT: readonly number[] = [100, 50];
+/** A spark flies at where its player was, at most SPARK_SPEED SUB a frame,
+ *  getting there in no less than SPARK_AIM frames. */
+const SPARK_AIM = 48;
+const SPARK_SPEED = 48;
+export const SPARK_FRAMES = 160;
+/** Its drums: a beat at each of BEATS frames left, each calling a bolt down
+ *  where a player is, BOLT_WARN frames before it strikes. */
+export const BEAT_FRAMES = 170;
+export const BEATS: readonly number[] = [150, 115, 80, 45];
+export const BOLT_WARN = 40;
+/** Its beam: crackling, still, for ZAP_CHARGE frames, then along its
+ *  height from its mouth across the picture; then it sags, winded. */
+export const ZAP_FRAMES = 110;
+export const ZAP_CHARGE = 50;
+export const BEAM_H = 14 * SUB;
+/** Its rain: up to the top of the sky, a spark falling every RAIN_EVERY
+ *  frames. */
+export const RAIN_FRAMES = 170;
+export const RAIN_EVERY = 14;
+const RAIN_FALL = 28;
+
 const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   fire: { w: 8 * SUB, h: 8 * SUB },
   flame: { w: 10 * SUB, h: 12 * SUB },
@@ -1985,10 +2356,16 @@ const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   frost: { w: 12 * SUB, h: 10 * SUB },
   snowball: { w: 10 * SUB, h: 10 * SUB },
   icicle: { w: 8 * SUB, h: 16 * SUB },
+  gale: { w: 26 * SUB, h: 40 * SUB },
+  leaf: { w: 8 * SUB, h: 8 * SUB },
+  spark: { w: 10 * SUB, h: 10 * SUB },
+  // From just under the score panel down to the clouds.
+  bolt: { w: 12 * SUB, h: 152 * SUB },
 };
 
 export function bossBox(kind: LrBossKind = 'lantern'): { w: number; h: number } {
   if (kind === 'catfish') return { w: CATFISH_W, h: CATFISH_H };
+  if (kind === 'thunder') return { w: THUNDER_W, h: THUNDER_H };
   if (kind === 'snowman') return { w: SNOWMAN_W, h: SNOWMAN_H };
   return kind === 'tanuki' ? { w: TANUKI_W, h: TANUKI_H } : { w: BOSS_W, h: BOSS_H };
 }
@@ -2014,12 +2391,18 @@ export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
 /** Where the Snow Daruma stops when it has rolled in: its left, SUB. */
 const snowmanHome = (lv: LrLevel): number => (lv.arenaCam + 368) * SUB - (SNOWMAN_W >> 1);
 
+/** The Thunder Drummer's place in the storm's eye: its left, SUB; and the
+ *  top it comes down to. */
+const thunderHome = (lv: LrLevel): number => (lv.arenaCam + THUNDER_HOME_X) * SUB - (THUNDER_W >> 1);
+const THUNDER_HOME_Y = 92 * SUB - (THUNDER_H >> 1);
+
 function newBoss(lv: LrLevel): LrBoss {
   // A town has no boss: a Great Lantern that never comes stands in.
   const kind = lv.boss ?? 'lantern';
   const start = kind === 'catfish' ? { move: 'lurk' as const, x: (lv.arenaCam + 224) * SUB, y: CATFISH_HIDE_Y }
     : kind === 'tanuki' ? { move: 'hop' as const, x: (lv.arenaCam + 320) * SUB - (TANUKI_W >> 1), y: -TANUKI_H }
     : kind === 'snowman' ? { move: 'stand' as const, x: snowmanHome(lv) + SNOWMAN_ROLL_IN * SUB, y: STREET_Y - SNOWMAN_H }
+    : kind === 'thunder' ? { move: 'float' as const, x: thunderHome(lv), y: -THUNDER_H }
     : { move: 'drift' as const, x: (lv.arenaCam + 360) * SUB, y: -BOSS_H };
   return {
     kind, stage: 'wait', move: start.move, x: start.x, y: start.y, vx: 0, vy: 0,
@@ -2103,6 +2486,10 @@ function stepBoss(s: LrState): void {
       // In from the right as a great snowball, slowing to a stop.
       b.x = snowmanHome(lv) + ((SNOWMAN_ROLL_IN * SUB * b.t * b.t) / (BOSS_ENTER_FRAMES * BOSS_ENTER_FRAMES) | 0);
       b.y = STREET_Y - SNOWMAN_H;
+    } else if (b.kind === 'thunder') {
+      // Down out of the top of the sky, slowing as it comes.
+      b.x = thunderHome(lv);
+      b.y = THUNDER_HOME_Y - (((THUNDER_HOME_Y + THUNDER_H) * b.t * b.t) / (BOSS_ENTER_FRAMES * BOSS_ENTER_FRAMES) | 0);
     } else {
       // Up out of the pool to look at them, and back under.
       const k = BOSS_ENTER_FRAMES - b.t;
@@ -2121,6 +2508,9 @@ function stepBoss(s: LrState): void {
       } else if (b.kind === 'snowman') {
         b.x = snowmanHome(lv);
         startMove(b, 'stand', STAND_FRAMES);
+      } else if (b.kind === 'thunder') {
+        b.y = THUNDER_HOME_Y;
+        startMove(b, 'float', FLOAT_FRAMES);
       } else {
         // Its first dive is a leap.
         b.round = 1;
@@ -2157,6 +2547,7 @@ function stepBoss(s: LrState): void {
   if (b.kind === 'lantern') stepGreatLantern(s, lv, b);
   else if (b.kind === 'catfish') stepRiverLord(s, lv, b);
   else if (b.kind === 'tanuki') stepOldTanuki(s, lv, b);
+  else if (b.kind === 'thunder') stepThunderDrummer(s, lv, b);
   else stepSnowDaruma(s, lv, b);
 }
 
@@ -2563,13 +2954,15 @@ const STAR_SPEED = 72;
 export const STAR_FRAMES = 60;
 
 /** UP with B in the shuriken pouch: a star flies from the hand, level, if
- *  none of theirs is in the air already. True if one was thrown. */
-function throwStar(s: LrState, seat: number): boolean {
-  if (s.stars.some((st) => st.seat === seat)) return false;
+ *  none of theirs is in the air already (on a kite, B alone, `most` of
+ *  them, flying `frames`). True if one was thrown. */
+function throwStar(s: LrState, seat: number, most = 1, frames = STAR_FRAMES): boolean {
+  let mine = 0;
+  for (const st of s.stars) if (st.seat === seat) mine++;
+  if (mine >= most) return false;
   const p = s.players[seat]!;
   const x = p.face > 0 ? p.x + PLAYER_W - 2 * SUB : p.x - STAR_W + 2 * SUB;
-  s.stars.push({ x, y: p.y + 7 * SUB, vx: p.face * STAR_SPEED, seat, t: STAR_FRAMES });
-  p.cool = SWING_COOL;
+  s.stars.push({ x, y: p.y + 7 * SUB, vx: p.face * STAR_SPEED, seat, t: frames });
   cue('star', p.x);
   return true;
 }
@@ -2590,6 +2983,12 @@ function stepStars(s: LrState): void {
       continue;
     }
     const dir: 1 | -1 = st.vx > 0 ? 1 : -1;
+    // A tengu's gale blows a star away.
+    if (s.shots.some((sh) => sh.kind === 'gale' && sh.t > 0
+      && overlaps(st.x, st.y, STAR_W, STAR_H, sh.x, sh.y, SHOT_BOX.gale.w, SHOT_BOX.gale.h))) {
+      st.t = 0;
+      continue;
+    }
     const e = s.enemies.find((en) => hittable(en)
       && overlaps(st.x, st.y, STAR_W, STAR_H, en.x, en.y, ENEMY_BOX[en.kind].w, ENEMY_BOX[en.kind].h));
     if (e) {
@@ -2606,9 +3005,11 @@ function stepStars(s: LrState): void {
       continue;
     }
     const body = bossBody(b);
-    if (b.stage === 'fight' && bossExposed(b) && overlaps(st.x, st.y, STAR_W, STAR_H, body.x, body.y, body.w, body.h)) {
+    // The Thunder Drummer's storm stops a star even while nothing lands.
+    const stops = bossExposed(b) || b.kind === 'thunder';
+    if (b.stage === 'fight' && stops && overlaps(st.x, st.y, STAR_W, STAR_H, body.x, body.y, body.w, body.h)) {
       // It lands if the boss isn't still flashing from the last blow.
-      if (b.hurt === 0) strikeBoss(s, st.seat, st.x + (STAR_W >> 1), st.y);
+      if (b.hurt === 0 && bossExposed(b)) strikeBoss(s, st.seat, st.x + (STAR_W >> 1), st.y);
       st.t = 0;
     }
   }
@@ -2703,15 +3104,142 @@ function dropIcicle(s: LrState, lv: LrLevel): void {
   addShot(s, { kind: 'icicle', x: x - (ice.w >> 1), y: -ice.h, vx: 0, vy: 0, t: 0 });
 }
 
+// The Thunder Drummer floats level with the group, swaying, and throws
+// sparks at them; then in turn it beats its drums (each beat brings a bolt
+// down where a player is, after a warning), charges a beam along its height
+// (and sags, winded, after it), or rises to the top of the sky and rains
+// sparks. Its storm stops every star while it drums or rains; stars and
+// staffs land the rest of the time. Its body hurts unless it's winded.
+
+/** The middle height of the players who are up, SUB, or null. */
+function groupMidY(s: LrState): number | null {
+  let sum = 0;
+  let n = 0;
+  for (const p of s.players) {
+    if (!isUp(p)) continue;
+    sum += p.y + (PLAYER_H >> 1);
+    n++;
+  }
+  return n > 0 ? (sum / n) | 0 : null;
+}
+
+/** Its middle toward `midY` (SUB), `speed` SUB a frame at most, inside the
+ *  sky. */
+function driftTo(b: LrBoss, midY: number, speed = THUNDER_DRIFT): void {
+  b.y += Math.max(-speed, Math.min(speed, midY - (b.y + (THUNDER_H >> 1))));
+  b.y = Math.max(THUNDER_TOP, Math.min(THUNDER_LOW, b.y));
+}
+
+function stepThunderDrummer(s: LrState, lv: LrLevel, b: LrBoss): void {
+  const mid = b.x + (THUNDER_W >> 1);
+  b.face = -1;
+  switch (b.move) {
+    case 'float': {
+      b.wob = (b.wob + 1) & 0xffff;
+      b.x = thunderHome(lv) + bob(b.wob, 256, THUNDER_SWAY);
+      const y = groupMidY(s);
+      if (y !== null) driftTo(b, y);
+      if (SPARK_AT.includes(b.t)) throwSpark(s, b);
+      if (b.t > 0) break;
+      const turn = b.round % 3;
+      b.round = (b.round + 1) & 0xffff;
+      if (turn === 0) {
+        startMove(b, 'beat', BEAT_FRAMES);
+      } else if (turn === 1) {
+        startMove(b, 'zap', ZAP_FRAMES);
+        cue('boss-shake', mid);
+      } else {
+        startMove(b, 'rain', RAIN_FRAMES);
+        cue('gust', mid);
+      }
+      break;
+    }
+    case 'beat':
+      if (BEATS.includes(b.t)) callBolt(s, b);
+      if (b.t === 0) startMove(b, 'float', FLOAT_FRAMES);
+      break;
+    case 'zap':
+      if (b.t === ZAP_FRAMES - ZAP_CHARGE) cue('zap', mid);
+      if (b.t === 0) startMove(b, 'dazed', DAZED_FRAMES);
+      break;
+    case 'rain':
+      driftTo(b, THUNDER_TOP + (THUNDER_H >> 1), RAIN_RISE);
+      if (b.t > 0 && b.t % RAIN_EVERY === 0) rainSpark(s, lv);
+      if (b.t === 0) startMove(b, 'float', FLOAT_FRAMES);
+      break;
+    case 'dazed':
+      // Winded: it sinks toward the clouds, smoking.
+      b.y = Math.min(THUNDER_LOW, b.y + 4);
+      if (b.t === 0) startMove(b, 'float', FLOAT_FRAMES);
+      break;
+    default:
+      startMove(b, 'float', FLOAT_FRAMES);
+  }
+}
+
+/** Its mouth, SUB: on its left, the side it faces the group from. */
+export const thunderMouth = (b: LrBoss): { x: number; y: number } => ({
+  x: b.x + THUNDER_MOUTH_X * SUB, y: b.y + THUNDER_MOUTH_Y * SUB,
+});
+
+/** A spark at where a player is now, from its mouth. */
+function throwSpark(s: LrState, b: LrBoss): void {
+  const target = randomUp(s);
+  if (!target) return;
+  const sp = SHOT_BOX.spark;
+  const m = thunderMouth(b);
+  const dx = target.x + (PLAYER_W >> 1) - m.x;
+  const dy = target.y + (PLAYER_H >> 1) - m.y;
+  // Straight at them, no faster than SPARK_SPEED either way.
+  const steps = Math.max(SPARK_AIM, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / SPARK_SPEED));
+  addShot(s, {
+    kind: 'spark', x: m.x - (sp.w >> 1), y: m.y - (sp.h >> 1), vx: (dx / steps) | 0, vy: (dy / steps) | 0, t: SPARK_FRAMES,
+  });
+  cue('boss-fire', m.x);
+}
+
+/** A drum beat: a bolt called down where a player is now, striking
+ *  BOLT_WARN frames later. */
+function callBolt(s: LrState, b: LrBoss): void {
+  cue('drum', b.x + (THUNDER_W >> 1));
+  const target = randomUp(s);
+  if (!target) return;
+  // (One more: the shots step on this same frame.)
+  addShot(s, {
+    kind: 'bolt', x: target.x + (PLAYER_W >> 1) - (BOLT_W >> 1), y: 16 * SUB, vx: 0, vy: 0, t: BOLT_WARN + BOLT_STRIKE + 1,
+  });
+}
+
+/** A spark falling from the top of the sky: over a player, or anywhere
+ *  across the picture short of the Drummer (the game's dice). */
+function rainSpark(s: LrState, lv: LrLevel): void {
+  const sp = SHOT_BOX.spark;
+  const pick = nextRandom(s);
+  const target = pick & 1 ? randomUp(s) : null;
+  const x = target ? target.x + (PLAYER_W >> 1) : (lv.arenaCam + 16 + ((pick >>> 1) % 320)) * SUB;
+  addShot(s, { kind: 'spark', x: x - (sp.w >> 1), y: 14 * SUB, vx: 0, vy: RAIN_FALL, t: SPARK_FRAMES });
+}
+
+/** The Thunder Drummer's beam while it fires: from its mouth to the
+ *  picture's left edge along its height (SUB), or null. */
+export function thunderBeam(s: LrState): { x: number; y: number; w: number; h: number } | null {
+  const b = s.boss;
+  if (b.kind !== 'thunder' || b.stage !== 'fight' || b.move !== 'zap' || b.t > ZAP_FRAMES - ZAP_CHARGE || b.t === 0) return null;
+  const m = thunderMouth(b);
+  const x = s.cam * SUB;
+  return { x, y: m.y - (BEAM_H >> 1), w: Math.max(0, m.x - x), h: BEAM_H };
+}
+
 /** Can a staff reach it, and does its body hurt? */
 function bossExposed(b: LrBoss): boolean {
   if (b.kind === 'tanuki') return b.move === 'dazed';
+  if (b.kind === 'thunder') return b.move !== 'beat' && b.move !== 'rain';
   if (b.kind === 'snowman') return b.move !== 'tuck' && b.move !== 'roll';
   return b.kind === 'lantern' || b.y < CATFISH_EXPOSED_Y;
 }
 
 function bossHurts(b: LrBoss): boolean {
-  if (b.kind === 'lantern') return b.move !== 'dazed';
+  if (b.kind === 'lantern' || b.kind === 'thunder') return b.move !== 'dazed';
   if (b.kind === 'tanuki') return b.move === 'hop' || b.move === 'drum';
   if (b.kind === 'snowman') return b.move === 'roll';
   return b.move === 'leap' || b.move === 'beach';
@@ -2750,11 +3278,14 @@ function stepShots(s: LrState): void {
         sh.t = -1;
         cue('shatter', sh.x);
       }
-    } else if (sh.kind === 'frost') {
-      // A breath drifts on, through everything, and fades.
+    } else if (sh.kind === 'frost' || sh.kind === 'gale' || sh.kind === 'leaf' || sh.kind === 'spark') {
+      // A breath, a gale, a leaf or a spark flies on, through everything.
       sh.x += sh.vx;
       sh.y += sh.vy;
       sh.t--;
+    } else if (sh.kind === 'bolt') {
+      // Its warning, then the strike.
+      if (--sh.t === BOLT_STRIKE) cue('thunder', sh.x);
     } else if (sh.kind === 'fire') {
       // Spent on someone last frame: it goes, and never lands as a flame.
       if (sh.t < 0) continue;
@@ -2810,7 +3341,7 @@ function strikeBoss(s: LrState, seat: number, x: number, y: number): void {
   const p = s.players[seat]!;
   const box = bossBox(b.kind);
   b.hp -= 1;
-  b.hurt = BOSS_HIT_GAP;
+  b.hurt = hitGap(b.kind);
   p.score += BOSS_HIT_POINTS;
   addPop(s, x, y, BOSS_HIT_POINTS, seat);
   cue('boss-hit', b.x + (box.w >> 1));
@@ -2839,6 +3370,7 @@ function touchBoss(s: LrState): void {
   const b = s.boss;
   if (b.stage !== 'fight' && s.shots.length === 0) return;
   const body = bossBody(b);
+  const beam = thunderBeam(s);
   for (const p of s.players) {
     if (!isUp(p) || p.hurt > 0 || p.ice > 0) continue;
     const mid = p.x + (PLAYER_W >> 1);
@@ -2847,10 +3379,21 @@ function touchBoss(s: LrState): void {
       hurtPlayer(p, body.x + (body.w >> 1) < mid);
       continue;
     }
+    if (beam && overlaps(p.x, p.y, PLAYER_W, PLAYER_H, beam.x, beam.y, beam.w, beam.h)) {
+      hurtPlayer(p, false);
+      continue;
+    }
     for (const sh of s.shots) {
       const sb = SHOT_BOX[sh.kind];
       if (isLobbed(sh.kind) && sh.t < 0) continue;
-      if ((sh.kind === 'bubble' || sh.kind === 'frost') && sh.t <= 0) continue;
+      if (sh.t <= 0 && !isLobbed(sh.kind)) continue;
+      // A gale only blows; a bolt only hurts once it strikes.
+      if (sh.kind === 'gale' || (sh.kind === 'bolt' && sh.t > BOLT_STRIKE)) continue;
+      if (sh.kind === 'bolt') {
+        if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, sh.x, sh.y, sb.w, sb.h)) continue;
+        hurtPlayer(p, sh.x + (sb.w >> 1) < mid);
+        break;
+      }
       if (!overlaps(p.x, p.y, PLAYER_W, PLAYER_H, sh.x + SUB, sh.y + SUB, sb.w - 2 * SUB, sb.h - SUB)) continue;
       if (sh.kind === 'frost') {
         freeze(p);
@@ -2861,8 +3404,8 @@ function touchBoss(s: LrState): void {
       if (isLobbed(sh.kind)) {
         sh.t = -1; // spent
         if (sh.kind !== 'fire') cue('shatter', sh.x);
-      } else if (sh.kind === 'bubble') {
-        sh.t = 0; // popped
+      } else if (sh.kind === 'bubble' || sh.kind === 'leaf' || sh.kind === 'spark') {
+        sh.t = 0; // popped, or spent on them
       }
       break;
     }
@@ -3415,7 +3958,7 @@ function isPlayer(v: unknown): v is LrPlayer {
   return isBool(v.on) && isInt(v.x) && isInt(v.y) && isInt(v.vx) && isInt(v.vy) && isFace(v.face)
     && isBool(v.ground) && isInt(v.hp, 0, MAX_HP) && isInt(v.hurt, 0, 0xffff) && isInt(v.reel, 0, 0xff)
     && isInt(v.swing, 0, SWING_FRAMES)
-    && isInt(v.cool, 0, 0xff) && isInt(v.ko, 0, 0xffff) && isInt(v.away, 0, 0xffff) && isInt(v.drop, 0, 0xff)
+    && isInt(v.cool, 0, 0xff) && isInt(v.fire, 0, KITE_FIRE) && isInt(v.ko, 0, 0xffff) && isInt(v.away, 0, 0xffff) && isInt(v.drop, 0, 0xff)
     && isInt(v.step, 0, 0x7fffffff) && isInt(v.score, 0, Number.MAX_SAFE_INTEGER) && isInt(v.pad, 0, 0xff)
     && isInt(v.tag, 0, TAG_FRAMES) && isInt(v.purse, 0, PURSE_MAX) && isInt(v.gear, 0, GEAR_ALL)
     && isInt(v.note, 0, NOTE_LAST) && isInt(v.noteN, 0, 0xffff) && isInt(v.noteT, 0, NOTE_FRAMES)
@@ -3428,9 +3971,20 @@ function isTown(v: unknown): v is LrTown {
     && Array.isArray(v.fish) && v.fish.length === FISH_COUNT && v.fish.every((t) => isInt(t, 0, FISH_BACK));
 }
 
-function isStar(v: unknown): v is LrStar {
+function isStar(v: unknown, life: number): v is LrStar {
   return isObj(v) && isInt(v.x) && isInt(v.y) && (v.vx === STAR_SPEED || v.vx === -STAR_SPEED)
-    && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 1, STAR_FRAMES);
+    && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 1, life);
+}
+
+/** The stars a stage can have in the air: on a kite, KITE_STARS a seat,
+ *  each flying up to KITE_STAR_FRAMES; on foot, the pouch's one a seat, up
+ *  to STAR_FRAMES. */
+function areStars(v: unknown, flight: boolean): v is LrStar[] {
+  const most = flight ? KITE_STARS : 1;
+  const life = flight ? KITE_STAR_FRAMES : STAR_FRAMES;
+  if (!listOf(v, (x): x is LrStar => isStar(x, life), LR_SEATS * most)) return false;
+  const mine = new Array<number>(LR_SEATS).fill(0);
+  return v.every((st) => ++mine[st.seat]! <= most);
 }
 
 function isEnemy(v: unknown): v is LrEnemy {
@@ -3450,13 +4004,16 @@ function isPuff(v: unknown): v is LrPuff {
   return isObj(v) && isInt(v.x) && isInt(v.y) && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 0, PUFF_FRAMES);
 }
 
-const ENEMY_KINDS: readonly unknown[] = ['oni', 'lantern', 'kasa', 'kappa', 'carp', 'wisp', 'tanuki', 'icicle', 'yuki'];
+const ENEMY_KINDS: readonly unknown[] = [
+  'oni', 'lantern', 'kasa', 'kappa', 'carp', 'wisp', 'tanuki', 'icicle', 'yuki', 'crow', 'tengu', 'cloud',
+];
 const BOSS_STAGES: readonly unknown[] = ['wait', 'enter', 'fight', 'dying', 'done'];
 const BOSS_MOVES: Readonly<Record<LrBossKind, readonly unknown[]>> = {
   lantern: ['drift', 'spit', 'shake', 'fall', 'dazed', 'rise'],
   catfish: ['lurk', 'leap', 'spout', 'beach', 'dazed', 'slip'],
   tanuki: ['hop', 'drum', 'kettle', 'dazed'],
   snowman: ['stand', 'throw', 'tuck', 'roll', 'dazed', 'blizzard'],
+  thunder: ['float', 'beat', 'zap', 'rain', 'dazed'],
 };
 
 /** The stage's boss, as a save carries it: `kind` is the stage's. */
@@ -3466,21 +4023,27 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
   const tMax = v.stage === 'enter' ? BOSS_ENTER_FRAMES : v.stage === 'dying' ? BOSS_DYING_FRAMES
     : v.stage === 'done' ? GATE_OPEN_FRAMES
     : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES, HOP_WAIT, DRUM_FRAMES,
-      KETTLE_FRAMES, STAND_FRAMES, THROW_FRAMES, TUCK_FRAMES, ROLL_FRAMES, BLIZZARD_FRAMES);
+      KETTLE_FRAMES, STAND_FRAMES, THROW_FRAMES, TUCK_FRAMES, ROLL_FRAMES, BLIZZARD_FRAMES, FLOAT_FRAMES, BEAT_FRAMES,
+      ZAP_FRAMES, RAIN_FRAMES);
   return BOSS_STAGES.includes(v.stage) && BOSS_MOVES[kind].includes(v.move)
     && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff) && isInt(v.maxHp, 0, 999)
     && isInt(v.hp, 0, v.maxHp as number)
-    && isInt(v.t, 0, tMax) && isInt(v.hurt, 0, BOSS_HIT_GAP) && isFace(v.face) && isInt(v.wob, 0, 0xffff)
+    && isInt(v.t, 0, tMax) && isInt(v.hurt, 0, hitGap(kind)) && isFace(v.face) && isInt(v.wob, 0, 0xffff)
     && isInt(v.round, 0, 0xffff) && isInt(v.trick, 0, kind === 'tanuki' ? 63 : 0)
     && ((v.trick as number) & 15) >> 1 < KETTLE_ORDERS.length;
 }
 
-const SHOT_KINDS: readonly unknown[] = ['fire', 'flame', 'wave', 'bubble', 'frost', 'snowball', 'icicle'];
+const SHOT_KINDS: readonly unknown[] = ['fire', 'flame', 'wave', 'bubble', 'frost', 'snowball', 'icicle', 'gale', 'leaf', 'spark', 'bolt'];
+
+/** How long each kind of shot lasts at most (0: lobbed, 0 in the air). */
+const SHOT_FRAMES: Readonly<Record<LrShot['kind'], number>> = {
+  fire: 0, flame: FLAME_FRAMES, wave: WAVE_FRAMES, bubble: BUBBLE_FRAMES, frost: FROST_FRAMES, snowball: 0, icicle: 0,
+  gale: GALE_FRAMES, leaf: LEAF_FRAMES, spark: SPARK_FRAMES, bolt: BOLT_WARN + BOLT_STRIKE,
+};
 
 function isShot(v: unknown): v is LrShot {
   if (!isObj(v) || !SHOT_KINDS.includes(v.kind)) return false;
-  const tMax = v.kind === 'flame' ? FLAME_FRAMES : v.kind === 'wave' ? WAVE_FRAMES : v.kind === 'bubble' ? BUBBLE_FRAMES
-    : v.kind === 'frost' ? FROST_FRAMES : 0;
+  const tMax = SHOT_FRAMES[v.kind as LrShot['kind']];
   return isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff)
     && isInt(v.t, -1, tMax);
 }
@@ -3507,6 +4070,6 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
   if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss ?? 'lantern') || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
   if (!isTown(s.town) || !isInt(s.lit, 0, 2 ** lv.lamps.length - 1)) return null;
-  if (!listOf(s.stars, isStar, LR_SEATS) || !isInt(s.gust, 0, GUST_PERIOD - 1) || !isFace(s.gustDir)) return null;
+  if (!areStars(s.stars, lv.flight) || !isInt(s.gust, 0, GUST_PERIOD - 1) || !isFace(s.gustDir)) return null;
   return s as unknown as LrState;
 }

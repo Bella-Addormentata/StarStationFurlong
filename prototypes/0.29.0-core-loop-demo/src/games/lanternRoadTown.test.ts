@@ -408,7 +408,9 @@ describe('coins the yokai drop', () => {
     const p = s.players[0]!;
     s.items = [{ kind: 'coin', x: p.x + 120 * SUB, y: p.y, taken: false, t: 100 }];
     const raw = JSON.parse(JSON.stringify(s));
-    const copy = restoreLanternRoad(raw)!;
+    // (A restored state is the object it was given: run on a copy, so the
+    // refusals below patch the save as it was.)
+    const copy = restoreLanternRoad(JSON.parse(JSON.stringify(raw)))!;
     expect(copy).not.toBeNull();
     run(s, 200, (f) => only(f % 40 === 0 ? PAD_B : PAD_RIGHT));
     run(copy, 200, (f) => only(f % 40 === 0 ? PAD_B : PAD_RIGHT));

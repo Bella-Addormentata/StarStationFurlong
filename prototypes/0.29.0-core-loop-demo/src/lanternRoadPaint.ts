@@ -17,13 +17,14 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, FREEZE_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES,
-  KETTLE_SLIDE, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP,
-  NOTE_FRAMES, PAD_B, PUFF_FRAMES, SCOOP_AHEAD, SCOOP_PRICE, STAR_H, STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, THROWS,
-  TUB_HALF, TUCK_FRAMES, YUKI_BREATH, YUKI_TELL, atTub, bossBox, enemyBox, fishOf, gearOfBit, gustOf, isGliding,
-  isLedge, isSolid, isSpring, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox, tanukiLanding, type LrBoss,
-  type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer, type LrShot, type LrStageId, type LrStar,
-  type LrState,
+  BEATS, BOLT_STRIKE, BOLT_W, BOLT_WARN, BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, FREEZE_FRAMES, GALE_FRAMES,
+  GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES, KETTLE_SLIDE, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS,
+  LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES, PAD_B, PUFF_FRAMES, SCOOP_AHEAD, SCOOP_PRICE, STAR_H,
+  STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, TENGU_FAN, TENGU_TELL, THROWS, THUNDER_MOUTH_X, THUNDER_MOUTH_Y, TUB_HALF,
+  TUCK_FRAMES, YUKI_BREATH, YUKI_TELL, ZAP_CHARGE, ZAP_FRAMES, atTub, bossBox, cloudBolt, cloudPhase, enemyBox, fishOf,
+  gearOfBit, gustOf, isGliding, isLedge, isSolid, isSpring, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox,
+  tanukiLanding, thunderBeam, type LrBoss, type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer,
+  type LrShot, type LrStageId, type LrStar, type LrState,
 } from './games/lanternRoad';
 
 /** The screen canvas the picture is drawn for (2× the game). */
@@ -318,7 +319,7 @@ function backdropFor(id: LrStageId): Backdrop {
   if (!b) {
     b = id === 'river' ? buildRiverBackdrop() : id === 'post-town' ? buildTownBackdrop()
       : id === 'grove' ? buildGroveBackdrop() : id === 'hot-spring' ? buildSpringBackdrop()
-        : id === 'snow' ? buildSnowBackdrop() : buildBackdrop();
+        : id === 'snow' ? buildSnowBackdrop() : id === 'kites' ? buildSkyBackdrop() : buildBackdrop();
     backdrops.set(id, b);
   }
   return b;
@@ -985,26 +986,21 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
     }
     return;
   }
-  if (p.tag > 0) {
-    // Just dropped in: their seat over their head, in their colour.
-    ctx.globalAlpha = Math.min(1, p.tag / 20);
-    const ty = sy - 6 - lift - tagRise(p.tag);
-    text(ctx, `${seat + 1}P`, sx + 8, ty, 8, SEAT_COLOURS[seat]!.light, 'center');
-    ctx.fillStyle = SEAT_COLOURS[seat]!.light;
-    if (lift > 0) ctx.fillRect(sx + 8, ty + 2, 1, lift);
-    ctx.fillRect(sx + 7, sy - 3, 3, 1);
-    ctx.fillRect(sx + 8, sy - 2, 1, 1);
-    ctx.globalAlpha = 1;
-  }
   const frozen = p.ice > 0;
-  if (p.hurt > 0 && !frozen && (s.frame >> 2) & 1) return; // blinking
+  // Blinking (their seat tag still shows).
+  if (p.hurt > 0 && !frozen && (s.frame >> 2) & 1) {
+    drawSeatTag(ctx, p, seat, sx, sy, lift);
+    return;
+  }
   const legs = frozen ? 'stand' : legsFor(p);
   const key = legs === 'stand' ? 'player' : legs === 'stride' ? 'playerStride' : legs === 'pass' ? 'playerPass' : 'playerJump';
   const sandals = (p.gear & LR_GEAR.sandals.bit) !== 0;
   const spr = sandals
     ? sprite(`p${seat}s:${key}`, SPRITE_MAPS[key]!, { ...seatPalette(seat), f: '#7ac8f0' })
     : sprite(`p${seat}:${key}`, SPRITE_MAPS[key]!, seatPalette(seat));
-  if (p.gear & LR_GEAR.cape.bit) drawCape(ctx, p, sx, sy, isGliding(p), s.frame);
+  const flying = levelOf(s).flight;
+  if (flying) drawKite(ctx, s, p, seat, sx, sy);
+  if (p.gear & LR_GEAR.cape.bit) drawCape(ctx, p, sx, sy, !flying && isGliding(p), s.frame);
   if (p.swing === 0) drawStaff(ctx, p, sx, sy);
   if (levelOf(s).dark) drawCarriedLantern(ctx, p, sx, sy, s.frame);
   if (sandals && p.ground && p.vx !== 0) {
@@ -1021,6 +1017,22 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
   if (p.swing > 0) drawStaff(ctx, p, sx, sy);
   else if (p.scoop > 0) drawScoop(ctx, s, p, sx, sy);
   if (frozen) drawIceBlock(ctx, p, sx, sy, s.frame);
+  // Over everything of theirs, the kite's paper included.
+  drawSeatTag(ctx, p, seat, sx, sy, lift);
+}
+
+/** Just dropped in (or back): their seat over their head, in their colour,
+ *  `lift` px higher to clear the tags of others standing with them. */
+function drawSeatTag(ctx: CanvasRenderingContext2D, p: LrPlayer, seat: number, sx: number, sy: number, lift: number): void {
+  if (p.tag === 0) return;
+  ctx.globalAlpha = Math.min(1, p.tag / 20);
+  const ty = sy - 6 - lift - tagRise(p.tag);
+  text(ctx, `${seat + 1}P`, sx + 8, ty, 8, SEAT_COLOURS[seat]!.light, 'center');
+  ctx.fillStyle = SEAT_COLOURS[seat]!.light;
+  if (lift > 0) ctx.fillRect(sx + 8, ty + 2, 1, lift);
+  ctx.fillRect(sx + 7, sy - 3, 3, 1);
+  ctx.fillRect(sx + 8, sy - 2, 1, 1);
+  ctx.globalAlpha = 1;
 }
 
 /** The gear that shows on the ninja's outfit: the iron helmet over the hood,
@@ -1133,6 +1145,13 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
     drawIcicle(ctx, e, bx, by);
     return;
   }
+  if (e.kind === 'cloud') {
+    // A thundercloud fades away when it goes.
+    if (e.dying > 0) ctx.globalAlpha = e.dying / DYING_FRAMES;
+    drawStormCloud(ctx, e, bx, by);
+    ctx.globalAlpha = 1;
+    return;
+  }
   if (e.dying > 0) {
     // A puff of smoke.
     const k = DYING_FRAMES - e.dying;
@@ -1167,6 +1186,10 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
     drawTanuki(ctx, e, s, bx, by);
   } else if (e.kind === 'yuki') {
     drawYuki(ctx, e, s, bx, by);
+  } else if (e.kind === 'crow') {
+    drawCrow(ctx, e, bx, by);
+  } else if (e.kind === 'tengu') {
+    drawTengu(ctx, e, bx, by);
   } else if (e.kind === 'lantern') {
     const glow = ctx.createRadialGradient(bx + 6, by + 7, 2, bx + 6, by + 7, 22);
     glow.addColorStop(0, 'rgba(255,190,110,0.35)');
@@ -1356,6 +1379,10 @@ function drawShot(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: nu
   }
   if (sh.kind === 'frost' || sh.kind === 'snowball' || sh.kind === 'icicle') {
     drawSnowShot(ctx, sh, s, cam);
+    return;
+  }
+  if (sh.kind === 'gale' || sh.kind === 'leaf' || sh.kind === 'spark' || sh.kind === 'bolt') {
+    drawSkyShot(ctx, sh, s, cam);
     return;
   }
   if (sh.kind === 'flame') {
@@ -4454,6 +4481,778 @@ function drawSnowDarumaMelting(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrSt
 
 // ── The score panel and the cards ────────────────────────────────────────────
 
+// ── Kite Flight ──────────────────────────────────────────────────────────────
+
+/** Puffs of cloud scattered across a layer that repeats every 512 px: each
+ *  is drawn on both sides of the seam so the repeat never shows. */
+function wrapPuffs(
+  g: CanvasRenderingContext2D, n: number, seed: number, y: number, yVar: number, r: number, rVar: number, fill: string,
+): void {
+  g.fillStyle = fill;
+  for (let i = 0; i < n; i++) {
+    const x = hash(seed + i * 3) * LR_VIEW_W;
+    const py = y + hash(seed + i * 3 + 1) * yVar;
+    const pr = r + hash(seed + i * 3 + 2) * rVar;
+    for (const o of [-LR_VIEW_W, 0, LR_VIEW_W]) {
+      g.beginPath();
+      g.arc(x + o, py, pr, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+}
+
+function buildSkyBackdrop(): Backdrop {
+  // A clear afternoon high over the clouds, the sun up ahead.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#2a62c6');
+  grad.addColorStop(0.5, '#6aa6e8');
+  grad.addColorStop(0.8, '#b8daf4');
+  grad.addColorStop(1, '#f4e2c2');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  const sun = s.createRadialGradient(436, 50, 6, 436, 50, 76);
+  sun.addColorStop(0, 'rgba(255,250,222,0.8)');
+  sun.addColorStop(1, 'rgba(255,250,222,0)');
+  s.fillStyle = sun;
+  s.fillRect(356, 0, 156, 130);
+  s.fillStyle = '#fffbe8';
+  s.beginPath();
+  s.arc(436, 50, 13, 0, Math.PI * 2);
+  s.fill();
+  // High wisps of cloud.
+  for (let i = 0; i < 8; i++) {
+    s.fillStyle = 'rgba(255,255,255,0.3)';
+    s.beginPath();
+    s.ellipse(hash(i + 3101) * LR_VIEW_W, 20 + hash(i + 3102) * 56, 36 + hash(i + 3103) * 44, 1.5 + hash(i + 3104) * 2, 0, 0, Math.PI * 2);
+    s.fill();
+  }
+
+  // Far peaks standing out of the sea of clouds, banks of cloud round them.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  for (let i = 0; i < 4; i++) {
+    const x = 40 + i * 128 + hash(i + 3201) * 60;
+    const top = 96 + hash(i + 3202) * 26;
+    const half = 46 + hash(i + 3203) * 30;
+    h.fillStyle = '#86a0c6';
+    h.beginPath();
+    h.moveTo(x - half, 162);
+    h.lineTo(x - 6, top + 2);
+    h.lineTo(x, top);
+    h.lineTo(x + 7, top + 3);
+    h.lineTo(x + half, 162);
+    h.fill();
+    h.fillStyle = '#eef4fc';
+    h.beginPath();
+    h.moveTo(x - 6, top + 2);
+    h.lineTo(x, top);
+    h.lineTo(x + 7, top + 3);
+    h.lineTo(x + 14, top + 14);
+    h.lineTo(x + 5, top + 10);
+    h.lineTo(x - 2, top + 15);
+    h.lineTo(x - 9, top + 9);
+    h.lineTo(x - 15, top + 13);
+    h.fill();
+  }
+  wrapPuffs(h, 30, 3301, 146, 10, 9, 12, '#d6e2f4');
+  h.fillStyle = '#d6e2f4';
+  h.fillRect(0, 154, LR_VIEW_W, LR_VIEW_H - 154);
+
+  // The sea of clouds: billows lit from above, lilac in their shadows.
+  const [near, t] = canvas(LR_VIEW_W, LR_VIEW_H);
+  wrapPuffs(t, 34, 3401, 160, 8, 11, 12, '#c4cceb');
+  wrapPuffs(t, 34, 3501, 156, 8, 10, 10, '#f6f8ff');
+  wrapPuffs(t, 20, 3601, 154, 6, 5, 6, '#ffffff');
+  t.fillStyle = '#c4cceb';
+  t.fillRect(0, 172, LR_VIEW_W, LR_VIEW_H - 172);
+  wrapPuffs(t, 24, 3701, 176, 12, 8, 8, '#d8def4');
+  return { sky, hills, near };
+}
+
+/** The cloud tops nearest of all, in front of the flyers' feet: drawn once,
+ *  scrolled faster than the picture. */
+let skyFront: HTMLCanvasElement | null = null;
+
+function drawCloudSea(ctx: CanvasRenderingContext2D, cam: number, t: number): void {
+  if (!skyFront) {
+    const [c, g] = canvas(LR_VIEW_W, LR_VIEW_H);
+    wrapPuffs(g, 26, 3801, 184, 6, 8, 8, '#e4e8fa');
+    wrapPuffs(g, 26, 3901, 182, 6, 6, 6, '#ffffff');
+    g.fillStyle = '#e4e8fa';
+    g.fillRect(0, 188, LR_VIEW_W, 4);
+    skyFront = c;
+  }
+  scrolled(ctx, skyFront, cam * 1.25 + t * 0.25);
+}
+
+/** A puff of cloud in the sky (the map's @), flown through. */
+function drawCloudPuff(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = '#c8d2ee';
+  for (const [dx, dy, r] of [[-12, 4, 7], [-3, 1, 9], [8, 3, 8], [16, 6, 5]] as const) {
+    ctx.beginPath();
+    ctx.arc(x + dx, y + dy + 1, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#ffffff';
+  for (const [dx, dy, r] of [[-12, 3, 6], [-3, -1, 8], [8, 2, 7], [16, 5, 4]] as const) {
+    ctx.beginPath();
+    ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** A bank of cloud the sky's gate stands on. */
+function drawGateCloud(ctx: CanvasRenderingContext2D, x: number, groundY: number): void {
+  ctx.fillStyle = '#c8d2ee';
+  for (let i = -3; i <= 3; i++) {
+    ctx.beginPath();
+    ctx.arc(x + 3 + i * 11, groundY + 4 - (3 - Math.abs(i)) * 2, 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#ffffff';
+  for (let i = -3; i <= 3; i++) {
+    ctx.beginPath();
+    ctx.arc(x + 3 + i * 11, groundY + 2 - (3 - Math.abs(i)) * 2, 8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** A flyer's kite: paper in their seat's colour on a bamboo cross, their
+ *  seat's crest, a tail of bows streaming out behind, and the strings down
+ *  to their hands. Over their head, tilting with how they fly. */
+function drawKite(ctx: CanvasRenderingContext2D, s: LrState, p: LrPlayer, seat: number, sx: number, sy: number): void {
+  const c = SEAT_COLOURS[seat]!;
+  const f = p.face;
+  const cx = sx + 8 - f * 3;
+  const cy = sy - 7;
+  const t = s.frame + seat * 17;
+  const tilt = f * 0.14 - Math.max(-0.16, Math.min(0.16, p.vy / 120)) * f + Math.sin(t / 13) * 0.05;
+  // The tail.
+  const tx = cx - f * 10;
+  const ty = cy + 7;
+  ctx.strokeStyle = c.dark;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  for (let i = 1; i <= 5; i++) ctx.lineTo(tx - f * i * 5, ty + i * 2 + Math.sin(t / 5 + i) * 2);
+  ctx.stroke();
+  for (let i = 1; i <= 4; i++) {
+    const bx = Math.round(tx - f * i * 5);
+    const by = Math.round(ty + i * 2 + Math.sin(t / 5 + i) * 2);
+    ctx.fillStyle = i & 1 ? '#fff4e0' : c.light;
+    ctx.fillRect(bx - 2, by - 1, 4, 2);
+  }
+  // The strings down to the hands.
+  ctx.strokeStyle = 'rgba(255,244,224,0.8)';
+  ctx.beginPath();
+  ctx.moveTo(cx - 6, cy + 7);
+  ctx.lineTo(sx + 4, sy + 11);
+  ctx.moveTo(cx + 6, cy + 7);
+  ctx.lineTo(sx + 12, sy + 11);
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+  ctx.fillStyle = INK;
+  ctx.fillRect(-12, -10, 24, 19);
+  ctx.fillStyle = c.main;
+  ctx.fillRect(-11, -9, 22, 17);
+  ctx.fillStyle = c.light;
+  ctx.fillRect(-11, -9, 22, 2);
+  ctx.fillStyle = c.dark;
+  ctx.fillRect(-11, 6, 22, 2);
+  // The bamboo cross behind the paper.
+  ctx.strokeStyle = 'rgba(60,30,10,0.45)';
+  ctx.beginPath();
+  ctx.moveTo(-11, -9);
+  ctx.lineTo(11, 8);
+  ctx.moveTo(11, -9);
+  ctx.lineTo(-11, 8);
+  ctx.stroke();
+  // The seat's crest: a ring and a dot on a white disc.
+  ctx.fillStyle = '#fff4e0';
+  ctx.beginPath();
+  ctx.arc(0, -1, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = c.dark;
+  ctx.beginPath();
+  ctx.arc(0, -1, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff4e0';
+  ctx.beginPath();
+  ctx.arc(0, -1, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = c.main;
+  ctx.fillRect(-1, -2, 2, 2);
+  ctx.restore();
+}
+
+/** A crow: flapping, its beak open once it has turned at someone. */
+function drawCrow(ctx: CanvasRenderingContext2D, e: LrEnemy, bx: number, by: number): void {
+  const up = (e.t >> 2) & 1;
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  if (up) {
+    ctx.moveTo(bx + 4, by + 4);
+    ctx.lineTo(bx + 10, by - 6);
+    ctx.lineTo(bx + 13, by - 4);
+    ctx.lineTo(bx + 11, by + 4);
+  } else {
+    ctx.moveTo(bx + 4, by + 5);
+    ctx.lineTo(bx + 10, by + 14);
+    ctx.lineTo(bx + 13, by + 12);
+    ctx.lineTo(bx + 11, by + 5);
+  }
+  ctx.fill();
+  // Body and tail.
+  ctx.fillStyle = '#1c1830';
+  ctx.beginPath();
+  ctx.ellipse(bx + 8, by + 5, 6, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(bx + 12, by + 4);
+  ctx.lineTo(bx + 17, by + 2);
+  ctx.lineTo(bx + 17, by + 8);
+  ctx.fill();
+  ctx.fillStyle = '#3c3c64';
+  ctx.fillRect(bx + 6, by + 3, 5, 1);
+  // Head and beak, looking ahead (left).
+  ctx.fillStyle = '#1c1830';
+  ctx.beginPath();
+  ctx.arc(bx + 2.5, by + 3.5, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8b070';
+  if (e.ground) {
+    ctx.fillRect(bx - 4, by + 1, 4, 1);
+    ctx.fillRect(bx - 3, by + 4, 3, 1);
+    ctx.fillStyle = '#d0404a';
+    ctx.fillRect(bx - 2, by + 2, 2, 2);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(bx, by + 2);
+    ctx.lineTo(bx - 4, by + 3.5);
+    ctx.lineTo(bx, by + 5);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#fff4e0';
+  ctx.fillRect(bx + 1, by + 2, 1, 1);
+}
+
+/** A tengu: red face, long nose, white mane, a little black cap, black
+ *  wings beating slowly, a fan of white feathers in hand: held up for a
+ *  moment before it sweeps it down at the group. */
+function drawTengu(ctx: CanvasRenderingContext2D, e: LrEnemy, bx: number, by: number): void {
+  const beat = Math.sin(e.t / 6) * 3;
+  // Wings.
+  ctx.fillStyle = '#16121e';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(bx + 8, by + 9);
+    ctx.lineTo(bx + 8 + side * 13, by + 1 - beat);
+    ctx.lineTo(bx + 8 + side * 15, by + 8 - beat);
+    ctx.lineTo(bx + 8 + side * 11, by + 13 - beat / 2);
+    ctx.lineTo(bx + 8 + side * 4, by + 15);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#3a3448';
+  for (const side of [-1, 1]) ctx.fillRect(bx + 8 + side * 9 - (side < 0 ? 2 : 0), by + 5 - Math.round(beat), 2, 6);
+  // Robe, with the white pompoms of its sash.
+  ctx.fillStyle = INK;
+  ctx.fillRect(bx + 3, by + 9, 11, 13);
+  ctx.fillStyle = '#3a3a8a';
+  ctx.fillRect(bx + 4, by + 10, 9, 11);
+  ctx.fillStyle = '#5a5ab0';
+  ctx.fillRect(bx + 4, by + 10, 9, 2);
+  ctx.fillStyle = '#fff4e0';
+  ctx.fillRect(bx + 6, by + 13, 2, 2);
+  ctx.fillRect(bx + 9, by + 13, 2, 2);
+  // Head: the white mane behind, the red face, the nose out in front.
+  ctx.fillStyle = '#f4f0ea';
+  ctx.beginPath();
+  ctx.arc(bx + 10, by + 5, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d8402e';
+  ctx.beginPath();
+  ctx.arc(bx + 8, by + 5, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(bx - 3, by + 5, 8, 2);
+  ctx.fillStyle = '#a82a20';
+  ctx.fillRect(bx - 3, by + 6, 8, 1);
+  ctx.fillStyle = INK;
+  ctx.fillRect(bx + 5, by + 3, 3, 1);
+  ctx.fillRect(bx + 4, by + 2, 2, 1);
+  ctx.fillStyle = '#fff4e0';
+  ctx.fillRect(bx + 6, by + 4, 2, 1);
+  ctx.fillStyle = INK;
+  ctx.fillRect(bx + 6, by + 4, 1, 1);
+  // The little black cap.
+  ctx.fillRect(bx + 7, by - 1, 4, 3);
+  // The fan: raised for a moment, swept down, or held at its chest.
+  const k = e.t % TENGU_FAN;
+  const raised = e.ground && e.t > 0 && k >= TENGU_FAN - TENGU_TELL;
+  const swept = e.ground && e.t >= TENGU_FAN && k < 10;
+  const a = raised ? -2.2 : swept ? 0.5 : -0.9;
+  const hx = bx + 3;
+  const hy = by + 12;
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(a);
+  ctx.fillStyle = '#6a4a2a';
+  ctx.fillRect(-1, -1, 7, 2);
+  for (let i = -2; i <= 2; i++) {
+    ctx.save();
+    ctx.translate(6, 0);
+    ctx.rotate(i * 0.32);
+    ctx.fillStyle = INK;
+    ctx.fillRect(0, -1.5, 9, 3);
+    ctx.fillStyle = '#f6f2ec';
+    ctx.fillRect(0, -1, 8, 2);
+    ctx.fillStyle = '#b8b4c0';
+    ctx.fillRect(6, -1, 2, 2);
+    ctx.restore();
+  }
+  ctx.restore();
+  if (swept) {
+    // The swoosh of it.
+    ctx.strokeStyle = `rgba(255,255,255,${0.7 - k / 15})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 14, Math.PI * 0.6, Math.PI * 1.3);
+    ctx.stroke();
+  }
+}
+
+/** How far past the picture's edges a bolt or a beam is still drawn, px. */
+const BOLT_MARGIN = 10;
+
+/** A jagged bolt of lightning straight down from `top` to `bottom` around
+ *  `x` (game px), flickering frame to frame; brighter while it `strikes`.
+ *  Only the part in the picture is drawn (a peer's save could put its top
+ *  anywhere), its jags where they'd be on the whole of it. */
+function drawBolt(ctx: CanvasRenderingContext2D, x: number, top: number, bottom: number, t: number, w: number): void {
+  const skip = Math.max(0, Math.ceil((-BOLT_MARGIN - top) / 10));
+  const from = top + skip * 10;
+  const to = Math.min(bottom, LR_VIEW_H + BOLT_MARGIN);
+  if (from > to || x < -w - BOLT_MARGIN || x > LR_VIEW_W + w + BOLT_MARGIN) return;
+  const seed = (t >> 1) * 7 + Math.round(x);
+  const points: [number, number][] = [];
+  for (let y = from, i = skip; y < to; y += 10, i++) points.push([x + (hash(seed + i) - 0.5) * w * 0.7, y]);
+  points.push([x, to]);
+  ctx.strokeStyle = 'rgba(255,240,140,0.4)';
+  ctx.lineWidth = w * 0.6;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+  ctx.stroke();
+  ctx.strokeStyle = '#fff4a0';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  // A splash of light where it meets the clouds.
+  if (bottom > to) return;
+  ctx.fillStyle = 'rgba(255,248,200,0.6)';
+  ctx.beginPath();
+  ctx.ellipse(x, bottom, w * 0.9, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** A thundercloud: a dark scowling cloud, flashing inside as it warns,
+ *  lightning under it as it strikes. */
+function drawStormCloud(ctx: CanvasRenderingContext2D, e: LrEnemy, bx: number, by: number): void {
+  const phase = cloudPhase(e);
+  const flash = phase === 'strike' || (phase === 'warn' && (e.t >> 2) & 1);
+  const shade = flash ? '#6e7296' : '#40445e';
+  const body = flash ? '#a4a8c8' : '#626682';
+  const top = flash ? '#d0d4ec' : '#7c809e';
+  ctx.fillStyle = shade;
+  ctx.fillRect(bx + 3, by + 9, 34, 8);
+  for (const [dx, dy, r] of [[7, 10, 7], [17, 6, 9], [28, 7, 8], [35, 11, 5]] as const) {
+    ctx.beginPath();
+    ctx.arc(bx + dx, by + dy + 1, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = body;
+  for (const [dx, dy, r] of [[7, 9, 6], [17, 5, 8], [28, 6, 7], [35, 10, 4]] as const) {
+    ctx.beginPath();
+    ctx.arc(bx + dx, by + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = top;
+  ctx.fillRect(bx + 12, by + 1, 8, 1);
+  ctx.fillRect(bx + 24, by + 2, 6, 1);
+  // A scowl.
+  ctx.fillStyle = phase === 'calm' ? INK : '#fff07a';
+  ctx.fillRect(bx + 13, by + 9, 4, 1);
+  ctx.fillRect(bx + 22, by + 9, 4, 1);
+  ctx.fillStyle = INK;
+  ctx.fillRect(bx + 12, by + 7, 4, 1);
+  ctx.fillRect(bx + 23, by + 7, 4, 1);
+  if (phase === 'warn') {
+    // Crackling underneath.
+    ctx.strokeStyle = '#fff07a';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const k = (e.t >> 1) & 3;
+    ctx.moveTo(bx + 14 + k * 3, by + 16);
+    ctx.lineTo(bx + 17 + k * 3, by + 20);
+    ctx.lineTo(bx + 15 + k * 3, by + 21);
+    ctx.lineTo(bx + 19 + k * 3, by + 25);
+    ctx.stroke();
+  }
+}
+
+/** The thunderclouds' lightning, in front of the flyers. */
+function drawCloudBolts(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
+  for (const e of s.enemies) {
+    const bolt = cloudBolt(e);
+    if (!bolt) continue;
+    drawBolt(ctx, (bolt.x + bolt.w / 2) / SUB - cam, bolt.y / SUB, (bolt.y + bolt.h) / SUB, s.frame + e.x, BOLT_W / SUB);
+  }
+}
+
+/** A tengu's gale, its leaves, the Thunder Drummer's sparks, and a bolt it
+ *  called down (a crackle at the top, a flicker down its line, then the
+ *  strike). */
+function drawSkyShot(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: number): void {
+  const { w, h } = shotBox(sh.kind);
+  const x = sh.x / SUB - cam;
+  const y = sh.y / SUB;
+  const W = w / SUB;
+  const H = h / SUB;
+  if (sh.kind === 'gale') {
+    const fade = Math.min(1, sh.t / 20, (GALE_FRAMES - sh.t + 4) / 10);
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = 'rgba(240,248,255,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(x + W / 2, y + H / 2, W / 2, H / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      const ly = y + 6 + i * 9 + Math.sin((s.frame + i * 9) / 4) * 2;
+      const lx = x + 2 + ((s.frame * 2 + i * 7) % 8);
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.quadraticCurveTo(lx + W * 0.4, ly - 5, lx + W * 0.8, ly);
+      ctx.stroke();
+    }
+    drawLeaf(ctx, x + 6 + ((s.frame >> 1) % 12), y + 12, s.frame / 4, 0.8);
+    drawLeaf(ctx, x + 16 - ((s.frame >> 1) % 10), y + 28, -s.frame / 5, 0.8);
+    ctx.globalAlpha = 1;
+    return;
+  }
+  if (sh.kind === 'leaf') {
+    drawLeaf(ctx, x + W / 2, y + H / 2, s.frame / 3 + sh.vy, 1.4);
+    return;
+  }
+  if (sh.kind === 'spark') {
+    const cx = x + W / 2;
+    const cy = y + H / 2;
+    ctx.fillStyle = 'rgba(255,230,90,0.35)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffd83a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - 1, cy - 1, 2, 2);
+    ctx.strokeStyle = '#fff6b0';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      const a = hash(s.frame * 3 + i + Math.round(sh.x)) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 4, cy + Math.sin(a) * 4);
+      ctx.lineTo(cx + Math.cos(a + 0.3) * 8, cy + Math.sin(a + 0.3) * 8);
+      ctx.stroke();
+    }
+    return;
+  }
+  // A bolt: warning, then the strike.
+  const cx = x + W / 2;
+  if (sh.t > BOLT_STRIKE) {
+    const k = 1 - (sh.t - BOLT_STRIKE) / BOLT_WARN;
+    ctx.globalAlpha = 0.25 + 0.35 * k * ((s.frame >> 1) & 1);
+    ctx.strokeStyle = '#fff4a0';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(cx, y);
+    ctx.lineTo(cx, y + H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#fff07a';
+    const r = 2 + k * 4;
+    ctx.beginPath();
+    ctx.arc(cx, y + 2, r, 0, Math.PI * 2);
+    ctx.fill();
+    // Where it will land, a glow on the clouds.
+    ctx.fillStyle = `rgba(255,240,140,${0.25 + 0.3 * k})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, y + H, 6 + k * 4, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  drawBolt(ctx, cx, y, y + H, s.frame + Math.round(sh.x), W);
+}
+
+const STORM = '#4c5072';
+const STORM_SHADE = '#363a56';
+const STORM_LIT = '#7076a0';
+
+/** The Thunder Drummer: a great scowling storm cloud with horns, a hoop of
+ *  six drums turning round it and a drumstick in each little cloud of a
+ *  fist. It drums (a drum flashes as each beat calls a bolt down), charges
+ *  its beam (its mouth glowing), rains (dark streaks under it, the hoop
+ *  spinning), sags winded (eyes spinning, smoke), and blows away when it's
+ *  beaten. Its storm crackles round it while no star can land. */
+function drawThunderDrummer(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  if (b.stage === 'wait' || b.stage === 'done') return;
+  const { w, h } = bossBox('thunder');
+  const W = w / SUB;
+  const H = h / SUB;
+  const x = Math.round(b.x / SUB) - cam;
+  const y = Math.round(b.y / SUB);
+  const cx = x + W / 2;
+  const cy = y + H / 2;
+  const t = s.frame;
+  const fight = b.stage === 'fight';
+  const dying = b.stage === 'dying' ? 1 - b.t / BOSS_DYING_FRAMES : 0;
+  const beating = fight && b.move === 'beat' && BEATS.some((k) => b.t <= k && b.t > k - 8);
+  const winded = fight && b.move === 'dazed';
+  // Its mouth, from its middle: where the rules send its sparks and beam.
+  const mx = THUNDER_MOUTH_X - W / 2;
+  const my = THUNDER_MOUTH_Y - H / 2;
+  if (fight && b.move === 'rain') {
+    // Rain streaking down from under it.
+    ctx.strokeStyle = 'rgba(80,96,150,0.55)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 14; i++) {
+      const rx = x + 4 + ((i * 37 + t * 3) % (W - 8));
+      const ry = y + H - 6 + ((i * 23 + t * 6) % 60);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 2, ry + 7);
+      ctx.stroke();
+    }
+  }
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (dying > 0) {
+    ctx.globalAlpha = Math.max(0, 1 - dying * 1.1);
+    ctx.translate(dying * 30, -dying * 40);
+    ctx.scale(1 - dying * 0.5, 1 - dying * 0.5);
+  }
+  // The hoop of drums, turning behind it.
+  const spin = t / (fight && b.move === 'rain' ? 10 : 40) + (dying > 0 ? dying * 6 : 0);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 38, 33, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = '#c0902e';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  for (let i = 0; i < 6; i++) {
+    const a = spin + (i * Math.PI) / 3;
+    const dx = Math.cos(a) * 38;
+    const dy = Math.sin(a) * 33;
+    const lit = beating && i === Math.floor(b.t / 8) % 6;
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, 7, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = lit ? '#fff4c0' : '#c4382a';
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, 6, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = lit ? '#ffffff' : '#f2e2bc';
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, 3.5, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e0b040';
+    ctx.fillRect(dx - 6, dy - 0.5, 1, 1);
+    ctx.fillRect(dx + 5, dy - 0.5, 1, 1);
+  }
+  // The storm cloud itself.
+  const puffs: readonly (readonly [number, number, number])[] = [
+    [-18, 4, 13], [-6, -8, 15], [10, -6, 14], [20, 6, 12], [0, 10, 14], [-14, 14, 9], [14, 16, 9],
+  ];
+  ctx.fillStyle = STORM_SHADE;
+  for (const [dx, dy, r] of puffs) {
+    ctx.beginPath();
+    ctx.arc(dx, dy + 2, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = STORM;
+  for (const [dx, dy, r] of puffs) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, r - 1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = STORM_LIT;
+  for (const [dx, dy, r] of puffs.slice(0, 4)) {
+    ctx.beginPath();
+    ctx.arc(dx - 2, dy - r * 0.45, r * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Horns.
+  ctx.fillStyle = '#f2e6b0';
+  ctx.beginPath();
+  ctx.moveTo(-14, -18);
+  ctx.lineTo(-20, -30);
+  ctx.lineTo(-9, -21);
+  ctx.moveTo(6, -19);
+  ctx.lineTo(10, -31);
+  ctx.lineTo(13, -18);
+  ctx.fill();
+  // The face, looking at the group (left).
+  if (winded || dying > 0) {
+    // Dizzy: spirals for eyes, mouth hanging open.
+    ctx.strokeStyle = '#fff4e0';
+    ctx.lineWidth = 1.2;
+    for (const ex of [-14, 0]) {
+      ctx.beginPath();
+      for (let k = 0; k < 14; k++) {
+        const a = k * 0.9 + t / 6;
+        const r = k * 0.35;
+        if (k === 0) ctx.moveTo(ex + Math.cos(a) * r, -4 + Math.sin(a) * r);
+        else ctx.lineTo(ex + Math.cos(a) * r, -4 + Math.sin(a) * r);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(mx, my, 6, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const glare = fight && (b.move === 'zap' || beating) ? '#fff07a' : '#ffd83a';
+    for (const ex of [-15, -1]) {
+      ctx.fillStyle = '#fff4e0';
+      ctx.beginPath();
+      ctx.ellipse(ex, -4, 5, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = glare;
+      ctx.beginPath();
+      ctx.arc(ex - 2, -3, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = INK;
+      ctx.fillRect(ex - 3, -4, 2, 2);
+    }
+    // Heavy brows, angled down to the middle.
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-21, -12);
+    ctx.lineTo(-10, -8);
+    ctx.moveTo(-6, -8);
+    ctx.lineTo(5, -12);
+    ctx.stroke();
+    // The mouth: a toothy grin, wide open and glowing while it charges.
+    const charging = fight && b.move === 'zap';
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(mx, my, charging ? 9 : 10, charging ? 6 : 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (charging) {
+      const k = Math.min(1, (ZAP_FRAMES - b.t) / ZAP_CHARGE);
+      ctx.fillStyle = `rgba(255,244,160,${0.4 + 0.6 * k})`;
+      ctx.beginPath();
+      ctx.ellipse(mx, my, 4 + 4 * k, 2 + 3 * k, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#fff4e0';
+      for (let k = 0; k < 4; k++) ctx.fillRect(mx - 7 + k * 4, my - 3, 2, 2);
+    }
+  }
+  // Its fists, little clouds, each with a drumstick: down on a beat.
+  for (const side of [-1, 1]) {
+    const fx = side * 30;
+    const fy = 18 + (beating ? 4 : -2) + Math.sin(t / 9 + side) * 1.5;
+    ctx.strokeStyle = '#7a4a22';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.lineTo(fx + side * 6, fy - (beating ? 2 : 12));
+    ctx.stroke();
+    ctx.fillStyle = STORM;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  if (fight && b.hurt > 0 && (t >> 1) & 1) {
+    // A blow: it flashes white.
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, W / 2, H / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (fight && (b.move === 'beat' || b.move === 'rain')) {
+    // Its storm crackles round it: no star gets through.
+    ctx.strokeStyle = 'rgba(255,240,140,0.85)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 4; i++) {
+      const a = hash(t * 5 + i) * Math.PI * 2;
+      const r = 30;
+      let px = cx + Math.cos(a) * r;
+      let py = cy + Math.sin(a) * r * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let k = 0; k < 3; k++) {
+        px += Math.cos(a + (hash(t + i * 7 + k) - 0.5) * 2) * 5;
+        py += Math.sin(a + (hash(t + i * 11 + k) - 0.5) * 2) * 5;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  }
+  if (winded) {
+    // Smoke rising off it.
+    ctx.fillStyle = 'rgba(200,204,220,0.5)';
+    for (let i = 0; i < 3; i++) {
+      const k = (t / 2 + i * 13) % 40;
+      ctx.beginPath();
+      ctx.arc(cx - 10 + i * 10 + Math.sin((t + i * 20) / 10) * 3, y - k * 0.6, 3 + k / 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** The Thunder Drummer's beam: along its height from its mouth to the
+ *  picture's left edge, crackling. Only the part in the picture is drawn
+ *  (a peer's save could put the Drummer anywhere), its crackle where it'd
+ *  be on the whole of it. */
+function drawThunderBeam(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
+  const beam = thunderBeam(s);
+  if (!beam) return;
+  const mouth = (beam.x + beam.w) / SUB - cam;
+  const skip = Math.max(0, Math.ceil((mouth - LR_VIEW_W - BOLT_MARGIN) / 8));
+  const x0 = Math.max(beam.x / SUB - cam, -BOLT_MARGIN);
+  const x1 = mouth - skip * 8;
+  if (x1 < x0) return;
+  const mid = (beam.y + beam.h / 2) / SUB;
+  const half = beam.h / SUB / 2;
+  const t = s.frame;
+  ctx.fillStyle = 'rgba(255,236,120,0.35)';
+  ctx.fillRect(x0, mid - half, x1 - x0, half * 2);
+  ctx.fillStyle = 'rgba(255,248,190,0.7)';
+  ctx.fillRect(x0, mid - half / 2, x1 - x0, half);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let px = x1, i = skip; px >= x0; px -= 8, i++) {
+    const py = mid + (hash(t * 13 + i) - 0.5) * half * 1.2;
+    if (i === skip) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+}
+
 function text(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, colour: string, align: CanvasTextAlign = 'left'): void {
   ctx.font = `bold ${size}px ${FONT}`;
   ctx.textAlign = align;
@@ -4560,6 +5359,7 @@ const BOSS_BAR: Record<LrBossKind, { title: string; label: string; empty: string
   catfish: { title: '#7ae0c0', label: '#a0f0d8', empty: '#0c2a30', bar: '#3ab89a', shine: '#c8fff0' },
   tanuki: { title: '#e8c070', label: '#f0d498', empty: '#2a1a10', bar: '#b8823a', shine: '#ffe6a8' },
   snowman: { title: '#e8f4ff', label: '#c8e0ff', empty: '#1a2a3a', bar: '#9ac8f0', shine: '#ffffff' },
+  thunder: { title: '#ffe36a', label: '#fff0a0', empty: '#1c1c3c', bar: '#f0c430', shine: '#fffbe0' },
 };
 
 /** The stage's name over the start of its play, fading out at the end. */
@@ -4620,8 +5420,9 @@ export function paintLanternRoad(
   // Water wherever the street gives way: at dawn on the river, white over
   // the rapids; on the pass, a cold torrent far down in the chasm.
   const snow = lv.id === 'snow';
+  const sky = lv.flight;
   for (let col = c0; col <= c1; col++) {
-    if (isSolid(lv, col, LR_ROWS - 1)) continue;
+    if (sky || isSolid(lv, col, LR_ROWS - 1)) continue;
     if (snow) drawColdWater(ctx, col * LR_TILE - cam, col, t);
     else drawWater(ctx, col * LR_TILE - cam, col, t, river, lv.rapids[col] === true);
   }
@@ -4635,6 +5436,7 @@ export function paintLanternRoad(
       const ch = map[row]![col];
       const x = col * LR_TILE - cam;
       if (ch === 'l') drawLantern(ctx, x, row * LR_TILE, t);
+      else if (ch === '@') drawCloudPuff(ctx, x + 8, row * LR_TILE + 8);
       else if (ch === 'S') drawStoneLantern(ctx, x, (row + 1) * LR_TILE, lampLit(s, lv, col), t);
       else if (ch === '-') {
         // The standing stalks a pole is lashed to.
@@ -4649,6 +5451,7 @@ export function paintLanternRoad(
     drawTownGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, s.town.leave, t, GATE_BOARD[lv.id] ?? 'ROAD');
   } else {
     const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
+    if (sky) drawGateCloud(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE);
     drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
   }
   // The street, bridges, roofs and barrels (in the grove, its floor and
@@ -4682,14 +5485,21 @@ export function paintLanternRoad(
   if (s.boss.kind === 'catfish') drawRiverLord(ctx, s.boss, s, cam);
   else if (s.boss.kind === 'tanuki') drawOldTanuki(ctx, s.boss, s, cam);
   else if (s.boss.kind === 'snowman') drawSnowDaruma(ctx, s.boss, s, cam);
+  else if (s.boss.kind === 'thunder') drawThunderDrummer(ctx, s.boss, s, cam);
   else drawBoss(ctx, s.boss, s, cam);
-  // Fire, snowballs and falling icicles come down in front of the players.
-  const inFront = (sh: LrShot) => sh.kind === 'fire' || sh.kind === 'snowball' || sh.kind === 'icicle';
+  // Fire, snowballs and falling icicles come down in front of the players;
+  // in the sky, everything flies in front of them.
+  const inFront = (sh: LrShot) => sky || sh.kind === 'fire' || sh.kind === 'snowball' || sh.kind === 'icicle';
   for (const sh of s.shots) if (!inFront(sh)) drawShot(ctx, sh, s, cam);
   const lifts = tagLifts(s);
   for (let seat = 0; seat < LR_SEATS; seat++) drawPlayer(ctx, s, seat, cam, lifts[seat]);
   for (const sh of s.shots) if (inFront(sh)) drawShot(ctx, sh, s, cam);
+  if (sky) {
+    drawCloudBolts(ctx, s, cam);
+    drawThunderBeam(ctx, s, cam);
+  }
   for (const st of s.stars) drawStar(ctx, st, s, cam);
+  if (sky) drawCloudSea(ctx, cam, t);
   if (town) drawSpringFront(ctx, lv, cam, t);
   drawPuffs(ctx, s, cam);
   if (snow) drawSnowfall(ctx, s, cam, t);
