@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 import {
   BOSS_DYING_FRAMES, BOSS_ENTER_FRAMES, CLEAR_FRAMES, DAZED_FRAMES, DRUM_FRAMES, GATE_OPEN_FRAMES, HOP_WAIT, KETTLE_FRAMES,
   KETTLE_SLIDE, KETTLE_SWAP_AT, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B,
-  PAD_DOWN, PAD_PRESENT, PAD_RIGHT, SUB, bossBox, createLanternRoad, enemyBox, isLedge, kettleBox, kettlesOf, levelOf,
-  restoreLanternRoad, staffBox, stepLanternRoad, type LrCue, type LrState,
+  PAD_DOWN, PAD_PRESENT, PAD_RIGHT, SUB, bossBox, createLanternRoad, enemyBox, isLedge, kettleBox, kettlesOf,
+  kettlesSliding, levelOf, restoreLanternRoad, staffBox, stepLanternRoad, tanukiLanding, type LrCue, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
 
@@ -223,10 +223,16 @@ describe('the stone lanterns', () => {
     expect(p.ko).toBe(0);
     expect(Math.abs(mid(s) - GROVE.lamps[1]!)).toBeLessThanOrEqual(LR_TILE * 2);
     expect(p.hp).toBe(MAX_HP);
-    // The picture follows them back.
-    run(s, 300, () => only(0));
-    expect(mid(s)).toBeGreaterThan(s.cam);
-    expect(mid(s)).toBeLessThan(s.cam + LR_VIEW_W);
+    // The picture goes back with them, at once, and they stay there: not
+    // pulled along by the picture's edge to where they fell.
+    expect(mid(s)).toBeGreaterThan(s.cam + 24);
+    expect(mid(s)).toBeLessThan(s.cam + LR_VIEW_W - 24);
+    for (let f = 0; f < 300; f++) {
+      run(s, 1, () => only(0));
+      expect(Math.abs(mid(s) - GROVE.lamps[1]!)).toBeLessThanOrEqual(LR_TILE * 2);
+      expect(mid(s)).toBeGreaterThan(s.cam);
+      expect(mid(s)).toBeLessThan(s.cam + LR_VIEW_W);
+    }
   });
 
   it('don\'t pull a player back with friends up, nor after a fall', () => {
@@ -416,6 +422,44 @@ describe('the Old Tanuki', () => {
     expect(b.trick).toBe(0);
   });
 
+  it('nor while two of them change places: only once they stand still again', () => {
+    const s = clearing(1);
+    const b = s.boss;
+    aside(s);
+    b.round = 5;
+    b.y = STREET - bossBox('tanuki').h - 4 * SUB;
+    b.vy = 8;
+    run(s, 4, () => only(0));
+    expect(b.move).toBe('kettle');
+    expect(kettlesSliding(b)).toBe(true);
+    // Out at their spots, standing still: open to staffs.
+    run(s, KETTLE_SLIDE, () => only(0));
+    expect(kettlesSliding(b)).toBe(false);
+    // Into the swap: the real one is on the move.
+    while (KETTLE_FRAMES - b.t < KETTLE_SWAP_AT + 10) run(s, 1, () => only(0));
+    expect(kettlesSliding(b)).toBe(true);
+    const moving = kettlesOf(s);
+    const swing = (k: { x: number }, frames = 12) => {
+      standAt(s, 0, k.x / SUB + kettleBox().w / SUB / 2 - 14, 1);
+      s.cam = GROVE.arenaCam;
+      s.players[0]!.swing = 0;
+      s.players[0]!.cool = 0;
+      run(s, 1, () => only(PAD_B));
+      run(s, frames, () => only(0));
+      aside(s);
+    };
+    // A swing at each, as quick as they come, all inside the swap.
+    for (const k of moving) swing(k, 8);
+    expect(kettlesSliding(b)).toBe(true);
+    expect(b.move).toBe('kettle');
+    expect(b.trick & 0x30).toBe(0);
+    expect(kettlesOf(s)).toHaveLength(3);
+    // Settled again, the real one is there to be found.
+    while (kettlesSliding(b)) run(s, 1, () => only(0));
+    swing(kettlesOf(s).find((k) => k.real)!);
+    expect(b.move).toBe('dazed');
+  });
+
   it('the kettles are the same on every copy, and differ from game to game', () => {
     const where = (seed: number) => {
       const s = clearing(1, seed);
@@ -477,7 +521,8 @@ describe('a whole grove', () => {
       expect(beaten).toBe(true);
       expect(kettles).toBe(true);
       expect(s.stage).not.toBe(GROVE_AT);
-      expect(f).toBeLessThan(60 * 60 * 3);
+      // Alone, a knock-out is a walk back from the last stone lantern lit.
+      expect(f).toBeLessThan(60 * 60 * (n === 1 ? 5 : 3));
     });
   }
 
@@ -508,9 +553,29 @@ describe('a whole grove', () => {
     expect(restoreLanternRoad({ ...raw, boss: { ...raw.boss, trick: 64 } })).toBeNull();
     expect(restoreLanternRoad({ ...raw, boss: { ...raw.boss, trick: 12 } })).toBeNull();
     expect(restoreLanternRoad({ ...raw, boss: { ...raw.boss, move: 'drift' } })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, boss: { ...raw.boss, vy: -0x7fffffff } })).toBeNull();
     const road = JSON.parse(JSON.stringify(createLanternRoad(1, 0)));
     expect(restoreLanternRoad({ ...road, lit: 1 })).toBeNull();
     expect(restoreLanternRoad({ ...road, boss: { ...road.boss, trick: 1 } })).toBeNull();
+  });
+});
+
+describe('the Old Tanuki\'s shadow', () => {
+  it('falls where it will land, and no forecast runs on without end', () => {
+    const s = clearing(1);
+    const b = s.boss;
+    while (b.move !== 'hop' || b.y >= STREET - bossBox('tanuki').h) run(s, 1, () => only(0));
+    const land = tanukiLanding(s)!;
+    expect(land).not.toBeNull();
+    while (b.y < STREET - bossBox('tanuki').h && b.move === 'hop') run(s, 1, () => only(0));
+    expect(Math.abs(b.x + bossBox('tanuki').w / 2 - land)).toBeLessThanOrEqual(SUB);
+    // A hop no tanuki makes (from a peer's save, say): no shadow, and quickly.
+    b.move = 'hop';
+    b.y = -0x7fffff00;
+    b.vy = -0x7fffff00;
+    const t0 = Date.now();
+    expect(tanukiLanding(s)).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(50);
   });
 });
 

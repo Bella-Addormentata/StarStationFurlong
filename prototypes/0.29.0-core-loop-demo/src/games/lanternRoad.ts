@@ -948,10 +948,18 @@ function spotNear(s: LrState, px: number): { x: number; y: number } {
   return { x, y: deck.y - PLAYER_H };
 }
 
-/** Back on the road, in a puff of smoke, with their seat's tag over them. */
+/** Back on the road, in a puff of smoke, with their seat's tag over them.
+ *  Brought back out of the picture (at a stone lantern behind it), the
+ *  picture goes back with them. */
 function placePlayer(s: LrState, seat: number, fromKo = false): void {
   const p = s.players[seat]!;
-  const spot = spotNear(s, placeX(s, seat, fromKo));
+  const x = placeX(s, seat, fromKo);
+  if (x < s.cam + 24 || x > s.cam + LR_VIEW_W - 24) {
+    const lv = levelOf(s);
+    s.cam = Math.max(0, Math.min(lv.w - LR_VIEW_W, x - (LR_VIEW_W >> 2)));
+    s.camSub = 0;
+  }
+  const spot = spotNear(s, x);
   p.x = spot.x;
   p.y = spot.y;
   p.vx = 0;
@@ -2056,8 +2064,12 @@ function stepOldTanuki(s: LrState, lv: LrLevel, b: LrBoss): void {
   }
 }
 
+/** Frames ahead tanukiLanding looks: a hop is down in about HOP_AIR. */
+const LANDING_LOOK = HOP_AIR * 4;
+
 /** Where the Old Tanuki comes down from the hop it is in, SUB (its middle),
- *  or null when it isn't in the air: the painter puts its shadow there. */
+ *  or null when it isn't in the air (or won't be down within LANDING_LOOK
+ *  frames, as no hop of its own is): the painter puts its shadow there. */
 export function tanukiLanding(s: LrState): number | null {
   const b = s.boss;
   const ground = STREET_Y - TANUKI_H;
@@ -2066,12 +2078,12 @@ export function tanukiLanding(s: LrState): number | null {
   const minX = (lv.arenaCam + 8) * SUB;
   const maxX = (lv.arenaCam + LR_VIEW_W - 8) * SUB - TANUKI_W;
   let { x, y, vy } = b;
-  while (y < ground) {
+  for (let f = 0; f < LANDING_LOOK && y < ground; f++) {
     vy = Math.min(FALL_MAX, vy + GRAVITY);
     x = Math.max(minX, Math.min(maxX, x + b.vx));
     y = Math.min(ground, y + vy);
   }
-  return x + (TANUKI_W >> 1);
+  return y < ground ? null : x + (TANUKI_W >> 1);
 }
 
 /** Puff! It is one of three teakettles in the middle of the clearing. */
@@ -2132,11 +2144,18 @@ export function kettlesOf(s: LrState): LrKettle[] {
   return out;
 }
 
-/** Staffs on the teakettles, once they are out at their spots: a fake goes
+/** The kettles are on the move: going out to their spots, or two of them
+ *  changing places. Staffs can't knock them over till they stand still. */
+export function kettlesSliding(b: LrBoss): boolean {
+  const elapsed = KETTLE_FRAMES - b.t;
+  return elapsed < KETTLE_SLIDE || (elapsed >= KETTLE_SWAP_AT && elapsed < KETTLE_SWAP_AT + KETTLE_SLIDE);
+}
+
+/** Staffs on the teakettles, once they stand at their spots: a fake goes
  *  up in smoke, the real one is the Old Tanuki found out. */
 function hitKettles(s: LrState): void {
   const b = s.boss;
-  if (KETTLE_FRAMES - b.t < KETTLE_SLIDE) return;
+  if (kettlesSliding(b)) return;
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     const staff = staffBox(p);
@@ -2707,7 +2726,7 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
     : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES, HOP_WAIT, DRUM_FRAMES,
       KETTLE_FRAMES);
   return BOSS_STAGES.includes(v.stage) && BOSS_MOVES[kind].includes(v.move)
-    && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy) && isInt(v.maxHp, 0, 999)
+    && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy, -0xffff, 0xffff) && isInt(v.maxHp, 0, 999)
     && isInt(v.hp, 0, v.maxHp as number)
     && isInt(v.t, 0, tMax) && isInt(v.hurt, 0, BOSS_HIT_GAP) && isFace(v.face) && isInt(v.wob, 0, 0xffff)
     && isInt(v.round, 0, 0xffff) && isInt(v.trick, 0, kind === 'tanuki' ? 63 : 0)
