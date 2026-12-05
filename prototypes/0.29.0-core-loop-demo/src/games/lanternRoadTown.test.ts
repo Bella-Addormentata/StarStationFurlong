@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BOSS_DYING_FRAMES, BOSS_PURSE, COIN_WAIT_FRAMES, DARUMA_GRACE, DARUMA_H, DARUMA_WATCH, FORTUNE_PRICE, LEAVE_FRAMES, LR_AWAY_FRAMES, LR_GEAR,
   LR_GEAR_IDS, LR_NOTE, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, NOTE_FRAMES, PAD_B,
-  PAD_A, PAD_PRESENT, PAD_RIGHT, PAD_UP, PURSE_MAX, RACE_PRIZE, SUB, TEA_PRICE, bossBox, createLanternRoad, enemyBox, levelOf,
+  PAD_A, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, PAD_UP, PURSE_MAX, RACE_PRIZE, SUB, TEA_PRICE, bossBox, createLanternRoad, enemyBox, levelOf,
   noteText, restoreLanternRoad, staffBox, stepLanternRoad, type LrCue, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
@@ -602,6 +602,22 @@ describe('the Daruma Dash', () => {
     // Its feet below the daruma's head at the touch.
     expect(p.y + LR_PLAYER_H).toBeGreaterThan(STREET - DARUMA_H * SUB);
     expect(kinds(cues)).toContain('win');
+  });
+
+  it('doesn\'t count a racer who lands well past it: they have to come back and touch it', () => {
+    const s = racing();
+    const p = s.players[0]!;
+    const course = TOWN.course!;
+    s.town.watch = false;
+    s.town.darT = 400;
+    // Down on the far side of it, out of reach.
+    standAt(s, 0, course.end + 24);
+    run(s, 20, () => only(0));
+    expect([s.town.won, s.town.racing]).toEqual([0, 1]);
+    // Back to it: a win.
+    for (let f = 0; f < 60 && !(s.town.won & 1); f++) stepLanternRoad(s, only(PAD_LEFT));
+    expect(s.town.won).toBe(1);
+    expect(Math.abs((p.x + LR_PLAYER_W / 2) / SUB - course.end)).toBeLessThanOrEqual(10);
   });
 
   it('lets the next player at a winner\'s seat race (and win) again', () => {
