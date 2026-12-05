@@ -206,6 +206,22 @@ describe('flying', () => {
     expect(s.stars.every((st) => st.seat === 0 && st.vx > 0)).toBe(true);
   });
 
+  it('a star thrown from the left of the picture as it moves on crosses all of it before it\'s spent', () => {
+    const s = sky(1);
+    flyAt(s, 0, 12, 90);
+    run(s, 1, () => only(PAD_B));
+    const star = s.stars[0]!;
+    const start = left(s);
+    let reach = 0;
+    for (let f = 0; f < KITE_STAR_FRAMES && s.stars.includes(star); f++) {
+      reach = Math.max(reach, star.x - left(s));
+      stepLanternRoad(s, only(0));
+    }
+    expect(left(s)).toBeGreaterThan(start);
+    expect(s.stars).not.toContain(star);
+    expect(reach).toBeGreaterThanOrEqual((LR_VIEW_W - 8) * SUB);
+  });
+
   it('A swings the staff from a kite: a crow in reach is beaten', () => {
     const s = sky(1, true);
     flyAt(s, 0, 100, 90);
