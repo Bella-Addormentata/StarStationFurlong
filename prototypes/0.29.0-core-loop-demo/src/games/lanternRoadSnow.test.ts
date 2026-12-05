@@ -10,8 +10,8 @@ import {
   FREEZE_FRAMES, FROST_FRAMES, GATE_OPEN_FRAMES, GUST_CALM, GUST_PERIOD, GUST_PUSH, GUST_PUSH_AIR, GUST_WARN, ICE_ACCEL,
   ICE_FREE_POINTS, ICE_MASH, ICE_SMASH, ICICLE_SHAKE, LR_GEAR, LR_NOTE, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_STAGES,
   LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_PRESENT, PAD_RIGHT, PAD_UP, ROLL_FRAMES, STAND_FRAMES, SUB,
-  THROW_FRAMES, THROWS, TUCK_FRAMES, YUKI_BREATH, bossBody, bossBox, createLanternRoad, enemyBox, gustOf, isIce, levelOf,
-  noteText, restoreLanternRoad, stepLanternRoad, type LrCue, type LrState,
+  THROW_FRAMES, THROWS, TUCK_FRAMES, YUKI_BREATH, bossBody, bossBox, createLanternRoad, enemyBox, gustOf, isIce, isLedge,
+  isSolid, levelOf, noteText, restoreLanternRoad, stepLanternRoad, type LrCue, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
 
@@ -66,6 +66,13 @@ function iceRun(): [number, number] {
   let c1 = c0;
   while (isIce(SNOW, c1 + 1, row)) c1++;
   return [c0, c1];
+}
+
+/** A column of the first chasm on the pass: no ground and no bridge. */
+function chasm(): number {
+  let col = 0;
+  while (isSolid(SNOW, col, LR_ROWS - 2) || isSolid(SNOW, col, LR_ROWS - 1) || isLedge(SNOW, col, LR_ROWS - 2)) col++;
+  return col;
 }
 
 describe('the Snow Pass', () => {
@@ -335,6 +342,29 @@ describe('frozen solid', () => {
     expect(p.x).toBeGreaterThan(x);
   });
 
+  it('frozen in mid-air, they hang there in their ice (over a chasm too) and drop once it lets go', () => {
+    const s = pass(1);
+    const p = s.players[0]!;
+    standAt(s, 0, chasm() * LR_TILE + 8);
+    // Up over the gap, mid-jump.
+    p.y -= 40 * SUB;
+    p.ground = false;
+    p.vx = 24;
+    p.vy = -20;
+    frost(s, 0);
+    run(s, 1, () => only(0));
+    expect(p.ice).toBe(FREEZE_FRAMES);
+    const { x, y } = p;
+    const cues: LrCue[] = [];
+    run(s, 120, () => only(0), cues);
+    expect([p.x, p.y, p.vy, p.hp]).toEqual([x, y, 0, MAX_HP]);
+    expect(kinds(cues)).not.toContain('fall');
+    p.ice = 1;
+    run(s, 10, () => only(0));
+    expect(p.ice).toBe(0);
+    expect(p.y).toBeGreaterThan(y);
+  });
+
   it('every press wiggles some of the ice loose', () => {
     const s = pass(1);
     standAt(s, 0, 200);
@@ -433,17 +463,21 @@ describe('the Snow Daruma', () => {
     expect(moves.slice(0, 9)).toEqual(['stand', 'throw', 'stand', 'tuck', 'roll', 'dazed', 'stand', 'blizzard', 'stand']);
   });
 
-  it('lobs its three snowballs onto a player who stands still; they burst where they come down', () => {
-    for (const away of [40, 100, 150]) {
+  it('lobs its three snowballs onto a player who stands still, however far across the summit; they burst where they come down', () => {
+    // From where it stands on the right, and from the far left where its
+    // roll leaves it, at a player across the whole summit.
+    const left = (SNOW.arenaCam + 8) * SUB;
+    for (const [from, away] of [[0, -40], [0, -100], [0, -150], [0, -250], [0, -340], [left, 150], [left, 300], [left, 440]] as const) {
       const s = summit(1);
       const b = s.boss;
       const p = s.players[0]!;
+      if (from) b.x = from;
       const mid = (b.x + bossBox('snowman').w / 2) / SUB;
       let thrown = 0;
       let hits = 0;
       const cues: LrCue[] = [];
-      for (let f = 0; f < STAND_FRAMES + THROW_FRAMES + 60; f++) {
-        standAt(s, 0, mid - away, 1);
+      for (let f = 0; f < STAND_FRAMES + THROW_FRAMES + 80; f++) {
+        standAt(s, 0, mid + away, away < 0 ? 1 : -1);
         s.cam = SNOW.arenaCam;
         p.hurt = 0;
         p.hp = MAX_HP;
@@ -452,8 +486,8 @@ describe('the Snow Daruma', () => {
         if (s.shots.filter((sh) => sh.kind === 'snowball' && sh.t === 0).length > before) thrown++;
         if (p.hp < MAX_HP) hits++;
       }
-      expect(thrown, `${away}`).toBe(THROWS.length);
-      expect(hits, `${away}`).toBe(THROWS.length);
+      expect(thrown, `${from ? 'left' : 'right'} ${away}`).toBe(THROWS.length);
+      expect(hits, `${from ? 'left' : 'right'} ${away}`).toBe(THROWS.length);
       expect(kinds(cues)).toContain('shatter');
     }
   });

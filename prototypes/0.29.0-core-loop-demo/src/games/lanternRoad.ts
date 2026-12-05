@@ -1177,6 +1177,8 @@ function presence(s: LrState, seat: number, pad: number): boolean {
   } else if (p.on && ++p.away >= AWAY_FRAMES) {
     p.on = false;
     if (p.ko === 0) addPuff(s, p, seat);
+    // Their stars go with them: none lands for whoever takes the seat next.
+    if (s.stars.some((st) => st.seat === seat)) s.stars = s.stars.filter((st) => st.seat !== seat);
   }
   return p.on;
 }
@@ -1207,11 +1209,14 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   if (p.drop > 0) p.drop--;
   const lv = levelOf(s);
 
-  if (p.ice > 0) {
-    // Frozen solid: no walking, jumping or staff, and every press wiggles
-    // a little more of the ice loose.
+  // Frozen solid: no walking, jumping or staff, and held where they are
+  // (in mid-air too) until the ice lets go; every press wiggles a little
+  // more of it loose.
+  const frozen = p.ice > 0;
+  if (frozen) {
     p.ice = Math.max(0, p.ice - 1 - (pressed & WIGGLE ? ICE_MASH : 0));
     p.vx = 0;
+    p.vy = 0;
     p.swing = 0;
     p.step = 0;
     if (p.ice === 0) thaw(s, seat);
@@ -1261,16 +1266,18 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     if (pressed & PAD_UP && p.ground && !knocked) useSpot(s, seat);
   }
 
-  p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
-  // The squirrel cape: A held on the way down is a glide.
-  if (p.gear & LR_GEAR.cape.bit && p.ice === 0 && pad & PAD_A && !p.ground && p.vy > GLIDE_FALL) p.vy = GLIDE_FALL;
-  const prevFeet = p.y + PLAYER_H;
-  if (moveX(lv, p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
-  // The wind pushes (walls still stop it).
-  const push = windOn(s, p);
-  if (push !== 0) moveX(lv, p, PLAYER_W, PLAYER_H, push);
-  moveY(lv, p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
-  if (lv.rafts.length > 0 && !p.ground) landOnRafts(raftsOf(s), p, PLAYER_W, PLAYER_H, prevFeet, p.drop > 0);
+  if (!frozen) {
+    p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
+    // The squirrel cape: A held on the way down is a glide.
+    if (p.gear & LR_GEAR.cape.bit && pad & PAD_A && !p.ground && p.vy > GLIDE_FALL) p.vy = GLIDE_FALL;
+    const prevFeet = p.y + PLAYER_H;
+    if (moveX(lv, p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
+    // The wind pushes (walls still stop it).
+    const push = windOn(s, p);
+    if (push !== 0) moveX(lv, p, PLAYER_W, PLAYER_H, push);
+    moveY(lv, p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
+    if (lv.rafts.length > 0 && !p.ground) landOnRafts(raftsOf(s), p, PLAYER_W, PLAYER_H, prevFeet, p.drop > 0);
+  }
   // Everyone stays in the picture: its edges are walls.
   const minX = (s.cam + EDGE) * SUB;
   const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
@@ -1952,9 +1959,12 @@ export const STAND_FRAMES = 60;
 export const THROW_FRAMES = 96;
 export const THROWS: readonly number[] = [80, 56, 32];
 const SNOWBALL_GRAVITY = 2;
-/** Frames a snowball takes to come down to a standing player's middle: it
- *  is lobbed to get there on them, at most SNOWBALL_SPEED across. */
+/** Frames a snowball takes to come down on a player's middle: a lob of
+ *  SNOWBALL_FLIGHT at most SNOWBALL_SPEED across; one further off goes up
+ *  higher and longer, SNOWBALL_FLIGHT_MAX frames at the most (faster across
+ *  beyond that), so it comes down on them wherever they stand. */
 const SNOWBALL_FLIGHT = 46;
+const SNOWBALL_FLIGHT_MAX = 76;
 const SNOWBALL_SPEED = 56;
 /** Tucking in (the tell), then rolling across the summit until it hits the
  *  far side (or ROLL_FRAMES run out) and sits dizzy. */
@@ -2666,8 +2676,14 @@ function throwSnowball(s: LrState, b: LrBoss): void {
   const ball = SHOT_BOX.snowball;
   const mx = b.x + (SNOWMAN_W >> 1) + b.face * 22 * SUB - (ball.w >> 1);
   const my = b.y + 18 * SUB;
-  const vx = Math.max(-SNOWBALL_SPEED, Math.min(SNOWBALL_SPEED, ((target.x + (PLAYER_W >> 1) - mx) / SNOWBALL_FLIGHT) | 0));
-  addShot(s, { kind: 'snowball', x: mx, y: my, vx, vy: -36, t: 0 });
+  // Its middle onto theirs, `frames` from now: across at an even pace, and
+  // up just enough to fall onto them then (it gains SNOWBALL_GRAVITY a frame).
+  const dx = target.x + (PLAYER_W >> 1) - (ball.w >> 1) - mx;
+  const dy = target.y + (PLAYER_H >> 1) - (ball.h >> 1) - my;
+  const frames = Math.max(SNOWBALL_FLIGHT, Math.min(SNOWBALL_FLIGHT_MAX, Math.ceil(Math.abs(dx) / SNOWBALL_SPEED)));
+  const vx = (dx / frames) | 0;
+  const vy = ((dy - (SNOWBALL_GRAVITY * frames * (frames + 1)) / 2) / frames) | 0;
+  addShot(s, { kind: 'snowball', x: mx, y: my, vx, vy, t: 0 });
   cue('boss-fire', mx);
 }
 

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  BATH_HEAL, FISH_BACK, FISH_COUNT, FISH_MON, GLIDE_FALL, GOLD_FISH_MON, LEAVE_FRAMES, LR_GEAR, LR_NOTE, LR_PLAYER_H,
+  BATH_HEAL, FISH_BACK, FISH_COUNT, FISH_MON, GLIDE_FALL, GOLD_FISH_MON, LEAVE_FRAMES, LR_AWAY_FRAMES, LR_GEAR, LR_NOTE, LR_PLAYER_H,
   LR_PLAYER_W, LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_PRESENT, PAD_RIGHT, PAD_UP, SCOOP_AHEAD,
   SCOOP_DIPS, SCOOP_PRICE, STAR_FRAMES, SUB, SWING_FRAMES, TUB_HALF, atTub, createLanternRoad, enemyBox, fishOf,
   isGliding, isSpring, levelOf, noteText, restoreLanternRoad, stepLanternRoad, type LrCue, type LrState,
@@ -367,6 +367,33 @@ describe('the shuriken pouch', () => {
     press(plain, PAD_UP | PAD_B);
     expect(plain.stars).toEqual([]);
     expect(plain.players[0]!.swing).toBe(SWING_FRAMES - 1);
+  });
+
+  it('a player who steps away takes their star with them: it never lands for whoever takes the seat next', () => {
+    const s = road();
+    const p = s.players[0]!;
+    const oni = s.enemies[0]!;
+    s.enemies = [];
+    // Player 2 keeps the game going.
+    run(s, 2, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+    press(s, PAD_UP | PAD_B);
+    expect(s.stars).toHaveLength(1);
+    let at = 0;
+    for (let f = 0; f < LR_AWAY_FRAMES + 5 && p.on; f++) {
+      at = s.stars[0]?.x ?? 0;
+      stepLanternRoad(s, [0, PAD_PRESENT, 0, 0]);
+    }
+    expect(p.on).toBe(false);
+    // Still flying as they went, and gone with them.
+    expect(at).toBeGreaterThan(0);
+    expect(s.stars).toEqual([]);
+    // Someone new sits down, a yokai right where the star was going: untouched.
+    oni.x = at + 8 * SUB;
+    s.enemies = [oni];
+    const hp = oni.hp;
+    run(s, 10, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+    expect(oni.hp).toBe(hp);
+    expect(p.score).toBe(0);
   });
 
   it('a star that meets nothing flies off the picture and is gone', () => {
