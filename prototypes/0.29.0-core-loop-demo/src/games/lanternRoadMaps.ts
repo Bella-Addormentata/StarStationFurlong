@@ -18,6 +18,12 @@
  *  k kappa             f carp            (in the water, where they wait)
  *  % rapids, on the bottom row: the boat rocks while it is over them
  *
+ * In the Bamboo Grove, dark but for the light the players carry:
+ *
+ *  - a bamboo pole lashed across (one-way, like a bridge)
+ *  i will-o'-wisp      t tanuki (sits as a coin until someone comes near)
+ *  S on a dark stage, a stone lantern to light: the group's checkpoint
+ *
  * In a town, where nobody fights (UP at a stall buys or plays):
  *
  *  T the tea house's bench (hearts back)   F the fortune stand
@@ -31,10 +37,10 @@
  * group goes on a while after the first of them reaches its far gate.
  */
 
-export type LrStageId = 'road' | 'post-town' | 'river';
+export type LrStageId = 'road' | 'post-town' | 'river' | 'grove';
 
 /** Who guards a stage's gate. */
-export type LrBossKind = 'lantern' | 'catfish';
+export type LrBossKind = 'lantern' | 'catfish' | 'tanuki';
 
 export interface LrStageMap {
   id: LrStageId;
@@ -52,6 +58,10 @@ export interface LrStageMap {
    *  stage's card has gone, carrying the boat with it, until it reaches
    *  the boss's picture; 0: the picture follows the group. */
   scroll: number;
+  /** Night with no street lamps: only what the players carry, the stone
+   *  lanterns they light and the wisps show anything (the painter's), and
+   *  the stone lanterns are checkpoints. */
+  dark: boolean;
   stretches: readonly (readonly string[])[];
 }
 
@@ -65,6 +75,7 @@ const ROAD: LrStageMap = {
   bossName: 'THE GREAT LANTERN',
   bossLine: 'GUARDIAN OF THE SHRINE',
   scroll: 0,
+  dark: false,
   stretches: [
     // 1 · the town gate: a bridge to hop onto, the first oni.
     [
@@ -169,6 +180,7 @@ const POST_TOWN: LrStageMap = {
   bossName: '',
   bossLine: '',
   scroll: 0,
+  dark: false,
   stretches: [
     // 1 · in through the town: the tea house, the fortune stand.
     [
@@ -228,6 +240,7 @@ const RIVER: LrStageMap = {
   bossName: 'THE RIVER LORD',
   bossLine: 'KEEPER OF THE DEEP POOL',
   scroll: 12,
+  dark: false,
   stretches: [
     // 1 · setting off from the jetty at dawn: the boat, its cabin roof.
     [
@@ -337,5 +350,111 @@ const RIVER: LrStageMap = {
   ],
 };
 
+/** Stage 3: the bamboo grove at midnight, lit only by the players'
+ *  lanterns, to the Old Tanuki's clearing. */
+const GROVE: LrStageMap = {
+  id: 'grove',
+  kind: 'stage',
+  title: 'BAMBOO GROVE',
+  line: 'MIDNIGHT · STAY IN THE LIGHT',
+  boss: 'tanuki',
+  bossName: 'THE OLD TANUKI',
+  bossLine: 'NOTHING HERE IS WHAT IT SEEMS',
+  scroll: 0,
+  dark: true,
+  stretches: [
+    // 1 · in under the bamboo: the first stone lantern, a coin that isn't.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.......................i........',
+      '................................',
+      '................................',
+      '................................',
+      '..S.......c.c.t.c...........c...',
+      '################################',
+      '################################',
+    ],
+    // 2 · poles over a stream, wisps.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '.........c.t.c...........i......',
+      '................................',
+      '........-------.................',
+      '...i............................',
+      '.....h..............c.c.....w...',
+      '############...#################',
+      '############...#################',
+    ],
+    // 3 · the second stone lantern, poles up to coins.
+    [
+      '................................',
+      '................................',
+      '.......................c.c......',
+      '................................',
+      '......................----......',
+      '................................',
+      '..................----..........',
+      '...........i....................',
+      '..............----..............',
+      '...S.....w.............t....o...',
+      '################################',
+      '################################',
+    ],
+    // 4 · two streams, two tanuki, wisps up in the dark.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '.....i...................i......',
+      '................................',
+      '..............c.c.c.............',
+      '................................',
+      '.............-------............',
+      '................................',
+      '..t.c.......h...........t...w...',
+      '########...##########...########',
+      '########...##########...########',
+    ],
+    // 5 · the third stone lantern, an oni, an umbrella, a rice ball.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '..........i.........i...........',
+      '................................',
+      '................................',
+      '...............-----............',
+      '................................',
+      '..S....w....c.t.c......h....o...',
+      '################################',
+      '################################',
+    ],
+    // 6 · the clearing, where the Old Tanuki waits.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '........................G.......',
+      '................................',
+      '..S.............................',
+      '################################',
+      '################################',
+    ],
+  ],
+};
+
 /** The run, in order: clearing the last stage starts the next lap at the first. */
-export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER];
+export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE];

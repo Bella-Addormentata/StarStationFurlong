@@ -82,7 +82,7 @@ const LANTERN_ROAD: NativeGame<LrState, LrCue> = {
   id: 'lantern-road',
   rev: LR_REV,
   title: 'LANTERN ROAD',
-  blurb: 'Up to four friends walk the night street, rest in town, ride the river.',
+  blurb: 'Up to four friends walk the night street, rest in town, ride the river, brave the dark bamboo.',
   controls: 'WASD/ARROWS WALK · M/X JUMP · N/Z STAFF · DOWN+JUMP DROP · UP AT A STALL',
   seats: LR_SEATS,
   lines: [LR_VIEW_W, LR_VIEW_H],

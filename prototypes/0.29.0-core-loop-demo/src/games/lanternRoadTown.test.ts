@@ -60,8 +60,8 @@ const kinds = (cues: readonly LrCue[]) => cues.map((c) => c.kind);
 
 describe('the post town', () => {
   it('sits between the road and the river, a town: no yokai, no boss, and stage numbers skip it', () => {
-    expect(LR_STAGES.map((lv) => lv.id)).toEqual(['road', 'post-town', 'river']);
-    expect(LR_STAGES.map((lv) => lv.number)).toEqual([1, 0, 2]);
+    expect(LR_STAGES.map((lv) => lv.id).slice(0, 3)).toEqual(['road', 'post-town', 'river']);
+    expect(LR_STAGES.map((lv) => lv.number).slice(0, 3)).toEqual([1, 0, 2]);
     expect(TOWN.kind).toBe('town');
     expect(TOWN.boss).toBeNull();
     const s = town(1);

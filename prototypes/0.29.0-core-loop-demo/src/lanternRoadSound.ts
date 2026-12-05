@@ -187,6 +187,12 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
     pulse(698, 698, 3, 0.13, 0.5, 'hold'), pulse(880, 880, 3, 0.13, 0.5, 'hold'), pulse(1047, 1047, 3, 0.13, 0.5, 'hold'),
     pulse(1397, 1397, 20, 0.13, 0.5, 'fade', [0, 4, 7]),
   ]],
+  // D6 then A6 ringing over D5: a stone lantern lit in the dark.
+  light: [[pulse(1175, 1175, 3, 0.12, 0.5, 'hold'), pulse(1760, 1760, 24, 0.11, 0.5)], [tri(587, 587, 20, 0.1)]],
+  // Pon! A puff of smoke and a cheeky slide up: a tanuki's trick.
+  trick: [[noise(4000, 900, 12, 0.13)], [pulse(330, 990, 10, 0.12, 0.25)]],
+  // The Old Tanuki's belly: a deep, round drum.
+  drum: [[tri(110, 55, 18, 0.32)], [noise(900, 300, 8, 0.16)]],
   clear: [],
 };
 
@@ -259,10 +265,12 @@ export interface LrTune {
   tracks: readonly LrTrack[];
 }
 
-export type LrTuneId = 'road' | 'town' | 'river' | 'boss' | 'clear';
+export type LrTuneId = 'road' | 'town' | 'river' | 'grove' | 'boss' | 'clear';
 
 /** Each stage's theme (and each town's). */
-export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = { road: 'road', 'post-town': 'town', river: 'river' };
+export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = {
+  road: 'road', 'post-town': 'town', river: 'river', grove: 'grove',
+};
 
 /** A noise track's notes. */
 export const LR_DRUMS = { kick: 1, snare: 2, hat: 3 } as const;
@@ -296,6 +304,9 @@ const roll = (a: number, b: number, c: number): Notes => bar([a, 1], [b, 1], [c,
 /** A bar of the bass in halves: the root, then its fifth. */
 const halves = (root: number): Notes => bar([root, 8], [root + 7, 8]);
 const STROLL = eighths(K, 0, H, 0, 0, 0, H, 0);
+/** Footsteps in the dark: a low drum on the one, a tap or two after. */
+const CREEP = eighths(K, 0, 0, H, 0, 0, H, 0);
+const CREEP_FILL = eighths(K, 0, H, 0, K, H, S, H);
 
 // D minor pentatonic with the festival's flattened second and sixth where
 // the Great Lantern wants them. D4 = 62.
@@ -441,6 +452,46 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
           ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW_FILL,
           ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW, ...ROW_FILL,
         ],
+      },
+    ],
+  },
+  // The bamboo grove at midnight: slow and hushed, on the in scale (D Eb
+  // G A Bb), a breathy lead over open fifths plucked like a koto.
+  grove: {
+    step: 8,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.25, vol: 0.08,
+        notes: [
+          ...bar([74, 6], [75, 2], [74, 4], [70, 4]),
+          ...bar([69, 8], [0, 4], [67, 4]),
+          ...bar([69, 4], [70, 4], [74, 6], [75, 2]),
+          ...bar([74, 12], [0, 4]),
+          ...bar([79, 6], [81, 2], [79, 4], [75, 4]),
+          ...bar([74, 8], [70, 4], [69, 4]),
+          ...bar([67, 4], [69, 4], [70, 4], [69, 4]),
+          ...bar([62, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.035,
+        notes: [
+          ...roll(62, 69, 74), ...roll(63, 70, 75), ...roll(62, 69, 74), ...roll(55, 62, 67),
+          ...roll(67, 74, 79), ...roll(63, 70, 75), ...roll(55, 62, 70), ...roll(62, 69, 74),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.12,
+        notes: [
+          ...halves(38), ...halves(39), ...halves(38), ...halves(43),
+          ...halves(43), ...halves(39), ...halves(43), ...halves(38),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.05,
+        notes: [...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP_FILL],
       },
     ],
   },
