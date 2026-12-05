@@ -904,6 +904,13 @@ export function tagLifts(s: LrState): number[] {
   return lifts;
 }
 
+/** How high a knocked-out player's spirit has floated, in game pixels, `ko`
+ *  frames before they're back: up 1 px every 3 frames to 30 px. Its light
+ *  in the dark goes up with it. */
+export function spiritRise(ko: number): number {
+  return Math.min(30, Math.floor((180 - ko) / 3));
+}
+
 function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam: number, lift = 0): void {
   const p = s.players[seat]!;
   if (!p.on) return;
@@ -911,7 +918,7 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
   const sy = Math.round(p.y / SUB) - 2;
   if (p.ko > 0) {
     // Knocked out: their spirit floats up, see-through, until they're back.
-    const rise = Math.min(30, (180 - p.ko) / 3);
+    const rise = spiritRise(p.ko);
     ctx.globalAlpha = 0.35 + 0.15 * Math.sin(s.frame / 6);
     const spr = sprite(`p${seat}:jump`, SPRITE_MAPS.playerJump!, seatPalette(seat));
     ctx.drawImage(p.face > 0 ? spr.right : spr.left, sx, sy - rise);
@@ -2396,9 +2403,11 @@ export interface LrLight {
   r: number;
 }
 
-/** How far a player's paper lantern lights, a stone lantern's, a wisp's. */
+/** How far a player's paper lantern lights, a stone lantern's, a
+ *  knocked-out player's spirit's, a wisp's. */
 export const PLAYER_LIGHT = 56;
 export const LAMP_LIGHT = 72;
+export const SPIRIT_LIGHT = 18;
 const WISP_LIGHT = 22;
 const WAVE_LIGHT = 14;
 
@@ -2412,7 +2421,9 @@ export function lightsOf(s: LrState, cam: number): LrLight[] {
   const out: LrLight[] = [];
   for (const p of s.players) {
     if (!p.on) continue;
-    out.push({ x: Math.round(p.x / SUB) - cam + 5, y: Math.round(p.y / SUB) + 11, r: p.ko > 0 ? 18 : PLAYER_LIGHT });
+    // A knocked-out player's spirit lights dimly, where it has floated up to.
+    const y = Math.round(p.y / SUB) + 11 - (p.ko > 0 ? spiritRise(p.ko) : 0);
+    out.push({ x: Math.round(p.x / SUB) - cam + 5, y, r: p.ko > 0 ? SPIRIT_LIGHT : PLAYER_LIGHT });
   }
   lv.lamps.forEach((x, i) => {
     if (s.lit & (1 << i)) out.push({ x: x - cam, y: ground - 24, r: LAMP_LIGHT });
