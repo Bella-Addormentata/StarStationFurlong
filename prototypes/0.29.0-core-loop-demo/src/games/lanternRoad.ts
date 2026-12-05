@@ -132,7 +132,7 @@ const JUMP_CUT = 28;
 export const SWING_FRAMES = 16;
 const SWING_HIT_FROM = 4;
 const SWING_HIT_TO = 11;
-const SWING_COOL = 6;
+export const SWING_COOL = 6;
 const STAFF_REACH = 18 * SUB;
 /** The long staff's reach (LR_GEAR.staff). */
 const LONG_REACH = 26 * SUB;
@@ -1410,7 +1410,7 @@ function stepFlyer(s: LrState, seat: number, pad: number, pressed: number): void
   p.ground = false;
   if (p.swing > 0) {
     if (--p.swing === 0) p.cool = SWING_COOL;
-  } else if (pressed & PAD_A && !knocked) {
+  } else if (pressed & PAD_A && p.cool === 0 && !knocked) {
     p.swing = SWING_FRAMES;
     cue('swing', p.x);
   } else if (pad & PAD_B && p.cool === 0 && !knocked && throwStar(s, seat, KITE_STARS, KITE_STAR_FRAMES)) {
@@ -1900,6 +1900,8 @@ function stepTengu(s: LrState, e: LrEnemy): void {
   const box = ENEMY_BOX.tengu;
   e.face = -1;
   if (e.stun > 0) {
+    // Reeling: its fan's count waits for it (no wave goes by unwaved).
+    e.t = (e.t - 1) & 0xffff;
     e.x += e.vx;
     e.vx = ease(e.vx);
     e.y = e.homeY;
@@ -2301,9 +2303,16 @@ const THUNDER_H = 48 * SUB;
 const THUNDER_HOME_X = 396;
 const THUNDER_SWAY = 20 * SUB;
 /** Its top's highest and lowest, SUB, and how fast it rises or sinks. */
-const THUNDER_TOP = 18 * SUB;
-const THUNDER_LOW = 170 * SUB - THUNDER_H;
+export const THUNDER_TOP = 18 * SUB;
+export const THUNDER_LOW = 170 * SUB - THUNDER_H;
 const THUNDER_DRIFT = 6;
+/** How fast it climbs for its rain, SUB a frame: from its lowest to the
+ *  top well inside RAIN_FRAMES. */
+const RAIN_RISE = 16;
+/** Its mouth, px from its top left: where its sparks and beam come from,
+ *  and where it's drawn. */
+export const THUNDER_MOUTH_X = 22;
+export const THUNDER_MOUTH_Y = 33;
 /** It floats level with the group, throwing a spark at each of SPARK_AT
  *  frames left of it; then in turn drums, charges its beam, or rains. */
 export const FLOAT_FRAMES = 140;
@@ -3105,9 +3114,10 @@ function groupMidY(s: LrState): number | null {
   return n > 0 ? (sum / n) | 0 : null;
 }
 
-/** Its middle toward `midY` (SUB), at its drift, inside the sky. */
-function driftTo(b: LrBoss, midY: number): void {
-  b.y += Math.max(-THUNDER_DRIFT, Math.min(THUNDER_DRIFT, midY - (b.y + (THUNDER_H >> 1))));
+/** Its middle toward `midY` (SUB), `speed` SUB a frame at most, inside the
+ *  sky. */
+function driftTo(b: LrBoss, midY: number, speed = THUNDER_DRIFT): void {
+  b.y += Math.max(-speed, Math.min(speed, midY - (b.y + (THUNDER_H >> 1))));
   b.y = Math.max(THUNDER_TOP, Math.min(THUNDER_LOW, b.y));
 }
 
@@ -3144,7 +3154,7 @@ function stepThunderDrummer(s: LrState, lv: LrLevel, b: LrBoss): void {
       if (b.t === 0) startMove(b, 'dazed', DAZED_FRAMES);
       break;
     case 'rain':
-      driftTo(b, THUNDER_TOP + (THUNDER_H >> 1));
+      driftTo(b, THUNDER_TOP + (THUNDER_H >> 1), RAIN_RISE);
       if (b.t > 0 && b.t % RAIN_EVERY === 0) rainSpark(s, lv);
       if (b.t === 0) startMove(b, 'float', FLOAT_FRAMES);
       break;
@@ -3159,7 +3169,9 @@ function stepThunderDrummer(s: LrState, lv: LrLevel, b: LrBoss): void {
 }
 
 /** Its mouth, SUB: on its left, the side it faces the group from. */
-const thunderMouth = (b: LrBoss): { x: number; y: number } => ({ x: b.x + 8 * SUB, y: b.y + 30 * SUB });
+export const thunderMouth = (b: LrBoss): { x: number; y: number } => ({
+  x: b.x + THUNDER_MOUTH_X * SUB, y: b.y + THUNDER_MOUTH_Y * SUB,
+});
 
 /** A spark at where a player is now, from its mouth. */
 function throwSpark(s: LrState, b: LrBoss): void {

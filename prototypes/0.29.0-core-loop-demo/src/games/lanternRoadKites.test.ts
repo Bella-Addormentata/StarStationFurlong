@@ -9,10 +9,10 @@ import {
   BEAT_FRAMES, BEATS, BOLT_STRIKE, BOLT_W, BOLT_WARN, BOSS_DYING_FRAMES, BOSS_ENTER_FRAMES, CLEAR_FRAMES, CLOUD_PERIOD,
   DAZED_FRAMES, FLOAT_FRAMES, GALE_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, KITE_FIRE, KITE_STAR_FRAMES, KITE_STARS,
   LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_STAGES, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT,
-  PAD_PRESENT, PAD_RIGHT, PAD_UP, RAIN_EVERY, RAIN_FRAMES, SKY_LOW, SKY_TOP, SPARK_AT, SPARK_FRAMES, SUB, TENGU_FAN,
-  TENGU_WAVES,
-  ZAP_CHARGE, ZAP_FRAMES, bossBody, bossBox, cloudBolt, cloudPhase, createLanternRoad, enemyBox, isLedge, isSolid,
-  restoreLanternRoad, stepLanternRoad, thunderBeam, type LrCue, type LrEnemy, type LrEnemyKind, type LrState,
+  PAD_PRESENT, PAD_RIGHT, PAD_UP, RAIN_EVERY, RAIN_FRAMES, SKY_LOW, SKY_TOP, SPARK_AT, SPARK_FRAMES, SUB, SWING_COOL,
+  SWING_FRAMES, TENGU_FAN, TENGU_WAVES, THUNDER_LOW, THUNDER_TOP, ZAP_CHARGE, ZAP_FRAMES, bossBody, bossBox, cloudBolt,
+  cloudPhase, createLanternRoad, enemyBox, isLedge, isSolid, restoreLanternRoad, stepLanternRoad, thunderBeam,
+  thunderMouth, type LrCue, type LrEnemy, type LrEnemyKind, type LrState,
 } from './lanternRoad';
 import { bot } from './lanternRoadBotKit';
 
@@ -219,6 +219,21 @@ describe('flying', () => {
     expect(s.players[0]!.hp).toBe(MAX_HP);
   });
 
+  it('the staff rests a moment between swings on a kite too, however fast A is pressed', () => {
+    const s = sky(1, true);
+    flyAt(s, 0, 100, 90);
+    const swings: number[] = [];
+    for (let f = 0; f < 120; f++) {
+      const cues: LrCue[] = [];
+      stepLanternRoad(s, only(f % 2 === 0 ? PAD_A : 0), cues);
+      if (kinds(cues).includes('swing')) swings.push(f);
+    }
+    expect(swings.length).toBeGreaterThan(3);
+    for (let k = 1; k < swings.length; k++) {
+      expect(swings[k]! - swings[k - 1]!).toBeGreaterThanOrEqual(SWING_FRAMES + SWING_COOL);
+    }
+  });
+
   it('a knocked-out ninja comes back in the sky by the others, and a newcomer flies in beside them', () => {
     const s = sky(2);
     const [a, b] = s.players as [LrState['players'][0], LrState['players'][0]];
@@ -313,6 +328,31 @@ describe('tengu', () => {
     expect(tengu.gone).toBe(true);
     expect(tengu.dying).toBe(0);
     expect(f - fans[fans.length - 1]!).toBeLessThan(TENGU_FAN);
+  });
+
+  it('a tengu sent reeling just before a wave still waves all its waves: its fan waits for it', () => {
+    const s = sky(1);
+    const p = s.players[0]!;
+    flyAt(s, 0, 100, 90);
+    const tengu = yokai(s, 'tengu', 560, 90);
+    for (let f = 0; f < 200 && !tengu.ground; f++) stepLanternRoad(s, only(0));
+    let fans = 0;
+    let stunned = false;
+    for (let f = 0; f < 2000 && !tengu.gone; f++) {
+      p.hurt = 30;
+      if (!stunned && tengu.t === TENGU_FAN - 1) {
+        // As a blow leaves it (reeling, knocked back).
+        tengu.stun = 18;
+        tengu.vx = 40;
+        stunned = true;
+      }
+      const cues: LrCue[] = [];
+      stepLanternRoad(s, only(0), cues);
+      if (kinds(cues).includes('fan')) fans++;
+    }
+    expect(stunned).toBe(true);
+    expect(tengu.gone).toBe(true);
+    expect(fans).toBe(TENGU_WAVES);
   });
 
   it('a gale carries whoever it catches back with it, and blows stars away', () => {
@@ -472,7 +512,7 @@ describe('the Thunder Drummer', () => {
     expect(moves.slice(0, 8)).toEqual(['float', 'beat', 'float', 'zap', 'dazed', 'float', 'rain', 'float']);
   });
 
-  it('throws sparks at a player while it floats', () => {
+  it('throws sparks at a player while it floats, from its mouth', () => {
     const s = storm(1);
     const p = s.players[0]!;
     const cues: LrCue[] = [];
@@ -481,6 +521,10 @@ describe('the Thunder Drummer', () => {
     expect(spark).toBeDefined();
     expect(kinds(cues)).toContain('boss-fire');
     expect(spark.vx).toBeLessThan(0);
+    // Out of its mouth (a step or so on).
+    const m = thunderMouth(s.boss);
+    expect(Math.abs(spark.x + 5 * SUB - m.x)).toBeLessThanOrEqual(Math.abs(spark.vx) + 2 * SUB);
+    expect(Math.abs(spark.y + 5 * SUB - m.y)).toBeLessThanOrEqual(Math.abs(spark.vy) + 2 * SUB);
     for (let f = 0; f < SPARK_FRAMES && p.hp === MAX_HP; f++) stepLanternRoad(s, only(0));
     expect(p.hp).toBe(MAX_HP - 1);
     // Spent on them.
@@ -529,7 +573,7 @@ describe('the Thunder Drummer', () => {
     expect(kinds(cues)).not.toContain('zap');
     // Where it will fire: at its mouth's height, from its mouth to the
     // picture's left edge.
-    const mouth = b.y + 30 * SUB;
+    const mouth = thunderMouth(b).y;
     p.x = left(s) + 100 * SUB;
     p.y = mouth - LR_PLAYER_H / 2;
     q.x = left(s) + 140 * SUB;
@@ -539,6 +583,7 @@ describe('the Thunder Drummer', () => {
     expect(beam).not.toBeNull();
     expect(kinds(cues)).toContain('zap');
     expect(beam.x).toBe(left(s));
+    expect(beam.x + beam.w).toBe(thunderMouth(b).x);
     expect(beam.x + beam.w).toBeLessThanOrEqual(b.x + bossBox('thunder').w);
     expect(p.hp).toBe(MAX_HP - 1);
     expect(q.hp).toBe(MAX_HP);
@@ -560,6 +605,26 @@ describe('the Thunder Drummer', () => {
     expect(b.y).toBeLessThan(y0);
     const rain = s.shots.filter((sh) => sh.kind === 'spark' && sh.vx === 0 && sh.vy > 0);
     expect(rain.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('from as low as it goes, its rain still takes it all the way to the top', () => {
+    const s = storm(1);
+    const b = s.boss;
+    const p = s.players[0]!;
+    p.y = SKY_LOW;
+    b.y = THUNDER_LOW;
+    b.move = 'rain';
+    b.t = RAIN_FRAMES;
+    let top = -1;
+    for (let f = 0; f < RAIN_FRAMES && b.move === 'rain'; f++) {
+      p.hurt = 30;
+      p.hp = MAX_HP;
+      stepLanternRoad(s, only(0));
+      if (top < 0 && b.y === THUNDER_TOP) top = f;
+    }
+    expect(top).toBeGreaterThan(0);
+    // Up there with plenty of its rain still to fall.
+    expect(top).toBeLessThan(RAIN_FRAMES * 2 / 3);
   });
 
   it('stars stop at its storm: they land while it floats, charges or sits winded, never while it drums or rains', () => {

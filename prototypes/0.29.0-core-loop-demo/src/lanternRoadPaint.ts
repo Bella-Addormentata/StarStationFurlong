@@ -20,12 +20,11 @@ import {
   BEATS, BOLT_STRIKE, BOLT_W, BOLT_WARN, BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, FREEZE_FRAMES, GALE_FRAMES,
   GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES, KETTLE_SLIDE, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS,
   LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES, PAD_B, PUFF_FRAMES, SCOOP_AHEAD, SCOOP_PRICE, STAR_H,
-  STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, TENGU_FAN, TENGU_TELL, THROWS, TUB_HALF, TUCK_FRAMES, YUKI_BREATH, YUKI_TELL,
-  ZAP_CHARGE, ZAP_FRAMES, atTub, bossBox, cloudBolt, cloudPhase, enemyBox, fishOf, gearOfBit, gustOf, isGliding,
-  isLedge, isSolid, isSpring, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox, tanukiLanding, thunderBeam,
-  type LrBoss,
-  type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer, type LrShot, type LrStageId, type LrStar,
-  type LrState,
+  STAR_W, SUB, SWING_FRAMES, TAG_FRAMES, TENGU_FAN, TENGU_TELL, THROWS, THUNDER_MOUTH_X, THUNDER_MOUTH_Y, TUB_HALF,
+  TUCK_FRAMES, YUKI_BREATH, YUKI_TELL, ZAP_CHARGE, ZAP_FRAMES, atTub, bossBox, cloudBolt, cloudPhase, enemyBox, fishOf,
+  gearOfBit, gustOf, isGliding, isLedge, isSolid, isSpring, kettleBox, kettlesOf, levelOf, noteText, raftsOf, shotBox,
+  tanukiLanding, thunderBeam, type LrBoss, type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer,
+  type LrShot, type LrStageId, type LrStar, type LrState,
 } from './games/lanternRoad';
 
 /** The screen canvas the picture is drawn for (2× the game). */
@@ -5006,6 +5005,9 @@ function drawThunderDrummer(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState
   const dying = b.stage === 'dying' ? 1 - b.t / BOSS_DYING_FRAMES : 0;
   const beating = fight && b.move === 'beat' && BEATS.some((k) => b.t <= k && b.t > k - 8);
   const winded = fight && b.move === 'dazed';
+  // Its mouth, from its middle: where the rules send its sparks and beam.
+  const mx = THUNDER_MOUTH_X - W / 2;
+  const my = THUNDER_MOUTH_Y - H / 2;
   if (fight && b.move === 'rain') {
     // Rain streaking down from under it.
     ctx.strokeStyle = 'rgba(80,96,150,0.55)';
@@ -5106,7 +5108,7 @@ function drawThunderDrummer(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState
     }
     ctx.fillStyle = INK;
     ctx.beginPath();
-    ctx.ellipse(-8, 9, 6, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(mx, my, 6, 4, 0, 0, Math.PI * 2);
     ctx.fill();
   } else {
     const glare = fight && (b.move === 'zap' || beating) ? '#fff07a' : '#ffd83a';
@@ -5135,17 +5137,17 @@ function drawThunderDrummer(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState
     const charging = fight && b.move === 'zap';
     ctx.fillStyle = INK;
     ctx.beginPath();
-    ctx.ellipse(-8, 9, charging ? 9 : 10, charging ? 6 : 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(mx, my, charging ? 9 : 10, charging ? 6 : 4, 0, 0, Math.PI * 2);
     ctx.fill();
     if (charging) {
       const k = Math.min(1, (ZAP_FRAMES - b.t) / ZAP_CHARGE);
       ctx.fillStyle = `rgba(255,244,160,${0.4 + 0.6 * k})`;
       ctx.beginPath();
-      ctx.ellipse(-8, 9, 4 + 4 * k, 2 + 3 * k, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my, 4 + 4 * k, 2 + 3 * k, 0, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.fillStyle = '#fff4e0';
-      for (let k = 0; k < 4; k++) ctx.fillRect(-15 + k * 4, 6, 2, 2);
+      for (let k = 0; k < 4; k++) ctx.fillRect(mx - 7 + k * 4, my - 3, 2, 2);
     }
   }
   // Its fists, little clouds, each with a drumstick: down on a beat.

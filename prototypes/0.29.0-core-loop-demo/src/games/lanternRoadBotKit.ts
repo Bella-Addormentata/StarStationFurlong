@@ -8,7 +8,7 @@
 import {
   BEAM_H, BOLT_W, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT,
   PAD_RIGHT, PAD_UP, SKY_LOW, SKY_TOP, SUB, bossBox, cloudPhase, enemyBox, isLedge, isSolid, isUp, kettleBox, kettlesOf,
-  levelOf, raftsOf, shotBox, type LrPlayer, type LrState,
+  levelOf, raftsOf, shotBox, thunderMouth, type LrPlayer, type LrState,
 } from './lanternRoad';
 
 /** A simple player: run right, jump at walls and gaps, swing often. At the
@@ -208,7 +208,7 @@ export function kiteBot(s: LrState, seat: number, f: number): number {
   }
   // The beam along the Drummer's height.
   if (b.stage === 'fight' && b.move === 'zap' && b.t > 0) {
-    const beamY = b.y + 30 * SUB;
+    const beamY = thunderMouth(b).y;
     if (Math.abs(beamY - my) < BEAM_H / 2 + LR_PLAYER_H / 2 + 6 * SUB) {
       wantY = beamY > (SKY_TOP + SKY_LOW + LR_PLAYER_H) / 2 ? beamY - 36 * SUB : beamY + 36 * SUB;
     }
