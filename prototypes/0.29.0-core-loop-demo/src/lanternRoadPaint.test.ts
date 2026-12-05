@@ -5,10 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  LR_NOTE, LR_PLAYER_W, LR_STAGES, LR_VIEW_W, NOTE_FRAMES, PAD_PRESENT, SUB, TAG_FRAMES, createLanternRoad, levelOf,
-  stepLanternRoad,
+  CLOUD_PERIOD, LR_NOTE, LR_PLAYER_W, LR_STAGES, LR_VIEW_W, NOTE_FRAMES, PAD_PRESENT, SUB, TAG_FRAMES, ZAP_CHARGE, ZAP_FRAMES,
+  cloudBolt, createLanternRoad, levelOf, stepLanternRoad, thunderBeam,
 } from './games/lanternRoad';
-import { LAMP_LIGHT, PLAYER_LIGHT, SPIRIT_LIGHT, darknessOf, lightsOf, noteLifts, spiritRise, tagLifts } from './lanternRoadPaint';
+import {
+  LAMP_LIGHT, PLAYER_LIGHT, SPIRIT_LIGHT, darknessOf, lightsOf, noteLifts, paintLanternRoad, spiritRise, tagLifts,
+} from './lanternRoadPaint';
 
 /** Four players just joined, standing where `xs` says (game pixels). */
 function standing(xs: readonly number[]) {
@@ -158,5 +160,53 @@ describe('the dark in the Bamboo Grove', () => {
     expect(spirit(1).y).toBe(lantern.y - 30);
     expect(spiritRise(90)).toBe(30);
     expect(spirit(60).x).toBe(lantern.x);
+  });
+});
+
+describe('a save from a peer', () => {
+  const KITES_AT = LR_STAGES.findIndex((lv) => lv.id === 'kites');
+
+  /** A stand-in canvas (and document to make them) that draws nothing
+   *  and counts what it's asked to do. */
+  function countingCanvas() {
+    const seen = { calls: 0 };
+    const stub: unknown = new Proxy(function () {}, {
+      get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : stub),
+      apply: () => {
+        seen.calls++;
+        return stub;
+      },
+      set: () => true,
+    });
+    return { ctx: stub as CanvasRenderingContext2D, seen };
+  }
+
+  it('paints in a frame\'s work whatever it says: a bolt from far above the sky, the beam from far off', () => {
+    const { ctx, seen } = countingCanvas();
+    const g = globalThis as { document?: unknown };
+    const was = g.document;
+    g.document = { createElement: () => ctx };
+    try {
+      const s = createLanternRoad(1, KITES_AT);
+      stepLanternRoad(s, [PAD_PRESENT, 0, 0, 0]);
+      paintLanternRoad(ctx, s);
+      const usual = seen.calls;
+      // A thundercloud in the picture, striking, its top far above the sky.
+      const cloud = { ...createLanternRoad(1, KITES_AT).enemies.find((e) => e.kind === 'cloud')! };
+      cloud.x = (s.cam + 200) * SUB;
+      cloud.y = -0x7fffffff;
+      cloud.homeY = cloud.y;
+      cloud.t = CLOUD_PERIOD - 1;
+      expect(cloudBolt(cloud)).not.toBeNull();
+      s.enemies.push(cloud);
+      // The Thunder Drummer firing its beam from far off to the right.
+      Object.assign(s.boss, { kind: 'thunder', stage: 'fight', move: 'zap', t: ZAP_FRAMES - ZAP_CHARGE, x: 0x7fffffff });
+      expect(thunderBeam(s)!.w / SUB).toBeGreaterThan(1e8);
+      seen.calls = 0;
+      paintLanternRoad(ctx, s);
+      expect(seen.calls).toBeLessThan(usual * 2);
+    } finally {
+      g.document = was;
+    }
   });
 });

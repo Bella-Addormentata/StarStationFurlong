@@ -4863,13 +4863,22 @@ function drawTengu(ctx: CanvasRenderingContext2D, e: LrEnemy, bx: number, by: nu
   }
 }
 
+/** How far past the picture's edges a bolt or a beam is still drawn, px. */
+const BOLT_MARGIN = 10;
+
 /** A jagged bolt of lightning straight down from `top` to `bottom` around
- *  `x` (game px), flickering frame to frame; brighter while it `strikes`. */
+ *  `x` (game px), flickering frame to frame; brighter while it `strikes`.
+ *  Only the part in the picture is drawn (a peer's save could put its top
+ *  anywhere), its jags where they'd be on the whole of it. */
 function drawBolt(ctx: CanvasRenderingContext2D, x: number, top: number, bottom: number, t: number, w: number): void {
+  const skip = Math.max(0, Math.ceil((-BOLT_MARGIN - top) / 10));
+  const from = top + skip * 10;
+  const to = Math.min(bottom, LR_VIEW_H + BOLT_MARGIN);
+  if (from > to || x < -w - BOLT_MARGIN || x > LR_VIEW_W + w + BOLT_MARGIN) return;
   const seed = (t >> 1) * 7 + Math.round(x);
   const points: [number, number][] = [];
-  for (let y = top, i = 0; y < bottom; y += 10, i++) points.push([x + (hash(seed + i) - 0.5) * w * 0.7, y]);
-  points.push([x, bottom]);
+  for (let y = from, i = skip; y < to; y += 10, i++) points.push([x + (hash(seed + i) - 0.5) * w * 0.7, y]);
+  points.push([x, to]);
   ctx.strokeStyle = 'rgba(255,240,140,0.4)';
   ctx.lineWidth = w * 0.6;
   ctx.lineJoin = 'round';
@@ -4883,6 +4892,7 @@ function drawBolt(ctx: CanvasRenderingContext2D, x: number, top: number, bottom:
   ctx.lineWidth = 1.2;
   ctx.stroke();
   // A splash of light where it meets the clouds.
+  if (bottom > to) return;
   ctx.fillStyle = 'rgba(255,248,200,0.6)';
   ctx.beginPath();
   ctx.ellipse(x, bottom, w * 0.9, 3, 0, 0, Math.PI * 2);
@@ -5255,12 +5265,17 @@ function drawThunderDrummer(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState
 }
 
 /** The Thunder Drummer's beam: along its height from its mouth to the
- *  picture's left edge, crackling. */
+ *  picture's left edge, crackling. Only the part in the picture is drawn
+ *  (a peer's save could put the Drummer anywhere), its crackle where it'd
+ *  be on the whole of it. */
 function drawThunderBeam(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
   const beam = thunderBeam(s);
   if (!beam) return;
-  const x0 = beam.x / SUB - cam;
-  const x1 = (beam.x + beam.w) / SUB - cam;
+  const mouth = (beam.x + beam.w) / SUB - cam;
+  const skip = Math.max(0, Math.ceil((mouth - LR_VIEW_W - BOLT_MARGIN) / 8));
+  const x0 = Math.max(beam.x / SUB - cam, -BOLT_MARGIN);
+  const x1 = mouth - skip * 8;
+  if (x1 < x0) return;
   const mid = (beam.y + beam.h / 2) / SUB;
   const half = beam.h / SUB / 2;
   const t = s.frame;
@@ -5271,9 +5286,9 @@ function drawThunderBeam(ctx: CanvasRenderingContext2D, s: LrState, cam: number)
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  for (let px = x1, i = 0; px >= x0; px -= 8, i++) {
+  for (let px = x1, i = skip; px >= x0; px -= 8, i++) {
     const py = mid + (hash(t * 13 + i) - 0.5) * half * 1.2;
-    if (i === 0) ctx.moveTo(px, py);
+    if (i === skip) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
   ctx.stroke();
