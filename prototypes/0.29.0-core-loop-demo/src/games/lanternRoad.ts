@@ -2697,8 +2697,10 @@ function bossHurts(b: LrBoss): boolean {
 }
 
 /** The wind on a player this frame, SUB across: a gust on a windy stage,
- *  or the Snow Daruma's blizzard blowing them back from it. */
+ *  or the Snow Daruma's blizzard blowing them back from it. None on a ninja
+ *  frozen in their ice: it holds them where they stand. */
 function windOn(s: LrState, p: LrPlayer): number {
+  if (p.ice > 0) return 0;
   const b = s.boss;
   if (b.kind === 'snowman' && b.stage === 'fight' && b.move === 'blizzard') {
     return (p.x + (PLAYER_W >> 1) < b.x + (SNOWMAN_W >> 1) ? -1 : 1) * BLIZZARD_PUSH;

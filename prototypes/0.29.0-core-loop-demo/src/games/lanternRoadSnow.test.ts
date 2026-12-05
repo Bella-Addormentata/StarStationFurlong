@@ -142,6 +142,44 @@ describe('the wind', () => {
     expect(p.x).toBe(x1);
   });
 
+  it('doesn\'t move a ninja frozen in their ice, in a gust or in the Snow Daruma\'s blizzard', () => {
+    // A gust blows: the ice holds them where they stand (on a plank bridge,
+    // it would otherwise push them off into the chasm), while their friend
+    // is blown along.
+    const s = pass(2);
+    standAt(s, 0, 200);
+    standAt(s, 1, 260);
+    s.gust = GUST_CALM + GUST_WARN;
+    s.gustDir = -1;
+    frost(s, 0);
+    run(s, 1, () => seats(2));
+    const p = s.players[0]!;
+    const q = s.players[1]!;
+    expect(p.ice).toBeGreaterThan(0);
+    const [px, py, hp, qx] = [p.x, p.y, p.hp, q.x];
+    run(s, 60, () => seats(2));
+    expect(gustOf(s).phase).toBe('blow');
+    expect(p.ice).toBeGreaterThan(0);
+    expect([p.x, p.y, p.hp]).toEqual([px, py, hp]);
+    expect(q.x).toBe(qx - 60 * GUST_PUSH);
+    // The blizzard doesn't either.
+    const top = pass(1);
+    const b = top.boss;
+    Object.assign(b, { stage: 'fight', move: 'blizzard', t: BLIZZARD_FRAMES, maxHp: 20, hp: 20 });
+    standAt(top, 0, SNOW.arenaCam + 120);
+    top.cam = SNOW.arenaCam;
+    frost(top, 0);
+    run(top, 1, () => only(0));
+    const r = top.players[0]!;
+    expect(r.ice).toBeGreaterThan(0);
+    top.shots = [];
+    r.hurt = 300;
+    const rx = r.x;
+    run(top, 30, () => only(0));
+    expect(b.move).toBe('blizzard');
+    expect(r.x).toBe(rx);
+  });
+
   it('drops when the Snow Daruma comes, and nowhere else blows at all', () => {
     const s = pass(1);
     s.boss.stage = 'fight';
