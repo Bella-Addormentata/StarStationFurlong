@@ -42,6 +42,14 @@
  * staff, sandals that walk faster and jump higher, a charm that makes the
  * yokai drop more coins) and is kept until they step away from the cabinet.
  *
+ * THE BAMBOO GROVE is dark: the players see by the paper lanterns they
+ * carry (the painter's), so a group that keeps together sees more. Its
+ * coins may be tanuki sitting in disguise, its will-o'-wisps drift at
+ * whoever comes near, and the stone lanterns along the way are lit by
+ * walking up to them: whoever comes back with nobody else up comes back
+ * at the last one lit. In its clearing the Old Tanuki hops, drums its
+ * belly to send shock waves out, and hides as one of three teakettles.
+ *
  * THE SOUND is not part of the state. A frame can be stepped with a list to
  * collect its CUES on (a jump, a coin, the Great Lantern landing: LrCue),
  * and the state comes out the same with or without one; the cabinet's
@@ -66,7 +74,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 5;
+export const LR_REV = 6;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -199,6 +207,11 @@ export interface LrLevel {
   spots: readonly LrSpot[];
   /** A town's Daruma Dash: the start post and the daruma, px (their middles). */
   course: { start: number; end: number } | null;
+  /** Dark (the Bamboo Grove): only what the players carry lights it. */
+  dark: boolean;
+  /** On a dark stage, its stone lanterns, left to right: px, their middles.
+   *  The players light them, and they are the group's checkpoints. */
+  lamps: readonly number[];
 }
 
 function compileStage(def: LrStageMap, index: number): LrLevel {
@@ -247,10 +260,16 @@ function compileStage(def: LrStageMap, index: number): LrLevel {
   const w = cols * LR_TILE;
   const arenaCam = w - LR_VIEW_W;
   const number = def.kind === 'stage' ? LR_STAGE_MAPS.slice(0, index + 1).filter((d) => d.kind === 'stage').length : 0;
+  const lamps: number[] = [];
+  if (def.dark) {
+    for (let col = 0; col < cols; col++) {
+      for (let row = 0; row < LR_ROWS; row++) if (map[row]![col] === 'S') lamps.push(col * LR_TILE + (LR_TILE >> 1));
+    }
+  }
   return {
     id: def.id, kind: def.kind, index, number, title: def.title, line: def.line, boss: def.boss, bossName: def.bossName,
     bossLine: def.bossLine, scroll: def.scroll, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160, rafts,
-    rapids, spots, course: start >= 0 && end > start ? { start, end } : null,
+    rapids, spots, course: start >= 0 && end > start ? { start, end } : null, dark: def.dark, lamps,
   };
 }
 
@@ -342,10 +361,11 @@ export function isSolid(lv: LrLevel, col: number, row: number): boolean {
   return c === '#' || c === 'B';
 }
 
-/** Bridges and roofs: stood on from above, jumped through from below. */
+/** Bridges, roofs and bamboo poles: stood on from above, jumped through
+ *  from below. */
 export function isLedge(lv: LrLevel, col: number, row: number): boolean {
   const c = at(lv, col, row);
-  return c === '=' || c === '^';
+  return c === '=' || c === '^' || c === '-';
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -391,7 +411,7 @@ export interface LrPlayer {
   noteT: number;
 }
 
-export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp';
+export type LrEnemyKind = 'oni' | 'lantern' | 'kasa' | 'kappa' | 'carp' | 'wisp' | 'tanuki';
 
 export interface LrEnemy {
   kind: LrEnemyKind;
@@ -408,12 +428,13 @@ export interface LrEnemy {
   dying: number;
   gone: boolean;
   /** A per-enemy timer: the ghost's bob, the umbrella's hop, a kappa's
-   *  or a carp's wait in the water. */
+   *  or a carp's wait in the water, a tanuki's time out of its disguise. */
   t: number;
-  /** Where a lantern ghost floats around, and where a kappa or a carp
-   *  waits in the water (SUB). */
+  /** Where a lantern ghost or a wisp floats around, and where a kappa or a
+   *  carp waits in the water (SUB). */
   homeY: number;
-  /** A kappa or a carp waiting in the water (it can't hit or be hit). */
+  /** Hidden: a kappa or a carp waiting in the water, a tanuki sitting as a
+   *  coin (it can't hit or be hit). */
   wet: boolean;
 }
 
@@ -451,10 +472,12 @@ export type LrBossMove =
   /** The Great Lantern's: */
   | 'drift' | 'spit' | 'shake' | 'fall' | 'dazed' | 'rise'
   /** The River Lord's (and 'dazed'): */
-  | 'lurk' | 'leap' | 'spout' | 'beach' | 'slip';
+  | 'lurk' | 'leap' | 'spout' | 'beach' | 'slip'
+  /** The Old Tanuki's (and 'dazed'): */
+  | 'hop' | 'drum' | 'kettle';
 
 /** The stage's boss: the Great Lantern at the shrine, the River Lord in
- *  the deep pool. */
+ *  the deep pool, the Old Tanuki in the bamboo's clearing. */
 export interface LrBoss {
   kind: LrBossKind;
   /** Waiting for the group, coming, fighting, going down, gone. */
@@ -476,8 +499,13 @@ export interface LrBoss {
   /** Its float's bob, frames. */
   wob: number;
   /** The Great Lantern's drifts so far (odd ones end in fire, even ones in
-   *  a slam); the River Lord's dives (a leap, a spout, a beaching in turn). */
+   *  a slam); the River Lord's dives (a leap, a spout, a beaching in turn);
+   *  the Old Tanuki's hops (every third ends in its drum or its kettles). */
   round: number;
+  /** The Old Tanuki's teakettle trick while it hides (kettlesOf): the order
+   *  the kettles go out in and which fake swaps with it (bits 0-3), and the
+   *  fakes knocked over (bits 4 and 5). 0 otherwise. */
+  trick: number;
 }
 
 /** The Great Lantern's fire in the air, the flames where it lands, a slam's
@@ -532,6 +560,8 @@ export interface LrState {
   shots: LrShot[];
   /** The town's goings-on (idle on a stage). */
   town: LrTown;
+  /** The stone lanterns lit on a dark stage: bits, in LrLevel.lamps' order. */
+  lit: number;
 }
 
 // ── Cues: what a frame did that makes a sound ────────────────────────────────
@@ -559,6 +589,9 @@ export type LrCueKind =
   /** The Daruma Dash: the daruma turns round to look; a racer caught moving;
    *  a racer reaches it (and a great blessing). */
   | 'turn' | 'caught' | 'win'
+  /** In the dark: a stone lantern lit; a tanuki drops its disguise (or the
+   *  Old Tanuki takes one up); the Old Tanuki drums its belly. */
+  | 'light' | 'trick' | 'drum'
   /** The road is cleared. */
   | 'clear';
 
@@ -583,11 +616,15 @@ const ENEMY_BOX: Readonly<Record<LrEnemyKind, { w: number; h: number; hp: number
   kasa: { w: 12 * SUB, h: 18 * SUB, hp: 2, points: 200 },
   kappa: { w: 12 * SUB, h: 14 * SUB, hp: 2, points: 150 },
   carp: { w: 16 * SUB, h: 10 * SUB, hp: 1, points: 100 },
+  wisp: { w: 10 * SUB, h: 12 * SUB, hp: 1, points: 100 },
+  tanuki: { w: 14 * SUB, h: 14 * SUB, hp: 2, points: 200 },
 };
 
 /** The kinds that live in the river: they wait in the water, leap out, and
  *  go back in when they fall in. */
 const isWaterKind = (kind: LrEnemyKind): boolean => kind === 'kappa' || kind === 'carp';
+/** The kinds that start hidden: in the water, or sitting as a coin. */
+const startsHidden = (kind: LrEnemyKind): boolean => isWaterKind(kind) || kind === 'tanuki';
 /** Where a kappa or a carp waits: its top just under the surface (px). */
 const WATER_WAIT_Y = LR_WATER_Y - 4;
 /** Frames a kappa or a carp waits in the water before it can leap again. */
@@ -601,6 +638,18 @@ const KAPPA_WALK = 10;
 const CARP_REACH = 110;
 const CARP_LEAP = 84;
 const CARP_GRAVITY = 3;
+/** A wisp drifts at a player this close (px across), SUB a frame across
+ *  and up or down. */
+const WISP_REACH = 160;
+const WISP_DRIFT = 5;
+const WISP_CLIMB = 3;
+/** A tanuki sitting as a coin gives itself away to a player this close
+ *  (px, middle to middle), hops up out of it, and runs at them. */
+const TANUKI_NOTICE_X = 28;
+const TANUKI_NOTICE_Y = 32;
+const TANUKI_REVEAL_HOP = 56;
+const TANUKI_RUN = 14;
+const TANUKI_HOP = 60;
 
 export function enemyBox(kind: LrEnemyKind): { w: number; h: number } {
   return ENEMY_BOX[kind];
@@ -773,12 +822,14 @@ function spawnEnemies(lv: LrLevel): LrEnemy[] {
     for (let col = 0; col < lv.cols; col++) {
       const c = at(lv, col, row);
       const kind: LrEnemyKind | null = c === 'w' ? 'oni' : c === 'g' ? 'lantern' : c === 'h' ? 'kasa'
-        : c === 'k' ? 'kappa' : c === 'f' ? 'carp' : null;
+        : c === 'k' ? 'kappa' : c === 'f' ? 'carp' : c === 'i' ? 'wisp' : c === 't' ? 'tanuki' : null;
       if (!kind) continue;
       const box = ENEMY_BOX[kind];
-      const wet = isWaterKind(kind);
+      const wet = startsHidden(kind);
       const x = col * TILE_SUB + ((TILE_SUB - box.w) >> 1);
-      const y = wet ? WATER_WAIT_Y * SUB : (row + 1) * TILE_SUB - box.h;
+      // A tanuki sits where a coin would, in the middle of its tile.
+      const y = isWaterKind(kind) ? WATER_WAIT_Y * SUB
+        : kind === 'tanuki' ? row * TILE_SUB + ((TILE_SUB - box.h) >> 1) : (row + 1) * TILE_SUB - box.h;
       out.push({
         kind, x, y, vx: 0, vy: 0, face: -1, ground: false, hp: box.hp, stun: 0, dying: 0, gone: false,
         t: (col * 7 + row * 13) & 63, homeY: y, wet,
@@ -828,6 +879,7 @@ export function createLanternRoad(seed: number, stage = 0): LrState {
     boss: newBoss(lv),
     shots: [],
     town: newTown(),
+    lit: 0,
   };
 }
 
@@ -863,8 +915,21 @@ function placeX(s: LrState, seat: number): number {
     sum += (o.x + (PLAYER_W >> 1)) >> 4;
     n++;
   }
+  const lv = levelOf(s);
+  if (n === 0 && lv.dark && s.boss.stage === 'wait') {
+    // In the dark with nobody else up: back at the last stone lantern lit
+    // (or the stage's start), and the picture follows them there.
+    return checkpointX(s, lv) + (seat * 2 - 3) * 10;
+  }
   const at = n > 0 ? ((sum / n) | 0) + (seat * 2 - 3) * 10 : s.cam + (LR_VIEW_W >> 1) + (seat - 2) * 24 + 12;
   return Math.max(s.cam + 24, Math.min(s.cam + LR_VIEW_W - 24, at));
+}
+
+/** A dark stage's checkpoint: the furthest stone lantern lit, else the
+ *  stage's start, px. */
+function checkpointX(s: LrState, lv: LrLevel): number {
+  for (let i = lv.lamps.length - 1; i >= 0; i--) if (s.lit & (1 << i)) return lv.lamps[i]!;
+  return 40;
 }
 
 /** Somewhere to stand near `px`: on the boat's deck where there is one. */
@@ -949,9 +1014,14 @@ function addPop(s: LrState, x: number, y: number, points: number, seat: number):
 }
 
 function addPuff(s: LrState, p: LrPlayer, seat: number): void {
-  s.puffs.push({ x: p.x + (PLAYER_W >> 1), y: p.y + (PLAYER_H >> 1), seat, t: PUFF_FRAMES });
+  addPuffAt(s, p.x + (PLAYER_W >> 1), p.y + (PLAYER_H >> 1), seat);
+}
+
+/** A puff of smoke in a seat's colour, its middle at x, y (SUB). */
+function addPuffAt(s: LrState, x: number, y: number, seat: number): void {
+  s.puffs.push({ x, y, seat, t: PUFF_FRAMES });
   if (s.puffs.length > MAX_FX) s.puffs.splice(0, s.puffs.length - MAX_FX);
-  cue('puff', p.x);
+  cue('puff', x);
 }
 
 /** The seat's PRESENT bit: in when it's held, out (in a puff) once it has
@@ -1193,8 +1263,13 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     return;
   }
 
+  if (e.kind === 'wisp') {
+    stepWisp(s, e);
+    return;
+  }
   if (e.wet) {
-    waitInWater(s, e);
+    if (e.kind === 'tanuki') sitAsCoin(s, e);
+    else waitInWater(s, e);
     return;
   }
   if (e.kind === 'carp') {
@@ -1219,6 +1294,19 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
       if (target) e.face = target.x < e.x ? -1 : 1;
       const ahead = e.face > 0 ? e.x + box.w + 2 * SUB : e.x - 2 * SUB;
       e.vx = floorUnder(s, ahead, e.y + box.h + 2 * SUB) ? e.face * KAPPA_WALK : 0;
+    }
+  } else if (e.kind === 'tanuki') {
+    // Out of its disguise: it runs at the nearest player (waiting at an
+    // edge), and hops at them when close.
+    if (e.ground) {
+      const target = nearestUp(s, e.x);
+      if (target) e.face = target.x < e.x ? -1 : 1;
+      const ahead = e.face > 0 ? e.x + box.w + 2 * SUB : e.x - 2 * SUB;
+      e.vx = floorUnder(s, ahead, e.y + box.h + 2 * SUB) ? e.face * TANUKI_RUN : 0;
+      if (target && Math.abs(target.x - e.x) < 56 * SUB && (e.t & 31) === 0) {
+        e.vy = -TANUKI_HOP;
+        e.ground = false;
+      }
     }
   } else if (e.kind === 'oni') {
     e.vx = e.face * 8;
@@ -1249,6 +1337,48 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     if (e.kind === 'kappa') backInWater(e);
     else e.gone = true;
     if (lv.rafts.length > 0) cue('splash', e.x);
+  }
+}
+
+/** A will-o'-wisp floats through everything: at a player who comes near,
+ *  across and up or down to them, bobbing; a staff knocks it back. */
+function stepWisp(s: LrState, e: LrEnemy): void {
+  const box = ENEMY_BOX.wisp;
+  if (e.stun > 0) {
+    e.x += e.vx;
+    e.vx = (e.vx * 7) >> 3;
+  } else {
+    const target = nearestUp(s, e.x);
+    if (target && Math.abs(target.x - e.x) < WISP_REACH * SUB) {
+      const dx = target.x + (PLAYER_W >> 1) - (e.x + (box.w >> 1));
+      if (dx !== 0) e.face = dx < 0 ? -1 : 1;
+      e.x += Math.max(-WISP_DRIFT, Math.min(WISP_DRIFT, dx));
+      // Toward their head's height, and never down into the ground.
+      e.homeY += Math.max(-WISP_CLIMB, Math.min(WISP_CLIMB, target.y - e.homeY));
+      e.homeY = Math.max(16 * SUB, Math.min(STREET_Y - box.h - 8 * SUB, e.homeY));
+    }
+  }
+  e.y = e.homeY + bob(e.t, 64, 4 * SUB);
+}
+
+/** A tanuki sitting as a coin: a player coming near makes it give itself
+ *  away, hop up out of the disguise, and run at them. */
+function sitAsCoin(s: LrState, e: LrEnemy): void {
+  const box = ENEMY_BOX.tanuki;
+  const cx = e.x + (box.w >> 1);
+  const cy = e.y + (box.h >> 1);
+  for (const p of s.players) {
+    if (!isUp(p)) continue;
+    const px = p.x + (PLAYER_W >> 1);
+    if (Math.abs(px - cx) > TANUKI_NOTICE_X * SUB || Math.abs(p.y + (PLAYER_H >> 1) - cy) > TANUKI_NOTICE_Y * SUB) continue;
+    e.wet = false;
+    e.face = px < cx ? -1 : 1;
+    e.vx = 0;
+    e.vy = -TANUKI_REVEAL_HOP;
+    e.ground = false;
+    e.t = 0;
+    cue('trick', cx);
+    return;
   }
 }
 
@@ -1466,6 +1596,32 @@ const SLIP_SPEED = 12;
 const BUBBLE_SPEED = 36;
 export const BUBBLE_FRAMES = 160;
 
+// The Old Tanuki, as tall as a gatepost.
+const TANUKI_W = 40 * SUB;
+const TANUKI_H = 44 * SUB;
+/** Frames it crouches between hops; how hard it hops, the frames a hop is
+ *  in the air (it aims to land where the group is), its top speed across. */
+export const HOP_WAIT = 24;
+const HOP_SPEED = 76;
+const HOP_AIR = 38;
+const HOP_MAX_VX = 48;
+/** It drums its belly this long, a shock wave each way at each beat, then
+ *  sits winded (dazed). */
+export const DRUM_FRAMES = 130;
+const DRUM_BEATS: readonly number[] = [110, 80, 50];
+/** As one of three teakettles: out from the middle to their spots, then two
+ *  of them change places; found by a staff, or out laughing at the end. */
+export const KETTLE_FRAMES = 420;
+export const KETTLE_SLIDE = 40;
+export const KETTLE_SWAP_AT = 100;
+const KETTLE_W = 20 * SUB;
+const KETTLE_H = 18 * SUB;
+/** The kettles' spots across the clearing: their middles, px from its left. */
+const KETTLE_SPOTS: readonly number[] = [96, 256, 416];
+/** The spots the three kettles go out to (the real one's first). */
+const KETTLE_ORDERS: readonly (readonly number[])[] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+const KETTLE_FOUND_POINTS = 100;
+
 const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
   fire: { w: 8 * SUB, h: 8 * SUB },
   flame: { w: 10 * SUB, h: 12 * SUB },
@@ -1474,7 +1630,12 @@ const SHOT_BOX: Readonly<Record<LrShot['kind'], { w: number; h: number }>> = {
 };
 
 export function bossBox(kind: LrBossKind = 'lantern'): { w: number; h: number } {
-  return kind === 'catfish' ? { w: CATFISH_W, h: CATFISH_H } : { w: BOSS_W, h: BOSS_H };
+  if (kind === 'catfish') return { w: CATFISH_W, h: CATFISH_H };
+  return kind === 'tanuki' ? { w: TANUKI_W, h: TANUKI_H } : { w: BOSS_W, h: BOSS_H };
+}
+
+export function kettleBox(): { w: number; h: number } {
+  return { w: KETTLE_W, h: KETTLE_H };
 }
 
 export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
@@ -1484,11 +1645,12 @@ export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
 function newBoss(lv: LrLevel): LrBoss {
   // A town has no boss: a Great Lantern that never comes stands in.
   const kind = lv.boss ?? 'lantern';
-  const lantern = kind === 'lantern';
+  const start = kind === 'catfish' ? { move: 'lurk' as const, x: (lv.arenaCam + 224) * SUB, y: CATFISH_HIDE_Y }
+    : kind === 'tanuki' ? { move: 'hop' as const, x: (lv.arenaCam + 320) * SUB - (TANUKI_W >> 1), y: -TANUKI_H }
+    : { move: 'drift' as const, x: (lv.arenaCam + 360) * SUB, y: -BOSS_H };
   return {
-    kind, stage: 'wait', move: lantern ? 'drift' : 'lurk',
-    x: (lv.arenaCam + (lantern ? 360 : 224)) * SUB, y: lantern ? -BOSS_H : CATFISH_HIDE_Y, vx: 0, vy: 0,
-    hp: 0, maxHp: 0, t: 0, hurt: 0, face: -1, wob: 0, round: 0,
+    kind, stage: 'wait', move: start.move, x: start.x, y: start.y, vx: 0, vy: 0,
+    hp: 0, maxHp: 0, t: 0, hurt: 0, face: -1, wob: 0, round: 0, trick: 0,
   };
 }
 
@@ -1554,6 +1716,11 @@ function stepBoss(s: LrState): void {
     b.t--;
     if (b.kind === 'lantern') {
       b.y = BOSS_FLOAT_Y - (((BOSS_FLOAT_Y + BOSS_H) * b.t) / BOSS_ENTER_FRAMES | 0);
+    } else if (b.kind === 'tanuki') {
+      // Down out of the bamboo, faster and faster, onto the clearing.
+      const k = BOSS_ENTER_FRAMES - b.t;
+      b.y = -TANUKI_H + ((STREET_Y * k * k) / (BOSS_ENTER_FRAMES * BOSS_ENTER_FRAMES) | 0);
+      if (b.t === 0) cue('boss-slam', b.x + (TANUKI_W >> 1));
     } else {
       // Up out of the pool to look at them, and back under.
       const k = BOSS_ENTER_FRAMES - b.t;
@@ -1566,6 +1733,9 @@ function stepBoss(s: LrState): void {
       b.wob = 0;
       if (b.kind === 'lantern') {
         startMove(b, 'drift', DRIFT_FRAMES);
+      } else if (b.kind === 'tanuki') {
+        b.y = STREET_Y - TANUKI_H;
+        startMove(b, 'hop', HOP_WAIT);
       } else {
         // Its first dive is a leap.
         b.round = 1;
@@ -1600,7 +1770,8 @@ function stepBoss(s: LrState): void {
   if (b.stage !== 'fight') return;
   if (b.t > 0) b.t--;
   if (b.kind === 'lantern') stepGreatLantern(s, lv, b);
-  else stepRiverLord(s, lv, b);
+  else if (b.kind === 'catfish') stepRiverLord(s, lv, b);
+  else stepOldTanuki(s, lv, b);
 }
 
 // The Great Lantern drifts over the group, spits fire, and every other
@@ -1813,13 +1984,160 @@ function stepRiverLord(s: LrState, lv: LrLevel, b: LrBoss): void {
   }
 }
 
+// The Old Tanuki hops at the group three times, then in turn drums its
+// belly (a shock wave each way at every beat) and sits winded, or hides as
+// one of three teakettles until a staff finds it. It can be hit while it
+// sits (winded, or found out); its body hurts while it hops or drums.
+
+/** What the hop that makes `round` hops leads to: another hop, its drum,
+ *  or its kettles (every third, in turn, the drum first). */
+const afterHop = (round: number): 'hop' | 'drum' | 'kettle' =>
+  round % 3 !== 0 ? 'hop' : ((round / 3) & 1) === 1 ? 'drum' : 'kettle';
+
+function stepOldTanuki(s: LrState, lv: LrLevel, b: LrBoss): void {
+  const ground = STREET_Y - TANUKI_H;
+  const minX = (lv.arenaCam + 8) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 8) * SUB - TANUKI_W;
+  switch (b.move) {
+    case 'hop': {
+      if (b.y < ground) {
+        // In the air, landing with a thud.
+        b.vy = Math.min(FALL_MAX, b.vy + GRAVITY);
+        b.x = Math.max(minX, Math.min(maxX, b.x + b.vx));
+        b.y = Math.min(ground, b.y + b.vy);
+        if (b.y < ground) break;
+        b.vx = 0;
+        b.vy = 0;
+        b.round = (b.round + 1) & 0xffff;
+        cue('boss-slam', b.x + (TANUKI_W >> 1));
+        const next = afterHop(b.round);
+        if (next === 'hop') startMove(b, 'hop', HOP_WAIT);
+        else if (next === 'drum') startMove(b, 'drum', DRUM_FRAMES);
+        else hideAsKettle(s, lv, b);
+        break;
+      }
+      if (b.t > 0) break;
+      // Up, at the group's middle; before the kettles, at the clearing's.
+      const target = afterHop(b.round + 1) === 'kettle'
+        ? (lv.arenaCam + KETTLE_SPOTS[1]!) * SUB
+        : groupCentre(s) ?? b.x + (TANUKI_W >> 1);
+      const want = Math.max(minX, Math.min(maxX, target - (TANUKI_W >> 1)));
+      b.vx = Math.max(-HOP_MAX_VX, Math.min(HOP_MAX_VX, ((want - b.x) / HOP_AIR) | 0));
+      if (b.vx !== 0) b.face = b.vx < 0 ? -1 : 1;
+      b.vy = -HOP_SPEED;
+      b.y += b.vy;
+      break;
+    }
+    case 'drum':
+      if (DRUM_BEATS.includes(b.t)) {
+        slamWaves(s, b);
+        cue('drum', b.x + (TANUKI_W >> 1));
+      }
+      if (b.t === 0) startMove(b, 'dazed', DAZED_FRAMES);
+      break;
+    case 'kettle':
+      if (b.t === 0) popOut(s, lv, b, false);
+      break;
+    case 'dazed':
+      if (b.t === 0) startMove(b, 'hop', HOP_WAIT);
+      break;
+    default:
+      startMove(b, 'hop', HOP_WAIT);
+  }
+}
+
+/** Puff! It is one of three teakettles in the middle of the clearing. */
+function hideAsKettle(s: LrState, lv: LrLevel, b: LrBoss): void {
+  b.trick = (nextRandom(s) % KETTLE_ORDERS.length) * 2 + (nextRandom(s) & 1);
+  b.x = (lv.arenaCam + KETTLE_SPOTS[1]!) * SUB - (TANUKI_W >> 1);
+  b.y = STREET_Y - TANUKI_H;
+  startMove(b, 'kettle', KETTLE_FRAMES);
+  cue('trick', b.x + (TANUKI_W >> 1));
+}
+
+/** Out of the real kettle: found by a staff (it sits there, caught out), or
+ *  with its time up (it hops on). The fakes go with it. */
+function popOut(s: LrState, lv: LrLevel, b: LrBoss, found: boolean): void {
+  const real = kettlesOf(s)[0];
+  const mid = real ? real.x + (KETTLE_W >> 1) : b.x + (TANUKI_W >> 1);
+  const minX = (lv.arenaCam + 8) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 8) * SUB - TANUKI_W;
+  b.x = Math.max(minX, Math.min(maxX, mid - (TANUKI_W >> 1)));
+  b.y = STREET_Y - TANUKI_H;
+  b.trick = 0;
+  cue('trick', mid);
+  startMove(b, found ? 'dazed' : 'hop', found ? DAZED_FRAMES : HOP_WAIT);
+}
+
+/** A teakettle while the Old Tanuki hides: one is it (`real`), two are fakes. */
+export interface LrKettle {
+  /** Which of the three: 0 is the real one. */
+  id: number;
+  /** Top-left, SUB. */
+  x: number;
+  y: number;
+  real: boolean;
+}
+
+/** The kettles standing while the Old Tanuki hides (none otherwise), the
+ *  real one first. Where they are follows from its trick and its timer:
+ *  out from the middle to their spots over KETTLE_SLIDE frames, then from
+ *  KETTLE_SWAP_AT frames in, the real one and a fake change places. */
+export function kettlesOf(s: LrState): LrKettle[] {
+  const b = s.boss;
+  if (b.kind !== 'tanuki' || b.stage !== 'fight' || b.move !== 'kettle') return [];
+  const lv = levelOf(s);
+  const spot = (k: number) => (lv.arenaCam + KETTLE_SPOTS[k]!) * SUB - (KETTLE_W >> 1);
+  const slide = (from: number, to: number, k: number) => from + (((to - from) * Math.max(0, Math.min(k, KETTLE_SLIDE))) / KETTLE_SLIDE | 0);
+  const order = KETTLE_ORDERS[(b.trick >> 1) % KETTLE_ORDERS.length]!;
+  const partner = 1 + (b.trick & 1);
+  const elapsed = KETTLE_FRAMES - b.t;
+  const out: LrKettle[] = [];
+  for (let id = 0; id < 3; id++) {
+    if (id > 0 && b.trick & (8 << id)) continue;
+    let x = slide(spot(1), spot(order[id]!), elapsed);
+    if (elapsed >= KETTLE_SWAP_AT && (id === 0 || id === partner)) {
+      x = slide(spot(order[id]!), spot(order[id === 0 ? partner : 0]!), elapsed - KETTLE_SWAP_AT);
+    }
+    out.push({ id, x, y: STREET_Y - KETTLE_H, real: id === 0 });
+  }
+  return out;
+}
+
+/** Staffs on the teakettles, once they are out at their spots: a fake goes
+ *  up in smoke, the real one is the Old Tanuki found out. */
+function hitKettles(s: LrState): void {
+  const b = s.boss;
+  if (KETTLE_FRAMES - b.t < KETTLE_SLIDE) return;
+  for (let seat = 0; seat < LR_SEATS; seat++) {
+    const p = s.players[seat]!;
+    const staff = staffBox(p);
+    if (!staff) continue;
+    for (const k of kettlesOf(s)) {
+      if (!overlaps(staff.x, staff.y, staff.w, staff.h, k.x, k.y, KETTLE_W, KETTLE_H)) continue;
+      if (k.real) {
+        p.score += KETTLE_FOUND_POINTS;
+        addPop(s, k.x + (KETTLE_W >> 1), k.y, KETTLE_FOUND_POINTS, seat);
+        popOut(s, levelOf(s), b, true);
+      } else {
+        b.trick |= 8 << k.id;
+        addPuffAt(s, k.x + (KETTLE_W >> 1), k.y + (KETTLE_H >> 1), seat);
+        cue('nope', k.x);
+      }
+      return;
+    }
+  }
+}
+
 /** Can a staff reach it, and does its body hurt? */
 function bossExposed(b: LrBoss): boolean {
+  if (b.kind === 'tanuki') return b.move === 'dazed';
   return b.kind === 'lantern' || b.y < CATFISH_EXPOSED_Y;
 }
 
 function bossHurts(b: LrBoss): boolean {
   if (b.kind === 'lantern') return b.move !== 'dazed';
+  if (b.kind === 'tanuki') return b.move === 'hop' || b.move === 'drum';
   return b.move === 'leap' || b.move === 'beach';
 }
 
@@ -1860,6 +2178,10 @@ function stepShots(s: LrState): void {
 /** Staffs on the boss: one hit at a time, then it flashes. */
 function hitBoss(s: LrState): void {
   const b = s.boss;
+  if (b.stage === 'fight' && b.move === 'kettle') {
+    hitKettles(s);
+    return;
+  }
   if (b.stage !== 'fight' || b.hurt > 0 || !bossExposed(b)) return;
   const box = bossBox(b.kind);
   for (let seat = 0; seat < LR_SEATS; seat++) {
@@ -2157,6 +2479,7 @@ function startStage(s: LrState, stage: number): void {
   s.boss = newBoss(lv);
   s.shots = [];
   s.town = newTown();
+  s.lit = 0;
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
     if (!p.on) continue;
@@ -2224,6 +2547,7 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   touchBoss(s);
   collectItems(s);
   ageDrops(s);
+  if (lv.lamps.length > 0) lightLamps(s, lv);
   if (s.enemies.length > 0 && s.enemies.every((e) => e.gone)) s.enemies = [];
   else if (s.frame % 600 === 0) s.enemies = s.enemies.filter((e) => !e.gone);
 
@@ -2246,6 +2570,31 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
       p.swing = 0;
     }
     cue('clear', gateX);
+  }
+}
+
+// ── Stone lanterns ───────────────────────────────────────────────────────────
+
+/** A player whose middle comes this near a stone lantern lights it, px. */
+const LAMP_REACH = 12;
+const LAMP_POINTS = 100;
+
+/** On a dark stage: a player walking up to a stone lantern lights it, and
+ *  it stays lit, the group's checkpoint (placeX). */
+function lightLamps(s: LrState, lv: LrLevel): void {
+  for (let i = 0; i < lv.lamps.length; i++) {
+    const bit = 1 << i;
+    if (s.lit & bit) continue;
+    const x = lv.lamps[i]!;
+    for (let seat = 0; seat < LR_SEATS; seat++) {
+      const p = s.players[seat]!;
+      if (!isUp(p) || Math.abs(((p.x + (PLAYER_W >> 1)) >> 4) - x) > LAMP_REACH) continue;
+      s.lit |= bit;
+      p.score += LAMP_POINTS;
+      addPop(s, x * SUB, STREET_Y - 36 * SUB, LAMP_POINTS, seat);
+      cue('light', x * SUB);
+      break;
+    }
   }
 }
 
@@ -2288,7 +2637,7 @@ function isEnemy(v: unknown): v is LrEnemy {
   return ENEMY_KINDS.includes(v.kind)
     && isInt(v.x) && isInt(v.y) && isInt(v.vx) && isInt(v.vy) && isFace(v.face) && isBool(v.ground)
     && isInt(v.hp, -8, 8) && isInt(v.stun, 0, 0xff) && isInt(v.dying, 0, DYING_FRAMES) && isBool(v.gone)
-    && isInt(v.t, 0, 0xffff) && isInt(v.homeY) && isBool(v.wet) && (!v.wet || isWaterKind(v.kind as LrEnemyKind));
+    && isInt(v.t, 0, 0xffff) && isInt(v.homeY) && isBool(v.wet) && (!v.wet || startsHidden(v.kind as LrEnemyKind));
 }
 
 function isItem(v: unknown): v is LrItem {
@@ -2300,11 +2649,12 @@ function isPuff(v: unknown): v is LrPuff {
   return isObj(v) && isInt(v.x) && isInt(v.y) && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 0, PUFF_FRAMES);
 }
 
-const ENEMY_KINDS: readonly unknown[] = ['oni', 'lantern', 'kasa', 'kappa', 'carp'];
+const ENEMY_KINDS: readonly unknown[] = ['oni', 'lantern', 'kasa', 'kappa', 'carp', 'wisp', 'tanuki'];
 const BOSS_STAGES: readonly unknown[] = ['wait', 'enter', 'fight', 'dying', 'done'];
 const BOSS_MOVES: Readonly<Record<LrBossKind, readonly unknown[]>> = {
   lantern: ['drift', 'spit', 'shake', 'fall', 'dazed', 'rise'],
   catfish: ['lurk', 'leap', 'spout', 'beach', 'dazed', 'slip'],
+  tanuki: ['hop', 'drum', 'kettle', 'dazed'],
 };
 
 /** The stage's boss, as a save carries it: `kind` is the stage's. */
@@ -2313,12 +2663,13 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
   // Its timer's top depends on the stage: the painter reads it as a fraction.
   const tMax = v.stage === 'enter' ? BOSS_ENTER_FRAMES : v.stage === 'dying' ? BOSS_DYING_FRAMES
     : v.stage === 'done' ? GATE_OPEN_FRAMES
-    : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES);
+    : Math.max(DRIFT_FRAMES, SPIT_FRAMES, SHAKE_FRAMES, DAZED_FRAMES, LURK_FRAMES, SPOUT_FRAMES, HOP_WAIT, DRUM_FRAMES,
+      KETTLE_FRAMES);
   return BOSS_STAGES.includes(v.stage) && BOSS_MOVES[kind].includes(v.move)
     && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy) && isInt(v.maxHp, 0, 999)
     && isInt(v.hp, 0, v.maxHp as number)
     && isInt(v.t, 0, tMax) && isInt(v.hurt, 0, BOSS_HIT_GAP) && isFace(v.face) && isInt(v.wob, 0, 0xffff)
-    && isInt(v.round, 0, 0xffff);
+    && isInt(v.round, 0, 0xffff) && isInt(v.trick, 0, kind === 'tanuki' ? 63 : 0);
 }
 
 function isShot(v: unknown): v is LrShot {
@@ -2349,6 +2700,6 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   if (!Array.isArray(s.players) || s.players.length !== LR_SEATS || !s.players.every(isPlayer)) return null;
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
   if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss ?? 'lantern') || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
-  if (!isTown(s.town)) return null;
+  if (!isTown(s.town) || !isInt(s.lit, 0, 2 ** lv.lamps.length - 1)) return null;
   return s as unknown as LrState;
 }

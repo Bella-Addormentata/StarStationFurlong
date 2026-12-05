@@ -2523,6 +2523,7 @@ function drawBossBar(ctx: CanvasRenderingContext2D, s: LrState): void {
 const BOSS_BAR: Record<LrBossKind, { title: string; label: string; empty: string; bar: string; shine: string }> = {
   lantern: { title: '#ff9a5a', label: '#ffb07a', empty: '#3a1020', bar: '#ff6a2a', shine: '#ffd36a' },
   catfish: { title: '#7ae0c0', label: '#a0f0d8', empty: '#0c2a30', bar: '#3ab89a', shine: '#c8fff0' },
+  tanuki: { title: '#e8c070', label: '#f0d498', empty: '#2a1a10', bar: '#b8823a', shine: '#ffe6a8' },
 };
 
 /** The stage's name over the start of its play, fading out at the end. */
