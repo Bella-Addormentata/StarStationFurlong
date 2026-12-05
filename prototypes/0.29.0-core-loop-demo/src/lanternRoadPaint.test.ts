@@ -1,12 +1,14 @@
 /**
  * 🏮 Lantern Road's painter, the parts that are arithmetic rather than
- * pixels: where the seat tags and notes of players standing together go.
+ * pixels: where the seat tags and notes of players standing together go,
+ * and what lights the dark in the Bamboo Grove.
  */
 import { describe, expect, it } from 'vitest';
 import {
-  LR_NOTE, LR_PLAYER_W, NOTE_FRAMES, PAD_PRESENT, SUB, TAG_FRAMES, createLanternRoad, stepLanternRoad,
+  LR_NOTE, LR_PLAYER_W, LR_STAGES, LR_VIEW_W, NOTE_FRAMES, PAD_PRESENT, SUB, TAG_FRAMES, createLanternRoad, levelOf,
+  stepLanternRoad,
 } from './games/lanternRoad';
-import { noteLifts, tagLifts } from './lanternRoadPaint';
+import { LAMP_LIGHT, PLAYER_LIGHT, darknessOf, lightsOf, noteLifts, tagLifts } from './lanternRoadPaint';
 
 /** Four players just joined, standing where `xs` says (game pixels). */
 function standing(xs: readonly number[]) {
@@ -93,5 +95,48 @@ describe('notes over players', () => {
     expect(noteLifts(s, 0)[1]).toBeGreaterThan(0);
     s.players[0]!.noteT = 0;
     expect(noteLifts(s, 0)[1]).toBe(0);
+  });
+});
+
+describe('the dark in the Bamboo Grove', () => {
+  const GROVE_AT = LR_STAGES.findIndex((lv) => lv.id === 'grove');
+
+  it('is only in the grove, deep under the bamboo and less so in the moonlit clearing', () => {
+    for (let i = 0; i < LR_STAGES.length; i++) {
+      if (i !== GROVE_AT) expect(darknessOf(createLanternRoad(1, i))).toBe(0);
+    }
+    const s = createLanternRoad(1, GROVE_AT);
+    const deep = darknessOf(s);
+    expect(deep).toBeGreaterThan(0.8);
+    s.cam = levelOf(s).arenaCam;
+    expect(darknessOf(s)).toBeLessThan(deep - 0.3);
+    expect(darknessOf(s)).toBeGreaterThan(0.4);
+  });
+
+  it('is lit by each player\'s lantern, the stone lanterns once lit, the wisps and the shock waves', () => {
+    const s = createLanternRoad(1, GROVE_AT);
+    stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+    const lv = levelOf(s);
+    s.enemies = s.enemies.filter((e) => e.kind === 'wisp').slice(0, 1);
+    s.enemies[0]!.x = 300 * SUB;
+    s.lit = 0;
+    const at = (cam: number) => lightsOf(s, cam);
+    const players = at(0).filter((l) => l.r === PLAYER_LIGHT);
+    expect(players).toHaveLength(2);
+    expect(Math.abs(players[0]!.x - (s.players[0]!.x / SUB + LR_PLAYER_W / SUB / 2))).toBeLessThanOrEqual(1);
+    // An unlit stone lantern gives no light; a lit one does, where it stands.
+    expect(at(0).filter((l) => l.r === LAMP_LIGHT)).toHaveLength(0);
+    s.lit = 1;
+    const lamp = at(0).find((l) => l.r === LAMP_LIGHT)!;
+    expect(lamp.x).toBe(lv.lamps[0]);
+    // The wisp glows dimly; a knocked-out player's spirit too.
+    expect(at(0).some((l) => l.r > 0 && l.r < 30 && Math.abs(l.x - 305) < 4)).toBe(true);
+    s.players[1]!.ko = 60;
+    expect(at(0).filter((l) => l.r === PLAYER_LIGHT)).toHaveLength(1);
+    // A wave rolling along the ground shows itself.
+    s.shots = [{ kind: 'wave', x: 200 * SUB, y: 150 * SUB, vx: 40, vy: 0, t: 30 }];
+    expect(at(0).some((l) => Math.abs(l.x - 207) <= 1 && l.r > 0)).toBe(true);
+    // Lights off the picture are left out; the picture's moved, so are they.
+    expect(at(LR_VIEW_W * 3).filter((l) => l.r === PLAYER_LIGHT)).toHaveLength(0);
   });
 });

@@ -6,13 +6,13 @@
  */
 
 import {
-  LR_PLAYER_H, LR_PLAYER_W, LR_TILE, PAD_A, PAD_B, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, SUB, bossBox, isLedge, isSolid,
-  isUp, levelOf, raftsOf, shotBox, type LrPlayer, type LrState,
+  LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, PAD_A, PAD_B, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, SUB, bossBox,
+  isLedge, isSolid, isUp, kettleBox, kettlesOf, levelOf, raftsOf, shotBox, type LrPlayer, type LrState,
 } from './lanternRoad';
 
 /** A simple player: run right, jump at walls and gaps, swing often. At the
  *  shrine: go to the Great Lantern, face it, swing, and jump its waves. On
- *  the river: riverBot. */
+ *  the river: riverBot. In the grove's clearing: tanukiBot. */
 export function bot(s: LrState, seat: number, f: number): number {
   const lv = levelOf(s);
   if (lv.rafts.length > 0) return riverBot(s, seat, f);
@@ -21,6 +21,7 @@ export function bot(s: LrState, seat: number, f: number): number {
   if (f % 20 === seat * 5) pad |= PAD_B;
   if (!isUp(p)) return pad;
   const b = s.boss;
+  if (b.stage === 'fight' && b.kind === 'tanuki') return tanukiBot(s, seat, f);
   if (b.stage === 'fight') {
     const mid = p.x + LR_PLAYER_W / 2;
     const bossMid = b.x + bossBox().w / 2;
@@ -114,3 +115,45 @@ function riverBot(s: LrState, seat: number, f: number): number {
   return pad;
 }
 
+/** In the grove's clearing: keep clear of where the Old Tanuki comes down
+ *  and of its body while it drums, jump the waves, beat it while it sits,
+ *  and while it hides, knock over the kettles (each bot takes one). */
+function tanukiBot(s: LrState, seat: number, f: number): number {
+  const p = s.players[seat]!;
+  const b = s.boss;
+  const lv = levelOf(s);
+  let pad = PAD_PRESENT;
+  const mid = p.x + LR_PLAYER_W / 2;
+  const box = bossBox('tanuki');
+  const cx = b.x + box.w / 2;
+  const lo = (lv.arenaCam + 16) * SUB;
+  const hi = (lv.arenaCam + LR_VIEW_W - 16) * SUB;
+  const clampX = (x: number) => Math.max(lo, Math.min(hi, x));
+  if (b.move === 'kettle') {
+    const pots = kettlesOf(s).sort((a, c) => a.x - c.x);
+    const pot = pots[seat % Math.max(1, pots.length)];
+    if (pot) {
+      const kx = pot.x + kettleBox().w / 2;
+      const side = mid < kx ? -1 : 1;
+      pad |= walkTo(p, clampX(kx + side * (kettleBox().w / 2 + 8 * SUB)), 4 * SUB, kx);
+      if (f % 12 === seat * 3) pad |= PAD_B;
+    }
+  } else if (b.move === 'dazed') {
+    const side = mid < cx ? -1 : 1;
+    pad |= walkTo(p, clampX(cx + side * (box.w / 2 + 2 * SUB)), 6 * SUB, cx);
+    if (f % 10 === seat * 2) pad |= PAD_B;
+  } else {
+    // Where it will come down (or where it sits drumming): stand well off
+    // it, on the side with more room.
+    const street = (LR_ROWS - 2) * LR_TILE * SUB;
+    const land = b.y + box.h < street ? cx + b.vx * 20 : cx;
+    const away = (box.w / 2) + (36 + seat * 14) * SUB;
+    const spot = land - lo > hi - land ? land - away : land + away;
+    pad |= walkTo(p, clampX(spot), 6 * SUB, cx);
+  }
+  const rolling = s.shots.some((sh) => sh.kind === 'wave' && Math.abs(sh.x + shotBox('wave').w / 2 - mid) < 40 * SUB
+    && (sh.vx > 0) === (sh.x < p.x));
+  if (p.ground && rolling && !(p.pad & PAD_A)) pad |= PAD_A;
+  else if (!p.ground && p.vy < 0) pad |= PAD_A;
+  return pad;
+}

@@ -910,8 +910,9 @@ export function safeSpot(lv: LrLevel, px: number): { x: number; y: number } {
 
 /** Where a player comes back on the road, px: at the town gate (a step
  *  apart by seat) while the picture is still there, else beside the others
- *  who are up, else the middle of the picture. */
-function placeX(s: LrState, seat: number): number {
+ *  who are up, else the middle of the picture; in the dark, back from a
+ *  knock-out with nobody else up, at the last stone lantern lit. */
+function placeX(s: LrState, seat: number, fromKo = false): number {
   if (s.cam === 0) return 40 + seat * 20;
   let sum = 0;
   let n = 0;
@@ -922,7 +923,7 @@ function placeX(s: LrState, seat: number): number {
     n++;
   }
   const lv = levelOf(s);
-  if (n === 0 && lv.dark && s.boss.stage === 'wait') {
+  if (n === 0 && fromKo && lv.dark && s.boss.stage === 'wait') {
     // In the dark with nobody else up: back at the last stone lantern lit
     // (or the stage's start), and the picture follows them there.
     return checkpointX(s, lv) + (seat * 2 - 3) * 10;
@@ -948,9 +949,9 @@ function spotNear(s: LrState, px: number): { x: number; y: number } {
 }
 
 /** Back on the road, in a puff of smoke, with their seat's tag over them. */
-function placePlayer(s: LrState, seat: number): void {
+function placePlayer(s: LrState, seat: number, fromKo = false): void {
   const p = s.players[seat]!;
-  const spot = spotNear(s, placeX(s, seat));
+  const spot = spotNear(s, placeX(s, seat, fromKo));
   p.x = spot.x;
   p.y = spot.y;
   p.vx = 0;
@@ -1058,7 +1059,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
     if (--p.ko === 0) {
       p.hp = MAX_HP;
       p.hurt = RESPAWN_SAFE;
-      placePlayer(s, seat);
+      placePlayer(s, seat, true);
     }
     return;
   }
@@ -1543,7 +1544,7 @@ function collectItems(s: LrState): void {
 /** The street's top, SUB: where the Great Lantern lands and where fire
  *  burns. The boat's deck is level with it, so waves and bubbles roll there. */
 const STREET_Y = (LR_ROWS - 2) * TILE_SUB;
-const BOSS_ENTER_FRAMES = 120;
+export const BOSS_ENTER_FRAMES = 120;
 /** Hits it takes: more for more players, more each lap (capped). */
 const BOSS_HP = 16;
 const BOSS_HP_PER_PLAYER = 4;
@@ -1557,7 +1558,7 @@ export const BOSS_DYING_FRAMES = 150;
 export const GATE_OPEN_FRAMES = 60;
 /** Every player on the road gets this when it goes down. */
 const BOSS_BONUS = 3000;
-const DAZED_FRAMES = 150;
+export const DAZED_FRAMES = 150;
 const MAX_SHOTS = 16;
 const WAVE_SPEED = 40;
 export const WAVE_FRAMES = 110;
@@ -2055,6 +2056,24 @@ function stepOldTanuki(s: LrState, lv: LrLevel, b: LrBoss): void {
   }
 }
 
+/** Where the Old Tanuki comes down from the hop it is in, SUB (its middle),
+ *  or null when it isn't in the air: the painter puts its shadow there. */
+export function tanukiLanding(s: LrState): number | null {
+  const b = s.boss;
+  const ground = STREET_Y - TANUKI_H;
+  if (b.kind !== 'tanuki' || b.stage !== 'fight' || b.move !== 'hop' || b.y >= ground) return null;
+  const lv = levelOf(s);
+  const minX = (lv.arenaCam + 8) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 8) * SUB - TANUKI_W;
+  let { x, y, vy } = b;
+  while (y < ground) {
+    vy = Math.min(FALL_MAX, vy + GRAVITY);
+    x = Math.max(minX, Math.min(maxX, x + b.vx));
+    y = Math.min(ground, y + vy);
+  }
+  return x + (TANUKI_W >> 1);
+}
+
 /** Puff! It is one of three teakettles in the middle of the clearing. */
 function hideAsKettle(s: LrState, lv: LrLevel, b: LrBoss): void {
   b.trick = (nextRandom(s) % KETTLE_ORDERS.length) * 2 + (nextRandom(s) & 1);
@@ -2098,7 +2117,7 @@ export function kettlesOf(s: LrState): LrKettle[] {
   const lv = levelOf(s);
   const spot = (k: number) => (lv.arenaCam + KETTLE_SPOTS[k]!) * SUB - (KETTLE_W >> 1);
   const slide = (from: number, to: number, k: number) => from + (((to - from) * Math.max(0, Math.min(k, KETTLE_SLIDE))) / KETTLE_SLIDE | 0);
-  const order = KETTLE_ORDERS[(b.trick >> 1) % KETTLE_ORDERS.length]!;
+  const order = KETTLE_ORDERS[((b.trick & 15) >> 1) % KETTLE_ORDERS.length]!;
   const partner = 1 + (b.trick & 1);
   const elapsed = KETTLE_FRAMES - b.t;
   const out: LrKettle[] = [];
@@ -2690,7 +2709,8 @@ function isBoss(v: unknown, kind: LrBossKind): v is LrBoss {
     && isInt(v.x) && isInt(v.y) && isInt(v.vx, -0xffff, 0xffff) && isInt(v.vy) && isInt(v.maxHp, 0, 999)
     && isInt(v.hp, 0, v.maxHp as number)
     && isInt(v.t, 0, tMax) && isInt(v.hurt, 0, BOSS_HIT_GAP) && isFace(v.face) && isInt(v.wob, 0, 0xffff)
-    && isInt(v.round, 0, 0xffff) && isInt(v.trick, 0, kind === 'tanuki' ? 63 : 0);
+    && isInt(v.round, 0, 0xffff) && isInt(v.trick, 0, kind === 'tanuki' ? 63 : 0)
+    && ((v.trick as number) & 15) >> 1 < KETTLE_ORDERS.length;
 }
 
 function isShot(v: unknown): v is LrShot {

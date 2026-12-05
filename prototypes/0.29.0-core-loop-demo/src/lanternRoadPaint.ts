@@ -17,9 +17,10 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_GEAR, LR_PLAYER_H, LR_PLAYER_W,
-  LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES, PUFF_FRAMES, SUB, SWING_FRAMES,
-  TAG_FRAMES, bossBox, enemyBox, gearOfBit, isLedge, isSolid, levelOf, noteText, raftsOf, shotBox, type LrBoss,
+  BOSS_DYING_FRAMES, DARUMA_WATCH, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, KETTLE_FRAMES, KETTLE_SLIDE, LR_GEAR,
+  LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, LR_WATER_Y, MAX_HP, NOTE_FRAMES,
+  PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox, enemyBox, gearOfBit, isLedge, isSolid, kettleBox, kettlesOf,
+  levelOf, noteText, raftsOf, shotBox, tanukiLanding, type LrBoss,
   type LrBossKind, type LrEnemy, type LrGearId, type LrLevel, type LrPlayer, type LrShot, type LrStageId, type LrState,
 } from './games/lanternRoad';
 
@@ -313,7 +314,8 @@ const backdrops = new Map<LrStageId, Backdrop>();
 function backdropFor(id: LrStageId): Backdrop {
   let b = backdrops.get(id);
   if (!b) {
-    b = id === 'river' ? buildRiverBackdrop() : id === 'post-town' ? buildTownBackdrop() : buildBackdrop();
+    b = id === 'river' ? buildRiverBackdrop() : id === 'post-town' ? buildTownBackdrop()
+      : id === 'grove' ? buildGroveBackdrop() : buildBackdrop();
     backdrops.set(id, b);
   }
   return b;
@@ -480,7 +482,47 @@ function tile(kind: string): HTMLCanvasElement {
     g.fillStyle = colour;
     g.fillRect(x, y, 1, 1);
   };
-  if (kind === 'top' || kind === 'dirt') {
+  if (kind === 'gtop' || kind === 'gdirt') {
+    // The grove's floor: dark earth, moss and fallen leaves on top.
+    g.fillStyle = '#2a2016';
+    g.fillRect(0, 0, T, T);
+    for (let i = 0; i < 10; i++) dot(Math.floor(hash(i + 1099) * T), Math.floor(hash(i + 1199) * T), '#3a2c1e');
+    for (let i = 0; i < 6; i++) dot(Math.floor(hash(i + 1299) * T), Math.floor(hash(i + 1399) * T), '#1a140e');
+    if (kind === 'gtop') {
+      g.fillStyle = '#2a4a24';
+      g.fillRect(0, 0, T, 4);
+      g.fillStyle = '#3e6a32';
+      g.fillRect(0, 0, T, 1);
+      for (let x = 1; x < T; x += 5) g.fillRect(x, 1, 1, 2);
+      g.fillStyle = '#1a3018';
+      g.fillRect(0, 4, T, 1);
+      dot(4, 2, '#a89a4a');
+      dot(11, 1, '#8a7a3a');
+      dot(12, 1, '#8a7a3a');
+    }
+  } else if (kind.startsWith('-')) {
+    // A bamboo pole lashed across: joints along it, rope at its ends.
+    g.fillStyle = INK;
+    g.fillRect(0, 0, T, 7);
+    g.fillStyle = '#3a6a2e';
+    g.fillRect(0, 1, T, 5);
+    g.fillStyle = '#7ab04e';
+    g.fillRect(0, 1, T, 1);
+    g.fillStyle = '#284a20';
+    g.fillRect(0, 5, T, 1);
+    g.fillStyle = '#9ac070';
+    g.fillRect(9, 1, 1, 5);
+    g.fillStyle = '#1e3a18';
+    g.fillRect(10, 1, 1, 5);
+    for (const [end, x] of [['L', 1], ['R', T - 4]] as const) {
+      if (!kind.includes(end)) continue;
+      g.fillStyle = '#c8b080';
+      g.fillRect(x, 0, 3, 7);
+      g.fillStyle = '#8a7048';
+      g.fillRect(x, 2, 3, 1);
+      g.fillRect(x, 4, 3, 1);
+    }
+  } else if (kind === 'top' || kind === 'dirt') {
     g.fillStyle = '#5a3a2c';
     g.fillRect(0, 0, T, T);
     for (let i = 0; i < 10; i++) dot(Math.floor(hash(i + 99) * T), Math.floor(hash(i + 199) * T), '#6e4a36');
@@ -572,7 +614,7 @@ function drawLantern(ctx: CanvasRenderingContext2D, x: number, y: number, t: num
   for (let r = 5; r < 16; r += 4) ctx.fillRect(x + 2 + sway, y + r, 12, 1);
 }
 
-function drawStoneLantern(ctx: CanvasRenderingContext2D, x: number, groundY: number): void {
+function drawStoneLantern(ctx: CanvasRenderingContext2D, x: number, groundY: number, lit = true, t = 0): void {
   const grey = '#8a8296';
   const dark = '#5c5468';
   ctx.fillStyle = dark;
@@ -580,7 +622,7 @@ function drawStoneLantern(ctx: CanvasRenderingContext2D, x: number, groundY: num
   ctx.fillStyle = grey;
   ctx.fillRect(x + 6, groundY - 16, 4, 12);
   ctx.fillRect(x + 2, groundY - 20, 12, 4);
-  ctx.fillStyle = '#ffcf70';
+  ctx.fillStyle = lit ? ((t >> 3) & 1 ? '#ffd88a' : '#ffcf70') : '#1c1a26';
   ctx.fillRect(x + 4, groundY - 27, 8, 7);
   ctx.fillStyle = grey;
   ctx.fillRect(x + 3, groundY - 27, 2, 7);
@@ -900,6 +942,7 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
     ? sprite(`p${seat}s:${key}`, SPRITE_MAPS[key]!, { ...seatPalette(seat), f: '#7ac8f0' })
     : sprite(`p${seat}:${key}`, SPRITE_MAPS[key]!, seatPalette(seat));
   if (p.swing === 0) drawStaff(ctx, p, sx, sy);
+  if (levelOf(s).dark) drawCarriedLantern(ctx, p, sx, sy, s.frame);
   if (sandals && p.ground && p.vx !== 0) {
     // The wind at their heels.
     ctx.fillStyle = 'rgba(220,245,255,0.75)';
@@ -978,6 +1021,10 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, cam: n
     }
   } else if (e.kind === 'carp') {
     if (!e.wet) drawCarp(ctx, e, bx, by);
+  } else if (e.kind === 'wisp') {
+    drawWisp(ctx, e, s, bx, by);
+  } else if (e.kind === 'tanuki') {
+    drawTanuki(ctx, e, s, bx, by);
   } else if (e.kind === 'lantern') {
     const glow = ctx.createRadialGradient(bx + 6, by + 7, 2, bx + 6, by + 7, 22);
     glow.addColorStop(0, 'rgba(255,190,110,0.35)');
@@ -1003,17 +1050,7 @@ function drawItems(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void
     if (x < -10 || x > LR_VIEW_W + 10) continue;
     if (it.kind === 'coin') {
       // A mon: a round coin with a square hole.
-      const squash = Math.abs(Math.cos(s.frame / 14 + it.x / 50));
-      ctx.fillStyle = '#7a5a10';
-      ctx.fillRect(x - 4 * squash - 1, y - 5, 8 * squash + 2, 10);
-      ctx.fillStyle = '#ffd34a';
-      ctx.fillRect(x - 4 * squash, y - 4, 8 * squash, 8);
-      ctx.fillStyle = '#fff2a0';
-      ctx.fillRect(x - 4 * squash, y - 4, Math.max(1, 2 * squash), 3);
-      if (squash > 0.4) {
-        ctx.fillStyle = '#5a3a08';
-        ctx.fillRect(x - 1, y - 1, 2, 2);
-      }
+      drawCoinAt(ctx, x, y, Math.abs(Math.cos(s.frame / 14 + it.x / 50)));
     } else {
       // A rice ball with its nori.
       ctx.fillStyle = INK;
@@ -1739,6 +1776,749 @@ function drawBubble(ctx: CanvasRenderingContext2D, sh: LrShot, s: LrState, cam: 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(Math.round(x - r * 0.45), Math.round(y - r * 0.5), 2, 2);
   ctx.globalAlpha = 1;
+}
+
+// ── The Bamboo Grove ─────────────────────────────────────────────────────────
+
+/** A bamboo leaf: a thin blade from (x, y), out `len` px toward `dir`. */
+function bambooLeaf(g: CanvasRenderingContext2D, x: number, y: number, dir: number, len: number, droop: number): void {
+  g.beginPath();
+  g.moveTo(x, y);
+  g.quadraticCurveTo(x + dir * len * 0.5, y - 2 + droop * 0.3, x + dir * len, y + droop);
+  g.quadraticCurveTo(x + dir * len * 0.45, y + 2.5 + droop * 0.4, x, y);
+  g.fill();
+}
+
+/** A standing bamboo stalk `w` wide from the top of the picture to `foot`,
+ *  its joints every `joint` px from `from`, with sprays of leaves. */
+function bambooStalk(
+  g: CanvasRenderingContext2D, x: number, w: number, foot: number, joint: number, from: number,
+  colours: { stalk: string; shine: string; node: string; leaf: string }, seed: number,
+): void {
+  g.fillStyle = colours.stalk;
+  g.fillRect(x, 0, w, foot);
+  g.fillStyle = colours.shine;
+  g.fillRect(x + 1, 0, 1, foot);
+  for (let y = from; y < foot; y += joint) {
+    g.fillStyle = colours.node;
+    g.fillRect(x - 1, y, w + 2, 2);
+    g.fillStyle = colours.shine;
+    g.fillRect(x, y - 1, w, 1);
+  }
+  g.fillStyle = colours.leaf;
+  for (let k = 0; k < 5; k++) {
+    const y = 6 + Math.floor(hash(seed * 17 + k) * (foot * 0.6));
+    const dir = hash(seed * 23 + k) > 0.5 ? 1 : -1;
+    const at = dir > 0 ? x + w : x;
+    for (let j = 0; j < 3; j++) bambooLeaf(g, at, y + j * 3, dir, 9 + j * 3, 3 + j * 2);
+  }
+}
+
+function buildGroveBackdrop(): Backdrop {
+  // Midnight under the bamboo: a deep blue sky through the leaves, a few
+  // stars, the moon low between the stalks.
+  const [sky, s] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const grad = s.createLinearGradient(0, 0, 0, LR_VIEW_H);
+  grad.addColorStop(0, '#02030a');
+  grad.addColorStop(0.55, '#08122a');
+  grad.addColorStop(1, '#12263c');
+  s.fillStyle = grad;
+  s.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  for (let i = 0; i < 40; i++) {
+    s.fillStyle = hash(i * 5 + 701) > 0.75 ? '#e8f0ff' : 'rgba(220,230,255,0.45)';
+    s.fillRect(Math.floor(hash(i * 5 + 702) * LR_VIEW_W), Math.floor(hash(i * 5 + 703) * 90), 1, 1);
+  }
+  const moon = s.createRadialGradient(150, 58, 3, 150, 58, 44);
+  moon.addColorStop(0, 'rgba(210,225,255,0.4)');
+  moon.addColorStop(1, 'rgba(210,225,255,0)');
+  s.fillStyle = moon;
+  s.fillRect(100, 10, 100, 100);
+  s.fillStyle = '#e6eeff';
+  s.beginPath();
+  s.arc(150, 58, 14, 0, Math.PI * 2);
+  s.fill();
+  s.fillStyle = 'rgba(170,186,220,0.55)';
+  for (const [x, y, r] of [[145, 53, 3], [156, 63, 4], [152, 50, 2]] as const) {
+    s.beginPath();
+    s.arc(x, y, r, 0, Math.PI * 2);
+    s.fill();
+  }
+
+  // Far stalks, blue in the dark, repeating every 512 px.
+  const [hills, h] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const far = { stalk: '#122038', shine: '#1a2c4a', node: '#0c162a', leaf: '#0f1c32' };
+  for (let i = 0; i < 22; i++) {
+    const x = Math.floor(hash(i * 5 + 501) * LR_VIEW_W);
+    for (const at of [x, x - LR_VIEW_W, x + LR_VIEW_W]) {
+      bambooStalk(h, at, 3, LR_VIEW_H, 24, Math.floor(hash(i + 551) * 24), far, i);
+    }
+  }
+
+  // Near stalks, green, thicker, over a bank of undergrowth.
+  const [near, n] = canvas(LR_VIEW_W, LR_VIEW_H);
+  const green = { stalk: '#1d3a26', shine: '#2e5a3a', node: '#0e2216', leaf: '#16301e' };
+  for (let i = 0; i < 12; i++) {
+    const x = Math.floor(hash(i * 7 + 601) * LR_VIEW_W);
+    const w = 5 + Math.floor(hash(i * 7 + 602) * 4);
+    for (const at of [x, x - LR_VIEW_W, x + LR_VIEW_W]) {
+      bambooStalk(n, at, w, 164, 30, Math.floor(hash(i + 651) * 30), green, i + 40);
+    }
+  }
+  n.fillStyle = '#0a1810';
+  for (let x = 0; x < LR_VIEW_W; x += 6) {
+    const top = 146 + Math.floor(hash(x + 801) * 8);
+    n.fillRect(x, top, 6, LR_VIEW_H - top);
+  }
+  return { sky, hills, near };
+}
+
+/** A tall bamboo stalk standing in the grove, from the top of the picture
+ *  to the ground (a pole is lashed to it). */
+function drawStalk(ctx: CanvasRenderingContext2D, x: number, groundY: number): void {
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 1, 0, 6, groundY);
+  ctx.fillStyle = '#3a6a32';
+  ctx.fillRect(x, 0, 4, groundY);
+  ctx.fillStyle = '#6aa04a';
+  ctx.fillRect(x + 1, 0, 1, groundY);
+  for (let y = 10; y < groundY; y += 26) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(x - 1, y, 6, 2);
+    ctx.fillStyle = '#9ac070';
+    ctx.fillRect(x, y - 1, 4, 1);
+  }
+}
+
+/** Is the stone lantern at column `col` lit? Always, on a stage that isn't dark. */
+function lampLit(s: LrState, lv: LrLevel, col: number): boolean {
+  if (!lv.dark) return true;
+  const i = lv.lamps.indexOf(col * LR_TILE + (LR_TILE >> 1));
+  return i >= 0 && (s.lit & (1 << i)) !== 0;
+}
+
+/** A will-o'-wisp: a pale blue flame with a tail behind it, two dark eyes. */
+function drawWisp(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, bx: number, by: number): void {
+  const cx = bx + 5;
+  const cy = by + 7;
+  const flick = Math.sin(s.frame / 3 + e.x) * 1.2;
+  const glow = ctx.createRadialGradient(cx, cy, 1, cx, cy, 16);
+  glow.addColorStop(0, 'rgba(160,220,255,0.55)');
+  glow.addColorStop(1, 'rgba(160,220,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - 16, cy - 16, 32, 32);
+  // The tail, streaming away from where it drifts.
+  const back = -e.face;
+  ctx.fillStyle = 'rgba(150,210,255,0.6)';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 4);
+  ctx.quadraticCurveTo(cx + back * 8, cy - 6 + flick, cx + back * 13, cy - 9 - flick);
+  ctx.quadraticCurveTo(cx + back * 7, cy + 2, cx, cy + 4);
+  ctx.fill();
+  ctx.fillStyle = '#9ad8ff';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 5, 5.5 + flick * 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8f8ff';
+  ctx.beginPath();
+  ctx.ellipse(cx + e.face, cy + 0.5, 3, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#183048';
+  ctx.fillRect(cx - 2 + e.face, cy - 1, 1, 2);
+  ctx.fillRect(cx + 1 + e.face, cy - 1, 1, 2);
+}
+
+/** A mon coin, turning: the items' coin, and what a tanuki sits as. */
+function drawCoinAt(ctx: CanvasRenderingContext2D, x: number, y: number, squash: number): void {
+  ctx.fillStyle = '#7a5a10';
+  ctx.fillRect(x - 4 * squash - 1, y - 5, 8 * squash + 2, 10);
+  ctx.fillStyle = '#ffd34a';
+  ctx.fillRect(x - 4 * squash, y - 4, 8 * squash, 8);
+  ctx.fillStyle = '#fff2a0';
+  ctx.fillRect(x - 4 * squash, y - 4, Math.max(1, 2 * squash), 3);
+  if (squash > 0.4) {
+    ctx.fillStyle = '#5a3a08';
+    ctx.fillRect(x - 1, y - 1, 2, 2);
+  }
+}
+
+/** A little green leaf (what a tanuki changes with), at (x, y), turned `a`. */
+function drawLeaf(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, size = 1): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(a);
+  ctx.scale(size, size);
+  ctx.fillStyle = '#2e6a2a';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 4, 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#6ab04a';
+  ctx.fillRect(-3, -0.5, 6, 1);
+  ctx.fillStyle = '#4a2a14';
+  ctx.fillRect(3, -0.5, 2, 1);
+  ctx.restore();
+}
+
+const TANUKI_FUR = '#8a6438';
+const TANUKI_DARK = '#3a2614';
+const TANUKI_CREAM = '#ecd6a8';
+
+/** A tanuki, facing right from its box's top-left: sitting as a coin (with
+ *  the odd leaf on top giving it away), springing out of it in a scatter of
+ *  leaves, then running. */
+function drawTanuki(ctx: CanvasRenderingContext2D, e: LrEnemy, s: LrState, bx: number, by: number): void {
+  const box = enemyBox('tanuki');
+  const W = box.w / SUB;
+  const H = box.h / SUB;
+  if (e.wet) {
+    const x = bx + W / 2;
+    const y = by + H / 2 + Math.sin(s.frame / 12 + e.x) * 1.5;
+    drawCoinAt(ctx, x, y, Math.abs(Math.cos(s.frame / 14 + e.x / 50)));
+    // Every so often a leaf shows on top: the disguise isn't perfect.
+    if ((s.frame + (e.x >> 6)) % 150 < 14) drawLeaf(ctx, x, y - 7, -0.4);
+    return;
+  }
+  if (e.t < 20) {
+    // Leaves scattering where the coin was.
+    for (let i = 0; i < 5; i++) {
+      const a = (i * Math.PI * 2) / 5 + 0.3;
+      drawLeaf(ctx, bx + W / 2 + Math.cos(a) * e.t * 0.9, by + H / 2 + Math.sin(a) * e.t * 0.6 + e.t * 0.2, a + e.t * 0.2, 0.8);
+    }
+  }
+  const run = e.vx !== 0 && e.ground ? (e.t >> 2) & 1 : 0;
+  ctx.save();
+  ctx.translate(bx + W / 2, by + H);
+  ctx.scale(e.face, 1);
+  // Tail, behind: bushy, ringed.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(-6, -6, 4, 4.5, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_FUR;
+  ctx.beginPath();
+  ctx.ellipse(-6, -6, 3, 3.5, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_DARK;
+  ctx.fillRect(-9, -7, 3, 1);
+  ctx.fillRect(-8, -4, 3, 1);
+  // Legs.
+  ctx.fillStyle = TANUKI_DARK;
+  ctx.fillRect(-4 + run, -3, 3, 3);
+  ctx.fillRect(2 - run, -3, 3, 3);
+  // Body.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(0, -6, 6.5, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_FUR;
+  ctx.beginPath();
+  ctx.ellipse(0, -6, 5.5, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_CREAM;
+  ctx.beginPath();
+  ctx.ellipse(1.5, -5, 3, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Head, ears, the dark mask over its eyes, a nose.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(4, -11, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(0, -16, 2, 2);
+  ctx.fillRect(5, -16, 2, 2);
+  ctx.fillStyle = TANUKI_FUR;
+  ctx.beginPath();
+  ctx.arc(4, -11, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_CREAM;
+  ctx.fillRect(4, -10, 4, 3);
+  ctx.fillStyle = TANUKI_DARK;
+  ctx.fillRect(1, -13, 7, 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(5, -13, 1, 1);
+  ctx.fillStyle = INK;
+  ctx.fillRect(8, -10, 1, 1);
+  ctx.restore();
+}
+
+/** The Old Tanuki: a tanuki as tall as a gatepost, in a straw hat, with a
+ *  belly it drums. Facing right from its box's bottom middle. */
+function drawOldTanuki(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  if (b.stage === 'wait' || b.stage === 'done') return;
+  const fight = b.stage === 'fight';
+  if (fight && b.move === 'kettle') {
+    drawKettles(ctx, b, s, cam);
+    return;
+  }
+  const { w: bw, h: bh } = bossBox('tanuki');
+  const W = bw / SUB;
+  const H = bh / SUB;
+  const bx = Math.round(b.x / SUB) - cam;
+  const by = Math.round(b.y / SUB);
+  const cx = bx + W / 2;
+  const foot = by + H;
+  if (b.stage === 'dying') {
+    drawTanukiGone(ctx, b, s, cam, cx, foot);
+    return;
+  }
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const crouch = fight && b.move === 'hop' && foot >= ground && b.t > 0 && b.t < 10;
+  const air = foot < ground - 1;
+  const dazed = fight && b.move === 'dazed';
+  const beat = fight && b.move === 'drum' ? drumBeat(b.t) : -1;
+  if (b.stage === 'enter') {
+    // Leaves falling with it out of the bamboo.
+    for (let i = 0; i < 6; i++) {
+      const lx = cx - 30 + i * 12 + Math.sin(s.frame / 9 + i) * 4;
+      const ly = ((s.frame * 1.5 + i * 31) % 150) + Math.max(0, by - 60);
+      drawLeaf(ctx, lx, ly, s.frame / 10 + i, 1);
+    }
+  }
+  // Its shadow where it will come down, growing as it falls.
+  const land = tanukiLanding(s);
+  if (land !== null) {
+    const k = Math.max(0.35, 1 - (ground - foot) / 110);
+    const lx = Math.round(land / SUB) - cam;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(lx, ground - 1, 20 * k, 3.5 * k, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,236,190,${0.25 + 0.35 * k})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(lx, ground - 1, 22 * k, 4.5 * k, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.save();
+  ctx.translate(cx + (dazed ? Math.sin(s.frame / 8) * 1.5 : 0), foot);
+  ctx.scale(b.face * (crouch ? 1.1 : air ? 0.94 : 1), crouch ? 0.88 : air ? 1.06 : 1);
+  // The tail, behind it.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(-17, -13, 8, 11, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_FUR;
+  ctx.beginPath();
+  ctx.ellipse(-17, -13, 7, 10, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_DARK;
+  for (const [x, y] of [[-21, -18], [-19, -12], [-16, -6]] as const) ctx.fillRect(x, y, 6, 2);
+  // Feet.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(-8, -2, 7, 3.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(10, -2, 7, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_DARK;
+  ctx.beginPath();
+  ctx.ellipse(-8, -2.5, 6, 2.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(10, -2.5, 6, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // The body, and the great belly it drums (it ripples on a beat).
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(1, -17, 17, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_FUR;
+  ctx.beginPath();
+  ctx.ellipse(1, -17, 16, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const ripple = beat >= 0 && beat < 6 ? 1.5 - beat * 0.25 : 0;
+  ctx.fillStyle = '#c8a878';
+  ctx.beginPath();
+  ctx.ellipse(3, -15, 11 + ripple, 11 + ripple * 0.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_CREAM;
+  ctx.beginPath();
+  ctx.ellipse(3, -15.5, 10 + ripple, 10 + ripple * 0.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillRect(-2, -22, 4, 2);
+  // Arms: up for the next beat, down on the belly on it; up in the air.
+  const armUp = beat > 6 || (b.move === 'drum' && beat < 0) || air;
+  const arm = (x: number, y: number, a: number) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = TANUKI_FUR;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 6, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // The paw at its end.
+    ctx.fillStyle = TANUKI_DARK;
+    ctx.beginPath();
+    ctx.arc(5, 0, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  if (armUp) {
+    arm(-13, -30, -1.9);
+    arm(17, -30, -1.25);
+  } else {
+    arm(-12, -18, 0.25);
+    arm(18, -18, Math.PI - 0.25);
+  }
+  if (beat >= 0 && beat < 8) {
+    // DON: lines off the belly.
+    ctx.strokeStyle = 'rgba(255,240,200,0.8)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const dir of [-1, 1]) {
+      ctx.moveTo(3 + dir * 15, -16);
+      ctx.lineTo(3 + dir * (19 + beat), -18 - beat * 0.5);
+      ctx.moveTo(3 + dir * 15, -12);
+      ctx.lineTo(3 + dir * (19 + beat), -10 + beat * 0.5);
+    }
+    ctx.stroke();
+  }
+  // The head.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(5, -36, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_FUR;
+  ctx.beginPath();
+  ctx.arc(5, -36, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = TANUKI_CREAM;
+  ctx.beginPath();
+  ctx.ellipse(9, -31, 6, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // The mask over its eyes, and the eyes: crossed when dazed, shut on a hit.
+  ctx.fillStyle = TANUKI_DARK;
+  ctx.beginPath();
+  ctx.ellipse(6, -38, 9, 3.5, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  if (dazed) {
+    ctx.strokeStyle = '#fff4e0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const ex of [2, 10]) {
+      ctx.moveTo(ex - 2, -40);
+      ctx.lineTo(ex + 2, -36);
+      ctx.moveTo(ex + 2, -40);
+      ctx.lineTo(ex - 2, -36);
+    }
+    ctx.stroke();
+  } else if (b.hurt > 0) {
+    ctx.fillStyle = '#fff4e0';
+    ctx.fillRect(0, -38, 4, 1);
+    ctx.fillRect(8, -38, 4, 1);
+  } else {
+    ctx.fillStyle = '#fff4e0';
+    ctx.fillRect(1, -40, 3, 3);
+    ctx.fillRect(9, -40, 3, 3);
+    ctx.fillStyle = INK;
+    ctx.fillRect(2, -39, 2, 2);
+    ctx.fillRect(10, -39, 2, 2);
+  }
+  ctx.fillStyle = INK;
+  ctx.fillRect(13, -33, 3, 2);
+  ctx.fillRect(8, -29, 5, 1);
+  // The straw hat, tied under its chin.
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(-11, -43);
+  ctx.lineTo(6, -55);
+  ctx.lineTo(22, -43);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#c8a050';
+  ctx.beginPath();
+  ctx.moveTo(-9, -44);
+  ctx.lineTo(6, -54);
+  ctx.lineTo(20, -44);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#9a7432';
+  for (let i = 0; i < 3; i++) ctx.fillRect(-4 + i * 7, -46 + (i === 1 ? -2 : 0), 1, 3);
+  if (b.hurt > 0 && (s.frame >> 1) & 1) {
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(1, -22, 19, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  if (dazed) {
+    // Stars round its hat.
+    ctx.fillStyle = '#fff6c8';
+    for (let i = 0; i < 3; i++) {
+      const a = s.frame / 9 + (i * Math.PI * 2) / 3;
+      ctx.fillRect(cx + b.face * 5 + Math.cos(a) * 14 - 1, foot - 56 + Math.sin(a) * 3, 3, 3);
+    }
+  }
+}
+
+/** Frames since the drum's last beat (DRUM_BEATS), or -1 before the first. */
+function drumBeat(t: number): number {
+  let since = -1;
+  for (const beat of [110, 80, 50]) if (t <= beat) since = beat - t;
+  return since;
+}
+
+/** Beaten: it sits a moment, then goes up in smoke, and what is left is a
+ *  little tanuki with a leaf, running off; its hat stays on the ground. */
+function drawTanukiGone(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number, cx: number, foot: number): void {
+  const k = BOSS_DYING_FRAMES - b.t;
+  if (k < 50) {
+    ctx.save();
+    ctx.globalAlpha = k < 40 ? 1 : 1 - (k - 40) / 10;
+    // The big one, swaying, eyes crossed: drawn as it was, dazed.
+    drawOldTanuki(ctx, { ...b, stage: 'fight', move: 'dazed', hurt: 0 }, s, cam);
+    ctx.restore();
+  }
+  if (k >= 36 && k < 70) {
+    const p = (k - 36) / 34;
+    ctx.fillStyle = `rgba(240,236,255,${0.85 * (1 - p)})`;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * (6 + p * 26), foot - 22 + Math.sin(a) * (5 + p * 18), 6 + p * 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (k >= 50) {
+    // The hat where it sat.
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(cx - 14, foot);
+    ctx.lineTo(cx + 2, foot - 10);
+    ctx.lineTo(cx + 18, foot);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#c8a050';
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, foot - 1);
+    ctx.lineTo(cx + 2, foot - 9);
+    ctx.lineTo(cx + 16, foot - 1);
+    ctx.closePath();
+    ctx.fill();
+    // The little one runs off with its leaf.
+    const run = (k - 56) * 2.4;
+    if (k >= 56) {
+      const little: LrEnemy = {
+        kind: 'tanuki', x: 0, y: 0, vx: 1, vy: 0, face: 1, hp: 1, stun: 0, dying: 0, t: 40 + k, homeY: 0,
+        ground: true, wet: false, gone: false,
+      };
+      drawTanuki(ctx, little, s, cx + 4 + run, foot - enemyBox('tanuki').h / SUB);
+      drawLeaf(ctx, cx + 15 + run, foot - 18, -0.5 + Math.sin(k / 4) * 0.3, 1.1);
+    }
+  }
+}
+
+/** The teakettles while the Old Tanuki hides as one: iron, a lid, a
+ *  handle; the real one now and then shows a bit of tail. A puff of smoke
+ *  as it changes. */
+function drawKettles(ctx: CanvasRenderingContext2D, b: LrBoss, s: LrState, cam: number): void {
+  const { w, h } = kettleBox();
+  const W = w / SUB;
+  const H = h / SUB;
+  const into = KETTLE_FRAMES - b.t;
+  const tell = into > KETTLE_SLIDE && (into % 70) < 9;
+  for (const k of kettlesOf(s)) {
+    const x = Math.round(k.x / SUB) - cam;
+    const y = Math.round(k.y / SUB);
+    const cx = x + W / 2;
+    if (k.real && tell) {
+      // A striped tail, out at the back for a moment.
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(x - 1, y + H - 5, 5, 3.5, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = TANUKI_FUR;
+      ctx.beginPath();
+      ctx.ellipse(x - 1, y + H - 5, 4, 2.5, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = TANUKI_DARK;
+      ctx.fillRect(x - 4, y + H - 6, 2, 2);
+    }
+    // The handle.
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, y + 6, 7, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.stroke();
+    ctx.strokeStyle = '#8a8a9c';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // The spout.
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(x + W - 4, y + 9);
+    ctx.lineTo(x + W + 4, y + 4);
+    ctx.lineTo(x + W + 5, y + 7);
+    ctx.lineTo(x + W - 3, y + 13);
+    ctx.fill();
+    // The pot: iron, with rows of little bumps.
+    ctx.beginPath();
+    ctx.ellipse(cx, y + 11, W / 2, H / 2 - 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#56566a';
+    ctx.beginPath();
+    ctx.ellipse(cx, y + 11, W / 2 - 1, H / 2 - 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#6e6e84';
+    ctx.beginPath();
+    ctx.ellipse(cx - 3, y + 9, 4, 2, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2e2e3a';
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 5; c++) ctx.fillRect(cx - 7 + c * 3 + (r & 1), y + 8 + r * 3, 1, 1);
+    }
+    ctx.fillStyle = '#7a7a8c';
+    ctx.fillRect(cx - 6, y + 7, 3, 1);
+    // The lid and its knob.
+    ctx.fillStyle = INK;
+    ctx.fillRect(cx - 5, y + 2, 10, 3);
+    ctx.fillRect(cx - 1, y, 2, 2);
+    ctx.fillStyle = '#5a5a6a';
+    ctx.fillRect(cx - 4, y + 3, 8, 1);
+  }
+  if (into < 14) {
+    const p = into / 14;
+    const mid = Math.round(b.x / SUB) - cam + bossBox('tanuki').w / SUB / 2;
+    ctx.fillStyle = `rgba(240,236,255,${0.85 * (1 - p)})`;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      ctx.beginPath();
+      ctx.arc(mid + Math.cos(a) * (8 + p * 30), 150 + Math.sin(a) * (6 + p * 10), 6 + p * 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** A light in the dark, in game pixels on the screen: its middle and reach. */
+export interface LrLight {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** How far a player's paper lantern lights, a stone lantern's, a wisp's. */
+export const PLAYER_LIGHT = 56;
+export const LAMP_LIGHT = 72;
+const WISP_LIGHT = 22;
+const WAVE_LIGHT = 14;
+
+/** What lights a dark stage's picture: each player's lantern (a knocked-out
+ *  player's spirit, dimly), the stone lanterns lit, the wisps, the shock
+ *  waves rolling along the ground, and the gate once it opens. Pure, for
+ *  the tests. */
+export function lightsOf(s: LrState, cam: number): LrLight[] {
+  const lv = levelOf(s);
+  const ground = (LR_ROWS - 2) * LR_TILE;
+  const out: LrLight[] = [];
+  for (const p of s.players) {
+    if (!p.on) continue;
+    out.push({ x: Math.round(p.x / SUB) - cam + 5, y: Math.round(p.y / SUB) + 11, r: p.ko > 0 ? 18 : PLAYER_LIGHT });
+  }
+  lv.lamps.forEach((x, i) => {
+    if (s.lit & (1 << i)) out.push({ x: x - cam, y: ground - 24, r: LAMP_LIGHT });
+  });
+  for (const e of s.enemies) {
+    if (e.kind !== 'wisp' || e.gone) continue;
+    const box = enemyBox('wisp');
+    const fade = e.dying > 0 ? e.dying / DYING_FRAMES : 1;
+    out.push({ x: Math.round((e.x + box.w / 2) / SUB) - cam, y: Math.round((e.y + box.h / 2) / SUB), r: Math.round(WISP_LIGHT * fade) });
+  }
+  for (const sh of s.shots) {
+    if (sh.kind !== 'wave') continue;
+    const box = shotBox('wave');
+    out.push({ x: Math.round((sh.x + box.w / 2) / SUB) - cam, y: Math.round(sh.y / SUB) + 4, r: WAVE_LIGHT });
+  }
+  if (s.boss.stage === 'done') {
+    const open = 1 - s.boss.t / GATE_OPEN_FRAMES;
+    out.push({ x: lv.gateCol * LR_TILE - cam + 8, y: ground - 36, r: Math.round(64 * open) });
+  }
+  return out.filter((l) => l.r > 0 && l.x + l.r > 0 && l.x - l.r < LR_VIEW_W);
+}
+
+/** How dark it is, 0 to 1: deep under the bamboo, and less so as the
+ *  picture opens onto the moonlit clearing at the end. */
+export function darknessOf(s: LrState): number {
+  const lv = levelOf(s);
+  if (!lv.dark) return 0;
+  const open = Math.max(0, Math.min(1, (s.cam - (lv.arenaCam - LR_VIEW_W)) / LR_VIEW_W));
+  return 0.9 - 0.38 * open;
+}
+
+/** The rings of a light, from its edge in: how far out, how much light. */
+const LIGHT_RINGS: readonly (readonly [number, number])[] = [[1, 0.35], [0.75, 0.6], [0.5, 1]];
+
+let darkLayer: [HTMLCanvasElement, CanvasRenderingContext2D] | null = null;
+
+/** The dark over everything on the stage but the panel and the cards, with
+ *  holes where the lights are: stepped rings, an old console's way. */
+function drawDarkness(ctx: CanvasRenderingContext2D, s: LrState, cam: number): void {
+  const dark = darknessOf(s);
+  if (dark <= 0) return;
+  if (!darkLayer) darkLayer = canvas(LR_VIEW_W, LR_VIEW_H);
+  const [layer, g] = darkLayer;
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.clearRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  g.fillStyle = `rgba(3,5,14,${dark})`;
+  g.fillRect(0, 0, LR_VIEW_W, LR_VIEW_H);
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = '#000';
+  // The moon shows through, between the stalks (it's on the sky, which doesn't scroll).
+  g.globalAlpha = 0.85;
+  g.beginPath();
+  g.arc(150, 58, 15, 0, Math.PI * 2);
+  g.fill();
+  for (const [i, l] of lightsOf(s, cam).entries()) {
+    const r = l.r * (1 + Math.sin(s.frame / 7 + i * 1.7) * 0.025);
+    for (const [k, a] of LIGHT_RINGS) {
+      g.globalAlpha = a;
+      g.beginPath();
+      g.arc(l.x, l.y, r * k, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+  ctx.drawImage(layer, 0, 0);
+}
+
+/** A player's paper lantern on a dark stage, hanging from their back hand. */
+function drawCarriedLantern(ctx: CanvasRenderingContext2D, p: LrPlayer, sx: number, sy: number, t: number): void {
+  const f = p.face;
+  const hand = { x: sx + (f > 0 ? 3 : 12), y: sy + 13 };
+  const sway = p.vx !== 0 && p.ground ? Math.sin(t / 5) * 1.5 : 0;
+  const lx = hand.x - f * 3 + sway;
+  const ly = hand.y + 3;
+  const glow = ctx.createRadialGradient(lx, ly + 3, 1, lx, ly + 3, 14);
+  glow.addColorStop(0, 'rgba(255,200,110,0.55)');
+  glow.addColorStop(1, 'rgba(255,200,110,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(lx - 14, ly - 11, 28, 28);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(hand.x, hand.y);
+  ctx.lineTo(lx, ly);
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.fillRect(lx - 3, ly, 6, 8);
+  ctx.fillStyle = '#ffd890';
+  ctx.fillRect(lx - 2, ly + 1, 4, 6);
+  ctx.fillStyle = '#ff9a3a';
+  ctx.fillRect(lx - 2, ly + 3, 4, 1);
+  ctx.fillRect(lx - 2, ly + 5, 4, 1);
+  ctx.fillStyle = '#fff4d0';
+  ctx.fillRect(lx - 1, ly + 1, 1, 2);
+}
+
+/** Bamboo leaves drifting down through the grove (only the light shows them). */
+function drawFallingLeaves(ctx: CanvasRenderingContext2D, cam: number, t: number): void {
+  for (let i = 0; i < 14; i++) {
+    const speed = 0.3 + hash(i + 901) * 0.3;
+    const x = ((hash(i + 911) * 700 - cam * 0.9 + Math.sin(t / 40 + i) * 12) % 560 + 560) % 560 - 24;
+    const y = ((t * speed + hash(i + 921) * 200) % 200) - 8;
+    drawLeaf(ctx, x, y, Math.sin(t / 25 + i) * 0.9, 0.8);
+  }
 }
 
 // ── Towns ────────────────────────────────────────────────────────────────────
@@ -2595,7 +3375,12 @@ export function paintLanternRoad(
       const ch = map[row]![col];
       const x = col * LR_TILE - cam;
       if (ch === 'l') drawLantern(ctx, x, row * LR_TILE, t);
-      else if (ch === 'S') drawStoneLantern(ctx, x, (row + 1) * LR_TILE);
+      else if (ch === 'S') drawStoneLantern(ctx, x, (row + 1) * LR_TILE, lampLit(s, lv, col), t);
+      else if (ch === '-') {
+        // The standing stalks a pole is lashed to.
+        if (map[row]![col - 1] !== '-') drawStalk(ctx, x + 1, (LR_ROWS - 2) * LR_TILE);
+        if (map[row]![col + 1] !== '-') drawStalk(ctx, x + 11, (LR_ROWS - 2) * LR_TILE);
+      }
     }
   }
   const town = lv.kind === 'town';
@@ -2606,7 +3391,8 @@ export function paintLanternRoad(
     const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
     drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
   }
-  // The street, bridges, roofs and barrels.
+  // The street, bridges, roofs and barrels (in the grove, its floor and poles).
+  const ground = lv.id === 'grove' ? 'g' : '';
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
       const x = col * LR_TILE - cam;
@@ -2614,24 +3400,28 @@ export function paintLanternRoad(
       if (isSolid(lv, col, row)) {
         const ch = map[row]![col];
         if (ch === 'B') ctx.drawImage(tile('B'), x, y);
-        else ctx.drawImage(tile(isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B' ? 'dirt' : 'top'), x, y);
+        else ctx.drawImage(tile(ground + (isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B' ? 'dirt' : 'top')), x, y);
       } else if (isLedge(lv, col, row)) {
-        ctx.drawImage(tile(map[row]![col]!), x, y);
+        const ch = map[row]![col]!;
+        ctx.drawImage(tile(ch === '-' ? `-${map[row]![col - 1] !== '-' ? 'L' : ''}${map[row]![col + 1] !== '-' ? 'R' : ''}` : ch), x, y);
       }
     }
   }
 
   if (river) drawBoat(ctx, s, cam);
   if (town) drawFireflies(ctx, cam, t);
+  if (lv.dark) drawFallingLeaves(ctx, cam, t);
   drawItems(ctx, s, cam);
   for (const e of s.enemies) drawEnemy(ctx, e, s, cam);
   if (s.boss.kind === 'catfish') drawRiverLord(ctx, s.boss, s, cam);
+  else if (s.boss.kind === 'tanuki') drawOldTanuki(ctx, s.boss, s, cam);
   else drawBoss(ctx, s.boss, s, cam);
   for (const sh of s.shots) if (sh.kind !== 'fire') drawShot(ctx, sh, s, cam);
   const lifts = tagLifts(s);
   for (let seat = 0; seat < LR_SEATS; seat++) drawPlayer(ctx, s, seat, cam, lifts[seat]);
   for (const sh of s.shots) if (sh.kind === 'fire') drawShot(ctx, sh, s, cam);
   drawPuffs(ctx, s, cam);
+  if (lv.dark) drawDarkness(ctx, s, cam);
   const noteLift = noteLifts(s, cam, lifts);
   const notes = noteBoxes(s, cam, lifts, noteLift);
   if (town) drawTownTalk(ctx, s, lv, cam, notes.filter((b): b is Box => b !== null));
