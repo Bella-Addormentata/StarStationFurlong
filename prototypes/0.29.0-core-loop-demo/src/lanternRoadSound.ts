@@ -193,6 +193,20 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
   trick: [[noise(4000, 900, 12, 0.13)], [pulse(330, 990, 10, 0.12, 0.25)]],
   // The Old Tanuki's belly: a deep, round drum.
   drum: [[tri(110, 55, 18, 0.32)], [noise(900, 300, 8, 0.16)]],
+  // A gust coming over the pass (and the Snow Daruma's blizzard): a rising howl.
+  gust: [[noise(1200, 5000, 50, 0.08, 'flutter')], [tri(220, 330, 40, 0.06, 'flutter')]],
+  // A snow spirit's breath: a cold hiss.
+  breath: [[noise(12000, 7000, 20, 0.08)], [pulse(1760, 2349, 14, 0.04, 0.125)]],
+  // Frozen solid: a glassy sparkle, D7 over A6.
+  freeze: [[pulse(2349, 2349, 20, 0.1, 0.125, 'fade', [0, 7, 12])], [pulse(1760, 1760, 12, 0.06, 0.5)]],
+  // The ice breaks.
+  thaw: [[noise(10000, 2000, 16, 0.16)], [pulse(1760, 880, 10, 0.1, 0.25)]],
+  // An icicle or a snowball shatters.
+  shatter: [[noise(14000, 4000, 10, 0.12)], [pulse(2637, 1760, 6, 0.06, 0.125)]],
+  // A shuriken: shing!
+  star: [[pulse(1400, 2800, 8, 0.1, 0.125)], [noise(15000, 12000, 4, 0.05)]],
+  // The paper scoop goes in: plip.
+  dip: [[tri(800, 300, 8, 0.2)], [noise(5000, 2000, 4, 0.05)]],
   clear: [],
 };
 
@@ -265,11 +279,11 @@ export interface LrTune {
   tracks: readonly LrTrack[];
 }
 
-export type LrTuneId = 'road' | 'town' | 'river' | 'grove' | 'boss' | 'clear';
+export type LrTuneId = 'road' | 'town' | 'river' | 'grove' | 'spring' | 'snow' | 'boss' | 'clear';
 
 /** Each stage's theme (and each town's). */
 export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = {
-  road: 'road', 'post-town': 'town', river: 'river', grove: 'grove',
+  road: 'road', 'post-town': 'town', river: 'river', grove: 'grove', 'hot-spring': 'spring', snow: 'snow',
 };
 
 /** A noise track's notes. */
@@ -492,6 +506,86 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       {
         wave: 'noise', vol: 0.05,
         notes: [...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP, ...CREEP_FILL],
+      },
+    ],
+  },
+  // Hot Spring Village: unhurried, in G major's pentatonic (the yo scale's
+  // brightness), a flute over koto rolls, the drums barely there.
+  spring: {
+    step: 7,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.25, vol: 0.085,
+        notes: [
+          ...bar([74, 4], [76, 2], [74, 2], [71, 4], [69, 4]),
+          ...bar([67, 6], [69, 2], [71, 8]),
+          ...bar([74, 4], [76, 2], [79, 2], [76, 4], [74, 4]),
+          ...bar([71, 12], [0, 4]),
+          ...bar([76, 4], [79, 2], [76, 2], [74, 4], [71, 4]),
+          ...bar([69, 6], [71, 2], [74, 8]),
+          ...bar([71, 4], [69, 2], [67, 2], [64, 4], [67, 4]),
+          ...bar([67, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.035,
+        notes: [
+          ...roll(55, 62, 67), ...roll(55, 62, 67), ...roll(48, 55, 64), ...roll(52, 59, 64),
+          ...roll(48, 55, 60), ...roll(50, 57, 62), ...roll(52, 59, 64), ...roll(55, 62, 67),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.11,
+        notes: [
+          ...halves(43), ...halves(43), ...halves(36), ...halves(40), ...halves(36), ...halves(38), ...halves(40), ...halves(43),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.035,
+        notes: [...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL, ...STROLL],
+      },
+    ],
+  },
+  // The Snow Pass: brisk, in A minor, the wind in a fast pulse under it.
+  snow: {
+    step: 6,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.5, vol: 0.085,
+        notes: [
+          ...bar([76, 2], [76, 2], [74, 2], [72, 2], [69, 4], [72, 4]),
+          ...bar([74, 6], [72, 2], [69, 8]),
+          ...bar([76, 2], [76, 2], [79, 2], [81, 2], [79, 4], [76, 4]),
+          ...bar([74, 12], [0, 4]),
+          ...bar([81, 2], [79, 2], [76, 2], [79, 2], [81, 4], [84, 4]),
+          ...bar([83, 6], [79, 2], [76, 8]),
+          ...bar([76, 2], [74, 2], [72, 2], [71, 2], [69, 4], [71, 2], [72, 2]),
+          ...bar([69, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.03,
+        notes: [
+          ...offbeats(64, 69, 64, 69), ...offbeats(65, 69, 65, 69), ...offbeats(64, 69, 64, 69), ...offbeats(67, 71, 67, 71),
+          ...offbeats(64, 69, 64, 69), ...offbeats(64, 67, 64, 67), ...offbeats(65, 69, 65, 69), ...offbeats(64, 69, 64, 69),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.13,
+        notes: [
+          ...eighths(45, 45, 52, 45, 45, 45, 52, 45), ...eighths(41, 41, 48, 41, 41, 41, 48, 41),
+          ...eighths(45, 45, 52, 45, 45, 45, 52, 45), ...eighths(43, 43, 50, 43, 43, 43, 50, 43),
+          ...eighths(45, 45, 52, 45, 45, 45, 52, 45), ...eighths(40, 40, 47, 40, 40, 40, 47, 40),
+          ...eighths(41, 41, 48, 41, 41, 41, 48, 41), ...eighths(45, 45, 52, 45, 45, 45, 52, 45),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.05,
+        notes: [...BEAT, ...BEAT, ...BEAT, ...FILL, ...BEAT, ...BEAT, ...BEAT, ...FILL],
       },
     ],
   },

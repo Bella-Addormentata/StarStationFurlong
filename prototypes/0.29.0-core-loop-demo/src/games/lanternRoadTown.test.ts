@@ -17,6 +17,9 @@ const TOWN_AT = LR_STAGES.findIndex((lv) => lv.id === 'post-town');
 const RIVER_AT = LR_STAGES.findIndex((lv) => lv.id === 'river');
 const TOWN = LR_STAGES[TOWN_AT]!;
 const STREET = (LR_ROWS - 2) * LR_TILE * SUB;
+/** What the Outfitter sells: the first four pieces (Hot Spring Village's
+ *  curio shop has the rest). */
+const OUTFITTER = LR_GEAR_IDS.slice(0, 4);
 
 const run = (s: LrState, frames: number, pads: (f: number) => readonly number[], cues?: LrCue[]) => {
   for (let f = 0; f < frames; f++) stepLanternRoad(s, pads(f), cues);
@@ -75,15 +78,15 @@ describe('the post town', () => {
   it('has its stalls: the tea house, the fortune stand, the Outfitter\'s four stands, the race\'s post', () => {
     expect(TOWN.spots.map((sp) => sp.kind)).toEqual(['tea', 'fortune', 'gear', 'gear', 'gear', 'gear', 'race']);
     expect(TOWN.spots.filter((sp) => sp.kind === 'gear').map((sp) => sp.gear))
-      .toEqual(LR_GEAR_IDS.map((id) => LR_GEAR[id].bit));
+      .toEqual(OUTFITTER.map((id) => LR_GEAR[id].bit));
     // Left to right, a picture's width apart at most from the far gate for the race.
     const course = TOWN.course!;
     expect(course.start).toBeLessThan(course.end);
     expect(course.start).toBe(spotOf('race').x);
     expect(course.start).toBeGreaterThanOrEqual(TOWN.w - LR_VIEW_W + 24);
     expect(TOWN.gateCol * LR_TILE).toBeGreaterThan(course.end);
-    // No other stage has any.
-    for (const lv of LR_STAGES) if (lv !== TOWN) expect([lv.spots, lv.course]).toEqual([[], null]);
+    // No stage that isn't a town has any.
+    for (const lv of LR_STAGES) if (lv.kind === 'stage') expect([lv.spots, lv.course]).toEqual([[], null]);
   });
 });
 
@@ -161,7 +164,7 @@ describe('the purse', () => {
 
 describe('the Outfitter', () => {
   it('sells the gear at a stand for its price, on in a puff of smoke, once', () => {
-    for (const id of LR_GEAR_IDS) {
+    for (const id of OUTFITTER) {
       const s = town(1);
       const p = s.players[0]!;
       const { bit, price, name } = LR_GEAR[id];
@@ -717,7 +720,7 @@ describe('a whole town', () => {
     const player = (patch: Record<string, unknown>) => ({ ...raw, players: raw.players.map((p: object, k: number) => (k === 0 ? { ...p, ...patch } : p)) });
     expect(restoreLanternRoad(player({ purse: PURSE_MAX + 1 }))).toBeNull();
     expect(restoreLanternRoad(player({ purse: -1 }))).toBeNull();
-    expect(restoreLanternRoad(player({ gear: 16 }))).toBeNull();
+    expect(restoreLanternRoad(player({ gear: 64 }))).toBeNull();
     expect(restoreLanternRoad(player({ note: 99 }))).toBeNull();
     expect(restoreLanternRoad(player({ noteT: NOTE_FRAMES + 1 }))).toBeNull();
     expect(restoreLanternRoad({ ...raw, town: undefined })).toBeNull();

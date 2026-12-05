@@ -28,19 +28,29 @@
  *
  *  T the tea house's bench (hearts back)   F the fortune stand
  *  1 2 3 4 the Outfitter's stands: the iron helmet, the long staff, the
- *          wind sandals, the lucky charm   K the Outfitter behind them
+ *          wind sandals, the lucky charm   K the keeper behind a shop's stands
+ *  5 6     the curio shop's: the squirrel cape, the shuriken pouch
  *  R the Daruma Dash's start post   D the daruma at its finish
  *  n townsfolk (each has a line to say)
+ *  Y the hot spring's water, a tile deep (whoever sits in it gets hearts back)
+ *  M a snow monkey having a soak (in the water below it)
+ *  U the goldfish tub (a paper scoop, then B dips it)
+ *
+ * On the Snow Pass, where gusts of wind blow across the road:
+ *
+ *  _ ice (solid, and slippery to walk on)
+ *  v an icicle, hanging from what is above it until someone walks under
+ *  y a snow spirit: its breath freezes a ninja solid
  *
  * A stage ends at its gate, guarded by the stage's boss on its last
  * picture: the gate opens once the boss is beaten. A town has no boss: the
  * group goes on a while after the first of them reaches its far gate.
  */
 
-export type LrStageId = 'road' | 'post-town' | 'river' | 'grove';
+export type LrStageId = 'road' | 'post-town' | 'river' | 'grove' | 'hot-spring' | 'snow';
 
 /** Who guards a stage's gate. */
-export type LrBossKind = 'lantern' | 'catfish' | 'tanuki';
+export type LrBossKind = 'lantern' | 'catfish' | 'tanuki' | 'snowman';
 
 export interface LrStageMap {
   id: LrStageId;
@@ -62,6 +72,8 @@ export interface LrStageMap {
    *  lanterns they light and the wisps show anything (the painter's), and
    *  the stone lanterns are checkpoints. */
   dark: boolean;
+  /** Gusts of wind across the road, every so often, pushing everyone. */
+  windy: boolean;
   stretches: readonly (readonly string[])[];
 }
 
@@ -76,6 +88,7 @@ const ROAD: LrStageMap = {
   bossLine: 'GUARDIAN OF THE SHRINE',
   scroll: 0,
   dark: false,
+  windy: false,
   stretches: [
     // 1 · the town gate: a bridge to hop onto, the first oni.
     [
@@ -181,6 +194,7 @@ const POST_TOWN: LrStageMap = {
   bossLine: '',
   scroll: 0,
   dark: false,
+  windy: false,
   stretches: [
     // 1 · in through the town: the tea house, the fortune stand.
     [
@@ -241,6 +255,7 @@ const RIVER: LrStageMap = {
   bossLine: 'KEEPER OF THE DEEP POOL',
   scroll: 12,
   dark: false,
+  windy: false,
   stretches: [
     // 1 · setting off from the jetty at dawn: the boat, its cabin roof.
     [
@@ -362,6 +377,7 @@ const GROVE: LrStageMap = {
   bossLine: 'NOTHING HERE IS WHAT IT SEEMS',
   scroll: 0,
   dark: true,
+  windy: false,
   stretches: [
     // 1 · in under the bamboo: the first stone lantern, a coin that isn't.
     [
@@ -456,5 +472,172 @@ const GROVE: LrStageMap = {
   ],
 };
 
+/** Between the grove and the pass: a village of hot springs in the hills. */
+const HOT_SPRING: LrStageMap = {
+  id: 'hot-spring',
+  kind: 'town',
+  title: 'HOT SPRING VILLAGE',
+  line: 'A SOAK BEFORE THE PASS · UP AT A STALL',
+  boss: null,
+  bossName: '',
+  bossLine: '',
+  scroll: 0,
+  dark: false,
+  windy: false,
+  stretches: [
+    // 1 · in past the inn, down into the hot spring (the monkeys were here first).
+    [
+      '................................',
+      '................................',
+      '................................',
+      '..l..........l..................',
+      '................................',
+      '................................',
+      '.......c.c.c....................',
+      '......^^^^^^^^..................',
+      '................................',
+      '.S..n.........n....M....M.......',
+      '##################YYYYYYYY######',
+      '################################',
+    ],
+    // 2 · the curio shop's rarer gear, and the goldfish tub.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '....l...........l.........l.....',
+      '................................',
+      '................................',
+      '..c.c.c.........................',
+      '.^^^^^^^^^^^^^^^................',
+      '........K.......................',
+      '..n...1...5...6.......U......n..',
+      '################################',
+      '################################',
+    ],
+    // 3 · the far gate, and the road up to the pass.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '...l..................l.........',
+      '................................',
+      '................................',
+      '................................',
+      '.........^^^^^^^^...............',
+      '................................',
+      '.n.............n.......G.....S..',
+      '################################',
+      '################################',
+    ],
+  ],
+};
+
+/** Stage 4: over the snowy pass in the wind, to the Snow Daruma at the top. */
+const SNOW: LrStageMap = {
+  id: 'snow',
+  kind: 'stage',
+  title: 'SNOW PASS',
+  line: 'OVER THE MOUNTAIN IN THE WIND',
+  boss: 'snowman',
+  bossName: 'THE SNOW DARUMA',
+  bossLine: 'THE MOUNTAIN WIND BUILT IT',
+  scroll: 0,
+  dark: false,
+  windy: true,
+  stretches: [
+    // 1 · the foot of the pass: a plank shelf, the first snow spirit.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '......................y.........',
+      '................................',
+      '..........c.c.c.................',
+      '................................',
+      '.........======.................',
+      '..S...............c.c.c....w....',
+      '################################',
+      '################################',
+    ],
+    // 2 · ice underfoot, icicles under a crag.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '..........########..............',
+      '...........v..v..v..............',
+      '................................',
+      '................................',
+      '.......................c.c......',
+      '...c.c...........h..............',
+      '#####_________###########_____##',
+      '################################',
+    ],
+    // 3 · the frozen pond, a snow spirit over it.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '...........y....................',
+      '................................',
+      '................................',
+      '.....c.c.c..........c.c.c.......',
+      '................................',
+      '....======.........======.......',
+      '..............w..............o..',
+      '###___________________________##',
+      '################################',
+    ],
+    // 4 · plank bridges over the chasm, icicles over them.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '.............######.............',
+      '..............v..v..............',
+      '................................',
+      '................................',
+      '.........c.c.c.c......c.........',
+      '................................',
+      '..h....................y........',
+      '######==========..======########',
+      '######..................########',
+    ],
+    // 5 · two snow spirits, icicles under two crags, a rice ball.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '.......y...........y............',
+      '..........######................',
+      '...........v..v.........######..',
+      '..............c.c.c......v..v...',
+      '................................',
+      '................................',
+      '....w..................h.....o..',
+      '##########_________#############',
+      '################################',
+    ],
+    // 6 · the summit, where the Snow Daruma waits.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '........................G.......',
+      '................................',
+      '..S.............................',
+      '################################',
+      '################################',
+    ],
+  ],
+};
+
 /** The run, in order: clearing the last stage starts the next lap at the first. */
-export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE];
+export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE, HOT_SPRING, SNOW];
