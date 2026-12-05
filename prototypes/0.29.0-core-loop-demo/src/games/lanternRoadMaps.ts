@@ -42,15 +42,22 @@
  *  v an icicle, hanging from what is above it until someone walks under
  *  y a snow spirit: its breath freezes a ninja solid
  *
+ * Kite Flight is all sky: everyone flies on a kite, nothing is solid, and
+ * the sea of clouds fills the bottom two rows.
+ *
+ *  x a crow (flies at the group)    j a tengu (its fan blows gales and leaves)
+ *  q a thundercloud (flashes, then strikes lightning straight down)
+ *  @ a puff of cloud (scenery, flown through)
+ *
  * A stage ends at its gate, guarded by the stage's boss on its last
  * picture: the gate opens once the boss is beaten. A town has no boss: the
  * group goes on a while after the first of them reaches its far gate.
  */
 
-export type LrStageId = 'road' | 'post-town' | 'river' | 'grove' | 'hot-spring' | 'snow';
+export type LrStageId = 'road' | 'post-town' | 'river' | 'grove' | 'hot-spring' | 'snow' | 'kites';
 
 /** Who guards a stage's gate. */
-export type LrBossKind = 'lantern' | 'catfish' | 'tanuki' | 'snowman';
+export type LrBossKind = 'lantern' | 'catfish' | 'tanuki' | 'snowman' | 'thunder';
 
 export interface LrStageMap {
   id: LrStageId;
@@ -74,6 +81,9 @@ export interface LrStageMap {
   dark: boolean;
   /** Gusts of wind across the road, every so often, pushing everyone. */
   windy: boolean;
+  /** Up in the sky on kites: everyone flies, eight ways, and throws stars
+   *  with B (the staff is A's); nothing is solid and nobody falls. */
+  flight: boolean;
   stretches: readonly (readonly string[])[];
 }
 
@@ -89,6 +99,7 @@ const ROAD: LrStageMap = {
   scroll: 0,
   dark: false,
   windy: false,
+  flight: false,
   stretches: [
     // 1 · the town gate: a bridge to hop onto, the first oni.
     [
@@ -195,6 +206,7 @@ const POST_TOWN: LrStageMap = {
   scroll: 0,
   dark: false,
   windy: false,
+  flight: false,
   stretches: [
     // 1 · in through the town: the tea house, the fortune stand.
     [
@@ -256,6 +268,7 @@ const RIVER: LrStageMap = {
   scroll: 12,
   dark: false,
   windy: false,
+  flight: false,
   stretches: [
     // 1 · setting off from the jetty at dawn: the boat, its cabin roof.
     [
@@ -378,6 +391,7 @@ const GROVE: LrStageMap = {
   scroll: 0,
   dark: true,
   windy: false,
+  flight: false,
   stretches: [
     // 1 · in under the bamboo: the first stone lantern, a coin that isn't.
     [
@@ -484,6 +498,7 @@ const HOT_SPRING: LrStageMap = {
   scroll: 0,
   dark: false,
   windy: false,
+  flight: false,
   stretches: [
     // 1 · in past the inn, down into the hot spring (the monkeys were here first).
     [
@@ -545,6 +560,7 @@ const SNOW: LrStageMap = {
   scroll: 0,
   dark: false,
   windy: true,
+  flight: false,
   stretches: [
     // 1 · the foot of the pass: a plank shelf, the first snow spirit.
     [
@@ -639,5 +655,128 @@ const SNOW: LrStageMap = {
   ],
 };
 
+/** Stage 5: up on kites over the sea of clouds, the picture moving on by
+ *  itself, to the storm's eye. */
+const KITES: LrStageMap = {
+  id: 'kites',
+  kind: 'stage',
+  title: 'KITE FLIGHT',
+  line: 'OVER THE CLOUDS · HOLD B TO THROW STARS',
+  boss: 'thunder',
+  bossName: 'THE THUNDER DRUMMER',
+  bossLine: 'THE STORM BEATS ITS DRUMS',
+  scroll: 16,
+  dark: false,
+  windy: false,
+  flight: true,
+  stretches: [
+    // 1 · take-off: open sky and a wave of coins to learn to fly by.
+    [
+      '................................',
+      '................................',
+      '.........................@......',
+      '................................',
+      '..............c.c.c.............',
+      '............c.......c...........',
+      '..........c...........c.........',
+      '................................',
+      '.....................@..........',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    // 2 · the first crows, one at a time at every height, then a pair.
+    [
+      '................................',
+      '................................',
+      '.......x........................',
+      '..................@.........x...',
+      '................................',
+      '..............x.........c.c.....',
+      '.......................c...c....',
+      '..x.............................',
+      '.....................x......x...',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    // 3 · a skein of crows, and the first tengu.
+    [
+      '................................',
+      '..........@.....................',
+      '........x.......................',
+      '.........x.............j........',
+      '..........x.....................',
+      '.........x..........c.c.c.......',
+      '........x.......................',
+      '................................',
+      '..........................x.....',
+      '.....@..........................',
+      '................................',
+      '................................',
+    ],
+    // 4 · the storm front: thunderclouds, coins under and between them.
+    [
+      '................................',
+      '...q..........q..........q......',
+      '................................',
+      '................................',
+      '................................',
+      '........c.c.........c.c.........',
+      '.......x.................x......',
+      '................................',
+      '.......c.c.........o.......c.c..',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    // 5 · two tengu, high and low, crows streaming past.
+    [
+      '................................',
+      '................................',
+      '.....j.................x........',
+      '..................x.............',
+      '...........c.c.c........x.......',
+      '..........................x.....',
+      '.....................j..........',
+      '........x.......................',
+      '.........x...........c.c........',
+      '...............@................',
+      '................................',
+      '................................',
+    ],
+    // 6 · clouds again and a last flock, a rice ball before the storm.
+    [
+      '................................',
+      '.......q.................q......',
+      '................................',
+      '..........x.x.x.................',
+      '................................',
+      '...........................x....',
+      '.................o..........x...',
+      '........c.c.c.................x.',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+    ],
+    // 7 · the storm's eye: the Thunder Drummer, the gate on the clouds.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '....c...........................',
+      '...c.c..........................',
+      '................................',
+      '................................',
+      '.............................G..',
+      '................................',
+      '................................',
+    ],
+  ],
+};
+
 /** The run, in order: clearing the last stage starts the next lap at the first. */
-export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE, HOT_SPRING, SNOW];
+export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, POST_TOWN, RIVER, GROVE, HOT_SPRING, SNOW, KITES];

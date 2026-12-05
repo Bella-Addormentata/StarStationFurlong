@@ -207,6 +207,14 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
   star: [[pulse(1400, 2800, 8, 0.1, 0.125)], [noise(15000, 12000, 4, 0.05)]],
   // The paper scoop goes in: plip.
   dip: [[tri(800, 300, 8, 0.2)], [noise(5000, 2000, 4, 0.05)]],
+  // A crow turns at someone: caw, caw.
+  caw: [[pulse(950, 620, 7, 0.11, 0.125, 'flutter'), pulse(880, 560, 9, 0.1, 0.125, 'flutter')], [noise(7000, 3500, 6, 0.05)]],
+  // A tengu's fan: a whoosh of wind.
+  fan: [[noise(2500, 9000, 18, 0.11)], [tri(260, 520, 14, 0.05)]],
+  // Lightning: a crack, then the rumble.
+  thunder: [[noise(11000, 400, 44, 0.24)], [tri(72, 30, 40, 0.28)]],
+  // The Thunder Drummer's beam: a buzzing crackle the length of it.
+  zap: [[pulse(1480, 1320, 60, 0.07, 0.125, 'flutter')], [noise(13000, 8000, 60, 0.06, 'flutter')]],
   clear: [],
 };
 
@@ -279,11 +287,11 @@ export interface LrTune {
   tracks: readonly LrTrack[];
 }
 
-export type LrTuneId = 'road' | 'town' | 'river' | 'grove' | 'spring' | 'snow' | 'boss' | 'clear';
+export type LrTuneId = 'road' | 'town' | 'river' | 'grove' | 'spring' | 'snow' | 'kites' | 'boss' | 'clear';
 
 /** Each stage's theme (and each town's). */
 export const LR_STAGE_THEMES: Readonly<Record<LrStageId, LrTuneId>> = {
-  road: 'road', 'post-town': 'town', river: 'river', grove: 'grove', 'hot-spring': 'spring', snow: 'snow',
+  road: 'road', 'post-town': 'town', river: 'river', grove: 'grove', 'hot-spring': 'spring', snow: 'snow', kites: 'kites',
 };
 
 /** A noise track's notes. */
@@ -321,6 +329,9 @@ const STROLL = eighths(K, 0, H, 0, 0, 0, H, 0);
 /** Footsteps in the dark: a low drum on the one, a tap or two after. */
 const CREEP = eighths(K, 0, 0, H, 0, 0, H, 0);
 const CREEP_FILL = eighths(K, 0, H, 0, K, H, S, H);
+/** Kite Flight's beat: light, the hats like wind in the strings. */
+const SKY = eighths(K, 0, H, H, S, 0, H, H);
+const SKY_FILL = eighths(K, H, S, H, S, S, K, S);
 
 // D minor pentatonic with the festival's flattened second and sixth where
 // the Great Lantern wants them. D4 = 62.
@@ -586,6 +597,47 @@ export const LR_TUNES: Readonly<Record<LrTuneId, LrTune>> = {
       {
         wave: 'noise', vol: 0.05,
         notes: [...BEAT, ...BEAT, ...BEAT, ...FILL, ...BEAT, ...BEAT, ...BEAT, ...FILL],
+      },
+    ],
+  },
+  // Kite Flight: bright and soaring, in G major, the wind in the hats.
+  kites: {
+    step: 6,
+    loop: true,
+    clock: 'game',
+    tracks: [
+      {
+        wave: 'pulse', duty: 0.5, vol: 0.085,
+        notes: [
+          ...bar([74, 2], [79, 2], [81, 4], [79, 2], [76, 2], [74, 4]),
+          ...bar([76, 2], [79, 2], [74, 8], [71, 4]),
+          ...bar([74, 2], [79, 2], [81, 4], [83, 2], [81, 2], [79, 4]),
+          ...bar([81, 12], [0, 4]),
+          ...bar([83, 2], [86, 2], [83, 4], [81, 2], [79, 2], [76, 4]),
+          ...bar([79, 4], [81, 2], [79, 2], [76, 8]),
+          ...bar([74, 2], [76, 2], [79, 4], [81, 2], [83, 2], [81, 4]),
+          ...bar([79, 12], [0, 4]),
+        ],
+      },
+      {
+        wave: 'pulse', duty: 0.125, vol: 0.03,
+        notes: [
+          ...offbeats(71, 74, 71, 74), ...offbeats(72, 76, 72, 76), ...offbeats(71, 74, 71, 74), ...offbeats(69, 74, 69, 78),
+          ...offbeats(71, 76, 71, 76), ...offbeats(72, 76, 72, 79), ...offbeats(69, 74, 69, 78), ...offbeats(71, 74, 79, 74),
+        ],
+      },
+      {
+        wave: 'tri', vol: 0.13,
+        notes: [
+          ...eighths(43, 50, 55, 50, 43, 50, 55, 50), ...eighths(48, 55, 60, 55, 48, 55, 60, 55),
+          ...eighths(43, 50, 55, 50, 43, 50, 55, 50), ...eighths(50, 57, 62, 57, 50, 57, 62, 57),
+          ...eighths(40, 47, 52, 47, 40, 47, 52, 47), ...eighths(48, 55, 60, 55, 48, 55, 60, 55),
+          ...eighths(50, 57, 62, 57, 50, 57, 62, 57), ...eighths(43, 50, 55, 50, 43, 50, 43, 50),
+        ],
+      },
+      {
+        wave: 'noise', vol: 0.045,
+        notes: [...SKY, ...SKY, ...SKY, ...SKY_FILL, ...SKY, ...SKY, ...SKY, ...SKY_FILL],
       },
     ],
   },
