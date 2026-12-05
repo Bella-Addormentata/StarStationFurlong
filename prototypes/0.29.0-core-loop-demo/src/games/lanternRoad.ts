@@ -2082,6 +2082,11 @@ function stepBoss(s: LrState): void {
     b.maxHp = BOSS_HP + BOSS_HP_PER_PLAYER * Math.max(1, on) + BOSS_HP_PER_LAP * Math.min(4, s.laps);
     b.hp = b.maxHp;
     for (const e of s.enemies) if (!e.gone && e.dying === 0) e.dying = DYING_FRAMES;
+    // Its coming shakes anyone frozen out of the ice, and the snow spirits'
+    // frost blows away with them: nobody is frozen while the picture slides
+    // onto the arena, walking stragglers along by its edge.
+    if (s.shots.some((sh) => sh.kind === 'frost')) s.shots = s.shots.filter((sh) => sh.kind !== 'frost');
+    for (let seat = 0; seat < LR_SEATS; seat++) if (isUp(s.players[seat]!) && s.players[seat]!.ice > 0) thaw(s, seat);
     cue('boss-enter', b.x + (w >> 1));
     return;
   }
