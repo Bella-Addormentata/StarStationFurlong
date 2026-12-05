@@ -1230,6 +1230,11 @@ const CATFISH_FLOAT_Y = (LR_WATER_Y - 12) * SUB;
 const CATFISH_EXPOSED_Y = (LR_WATER_Y - 6) * SUB;
 export const LURK_FRAMES = 100;
 const LURK_SWIM = 14;
+/** SUB a frame once it is late for a spout, still swimming to its end. */
+const LURK_HURRY = 40;
+/** How far past the deck's middle the group must be before a spout changes
+ *  ends: about the middle, it keeps the end it is swimming for. */
+const SPOUT_SIDE_MARGIN = 24 * SUB;
 const LEAP_SPEED = 100;
 const LEAP_DRIFT = 6;
 const BEACH_SPEED = 76;
@@ -1476,10 +1481,14 @@ function lurkSpot(s: LrState, lv: LrLevel, b: LrBoss): number {
   const deck = deckOf(s);
   const left = deck ? deck.x : lv.arenaCam * SUB;
   const right = deck ? deck.x + deck.w - CATFISH_W : (lv.arenaCam + LR_VIEW_W) * SUB - CATFISH_W;
-  const centre = groupCentre(s) ?? ((left + right + CATFISH_W) >> 1);
+  const mid = (left + right + CATFISH_W) >> 1;
+  const centre = groupCentre(s) ?? mid;
   if (nextDive(b.round) === 'spout') {
-    // At the end of the deck away from the group, to spit along it at them.
-    return centre < ((left + right + CATFISH_W) >> 1) ? right : left;
+    // At the end of the deck away from the group, to spit along it at them;
+    // with the group about the middle, the end it is already heading for.
+    if (centre < mid - SPOUT_SIDE_MARGIN) return right;
+    if (centre > mid + SPOUT_SIDE_MARGIN) return left;
+    return b.face > 0 ? right : left;
   }
   return Math.max(left, Math.min(right, centre - (CATFISH_W >> 1)));
 }
@@ -1504,11 +1513,17 @@ function stepRiverLord(s: LrState, lv: LrLevel, b: LrBoss): void {
   switch (b.move) {
     case 'lurk': {
       b.y = CATFISH_HIDE_Y;
-      const dx = Math.max(-LURK_SWIM, Math.min(LURK_SWIM, lurkSpot(s, lv, b) - b.x));
+      const dive = nextDive(b.round);
+      const spot = lurkSpot(s, lv, b);
+      // Its time up but not yet at its end of the deck for a spout: it hurries.
+      const swim = b.t > 0 ? LURK_SWIM : LURK_HURRY;
+      const dx = Math.max(-swim, Math.min(swim, spot - b.x));
       b.x += dx;
       if (dx !== 0) b.face = dx < 0 ? -1 : 1;
       if (b.t > 0) break;
-      const dive = nextDive(b.round);
+      // A spout only from its end of the deck: from anywhere else the
+      // bubbles could roll away from the group.
+      if (dive === 'spout' && b.x !== spot) break;
       cue('splash', b.x + (CATFISH_W >> 1));
       if (dive === 'leap') {
         b.vx = b.face * LEAP_DRIFT;

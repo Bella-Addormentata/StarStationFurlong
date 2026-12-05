@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W,
   LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, PUFF_FRAMES,
-  BUBBLE_FRAMES, LR_WATER_Y, SUB, TAG_FRAMES, WAVE_FRAMES, WET_WAIT, bossBox, checkLanternRoad, createLanternRoad,
+  BUBBLE_FRAMES, LR_WATER_Y, LURK_FRAMES, SPOUT_FRAMES, SUB, TAG_FRAMES, WAVE_FRAMES, WET_WAIT, bossBox, checkLanternRoad, createLanternRoad,
   enemyBox, isLedge, isSolid, isUp, levelOf, raftsOf, restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad,
   type LrCue, type LrState,
 } from './lanternRoad';
@@ -717,6 +717,63 @@ describe('the River Lord', () => {
     expect(waves).toBe(2);
     // Lying on the deck.
     expect(s.boss.y + bossBox('catfish').h).toBe(deck(s).y);
+  });
+
+  it('spouts from the end of the deck away from the group, wherever on the deck the group stands', () => {
+    /** The fight on, a spout next, the River Lord under the group's end of the deck. */
+    const spoutNext = (at: 'left' | 'middle' | 'right'): LrState => {
+      const s = pool();
+      run(s, 200, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      expect(s.boss.stage).toBe('fight');
+      const d = deck(s);
+      const span = d.w - LR_PLAYER_W;
+      const from = at === 'left' ? 10 * SUB : at === 'right' ? span - 50 * SUB : (span >> 1) - 20 * SUB;
+      s.players.forEach((p, k) => {
+        if (!p.on) return;
+        p.x = d.x + from + k * 40 * SUB;
+        p.y = d.y - LR_PLAYER_H;
+        p.vx = 0;
+      });
+      s.shots = [];
+      const b = s.boss;
+      b.round = 2;
+      b.move = 'lurk';
+      b.t = LURK_FRAMES;
+      b.y = (LR_WATER_Y + 4) * SUB;
+      b.x = at === 'left' ? d.x : at === 'right' ? d.x + d.w - bossBox('catfish').w : d.x + ((d.w - bossBox('catfish').w) >> 1);
+      return s;
+    };
+    for (const at of ['left', 'right'] as const) {
+      const s = spoutNext(at);
+      const d = deck(s);
+      const b = s.boss;
+      let waited = 0;
+      while (b.move === 'lurk' && waited < 600) {
+        stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+        waited++;
+      }
+      expect(b.move).toBe('spout');
+      // Past its lurk, but not for long: it swam the deck's length.
+      expect(waited).toBeGreaterThan(LURK_FRAMES);
+      expect(waited).toBeLessThan(LURK_FRAMES * 2);
+      expect(b.x).toBe(at === 'left' ? d.x + d.w - bossBox('catfish').w : d.x);
+      expect(b.face).toBe(at === 'left' ? -1 : 1);
+      // Every bubble rolls toward the group.
+      const rolled: number[] = [];
+      run(s, SPOUT_FRAMES, () => [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      for (const sh of s.shots) if (sh.kind === 'bubble') rolled.push(Math.sign(sh.vx));
+      expect(rolled.length).toBeGreaterThan(0);
+      expect(new Set(rolled)).toEqual(new Set([at === 'left' ? -1 : 1]));
+    }
+    // About the middle, it keeps the end it is heading for and never waits long.
+    const s = spoutNext('middle');
+    let waited = 0;
+    while (s.boss.move === 'lurk' && waited < 600) {
+      stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT, 0, 0]);
+      waited++;
+    }
+    expect(s.boss.move).toBe('spout');
+    expect(waited).toBeLessThan(LURK_FRAMES * 2);
   });
 
   it('can only be hit out of the water, and its bubbles roll along the deck at the players', () => {
