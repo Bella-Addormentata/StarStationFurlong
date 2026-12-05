@@ -444,7 +444,9 @@ describe('a whole village', () => {
     stepLanternRoad(s, [PAD_PRESENT, PAD_PRESENT | PAD_UP | PAD_B, 0, 0]);
     expect(s.stars).toHaveLength(1);
     const raw = JSON.parse(JSON.stringify(s));
-    const b = restoreLanternRoad(raw)!;
+    // (A restored state is the object it was given: run on a copy, so the
+    // refusals below patch the save as it was.)
+    const b = restoreLanternRoad(JSON.parse(JSON.stringify(raw)))!;
     expect(b).not.toBeNull();
     for (let f = 0; f < 600; f++) {
       const pads = [0, 1, 2, 3].map((seat) => (seat < 2 ? PAD_PRESENT | (f % 7 === 0 ? PAD_B : 0) | (f > 300 ? PAD_RIGHT : 0) : 0));
@@ -457,9 +459,15 @@ describe('a whole village', () => {
     expect(restoreLanternRoad({ ...raw, town: { ...raw.town, fish: [0, 0, 0, 0] } })).toBeNull();
     expect(restoreLanternRoad({ ...raw, town: { ...raw.town, fish: [0, 0, 0, 0, FISH_BACK + 1] } })).toBeNull();
     const star = raw.stars[0];
+    expect(star.t).toBeLessThanOrEqual(STAR_FRAMES);
+    expect(restoreLanternRoad({ ...raw, stars: [{ ...star, t: STAR_FRAMES }] })).not.toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, seat: 4 }] })).toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, vx: 5 }] })).toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: [{ ...star, t: STAR_FRAMES + 1 }] })).toBeNull();
     expect(restoreLanternRoad({ ...raw, stars: [star, star, star, star, star] })).toBeNull();
+    // On foot it's one star a seat: two of one seat's is refused, one of
+    // each seat's isn't.
+    expect(restoreLanternRoad({ ...raw, stars: [star, star] })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, stars: [0, 1, 2, 3].map((seat) => ({ ...star, seat })) })).not.toBeNull();
   });
 });

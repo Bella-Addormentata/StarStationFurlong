@@ -3971,9 +3971,20 @@ function isTown(v: unknown): v is LrTown {
     && Array.isArray(v.fish) && v.fish.length === FISH_COUNT && v.fish.every((t) => isInt(t, 0, FISH_BACK));
 }
 
-function isStar(v: unknown): v is LrStar {
+function isStar(v: unknown, life: number): v is LrStar {
   return isObj(v) && isInt(v.x) && isInt(v.y) && (v.vx === STAR_SPEED || v.vx === -STAR_SPEED)
-    && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 1, Math.max(STAR_FRAMES, KITE_STAR_FRAMES));
+    && isInt(v.seat, 0, LR_SEATS - 1) && isInt(v.t, 1, life);
+}
+
+/** The stars a stage can have in the air: on a kite, KITE_STARS a seat,
+ *  each flying up to KITE_STAR_FRAMES; on foot, the pouch's one a seat, up
+ *  to STAR_FRAMES. */
+function areStars(v: unknown, flight: boolean): v is LrStar[] {
+  const most = flight ? KITE_STARS : 1;
+  const life = flight ? KITE_STAR_FRAMES : STAR_FRAMES;
+  if (!listOf(v, (x): x is LrStar => isStar(x, life), LR_SEATS * most)) return false;
+  const mine = new Array<number>(LR_SEATS).fill(0);
+  return v.every((st) => ++mine[st.seat]! <= most);
 }
 
 function isEnemy(v: unknown): v is LrEnemy {
@@ -4059,6 +4070,6 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
   if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss, lv.boss ?? 'lantern') || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
   if (!isTown(s.town) || !isInt(s.lit, 0, 2 ** lv.lamps.length - 1)) return null;
-  if (!listOf(s.stars, isStar, LR_SEATS * KITE_STARS) || !isInt(s.gust, 0, GUST_PERIOD - 1) || !isFace(s.gustDir)) return null;
+  if (!areStars(s.stars, lv.flight) || !isInt(s.gust, 0, GUST_PERIOD - 1) || !isFace(s.gustDir)) return null;
   return s as unknown as LrState;
 }
