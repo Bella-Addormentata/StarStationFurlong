@@ -1023,19 +1023,12 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
     }
     return;
   }
-  if (p.tag > 0) {
-    // Just dropped in: their seat over their head, in their colour.
-    ctx.globalAlpha = Math.min(1, p.tag / 20);
-    const ty = sy - 6 - lift - tagRise(p.tag);
-    text(ctx, `${seat + 1}P`, sx + 8, ty, 8, SEAT_COLOURS[seat]!.light, 'center');
-    ctx.fillStyle = SEAT_COLOURS[seat]!.light;
-    if (lift > 0) ctx.fillRect(sx + 8, ty + 2, 1, lift);
-    ctx.fillRect(sx + 7, sy - 3, 3, 1);
-    ctx.fillRect(sx + 8, sy - 2, 1, 1);
-    ctx.globalAlpha = 1;
-  }
   const frozen = p.ice > 0;
-  if (p.hurt > 0 && !frozen && (s.frame >> 2) & 1) return; // blinking
+  // Blinking (their seat tag still shows).
+  if (p.hurt > 0 && !frozen && (s.frame >> 2) & 1) {
+    drawSeatTag(ctx, p, seat, sx, sy, lift);
+    return;
+  }
   const legs = frozen ? 'stand' : legsFor(p);
   const key = legs === 'stand' ? 'player' : legs === 'stride' ? 'playerStride' : legs === 'pass' ? 'playerPass' : 'playerJump';
   const sandals = (p.gear & LR_GEAR.sandals.bit) !== 0;
@@ -1061,6 +1054,22 @@ function drawPlayer(ctx: CanvasRenderingContext2D, s: LrState, seat: number, cam
   if (p.swing > 0) drawStaff(ctx, p, sx, sy);
   else if (p.scoop > 0) drawScoop(ctx, s, p, sx, sy);
   if (frozen) drawIceBlock(ctx, p, sx, sy, s.frame);
+  // Over everything of theirs, the kite's paper included.
+  drawSeatTag(ctx, p, seat, sx, sy, lift);
+}
+
+/** Just dropped in (or back): their seat over their head, in their colour,
+ *  `lift` px higher to clear the tags of others standing with them. */
+function drawSeatTag(ctx: CanvasRenderingContext2D, p: LrPlayer, seat: number, sx: number, sy: number, lift: number): void {
+  if (p.tag === 0) return;
+  ctx.globalAlpha = Math.min(1, p.tag / 20);
+  const ty = sy - 6 - lift - tagRise(p.tag);
+  text(ctx, `${seat + 1}P`, sx + 8, ty, 8, SEAT_COLOURS[seat]!.light, 'center');
+  ctx.fillStyle = SEAT_COLOURS[seat]!.light;
+  if (lift > 0) ctx.fillRect(sx + 8, ty + 2, 1, lift);
+  ctx.fillRect(sx + 7, sy - 3, 3, 1);
+  ctx.fillRect(sx + 8, sy - 2, 1, 1);
+  ctx.globalAlpha = 1;
 }
 
 /** The gear that shows on the ninja's outfit: the iron helmet over the hood,

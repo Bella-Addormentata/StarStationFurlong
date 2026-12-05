@@ -1473,11 +1473,12 @@ const FLY_V = 20;
 const FLY_V_FAST = 24;
 const FLY_ACCEL = 3;
 /** Stars a flyer may have in the air at once, the frames between them
- *  while B is held, and how long one flies (far enough to cross the
- *  picture). */
+ *  while B is held, and how long one flies: far enough to cross the
+ *  picture from its left edge while the picture moves on (3.5 px a frame
+ *  across it, not 4.5). */
 export const KITE_STARS = 3;
 export const KITE_FIRE = 10;
-export const KITE_STAR_FRAMES = 110;
+export const KITE_STAR_FRAMES = 150;
 /** SUB a frame a tengu's gale blows whoever it catches. */
 export const GALE_SHOVE = 24;
 
