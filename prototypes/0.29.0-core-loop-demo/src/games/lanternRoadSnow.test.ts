@@ -450,6 +450,35 @@ describe('the Snow Daruma', () => {
     expect(gustOf(s).phase).toBe('calm');
   });
 
+  it('its coming shakes anyone frozen out of the ice and blows the frost away, before the picture slides onto the summit', () => {
+    const s = pass(2);
+    const a = s.players[0]!;
+    standAt(s, 0, SNOW.arenaCam - 60);
+    standAt(s, 1, SNOW.arenaCam - 20);
+    frost(s, 0);
+    run(s, 1, () => seats(2));
+    expect(a.ice).toBe(FREEZE_FRAMES);
+    // Another breath on its way to them.
+    s.shots.push({ kind: 'frost', x: a.x + 40 * SUB, y: a.y, vx: -8, vy: 0, t: FROST_FRAMES });
+    const x = a.x;
+    // Their friend reaches the summit, leaving them at the picture's left.
+    standAt(s, 1, SNOW.arenaTriggerX + 4);
+    expect(a.x).toBeGreaterThan(s.cam * SUB);
+    const cues: LrCue[] = [];
+    run(s, 1, () => seats(2), cues);
+    expect(s.boss.stage).toBe('enter');
+    expect(a.ice).toBe(0);
+    expect(kinds(cues)).toContain('thaw');
+    expect(s.shots.filter((sh) => sh.kind === 'frost')).toEqual([]);
+    for (let f = 0; f < BOSS_ENTER_FRAMES; f++) {
+      stepLanternRoad(s, seats(2));
+      expect(a.ice).toBe(0);
+    }
+    // The picture slid onto the summit, walking them along by its edge.
+    expect(s.cam).toBe(SNOW.arenaCam);
+    expect(a.x).toBeGreaterThan(x);
+  });
+
   it('stands, then in turn throws three snowballs, tucks in and rolls across to sit dizzy, or blows a blizzard', () => {
     const s = summit(1);
     const b = s.boss;
