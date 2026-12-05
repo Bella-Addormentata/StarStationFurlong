@@ -17,9 +17,9 @@
 
 import type { NativeBoardLine, NativeHud } from './arcadeNativeGames';
 import {
-  BOSS_DYING_FRAMES, DYING_FRAMES, GATE_OPEN_FRAMES, LR_COLS, LR_GATE_COL, LR_MAP, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS,
-  LR_SEATS, LR_TILE, LR_VIEW_H, LR_VIEW_W, MAX_HP, PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox, enemyBox, isLedge,
-  isSolid, shotBox, type LrBoss, type LrEnemy, type LrPlayer, type LrShot, type LrState,
+  BOSS_DYING_FRAMES, DYING_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_SEATS, LR_TILE,
+  LR_VIEW_H, LR_VIEW_W, MAX_HP, PUFF_FRAMES, SUB, SWING_FRAMES, TAG_FRAMES, bossBox, enemyBox, isLedge, isSolid, levelOf,
+  shotBox, type LrBoss, type LrEnemy, type LrPlayer, type LrShot, type LrState,
 } from './games/lanternRoad';
 
 /** The screen canvas the picture is drawn for (2× the game). */
@@ -1092,11 +1092,29 @@ function drawBossBar(ctx: CanvasRenderingContext2D, s: LrState): void {
   ctx.fillRect(x, 17, Math.round(w * fill), 1);
 }
 
+/** The stage's name over the start of its play, fading out at the end. */
+function drawIntro(ctx: CanvasRenderingContext2D, s: LrState): void {
+  const lv = levelOf(s);
+  const shown = INTRO_FRAMES - s.intro;
+  ctx.globalAlpha = Math.min(1, s.intro / 30, (shown + 1) / 12);
+  const band = ctx.createLinearGradient(0, 52, 0, 128);
+  band.addColorStop(0, 'rgba(10,4,24,0)');
+  band.addColorStop(0.25, 'rgba(10,4,24,0.7)');
+  band.addColorStop(0.75, 'rgba(10,4,24,0.7)');
+  band.addColorStop(1, 'rgba(10,4,24,0)');
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 52, LR_VIEW_W, 76);
+  text(ctx, `STAGE ${lv.index + 1}`, LR_VIEW_W / 2, 76, 10, '#fff4e0', 'center');
+  text(ctx, lv.title, LR_VIEW_W / 2, 98, 20, '#ffd36a', 'center');
+  text(ctx, lv.line, LR_VIEW_W / 2, 112, 8, '#ffb07a', 'center');
+  ctx.globalAlpha = 1;
+}
+
 function drawClear(ctx: CanvasRenderingContext2D, s: LrState): void {
   ctx.fillStyle = 'rgba(10,4,24,0.6)';
   ctx.fillRect(0, 40, LR_VIEW_W, 100);
   text(ctx, 'STAGE CLEAR!', LR_VIEW_W / 2, 74, 22, '#ffd36a', 'center');
-  text(ctx, `THE SHRINE GATE · LAP ${s.laps + 1}`, LR_VIEW_W / 2, 92, 9, '#fff4e0', 'center');
+  text(ctx, `STAGE ${s.stage + 1} · ${levelOf(s).title} · LAP ${s.laps + 1}`, LR_VIEW_W / 2, 92, 9, '#fff4e0', 'center');
   const on = s.players.map((p, seat) => ({ p, seat })).filter(({ p }) => p.on);
   on.forEach(({ p, seat }, i) => {
     const x = LR_VIEW_W / 2 + (i - (on.length - 1) / 2) * 110;
@@ -1125,33 +1143,35 @@ export function paintLanternRoad(
   scrolled(ctx, backdrop.town, cam * 0.45);
 
   const c0 = Math.max(0, Math.floor(cam / LR_TILE) - 4);
-  const c1 = Math.min(LR_COLS - 1, Math.ceil((cam + LR_VIEW_W) / LR_TILE) + 4);
+  const lv = levelOf(s);
+  const map = lv.map;
+  const c1 = Math.min(lv.cols - 1, Math.ceil((cam + LR_VIEW_W) / LR_TILE) + 4);
   // Water wherever the street gives way.
   for (let col = c0; col <= c1; col++) {
-    if (!isSolid(col, LR_ROWS - 1)) drawWater(ctx, col * LR_TILE - cam, t);
+    if (!isSolid(lv, col, LR_ROWS - 1)) drawWater(ctx, col * LR_TILE - cam, t);
   }
   // Scenery behind the players.
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
-      const ch = LR_MAP[row]![col];
+      const ch = map[row]![col];
       const x = col * LR_TILE - cam;
       if (ch === 'l') drawLantern(ctx, x, row * LR_TILE, t);
       else if (ch === 'S') drawStoneLantern(ctx, x, (row + 1) * LR_TILE);
     }
   }
   const open = s.boss.stage === 'done' ? 1 - s.boss.t / GATE_OPEN_FRAMES : 0;
-  drawGate(ctx, LR_GATE_COL * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
+  drawGate(ctx, lv.gateCol * LR_TILE - cam + 8, (LR_ROWS - 2) * LR_TILE, open, t);
   // The street, bridges, roofs and barrels.
   for (let col = c0; col <= c1; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
       const x = col * LR_TILE - cam;
       const y = row * LR_TILE;
-      if (isSolid(col, row)) {
-        const ch = LR_MAP[row]![col];
+      if (isSolid(lv, col, row)) {
+        const ch = map[row]![col];
         if (ch === 'B') ctx.drawImage(tile('B'), x, y);
-        else ctx.drawImage(tile(isSolid(col, row - 1) && LR_MAP[row - 1]![col] !== 'B' ? 'dirt' : 'top'), x, y);
-      } else if (isLedge(col, row)) {
-        ctx.drawImage(tile(LR_MAP[row]![col]!), x, y);
+        else ctx.drawImage(tile(isSolid(lv, col, row - 1) && map[row - 1]![col] !== 'B' ? 'dirt' : 'top'), x, y);
+      } else if (isLedge(lv, col, row)) {
+        ctx.drawImage(tile(map[row]![col]!), x, y);
       }
     }
   }
@@ -1168,6 +1188,7 @@ export function paintLanternRoad(
   drawPanel(ctx, s);
   if (hud) drawHi(ctx, s, hud.hi);
   drawBossBar(ctx, s);
+  if (s.intro > 0 && s.phase === 'play') drawIntro(ctx, s);
   if (s.phase === 'clear') drawClear(ctx, s);
   ctx.restore();
 }

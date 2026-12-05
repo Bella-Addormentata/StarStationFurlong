@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, LR_ARENA_CAM, LR_COLS, LR_GATE_COL,
-  LR_LEVEL_W, LR_MAP, LR_PLAYER_H, LR_PLAYER_W, LR_ROWS, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT,
-  PAD_PRESENT, PAD_RIGHT, PUFF_FRAMES, SUB, TAG_FRAMES, WAVE_FRAMES, bossBox, checkLanternRoad, createLanternRoad,
-  isLedge, isSolid, isUp, restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad, type LrCue, type LrState,
+  BOSS_DYING_FRAMES, CLEAR_FRAMES, DYING_FRAMES, FLAME_FRAMES, GATE_OPEN_FRAMES, INTRO_FRAMES, LR_PLAYER_H, LR_PLAYER_W,
+  LR_ROWS, LR_STAGES, LR_TILE, LR_VIEW_W, MAX_HP, PAD_A, PAD_B, PAD_DOWN, PAD_LEFT, PAD_PRESENT, PAD_RIGHT, PUFF_FRAMES,
+  SUB, TAG_FRAMES, WAVE_FRAMES, bossBox, checkLanternRoad, createLanternRoad, isLedge, isSolid, isUp, levelOf,
+  restoreLanternRoad, safeSpot, shotBox, staffBox, stepLanternRoad, type LrCue, type LrState,
 } from './lanternRoad';
+
+/** Stage 1, the festival street, and the numbers the tests used to import. */
+const ROAD = LR_STAGES[0]!;
+const LR_MAP = ROAD.map;
+const LR_COLS = ROAD.cols;
+const LR_LEVEL_W = ROAD.w;
+const LR_GATE_COL = ROAD.gateCol;
+const LR_ARENA_CAM = ROAD.arenaCam;
 
 const run = (s: LrState, frames: number, pads: (f: number) => readonly number[]) => {
   for (let f = 0; f < frames; f++) stepLanternRoad(s, pads(f));
@@ -26,22 +34,59 @@ describe('the road', () => {
     expect(LR_COLS).toBe(192);
     expect(LR_GATE_COL).toBeGreaterThan(LR_COLS - 16);
     // Ground under the start and under the gate.
-    expect(isSolid(2, LR_ROWS - 2)).toBe(true);
-    expect(isSolid(LR_GATE_COL, LR_ROWS - 2)).toBe(true);
-    expect(isLedge(10, 8)).toBe(true);
+    expect(isSolid(ROAD, 2, LR_ROWS - 2)).toBe(true);
+    expect(isSolid(ROAD, LR_GATE_COL, LR_ROWS - 2)).toBe(true);
+    expect(isLedge(ROAD, 10, 8)).toBe(true);
     // Off either end is a wall.
-    expect(isSolid(-1, 5)).toBe(true);
-    expect(isSolid(LR_COLS, 5)).toBe(true);
+    expect(isSolid(ROAD, -1, 5)).toBe(true);
+    expect(isSolid(ROAD, LR_COLS, 5)).toBe(true);
   });
 
   it('finds somewhere to stand, even over the river', () => {
     for (const x of [0, 40, 1100, 1700, 3000]) {
-      const spot = safeSpot(x);
+      const spot = safeSpot(ROAD, x);
       const col = Math.floor((spot.x + LR_PLAYER_W / 2) / (LR_TILE * SUB));
       const row = (spot.y + LR_PLAYER_H) / (LR_TILE * SUB);
-      expect(isSolid(col, row) || isLedge(col, row)).toBe(true);
-      expect(isSolid(col, row - 1)).toBe(false);
+      expect(isSolid(ROAD, col, row) || isLedge(ROAD, col, row)).toBe(true);
+      expect(isSolid(ROAD, col, row - 1)).toBe(false);
     }
+  });
+});
+
+describe('the stages', () => {
+  it('compile to twelve even rows each, with a gate near the end and the fight on the last picture', () => {
+    expect(LR_STAGES.length).toBeGreaterThanOrEqual(1);
+    LR_STAGES.forEach((lv, i) => {
+      expect(lv.index).toBe(i);
+      expect(lv.map).toHaveLength(LR_ROWS);
+      for (const row of lv.map) expect(row).toHaveLength(lv.cols);
+      expect(lv.cols % 32).toBe(0);
+      expect(lv.w).toBe(lv.cols * LR_TILE);
+      expect(lv.gateCol).toBeGreaterThan(lv.cols - 32);
+      expect(lv.arenaCam).toBe(lv.w - LR_VIEW_W);
+      expect(lv.title.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('a new game starts on the first, under its name card for a moment', () => {
+    const s = quiet();
+    expect(s.stage).toBe(0);
+    expect(levelOf(s)).toBe(ROAD);
+    expect(s.intro).toBe(INTRO_FRAMES);
+    run(s, 10, () => only(0));
+    expect(s.intro).toBe(INTRO_FRAMES - 10);
+    run(s, INTRO_FRAMES, () => only(0));
+    expect(s.intro).toBe(0);
+  });
+
+  it('a save names its stage, and one naming a stage that is not there is refused', () => {
+    const s = quiet();
+    run(s, 5, () => only(0));
+    const raw = JSON.parse(JSON.stringify(s));
+    expect(restoreLanternRoad(raw)?.stage).toBe(0);
+    expect(restoreLanternRoad({ ...raw, stage: LR_STAGES.length })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, stage: -1 })).toBeNull();
+    expect(restoreLanternRoad({ ...raw, intro: INTRO_FRAMES + 1 })).toBeNull();
   });
 });
 
@@ -459,8 +504,8 @@ function bot(s: LrState, seat: number, f: number): number {
   }
   const col = Math.floor((p.x + LR_PLAYER_W) / (LR_TILE * SUB));
   const feetRow = Math.floor((p.y + LR_PLAYER_H) / (LR_TILE * SUB));
-  const wall = isSolid(col + 1, feetRow - 1) || isSolid(col + 1, feetRow - 2);
-  const gap = !isSolid(col + 1, feetRow) && !isLedge(col + 1, feetRow) && !isSolid(col + 2, feetRow + 1);
+  const wall = isSolid(ROAD, col + 1, feetRow - 1) || isSolid(ROAD, col + 1, feetRow - 2);
+  const gap = !isSolid(ROAD, col + 1, feetRow) && !isLedge(ROAD, col + 1, feetRow) && !isSolid(ROAD, col + 2, feetRow + 1);
   // Hold A through the jump; let go to land and press again.
   if (p.ground && (wall || gap) && !(p.pad & PAD_A)) pad |= PAD_A;
   else if (!p.ground && p.vy < 0) pad |= PAD_A;

@@ -42,6 +42,10 @@
  * page that joins late hears nothing of what happened before it.
  */
 
+import { LR_STAGE_MAPS, type LrStageId, type LrStageMap } from './lanternRoadMaps';
+
+export type { LrStageId } from './lanternRoadMaps';
+
 // ── The picture and the units ────────────────────────────────────────────────
 
 export const LR_VIEW_W = 512;
@@ -54,7 +58,7 @@ export const LR_SEATS = 4;
 /** The rules' revision, also the save format's. Bump it with any change
  *  that would make two copies of one match disagree: pages on different
  *  revisions never share a match (arcadeNativeGames nativeMatchGame). */
-export const LR_REV = 3;
+export const LR_REV = 4;
 
 // ── Pad bits (arcadeNet PAD_BIT) ─────────────────────────────────────────────
 
@@ -101,8 +105,10 @@ const CAM_SPEED = 4;
 const EDGE = 4;
 /** Enemies only move within this many px of the picture. */
 const WAKE_MARGIN = 64;
-/** Frames the STAGE CLEAR card stays up before the road starts again. */
+/** Frames the STAGE CLEAR card stays up before the next stage starts. */
 export const CLEAR_FRAMES = 360;
+/** Frames a stage's name card shows over the start of its play. */
+export const INTRO_FRAMES = 150;
 const CLEAR_BONUS = 1000;
 /** Score popups (and puffs of smoke) kept at once. */
 const MAX_FX = 24;
@@ -111,138 +117,71 @@ export const PUFF_FRAMES = 24;
 /** Frames a player's seat tag shows over their head after they drop in. */
 export const TAG_FRAMES = 90;
 
-// ── The road ─────────────────────────────────────────────────────────────────
+// ── The stages ───────────────────────────────────────────────────────────────
 //
-//  . empty          # ground (solid)     B barrel (solid)
-//  = bridge         ^ roof               (both one-way: stand on, jump through)
-//  c coin (mon)     o rice ball (heals)
-//  w oni            g lantern ghost      h umbrella ghost
-//  l hanging lantern   S stone lantern   G the shrine gate: the goal
-//
-// Six stretches of 32 columns, 12 rows each, ground on the bottom two.
-
-const STRETCHES: readonly (readonly string[])[] = [
-  // 1 · the town gate: a bridge to hop onto, the first oni.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '.........................l......',
-    '................................',
-    '................................',
-    '...........c.c.c................',
-    '................................',
-    '..........======................',
-    '....S..................c....w...',
-    '################################',
-    '################################',
-  ],
-  // 2 · barrels up to a rooftop, a lantern ghost.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '.....l..........................',
-    '..................c.c.c.........',
-    '................................',
-    '................^^^^^^^^........',
-    '.......g........................',
-    '..............B.................',
-    '...B......w...BB.......w...c....',
-    '################################',
-    '################################',
-  ],
-  // 3 · the river: a long bridge over it, umbrella ghosts either side.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '..........c...c...c.............',
-    '................................',
-    '..............g.................',
-    '........==============..........',
-    '...h.....................h...o..',
-    '########..............##########',
-    '########..............##########',
-  ],
-  // 4 · over the rooftops: the street drops away below.
-  [
-    '................................',
-    '................................',
-    '................c.c.............',
-    '................................',
-    '................................',
-    '................^^^^^...........',
-    '..........c.....................',
-    '.........^^^^...................',
-    '..............g.................',
-    '..B......................w......',
-    '######.................#########',
-    '######.................#########',
-  ],
-  // 5 · the gauntlet.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '...l...........l...........l....',
-    '................................',
-    '...................g............',
-    '.......g...........=====........',
-    '................................',
-    '..........c.c.c.........o.......',
-    '.....w.....BB....w.....w....h...',
-    '################################',
-    '################################',
-  ],
-  // 6 · the shrine.
-  [
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '................................',
-    '..........g.....................',
-    '................................',
-    '....c.c.c...............G.......',
-    '...=======......................',
-    '.S.......w.....h..w.............',
-    '################################',
-    '################################',
-  ],
-];
+// The maps are data (lanternRoadMaps.ts): stretches of 32 columns, 12 rows
+// each, ground on the bottom two. The engine reads a stage through its
+// compiled level.
 
 export const LR_ROWS = 12;
-/** The road as rows of characters, the stretches side by side. */
-export const LR_MAP: readonly string[] = Array.from({ length: LR_ROWS }, (_, r) => STRETCHES.map((s) => s[r]).join(''));
-export const LR_COLS = LR_MAP[0]!.length;
-export const LR_LEVEL_W = LR_COLS * LR_TILE;
 
-const at = (col: number, row: number): string => LR_MAP[row]?.[col] ?? '.';
+/** A stage as the engine reads it. */
+export interface LrLevel {
+  id: LrStageId;
+  /** Its number in the run, from 0. */
+  index: number;
+  title: string;
+  line: string;
+  /** Rows of characters, the stretches side by side. */
+  map: readonly string[];
+  cols: number;
+  /** Its width, px. */
+  w: number;
+  /** The gate's column: whoever walks through it once it's open clears the stage. */
+  gateCol: number;
+  /** The picture the boss's fight holds (the stage's last), px. */
+  arenaCam: number;
+  /** Anyone up who gets this far (px) brings the boss down. */
+  arenaTriggerX: number;
+}
 
-/** Walls and the ground: nothing passes. Off either end of the road too. */
-export function isSolid(col: number, row: number): boolean {
-  if (col < 0 || col >= LR_COLS) return true;
-  const c = at(col, row);
+function compileStage(def: LrStageMap, index: number): LrLevel {
+  const map = Array.from({ length: LR_ROWS }, (_, r) => def.stretches.map((s) => s[r] ?? '').join(''));
+  const cols = map[0]!.length;
+  let gateCol = cols - 4;
+  find: for (let col = 0; col < cols; col++) {
+    for (let row = 0; row < LR_ROWS; row++) {
+      if (map[row]![col] === 'G') {
+        gateCol = col;
+        break find;
+      }
+    }
+  }
+  const w = cols * LR_TILE;
+  const arenaCam = w - LR_VIEW_W;
+  return { id: def.id, index, title: def.title, line: def.line, map, cols, w, gateCol, arenaCam, arenaTriggerX: arenaCam + 160 };
+}
+
+/** The run's stages, in order. */
+export const LR_STAGES: readonly LrLevel[] = LR_STAGE_MAPS.map(compileStage);
+
+/** The stage the state is on. */
+export const levelOf = (s: LrState): LrLevel => LR_STAGES[s.stage]!;
+
+const at = (lv: LrLevel, col: number, row: number): string => lv.map[row]?.[col] ?? '.';
+
+/** Walls and the ground: nothing passes. Off either end of the stage too. */
+export function isSolid(lv: LrLevel, col: number, row: number): boolean {
+  if (col < 0 || col >= lv.cols) return true;
+  const c = at(lv, col, row);
   return c === '#' || c === 'B';
 }
 
 /** Bridges and roofs: stood on from above, jumped through from below. */
-export function isLedge(col: number, row: number): boolean {
-  const c = at(col, row);
+export function isLedge(lv: LrLevel, col: number, row: number): boolean {
+  const c = at(lv, col, row);
   return c === '=' || c === '^';
 }
-
-function findGateCol(): number {
-  for (let col = 0; col < LR_COLS; col++) {
-    for (let row = 0; row < LR_ROWS; row++) if (at(col, row) === 'G') return col;
-  }
-  return LR_COLS - 4;
-}
-/** The shrine gate's column: whoever walks through it clears the road. */
-export const LR_GATE_COL = findGateCol();
 
 // ── State ────────────────────────────────────────────────────────────────────
 
@@ -371,7 +310,11 @@ export interface LrState {
   phase: 'play' | 'clear';
   /** Frames left of the STAGE CLEAR card. */
   phaseT: number;
-  /** Times the road has been cleared. */
+  /** The stage being played: its index in LR_STAGES. */
+  stage: number;
+  /** Frames left of the stage's name card, over the start of play. */
+  intro: number;
+  /** Times the whole run (every stage) has been cleared. */
   laps: number;
   /** The camera's left edge, in px. */
   cam: number;
@@ -443,7 +386,7 @@ interface Body {
 }
 
 /** Move across, stopping at walls. True if it hit one. */
-function moveX(b: Body, w: number, h: number, dx: number): boolean {
+function moveX(lv: LrLevel, b: Body, w: number, h: number, dx: number): boolean {
   if (dx === 0) return false;
   b.x += dx;
   const top = b.y >> 8;
@@ -451,7 +394,7 @@ function moveX(b: Body, w: number, h: number, dx: number): boolean {
   if (dx > 0) {
     const col = (b.x + w - 1) >> 8;
     for (let row = top; row <= bottom; row++) {
-      if (isSolid(col, row)) {
+      if (isSolid(lv, col, row)) {
         b.x = col * TILE_SUB - w;
         return true;
       }
@@ -459,7 +402,7 @@ function moveX(b: Body, w: number, h: number, dx: number): boolean {
   } else {
     const col = b.x >> 8;
     for (let row = top; row <= bottom; row++) {
-      if (isSolid(col, row)) {
+      if (isSolid(lv, col, row)) {
         b.x = (col + 1) * TILE_SUB;
         return true;
       }
@@ -470,7 +413,7 @@ function moveX(b: Body, w: number, h: number, dx: number): boolean {
 
 /** Move up or down, landing on the ground and on ledges (unless dropping
  *  through them) and bumping heads on the solid. */
-function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): void {
+function moveY(lv: LrLevel, b: Body, w: number, h: number, dy: number, dropping: boolean): void {
   const left = b.x >> 8;
   const right = (b.x + w - 1) >> 8;
   if (dy > 0) {
@@ -479,7 +422,7 @@ function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): vo
     const row = (b.y + h - 1) >> 8;
     b.ground = false;
     for (let col = left; col <= right; col++) {
-      if (isSolid(col, row) || (!dropping && row > before && isLedge(col, row) && !isSolid(col, row))) {
+      if (isSolid(lv, col, row) || (!dropping && row > before && isLedge(lv, col, row) && !isSolid(lv, col, row))) {
         b.y = row * TILE_SUB - h;
         b.vy = 0;
         b.ground = true;
@@ -492,7 +435,7 @@ function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): vo
     const row = b.y >> 8;
     if (row < 0) return;
     for (let col = left; col <= right; col++) {
-      if (isSolid(col, row)) {
+      if (isSolid(lv, col, row)) {
         b.y = (row + 1) * TILE_SUB;
         b.vy = 0;
         return;
@@ -502,10 +445,10 @@ function moveY(b: Body, w: number, h: number, dy: number, dropping: boolean): vo
 }
 
 /** Is there floor (ground or a ledge) right under this spot (SUB)? */
-function floorAt(x: number, feetY: number): boolean {
+function floorAt(lv: LrLevel, x: number, feetY: number): boolean {
   const col = x >> 8;
   const row = feetY >> 8;
-  return isSolid(col, row) || isLedge(col, row);
+  return isSolid(lv, col, row) || isLedge(lv, col, row);
 }
 
 const overlaps = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number): boolean =>
@@ -523,11 +466,11 @@ function nextRandom(s: LrState): number {
 
 // ── A new road ───────────────────────────────────────────────────────────────
 
-function spawnEnemies(): LrEnemy[] {
+function spawnEnemies(lv: LrLevel): LrEnemy[] {
   const out: LrEnemy[] = [];
   for (let row = 0; row < LR_ROWS; row++) {
-    for (let col = 0; col < LR_COLS; col++) {
-      const c = at(col, row);
+    for (let col = 0; col < lv.cols; col++) {
+      const c = at(lv, col, row);
       const kind: LrEnemyKind | null = c === 'w' ? 'oni' : c === 'g' ? 'lantern' : c === 'h' ? 'kasa' : null;
       if (!kind) continue;
       const box = ENEMY_BOX[kind];
@@ -544,11 +487,11 @@ function spawnEnemies(): LrEnemy[] {
   return out;
 }
 
-function spawnItems(): LrItem[] {
+function spawnItems(lv: LrLevel): LrItem[] {
   const out: LrItem[] = [];
-  for (let col = 0; col < LR_COLS; col++) {
+  for (let col = 0; col < lv.cols; col++) {
     for (let row = 0; row < LR_ROWS; row++) {
-      const c = at(col, row);
+      const c = at(lv, col, row);
       if (c !== 'c' && c !== 'o') continue;
       out.push({ kind: c === 'c' ? 'coin' : 'rice', x: col * TILE_SUB + (TILE_SUB >> 1), y: row * TILE_SUB + (TILE_SUB >> 1), taken: false });
     }
@@ -566,14 +509,15 @@ function newPlayer(): LrPlayer {
 /** The road at its first frame. `seed` is the match's (every copy uses the
  *  same one). */
 export function createLanternRoad(seed: number): LrState {
+  const lv = LR_STAGES[0]!;
   return {
-    v: LR_REV, frame: 0, phase: 'play', phaseT: 0, laps: 0, cam: 0, rng: seed | 0,
+    v: LR_REV, frame: 0, phase: 'play', phaseT: 0, stage: 0, intro: INTRO_FRAMES, laps: 0, cam: 0, rng: seed | 0,
     players: Array.from({ length: LR_SEATS }, newPlayer),
-    enemies: spawnEnemies(),
-    items: spawnItems(),
+    enemies: spawnEnemies(lv),
+    items: spawnItems(lv),
     pops: [],
     puffs: [],
-    boss: newBoss(),
+    boss: newBoss(lv),
     shots: [],
   };
 }
@@ -582,14 +526,14 @@ export function createLanternRoad(seed: number): LrState {
 
 /** A place to stand near `px` (a column with floor and room above it),
  *  searched outward from there; the body's top-left in SUB. */
-export function safeSpot(px: number): { x: number; y: number } {
-  const start = Math.max(0, Math.min(LR_COLS - 1, (px / LR_TILE) | 0));
-  for (let k = 0; k < LR_COLS; k++) {
+export function safeSpot(lv: LrLevel, px: number): { x: number; y: number } {
+  const start = Math.max(0, Math.min(lv.cols - 1, (px / LR_TILE) | 0));
+  for (let k = 0; k < lv.cols; k++) {
     const col = start + (k & 1 ? (k + 1) >> 1 : -(k >> 1));
-    if (col < 0 || col >= LR_COLS) continue;
+    if (col < 0 || col >= lv.cols) continue;
     for (let row = 2; row < LR_ROWS; row++) {
-      if ((isSolid(col, row) || isLedge(col, row)) && !isSolid(col, row - 1) && !isSolid(col, row - 2)
-        && !isLedge(col, row - 1)) {
+      if ((isSolid(lv, col, row) || isLedge(lv, col, row)) && !isSolid(lv, col, row - 1) && !isSolid(lv, col, row - 2)
+        && !isLedge(lv, col, row - 1)) {
         return { x: col * TILE_SUB + ((TILE_SUB - PLAYER_W) >> 1), y: row * TILE_SUB - PLAYER_H };
       }
     }
@@ -617,7 +561,7 @@ function placeX(s: LrState, seat: number): number {
 /** Back on the road, in a puff of smoke, with their seat's tag over them. */
 function placePlayer(s: LrState, seat: number): void {
   const p = s.players[seat]!;
-  const spot = safeSpot(placeX(s, seat));
+  const spot = safeSpot(levelOf(s), placeX(s, seat));
   p.x = spot.x;
   p.y = spot.y;
   p.vx = 0;
@@ -721,7 +665,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
 
   // Jump, or drop through a ledge with DOWN held.
   if (pressed & PAD_A && p.ground && !knocked) {
-    if (pad & PAD_DOWN && standsOnLedge(p)) {
+    if (pad & PAD_DOWN && standsOnLedge(levelOf(s), p)) {
       p.drop = DROP_FRAMES;
       p.ground = false;
       cue('drop', p.x);
@@ -741,8 +685,9 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   }
 
   p.vy = Math.min(FALL_MAX, p.vy + GRAVITY);
-  if (moveX(p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
-  moveY(p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
+  const lv = levelOf(s);
+  if (moveX(lv, p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
+  moveY(lv, p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
   // Everyone stays in the picture: its edges are walls.
   const minX = (s.cam + EDGE) * SUB;
   const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
@@ -766,15 +711,15 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   }
 }
 
-function standsOnLedge(p: LrPlayer): boolean {
+function standsOnLedge(lv: LrLevel, p: LrPlayer): boolean {
   const feet = p.y + PLAYER_H;
   const row = feet >> 8;
   const l = p.x >> 8;
   const r = (p.x + PLAYER_W - 1) >> 8;
   let ledge = false;
   for (let col = l; col <= r; col++) {
-    if (isSolid(col, row)) return false;
-    if (isLedge(col, row)) ledge = true;
+    if (isSolid(lv, col, row)) return false;
+    if (isLedge(lv, col, row)) ledge = true;
   }
   return ledge;
 }
@@ -796,9 +741,10 @@ export function staffBox(p: LrPlayer): { x: number; y: number; w: number; h: num
 function stepCamera(s: LrState): void {
   // The Great Lantern's fight slides the picture onto the shrine and holds
   // it there (stragglers are walked along by its left edge).
+  const lv = levelOf(s);
   const stage = s.boss.stage;
   if (stage === 'enter' || stage === 'fight' || stage === 'dying') {
-    s.cam = Math.min(LR_ARENA_CAM, s.cam + CAM_SPEED);
+    s.cam = Math.min(lv.arenaCam, s.cam + CAM_SPEED);
     return;
   }
   let lo = Infinity;
@@ -811,11 +757,11 @@ function stepCamera(s: LrState): void {
   }
   if (lo === Infinity) return;
   let target = ((lo + hi) >> 1) - (LR_VIEW_W >> 1);
-  target = Math.max(0, Math.min(LR_LEVEL_W - LR_VIEW_W, target));
+  target = Math.max(0, Math.min(lv.w - LR_VIEW_W, target));
   // Never so far that someone ends up outside the picture.
   target = Math.min(target, lo - (PLAYER_W >> 5) - EDGE);
   target = Math.max(target, hi + (PLAYER_W >> 5) + EDGE - LR_VIEW_W);
-  target = Math.max(0, Math.min(LR_LEVEL_W - LR_VIEW_W, target));
+  target = Math.max(0, Math.min(lv.w - LR_VIEW_W, target));
   if (target > s.cam) s.cam = Math.min(target, s.cam + CAM_SPEED);
   else if (target < s.cam) s.cam = Math.max(target, s.cam - CAM_SPEED);
 }
@@ -850,6 +796,7 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     if (--e.dying === 0) e.gone = true;
     return;
   }
+  const lv = levelOf(s);
   const box = ENEMY_BOX[e.kind];
   const px = e.x >> 4;
   if (px < s.cam - WAKE_MARGIN || px > s.cam + LR_VIEW_W + WAKE_MARGIN) return;
@@ -879,7 +826,7 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     // Turn round at a ledge's end, too.
     if (e.ground) {
       const ahead = e.face > 0 ? e.x + box.w + 2 * SUB : e.x - 2 * SUB;
-      if (!floorAt(ahead, e.y + box.h + 2 * SUB)) e.face = e.face > 0 ? -1 : 1;
+      if (!floorAt(lv, ahead, e.y + box.h + 2 * SUB)) e.face = e.face > 0 ? -1 : 1;
     }
   } else {
     // The umbrella hops at the nearest player, every second or so.
@@ -894,8 +841,8 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
       }
     }
   }
-  if (moveX(e, box.w, box.h, e.vx) && e.stun === 0) e.face = e.face > 0 ? -1 : 1;
-  moveY(e, box.w, box.h, e.vy, false);
+  if (moveX(lv, e, box.w, box.h, e.vx) && e.stun === 0) e.face = e.face > 0 ? -1 : 1;
+  moveY(lv, e, box.w, box.h, e.vy, false);
   if (e.y > LR_ROWS * TILE_SUB) e.gone = true;
 }
 
@@ -966,10 +913,6 @@ function collectItems(s: LrState): void {
 
 // ── The Great Lantern ────────────────────────────────────────────────────────
 
-/** The picture the fight holds: the road's last. */
-export const LR_ARENA_CAM = LR_LEVEL_W - LR_VIEW_W;
-/** Anyone up who gets this far (px) brings it down. */
-export const LR_ARENA_TRIGGER_X = LR_ARENA_CAM + 160;
 const BOSS_W = 48 * SUB;
 const BOSS_H = 56 * SUB;
 /** The street's top, SUB: where it lands and where fire burns. */
@@ -1017,9 +960,9 @@ export function shotBox(kind: LrShot['kind']): { w: number; h: number } {
   return SHOT_BOX[kind];
 }
 
-function newBoss(): LrBoss {
+function newBoss(lv: LrLevel): LrBoss {
   return {
-    stage: 'wait', move: 'drift', x: (LR_ARENA_CAM + 360) * SUB, y: -BOSS_H, vy: 0, hp: 0, maxHp: 0, t: 0, hurt: 0,
+    stage: 'wait', move: 'drift', x: (lv.arenaCam + 360) * SUB, y: -BOSS_H, vy: 0, hp: 0, maxHp: 0, t: 0, hurt: 0,
     face: -1, wob: 0, round: 0,
   };
 }
@@ -1063,10 +1006,11 @@ function startMove(b: LrBoss, move: LrBossMove, t: number): void {
 }
 
 function stepBoss(s: LrState): void {
+  const lv = levelOf(s);
   const b = s.boss;
   if (b.hurt > 0) b.hurt--;
   if (b.stage === 'wait') {
-    if (!s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= LR_ARENA_TRIGGER_X * SUB)) return;
+    if (!s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= lv.arenaTriggerX * SUB)) return;
     // The group reached the shrine: the street's yokai flee, and down it comes.
     const on = s.players.filter((p) => p.on).length;
     b.stage = 'enter';
@@ -1091,7 +1035,7 @@ function stepBoss(s: LrState): void {
     if (--b.t <= 0) {
       b.stage = 'done';
       b.t = GATE_OPEN_FRAMES;
-      cue('gate', LR_GATE_COL * TILE_SUB);
+      cue('gate', lv.gateCol * TILE_SUB);
     }
     return;
   }
@@ -1102,8 +1046,8 @@ function stepBoss(s: LrState): void {
   if (b.stage !== 'fight') return;
 
   if (b.t > 0) b.t--;
-  const minX = (LR_ARENA_CAM + 12) * SUB;
-  const maxX = (LR_ARENA_CAM + LR_VIEW_W - 12) * SUB - BOSS_W;
+  const minX = (lv.arenaCam + 12) * SUB;
+  const maxX = (lv.arenaCam + LR_VIEW_W - 12) * SUB - BOSS_W;
   const float = () => {
     b.wob = (b.wob + 1) & 0xffff;
     b.y = BOSS_FLOAT_Y + bob(b.wob + 16, 64, 6 * SUB);
@@ -1173,8 +1117,9 @@ function stepBoss(s: LrState): void {
 
 function stepShots(s: LrState): void {
   if (s.shots.length === 0) return;
-  const left = LR_ARENA_CAM * SUB - 32 * SUB;
-  const right = (LR_ARENA_CAM + LR_VIEW_W) * SUB + 32 * SUB;
+  const lv = levelOf(s);
+  const left = lv.arenaCam * SUB - 32 * SUB;
+  const right = (lv.arenaCam + LR_VIEW_W) * SUB + 32 * SUB;
   for (const sh of s.shots) {
     if (sh.kind === 'fire') {
       // Spent on someone last frame: it goes, and never lands as a flame.
@@ -1259,15 +1204,28 @@ function touchBoss(s: LrState): void {
 
 // ── The frame ────────────────────────────────────────────────────────────────
 
-/** Everyone back at the start of the road, scores kept. */
-function newLap(s: LrState): void {
-  s.laps += 1;
+/** Everyone at the start of the next stage, scores kept: after the last,
+ *  the first again, a lap on. */
+function nextStage(s: LrState): void {
+  if (s.stage + 1 < LR_STAGES.length) {
+    startStage(s, s.stage + 1);
+  } else {
+    s.laps += 1;
+    startStage(s, 0);
+  }
+}
+
+/** Everyone at the start of `stage`, scores kept. */
+function startStage(s: LrState, stage: number): void {
+  s.stage = stage;
+  const lv = levelOf(s);
+  s.intro = INTRO_FRAMES;
   s.cam = 0;
-  s.enemies = spawnEnemies();
-  s.items = spawnItems();
+  s.enemies = spawnEnemies(lv);
+  s.items = spawnItems(lv);
   s.pops = [];
   s.puffs = [];
-  s.boss = newBoss();
+  s.boss = newBoss(lv);
   s.shots = [];
   for (let seat = 0; seat < LR_SEATS; seat++) {
     const p = s.players[seat]!;
@@ -1315,7 +1273,7 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
     if (--s.phaseT <= 0) {
       s.phase = 'play';
       s.phaseT = 0;
-      newLap(s);
+      nextStage(s);
     }
     return;
   }
@@ -1333,9 +1291,10 @@ function stepFrame(s: LrState, pads: readonly number[]): void {
   if (s.enemies.length > 0 && s.enemies.every((e) => e.gone)) s.enemies = [];
   else if (s.frame % 600 === 0) s.enemies = s.enemies.filter((e) => !e.gone);
 
-  // Through the shrine gate, once its guardian is gone and the gate is open:
-  // the road is cleared.
-  const gateX = (LR_GATE_COL * TILE_SUB) + (TILE_SUB >> 1);
+  // Through the stage's gate, once its guardian is gone and the gate is open:
+  // the stage is cleared.
+  if (s.intro > 0) s.intro--;
+  const gateX = (levelOf(s).gateCol * TILE_SUB) + (TILE_SUB >> 1);
   if (s.boss.stage === 'done' && s.boss.t === 0 && s.players.some((p) => isUp(p) && p.x + (PLAYER_W >> 1) >= gateX)) {
     s.phase = 'clear';
     s.phaseT = CLEAR_FRAMES;
@@ -1429,7 +1388,8 @@ export function restoreLanternRoad(raw: unknown): LrState | null {
   const s = raw;
   if (s.v !== LR_REV || !isInt(s.frame, 0, 0xffffffff) || (s.phase !== 'play' && s.phase !== 'clear')
     || !isInt(s.phaseT, 0, CLEAR_FRAMES) || !isInt(s.laps, 0, 0xffffff)
-    || !isInt(s.cam, 0, LR_LEVEL_W - LR_VIEW_W) || !isInt(s.rng)) return null;
+    || !isInt(s.stage, 0, LR_STAGES.length - 1) || !isInt(s.intro, 0, INTRO_FRAMES)
+    || !isInt(s.cam, 0, LR_STAGES[s.stage as number]!.w - LR_VIEW_W) || !isInt(s.rng)) return null;
   if (!Array.isArray(s.players) || s.players.length !== LR_SEATS || !s.players.every(isPlayer)) return null;
   if (!listOf(s.enemies, isEnemy) || !listOf(s.items, isItem) || !listOf(s.pops, isPop, MAX_FX)) return null;
   if (!listOf(s.puffs, isPuff, MAX_FX) || !isBoss(s.boss) || !listOf(s.shots, isShot, MAX_SHOTS)) return null;
