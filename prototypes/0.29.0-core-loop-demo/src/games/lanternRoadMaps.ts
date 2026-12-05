@@ -11,17 +11,35 @@
  *  w oni            g lantern ghost      h umbrella ghost
  *  l hanging lantern   S stone lantern   G the stage's gate: the goal
  *
+ * On the river:
+ *
+ *  b the boat's deck   r its cabin roof  (where the boat starts: it moves
+ *                                         with the picture, see `scroll`)
+ *  k kappa             f carp            (in the water, where they wait)
+ *  % rapids, on the bottom row: the boat rocks while it is over them
+ *
  * A stage ends at its gate, guarded by the stage's boss on its last
  * picture: the gate opens once the boss is beaten.
  */
 
-export type LrStageId = 'road';
+export type LrStageId = 'road' | 'river';
+
+/** Who guards a stage's gate. */
+export type LrBossKind = 'lantern' | 'catfish';
 
 export interface LrStageMap {
   id: LrStageId;
   /** The stage card's name for it, and the line under the name. */
   title: string;
   line: string;
+  /** Who guards the gate, and the name and line its card shows as it comes. */
+  boss: LrBossKind;
+  bossName: string;
+  bossLine: string;
+  /** Sixteenths of a px a frame the picture moves on its own once the
+   *  stage's card has gone, carrying the boat with it, until it reaches
+   *  the boss's picture; 0: the picture follows the group. */
+  scroll: number;
   stretches: readonly (readonly string[])[];
 }
 
@@ -30,6 +48,10 @@ const ROAD: LrStageMap = {
   id: 'road',
   title: 'LANTERN ROAD',
   line: 'THE FESTIVAL STREET TO THE SHRINE',
+  boss: 'lantern',
+  bossName: 'THE GREAT LANTERN',
+  bossLine: 'GUARDIAN OF THE SHRINE',
+  scroll: 0,
   stretches: [
     // 1 · the town gate: a bridge to hop onto, the first oni.
     [
@@ -124,5 +146,123 @@ const ROAD: LrStageMap = {
   ],
 };
 
+/** Stage 2: down the river at dawn on a boat the picture carries along. */
+const RIVER: LrStageMap = {
+  id: 'river',
+  title: 'KAPPA RIVER',
+  line: 'DOWN THE RIVER AT DAWN',
+  boss: 'catfish',
+  bossName: 'THE RIVER LORD',
+  bossLine: 'KEEPER OF THE DEEP POOL',
+  scroll: 12,
+  stretches: [
+    // 1 · setting off from the jetty at dawn: the boat, its cabin roof.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '...........................c....',
+      '..........................c.c...',
+      '................................',
+      '.........rrrrrrr................',
+      '.S..............................',
+      '##bbbbbbbbbbbbbbbbbbbbbb........',
+      '##..............................',
+    ],
+    // 2 · the first bridge, an oni on it; a kappa waits ahead.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '..........c.c...................',
+      '................................',
+      '.........w......................',
+      '........=====...................',
+      '.....................c.c.c......',
+      '................................',
+      '................................',
+      '..........................k.....',
+      '................................',
+    ],
+    // 3 · carp leaping, coins strung over the water, a lantern ghost.
+    [
+      '................................',
+      '................................',
+      '....l..............l............',
+      '................................',
+      '................................',
+      '......c.c.c.c...................',
+      '.............g..................',
+      '................................',
+      '...................c..c..c......',
+      '................................',
+      '.......f.............f......k...',
+      '................................',
+    ],
+    // 4 · the first rapids, and two kappa.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '...............c.c.c............',
+      '................................',
+      '................................',
+      '.........c.........c............',
+      '................................',
+      '................................',
+      '.....k..............k.......f...',
+      '....%%%%%%%%%%%%%%%%%%%.........',
+    ],
+    // 5 · two bridges: an umbrella ghost, an oni, a rice ball up top.
+    [
+      '................................',
+      '................................',
+      '.........o......................',
+      '................................',
+      '........h............w..........',
+      '.......====.........=====.......',
+      '................................',
+      '................................',
+      '..............c.c.c.............',
+      '................................',
+      '...........k...............k....',
+      '................................',
+    ],
+    // 6 · the long rapids: carp and kappa under lanterns.
+    [
+      '................................',
+      '................................',
+      '...l.........l.........l........',
+      '................................',
+      '..........c.c.c.................',
+      '................................',
+      '.......g................g.......',
+      '................................',
+      '....................c.c.........',
+      '................................',
+      '...f....k.......f.....k.........',
+      '..%%%%%%%%%%%%%%%%%%%%%%%%......',
+    ],
+    // 7 · the deep pool and the landing, where the River Lord waits.
+    [
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '................................',
+      '............................G...',
+      '........................########',
+      '........................########',
+    ],
+  ],
+};
+
 /** The run, in order: clearing the last stage starts the next lap at the first. */
-export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD];
+export const LR_STAGE_MAPS: readonly LrStageMap[] = [ROAD, RIVER];

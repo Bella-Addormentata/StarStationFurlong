@@ -152,6 +152,7 @@ export const LR_FX: Readonly<Record<LrCueKind, LrFx>> = {
   hurt: [[pulse(420, 140, 14, 0.18, 0.5, 'flutter')]],
   ko: [[pulse(660, 80, 36, 0.18, 0.25)], [noise(4000, 1000, 10, 0.08)]],
   fall: [[pulse(700, 120, 26, 0.14, 0.25, 'hold'), noise(6000, 1500, 12, 0.14)]],
+  splash: [[noise(9000, 1200, 16, 0.15)], [tri(180, 60, 10, 0.12)]],
   puff: [[noise(3000, 800, 10, 0.11)]],
   'boss-enter': [[tri(90, 36, 100, 0.3, 'flutter')], [pulse(110, 55, 70, 0.1, 0.125)]],
   'boss-fire': [[noise(12000, 2500, 16, 0.15)], [pulse(900, 260, 12, 0.09, 0.25)]],
