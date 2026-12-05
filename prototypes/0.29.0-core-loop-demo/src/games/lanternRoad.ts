@@ -576,11 +576,13 @@ function standingOn(rafts: readonly LrRaft[], b: Body, w: number, h: number): nu
   return -1;
 }
 
-/** Feet coming down onto a part's top land on it (not while dropping). */
-function landOnRafts(rafts: readonly LrRaft[], b: Body, w: number, h: number, prevFeet: number): void {
+/** Feet coming down onto a part's top land on it; one dropping through the
+ *  cabin roof only lands on the deck (the first part). */
+function landOnRafts(rafts: readonly LrRaft[], b: Body, w: number, h: number, prevFeet: number, dropping = false): void {
   if (b.vy < 0) return;
   const feet = b.y + h;
-  for (const r of rafts) {
+  for (let i = 0; i < (dropping ? Math.min(1, rafts.length) : rafts.length); i++) {
+    const r = rafts[i]!;
     if (b.x < r.x + r.w && r.x < b.x + w && prevFeet <= r.y + RAFT_CATCH && feet >= r.y) {
       b.y = r.y - h;
       b.vy = 0;
@@ -820,7 +822,8 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
 
   // Jump, or drop through a ledge with DOWN held.
   if (pressed & PAD_A && p.ground && !knocked) {
-    if (pad & PAD_DOWN && standsOnLedge(levelOf(s), p)) {
+    // Down through a bridge, a roof or the boat's cabin roof (never its deck).
+    if (pad & PAD_DOWN && (standsOnLedge(levelOf(s), p) || standingOn(raftsOf(s), p, PLAYER_W, PLAYER_H) > 0)) {
       p.drop = DROP_FRAMES;
       p.ground = false;
       cue('drop', p.x);
@@ -844,7 +847,7 @@ function stepPlayer(s: LrState, seat: number, pad: number): void {
   const prevFeet = p.y + PLAYER_H;
   if (moveX(lv, p, PLAYER_W, PLAYER_H, p.vx)) p.vx = 0;
   moveY(lv, p, PLAYER_W, PLAYER_H, p.vy, p.drop > 0);
-  if (lv.rafts.length > 0 && !p.ground) landOnRafts(raftsOf(s), p, PLAYER_W, PLAYER_H, prevFeet);
+  if (lv.rafts.length > 0 && !p.ground) landOnRafts(raftsOf(s), p, PLAYER_W, PLAYER_H, prevFeet, p.drop > 0);
   // Everyone stays in the picture: its edges are walls.
   const minX = (s.cam + EDGE) * SUB;
   const maxX = (s.cam + LR_VIEW_W - EDGE) * SUB - PLAYER_W;
@@ -1032,10 +1035,10 @@ function stepEnemy(s: LrState, e: LrEnemy): void {
     }
   } else if (e.kind === 'oni') {
     e.vx = e.face * 8;
-    // Turn round at a ledge's end, too.
+    // Turn round at a ledge's end (or the boat's), too.
     if (e.ground) {
       const ahead = e.face > 0 ? e.x + box.w + 2 * SUB : e.x - 2 * SUB;
-      if (!floorAt(lv, ahead, e.y + box.h + 2 * SUB)) e.face = e.face > 0 ? -1 : 1;
+      if (!floorUnder(s, ahead, e.y + box.h + 2 * SUB)) e.face = e.face > 0 ? -1 : 1;
     }
   } else {
     // The umbrella hops at the nearest player, every second or so.
@@ -1344,8 +1347,17 @@ function stepBoss(s: LrState): void {
     return;
   }
   if (b.stage === 'dying') {
-    // The River Lord rolls over and floats, belly to the sky.
-    if (b.kind === 'catfish') b.y += Math.max(-4, Math.min(4, CATFISH_FLOAT_Y - b.y));
+    // The River Lord rolls over and floats, belly to the sky: from up in a
+    // leap it falls to the water first.
+    if (b.kind === 'catfish') {
+      if (b.y < CATFISH_FLOAT_Y) {
+        b.vy = Math.min(FALL_MAX, b.vy + GRAVITY);
+        b.y = Math.min(CATFISH_FLOAT_Y, b.y + b.vy);
+      } else {
+        b.vy = 0;
+        b.y = Math.max(CATFISH_FLOAT_Y, b.y - 4);
+      }
+    }
     if (--b.t <= 0) {
       b.stage = 'done';
       b.t = GATE_OPEN_FRAMES;

@@ -523,6 +523,48 @@ describe('the river', () => {
     expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
   });
 
+  it('DOWN with A drops through the cabin roof onto the deck, but never through the deck', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const p = s.players[0]!;
+    const roof = raftsOf(s)[1]!;
+    p.x = roof.x + 2 * LR_TILE * SUB;
+    p.y = roof.y - LR_PLAYER_H;
+    run(s, 2, () => only(0));
+    expect(p.y + LR_PLAYER_H).toBe(raftsOf(s)[1]!.y);
+    const cues: LrCue[] = [];
+    stepLanternRoad(s, only(PAD_DOWN | PAD_A), cues);
+    expect(cues.map((c) => c.kind)).toContain('drop');
+    run(s, 40, () => only(PAD_DOWN));
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    expect(p.ground).toBe(true);
+    // On the deck, DOWN with A is a jump, and back down on the deck.
+    const hp = p.hp;
+    const jump: LrCue[] = [];
+    stepLanternRoad(s, only(PAD_DOWN | PAD_A), jump);
+    expect(jump.map((c) => c.kind)).toEqual(['jump']);
+    run(s, 60, () => only(0));
+    expect(p.y + LR_PLAYER_H).toBe(deck(s).y);
+    expect(p.hp).toBe(hp);
+  });
+
+  it('an oni on the boat walks the deck end to end rather than turning on the spot', () => {
+    const s = calmRiver();
+    run(s, 2, () => only(0));
+    const d = deck(s);
+    const box = enemyBox('oni');
+    s.enemies = [{
+      kind: 'oni', x: d.x + 40 * SUB, y: d.y - box.h, vx: 0, vy: 0, face: 1, ground: true, hp: 2, stun: 0, dying: 0,
+      gone: false, t: 0, homeY: 0, wet: false,
+    }];
+    const oni = s.enemies[0]!;
+    const start = oni.x - deck(s).x;
+    run(s, 60, () => [0, 0, 0, 0]);
+    expect(oni.gone).toBe(false);
+    expect(oni.x - deck(s).x - start).toBeGreaterThan(20 * SUB);
+    expect(oni.y + box.h).toBe(deck(s).y);
+  });
+
   it('the boat rocks over the rapids, with its riders on it', () => {
     const s = calmRiver();
     run(s, 2, () => only(0));
@@ -716,6 +758,26 @@ describe('the River Lord', () => {
     // Onto the landing and through the gate.
     run(s, 300, () => only(PAD_RIGHT));
     expect(s.phase).toBe('clear');
+  });
+
+  it('beaten at the top of a leap, it falls to the water to float before it goes', () => {
+    const s = pool(1);
+    const b = s.boss;
+    run(s, 130, () => only(0));
+    b.hp = 1;
+    b.move = 'leap';
+    b.vy = 0;
+    b.y = (LR_WATER_Y - 80) * SUB;
+    const p = s.players[0]!;
+    p.x = b.x - LR_PLAYER_W - 2 * SUB;
+    p.y = b.y + 8 * SUB;
+    p.face = 1;
+    p.ground = false;
+    p.swing = 10;
+    run(s, 1, () => only(0));
+    expect(b.stage).toBe('dying');
+    run(s, BOSS_DYING_FRAMES / 2, () => only(0));
+    expect(b.y).toBe((LR_WATER_Y - 12) * SUB);
   });
 });
 
