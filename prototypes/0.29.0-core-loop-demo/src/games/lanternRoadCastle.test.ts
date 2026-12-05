@@ -657,7 +657,9 @@ describe('a whole castle', () => {
     for (; f < 60 * 60 * 2 && !s.lifts.some((l) => l > 0); f++) stepLanternRoad(s, bots(s, 2, f));
     expect(s.lifts.some((l) => l > 0)).toBe(true);
     const raw = JSON.parse(JSON.stringify(s));
-    const b = restoreLanternRoad(raw)!;
+    // (A restored state is the object it was given: run on a copy, so the
+    // refusals below patch the save as it was.)
+    const b = restoreLanternRoad(JSON.parse(JSON.stringify(raw)))!;
     expect(b).not.toBeNull();
     for (let g = f; g < f + 1200; g++) {
       stepLanternRoad(s, bots(s, 2, g));
