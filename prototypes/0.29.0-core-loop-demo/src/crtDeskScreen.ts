@@ -120,7 +120,7 @@ export function paintCrtScreen(
     const y = 132;
     windowFrame(ctx, 24, y, 208, 54, 'DESK TERMINAL');
     drawPixelText(ctx, state.docked ? 'PHONE DOCK: PHONE IN' : 'PHONE DOCK: EMPTY', 30, y + 14, AMBER.hot);
-    drawPixelText(ctx, 'APPS: PHONE · MAPS · CHAT', 30, y + 25, AMBER.mid);
+    drawPixelText(ctx, 'APPS: PHONE · MAPS · CHAT · GAMES', 30, y + 25, AMBER.mid);
     const prompt = '▸ STEP UP TO LOG IN';
     const end = drawPixelText(ctx, prompt, 30, y + 38, AMBER.white);
     if (state.blink) {
