@@ -207,6 +207,7 @@ import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
 import type { CrtDeskHandle } from "./crtDeskBuild";
 import { createCrtDeskUI } from "./crtDeskUI";
+import { readDeskPlaces, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
 import { disposeChalkboard } from "./chalkDoc";
 // ⛓️🥣 The faucet dish fixtures redraw from the last status the node sent.
@@ -810,6 +811,10 @@ export class World {
     subscribeWallpaperLayout(() => this.reconcileWallpaper());
     // 🎨 #184: repaint air-hockey tables when their colour skins change.
     subscribeAirHockeyTheme(() => this.reconcileAirHockeyTheme());
+    // 🗄 Move the computer desks' items (webcam, headphones) when they move.
+    subscribeDeskGear(() => {
+      for (const [itemId, desk] of this.crtDesks) desk.setPlaces(readDeskPlaces(itemId));
+    });
 
     console.log("✅ World initialized - Station planet ready");
   }

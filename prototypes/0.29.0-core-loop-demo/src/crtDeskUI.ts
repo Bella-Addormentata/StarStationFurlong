@@ -12,11 +12,18 @@
  *
  * Apps run full screen, one at a time, picked from the rail on the left
  * (CRT_DESK_APPS in crtDeskBuild.ts). MAPS shows the solar system on an
- * isometric grid and the known galaxy (crtMapsApp.ts). PHONE LINK is the dock's: dock the
- * SpacePhone and the phone itself, every app on it, comes up on the big
- * screen (phoneDock.ts). VIDEO CHAT, MARKET and CHAT ROOMS have their places
- * and say they are not installed yet; each is one entry in CRT_DESK_APPS and
- * one mount below when it comes.
+ * isometric grid and the known galaxy (crtMapsApp.ts). PHONE LINK is the
+ * dock's: dock the SpacePhone and the phone itself, every app on it, comes up
+ * on the big screen (phoneDock.ts). VIDEO CHAT is a camera check through the
+ * webcam, once it stands on the desk (crtVideoApp.ts); GAMES has SNAKE
+ * (crtGamesApp.ts). MARKET and CHAT ROOMS have their places and say they are
+ * not installed yet; each is one entry in CRT_DESK_APPS and one mount below
+ * when it comes.
+ *
+ * DRAWER on the chin steps the terminal aside for the desk itself: the
+ * camera rises over it, the top drawer slides open, and a click picks an
+ * item up (the webcam, the headphones) and another puts it down on the desk
+ * or away in the drawer (deskItems.ts, shared through deskGearDoc.ts).
  *
  * Over the glass, and over the docked phone, the mouse is a pixel pointer
  * (crtCursor.ts); on the cream case it is the ordinary one.
@@ -26,9 +33,10 @@
  * puts the phone away as always, which takes it out of the dock.
  */
 
+import * as THREE from 'three';
 import type { DeviceUI } from './devices';
 import { deviceFocus } from './deviceFocus';
-import { CRT_DESK_APPS, type CrtDeskHandle } from './crtDeskBuild';
+import { CRT_DESK_APPS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, type CrtDeskHandle } from './crtDeskBuild';
 import { AMBER, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
@@ -36,6 +44,10 @@ import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undoc
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
+import { mountCrtVideo, paintVideoOnTube, type CrtVideoApp } from './crtVideoApp';
+import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
+import { deskHasWebcam, mayChangeDeskGear, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
+import { ITEM_NAME, deskPress, type DeskItem } from './deskItems';
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -133,6 +145,19 @@ const CSS = `
   background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; padding: 8px 10px; }
 .crtd-power:hover, .crtd-power:focus-visible { border-color: #6b6250; outline: none; }
 .crtd-power i { width: 10px; height: 10px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 8px #ff8a20; }
+.crtd-drawer-btn { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font: inherit; font-size: 10px;
+  color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
+.crtd-drawer-btn:hover, .crtd-drawer-btn:focus-visible { border-color: #6b6250; outline: none; }
+.crtd-drawer-btn i { width: 26px; height: 6px; border-radius: 2px; background: #6b6250; box-shadow: inset 0 -2px 0 #4a4436; }
+/* 🗄 The DRAWER view: the room's own 3D desk, the drawer open, a pointer layer over it. */
+.crtd.drawer-view { visibility: hidden; }
+.crtd-capture { position: absolute; inset: 0; pointer-events: auto; background: transparent; touch-action: none; }
+.crtd-drawer-hud { position: fixed; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 18px;
+  padding: 10px 14px; max-width: min(560px, 60vw); pointer-events: auto; font-family: ${FONT}; font-size: 20px; line-height: 1.2;
+  color: ${AMBER.hot}; background: rgba(18,8,1,0.9); border: 2px solid ${AMBER.mid};
+  text-shadow: 0 0 6px rgba(255,140,40,0.55); }
+.crtd-drawer-hud .crtd-col { gap: 4px; }
+.crtd-drawer-hud .say { color: ${AMBER.white}; }
 
 /* 📱 The SpacePhone in the dock (phoneDock.ts): the phone itself over the
    PHONE LINK window, scaled by a whole number, in the tube's amber and the
@@ -310,6 +335,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     c.append(wrap);
   };
 
+  /** Can this app run on this desk now? VIDEO CHAT needs the webcam on it. */
+  const ready = (a: (typeof CRT_DESK_APPS)[number]): boolean =>
+    a.installed && (a.needs !== 'webcam' || deskHasWebcam(deps.itemId));
+
   const renderLater = (c: HTMLDivElement, a: (typeof CRT_DESK_APPS)[number]) => {
     c.classList.remove('slot');
     const wrap = el('div', 'crtd-later');
@@ -328,36 +357,74 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     c.append(wrap);
   };
 
-  function renderApp(): void {
-    if (!content) return;
-    const a = CRT_DESK_APPS.find((x) => x.id === app) ?? CRT_DESK_APPS[0]!;
-    if (titleText) titleText.textContent = `${a.title}${a.id === 'phone' && docked ? ' · DOCKED' : ''}`;
+  /** The rail's buttons: the one up, and which can run on this desk now. */
+  function renderRail(): void {
     for (const [id, b] of railBtns) {
       b.classList.toggle('on', id === app);
       const img = b.querySelector('img');
       const def = CRT_DESK_APPS.find((x) => x.id === id)!;
-      if (img) img.src = iconUrl(PIXEL_ICONS[def.icon], id === app ? AMBER.black : def.installed ? AMBER.hot : AMBER.mid);
+      if (img) img.src = iconUrl(PIXEL_ICONS[def.icon], id === app ? AMBER.black : ready(def) ? AMBER.hot : AMBER.mid);
+      b.classList.toggle('later', !ready(def));
+      b.title = ready(def) ? def.title : def.installed ? `${def.title} · needs the webcam on the desk` : `${def.title} · not installed yet`;
     }
+  }
+
+  function renderApp(): void {
+    if (!content) return;
+    const a = CRT_DESK_APPS.find((x) => x.id === app) ?? CRT_DESK_APPS[0]!;
+    if (titleText) titleText.textContent = `${a.title}${a.id === 'phone' && docked ? ' · DOCKED' : ''}`;
+    renderRail();
     if (a.id === 'maps' && mapsApp) {
       // Already up: nothing to build again.
       deps.handle?.setApp(app, paintMapsOnTube);
+      return;
+    }
+    if (a.id === 'video' && videoApp) {
+      deps.handle?.setApp(app, paintVideoOnTube);
+      return;
+    }
+    if (a.id === 'games' && gamesApp) {
+      deps.handle?.setApp(app, paintGamesOnTube);
       return;
     }
     // Focus inside the old app (MAPS left with Esc from one of its buttons)
     // would fall to the page, out of reach of the rail's arrow keys: it goes
     // to the rail's button for the app now up instead.
     const hadFocus = content.contains(document.activeElement);
-    mapsApp?.unmount();
-    mapsApp = null;
+    unmountApps();
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'games' ? paintGamesOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
       mapsApp = mountCrtMaps(content);
+    } else if (a.id === 'video') {
+      content.classList.remove('slot');
+      videoApp = mountCrtVideo(content, {
+        itemId: deps.itemId,
+        onPicture: () => { if (app === 'video') deps.handle?.setApp('video', paintVideoOnTube); },
+        onLive: (live) => deps.handle?.setCameraLive(live),
+        openDrawer: () => enterDrawer(),
+      });
+    } else if (a.id === 'games') {
+      content.classList.remove('slot');
+      gamesApp = mountCrtGames(content, {
+        onPicture: () => { if (app === 'games') deps.handle?.setApp('games', paintGamesOnTube); },
+      });
     } else renderLater(content, a);
-    deps.handle?.setApp(app, a.id === 'maps' ? paintMapsOnTube : null);
+    deps.handle?.setApp(app, tubePainter);
+  }
+
+  /** Take down whichever app window is up. */
+  function unmountApps(): void {
+    mapsApp?.unmount();
+    mapsApp = null;
+    videoApp?.unmount();
+    videoApp = null;
+    gamesApp?.unmount();
+    gamesApp = null;
   }
 
   const pick = (id: string) => {
@@ -372,6 +439,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (e.key !== 'Escape' || !root) return;
     const target = e.target as HTMLElement | null;
     if (target && isFormFieldTarget(target)) return;
+    // The DRAWER view: Esc puts back what is in hand, then goes back to the screen.
+    if (drawerView) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (held) dropHeld();
+      else leaveDrawer();
+      return;
+    }
     if (docked && app === 'phone') {
       const home = document.getElementById('phone-home-screen');
       if (!home?.classList.contains('active')) return; // the phone's own Esc goes home first
@@ -383,9 +458,175 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (app !== 'phone') {
       e.preventDefault();
       e.stopImmediatePropagation();
+      // A game being played pauses first.
+      if (gamesApp?.escape()) return;
       pick('phone');
     }
   };
+
+  // ── 🗄 The DRAWER view (Dorkmo: "open the desk's drawer and pick up and put
+  // away desk items. click to pick up and click to put down") ──
+  //
+  // The terminal steps aside, the camera rises over the desk and the top
+  // drawer slides open. A click on an item picks it up (one at a time); it
+  // follows the pointer over the desktop with a ring that says whether it
+  // fits there; a click on a free spot puts it down, a click on the drawer
+  // puts it away. Where things are is the room doc's (deskGearDoc.ts), so
+  // everyone in the room sees it; what is in hand is this player's alone.
+  let drawerView = false;
+  let held: DeskItem | null = null;
+  let mountHost: HTMLElement | null = null;
+  let capture: HTMLDivElement | null = null;
+  let hud: HTMLDivElement | null = null;
+  let hudSay: HTMLDivElement | null = null;
+  let hudHand: HTMLDivElement | null = null;
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+
+  const say = (text: string) => {
+    if (hudSay) hudSay.textContent = text;
+  };
+  const showHand = () => {
+    if (hudHand) hudHand.textContent = held ? `IN HAND: ${ITEM_NAME[held]}` : 'HANDS FREE';
+  };
+
+  const aim = (e: { clientX: number; clientY: number }): boolean => {
+    const cam = deviceFocus.getCamera();
+    if (!cam) return false;
+    const canvas = window.gameRenderer?.renderer?.domElement;
+    const rect = canvas?.getBoundingClientRect() ?? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    ray.setFromCamera(ndc, cam);
+    return true;
+  };
+
+  const follow = (e: PointerEvent) => {
+    const h = deps.handle;
+    if (!h || !capture || !aim(e)) return;
+    const at = h.pick(ray);
+    if (held) {
+      if (at?.what === 'desk') {
+        const verdict = deskPress(held, at, readDeskPlaces(deps.itemId));
+        h.setHand({ at: 'desk', x: at.x, z: at.z, ok: verdict.act === 'put-down' });
+      } else if (at?.what === 'drawer') h.setHand({ at: 'drawer' });
+      capture.style.cursor = at?.what === 'desk' || at?.what === 'drawer' ? 'grabbing' : 'default';
+    } else {
+      capture.style.cursor = at?.what === 'item' ? 'grab' : 'default';
+    }
+  };
+
+  const take = (item: DeskItem | null) => {
+    held = item;
+    deps.handle?.setHeld(item);
+    showHand();
+  };
+
+  /** Back where it came from: nothing was written while it was in hand. */
+  const dropHeld = () => {
+    if (!held) return;
+    take(null);
+    say('PUT BACK WHERE IT WAS.');
+  };
+
+  const onDown = (e: PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const h = deps.handle;
+    if (e.button !== 0 || !h || !aim(e)) return;
+    const press = deskPress(held, h.pick(ray), readDeskPlaces(deps.itemId));
+    switch (press.act) {
+      case 'take': {
+        const perm = mayChangeDeskGear();
+        if (!perm.ok) {
+          say(perm.reason.toUpperCase());
+          return;
+        }
+        take(press.item);
+        say(`PUT THE ${ITEM_NAME[press.item]} DOWN: CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.`);
+        break;
+      }
+      case 'put-down':
+      case 'put-away': {
+        const why = setDeskPlace(deps.itemId, press.item, press.act === 'put-down' ? { at: 'desk', x: press.x, z: press.z } : { at: 'drawer' });
+        if (why) {
+          say(why.toUpperCase());
+          dropHeld();
+          return;
+        }
+        const name = ITEM_NAME[press.item];
+        take(null);
+        say(press.act === 'put-away' ? `${name} PUT AWAY IN THE DRAWER.` : press.item === 'webcam' ? 'WEBCAM ON THE DESK: VIDEO CHAT CAN SEE YOU.' : `${name} ON THE DESK.`);
+        break;
+      }
+      case 'no-room':
+        say('NO ROOM THERE: IT WOULD STAND ON SOMETHING OR HANG OFF THE EDGE.');
+        break;
+      case 'hint':
+        say(held ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.' : 'CLICK AN ITEM ON THE DESK OR IN THE DRAWER TO PICK IT UP.');
+        break;
+      case 'none':
+        break;
+    }
+    follow(e);
+  };
+
+  function enterDrawer(): void {
+    const h = deps.handle;
+    if (drawerView || !root || !mountHost || !h) return;
+    if (!deviceFocus.lookFrom(h.toWorld(CRT_DESK_DRAWER_EYE), h.toWorld(CRT_DESK_DRAWER_LOOK))) return;
+    drawerView = true;
+    gamesApp?.escape();
+    root.classList.add('drawer-view');
+    if (docked) setDockedPhoneHidden(true);
+    h.setDrawerOpen(true);
+    capture = el('div', 'crtd-capture');
+    capture.id = 'crt-desk-drawer';
+    capture.addEventListener('pointerdown', onDown);
+    capture.addEventListener('pointermove', follow);
+    for (const type of ['click', 'contextmenu'] as const) {
+      capture.addEventListener(type, (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+    }
+    hud = el('div', 'crtd-drawer-hud');
+    const col = el('div', 'crtd-col');
+    hudHand = el('div', '');
+    hudSay = el('div', 'say');
+    col.append(hudHand, hudSay);
+    const back = el('button', 'crtd-btn', '▴ BACK TO THE SCREEN');
+    back.type = 'button';
+    back.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      leaveDrawer();
+    });
+    hud.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    hud.append(col, back);
+    showHand();
+    say('CLICK AN ITEM ON THE DESK OR IN THE DRAWER TO PICK IT UP.');
+    mountHost.append(capture, hud);
+    back.focus({ preventScroll: true });
+  }
+
+  function leaveDrawer(): void {
+    if (!drawerView) return;
+    drawerView = false;
+    take(null);
+    deps.handle?.setDrawerOpen(false);
+    deviceFocus.lookFrom(null);
+    capture?.remove();
+    capture = null;
+    hud?.remove();
+    hud = null;
+    hudSay = null;
+    hudHand = null;
+    if (root) {
+      root.classList.remove('drawer-view');
+      if (docked && app === 'phone') {
+        setDockedPhoneHidden(false);
+        placeDockedPhone();
+      }
+      focusInside(drawerBtn);
+    }
+  }
 
   const onResize = () => placeDockedPhone();
 
@@ -395,6 +636,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let phoneWatch: MutationObserver | null = null;
   /** MAPS, while it is up. */
   let mapsApp: CrtMapsApp | null = null;
+  /** VIDEO CHAT, while it is up. */
+  let videoApp: CrtVideoApp | null = null;
+  /** GAMES, while it is up. */
+  let gamesApp: CrtGamesApp | null = null;
+  /** The chin's DRAWER button. */
+  let drawerBtn: HTMLButtonElement | null = null;
+  /** Stops following the desk's items (the rail's VIDEO comes and goes with the webcam). */
+  let unwatchGear: (() => void) | null = null;
   /** Takes away the arrow parked at the screen's edge. */
   let unpark: (() => void) | null = null;
   const watchPhone = () => {
@@ -484,17 +733,23 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       slot.append(el('div', 'ph'));
       dockBtn.append(el('span', 'crtd-lamp'), slot, el('span', '', 'DOCK ⏏'));
       dockBtn.addEventListener('click', () => (docked ? eject() : dock()));
+      drawerBtn = el('button', 'crtd-drawer-btn');
+      drawerBtn.type = 'button';
+      drawerBtn.title = 'Open the desk drawer: pick up and put away the webcam and headphones';
+      drawerBtn.append(el('i'), el('span', '', 'DRAWER ▾'));
+      drawerBtn.addEventListener('click', () => enterDrawer());
       led = el('div', 'crtd-led');
       const power = el('button', 'crtd-power');
       power.type = 'button';
       power.title = 'Step back from the desk';
       power.append(el('i'), el('span', '', 'POWER'));
       power.addEventListener('click', leave);
-      chin.append(dockBtn, led, power);
+      chin.append(dockBtn, drawerBtn, led, power);
 
       monitor.append(glass, chin);
       root.append(monitor);
       host.appendChild(root);
+      mountHost = host;
       document.body.classList.add('crt-desk-open');
       // Off the glass the screen's arrow waits at its nearest edge.
       unpark = parkCrtCursor(screen);
@@ -505,10 +760,18 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('resize', onResize);
       watchPhone();
+      // The webcam put on or taken off (here, or by someone else in the room):
+      // the rail's VIDEO follows, and VIDEO CHAT redraws itself.
+      unwatchGear = subscribeDeskGear(() => {
+        if (root) renderRail();
+      });
       if (!docked) focusInside(railBtns.get(app));
     },
 
     unmount(): void {
+      leaveDrawer();
+      unwatchGear?.();
+      unwatchGear = null;
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
       phoneWatch?.disconnect();
@@ -518,8 +781,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       const leaving = root;
       root = null;
       if (docked) undockPhone();
-      mapsApp?.unmount();
-      mapsApp = null;
+      unmountApps();
+      deps.handle?.setCameraLive(false);
       deps.handle?.setApp(null);
       deps.handle?.setDocked(false);
       leaving?.remove();
@@ -528,6 +791,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       unpark?.();
       unpark = null;
       content = null;
+      mountHost = null;
       railBtns.clear();
     },
 
