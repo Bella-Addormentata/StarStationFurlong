@@ -84,6 +84,17 @@ describe('the phone\'s plans', () => {
     expect(listPlans()[0]!.id).toBe(`n${PLANS_MAX + 2}`);
   });
 
+  it('builds each change on what storage holds now, so another tab\'s plans are kept', () => {
+    savePlan(plan({ id: 'here' }));
+    // Another tab of the game saves one of its own…
+    store.set('ssf-flight-plans', JSON.stringify([plan({ id: 'there' }), plan({ id: 'here' })]));
+    expect(hasPlan('there')).toBe(true);
+    // …and this tab's next save and delete keep it.
+    savePlan(plan({ id: 'here-2' }));
+    removePlan('here');
+    expect(listPlans().map((p) => p.id)).toEqual(['here-2', 'there']);
+  });
+
   it('removes one, tells its listeners, and skips junk in storage', () => {
     let changes = 0;
     onPlansChange(() => { changes++; });

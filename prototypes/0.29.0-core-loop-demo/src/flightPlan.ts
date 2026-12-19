@@ -126,17 +126,31 @@ let memory: FlightPlan[] | null = null;
 let lasting = true;
 const listeners = new Set<() => void>();
 
-function read(): FlightPlan[] {
-  if (memory) return memory;
+/** The plans as storage holds them now, or null with no storage to read. */
+function fromStorage(): FlightPlan[] | null {
+  const store = globalThis.localStorage;
+  if (!store) return null;
   let raw: unknown = null;
   try {
-    raw = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? 'null');
+    raw = JSON.parse(store.getItem(STORAGE_KEY) ?? 'null');
   } catch {
     raw = null;
   }
   const list = Array.isArray(raw) ? raw.map(parseFlightPlan).filter((p): p is FlightPlan => p !== null) : [];
-  memory = list.slice(0, PLANS_MAX);
-  return memory;
+  return list.slice(0, PLANS_MAX);
+}
+
+/** The phone's plans, read afresh from storage each time: another tab of the
+ *  game may have saved or deleted one, and a save here builds on what is
+ *  there now, never on an old copy (which would wipe that tab's change).
+ *  Only while the last write could not reach storage does this tab's own
+ *  list stand. */
+function read(): FlightPlan[] {
+  if (lasting || !memory) {
+    const stored = fromStorage();
+    if (stored) memory = stored;
+  }
+  return memory ?? [];
 }
 
 function write(list: FlightPlan[]): void {
@@ -147,9 +161,24 @@ function write(list: FlightPlan[]): void {
   } catch {
     lasting = false;
   }
+  tell();
+}
+
+function tell(): void {
   for (const cb of [...listeners]) {
     try { cb(); } catch { /* a listener's own trouble */ }
   }
+}
+
+/** Another tab's change reaches this one's listeners (the PLANS app, chat
+ *  cards) through the browser's storage event. */
+let watchingTabs = false;
+function watchOtherTabs(): void {
+  if (watchingTabs || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  watchingTabs = true;
+  window.addEventListener('storage', (e: StorageEvent) => {
+    if (e.key === STORAGE_KEY || e.key === null) tell();
+  });
 }
 
 /** The plans on the phone, newest first. */
@@ -185,6 +214,7 @@ export function plansAreLasting(): boolean {
 
 /** Called after every change to the phone's plans; returns a stop. */
 export function onPlansChange(cb: () => void): () => void {
+  watchOtherTabs();
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
