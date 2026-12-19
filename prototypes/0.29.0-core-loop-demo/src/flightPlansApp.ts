@@ -233,14 +233,38 @@ export function wirePlanCardKeys(log: HTMLElement, input: HTMLInputElement): voi
     const next = at < 0 ? list.length - 1 : Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1));
     if (list[next]) go(list[next]!);
   });
-  log.addEventListener('click', (e) => {
-    const t = e.target as HTMLElement;
-    if (!t.classList?.contains('chat-plan-save')) return;
-    // Saved, the button is disabled and lets go of the keys: back to the line.
-    queueMicrotask(() => {
-      if (document.activeElement === document.body || document.activeElement === t) input.focus({ preventScroll: true });
-    });
-  });
+  // Capture: the button's own click stops there. Saved, it is disabled and
+  // lets go of the keys: back to the line, once the click is done.
+  log.addEventListener(
+    'click',
+    (e) => {
+      const t = e.target as HTMLElement;
+      if (!t.classList?.contains('chat-plan-save')) return;
+      setTimeout(() => {
+        if (document.activeElement === document.body || document.activeElement === t) input.focus({ preventScroll: true });
+      }, 0);
+    },
+    true,
+  );
+}
+
+/** Which card's SAVE TO PHONE has the keys in the chat log, taken before the
+ *  log is drawn again (main.ts draws it afresh on every message). `restore`
+ *  gives the keys to that card's new button, or to the chat line when the
+ *  card is gone or saved. */
+export function holdPlanCardFocus(log: HTMLElement): { restore(input: HTMLElement | null): void } {
+  const had = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null);
+  const id = had && log.contains(had) && had.classList.contains('chat-plan-save') ? (had.dataset.planId ?? '') : null;
+  return {
+    restore(input) {
+      if (id === null) return;
+      const again = [...log.querySelectorAll<HTMLButtonElement>('button.chat-plan-save:not([disabled])')]
+        .filter((b) => b.dataset.planId === id)
+        .pop();
+      (again ?? input)?.focus({ preventScroll: true });
+      again?.scrollIntoView({ block: 'nearest' });
+    },
+  };
 }
 
 /** A card's SAVE TO PHONE as the phone stands: SAVED while it holds the plan. */
