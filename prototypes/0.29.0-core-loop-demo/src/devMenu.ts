@@ -123,6 +123,7 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'corkboard': '📌 CORKBOARD (WALL)',
   'notice-case': '🔒 NOTICE CASE (WALL, OWNER POSTS)',
   'chalkboard': '🖍 CHALKBOARD (WALL)',
+  'computer-desk': '🖥 RETRO COMPUTER DESK',
   'air-hockey-table': '🏒 AIR HOCKEY TABLE',
   'alligators-table': '🐊 INSATIABLE ALLIGATORS',
   'smiley-bouquet': '😊 SMILEY BOUQUET',

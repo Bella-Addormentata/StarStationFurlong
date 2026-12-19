@@ -34,7 +34,7 @@ function freshSinks(): FurnitureHandleSinks {
     alligatorsVisuals: new Map(),
     casinoTableVisuals: new Map(),
     faucetDishes: new Map(),
-    chalkboards: new Map(),
+    chalkboards: new Map(), crtDesks: new Map(),
   };
 }
 
@@ -69,6 +69,7 @@ describe('registerFurnitureHandles — filing', () => {
     const casino = handle('casino');
     const dish = handle('dish');
     const chalk = handle('chalk');
+    const desk = handle('desk');
     const holo = handle('holo');
     const ring = carrier({ holoSpin: 1.5 });
 
@@ -87,6 +88,7 @@ describe('registerFurnitureHandles — filing', () => {
     registerFurnitureHandles(sinks, ITEM, carrier({ casinoTable: casino }));
     registerFurnitureHandles(sinks, ITEM, carrier({ faucetDish: dish }));
     registerFurnitureHandles(sinks, ITEM, carrier({ chalkboard: chalk }));
+    registerFurnitureHandles(sinks, ITEM, carrier({ crtDesk: desk }));
 
     expect(sinks.wallScreens.get(ITEM)).toBe(screen);
     expect(sinks.holoSpinners).toHaveLength(1);
@@ -105,6 +107,7 @@ describe('registerFurnitureHandles — filing', () => {
     expect(sinks.casinoTableVisuals.get(ITEM)).toBe(casino);
     expect(sinks.faucetDishes.get(ITEM)).toBe(dish);
     expect(sinks.chalkboards.get(ITEM)).toBe(chalk);
+    expect(sinks.crtDesks.get(ITEM)).toBe(desk);
     // Exactly one entry per sink — nothing filed twice or into a neighbour.
     expect([
       sinks.wallScreens.size,
@@ -122,7 +125,8 @@ describe('registerFurnitureHandles — filing', () => {
       sinks.casinoTableVisuals.size,
       sinks.faucetDishes.size,
       sinks.chalkboards.size,
-    ]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+      sinks.crtDesks.size,
+    ]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
   });
 
   it('files every kind one carrier mesh carries', () => {
@@ -142,6 +146,7 @@ describe('registerFurnitureHandles — filing', () => {
       casinoTable: handle('c'),
       faucetDish: handle('d'),
       chalkboard: handle('k'),
+      crtDesk: handle('r'),
     });
     registerFurnitureHandles(sinks, ITEM, all);
     expect(sinks.wallScreens.get(ITEM)).toBe(all.userData.wallScreen);
@@ -159,6 +164,7 @@ describe('registerFurnitureHandles — filing', () => {
     expect(sinks.casinoTableVisuals.get(ITEM)).toBe(all.userData.casinoTable);
     expect(sinks.faucetDishes.get(ITEM)).toBe(all.userData.faucetDish);
     expect(sinks.chalkboards.get(ITEM)).toBe(all.userData.chalkboard);
+    expect(sinks.crtDesks.get(ITEM)).toBe(all.userData.crtDesk);
   });
 
   it('files nothing for a mesh without handles (unrelated userData included)', () => {
@@ -224,7 +230,7 @@ describe('registerFurnitureHandles — one list', () => {
    * key without a leading dot, e.g. "tagged userData.holoSpin", doesn't match.)
    */
   const HANDLE_READ =
-    /\.userData\.(wallScreen|holoSpin|trunkLid|gameTableTop|cloneVat|slotMachineVisual|coinPusherVisual|airHockey|tvScreen|arcadeScreen|arcadeCabinet|alligators|casinoTable|faucetDish|chalkboard)\b/;
+    /\.userData\.(wallScreen|holoSpin|trunkLid|gameTableTop|cloneVat|slotMachineVisual|coinPusherVisual|airHockey|tvScreen|arcadeScreen|arcadeCabinet|alligators|casinoTable|faucetDish|chalkboard|crtDesk)\b/;
 
   it('both registration paths call the helper and keep no private copy of the list (#117)', () => {
     for (const [name, text] of [['world.ts', world], ['devMenu.ts', devMenu]] as const) {

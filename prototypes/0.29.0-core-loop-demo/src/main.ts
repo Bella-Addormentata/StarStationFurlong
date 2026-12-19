@@ -282,6 +282,7 @@ import { aimTvRemote, focusTvApp, renderTvPhoneApp, resolveArchiveFile, tvHasSom
 import { closeTvTheatre, openTvTheatre, setTvPictureOpener, setTvRemoteOpener, setTvTheatreDeps } from "./tvTheatre";
 import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
+import { setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
 import { forgetMediaConsent, setNodeMediaOrigin, setOwnMediaOrigins } from "./tvConsent";
@@ -10030,6 +10031,24 @@ function setupSpacePhoneOverlay() {
       }
     }
   };
+
+  // 📱🖥 The retro computer desk's dock (phoneDock.ts): docking brings the
+  // phone up on its home screen, and taking it out puts it away as Tab does.
+  setPhoneDockHost({
+    open: () => {
+      if (!container) return;
+      if (roomEdit.isEditModeActive() && !container.classList.contains("active")) return;
+      if (isAiming()) stopAiming();
+      if (isViewfinding()) stopViewfinder();
+      closeMiniChat();
+      if (tipIndicator) removeTipIndicator();
+      container.classList.add("active");
+      showPhoneView("home");
+    },
+    close: () => {
+      if (container?.classList.contains("active")) togglePhone();
+    },
+  });
 
   if (container) {
     const bezel = document.getElementById("phone-bezel");

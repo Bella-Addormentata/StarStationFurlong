@@ -1,0 +1,464 @@
+/**
+ * 🖥 The retro computer desk's terminal (Dorkmo 2026-12-19): "a retro CRT
+ * look with an orangeish theme … a phone dock to access phone info on the
+ * large screen. Full screen apps will eventually include video chat, market
+ * trading and chat rooms. Should have a pixelated vibe."
+ *
+ * Stepping up to the desk brings the monitor up full screen over the focus
+ * view: a cream CRT whose curved amber screen runs FURLONG-DOS in the desk's
+ * own pixel font (pixelFont.ts, as a web font through pixelWebFont.ts), with
+ * scanlines, glow and a vignette; on its chin three knobs, the phone dock, a
+ * red dot-matrix readout and the power button.
+ *
+ * Apps run full screen, one at a time, picked from the rail on the left
+ * (CRT_DESK_APPS in crtDeskBuild.ts). PHONE LINK is the dock's: dock the
+ * SpacePhone and the phone itself, every app on it, comes up on the big
+ * screen (phoneDock.ts). VIDEO CHAT, MARKET and CHAT ROOMS have their places
+ * and say they are not installed yet; each is one entry in CRT_DESK_APPS and
+ * one mount below when it comes.
+ *
+ * Keys: Esc on the docked phone's home screen takes the phone out; Esc with
+ * no phone in the dock steps back from the desk, as at every device. Tab
+ * puts the phone away as always, which takes it out of the dock.
+ */
+
+import type { DeviceUI } from './devices';
+import { deviceFocus } from './deviceFocus';
+import { CRT_DESK_APPS, type CrtDeskHandle } from './crtDeskBuild';
+import { AMBER, crtClock } from './crtDeskScreen';
+import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
+import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
+import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undockPhone } from './phoneDock';
+import { isFormFieldTarget } from './typingFocus';
+
+export interface CrtDeskUIDeps {
+  itemId: string;
+  /** The desk's 3D piece: its tube shows the app, its dock the phone. */
+  handle: CrtDeskHandle | null;
+}
+
+// ── Styles ───────────────────────────────────────────────────────────────────
+
+const STYLE_ID = 'crt-desk-styles';
+const FONT = `'${PIXEL_FONT_FAMILY}', 'SF Mono', Monaco, Consolas, monospace`;
+
+/** The scanlines and the phosphor glow, shared by the screen and the docked phone. */
+const SCANLINES = 'repeating-linear-gradient(to bottom, rgba(0,0,0,0.24) 0px, rgba(0,0,0,0.24) 1px, transparent 1px, transparent 3px)';
+
+const CSS = `
+.crtd { position: fixed; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 45%, rgba(10,6,3,0.35) 0%, rgba(6,4,2,0.82) 70%);
+  font-family: ${FONT}; font-size: 20px; line-height: 1; user-select: none; }
+.crtd * { box-sizing: border-box; }
+.crtd-monitor { position: relative; display: flex; flex-direction: column;
+  width: min(97vw, calc(95vh * 1.45)); height: min(95vh, calc(97vw / 1.45));
+  padding: 1.6% 2.2% 0; border-radius: 28px 28px 20px 20px;
+  background: linear-gradient(180deg, #e6dcc1 0%, #d8ceb2 55%, #c6bb9d 100%);
+  box-shadow: inset 0 3px 0 #f4ecd6, inset 0 -8px 0 #a99e80, inset 6px 0 0 #ddd3b8, inset -6px 0 0 #b9ae90, 0 30px 90px rgba(0,0,0,0.65); }
+.crtd-glass { flex: 1; min-height: 0; padding: 14px; border-radius: 34px / 40px;
+  background: #0a0502; box-shadow: inset 0 0 0 5px #b3a88a, inset 0 0 0 9px #8f856a, inset 0 0 40px #000; }
+.crtd-screen { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 26px / 32px; color: ${AMBER.hot};
+  background: radial-gradient(ellipse at 50% 42%, #331a06 0%, #1d0e03 58%, #0d0601 100%);
+  text-shadow: 0 0 6px rgba(255,140,40,0.55), 0 0 1px rgba(255,190,110,0.8); }
+.crtd-screen::before { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 5; background: ${SCANLINES}; }
+.crtd-screen::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 6;
+  background: radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(0,0,0,0.6) 100%),
+    linear-gradient(155deg, rgba(255,240,210,0.07) 0%, transparent 35%);
+  animation: crtd-flicker 4s steps(40) infinite; }
+@keyframes crtd-flicker { 0%, 100% { opacity: 1; } 47% { opacity: 0.94; } 50% { opacity: 1; } 73% { opacity: 0.97; } }
+.crtd-bar { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 14px; flex: none;
+  background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
+.crtd-body { flex: 1; min-height: 0; display: flex; }
+.crtd-rail { width: 104px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 8px;
+  border-right: 2px solid ${AMBER.dim}; }
+.crtd-app-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 2px 6px;
+  background: transparent; border: 2px solid transparent; color: ${AMBER.hot}; font: inherit; cursor: pointer; text-shadow: inherit; }
+.crtd-app-btn:hover, .crtd-app-btn:focus-visible { border-color: ${AMBER.mid}; outline: none; }
+.crtd-app-btn.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
+.crtd-app-btn.later { color: ${AMBER.mid}; }
+.crtd-app-btn img { width: 48px; height: 48px; image-rendering: pixelated; }
+.crtd-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px; }
+.crtd-window { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 2px solid ${AMBER.mid}; background: rgba(18,8,1,0.55); }
+.crtd-title { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 6px 0 10px; flex: none;
+  background: ${AMBER.mid}; color: ${AMBER.black}; text-shadow: none; }
+.crtd-boxes { display: flex; gap: 6px; }
+.crtd-box { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; padding: 0;
+  border: 2px solid ${AMBER.black}; background: ${AMBER.hot}; color: ${AMBER.black}; font: inherit; font-size: 20px; cursor: default; }
+.crtd-box.close { cursor: pointer; }
+.crtd-content { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 20px; }
+.crtd-content.slot { padding: 0; overflow: hidden; }
+.crtd-status { display: flex; align-items: center; gap: 28px; height: 30px; padding: 0 14px; flex: none;
+  border-top: 2px solid ${AMBER.dim}; color: ${AMBER.mid}; }
+.crtd-status b { color: ${AMBER.hot}; font-weight: normal; }
+.crtd-btn { font: inherit; font-size: 20px; padding: 8px 14px; cursor: pointer; background: transparent;
+  color: ${AMBER.white}; border: 2px solid ${AMBER.hot}; text-shadow: inherit; }
+.crtd-btn:hover, .crtd-btn:focus-visible { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; outline: none; }
+.crtd-big { font-size: 40px; color: ${AMBER.white}; }
+.crtd-dim { color: ${AMBER.mid}; }
+.crtd-p { line-height: 1.5; max-width: 36em; }
+.crtd-blink { animation: crtd-blink 1s steps(1) infinite; }
+@keyframes crtd-blink { 50% { opacity: 0; } }
+.crtd-phone { display: flex; gap: 36px; align-items: center; height: 100%; padding: 10px 20px; }
+.crtd-phone img { width: 144px; height: 240px; image-rendering: pixelated; flex: none; }
+.crtd-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.crtd-later { display: flex; flex-direction: column; gap: 20px; align-items: flex-start; padding: 10px 20px; }
+.crtd-later img { width: 96px; height: 96px; image-rendering: pixelated; }
+.crtd-chin { flex: none; height: 9%; min-height: 54px; display: flex; align-items: center; gap: 2.4%; padding: 0 3% 0 4%; }
+.crtd-knob { width: 34px; height: 34px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 38% 35%, #f1e9d3 0%, #cfc5a8 45%, #9e9478 100%);
+  box-shadow: 0 2px 3px rgba(0,0,0,0.35), inset 0 -2px 2px rgba(0,0,0,0.2); position: relative; }
+.crtd-knob::after { content: ''; position: absolute; left: 15px; top: 4px; width: 4px; height: 12px; background: #6b6250; }
+.crtd-dock { display: flex; align-items: center; gap: 10px; padding: 6px 12px; cursor: pointer; font: inherit; font-size: 10px;
+  color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
+.crtd-dock:hover, .crtd-dock:focus-visible { border-color: #6b6250; outline: none; }
+.crtd-slot { position: relative; width: 70px; height: 14px; border-radius: 3px; background: #0b0b0c; box-shadow: inset 0 2px 3px #000; }
+.crtd-slot .ph { position: absolute; left: 13px; bottom: 6px; width: 44px; height: 30px; border-radius: 4px 4px 0 0;
+  background: #24272c; border: 2px solid #3a3e44; display: none; }
+.crtd-slot .ph::after { content: ''; position: absolute; inset: 3px 4px 4px; background: #f29a2e; box-shadow: 0 0 8px #f29a2e; }
+.crtd-dock.in .crtd-slot .ph { display: block; }
+.crtd-lamp { width: 8px; height: 8px; border-radius: 50%; background: #ff2a10; box-shadow: 0 0 6px #ff2a10; }
+.crtd-dock.in .crtd-lamp { background: #3cff50; box-shadow: 0 0 6px #3cff50; }
+.crtd-led { margin-left: auto; padding: 6px 10px; border-radius: 4px; background: #1a0202; border: 3px solid #2d241f;
+  color: #ff3a1c; font-size: 20px; line-height: 1.1; text-shadow: 0 0 6px rgba(255,50,20,0.8); white-space: pre; }
+.crtd-power { display: flex; align-items: center; gap: 8px; font: inherit; font-size: 10px; color: #5b523f; cursor: pointer;
+  background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; padding: 8px 10px; }
+.crtd-power:hover, .crtd-power:focus-visible { border-color: #6b6250; outline: none; }
+.crtd-power i { width: 10px; height: 10px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 8px #ff8a20; }
+
+/* 📱 The SpacePhone in the dock (phoneDock.ts): the phone itself over the
+   PHONE LINK window, scaled by a whole number, in the tube's amber and the
+   desk's pixel font. Its own bezel stays in the dock. */
+#spacephone-container.docked {
+  position: fixed; left: var(--dock-x); top: var(--dock-y); right: auto; bottom: auto;
+  width: var(--dock-w); height: var(--dock-h);
+  transform: scale(var(--dock-scale)); transform-origin: 0 0;
+  border: 0; border-radius: 0; box-shadow: none; background: #120801;
+  transition: none; backdrop-filter: none;
+  filter: sepia(1) saturate(2.4) hue-rotate(-12deg) brightness(1.08) contrast(1.06);
+}
+#spacephone-container.docked.dock-hidden { visibility: hidden; }
+#spacephone-container.docked #phone-bezel { display: none; }
+#spacephone-container.docked, #spacephone-container.docked * {
+  font-family: ${FONT} !important; letter-spacing: 0 !important; }
+#spacephone-container.docked #phone-screen, #spacephone-container.docked #phone-screen * { font-size: 10px !important; line-height: 1.2 !important; }
+#spacephone-container.docked #phone-app-title { font-size: 20px !important; line-height: 1 !important; }
+#spacephone-container.docked #phone-screen .phone-app-tile-icon { font-size: 30px !important; }
+#spacephone-container.docked #phone-app-grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
+#spacephone-container.docked .phone-app-tile { aspect-ratio: 3 / 2; }
+/* At the desk the phone lives in the dock: no sliver of it below the
+   monitor, and the room's own controls wait behind it. */
+body.crt-desk-open #spacephone-container:not(.docked),
+body.crt-desk-open #phone-tip-indicator,
+body.crt-desk-open #camera-rotate-hud,
+body.crt-desk-open #dev-menu-btn { visibility: hidden; }
+#spacephone-container.docked::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 10;
+  background: ${SCANLINES.replace(/1px/g, '0.5px').replace(/3px/g, '1.5px')}; }
+`;
+
+function ensureStyles(): void {
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = CSS;
+  document.head.appendChild(style);
+}
+
+/** An icon as an image (one pixel per cell; CSS scales it up crisp). */
+const iconUrls = new Map<string, string>();
+function iconUrl(ic: PixelIcon, color: string): string {
+  const key = `${ic.rows.join('')}|${color}`;
+  const hit = iconUrls.get(key);
+  if (hit) return hit;
+  const cv = document.createElement('canvas');
+  cv.width = ic.w;
+  cv.height = ic.h;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return '';
+  drawPixelIcon(ctx, ic, 0, 0, color);
+  const url = cv.toDataURL('image/png');
+  iconUrls.set(key, url);
+  return url;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+// ── The terminal ─────────────────────────────────────────────────────────────
+
+export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
+  let root: HTMLDivElement | null = null;
+  let content: HTMLDivElement | null = null;
+  let titleText: HTMLSpanElement | null = null;
+  let statusDock: HTMLElement | null = null;
+  let dockBtn: HTMLButtonElement | null = null;
+  let led: HTMLDivElement | null = null;
+  let clockEl: HTMLSpanElement | null = null;
+  const railBtns = new Map<string, HTMLButtonElement>();
+  let app = 'phone';
+  let docked = false;
+  let clock = '';
+
+  const leave = () => deviceFocus.release();
+
+  const paintLed = () => {
+    if (led) led.textContent = `${docked ? 'PHONE DOCKED' : 'DOCK EMPTY  '}\nSYS OK ${clock}`;
+  };
+
+  const showDock = () => {
+    dockBtn?.classList.toggle('in', docked);
+    if (dockBtn) dockBtn.setAttribute('aria-label', docked ? 'Take the phone out of the dock' : 'Dock your phone');
+    if (statusDock) statusDock.textContent = docked ? 'DOCK ■ PHONE IN' : 'DOCK □ EMPTY';
+    deps.handle?.setDocked(docked);
+    paintLed();
+  };
+
+  const onUndocked = () => {
+    docked = false;
+    showDock();
+    if (app === 'phone') renderApp();
+  };
+
+  const dock = () => {
+    if (docked || !content) return;
+    if (app !== 'phone') { app = 'phone'; renderApp(); }
+    const slot = content;
+    slot.classList.add('slot');
+    slot.replaceChildren();
+    docked = dockPhone(slot, onUndocked);
+    showDock();
+    renderApp();
+  };
+
+  const eject = () => {
+    if (docked) undockPhone();
+  };
+
+  const renderPhoneLink = (c: HTMLDivElement) => {
+    if (docked) {
+      // The phone is over this slot; leave it empty.
+      c.classList.add('slot');
+      setDockedPhoneHidden(false);
+      placeDockedPhone();
+      return;
+    }
+    c.classList.remove('slot');
+    const wrap = el('div', 'crtd-phone');
+    const art = el('img');
+    art.src = iconUrl(PIXEL_PHONE_ART, AMBER.hot);
+    art.alt = '';
+    const col = el('div', 'crtd-col');
+    col.append(
+      el('div', 'crtd-big', 'NO PHONE IN THE DOCK'),
+      el('div', 'crtd-p', 'Dock your SpacePhone and the phone itself comes up here on the big screen: chat, contacts, bank, access, ventures, settings, camera and tools.'),
+    );
+    const btn = el('button', 'crtd-btn', '▸ DOCK PHONE');
+    btn.type = 'button';
+    btn.addEventListener('click', dock);
+    const hint = el('div', 'crtd-p crtd-dim', 'The dock under the screen works too. ⏏ or TAB takes it out again.');
+    col.append(btn, hint);
+    wrap.append(art, col);
+    c.append(wrap);
+  };
+
+  const renderLater = (c: HTMLDivElement, a: (typeof CRT_DESK_APPS)[number]) => {
+    c.classList.remove('slot');
+    const wrap = el('div', 'crtd-later');
+    const img = el('img');
+    img.src = iconUrl(PIXEL_ICONS[a.icon], AMBER.hot);
+    img.alt = '';
+    const note = el('div', 'crtd-big');
+    note.append(document.createTextNode('NOT INSTALLED YET'), el('span', 'crtd-blink', '_'));
+    wrap.append(
+      img,
+      el('div', 'crtd-big', a.title),
+      el('div', 'crtd-p', a.blurb),
+      note,
+      el('div', 'crtd-p crtd-dim', 'This desk keeps its place on the rail. It comes in a later update.'),
+    );
+    c.append(wrap);
+  };
+
+  function renderApp(): void {
+    if (!content) return;
+    const a = CRT_DESK_APPS.find((x) => x.id === app) ?? CRT_DESK_APPS[0]!;
+    if (titleText) titleText.textContent = `${a.title}${a.id === 'phone' && docked ? ' · DOCKED' : ''}`;
+    for (const [id, b] of railBtns) {
+      b.classList.toggle('on', id === app);
+      const img = b.querySelector('img');
+      const def = CRT_DESK_APPS.find((x) => x.id === id)!;
+      if (img) img.src = iconUrl(PIXEL_ICONS[def.icon], id === app ? AMBER.black : def.installed ? AMBER.hot : AMBER.mid);
+    }
+    content.replaceChildren();
+    if (a.id !== 'phone') setDockedPhoneHidden(true);
+    if (a.id === 'phone') renderPhoneLink(content);
+    else renderLater(content, a);
+    deps.handle?.setApp(app);
+  }
+
+  const pick = (id: string) => {
+    if (id === app) return;
+    app = id;
+    renderApp();
+  };
+
+  /** Esc: the docked phone's home screen takes the phone out; an app other
+   *  than PHONE LINK goes back to it; otherwise the desk lets go as usual. */
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !root) return;
+    const target = e.target as HTMLElement | null;
+    if (target && isFormFieldTarget(target)) return;
+    if (docked && app === 'phone') {
+      const home = document.getElementById('phone-home-screen');
+      if (!home?.classList.contains('active')) return; // the phone's own Esc goes home first
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      eject();
+      return;
+    }
+    if (app !== 'phone') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      pick('phone');
+    }
+  };
+
+  const onResize = () => placeDockedPhone();
+
+  /** At the desk the phone lives in the dock: brought up by Tab or any of
+   *  its own paths, it goes straight in. (Taking it out puts it away, so this
+   *  never fights an eject.) */
+  let phoneWatch: MutationObserver | null = null;
+  const watchPhone = () => {
+    const phone = document.getElementById('spacephone-container');
+    if (!phone) return;
+    phoneWatch = new MutationObserver(() => {
+      if (root && !docked && phone.classList.contains('active') && !phone.classList.contains('docked')) dock();
+    });
+    phoneWatch.observe(phone, { attributes: true, attributeFilter: ['class'] });
+  };
+
+  return {
+    mount(host: HTMLElement): void {
+      ensureStyles();
+      void ensurePixelWebFont();
+      clock = crtClock(new Date());
+      root = el('div', 'crtd');
+      root.id = 'crt-desk-terminal';
+      root.setAttribute('role', 'dialog');
+      root.setAttribute('aria-label', 'Retro computer desk');
+      // The world never sees a click on the monitor.
+      for (const type of ['pointerdown', 'mousedown', 'click', 'wheel'] as const) {
+        root.addEventListener(type, (e) => e.stopPropagation());
+      }
+      // A click in the room around the monitor steps back, as at every device.
+      root.addEventListener('click', (e) => { if (e.target === root) leave(); });
+
+      const monitor = el('div', 'crtd-monitor');
+      const glass = el('div', 'crtd-glass');
+      const screen = el('div', 'crtd-screen');
+
+      const bar = el('div', 'crtd-bar');
+      bar.append(el('span', '', '■ FURLONG-DOS 3.1 · DESK TERMINAL'));
+      clockEl = el('span', '', clock);
+      bar.append(clockEl);
+
+      const body = el('div', 'crtd-body');
+      const rail = el('nav', 'crtd-rail');
+      rail.setAttribute('aria-label', 'Apps');
+      for (const a of CRT_DESK_APPS) {
+        const b = el('button', `crtd-app-btn${a.installed ? '' : ' later'}`);
+        b.type = 'button';
+        b.title = a.installed ? a.title : `${a.title} · not installed yet`;
+        const img = el('img');
+        img.alt = '';
+        b.append(img, el('span', '', a.label));
+        b.addEventListener('click', () => pick(a.id));
+        railBtns.set(a.id, b);
+        rail.append(b);
+      }
+      const main = el('div', 'crtd-main');
+      const win = el('div', 'crtd-window');
+      const title = el('div', 'crtd-title');
+      titleText = el('span');
+      const boxes = el('div', 'crtd-boxes');
+      boxes.append(el('span', 'crtd-box', '_'), el('span', 'crtd-box', '□'));
+      const close = el('button', 'crtd-box close', '×');
+      close.type = 'button';
+      close.title = 'Step back from the desk';
+      close.addEventListener('click', leave);
+      boxes.append(close);
+      title.append(titleText, boxes);
+      content = el('div', 'crtd-content');
+      win.append(title, content);
+      main.append(win);
+      body.append(rail, main);
+
+      const status = el('div', 'crtd-status');
+      statusDock = el('b');
+      status.append(statusDock, el('span', '', 'TAB PHONE IN/OUT'), el('span', '', 'ESC BACK'));
+
+      screen.append(bar, body, status);
+      glass.append(screen);
+
+      const chin = el('div', 'crtd-chin');
+      for (let i = 0; i < 3; i++) chin.append(el('div', 'crtd-knob'));
+      dockBtn = el('button', 'crtd-dock');
+      dockBtn.type = 'button';
+      const slot = el('div', 'crtd-slot');
+      slot.append(el('div', 'ph'));
+      dockBtn.append(el('span', 'crtd-lamp'), slot, el('span', '', 'DOCK ⏏'));
+      dockBtn.addEventListener('click', () => (docked ? eject() : dock()));
+      led = el('div', 'crtd-led');
+      const power = el('button', 'crtd-power');
+      power.type = 'button';
+      power.title = 'Step back from the desk';
+      power.append(el('i'), el('span', '', 'POWER'));
+      power.addEventListener('click', leave);
+      chin.append(dockBtn, led, power);
+
+      monitor.append(glass, chin);
+      root.append(monitor);
+      host.appendChild(root);
+      document.body.classList.add('crt-desk-open');
+
+      docked = isPhoneDocked();
+      showDock();
+      renderApp();
+      window.addEventListener('keydown', onKey, true);
+      window.addEventListener('resize', onResize);
+      watchPhone();
+    },
+
+    unmount(): void {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
+      phoneWatch?.disconnect();
+      phoneWatch = null;
+      // Leaving the desk takes the phone with you.
+      if (docked) undockPhone();
+      deps.handle?.setApp(null);
+      deps.handle?.setDocked(false);
+      root?.remove();
+      root = null;
+      document.body.classList.remove('crt-desk-open');
+      content = null;
+      railBtns.clear();
+    },
+
+    update(): void {
+      const now = crtClock(new Date());
+      if (now !== clock) {
+        clock = now;
+        if (clockEl) clockEl.textContent = clock;
+        paintLed();
+      }
+      // The monitor eases with the window; keep the phone on its slot.
+      if (docked) placeDockedPhone();
+    },
+  };
+}
