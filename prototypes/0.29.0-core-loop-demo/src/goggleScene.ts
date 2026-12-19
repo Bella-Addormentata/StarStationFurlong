@@ -224,11 +224,33 @@ export function buildPlanetGrid(radiusKm: number): THREE.Group {
   const equator = new THREE.BufferGeometry();
   equator.setAttribute('position', new THREE.Float32BufferAttribute(circlePoints(radiusKm, 0, SEG * 2), 3));
   group.add(new THREE.LineSegments(equator, lineMaterial(GOGGLE_RED)));
-  // Under the lines, so it hides the far side without covering them.
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(radiusKm * 0.99, 96, 64), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+  // Under the lines, so it hides the far side without covering them: just
+  // deeper than a grid chord sags (R(1 − cos(π / SEG))), and as finely cut,
+  // so the far side shows only in a sliver at the very limb.
+  const ball = new THREE.Mesh(
+    new THREE.SphereGeometry(occluderRadius(radiusKm), SEG, SEG / 2),
+    new THREE.MeshBasicMaterial({ color: 0x000000 }),
+  );
   ball.name = 'goggleOccluder';
   group.add(ball);
   return group;
+}
+
+/** The black ball's radius under a planet grid: below the grid's chords
+ *  (which sag R(1 − cos(1°)) at 180 segments a circle) by a few times that,
+ *  far more than the far camera's depth resolution out to the limb. */
+export function occluderRadius(planetRadiusKm: number): number {
+  return planetRadiusKm * (1 - 6e-4);
+}
+
+/** The far scene's fog (km) for a viewer `radiusKm` from a planet's centre:
+ *  clear down to about half the altitude, black a little past twice the
+ *  distance to the horizon, so a high orbit sees its planet as a low one
+ *  does (about 200 to 5,000 km in low orbit). */
+export function farFog(planetRadiusKm: number, radiusKm: number): { near: number; far: number } {
+  const alt = Math.max(0, radiusKm - planetRadiusKm);
+  const horizon = Math.sqrt(Math.max(0, radiusKm * radiusKm - planetRadiusKm * planetRadiusKm));
+  return { near: Math.max(200, alt * 0.5), far: Math.max(5_000, horizon * 2.2) };
 }
 
 /** The planet's edge as seen from a point `distance` from its centre: the

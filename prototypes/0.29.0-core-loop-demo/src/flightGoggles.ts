@@ -32,7 +32,7 @@ import type { DeviceUI } from './devices';
 import { isShipReady } from './devices';
 import { readFarSource } from './farOrbitView';
 import type { FarSource } from './farOrbitView';
-import { readout, speedCap } from './freeFlight';
+import { propagate, readout, speedCap } from './freeFlight';
 import { freeStationsAround, resolvedFreePose } from './freeFlightPilot';
 import { stickKeysTaken } from './freeFlightStick';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
@@ -63,6 +63,7 @@ import {
   chasePose,
   craftExtent,
   disposeGroup,
+  farFog,
   headingOf,
   limbCircle,
   planetPoseIn,
@@ -497,16 +498,22 @@ class GoggleView {
     const source = this.source;
     let here: OrbitPoint | null = null;
     let velocity: FramePoint | null = null;
+    // Flown by hand: the pose now, read once a frame.
+    const pose = source?.mode === 'planet' && source.viewerFrom === 'free' ? resolvedFreePose(now) : null;
     if (source?.mode === 'planet') {
-      here = source.viewer(now);
-      const ahead = source.viewer(now + 250);
+      here = pose ? { radiusKm: pose.radiusKm, angle: pose.angle } : source.viewer(now);
+      // Flown by hand, a pure forecast of that pose: the viewer read ahead
+      // would move the shared coast cache past now, and the next read at
+      // now would coast all the way again from the record.
+      const ahead = pose
+        ? propagate(pose, now + 250, freeStationsAround(pose.planetId, now))
+        : source.viewer(now + 250);
       const a = toPlanetFrame(here);
       const b = toPlanetFrame(ahead);
       // km per 250 real ms → km per orbital second.
       const k = 1 / (0.25 * ORBIT_TIME_SCALE);
       velocity = velocityInCraftFrame(here, { x: (b.x - a.x) * k, y: 0, z: (b.z - a.z) * k });
     }
-    const pose = source?.mode === 'planet' ? resolvedFreePose(now) : null;
     const flownFree = !!pose && this.figures?.mode === 'free';
     // A station keeps its nose prograde (it is planet-locked); a ship flown
     // by hand points where its pilot turned it; a ship on a transfer along
@@ -584,6 +591,11 @@ class GoggleView {
 
     if (here && source?.mode === 'planet') {
       const p = planetPoseIn(here);
+      // The fog follows the orbit, so a high one still sees its planet.
+      const fog = this.farScene.fog as THREE.Fog;
+      const f = farFog(planetById(source.planetId).radiusKm, here.radiusKm);
+      fog.near = f.near;
+      fog.far = f.far;
       this.planetFrame.visible = true;
       this.planetFrame.position.set(p.x, 0, 0);
       this.planetFrame.rotation.y = p.rotY;

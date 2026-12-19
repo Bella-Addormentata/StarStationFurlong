@@ -17,9 +17,11 @@ import {
   buildStars,
   chasePose,
   craftExtent,
+  farFog,
   headingOf,
   limbCircle,
   lineDrawing,
+  occluderRadius,
   planetPoseIn,
   toCraftFrame,
   velocityInCraftFrame,
@@ -113,8 +115,16 @@ describe('the planet and sky', () => {
     const ball = planet.getObjectByName('goggleOccluder') as THREE.Mesh;
     expect(ball).toBeTruthy();
     const ballR = (ball.geometry as THREE.SphereGeometry).parameters.radius;
-    expect(ballR).toBeLessThan(R);
-    expect(ballR).toBeGreaterThan(R * 0.98);
+    expect(ballR).toBe(occluderRadius(R));
+    // Under every grid chord (sagging R(1 − cos 1°) at 180 segments a
+    // circle), yet within a few km of the surface: the far side's lines show
+    // only in a sliver at the very limb (under 0.2° from low orbit).
+    const sag = R * (1 - Math.cos(Math.PI / 180));
+    expect(R - ballR).toBeGreaterThan(sag * 3);
+    expect(R - ballR).toBeLessThan(5);
+    const D = R + 400;
+    const sliverDeg = (Math.asin(R / D) - Math.asin(ballR / D)) * 180 / Math.PI;
+    expect(sliverDeg).toBeLessThan(0.2);
     // Every grid point lies on the surface.
     const grid = planet.children.find((c) => (c as THREE.LineSegments).isLineSegments) as THREE.LineSegments;
     const pos = grid.geometry.getAttribute('position');
@@ -132,6 +142,19 @@ describe('the planet and sky', () => {
     // From 400 km up the edge is ~2,300 km off and the globe ~70° wide each way.
     expect(Math.hypot(6771 - limb.along, limb.radius)).toBeCloseTo(Math.sqrt(6771 ** 2 - 6371 ** 2), 3);
     expect(Math.asin(limb.radius / Math.hypot(6771 - limb.along, limb.radius)) * 180 / Math.PI).toBeCloseTo(70.2, 0);
+  });
+
+  it('fogs the far scene by the orbit, so a high one still sees its planet', () => {
+    const R = 6371;
+    const low = farFog(R, R + 400);
+    expect(low.near).toBe(200);
+    expect(low.far).toBeGreaterThan(5_000);
+    expect(low.far).toBeLessThan(5_200);
+    // From 30,000 km up the nearest ground and the horizon are both in the fog's range.
+    const D = R + 30_000;
+    const high = farFog(R, D);
+    expect(high.near).toBeLessThan(30_000);
+    expect(high.far).toBeGreaterThan(Math.sqrt(D * D - R * R) * 2);
   });
 
   it('puts the same stars up every time', () => {
