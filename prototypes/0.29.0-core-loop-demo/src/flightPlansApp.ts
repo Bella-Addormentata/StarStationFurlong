@@ -12,6 +12,7 @@
  * and Space press one.
  */
 
+import { isFlightKey } from './freeFlightStick';
 import {
   PLANS_MAX,
   hasPlan,
@@ -106,6 +107,10 @@ function paint(host: HTMLElement): void {
       }
     });
     del.dataset.planKey = `delete:${p.id}`;
+    // A key held down repeats its click: the second press must be a new one.
+    del.addEventListener('keydown', (e) => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+    });
     row.append(share, del);
     card.append(row);
     host.append(card);
@@ -116,10 +121,35 @@ function paint(host: HTMLElement): void {
   }
 }
 
+/** PLANS is on screen: its view is up and the phone is out. */
+function plansOnScreen(host: HTMLElement): boolean {
+  if (!host.classList.contains('active')) return false;
+  const phone = host.closest<HTMLElement>('#spacephone-container');
+  return !phone || phone.classList.contains('active');
+}
+
 function wire(host: HTMLElement): void {
   if (wiredHost === host) return;
   wiredHost = host;
   host.setAttribute('tabindex', '-1'); // focusable by script, never a tab stop
+  // At a helm with the flight stick taken, the stick reads the arrows and
+  // Space in the window's capture phase: the view is marked
+  // `data-stick-aside` while it is on screen, so a key pressed in it is the
+  // list's, and a flight key goes no further to the world (as the camera
+  // roll does, cameraApp.ts wireCameraStick).
+  const sync = () => {
+    if (plansOnScreen(host)) host.dataset.stickAside = '1';
+    else delete host.dataset.stickAside;
+  };
+  const observer = new MutationObserver(sync);
+  observer.observe(host, { attributes: true, attributeFilter: ['class'] });
+  const phone = host.closest<HTMLElement>('#spacephone-container');
+  if (phone) observer.observe(phone, { attributes: true, attributeFilter: ['class'] });
+  sync();
+  host.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (plansOnScreen(host) && isFlightKey(e.code)) e.stopPropagation();
+  });
   host.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('button')];
@@ -166,6 +196,51 @@ export function planChatCard(p: FlightPlan): HTMLElement {
   watchPlanCards();
   card.append(save);
   return card;
+}
+
+/**
+ * The chat's plan cards from the keys (Tab is the phone's own): ↑ from the
+ * chat line goes to the newest card's SAVE TO PHONE, ↑ and ↓ step between
+ * the cards, and ↓ past the newest comes back to the line. A card saved from
+ * the keys hands them back to the line.
+ */
+export function wirePlanCardKeys(log: HTMLElement, input: HTMLInputElement): void {
+  const stops = () => [...log.querySelectorAll<HTMLButtonElement>('.chat-plan-save:not([disabled])')];
+  const go = (b: HTMLButtonElement) => {
+    b.focus({ preventScroll: true });
+    b.scrollIntoView({ block: 'nearest' });
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const list = stops();
+    if (list.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    go(list[list.length - 1]!);
+  });
+  log.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const t = e.target as HTMLElement;
+    if (!t.classList?.contains('chat-plan-save')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const list = stops();
+    const at = list.indexOf(t as HTMLButtonElement);
+    if (e.key === 'ArrowDown' && (at < 0 || at === list.length - 1)) {
+      input.focus({ preventScroll: true });
+      return;
+    }
+    const next = at < 0 ? list.length - 1 : Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1));
+    if (list[next]) go(list[next]!);
+  });
+  log.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.classList?.contains('chat-plan-save')) return;
+    // Saved, the button is disabled and lets go of the keys: back to the line.
+    queueMicrotask(() => {
+      if (document.activeElement === document.body || document.activeElement === t) input.focus({ preventScroll: true });
+    });
+  });
 }
 
 /** A card's SAVE TO PHONE as the phone stands: SAVED while it holds the plan. */

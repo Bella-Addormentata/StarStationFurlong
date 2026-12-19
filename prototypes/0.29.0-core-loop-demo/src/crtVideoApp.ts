@@ -57,6 +57,8 @@ export interface CrtVideoDeps {
 }
 
 export interface CrtVideoApp {
+  /** Turn the camera off (and forget a start still waiting on the browser). */
+  stop(): void;
   unmount(): void;
 }
 
@@ -198,6 +200,11 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
 
   function render(): void {
     if (gone) return;
+    // A button pressed from the keys is rebuilt here: the keys stay on its
+    // new self (or, while CAMERA ON waits for the browser, on the next
+    // button that works), never fall to the page.
+    const active = document.activeElement as HTMLElement | null;
+    const focusKey = wrap && active && wrap.contains(active) ? active.dataset.k ?? '' : null;
     const webcam = deskHasWebcam(deps.itemId);
     if (!webcam) stopCamera();
     tube.webcam = webcam;
@@ -229,6 +236,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       );
       const open = el('button', 'crtd-btn', '▾ OPEN THE DRAWER');
       open.type = 'button';
+      open.dataset.k = 'open';
       open.addEventListener('click', () => deps.openDrawer());
       col.append(open);
     } else {
@@ -238,6 +246,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       );
       const toggle = el('button', 'crtd-btn', camera ? '■ CAMERA OFF' : starting ? '… CAMERA ON' : '▸ CAMERA ON');
       toggle.type = 'button';
+      toggle.dataset.k = 'toggle';
       toggle.disabled = starting && !camera;
       toggle.addEventListener('click', () => {
         if (camera) {
@@ -254,6 +263,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       );
       const away = el('button', 'crtd-btn crtv-small', '▾ DESK: PUT IT AWAY OR MOVE IT');
       away.type = 'button';
+      away.dataset.k = 'away';
       away.addEventListener('click', () => {
         stopCamera();
         deps.openDrawer();
@@ -262,6 +272,11 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
     }
     wrap.append(view, col);
     host.append(wrap);
+    if (focusKey !== null) {
+      const again = wrap.querySelector<HTMLButtonElement>(`button[data-k="${focusKey}"]:not([disabled])`)
+        ?? wrap.querySelector<HTMLButtonElement>('button:not([disabled])');
+      again?.focus({ preventScroll: true });
+    }
     deps.onPicture();
   }
 
@@ -273,6 +288,12 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
   render();
 
   return {
+    stop() {
+      if (!camera && !starting) return;
+      stopCamera();
+      note = '';
+      render();
+    },
     unmount() {
       gone = true;
       unsubscribe();

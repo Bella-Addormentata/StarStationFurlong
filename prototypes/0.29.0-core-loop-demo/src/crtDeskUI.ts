@@ -172,8 +172,8 @@ const CSS = `
 .crtd-side-glass { position: relative; padding: 8px; border-radius: 20px / 24px; background: #0a0502;
   box-shadow: inset 0 0 0 4px #b3a88a, inset 0 0 0 7px #8f856a, inset 0 0 30px #000; }
 .crtd-side-glass canvas { display: block; width: 256px; height: 192px; margin: 0 auto; image-rendering: pixelated;
-  border-radius: 14px / 18px; filter: drop-shadow(0 0 4px rgba(255,140,40,0.45)); }
-.crtd-side-glass::after { content: ''; position: absolute; inset: 8px; pointer-events: none; border-radius: 14px / 18px;
+  border-radius: 6px / 8px; filter: drop-shadow(0 0 4px rgba(255,140,40,0.45)); }
+.crtd-side-glass::after { content: ''; position: absolute; inset: 8px; pointer-events: none; border-radius: 6px / 8px;
   background: ${SCANLINES.replace(/1px/g, '0.5px').replace(/3px/g, '1.5px')},
     radial-gradient(ellipse at 50% 50%, transparent 60%, rgba(0,0,0,0.55) 100%); }
 .crtd-side-chin { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 4px; }
@@ -346,7 +346,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (docked) {
       // The phone is over this slot; leave it empty.
       c.classList.add('slot');
-      setDockedPhoneHidden(false);
+      // In the DESK view the phone waits hidden; leaving it shows it again.
+      setDockedPhoneHidden(drawerView);
       placeDockedPhone();
       return;
     }
@@ -631,6 +632,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (!deviceFocus.lookFrom(h.toWorld(CRT_DESK_DRAWER_EYE), h.toWorld(CRT_DESK_DRAWER_LOOK))) return;
     drawerView = true;
     gamesApp?.escape();
+    // The terminal is hidden: no camera may run (or start) behind it.
+    videoApp?.stop();
     root.classList.add('drawer-view');
     if (docked) setDockedPhoneHidden(true);
     h.setDrawerOpen(true);

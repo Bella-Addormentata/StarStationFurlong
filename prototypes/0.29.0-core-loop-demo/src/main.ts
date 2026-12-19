@@ -283,7 +283,7 @@ import { closeTvTheatre, openTvTheatre, setTvPictureOpener, setTvRemoteOpener, s
 import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
 import { parseFlightPlan, planChatText, setPlanSharer, type FlightPlan } from "./flightPlan";
-import { planChatCard, renderPlansApp } from "./flightPlansApp";
+import { planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
 import { setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
@@ -10379,6 +10379,9 @@ function setupSpacePhoneOverlay() {
 
   // Inbound broadcast triggers
   if (chatForm && chatInput) {
+    // 🧭 A shared flight plan's SAVE TO PHONE from the keys: ↑ from the line.
+    const chatLog = document.getElementById("chat-messages-container");
+    if (chatLog) wirePlanCardKeys(chatLog, chatInput);
     // Standardize behavior and prevent focused inputs from scrolling/shifting window viewports
     chatInput.addEventListener("focus", () => {
       setTimeout(() => {
