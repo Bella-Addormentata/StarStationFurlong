@@ -50,18 +50,21 @@ export function solarMapSpots(bodies: readonly MapBody[], nowMs: number, hereId:
     const p = plotOffset(bodies, b, nowMs);
     at.set(b.id, { x: p.dx, z: p.dy });
   }
-  const herePlanet = bodies.find((b) => b.id === hereId)?.parentId ?? null;
+  // A moving station's planet is the one placeAt names now: none on the way
+  // between planets (it is in open space then, round no planet).
+  const parentNow = (b: MapBody): string | undefined => (b.placeAt ? b.placeAt(nowMs).parentId : b.parentId);
+  const hereBody = bodies.find((b) => b.id === hereId);
+  const herePlanet = hereBody ? parentNow(hereBody) ?? null : null;
   const spots: MapSpot[] = [];
   for (const b of bodies) {
     const p = at.get(b.id)!;
     let ring: MapSpot['ring'];
+    const parentId = b.type === 'station' ? parentNow(b) : undefined;
     if (b.type === 'planet' || b.type === 'lagrange' || b.type === 'asteroid-field') {
       ring = { x: 0, z: 0, r: b.orbitRadius };
     } else if (b.type === 'station') {
-      const place = b.placeAt?.(nowMs);
-      const parentId = place ? place.parentId : b.parentId;
       const centre = parentId ? at.get(parentId) : undefined;
-      if (centre) ring = { x: centre.x, z: centre.z, r: place ? place.radius : b.orbitRadius };
+      if (centre) ring = { x: centre.x, z: centre.z, r: b.placeAt ? b.placeAt(nowMs).radius : b.orbitRadius };
     }
     spots.push({
       id: b.id,
@@ -70,7 +73,7 @@ export function solarMapSpots(bodies: readonly MapBody[], nowMs: number, hereId:
       x: p.x,
       z: p.z,
       ...(ring ? { ring } : {}),
-      ...(b.type === 'station' && b.parentId ? { parentId: b.placeAt?.(nowMs).parentId ?? b.parentId } : {}),
+      ...(parentId ? { parentId } : {}),
       description: b.description,
       here: b.id === hereId || (b.type === 'planet' && b.id === herePlanet),
     });

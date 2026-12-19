@@ -228,6 +228,27 @@ describe('MAPS', () => {
     expect(byId.get('depot')).toMatchObject({ parentId: 'planet-aris', here: false });
   });
 
+  it('follows a moving station: round no planet on the way between planets, round the new one after', async () => {
+    const { solarPlotBodies } = await import('./map');
+    const { solarMapSpots } = await import('./crtMaps');
+    const bodies = solarPlotBodies([station('home', 'planet-sovereign', 0)]);
+    const moving = (place: { parentId?: string; angle: number; radius: number }) =>
+      bodies.map((b) => (b.id === 'home' ? { ...b, placeAt: () => place } : b));
+    const t = Date.UTC(2026, 11, 19);
+    // On the way: in open space, so no ring, no planet, and neither planet is home.
+    const away = new Map(solarMapSpots(moving({ angle: 1, radius: 140 }), t, 'home').map((s) => [s.id, s]));
+    expect(away.get('home')!.parentId).toBeUndefined();
+    expect(away.get('home')!.ring).toBeUndefined();
+    expect(away.get('home')!.here).toBe(true);
+    expect(away.get('planet-sovereign')!.here).toBe(false);
+    expect(away.get('planet-aris')!.here).toBe(false);
+    // Arrived at ARIS PRIME: it goes round ARIS PRIME now, not its old planet.
+    const there = new Map(solarMapSpots(moving({ parentId: 'planet-aris', angle: 1, radius: 40 }), t, 'home').map((s) => [s.id, s]));
+    expect(there.get('home')).toMatchObject({ parentId: 'planet-aris', ring: { r: 40 } });
+    expect(there.get('planet-aris')!.here).toBe(true);
+    expect(there.get('planet-sovereign')!.here).toBe(false);
+  });
+
   it('draws the plane isometrically: a circle twice as wide as tall, four quarter turns back where it started', async () => {
     const { isoProject } = await import('./crtMaps');
     const view = { rot: 0, zoom: 1, fx: 0, fz: 0 };

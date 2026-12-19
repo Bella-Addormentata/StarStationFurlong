@@ -160,10 +160,14 @@ function bodies(now: number): MapBody[] {
 }
 
 /**
- * The little tube in the room shows the solar map too, without names,
- * fitted to the window it gets.
+ * The little tube in the room shows the map the terminal is on too (the
+ * solar system or known space), without names, fitted to the window it gets.
  */
 export function paintMapsOnTube(ctx: MapSurface, rect: MapRect): void {
+  if (kept.tab === 'galaxy') {
+    paintKnownSpace(ctx, rect, { rot: kept.galaxy.rot, zoom: fitZoom(rect.w, rect.h, GALAXY_FIT), fx: 0, fz: 0 }, { noLabels: true });
+    return;
+  }
   const now = Date.now();
   const spots = solarMapSpots(bodies(now), now, hereId());
   paintSolarMap(ctx, rect, spots, { rot: kept.solar.rot, zoom: fitZoom(rect.w, rect.h, SOLAR_EXTENT), fx: 0, fz: 0 }, { noLabels: true });
@@ -250,7 +254,7 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
   const renderSide = () => {
     const v = tv();
     const key = kept.tab === 'solar'
-      ? `solar|${v.selected}|${spots.map((s) => `${s.id}:${s.here}`).join(',')}`
+      ? `solar|${v.selected}|${spots.map((s) => `${s.id}:${s.here}:${s.parentId ?? ''}:${s.name}:${s.description}`).join('\n')}`
       : `galaxy|${v.selected}`;
     if (key === lastSide) return;
     lastSide = key;
@@ -304,16 +308,26 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
       }
       side.append(list);
     }
-    // A rebuilt list keeps the keys where they were.
-    if (hadFocus && focusedId) side.querySelector<HTMLElement>(`[data-spot="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+    // A rebuilt list keeps the keys where they were; a key that is gone
+    // (OPEN SOLAR SYSTEM, once pressed) hands them to the map's tab, so the
+    // arrow keys still reach the terminal.
+    if (hadFocus) {
+      const again = focusedId ? side.querySelector<HTMLElement>(`[data-spot="${CSS.escape(focusedId)}"]`) : null;
+      (again ?? tabs[kept.tab]).focus({ preventScroll: true });
+    }
   };
 
   // ── Doing things ──
   const refreshBar = () => {
     tabs.solar.classList.toggle('on', kept.tab === 'solar');
     tabs.galaxy.classList.toggle('on', kept.tab === 'galaxy');
+    const focused = document.activeElement;
     zoomOut.disabled = tv().step === 0;
     zoomIn.disabled = tv().step === MAP_ZOOMS.length - 1;
+    // A zoom key that has just gone dead (all the way in or out) hands the
+    // keys to the other one, so they stay in the terminal.
+    if (focused === zoomOut && zoomOut.disabled) zoomIn.focus({ preventScroll: true });
+    if (focused === zoomIn && zoomIn.disabled) zoomOut.focus({ preventScroll: true });
   };
   const setTab = (tab: Tab) => {
     kept.tab = tab;

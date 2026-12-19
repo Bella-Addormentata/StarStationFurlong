@@ -343,9 +343,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintMapsOnTube);
       return;
     }
+    // Focus inside the old app (MAPS left with Esc from one of its buttons)
+    // would fall to the page, out of reach of the rail's arrow keys: it goes
+    // to the rail's button for the app now up instead.
+    const hadFocus = content.contains(document.activeElement);
     mapsApp?.unmount();
     mapsApp = null;
     content.replaceChildren();
+    if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
