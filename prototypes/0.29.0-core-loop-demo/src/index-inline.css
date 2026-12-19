@@ -1792,6 +1792,51 @@
         0% { opacity: 0.85; }
         100% { opacity: 0; }
       }
+      /* 🧭 PLANS: flight plans kept on the phone, and a plan shared in chat. */
+      #phone-app-plans .plans-count,
+      #phone-app-plans .plans-notice,
+      #phone-app-plans .plans-empty {
+        font-family: monospace;
+        font-size: 10px;
+        color: rgba(224, 226, 238, 0.6);
+        margin: 4px 10px 8px;
+        line-height: 1.4;
+      }
+      #phone-app-plans .plan-card,
+      .chat-plan {
+        margin-bottom: 8px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(212, 168, 75, 0.35);
+        background: rgba(212, 168, 75, 0.07);
+        font-family: monospace;
+      }
+      #phone-app-plans .plan-title,
+      .chat-plan-title { font-size: 12px; color: #f0c060; letter-spacing: 0.5px; }
+      #phone-app-plans .plan-figures,
+      .chat-plan-figures { font-size: 10px; color: rgba(224, 226, 238, 0.8); margin-top: 3px; line-height: 1.4; }
+      #phone-app-plans .plan-made { font-size: 9px; color: rgba(224, 226, 238, 0.5); margin-top: 3px; }
+      .chat-plan { margin: 4px 0 0; }
+      .chat-plan-head { font-size: 9px; letter-spacing: 1px; color: rgba(212, 168, 75, 0.8); }
+      #phone-app-plans .plan-buttons { display: flex; gap: 6px; margin-top: 6px; }
+      #phone-app-plans .plan-btn,
+      .chat-plan-save {
+        padding: 5px 8px;
+        border-radius: 5px;
+        border: 1px solid rgba(212, 168, 75, 0.45);
+        background: rgba(212, 168, 75, 0.12);
+        color: #f0c060;
+        font-family: monospace;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .chat-plan-save { margin-top: 6px; }
+      .chat-plan-save:disabled { cursor: default; opacity: 0.7; }
+      #phone-app-plans .plan-btn.armed { border-color: #ff8a65; color: #ff8a65; }
+      #phone-app-plans .plan-btn:hover,
+      #phone-app-plans .plan-btn:focus-visible,
+      .chat-plan-save:hover:not(:disabled),
+      .chat-plan-save:focus-visible { background: rgba(212, 168, 75, 0.3); outline: none; }
       #phone-app-camera .camera-shoot {
         margin-bottom: 8px;
         padding: 9px 10px;

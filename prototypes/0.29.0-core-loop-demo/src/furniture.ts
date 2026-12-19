@@ -120,6 +120,7 @@ import type { TvScreenView } from "./tvDoc";
 import type { BoardKind, BoardScreen } from "./boardDoc";
 import { BOARD_FACE_H, BOARD_FACE_SCALE, BOARD_FACE_W, boardFaceKey, paintBoardFace } from "./boardFace";
 import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from "./chalkboardBuild";
+import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk } from "./crtDeskBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -264,7 +265,9 @@ export type FurnitureKind =
   | "arcade-cabinet"
   // 🕹🕹 The double-wide cabinet (#193): two screens as one wide picture,
   // four control panels — the deluxe four-player cabinet.
-  | "arcade-cabinet-wide";
+  | "arcade-cabinet-wide"
+  // 🖥 The retro computer desk: an amber CRT, a keyboard and a phone dock.
+  | "computer-desk";
 
 export interface FurnitureItem {
   id: string;
@@ -5574,6 +5577,23 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: Math.PI,
       eye: { x: 0, y: 1.5, z: 1.25 },
       anchor: { x: 0, y: ARCADE_SCREEN_Y, z: 0.2 },
+    },
+  },
+  // 🖥 The retro computer desk (crtDeskBuild.ts): a 2×1 floor piece, the
+  // CRT facing local +z. The player stands a pace back from its front edge;
+  // the focus camera sits at seated height an arm's length from the glass,
+  // and the full-screen terminal (crtDeskUI.ts) comes up over it.
+  "computer-desk": {
+    kind: "computer-desk",
+    build: (ctx) => { buildCrtDesk(ctx); },
+    footprint: { w: 2, d: 1 },
+    functions: ["deskComputer"],
+    device: {
+      kind: "deskComputer",
+      front: { x: 0, z: 1.0 },
+      faceAngle: Math.PI,
+      eye: CRT_DESK_EYE,
+      anchor: CRT_DESK_ANCHOR,
     },
   },
 };

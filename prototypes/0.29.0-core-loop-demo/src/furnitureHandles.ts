@@ -43,6 +43,7 @@ import type {
 import type { CasinoTableVisualHandle } from './casinoTable3d';
 import type { MapHologramHandle } from './mapHologram';
 import type { ChalkboardHandle } from './chalkboardBuild';
+import type { CrtDeskHandle } from './crtDeskBuild';
 
 /**
  * The per-item drive collections World owns, seen as the sinks the handle
@@ -93,6 +94,9 @@ export interface FurnitureHandleSinks {
   /** 🖍 Chalkboards, keyed by item id — driven every frame (the board's
    *  timers and face), and handed to the focused board's session. */
   chalkboards: Map<string, ChalkboardHandle>;
+  /** 🖥 Retro computer desks, keyed by item id — driven every frame (the
+   *  tube's picture and the dock), and handed to the focused desk's UI. */
+  crtDesks: Map<string, CrtDeskHandle>;
 }
 
 /**
@@ -135,4 +139,5 @@ export function registerFurnitureHandles(
   if (d.casinoTable) sinks.casinoTableVisuals.set(itemId, d.casinoTable as CasinoTableVisualHandle);
   if (d.faucetDish) sinks.faucetDishes.set(itemId, d.faucetDish as FaucetDishHandle);
   if (d.chalkboard) sinks.chalkboards.set(itemId, d.chalkboard as ChalkboardHandle);
+  if (d.crtDesk) sinks.crtDesks.set(itemId, d.crtDesk as CrtDeskHandle);
 }

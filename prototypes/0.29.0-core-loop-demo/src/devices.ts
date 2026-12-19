@@ -24,6 +24,7 @@
  */
 
 import * as THREE from 'three';
+import { listPlans, planForHelm, planTitle, type FlightPlan } from './flightPlan';
 import { FURNITURE, FURNITURE_DEFS, buildDeviceList, itemAabb } from './furniture';
 // 🚀 #30 SH1: the helm re-renders its checklist when the furniture doc moves
 // (an engine landing while someone reads the status flips the row live).
@@ -2417,6 +2418,13 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
   const ROUTE_NEXT = 'route:next';
   /** The run and stay the picker was last put on the next stop for. */
   let pickerRouteKey = '';
+  /** 🧭 The flight plan loaded from the phone (flightPlan.ts), while the
+   *  picker stays on its destination; and what loading one last said. */
+  let loadedPlan: { plan: FlightPlan; destId: string } | null = null;
+  let planFlash: { text: string; tone: 'ok' | 'warn'; until: number } | null = null;
+  /** The plan the picker shows picked, kept across renders while it is
+   *  loaded or its message stands (so the picker's arrow keys step on). */
+  let planPickId = '';
   /** 🚏📢 Design §5: the captain's lines, shown at the helm too (a person
    *  flying with no robot captain hears no robot). Its own memory, local to
    *  this open helm (shipPilot.helmAnnouncerStep); stepped once a second. */
@@ -2743,6 +2751,24 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       const routeLine = onRoute
         ? `<div style="font-size:10px; color:#FFB74D; margin-bottom:6px; line-height:1.4;">🚏 ${esc(routeDepartLine(savedRoute!, routeFlight!, now))}</div>`
         : '';
+      // 🧭 Flight plans on the phone (made on a computer desk's MAPS): one
+      // loaded puts the picker on its destination; DEPART flies it at the
+      // next launch window, priced again now.
+      const phonePlans = listPlans();
+      if (loadedPlan && pickerDestId !== loadedPlan.destId) loadedPlan = null;
+      const planFlashNow = planFlash && now < planFlash.until ? planFlash : null;
+      if ((!loadedPlan && !planFlashNow) || !phonePlans.some((p) => p.id === planPickId)) planPickId = '';
+      const planPicker = phonePlans.length > 0
+        ? `<select id="helm-plan-picker" aria-label="Load a flight plan from your phone" style="width:100%; margin-top:6px; background:rgba(4,8,22,0.9); color:#d4a84b; border:1px dashed rgba(212,168,75,0.35); padding:6px; font-family:inherit; font-size:11px; border-radius:6px;">
+            <option value=""${planPickId ? '' : ' selected'}>🧭 LOAD A FLIGHT PLAN FROM YOUR PHONE…</option>
+            ${phonePlans.map((p) => `<option value="${esc(p.id)}"${p.id === planPickId ? ' selected' : ''}>${esc(planTitle(p))} · ${p.mode === 'hop' ? 'HOP' : 'STATION MOVE'} · ${p.fuel} FUEL</option>`).join('')}
+          </select>`
+        : '';
+      const planLine = loadedPlan
+        ? `<div style="font-size:10px; color:#00E676; margin-top:6px; line-height:1.4;">🧭 PLAN ${esc(planTitle(loadedPlan.plan))}: ${loadedPlan.plan.fuel} fuel when it was made${hop ? `, ${hop.fuelCost} now` : ''}.</div>`
+        : planFlashNow
+          ? `<div style="font-size:10px; color:${planFlashNow.tone === 'ok' ? '#00E676' : '#FFB74D'}; margin-top:6px; line-height:1.4;">${esc(planFlashNow.text)}</div>`
+          : '';
       flightPanel = `
         <div style="margin-top:12px; padding:10px 12px; border:1px solid rgba(212,168,75,0.18); border-radius:8px;">
           <div style="font-size:11px; letter-spacing:0.5px; color:rgba(212,168,75,0.8); margin-bottom:6px;">FLIGHT PLAN</div>
@@ -2751,6 +2777,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           ${choices.length > 0 || (routeNext && !routeNextListed) ? `<select id="helm-dest-picker" style="width:100%; background:rgba(4,8,22,0.9); color:#d4a84b; border:1px solid rgba(212,168,75,0.25); padding:6px; font-family:inherit; font-size:11px; border-radius:6px;">
             ${options}
           </select>` : ''}
+          ${planPicker}
+          ${planLine}
           <button id="helm-depart-btn"${btnEnabled ? '' : ' disabled'} style="width:100%; margin-top:8px; padding:8px; border-radius:6px; border:1px solid ${btnEnabled ? btnTone : 'rgba(212,168,75,0.25)'}; background:${btnEnabled ? (btnTone === '#00E676' ? 'rgba(0,230,118,0.18)' : 'rgba(255,183,77,0.16)') : 'rgba(80,80,80,0.15)'}; color:${btnEnabled ? btnTone : 'rgba(212,168,75,0.4)'}; font-family:inherit; font-weight:800; cursor:${btnEnabled ? 'pointer' : 'not-allowed'}; text-transform:uppercase;">${btnLabel}</button>
           ${windowNote}
           ${planNote ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">${esc(planNote)}</div>` : ''}
@@ -2864,6 +2892,31 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const picker = panel.querySelector<HTMLSelectElement>('#helm-dest-picker');
     picker?.addEventListener('change', () => {
       pickerDestId = picker.value;
+      render();
+    });
+    // 🧭 A flight plan from the phone: on to its destination, or why not.
+    const planPick = panel.querySelector<HTMLSelectElement>('#helm-plan-picker');
+    planPick?.addEventListener('change', () => {
+      planPickId = planPick.value;
+      const plan = listPlans().find((p) => p.id === planPick.value);
+      if (!plan) return;
+      const at = Date.now();
+      const { flight: f } = resolveShipFlight(at);
+      const here = named(
+        (followsFlightRecord(f.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
+          ?? shipLocationId(f, hasLiveDock()),
+      );
+      const offered = destinationsFrom(here.id).filter((d) => !stationFliesFree(d.id, at)).map((d) => d.id);
+      const load = planForHelm(plan, { id: here.id, name: here.name }, offered, localStationId);
+      if (load.ok) {
+        pickerDestId = load.destId;
+        loadedPlan = { plan, destId: load.destId };
+        planFlash = null;
+      } else {
+        loadedPlan = null;
+        planFlash = { text: load.why, tone: 'warn', until: at + 10_000 };
+        setTimeout(() => { if (panel) render(); }, 10_050);
+      }
       render();
     });
     // 🚏 The route editor's pickers (its buttons go through onClick).

@@ -1,0 +1,189 @@
+/**
+ * 🧭 The SpacePhone's PLANS app: the flight plans kept on the phone
+ * (flightPlan.ts), newest first, each with SHARE IN CHAT and DELETE (pressed
+ * twice), and the card chat shows for a plan someone shared, with SAVE TO
+ * PHONE.
+ *
+ * Plans are made on a computer desk's MAPS (crtMapsApp.ts) and flown from a
+ * ship's helm (devices.ts, LOAD A SAVED PLAN).
+ *
+ * DOM only, every name set as text. By keyboard, as the camera's roll: Tab is
+ * the phone's own toggle, so ↑/↓ step through the buttons, wrapping; Enter
+ * and Space press one.
+ */
+
+import {
+  PLANS_MAX,
+  hasPlan,
+  listPlans,
+  onPlansChange,
+  plansAreLasting,
+  removePlan,
+  savePlan,
+  sharePlan,
+  spanText,
+  planTitle,
+  type FlightPlan,
+} from './flightPlan';
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+function button(cls: string, text: string, title: string, onClick: () => void): HTMLButtonElement {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.title = title;
+  b.addEventListener('click', (e) => {
+    // Kept from the phone's own click handler (main.ts).
+    e.stopPropagation();
+    onClick();
+  });
+  return b;
+}
+
+/** "SHIP HOP · 23 FUEL · DV 0.57 KM/S · FLIGHT 54s". */
+export function planFigures(p: FlightPlan): string {
+  return `${p.mode === 'hop' ? 'SHIP HOP' : 'STATION MOVE'} · ${p.fuel} FUEL · DV ${p.dvKmS.toFixed(2)} KM/S · FLIGHT ${spanText(p.flightMs)}`;
+}
+
+/** "MADE 08:02 · BY DORKMO" (with the date when not today). */
+export function planMade(p: FlightPlan, now = Date.now()): string {
+  const d = new Date(p.made);
+  const today = new Date(now);
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  const when = sameDay ? hhmm : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm}`;
+  return `MADE ${when}${p.by ? ` · BY ${p.by.toUpperCase()}` : ''}`;
+}
+
+// ── The app ──────────────────────────────────────────────────────────────────
+
+let wiredHost: HTMLElement | null = null;
+let unsubscribe: (() => void) | null = null;
+let armedDelete: string | null = null;
+let notice = '';
+
+function paint(host: HTMLElement): void {
+  if (!host.classList.contains('active')) return;
+  const plans = listPlans();
+  if (armedDelete && !plans.some((p) => p.id === armedDelete)) armedDelete = null;
+  // Keep the focused button across the repaint.
+  const active = document.activeElement;
+  const held = active instanceof HTMLElement && host.contains(active) ? active.dataset.planKey ?? null : null;
+  host.replaceChildren();
+  host.append(el('div', 'plans-count', `FLIGHT PLANS · ${plans.length} OF ${PLANS_MAX}`));
+  if (!plansAreLasting()) host.append(el('div', 'plans-notice', 'Storage is blocked: these plans last until the game closes.'));
+  if (notice) host.append(el('div', 'plans-notice', notice));
+  if (plans.length === 0) {
+    host.append(el('div', 'plans-empty', 'No flight plans yet. Make one in MAPS at a computer desk, or save one someone shares in chat.'));
+  }
+  for (const p of plans) {
+    const card = el('div', 'plan-card');
+    card.append(
+      el('div', 'plan-title', planTitle(p)),
+      el('div', 'plan-figures', planFigures(p)),
+      el('div', 'plan-made', planMade(p)),
+    );
+    const row = el('div', 'plan-buttons');
+    const share = button('plan-btn', '💬 SHARE IN CHAT', 'Post this plan in the room chat', () => {
+      notice = sharePlan(p) ? `Shared ${planTitle(p)} in the room chat.` : 'No room chat to share in right now.';
+      paint(host);
+    });
+    share.dataset.planKey = `share:${p.id}`;
+    const armed = armedDelete === p.id;
+    const del = button(`plan-btn${armed ? ' armed' : ''}`, armed ? '🗑 SURE? DELETE' : '🗑 DELETE', 'Delete this plan from the phone', () => {
+      if (armedDelete === p.id) {
+        armedDelete = null;
+        notice = '';
+        removePlan(p.id);
+      } else {
+        armedDelete = p.id;
+        paint(host);
+      }
+    });
+    del.dataset.planKey = `delete:${p.id}`;
+    row.append(share, del);
+    card.append(row);
+    host.append(card);
+  }
+  if (held) {
+    const again = [...host.querySelectorAll<HTMLElement>('[data-plan-key]')].find((b) => b.dataset.planKey === held);
+    (again ?? host).focus({ preventScroll: true });
+  }
+}
+
+function wire(host: HTMLElement): void {
+  if (wiredHost === host) return;
+  wiredHost = host;
+  host.setAttribute('tabindex', '-1'); // focusable by script, never a tab stop
+  host.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('button')];
+    if (buttons.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = at < 0
+      ? (e.key === 'ArrowDown' ? 0 : buttons.length - 1)
+      : (at + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next]!.focus({ preventScroll: true });
+    buttons[next]!.scrollIntoView({ block: 'nearest' }); // as the camera roll does
+  });
+}
+
+/** Show the phone's plans in `host` (the PLANS view, made active first). */
+export function renderPlansApp(host: HTMLElement): void {
+  notice = '';
+  armedDelete = null;
+  wire(host);
+  unsubscribe ??= onPlansChange(() => {
+    if (wiredHost) paint(wiredHost);
+  });
+  paint(host);
+}
+
+// ── A plan in chat ───────────────────────────────────────────────────────────
+
+/** The card a chat bubble shows for a shared plan: its route and figures,
+ *  and SAVE TO PHONE (SAVED once the phone has it). */
+export function planChatCard(p: FlightPlan): HTMLElement {
+  const card = el('div', 'chat-plan');
+  card.append(
+    el('div', 'chat-plan-head', '🧭 FLIGHT PLAN'),
+    el('div', 'chat-plan-title', planTitle(p)),
+    el('div', 'chat-plan-figures', planFigures(p)),
+  );
+  const save = button('chat-plan-save', '', 'Keep this plan on your SpacePhone', () => {
+    if (!hasPlan(p.id)) savePlan(p);
+    showSaved(save);
+  });
+  save.dataset.planId = p.id;
+  showSaved(save);
+  watchPlanCards();
+  card.append(save);
+  return card;
+}
+
+/** A card's SAVE TO PHONE as the phone stands: SAVED while it holds the plan. */
+function showSaved(save: HTMLButtonElement): void {
+  const saved = hasPlan(save.dataset.planId ?? '');
+  save.textContent = saved ? '✓ ON YOUR PHONE' : '💾 SAVE TO PHONE';
+  save.disabled = saved;
+}
+
+/** One watch for every card in the page: a plan deleted in PLANS, or pushed
+ *  out by newer ones, can be saved again from its card. Cards are found
+ *  afresh each time, so a card the chat log drops needs no unsubscribing. */
+let cardsWatched = false;
+function watchPlanCards(): void {
+  if (cardsWatched) return;
+  cardsWatched = true;
+  onPlansChange(() => {
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll<HTMLButtonElement>('button.chat-plan-save[data-plan-id]').forEach(showSaved);
+  });
+}
