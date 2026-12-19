@@ -6,11 +6,11 @@
  * A sibling of airHockeyThemeDoc: a room-doc `deskGear` Y.Map keyed by the
  * desk's ITEM ID and the item (`<desk id>|webcam`), each record holding the
  * place of an item that has been moved (deskItems.ts: on the desktop at a
- * spot, or in the drawer). Everyone
- * in the room sees the same desks, a joiner included. An item with no place
- * stored is where a new desk keeps it (DEFAULT_PLACES: the headphones on the
- * desk, the webcam in the drawer), so every desk placed before this needs no
- * migration. A record is not cleaned up when its desk is deleted, as with the
+ * spot, in the drawer, or under the desk). Everyone in the room sees the same
+ * desks, a joiner included. An item with no place stored is where a new desk
+ * keeps it (DEFAULT_PLACES: the monitor, keyboard, trackball and headphones
+ * on the desk, the webcam in the drawer, the second monitor under the desk),
+ * so every desk placed before this needs no migration. A record is not cleaned up when its desk is deleted, as with the
  * table skins: it is tiny, and a stale key is inert.
  *
  * Who may move a desk's items is the room editor's question (canEditRoom in
@@ -23,7 +23,7 @@
  */
 
 import * as Y from 'yjs';
-import { DEFAULT_PLACES, DESK_ITEMS, parsePlace, type DeskItem, type DeskPlace, type DeskPlaces } from './deskItems';
+import { DEFAULT_PLACES, DESK_ITEMS, parsePlace, placeFits, type DeskItem, type DeskPlace, type DeskPlaces } from './deskItems';
 
 export type DeskGearPermission = { ok: true } | { ok: false; reason: string };
 
@@ -96,7 +96,8 @@ export function readDeskPlaces(itemId: string): DeskPlaces {
     const r = rec as { itemId?: unknown; item?: unknown; place?: unknown };
     if (r.itemId !== itemId || r.item !== kind) continue;
     const place = parsePlace(r.place);
-    if (place) out[kind] = place;
+    // A place this item can't have (the monitor in the drawer) is ignored.
+    if (place && placeFits(kind, place)) out[kind] = place;
   }
   return out;
 }
@@ -116,6 +117,7 @@ export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): 
   if (!docAlive() || !itemId) return 'NOT IN A ROOM.';
   const clean = parsePlace(place);
   if (!clean) return 'THAT IS NOT ON THE DESK.';
+  if (!placeFits(item, clean)) return "IT DOESN'T GO THERE.";
   boundDoc!.transact(() => {
     gearMap!.set(deskGearKey(itemId, item), { itemId, item, place: clean });
   });

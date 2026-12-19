@@ -21,10 +21,15 @@
  * MARKET has its place and says it is not installed yet; each app is one
  * entry in CRT_DESK_APPS and one mount below when it comes.
  *
- * DRAWER on the chin steps the terminal aside for the desk itself: the
- * camera rises over it, the top drawer slides open, and a click picks an
- * item up (the webcam, the headphones) and another puts it down on the desk
- * or away in the drawer (deskItems.ts, shared through deskGearDoc.ts).
+ * DESK on the chin steps the terminal aside for the desk itself: the camera
+ * rises over it, the top drawer slides open, and a click picks an item up
+ * (the monitor, keyboard, trackball, webcam, headphones or the second
+ * monitor) and another puts it down on the desk, or away in the drawer or
+ * under the desk (deskItems.ts, shared through deskGearDoc.ts).
+ *
+ * With the second monitor on the desk, a copy of its picture stands beside
+ * the big screen, on the side the monitor stands, and SHOW on its chin picks
+ * what it shows (crtScreen2.ts).
  *
  * Over the glass, and over the docked phone, the mouse is a pixel pointer
  * (crtCursor.ts); on the cream case it is the ordinary one.
@@ -38,7 +43,7 @@ import * as THREE from 'three';
 import type { DeviceUI } from './devices';
 import { deviceFocus } from './deviceFocus';
 import { CRT_DESK_APPS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, type CrtDeskHandle } from './crtDeskBuild';
-import { AMBER, crtClock } from './crtDeskScreen';
+import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
 import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undockPhone } from './phoneDock';
@@ -49,7 +54,12 @@ import { mountCrtChat, paintChatOnTube, type CrtChatApp } from './crtChatApp';
 import { mountCrtVideo, paintVideoOnTube, type CrtVideoApp } from './crtVideoApp';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
 import { deskHasWebcam, mayChangeDeskGear, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
-import { ITEM_NAME, deskPress, type DeskItem } from './deskItems';
+import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
+import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode } from './crtScreen2';
+
+// The second monitor can show the map or the chat whatever the big screen is running.
+registerScreen2Painter('maps', paintMapsOnTube);
+registerScreen2Painter('chat', paintChatOnTube);
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -70,8 +80,10 @@ const CSS = `
   background: radial-gradient(ellipse at 50% 45%, rgba(10,6,3,0.35) 0%, rgba(6,4,2,0.82) 70%);
   font-family: ${FONT}; font-size: 20px; line-height: 1; user-select: none; }
 .crtd * { box-sizing: border-box; }
+.crtd { --room: 97vw; }
+.crtd.two { --room: calc(97vw - 322px); gap: 22px; }
 .crtd-monitor { position: relative; display: flex; flex-direction: column;
-  width: min(97vw, calc(95vh * 1.45)); height: min(95vh, calc(97vw / 1.45));
+  width: min(var(--room), calc(95vh * 1.45)); height: min(95vh, calc(var(--room) / 1.45));
   padding: 1.6% 2.2% 0; border-radius: 28px 28px 20px 20px;
   background: linear-gradient(180deg, #e6dcc1 0%, #d8ceb2 55%, #c6bb9d 100%);
   box-shadow: inset 0 3px 0 #f4ecd6, inset 0 -8px 0 #a99e80, inset 6px 0 0 #ddd3b8, inset -6px 0 0 #b9ae90, 0 30px 90px rgba(0,0,0,0.65); }
@@ -151,7 +163,30 @@ const CSS = `
   color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
 .crtd-drawer-btn:hover, .crtd-drawer-btn:focus-visible { border-color: #6b6250; outline: none; }
 .crtd-drawer-btn i { width: 26px; height: 6px; border-radius: 2px; background: #6b6250; box-shadow: inset 0 -2px 0 #4a4436; }
-/* 🗄 The DRAWER view: the room's own 3D desk, the drawer open, a pointer layer over it. */
+/* 🖥🖥 The second monitor beside the big screen (crtScreen2.ts), standing on
+   the same desk: its foot level with the big one's. */
+.crtd-side { display: none; flex: none; width: 300px; flex-direction: column; padding: 14px 14px 0;
+  align-self: flex-end; margin-bottom: calc(50vh - min(95vh, calc(var(--room) / 1.45)) / 2);
+  border-radius: 18px 18px 12px 12px;
+  background: linear-gradient(180deg, #e6dcc1 0%, #d8ceb2 55%, #c6bb9d 100%);
+  box-shadow: inset 0 3px 0 #f4ecd6, inset 0 -6px 0 #a99e80, inset 4px 0 0 #ddd3b8, inset -4px 0 0 #b9ae90, 0 24px 60px rgba(0,0,0,0.6); }
+.crtd.two .crtd-side { display: flex; }
+.crtd-side.left { order: -1; }
+.crtd-side-glass { position: relative; padding: 8px; border-radius: 20px / 24px; background: #0a0502;
+  box-shadow: inset 0 0 0 4px #b3a88a, inset 0 0 0 7px #8f856a, inset 0 0 30px #000; }
+.crtd-side-glass canvas { display: block; width: 256px; height: 192px; margin: 0 auto; image-rendering: pixelated;
+  border-radius: 14px / 18px; filter: drop-shadow(0 0 4px rgba(255,140,40,0.45)); }
+.crtd-side-glass::after { content: ''; position: absolute; inset: 8px; pointer-events: none; border-radius: 14px / 18px;
+  background: ${SCANLINES.replace(/1px/g, '0.5px').replace(/3px/g, '1.5px')},
+    radial-gradient(ellipse at 50% 50%, transparent 60%, rgba(0,0,0,0.55) 100%); }
+.crtd-side-chin { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 4px; }
+.crtd-side-chin .crtd-knob { width: 24px; height: 24px; }
+.crtd-side-chin .crtd-knob::after { left: 10px; top: 3px; width: 3px; height: 8px; }
+.crtd-show { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: 10px;
+  color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
+.crtd-show:hover, .crtd-show:focus-visible { border-color: #6b6250; outline: none; }
+.crtd-side-lamp { width: 8px; height: 8px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 6px #ff8a20; }
+/* 🗄 The DESK view: the room's own 3D desk, the drawer open, a pointer layer over it. */
 .crtd.drawer-view { visibility: hidden; }
 .crtd-capture { position: absolute; inset: 0; pointer-events: auto; background: transparent; touch-action: none; }
 .crtd-drawer-hud { position: fixed; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 18px;
@@ -524,8 +559,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       if (at?.what === 'desk') {
         const verdict = deskPress(held, at, readDeskPlaces(deps.itemId));
         h.setHand({ at: 'desk', x: at.x, z: at.z, ok: verdict.act === 'put-down' });
-      } else if (at?.what === 'drawer') h.setHand({ at: 'drawer' });
-      capture.style.cursor = at?.what === 'desk' || at?.what === 'drawer' ? 'grabbing' : 'default';
+      } else if (at?.what === 'drawer' || at?.what === 'under') h.setHand({ at: at.what });
+      capture.style.cursor = at?.what === 'desk' || at?.what === 'drawer' || at?.what === 'under' ? 'grabbing' : 'default';
     } else {
       capture.style.cursor = at?.what === 'item' ? 'grab' : 'default';
     }
@@ -544,6 +579,23 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     say('PUT BACK WHERE IT WAS.');
   };
 
+  const PICK_HINT = 'CLICK ANYTHING ON THE DESK, IN THE DRAWER OR UNDER THE DESK TO PICK IT UP.';
+  /** Where the item in hand can go. */
+  const whereTo = (item: DeskItem): string => {
+    const store = ITEM_STORE[item];
+    return store === 'drawer'
+      ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.'
+      : store === 'under'
+        ? 'CLICK A FREE SPOT ON THE DESK, OR UNDER THE DESK.'
+        : 'CLICK A FREE SPOT ON THE DESK.';
+  };
+  const onDeskText = (item: DeskItem): string =>
+    item === 'webcam'
+      ? 'WEBCAM ON THE DESK: VIDEO CHAT CAN SEE YOU.'
+      : item === 'monitor2'
+        ? 'SECOND MONITOR ON THE DESK: SHOW ON ITS CHIN PICKS WHAT IT SHOWS.'
+        : `${ITEM_NAME[item]} ON THE DESK.`;
+
   const onDown = (e: PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -558,12 +610,12 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
           return;
         }
         take(press.item);
-        say(`PUT THE ${ITEM_NAME[press.item]} DOWN: CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.`);
+        say(`PUT THE ${ITEM_NAME[press.item]} DOWN: ${whereTo(press.item)}`);
         break;
       }
       case 'put-down':
       case 'put-away': {
-        const why = setDeskPlace(deps.itemId, press.item, press.act === 'put-down' ? { at: 'desk', x: press.x, z: press.z } : { at: 'drawer' });
+        const why = setDeskPlace(deps.itemId, press.item, press.act === 'put-down' ? { at: 'desk', x: press.x, z: press.z } : { at: press.to });
         if (why) {
           say(why.toUpperCase());
           dropHeld();
@@ -571,14 +623,17 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         }
         const name = ITEM_NAME[press.item];
         take(null);
-        say(press.act === 'put-away' ? `${name} PUT AWAY IN THE DRAWER.` : press.item === 'webcam' ? 'WEBCAM ON THE DESK: VIDEO CHAT CAN SEE YOU.' : `${name} ON THE DESK.`);
+        say(press.act === 'put-away' ? `${name} PUT AWAY ${press.to === 'under' ? 'UNDER THE DESK' : 'IN THE DRAWER'}.` : onDeskText(press.item));
         break;
       }
       case 'no-room':
         say('NO ROOM THERE: IT WOULD STAND ON SOMETHING OR HANG OFF THE EDGE.');
         break;
+      case 'wrong-store':
+        say(wrongStoreText(press.item));
+        break;
       case 'hint':
-        say(held ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.' : 'CLICK AN ITEM ON THE DESK OR IN THE DRAWER TO PICK IT UP.');
+        say(held ? whereTo(held) : PICK_HINT);
         break;
       case 'none':
         break;
@@ -616,7 +671,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     hud.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     hud.append(col, back);
     showHand();
-    say('CLICK AN ITEM ON THE DESK OR IN THE DRAWER TO PICK IT UP.');
+    say(PICK_HINT);
     mountHost.append(capture, hud);
     back.focus({ preventScroll: true });
   }
@@ -643,6 +698,28 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     }
   }
 
+  /** The second monitor beside the big screen while it stands on the desk,
+   *  on the side it stands. */
+  function renderSide(): void {
+    if (!root || !side) return;
+    const p = readDeskPlaces(deps.itemId);
+    const m2 = p.monitor2;
+    const m1 = p.monitor;
+    const on = m2.at === 'desk';
+    const was = root.classList.contains('two');
+    root.classList.toggle('two', on);
+    side.classList.toggle('left', on && m2.at === 'desk' && m1.at === 'desk' && m2.x < m1.x);
+    if (showLabel) showLabel.textContent = `SHOW ▸ ${SCREEN2_LABEL[screen2Mode()]}`;
+    if (on) copySide();
+    // The big screen just grew or shrank: the docked phone follows its window.
+    if (was !== on && docked) placeDockedPhone();
+  }
+  function copySide(): void {
+    const src = deps.handle?.screen2;
+    if (!sideCtx || !src) return;
+    sideCtx.drawImage(src, 0, 0);
+  }
+
   const onResize = () => placeDockedPhone();
 
   /** At the desk the phone lives in the dock: brought up by Tab or any of
@@ -657,7 +734,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let videoApp: CrtVideoApp | null = null;
   /** GAMES, while it is up. */
   let gamesApp: CrtGamesApp | null = null;
-  /** The chin's DRAWER button. */
+  /** The second monitor beside the big screen, its picture, and SHOW's label. */
+  let side: HTMLDivElement | null = null;
+  let sideCtx: CanvasRenderingContext2D | null = null;
+  let showLabel: HTMLSpanElement | null = null;
+  /** The chin's DESK button. */
   let drawerBtn: HTMLButtonElement | null = null;
   /** Stops following the desk's items (the rail's VIDEO comes and goes with the webcam). */
   let unwatchGear: (() => void) | null = null;
@@ -752,8 +833,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       dockBtn.addEventListener('click', () => (docked ? eject() : dock()));
       drawerBtn = el('button', 'crtd-drawer-btn');
       drawerBtn.type = 'button';
-      drawerBtn.title = 'Open the desk drawer: pick up and put away the webcam and headphones';
-      drawerBtn.append(el('i'), el('span', '', 'DRAWER ▾'));
+      drawerBtn.title = 'Look over the desk: move what is on it, open the drawer, reach under it';
+      drawerBtn.append(el('i'), el('span', '', 'DESK ▾'));
       drawerBtn.addEventListener('click', () => enterDrawer());
       led = el('div', 'crtd-led');
       const power = el('button', 'crtd-power');
@@ -765,6 +846,30 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
 
       monitor.append(glass, chin);
       root.append(monitor);
+
+      side = el('div', 'crtd-side');
+      side.setAttribute('aria-label', 'Second monitor');
+      const sideGlass = el('div', 'crtd-side-glass');
+      const sideCanvas = el('canvas');
+      sideCanvas.width = CRT_SCREEN_W;
+      sideCanvas.height = CRT_SCREEN_H;
+      sideCtx = sideCanvas.getContext('2d');
+      if (sideCtx) sideCtx.imageSmoothingEnabled = false;
+      sideGlass.append(sideCanvas);
+      const sideChin = el('div', 'crtd-side-chin');
+      sideChin.append(el('div', 'crtd-knob'), el('div', 'crtd-knob'));
+      const show = el('button', 'crtd-show');
+      show.type = 'button';
+      show.title = 'What the second monitor shows: the map, the chat, the clock, or nothing';
+      showLabel = el('span');
+      show.append(showLabel);
+      show.addEventListener('click', () => {
+        nextScreen2Mode();
+        renderSide();
+      });
+      sideChin.append(show, el('span', 'crtd-side-lamp'));
+      side.append(sideGlass, sideChin);
+      root.append(side);
       host.appendChild(root);
       mountHost = host;
       document.body.classList.add('crt-desk-open');
@@ -780,8 +885,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       // The webcam put on or taken off (here, or by someone else in the room):
       // the rail's VIDEO follows, and VIDEO CHAT redraws itself.
       unwatchGear = subscribeDeskGear(() => {
-        if (root) renderRail();
+        if (!root) return;
+        renderRail();
+        renderSide();
       });
+      renderSide();
       if (!docked) focusInside(railBtns.get(app));
     },
 
@@ -809,6 +917,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       unpark = null;
       content = null;
       mountHost = null;
+      side = null;
+      sideCtx = null;
+      showLabel = null;
       railBtns.clear();
     },
 
@@ -821,6 +932,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       }
       // The monitor eases with the window; keep the phone on its slot.
       if (docked) placeDockedPhone();
+      // The second monitor's picture, as the desk's tube paints it.
+      if (root?.classList.contains('two')) copySide();
     },
   };
 }
