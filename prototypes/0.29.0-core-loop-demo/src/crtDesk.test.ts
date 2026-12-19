@@ -283,6 +283,15 @@ describe('MAPS', () => {
     const one = tripQuote(end(depot), end(home), ctx);
     expect(one).toMatchObject({ kind: 'move', modules: 1, counted: false });
 
+    // A planet with no free orbit takes no counted station: no price, as
+    // the helm would refuse the move (an uncounted start still prices one).
+    const { MAX_ORBIT_SLOTS } = await import('./stations');
+    const full = [home, high, ...Array.from({ length: MAX_ORBIT_SLOTS }, (_, i) => station(`aris-${i}`, 'planet-aris', i))];
+    const fullCtx = { ...ctx, stations: full };
+    expect(tripQuote(end(home), { kind: 'planet', id: 'planet-aris', name: 'ARIS PRIME' }, fullCtx))
+      .toEqual({ kind: 'none', why: 'NO FREE ORBIT AROUND ARIS PRIME FOR A STATION NOW.' });
+    expect(tripQuote(end(high), { kind: 'planet', id: 'planet-aris', name: 'ARIS PRIME' }, fullCtx).kind).toBe('move');
+
     // The same place, and places no route reaches.
     expect(tripQuote(end(home), end(home), ctx).kind).toBe('same');
     expect(tripQuote(end(home), { kind: 'other', id: 'belt-ring', name: 'THE SILENT RING' }, ctx))

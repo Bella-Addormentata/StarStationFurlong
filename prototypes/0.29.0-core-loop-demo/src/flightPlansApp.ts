@@ -131,6 +131,7 @@ function wire(host: HTMLElement): void {
       ? (e.key === 'ArrowDown' ? 0 : buttons.length - 1)
       : (at + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
     buttons[next]!.focus({ preventScroll: true });
+    buttons[next]!.scrollIntoView({ block: 'nearest' }); // as the camera roll does
   });
 }
 
@@ -158,14 +159,31 @@ export function planChatCard(p: FlightPlan): HTMLElement {
   );
   const save = button('chat-plan-save', '', 'Keep this plan on your SpacePhone', () => {
     if (!hasPlan(p.id)) savePlan(p);
-    refresh();
+    showSaved(save);
   });
-  const refresh = () => {
-    const saved = hasPlan(p.id);
-    save.textContent = saved ? '✓ ON YOUR PHONE' : '💾 SAVE TO PHONE';
-    save.disabled = saved;
-  };
-  refresh();
+  save.dataset.planId = p.id;
+  showSaved(save);
+  watchPlanCards();
   card.append(save);
   return card;
+}
+
+/** A card's SAVE TO PHONE as the phone stands: SAVED while it holds the plan. */
+function showSaved(save: HTMLButtonElement): void {
+  const saved = hasPlan(save.dataset.planId ?? '');
+  save.textContent = saved ? '✓ ON YOUR PHONE' : '💾 SAVE TO PHONE';
+  save.disabled = saved;
+}
+
+/** One watch for every card in the page: a plan deleted in PLANS, or pushed
+ *  out by newer ones, can be saved again from its card. Cards are found
+ *  afresh each time, so a card the chat log drops needs no unsubscribing. */
+let cardsWatched = false;
+function watchPlanCards(): void {
+  if (cardsWatched) return;
+  cardsWatched = true;
+  onPlansChange(() => {
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll<HTMLButtonElement>('button.chat-plan-save[data-plan-id]').forEach(showSaved);
+  });
 }

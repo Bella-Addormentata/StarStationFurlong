@@ -2422,6 +2422,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
    *  picker stays on its destination; and what loading one last said. */
   let loadedPlan: { plan: FlightPlan; destId: string } | null = null;
   let planFlash: { text: string; tone: 'ok' | 'warn'; until: number } | null = null;
+  /** The plan the picker shows picked, kept across renders while it is
+   *  loaded or its message stands (so the picker's arrow keys step on). */
+  let planPickId = '';
   /** 🚏📢 Design §5: the captain's lines, shown at the helm too (a person
    *  flying with no robot captain hears no robot). Its own memory, local to
    *  this open helm (shipPilot.helmAnnouncerStep); stepped once a second. */
@@ -2753,13 +2756,14 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       // next launch window, priced again now.
       const phonePlans = listPlans();
       if (loadedPlan && pickerDestId !== loadedPlan.destId) loadedPlan = null;
+      const planFlashNow = planFlash && now < planFlash.until ? planFlash : null;
+      if ((!loadedPlan && !planFlashNow) || !phonePlans.some((p) => p.id === planPickId)) planPickId = '';
       const planPicker = phonePlans.length > 0
         ? `<select id="helm-plan-picker" aria-label="Load a flight plan from your phone" style="width:100%; margin-top:6px; background:rgba(4,8,22,0.9); color:#d4a84b; border:1px dashed rgba(212,168,75,0.35); padding:6px; font-family:inherit; font-size:11px; border-radius:6px;">
-            <option value="">🧭 LOAD A FLIGHT PLAN FROM YOUR PHONE…</option>
-            ${phonePlans.map((p) => `<option value="${esc(p.id)}">${esc(planTitle(p))} · ${p.mode === 'hop' ? 'HOP' : 'STATION MOVE'} · ${p.fuel} FUEL</option>`).join('')}
+            <option value=""${planPickId ? '' : ' selected'}>🧭 LOAD A FLIGHT PLAN FROM YOUR PHONE…</option>
+            ${phonePlans.map((p) => `<option value="${esc(p.id)}"${p.id === planPickId ? ' selected' : ''}>${esc(planTitle(p))} · ${p.mode === 'hop' ? 'HOP' : 'STATION MOVE'} · ${p.fuel} FUEL</option>`).join('')}
           </select>`
         : '';
-      const planFlashNow = planFlash && now < planFlash.until ? planFlash : null;
       const planLine = loadedPlan
         ? `<div style="font-size:10px; color:#00E676; margin-top:6px; line-height:1.4;">🧭 PLAN ${esc(planTitle(loadedPlan.plan))}: ${loadedPlan.plan.fuel} fuel when it was made${hop ? `, ${hop.fuelCost} now` : ''}.</div>`
         : planFlashNow
@@ -2893,6 +2897,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     // 🧭 A flight plan from the phone: on to its destination, or why not.
     const planPick = panel.querySelector<HTMLSelectElement>('#helm-plan-picker');
     planPick?.addEventListener('change', () => {
+      planPickId = planPick.value;
       const plan = listPlans().find((p) => p.id === planPick.value);
       if (!plan) return;
       const at = Date.now();

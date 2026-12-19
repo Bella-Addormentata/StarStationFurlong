@@ -53,11 +53,16 @@ describe('a plan read off chat or storage', () => {
     for (const bad of [
       null, 'plan', { ...plan(), v: 2 }, { ...plan(), id: '' }, { ...plan(), mode: 'warp' },
       { ...plan(), fuel: -1 }, { ...plan(), fuel: Number.NaN }, { ...plan(), dvKmS: 'fast' },
-      { ...plan(), from: { ...plan().from, kind: 'moon' } }, { ...plan(), to: { ...plan().to, name: 'X'.repeat(49) } },
+      { ...plan(), from: { ...plan().from, kind: 'moon' } }, { ...plan(), to: { ...plan().to, name: 'X'.repeat(65) } },
       { ...plan(), by: 7 }, { ...plan(), to: plan().from },
     ]) {
       expect(parseFlightPlan(bad)).toBeNull();
     }
+  });
+
+  it('takes a place named as long as a station may be (64)', () => {
+    const long = plan({ to: { ...plan().to, name: 'X'.repeat(64) } });
+    expect(parseFlightPlan(long)).toEqual(long);
   });
 
   it('says itself in one chat line', () => {
@@ -97,6 +102,17 @@ describe('the phone\'s plans', () => {
     setPlanSharer((p) => { sent.push(p); return true; });
     expect(sharePlan(plan())).toBe(true);
     expect(sent).toEqual([plan()]);
+    // A plan others' games would not read never goes out.
+    expect(sharePlan(plan({ fuel: -1 }))).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('refuses to keep a plan it would not read back after a reload', () => {
+    expect(savePlan(plan({ to: { ...plan().to, name: 'X'.repeat(65) } }))).toBe(false);
+    expect(listPlans()).toEqual([]);
+    expect(savePlan(plan())).toBe(true);
+    resetPlansForTest();
+    expect(listPlans()).toEqual([plan()]);
   });
 });
 

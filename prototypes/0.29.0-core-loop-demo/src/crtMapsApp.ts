@@ -407,8 +407,7 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
   const savePlanBtn = button('crtm-go', '▸ SAVE TO PHONE', 'Keep this trip as a flight plan on your SpacePhone', () => {
     const plan = makePlan();
     if (!plan) return;
-    savePlan(plan);
-    notePlan('SAVED ON YOUR PHONE: PLANS APP.');
+    notePlan(savePlan(plan) ? 'SAVED ON YOUR PHONE: PLANS APP.' : 'THIS TRIP CAN\'T BE KEPT AS A PLAN.');
   });
   savePlanBtn.dataset.spot = 'plan-save';
   const sharePlanBtn = button('crtm-go', '▸ SHARE IN CHAT', 'Post this trip as a flight plan in the room chat', () => {

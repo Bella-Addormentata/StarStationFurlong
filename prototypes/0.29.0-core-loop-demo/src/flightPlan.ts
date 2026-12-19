@@ -19,8 +19,9 @@
 
 /** Plans the phone keeps; the oldest goes when a new one would pass it. */
 export const PLANS_MAX = 20;
-/** A place's name as a plan keeps it, at most. */
-const MAX_NAME = 48;
+/** A place's (or maker's) name as a plan keeps it, at most: as long as a
+ *  station's name may be (stations.ts), so every listed place fits. */
+const MAX_NAME = 64;
 /** An id as a plan keeps it, at most. */
 const MAX_ID = 160;
 const STORAGE_KEY = 'ssf-flight-plans';
@@ -162,9 +163,14 @@ export function hasPlan(id: string): boolean {
 }
 
 /** Keep `plan` on the phone (first in the list; one with the same id is
- *  replaced). Past PLANS_MAX the oldest goes. */
-export function savePlan(plan: FlightPlan): void {
-  write([plan, ...read().filter((p) => p.id !== plan.id)]);
+ *  replaced). Past PLANS_MAX the oldest goes. A plan the store would not
+ *  read back (parseFlightPlan) is refused, so none is lost on reload:
+ *  false then. */
+export function savePlan(plan: FlightPlan): boolean {
+  const clean = parseFlightPlan(plan);
+  if (!clean) return false;
+  write([clean, ...read().filter((p) => p.id !== clean.id)]);
+  return true;
 }
 
 export function removePlan(id: string): void {
@@ -203,8 +209,11 @@ export function setPlanSharer(fn: PlanSharer | null): void {
 
 /** Put `plan` in the room's chat; false when there is no chat to put it in. */
 export function sharePlan(plan: FlightPlan): boolean {
+  // Only a plan others' games will read (parseFlightPlan) goes out.
+  const clean = parseFlightPlan(plan);
+  if (!clean) return false;
   try {
-    return sharer ? sharer(plan) : false;
+    return sharer ? sharer(clean) : false;
   } catch {
     return false;
   }

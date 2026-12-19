@@ -21,7 +21,7 @@
 import { planTransfer } from './orbits';
 import { planPlanetTransfer } from './solarOrbits';
 import { planRecordHop } from './stationDirectory';
-import { moveFuelCost, planTow, quoteMove, quoteTow, towFuelCost } from './stationMove';
+import { freeSlotAround, moveFuelCost, planTow, quoteMove, quoteTow, towFuelCost } from './stationMove';
 import { planetById, stationInTransit, type StationRecord } from './stations';
 import { spanText } from './flightPlan';
 
@@ -97,14 +97,21 @@ export function tripQuote(from: TripEnd, to: TripEnd, ctx: TripContext): TripQuo
   }
 
   // Between planets: a station move. A station the atlas counts is priced as
-  // its helm would price it (its real free slot there); anything else as one
-  // module flying to the far end's own orbit.
+  // its helm would price it (its real free slot there), and not at all when
+  // the far planet has none: the helm would refuse that move. Anything else
+  // is priced as one module flying to the far end's own orbit.
   const counted = from.kind === 'station' ? Math.floor(ctx.modulesOf(from.record)) : 0;
-  const modules = counted >= 1 ? counted : 1;
+  const isCounted = from.kind === 'station' && counted >= 1;
+  const modules = isCounted ? counted : 1;
+  if (isCounted && freeSlotAround(b.planetId, ctx.stations, a.id, ctx.now) === null) {
+    return { kind: 'none', why: `NO FREE ORBIT AROUND ${planetById(b.planetId).name} FOR A STATION NOW.` };
+  }
   let thrusters: Extract<TripQuote, { kind: 'move' }>['thrusters'] = null;
   let tug: Extract<TripQuote, { kind: 'move' }>['tug'] = null;
-  const mq = from.kind === 'station' && counted >= 1 ? quoteMove(a, ctx.stations, b.planetId, modules, ctx.now) : null;
-  const plan = mq?.plan ?? planPlanetTransfer(a, { id: `${b.id}@`, planetId: b.planetId, orbitSlot: b.orbitSlot, ...(b.orbit ? { orbit: b.orbit } : {}) }, ctx.now);
+  const mq = isCounted ? quoteMove(a, ctx.stations, b.planetId, modules, ctx.now) : null;
+  const plan = isCounted
+    ? mq?.plan ?? null
+    : planPlanetTransfer(a, { id: `${b.id}@`, planetId: b.planetId, orbitSlot: b.orbitSlot, ...(b.orbit ? { orbit: b.orbit } : {}) }, ctx.now);
   if (plan) {
     thrusters = {
       fuel: mq ? mq.fuel : moveFuelCost(plan.deltaVKmS, modules),
@@ -114,8 +121,8 @@ export function tripQuote(from: TripEnd, to: TripEnd, ctx: TripContext): TripQuo
       windowEveryMs: plan.synodicMs,
     };
   }
-  const tq = from.kind === 'station' && counted >= 1 ? quoteTow(a, ctx.stations, b.planetId, modules, ctx.now) : null;
-  const tow = tq?.plan ?? planTow(a.planetId, b.planetId, ctx.now);
+  const tq = isCounted ? quoteTow(a, ctx.stations, b.planetId, modules, ctx.now) : null;
+  const tow = isCounted ? tq?.plan ?? null : planTow(a.planetId, b.planetId, ctx.now);
   if (tow) {
     tug = {
       fuel: tq ? tq.fuel : towFuelCost(tow.deltaVKmS, modules),
@@ -125,7 +132,7 @@ export function tripQuote(from: TripEnd, to: TripEnd, ctx: TripContext): TripQuo
     };
   }
   if (!thrusters && !tug) return { kind: 'none', why: 'NO WAY TO PRICE THIS MOVE NOW.' };
-  return { kind: 'move', modules, counted: counted >= 1, thrusters, tug };
+  return { kind: 'move', modules, counted: isCounted, thrusters, tug };
 }
 
 /** The quote as the side panel's lines, and the short tag drawn on the map
