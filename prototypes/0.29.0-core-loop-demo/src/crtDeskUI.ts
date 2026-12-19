@@ -17,6 +17,9 @@
  * and say they are not installed yet; each is one entry in CRT_DESK_APPS and
  * one mount below when it comes.
  *
+ * Over the glass, and over the docked phone, the mouse is a pixel pointer
+ * (crtCursor.ts); on the cream case it is the ordinary one.
+ *
  * Keys: Esc on the docked phone's home screen takes the phone out; Esc with
  * no phone in the dock steps back from the desk, as at every device. Tab
  * puts the phone away as always, which takes it out of the dock.
@@ -30,6 +33,7 @@ import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './p
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
 import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undockPhone } from './phoneDock';
 import { isFormFieldTarget } from './typingFocus';
+import { installCrtCursor, removeCrtCursor } from './crtCursor';
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -389,6 +393,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     mount(host: HTMLElement): void {
       ensureStyles();
       void ensurePixelWebFont();
+      // Over the glass the player's mouse is the screen's own pixel pointer.
+      installCrtCursor();
       clock = crtClock(new Date());
       root = el('div', 'crtd');
       root.id = 'crt-desk-terminal';
@@ -493,6 +499,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setDocked(false);
       leaving?.remove();
       document.body.classList.remove('crt-desk-open');
+      removeCrtCursor();
       content = null;
       railBtns.clear();
     },

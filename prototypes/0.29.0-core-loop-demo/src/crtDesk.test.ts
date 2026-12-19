@@ -110,3 +110,54 @@ describe('the retro computer desk', () => {
     expect(onScreen(view)).toBe(false);
   });
 });
+
+describe("the desk's pixel mouse pointer", () => {
+  it('has three shapes, each drawn only in outline, fill and clear, with its hotspot on the art', async () => {
+    const { CRT_CURSORS } = await import('./crtCursor');
+    for (const [kind, art] of Object.entries(CRT_CURSORS)) {
+      const w = art.rows[0]!.length;
+      for (const row of art.rows) {
+        expect(row.length, kind).toBe(w);
+        expect(row, kind).toMatch(/^[o#.]+$/);
+      }
+      expect(art.hotspot.x).toBeLessThan(w);
+      expect(art.hotspot.y).toBeLessThan(art.rows.length);
+      // Small enough for every browser's pointer at four device pixels a cell.
+      expect((w + 2) * 4).toBeLessThanOrEqual(128);
+      expect((art.rows.length + 2) * 4).toBeLessThanOrEqual(128);
+    }
+    // The arrow's tip and the hand's fingertip are where they click.
+    expect(CRT_CURSORS.arrow.rows[0]![0]).toBe('o');
+    expect(CRT_CURSORS.hand.rows[0]![CRT_CURSORS.hand.hotspot.x]).toBe('o');
+  });
+
+  it('paints inside its size: halo, then outline, then fill', async () => {
+    const { CRT_CURSORS, crtCursorSize, paintCrtCursor } = await import('./crtCursor');
+    const art = CRT_CURSORS.arrow;
+    const size = crtCursorSize(art, 2);
+    expect(size).toEqual({ w: 28, h: 38 });
+    const { surface, rects } = recorder();
+    paintCrtCursor(surface, art, 2);
+    expect(rects.length).toBeGreaterThan(0);
+    for (const r of rects) {
+      expect(r.x).toBeGreaterThanOrEqual(0);
+      expect(r.y).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.w).toBeLessThanOrEqual(size.w);
+      expect(r.y + r.h).toBeLessThanOrEqual(size.h);
+    }
+    const fills = [...new Set(rects.map((r) => r.fill))];
+    expect(fills).toEqual(['rgba(242,154,46,0.3)', '#120801', '#f29a2e']);
+    // The tip's outline cell sits one halo cell in.
+    expect(rects).toContainEqual({ x: 2, y: 2, w: 2, h: 2, fill: '#120801' });
+  });
+
+  it("follows the page's own pointer: hand, text bar or arrow", async () => {
+    const { crtCursorKind } = await import('./crtCursor');
+    expect(crtCursorKind('pointer', false)).toBe('hand');
+    expect(crtCursorKind('text', false)).toBe('text');
+    expect(crtCursorKind('auto', true)).toBe('text');
+    expect(crtCursorKind('auto', false)).toBe('arrow');
+    expect(crtCursorKind('default', true)).toBe('arrow');
+    expect(crtCursorKind('not-allowed', false)).toBe('arrow');
+  });
+});
