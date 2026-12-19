@@ -7382,7 +7382,10 @@ export class World {
       // COMPUTER — the very DOCK / UNDOCK the door panel runs, so the two
       // surfaces can never disagree about a port.
       const ds = this.dockingSystem;
-      const shipFace = () =>
+      // 📱 The ship face (FUEL & DOCKING, where DEPART and its FLIGHT PLAN
+      // live) has the phone cradle beside it, its PLANS a way to load a
+      // flight plan (helmPhoneDock.ts).
+      const shipFace = () => withHelmPhoneDock(
         createHelmUI(
           ds
             ? {
@@ -7395,7 +7398,9 @@ export class World {
                 releaseAllowed: (doorId, now) => ds.farReleaseAllowed(doorId, now),
               }
             : undefined,
-        );
+        ),
+        deviceId,
+      );
       // 🛰️ A module bolted into a station by a gangway, or a station's own
       // welcome room standing alone, steers the STATION: its helm opens the
       // station keeping face (small trim stick) and keeps the ship face one
@@ -7405,10 +7410,8 @@ export class World {
       // doors count, each read past the doors' read cap, as DEPART reads them.
       const bolted = () => steersStation(currentRoomId(), readPhysicalDoors());
       // 🥽 The flight goggles rest on the console: either face can put them
-      // on for the red outside view with its HUD (flightGoggles.ts). 📱 A
-      // phone cradle stands beside it, its PLANS a way to load a flight plan
-      // (helmPhoneDock.ts).
-      const ui = withHelmPhoneDock(withFlightGoggles(createStationHelmUI({ bolted, station: () => currentStation(), shipFace })));
+      // on for the red outside view with its HUD (flightGoggles.ts).
+      const ui = withFlightGoggles(createStationHelmUI({ bolted, station: () => currentStation(), shipFace }), deviceId);
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }

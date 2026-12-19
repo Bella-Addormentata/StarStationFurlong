@@ -42,7 +42,7 @@ import {
 } from './goggleHud';
 import type { GoggleHudData } from './goggleHud';
 import { inStationFrame, orbitForSlot, stationPointAt, toPlanetFrame } from './orbits';
-import { gogglesWorn, setGogglesWorn } from './goggleState';
+import { gogglesWorn, gogglesWornFrom, setGogglesWorn } from './goggleState';
 
 const lineColors = (g: THREE.Object3D): number[] => {
   const out: number[] = [];
@@ -319,6 +319,10 @@ describe('the HUD', () => {
     expect(inLenses(0, 0.78)).toBe(true);
     expect(inLenses(0.8, 0.7)).toBe(false);
     expect(inLenses(0.95, 0)).toBe(false);
+    // Not behind the nose bridge, but beside it.
+    expect(inLenses(0, -0.75)).toBe(false);
+    expect(inLenses(0, -0.45)).toBe(true);
+    expect(inLenses(0.35, -0.7)).toBe(true);
   });
 
   it('puts an off-screen caret on its ellipse', () => {
@@ -335,5 +339,17 @@ describe('wearing them', () => {
     expect(gogglesWorn()).toBe(true);
     setGogglesWorn(false);
     expect(gogglesWorn()).toBe(false);
+  });
+
+  it("takes only the pair of the console they were put on at off its desk", () => {
+    setGogglesWorn(true, 'helm-a');
+    expect(gogglesWornFrom('helm-a')).toBe(true);
+    expect(gogglesWornFrom('helm-b')).toBe(false);
+    setGogglesWorn(false);
+    expect(gogglesWornFrom('helm-a')).toBe(false);
+    // From a helm with no known id, every pair counts as worn (as before).
+    setGogglesWorn(true);
+    expect(gogglesWornFrom('helm-b')).toBe(true);
+    setGogglesWorn(false);
   });
 });

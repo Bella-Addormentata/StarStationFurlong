@@ -28,11 +28,15 @@ export type GoggleMode =
   | 'interplanetary' // a station moving to another planet
   | 'unknown';       // nothing known yet (offline, before the first join)
 
-/** Is a point (normalised device coordinates, −1..1) inside the visor's
- *  lenses? A rounded square (|x/0.88|⁴ + |y/0.8|⁴ < 1): the frame covers
- *  the corners. */
+/** Is a point (normalised device coordinates, −1..1, y up) inside the
+ *  visor's lenses? A rounded square (|x/0.88|⁴ + |y/0.8|⁴ < 1), as the
+ *  frame covers the corners, less the nose bridge at the bottom middle
+ *  (flightGoggles' LENS_PATH: its arch tops out at y ≈ −0.54 in the middle
+ *  and widens to |x| ≈ 0.22 at the frame's foot), with a little margin. */
 export function inLenses(x: number, y: number): boolean {
-  return (x / 0.88) ** 4 + (y / 0.8) ** 4 < 1;
+  if ((x / 0.88) ** 4 + (y / 0.8) ** 4 >= 1) return false;
+  const BRIDGE_TOP = -0.5;
+  return !(y < BRIDGE_TOP && Math.abs(x) < 0.1 + (BRIDGE_TOP - y) * 0.75);
 }
 
 /** The craft's mode, as the far source placed the viewer (so its gates

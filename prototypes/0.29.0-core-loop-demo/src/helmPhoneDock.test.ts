@@ -17,6 +17,8 @@ import {
   setHelmPlanLoader,
 } from './helmPlanLink';
 import { dockPhone, phoneDockKind, setPhoneDockHost, undockPhone } from './phoneDock';
+import { helmDockCompact, phoneDockedAt, withHelmPhoneDock } from './helmPhoneDock';
+import type { DeviceUI } from './devices';
 import { statusLines } from './goggleHud';
 import type { GoggleHudData } from './goggleHud';
 
@@ -139,6 +141,120 @@ describe('a phone dock of each kind', () => {
     const rules = css.match(/#spacephone-container\.docked[^\s{,:]*/g) ?? [];
     expect(rules.length).toBeGreaterThan(5);
     for (const r of rules) expect(r.startsWith('#spacephone-container.docked.dock-crt')).toBe(true);
+  });
+});
+
+describe("the helm's cradle", () => {
+  /** A bare stand-in element: enough DOM for the cradle to build itself. */
+  class El {
+    id = '';
+    className = '';
+    textContent = '';
+    innerHTML = '';
+    title = '';
+    type = '';
+    kids: El[] = [];
+    removed = false;
+    private names = new Set<string>();
+    private on = new Map<string, (e: unknown) => void>();
+    classList = {
+      add: (...c: string[]) => c.forEach((x) => this.names.add(x)),
+      remove: (...c: string[]) => c.forEach((x) => this.names.delete(x)),
+      contains: (c: string) => this.names.has(c),
+      toggle: (c: string, on?: boolean) => {
+        const want = on ?? !this.names.has(c);
+        if (want) this.names.add(c);
+        else this.names.delete(c);
+        return want;
+      },
+    };
+    vars = new Map<string, string>();
+    style = {
+      setProperty: (k: string, v: string) => this.vars.set(k, v),
+      removeProperty: (k: string) => this.vars.delete(k),
+    };
+    append(...c: El[]): void { this.kids.push(...c); }
+    appendChild(c: El): void { this.kids.push(c); }
+    setAttribute(): void {}
+    addEventListener(t: string, f: (e: unknown) => void): void { this.on.set(t, f); }
+    remove(): void { this.removed = true; }
+    getBoundingClientRect() { return { left: 900, top: 160, width: 320, height: 500 }; }
+    click(): void { this.on.get('click')?.({ stopPropagation: () => {} }); }
+    find(id: string): El | null {
+      if (this.id === id) return this;
+      for (const k of this.kids) {
+        const f = k.find(id);
+        if (f) return f;
+      }
+      return null;
+    }
+  }
+
+  const stage = (width: number, height: number) => {
+    const phone = new El();
+    phone.id = 'spacephone-container';
+    const head = new El();
+    const body = new El();
+    const view = { innerWidth: width, innerHeight: height, resize: null as null | (() => void) };
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => (id === 'spacephone-container' ? phone : head.find(id) ?? body.find(id)),
+      createElement: () => new El(),
+      head,
+      body,
+      activeElement: null,
+    });
+    vi.stubGlobal('window', {
+      get innerWidth() { return view.innerWidth; },
+      get innerHeight() { return view.innerHeight; },
+      addEventListener: (t: string, f: () => void) => { if (t === 'resize') view.resize = f; },
+      removeEventListener: (t: string) => { if (t === 'resize') view.resize = null; },
+    });
+    vi.stubGlobal('MutationObserver', class { observe(): void {} disconnect(): void {} });
+    setPhoneDockHost({
+      open: () => { phone.classList.add('active'); },
+      close: () => { phone.classList.remove('active'); },
+    });
+    const inner: DeviceUI = { mount: () => {}, unmount: () => {}, update: () => {} };
+    const host = new El();
+    return { phone, host, body, view, inner };
+  };
+
+  it('folds to a pill where the full cradle would cover the helm panel or run off the bottom', () => {
+    expect(helmDockCompact(1280, 800)).toBe(false);
+    expect(helmDockCompact(1139, 800)).toBe(true);
+    expect(helmDockCompact(800, 900)).toBe(true);
+    expect(helmDockCompact(1600, 679)).toBe(true);
+  });
+
+  it('holds the phone in the console it was docked at only, and lets go when the helm closes', () => {
+    const s = stage(1280, 800);
+    const ui = withHelmPhoneDock(s.inner, 'helm-a');
+    ui.mount(s.host as unknown as HTMLElement);
+    const root = s.body.find('helm-phone-dock');
+    expect(root?.classList.contains('compact')).toBe(false);
+    s.body.find('helm-phone-dock-btn')?.click();
+    expect(phoneDockKind()).toBe('helm');
+    expect(phoneDockedAt('helm-a')).toBe(true);
+    expect(phoneDockedAt('helm-b')).toBe(false);
+    expect(s.phone.vars.get('--dock-x')).toBe('900px');
+    // A narrower window folds it, the phone still docked.
+    s.view.innerWidth = 900;
+    s.view.resize?.();
+    expect(root?.classList.contains('compact')).toBe(true);
+    expect(phoneDockedAt('helm-a')).toBe(true);
+    ui.unmount();
+    expect(phoneDockKind()).toBeNull();
+    expect(phoneDockedAt('helm-a')).toBe(false);
+    expect(s.phone.classList.contains('active')).toBe(false);
+    expect(root?.removed).toBe(true);
+  });
+
+  it('opens folded in a small window', () => {
+    const s = stage(800, 600);
+    const ui = withHelmPhoneDock(s.inner, 'helm-a');
+    ui.mount(s.host as unknown as HTMLElement);
+    expect(s.body.find('helm-phone-dock')?.classList.contains('compact')).toBe(true);
+    ui.unmount();
   });
 });
 

@@ -141,8 +141,8 @@ import type { StationRecord } from "./stations";
 import { poseFromWall } from "./doorLayout";
 import type { DoorWall } from "./doorLayoutDoc";
 // 🥽 The flight goggles leave the helm desk while this player wears them.
-import { gogglesWorn } from "./goggleState";
-import { phoneDockKind } from "./phoneDock";
+import { gogglesWornFrom } from "./goggleState";
+import { phoneDockedAt } from "./helmPhoneDock";
 // 🧬 #165: the clone vat's tank dimensions live with the avatar's clearance
 // gauge (pure, no imports) so the glass and the squeeze never drift apart.
 import {
@@ -5796,7 +5796,7 @@ function buildEngineBlock(ctx: BuildCtx) {
   addLight(new THREE.PointLight(0xffd9a0, 0, 4), 0, 1.1, 0.9, 0.9);
 }
 
-function buildHelmConsole({ m, flat, place, attach }: BuildCtx) {
+function buildHelmConsole({ m, flat, place, attach, itemId }: BuildCtx) {
   // Flight desk + angled dash + main screen + throttle + stick.
   place(
     new THREE.BoxGeometry(1.7, 0.1, 0.7),
@@ -5838,7 +5838,7 @@ function buildHelmConsole({ m, flat, place, attach }: BuildCtx) {
     0.2,
   );
   glowLine.rotation.x = -0.5;
-  buildHelmSticks(m, place, attach, buildHelmGoggles(m, attach), buildHelmPhoneCradle(m, attach));
+  buildHelmSticks(m, place, attach, itemId, buildHelmGoggles(m, attach), buildHelmPhoneCradle(m, attach));
   place(
     new THREE.BoxGeometry(0.16, 0.05, 0.22),
     m(0x37474f, 0.5, 0.5),
@@ -5899,6 +5899,7 @@ function buildHelmSticks(
   m: BuildCtx["m"],
   place: BuildCtx["place"],
   attach: BuildCtx["attach"],
+  itemId: string,
   goggles: THREE.Object3D | null = null,
   cradle: HelmPhoneCradle | null = null,
 ): void {
@@ -5981,10 +5982,11 @@ function buildHelmSticks(
   const lean = { x: 0, z: 0 };
   const anim = {
     update(dt: number): void {
-      // 🥽 Off the desk while this player wears them (local only).
-      if (goggles) goggles.visible = !gogglesWorn();
-      // 📱 In the cradle while this player's phone is docked at a helm.
-      if (cradle) cradle.show(phoneDockKind() === "helm");
+      // 🥽 Off this desk while this player wears its pair (local only);
+      // another helm in the room keeps its own.
+      if (goggles) goggles.visible = !gogglesWornFrom(itemId);
+      // 📱 In this cradle while this player's phone is docked at this helm.
+      if (cradle) cradle.show(phoneDockedAt(itemId));
       faceAge += dt;
       if (faceAge >= FACE_EVERY_S || currentRoomId() !== faceRoom) readFace();
       let tx = 0;

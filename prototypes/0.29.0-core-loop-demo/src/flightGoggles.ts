@@ -485,7 +485,8 @@ class GoggleView {
         e.preventDefault();
       }
     });
-    root.addEventListener('keyup', (e) => e.stopPropagation());
+    // Key-ups go on: a key held as the goggles went on must still be let go
+    // of where it was pressed (the room's input, the stick's capture).
   }
 
   /** One frame: read what changed, place everything, draw. */
@@ -756,6 +757,8 @@ function stationPointNow(record: StationRecord, now: number): OrbitPoint {
 // ── Putting them on ──────────────────────────────────────────────────────────
 
 let view: GoggleView | null = null;
+/** The helm console the goggles are taken from (its item id), while one is open. */
+let helmAt: string | null = null;
 
 export function gogglesOn(): boolean {
   return view !== null;
@@ -766,7 +769,7 @@ export function putOnGoggles(): void {
   if (view) return;
   view = new GoggleView(takeOffGoggles);
   view.mount();
-  setGogglesWorn(true);
+  setGogglesWorn(true, helmAt);
 }
 
 /** Take them off (nothing if they are off). */
@@ -786,9 +789,10 @@ export function stepGoggles(): void {
 /**
  * 🥽 A helm with the goggles beside it: the helm's own screen, plus a
  * 🥽 PUT ON GOGGLES button (and G) that puts them on. Taking the helm down
- * (Esc, walking off, a room change) takes the goggles off too.
+ * (Esc, walking off, a room change) takes the goggles off too. `helmId` is
+ * the console's furniture item: only its pair leaves the desk.
  */
-export function withFlightGoggles(inner: DeviceUI): DeviceUI {
+export function withFlightGoggles(inner: DeviceUI, helmId: string | null = null): DeviceUI {
   let button: HTMLButtonElement | null = null;
   const onKey = (e: KeyboardEvent): void => {
     if (view || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -800,6 +804,7 @@ export function withFlightGoggles(inner: DeviceUI): DeviceUI {
   return {
     mount(host: HTMLElement): void {
       inner.mount(host);
+      helmAt = helmId;
       button = document.createElement('button');
       button.type = 'button';
       button.id = 'helm-goggles-btn';
@@ -817,6 +822,7 @@ export function withFlightGoggles(inner: DeviceUI): DeviceUI {
     unmount(): void {
       window.removeEventListener('keydown', onKey);
       takeOffGoggles();
+      if (helmAt === helmId) helmAt = null;
       button?.remove();
       button = null;
       inner.unmount();

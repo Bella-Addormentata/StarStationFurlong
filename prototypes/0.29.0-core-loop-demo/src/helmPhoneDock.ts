@@ -12,7 +12,14 @@
  * this is only the helm's cradle around it.
  *
  * The cradle on the console (furniture.ts buildHelmPhoneCradle) holds a
- * phone while one is docked here. Local only, as the desk's dock is.
+ * phone while one is docked at that console. Local only, as the desk's dock
+ * is.
+ *
+ * In a narrow or short window (the cradle would sit over the helm's own
+ * centred panel, or run off the bottom) it folds to a small pill with its
+ * lamp and DOCK button, and a docked phone sits where the phone always
+ * stands when it is up (over the panel's edge there, as the phone always
+ * is in such a window; EJECT or Tab puts it away).
  */
 
 import type { DeviceUI } from './devices';
@@ -23,6 +30,17 @@ const STYLE_ID = 'ssf-helm-phone-dock-style';
 /** The phone's own size (index-inline.css #spacephone-container). */
 const PHONE_W = 320;
 const PHONE_H = 500;
+
+/** Below this width the full cradle (right 28 px, 340 px wide) would reach
+ *  the helm's centred 400 px panel; below this height the slot runs off the
+ *  bottom (top 124 px + head + 500 px phone). */
+export const HELM_DOCK_MIN_W = 1140;
+export const HELM_DOCK_MIN_H = 680;
+
+/** Fold the cradle to its pill in a window this size? */
+export function helmDockCompact(width: number, height: number): boolean {
+  return width < HELM_DOCK_MIN_W || height < HELM_DOCK_MIN_H;
+}
 
 const CSS = `
 #helm-phone-dock {
@@ -55,6 +73,18 @@ const CSS = `
 #helm-phone-dock .hpd-jaw.l { left: -15px; }
 #helm-phone-dock .hpd-jaw.r { right: -15px; }
 #helm-phone-dock.in .hpd-slot > .hpd-empty { visibility: hidden; }
+/* Folded: the pill alone takes clicks; the slot is only a place for the
+   phone, where it stands when it is up (index-inline.css). */
+/* Above the phone (z 5000), under the goggles (6000): in a short window the
+   phone's top reaches the pill, and EJECT must stay in reach. */
+#helm-phone-dock.compact { width: auto; padding: 6px 8px 6px 12px; border-radius: 14px; z-index: 5001; }
+#helm-phone-dock.compact .hpd-head { margin-bottom: 0; }
+/* Lamp and button only, so the pill stays clear of the panel at 800 px. */
+#helm-phone-dock.compact .hpd-label { display: none; }
+#helm-phone-dock.compact .hpd-slot {
+  position: fixed; right: 40px; bottom: -15px; visibility: hidden; pointer-events: none;
+  border: 0; background: none;
+}
 /* The phone itself in the cradle: its own size and look, over the slot. */
 #spacephone-container.docked.dock-helm {
   position: fixed; left: var(--dock-x); top: var(--dock-y); right: auto; bottom: auto;
@@ -71,13 +101,19 @@ function ensureStyle(): void {
   document.head.appendChild(style);
 }
 
-/** Is the phone in a helm's cradle? (The console's cradle shows one then.) */
-export function phoneInHelmDock(): boolean {
-  return phoneDockKind() === 'helm';
+/** The helm console (its furniture item id) whose cradle holds the phone,
+ *  when known. */
+let dockedAt: string | null = null;
+
+/** Is the phone in the cradle of the helm console `itemId`? Only that
+ *  console's cradle shows it: another helm in the room stays empty. */
+export function phoneDockedAt(itemId: string): boolean {
+  return phoneDockKind() === 'helm' && (dockedAt === null || dockedAt === itemId);
 }
 
-/** The helm's own UI with the phone cradle beside it. */
-export function withHelmPhoneDock(inner: DeviceUI): DeviceUI {
+/** The helm's own UI with the phone cradle beside it. `helmId` is the
+ *  console's furniture item id, so only its cradle holds the phone. */
+export function withHelmPhoneDock(inner: DeviceUI, helmId: string | null = null): DeviceUI {
   let root: HTMLDivElement | null = null;
   let slot: HTMLDivElement | null = null;
   let btn: HTMLButtonElement | null = null;
@@ -93,17 +129,25 @@ export function withHelmPhoneDock(inner: DeviceUI): DeviceUI {
   };
   const onUndocked = (): void => {
     docked = false;
+    if (dockedAt === helmId) dockedAt = null;
     show();
   };
   const dock = (): void => {
     if (!slot || docked) return;
     docked = dockPhone(slot, onUndocked, { kind: 'helm', app: 'plans' });
+    if (docked) dockedAt = helmId;
     show();
   };
   const eject = (): void => {
     if (docked) undockPhone();
   };
-  const onResize = (): void => placeDockedPhone();
+  const fold = (): void => {
+    root?.classList.toggle('compact', helmDockCompact(window.innerWidth, window.innerHeight));
+  };
+  const onResize = (): void => {
+    fold();
+    placeDockedPhone();
+  };
 
   return {
     mount(host: HTMLElement): void {
@@ -118,6 +162,7 @@ export function withHelmPhoneDock(inner: DeviceUI): DeviceUI {
       const lamp = document.createElement('span');
       lamp.className = 'hpd-lamp';
       const label = document.createElement('span');
+      label.className = 'hpd-label';
       label.textContent = 'PHONE DOCK';
       btn = document.createElement('button');
       btn.type = 'button';
@@ -143,7 +188,10 @@ export function withHelmPhoneDock(inner: DeviceUI): DeviceUI {
       // Clicks here are the dock's, not the room's (main.ts releases the
       // helm on a window click).
       root.addEventListener('click', (e) => e.stopPropagation());
-      host.appendChild(root);
+      fold();
+      // On the page itself, not in the helm's overlay (#device-ui-host, its
+      // own layer at z 4500), so the folded pill can stand over the phone.
+      document.body.appendChild(root);
       window.addEventListener('resize', onResize);
       // Tab brings the phone up: at the helm it comes up in the dock. One
       // already up when the helm opens goes in too.
