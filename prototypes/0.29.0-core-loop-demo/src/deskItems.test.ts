@@ -250,6 +250,14 @@ describe('desk items in the room doc', () => {
     // The monitor never leaves the desk: it keeps a spot it shares, put there later or not.
     const mon = { at: 'desk' as const, x: 0.2, z: -0.15 };
     expect(settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 })).toEqual(places({ monitor: mon, monitor2: { at: 'under' } }));
+    // The monitor and the keyboard on one spot where the loser's own is taken
+    // too: both go back where a new desk keeps them, the rest around them.
+    const clash = { at: 'desk' as const, x: 0.01, z: 0.19 };
+    const both = settlePlaces(places({ monitor: clash, keyboard: clash }), { monitor: 1, keyboard: 2 });
+    expect([both.monitor, both.keyboard]).toEqual([DEFAULT_PLACES.monitor, DEFAULT_PLACES.keyboard]);
+    // The trackball, put on the keyboard's own spot meanwhile, gives way.
+    const onKeys = settlePlaces(places({ monitor: clash, keyboard: clash, trackball: DEFAULT_PLACES.keyboard }), { monitor: 1, keyboard: 2, trackball: 3 });
+    expect([onKeys.monitor, onKeys.keyboard, onKeys.trackball]).toEqual([DEFAULT_PLACES.monitor, DEFAULT_PLACES.keyboard, { at: 'drawer' }]);
     // Nothing to settle: as it was.
     expect(settlePlaces(DEFAULT_PLACES)).toEqual(DEFAULT_PLACES);
   });

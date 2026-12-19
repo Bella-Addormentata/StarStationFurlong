@@ -201,9 +201,20 @@ export function spotFree(item: DeskItem, x: number, z: number, places: DeskPlace
  *  reader settles that the same way: the monitor and the keyboard keep their
  *  spots first (they never leave the desk), then the item put down earlier
  *  (`movedAt`, then the items' own order); an item that loses goes back where
- *  it is stored (the drawer, or under the desk), and a monitor or keyboard
- *  that loses to the other to where a new desk keeps it, when that is free. */
+ *  it is stored (the drawer, or under the desk). A monitor or keyboard that
+ *  loses to the other goes to where a new desk keeps it; when that is taken
+ *  too, both go back to where a new desk keeps them, and the rest settle
+ *  around them. */
 export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>> = {}): DeskPlaces {
+  const once = settleOnce(places, movedAt);
+  if (once) return once;
+  const home: DeskPlaces = { ...places, monitor: DEFAULT_PLACES.monitor, keyboard: DEFAULT_PLACES.keyboard };
+  return settleOnce(home, { ...movedAt, monitor: 0, keyboard: 0 }) ?? home;
+}
+
+/** One pass of settlePlaces: null when a monitor or keyboard has nowhere to
+ *  go. */
+function settleOnce(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>): DeskPlaces | null {
   const out: DeskPlaces = { ...places };
   const rank = (k: DeskItem) => (ITEM_STORE[k] === null ? 0 : 1);
   const order = DESK_ITEMS.filter((k) => out[k].at === 'desk').sort(
@@ -227,7 +238,8 @@ export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskIte
       continue;
     }
     const home = DEFAULT_PLACES[item];
-    if (home.at === 'desk' && clear(item, home.x, home.z)) out[item] = home;
+    if (home.at !== 'desk' || !clear(item, home.x, home.z)) return null;
+    out[item] = home;
     kept.push(item);
   }
   return out;
