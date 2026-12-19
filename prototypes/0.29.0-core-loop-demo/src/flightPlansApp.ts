@@ -5,7 +5,9 @@
  * PHONE.
  *
  * Plans are made on a computer desk's MAPS (crtMapsApp.ts) and flown from a
- * ship's helm (devices.ts, LOAD A SAVED PLAN).
+ * ship's helm (devices.ts, LOAD A SAVED PLAN). 🧭📱 While a helm is open
+ * (helmPlanLink.ts) each plan also has 🚀 LOAD INTO HELM, which hands it to
+ * the helm as its own picker would; the one it has loaded says so.
  *
  * DOM only, every name set as text. By keyboard, as the camera's roll: Tab is
  * the phone's own toggle, so ↑/↓ step through the buttons, wrapping; Enter
@@ -25,6 +27,7 @@ import {
   planTitle,
   type FlightPlan,
 } from './flightPlan';
+import { helmLoadedPlan, helmTakesPlans, loadPlanAtHelm, onHelmPlanLink } from './helmPlanLink';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -64,6 +67,7 @@ export function planMade(p: FlightPlan, now = Date.now()): string {
 
 let wiredHost: HTMLElement | null = null;
 let unsubscribe: (() => void) | null = null;
+let unsubscribeHelm: (() => void) | null = null;
 let armedDelete: string | null = null;
 let notice = '';
 
@@ -78,9 +82,12 @@ function paint(host: HTMLElement): void {
   host.append(el('div', 'plans-count', `FLIGHT PLANS · ${plans.length} OF ${PLANS_MAX}`));
   if (!plansAreLasting()) host.append(el('div', 'plans-notice', 'Storage is blocked: these plans last until the game closes.'));
   if (notice) host.append(el('div', 'plans-notice', notice));
+  const atHelm = helmTakesPlans();
+  if (atHelm && plans.length > 0 && !notice) host.append(el('div', 'plans-notice', 'At the helm: LOAD INTO HELM flies a plan from here.'));
   if (plans.length === 0) {
     host.append(el('div', 'plans-empty', 'No flight plans yet. Make one in MAPS at a computer desk, or save one someone shares in chat.'));
   }
+  const loadedId = atHelm ? helmLoadedPlan()?.plan.id ?? null : null;
   for (const p of plans) {
     const card = el('div', 'plan-card');
     card.append(
@@ -89,6 +96,19 @@ function paint(host: HTMLElement): void {
       el('div', 'plan-made', planMade(p)),
     );
     const row = el('div', 'plan-buttons');
+    if (atHelm) {
+      const isLoaded = loadedId === p.id;
+      const load = button(`plan-btn plan-load${isLoaded ? ' loaded' : ''}`, isLoaded ? '✓ LOADED AT THE HELM' : '🚀 LOAD INTO HELM',
+        'Set the helm on this plan: DEPART flies it', () => {
+          const answer = loadPlanAtHelm(p);
+          notice = !answer ? 'No helm open right now.'
+            : answer.ok ? `Loaded ${planTitle(p)} at the helm: DEPART flies it to ${answer.to}.`
+            : answer.why;
+          paint(host);
+        });
+      load.dataset.planKey = `load:${p.id}`;
+      row.append(load);
+    }
     const share = button('plan-btn', '💬 SHARE IN CHAT', 'Post this plan in the room chat', () => {
       notice = sharePlan(p) ? `Shared ${planTitle(p)} in the room chat.` : 'No room chat to share in right now.';
       paint(host);
@@ -141,6 +161,10 @@ export function renderPlansApp(host: HTMLElement): void {
   armedDelete = null;
   wire(host);
   unsubscribe ??= onPlansChange(() => {
+    if (wiredHost) paint(wiredHost);
+  });
+  // A helm opening or closing, or loading a plan, changes the buttons.
+  unsubscribeHelm ??= onHelmPlanLink(() => {
     if (wiredHost) paint(wiredHost);
   });
   paint(host);

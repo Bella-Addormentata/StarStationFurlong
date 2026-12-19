@@ -152,6 +152,7 @@ import { roomIdFromSeed, atlasLayout, readAtlas, dismantleInAtlas, isDismantled,
 import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
 import { withFlightGoggles } from "./flightGoggles";
+import { withHelmPhoneDock } from "./helmPhoneDock";
 import { currentRoomId, currentStation } from "./stations";
 import type { AtlasDoor } from "./stationAtlas";
 // 🚪 The arrival-door choice is pure and tested (doorMatch.test.ts).
@@ -7404,8 +7405,10 @@ export class World {
       // doors count, each read past the doors' read cap, as DEPART reads them.
       const bolted = () => steersStation(currentRoomId(), readPhysicalDoors());
       // 🥽 The flight goggles rest on the console: either face can put them
-      // on for the red outside view with its HUD (flightGoggles.ts).
-      const ui = withFlightGoggles(createStationHelmUI({ bolted, station: () => currentStation(), shipFace }));
+      // on for the red outside view with its HUD (flightGoggles.ts). 📱 A
+      // phone cradle stands beside it, its PLANS a way to load a flight plan
+      // (helmPhoneDock.ts).
+      const ui = withHelmPhoneDock(withFlightGoggles(createStationHelmUI({ bolted, station: () => currentStation(), shipFace })));
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }

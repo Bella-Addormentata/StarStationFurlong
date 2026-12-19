@@ -52,6 +52,8 @@ import { currentRoomId, currentStation, listStations, planetById } from './stati
 import type { StationRecord } from './stations';
 import { isFormFieldTarget } from './typingFocus';
 import { setGogglesWorn } from './goggleState';
+import { helmLoadedPlan } from './helmPlanLink';
+import { planTitle } from './flightPlan';
 import {
   GOGGLE_RED_DIM,
   buildCraft,
@@ -71,7 +73,7 @@ import {
   velocityInCraftFrame,
 } from './goggleScene';
 import type { CraftLink, CraftModule } from './goggleScene';
-import { drawHud, edgeCaret, modeFor } from './goggleHud';
+import { drawHud, edgeCaret, inLenses, modeFor } from './goggleHud';
 import type { GoggleHudData, GoggleMode, HudMarks, HudTarget } from './goggleHud';
 
 /** The visor draws the world at this share of the screen's pixels, scaled up
@@ -214,6 +216,9 @@ function readFigures(source: FarSource | null, here: OrbitPoint | null, speedKms
       data.speedKms = r.speedKms;
     }
   }
+  // 🧭 A flight plan loaded at the helm, while docked: DEPART flies it.
+  const loaded = helmLoadedPlan();
+  if (loaded && mode === 'docked') data.plan = { title: planTitle(loaded.plan), to: loaded.destName };
   if (mode === 'transfer' && flight) {
     const to = listStations().find((s) => s.id === flight.destinationId)?.name ?? flight.destinationId ?? '—';
     data.flight = { to, ...helmFlightFigures(flight, now) };
@@ -683,7 +688,9 @@ class GoggleView {
       const front = v.z < 1 && v.z > -1;
       const x = (v.x + 1) / 2 * w;
       const y = (1 - v.y) / 2 * h;
-      return { x, y, front, inside: front && v.x > -0.92 && v.x < 0.92 && v.y > -0.88 && v.y < 0.88 };
+      // Inside the lenses: a rounded square, so nothing is marked in a
+      // corner the visor's frame covers.
+      return { x, y, front, inside: front && inLenses(v.x, v.y) };
     };
     const along = (dir: THREE.Vector3) => toScreen(this.nearCam, this.nearCam.position.clone().add(dir.clone().multiplyScalar(5000)));
     const noseDir = new THREE.Vector3(Math.sin(heading), 0, -Math.cos(heading));
@@ -694,6 +701,7 @@ class GoggleView {
       if (p.inside) path = p;
     }
     let planet: HudMarks['planet'] = null;
+    let plan: HudMarks['plan'] = null;
     const targets: HudTarget[] = [];
     if (source?.mode === 'planet' && here) {
       const pc = new THREE.Vector3(-here.radiusKm, 0, 0);
@@ -706,23 +714,36 @@ class GoggleView {
         const angle = Math.atan2(-(ndc.y) * (behind ? -1 : 1), ndc.x * (behind ? -1 : 1));
         planet = { at: edgeCaret(w / 2, h / 2, w * 0.25, h * 0.27, angle), onScreen: false, angle };
       }
-      const add = (name: string, kind: HudTarget['kind'], at: OrbitPoint) => {
+      const add = (name: string, kind: HudTarget['kind'], at: OrbitPoint, planned = false) => {
         const local = toCraftFrame(here, toPlanetFrame(at));
         const km = Math.hypot(local.x, local.y, local.z);
         if (!(km > 0.05)) return;
         // Close by, the near camera (metres) sees it; where its depth range
         // (NEAR_FAR_M) clips the point, the far one (from FAR_NEAR_KM out).
         const near = toScreen(this.nearCam, new THREE.Vector3(local.x * 1000, local.y * 1000, local.z * 1000));
-        const s = near.front ? near : toScreen(this.farCam, new THREE.Vector3(local.x, local.y, local.z));
-        if (s.inside) targets.push({ name, kind, distanceKm: km, x: s.x, y: s.y });
+        const far = new THREE.Vector3(local.x, local.y, local.z);
+        const s = near.front ? near : toScreen(this.farCam, far);
+        if (s.inside) {
+          targets.push({ name, kind, distanceKm: km, x: s.x, y: s.y, ...(planned ? { planned: true } : {}) });
+        } else if (planned) {
+          // 🧭 The loaded plan's destination off screen: a caret toward it.
+          const ndc = far.project(this.farCam);
+          const behind = !(ndc.z < 1);
+          const angle = Math.atan2(-(ndc.y) * (behind ? -1 : 1), ndc.x * (behind ? -1 : 1));
+          plan = { at: edgeCaret(w / 2, h / 2, w * 0.22, h * 0.3, angle), angle, name, distanceKm: km };
+        }
       };
-      for (const st of source.stations) add(st.record.name, 'station', stationPointNow(st.record, now));
+      // 🧭 The plan the helm has loaded (helmPlanLink.ts): its destination
+      // marked, first in the list.
+      const planDest = this.figures?.plan ? helmLoadedPlan()?.destId ?? null : null;
+      for (const st of source.stations) add(st.record.name, 'station', stationPointNow(st.record, now), st.record.id === planDest);
+      targets.sort((a, b) => Number(!!b.planned) - Number(!!a.planned));
       for (const ship of source.ships) {
         const at = ship.plan ? transferPointAt(ship.plan, now) : ship.at?.(now);
         if (at) add(ship.name, 'ship', at);
       }
     }
-    return { nose: nose.inside ? { x: nose.x, y: nose.y } : null, path, planet, targets: targets.slice(0, 12) };
+    return { nose: nose.inside ? { x: nose.x, y: nose.y } : null, path, planet, targets: targets.slice(0, 12), plan };
   }
 }
 

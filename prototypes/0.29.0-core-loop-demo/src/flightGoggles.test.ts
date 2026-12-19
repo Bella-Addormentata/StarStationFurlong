@@ -33,6 +33,7 @@ import {
   hudPeriod,
   hudRange,
   hudSpeed,
+  inLenses,
   modeFor,
   modeLabel,
   statusLines,
@@ -310,6 +311,14 @@ describe('the HUD', () => {
     const labels = ticks.filter((t) => t.label).map((t) => t.label);
     expect(labels).toEqual(['33', '34', '35', '00', '01', '02']);
     expect(ticks.find((t) => t.deg === 0)!.offset).toBeCloseTo(5 / 30);
+  });
+
+  it('marks only inside the lenses, never in a corner the frame covers', () => {
+    expect(inLenses(0, 0)).toBe(true);
+    expect(inLenses(0.85, 0)).toBe(true);
+    expect(inLenses(0, 0.78)).toBe(true);
+    expect(inLenses(0.8, 0.7)).toBe(false);
+    expect(inLenses(0.95, 0)).toBe(false);
   });
 
   it('puts an off-screen caret on its ellipse', () => {

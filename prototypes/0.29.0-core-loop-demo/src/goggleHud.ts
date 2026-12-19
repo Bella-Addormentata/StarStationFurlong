@@ -28,6 +28,13 @@ export type GoggleMode =
   | 'interplanetary' // a station moving to another planet
   | 'unknown';       // nothing known yet (offline, before the first join)
 
+/** Is a point (normalised device coordinates, −1..1) inside the visor's
+ *  lenses? A rounded square (|x/0.88|⁴ + |y/0.8|⁴ < 1): the frame covers
+ *  the corners. */
+export function inLenses(x: number, y: number): boolean {
+  return (x / 0.88) ** 4 + (y / 0.8) ** 4 < 1;
+}
+
 /** The craft's mode, as the far source placed the viewer (so its gates
  *  hold here too: a module bolted in keeps no free pose, and a ship resting
  *  in open orbit is adrift though its room is listed as a one-room station).
@@ -80,6 +87,9 @@ export interface GoggleHudData {
   flight?: { to: string; phase: 'hold' | 'fly' | 'arrived'; wait: number; remaining: number; pct: number } | null;
   /** One more line (a move under way, say). */
   note?: string | null;
+  /** 🧭 The flight plan loaded at the helm (helmPlanLink.ts): its title and
+   *  where DEPART will fly. */
+  plan?: { title: string; to: string } | null;
 }
 
 /** A point on screen, CSS px. */
@@ -92,6 +102,8 @@ export interface HudTarget extends HudPoint {
   name: string;
   kind: 'station' | 'ship';
   distanceKm: number;
+  /** 🧭 The destination of the flight plan loaded at the helm. */
+  planned?: boolean;
 }
 
 export interface HudMarks {
@@ -102,6 +114,8 @@ export interface HudMarks {
   /** Toward the planet's centre: on screen, or an edge caret's angle. */
   planet: { at: HudPoint; onScreen: boolean; angle: number } | null;
   targets: HudTarget[];
+  /** 🧭 Toward the loaded plan's destination, while it is off screen. */
+  plan?: { at: HudPoint; angle: number; name: string; distanceKm: number } | null;
 }
 
 export const HUD_RED = '#ff2a1c';
@@ -177,6 +191,10 @@ export function statusLines(d: GoggleHudData): string[] {
     if (d.flight.phase === 'hold') lines.push(`BURN IN ${d.flight.wait} S`);
     else if (d.flight.phase === 'arrived') lines.push('ARRIVED');
     else lines.push(`ETA ${d.flight.remaining} S`);
+  }
+  if (d.plan && !d.flight) {
+    lines.push(`PLAN → ${d.plan.to.toUpperCase()}`);
+    lines.push('DEPART FLIES IT');
   }
   if (d.note) lines.push(d.note.toUpperCase());
   return lines;
@@ -311,9 +329,46 @@ export function drawHud(
     ctx.strokeStyle = t.kind === 'station' ? HUD_RED : HUD_RED_MID;
     ctx.fillStyle = ctx.strokeStyle;
     corners(ctx, t.x, t.y, s);
+    // 🧭 The plan's destination: a diamond round its brackets, tagged, its
+    // name clear of the diamond.
+    const r = s * 2;
+    const labelX = t.x + (t.planned ? r : s) + 4 * u;
     ctx.textAlign = 'left';
-    ctx.fillText(t.name.toUpperCase().slice(0, 24), t.x + s + 4 * u, t.y - 6 * u);
-    ctx.fillText(hudRange(t.distanceKm), t.x + s + 4 * u, t.y + 7 * u);
+    ctx.fillText(t.name.toUpperCase().slice(0, 24), labelX, t.y - 6 * u);
+    ctx.fillText(hudRange(t.distanceKm), labelX, t.y + 7 * u);
+    if (t.planned) {
+      ctx.beginPath();
+      ctx.moveTo(t.x, t.y - r);
+      ctx.lineTo(t.x + r, t.y);
+      ctx.lineTo(t.x, t.y + r);
+      ctx.lineTo(t.x - r, t.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillText('PLAN', t.x, t.y - r - 5 * u);
+    }
+  }
+  if (marks.plan) {
+    // 🧭 Off screen: an open caret toward the plan's destination.
+    const p = marks.plan;
+    const c = Math.cos(p.angle), sn = Math.sin(p.angle);
+    const at = (fx: number, fy: number) => [p.at.x + (fx * c - fy * sn) * u, p.at.y + (fx * sn + fy * c) * u] as const;
+    ctx.strokeStyle = HUD_RED;
+    ctx.fillStyle = HUD_RED;
+    ctx.beginPath();
+    ctx.moveTo(...at(-6, -9));
+    ctx.lineTo(...at(6, 0));
+    ctx.lineTo(...at(-6, 9));
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(...at(-12, -9));
+    ctx.lineTo(...at(0, 0));
+    ctx.lineTo(...at(-12, 9));
+    ctx.stroke();
+    const inward = Math.cos(p.angle) < 0 ? 1 : -1;
+    ctx.textAlign = inward > 0 ? 'left' : 'right';
+    ctx.fillText(`PLAN ${p.name.toUpperCase().slice(0, 20)}`, p.at.x + inward * 18 * u, p.at.y - 6 * u);
+    ctx.fillText(hudRange(p.distanceKm), p.at.x + inward * 18 * u, p.at.y + 7 * u);
   }
   ctx.strokeStyle = HUD_RED;
   ctx.fillStyle = HUD_RED;

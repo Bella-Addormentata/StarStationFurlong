@@ -25,6 +25,7 @@
 
 import * as THREE from 'three';
 import { listPlans, planForHelm, planTitle, type FlightPlan } from './flightPlan';
+import { setHelmLoadedPlan, setHelmPlanLoader, type HelmPlanAnswer } from './helmPlanLink';
 import { FURNITURE, FURNITURE_DEFS, buildDeviceList, itemAabb } from './furniture';
 // 🚀 #30 SH1: the helm re-renders its checklist when the furniture doc moves
 // (an engine landing while someone reads the status flips the row live).
@@ -2425,6 +2426,53 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
   /** The plan the picker shows picked, kept across renders while it is
    *  loaded or its message stands (so the picker's arrow keys step on). */
   let planPickId = '';
+  /** 🧭📱 Tell the phone and the goggles (helmPlanLink.ts) what is loaded. */
+  const tellLoaded = (): void => {
+    if (!panel || !loadedPlan) {
+      setHelmLoadedPlan(null);
+      return;
+    }
+    const destId = loadedPlan.destId;
+    const destName = listStationRecordsNow().find((st) => st.id === destId)?.name ?? loadedPlan.plan.to.name;
+    setHelmLoadedPlan({ plan: loadedPlan.plan, destId, destName });
+  };
+  /** Load `plan` (the picker's, or one handed in from the phone's PLANS):
+   *  the picker goes on to its destination, or the panel says why not. */
+  const loadPlan = (plan: FlightPlan): HelmPlanAnswer => {
+    const at = Date.now();
+    const { flight: f } = resolveShipFlight(at);
+    let load: { ok: true; destId: string } | { ok: false; why: string };
+    if (f.status !== 'docked') {
+      load = { ok: false, why: 'The ship is under way: load a flight plan once it has docked.' };
+    } else {
+      // Where the ship is, as the panel names it (render's `named`).
+      const hereId = (followsFlightRecord(f.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
+        ?? shipLocationId(f, hasLiveDock());
+      const known = isKnownStation(hereId) ? findDestination(hereId) : null;
+      const adrift = known ? null : adriftPlace(hereId);
+      const here = known ?? {
+        id: hereId,
+        name: adrift ? `open orbit around ${planetById(adrift.planetId).name}` : 'an unlisted station',
+      };
+      const offered = destinationsFrom(here.id).filter((d) => !stationFliesFree(d.id, at)).map((d) => d.id);
+      load = planForHelm(plan, { id: here.id, name: here.name }, offered, localStationId);
+    }
+    planPickId = plan.id;
+    if (load.ok) {
+      pickerDestId = load.destId;
+      loadedPlan = { plan, destId: load.destId };
+      planFlash = null;
+    } else {
+      loadedPlan = null;
+      planFlash = { text: load.why, tone: 'warn', until: at + 10_000 };
+      setTimeout(() => { if (panel) render(); }, 10_050);
+    }
+    render();
+    tellLoaded();
+    if (!load.ok) return load;
+    const destId = load.destId;
+    return { ok: true, to: listStationRecordsNow().find((st) => st.id === destId)?.name ?? plan.to.name };
+  };
   /** 🚏📢 Design §5: the captain's lines, shown at the helm too (a person
    *  flying with no robot captain hears no robot). Its own memory, local to
    *  this open helm (shipPilot.helmAnnouncerStep); stepped once a second. */
@@ -2755,7 +2803,10 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       // loaded puts the picker on its destination; DEPART flies it at the
       // next launch window, priced again now.
       const phonePlans = listPlans();
-      if (loadedPlan && pickerDestId !== loadedPlan.destId) loadedPlan = null;
+      if (loadedPlan && pickerDestId !== loadedPlan.destId) {
+        loadedPlan = null;
+        tellLoaded();
+      }
       const planFlashNow = planFlash && now < planFlash.until ? planFlash : null;
       if ((!loadedPlan && !planFlashNow) || !phonePlans.some((p) => p.id === planPickId)) planPickId = '';
       const planPicker = phonePlans.length > 0
@@ -2900,24 +2951,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       planPickId = planPick.value;
       const plan = listPlans().find((p) => p.id === planPick.value);
       if (!plan) return;
-      const at = Date.now();
-      const { flight: f } = resolveShipFlight(at);
-      const here = named(
-        (followsFlightRecord(f.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
-          ?? shipLocationId(f, hasLiveDock()),
-      );
-      const offered = destinationsFrom(here.id).filter((d) => !stationFliesFree(d.id, at)).map((d) => d.id);
-      const load = planForHelm(plan, { id: here.id, name: here.name }, offered, localStationId);
-      if (load.ok) {
-        pickerDestId = load.destId;
-        loadedPlan = { plan, destId: load.destId };
-        planFlash = null;
-      } else {
-        loadedPlan = null;
-        planFlash = { text: load.why, tone: 'warn', until: at + 10_000 };
-        setTimeout(() => { if (panel) render(); }, 10_050);
-      }
-      render();
+      loadPlan(plan);
     });
     // 🚏 The route editor's pickers (its buttons go through onClick).
     panel.querySelectorAll<HTMLSelectElement>('select[data-helm-route-select]').forEach((el) => {
@@ -4425,6 +4459,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         onClick(e);
       });
       host.appendChild(panel);
+      // 🧭📱 The phone's PLANS can load a plan here while this face is open.
+      setHelmPlanLoader(loadPlan);
       // Doc observers: furniture (fittings), ship (fuel + flight), doors
       // (chains + transient berths), docks (port states). Each clears the
       // refuel arm — a peer refuel is an obvious "cancel" for us.
@@ -4554,6 +4590,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       panel = null;
       markers = [];
       refuelArmed = false;
+      setHelmPlanLoader(null);
     },
 
     /** Status is observer- and interval-driven; 🕹️ free flight steps the
