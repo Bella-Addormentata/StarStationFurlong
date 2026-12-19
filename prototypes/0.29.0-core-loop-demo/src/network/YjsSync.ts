@@ -141,6 +141,11 @@ export class YjsSync {
   #linkedSynced = false;
   #peerLinked = false;
 
+  /** The room this doc belongs to (what room chat lines are signed into). */
+  get roomId(): string {
+    return this.opts.roomId;
+  }
+
   /** True once the node's initial SyncStep2 has applied (the promise above,
    *  as a synchronous probe — Tier A's backfill logic reads it). */
   get serverSynced(): boolean {

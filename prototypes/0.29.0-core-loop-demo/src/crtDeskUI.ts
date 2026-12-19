@@ -12,11 +12,13 @@
  *
  * Apps run full screen, one at a time, picked from the rail on the left
  * (CRT_DESK_APPS in crtDeskBuild.ts). MAPS shows the solar system on an
- * isometric grid and the known galaxy (crtMapsApp.ts). PHONE LINK is the dock's: dock the
+ * isometric grid and the known galaxy (crtMapsApp.ts). CHAT ROOMS is the
+ * module's own chat, the lobby, the player's own chat rooms and their
+ * friends (crtChatApp.ts). PHONE LINK is the dock's: dock the
  * SpacePhone and the phone itself, every app on it, comes up on the big
- * screen (phoneDock.ts). VIDEO CHAT, MARKET and CHAT ROOMS have their places
- * and say they are not installed yet; each is one entry in CRT_DESK_APPS and
- * one mount below when it comes.
+ * screen (phoneDock.ts). VIDEO CHAT and MARKET have their places and say
+ * they are not installed yet; each is one entry in CRT_DESK_APPS and one
+ * mount below when it comes.
  *
  * Over the glass, and over the docked phone, the mouse is a pixel pointer
  * (crtCursor.ts); on the cream case it is the ordinary one.
@@ -36,6 +38,7 @@ import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undoc
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
+import { mountCrtChat, paintChatOnTube, type CrtChatApp } from './crtChatApp';
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -243,6 +246,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
    *  so its own arrow-key lists are untouched. */
   const onTraverse = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // The arrows move the caret in a text field (CHAT ROOMS' line).
+    if (e.target && isFormFieldTarget(e.target as HTMLElement)) return;
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
     if (step === 0) return;
     const stops = focusStops();
@@ -343,12 +348,18 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintMapsOnTube);
       return;
     }
+    if (a.id === 'rooms' && chatApp) {
+      deps.handle?.setApp(app, paintChatOnTube);
+      return;
+    }
     // Focus inside the old app (MAPS left with Esc from one of its buttons)
     // would fall to the page, out of reach of the rail's arrow keys: it goes
     // to the rail's button for the app now up instead.
     const hadFocus = content.contains(document.activeElement);
     mapsApp?.unmount();
     mapsApp = null;
+    chatApp?.unmount();
+    chatApp = null;
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
@@ -356,8 +367,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     else if (a.id === 'maps') {
       content.classList.remove('slot');
       mapsApp = mountCrtMaps(content);
+    } else if (a.id === 'rooms') {
+      content.classList.remove('slot');
+      chatApp = mountCrtChat(content);
     } else renderLater(content, a);
-    deps.handle?.setApp(app, a.id === 'maps' ? paintMapsOnTube : null);
+    deps.handle?.setApp(app, a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : null);
   }
 
   const pick = (id: string) => {
@@ -383,6 +397,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (app !== 'phone') {
       e.preventDefault();
       e.stopImmediatePropagation();
+      // An open panel in CHAT ROOMS (a new room, an invite) closes first.
+      if (chatApp?.escape()) return;
       pick('phone');
     }
   };
@@ -395,6 +411,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let phoneWatch: MutationObserver | null = null;
   /** MAPS, while it is up. */
   let mapsApp: CrtMapsApp | null = null;
+  /** CHAT ROOMS, while it is up. */
+  let chatApp: CrtChatApp | null = null;
   /** Takes away the arrow parked at the screen's edge. */
   let unpark: (() => void) | null = null;
   const watchPhone = () => {
@@ -520,6 +538,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       if (docked) undockPhone();
       mapsApp?.unmount();
       mapsApp = null;
+      chatApp?.unmount();
+      chatApp = null;
       deps.handle?.setApp(null);
       deps.handle?.setDocked(false);
       leaving?.remove();

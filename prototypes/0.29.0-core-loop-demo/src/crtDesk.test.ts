@@ -33,9 +33,9 @@ describe('the retro computer desk', () => {
     expect(def.device!.faceAngle).toBe(Math.PI);
   });
 
-  it('lists PHONE LINK and MAPS first and the three apps named for later after them', () => {
-    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'video', 'market', 'rooms']);
-    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps']);
+  it('lists PHONE LINK, MAPS and CHAT ROOMS first and the two apps named for later after them', () => {
+    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'market']);
+    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms']);
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });
 

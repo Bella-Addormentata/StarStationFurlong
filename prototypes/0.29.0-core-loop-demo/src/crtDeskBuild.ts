@@ -46,9 +46,9 @@ import {
 export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: boolean; blurb: string })[] = [
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', installed: true, blurb: 'Your SpacePhone on the big screen.' },
   { id: 'maps', icon: 'maps', title: 'MAPS', label: 'MAPS', installed: true, blurb: 'The solar system and the known galaxy.' },
+  { id: 'rooms', icon: 'chat', title: 'CHAT ROOMS', label: 'ROOMS', installed: true, blurb: 'This room, the lobby, your own rooms and your friends.' },
   { id: 'video', icon: 'video', title: 'VIDEO CHAT', label: 'VIDEO', installed: false, blurb: 'Face to face with other clones.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: false, blurb: 'Watch prices and trade.' },
-  { id: 'rooms', icon: 'chat', title: 'CHAT ROOMS', label: 'ROOMS', installed: false, blurb: 'Channels for the whole station.' },
 ];
 
 // ── Size ─────────────────────────────────────────────────────────────────────
