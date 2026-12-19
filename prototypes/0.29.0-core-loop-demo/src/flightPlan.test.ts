@@ -9,6 +9,7 @@ import {
   onPlansChange,
   parseFlightPlan,
   planChatText,
+  plansAreLasting,
   planForHelm,
   removePlan,
   resetPlansForTest,
@@ -93,6 +94,22 @@ describe('the phone\'s plans', () => {
     savePlan(plan({ id: 'here-2' }));
     removePlan('here');
     expect(listPlans().map((p) => p.id)).toEqual(['here-2', 'there']);
+  });
+
+  it('keeps plans for the session when the browser blocks storage', () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new Error('SecurityError'); },
+    });
+    try {
+      expect(listPlans()).toEqual([]);
+      expect(savePlan(plan({ id: 'a' }))).toBe(true);
+      expect(listPlans().map((p) => p.id)).toEqual(['a']);
+      expect(plansAreLasting()).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', saved);
+    }
   });
 
   it('removes one, tells its listeners, and skips junk in storage', () => {

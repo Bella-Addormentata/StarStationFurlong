@@ -128,13 +128,21 @@ const listeners = new Set<() => void>();
 
 /** The plans as storage holds them now, or null with no storage to read. */
 function fromStorage(): FlightPlan[] | null {
-  const store = globalThis.localStorage;
-  if (!store) return null;
+  // Blocked storage can throw from the localStorage getter itself, or from
+  // getItem: either way there is none to read (this tab's list stands).
+  let text: string | null;
+  try {
+    const store = globalThis.localStorage;
+    if (!store) return null;
+    text = store.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
   let raw: unknown = null;
   try {
-    raw = JSON.parse(store.getItem(STORAGE_KEY) ?? 'null');
+    raw = JSON.parse(text ?? 'null');
   } catch {
-    raw = null;
+    raw = null; // junk where the plans should be: none to keep
   }
   const list = Array.isArray(raw) ? raw.map(parseFlightPlan).filter((p): p is FlightPlan => p !== null) : [];
   return list.slice(0, PLANS_MAX);
