@@ -30,6 +30,7 @@ import {
   crtClock,
   paintCrtLed,
   paintCrtScreen,
+  type CrtAppPainter,
   type CrtRailApp,
 } from './crtDeskScreen';
 
@@ -44,6 +45,7 @@ import {
  */
 export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: boolean; blurb: string })[] = [
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', installed: true, blurb: 'Your SpacePhone on the big screen.' },
+  { id: 'maps', icon: 'maps', title: 'MAPS', label: 'MAPS', installed: true, blurb: 'The solar system and the known galaxy.' },
   { id: 'video', icon: 'video', title: 'VIDEO CHAT', label: 'VIDEO', installed: false, blurb: 'Face to face with other clones.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: false, blurb: 'Watch prices and trade.' },
   { id: 'rooms', icon: 'chat', title: 'CHAT ROOMS', label: 'ROOMS', installed: false, blurb: 'Channels for the whole station.' },
@@ -110,7 +112,8 @@ export interface CrtDeskHandle {
   /** A phone sits in the dock (this game's player docked theirs). */
   setDocked(docked: boolean): void;
   /** The app up on this game's screen, or null: nobody here at the desk. */
-  setApp(app: string | null): void;
+  /** The app up, and how it paints the tube's window, if it does. */
+  setApp(app: string | null, paintApp?: CrtAppPainter | null): void;
 }
 
 /** The planet wallpaper (Dorkmo's pixel Earth, ambered), shared by every desk. */
@@ -360,6 +363,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   // ── Driving it ──
   let docked = false;
   let app: string | null = null;
+  let paintApp: CrtAppPainter | null = null;
   let clock = '';
   let blink = true;
   let blinkT = 0;
@@ -368,7 +372,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     const key = `${app}|${docked}|${clock}|${blink}|${wallpaperReady}`;
     if (key === painted) return;
     painted = key;
-    paintCrtScreen(screenCtx, { apps: CRT_DESK_APPS, app, docked, clock, blink }, wallpaperReady ? wallpaper : null);
+    paintCrtScreen(screenCtx, { apps: CRT_DESK_APPS, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
     screenTex.needsUpdate = true;
     paintCrtLed(ledCtx, docked, clock);
     ledTex.needsUpdate = true;
@@ -393,8 +397,11 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       lampMat.emissiveIntensity = d ? 1.4 : 0.25;
       paint();
     },
-    setApp(a) {
+    setApp(a, painter) {
       app = a;
+      paintApp = painter ?? null;
+      // A painting app's picture moves: paint it again even if nothing else changed.
+      if (paintApp) painted = '';
       paint();
     },
   };

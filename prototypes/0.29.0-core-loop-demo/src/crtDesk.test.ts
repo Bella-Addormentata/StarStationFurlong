@@ -33,9 +33,9 @@ describe('the retro computer desk', () => {
     expect(def.device!.faceAngle).toBe(Math.PI);
   });
 
-  it('lists PHONE LINK first and the three apps named for later after it', () => {
-    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'video', 'market', 'rooms']);
-    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone']);
+  it('lists PHONE LINK and MAPS first and the three apps named for later after them', () => {
+    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'video', 'market', 'rooms']);
+    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps']);
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });
 
@@ -192,5 +192,125 @@ describe('the pointer parked at the screen edge', () => {
     expect(parkOnScreen(10, -40, W, H, 26, 32, 1).y).toBeGreaterThan(1);
     // A square screen has square corners.
     expect(parkOnScreen(-100, -100, W, H, 0, 0, 1)).toEqual({ x: 1, y: 1 });
+  });
+});
+
+describe('MAPS', () => {
+  const W = 380;
+  const H = 230;
+  const station = (id: string, planetId: string, orbitSlot: number) => ({
+    id, name: id.toUpperCase(), planetId, orbitSlot, welcomeRoomId: `room-${id}`,
+  });
+
+  it('puts the sun, both planets, the pockets, the belt and every station on the map, the stations round their planets', async () => {
+    const { solarPlotBodies } = await import('./map');
+    const { solarMapSpots } = await import('./crtMaps');
+    const bodies = solarPlotBodies([station('home', 'planet-sovereign', 0), station('depot', 'planet-aris', 2)]);
+    const spots = solarMapSpots(bodies, Date.UTC(2026, 11, 19), 'home');
+    const byId = new Map(spots.map((s) => [s.id, s]));
+    expect(byId.get('star-sol')).toMatchObject({ kind: 'star', x: 0, z: 0 });
+    for (const id of ['planet-aris', 'planet-sovereign']) {
+      const p = byId.get(id)!;
+      expect(p.kind).toBe('planet');
+      // On its ring round the sun.
+      expect(Math.hypot(p.x, p.z)).toBeCloseTo(p.ring!.r, 6);
+    }
+    expect(byId.get('lagrange-l4')!.kind).toBe('lagrange');
+    expect(byId.get('belt-ring')!.kind).toBe('belt');
+    const home = byId.get('home')!;
+    const sov = byId.get('planet-sovereign')!;
+    expect(home).toMatchObject({ kind: 'station', parentId: 'planet-sovereign', here: true });
+    expect(home.ring).toMatchObject({ x: sov.x, z: sov.z });
+    expect(Math.hypot(home.x - sov.x, home.z - sov.z)).toBeCloseTo(home.ring!.r, 6);
+    // The planet the player's station goes round is marked too; the other is not.
+    expect(sov.here).toBe(true);
+    expect(byId.get('planet-aris')!.here).toBe(false);
+    expect(byId.get('depot')).toMatchObject({ parentId: 'planet-aris', here: false });
+  });
+
+  it('draws the plane isometrically: a circle twice as wide as tall, four quarter turns back where it started', async () => {
+    const { isoProject } = await import('./crtMaps');
+    const view = { rot: 0, zoom: 1, fx: 0, fz: 0 };
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = 0; i < 360; i++) {
+      const a = (i / 360) * Math.PI * 2;
+      const p = isoProject(view, 200, 100, Math.cos(a) * 50, Math.sin(a) * 50);
+      xs.push(p.sx);
+      ys.push(p.sy);
+    }
+    const width = Math.max(...xs) - Math.min(...xs);
+    const height = Math.max(...ys) - Math.min(...ys);
+    expect(width / height).toBeCloseTo(2, 2);
+    const p0 = isoProject(view, 200, 100, 30, -12, 5);
+    const p4 = isoProject({ ...view, rot: 4 }, 200, 100, 30, -12, 5);
+    expect(p4).toEqual(p0);
+    // A quarter turn moves it; height lifts it straight up the picture.
+    expect(isoProject({ ...view, rot: 1 }, 200, 100, 30, -12)).not.toEqual(isoProject(view, 200, 100, 30, -12));
+    expect(isoProject(view, 200, 100, 30, -12, 7).sy).toBeCloseTo(isoProject(view, 200, 100, 30, -12).sy - 7, 9);
+  });
+
+  it('fits the whole system in the picture when zoomed out', async () => {
+    const { SOLAR_EXTENT, fitZoom, isoProject } = await import('./crtMaps');
+    const zoom = fitZoom(W, H, SOLAR_EXTENT);
+    for (const [x, z] of [[SOLAR_EXTENT, 0], [-SOLAR_EXTENT, 0], [0, SOLAR_EXTENT], [0, -SOLAR_EXTENT], [212, 212], [-212, -212]]) {
+      const p = isoProject({ rot: 0, zoom, fx: 0, fz: 0 }, W, H, x!, z!);
+      expect(p.sx).toBeGreaterThanOrEqual(0);
+      expect(p.sx).toBeLessThanOrEqual(W);
+      expect(p.sy).toBeGreaterThanOrEqual(0);
+      expect(p.sy).toBeLessThanOrEqual(H);
+    }
+  });
+
+  it('paints the solar map only inside its rectangle, and a click finds what it drew', async () => {
+    const { solarPlotBodies } = await import('./map');
+    const { SOLAR_EXTENT, fitZoom, hitSpot, paintSolarMap, solarMapSpots } = await import('./crtMaps');
+    const spots = solarMapSpots(solarPlotBodies([station('home', 'planet-sovereign', 0)]), Date.UTC(2026, 11, 19), 'home');
+    const rect = { x: 10, y: 20, w: W, h: H };
+    const { surface, rects } = recorder();
+    const hits = paintSolarMap(surface, rect, spots, { rot: 1, zoom: fitZoom(W, H, SOLAR_EXTENT), fx: 0, fz: 0 }, { selected: 'planet-aris', t: 2 });
+    expect(rects.length).toBeGreaterThan(500);
+    for (const r of rects) {
+      expect(r.x).toBeGreaterThanOrEqual(rect.x);
+      expect(r.y).toBeGreaterThanOrEqual(rect.y);
+      expect(r.x + r.w).toBeLessThanOrEqual(rect.x + rect.w);
+      expect(r.y + r.h).toBeLessThanOrEqual(rect.y + rect.h);
+    }
+    for (const id of ['star-sol', 'planet-aris', 'planet-sovereign', 'home', 'lagrange-l4', 'belt-ring']) {
+      const hit = hits.find((h) => h.id === id);
+      expect(hit, id).toBeDefined();
+      expect(hitSpot(hits, hit!.x + 1, hit!.y)).toBe(id);
+    }
+    expect(hitSpot(hits, -500, -500)).toBeNull();
+  });
+
+  it('paints known space with SOL PRIME charted and the core, the same stars every time', async () => {
+    const { GALAXY_EXTENT, fitZoom, galaxyStars, paintKnownSpace } = await import('./crtMaps');
+    expect(galaxyStars()).toBe(galaxyStars());
+    expect(galaxyStars().length).toBeGreaterThan(2000);
+    const rect = { x: 0, y: 0, w: W, h: H };
+    const { surface, rects } = recorder();
+    const hits = paintKnownSpace(surface, rect, { rot: 0, zoom: fitZoom(W, H, GALAXY_EXTENT), fx: 0, fz: 0 }, {});
+    expect(hits.map((h) => h.id)).toEqual(['sol-prime', 'galactic-core']);
+    for (const r of rects) {
+      expect(r.x + r.w).toBeLessThanOrEqual(W);
+      expect(r.y + r.h).toBeLessThanOrEqual(H);
+    }
+  });
+
+  it('shows on the tube in the room, inside the app window', () => {
+    const { surface, rects } = recorder();
+    const seen: Array<{ x: number; y: number; w: number; h: number }> = [];
+    paintCrtScreen(surface, {
+      apps: CRT_DESK_APPS, app: 'maps', docked: false, clock: '14:32', blink: true,
+      paintApp: (_ctx, r) => { seen.push(r); },
+    }, null);
+    expect(seen).toHaveLength(1);
+    const r = seen[0]!;
+    expect(r.x).toBeGreaterThan(0);
+    expect(r.y).toBeGreaterThan(0);
+    expect(r.x + r.w).toBeLessThanOrEqual(CRT_SCREEN_W);
+    expect(r.y + r.h).toBeLessThanOrEqual(CRT_SCREEN_H);
+    for (const rr of rects) expect(rr.x + rr.w).toBeLessThanOrEqual(CRT_SCREEN_W);
   });
 });

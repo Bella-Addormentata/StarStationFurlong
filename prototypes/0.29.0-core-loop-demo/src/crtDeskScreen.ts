@@ -55,7 +55,13 @@ export interface CrtScreenState {
   clock: string;
   /** The prompt's cursor is lit (it blinks). */
   blink: boolean;
+  /** How the app up paints the window's inside, if it paints one itself
+   *  (MAPS draws its map). */
+  paintApp?: CrtAppPainter | null;
 }
+
+/** An app's own picture, painted into `rect` of the tube's canvas. */
+export type CrtAppPainter = (ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }) => void;
 
 /** The surface painted on: a canvas 2D context, as far as it is used here. */
 export interface CrtScreenSurface {
@@ -114,7 +120,7 @@ export function paintCrtScreen(
     const y = 132;
     windowFrame(ctx, 24, y, 208, 54, 'DESK TERMINAL');
     drawPixelText(ctx, state.docked ? 'PHONE DOCK: PHONE IN' : 'PHONE DOCK: EMPTY', 30, y + 14, AMBER.hot);
-    drawPixelText(ctx, 'APPS: PHONE · VIDEO · MARKET', 30, y + 25, AMBER.mid);
+    drawPixelText(ctx, 'APPS: PHONE · MAPS · VIDEO', 30, y + 25, AMBER.mid);
     const prompt = '▸ STEP UP TO LOG IN';
     const end = drawPixelText(ctx, prompt, 30, y + 38, AMBER.white);
     if (state.blink) {
@@ -155,6 +161,8 @@ export function paintCrtScreen(
       drawPixelText(ctx, 'THE DOCK', tx, cy + 18, AMBER.white);
       drawPixelText(ctx, '▸ DOCK PHONE', tx, cy + 34, AMBER.hot);
     }
+  } else if (state.paintApp) {
+    state.paintApp(ctx, { x: wx + 1, y: wy + 11, w: ww - 2, h: wh - 12 });
   } else {
     drawPixelText(ctx, 'NOT INSTALLED YET', cx, cy + 8, AMBER.white);
     drawPixelText(ctx, 'COMING IN A LATER', cx, cy + 24, AMBER.mid);

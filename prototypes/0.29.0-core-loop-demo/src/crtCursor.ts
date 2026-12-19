@@ -247,8 +247,17 @@ let installs = 0;
 
 /** Over an element in scope, pick the pointer the page would show there. */
 function onPointerOver(e: PointerEvent): void {
-  const t = e.target;
-  if (!(t instanceof Element) || !SCOPES.some((s) => t.closest(s))) return;
+  if (e.target instanceof Element) pickFor(e.target);
+}
+
+/** An element under the mouse changed its own pointer (a map's spot came
+ *  under it): pick the pixel pointer for it again. */
+export function refreshCrtCursor(el: Element): void {
+  if (installs > 0) pickFor(el);
+}
+
+function pickFor(t: Element): void {
+  if (!SCOPES.some((s) => t.closest(s))) return;
   const body = document.body;
   // The page's own pointer, read with ours lifted for the moment.
   body.removeAttribute(ATTR);

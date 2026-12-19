@@ -11,7 +11,8 @@
  * red dot-matrix readout and the power button.
  *
  * Apps run full screen, one at a time, picked from the rail on the left
- * (CRT_DESK_APPS in crtDeskBuild.ts). PHONE LINK is the dock's: dock the
+ * (CRT_DESK_APPS in crtDeskBuild.ts). MAPS shows the solar system on an
+ * isometric grid and the known galaxy (crtMapsApp.ts). PHONE LINK is the dock's: dock the
  * SpacePhone and the phone itself, every app on it, comes up on the big
  * screen (phoneDock.ts). VIDEO CHAT, MARKET and CHAT ROOMS have their places
  * and say they are not installed yet; each is one entry in CRT_DESK_APPS and
@@ -34,6 +35,7 @@ import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
 import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undockPhone } from './phoneDock';
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
+import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -336,11 +338,21 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       const def = CRT_DESK_APPS.find((x) => x.id === id)!;
       if (img) img.src = iconUrl(PIXEL_ICONS[def.icon], id === app ? AMBER.black : def.installed ? AMBER.hot : AMBER.mid);
     }
+    if (a.id === 'maps' && mapsApp) {
+      // Already up: nothing to build again.
+      deps.handle?.setApp(app, paintMapsOnTube);
+      return;
+    }
+    mapsApp?.unmount();
+    mapsApp = null;
     content.replaceChildren();
     if (a.id !== 'phone') setDockedPhoneHidden(true);
     if (a.id === 'phone') renderPhoneLink(content);
-    else renderLater(content, a);
-    deps.handle?.setApp(app);
+    else if (a.id === 'maps') {
+      content.classList.remove('slot');
+      mapsApp = mountCrtMaps(content);
+    } else renderLater(content, a);
+    deps.handle?.setApp(app, a.id === 'maps' ? paintMapsOnTube : null);
   }
 
   const pick = (id: string) => {
@@ -376,6 +388,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
    *  its own paths, it goes straight in. (Taking it out puts it away, so this
    *  never fights an eject.) */
   let phoneWatch: MutationObserver | null = null;
+  /** MAPS, while it is up. */
+  let mapsApp: CrtMapsApp | null = null;
   /** Takes away the arrow parked at the screen's edge. */
   let unpark: (() => void) | null = null;
   const watchPhone = () => {
@@ -499,6 +513,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       const leaving = root;
       root = null;
       if (docked) undockPhone();
+      mapsApp?.unmount();
+      mapsApp = null;
       deps.handle?.setApp(null);
       deps.handle?.setDocked(false);
       leaving?.remove();
