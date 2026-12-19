@@ -19,11 +19,13 @@
  * keeps to it; nothing in the doc enforces it.
  *
  * Rebinds per join at the main.ts seam. Reads cross the peer trust boundary
- * and each place is shape-checked (parsePlace).
+ * and each place is shape-checked (parsePlace). Each record also carries when
+ * it was written (`t`), so two items put on one spot at once are settled the
+ * same way by every reader (settlePlaces).
  */
 
 import * as Y from 'yjs';
-import { DEFAULT_PLACES, DESK_ITEMS, parsePlace, placeFits, type DeskItem, type DeskPlace, type DeskPlaces } from './deskItems';
+import { DEFAULT_PLACES, DESK_ITEMS, parsePlace, placeFits, settlePlaces, type DeskItem, type DeskPlace, type DeskPlaces } from './deskItems';
 
 export type DeskGearPermission = { ok: true } | { ok: false; reason: string };
 
@@ -86,20 +88,25 @@ export function deskGearKey(itemId: string, item: DeskItem): string {
   return `${itemId}|${item}`;
 }
 
-/** Every item's place on one desk: what the doc says, else the default. */
+/** Every item's place on one desk: what the doc says, else the default,
+ *  with two items put on one spot at once settled alike for every reader
+ *  (settlePlaces). */
 export function readDeskPlaces(itemId: string): DeskPlaces {
   const out: DeskPlaces = { ...DEFAULT_PLACES };
   if (!docAlive() || !itemId) return out;
+  const movedAt: Partial<Record<DeskItem, number>> = {};
   for (const kind of DESK_ITEMS) {
     const rec = gearMap!.get(deskGearKey(itemId, kind));
     if (typeof rec !== 'object' || rec === null) continue;
-    const r = rec as { itemId?: unknown; item?: unknown; place?: unknown };
+    const r = rec as { itemId?: unknown; item?: unknown; place?: unknown; t?: unknown };
     if (r.itemId !== itemId || r.item !== kind) continue;
     const place = parsePlace(r.place);
     // A place this item can't have (the monitor in the drawer) is ignored.
-    if (place && placeFits(kind, place)) out[kind] = place;
+    if (!place || !placeFits(kind, place)) continue;
+    out[kind] = place;
+    movedAt[kind] = typeof r.t === 'number' && Number.isFinite(r.t) ? r.t : 0;
   }
-  return out;
+  return settlePlaces(out, movedAt);
 }
 
 /** Is the webcam standing on this desk (its VIDEO CHAT can see you)? */
@@ -123,7 +130,7 @@ export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): 
   if (!clean) return 'THAT IS NOT ON THE DESK.';
   if (!placeFits(item, clean)) return "IT DOESN'T GO THERE.";
   boundDoc!.transact(() => {
-    gearMap!.set(deskGearKey(itemId, item), { itemId, item, place: clean });
+    gearMap!.set(deskGearKey(itemId, item), { itemId, item, place: clean, t: Date.now() });
   });
   return null;
 }
