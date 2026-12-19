@@ -114,6 +114,10 @@ export function deskHasWebcam(itemId: string): boolean {
 export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): string | null {
   const perm = mayChangeDeskGear();
   if (!perm.ok) return perm.reason;
+  // Offline from the start (no node, no room joined): the desks keep their
+  // items in a document of this visit's own, as the room editor works
+  // offline. Joining a room binds the room's.
+  if (boundDoc === null) bindDeskGearDoc(new Y.Doc());
   if (!docAlive() || !itemId) return 'NOT IN A ROOM.';
   const clean = parsePlace(place);
   if (!clean) return 'THAT IS NOT ON THE DESK.';

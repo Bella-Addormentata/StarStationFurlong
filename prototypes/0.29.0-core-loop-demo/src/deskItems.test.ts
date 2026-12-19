@@ -175,6 +175,18 @@ describe('desk items in the room doc', () => {
     expect(readDeskPlaces('desk-1')).toEqual(DEFAULT_PLACES);
   });
 
+  it('offline from the start, the desk keeps its items in a document of its own', () => {
+    let calls = 0;
+    const off = subscribeDeskGear(() => calls++);
+    expect(setDeskPlace('desk-1', 'webcam', { at: 'desk', x: -0.4, z: -0.22 })).toBeNull();
+    expect(deskHasWebcam('desk-1')).toBe(true);
+    expect(calls).toBeGreaterThan(0);
+    // Joining a room binds the room's document: its own places, not the visit's.
+    bindDeskGearDoc(new Y.Doc());
+    expect(deskHasWebcam('desk-1')).toBe(false);
+    off();
+  });
+
   it('moving an item is shared and tells the listeners', () => {
     const doc = new Y.Doc();
     bindDeskGearDoc(doc);
