@@ -70,7 +70,7 @@ import {
   velocityInCraftFrame,
 } from './goggleScene';
 import type { CraftLink, CraftModule } from './goggleScene';
-import { drawHud, edgeCaret } from './goggleHud';
+import { drawHud, edgeCaret, modeFor } from './goggleHud';
 import type { GoggleHudData, GoggleMode, HudMarks, HudTarget } from './goggleHud';
 
 /** The visor draws the world at this share of the screen's pixels, scaled up
@@ -154,18 +154,12 @@ export function craftFromAtlas(root: string, roomId: string): CraftDrawing {
 
 // ── What the HUD says ────────────────────────────────────────────────────────
 
-/** The craft's mode from its flight and the far source. */
+/** The craft's mode (goggleHud.modeFor) with the flight record it read. */
 function readMode(source: FarSource | null, now: number): { mode: GoggleMode; flight: ReturnType<typeof resolveShipFlight>['flight'] | null } {
-  if (!source) return { mode: 'unknown', flight: null };
-  if (source.mode === 'sun') return { mode: 'interplanetary', flight: null };
-  const rec = shipDocBound() ? resolveShipFlight(now).flight : null;
-  if (rec?.status === 'free-flight' && resolvedFreePose(now)) return { mode: 'free', flight: rec };
-  if (rec && rec.status !== 'docked' && followsFlightRecord(rec.status, flightCapable(isShipReady()))) {
-    if (rec.status === 'in-flight') return { mode: 'transfer', flight: rec };
-    if (rec.status === 'redocking') return { mode: 'redocking', flight: rec };
-  }
-  if (steersStation(currentRoomId(), readPhysicalDoors())) return { mode: 'station', flight: rec };
-  return { mode: source.viewerRingRadiusKm !== undefined && !currentStation() ? 'orbit' : 'docked', flight: rec };
+  const rec = source?.mode === 'planet' && shipDocBound() ? resolveShipFlight(now).flight : null;
+  const follows = !!rec && followsFlightRecord(rec.status, flightCapable(isShipReady()));
+  const steers = source?.mode === 'planet' && steersStation(currentRoomId(), readPhysicalDoors());
+  return { mode: modeFor(source, rec, follows, !!steers), flight: rec };
 }
 
 /** Everything the HUD shows apart from the screen marks. */
@@ -213,6 +207,10 @@ function readFigures(source: FarSource | null, here: OrbitPoint | null, speedKms
         parked: r.parked,
         stick: stickKeysTaken(),
       };
+      // Flown by hand the tape reads the pilot's own speed, as the helm's
+      // REL does (parked is 0), not the orbit's ~7 km/s under it; the
+      // flight-path marker still follows the craft's whole velocity.
+      data.speedKms = r.speedKms;
     }
   }
   if (mode === 'transfer' && flight) {
@@ -467,7 +465,8 @@ class GoggleView {
       const key = e.key.toLowerCase();
       if (key === 'g' || e.key === 'Escape') {
         e.preventDefault();
-        this.onTakeOff();
+        // A held G that put them on must not take them off as it repeats.
+        if (!e.repeat) this.onTakeOff();
       } else if (key === 'c') {
         e.preventDefault();
         this.recentre();
@@ -699,11 +698,10 @@ class GoggleView {
         const local = toCraftFrame(here, toPlanetFrame(at));
         const km = Math.hypot(local.x, local.y, local.z);
         if (!(km > 0.05)) return;
-        // Close by, the near camera (metres) sees it: the far one starts
-        // FAR_NEAR_KM out.
-        const s = km < FAR_NEAR_KM * 2
-          ? toScreen(this.nearCam, new THREE.Vector3(local.x * 1000, local.y * 1000, local.z * 1000))
-          : toScreen(this.farCam, new THREE.Vector3(local.x, local.y, local.z));
+        // Close by, the near camera (metres) sees it; where its depth range
+        // (NEAR_FAR_M) clips the point, the far one (from FAR_NEAR_KM out).
+        const near = toScreen(this.nearCam, new THREE.Vector3(local.x * 1000, local.y * 1000, local.z * 1000));
+        const s = near.front ? near : toScreen(this.farCam, new THREE.Vector3(local.x, local.y, local.z));
         if (s.inside) targets.push({ name, kind, distanceKm: km, x: s.x, y: s.y });
       };
       for (const st of source.stations) add(st.record.name, 'station', stationPointNow(st.record, now));

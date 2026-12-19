@@ -135,6 +135,11 @@ type Source =
       /** 🥽 The room the own body is laid out from (its station's welcome
        *  room, else the room stood in): the flight goggles draw it too. */
       ownRoot: string;
+      /** 🥽 What placed the viewer: a ship's transfer, its free flight, open
+       *  orbit (adrift), or a station (its own, or the planet's slot-0 stand-in
+       *  offline). The flight goggles name the flight mode by it, so they say
+       *  what this view shows. */
+      viewerFrom: ViewerFrom;
       key: string;
       /** See stationYaw. */
       yaw: number;
@@ -143,6 +148,9 @@ type Source =
 
 /** 🥽 What the far pass sees, as the flight goggles read it (flightGoggles.ts). */
 export type FarSource = Source;
+
+/** 🥽 See Source.viewerFrom. */
+export type ViewerFrom = 'transfer' | 'free' | 'adrift' | 'station';
 
 /** The far frame is the station's (its welcome room's): the iso scene is
  *  drawn in the current room's, which atlasLayout anchors at zero yaw, so a
@@ -587,7 +595,8 @@ function readSource(now: number): Source {
       s.plan.from.radiusKm.toFixed(3), s.plan.from.phase0, s.plan.to.radiusKm.toFixed(3), s.plan.to.phase0,
     ] : [s.id, s.name, 'free']),
   ]);
-  return { mode: 'planet', planetId, viewer, viewerRingRadiusKm, stations, ships, own, ownRoot, key, yaw };
+  const viewerFrom: ViewerFrom = aboard ? 'transfer' : free ? 'free' : adrift ? 'adrift' : 'station';
+  return { mode: 'planet', planetId, viewer, viewerRingRadiusKm, stations, ships, own, ownRoot, viewerFrom, key, yaw };
 }
 
 /** The layout now; `withPaths` samples the courses too, which only a

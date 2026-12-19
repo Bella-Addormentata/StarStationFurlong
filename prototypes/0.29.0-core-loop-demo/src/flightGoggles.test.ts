@@ -31,6 +31,7 @@ import {
   hudPeriod,
   hudRange,
   hudSpeed,
+  modeFor,
   modeLabel,
   statusLines,
   tapeStep,
@@ -251,6 +252,23 @@ describe('the HUD', () => {
     expect(flying).toEqual(['MODE TRANSFER', 'PLANET SOVEREIGN II', 'TO YARD', 'ETA 42 S']);
     expect(statusLines(data({ mode: 'transfer', flight: { to: 'Yard', phase: 'hold', wait: 9, remaining: 60, pct: 0 } }))).toContain('BURN IN 9 S');
     expect(modeLabel('unknown')).toBe('NO FIX');
+  });
+
+  it('names the mode by what placed the far view\'s viewer', () => {
+    const at = (viewerFrom: 'transfer' | 'free' | 'adrift' | 'station') => ({ mode: 'planet' as const, viewerFrom });
+    expect(modeFor(null, null, false, false)).toBe('unknown');
+    expect(modeFor({ mode: 'sun' }, null, false, true)).toBe('interplanetary');
+    // A free-flight record the far view did not fly (a module bolted in
+    // since) is no free flight.
+    expect(modeFor(at('station'), { status: 'free-flight' }, false, true)).toBe('station');
+    expect(modeFor(at('free'), { status: 'free-flight' }, true, false)).toBe('free');
+    expect(modeFor(at('transfer'), { status: 'in-flight' }, true, false)).toBe('transfer');
+    expect(modeFor(at('adrift'), { status: 'redocking' }, true, false)).toBe('redocking');
+    expect(modeFor(at('station'), { status: 'redocking' }, false, false)).toBe('docked');
+    // At rest in open orbit, though its room is listed as a one-room station.
+    expect(modeFor(at('adrift'), { status: 'docked' }, false, false)).toBe('orbit');
+    expect(modeFor(at('station'), { status: 'docked' }, false, false)).toBe('docked');
+    expect(modeFor(at('station'), null, false, true)).toBe('station');
   });
 
   it('runs its tapes on round steps around the value', () => {

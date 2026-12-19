@@ -68,6 +68,12 @@ const flight = (extra: Partial<FlightRecord> = {}): FlightRecord => ({
   departedAt: DEPARTED_AT, etaAt: ETA_AT, castOffAt: NOW, ...extra,
 });
 
+/** 🥽 What placed the viewer, as the flight goggles read it. */
+function viewerFrom(now: number): string {
+  const source = gatherForTest(now);
+  return source.mode === 'planet' ? source.viewerFrom : source.mode;
+}
+
 /** Where the far view, reading at `now`, puts the viewer at `ms`. */
 function viewerAt(now: number, ms: number): OrbitPoint {
   const source = gatherForTest(now);
@@ -120,6 +126,14 @@ describe('the far view aboard a ship', () => {
     const at = ETA_AT + 5_000;
     expect(viewerAt(at, at)).toEqual(stationPointAt(BETA, at));
     expect(viewerAt(at, at).radiusKm).toBeLessThan(stationPointAt({ ...BETA, orbitSlot: 3 }, at).radiusKm);
+    expect(viewerFrom(at)).toBe('adrift');
+  });
+
+  it('🥽 says what placed the viewer: a transfer, open orbit, or a station', () => {
+    expect(viewerFrom(NOW)).toBe('station');
+    expect(writeFlightRecord(flight())).toBe(true);
+    expect(viewerFrom(NOW)).toBe('transfer');
+    expect(viewerFrom(MIDWAY)).toBe('transfer');
   });
 
   it("keeps a course already drawn when a trim moves an end's orbit", () => {
@@ -256,6 +270,8 @@ describe('the far view aboard a ferry on its route', () => {
     expect(writeFlightRecord({ status: 'docked', locationId: 'alpha' })).toBe(true);
     expect(writeRestPlace({ at: adriftAt(P, ALPHA.orbitSlot), since: NOW, open: true })).toBe(true);
     expect(viewerAt(now, now)).toEqual(stationPointAt(ALPHA_SLOT, now));
+    // 🥽 Resting in open orbit, though its room is listed as a station.
+    expect(viewerFrom(now)).toBe('adrift');
     // With no trim, alpha is on that orbit: the ship is beside it there.
     setStationTrimResolver(null);
     expect(viewerAt(now, now)).toEqual(stationPointAt(ALPHA, now));

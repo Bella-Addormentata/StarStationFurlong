@@ -15,6 +15,8 @@
  * this frame's cameras), so everything here but drawHud is pure and tested.
  */
 
+import type { ViewerFrom } from './farOrbitView';
+
 /** What the craft is doing, as the HUD names it. */
 export type GoggleMode =
   | 'station'        // a station's helm: the station keeps its orbit
@@ -25,6 +27,26 @@ export type GoggleMode =
   | 'redocking'      // arrived, docking
   | 'interplanetary' // a station moving to another planet
   | 'unknown';       // nothing known yet (offline, before the first join)
+
+/** The craft's mode, as the far source placed the viewer (so its gates
+ *  hold here too: a module bolted in keeps no free pose, and a ship resting
+ *  in open orbit is adrift though its room is listed as a one-room station).
+ *  `follows`: the room follows its flight record; `steers`: this helm keeps
+ *  the station. */
+export function modeFor(
+  source: { mode: 'planet'; viewerFrom: ViewerFrom } | { mode: 'sun' } | null,
+  rec: { status: string } | null,
+  follows: boolean,
+  steers: boolean,
+): GoggleMode {
+  if (!source) return 'unknown';
+  if (source.mode === 'sun') return 'interplanetary';
+  if (source.viewerFrom === 'free') return 'free';
+  if (source.viewerFrom === 'transfer') return 'transfer';
+  if (rec?.status === 'redocking' && follows) return 'redocking';
+  if (source.viewerFrom === 'adrift') return 'orbit';
+  return steers ? 'station' : 'docked';
+}
 
 export interface GoggleHudData {
   craft: string;
