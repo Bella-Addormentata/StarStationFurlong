@@ -283,7 +283,7 @@ import { closeTvTheatre, openTvTheatre, setTvPictureOpener, setTvRemoteOpener, s
 import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
 import { parseFlightPlan, planChatText, setPlanSharer, type FlightPlan } from "./flightPlan";
-import { planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
+import { holdPlanCardFocus, planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
 import { setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
@@ -4130,6 +4130,8 @@ async function joinRoomAtEpoch(
     // Re-populate our scroll container whenever sync modifications occur
     const container = document.getElementById("chat-messages-container");
     if (container) {
+      // 🧭 A plan card's SAVE TO PHONE holding the keys keeps them.
+      const keys = holdPlanCardFocus(container);
       // Safe clear except original system greet is fine
       container.innerHTML = `<div class="chat-bubble system">📲 SpacePhone connection ready. Welcome to Furlong System Net!</div>`;
       const items: any[] = sharedChat.toArray();
@@ -4160,6 +4162,7 @@ async function joinRoomAtEpoch(
         container.appendChild(bubble);
       });
       container.scrollTop = container.scrollHeight;
+      keys.restore(document.getElementById("chat-input"));
     }
   };
   sharedChat.observe((event) => {
