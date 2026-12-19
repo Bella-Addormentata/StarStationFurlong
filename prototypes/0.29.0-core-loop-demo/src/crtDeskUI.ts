@@ -86,6 +86,7 @@ const CSS = `
 .crtd-box { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; padding: 0;
   border: 2px solid ${AMBER.black}; background: ${AMBER.hot}; color: ${AMBER.black}; font: inherit; font-size: 20px; cursor: default; }
 .crtd-box.close { cursor: pointer; }
+.crtd-box.close:hover, .crtd-box.close:focus-visible { background: ${AMBER.black}; color: ${AMBER.hot}; border-color: ${AMBER.hot}; outline: none; }
 .crtd-content { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 20px; }
 .crtd-content.slot { padding: 0; overflow: hidden; }
 .crtd-status { display: flex; align-items: center; gap: 28px; height: 30px; padding: 0 14px; flex: none;
@@ -217,10 +218,39 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     paintLed();
   };
 
+  /** The terminal's own buttons, in screen order, that can take focus now. */
+  const focusStops = (): HTMLElement[] =>
+    root ? [...root.querySelectorAll<HTMLElement>('button:not([disabled])')].filter((b) => b.offsetParent !== null) : [];
+
+  /** Somewhere for the keys to start: the first of `preferred` that is shown,
+   *  else the first stop. preventScroll: the overlay must not drag the page. */
+  const focusInside = (preferred?: HTMLElement | null) => {
+    const stops = focusStops();
+    const to = preferred && stops.includes(preferred) ? preferred : stops[0];
+    to?.focus({ preventScroll: true });
+  };
+
+  /** ↑/↓ (and ←/→) walk the terminal's buttons, as at the room computer:
+   *  Tab belongs to the phone, so the browser never cycles focus. Enter and
+   *  Space are the buttons' own. The docked phone is outside the terminal,
+   *  so its own arrow-key lists are untouched. */
+  const onTraverse = (e: KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0) return;
+    const stops = focusStops();
+    if (stops.length === 0) return;
+    e.preventDefault();
+    const here = stops.indexOf(document.activeElement as HTMLElement);
+    stops[here < 0 ? 0 : (here + step + stops.length) % stops.length]!.focus({ preventScroll: true });
+  };
+
   const onUndocked = () => {
     docked = false;
     showDock();
     if (app === 'phone') renderApp();
+    // Out of the dock: the keys come back to the terminal, on DOCK PHONE.
+    if (root) focusInside(content?.querySelector<HTMLElement>('.crtd-btn') ?? dockBtn);
   };
 
   const dock = () => {
@@ -336,10 +366,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   const watchPhone = () => {
     const phone = document.getElementById('spacephone-container');
     if (!phone) return;
-    phoneWatch = new MutationObserver(() => {
+    const sync = () => {
       if (root && !docked && phone.classList.contains('active') && !phone.classList.contains('docked')) dock();
-    });
+    };
+    phoneWatch = new MutationObserver(sync);
     phoneWatch.observe(phone, { attributes: true, attributeFilter: ['class'] });
+    // A phone already up when the player steps in goes in too: undocked, the
+    // desk's CSS hides it while it still holds the keys.
+    sync();
   };
 
   return {
@@ -357,6 +391,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       }
       // A click in the room around the monitor steps back, as at every device.
       root.addEventListener('click', (e) => { if (e.target === root) leave(); });
+      root.addEventListener('keydown', onTraverse);
 
       const monitor = el('div', 'crtd-monitor');
       const glass = el('div', 'crtd-glass');
@@ -432,6 +467,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('resize', onResize);
       watchPhone();
+      if (!docked) focusInside(railBtns.get(app));
     },
 
     unmount(): void {
@@ -439,12 +475,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       window.removeEventListener('resize', onResize);
       phoneWatch?.disconnect();
       phoneWatch = null;
-      // Leaving the desk takes the phone with you.
+      // Leaving the desk takes the phone with you (root cleared first, so
+      // the undock moves no focus into a terminal on its way out).
+      const leaving = root;
+      root = null;
       if (docked) undockPhone();
       deps.handle?.setApp(null);
       deps.handle?.setDocked(false);
-      root?.remove();
-      root = null;
+      leaving?.remove();
       document.body.classList.remove('crt-desk-open');
       content = null;
       railBtns.clear();

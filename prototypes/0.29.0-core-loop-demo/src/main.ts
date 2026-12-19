@@ -10037,13 +10037,15 @@ function setupSpacePhoneOverlay() {
   setPhoneDockHost({
     open: () => {
       if (!container) return;
-      if (roomEdit.isEditModeActive() && !container.classList.contains("active")) return;
+      const wasUp = container.classList.contains("active");
+      if (roomEdit.isEditModeActive() && !wasUp) return;
       if (isAiming()) stopAiming();
       if (isViewfinding()) stopViewfinder();
       closeMiniChat();
       if (tipIndicator) removeTipIndicator();
       container.classList.add("active");
-      showPhoneView("home");
+      // A phone already up goes into the dock as it is, on its open app.
+      if (!wasUp) showPhoneView("home");
     },
     close: () => {
       if (container?.classList.contains("active")) togglePhone();
