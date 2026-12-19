@@ -810,6 +810,33 @@ describe('🎨 hull skins travel with the atlas', () => {
     expect(readAtlas()['module-a'].skin).toBe('riveted');
   });
 
+  it('an older copy with more doors brings its doors but not its older skin', () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'rusty', doors: [door] });
+    const ours = readAtlas()['module-a'];
+    doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'A', skin: 'white', updatedAt: ours.lastSeen - 1000,
+      doors: { n: { targetRoomId: 'module-nbr' }, s: { targetRoomId: 'module-sth' } },
+    });
+    bind('module-self');
+    expect(Object.keys(readAtlas()['module-a'].doors).sort()).toEqual(['n', 's']);
+    expect(readAtlas()['module-a'].skin).toBe('rusty');
+  });
+
+  it("gives our skin to an equally new copy with no skin when it publishes our gates", () => {
+    harvestIntoAtlas({
+      roomId: 'module-a', name: 'A', skin: 'white', gates: { south: 2 },
+      doors: [{ doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' }],
+    });
+    doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'A', updatedAt: readAtlas()['module-a'].lastSeen,
+      doors: { n: { targetRoomId: 'module-nbr' } },
+    });
+    bind('module-self');
+    const published = doc.getMap('atlas').get('module-a') as { gates?: unknown; skin?: unknown };
+    expect(published.gates).toEqual({ south: 2 });
+    expect(published.skin).toBe('white');
+  });
+
   it("adds the skin we know to an older client's copy that is as new as ours", () => {
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'rusty', doors: [{ doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' }] });
     const ours = readAtlas()['module-a'];

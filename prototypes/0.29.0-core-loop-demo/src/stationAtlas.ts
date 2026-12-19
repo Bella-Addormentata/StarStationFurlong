@@ -933,6 +933,14 @@ function docDecidesGates(prior: AtlasEntry | undefined, updatedAt: number): bool
     || (prior.gates === undefined && !prior.gatesUnknown);
 }
 
+/** 🎨 Whether a doc copy of a room stamped `updatedAt` decides its hull skin
+ *  over our entry `prior` (pullSharedAtlas): when ours is missing, bundled,
+ *  older, or knows no skin. An older copy let in by its door count repaints
+ *  nothing we know: the owner may have repainted since it was written. */
+function docDecidesSkin(prior: AtlasEntry | undefined, updatedAt: number): boolean {
+  return !prior || prior.bundled === true || updatedAt > prior.lastSeen || prior.skin === undefined;
+}
+
 /** One gate of a station: a dock port, its room and its number. */
 export interface StationGate {
   roomId: string;
@@ -2038,7 +2046,7 @@ function pullSharedAtlas(): void {
       // 🔭 Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
       // 🎨 A newer copy's skin, when this build knows it; else what we knew.
-      ...skinSpread(isHullSkinId(value.skin) ? value.skin : prior?.skin),
+      ...skinSpread(isHullSkinId(value.skin) && docDecidesSkin(prior, value.updatedAt) ? value.skin : prior?.skin),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
       // Access rides with the gates it belongs to: a publisher that sent
@@ -2214,8 +2222,9 @@ export function pushAtlasToDoc(): void {
         ...(!onlyGates && entry.dims ? { dims: entry.dims } : {}),
         // 🔭 Cupolas travel with the size, so every atlas map draws them.
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
-        // 🎨 …and so does the hull skin (a copy that keeps its own keeps its skin).
-        ...(onlyGates ? (known!.skin !== undefined ? { skin: known!.skin } : {}) : skinSpread(entry.skin)),
+        // 🎨 …and so does the hull skin: a copy that keeps its own keeps its
+        // skin, and one with none gains ours.
+        ...(onlyGates && known!.skin !== undefined ? { skin: known!.skin } : skinSpread(entry.skin)),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),
