@@ -71,7 +71,8 @@ const CSS = `
   background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
 .crtd-body { flex: 1; min-height: 0; display: flex; }
 .crtd-rail { width: 104px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 8px;
-  border-right: 2px solid ${AMBER.dim}; }
+  border-right: 2px solid ${AMBER.dim}; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: ${AMBER.dim} transparent; }
+.crtd-rail > .crtd-app-btn { flex: none; }
 .crtd-app-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 2px 6px;
   background: transparent; border: 2px solid transparent; color: ${AMBER.hot}; font: inherit; cursor: pointer; text-shadow: inherit; }
 .crtd-app-btn:hover, .crtd-app-btn:focus-visible { border-color: ${AMBER.mid}; outline: none; }
@@ -255,6 +256,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
 
   const dock = () => {
     if (docked || !content) return;
+    // DOCK PHONE pressed from the keys goes with the window's contents: the
+    // keys move to the dock under the screen. (Focus on the phone, or
+    // nowhere, as after Tab, is left alone.)
+    const fromContent = content.contains(document.activeElement);
     if (app !== 'phone') { app = 'phone'; renderApp(); }
     const slot = content;
     slot.classList.add('slot');
@@ -262,6 +267,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     docked = dockPhone(slot, onUndocked);
     showDock();
     renderApp();
+    if (fromContent) focusInside(docked ? dockBtn : content.querySelector<HTMLElement>('.crtd-btn'));
   };
 
   const eject = () => {
