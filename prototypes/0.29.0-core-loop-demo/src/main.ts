@@ -674,10 +674,24 @@ import {
   bindChatListingsDoc,
   closeAllChatRooms,
   initChatRooms,
+  isBlocked,
+  listBlocked,
   noteModuleChatChanged,
+  onChatRoomsChange,
   setModuleChatSource,
   type ModuleChatLine,
 } from "./chatRooms";
+
+/** 💬 Redraws the phone's room chat (the session bound last sets it), for
+ *  when the BLOCK list changes. */
+let rebuildPhoneChatLog: (() => void) | null = null;
+
+/** A signed room chat line from a player this computer BLOCKed. */
+function fromBlocked(item: unknown, check: string): boolean {
+  if (check !== "signed") return false;
+  const key = (item as { key?: unknown } | null)?.key;
+  return typeof key === "string" && isBlocked(key);
+}
 
 // 🔮 #251: the map table projects its hologram (furniture.ts builds the
 // table; the hologram reads the stations and the atlas, which read furniture).
@@ -3381,6 +3395,19 @@ async function joinRoomAtEpoch(
       lines: moduleChatLines,
       send: (text, extra) => pushRoomChatLine(text, extra),
     });
+    // 💬 BLOCK (on the desk, or in another tab) redraws the phone's room
+    // chat, which hides blocked players too.
+    let blockedSig = listBlocked().join("|");
+    onChatRoomsChange(() => {
+      const sig = listBlocked().join("|");
+      if (sig === blockedSig) return;
+      blockedSig = sig;
+      try {
+        rebuildPhoneChatLog?.();
+      } catch {
+        /* the room's doc may be gone; the next room draws afresh */
+      }
+    });
     // 🕸️ Mesh peer store (§7 M1): harvest every contact/friend into the durable
     // trust-weighted pool, and re-harvest whenever contacts change.
     initPeerStore({ selfPub: () => getIdentityPub() });
@@ -4176,6 +4203,8 @@ async function joinRoomAtEpoch(
         // signature fails is never shown.
         const check = checkRoomChatLine(boot.roomId, item);
         if (check === "bad") return;
+        // BLOCK (chat rooms) hides a player here as on the desk.
+        if (fromBlocked(item, check)) return;
         // S2: classify by stable authorId. Pre-S2 messages carry no authorId
         // and EVERY pre-S2 sender wrote the literal authorName 'Local-Clone',
         // so the fallback renders all legacy messages as 'me' — exactly the
@@ -4227,7 +4256,7 @@ async function joinRoomAtEpoch(
             };
             if (typeof msg?.text !== "string") continue;
             const check = checkRoomChatLine(boot.roomId, item);
-            if (check === "bad") continue;
+            if (check === "bad" || fromBlocked(item, check)) continue;
             const isSelf =
               (check === "signed" || typeof msg.authorId === "string") &&
               isOwnRoomChatLine(item as Record<string, unknown>, check, getPlayerId());
@@ -4249,6 +4278,7 @@ async function joinRoomAtEpoch(
   // logToPhoneSystem() lines — rebind semantics; the log mirrors the doc.
   rebuildChatLog();
   noteModuleChatChanged();
+  rebuildPhoneChatLog = rebuildChatLog;
 
   // 4. Set up incoming real-time client movement tick handler.
   // 0.23.0 wire (issue #22): the node prefixes every delivered tick with the

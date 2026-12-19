@@ -19,7 +19,10 @@
  *    the inviter knows, so the node can dial them.
  *  - Public room: its creator can post a signed listing in the module they
  *    are in, and anyone there joins with one click. The creator can delete
- *    messages, mute a writer for everyone and set the topic.
+ *    messages, mute a writer for everyone and set the topic. Its invites and
+ *    listings carry only routes already given out openly (the poster's own,
+ *    and the invite's or listing's they came in by), since a room is not
+ *    found by its key alone yet (plan slice 9).
  *  - The lobby: one public room built into the game, which every player is
  *    in from the start and can mute (Dorkmo 2026-12-19). No moderators; up
  *    and down votes fold bad messages instead.
@@ -33,9 +36,11 @@ import * as Y from 'yjs';
 import { sha512 } from '@noble/hashes/sha512';
 import { bytesToHex } from '@noble/hashes/utils';
 import {
+  HINT_MAX,
   NAME_MAX,
   TEXT_MAX,
   TOPIC_MAX,
+  cardProblem,
   nextRecord,
   readRoom,
   recordHash,
@@ -147,6 +152,12 @@ function cleanHints(raw: unknown): RoomMemberHint[] {
     if (out.length >= HINTS_MAX) break;
   }
   return out;
+}
+
+/** A route as plain JSON: no card, no empty fields (what a signature
+ *  covers must read back the same from the document). */
+function plainHint(h: RoomMemberHint): RoomMemberHint {
+  return JSON.parse(JSON.stringify(routeHint(h))) as RoomMemberHint;
 }
 
 function cleanName(raw: unknown, fallback: string): string {
@@ -381,12 +392,13 @@ export function joinFromInviteText(text: string): JoinResult {
 }
 
 /** The invite for a room: its key and the routes of members we know (ours
- *  first). Public rooms and the lobby carry no routes: the room is open, and
- *  the node finds its members by itself. */
+ *  first), so the joiner's node has someone to dial: a room is not found by
+ *  its key alone yet (plan slice 9). A public room's members put no route in
+ *  their join records, so its invite carries ours and the ones we came in
+ *  by. The lobby has no invite. */
 export function inviteFor(id: string): ChatInvite | null {
   const r = getRoom(id);
   if (!r || r.lobby) return null;
-  if (r.public) return inviteOf(r, []);
   const mine = deps?.myHint() ?? null;
   const known = [...(mine ? [mine] : []), ...memberHintsIn(id), ...r.hints];
   return inviteOf(r, cleanHints(known));
@@ -474,6 +486,9 @@ export function onChatRoomsChange(fn: () => void): () => void {
 /** A room's shared document, opened somewhere. */
 export interface OpenRoom {
   doc: Y.Doc;
+  /** Settles if the link drops by itself (the node went away); never for
+   *  our own close(). */
+  lost?: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -513,7 +528,12 @@ interface Session {
   open: OpenRoom | null;
   log: Y.Map<unknown> | null;
   view: ChatView | null;
+  /** When the view was read (it holds time windows, so it goes stale). */
+  viewBuiltAt: number;
+  /** Last asked for: which room to close first past LIVE_MAX. */
   viewAt: number;
+  /** Members' routes from the last view, to dial again after a lost link. */
+  knownHints: RoomMemberHint[];
   lastPrune: number;
   liveAt: number;
   pending: Promise<void> | null;
@@ -527,6 +547,26 @@ const LOG_MAP = 'log';
 export const LIVE_MAX = 8;
 const PRUNE_EVERY_MS = 15_000;
 const PRUNE_SETTLE_MS = 5_000;
+/** A view is read again after this long even in a quiet room, so time
+ *  windows close, records dated ahead come due and pruning is retried. */
+const VIEW_TTL_MS = 30_000;
+/** How long the node may take to hand over its copy of a room. */
+const SYNC_DEADLINE_MS = 8_000;
+/** After opening, ask the room for its state again this often for a while,
+ *  in case the node's report that a member linked is missed
+ *  (roomPasses.ts does the same). */
+const RESYNC_EVERY_MS = 4_000;
+const RESYNC_FOR_MS = 30_000;
+
+/** The node's report that it linked a member of the room. */
+function bridgeLinked(env: { kind?: string; payload?: string }): boolean {
+  if (env.kind !== 'bridge' || typeof env.payload !== 'string') return false;
+  try {
+    return (JSON.parse(atob(env.payload)) as { status?: unknown } | null)?.status === 'connected';
+  } catch {
+    return false;
+  }
+}
 
 async function openViaNode(roomId: string, nodeKeyB64: string, hints: RoomMemberHint[]): Promise<OpenRoom> {
   if (!deps) throw new Error('chat rooms are not set up');
@@ -550,33 +590,85 @@ async function openViaNode(roomId: string, nodeKeyB64: string, hints: RoomMember
   ]);
   const provider = new NetworkProvider();
   await provider.connect(boot);
-  const channel = await provider.openChannel('ysync');
-  const sync = new YjsSync({ roomId, channel, ...ysyncSigner(), bootRecord: () => provider.getBootRecord() });
-  provider.onEnvelope((env: { kind?: string; room?: string; payload?: string }) => {
-    if (env.kind === 'ysync') sync.ingestEnvelope(env);
-  });
-  await sync.start();
-  return {
-    doc: sync.doc,
-    async close() {
-      try {
-        await sync.stop();
-      } catch {
-        /* doc may be gone */
-      }
-      try {
-        await provider.disconnect();
-      } catch {
-        /* transport may be gone */
-      }
-    },
+  let sync: InstanceType<typeof YjsSync> | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const close = async () => {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    try {
+      await sync?.stop();
+    } catch {
+      /* doc may be gone */
+    }
+    try {
+      await provider.disconnect();
+    } catch {
+      /* transport may be gone */
+    }
   };
+  try {
+    const channel = await provider.openChannel('ysync');
+    // The opening ask goes out before the node has dialled anyone, so it
+    // reaches nobody: ask again once the node says a member linked. That
+    // report can come on the provider's stream or on the sync channel.
+    const onOther = (env: { kind?: string; room?: string; payload?: string }) => {
+      if (bridgeLinked(env)) {
+        sync?.markPeerLinked();
+        sync?.resync();
+      }
+    };
+    const live = new YjsSync({ roomId, channel, ...ysyncSigner(), bootRecord: () => provider.getBootRecord(), onOtherEnvelope: onOther });
+    sync = live;
+    provider.onEnvelope((env: { kind?: string; room?: string; payload?: string }) => {
+      if (env.kind === 'ysync') live.ingestEnvelope(env);
+      else onOther(env);
+    });
+    await live.start();
+    const started = Date.now();
+    timer = setInterval(() => {
+      if (Date.now() - started > RESYNC_FOR_MS) {
+        if (timer !== null) clearInterval(timer);
+        timer = null;
+        return;
+      }
+      live.resync();
+    }, RESYNC_EVERY_MS);
+    // The node's copy of the room first: nothing is written against an
+    // empty log (a rejoin would number its records from 1 again).
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await Promise.race([
+      live.whenServerSynced.then(() => true),
+      new Promise<boolean>((res) => {
+        deadline = setTimeout(() => res(false), SYNC_DEADLINE_MS);
+      }),
+    ]);
+    clearTimeout(deadline);
+    if (!inTime) throw new Error('THE NODE DID NOT HAND OVER THE ROOM');
+    return { doc: live.doc, lost: provider.whenLinkLost(), close };
+  } catch (e) {
+    await close();
+    throw e;
+  }
 }
 
 function session(id: string): Session {
   let s = sessions.get(id);
   if (!s) {
-    s = { id, state: 'idle', error: '', open: null, log: null, view: null, viewAt: 0, lastPrune: 0, liveAt: 0, pending: null, unobserve: null };
+    s = {
+      id,
+      state: 'idle',
+      error: '',
+      open: null,
+      log: null,
+      view: null,
+      viewBuiltAt: 0,
+      viewAt: 0,
+      knownHints: [],
+      lastPrune: 0,
+      liveAt: 0,
+      pending: null,
+      unobserve: null,
+    };
     sessions.set(id, s);
   }
   return s;
@@ -597,18 +689,42 @@ function hintsToOpen(r: JoinedRoom): RoomMemberHint[] {
   return cleanHints([...r.hints, ...extra]).slice(0, HINTS_MAX);
 }
 
-/** Connect a room (single flight). Rooms past LIVE_MAX close the one used
- *  longest ago first. */
+/** A live room's link is gone: it goes offline with the reason, and RETRY
+ *  (connectRoom) opens it again. */
+function dropLink(s: Session, error: string): void {
+  const open = s.open;
+  s.unobserve?.();
+  s.unobserve = null;
+  s.open = null;
+  s.log = null;
+  s.view = null;
+  s.state = 'offline';
+  s.error = error;
+  void open?.close();
+  tell();
+}
+
+/** Connect a room (single flight). Past LIVE_MAX links (open and opening
+ *  rooms alike) the open room used longest ago closes first, never the
+ *  lobby; when none can, this one waits offline for a RETRY. */
 export function connectRoom(id: string): Promise<void> {
   const r = getRoom(id);
   if (!r) return Promise.resolve();
   const s = session(id);
   if (s.state === 'live') return Promise.resolve();
   if (s.pending) return s.pending;
-  const live = [...sessions.values()].filter((x) => x.open && x.id !== id);
-  if (live.length >= LIVE_MAX) {
-    const oldest = live.sort((a, b) => a.viewAt - b.viewAt)[0];
-    if (oldest && oldest.id !== LOBBY_ID) void closeSession(oldest.id);
+  const held = () => [...sessions.values()].filter((x) => x !== s && (x.open || x.pending));
+  while (held().length >= LIVE_MAX) {
+    const spare = held()
+      .filter((x) => x.open && x.id !== LOBBY_ID)
+      .sort((a, b) => a.viewAt - b.viewAt)[0];
+    if (!spare) {
+      s.state = 'offline';
+      s.error = 'TOO MANY ROOMS OPENING AT ONCE. TRY AGAIN IN A MOMENT.';
+      tell();
+      return Promise.resolve();
+    }
+    void closeSession(spare.id);
   }
   s.state = 'connecting';
   s.error = '';
@@ -616,9 +732,11 @@ export function connectRoom(id: string): Promise<void> {
   const how = transport ?? openViaNode;
   s.pending = how(r.id, nodeRoomKey(r.key), hintsToOpen(r))
     .then((open) => {
-      if (!getRoom(id)) {
+      if (sessions.get(id) !== s || !getRoom(id)) {
+        // Closed or left while it opened (a leave, an identity switch): the
+        // link is nobody's now, and a newer session's entry stays.
         void open.close();
-        sessions.delete(id);
+        if (sessions.get(id) === s) sessions.delete(id);
         return;
       }
       s.open = open;
@@ -628,13 +746,18 @@ export function connectRoom(id: string): Promise<void> {
         tell();
       };
       s.log.observe(obs);
-      s.unobserve = () => s.log?.unobserve(obs);
+      const log = s.log;
+      s.unobserve = () => log.unobserve(obs);
       s.state = 'live';
       s.liveAt = Date.now();
       s.view = null;
+      void open.lost?.then(() => {
+        if (sessions.get(id) === s && s.open === open) dropLink(s, 'LINK LOST');
+      });
       writeJoinIfDue(id);
     })
     .catch((e: unknown) => {
+      if (sessions.get(id) !== s) return;
       s.state = 'offline';
       s.error = String((e as Error)?.message ?? e ?? 'NO LINK').toUpperCase().slice(0, 80);
     })
@@ -650,7 +773,11 @@ export async function closeSession(id: string): Promise<void> {
   if (!s) return;
   sessions.delete(id);
   s.unobserve?.();
-  await s.open?.close();
+  s.unobserve = null;
+  const open = s.open;
+  s.open = null;
+  s.log = null;
+  await open?.close();
   tell();
 }
 
@@ -669,7 +796,8 @@ export function roomView(id: string, now = Date.now()): ChatView | null {
   const s = sessions.get(id);
   if (!r || !s?.log) return null;
   s.viewAt = now;
-  if (!s.view) {
+  if (!s.view || Math.abs(now - s.viewBuiltAt) > VIEW_TTL_MS) {
+    s.viewBuiltAt = now;
     s.view = readRoom(s.log.entries(), {
       roomId: r.id,
       rules: rulesOf(r),
@@ -679,6 +807,7 @@ export function roomView(id: string, now = Date.now()): ChatView | null {
       verify: verifyIdentityStrict,
       blocked: isBlocked,
     });
+    s.knownHints = r.public ? [] : cleanHints(s.view.joinHints.map((j) => j.hint));
     prune(s);
   }
   return s.view;
@@ -692,12 +821,14 @@ function prune(s: Session): void {
   if (!s.view || !s.log || !s.open || s.view.prune.length === 0) return;
   if (now - s.liveAt < PRUNE_SETTLE_MS || now - s.lastPrune < PRUNE_EVERY_MS) return;
   s.lastPrune = now;
-  const keys = s.view.prune;
   const log = s.log;
+  // Each entry as it was read: a newer copy that lands before the delete
+  // runs is not the one the view judged, so it stays.
+  const doomed = s.view.prune.map((k) => [k, log.get(k)] as const);
   setTimeout(() => {
-    if (!s.open || s.log !== log) return;
+    if (sessions.get(s.id) !== s || !s.open || s.log !== log) return;
     s.open.doc.transact(() => {
-      for (const k of keys) log.delete(k);
+      for (const [k, v] of doomed) if (log.has(k) && log.get(k) === v) log.delete(k);
     });
   }, 0);
 }
@@ -725,10 +856,11 @@ function writeRecord(id: string, kind: ChatKind, body: Record<string, unknown>, 
   // Our numbering: whichever is further on, the room's copy or ours.
   let head = view?.myHead ?? null;
   if (r.seq > (head?.seq ?? 0)) head = { seq: r.seq, hash: r.head };
-  if ((kind === 'text' || kind === 'card') && view) {
-    const pace = rulesOf(r).paceMs;
-    const last = view.lines.filter((l) => l.mine && l.kind !== 'join').at(-1);
-    if (last && now - last.at < pace) return { ok: false, error: `WAIT ${Math.ceil((pace - (now - last.at)) / 1000)} S BETWEEN MESSAGES HERE.` };
+  if ((kind === 'text' || kind === 'card') && view?.myLastMsgAt != null) {
+    // Against our last message whether it still shows or not (deleted,
+    // muted): every reader paces against it, and would drop this one.
+    const wait = view.myLastMsgAt + rulesOf(r).paceMs - Math.floor(now);
+    if (wait > 0) return { ok: false, error: `WAIT ${Math.ceil(wait / 1000)} S BETWEEN MESSAGES HERE.` };
   }
   const rec = signRecord(
     nextRecord({ roomId: r.id, me, name: deps?.myName() ?? 'Clone', now }, head, view?.newest ?? [], kind, body),
@@ -764,11 +896,10 @@ export function sendText(id: string, text: string): SendResult {
 
 /** A card: an invite, a contact card or a flight plan. */
 export function sendCard(id: string, card: Record<string, unknown>): SendResult {
-  try {
-    canonicalJson(card);
-  } catch {
-    return { ok: false, error: 'THAT CARD CANNOT BE SENT.' };
-  }
+  // The readers' own rule, so a card they would drop is never said to be
+  // posted.
+  const problem = cardProblem(card);
+  if (problem) return { ok: false, error: problem };
   return writeRecord(id, 'card', { card });
 }
 
@@ -807,18 +938,15 @@ export function maySetTopic(id: string): boolean {
   return rules.topic === 'anyone' || (rules.topic === 'moderator' && rules.moderator === getIdentityPub());
 }
 
-/** Routes in a private room's join records, newest first. */
+/** Routes in a private room's join records, newest first: only from records
+ *  the room's view checked (signed, this room's, filed where they say). With
+ *  the room offline, the ones it last showed. */
 function memberHintsIn(id: string): RoomMemberHint[] {
   const r = getRoom(id);
-  const s = sessions.get(id);
-  if (!r || r.public || !s?.log) return [];
-  const out: { at: number; hint: unknown }[] = [];
-  const me = getIdentityPub();
-  for (const v of s.log.values()) {
-    const rec = v as { kind?: unknown; writer?: unknown; at?: unknown; body?: { hint?: unknown } };
-    if (rec?.kind === 'join' && rec.writer !== me && typeof rec.at === 'number' && rec.body?.hint) out.push({ at: rec.at, hint: rec.body.hint });
-  }
-  return cleanHints(out.sort((a, b) => b.at - a.at).map((o) => o.hint));
+  if (!r || r.public) return [];
+  const v = roomView(id);
+  if (v) return cleanHints(v.joinHints.map((j) => j.hint));
+  return sessions.get(id)?.knownHints ?? [];
 }
 
 // ── Public listings in a module ─────────────────────────────────────────────
@@ -833,6 +961,9 @@ export interface RoomListing {
   topic: string;
   creator: string;
   at: number;
+  /** The creator's node route (no card), so a joiner's node has someone to
+   *  dial. Signed with the rest. */
+  hint?: RoomMemberHint;
   sig: string;
 }
 
@@ -847,7 +978,17 @@ let listingMap: Y.Map<unknown> | null = null;
 let listingModule = '';
 
 function listingString(l: Omit<RoomListing, 'sig'>): string {
-  return canonicalJson({ k: LISTING_TAG, id: l.id, key: l.key, name: l.name, topic: l.topic, creator: l.creator, at: l.at, module: listingModule });
+  return canonicalJson({
+    k: LISTING_TAG,
+    id: l.id,
+    key: l.key,
+    name: l.name,
+    topic: l.topic,
+    creator: l.creator,
+    at: l.at,
+    hint: l.hint ?? null,
+    module: listingModule,
+  });
 }
 
 /** Bind the module the player is in (main.ts's room-join seam). The module's
@@ -867,6 +1008,15 @@ export function parseListing(raw: unknown, now = Date.now()): RoomListing | null
   if (typeof l.at !== 'number' || !Number.isFinite(l.at) || l.at > now + 10 * 60_000 || l.at < now - LISTING_DAYS * 24 * 60 * 60_000) return null;
   if (typeof l.name !== 'string' || l.name.length > NAME_MAX || typeof l.topic !== 'string' || l.topic.length > TOPIC_MAX) return null;
   if (l.id !== chatRoomId(l.key, l.creator, true)) return null;
+  if (l.hint !== undefined) {
+    let size = Infinity;
+    try {
+      size = canonicalJson(l.hint).length;
+    } catch {
+      return null;
+    }
+    if (size > HINT_MAX || !normalizeMemberHint(l.hint)) return null;
+  }
   const listing = l as unknown as RoomListing;
   try {
     return verifyIdentityStrict(listing.creator, enc(listingString(listing)), listing.sig) ? listing : null;
@@ -895,7 +1045,17 @@ export function listRoomHere(id: string, topic = '', now = Date.now()): SendResu
   const r = getRoom(id);
   if (!r || !r.public || r.lobby || r.creator !== getIdentityPub()) return { ok: false, error: 'ONLY A PUBLIC ROOM YOU MADE CAN BE POSTED.' };
   if (!listingMap || !listingDoc) return { ok: false, error: 'YOU ARE NOT IN A MODULE.' };
-  const unsigned = { v: 1 as const, id: r.id, key: r.key, name: r.name, topic: topic.trim().slice(0, TOPIC_MAX), creator: r.creator, at: Math.floor(now) };
+  const mine = deps?.myHint() ?? null;
+  const unsigned: Omit<RoomListing, 'sig'> = {
+    v: 1,
+    id: r.id,
+    key: r.key,
+    name: r.name,
+    topic: topic.trim().slice(0, TOPIC_MAX),
+    creator: r.creator,
+    at: Math.floor(now),
+    ...(mine ? { hint: plainHint(mine) } : {}),
+  };
   const listing: RoomListing = { ...unsigned, sig: signIdentity(enc(listingString(unsigned))) };
   const map = listingMap;
   listingDoc.transact(() => map.set(r.id, listing));
@@ -911,7 +1071,7 @@ export function unlistRoomHere(id: string): void {
 }
 
 export function joinListing(l: RoomListing): JoinResult {
-  return joinRoom({ v: 1, key: l.key, name: l.name, creator: l.creator, public: true, hints: [] });
+  return joinRoom({ v: 1, key: l.key, name: l.name, creator: l.creator, public: true, hints: l.hint ? cleanHints([l.hint]) : [] });
 }
 
 // ── THIS ROOM: the module's own chat ────────────────────────────────────────

@@ -4,8 +4,10 @@ import { sha512 } from '@noble/hashes/sha512';
 import { utf8ToBytes } from '@noble/hashes/utils';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  CARD_MAX,
   LOBBY_RULES,
   VOTE_FOLD_AT,
+  cardProblem,
   clearRecordVerdicts,
   nextRecord,
   orderRecords,
@@ -151,6 +153,20 @@ describe('chat records', () => {
     expect(recordShapeOk(signRecord({ ...base, links: ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32), 'd'.repeat(32), 'e'.repeat(32)] }, alice.sign))).toBe(false);
     expect(recordShapeOk(signRecord({ ...base, seq: 1, back: 'a'.repeat(32) }, alice.sign))).toBe(false);
   });
+
+  it('lets nothing ride in a body or a record beyond its own fields', () => {
+    const base = nextRecord({ roomId: ROOM, me: alice.pub, name: 'alice', now: NOW }, null, [], 'text', { text: 'hi' });
+    const pad = 'x'.repeat(50_000);
+    expect(recordShapeOk(signRecord({ ...base, body: { text: 'hi', padding: pad } }, alice.sign))).toBe(false);
+    expect(recordShapeOk(signRecord({ ...base, kind: 'delete', body: { target: 'a'.repeat(32), padding: pad } }, alice.sign))).toBe(false);
+    expect(recordShapeOk(signRecord({ ...base, kind: 'vote', body: { target: 'a'.repeat(32), vote: 1, why: pad } }, alice.sign))).toBe(false);
+    expect(recordShapeOk(signRecord({ ...base, kind: 'card', body: { card: { type: 'plan' }, extra: pad } }, alice.sign))).toBe(false);
+    expect(recordShapeOk({ ...signRecord(base, alice.sign), padding: pad })).toBe(false);
+    // A card is bounded as a whole, and says why to its sender.
+    expect(cardProblem({ type: 'invite', link: 'ssf://chat?i=x' })).toBeNull();
+    expect(cardProblem({ link: 'no type' })).toMatch(/CANNOT BE SENT/);
+    expect(cardProblem({ type: 'invite', link: 'x'.repeat(CARD_MAX) })).toMatch(/TOO BIG/);
+  });
 });
 
 describe('what a reader sees', () => {
@@ -242,6 +258,50 @@ describe('what a reader sees', () => {
     const view = room.read(alice, LOBBY_RULES, { now: NOW });
     expect(view.lines.map((l) => l.text)).toEqual(['now']);
     expect(view.prune).toEqual([recordKey(alice.pub, 1)]);
+  });
+
+  it('counts messages sent too fast and records dated ahead in the writer\'s share', () => {
+    const rules: RoomRules = { ...PRIVATE, perWriter: 3, paceMs: 1_000 };
+    const room = new Room();
+    room.say(alice, 'one', NOW);
+    // Ten more inside the pace: none shows, and all but the share's newest go.
+    for (let i = 1; i <= 10; i++) room.say(alice, `fast${i}`, NOW + i);
+    const view = room.read(bob, rules, { now: NOW + 5_000 });
+    expect(view.lines.map((l) => l.text)).toEqual([]);
+    expect(view.prune).toHaveLength(11 - 3);
+    // Dated an hour ahead: waits, counted; more than a day ahead: cleared.
+    const ahead = new Room();
+    ahead.say(carol, 'soon', NOW + 60 * 60_000);
+    ahead.say(carol, 'never', NOW + 2 * 24 * 60 * 60_000);
+    const v2 = ahead.read(bob, rules, { now: NOW });
+    expect(v2.lines).toEqual([]);
+    expect(v2.prune).toEqual([recordKey(carol.pub, 2)]);
+    expect(ahead.read(bob, rules, { now: NOW + 60 * 60_000 }).lines.map((l) => l.text)).toEqual(['soon']);
+  });
+
+  it('paces against the writer\'s last message even once it is deleted', () => {
+    const room = new Room();
+    const first = room.say(alice, 'oops', NOW);
+    room.add(alice, 'delete', { target: recordHash(first) }, NOW + 100);
+    const view = room.read(alice, LOBBY_RULES, { now: NOW + 200 });
+    expect(view.lines).toEqual([]);
+    expect(view.myLastMsgAt).toBe(NOW);
+    expect(room.read(bob, LOBBY_RULES).myLastMsgAt).toBeNull();
+  });
+
+  it('passes on routes only from join records that check out', () => {
+    const room = new Room();
+    const route = { irohNodeId: 'b'.repeat(64) };
+    room.add(bob, 'join', { hint: route }, NOW);
+    room.add(alice, 'join', { hint: { irohNodeId: 'a'.repeat(64) } }, NOW);
+    // Unsigned, and filed under carol's name: neither counts.
+    room.map.set(recordKey(carol.pub, 1), { v: 1, room: ROOM, writer: carol.pub, name: 'carol', seq: 1, back: '', links: [], kind: 'join', at: NOW, body: { hint: { irohNodeId: 'c'.repeat(64) } }, sig: 'x' });
+    const other = new Room('chat-room-b');
+    const elsewhere = other.add(who('dave'), 'join', { hint: { irohNodeId: 'd'.repeat(64) } }, NOW);
+    room.map.set(recordKey(elsewhere.writer, 1), elsewhere);
+    const view = room.read(alice);
+    expect(view.joinHints.map((j) => j.hint)).toEqual([route]);
+    expect(room.read(alice, PRIVATE, { blocked: (w) => w === bob.pub }).joinHints).toEqual([]);
   });
 
   it('caps how many records one writer keeps', () => {

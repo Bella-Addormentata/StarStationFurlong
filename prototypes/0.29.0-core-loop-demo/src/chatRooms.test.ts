@@ -6,7 +6,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { sha512 } from '@noble/hashes/sha512';
 import { utf8ToBytes } from '@noble/hashes/utils';
 import * as Y from 'yjs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextRecord, recordHash, recordKey, signRecord, VOTE_FOLD_AT, type ChatKind } from './chatLog';
 import {
   LOBBY_ID,
@@ -34,13 +34,16 @@ import {
   roomError,
   roomState,
   roomView,
+  sendCard,
   sendText,
   setBlocked,
   setChatTransport,
   setTopic,
   unreadCount,
   voteOn,
+  LIVE_MAX,
   type ChatTransport,
+  type OpenRoom,
 } from './chatRooms';
 import { getIdentityPub } from './keypair';
 import type { RoomMemberHint } from './network/protocol';
@@ -160,10 +163,22 @@ describe('invites', () => {
     expect(joinFromInviteText('nope').ok).toBe(false);
   });
 
-  it('gives a public room\'s invite no routes', () => {
+  it('gives a public room\'s invite our own route and the one we came in by, nobody else\'s', async () => {
     const q = createRoom('open', true)!;
-    expect(inviteFor(q.id)!.hints).toEqual([]);
+    expect(inviteFor(q.id)!.hints.map((h) => h.irohNodeId)).toEqual([MY_HINT.irohNodeId]);
     expect(inviteFor(LOBBY_ID)).toBeNull();
+    // Joined from someone's invite: theirs rides on; members' join records
+    // in a public room carry no route.
+    const key = 'p'.repeat(42) + 'w';
+    const alice = other('alice');
+    const res = joinFromInviteText(encodeInvite({ v: 1, key, name: 'open', creator: alice.pub, public: true, hints: [FRIEND_HINT] }));
+    expect(res.ok).toBe(true);
+    const id = chatRoomId(key, alice.pub, true);
+    await connectRoom(id);
+    expect(opened.at(-1)!.hints.map((h) => h.irohNodeId)).toEqual([FRIEND_HINT.irohNodeId]);
+    other('carol').write(docs.get(id)!, id, 'join', { hint: { irohNodeId: 'c'.repeat(64) } });
+    expect(inviteFor(id)!.hints.map((h) => h.irohNodeId)).toEqual([MY_HINT.irohNodeId, FRIEND_HINT.irohNodeId]);
+    expect(decodeInvite(encodeInvite(inviteFor(id)!))!.hints).toHaveLength(2);
   });
 });
 
@@ -271,6 +286,107 @@ describe('a live room', () => {
     expect(roomView(p.id)!.topic).toBe('ferry times');
   });
 
+  it('paces against a message the player deleted, and says no before writing', async () => {
+    await connectRoom(LOBBY_ID);
+    expect(sendText(LOBBY_ID, 'oops').ok).toBe(true);
+    const hash = roomView(LOBBY_ID)!.lines[0]!.hash;
+    expect(deleteMessage(LOBBY_ID, hash).ok).toBe(true);
+    const log = docs.get(LOBBY_ID)!.getMap('log');
+    const size = log.size;
+    const again = sendText(LOBBY_ID, 'take two');
+    expect(!again.ok && again.error).toMatch(/^WAIT \d S/);
+    expect(log.size).toBe(size);
+  });
+
+  it('refuses a card the readers would drop, saying why', async () => {
+    await connectRoom(LOBBY_ID);
+    const big = sendCard(LOBBY_ID, { type: 'invite', link: 'x'.repeat(5_000) });
+    expect(!big.ok && big.error).toMatch(/TOO BIG/);
+    expect(sendCard(LOBBY_ID, { link: 'no type' }).ok).toBe(false);
+    expect(docs.get(LOBBY_ID)!.getMap('log').size).toBe(0);
+  });
+
+  it('lets go of a room that finishes opening after it was closed', async () => {
+    let finish: (o: OpenRoom) => void = () => {};
+    let closed = 0;
+    setChatTransport(() => new Promise<OpenRoom>((res) => (finish = res)));
+    const p = createRoom('crew', false)!;
+    const opening = connectRoom(p.id);
+    await closeSession(p.id);
+    finish({ doc: new Y.Doc(), close: async () => void closed++ });
+    await opening;
+    expect(closed).toBe(1);
+    expect(roomState(p.id)).toBe('idle');
+    expect(roomView(p.id)).toBeNull();
+  });
+
+  it(`holds at most ${LIVE_MAX} links, opening ones included, and never drops the lobby for it`, async () => {
+    setChatTransport(() => new Promise<OpenRoom>(() => {}));
+    const rooms = Array.from({ length: LIVE_MAX + 1 }, (_, i) => createRoom(`r${i}`, false)!);
+    for (const r of rooms.slice(0, LIVE_MAX)) void connectRoom(r.id);
+    await connectRoom(rooms[LIVE_MAX]!.id);
+    expect(roomState(rooms[LIVE_MAX]!.id)).toBe('offline');
+    expect(roomError(rooms[LIVE_MAX]!.id)).toMatch(/TOO MANY ROOMS/);
+    // With open rooms to spare, the one used longest ago closes instead.
+    await resetChatRoomsForTest();
+    initChatRooms({ resolve: async (b) => b, myName: () => 'Dorkmo', myHint: () => MY_HINT, lobbyHints: () => [] });
+    setChatTransport(local);
+    await connectRoom(LOBBY_ID);
+    const open = Array.from({ length: LIVE_MAX }, (_, i) => createRoom(`o${i}`, false)!);
+    for (const r of open) await connectRoom(r.id);
+    expect(roomState(LOBBY_ID)).toBe('live');
+    expect(open.filter((r) => roomState(r.id) === 'live')).toHaveLength(LIVE_MAX - 1);
+  });
+
+  it('goes offline when the link drops, and RETRY opens it again', async () => {
+    let drop: () => void = () => {};
+    setChatTransport(async (roomId) => {
+      let doc = docs.get(roomId);
+      if (!doc) docs.set(roomId, (doc = new Y.Doc()));
+      return { doc, lost: new Promise<void>((res) => (drop = res)), close: async () => {} };
+    });
+    const p = createRoom('crew', false)!;
+    await connectRoom(p.id);
+    expect(roomState(p.id)).toBe('live');
+    drop();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(roomState(p.id)).toBe('offline');
+    expect(roomError(p.id)).toBe('LINK LOST');
+    expect(sendText(p.id, 'hello').ok).toBe(false);
+    await connectRoom(p.id);
+    expect(roomState(p.id)).toBe('live');
+  });
+
+  it('clears out only the entry it judged, not a newer copy that landed since', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = createRoom('crew', false)!;
+      await connectRoom(p.id);
+      const log = docs.get(p.id)!.getMap('log');
+      const bob = other('bob');
+      // A forged entry under bob's first number…
+      log.set(recordKey(bob.pub, 1), { v: 1, room: p.id, writer: bob.pub, name: 'bob', seq: 1, back: '', links: [], kind: 'text', at: Date.now(), body: { text: 'forged' }, sig: 'x' });
+      vi.setSystemTime(Date.now() + 20_000);
+      roomView(p.id);
+      // …and his real one arrives before the clear-out runs.
+      bob.write(docs.get(p.id)!, p.id, 'text', { text: 'real' });
+      vi.runOnlyPendingTimers();
+      expect(log.has(recordKey(bob.pub, 1))).toBe(true);
+      expect(roomView(p.id)!.lines.map((l) => l.text)).toContain('real');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads a quiet room again as time passes', async () => {
+    const p = createRoom('crew', false)!;
+    await connectRoom(p.id);
+    const now = Date.now();
+    other('bob').write(docs.get(p.id)!, p.id, 'text', { text: 'see you' }, now + 1_000);
+    expect(roomView(p.id, now + 2_000)!.lines.map((l) => l.text)).toContain('see you');
+    expect(roomView(p.id, now + 31 * 24 * 60 * 60_000)!.lines.map((l) => l.text)).not.toContain('see you');
+  });
+
   it('shows a new member nothing from before they joined', async () => {
     const key = 'k'.repeat(42) + 'w';
     const doc = new Y.Doc();
@@ -294,10 +410,13 @@ describe('public rooms in a module', () => {
     expect(listRoomHere(q.id, 'prices and trades').ok).toBe(true);
     const [l] = moduleListings();
     expect([l!.name, l!.topic]).toEqual(['market talk', 'prices and trades']);
+    // It carries the poster's route, signed with the rest.
+    expect(l!.hint).toEqual(MY_HINT);
     // Someone else's copy: leave and join back from the listing.
     leaveRoom(q.id);
     const res = joinListing(l!);
     expect(res.ok && res.room.id).toBe(q.id);
+    expect(res.ok && res.room.hints.map((h) => h.irohNodeId)).toEqual([MY_HINT.irohNodeId]);
     // A private room cannot be listed.
     const p = createRoom('crew', false)!;
     expect(listRoomHere(p.id).ok).toBe(false);
@@ -316,5 +435,10 @@ describe('public rooms in a module', () => {
     bindChatListingsDoc(one, 'module-1');
     one.getMap('chatListings').set(q.id, { ...copy, name: 'scam room' });
     expect(moduleListings()).toEqual([]);
+    // A route swapped in is not the poster's: refused too.
+    one.getMap('chatListings').set(q.id, { ...copy, hint: FRIEND_HINT });
+    expect(moduleListings()).toEqual([]);
+    one.getMap('chatListings').set(q.id, copy);
+    expect(moduleListings()).toHaveLength(1);
   });
 });

@@ -16,7 +16,12 @@
  *  - In the lobby every message has ▲ and ▼; 20 more downs than ups fold
  *    it to one line a reader can still open (Dorkmo 2026-12-19).
  *  - A name opens that player's key, with BLOCK, which hides them in every
- *    room on this computer.
+ *    room on this computer. BLOCKED under the list (and MUTED in a room
+ *    the player moderates) lists them again, to undo.
+ *  - Keys: ↑/↓ walk every button and field here (a one-line field is left
+ *    with ↑/↓, a box of lines at its first or last line), ←/→ the buttons;
+ *    Tab and Shift+Tab walk them like a form and are kept from the phone.
+ *    An open panel keeps the keys inside it.
  *  - MY CARD posts the player's contact card, so others can add them and
  *    start a direct message. Only on purpose: a card holds their node's
  *    addresses, and a plain message carries only a name and a key.
@@ -41,6 +46,7 @@ import {
   isBlocked,
   isListedHere,
   isModerator,
+  listBlocked,
   joinListing,
   joinFromInviteText,
   joinRoom,
@@ -146,29 +152,51 @@ function pickDefault(): ConvId {
 // ── Direct messages ─────────────────────────────────────────────────────────
 
 const dmSessions = new Map<string, DmSession>();
+/** Takes each cached session's observer off, when the session is dropped. */
+const dmUnobserve = new Map<string, () => void>();
 const dmErrors = new Map<string, string>();
 const dmOpening = new Set<string>();
+/** The mounted app's redraw: a session outlives a visit to CHAT ROOMS, so
+ *  its observer calls whichever mount is up now, and none after unmount. */
+let dmRedraw: (() => void) | null = null;
 
-function dmSession(pub: string, redraw: () => void): DmSession | null {
+function dropDm(pub: string): void {
+  dmUnobserve.get(pub)?.();
+  dmUnobserve.delete(pub);
+  dmSessions.delete(pub);
+}
+
+/** A friend's DM session, opening it if need be. A failed open stays failed
+ *  (its reason and RETRY on screen) until the player presses RETRY. */
+function dmSession(pub: string): DmSession | null {
   const have = dmSessions.get(pub);
   // The phone's DM window closes its transport when it shuts: open again.
   if (have && getOpenSession(pub) === have) return have;
-  dmSessions.delete(pub);
-  if (dmOpening.has(pub)) return null;
+  if (have) dropDm(pub);
+  if (dmOpening.has(pub) || dmErrors.has(pub)) return null;
   dmOpening.add(pub);
-  dmErrors.delete(pub);
   const hints = (getContact(pub)?.hints as RoomMemberHint | undefined) ?? hintsFor(pub) ?? null;
   openDm(pub, hints).then(
     (s) => {
       dmSessions.set(pub, s);
-      s.messages.observe(() => redraw());
+      const obs = () => dmRedraw?.();
+      s.messages.observe(obs);
+      dmUnobserve.set(pub, () => s.messages.unobserve(obs));
     },
     (e: unknown) => dmErrors.set(pub, String((e as Error)?.message ?? 'NO LINK').toUpperCase().slice(0, 80)),
   ).finally(() => {
     dmOpening.delete(pub);
-    redraw();
+    dmRedraw?.();
   });
   return null;
+}
+
+/** Names seen with keys in this session, for the BLOCKED and MUTED lists
+ *  (a blocked player's lines are hidden, so their name is not on screen). */
+const seenNames = new Map<string, string>();
+
+function nameFor(pub: string): string {
+  return getContact(pub)?.name ?? seenNames.get(pub) ?? 'SOMEONE';
 }
 
 // ── Messages per conversation ───────────────────────────────────────────────
@@ -213,8 +241,8 @@ function roomMsgs(id: string): Msg[] {
   }));
 }
 
-function dmMsgs(pub: string, redraw: () => void): Msg[] {
-  const s = dmSession(pub, redraw);
+function dmMsgs(pub: string): Msg[] {
+  const s = dmSession(pub);
   if (!s) return [];
   const me = getIdentityPub();
   return readMessages(s).map((m) => ({
@@ -405,6 +433,8 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
     const r = roomOf(id);
     if (r) void connectRoom(r.id);
     render();
+    // Straight to the line to type on, when it takes text now.
+    if (!input.disabled) input.focus({ preventScroll: true });
   };
 
   // ── The column ──
@@ -449,6 +479,8 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
         button('', '+ NEW ROOM', 'Make a chat room', () => openNewRoom(), 'tool:new'),
         button('', '▸ JOIN BY LINK', 'Paste an invite link', () => openJoin(), 'tool:join'),
       );
+      const blocked = listBlocked().length;
+      if (blocked > 0) tools.append(button('', `▸ BLOCKED (${blocked})`, 'Players you blocked, to unblock', () => openBlocked(), 'tool:blocked'));
       list.append(tools);
     });
   };
@@ -480,6 +512,8 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
           );
         }
         if (maySetTopic(r.id)) top.append(button('', 'TOPIC', 'Set the topic', () => openTopic(r), 'top:topic'));
+        const mutedHere = isModerator(r.id) ? (roomView(r.id)?.muted.size ?? 0) : 0;
+        if (mutedHere > 0) top.append(button('', `MUTED (${mutedHere})`, 'Writers you muted for everyone, to unmute', () => openMuted(r), 'top:muted'));
         top.append(button('', 'MY CARD', 'Post your contact card so others can add you', () => openMyCard(r), 'top:card'));
         if (r.lobby) top.append(button('', r.muted ? 'UNMUTE' : 'MUTE', r.muted ? 'Count the lobby again' : 'Stop counting the lobby', () => setRoomMuted(r.id, !r.muted), 'top:mute'));
         else top.append(button('', 'LEAVE', 'Leave this room', () => openLeave(r), 'top:leave'));
@@ -537,6 +571,7 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
   };
 
   const msgEl = (m: Msg, c: Conv): HTMLElement => {
+    if (m.writer && m.name && !m.unsigned) seenNames.set(m.writer, m.name);
     const row = el('div', `crtc-msg${m.mine ? ' mine' : ''}${m.kind === 'join' ? ' join' : ''}`);
     row.append(el('span', 't', clock(m.at)));
     const body = el('div', 'body');
@@ -592,7 +627,7 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
   const currentMsgs = (c: Conv | undefined): Msg[] => {
     if (!c) return [];
     if (c.kind === 'module') return moduleMsgs();
-    if (c.kind === 'dm') return dmMsgs(c.id.slice(3), redraw);
+    if (c.kind === 'dm') return dmMsgs(c.id.slice(3));
     const r = roomOf(c.id);
     return r ? roomMsgs(r.id) : [];
   };
@@ -915,14 +950,59 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
     });
   }
 
+  /** Everyone this player blocked, each with UNBLOCK. */
+  function openBlocked(): void {
+    showPanel('BLOCKED PLAYERS', (box) => {
+      box.append(el('div', 'p dim', 'HIDDEN IN EVERY CHAT ROOM ON THIS COMPUTER. NOBODY ELSE WAS TOLD.'));
+      let first: HTMLElement | null = null;
+      for (const pub of listBlocked()) {
+        const b = button('', 'UNBLOCK', `Show ${nameFor(pub)} again`, () => {
+          setBlocked(pub, false);
+          lastMsgsSig = '';
+          if (listBlocked().length) openBlocked();
+          else closePanel();
+          render();
+        });
+        first ??= b;
+        box.append(row(el('span', 'p', `${nameFor(pub)} · KEY ${contactFingerprint(pub)}`), b));
+      }
+      box.append(row(button('', 'CLOSE', '', closePanel)));
+      return first;
+    });
+  }
+
+  /** Writers this player muted for everyone in a room they made, each with
+   *  UNMUTE FOR EVERYONE. */
+  function openMuted(r: JoinedRoom): void {
+    showPanel(`MUTED IN ${r.name}`, (box) => {
+      box.append(el('div', 'p dim', 'NOBODY IN THE ROOM SEES THEIR MESSAGES.'));
+      let first: HTMLElement | null = null;
+      for (const pub of roomView(r.id)?.muted ?? []) {
+        const b = button('', 'UNMUTE FOR EVERYONE', `Let ${nameFor(pub)} be seen again`, () => {
+          const res = muteWriter(r.id, pub, false);
+          note = res.ok ? '' : res.error;
+          lastMsgsSig = '';
+          if (res.ok && (roomView(r.id)?.muted.size ?? 0) > 0) openMuted(r);
+          else closePanel();
+          render();
+        });
+        first ??= b;
+        box.append(row(el('span', 'p', `${nameFor(pub)} · KEY ${contactFingerprint(pub)}`), b));
+      }
+      box.append(row(button('', 'CLOSE', '', closePanel)));
+      return first;
+    });
+  }
+
   function openPlayer(writer: string, name: string): void {
     const c = conversations().find((x) => x.id === kept.sel);
     const r = c ? roomOf(c.id) : undefined;
+    if (name) seenNames.set(writer, name);
     showPanel(name.toUpperCase(), (box) => {
       const blocked = isBlocked(writer);
       box.append(
         el('div', 'p', `KEY ${contactFingerprint(writer)}${getContact(writer) ? ' · IN YOUR CONTACTS' : ''}`),
-        el('div', 'p dim', 'NAMES ARE NOT UNIQUE: THE KEY IS WHO THEY ARE. BLOCK HIDES THEM IN EVERY CHAT ROOM ON THIS COMPUTER; NOBODY ELSE IS TOLD.'),
+        el('div', 'p dim', 'NAMES ARE NOT UNIQUE: THE KEY IS WHO THEY ARE. BLOCK HIDES THEM IN EVERY CHAT ROOM ON THIS COMPUTER; NOBODY ELSE IS TOLD. BLOCKED, UNDER THE LIST, UNDOES IT.'),
       );
       const acts = row(
         button('', blocked ? 'UNBLOCK' : 'BLOCK', blocked ? 'Show them again' : 'Hide them everywhere', () => {
@@ -947,7 +1027,47 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
     });
   }
 
+  // ── Keys ──
+  // The desk walks only its buttons with the arrows, and Tab is the phone's
+  // there. In here the fields are stops too, and Tab walks them like a form.
+  const stopsNow = (): HTMLElement[] => {
+    const open = !panel.hidden;
+    const scope: HTMLElement = open ? panel : root;
+    return [...scope.querySelectorAll<HTMLElement>('button, input, textarea')].filter(
+      (x) => !(x as HTMLButtonElement | HTMLInputElement).disabled && x.offsetParent !== null && (open || !panel.contains(x)),
+    );
+  };
+  root.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.target as HTMLElement;
+    const field = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+    let step = 0;
+    if (e.key === 'Tab') step = e.shiftKey ? -1 : 1;
+    else if (e.shiftKey) return;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const down = e.key === 'ArrowDown';
+      if (t instanceof HTMLTextAreaElement) {
+        // A box of lines keeps ↑/↓ for its caret except at its ends.
+        const collapsed = t.selectionStart === t.selectionEnd;
+        if (!collapsed || (down ? t.selectionEnd !== t.value.length : t.selectionStart !== 0)) return;
+      }
+      step = down ? 1 : -1;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (field) return; // the caret's
+      step = e.key === 'ArrowRight' ? 1 : -1;
+    } else return;
+    const stops = stopsNow();
+    if (stops.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation(); // not the desk's walk, and not the phone's Tab
+    const here = stops.indexOf(t);
+    const to = stops[here < 0 ? (step > 0 ? 0 : stops.length - 1) : (here + step + stops.length) % stops.length]!;
+    to.focus({ preventScroll: true });
+    to.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+
   // ── Live ──
+  dmRedraw = redraw;
   const offRooms = onChatRoomsChange(redraw);
   const offContacts = subscribeContacts(redraw);
   const tick = window.setInterval(redraw, 15_000);
@@ -961,6 +1081,7 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
   return {
     unmount() {
       alive = false;
+      if (dmRedraw === redraw) dmRedraw = null;
       if (raf) cancelAnimationFrame(raf);
       window.clearInterval(tick);
       offRooms();

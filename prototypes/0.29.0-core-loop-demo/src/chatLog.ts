@@ -72,6 +72,11 @@ export const LINKS_MAX = 4;
 export const CARD_MAX = 4_000;
 /** A record dated further ahead than this is not believed yet. */
 export const FUTURE_SLACK_MS = 10 * 60_000;
+/** A record dated further ahead than this is never believed: it is cleared
+ *  out. (Between the two it waits, counted in its writer's share.) */
+export const FUTURE_DROP_MS = 24 * 60 * 60_000;
+/** A join record's route, as JSON, in characters. */
+export const HINT_MAX = 1_000;
 /** The hash: 32 hex characters (128 bits) of SHA-256 over the whole record. */
 const HASH_HEX = 32;
 const HASH_RE = /^[0-9a-f]{32}$/;
@@ -176,26 +181,53 @@ function isStr(v: unknown, max: number): v is string {
   return typeof v === 'string' && v.length <= max;
 }
 
+/** The fields a body of each kind may have: nothing else is let in, so
+ *  nothing unbounded rides inside a signed body. */
+const BODY_KEYS: Record<ChatKind, readonly string[]> = {
+  text: ['text'],
+  topic: ['text'],
+  card: ['card'],
+  join: ['hint'],
+  delete: ['target'],
+  vote: ['target', 'vote'],
+  mute: ['writer', 'on'],
+};
+
+/** The fields a record may have. */
+const RECORD_KEYS: ReadonlySet<string> = new Set(['v', 'room', 'writer', 'name', 'seq', 'at', 'back', 'links', 'kind', 'body', 'sig']);
+
+/** What is wrong with a card, for its sender, or null when it may go in a
+ *  room: a plain object with a string `type`, at most CARD_MAX characters
+ *  as JSON. */
+export function cardProblem(card: unknown): string | null {
+  if (!card || typeof card !== 'object' || Array.isArray(card) || typeof (card as { type?: unknown }).type !== 'string') {
+    return 'THAT CARD CANNOT BE SENT.';
+  }
+  let size: number;
+  try {
+    size = canonicalJson(card).length;
+  } catch {
+    return 'THAT CARD CANNOT BE SENT.';
+  }
+  if (size > CARD_MAX) return `THAT CARD IS TOO BIG FOR A ROOM (${size.toLocaleString('en-US')} CHARACTERS, THE LIMIT IS ${CARD_MAX.toLocaleString('en-US')}).`;
+  return null;
+}
+
 /** The body's shape for its kind. */
 function bodyOk(kind: ChatKind, body: Record<string, unknown>): boolean {
+  const allowed = BODY_KEYS[kind];
+  for (const k of Object.keys(body)) if (!allowed.includes(k)) return false;
   switch (kind) {
     case 'text':
       return isStr(body.text, TEXT_MAX) && body.text.trim().length > 0;
     case 'topic':
       return isStr(body.text, TOPIC_MAX);
-    case 'card': {
-      const card = body.card as Record<string, unknown> | undefined;
-      if (!card || typeof card !== 'object' || Array.isArray(card) || typeof card.type !== 'string') return false;
-      try {
-        return canonicalJson(card).length <= CARD_MAX;
-      } catch {
-        return false;
-      }
-    }
+    case 'card':
+      return cardProblem(body.card) === null;
     case 'join': {
       if (body.hint === undefined || body.hint === null) return true;
       try {
-        return canonicalJson(body.hint).length <= 1_000;
+        return canonicalJson(body.hint).length <= HINT_MAX;
       } catch {
         return false;
       }
@@ -214,6 +246,7 @@ export function recordShapeOk(raw: unknown): raw is ChatRecord {
   if (!raw || typeof raw !== 'object') return false;
   const r = raw as Record<string, unknown>;
   if (r.v !== 1) return false;
+  for (const k of Object.keys(r)) if (!RECORD_KEYS.has(k)) return false;
   if (!isStr(r.room, 200) || !isStr(r.writer, 200) || !r.writer || !isStr(r.name, NAME_MAX) || !isStr(r.sig, 200)) return false;
   if (typeof r.seq !== 'number' || !Number.isSafeInteger(r.seq) || r.seq < 1) return false;
   if (typeof r.at !== 'number' || !Number.isFinite(r.at) || r.at < 0) return false;
@@ -385,8 +418,16 @@ export interface ChatView {
   prune: string[];
   /** This reader's newest record (for seq and back), if any is here. */
   myHead: { seq: number; hash: string } | null;
+  /** When this reader's newest message (text or card) that counts for the
+   *  pace was written, shown or not (deleted, muted): the next one must be
+   *  the room's pace after it, or every reader drops it. Null for none. */
+  myLastMsgAt: number | null;
   /** Hashes of the newest records, for a new record's links. */
   newest: string[];
+  /** The routes in other members' join records, newest first, one per
+   *  writer: only from records that verify, are this room's and are filed
+   *  where they say (what a private room's invite passes on). */
+  joinHints: { writer: string; at: number; hint: unknown }[];
 }
 
 export interface ViewOptions {
@@ -401,7 +442,13 @@ export interface ViewOptions {
   blocked?: (writer: string) => boolean;
 }
 
-/** Everything a reader sees in a room, from its map's entries. */
+/** Everything a reader sees in a room, from its map's entries.
+ *
+ *  Every record kept in the map counts against its writer's share, shown or
+ *  not: a message sent too fast and a record dated a little ahead (waiting
+ *  to be believed) included, so no key can leave more than the share behind.
+ *  Beyond the share the oldest go; a record dated more than a day ahead goes
+ *  at once. */
 export function readRoom(entries: Iterable<[string, unknown]>, o: ViewOptions): ChatView {
   const prune: string[] = [];
   const good: Checked[] = [];
@@ -412,8 +459,7 @@ export function readRoom(entries: Iterable<[string, unknown]>, o: ViewOptions): 
       prune.push(key);
       continue;
     }
-    if (c.rec.at > o.now + FUTURE_SLACK_MS) continue; // not believed yet; kept
-    if (c.rec.at < oldest) {
+    if (c.rec.at > o.now + FUTURE_DROP_MS || c.rec.at < oldest) {
       prune.push(key);
       continue;
     }
@@ -428,32 +474,53 @@ export function readRoom(entries: Iterable<[string, unknown]>, o: ViewOptions): 
     else byWriter.set(c.rec.writer, [c]);
   }
   const kept: Checked[] = [];
+  const joins = new Map<string, Checked>();
   let myHead: { seq: number; hash: string } | null = null;
+  let myLastMsgAt: number | null = null;
   for (const [writer, list] of byWriter) {
     list.sort((a, b) => a.rec.seq - b.rec.seq);
     const bySeq = new Map(list.map((c) => [c.rec.seq, c]));
     let lastMsgAt = -Infinity;
-    const chained: Checked[] = [];
+    // Records in the chain, each marked whether a reader sees it now.
+    const chained: { c: Checked; shown: boolean }[] = [];
     for (const c of list) {
       const prev = bySeq.get(c.rec.seq - 1);
       if (prev && c.rec.back !== prev.hash) {
         prune.push(c.key);
         continue;
       }
+      if (c.rec.at > o.now + FUTURE_SLACK_MS) {
+        chained.push({ c, shown: false }); // not believed yet: waits, counted
+        continue;
+      }
       if (c.rec.kind === 'text' || c.rec.kind === 'card') {
-        if (c.rec.at < lastMsgAt + o.rules.paceMs) continue; // too fast: not shown
+        if (c.rec.at < lastMsgAt + o.rules.paceMs) {
+          chained.push({ c, shown: false }); // too fast: not shown, counted
+          continue;
+        }
         lastMsgAt = c.rec.at;
       }
-      chained.push(c);
+      chained.push({ c, shown: true });
     }
-    const share = chained.length > o.rules.perWriter ? chained.slice(chained.length - o.rules.perWriter) : chained;
-    if (share.length < chained.length) for (const c of chained.slice(0, chained.length - share.length)) prune.push(c.key);
-    kept.push(...share);
-    if (writer === o.me && list.length > 0) {
-      const top = list[list.length - 1]!;
-      myHead = { seq: top.rec.seq, hash: top.hash };
+    const over = Math.max(0, chained.length - o.rules.perWriter);
+    for (const x of chained.slice(0, over)) prune.push(x.c.key);
+    for (const x of chained.slice(over)) {
+      if (!x.shown) continue;
+      kept.push(x.c);
+      if (x.c.rec.kind === 'join' && writer !== o.me) joins.set(writer, x.c);
+    }
+    if (writer === o.me) {
+      if (list.length > 0) {
+        const top = list[list.length - 1]!;
+        myHead = { seq: top.rec.seq, hash: top.hash };
+      }
+      if (lastMsgAt > -Infinity) myLastMsgAt = lastMsgAt;
     }
   }
+  const joinHints = [...joins.values()]
+    .filter((c) => c.rec.body.hint != null && !o.blocked?.(c.rec.writer))
+    .sort((a, b) => b.rec.at - a.rec.at)
+    .map((c) => ({ writer: c.rec.writer, at: c.rec.at, hint: c.rec.body.hint }));
 
   const ordered = orderRecords(kept);
 
@@ -544,7 +611,7 @@ export function readRoom(entries: Iterable<[string, unknown]>, o: ViewOptions): 
   }
 
   const newest = ordered.slice(-LINKS_MAX).map((c) => c.hash).reverse();
-  return { lines, topic, muted, prune: [...new Set(prune)], myHead, newest };
+  return { lines, topic, muted, prune: [...new Set(prune)], myHead, myLastMsgAt, newest, joinHints };
 }
 
 /** The record a writer adds next, unsigned. */
