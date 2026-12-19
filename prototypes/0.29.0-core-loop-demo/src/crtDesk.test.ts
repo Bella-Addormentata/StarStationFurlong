@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { FURNITURE_DEFS } from './furniture';
 import { CRT_DESK_APPS } from './crtDeskBuild';
@@ -81,5 +85,28 @@ describe('the retro computer desk', () => {
     expect(dockScale(360)).toBe(2);
     expect(dockScale(700)).toBe(2);
     expect(dockScale(900)).toBe(3);
+  });
+
+  it("counts the Bank as off screen while another desk app hides the docked phone", () => {
+    // main.ts cannot be imported (it starts the game): take the function out
+    // and run it against stand-ins. Off screen is what wipes BACK UP's words.
+    const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
+    const file = ts.createSourceFile('main.ts', main, ts.ScriptTarget.Latest, true);
+    const fn = file.statements.find((x) => ts.isFunctionDeclaration(x) && x.name?.text === 'treasuryViewOnScreen');
+    expect(fn).toBeDefined();
+    const js = ts.transpileModule(fn!.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const phone = new Set<string>();
+    const list = (set: Set<string>) => ({ classList: { contains: (c: string) => set.has(c) } });
+    const realm = vm.createContext({ document: { getElementById: (id: string) => (id === 'spacephone-container' ? list(phone) : null) } });
+    const onScreen = vm.runInContext(`${js}\ntreasuryViewOnScreen;`, realm) as (v: unknown) => boolean;
+    const view = list(new Set(['active']));
+    phone.add('active');
+    phone.add('docked');
+    expect(onScreen(view)).toBe(true);
+    phone.add('dock-hidden');
+    expect(onScreen(view)).toBe(false);
+    phone.delete('dock-hidden');
+    phone.delete('active');
+    expect(onScreen(view)).toBe(false);
   });
 });

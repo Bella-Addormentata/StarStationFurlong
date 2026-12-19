@@ -243,7 +243,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (stops.length === 0) return;
     e.preventDefault();
     const here = stops.indexOf(document.activeElement as HTMLElement);
-    stops[here < 0 ? 0 : (here + step + stops.length) % stops.length]!.focus({ preventScroll: true });
+    const to = stops[here < 0 ? 0 : (here + step + stops.length) % stops.length]!;
+    to.focus({ preventScroll: true });
+    // A short window clips the rail: bring the button into view there only.
+    to.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
 
   const onUndocked = () => {

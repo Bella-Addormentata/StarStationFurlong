@@ -6870,10 +6870,15 @@ function queueTreasuryRepaint(): void {
  * written; the repaint floor above now holds peer-driven renders to 4 Hz, so
  * this check saves less than it did — and is still the difference between
  * paying for an invisible screen and not.)
+ *
+ * A third: a phone docked at the computer desk is hidden, still active,
+ * while another desk app has the screen (`dock-hidden`, phoneDock.ts), so
+ * BACK UP's words go then too.
  */
 function treasuryViewOnScreen(view: HTMLElement): boolean {
   const phone = document.getElementById("spacephone-container");
   return Boolean(phone?.classList.contains("active"))
+    && !phone?.classList.contains("dock-hidden")
     && view.classList.contains("active");
 }
 
