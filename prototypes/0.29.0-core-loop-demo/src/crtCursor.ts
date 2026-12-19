@@ -13,6 +13,15 @@
  * given to CSS `cursor`. Three shapes, as the page itself asks for them: an
  * arrow, a pointing hand where the page's own pointer would be a hand
  * (buttons, phone tiles, links), and a text bar over a text field.
+ *
+ * Off the glass (Dorkmo, 09:03 UTC: "render the pointer at the edge of the
+ * screen closest to where the pointer [is], a bit like when a pointer stops
+ * at the edge of a desktop screen") the screen keeps its own arrow, parked
+ * at the nearest point just inside its rounded edge. It stays whole there
+ * (a desktop would cut it off at the right and bottom edges, leaving a
+ * speck of a tip nobody can find on a dark screen). That one is drawn on the screen,
+ * under its scanlines; the mouse itself is the ordinary pointer again, so
+ * the knobs, the dock and POWER are still there to point at.
  */
 
 /** A pointer's art: 'o' outline, '#' fill, '.' clear; hotspot in cells. */
@@ -158,6 +167,41 @@ export function crtCursorKind(pageCursor: string, textField: boolean): CrtCursor
   return 'arrow';
 }
 
+/**
+ * Where the screen draws a pointer that is off it: the nearest point at
+ * least `inset` in from the edge of a `w` × `h` rounded rectangle with
+ * corner radii `rx` × `ry`, in the screen's own coordinates. A point already
+ * inside stays where it is. In a corner the pointer goes to the arc along
+ * the line from that corner's centre, which for a round corner is the
+ * nearest point.
+ */
+export function parkOnScreen(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rx: number,
+  ry: number,
+  inset: number,
+): { x: number; y: number } {
+  let px = Math.min(Math.max(x, inset), w - inset);
+  let py = Math.min(Math.max(y, inset), h - inset);
+  const ex = rx - inset;
+  const ey = ry - inset;
+  if (ex > 0 && ey > 0) {
+    const cx = px < rx ? rx : px > w - rx ? w - rx : null;
+    const cy = py < ry ? ry : py > h - ry ? h - ry : null;
+    if (cx !== null && cy !== null) {
+      const d = Math.hypot((x - cx) / ex, (y - cy) / ey);
+      if (d > 1) {
+        px = cx + (x - cx) / d;
+        py = cy + (y - cy) / d;
+      }
+    }
+  }
+  return { x: px, y: py };
+}
+
 // ── On the page ──────────────────────────────────────────────────────────────
 
 /** Where the pixel pointer is drawn: the terminal's glass and the docked phone. */
@@ -210,6 +254,62 @@ function onPointerOver(e: PointerEvent): void {
   body.removeAttribute(ATTR);
   const page = getComputedStyle(t).cursor;
   body.setAttribute(ATTR, crtCursorKind(page, Boolean(t.closest(TEXT_FIELDS))));
+}
+
+/** The parked arrow: hidden until the mouse first moves off the glass. */
+const PARK_INSET = 1;
+
+/**
+ * Keep the screen's arrow at its edge while the mouse is off the glass.
+ * Returns the function that takes it away again.
+ */
+export function parkCrtCursor(screen: HTMLElement): () => void {
+  const art = CRT_CURSORS.arrow;
+  const one = cursorUrl(art, CRT_CURSOR_SCALE);
+  if (!one) return () => {};
+  const two = cursorUrl(art, CRT_CURSOR_SCALE * 2);
+  const size = crtCursorSize(art, CRT_CURSOR_SCALE);
+  const hx = (art.hotspot.x + 1) * CRT_CURSOR_SCALE;
+  const hy = (art.hotspot.y + 1) * CRT_CURSOR_SCALE;
+  // How far the arrow reaches right of and below its tip: the room it
+  // needs inside the edge to stay whole.
+  const reachX = (Math.max(...art.rows.map((r) => r.length)) - art.hotspot.x) * CRT_CURSOR_SCALE;
+  const reachY = (art.rows.length - art.hotspot.y) * CRT_CURSOR_SCALE;
+  const img = document.createElement('img');
+  img.className = 'crtd-parked';
+  img.alt = '';
+  img.src = one;
+  if (two) img.srcset = `${one} 1x, ${two} 2x`;
+  img.width = size.w;
+  img.height = size.h;
+  img.setAttribute('aria-hidden', 'true');
+  // Under the scanlines (z 5) and the glass (z 6), over everything else.
+  img.style.cssText = 'position:absolute; left:0; top:0; z-index:4; pointer-events:none; image-rendering:pixelated; display:none;';
+  screen.append(img);
+
+  // The corner radii, read once: "26px 32px" from `26px / 32px`.
+  const radius = getComputedStyle(screen).borderTopLeftRadius.split(' ').map((v) => parseFloat(v) || 0);
+  const rx = radius[0] ?? 0;
+  const ry = radius[1] ?? rx;
+
+  const onMove = (e: PointerEvent) => {
+    const t = e.target;
+    if (t instanceof Element && SCOPES.some((sc) => t.closest(sc))) {
+      // On the glass the mouse is the screen's pointer itself.
+      img.style.display = 'none';
+      return;
+    }
+    const r = screen.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return;
+    const p = parkOnScreen(e.clientX - r.left, e.clientY - r.top, r.width - reachX, r.height - reachY, rx, ry, PARK_INSET);
+    img.style.transform = `translate(${Math.round(p.x - hx)}px, ${Math.round(p.y - hy)}px)`;
+    img.style.display = 'block';
+  };
+  window.addEventListener('pointermove', onMove, { capture: true, passive: true });
+  return () => {
+    window.removeEventListener('pointermove', onMove, { capture: true });
+    img.remove();
+  };
 }
 
 /** Turn the pixel pointer on (the desk's terminal mounts). Counted, so a

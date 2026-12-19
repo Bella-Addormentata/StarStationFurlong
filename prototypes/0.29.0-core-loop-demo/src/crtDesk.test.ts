@@ -161,3 +161,36 @@ describe("the desk's pixel mouse pointer", () => {
     expect(crtCursorKind('not-allowed', false)).toBe('arrow');
   });
 });
+
+describe('the pointer parked at the screen edge', () => {
+  it('stops just inside the nearest edge, and stays put when already inside', async () => {
+    const { parkOnScreen } = await import('./crtCursor');
+    const W = 800;
+    const H = 600;
+    // Inside: untouched.
+    expect(parkOnScreen(400, 300, W, H, 26, 32, 1)).toEqual({ x: 400, y: 300 });
+    // Off each side, level with the middle: on that edge.
+    expect(parkOnScreen(-50, 300, W, H, 26, 32, 1)).toEqual({ x: 1, y: 300 });
+    expect(parkOnScreen(900, 300, W, H, 26, 32, 1)).toEqual({ x: 799, y: 300 });
+    expect(parkOnScreen(400, -10, W, H, 26, 32, 1)).toEqual({ x: 400, y: 1 });
+    expect(parkOnScreen(400, 700, W, H, 26, 32, 1)).toEqual({ x: 400, y: 599 });
+  });
+
+  it('follows a rounded corner instead of sitting in the clipped-off square', async () => {
+    const { parkOnScreen } = await import('./crtCursor');
+    const W = 800;
+    const H = 600;
+    for (const [x, y, cx, cy] of [[-100, -100, 26, 32], [900, -100, 774, 32], [-100, 700, 26, 568], [900, 700, 774, 568]]) {
+      const p = parkOnScreen(x!, y!, W, H, 26, 32, 1);
+      // On the corner's arc, one in from the edge.
+      expect(Math.hypot((p.x - cx!) / 25, (p.y - cy!) / 31)).toBeCloseTo(1, 6);
+      // And on the side of the centre the mouse is.
+      expect(Math.sign(p.x - cx!)).toBe(Math.sign(x! - cx!));
+      expect(Math.sign(p.y - cy!)).toBe(Math.sign(y! - cy!));
+    }
+    // Straight out from a corner's straight part: just its edge.
+    expect(parkOnScreen(10, -40, W, H, 26, 32, 1).y).toBeGreaterThan(1);
+    // A square screen has square corners.
+    expect(parkOnScreen(-100, -100, W, H, 0, 0, 1)).toEqual({ x: 1, y: 1 });
+  });
+});

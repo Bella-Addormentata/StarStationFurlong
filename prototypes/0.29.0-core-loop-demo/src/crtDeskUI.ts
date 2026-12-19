@@ -33,7 +33,7 @@ import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './p
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
 import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undockPhone } from './phoneDock';
 import { isFormFieldTarget } from './typingFocus';
-import { installCrtCursor, removeCrtCursor } from './crtCursor';
+import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -376,6 +376,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
    *  its own paths, it goes straight in. (Taking it out puts it away, so this
    *  never fights an eject.) */
   let phoneWatch: MutationObserver | null = null;
+  /** Takes away the arrow parked at the screen's edge. */
+  let unpark: (() => void) | null = null;
   const watchPhone = () => {
     const phone = document.getElementById('spacephone-container');
     if (!phone) return;
@@ -475,6 +477,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       root.append(monitor);
       host.appendChild(root);
       document.body.classList.add('crt-desk-open');
+      // Off the glass the screen's arrow waits at its nearest edge.
+      unpark = parkCrtCursor(screen);
 
       docked = isPhoneDocked();
       showDock();
@@ -500,6 +504,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       leaving?.remove();
       document.body.classList.remove('crt-desk-open');
       removeCrtCursor();
+      unpark?.();
+      unpark = null;
       content = null;
       railBtns.clear();
     },
