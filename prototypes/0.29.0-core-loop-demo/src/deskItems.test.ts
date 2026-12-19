@@ -10,6 +10,7 @@ import {
   itemYaw,
   parsePlace,
   placeFits,
+  settlePlaces,
   spotFree,
   webcamFacing,
   wrongStoreText,
@@ -217,6 +218,40 @@ describe('desk items in the room doc', () => {
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
     expect(readDeskPlaces('desk-1')).toEqual({ ...DEFAULT_PLACES, webcam: { at: 'desk', x: -0.4, z: -0.22 }, headphones: { at: 'drawer' } });
+  });
+
+  it('two items put on one free spot at once settle the same way for everyone', () => {
+    const a = new Y.Doc();
+    const b = new Y.Doc();
+    const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
+    bindDeskGearDoc(a);
+    expect(setDeskPlace('desk-1', 'webcam', spot)).toBeNull();
+    resetDeskGearForTest();
+    bindDeskGearDoc(b);
+    expect(setDeskPlace('desk-1', 'trackball', spot)).toBeNull();
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const fromB = readDeskPlaces('desk-1');
+    resetDeskGearForTest();
+    bindDeskGearDoc(a);
+    const fromA = readDeskPlaces('desk-1');
+    expect(fromA).toEqual(fromB);
+    // One keeps the spot, the other goes back to the drawer.
+    const onSpot = (['webcam', 'trackball'] as const).filter((k) => fromA[k].at === 'desk');
+    expect(onSpot).toHaveLength(1);
+    expect(fromA[onSpot[0] === 'webcam' ? 'trackball' : 'webcam']).toEqual({ at: 'drawer' });
+  });
+
+  it('settles a crowded spot by who came first, and the monitor before the rest', () => {
+    const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
+    const crowd = places({ webcam: spot, trackball: spot });
+    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 })).toEqual(places({ webcam: { at: 'drawer' }, trackball: spot }));
+    expect(settlePlaces(crowd, { webcam: 1, trackball: 2 })).toEqual(places({ webcam: spot, trackball: { at: 'drawer' } }));
+    // The monitor never leaves the desk: it keeps a spot it shares, put there later or not.
+    const mon = { at: 'desk' as const, x: 0.2, z: -0.15 };
+    expect(settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 })).toEqual(places({ monitor: mon, monitor2: { at: 'under' } }));
+    // Nothing to settle: as it was.
+    expect(settlePlaces(DEFAULT_PLACES)).toEqual(DEFAULT_PLACES);
   });
 
   it('the gate can refuse, and a bad record is ignored', () => {

@@ -196,6 +196,43 @@ export function spotFree(item: DeskItem, x: number, z: number, places: DeskPlace
   return true;
 }
 
+/** Two players can each put a different item on the same free spot at once
+ *  (each sees it free), and both places land in the room's document. Every
+ *  reader settles that the same way: the monitor and the keyboard keep their
+ *  spots first (they never leave the desk), then the item put down earlier
+ *  (`movedAt`, then the items' own order); an item that loses goes back where
+ *  it is stored (the drawer, or under the desk), and a monitor or keyboard
+ *  that loses to the other to where a new desk keeps it, when that is free. */
+export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>> = {}): DeskPlaces {
+  const out: DeskPlaces = { ...places };
+  const rank = (k: DeskItem) => (ITEM_STORE[k] === null ? 0 : 1);
+  const order = DESK_ITEMS.filter((k) => out[k].at === 'desk').sort(
+    (a, b) => rank(a) - rank(b) || (movedAt[a] ?? 0) - (movedAt[b] ?? 0) || DESK_ITEMS.indexOf(a) - DESK_ITEMS.indexOf(b),
+  );
+  const kept: DeskItem[] = [];
+  const clear = (item: DeskItem, x: number, z: number) =>
+    kept.every((o) => {
+      const q = out[o];
+      return q.at !== 'desk' || !overlaps(footOf(item, x, z), footOf(o, q.x, q.z));
+    });
+  for (const item of order) {
+    const p = out[item];
+    if (p.at !== 'desk' || clear(item, p.x, p.z)) {
+      kept.push(item);
+      continue;
+    }
+    const store = ITEM_STORE[item];
+    if (store) {
+      out[item] = { at: store };
+      continue;
+    }
+    const home = DEFAULT_PLACES[item];
+    if (home.at === 'desk' && clear(item, home.x, home.z)) out[item] = home;
+    kept.push(item);
+  }
+  return out;
+}
+
 /** A place read from a peer, or null if it is not one this game would write. */
 export function parsePlace(v: unknown): DeskPlace | null {
   if (typeof v !== 'object' || v === null) return null;
