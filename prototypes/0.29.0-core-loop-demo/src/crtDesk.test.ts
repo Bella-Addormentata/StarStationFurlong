@@ -249,6 +249,54 @@ describe('MAPS', () => {
     expect(there.get('planet-sovereign')!.here).toBe(false);
   });
 
+  it('prices a trip as the game does: a ship hop round one planet, a station move between planets', async () => {
+    const { tripLines, tripQuote } = await import('./crtMapsFuel');
+    const { planRecordHop } = await import('./stationDirectory');
+    const { quoteMove, quoteTow } = await import('./stationMove');
+    const home = station('home', 'planet-sovereign', 0);
+    const high = station('high', 'planet-sovereign', 3);
+    const depot = station('depot', 'planet-aris', 1);
+    const stations = [home, high, depot];
+    const now = Date.UTC(2026, 11, 19, 12);
+    const end = (r: typeof home) => ({ kind: 'station' as const, id: r.id, name: r.name, record: r });
+    const ctx = { stations, now, modulesOf: (s: typeof home) => (s.id === 'home' ? 3 : 0) };
+
+    // Round one planet: the hop the departures board would price.
+    const hop = tripQuote(end(home), end(high), ctx);
+    const want = planRecordHop(home, high, now)!;
+    expect(hop).toMatchObject({ kind: 'hop', fuel: want.fuelCost, departAt: want.departAt, arriveAt: want.arriveAt });
+    if (hop.kind !== 'hop') throw new Error('not a hop');
+    expect(hop.deltaVKmS).toBeGreaterThan(0);
+    expect(tripLines(hop, now).tag).toBe(`${want.fuelCost} FUEL`);
+    // A planet stands for its low orbit (slot 0), which HOME already flies.
+    expect(tripQuote(end(high), { kind: 'planet', id: 'planet-sovereign', name: 'SOVEREIGN II' }, ctx).kind).toBe('hop');
+    expect(tripQuote(end(home), { kind: 'planet', id: 'planet-sovereign', name: 'SOVEREIGN II' }, ctx).kind).toBe('none');
+
+    // Between planets: HOME's helm price for its 3 modules, thrusters and tug.
+    const move = tripQuote(end(home), end(depot), ctx);
+    expect(move).toMatchObject({ kind: 'move', modules: 3, counted: true });
+    if (move.kind !== 'move') throw new Error('not a move');
+    expect(move.thrusters!.fuel).toBe(quoteMove(home, stations, 'planet-aris', 3, now)!.fuel);
+    expect(move.tug!.fuel).toBe(quoteTow(home, stations, 'planet-aris', 3, now)!.fuel);
+    expect(tripLines(move, now).lines[0]).toContain('OF 3 MODULES');
+    // A station the atlas can't count is priced as one module, and says so.
+    const one = tripQuote(end(depot), end(home), ctx);
+    expect(one).toMatchObject({ kind: 'move', modules: 1, counted: false });
+
+    // The same place, and places no route reaches.
+    expect(tripQuote(end(home), end(home), ctx).kind).toBe('same');
+    expect(tripQuote(end(home), { kind: 'other', id: 'belt-ring', name: 'THE SILENT RING' }, ctx))
+      .toEqual({ kind: 'none', why: 'NO ROUTES TO THE SILENT RING YET.' });
+  });
+
+  it('says a span by its two largest units', async () => {
+    const { spanText } = await import('./crtMapsFuel');
+    expect(spanText(54_000)).toBe('54s');
+    expect(spanText(192_000)).toBe('3m 12s');
+    expect(spanText((5 * 3600 + 7 * 60) * 1000)).toBe('5h 07m');
+    expect(spanText((2 * 86_400 + 5 * 3600) * 1000)).toBe('2d 05h');
+  });
+
   it('draws the plane isometrically: a circle twice as wide as tall, four quarter turns back where it started', async () => {
     const { isoProject } = await import('./crtMaps');
     const view = { rot: 0, zoom: 1, fx: 0, fz: 0 };

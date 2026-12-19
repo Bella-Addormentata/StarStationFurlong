@@ -393,6 +393,8 @@ export interface MapPaintOptions {
   zoomStep?: number;
   /** Leave out the names (the little tube in the room). */
   noLabels?: boolean;
+  /** A trip to draw, start to end, with its price written by it. */
+  route?: { fromId: string; toId: string; tag?: string | null } | null;
 }
 
 const SUN_TONES = [AMBER.mid, AMBER.hot, AMBER.white] as const;
@@ -483,6 +485,38 @@ export function paintSolarMap(
     if (!opts.noLabels) names.push({ pri, name: [text, x, y, color, below] });
   };
   const pick = (sp: MapSpot, pri: number) => (sp.id === opts.selected ? 1 : pri);
+
+  // A trip being priced: a dotted arc from where it starts to where it goes,
+  // between the bodies themselves (a planet's middle, a station up at its
+  // planet's height), under the bodies, its price written over its top.
+  const middleOf = (sp: MapSpot): { x: number; y: number } => {
+    const base = project(sp.x, sp.z);
+    if (sp.kind === 'star' || sp.kind === 'planet') return { x: base.sx, y: base.sy - size.lift - bodyR(sp) };
+    if (sp.kind === 'station') return { x: Math.round(base.sx), y: Math.round(base.sy - liftOf(sp.parentId)) };
+    return { x: base.sx, y: base.sy };
+  };
+  const routeFrom = opts.route ? spots.find((sp) => sp.id === opts.route!.fromId) : undefined;
+  const routeTo = opts.route ? spots.find((sp) => sp.id === opts.route!.toId) : undefined;
+  if (routeFrom && routeTo && routeFrom !== routeTo && routeFrom.kind !== 'belt' && routeTo.kind !== 'belt') {
+    const a = middleOf(routeFrom);
+    const b = middleOf(routeTo);
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    // Bowed up by a fifth of its length, like a flight's arc.
+    const cx = (a.x + b.x) / 2;
+    const cy = (a.y + b.y) / 2 - length / 5;
+    const steps = Math.max(2, Math.ceil(length * 1.2));
+    let top = { x: cx, y: Infinity };
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const x = (1 - u) * (1 - u) * a.x + 2 * u * (1 - u) * cx + u * u * b.x;
+      const y = (1 - u) * (1 - u) * a.y + 2 * u * (1 - u) * cy + u * u * b.y;
+      if (y < top.y) top = { x, y };
+      // Dashes of three, by distance along the curve.
+      if (Math.floor((i / 1.2) / 3) % 2 === 0) dot(s, x, y, AMBER.hot);
+    }
+    if (opts.route!.tag) name(opts.route!.tag, top.x, Math.round(top.y - 12), AMBER.white, 0.5);
+  }
+
   const order = spots
     .filter((sp) => sp.kind !== 'belt')
     .map((sp) => ({ sp, base: project(sp.x, sp.z) }))

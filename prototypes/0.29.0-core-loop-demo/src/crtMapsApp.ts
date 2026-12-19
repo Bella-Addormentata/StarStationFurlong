@@ -31,8 +31,15 @@ import {
   type MapView,
 } from './crtMaps';
 import { solarPlotBodies, type MapBody } from './map';
-import { holotableStation } from './devices';
+import { holotableStation, shipFuelCapacity } from './devices';
 import { refreshCrtCursor } from './crtCursor';
+import { tripLines, tripQuote, type TripEnd, type TripQuote } from './crtMapsFuel';
+import { newPlanId, savePlan, sharePlan, type FlightPlan, type FlightPlanEnd } from './flightPlan';
+import { getPlayerName } from './identity';
+import { portableStationId } from './stationDirectory';
+import { readFuelLevel } from './shipDoc';
+import { atlasComponent, readAtlas } from './stationAtlas';
+import { listStations, type StationRecord } from './stations';
 
 type Tab = 'solar' | 'galaxy';
 
@@ -43,12 +50,15 @@ interface TabView {
   panX: number;
   panZ: number;
   selected: string;
+  /** Where trips are priced from (a station or planet id); null for the
+   *  player's own station. Solar map only. */
+  tripFrom?: string | null;
 }
 
 /** Kept between visits to the app. */
 const kept: { tab: Tab; solar: TabView; galaxy: TabView } = {
   tab: 'solar',
-  solar: { rot: 0, step: 0, panX: 0, panZ: 0, selected: '' },
+  solar: { rot: 0, step: 0, panX: 0, panZ: 0, selected: '', tripFrom: null },
   galaxy: { rot: 0, step: 0, panX: 0, panZ: 0, selected: 'sol-prime' },
 };
 
@@ -131,6 +141,11 @@ const MAPS_CSS = `
 .crtm-item.sub { padding-left: 18px; }
 .crtm-item.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
 .crtm-go { font-size: 20px; padding: 4px 8px; align-self: flex-start; }
+.crtm-go[hidden], .crtm-fuel [hidden] { display: none; }
+.crtm-fuel { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 8px; border-top: 2px solid ${AMBER.deep}; }
+.crtm-fuel-lines { display: flex; flex-direction: column; gap: 4px; }
+.crtm-plan-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.crtm-plan-row[hidden] { display: none; }
 .crtm-hint { flex: none; font-size: 20px; color: ${AMBER.dim}; padding: 4px 10px; border-top: 2px solid ${AMBER.deep}; }
 `;
 
@@ -152,11 +167,103 @@ function hereId(): string | null {
   }
 }
 
-/** The holotable's bodies, read again at most every BODIES_MS. */
-let bodiesCache: { at: number; bodies: MapBody[] } | null = null;
+/** The holotable's bodies (and the stations they were made from), read
+ *  again at most every BODIES_MS. */
+let bodiesCache: { at: number; stations: StationRecord[]; bodies: MapBody[] } | null = null;
 function bodies(now: number): MapBody[] {
-  if (!bodiesCache || now - bodiesCache.at > BODIES_MS) bodiesCache = { at: now, bodies: solarPlotBodies() };
+  if (!bodiesCache || now - bodiesCache.at > BODIES_MS) {
+    const stations = listStations();
+    bodiesCache = { at: now, stations, bodies: solarPlotBodies(stations) };
+  }
   return bodiesCache.bodies;
+}
+
+/** The modules a station is built of, as the atlas knows it (0 unknown). */
+function modulesOf(station: StationRecord): number {
+  try {
+    return station.welcomeRoomId ? atlasComponent(readAtlas(), station.welcomeRoomId).size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** A trip being priced: from where, to what is picked, and what it costs. */
+interface Trip {
+  fromId: string;
+  fromName: string;
+  toId: string;
+  lines: string[];
+  tag: string | null;
+  /** A ship hop's fuel, for the tanks line. */
+  hopFuel: number | null;
+  /** The course as a flight plan would keep it (no id or maker yet); null
+   *  when there is no trip to keep. */
+  course: Omit<FlightPlan, 'id' | 'made' | 'by'> | null;
+}
+
+/** A spot as a plan's end: a station by its portable id. */
+function planEnd(sp: MapSpot): FlightPlanEnd | null {
+  if (sp.kind === 'planet') return { kind: 'planet', id: sp.id, name: sp.name, planetId: sp.id };
+  if (sp.kind !== 'station') return null;
+  const record = bodiesCache?.stations.find((st) => st.id === sp.id);
+  const planetId = sp.parentId ?? record?.planetId;
+  if (!planetId) return null;
+  let id = sp.id;
+  try { id = portableStationId(sp.id); } catch { /* this install's own id */ }
+  return { kind: 'station', id, name: sp.name, planetId };
+}
+
+/** The course a quote prices, as a plan keeps it. */
+function courseOf(from: MapSpot, to: MapSpot, q: TripQuote): Trip['course'] {
+  const a = planEnd(from);
+  const b = planEnd(to);
+  if (!a || !b) return null;
+  if (q.kind === 'hop') return { v: 1, from: a, to: b, mode: 'hop', fuel: q.fuel, dvKmS: q.deltaVKmS, flightMs: q.arriveAt - q.departAt };
+  if (q.kind === 'move') {
+    const leg = q.thrusters ?? q.tug;
+    if (!leg) return null;
+    return { v: 1, from: a, to: b, mode: 'move', fuel: leg.fuel, dvKmS: leg.deltaVKmS, flightMs: leg.arriveAt - leg.departAt };
+  }
+  return null;
+}
+
+/** Where trips start: the place set with START TRIPS HERE while it is on the
+ *  map, else the player's own station. */
+function tripStart(spots: readonly MapSpot[]): MapSpot | null {
+  const set = kept.solar.tripFrom ? spots.find((s) => s.id === kept.solar.tripFrom) : undefined;
+  if (set) return set;
+  return spots.find((s) => s.here && s.kind === 'station') ?? null;
+}
+
+function tripEnd(sp: MapSpot): TripEnd {
+  if (sp.kind === 'station') {
+    const record = bodiesCache?.stations.find((st) => st.id === sp.id);
+    if (record) return { kind: 'station', id: sp.id, name: sp.name, record };
+  }
+  if (sp.kind === 'planet') return { kind: 'planet', id: sp.id, name: sp.name };
+  return { kind: 'other', id: sp.id, name: sp.name };
+}
+
+/** The trip to the picked spot, priced at most once a second (the quote
+ *  only changes as windows come round). */
+let tripCache: { key: string; at: number; trip: Trip | null } | null = null;
+function currentTrip(spots: readonly MapSpot[], now: number): Trip | null {
+  const from = tripStart(spots);
+  const to = spots.find((s) => s.id === kept.solar.selected);
+  const key = `${from?.id ?? ''}|${to?.id ?? ''}`;
+  if (tripCache && tripCache.key === key && now - tripCache.at < 1000) return tripCache.trip;
+  let trip: Trip | null = null;
+  if (from && to) {
+    try {
+      const q = tripQuote(tripEnd(from), tripEnd(to), { stations: bodiesCache?.stations ?? [], now, modulesOf });
+      const { lines, tag } = tripLines(q, now);
+      trip = { fromId: from.id, fromName: from.name, toId: to.id, lines, tag, hopFuel: q.kind === 'hop' ? q.fuel : null, course: courseOf(from, to, q) };
+    } catch {
+      trip = null;
+    }
+  }
+  tripCache = { key, at: now, trip };
+  return trip;
 }
 
 /**
@@ -170,7 +277,11 @@ export function paintMapsOnTube(ctx: MapSurface, rect: MapRect): void {
   }
   const now = Date.now();
   const spots = solarMapSpots(bodies(now), now, hereId());
-  paintSolarMap(ctx, rect, spots, { rot: kept.solar.rot, zoom: fitZoom(rect.w, rect.h, SOLAR_EXTENT), fx: 0, fz: 0 }, { noLabels: true });
+  const trip = currentTrip(spots, now);
+  paintSolarMap(ctx, rect, spots, { rot: kept.solar.rot, zoom: fitZoom(rect.w, rect.h, SOLAR_EXTENT), fx: 0, fz: 0 }, {
+    noLabels: true,
+    route: trip?.tag ? { fromId: trip.fromId, toId: trip.toId } : null,
+  });
 }
 
 /** Put MAPS up in `host` (the terminal's window). */
@@ -243,11 +354,109 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
       kept.solar.selected = spots.find((s) => s.here && s.kind === 'planet')?.id ?? 'star-sol';
     }
     const rect = { x: 0, y: 0, w: canvas.width, h: canvas.height };
-    const opts = { selected: tv().selected, blink: Math.floor(t / 500) % 2 === 0, t: t / 1000, zoomStep: tv().step };
+    const trip = kept.tab === 'solar' ? currentTrip(spots, t) : null;
+    const opts = {
+      selected: tv().selected, blink: Math.floor(t / 500) % 2 === 0, t: t / 1000, zoomStep: tv().step,
+      route: trip?.tag ? { fromId: trip.fromId, toId: trip.toId, tag: trip.tag } : null,
+    };
     hits = kept.tab === 'solar'
       ? paintSolarMap(ctx, rect, spots, mapView(), opts)
       : paintKnownSpace(ctx, rect, mapView(), opts);
     renderSide();
+    renderFuel(trip);
+  };
+
+  // ── The fuel box: what a trip from the start to what is picked costs.
+  // One box kept for the app's life and put back into each rebuilt panel, its
+  // lines rewritten in place, so its button keeps focus while the countdown
+  // runs.
+  const fuelBox = el('div', 'crtm-fuel');
+  const fuelHead = el('div', 'crtm-list-head', 'FUEL');
+  const fuelFrom = el('div', 'crtm-kind');
+  const fuelLines = el('div', 'crtm-fuel-lines');
+  const fuelTanks = el('div', 'crtm-kind');
+  const startHere = button('crtm-go', '▸ START TRIPS HERE', 'Price trips from the place picked', () => {
+    kept.solar.tripFrom = kept.solar.selected;
+    tripCache = null;
+    paint(true);
+  });
+  startHere.dataset.spot = 'trip-start';
+  const startHome = button('crtm-go', '▸ START FROM YOUR STATION', 'Price trips from the station you are on', () => {
+    kept.solar.tripFrom = null;
+    tripCache = null;
+    paint(true);
+  });
+  startHome.dataset.spot = 'trip-home';
+  // 🧭 The trip as a flight plan: kept on the phone, or put in the room's chat.
+  const planRow = el('div', 'crtm-plan-row');
+  const planNote = el('div', 'crtm-kind');
+  let planNoteTimer = 0;
+  const notePlan = (text: string) => {
+    planNote.textContent = text;
+    planNote.hidden = false;
+    window.clearTimeout(planNoteTimer);
+    planNoteTimer = window.setTimeout(() => { planNote.hidden = true; }, 6000);
+  };
+  const makePlan = (): FlightPlan | null => {
+    const course = currentTrip(spots, now())?.course;
+    if (!course) return null;
+    let by = '';
+    try { by = getPlayerName().slice(0, 48); } catch { by = ''; }
+    return { ...course, id: newPlanId(), made: now(), by };
+  };
+  const savePlanBtn = button('crtm-go', '▸ SAVE TO PHONE', 'Keep this trip as a flight plan on your SpacePhone', () => {
+    const plan = makePlan();
+    if (!plan) return;
+    savePlan(plan);
+    notePlan('SAVED ON YOUR PHONE: PLANS APP.');
+  });
+  savePlanBtn.dataset.spot = 'plan-save';
+  const sharePlanBtn = button('crtm-go', '▸ SHARE IN CHAT', 'Post this trip as a flight plan in the room chat', () => {
+    const plan = makePlan();
+    if (!plan) return;
+    notePlan(sharePlan(plan) ? 'SHARED IN THE ROOM CHAT.' : 'NO ROOM CHAT TO SHARE IN RIGHT NOW.');
+  });
+  sharePlanBtn.dataset.spot = 'plan-share';
+  planNote.hidden = true;
+  planRow.append(savePlanBtn, sharePlanBtn);
+  fuelBox.append(fuelHead, fuelFrom, fuelLines, fuelTanks, planRow, planNote, startHere, startHome);
+  let lastFuel = '';
+  const renderFuel = (trip: Trip | null) => {
+    if (kept.tab !== 'solar') return;
+    const sp = spots.find((s) => s.id === kept.solar.selected);
+    const start = tripStart(spots);
+    const canStart = !!sp && (sp.kind === 'station' || sp.kind === 'planet') && sp.id !== start?.id;
+    const here = spots.find((s) => s.here && s.kind === 'station');
+    const awayFromHome = !!kept.solar.tripFrom && !!here && start?.id !== here.id;
+    const capacity = (() => { try { return shipFuelCapacity(); } catch { return 0; } })();
+    let tanks = '';
+    if (trip?.hopFuel != null && capacity > 0) {
+      const level = (() => { try { return Math.floor(readFuelLevel(capacity)); } catch { return -1; } })();
+      if (level >= 0) {
+        tanks = level >= trip.hopFuel
+          ? `IN THIS MODULE'S TANKS: ${level} OF ${capacity} ✓`
+          : `IN THIS MODULE'S TANKS: ${level} OF ${capacity} ✕ ${trip.hopFuel - level} SHORT`;
+      }
+    }
+    const fromText = start ? `FROM ▸ ${start.name}` : 'NO START YET';
+    const lines = trip ? trip.lines : start ? [] : ['PICK A STATION OR PLANET AND PRESS START TRIPS HERE.'];
+    const hasCourse = !!trip?.course;
+    const key = [fromText, ...lines, tanks, canStart, awayFromHome, hasCourse].join('\n');
+    if (key === lastFuel) return;
+    lastFuel = key;
+    fuelFrom.textContent = fromText;
+    fuelLines.replaceChildren(...lines.map((l, i) => el('div', i === 0 && trip?.tag ? 'crtm-name' : 'crtm-text', l)));
+    fuelTanks.textContent = tanks;
+    fuelTanks.hidden = !tanks;
+    startHere.hidden = !canStart;
+    startHome.hidden = !awayFromHome;
+    planRow.hidden = !hasCourse;
+    // A key that has just gone (pressed START TRIPS HERE) hands focus on.
+    const focused = document.activeElement;
+    if ((focused === startHere && startHere.hidden) || (focused === startHome && startHome.hidden)
+      || (planRow.hidden && planRow.contains(focused))) {
+      (startHere.hidden ? (startHome.hidden ? tabs.solar : startHome) : startHere).focus({ preventScroll: true });
+    }
   };
 
   // ── The side panel ──
@@ -274,6 +483,8 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
           side.append(el('div', 'crtm-kind', `STATIONS IN ORBIT: ${n}`));
         }
         side.append(el('div', 'crtm-text', sp.description));
+        side.append(fuelBox);
+        lastFuel = '';
       }
       const list = el('div', 'crtm-list');
       list.append(el('div', 'crtm-list-head', 'ON THIS MAP'));
