@@ -4,7 +4,7 @@
  * chat option."
  *
  * The webcam is optional: it waits in the desk's drawer until someone takes
- * it out and stands it on the desk (the DRAWER view, crtDeskUI.ts; where it
+ * it out and stands it on the desk (the DESK view, crtDeskUI.ts; where it
  * is, deskGearDoc.ts). Without it on the desk this window says so and opens
  * the drawer. With it, it is a camera check: CAMERA ON asks the browser for the player's camera and shows
  * them, in the desk's amber pixels (deskCamera.ts), as other clones will see
@@ -52,7 +52,7 @@ export interface CrtVideoDeps {
   onPicture(): void;
   /** The camera went on or off: the webcam's lamp on the desk follows. */
   onLive(live: boolean): void;
-  /** Open the desk's drawer (the DRAWER view). */
+  /** Open the desk's drawer (the DESK view). */
   openDrawer(): void;
 }
 
@@ -252,7 +252,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
         el('div', 'crtd-p', 'CALLS'),
         el('div', 'crtd-p crtd-dim', 'Calling a friend face to face comes next, over the same links as your messages to them.'),
       );
-      const away = el('button', 'crtd-btn crtv-small', '▾ DRAWER: PUT IT AWAY OR MOVE IT');
+      const away = el('button', 'crtd-btn crtv-small', '▾ DESK: PUT IT AWAY OR MOVE IT');
       away.type = 'button';
       away.addEventListener('click', () => {
         stopCamera();

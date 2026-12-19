@@ -7,7 +7,11 @@
  * desktop (crtDeskScreen.ts, through the arcade's tube shader, arcadeCrt.ts),
  * three knobs and a red dot-matrix readout on its chin; a cream keyboard; a
  * phone dock with a slot the SpacePhone stands in while docked; a trackball;
- * a switch panel with red-capped toggles; headphones left on the desk.
+ * a switch panel with red-capped toggles; headphones left on the desk; a
+ * webcam in the top drawer and a smaller second monitor under the desk.
+ * The monitors, keyboard, trackball, webcam and headphones each move as one
+ * group, wherever the room doc says they are (deskItems.ts, deskGearDoc.ts);
+ * the dock and the switch panel stay put.
  *
  * A 2 × 1 floor piece (a real obstacle). The player works it standing at the
  * front like the arcade cabinet; the full-screen terminal is crtDeskUI.ts.
@@ -22,7 +26,8 @@
 import * as THREE from 'three';
 import type { BuildCtx } from './furniture';
 import { readDeskPlaces } from './deskGearDoc';
-import { DESK_ITEMS, ITEM_RADIUS, webcamFacing, type DeskItem, type DeskPick, type DeskPlaces } from './deskItems';
+import { DESK_ITEMS, ITEM_SHAPE, MONITOR2_SCALE, itemYaw, type DeskItem, type DeskPick, type DeskPlaces } from './deskItems';
+import { paintScreen2, screen2Mode } from './crtScreen2';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
 import {
   CRT_SCREEN_H,
@@ -64,6 +69,8 @@ const TOP_T = 0.045;
 
 /** The monitor: its centre across, the front face of its frame, the frame. */
 const MON_X = 0.05;
+/** Where the monitor first stood, front to back (deskItems.ts DEFAULT_PLACES). */
+const MON_Z = -0.14;
 const FRAME_W = 0.62;
 const FRAME_H = 0.52;
 const FRAME_D = 0.07;
@@ -89,14 +96,24 @@ const DRAWER_Z = DESK_D / 2 - 0.054;
 /** How far the top drawer slides out, open. */
 const DRAWER_OUT = 0.34;
 /** Where each item lies in the drawer (drawer-local: its front panel's centre). */
-const DRAWER_SLOT: Record<DeskItem, { x: number; y: number; z: number; ry: number; rx: number }> = {
-  webcam: { x: -0.085, y: -0.012, z: -0.08, ry: 0, rx: -Math.PI / 2 },
-  headphones: { x: 0.075, y: -0.064, z: -0.2, ry: Math.PI / 2, rx: 0 },
+type Slot = { x: number; y: number; z: number; ry: number; rx: number };
+const DRAWER_SLOT: Partial<Record<DeskItem, Slot>> = {
+  webcam: { x: -0.095, y: -0.012, z: -0.06, ry: 0, rx: -Math.PI / 2 },
+  headphones: { x: 0.085, y: -0.064, z: -0.18, ry: Math.PI / 2, rx: 0 },
+  trackball: { x: -0.02, y: -0.065, z: -0.37, ry: 0, rx: 0 },
 };
+const NO_SLOT: Slot = { x: 0, y: -0.065, z: -0.2, ry: 0, rx: 0 };
 
-/** The DRAWER view (desk-local): over the desk, the drawer open below. */
-export const CRT_DESK_DRAWER_EYE = { x: -0.4, y: 1.76, z: 1.28 };
-export const CRT_DESK_DRAWER_LOOK = { x: -0.32, y: 0.52, z: 0.12 };
+/** The floor under the desk, between the pedestal and the right leg, where
+ *  the second monitor waits (its centre). */
+const UNDER_X0 = PED_X + PED_W / 2 + 0.02;
+const UNDER_X1 = DESK_W / 2 - 0.08;
+const UNDER_SPOT = { x: 0.2, z: 0.12 };
+
+/** The DESK view (desk-local): over the whole desk, the open drawer and
+ *  the floor under the front edge in view below. */
+export const CRT_DESK_DRAWER_EYE = { x: -0.05, y: 1.88, z: 1.35 };
+export const CRT_DESK_DRAWER_LOOK = { x: -0.05, y: 0.5, z: 0.08 };
 
 /** The focus camera: over the shoulder of someone sitting there, the
  *  screen, the keyboard and the dock in view while it eases in and out. */
@@ -127,8 +144,9 @@ const RED_CAP = 0xa8301e;
 // ── The handle ───────────────────────────────────────────────────────────────
 
 /** Where the item in the player's hand is shown: over a spot on the desktop
- *  (`ok`: it may go down there), over the open drawer, or nowhere new. */
-export type DeskHand = { at: 'desk'; x: number; z: number; ok: boolean } | { at: 'drawer' } | null;
+ *  (`ok`: it may go down there), over the open drawer, under the desk, or
+ *  nowhere new. */
+export type DeskHand = { at: 'desk'; x: number; z: number; ok: boolean } | { at: 'drawer' } | { at: 'under' } | null;
 
 /** World drives it every frame; the focused desk's UI tells it what is up. */
 export interface CrtDeskHandle {
@@ -148,8 +166,10 @@ export interface CrtDeskHandle {
   pick(ray: THREE.Raycaster): DeskPick | null;
   /** The webcam's red lamp: lit while this player's camera is on. */
   setCameraLive(on: boolean): void;
-  /** A desk-local point in the world (for the DRAWER view's camera). */
+  /** A desk-local point in the world (for the DESK view's camera). */
   toWorld(p: { x: number; y: number; z: number }): THREE.Vector3;
+  /** The second monitor's picture (the terminal shows a copy beside the big screen). */
+  readonly screen2: HTMLCanvasElement;
 }
 
 /** The planet wallpaper (Dorkmo's pixel Earth, ambered), shared by every desk. */
@@ -280,73 +300,116 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   place(new THREE.BoxGeometry(0.05, legH, DESK_D - 0.08), m(SLATE_DARK, 0.65, 0.2), DESK_W / 2 - 0.045, legH / 2, -0.02);
   place(new THREE.BoxGeometry(DESK_W - pedW - 0.1, legH * 0.55, 0.03), m(SLATE_DARK, 0.65, 0.2), pedW / 2 + 0.02, legH - (legH * 0.55) / 2, -DESK_D / 2 + 0.06);
 
-  // ── The monitor ──
+  // ── The monitors: the computer's own, and a smaller second one ──
+  // Each is one group that moves as a whole (deskItems.ts): its origin on the
+  // desktop under the monitor's centre, its front +z. The parts are placed
+  // by their offset from where the desk first stood its monitor, (MON_X, MON_Z).
   const top = CRT_DESK_TOP_Y;
-  // Swivel base and neck.
-  place(new THREE.BoxGeometry(0.34, 0.025, 0.28), m(CREAM_DARK, 0.6, 0.05), MON_X, top + 0.0125, -0.14);
-  place(new THREE.CylinderGeometry(0.08, 0.1, 0.045, 16), m(CREAM_DARK, 0.6, 0.05), MON_X, top + 0.047, -0.14);
-  // The back shell, tapering in two steps toward the rear.
-  const shellZ = FRAME_FRONT_Z - FRAME_D;
-  place(new THREE.BoxGeometry(0.56, 0.47, 0.2), m(CREAM, 0.62, 0.05), MON_X, MON_Y + 0.005, shellZ - 0.1);
-  place(new THREE.BoxGeometry(0.42, 0.36, 0.14), m(CREAM, 0.62, 0.05), MON_X, MON_Y + 0.02, shellZ - 0.27);
-  // Vents along the top.
-  for (let i = 0; i < 6; i++) {
-    place(new THREE.BoxGeometry(0.34, 0.006, 0.012), m(CREAM_DARK, 0.8, 0.0), MON_X, MON_Y + 0.2405, shellZ - 0.04 - i * 0.026);
+  interface MonitorSet {
+    group: THREE.Group;
+    tube: THREE.Mesh;
+    screenCtx: CanvasRenderingContext2D;
+    screenTex: THREE.CanvasTexture;
+    led: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture } | null;
   }
-  // The front frame: strips round the tube's window.
-  const frameMat = m(CREAM, 0.55, 0.05);
-  const fz = FRAME_FRONT_Z - FRAME_D / 2;
-  const strip = (x0: number, x1: number, y0: number, y1: number) =>
-    place(new THREE.BoxGeometry(x1 - x0, y1 - y0, FRAME_D), frameMat, MON_X + (x0 + x1) / 2, (y0 + y1) / 2, fz);
-  const fl = -FRAME_W / 2;
-  const fr = FRAME_W / 2;
-  const fb = MON_Y - FRAME_H / 2;
-  const ft = MON_Y + FRAME_H / 2;
-  const wl = -WIN_W / 2;
-  const wr = WIN_W / 2;
-  const wb = TUBE_Y - WIN_H / 2;
-  const wt = TUBE_Y + WIN_H / 2;
-  strip(fl, fr, wt, ft);
-  strip(fl, fr, fb, wb);
-  strip(fl, wl, wb, wt);
-  strip(wr, fr, wb, wt);
-  // A sunken bevel just inside the window, and the dark cavity behind the glass.
-  const bevel = m(CREAM_DARK, 0.6, 0.05);
-  for (const sx of [-1, 1]) {
-    place(new THREE.BoxGeometry(0.012, WIN_H, 0.03), bevel, MON_X + sx * (WIN_W / 2 - 0.006), TUBE_Y, FRAME_FRONT_Z - 0.03);
-    place(new THREE.BoxGeometry(WIN_W, 0.012, 0.03), bevel, MON_X, TUBE_Y + sx * (WIN_H / 2 - 0.006), FRAME_FRONT_Z - 0.03);
-  }
-  place(new THREE.PlaneGeometry(WIN_W, WIN_H), m(0x070302, 0.95, 0), MON_X, TUBE_Y, TUBE_Z - 0.004);
+  const buildMonitor = (withLed: boolean): MonitorSet => {
+    const group = new THREE.Group();
+    const mp = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x - MON_X, y - top, z - MON_Z);
+      group.add(mesh);
+      return mesh;
+    };
+    // Swivel base and neck.
+    mp(new THREE.BoxGeometry(0.34, 0.025, 0.28), m(CREAM_DARK, 0.6, 0.05), MON_X, top + 0.0125, MON_Z);
+    mp(new THREE.CylinderGeometry(0.08, 0.1, 0.045, 16), m(CREAM_DARK, 0.6, 0.05), MON_X, top + 0.047, MON_Z);
+    // The back shell, tapering in two steps toward the rear.
+    const shellZ = FRAME_FRONT_Z - FRAME_D;
+    mp(new THREE.BoxGeometry(0.56, 0.47, 0.2), m(CREAM, 0.62, 0.05), MON_X, MON_Y + 0.005, shellZ - 0.1);
+    mp(new THREE.BoxGeometry(0.42, 0.36, 0.14), m(CREAM, 0.62, 0.05), MON_X, MON_Y + 0.02, shellZ - 0.27);
+    // Vents along the top.
+    for (let i = 0; i < 6; i++) {
+      mp(new THREE.BoxGeometry(0.34, 0.006, 0.012), m(CREAM_DARK, 0.8, 0.0), MON_X, MON_Y + 0.2405, shellZ - 0.04 - i * 0.026);
+    }
+    // The front frame: strips round the tube's window.
+    const frameMat = m(CREAM, 0.55, 0.05);
+    const fz = FRAME_FRONT_Z - FRAME_D / 2;
+    const strip = (x0: number, x1: number, y0: number, y1: number) =>
+      mp(new THREE.BoxGeometry(x1 - x0, y1 - y0, FRAME_D), frameMat, MON_X + (x0 + x1) / 2, (y0 + y1) / 2, fz);
+    const fl = -FRAME_W / 2;
+    const fr = FRAME_W / 2;
+    const fb = MON_Y - FRAME_H / 2;
+    const ft = MON_Y + FRAME_H / 2;
+    const wl = -WIN_W / 2;
+    const wr = WIN_W / 2;
+    const wb = TUBE_Y - WIN_H / 2;
+    const wt = TUBE_Y + WIN_H / 2;
+    strip(fl, fr, wt, ft);
+    strip(fl, fr, fb, wb);
+    strip(fl, wl, wb, wt);
+    strip(wr, fr, wb, wt);
+    // A sunken bevel just inside the window, and the dark cavity behind the glass.
+    const bevel = m(CREAM_DARK, 0.6, 0.05);
+    for (const sx of [-1, 1]) {
+      mp(new THREE.BoxGeometry(0.012, WIN_H, 0.03), bevel, MON_X + sx * (WIN_W / 2 - 0.006), TUBE_Y, FRAME_FRONT_Z - 0.03);
+      mp(new THREE.BoxGeometry(WIN_W, 0.012, 0.03), bevel, MON_X, TUBE_Y + sx * (WIN_H / 2 - 0.006), FRAME_FRONT_Z - 0.03);
+    }
+    mp(new THREE.PlaneGeometry(WIN_W, WIN_H), m(0x070302, 0.95, 0), MON_X, TUBE_Y, TUBE_Z - 0.004);
 
-  // The tube and its picture.
-  const [screenCv, screenCtx] = canvas2d(CRT_SCREEN_W, CRT_SCREEN_H);
-  const screenTex = pixelTexture(screenCv);
-  const tube = new THREE.Mesh(crtFaceGeometry(TUBE_W, TUBE_H, 0.025), crtScreenMaterial(screenTex, DESK_CRT_LOOK));
-  tube.position.set(MON_X, TUBE_Y, TUBE_Z);
-  tube.onBeforeRender = () => crtTick(performance.now() / 1000);
-  attach(tube);
-  // Its warm glow on the desk and whoever stands at it.
-  addLight(new THREE.PointLight(0xff9a3a, 0, 1.6), MON_X, TUBE_Y - 0.1, 0.55, 0.22);
+    // The tube and its picture.
+    const [screenCv, screenCtx] = canvas2d(CRT_SCREEN_W, CRT_SCREEN_H);
+    const screenTex = pixelTexture(screenCv);
+    const tube = new THREE.Mesh(crtFaceGeometry(TUBE_W, TUBE_H, 0.025), crtScreenMaterial(screenTex, DESK_CRT_LOOK));
+    tube.position.set(0, TUBE_Y - top, TUBE_Z - MON_Z);
+    tube.onBeforeRender = () => crtTick(performance.now() / 1000);
+    group.add(tube);
 
-  // The chin: three knobs left, the red readout and a power lamp right.
-  const chinY = (fb + wb) / 2;
-  for (let i = 0; i < 3; i++) {
-    const knob = place(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(0xc9c0a6, 0.5, 0.2), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.011);
-    knob.rotation.x = Math.PI / 2;
-    place(new THREE.BoxGeometry(0.004, 0.026, 0.004), m(0x5a5446, 0.6, 0.1), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.023);
-  }
-  const [ledCv, ledCtx] = canvas2d(LED_W, LED_H);
-  const ledTex = pixelTexture(ledCv);
-  const ledW = 0.2;
-  place(new THREE.BoxGeometry(ledW + 0.014, (ledW * LED_H) / LED_W + 0.014, 0.008), m(0x241c18, 0.5, 0.3), MON_X + 0.13, chinY, FRAME_FRONT_Z + 0.002);
-  place(new THREE.PlaneGeometry(ledW, (ledW * LED_H) / LED_W), pictureMaterial(ledTex), MON_X + 0.13, chinY, FRAME_FRONT_Z + 0.0065);
-  place(new THREE.BoxGeometry(0.014, 0.014, 0.006), m(0xffb347, 0.4, 0, 0xff8a20, 1.2), MON_X + 0.27, chinY, FRAME_FRONT_Z + 0.003);
+    // The chin: knobs left; the red readout (the first monitor) or a grille,
+    // and a power lamp, right.
+    const chinY = (fb + wb) / 2;
+    for (let i = 0; i < (withLed ? 3 : 2); i++) {
+      const knob = mp(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(0xc9c0a6, 0.5, 0.2), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.011);
+      knob.rotation.x = Math.PI / 2;
+      mp(new THREE.BoxGeometry(0.004, 0.026, 0.004), m(0x5a5446, 0.6, 0.1), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.023);
+    }
+    let led: MonitorSet['led'] = null;
+    const ledW = 0.2;
+    if (withLed) {
+      const [ledCv, ledCtx] = canvas2d(LED_W, LED_H);
+      const ledTex = pixelTexture(ledCv);
+      mp(new THREE.BoxGeometry(ledW + 0.014, (ledW * LED_H) / LED_W + 0.014, 0.008), m(0x241c18, 0.5, 0.3), MON_X + 0.13, chinY, FRAME_FRONT_Z + 0.002);
+      mp(new THREE.PlaneGeometry(ledW, (ledW * LED_H) / LED_W), pictureMaterial(ledTex), MON_X + 0.13, chinY, FRAME_FRONT_Z + 0.0065);
+      led = { ctx: ledCtx, tex: ledTex };
+    } else {
+      for (let i = 0; i < 4; i++) {
+        mp(new THREE.BoxGeometry(ledW * 0.8, 0.006, 0.004), m(CREAM_DARK, 0.8, 0), MON_X + 0.13, chinY - 0.018 + i * 0.012, FRAME_FRONT_Z + 0.002);
+      }
+    }
+    mp(new THREE.BoxGeometry(0.014, 0.014, 0.006), m(0xffb347, 0.4, 0, 0xff8a20, 1.2), MON_X + 0.27, chinY, FRAME_FRONT_Z + 0.003);
+    return { group, tube, screenCtx, screenTex, led };
+  };
 
-  // ── The keyboard ──
+  const mon = buildMonitor(true);
+  attach(mon.group);
+  const { screenCtx, screenTex } = mon;
+  const { ctx: ledCtx, tex: ledTex } = mon.led!;
+  // Its warm glow on the desk and whoever stands at it, wherever it stands.
+  const glow = new THREE.PointLight(0xff9a3a, 0, 1.6);
+  addLight(glow, 0, TUBE_Y - 0.1 - top, 0.55 - MON_Z, 0.22);
+  mon.group.add(glow);
+
+  // The second monitor: the same set, smaller, a display of the player's
+  // choosing (crtScreen2.ts). It waits under the desk until put on it.
+  const mon2 = buildMonitor(false);
+  mon2.group.scale.setScalar(MONITOR2_SCALE);
+  attach(mon2.group);
+
+  // ── The keyboard (its coiled cable runs off the back) ──
+  const kbItem = new THREE.Group();
+  attach(kbItem);
   const kb = new THREE.Group();
-  kb.position.set(MON_X - 0.04, top, 0.255);
   kb.rotation.x = 0.06;
-  attach(kb);
+  kbItem.add(kb);
   const kbBase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.032, 0.19), m(CREAM, 0.6, 0.05));
   kbBase.position.set(0, 0.016, 0);
   kb.add(kbBase);
@@ -354,8 +417,9 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   keys.rotation.x = -Math.PI / 2;
   keys.position.set(0, 0.0325, 0.004);
   kb.add(keys);
-  // Its coiled cable's straight run back to the monitor.
-  place(new THREE.BoxGeometry(0.012, 0.01, 0.2), m(0x2b2b2b, 0.8, 0), MON_X - 0.04, top + 0.005, 0.07);
+  const kbCable = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.01, 0.06), m(0x2b2b2b, 0.8, 0));
+  kbCable.position.set(0, 0.005, -0.125);
+  kbItem.add(kbCable);
 
   // ── The phone dock ──
   place(new THREE.BoxGeometry(0.16, 0.05, 0.12), m(CREAM, 0.6, 0.05), DOCK_X, top + 0.025, DOCK_Z);
@@ -376,9 +440,19 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   phone.add(phoneFace);
 
   // ── The trackball ──
-  place(new THREE.BoxGeometry(0.15, 0.035, 0.13), m(CREAM, 0.6, 0.05), 0.46, top + 0.0175, 0.25);
-  place(new THREE.SphereGeometry(0.036, 16, 12), m(0x4a3434, 0.3, 0.15), 0.46, top + 0.045, 0.245);
-  for (const sx of [-1, 1]) place(new THREE.BoxGeometry(0.04, 0.008, 0.03), m(CREAM_DARK, 0.6, 0.05), 0.46 + sx * 0.04, top + 0.037, 0.3);
+  const tb = new THREE.Group();
+  attach(tb);
+  const tbBase = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.035, 0.13), m(CREAM, 0.6, 0.05));
+  tbBase.position.set(0, 0.0175, 0);
+  tb.add(tbBase);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 12), m(0x4a3434, 0.3, 0.15));
+  ball.position.set(0, 0.045, -0.005);
+  tb.add(ball);
+  for (const sx of [-1, 1]) {
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.008, 0.03), m(CREAM_DARK, 0.6, 0.05));
+    btn.position.set(sx * 0.04, 0.037, 0.05);
+    tb.add(btn);
+  }
 
   // ── The switch panel: two red-capped toggles and a dial ──
   const panel = new THREE.Group();
@@ -400,8 +474,8 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   dial.position.set(0.055, 0.08, 0.04);
   panel.add(dial);
 
-  // ── The desk's items: headphones and the webcam (deskItems.ts) ──
-  const items = {} as Record<DeskItem, THREE.Group>;
+  // ── The small things: headphones and the webcam ──
+  const items: Record<DeskItem, THREE.Group> = { monitor: mon.group, keyboard: kbItem, trackball: tb, monitor2: mon2.group } as Record<DeskItem, THREE.Group>;
 
   // Headphones: a band and two cups, lying flat.
   const hp = new THREE.Group();
@@ -465,10 +539,22 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     items[kind].traverse((o) => { o.userData.deskItem = kind; });
   }
 
-  // Where the item in hand may go down: a ring on the desktop under it.
+  // Under the desk: an unseen box filling the knee space, so a click there
+  // puts the second monitor away (and finds it again).
+  const underHit = place(
+    new THREE.BoxGeometry(UNDER_X1 - UNDER_X0, CRT_DESK_TOP_Y - TOP_T - 0.04, 0.7),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+    (UNDER_X0 + UNDER_X1) / 2,
+    (CRT_DESK_TOP_Y - TOP_T) / 2,
+    0.05,
+  );
+  underHit.userData.deskPart = 'under';
+
+  // Where the item in hand may go down: an outline on the desktop under it,
+  // a ring for the round things and a box for the rest, amber where it fits.
   // (One material, recoloured: it rides the furniture fade-in like the rest.
-  // World shows every furniture mesh each frame, so the ring is hidden by
-  // its group.)
+  // World shows every furniture mesh each frame, so each outline is hidden
+  // by its group.)
   const ringMat = ctx.flat(0xf29a2e);
   const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 32), ringMat);
   ringMesh.rotation.x = -Math.PI / 2;
@@ -476,6 +562,27 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   ring.add(ringMesh);
   ring.visible = false;
   attach(ring);
+  const frame = new THREE.Group();
+  const bars: THREE.Mesh[] = [];
+  for (let i = 0; i < 4; i++) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1, 0.002, 1), ringMat);
+    frame.add(bar);
+    bars.push(bar);
+  }
+  frame.visible = false;
+  attach(frame);
+  /** Lay the box outline round a hw × hd footprint, 1.2 cm wide. */
+  const shapeFrame = (hw: number, hd: number) => {
+    const t = 0.012;
+    const set = (bar: THREE.Mesh, x: number, z: number, w: number, d: number) => {
+      bar.position.set(x, 0, z);
+      bar.scale.set(w, 1, d);
+    };
+    set(bars[0]!, 0, -hd + t / 2, hw * 2, t);
+    set(bars[1]!, 0, hd - t / 2, hw * 2, t);
+    set(bars[2]!, -hw + t / 2, 0, t, hd * 2);
+    set(bars[3]!, hw - t / 2, 0, t, hd * 2);
+  };
 
   // ── Driving it ──
   let docked = false;
@@ -497,7 +604,29 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   clock = crtClock(new Date());
   paint();
 
-  // The items: on the desktop, in the drawer, or in this player's hand.
+  // The second monitor's picture: what this player picked, a few times a
+  // second (ten while they sit at the desk); dark while it is under the desk.
+  let screen2T = 0;
+  let screen2Dark = false;
+  const paintSecond = (dt: number) => {
+    if (places.monitor2.at !== 'desk' && held !== 'monitor2') {
+      if (!screen2Dark) {
+        paintScreen2(mon2.screenCtx, 'off');
+        mon2.screenTex.needsUpdate = true;
+        screen2Dark = true;
+      }
+      return;
+    }
+    screen2T += dt;
+    if (!screen2Dark && screen2T < (app ? 0.1 : 0.25)) return;
+    screen2T = 0;
+    screen2Dark = false;
+    paintScreen2(mon2.screenCtx, screen2Mode());
+    mon2.screenTex.needsUpdate = true;
+  };
+
+  // The items: on the desktop, in the drawer, under the desk, or in this
+  // player's hand.
   let places: DeskPlaces = readDeskPlaces(ctx.itemId);
   let held: DeskItem | null = null;
   let drawerOpen = false;
@@ -507,28 +636,35 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     const g = items[kind];
     if (g.parent !== root) root.add(g);
     g.position.set(x, top + lift, z);
-    g.rotation.set(0, kind === 'webcam' ? webcamFacing(x, z) : 0.5, 0);
+    g.rotation.set(0, itemYaw(kind, x, z), 0);
   };
   const putInDrawer = (kind: DeskItem, lift = 0) => {
     const g = items[kind];
-    const slot = DRAWER_SLOT[kind];
+    const slot = DRAWER_SLOT[kind] ?? NO_SLOT;
     if (g.parent !== drawer) drawer.add(g);
     g.position.set(slot.x, slot.y + lift, slot.z);
     g.rotation.set(slot.rx, slot.ry, 0);
+  };
+  const putUnder = (kind: DeskItem, lift = 0) => {
+    const g = items[kind];
+    if (g.parent !== root) root.add(g);
+    g.position.set(UNDER_SPOT.x, lift, UNDER_SPOT.z);
+    g.rotation.set(0, 0, 0);
   };
   const layOut = () => {
     for (const kind of DESK_ITEMS) {
       if (kind === held) continue;
       const p = places[kind];
       if (p.at === 'desk') putOnDesk(kind, p.x, p.z);
+      else if (p.at === 'under') putUnder(kind);
       else putInDrawer(kind);
       // Shut in the drawer, an item needs no drawing.
-      items[kind].visible = p.at === 'desk' || drawerOut > 0.01;
+      items[kind].visible = p.at !== 'drawer' || drawerOut > 0.01;
     }
   };
   layOut();
   const pickables = (): THREE.Object3D[] => {
-    const out: THREE.Object3D[] = [deskTop, ...drawerParts];
+    const out: THREE.Object3D[] = [deskTop, underHit, ...drawerParts];
     for (const kind of DESK_ITEMS) if (kind !== held && items[kind].visible) out.push(items[kind]);
     return out;
   };
@@ -550,6 +686,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
         clock = crtClock(new Date());
       }
       paint();
+      paintSecond(dt);
     },
     setDocked(d) {
       docked = d;
@@ -575,6 +712,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     setHeld(item) {
       held = item;
       ring.visible = false;
+      frame.visible = false;
       layOut();
       if (item) items[item].visible = true;
     },
@@ -582,30 +720,49 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       if (!held) return;
       const g = items[held];
       g.visible = true;
+      ring.visible = false;
+      frame.visible = false;
       if (at?.at === 'desk') {
         putOnDesk(held, at.x, at.z, 0.06);
-        const r = ITEM_RADIUS[held];
-        ring.visible = true;
         ringMat.color.setHex(at.ok ? 0xf29a2e : 0xff3a1c);
-        ring.scale.setScalar(r);
-        ring.position.set(at.x, top + 0.003, at.z);
+        const shape = ITEM_SHAPE[held];
+        if ('r' in shape) {
+          ring.visible = true;
+          ring.scale.setScalar(shape.r);
+          ring.position.set(at.x, top + 0.003, at.z);
+        } else {
+          frame.visible = true;
+          shapeFrame(shape.hw, shape.hd);
+          frame.position.set(at.x, top + 0.003, at.z);
+          frame.rotation.set(0, itemYaw(held, at.x, at.z), 0);
+        }
       } else if (at?.at === 'drawer') {
         putInDrawer(held, 0.06);
-        ring.visible = false;
+      } else if (at?.at === 'under') {
+        putUnder(held, 0.04);
       }
     },
     pick(ray) {
       const hits = ray.intersectObjects(pickables(), true);
+      // The knee space's box stands in front of what waits under the desk:
+      // a click through it on such an item takes the item.
+      let under = false;
       for (const h of hits) {
         const item = h.object.userData.deskItem as DeskItem | undefined;
-        if (item && item !== held) return { what: 'item', item };
+        if (item && item !== held && (!under || places[item].at === 'under')) return { what: 'item', item };
         const part = h.object.userData.deskPart as string | undefined;
+        if (part === 'under') {
+          under = true;
+          continue;
+        }
+        if (under) continue;
         if (part === 'drawer') return drawerOut > DRAWER_OUT / 2 ? { what: 'drawer' } : { what: 'other' };
         if (part === 'top') {
           const local = root.worldToLocal(h.point.clone());
           return { what: 'desk', x: local.x, z: local.z };
         }
       }
+      if (under) return { what: 'under' };
       return hits.length > 0 ? { what: 'other' } : null;
     },
     setCameraLive(on) {
@@ -616,7 +773,8 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       root.updateWorldMatrix(true, false);
       return root.localToWorld(new THREE.Vector3(p.x, p.y, p.z));
     },
+    screen2: mon2.screenCtx.canvas,
   };
-  tube.userData.crtDesk = handle;
+  mon.tube.userData.crtDesk = handle;
   return handle;
 }
