@@ -421,6 +421,7 @@ import { isLegacyDoorLayoutKind } from "./doorLayoutDoc";
 import { bindWindowLayoutDoc, subscribeWindowLayout } from "./windowLayoutDoc";
 import { bindWallpaperLayoutDoc } from "./wallpaperLayoutDoc";
 import { bindAirHockeyThemeDoc } from "./airHockeyThemeDoc";
+import { bindDeskGearDoc, setDeskGearGate } from "./deskGearDoc";
 import {
   MAX_HOLDER_HINTS,
   bindHolderNodes,
@@ -3194,6 +3195,8 @@ async function joinRoomAtEpoch(
   // 🎨 #184: air-hockey table skins (item id → theme) ride the doc too, so a
   // joiner sees the host's tables in the right colours on entry.
   bindAirHockeyThemeDoc(sync.doc);
+  // 🗄 Where each computer desk's items are (the webcam, the headphones).
+  bindDeskGearDoc(sync.doc);
 
   // 🗺️ #62 P5: this room joins the local station atlas (name + doors + seed).
   // Armed HERE — every doc this harvest reads (doors, doorLayout, floorPlan)
@@ -12651,6 +12654,10 @@ async function init() {
       ? { ok: true }
       : { ok: false, reason: ownerGateRefusal(owner, "edit") };
   });
+
+  // 🗄 Moving a computer desk's items (out of its drawer, onto the desk) is
+  // a room-doc write like moving furniture: the same gate.
+  setDeskGearGate(() => canEditRoom());
 
   // 🎰🤖 #77B: elect the SOLE auto-croupier operator. Unlike the edit gate above
   // (owner-equivalent — every venture shareholder passes), this is the RAW deed
