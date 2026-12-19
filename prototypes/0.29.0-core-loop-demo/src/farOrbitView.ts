@@ -132,11 +132,17 @@ type Source =
       stations: Array<{ record: StationRecord; modules: number; shape?: StationShape }>;
       ships: FarShipInput[];
       own: FarViewerBody;
+      /** 🥽 The room the own body is laid out from (its station's welcome
+       *  room, else the room stood in): the flight goggles draw it too. */
+      ownRoot: string;
       key: string;
       /** See stationYaw. */
       yaw: number;
     }
-  | { mode: 'sun'; move: StationMove; own: FarViewerBody; key: string; yaw: number };
+  | { mode: 'sun'; move: StationMove; own: FarViewerBody; ownRoot: string; key: string; yaw: number };
+
+/** 🥽 What the far pass sees, as the flight goggles read it (flightGoggles.ts). */
+export type FarSource = Source;
 
 /** The far frame is the station's (its welcome room's): the iso scene is
  *  drawn in the current room's, which atlasLayout anchors at zero yaw, so a
@@ -324,6 +330,13 @@ export function gatherForTest(now: number): Source {
   return gather(now);
 }
 
+/** 🥽 What is out there now, read the far pass's way: the flight goggles'
+ *  outside view (flightGoggles.ts) places the craft and its neighbours from
+ *  it, so the two views never disagree about where anything is. */
+export function readFarSource(now = Date.now()): FarSource {
+  return gather(now);
+}
+
 /** Test seam: forget every flight already drawn. */
 export function forgetFlightsForTest(): void {
   frozenPlans.clear();
@@ -449,7 +462,7 @@ function readSource(now: number): Source {
   if (me && reallyMoving(me, now) && me.move) {
     const m = me.move;
     // JSON, not a joined string: ids come from peers and may hold any delimiter.
-    return { mode: 'sun', move: m, yaw, own, key: JSON.stringify([
+    return { mode: 'sun', move: m, yaw, own, ownRoot, key: JSON.stringify([
         'sun', m.welcomeRoomId, m.mode, m.fromPlanetId, m.fromSlot, m.toPlanetId, m.toSlot, m.departAt, m.arriveAt,
         own.name, shapeKey(own.shape),
       ]) };
@@ -574,7 +587,7 @@ function readSource(now: number): Source {
       s.plan.from.radiusKm.toFixed(3), s.plan.from.phase0, s.plan.to.radiusKm.toFixed(3), s.plan.to.phase0,
     ] : [s.id, s.name, 'free']),
   ]);
-  return { mode: 'planet', planetId, viewer, viewerRingRadiusKm, stations, ships, own, key, yaw };
+  return { mode: 'planet', planetId, viewer, viewerRingRadiusKm, stations, ships, own, ownRoot, key, yaw };
 }
 
 /** The layout now; `withPaths` samples the courses too, which only a

@@ -139,6 +139,8 @@ import { currentRoomId, currentStation } from "./stations";
 import type { StationRecord } from "./stations";
 import { poseFromWall } from "./doorLayout";
 import type { DoorWall } from "./doorLayoutDoc";
+// 🥽 The flight goggles leave the helm desk while this player wears them.
+import { gogglesWorn } from "./goggleState";
 // 🧬 #165: the clone vat's tank dimensions live with the avatar's clearance
 // gauge (pure, no imports) so the glass and the squeeze never drift apart.
 import {
@@ -5815,7 +5817,7 @@ function buildHelmConsole({ m, flat, place, attach }: BuildCtx) {
     0.2,
   );
   glowLine.rotation.x = -0.5;
-  buildHelmSticks(m, place, attach);
+  buildHelmSticks(m, place, attach, buildHelmGoggles(m, attach));
   place(
     new THREE.BoxGeometry(0.16, 0.05, 0.22),
     m(0x37474f, 0.5, 0.5),
@@ -5876,6 +5878,7 @@ function buildHelmSticks(
   m: BuildCtx["m"],
   place: BuildCtx["place"],
   attach: BuildCtx["attach"],
+  goggles: THREE.Object3D | null = null,
 ): void {
   const DESK_TOP = 0.77;
   const STICK_X = -0.45;
@@ -5956,6 +5959,8 @@ function buildHelmSticks(
   const lean = { x: 0, z: 0 };
   const anim = {
     update(dt: number): void {
+      // 🥽 Off the desk while this player wears them (local only).
+      if (goggles) goggles.visible = !gogglesWorn();
       faceAge += dt;
       if (faceAge >= FACE_EVERY_S || currentRoomId() !== faceRoom) readFace();
       let tx = 0;
@@ -5987,6 +5992,70 @@ function buildHelmSticks(
   // A far room's records arrive by gossip: one can make a door a berth.
   carrier.userData.disposeHelmAtlas = subscribeSharedAtlas(readFace);
   carrier.userData.disposeHelmTrim = subscribeStationKeeping(readFace);
+}
+
+/**
+ * 🥽 The FLIGHT GOGGLES resting on the helm desk (owner ask 2026-12-19: "a
+ * mix of Virtual Boy and Apple glasses"): a red-and-black visor body with a
+ * curved black glass front, two red lenses glowing through it, a grey light
+ * seal and a knit band looped behind. Put on from the helm's screen
+ * (flightGoggles.ts); hidden here while worn.
+ */
+function buildHelmGoggles(m: BuildCtx["m"], attach: BuildCtx["attach"]): THREE.Group {
+  const DESK_TOP = 0.77;
+  const goggles = new THREE.Group();
+  goggles.name = "helmGoggles";
+  // On the desk's near edge, left of the screen, turned a little to the
+  // pilot (who stands on −z); the glass faces the pilot.
+  goggles.position.set(-0.13, DESK_TOP, -0.2);
+  goggles.rotation.y = 0.28;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    goggles.add(mesh);
+    return mesh;
+  };
+  const W = 0.2; // across the front
+  const H = 0.064; // tall
+  const D = 0.046; // front to back
+  const Y = H / 2 + 0.004; // resting on its lower rim
+  const RIM = 0.007;
+  // The body, black, framed by a red anodised rim (top, bottom and ends).
+  add(new THREE.BoxGeometry(W - 0.01, H - 0.006, D), m(0x111317, 0.5, 0.3), 0, Y, 0.004);
+  const red = m(0xc0161e, 0.32, 0.65);
+  for (const sy of [-1, 1]) add(new THREE.BoxGeometry(W + 0.006, RIM, D + 0.006), red, 0, Y + sy * (H / 2 - RIM / 2), 0.004);
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(RIM, H, D + 0.006), red, sx * (W / 2), Y, 0.004);
+  // The light seal behind, grey fabric.
+  add(new THREE.BoxGeometry(W - 0.02, H * 0.8, 0.018), m(0x8a8f96, 0.95, 0), 0, Y, D / 2 + 0.012);
+  // The curved glass front between the rims: a slice of a cylinder bulging
+  // toward −z, glossy black with a faint red cast.
+  const R = 0.2;
+  const half = W / 2 - RIM / 2;
+  const arc = 2 * Math.asin(half / R);
+  const glassMat = m(0x06070a, 0.06, 0.85, 0x2a0503, 0.5);
+  glassMat.side = THREE.DoubleSide;
+  const bulge = R - Math.sqrt(R * R - half * half); // how far its middle stands out
+  add(
+    new THREE.CylinderGeometry(R, R, H - 2 * RIM, 28, 1, true, Math.PI - arc / 2, arc),
+    glassMat,
+    0,
+    Y,
+    R - D / 2 + 0.004 - bulge,
+  );
+  // Two red screens glowing through the glass, a stereo pair.
+  const front = 0.004 - D / 2 - bulge;
+  for (const sx of [-0.042, 0.042]) {
+    const lens = add(new THREE.CircleGeometry(0.013, 20), m(0x3a0503, 0.3, 0.2, 0xff1a10, 0.75), sx, Y, front - 0.0015);
+    lens.rotation.y = Math.PI;
+  }
+  // A status light on the top rim.
+  add(new THREE.SphereGeometry(0.004, 8, 6), m(0xff2a1c, 0.4, 0.2, 0xff2a1c, 1.4), W / 2 - 0.02, Y + H / 2 + 0.001, -D / 2 + 0.006);
+  // The knit band, looped back flat on the desk.
+  const band = add(new THREE.TorusGeometry(0.09, 0.008, 6, 28, Math.PI), m(0xb8bcc2, 0.95, 0), 0, 0.009, D / 2 + 0.014);
+  band.rotation.x = Math.PI / 2;
+  band.scale.set(1.05, 1.2, 0.7);
+  attach(goggles);
+  return goggles;
 }
 
 /** ⚓ #163: the helm's docking-computer face — a round port glyph (the

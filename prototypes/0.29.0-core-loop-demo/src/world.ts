@@ -151,6 +151,7 @@ import { roomIdFromSeed, atlasLayout, readAtlas, dismantleInAtlas, isDismantled,
 // 🛰️ A helm bolted into a station flies the STATION (station keeping).
 import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
+import { withFlightGoggles } from "./flightGoggles";
 import { currentRoomId, currentStation } from "./stations";
 import type { AtlasDoor } from "./stationAtlas";
 // 🚪 The arrival-door choice is pure and tested (doorMatch.test.ts).
@@ -7393,7 +7394,9 @@ export class World {
       // keeping once its module comes to steer a station. The room's own
       // doors count, each read past the doors' read cap, as DEPART reads them.
       const bolted = () => steersStation(currentRoomId(), readPhysicalDoors());
-      const ui = createStationHelmUI({ bolted, station: () => currentStation(), shipFace });
+      // 🥽 The flight goggles rest on the console: either face can put them
+      // on for the red outside view with its HUD (flightGoggles.ts).
+      const ui = withFlightGoggles(createStationHelmUI({ bolted, station: () => currentStation(), shipFace }));
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }

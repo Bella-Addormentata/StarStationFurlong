@@ -739,7 +739,8 @@ describe('the helm dashboard\'s faces', () => {
     expect(src.split(open)).toHaveLength(2);
     const from = src.slice(src.indexOf(open));
     const block = from.slice(0, from.indexOf('\n      return;'));
-    expect(block).toContain('const ui = createStationHelmUI(');
+    // 🥽 Wrapped in the flight goggles, which only add a view beside it.
+    expect(block).toContain('const ui = withFlightGoggles(createStationHelmUI(');
     expect(block).toContain('deviceFocus.beginFocus(this.player, device, ui);');
     // Its face follows the room's own doors, each read past the doors' read
     // cap, so a flood of records never hides a gangway (Copilot's review of #173).
