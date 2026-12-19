@@ -44,6 +44,7 @@ import {
   type WallpaperSurface,
 } from './wallpaper';
 import { cupolaPlans, cupolaStripRun, cupolaTipOutline, type CupolaPlan, type CupolaWall } from './cupola';
+import { resolveHullSkin, type HullSkinId } from './hullSkin';
 
 const HULL_COLOR = { wall: 0x2f4256, roof: 0x9bd4e8, basement: 0x24313f };
 /** First-person resting opacities (you're INSIDE — see everything). The roof is
@@ -127,6 +128,9 @@ export type HullWallpapers = Partial<Record<WallpaperSurface, WallpaperPresetId>
  * takes none).
  * `doors` opens a floor-standing aperture in a side wall or end cap (#159) —
  * world.ts passes the doors whose leaves are not shut.
+ * 🎨 `skin` is the module's hull skin (hullSkin.ts): the basement below the
+ * floor, which the iso view shows from OUTSIDE, wears it where no covering
+ * was painted. The walls and roof are the room's inside and never do.
  * `world.ts` calls this behind the flag and adds `.group` to platformGroup.
  */
 export function buildOctagonHull(
@@ -135,6 +139,7 @@ export function buildOctagonHull(
   wallpapers: HullWallpapers = {},
   doors: HullDoorOpening[] = [],
   cupolaWall: CupolaWall | readonly CupolaWall[] | null = null,
+  skin: HullSkinId | null = null,
 ): OctagonHull {
   const profile = computeOctagonProfile(opts);
   // 🔭 cupola end walls (cupola.ts): the strips stop where either tapers.
@@ -160,11 +165,27 @@ export function buildOctagonHull(
   const wallFaces: WallFace[] = [];
   const roofMeshes: HullMesh[] = [];
   const basementMeshes: HullMesh[] = [];
+  // 🎨 The hull skin as the basement wears it (a covering-shaped spec, so
+  // mkMat lays it on like any covering; the map is shared, never disposed).
+  const outside = skin ? resolveHullSkin(skin) : null;
+  const basementSkin: WallpaperSpec | null = outside
+    ? { map: outside.map, color: outside.tint.basement, roughness: outside.roughness, metalness: outside.metalness }
+    : null;
 
   // A hull face material. With a wallpaper `wp` it wears that covering's texture
   // + finish (the map tiles in strip-local metres — see wallpaper.ts); without
   // one it's the flat hull colour. Either way it stays transparent + DoubleSide
   // so updateFacing's per-frame opacity/visibility cutaway drives it unchanged.
+  // 🎨 …and the basement, where it wears the hull skin, glows a little like
+  // the exterior shell (HullSkinSpec.glow): the iso view sees it in shade.
+  const skinGlow = (mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
+    if (outside) {
+      mat.emissive.setHex(outside.tint.basement);
+      mat.emissiveMap = outside.map;
+      mat.emissiveIntensity = outside.glow;
+    }
+    return mat;
+  };
   const mkMat = (color: number, depthWrite = true, wp: WallpaperSpec | null = null) => {
     const mat = new THREE.MeshStandardMaterial({
       color: wp ? wp.color : color,
@@ -245,7 +266,7 @@ export function buildOctagonHull(
       group.add(mesh);
       roofMeshes.push({ mesh, material: mat, glass });
     } else {
-      const mat = mkMat(HULL_COLOR.basement, true, wp);
+      const mat = wp ? mkMat(HULL_COLOR.basement, true, wp) : skinGlow(mkMat(HULL_COLOR.basement, true, basementSkin));
       const mesh = new THREE.Mesh(geo, mat);
       mesh.name = `octagon-${edge.kind}`;
       group.add(mesh);
@@ -262,8 +283,9 @@ export function buildOctagonHull(
     const normal = verticalFaceNormal(narrowAxis, cap);
     // 🖼️ issue 326: one covering dresses the octagon end above the floor —
     // the wall band and the roof gable, the way brick runs up a real gable
-    // end. The basement gable stays bare hull like the rest of the basement:
-    // the iso view always shows it, from OUTSIDE, under the near end.
+    // end. The basement gable is hull like the rest of the basement (in the
+    // module's 🎨 skin, when it has one): the iso view always shows it, from
+    // OUTSIDE, under the near end.
     const wp = resolveWallpaper(wallpapers[cap] ?? 'plain');
     // Cap-local UVs in METRES (u = narrow-axis `a`, v = height), the same scale
     // as the strips' and the notched band's ShapeGeometry (whose UVs are its
@@ -323,7 +345,7 @@ export function buildOctagonHull(
     }
     // basement gable (trapezoid below the floor)
     {
-      const mat = mkMat(HULL_COLOR.basement);
+      const mat = skinGlow(mkMat(HULL_COLOR.basement, true, basementSkin));
       const mesh = new THREE.Mesh(
         capQuad(
           { a: -narrowHalf, y: 0 },
@@ -430,6 +452,10 @@ export interface OctagonShellStyle {
   edge?: number;
   /** <1 makes the whole shell translucent (atlas neighbours read as ghosts). */
   opacity?: number;
+  /** 🎨 The module's hull skin (hullSkin.ts): its plating painted over every
+   *  face, and its own seam and cupola-frame colours. Absent or `plain`: the
+   *  flat colours above. */
+  skin?: HullSkinId;
 }
 
 export interface OctagonShell {
@@ -454,10 +480,14 @@ export function buildOctagonShell(
   const { narrowAxis, longHalf, outline, edges } = profile;
   const cupolas = cupolaPlans(opts, cupolaWall);
   const [bLo, bHi] = stripRun(profile, cupolas);
-  const hull = style.hull ?? 0x3a4556;
-  const roofC = style.roof ?? 0x2f3a4c;
-  const baseC = style.basement ?? 0x27303d;
-  const edgeC = style.edge ?? 0x9fb4d0;
+  // 🎨 A skin paints its map over every face, tinted per band; the flat
+  // colours stand when there is none.
+  const skin = style.skin ? resolveHullSkin(style.skin) : null;
+  const hull = skin ? skin.tint.wall : style.hull ?? 0x3a4556;
+  const roofC = skin ? skin.tint.roof : style.roof ?? 0x2f3a4c;
+  const baseC = skin ? skin.tint.basement : style.basement ?? 0x27303d;
+  const edgeC = style.edge ?? skin?.edge ?? 0x9fb4d0;
+  const frameC = skin ? skin.frame : hull;
   const opacity = style.opacity ?? 1;
   const transparent = opacity < 1;
 
@@ -466,11 +496,20 @@ export function buildOctagonShell(
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
-  const mk = (color: number) => {
+  const mk = (color: number, painted = true) => {
     const m = new THREE.MeshStandardMaterial({
       color,
-      roughness: 0.6,
-      metalness: 0.5,
+      // The skin's map is shared and cached (hullSkin.ts): dispose() below
+      // disposes the material only, never its map.
+      map: painted && skin ? skin.map : null,
+      // …and a little of it by its own light (HullSkinSpec.glow).
+      ...(painted && skin ? { emissive: color, emissiveMap: skin.map, emissiveIntensity: skin.glow } : {}),
+      roughness: skin ? skin.roughness : 0.6,
+      metalness: skin ? skin.metalness : 0.5,
+      // A skin is seen in its own colours: the scene's navy fog would wash
+      // the plating out from the station view's distance (the neighbour
+      // shells in world.ts turn it off for the same reason).
+      fog: !skin,
       transparent,
       opacity,
       side: THREE.DoubleSide,
@@ -517,7 +556,7 @@ export function buildOctagonShell(
       const pane = framedPane(piece.corners, CUPOLA_FRAME);
       if (!pane) continue;
       geometries.push(pane.frame);
-      const mesh = new THREE.Mesh(pane.frame, mk(hull));
+      const mesh = new THREE.Mesh(pane.frame, mk(frameC, false));
       mesh.name = 'octagon-shell-cupola-frame';
       group.add(mesh);
       if (pane.glass) {
@@ -970,10 +1009,13 @@ function quadGeometry(
   return geo;
 }
 
-/** The octagon outline filled at along-axis coordinate `b`, fan-triangulated. */
+/** The octagon outline filled at along-axis coordinate `b`, fan-triangulated.
+ *  UVs are the section's own (a, y) metres, so a hull skin tiles the end at
+ *  the same scale as the barrel. */
 function capGeometry(profile: OctagonProfile, b: number): THREE.BufferGeometry {
   const { narrowAxis, outline } = profile;
   const verts: number[] = [];
+  const uvs: number[] = [];
   const n = outline.length;
   // Fan from vertex 0.
   for (let i = 1; i < n - 1; i++) {
@@ -981,10 +1023,12 @@ function capGeometry(profile: OctagonProfile, b: number): THREE.BufferGeometry {
       const p = outline[idx];
       const w = sectionToWorld(narrowAxis, p.a, p.y, b);
       verts.push(w.x, w.y, w.z);
+      uvs.push(p.a, p.y);
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
   geo.computeVertexNormals();
   return geo;
 }

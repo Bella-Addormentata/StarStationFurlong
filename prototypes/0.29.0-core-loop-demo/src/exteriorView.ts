@@ -20,7 +20,8 @@
  */
 
 import * as THREE from "three";
-import { readExterior, writeExteriorSlot } from "./exteriorDoc";
+import { readExterior, readHullSkin, writeExteriorSlot } from "./exteriorDoc";
+import { DEFAULT_HULL_SKIN } from "./hullSkin";
 import { doorDisplayName } from "./doorLayoutDoc";
 import type { DoorWall } from "./doorLayoutDoc";
 import { FURNITURE, buildItemGroup } from "./furniture";
@@ -191,7 +192,8 @@ function buildGroup(): THREE.Group {
     // exterior barrel (neighbour shells below stay windowless — other modules'
     // windows aren't loaded here, by design).
     // 🔭 …and any cupola end walls show as framed glass.
-    g.add(buildOctagonShell({ halfX, halfZ }, {}, collectWindowOpenings(), roomCupolas().map((cupola) => cupola.wall)).group);
+    // 🎨 …all in the hull skin its owner picked (EDIT HULL).
+    g.add(buildOctagonShell({ halfX, halfZ }, { skin: readHullSkin() }, collectWindowOpenings(), roomCupolas().map((cupola) => cupola.wall)).group);
   } else {
   // Hull roof: plating over the 11.8 room at wall-top height, seams + trim +
   // amber corner clamps — the module reads as SEALED from above.
@@ -355,7 +357,8 @@ function buildGroup(): THREE.Group {
         mod.add(
           buildOctagonShell(
             { halfX: nd.cols * 3, halfZ: nd.rows * 3 },
-            { opacity: 0.82 },
+            // 🎨 in its own skin when gossiped, else the default
+            { opacity: 0.82, skin: pose.skin ?? DEFAULT_HULL_SKIN },
             {},
             pose.cupola ?? null, // 🔭 its cupola end walls, when gossiped
           ).group,

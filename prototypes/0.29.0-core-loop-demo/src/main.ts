@@ -397,7 +397,7 @@ import {
   readDoorPolicy,
   writeDoorPolicy,
 } from "./doorPolicy";
-import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
+import { bindExteriorDoc, readHullSkin, subscribeExterior } from "./exteriorDoc";
 import {
   bindFloorPlan, subscribeFloorPlan, readRoomDims, endCupolaWalls, roomHalfExtents,
 } from "./floorPlanDoc";
@@ -3526,7 +3526,12 @@ async function joinRoomAtEpoch(
     setStationRoomCheck(() => stationRoomCause(activeBootstrap?.roomId ?? "", readPhysicalDoors().values()));
     // 🛰️ #65: solar-panel changes (any client) rebuild an ACTIVE exterior view,
     // and the toolbar's ADD button follows ownership of the current room.
-    subscribeExterior(() => refreshExteriorView());
+    subscribeExterior(() => {
+      refreshExteriorView();
+      // 🎨 A new hull skin changes how every atlas map paints this module:
+      // harvest it then (the roof slots alone change nothing the atlas holds).
+      if (readHullSkin() !== atlasSkinHarvested) harvestStationAtlas();
+    });
     // 🔭 The space view snapshots camera.zoom on activation — the placement
     // framing must release FIRST or its wide factor pollutes that baseline
     // and compounds on every later placement (see setPlacementFramingRelease).
@@ -5850,6 +5855,9 @@ export function setAtlasHarvestArmed(on: boolean): void {
 let gatesReadIn: string | null = null;
 /** 🔭 The size and cupola walls the floor-plan listener last harvested. */
 let atlasShapeHarvested = "";
+/** 🎨 The hull skin the last harvest recorded (the exterior listener harvests
+ *  again when the room's skin differs). */
+let atlasSkinHarvested = "";
 
 function harvestStationAtlas(): void {
   if (!atlasHarvestArmed) return;
@@ -5951,8 +5959,10 @@ function harvestStationAtlas(): void {
     : undefined;
   const ownerName = typeof ownerEntry?.name === "string" && ownerEntry.name ? ownerEntry.name : undefined;
   const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;
+  const skin = readHullSkin();
+  atlasSkinHarvested = skin;
   harvestIntoAtlas({
-    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), doors,
+    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), skin, doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

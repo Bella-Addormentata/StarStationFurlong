@@ -743,6 +743,84 @@ describe('🔭 cupola gossip edges (issue 219, review)', () => {
   });
 });
 
+describe('🎨 hull skins travel with the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr', wall: 'y-' as const, lateral: 0 };
+
+  it('harvests, publishes and pulls the skin, and poses carry it', () => {
+    bind('module-self');
+    harvestIntoAtlas({ roomId: 'module-self', name: 'SELF', skin: 'rusty', doors: [door] });
+    pushAtlasToDoc();
+    expect((doc.getMap('atlas').get('module-self') as { skin?: unknown }).skin).toBe('rusty');
+
+    // A peer who has never stood in the module learns it from the doc.
+    const published = doc.getMap('atlas').get('module-self');
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('module-self', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+    expect(readAtlas()['module-self'].skin).toBe('rusty');
+    expect(atlasPoses(readAtlas(), 'module-self')[0].skin).toBe('rusty');
+    // …and the neighbour it leads to, unharvested, has no skin known (drawn in the default).
+    expect(readAtlas()['module-nbr']?.skin).toBeUndefined();
+  });
+
+  it("a newer copy's repaint wins, and an older client's silence keeps what we knew", () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'white', doors: [door] });
+    doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + 1000,
+    });
+    bind('module-self');
+    expect(readAtlas()['module-a'].skin).toBe('white');
+
+    doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, skin: 'plain', updatedAt: Date.now() + 2000,
+    });
+    expect(readAtlas()['module-a'].skin).toBe('plain');
+  });
+
+  it("takes a newer build's copy whole but leaves a skin it does not know", () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'rusty', doors: [door] });
+    doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'RENAMED', doors: { n: { targetRoomId: 'module-nbr' } }, skin: 'chrome', updatedAt: Date.now() + 1000,
+    });
+    bind('module-self');
+    expect(readAtlas()['module-a'].name).toBe('RENAMED');
+    expect(readAtlas()['module-a'].skin).toBe('rusty');
+  });
+
+  it('refuses a copy whose skin is not a short name', () => {
+    doc.getMap('atlas').set('module-bad', {
+      roomId: 'module-bad', name: 'BAD', doors: { n: { targetRoomId: 'module-nbr' } },
+      skin: 'x'.repeat(200), updatedAt: Date.now() - 1000,
+    });
+    doc.getMap('atlas').set('module-bad2', {
+      roomId: 'module-bad2', name: 'BAD2', doors: { n: { targetRoomId: 'module-nbr' } },
+      skin: { evil: true }, updatedAt: Date.now() - 1000,
+    });
+    bind('module-self');
+    expect(readAtlas()['module-bad']).toBeUndefined();
+    expect(readAtlas()['module-bad2']).toBeUndefined();
+  });
+
+  it('a harvest that does not read the skin keeps what we knew', () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'white', doors: [] });
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [] });
+    expect(readAtlas()['module-a'].skin).toBe('white');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'riveted', doors: [] });
+    expect(readAtlas()['module-a'].skin).toBe('riveted');
+  });
+
+  it("adds the skin we know to an older client's copy that is as new as ours", () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', skin: 'rusty', doors: [{ doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' }] });
+    const ours = readAtlas()['module-a'];
+    doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: ours.lastSeen + 1000,
+    });
+    bind('module-self');
+    expect((doc.getMap('atlas').get('module-a') as { skin?: unknown }).skin).toBe('rusty');
+  });
+});
+
 describe("#231 P6b — a public room's seed carries no node cards (#272 review round 11)", () => {
   const card = (nodeId: string) => ({ nodeId, ck: 'Y2s=', kxPk: 'ab', issuedAt: 100, sig: 'ff' });
   const seedOf = (hints: unknown[]) => btoa(JSON.stringify({

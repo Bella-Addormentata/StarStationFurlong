@@ -105,6 +105,8 @@ import {
   writeWindowLayout, deleteWindowLayout, readAllWindowLayout, WINDOW_DEFAULT,
 } from './windowLayoutDoc';
 import { writeWallpaper, readAllWallpaper } from './wallpaperLayoutDoc';
+import { readHullSkin, subscribeExterior, writeHullSkin } from './exteriorDoc';
+import { HULL_SKIN_LABELS, hullSkinCanvas, stepHullSkin } from './hullSkin';
 import {
   AIR_HOCKEY_THEMES,
   AIR_HOCKEY_THEME_LABELS,
@@ -1533,8 +1535,11 @@ class RoomEditController {
       this.wallpaperEligible = true;
       this.showWallpaperButton();
     }
+    // 🎨 EDIT HULL also repaints the hull: the HULL SKIN row (hullSkin.ts),
+    // octagon-only like the wallpaper (the skin is painted on the octagon shell).
+    if (scope === 'hull' && OCTAGON_HULL) this.showHullSkinPanel();
     showHint(scope === 'hull'
-      ? 'HULL EDIT — drag tanks/engines onto the walls or each other · stacks cap at 3 · X removes · DONE EDITING (or ESC) exits'
+      ? `HULL EDIT — drag tanks/engines onto the walls or each other · stacks cap at 3 · X removes${OCTAGON_HULL ? ' · 🎨 ◀ ▶ repaints the hull' : ''} · DONE EDITING (or ESC) exits`
       : `EDIT MODE — click furniture / a door${OCTAGON_HULL ? ' / a window' : ''} to select · ＋ DOOR${OCTAGON_HULL ? ' / ＋ WINDOW / 🖼 WALLPAPER' : ''} · X removes · DONE EDITING (or ESC) exits`, 4000);
   }
 
@@ -1555,6 +1560,7 @@ class RoomEditController {
     this.hideAddDoorButton();
     this.hideAddWindowButton();
     this.hideWallpaperButton();
+    this.hideHullSkinPanel(); // 🎨
     this.disposeDoorGhost(); // 🚪 #28 S6b/ghost: no leaked preview after the session
     this.disposeWindowGhost(); // 🪟 #80 S4/ghost: ditto the window preview
     window.removeEventListener('mousemove', this.onMouseMove);
@@ -4372,6 +4378,119 @@ class RoomEditController {
     const next = WALLPAPER_PRESETS[(i + delta + WALLPAPER_PRESETS.length) % WALLPAPER_PRESETS.length];
     writeWallpaper(this.wallpaperSurface, next); // → world.reconcileWallpaper rebuilds
     this.syncWallpaperPanel();
+  }
+
+  // ── 🎨 HULL SKIN row (EDIT HULL scope, hullSkin.ts) ────────────────────────
+
+  private hullSkinPanelEl: HTMLDivElement | null = null;
+
+  /**
+   * 🎨 The HULL SKIN row: ◀ swatch + name ▶. A press repaints the module at
+   * once (writeHullSkin → the room doc → the station view, and every visitor's
+   * maps once the atlas carries it). The hull itself is seen from outside, so
+   * the swatch shows the plating here and zooming out shows the module.
+   */
+  private showHullSkinPanel(): void {
+    if (!this.hullSkinPanelEl) {
+      const panel = document.createElement('div');
+      panel.id = 'room-edit-hull-skin-panel';
+      panel.style.cssText = `
+        position: fixed;
+        top: 128px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        background: rgba(4, 8, 22, 0.94);
+        border: 1px solid rgba(62, 146, 184, 0.7);
+        border-radius: 8px;
+        font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+        color: #7fd4ff;
+        z-index: 4700;
+        white-space: nowrap;
+      `;
+      panel.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+      const mkArrow = (txt: string, delta: number): HTMLButtonElement => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = txt;
+        b.title = delta < 0 ? 'Previous hull skin' : 'Next hull skin';
+        b.style.cssText = `
+          background: rgba(62, 146, 184, 0.14);
+          border: 1px solid rgba(62, 146, 184, 0.55);
+          border-radius: 5px;
+          color: #7fd4ff;
+          font: inherit;
+          padding: 2px 8px;
+          cursor: pointer;
+        `;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          (e.currentTarget as HTMLButtonElement).blur();
+          this.cycleHullSkin(delta);
+        });
+        return b;
+      };
+      const tag = document.createElement('span');
+      tag.textContent = '🎨 HULL SKIN';
+      tag.style.cssText = 'opacity: 0.8;';
+      const swatch = document.createElement('canvas');
+      swatch.id = 'room-edit-hull-skin-swatch';
+      swatch.width = 96;
+      swatch.height = 64;
+      swatch.style.cssText = 'width: 48px; height: 32px; border: 1px solid rgba(62, 146, 184, 0.55); border-radius: 3px; image-rendering: pixelated;';
+      const label = document.createElement('span');
+      label.id = 'room-edit-hull-skin-label';
+      label.style.cssText = 'min-width: 112px; text-align: center;';
+      panel.append(tag, mkArrow('◀', -1), swatch, label, mkArrow('▶', 1));
+      document.body.appendChild(panel);
+      this.hullSkinPanelEl = panel;
+      // A repaint from elsewhere (the owner's other tab) moves the row too.
+      subscribeExterior(() => {
+        if (this.hullSkinPanelEl?.style.display !== 'none') this.syncHullSkinPanel();
+      });
+    }
+    this.hullSkinPanelEl.style.display = 'flex';
+    this.syncHullSkinPanel();
+  }
+
+  private hideHullSkinPanel(): void {
+    if (this.hullSkinPanelEl) this.hullSkinPanelEl.style.display = 'none';
+  }
+
+  private syncHullSkinPanel(): void {
+    const skin = readHullSkin();
+    const label = document.getElementById('room-edit-hull-skin-label');
+    if (label) label.textContent = HULL_SKIN_LABELS[skin];
+    const swatch = document.getElementById('room-edit-hull-skin-swatch') as HTMLCanvasElement | null;
+    const ctx = swatch?.getContext('2d');
+    if (!swatch || !ctx) return;
+    const art = hullSkinCanvas(skin);
+    if (art) {
+      // About 1.5 m × 1 m of plating: enough to show a seam and its rivets.
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(art, 0, 0, 96, 64, 0, 0, swatch.width, swatch.height);
+    } else {
+      ctx.fillStyle = '#3a4556'; // the plain shell's wall colour
+      ctx.fillRect(0, 0, swatch.width, swatch.height);
+    }
+  }
+
+  /** Step the hull's skin (wraps) and paint it on at once. */
+  private cycleHullSkin(delta: number): void {
+    // 🔒 Writes on every press, like the wallpaper's covering row: gated
+    // first so a refusal leaves the stored skin alone (mayWriteRoomDoc then
+    // exits, which hides this row).
+    if (!this.mayWriteRoomDoc()) return;
+    writeHullSkin(stepHullSkin(readHullSkin(), delta));
+    this.syncHullSkinPanel();
   }
 
   /** Reproject the label (above) + REMOVE button (below) every frame. */

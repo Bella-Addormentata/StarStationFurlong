@@ -321,6 +321,8 @@ export interface PeerDressParts {
 }
 import { buildOctagonHull, buildOctagonShell } from "./octagonHull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
+import { DEFAULT_HULL_SKIN } from "./hullSkin";
+import { readHullSkin, subscribeExterior } from "./exteriorDoc";
 import {
   readAllWindowLayout,
   subscribeWindowLayout,
@@ -498,6 +500,8 @@ export class World {
   /** 🚪 #159: what the live hull's door apertures were cut from (see
    *  hullDoorSignature) — lets a refresh skip an identical rebuild. */
   private octagonHullDoorSig = "";
+  /** 🎨 The hull skin the barrel was last built in (reconcileHullSkin). */
+  private octagonHullSkin = "";
   /** 🔭 cupolaSignature() when reconcileCupola last re-cut the room. */
   private cupolaSig = "";
   /** 🚪 #159: the apertures may be stale — the docking system said a frame
@@ -803,6 +807,8 @@ export class World {
     subscribeWindowLayout(() => this.reconcileWindowLayout());
     // 🖼️ #80 S6: rebuild the hull (wall coverings) when wallpaper changes.
     subscribeWallpaperLayout(() => this.reconcileWallpaper());
+    // 🎨 A new hull skin repaints the basement the iso view shows from outside.
+    subscribeExterior(() => this.reconcileHullSkin());
     // 🎨 #184: repaint air-hockey tables when their colour skins change.
     subscribeAirHockeyTheme(() => this.reconcileAirHockeyTheme());
 
@@ -1369,7 +1375,9 @@ export class World {
       this.collectWallpaper(),
       doorOpenings,
       readCupolaWalls(),
+      readHullSkin(), // 🎨 the basement below the floor is the module's outside
     );
+    this.octagonHullSkin = readHullSkin();
     this.octagonHullDoorSig = this.hullDoorSignature(doorOpenings);
     this.platformGroup.add(this.octagonHull.group);
     // 🪟 keep the window click-boxes in lock-step with the (re)built hull…
@@ -1468,7 +1476,7 @@ export class World {
       // view (translucent out a first-person window, solid or gone in iso).
       const shell = buildOctagonShell(
         half,
-        {},
+        { skin: pose.skin ?? DEFAULT_HULL_SKIN }, // 🎨 its own skin when gossiped
         {},
         pose.cupola ?? null, // 🔭 its cupola end walls, when gossiped
       );
@@ -1906,6 +1914,14 @@ export class World {
    * changes (paint / clear) — mirrors reconcileWindowLayout. The rebuild
    * re-reads collectWallpaper so each strip's material follows the doc.
    */
+  /** 🎨 Rebuild the barrel when the room's hull skin changed (the exterior
+   *  map also carries the roof slots, which the barrel does not draw). */
+  private reconcileHullSkin(): void {
+    if (!OCTAGON_HULL || !this.octagonHull) return;
+    if (readHullSkin() === this.octagonHullSkin) return;
+    this.addOctagonHull();
+  }
+
   private reconcileWallpaper(): void {
     this.applyFloorLook(); // 🖼️ issue 326: the room floor's covering (`deck`)
     if (!OCTAGON_HULL || !this.octagonHull) return;

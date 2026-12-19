@@ -38,6 +38,7 @@ import { isAcceptableDoorKey } from './doorsDoc';
 import { isDockChain, projectionPoseForDoor, projectionPoseFromWall } from './adapter';
 import { halfAlongWall } from './doorMatch';
 import { CUPOLA_WALLS, type CupolaWall } from './cupola';
+import { isHullSkinId, type HullSkinId } from './hullSkin';
 import { seedWithoutCards } from './network/roomCap';
 
 export interface AtlasDoor {
@@ -87,6 +88,10 @@ export interface AtlasEntry {
    *  known to have none; absent: not known (an older client's gossip, or a
    *  room never harvested), drawn plain. */
   cupola?: CupolaWall[];
+  /** 🎨 The module's hull skin (exteriorDoc readHullSkin), learned while we
+   *  were in it, so every map paints it. Absent: not known (an older client's
+   *  gossip, or a room never harvested), drawn in the default skin. */
+  skin?: HullSkinId;
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -563,6 +568,8 @@ export function harvestIntoAtlas(entry: {
   dims?: { cols: number; rows: number };
   /** 🔭 The room's cupola end walls; absent when unread (what we knew stands). */
   cupola?: readonly CupolaWall[];
+  /** 🎨 The room's hull skin; absent when unread (what we knew stands). */
+  skin?: HullSkinId;
   doors: Array<{
     doorId: string; targetSeed: string; segments?: ConnectorSegment[];
     farDoor?: string; farWall?: DoorWall; farLateral?: number; farYawDeg?: 0 | 45;
@@ -639,6 +646,7 @@ export function harvestIntoAtlas(entry: {
     seed: entry.seed ?? prior?.seed,
     dims: entry.dims ?? prior?.dims,
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
+    ...skinSpread(isHullSkinId(entry.skin) ? entry.skin : prior?.skin),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -701,6 +709,7 @@ export function dismantleInAtlas(roomId: string, at: number): void {
     name: prior?.name || 'Module',
     ...(prior?.dims ? { dims: prior.dims } : {}),
     ...cupolaSpread(prior?.cupola),
+    ...skinSpread(prior?.skin),
     doors: {},
     dismantledAt: at,
     dismantledHere: true,
@@ -823,6 +832,7 @@ export function seedAtlasDefaults(bundle: BundledAtlasEntry[]): number {
       seed: prior?.seed || b.seed,
       dims: prior?.dims ?? b.dims,
       ...cupolaSpread(prior?.cupola),
+      ...skinSpread(prior?.skin),
       doors,
       lastSeen: prior?.lastSeen ?? 0,
       // Deliberately no localSeenAt: bundled knowledge is second-hand.
@@ -1400,6 +1410,8 @@ export interface AtlasPose {
   dims?: { cols: number; rows: number };
   /** 🔭 Its cupola end walls, when known (AtlasEntry.cupola). */
   cupola?: CupolaWall[];
+  /** 🎨 Its hull skin, when known (AtlasEntry.skin). */
+  skin?: HullSkinId;
   x: number;
   z: number;
   rotY: number;
@@ -1506,6 +1518,7 @@ export function atlasPoses(
     seed: root.seed,
     dims: root.dims,
     ...cupolaSpread(root.cupola),
+    ...skinSpread(root.skin),
     x: 0, z: 0, rotY: 0, hops: 0,
   });
   const berths = opts.berths;
@@ -1533,6 +1546,7 @@ export function atlasPoses(
           seed: target?.seed ?? door.targetSeed,
           dims: target?.dims,
           ...cupolaSpread(target?.cupola),
+          ...skinSpread(target?.skin),
           x: wx,
           z: wz,
           rotY: from.rotY + local.rotY,
@@ -1559,6 +1573,7 @@ export function atlasPoses(
           seed: other.seed,
           dims: other.dims,
           ...cupolaSpread(other.cupola),
+          ...skinSpread(other.skin),
           x: from.x - (l.x * cos + l.z * sin),
           z: from.z - (-l.x * sin + l.z * cos),
           rotY,
@@ -1689,6 +1704,10 @@ interface SharedAtlasEntry {
    *  the module's outside. Sent whenever known, empty included, so a newer
    *  copy can say a cupola came off. */
   cupola?: CupolaWall[];
+  /** 🎨 The hull skin (AtlasEntry.skin). Public like the cupolas: it is the
+   *  module's outside. A string, not a HullSkinId: a skin a newer build added
+   *  must not get the whole copy refused; a reader keeps only skins it knows. */
+  skin?: string;
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -1756,6 +1775,8 @@ function isSharedAtlasEntry(value: unknown): value is SharedAtlasEntry {
     && (e.dims === undefined || isSaneDims(e.dims))
     // 🔭 Cupola walls feed the renderers too: a short list of wall names.
     && (e.cupola === undefined || isPlainCupola(e.cupola))
+    // 🎨 A skin is a short name; one this build does not know is dropped on read.
+    && (e.skin === undefined || (typeof e.skin === 'string' && e.skin.length <= MAX_SKIN_NAME))
     // ⚓🚦 Gates ride as plain door-keyed maps, bounded like `doors`, so an
     // oversized peer value never becomes `known` (and never gets stringified).
     && (e.gates === undefined || isPlainGates(e.gates))
@@ -1816,6 +1837,14 @@ function isPlainCupola(v: unknown): v is CupolaWall[] {
 function cleanCupola(walls: readonly CupolaWall[]): CupolaWall[] {
   const out = walls.filter((w, i) => CUPOLA_WALLS.includes(w) && walls.indexOf(w) === i).slice(0, 2);
   return out.length === 2 && out[0][0] !== out[1][0] ? [out[0]] : out;
+}
+
+/** 🎨 The longest skin name a gossiped copy may carry. */
+const MAX_SKIN_NAME = 32;
+
+/** `{ skin }` when the hull skin is known, else nothing. */
+function skinSpread(skin: HullSkinId | undefined): { skin?: HullSkinId } {
+  return skin !== undefined ? { skin } : {};
 }
 
 /** `{ cupola }` when the cupola walls are known (empty included), else nothing. */
@@ -1934,6 +1963,11 @@ function pullSharedAtlas(): void {
         prior.cupola = cleanCupola(value.cupola);
         changed = true;
       }
+      // 🎨 …and a hull skin likewise.
+      if (prior.skin === undefined && isHullSkinId(value.skin) && prior.dismantledAt === undefined) {
+        prior.skin = value.skin;
+        changed = true;
+      }
       continue;
     }
     const doors: Record<string, AtlasDoor> = {};
@@ -2003,6 +2037,8 @@ function pullSharedAtlas(): void {
       dims: value.dims ?? prior?.dims,
       // 🔭 Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
+      // 🎨 A newer copy's skin, when this build knows it; else what we knew.
+      ...skinSpread(isHullSkinId(value.skin) ? value.skin : prior?.skin),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
       // Access rides with the gates it belongs to: a publisher that sent
@@ -2130,11 +2166,14 @@ export function pushAtlasToDoc(): void {
         const owned = known.dismantledAt === undefined && owner !== undefined && !sameOwner(owner, docOwner);
         // 🔭 …and so do cupola walls we know and that copy lacks.
         const domed = known.dismantledAt === undefined && known.cupola === undefined && entry.cupola !== undefined;
-        if (flagged || owned || domed) {
+        // 🎨 …and a hull skin likewise.
+        const skinned = known.dismantledAt === undefined && known.skin === undefined && entry.skin !== undefined;
+        if (flagged || owned || domed || skinned) {
           sharedMap!.set(entry.roomId, {
             ...(flagged ?? known),
             ...(owned ? { owner } : {}),
             ...(domed ? cupolaSpread(entry.cupola) : {}),
+            ...(skinned ? skinSpread(entry.skin) : {}),
             updatedAt: Math.min(known.updatedAt + 1, Date.now() + MAX_GOSSIP_SKEW_MS),
           });
         }
@@ -2175,6 +2214,8 @@ export function pushAtlasToDoc(): void {
         ...(!onlyGates && entry.dims ? { dims: entry.dims } : {}),
         // 🔭 Cupolas travel with the size, so every atlas map draws them.
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
+        // 🎨 …and so does the hull skin (a copy that keeps its own keeps its skin).
+        ...(onlyGates ? (known!.skin !== undefined ? { skin: known!.skin } : {}) : skinSpread(entry.skin)),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),

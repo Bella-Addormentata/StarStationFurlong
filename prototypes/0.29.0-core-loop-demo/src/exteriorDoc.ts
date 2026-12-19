@@ -6,9 +6,14 @@
  * `{ kind: 'solar' }`. Same discipline as furnitureDoc: rebind per join,
  * owner-gated writes (UI side), shape-checked reads, observers drive the
  * exterior-view rebuild. More kinds (antennas, dishes, radiators) later.
+ *
+ * 🎨 The same map holds the module's HULL SKIN under the key `skin` (a
+ * hullSkin.ts id). It is not a roof slot, so readExterior and an older build
+ * never see it. No record: the module wears DEFAULT_HULL_SKIN.
  */
 
 import * as Y from 'yjs';
+import { DEFAULT_HULL_SKIN, isHullSkinId, type HullSkinId } from './hullSkin';
 
 export type ExteriorKind = 'solar';
 export const EXTERIOR_SLOTS = ['0', '1', '2', '3'] as const;
@@ -71,5 +76,26 @@ export function writeExteriorSlot(slot: string, record: ExteriorRecord | null): 
   boundDoc!.transact(() => {
     if (record) exteriorMap!.set(slot, record);
     else exteriorMap!.delete(slot);
+  });
+}
+
+/** 🎨 The hull skin's key in the `exterior` map (beside the roof slots). */
+const SKIN_KEY = 'skin';
+
+/** 🎨 The skin this module wears: its record, else the default. A malformed
+ *  or unknown value (a peer's junk, or a newer build's skin) reads as the
+ *  default too. */
+export function readHullSkin(): HullSkinId {
+  if (!docAlive()) return DEFAULT_HULL_SKIN;
+  const v = exteriorMap!.get(SKIN_KEY);
+  return isHullSkinId(v) ? v : DEFAULT_HULL_SKIN;
+}
+
+/** 🎨 Owner UI (EDIT HULL): paint the hull. Stored even when it is the
+ *  default, so the choice stands if the default ever changes. */
+export function writeHullSkin(skin: HullSkinId): void {
+  if (!docAlive() || !isHullSkinId(skin)) return;
+  boundDoc!.transact(() => {
+    exteriorMap!.set(SKIN_KEY, skin);
   });
 }

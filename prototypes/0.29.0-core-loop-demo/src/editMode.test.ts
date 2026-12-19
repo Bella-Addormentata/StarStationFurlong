@@ -107,6 +107,7 @@ const WRITERS = [
   'writeWindowLayout', 'deleteWindowLayout', // windowLayoutDoc
   'writeWallpaper', // wallpaperLayoutDoc
   'writeAirHockeyTheme', // airHockeyThemeDoc
+  'writeHullSkin', // exteriorDoc (🎨 the EDIT HULL skin row)
   // The one entry that is NOT a shared-doc write, listed so the exception is
   // visible rather than inferred from the name: addToRoomInventory ends at
   // localStorage.setItem plus a window event (roomInventory.ts:83-96), so no
@@ -3261,6 +3262,7 @@ opened no unit on it, so everything it does is credited to this one's gate`);
         'writeWindowLayout'],
       './wallpaperLayoutDoc': ['readAllWallpaper', 'writeWallpaper'],
       './airHockeyThemeDoc': ['readAirHockeyTheme', 'writeAirHockeyTheme'],
+      './exteriorDoc': ['readHullSkin', 'subscribeExterior', 'writeHullSkin'],
       './furnitureDoc': ['deleteFurnitureItem', 'writeFurnitureItem'],
       './roomInventory': ['activeRoomId', 'addToRoomInventory'],
       './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'readCupolaWalls',
