@@ -47,6 +47,8 @@ export class CallFox {
   private scene: THREE.Scene | null = null;
   private rig: VoxelCharacter | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
+  private readonly head1 = new THREE.Vector3();
+  private framedSize = 0;
   private dressed = '';
   private phone = false;
   private gone = false;
@@ -83,15 +85,24 @@ export class CallFox {
     const rig = new VoxelCharacter(scene);
     rig.setState('idle', 0);
     rig.update();
-    const head = rig.headWorldPosition(new THREE.Vector3());
-    // Head and shoulders: the skull a little above the middle.
-    const camera = new THREE.PerspectiveCamera(26, RW / RH, 0.1, 50);
-    camera.position.set(0, head.y + 0.15, head.z + 3.9);
-    camera.lookAt(0, head.y - 0.05, head.z);
+    // Where the head is on a fox of size 1 (the rig scales from its feet).
+    this.head1.copy(rig.headWorldPosition(new THREE.Vector3())).divideScalar(Math.max(0.01, rig.getDrawnSize()));
     this.scene = scene;
     this.rig = rig;
-    this.camera = camera;
+    this.camera = new THREE.PerspectiveCamera(26, RW / RH, 0.1, 50);
+    this.frameHead();
     return true;
+  }
+
+  /** Head and shoulders, the skull a little above the middle, whatever the
+   *  fox's size (a TINY fox and a TALL one fill the picture alike). */
+  private frameHead(): void {
+    const s = this.rig!.getDrawnSize();
+    if (s === this.framedSize) return;
+    this.framedSize = s;
+    const h = this.head1;
+    this.camera!.position.set(0, (h.y + 0.2) * s, (h.z + 4.6) * s);
+    this.camera!.lookAt(0, (h.y + 0.02) * s, h.z * s);
   }
 
   /** Dress the fox: its look (six numbers, callCore.ts) and outfit id. */
@@ -121,6 +132,7 @@ export class CallFox {
     }
     rig.update();
     rig.masterGroup.rotation.y = 0;
+    this.frameHead();
     gl.render(this.scene!, this.camera!);
     const g = this.gctx;
     g.save();

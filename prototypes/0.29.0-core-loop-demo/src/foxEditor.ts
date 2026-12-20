@@ -70,6 +70,36 @@ export function openFoxEditor(): void {
   back.append(panel);
   document.body.append(back);
 
+  // Keys: Esc and Tab are the menu's wherever focus is (the desk and other
+  // windows listen early, on the window, and leave Esc to it while it is
+  // up); any other key goes to the menu's own controls and no further, so
+  // the game's keys (Tab is the phone, letters walk) stay out of it.
+  const onWindowKey = (e: KeyboardEvent) => {
+    if (!chooser) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close(false);
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const stops: HTMLElement[] = [...chooser.tabStops(), save, cancel];
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const to = at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[to]?.focus();
+      return;
+    }
+    if (!back.contains(e.target as Node)) {
+      // Focus wandered off the menu: bring it back, and keep the key from the game.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      chooser.focus();
+    }
+  };
+  const stopHere = (e: KeyboardEvent) => e.stopPropagation();
+
   const close = (keep: boolean) => {
     if (!chooser) return;
     if (keep) host?.applyLook(chooser.look());
@@ -77,6 +107,7 @@ export function openFoxEditor(): void {
       saveVoice(voiceAtOpen);
       host?.voicePicked(voiceAtOpen);
     }
+    window.removeEventListener('keydown', onWindowKey, true);
     chooser.dispose();
     chooser = null;
     back.remove();
@@ -87,23 +118,9 @@ export function openFoxEditor(): void {
   back.addEventListener('click', (e) => {
     if (e.target === back) close(false);
   });
-  // The game's own keys (Tab is the phone, letters walk) stay out of it.
-  back.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close(false);
-      return;
-    }
-    if (e.key === 'Tab' && chooser) {
-      e.preventDefault();
-      const stops: HTMLElement[] = [...chooser.tabStops(), save, cancel];
-      const at = stops.indexOf(document.activeElement as HTMLElement);
-      const to = at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
-      stops[to]?.focus();
-    }
-  });
-  back.addEventListener('keyup', (e) => e.stopPropagation());
+  window.addEventListener('keydown', onWindowKey, true);
+  back.addEventListener('keydown', stopHere);
+  back.addEventListener('keyup', stopHere);
   open = { close: () => close(false) };
   chooser.focus();
 }

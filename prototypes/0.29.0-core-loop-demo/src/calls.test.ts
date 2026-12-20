@@ -330,8 +330,15 @@ describe('ending', () => {
     expect(owl.calls.missedCount()).toBe(1);
     expect(owl.calls.log()[0]).toMatchObject({ way: 'missed', with: [{ pub: fox.pub, name: 'Fox' }] });
     expect(fox.calls.log()[0]).toMatchObject({ way: 'out', secs: 0 });
+    let told = 0;
+    const off = owl.calls.onChange(() => told++);
     owl.calls.markLogSeen();
     expect(owl.calls.missedCount()).toBe(0);
+    expect(told).toBe(1);
+    // Seen again, nothing new: no one is told (a screen that marks it as it draws is not redrawn).
+    owl.calls.markLogSeen();
+    expect(told).toBe(1);
+    off();
   });
 
   it('the caller giving up stops the ring at once', async () => {

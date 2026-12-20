@@ -1094,12 +1094,15 @@ export class Calls {
   }
 
   markLogSeen(): void {
+    const had = this.missedCount();
     try {
       this.deps.store?.setItem(LOG_SEEN_KEY, String(this.now()));
     } catch {
       /* this session only */
     }
-    this.tell();
+    // Only a change is news: a screen that marks the log seen as it draws
+    // is not drawn again for nothing.
+    if (had) this.tell();
   }
 }
 

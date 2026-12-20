@@ -21,7 +21,7 @@ import { NEUTRAL_POSE, idleBlink, mouthFromLoudness, talkTime, type FacePose } f
 import { CallFox } from './callFox';
 import { callMedia } from './callMedia';
 import { callSound, soundSupported } from './callAudio';
-import { openFoxEditor } from './foxEditor';
+import { closeFoxEditor, openFoxEditor } from './foxEditor';
 import { VOICES, loadVoice } from './voiceChange';
 import { getCalls, type CallPeerView, type CallView } from './calls';
 import { isBlocked } from './chatRooms';
@@ -219,7 +219,8 @@ export function paintCallOnTube(ctx: CrtScreenSurface, rect: { x: number; y: num
     return;
   }
   c.frame();
-  const far = c.view()!.peers.find((p) => p.state === 'here') ?? v.peers[0];
+  const now = c.view() ?? v;
+  const far = now.peers.find((p) => p.state === 'here') ?? now.peers[0];
   const ph = Math.min(rect.h - 14, Math.floor(((rect.w - 4) * 3) / 4));
   const pw = Math.floor((ph * 4) / 3);
   const px = rect.x + Math.floor((rect.w - pw) / 2);
@@ -232,9 +233,9 @@ export function paintCallOnTube(ctx: CrtScreenSurface, rect: { x: number; y: num
     screenFox.draw(far.pose);
     ctx.drawImage(screenFox.canvas, px, py, pw, ph);
   }
-  const more = v.peers.filter((p) => p !== far && p.state === 'here').length;
-  const time = v.phase === 'live' && v.liveAt ? ` ${talkTime((Date.now() - v.liveAt) / 1000)}` : '';
-  const text = far ? `${far.name.toUpperCase()}${more ? ` +${more}` : ''} · ${peerWord(far, v.phase)}${time}` : 'CALL';
+  const more = now.peers.filter((p) => p.pub !== far?.pub && p.state === 'here').length;
+  const time = now.phase === 'live' && now.liveAt ? ` ${talkTime((Date.now() - now.liveAt) / 1000)}` : '';
+  const text = far ? `${far.name.toUpperCase()}${more ? ` +${more}` : ''} · ${peerWord(far, now.phase)}${time}` : 'CALL';
   drawPixelText(ctx, fitPixelText(text, cols), left, py + ph + 2, AMBER.hot);
 }
 
@@ -256,6 +257,8 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
   windowsUp++;
   tellWindow();
   let gone = false;
+  /** RECENT CALLS was on screen (its missed calls are seen when the window goes). */
+  let logShown = false;
   let wrap: HTMLDivElement | null = null;
   const selfFox = new CallFox();
   const farFoxes = new Map<string, CallFox>();
@@ -480,7 +483,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       const recent = recentRows();
       if (recent) {
         col.append(el('div', 'crtv-rule'), el('div', 'crtd-p', `RECENT CALLS${(c?.missedCount() ?? 0) ? ` · ${c!.missedCount()} MISSED` : ''}`), recent);
-        c?.markLogSeen();
+        logShown = true;
       }
       if (webcam) col.append(button('▾ DESK: PUT THE WEBCAM AWAY OR MOVE IT', 'away', () => {
         stopCamera();
@@ -606,6 +609,10 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       unsubContacts();
       if (drawTimer) clearInterval(drawTimer);
       drawTimer = null;
+      // The fox menu is this window's: it goes with it, unsaved.
+      closeFoxEditor();
+      // The missed calls the window listed count as seen once it goes.
+      if (logShown) getCalls()?.markLogSeen();
       stopCamera();
       tube.main = null;
       wrap?.remove();

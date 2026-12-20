@@ -52,6 +52,7 @@ import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
 import { mountCrtChat, paintChatOnTube, type CrtChatApp } from './crtChatApp';
 import { mountCrtVideo, paintCallOnTube, paintVideoOnTube, type CrtVideoApp } from './crtVideoApp';
+import { foxEditorOpen } from './foxEditor';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
 import { deskHasWebcam, mayChangeDeskGear, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
@@ -487,6 +488,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
    *  than PHONE LINK goes back to it; otherwise the desk lets go as usual. */
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || !root) return;
+    // YOUR FOX AND VOICE (VIDEO CHAT) is up: its Esc closes it alone.
+    if (foxEditorOpen()) return;
     const target = e.target as HTMLElement | null;
     if (target && isFormFieldTarget(target)) return;
     // The DRAWER view: Esc puts back what is in hand, then goes back to the screen.
