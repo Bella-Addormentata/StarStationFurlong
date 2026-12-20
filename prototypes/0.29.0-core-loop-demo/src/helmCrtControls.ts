@@ -22,7 +22,7 @@
 import type { GoggleHudData } from './goggleHud';
 import { fuelGauge, hudPeriod, hudRange, hudSpeed, modeLabel, statusLines } from './goggleHud';
 import { readCockpitFigures } from './flightGoggles';
-import { setScreenStick, stickKeysTaken } from './freeFlightStick';
+import { onScreenStickDropped, setScreenStick, stickKeysTaken } from './freeFlightStick';
 import type { StickInput } from './freeFlight';
 
 /** The helm's own controls the cockpit shows, in order: the selector in the
@@ -182,6 +182,8 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
     setScreenStick(null);
   };
   window.addEventListener('blur', dropPad);
+  // The stick let go by itself (an overlay stood it aside, say): so do we.
+  const offStickDrop = onScreenStickDropped(dropPad);
 
   // ── The station's trim pad: one press, one burn ──
   const trimBtns = new Map<string, HTMLButtonElement>();
@@ -319,6 +321,7 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
     unmount() {
       watch.disconnect();
       window.removeEventListener('blur', dropPad);
+      offStickDrop();
       heldPad.clear();
       setScreenStick(null);
       wrap.remove();

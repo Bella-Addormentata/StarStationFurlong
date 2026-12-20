@@ -157,15 +157,38 @@ describe('the PIN', () => {
     const doc = new Y.Doc();
     bindFlightComputerDoc(doc, 'room-a');
     const m = doc.getMap('flightComputer');
-    m.set('pin', { salt: 'AAAA', hash: 'AAAA', iter: 50_000_000, t: 1 });
+    const salt = btoa('\0'.repeat(16));
+    const hash = btoa('\0'.repeat(32)); // PBKDF2-SHA256's 256 bits
+    m.set('pin', { salt, hash, iter: 50_000_000, t: 1 });
     expect(readPinRecord()).toBeNull();
-    m.set('pin', { salt: 'not base64!', hash: 'AAAA', iter: 2_000, t: 1 });
+    m.set('pin', { salt: 'not base64!', hash, iter: 2_000, t: 1 });
     expect(readPinRecord()).toBeNull();
-    m.set('pin', { salt: 'AAAA', hash: 'AAAA', iter: 2_000, t: 1 });
-    expect(readPinRecord()).toEqual({ salt: 'AAAA', hash: 'AAAA', iter: 2_000, t: 1 });
+    m.set('pin', { salt, hash, iter: 2_000, t: 1 });
+    expect(readPinRecord()).toEqual({ salt, hash, iter: 2_000, t: 1 });
+    expect(pinIsSet()).toBe(true);
     // A time no Date can hold reads as none (LOCK prints the date).
-    m.set('pin', { salt: 'AAAA', hash: 'AAAA', iter: 2_000, t: 1e20 });
+    m.set('pin', { salt, hash, iter: 2_000, t: 1e20 });
     expect(readPinRecord()?.t).toBe(0);
+  });
+
+  it("reads a record no PIN could open as no PIN, so it can't lock visitors out (Copilot's review of #486)", () => {
+    const doc = new Y.Doc();
+    bindFlightComputerDoc(doc, 'room-a');
+    const m = doc.getMap('flightComputer');
+    const salt = btoa('\0'.repeat(16));
+    const hash = btoa('\0'.repeat(32));
+    for (const bad of [
+      { salt: 'A', hash }, // matches the base64 shape but won't decode
+      { salt, hash: 'A' },
+      { salt, hash: 'AAAA' }, // 3 bytes: never PBKDF2-SHA256's 32
+      { salt, hash: btoa('\0'.repeat(31)) },
+      { salt, hash: btoa('\0'.repeat(33)) },
+      { salt: btoa('\0'.repeat(4)), hash }, // too short a salt
+    ]) {
+      m.set('pin', { ...bad, iter: 2_000, t: 1 });
+      expect(readPinRecord()).toBeNull();
+      expect(pinIsSet()).toBe(false);
+    }
   });
 });
 

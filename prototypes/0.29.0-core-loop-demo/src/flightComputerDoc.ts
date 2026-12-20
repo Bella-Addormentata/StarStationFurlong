@@ -186,6 +186,17 @@ export function setHelmCrt(itemId: string, on: boolean): string | null {
 }
 
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** The shortest salt a record may carry (this game writes SALT_BYTES). */
+const MIN_SALT_BYTES = 8;
+
+/** How many bytes a base64 string decodes to, or null if it doesn't. */
+function b64Bytes(s: string): number | null {
+  try {
+    return atob(s).length;
+  } catch {
+    return null;
+  }
+}
 
 /** The room's PIN record, if one is set and well formed. */
 export function readPinRecord(): PinRecord | null {
@@ -195,6 +206,11 @@ export function readPinRecord(): PinRecord | null {
   const r = rec as Partial<Record<keyof PinRecord, unknown>>;
   if (typeof r.salt !== 'string' || typeof r.hash !== 'string' || !B64.test(r.salt) || !B64.test(r.hash)) return null;
   if (r.salt.length > 64 || r.hash.length > 128) return null;
+  // Bytes a PIN check could use: a salt it can decode, and a hash the size
+  // of PBKDF2's result. Anything else would lock visitors out of a login no
+  // PIN can open, so it reads as no PIN at all.
+  const saltBytes = b64Bytes(r.salt);
+  if (saltBytes === null || saltBytes < MIN_SALT_BYTES || b64Bytes(r.hash) !== HASH_BITS / 8) return null;
   // A peer can't make this game spin for minutes on a PIN check.
   if (typeof r.iter !== 'number' || !Number.isInteger(r.iter) || r.iter < 1_000 || r.iter > 1_000_000) return null;
   // A time a Date can hold (±8.64e15 ms), else none: LOCK prints it.
