@@ -201,4 +201,12 @@ describe("the helm's own DOCK for a player the helm lets fly (a flight computer'
     expect((await docking.redockPortAnswer('north', { pilot: true })).ok).toBe(false);
     expect(classifyDockPort(readDoor('north')).kind).toBe('undocked');
   });
+
+  it("lists the port as the pilot's to operate in the helm's view only (its buttons and DEPART's checks)", () => {
+    const north = (opts?: { pilot?: boolean }) => docking.listDockPorts(opts).find((p) => p.doorId === 'north');
+    expect(north()?.canOperate).toBe(false); // the door panel's view stays the builders'
+    expect(north({ pilot: true })?.canOperate).toBe(true);
+    pilot = false;
+    expect(north({ pilot: true })?.canOperate).toBe(false);
+  });
 });

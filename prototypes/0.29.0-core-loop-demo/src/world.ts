@@ -7399,7 +7399,8 @@ export class World {
         createHelmUI(
           ds
             ? {
-                ports: () => ds.listDockPorts(),
+                // 🖥 Helm mode, the ports' rights included (canOperate).
+                ports: () => ds.listDockPorts({ pilot: true }),
                 connected: () => ds.connectedModules(),
                 subscribe: (cb) => ds.onDockChange(cb),
                 // 🖥 Helm mode: a player the helm lets fly (the owner, or the

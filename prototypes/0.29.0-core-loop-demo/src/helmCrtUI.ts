@@ -729,6 +729,15 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     if (!root) return;
     // The goggles over the screen have the keys (Esc takes them off).
     if (gogglesWorn()) return;
+    // Locked, Esc steps back from the helm, wherever focus sits: a phone
+    // opened on the way here stays active behind the login (it can't dock),
+    // and would otherwise take the Esc, from a text field of its own too.
+    if (!open && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      leave();
+      return;
+    }
     const target = e.target as HTMLElement | null;
     // A text field keeps its keys; a select (FLIGHT CONTROLS' destination)
     // keeps only ↑ ↓, so the app keys and Esc still work from it.

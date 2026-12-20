@@ -3868,10 +3868,13 @@ async function joinRoomAtEpoch(
       completeArrival(
         ds
           ? {
-              ports: () => ds.listDockPorts(),
-              undock: (doorId) => ds.undockPort(doorId),
+              // 🖥 Helm mode, as at the helm: this runs only in the pilot's
+              // game (isLocalHelmPilot above), so a PIN pilot who closed the
+              // helm still docks on arrival at a port only the owner may use.
+              ports: () => ds.listDockPorts({ pilot: true }),
+              undock: (doorId) => ds.undockPort(doorId, { pilot: true }),
               // 🚏 A5: the DOCK's answer (docked, or why not), not a bare boolean.
-              dock: (doorId) => ds.redockPortAnswer(doorId),
+              dock: (doorId) => ds.redockPortAnswer(doorId, { pilot: true }),
             }
           : null,
         { onSettled: note, onProgress: note },
