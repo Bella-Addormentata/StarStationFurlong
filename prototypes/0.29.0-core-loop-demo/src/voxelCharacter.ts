@@ -54,6 +54,19 @@
 
 import * as THREE from 'three';
 import { tintFur, type OutfitDef, type PaletteRole, type AccessoryKind } from './outfits';
+
+/** 📞 A face from a call (callCore.ts FacePose's drawn part): head angles in
+ *  degrees, the rest 0..1 (brow -1..1). */
+export interface CallFace {
+  yaw: number;
+  pitch: number;
+  roll: number;
+  eyeL: number;
+  eyeR: number;
+  brow: number;
+  mouth: number;
+  smile: number;
+}
 import type { EyeShape, FoxLookParts } from './foxLook';
 import { vatPallorHex } from './vatGauge';
 
@@ -511,6 +524,13 @@ export class VoxelCharacter {
   private faceCanvas: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture } | null = null;
   /** The face as last drawn: shape and colours. */
   private faceDrawn = { shape: 'round' as EyeShape, eye: '#2f5fa8', sheen: '#4a80c8' };
+  /** 📞 How open each eye and how raised the brows were last drawn on the
+   *  face decal (a call's face, setCallFace); null: the face as built. */
+  private faceOpenDrawn: { l: number; r: number; brow: number } | null = null;
+  /** 📞 A call's face: while set it drives the head and the face. */
+  private callFace: CallFace | null = null;
+  /** 📞 The open mouth under the smile arc (only a call's face opens it). */
+  private mouthOpen: THREE.Mesh | null = null;
   /** The whole drawing's size, from its feet (applied with the squish). */
   private size = 1;
   /** The size it is drawn at now: `size`, but the fox as first drawn while
@@ -746,6 +766,18 @@ export class VoxelCharacter {
     const fang = new THREE.Mesh(fangGeo, fangMat);
     fang.position.set(-0.055, 0.165, 0.577);   // hangs from the smile arc
     this.head.add(fang);
+
+    // 📞 The open mouth: a dark oval tucked under the smile arc, shut (and
+    // hidden) until a call's face opens it with the player's own mouth.
+    const openGeo = new THREE.CircleGeometry(0.068, 24);
+    const openMat = new THREE.MeshBasicMaterial({ color: 0x3a1f22, side: THREE.DoubleSide });
+    const mouthOpen = new THREE.Mesh(openGeo, openMat);
+    mouthOpen.position.set(0, 0.168, 0.588);
+    mouthOpen.scale.set(1, 0.2, 1);
+    mouthOpen.visible = false;
+    mouthOpen.renderOrder = 6;
+    this.head.add(mouthOpen);
+    this.mouthOpen = mouthOpen;
 
     // ── FACE DECAL (canvas-drawn 2D eyes + brows) ────────────────────────
     // The eyes and eyebrows are painted onto a canvas texture on a flat
@@ -1062,7 +1094,7 @@ export class VoxelCharacter {
    * call at the checkpoint: the fox colorway's BLUE; the sheet's charcoal
    * was '#35333a'/'#4a4852'). Draws into 512-space (the canvas is 2x).
    */
-  private _drawFace(shape: EyeShape, eye: string, sheen: string): void {
+  private _drawFace(shape: EyeShape, eye: string, sheen: string, open: { l: number; r: number; brow: number } | null = this.faceOpenDrawn): void {
     if (!this.faceCanvas) return;
     const { ctx } = this.faceCanvas;
     const SIZE = 512;
@@ -1082,7 +1114,20 @@ export class VoxelCharacter {
     // Positioned in the upper-middle so the muzzle/mouth 3D geometry
     // occupies the lower face.
     const drawEye = (cx: number, cy: number, side: -1 | 1) => {
-      if (shape === 'happy') {
+      // 📞 A call's face: how open this eye is (the canvas's left eye is the
+      // fox's own right one) and where the brow sits.
+      const o = open ? (side < 0 ? open.r : open.l) : 1;
+      const browUp = open ? open.brow * 16 : 0;
+      const browIn = open && open.brow < 0 ? -open.brow * 10 : 0;
+      if (shape !== 'happy' && o < 0.16) {
+        // Shut: a soft downward lash line where the eye was.
+        ctx.strokeStyle = EYE;
+        ctx.lineWidth = 16;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 20, 62, Math.PI * 0.2, Math.PI * 0.8);
+        ctx.stroke();
+      } else if (shape === 'happy') {
         // Closed, smiling: an upturned arc in the eye colour.
         ctx.strokeStyle = EYE;
         ctx.lineWidth = 20;
@@ -1091,11 +1136,13 @@ export class VoxelCharacter {
         ctx.arc(cx, cy + 30, 58, Math.PI * 1.16, Math.PI * 1.84);
         ctx.stroke();
       } else {
-        // 'sleepy' draws the round eye under a lowered lid.
+        // 'sleepy' draws the round eye under a lowered lid; a call's face
+        // lowers a lid as far as the player's own eye closes.
         ctx.save();
-        if (shape === 'sleepy') {
+        const lidTop = Math.max(shape === 'sleepy' ? cy - 22 : -Infinity, o < 1 ? cy - 92 * k.h + (1 - o) * 150 * k.h : -Infinity);
+        if (lidTop > -Infinity) {
           ctx.beginPath();
-          ctx.rect(cx - 120, cy - 22, 240, 240);
+          ctx.rect(cx - 120, lidTop, 240, 240);
           ctx.clip();
         }
         // Eye body — tall dark oval
@@ -1126,14 +1173,15 @@ export class VoxelCharacter {
         ctx.fill();
         ctx.restore();
 
-        if (shape === 'sleepy') {
+        if (lidTop > -Infinity) {
           // The lid: a soft line across the top of what shows.
+          const ly = lidTop + 4;
           ctx.strokeStyle = BROW;
           ctx.lineWidth = 10;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(cx - 66, cy - 18);
-          ctx.quadraticCurveTo(cx, cy - 30, cx + 66, cy - 18);
+          ctx.moveTo(cx - 66, ly);
+          ctx.quadraticCurveTo(cx, ly - 12, cx + 66, ly);
           ctx.stroke();
         }
       }
@@ -1145,8 +1193,8 @@ export class VoxelCharacter {
       ctx.lineWidth = 9;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(cx - side * 40, cy - 104 + k.brow);
-      ctx.quadraticCurveTo(cx, cy - 120 + k.brow, cx + side * 34, cy - 100 + k.brow);
+      ctx.moveTo(cx - side * 40, cy - 104 + k.brow - browUp + browIn);
+      ctx.quadraticCurveTo(cx, cy - 120 + k.brow - browUp, cx + side * 34, cy - 100 + k.brow - browUp);
       ctx.stroke();
     };
     // Two eyes with a WIDE nose-bridge gap — the sheet spaces the eyes
@@ -2027,6 +2075,42 @@ export class VoxelCharacter {
     this.drinkHold = raise;
   }
 
+  /** 📞 On a phone call: a small phone held to the ear, the paw raised. */
+  private phoneToEar: THREE.Group | null = null;
+
+  public setPhoneToEar(on: boolean): void {
+    if (on === !!this.phoneToEar) return;
+    if (!on) {
+      const g = this.phoneToEar!;
+      this.head.remove(g);
+      g.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+      });
+      this.phoneToEar = null;
+      return;
+    }
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.2), new THREE.MeshToonMaterial({ color: 0xc8ccd6 }));
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.3, 0.15), new THREE.MeshBasicMaterial({ color: 0x9be7ff }));
+    screen.position.x = 0.045;
+    g.add(body, screen);
+    g.position.set(0.68, 0.36, 0.12);
+    g.rotation.set(0, 0.25, -0.3);
+    this.head.add(g);
+    this.phoneToEar = g;
+  }
+
+  /** 📞 Where the middle of the skull is in the world (a call's portrait
+   *  frames it). */
+  public headWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    this.head.updateWorldMatrix(true, false);
+    return this.head.localToWorld(out.set(0, 0.42, 0));
+  }
+
   /** Current animation state (read-only — follow-the-coach gates on 'idle'). */
   public getState(): CharacterState {
     return this.currentState;
@@ -2170,6 +2254,7 @@ export class VoxelCharacter {
         : 0;
     this.head.rotation.x = THREE.MathUtils.lerp(this.head.rotation.x, headLifeX, lerpSpeed);
     this.head.rotation.z = THREE.MathUtils.lerp(this.head.rotation.z, headLifeZ, lerpSpeed);
+    if (this.callFace) this._applyCallHead(this.callFace);
 
     // 🏋️ Follow-the-coach (#77) — mirrors the coach's demo while the fox is
     // simply standing; any other state (walk/sit/swim) ignores the pose, so
@@ -2193,7 +2278,11 @@ export class VoxelCharacter {
     // 🍹 Drink in the right paw (waiter-bot serve) — OVERRIDES the state arm
     // pose: reaches forward to take the glass, curls up to the muzzle on each
     // sip. Applied after the limb branch so every state converges to it.
-    if (this.drinkHold !== null) {
+    if (this.phoneToEar) {
+      // 📞 The paw up at the ear, holding the phone there.
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -2.5, Math.min(14 * delta, 1));
+      this.rightArm.rotation.z = THREE.MathUtils.lerp(this.rightArm.rotation.z, 0.35, Math.min(14 * delta, 1));
+    } else if (this.drinkHold !== null) {
       const target = -(0.9 + this.drinkHold * 1.3);
       this.rightArm.rotation.x = THREE.MathUtils.lerp(
         this.rightArm.rotation.x,
@@ -2209,7 +2298,8 @@ export class VoxelCharacter {
       : Math.pow(Math.max(0, Math.sin(time * 2.7)), 20);
     const smileTarget = this.currentState === 'walk' ? 1.0 : 0.65;
     this.smileAmount = THREE.MathUtils.lerp(this.smileAmount, smileTarget, 8 * delta);
-    this._updateFaceRig(blinkPulse, this.smileAmount);
+    if (this.callFace) this._applyCallFace(this.callFace);
+    else this._updateFaceRig(blinkPulse, this.smileAmount);
 
     // Breathing — subtle vertical scale on chest
     if (this.chest) {
@@ -2258,6 +2348,55 @@ export class VoxelCharacter {
 
     this.mouth.scale.x = 1.0 + smile * 0.7;
     this.mouth.position.y = 0.215 + smile * 0.015;  // 0.215 = smile-arc build Y
+  }
+
+  /**
+   * 📞 Drive the head and the face from a call (calls.ts: the player's own
+   * face and voice, far away), or give them back to the fox's own blink and
+   * smile with null. Applied at once, and again by every update().
+   */
+  setCallFace(face: CallFace | null): void {
+    this.callFace = face ? { ...face } : null;
+    if (face) {
+      this._applyCallHead(face);
+      this._applyCallFace(face);
+    } else {
+      if (this.mouthOpen) this.mouthOpen.visible = false;
+      if (this.faceOpenDrawn) {
+        this.faceOpenDrawn = null;
+        this._drawFace(this.faceDrawn.shape, this.faceDrawn.eye, this.faceDrawn.sheen, null);
+      }
+    }
+  }
+
+  private _applyCallHead(f: CallFace): void {
+    const lim = (deg: number) => THREE.MathUtils.degToRad(Math.max(-40, Math.min(40, Number.isFinite(deg) ? deg : 0)));
+    // Yaw + turns toward the viewer's right (the fox's own left), pitch +
+    // looks up, roll + tips clockwise as the viewer sees it.
+    this.head.rotation.set(-lim(f.pitch), lim(f.yaw), -lim(f.roll));
+  }
+
+  private _applyCallFace(f: CallFace): void {
+    if (!this.leftEye || !this.rightEye || !this.mouth) return;
+    this.leftEye.scale.y = 1;
+    this.rightEye.scale.y = 1;
+    // Redraw the decal only when an eye or the brows moved a visible step.
+    const q = (v: number, steps: number) => Math.round(Math.max(0, Math.min(1, v)) * steps) / steps;
+    const open = { l: q(f.eyeL, 6), r: q(f.eyeR, 6), brow: Math.round(Math.max(-1, Math.min(1, f.brow)) * 4) / 4 };
+    const was = this.faceOpenDrawn;
+    if (!was || was.l !== open.l || was.r !== open.r || was.brow !== open.brow) {
+      this.faceOpenDrawn = open;
+      this._drawFace(this.faceDrawn.shape, this.faceDrawn.eye, this.faceDrawn.sheen, open);
+    }
+    const smile = Math.max(0, Math.min(1, f.smile));
+    this.mouth.scale.x = 1.0 + smile * 0.7;
+    this.mouth.position.y = 0.215 + smile * 0.015;
+    if (this.mouthOpen) {
+      const m = Math.max(0, Math.min(1, f.mouth));
+      this.mouthOpen.visible = m > 0.05;
+      this.mouthOpen.scale.set(0.8 + smile * 0.35, 0.25 + m * 1.05, 1);
+      this.mouthOpen.position.y = 0.17 - m * 0.03;
+    }
   }
 
   // ── Accessory builders (TR3, issue #35) ────────────────────────────────────

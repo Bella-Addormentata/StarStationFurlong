@@ -93,6 +93,9 @@ export function cameraErrorText(err: unknown): string {
 export interface DeskCamera {
   /** CAM_W × CAM_H, the amber picture. */
   readonly canvas: HTMLCanvasElement;
+  /** 📞 The camera itself, for the face tracker (faceTracker.ts): its
+   *  picture stays in this page. */
+  readonly video: HTMLVideoElement;
   /** Turn the camera off (the browser's camera light goes out). */
   stop(): void;
 }
@@ -160,6 +163,7 @@ export async function openDeskCamera(onFrame?: () => void): Promise<DeskCamera> 
 
   return {
     canvas,
+    video,
     stop() {
       if (stopped) return;
       stopped = true;

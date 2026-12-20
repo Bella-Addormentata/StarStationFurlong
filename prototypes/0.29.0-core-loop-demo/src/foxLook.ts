@@ -132,6 +132,20 @@ export function cleanLook(raw: unknown): FoxLook {
   return out;
 }
 
+/** 📞 A look as six numbers in a fixed order (fur, cream, eyes, eye colour,
+ *  ears, size), the way a call's ring carries it (callCore.ts). */
+export function lookToArray(look: FoxLook): number[] {
+  return KEYS.map((k) => look[k]);
+}
+
+/** Six numbers back into a look; anything out of range is the default's. */
+export function lookFromArray(arr: readonly number[] | null | undefined): FoxLook {
+  if (!arr || arr.length !== KEYS.length) return { ...DEFAULT_LOOK };
+  const raw: Record<string, number> = {};
+  KEYS.forEach((k, i) => (raw[k] = arr[i]));
+  return cleanLook(raw);
+}
+
 export function sameLook(a: FoxLook, b: FoxLook): boolean {
   return KEYS.every((key) => a[key] === b[key]);
 }

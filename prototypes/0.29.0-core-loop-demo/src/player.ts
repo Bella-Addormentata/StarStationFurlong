@@ -1151,6 +1151,11 @@ export class Player {
     this.character.setDrinkHold(raise);
   }
 
+  /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
+  public setPhoneToEar(on: boolean): void {
+    this.character.setPhoneToEar(on);
+  }
+
   /** 🍹 World position of the fox's right paw — the drink rides in it. */
   public getPawWorldPos(target: THREE.Vector3): THREE.Vector3 {
     return this.character.getPawWorldPos(target);

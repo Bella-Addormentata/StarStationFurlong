@@ -33,10 +33,10 @@ describe('the retro computer desk', () => {
     expect(def.device!.faceAngle).toBe(Math.PI);
   });
 
-  it('lists PHONE LINK and MAPS first, then VIDEO CHAT (needing the webcam), GAMES, and the two apps for later', () => {
-    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'video', 'games', 'market', 'rooms']);
-    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'video', 'games']);
-    expect(CRT_DESK_APPS.filter((a) => a.needs === 'webcam').map((a) => a.id)).toEqual(['video']);
+  it('lists PHONE LINK, MAPS and CHAT ROOMS first, then VIDEO CHAT (calls work with or without the webcam), GAMES, and MARKET for later', () => {
+    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'games', 'market']);
+    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'games']);
+    expect(CRT_DESK_APPS.filter((a) => a.needs === 'webcam').map((a) => a.id)).toEqual([]);
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });
 

@@ -1841,6 +1841,9 @@
       #phone-app-plans .plan-btn:focus-visible,
       .chat-plan-save:hover:not(:disabled),
       .chat-plan-save:focus-visible { background: rgba(212, 168, 75, 0.3); outline: none; }
+      /* ✍️ A chat line from an older game: no signature, so its name can't
+         be checked (chatSign.ts). */
+      .chat-sender-name.chat-unsigned::after { content: ' ?'; opacity: 0.6; }
       #phone-app-camera .camera-shoot {
         margin-bottom: 8px;
         padding: 9px 10px;
