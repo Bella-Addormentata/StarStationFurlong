@@ -167,3 +167,38 @@ describe("the route's port at the keypad", () => {
     expect(readDoorPolicy('north').adapter).toBe(false);
   });
 });
+
+describe("the helm's own DOCK for a player the helm lets fly (a flight computer's PIN pilot)", () => {
+  let docking: DoorDockingPortSystem;
+  let pilot = true;
+
+  beforeEach(() => {
+    const doc = new Y.Doc();
+    bindShipDoc(doc);
+    bindDoorsDoc(doc);
+    bindDoorPolicy(doc);
+    // An owner-only port: this player may not build here.
+    writeDoorPolicy('north', { passage: 'public', construction: 'owner', adapter: true });
+    writeDoorTombstone('north', SEED_BERTH, { farDoor: 'south', farWall: 'y+', undockedAt: 1000 });
+    pilot = true;
+    docking = new DoorDockingPortSystem(new THREE.Group());
+    docking.onOwnerCheck(() => false);
+    docking.onHelmPilotCheck(() => pilot);
+    docking.onFarDockWrite(async () => ({ ok: true, detail: 'written' }) satisfies FarDockResult);
+  });
+
+  it('docks in helm mode for a pilot, and nowhere else', async () => {
+    // The door panel's DOCK (no helm mode) stays the builders'.
+    expect((await docking.redockPortAnswer('north')).ok).toBe(false);
+    expect(classifyDockPort(readDoor('north')).kind).toBe('undocked');
+    const answer = await docking.redockPortAnswer('north', { pilot: true });
+    expect(answer.ok).toBe(true);
+    expect(classifyDockPort(readDoor('north')).kind).toBe('docked');
+  });
+
+  it('refuses helm mode to a player the helm does not let fly', async () => {
+    pilot = false;
+    expect((await docking.redockPortAnswer('north', { pilot: true })).ok).toBe(false);
+    expect(classifyDockPort(readDoor('north')).kind).toBe('undocked');
+  });
+});

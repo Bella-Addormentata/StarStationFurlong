@@ -531,6 +531,13 @@ export interface DockOpOptions {
    * onRouteDockRight) at the timetable's moments.
    */
   keeper?: boolean;
+  /**
+   * 🖥 HELM MODE: the helm's own DEPART, UNDOCK and DOCK, pressed by a player
+   * the helm lets fly (docking.ts onHelmPilotCheck: the owner, or whoever
+   * typed the flight computer's PIN). Lets them through this module's own
+   * ports; the door panel, gate settings and building stay the owner's.
+   */
+  pilot?: boolean;
 }
 
 /** Read whatever a docking API answered as a DockAnswer: no answer counts as

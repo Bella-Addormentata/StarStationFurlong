@@ -415,6 +415,8 @@ export class DoorDockingPortSystem {
     opts: DockOpOptions,
   ): boolean {
     if (this.canConstruct(doorId)) return true;
+    // 🖥 The helm's own docking, by a player the helm lets fly.
+    if (opts.pilot === true && this.helmPilotRight()) return true;
     return this.keeperRight(doorId, op, farRoomId, opts) === true;
   }
 
@@ -4954,5 +4956,22 @@ export class DoorDockingPortSystem {
     cb: ((doorId: string, op: "dock" | "undock", farRoomId: string) => boolean) | null,
   ) {
     this.routeDockRight = cb;
+  }
+
+  /** 🖥 Who may fly at the helm (main.ts isLocalHelmPilot): a DOCK or UNDOCK
+   *  the helm asks for in helm mode (opts.pilot) goes through for them.
+   *  Unwired: no carve-out. */
+  private helmPilotCheck: (() => boolean) | null = null;
+
+  private helmPilotRight(): boolean {
+    try {
+      return this.helmPilotCheck?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  public onHelmPilotCheck(cb: (() => boolean) | null) {
+    this.helmPilotCheck = cb;
   }
 }

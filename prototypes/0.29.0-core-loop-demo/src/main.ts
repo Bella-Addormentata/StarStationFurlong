@@ -5687,6 +5687,9 @@ function wireAdapterTransit(): void {
       "";
     return isLocalPlayerRoomOwner(ownerVal);
   });
+  // 🖥 The helm's own DOCK / UNDOCK pass for whoever the helm lets fly (a
+  // flight computer's PIN pilot too); building stays the owner's.
+  world.dockingSystem?.onHelmPilotCheck(isLocalHelmPilot);
   world.dockingSystem?.onAutoAcceptCheck((address) => {
     if (!autoAcceptEnabled()) return false;
     try {

@@ -173,6 +173,15 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
     pad.append(b);
   }
   padBox.append(padTitle, pad, padNote);
+  /** Let go of every pad button (the window lost focus mid-hold, say, and
+   *  its pointer-up may land off the page). */
+  const dropPad = () => {
+    if (heldPad.size === 0) return;
+    heldPad.clear();
+    for (const b of padBtns) b.classList.remove('held');
+    setScreenStick(null);
+  };
+  window.addEventListener('blur', dropPad);
 
   // ── The station's trim pad: one press, one burn ──
   const trimBtns = new Map<string, HTMLButtonElement>();
@@ -298,11 +307,7 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
       : deps.flightHost.querySelector('#helm-free-stick')
         ? 'TAKE THE STICK TO FLY'
         : 'UNDOCK & FLY BY HAND FIRST';
-    if (!taken && heldPad.size > 0) {
-      heldPad.clear();
-      for (const b of padBtns) b.classList.remove('held');
-      setScreenStick(null);
-    }
+    if (!taken) dropPad();
   };
 
   // The helm redraws its panels on its own: follow it.
@@ -313,6 +318,7 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
   return {
     unmount() {
       watch.disconnect();
+      window.removeEventListener('blur', dropPad);
       heldPad.clear();
       setScreenStick(null);
       wrap.remove();

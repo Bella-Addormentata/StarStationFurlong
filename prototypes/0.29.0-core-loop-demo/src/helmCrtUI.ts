@@ -17,9 +17,12 @@
  *    ticking and a phone's LOAD INTO HELM still reaches it;
  *  - FLIGHT CONTROLS: the cockpit (helmCrtControls.ts);
  *  - PHONE LINK: the desk's phone dock;
- *  - MAPS: the desk's map;
- *  - LOCK: the PIN. The room's owner sets, changes or takes it away (and can
- *    take the CRT off again); whoever typed it can log out.
+ *  - MAPS: the desk's map.
+ * ⚙ SETTINGS, the gear beside the clock (as at the desk), holds the
+ * computer's own options as icons (Dorkmo 2026-12-20: "yes lets put all
+ * computer's own settings under the settings menu"): LOCK, the PIN, which
+ * the room's owner sets, changes or takes away and whoever typed it can log
+ * out of; and REMOVE, which takes the CRT off the helm again (the owner).
  *
  * With a PIN set, the computer boots to a login (a keypad) for everyone but
  * the room's owner. The right PIN lends the owner's helm: today only the
@@ -47,7 +50,7 @@ import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
 import { putOnGoggles } from './flightGoggles';
 import { gogglesWorn } from './goggleState';
 import { stickKeysTaken } from './freeFlightStick';
-import { HELM_CRT_APPS, paintLinesApp } from './helmCrtScreen';
+import { HELM_CRT_APPS, HELM_SETTINGS_OPTIONS, paintLinesApp } from './helmCrtScreen';
 import { helmCrtHandle } from './helmCrtBuild';
 import { mountHelmControls, type HelmControlsApp } from './helmCrtControls';
 import {
@@ -102,6 +105,19 @@ const CSS = `
 /* The goggles' own button is the chin's here. */
 body.helm-crt-open #helm-goggles-btn { display: none; }
 #helm-crt-terminal .crtd-rail[hidden] { display: none; }
+#helm-crt-terminal .crtd-bar-r { display: flex; align-items: center; gap: 14px; }
+#helm-crt-terminal .crtd-gear { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; font: inherit; font-size: 16px; cursor: pointer;
+  background: transparent; color: ${AMBER.black}; border: 2px solid ${AMBER.black}; text-shadow: none; }
+#helm-crt-terminal .crtd-gear[hidden] { display: none; }
+#helm-crt-terminal .crtd-gear img { width: 16px; height: 16px; image-rendering: pixelated; }
+#helm-crt-terminal .crtd-gear:hover, #helm-crt-terminal .crtd-gear:focus-visible, #helm-crt-terminal .crtd-gear.on { background: ${AMBER.black}; color: ${AMBER.hot}; outline: none; }
+.hcrt-opts { display: flex; flex-wrap: wrap; gap: 18px; }
+.hcrt-opt { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 116px; padding: 12px 6px 10px;
+  background: transparent; border: 2px solid ${AMBER.dim}; color: ${AMBER.hot}; font: inherit; cursor: pointer; text-shadow: inherit; }
+.hcrt-opt:hover, .hcrt-opt:focus-visible { border-color: ${AMBER.hot}; outline: none; }
+.hcrt-opt img { width: 64px; height: 64px; image-rendering: pixelated; }
+.hcrt-head { display: flex; align-items: center; gap: 14px; }
+.hcrt-head img { width: 48px; height: 48px; image-rendering: pixelated; }
 .crtd-content.hcrt-app[hidden] { display: none; }
 /* LOCK and the login. */
 .hcrt-lock { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; max-width: 44em; }
@@ -206,6 +222,10 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   let phoneWatch: MutationObserver | null = null;
   /** The PIN being typed at the login or at LOCK. */
   let typed = '';
+  /** SETTINGS' page: its icons (null), or an option's page. */
+  let settingsPage: 'lock' | 'remove' | null = null;
+  /** The bar's gear, which opens SETTINGS. */
+  let gearBtn: HTMLButtonElement | null = null;
   /** LOCK's step: showing, typing a new PIN, typing it again. */
   let lockStep: 'show' | 'new' | 'again' = 'show';
   let firstPin = '';
@@ -431,7 +451,12 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     const owner = ownsFlightComputer();
     const set = pinIsSet();
     const box = el('div', 'hcrt-lock');
-    box.append(el('div', 'crtd-big', set ? 'PIN: SET' : 'PIN: NONE'));
+    const head = el('div', 'hcrt-head');
+    const img = el('img');
+    img.alt = '';
+    img.src = crtIconUrl(PIXEL_ICONS.lock, AMBER.hot);
+    head.append(img, el('div', 'crtd-big', set ? 'LOCK · PIN SET' : 'LOCK · NO PIN'));
+    box.append(head);
     box.append(el('div', 'crtd-p', lockSummary({ set, owner, granted: pilotGranted() })));
     if (set) {
       const rec = readPinRecord();
@@ -482,27 +507,106 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     }
     box.append(row);
     if (say) box.append(el('div', `hcrt-say${sayBad ? ' bad' : ''}`, say));
+    box.append(backToSettings());
+    c.append(box);
+  };
+
+  /** ◂ SETTINGS: from an option's page back to the icons. */
+  const backToSettings = (): HTMLButtonElement => {
+    const back = el('button', 'crtd-btn', '◂ SETTINGS');
+    back.type = 'button';
+    back.dataset.k = 'back';
+    back.addEventListener('click', () => openSettings(null));
+    return back;
+  };
+
+  /** SETTINGS ▸ REMOVE: the owner takes the CRT off this helm. */
+  const renderRemove = (c: HTMLDivElement) => {
+    keyDone = null;
+    const owner = ownsFlightComputer();
+    const box = el('div', 'hcrt-lock');
+    const head = el('div', 'hcrt-head');
+    const img = el('img');
+    img.alt = '';
+    img.src = crtIconUrl(PIXEL_ICONS.power, AMBER.hot);
+    head.append(img, el('div', 'crtd-big', 'REMOVE'));
+    box.append(head);
+    box.append(el('div', 'crtd-p', owner
+      ? 'TAKE THIS COMPUTER OFF THE HELM. ITS PANELS POP UP OVER THE ROOM AGAIN, AND THE PIN STAYS SET FOR WHEN A CRT GOES BACK ON.'
+      : "ONLY THE ROOM'S OWNER CAN TAKE THIS COMPUTER OFF THE HELM."));
     if (owner) {
-      const off = el('div', 'hcrt-row');
       const b = el('button', 'crtd-btn', '▸ TAKE THE CRT OFF THIS HELM');
       b.type = 'button';
+      b.dataset.k = 'remove';
       b.addEventListener('click', () => {
         const why = setHelmCrt(deps.itemId, false);
         if (why) {
           setSay(why, true);
           renderApp();
         }
-        // The helm opens again as it was: its panels pop up over the room.
+        // Otherwise the helm opens again as it was (sync).
       });
-      off.append(b, el('span', 'crtd-p crtd-dim', 'Its panels pop up over the room again.'));
-      box.append(off);
+      box.append(b);
     }
+    if (say) box.append(el('div', `hcrt-say${sayBad ? ' bad' : ''}`, say));
+    box.append(backToSettings());
     c.append(box);
   };
+
+  /** ⚙ SETTINGS: the computer's own options as icons, or one's page. */
+  const renderSettings = (c: HTMLDivElement) => {
+    c.classList.remove('slot');
+    if (settingsPage === 'lock') {
+      renderLock(c);
+      return;
+    }
+    if (settingsPage === 'remove') {
+      renderRemove(c);
+      return;
+    }
+    keyDone = null;
+    const box = el('div', 'hcrt-lock');
+    box.append(el('div', 'crtd-big', 'SETTINGS'), el('div', 'crtd-p', 'This flight computer\u2019s options. Pick one.'));
+    const grid = el('div', 'hcrt-opts');
+    for (const o of HELM_SETTINGS_OPTIONS) {
+      const b = el('button', 'hcrt-opt');
+      b.type = 'button';
+      b.dataset.k = o.id;
+      b.title = o.blurb;
+      const img = el('img');
+      img.alt = '';
+      img.src = crtIconUrl(PIXEL_ICONS[o.icon], AMBER.hot);
+      b.append(img, el('span', '', o.label));
+      b.addEventListener('click', () => openSettings(o.id));
+      grid.append(b);
+    }
+    box.append(grid);
+    c.append(box);
+  };
+
+  /** Open SETTINGS on `page` (null: its icons), the keys on its first button. */
+  function openSettings(page: 'lock' | 'remove' | null): void {
+    if (!open) return;
+    settingsPage = page;
+    lockStep = 'show';
+    typed = '';
+    setSay('');
+    app = 'settings';
+    renderApp();
+    const first = appHost?.querySelector<HTMLElement>(page === null ? '.hcrt-opt' : '.crtd-btn:not([data-k="back"])')
+      ?? appHost?.querySelector<HTMLElement>('[data-k="back"]');
+    first?.focus({ preventScroll: true });
+  }
 
   // ── The rail and the windows ──
   function renderRail(): void {
     if (rail) rail.hidden = !open;
+    if (gearBtn) {
+      gearBtn.hidden = !open;
+      gearBtn.classList.toggle('on', app === 'settings');
+      const img = gearBtn.querySelector('img');
+      if (img) img.src = crtIconUrl(PIXEL_ICONS.settings, app === 'settings' ? AMBER.hot : AMBER.black);
+    }
     for (const [id, b] of railBtns) {
       b.classList.toggle('on', id === app);
       const img = b.querySelector('img');
@@ -515,7 +619,11 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   function tubeLines(): string[] {
     if (!open) return ['LOCKED', 'PIN NEEDED'];
     if (app === 'controls' && controlsApp) return controlsApp.tubeLines();
-    if (app === 'lock') return [pinIsSet() ? 'PIN SET' : 'NO PIN', ownsFlightComputer() ? 'OWNER' : pilotGranted() ? 'PIN PILOT' : 'VISITOR'];
+    if (app === 'settings') {
+      if (settingsPage === 'lock') return ['LOCK', pinIsSet() ? 'PIN SET' : 'NO PIN', ownsFlightComputer() ? 'OWNER' : pilotGranted() ? 'PIN PILOT' : 'VISITOR'];
+      if (settingsPage === 'remove') return ['REMOVE', 'TAKE THE CRT OFF'];
+      return ['SETTINGS', HELM_SETTINGS_OPTIONS.map((o) => o.label).join(' · ')];
+    }
     const rows = flightHost ? [...flightHost.querySelectorAll('#device-helm-pane div > span:first-child, #device-station-helm-pane div > span:first-child')] : [];
     const lines = rows.slice(0, 8).map((s) => `${(s.textContent ?? '').trim()} ${(s.nextElementSibling?.textContent ?? '').trim()}`.toUpperCase());
     return lines.length > 0 ? lines : ['FLIGHT'];
@@ -525,7 +633,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     const t = tube();
     if (!t) return;
     if (app === 'maps' && open) t.setApp('maps', paintMapsOnTube);
-    else t.setApp(open ? app : 'lock', paintLinesApp(tubeLines()));
+    else t.setApp(open ? app : 'login', paintLinesApp(tubeLines()));
   }
 
   function renderApp(): void {
@@ -560,7 +668,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     if (app === 'phone') renderPhoneLink(appHost);
     else if (app === 'maps') mapsApp = mountCrtMaps(appHost);
     else if (app === 'controls') controlsApp = mountHelmControls(appHost, { flightHost, goggles: putOnGoggles });
-    else if (app === 'lock') renderLock(appHost);
+    else if (app === 'settings') renderSettings(appHost);
     paintTube();
   }
 
@@ -575,10 +683,15 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
 
   const pick = (id: string) => {
     if (!open) return;
-    if (id !== 'lock') lockStep = 'show';
-    if (id === app && id !== 'lock') return;
+    if (id === 'settings') {
+      openSettings(null);
+      return;
+    }
+    lockStep = 'show';
+    settingsPage = null;
+    if (id === app) return;
     app = id;
-    if (id !== 'lock') setSay('');
+    setSay('');
     renderApp();
   };
 
@@ -621,7 +734,9 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     // keeps only ↑ ↓, so the app keys and Esc still work from it.
     const onSelect = target?.tagName === 'SELECT';
     if (target && !onSelect && isFormFieldTarget(target)) return;
-    if (!open && e.key.toLowerCase() === 'g') {
+    // Locked: the login is all there is. No goggles, and no phone (it could
+    // not dock, and an undocked phone hides behind the CRT and takes Esc).
+    if (!open && (e.key.toLowerCase() === 'g' || e.key === 'Tab')) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
@@ -650,7 +765,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     if (open && plain && (e.key === '[' || e.key === ']')) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const ids = HELM_CRT_APPS.map((a) => a.id);
+      const ids = HELM_CRT_APPS.filter((a) => a.rail !== false).map((a) => a.id);
       const at = ids.indexOf(app);
       pick(ids[(at + (e.key === ']' ? 1 : -1) + ids.length) % ids.length]!);
       focusApp();
@@ -682,6 +797,12 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       eject();
       return;
     }
+    if (open && app === 'settings' && settingsPage !== null) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openSettings(null);
+      return;
+    }
     if (open && app !== 'flight') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -701,6 +822,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   /** What the arrows walk: the rail's apps and the open app's controls. */
   function focusStops(): HTMLElement[] {
     const stops: HTMLElement[] = [];
+    if (gearBtn && !gearBtn.hidden) stops.push(gearBtn);
     if (rail && !rail.hidden) stops.push(...railBtns.values());
     if (appHost && !appHost.hidden) {
       for (const n of appHost.querySelectorAll<HTMLElement>('button, select')) {
@@ -711,10 +833,16 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     return stops;
   }
 
-  /** After a switch: the keys start on the app's first control (FLIGHT's
-   *  own keys need no focus, so there the rail's button holds it). */
+  /** After a switch: the keys start on the app's first control. In FLIGHT
+   *  a station's trim stick takes them (its arrows are its own, as on the
+   *  bare helm); otherwise the rail's button holds them. */
   function focusApp(): void {
-    const inApp = app === 'flight' ? [] : focusStops().filter((n) => appHost?.contains(n));
+    if (app === 'flight') {
+      const well = open ? flightHost?.querySelector<HTMLElement>('#sk-well') : null;
+      (well ?? railBtns.get(app))?.focus({ preventScroll: true });
+      return;
+    }
+    const inApp = focusStops().filter((n) => appHost?.contains(n));
     const first = inApp.find((n) => n.tagName === 'BUTTON') ?? inApp[0];
     (first ?? railBtns.get(app))?.focus({ preventScroll: true });
   }
@@ -743,12 +871,25 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       const bar = el('div', 'crtd-bar');
       bar.append(el('span', '', '■ FURLONG-DOS 3.1 · FLIGHT COMPUTER'));
       clockEl = el('span', '', clock);
-      bar.append(clockEl);
+      // ⚙ SETTINGS beside the clock, as at the desk: the PIN, and taking the
+      // CRT off.
+      gearBtn = el('button', 'crtd-gear');
+      gearBtn.type = 'button';
+      gearBtn.title = 'Settings: this flight computer\u2019s options';
+      const gearImg = el('img');
+      gearImg.alt = '';
+      gearImg.src = crtIconUrl(PIXEL_ICONS.settings, AMBER.black);
+      gearBtn.append(gearImg, el('span', '', 'SETTINGS'));
+      gearBtn.addEventListener('click', () => openSettings(null));
+      const barRight = el('div', 'crtd-bar-r');
+      barRight.append(gearBtn, clockEl);
+      bar.append(barRight);
 
       const body = el('div', 'crtd-body');
       rail = el('nav', 'crtd-rail');
       rail.setAttribute('aria-label', 'Apps');
       for (const a of HELM_CRT_APPS) {
+        if (a.rail === false) continue;
         const b = el('button', 'crtd-app-btn');
         b.type = 'button';
         b.title = a.title;
@@ -821,7 +962,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       window.addEventListener('resize', onResize);
       watchPhone();
       unwatch = subscribeFlightComputer(sync);
-      railBtns.get(app)?.focus({ preventScroll: true });
+      focusApp();
     },
 
     unmount(): void {
@@ -848,6 +989,8 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       appHost = null;
       rail = null;
       railBtns.clear();
+      gearBtn = null;
+      settingsPage = null;
     },
 
     update(dt: number): void {

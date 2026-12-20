@@ -7402,9 +7402,11 @@ export class World {
                 ports: () => ds.listDockPorts(),
                 connected: () => ds.connectedModules(),
                 subscribe: (cb) => ds.onDockChange(cb),
-                undock: (doorId) => ds.undockPort(doorId),
+                // 🖥 Helm mode: a player the helm lets fly (the owner, or the
+                // flight computer's PIN) docks and undocks this module's ports.
+                undock: (doorId) => ds.undockPort(doorId, { pilot: true }),
                 // 🚏 A5: the DOCK's answer (docked, or why not) reaches the helm.
-                dock: (doorId) => ds.redockPortAnswer(doorId),
+                dock: (doorId) => ds.redockPortAnswer(doorId, { pilot: true }),
                 releaseAllowed: (doorId, now) => ds.farReleaseAllowed(doorId, now),
               }
             : undefined,

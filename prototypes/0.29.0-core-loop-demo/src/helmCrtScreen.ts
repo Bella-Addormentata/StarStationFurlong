@@ -11,7 +11,7 @@
  *    with the lines the terminal hands it (paintLinesApp).
  */
 
-import { drawPixelIcon, drawPixelText, fitPixelText, PIXEL_ADVANCE, PIXEL_ICONS, pixelTextWidth } from './pixelFont';
+import { drawPixelIcon, drawPixelText, fitPixelText, PIXEL_ADVANCE, PIXEL_ICONS, pixelTextWidth, type PixelIconId } from './pixelFont';
 import {
   AMBER,
   CRT_SCREEN_H,
@@ -27,14 +27,27 @@ import {
 /**
  * The flight computer's apps, in rail order. FLIGHT is the helm itself (the
  * panels that popped up over the room before); FLIGHT CONTROLS the cockpit
- * (helmCrtControls.ts); PHONE LINK and MAPS are the desk's; LOCK the PIN.
+ * (helmCrtControls.ts); PHONE LINK and MAPS are the desk's. Off the rail:
+ * SETTINGS, from the gear on the bar (the computer's own options, as at the
+ * desk), and the LOGIN a PIN puts up.
  */
 export const HELM_CRT_APPS: readonly (CrtRailApp & { label: string; blurb: string })[] = [
   { id: 'flight', icon: 'flight', title: 'FLIGHT', label: 'FLIGHT', blurb: 'The helm: the ship, fuel and docking, flight plans, the route and station keeping.' },
   { id: 'controls', icon: 'stick', title: 'FLIGHT CONTROLS', label: 'STICK', blurb: 'The cockpit: what the craft is doing, and its main controls.' },
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', blurb: 'Your SpacePhone on the big screen: LOAD INTO HELM from its PLANS.' },
   { id: 'maps', icon: 'maps', title: 'MAPS', label: 'MAPS', blurb: 'The solar system and the known galaxy.' },
-  { id: 'lock', icon: 'lock', title: 'LOCK', label: 'LOCK', blurb: 'The PIN that lends this ship to whoever knows it.' },
+  { id: 'settings', icon: 'settings', title: 'SETTINGS', label: 'SETTINGS', blurb: 'This flight computer\u2019s options.', rail: false },
+  { id: 'login', icon: 'lock', title: 'LOGIN', label: 'LOGIN', blurb: 'The PIN, to fly this ship.', rail: false },
+];
+
+/**
+ * ⚙ SETTINGS' options (Dorkmo 2026-12-20: "yes lets put all computer's own
+ * settings under the settings menu"), shown as icons as at the desk: LOCK
+ * first (the PIN), then REMOVE (take the CRT off the helm).
+ */
+export const HELM_SETTINGS_OPTIONS: readonly { id: 'lock' | 'remove'; icon: PixelIconId; label: string; blurb: string }[] = [
+  { id: 'lock', icon: 'lock', label: 'LOCK', blurb: 'The PIN that lends this ship to whoever knows it.' },
+  { id: 'remove', icon: 'power', label: 'REMOVE', blurb: 'Take this computer off the helm: its panels pop up over the room again.' },
 ];
 
 export interface HelmCrtIdle {

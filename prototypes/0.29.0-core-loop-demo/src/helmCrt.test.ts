@@ -13,7 +13,7 @@ import * as Y from 'yjs';
 vi.mock('./deviceFocus', () => ({ deviceFocus: { release() {} }, isDeviceFocusActive: () => false }));
 
 import { COCKPIT_ACTIONS, TRIM_DIRS, cockpitLabel, cockpitReadouts, fuelBlocks } from './helmCrtControls';
-import { HELM_CRT_APPS, paintHelmCrtIdle, paintHelmLed, paintLinesApp } from './helmCrtScreen';
+import { HELM_CRT_APPS, HELM_SETTINGS_OPTIONS, paintHelmCrtIdle, paintHelmCrtInUse, paintHelmLed, paintLinesApp } from './helmCrtScreen';
 import { lockSummary, withCrtInstall } from './helmCrtUI';
 import { CRT_SCREEN_H, CRT_SCREEN_W, LED_H, LED_W } from './crtDeskScreen';
 import { PIXEL_ICONS } from './pixelFont';
@@ -101,9 +101,25 @@ describe('the cockpit (FLIGHT CONTROLS)', () => {
 });
 
 describe('the flight computer\'s tube', () => {
-  it('has an icon for every app on its rail', () => {
-    expect(HELM_CRT_APPS.map((a) => a.id)).toEqual(['flight', 'controls', 'phone', 'maps', 'lock']);
+  it('has an icon for every app, with SETTINGS and the login off the rail', () => {
+    expect(HELM_CRT_APPS.filter((a) => a.rail !== false).map((a) => a.id)).toEqual(['flight', 'controls', 'phone', 'maps']);
+    expect(HELM_CRT_APPS.filter((a) => a.rail === false).map((a) => a.id)).toEqual(['settings', 'login']);
     for (const a of HELM_CRT_APPS) expect(PIXEL_ICONS[a.icon], a.id).toBeDefined();
+  });
+
+  it('keeps the computer\'s own options under SETTINGS, LOCK first', () => {
+    expect(HELM_SETTINGS_OPTIONS.map((o) => o.id)).toEqual(['lock', 'remove']);
+    for (const o of HELM_SETTINGS_OPTIONS) expect(PIXEL_ICONS[o.icon], o.id).toBeDefined();
+  });
+
+  it('draws only the rail\'s apps on the tube\'s rail', () => {
+    const s = surface();
+    paintHelmCrtInUse(s.ctx, { app: 'settings', docked: false, clock: '12:00', blink: false, paintApp: null });
+    // The rail's highlight is an 18 px square at x 2: none for SETTINGS.
+    expect(s.rects.some((r) => r.x === 2 && r.w === 18 && r.h === 18)).toBe(false);
+    const flight = surface();
+    paintHelmCrtInUse(flight.ctx, { app: 'flight', docked: false, clock: '12:00', blink: false, paintApp: null });
+    expect(flight.rects.some((r) => r.x === 2 && r.w === 18 && r.h === 18)).toBe(true);
   });
 
   it('says on its idle screen whether the PIN is needed, inside the screen', () => {
