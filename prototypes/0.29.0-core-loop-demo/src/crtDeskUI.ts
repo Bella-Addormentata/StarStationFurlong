@@ -19,13 +19,16 @@
  * (phoneDock.ts). VIDEO CHAT is a camera check through the webcam, once it
  * stands on the desk (crtVideoApp.ts); GAMES has SNAKE (crtGamesApp.ts).
  * MARKET has its place and says it is not installed yet; each app is one
- * entry in CRT_DESK_APPS and one mount below when it comes.
+ * entry in CRT_DESK_APPS and one mount below when it comes. ⚙ SETTINGS on
+ * the bar opens the desk computer's options as icons, LOCK (the drawer's
+ * lock) first (crtSettingsApp.ts).
  *
  * DESK on the chin steps the terminal aside for the desk itself: the camera
  * rises over it, the top drawer slides open, and a click picks an item up
  * (the monitor, keyboard, trackball, webcam, headphones or the second
- * monitor) and another puts it down on the desk, or away in the drawer or
- * under the desk (deskItems.ts, shared through deskGearDoc.ts).
+ * monitor) and another puts it down on the desk, or away in the drawer
+ * (deskItems.ts, shared through deskGearDoc.ts). Anyone may; the room's
+ * owner can lock the drawer, and then only they open it.
  *
  * With the second monitor on the desk, a copy of its picture stands beside
  * the big screen, on the side the monitor stands, and SHOW on its chin picks
@@ -42,7 +45,7 @@
 import * as THREE from 'three';
 import type { DeviceUI } from './devices';
 import { deviceFocus } from './deviceFocus';
-import { CRT_DESK_APPS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, type CrtDeskHandle } from './crtDeskBuild';
+import { CRT_DESK_APPS, CRT_DESK_SETTINGS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, type CrtDeskHandle } from './crtDeskBuild';
 import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
@@ -54,9 +57,10 @@ import { mountCrtChat, paintChatOnTube, type CrtChatApp } from './crtChatApp';
 import { mountCrtVideo, paintCallOnTube, paintVideoOnTube, type CrtVideoApp } from './crtVideoApp';
 import { foxEditorOpen } from './foxEditor';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
-import { deskHasWebcam, mayChangeDeskGear, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
+import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
+import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
-import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode } from './crtScreen2';
+import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode, subscribeScreen2Mode } from './crtScreen2';
 
 // The second monitor can show the map or the chat whatever the big screen is running.
 registerScreen2Painter('maps', paintMapsOnTube);
@@ -124,6 +128,11 @@ const CSS = `
 .crtd-box.close:hover, .crtd-box.close:focus-visible { background: ${AMBER.black}; color: ${AMBER.hot}; border-color: ${AMBER.hot}; outline: none; }
 .crtd-content { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 20px; }
 .crtd-content.slot { padding: 0; overflow: hidden; }
+.crtd-bar-r { display: flex; align-items: center; gap: 14px; }
+.crtd-gear { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; font: inherit; font-size: 16px; cursor: pointer;
+  background: transparent; color: ${AMBER.black}; border: 2px solid ${AMBER.black}; text-shadow: none; }
+.crtd-gear img { width: 16px; height: 16px; image-rendering: pixelated; }
+.crtd-gear:hover, .crtd-gear:focus-visible, .crtd-gear.on { background: ${AMBER.black}; color: ${AMBER.hot}; outline: none; }
 .crtd-status { display: flex; align-items: center; gap: 28px; height: 30px; padding: 0 14px; flex: none;
   border-top: 2px solid ${AMBER.dim}; color: ${AMBER.mid}; }
 .crtd-status b { color: ${AMBER.hot}; font-weight: normal; }
@@ -402,6 +411,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
 
   /** The rail's buttons: the one up, and which can run on this desk now. */
   function renderRail(): void {
+    if (gearBtn) {
+      gearBtn.classList.toggle('on', app === 'settings');
+      const img = gearBtn.querySelector('img');
+      if (img) img.src = iconUrl(PIXEL_ICONS.settings, app === 'settings' ? AMBER.hot : AMBER.black);
+    }
     for (const [id, b] of railBtns) {
       b.classList.toggle('on', id === app);
       const img = b.querySelector('img');
@@ -414,7 +428,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
 
   function renderApp(): void {
     if (!content) return;
-    const a = CRT_DESK_APPS.find((x) => x.id === app) ?? CRT_DESK_APPS[0]!;
+    const a = app === 'settings' ? CRT_DESK_SETTINGS : (CRT_DESK_APPS.find((x) => x.id === app) ?? CRT_DESK_APPS[0]!);
     if (titleText) titleText.textContent = `${a.title}${a.id === 'phone' && docked ? ' · DOCKED' : ''}`;
     renderRail();
     if (a.id === 'maps' && mapsApp) {
@@ -434,6 +448,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintGamesOnTube);
       return;
     }
+    if (a.id === 'settings' && settingsApp) {
+      deps.handle?.setApp(app, paintSettingsOnTube);
+      return;
+    }
     // Focus inside the old app (MAPS left with Esc from one of its buttons)
     // would fall to the page, out of reach of the rail's arrow keys: it goes
     // to the rail's button for the app now up instead.
@@ -442,7 +460,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
-    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'games' ? paintGamesOnTube : null;
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
@@ -463,6 +481,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       gamesApp = mountCrtGames(content, {
         onPicture: () => { if (app === 'games') deps.handle?.setApp('games', paintGamesOnTube); },
       });
+    } else if (a.id === 'settings') {
+      content.classList.remove('slot');
+      settingsApp = mountCrtSettings(content, {
+        itemId: deps.itemId,
+        iconUrl: (icon, color) => iconUrl(PIXEL_ICONS[icon], color),
+        onPicture: () => { if (app === 'settings') deps.handle?.setApp('settings', paintSettingsOnTube); },
+      });
     } else renderLater(content, a);
     deps.handle?.setApp(app, tubePainter);
   }
@@ -477,6 +502,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     gamesApp = null;
     chatApp?.unmount();
     chatApp = null;
+    settingsApp?.unmount();
+    settingsApp = null;
   }
 
   const pick = (id: string) => {
@@ -516,6 +543,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       if (chatApp?.escape()) return;
       // A game being played pauses first.
       if (gamesApp?.escape()) return;
+      // An option's page in SETTINGS goes back to the icons first.
+      if (settingsApp?.escape()) return;
       pick('phone');
     }
   };
@@ -536,6 +565,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let hud: HTMLDivElement | null = null;
   let hudSay: HTMLDivElement | null = null;
   let hudHand: HTMLDivElement | null = null;
+  /** Checks who owns the room while the DESK view is up (a deed can change hands). */
+  let ownerTimer: number | null = null;
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
@@ -565,8 +596,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       if (at?.what === 'desk') {
         const verdict = deskPress(held, at, readDeskPlaces(deps.itemId));
         h.setHand({ at: 'desk', x: at.x, z: at.z, ok: verdict.act === 'put-down' });
-      } else if (at?.what === 'drawer' || at?.what === 'under') h.setHand({ at: at.what });
-      capture.style.cursor = at?.what === 'desk' || at?.what === 'drawer' || at?.what === 'under' ? 'grabbing' : 'default';
+      } else if (at?.what === 'drawer' || (at?.what === 'item' && at.item !== held && readDeskPlaces(deps.itemId)[at.item].at === 'drawer')) {
+        // Over the drawer, or over something lying in it (the same click).
+        h.setHand({ at: 'drawer' });
+        capture.style.cursor = 'grabbing';
+        return;
+      }
+      capture.style.cursor = at?.what === 'desk' ? 'grabbing' : 'default';
     } else {
       capture.style.cursor = at?.what === 'item' ? 'grab' : 'default';
     }
@@ -585,15 +621,31 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     say('PUT BACK WHERE IT WAS.');
   };
 
-  const PICK_HINT = 'CLICK ANYTHING ON THE DESK, IN THE DRAWER OR UNDER THE DESK TO PICK IT UP.';
+  const LOCKED = "THE DRAWER IS LOCKED: ONLY THE ROOM'S OWNER OPENS IT.";
+  const pickHint = (): string =>
+    !mayUseDrawer(deps.itemId)
+      ? `CLICK ANYTHING ON THE DESK TO PICK IT UP. ${LOCKED}`
+      : mayLockDrawers().ok
+        ? 'CLICK ANYTHING ON THE DESK OR IN THE DRAWER TO PICK IT UP. LOCK IT IN SETTINGS ▸ LOCK.'
+        : 'CLICK ANYTHING ON THE DESK OR IN THE DRAWER TO PICK IT UP.';
   /** Where the item in hand can go. */
   const whereTo = (item: DeskItem): string => {
-    const store = ITEM_STORE[item];
-    return store === 'drawer'
-      ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.'
-      : store === 'under'
-        ? 'CLICK A FREE SPOT ON THE DESK, OR UNDER THE DESK.'
-        : 'CLICK A FREE SPOT ON THE DESK.';
+    if (ITEM_STORE[item] !== 'drawer') return 'CLICK A FREE SPOT ON THE DESK.';
+    return mayUseDrawer(deps.itemId) ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.' : 'CLICK A FREE SPOT ON THE DESK. THE DRAWER IS LOCKED.';
+  };
+  /** The drawer open in this view when this player may use it (the owner
+   *  locks it in SETTINGS ▸ LOCK; the room can change hands meanwhile). */
+  const syncDrawer = () => {
+    const h = deps.handle;
+    if (!drawerView || !h) return;
+    // Locked while this player holds something taken from the drawer: it
+    // goes back in, and they are told why.
+    if (held && !mayUseDrawer(deps.itemId) && readDeskPlaces(deps.itemId)[held].at === 'drawer') {
+      const name = ITEM_NAME[held];
+      take(null);
+      say(`THE ROOM'S OWNER LOCKED THE DRAWER: THE ${name} WENT BACK IN IT.`);
+    }
+    h.setDrawerOpen(mayUseDrawer(deps.itemId));
   };
   const onDeskText = (item: DeskItem): string =>
     item === 'webcam'
@@ -607,12 +659,18 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     e.stopPropagation();
     const h = deps.handle;
     if (e.button !== 0 || !h || !aim(e)) return;
-    const press = deskPress(held, h.pick(ray), readDeskPlaces(deps.itemId));
+    const at = h.pick(ray);
+    // The drawer's front, shut: locked to this player, say so (the hint on
+    // screen may be from before the owner locked it).
+    if (at?.what === 'shut' && !mayUseDrawer(deps.itemId)) {
+      say(held ? `${LOCKED} ${whereTo(held)}` : LOCKED);
+      return;
+    }
+    const press = deskPress(held, at, readDeskPlaces(deps.itemId));
     switch (press.act) {
       case 'take': {
-        const perm = mayChangeDeskGear();
-        if (!perm.ok) {
-          say(perm.reason.toUpperCase());
+        if (readDeskPlaces(deps.itemId)[press.item].at === 'drawer' && !mayUseDrawer(deps.itemId)) {
+          say(LOCKED);
           return;
         }
         take(press.item);
@@ -621,15 +679,21 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       }
       case 'put-down':
       case 'put-away': {
+        // Locked while it was in hand: keep holding it, there is the desk.
+        if (press.act === 'put-away' && !mayUseDrawer(deps.itemId)) {
+          say(`${LOCKED} ${whereTo(press.item)}`);
+          return;
+        }
         const why = setDeskPlace(deps.itemId, press.item, press.act === 'put-down' ? { at: 'desk', x: press.x, z: press.z } : { at: press.to });
         if (why) {
-          say(why.toUpperCase());
-          dropHeld();
+          // Back where it was, and why (the drop's own line would hide it).
+          take(null);
+          say(`${why.toUpperCase()} PUT BACK WHERE IT WAS.`);
           return;
         }
         const name = ITEM_NAME[press.item];
         take(null);
-        say(press.act === 'put-away' ? `${name} PUT AWAY ${press.to === 'under' ? 'UNDER THE DESK' : 'IN THE DRAWER'}.` : onDeskText(press.item));
+        say(press.act === 'put-away' ? `${name} PUT AWAY IN THE DRAWER.` : onDeskText(press.item));
         break;
       }
       case 'no-room':
@@ -639,7 +703,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         say(wrongStoreText(press.item));
         break;
       case 'hint':
-        say(held ? whereTo(held) : PICK_HINT);
+        say(held ? whereTo(held) : pickHint());
         break;
       case 'none':
         break;
@@ -657,7 +721,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     videoApp?.stop();
     root.classList.add('drawer-view');
     if (docked) setDockedPhoneHidden(true);
-    h.setDrawerOpen(true);
+    h.setDrawerOpen(mayUseDrawer(deps.itemId));
     capture = el('div', 'crtd-capture');
     capture.id = 'crt-desk-drawer';
     capture.addEventListener('pointerdown', onDown);
@@ -679,7 +743,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     hud.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     hud.append(col, back);
     showHand();
-    say(PICK_HINT);
+    syncDrawer();
+    ownerTimer = window.setInterval(syncDrawer, 1000);
+    say(pickHint());
     mountHost.append(capture, hud);
     back.focus({ preventScroll: true });
   }
@@ -696,6 +762,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     hud = null;
     hudSay = null;
     hudHand = null;
+    if (ownerTimer !== null) window.clearInterval(ownerTimer);
+    ownerTimer = null;
     if (root) {
       root.classList.remove('drawer-view');
       if (docked && app === 'phone') {
@@ -742,10 +810,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let videoApp: CrtVideoApp | null = null;
   /** GAMES, while it is up. */
   let gamesApp: CrtGamesApp | null = null;
+  /** SETTINGS, while it is up, and the bar's gear that opens it. */
+  let settingsApp: CrtSettingsApp | null = null;
+  let gearBtn: HTMLButtonElement | null = null;
   /** The second monitor beside the big screen, its picture, and SHOW's label. */
   let side: HTMLDivElement | null = null;
   let sideCtx: CanvasRenderingContext2D | null = null;
   let showLabel: HTMLSpanElement | null = null;
+  let unScreen2: (() => void) | null = null;
   /** The chin's DESK button. */
   let drawerBtn: HTMLButtonElement | null = null;
   /** Stops following the desk's items (the rail's VIDEO comes and goes with the webcam). */
@@ -791,7 +863,18 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       const bar = el('div', 'crtd-bar');
       bar.append(el('span', '', '■ FURLONG-DOS 3.1 · DESK TERMINAL'));
       clockEl = el('span', '', clock);
-      bar.append(clockEl);
+      // ⚙ SETTINGS, beside the clock, as on an old desktop's bar.
+      gearBtn = el('button', 'crtd-gear');
+      gearBtn.type = 'button';
+      gearBtn.title = 'Settings: this desk computer’s options';
+      const gearImg = el('img');
+      gearImg.alt = '';
+      gearImg.src = iconUrl(PIXEL_ICONS.settings, AMBER.black);
+      gearBtn.append(gearImg, el('span', '', 'SETTINGS'));
+      gearBtn.addEventListener('click', () => pick('settings'));
+      const barRight = el('div', 'crtd-bar-r');
+      barRight.append(gearBtn, clockEl);
+      bar.append(barRight);
 
       const body = el('div', 'crtd-body');
       const rail = el('nav', 'crtd-rail');
@@ -841,7 +924,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       dockBtn.addEventListener('click', () => (docked ? eject() : dock()));
       drawerBtn = el('button', 'crtd-drawer-btn');
       drawerBtn.type = 'button';
-      drawerBtn.title = 'Look over the desk: move what is on it, open the drawer, reach under it';
+      drawerBtn.title = 'Look over the desk: move what is on it, open the drawer';
       drawerBtn.append(el('i'), el('span', '', 'DESK ▾'));
       drawerBtn.addEventListener('click', () => enterDrawer());
       led = el('div', 'crtd-led');
@@ -871,10 +954,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       show.title = 'What the second monitor shows: the map, the chat, the clock, or nothing';
       showLabel = el('span');
       show.append(showLabel);
-      show.addEventListener('click', () => {
-        nextScreen2Mode();
-        renderSide();
-      });
+      // SHOW steps through what it shows; SETTINGS ▸ SCREEN 2 picks it too,
+      // and either way the label and the copy follow.
+      show.addEventListener('click', () => nextScreen2Mode());
+      unScreen2 = subscribeScreen2Mode(() => renderSide());
       sideChin.append(show, el('span', 'crtd-side-lamp'));
       side.append(sideGlass, sideChin);
       root.append(side);
@@ -896,6 +979,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         if (!root) return;
         renderRail();
         renderSide();
+        // The owner locked or unlocked the drawer while it is in view.
+        syncDrawer();
       });
       renderSide();
       if (!docked) focusInside(railBtns.get(app));
@@ -929,6 +1014,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       sideCtx = null;
       showLabel = null;
       railBtns.clear();
+      gearBtn = null;
+      unScreen2?.();
+      unScreen2 = null;
     },
 
     update(): void {

@@ -423,7 +423,7 @@ import { isLegacyDoorLayoutKind } from "./doorLayoutDoc";
 import { bindWindowLayoutDoc, subscribeWindowLayout } from "./windowLayoutDoc";
 import { bindWallpaperLayoutDoc } from "./wallpaperLayoutDoc";
 import { bindAirHockeyThemeDoc } from "./airHockeyThemeDoc";
-import { bindDeskGearDoc, setDeskGearGate } from "./deskGearDoc";
+import { bindDeskGearDoc, setDeskOwnerCheck } from "./deskGearDoc";
 import {
   MAX_HOLDER_HINTS,
   bindHolderNodes,
@@ -12864,9 +12864,9 @@ async function init() {
       : { ok: false, reason: ownerGateRefusal(owner, "edit") };
   });
 
-  // 🗄 Moving a computer desk's items (out of its drawer, onto the desk) is
-  // a room-doc write like moving furniture: the same gate.
-  setDeskGearGate(() => canEditRoom());
+  // 🗄 Anyone may move a computer desk's items; the room's owner (the edit
+  // gate) may lock a desk's drawer (deskGearDoc.ts).
+  setDeskOwnerCheck(() => canEditRoom());
 
   // 🎰🤖 #77B: elect the SOLE auto-croupier operator. Unlike the edit gate above
   // (owner-equivalent — every venture shareholder passes), this is the RAW deed

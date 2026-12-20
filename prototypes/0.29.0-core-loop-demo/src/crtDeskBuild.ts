@@ -8,7 +8,8 @@
  * three knobs and a red dot-matrix readout on its chin; a cream keyboard; a
  * phone dock with a slot the SpacePhone stands in while docked; a trackball;
  * a switch panel with red-capped toggles; headphones left on the desk; a
- * webcam in the top drawer and a smaller second monitor under the desk.
+ * webcam and a smaller second monitor in the top drawer (the monitor drawn
+ * smaller still while it is in there), which the room's owner can padlock.
  * The monitors, keyboard, trackball, webcam and headphones each move as one
  * group, wherever the room doc says they are (deskItems.ts, deskGearDoc.ts);
  * the dock and the switch panel stay put.
@@ -25,7 +26,7 @@
 
 import * as THREE from 'three';
 import type { BuildCtx } from './furniture';
-import { readDeskPlaces } from './deskGearDoc';
+import { readDeskPlaces, readDrawerLocked } from './deskGearDoc';
 import { DESK_ITEMS, ITEM_SHAPE, MONITOR2_SCALE, itemYaw, type DeskItem, type DeskPick, type DeskPlaces } from './deskItems';
 import { paintScreen2, screen2Mode } from './crtScreen2';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
@@ -59,6 +60,23 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'games', icon: 'games', title: 'GAMES', label: 'GAMES', installed: true, blurb: 'Games to play at the desk.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: false, blurb: 'Watch prices and trade.' },
 ];
+
+/** SETTINGS, opened by the gear on the terminal's bar rather than from the
+ *  rail (Dorkmo 2026-12-20: "can we make a \"settings\" button with a gear,
+ *  then we can show some icons for other options, starting with the lock
+ *  menu"; crtSettingsApp.ts). */
+export const CRT_DESK_SETTINGS = {
+  id: 'settings',
+  icon: 'settings',
+  title: 'SETTINGS',
+  label: 'SETTINGS',
+  installed: true,
+  blurb: 'This desk computer’s options.',
+  rail: false,
+} as const satisfies CrtRailApp & { label: string; installed: boolean; blurb: string };
+
+/** Everything the screen can have up: the rail's apps, then SETTINGS. */
+const CRT_DESK_SCREEN_APPS: readonly CrtRailApp[] = [...CRT_DESK_APPS, CRT_DESK_SETTINGS];
 
 // ── Size ─────────────────────────────────────────────────────────────────────
 
@@ -99,20 +117,20 @@ const DRAWER_OUT = 0.34;
 /** Where each item lies in the drawer (drawer-local: its front panel's centre). */
 type Slot = { x: number; y: number; z: number; ry: number; rx: number };
 const DRAWER_SLOT: Partial<Record<DeskItem, Slot>> = {
-  webcam: { x: -0.095, y: -0.012, z: -0.06, ry: 0, rx: -Math.PI / 2 },
-  headphones: { x: 0.085, y: -0.064, z: -0.18, ry: Math.PI / 2, rx: 0 },
-  trackball: { x: -0.02, y: -0.065, z: -0.37, ry: 0, rx: 0 },
+  // The webcam and the second monitor at the front, where the open drawer
+  // shows them; the headphones and the trackball further in.
+  webcam: { x: -0.095, y: -0.012, z: -0.03, ry: 0, rx: -Math.PI / 2 },
+  // On its back, its screen up (scaled by DRAWER_SCALE).
+  monitor2: { x: 0.088, y: -0.012, z: -0.012, ry: 0, rx: -Math.PI / 2 },
+  headphones: { x: 0.035, y: -0.064, z: -0.3, ry: Math.PI / 2, rx: 0 },
+  trackball: { x: -0.095, y: -0.065, z: -0.37, ry: 0, rx: 0 },
 };
 const NO_SLOT: Slot = { x: 0, y: -0.065, z: -0.2, ry: 0, rx: 0 };
+/** Drawn smaller in the drawer than it is (Dorkmo 2026-12-20: "just make it
+ *  look smaller than it really is while in the drawer"): its whole scale there. */
+const DRAWER_SCALE: Partial<Record<DeskItem, number>> = { monitor2: 0.24 };
 
-/** The floor under the desk, between the pedestal and the right leg, where
- *  the second monitor waits (its centre). */
-const UNDER_X0 = PED_X + PED_W / 2 + 0.02;
-const UNDER_X1 = DESK_W / 2 - 0.08;
-const UNDER_SPOT = { x: 0.2, z: 0.12 };
-
-/** The DESK view (desk-local): over the whole desk, the open drawer and
- *  the floor under the front edge in view below. */
+/** The DESK view (desk-local): over the whole desk and the open drawer. */
 export const CRT_DESK_DRAWER_EYE = { x: -0.05, y: 1.88, z: 1.35 };
 export const CRT_DESK_DRAWER_LOOK = { x: -0.05, y: 0.5, z: 0.08 };
 
@@ -145,9 +163,8 @@ const RED_CAP = 0xa8301e;
 // ── The handle ───────────────────────────────────────────────────────────────
 
 /** Where the item in the player's hand is shown: over a spot on the desktop
- *  (`ok`: it may go down there), over the open drawer, under the desk, or
- *  nowhere new. */
-export type DeskHand = { at: 'desk'; x: number; z: number; ok: boolean } | { at: 'drawer' } | { at: 'under' } | null;
+ *  (`ok`: it may go down there), over the open drawer, or nowhere new. */
+export type DeskHand = { at: 'desk'; x: number; z: number; ok: boolean } | { at: 'drawer' } | null;
 
 /** World drives it every frame; the focused desk's UI tells it what is up. */
 export interface CrtDeskHandle {
@@ -160,6 +177,8 @@ export interface CrtDeskHandle {
   setPlaces(places: DeskPlaces): void;
   /** Slide the top drawer open or shut (this game's own view). */
   setDrawerOpen(open: boolean): void;
+  /** The room's owner locked the drawer: a padlock hangs on it. */
+  setDrawerLocked(locked: boolean): void;
   /** The item in this player's hand (null: none), shown where setHand says. */
   setHeld(item: DeskItem | null): void;
   setHand(at: DeskHand): void;
@@ -291,6 +310,21 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   };
   drawerPart(new THREE.BoxGeometry(pedW - 0.05, 0.19, 0.012), m(CREAM_DARK, 0.55, 0.1), 0, 0, 0);
   drawerPart(new THREE.BoxGeometry(0.12, 0.018, 0.02), m(GUNMETAL, 0.4, 0.6), 0, 0.05, 0.014);
+  // The hasp below the handle, and the brass padlock the owner hangs on it.
+  drawerPart(new THREE.BoxGeometry(0.03, 0.04, 0.006), m(GUNMETAL, 0.4, 0.6), 0, -0.01, 0.009);
+  const padlock = new THREE.Group();
+  padlock.position.set(0, -0.012, 0.016);
+  const lockBody = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.042, 0.014), m(0xd8b040, 0.3, 0.7));
+  lockBody.position.y = -0.036;
+  padlock.add(lockBody);
+  const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.0035, 6, 14, Math.PI), m(0xc8ccd0, 0.3, 0.8));
+  shackle.position.y = -0.015;
+  padlock.add(shackle);
+  const keyhole = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.014, 0.002), m(0x1a1a1a, 0.8, 0));
+  keyhole.position.set(0, -0.039, 0.0075);
+  padlock.add(keyhole);
+  padlock.visible = false;
+  drawer.add(padlock);
   // The tray behind it: a felt-lined box.
   const trayW = pedW - 0.08;
   const trayD = 0.44;
@@ -400,7 +434,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   mon.group.add(glow);
 
   // The second monitor: the same set, smaller, a display of the player's
-  // choosing (crtScreen2.ts). It waits under the desk until put on it.
+  // choosing (crtScreen2.ts). It waits in the drawer until put on the desk.
   const mon2 = buildMonitor(false);
   mon2.group.scale.setScalar(MONITOR2_SCALE);
   attach(mon2.group);
@@ -540,16 +574,8 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     items[kind].traverse((o) => { o.userData.deskItem = kind; });
   }
 
-  // Under the desk: an unseen box filling the knee space, so a click there
-  // puts the second monitor away (and finds it again).
-  const underHit = place(
-    new THREE.BoxGeometry(UNDER_X1 - UNDER_X0, CRT_DESK_TOP_Y - TOP_T - 0.04, 0.7),
-    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
-    (UNDER_X0 + UNDER_X1) / 2,
-    (CRT_DESK_TOP_Y - TOP_T) / 2,
-    0.05,
-  );
-  underHit.userData.deskPart = 'under';
+  // Each item's size on the desk; some are drawn smaller in the drawer.
+  const deskScale = Object.fromEntries(DESK_ITEMS.map((k) => [k, items[k].scale.x])) as Record<DeskItem, number>;
 
   // Where the item in hand may go down: an outline on the desktop under it,
   // a ring for the round things and a box for the rest, amber where it fits.
@@ -597,7 +623,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     const key = `${app}|${docked}|${clock}|${blink}|${wallpaperReady}`;
     if (key === painted) return;
     painted = key;
-    paintCrtScreen(screenCtx, { apps: CRT_DESK_APPS, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
+    paintCrtScreen(screenCtx, { apps: CRT_DESK_SCREEN_APPS, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
     screenTex.needsUpdate = true;
     paintCrtLed(ledCtx, docked, clock);
     ledTex.needsUpdate = true;
@@ -606,7 +632,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   paint();
 
   // The second monitor's picture: what this player picked, a few times a
-  // second (ten while they sit at the desk); dark while it is under the desk.
+  // second (ten while they sit at the desk); dark while it is in the drawer.
   let screen2T = 0;
   let screen2Dark = false;
   const paintSecond = (dt: number) => {
@@ -626,8 +652,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     mon2.screenTex.needsUpdate = true;
   };
 
-  // The items: on the desktop, in the drawer, under the desk, or in this
-  // player's hand.
+  // The items: on the desktop, in the drawer, or in this player's hand.
   let places: DeskPlaces = readDeskPlaces(ctx.itemId);
   let held: DeskItem | null = null;
   let drawerOpen = false;
@@ -638,6 +663,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     if (g.parent !== root) root.add(g);
     g.position.set(x, top + lift, z);
     g.rotation.set(0, itemYaw(kind, x, z), 0);
+    g.scale.setScalar(deskScale[kind]);
   };
   const putInDrawer = (kind: DeskItem, lift = 0) => {
     const g = items[kind];
@@ -645,27 +671,22 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     if (g.parent !== drawer) drawer.add(g);
     g.position.set(slot.x, slot.y + lift, slot.z);
     g.rotation.set(slot.rx, slot.ry, 0);
-  };
-  const putUnder = (kind: DeskItem, lift = 0) => {
-    const g = items[kind];
-    if (g.parent !== root) root.add(g);
-    g.position.set(UNDER_SPOT.x, lift, UNDER_SPOT.z);
-    g.rotation.set(0, 0, 0);
+    g.scale.setScalar(DRAWER_SCALE[kind] ?? deskScale[kind]);
   };
   const layOut = () => {
     for (const kind of DESK_ITEMS) {
       if (kind === held) continue;
       const p = places[kind];
       if (p.at === 'desk') putOnDesk(kind, p.x, p.z);
-      else if (p.at === 'under') putUnder(kind);
       else putInDrawer(kind);
       // Shut in the drawer, an item needs no drawing.
       items[kind].visible = p.at !== 'drawer' || drawerOut > 0.01;
     }
   };
   layOut();
+  padlock.visible = readDrawerLocked(ctx.itemId);
   const pickables = (): THREE.Object3D[] => {
-    const out: THREE.Object3D[] = [deskTop, underHit, ...drawerParts];
+    const out: THREE.Object3D[] = [deskTop, ...drawerParts];
     for (const kind of DESK_ITEMS) if (kind !== held && items[kind].visible) out.push(items[kind]);
     return out;
   };
@@ -710,6 +731,9 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     setDrawerOpen(open) {
       drawerOpen = open;
     },
+    setDrawerLocked(locked) {
+      padlock.visible = locked;
+    },
     setHeld(item) {
       held = item;
       ring.visible = false;
@@ -739,31 +763,20 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
         }
       } else if (at?.at === 'drawer') {
         putInDrawer(held, 0.06);
-      } else if (at?.at === 'under') {
-        putUnder(held, 0.04);
       }
     },
     pick(ray) {
       const hits = ray.intersectObjects(pickables(), true);
-      // The knee space's box stands in front of what waits under the desk:
-      // a click through it on such an item takes the item.
-      let under = false;
       for (const h of hits) {
         const item = h.object.userData.deskItem as DeskItem | undefined;
-        if (item && item !== held && (!under || places[item].at === 'under')) return { what: 'item', item };
+        if (item && item !== held) return { what: 'item', item };
         const part = h.object.userData.deskPart as string | undefined;
-        if (part === 'under') {
-          under = true;
-          continue;
-        }
-        if (under) continue;
-        if (part === 'drawer') return drawerOut > DRAWER_OUT / 2 ? { what: 'drawer' } : { what: 'other' };
+        if (part === 'drawer') return drawerOut > DRAWER_OUT / 2 ? { what: 'drawer' } : { what: 'shut' };
         if (part === 'top') {
           const local = root.worldToLocal(h.point.clone());
           return { what: 'desk', x: local.x, z: local.z };
         }
       }
-      if (under) return { what: 'under' };
       return hits.length > 0 ? { what: 'other' } : null;
     },
     setCameraLive(on) {

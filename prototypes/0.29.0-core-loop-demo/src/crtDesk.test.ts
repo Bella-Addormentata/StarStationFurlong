@@ -4,7 +4,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { FURNITURE_DEFS } from './furniture';
-import { CRT_DESK_APPS } from './crtDeskBuild';
+import { CRT_DESK_APPS, CRT_DESK_SETTINGS } from './crtDeskBuild';
+import { SETTINGS_OPTIONS, lockPageText, paintSettingsOnTube } from './crtSettingsApp';
 import { CRT_SCREEN_H, CRT_SCREEN_W, LED_H, LED_W, crtClock, paintCrtLed, paintCrtScreen } from './crtDeskScreen';
 import { dockScale } from './phoneDock';
 import { PIXEL_ICONS } from './pixelFont';
@@ -38,6 +39,36 @@ describe('the retro computer desk', () => {
     expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'games']);
     expect(CRT_DESK_APPS.filter((a) => a.needs === 'webcam').map((a) => a.id)).toEqual([]);
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
+  });
+
+  it('opens SETTINGS from the bar, not the rail: the drawer lock, then the second monitor', () => {
+    expect(CRT_DESK_SETTINGS.rail).toBe(false);
+    expect(PIXEL_ICONS[CRT_DESK_SETTINGS.icon]).toBeDefined();
+    expect(CRT_DESK_APPS.map((a) => a.id)).not.toContain('settings');
+    expect(SETTINGS_OPTIONS.map((o) => o.id)).toEqual(['lock', 'screen2']);
+    for (const o of SETTINGS_OPTIONS) expect(PIXEL_ICONS[o.icon]).toBeDefined();
+    // On the tube: the rail leaves SETTINGS off, the window names it, and
+    // its page stays inside the glass.
+    const apps = [...CRT_DESK_APPS, CRT_DESK_SETTINGS];
+    const withIt = recorder();
+    paintCrtScreen(withIt.surface, { apps, app: 'settings', docked: false, clock: '09:05', blink: false, paintApp: paintSettingsOnTube }, {} as CanvasImageSource);
+    const without = recorder();
+    paintCrtScreen(without.surface, { apps: CRT_DESK_APPS, app: 'settings', docked: false, clock: '09:05', blink: false, paintApp: paintSettingsOnTube }, {} as CanvasImageSource);
+    for (const r of withIt.rects) {
+      expect(r.x + r.w).toBeLessThanOrEqual(CRT_SCREEN_W);
+      expect(r.y + r.h).toBeLessThanOrEqual(CRT_SCREEN_H);
+    }
+    // The rail draws the same icons either way (only the window's title differs).
+    const railRects = (rs: Array<{ x: number }>) => rs.filter((r) => r.x < 22).length;
+    expect(railRects(withIt.rects)).toBe(railRects(without.rects));
+  });
+
+  it("the LOCK page says who may lock the drawer, and gives only the owner the button", () => {
+    expect(lockPageText(false, true)).toEqual({ state: 'THE DRAWER IS UNLOCKED.', who: expect.stringMatching(/ANYONE/), button: '🔒 LOCK THE DRAWER' });
+    expect(lockPageText(true, true).button).toBe('🔓 UNLOCK THE DRAWER');
+    expect(lockPageText(true, true).who).toMatch(/ONLY YOU/);
+    expect(lockPageText(false, false).button).toBeNull();
+    expect(lockPageText(true, false)).toEqual({ state: 'THE DRAWER IS LOCKED.', who: expect.stringMatching(/ROOM'S OWNER/), button: null });
   });
 
   it('paints the idle screen inside the canvas, with the wallpaper once it is loaded', () => {
