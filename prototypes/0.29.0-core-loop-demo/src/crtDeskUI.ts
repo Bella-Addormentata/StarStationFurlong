@@ -60,7 +60,7 @@ import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
-import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode } from './crtScreen2';
+import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode, subscribeScreen2Mode } from './crtScreen2';
 
 // The second monitor can show the map or the chat whatever the big screen is running.
 registerScreen2Painter('maps', paintMapsOnTube);
@@ -817,6 +817,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let side: HTMLDivElement | null = null;
   let sideCtx: CanvasRenderingContext2D | null = null;
   let showLabel: HTMLSpanElement | null = null;
+  let unScreen2: (() => void) | null = null;
   /** The chin's DESK button. */
   let drawerBtn: HTMLButtonElement | null = null;
   /** Stops following the desk's items (the rail's VIDEO comes and goes with the webcam). */
@@ -953,10 +954,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       show.title = 'What the second monitor shows: the map, the chat, the clock, or nothing';
       showLabel = el('span');
       show.append(showLabel);
-      show.addEventListener('click', () => {
-        nextScreen2Mode();
-        renderSide();
-      });
+      // SHOW steps through what it shows; SETTINGS ▸ SCREEN 2 picks it too,
+      // and either way the label and the copy follow.
+      show.addEventListener('click', () => nextScreen2Mode());
+      unScreen2 = subscribeScreen2Mode(() => renderSide());
       sideChin.append(show, el('span', 'crtd-side-lamp'));
       side.append(sideGlass, sideChin);
       root.append(side);
@@ -1014,6 +1015,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       showLabel = null;
       railBtns.clear();
       gearBtn = null;
+      unScreen2?.();
+      unScreen2 = null;
     },
 
     update(): void {

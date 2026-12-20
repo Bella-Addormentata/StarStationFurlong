@@ -5,16 +5,23 @@
  * options, starting with the lock menu").
  *
  * The gear on the terminal's bar opens it (crtDeskUI.ts). It shows its
- * options as icons, as a control panel does: LOCK first, the drawer's lock
- * (deskGearDoc.ts). The drawer starts unlocked; only the room's owner may
- * lock or unlock it, and anyone else sees which it is and who can change it.
+ * options as icons, as a control panel does, and every setting of the desk
+ * computer's own lives here (Dorkmo 2026-12-20: "yes lets put all
+ * computer's own settings under the settings menu"):
+ *  - LOCK, the drawer's lock (deskGearDoc.ts). The drawer starts unlocked;
+ *    only the room's owner may lock or unlock it, and anyone else sees which
+ *    it is and who can change it.
+ *  - SCREEN 2, what the second monitor shows (crtScreen2.ts), this player's
+ *    own choice kept in the browser; SHOW on the monitor's chin steps through
+ *    the same list.
  * A new option is one entry in SETTINGS_OPTIONS and one page here. The tube
  * in the room shows the page too.
  */
 
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { mayLockDrawers, readDrawerLocked, setDrawerLocked, subscribeDeskGear } from './deskGearDoc';
+import { mayLockDrawers, readDeskPlaces, readDrawerLocked, setDrawerLocked, subscribeDeskGear } from './deskGearDoc';
+import { SCREEN2_LABEL, SCREEN2_MODES, screen2Mode, setScreen2Mode, subscribeScreen2Mode } from './crtScreen2';
 import { PIXEL_ICONS, drawPixelIcon, drawPixelText, type PixelIconId } from './pixelFont';
 
 /** One option on the SETTINGS page. */
@@ -28,10 +35,20 @@ export interface SettingsOption {
 /** The options, in order. */
 export const SETTINGS_OPTIONS: readonly SettingsOption[] = [
   { id: 'lock', icon: 'drawerLock', label: 'LOCK', blurb: 'Lock the desk’s drawer.' },
+  { id: 'screen2', icon: 'screen2', label: 'SCREEN 2', blurb: 'What the second monitor shows.' },
 ];
 
+/** What each choice for the second monitor puts on it. */
+const SCREEN2_SAYS: Record<(typeof SCREEN2_MODES)[number], string> = {
+  maps: 'THE SOLAR SYSTEM MAP',
+  chat: 'THE CONVERSATION LAST OPEN IN CHAT ROOMS',
+  call: 'THE FOX ON A CALL, ELSE RECENT CALLS',
+  clock: 'A CLOCK AND THE DATE',
+  off: 'NOTHING',
+};
+
 export interface CrtSettingsDeps {
-  /** This desk's item id (its drawer's lock). */
+  /** This desk's item id (its drawer's lock, where its second monitor is). */
   itemId: string;
   /** A pixel icon as an image (crtDeskUI.ts keeps them). */
   iconUrl(icon: PixelIconId, color: string): string;
@@ -73,6 +90,8 @@ const CSS = `
 .crts-head { display: flex; align-items: center; gap: 14px; }
 .crts-head img { width: 48px; height: 48px; image-rendering: pixelated; }
 .crts .crtd-btn { align-self: flex-start; }
+.crts-modes { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.crts-modes .crtd-btn.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
 `;
 
 function ensureStyles(): void {
@@ -106,8 +125,14 @@ export function paintSettingsOnTube(ctx: CrtScreenSurface, rect: { x: number; y:
     drawPixelText(ctx, locked ? 'DRAWER LOCKED' : 'DRAWER UNLOCKED', x + 40, y + 18, locked ? AMBER.white : AMBER.hot);
     return;
   }
+  if (shown.page === 'screen2') {
+    drawPixelIcon(ctx, PIXEL_ICONS.screen2, x, y, AMBER.hot, 2);
+    drawPixelText(ctx, 'SCREEN 2', x + 40, y + 4, AMBER.white);
+    drawPixelText(ctx, `SHOWS ${SCREEN2_LABEL[screen2Mode()]}`, x + 40, y + 18, AMBER.hot);
+    return;
+  }
   SETTINGS_OPTIONS.forEach((o, i) => {
-    const ox = x + i * 44;
+    const ox = x + i * 56;
     drawPixelIcon(ctx, PIXEL_ICONS[o.icon], ox + 4, y, AMBER.hot, 2);
     drawPixelText(ctx, o.label, ox + 4, y + 36, AMBER.white);
   });
@@ -143,7 +168,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
       img.alt = '';
       img.src = deps.iconUrl(o.icon, AMBER.hot);
       b.append(img, el('span', '', o.label));
-      b.addEventListener('click', () => showLock());
+      b.addEventListener('click', () => (o.id === 'lock' ? showLock() : showScreen2()));
       grid.append(b);
     }
     wrap.append(grid);
@@ -196,8 +221,57 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     }, 1000);
   };
 
+  /** SCREEN 2: each thing the second monitor can show, this one marked. */
+  const drawScreen2 = () => {
+    const hadFocus = wrap.contains(document.activeElement);
+    const focusedMode = (document.activeElement as HTMLElement | null)?.dataset?.mode;
+    wrap.replaceChildren();
+    const head = el('div', 'crts-head');
+    const img = el('img');
+    img.alt = '';
+    img.src = deps.iconUrl('screen2', AMBER.hot);
+    head.append(img, el('div', 'crtd-big', 'SCREEN 2'));
+    const onDesk = readDeskPlaces(deps.itemId).monitor2.at === 'desk';
+    wrap.append(
+      head,
+      el('div', 'crtd-p', `THE SECOND MONITOR SHOWS ${SCREEN2_SAYS[screen2Mode()]}.`),
+      el('div', 'crtd-p crtd-dim', onDesk
+        ? 'YOUR CHOICE, ON THIS COMPUTER. SHOW ON THE MONITOR’S CHIN STEPS THROUGH THESE TOO.'
+        : 'IT IS IN THE DRAWER: DESK ▾ PUTS IT ON THE DESK. YOUR CHOICE IS KEPT FOR WHEN IT IS.'),
+    );
+    const modes = el('div', 'crts-modes');
+    for (const m of SCREEN2_MODES) {
+      const on = m === screen2Mode();
+      const b = el('button', `crtd-btn${on ? ' on' : ''}`, `${on ? '● ' : '○ '}${SCREEN2_LABEL[m]}`);
+      b.type = 'button';
+      b.dataset.mode = m;
+      b.addEventListener('click', () => setScreen2Mode(m));
+      modes.append(b);
+    }
+    wrap.append(modes);
+    const back = el('button', 'crtd-btn', '◂ SETTINGS');
+    back.type = 'button';
+    back.dataset.k = 'back';
+    back.addEventListener('click', () => showIcons());
+    wrap.append(back);
+    deps.onPicture();
+    if (hadFocus) (wrap.querySelector<HTMLElement>(`[data-mode="${focusedMode}"]`) ?? back).focus({ preventScroll: true });
+  };
+
+  const showScreen2 = () => {
+    shown.page = 'screen2';
+    if (ownerTimer) clearInterval(ownerTimer);
+    ownerTimer = null;
+    drawScreen2();
+    wrap.querySelector<HTMLElement>('.crts-modes .on')?.focus({ preventScroll: true });
+  };
+
   const unsub = subscribeDeskGear(() => {
     if (shown.page === 'lock') drawLock();
+    else if (shown.page === 'screen2') drawScreen2();
+  });
+  const unsubScreen2 = subscribeScreen2Mode(() => {
+    if (shown.page === 'screen2') drawScreen2();
   });
 
   showIcons();
@@ -210,6 +284,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     },
     unmount() {
       unsub();
+      unsubScreen2();
       if (ownerTimer) clearInterval(ownerTimer);
       ownerTimer = null;
       shown.page = null;

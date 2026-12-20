@@ -16,7 +16,7 @@ import {
   wrongStoreText,
   type DeskPlaces,
 } from './deskItems';
-import { SCREEN2_MODES, nextScreen2Mode, paintScreen2, registerScreen2Painter, resetScreen2ForTest, screen2Mode } from './crtScreen2';
+import { SCREEN2_MODES, nextScreen2Mode, paintScreen2, registerScreen2Painter, resetScreen2ForTest, screen2Mode, setScreen2Mode, subscribeScreen2Mode } from './crtScreen2';
 import { CRT_SCREEN_H, CRT_SCREEN_W } from './crtDeskScreen';
 import {
   bindDeskGearDoc,
@@ -463,6 +463,22 @@ describe('the second monitor', () => {
     const seen = [screen2Mode()];
     for (let i = 0; i < SCREEN2_MODES.length; i++) seen.push(nextScreen2Mode());
     expect(seen).toEqual([...SCREEN2_MODES, SCREEN2_MODES[0]]);
+  });
+
+  it('SETTINGS picks what it shows too, and SHOW and SETTINGS hear of each other', () => {
+    let heard = 0;
+    const off = subscribeScreen2Mode(() => heard++);
+    setScreen2Mode('clock');
+    expect(screen2Mode()).toBe('clock');
+    expect(nextScreen2Mode()).toBe('off');
+    expect(heard).toBe(2);
+    // Not a choice: ignored.
+    setScreen2Mode('tv' as never);
+    expect(screen2Mode()).toBe('off');
+    expect(heard).toBe(2);
+    off();
+    setScreen2Mode('maps');
+    expect(heard).toBe(2);
   });
 
   it("paints inside its canvas: dark when off, the clock, an app's picture inside the window", () => {

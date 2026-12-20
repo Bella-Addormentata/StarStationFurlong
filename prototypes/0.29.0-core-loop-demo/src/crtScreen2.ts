@@ -5,8 +5,8 @@
  *
  * The second monitor is a display, not a second terminal: it shows one thing
  * of the player's choosing while the big screen runs any app, the map while
- * a game is up, say. SHOW on its chin steps through what it can show; the
- * choice is this player's, kept in the browser, as everything a desk's screen
+ * a game is up, say. SHOW on its chin steps through what it can show, and
+ * the desk computer's SETTINGS ▸ SCREEN 2 picks it too; the choice is this player's, kept in the browser, as everything a desk's screen
  * shows is local to whoever looks at it.
  *
  * Pure painting on the same 256 × 192 canvas as the first tube (the 3D piece,
@@ -47,21 +47,45 @@ export function screen2Mode(): Screen2Mode {
   return mode;
 }
 
-/** SHOW: the next thing to show. Returns it. */
-export function nextScreen2Mode(): Screen2Mode {
-  const i = SCREEN2_MODES.indexOf(screen2Mode());
-  mode = SCREEN2_MODES[(i + 1) % SCREEN2_MODES.length]!;
+const modeListeners = new Set<() => void>();
+
+/** Called when the choice changes (SHOW on the chin, or SETTINGS). */
+export function subscribeScreen2Mode(listener: () => void): () => void {
+  modeListeners.add(listener);
+  return () => {
+    modeListeners.delete(listener);
+  };
+}
+
+/** Pick what to show (SETTINGS ▸ SCREEN 2), kept in the browser. */
+export function setScreen2Mode(m: Screen2Mode): void {
+  if (!isMode(m)) return;
+  mode = m;
   try {
     localStorage.setItem(STORE_KEY, mode);
   } catch {
     // Kept for this visit only.
   }
-  return mode;
+  for (const listener of [...modeListeners]) {
+    try {
+      listener();
+    } catch (err) {
+      console.warn('[screen2] listener failed', err);
+    }
+  }
 }
 
-/** Tests: forget the choice. */
+/** SHOW: the next thing to show. Returns it. */
+export function nextScreen2Mode(): Screen2Mode {
+  const i = SCREEN2_MODES.indexOf(screen2Mode());
+  setScreen2Mode(SCREEN2_MODES[(i + 1) % SCREEN2_MODES.length]!);
+  return screen2Mode();
+}
+
+/** Tests: forget the choice and the listeners. */
 export function resetScreen2ForTest(): void {
   mode = null;
+  modeListeners.clear();
 }
 
 const painters = new Map<Screen2Mode, CrtAppPainter>();
