@@ -103,8 +103,11 @@ function countFunction(tag: string): number {
   return FURNITURE.filter((i) => FURNITURE_DEFS[i.kind]?.functions?.includes(tag)).length;
 }
 
+/** The phone up over the helm; one docked out of sight in a flight
+ *  computer (dock-hidden) is not. */
 function phoneOpen(): boolean {
-  return document.getElementById('spacephone-container')?.classList.contains('active') === true;
+  const phone = document.getElementById('spacephone-container');
+  return phone?.classList.contains('active') === true && !phone.classList.contains('dock-hidden');
 }
 
 // ── The craft to draw ────────────────────────────────────────────────────────

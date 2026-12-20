@@ -61,8 +61,14 @@ const listeners = new Set<() => void>();
 /** Offline is your own room, as in the room editor. */
 let ownerCheck: () => boolean = () => true;
 
+/** Does this helm console still stand in the room (main.ts asks FURNITURE)?
+ *  A CRT record left by a helm taken away counts for nothing. */
+let helmPresent: (itemId: string) => boolean = () => true;
 /** This player's grant: the room and the PIN (its salt) it was given for. */
 let grant: { room: string | null; salt: string } | null = null;
+/** Counts room sessions (each bind, each leave): a PIN set or typed while
+ *  one was hashing lands in the session it began in or nowhere. */
+let session = 0;
 /** Wrong PINs in a row, and until when the keypad waits. */
 let misses = 0;
 let waitUntil = 0;
@@ -77,22 +83,49 @@ function notify(): void {
   }
 }
 
-/** Bind the room's doc. A grant from another room ends here. */
+/** Bind the room's doc: a new session, so any grant ends here (coming back
+ *  into the same room means typing the PIN again). */
 export function bindFlightComputerDoc(doc: Y.Doc, roomId: string | null = null): void {
   unobserve?.();
   boundDoc = doc;
   const m = doc.getMap<unknown>('flightComputer');
   map = m;
-  if (grant && grant.room !== roomId) grant = null;
+  session += 1;
+  grant = null;
   if (boundRoom !== roomId) {
     misses = 0;
     waitUntil = 0;
   }
   boundRoom = roomId;
-  const onChange = () => notify();
+  const onChange = () => {
+    revokeStaleGrant();
+    notify();
+  };
   m.observe(onChange);
   unobserve = () => m.unobserve(onChange);
   notify();
+}
+
+/** The player left the room (main.ts leaveRoomNow): the grant ends, and a
+ *  PIN still hashing lands nowhere. */
+export function endFlightComputerSession(): void {
+  session += 1;
+  if (!grant) return;
+  grant = null;
+  notify();
+}
+
+/** How main.ts tells whether a helm console still stands in the room. */
+export function setHelmPresenceCheck(predicate: (itemId: string) => boolean): void {
+  helmPresent = predicate;
+}
+
+function helmStands(itemId: string): boolean {
+  try {
+    return helmPresent(itemId) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Called when a CRT or the PIN changes (or a grant begins or ends). */
@@ -164,7 +197,8 @@ export function readPinRecord(): PinRecord | null {
   if (r.salt.length > 64 || r.hash.length > 128) return null;
   // A peer can't make this game spin for minutes on a PIN check.
   if (typeof r.iter !== 'number' || !Number.isInteger(r.iter) || r.iter < 1_000 || r.iter > 1_000_000) return null;
-  const t = typeof r.t === 'number' && Number.isFinite(r.t) ? r.t : 0;
+  // A time a Date can hold (±8.64e15 ms), else none: LOCK prints it.
+  const t = typeof r.t === 'number' && Number.isFinite(r.t) && Math.abs(r.t) <= 8.64e15 ? r.t : 0;
   return { salt: r.salt, hash: r.hash, iter: r.iter, t };
 }
 
@@ -206,6 +240,11 @@ export async function setFlightPin(pin: string, iter = PIN_ITERATIONS): Promise<
   if (!ownsFlightComputer()) return 'ONLY THE ROOM OWNER CAN SET THE PIN.';
   if (!pinShapeOk(pin)) return `A PIN IS ${PIN_MIN} TO ${PIN_MAX} DIGITS.`;
   if (!ensureDoc()) return 'NOT IN A ROOM.';
+  // The room this PIN is for: hashing takes a moment, and a room joined or
+  // left meanwhile must not receive it.
+  const doc = boundDoc!;
+  const m = map!;
+  const began = session;
   const salt = new Uint8Array(SALT_BYTES);
   globalThis.crypto.getRandomValues(salt);
   let hash: string;
@@ -214,10 +253,11 @@ export async function setFlightPin(pin: string, iter = PIN_ITERATIONS): Promise<
   } catch {
     return 'THIS COMPUTER CANNOT HASH A PIN.';
   }
-  if (!docAlive()) return 'NOT IN A ROOM.';
+  if (session !== began || boundDoc !== doc || !docAlive()) return 'THE ROOM CHANGED. TRY AGAIN.';
+  if (!ownsFlightComputer()) return 'ONLY THE ROOM OWNER CAN SET THE PIN.';
   const rec: PinRecord = { salt: toB64(salt), hash, iter, t: Date.now() };
-  boundDoc!.transact(() => {
-    map!.set(PIN_KEY, rec);
+  doc.transact(() => {
+    m.set(PIN_KEY, rec);
   });
   return null;
 }
@@ -247,13 +287,15 @@ export async function enterFlightPin(pin: string, now = Date.now()): Promise<Pin
   const rec = readPinRecord();
   if (!rec) return { ok: false, why: 'NO PIN IS SET.' };
   if (!pinShapeOk(pin)) return miss(now);
+  const began = session;
   let hash: string;
   try {
     hash = await hashPin(pin, fromB64(rec.salt), rec.iter);
   } catch {
     return { ok: false, why: 'THIS COMPUTER CANNOT CHECK A PIN.' };
   }
-  // The PIN may have changed while it was being hashed.
+  // The room, or the PIN, may have changed while it was being hashed.
+  if (session !== began) return { ok: false, why: 'THE ROOM CHANGED. TRY AGAIN.' };
   if (readPinRecord()?.salt !== rec.salt) return { ok: false, why: 'THE PIN JUST CHANGED. TRY AGAIN.' };
   if (hash !== rec.hash) return miss(now);
   misses = 0;
@@ -272,21 +314,33 @@ function miss(now: number): PinAnswer {
   return { ok: false, why: 'ACCESS DENIED.' };
 }
 
-/** Is a CRT on any helm in this room? */
+/** Is a CRT on any helm still standing in this room? */
 export function anyHelmCrt(): boolean {
   if (!docAlive()) return false;
   for (const key of map!.keys()) {
-    if (key.endsWith('|crt') && helmHasCrt(key.slice(0, -4))) return true;
+    if (!key.endsWith('|crt')) continue;
+    const id = key.slice(0, -4);
+    if (helmHasCrt(id) && helmStands(id)) return true;
   }
   return false;
+}
+
+/** End a grant whose PIN changed or went, or whose room has no flight
+ *  computer left: for good, so a PIN or CRT put back asks for the PIN again. */
+function revokeStaleGrant(): boolean {
+  if (!grant) return false;
+  const rec = readPinRecord();
+  if (rec && rec.salt === grant.salt && grant.room === boundRoom && anyHelmCrt()) return false;
+  grant = null;
+  return true;
 }
 
 /** Has this player been lent the helm by the PIN (for the PIN set now, while
  *  a flight computer stands in the room)? */
 export function pilotGranted(): boolean {
-  if (!grant) return false;
-  const rec = readPinRecord();
-  return !!rec && rec.salt === grant.salt && grant.room === boundRoom && anyHelmCrt();
+  // A helm taken away changes no flightComputer record, so look here too.
+  revokeStaleGrant();
+  return grant !== null;
 }
 
 /** Log out: the lent helm rights end. */
@@ -311,6 +365,7 @@ export function resetFlightComputerForTest(): void {
   boundRoom = null;
   listeners.clear();
   ownerCheck = () => true;
+  helmPresent = () => true;
   grant = null;
   misses = 0;
   waitUntil = 0;

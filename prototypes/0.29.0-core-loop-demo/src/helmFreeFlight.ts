@@ -135,7 +135,7 @@ export function renderFreeFlightPanel(i: FreePanelInput): string {
       ${parkButton}
       ${parkNote ? `<div style="font-size:9px; color:rgba(212,168,75,0.6); margin-top:6px; line-height:1.5;">${parkNote}</div>` : ''}
       ${dockButton}
-      ${i.note ? `<div style="font-size:10px; color:#FFB74D; margin-top:6px; line-height:1.4;">${i.esc(i.note)}</div>` : ''}
+      ${i.note ? `<div data-helm-note style="font-size:10px; color:#FFB74D; margin-top:6px; line-height:1.4;">${i.esc(i.note)}</div>` : ''}
       <div style="font-size:9px; color:rgba(212,168,75,0.5); margin-top:6px; line-height:1.4;">Speed limits: ${formatSpeed(speedCap('approach'))} within ${APPROACH_ZONE_KM} km of a station, ${formatSpeed(speedCap('dock'))} within ${DOCK_ZONE_KM} km. Nothing gets closer than ${Math.round(HULL_KM * 1000)} m.</div>
     </div>`;
 }

@@ -242,6 +242,12 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
     const lines = figures ? statusLines(figures).slice(1).filter((l) => !/^(PLANET|PERIOD) /.test(l)) : [];
     const msg = deps.flightHost.querySelector('#sk-msg')?.textContent?.trim();
     if (msg) lines.push(msg.toUpperCase());
+    // The ship's own refusals (AUTO-DOCK with no free port, say), shown for a
+    // moment under its buttons in FLIGHT (data-helm-note).
+    for (const note of deps.flightHost.querySelectorAll('[data-helm-note]')) {
+      const text = note.textContent?.trim();
+      if (text) lines.push(text.toUpperCase());
+    }
     status.textContent = lines.join(' · ');
   };
 

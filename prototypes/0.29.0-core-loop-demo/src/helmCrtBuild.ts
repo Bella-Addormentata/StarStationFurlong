@@ -236,5 +236,13 @@ export function buildHelmCrt(
     },
   };
   handles.set(itemId, handle);
+  // 🧹 The helm taken away or the room left: World's removeFurnitureVisuals
+  // runs every `dispose*` hook in the group, so the handle and its pictures
+  // go with it.
+  root.userData.disposeHelmCrt = () => {
+    if (handles.get(itemId) === handle) handles.delete(itemId);
+    screen.tex.dispose();
+    led.tex.dispose();
+  };
   return handle;
 }

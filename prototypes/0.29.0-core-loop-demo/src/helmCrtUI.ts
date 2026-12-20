@@ -45,6 +45,8 @@ import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
 import { putOnGoggles } from './flightGoggles';
+import { gogglesWorn } from './goggleState';
+import { stickKeysTaken } from './freeFlightStick';
 import { HELM_CRT_APPS, paintLinesApp } from './helmCrtScreen';
 import { helmCrtHandle } from './helmCrtBuild';
 import { mountHelmControls, type HelmControlsApp } from './helmCrtControls';
@@ -214,6 +216,9 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   let waitShown = 0;
   /** The CRT came off: the helm is being opened again (once). */
   let reopening = false;
+  /** The first frame looks again at the CRT and the PIN: they may have
+   *  changed while the player walked up. */
+  let firstFrame = true;
 
   const tube = () => helmCrtHandle(deps.itemId);
   const leave = () => deviceFocus.release();
@@ -609,8 +614,13 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
    *  and Enter type at a keypad. */
   const onKey = (e: KeyboardEvent) => {
     if (!root) return;
+    // The goggles over the screen have the keys (Esc takes them off).
+    if (gogglesWorn()) return;
     const target = e.target as HTMLElement | null;
-    if (target && isFormFieldTarget(target)) return;
+    // A text field keeps its keys; a select (FLIGHT CONTROLS' destination)
+    // keeps only ↑ ↓, so the app keys and Esc still work from it.
+    const onSelect = target?.tagName === 'SELECT';
+    if (target && !onSelect && isFormFieldTarget(target)) return;
     if (!open && e.key.toLowerCase() === 'g') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -634,6 +644,35 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
         return;
       }
     }
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+    // [ and ] step through the apps: Tab is the phone's, and the arrows fly
+    // and trim in FLIGHT.
+    if (open && plain && (e.key === '[' || e.key === ']')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const ids = HELM_CRT_APPS.map((a) => a.id);
+      const at = ids.indexOf(app);
+      pick(ids[(at + (e.key === ']' ? 1 : -1) + ids.length) % ids.length]!);
+      focusApp();
+      return;
+    }
+    // In the other apps the arrows walk the rail and the app's buttons, as
+    // at the desk, unless the stick has them.
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    if (onSelect && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) return;
+    if (step !== 0 && open && plain && !e.shiftKey && app !== 'flight' && !stickKeysTaken()) {
+      const stops = focusStops();
+      const here = stops.indexOf(document.activeElement as HTMLElement);
+      const inside = here >= 0 || !document.activeElement || document.activeElement === document.body;
+      if (inside && stops.length > 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const to = stops[here < 0 ? 0 : (here + step + stops.length) % stops.length]!;
+        to.focus({ preventScroll: true });
+        to.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        return;
+      }
+    }
     if (e.key !== 'Escape') return;
     if (docked && app === 'phone') {
       const home = document.getElementById('phone-home-screen');
@@ -647,8 +686,38 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       e.preventDefault();
       e.stopImmediatePropagation();
       pick('flight');
+      focusApp();
+      return;
+    }
+    // A docked phone stays active while hidden behind another app, so the
+    // phone would take this Esc: step back from the helm here instead.
+    if (docked) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      leave();
     }
   };
+
+  /** What the arrows walk: the rail's apps and the open app's controls. */
+  function focusStops(): HTMLElement[] {
+    const stops: HTMLElement[] = [];
+    if (rail && !rail.hidden) stops.push(...railBtns.values());
+    if (appHost && !appHost.hidden) {
+      for (const n of appHost.querySelectorAll<HTMLElement>('button, select')) {
+        if ((n as HTMLButtonElement).disabled || n.hidden || n.offsetParent === null) continue;
+        stops.push(n);
+      }
+    }
+    return stops;
+  }
+
+  /** After a switch: the keys start on the app's first control (FLIGHT's
+   *  own keys need no focus, so there the rail's button holds it). */
+  function focusApp(): void {
+    const inApp = app === 'flight' ? [] : focusStops().filter((n) => appHost?.contains(n));
+    const first = inApp.find((n) => n.tagName === 'BUTTON') ?? inApp[0];
+    (first ?? railBtns.get(app))?.focus({ preventScroll: true });
+  }
 
   const onResize = () => placeDockedPhone();
 
@@ -711,7 +780,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
 
       const status = el('div', 'crtd-status');
       statusLeft = el('b');
-      status.append(statusLeft, el('span', '', 'TAB PHONE IN/OUT'), el('span', '', 'ESC BACK'));
+      status.append(statusLeft, el('span', '', 'TAB PHONE IN/OUT'), el('span', '', '[ ] APPS'), el('span', '', 'ESC BACK'));
       screen.append(bar, body, status);
       glass.append(screen);
 
@@ -782,6 +851,12 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     },
 
     update(dt: number): void {
+      if (firstFrame) {
+        firstFrame = false;
+        // The CRT came off while the player walked up: open the bare helm.
+        if (!helmHasCrt(deps.itemId) || flightComputerOpen() !== open) sync();
+        if (!root) return;
+      }
       flightUI?.update(dt);
       controlsApp?.update(dt);
       const now = crtClock(new Date());
@@ -800,6 +875,10 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       tubeT += dt;
       if (tubeT >= 1) {
         tubeT = 0;
+        // Who owns the room can change with no record of ours changing (the
+        // room's owner resolved, a deed handed over), and a helm taken away
+        // ends a grant: look again each second.
+        if (flightComputerOpen() !== open) sync();
         if (app !== 'maps') paintTube();
       }
     },
@@ -855,6 +934,11 @@ export function withCrtInstall(inner: DeviceUI, itemId: string, reopen: () => vo
       inner.unmount();
     },
     update(dt: number): void {
+      // A CRT put on while the player walked up: open it instead.
+      if (button && helmHasCrt(itemId)) {
+        again();
+        return;
+      }
       inner.update(dt);
       // Room ownership can change while standing here (an edit mode left).
       if (button) {

@@ -215,6 +215,22 @@ describe('installing the CRT at a helm', () => {
     expect(page.inner.mounted).toBe(0);
   });
 
+  it('opens the CRT at once if one went on while the player walked up (Copilot\'s review of #486)', () => {
+    bindFlightComputerDoc(new Y.Doc(), 'room-a');
+    const page = fakePage();
+    let reopened = 0;
+    const ui = withCrtInstall(page.inner, 'helm-1', () => reopened++);
+    // Chosen before the walk; the CRT goes on before the helm mounts.
+    expect(setHelmCrt('helm-1', true)).toBeNull();
+    ui.mount(page.host);
+    ui.update(0.016);
+    expect(reopened).toBe(1);
+    expect(page.inner.ticks).toBe(0);
+    ui.update(0.016);
+    expect(reopened).toBe(1);
+    ui.unmount();
+  });
+
   it('hides it from everyone else, who still get the CRT when the owner puts one on', () => {
     bindFlightComputerDoc(new Y.Doc(), 'room-a');
     let owner = false;

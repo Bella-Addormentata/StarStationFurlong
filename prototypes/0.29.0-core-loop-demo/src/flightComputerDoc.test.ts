@@ -10,6 +10,7 @@ import {
   PIN_WAIT_MS,
   bindFlightComputerDoc,
   clearFlightPin,
+  endFlightComputerSession,
   enterFlightPin,
   flightComputerOpen,
   helmHasCrt,
@@ -23,6 +24,7 @@ import {
   setFlightComputerOwnerCheck,
   setFlightPin,
   setHelmCrt,
+  setHelmPresenceCheck,
   subscribeFlightComputer,
 } from './flightComputerDoc';
 
@@ -106,11 +108,13 @@ describe('the PIN', () => {
     await setFlightPin('1234', FAST);
     expect((await enterFlightPin('1234')).ok).toBe(true);
     expect(pilotGranted()).toBe(true);
-    // The owner takes the computer off the helm: nothing to log in to.
+    // The owner takes the computer off the helm: nothing to log in to, and
+    // putting it back asks for the PIN again (Copilot's review of #486).
     setHelmCrt('helm-1', false);
     expect(pilotGranted()).toBe(false);
     setHelmCrt('helm-1', true);
-    expect(pilotGranted()).toBe(true);
+    expect(pilotGranted()).toBe(false);
+    expect((await enterFlightPin('1234')).ok).toBe(true);
     bindFlightComputerDoc(new Y.Doc(), 'room-b');
     expect(pilotGranted()).toBe(false);
   });
@@ -159,5 +163,62 @@ describe('the PIN', () => {
     expect(readPinRecord()).toBeNull();
     m.set('pin', { salt: 'AAAA', hash: 'AAAA', iter: 2_000, t: 1 });
     expect(readPinRecord()).toEqual({ salt: 'AAAA', hash: 'AAAA', iter: 2_000, t: 1 });
+    // A time no Date can hold reads as none (LOCK prints the date).
+    m.set('pin', { salt: 'AAAA', hash: 'AAAA', iter: 2_000, t: 1e20 });
+    expect(readPinRecord()?.t).toBe(0);
+  });
+});
+
+describe('the PIN and the room session (Copilot\'s review of #486)', () => {
+  it('asks again after leaving and coming back to the same room', async () => {
+    const doc = new Y.Doc();
+    bindFlightComputerDoc(doc, 'room-a');
+    setHelmCrt('helm-1', true);
+    await setFlightPin('4821', FAST);
+    setFlightComputerOwnerCheck(() => false);
+    expect((await enterFlightPin('4821')).ok).toBe(true);
+    endFlightComputerSession();
+    expect(pilotGranted()).toBe(false);
+    expect((await enterFlightPin('4821')).ok).toBe(true);
+    // Joined again (the same doc, the same room): a new session.
+    bindFlightComputerDoc(doc, 'room-a');
+    expect(pilotGranted()).toBe(false);
+  });
+
+  it('drops a PIN typed or set while the room changed under the hash', async () => {
+    const a = new Y.Doc();
+    bindFlightComputerDoc(a, 'room-a');
+    setHelmCrt('helm-1', true);
+    await setFlightPin('4821', FAST);
+    setFlightComputerOwnerCheck(() => false);
+    const typing = enterFlightPin('4821');
+    endFlightComputerSession();
+    expect(await typing).toEqual({ ok: false, why: 'THE ROOM CHANGED. TRY AGAIN.' });
+    expect(pilotGranted()).toBe(false);
+    // The owner sets a PIN, and a join lands before the hash is done: the
+    // new room never gets it.
+    setFlightComputerOwnerCheck(() => true);
+    const setting = setFlightPin('1111', FAST);
+    const b = new Y.Doc();
+    bindFlightComputerDoc(b, 'room-b');
+    expect(await setting).toMatch(/ROOM CHANGED/);
+    expect(b.getMap('flightComputer').get('pin')).toBeUndefined();
+    expect(readPinRecord()).toBeNull();
+  });
+
+  it('counts only CRTs on helms still in the room', async () => {
+    bindFlightComputerDoc(new Y.Doc(), 'room-a');
+    const standing = new Set(['helm-1']);
+    setHelmPresenceCheck((id) => standing.has(id));
+    setHelmCrt('helm-1', true);
+    await setFlightPin('4821', FAST);
+    setFlightComputerOwnerCheck(() => false);
+    expect((await enterFlightPin('4821')).ok).toBe(true);
+    // The helm is taken away in the room editor; its record stays behind.
+    standing.delete('helm-1');
+    expect(helmHasCrt('helm-1')).toBe(true);
+    expect(pilotGranted()).toBe(false);
+    standing.add('helm-1');
+    expect(pilotGranted()).toBe(false);
   });
 });

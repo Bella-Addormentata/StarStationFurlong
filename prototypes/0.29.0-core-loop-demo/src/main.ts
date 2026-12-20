@@ -267,7 +267,7 @@ import {
   towHoldsDock,
 } from "./stationMove";
 import { setStationHelmCommanderCheck } from "./stationHelm";
-import { bindFlightComputerDoc, pilotGranted, setFlightComputerOwnerCheck } from "./flightComputerDoc";
+import { bindFlightComputerDoc, endFlightComputerSession, pilotGranted, setFlightComputerOwnerCheck, setHelmPresenceCheck } from "./flightComputerDoc";
 import { setRoomStateArrivedCheck, setSoleCroupierPredicate, setTableInRoomPredicate, tableOfGameAmong } from "./croupier";
 import { bindGamesDoc, readRoomOwnerKey } from "./games/gamesDoc";
 import { bindCasinoDoc, readChips } from "./casinoDoc";
@@ -3693,8 +3693,9 @@ async function joinRoomAtEpoch(
     setHelmOwnerCheck(isLocalHelmPilot);
     setStationHelmCommanderCheck(isLocalHelmPilot);
     // 🖥 …and the room's owner (the edit gate) puts a CRT on a helm and sets
-    // its PIN.
+    // its PIN. A CRT counts only on a helm console still in the room.
     setFlightComputerOwnerCheck(() => canEditRoom().ok);
+    setHelmPresenceCheck((id) => FURNITURE.some((f) => f.id === id && f.kind === "helm-console"));
     // 🚏 A4: a ferry route's flight and fuel. The route's draw meter and the
     // timetable read the tanks and the current room's live docks; both are
     // module-wide and read whichever ship doc is bound, so once is enough.
@@ -4474,6 +4475,8 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
   const epoch = ++sessionEpoch;
+  // 🖥 A flight computer's PIN lends the helm for this visit only.
+  endFlightComputerSession();
   // 🚪 The docking pane (and its placement hypothesis — ghost, room shell,
   // wide framing) must not follow the player into the next room: the docking
   // system is a boot-time singleton, so nothing else tears these down on a
