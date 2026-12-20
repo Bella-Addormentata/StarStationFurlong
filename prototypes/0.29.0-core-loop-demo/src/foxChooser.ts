@@ -13,6 +13,11 @@
  * look and hands it back. Nothing is saved here: main.ts saves and applies
  * the look when the player enters.
  *
+ * 🎙️ Under the look, the VOICE row (Dorkmo 2026-12-19: the voice change is
+ * "set in the avatar editing menu"): PLAIN, LOW, HIGH or TUNED, the voice
+ * friends hear on a call (voiceChange.ts), saved as it is picked, with TEST
+ * VOICE to hear three seconds of it.
+ *
  * A keyboard moves as through any set of radio buttons: each row is one tab
  * stop (its chosen option), the arrow keys choose within a row, and Tab goes
  * row to row, on to RANDOM and to ENTER (main.ts, `nextTabStop`), since the
@@ -21,6 +26,7 @@
 
 import * as THREE from 'three';
 import { VoxelCharacter } from './voxelCharacter';
+import { VOICES, loadVoice, saveVoice, type VoiceId } from './voiceChange';
 import {
   CREAM_COLOURS,
   EAR_STYLES,
@@ -159,6 +165,8 @@ export interface FoxChooser {
   element: HTMLElement;
   /** The look as chosen so far. */
   look(): FoxLook;
+  /** 🎙️ The voice as chosen (saved as it is picked). */
+  voice(): VoiceId;
   /** Focus the selected choice of the first row (for a keyboard). */
   focus(): void;
   /** The chooser's tab stops in order: each row's chosen option, then
@@ -171,8 +179,9 @@ export interface FoxChooser {
 const GOLD = '#f0b429';
 const LABEL_COLOUR = 'rgba(220,175,90,0.85)';
 
-/** Build the chooser: the preview, the six rows and RANDOM. */
-export function mountFoxChooser(initial: FoxLook): FoxChooser {
+/** Build the chooser: the preview, the six rows, VOICE and RANDOM.
+ *  `onVoicePicked` hears each voice picked (a call on now follows it). */
+export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) => void): FoxChooser {
   let look = cleanLook(initial);
   const root = document.createElement('div');
   root.id = 'fox-chooser';
@@ -306,6 +315,86 @@ export function mountFoxChooser(initial: FoxLook): FoxChooser {
     line.append(label, choices);
     rows.appendChild(line);
   }
+  // 🎙️ The voice friends hear on a call.
+  let voice: VoiceId = loadVoice();
+  const voiceLine = document.createElement('div');
+  voiceLine.dataset.row = 'voice';
+  voiceLine.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
+  const voiceLabel = document.createElement('div');
+  voiceLabel.textContent = 'VOICE';
+  voiceLabel.id = 'fox-chooser-voice';
+  voiceLabel.title = 'The voice friends hear on a call';
+  voiceLabel.style.cssText = `flex:0 0 84px; font-family:inherit; font-size:10px; font-weight:600; line-height:1.2; letter-spacing:1.5px; color:${LABEL_COLOUR};`;
+  const voiceChoices = document.createElement('div');
+  voiceChoices.setAttribute('role', 'radiogroup');
+  voiceChoices.setAttribute('aria-labelledby', voiceLabel.id);
+  voiceChoices.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; flex:1 1 200px; align-items:center;';
+  const voiceButtons: HTMLButtonElement[] = [];
+  const paintVoice = () => {
+    voiceButtons.forEach((b, i) => {
+      const on = VOICES[i].id === voice;
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+      b.style.background = on ? `linear-gradient(180deg,#ffd879,${GOLD})` : 'rgba(20,14,6,0.55)';
+      b.style.color = on ? '#1a1206' : '#f0d090';
+    });
+  };
+  const pickVoice = (i: number) => {
+    voice = VOICES[i].id;
+    saveVoice(voice);
+    paintVoice();
+    onVoicePicked?.(voice);
+  };
+  VOICES.forEach((v, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.textContent = v.name;
+    b.title = v.blurb;
+    b.setAttribute('aria-label', `voice: ${v.name}, ${v.blurb}`);
+    b.style.cssText =
+      'padding:4px 9px; font-family:inherit; font-size:11px; font-weight:600; line-height:1.2; letter-spacing:0.5px; border-radius:8px; ' +
+      'border:1px solid rgba(240,180,41,0.4); cursor:pointer;';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pickVoice(i);
+    });
+    voiceButtons.push(b);
+    voiceChoices.appendChild(b);
+  });
+  voiceChoices.addEventListener('keydown', (e) => {
+    const at = VOICES.findIndex((v) => v.id === voice);
+    const to = arrowChoice(e.key, at, VOICES.length);
+    if (to === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pickVoice(to);
+    focusInView(voiceButtons[to]);
+  });
+  const testVoiceBtn = document.createElement('button');
+  testVoiceBtn.type = 'button';
+  testVoiceBtn.textContent = '▸ TEST VOICE';
+  testVoiceBtn.title = 'Speak for three seconds and hear it back as friends will';
+  testVoiceBtn.style.cssText =
+    'padding:4px 10px; font-family:inherit; font-size:11px; font-weight:600; line-height:1.2; letter-spacing:0.5px; border-radius:8px; ' +
+    'border:1px solid rgba(240,180,41,0.4); cursor:pointer; color:#f0d090; background:rgba(20,14,6,0.55);';
+  testVoiceBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (testVoiceBtn.disabled) return;
+    testVoiceBtn.disabled = true;
+    void import('./callAudio')
+      .then(({ testVoice }) => testVoice(voice, (state) => (testVoiceBtn.textContent = state)))
+      .catch(() => (testVoiceBtn.textContent = 'NO MICROPHONE'))
+      .finally(() => {
+        testVoiceBtn.disabled = false;
+        setTimeout(() => (testVoiceBtn.textContent = '▸ TEST VOICE'), 2500);
+      });
+  });
+  voiceChoices.appendChild(testVoiceBtn);
+  voiceLine.append(voiceLabel, voiceChoices);
+  rows.appendChild(voiceLine);
+  paintVoice();
+
   const random = document.createElement('button');
   random.type = 'button';
   random.id = 'fox-chooser-random';
@@ -331,8 +420,10 @@ export function mountFoxChooser(initial: FoxLook): FoxChooser {
     },
     tabStops: () => [
       ...CHOICE_ROWS.map((row) => buttons.get(row.key)?.[look[row.key]]).filter((b): b is HTMLButtonElement => !!b),
+      ...[voiceButtons[VOICES.findIndex((v) => v.id === voice)], testVoiceBtn].filter((b): b is HTMLButtonElement => !!b),
       random,
     ],
+    voice: () => voice,
     dispose: () => {
       if (renderer) releaseRenderer(renderer);
       renderer = null;

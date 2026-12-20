@@ -308,6 +308,20 @@ export function packTickKind(kind: number): number {
 export const SENDER_ID_BYTES = 8;
 export const ADDRESSED_TICK_BYTES = SENDER_ID_BYTES + TICK_BYTES; // 21
 
+// ---------------------------------------------------------------------------
+// 📞 The media lane (calls, 2026-12): sealed sound frames between a call's
+// members. Page → node: one datagram that starts with MEDIA_FIRST_BYTE and is
+// MEDIA_MIN_BYTES..MEDIA_MAX_BYTES long (never 13 or 4, the tick and the
+// ping). The node hands it on as a tick is handed on: to the room's other
+// tabs as [8B sender lane][frame], to linked nodes as
+// [MEDIA_MESH_BYTE][TTL][8B sender lane][frame]. Content-blind: the frame
+// is sealed in the page (callCore.ts sealVoice).
+// ---------------------------------------------------------------------------
+
+export const MEDIA_FIRST_BYTE = 0xe7;
+export const MEDIA_MIN_BYTES = 16;
+export const MEDIA_MAX_BYTES = 1000;
+
 export interface AddressedTick {
   /** Lowercase hex of the 8-byte sender lane id — stable per tab session. */
   senderId: string;

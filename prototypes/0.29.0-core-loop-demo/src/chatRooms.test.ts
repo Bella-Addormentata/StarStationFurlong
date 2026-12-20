@@ -33,6 +33,7 @@ import {
   resetChatRoomsForTest,
   roomError,
   roomState,
+  roomCallMembers,
   roomView,
   sendCard,
   sendText,
@@ -207,6 +208,29 @@ describe('a live room', () => {
     const carol = other('carol');
     carol.write(doc, p.id, 'join', { hint: FRIEND_HINT });
     expect(inviteFor(p.id)!.hints.map((h) => h.irohNodeId)).toEqual([MY_HINT.irohNodeId, FRIEND_HINT.irohNodeId]);
+  });
+
+  it('lists a private room\'s members with routes to ring together, not us, not the blocked, not in public rooms', async () => {
+    const p = createRoom('crew', false)!;
+    await connectRoom(p.id);
+    const doc = docs.get(p.id)!;
+    const bob = other('bob');
+    const carol = other('carol');
+    const dave = other('dave');
+    bob.write(doc, p.id, 'join', { hint: FRIEND_HINT }, Date.now() + 1_000);
+    carol.write(doc, p.id, 'join', { hint: { irohNodeId: 'c'.repeat(64) } }, Date.now() + 2_000);
+    dave.write(doc, p.id, 'join', {}, Date.now() + 3_000);
+    expect(roomCallMembers(p.id).map((m) => [m.pub, m.hint.irohNodeId])).toEqual([
+      [carol.pub, 'c'.repeat(64)],
+      [bob.pub, FRIEND_HINT.irohNodeId],
+    ]);
+    setBlocked(carol.pub, true);
+    expect(roomCallMembers(p.id).map((m) => m.pub)).toEqual([bob.pub]);
+    const q = createRoom('market talk', true)!;
+    await connectRoom(q.id);
+    bob.write(docs.get(q.id)!, q.id, 'join', { hint: FRIEND_HINT });
+    expect(roomCallMembers(q.id)).toEqual([]);
+    expect(roomCallMembers(LOBBY_ID)).toEqual([]);
   });
 
   it('opens the lobby from friends\' routes and writes no join there', async () => {

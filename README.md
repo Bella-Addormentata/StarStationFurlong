@@ -220,4 +220,7 @@ replace:
 * The forked `librqbit-dht` and `librqbit-tracker-comms` crates under
   [`ssf-p2p-node/vendor/`](prototypes/0.29.0-core-loop-demo/ssf-p2p-node/vendor/) are
   Apache-2.0, with each fork's changes in its `SSF-FORK.md`.
+* The face tracker's model, `public/models/face_landmarker.task` (MediaPipe Face
+  Landmarker, by Google), is Apache-2.0, with its source in
+  [`public/models/README.md`](prototypes/0.29.0-core-loop-demo/public/models/README.md).
 * The libraries pulled in through npm and Cargo are under their own licenses.

@@ -22,7 +22,7 @@ import type {
   RoomBootstrap,
   TransportMode,
 } from './protocol.ts';
-import { TICK_BYTES, ADDRESSED_TICK_BYTES } from './protocol.ts';
+import { TICK_BYTES, ADDRESSED_TICK_BYTES, MEDIA_FIRST_BYTE, MEDIA_MIN_BYTES, MEDIA_MAX_BYTES } from './protocol.ts';
 import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard } from './roomCap.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
 
@@ -57,6 +57,8 @@ export class NetworkProvider implements NetworkProviderPort {
    */
   #datagramWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
   #tickHandler: ((buf: Uint8Array) => void) | null = null;
+  /** 📞 Sound frames on the node's media lane (calls.ts). */
+  #mediaHandler: ((buf: Uint8Array) => void) | null = null;
   #envelopeHandler: ((env: any) => void) | null = null;
   /** Replies to our own `faucet` requests: delivered ONLY from the stream the
    *  request went out on, never from a node-opened stream (a peer's forwarded
@@ -259,6 +261,23 @@ export class NetworkProvider implements NetworkProviderPort {
 
   onTick(handler: (buf: Uint8Array) => void): void {
     this.#tickHandler = handler;
+  }
+
+  /** 📞 One sealed sound frame on the node's media lane: it starts with
+   *  MEDIA_FIRST_BYTE and is MEDIA_MIN_BYTES..MEDIA_MAX_BYTES long. Fire and
+   *  forget, as sendTick. */
+  sendMedia(buf: Uint8Array): void {
+    const writer = this.#datagramWriter;
+    if (!writer || this.#mode === 'offline') return;
+    if (buf.length < MEDIA_MIN_BYTES || buf.length > MEDIA_MAX_BYTES || buf[0] !== MEDIA_FIRST_BYTE) return;
+    writer.write(buf).catch((e: any) => {
+      if (this.#datagramWriter === writer) console.warn('Failed to send a sound frame:', e);
+    });
+  }
+
+  /** 📞 Sound frames from the room's other members: [8-byte sender lane][frame]. */
+  onMedia(handler: (buf: Uint8Array) => void): void {
+    this.#mediaHandler = handler;
   }
 
   /** ChiaHub Slice 3: deliver this room's key (+ its per-room flags) to the
@@ -568,6 +587,9 @@ export class NetworkProvider implements NetworkProviderPort {
           if (this.#tickHandler) {
             this.#tickHandler(value);
           }
+        } else if (value.length >= 8 + MEDIA_MIN_BYTES && value[8] === MEDIA_FIRST_BYTE) {
+          // 📞 A sound frame on the media lane: [8B sender lane][frame].
+          this.#mediaHandler?.(value);
         } else if (value.length === 4 && new TextDecoder().decode(value) === 'pong') {
           // Tick RTT stats response (Task 3.4)
           this.#pongRecv++;

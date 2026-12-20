@@ -25,6 +25,9 @@
  *  - MY CARD posts the player's contact card, so others can add them and
  *    start a direct message. Only on purpose: a card holds their node's
  *    addresses, and a plain message carries only a name and a key.
+ *  - CALL ROOM in a private room rings its members who are the player's
+ *    contacts, up to 3 (4 foxes on a call); CALL on a direct message rings
+ *    that friend. The call card (callCard.ts) carries the call from there.
  *
  * Everything the rooms do is in chatRooms.ts; this file only draws it.
  */
@@ -60,6 +63,7 @@ import {
   moduleUnreadCount,
   muteWriter,
   onChatRoomsChange,
+  roomCallMembers,
   roomError,
   roomState,
   roomView,
@@ -74,6 +78,8 @@ import {
   type JoinedRoom,
 } from './chatRooms';
 import { TEXT_MAX } from './chatLog';
+import { GROUP_MAX } from './callCore';
+import { getCalls } from './calls';
 import {
   addContactFromCard,
   contactFingerprint,
@@ -485,6 +491,32 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
     });
   };
 
+  // ── Calls (VIDEO CHAT's, rung from here) ──
+  /** Ring, and say on the head line how it went: the call card (or VIDEO
+   *  CHAT) carries the call itself. */
+  const startCall = (pubs: string[], opts: { room?: string; hints?: Map<string, RoomMemberHint[]> }) => {
+    const calls = getCalls();
+    const why = calls ? calls.ring(pubs, opts) : 'CALLS ARE NOT READY YET';
+    note = why || 'RINGING. THE CALL CARD SHOWS WHO ANSWERS.';
+    render();
+  };
+
+  /** CALL ROOM: a group call with the room's members who are contacts (only
+   *  contacts ring each other), the ones who joined last first. */
+  const callRoom = (r: JoinedRoom) => {
+    const members = roomCallMembers(r.id).filter((m) => !!getContact(m.pub));
+    if (!members.length) {
+      note = roomView(r.id) ? 'NOBODY HERE TO CALL: ONLY YOUR CONTACTS CAN BE RUNG, AND ONLY ONCE THEY HAVE JOINED.' : 'WAIT FOR THE ROOM TO CONNECT, THEN CALL.';
+      render();
+      return;
+    }
+    const picked = members.slice(0, GROUP_MAX - 1);
+    startCall(
+      picked.map((m) => m.pub),
+      { room: r.id, hints: new Map(picked.map((m) => [m.pub, [m.hint]])) },
+    );
+  };
+
   // ── The conversation's head ──
   const renderTop = (c: Conv | undefined) => {
     keepFocus(() => {
@@ -494,12 +526,16 @@ export function mountCrtChat(host: HTMLElement): CrtChatApp {
       let sub = '';
       if (!c) sub = 'PICK A CONVERSATION.';
       else if (c.kind === 'module') sub = "THE MODULE'S OWN CHAT. EVERYONE IN THIS ROOM SEES IT.";
-      else if (c.kind === 'dm') sub = 'DIRECT MESSAGE. SIGNED, NOT SEALED.';
-      else if (r) {
+      else if (c.kind === 'dm') {
+        sub = 'DIRECT MESSAGE. SIGNED, NOT SEALED.';
+        const pub = c.id.slice(3);
+        top.append(button('', 'CALL', 'Call them as your fox', () => startCall([pub], {}), 'top:call'));
+      } else if (r) {
         const topic = roomView(r.id)?.topic ?? '';
         if (r.lobby) sub = 'EVERY PLAYER IS HERE. 20 MORE ▼ THAN ▲ FOLDS A MESSAGE.';
         else sub = `${r.public ? 'PUBLIC' : 'PRIVATE · INVITE ONLY'}${topic ? ` · ${topic}` : ''}`;
         if (!r.lobby) top.append(button('', 'INVITE', 'Show the invite link', () => openInvite(r), 'top:invite'));
+        if (!r.public && !r.lobby) top.append(button('', 'CALL ROOM', `Call the members who are your contacts, ${GROUP_MAX} on a call at most`, () => callRoom(r), 'top:call'));
         if (r.public && !r.lobby && r.creator === getIdentityPub()) {
           top.append(
             isListedHere(r.id)

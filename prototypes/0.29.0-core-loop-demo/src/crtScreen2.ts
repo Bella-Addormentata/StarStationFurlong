@@ -13,17 +13,18 @@
  * crtDeskBuild.ts, owns it; the full-screen terminal, crtDeskUI.ts, shows a
  * copy of it beside the big screen). The clock paints itself here; an app's
  * picture is registered by the module that owns the app (crtDeskUI.ts
- * registers MAPS and CHAT ROOMS), so the 3D piece needs no app code.
+ * registers MAPS, CHAT ROOMS and the call from VIDEO CHAT), so the 3D piece
+ * needs no app code.
  */
 
 import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, type CrtAppPainter, type CrtScreenSurface } from './crtDeskScreen';
 import { drawPixelText, pixelTextWidth } from './pixelFont';
 
 /** What the second monitor can show, in SHOW's order. */
-export const SCREEN2_MODES = ['maps', 'chat', 'clock', 'off'] as const;
+export const SCREEN2_MODES = ['maps', 'chat', 'call', 'clock', 'off'] as const;
 export type Screen2Mode = (typeof SCREEN2_MODES)[number];
 
-export const SCREEN2_LABEL: Record<Screen2Mode, string> = { maps: 'MAP', chat: 'CHAT', clock: 'CLOCK', off: 'OFF' };
+export const SCREEN2_LABEL: Record<Screen2Mode, string> = { maps: 'MAP', chat: 'CHAT', call: 'CALL', clock: 'CLOCK', off: 'OFF' };
 
 const STORE_KEY = 'ssf-desk-screen2';
 
@@ -65,7 +66,7 @@ export function resetScreen2ForTest(): void {
 
 const painters = new Map<Screen2Mode, CrtAppPainter>();
 
-/** The module that owns an app gives its picture (crtDeskUI.ts: MAPS, CHAT ROOMS). */
+/** The module that owns an app gives its picture (crtDeskUI.ts: MAPS, CHAT ROOMS, CALL). */
 export function registerScreen2Painter(m: Screen2Mode, painter: CrtAppPainter): void {
   painters.set(m, painter);
 }

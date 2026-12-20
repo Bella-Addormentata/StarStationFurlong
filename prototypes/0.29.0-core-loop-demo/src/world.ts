@@ -321,6 +321,8 @@ import type { FoxLookParts } from "./foxLook";
 export interface PeerDressParts {
   outfit: OutfitDef | null;
   look: FoxLookParts | null;
+  /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
+  phone?: boolean;
 }
 import { buildOctagonHull, buildOctagonShell } from "./octagonHull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
@@ -4699,9 +4701,10 @@ export class World {
    *  the one it already wears. */
   private dressPeer(avatar: RemoteAvatar, id: string): void {
     const dress = this.peerLook(id);
-    const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}` : null;
+    const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
     if (avatar.look === look) return;
     avatar.look = look;
+    avatar.rig.setPhoneToEar(!!dress?.phone);
     if (dress) {
       this.removePeerTint(avatar.rig);
       avatar.rig.setLook(dress.look);
