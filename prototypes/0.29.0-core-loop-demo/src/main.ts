@@ -282,6 +282,9 @@ import { aimTvRemote, focusTvApp, renderTvPhoneApp, resolveArchiveFile, tvHasSom
 import { closeTvTheatre, openTvTheatre, setTvPictureOpener, setTvRemoteOpener, setTvTheatreDeps } from "./tvTheatre";
 import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
+import { parseFlightPlan, planChatText, setPlanSharer, type FlightPlan } from "./flightPlan";
+import { holdPlanCardFocus, planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
+import { setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
 import { forgetMediaConsent, setNodeMediaOrigin, setOwnMediaOrigins } from "./tvConsent";
@@ -418,6 +421,7 @@ import { isLegacyDoorLayoutKind } from "./doorLayoutDoc";
 import { bindWindowLayoutDoc, subscribeWindowLayout } from "./windowLayoutDoc";
 import { bindWallpaperLayoutDoc } from "./wallpaperLayoutDoc";
 import { bindAirHockeyThemeDoc } from "./airHockeyThemeDoc";
+import { bindDeskGearDoc, setDeskGearGate } from "./deskGearDoc";
 import {
   MAX_HOLDER_HINTS,
   bindHolderNodes,
@@ -3191,6 +3195,8 @@ async function joinRoomAtEpoch(
   // 🎨 #184: air-hockey table skins (item id → theme) ride the doc too, so a
   // joiner sees the host's tables in the right colours on entry.
   bindAirHockeyThemeDoc(sync.doc);
+  // 🗄 Where each computer desk's items are (the webcam, the headphones).
+  bindDeskGearDoc(sync.doc);
 
   // 🗺️ #62 P5: this room joins the local station atlas (name + doors + seed).
   // Armed HERE — every doc this harvest reads (doors, doorLayout, floorPlan)
@@ -4124,6 +4130,8 @@ async function joinRoomAtEpoch(
     // Re-populate our scroll container whenever sync modifications occur
     const container = document.getElementById("chat-messages-container");
     if (container) {
+      // 🧭 A plan card's SAVE TO PHONE holding the keys keeps them.
+      const keys = holdPlanCardFocus(container);
       // Safe clear except original system greet is fine
       container.innerHTML = `<div class="chat-bubble system">📲 SpacePhone connection ready. Welcome to Furlong System Net!</div>`;
       const items: any[] = sharedChat.toArray();
@@ -4147,10 +4155,14 @@ async function joinRoomAtEpoch(
         const textNode = document.createTextNode(item.text);
 
         bubble.appendChild(nameSpan);
-        bubble.appendChild(textNode);
+        // 🧭 A shared flight plan (additive field; old games show its text).
+        const plan = parseFlightPlan(item.plan);
+        if (plan) bubble.appendChild(planChatCard(plan));
+        else bubble.appendChild(textNode);
         container.appendChild(bubble);
       });
       container.scrollTop = container.scrollHeight;
+      keys.restore(document.getElementById("chat-input"));
     }
   };
   sharedChat.observe((event) => {
@@ -6869,10 +6881,15 @@ function queueTreasuryRepaint(): void {
  * written; the repaint floor above now holds peer-driven renders to 4 Hz, so
  * this check saves less than it did — and is still the difference between
  * paying for an invisible screen and not.)
+ *
+ * A third: a phone docked at the computer desk is hidden, still active,
+ * while another desk app has the screen (`dock-hidden`, phoneDock.ts), so
+ * BACK UP's words go then too.
  */
 function treasuryViewOnScreen(view: HTMLElement): boolean {
   const phone = document.getElementById("spacephone-container");
   return Boolean(phone?.classList.contains("active"))
+    && !phone?.classList.contains("dock-hidden")
     && view.classList.contains("active");
 }
 
@@ -9473,7 +9490,8 @@ function setupSpacePhoneOverlay() {
     | "setstats"
     | "tools"
     | "tv"
-    | "camera";
+    | "camera"
+    | "plans";
   const phoneViewMeta: Record<
     PhoneViewId,
     { elId: string; title: string; subtitle: string }
@@ -9544,6 +9562,12 @@ function setupSpacePhoneOverlay() {
       elId: "phone-app-camera",
       title: "📷 CAMERA",
       subtitle: "Film roll · your last 20 shots",
+    },
+    // 🧭 Flight plans made on a computer desk's MAPS (flightPlansApp.ts).
+    plans: {
+      elId: "phone-app-plans",
+      title: "🧭 PLANS",
+      subtitle: "Flight plans · share or fly them",
     },
   };
   /** Sub-views return to their parent on BACK instead of jumping home. */
@@ -9752,6 +9776,14 @@ function setupSpacePhoneOverlay() {
         // toggle, not a tab stop, so the remote's controls are reached by
         // ↑/↓ from here, and a keyboard-only player can paste and PLAY.
         focusTvApp(view);
+      }
+    }
+    // 🧭 The flight plans on the phone; ↑/↓ reach their buttons.
+    if (id === "plans") {
+      const view = document.getElementById("phone-app-plans");
+      if (view) {
+        renderPlansApp(view);
+        view.focus({ preventScroll: true });
       }
     }
     // 📷 #319: the film roll; TAKE A PHOTO puts the viewfinder up.
@@ -10030,6 +10062,26 @@ function setupSpacePhoneOverlay() {
       }
     }
   };
+
+  // 📱🖥 The retro computer desk's dock (phoneDock.ts): docking brings the
+  // phone up on its home screen, and taking it out puts it away as Tab does.
+  setPhoneDockHost({
+    open: () => {
+      if (!container) return;
+      const wasUp = container.classList.contains("active");
+      if (roomEdit.isEditModeActive() && !wasUp) return;
+      if (isAiming()) stopAiming();
+      if (isViewfinding()) stopViewfinder();
+      closeMiniChat();
+      if (tipIndicator) removeTipIndicator();
+      container.classList.add("active");
+      // A phone already up goes into the dock as it is, on its open app.
+      if (!wasUp) showPhoneView("home");
+    },
+    close: () => {
+      if (container?.classList.contains("active")) togglePhone();
+    },
+  });
 
   if (container) {
     const bezel = document.getElementById("phone-bezel");
@@ -10330,6 +10382,9 @@ function setupSpacePhoneOverlay() {
 
   // Inbound broadcast triggers
   if (chatForm && chatInput) {
+    // 🧭 A shared flight plan's SAVE TO PHONE from the keys: ↑ from the line.
+    const chatLog = document.getElementById("chat-messages-container");
+    if (chatLog) wirePlanCardKeys(chatLog, chatInput);
     // Standardize behavior and prevent focused inputs from scrolling/shifting window viewports
     chatInput.addEventListener("focus", () => {
       setTimeout(() => {
@@ -10355,6 +10410,29 @@ function setupSpacePhoneOverlay() {
       },
       { passive: true },
     );
+
+    // 🧭 A flight plan shared from MAPS or the PLANS app: a chat line with the
+    // plan beside its text (old games show the text alone). No room link, no
+    // chat to put it in.
+    setPlanSharer((plan: FlightPlan) => {
+      if (!yjsSync) return false;
+      const sharedChat = yjsSync.doc.getArray("chat");
+      yjsSync.doc.transact(() => {
+        sharedChat.push([
+          {
+            authorId: getPlayerId(),
+            authorName: getPlayerName(),
+            text: planChatText(plan),
+            atTick: localSeq,
+            scope: "global",
+            plan,
+          },
+        ]);
+        const excess = sharedChat.length - 200;
+        if (excess > 0) sharedChat.delete(0, excess);
+      });
+      return true;
+    });
 
     chatForm.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -12578,6 +12656,10 @@ async function init() {
       ? { ok: true }
       : { ok: false, reason: ownerGateRefusal(owner, "edit") };
   });
+
+  // 🗄 Moving a computer desk's items (out of its drawer, onto the desk) is
+  // a room-doc write like moving furniture: the same gate.
+  setDeskGearGate(() => canEditRoom());
 
   // 🎰🤖 #77B: elect the SOLE auto-croupier operator. Unlike the edit gate above
   // (owner-equivalent — every venture shareholder passes), this is the RAW deed

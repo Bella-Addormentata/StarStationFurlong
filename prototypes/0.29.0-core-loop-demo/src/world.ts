@@ -205,6 +205,9 @@ import { boardKindOf, readBoardScreen } from "./boardDoc";
 import { lookBoardPhotos } from "./boardPhotos";
 import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
+import type { CrtDeskHandle } from "./crtDeskBuild";
+import { createCrtDeskUI } from "./crtDeskUI";
+import { readDeskPlaces, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
 import { disposeChalkboard } from "./chalkDoc";
 // ⛓️🥣 The faucet dish fixtures redraw from the last status the node sent.
@@ -616,6 +619,9 @@ export class World {
   /** 🖍 Chalkboards: driven every frame (timers and face), and handed to the
    *  focused board's session. */
   private chalkboards: Map<string, ChalkboardHandle> = new Map();
+  /** 🖥 Retro computer desks: driven every frame (the tube's picture), and
+   *  handed to the focused desk's terminal, which docks the phone in it. */
+  private crtDesks: Map<string, CrtDeskHandle> = new Map();
   /** ⛓️🥣 main.ts installs the node request path (NetworkProvider.requestFaucet)
    *  so the dish screen can ask for status / take / give. */
   public onFaucetRequest: ((op: FaucetOp, amount?: number) => FaucetRequestTicket) | null = null;
@@ -805,6 +811,10 @@ export class World {
     subscribeWallpaperLayout(() => this.reconcileWallpaper());
     // 🎨 #184: repaint air-hockey tables when their colour skins change.
     subscribeAirHockeyTheme(() => this.reconcileAirHockeyTheme());
+    // 🗄 Move the computer desks' items (webcam, headphones) when they move.
+    subscribeDeskGear(() => {
+      for (const [itemId, desk] of this.crtDesks) desk.setPlaces(readDeskPlaces(itemId));
+    });
 
     console.log("✅ World initialized - Station planet ready");
   }
@@ -2182,6 +2192,7 @@ export class World {
       casinoTableVisuals: this.casinoTableVisuals,
       faucetDishes: this.faucetDishes,
       chalkboards: this.chalkboards,
+      crtDesks: this.crtDesks,
     };
   }
 
@@ -3686,6 +3697,7 @@ export class World {
     this.faucetDishes.delete(itemId);
     this.chalkboards.delete(itemId);
     disposeChalkboard(itemId);
+    this.crtDesks.delete(itemId);
     forgetCasinoTable(itemId);
     // 🎰🤖 #77B: reclaim the croupier narration edge-detect entry for this table.
     this.croupierNarrated.delete(itemId);
@@ -4454,6 +4466,8 @@ export class World {
     for (const pulse of this.propAnims.values()) pulse.update(deltaTime);
     // 🖍 Chalkboards paint what changed on them (theirs or the room's marks).
     for (const board of this.chalkboards.values()) board.update(deltaTime);
+    // 🖥 Desks blink their prompt and keep their clock.
+    for (const desk of this.crtDesks.values()) desk.update(deltaTime);
     // 🔮 #251: the map table's hologram turns and keeps to the shared clock.
     for (const holo of this.mapHolograms.values()) holo.update(deltaTime);
     // 🧹 #327: and the room's splat renderer draws only while one of them
@@ -7613,6 +7627,14 @@ export class World {
       // 🖍 The chalkboard: no panel. The session aims the pointer at the
       // board: chalk and eraser off the tray, press and hold to write.
       const ui = createChalkboardUI({ itemId: deviceId, handle: this.chalkboards.get(deviceId) ?? null });
+      deviceFocus.beginFocus(this.player, device, ui);
+      return;
+    }
+
+    if (device.kind === "deskComputer") {
+      // 🖥 The retro computer desk: its full-screen terminal comes up over
+      // the focus view, the phone dock first (crtDeskUI.ts).
+      const ui = createCrtDeskUI({ itemId: deviceId, handle: this.crtDesks.get(deviceId) ?? null });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }

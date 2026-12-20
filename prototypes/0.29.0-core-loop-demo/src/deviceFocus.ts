@@ -105,6 +105,13 @@ class DeviceFocusController {
   private easeFromLook = new THREE.Vector3();
   private easeToLook = new THREE.Vector3();
   private currentLook = new THREE.Vector3();
+  /** 🗄 lookFrom's ease, and whether the view is away from the device's own. */
+  private viewT = 1;
+  private viewAway = false;
+  private viewFromPos = new THREE.Vector3();
+  private viewToPos = new THREE.Vector3();
+  private viewFromLook = new THREE.Vector3();
+  private viewToLook = new THREE.Vector3();
   /**
    * 🔍 Wheel / pinch zoom of the focused view (firstPersonZoom.ts). Kept from
    * one focus to the next, so a player who sized the craps felt or an arcade
@@ -172,7 +179,9 @@ class DeviceFocusController {
   public getViews(): Array<{ eye: THREE.Vector3; anchor: THREE.Vector3 }> {
     if (!this.active || !this.focusCam) return [];
     const there = { eye: this.active.device.eye, anchor: this.active.device.anchor };
-    if (this.state === 'FOCUSED') return [there];
+    if (this.state === 'FOCUSED') {
+      return this.viewAway || this.viewT < 1 ? [{ eye: this.focusCam.position, anchor: this.currentLook }] : [there];
+    }
     if (this.state === 'FOCUSING') return [{ eye: this.focusCam.position, anchor: this.currentLook }, there];
     return [];
   }
@@ -181,6 +190,46 @@ class DeviceFocusController {
    *  at the device; null otherwise. */
   public getZoom(): FovZoom | null {
     return this.state === 'FOCUSED' ? this.zoom : null;
+  }
+
+  /**
+   * 🗄 A second look from the focused device (the computer desk's DRAWER
+   * view): ease the camera to `eye`, looking at `look`, or back to the
+   * device's own view with null. Only while FOCUSED; a release eases out from
+   * wherever the camera is. Returns false when there is no focused view.
+   */
+  public lookFrom(eye: THREE.Vector3 | null, look?: THREE.Vector3): boolean {
+    if (this.state !== 'FOCUSED' || !this.active || !this.focusCam) return false;
+    this.viewFromPos.copy(this.focusCam.position);
+    this.viewFromLook.copy(this.currentLook);
+    if (eye && look) {
+      this.viewToPos.copy(eye);
+      this.viewToLook.copy(look);
+      this.viewAway = true;
+    } else {
+      this.viewToPos.copy(this.active.device.eye);
+      this.viewToLook.copy(this.active.device.anchor);
+      this.viewAway = false;
+    }
+    this.viewT = 0;
+    return true;
+  }
+
+  /** Step a lookFrom ease (FOCUSED only). */
+  private stepView(dt: number): void {
+    if (this.viewT >= 1 || !this.focusCam) return;
+    this.viewT = Math.min(1, this.viewT + dt / EASE_TIME);
+    const t = this.viewT;
+    const s = t * t * (3 - 2 * t);
+    this.focusCam.position.lerpVectors(this.viewFromPos, this.viewToPos, s);
+    this.currentLook.lerpVectors(this.viewFromLook, this.viewToLook, s);
+    this.focusCam.lookAt(this.currentLook);
+  }
+
+  /** Forget any second look (a new focus, or the focus gone). */
+  private resetView(): void {
+    this.viewT = 1;
+    this.viewAway = false;
   }
 
   /** Current controller state (debug/verification handle). */
@@ -300,6 +349,7 @@ class DeviceFocusController {
     this.state = 'IDLE';
     this.active = null;
     this.nextTarget = null;
+    this.resetView();
     this.player?.releaseDevice();
   }
 
@@ -320,6 +370,7 @@ class DeviceFocusController {
         }
       }
     } else if (this.state === 'FOCUSED') {
+      this.stepView(dt);
       if (this.focusCam) this.setFov(this.zoom.step(dt));
       this.active?.ui.update(dt);
     } else if (this.state === 'RELEASING') {
@@ -413,6 +464,7 @@ class DeviceFocusController {
     this.currentLook.copy(this.easeFromLook);
     this.focusCam.lookAt(this.currentLook);
     (window.gameRenderer as { camera: THREE.Camera }).camera = this.focusCam;
+    this.resetView();
     this.state = 'FOCUSING';
   }
 
@@ -449,6 +501,7 @@ class DeviceFocusController {
     }
     this.state = 'IDLE';
     this.active = null;
+    this.resetView();
     // releaseDevice resumes any deferred seat/door/dest/device request.
     this.player?.releaseDevice();
     // Release-then-continue (#33 M2): run AFTER the camera/player restore so
