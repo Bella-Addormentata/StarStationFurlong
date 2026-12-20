@@ -28,6 +28,10 @@
  * A gamepad or joystick (the browser Gamepad API) adds to the keys: stick X
  * turns, stick Y thrusts (push forward to go forward), a second stick's X
  * (axis 2) slides, and the first button brakes.
+ *
+ * 🖥 So does the flight computer's on-screen stick (FLIGHT CONTROLS on a
+ * helm's CRT, helmCrtControls.ts): the buttons held down there, through
+ * setScreenStick. Like the keys, it flies only while the stick is taken.
  */
 
 import type { StickInput } from './freeFlight';
@@ -44,6 +48,15 @@ const BINDINGS: Array<[string[], string]> = [
 ];
 const ACTION_OF = new Map<string, string>();
 for (const [codes, action] of BINDINGS) for (const code of codes) ACTION_OF.set(code, action);
+
+/** What the on-screen stick's held buttons ask for (null: none held). */
+let screenStick: StickInput | null = null;
+
+/** The on-screen stick: what its held buttons ask for, or null when none
+ *  is held (or its screen has gone). */
+export function setScreenStick(input: StickInput | null): void {
+  screenStick = input;
+}
 
 /** A stick axis this close to centre reads as centred. */
 const DEADZONE = 0.15;
@@ -99,6 +112,7 @@ export function releaseStickKeys(): void {
   if (!taken) return;
   taken = false;
   held.clear();
+  screenStick = null;
   window.removeEventListener('keydown', onKeyDown, true);
   window.removeEventListener('keyup', onKeyUp, true);
   window.removeEventListener('blur', onBlur);
@@ -158,6 +172,12 @@ export function readStick(): StickInput {
   let yaw = (on('yaw+') ? 1 : 0) - (on('yaw-') ? 1 : 0);
   let strafe = (on('strafe+') ? 1 : 0) - (on('strafe-') ? 1 : 0);
   let brake = on('brake');
+  if (screenStick) {
+    thrust += screenStick.thrust;
+    yaw += screenStick.yaw;
+    strafe += screenStick.strafe;
+    if (screenStick.brake) brake = true;
+  }
   const p = pad();
   if (p) {
     yaw += axis(p.axes[0]);

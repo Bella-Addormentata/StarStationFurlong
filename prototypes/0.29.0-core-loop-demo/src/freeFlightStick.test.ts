@@ -2,7 +2,7 @@
  * 🕹️ freeFlightStick — the flight keys and a gamepad or joystick (issue 203).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isFlightKey, readStick, releaseStickKeys, stickKeysTaken, stickPadName, suspendStickKeys, takeStickKeys } from './freeFlightStick';
+import { isFlightKey, readStick, releaseStickKeys, setScreenStick, stickKeysTaken, stickPadName, suspendStickKeys, takeStickKeys } from './freeFlightStick';
 
 type Listener = (e: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -144,5 +144,18 @@ describe('a gamepad or joystick', () => {
     expect(stickPadName()).toBeNull();
     vi.stubGlobal('navigator', { getGamepads: () => { throw new Error('blocked'); } });
     expect(readStick().brake).toBe(false);
+  });
+});
+
+describe("the flight computer's on-screen stick", () => {
+  it('adds what its held buttons ask for to the keys, and is let go with the stick', () => {
+    takeStickKeys();
+    key('keydown', 'KeyW');
+    setScreenStick({ thrust: 1, yaw: -1, strafe: 1, brake: false });
+    expect(readStick()).toEqual({ thrust: 1, yaw: -1, strafe: 1, brake: false });
+    setScreenStick({ thrust: 0, yaw: 0, strafe: 0, brake: true });
+    expect(readStick()).toEqual({ thrust: 1, yaw: 0, strafe: 0, brake: true });
+    releaseStickKeys();
+    expect(readStick()).toEqual({ thrust: 0, yaw: 0, strafe: 0, brake: false });
   });
 });

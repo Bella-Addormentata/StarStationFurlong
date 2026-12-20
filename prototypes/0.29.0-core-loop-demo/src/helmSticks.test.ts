@@ -742,9 +742,15 @@ describe('the helm dashboard\'s faces', () => {
     // 🥽 Wrapped in the flight goggles, which only add a view beside it (on
     // either face, its own console's pair); 📱 the ship face, where DEPART
     // and its FLIGHT PLAN live, with the phone cradle.
-    expect(block).toContain('const ui = withFlightGoggles(createStationHelmUI(');
-    expect(block).toMatch(/\}\), deviceId\);/);
-    expect(block).toContain('const shipFace = () => withHelmPhoneDock(');
+    expect(block).toContain('const ui = withFlightGoggles(');
+    expect(block).toContain('const panels = (face: () => DeviceUI) => createStationHelmUI({ bolted, station: () => currentStation(), shipFace: face });');
+    expect(block).toContain('const shipFace = () => withHelmPhoneDock(helmFace(), deviceId);');
+    // 🖥 With a flight computer on the console, those panels are its FLIGHT
+    // app (the CRT has its own phone dock, so the bare helm face); without
+    // one, the owner can install it.
+    expect(block).toContain('? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), reopen })');
+    expect(block).toContain(': withCrtInstall(panels(shipFace), deviceId, reopen),');
+    expect(block).toMatch(/,\n\s+deviceId,\n\s+\);/);
     expect(block).toContain('deviceFocus.beginFocus(this.player, device, ui);');
     // Its face follows the room's own doors, each read past the doors' read
     // cap, so a flood of records never hides a gangway (Copilot's review of #173).
