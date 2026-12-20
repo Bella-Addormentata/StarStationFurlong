@@ -1154,6 +1154,99 @@ fn tick_lane_id(parts: &[&[u8]]) -> [u8; 8] {
     id
 }
 
+// ── 📞 The media lane (calls, 2026-12) ───────────────────────────────────────
+//
+// A call's sound frames, sealed in the page (callCore.ts sealVoice) and
+// handed on here content-blind, the way a movement tick is: from a tab to
+// the room's other tabs as [8B sender lane][frame], and to the room's linked
+// nodes as [MEDIA_MESH_BYTE][TTL][8B sender lane][frame], deduplicated and
+// down-counted like a tick. Its lengths (16.. from a tab, 26.. between nodes)
+// never meet a tick's (13, 14, 22), a ping's or a heartbeat's (6).
+// SSF_MEDIA_LANE=0 turns it off.
+
+/// First byte of a media frame from a tab.
+pub const MEDIA_FIRST_BYTE: u8 = 0xE7;
+/// First byte of a media frame between nodes.
+pub const MEDIA_MESH_BYTE: u8 = 0xE8;
+/// A media frame's smallest and largest size, as a tab sends it.
+pub const MEDIA_MIN: usize = 16;
+pub const MEDIA_MAX: usize = 1000;
+
+/// Whether the media lane is on (`SSF_MEDIA_LANE=0` turns it off).
+fn media_lane_on() -> bool {
+    std::env::var("SSF_MEDIA_LANE").ok().as_deref() != Some("0")
+}
+
+/// A tab's datagram is a media frame.
+pub fn is_tab_media(d: &[u8]) -> bool {
+    d.len() >= MEDIA_MIN && d.len() <= MEDIA_MAX && d[0] == MEDIA_FIRST_BYTE
+}
+
+/// A media frame as it goes to a linked node.
+pub fn mesh_media(ttl: u8, lane: &[u8; 8], frame: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + 8 + frame.len());
+    out.push(MEDIA_MESH_BYTE);
+    out.push(ttl);
+    out.extend_from_slice(lane);
+    out.extend_from_slice(frame);
+    out
+}
+
+/// A media frame from a linked node: (TTL, sender lane, frame), or None.
+pub fn parse_mesh_media(d: &[u8]) -> Option<(u8, [u8; 8], &[u8])> {
+    if d.len() < 10 + MEDIA_MIN || d.len() > 10 + MEDIA_MAX || d[0] != MEDIA_MESH_BYTE {
+        return None;
+    }
+    let frame = &d[10..];
+    if frame[0] != MEDIA_FIRST_BYTE {
+        return None;
+    }
+    let lane: [u8; 8] = d[2..10].try_into().ok()?;
+    Some((d[1], lane, frame))
+}
+
+/// A media frame as a tab receives it: [8B sender lane][frame].
+pub fn tab_media(lane: &[u8; 8], frame: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + frame.len());
+    out.extend_from_slice(lane);
+    out.extend_from_slice(frame);
+    out
+}
+
+#[cfg(test)]
+mod media_lane_tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_media_frame_is_told_apart_from_ticks_and_pings() {
+        let mut f = vec![MEDIA_FIRST_BYTE; 40];
+        assert!(is_tab_media(&f));
+        f[0] = 0x01;
+        assert!(!is_tab_media(&f));
+        assert!(!is_tab_media(&[MEDIA_FIRST_BYTE; 13]));
+        assert!(!is_tab_media(b"ping"));
+        assert!(!is_tab_media(&vec![MEDIA_FIRST_BYTE; MEDIA_MAX + 1]));
+        assert!(is_tab_media(&vec![MEDIA_FIRST_BYTE; MEDIA_MAX]));
+    }
+
+    #[test]
+    fn a_media_frame_crosses_between_nodes_whole() {
+        let lane = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let frame: Vec<u8> = std::iter::once(MEDIA_FIRST_BYTE).chain(1..60u8).collect();
+        let wire = mesh_media(TICK_TTL_INIT, &lane, &frame);
+        // Never a tick's, a legacy tick's or a heartbeat's length.
+        assert!(![13usize, 14, 22, HEARTBEAT_MAGIC.len()].contains(&wire.len()));
+        let (ttl, l, f) = parse_mesh_media(&wire).unwrap();
+        assert_eq!((ttl, l, f), (TICK_TTL_INIT, lane, &frame[..]));
+        assert_eq!(tab_media(&lane, &frame).len(), 8 + frame.len());
+        // A tick-shaped datagram, or a frame without its first byte, is not media.
+        assert!(parse_mesh_media(&[0u8; 22]).is_none());
+        let mut bad = wire.clone();
+        bad[10] = 0;
+        assert!(parse_mesh_media(&bad).is_none());
+    }
+}
+
 pub type SharedHub = Arc<HubState>;
 
 pub fn compute_fingerprint(
@@ -3102,6 +3195,29 @@ async fn handle_wt_connection_inner(
                             }
                         }
                     }
+                } else if is_tab_media(&datagram) && media_lane_on() {
+                    // 📞 A call's sound frame: on to the room's other tabs and
+                    // linked nodes, as a tick goes (seeded in the dedup first).
+                    hub.tick_seen
+                        .lock()
+                        .unwrap()
+                        .check_and_insert(tick_seen_key(&tab_lane_id, &datagram));
+                    let room_id_snapshot = chosen_room.lock().unwrap().clone();
+                    if let Some(ref room_id) = room_id_snapshot {
+                        let rooms = hub.rooms.lock().unwrap();
+                        if let Some(room) = rooms.get(room_id) {
+                            let to_tabs = tab_media(&tab_lane_id, &datagram);
+                            for (&addr, peer_conn) in &room.local_connections {
+                                if addr != remote_addr {
+                                    let _ = peer_conn.send_datagram(&to_tabs[..]);
+                                }
+                            }
+                            let to_nodes = mesh_media(TICK_TTL_INIT, &tab_lane_id, &datagram);
+                            for (_, member) in room.remote_peers.iter().filter(|(_, m)| m.in_mesh) {
+                                let _ = member.conn.send_datagram(to_nodes.clone().into());
+                            }
+                        }
+                    }
                 } else if datagram.starts_with(b"ping") {
                     let _ = connection.send_datagram(b"pong");
                 }
@@ -4719,6 +4835,34 @@ fn handle_iroh_connection(
                             }
                         }
                     }
+                }
+                // 📞 A call's sound frame from a linked node: to this node's
+                // tabs in the room, and on while its TTL lasts (as a tick).
+                if let Some((ttl, origin_lane_id, frame)) = parse_mesh_media(&datagram) {
+                    if !media_lane_on()
+                        || !hub.tick_seen.lock().unwrap().check_and_insert(tick_seen_key(&origin_lane_id, frame))
+                    {
+                        continue;
+                    }
+                    let room_id_snapshot = chosen_room.lock().unwrap().clone();
+                    if let Some(ref room_id) = room_id_snapshot {
+                        let rooms = hub.rooms.lock().unwrap();
+                        if let Some(room) = rooms.get(room_id) {
+                            let to_tabs = tab_media(&origin_lane_id, frame);
+                            for (_, wt_conn) in &room.local_connections {
+                                let _ = wt_conn.send_datagram(&to_tabs[..]);
+                            }
+                            if ttl >= 1 {
+                                let on = mesh_media(ttl - 1, &origin_lane_id, frame);
+                                for (peer_id, member) in room.remote_peers.iter().filter(|(_, m)| m.in_mesh) {
+                                    if *peer_id != remote_id {
+                                        let _ = member.conn.send_datagram(on.clone().into());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
                 }
                 // M5.2: byte[0] is now a decrementing TTL, not a 0/1 hop flag.
                 // 22B = [TTL][8B origin lane id][13B tick]; 14B = [TTL][13B tick]

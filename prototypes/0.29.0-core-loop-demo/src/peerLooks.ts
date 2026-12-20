@@ -74,6 +74,8 @@ export function outfitsByLane(entries: Iterable<[string, unknown]>): Map<string,
 export interface PeerDress {
   outfitId: string;
   look: FoxLook | null;
+  /** 📞 On a phone call (the entry's `phone`): the fox holds a phone to its ear. */
+  phone?: boolean;
 }
 
 /** `outfitsByLane` with each entry's look beside its outfit: the same
@@ -83,10 +85,10 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
   const claimedTwice = new Set<string>();
   for (const [, raw] of entries) {
     if (!raw || typeof raw !== 'object') continue;
-    const { lane, outfitId, look } = raw as { lane?: unknown; outfitId?: unknown; look?: unknown };
+    const { lane, outfitId, look, phone } = raw as { lane?: unknown; outfitId?: unknown; look?: unknown; phone?: unknown };
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;

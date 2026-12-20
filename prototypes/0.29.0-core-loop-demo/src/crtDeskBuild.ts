@@ -45,8 +45,9 @@ import {
 
 /**
  * The desk's full-screen apps, in rail order. PHONE LINK is the dock's app.
- * VIDEO CHAT `needs` the webcam standing on the desk (it waits in the drawer);
- * GAMES has SNAKE; CHAT ROOMS is the chat. MARKET, named by Dorkmo for
+ * VIDEO CHAT calls with or without the webcam (with it standing on the desk,
+ * the fox copies your face; `needs` is kept for an app that can't run
+ * without a desk item); GAMES has SNAKE; CHAT ROOMS is the chat. MARKET, named by Dorkmo for
  * later, has its place on the rail and a window that says it is not
  * installed yet, so a new app is one entry here and one mount in crtDeskUI.ts.
  */
@@ -54,7 +55,7 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', installed: true, blurb: 'Your SpacePhone on the big screen.' },
   { id: 'maps', icon: 'maps', title: 'MAPS', label: 'MAPS', installed: true, blurb: 'The solar system and the known galaxy.' },
   { id: 'rooms', icon: 'chat', title: 'CHAT ROOMS', label: 'ROOMS', installed: true, blurb: 'This room, the lobby, your own rooms and your friends.' },
-  { id: 'video', icon: 'video', title: 'VIDEO CHAT', label: 'VIDEO', installed: true, needs: 'webcam', blurb: 'Face to face with other clones, through the webcam on the desk.' },
+  { id: 'video', icon: 'video', title: 'VIDEO CHAT', label: 'VIDEO', installed: true, blurb: 'Call other clones as your fox. With the webcam on the desk, your fox copies your face.' },
   { id: 'games', icon: 'games', title: 'GAMES', label: 'GAMES', installed: true, blurb: 'Games to play at the desk.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: false, blurb: 'Watch prices and trade.' },
 ];

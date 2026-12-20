@@ -1,24 +1,36 @@
 /**
- * 📷 VIDEO CHAT on the computer desk (Dorkmo 2026-12-19): "lets add an
+ * 📷📞 VIDEO CHAT on the computer desk (Dorkmo 2026-12-19): "lets add an
  * optional webcam item to the desk. this will be the basis for the video
- * chat option."
+ * chat option", then the calls themselves (the plan:
+ * https://claude.ai/artifact/Lwdvk7T2jbrvi7susdaNPB): the friend sees your
+ * own fox, moved by your face and your voice, never a picture of you.
+ *
+ * The window: your fox (copying you while the camera is on, beside the
+ * camera's private amber picture), your contacts with CALL, recent calls;
+ * on a call, the far foxes, the talk time, MUTE, CAMERA and HANG UP. The
+ * call itself (calls.ts) goes on when this window goes: it carries on from
+ * the call card (callCard.ts), moved by the voice alone.
  *
  * The webcam is optional: it waits in the desk's drawer until someone takes
- * it out and stands it on the desk (the DESK view, crtDeskUI.ts; where it
- * is, deskGearDoc.ts). Without it on the desk this window says so and opens
- * the drawer. With it, it is a camera check: CAMERA ON asks the browser for the player's camera and shows
- * them, in the desk's amber pixels (deskCamera.ts), as other clones will see
- * them; the webcam's lamp on the desk lights while it is on. The picture
- * stays on this computer. Calling a friend is the next step, built on this.
- *
- * The camera is turned off whenever the window goes: another app, stepping
- * back from the desk, or the webcam taken off.
+ * it out and stands it on the desk (deskGearDoc.ts). The camera is turned
+ * off whenever the window goes: another app, stepping back from the desk,
+ * or the webcam taken off.
  */
 
+import { NEUTRAL_POSE, idleBlink, mouthFromLoudness, talkTime, type FacePose } from './callCore';
+import { CallFox } from './callFox';
+import { callMedia } from './callMedia';
+import { callSound, soundSupported } from './callAudio';
+import { openFoxEditor } from './foxEditor';
+import { VOICES, loadVoice } from './voiceChange';
+import { getCalls, type CallPeerView, type CallView } from './calls';
+import { isBlocked } from './chatRooms';
+import { listContacts, subscribeContacts, type Contact } from './contacts';
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { CAM_H, CAM_W, openDeskCamera, type DeskCamera } from './deskCamera';
 import { deskHasWebcam, subscribeDeskGear } from './deskGearDoc';
+import { lookToArray, loadSavedLook, DEFAULT_LOOK } from './foxLook';
+import { loadSavedOutfitId } from './outfits';
 import { drawPixelIcon, drawPixelText, fitPixelText, type PixelIcon } from './pixelFont';
 
 /** The webcam on its stand, as the rail and the window draw it. */
@@ -65,23 +77,34 @@ export interface CrtVideoApp {
 // ── Styles ───────────────────────────────────────────────────────────────────
 
 const STYLE_ID = 'crt-video-styles';
-const CSS = `
+const STYLE_CSS = `
 .crtv { display: flex; gap: 28px; align-items: flex-start; height: 100%; padding: 4px 6px; }
 .crtv-view { position: relative; flex: none; width: min(52%, 480px); aspect-ratio: 4 / 3; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 18px; border: 2px solid ${AMBER.mid}; background: ${AMBER.black}; }
+  align-items: center; justify-content: center; gap: 18px; border: 2px solid ${AMBER.mid}; background: ${AMBER.black}; overflow: hidden; }
 .crtv-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.crtv-view canvas.crtv-inset { inset: auto 6px 6px auto; width: 30%; height: 30%; border: 2px solid ${AMBER.hot}; }
+.crtv-grid { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; }
+.crtv-cell { position: relative; border: 1px solid ${AMBER.dim}; }
+.crtv-cell canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.crtv-tag { position: absolute; left: 6px; bottom: 4px; z-index: 1; font-size: 16px; color: ${AMBER.white}; background: rgba(13,9,4,0.7); padding: 1px 4px; }
+.crtv-weak { position: absolute; left: 6px; top: 4px; z-index: 1; font-size: 16px; color: ${AMBER.hot}; background: rgba(13,9,4,0.7); padding: 1px 4px; }
 .crtv-view img { width: 96px; height: 96px; image-rendering: pixelated; }
 .crtv-tally { position: absolute; top: 8px; left: 10px; z-index: 1; color: #ff3a1c; text-shadow: 0 0 6px rgba(255,50,20,0.8); }
-.crtv-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
-.crtv-rule { align-self: stretch; height: 2px; background: ${AMBER.dim}; }
+.crtv-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+.crtv-rule { align-self: stretch; height: 2px; background: ${AMBER.dim}; flex: none; }
 .crtv-small { font-size: 10px; padding: 6px 10px; }
+.crtv-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.crtv-list { align-self: stretch; display: flex; flex-direction: column; gap: 6px; }
+.crtv-item { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.crtv-item .crtd-btn { font-size: 16px; padding: 4px 10px; }
+.crtv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 function ensureStyles(): void {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement('style');
   style.id = STYLE_ID;
-  style.textContent = CSS;
+  style.textContent = STYLE_CSS;
   document.head.appendChild(style);
 }
 
@@ -92,35 +115,50 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
   return e;
 }
 
-const iconUrls = new Map<string, string>();
-function iconUrl(ic: PixelIcon, color: string): string {
-  const key = `${ic.rows.join('')}|${color}`;
-  const hit = iconUrls.get(key);
-  if (hit) return hit;
-  const cv = document.createElement('canvas');
-  cv.width = ic.w;
-  cv.height = ic.h;
-  const ctx = cv.getContext('2d');
-  if (!ctx) return '';
-  drawPixelIcon(ctx, ic, 0, 0, color);
-  const url = cv.toDataURL('image/png');
-  iconUrls.set(key, url);
-  return url;
+/** Our own fox's pose as our screen shows it: the tracker's, or idling
+ *  with the voice on the mouth. */
+export function selfPoseNow(now = performance.now()): FacePose {
+  const p = callMedia.localPose();
+  if (p.face) return p;
+  const blink = idleBlink(now, 7);
+  return { ...NEUTRAL_POSE, ...p, eyeL: 1 - blink, eyeR: 1 - blink, mouth: Math.max(p.mouth, mouthFromLoudness(p.loud)) };
+}
+
+export function myLookArray(): number[] {
+  return lookToArray(loadSavedLook() ?? { ...DEFAULT_LOOK });
+}
+
+export function myOutfit(): string {
+  return loadSavedOutfitId() ?? 'default';
+}
+
+/** How a peer stands, in a word for the screen. */
+export function peerWord(p: CallPeerView, phase: CallView['phase']): string {
+  switch (p.state) {
+    case 'ringing':
+      return phase === 'ringing' ? 'INVITED' : 'RINGING…';
+    case 'here':
+      return p.weak ? 'WEAK SIGNAL' : 'ON THE CALL';
+    case 'declined':
+      return 'DECLINED';
+    case 'busy':
+      return 'BUSY';
+    case 'no-answer':
+      return 'NO ANSWER';
+    case 'left':
+      return 'LEFT';
+    case 'unreachable':
+      return "CAN'T REACH";
+  }
 }
 
 // ── What the tube shows (the window up on this computer's desk) ────────────
 
-const tube: { webcam: boolean; camera: DeskCamera | null; note: string } = { webcam: false, camera: null, note: '' };
+const tube: { webcam: boolean; main: HTMLCanvasElement | null; line: string; tally: boolean } = { webcam: false, main: null, line: '', tally: false };
 
 /** The VIDEO CHAT window on the desk's tube in the room. */
 export function paintVideoOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
   const cols = Math.floor((rect.w - 6) / 6);
-  if (!tube.webcam) {
-    drawPixelIcon(ctx, WEBCAM_ICON, rect.x + 4, rect.y + 6, AMBER.dim, 2);
-    drawPixelText(ctx, 'NO WEBCAM', rect.x + 44, rect.y + 10, AMBER.white);
-    drawPixelText(ctx, 'ON THIS DESK', rect.x + 44, rect.y + 20, AMBER.hot);
-    return;
-  }
   // A 4:3 picture as big as the window lets it be, a line of text under it.
   const ph = Math.min(rect.h - 14, Math.floor(((rect.w - 4) * 3) / 4));
   const pw = Math.floor((ph * 4) / 3);
@@ -128,179 +166,453 @@ export function paintVideoOnTube(ctx: CrtScreenSurface, rect: { x: number; y: nu
   const py = rect.y + 2;
   ctx.fillStyle = AMBER.black;
   ctx.fillRect(px, py, pw, ph);
-  if (tube.camera && ctx.drawImage) {
-    ctx.drawImage(tube.camera.canvas, px, py, pw, ph);
-    ctx.fillStyle = '#ff3a1c';
-    ctx.fillRect(px + 3, py + 3, 3, 3);
+  if (tube.main && ctx.drawImage) {
+    ctx.drawImage(tube.main, px, py, pw, ph);
+    if (tube.tally) {
+      ctx.fillStyle = '#ff3a1c';
+      ctx.fillRect(px + 3, py + 3, 3, 3);
+    }
   } else {
     drawPixelIcon(ctx, WEBCAM_ICON, px + Math.floor(pw / 2) - 16, py + Math.floor(ph / 2) - 20, AMBER.dim, 2);
-    drawPixelText(ctx, 'CAMERA OFF', px + Math.floor(pw / 2) - 30, py + Math.floor(ph / 2) + 16, AMBER.mid);
   }
-  const line = tube.camera ? 'CAMERA CHECK · LIVE' : tube.note || 'CAMERA CHECK';
-  drawPixelText(ctx, fitPixelText(line, cols), rect.x + 3, py + ph + 2, AMBER.hot);
+  drawPixelText(ctx, fitPixelText(tube.line || 'VIDEO CHAT', cols), rect.x + 3, py + ph + 2, AMBER.hot);
+}
+
+// ── The second monitor's CALL (crtScreen2.ts) ───────────────────────────────
+
+let screenFox: CallFox | null = null;
+
+/**
+ * SHOW ▸ CALL on the desk's second monitor: the far fox while a call is up
+ * (the first of a group call, and how many more), whatever the big screen
+ * runs; with no call, the last few calls and the missed ones.
+ */
+export function paintCallOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
+  const cols = Math.floor((rect.w - 6) / 6);
+  const c = getCalls();
+  const v = c?.view() ?? null;
+  const left = rect.x + 3;
+  if (!c || !v || v.phase === 'ended') {
+    if (screenFox) {
+      screenFox.dispose();
+      screenFox = null;
+    }
+    let y = rect.y + 2;
+    const missed = c?.missedCount() ?? 0;
+    drawPixelText(ctx, fitPixelText(v?.endText || 'NO CALL', cols), left, y, AMBER.white);
+    y += 14;
+    if (missed) {
+      drawPixelText(ctx, fitPixelText(`${missed} MISSED`, cols), left, y, AMBER.hot);
+      y += 12;
+    }
+    drawPixelText(ctx, 'RECENT CALLS', left, y, AMBER.mid);
+    y += 12;
+    const log = c?.log() ?? [];
+    if (!log.length) drawPixelText(ctx, 'NONE YET', left, y, AMBER.dim);
+    for (const e of log.slice(0, 8)) {
+      if (y > rect.y + rect.h - 10) break;
+      const who = e.with.map((w) => w.name).join(', ').toUpperCase();
+      const how = e.way === 'missed' ? 'MISSED' : e.way === 'in' ? 'IN' : 'OUT';
+      drawPixelText(ctx, fitPixelText(`${how} ${who}${e.secs ? ` ${talkTime(e.secs)}` : ''}`, cols), left, y, e.way === 'missed' ? AMBER.hot : AMBER.mid);
+      y += 10;
+    }
+    return;
+  }
+  c.frame();
+  const far = c.view()!.peers.find((p) => p.state === 'here') ?? v.peers[0];
+  const ph = Math.min(rect.h - 14, Math.floor(((rect.w - 4) * 3) / 4));
+  const pw = Math.floor((ph * 4) / 3);
+  const px = rect.x + Math.floor((rect.w - pw) / 2);
+  const py = rect.y + 2;
+  ctx.fillStyle = AMBER.black;
+  ctx.fillRect(px, py, pw, ph);
+  if (far && ctx.drawImage) {
+    screenFox ??= new CallFox();
+    screenFox.setFox(far.look, far.outfit);
+    screenFox.draw(far.pose);
+    ctx.drawImage(screenFox.canvas, px, py, pw, ph);
+  }
+  const more = v.peers.filter((p) => p !== far && p.state === 'here').length;
+  const time = v.phase === 'live' && v.liveAt ? ` ${talkTime((Date.now() - v.liveAt) / 1000)}` : '';
+  const text = far ? `${far.name.toUpperCase()}${more ? ` +${more}` : ''} · ${peerWord(far, v.phase)}${time}` : 'CALL';
+  drawPixelText(ctx, fitPixelText(text, cols), left, py + ph + 2, AMBER.hot);
 }
 
 // ── The window ───────────────────────────────────────────────────────────────
 
+let windowsUp = 0;
+
+/** Is a VIDEO CHAT window up (the call card stays out of its way)? */
+export function isVideoWindowUp(): boolean {
+  return windowsUp > 0;
+}
+
+function tellWindow(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('ssf-video-window'));
+}
+
 export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoApp {
   ensureStyles();
+  windowsUp++;
+  tellWindow();
   let gone = false;
-  let camera: DeskCamera | null = null;
-  let starting = false;
-  let note = '';
   let wrap: HTMLDivElement | null = null;
-  let picture: HTMLCanvasElement | null = null;
-  let pctx: CanvasRenderingContext2D | null = null;
-  /** Bumped by every stop, so a camera that opens after it is closed at once. */
-  let ask = 0;
+  const selfFox = new CallFox();
+  const farFoxes = new Map<string, CallFox>();
+  let lastCameraLive = false;
+  let lastPeers = '';
+  let drawTimer: ReturnType<typeof setInterval> | null = null;
+  let lastTimer = '';
+  let timerEl: HTMLElement | null = null;
+
+  const calls = () => getCalls();
+
+  const farFox = (p: CallPeerView): CallFox => {
+    let f = farFoxes.get(p.pub);
+    if (!f) farFoxes.set(p.pub, (f = new CallFox()));
+    f.setFox(p.look, p.outfit);
+    return f;
+  };
 
   const setLive = (live: boolean) => {
-    tube.camera = live ? camera : null;
+    if (live === lastCameraLive) return;
+    lastCameraLive = live;
     deps.onLive(live);
   };
 
   const stopCamera = () => {
-    ask++;
-    starting = false;
-    if (camera) {
-      camera.stop();
-      camera = null;
-      setLive(false);
-    }
+    callMedia.stopCamera();
+    setLive(false);
   };
 
-  const onFrame = () => {
-    if (camera && pctx) pctx.drawImage(camera.canvas, 0, 0);
+  /** Draw every fox on the screen (15 a second). */
+  const draw = () => {
+    if (gone) return;
+    const c = calls();
+    c?.frame();
+    const v = c?.view() ?? null;
+    selfFox.setFox(myLookArray(), myOutfit());
+    selfFox.draw(selfPoseNow(), { mirror: true });
+    let main: HTMLCanvasElement | null = selfFox.canvas;
+    if (v) {
+      const shown = v.peers.filter((p) => p.state === 'here' || p.state === 'ringing' || v.phase === 'ended');
+      for (const p of shown) farFox(p).draw(p.pose);
+      if (shown[0]) main = farFox(shown[0]).canvas;
+      // The talk time ticks without a rebuild.
+      const t = v.phase === 'live' && v.liveAt ? talkTime((Date.now() - v.liveAt) / 1000) : '';
+      if (timerEl && t !== lastTimer) {
+        lastTimer = t;
+        timerEl.textContent = t;
+      }
+      const sig = v.peers.map((p) => `${p.pub}:${p.state}:${p.weak}`).join(',');
+      if (sig !== lastPeers) {
+        lastPeers = sig;
+        render();
+        return;
+      }
+    }
+    tube.main = main;
     deps.onPicture();
   };
 
-  const startCamera = async () => {
-    if (camera || starting) return;
-    starting = true;
-    note = 'ASKING FOR THE CAMERA…';
-    render();
-    const mine = ++ask;
-    try {
-      const cam = await openDeskCamera(onFrame);
-      if (gone || mine !== ask || !deskHasWebcam(deps.itemId)) {
-        cam.stop();
-        return;
-      }
-      camera = cam;
-      note = '';
-      setLive(true);
-    } catch (err) {
-      if (gone || mine !== ask) return;
-      note = `${(err as Error).message}.`;
-    } finally {
-      if (mine === ask) starting = false;
-    }
-    if (!gone) render();
+  const startDrawing = () => {
+    if (!drawTimer) drawTimer = setInterval(draw, 66);
   };
+
+  function viewFor(v: CallView | null, webcam: boolean): HTMLDivElement {
+    const view = el('div', 'crtv-view');
+    if (!v) {
+      view.append(selfFox.canvas);
+      const cam = callMedia.cameraCanvas();
+      if (cam) {
+        cam.classList.add('crtv-inset');
+        view.append(cam, el('div', 'crtv-tally', '● CAMERA'));
+      }
+      view.append(el('div', 'crtv-tag', callMedia.cameraOn() ? (callMedia.faceInView() ? 'YOUR FOX' : 'YOUR FOX · NO FACE IN VIEW') : 'YOUR FOX'));
+      void webcam;
+      return view;
+    }
+    const peers = v.peers.filter((p) => p.state === 'here' || p.state === 'ringing' || v.phase === 'ended');
+    if (peers.length <= 1) {
+      const p = peers[0] ?? v.peers[0];
+      if (p) {
+        view.append(farFox(p).canvas, el('div', 'crtv-tag', p.name.toUpperCase()));
+        if (p.weak) view.append(el('div', 'crtv-weak', 'WEAK SIGNAL'));
+      }
+      selfFox.canvas.classList.add('crtv-inset');
+      if (v.phase === 'live' || v.phase === 'joining') view.append(selfFox.canvas);
+    } else {
+      const grid = el('div', 'crtv-grid');
+      for (const p of peers.slice(0, 3)) {
+        const cell = el('div', 'crtv-cell');
+        cell.append(farFox(p).canvas, el('div', 'crtv-tag', p.name.toUpperCase()));
+        if (p.weak) cell.append(el('div', 'crtv-weak', 'WEAK SIGNAL'));
+        grid.append(cell);
+      }
+      const me = el('div', 'crtv-cell');
+      selfFox.canvas.classList.remove('crtv-inset');
+      me.append(selfFox.canvas, el('div', 'crtv-tag', 'YOU'));
+      grid.append(me);
+      view.append(grid);
+    }
+    return view;
+  }
+
+  function button(label: string, k: string, on: () => void, cls = 'crtd-btn'): HTMLButtonElement {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.dataset.k = k;
+    b.addEventListener('click', on);
+    return b;
+  }
+
+  function cameraButton(webcam: boolean): HTMLElement[] {
+    if (!webcam) {
+      return [
+        el('div', 'crtd-p crtd-dim', 'NO WEBCAM ON THIS DESK: YOUR FOX MOVES WITH YOUR VOICE ONLY.'),
+        button('▾ OPEN THE DRAWER', 'open', () => deps.openDrawer(), 'crtd-btn crtv-small'),
+      ];
+    }
+    const on = callMedia.cameraOn();
+    const busy = callMedia.cameraBusy();
+    const b = button(on ? '■ CAMERA OFF' : busy ? '… CAMERA ON' : '▸ CAMERA ON', 'camera', () => {
+      if (callMedia.cameraOn()) stopCamera();
+      else
+        void callMedia.startCamera(() => draw()).then(() => {
+          if (gone || !deskHasWebcam(deps.itemId)) stopCamera();
+          else setLive(callMedia.cameraOn());
+        });
+    });
+    b.disabled = busy && !on;
+    return [b];
+  }
+
+  function contactRows(): HTMLElement {
+    const list = el('div', 'crtv-list');
+    const c = calls();
+    const people = listContacts()
+      .filter((x: Contact) => !isBlocked(x.pub))
+      .sort((a, b) => Number(b.friend) - Number(a.friend) || a.name.localeCompare(b.name));
+    if (!people.length) {
+      list.append(el('div', 'crtd-p crtd-dim', 'NO CONTACTS YET. ADD A FRIEND’S CARD IN THE PHONE’S CONTACTS, THEN CALL THEM HERE.'));
+      return list;
+    }
+    for (const p of people.slice(0, 12)) {
+      const row = el('div', 'crtv-item');
+      row.append(el('div', 'crtv-name', `${p.friend ? '★ ' : ''}${p.name.toUpperCase()}`));
+      const why = c?.whyNot([p.pub]) ?? 'NO NODE ON THIS COMPUTER';
+      const b = button('▸ CALL', `call:${p.pub}`, () => {
+        const err = calls()?.ring([p.pub]);
+        if (err) {
+          note = err;
+          render();
+        }
+      });
+      b.disabled = !!why;
+      b.title = why || `Call ${p.name}`;
+      row.append(b);
+      list.append(row);
+    }
+    return list;
+  }
+
+  function recentRows(): HTMLElement | null {
+    const c = calls();
+    const log = c?.log().slice(0, 4) ?? [];
+    if (!log.length) return null;
+    const list = el('div', 'crtv-list');
+    for (const e of log) {
+      const who = e.with.map((w) => w.name.toUpperCase()).join(', ');
+      const mark = e.way === 'missed' ? '✕ MISSED' : e.way === 'out' ? '↗' : '↘';
+      const row = el('div', 'crtv-item');
+      row.append(el('div', `crtv-name${e.way === 'missed' ? '' : ' crtd-dim'}`, `${mark} ${who}${e.secs ? ` · ${talkTime(e.secs)}` : ''}`));
+      list.append(row);
+    }
+    return list;
+  }
+
+  let note = '';
 
   function render(): void {
     if (gone) return;
-    // A button pressed from the keys is rebuilt here: the keys stay on its
-    // new self (or, while CAMERA ON waits for the browser, on the next
-    // button that works), never fall to the page.
     const active = document.activeElement as HTMLElement | null;
     const focusKey = wrap && active && wrap.contains(active) ? active.dataset.k ?? '' : null;
     const webcam = deskHasWebcam(deps.itemId);
-    if (!webcam) stopCamera();
+    if (!webcam && callMedia.cameraOn()) stopCamera();
+    setLive(callMedia.cameraOn());
     tube.webcam = webcam;
-    tube.note = note;
+    tube.tally = callMedia.cameraOn();
+    const c = calls();
+    const v = c?.view() ?? null;
+    lastPeers = v ? v.peers.map((p) => `${p.pub}:${p.state}:${p.weak}`).join(',') : '';
     host.classList.remove('slot');
     wrap?.remove();
+    selfFox.canvas.classList.remove('crtv-inset');
     wrap = el('div', 'crtv');
-    const view = el('div', 'crtv-view');
     const col = el('div', 'crtv-col');
-    picture = null;
-    pctx = null;
-    if (camera) {
-      picture = el('canvas');
-      picture.width = CAM_W;
-      picture.height = CAM_H;
-      pctx = picture.getContext('2d');
-      pctx?.drawImage(camera.canvas, 0, 0);
-      view.append(picture, el('div', 'crtv-tally', '● LIVE'));
-    } else {
-      const img = el('img');
-      img.src = iconUrl(WEBCAM_ICON, webcam ? AMBER.mid : AMBER.dim);
-      img.alt = '';
-      view.append(img, el('div', 'crtd-dim', webcam ? 'CAMERA OFF' : 'NO WEBCAM'));
-    }
-    if (!webcam) {
-      col.append(
-        el('div', 'crtd-big', 'NO WEBCAM ON THIS DESK'),
-        el('div', 'crtd-p', 'Video chat needs the webcam on the desk. It is in the desk’s drawer: open it, click the webcam to pick it up, then click a free spot on the desk to put it down.'),
+    timerEl = null;
+    lastTimer = '';
+    const names = v ? v.peers.map((p) => p.name.toUpperCase()).join(', ') : '';
+
+    if (!v) {
+      tube.line = callMedia.cameraOn() ? 'CAMERA CHECK · LIVE' : 'VIDEO CHAT';
+      col.append(el('div', 'crtd-big', 'VIDEO CHAT'));
+      col.append(el('div', 'crtd-p', 'Friends see your fox, moved by your face and your voice. No picture of you is sent.'));
+      col.append(el('div', 'crtv-row'));
+      (col.lastChild as HTMLElement).append(...cameraButton(webcam));
+      col.append(el('div', 'crtd-p crtd-dim', callMedia.note || (callMedia.cameraOn() ? 'THE CAMERA’S PICTURE STAYS ON THIS COMPUTER.' : 'YOUR PICTURE STAYS ON THIS COMPUTER.')));
+      const fox = el('div', 'crtv-row');
+      fox.append(
+        button('▸ YOUR FOX AND VOICE', 'fox', () => openFoxEditor(), 'crtd-btn crtv-small'),
+        el('div', 'crtd-p crtd-dim', `VOICE: ${VOICES.find((x) => x.id === loadVoice())?.name ?? 'TUNED'}`),
       );
-      const open = el('button', 'crtd-btn', '▾ OPEN THE DRAWER');
-      open.type = 'button';
-      open.dataset.k = 'open';
-      open.addEventListener('click', () => deps.openDrawer());
-      col.append(open);
-    } else {
-      col.append(
-        el('div', 'crtd-big', 'CAMERA CHECK'),
-        el('div', 'crtd-p', 'Look into the webcam on the desk: this is how other clones will see you, in amber, 160 × 120.'),
-      );
-      const toggle = el('button', 'crtd-btn', camera ? '■ CAMERA OFF' : starting ? '… CAMERA ON' : '▸ CAMERA ON');
-      toggle.type = 'button';
-      toggle.dataset.k = 'toggle';
-      toggle.disabled = starting && !camera;
-      toggle.addEventListener('click', () => {
-        if (camera) {
-          stopCamera();
-          render();
-        } else void startCamera();
-      });
-      col.append(toggle);
-      col.append(el('div', 'crtd-p crtd-dim', note || 'YOUR PICTURE STAYS ON THIS COMPUTER.'));
-      col.append(
-        el('div', 'crtv-rule'),
-        el('div', 'crtd-p', 'CALLS'),
-        el('div', 'crtd-p crtd-dim', 'Calling a friend face to face comes next, over the same links as your messages to them.'),
-      );
-      const away = el('button', 'crtd-btn crtv-small', '▾ DESK: PUT IT AWAY OR MOVE IT');
-      away.type = 'button';
-      away.dataset.k = 'away';
-      away.addEventListener('click', () => {
+      col.append(fox);
+      col.append(el('div', 'crtv-rule'), el('div', 'crtd-p', 'CALL A CONTACT'));
+      const state = c?.inboxState() ?? 'off';
+      if (state !== 'open') {
+        const line = el('div', 'crtv-row');
+        line.append(el('div', 'crtd-p crtd-dim', state === 'opening' ? 'CONNECTING TO YOUR NODE…' : `CALLS ARE OFF: ${c?.inboxError() || 'NO NODE ON THIS COMPUTER'}`));
+        if (state === 'offline') line.append(button('↻ RETRY', 'retry', () => calls()?.retryInbox(), 'crtd-btn crtv-small'));
+        col.append(line);
+      }
+      if (note) col.append(el('div', 'crtd-p', note));
+      col.append(contactRows());
+      const recent = recentRows();
+      if (recent) {
+        col.append(el('div', 'crtv-rule'), el('div', 'crtd-p', `RECENT CALLS${(c?.missedCount() ?? 0) ? ` · ${c!.missedCount()} MISSED` : ''}`), recent);
+        c?.markLogSeen();
+      }
+      if (webcam) col.append(button('▾ DESK: PUT THE WEBCAM AWAY OR MOVE IT', 'away', () => {
         stopCamera();
         deps.openDrawer();
-      });
-      col.append(away);
+      }, 'crtd-btn crtv-small'));
+    } else if (v.phase === 'calling') {
+      tube.line = `CALLING ${names}…`;
+      col.append(el('div', 'crtd-big crtd-blink', 'CALLING…'));
+      for (const p of v.peers) col.append(el('div', 'crtd-p', `${p.name.toUpperCase()} · ${peerWord(p, v.phase)}`));
+      col.append(button('■ CANCEL', 'hang', () => calls()?.hangUp()));
+      col.append(el('div', 'crtv-row'));
+      (col.lastChild as HTMLElement).append(...cameraButton(webcam));
+    } else if (v.phase === 'ringing') {
+      const caller = v.peers.find((p) => p.state === 'here') ?? v.peers[0];
+      tube.line = `${caller?.name.toUpperCase() ?? 'A CLONE'} IS CALLING`;
+      col.append(el('div', 'crtd-big crtd-blink', 'INCOMING CALL'));
+      col.append(el('div', 'crtd-p', `${caller?.name.toUpperCase() ?? 'A CLONE'} IS CALLING${v.peers.length > 1 ? ` WITH ${v.peers.filter((p) => p !== caller).map((p) => p.name.toUpperCase()).join(', ')}` : ''}.`));
+      const row = el('div', 'crtv-row');
+      row.append(button('▸ ANSWER', 'answer', () => calls()?.answer()), button('■ DECLINE', 'decline', () => calls()?.decline()));
+      col.append(row);
+      col.append(el('div', 'crtv-row'));
+      (col.lastChild as HTMLElement).append(...cameraButton(webcam));
+    } else if (v.phase === 'joining' || v.phase === 'live') {
+      tube.line = v.phase === 'joining' ? 'CONNECTING…' : `ON A CALL · ${names}`;
+      col.append(el('div', 'crtd-big', v.phase === 'joining' ? 'CONNECTING…' : 'ON A CALL'));
+      timerEl = el('div', 'crtd-p', v.phase === 'live' && v.liveAt ? talkTime((Date.now() - v.liveAt) / 1000) : '');
+      col.append(timerEl);
+      for (const p of v.peers) col.append(el('div', 'crtd-p', `${p.name.toUpperCase()} · ${peerWord(p, v.phase)}`));
+      const row = el('div', 'crtv-row');
+      row.append(button(callMedia.muted() ? '▸ UNMUTE' : '■ MUTE', 'mute', () => callMedia.setMuted(!callMedia.muted())));
+      row.append(...cameraButton(webcam));
+      col.append(row);
+      const ptt = el('div', 'crtv-row');
+      ptt.append(button(callSound.pushToTalk ? '■ PUSH TO TALK: ON' : '▸ PUSH TO TALK: OFF', 'ptt', () => {
+        callSound.pushToTalk = !callSound.pushToTalk;
+        callSound.talking = false;
+        render();
+      }, 'crtd-btn crtv-small'));
+      if (callSound.pushToTalk) {
+        const hold = button('● HOLD TO TALK', 'talk', () => {}, 'crtd-btn crtv-small');
+        const on = (t: boolean) => {
+          callSound.talking = t;
+          hold.style.background = t ? AMBER.hot : '';
+          hold.style.color = t ? AMBER.black : '';
+        };
+        hold.addEventListener('pointerdown', () => on(true));
+        for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) hold.addEventListener(ev, () => on(false));
+        hold.addEventListener('keydown', (e) => {
+          if (e.key === ' ' || e.key === 'Enter') {
+            e.preventDefault();
+            on(true);
+          }
+        });
+        hold.addEventListener('keyup', () => on(false));
+        ptt.append(hold);
+      }
+      col.append(ptt);
+      if (callMedia.micNote) col.append(el('div', 'crtd-p crtd-dim', `${callMedia.micNote}: YOUR FOX STAYS STILL.`));
+      else if (!soundSupported() || callSound.note) col.append(el('div', 'crtd-p crtd-dim', `${callSound.note || 'SOUND IS NOT IN THIS BROWSER'}: YOUR FOX STILL MOVES WITH YOUR VOICE.`));
+      else col.append(el('div', 'crtd-p crtd-dim', 'HEADPHONES KEEP THEIR VOICE OUT OF YOUR MICROPHONE.'));
+      if (callMedia.note) col.append(el('div', 'crtd-p crtd-dim', callMedia.note));
+      col.append(button('■ HANG UP', 'hang', () => calls()?.hangUp()));
+    } else {
+      tube.line = v.endText;
+      col.append(el('div', 'crtd-big', v.endText));
+      if (v.liveAt) col.append(el('div', 'crtd-p crtd-dim', `TALKED ${talkTime((v.endedAt - v.liveAt) / 1000)}`));
+      const row = el('div', 'crtv-row');
+      const back = v.peers.map((p) => p.pub);
+      const why = calls()?.whyNot(back) ?? 'NO NODE';
+      if (!why && back.length) {
+        row.append(button(v.way === 'in' && !v.liveAt ? '▸ CALL BACK' : '▸ CALL AGAIN', 'again', () => {
+          calls()?.dismiss();
+          const err = calls()?.ring(back, v.room ? { room: v.room } : {});
+          if (err) note = err;
+          render();
+        }));
+      }
+      row.append(button('OK', 'ok', () => calls()?.dismiss()));
+      col.append(row);
     }
-    wrap.append(view, col);
+
+    wrap.append(viewFor(v, webcam), col);
     host.append(wrap);
+    tube.main = v ? (farFoxes.get(v.peers[0]?.pub ?? '')?.canvas ?? selfFox.canvas) : selfFox.canvas;
     if (focusKey !== null) {
-      const again = wrap.querySelector<HTMLButtonElement>(`button[data-k="${focusKey}"]:not([disabled])`)
+      const again = wrap.querySelector<HTMLButtonElement>(`button[data-k="${CSS.escape(focusKey)}"]:not([disabled])`)
         ?? wrap.querySelector<HTMLButtonElement>('button:not([disabled])');
       again?.focus({ preventScroll: true });
+    }
+    // Foxes of people no longer on the screen go.
+    const keep = new Set(v?.peers.map((p) => p.pub) ?? []);
+    for (const [pub, f] of farFoxes) if (!keep.has(pub)) {
+      f.dispose();
+      farFoxes.delete(pub);
     }
     deps.onPicture();
   }
 
-  const unsubscribe = subscribeDeskGear(() => {
-    // The webcam went on or came off this desk (here, in the editor, or a peer).
+  const unsubGear = subscribeDeskGear(() => {
     note = '';
     render();
   });
+  const unsubCalls = getCalls()?.onChange(() => render()) ?? (() => {});
+  const unsubMedia = callMedia.onChange(() => render());
+  const unsubContacts = subscribeContacts(() => render());
   render();
+  startDrawing();
 
   return {
     stop() {
-      if (!camera && !starting) return;
+      if (!callMedia.cameraOn() && !callMedia.cameraBusy()) return;
       stopCamera();
-      note = '';
       render();
     },
     unmount() {
+      if (gone) return;
       gone = true;
-      unsubscribe();
+      windowsUp = Math.max(0, windowsUp - 1);
+      tellWindow();
+      unsubGear();
+      unsubCalls();
+      unsubMedia();
+      unsubContacts();
+      if (drawTimer) clearInterval(drawTimer);
+      drawTimer = null;
       stopCamera();
-      tube.camera = null;
+      tube.main = null;
       wrap?.remove();
       wrap = null;
+      selfFox.dispose();
+      for (const f of farFoxes.values()) f.dispose();
+      farFoxes.clear();
     },
   };
 }

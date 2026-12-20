@@ -949,6 +949,26 @@ function memberHintsIn(id: string): RoomMemberHint[] {
   return sessions.get(id)?.knownHints ?? [];
 }
 
+/** A private room's members to ring together (CALL ROOM, calls.ts): each
+ *  other member with a route in a join record the room's view checked,
+ *  newest first, not blocked. Empty for a public room or the lobby, and
+ *  until the room is live. Only contacts can ring each other, so whoever
+ *  calls picks their contacts from this; the far side checks again. */
+export function roomCallMembers(id: string): { pub: string; hint: RoomMemberHint }[] {
+  const r = getRoom(id);
+  if (!r || r.public || r.lobby) return [];
+  const v = roomView(id);
+  if (!v) return [];
+  const me = getIdentityPub();
+  const out: { pub: string; hint: RoomMemberHint }[] = [];
+  for (const j of v.joinHints) {
+    if (j.writer === me || isBlocked(j.writer) || out.some((o) => o.pub === j.writer)) continue;
+    const n = normalizeMemberHint(j.hint);
+    if (n) out.push({ pub: j.writer, hint: routeHint(n) });
+  }
+  return out;
+}
+
 // ── Public listings in a module ─────────────────────────────────────────────
 
 /** A public room posted in a module: a signed record in that module's own

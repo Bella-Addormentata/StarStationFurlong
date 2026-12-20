@@ -71,7 +71,7 @@ import { MultiScaleZoomView, setCameraModeLock } from "./zoom";
 import { initCameraRig, rotatedLevelOffset, updateCameraRig } from "./cameraRig";
 import { getOutfitById, loadSavedOutfitId, saveOutfitId } from "./outfits";
 import { laneFromEnvelope, laneOfPeerId, looksByLane, type PeerDress } from "./peerLooks";
-import { cleanLook, loadSavedLook, lookParts, saveLook, type FoxLook } from "./foxLook";
+import { DEFAULT_LOOK, cleanLook, loadSavedLook, lookParts, lookToArray, saveLook, type FoxLook } from "./foxLook";
 import { deviceFocus, isDeviceFocusActive } from "./deviceFocus";
 import { wheelPixels, wheelTargetZooms, type FovZoom } from "./firstPersonZoom";
 import {
@@ -85,6 +85,7 @@ import {
 import {
   getIdentityPub,
   getIdentityFingerprint,
+  signIdentity,
   signNameCert,
   verifyNameCert,
   verifyIdentity,
@@ -670,6 +671,12 @@ import {
 } from "./peerStore";
 import { checkRoomChatLine, isOwnRoomChatLine, signRoomChatLine } from "./chatSign";
 import { inviteChatCard } from "./chatInviteCard";
+import { getCalls, initCalls } from "./calls";
+import { nodeCallTransport } from "./callLink";
+import { mountCallCard } from "./callCard";
+import { callSound } from "./callAudio";
+import { setFoxEditorHost } from "./foxEditor";
+import { isVideoWindowUp } from "./crtVideoApp";
 import {
   bindChatListingsDoc,
   closeAllChatRooms,
@@ -3397,6 +3404,51 @@ async function joinRoomAtEpoch(
     });
     // 💬 BLOCK (on the desk, or in another tab) redraws the phone's room
     // chat, which hides blocked players too.
+    // 📞 Calls (the desk's VIDEO CHAT and the call card): our inbox through
+    // our node, ringable by contacts who are not blocked.
+    initCalls({
+      pub: () => getIdentityPub(),
+      name: () => getPlayerName(),
+      look: () => lookToArray(loadSavedLook() ?? { ...DEFAULT_LOOK }),
+      outfit: () => loadSavedOutfitId() ?? "default",
+      hint: () => {
+        const hint = localFingerprint ? getLocalNodeHint(localFingerprint) : null;
+        return hint ? routeHint(hint) : null;
+      },
+      sign: (b) => signIdentity(b),
+      verify: (pub, b, sig) => verifyIdentity(pub, b, sig),
+      isContact: (pub) => !!getContact(pub),
+      isBlocked: (pub) => isBlocked(pub),
+      hintsOf: (pub) => {
+        const h = getContact(pub)?.hints as RoomMemberHint | undefined;
+        return h && typeof h.irohNodeId === "string" ? [routeHint(h)] : [];
+      },
+      nameOf: (pub) => getContact(pub)?.name ?? "CLONE",
+      transport: nodeCallTransport(resolveBridgeBootstrap),
+      store: localStorage,
+    }).start();
+    {
+      const card = mountCallCard({
+        videoWindowUp: () => isVideoWindowUp(),
+        holdPhone: (on) => {
+          onPhoneCall = on;
+          try {
+            world?.getPlayer().setPhoneToEar(on);
+          } catch {
+            /* no world yet */
+          }
+          // The room's other pages see our fox hold its phone too.
+          updateLocalPlayerEntry();
+        },
+      });
+      window.addEventListener("ssf-video-window", () => card.refresh());
+      // 🦊🎙️ YOUR FOX AND VOICE (VIDEO CHAT): the look on our fox, and a
+      // call on now changes voice at once.
+      setFoxEditorHost({
+        applyLook: (look) => applyOwnLook(look),
+        voicePicked: (v) => callSound.setVoice(v),
+      });
+    }
     let blockedSig = listBlocked().join("|");
     onChatRoomsChange(() => {
       const sig = listBlocked().join("|");
@@ -5677,6 +5729,8 @@ interface PlayerEntry {
   /** 🦊 The fox's own look (foxLook.ts), once the player has chosen one:
    *  small numbers every reader cleans (`cleanLook`). */
   look?: FoxLook;
+  /** 📞 On a phone call: the fox holds a phone to its ear (peerLooks.ts). */
+  phone?: boolean;
 }
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
@@ -5697,6 +5751,10 @@ function applyOwnLook(raw: unknown): FoxLook {
  * Safe to call any time (no-op offline); the name editor and the outfit
  * switcher both funnel through here so the doc always mirrors local state.
  */
+/** 📞 On a phone call (callCard.ts): our fox holds a phone to its ear, and
+ *  our players entry says so for the room's other pages. */
+let onPhoneCall = false;
+
 function updateLocalPlayerEntry(): void {
   const sync = yjsSync;
   if (!sync) return;
@@ -5715,6 +5773,7 @@ function updateLocalPlayerEntry(): void {
     keySig: signNameCert(name),
     ...(myTickLane ? { lane: myTickLane } : {}),
     ...(savedLook ? { look: savedLook } : {}),
+    ...(onPhoneCall ? { phone: true } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -11677,6 +11736,11 @@ function setupContactsApp(): void {
       void closeAllDms();
       // Chat room records are signed by the old key too.
       void closeAllChatRooms();
+      // 📞 So are call records, and the inbox is the old key's.
+      {
+        const calls = getCalls();
+        void calls?.stop().then(() => calls.start());
+      }
       // Re-assert the restored identity into the current room's player entry.
       updateLocalPlayerEntry();
       refreshIdentityKeyRow();
@@ -11684,7 +11748,7 @@ function setupContactsApp(): void {
       setContactsFeedback("Identity restored. Your key fingerprint updated.");
     });
 
-  // Delegated list actions (friend toggle, DM, remove) for both lists.
+  // Delegated list actions (call, friend toggle, DM, remove) for both lists.
   const onListClick = (e: Event) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(
       "button[data-contact-act]",
@@ -11708,6 +11772,14 @@ function setupContactsApp(): void {
       case "dm":
         openDirectMessage(pub);
         break;
+      case "call": {
+        // 📞 A phone call: sound and the voice-moved fox on the call card,
+        // our fox holding its phone to its ear while it lasts.
+        const calls = getCalls();
+        const why = calls ? calls.ring([pub], { phone: true }) : "CALLS ARE NOT READY YET";
+        setContactsFeedback(why ? `Can't call: ${why}` : `Calling ${getContact(pub)?.name ?? "them"}…`);
+        break;
+      }
     }
   };
   document
@@ -11749,7 +11821,7 @@ function contactRowHtml(
   return `<div class="contact-row" role="listitem">
     <span class="contact-name" title="${safePub}">${safeName}</span>
     <span class="contact-fp" title="Identity fingerprint">🔑 ${fp}</span>
-    <span class="contact-actions">${dmBtn}${friendBtn}<button type="button" data-contact-act="remove" data-contact-pub="${safePub}" title="Remove contact">✕</button></span>
+    <span class="contact-actions"><button type="button" data-contact-act="call" data-contact-pub="${safePub}" title="Phone call">📞</button>${dmBtn}${friendBtn}<button type="button" data-contact-act="remove" data-contact-pub="${safePub}" title="Remove contact">✕</button></span>
   </div>`;
 }
 
@@ -12665,7 +12737,7 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    return outfit || look ? { outfit, look } : null;
+    return outfit || look || found.phone ? { outfit, look, ...(found.phone ? { phone: true } : {}) } : null;
   });
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
