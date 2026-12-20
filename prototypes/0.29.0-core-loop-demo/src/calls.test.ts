@@ -8,7 +8,7 @@ import { sha512 } from '@noble/hashes/sha512';
 import { utf8ToBytes } from '@noble/hashes/utils';
 import * as Y from 'yjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NEUTRAL_POSE, RING_MS, callRoomIdFor, inboxRoomIdFor } from './callCore';
+import { NEUTRAL_POSE, RING_MS, callRoomIdFor, inboxRoomIdFor, newCallId, newEphemeral, recordKey, signRecord, type CallRecord } from './callCore';
 import { Calls, type CallLink, type CallTransport } from './calls';
 import type { RoomMemberHint } from './network/protocol';
 
@@ -122,7 +122,7 @@ let players: Player[];
 const names = new Map<string, string>();
 
 function player(name: string, n: number, look = [n % 6, 0, 1, 2, 0, 0]): Player {
-  const seed = sha256(utf8ToBytes(`ssf-calls-test|${name}`));
+  const seed = seedOf(name);
   const pub = b64url(ed.getPublicKey(seed));
   names.set(pub, name);
   const contacts = new Set<string>();
@@ -152,6 +152,17 @@ function player(name: string, n: number, look = [n % 6, 0, 1, 2, 0, 0]): Player 
   };
   players.push(p);
   return p;
+}
+
+const seedOf = (name: string) => sha256(utf8ToBytes(`ssf-calls-test|${name}`));
+
+/** Write a record straight into a room's map, as any node on the way could:
+ *  signed by `by` when given, else as it comes. */
+async function plant(roomId: string, key: string, rec: Omit<CallRecord, 'sig'> | Record<string, unknown>, by?: string) {
+  const link = await net.transportFor('Planter')(roomId, '', []);
+  const value = by ? signRecord(rec as Omit<CallRecord, 'sig'>, (b) => b64url(ed.sign(b, seedOf(by)))) : rec;
+  link.doc.getMap<unknown>('calls').set(key, value);
+  await settle();
 }
 
 function friends(a: Player, b: Player) {
@@ -308,6 +319,17 @@ describe('answering', () => {
     await settle();
     expect(heard).toEqual([{ pub: fox.pub, counter: 77, frame: [9, 8, 7, 6] }]);
   });
+
+  it('plays a sound frame once, even when a node sends it again', async () => {
+    const { fox, owl } = await liveCall();
+    let heard = 0;
+    owl.calls.onVoice(() => heard++);
+    await fox.calls.sendVoice(new Uint8Array([1, 2, 3]), 500);
+    await fox.calls.sendVoice(new Uint8Array([1, 2, 3]), 500);
+    await fox.calls.sendVoice(new Uint8Array([4, 5, 6]), 499);
+    await settle();
+    expect(heard).toBe(2);
+  });
 });
 
 describe('ending', () => {
@@ -399,6 +421,48 @@ describe('ending', () => {
     await settle();
     expect(owl.calls.view()?.phase).not.toBe('ringing');
   });
+
+  it('a second ring that claims an earlier time still waits its 30 seconds', async () => {
+    const { fox, owl } = await twoFriends();
+    fox.calls.ring([owl.pub]);
+    await settle();
+    expect(owl.calls.view()?.phase).toBe('ringing');
+    owl.calls.decline();
+    await settle(200);
+    owl.calls.dismiss();
+    const call = newCallId();
+    const at = Date.now() - 60_000;
+    const eph = (await newEphemeral()).pub;
+    await plant(inboxRoomIdFor(owl.pub), recordKey({ call, kind: 'ring', from: fox.pub }), { v: 1, kind: 'ring', call, from: fox.pub, to: owl.pub, at, name: 'Fox', eph }, 'Fox');
+    expect(owl.calls.view()).toBeNull();
+  });
+
+  it('a cancel that nobody signed does not hide a ring; the caller’s own does', async () => {
+    const { fox, owl } = await twoFriends();
+    const eph = (await newEphemeral()).pub;
+    const inbox = inboxRoomIdFor(owl.pub);
+    const one = newCallId();
+    await plant(inbox, recordKey({ call: one, kind: 'cancel', from: fox.pub }), { junk: true });
+    await plant(inbox, recordKey({ call: one, kind: 'ring', from: fox.pub }), { v: 1, kind: 'ring', call: one, from: fox.pub, to: owl.pub, at: Date.now(), name: 'Fox', eph }, 'Fox');
+    expect(owl.calls.view()).toMatchObject({ id: one, phase: 'ringing' });
+    owl.calls.decline();
+    await settle(31_000);
+    owl.calls.dismiss();
+    const two = newCallId();
+    await plant(inbox, recordKey({ call: two, kind: 'cancel', from: fox.pub }), { v: 1, kind: 'cancel', call: two, from: fox.pub, to: owl.pub, at: Date.now(), name: 'Fox' }, 'Fox');
+    await plant(inbox, recordKey({ call: two, kind: 'ring', from: fox.pub }), { v: 1, kind: 'ring', call: two, from: fox.pub, to: owl.pub, at: Date.now(), name: 'Fox', eph }, 'Fox');
+    expect(owl.calls.view()).toBeNull();
+  });
+
+  it('an answer whose key is not a point on the curve ends the call, not hangs it', async () => {
+    const { fox, owl } = await twoFriends();
+    await owl.calls.stop();
+    fox.calls.ring([owl.pub]);
+    await settle();
+    const call = fox.calls.view()!.id;
+    await plant(inboxRoomIdFor(owl.pub), recordKey({ call, kind: 'answer', from: owl.pub }), { v: 1, kind: 'answer', call, from: owl.pub, to: fox.pub, at: Date.now(), name: 'Owl', eph: 'BA' + 'A'.repeat(85) }, 'Owl');
+    expect(fox.calls.view()).toMatchObject({ phase: 'ended', endText: "COULDN'T REACH THEM" });
+  });
 });
 
 describe('group calls', () => {
@@ -431,6 +495,27 @@ describe('group calls', () => {
     owl.calls.hangUp();
     await settle();
     expect(fox.calls.view()).toMatchObject({ phase: 'ended', endText: 'EVERYONE LEFT' });
+  });
+
+  it('ends for one who answered when the caller leaves and the other never answered', async () => {
+    const fox = player('Fox', 1);
+    const owl = player('Owl', 2);
+    const cat = player('Cat', 3);
+    friends(fox, owl);
+    friends(fox, cat);
+    for (const p of [fox, owl, cat]) p.calls.start();
+    await settle();
+    expect(fox.calls.ring([owl.pub, cat.pub])).toBe('');
+    await settle();
+    owl.calls.answer();
+    await settle(300);
+    expect(owl.calls.view()?.phase).toBe('live');
+    fox.calls.hangUp();
+    await settle();
+    // Cat may still be on its way in: Owl waits for the ring to be surely over.
+    expect(owl.calls.view()?.phase).toBe('live');
+    await settle(RING_MS + 20_000);
+    expect(owl.calls.view()).toMatchObject({ phase: 'ended', endText: 'EVERYONE LEFT' });
   });
 
   it('can ring a chat room’s member through the route the room gave', async () => {

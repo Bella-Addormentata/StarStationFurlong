@@ -195,7 +195,8 @@ export function cleanRecord(raw: unknown): Omit<CallRecord, 'sig'> | null {
     if (hint) out.hint = hint;
   }
   if (kind === 'ring' || kind === 'answer') {
-    if (typeof r.eph !== 'string' || !/^[A-Za-z0-9_-]{80,100}$/.test(r.eph)) return null;
+    // A P-256 point, uncompressed: 65 bytes starting 0x04.
+    if (typeof r.eph !== 'string' || !/^B[A-P][A-Za-z0-9_-]{85}$/.test(r.eph)) return null;
     out.eph = r.eph;
   }
   if (kind === 'ring') {
@@ -272,7 +273,7 @@ export function membersOf(ring: CallRecord): CallMember[] {
 export interface RingRules {
   isContact(pub: string): boolean;
   isBlocked(pub: string): boolean;
-  /** When this caller's last ring shown to us came, or 0. */
+  /** When we last showed a ring from this caller, by our own clock, or 0. */
   lastRingFrom(pub: string): number;
 }
 
@@ -285,7 +286,9 @@ export function judgeRing(ring: CallRecord, rules: RingRules, now = Date.now()):
   if (!rules.isContact(ring.from)) return 'not-contact';
   if (now - ring.at > RING_OLD_MS) return 'old';
   const last = rules.lastRingFrom(ring.from);
-  if (last && ring.at - last < RING_GAP_MS && ring.at >= last) return 'too-soon';
+  // Our own clock, not the ring's: a caller cannot write an earlier time to
+  // slip past the gap.
+  if (last && now - last < RING_GAP_MS) return 'too-soon';
   return 'show';
 }
 
@@ -386,65 +389,149 @@ export const NEUTRAL_POSE: Readonly<FacePose> = Object.freeze({
 
 export const POSE_BYTES = 13;
 const ANGLE_MAX = 60;
+/** How far ahead of the last pose taken a pose may be (two minutes of
+ *  poses): a link that is down longer than that has left the call anyway,
+ *  and a forged pose that got lucky cannot hold a fox still for longer. */
+export const POSE_JUMP_MAX = POSE_HZ * 120;
 
 const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
-const toI8 = (v: number, max: number) => Math.round(clamp(v / max, -1, 1) * 127) & 0xff;
-const fromI8 = (b: number, max: number) => (((b << 24) >> 24) / 127) * max;
-const toU8 = (v: number) => Math.round(clamp(v, 0, 1) * 255);
+/** -max..max in `bits` bits (an odd number of steps, so 0 is exact). */
+const toSigned = (v: number, max: number, bits: number) => {
+  const top = (1 << (bits - 1)) - 1;
+  return Math.round(clamp(v / max, -1, 1) * top) + top;
+};
+const fromSigned = (q: number, max: number, bits: number) => {
+  const top = (1 << (bits - 1)) - 1;
+  return ((Math.min(q, 2 * top) - top) / top) * max;
+};
+const toUnit = (v: number, bits: number) => Math.round(clamp(v, 0, 1) * ((1 << bits) - 1));
+const fromUnit = (q: number, bits: number) => q / ((1 << bits) - 1);
 
-function poseStream(key: Uint8Array, counter: number): Uint8Array {
-  return hmac(sha256, key, new Uint8Array([0x6b, counter & 0xff, counter >> 8]));
+function putBits(out: Uint8Array, at: number, v: number, n: number): number {
+  for (let i = 0; i < n; i++) if ((v >> i) & 1) out[(at + i) >> 3] |= 1 << ((at + i) & 7);
+  return at + n;
 }
 
-function poseCheck(key: Uint8Array, head: Uint8Array): number {
-  const h = hmac(sha256, key, Uint8Array.of(0x63, ...head));
-  return h[0] | (h[1] << 8);
+function getBits(b: Uint8Array, at: number, n: number): number {
+  let v = 0;
+  for (let i = 0; i < n; i++) if ((b[(at + i) >> 3] >> ((at + i) & 7)) & 1) v |= 1 << i;
+  return v;
 }
 
-/** One pose as 13 bytes: a counter in the clear, nine scrambled bytes and a
- *  2-byte check, all under the sender's pose key. */
-export function packPose(p: FacePose, counter: number, key: Uint8Array): Uint8Array {
-  const out = new Uint8Array(POSE_BYTES);
-  const c = counter & 0xffff;
-  out[0] = c & 0xff;
-  out[1] = c >> 8;
-  const body = [
-    toI8(p.yaw, ANGLE_MAX), toI8(p.pitch, ANGLE_MAX), toI8(p.roll, ANGLE_MAX),
-    toU8(p.eyeL), toU8(p.eyeR), toI8(p.brow, 1), toU8(p.mouth), toU8(p.smile),
-    (Math.round(clamp(p.loud, 0, 1) * 15) << 4) | (p.face ? 1 : 0) | (p.muted ? 2 : 0) | (p.camera ? 4 : 0) | (p.phone ? 8 : 0),
-  ];
-  const ks = poseStream(key, c);
-  for (let i = 0; i < 9; i++) out[2 + i] = body[i] ^ ks[i];
-  const chk = poseCheck(key, out.subarray(0, 11));
-  out[11] = chk & 0xff;
-  out[12] = chk >> 8;
-  return out;
+const indexBytes = (index: number) => {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, index >>> 0, true);
+  return b;
+};
+
+function poseStream(key: Uint8Array, index: number): Uint8Array {
+  return hmac(sha256, key, Uint8Array.of(0x6b, ...indexBytes(index)));
 }
 
-/** A pose back out of 13 bytes, or null if the key does not fit them. */
-export function unpackPose(bytes: Uint8Array, key: Uint8Array): { counter: number; pose: FacePose } | null {
-  if (bytes.length !== POSE_BYTES) return null;
-  const chk = poseCheck(key, bytes.subarray(0, 11));
-  if ((bytes[11] | (bytes[12] << 8)) !== chk) return null;
-  const counter = bytes[0] | (bytes[1] << 8);
-  const ks = poseStream(key, counter);
-  const b = new Uint8Array(9);
-  for (let i = 0; i < 9; i++) b[i] = bytes[2 + i] ^ ks[i];
+function poseCheck(key: Uint8Array, index: number, head: Uint8Array): Uint8Array {
+  return hmac(sha256, key, Uint8Array.of(0x63, ...indexBytes(index), ...head)).subarray(0, 4);
+}
+
+/** The pose's bits: angles in 7 bits (under a degree a step), eyes, brows
+ *  and smile in 5, the mouth in 6, loudness in 4 and four flags: 55 bits. */
+function poseBody(p: FacePose): Uint8Array {
+  const b = new Uint8Array(7);
+  let at = 0;
+  at = putBits(b, at, toSigned(p.yaw, ANGLE_MAX, 7), 7);
+  at = putBits(b, at, toSigned(p.pitch, ANGLE_MAX, 7), 7);
+  at = putBits(b, at, toSigned(p.roll, ANGLE_MAX, 7), 7);
+  at = putBits(b, at, toUnit(p.eyeL, 5), 5);
+  at = putBits(b, at, toUnit(p.eyeR, 5), 5);
+  at = putBits(b, at, toSigned(p.brow, 1, 5), 5);
+  at = putBits(b, at, toUnit(p.mouth, 6), 6);
+  at = putBits(b, at, toUnit(p.smile, 5), 5);
+  at = putBits(b, at, toUnit(p.loud, 4), 4);
+  putBits(b, at, (p.face ? 1 : 0) | (p.muted ? 2 : 0) | (p.camera ? 4 : 0) | (p.phone ? 8 : 0), 4);
+  return b;
+}
+
+function poseFromBody(b: Uint8Array): FacePose {
+  const flags = getBits(b, 51, 4);
   return {
-    counter,
-    pose: {
-      yaw: fromI8(b[0], ANGLE_MAX), pitch: fromI8(b[1], ANGLE_MAX), roll: fromI8(b[2], ANGLE_MAX),
-      eyeL: b[3] / 255, eyeR: b[4] / 255, brow: fromI8(b[5], 1), mouth: b[6] / 255, smile: b[7] / 255,
-      loud: (b[8] >> 4) / 15, face: (b[8] & 1) !== 0, muted: (b[8] & 2) !== 0, camera: (b[8] & 4) !== 0, phone: (b[8] & 8) !== 0,
-    },
+    yaw: fromSigned(getBits(b, 0, 7), ANGLE_MAX, 7),
+    pitch: fromSigned(getBits(b, 7, 7), ANGLE_MAX, 7),
+    roll: fromSigned(getBits(b, 14, 7), ANGLE_MAX, 7),
+    eyeL: fromUnit(getBits(b, 21, 5), 5),
+    eyeR: fromUnit(getBits(b, 26, 5), 5),
+    brow: fromSigned(getBits(b, 31, 5), 1, 5),
+    mouth: fromUnit(getBits(b, 36, 6), 6),
+    smile: fromUnit(getBits(b, 42, 5), 5),
+    loud: fromUnit(getBits(b, 47, 4), 4),
+    face: (flags & 1) !== 0, muted: (flags & 2) !== 0, camera: (flags & 4) !== 0, phone: (flags & 8) !== 0,
   };
 }
 
-/** Whether a counter is newer than the last one taken (u16, wrapping). */
-export function isNewer(counter: number, last: number | null): boolean {
-  if (last === null) return true;
-  const d = (counter - last) & 0xffff;
-  return d !== 0 && d < 0x8000;
+/** A pose's full index from the 16 low bits it carries: the one nearest the
+ *  last index taken (the first pose of a call counts from 0). */
+export function poseIndex(low: number, last: number | null): number {
+  const ref = last ?? 0;
+  let i = ref - (ref % 0x10000) + (low & 0xffff);
+  if (i < ref - 0x8000) i += 0x10000;
+  else if (i > ref + 0x8000) i -= 0x10000;
+  return i;
+}
+
+/** One pose as 13 bytes: the low 16 bits of its index in the clear, seven
+ *  scrambled bytes and a 4-byte check. The keystream and the check run on
+ *  the full 32-bit index, which counts from 0 each call and never wraps in
+ *  one (nine years at 15 a second), so no keystream is used twice. */
+export function packPose(p: FacePose, index: number, key: Uint8Array): Uint8Array {
+  const out = new Uint8Array(POSE_BYTES);
+  out[0] = index & 0xff;
+  out[1] = (index >>> 8) & 0xff;
+  const body = poseBody(p);
+  const ks = poseStream(key, index);
+  for (let i = 0; i < 7; i++) out[2 + i] = body[i] ^ ks[i];
+  out.set(poseCheck(key, index, out.subarray(0, 9)), 9);
+  return out;
+}
+
+/** A pose back out of 13 bytes, or null if the key does not fit them.
+ *  `last`: the index of the last pose taken from this sender. */
+export function unpackPose(bytes: Uint8Array, key: Uint8Array, last: number | null = null): { counter: number; pose: FacePose } | null {
+  if (bytes.length !== POSE_BYTES) return null;
+  const index = poseIndex(bytes[0] | (bytes[1] << 8), last);
+  if (index < 0 || index > 0xffffffff) return null;
+  const chk = poseCheck(key, index, bytes.subarray(0, 9));
+  let diff = 0;
+  for (let i = 0; i < 4; i++) diff |= chk[i] ^ bytes[9 + i];
+  if (diff) return null;
+  const ks = poseStream(key, index);
+  const b = new Uint8Array(7);
+  for (let i = 0; i < 7; i++) b[i] = bytes[2 + i] ^ ks[i];
+  return { counter: index, pose: poseFromBody(b) };
+}
+
+/** Whether a pose's index is after the last one taken and not too far
+ *  ahead of it (POSE_JUMP_MAX). */
+export function isNewer(index: number, last: number | null): boolean {
+  if (last === null) return index >= 0 && index <= POSE_JUMP_MAX;
+  return index > last && index - last <= POSE_JUMP_MAX;
+}
+
+/** Sound frames already played, per sender: an old frame played back by a
+ *  node in the middle is dropped. Frames may come a little out of order. */
+export class ReplayWindow {
+  static readonly SIZE = 256;
+  private top = -1;
+  private seen = new Set<number>();
+
+  /** True the first time a counter is seen (and not far behind the newest). */
+  accept(n: number): boolean {
+    if (this.top >= 0 && n <= this.top - ReplayWindow.SIZE) return false;
+    if (this.seen.has(n)) return false;
+    this.seen.add(n);
+    if (n > this.top) {
+      this.top = n;
+      if (this.seen.size > ReplayWindow.SIZE) for (const s of this.seen) if (s <= this.top - ReplayWindow.SIZE) this.seen.delete(s);
+    }
+    return true;
+  }
 }
 
 /** Ease a shown pose toward a target over `dt` seconds (0.08 s time constant),

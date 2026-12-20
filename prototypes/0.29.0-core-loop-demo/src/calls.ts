@@ -51,6 +51,7 @@ import {
   openVoice,
   packPose,
   readRecord,
+  ReplayWindow,
   recordKey,
   sealCallKey,
   sealVoice,
@@ -183,6 +184,8 @@ interface Peer {
   poseKey: Uint8Array | null;
   voiceKey: CryptoKey | null;
   lastCounter: number | null;
+  /** Sound frames already taken from them. */
+  voiceSeen: ReplayWindow;
   target: FacePose;
   shown: FacePose;
   lastPoseAt: number;
@@ -592,6 +595,7 @@ export class Calls {
         poseKey: null,
         voiceKey: null,
         lastCounter: null,
+        voiceSeen: new ReplayWindow(),
         target: { ...NEUTRAL_POSE },
         shown: { ...NEUTRAL_POSE },
         lastPoseAt: 0,
@@ -602,7 +606,7 @@ export class Calls {
     return {
       id, way, phase: way === 'out' ? 'calling' : 'ringing', phone, room, ring: null, members, eph: null, ephReady: Promise.resolve(), key: null,
       myPoseKey: null, myVoiceKey: null, peers, dialed: new Map(), link: null, linkOpening: false, lanes: new Map(),
-      startedAt: now, liveAt: 0, endedAt: 0, endText: '', timers: [], poseTimer: null, poseCounter: Math.floor(Math.random() * 0xffff), unobserve: [],
+      startedAt: now, liveAt: 0, endedAt: 0, endText: '', timers: [], poseTimer: null, poseCounter: -1, unobserve: [],
     };
   }
 
@@ -681,7 +685,17 @@ export class Calls {
     if (r.hint) p.hint = r.hint;
     await call.ephReady;
     if (this.over(call) || !call.key || !call.eph) return;
-    const sealed = await sealCallKey(call.key, call.eph, r.eph, call.id);
+    let sealed: string;
+    try {
+      sealed = await sealCallKey(call.key, call.eph, r.eph, call.id);
+    } catch {
+      // Their one-time key is not a point on the curve: they cannot join.
+      if (this.over(call)) return;
+      p.state = 'unreachable';
+      this.checkAllGone(call);
+      this.tell();
+      return;
+    }
     if (this.over(call)) return;
     this.write(call.dialed.get(r.from) ?? null, 'key', call, r.from, { sealed });
     this.goLive(call);
@@ -690,12 +704,20 @@ export class Calls {
 
   // ── Ringing in ─────────────────────────────────────────────────────────────
 
-  private closedInInbox(callId: string): boolean {
+  /** Whether a ring was already ended in our inbox: cancelled or hung up by
+   *  its caller, or declined, refused as busy or hung up by us (another
+   *  window, an earlier visit). Only signed records count, under their own
+   *  key: anyone can write in an inbox. */
+  private closedInInbox(ring: CallRecord): boolean {
     const map = this.inbox?.doc.getMap<unknown>(MAP);
     if (!map) return false;
-    for (const k of map.keys()) {
-      const [id, kind] = k.split('|');
-      if (id === callId && (kind === 'cancel' || kind === 'hangup' || kind === 'decline' || kind === 'busy')) return true;
+    const me = this.deps.pub();
+    for (const [k, raw] of map.entries()) {
+      if (!k.startsWith(`${ring.call}|`)) continue;
+      const r = readRecord(raw, this.deps.verify, this.now());
+      if (!r || r.call !== ring.call || recordKey(r) !== k) continue;
+      if ((r.kind === 'cancel' || r.kind === 'hangup') && r.from === ring.from && r.to === me) return true;
+      if ((r.kind === 'decline' || r.kind === 'busy' || r.kind === 'hangup') && r.from === me && r.to === ring.from) return true;
     }
     return false;
   }
@@ -711,8 +733,8 @@ export class Calls {
     if (verdict !== 'show') return;
     this.seenRings.add(r.call);
     if (this.seenRings.size > 200) this.seenRings.delete(this.seenRings.values().next().value as string);
-    if (this.closedInInbox(r.call)) return;
-    this.lastRing.set(r.from, r.at);
+    if (this.closedInInbox(r)) return;
+    this.lastRing.set(r.from, now);
     if (this.busy()) {
       const fake = this.newCall(r.call, 'in', membersOf(r), now, false, '');
       this.write(this.inbox, 'busy', fake, r.from);
@@ -764,6 +786,23 @@ export class Calls {
       setTimeout(() => {
         if (this.call === call && call.phase === 'joining') this.end(call, 'NO LINK TO THE CALL', true);
       }, KEY_WAIT_MS),
+    );
+    // Others rung with us who never came: only the caller hears their
+    // answers, so once their ring is surely over they count as not coming,
+    // and a call left with nobody here ends.
+    call.timers.push(
+      setTimeout(() => {
+        if (this.call !== call || call.phase === 'ended') return;
+        let changed = false;
+        for (const p of call.peers.values()) {
+          if (p.state !== 'ringing') continue;
+          p.state = 'no-answer';
+          changed = true;
+        }
+        if (!changed) return;
+        this.checkAllGone(call);
+        this.tell();
+      }, Math.max(0, RING_MS + KEY_WAIT_MS - (this.now() - call.startedAt))),
     );
   }
 
@@ -848,7 +887,8 @@ export class Calls {
 
   private sendPose(call: Call): void {
     if (this.call !== call || call.phase !== 'live' || !call.link || !call.myPoseKey) return;
-    call.poseCounter = (call.poseCounter + 1) & 0xffff;
+    // Counts from 0 each call (a fresh key each call), never wrapping in one.
+    call.poseCounter += 1;
     call.link.sendTick(packPose({ ...this.local, phone: call.phone }, call.poseCounter, call.myPoseKey));
     // A peer gone quiet for long has left.
     const now = this.now();
@@ -885,7 +925,7 @@ export class Calls {
     let got: ReturnType<typeof unpackPose> = null;
     const p = this.peerFor(call, lane, (peer) => {
       if (!peer.poseKey) return false;
-      got = unpackPose(body, peer.poseKey);
+      got = unpackPose(body, peer.poseKey, peer.lastCounter);
       return !!got;
     });
     if (!p || !got) return;
@@ -953,7 +993,10 @@ export class Calls {
       if (!p.voiceKey) continue;
       const got = await openVoice(body, p.voiceKey);
       if (!got) continue;
+      if (this.call !== call) return;
       call.lanes.set(lane, p.pub);
+      // A frame played back by a node in the middle is played once only.
+      if (!p.voiceSeen.accept(got.counter)) return;
       for (const fn of [...this.voiceListeners]) {
         try {
           fn(p.pub, got.counter, got.frame);

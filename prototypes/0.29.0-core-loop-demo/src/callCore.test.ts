@@ -10,6 +10,7 @@ import {
   AHEAD_MS,
   NEUTRAL_POSE,
   POSE_BYTES,
+  POSE_JUMP_MAX,
   RING_GAP_MS,
   RING_OLD_MS,
   RING_MS,
@@ -32,7 +33,9 @@ import {
   openCallKey,
   openVoice,
   packPose,
+  poseIndex,
   readRecord,
+  ReplayWindow,
   recordKey,
   sealCallKey,
   sealVoice,
@@ -75,7 +78,7 @@ const fox = player('Fox');
 const owl = player('Owl');
 const cat = player('Cat');
 const HINT = { irohNodeId: 'c'.repeat(64), irohDirectAddrs: ['10.0.0.3:4444'] };
-const EPH = 'B' + 'x'.repeat(86); // 87 characters: the shape of a P-256 point in base64url
+const EPH = 'BA' + 'x'.repeat(85); // 87 characters: the shape of a P-256 point (0x04 …) in base64url
 
 function ring(at = 1_000_000, extra: Partial<CallRecord> = {}): CallRecord {
   return signRecord(
@@ -130,6 +133,9 @@ describe('records', () => {
     const base = { v: 1, call: 'A'.repeat(22), from: fox.pub, to: owl.pub, at: 5, name: 'Fox' };
     expect(cleanRecord({ ...base, kind: 'ring' })).toBeNull();
     expect(cleanRecord({ ...base, kind: 'answer', eph: EPH })).not.toBeNull();
+    // Not a P-256 point's shape: too short, or not starting 0x04.
+    expect(cleanRecord({ ...base, kind: 'answer', eph: EPH.slice(1) })).toBeNull();
+    expect(cleanRecord({ ...base, kind: 'answer', eph: 'Bx' + 'x'.repeat(85) })).toBeNull();
     expect(cleanRecord({ ...base, kind: 'key' })).toBeNull();
     expect(cleanRecord({ ...base, kind: 'key', sealed: 'k'.repeat(80) })?.sealed).toBe('k'.repeat(80));
     expect(cleanRecord({ ...base, kind: 'decline' })).not.toBeNull();
@@ -179,6 +185,13 @@ describe('who may ring', () => {
     expect(judgeRing(ring(), rules({ lastRingFrom: () => 1_000_000 - RING_GAP_MS + 1 }), 1_000_000)).toBe('too-soon');
     expect(judgeRing(ring(), rules({ lastRingFrom: () => 1_000_000 - RING_GAP_MS }), 1_000_000)).toBe('show');
   });
+
+  it('counts the gap between rings by our own clock, not the time a ring says', () => {
+    // A second call that claims to be older than the one just shown still waits.
+    const earlier = ring(1_000_000 - 60_000);
+    expect(judgeRing(earlier, rules({ lastRingFrom: () => 1_000_000 - 1_000 }), 1_000_000)).toBe('too-soon');
+    expect(judgeRing(earlier, rules({ lastRingFrom: () => 1_000_000 - RING_GAP_MS }), 1_000_000)).toBe('show');
+  });
 });
 
 describe('the call key', () => {
@@ -209,25 +222,30 @@ describe('the pose packet', () => {
     const key = senderKey(newCallKey(), 'pose', fox.pub);
     const bytes = packPose(pose, 513, key);
     expect(bytes.length).toBe(POSE_BYTES);
-    const back = unpackPose(bytes, key)!;
+    const back = unpackPose(bytes, key, 500)!;
     expect(back.counter).toBe(513);
-    expect(back.pose.yaw).toBeCloseTo(21, 0);
-    expect(back.pose.pitch).toBeCloseTo(-12, 0);
-    expect(back.pose.roll).toBeCloseTo(8, 0);
-    expect(back.pose.eyeL).toBeCloseTo(0.2, 2);
-    expect(back.pose.brow).toBeCloseTo(0.5, 1);
-    expect(back.pose.mouth).toBeCloseTo(0.7, 2);
-    expect(back.pose.loud).toBeCloseTo(0.6, 1);
+    // Angles to within a degree, the rest to a 31st or better.
+    expect(Math.abs(back.pose.yaw - 21)).toBeLessThan(0.5);
+    expect(Math.abs(back.pose.pitch + 12)).toBeLessThan(0.5);
+    expect(Math.abs(back.pose.roll - 8)).toBeLessThan(0.5);
+    expect(Math.abs(back.pose.eyeL - 0.2)).toBeLessThan(1 / 62);
+    expect(back.pose.eyeR).toBe(1);
+    expect(Math.abs(back.pose.brow - 0.5)).toBeLessThan(0.04);
+    expect(Math.abs(back.pose.mouth - 0.7)).toBeLessThan(1 / 126);
+    expect(Math.abs(back.pose.smile - 0.9)).toBeLessThan(1 / 62);
+    expect(back.pose.loud).toBeCloseTo(0.6, 2);
     expect(back.pose).toMatchObject({ face: true, muted: false, camera: true, phone: true });
+    const still = unpackPose(packPose(NEUTRAL_POSE, 1, key), key)!.pose;
+    expect(still).toMatchObject({ yaw: 0, pitch: 0, roll: 0, brow: 0, eyeL: 1, eyeR: 1, mouth: 0, face: false, muted: false, camera: false, phone: false });
   });
 
-  it('is refused under another key or with a byte changed', () => {
+  it('is refused under another key or with any bit changed', () => {
     const key = senderKey(newCallKey(), 'pose', fox.pub);
     const bytes = packPose(pose, 7, key);
     expect(unpackPose(bytes, senderKey(newCallKey(), 'pose', fox.pub))).toBeNull();
-    for (let i = 0; i < POSE_BYTES; i++) {
+    for (let i = 0; i < POSE_BYTES * 8; i++) {
       const bad = bytes.slice();
-      bad[i] ^= 1;
+      bad[i >> 3] ^= 1 << (i & 7);
       expect(unpackPose(bad, key)).toBeNull();
     }
   });
@@ -237,23 +255,64 @@ describe('the pose packet', () => {
     expect(packPose(NEUTRAL_POSE, 1, key)).not.toEqual(packPose(NEUTRAL_POSE, 2, key));
   });
 
+  it('runs its keystream on the full index, so it differs after the low 16 bits wrap', () => {
+    const key = senderKey(newCallKey(), 'pose', fox.pub);
+    const a = packPose(NEUTRAL_POSE, 5, key);
+    const b = packPose(NEUTRAL_POSE, 5 + 0x10000, key);
+    expect([a[0], a[1]]).toEqual([b[0], b[1]]);
+    expect(a.subarray(2)).not.toEqual(b.subarray(2));
+    // Read after the wrap, it comes back with its full index.
+    expect(unpackPose(b, key, 0x10000 - 3)?.counter).toBe(0x10005);
+    expect(unpackPose(a, key, 0)?.counter).toBe(5);
+    // Read as if before the wrap, the check does not fit.
+    expect(unpackPose(b, key, 0)).toBeNull();
+  });
+
   it('clamps angles beyond the range and junk numbers', () => {
     const key = senderKey(newCallKey(), 'pose', fox.pub);
     const back = unpackPose(packPose({ ...pose, yaw: 400, pitch: Number.NaN, mouth: 9 }, 1, key), key)!.pose;
-    expect(back.yaw).toBeCloseTo(60, 0);
+    expect(back.yaw).toBeCloseTo(60, 5);
     expect(back.pitch).toBe(0);
     expect(back.mouth).toBe(1);
   });
 
-  it('takes counters in order across the wrap', () => {
+  it('finds the full index from the low 16 bits nearest the last one', () => {
+    expect(poseIndex(5, null)).toBe(5);
+    expect(poseIndex(6, 5)).toBe(6);
+    expect(poseIndex(2, 0xfffe)).toBe(0x10002);
+    expect(poseIndex(0xfffe, 0x10002)).toBe(0xfffe);
+    expect(poseIndex(0x10, 0x30005)).toBe(0x30010);
+  });
+
+  it('takes indexes in order, and not too far ahead', () => {
     expect(isNewer(5, null)).toBe(true);
+    expect(isNewer(POSE_JUMP_MAX + 1, null)).toBe(false);
     expect(isNewer(6, 5)).toBe(true);
     expect(isNewer(5, 5)).toBe(false);
     expect(isNewer(4, 5)).toBe(false);
-    expect(isNewer(2, 0xfffe)).toBe(true);
-    expect(isNewer(0xfffe, 2)).toBe(false);
+    expect(isNewer(0x10002, 0xfffe)).toBe(true);
+    expect(isNewer(5 + POSE_JUMP_MAX, 5)).toBe(true);
+    expect(isNewer(6 + POSE_JUMP_MAX, 5)).toBe(false);
   });
+});
 
+describe('the replay window for sound', () => {
+  it('takes each counter once, a little out of order, and nothing far behind', () => {
+    const w = new ReplayWindow();
+    expect(w.accept(1000)).toBe(true);
+    expect(w.accept(1000)).toBe(false);
+    expect(w.accept(1002)).toBe(true);
+    expect(w.accept(1001)).toBe(true);
+    expect(w.accept(1001)).toBe(false);
+    for (let n = 1003; n < 1600; n++) expect(w.accept(n)).toBe(true);
+    expect(w.accept(1100)).toBe(false);
+    expect(w.accept(1599 - ReplayWindow.SIZE + 1)).toBe(false);
+    expect(w.accept(1700)).toBe(true);
+    expect(w.accept(1650)).toBe(true);
+  });
+});
+
+describe('the far fox', () => {
   it('eases toward the target and lands there', () => {
     let shown: FacePose = { ...NEUTRAL_POSE };
     const target: FacePose = { ...NEUTRAL_POSE, yaw: 30, mouth: 1 };

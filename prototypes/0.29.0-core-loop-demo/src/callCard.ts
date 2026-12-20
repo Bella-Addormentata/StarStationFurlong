@@ -15,7 +15,7 @@
 import { talkTime } from './callCore';
 import { CallFox } from './callFox';
 import { callMedia } from './callMedia';
-import { callSound } from './callAudio';
+import { bindHoldToTalk, callSound } from './callAudio';
 import { getCalls, type Calls, type CallView } from './calls';
 import { peerWord } from './crtVideoApp';
 
@@ -177,15 +177,12 @@ export function mountCallCard(deps: CallCardDeps): CallCard {
   /** Push-to-talk: sound goes only while this is held. */
   function talkButton(): HTMLButtonElement {
     const b = button('● HOLD TO TALK', () => {});
-    const on = (t: boolean) => {
-      callSound.talking = t;
+    const show = (t: boolean) => {
       b.style.background = t ? '#ffb000' : '';
       b.style.color = t ? '#1a1206' : '';
     };
-    b.addEventListener('pointerdown', () => on(true));
-    for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(ev, () => on(false));
-    b.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); on(true); } });
-    b.addEventListener('keyup', () => on(false));
+    show(callSound.talking);
+    bindHoldToTalk(b, show);
     return b;
   }
 
@@ -259,11 +256,14 @@ export function mountCallCard(deps: CallCardDeps): CallCard {
       callMedia.stopMic();
       callMedia.setMuted(false);
     }
-    // The call's sound runs while it is live and the microphone is on.
-    if (v?.phase === 'live' && callMedia.micOn()) {
+    // The call's sound runs while it is live: far voices always, ours while
+    // the microphone is on.
+    if (v?.phase === 'live') {
       if (soundFor !== v.id) {
         soundFor = v.id;
         void callSound.start().then(() => refresh());
+      } else {
+        callSound.syncMic();
       }
     } else if (soundFor) {
       soundFor = '';

@@ -20,7 +20,7 @@
 import { NEUTRAL_POSE, idleBlink, mouthFromLoudness, talkTime, type FacePose } from './callCore';
 import { CallFox } from './callFox';
 import { callMedia } from './callMedia';
-import { callSound, soundSupported } from './callAudio';
+import { bindHoldToTalk, callSound, soundSupported } from './callAudio';
 import { closeFoxEditor, openFoxEditor } from './foxEditor';
 import { VOICES, loadVoice } from './voiceChange';
 import { getCalls, type CallPeerView, type CallView } from './calls';
@@ -83,6 +83,10 @@ const STYLE_CSS = `
   align-items: center; justify-content: center; gap: 18px; border: 2px solid ${AMBER.mid}; background: ${AMBER.black}; overflow: hidden; }
 .crtv-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 .crtv-view canvas.crtv-inset { inset: auto 6px 6px auto; width: 30%; height: 30%; border: 2px solid ${AMBER.hot}; }
+.crtv-view canvas.crtv-cam { inset: 6px 6px auto auto; width: 30%; height: 30%; border: 2px solid #ff3a1c; z-index: 1; }
+.crtv-cell canvas.crtv-cam { inset: 4px 4px auto auto; width: 40%; height: 40%; }
+.crtv-camtag { position: absolute; top: calc(6px + 30% + 2px); right: 6px; z-index: 1; font-size: 12px; color: #ff3a1c; background: rgba(13,9,4,0.7); padding: 0 3px; }
+.crtv-cell .crtv-camtag { top: calc(4px + 40% + 2px); right: 4px; }
 .crtv-grid { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; }
 .crtv-cell { position: relative; border: 1px solid ${AMBER.dim}; }
 .crtv-cell canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
@@ -328,6 +332,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       view.append(selfFox.canvas);
       const cam = callMedia.cameraCanvas();
       if (cam) {
+        cam.classList.remove('crtv-cam');
         cam.classList.add('crtv-inset');
         view.append(cam, el('div', 'crtv-tally', '● CAMERA'));
       }
@@ -344,6 +349,7 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       }
       selfFox.canvas.classList.add('crtv-inset');
       if (v.phase === 'live' || v.phase === 'joining') view.append(selfFox.canvas);
+      privateCamera(view);
     } else {
       const grid = el('div', 'crtv-grid');
       for (const p of peers.slice(0, 3)) {
@@ -355,10 +361,21 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       const me = el('div', 'crtv-cell');
       selfFox.canvas.classList.remove('crtv-inset');
       me.append(selfFox.canvas, el('div', 'crtv-tag', 'YOU'));
+      privateCamera(me);
       grid.append(me);
       view.append(grid);
     }
     return view;
+  }
+
+  /** On a call, the camera's own picture stays in a corner, for you only:
+   *  it is how you see that your face is in view. */
+  function privateCamera(into: HTMLElement): void {
+    const cam = callMedia.cameraCanvas();
+    if (!cam) return;
+    cam.classList.remove('crtv-inset');
+    cam.classList.add('crtv-cam');
+    into.append(cam, el('div', 'crtv-camtag', '● ONLY YOU SEE THIS'));
   }
 
   function button(label: string, k: string, on: () => void, cls = 'crtd-btn'): HTMLButtonElement {
@@ -524,20 +541,12 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       }, 'crtd-btn crtv-small'));
       if (callSound.pushToTalk) {
         const hold = button('● HOLD TO TALK', 'talk', () => {}, 'crtd-btn crtv-small');
-        const on = (t: boolean) => {
-          callSound.talking = t;
+        const show = (t: boolean) => {
           hold.style.background = t ? AMBER.hot : '';
           hold.style.color = t ? AMBER.black : '';
         };
-        hold.addEventListener('pointerdown', () => on(true));
-        for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) hold.addEventListener(ev, () => on(false));
-        hold.addEventListener('keydown', (e) => {
-          if (e.key === ' ' || e.key === 'Enter') {
-            e.preventDefault();
-            on(true);
-          }
-        });
-        hold.addEventListener('keyup', () => on(false));
+        show(callSound.talking);
+        bindHoldToTalk(hold, show);
         ptt.append(hold);
       }
       col.append(ptt);
@@ -611,6 +620,8 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
       drawTimer = null;
       // The fox menu is this window's: it goes with it, unsaved.
       closeFoxEditor();
+      // A hold to talk ends with the window that had the button.
+      callSound.talking = false;
       // The missed calls the window listed count as seen once it goes.
       if (logShown) getCalls()?.markLogSeen();
       stopCamera();

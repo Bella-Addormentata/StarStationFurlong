@@ -149,6 +149,18 @@ export class CallMedia {
     return this.audio;
   }
 
+  /** The page's audio, made on first use at 48 kHz (what Opus takes; the
+   *  browser resamples the microphone). Far voices play through it whether
+   *  or not our microphone is on. */
+  ensureAudioContext(): AudioContext | null {
+    if (!this.audio) {
+      if (typeof AudioContext === 'undefined') return null;
+      this.audio = new AudioContext({ latencyHint: 'interactive', sampleRate: 48_000 });
+    }
+    if (this.audio.state === 'suspended') void this.audio.resume();
+    return this.audio;
+  }
+
   async startMic(): Promise<void> {
     if (this.mic || this.micStarting) return;
     const media = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
@@ -170,10 +182,7 @@ export class CallMedia {
       }
       this.mic = stream;
       this.micNote = '';
-      // 48 kHz: what Opus takes (callAudio.ts); the browser resamples the microphone.
-      const ctx = this.audio ?? new AudioContext({ latencyHint: 'interactive', sampleRate: 48_000 });
-      this.audio = ctx;
-      if (ctx.state === 'suspended') void ctx.resume();
+      const ctx = this.ensureAudioContext()!;
       const src = ctx.createMediaStreamSource(stream);
       const an = ctx.createAnalyser();
       an.fftSize = 1024;
