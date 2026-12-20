@@ -140,6 +140,9 @@ import { currentRoomId, currentStation } from "./stations";
 import type { StationRecord } from "./stations";
 import { poseFromWall } from "./doorLayout";
 import type { DoorWall } from "./doorLayoutDoc";
+// 🥽 The flight goggles leave the helm desk while this player wears them.
+import { gogglesWornFrom } from "./goggleState";
+import { phoneDockedAt } from "./helmPhoneDock";
 // 🧬 #165: the clone vat's tank dimensions live with the avatar's clearance
 // gauge (pure, no imports) so the glass and the squeeze never drift apart.
 import {
@@ -5793,7 +5796,7 @@ function buildEngineBlock(ctx: BuildCtx) {
   addLight(new THREE.PointLight(0xffd9a0, 0, 4), 0, 1.1, 0.9, 0.9);
 }
 
-function buildHelmConsole({ m, flat, place, attach }: BuildCtx) {
+function buildHelmConsole({ m, flat, place, attach, itemId }: BuildCtx) {
   // Flight desk + angled dash + main screen + throttle + stick.
   place(
     new THREE.BoxGeometry(1.7, 0.1, 0.7),
@@ -5835,7 +5838,7 @@ function buildHelmConsole({ m, flat, place, attach }: BuildCtx) {
     0.2,
   );
   glowLine.rotation.x = -0.5;
-  buildHelmSticks(m, place, attach);
+  buildHelmSticks(m, place, attach, itemId, buildHelmGoggles(m, attach), buildHelmPhoneCradle(m, attach));
   place(
     new THREE.BoxGeometry(0.16, 0.05, 0.22),
     m(0x37474f, 0.5, 0.5),
@@ -5896,6 +5899,9 @@ function buildHelmSticks(
   m: BuildCtx["m"],
   place: BuildCtx["place"],
   attach: BuildCtx["attach"],
+  itemId: string,
+  goggles: THREE.Object3D | null = null,
+  cradle: HelmPhoneCradle | null = null,
 ): void {
   const DESK_TOP = 0.77;
   const STICK_X = -0.45;
@@ -5976,6 +5982,11 @@ function buildHelmSticks(
   const lean = { x: 0, z: 0 };
   const anim = {
     update(dt: number): void {
+      // 🥽 Off this desk while this player wears its pair (local only);
+      // another helm in the room keeps its own.
+      if (goggles) goggles.visible = !gogglesWornFrom(itemId);
+      // 📱 In this cradle while this player's phone is docked at this helm.
+      if (cradle) cradle.show(phoneDockedAt(itemId));
       faceAge += dt;
       if (faceAge >= FACE_EVERY_S || currentRoomId() !== faceRoom) readFace();
       let tx = 0;
@@ -6007,6 +6018,168 @@ function buildHelmSticks(
   // A far room's records arrive by gossip: one can make a door a berth.
   carrier.userData.disposeHelmAtlas = subscribeSharedAtlas(readFace);
   carrier.userData.disposeHelmTrim = subscribeStationKeeping(readFace);
+}
+
+/**
+ * 🥽 The FLIGHT GOGGLES resting on the helm desk (owner ask 2026-12-19: "a
+ * mix of Virtual Boy and Apple glasses"): a red-and-black visor body with a
+ * curved black glass front, two red lenses glowing through it, a grey light
+ * seal and a knit band looped behind. Put on from the helm's screen
+ * (flightGoggles.ts); hidden here while worn.
+ */
+function buildHelmGoggles(m: BuildCtx["m"], attach: BuildCtx["attach"]): THREE.Group {
+  const DESK_TOP = 0.77;
+  const goggles = new THREE.Group();
+  goggles.name = "helmGoggles";
+  // On the desk's near edge, left of the screen, turned a little to the
+  // pilot (who stands on −z); the glass faces the pilot.
+  goggles.position.set(-0.13, DESK_TOP, -0.2);
+  goggles.rotation.y = 0.28;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    goggles.add(mesh);
+    return mesh;
+  };
+  const W = 0.2; // across the front
+  const H = 0.064; // tall
+  const D = 0.046; // front to back
+  const Y = H / 2 + 0.004; // resting on its lower rim
+  const RIM = 0.007;
+  // The body, black, framed by a red anodised rim (top, bottom and ends).
+  add(new THREE.BoxGeometry(W - 0.01, H - 0.006, D), m(0x111317, 0.5, 0.3), 0, Y, 0.004);
+  const red = m(0xc0161e, 0.32, 0.65);
+  for (const sy of [-1, 1]) add(new THREE.BoxGeometry(W + 0.006, RIM, D + 0.006), red, 0, Y + sy * (H / 2 - RIM / 2), 0.004);
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(RIM, H, D + 0.006), red, sx * (W / 2), Y, 0.004);
+  // The light seal behind, grey fabric.
+  add(new THREE.BoxGeometry(W - 0.02, H * 0.8, 0.018), m(0x8a8f96, 0.95, 0), 0, Y, D / 2 + 0.012);
+  // The curved glass front between the rims: a slice of a cylinder bulging
+  // toward −z, glossy black with a faint red cast.
+  const R = 0.2;
+  const half = W / 2 - RIM / 2;
+  const arc = 2 * Math.asin(half / R);
+  const glassMat = m(0x06070a, 0.06, 0.85, 0x2a0503, 0.5);
+  glassMat.side = THREE.DoubleSide;
+  const bulge = R - Math.sqrt(R * R - half * half); // how far its middle stands out
+  add(
+    new THREE.CylinderGeometry(R, R, H - 2 * RIM, 28, 1, true, Math.PI - arc / 2, arc),
+    glassMat,
+    0,
+    Y,
+    R - D / 2 + 0.004 - bulge,
+  );
+  // Two red screens glowing through the glass, a stereo pair.
+  const front = 0.004 - D / 2 - bulge;
+  for (const sx of [-0.042, 0.042]) {
+    const lens = add(new THREE.CircleGeometry(0.013, 20), m(0x3a0503, 0.3, 0.2, 0xff1a10, 0.75), sx, Y, front - 0.0015);
+    lens.rotation.y = Math.PI;
+  }
+  // A status light on the top rim.
+  add(new THREE.SphereGeometry(0.004, 8, 6), m(0xff2a1c, 0.4, 0.2, 0xff2a1c, 1.4), W / 2 - 0.02, Y + H / 2 + 0.001, -D / 2 + 0.006);
+  // The knit band, looped back flat on the desk.
+  const band = add(new THREE.TorusGeometry(0.09, 0.008, 6, 28, Math.PI), m(0xb8bcc2, 0.95, 0), 0, 0.009, D / 2 + 0.014);
+  band.rotation.x = Math.PI / 2;
+  band.scale.set(1.05, 1.2, 0.7);
+  attach(goggles);
+  return goggles;
+}
+
+/** 📱 The cradled phone's screen, drawn once: the SpacePhone's navy with
+ *  its PLANS open (a title bar and three plan cards in gold). */
+let phonePlansTex: THREE.CanvasTexture | null = null;
+function phonePlansTexture(): THREE.CanvasTexture {
+  if (phonePlansTex) return phonePlansTex;
+  const cv = document.createElement("canvas");
+  cv.width = 64;
+  cv.height = 100;
+  const g = cv.getContext("2d");
+  if (g) {
+    g.fillStyle = "#040816";
+    g.fillRect(0, 0, 64, 100);
+    g.fillStyle = "#111422"; // the bezel's strip
+    g.fillRect(0, 0, 64, 8);
+    g.fillStyle = "#f0c060"; // the title
+    g.fillRect(8, 12, 26, 4);
+    for (let i = 0; i < 3; i++) {
+      const y = 22 + i * 25;
+      g.strokeStyle = "rgba(212,168,75,0.7)";
+      g.lineWidth = 1;
+      g.strokeRect(5.5, y + 0.5, 53, 21);
+      g.fillStyle = "#f0c060";
+      g.fillRect(9, y + 4, 34, 3);
+      g.fillStyle = "rgba(224,226,238,0.6)";
+      g.fillRect(9, y + 10, 42, 2);
+      g.fillStyle = i === 0 ? "#3cff50" : "rgba(0,230,118,0.55)"; // LOAD INTO HELM
+      g.fillRect(9, y + 15, 44, 3);
+    }
+  }
+  phonePlansTex = new THREE.CanvasTexture(cv);
+  phonePlansTex.colorSpace = THREE.SRGBColorSpace;
+  return phonePlansTex;
+}
+
+/** 📱 The helm's phone cradle (helmPhoneDock.ts) and what it shows. */
+interface HelmPhoneCradle {
+  /** A phone in it, its screen lit, and the lamp green; or empty, lamp dim. */
+  show(docked: boolean): void;
+}
+
+/**
+ * 📱🧭 The phone cradle on the helm console (Dorkmo 2026-12-19: "perhaps the
+ * flight deck should also have a phone dock like the desk"): a small stand
+ * on the desk's near edge between the goggles and the throttle, leaning back
+ * toward the screen, its face to the pilot. While this player's phone sits
+ * in the helm's dock a phone stands in it, its screen lit, and the lamp on
+ * its foot turns green (local only, as the goggles are).
+ */
+function buildHelmPhoneCradle(m: BuildCtx["m"], attach: BuildCtx["attach"]): HelmPhoneCradle {
+  const DESK_TOP = 0.77;
+  const cradle = new THREE.Group();
+  cradle.name = "helmPhoneCradle";
+  cradle.position.set(0.17, DESK_TOP, -0.17);
+  cradle.rotation.y = -0.22; // turned a little toward the pilot's middle
+  const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
+  const metal = m(0x2b303a, 0.45, 0.7);
+  const gold = m(0xb08a3a, 0.35, 0.8);
+  // The foot, flat on the desk, with a gold edge to the pilot.
+  add(cradle, new THREE.BoxGeometry(0.1, 0.012, 0.075), metal, 0, 0.006, 0);
+  add(cradle, new THREE.BoxGeometry(0.1, 0.004, 0.004), gold, 0, 0.012, -0.0375);
+  // The back, leaning away from the pilot (who stands on −z).
+  const LEAN = 0.32;
+  const back = new THREE.Group();
+  back.position.set(0, 0.012, 0.012);
+  back.rotation.x = LEAN;
+  cradle.add(back);
+  add(back, new THREE.BoxGeometry(0.084, 0.12, 0.008), metal, 0, 0.06, 0.004);
+  // A lip in front for the phone's foot, and two side jaws.
+  add(back, new THREE.BoxGeometry(0.084, 0.012, 0.016), metal, 0, 0.006, -0.012);
+  for (const sx of [-1, 1]) add(back, new THREE.BoxGeometry(0.006, 0.04, 0.016), metal, sx * 0.042, 0.06, -0.006);
+  // The phone, standing in it: dark slab, screen lit to the pilot.
+  const phone = new THREE.Group();
+  phone.name = "helmPhoneCradlePhone";
+  back.add(phone);
+  add(phone, new THREE.BoxGeometry(0.074, 0.118, 0.008), m(0x0a0d16, 0.4, 0.3), 0, 0.071, -0.004);
+  const screen = add(phone, new THREE.PlaneGeometry(0.064, 0.1), new THREE.MeshBasicMaterial({ map: phonePlansTexture() }), 0, 0.073, -0.0085);
+  screen.rotation.y = Math.PI; // its face to −z, the pilot
+  // The lamp on the foot: green with a phone in, dim red without.
+  const lampOn = m(0x3cff50, 0.4, 0.1, 0x3cff50, 1.2);
+  const lampOff = m(0x5a1410, 0.4, 0.1, 0x2a0503, 0.3);
+  const lamp = add(cradle, new THREE.SphereGeometry(0.0045, 8, 6), lampOff, 0.04, 0.014, -0.028);
+  attach(cradle);
+  let shown: boolean | null = null;
+  const show = (docked: boolean): void => {
+    if (shown === docked) return;
+    shown = docked;
+    phone.visible = docked;
+    lamp.material = docked ? lampOn : lampOff;
+  };
+  show(false);
+  return { show };
 }
 
 /** ⚓ #163: the helm's docking-computer face — a round port glyph (the

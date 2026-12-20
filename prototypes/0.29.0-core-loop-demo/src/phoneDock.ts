@@ -16,12 +16,21 @@
  *
  * main.ts owns opening and closing the phone and hands this module the two
  * calls (setPhoneDockHost), as it hands the TV's IR blaster its own.
+ *
+ * 🧭📱 A helm has a dock too (helmPhoneDock.ts, Dorkmo 2026-12-19: "perhaps
+ * the flight deck should also have a phone dock like the desk"): there the
+ * phone keeps its own size and look in a cradle beside the helm, on its
+ * PLANS. Each dock's look goes by its kind's class (`dock-crt`, `dock-helm`).
  */
+
+/** Which dock: the computer desk's CRT, or a helm's cradle. */
+export type PhoneDockKind = 'crt' | 'helm';
 
 /** How main.ts opens and puts away the phone. */
 export interface PhoneDockHost {
-  /** Bring the phone up on its home screen, as Tab does. */
-  open(): void;
+  /** Bring the phone up on its home screen, as Tab does; on `app` instead
+   *  when given and the phone was down or on its home screen. */
+  open(app?: string): void;
   /** Put it away, as Tab does when it is up. */
   close(): void;
 }
@@ -39,6 +48,7 @@ interface Docked {
   onUndock: () => void;
   watch: MutationObserver;
   last: string;
+  kind: PhoneDockKind;
 }
 
 let docked: Docked | null = null;
@@ -57,7 +67,8 @@ function place(d: Docked): void {
   const key = `${r.left}|${r.top}|${r.width}|${r.height}`;
   if (key === d.last) return;
   d.last = key;
-  const s = dockScale(r.height);
+  // In a helm's cradle the phone is its own size.
+  const s = d.kind === 'crt' ? dockScale(r.height) : 1;
   const style = d.container.style;
   style.setProperty('--dock-x', `${Math.round(r.left)}px`);
   style.setProperty('--dock-y', `${Math.round(r.top)}px`);
@@ -71,12 +82,22 @@ export function isPhoneDocked(): boolean {
   return docked !== null;
 }
 
+/** Which dock holds the phone, if any. */
+export function phoneDockKind(): PhoneDockKind | null {
+  return docked?.kind ?? null;
+}
+
 /**
- * Put the phone in the dock: over `slot`, up on its home screen. `onUndock`
- * runs once when it leaves the dock, by whatever path. False when the phone
- * cannot be had (no phone shell on the page, or main.ts not set up yet).
+ * Put the phone in the dock: over `slot`, up on its home screen (or on
+ * `opts.app`). `onUndock` runs once when it leaves the dock, by whatever
+ * path. False when the phone cannot be had (no phone shell on the page, or
+ * main.ts not set up yet).
  */
-export function dockPhone(slot: HTMLElement, onUndock: () => void): boolean {
+export function dockPhone(
+  slot: HTMLElement,
+  onUndock: () => void,
+  opts: { kind?: PhoneDockKind; app?: string } = {},
+): boolean {
   const container = document.getElementById('spacephone-container');
   if (!container || !host) return false;
   if (docked) undockPhone();
@@ -84,14 +105,15 @@ export function dockPhone(slot: HTMLElement, onUndock: () => void): boolean {
     // Put away by its own paths (Tab, a room change): out of the dock.
     if (docked && !container.classList.contains('active')) undockPhone();
   });
-  const d: Docked = { slot, container, onUndock, watch, last: '' };
+  const kind = opts.kind ?? 'crt';
+  const d: Docked = { slot, container, onUndock, watch, last: '', kind };
   docked = d;
   place(d);
-  container.classList.add('docked');
-  host.open();
+  container.classList.add('docked', `dock-${kind}`);
+  host.open(opts.app);
   if (!container.classList.contains('active')) {
     // The phone would not come up (edit mode keeps it down): no dock.
-    container.classList.remove('docked');
+    container.classList.remove('docked', `dock-${kind}`);
     docked = null;
     return false;
   }
@@ -121,7 +143,7 @@ export function undockPhone(): void {
   if (!d) return;
   docked = null;
   d.watch.disconnect();
-  d.container.classList.remove('docked', 'dock-hidden');
+  d.container.classList.remove('docked', 'dock-hidden', `dock-${d.kind}`);
   for (const v of ['--dock-x', '--dock-y', '--dock-w', '--dock-h', '--dock-scale']) d.container.style.removeProperty(v);
   if (d.container.classList.contains('active')) host?.close();
   d.onUndock();

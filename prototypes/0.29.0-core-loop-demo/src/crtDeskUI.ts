@@ -200,8 +200,9 @@ const CSS = `
 
 /* 📱 The SpacePhone in the dock (phoneDock.ts): the phone itself over the
    PHONE LINK window, scaled by a whole number, in the tube's amber and the
-   desk's pixel font. Its own bezel stays in the dock. */
-#spacephone-container.docked {
+   desk's pixel font. Its own bezel stays in the dock. Only in the desk's
+   dock (dock-crt): a helm's cradle keeps the phone as it is. */
+#spacephone-container.docked.dock-crt {
   position: fixed; left: var(--dock-x); top: var(--dock-y); right: auto; bottom: auto;
   width: var(--dock-w); height: var(--dock-h);
   transform: scale(var(--dock-scale)); transform-origin: 0 0;
@@ -209,22 +210,22 @@ const CSS = `
   transition: none; backdrop-filter: none;
   filter: sepia(1) saturate(2.4) hue-rotate(-12deg) brightness(1.08) contrast(1.06);
 }
-#spacephone-container.docked.dock-hidden { visibility: hidden; }
-#spacephone-container.docked #phone-bezel { display: none; }
-#spacephone-container.docked, #spacephone-container.docked * {
+#spacephone-container.docked.dock-crt.dock-hidden { visibility: hidden; }
+#spacephone-container.docked.dock-crt #phone-bezel { display: none; }
+#spacephone-container.docked.dock-crt, #spacephone-container.docked.dock-crt * {
   font-family: ${FONT} !important; letter-spacing: 0 !important; }
-#spacephone-container.docked #phone-screen, #spacephone-container.docked #phone-screen * { font-size: 10px !important; line-height: 1.2 !important; }
-#spacephone-container.docked #phone-app-title { font-size: 20px !important; line-height: 1 !important; }
-#spacephone-container.docked #phone-screen .phone-app-tile-icon { font-size: 30px !important; }
-#spacephone-container.docked #phone-app-grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
-#spacephone-container.docked .phone-app-tile { aspect-ratio: 3 / 2; }
+#spacephone-container.docked.dock-crt #phone-screen, #spacephone-container.docked.dock-crt #phone-screen * { font-size: 10px !important; line-height: 1.2 !important; }
+#spacephone-container.docked.dock-crt #phone-app-title { font-size: 20px !important; line-height: 1 !important; }
+#spacephone-container.docked.dock-crt #phone-screen .phone-app-tile-icon { font-size: 30px !important; }
+#spacephone-container.docked.dock-crt #phone-app-grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
+#spacephone-container.docked.dock-crt .phone-app-tile { aspect-ratio: 3 / 2; }
 /* At the desk the phone lives in the dock: no sliver of it below the
    monitor, and the room's own controls wait behind it. */
 body.crt-desk-open #spacephone-container:not(.docked),
 body.crt-desk-open #phone-tip-indicator,
 body.crt-desk-open #camera-rotate-hud,
 body.crt-desk-open #dev-menu-btn { visibility: hidden; }
-#spacephone-container.docked::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 10;
+#spacephone-container.docked.dock-crt::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 10;
   background: ${SCANLINES.replace(/1px/g, '0.5px').replace(/3px/g, '1.5px')}; }
 `;
 

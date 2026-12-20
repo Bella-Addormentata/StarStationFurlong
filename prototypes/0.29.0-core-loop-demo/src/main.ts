@@ -10205,7 +10205,7 @@ function setupSpacePhoneOverlay() {
   // 📱🖥 The retro computer desk's dock (phoneDock.ts): docking brings the
   // phone up on its home screen, and taking it out puts it away as Tab does.
   setPhoneDockHost({
-    open: () => {
+    open: (app?: string) => {
       if (!container) return;
       const wasUp = container.classList.contains("active");
       if (roomEdit.isEditModeActive() && !wasUp) return;
@@ -10214,8 +10214,12 @@ function setupSpacePhoneOverlay() {
       closeMiniChat();
       if (tipIndicator) removeTipIndicator();
       container.classList.add("active");
-      // A phone already up goes into the dock as it is, on its open app.
-      if (!wasUp) showPhoneView("home");
+      // A phone already up goes into the dock as it is, on its open app;
+      // 🧭 one on its home screen goes to the app the dock asks for (a
+      // helm's: PLANS).
+      const wanted = app && Object.prototype.hasOwnProperty.call(phoneViewMeta, app) ? (app as PhoneViewId) : null;
+      if (!wasUp) showPhoneView(wanted ?? "home");
+      else if (wanted && currentPhoneView === "home") showPhoneView(wanted);
     },
     close: () => {
       if (container?.classList.contains("active")) togglePhone();
