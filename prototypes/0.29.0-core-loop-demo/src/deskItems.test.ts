@@ -245,17 +245,18 @@ describe('desk items in the room doc', () => {
     bindDeskGearDoc(a);
     const fromA = readDeskPlaces('desk-1');
     expect(fromA).toEqual(fromB);
-    // One keeps the spot, the other goes back to the drawer.
-    const onSpot = (['webcam', 'trackball'] as const).filter((k) => fromA[k].at === 'desk');
+    // One keeps the spot, the other stays on the desk next to it.
+    const onSpot = (['webcam', 'trackball'] as const).filter((k) => JSON.stringify(fromA[k]) === JSON.stringify(spot));
     expect(onSpot).toHaveLength(1);
-    expect(fromA[onSpot[0] === 'webcam' ? 'trackball' : 'webcam']).toEqual({ at: 'drawer' });
+    const moved = fromA[onSpot[0] === 'webcam' ? 'trackball' : 'webcam'];
+    expect(moved.at).toBe('desk');
   });
 
   it('settles a crowded spot by who came first, and the monitor before the rest', () => {
     const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
     const crowd = places({ webcam: spot, trackball: spot });
-    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 })).toEqual(places({ webcam: { at: 'drawer' }, trackball: spot }));
-    expect(settlePlaces(crowd, { webcam: 1, trackball: 2 })).toEqual(places({ webcam: spot, trackball: { at: 'drawer' } }));
+    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 }).trackball).toEqual(spot);
+    expect(settlePlaces(crowd, { webcam: 1, trackball: 2 }).webcam).toEqual(spot);
     // The monitor never leaves the desk: it keeps a spot it shares, put there later or not.
     const mon = { at: 'desk' as const, x: 0.2, z: -0.15 };
     expect(settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 })).toEqual(places({ monitor: mon, monitor2: { at: 'drawer' } }));
@@ -266,15 +267,18 @@ describe('desk items in the room doc', () => {
     expect([both.monitor, both.keyboard]).toEqual([DEFAULT_PLACES.monitor, DEFAULT_PLACES.keyboard]);
     // The trackball, put on the keyboard's own spot meanwhile, gives way.
     const onKeys = settlePlaces(places({ monitor: clash, keyboard: clash, trackball: DEFAULT_PLACES.keyboard }), { monitor: 1, keyboard: 2, trackball: 3 });
-    expect([onKeys.monitor, onKeys.keyboard, onKeys.trackball]).toEqual([DEFAULT_PLACES.monitor, DEFAULT_PLACES.keyboard, { at: 'drawer' }]);
+    expect([onKeys.monitor, onKeys.keyboard]).toEqual([DEFAULT_PLACES.monitor, DEFAULT_PLACES.keyboard]);
+    expect(onKeys.trackball).not.toEqual(DEFAULT_PLACES.keyboard);
+    const tb = onKeys.trackball;
+    if (tb.at === 'desk') expect(spotFree('trackball', tb.x, tb.z, onKeys)).toBe(true);
     // Nothing to settle: as it was.
     expect(settlePlaces(DEFAULT_PLACES)).toEqual(DEFAULT_PLACES);
   });
 
-  it('while the drawer is locked, an item that loses a spot stays on the desk', () => {
+  it('an item that loses a spot goes to the nearest free spot on the desk, the drawer only when the desk is full', () => {
     const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
     const crowd = places({ webcam: spot, trackball: spot });
-    const out = settlePlaces(crowd, { webcam: 2, trackball: 1 }, true);
+    const out = settlePlaces(crowd, { webcam: 2, trackball: 1 });
     expect(out.trackball).toEqual(spot);
     const w = out.webcam;
     expect(w.at).toBe('desk');
@@ -283,9 +287,11 @@ describe('desk items in the room doc', () => {
       expect(spotFree('webcam', w.x, w.z, out)).toBe(true);
       expect(Math.hypot(w.x - spot.x, w.z - spot.z)).toBeLessThan(0.3);
     }
-    // The same for every reader, and the drawer again once it is unlocked.
-    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 }, true)).toEqual(out);
-    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 }, false).webcam).toEqual({ at: 'drawer' });
+    // The same for every reader.
+    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 })).toEqual(out);
+    // No room left for the second monitor beside the monitor: the drawer.
+    const mon = { at: 'desk' as const, x: 0.2, z: -0.15 };
+    expect(settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 }).monitor2).toEqual({ at: 'drawer' });
   });
 
   it('a bad record is ignored', () => {
@@ -398,6 +404,21 @@ describe('the desk is for anyone, the drawer lock for the room\'s owner', () => 
     expect(fromA.headphones.at).toBe('desk');
     expect(fromA.trackball.at).toBe('desk');
     expect(fromA.headphones).not.toEqual(fromA.trackball);
+  });
+
+  it('locking or unlocking moves nothing, a crowded spot included', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
+    const map = doc.getMap('deskGear');
+    map.set(deskGearKey('desk-1', 'webcam'), { itemId: 'desk-1', item: 'webcam', place: spot, t: 2 });
+    map.set(deskGearKey('desk-1', 'trackball'), { itemId: 'desk-1', item: 'trackball', place: spot, t: 1 });
+    const before = readDeskPlaces('desk-1');
+    expect(setDrawerLocked('desk-1', true)).toBeNull();
+    expect(readDeskPlaces('desk-1')).toEqual(before);
+    expect(setDrawerLocked('desk-1', false)).toBeNull();
+    expect(readDeskPlaces('desk-1')).toEqual(before);
+    expect(before.webcam.at).toBe('desk');
   });
 
   it('a lock record from a peer is checked', () => {

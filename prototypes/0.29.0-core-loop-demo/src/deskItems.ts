@@ -203,18 +203,19 @@ export function spotFree(item: DeskItem, x: number, z: number, places: DeskPlace
  *  (each sees it free), and both places land in the room's document. Every
  *  reader settles that the same way: the monitor and the keyboard keep their
  *  spots first (they never leave the desk), then the item put down earlier
- *  (`movedAt`, then the items' own order); an item that loses goes back in
- *  the drawer, or, while the drawer is locked (`drawerLocked`), to the free
- *  spot on the desk nearest the one it lost, so a visitor can still reach
- *  it (the drawer only when the desk has no room left). A monitor or keyboard that
+ *  (`movedAt`, then the items' own order); an item that loses goes to the
+ *  free spot on the desk nearest the one it lost, where whoever put it down
+ *  still finds it (a locked drawer would keep a visitor from it), and into
+ *  the drawer only when the desk has no room left. The drawer's lock plays
+ *  no part, so locking or unlocking never moves anything. A monitor or keyboard that
  *  loses to the other goes to where a new desk keeps it; when that is taken
  *  too, both go back to where a new desk keeps them, and the rest settle
  *  around them. */
-export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>> = {}, drawerLocked = false): DeskPlaces {
-  const once = settleOnce(places, movedAt, drawerLocked);
+export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>> = {}): DeskPlaces {
+  const once = settleOnce(places, movedAt);
   if (once) return once;
   const home: DeskPlaces = { ...places, monitor: DEFAULT_PLACES.monitor, keyboard: DEFAULT_PLACES.keyboard };
-  return settleOnce(home, { ...movedAt, monitor: 0, keyboard: 0 }, drawerLocked) ?? home;
+  return settleOnce(home, { ...movedAt, monitor: 0, keyboard: 0 }) ?? home;
 }
 
 /** The step of the grid nearestFreeSpot looks over (2.5 cm). */
@@ -243,7 +244,7 @@ function nearestFreeSpot(item: DeskItem, x: number, z: number, clear: (x: number
 
 /** One pass of settlePlaces: null when a monitor or keyboard has nowhere to
  *  go. */
-function settleOnce(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>, drawerLocked: boolean): DeskPlaces | null {
+function settleOnce(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>): DeskPlaces | null {
   const out: DeskPlaces = { ...places };
   const rank = (k: DeskItem) => (ITEM_STORE[k] === null ? 0 : 1);
   const order = DESK_ITEMS.filter((k) => out[k].at === 'desk').sort(
@@ -263,9 +264,8 @@ function settleOnce(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number
     }
     const store = ITEM_STORE[item];
     if (store) {
-      // Locked in the drawer, a visitor could never get it back out: the
-      // nearest free spot on the desk instead, while there is one.
-      const spot = drawerLocked ? nearestFreeSpot(item, p.x, p.z, (x, z) => clear(item, x, z)) : null;
+      // The nearest free spot on the desk, while there is one.
+      const spot = nearestFreeSpot(item, p.x, p.z, (x, z) => clear(item, x, z));
       if (spot) {
         out[item] = { at: 'desk', x: spot.x, z: spot.z };
         kept.push(item);

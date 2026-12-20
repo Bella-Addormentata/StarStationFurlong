@@ -538,6 +538,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let hudSay: HTMLDivElement | null = null;
   let hudHand: HTMLDivElement | null = null;
   let hudLock: HTMLButtonElement | null = null;
+  let hudBack: HTMLButtonElement | null = null;
+  /** Checks who owns the room while the DESK view is up (a deed can change hands). */
+  let ownerTimer: number | null = null;
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
@@ -600,8 +603,22 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (ITEM_STORE[item] !== 'drawer') return 'CLICK A FREE SPOT ON THE DESK.';
     return mayUseDrawer(deps.itemId) ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.' : 'CLICK A FREE SPOT ON THE DESK. THE DRAWER IS LOCKED.';
   };
+  /** The owner's button: lock the drawer (unlocked to begin with), then
+   *  only they open it; or unlock it again. */
+  const lockButton = (): HTMLButtonElement => {
+    const b = el('button', 'crtd-btn');
+    b.type = 'button';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const locking = !readDrawerLocked(deps.itemId);
+      const why = setDrawerLocked(deps.itemId, locking);
+      say(why ?? (locking ? 'DRAWER LOCKED: ONLY YOU CAN OPEN IT NOW.' : 'DRAWER UNLOCKED: ANYONE AT THE DESK CAN USE IT.'));
+      syncDrawer();
+    });
+    return b;
+  };
   /** The drawer open in this view when this player may use it; the owner's
-   *  LOCK button says which way it would turn. */
+   *  LOCK button there (only theirs), saying which way it would turn. */
   const syncDrawer = () => {
     const h = deps.handle;
     if (!drawerView || !h) return;
@@ -613,6 +630,15 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       say(`THE ROOM'S OWNER LOCKED THE DRAWER: THE ${name} WENT BACK IN IT.`);
     }
     h.setDrawerOpen(mayUseDrawer(deps.itemId));
+    // The lock button is the owner's: it comes and goes with the room's deed.
+    const owner = mayLockDrawers().ok;
+    if (owner && !hudLock && hud) {
+      hudLock = lockButton();
+      hud.insertBefore(hudLock, hudBack);
+    } else if (!owner && hudLock) {
+      hudLock.remove();
+      hudLock = null;
+    }
     if (hudLock) hudLock.textContent = readDrawerLocked(deps.itemId) ? '🔓 UNLOCK THE DRAWER' : '🔒 LOCK THE DRAWER';
   };
   const onDeskText = (item: DeskItem): string =>
@@ -709,24 +735,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       leaveDrawer();
     });
     hud.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-    hud.append(col);
-    // The room's owner may lock the drawer (unlocked to begin with); then
-    // only they open it.
-    if (mayLockDrawers().ok) {
-      hudLock = el('button', 'crtd-btn');
-      hudLock.type = 'button';
-      hudLock.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const locking = !readDrawerLocked(deps.itemId);
-        const why = setDrawerLocked(deps.itemId, locking);
-        say(why ?? (locking ? 'DRAWER LOCKED: ONLY YOU CAN OPEN IT NOW.' : 'DRAWER UNLOCKED: ANYONE AT THE DESK CAN USE IT.'));
-        syncDrawer();
-      });
-      hud.append(hudLock);
-    }
-    hud.append(back);
+    hudBack = back;
+    hud.append(col, back);
     showHand();
+    // The room's owner gets the lock button (syncDrawer adds it, and takes
+    // it away if the room changes hands while the view is up).
     syncDrawer();
+    ownerTimer = window.setInterval(syncDrawer, 1000);
     say(pickHint());
     mountHost.append(capture, hud);
     back.focus({ preventScroll: true });
@@ -745,6 +760,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     hudSay = null;
     hudHand = null;
     hudLock = null;
+    hudBack = null;
+    if (ownerTimer !== null) window.clearInterval(ownerTimer);
+    ownerTimer = null;
     if (root) {
       root.classList.remove('drawer-view');
       if (docked && app === 'phone') {

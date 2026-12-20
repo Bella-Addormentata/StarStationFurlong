@@ -99,7 +99,7 @@ export function deskGearKey(itemId: string, item: DeskItem): string {
 
 /** Every item's place on one desk: what the doc says, else the default,
  *  with two items put on one spot at once settled alike for every reader
- *  (settlePlaces, which knows whether the drawer is locked). */
+ *  (settlePlaces: the item that loses stays on the desk where it can). */
 export function readDeskPlaces(itemId: string): DeskPlaces {
   const out: DeskPlaces = { ...DEFAULT_PLACES };
   if (!docAlive() || !itemId) return out;
@@ -115,9 +115,7 @@ export function readDeskPlaces(itemId: string): DeskPlaces {
     out[kind] = place;
     movedAt[kind] = typeof r.t === 'number' && Number.isFinite(r.t) ? r.t : 0;
   }
-  // While the drawer is locked, an item that loses a crowded spot stays on
-  // the desk, where a visitor can still reach it.
-  return settlePlaces(out, movedAt, readDrawerLocked(itemId));
+  return settlePlaces(out, movedAt);
 }
 
 /** The map key of a desk's drawer lock. */
