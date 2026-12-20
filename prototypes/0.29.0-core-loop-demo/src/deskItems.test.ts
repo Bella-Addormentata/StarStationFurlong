@@ -140,6 +140,9 @@ describe('desk items: what a click does', () => {
     expect(deskPress(null, { what: 'item', item: 'webcam' }, places())).toEqual({ act: 'take', item: 'webcam' });
     expect(deskPress(null, { what: 'desk', x: 0, z: 0 }, places())).toEqual({ act: 'hint' });
     expect(deskPress(null, null, places())).toEqual({ act: 'none' });
+    // The drawer's front while it is shut: nothing to pick up there.
+    expect(deskPress(null, { what: 'shut' }, places())).toEqual({ act: 'none' });
+    expect(deskPress('webcam', { what: 'shut' }, places())).toEqual({ act: 'hint' });
   });
 
   it('a full hand puts down on a free spot, away in the drawer, or says why not', () => {
@@ -268,6 +271,23 @@ describe('desk items in the room doc', () => {
     expect(settlePlaces(DEFAULT_PLACES)).toEqual(DEFAULT_PLACES);
   });
 
+  it('while the drawer is locked, an item that loses a spot stays on the desk', () => {
+    const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
+    const crowd = places({ webcam: spot, trackball: spot });
+    const out = settlePlaces(crowd, { webcam: 2, trackball: 1 }, true);
+    expect(out.trackball).toEqual(spot);
+    const w = out.webcam;
+    expect(w.at).toBe('desk');
+    if (w.at === 'desk') {
+      // Free where it went, and near where it was put.
+      expect(spotFree('webcam', w.x, w.z, out)).toBe(true);
+      expect(Math.hypot(w.x - spot.x, w.z - spot.z)).toBeLessThan(0.3);
+    }
+    // The same for every reader, and the drawer again once it is unlocked.
+    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 }, true)).toEqual(out);
+    expect(settlePlaces(crowd, { webcam: 2, trackball: 1 }, false).webcam).toEqual({ at: 'drawer' });
+  });
+
   it('a bad record is ignored', () => {
     const doc = new Y.Doc();
     bindDeskGearDoc(doc);
@@ -350,6 +370,34 @@ describe('the desk is for anyone, the drawer lock for the room\'s owner', () => 
     resetDeskGearForTest();
     bindDeskGearDoc(other);
     expect(readDrawerLocked('desk-1')).toBe(true);
+  });
+
+  it('two visitors crowding one spot while it is locked both keep their items on the desk', () => {
+    const a = new Y.Doc();
+    const b = new Y.Doc();
+    const spot = { at: 'desk' as const, x: -0.4, z: -0.22 };
+    bindDeskGearDoc(a);
+    expect(setDrawerLocked('desk-1', true)).toBeNull();
+    // The headphones came out before the lock; the trackball is on the desk.
+    a.getMap('deskGear').set(deskGearKey('desk-1', 'headphones'), { itemId: 'desk-1', item: 'headphones', place: { at: 'desk', x: 0.66, z: 0.28 }, t: 1 });
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    notOwner();
+    expect(setDeskPlace('desk-1', 'headphones', spot)).toBeNull();
+    resetDeskGearForTest();
+    notOwner();
+    bindDeskGearDoc(b);
+    expect(setDeskPlace('desk-1', 'trackball', spot)).toBeNull();
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const fromB = readDeskPlaces('desk-1');
+    resetDeskGearForTest();
+    bindDeskGearDoc(a);
+    const fromA = readDeskPlaces('desk-1');
+    expect(fromA).toEqual(fromB);
+    // Neither went into the locked drawer, and they don't overlap.
+    expect(fromA.headphones.at).toBe('desk');
+    expect(fromA.trackball.at).toBe('desk');
+    expect(fromA.headphones).not.toEqual(fromA.trackball);
   });
 
   it('a lock record from a peer is checked', () => {

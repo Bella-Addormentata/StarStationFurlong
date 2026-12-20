@@ -754,7 +754,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
         const item = h.object.userData.deskItem as DeskItem | undefined;
         if (item && item !== held) return { what: 'item', item };
         const part = h.object.userData.deskPart as string | undefined;
-        if (part === 'drawer') return drawerOut > DRAWER_OUT / 2 ? { what: 'drawer' } : { what: 'other' };
+        if (part === 'drawer') return drawerOut > DRAWER_OUT / 2 ? { what: 'drawer' } : { what: 'shut' };
         if (part === 'top') {
           const local = root.worldToLocal(h.point.clone());
           return { what: 'desk', x: local.x, z: local.z };

@@ -605,6 +605,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   const syncDrawer = () => {
     const h = deps.handle;
     if (!drawerView || !h) return;
+    // Locked while this player holds something taken from the drawer: it
+    // goes back in, and they are told why.
+    if (held && !mayUseDrawer(deps.itemId) && readDeskPlaces(deps.itemId)[held].at === 'drawer') {
+      const name = ITEM_NAME[held];
+      take(null);
+      say(`THE ROOM'S OWNER LOCKED THE DRAWER: THE ${name} WENT BACK IN IT.`);
+    }
     h.setDrawerOpen(mayUseDrawer(deps.itemId));
     if (hudLock) hudLock.textContent = readDrawerLocked(deps.itemId) ? '🔓 UNLOCK THE DRAWER' : '🔒 LOCK THE DRAWER';
   };
@@ -620,7 +627,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     e.stopPropagation();
     const h = deps.handle;
     if (e.button !== 0 || !h || !aim(e)) return;
-    const press = deskPress(held, h.pick(ray), readDeskPlaces(deps.itemId));
+    const at = h.pick(ray);
+    // The drawer's front, shut: locked to this player, say so (the hint on
+    // screen may be from before the owner locked it).
+    if (at?.what === 'shut' && !mayUseDrawer(deps.itemId)) {
+      say(held ? `${LOCKED} ${whereTo(held)}` : LOCKED);
+      return;
+    }
+    const press = deskPress(held, at, readDeskPlaces(deps.itemId));
     switch (press.act) {
       case 'take': {
         if (readDeskPlaces(deps.itemId)[press.item].at === 'drawer' && !mayUseDrawer(deps.itemId)) {
@@ -640,8 +654,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         }
         const why = setDeskPlace(deps.itemId, press.item, press.act === 'put-down' ? { at: 'desk', x: press.x, z: press.z } : { at: press.to });
         if (why) {
-          say(why.toUpperCase());
-          dropHeld();
+          // Back where it was, and why (the drop's own line would hide it).
+          take(null);
+          say(`${why.toUpperCase()} PUT BACK WHERE IT WAS.`);
           return;
         }
         const name = ITEM_NAME[press.item];
