@@ -61,6 +61,23 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: false, blurb: 'Watch prices and trade.' },
 ];
 
+/** SETTINGS, opened by the gear on the terminal's bar rather than from the
+ *  rail (Dorkmo 2026-12-20: "can we make a \"settings\" button with a gear,
+ *  then we can show some icons for other options, starting with the lock
+ *  menu"; crtSettingsApp.ts). */
+export const CRT_DESK_SETTINGS = {
+  id: 'settings',
+  icon: 'settings',
+  title: 'SETTINGS',
+  label: 'SETTINGS',
+  installed: true,
+  blurb: 'This desk computer’s options.',
+  rail: false,
+} as const satisfies CrtRailApp & { label: string; installed: boolean; blurb: string };
+
+/** Everything the screen can have up: the rail's apps, then SETTINGS. */
+const CRT_DESK_SCREEN_APPS: readonly CrtRailApp[] = [...CRT_DESK_APPS, CRT_DESK_SETTINGS];
+
 // ── Size ─────────────────────────────────────────────────────────────────────
 
 const DESK_W = 1.8;
@@ -606,7 +623,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     const key = `${app}|${docked}|${clock}|${blink}|${wallpaperReady}`;
     if (key === painted) return;
     painted = key;
-    paintCrtScreen(screenCtx, { apps: CRT_DESK_APPS, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
+    paintCrtScreen(screenCtx, { apps: CRT_DESK_SCREEN_APPS, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
     screenTex.needsUpdate = true;
     paintCrtLed(ledCtx, docked, clock);
     ledTex.needsUpdate = true;
