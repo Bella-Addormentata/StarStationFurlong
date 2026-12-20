@@ -6,16 +6,23 @@
  * A sibling of airHockeyThemeDoc: a room-doc `deskGear` Y.Map keyed by the
  * desk's ITEM ID and the item (`<desk id>|webcam`), each record holding the
  * place of an item that has been moved (deskItems.ts: on the desktop at a
- * spot, in the drawer, or under the desk). Everyone in the room sees the same
- * desks, a joiner included. An item with no place stored is where a new desk
- * keeps it (DEFAULT_PLACES: the monitor, keyboard, trackball and headphones
- * on the desk, the webcam in the drawer, the second monitor under the desk),
- * so every desk placed before this needs no migration. A record is not cleaned up when its desk is deleted, as with the
- * table skins: it is tiny, and a stale key is inert.
+ * spot, or in the drawer). Everyone in the room sees the same desks, a
+ * joiner included. An item with no place stored is where a new desk keeps it
+ * (DEFAULT_PLACES: the monitor, keyboard, trackball and headphones on the
+ * desk, the webcam and the second monitor in the drawer), so every desk
+ * placed before this needs no migration. A record is not cleaned up when its
+ * desk is deleted, as with the table skins: it is tiny, and a stale key is
+ * inert.
  *
- * Who may move a desk's items is the room editor's question (canEditRoom in
- * practice): main.ts installs the gate with setDeskGearGate and the desk asks
- * it before writing. As with every room-doc write today, an honest client
+ * Anyone in the room may move a desk's items (Dorkmo 2026-12-20: "let any
+ * user rearrange the desk items … this way any user can sit down and use the
+ * computer and make a webcam call or chat, sort of like a internet cafe
+ * vibe"). The room's owner may lock the drawer, which starts unlocked ("we
+ * can allow the room owner to lock the drawers, but it should be unlocked by
+ * default"): then only they take things out of it or put them in. The lock
+ * is one more record in the map (`<desk id>|lock`); who is the owner is the
+ * room editor's question (canEditRoom in practice), installed by main.ts with
+ * setDeskOwnerCheck. As with every room-doc write today, an honest client
  * keeps to it; nothing in the doc enforces it.
  *
  * Rebinds per join at the main.ts seam. Reads cross the peer trust boundary
@@ -33,8 +40,9 @@ let boundDoc: Y.Doc | null = null;
 let gearMap: Y.Map<unknown> | null = null;
 let unobserve: (() => void) | null = null;
 const listeners = new Set<() => void>();
-/** Offline is your own room, as in the room editor. */
-let gate: () => DeskGearPermission = () => ({ ok: true });
+/** Is this player the room's owner (who may lock the drawer)? Offline is
+ *  your own room, as in the room editor. */
+let ownerCheck: () => DeskGearPermission = () => ({ ok: true });
 
 function notify(): void {
   for (const listener of [...listeners]) {
@@ -65,14 +73,15 @@ export function subscribeDeskGear(listener: () => void): () => void {
   };
 }
 
-/** Who may move desk items (main.ts installs canEditRoom). */
-export function setDeskGearGate(predicate: () => DeskGearPermission): void {
-  gate = predicate;
+/** Who owns the room, for the drawer's lock (main.ts installs canEditRoom). */
+export function setDeskOwnerCheck(predicate: () => DeskGearPermission): void {
+  ownerCheck = predicate;
 }
 
-export function mayChangeDeskGear(): DeskGearPermission {
+/** May this player lock and unlock the drawers (the room's owner)? */
+export function mayLockDrawers(): DeskGearPermission {
   try {
-    return gate();
+    return ownerCheck();
   } catch {
     return { ok: false, reason: "CAN'T TELL WHO OWNS THIS ROOM RIGHT NOW." };
   }
@@ -109,18 +118,52 @@ export function readDeskPlaces(itemId: string): DeskPlaces {
   return settlePlaces(out, movedAt);
 }
 
+/** The map key of a desk's drawer lock. */
+export function deskLockKey(itemId: string): string {
+  return `${itemId}|lock`;
+}
+
+/** Has the room's owner locked this desk's drawer? Unlocked until they do. */
+export function readDrawerLocked(itemId: string): boolean {
+  if (!docAlive() || !itemId) return false;
+  const rec = gearMap!.get(deskLockKey(itemId));
+  if (typeof rec !== 'object' || rec === null) return false;
+  const r = rec as { itemId?: unknown; locked?: unknown };
+  return r.itemId === itemId && r.locked === true;
+}
+
+/** May this player take things out of the drawer and put them in: when it
+ *  is unlocked, or when they own the room. */
+export function mayUseDrawer(itemId: string): boolean {
+  return !readDrawerLocked(itemId) || mayLockDrawers().ok;
+}
+
+/** Lock or unlock a desk's drawer: the room's owner only. Returns why not,
+ *  or null when written. */
+export function setDrawerLocked(itemId: string, locked: boolean): string | null {
+  const perm = mayLockDrawers();
+  if (!perm.ok) return 'ONLY THE ROOM\'S OWNER CAN LOCK THE DRAWER.';
+  if (boundDoc === null) bindDeskGearDoc(new Y.Doc());
+  if (!docAlive() || !itemId) return 'NOT IN A ROOM.';
+  boundDoc!.transact(() => {
+    gearMap!.set(deskLockKey(itemId), { itemId, locked, t: Date.now() });
+  });
+  return null;
+}
+
 /** Is the webcam standing on this desk (its VIDEO CHAT can see you)? */
 export function deskHasWebcam(itemId: string): boolean {
   return readDeskPlaces(itemId).webcam.at === 'desk';
 }
 
 /**
- * Move one item on one desk. Returns why not when the gate refuses or there
- * is no room to write to; null when written (or already there).
+ * Move one item on one desk: anyone may, but only the owner takes things out
+ * of a locked drawer or puts them in. Returns why not, or null when written.
  */
 export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): string | null {
-  const perm = mayChangeDeskGear();
-  if (!perm.ok) return perm.reason;
+  if (!mayUseDrawer(itemId) && (place.at === 'drawer' || readDeskPlaces(itemId)[item].at === 'drawer')) {
+    return 'THE DRAWER IS LOCKED.';
+  }
   // Offline from the start (no node, no room joined): the desks keep their
   // items in a document of this visit's own, as the room editor works
   // offline. Joining a room binds the room's.
@@ -135,12 +178,12 @@ export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): 
   return null;
 }
 
-/** Tests: forget the doc, the gate and the listeners. */
+/** Tests: forget the doc, the owner check and the listeners. */
 export function resetDeskGearForTest(): void {
   unobserve?.();
   unobserve = null;
   boundDoc = null;
   gearMap = null;
   listeners.clear();
-  gate = () => ({ ok: true });
+  ownerCheck = () => ({ ok: true });
 }

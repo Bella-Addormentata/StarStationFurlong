@@ -28,7 +28,7 @@ import { isBlocked } from './chatRooms';
 import { listContacts, subscribeContacts, type Contact } from './contacts';
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { deskHasWebcam, subscribeDeskGear } from './deskGearDoc';
+import { deskHasWebcam, mayUseDrawer, subscribeDeskGear } from './deskGearDoc';
 import { lookToArray, loadSavedLook, DEFAULT_LOOK } from './foxLook';
 import { loadSavedOutfitId } from './outfits';
 import { drawPixelIcon, drawPixelText, fitPixelText, type PixelIcon } from './pixelFont';
@@ -388,10 +388,10 @@ export function mountCrtVideo(host: HTMLElement, deps: CrtVideoDeps): CrtVideoAp
 
   function cameraButton(webcam: boolean): HTMLElement[] {
     if (!webcam) {
-      return [
-        el('div', 'crtd-p crtd-dim', 'NO WEBCAM ON THIS DESK: YOUR FOX MOVES WITH YOUR VOICE ONLY.'),
-        button('▾ OPEN THE DRAWER', 'open', () => deps.openDrawer(), 'crtd-btn crtv-small'),
-      ];
+      const note = el('div', 'crtd-p crtd-dim', 'NO WEBCAM ON THIS DESK: YOUR FOX MOVES WITH YOUR VOICE ONLY.');
+      // The room's owner may have locked the drawer the webcam is kept in.
+      if (!mayUseDrawer(deps.itemId)) return [note, el('div', 'crtd-p crtd-dim', "THE DRAWER IS LOCKED: ONLY THE ROOM'S OWNER OPENS IT.")];
+      return [note, button('▾ OPEN THE DRAWER', 'open', () => deps.openDrawer(), 'crtd-btn crtv-small')];
     }
     const on = callMedia.cameraOn();
     const busy = callMedia.cameraBusy();
