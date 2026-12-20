@@ -3,10 +3,12 @@
  * "lets add an optional webcam item to the desk" … "perhaps we can open the
  * desk's drawer and pick up and put away desk items. click to pick up and
  * click to put down?" … "perhaps we can move the monitor, keyboard and mouse
- * also. also perhaps we could add a second monitor to the desk").
+ * also. also perhaps we could add a second monitor to the desk"; 2026-12-20:
+ * "can we move the second monitor into the drawer, just make it look smaller
+ * than it really is while in the drawer").
  *
- * Pure: where each item is (on the desktop at a spot, in the drawer, or on
- * the floor under the desk), how much of the desktop it takes, whether a spot
+ * Pure: where each item is (on the desktop at a spot, or in the drawer), how
+ * much of the desktop it takes, whether a spot
  * is free, and what a click does. The desk draws them (crtDeskBuild.ts), the
  * room doc shares them (deskGearDoc.ts), and the desk's DESK view takes the
  * clicks (crtDeskUI.ts).
@@ -24,34 +26,35 @@ export function isDeskItem(v: unknown): v is DeskItem {
   return typeof v === 'string' && (DESK_ITEMS as readonly string[]).includes(v);
 }
 
-/** Where one item is: on the desktop (its centre), in the drawer, or on the
- *  floor under the desk. */
-export type DeskPlace = { at: 'desk'; x: number; z: number } | { at: 'drawer' } | { at: 'under' };
+/** Where one item is: on the desktop (its centre), or in the drawer. (The
+ *  second monitor used to wait on the floor under the desk; a record that
+ *  still says so is read as the drawer, where it is kept now.) */
+export type DeskPlace = { at: 'desk'; x: number; z: number } | { at: 'drawer' };
 
 /** Every item's place on one desk. */
 export type DeskPlaces = Record<DeskItem, DeskPlace>;
 
-/** Where each item is put away: the small ones in the drawer, the second
- *  monitor under the desk, and the computer's own monitor and keyboard
- *  nowhere (they stay on the desk, wherever on it). */
-export const ITEM_STORE: Record<DeskItem, 'drawer' | 'under' | null> = {
+/** Where each item is put away: everything but the computer's own monitor
+ *  and keyboard in the drawer (the second monitor too, drawn smaller there);
+ *  those two nowhere (they stay on the desk, wherever on it). */
+export const ITEM_STORE: Record<DeskItem, 'drawer' | null> = {
   monitor: null,
   keyboard: null,
   trackball: 'drawer',
   webcam: 'drawer',
   headphones: 'drawer',
-  monitor2: 'under',
+  monitor2: 'drawer',
 };
 
-/** A new desk: everything where the desk always had it, the webcam in the
- *  drawer and the second monitor under the desk (both optional). */
+/** A new desk: everything where the desk always had it, the webcam and the
+ *  second monitor in the drawer (both optional). */
 export const DEFAULT_PLACES: DeskPlaces = {
   monitor: { at: 'desk', x: 0.05, z: -0.14 },
   keyboard: { at: 'desk', x: 0.01, z: 0.255 },
   trackball: { at: 'desk', x: 0.46, z: 0.25 },
   webcam: { at: 'drawer' },
   headphones: { at: 'desk', x: -0.66, z: -0.12 },
-  monitor2: { at: 'under' },
+  monitor2: { at: 'drawer' },
 };
 
 /** The second monitor is a smaller set than the first. */
@@ -200,8 +203,11 @@ export function spotFree(item: DeskItem, x: number, z: number, places: DeskPlace
  *  (each sees it free), and both places land in the room's document. Every
  *  reader settles that the same way: the monitor and the keyboard keep their
  *  spots first (they never leave the desk), then the item put down earlier
- *  (`movedAt`, then the items' own order); an item that loses goes back where
- *  it is stored (the drawer, or under the desk). A monitor or keyboard that
+ *  (`movedAt`, then the items' own order); an item that loses goes to the
+ *  free spot on the desk nearest the one it lost, where whoever put it down
+ *  still finds it (a locked drawer would keep a visitor from it), and into
+ *  the drawer only when the desk has no room left. The drawer's lock plays
+ *  no part, so locking or unlocking never moves anything. A monitor or keyboard that
  *  loses to the other goes to where a new desk keeps it; when that is taken
  *  too, both go back to where a new desk keeps them, and the rest settle
  *  around them. */
@@ -210,6 +216,30 @@ export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskIte
   if (once) return once;
   const home: DeskPlaces = { ...places, monitor: DEFAULT_PLACES.monitor, keyboard: DEFAULT_PLACES.keyboard };
   return settleOnce(home, { ...movedAt, monitor: 0, keyboard: 0 }) ?? home;
+}
+
+/** The step of the grid nearestFreeSpot looks over (2.5 cm). */
+const SPOT_STEP = 0.025;
+
+/** The free spot for an item nearest (x, z): on the desktop, off the fixed
+ *  zones, and clear by `clear`; every reader finds the same one (a fixed grid,
+ *  ties to the first in its order). Null when there is none. */
+function nearestFreeSpot(item: DeskItem, x: number, z: number, clear: (x: number, z: number) => boolean): { x: number; z: number } | null {
+  let best: { x: number; z: number; d: number } | null = null;
+  const nx = Math.floor(DESK_HALF_W / SPOT_STEP);
+  const nz = Math.floor(DESK_HALF_D / SPOT_STEP);
+  for (let i = -nx; i <= nx; i++) {
+    for (let j = -nz; j <= nz; j++) {
+      const sx = i * SPOT_STEP;
+      const sz = j * SPOT_STEP;
+      const d = (sx - x) ** 2 + (sz - z) ** 2;
+      if (best && d >= best.d) continue;
+      const f = footOf(item, sx, sz);
+      if (!onDesktop(f) || FIXED_ZONES.some((b) => overlaps(f, zoneFoot(b))) || !clear(sx, sz)) continue;
+      best = { x: sx, z: sz, d };
+    }
+  }
+  return best && { x: best.x, z: best.z };
 }
 
 /** One pass of settlePlaces: null when a monitor or keyboard has nowhere to
@@ -234,7 +264,12 @@ function settleOnce(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number
     }
     const store = ITEM_STORE[item];
     if (store) {
-      out[item] = { at: store };
+      // The nearest free spot on the desk, while there is one.
+      const spot = nearestFreeSpot(item, p.x, p.z, (x, z) => clear(item, x, z));
+      if (spot) {
+        out[item] = { at: 'desk', x: spot.x, z: spot.z };
+        kept.push(item);
+      } else out[item] = { at: store };
       continue;
     }
     const home = DEFAULT_PLACES[item];
@@ -249,8 +284,8 @@ function settleOnce(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number
 export function parsePlace(v: unknown): DeskPlace | null {
   if (typeof v !== 'object' || v === null) return null;
   const p = v as { at?: unknown; x?: unknown; z?: unknown };
-  if (p.at === 'drawer') return { at: 'drawer' };
-  if (p.at === 'under') return { at: 'under' };
+  // 'under': where the second monitor used to wait; it is kept in the drawer now.
+  if (p.at === 'drawer' || p.at === 'under') return { at: 'drawer' };
   if (p.at !== 'desk' || typeof p.x !== 'number' || typeof p.z !== 'number') return null;
   if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
   if (Math.abs(p.x) > DESK_HALF_W || Math.abs(p.z) > DESK_HALF_D) return null;
@@ -268,30 +303,34 @@ export function placeFits(item: DeskItem, place: DeskPlace): boolean {
 export type DeskPick =
   | { what: 'item'; item: DeskItem }
   | { what: 'drawer' }
-  | { what: 'under' }
+  /** The drawer's front while the drawer is shut. */
+  | { what: 'shut' }
   | { what: 'desk'; x: number; z: number }
   | { what: 'other' };
 
 /** What a click does, from what the hand holds and what the pointer is on. */
 export type DeskPress =
   | { act: 'take'; item: DeskItem }
-  | { act: 'put-away'; item: DeskItem; to: 'drawer' | 'under' }
+  | { act: 'put-away'; item: DeskItem; to: 'drawer' }
   | { act: 'put-down'; item: DeskItem; x: number; z: number }
   | { act: 'no-room' }
-  | { act: 'wrong-store'; item: DeskItem; to: 'drawer' | 'under' }
+  | { act: 'wrong-store'; item: DeskItem; to: 'drawer' }
   | { act: 'hint' }
   | { act: 'none' };
 
 export function deskPress(hand: DeskItem | null, pick: DeskPick | null, places: DeskPlaces): DeskPress {
-  if (!pick || pick.what === 'other') return hand ? { act: 'hint' } : { act: 'none' };
+  if (!pick || pick.what === 'other' || pick.what === 'shut') return hand ? { act: 'hint' } : { act: 'none' };
   if (!hand) return pick.what === 'item' ? { act: 'take', item: pick.item } : { act: 'hint' };
   switch (pick.what) {
     case 'item':
-      // The item in hand clicked again where it came from: nothing to do;
-      // another item: one hand, so say so.
-      return pick.item === hand ? { act: 'none' } : { act: 'hint' };
+      // The item in hand clicked again where it came from: nothing to do.
+      if (pick.item === hand) return { act: 'none' };
+      // Something lying in the drawer: that is a click on the drawer (the
+      // webcam and the second monitor fill its front).
+      if (places[pick.item].at === 'drawer') return deskPress(hand, { what: 'drawer' }, places);
+      // Another item on the desk: one hand, so say so.
+      return { act: 'hint' };
     case 'drawer':
-    case 'under':
       return ITEM_STORE[hand] === pick.what
         ? { act: 'put-away', item: hand, to: pick.what }
         : { act: 'wrong-store', item: hand, to: pick.what };
@@ -307,6 +346,5 @@ export function wrongStoreText(item: DeskItem): string {
   const name = ITEM_NAME[item];
   const store = ITEM_STORE[item];
   if (!store) return `THE COMPUTER NEEDS ITS ${name} ON THE DESK.`;
-  if (store === 'under') return `THE ${name} WON'T FIT IN THE DRAWER: IT GOES UNDER THE DESK.`;
   return `THE ${name} GOES IN THE DRAWER.`;
 }

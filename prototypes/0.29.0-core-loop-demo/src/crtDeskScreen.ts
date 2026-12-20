@@ -42,6 +42,9 @@ export interface CrtRailApp {
   id: string;
   icon: PixelIconId;
   title: string;
+  /** false: an app opened from elsewhere (SETTINGS, from the bar's gear),
+   *  named on its window but not listed on the rail. */
+  rail?: false;
 }
 
 export interface CrtScreenState {
@@ -132,7 +135,7 @@ export function paintCrtScreen(
 
   // In use: the rail and the app.
   const railX = 3;
-  state.apps.forEach((a, i) => {
+  state.apps.filter((a) => a.rail !== false).forEach((a, i) => {
     const y = 16 + i * 24;
     const on = a.id === state.app;
     if (on) {
