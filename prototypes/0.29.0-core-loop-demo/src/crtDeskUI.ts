@@ -12,13 +12,14 @@
  *
  * Apps run full screen, one at a time, picked from the rail on the left
  * (CRT_DESK_APPS in crtDeskBuild.ts). MAPS shows the solar system on an
- * isometric grid and the known galaxy (crtMapsApp.ts). PHONE LINK is the
- * dock's: dock the SpacePhone and the phone itself, every app on it, comes up
- * on the big screen (phoneDock.ts). VIDEO CHAT is a camera check through the
- * webcam, once it stands on the desk (crtVideoApp.ts); GAMES has SNAKE
- * (crtGamesApp.ts). MARKET and CHAT ROOMS have their places and say they are
- * not installed yet; each is one entry in CRT_DESK_APPS and one mount below
- * when it comes.
+ * isometric grid and the known galaxy (crtMapsApp.ts). CHAT ROOMS is the
+ * module's own chat, the lobby, the player's own chat rooms and their
+ * friends (crtChatApp.ts). PHONE LINK is the dock's: dock the SpacePhone and
+ * the phone itself, every app on it, comes up on the big screen
+ * (phoneDock.ts). VIDEO CHAT is a camera check through the webcam, once it
+ * stands on the desk (crtVideoApp.ts); GAMES has SNAKE (crtGamesApp.ts).
+ * MARKET has its place and says it is not installed yet; each app is one
+ * entry in CRT_DESK_APPS and one mount below when it comes.
  *
  * DESK on the chin steps the terminal aside for the desk itself: the camera
  * rises over it, the top drawer slides open, and a click picks an item up
@@ -49,14 +50,16 @@ import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undoc
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
+import { mountCrtChat, paintChatOnTube, type CrtChatApp } from './crtChatApp';
 import { mountCrtVideo, paintVideoOnTube, type CrtVideoApp } from './crtVideoApp';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
 import { deskHasWebcam, mayChangeDeskGear, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
 import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode } from './crtScreen2';
 
-// The second monitor can show the map whatever the big screen is running.
+// The second monitor can show the map or the chat whatever the big screen is running.
 registerScreen2Painter('maps', paintMapsOnTube);
+registerScreen2Painter('chat', paintChatOnTube);
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -302,6 +305,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
    *  so its own arrow-key lists are untouched. */
   const onTraverse = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // The arrows move the caret in a text field (CHAT ROOMS' line).
+    if (e.target && isFormFieldTarget(e.target as HTMLElement)) return;
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
     if (step === 0) return;
     const stops = focusStops();
@@ -414,6 +419,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintMapsOnTube);
       return;
     }
+    if (a.id === 'rooms' && chatApp) {
+      deps.handle?.setApp(app, paintChatOnTube);
+      return;
+    }
     if (a.id === 'video' && videoApp) {
       deps.handle?.setApp(app, paintVideoOnTube);
       return;
@@ -430,11 +439,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
-    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'games' ? paintGamesOnTube : null;
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'games' ? paintGamesOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
       mapsApp = mountCrtMaps(content);
+    } else if (a.id === 'rooms') {
+      content.classList.remove('slot');
+      chatApp = mountCrtChat(content);
     } else if (a.id === 'video') {
       content.classList.remove('slot');
       videoApp = mountCrtVideo(content, {
@@ -460,6 +472,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     videoApp = null;
     gamesApp?.unmount();
     gamesApp = null;
+    chatApp?.unmount();
+    chatApp = null;
   }
 
   const pick = (id: string) => {
@@ -493,6 +507,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (app !== 'phone') {
       e.preventDefault();
       e.stopImmediatePropagation();
+      // An open panel in CHAT ROOMS (a new room, an invite) closes first.
+      if (chatApp?.escape()) return;
       // A game being played pauses first.
       if (gamesApp?.escape()) return;
       pick('phone');
@@ -715,6 +731,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let phoneWatch: MutationObserver | null = null;
   /** MAPS, while it is up. */
   let mapsApp: CrtMapsApp | null = null;
+  /** CHAT ROOMS, while it is up. */
+  let chatApp: CrtChatApp | null = null;
   /** VIDEO CHAT, while it is up. */
   let videoApp: CrtVideoApp | null = null;
   /** GAMES, while it is up. */
@@ -845,7 +863,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       sideChin.append(el('div', 'crtd-knob'), el('div', 'crtd-knob'));
       const show = el('button', 'crtd-show');
       show.type = 'button';
-      show.title = 'What the second monitor shows: the map, the clock, or nothing';
+      show.title = 'What the second monitor shows: the map, the chat, the clock, or nothing';
       showLabel = el('span');
       show.append(showLabel);
       show.addEventListener('click', () => {

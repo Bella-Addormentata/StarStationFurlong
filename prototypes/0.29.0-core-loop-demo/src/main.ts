@@ -666,7 +666,32 @@ import {
   listPeers,
   subscribePeers,
   getPeer,
+  dialCandidates,
 } from "./peerStore";
+import { checkRoomChatLine, isOwnRoomChatLine, signRoomChatLine } from "./chatSign";
+import { inviteChatCard } from "./chatInviteCard";
+import {
+  bindChatListingsDoc,
+  closeAllChatRooms,
+  initChatRooms,
+  isBlocked,
+  listBlocked,
+  noteModuleChatChanged,
+  onChatRoomsChange,
+  setModuleChatSource,
+  type ModuleChatLine,
+} from "./chatRooms";
+
+/** 💬 Redraws the phone's room chat (the session bound last sets it), for
+ *  when the BLOCK list changes. */
+let rebuildPhoneChatLog: (() => void) | null = null;
+
+/** A signed room chat line from a player this computer BLOCKed. */
+function fromBlocked(item: unknown, check: string): boolean {
+  if (check !== "signed") return false;
+  const key = (item as { key?: unknown } | null)?.key;
+  return typeof key === "string" && isBlocked(key);
+}
 
 // 🔮 #251: the map table projects its hologram (furniture.ts builds the
 // table; the hologram reads the stations and the atlas, which read furniture).
@@ -3053,6 +3078,8 @@ async function joinRoomAtEpoch(
   // (routeRoomReady, #330 review: an owner alone in their own room never
   // links to a peer, so `linkedSynced` alone would never let them trim).
   bindBoardDoc(sync.doc);
+  // 💬 Public chat rooms posted in this module (the desk's CHAT ROOMS).
+  bindChatListingsDoc(sync.doc, boot.roomId);
   setBoardDeps({
     roomId: () => boot.roomId,
     ownerPub: () => roomOwnerInfo(boot.roomId).ownerPub,
@@ -3343,6 +3370,43 @@ async function joinRoomAtEpoch(
     initDirectMessages({
       resolve: resolveBridgeBootstrap,
       myName: () => getPlayerName(),
+    });
+    // 💬 Chat rooms (the desk's CHAT ROOMS): the DM transport, our node's
+    // route (no card) for invites, and where the lobby can start dialing.
+    initChatRooms({
+      resolve: resolveBridgeBootstrap,
+      myName: () => getPlayerName(),
+      myHint: () => {
+        const hint = localFingerprint ? getLocalNodeHint(localFingerprint) : null;
+        return hint ? routeHint(hint) : null;
+      },
+      lobbyHints: () => {
+        const out: RoomMemberHint[] = [];
+        for (const c of listContacts().sort((a, b) => Number(b.friend) - Number(a.friend))) {
+          const h = c.hints as RoomMemberHint | undefined;
+          if (h && typeof h.irohNodeId === "string") out.push(routeHint(h));
+        }
+        for (const p of dialCandidates()) if (p.hints) out.push(routeHint(p.hints));
+        return out;
+      },
+    });
+    setModuleChatSource({
+      roomId: () => yjsSync?.roomId ?? null,
+      lines: moduleChatLines,
+      send: (text, extra) => pushRoomChatLine(text, extra),
+    });
+    // 💬 BLOCK (on the desk, or in another tab) redraws the phone's room
+    // chat, which hides blocked players too.
+    let blockedSig = listBlocked().join("|");
+    onChatRoomsChange(() => {
+      const sig = listBlocked().join("|");
+      if (sig === blockedSig) return;
+      blockedSig = sig;
+      try {
+        rebuildPhoneChatLog?.();
+      } catch {
+        /* the room's doc may be gone; the next room draws afresh */
+      }
     });
     // 🕸️ Mesh peer store (§7 M1): harvest every contact/friend into the durable
     // trust-weighted pool, and re-harvest whenever contacts change.
@@ -4136,28 +4200,39 @@ async function joinRoomAtEpoch(
       container.innerHTML = `<div class="chat-bubble system">📲 SpacePhone connection ready. Welcome to Furlong System Net!</div>`;
       const items: any[] = sharedChat.toArray();
       items.forEach((item) => {
+        // ✍️ Slice 1 of the chat rooms plan: a signed line shows its signed
+        // name; a line from an older game shows with a mark; a line whose
+        // signature fails is never shown.
+        const check = checkRoomChatLine(boot.roomId, item);
+        if (check === "bad") return;
+        // BLOCK (chat rooms) hides a player here as on the desk.
+        if (fromBlocked(item, check)) return;
         // S2: classify by stable authorId. Pre-S2 messages carry no authorId
         // and EVERY pre-S2 sender wrote the literal authorName 'Local-Clone',
         // so the fallback renders all legacy messages as 'me' — exactly the
         // pre-S2 behavior (no regression, no improvement). The 2+ player
         // me/them fix only applies to messages written with an authorId.
-        const isMe =
-          typeof item.authorId === "string"
-            ? item.authorId === getPlayerId()
-            : item.authorName === "Local-Clone";
+        const isMe = isOwnRoomChatLine(item, check, getPlayerId());
         const bubble = document.createElement("div");
         bubble.className = `chat-bubble ${isMe ? "outbound" : "inbound"}`;
 
         const nameSpan = document.createElement("span");
         nameSpan.className = "chat-sender-name";
-        nameSpan.textContent = item.authorName;
+        nameSpan.textContent = String(item.authorName ?? "");
+        if (check === "unsigned") {
+          nameSpan.classList.add("chat-unsigned");
+          nameSpan.title = "Unsigned: written by an older game, so the name can't be checked";
+        }
 
-        const textNode = document.createTextNode(item.text);
+        const textNode = document.createTextNode(String(item.text ?? ""));
 
         bubble.appendChild(nameSpan);
         // 🧭 A shared flight plan (additive field; old games show its text).
+        // 💬 A chat room invite, likewise, with JOIN.
         const plan = parseFlightPlan(item.plan);
+        const invite = check === "signed" ? inviteChatCard(item.invite) : null;
         if (plan) bubble.appendChild(planChatCard(plan));
+        else if (invite) bubble.appendChild(invite);
         else bubble.appendChild(textNode);
         container.appendChild(bubble);
       });
@@ -4183,9 +4258,11 @@ async function joinRoomAtEpoch(
               atZ?: number;
             };
             if (typeof msg?.text !== "string") continue;
+            const check = checkRoomChatLine(boot.roomId, item);
+            if (check === "bad" || fromBlocked(item, check)) continue;
             const isSelf =
-              typeof msg.authorId === "string" &&
-              msg.authorId === getPlayerId();
+              (check === "signed" || typeof msg.authorId === "string") &&
+              isOwnRoomChatLine(item as Record<string, unknown>, check, getPlayerId());
             spawnChatBubble(msg.text, isSelf, msg.atX, msg.atZ);
           }
         }
@@ -4194,6 +4271,7 @@ async function joinRoomAtEpoch(
       }
     }
     rebuildChatLog();
+    noteModuleChatChanged();
   });
   // Rejoin fix (issue #30 T0): after leaveRoom()→joinRoom() the container
   // still renders the PREVIOUS room's log, and an empty new room never fires
@@ -4202,6 +4280,8 @@ async function joinRoomAtEpoch(
   // already holds in index.html). Accepted: this also wipes any PRE-join
   // logToPhoneSystem() lines — rebind semantics; the log mirrors the doc.
   rebuildChatLog();
+  noteModuleChatChanged();
+  rebuildPhoneChatLog = rebuildChatLog;
 
   // 4. Set up incoming real-time client movement tick handler.
   // 0.23.0 wire (issue #22): the node prefixes every delivered tick with the
@@ -10414,25 +10494,7 @@ function setupSpacePhoneOverlay() {
     // 🧭 A flight plan shared from MAPS or the PLANS app: a chat line with the
     // plan beside its text (old games show the text alone). No room link, no
     // chat to put it in.
-    setPlanSharer((plan: FlightPlan) => {
-      if (!yjsSync) return false;
-      const sharedChat = yjsSync.doc.getArray("chat");
-      yjsSync.doc.transact(() => {
-        sharedChat.push([
-          {
-            authorId: getPlayerId(),
-            authorName: getPlayerName(),
-            text: planChatText(plan),
-            atTick: localSeq,
-            scope: "global",
-            plan,
-          },
-        ]);
-        const excess = sharedChat.length - 200;
-        if (excess > 0) sharedChat.delete(0, excess);
-      });
-      return true;
-    });
+    setPlanSharer((plan: FlightPlan) => pushRoomChatLine(planChatText(plan), { plan }));
 
     chatForm.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -10447,37 +10509,7 @@ function setupSpacePhoneOverlay() {
       chatInput.value = "";
 
       if (yjsSync) {
-        const sharedChat = yjsSync.doc.getArray("chat");
-        // Transact safe transactional delta block append (Task 3.3 / 4.1)
-        yjsSync.doc.transact(() => {
-          sharedChat.push([
-            {
-              // S2: authorId is the stable identity (isMe check); authorName is
-              // denormalized for display + legacy readers.
-              authorId: getPlayerId(),
-              authorName: getPlayerName(),
-              text: val,
-              atTick: localSeq,
-              scope: "global",
-              // 💬 Bubble anchor (additive; legacy readers ignore): the sender's
-              // position at send time — remote clients pop the bubble over the
-              // avatar nearest this spot (no lane↔player mapping exists yet).
-              ...((): { atX?: number; atZ?: number } => {
-                try {
-                  const p = world?.getPlayer()?.getPosition();
-                  return p ? { atX: p.x, atZ: p.z } : {};
-                } catch {
-                  return {};
-                }
-              })(),
-            },
-          ]);
-          // 💾 Tier A (plan §3.3): cap chat IN THE DOC so the room doc — and its
-          // cached snapshot, and every sync — stays bounded. Concurrent trims
-          // delete overlapping ranges idempotently (CRDT-safe).
-          const excess = sharedChat.length - 200;
-          if (excess > 0) sharedChat.delete(0, excess);
-        });
+        pushRoomChatLine(val);
       } else {
         // Fallback offline simulator if no node serves connection
         simulateLocalMessage(val);
@@ -11643,6 +11675,8 @@ function setupContactsApp(): void {
       // sign/verify-mismatch under the new key — tear them down (review LOW).
       closeDmOverlay();
       void closeAllDms();
+      // Chat room records are signed by the old key too.
+      void closeAllChatRooms();
       // Re-assert the restored identity into the current room's player entry.
       updateLocalPlayerEntry();
       refreshIdentityKeyRow();
@@ -11800,6 +11834,76 @@ function harvestRoomPlayersIntoMesh(players: {
     verifiedCertCache.add(cacheKey);
     recordPeer({ pub: e.keyB64, name: e.name, hints: null, trust: "room" });
   });
+}
+
+// ── ✍️ Room chat lines, signed (chat rooms plan, slice 1) ─────────────────────
+
+/** Push one line into the room's own chat, signed by this player's identity
+ *  key over the room, the name, the time, the text and any card riding with
+ *  it (chatSign.ts). Every way a line is written comes here: the phone's
+ *  chat, MAPS' SHARE IN CHAT and the desk's CHAT ROOMS. False with no room. */
+function pushRoomChatLine(text: string, extra: { plan?: FlightPlan; invite?: string } = {}): boolean {
+  const sync = yjsSync;
+  if (!sync) return false;
+  const sharedChat = sync.doc.getArray("chat");
+  const authorName = getPlayerName();
+  const signed = signRoomChatLine(sync.roomId, { authorName, text, plan: extra.plan, invite: extra.invite });
+  sync.doc.transact(() => {
+    sharedChat.push([
+      {
+        // S2: authorId is the stable identity (isMe check); authorName is
+        // denormalized for display + legacy readers.
+        authorId: getPlayerId(),
+        authorName,
+        text,
+        atTick: localSeq,
+        scope: "global",
+        // 💬 Bubble anchor (additive; legacy readers ignore): the sender's
+        // position at send time — remote clients pop the bubble over the
+        // avatar nearest this spot (no lane↔player mapping exists yet).
+        ...((): { atX?: number; atZ?: number } => {
+          try {
+            const p = world?.getPlayer()?.getPosition();
+            return p ? { atX: p.x, atZ: p.z } : {};
+          } catch {
+            return {};
+          }
+        })(),
+        ...(extra.plan ? { plan: extra.plan } : {}),
+        ...(extra.invite ? { invite: extra.invite } : {}),
+        ...signed,
+      },
+    ]);
+    // 💾 Tier A (plan §3.3): cap chat IN THE DOC so the room doc — and its
+    // cached snapshot, and every sync — stays bounded. Concurrent trims
+    // delete overlapping ranges idempotently (CRDT-safe).
+    const excess = sharedChat.length - 200;
+    if (excess > 0) sharedChat.delete(0, excess);
+  });
+  return true;
+}
+
+/** 💬 The module's own chat, as the desk's CHAT ROOMS app reads it: THIS
+ *  ROOM in its list. Lines checked as the phone's log checks them. */
+function moduleChatLines(): ModuleChatLine[] {
+  const sync = yjsSync;
+  if (!sync) return [];
+  const out: ModuleChatLine[] = [];
+  for (const item of sync.doc.getArray("chat").toArray() as Record<string, unknown>[]) {
+    const check = checkRoomChatLine(sync.roomId, item);
+    if (check === "bad") continue;
+    out.push({
+      key: check === "signed" ? String(item.key) : "",
+      name: String(item.authorName ?? ""),
+      text: String(item.text ?? ""),
+      at: check === "signed" ? Number(item.ts) : 0,
+      mine: isOwnRoomChatLine(item, check, getPlayerId()),
+      signed: check === "signed",
+      plan: parseFlightPlan(item.plan),
+      invite: check === "signed" && typeof item.invite === "string" ? item.invite : null,
+    });
+  }
+  return out;
 }
 
 // ── 💬 Direct-message overlay (keyed identity §8) ────────────────────────────
