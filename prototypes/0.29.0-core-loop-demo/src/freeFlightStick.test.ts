@@ -2,7 +2,7 @@
  * 🕹️ freeFlightStick — the flight keys and a gamepad or joystick (issue 203).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isFlightKey, readStick, releaseStickKeys, stickKeysTaken, stickPadName, suspendStickKeys, takeStickKeys } from './freeFlightStick';
+import { isFlightKey, onScreenStickDropped, readStick, releaseStickKeys, setScreenStick, stickKeysTaken, stickPadName, suspendStickKeys, takeStickKeys } from './freeFlightStick';
 
 type Listener = (e: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -144,5 +144,41 @@ describe('a gamepad or joystick', () => {
     expect(stickPadName()).toBeNull();
     vi.stubGlobal('navigator', { getGamepads: () => { throw new Error('blocked'); } });
     expect(readStick().brake).toBe(false);
+  });
+});
+
+describe("the flight computer's on-screen stick", () => {
+  it('adds what its held buttons ask for to the keys, and is let go with the stick', () => {
+    takeStickKeys();
+    key('keydown', 'KeyW');
+    setScreenStick({ thrust: 1, yaw: -1, strafe: 1, brake: false });
+    expect(readStick()).toEqual({ thrust: 1, yaw: -1, strafe: 1, brake: false });
+    setScreenStick({ thrust: 0, yaw: 0, strafe: 0, brake: true });
+    expect(readStick()).toEqual({ thrust: 1, yaw: 0, strafe: 0, brake: true });
+    releaseStickKeys();
+    expect(readStick()).toEqual({ thrust: 0, yaw: 0, strafe: 0, brake: false });
+  });
+
+  it('is let go when the window loses focus or an overlay stands the stick aside, and tells its screen', () => {
+    let drops = 0;
+    const off = onScreenStickDropped(() => { drops += 1; });
+    takeStickKeys();
+    setScreenStick({ thrust: 1, yaw: 0, strafe: 0, brake: false });
+    expect(readStick().thrust).toBe(1);
+    for (const fn of listeners.get('blur') ?? []) fn({}); // THRUST held as the window loses focus
+    expect(readStick().thrust).toBe(0);
+    expect(drops).toBe(1);
+    setScreenStick({ thrust: 0, yaw: 1, strafe: 0, brake: false });
+    const phone = suspendStickKeys(); // the phone comes up over the helm mid-hold
+    expect(readStick().yaw).toBe(0);
+    expect(drops).toBe(2);
+    setScreenStick({ thrust: 0, yaw: 1, strafe: 0, brake: false }); // a press behind the phone
+    expect(readStick().yaw).toBe(0); // stands aside with the keys
+    phone();
+    expect(readStick().yaw).toBe(1);
+    off();
+    releaseStickKeys();
+    expect(drops).toBe(2); // unsubscribed
+    expect(readStick().yaw).toBe(0);
   });
 });

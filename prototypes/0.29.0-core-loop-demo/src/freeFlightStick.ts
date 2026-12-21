@@ -28,6 +28,10 @@
  * A gamepad or joystick (the browser Gamepad API) adds to the keys: stick X
  * turns, stick Y thrusts (push forward to go forward), a second stick's X
  * (axis 2) slides, and the first button brakes.
+ *
+ * 🖥 So does the flight computer's on-screen stick (FLIGHT CONTROLS on a
+ * helm's CRT, helmCrtControls.ts): the buttons held down there, through
+ * setScreenStick. Like the keys, it flies only while the stick is taken.
  */
 
 import type { StickInput } from './freeFlight';
@@ -44,6 +48,41 @@ const BINDINGS: Array<[string[], string]> = [
 ];
 const ACTION_OF = new Map<string, string>();
 for (const [codes, action] of BINDINGS) for (const code of codes) ACTION_OF.set(code, action);
+
+/** What the on-screen stick's held buttons ask for (null: none held). */
+let screenStick: StickInput | null = null;
+
+/** The on-screen stick: what its held buttons ask for, or null when none
+ *  is held (or its screen has gone). */
+export function setScreenStick(input: StickInput | null): void {
+  screenStick = input;
+}
+
+const screenStickDrops = new Set<() => void>();
+
+/** Called when the stick lets go of the on-screen stick by itself (the
+ *  window lost focus, an overlay stood the stick aside, the stick was
+ *  released), so the screen can let go of its held buttons too. Returns the
+ *  unsubscribe. */
+export function onScreenStickDropped(cb: () => void): () => void {
+  screenStickDrops.add(cb);
+  return () => {
+    screenStickDrops.delete(cb);
+  };
+}
+
+/** Let go of the on-screen stick, and tell its screen. */
+function dropScreenStick(): void {
+  if (screenStick === null) return;
+  screenStick = null;
+  for (const cb of [...screenStickDrops]) {
+    try {
+      cb();
+    } catch {
+      /* a screen's own bookkeeping; the stick is let go either way */
+    }
+  }
+}
 
 /** A stick axis this close to centre reads as centred. */
 const DEADZONE = 0.15;
@@ -83,6 +122,7 @@ function onKeyUp(e: KeyboardEvent): void {
 
 function onBlur(): void {
   held.clear();
+  dropScreenStick();
 }
 
 /** Take the stick: the flight keys are the pilot's until releaseStickKeys. */
@@ -99,6 +139,7 @@ export function releaseStickKeys(): void {
   if (!taken) return;
   taken = false;
   held.clear();
+  dropScreenStick();
   window.removeEventListener('keydown', onKeyDown, true);
   window.removeEventListener('keyup', onKeyUp, true);
   window.removeEventListener('blur', onBlur);
@@ -110,13 +151,15 @@ export function stickKeysTaken(): boolean {
 
 /** An overlay that takes the keyboard has opened above the helm: the flight
  *  keys are its until the returned release is called (once; a second call
- *  does nothing). Keys held at that moment are let go, as on a blur, so
- *  nothing flies the ship from behind a dialog; the gamepad is not the
+ *  does nothing). Keys held at that moment are let go, as on a blur, and so
+ *  is the flight computer's on-screen stick, so nothing flies the ship from
+ *  behind a dialog; the gamepad is not the
  *  keyboard and is untouched. Fine to call while the stick is not taken: a
  *  stick taken while the overlay is up stands aside the same. */
 export function suspendStickKeys(): () => void {
   standingAside += 1;
   held.clear();
+  dropScreenStick();
   let released = false;
   return () => {
     if (released) return;
@@ -158,6 +201,13 @@ export function readStick(): StickInput {
   let yaw = (on('yaw+') ? 1 : 0) - (on('yaw-') ? 1 : 0);
   let strafe = (on('strafe+') ? 1 : 0) - (on('strafe-') ? 1 : 0);
   let brake = on('brake');
+  // The on-screen stick stands aside with the keys: an overlay is above it.
+  if (screenStick && standingAside === 0) {
+    thrust += screenStick.thrust;
+    yaw += screenStick.yaw;
+    strafe += screenStick.strafe;
+    if (screenStick.brake) brake = true;
+  }
   const p = pad();
   if (p) {
     yaw += axis(p.axes[0]);

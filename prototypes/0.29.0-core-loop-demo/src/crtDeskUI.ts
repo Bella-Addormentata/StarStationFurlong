@@ -1033,3 +1033,6 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     },
   };
 }
+
+// 🖥 The flight computer's terminal at a helm (helmCrtUI.ts) is this monitor too.
+export { ensureStyles as ensureCrtDeskStyles, iconUrl as crtIconUrl };

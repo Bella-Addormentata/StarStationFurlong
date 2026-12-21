@@ -2782,7 +2782,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       const freeNoteNow = freeNote && now < freeNote.until ? freeNote.text : '';
       const freeLaunch = `
           <button id="helm-free-btn"${freeBlock ? ' disabled' : ''} style="width:100%; margin-top:10px; padding:8px; border-radius:6px; border:1px solid ${freeBlock ? 'rgba(212,168,75,0.25)' : '#81D4FA'}; background:${freeBlock ? 'rgba(80,80,80,0.15)' : 'rgba(129,212,250,0.14)'}; color:${freeBlock ? 'rgba(212,168,75,0.4)' : '#81D4FA'}; font-family:inherit; font-weight:800; cursor:${freeBlock ? 'not-allowed' : 'pointer'}; text-transform:uppercase;">${isStationOwnRoom() ? '🕹️ FLY THE STATION BY HAND' : '🕹️ UNDOCK &amp; FLY BY HAND'}</button>
-          <div style="font-size:10px; color:${freeBlock || freeNoteNow ? '#FFB74D' : 'rgba(212,168,75,0.7)'}; margin-top:6px; line-height:1.4;">${esc(freeNoteNow || freeBlock || (isStationOwnRoom()
+          <div${freeNoteNow ? ' data-helm-note' : ''} style="font-size:10px; color:${freeBlock || freeNoteNow ? '#FFB74D' : 'rgba(212,168,75,0.7)'}; margin-top:6px; line-height:1.4;">${esc(freeNoteNow || freeBlock || (isStationOwnRoom()
             ? 'The station flies by itself with the keyboard or a joystick, its docks closed, until you PARK it in a new orbit.'
             : 'Cast off and fly with the keyboard or a joystick; AUTO-DOCK when you are close to a station.'))}</div>`;
       const warnCopy = towingNow
@@ -2794,7 +2794,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         ? `<div style="font-size:9px; color:rgba(212,168,75,0.55); margin-top:6px;">⏏ ${castOff} dock${castOff === 1 ? '' : 's'} will be released at depart — the ship remembers this berth</div>`
         : '';
       const arrivalNote = lastArrivalNote && routeNoteStands(lastArrivalNote.tie, savedRoute, routeFlight)
-        ? `<div style="font-size:10px; color:${lastArrivalNote.tone === 'ok' ? '#00E676' : '#FFB74D'}; margin-bottom:8px; line-height:1.4;">${esc(lastArrivalNote.text)}</div>`
+        ? `<div data-helm-note style="font-size:10px; color:${lastArrivalNote.tone === 'ok' ? '#00E676' : '#FFB74D'}; margin-bottom:8px; line-height:1.4;">${esc(lastArrivalNote.text)}</div>`
         : '';
       const routeLine = onRoute
         ? `<div style="font-size:10px; color:#FFB74D; margin-bottom:6px; line-height:1.4;">🚏 ${esc(routeDepartLine(savedRoute!, routeFlight!, now))}</div>`

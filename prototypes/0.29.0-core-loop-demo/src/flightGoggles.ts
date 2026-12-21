@@ -103,8 +103,11 @@ function countFunction(tag: string): number {
   return FURNITURE.filter((i) => FURNITURE_DEFS[i.kind]?.functions?.includes(tag)).length;
 }
 
+/** The phone up over the helm; one docked out of sight in a flight
+ *  computer (dock-hidden) is not. */
 function phoneOpen(): boolean {
-  return document.getElementById('spacephone-container')?.classList.contains('active') === true;
+  const phone = document.getElementById('spacephone-container');
+  return phone?.classList.contains('active') === true && !phone.classList.contains('dock-hidden');
 }
 
 // ── The craft to draw ────────────────────────────────────────────────────────
@@ -163,6 +166,62 @@ function readMode(source: FarSource | null, now: number): { mode: GoggleMode; fl
   const follows = !!rec && followsFlightRecord(rec.status, flightCapable(isShipReady()));
   const steers = source?.mode === 'planet' && steersStation(currentRoomId(), readPhysicalDoors());
   return { mode: modeFor(source, rec, follows, !!steers), flight: rec };
+}
+
+/** Where the craft is now, its velocity in its own frame, which way its nose
+ *  points, its speed and its compass bearing. `mode` is the craft's mode as
+ *  last read (the nose follows a pilot only while flown by hand). */
+function craftMotion(source: FarSource | null, now: number, mode: GoggleMode | undefined): {
+  here: OrbitPoint | null;
+  velocity: FramePoint | null;
+  heading: number;
+  speed: number | null;
+  bearing: number | null;
+} {
+  let here: OrbitPoint | null = null;
+  let velocity: FramePoint | null = null;
+  // Flown by hand: the pose now, read once a frame.
+  const pose = source?.mode === 'planet' && source.viewerFrom === 'free' ? resolvedFreePose(now) : null;
+  if (source?.mode === 'planet') {
+    here = pose ? { radiusKm: pose.radiusKm, angle: pose.angle } : source.viewer(now);
+    // Flown by hand, a pure forecast of that pose: the viewer read ahead
+    // would move the shared coast cache past now, and the next read at
+    // now would coast all the way again from the record.
+    const ahead = pose
+      ? propagate(pose, now + 250, freeStationsAround(pose.planetId, now))
+      : source.viewer(now + 250);
+    const a = toPlanetFrame(here);
+    const b = toPlanetFrame(ahead);
+    // km per 250 real ms → km per orbital second.
+    const k = 1 / (0.25 * ORBIT_TIME_SCALE);
+    velocity = velocityInCraftFrame(here, { x: (b.x - a.x) * k, y: 0, z: (b.z - a.z) * k });
+  }
+  const flownFree = !!pose && mode === 'free';
+  // A station keeps its nose prograde (it is planet-locked); a ship flown
+  // by hand points where its pilot turned it; a ship on a transfer along
+  // its course.
+  const heading = flownFree ? pose!.heading
+    : mode === 'transfer' && velocity && Math.hypot(velocity.x, velocity.z) > 1e-6 ? headingOf(velocity)
+    : 0;
+  const speed = velocity ? Math.hypot(velocity.x, velocity.z) : null;
+  const bearing = here ? (((here.angle + Math.PI / 2 - heading) * 180) / Math.PI % 360 + 360) % 360 : null;
+  return { here, velocity, heading, speed, bearing };
+}
+
+/**
+ * 🖥 The HUD's figures without the goggles (the flight computer's FLIGHT
+ * CONTROLS shows them): what the craft is doing now, read as the visor reads
+ * it, or null when it can't be told.
+ */
+export function readCockpitFigures(now = Date.now()): GoggleHudData | null {
+  try {
+    const source = readFarSource(now);
+    const { mode } = readMode(source, now);
+    const { here, speed, bearing } = craftMotion(source, now, mode);
+    return readFigures(source, here, speed, bearing, now);
+  } catch {
+    return null;
+  }
 }
 
 /** Everything the HUD shows apart from the screen marks. */
@@ -502,35 +561,9 @@ class GoggleView {
       this.rebuildCraft();
     }
     const source = this.source;
-    let here: OrbitPoint | null = null;
-    let velocity: FramePoint | null = null;
-    // Flown by hand: the pose now, read once a frame.
-    const pose = source?.mode === 'planet' && source.viewerFrom === 'free' ? resolvedFreePose(now) : null;
-    if (source?.mode === 'planet') {
-      here = pose ? { radiusKm: pose.radiusKm, angle: pose.angle } : source.viewer(now);
-      // Flown by hand, a pure forecast of that pose: the viewer read ahead
-      // would move the shared coast cache past now, and the next read at
-      // now would coast all the way again from the record.
-      const ahead = pose
-        ? propagate(pose, now + 250, freeStationsAround(pose.planetId, now))
-        : source.viewer(now + 250);
-      const a = toPlanetFrame(here);
-      const b = toPlanetFrame(ahead);
-      // km per 250 real ms → km per orbital second.
-      const k = 1 / (0.25 * ORBIT_TIME_SCALE);
-      velocity = velocityInCraftFrame(here, { x: (b.x - a.x) * k, y: 0, z: (b.z - a.z) * k });
-    }
-    const flownFree = !!pose && this.figures?.mode === 'free';
-    // A station keeps its nose prograde (it is planet-locked); a ship flown
-    // by hand points where its pilot turned it; a ship on a transfer along
-    // its course.
-    const heading = flownFree ? pose!.heading
-      : this.figures?.mode === 'transfer' && velocity && Math.hypot(velocity.x, velocity.z) > 1e-6 ? headingOf(velocity)
-      : 0;
+    const { here, velocity, heading, speed, bearing } = craftMotion(source, now, this.figures?.mode);
     if (now - this.figuresAt >= FIGURES_EVERY_MS) {
       this.figuresAt = now;
-      const speed = velocity ? Math.hypot(velocity.x, velocity.z) : null;
-      const bearing = here ? (((here.angle + Math.PI / 2 - heading) * 180) / Math.PI % 360 + 360) % 360 : null;
       try {
         this.figures = readFigures(source, here, speed, bearing, now);
       } catch {

@@ -153,6 +153,8 @@ import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
 import { withFlightGoggles } from "./flightGoggles";
 import { withHelmPhoneDock } from "./helmPhoneDock";
+import { createHelmCrtUI, withCrtInstall } from "./helmCrtUI";
+import { helmHasCrt } from "./flightComputerDoc";
 import { currentRoomId, currentStation } from "./stations";
 import type { AtlasDoor } from "./stationAtlas";
 // 🚪 The arrival-door choice is pure and tested (doorMatch.test.ts).
@@ -7396,22 +7398,24 @@ export class World {
       // 📱 The ship face (FUEL & DOCKING, where DEPART and its FLIGHT PLAN
       // live) has the phone cradle beside it, its PLANS a way to load a
       // flight plan (helmPhoneDock.ts).
-      const shipFace = () => withHelmPhoneDock(
+      const helmFace = () =>
         createHelmUI(
           ds
             ? {
-                ports: () => ds.listDockPorts(),
+                // 🖥 Helm mode, the ports' rights included (canOperate).
+                ports: () => ds.listDockPorts({ pilot: true }),
                 connected: () => ds.connectedModules(),
                 subscribe: (cb) => ds.onDockChange(cb),
-                undock: (doorId) => ds.undockPort(doorId),
+                // 🖥 Helm mode: a player the helm lets fly (the owner, or the
+                // flight computer's PIN) docks and undocks this module's ports.
+                undock: (doorId) => ds.undockPort(doorId, { pilot: true }),
                 // 🚏 A5: the DOCK's answer (docked, or why not) reaches the helm.
-                dock: (doorId) => ds.redockPortAnswer(doorId),
+                dock: (doorId) => ds.redockPortAnswer(doorId, { pilot: true }),
                 releaseAllowed: (doorId, now) => ds.farReleaseAllowed(doorId, now),
               }
             : undefined,
-        ),
-        deviceId,
-      );
+        );
+      const shipFace = () => withHelmPhoneDock(helmFace(), deviceId);
       // 🛰️ A module bolted into a station by a gangway, or a station's own
       // welcome room standing alone, steers the STATION: its helm opens the
       // station keeping face (small trim stick) and keeps the ship face one
@@ -7420,9 +7424,21 @@ export class World {
       // keeping once its module comes to steer a station. The room's own
       // doors count, each read past the doors' read cap, as DEPART reads them.
       const bolted = () => steersStation(currentRoomId(), readPhysicalDoors());
+      const panels = (face: () => DeviceUI) => createStationHelmUI({ bolted, station: () => currentStation(), shipFace: face });
+      // 🖥 With a CRT on the console (the room owner installs it), the helm
+      // opens FURLONG-DOS instead: those panels become its FLIGHT app, beside
+      // FLIGHT CONTROLS, the phone dock (its own, so no cradle) and the PIN
+      // lock (helmCrtUI.ts). Putting the CRT on or taking it off opens the
+      // helm again.
+      const reopen = () => deviceFocus.releaseThen(() => this.requestDeviceFocus(deviceId));
       // 🥽 The flight goggles rest on the console: either face can put them
       // on for the red outside view with its HUD (flightGoggles.ts).
-      const ui = withFlightGoggles(createStationHelmUI({ bolted, station: () => currentStation(), shipFace }), deviceId);
+      const ui = withFlightGoggles(
+        helmHasCrt(deviceId)
+          ? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), reopen })
+          : withCrtInstall(panels(shipFace), deviceId, reopen),
+        deviceId,
+      );
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }

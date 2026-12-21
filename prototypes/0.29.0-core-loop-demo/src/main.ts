@@ -267,6 +267,7 @@ import {
   towHoldsDock,
 } from "./stationMove";
 import { setStationHelmCommanderCheck } from "./stationHelm";
+import { bindFlightComputerDoc, endFlightComputerSession, pilotGranted, setFlightComputerOwnerCheck, setHelmPresenceCheck } from "./flightComputerDoc";
 import { setRoomStateArrivedCheck, setSoleCroupierPredicate, setTableInRoomPredicate, tableOfGameAmong } from "./croupier";
 import { bindGamesDoc, readRoomOwnerKey } from "./games/gamesDoc";
 import { bindCasinoDoc, readChips } from "./casinoDoc";
@@ -2723,6 +2724,14 @@ function isLocalHelmCommander(): boolean {
   return isLocalPlayerRoomOwner(ownerVal);
 }
 
+/** 🖥 …or fly it: the commander, or whoever typed the flight computer's PIN
+ *  (flightComputerDoc.ts), lent the owner's helm until they log out, leave
+ *  the room or the PIN changes. Fitting tanks and numbering ports stay the
+ *  owner's. */
+function isLocalHelmPilot(): boolean {
+  return isLocalHelmCommander() || pilotGranted();
+}
+
 /** 🚀 #30 SH3: the commander's 1 Hz flight watch (set per join, cleared on leave). */
 let shipFlightWatch: number | null = null;
 let planetSummaryBeat = 0;
@@ -3231,6 +3240,9 @@ async function joinRoomAtEpoch(
   bindAirHockeyThemeDoc(sync.doc);
   // 🗄 Where each computer desk's items are (the webcam, the headphones).
   bindDeskGearDoc(sync.doc);
+  // 🖥 Which helms carry a flight computer, and its PIN (a salted hash). A
+  // PIN typed in another room lends nothing here.
+  bindFlightComputerDoc(sync.doc, boot.roomId);
 
   // 🗺️ #62 P5: this room joins the local station atlas (name + doors + seed).
   // Armed HERE — every doc this harvest reads (doors, doorLayout, floorPlan)
@@ -3677,8 +3689,13 @@ async function joinRoomAtEpoch(
     // 🚀 #30 SH2/SH3: the helm's writes are owner-gated at the UI. Same seam
     // as the exterior owner check — dev-phase honest-client posture (signed
     // enforcement lives in a later slice, plan §7 SH5).
-    setHelmOwnerCheck(isLocalHelmCommander);
-    setStationHelmCommanderCheck(isLocalHelmCommander);
+    // 🖥 The flight computer's PIN lends the helm (isLocalHelmPilot).
+    setHelmOwnerCheck(isLocalHelmPilot);
+    setStationHelmCommanderCheck(isLocalHelmPilot);
+    // 🖥 …and the room's owner (the edit gate) puts a CRT on a helm and sets
+    // its PIN. A CRT counts only on a helm console still in the room.
+    setFlightComputerOwnerCheck(() => canEditRoom().ok);
+    setHelmPresenceCheck((id) => FURNITURE.some((f) => f.id === id && f.kind === "helm-console"));
     // 🚏 A4: a ferry route's flight and fuel. The route's draw meter and the
     // timetable read the tanks and the current room's live docks; both are
     // module-wide and read whichever ship doc is bound, so once is enough.
@@ -3784,7 +3801,7 @@ async function joinRoomAtEpoch(
     // 🪐 Where each station's last move settled it, shared once for everyone:
     // every station this game lists, aboard or not.
     if (planetSummaryBeat % 10 === 0) pinSettledArrivals(listStations(), Date.now());
-    if (!isLocalHelmCommander()) return;
+    if (!isLocalHelmPilot()) return;
     // 🚏 A4: while a ferry route runs unpaused its timetable moves the ship
     // with no write, and PR 172's advance stands aside (it runs again while
     // the route is paused). This helm-gated game copies the timetable back
@@ -3851,10 +3868,13 @@ async function joinRoomAtEpoch(
       completeArrival(
         ds
           ? {
-              ports: () => ds.listDockPorts(),
-              undock: (doorId) => ds.undockPort(doorId),
+              // 🖥 Helm mode, as at the helm: this runs only in the pilot's
+              // game (isLocalHelmPilot above), so a PIN pilot who closed the
+              // helm still docks on arrival at a port only the owner may use.
+              ports: () => ds.listDockPorts({ pilot: true }),
+              undock: (doorId) => ds.undockPort(doorId, { pilot: true }),
               // 🚏 A5: the DOCK's answer (docked, or why not), not a bare boolean.
-              dock: (doorId) => ds.redockPortAnswer(doorId),
+              dock: (doorId) => ds.redockPortAnswer(doorId, { pilot: true }),
             }
           : null,
         { onSettled: note, onProgress: note },
@@ -4458,6 +4478,8 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
   const epoch = ++sessionEpoch;
+  // 🖥 A flight computer's PIN lends the helm for this visit only.
+  endFlightComputerSession();
   // 🚪 The docking pane (and its placement hypothesis — ghost, room shell,
   // wide framing) must not follow the player into the next room: the docking
   // system is a boot-time singleton, so nothing else tears these down on a
@@ -5668,6 +5690,9 @@ function wireAdapterTransit(): void {
       "";
     return isLocalPlayerRoomOwner(ownerVal);
   });
+  // 🖥 The helm's own DOCK / UNDOCK pass for whoever the helm lets fly (a
+  // flight computer's PIN pilot too); building stays the owner's.
+  world.dockingSystem?.onHelmPilotCheck(isLocalHelmPilot);
   world.dockingSystem?.onAutoAcceptCheck((address) => {
     if (!autoAcceptEnabled()) return false;
     try {
@@ -5814,6 +5839,8 @@ function resolveOwnerLabel(owner: string): string {
  *      "if you could rearrange the furniture, you can fly the ship", plan §6)
  *    · the station helm ....... setStationHelmCommanderCheck (trim burns — the
  *      same commander as the ship's helm)
+ *      (🖥 both also pass a player holding the flight computer's PIN:
+ *      isLocalHelmPilot)
  *    · the room-cache `owned` flag (keeps a snapshot from being LRU-evicted)
  *
  *  🔒 #142 — RAW DEED HOLDER ONLY, via `currentRoomDeedIsMine()`:

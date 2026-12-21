@@ -143,6 +143,8 @@ import type { DoorWall } from "./doorLayoutDoc";
 // 🥽 The flight goggles leave the helm desk while this player wears them.
 import { gogglesWornFrom } from "./goggleState";
 import { phoneDockedAt } from "./helmPhoneDock";
+import { buildHelmCrt, type HelmCrtHandle } from "./helmCrtBuild";
+import { helmHasCrt, pinIsSet } from "./flightComputerDoc";
 // 🧬 #165: the clone vat's tank dimensions live with the avatar's clearance
 // gauge (pure, no imports) so the glass and the squeeze never drift apart.
 import {
@@ -5838,7 +5840,8 @@ function buildHelmConsole({ m, flat, place, attach, itemId }: BuildCtx) {
     0.2,
   );
   glowLine.rotation.x = -0.5;
-  buildHelmSticks(m, place, attach, itemId, buildHelmGoggles(m, attach), buildHelmPhoneCradle(m, attach));
+  const helmCrt = { handle: null as HelmCrtHandle | null };
+  buildHelmSticks(m, place, attach, itemId, buildHelmGoggles(m, attach), buildHelmPhoneCradle(m, attach), helmCrt);
   place(
     new THREE.BoxGeometry(0.16, 0.05, 0.22),
     m(0x37474f, 0.5, 0.5),
@@ -5860,13 +5863,14 @@ function buildHelmConsole({ m, flat, place, attach, itemId }: BuildCtx) {
     bezelZ,
   );
   bezel.rotation.x = tilt; // a box is 180°-symmetric: same lean as the screen
-  place(
+  const bezelPost: THREE.Mesh[] = [];
+  bezelPost.push(place(
     new THREE.BoxGeometry(0.04, 0.2, 0.04),
     m(0x37474f, 0.6, 0.4),
     0.66,
     0.86,
     0.06,
-  );
+  ));
   const dockScreenMat = new THREE.MeshBasicMaterial({
     map: makeDockScreenTexture(),
     transparent: true,
@@ -5884,6 +5888,13 @@ function buildHelmConsole({ m, flat, place, attach, itemId }: BuildCtx) {
     Math.PI, // face −z, toward the pilot's stand-point
   );
   dockScreen.rotation.x = tilt;
+  // 🖥 The flight computer: a CRT the room's owner can stand here instead
+  // (helmCrtBuild.ts). The docking computer's screen goes while it is there:
+  // the CRT runs the docking computer then.
+  const dockComputer = new THREE.Group();
+  attach(dockComputer);
+  for (const part of [bezel, dockScreen, ...bezelPost]) dockComputer.add(part);
+  helmCrt.handle = buildHelmCrt(m, attach, itemId, 0.77, dockComputer);
 }
 
 /**
@@ -5902,6 +5913,7 @@ function buildHelmSticks(
   itemId: string,
   goggles: THREE.Object3D | null = null,
   cradle: HelmPhoneCradle | null = null,
+  crt: { handle: HelmCrtHandle | null } | null = null,
 ): void {
   const DESK_TOP = 0.77;
   const STICK_X = -0.45;
@@ -5987,6 +5999,13 @@ function buildHelmSticks(
       if (goggles) goggles.visible = !gogglesWornFrom(itemId);
       // 📱 In this cradle while this player's phone is docked at this helm.
       if (cradle) cradle.show(phoneDockedAt(itemId));
+      // 🖥 The flight computer's CRT, while the room's owner has one here.
+      const tube = crt?.handle;
+      if (tube) {
+        tube.setInstalled(helmHasCrt(itemId));
+        tube.setLocked(pinIsSet());
+        tube.update(dt);
+      }
       faceAge += dt;
       if (faceAge >= FACE_EVERY_S || currentRoomId() !== faceRoom) readFace();
       let tx = 0;

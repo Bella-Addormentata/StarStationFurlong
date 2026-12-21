@@ -415,6 +415,8 @@ export class DoorDockingPortSystem {
     opts: DockOpOptions,
   ): boolean {
     if (this.canConstruct(doorId)) return true;
+    // 🖥 The helm's own docking, by a player the helm lets fly.
+    if (opts.pilot === true && this.helmPilotRight()) return true;
     return this.keeperRight(doorId, op, farRoomId, opts) === true;
   }
 
@@ -2948,8 +2950,13 @@ export class DoorDockingPortSystem {
     this.setDockOp(doorId, { note, tone });
   }
 
-  /** Every dock port of the room, in door order — the helm's list and map. */
-  public listDockPorts(): DockPortView[] {
+  /** Every dock port of the room, in door order — the helm's list and map.
+   *  `canOperate` is the door's construction rights, or, for the helm's own
+   *  view (opts.pilot), also a player the helm lets fly: the same carve-out
+   *  as its DOCK and UNDOCK (mayDockHere), so the helm's buttons and its
+   *  departure checks agree with what the docking would do. */
+  public listDockPorts(opts: DockOpOptions = {}): DockPortView[] {
+    const pilot = opts.pilot === true && this.helmPilotRight();
     // An AUTHORITATIVE door set is the whole truth, even when it is empty
     // ("this room has no doors"); only an un-migrated room stands on the four
     // defaults. (Removing a door leaves its policy behind, so resurrecting the
@@ -2972,7 +2979,7 @@ export class DoorDockingPortSystem {
         label: doorDisplayName(id),
         state,
         partnerName: partnerRoom ? this.partnerLabel(partnerRoom) : null,
-        canOperate: this.canConstruct(id),
+        canOperate: pilot || this.canConstruct(id),
         busy: op?.busy ?? false,
         note: op?.note,
         tone: op?.tone,
@@ -3295,6 +3302,9 @@ export class DoorDockingPortSystem {
       // 🚏 …or the route stopped wanting this dock: nor does this side take
       // it (the carve-out may have been this rider's only right to it).
       if (keeperWanted && this.keeperRight(doorId, "dock", port.roomId, opts) !== true) return false;
+      // 🖥 …or the right to dock here went meanwhile (a PIN pilot's grant
+      // ends when the owner changes the PIN, say).
+      if (!this.mayDockHere(doorId, "dock", port.roomId, opts)) return false;
       const now = classifyDockPort(readDoor(doorId));
       return now.kind === "undocked" && now.memory.undockedAt === port.memory.undockedAt;
     };
@@ -4954,5 +4964,22 @@ export class DoorDockingPortSystem {
     cb: ((doorId: string, op: "dock" | "undock", farRoomId: string) => boolean) | null,
   ) {
     this.routeDockRight = cb;
+  }
+
+  /** 🖥 Who may fly at the helm (main.ts isLocalHelmPilot): a DOCK or UNDOCK
+   *  the helm asks for in helm mode (opts.pilot) goes through for them.
+   *  Unwired: no carve-out. */
+  private helmPilotCheck: (() => boolean) | null = null;
+
+  private helmPilotRight(): boolean {
+    try {
+      return this.helmPilotCheck?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  public onHelmPilotCheck(cb: (() => boolean) | null) {
+    this.helmPilotCheck = cb;
   }
 }

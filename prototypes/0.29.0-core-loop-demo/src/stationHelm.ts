@@ -120,9 +120,11 @@ function isCommander(): boolean {
 
 /** Is the SpacePhone open over the helm (main.ts marks its container
  *  active)? It opens without taking the focus, so keys pressed at it still
- *  reach the helm. */
+ *  reach the helm. A phone docked in a flight computer while another of its
+ *  apps is up is hidden there (dock-hidden), so it is not in the way. */
 function phoneOpen(): boolean {
-  return document.getElementById('spacephone-container')?.classList.contains('active') === true;
+  const phone = document.getElementById('spacephone-container');
+  return phone?.classList.contains('active') === true && !phone.classList.contains('dock-hidden');
 }
 
 /** Does `el` take keys of its own (a text field the player is typing in, or
@@ -974,6 +976,8 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
     if (steers && !back) {
       back = document.createElement('button');
       back.type = 'button';
+      // 🖥 The flight computer's FLIGHT CONTROLS finds it by its id.
+      back.id = 'helm-keep-back';
       back.textContent = '◂ STATION KEEPING [K]';
       back.setAttribute('aria-keyshortcuts', 'K');
       back.style.cssText = `position:absolute; top:14px; left:50%; transform:translateX(-50%); pointer-events:auto; padding:7px 14px; border-radius:8px; border:1px solid ${AMBER}; background:rgba(4,8,22,0.94); color:${AMBER}; font-family:'SF Mono','Monaco','Consolas',monospace; font-size:11px; font-weight:800; letter-spacing:1px; cursor:pointer; box-shadow:0 6px 24px rgba(0,0,0,0.8);`;
