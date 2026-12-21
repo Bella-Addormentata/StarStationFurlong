@@ -127,11 +127,11 @@ import {
   deriveReelStops,
   hashSlotPaytable,
   initialSlotMachineState,
-  maxSlotPayout,
   randomSlotSeed,
   resolveSlot,
   SLOT_REQUEST_TTL_MS,
   SLOT_SPIN_MS,
+  slotReserve,
   spinReels,
 } from './games/slots';
 import type {
@@ -351,6 +351,37 @@ function ownsOperatorLease(playerId: string, now = Date.now()): boolean {
 /** True while this browser session operates the room's slot machines. */
 export function isSlotOperator(now = Date.now()): boolean {
   return ownsOperatorLease(getPlayerId(), now);
+}
+
+/** Who would answer a pull on a machine now, as far as this page can tell:
+ *  a session at work on it, or this page within a few seconds (`ready`); this
+ *  page once another device's lease has run out (`starting`: see SPLITS); or
+ *  nobody (`away`), so a pull would only wait. */
+export type SlotOperatorState = 'ready' | 'starting' | 'away';
+
+/**
+ * That state for one machine, which only a session of its bankroll's owner
+ * operates (ELECTION above). A lease held elsewhere counts until it lapses
+ * (leaseLapsesAt). In a venture room it doesn't say which machines its holder
+ * started by hand, so it counts for all of that player's; and while an earlier
+ * build runs a machine here (EARLIER BUILDS), no page can tell which, so all
+ * count. A pull those leave unanswered is withdrawn once it has waited long
+ * enough (devices.ts).
+ */
+export function slotOperatorState(machineId: string, now = Date.now()): SlotOperatorState {
+  if (isLeavingRoom()) return 'away';
+  if (isEarlierBuildOperatingNow(now)) return 'ready';
+  const playerId = getPlayerId();
+  const ownerId = readSlotFundingConfig(machineId)?.ownerId;
+  const manual = manualMachines.get(machineId);
+  const runsHere = ownerId === playerId
+    && (canRunCroupier() || (manual?.docEpoch === casinoDocEpoch() && manual.playerId === playerId));
+  const lease = readSlotOperatorLease();
+  if (lease && lease.sessionId !== operatorSessionId) {
+    if (now < leaseLapsesAt(lease, now) && lease.playerId === ownerId) return 'ready';
+    if (heldElsewhere(lease, now)) return runsHere ? 'starting' : 'away';
+  }
+  return runsHere ? 'ready' : 'away';
 }
 
 /**
@@ -1017,7 +1048,7 @@ async function accept(
       request.player,
       request.bet,
       funding,
-      Math.max(request.bet, maxSlotPayout(request.bet, paytable)),
+      slotReserve(request.bet, paytable),
     );
     if (locked !== 'ok') return locked;
     acceptedRounds.set(machineId, accepted);

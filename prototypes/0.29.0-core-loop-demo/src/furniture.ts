@@ -8321,7 +8321,9 @@ function buildSlotMachine({
   stripMaterial.map = stripTexture;
   stripMaterial.userData.baseOpacity = 1;
   for (let i = 0; i < 3; i++) {
-    const rx = (i - 1) * 0.14;
+    // Reel 0 is the player's LEFT reel (the paytable's left-reel prizes go by
+    // it), and the player sits facing +z, with +x at their left hand.
+    const rx = (1 - i) * 0.14;
     const drumGeometry = new THREE.CylinderGeometry(0.095, 0.095, 0.10, 56);
     drumGeometry.rotateZ(Math.PI / 2);
     reelDrums.push(place(

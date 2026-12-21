@@ -240,6 +240,7 @@ import type {
   SlotMachineVisualHandle,
   PropAnimHandle,
   SlotMachineCabinetControl,
+  SlotMachineUIDeps,
   CoinPusherVisualHandle,
   ArcadeCabinetVisualHandle,
   AirHockeyVisualHandle,
@@ -7143,19 +7144,13 @@ export class World {
   ): boolean {
     const device = findDevice(deviceId);
     if (!device || device.kind !== "slotMachine" || !this.isPlayerActive()) return false;
-    const visual = this.slotMachineVisuals.get(deviceId);
-    const deps = {
-      itemId: deviceId,
-      isHouse: () => canEditRoom().ok,
-      onDenominationChange: (amount: number) => visual?.setDenomination(amount),
-      onMessage: (message: string) => visual?.showMessage(message),
-    };
+    const deps = this.slotMachineUIDeps(deviceId);
     // ⚙️ (kick panel) opens the machine's card for anyone, read-only unless
     // they can edit the room; the marquee's service key stays owner-only.
     if (control === "service" || control === "settings") {
       const permission = canEditRoom();
       if (control === "service" && !permission.ok) {
-        visual?.showMessage("OWNER ONLY");
+        deps.onMessage?.("OWNER ONLY");
         showHint(permission.reason);
         return true;
       }
@@ -7179,9 +7174,21 @@ export class World {
       this.requestDeviceFocus(deviceId);
       return true;
     }
-    const operated = operateActiveSlotMachine(deviceId, control, value);
-    if (operated && control === "pull") visual?.pullLever();
-    return operated;
+    return operateActiveSlotMachine(deviceId, control, value);
+  }
+
+  /** What a slot machine's play session and settings card show in the room:
+   *  its sign and lever, and a line on the HUD when a pull can't go through. */
+  private slotMachineUIDeps(itemId: string): SlotMachineUIDeps {
+    const visual = this.slotMachineVisuals.get(itemId);
+    return {
+      itemId,
+      isHouse: () => canEditRoom().ok,
+      onDenominationChange: (amount) => visual?.setDenomination(amount),
+      onMessage: (message) => visual?.showMessage(message),
+      onHint: (text) => showHint(text, 5000),
+      onPull: () => visual?.pullLever(),
+    };
   }
 
   /** 🏧 A cashier kiosk's live screen (its builder stows the handle on the
@@ -7221,13 +7228,7 @@ export class World {
     }
     if (this.seatedSlotSession?.itemId === itemId) return;
     this.seatedSlotSession?.ui.unmount();
-    const visual = this.slotMachineVisuals.get(itemId);
-    const ui = createSlotMachineUI({
-      itemId,
-      isHouse: () => canEditRoom().ok,
-      onDenominationChange: (amount) => visual?.setDenomination(amount),
-      onMessage: (message) => visual?.showMessage(message),
-    });
+    const ui = createSlotMachineUI(this.slotMachineUIDeps(itemId));
     ui.mount(document.body);
     this.seatedSlotSession = { itemId, ui };
     this.onFirstPersonSeat?.(this.player.getSeatedFacing());
@@ -7547,17 +7548,7 @@ export class World {
     }
 
     if (device.kind === "slotMachine") {
-      const visual = this.slotMachineVisuals.get(deviceId);
-      deviceFocus.beginFocus(
-        this.player,
-        device,
-        createSlotMachineUI({
-          itemId: deviceId,
-          isHouse: () => canEditRoom().ok,
-          onDenominationChange: (amount) => visual?.setDenomination(amount),
-          onMessage: (message) => visual?.showMessage(message),
-        }),
-      );
+      deviceFocus.beginFocus(this.player, device, createSlotMachineUI(this.slotMachineUIDeps(deviceId)));
       return;
     }
 
