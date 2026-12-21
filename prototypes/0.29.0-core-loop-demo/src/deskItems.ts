@@ -5,11 +5,12 @@
  * click to put down?" … "perhaps we can move the monitor, keyboard and mouse
  * also. also perhaps we could add a second monitor to the desk"; 2026-12-20:
  * "can we move the second monitor into the drawer, just make it look smaller
- * than it really is while in the drawer").
+ * than it really is while in the drawer"; 2026-12-21: "Perhaps we could
+ * allow for monitors to be stacked").
  *
- * Pure: where each item is (on the desktop at a spot, or in the drawer), how
- * much of the desktop it takes, whether a spot
- * is free, and what a click does. The desk draws them (crtDeskBuild.ts), the
+ * Pure: where each item is (on the desktop at a spot, on top of a small
+ * monitor, or in the drawer), how much of the desktop it takes, whether a
+ * spot is free, and what a click does. The desk draws them (crtDeskBuild.ts), the
  * room doc shares them (deskGearDoc.ts), and the desk's DESK view takes the
  * clicks (crtDeskUI.ts).
  *
@@ -19,23 +20,33 @@
  */
 
 /** The movable desk items. */
-export const DESK_ITEMS = ['monitor', 'keyboard', 'trackball', 'webcam', 'headphones', 'monitor2'] as const;
+export const DESK_ITEMS = ['monitor', 'keyboard', 'trackball', 'webcam', 'headphones', 'monitor2', 'monitor3', 'monitor4', 'monitor5'] as const;
 export type DeskItem = (typeof DESK_ITEMS)[number];
 
 export function isDeskItem(v: unknown): v is DeskItem {
   return typeof v === 'string' && (DESK_ITEMS as readonly string[]).includes(v);
 }
 
-/** Where one item is: on the desktop (its centre), or in the drawer. (The
- *  second monitor used to wait on the floor under the desk; a record that
- *  still says so is read as the drawer, where it is kept now.) */
-export type DeskPlace = { at: 'desk'; x: number; z: number } | { at: 'drawer' };
+/** The small monitors beside the computer's own: displays of the player's
+ *  choosing (crtScreen2.ts), each one stackable on another. */
+export const SMALL_MONITORS = ['monitor2', 'monitor3', 'monitor4', 'monitor5'] as const;
+export type SmallMonitor = (typeof SMALL_MONITORS)[number];
+
+export function isSmallMonitor(v: unknown): v is SmallMonitor {
+  return typeof v === 'string' && (SMALL_MONITORS as readonly string[]).includes(v);
+}
+
+/** Where one item is: on the desktop (its centre), on top of a small monitor
+ *  standing on the desk (small monitors only, two high), or in the drawer.
+ *  (The second monitor used to wait on the floor under the desk; a record
+ *  that still says so is read as the drawer, where it is kept now.) */
+export type DeskPlace = { at: 'desk'; x: number; z: number } | { at: 'on'; on: SmallMonitor } | { at: 'drawer' };
 
 /** Every item's place on one desk. */
 export type DeskPlaces = Record<DeskItem, DeskPlace>;
 
 /** Where each item is put away: everything but the computer's own monitor
- *  and keyboard in the drawer (the second monitor too, drawn smaller there);
+ *  and keyboard in the drawer (the small monitors too, drawn smaller there);
  *  those two nowhere (they stay on the desk, wherever on it). */
 export const ITEM_STORE: Record<DeskItem, 'drawer' | null> = {
   monitor: null,
@@ -44,21 +55,29 @@ export const ITEM_STORE: Record<DeskItem, 'drawer' | null> = {
   webcam: 'drawer',
   headphones: 'drawer',
   monitor2: 'drawer',
+  monitor3: 'drawer',
+  monitor4: 'drawer',
+  monitor5: 'drawer',
 };
 
 /** A new desk: everything where the desk always had it, the webcam and the
- *  second monitor in the drawer (both optional). */
+ *  small monitors in the drawer (all optional). */
 export const DEFAULT_PLACES: DeskPlaces = {
   monitor: { at: 'desk', x: 0.05, z: -0.14 },
   keyboard: { at: 'desk', x: 0.01, z: 0.255 },
   trackball: { at: 'desk', x: 0.46, z: 0.25 },
   webcam: { at: 'drawer' },
-  headphones: { at: 'desk', x: -0.66, z: -0.12 },
+  headphones: { at: 'desk', x: -0.72, z: 0.27 },
   monitor2: { at: 'drawer' },
+  monitor3: { at: 'drawer' },
+  monitor4: { at: 'drawer' },
+  monitor5: { at: 'drawer' },
 };
 
-/** The second monitor is a smaller set than the first. */
-export const MONITOR2_SCALE = 0.72;
+/** The small monitors are a smaller set than the computer's own: about half
+ *  its width once two stand on either side of it, as in Dorkmo's picture of
+ *  the stacked flight displays (2026-12-21; 0.72 before). */
+export const MONITOR2_SCALE = 0.62;
 
 /** How much of the desktop each item takes: a circle, or a box (half its
  *  width across and half its depth, before it turns). */
@@ -70,6 +89,9 @@ export const ITEM_SHAPE: Record<DeskItem, ItemShape> = {
   webcam: { r: 0.07 },
   headphones: { r: 0.13 },
   monitor2: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
+  monitor3: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
+  monitor4: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
+  monitor5: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
 };
 
 /** What each is called on screen. */
@@ -79,7 +101,10 @@ export const ITEM_NAME: Record<DeskItem, string> = {
   trackball: 'TRACKBALL',
   webcam: 'WEBCAM',
   headphones: 'HEADPHONES',
-  monitor2: 'SECOND MONITOR',
+  monitor2: 'MONITOR 2',
+  monitor3: 'MONITOR 3',
+  monitor4: 'MONITOR 4',
+  monitor5: 'MONITOR 5',
 };
 
 /** The desktop's half sizes. */
@@ -89,10 +114,12 @@ export const DESK_HALF_D = 0.42;
 interface Zone { x0: number; x1: number; z0: number; z1: number }
 
 /** The fixed things on the desktop nothing can be put on (from
- *  crtDeskBuild.ts): the phone dock and the switch panel. */
+ *  crtDeskBuild.ts): the phone dock and the switch panel. The switch panel
+ *  sits at the front right (it stood at the back right before 2026-12-21),
+ *  so both back corners can take a stack of small monitors. */
 export const FIXED_ZONES: readonly Zone[] = [
   { x0: -0.53, x1: -0.35, z0: 0.05, z1: 0.19 }, // phone dock
-  { x0: 0.57, x1: 0.79, z0: -0.15, z1: 0.11 }, // switch panel
+  { x0: 0.59, x1: 0.81, z0: 0.17, z1: 0.41 }, // switch panel
 ];
 
 /** Whoever uses the desk stands here: the screens and the webcam turn to them. */
@@ -107,7 +134,7 @@ export function webcamFacing(x: number, z: number): number {
  *  square. */
 export function itemYaw(item: DeskItem, x: number, z: number): number {
   if (item === 'webcam') return webcamFacing(x, z);
-  if (item === 'monitor' || item === 'monitor2') return webcamFacing(x, z) / 2;
+  if (item === 'monitor' || isSmallMonitor(item)) return webcamFacing(x, z) / 2;
   if (item === 'headphones') return 0.5;
   return 0;
 }
@@ -213,9 +240,75 @@ export function spotFree(item: DeskItem, x: number, z: number, places: DeskPlace
  *  around them. */
 export function settlePlaces(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>> = {}): DeskPlaces {
   const once = settleOnce(places, movedAt);
-  if (once) return once;
+  if (once) return settleStacks(once, movedAt);
   const home: DeskPlaces = { ...places, monitor: DEFAULT_PLACES.monitor, keyboard: DEFAULT_PLACES.keyboard };
-  return settleOnce(home, { ...movedAt, monitor: 0, keyboard: 0 }) ?? home;
+  return settleStacks(settleOnce(home, { ...movedAt, monitor: 0, keyboard: 0 }) ?? home, movedAt);
+}
+
+// ── Stacks ───────────────────────────────────────────────────────────────────
+
+/** How high a small monitor stands on the desk, swivel foot to the top of its
+ *  shell: one stacked on it stands that much higher (crtDeskBuild.ts). */
+export const SMALL_MONITOR_HEIGHT = 0.575 * MONITOR2_SCALE;
+
+/** The small monitor standing on top of `base`, if one is. */
+export function stackedOn(places: DeskPlaces, base: DeskItem): SmallMonitor | null {
+  for (const m of SMALL_MONITORS) {
+    const p = places[m];
+    if (p.at === 'on' && p.on === base) return m;
+  }
+  return null;
+}
+
+/** Where a small monitor's feet are on the desktop: its own spot, or its
+ *  base's when it stands on one. Null in the drawer. */
+export function standsAt(places: DeskPlaces, item: DeskItem): { x: number; z: number; level: number } | null {
+  const p = places[item];
+  if (p.at === 'desk') return { x: p.x, z: p.z, level: 0 };
+  if (p.at === 'on') {
+    const b = places[p.on];
+    return b.at === 'desk' ? { x: b.x, z: b.z, level: 1 } : null;
+  }
+  return null;
+}
+
+/** Where a monitor knocked off a stack goes when the desk has no room. */
+const STACK_FALLBACK = { x: 0, z: -0.25 };
+
+/** Settle the stacks the same way for every reader: a small monitor stays on
+ *  top of another only while that one stands on the desk itself (two high at
+ *  most) and nothing put there earlier stands on it already (`movedAt`, then
+ *  the items' own order). One that can't stay goes to the free spot on the
+ *  desk nearest its base, or into the drawer when the desk is full. */
+function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>): DeskPlaces {
+  const out: DeskPlaces = { ...places };
+  const stacked = SMALL_MONITORS.filter((m) => out[m].at === 'on').sort(
+    (a, b) => (movedAt[a] ?? 0) - (movedAt[b] ?? 0) || DESK_ITEMS.indexOf(a) - DESK_ITEMS.indexOf(b),
+  );
+  const carrying = new Set<DeskItem>();
+  const fallen: SmallMonitor[] = [];
+  for (const m of stacked) {
+    const p = out[m] as Extract<DeskPlace, { at: 'on' }>;
+    const base = out[p.on];
+    if (p.on !== m && base.at === 'desk' && !carrying.has(p.on)) {
+      carrying.add(p.on);
+      continue;
+    }
+    fallen.push(m);
+  }
+  for (const m of fallen) {
+    const p = out[m] as Extract<DeskPlace, { at: 'on' }>;
+    const base = out[p.on];
+    const near = base.at === 'desk' ? base : STACK_FALLBACK;
+    const clear = (x: number, z: number) =>
+      DESK_ITEMS.every((o) => {
+        const q = out[o];
+        return o === m || q.at !== 'desk' || !overlaps(footOf(m, x, z), footOf(o, q.x, q.z));
+      });
+    const spot = nearestFreeSpot(m, near.x, near.z, clear);
+    out[m] = spot ? { at: 'desk', x: spot.x, z: spot.z } : { at: 'drawer' };
+  }
+  return out;
 }
 
 /** The step of the grid nearestFreeSpot looks over (2.5 cm). */
@@ -286,14 +379,20 @@ export function parsePlace(v: unknown): DeskPlace | null {
   const p = v as { at?: unknown; x?: unknown; z?: unknown };
   // 'under': where the second monitor used to wait; it is kept in the drawer now.
   if (p.at === 'drawer' || p.at === 'under') return { at: 'drawer' };
+  if (p.at === 'on') {
+    const on = (v as { on?: unknown }).on;
+    return isSmallMonitor(on) ? { at: 'on', on } : null;
+  }
   if (p.at !== 'desk' || typeof p.x !== 'number' || typeof p.z !== 'number') return null;
   if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
   if (Math.abs(p.x) > DESK_HALF_W || Math.abs(p.z) > DESK_HALF_D) return null;
   return { at: 'desk', x: Math.round(p.x * 1000) / 1000, z: Math.round(p.z * 1000) / 1000 };
 }
 
-/** Is `place` one this item can have (the monitor is never in the drawer)? */
+/** Is `place` one this item can have (the monitor is never in the drawer;
+ *  only a small monitor stands on another, never on itself)? */
 export function placeFits(item: DeskItem, place: DeskPlace): boolean {
+  if (place.at === 'on') return isSmallMonitor(item) && isSmallMonitor(place.on) && place.on !== item;
   return place.at === 'desk' || ITEM_STORE[item] === place.at;
 }
 
@@ -313,6 +412,12 @@ export type DeskPress =
   | { act: 'take'; item: DeskItem }
   | { act: 'put-away'; item: DeskItem; to: 'drawer' }
   | { act: 'put-down'; item: DeskItem; x: number; z: number }
+  /** A small monitor in hand onto another standing on the desk. */
+  | { act: 'stack'; item: SmallMonitor; on: SmallMonitor }
+  /** Onto a monitor that is stacked itself, or already carries one. */
+  | { act: 'too-high'; item: DeskItem }
+  /** A monitor with another on top: that one comes off first. */
+  | { act: 'top-first'; item: DeskItem; top: SmallMonitor }
   | { act: 'no-room' }
   | { act: 'wrong-store'; item: DeskItem; to: 'drawer' }
   | { act: 'hint' }
@@ -320,25 +425,61 @@ export type DeskPress =
 
 export function deskPress(hand: DeskItem | null, pick: DeskPick | null, places: DeskPlaces): DeskPress {
   if (!pick || pick.what === 'other' || pick.what === 'shut') return hand ? { act: 'hint' } : { act: 'none' };
-  if (!hand) return pick.what === 'item' ? { act: 'take', item: pick.item } : { act: 'hint' };
+  if (!hand) {
+    if (pick.what !== 'item') return { act: 'hint' };
+    const top = stackedOn(places, pick.item);
+    return top ? { act: 'top-first', item: pick.item, top } : { act: 'take', item: pick.item };
+  }
   switch (pick.what) {
-    case 'item':
+    case 'item': {
       // The item in hand clicked again where it came from: nothing to do.
       if (pick.item === hand) return { act: 'none' };
+      const at = places[pick.item].at;
       // Something lying in the drawer: that is a click on the drawer (the
-      // webcam and the second monitor fill its front).
-      if (places[pick.item].at === 'drawer') return deskPress(hand, { what: 'drawer' }, places);
+      // webcam and the small monitors fill its front).
+      if (at === 'drawer') return deskPress(hand, { what: 'drawer' }, places);
+      // A small monitor onto another: on top of it, two high at most.
+      // (Back onto the one it was taken off is a stack too.)
+      if (isSmallMonitor(hand) && isSmallMonitor(pick.item)) {
+        const top = stackedOn(places, pick.item);
+        return at === 'desk' && (top === null || top === hand)
+          ? { act: 'stack', item: hand, on: pick.item }
+          : { act: 'too-high', item: pick.item };
+      }
       // Another item on the desk: one hand, so say so.
       return { act: 'hint' };
+    }
     case 'drawer':
       return ITEM_STORE[hand] === pick.what
         ? { act: 'put-away', item: hand, to: pick.what }
         : { act: 'wrong-store', item: hand, to: pick.what };
-    case 'desk':
-      return spotFree(hand, pick.x, pick.z, places)
-        ? { act: 'put-down', item: hand, x: pick.x, z: pick.z }
-        : { act: 'no-room' };
+    case 'desk': {
+      if (spotFree(hand, pick.x, pick.z, places)) return { act: 'put-down', item: hand, x: pick.x, z: pick.z };
+      const near = snapSpot(hand, pick.x, pick.z, places);
+      return near ? { act: 'put-down', item: hand, x: near.x, z: near.z } : { act: 'no-room' };
+    }
   }
+}
+
+/** How far a put-down slides, when the spot clicked is taken, to the nearest
+ *  free one (8 cm): a monitor fits in beside another without a pixel-perfect
+ *  click. */
+export const SNAP_REACH = 0.08;
+
+/** The free spot for `item` nearest (x, z) within SNAP_REACH, on the same
+ *  2.5 cm grid every reader uses; null when there is none. */
+function snapSpot(item: DeskItem, x: number, z: number, places: DeskPlaces): { x: number; z: number } | null {
+  let best: { x: number; z: number; d: number } | null = null;
+  for (let i = Math.ceil((x - SNAP_REACH) / SPOT_STEP); i <= Math.floor((x + SNAP_REACH) / SPOT_STEP); i++) {
+    for (let j = Math.ceil((z - SNAP_REACH) / SPOT_STEP); j <= Math.floor((z + SNAP_REACH) / SPOT_STEP); j++) {
+      const sx = Math.round(i * SPOT_STEP * 1000) / 1000;
+      const sz = Math.round(j * SPOT_STEP * 1000) / 1000;
+      const d = (sx - x) ** 2 + (sz - z) ** 2;
+      if (d > SNAP_REACH ** 2 || (best && d >= best.d)) continue;
+      if (spotFree(item, sx, sz, places)) best = { x: sx, z: sz, d };
+    }
+  }
+  return best && { x: best.x, z: best.z };
 }
 
 /** Why an item won't go where it was clicked to go away. */

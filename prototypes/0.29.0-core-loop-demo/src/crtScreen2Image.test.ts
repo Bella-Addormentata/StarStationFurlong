@@ -11,7 +11,7 @@ describe('a photo on the second monitor', () => {
   it('IMAGE is one of the things SHOW steps through, before OFF', () => {
     expect(SCREEN2_MODES).toContain('image');
     expect(SCREEN2_MODES.indexOf('image')).toBe(SCREEN2_MODES.indexOf('off') - 1);
-    setScreen2Mode('clock');
+    setScreen2Mode('radar');
     expect(nextScreen2Mode()).toBe('image');
     expect(nextScreen2Mode()).toBe('off');
   });

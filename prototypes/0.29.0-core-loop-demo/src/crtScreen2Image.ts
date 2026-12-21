@@ -5,7 +5,7 @@
  *
  * IMAGE (crtScreen2.ts) shows one shot from this browser's film roll, the
  * SpacePhone CAMERA's own photos (filmRoll.ts), picked in SETTINGS ▸
- * DISPLAYS. With none picked, or the picked one gone from the roll, it shows
+ * DISPLAYS; each small monitor shows a photo of its own. With none picked, or the picked one gone from the roll, it shows
  * the newest. It is drawn the way the desk draws a picture: levelled and
  * dithered into the screen's amber (deskCamera.ts amberize), fitted whole
  * inside the screen. Like everything a desk's screens show, it is this
@@ -19,7 +19,7 @@ import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import { amberize } from './deskCamera';
 import { listShots, onRollChange, type FilmShot } from './filmRoll';
 import { drawPixelText, pixelTextWidth } from './pixelFont';
-import { screen2ImageId, screen2Mode, subscribeScreen2Mode } from './crtScreen2';
+import { DISPLAYS, displayImageId, displayMode, subscribeDisplays, type Display } from './crtScreen2';
 
 type Box = { w: number; h: number };
 type Fit = { x: number; y: number; w: number; h: number };
@@ -76,52 +76,61 @@ type Held =
   | { state: 'bad'; id: string }
   | { state: 'ready'; id: string; picture: HTMLCanvasElement; fit: Fit };
 
-let held: Held = { state: 'loading' };
-/** While IMAGE follows the pick and the roll: how to stop. */
+/** Each display's picture, and its load's generation: bumped on every new
+ *  load, so a slow one finished late is dropped. */
+const shown = new Map<Display, { held: Held; generation: number }>();
+const slot = (d: Display) => {
+  let s = shown.get(d);
+  if (!s) {
+    s = { held: { state: 'loading' }, generation: 0 };
+    shown.set(d, s);
+  }
+  return s;
+};
+/** While IMAGE follows the picks and the roll: how to stop. */
 let unwatch: (() => void) | null = null;
-/** Bumps on every new load, so a slow one finished late is dropped. */
-let generation = 0;
 
-/** Find the shot to show again (a new pick, or the roll changed); draw it
- *  only if it is another shot than the one already up. */
-function reload(): void {
-  const mine = ++generation;
+/** Find the shot to show on `d` again (a new pick, or the roll changed);
+ *  draw it only if it is another shot than the one already up. */
+function reload(d: Display): void {
+  const at = slot(d);
+  const mine = ++at.generation;
   void (async () => {
     let id = '';
     try {
-      const shot = pickShown(await listShots(), screen2ImageId());
-      if (mine !== generation) return;
+      const shot = pickShown(await listShots(), displayImageId(d));
+      if (mine !== at.generation) return;
       if (!shot) {
-        held = { state: 'empty' };
+        at.held = { state: 'empty' };
         return;
       }
       id = shot.id;
-      if ((held.state === 'ready' || held.state === 'bad') && held.id === id) return;
-      held = { state: 'loading' };
+      if ((at.held.state === 'ready' || at.held.state === 'bad') && at.held.id === id) return;
+      at.held = { state: 'loading' };
       const drawn = await amberShot(shot, BOX);
-      if (mine !== generation) return;
-      held = drawn ? { state: 'ready', id, ...drawn } : { state: 'bad', id };
+      if (mine !== at.generation) return;
+      at.held = drawn ? { state: 'ready', id, ...drawn } : { state: 'bad', id };
     } catch (err) {
       console.warn('[screen2] could not draw the photo', err);
-      if (mine === generation) held = { state: 'bad', id };
+      if (mine === at.generation) at.held = { state: 'bad', id };
     }
   })();
 }
 
-/** Start following the pick and the roll (once, the first time IMAGE paints). */
+/** Start following the picks and the roll (once, the first time IMAGE
+ *  paints anywhere). */
 function watch(): void {
   if (unwatch) return;
-  const offMode = subscribeScreen2Mode(() => {
-    if (screen2Mode() === 'image') reload();
+  const offMode = subscribeDisplays((d) => {
+    if (displayMode(d) === 'image') reload(d);
   });
   const offRoll = onRollChange(() => {
-    if (screen2Mode() === 'image') reload();
+    for (const d of DISPLAYS) if (displayMode(d) === 'image') reload(d);
   });
   unwatch = () => {
     offMode();
     offRoll();
   };
-  reload();
 }
 
 /** What the screen says while there is no picture to show. */
@@ -133,9 +142,11 @@ export function imageWaitText(state: Exclude<Held['state'], 'ready'>): string[] 
   }
 }
 
-/** IMAGE on the second monitor: the photo in amber. */
-export function paintScreen2Image(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
+/** IMAGE on a small monitor: its photo in amber. */
+export function paintScreen2Image(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }, display: Display = 'monitor2'): void {
   watch();
+  if (!shown.has(display)) reload(display);
+  const held = slot(display).held;
   if (held.state === 'ready' && ctx.drawImage) {
     const k = Math.min(rect.w / BOX.w, rect.h / BOX.h);
     const ox = rect.x + Math.floor((rect.w - BOX.w * k) / 2);
@@ -155,6 +166,6 @@ export function paintScreen2Image(ctx: CrtScreenSurface, rect: { x: number; y: n
 export function resetScreen2ImageForTest(): void {
   unwatch?.();
   unwatch = null;
-  held = { state: 'loading' };
-  generation++;
+  for (const s of shown.values()) s.generation++;
+  shown.clear();
 }

@@ -13,12 +13,17 @@
  *    it is and who can change it.
  *  - DISPLAYS, what the desk's other screens show (Dorkmo 2026-12-21:
  *    "Perhaps we need a new computer settings sub menu for Displays, where
- *    we change which apps or images are on the secondary displays"). Each
- *    secondary display is a section; today that is the second monitor
- *    (crtScreen2.ts), with its apps, the photos on this browser's SpacePhone
- *    film roll (crtScreen2Image.ts), and OFF. It is this player's own choice,
- *    kept in the browser; SHOW on the monitor's chin steps through the same
- *    list.
+ *    we change which apps or images are on the secondary displays"). The
+ *    secondary displays are the desk's four small monitors, MONITOR 2 to 5
+ *    (deskItems.ts SMALL_MONITORS; Dorkmo 2026-12-21: "Perhaps we could allow
+ *    for monitors to be stacked. then maybe we can have some flight systems
+ *    focused displays available in the settings. like fuel levels and
+ *    trajectory info etc."). A tab a monitor says where it is and what it
+ *    shows; the picked one lists its apps, the flight displays FUEL,
+ *    TRAJECTORY and RADAR (crtFlightDisplays.ts), the photos on this
+ *    browser's SpacePhone film roll (crtScreen2Image.ts), and OFF. It is this
+ *    player's own choice, kept in the browser; SHOW on a monitor's chin steps
+ *    through the same list.
  * A new option is one entry in SETTINGS_OPTIONS and one page here. The tube
  * in the room shows the page too.
  */
@@ -27,15 +32,19 @@ import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { mayLockDrawers, readDeskPlaces, readDrawerLocked, setDrawerLocked, subscribeDeskGear } from './deskGearDoc';
 import {
+  DISPLAYS,
+  DISPLAY_NUMBER,
   SCREEN2_LABEL,
   SCREEN2_MODES,
-  screen2ImageId,
-  screen2Mode,
-  setScreen2Image,
-  setScreen2Mode,
-  subscribeScreen2Mode,
+  displayImageId,
+  displayMode,
+  setDisplayImage,
+  setDisplayMode,
+  subscribeDisplays,
+  type Display,
   type Screen2Mode,
 } from './crtScreen2';
+import { stackedOn, type DeskPlaces } from './deskItems';
 import { amberShot, pickShown } from './crtScreen2Image';
 import { listShots, onRollChange, shotLabel, type FilmShot } from './filmRoll';
 import { PIXEL_ICONS, drawPixelIcon, drawPixelText, type PixelIconId } from './pixelFont';
@@ -54,19 +63,36 @@ export const SETTINGS_OPTIONS: readonly SettingsOption[] = [
   { id: 'displays', icon: 'displays', label: 'DISPLAYS', blurb: 'What the desk’s other screens show.' },
 ];
 
-/** What each choice for the second monitor puts on it. */
+/** What each choice for a small monitor puts on it. */
 const SCREEN2_SAYS: Record<Screen2Mode, string> = {
   maps: 'THE SOLAR SYSTEM MAP',
   chat: 'THE CONVERSATION LAST OPEN IN CHAT ROOMS',
   call: 'THE FOX ON A CALL, ELSE RECENT CALLS',
   clock: 'A CLOCK AND THE DATE',
+  fuel: 'THE CRAFT’S FUEL TANKS',
+  trajectory: 'THE CRAFT’S ORBIT AND COURSE',
+  radar: 'THE TRAFFIC ROUND THE CRAFT',
   image: 'A PHOTO FROM YOUR SPACEPHONE',
   off: 'NOTHING',
 };
 
-/** The second monitor's apps, as DISPLAYS lists them (OFF closes their
- *  row; IMAGE is a row of photos of its own). */
-export const DISPLAY_APPS: readonly Screen2Mode[] = SCREEN2_MODES.filter((m) => m !== 'image' && m !== 'off');
+/** The flight displays (crtFlightDisplays.ts), a row of their own. */
+export const DISPLAY_FLIGHT: readonly Screen2Mode[] = ['fuel', 'trajectory', 'radar'];
+
+/** The desk's apps, as DISPLAYS lists them (OFF closes their row; the
+ *  flight displays and IMAGE are rows of their own). */
+export const DISPLAY_APPS: readonly Screen2Mode[] = SCREEN2_MODES.filter(
+  (m) => m !== 'image' && m !== 'off' && !DISPLAY_FLIGHT.includes(m),
+);
+
+/** Where a small monitor is, as its tab on DISPLAYS says it. */
+export function displayWhere(places: DeskPlaces, d: Display): string {
+  const p = places[d];
+  if (p.at === 'on') return `ON MONITOR ${DISPLAY_NUMBER[p.on]}`;
+  if (p.at === 'drawer') return 'IN THE DRAWER';
+  const top = stackedOn(places, d);
+  return top ? `ON THE DESK, MONITOR ${DISPLAY_NUMBER[top]} ON IT` : 'ON THE DESK';
+}
 
 /** A photo's thumbnail on the DISPLAYS page. */
 const THUMB = { w: 96, h: 72 };
@@ -128,6 +154,14 @@ const CSS = `
 .crts-shot:hover, .crts-shot:focus-visible { border-color: ${AMBER.hot}; outline: none; }
 .crts-shot.on { border-color: ${AMBER.white}; box-shadow: 0 0 0 2px ${AMBER.hot}; }
 .crts-shot i { color: ${AMBER.mid}; font-style: normal; font-size: 14px; }
+.crts-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.crts-tab { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 10px 8px;
+  background: transparent; border: 2px solid ${AMBER.dim}; color: ${AMBER.hot}; font: inherit; cursor: pointer; text-shadow: inherit; text-align: left; }
+.crts-tab b { color: ${AMBER.white}; font-weight: normal; }
+.crts-tab i { color: ${AMBER.mid}; font-style: normal; font-size: 14px; }
+.crts-tab.away span { color: ${AMBER.mid}; }
+.crts-tab:hover, .crts-tab:focus-visible { border-color: ${AMBER.hot}; outline: none; }
+.crts-tab.on { border-color: ${AMBER.white}; box-shadow: 0 0 0 2px ${AMBER.hot}; }
 `;
 
 function ensureStyles(): void {
@@ -164,7 +198,12 @@ export function paintSettingsOnTube(ctx: CrtScreenSurface, rect: { x: number; y:
   if (shown.page === 'displays') {
     drawPixelIcon(ctx, PIXEL_ICONS.displays, x, y, AMBER.hot, 2);
     drawPixelText(ctx, 'DISPLAYS', x + 40, y + 4, AMBER.white);
-    drawPixelText(ctx, `SCREEN 2: ${SCREEN2_LABEL[screen2Mode()]}`, x + 40, y + 18, AMBER.hot);
+    const places = readDeskPlaces(shown.itemId);
+    DISPLAYS.forEach((d, i) => {
+      const inDrawer = places[d].at === 'drawer';
+      const line = `SCREEN ${DISPLAY_NUMBER[d]}: ${SCREEN2_LABEL[displayMode(d)]}${inDrawer ? ' (DRAWER)' : ''}`;
+      drawPixelText(ctx, line, x + 40, y + 18 + i * 10, inDrawer ? AMBER.mid : AMBER.hot);
+    });
     return;
   }
   SETTINGS_OPTIONS.forEach((o, i) => {
@@ -304,8 +343,28 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     return b;
   };
 
-  /** DISPLAYS: each of the desk's other screens, with what it can show and
-   *  what it shows now marked. Today the second monitor is the one. */
+  /** The small monitor DISPLAYS has open (its tab is marked). */
+  let picked: Display = 'monitor2';
+
+  /** A row of choices on the picked monitor's section. */
+  const modeRow = (label: string, modes: readonly Screen2Mode[], mode: Screen2Mode, withOff: boolean) => {
+    const group = el('div', 'crts-group');
+    const row = el('div', 'crts-modes');
+    for (const m of modes) {
+      const on = m === mode;
+      row.append(button(`crtd-btn${on ? ' on' : ''}`, `${on ? '● ' : '○ '}${SCREEN2_LABEL[m]}`, `mode:${m}`, () => setDisplayMode(picked, m)));
+    }
+    if (withOff) {
+      const off = mode === 'off';
+      row.append(button(`crtd-btn crts-off${off ? ' on' : ''}`, `${off ? '● ' : '○ '}${SCREEN2_LABEL.off}`, 'mode:off', () => setDisplayMode(picked, 'off')));
+    }
+    group.append(el('div', 'crts-label', label), row);
+    return group;
+  };
+
+  /** DISPLAYS: a tab for each of the desk's small monitors, saying where it
+   *  is and what it shows; under them, the picked one's choices, with what it
+   *  shows now marked. */
   const drawDisplays = () => {
     const hadFocus = wrap.contains(document.activeElement);
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.f;
@@ -318,32 +377,42 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     head.append(img, el('div', 'crtd-big', 'DISPLAYS'));
     wrap.append(head);
 
-    // One section a display. Its first line names it and what it shows now
-    // (for a screen reader too: the marked button says it to the eye).
-    const mode = screen2Mode();
+    const places = readDeskPlaces(deps.itemId);
+    const tabs = el('div', 'crts-tabs');
+    tabs.setAttribute('role', 'tablist');
+    for (const d of DISPLAYS) {
+      const on = d === picked;
+      const m = displayMode(d);
+      const where = displayWhere(places, d);
+      const t = button(`crts-tab${on ? ' on' : ''}${places[d].at === 'drawer' ? ' away' : ''}`, '', `tab:${d}`, () => {
+        picked = d;
+        drawDisplays();
+      });
+      t.setAttribute('role', 'tab');
+      t.setAttribute('aria-selected', String(on));
+      t.setAttribute('aria-label', `Monitor ${DISPLAY_NUMBER[d]}, ${where.toLowerCase()}: it shows ${SCREEN2_SAYS[m].toLowerCase()}.`);
+      t.append(el('b', '', `MONITOR ${DISPLAY_NUMBER[d]}`), el('span', '', SCREEN2_LABEL[m]), el('i', '', where));
+      tabs.append(t);
+    }
+    wrap.append(tabs);
+
+    // The picked monitor's section. Its first line names it and what it
+    // shows now (for a screen reader too: the marked button says it to the eye).
+    const mode = displayMode(picked);
     const sec = el('div', 'crts-sec');
-    sec.dataset.display = 'screen2';
-    const onDesk = readDeskPlaces(deps.itemId).monitor2.at === 'desk';
-    const name = el('div', 'crts-sec-h', 'SECOND MONITOR');
+    sec.dataset.display = picked;
+    sec.setAttribute('role', 'tabpanel');
+    const name = el('div', 'crts-sec-h', `MONITOR ${DISPLAY_NUMBER[picked]}`);
     name.title = `It shows ${SCREEN2_SAYS[mode].toLowerCase()}.`;
-    name.setAttribute('aria-label', `Second monitor: it shows ${SCREEN2_SAYS[mode].toLowerCase()}.`);
+    name.setAttribute('aria-label', `Monitor ${DISPLAY_NUMBER[picked]}: it shows ${SCREEN2_SAYS[mode].toLowerCase()}.`);
     sec.append(
       name,
-      el('div', 'crtd-p crtd-dim', onDesk
-        ? 'YOUR CHOICE, ON THIS COMPUTER ONLY. SHOW ON THE MONITOR’S CHIN STEPS THROUGH THESE TOO.'
-        : 'IT IS IN THE DRAWER: DESK ▾ PUTS IT ON THE DESK. YOUR CHOICE IS KEPT FOR WHEN IT IS.'),
+      el('div', 'crtd-p crtd-dim', places[picked].at === 'drawer'
+        ? 'IT IS IN THE DRAWER: DESK ▾ PUTS IT ON THE DESK, OR ON ANOTHER SMALL MONITOR. YOUR CHOICE IS KEPT FOR WHEN IT IS.'
+        : 'YOUR CHOICE, ON THIS COMPUTER ONLY. SHOW ON THE MONITOR’S CHIN STEPS THROUGH THESE TOO.'),
     );
-
-    const appsGroup = el('div', 'crts-group');
-    const apps = el('div', 'crts-modes');
-    for (const m of DISPLAY_APPS) {
-      const on = m === mode;
-      apps.append(button(`crtd-btn${on ? ' on' : ''}`, `${on ? '● ' : '○ '}${SCREEN2_LABEL[m]}`, `mode:${m}`, () => setScreen2Mode(m)));
-    }
-    const off = mode === 'off';
-    apps.append(button(`crtd-btn crts-off${off ? ' on' : ''}`, `${off ? '● ' : '○ '}${SCREEN2_LABEL.off}`, 'mode:off', () => setScreen2Mode('off')));
-    appsGroup.append(el('div', 'crts-label', 'APPS'), apps);
-    sec.append(appsGroup);
+    sec.append(modeRow('APPS', DISPLAY_APPS, mode, true));
+    sec.append(modeRow('FLIGHT · THE CRAFT THIS ROOM IS PART OF', DISPLAY_FLIGHT, mode, false));
 
     const imagesGroup = el('div', 'crts-group');
     imagesGroup.append(el('div', 'crts-label', 'IMAGES · FROM YOUR SPACEPHONE’S PHOTOS'));
@@ -353,11 +422,11 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     } else if (shots.length === 0) {
       imagesGroup.append(el('div', 'crtd-p crtd-dim', 'NO PHOTOS YET. TAKE ONE WITH YOUR SPACEPHONE’S CAMERA AND IT SHOWS UP HERE.'));
     } else {
-      const showing = mode === 'image' ? pickShown(shots, screen2ImageId())?.id : undefined;
+      const showing = mode === 'image' ? pickShown(shots, displayImageId(picked))?.id : undefined;
       const row = el('div', 'crts-shots');
       for (const shot of shots) {
         const on = shot.id === showing;
-        const b = button(`crts-shot${on ? ' on' : ''}`, '', `shot:${shot.id}`, () => setScreen2Image(shot.id));
+        const b = button(`crts-shot${on ? ' on' : ''}`, '', `shot:${shot.id}`, () => setDisplayImage(picked, shot.id));
         b.dataset.shot = shot.id;
         const label = shot.caption ? `${shotLabel(shot)} · ${shot.caption}` : shotLabel(shot);
         b.title = label;
@@ -386,7 +455,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     if (ownerTimer) clearInterval(ownerTimer);
     ownerTimer = null;
     drawDisplays();
-    wrap.querySelector<HTMLElement>('.crts-sec .on, .crts-sec button')?.focus({ preventScroll: true });
+    wrap.querySelector<HTMLElement>('.crts-tab.on')?.focus({ preventScroll: true });
     void readRoll();
   };
 
@@ -394,7 +463,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     if (shown.page === 'lock') drawLock();
     else if (shown.page === 'displays') drawDisplays();
   });
-  const unsubScreen2 = subscribeScreen2Mode(() => {
+  const unsubScreen2 = subscribeDisplays(() => {
     if (shown.page === 'displays') drawDisplays();
   });
   const unsubRoll = onRollChange(() => {

@@ -27,8 +27,11 @@
 import * as THREE from 'three';
 import type { BuildCtx } from './furniture';
 import { readDeskPlaces, readDrawerLocked } from './deskGearDoc';
-import { DESK_ITEMS, ITEM_SHAPE, MONITOR2_SCALE, itemYaw, type DeskItem, type DeskPick, type DeskPlaces } from './deskItems';
-import { paintScreen2, screen2Mode } from './crtScreen2';
+import {
+  DESK_ITEMS, ITEM_SHAPE, MONITOR2_SCALE, SMALL_MONITORS, SMALL_MONITOR_HEIGHT, itemYaw, stackedOn, standsAt,
+  type DeskItem, type DeskPick, type DeskPlaces, type SmallMonitor,
+} from './deskItems';
+import { displayMode, paintScreen2 } from './crtScreen2';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
 import {
   CRT_SCREEN_H,
@@ -117,22 +120,27 @@ const DRAWER_OUT = 0.34;
 /** Where each item lies in the drawer (drawer-local: its front panel's centre). */
 type Slot = { x: number; y: number; z: number; ry: number; rx: number };
 const DRAWER_SLOT: Partial<Record<DeskItem, Slot>> = {
-  // The webcam and the second monitor at the front, where the open drawer
+  // The webcam and the small monitors at the front, where the open drawer
   // shows them; the headphones and the trackball further in.
   webcam: { x: -0.095, y: -0.012, z: -0.03, ry: 0, rx: -Math.PI / 2 },
-  // On its back, its screen up (scaled by DRAWER_SCALE).
-  monitor2: { x: 0.088, y: -0.012, z: -0.012, ry: 0, rx: -Math.PI / 2 },
-  headphones: { x: 0.035, y: -0.064, z: -0.3, ry: Math.PI / 2, rx: 0 },
+  // The small monitors two by two, each on its back, its screen up (scaled
+  // by DRAWER_SCALE).
+  monitor2: { x: 0.11, y: -0.012, z: -0.01, ry: 0, rx: -Math.PI / 2 },
+  monitor3: { x: 0.005, y: -0.012, z: -0.01, ry: 0, rx: -Math.PI / 2 },
+  monitor4: { x: 0.11, y: -0.012, z: -0.1, ry: 0, rx: -Math.PI / 2 },
+  monitor5: { x: 0.005, y: -0.012, z: -0.1, ry: 0, rx: -Math.PI / 2 },
+  headphones: { x: 0.06, y: -0.064, z: -0.315, ry: Math.PI / 2, rx: 0 },
   trackball: { x: -0.095, y: -0.065, z: -0.37, ry: 0, rx: 0 },
 };
 const NO_SLOT: Slot = { x: 0, y: -0.065, z: -0.2, ry: 0, rx: 0 };
 /** Drawn smaller in the drawer than it is (Dorkmo 2026-12-20: "just make it
  *  look smaller than it really is while in the drawer"): its whole scale there. */
-const DRAWER_SCALE: Partial<Record<DeskItem, number>> = { monitor2: 0.24 };
+const DRAWER_SCALE: Partial<Record<DeskItem, number>> = { monitor2: 0.14, monitor3: 0.14, monitor4: 0.14, monitor5: 0.14 };
 
-/** The DESK view (desk-local): over the whole desk and the open drawer. */
-export const CRT_DESK_DRAWER_EYE = { x: -0.05, y: 1.88, z: 1.35 };
-export const CRT_DESK_DRAWER_LOOK = { x: -0.05, y: 0.5, z: 0.08 };
+/** The DESK view (desk-local): over the whole desk and the open drawer, with
+ *  room above for small monitors stacked two high. */
+export const CRT_DESK_DRAWER_EYE = { x: -0.05, y: 2.02, z: 1.62 };
+export const CRT_DESK_DRAWER_LOOK = { x: -0.05, y: 0.62, z: 0.02 };
 
 /** The focus camera: over the shoulder of someone sitting there, the
  *  screen, the keyboard and the dock in view while it eases in and out. */
@@ -164,7 +172,12 @@ const RED_CAP = 0xa8301e;
 
 /** Where the item in the player's hand is shown: over a spot on the desktop
  *  (`ok`: it may go down there), over the open drawer, or nowhere new. */
-export type DeskHand = { at: 'desk'; x: number; z: number; ok: boolean } | { at: 'drawer' } | null;
+export type DeskHand =
+  | { at: 'desk'; x: number; z: number; ok: boolean }
+  /** Over a small monitor it may (`ok`) be stacked on. */
+  | { at: 'on'; on: SmallMonitor; ok: boolean }
+  | { at: 'drawer' }
+  | null;
 
 /** World drives it every frame; the focused desk's UI tells it what is up. */
 export interface CrtDeskHandle {
@@ -190,6 +203,8 @@ export interface CrtDeskHandle {
   toWorld(p: { x: number; y: number; z: number }): THREE.Vector3;
   /** The second monitor's picture (the terminal shows a copy beside the big screen). */
   readonly screen2: HTMLCanvasElement;
+  /** Every small monitor's picture, by monitor. */
+  readonly screens: Readonly<Record<SmallMonitor, HTMLCanvasElement>>;
 }
 
 /** The planet wallpaper (Dorkmo's pixel Earth, ambered), shared by every desk. */
@@ -482,11 +497,15 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   addLight(glow, 0, TUBE_Y - 0.1 - top, 0.55 - MON_Z, 0.22);
   mon.group.add(glow);
 
-  // The second monitor: the same set, smaller, a display of the player's
-  // choosing (crtScreen2.ts). It waits in the drawer until put on the desk.
-  const mon2 = buildMonitor(false);
-  mon2.group.scale.setScalar(MONITOR2_SCALE);
-  attach(mon2.group);
+  // The small monitors: the same set, smaller, each a display of the
+  // player's choosing (crtScreen2.ts). They wait in the drawer until put on
+  // the desk, or on top of one another.
+  const smalls = Object.fromEntries(SMALL_MONITORS.map((k) => {
+    const set = buildMonitor(false);
+    set.group.scale.setScalar(MONITOR2_SCALE);
+    attach(set.group);
+    return [k, set];
+  })) as Record<SmallMonitor, MonitorSet>;
 
   // ── The keyboard (its coiled cable runs off the back) ──
   const kbItem = new THREE.Group();
@@ -527,7 +546,10 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
 
   // ── The switch panel: two red-capped toggles and a dial ──
   const panel = new THREE.Group();
-  panel.position.set(0.68, top, -0.02);
+  // At the front right, by the trackball (deskItems.ts FIXED_ZONES), as in
+  // Dorkmo's picture of the stacked flight displays: the back corners are
+  // for stacks of small monitors.
+  panel.position.set(0.7, top, 0.29);
   panel.rotation.x = 0.35;
   attach(panel);
   const panelBox = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.22), m(GUNMETAL, 0.55, 0.4));
@@ -546,7 +568,8 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   panel.add(dial);
 
   // ── The small things: headphones and the webcam ──
-  const items: Record<DeskItem, THREE.Group> = { monitor: mon.group, keyboard: kbItem, trackball: tb, monitor2: mon2.group } as Record<DeskItem, THREE.Group>;
+  const items: Record<DeskItem, THREE.Group> = { monitor: mon.group, keyboard: kbItem, trackball: tb } as Record<DeskItem, THREE.Group>;
+  for (const k of SMALL_MONITORS) items[k] = smalls[k].group;
 
   // Headphones: a band and two cups, lying flat.
   const hp = new THREE.Group();
@@ -667,25 +690,30 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   clock = crtClock(new Date());
   paint();
 
-  // The second monitor's picture: what this player picked, a few times a
-  // second (ten while they sit at the desk); dark while it is in the drawer.
-  let screen2T = 0;
-  let screen2Dark = false;
+  // Each small monitor's picture: what this player picked for it, a few
+  // times a second (ten while they sit at the desk); dark while it is in
+  // the drawer.
+  const smallT = Object.fromEntries(SMALL_MONITORS.map((k) => [k, { t: 0, dark: false }])) as Record<SmallMonitor, { t: number; dark: boolean }>;
   const paintSecond = (dt: number) => {
-    if (places.monitor2.at !== 'desk' && held !== 'monitor2') {
-      if (!screen2Dark) {
-        paintScreen2(mon2.screenCtx, 'off');
-        mon2.screenTex.needsUpdate = true;
-        screen2Dark = true;
+    const now = new Date();
+    for (const k of SMALL_MONITORS) {
+      const set = smalls[k];
+      const at = smallT[k];
+      if (!standsAt(places, k) && held !== k) {
+        if (!at.dark) {
+          paintScreen2(set.screenCtx, 'off', now, k);
+          set.screenTex.needsUpdate = true;
+          at.dark = true;
+        }
+        continue;
       }
-      return;
+      at.t += dt;
+      if (!at.dark && at.t < (app ? 0.1 : 0.25)) continue;
+      at.t = 0;
+      at.dark = false;
+      paintScreen2(set.screenCtx, displayMode(k), now, k);
+      set.screenTex.needsUpdate = true;
     }
-    screen2T += dt;
-    if (!screen2Dark && screen2T < (app ? 0.1 : 0.25)) return;
-    screen2T = 0;
-    screen2Dark = false;
-    paintScreen2(mon2.screenCtx, screen2Mode());
-    mon2.screenTex.needsUpdate = true;
   };
 
   // The items: on the desktop, in the drawer, or in this player's hand.
@@ -713,7 +741,9 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     for (const kind of DESK_ITEMS) {
       if (kind === held) continue;
       const p = places[kind];
-      if (p.at === 'desk') putOnDesk(kind, p.x, p.z);
+      // On the desk, or on top of the monitor it stands on (its yaw too).
+      const st = standsAt(places, kind);
+      if (st) putOnDesk(kind, st.x, st.z, SMALL_MONITOR_HEIGHT * st.level);
       else putInDrawer(kind);
       // Shut in the drawer, an item needs no drawing.
       items[kind].visible = p.at !== 'drawer' || drawerOut > 0.01;
@@ -795,6 +825,13 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
           frame.position.set(at.x, top + 0.003, at.z);
           frame.rotation.set(0, itemYaw(held, at.x, at.z), 0);
         }
+      } else if (at?.at === 'on') {
+        // Held over the monitor it would stand on, a little above its top
+        // (above the one on it already, when it carries one: not allowed).
+        const st = standsAt(places, at.on);
+        const top = stackedOn(places, at.on);
+        const levels = st ? st.level + 1 + (top && top !== held ? 1 : 0) : 0;
+        if (st) putOnDesk(held, st.x, st.z, SMALL_MONITOR_HEIGHT * levels + 0.04);
       } else if (at?.at === 'drawer') {
         putInDrawer(held, 0.06);
       }
@@ -821,7 +858,8 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       root.updateWorldMatrix(true, false);
       return root.localToWorld(new THREE.Vector3(p.x, p.y, p.z));
     },
-    screen2: mon2.screenCtx.canvas,
+    screen2: smalls.monitor2.screenCtx.canvas,
+    screens: Object.fromEntries(SMALL_MONITORS.map((k) => [k, smalls[k].screenCtx.canvas])) as Record<SmallMonitor, HTMLCanvasElement>,
   };
   mon.tube.userData.crtDesk = handle;
   return handle;

@@ -75,6 +75,7 @@ import {
 import type { CraftLink, CraftModule } from './goggleScene';
 import { drawHud, edgeCaret, inLenses, modeFor } from './goggleHud';
 import type { GoggleHudData, GoggleMode, HudMarks, HudTarget } from './goggleHud';
+import type { FlightTrack } from './crtFlightDisplays';
 
 /** The visor draws the world at this share of the screen's pixels, scaled up
  *  without smoothing: a chunky, low-resolution red screen. The HUD stays
@@ -219,6 +220,39 @@ export function readCockpitFigures(now = Date.now()): GoggleHudData | null {
     const { mode } = readMode(source, now);
     const { here, speed, bearing } = craftMotion(source, now, mode);
     return readFigures(source, here, speed, bearing, now);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 📡 Where the craft is round its planet and the stations and ships about
+ * it, for the desk's TRAJECTORY and RADAR (crtFlightDisplays.ts): positions
+ * in the craft's own frame (radial-out +x, prograde −z), km. Null when the
+ * craft is not round a planet or can't be told.
+ */
+export function readCockpitTraffic(now = Date.now()): FlightTrack | null {
+  try {
+    const source = readFarSource(now);
+    if (source?.mode !== 'planet') return null;
+    const { mode } = readMode(source, now);
+    const { here } = craftMotion(source, now, mode);
+    const planet = planetById(source.planetId);
+    if (!here || !planet) return null;
+    const contacts: FlightTrack['contacts'] = [];
+    const add = (name: string, kind: 'station' | 'ship', at: OrbitPoint) => {
+      const local = toCraftFrame(here, toPlanetFrame(at));
+      const km = Math.hypot(local.x, local.y, local.z);
+      // Itself (or a craft docked at it) is no contact.
+      if (!(km > 0.05) || !Number.isFinite(km)) return;
+      contacts.push({ name, kind, x: local.x, z: local.z, km });
+    };
+    for (const st of source.stations) add(st.record.name, 'station', stationPointNow(st.record, now));
+    for (const ship of source.ships) {
+      const at = ship.plan ? transferPointAt(ship.plan, now) : ship.at?.(now);
+      if (at) add(ship.name, 'ship', at);
+    }
+    return { planet: planet.name, planetRadiusKm: planet.radiusKm, here: { radiusKm: here.radiusKm, angle: here.angle }, contacts };
   } catch {
     return null;
   }
