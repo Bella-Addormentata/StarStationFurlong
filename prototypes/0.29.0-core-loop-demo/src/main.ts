@@ -12646,7 +12646,10 @@ function updateHUDP2P(status: string, color: string) {
 // (the craps felt, an arcade cabinet, the TV), within set limits. The room
 // views keep the wheel unbound. Panels that scroll keep their wheel.
 function liveFirstPersonZoom(): FovZoom | null {
-  if (document.getElementById("spacephone-container")?.classList.contains("active")) return null;
+  // The phone held up over the view keeps the wheel; one in a dock (the
+  // desk terminal draws it on the monitor's glass) is part of the device.
+  const phone = document.getElementById("spacephone-container");
+  if (phone?.classList.contains("active") && !phone.classList.contains("docked")) return null;
   return deviceFocus.getZoom() ?? (isDeviceFocusActive() ? null : multiScaleZoom?.getFirstPersonZoom() ?? null);
 }
 
@@ -12654,7 +12657,13 @@ function zoomTargetOk(target: EventTarget | null): boolean {
   const canvas = window.gameRenderer?.renderer?.domElement ?? null;
   // Under pointer lock the wheel lands on the locked canvas.
   if (document.pointerLockElement && document.pointerLockElement === canvas) return true;
-  return wheelTargetZooms(target instanceof Element ? target : null, canvas, document.getElementById("device-ui-host"));
+  const el = target instanceof Element ? target : null;
+  // The phone docked on the desk's glass in the room (phoneDock.ts marks it
+  // dock-glass) is part of the picture: the wheel over it zooms like the glass
+  // around it, while its own scrolling lists and inputs keep the wheel.
+  const phone = document.getElementById("spacephone-container");
+  if (el && phone?.classList.contains("dock-glass") && phone.contains(el)) return wheelTargetZooms(el, canvas, phone);
+  return wheelTargetZooms(el, canvas, document.getElementById("device-ui-host"));
 }
 
 function setupFirstPersonZoomInput() {

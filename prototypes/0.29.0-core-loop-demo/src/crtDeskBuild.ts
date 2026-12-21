@@ -103,6 +103,8 @@ const TUBE_W = 0.46;
 const TUBE_H = (TUBE_W * CRT_SCREEN_H) / CRT_SCREEN_W;
 const TUBE_Y = MON_Y + 0.04;
 const TUBE_Z = FRAME_FRONT_Z - 0.03;
+/** How far the tube's glass bulges out at its centre. */
+const GLASS_BULGE = 0.025;
 const WIN_W = TUBE_W + 0.024;
 const WIN_H = TUBE_H + 0.024;
 
@@ -142,10 +144,11 @@ const DRAWER_SCALE: Partial<Record<DeskItem, number>> = { monitor2: 0.14, monito
 export const CRT_DESK_DRAWER_EYE = { x: -0.05, y: 2.02, z: 1.62 };
 export const CRT_DESK_DRAWER_LOOK = { x: -0.05, y: 0.62, z: 0.02 };
 
-/** The focus camera: over the shoulder of someone sitting there, the
- *  screen, the keyboard and the dock in view while it eases in and out. */
-export const CRT_DESK_EYE = { x: MON_X - 0.08, y: 1.34, z: 1.0 };
-export const CRT_DESK_ANCHOR = { x: MON_X - 0.06, y: 0.97, z: 0 };
+/** The focus camera: where someone sitting there has their eyes, square to
+ *  the big monitor's glass (the terminal is drawn on it in the room,
+ *  crtGlass.ts), the small monitors either side and the keyboard in view. */
+export const CRT_DESK_EYE = { x: MON_X, y: 1.29, z: 1.1 };
+export const CRT_DESK_ANCHOR = { x: MON_X, y: 1.08, z: 0 };
 
 /** The tube's look: the cabinets' shader on the desk's 256 × 192 picture,
  *  more glow and an amber resting colour. */
@@ -201,6 +204,10 @@ export interface CrtDeskHandle {
   setCameraLive(on: boolean): void;
   /** A desk-local point in the world (for the DESK view's camera). */
   toWorld(p: { x: number; y: number; z: number }): THREE.Vector3;
+  /** 🪟 The big monitor's lit picture in the world: its top left, top right,
+   *  bottom right and bottom left corners, on a plane half way into the
+   *  tube's bulge (the terminal is drawn there in the room, crtGlass.ts). */
+  glassQuad(): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
   /** The second monitor's picture (the terminal shows a copy beside the big screen). */
   readonly screen2: HTMLCanvasElement;
   /** Every small monitor's picture, by monitor. */
@@ -458,7 +465,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     // The tube and its picture.
     const [screenCv, screenCtx] = canvas2d(CRT_SCREEN_W, CRT_SCREEN_H);
     const screenTex = pixelTexture(screenCv);
-    const tube = new THREE.Mesh(crtFaceGeometry(TUBE_W, TUBE_H, 0.025), crtScreenMaterial(screenTex, DESK_CRT_LOOK));
+    const tube = new THREE.Mesh(crtFaceGeometry(TUBE_W, TUBE_H, GLASS_BULGE), crtScreenMaterial(screenTex, DESK_CRT_LOOK));
     tube.position.set(0, TUBE_Y - top, TUBE_Z - MON_Z);
     tube.onBeforeRender = () => crtTick(performance.now() / 1000);
     group.add(tube);
@@ -857,6 +864,14 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     toWorld(p) {
       root.updateWorldMatrix(true, false);
       return root.localToWorld(new THREE.Vector3(p.x, p.y, p.z));
+    },
+    glassQuad() {
+      mon.tube.updateWorldMatrix(true, false);
+      const hw = (TUBE_W * DESK_CRT_LOOK.inset[0]) / 2;
+      const hh = (TUBE_H * DESK_CRT_LOOK.inset[1]) / 2;
+      const z = GLASS_BULGE / 2;
+      const at = (x: number, y: number) => mon.tube.localToWorld(new THREE.Vector3(x, y, z));
+      return [at(-hw, hh), at(hw, hh), at(hw, -hh), at(-hw, -hh)];
     },
     screen2: smalls.monitor2.screenCtx.canvas,
     screens: Object.fromEntries(SMALL_MONITORS.map((k) => [k, smalls[k].screenCtx.canvas])) as Record<SmallMonitor, HTMLCanvasElement>,
