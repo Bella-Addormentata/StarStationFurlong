@@ -59,15 +59,39 @@ import { foxEditorOpen } from './foxEditor';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
-import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
-import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode, subscribeScreen2Mode } from './crtScreen2';
+import { ITEM_NAME, ITEM_STORE, SMALL_MONITORS, deskPress, isSmallMonitor, standsAt, wrongStoreText, type DeskItem, type SmallMonitor } from './deskItems';
+import { DISPLAY_NUMBER, SCREEN2_LABEL, displayMode, nextDisplayMode, registerScreen2Painter, subscribeDisplays } from './crtScreen2';
 import { paintScreen2Image } from './crtScreen2Image';
+import { paintFuelDisplay, paintRadarDisplay, paintTrajectoryDisplay, type FlightTrack } from './crtFlightDisplays';
+import { readCockpitFlight } from './flightGoggles';
+import type { GoggleHudData } from './goggleHud';
 
-// The second monitor can show the map or the chat whatever the big screen is running.
+// The small monitors can show the map or the chat whatever the big screen is running.
 registerScreen2Painter('maps', paintMapsOnTube);
 registerScreen2Painter('chat', paintChatOnTube);
 registerScreen2Painter('call', paintCallOnTube);
 registerScreen2Painter('image', paintScreen2Image);
+
+// ⛽🛰📡 The craft's flight systems (crtFlightDisplays.ts), read as the helm
+// reads them: one look at the sky a quarter second however many monitors
+// show them, the other craft round it only while a RADAR has asked lately.
+let flightRead: { at: number; contacts: boolean; figures: GoggleHudData | null; track: FlightTrack | null } | null = null;
+let radarAskedAt = -Infinity;
+function flightNow(contacts = false): { figures: GoggleHudData | null; track: FlightTrack | null } {
+  const now = Date.now();
+  if (contacts) radarAskedAt = now;
+  const want = now - radarAskedAt < 1000 && now >= radarAskedAt;
+  if (!flightRead || now - flightRead.at > 250 || now < flightRead.at || (want && !flightRead.contacts)) {
+    flightRead = { at: now, contacts: want, ...readCockpitFlight(now, { contacts: want }) };
+  }
+  return flightRead;
+}
+registerScreen2Painter('fuel', (ctx, rect) => paintFuelDisplay(ctx, rect, flightNow().figures));
+registerScreen2Painter('trajectory', (ctx, rect) => {
+  const f = flightNow();
+  paintTrajectoryDisplay(ctx, rect, f.figures, f.track);
+});
+registerScreen2Painter('radar', (ctx, rect) => paintRadarDisplay(ctx, rect, flightNow(true).track));
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -90,6 +114,7 @@ const CSS = `
 .crtd * { box-sizing: border-box; }
 .crtd { --room: 97vw; }
 .crtd.two { --room: calc(97vw - 322px); gap: 22px; }
+.crtd.two.both { --room: calc(97vw - 2 * 262px); }
 .crtd-monitor { position: relative; display: flex; flex-direction: column;
   width: min(var(--room), calc(95vh * 1.45)); height: min(95vh, calc(var(--room) / 1.45));
   padding: 1.6% 2.2% 0; border-radius: 28px 28px 20px 20px;
@@ -176,15 +201,24 @@ const CSS = `
   color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
 .crtd-drawer-btn:hover, .crtd-drawer-btn:focus-visible { border-color: #6b6250; outline: none; }
 .crtd-drawer-btn i { width: 26px; height: 6px; border-radius: 2px; background: #6b6250; box-shadow: inset 0 -2px 0 #4a4436; }
-/* 🖥🖥 The second monitor beside the big screen (crtScreen2.ts), standing on
-   the same desk: its foot level with the big one's. */
-.crtd-side { display: none; flex: none; width: 300px; flex-direction: column; padding: 14px 14px 0;
-  align-self: flex-end; margin-bottom: calc(50vh - min(95vh, calc(var(--room) / 1.45)) / 2);
+/* 🖥🖥 The small monitors beside the big screen (crtScreen2.ts), standing on
+   the same desk, on the side each stands: a column each side, a stacked one
+   above the one it stands on, the column's foot level with the big one's. */
+.crtd-side { display: none; flex: none; flex-direction: column; gap: 12px;
+  align-self: flex-end; margin-bottom: calc(50vh - min(95vh, calc(var(--room) / 1.45)) / 2); }
+.crtd-side.on { display: flex; }
+.crtd-side.left { order: -1; }
+.crtd-side-unit { display: flex; flex-direction: column; width: 300px; padding: 14px 14px 0;
   border-radius: 18px 18px 12px 12px;
   background: linear-gradient(180deg, #e6dcc1 0%, #d8ceb2 55%, #c6bb9d 100%);
   box-shadow: inset 0 3px 0 #f4ecd6, inset 0 -6px 0 #a99e80, inset 4px 0 0 #ddd3b8, inset -4px 0 0 #b9ae90, 0 24px 60px rgba(0,0,0,0.6); }
-.crtd.two .crtd-side { display: flex; }
-.crtd-side.left { order: -1; }
+.crtd.both .crtd-side-unit { width: 240px; padding: 10px 10px 0; }
+.crtd.both .crtd-side-glass canvas { width: 204px; height: 153px; }
+.crtd-side.many .crtd-side-unit { width: 200px; padding: 8px 8px 0; }
+.crtd-side.many .crtd-side-glass canvas { width: 168px; height: 126px; }
+.crtd-side.many .crtd-side-chin { height: 34px; }
+/* A column never runs above the window: past its height it scrolls. */
+.crtd-side.many { max-height: calc(50vh + min(95vh, calc(var(--room) / 1.45)) / 2 - 8px); overflow-y: auto; }
 .crtd-side-glass { position: relative; padding: 8px; border-radius: 20px / 24px; background: #0a0502;
   box-shadow: inset 0 0 0 4px #b3a88a, inset 0 0 0 7px #8f856a, inset 0 0 30px #000; }
 .crtd-side-glass canvas { display: block; width: 256px; height: 192px; margin: 0 auto; image-rendering: pixelated;
@@ -199,6 +233,26 @@ const CSS = `
   color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
 .crtd-show:hover, .crtd-show:focus-visible { border-color: #6b6250; outline: none; }
 .crtd-side-lamp { width: 8px; height: 8px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 6px #ff8a20; }
+/* A narrower window: both columns take the small units; narrower still, the
+   big screen keeps the whole width (SETTINGS ▸ DISPLAYS still picks what
+   each small one shows). A short window: small units, and a column taller
+   than the window scrolls. */
+@media (max-width: 1180px) {
+  .crtd.two.both { --room: calc(97vw - 2 * 222px); }
+  .crtd.both .crtd-side-unit { width: 200px; padding: 8px 8px 0; }
+  .crtd.both .crtd-side-glass canvas { width: 168px; height: 126px; }
+  .crtd.both .crtd-side-chin { height: 34px; }
+}
+@media (max-width: 1000px) {
+  .crtd .crtd-side.on { display: none; }
+  .crtd.two, .crtd.two.both { --room: 97vw; }
+}
+@media (max-height: 700px) {
+  .crtd .crtd-side .crtd-side-unit { width: 200px; padding: 8px 8px 0; }
+  .crtd .crtd-side .crtd-side-glass canvas { width: 168px; height: 126px; }
+  .crtd .crtd-side .crtd-side-chin { height: 34px; }
+  .crtd-side { max-height: calc(50vh + min(95vh, calc(var(--room) / 1.45)) / 2 - 8px); overflow-y: auto; }
+}
 /* 🗄 The DESK view: the room's own 3D desk, the drawer open, a pointer layer over it. */
 .crtd.drawer-view { visibility: hidden; }
 .crtd-capture { position: absolute; inset: 0; pointer-events: auto; background: transparent; touch-action: none; }
@@ -595,9 +649,19 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (!h || !capture || !aim(e)) return;
     const at = h.pick(ray);
     if (held) {
+      const places = readDeskPlaces(deps.itemId);
       if (at?.what === 'desk') {
-        const verdict = deskPress(held, at, readDeskPlaces(deps.itemId));
-        h.setHand({ at: 'desk', x: at.x, z: at.z, ok: verdict.act === 'put-down' });
+        const verdict = deskPress(held, at, places);
+        // Where it would go: the spot under the pointer, or the free one it slides to.
+        if (verdict.act === 'put-down') h.setHand({ at: 'desk', x: verdict.x, z: verdict.z, ok: true });
+        else h.setHand({ at: 'desk', x: at.x, z: at.z, ok: false });
+      } else if (at?.what === 'item' && isSmallMonitor(held) && isSmallMonitor(at.item) && at.item !== held && places[at.item].at !== 'drawer') {
+        // A small monitor over another: held above it, to stack.
+        const verdict = deskPress(held, at, places);
+        const base = verdict.act === 'stack' ? verdict.on : places[at.item].at === 'on' ? (places[at.item] as { on: SmallMonitor }).on : at.item;
+        h.setHand({ at: 'on', on: base, ok: verdict.act === 'stack' });
+        capture.style.cursor = verdict.act === 'stack' ? 'grabbing' : 'not-allowed';
+        return;
       } else if (at?.what === 'drawer' || (at?.what === 'item' && at.item !== held && readDeskPlaces(deps.itemId)[at.item].at === 'drawer')) {
         // Over the drawer, or over something lying in it (the same click).
         h.setHand({ at: 'drawer' });
@@ -633,7 +697,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   /** Where the item in hand can go. */
   const whereTo = (item: DeskItem): string => {
     if (ITEM_STORE[item] !== 'drawer') return 'CLICK A FREE SPOT ON THE DESK.';
-    return mayUseDrawer(deps.itemId) ? 'CLICK A FREE SPOT ON THE DESK, OR THE OPEN DRAWER.' : 'CLICK A FREE SPOT ON THE DESK. THE DRAWER IS LOCKED.';
+    const spot = isSmallMonitor(item) ? 'A FREE SPOT ON THE DESK, ANOTHER SMALL MONITOR TO STACK IT ON' : 'A FREE SPOT ON THE DESK';
+    return mayUseDrawer(deps.itemId) ? `CLICK ${spot}, OR THE OPEN DRAWER.` : `CLICK ${spot}. THE DRAWER IS LOCKED.`;
   };
   /** The drawer open in this view when this player may use it (the owner
    *  locks it in SETTINGS ▸ LOCK; the room can change hands meanwhile). */
@@ -652,8 +717,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   const onDeskText = (item: DeskItem): string =>
     item === 'webcam'
       ? 'WEBCAM ON THE DESK: VIDEO CHAT CAN SEE YOU.'
-      : item === 'monitor2'
-        ? 'SECOND MONITOR ON THE DESK: SHOW ON ITS CHIN PICKS WHAT IT SHOWS.'
+      : isSmallMonitor(item)
+        ? `${ITEM_NAME[item]} ON THE DESK: SHOW ON ITS CHIN, OR SETTINGS ▸ DISPLAYS, PICKS WHAT IT SHOWS.`
         : `${ITEM_NAME[item]} ON THE DESK.`;
 
   const onDown = (e: PointerEvent) => {
@@ -698,6 +763,19 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         say(press.act === 'put-away' ? `${name} PUT AWAY IN THE DRAWER.` : onDeskText(press.item));
         break;
       }
+      case 'stack': {
+        const why = setDeskPlace(deps.itemId, press.item, { at: 'on', on: press.on });
+        take(null);
+        say(why ? `${why.toUpperCase()} PUT BACK WHERE IT WAS.` : `${ITEM_NAME[press.item]} STACKED ON ${ITEM_NAME[press.on]}.`);
+        if (why) return;
+        break;
+      }
+      case 'too-high':
+        say('TWO HIGH IS AS HIGH AS THEY GO: PICK A MONITOR WITH NOTHING ON IT.');
+        break;
+      case 'top-first':
+        say(`TAKE ${ITEM_NAME[press.top]} OFF THE TOP FIRST.`);
+        break;
       case 'no-room':
         say('NO ROOM THERE: IT WOULD STAND ON SOMETHING OR HANG OFF THE EDGE.');
         break;
@@ -776,26 +854,81 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     }
   }
 
-  /** The second monitor beside the big screen while it stands on the desk,
-   *  on the side it stands. */
+  /** One small monitor beside the big screen: its picture and its SHOW. */
+  function sideUnit(k: SmallMonitor): SideUnit {
+    const have = sideUnits.get(k);
+    if (have) return have;
+    const unit = el('div', 'crtd-side-unit');
+    unit.dataset.monitor = k;
+    unit.setAttribute('aria-label', ITEM_NAME[k].toLowerCase().replace(/^m/, 'M'));
+    const glassEl = el('div', 'crtd-side-glass');
+    const canvas = el('canvas');
+    canvas.width = CRT_SCREEN_W;
+    canvas.height = CRT_SCREEN_H;
+    const ctx = canvas.getContext('2d');
+    if (ctx) ctx.imageSmoothingEnabled = false;
+    glassEl.append(canvas);
+    const chinEl = el('div', 'crtd-side-chin');
+    chinEl.append(el('div', 'crtd-knob'), el('div', 'crtd-knob'));
+    const show = el('button', 'crtd-show');
+    show.type = 'button';
+    show.title = `What screen ${DISPLAY_NUMBER[k]} shows: an app, the clock, the flight systems, a photo, or nothing`;
+    const label = el('span');
+    show.append(label);
+    // SHOW steps through what it shows; SETTINGS ▸ DISPLAYS picks it too,
+    // and either way the label and the copy follow.
+    show.addEventListener('click', () => nextDisplayMode(k));
+    chinEl.append(show, el('span', 'crtd-side-lamp'));
+    unit.append(glassEl, chinEl);
+    const made = { unit, ctx, label, show };
+    sideUnits.set(k, made);
+    return made;
+  }
+
+  /** The small monitors beside the big screen while they stand on the desk:
+   *  a column on each side they stand, each stack top first. */
   function renderSide(): void {
-    if (!root || !side) return;
+    if (!root || !sideL || !sideR) return;
     const p = readDeskPlaces(deps.itemId);
-    const m2 = p.monitor2;
-    const m1 = p.monitor;
-    const on = m2.at === 'desk';
-    const was = root.classList.contains('two');
+    const mainX = p.monitor.at === 'desk' ? p.monitor.x : 0;
+    const standing = SMALL_MONITORS.map((k) => ({ k, at: standsAt(p, k) })).filter((m): m is { k: SmallMonitor; at: NonNullable<typeof m.at> } => m.at !== null);
+    // Farther out first, so each column reads as the desk does; a stack's top above its base.
+    const left = standing.filter((m) => m.at.x < mainX).sort((a, b) => a.at.x - b.at.x || b.at.level - a.at.level);
+    const right = standing.filter((m) => m.at.x >= mainX).sort((a, b) => b.at.x - a.at.x || b.at.level - a.at.level);
+    for (const [k, u] of sideUnits) {
+      if (!standing.some((m) => m.k === k)) {
+        u.unit.remove();
+        sideUnits.delete(k);
+      }
+    }
+    for (const [col, list] of [[sideL, left], [sideR, right]] as const) {
+      col.classList.toggle('on', list.length > 0);
+      col.classList.toggle('many', list.length > 2);
+      // Only when the column changes: replacing it all would take the
+      // keyboard's focus off a SHOW that was just pressed.
+      const want = list.map((m) => sideUnit(m.k).unit);
+      if (want.length !== col.children.length || want.some((u, i) => col.children[i] !== u)) col.replaceChildren(...want);
+    }
+    for (const m of standing) {
+      const u = sideUnit(m.k);
+      const says = SCREEN2_LABEL[displayMode(m.k)];
+      u.label.textContent = `SHOW ▸ ${says}`;
+      // Its name starts with what it says and adds which monitor, so two on
+      // the same picture differ and speech input still finds it.
+      u.show.setAttribute('aria-label', `SHOW ▸ ${says}, screen ${DISPLAY_NUMBER[m.k]}`);
+    }
+    const on = standing.length > 0;
+    const was = `${root.classList.contains('two')}|${root.classList.contains('both')}`;
     root.classList.toggle('two', on);
-    side.classList.toggle('left', on && m2.at === 'desk' && m1.at === 'desk' && m2.x < m1.x);
-    if (showLabel) showLabel.textContent = `SHOW ▸ ${SCREEN2_LABEL[screen2Mode()]}`;
+    root.classList.toggle('both', left.length > 0 && right.length > 0);
     if (on) copySide();
     // The big screen just grew or shrank: the docked phone follows its window.
-    if (was !== on && docked) placeDockedPhone();
+    if (was !== `${root.classList.contains('two')}|${root.classList.contains('both')}` && docked) placeDockedPhone();
   }
   function copySide(): void {
-    const src = deps.handle?.screen2;
-    if (!sideCtx || !src) return;
-    sideCtx.drawImage(src, 0, 0);
+    const screens = deps.handle?.screens;
+    if (!screens) return;
+    for (const [k, u] of sideUnits) u.ctx?.drawImage(screens[k], 0, 0);
   }
 
   const onResize = () => placeDockedPhone();
@@ -815,10 +948,12 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   /** SETTINGS, while it is up, and the bar's gear that opens it. */
   let settingsApp: CrtSettingsApp | null = null;
   let gearBtn: HTMLButtonElement | null = null;
-  /** The second monitor beside the big screen, its picture, and SHOW's label. */
-  let side: HTMLDivElement | null = null;
-  let sideCtx: CanvasRenderingContext2D | null = null;
-  let showLabel: HTMLSpanElement | null = null;
+  /** The small monitors beside the big screen: a column each side, and each
+   *  monitor's picture and SHOW. */
+  type SideUnit = { unit: HTMLDivElement; ctx: CanvasRenderingContext2D | null; label: HTMLSpanElement; show: HTMLButtonElement };
+  let sideL: HTMLDivElement | null = null;
+  let sideR: HTMLDivElement | null = null;
+  const sideUnits = new Map<SmallMonitor, SideUnit>();
   let unScreen2: (() => void) | null = null;
   /** The chin's DESK button. */
   let drawerBtn: HTMLButtonElement | null = null;
@@ -940,29 +1075,12 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       monitor.append(glass, chin);
       root.append(monitor);
 
-      side = el('div', 'crtd-side');
-      side.setAttribute('aria-label', 'Second monitor');
-      const sideGlass = el('div', 'crtd-side-glass');
-      const sideCanvas = el('canvas');
-      sideCanvas.width = CRT_SCREEN_W;
-      sideCanvas.height = CRT_SCREEN_H;
-      sideCtx = sideCanvas.getContext('2d');
-      if (sideCtx) sideCtx.imageSmoothingEnabled = false;
-      sideGlass.append(sideCanvas);
-      const sideChin = el('div', 'crtd-side-chin');
-      sideChin.append(el('div', 'crtd-knob'), el('div', 'crtd-knob'));
-      const show = el('button', 'crtd-show');
-      show.type = 'button';
-      show.title = 'What the second monitor shows: the map, the chat, a call, the clock, a photo, or nothing';
-      showLabel = el('span');
-      show.append(showLabel);
-      // SHOW steps through what it shows; SETTINGS ▸ DISPLAYS picks it too,
-      // and either way the label and the copy follow.
-      show.addEventListener('click', () => nextScreen2Mode());
-      unScreen2 = subscribeScreen2Mode(() => renderSide());
-      sideChin.append(show, el('span', 'crtd-side-lamp'));
-      side.append(sideGlass, sideChin);
-      root.append(side);
+      sideL = el('div', 'crtd-side left');
+      sideL.setAttribute('aria-label', 'Small monitors left of the screen');
+      sideR = el('div', 'crtd-side');
+      sideR.setAttribute('aria-label', 'Small monitors right of the screen');
+      unScreen2 = subscribeDisplays(() => renderSide());
+      root.append(sideL, sideR);
       host.appendChild(root);
       mountHost = host;
       document.body.classList.add('crt-desk-open');
@@ -1012,9 +1130,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       unpark = null;
       content = null;
       mountHost = null;
-      side = null;
-      sideCtx = null;
-      showLabel = null;
+      sideL = null;
+      sideR = null;
+      sideUnits.clear();
       railBtns.clear();
       gearBtn = null;
       unScreen2?.();
@@ -1030,7 +1148,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       }
       // The monitor eases with the window; keep the phone on its slot.
       if (docked) placeDockedPhone();
-      // The second monitor's picture, as the desk's tube paints it.
+      // The small monitors' pictures, as the desk's tubes paint them.
       if (root?.classList.contains('two')) copySide();
     },
   };

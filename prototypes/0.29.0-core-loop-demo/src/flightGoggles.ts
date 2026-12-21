@@ -75,6 +75,7 @@ import {
 import type { CraftLink, CraftModule } from './goggleScene';
 import { drawHud, edgeCaret, inLenses, modeFor } from './goggleHud';
 import type { GoggleHudData, GoggleMode, HudMarks, HudTarget } from './goggleHud';
+import type { FlightTrack } from './crtFlightDisplays';
 
 /** The visor draws the world at this share of the screen's pixels, scaled up
  *  without smoothing: a chunky, low-resolution red screen. The HUD stays
@@ -222,6 +223,66 @@ export function readCockpitFigures(now = Date.now()): GoggleHudData | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * 📡 Where the craft is round its planet and the stations and ships about
+ * it, for the desk's TRAJECTORY and RADAR (crtFlightDisplays.ts): positions
+ * in the craft's own frame (radial-out +x, prograde −z), km. Null when the
+ * craft is not round a planet or can't be told.
+ */
+export function readCockpitTraffic(now = Date.now()): FlightTrack | null {
+  return readCockpitFlight(now).track;
+}
+
+/**
+ * 🖥 The figures and the traffic from one look at the sky (the desk's
+ * monitors read both every quarter second). Without `contacts`, the track
+ * has the craft's own place only (TRAJECTORY needs no more).
+ */
+export function readCockpitFlight(now = Date.now(), opts: { contacts?: boolean } = {}): { figures: GoggleHudData | null; track: FlightTrack | null } {
+  let source: FarSource;
+  let here: OrbitPoint | null;
+  let figures: GoggleHudData | null = null;
+  try {
+    source = readFarSource(now);
+    const { mode } = readMode(source, now);
+    const motion = craftMotion(source, now, mode);
+    here = motion.here;
+    figures = readFigures(source, here, motion.speed, motion.bearing, now);
+  } catch {
+    return { figures, track: null };
+  }
+  let track: FlightTrack | null = null;
+  try {
+    track = trafficOf(source, here, now, opts.contacts !== false);
+  } catch {
+    track = null;
+  }
+  return { figures, track };
+}
+
+function trafficOf(source: FarSource, here: OrbitPoint | null, now: number, withContacts: boolean): FlightTrack | null {
+  if (source?.mode !== 'planet') return null;
+  const planet = planetById(source.planetId);
+  if (!here || !planet) return null;
+  const contacts: FlightTrack['contacts'] = [];
+  const add = (name: string, kind: 'station' | 'ship', at: OrbitPoint) => {
+    const local = toCraftFrame(here, toPlanetFrame(at));
+    const km = Math.hypot(local.x, local.y, local.z);
+    // The far source leaves out the craft itself (its station, its room),
+    // so a contact however near is another one: only a bad figure is none.
+    if (!Number.isFinite(km) || km < 0) return;
+    contacts.push({ name, kind, x: local.x, z: local.z, km });
+  };
+  if (withContacts) {
+    for (const st of source.stations) add(st.record.name, 'station', stationPointNow(st.record, now));
+    for (const ship of source.ships) {
+      const at = ship.plan ? transferPointAt(ship.plan, now) : ship.at?.(now);
+      if (at) add(ship.name, 'ship', at);
+    }
+  }
+  return { planet: planet.name, planetRadiusKm: planet.radiusKm, here: { radiusKm: here.radiusKm, angle: here.angle }, contacts };
 }
 
 /** Everything the HUD shows apart from the screen marks. */

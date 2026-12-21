@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  RADAR_RANGES,
+  radarTagX,
+  orbitRingPx,
+  paintFuelDisplay,
+  paintRadarDisplay,
+  paintTrajectoryDisplay,
+  radarRange,
+  tankShares,
+  type FlightTrack,
+} from './crtFlightDisplays';
+import {
+  DISPLAYS,
+  DISPLAY_DEFAULT,
+  SCREEN2_MODES,
+  displayImageId,
+  displayMode,
+  nextDisplayMode,
+  paintScreen2,
+  registerScreen2Painter,
+  resetScreen2ForTest,
+  screen2Mode,
+  setDisplayImage,
+  setDisplayMode,
+  subscribeDisplays,
+  type Display,
+} from './crtScreen2';
+import { DISPLAY_APPS, DISPLAY_FLIGHT, displayWhere } from './crtSettingsApp';
+import { DEFAULT_PLACES, type DeskPlaces } from './deskItems';
+import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W } from './crtDeskScreen';
+import type { GoggleHudData } from './goggleHud';
+
+/** A small monitor's picture, under its bar (crtScreen2.ts). */
+const RECT = { x: 2, y: 13, w: 252, h: 177 };
+
+function recorder() {
+  const rects: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
+  const surface = {
+    fillStyle: '' as string | CanvasGradient | CanvasPattern,
+    globalAlpha: 1,
+    fillRect(x: number, y: number, w: number, h: number) { rects.push({ x, y, w, h, fill: String(this.fillStyle) }); },
+  };
+  return { surface, rects };
+}
+
+function expectInside(rects: ReturnType<typeof recorder>['rects'], r = RECT): void {
+  for (const p of rects) {
+    expect(p.x).toBeGreaterThanOrEqual(r.x);
+    expect(p.y).toBeGreaterThanOrEqual(r.y);
+    expect(p.x + p.w).toBeLessThanOrEqual(r.x + r.w);
+    expect(p.y + p.h).toBeLessThanOrEqual(r.y + r.h);
+  }
+}
+
+const figures = (over: Partial<GoggleHudData> = {}): GoggleHudData => ({
+  craft: 'FERRY OF THE LONG WAY ROUND THE OUTER STATIONS',
+  mode: 'transfer',
+  planet: 'MARS',
+  altitudeKm: 412.5,
+  speedKms: 3.38,
+  headingDeg: 271,
+  periodS: 7020,
+  fuel: 140,
+  capacity: 300,
+  tanks: 3,
+  engines: 2,
+  trim: { dRadiusKm: 1.25, dPhaseDeg: -0.4 },
+  burn: 'RAISE',
+  free: { zone: 'approach', relSpeedKms: 0.21, capKms: 0.5, nearest: 'STATION WITH A VERY LONG NAME INDEED', parked: false, stick: true },
+  flight: { to: 'STATION WITH A VERY LONG NAME INDEED', phase: 'fly', wait: 0, remaining: 640, pct: 0.37 },
+  note: 'A MOVE IS UNDER WAY ROUND THE PLANET TO THE NEXT SLOT',
+  plan: { title: 'THE MORNING RUN', to: 'STATION 2' },
+  ...over,
+});
+
+const track = (over: Partial<FlightTrack> = {}): FlightTrack => ({
+  planet: 'MARS',
+  planetRadiusKm: 3390,
+  here: { radiusKm: 3802.5, angle: 1.2 },
+  contacts: [
+    { name: 'STATION WITH A VERY LONG NAME INDEED', kind: 'station', x: 3, z: -4, km: 5 },
+    { name: 'FERRY', kind: 'ship', x: -30, z: 10, km: Math.hypot(30, 10) },
+    { name: 'TUG', kind: 'ship', x: 0.5, z: 0.2, km: Math.hypot(0.5, 0.2) },
+    { name: 'FAR', kind: 'station', x: 2000, z: 0, km: 2000 },
+  ],
+  ...over,
+});
+
+describe('the flight displays', () => {
+  it('fills the tanks in order', () => {
+    expect(tankShares(150, 3, 100)).toEqual([1, 0.5, 0]);
+    expect(tankShares(400, 3, 100)).toEqual([1, 1, 1]);
+    expect(tankShares(-5, 2, 100)).toEqual([0, 0]);
+    expect(tankShares(Number.NaN, 2, 100)).toEqual([0, 0]);
+    expect(tankShares(50, 0, 100)).toEqual([]);
+  });
+
+  it("the radar's range holds the three nearest, with a little room", () => {
+    expect(radarRange([])).toBe(50);
+    expect(radarRange([0.5])).toBe(1);
+    expect(radarRange([0.9])).toBe(2);
+    expect(radarRange([3, 1, 2, 900])).toBe(5);
+    expect(radarRange([Number.NaN, -1, 8])).toBe(10);
+    expect(radarRange([9e9])).toBe(RADAR_RANGES[RADAR_RANGES.length - 1]);
+    // Up to across the highest orbit slots: a station on Sovereign II's
+    // slot 15 seen from slot 0 is over 185,000 km away.
+    expect(radarRange([60000])).toBe(100000);
+    expect(radarRange([185000])).toBe(500000);
+    expect(RADAR_RANGES[RADAR_RANGES.length - 1]).toBeGreaterThanOrEqual(2 * 192000);
+  });
+
+  it("a contact's name stays on the scope, clear of the list beside it", () => {
+    expect(radarTagX(100, 30, 200)).toBe(104);
+    // Near the right edge: left of the mark.
+    expect(radarTagX(180, 30, 200)).toBe(146);
+    expect(radarTagX(180, 30, 200) + 30).toBeLessThanOrEqual(200);
+  });
+
+  it("on a transfer TRAJECTORY draws no arrow along the ring", () => {
+    const now = Date.UTC(2026, 11, 21, 2, 0, 0);
+    // The arrow is the only hot amber on the plot (the figures start right
+    // of it, the transfer's progress bar runs along the foot under it).
+    const hotOnPlot = (mode: GoggleHudData['mode']) => {
+      const r = recorder();
+      paintTrajectoryDisplay(r.surface, RECT, figures({ mode }), track(), now);
+      return r.rects.filter((p) => p.fill === AMBER.hot && p.x < RECT.x + 4 + 124 && p.y < RECT.y + RECT.h - 10).length;
+    };
+    expect(hotOnPlot('orbit')).toBeGreaterThan(5);
+    expect(hotOnPlot('transfer')).toBe(0);
+  });
+
+  it("the craft's ring sits clear of the planet and inside the room it has", () => {
+    const low = orbitRingPx(200, 30, 80);
+    const high = orbitRingPx(36000, 30, 80);
+    expect(low).toBeGreaterThan(30);
+    expect(high).toBeGreaterThan(low);
+    expect(high).toBeLessThanOrEqual(80);
+    expect(orbitRingPx(1e9, 30, 80)).toBeLessThanOrEqual(80);
+    expect(orbitRingPx(Number.NaN, 30, 80)).toBe(35);
+  });
+
+  it('paints inside the picture, with figures, with none, and with no tanks', () => {
+    const now = Date.UTC(2026, 11, 21, 2, 0, 0);
+    for (const d of [figures(), figures({ fuel: 5, burn: null, free: null, flight: null, plan: null, note: null, trim: null }), figures({ tanks: 9, fuel: 450, capacity: 900 }), figures({ tanks: 0, fuel: 0, capacity: 0 }), null]) {
+      for (const t of [now, now + 500]) {
+        const fuel = recorder();
+        paintFuelDisplay(fuel.surface, RECT, d, t);
+        expectInside(fuel.rects);
+        expect(fuel.rects.length).toBeGreaterThan(10);
+        const traj = recorder();
+        paintTrajectoryDisplay(traj.surface, RECT, d, d ? track() : null, t);
+        expectInside(traj.rects);
+        expect(traj.rects.length).toBeGreaterThan(10);
+      }
+    }
+    for (const t of [track(), track({ contacts: [] }), track({ planet: null }), null]) {
+      const radar = recorder();
+      paintRadarDisplay(radar.surface, RECT, t, now);
+      expectInside(radar.rects);
+      expect(radar.rects.length).toBeGreaterThan(10);
+    }
+  });
+
+  it('FUEL shows less in a tank with less in it', () => {
+    const lit = (fuel: number) => {
+      const r = recorder();
+      paintFuelDisplay(r.surface, RECT, figures({ fuel, burn: null }), 0);
+      return r.rects.reduce((n, p) => n + p.w * p.h, 0);
+    };
+    expect(lit(300)).toBeGreaterThan(lit(60));
+  });
+});
+
+describe('each small monitor shows its own thing', () => {
+  afterEach(() => {
+    resetScreen2ForTest();
+    vi.unstubAllGlobals();
+  });
+
+  it('the second monitor the map, as it always did; the new ones the flight systems', () => {
+    expect(DISPLAYS).toEqual(['monitor2', 'monitor3', 'monitor4', 'monitor5']);
+    expect(DISPLAYS.map((d) => displayMode(d))).toEqual(['maps', 'fuel', 'trajectory', 'radar']);
+    expect(screen2Mode()).toBe('maps');
+  });
+
+  it('a pick on one leaves the others, and listeners hear which', () => {
+    const heard: Display[] = [];
+    const off = subscribeDisplays((d) => heard.push(d));
+    setDisplayMode('monitor4', 'clock');
+    expect(displayMode('monitor4')).toBe('clock');
+    expect(displayMode('monitor3')).toBe('fuel');
+    expect(nextDisplayMode('monitor3')).toBe('trajectory');
+    expect(heard).toEqual(['monitor4', 'monitor3']);
+    // Not a display, or not a choice: ignored.
+    setDisplayMode('monitor9' as Display, 'clock');
+    setDisplayMode('monitor5', 'tv' as never);
+    expect(displayMode('monitor5')).toBe('radar');
+    expect(heard).toHaveLength(2);
+    off();
+    setDisplayMode('monitor5', 'off');
+    expect(heard).toHaveLength(2);
+  });
+
+  it('each keeps its own photo', () => {
+    setDisplayImage('monitor3', 'shot-a');
+    setDisplayImage('monitor5', 'shot-b');
+    expect(displayImageId('monitor2')).toBeNull();
+    expect(displayImageId('monitor3')).toBe('shot-a');
+    expect(displayImageId('monitor5')).toBe('shot-b');
+    expect(displayMode('monitor3')).toBe('image');
+    expect(displayMode('monitor4')).toBe(DISPLAY_DEFAULT.monitor4);
+  });
+
+  it('kept in the browser, the second monitor under the keys it always had', () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+    });
+    setDisplayMode('monitor2', 'clock');
+    setDisplayImage('monitor4', 'shot-c');
+    expect(kept.get('ssf-desk-screen2')).toBe('clock');
+    expect(kept.get('ssf-desk-screen4')).toBe('image');
+    expect(kept.get('ssf-desk-screen4-image')).toBe('shot-c');
+    // A new visit reads them back; a bad value is the default.
+    resetScreen2ForTest();
+    kept.set('ssf-desk-screen5', 'tv');
+    expect(displayMode('monitor2')).toBe('clock');
+    expect(displayMode('monitor4')).toBe('image');
+    expect(displayImageId('monitor4')).toBe('shot-c');
+    expect(displayMode('monitor5')).toBe('radar');
+  });
+
+  it("names its screen on the bar and tells its painter which monitor it is", () => {
+    let got: Display | null = null;
+    registerScreen2Painter('radar', (_ctx, _rect, d) => { got = d; });
+    const r = recorder();
+    paintScreen2(r.surface, 'radar', new Date(2026, 11, 21), 'monitor4');
+    expect(got).toBe('monitor4');
+    for (const p of r.rects) {
+      expect(p.x + p.w).toBeLessThanOrEqual(CRT_SCREEN_W);
+      expect(p.y + p.h).toBeLessThanOrEqual(CRT_SCREEN_H);
+    }
+  });
+
+  it('DISPLAYS lists the apps, then the flight displays, then the photos', () => {
+    expect(DISPLAY_APPS).toEqual(['maps', 'chat', 'call', 'clock']);
+    expect(DISPLAY_FLIGHT).toEqual(['fuel', 'trajectory', 'radar']);
+    // Every choice is on the page somewhere (IMAGE as the photos, OFF on the apps' row).
+    for (const m of SCREEN2_MODES) expect([...DISPLAY_APPS, ...DISPLAY_FLIGHT, 'image', 'off']).toContain(m);
+  });
+
+  it("each monitor's tab says where it is", () => {
+    const places: DeskPlaces = {
+      ...DEFAULT_PLACES,
+      monitor2: { at: 'desk', x: -0.6, z: -0.15 },
+      monitor3: { at: 'on', on: 'monitor2' },
+      monitor4: { at: 'desk', x: 0.64, z: -0.15 },
+    };
+    expect(displayWhere(places, 'monitor2')).toBe('ON THE DESK, MONITOR 3 ON IT');
+    expect(displayWhere(places, 'monitor3')).toBe('ON MONITOR 2');
+    expect(displayWhere(places, 'monitor4')).toBe('ON THE DESK');
+    expect(displayWhere(places, 'monitor5')).toBe('IN THE DRAWER');
+  });
+});

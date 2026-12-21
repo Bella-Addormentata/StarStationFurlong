@@ -5,6 +5,8 @@ import {
   DESK_ITEMS,
   FIXED_ZONES,
   ITEM_SHAPE,
+  SMALL_MONITOR_HEIGHT,
+  SNAP_REACH,
   boxCorners,
   deskPress,
   itemYaw,
@@ -12,6 +14,8 @@ import {
   placeFits,
   settlePlaces,
   spotFree,
+  stackedOn,
+  standsAt,
   webcamFacing,
   wrongStoreText,
   type DeskPlaces,
@@ -55,17 +59,20 @@ describe('desk items: where they can go', () => {
     expect(spotFree('webcam', 0.0, 0.25, places())).toBe(false); // keyboard
     expect(spotFree('webcam', 0.46, 0.25, places())).toBe(false); // trackball
     expect(spotFree('webcam', -0.44, 0.12, places())).toBe(false); // phone dock
-    expect(spotFree('webcam', 0.68, -0.02, places())).toBe(false); // switch panel
+    expect(spotFree('webcam', 0.7, 0.29, places())).toBe(false); // switch panel, at the front right
     // Once the monitor is moved, its old spot is free.
     expect(spotFree('webcam', 0.05, -0.15, places({ monitor: { at: 'desk', x: -0.5, z: -0.15 } }))).toBe(true);
   });
 
   it('the monitors take their whole box, turned to the seat', () => {
-    // Off the back, beside the switch panel.
-    expect(spotFree('monitor2', 0.55, -0.2, places())).toBe(false);
-    // Left of the monitor, once the headphones are away.
-    expect(spotFree('monitor2', -0.6, -0.15, places({ headphones: { at: 'drawer' } }))).toBe(true);
-    expect(spotFree('monitor2', -0.6, -0.15, places())).toBe(false);
+    // Against the monitor's side.
+    expect(spotFree('monitor2', 0.5, -0.2, places())).toBe(false);
+    // Both back corners take a small monitor, as in Dorkmo's picture: the
+    // switch panel and the headphones are at the front.
+    expect(spotFree('monitor2', -0.6, -0.15, places())).toBe(true);
+    expect(spotFree('monitor3', 0.64, -0.15, places())).toBe(true);
+    // Not while the headphones lie there.
+    expect(spotFree('monitor2', -0.6, -0.15, places({ headphones: { at: 'desk', x: -0.62, z: -0.1 } }))).toBe(false);
     // Two monitors side by side: the first moved right to make room.
     expect(spotFree('monitor', 0.2, -0.15, places({ trackball: { at: 'drawer' } }))).toBe(true);
     const two = places({ headphones: { at: 'drawer' }, monitor: { at: 'desk', x: 0.2, z: -0.15 } });
@@ -75,8 +82,9 @@ describe('desk items: where they can go', () => {
     const yaw = itemYaw('monitor2', -0.6, -0.15);
     expect(yaw).toBeGreaterThan(0.15);
     expect(yaw).toBeCloseTo(webcamFacing(-0.6, -0.15) / 2);
-    const xs = boxCorners(-0.6, -0.15, 0.23, 0.158, yaw).map(([x]) => x);
-    expect(Math.min(...xs)).toBeLessThan(-0.6 - 0.23);
+    const box = ITEM_SHAPE.monitor2 as { hw: number; hd: number };
+    const xs = boxCorners(-0.6, -0.15, box.hw, box.hd, yaw).map(([x]) => x);
+    expect(Math.min(...xs)).toBeLessThan(-0.6 - box.hw);
     // Off the back edge.
     expect(spotFree('monitor', 0.05, -0.3, places())).toBe(false);
   });
@@ -100,10 +108,10 @@ describe('desk items: where they can go', () => {
   it('nothing hangs off the desk or stands on another item', () => {
     expect(spotFree('webcam', -0.88, 0, places())).toBe(false);
     expect(spotFree('webcam', -0.6, 0.41, places())).toBe(false);
-    // Over the headphones' default spot.
-    expect(spotFree('webcam', -0.62, -0.1, places())).toBe(false);
+    // Over the headphones' default spot, at the front left.
+    expect(spotFree('webcam', -0.72, 0.27, places())).toBe(false);
     // Free once the headphones are put away.
-    expect(spotFree('webcam', -0.62, -0.1, places({ headphones: { at: 'drawer' } }))).toBe(true);
+    expect(spotFree('webcam', -0.72, 0.27, places({ headphones: { at: 'drawer' } }))).toBe(true);
     expect(spotFree('webcam', Number.NaN, 0, places())).toBe(false);
   });
 
@@ -172,6 +180,189 @@ describe('desk items: what a click does', () => {
   it('the item in hand does not block its own old spot', () => {
     const hp = DEFAULT_PLACES.headphones as { x: number; z: number };
     expect(deskPress('headphones', { what: 'desk', x: hp.x, z: hp.z }, places()).act).toBe('put-down');
+  });
+});
+
+describe('small monitors stack two high', () => {
+  const left = { at: 'desk' as const, x: -0.6, z: -0.15 };
+  const right = { at: 'desk' as const, x: 0.64, z: -0.15 };
+
+  it('one goes on top of another standing on the desk', () => {
+    const p = places({ monitor2: left });
+    expect(deskPress('monitor3', { what: 'item', item: 'monitor2' }, p)).toEqual({ act: 'stack', item: 'monitor3', on: 'monitor2' });
+    // Only small monitors stack, and only on small monitors.
+    expect(deskPress('webcam', { what: 'item', item: 'monitor2' }, p)).toEqual({ act: 'hint' });
+    expect(deskPress('monitor3', { what: 'item', item: 'monitor' }, p)).toEqual({ act: 'hint' });
+    expect(placeFits('monitor3', { at: 'on', on: 'monitor2' })).toBe(true);
+    expect(placeFits('monitor3', { at: 'on', on: 'monitor3' })).toBe(false);
+    expect(placeFits('webcam', { at: 'on', on: 'monitor2' })).toBe(false);
+  });
+
+  it('two high is as high as they go', () => {
+    const p = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' } });
+    // Onto the top one, or onto the one that already carries it.
+    expect(deskPress('monitor4', { what: 'item', item: 'monitor3' }, p)).toEqual({ act: 'too-high', item: 'monitor3' });
+    expect(deskPress('monitor4', { what: 'item', item: 'monitor2' }, p)).toEqual({ act: 'too-high', item: 'monitor2' });
+    // The one taken off it goes back on.
+    expect(deskPress('monitor3', { what: 'item', item: 'monitor2' }, p)).toEqual({ act: 'stack', item: 'monitor3', on: 'monitor2' });
+  });
+
+  it('the top one comes off first', () => {
+    const p = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' } });
+    expect(deskPress(null, { what: 'item', item: 'monitor2' }, p)).toEqual({ act: 'top-first', item: 'monitor2', top: 'monitor3' });
+    expect(deskPress(null, { what: 'item', item: 'monitor3' }, p)).toEqual({ act: 'take', item: 'monitor3' });
+  });
+
+  it('a stacked one stands where its base does, one monitor higher, and takes no desk of its own', () => {
+    const p = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' } });
+    expect(stackedOn(p, 'monitor2')).toBe('monitor3');
+    expect(stackedOn(p, 'monitor3')).toBeNull();
+    expect(standsAt(p, 'monitor2')).toEqual({ x: left.x, z: left.z, level: 0 });
+    expect(standsAt(p, 'monitor3')).toEqual({ x: left.x, z: left.z, level: 1 });
+    expect(standsAt(p, 'monitor4')).toBeNull();
+    expect(SMALL_MONITOR_HEIGHT).toBeGreaterThan(0.2);
+    // The right corner is still free for the other stack.
+    expect(spotFree('monitor4', right.x, right.z, p)).toBe(true);
+    expect(spotFree('monitor4', left.x, left.z, p)).toBe(false);
+  });
+
+  it('a place on another monitor from a peer is checked', () => {
+    expect(parsePlace({ at: 'on', on: 'monitor2' })).toEqual({ at: 'on', on: 'monitor2' });
+    expect(parsePlace({ at: 'on', on: 'monitor' })).toBeNull();
+    expect(parsePlace({ at: 'on', on: 'shelf' })).toBeNull();
+    expect(parsePlace({ at: 'on' })).toBeNull();
+  });
+
+  it('settles the stacks the same way for every reader', () => {
+    // Its base in the drawer: it comes down onto the desk.
+    const away = settlePlaces(places({ monitor3: { at: 'on', on: 'monitor2' } }));
+    expect(away.monitor3.at).toBe('desk');
+    if (away.monitor3.at === 'desk') expect(spotFree('monitor3', away.monitor3.x, away.monitor3.z, away)).toBe(true);
+    // Two put on one base at once: the first keeps it, the other comes down beside it.
+    const two = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: { at: 'on', on: 'monitor2' } });
+    const out = settlePlaces(two, { monitor3: 5, monitor4: 2 });
+    expect(out.monitor4).toEqual({ at: 'on', on: 'monitor2' });
+    expect(out.monitor3.at).toBe('desk');
+    expect(settlePlaces(two, { monitor3: 5, monitor4: 2 })).toEqual(out);
+    // Three high: the top one comes down.
+    const three = settlePlaces(places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: { at: 'on', on: 'monitor3' } }));
+    expect(three.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    expect(three.monitor4.at).not.toBe('on');
+    // ... beside its stack, where one knocked off the stack's base comes
+    // down too, not from the middle of the desk.
+    const roomy = { monitor: { at: 'desk' as const, x: -0.45, z: -0.14 }, trackball: { at: 'drawer' as const }, monitor2: right, monitor3: { at: 'on' as const, on: 'monitor2' as const } };
+    const high = settlePlaces(places({ ...roomy, monitor4: { at: 'on', on: 'monitor3' } }));
+    const beside = settlePlaces(places({ ...roomy, monitor4: { at: 'on', on: 'monitor2' } }), { monitor3: 1, monitor4: 2 });
+    expect(high.monitor4).toEqual(beside.monitor4);
+    expect(high.monitor4.at).toBe('desk');
+    if (high.monitor4.at === 'desk') expect(high.monitor4.x).toBeGreaterThan(0.15);
+    // Each on the other: the one put there first comes down, and the later
+    // one stays on it.
+    const ring = { monitor2: { at: 'on' as const, on: 'monitor3' as const }, monitor3: { at: 'on' as const, on: 'monitor2' as const } };
+    const loop = settlePlaces(places(ring), { monitor2: 9, monitor3: 2 });
+    expect(loop.monitor3.at).toBe('desk');
+    expect(loop.monitor2).toEqual({ at: 'on', on: 'monitor3' });
+    const other = settlePlaces(places(ring), { monitor2: 2, monitor3: 9 });
+    expect(other.monitor2.at).toBe('desk');
+    expect(other.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    // One on a member of the ring is decided after it, as on any base.
+    const ringed = settlePlaces(places({ ...ring, monitor4: { at: 'on', on: 'monitor2' } }), { monitor2: 2, monitor3: 5, monitor4: 9 });
+    expect(ringed.monitor2.at).toBe('desk');
+    expect(ringed.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    expect(ringed.monitor4.at).toBe('desk');
+    // A full stack each side stays as it is.
+    const full = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: right, monitor5: { at: 'on', on: 'monitor4' } });
+    expect(settlePlaces(full)).toEqual(full);
+  });
+
+  it('one put on a monitor that came down off a stack stays on it', () => {
+    // Two put on one base at once: monitor4 came down beside it ...
+    const race = { monitor2: left, monitor3: { at: 'on' as const, on: 'monitor2' as const }, monitor4: { at: 'on' as const, on: 'monitor2' as const } };
+    const seen = settlePlaces(places(race), { monitor3: 2, monitor4: 5 });
+    expect(seen.monitor4.at).toBe('desk');
+    // ... where a player sees it free to stack on, and does.
+    expect(deskPress('monitor5', { what: 'item', item: 'monitor4' }, seen)).toEqual({ act: 'stack', item: 'monitor5', on: 'monitor4' });
+    const after = settlePlaces(places({ ...race, monitor5: { at: 'on', on: 'monitor4' } }), { monitor3: 2, monitor4: 5, monitor5: 9 });
+    expect(after.monitor5).toEqual({ at: 'on', on: 'monitor4' });
+    expect(after.monitor4).toEqual(seen.monitor4);
+    expect(after.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    // Whatever order the items come in, every reader settles it the same.
+    expect(settlePlaces(places({ monitor5: { at: 'on', on: 'monitor4' }, ...race }), { monitor3: 2, monitor4: 5, monitor5: 9 })).toEqual(after);
+  });
+
+  it('a put-down on a taken spot slides to the nearest free one, if it is near', () => {
+    // A little into the monitor's side: slides out beside it.
+    const near = deskPress('monitor2', { what: 'desk', x: -0.56, z: -0.15 }, places());
+    expect(near.act).toBe('put-down');
+    if (near.act === 'put-down') {
+      expect(spotFree('monitor2', near.x, near.z, places())).toBe(true);
+      expect(Math.hypot(near.x + 0.56, near.z + 0.15)).toBeLessThanOrEqual(SNAP_REACH + 1e-9);
+    }
+    // A free spot stays where it was clicked.
+    expect(deskPress('monitor2', { what: 'desk', x: -0.613, z: -0.151 }, places())).toEqual({ act: 'put-down', item: 'monitor2', x: -0.613, z: -0.151 });
+    // Far into the monitor: no room.
+    expect(deskPress('monitor2', { what: 'desk', x: 0.05, z: -0.15 }, places())).toEqual({ act: 'no-room' });
+  });
+
+  it('a move that would not stay is refused, and a monitor that came down is put down where it stands', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    expect(setDeskPlace('desk-1', 'monitor2', left)).toBeNull();
+    expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor2' })).toBeNull();
+    // Three high would not stay: refused, nothing written.
+    expect(setDeskPlace('desk-1', 'monitor4', { at: 'on', on: 'monitor3' })).toMatch(/WON'T STAY/);
+    expect(readDeskPlaces('desk-1').monitor4).toEqual({ at: 'drawer' });
+    // A peer put it there at the same moment: it comes down beside the stack ...
+    doc.getMap('deskGear').set(deskGearKey('desk-1', 'monitor4'), { itemId: 'desk-1', item: 'monitor4', place: { at: 'on', on: 'monitor3' }, t: 1 });
+    const shown = readDeskPlaces('desk-1').monitor4;
+    expect(shown.at).toBe('desk');
+    // ... where a player takes monitor3 off and puts it on top of it: monitor4
+    // is put down where it stands, and monitor3 stays on it.
+    expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor4' })).toBeNull();
+    const after = readDeskPlaces('desk-1');
+    expect(after.monitor3).toEqual({ at: 'on', on: 'monitor4' });
+    expect(after.monitor4).toEqual(parsePlace(shown));
+    expect(after.monitor2).toEqual(left);
+    // monitor4 now carries monitor3: it can't be moved (or put away) until
+    // monitor3 is off, even by a player who had picked it up before.
+    expect(setDeskPlace('desk-1', 'monitor4', { at: 'drawer' })).toMatch(/OFF THE TOP FIRST/);
+    expect(readDeskPlaces('desk-1').monitor3).toEqual({ at: 'on', on: 'monitor4' });
+    resetDeskGearForTest();
+  });
+
+  it('a monitor that lost its spot to an earlier one is put down where it shows when one is stacked on it', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    // Two players put monitor2 and monitor3 on the same spot at once: the
+    // earlier keeps it, the later shows beside it.
+    const map = doc.getMap('deskGear');
+    map.set(deskGearKey('desk-1', 'monitor2'), { itemId: 'desk-1', item: 'monitor2', place: left, t: 1 });
+    map.set(deskGearKey('desk-1', 'monitor3'), { itemId: 'desk-1', item: 'monitor3', place: left, t: 2 });
+    const shown = readDeskPlaces('desk-1').monitor3;
+    expect(shown).not.toEqual(left);
+    expect(setDeskPlace('desk-1', 'monitor4', { at: 'on', on: 'monitor3' })).toBeNull();
+    // Moving monitor2 away leaves the spot monitor3 was put on: it stays
+    // where it was stacked on, carrying monitor4.
+    expect(setDeskPlace('desk-1', 'monitor2', { at: 'drawer' })).toBeNull();
+    const after = readDeskPlaces('desk-1');
+    expect(after.monitor3).toEqual(parsePlace(shown));
+    expect(after.monitor4).toEqual({ at: 'on', on: 'monitor3' });
+    resetDeskGearForTest();
+  });
+
+  it('in the room doc too', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    expect(setDeskPlace('desk-1', 'monitor2', left)).toBeNull();
+    expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor2' })).toBeNull();
+    expect(readDeskPlaces('desk-1').monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor3' })).toMatch(/DOESN'T GO/);
+    // Its base can't be put away under it ...
+    expect(setDeskPlace('desk-1', 'monitor2', { at: 'drawer' })).toMatch(/TAKE MONITOR 3 OFF THE TOP FIRST/);
+    // ... but put away by a peer at the same moment, it comes down onto the desk.
+    doc.getMap('deskGear').set(deskGearKey('desk-1', 'monitor2'), { itemId: 'desk-1', item: 'monitor2', place: { at: 'drawer' }, t: Date.now() + 1 });
+    expect(readDeskPlaces('desk-1').monitor3.at).toBe('desk');
+    resetDeskGearForTest();
   });
 });
 
@@ -259,7 +450,9 @@ describe('desk items in the room doc', () => {
     expect(settlePlaces(crowd, { webcam: 1, trackball: 2 }).webcam).toEqual(spot);
     // The monitor never leaves the desk: it keeps a spot it shares, put there later or not.
     const mon = { at: 'desk' as const, x: 0.2, z: -0.15 };
-    expect(settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 })).toEqual(places({ monitor: mon, monitor2: { at: 'drawer' } }));
+    const kept = settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 });
+    expect(kept.monitor).toEqual(mon);
+    expect(kept.monitor2).not.toEqual(mon);
     // The monitor and the keyboard on one spot where the loser's own is taken
     // too: both go back where a new desk keeps them, the rest around them.
     const clash = { at: 'desk' as const, x: 0.01, z: 0.19 };
@@ -289,9 +482,10 @@ describe('desk items in the room doc', () => {
     }
     // The same for every reader.
     expect(settlePlaces(crowd, { webcam: 2, trackball: 1 })).toEqual(out);
-    // No room left for the second monitor beside the monitor: the drawer.
-    const mon = { at: 'desk' as const, x: 0.2, z: -0.15 };
-    expect(settlePlaces(places({ monitor: mon, monitor2: mon }), { monitor: 9, monitor2: 1 }).monitor2).toEqual({ at: 'drawer' });
+    // No room left for the second monitor beside the monitor (a small
+    // monitor in each back corner): the drawer.
+    const full = places({ monitor2: DEFAULT_PLACES.monitor, monitor3: { at: 'desk', x: -0.6, z: -0.15 }, monitor4: { at: 'desk', x: 0.64, z: -0.15 } });
+    expect(settlePlaces(full, { monitor: 9, monitor2: 1 }).monitor2).toEqual({ at: 'drawer' });
   });
 
   it('a bad record is ignored', () => {
@@ -470,11 +664,11 @@ describe('the second monitor', () => {
     const off = subscribeScreen2Mode(() => heard++);
     setScreen2Mode('clock');
     expect(screen2Mode()).toBe('clock');
-    expect(nextScreen2Mode()).toBe('image');
+    expect(nextScreen2Mode()).toBe('fuel');
     expect(heard).toBe(2);
     // Not a choice: ignored.
     setScreen2Mode('tv' as never);
-    expect(screen2Mode()).toBe('image');
+    expect(screen2Mode()).toBe('fuel');
     expect(heard).toBe(2);
     off();
     setScreen2Mode('maps');
