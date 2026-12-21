@@ -39,7 +39,8 @@
 
 import type { DeviceUI } from './devices';
 import { deviceFocus } from './deviceFocus';
-import { ensureCrtDeskStyles, crtIconUrl } from './crtDeskUI';
+import { clearCrtPhoneBrightness, crtBrightnessKey, crtBrightnessKnob, ensureCrtDeskStyles, crtIconUrl, showCrtBrightness } from './crtDeskUI';
+import { crtScreenKey, subscribeBrightness } from './crtBrightness';
 import { AMBER, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
@@ -129,6 +130,20 @@ body.helm-crt-open #helm-goggles-btn { display: none; }
 .hcrt-pin { font-size: 40px; letter-spacing: 8px; color: ${AMBER.white}; min-width: 8ch; border-bottom: 2px solid ${AMBER.hot}; padding: 2px 4px; }
 .hcrt-keys { display: grid; grid-template-columns: repeat(3, 64px); gap: 8px; }
 .hcrt-keys .crtd-btn { padding: 8px 0; text-align: center; }
+/* 🖤 The flight deck's monitor is black and gray where the desk's is cream
+   (helmCrtBuild.ts HELM_CRT_CASE, the same case in the room). */
+#helm-crt-terminal .crtd-monitor {
+  background: linear-gradient(180deg, #55585e 0%, #474a4f 55%, #36383c 100%);
+  box-shadow: inset 0 3px 0 #6e7278, inset 0 -8px 0 #232427, inset 6px 0 0 #5a5d63, inset -6px 0 0 #2f3135, 0 30px 90px rgba(0,0,0,0.65); }
+#helm-crt-terminal .crtd-glass { box-shadow: inset 0 0 0 5px #2c2e32, inset 0 0 0 9px #18191b, inset 0 0 40px #000; }
+#helm-crt-terminal .crtd-knob { background: radial-gradient(circle at 38% 35%, #c3c6cb 0%, #8c9096 45%, #55585e 100%); }
+#helm-crt-terminal .crtd-knob::after { background: #232427; }
+#helm-crt-terminal .crtd-dock, #helm-crt-terminal .crtd-power, #helm-crt-terminal .hcrt-goggles {
+  color: #d9dbde; background: #3a3d42; border-color: #26282b; box-shadow: inset 0 2px 0 #55585e; }
+#helm-crt-terminal .crtd-dock:hover, #helm-crt-terminal .crtd-dock:focus-visible,
+#helm-crt-terminal .crtd-power:hover, #helm-crt-terminal .crtd-power:focus-visible,
+#helm-crt-terminal .hcrt-goggles:hover, #helm-crt-terminal .hcrt-goggles:focus-visible { border-color: #a9acb2; }
+#helm-crt-terminal .crtd-led { border-color: #18191b; }
 /* The chin's GOGGLES. */
 .hcrt-goggles { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font: inherit; font-size: 10px;
   color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
@@ -218,6 +233,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   let controlsApp: HelmControlsApp | null = null;
   let tubeT = 0;
   let unwatch: (() => void) | null = null;
+  let unBright: (() => void) | null = null;
   let unpark: (() => void) | null = null;
   let phoneWatch: MutationObserver | null = null;
   /** The PIN being typed at the login or at LOCK. */
@@ -753,6 +769,9 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     // keeps only ↑ ↓, so the app keys and Esc still work from it.
     const onSelect = target?.tagName === 'SELECT';
     if (target && !onSelect && isFormFieldTarget(target)) return;
+    // 🔆 - and = turn the screen's brightness, as its first two knobs do: at
+    // the login too, and in FLIGHT, where the arrows and WASD fly.
+    if (crtBrightnessKey(e, crtScreenKey(deps.itemId, 'helm'))) return;
     // Locked: the login is all there is. No goggles, and no phone (it could
     // not dock, and an undocked phone hides behind the CRT and takes Esc).
     if (!open && (e.key.toLowerCase() === 'g' || e.key === 'Tab')) {
@@ -887,6 +906,8 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       const monitor = el('div', 'crtd-monitor');
       const glass = el('div', 'crtd-glass');
       const screen = el('div', 'crtd-screen');
+      screen.dataset.crtBright = crtScreenKey(deps.itemId, 'helm');
+      screen.dataset.crtMain = '';
       const bar = el('div', 'crtd-bar');
       bar.append(el('span', '', '■ FURLONG-DOS 3.1 · FLIGHT COMPUTER'));
       clockEl = el('span', '', clock);
@@ -945,7 +966,8 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       glass.append(screen);
 
       const chin = el('div', 'crtd-chin');
-      for (let i = 0; i < 3; i++) chin.append(el('div', 'crtd-knob'));
+      // 🔆 The first knob turns the picture down, the second up (crtBrightness.ts).
+      chin.append(crtBrightnessKnob(deps.itemId, 'helm', -1), crtBrightnessKnob(deps.itemId, 'helm', 1), el('div', 'crtd-knob'));
       dockBtn = el('button', 'crtd-dock');
       dockBtn.type = 'button';
       const slot = el('div', 'crtd-slot');
@@ -981,11 +1003,18 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       window.addEventListener('resize', onResize);
       watchPhone();
       unwatch = subscribeFlightComputer(sync);
+      showCrtBrightness(root);
+      unBright = subscribeBrightness(() => {
+        if (root) showCrtBrightness(root);
+      });
       focusApp();
     },
 
     unmount(): void {
       unwatch?.();
+      unBright?.();
+      unBright = null;
+      clearCrtPhoneBrightness();
       unwatch = null;
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);

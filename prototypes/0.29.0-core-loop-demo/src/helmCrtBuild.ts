@@ -2,8 +2,9 @@
  * 🖥 The flight computer's CRT on a helm console (Dorkmo 2026-12-20: "one of
  * the CRT computers with furlong-dos on to the flight deck desk").
  *
- * The computer desk's cream monitor (crtDeskBuild.ts), a little over half its
- * size, standing at the left end of the flight desk (the pilot's left),
+ * The computer desk's monitor (crtDeskBuild.ts), a little over half its
+ * size, in black and gray where the desk's is cream (Dorkmo 2026-12-21: "can
+ * we make the CRTs black/gray when they are on the flight deck"), standing at the left end of the flight desk (the pilot's left),
  * turned to the pilot, where the docking computer's small screen stood: the
  * CRT runs the docking computer now (FLIGHT), so that screen goes while it
  * is there. Its tube shows the flight computer's own amber desktop
@@ -24,6 +25,7 @@ import type { BuildCtx } from './furniture';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
 import { CRT_SCREEN_H, CRT_SCREEN_W, LED_H, LED_W, crtClock, type CrtAppPainter } from './crtDeskScreen';
 import { paintHelmCrtIdle, paintHelmCrtInUse, paintHelmLed } from './helmCrtScreen';
+import { brightnessLevel, brightnessLinear, crtScreenKey, knobTurn } from './crtBrightness';
 
 export interface HelmCrtHandle {
   /** Show the CRT (true) or the docking computer's screen it replaces. */
@@ -61,8 +63,15 @@ const LOOK: CrtLook = {
   rest: [0.012, 0.005, 0.001],
 };
 
-const CREAM = 0xd3ccb6;
-const CREAM_DARK = 0xb4ac94;
+/** The flight deck's case: a gray front round the tube, a near-black shell,
+ *  base and vents behind it, light gray knobs (the desk's is cream). */
+export const HELM_CRT_CASE = {
+  front: 0x4a4d53,
+  shell: 0x232427,
+  trim: 0x18191b,
+  bevel: 0x2c2e32,
+  knob: 0x8c9096,
+} as const;
 
 /** The planet wallpaper (the desks' own, /assets/crt-desk-planet.png). */
 let wallpaper: HTMLImageElement | null = null;
@@ -128,17 +137,17 @@ export function buildHelmCrt(
   const WIN_W = TUBE_W + 0.024;
   const WIN_H = TUBE_H + 0.024;
   // Swivel base and neck.
-  part(new THREE.BoxGeometry(0.34, 0.025, 0.28), m(CREAM_DARK, 0.6, 0.05), 0, 0.0125, 0);
-  part(new THREE.CylinderGeometry(0.08, 0.1, 0.045, 16), m(CREAM_DARK, 0.6, 0.05), 0, 0.047, 0);
+  part(new THREE.BoxGeometry(0.34, 0.025, 0.28), m(HELM_CRT_CASE.trim, 0.6, 0.05), 0, 0.0125, 0);
+  part(new THREE.CylinderGeometry(0.08, 0.1, 0.045, 16), m(HELM_CRT_CASE.trim, 0.6, 0.05), 0, 0.047, 0);
   // The back shell, tapering in two steps to the rear, with vents on top.
   const shellZ = FRONT - FRAME_D;
-  part(new THREE.BoxGeometry(0.56, 0.47, 0.2), m(CREAM, 0.62, 0.05), 0, MON_Y + 0.005, shellZ - 0.1);
-  part(new THREE.BoxGeometry(0.42, 0.36, 0.14), m(CREAM, 0.62, 0.05), 0, MON_Y + 0.02, shellZ - 0.27);
+  part(new THREE.BoxGeometry(0.56, 0.47, 0.2), m(HELM_CRT_CASE.shell, 0.62, 0.05), 0, MON_Y + 0.005, shellZ - 0.1);
+  part(new THREE.BoxGeometry(0.42, 0.36, 0.14), m(HELM_CRT_CASE.shell, 0.62, 0.05), 0, MON_Y + 0.02, shellZ - 0.27);
   for (let i = 0; i < 6; i++) {
-    part(new THREE.BoxGeometry(0.34, 0.006, 0.012), m(CREAM_DARK, 0.8, 0.0), 0, MON_Y + 0.2405, shellZ - 0.04 - i * 0.026);
+    part(new THREE.BoxGeometry(0.34, 0.006, 0.012), m(HELM_CRT_CASE.trim, 0.8, 0.0), 0, MON_Y + 0.2405, shellZ - 0.04 - i * 0.026);
   }
   // The front frame round the tube's window.
-  const frameMat = m(CREAM, 0.55, 0.05);
+  const frameMat = m(HELM_CRT_CASE.front, 0.55, 0.05);
   const fz = FRONT - FRAME_D / 2;
   const strip = (x0: number, x1: number, y0: number, y1: number) =>
     part(new THREE.BoxGeometry(x1 - x0, y1 - y0, FRAME_D), frameMat, (x0 + x1) / 2, (y0 + y1) / 2, fz);
@@ -150,7 +159,7 @@ export function buildHelmCrt(
   strip(-FRAME_W / 2, FRAME_W / 2, fb, wb);
   strip(-FRAME_W / 2, -WIN_W / 2, wb, wt);
   strip(WIN_W / 2, FRAME_W / 2, wb, wt);
-  const bevel = m(CREAM_DARK, 0.6, 0.05);
+  const bevel = m(HELM_CRT_CASE.bevel, 0.6, 0.05);
   for (const sx of [-1, 1]) {
     part(new THREE.BoxGeometry(0.012, WIN_H, 0.03), bevel, sx * (WIN_W / 2 - 0.006), TUBE_Y, FRONT - 0.03);
     part(new THREE.BoxGeometry(WIN_W, 0.012, 0.03), bevel, 0, TUBE_Y + sx * (WIN_H / 2 - 0.006), FRONT - 0.03);
@@ -164,11 +173,22 @@ export function buildHelmCrt(
   tube.onBeforeRender = () => crtTick(performance.now() / 1000);
   root.add(tube);
 
-  // The chin: three knobs, the red readout and the power lamp.
+  // The chin: three knobs, the red readout and the power lamp. The first
+  // two knobs turn the brightness (crtBrightness.ts, from the terminal's
+  // chin); their pointers show where it stands.
   const chinY = (fb + wb) / 2;
+  const pointers: THREE.Object3D[] = [];
   for (let i = 0; i < 3; i++) {
-    const knob = part(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(0xc9c0a6, 0.5, 0.2), -0.23 + i * 0.065, chinY, FRONT + 0.011);
+    const knob = part(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(HELM_CRT_CASE.knob, 0.5, 0.2), -0.23 + i * 0.065, chinY, FRONT + 0.011);
     knob.rotation.x = Math.PI / 2;
+    // A mark from the knob's middle to its rim, turned about the middle.
+    const pivot = new THREE.Group();
+    pivot.position.set(-0.23 + i * 0.065, chinY, FRONT + 0.023);
+    root.add(pivot);
+    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.014, 0.004), m(HELM_CRT_CASE.shell, 0.6, 0.1));
+    pointer.position.y = 0.01;
+    pivot.add(pointer);
+    if (i < 2) pointers.push(pivot);
   }
   const led = pixelCanvas(LED_W, LED_H);
   const ledW = 0.2;
@@ -199,6 +219,18 @@ export function buildHelmCrt(
     paintHelmLed(led.ctx, locked, clock);
     led.tex.needsUpdate = true;
   };
+
+  // 🔆 This browser's brightness for the helm's tube, set on a change.
+  let shownLevel = -1;
+  const showBrightness = () => {
+    const level = brightnessLevel(crtScreenKey(itemId, 'helm'));
+    if (level === shownLevel) return;
+    shownLevel = level;
+    (tube.material as THREE.MeshBasicMaterial).color.setScalar(brightnessLinear(level));
+    const turn = (-knobTurn(level) * Math.PI) / 180;
+    for (const p of pointers) p.rotation.z = turn;
+  };
+  showBrightness();
 
   const handle: HelmCrtHandle = {
     setInstalled(on) {
@@ -233,6 +265,7 @@ export function buildHelmCrt(
         clock = crtClock(new Date());
       }
       paint();
+      showBrightness();
     },
   };
   handles.set(itemId, handle);
