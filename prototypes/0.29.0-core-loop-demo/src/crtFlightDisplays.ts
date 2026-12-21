@@ -215,15 +215,22 @@ export function paintTrajectoryDisplay(ctx: CrtScreenSurface, rect: Rect, d: Gog
   }
   if (track && d.altitudeKm !== null) {
     const ringPx = orbitRingPx(d.altitudeKm, planetPx, roomPx);
-    circle(ctx, cx, cy, ringPx, AMBER.dim, 2);
+    // On a transfer the craft climbs or sinks along an ellipse this plot
+    // doesn't draw yet: the ring is only its altitude now (dotted, ALT), and
+    // no arrow points along it.
+    const transfer = d.mode === 'transfer';
+    circle(ctx, cx, cy, ringPx, AMBER.dim, transfer ? 4 : 2);
     // The planet frame seen from its north pole: x right, z down.
     const a = track.here.angle;
     const sx = cx + ringPx * Math.cos(a);
     const sy = cy - ringPx * Math.sin(a);
-    // Prograde, along the ring as the angle grows.
-    const px = -Math.sin(a);
-    const py = -Math.cos(a);
-    line(ctx, sx, sy, sx + px * 14, sy + py * 14, AMBER.hot, d.mode === 'transfer' ? 2 : 0);
+    if (transfer) drawPixelText(ctx, 'ALT', Math.round(sx) + 4, Math.round(sy) - 4, AMBER.mid);
+    else {
+      // Prograde, along the ring as the angle grows.
+      const px = -Math.sin(a);
+      const py = -Math.cos(a);
+      line(ctx, sx, sy, sx + px * 14, sy + py * 14, AMBER.hot);
+    }
     dot(ctx, sx - 1, sy - 1, AMBER.white, 3);
   } else {
     drawPixelText(ctx, 'NO FIX', cx - Math.floor(pixelTextWidth('NO FIX') / 2), cy + planetPx + 8, AMBER.mid);
@@ -283,6 +290,12 @@ export function radarRange(distancesKm: readonly number[]): number {
   return RADAR_RANGES.find((r) => r >= want) ?? RADAR_RANGES[RADAR_RANGES.length - 1]!;
 }
 
+/** Where a contact's name starts: right of its mark, or left of it where it
+ *  would run past the scope's edge into the list beside it. */
+export function radarTagX(markX: number, tagW: number, scopeRight: number): number {
+  return Math.round(markX + 4 + tagW > scopeRight ? markX - 4 - tagW : markX + 4);
+}
+
 /** RADAR: the craft at the scope's centre, prograde up, the stations and
  *  ships round it, a sweep going round; the nearest listed beside it. */
 export function paintRadarDisplay(ctx: CrtScreenSurface, rect: Rect, track: FlightTrack | null, now = Date.now()): void {
@@ -327,7 +340,8 @@ export function paintRadarDisplay(ctx: CrtScreenSurface, rect: Rect, track: Flig
     }
     if (named < 3) {
       named++;
-      drawPixelText(ctx, c.name.toUpperCase().slice(0, 5), Math.round(sx) + 4, Math.round(sy) - 4, AMBER.hot);
+      const tag = c.name.toUpperCase().slice(0, 5);
+      drawPixelText(ctx, tag, radarTagX(sx, pixelTextWidth(tag), cx + r), Math.round(sy) - 4, AMBER.hot);
     }
   }
   // The range, and the list.

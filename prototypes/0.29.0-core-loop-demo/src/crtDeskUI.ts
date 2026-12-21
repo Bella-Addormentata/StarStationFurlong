@@ -63,7 +63,7 @@ import { ITEM_NAME, ITEM_STORE, SMALL_MONITORS, deskPress, isSmallMonitor, stand
 import { DISPLAY_NUMBER, SCREEN2_LABEL, displayMode, nextDisplayMode, registerScreen2Painter, subscribeDisplays } from './crtScreen2';
 import { paintScreen2Image } from './crtScreen2Image';
 import { paintFuelDisplay, paintRadarDisplay, paintTrajectoryDisplay, type FlightTrack } from './crtFlightDisplays';
-import { readCockpitFigures, readCockpitTraffic } from './flightGoggles';
+import { readCockpitFlight } from './flightGoggles';
 import type { GoggleHudData } from './goggleHud';
 
 // The small monitors can show the map or the chat whatever the big screen is running.
@@ -73,12 +73,16 @@ registerScreen2Painter('call', paintCallOnTube);
 registerScreen2Painter('image', paintScreen2Image);
 
 // ⛽🛰📡 The craft's flight systems (crtFlightDisplays.ts), read as the helm
-// reads them: once a quarter second however many monitors show them.
-let flightRead: { at: number; figures: GoggleHudData | null; track: FlightTrack | null } | null = null;
-function flightNow(): { figures: GoggleHudData | null; track: FlightTrack | null } {
+// reads them: one look at the sky a quarter second however many monitors
+// show them, the other craft round it only while a RADAR has asked lately.
+let flightRead: { at: number; contacts: boolean; figures: GoggleHudData | null; track: FlightTrack | null } | null = null;
+let radarAskedAt = -Infinity;
+function flightNow(contacts = false): { figures: GoggleHudData | null; track: FlightTrack | null } {
   const now = Date.now();
-  if (!flightRead || now - flightRead.at > 250 || now < flightRead.at) {
-    flightRead = { at: now, figures: readCockpitFigures(now), track: readCockpitTraffic(now) };
+  if (contacts) radarAskedAt = now;
+  const want = now - radarAskedAt < 1000 && now >= radarAskedAt;
+  if (!flightRead || now - flightRead.at > 250 || now < flightRead.at || (want && !flightRead.contacts)) {
+    flightRead = { at: now, contacts: want, ...readCockpitFlight(now, { contacts: want }) };
   }
   return flightRead;
 }
@@ -87,7 +91,7 @@ registerScreen2Painter('trajectory', (ctx, rect) => {
   const f = flightNow();
   paintTrajectoryDisplay(ctx, rect, f.figures, f.track);
 });
-registerScreen2Painter('radar', (ctx, rect) => paintRadarDisplay(ctx, rect, flightNow().track));
+registerScreen2Painter('radar', (ctx, rect) => paintRadarDisplay(ctx, rect, flightNow(true).track));
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -213,6 +217,8 @@ const CSS = `
 .crtd-side.many .crtd-side-unit { width: 200px; padding: 8px 8px 0; }
 .crtd-side.many .crtd-side-glass canvas { width: 168px; height: 126px; }
 .crtd-side.many .crtd-side-chin { height: 34px; }
+/* A column never runs above the window: past its height it scrolls. */
+.crtd-side.many { max-height: calc(50vh + min(95vh, calc(var(--room) / 1.45)) / 2 - 8px); overflow-y: auto; }
 .crtd-side-glass { position: relative; padding: 8px; border-radius: 20px / 24px; background: #0a0502;
   box-shadow: inset 0 0 0 4px #b3a88a, inset 0 0 0 7px #8f856a, inset 0 0 30px #000; }
 .crtd-side-glass canvas { display: block; width: 256px; height: 192px; margin: 0 auto; image-rendering: pixelated;
@@ -874,7 +880,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     show.addEventListener('click', () => nextDisplayMode(k));
     chinEl.append(show, el('span', 'crtd-side-lamp'));
     unit.append(glassEl, chinEl);
-    const made = { unit, ctx, label };
+    const made = { unit, ctx, label, show };
     sideUnits.set(k, made);
     return made;
   }
@@ -903,7 +909,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       const want = list.map((m) => sideUnit(m.k).unit);
       if (want.length !== col.children.length || want.some((u, i) => col.children[i] !== u)) col.replaceChildren(...want);
     }
-    for (const m of standing) sideUnit(m.k).label.textContent = `SHOW ▸ ${SCREEN2_LABEL[displayMode(m.k)]}`;
+    for (const m of standing) {
+      const u = sideUnit(m.k);
+      const says = SCREEN2_LABEL[displayMode(m.k)];
+      u.label.textContent = `SHOW ▸ ${says}`;
+      // Its name says which monitor, so two on the same picture differ.
+      u.show.setAttribute('aria-label', `Screen ${DISPLAY_NUMBER[m.k]} shows ${says.toLowerCase()}: next picture`);
+    }
     const on = standing.length > 0;
     const was = `${root.classList.contains('two')}|${root.classList.contains('both')}`;
     root.classList.toggle('two', on);
@@ -937,7 +949,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let gearBtn: HTMLButtonElement | null = null;
   /** The small monitors beside the big screen: a column each side, and each
    *  monitor's picture and SHOW. */
-  type SideUnit = { unit: HTMLDivElement; ctx: CanvasRenderingContext2D | null; label: HTMLSpanElement };
+  type SideUnit = { unit: HTMLDivElement; ctx: CanvasRenderingContext2D | null; label: HTMLSpanElement; show: HTMLButtonElement };
   let sideL: HTMLDivElement | null = null;
   let sideR: HTMLDivElement | null = null;
   const sideUnits = new Map<SmallMonitor, SideUnit>();

@@ -260,6 +260,10 @@ describe('small monitors stack two high', () => {
     const loop = settlePlaces(places({ monitor2: { at: 'on', on: 'monitor3' }, monitor3: { at: 'on', on: 'monitor2' } }));
     expect(loop.monitor2.at).not.toBe('on');
     expect(loop.monitor3.at).not.toBe('on');
+    // One put on a member of the ring once it came down stays on it.
+    const ringed = settlePlaces(places({ monitor2: { at: 'on', on: 'monitor3' }, monitor3: { at: 'on', on: 'monitor2' }, monitor4: { at: 'on', on: 'monitor2' } }));
+    expect(ringed.monitor2.at).toBe('desk');
+    expect(ringed.monitor4).toEqual({ at: 'on', on: 'monitor2' });
     // A full stack each side stays as it is.
     const full = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: right, monitor5: { at: 'on', on: 'monitor4' } });
     expect(settlePlaces(full)).toEqual(full);

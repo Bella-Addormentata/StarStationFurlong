@@ -282,7 +282,8 @@ const STACK_FALLBACK = { x: 0, z: -0.25 };
  *  desk nearest where its stack stands, or into the drawer when the desk is
  *  full. A monitor that came down stands on the desk like any other, so one
  *  put on top of it stays: each is decided once what it stands on is (a base
- *  on the desk first, then one that came down; a ring of them all comes down). */
+ *  on the desk first, then one that came down; a ring of them each on the
+ *  next comes down, and one on it is decided after). */
 function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>): DeskPlaces {
   const out: DeskPlaces = { ...places };
   let pending = SMALL_MONITORS.filter((m) => out[m].at === 'on').sort(
@@ -323,9 +324,24 @@ function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, numb
       else comeDown(m, on);
     }
     if (next.length === pending.length) {
-      // A ring, each on the next: they all come down.
-      for (const m of next) comeDown(m, (out[m] as Extract<DeskPlace, { at: 'on' }>).on);
-      break;
+      // Nothing decided: a ring, each on the next. Its members come down;
+      // one standing on a member is decided next round like any other.
+      const waiting = new Set<DeskItem>(next);
+      const onOf = (m: DeskItem) => {
+        const q = out[m];
+        return q.at === 'on' ? q.on : null;
+      };
+      const ring = next.filter((m) => {
+        let at = onOf(m);
+        for (let i = 0; i < next.length && at && waiting.has(at); i++) {
+          if (at === m) return true;
+          at = onOf(at);
+        }
+        return false;
+      });
+      for (const m of ring) comeDown(m, (out[m] as Extract<DeskPlace, { at: 'on' }>).on);
+      pending = next.filter((m) => !ring.includes(m));
+      continue;
     }
     pending = next;
   }

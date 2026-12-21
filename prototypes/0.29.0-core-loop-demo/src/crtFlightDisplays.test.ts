@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   RADAR_RANGES,
+  radarTagX,
   orbitRingPx,
   paintFuelDisplay,
   paintRadarDisplay,
@@ -27,7 +28,7 @@ import {
 } from './crtScreen2';
 import { DISPLAY_APPS, DISPLAY_FLIGHT, displayWhere } from './crtSettingsApp';
 import { DEFAULT_PLACES, type DeskPlaces } from './deskItems';
-import { CRT_SCREEN_H, CRT_SCREEN_W } from './crtDeskScreen';
+import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W } from './crtDeskScreen';
 import type { GoggleHudData } from './goggleHud';
 
 /** A small monitor's picture, under its bar (crtScreen2.ts). */
@@ -107,6 +108,26 @@ describe('the flight displays', () => {
     expect(radarRange([60000])).toBe(100000);
     expect(radarRange([185000])).toBe(500000);
     expect(RADAR_RANGES[RADAR_RANGES.length - 1]).toBeGreaterThanOrEqual(2 * 192000);
+  });
+
+  it("a contact's name stays on the scope, clear of the list beside it", () => {
+    expect(radarTagX(100, 30, 200)).toBe(104);
+    // Near the right edge: left of the mark.
+    expect(radarTagX(180, 30, 200)).toBe(146);
+    expect(radarTagX(180, 30, 200) + 30).toBeLessThanOrEqual(200);
+  });
+
+  it("on a transfer TRAJECTORY draws no arrow along the ring", () => {
+    const now = Date.UTC(2026, 11, 21, 2, 0, 0);
+    // The arrow is the only hot amber on the plot (the figures start right
+    // of it, the transfer's progress bar runs along the foot under it).
+    const hotOnPlot = (mode: GoggleHudData['mode']) => {
+      const r = recorder();
+      paintTrajectoryDisplay(r.surface, RECT, figures({ mode }), track(), now);
+      return r.rects.filter((p) => p.fill === AMBER.hot && p.x < RECT.x + 4 + 124 && p.y < RECT.y + RECT.h - 10).length;
+    };
+    expect(hotOnPlot('orbit')).toBeGreaterThan(5);
+    expect(hotOnPlot('transfer')).toBe(0);
   });
 
   it("the craft's ring sits clear of the planet and inside the room it has", () => {

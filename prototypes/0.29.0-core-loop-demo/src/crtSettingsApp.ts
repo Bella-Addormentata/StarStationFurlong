@@ -162,6 +162,8 @@ const CSS = `
 .crts-tab.away span { color: ${AMBER.mid}; }
 .crts-tab:hover, .crts-tab:focus-visible { border-color: ${AMBER.hot}; outline: none; }
 .crts-tab.on { border-color: ${AMBER.white}; box-shadow: 0 0 0 2px ${AMBER.hot}; }
+/* The keyboard's place, apart from the picked monitor's mark. */
+.crts-tab:focus-visible { outline: 2px dashed ${AMBER.white}; outline-offset: 4px; }
 `;
 
 function ensureStyles(): void {
