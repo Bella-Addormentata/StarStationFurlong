@@ -32,7 +32,7 @@ import {
   type DeskItem, type DeskPick, type DeskPlaces, type SmallMonitor,
 } from './deskItems';
 import { displayMode, paintScreen2 } from './crtScreen2';
-import { brightnessFactor, brightnessLevel, knobTurn } from './crtBrightness';
+import { brightnessLevel, brightnessLinear, crtScreenKey, knobTurn } from './crtBrightness';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
 import {
   CRT_SCREEN_H,
@@ -425,8 +425,8 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   interface MonitorSet {
     group: THREE.Group;
     tube: THREE.Mesh;
-    /** The knobs' pointers, turned to show the brightness (crtBrightness.ts). */
-    pointers: THREE.Mesh[];
+    /** The brightness knobs' pointers, turned to show it (crtBrightness.ts). */
+    pointers: THREE.Object3D[];
     screenCtx: CanvasRenderingContext2D;
     screenTex: THREE.CanvasTexture;
     led: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture } | null;
@@ -487,16 +487,23 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     // and a power lamp, right. The first knob turns the picture down, the
     // second up (crtBrightness.ts); their pointers show where it stands.
     const chinY = (fb + wb) / 2;
-    const pointers: THREE.Mesh[] = [];
+    const pointers: THREE.Object3D[] = [];
     for (let i = 0; i < (withLed ? 3 : 2); i++) {
       const knob = mp(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(0xc9c0a6, 0.5, 0.2), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.011);
       knob.rotation.x = Math.PI / 2;
-      const pointer = mp(new THREE.BoxGeometry(0.004, 0.026, 0.004), m(0x5a5446, 0.6, 0.1), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.023);
+      // The pointer: a mark from the knob's middle out to its rim, turned
+      // about the middle, so either end of the scale reads at a glance.
+      const pivot = new THREE.Group();
+      pivot.position.set(MON_X - 0.23 + i * 0.065 - MON_X, chinY - top, FRAME_FRONT_Z + 0.023 - MON_Z);
+      group.add(pivot);
+      const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.014, 0.004), m(0x5a5446, 0.6, 0.1));
+      pointer.position.y = 0.01;
+      pivot.add(pointer);
       if (i < 2) {
         const knobFor: DeskKnob = { screen: screenId, dir: i === 0 ? -1 : 1 };
         knob.userData.crtKnob = knobFor;
         pointer.userData.crtKnob = knobFor;
-        pointers.push(pointer);
+        pointers.push(pivot);
       }
     }
     let led: MonitorSet['led'] = null;
@@ -792,10 +799,10 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   const shownLevel = new Map<string, number>();
   const showBrightness = () => {
     for (const [id, set] of sets) {
-      const level = brightnessLevel(id);
+      const level = brightnessLevel(crtScreenKey(ctx.itemId, id));
       if (shownLevel.get(id) === level) continue;
       shownLevel.set(id, level);
-      (set.tube.material as THREE.MeshBasicMaterial).color.setScalar(brightnessFactor(level));
+      (set.tube.material as THREE.MeshBasicMaterial).color.setScalar(brightnessLinear(level));
       const turn = (-knobTurn(level) * Math.PI) / 180;
       for (const p of set.pointers) p.rotation.z = turn;
     }

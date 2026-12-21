@@ -39,8 +39,8 @@
 
 import type { DeviceUI } from './devices';
 import { deviceFocus } from './deviceFocus';
-import { crtBrightnessKnob, ensureCrtDeskStyles, crtIconUrl, showCrtBrightness } from './crtDeskUI';
-import { subscribeBrightness } from './crtBrightness';
+import { clearCrtPhoneBrightness, crtBrightnessKey, crtBrightnessKnob, ensureCrtDeskStyles, crtIconUrl, showCrtBrightness } from './crtDeskUI';
+import { crtScreenKey, subscribeBrightness } from './crtBrightness';
 import { AMBER, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
@@ -769,6 +769,9 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     // keeps only ↑ ↓, so the app keys and Esc still work from it.
     const onSelect = target?.tagName === 'SELECT';
     if (target && !onSelect && isFormFieldTarget(target)) return;
+    // 🔆 - and = turn the screen's brightness, as its first two knobs do: at
+    // the login too, and in FLIGHT, where the arrows and WASD fly.
+    if (crtBrightnessKey(e, crtScreenKey(deps.itemId, 'helm'))) return;
     // Locked: the login is all there is. No goggles, and no phone (it could
     // not dock, and an undocked phone hides behind the CRT and takes Esc).
     if (!open && (e.key.toLowerCase() === 'g' || e.key === 'Tab')) {
@@ -903,7 +906,8 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       const monitor = el('div', 'crtd-monitor');
       const glass = el('div', 'crtd-glass');
       const screen = el('div', 'crtd-screen');
-      screen.dataset.crtBright = 'helm';
+      screen.dataset.crtBright = crtScreenKey(deps.itemId, 'helm');
+      screen.dataset.crtMain = '';
       const bar = el('div', 'crtd-bar');
       bar.append(el('span', '', '■ FURLONG-DOS 3.1 · FLIGHT COMPUTER'));
       clockEl = el('span', '', clock);
@@ -963,7 +967,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
 
       const chin = el('div', 'crtd-chin');
       // 🔆 The first knob turns the picture down, the second up (crtBrightness.ts).
-      chin.append(crtBrightnessKnob('helm', -1), crtBrightnessKnob('helm', 1), el('div', 'crtd-knob'));
+      chin.append(crtBrightnessKnob(deps.itemId, 'helm', -1), crtBrightnessKnob(deps.itemId, 'helm', 1), el('div', 'crtd-knob'));
       dockBtn = el('button', 'crtd-dock');
       dockBtn.type = 'button';
       const slot = el('div', 'crtd-slot');
@@ -1010,6 +1014,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       unwatch?.();
       unBright?.();
       unBright = null;
+      clearCrtPhoneBrightness();
       unwatch = null;
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);

@@ -25,7 +25,7 @@ import type { BuildCtx } from './furniture';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
 import { CRT_SCREEN_H, CRT_SCREEN_W, LED_H, LED_W, crtClock, type CrtAppPainter } from './crtDeskScreen';
 import { paintHelmCrtIdle, paintHelmCrtInUse, paintHelmLed } from './helmCrtScreen';
-import { brightnessFactor, brightnessLevel, knobTurn } from './crtBrightness';
+import { brightnessLevel, brightnessLinear, crtScreenKey, knobTurn } from './crtBrightness';
 
 export interface HelmCrtHandle {
   /** Show the CRT (true) or the docking computer's screen it replaces. */
@@ -177,12 +177,18 @@ export function buildHelmCrt(
   // two knobs turn the brightness (crtBrightness.ts, from the terminal's
   // chin); their pointers show where it stands.
   const chinY = (fb + wb) / 2;
-  const pointers: THREE.Mesh[] = [];
+  const pointers: THREE.Object3D[] = [];
   for (let i = 0; i < 3; i++) {
     const knob = part(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(HELM_CRT_CASE.knob, 0.5, 0.2), -0.23 + i * 0.065, chinY, FRONT + 0.011);
     knob.rotation.x = Math.PI / 2;
-    const pointer = part(new THREE.BoxGeometry(0.004, 0.026, 0.004), m(HELM_CRT_CASE.shell, 0.6, 0.1), -0.23 + i * 0.065, chinY, FRONT + 0.023);
-    if (i < 2) pointers.push(pointer);
+    // A mark from the knob's middle to its rim, turned about the middle.
+    const pivot = new THREE.Group();
+    pivot.position.set(-0.23 + i * 0.065, chinY, FRONT + 0.023);
+    root.add(pivot);
+    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.014, 0.004), m(HELM_CRT_CASE.shell, 0.6, 0.1));
+    pointer.position.y = 0.01;
+    pivot.add(pointer);
+    if (i < 2) pointers.push(pivot);
   }
   const led = pixelCanvas(LED_W, LED_H);
   const ledW = 0.2;
@@ -217,10 +223,10 @@ export function buildHelmCrt(
   // 🔆 This browser's brightness for the helm's tube, set on a change.
   let shownLevel = -1;
   const showBrightness = () => {
-    const level = brightnessLevel('helm');
+    const level = brightnessLevel(crtScreenKey(itemId, 'helm'));
     if (level === shownLevel) return;
     shownLevel = level;
-    (tube.material as THREE.MeshBasicMaterial).color.setScalar(brightnessFactor(level));
+    (tube.material as THREE.MeshBasicMaterial).color.setScalar(brightnessLinear(level));
     const turn = (-knobTurn(level) * Math.PI) / 180;
     for (const p of pointers) p.rotation.z = turn;
   };

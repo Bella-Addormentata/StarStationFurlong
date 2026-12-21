@@ -71,7 +71,8 @@ import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPla
 import { ITEM_NAME, ITEM_STORE, SMALL_MONITORS, deskPress, isSmallMonitor, standsAt, wrongStoreText, type DeskItem, type SmallMonitor } from './deskItems';
 import { DISPLAY_NUMBER, SCREEN2_LABEL, displayMode, nextDisplayMode, registerScreen2Painter, subscribeDisplays } from './crtScreen2';
 import {
-  brightnessFactor, brightnessLevel, brightnessPercent, knobTurn, stepBrightness, subscribeBrightness, type CrtScreenId,
+  brightnessFactor, brightnessLevel, brightnessPercent, crtScreenKey, knobTurn, stepBrightness, subscribeBrightness,
+  type CrtRole, type CrtScreenKey,
 } from './crtBrightness';
 import { paintScreen2Image } from './crtScreen2Image';
 import { paintFuelDisplay, paintRadarDisplay, paintTrajectoryDisplay, type FlightTrack } from './crtFlightDisplays';
@@ -336,7 +337,7 @@ button.crtd-knob:focus-visible { outline: 2px dashed #6b6250; outline-offset: 3p
   transform: var(--dock-glass, translate(0px, 0px)) scale(var(--dock-scale)); transform-origin: 0 0;
   border: 0; border-radius: 0; box-shadow: none; background: #120801;
   transition: none; backdrop-filter: none;
-  filter: sepia(1) saturate(2.4) hue-rotate(-12deg) brightness(1.08) contrast(1.06);
+  filter: sepia(1) saturate(2.4) hue-rotate(-12deg) brightness(1.08) contrast(1.06) brightness(var(--crt-bright, 1));
 }
 #spacephone-container.docked.dock-crt.dock-hidden { visibility: hidden; }
 #spacephone-container.docked.dock-crt #phone-bezel { display: none; }
@@ -392,43 +393,73 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 // ── 🔆 Brightness knobs (crtBrightness.ts) ───────────────────────────────────
 
 /** What a knob's tip and label call its screen. */
-function knobScreenName(screen: CrtScreenId): string {
-  return screen === 'monitor' || screen === 'helm' ? 'the screen' : `screen ${DISPLAY_NUMBER[screen]}`;
+function knobScreenName(role: CrtRole): string {
+  return role === 'monitor' || role === 'helm' ? 'the screen' : `screen ${DISPLAY_NUMBER[role]}`;
 }
 
 /**
- * A brightness knob for a chin: a click turns `screen` one step down
- * (`dir` −1, the first knob) or up (+1, the second). Its pointer follows
- * (showCrtBrightness). The helm's terminal uses it too.
+ * A brightness knob for a chin: a click turns monitor `role` of the
+ * furniture `itemId` one step down (`dir` −1, the first knob) or up (+1, the
+ * second). Its pointer follows (showCrtBrightness). The helm's terminal uses
+ * it too. A big screen's knobs answer the keys - and = as well
+ * (crtBrightnessKey).
  */
-export function crtBrightnessKnob(screen: CrtScreenId, dir: -1 | 1): HTMLButtonElement {
+export function crtBrightnessKnob(itemId: string, role: CrtRole, dir: -1 | 1): HTMLButtonElement {
   const b = el('button', 'crtd-knob turns');
   b.type = 'button';
-  b.dataset.crtKnob = screen;
+  const key = crtScreenKey(itemId, role);
+  b.dataset.crtKnob = key;
+  b.dataset.knobRole = role;
   b.dataset.knobDir = String(dir);
-  const name = knobScreenName(screen);
-  b.title = dir < 0 ? `Dimmer: turn ${name} down` : `Brighter: turn ${name} up`;
-  b.addEventListener('click', () => stepBrightness(screen, dir));
-  b.setAttribute('aria-label', knobLabel(screen, dir));
+  const name = knobScreenName(role);
+  const keyHint = role === 'monitor' || role === 'helm' ? (dir < 0 ? ' [-]' : ' [=]') : '';
+  b.title = dir < 0 ? `Dimmer: turn ${name} down${keyHint}` : `Brighter: turn ${name} up${keyHint}`;
+  b.addEventListener('click', () => stepBrightness(key, dir));
+  b.setAttribute('aria-label', knobLabel(key, role, dir));
   return b;
 }
 
-function knobLabel(screen: CrtScreenId, dir: -1 | 1): string {
-  return `Brightness ${dir < 0 ? 'down' : 'up'}, ${knobScreenName(screen)}, now ${brightnessPercent(brightnessLevel(screen))}%`;
+function knobLabel(key: CrtScreenKey, role: CrtRole, dir: -1 | 1): string {
+  return `Brightness ${dir < 0 ? 'down' : 'up'}, ${knobScreenName(role)}, now ${brightnessPercent(brightnessLevel(key))}%`;
+}
+
+/**
+ * The keys for a big screen's knobs: - turns it down a step, = (or +) up.
+ * True when the key was one of them (the caller then keeps it from
+ * anything else). Never from a text field, nor with Ctrl, ⌘ or Alt.
+ */
+export function crtBrightnessKey(e: KeyboardEvent, key: CrtScreenKey): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  const target = e.target as HTMLElement | null;
+  if (target && isFormFieldTarget(target)) return false;
+  const dir = e.key === '-' || e.key === '_' ? -1 : e.key === '=' || e.key === '+' ? 1 : 0;
+  if (dir === 0) return false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  stepBrightness(key, dir);
+  return true;
 }
 
 /** Turn every knob inside `root` to its screen's brightness, and dim or lift
- *  every picture marked with data-crt-bright to match. */
+ *  every picture marked with data-crt-bright to match. The terminal's own
+ *  screen (data-crt-main) also sets the phone's, for while it sits in the
+ *  dock over it (`--crt-bright`, crtDeskUI's dock-crt filter). */
 export function showCrtBrightness(root: HTMLElement): void {
   for (const k of root.querySelectorAll<HTMLElement>('[data-crt-knob]')) {
-    const screen = k.dataset.crtKnob as CrtScreenId;
-    k.style.setProperty('--knob-turn', `${knobTurn(brightnessLevel(screen))}deg`);
-    k.setAttribute('aria-label', knobLabel(screen, k.dataset.knobDir === '-1' ? -1 : 1));
+    const key = k.dataset.crtKnob ?? '';
+    k.style.setProperty('--knob-turn', `${knobTurn(brightnessLevel(key))}deg`);
+    k.setAttribute('aria-label', knobLabel(key, (k.dataset.knobRole ?? 'monitor') as CrtRole, k.dataset.knobDir === '-1' ? -1 : 1));
   }
   for (const p of root.querySelectorAll<HTMLElement>('[data-crt-bright]')) {
-    const f = brightnessFactor(brightnessLevel(p.dataset.crtBright as CrtScreenId));
+    const f = brightnessFactor(brightnessLevel(p.dataset.crtBright ?? ''));
     p.style.filter = f === 1 ? '' : `brightness(${f})`;
+    if (p.dataset.crtMain !== undefined) document.getElementById('spacephone-container')?.style.setProperty('--crt-bright', String(f));
   }
+}
+
+/** The terminal is gone: the phone's brightness goes back to its own. */
+export function clearCrtPhoneBrightness(): void {
+  document.getElementById('spacephone-container')?.style.removeProperty('--crt-bright');
 }
 
 // ── The terminal ─────────────────────────────────────────────────────────────
@@ -676,7 +707,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   /** Esc: the docked phone's home screen takes the phone out; an app other
    *  than PHONE LINK goes back to it; otherwise the desk lets go as usual. */
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || !root) return;
+    if (!root) return;
+    // 🔆 - and = turn the big screen's brightness, as its knobs do.
+    if (!foxEditorOpen() && crtBrightnessKey(e, crtScreenKey(deps.itemId, 'monitor'))) return;
+    if (e.key !== 'Escape') return;
     // YOUR FOX AND VOICE (VIDEO CHAT) is up: its Esc closes it alone.
     if (foxEditorOpen()) return;
     const target = e.target as HTMLElement | null;
@@ -1063,7 +1097,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (!roomTip) return;
     roomTip.classList.toggle('on', k !== null || knob !== null);
     if (knob) {
-      const level = brightnessPercent(brightnessLevel(knob.screen));
+      const level = brightnessPercent(brightnessLevel(crtScreenKey(deps.itemId, knob.screen)));
       const which = knob.screen === 'monitor' ? 'SCREEN 1' : `SCREEN ${DISPLAY_NUMBER[knob.screen]}`;
       roomTip.textContent = `${which} · BRIGHTNESS ${level}% ${knob.dir < 0 ? '▾ CLICK TO DIM' : '▴ CLICK TO BRIGHTEN'}`;
     } else if (k) {
@@ -1081,7 +1115,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   const roomClick = (e: MouseEvent) => {
     const knob = roomKnobAt(e);
     if (knob) {
-      stepBrightness(knob.screen, knob.dir);
+      stepBrightness(crtScreenKey(deps.itemId, knob.screen), knob.dir);
       roomMove(e);
       return;
     }
@@ -1133,10 +1167,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     canvas.height = CRT_SCREEN_H;
     const ctx = canvas.getContext('2d');
     if (ctx) ctx.imageSmoothingEnabled = false;
-    canvas.dataset.crtBright = k;
+    canvas.dataset.crtBright = crtScreenKey(deps.itemId, k);
     glassEl.append(canvas);
     const chinEl = el('div', 'crtd-side-chin');
-    chinEl.append(crtBrightnessKnob(k, -1), crtBrightnessKnob(k, 1));
+    chinEl.append(crtBrightnessKnob(deps.itemId, k, -1), crtBrightnessKnob(deps.itemId, k, 1));
     const show = el('button', 'crtd-show');
     show.type = 'button';
     show.title = `What screen ${DISPLAY_NUMBER[k]} shows: an app, the clock, the flight systems, a photo, or nothing`;
@@ -1287,7 +1321,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       glassEl = glass;
       glass.addEventListener('pointerover', noTip);
       const screen = el('div', 'crtd-screen');
-      screen.dataset.crtBright = 'monitor';
+      screen.dataset.crtBright = crtScreenKey(deps.itemId, 'monitor');
+      screen.dataset.crtMain = '';
 
       const bar = el('div', 'crtd-bar');
       const name = el('span', '', '■ FURLONG-DOS 3.1');
@@ -1346,7 +1381,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       glass.append(screen);
 
       const chin = el('div', 'crtd-chin');
-      chin.append(crtBrightnessKnob('monitor', -1), crtBrightnessKnob('monitor', 1), el('div', 'crtd-knob'));
+      chin.append(crtBrightnessKnob(deps.itemId, 'monitor', -1), crtBrightnessKnob(deps.itemId, 'monitor', 1), el('div', 'crtd-knob'));
       dockBtn = el('button', 'crtd-dock');
       dockBtn.type = 'button';
       const slot = el('div', 'crtd-slot');
@@ -1455,6 +1490,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       unScreen2 = null;
       unBright?.();
       unBright = null;
+      clearCrtPhoneBrightness();
     },
 
     update(): void {
