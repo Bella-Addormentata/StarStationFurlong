@@ -130,7 +130,8 @@ export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHud
   const craft = d.craft.toUpperCase();
   text(ctx, craft, rect.x + rect.w - 4 - Math.min(pixelTextWidth(craft), 150), y, AMBER.mid, 150);
   if (!(d.capacity > 0) || d.tanks <= 0) {
-    say(ctx, rect, ['NO FUEL TANKS', 'ABOARD THIS CRAFT']);
+    // The figures are this module's, as its own helm reads them.
+    say(ctx, rect, ['NO FUEL TANKS', 'IN THIS MODULE']);
     return;
   }
   const g = fuelGauge(d.fuel, d.capacity);
@@ -266,8 +267,12 @@ export function paintTrajectoryDisplay(ctx: CrtScreenSurface, rect: Rect, d: Gog
 
 // ── RADAR ────────────────────────────────────────────────────────────────────
 
-/** The ranges RADAR's scope steps through, km. */
-export const RADAR_RANGES = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000] as const;
+/** The ranges RADAR's scope steps through, km: up to across the highest
+ *  orbit slots and back (two stations on opposite sides of the planet's
+ *  farthest ring are under 400,000 km apart). */
+export const RADAR_RANGES = [
+  1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000,
+] as const;
 
 /** The scope's range: the smallest step that holds the three nearest contacts
  *  (all of them when fewer), with a little room; 50 km with nothing near. */

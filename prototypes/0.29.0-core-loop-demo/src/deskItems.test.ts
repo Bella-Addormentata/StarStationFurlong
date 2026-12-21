@@ -248,6 +248,14 @@ describe('small monitors stack two high', () => {
     const three = settlePlaces(places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: { at: 'on', on: 'monitor3' } }));
     expect(three.monitor3).toEqual({ at: 'on', on: 'monitor2' });
     expect(three.monitor4.at).not.toBe('on');
+    // ... beside its stack, where one knocked off the stack's base comes
+    // down too, not from the middle of the desk.
+    const roomy = { monitor: { at: 'desk' as const, x: -0.45, z: -0.14 }, trackball: { at: 'drawer' as const }, monitor2: right, monitor3: { at: 'on' as const, on: 'monitor2' as const } };
+    const high = settlePlaces(places({ ...roomy, monitor4: { at: 'on', on: 'monitor3' } }));
+    const beside = settlePlaces(places({ ...roomy, monitor4: { at: 'on', on: 'monitor2' } }), { monitor3: 1, monitor4: 2 });
+    expect(high.monitor4).toEqual(beside.monitor4);
+    expect(high.monitor4.at).toBe('desk');
+    if (high.monitor4.at === 'desk') expect(high.monitor4.x).toBeGreaterThan(0.15);
     // Each on the other: neither stands on the desk, so both come down.
     const loop = settlePlaces(places({ monitor2: { at: 'on', on: 'monitor3' }, monitor3: { at: 'on', on: 'monitor2' } }));
     expect(loop.monitor2.at).not.toBe('on');
@@ -255,6 +263,21 @@ describe('small monitors stack two high', () => {
     // A full stack each side stays as it is.
     const full = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: right, monitor5: { at: 'on', on: 'monitor4' } });
     expect(settlePlaces(full)).toEqual(full);
+  });
+
+  it('one put on a monitor that came down off a stack stays on it', () => {
+    // Two put on one base at once: monitor4 came down beside it ...
+    const race = { monitor2: left, monitor3: { at: 'on' as const, on: 'monitor2' as const }, monitor4: { at: 'on' as const, on: 'monitor2' as const } };
+    const seen = settlePlaces(places(race), { monitor3: 2, monitor4: 5 });
+    expect(seen.monitor4.at).toBe('desk');
+    // ... where a player sees it free to stack on, and does.
+    expect(deskPress('monitor5', { what: 'item', item: 'monitor4' }, seen)).toEqual({ act: 'stack', item: 'monitor5', on: 'monitor4' });
+    const after = settlePlaces(places({ ...race, monitor5: { at: 'on', on: 'monitor4' } }), { monitor3: 2, monitor4: 5, monitor5: 9 });
+    expect(after.monitor5).toEqual({ at: 'on', on: 'monitor4' });
+    expect(after.monitor4).toEqual(seen.monitor4);
+    expect(after.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    // Whatever order the items come in, every reader settles it the same.
+    expect(settlePlaces(places({ monitor5: { at: 'on', on: 'monitor4' }, ...race }), { monitor3: 2, monitor4: 5, monitor5: 9 })).toEqual(after);
   });
 
   it('a put-down on a taken spot slides to the nearest free one, if it is near', () => {

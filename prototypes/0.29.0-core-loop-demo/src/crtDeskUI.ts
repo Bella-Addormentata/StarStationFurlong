@@ -227,6 +227,26 @@ const CSS = `
   color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
 .crtd-show:hover, .crtd-show:focus-visible { border-color: #6b6250; outline: none; }
 .crtd-side-lamp { width: 8px; height: 8px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 6px #ff8a20; }
+/* A narrower window: both columns take the small units; narrower still, the
+   big screen keeps the whole width (SETTINGS ▸ DISPLAYS still picks what
+   each small one shows). A short window: small units, and a column taller
+   than the window scrolls. */
+@media (max-width: 1180px) {
+  .crtd.two.both { --room: calc(97vw - 2 * 222px); }
+  .crtd.both .crtd-side-unit { width: 200px; padding: 8px 8px 0; }
+  .crtd.both .crtd-side-glass canvas { width: 168px; height: 126px; }
+  .crtd.both .crtd-side-chin { height: 34px; }
+}
+@media (max-width: 1000px) {
+  .crtd .crtd-side.on { display: none; }
+  .crtd.two, .crtd.two.both { --room: 97vw; }
+}
+@media (max-height: 700px) {
+  .crtd .crtd-side .crtd-side-unit { width: 200px; padding: 8px 8px 0; }
+  .crtd .crtd-side .crtd-side-glass canvas { width: 168px; height: 126px; }
+  .crtd .crtd-side .crtd-side-chin { height: 34px; }
+  .crtd-side { max-height: calc(50vh + min(95vh, calc(var(--room) / 1.45)) / 2 - 8px); overflow-y: auto; }
+}
 /* 🗄 The DESK view: the room's own 3D desk, the drawer open, a pointer layer over it. */
 .crtd.drawer-view { visibility: hidden; }
 .crtd-capture { position: absolute; inset: 0; pointer-events: auto; background: transparent; touch-action: none; }
@@ -878,7 +898,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     for (const [col, list] of [[sideL, left], [sideR, right]] as const) {
       col.classList.toggle('on', list.length > 0);
       col.classList.toggle('many', list.length > 2);
-      col.replaceChildren(...list.map((m) => sideUnit(m.k).unit));
+      // Only when the column changes: replacing it all would take the
+      // keyboard's focus off a SHOW that was just pressed.
+      const want = list.map((m) => sideUnit(m.k).unit);
+      if (want.length !== col.children.length || want.some((u, i) => col.children[i] !== u)) col.replaceChildren(...want);
     }
     for (const m of standing) sideUnit(m.k).label.textContent = `SHOW ▸ ${SCREEN2_LABEL[displayMode(m.k)]}`;
     const on = standing.length > 0;

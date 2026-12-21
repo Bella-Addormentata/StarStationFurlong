@@ -102,6 +102,11 @@ describe('the flight displays', () => {
     expect(radarRange([3, 1, 2, 900])).toBe(5);
     expect(radarRange([Number.NaN, -1, 8])).toBe(10);
     expect(radarRange([9e9])).toBe(RADAR_RANGES[RADAR_RANGES.length - 1]);
+    // Up to across the highest orbit slots: a station on Sovereign II's
+    // slot 15 seen from slot 0 is over 185,000 km away.
+    expect(radarRange([60000])).toBe(100000);
+    expect(radarRange([185000])).toBe(500000);
+    expect(RADAR_RANGES[RADAR_RANGES.length - 1]).toBeGreaterThanOrEqual(2 * 192000);
   });
 
   it("the craft's ring sits clear of the planet and inside the room it has", () => {

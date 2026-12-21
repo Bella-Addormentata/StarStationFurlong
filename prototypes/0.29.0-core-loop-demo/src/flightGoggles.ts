@@ -243,8 +243,9 @@ export function readCockpitTraffic(now = Date.now()): FlightTrack | null {
     const add = (name: string, kind: 'station' | 'ship', at: OrbitPoint) => {
       const local = toCraftFrame(here, toPlanetFrame(at));
       const km = Math.hypot(local.x, local.y, local.z);
-      // Itself (or a craft docked at it) is no contact.
-      if (!(km > 0.05) || !Number.isFinite(km)) return;
+      // The far source leaves out the craft itself (its station, its room),
+      // so a contact however near is another one: only a bad figure is none.
+      if (!Number.isFinite(km) || km < 0) return;
       contacts.push({ name, kind, x: local.x, z: local.z, km });
     };
     for (const st of source.stations) add(st.record.name, 'station', stationPointNow(st.record, now));

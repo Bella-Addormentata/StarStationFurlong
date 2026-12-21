@@ -378,8 +378,11 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     wrap.append(head);
 
     const places = readDeskPlaces(deps.itemId);
+    // Plain buttons that pick a monitor (aria-pressed), walked by the
+    // terminal's own arrows like every other button on the page.
     const tabs = el('div', 'crts-tabs');
-    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', 'Which monitor');
     for (const d of DISPLAYS) {
       const on = d === picked;
       const m = displayMode(d);
@@ -388,8 +391,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
         picked = d;
         drawDisplays();
       });
-      t.setAttribute('role', 'tab');
-      t.setAttribute('aria-selected', String(on));
+      t.setAttribute('aria-pressed', String(on));
       t.setAttribute('aria-label', `Monitor ${DISPLAY_NUMBER[d]}, ${where.toLowerCase()}: it shows ${SCREEN2_SAYS[m].toLowerCase()}.`);
       t.append(el('b', '', `MONITOR ${DISPLAY_NUMBER[d]}`), el('span', '', SCREEN2_LABEL[m]), el('i', '', where));
       tabs.append(t);
@@ -401,7 +403,6 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     const mode = displayMode(picked);
     const sec = el('div', 'crts-sec');
     sec.dataset.display = picked;
-    sec.setAttribute('role', 'tabpanel');
     const name = el('div', 'crts-sec-h', `MONITOR ${DISPLAY_NUMBER[picked]}`);
     name.title = `It shows ${SCREEN2_SAYS[mode].toLowerCase()}.`;
     name.setAttribute('aria-label', `Monitor ${DISPLAY_NUMBER[picked]}: it shows ${SCREEN2_SAYS[mode].toLowerCase()}.`);

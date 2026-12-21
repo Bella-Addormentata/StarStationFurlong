@@ -276,30 +276,29 @@ export function standsAt(places: DeskPlaces, item: DeskItem): { x: number; z: nu
 const STACK_FALLBACK = { x: 0, z: -0.25 };
 
 /** Settle the stacks the same way for every reader: a small monitor stays on
- *  top of another only while that one stands on the desk itself (two high at
- *  most) and nothing put there earlier stands on it already (`movedAt`, then
- *  the items' own order). One that can't stay goes to the free spot on the
- *  desk nearest its base, or into the drawer when the desk is full. */
+ *  top of another only while that one stands on the desk (two high at most)
+ *  and nothing put there earlier stands on it already (`movedAt`, then the
+ *  items' own order). One that can't stay comes down to the free spot on the
+ *  desk nearest where its stack stands, or into the drawer when the desk is
+ *  full. A monitor that came down stands on the desk like any other, so one
+ *  put on top of it stays: each is decided once what it stands on is (a base
+ *  on the desk first, then one that came down; a ring of them all comes down). */
 function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>): DeskPlaces {
   const out: DeskPlaces = { ...places };
-  const stacked = SMALL_MONITORS.filter((m) => out[m].at === 'on').sort(
+  let pending = SMALL_MONITORS.filter((m) => out[m].at === 'on').sort(
     (a, b) => (movedAt[a] ?? 0) - (movedAt[b] ?? 0) || DESK_ITEMS.indexOf(a) - DESK_ITEMS.indexOf(b),
   );
   const carrying = new Set<DeskItem>();
-  const fallen: SmallMonitor[] = [];
-  for (const m of stacked) {
-    const p = out[m] as Extract<DeskPlace, { at: 'on' }>;
-    const base = out[p.on];
-    if (p.on !== m && base.at === 'desk' && !carrying.has(p.on)) {
-      carrying.add(p.on);
-      continue;
-    }
-    fallen.push(m);
-  }
-  for (const m of fallen) {
-    const p = out[m] as Extract<DeskPlace, { at: 'on' }>;
-    const base = out[p.on];
-    const near = base.at === 'desk' ? base : STACK_FALLBACK;
+  /** Where a stack on `base` stands on the desk: the base's spot, or its own
+   *  base's when it is stacked itself. */
+  const footing = (base: DeskItem): { x: number; z: number } => {
+    const b = out[base];
+    if (b.at === 'desk') return b;
+    const bb = b.at === 'on' ? out[b.on] : null;
+    return bb?.at === 'desk' ? bb : STACK_FALLBACK;
+  };
+  const comeDown = (m: SmallMonitor, base: DeskItem) => {
+    const near = footing(base);
     const clear = (x: number, z: number) =>
       DESK_ITEMS.every((o) => {
         const q = out[o];
@@ -307,6 +306,28 @@ function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, numb
       });
     const spot = nearestFreeSpot(m, near.x, near.z, clear);
     out[m] = spot ? { at: 'desk', x: spot.x, z: spot.z } : { at: 'drawer' };
+  };
+  while (pending.length > 0) {
+    // Decided only against what earlier rounds decided, so two on the same
+    // base are always weighed in the same round, the earlier first.
+    const undecided = new Set<DeskItem>(pending);
+    const next: SmallMonitor[] = [];
+    for (const m of pending) {
+      const on = (out[m] as Extract<DeskPlace, { at: 'on' }>).on;
+      // What it stands on is not decided yet: the next round.
+      if (on !== m && undecided.has(on)) {
+        next.push(m);
+        continue;
+      }
+      if (on !== m && out[on].at === 'desk' && !carrying.has(on)) carrying.add(on);
+      else comeDown(m, on);
+    }
+    if (next.length === pending.length) {
+      // A ring, each on the next: they all come down.
+      for (const m of next) comeDown(m, (out[m] as Extract<DeskPlace, { at: 'on' }>).on);
+      break;
+    }
+    pending = next;
   }
   return out;
 }
