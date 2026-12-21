@@ -46,6 +46,7 @@ import {
 } from './crtScreen2';
 import { stackedOn, type DeskPlaces } from './deskItems';
 import { amberShot, pickShown } from './crtScreen2Image';
+import { BRIGHTNESS_MAX, brightnessLevel, brightnessPercent, crtScreenKey, stepBrightness, subscribeBrightness } from './crtBrightness';
 import { listShots, onRollChange, shotLabel, type FilmShot } from './filmRoll';
 import { PIXEL_ICONS, drawPixelIcon, drawPixelText, type PixelIconId } from './pixelFont';
 
@@ -142,6 +143,7 @@ const CSS = `
 .crts .crtd-btn { align-self: flex-start; }
 .crts-modes { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .crts-modes .crtd-btn.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
+.crts-modes .crtd-btn[aria-disabled="true"] { opacity: 0.45; }
 .crts-sec { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px; border: 2px solid ${AMBER.dim}; }
 .crts-sec-h { color: ${AMBER.white}; font-size: 24px; }
 .crts-group { display: flex; flex-direction: column; gap: 6px; }
@@ -364,6 +366,26 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     return group;
   };
 
+  /** The picked monitor's brightness, as its knobs turn it: here too, for
+   *  the keys and for a window too narrow to show the small monitors. */
+  const brightnessRow = () => {
+    const key = crtScreenKey(deps.itemId, picked);
+    const level = brightnessLevel(key);
+    const pct = brightnessPercent(level);
+    const group = el('div', 'crts-group');
+    const row = el('div', 'crts-modes');
+    const n = DISPLAY_NUMBER[picked];
+    const down = button('crtd-btn', '▾ DIMMER', 'bright:-1', () => stepBrightness(key, -1));
+    down.setAttribute('aria-label', `Dimmer: monitor ${n}, now ${pct}%`);
+    if (level <= 0) down.setAttribute('aria-disabled', 'true');
+    const up = button('crtd-btn', '▴ BRIGHTER', 'bright:1', () => stepBrightness(key, 1));
+    up.setAttribute('aria-label', `Brighter: monitor ${n}, now ${pct}%`);
+    if (level >= BRIGHTNESS_MAX) up.setAttribute('aria-disabled', 'true');
+    row.append(down, up);
+    group.append(el('div', 'crts-label', `BRIGHTNESS · ${pct}% · THE KNOBS ON ITS CHIN TURN IT TOO`), row);
+    return group;
+  };
+
   /** DISPLAYS: a tab for each of the desk's small monitors, saying where it
    *  is and what it shows; under them, the picked one's choices, with what it
    *  shows now marked. */
@@ -414,6 +436,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
         ? 'IT IS IN THE DRAWER: DESK ▾ PUTS IT ON THE DESK, OR ON ANOTHER SMALL MONITOR. YOUR CHOICE IS KEPT FOR WHEN IT IS.'
         : 'YOUR CHOICE, ON THIS COMPUTER ONLY. SHOW ON THE MONITOR’S CHIN STEPS THROUGH THESE TOO.'),
     );
+    sec.append(brightnessRow());
     sec.append(modeRow('APPS', DISPLAY_APPS, mode, true));
     sec.append(modeRow('FLIGHT · THE CRAFT THIS ROOM IS PART OF', DISPLAY_FLIGHT, mode, false));
 
@@ -472,6 +495,9 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
   const unsubRoll = onRollChange(() => {
     if (shown.page === 'displays') void readRoll();
   });
+  const unsubBright = subscribeBrightness(() => {
+    if (shown.page === 'displays') drawDisplays();
+  });
 
   showIcons();
 
@@ -487,6 +513,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
       unsub();
       unsubScreen2();
       unsubRoll();
+      unsubBright();
       if (ownerTimer) clearInterval(ownerTimer);
       ownerTimer = null;
       shown.page = null;

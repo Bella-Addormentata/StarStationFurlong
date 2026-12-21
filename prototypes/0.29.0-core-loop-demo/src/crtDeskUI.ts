@@ -119,6 +119,9 @@ const FONT = `'${PIXEL_FONT_FAMILY}', 'SF Mono', Monaco, Consolas, monospace`;
 
 /** The scanlines and the phosphor glow, shared by the screen and the docked phone. */
 const SCANLINES = 'repeating-linear-gradient(to bottom, rgba(0,0,0,0.24) 0px, rgba(0,0,0,0.24) 1px, transparent 1px, transparent 3px)';
+/** A small monitor's picture glows amber past its edge (a filter, kept when
+ *  its knobs dim it: showCrtBrightness). */
+const SIDE_GLOW = 'drop-shadow(0 0 4px rgba(255,140,40,0.45))';
 
 const CSS = `
 .crtd { position: fixed; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
@@ -257,7 +260,7 @@ button.crtd-knob:focus-visible { outline: 2px dashed #6b6250; outline-offset: 3p
 .crtd-side-glass { position: relative; padding: 8px; border-radius: 20px / 24px; background: #0a0502;
   box-shadow: inset 0 0 0 4px #b3a88a, inset 0 0 0 7px #8f856a, inset 0 0 30px #000; }
 .crtd-side-glass canvas { display: block; width: 256px; height: 192px; margin: 0 auto; image-rendering: pixelated;
-  border-radius: 6px / 8px; filter: drop-shadow(0 0 4px rgba(255,140,40,0.45)); }
+  border-radius: 6px / 8px; filter: ${SIDE_GLOW}; }
 .crtd-side-glass::after { content: ''; position: absolute; inset: 8px; pointer-events: none; border-radius: 6px / 8px;
   background: ${SCANLINES.replace(/1px/g, '0.5px').replace(/3px/g, '1.5px')},
     radial-gradient(ellipse at 50% 50%, transparent 60%, rgba(0,0,0,0.55) 100%); }
@@ -313,7 +316,8 @@ button.crtd-knob:focus-visible { outline: 2px dashed #6b6250; outline-offset: 3p
 .crtd-view { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font: inherit; font-size: 10px;
   color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
 .crtd-view:hover, .crtd-view:focus-visible { border-color: #6b6250; outline: none; }
-.crtd-room-tip { position: fixed; z-index: 3; display: none; padding: 6px 10px; pointer-events: none; white-space: nowrap;
+.crtd-room-tip { position: fixed; z-index: 3; display: none; padding: 6px 10px; pointer-events: none;
+  max-width: calc(100vw - 16px); box-sizing: border-box; white-space: normal; overflow-wrap: anywhere;
   font-family: ${FONT}; font-size: 16px; line-height: 1.2; color: ${AMBER.hot}; background: rgba(18,8,1,0.92);
   border: 2px solid ${AMBER.mid}; text-shadow: 0 0 6px rgba(255,140,40,0.55); }
 .crtd-room-tip.on { display: block; }
@@ -436,14 +440,34 @@ export function crtBrightnessKey(e: KeyboardEvent, key: CrtScreenKey): boolean {
   if (dir === 0) return false;
   e.preventDefault();
   e.stopImmediatePropagation();
-  stepBrightness(key, dir);
+  const was = brightnessLevel(key);
+  const now = stepBrightness(key, dir);
+  if (now !== was) announceBrightness(`Brightness ${brightnessPercent(now)}%`);
   return true;
+}
+
+/** Say a change the keys made to a screen reader, politely: focus stays
+ *  where it was, so nothing else would say it. One region for every
+ *  terminal, made the first time. */
+function announceBrightness(text: string): void {
+  let live = document.getElementById(BRIGHT_LIVE_ID);
+  if (!live) {
+    live = document.createElement('div');
+    live.id = BRIGHT_LIVE_ID;
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
+    live.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;padding:0;';
+    document.body.append(live);
+  }
+  live.textContent = text;
 }
 
 /** Turn every knob inside `root` to its screen's brightness, and dim or lift
  *  every picture marked with data-crt-bright to match. The terminal's own
  *  screen (data-crt-main) also sets the phone's, for while it sits in the
  *  dock over it (`--crt-bright`, crtDeskUI's dock-crt filter). */
+const BRIGHT_LIVE_ID = 'crt-brightness-live';
+
 export function showCrtBrightness(root: HTMLElement): void {
   for (const k of root.querySelectorAll<HTMLElement>('[data-crt-knob]')) {
     const key = k.dataset.crtKnob ?? '';
@@ -452,7 +476,10 @@ export function showCrtBrightness(root: HTMLElement): void {
   }
   for (const p of root.querySelectorAll<HTMLElement>('[data-crt-bright]')) {
     const f = brightnessFactor(brightnessLevel(p.dataset.crtBright ?? ''));
-    p.style.filter = f === 1 ? '' : `brightness(${f})`;
+    // A picture with a filter of its own (a small monitor's glow) keeps it,
+    // dimmed with the picture it comes from.
+    const own = p.dataset.crtFilter;
+    p.style.filter = f === 1 ? '' : own ? `${own} brightness(${f})` : `brightness(${f})`;
     if (p.dataset.crtMain !== undefined) document.getElementById('spacephone-container')?.style.setProperty('--crt-bright', String(f));
   }
 }
@@ -1105,8 +1132,12 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     } else {
       return;
     }
+    // Measured with the new words at the window's left, where it has the
+    // whole width (it wraps on a narrow window rather than run off it).
+    roomTip.style.left = '0px';
+    roomTip.style.top = '0px';
     roomTip.style.left = `${Math.max(8, Math.min(e.clientX + 16, window.innerWidth - roomTip.offsetWidth - 8))}px`;
-    roomTip.style.top = `${Math.min(e.clientY + 18, window.innerHeight - roomTip.offsetHeight - 8)}px`;
+    roomTip.style.top = `${Math.max(8, Math.min(e.clientY + 18, window.innerHeight - roomTip.offsetHeight - 8))}px`;
   };
 
   /** A click in the room round the glass: a knob turns its monitor's
@@ -1168,6 +1199,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     const ctx = canvas.getContext('2d');
     if (ctx) ctx.imageSmoothingEnabled = false;
     canvas.dataset.crtBright = crtScreenKey(deps.itemId, k);
+    canvas.dataset.crtFilter = SIDE_GLOW;
     glassEl.append(canvas);
     const chinEl = el('div', 'crtd-side-chin');
     chinEl.append(crtBrightnessKnob(deps.itemId, k, -1), crtBrightnessKnob(deps.itemId, k, 1));

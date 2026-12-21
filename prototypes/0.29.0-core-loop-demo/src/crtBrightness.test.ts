@@ -11,10 +11,10 @@ const fakeStorage = {
   removeItem: (k: string) => { store.delete(k); },
 };
 
-const deskA = crtScreenKey('desk-a', 'monitor');
-const deskB = crtScreenKey('desk-b', 'monitor');
-const helm = crtScreenKey('helm-1', 'helm');
-const small = crtScreenKey('desk-a', 'monitor3');
+const deskA = crtScreenKey('desk-a', 'monitor', 'room-1');
+const deskB = crtScreenKey('desk-b', 'monitor', 'room-1');
+const helm = crtScreenKey('helm-1', 'helm', 'room-1');
+const small = crtScreenKey('desk-a', 'monitor3', 'room-1');
 
 describe('CRT brightness knobs', () => {
   beforeEach(() => {
@@ -52,6 +52,17 @@ describe('CRT brightness knobs', () => {
     expect(brightnessLevel(deskA)).toBe(BRIGHTNESS_DEFAULT);
   });
 
+  it('keeps the same desk id in two rooms apart (every room\'s first desk is inv-computer-desk-1)', () => {
+    const here = crtScreenKey('inv-computer-desk-1', 'monitor', 'room-1');
+    const there = crtScreenKey('inv-computer-desk-1', 'monitor', 'room-2');
+    expect(here).not.toBe(there);
+    stepBrightness(here, -1);
+    expect(brightnessLevel(there)).toBe(BRIGHTNESS_DEFAULT);
+    // Unless told, the key is the room the player is in (main.ts's __ssfRoomId).
+    vi.stubGlobal('__ssfRoomId', 'room-2');
+    expect(crtScreenKey('inv-computer-desk-1', 'monitor')).toBe(there);
+  });
+
   it('remembers each monitor under its own key, and ignores a broken one', () => {
     setBrightness(small, 2);
     setBrightness(helm, 7);
@@ -74,6 +85,31 @@ describe('CRT brightness knobs', () => {
     store.set(`ssf-crt-brightness:${helm}`, '8');
     setBrightness(deskA, 4);
     expect(store.get(`ssf-crt-brightness:${helm}`)).toBe('8');
+  });
+
+  it('takes another tab\'s turn of a monitor it has read, with nothing subscribed', () => {
+    let onStorage: ((e: { key: string | null }) => void) | null = null;
+    vi.stubGlobal('window', {
+      addEventListener: (type: string, fn: (e: { key: string | null }) => void) => { if (type === 'storage') onStorage = fn; },
+      removeEventListener: () => { onStorage = null; },
+    });
+    resetBrightnessForTest();
+    expect(brightnessLevel(helm)).toBe(BRIGHTNESS_DEFAULT);
+    expect(onStorage).not.toBeNull();
+    store.set(`ssf-crt-brightness:${helm}`, '2');
+    onStorage!({ key: `ssf-crt-brightness:${helm}` });
+    expect(brightnessLevel(helm)).toBe(2);
+    // Someone else's key, and a monitor never read here, are left alone.
+    store.set(`ssf-crt-brightness:${deskA}`, '1');
+    onStorage!({ key: `ssf-crt-brightness:${deskA}` });
+    onStorage!({ key: 'ssf-something-else' });
+    expect(brightnessLevel(deskA)).toBe(1);
+    const heard = vi.fn();
+    subscribeBrightness(heard);
+    store.set(`ssf-crt-brightness:${deskA}`, '5');
+    onStorage!({ key: `ssf-crt-brightness:${deskA}` });
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(brightnessLevel(deskA)).toBe(5);
   });
 
   it('tells listeners of a change only', () => {
