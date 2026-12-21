@@ -190,6 +190,11 @@ const CSS = `
    chin's buttons keep their room and the knobs give way. */
 .crtd-monitor { container-type: inline-size; }
 @container (max-width: 900px) { .crtd-chin .crtd-knob { display: none; } }
+/* A phone-wide window: the buttons take a second row rather than run off the side. */
+@container (max-width: 640px) {
+  .crtd-chin { flex-wrap: wrap; justify-content: center; height: auto; gap: 6px 10px; padding: 6px 8px; }
+  .crtd-chin .crtd-led { margin-left: 0; }
+}
 .crtd-knob { width: 34px; height: 34px; border-radius: 50%; flex: none;
   background: radial-gradient(circle at 38% 35%, #f1e9d3 0%, #cfc5a8 45%, #9e9478 100%);
   box-shadow: 0 2px 3px rgba(0,0,0,0.35), inset 0 -2px 2px rgba(0,0,0,0.2); position: relative; }
@@ -283,7 +288,9 @@ const CSS = `
 .crtd.glass .crtd-side, .crtd.glass .crtd-parked { display: none !important; }
 .crtd.glass .crtd-chin { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); height: auto; min-height: 0;
   gap: 12px; padding: 8px 12px; background: rgba(34,26,14,0.9); border: 2px solid #8f856a; border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+  box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  /* A phone-wide window: the bar stays inside it and its buttons take a second row. */
+  box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; }
 .crtd.glass .crtd-chin .crtd-knob { display: none; }
 .crtd.glass .crtd-led { margin-left: 0; font-size: 16px; }
 .crtd-view { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font: inherit; font-size: 10px;

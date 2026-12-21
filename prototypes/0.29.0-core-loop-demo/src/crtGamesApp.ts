@@ -61,6 +61,9 @@ const KEY_DIR: Record<string, Dir> = {
 
 const STYLE_ID = 'crt-games-styles';
 const CSS = `
+/* The app measures its own width (crtg-box) so it lays out the same on the
+   glass in the room, over the whole window and on a phone-wide window. */
+.crtg-box { container-type: inline-size; height: 100%; min-height: 0; }
 .crtg { display: flex; gap: 22px; height: 100%; min-height: 0; }
 .crtg-list { flex: none; width: 190px; display: flex; flex-direction: column; gap: 10px; }
 .crtg-list .crtd-btn { text-align: left; }
@@ -71,6 +74,17 @@ const CSS = `
 .crtg-field:focus-visible canvas { border-color: ${AMBER.white}; }
 .crtg-line { display: flex; gap: 28px; flex: none; }
 .crtg-help { flex: none; font-size: 10px; color: ${AMBER.mid}; }
+/* Too narrow for the list beside the field: the games go above it in one
+   short row (the window's title already says GAMES), the score line smaller,
+   so the field keeps what height there is. */
+@container (max-width: 400px) {
+  .crtg { flex-direction: column; gap: 8px; }
+  .crtg-list { width: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .crtg-list > div { display: none; }
+  .crtg-list .crtd-btn { font-size: 16px; padding: 2px 10px; }
+  .crtg-play { gap: 6px; }
+  .crtg-line { flex-wrap: wrap; justify-content: center; gap: 2px 14px; font-size: 16px; white-space: nowrap; }
+}
 `;
 
 function ensureStyles(): void {
@@ -147,6 +161,21 @@ export function paintGamesOnTube(ctx: CrtScreenSurface, rect: { x: number; y: nu
 
 // ── The window ───────────────────────────────────────────────────────────────
 
+/**
+ * How big to draw the field in a space of `w` × `h` screen pixels: at the
+ * usual CELL canvas pixels a cell, scaled up by the largest whole number that
+ * fits (`k`); where not even that fits (the glass at its narrowest, a
+ * phone-wide window), fewer canvas pixels a cell, one to one, so the cells
+ * stay square and crisp (never under 2, which a field with no room at all
+ * gets too).
+ */
+export function snakeFit(w: number, h: number): { cell: number; k: number } {
+  if (!(w > 0 && h > 0)) return { cell: 2, k: 1 };
+  const k = Math.floor(Math.min(w / (SNAKE_W * CELL), h / (SNAKE_H * CELL)));
+  if (k >= 1) return { cell: CELL, k };
+  return { cell: Math.max(2, Math.floor(Math.min(w / SNAKE_W, h / SNAKE_H))), k: 1 };
+}
+
 export function mountCrtGames(host: HTMLElement, deps: CrtGamesDeps): CrtGamesApp {
   ensureStyles();
   host.classList.remove('slot');
@@ -183,22 +212,31 @@ export function mountCrtGames(host: HTMLElement, deps: CrtGamesDeps): CrtGamesAp
   const help = el('div', 'crtg-help', 'ARROWS OR WASD STEER · SPACE START / PAUSE · ENTER NEW GAME · ESC BACK');
   play.append(field, line, help);
   wrap.append(list, play);
-  host.append(wrap);
+  const box = el('div', 'crtg-box');
+  box.append(wrap);
+  host.append(box);
 
-  // The field as big as the window lets it be, at a whole number of screen
-  // pixels per canvas pixel so the cells stay square.
+  // The field as big as the window lets it be (snakeFit): the cells stay
+  // square, and in a small window they are drawn smaller, not squeezed.
+  let cell = CELL;
   const fit = () => {
-    const w = field.clientWidth - 4;
-    const h = field.clientHeight - 4;
-    const k = Math.max(1, Math.floor(Math.min(w / canvas.width, h / canvas.height)));
-    canvas.style.width = `${canvas.width * k}px`;
-    canvas.style.height = `${canvas.height * k}px`;
+    // Not shown (the window hidden): nothing to measure until it is again.
+    if (!field.offsetParent) return;
+    const f = snakeFit(field.clientWidth - 4, field.clientHeight - 4);
+    if (f.cell !== cell) {
+      cell = f.cell;
+      canvas.width = SNAKE_W * cell;
+      canvas.height = SNAKE_H * cell;
+      if (ctx) drawField(ctx, 0, 0, cell);
+    }
+    canvas.style.width = `${canvas.width * f.k}px`;
+    canvas.style.height = `${canvas.height * f.k}px`;
   };
   const sizer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
   sizer?.observe(field);
 
   const draw = () => {
-    if (ctx) drawField(ctx, 0, 0, CELL);
+    if (ctx) drawField(ctx, 0, 0, cell);
     const g = shown.game!;
     scoreEl.textContent = `SCORE ${g.score}`;
     bestEl.textContent = `BEST ${shown.best}`;
@@ -296,7 +334,7 @@ export function mountCrtGames(host: HTMLElement, deps: CrtGamesDeps): CrtGamesAp
       if (blinkTimer) clearInterval(blinkTimer);
       blinkTimer = null;
       if (shown.phase === 'playing') shown.phase = 'paused';
-      wrap.remove();
+      box.remove();
     },
   };
 }

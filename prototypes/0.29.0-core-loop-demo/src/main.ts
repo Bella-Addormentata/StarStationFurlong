@@ -12657,7 +12657,13 @@ function zoomTargetOk(target: EventTarget | null): boolean {
   const canvas = window.gameRenderer?.renderer?.domElement ?? null;
   // Under pointer lock the wheel lands on the locked canvas.
   if (document.pointerLockElement && document.pointerLockElement === canvas) return true;
-  return wheelTargetZooms(target instanceof Element ? target : null, canvas, document.getElementById("device-ui-host"));
+  const el = target instanceof Element ? target : null;
+  // The phone docked on the desk's glass in the room (phoneDock.ts marks it
+  // dock-glass) is part of the picture: the wheel over it zooms like the glass
+  // around it, while its own scrolling lists and inputs keep the wheel.
+  const phone = document.getElementById("spacephone-container");
+  if (el && phone?.classList.contains("dock-glass") && phone.contains(el)) return wheelTargetZooms(el, canvas, phone);
+  return wheelTargetZooms(el, canvas, document.getElementById("device-ui-host"));
 }
 
 function setupFirstPersonZoomInput() {

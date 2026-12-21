@@ -101,9 +101,12 @@ function place(d: Docked): void {
     style.setProperty('--dock-h', `${Math.floor(f.h / s)}px`);
     style.setProperty('--dock-scale', String(s));
     style.setProperty('--dock-glass', `${f.transform} translate(${Math.round(f.x)}px, ${Math.round(f.y)}px)`);
+    // Marks the phone as part of the room's picture (main.ts: the wheel over it zooms the view).
+    d.container.classList.add('dock-glass');
     return;
   }
   d.container.style.removeProperty('--dock-glass');
+  d.container.classList.remove('dock-glass');
   const r = d.slot.getBoundingClientRect();
   const key = `${r.left}|${r.top}|${r.width}|${r.height}`;
   if (key === d.last) return;
@@ -184,7 +187,7 @@ export function undockPhone(): void {
   if (!d) return;
   docked = null;
   d.watch.disconnect();
-  d.container.classList.remove('docked', 'dock-hidden', `dock-${d.kind}`);
+  d.container.classList.remove('docked', 'dock-hidden', 'dock-glass', `dock-${d.kind}`);
   for (const v of ['--dock-x', '--dock-y', '--dock-w', '--dock-h', '--dock-scale', '--dock-glass']) d.container.style.removeProperty(v);
   if (d.container.classList.contains('active')) host?.close();
   d.onUndock();
