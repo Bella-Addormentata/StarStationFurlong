@@ -2,37 +2,40 @@
  * Device-focus camera controller — D0.1/D0.3 of issue #33
  * (brainstorming/device-focus-and-storage-trunk-plan.md).
  *
- * Deliberately NOT zoom level 1: level 1 is a free-look follow camera
- * (mouselook, pointer lock, per-frame player-derived position) and input.ts
- * rebinds WASD camera-relative there — a device screen needs a FIXED pose and
- * a free cursor, and world.ts must keep seeing zoom level 2 so interior
- * visibility is untouched. This controller owns its own PerspectiveCamera
- * (FOV 50) and reuses exactly two idioms from zoom.ts:
+ * Deliberately NOT zoom level 1's own camera: that one is a free-look follow
+ * camera (mouselook, pointer lock, per-frame player-derived position) and a
+ * device screen needs a FIXED pose and a free cursor. This controller owns its
+ * own PerspectiveCamera (FOV 50), swapped in with zoom.ts's idiom (assign
+ * `window.gameRenderer.camera = cam`), and eases it in from the view the
+ * player is in and back out to it:
  *
- *  - the camera-swap idiom (zoom.ts:366–451): assign
- *    `window.gameRenderer.camera = cam` and restore the ortho camera on exit;
- *  - the iso-offset continuity trick (zoom.ts:318–325): start the perspective
- *    flight at `playerPos + (22, 26, 22)` — the exact isometric camera offset
+ *  - the ROOM VIEW (zoom level 2, the ortho camera): the flight starts at
+ *    `playerPos + (22, 26, 22)` — the exact isometric camera offset
  *    (renderer.ts:67) — so the first perspective frame visually matches the
  *    orthographic framing before easing down to the device eye.
+ *  - FIRST PERSON (zoom level 1, #328): it starts at the player's own eye.
+ *    zoom.ts lends the picture (lendFirstPerson) and gets it back, looking at
+ *    the device, when the focus is over. The level stays 1 all the while, so
+ *    the room keeps the look it has from the inside: walls and roof solid.
  *
  * State machine:  IDLE → WALKING → FOCUSING → FOCUSED → RELEASING → IDLE
  *
  *  - WALKING   : player.navigateToDevice() drives the DevicePhase machine;
- *                the ortho camera stays live, clicks route normally.
- *  - FOCUSING  : ~450 ms smoothstep ease from the iso offset to the device
- *                eye/anchor while the avatar fades out (zoom.ts:418–430
- *                fade pattern).
+ *                the view's own camera stays live, clicks route normally.
+ *  - FOCUSING  : ~450 ms smoothstep ease from that view to the device
+ *                eye/anchor. From the room view the avatar fades out on the
+ *                way (zoom.ts:418–430 fade pattern); in first person it is
+ *                hidden already, and stays so.
  *  - FOCUSED   : avatar mesh hidden (zoom.ts:387–391 pattern), DeviceUI
  *                mounted into the #device-ui-host overlay, ui.update(dt)
  *                driven every frame.
- *  - RELEASING : reverse ease back to `playerPos + iso offset`, avatar fades
- *                back in; on completion the ortho camera is restored and
- *                player.releaseDevice() resumes any deferred seat/door/dest.
+ *  - RELEASING : reverse ease back to the view it came from; on completion
+ *                that view has its camera again and player.releaseDevice()
+ *                resumes any deferred seat/door/dest.
  *
  * Every exit path (Esc, WASD, canvas click, re-route request, force-release)
- * funnels through release() / forceRelease(), so the ortho camera restore and
- * player.releaseDevice() happen in exactly two places. `deviceSeq` guards
+ * funnels through release() / forceRelease(), so the view (restoreView) and
+ * player.releaseDevice() come back in exactly two places. `deviceSeq` guards
  * stale onArrived callbacks across re-entrant focus requests (mirrors
  * player.ts doorSeq).
  *
@@ -46,11 +49,12 @@ import type { DeviceTarget, DeviceUI } from './devices';
 import type { Player } from './player';
 import { isFormFieldTarget } from './typingFocus';
 import { FovZoom } from './firstPersonZoom';
+import type { MultiScaleZoomView } from './zoom';
 
 /**
  * PREPARING (TR2 of #35) sits between arrival and the camera ease: devices
- * with a DeviceTarget.prepare hook (the trunk's lid swing) hold there — ortho
- * camera still live, avatar visible — until prepare's onReady fires, then the
+ * with a DeviceTarget.prepare hook (the trunk's lid swing) hold there — the
+ * view's own camera still live — until prepare's onReady fires, then the
  * ease begins. Input is treated as focused during PREPARING (isActive() true:
  * +/-/m suppressed, canvas clicks release) so the camera can't be yanked to
  * another zoom level mid-choreography.
@@ -69,6 +73,37 @@ const ISO_OFFSET = new THREE.Vector3(22, 26, 22);
 const ROTATED_ISO = new THREE.Vector3();
 /** The focus camera's field of view before any wheel or pinch zoom. */
 export const FOCUS_FOV = 50;
+/**
+ * 👁️ #328: how far down first person looks when a device lets go of it. The
+ * tables and the trunk have you looking steeply down; at this tilt the device
+ * is still in view, and so is the room to walk off into.
+ */
+const RETURN_TILT_MIN = -0.35;
+
+/** A direction to look in, and how far ahead the look point is. */
+interface Look {
+  yaw: number;
+  pitch: number;
+  reach: number;
+}
+
+/** The look from `eye` to `at`; `yaw` stands in when `at` is straight up or down. */
+function lookTo(eye: THREE.Vector3, at: THREE.Vector3, yaw: number): Look {
+  const dx = at.x - eye.x;
+  const dy = at.y - eye.y;
+  const dz = at.z - eye.z;
+  const flat = Math.hypot(dx, dz);
+  return {
+    yaw: flat > 1e-3 ? Math.atan2(dx, dz) : yaw,
+    pitch: Math.atan2(dy, flat),
+    reach: Math.max(0.1, Math.hypot(flat, dy)),
+  };
+}
+
+/** The zoom view's handle, read off window (zoom.ts imports this module). */
+function zoomView(): Partial<MultiScaleZoomView> | undefined {
+  return (window as unknown as { multiScaleZoom?: Partial<MultiScaleZoomView> }).multiScaleZoom;
+}
 
 class DeviceFocusController {
   private state: FocusState = 'IDLE';
@@ -87,15 +122,17 @@ class DeviceFocusController {
   private uiMounted = false;
   /**
    * Release-then-continue hook (#33 M2): runs exactly once after a release
-   * completes (ortho camera + avatar restored, player released) — the wall
-   * computer's EDIT ROOM button uses it to enter edit mode from the plain
-   * isometric view. Cleared without running on forceRelease (morph restart /
-   * room swap must not resurrect a deferred continuation).
+   * completes (camera + avatar restored, player released) — the wall
+   * computer's EDIT ROOM button uses it to enter edit mode outside the focus.
+   * Cleared without running on forceRelease (morph restart / room swap must
+   * not resurrect a deferred continuation).
    */
   private pendingReleaseContinuation: (() => void) | null = null;
 
   private focusCam: THREE.PerspectiveCamera | null = null;
   private orthoCam: THREE.OrthographicCamera | null = null;
+  /** 👁️ #328: the focus came from first person and goes back to it. */
+  private fromFirstPerson = false;
   private host: HTMLDivElement | null = null;
 
   // Ease state (positions + look targets are lerped with smoothstep)
@@ -105,6 +142,10 @@ class DeviceFocusController {
   private easeFromLook = new THREE.Vector3();
   private easeToLook = new THREE.Vector3();
   private currentLook = new THREE.Vector3();
+  /** 👁️ #328: first person's ease turns the look instead of sliding its
+   *  point: the player may be looking the other way when they get there, and
+   *  the straight line between the two points would pass through the camera. */
+  private easeTurn: { from: Look; to: Look } | null = null;
   /** 🗄 lookFrom's ease, and whether the view is away from the device's own. */
   private viewT = 1;
   private viewAway = false;
@@ -120,6 +161,7 @@ class DeviceFocusController {
    */
   private readonly zoom = new FovZoom(FOCUS_FOV);
   private easeFromFov = FOCUS_FOV;
+  private easeToFov = FOCUS_FOV;
 
   constructor() {
     // Esc precedence (plan §D0.3), stacked so it never fights existing owners:
@@ -148,12 +190,16 @@ class DeviceFocusController {
 
   /**
    * True while the focus sequence owns the view/input (PREPARING/FOCUSING/
-   * FOCUSED/RELEASING). During PREPARING the ortho camera is technically
+   * FOCUSED/RELEASING). During PREPARING the view's own camera is technically
    * still live, but input must already behave as focused — see FocusState.
    */
   public isActive(): boolean {
-    return this.state === 'PREPARING' || this.state === 'FOCUSING'
-      || this.state === 'FOCUSED' || this.state === 'RELEASING';
+    return this.state === 'PREPARING' || this.ownsCamera();
+  }
+
+  /** True while the picture is the focus camera's: isActive() but PREPARING. */
+  public ownsCamera(): boolean {
+    return this.state === 'FOCUSING' || this.state === 'FOCUSED' || this.state === 'RELEASING';
   }
 
   /** Id of the device currently focused (or being approached), or null. Its
@@ -164,9 +210,9 @@ class DeviceFocusController {
     return this.active?.device.id ?? null;
   }
 
-  /** Perspective camera currently rendering the focused device, when active. */
+  /** Perspective camera currently rendering the focused device, or null. */
   public getCamera(): THREE.PerspectiveCamera | null {
-    return this.isActive() ? this.focusCam : null;
+    return this.ownsCamera() ? this.focusCam : null;
   }
 
   /** 🦊👁 #345: the lines the focus camera looks along, from and to, so
@@ -297,26 +343,38 @@ class DeviceFocusController {
     }
     this.active?.device.onRelease?.(); // e.g. trunk lid close, parallel to the ease
 
-    // Reverse ease from wherever the camera currently is back to the exact
-    // iso offset over the player (who cannot move while ENGAGED), on the
-    // camera rig's current rotation detent.
-    const playerPos = player.getPosition();
+    // Reverse ease from wherever the camera currently is.
     this.easeFromPos.copy(this.focusCam.position);
     this.easeFromLook.copy(this.currentLook);
-    this.easeToPos.copy(playerPos).add(rotateIsoOffset(ISO_OFFSET, ROTATED_ISO));
-    this.easeToLook.set(playerPos.x, playerPos.y + 0.6, playerPos.z);
     this.easeFromFov = this.focusCam.fov;
     this.easeT = 0;
-    player.mesh.visible = true; // fades back in during the ease
+    if (this.fromFirstPerson) {
+      // 👁️ #328: back to the player's own eye, turned to the device.
+      const back = this.firstPersonReturn();
+      if (!back) { this.finishRelease(); return; } // that view is gone: nowhere to fly
+      this.easeToPos.copy(back.eye);
+      this.easeToFov = back.fov;
+      this.easeTurn = { from: lookTo(this.easeFromPos, this.easeFromLook, back.look.yaw), to: back.look };
+    } else {
+      // Back to the exact iso offset over the player (who cannot move while
+      // ENGAGED), on the camera rig's current rotation detent.
+      const playerPos = player.getPosition();
+      this.easeToPos.copy(playerPos).add(rotateIsoOffset(ISO_OFFSET, ROTATED_ISO));
+      this.easeToLook.set(playerPos.x, playerPos.y + 0.6, playerPos.z);
+      this.easeToFov = FOCUS_FOV;
+      this.easeTurn = null;
+      player.mesh.visible = true; // fades back in during the ease
+    }
     this.state = 'RELEASING';
   }
 
   /**
    * Release the focus, then run `continuation` once the release has fully
-   * completed (ortho camera restored, player released) — additive #33 M2
-   * hook for the EDIT ROOM entry, which must begin from the plain isometric
-   * view, not nested inside a live focus. When no focus is active the
-   * continuation runs immediately.
+   * completed (camera restored, player released) — additive #33 M2 hook for
+   * the EDIT ROOM entry, which must not be nested inside a live focus. When
+   * no focus is active the continuation runs immediately. It runs in the view
+   * the focus came from: what needs the room view asks for it
+   * (World.inRoomView).
    */
   public releaseThen(continuation: () => void): void {
     if (this.state !== 'FOCUSED' && this.state !== 'FOCUSING') {
@@ -329,7 +387,7 @@ class DeviceFocusController {
 
   /**
    * Instant, no-ease teardown (morph restart / room swap — plan §D0.3).
-   * Restores the ortho camera + avatar and releases the player immediately.
+   * Restores the view's camera + avatar and releases the player immediately.
    */
   public forceRelease(): void {
     this.pendingReleaseContinuation = null; // never resurrect across a force-release
@@ -339,17 +397,13 @@ class DeviceFocusController {
       this.uiMounted = false;
     }
     this.active?.device.onRelease?.(); // reverse any prepare choreography
-    if (this.isActive() && this.orthoCam) {
-      (window.gameRenderer as { camera: THREE.Camera }).camera = this.orthoCam;
-    }
-    if (this.player) {
-      this.applyAvatarOpacity(1);
-      this.player.mesh.visible = true;
-    }
+    const hadCamera = this.ownsCamera();
+    const look = hadCamera && this.fromFirstPerson ? this.firstPersonReturn()?.look : undefined;
     this.state = 'IDLE';
     this.active = null;
     this.nextTarget = null;
     this.resetView();
+    if (hadCamera) this.restoreView(look);
     this.player?.releaseDevice();
   }
 
@@ -357,7 +411,7 @@ class DeviceFocusController {
   public update(dt: number): void {
     if (this.state === 'FOCUSING') {
       const s = this.stepEase(dt);
-      this.applyAvatarOpacity(1 - s);
+      if (!this.fromFirstPerson) this.applyAvatarOpacity(1 - s);
       if (this.easeT >= 1) {
         // Arrived at the device eye — hide the avatar (zoom.ts:387–391
         // pattern) and mount the UI.
@@ -375,7 +429,7 @@ class DeviceFocusController {
       this.active?.ui.update(dt);
     } else if (this.state === 'RELEASING') {
       const s = this.stepEase(dt);
-      this.applyAvatarOpacity(s);
+      if (!this.fromFirstPerson) this.applyAvatarOpacity(s);
       if (this.easeT >= 1) this.finishRelease();
     }
   }
@@ -387,27 +441,27 @@ class DeviceFocusController {
     // Stale arrival from a cancelled/replaced focus request → ignore.
     if (seq !== this.deviceSeq || !this.nextTarget || this.nextTarget.seq !== seq) return;
 
-    // Only engage from the plain isometric room view: the ortho camera must
-    // be live (not zoom level 1's perspective camera) and the zoom level must
-    // be 2 (v1 routing guard — plan §D0.2). Otherwise let the player go
-    // rather than corrupt the camera swap.
-    const zoomView = (window as unknown as { multiScaleZoom?: { getLevel?: () => number } }).multiScaleZoom;
-    const zoomLevel = zoomView?.getLevel?.() ?? 2;
+    // Only engage from the plain isometric room view (zoom level 2, the ortho
+    // camera live) or from first person (level 1, #328). Otherwise let the
+    // player go rather than corrupt the camera swap.
+    const zoomLevel = zoomView()?.getLevel?.() ?? 2;
     const cam = window.gameRenderer?.camera;
-    if (this.isActive() || zoomLevel !== 2 || !(cam instanceof THREE.OrthographicCamera)) {
+    const roomCam = zoomLevel === 2 && cam instanceof THREE.OrthographicCamera ? cam : null;
+    if (this.isActive() || (!roomCam && zoomLevel !== 1)) {
       this.nextTarget = null;
       if (this.state === 'WALKING') this.state = 'IDLE';
       this.player?.releaseDevice();
       return;
     }
 
-    this.orthoCam = cam;
+    this.orthoCam = roomCam;
+    this.fromFirstPerson = !roomCam;
     this.active = { device: this.nextTarget.device, ui: this.nextTarget.ui };
     this.nextTarget = null;
 
     // Pre-focus choreography (TR2): devices with a prepare hook (trunk lid)
-    // hold in PREPARING — ortho camera live, avatar standing at the device —
-    // until onReady, then the ease begins. deviceSeq guards a stale onReady
+    // hold in PREPARING — the view's camera live, avatar standing at the
+    // device — until onReady, then the ease begins. deviceSeq guards a stale onReady
     // (release/re-route during the choreography bumps the seq).
     const device = this.active.device;
     if (device.prepare) {
@@ -426,7 +480,11 @@ class DeviceFocusController {
     // Re-validate the camera: PREPARING suppresses zoom input (isActive()),
     // but if anything swapped the camera during the choreography, abort
     // cleanly instead of corrupting the restore-on-exit chain.
-    if (!this.active || !this.orthoCam || window.gameRenderer?.camera !== this.orthoCam) {
+    const lent = this.active && this.fromFirstPerson ? zoomView()?.lendFirstPerson?.() ?? null : null;
+    const inPlace = this.fromFirstPerson
+      ? lent !== null
+      : this.orthoCam !== null && window.gameRenderer?.camera === this.orthoCam;
+    if (!this.active || !inPlace) {
       this.active?.device.onRelease?.();
       this.state = 'IDLE';
       this.active = null;
@@ -448,24 +506,32 @@ class DeviceFocusController {
 
     const player = this.player;
     if (!player) return; // unreachable — beginFocus always sets it
-    const playerPos = player.getPosition();
-
-    // Iso-offset continuity: the perspective flight starts at the exact
-    // apparent isometric viewpoint (at the rig's current rotation detent),
-    // then eases down to the device eye.
-    this.easeFromPos.copy(playerPos).add(rotateIsoOffset(ISO_OFFSET, ROTATED_ISO));
-    this.easeToPos.copy(this.active.device.eye);
-    this.easeFromLook.set(playerPos.x, playerPos.y + 0.6, playerPos.z);
-    this.easeToLook.copy(this.active.device.anchor);
-    this.easeFromFov = FOCUS_FOV;
+    const { eye, anchor } = this.active.device;
+    this.easeToPos.copy(eye);
+    this.easeToLook.copy(anchor);
+    if (lent) {
+      // 👁️ #328: first person flies from the player's own eye.
+      const to = lookTo(eye, anchor, lent.yaw);
+      const from = { yaw: lent.yaw, pitch: lent.pitch, reach: Math.max(0.1, lent.eye.distanceTo(anchor)) };
+      this.easeFromPos.copy(lent.eye);
+      this.easeTurn = { from, to };
+      this.easeFromFov = lent.fov;
+    } else {
+      // Iso-offset continuity: the perspective flight starts at the exact
+      // apparent isometric viewpoint (at the rig's current rotation detent),
+      // then eases down to the device eye.
+      const playerPos = player.getPosition();
+      this.easeFromPos.copy(playerPos).add(rotateIsoOffset(ISO_OFFSET, ROTATED_ISO));
+      this.easeFromLook.set(playerPos.x, playerPos.y + 0.6, playerPos.z);
+      this.easeTurn = null;
+      this.easeFromFov = FOCUS_FOV;
+    }
+    this.easeToFov = this.zoom.targetFov();
     this.easeT = 0;
-
-    this.focusCam.position.copy(this.easeFromPos);
-    this.currentLook.copy(this.easeFromLook);
-    this.focusCam.lookAt(this.currentLook);
+    this.state = 'FOCUSING';
+    this.stepEase(0);
     (window.gameRenderer as { camera: THREE.Camera }).camera = this.focusCam;
     this.resetView();
-    this.state = 'FOCUSING';
   }
 
   /** Advance the current ease; positions the camera; returns smoothstep(t). */
@@ -475,13 +541,37 @@ class DeviceFocusController {
     const s = t * t * (3 - 2 * t); // smoothstep
     if (this.focusCam) {
       this.focusCam.position.lerpVectors(this.easeFromPos, this.easeToPos, s);
-      this.currentLook.lerpVectors(this.easeFromLook, this.easeToLook, s);
+      if (this.easeTurn) this.turnLook(this.easeTurn, s);
+      else this.currentLook.lerpVectors(this.easeFromLook, this.easeToLook, s);
       this.focusCam.lookAt(this.currentLook);
       // 🔍 In: from the plain view to the player's zoom. Out: back to plain.
-      const toFov = this.state === 'RELEASING' ? FOCUS_FOV : this.zoom.targetFov();
-      this.setFov(this.easeFromFov + (toFov - this.easeFromFov) * s);
+      this.setFov(this.easeFromFov + (this.easeToFov - this.easeFromFov) * s);
     }
     return s;
+  }
+
+  /** 👁️ Turn the look part way (`s`) from one direction to another, the short
+   *  way round, from where the camera is now. */
+  private turnLook({ from, to }: { from: Look; to: Look }, s: number): void {
+    if (!this.focusCam) return;
+    const turn = Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw));
+    const yaw = from.yaw + turn * s;
+    const pitch = from.pitch + (to.pitch - from.pitch) * s;
+    const reach = from.reach + (to.reach - from.reach) * s;
+    this.currentLook
+      .set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
+      .multiplyScalar(reach)
+      .add(this.focusCam.position);
+  }
+
+  /** 👁️ #328: where first person takes over again: the player's eye, turned to
+   *  the device they were at. Null when that view is not there to go back to. */
+  private firstPersonReturn(): { eye: THREE.Vector3; fov: number; look: Look } | null {
+    const rest = zoomView()?.firstPersonRest?.() ?? null;
+    if (!rest || !this.active) return null;
+    const { anchor, faceAngle } = this.active.device;
+    const look = lookTo(rest.eye, anchor, faceAngle);
+    return { ...rest, look: { ...look, pitch: Math.max(RETURN_TILT_MIN, look.pitch) } };
   }
 
   private setFov(fov: number): void {
@@ -490,8 +580,13 @@ class DeviceFocusController {
     this.focusCam.updateProjectionMatrix();
   }
 
-  /** Restore the ortho camera + avatar and hand control back to the player. */
-  private finishRelease(): void {
+  /** Give the picture back to the view the focus came from, and the avatar
+   *  as that view shows it. `look`: which way first person looks from here. */
+  private restoreView(look?: Look): void {
+    if (this.fromFirstPerson) {
+      zoomView()?.resumeFirstPerson?.(look?.yaw, look?.pitch);
+      return;
+    }
     if (this.orthoCam) {
       (window.gameRenderer as { camera: THREE.Camera }).camera = this.orthoCam;
     }
@@ -499,13 +594,19 @@ class DeviceFocusController {
       this.applyAvatarOpacity(1);
       this.player.mesh.visible = true;
     }
+  }
+
+  /** Restore the view's camera + avatar and hand control back to the player. */
+  private finishRelease(): void {
+    const look = this.fromFirstPerson ? this.easeTurn?.to : undefined;
     this.state = 'IDLE';
     this.active = null;
     this.resetView();
+    this.restoreView(look);
     // releaseDevice resumes any deferred seat/door/dest/device request.
     this.player?.releaseDevice();
     // Release-then-continue (#33 M2): run AFTER the camera/player restore so
-    // the continuation (e.g. roomEdit.enter) starts from the plain iso view.
+    // the continuation starts from the plain view.
     const continuation = this.pendingReleaseContinuation;
     this.pendingReleaseContinuation = null;
     continuation?.();
@@ -550,6 +651,11 @@ export const deviceFocus = new DeviceFocusController();
 /** Input-guard helper for zoom.ts (+/-) and main.ts ('m'). */
 export function isDeviceFocusActive(): boolean {
   return deviceFocus.isActive();
+}
+
+/** 👁️ #328: first person's picture is lent to the device (zoom.ts's tick). */
+export function deviceFocusOwnsCamera(): boolean {
+  return deviceFocus.ownsCamera();
 }
 
 // Permanent debug handle (kept deliberately — used for runtime verification

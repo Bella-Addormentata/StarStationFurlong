@@ -73,6 +73,7 @@ import { getOutfitById, loadSavedOutfitId, saveOutfitId } from "./outfits";
 import { laneFromEnvelope, laneOfPeerId, looksByLane, type PeerDress } from "./peerLooks";
 import { DEFAULT_LOOK, cleanLook, loadSavedLook, lookParts, lookToArray, saveLook, type FoxLook } from "./foxLook";
 import { deviceFocus, isDeviceFocusActive } from "./deviceFocus";
+import { pickPiece, type PieceHit } from "./firstPersonPick";
 import { wheelPixels, wheelTargetZooms, type FovZoom } from "./firstPersonZoom";
 import {
   getPlayerId,
@@ -169,6 +170,7 @@ import {
 import {
   arrivalNoteHere,
   clearShipArrivalNote,
+  findDevice,
   isShipReady,
   noteShipArrival,
   setDepartureBoardSource,
@@ -12720,7 +12722,7 @@ function setupZoomView() {
   multiScaleZoom.mount(document.body);
   world.onFirstPersonSeat = (faceAngle) => multiScaleZoom?.requestFirstPerson(faceAngle);
   world.onFirstPersonArrival = (yaw) => multiScaleZoom?.faceFirstPersonHeading(yaw);
-  world.onFirstPersonSteer = (yaw, dt) => multiScaleZoom?.steerFirstPersonHeading(yaw, dt);
+  world.onFirstPersonSteer = (yaw, dt, ease) => multiScaleZoom?.steerFirstPersonHeading(yaw, dt, ease);
   world.getFirstPersonHeading = () => multiScaleZoom?.getFirstPersonHeading() ?? null;
   world.onRequestRoomView = (onReady) => multiScaleZoom?.requestRoomView(onReady);
   (window as any).multiScaleZoom = multiScaleZoom;
@@ -13480,6 +13482,21 @@ function pickTvSet(scene: THREE.Scene, ray: THREE.Raycaster): string | null {
   return deviceId;
 }
 
+/** 👁️ #328: the piece of furniture a first-person click is on, or null in
+ *  the other views, over bare floor and wall, and when a door or a keypad
+ *  stands nearer: those take their own clicks below. */
+function firstPersonPiece(scene: THREE.Scene, ray: THREE.Raycaster): PieceHit | null {
+  if (multiScaleZoom?.getLevel() !== 1) return null;
+  const piece = pickPiece(ray, world.furnitureGroups);
+  if (!piece) return null;
+  const doors: THREE.Object3D[] = [];
+  scene.traverse((child) => {
+    if (child.userData.isDoorBody || child.userData.isControlPanel) doors.push(child);
+  });
+  const door = ray.intersectObjects(doors, true)[0];
+  return door && door.distance < piece.distance ? null : piece;
+}
+
 /** 🏙️ Does the ray meet the ground outside the current room's floor grid
  *  (or never meet it)? Out there a click or a hover is about a door's tube. */
 function rayLandsPastFloor(ray: THREE.Ray): boolean {
@@ -13600,12 +13617,20 @@ function onCanvasClick(event: MouseEvent): void {
 
   raycaster.setFromCamera(mouse, camera);
 
+  // ── 👁️ #328: first person looks along the floor, so the door on the far
+  //    wall is right behind the cashier, and the slot machine behind a chair.
+  //    There the click is for the nearest piece under the pointer, and no pass
+  //    below may take it for something further off. Null in the room view,
+  //    which looks down and tells things apart by the order of the passes.
+  const piece = firstPersonPiece(scene, raycaster);
+  const inReach = (itemId: string): boolean => !piece || piece.itemId === itemId;
+
   // ── 📡 #258: a TV clicked is the SpacePhone's IR blaster aimed at it, in
   //    first person too (no walk-over, no panel). With the blaster up and
   //    a click on anything else, that click only puts it down.
   if (!multiScaleZoom || multiScaleZoom.getLevel() <= 2) {
     const tvId = pickTvSet(scene, raycaster);
-    if (tvId) {
+    if (tvId && inReach(tvId)) {
       (window as unknown as { __ssfAimTvBlaster?: (id: string) => void }).__ssfAimTvBlaster?.(tvId);
       return;
     }
@@ -13616,20 +13641,23 @@ function onCanvasClick(event: MouseEvent): void {
   }
 
   const gearItem = pickSettingsGear(scene, raycaster);
-  if (gearItem && world.openSettingsCard(gearItem)) return;
+  if (gearItem && inReach(gearItem) && world.openSettingsCard(gearItem)) return;
 
   const slotControl = findSlotMachineControl(scene);
   if (slotControl
+    && inReach(slotControl.deviceId)
     && world.handleSlotMachineControl(
       slotControl.deviceId,
       slotControl.control,
       slotControl.value,
     )) return;
   const arcadeControl = findArcadeControl(scene);
-  if (arcadeControl && world.handleArcadeControl(arcadeControl.deviceId, arcadeControl.control)) return;
+  if (arcadeControl
+    && inReach(arcadeControl.deviceId)
+    && world.handleArcadeControl(arcadeControl.deviceId, arcadeControl.control)) return;
 
   // ── Intercept Golden Keypad Clicks for our Docking System
-  if (world.dockingSystem) {
+  if (world.dockingSystem && !piece) {
     const interactables: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (child.userData && child.userData.isControlPanel) {
@@ -13652,7 +13680,7 @@ function onCanvasClick(event: MouseEvent): void {
   }
 
   // ── Door-body clicks → walk-through sequence (keypads keep priority) ──────
-  {
+  if (!piece) {
     const doorBodies: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (child.userData && child.userData.isDoorBody) {
@@ -13676,7 +13704,7 @@ function onCanvasClick(event: MouseEvent): void {
   //    meshes themselves are the click target (same affordance as the
   //    vestibule tubes below). The hit's ground x/z lands inside the dive
   //    seat's clickBox, so the normal floor-click routing takes over.
-  {
+  if (!piece || piece.object.userData.isDiveTower) {
     const towerMeshes: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (child.userData && child.userData.isDiveTower) {
@@ -13734,20 +13762,23 @@ function onCanvasClick(event: MouseEvent): void {
     }
   }
 
+  // ── 👁️ #328: a piece clicked in first person → walk to it and use it, as a
+  //    click in the room view does: a device takes the camera from the
+  //    player's eye and gives it back there (deviceFocus.ts), and a chair or a
+  //    bed is somewhere to sit, wherever on it the click landed. A click on
+  //    any other piece is one on the floor under the pointer (a chair's leg on
+  //    a rug is still the chair).
+  if (piece) {
+    if (!piece.object.userData.skipDeviceHit && findDevice(piece.itemId)) {
+      world.requestDeviceFocus(piece.itemId, piece);
+      return;
+    }
+    if (world.sitOnPiece(piece.itemId, piece.point)) return;
+  }
+
   // ── Device clicks → walk-to + first-person focus (#33 D0; keypads and door
-  //    bodies keep priority). v1: routed at zoom level 2 only (plan §D0.2 —
-  //    the level-1 perspective raycast is deferred). #49 keeps this gate:
-  //    from first person, seats/floor-walk (via the click plane below) and
-  //    keypad/door clicks work, but a device click would swap in the
-  //    device-focus camera mid-first-person — that hand-off is deferred with
-  //    the rest of D0.2. A first-person device click falls through to the
-  //    floor plane and walks the player next to the device instead.
-  // 🚶 First-person click model (owner request): bare floor is NOT a walk
-  // target in first person — WASD moves you. This flag lets a level-1 DEVICE
-  // click keep its old behavior (fall through to the floor and walk the
-  // player next to the device) while a plain floor click toggles free look.
-  let fpDeviceClicked = false;
-  if (!multiScaleZoom || multiScaleZoom.getLevel() <= 2) {
+  //    bodies keep priority). The room view's pass: first person's is above.
+  if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {
     const deviceMeshes: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (
@@ -13778,13 +13809,8 @@ function onCanvasClick(event: MouseEvent): void {
     ) {
       const deviceId = deviceHits[0].object.userData.deviceId as string;
       if (deviceId) {
-        if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {
-          world.requestDeviceFocus(deviceId, deviceHits[0]);
-          return; // Halt floor-click routing
-        }
-        // Level 1: the focus-camera hand-off stays deferred (#33 D0.2) —
-        // walk beside the device via the floor fall-through instead.
-        fpDeviceClicked = true;
+        world.requestDeviceFocus(deviceId, deviceHits[0]);
+        return; // Halt floor-click routing
       }
     }
   }
@@ -13793,13 +13819,12 @@ function onCanvasClick(event: MouseEvent): void {
 
   for (const hit of hits) {
     if (hit.object.userData.isTile) {
-      // 🚶 First person: a click on BARE floor (no seat, no device) is the
-      // MODE TOGGLE back to free look — never a walk command. Seats (chairs,
-      // bunks) remain clickable items, and device clicks walk you over.
+      // 🚶 First person (owner request): a click on BARE floor (no seat, no
+      // device) is the MODE TOGGLE back to free look — never a walk command:
+      // WASD moves you. The pool's water is a seat too: it takes you in.
       if (
         multiScaleZoom &&
         multiScaleZoom.getLevel() === 1 &&
-        !fpDeviceClicked &&
         !findSeatAt(hit.point.x, hit.point.z)
       ) {
         if (event.target === window.gameRenderer?.renderer?.domElement) {

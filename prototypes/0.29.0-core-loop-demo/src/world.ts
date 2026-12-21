@@ -22,7 +22,7 @@ import {
 } from "./poolWaiter";
 import type { WorkoutPose } from "./voxelCharacter";
 import { InputManager } from "./input";
-import { findSeatAt, rebuildSeats, SEATS, type Seat } from "./seats";
+import { findSeatAt, rebuildSeats, SEATS, seatNearest, type Seat } from "./seats";
 import { freeSeatFor, keepsSeat, seatClaimedBy } from "./seatOccupancy";
 import { STANDS, rebuildStands, standsForItem } from "./stands";
 import { isComputedTable, readTableState, readCrapsTableState } from "./casinoDoc";
@@ -661,8 +661,9 @@ export class World {
    *  (straight into the room, perpendicular to the frame). main.ts wires it
    *  to the zoom view, which ignores it outside first person. */
   public onFirstPersonArrival: ((yaw: number) => void) | null = null;
-  /** 🚪🔒 Walking a tube: ease a first-person look toward this heading. */
-  public onFirstPersonSteer: ((yaw: number, dt: number) => void) | null = null;
+  /** 🚪🔒 Walking a tube, or over to something clicked (#328): ease a
+   *  first-person look toward this heading, `ease` seconds the time constant. */
+  public onFirstPersonSteer: ((yaw: number, dt: number, ease?: number) => void) | null = null;
   /** 🚪🔒 The first-person look's heading (null outside first person). */
   public getFirstPersonHeading: (() => number | null) | null = null;
   public onRequestRoomView: ((onReady: () => void) => void) | null = null;
@@ -4400,6 +4401,10 @@ export class World {
       // 🚪🔒 Walking a tube in first person, you face the way you walk.
       const tubeHeading = this.player.getTubeWalkHeading();
       if (tubeHeading !== null) this.onFirstPersonSteer?.(tubeHeading, deltaTime);
+      // 👁️ #328: on the way to a device or a chair you clicked, you look at
+      // it, and out into the room as you sit; unless the mouse has the look.
+      const look = this.player.getApproachLook();
+      if (look && !document.pointerLockElement) this.onFirstPersonSteer?.(look.heading, deltaTime, look.ease);
     }
     // 🪑 Stamp the moment a local seat claim begins (a seat clash compares it).
     this.syncLocalSeat();
@@ -5199,14 +5204,24 @@ export class World {
       // 🪑 One person per seat: a taken seat sends the click to a free spot
       // on the same piece, and a full piece says so instead of walking over.
       const seat = findSeatAt(x, z);
-      if (seat) {
-        const free = this.freeSeatForLocal(seat);
-        if (free) this.player.navigateToSeat(free);
-        else showHint(World.seatTakenHint(seat));
-      } else {
-        this.player.navigateTo(x, z);
-      }
+      if (seat) this.takeSeat(seat);
+      else this.player.navigateTo(x, z);
     }
+  }
+
+  /** 👁️🪑 #328: sit down on a piece clicked at `p`, a point on the piece
+   *  itself (first person). False when it has no place to sit. */
+  public sitOnPiece(itemId: string, p: { x: number; y: number; z: number }): boolean {
+    const seat = seatNearest(itemId, p);
+    if (!seat || !this.isPlayerActive()) return false;
+    this.takeSeat(seat);
+    return true;
+  }
+
+  private takeSeat(seat: Seat): void {
+    const free = this.freeSeatForLocal(seat);
+    if (free) this.player.navigateToSeat(free);
+    else showHint(World.seatTakenHint(seat));
   }
 
   /**
@@ -5744,6 +5759,7 @@ export class World {
         crossing?.id === door.id &&
         paired &&
         passable &&
+        !deviceFocus.isActive() && // standing at a device by the door (#328)
         this.fpTransitArmed &&
         now > this.fpArrivalCooldownUntil &&
         !(this.isTransitBusy && this.isTransitBusy()) &&
@@ -7157,15 +7173,11 @@ export class World {
       const serviceUI = createSlotMachineUI(deps, true);
       if (deviceFocus.getActiveDeviceId() === deviceId
         && deviceFocus.replaceFocusedUI(serviceUI)) return true;
-      const beginServiceFocus = () =>
-        deviceFocus.beginFocus(this.player, device, serviceUI);
-      if (this.seatedSlotSession?.itemId === deviceId && this.onRequestRoomView) {
+      if (this.seatedSlotSession?.itemId === deviceId) {
         this.seatedSlotSession.ui.unmount();
         this.seatedSlotSession = null;
-        this.onRequestRoomView(beginServiceFocus);
-      } else {
-        beginServiceFocus();
       }
+      deviceFocus.beginFocus(this.player, device, serviceUI);
       return true;
     }
     const hasCabinetSession = deviceFocus.getActiveDeviceId() === deviceId
@@ -7234,6 +7246,13 @@ export class World {
     this.onFirstPersonSeat?.(this.player.getSeatedFacing());
   }
 
+  /** 👁️ #328: run `go` in the room view, zooming out of first person first:
+   *  room editing works on the room seen from above. */
+  private inRoomView(go: () => void): void {
+    if (this.onRequestRoomView) this.onRequestRoomView(go);
+    else go();
+  }
+
   /** `click`: where the click met the device and the mesh it met, when one
    *  did (the double-wide arcade cabinet seats a player at the station they
    *  clicked). */
@@ -7256,11 +7275,11 @@ export class World {
         // completes (release-with-continuation, not nesting).
         editRoom: {
           permission: () => canEditRoom(),
-          request: () => deviceFocus.releaseThen(() => roomEdit.enter(this)),
+          request: () => deviceFocus.releaseThen(() => this.inRoomView(() => roomEdit.enter(this))),
           // 🛰️ Same machinery, hull presentation — camera pulls back and the
           // walls drop so the OUTSIDE is visible and clickable.
           requestHull: () =>
-            deviceFocus.releaseThen(() => roomEdit.enter(this, "hull")),
+            deviceFocus.releaseThen(() => this.inRoomView(() => roomEdit.enter(this, "hull"))),
         },
       });
       deviceFocus.beginFocus(this.player, device, ui);

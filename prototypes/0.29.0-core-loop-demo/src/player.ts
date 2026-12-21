@@ -859,6 +859,33 @@ export class Player {
   }
 
   /**
+   * 👁️ #328: where first person looks on the way to something that was
+   * clicked, or null when on the way to nothing: at the device or the seat
+   * while walking over; then, as the avatar turns its back to the chair to
+   * sit, out the way the chair faces. `heading` follows the first-person
+   * look's convention (radians), `ease` is the turn's time constant in
+   * seconds: sitting down takes half a second and the turn is done by then.
+   */
+  getApproachLook(): { heading: number; ease: number } | null {
+    const seat = this.sitTarget;
+    if (seat && !seat.swim) {
+      if (this.sitPhase === "TURN" || this.sitPhase === "SIT_DOWN") return { heading: seat.faceAngle, ease: 0.12 };
+      if (this.sitPhase === "APPROACH" || this.sitPhase === "FINE") return { heading: this._headingTo(seat.sit, seat.faceAngle), ease: 0.25 };
+      return null;
+    }
+    const device = this.deviceTarget;
+    if (!device || this.devicePhase === "NONE" || this.devicePhase === "ENGAGED") return null;
+    return { heading: this._headingTo(device.anchor, device.faceAngle), ease: 0.25 };
+  }
+
+  /** The heading from here to `at`, or `close` when standing right by it. */
+  private _headingTo(at: { x: number; z: number }, close: number): number {
+    const dx = at.x - this.mesh.position.x;
+    const dz = at.z - this.mesh.position.z;
+    return Math.hypot(dx, dz) > 0.3 ? Math.atan2(dx, dz) : close;
+  }
+
+  /**
    * Update player movement and character animation for the current frame.
    */
   update(deltaTime: number, inputManager: InputManager): void {
