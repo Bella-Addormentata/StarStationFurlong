@@ -4521,6 +4521,41 @@ mod tests {
         assert!(err.to_string().contains("no full-node peer"), "{err}");
     }
 
+    /// PROBE BRANCH ONLY: the lane as this node ships it, on the real testnet11. It only reads.
+    #[tokio::test]
+    async fn live_lane_against_testnet11() {
+        if std::env::var("SSF_LIVE_PROBE").is_err() {
+            return;
+        }
+        let net = Network::of(crate::chia_network::ChiaNet::Testnet11);
+        let store = std::env::temp_dir().join(format!("ssf-probe-{}.json", rand::random::<u64>()));
+        let lane = Arc::new(Lane::new(net, vec![], false, Some(store)));
+        let carrier = PeerLane::new(lane.clone(), Trust::Carrier);
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let dish: [u8; 32] = hex::decode(std::env::var("T11_DISH_PH").unwrap()).unwrap().try_into().unwrap();
+        let rounds: u64 = std::env::var("SSF_LIVE_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(16);
+        let t0 = Instant::now();
+        for _ in 0..rounds {
+            let began = Instant::now();
+            let one = carrier.peak_height().await;
+            println!("LIVE {:5.0}s one node's word on the height: {one:?} ({:.1} s)", t0.elapsed().as_secs_f32(), began.elapsed().as_secs_f32());
+            let began = Instant::now();
+            let two = money.peak_height().await;
+            println!("LIVE {:5.0}s two nodes' word on the height: {two:?} ({:.1} s)", t0.elapsed().as_secs_f32(), began.elapsed().as_secs_f32());
+            if two.is_ok() {
+                let began = Instant::now();
+                match money.coin_records_by_puzzle_hash(Bytes32::new(dish), true, None).await {
+                    Ok(found) => println!("LIVE {:5.0}s the lobby dish as two nodes agree: {} coins ever, last spent at {:?} ({:.1} s)", t0.elapsed().as_secs_f32(), found.records.len(), found.records.iter().map(|r| r.spent_block_index).max(), began.elapsed().as_secs_f32()),
+                    Err(e) => println!("LIVE {:5.0}s the lobby dish: {e}", t0.elapsed().as_secs_f32()),
+                }
+            }
+            for c in lane.live_conns().await {
+                println!("LIVE {:5.0}s   held: {} at height {:?}", t0.elapsed().as_secs_f32(), c.addr(), c.peak_now().map(|p| p.height));
+            }
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;

@@ -9,9 +9,10 @@ name: "🧪 testnet11 fork check (probe branch, never to merge)"
 # It lives on the branch claude/testnet11-fork-check alone, is not meant to
 # reach main, and adds no host to any build.
 #
-#   job 1: probe-testnet11/probe.py, with Chia's own message formats.
-#   job 2: the node of main as it is, its wallet held off (SSF_CHIA_LANE=0),
-#          for eight minutes; its chain lines are printed.
+#   first run (50916058210): probe-testnet11/probe.py and, beside it, the node
+#   of main as it is with its wallet held off.
+#   this run: probe-testnet11/push.py, what a full node tells a light wallet
+#   by itself, and how late a new block's notice comes.
 #
 # Addresses, long hex and long tokens are cut short in everything printed.
 
@@ -61,11 +62,11 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"T11_GENESIS={t11['GENESIS_CHALLENGE']}\nT11_DISH_PH={dish}\n")
           PY
-      - name: The probe
-        run: OLD_PY="$PWD/old/bin/python" ./new/bin/python probe-testnet11/probe.py
+      - name: What a full node tells a light wallet by itself
+        run: OLD_PY="$PWD/old/bin/python" ./new/bin/python probe-testnet11/push.py
 
-  node:
-    name: The node as it is on main, wallet off
+  lane:
+    name: The node's own chain client, reads only
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -76,20 +77,12 @@ jobs:
           workspaces: '${{ env.NODE_DIR }} -> target'
           key: fork-check
       - name: Build
-        run: cargo build --locked --features chia-publish --manifest-path "$NODE_DIR/Cargo.toml"
-      - name: Eight minutes as a player's node, wallet held off
-        env:
-          SSF_CHIA_LANE: "0"
-        run: |
-          BIN="$PWD/$NODE_DIR/target/debug/ssf-p2p-node"
-          mkdir -p run && cd run
-          ( "$BIN" 2>&1 | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done ) > ../node.log &
-          sleep 480
-          pkill -x ssf-p2p-node || true
-          sleep 2
-      - name: Its chain lines, cut short
-        if: always()
+        run: cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --manifest-path "$NODE_DIR/Cargo.toml"
+      - name: As shipped, then with 5 and 6 added to the hello
         run: |
           cut_short() { sed -E 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
-          wc -l node.log
-          grep -iE 'chia|chain|full node|full-node|introducer|dht|knock|beacon|era ' node.log | cut_short | cut -c1-420 | head -250
+          export SSF_LIVE_PROBE=1
+          export T11_DISH_PH="$(grep -A4 'net: ChiaNet::Testnet11,' "$NODE_DIR/src/chia_faucet.rs" | grep -A3 'lobby: true' | grep -oE 'puzzle_hash: "[0-9a-f]{64}"' | head -1 | cut -d'"' -f2)"
+          run() { cargo test --locked --features chia-publish --bin ssf-p2p-node --manifest-path "$NODE_DIR/Cargo.toml" live_lane_against_testnet11 -- --nocapture 2>&1 | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | grep -vE 'Compiling|warning|^\S+ *(\||=|-->|[0-9]+ \|)' | cut -c1-520; }
+          echo "=== as shipped"; SSF_LIVE_ROUNDS=14 run
+          echo "=== with 5 and 6 added"; SSF_PROBE_CAPS_5_6=1 SSF_LIVE_ROUNDS=8 run

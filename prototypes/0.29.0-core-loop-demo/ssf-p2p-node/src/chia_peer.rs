@@ -643,7 +643,14 @@ impl PeerConn {
             "0.0.0".to_string(),
             0,
             NodeType::Wallet,
-            vec![(1, "1".to_string()), (2, "1".to_string()), (3, "1".to_string())],
+            {
+                // PROBE BRANCH ONLY: two more capabilities on demand.
+                let mut caps = vec![(1, "1".to_string()), (2, "1".to_string()), (3, "1".to_string())];
+                if std::env::var("SSF_PROBE_CAPS_5_6").is_ok() {
+                    caps.extend([(5, "1".to_string()), (6, "1".to_string())]);
+                }
+                caps
+            },
         ))
         .await
         .context("sending the handshake")?;
@@ -651,6 +658,9 @@ impl PeerConn {
             .await
             .map_err(|_| anyhow!("no handshake within {}s", CONNECT_TIMEOUT.as_secs()))?
             .map_err(|_| anyhow!("connection closed before the handshake"))?;
+        if std::env::var("SSF_LIVE_PROBE").is_ok() {
+            println!("LIVE   {} says hello: software {}, capabilities {:?}", self.addr, handshake.software_version, handshake.capabilities.iter().filter(|c| c.1 == "1").map(|c| c.0).collect::<Vec<_>>());
+        }
         if handshake.node_type != NodeType::FullNode {
             bail!("peer is a {:?}, not a full node", handshake.node_type);
         }
