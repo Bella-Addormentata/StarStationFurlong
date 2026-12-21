@@ -1133,6 +1133,14 @@ export function readRestPlace(): RestPlace | null {
   return out;
 }
 
+/** Is a rest recorded here at all? One is only ever kept for a ship: a fitted
+ *  module a station's dock has held, or one that has flown. Asked without
+ *  readRestPlace's station ids, which are read off the station list, so the
+ *  list may ask it too (planetSummary.isShipsStandIn). */
+export function hasRestPlace(): boolean {
+  return docAlive() && isRestPlace(shipMap!.get('rest'));
+}
+
 /** Record where the ship rests (null forgets it). Returns whether the doc
  *  now holds what was asked. */
 export function writeRestPlace(rest: RestPlace | null): boolean {

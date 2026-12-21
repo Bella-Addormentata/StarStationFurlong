@@ -22,6 +22,7 @@ import {
   registerStation,
   removeStation,
   setRoomStationResolver,
+  setShipStandInCheck,
   setStationMoveResolver,
   setStationRoomSource,
   stationForRoom,
@@ -453,6 +454,51 @@ describe('stationForRoom / planetForRoom', () => {
       expect(planetForRoom('ship', atlas).id).toBe('planet-aris');
     } finally {
       setRoomStationResolver(null);
+    }
+  });
+
+  it('places a module nobody has walked into yet by the dock that holds it', () => {
+    // A ship just added at the yard's dock port, and a pod docked into it:
+    // each side of a dock is written in its own room, the new one's by its
+    // first visitor's game, moments after arriving.
+    const atlas = atlasOf(room('b1'), room('ship'), room('pod'));
+    atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
+    atlas.pod.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
+    expect(registerStation({ id: 'aris-yard', name: 'ARIS YARD', planetId: 'planet-aris', orbitSlot: 0, welcomeRoomId: 'b1' })).toBe(true);
+    expect(dockedStationFor('ship', [], atlas)).toBe('aris-yard');
+    // The station does not move to the ship, nor does a lone pod hold it.
+    expect(dockedStationFor('b1', [], atlas)).toBeNull();
+    delete atlas.b1.doors['d:port'];
+    expect(dockedStationFor('ship', [], atlas)).toBeNull();
+    // Its own doors decide once they say anything: here, that it let go.
+    atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
+    expect(dockedStationFor('ship', [{ paired: false as const, retiredAddress: 'ssf://join#room=b1' }], atlas)).toBeNull();
+    // A gangway from the yard is structure: the atlas places the room.
+    atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship' };
+    expect(dockedStationFor('ship', [], atlas)).toBeNull();
+  });
+
+  it('lists a ship some game saved as a station as the lone module it is', () => {
+    const atlas = atlasOf(room('b1'), room('ship'));
+    expect(registerStation({ id: 'aris-yard', name: 'ARIS YARD', planetId: 'planet-aris', orbitSlot: 0, welcomeRoomId: 'b1' })).toBe(true);
+    expect(registerStation({ id: 'shared:ship', name: 'SHIP', planetId: 'planet-aris', orbitSlot: 1, welcomeRoomId: 'ship' })).toBe(true);
+    const dock = { paired: true as const, connectedRoomAddress: 'ssf://join#room=b1', transient: true };
+    expect(stationForRoom('ship', atlas)?.id).toBe('shared:ship');
+    expect(stationRoomCause('ship', [dock])).toBe('lone-station');
+    expect(dockedStationFor('ship', [dock], atlas)).toBeNull();
+    try {
+      setShipStandInCheck((r) => r.id === 'shared:ship');
+      expect(stationForRoom('ship', atlas)).toMatchObject({ id: 'station:ship', derived: true });
+      expect(stationRoomCause('ship', [dock])).toBeNull();
+      expect(dockedStationFor('ship', [dock], atlas)).toBe('aris-yard');
+      expect(stationForRoom('b1', atlas)?.id).toBe('aris-yard');
+      // Only the list leaves it out: the record is still there to prune.
+      expect(readStationRecords().map((r) => r.id)).toEqual(['aris-yard', 'shared:ship']);
+      // A check that throws hides nothing.
+      setShipStandInCheck(() => { throw new Error('no doc'); });
+      expect(stationForRoom('ship', atlas)?.id).toBe('shared:ship');
+    } finally {
+      setShipStandInCheck(null);
     }
   });
 

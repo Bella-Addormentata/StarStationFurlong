@@ -349,6 +349,34 @@ export function withPassRoutes(held: RoomBootstrap, extra: RoomBootstrap): RoomB
   return { ...held, memberHints: mergeMemberHints(collectMemberHints(held), collectMemberHints(extra)) };
 }
 
+/** 🏠 A room on this computer's own node, as the record a pass to it holds:
+ *  the node by loopback, and the routes everyone else dials it by. For a dock
+ *  (main.ts ownHomeSeed), so no contact card: a ship's door carries the pass
+ *  of the room it is docked to, for everyone aboard to read. And no mint
+ *  time: the same node gives the same record on every read, so a gate looked
+ *  up twice is one address. */
+export function ownNodeRecord(
+  roomId: string,
+  roomKeyB64: string,
+  node: { port: number; base64: string },
+  hint: RoomMemberHint | null,
+): RoomBootstrap {
+  const route = hint ? routeHint(hint) : null;
+  return {
+    v: 2,
+    roomId,
+    roomKeyB64,
+    wtUrl: `https://127.0.0.1:${node.port}`,
+    certHashesB64: [node.base64],
+    ...(route ? {
+      memberHints: [route],
+      irohNodeId: route.irohNodeId,
+      irohRelayUrls: route.irohRelayUrls,
+      irohDirectAddrs: route.irohDirectAddrs,
+    } : {}),
+  };
+}
+
 /** #231 P6b: the hints a PASS carries, card-wise. A pass to a PUBLIC room
  *  carries no card at all (N8 extends to `ck`). A pass to a private room
  *  carries every card known — except this station's own while the room's

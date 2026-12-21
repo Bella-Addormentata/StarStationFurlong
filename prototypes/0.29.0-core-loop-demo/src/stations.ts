@@ -637,7 +637,7 @@ export function knownSlotsAround(
   const taken = new Set<number>();
   const reserved = new Set<number>();
   const listed = new Set(listedRooms);
-  for (const st of placeStations(atlas, readStationRecords(), nowMs).heard) {
+  for (const st of placeStations(atlas, countedRecords(), nowMs).heard) {
     if (listed.has(st.welcomeRoomId)) continue;
     if (!stationLeftPlanet(st, nowMs) && planetById(st.planetId).id === id) taken.add(st.orbitSlot);
     if (reservesSlot(st.move, nowMs) && planetById(st.move.toPlanetId).id === id) reserved.add(st.move.toSlot);
@@ -748,6 +748,26 @@ export function readStationRecords(): StationRecord[] {
     if (!Array.isArray(arr)) return [];
     return arr.filter(isRecord).slice(0, MAX_RECORDS).map(clean);
   } catch { return []; }
+}
+
+let shipStandInCheck: ((record: StationRecord) => boolean) | null = null;
+
+/** Say which saved record is only a ship's stand-in: a one-room station some
+ *  game took the ship's room for, which nobody saved (planetSummary.
+ *  isShipsStandIn). The list leaves it out, so the ship's room is listed as
+ *  any lone module's is, derived from the atlas. null clears it. */
+export function setShipStandInCheck(check: ((record: StationRecord) => boolean) | null): void {
+  shipStandInCheck = check;
+}
+
+/** The saved records the station list counts: all but a ship's stand-in. */
+function countedRecords(): StationRecord[] {
+  const saved = readStationRecords();
+  const check = shipStandInCheck;
+  if (!check) return saved;
+  return saved.filter((r) => {
+    try { return !check(r); } catch { return true; }
+  });
 }
 
 /** Most JSON a record's extra fields may take (a newer build's, or a peer's
@@ -867,7 +887,7 @@ export function removeStation(id: string): void {
  */
 export function listStations(
   atlas: Record<string, AtlasEntry> = readAtlas(),
-  records: StationRecord[] = readStationRecords(),
+  records: StationRecord[] = countedRecords(),
   nowMs: number = Date.now(),
 ): StationRecord[] {
   return placeStations(atlas, records, nowMs).listed.map((st) => withBerths(st, atlas));
@@ -1400,7 +1420,11 @@ function atlasStationForRoom(
  * gates a station lists in a room the atlas has not mapped), when that side
  * is a real station — a saved or built-in record, or structure of more than
  * one room — so two lone modules docked together stay where they are, and a
- * station never moves to the ship visiting it. null: the atlas places the room.
+ * station never moves to the ship visiting it. A module nobody has walked
+ * into yet has no record of its own: its first visitor writes it, moments
+ * after arriving (main.ts's mirror), so until a door here says anything, live
+ * or let go, the docks other rooms of the atlas hold into it place it.
+ * null: the atlas places the room.
  */
 export function dockedStationFor(
   roomId: string,
@@ -1413,7 +1437,9 @@ export function dockedStationFor(
   // station for it, but its rooms still are not a lone module.
   if ((own && !own.derived) || atlasComponent(atlas, roomId).size > 1) return null;
   const partners: string[] = [];
+  let unwritten = true;
   for (const rec of doors) {
+    unwritten = false;
     if (rec.paired !== true || !rec.connectedRoomAddress) continue;
     // Only an address that names another room is a pairing (as
     // stationRoomCause reads it): peer-written junk, or a pairing back to
@@ -1424,12 +1450,22 @@ export function dockedStationFor(
     if (!isBerthDoor(rec)) return null; // bolted into a station: the atlas places it
     partners.push(partner);
   }
+  if (unwritten) partners.push(...roomsDockedInto(roomId, atlas));
   for (const partner of partners) {
     const there = atlasStationForRoom(partner, atlas, stations) ?? gateStationForRoom(partner, stations);
     if (!there || there.id === own?.id) continue;
     if (!there.derived || atlasComponent(atlas, there.welcomeRoomId).size > 1) return there.id;
   }
   return null;
+}
+
+/** The rooms whose own door the atlas has docked into `roomId`. */
+function roomsDockedInto(roomId: string, atlas: Record<string, AtlasEntry>): string[] {
+  return Object.values(atlas)
+    .filter((e) => e.roomId !== roomId
+      && Object.values(e.doors).some((d) => d.targetRoomId === roomId && isBerthDoor(d)))
+    .map((e) => e.roomId)
+    .sort();
 }
 
 /** Why a room is a station's own (stationRoomCause). */

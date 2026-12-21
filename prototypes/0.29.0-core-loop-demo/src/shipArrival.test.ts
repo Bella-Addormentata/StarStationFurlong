@@ -68,6 +68,7 @@ import {
   writeStationBerth,
   type FlightRecord,
 } from './shipDoc';
+import { ownNodeRecord } from './network/roomCap';
 import {
   adriftAt, adriftPlace, destinationsFrom, destinationsFromRecords, locationPlanet, planHop, setStationDirectory, DEFAULT_STATIONS,
   type StationDestination,
@@ -1675,6 +1676,32 @@ describe('arrival gates', () => {
       remembered,
     }).map((b) => b.gate ?? b.farDoor);
     expect(order.slice(0, 3)).toEqual([1, 2, 5]);
+  });
+
+  it("docks a ship at its owner's home after a trip elsewhere, once the game holds the home's address", () => {
+    const home = 'home-0011aabbccdd';
+    const record = {
+      id: `shared:${home}`, name: 'LOBBY', planetId: 'planet-sovereign', orbitSlot: 1, welcomeRoomId: home,
+      berths: [{ roomId: home, doorId: 'east', gate: 1 }],
+    };
+    // The port last docked at another station, so it no longer names the home.
+    const ports = [{ doorId: 'north', state: undockedFrom(SEED_HIGH) }];
+    const arriving = (seedFor: (roomId: string) => string | undefined) => {
+      setBerthSeedResolver(seedFor);
+      const [station] = destinationsFromRecords([record], seedFor);
+      const remembered = resolveRememberedBerth({ doorId: 'north', roomId: home, farDoor: 'east' }, ports);
+      return planArrivalDock({ station, remembered, ports });
+    };
+    try {
+      expect(arriving(() => undefined)).toEqual({ kind: 'none', reason: 'no-berth', barred: true });
+      const pass = `ssf://room?seed=${encodeURIComponent(btoa(JSON.stringify(
+        ownNodeRecord(home, 'a2V5', { port: 4443, base64: 'Y2VydA==' }, { irohNodeId: 'ab'.repeat(32) }),
+      )))}`;
+      expect(arriving((room) => (room === home ? pass : undefined)))
+        .toMatchObject({ kind: 'dock', doorId: 'north', address: pass, gate: 1, retarget: { farDoor: 'east' } });
+    } finally {
+      setBerthSeedResolver(null);
+    }
   });
 
   it('keeps the old single-berth rules when a station lists no gates', () => {

@@ -55,7 +55,7 @@ import { isNewerTrim, isOrbitTrim, setSharedTrimSource, trimFor, trimmedOrbit } 
 import type { OrbitTrim } from './stationKeeping';
 import { MAX_SUMMARY_CLAIMS, cleanMove, compareMoves, decidingClaimsOf, isPlausibleMove, isStationMove, readRememberedMoves, rejectionOf, rememberMove, rememberedMoveFor, standingInsteadOf } from './stationMove';
 import { isUsableOrbit, setStationTrimResolver } from './orbits';
-import { MAX_BERTHS, MAX_ORBIT_SLOTS, MAX_ROOM_TOMBSTONES, cleanBerths, currentRoomId, isSummaryHead, listStations, planetById, readStationRecords, registerStation, removeStation, roomAdriftPlace, setKnownPlacesResolver, stationLeftPlanet, summaryGates } from './stations';
+import { MAX_BERTHS, MAX_ORBIT_SLOTS, MAX_ROOM_TOMBSTONES, cleanBerths, currentRoomId, isSummaryHead, listStations, planetById, readStationRecords, registerStation, removeStation, roomAdriftPlace, setKnownPlacesResolver, setShipStandInCheck, stationLeftPlanet, summaryGates } from './stations';
 import type { KnownPlace, StationBerthRecord, StationMove, StationOrbit, StationRecord } from './stations';
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -203,6 +203,11 @@ export interface ShipSummary {
   /** Set when the room stopped being a ship (bolted into a station, a
    *  fitting removed): a newer stamp that withdraws the entry everywhere. */
   retired?: true;
+  /** 🚀 The room's own record says it is a ship's (shipDoc.hasRestPlace), so
+   *  a station summary of it that nobody saved is only its stand-in: some
+   *  game took the room for a station before it was fitted, or before its
+   *  state had arrived. Additive: an older client's clean drops it. */
+  rested?: true;
   /** 🕹️ A ship flown by hand (status `free-flight`, issue 203): its pose as
    *  last written, which readers coast forward (freeFlight.coastTo). An
    *  older client drops the whole entry (it does not know the status). */
@@ -507,6 +512,7 @@ export function cleanShipSummary(v: unknown, now = Date.now()): ShipSummary | nu
   if (isRouteStamp(v.routeNews, now)) out.routeNews = v.routeNews;
   if (v.routeIdle === true && out.routeStatus === undefined) out.routeIdle = true;
   if (v.retired === true) out.retired = true;
+  if (v.rested === true) out.rested = true;
   // The pose must fly at the planet the entry is filed under, or readers
   // would index it at one planet and draw it at another.
   if (out.status === 'free-flight' && isFreePose(v.free, now)
@@ -1001,10 +1007,11 @@ function firstHandKeys(store?: Store): { stations: Set<string>; ships: Set<strin
   return { stations: listedAt(planet, store, stations), ships, planet };
 }
 
-/** The room this client stands in, unless it is known to be no ship. */
+/** The room this client stands in, unless it is known to be no ship. A ship
+ *  by its own record (ownShipRoom) stays one with a part off. */
 function mayBeShipRoom(): string | null {
   const room = ctx?.currentRoom?.() || null;
-  return room && ctx?.notShipRoom?.() !== room ? room : null;
+  return room && (ctx?.notShipRoom?.() !== room || ownShipRoom() === room) ? room : null;
 }
 
 /** A ship summary worth keeping: heard from within SHIP_STALE_MS, or the
@@ -1021,6 +1028,67 @@ function shipKept(s: ShipSummary, now: number): boolean {
  *  places nothing. A one-room station known to be no ship is a place. */
 function isShipStandIn(found: StationRecord | null, shipRoom: string | null): boolean {
   return !!found && !!found.derived && shipRoom !== null && found.welcomeRoomId === shipRoom;
+}
+
+/** A player's home (identity.ts mints it as `home-…`) is their station. */
+const HOME_PREFIX = 'home-';
+
+/** The room this client stands in when it is a ship's by its own record. */
+function ownShipRoom(): string | null {
+  const room = ctx?.shipRoom?.() ?? null;
+  return room && !room.startsWith(HOME_PREFIX) ? room : null;
+}
+
+/** Is `st` a station only because some game took a room for one: learned from
+ *  a summary no install saved, and no player's home? */
+function isUnclaimed(st: StationRecord): boolean {
+  return isLearnedRecord(st) && !st.welcomeRoomId.startsWith(HOME_PREFIX)
+    && storedStations().get(st.welcomeRoomId)?.ownerId === undefined;
+}
+
+/** 🚀 Is this station summary only the stand-in of `ship` (rested)? */
+function standsInFor(st: StationSummary, ship: ShipSummary | undefined): boolean {
+  return ship?.rested === true && !ship.retired
+    && st.ownerId === undefined && !st.welcomeRoomId.startsWith(HOME_PREFIX);
+}
+
+/** 🚀 Let go of the stations that are only ships' stand-ins. */
+function dropStandIns(store: Store): void {
+  for (const [room, ship] of Object.entries(store.ships)) {
+    const st = store.stations[room];
+    if (st && standsInFor(st, ship)) delete store.stations[room];
+  }
+}
+
+/** 🚀 Is this saved record only the stand-in of the ship this client stands
+ *  in? The station list leaves it out (stations.setShipStandInCheck). It is
+ *  read all the time, so the room is compared first. */
+function isShipsStandIn(st: StationRecord): boolean {
+  return st.welcomeRoomId === ctx?.currentRoom?.() && st.welcomeRoomId === ownShipRoom() && isUnclaimed(st);
+}
+
+/**
+ * 🚀 The station list as a dock reads it, to tell a ship calling at a station
+ * from a one-module station (main.ts's flight watch keeps a ship's rest by it,
+ * shipArrival.keepRestPlace). The first game to walk into a new module could
+ * take it for a station of its own, before its engine, tank and helm were
+ * fitted, and a station never DEPARTs. So a record of `room` that nobody saved
+ * gives way to the station a dock holds it at:
+ * - the built-in one, one an install saved, a player's home, or one of
+ *   several modules;
+ * - another one-module place nobody saved, only when `room` was added from
+ *   another room's door and that place was known first: the station it was
+ *   built at, never a ship calling here.
+ * A room with no such record reads the list as it is.
+ */
+export function hostStationsFor(room: string, addedAtADoor: boolean): StationRecord[] {
+  const stations = listStations();
+  const own = stations.find((st) => st.welcomeRoomId === room);
+  if (!own || !isUnclaimed(own)) return stations;
+  const known = storedStations();
+  const since = (st: StationRecord) => known.get(st.welcomeRoomId)?.updatedAt ?? Infinity;
+  return stations.map((st) => (!isUnclaimed(st) || (addedAtADoor && since(st) < since(own))
+    ? st : { ...st, derived: true as const }));
 }
 
 // ── From this client: its station and its ship ──────────────────────────────
@@ -1415,6 +1483,17 @@ export interface PlanetSummaryContext {
    *  not placed yet (`ship()` is null for it too) is not this, so its entry
    *  stands. Optional: without it nothing is withdrawn. */
   notShipRoom?: () => string | null;
+  /** 🚀 The room this client stands in when its own ship record says it is a
+   *  ship's (shipDoc.hasRestPlace), fitted now or not: a station record of it
+   *  that nobody saved is only its stand-in, and never stands. Asked while
+   *  the station list is read, so it must not list stations. Optional:
+   *  without it only a ready ship's stand-in is told apart. */
+  shipRoom?: () => string | null;
+  /** Is that room's shared state here yet? Until it is, an empty copy looks
+   *  like a room with no engine, tank, helm or dock, so nothing is said of a
+   *  room only this game takes for a station. Optional: without it the state
+   *  counts as here. */
+  roomKnown?: () => boolean;
   /** The room this client stands in: its trim (localTrim) is read
    *  first-hand there, so a trim that room takes back spreads. Optional:
    *  without it trims only merge by burn time. */
@@ -1459,6 +1538,7 @@ export function subscribePlanetSummary(fn: () => void): () => void {
 export function bindPlanetSummaryDoc(d: Y.Doc, c: PlanetSummaryContext): void {
   doc = d;
   ctx = c;
+  setShipStandInCheck(isShipsStandIn);
   stationMap = d.getMap('stationSummaries');
   shipMap = d.getMap('shipSummaries');
   const onChange = (_e: unknown, tx: Y.Transaction) => {
@@ -1503,6 +1583,7 @@ export function pullPlanetSummary(now = Date.now()): void {
     if (next) { store.ships[k] = next; changed = true; }
     if (JSON.stringify(store.ships[k]) !== JSON.stringify(s)) staleShips.set(k, s);
   }
+  dropStandIns(store);
   const pins = firstHandKeys(store);
   if (changed) {
     store.stations = capped(store.stations, MAX_STATIONS, pins.stations, pins.planet, (st) => stationRecency(st, now), (st) => summaryPlanet(st, now));
@@ -1576,9 +1657,11 @@ export function publishPlanetSummary(now = Date.now()): void {
   const store = readStore(now);
   // A free ship's own one-room stand-in is no station: published, it would
   // stand for good and peers would learn the ship as one (applyLearned
-  // skips it too).
+  // skips it too). Nor is a room whose state is not here yet: it could be a
+  // ship, or docked at a station.
   const found = ctx.currentStation();
-  const here = found && !isShipStandIn(found, mayBeShipRoom()) ? found : null;
+  const unknown = !!found?.derived && found.welcomeRoomId === ctx.currentRoom?.() && ctx.roomKnown?.() === false;
+  const here = found && !unknown && !isShipStandIn(found, mayBeShipRoom()) ? found : null;
   if (here && here.welcomeRoomId && here.welcomeRoomId.length <= MAX_ID_LEN) {
     const room = ctx.currentRoom?.() || currentRoomId() || undefined;
     const local = ctx.localTrim();
@@ -1619,7 +1702,8 @@ export function publishPlanetSummary(now = Date.now()): void {
     return Math.min(Math.max(now, known + 1), now + MAX_SKEW_MS);
   };
   if (ship) {
-    const s = cleanShipSummary({ ...ship, updatedAt: now }, now);
+    const rested = ship.roomId === ownShipRoom();
+    const s = cleanShipSummary({ ...ship, ...(rested ? { rested } : {}), updatedAt: now }, now);
     const prior = s ? store.ships[s.roomId] : undefined;
     // 🚏 A ferry on its route keeps a shorter heartbeat than other ships.
     const beat = s?.routeStatus !== undefined ? ROUTE_SUMMARY_REFRESH_MS : SHIP_HEARTBEAT_MS;
@@ -1636,6 +1720,7 @@ export function publishPlanetSummary(now = Date.now()): void {
       store.ships[room] = { ...prior, retired: true, updatedAt: stampPast(room) };
     }
   }
+  dropStandIns(store);
   const pins = firstHandKeys(store);
   store.stations = capped(store.stations, MAX_STATIONS, pins.stations, pins.planet, (st) => stationRecency(st, now), (st) => summaryPlanet(st, now));
   store.ships = capped(store.ships, MAX_SHIPS, pins.ships, pins.planet);
@@ -1643,6 +1728,11 @@ export function publishPlanetSummary(now = Date.now()): void {
   applyLearned(store);
   let pruned = 0;
   doc!.transact(() => {
+    // 🚀 Here too, or the next pull would bring them back.
+    for (const [k, ship] of Object.entries(store.ships)) {
+      const known = cleanStationSummary(stationMap!.get(k), now);
+      if (known && standsInFor(known, ship)) stationMap!.delete(k);
+    }
     for (const [k, s] of Object.entries(store.stations)) {
       const known = cleanStationSummary(stationMap!.get(k), now);
       const next = known ? mergeStation(known, s, now) : s;
@@ -1763,6 +1853,19 @@ function readStoredStations(text: string | null, now = Date.now()): StationSumma
   return out;
 }
 
+let storedStationsCache: { text: string | null; stations: Map<string, StationSummary> } | null = null;
+
+/** The stored station summaries by welcome room (readStoredStations), read
+ *  again only when the store changes. */
+function storedStations(): ReadonlyMap<string, StationSummary> {
+  let text: string | null = null;
+  try { text = localStorage.getItem(STORE_KEY); } catch { /* none kept */ }
+  if (storedStationsCache?.text !== text) {
+    storedStationsCache = { text, stations: new Map(readStoredStations(text).map((s) => [s.welcomeRoomId, s])) };
+  }
+  return storedStationsCache!.stations;
+}
+
 /** Install the resolver stations.ts reads the stations heard of from: every
  *  stored summary's place and latest move, around every planet (most are
  *  never listed here, as only this planet's register), so slot picks and
@@ -1867,4 +1970,5 @@ export function unbindPlanetSummaryForTest(): void {
   ctx = null;
   trimsByStationId = new Map();
   setSharedTrimSource(null);
+  setShipStandInCheck(null);
 }

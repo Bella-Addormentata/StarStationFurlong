@@ -25,6 +25,7 @@ import {
   nodeSharesCard,
   normalizeMemberHint,
   normalizeStringArray,
+  ownNodeRecord,
   passageReading,
   readNodeCard,
   readShareCard,
@@ -158,6 +159,7 @@ import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, set
 import {
   bindShipDoc,
   flightArrived,
+  hasRestPlace,
   pairingAllowedByFlight,
   readFlightRecord,
   subscribeShip,
@@ -245,6 +247,7 @@ import {
 // orbits, and flight records written on another install still resolve here.
 import {
   bindPlanetSummaryDoc,
+  hostStationsFor,
   installKnownPlacesResolver,
   installTrimResolver,
   LEARNED_PREFIX,
@@ -3207,6 +3210,20 @@ async function joinRoomAtEpoch(
       if (!roomId) return null;
       return isShipReady() && !isStationRoom(roomId, []) && !isBoltedIntoStation(readPhysicalDoors(), roomId) ? null : roomId;
     },
+    // 🚀 A ship by its own record: a rest is only ever kept for one. Bolted
+    // into a station it is a room of that station, whatever it was before.
+    shipRoom: () => {
+      const roomId = activeBootstrap?.roomId ?? "";
+      if (!roomId || !hasRestPlace()) return null;
+      return isBoltedIntoStation(readPhysicalDoors(), roomId) || atlasComponent(readAtlas(), roomId).size > 1 ? null : roomId;
+    },
+    // Our own home, and a station this game made (minted from no door), are
+    // stations with or without a node to answer for them.
+    roomKnown: () => {
+      const roomId = activeBootstrap?.roomId ?? "";
+      const minted = mintedRoomTemplates.get(roomId);
+      return roomReplicaSeeded || roomStateArrivedNow() || roomId === getDefaultRoomId() || (!!minted && !minted.birthWall);
+    },
   });
 
   // 🛰️ #65: exterior attachments (solar panels) ride the room doc too.
@@ -3278,6 +3295,8 @@ async function joinRoomAtEpoch(
     void synced.then(() => {
       if (epoch !== sessionEpoch || yjsSync !== sync) return;
       refreshWarmNeighbours();
+      // 🪐 A one-room station held back until its state was here (roomKnown).
+      publishPlanetSummary();
       // 📌 A board view the node sent before the host's state arrived.
       retryBoardView();
       // 🤝 This computer's node, filed now the room's state is here, and the
@@ -3577,7 +3596,8 @@ async function joinRoomAtEpoch(
     installStationMoveResolver();
     // 🛰️ #30 SH3: the helm flies between the stations the record lists. A
     // station's berth is its welcome room, dockable when this client holds a
-    // seed for it — the atlas's, or the build's own pass for the default one.
+    // seed for it (localSeedFor: its own home's address, the atlas's, a pass
+    // in ACCESS or the module ledger, or the build's own for the default one).
     // A seed is only this room's when it names this room (atlas entries can
     // come from peers): one naming another room would dock elsewhere.
     const seedNames = (seed: string | undefined, roomId: string): seed is string => {
@@ -3585,8 +3605,17 @@ async function joinRoomAtEpoch(
       try { return roomIdFromSeed(seed) === roomId; } catch { return false; }
     };
     const localSeedFor = (roomId: string): string | undefined => {
+      // 🏠 The player's own home: its address is their own node's, whatever a
+      // peer's copy of the atlas says.
+      const home = roomId === getDefaultRoomId() ? ownHomeSeed() : undefined;
+      if (home) return home;
       const atlasSeed = readAtlas()[roomId]?.seed;
       if (seedNames(atlasSeed, roomId)) return atlasSeed;
+      // 🎫 A pass in ACCESS, or a module built here, that the atlas has no
+      // seed for: it takes one only from a visit, or from a door that leads
+      // there.
+      const held = heldPassFor(roomId);
+      if (held) return held;
       // The build's own pass for the default station is trusted as shipped.
       return roomId === DEFAULT_STATION.welcomeRoomId ? DEFAULT_STATION.welcomeRoomLink || undefined : undefined;
     };
@@ -3797,7 +3826,12 @@ async function joinRoomAtEpoch(
     cancelTowLeftBehind(boot.roomId, readResolvedFlight(), Date.now(), dockedToStation);
     // 🚚 Where the ship rests, kept by what this room sees first-hand, so it
     // stays put once its station leaves without it.
-    if (isShipReady()) keepRestPlace(boot.roomId);
+    // 🚀 That record is also what tells the ship from a station, so one a
+    // game once took for a station gets it at its next dock.
+    if (isShipReady()) {
+      const addedAtADoor = sync.doc.getMap("roomInfo").get("doorLayout") === "legacy";
+      keepRestPlace(boot.roomId, Date.now(), hostStationsFor(boot.roomId, addedAtADoor));
+    }
     // 🪐 Where each station's last move settled it, shared once for everyone:
     // every station this game lists, aboard or not.
     if (planetSummaryBeat % 10 === 0) pinSettledArrivals(listStations(), Date.now());
@@ -3958,8 +3992,9 @@ async function joinRoomAtEpoch(
       // This stamp used to be load-bearing — a single door only landed centred
       // under the "legacy" arrangement, and the paired ones would have parked
       // it ±PAIR_OFFSET off, or for id 'south' on another wall entirely. It is
-      // kept only so an OLD client entering this module still poses its door
-      // correctly; drop it with the compat shim in doorLayoutDoc.
+      // kept so an OLD client entering this module still poses its door
+      // correctly, and as the one trace of a module added at a door, which
+      // tells a ship from the station it was built at (hostStationsFor).
       roomMap.set("doorLayout", "legacy");
     }
   }
@@ -5130,6 +5165,20 @@ function heldPassFor(roomId: string): string | undefined {
     passSeed(roomId),
     moduleLedger().find((e) => e.roomId === roomId)?.seed,
   ]);
+}
+
+/** 🏠 The way to this install's own home, for a ship to dock there. Nothing
+ *  else holds one: its owner never needed a pass, so it is in no pass list,
+ *  ledger or atlas entry. A ship that had docked anywhere since leaving home
+ *  knew the home's gates, came back, and could ask none of them. Read from
+ *  the node's last fingerprint each time, since a node that starts again has
+ *  a new certificate; none until a node has answered. */
+function ownHomeSeed(): string | undefined {
+  if (!localFingerprint) return undefined;
+  const home = getDefaultRoomId();
+  return passLink(
+    ownNodeRecord(home, getOrCreateRoomKeyB64(home), localFingerprint, getLocalNodeHint(localFingerprint)),
+  );
 }
 
 /**
@@ -10881,6 +10930,24 @@ function buildOutgoingBootstrap(
   };
 }
 
+/** A boot record as the pass link it is shared by. */
+function passLink(boot: RoomBootstrap): string {
+  // 🐛 0.16.0: links minted inside the packaged app carried the origin
+  // http://tauri.localhost — a WebView-internal host that resolves NOWHERE
+  // outside the app, so shared links silently went nowhere when opened in a
+  // browser. Mint a scheme-neutral ssf:// carrier instead (the import box
+  // parses any URL with a ?seed= param); dev-server origins stay clickable.
+  const origin = window.location.origin;
+  const isShareableHttpOrigin =
+    origin.startsWith("http") &&
+    !origin.includes("tauri.localhost") &&
+    !origin.startsWith("tauri://");
+  const seedParam = `seed=${encodeURIComponent(encodeBootstrapSeed(boot))}`;
+  return isShareableHttpOrigin
+    ? `${origin}${window.location.pathname}?${seedParam}`
+    : `ssf://room?${seedParam}`;
+}
+
 async function mintBootstrapLink(
   rawAddress?: string,
   roomIdOverride?: string,
@@ -10922,21 +10989,8 @@ async function mintBootstrapLink(
   }
 
   const boot = buildOutgoingBootstrap(wtUrl, fingerprint, roomIdOverride);
-  // 🐛 0.16.0: links minted inside the packaged app carried the origin
-  // http://tauri.localhost — a WebView-internal host that resolves NOWHERE
-  // outside the app, so shared links silently went nowhere when opened in a
-  // browser. Mint a scheme-neutral ssf:// carrier instead (the import box
-  // parses any URL with a ?seed= param); dev-server origins stay clickable.
-  const origin = window.location.origin;
-  const isShareableHttpOrigin =
-    origin.startsWith("http") &&
-    !origin.includes("tauri.localhost") &&
-    !origin.startsWith("tauri://");
-  const seedParam = `seed=${encodeURIComponent(encodeBootstrapSeed(boot))}`;
   return {
-    link: isShareableHttpOrigin
-      ? `${origin}${window.location.pathname}?${seedParam}`
-      : `ssf://room?${seedParam}`,
+    link: passLink(boot),
     scope,
     // R1: the minted bootstrap rides along so callers (Copy Invite pre-flight)
     // can inspect the ACTUAL outgoing hints instead of re-deriving them.
