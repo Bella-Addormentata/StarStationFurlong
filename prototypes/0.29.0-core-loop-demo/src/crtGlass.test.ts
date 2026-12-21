@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GLASS_MAX_W, GLASS_MIN_W, applyQuad, deskView, glassLayoutWidth, quadConvex, quadMatrix3d, setDeskView, type PagePoint } from './crtGlass';
+import { GLASS_MAX_W, GLASS_MIN_W, applyQuad, deskView, glassLayoutWidth, quadConvex, quadMatrix3d, setDeskView, unapplyMatrix3d, type PagePoint } from './crtGlass';
 import { dockPhone, setDockFrame, setPhoneDockHost, undockPhone } from './phoneDock';
 
 const close = (a: PagePoint | null, b: PagePoint) => {
@@ -15,6 +15,18 @@ const close = (a: PagePoint | null, b: PagePoint) => {
 
 describe('the terminal on the glass', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('finds the element point under a page point, the glass at a slant (MAPS picks and drags by it)', () => {
+    const q = [{ x: 410, y: 240 }, { x: 860, y: 270 }, { x: 830, y: 560 }, { x: 430, y: 600 }];
+    const t = quadMatrix3d(800, 600, q)!;
+    for (const [x, y] of [[0, 0], [800, 0], [400, 300], [123, 456], [799, 599]] as const) {
+      const page = applyQuad(800, 600, q, x, y)!;
+      close(unapplyMatrix3d(t, page.x, page.y), { x, y });
+    }
+    // Not a matrix3d, or nothing to undo: null.
+    expect(unapplyMatrix3d('none', 1, 2)).toBeNull();
+    expect(unapplyMatrix3d('matrix3d(0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1)', 1, 2)).toBeNull();
+  });
 
   it('carries the corners onto the glass, as a camera sees it at a slant too', () => {
     const w = 520;

@@ -58,7 +58,7 @@ import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
 import { dockPhone, isPhoneDocked, placeDockedPhone, setDockFrame, setDockedPhoneHidden, undockPhone, type DockFrame } from './phoneDock';
-import { deskView, glassLayoutWidth, quadMatrix3d, setDeskView, type DeskView, type PagePoint } from './crtGlass';
+import { deskView, glassLayoutWidth, quadMatrix3d, setDeskView, unapplyMatrix3d, type DeskView, type PagePoint } from './crtGlass';
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
@@ -560,7 +560,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
-      mapsApp = mountCrtMaps(content);
+      mapsApp = mountCrtMaps(content, { localPoint: glassLocal });
     } else if (a.id === 'rooms') {
       content.classList.remove('slot');
       chatApp = mountCrtChat(content);
@@ -942,21 +942,36 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
 
   /** Where PHONE LINK's slot is on the glass, for the docked phone (phoneDock.ts). */
   const dockFrame = (slot: HTMLElement): DockFrame | null => {
-    if (!inRoom() || drawerView || !glassEl || !glassTransform || !glassEl.contains(slot)) return null;
+    const at = inGlass(slot);
+    return at && glassTransform ? { ...at, w: slot.offsetWidth, h: slot.offsetHeight, transform: glassTransform } : null;
+  };
+  /** Where an element inside the terminal sits in the terminal's own box
+   *  (before the glass's transform), its scrolled ancestors taken into
+   *  account. Null outside the room view or the terminal. */
+  const inGlass = (el: HTMLElement): { x: number; y: number } | null => {
+    if (!inRoom() || drawerView || !glassEl || !glassTransform || !glassEl.contains(el)) return null;
     let x = 0;
     let y = 0;
-    let n: HTMLElement | null = slot;
+    let n: HTMLElement | null = el;
     while (n && n !== glassEl) {
       x += n.offsetLeft;
       y += n.offsetTop;
       n = n.offsetParent as HTMLElement | null;
     }
     if (n !== glassEl) return null;
-    for (let p = slot.parentElement; p && p !== glassEl; p = p.parentElement) {
+    for (let p = el.parentElement; p && p !== glassEl; p = p.parentElement) {
       x -= p.scrollLeft;
       y -= p.scrollTop;
     }
-    return { x, y, w: slot.offsetWidth, h: slot.offsetHeight, transform: glassTransform };
+    return { x, y };
+  };
+  /** A page point in an element's own box, through the glass's transform
+   *  (MAPS picks and drags by it). The root covers the window from its top
+   *  left, so a page point is a point in the root. */
+  const glassLocal = (el: HTMLElement, e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
+    const at = inGlass(el);
+    const g = at && glassTransform ? unapplyMatrix3d(glassTransform, e.clientX, e.clientY) : null;
+    return at && g ? { x: g.x - at.x, y: g.y - at.y } : null;
   };
 
   /** The small monitor standing under the pointer, in the room. */

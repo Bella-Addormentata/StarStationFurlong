@@ -284,8 +284,14 @@ export function paintMapsOnTube(ctx: MapSurface, rect: MapRect): void {
   });
 }
 
-/** Put MAPS up in `host` (the terminal's window). */
-export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
+/** Where in an element's own box (CSS px from its top left, before any
+ *  transform) a page point falls; null to read it off the bounding box. */
+export type LocalPoint = (el: HTMLElement, e: { clientX: number; clientY: number }) => { x: number; y: number } | null;
+
+/** Put MAPS up in `host` (the terminal's window). `localPoint`: the desk
+ *  terminal drawn on the monitor's glass at a slant (crtGlass.ts), where the
+ *  canvas's bounding box on the page is not the canvas. */
+export function mountCrtMaps(host: HTMLElement, opts: { localPoint?: LocalPoint } = {}): CrtMapsApp {
   ensureStyles();
   host.classList.add('maps');
   const root = el('div', 'crtm');
@@ -574,14 +580,19 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
   };
 
   // ── The mouse ──
-  let drag: { x: number; y: number; moved: boolean; id: number } | null = null;
+  let drag: { x: number; y: number; at: { x: number; y: number }; moved: boolean; id: number } | null = null;
+  /** The pointer in the canvas's own pixels. */
   const toCanvas = (e: { clientX: number; clientY: number }) => {
+    const p = opts.localPoint?.(canvas, e);
+    if (p && canvas.offsetWidth > 0 && canvas.offsetHeight > 0) {
+      return { x: (p.x / canvas.offsetWidth) * canvas.width, y: (p.y / canvas.offsetHeight) * canvas.height };
+    }
     const r = canvas.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height };
   };
   view.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    drag = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+    drag = { x: e.clientX, y: e.clientY, at: toCanvas(e), moved: false, id: e.pointerId };
     view.setPointerCapture(e.pointerId);
   });
   view.addEventListener('pointermove', (e) => {
@@ -596,10 +607,11 @@ export function mountCrtMaps(host: HTMLElement): CrtMapsApp {
       drag.x = e.clientX;
       drag.y = e.clientY;
       // From picture pixels back to map units, then back through the turn.
-      const r = canvas.getBoundingClientRect();
+      const at = toCanvas(e);
       const z = mapView().zoom;
-      const sx = (dx / r.width) * canvas.width / z;
-      const sy = (dy / r.height) * canvas.height / z;
+      const sx = (at.x - drag.at.x) / z;
+      const sy = (at.y - drag.at.y) / z;
+      drag.at = at;
       let mx = (sx + 2 * sy) / 2;
       let mz = (2 * sy - sx) / 2;
       for (let i = 0; i < tv().rot; i++) [mx, mz] = [mz, -mx];

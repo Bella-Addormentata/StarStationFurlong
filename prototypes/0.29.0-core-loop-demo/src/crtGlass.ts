@@ -70,6 +70,41 @@ export function applyQuad(w: number, h: number, q: readonly PagePoint[], x: numb
   return W > 0 ? { x: X / W, y: Y / W } : null;
 }
 
+/** The other way: the element's own point (CSS px from its top left) that a
+ *  `matrix3d` transform (as quadMatrix3d gives) shows at page point (x, y).
+ *  An app that works out where in its own box the pointer is (MAPS' picking
+ *  and dragging) needs this: the box's bounding rectangle on the page is no
+ *  longer the box once the glass is seen at a slant. Null when the point is
+ *  past the glass's horizon. */
+export function unapplyMatrix3d(transform: string, x: number, y: number): PagePoint | null {
+  const inner = /^matrix3d\((.*)\)$/.exec(transform.trim());
+  if (!inner) return null;
+  const m = inner[1]!.split(',').map(Number);
+  if (m.length !== 16 || !m.every(Number.isFinite)) return null;
+  // On the element's plane (z = 0) the transform is the homography
+  // [m0 m4 m12; m1 m5 m13; m3 m7 m15]: undo it by its adjugate.
+  const [a, b, c] = [m[0]!, m[4]!, m[12]!];
+  const [d, e, f] = [m[1]!, m[5]!, m[13]!];
+  const [g, h, i] = [m[3]!, m[7]!, m[15]!];
+  const A = e * i - f * h;
+  const B = c * h - b * i;
+  const C = b * f - c * e;
+  const D = f * g - d * i;
+  const E = a * i - c * g;
+  const F = c * d - a * f;
+  const G = d * h - e * g;
+  const H = b * g - a * h;
+  const I = a * e - b * d;
+  const u = A * x + B * y + C;
+  const v = D * x + E * y + F;
+  const w = G * x + H * y + I;
+  if (!(Math.abs(w) > 1e-12)) return null;
+  const out = { x: u / w, y: v / w };
+  // Past the horizon the same page point would come from behind the eye.
+  if (!(g * out.x + h * out.y + i > 0)) return null;
+  return Number.isFinite(out.x) && Number.isFinite(out.y) ? out : null;
+}
+
 /** Is the quad a convex one, its corners going round one way? (A picture
  *  of a rectangle in front of the camera always is.) */
 export function quadConvex(q: readonly PagePoint[]): boolean {
