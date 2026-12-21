@@ -189,6 +189,22 @@ describe('the PIN', () => {
       expect(readPinRecord()).toBeNull();
       expect(pinIsSet()).toBe(false);
     }
+    // A megabyte of base64 letters is refused by its size.
+    m.set('pin', { salt: 'A'.repeat(1_000_000), hash, iter: 2_000, t: 1 });
+    expect(pinIsSet()).toBe(false);
+  });
+
+  it('opens with the right PIN for a record that left its base64 padding off', async () => {
+    const doc = new Y.Doc();
+    bindFlightComputerDoc(doc, 'room-a');
+    setFlightComputerOwnerCheck(() => true);
+    expect(await setFlightPin('4821', 1_000)).toBeNull();
+    const m = doc.getMap('flightComputer');
+    const rec = m.get('pin') as { salt: string; hash: string; iter: number; t: number };
+    expect(rec.hash.endsWith('=')).toBe(true); // 32 bytes: one pad character
+    m.set('pin', { ...rec, hash: rec.hash.replace(/=+$/, '') });
+    setFlightComputerOwnerCheck(() => false);
+    expect((await enterFlightPin('4821')).ok).toBe(true);
   });
 });
 

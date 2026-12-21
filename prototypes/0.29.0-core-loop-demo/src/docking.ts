@@ -3302,6 +3302,9 @@ export class DoorDockingPortSystem {
       // 🚏 …or the route stopped wanting this dock: nor does this side take
       // it (the carve-out may have been this rider's only right to it).
       if (keeperWanted && this.keeperRight(doorId, "dock", port.roomId, opts) !== true) return false;
+      // 🖥 …or the right to dock here went meanwhile (a PIN pilot's grant
+      // ends when the owner changes the PIN, say).
+      if (!this.mayDockHere(doorId, "dock", port.roomId, opts)) return false;
       const now = classifyDockPort(readDoor(doorId));
       return now.kind === "undocked" && now.memory.undockedAt === port.memory.undockedAt;
     };

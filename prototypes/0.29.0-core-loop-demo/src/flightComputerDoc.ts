@@ -204,8 +204,11 @@ export function readPinRecord(): PinRecord | null {
   const rec = map!.get(PIN_KEY);
   if (typeof rec !== 'object' || rec === null) return null;
   const r = rec as Partial<Record<keyof PinRecord, unknown>>;
-  if (typeof r.salt !== 'string' || typeof r.hash !== 'string' || !B64.test(r.salt) || !B64.test(r.hash)) return null;
+  if (typeof r.salt !== 'string' || typeof r.hash !== 'string') return null;
+  // Sizes first: a peer's megabyte string is refused before any scan of it
+  // (every helm asks pinIsSet each frame).
   if (r.salt.length > 64 || r.hash.length > 128) return null;
+  if (!B64.test(r.salt) || !B64.test(r.hash)) return null;
   // Bytes a PIN check could use: a salt it can decode, and a hash the size
   // of PBKDF2's result. Anything else would lock visitors out of a login no
   // PIN can open, so it reads as no PIN at all.
@@ -215,7 +218,9 @@ export function readPinRecord(): PinRecord | null {
   if (typeof r.iter !== 'number' || !Number.isInteger(r.iter) || r.iter < 1_000 || r.iter > 1_000_000) return null;
   // A time a Date can hold (±8.64e15 ms), else none: LOCK prints it.
   const t = typeof r.t === 'number' && Number.isFinite(r.t) && Math.abs(r.t) <= 8.64e15 ? r.t : 0;
-  return { salt: r.salt, hash: r.hash, iter: r.iter, t };
+  // The hash as hashPin writes it (padded), so a record that left its
+  // padding off still matches the right PIN.
+  return { salt: r.salt, hash: toB64(fromB64(r.hash)), iter: r.iter, t };
 }
 
 /** Is a PIN set on this room's flight computers? */

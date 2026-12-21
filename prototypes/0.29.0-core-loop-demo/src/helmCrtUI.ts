@@ -47,7 +47,7 @@ import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undoc
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
-import { putOnGoggles } from './flightGoggles';
+import { gogglesOn, putOnGoggles, takeOffGoggles } from './flightGoggles';
 import { gogglesWorn } from './goggleState';
 import { stickKeysTaken } from './freeFlightStick';
 import { HELM_CRT_APPS, HELM_SETTINGS_OPTIONS, paintLinesApp } from './helmCrtScreen';
@@ -236,6 +236,8 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   let waitShown = 0;
   /** The CRT came off: the helm is being opened again (once). */
   let reopening = false;
+  /** Whether the screen was last drawn for the room's owner. */
+  let ownerShown = false;
   /** The first frame looks again at the CRT and the PIN: they may have
    *  changed while the player walked up. */
   let firstFrame = true;
@@ -638,6 +640,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
 
   function renderApp(): void {
     if (!win || !appHost || !flightHost) return;
+    ownerShown = ownsFlightComputer();
     renderRail();
     const def = HELM_CRT_APPS.find((x) => x.id === app) ?? HELM_CRT_APPS[0]!;
     if (titleText) titleText.textContent = open ? `${def.title}${def.id === 'phone' && docked ? ' · DOCKED' : ''}` : 'LOGIN';
@@ -712,8 +715,15 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       typed = '';
       if (open) {
         app = 'flight';
+        // Shown before it mounts: a station's helm puts the keys on its trim
+        // stick as it mounts, and a hidden stick can't take them.
+        renderApp();
         mountFlight();
+        focusApp();
       } else {
+        // Access ended (the PIN changed, say): the goggles come off too, or
+        // their view would go on flying over the login.
+        if (gogglesOn()) takeOffGoggles();
         if (docked) undockPhone();
         unmountFlight();
         lockStep = 'show';
@@ -1031,6 +1041,9 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
         // room's owner resolved, a deed handed over), and a helm taken away
         // ends a grant: look again each second.
         if (flightComputerOpen() !== open) sync();
+        // With no PIN the computer stays open either way, but SETTINGS and
+        // the status line follow the deed (SET A PIN, REMOVE, OWNER).
+        else if (ownsFlightComputer() !== ownerShown) renderApp();
         if (app !== 'maps') paintTube();
       }
     },
