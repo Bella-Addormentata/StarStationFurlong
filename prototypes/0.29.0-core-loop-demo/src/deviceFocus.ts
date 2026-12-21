@@ -68,7 +68,7 @@ const ISO_OFFSET = new THREE.Vector3(22, 26, 22);
 /** Scratch vector for the rotated offset (avoids per-ease allocation). */
 const ROTATED_ISO = new THREE.Vector3();
 /** The focus camera's field of view before any wheel or pinch zoom. */
-const FOCUS_FOV = 50;
+export const FOCUS_FOV = 50;
 
 class DeviceFocusController {
   private state: FocusState = 'IDLE';

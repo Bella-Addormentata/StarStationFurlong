@@ -62,7 +62,48 @@ export function dockScale(slotHeight: number): number {
   return 1;
 }
 
+/** 🪟 Where the slot is on the desk's terminal drawn on the monitor's glass
+ *  in the room (crtGlass.ts): in the terminal's own pixels, with the
+ *  transform that draws the terminal there. */
+export interface DockFrame {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  transform: string;
+}
+
+let frameOf: ((slot: HTMLElement) => DockFrame | null) | null = null;
+
+/** The desk's terminal is on the glass (a frame for the slot), or over the
+ *  whole window again (null): the docked phone goes where the slot is. */
+export function setDockFrame(fn: ((slot: HTMLElement) => DockFrame | null) | null): void {
+  frameOf = fn;
+  if (docked) {
+    docked.last = '';
+    place(docked);
+  }
+}
+
 function place(d: Docked): void {
+  // On the glass: the phone is drawn through the terminal's own transform,
+  // over the slot as the terminal lays it out.
+  const f = d.kind === 'crt' && frameOf ? frameOf(d.slot) : null;
+  if (f) {
+    const key = `glass|${f.transform}|${f.x}|${f.y}|${f.w}|${f.h}`;
+    if (key === d.last) return;
+    d.last = key;
+    const s = dockScale(f.h);
+    const style = d.container.style;
+    style.setProperty('--dock-x', '0px');
+    style.setProperty('--dock-y', '0px');
+    style.setProperty('--dock-w', `${Math.floor(f.w / s)}px`);
+    style.setProperty('--dock-h', `${Math.floor(f.h / s)}px`);
+    style.setProperty('--dock-scale', String(s));
+    style.setProperty('--dock-glass', `${f.transform} translate(${Math.round(f.x)}px, ${Math.round(f.y)}px)`);
+    return;
+  }
+  d.container.style.removeProperty('--dock-glass');
   const r = d.slot.getBoundingClientRect();
   const key = `${r.left}|${r.top}|${r.width}|${r.height}`;
   if (key === d.last) return;
@@ -144,7 +185,7 @@ export function undockPhone(): void {
   docked = null;
   d.watch.disconnect();
   d.container.classList.remove('docked', 'dock-hidden', `dock-${d.kind}`);
-  for (const v of ['--dock-x', '--dock-y', '--dock-w', '--dock-h', '--dock-scale']) d.container.style.removeProperty(v);
+  for (const v of ['--dock-x', '--dock-y', '--dock-w', '--dock-h', '--dock-scale', '--dock-glass']) d.container.style.removeProperty(v);
   if (d.container.classList.contains('active')) host?.close();
   d.onUndock();
 }

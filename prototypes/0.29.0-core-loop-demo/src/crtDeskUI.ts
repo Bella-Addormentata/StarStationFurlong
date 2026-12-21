@@ -37,6 +37,14 @@
  * Over the glass, and over the docked phone, the mouse is a pixel pointer
  * (crtCursor.ts); on the cream case it is the ordinary one.
  *
+ * 🪟 In the room (crtGlass.ts, Dorkmo 2026-12-21: "the monitors are readable
+ * and usable while simply looking at them in the 3d game, sort of liek craps
+ * and routllete"): the terminal is drawn onto the big monitor's own glass,
+ * the room round it, the small monitors showing their own pictures (a click
+ * on one steps it to its next), the chin's buttons in a bar at the foot of
+ * the window, and the wheel zooms the view. FULL SCREEN on that bar puts the
+ * terminal over the whole window as before, the small monitors beside it.
+ *
  * Keys: Esc on the docked phone's home screen takes the phone out; Esc with
  * no phone in the dock steps back from the desk, as at every device. Tab
  * puts the phone away as always, which takes it out of the dock.
@@ -44,12 +52,13 @@
 
 import * as THREE from 'three';
 import type { DeviceUI } from './devices';
-import { deviceFocus } from './deviceFocus';
+import { FOCUS_FOV, deviceFocus } from './deviceFocus';
 import { CRT_DESK_APPS, CRT_DESK_SETTINGS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, type CrtDeskHandle } from './crtDeskBuild';
 import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
-import { dockPhone, isPhoneDocked, placeDockedPhone, setDockedPhoneHidden, undockPhone } from './phoneDock';
+import { dockPhone, isPhoneDocked, placeDockedPhone, setDockFrame, setDockedPhoneHidden, undockPhone, type DockFrame } from './phoneDock';
+import { deskView, glassLayoutWidth, quadMatrix3d, setDeskView, type DeskView, type PagePoint } from './crtGlass';
 import { isFormFieldTarget } from './typingFocus';
 import { installCrtCursor, parkCrtCursor, removeCrtCursor } from './crtCursor';
 import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
@@ -177,6 +186,10 @@ const CSS = `
 .crtd-later { display: flex; flex-direction: column; gap: 20px; align-items: flex-start; padding: 10px 20px; }
 .crtd-later img { width: 96px; height: 96px; image-rendering: pixelated; }
 .crtd-chin { flex: none; height: 9%; min-height: 54px; display: flex; align-items: center; gap: 2.4%; padding: 0 3% 0 4%; }
+/* A narrower monitor (the small ones beside it, or a small window): the
+   chin's buttons keep their room and the knobs give way. */
+.crtd-monitor { container-type: inline-size; }
+@container (max-width: 900px) { .crtd-chin .crtd-knob { display: none; } }
 .crtd-knob { width: 34px; height: 34px; border-radius: 50%; flex: none;
   background: radial-gradient(circle at 38% 35%, #f1e9d3 0%, #cfc5a8 45%, #9e9478 100%);
   box-shadow: 0 2px 3px rgba(0,0,0,0.35), inset 0 -2px 2px rgba(0,0,0,0.2); position: relative; }
@@ -253,6 +266,33 @@ const CSS = `
   .crtd .crtd-side .crtd-side-chin { height: 34px; }
   .crtd-side { max-height: calc(50vh + min(95vh, calc(var(--room) / 1.45)) / 2 - 8px); overflow-y: auto; }
 }
+/* 🪟 In the room (crtGlass.ts): no cream case and no curtain over the room.
+   The root is the room's pointer layer; the terminal is laid out at its own
+   size and drawn onto the big monitor's glass by a transform; the chin's
+   buttons wait in a bar at the foot of the window; the small monitors are
+   the room's own. */
+.crtd.glass { display: block; background: none; }
+.crtd.glass .crtd-monitor { display: contents; }
+.crtd.glass .crtd-glass { position: absolute; left: 0; top: 0; flex: none; padding: 0; border-radius: 0;
+  background: none; box-shadow: none; transform-origin: 0 0; visibility: hidden; }
+.crtd.glass:not(.drawer-view) .crtd-glass.on { visibility: visible; }
+.crtd.glass .crtd-screen { border-radius: 3.5% / 5%; }
+.crtd.glass .crtd-bar > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.crtd.glass .crtd-bar-sub { display: none; }
+.crtd.glass .crtd-status { gap: 18px; white-space: nowrap; overflow: hidden; }
+.crtd.glass .crtd-side, .crtd.glass .crtd-parked { display: none !important; }
+.crtd.glass .crtd-chin { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); height: auto; min-height: 0;
+  gap: 12px; padding: 8px 12px; background: rgba(34,26,14,0.9); border: 2px solid #8f856a; border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+.crtd.glass .crtd-chin .crtd-knob { display: none; }
+.crtd.glass .crtd-led { margin-left: 0; font-size: 16px; }
+.crtd-view { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font: inherit; font-size: 10px;
+  color: #5b523f; background: #cfc5a8; border: 2px solid #a99e80; border-radius: 6px; box-shadow: inset 0 2px 0 #e6dcc1; }
+.crtd-view:hover, .crtd-view:focus-visible { border-color: #6b6250; outline: none; }
+.crtd-room-tip { position: fixed; z-index: 3; display: none; padding: 6px 10px; pointer-events: none; white-space: nowrap;
+  font-family: ${FONT}; font-size: 16px; line-height: 1.2; color: ${AMBER.hot}; background: rgba(18,8,1,0.92);
+  border: 2px solid ${AMBER.mid}; text-shadow: 0 0 6px rgba(255,140,40,0.55); }
+.crtd-room-tip.on { display: block; }
 /* 🗄 The DESK view: the room's own 3D desk, the drawer open, a pointer layer over it. */
 .crtd.drawer-view { visibility: hidden; }
 .crtd-capture { position: absolute; inset: 0; pointer-events: auto; background: transparent; touch-action: none; }
@@ -270,7 +310,7 @@ const CSS = `
 #spacephone-container.docked.dock-crt {
   position: fixed; left: var(--dock-x); top: var(--dock-y); right: auto; bottom: auto;
   width: var(--dock-w); height: var(--dock-h);
-  transform: scale(var(--dock-scale)); transform-origin: 0 0;
+  transform: var(--dock-glass, translate(0px, 0px)) scale(var(--dock-scale)); transform-origin: 0 0;
   border: 0; border-radius: 0; box-shadow: none; background: #120801;
   transition: none; backdrop-filter: none;
   filter: sepia(1) saturate(2.4) hue-rotate(-12deg) brightness(1.08) contrast(1.06);
@@ -616,6 +656,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   // everyone in the room sees it; what is in hand is this player's alone.
   let drawerView = false;
   let held: DeskItem | null = null;
+  // 🪟 The terminal on the big monitor's glass in the room (crtGlass.ts):
+  // the element drawn there, its own size (set once a visit, and again when
+  // the window is resized), and the transform it has now.
+  let glassEl: HTMLDivElement | null = null;
+  let glassSize: { w: number; h: number } | null = null;
+  let glassTransform: string | null = null;
+  let viewBtn: HTMLButtonElement | null = null;
+  let roomTip: HTMLDivElement | null = null;
   let mountHost: HTMLElement | null = null;
   let capture: HTMLDivElement | null = null;
   let hud: HTMLDivElement | null = null;
@@ -854,6 +902,124 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     }
   }
 
+  // ── 🪟 In the room ──────────────────────────────────────────────────────────
+
+  const inRoom = () => root?.classList.contains('glass') === true;
+
+  /** Draw the terminal onto the big monitor's glass as the camera sees it now. */
+  function projectGlass(): void {
+    const h = deps.handle;
+    const cam = deviceFocus.getCamera();
+    if (!glassEl || !h || !cam || drawerView) return;
+    const canvas = window.gameRenderer?.renderer?.domElement;
+    const rect = canvas?.getBoundingClientRect() ?? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    cam.updateMatrixWorld();
+    const quad = h.glassQuad();
+    const pts: PagePoint[] = [];
+    for (const v of quad) {
+      const p = v.clone().project(cam);
+      // Behind the camera, or past its far plane: nothing to draw on.
+      if (!(p.z > -1 && p.z < 1)) break;
+      pts.push({ x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height });
+    }
+    if (pts.length === 4 && !glassSize) {
+      // Its own size, from how wide the glass looks at the view's own zoom
+      // (a zoom kept from another device would size it for that one); its
+      // height the glass's.
+      const across = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      const unzoomed = (across * Math.tan((cam.fov * Math.PI) / 360)) / Math.tan((FOCUS_FOV * Math.PI) / 360);
+      const w = glassLayoutWidth(unzoomed);
+      const tall = Math.round((w * quad[0].distanceTo(quad[3])) / quad[0].distanceTo(quad[1]));
+      glassSize = { w, h: tall };
+      glassEl.style.width = `${w}px`;
+      glassEl.style.height = `${tall}px`;
+    }
+    const t = pts.length === 4 && glassSize ? quadMatrix3d(glassSize.w, glassSize.h, pts) : null;
+    glassEl.classList.toggle('on', t !== null);
+    if (t && t !== glassTransform) glassEl.style.transform = t;
+    glassTransform = t;
+  }
+
+  /** Where PHONE LINK's slot is on the glass, for the docked phone (phoneDock.ts). */
+  const dockFrame = (slot: HTMLElement): DockFrame | null => {
+    if (!inRoom() || drawerView || !glassEl || !glassTransform || !glassEl.contains(slot)) return null;
+    let x = 0;
+    let y = 0;
+    let n: HTMLElement | null = slot;
+    while (n && n !== glassEl) {
+      x += n.offsetLeft;
+      y += n.offsetTop;
+      n = n.offsetParent as HTMLElement | null;
+    }
+    if (n !== glassEl) return null;
+    for (let p = slot.parentElement; p && p !== glassEl; p = p.parentElement) {
+      x -= p.scrollLeft;
+      y -= p.scrollTop;
+    }
+    return { x, y, w: slot.offsetWidth, h: slot.offsetHeight, transform: glassTransform };
+  };
+
+  /** The small monitor standing under the pointer, in the room. */
+  const roomMonitorAt = (e: { clientX: number; clientY: number }): SmallMonitor | null => {
+    const h = deps.handle;
+    if (!h || !aim(e)) return null;
+    const at = h.pick(ray);
+    if (at?.what !== 'item' || !isSmallMonitor(at.item)) return null;
+    return readDeskPlaces(deps.itemId)[at.item].at === 'drawer' ? null : at.item;
+  };
+
+  /** Over a small monitor in the room: a hand, and what a click does. */
+  const roomMove = (e: { clientX: number; clientY: number; target: EventTarget | null }) => {
+    if (!root || !inRoom() || drawerView) return;
+    const k = e.target === root ? roomMonitorAt(e) : null;
+    root.style.cursor = k ? 'pointer' : '';
+    if (!roomTip) return;
+    roomTip.classList.toggle('on', k !== null);
+    if (!k) return;
+    roomTip.textContent = `SCREEN ${DISPLAY_NUMBER[k]} · ${SCREEN2_LABEL[displayMode(k)]} ▸ CLICK FOR THE NEXT`;
+    roomTip.style.left = `${Math.max(8, Math.min(e.clientX + 16, window.innerWidth - roomTip.offsetWidth - 8))}px`;
+    roomTip.style.top = `${Math.min(e.clientY + 18, window.innerHeight - roomTip.offsetHeight - 8)}px`;
+  };
+
+  /** A click in the room round the glass: a small monitor steps to its next
+   *  picture (as SHOW on its chin does); off the desk altogether, step back,
+   *  as at every device. */
+  const roomClick = (e: MouseEvent) => {
+    const k = roomMonitorAt(e);
+    if (k) {
+      nextDisplayMode(k);
+      roomMove(e);
+      return;
+    }
+    const h = deps.handle;
+    if (h && aim(e) && h.pick(ray)) return;
+    leave();
+  };
+
+  /** On the glass in the room, or over the whole window (this browser's choice). */
+  const applyView = (v: DeskView) => {
+    if (!root) return;
+    root.classList.toggle('glass', v === 'room');
+    if (viewBtn) {
+      viewBtn.replaceChildren(el('span', '', v === 'room' ? '□ FULL SCREEN' : '◂ IN THE ROOM'));
+      viewBtn.title = v === 'room'
+        ? 'The terminal over the whole window, the small monitors beside it'
+        : 'The terminal on the monitor’s own glass, in the room';
+    }
+    glassSize = null;
+    glassTransform = null;
+    if (glassEl) {
+      glassEl.classList.remove('on');
+      for (const k of ['transform', 'width', 'height'] as const) glassEl.style[k] = '';
+    }
+    roomTip?.classList.remove('on');
+    root.style.cursor = '';
+    setDockFrame(v === 'room' ? dockFrame : null);
+    if (v === 'room') projectGlass();
+    renderSide();
+    if (docked) placeDockedPhone();
+  };
+
   /** One small monitor beside the big screen: its picture and its SHOW. */
   function sideUnit(k: SmallMonitor): SideUnit {
     const have = sideUnits.get(k);
@@ -931,7 +1097,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     for (const [k, u] of sideUnits) u.ctx?.drawImage(screens[k], 0, 0);
   }
 
-  const onResize = () => placeDockedPhone();
+  const onResize = () => {
+    // The glass's own size follows the window's.
+    glassSize = null;
+    placeDockedPhone();
+  };
 
   /** At the desk the phone lives in the dock: brought up by Tab or any of
    *  its own paths, it goes straight in. (Taking it out puts it away, so this
@@ -985,20 +1155,40 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       root.id = 'crt-desk-terminal';
       root.setAttribute('role', 'dialog');
       root.setAttribute('aria-label', 'Retro computer desk');
-      // The world never sees a click on the monitor.
+      // The world never sees a click on the monitor. In the room the wheel
+      // is the view's zoom (main.ts), where nothing under it scrolls.
       for (const type of ['pointerdown', 'mousedown', 'click', 'wheel'] as const) {
-        root.addEventListener(type, (e) => e.stopPropagation());
+        root.addEventListener(type, (e) => {
+          if (type === 'wheel' && inRoom()) return;
+          e.stopPropagation();
+        });
       }
-      // A click in the room around the monitor steps back, as at every device.
-      root.addEventListener('click', (e) => { if (e.target === root) leave(); });
+      // A click in the room around the monitor steps back, as at every device
+      // (in the room, a small monitor clicked steps its picture instead).
+      root.addEventListener('click', (e) => {
+        if (e.target !== root) return;
+        if (inRoom()) roomClick(e);
+        else leave();
+      });
+      root.addEventListener('pointermove', roomMove);
+      // On the glass, or the view zooming: no tip for a monitor in the room.
+      const noTip = () => {
+        roomTip?.classList.remove('on');
+        if (root) root.style.cursor = '';
+      };
+      root.addEventListener('wheel', noTip, { passive: true });
       root.addEventListener('keydown', onTraverse);
 
       const monitor = el('div', 'crtd-monitor');
       const glass = el('div', 'crtd-glass');
+      glassEl = glass;
+      glass.addEventListener('pointerover', noTip);
       const screen = el('div', 'crtd-screen');
 
       const bar = el('div', 'crtd-bar');
-      bar.append(el('span', '', '■ FURLONG-DOS 3.1 · DESK TERMINAL'));
+      const name = el('span', '', '■ FURLONG-DOS 3.1');
+      name.append(el('span', 'crtd-bar-sub', ' · DESK TERMINAL'));
+      bar.append(name);
       clockEl = el('span', '', clock);
       // ⚙ SETTINGS, beside the clock, as on an old desktop's bar.
       gearBtn = el('button', 'crtd-gear');
@@ -1070,7 +1260,15 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       power.title = 'Step back from the desk';
       power.append(el('i'), el('span', '', 'POWER'));
       power.addEventListener('click', leave);
-      chin.append(dockBtn, drawerBtn, led, power);
+      // 🪟 In the room, or over the whole window.
+      viewBtn = el('button', 'crtd-view');
+      viewBtn.type = 'button';
+      viewBtn.addEventListener('click', () => {
+        const next: DeskView = inRoom() ? 'screen' : 'room';
+        setDeskView(next);
+        applyView(next);
+      });
+      chin.append(dockBtn, drawerBtn, viewBtn, led, power);
 
       monitor.append(glass, chin);
       root.append(monitor);
@@ -1081,7 +1279,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       sideR.setAttribute('aria-label', 'Small monitors right of the screen');
       unScreen2 = subscribeDisplays(() => renderSide());
       root.append(sideL, sideR);
+      roomTip = el('div', 'crtd-room-tip');
+      roomTip.setAttribute('aria-hidden', 'true');
+      root.append(roomTip);
       host.appendChild(root);
+      applyView(deskView());
       mountHost = host;
       document.body.classList.add('crt-desk-open');
       // Off the glass the screen's arrow waits at its nearest edge.
@@ -1118,6 +1320,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       // the undock moves no focus into a terminal on its way out).
       const leaving = root;
       root = null;
+      setDockFrame(null);
       if (docked) undockPhone();
       unmountApps();
       deps.handle?.setCameraLive(false);
@@ -1133,6 +1336,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       sideL = null;
       sideR = null;
       sideUnits.clear();
+      glassEl = null;
+      glassSize = null;
+      glassTransform = null;
+      viewBtn = null;
+      roomTip = null;
       railBtns.clear();
       gearBtn = null;
       unScreen2?.();
@@ -1146,10 +1354,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         if (clockEl) clockEl.textContent = clock;
         paintLed();
       }
+      // In the room: the terminal stays on the glass as the view eases and zooms.
+      if (inRoom() && !drawerView) projectGlass();
       // The monitor eases with the window; keep the phone on its slot.
       if (docked) placeDockedPhone();
-      // The small monitors' pictures, as the desk's tubes paint them.
-      if (root?.classList.contains('two')) copySide();
+      // The small monitors' pictures, as the desk's tubes paint them (the
+      // room's own monitors show them in the room).
+      if (root?.classList.contains('two') && !inRoom()) copySide();
     },
   };
 }
