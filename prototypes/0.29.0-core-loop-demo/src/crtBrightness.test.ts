@@ -88,26 +88,29 @@ describe('CRT brightness knobs', () => {
   });
 
   it('takes another tab\'s turn of a monitor it has read, with nothing subscribed', () => {
-    let onStorage: ((e: { key: string | null }) => void) | null = null;
-    vi.stubGlobal('window', {
-      addEventListener: (type: string, fn: (e: { key: string | null }) => void) => { if (type === 'storage') onStorage = fn; },
-      removeEventListener: () => { onStorage = null; },
-    });
+    type OnStorage = (e: { key: string | null }) => void;
+    const win: { onStorage: OnStorage | null; addEventListener: (type: string, fn: OnStorage) => void; removeEventListener: () => void } = {
+      onStorage: null,
+      addEventListener: (type, fn) => { if (type === 'storage') win.onStorage = fn; },
+      removeEventListener: () => { win.onStorage = null; },
+    };
+    vi.stubGlobal('window', win);
     resetBrightnessForTest();
     expect(brightnessLevel(helm)).toBe(BRIGHTNESS_DEFAULT);
-    expect(onStorage).not.toBeNull();
+    const onStorage = win.onStorage;
+    if (!onStorage) throw new Error('no storage listener after the first read');
     store.set(`ssf-crt-brightness:${helm}`, '2');
-    onStorage!({ key: `ssf-crt-brightness:${helm}` });
+    onStorage({ key: `ssf-crt-brightness:${helm}` });
     expect(brightnessLevel(helm)).toBe(2);
     // Someone else's key, and a monitor never read here, are left alone.
     store.set(`ssf-crt-brightness:${deskA}`, '1');
-    onStorage!({ key: `ssf-crt-brightness:${deskA}` });
-    onStorage!({ key: 'ssf-something-else' });
+    onStorage({ key: `ssf-crt-brightness:${deskA}` });
+    onStorage({ key: 'ssf-something-else' });
     expect(brightnessLevel(deskA)).toBe(1);
     const heard = vi.fn();
     subscribeBrightness(heard);
     store.set(`ssf-crt-brightness:${deskA}`, '5');
-    onStorage!({ key: `ssf-crt-brightness:${deskA}` });
+    onStorage({ key: `ssf-crt-brightness:${deskA}` });
     expect(heard).toHaveBeenCalledTimes(1);
     expect(brightnessLevel(deskA)).toBe(5);
   });

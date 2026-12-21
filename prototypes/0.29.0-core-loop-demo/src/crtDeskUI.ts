@@ -446,20 +446,28 @@ export function crtBrightnessKey(e: KeyboardEvent, key: CrtScreenKey): boolean {
   return true;
 }
 
+/** The screen reader's place for what the keys change: one empty, hidden
+ *  polite region for every terminal, made when a CRT's terminal opens
+ *  (showCrtBrightness), so it is there before its first words. */
+function brightnessLive(): { el: HTMLElement; fresh: boolean } {
+  const have = document.getElementById(BRIGHT_LIVE_ID);
+  if (have) return { el: have, fresh: false };
+  const live = document.createElement('div');
+  live.id = BRIGHT_LIVE_ID;
+  live.setAttribute('role', 'status');
+  live.setAttribute('aria-live', 'polite');
+  live.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;padding:0;';
+  document.body.append(live);
+  return { el: live, fresh: true };
+}
+
 /** Say a change the keys made to a screen reader, politely: focus stays
- *  where it was, so nothing else would say it. One region for every
- *  terminal, made the first time. */
+ *  where it was, so nothing else would say it. Should the region be new
+ *  (nothing opened it), the words wait a moment for it to be heard. */
 function announceBrightness(text: string): void {
-  let live = document.getElementById(BRIGHT_LIVE_ID);
-  if (!live) {
-    live = document.createElement('div');
-    live.id = BRIGHT_LIVE_ID;
-    live.setAttribute('role', 'status');
-    live.setAttribute('aria-live', 'polite');
-    live.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;padding:0;';
-    document.body.append(live);
-  }
-  live.textContent = text;
+  const live = brightnessLive();
+  if (live.fresh) setTimeout(() => { live.el.textContent = text; }, 150);
+  else live.el.textContent = text;
 }
 
 /** Turn every knob inside `root` to its screen's brightness, and dim or lift
@@ -469,6 +477,7 @@ function announceBrightness(text: string): void {
 const BRIGHT_LIVE_ID = 'crt-brightness-live';
 
 export function showCrtBrightness(root: HTMLElement): void {
+  brightnessLive();
   for (const k of root.querySelectorAll<HTMLElement>('[data-crt-knob]')) {
     const key = k.dataset.crtKnob ?? '';
     k.style.setProperty('--knob-turn', `${knobTurn(brightnessLevel(key))}deg`);
