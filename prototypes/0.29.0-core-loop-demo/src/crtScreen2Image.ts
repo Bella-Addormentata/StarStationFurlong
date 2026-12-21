@@ -77,7 +77,8 @@ type Held =
   | { state: 'ready'; id: string; picture: HTMLCanvasElement; fit: Fit };
 
 let held: Held = { state: 'loading' };
-let watching = false;
+/** While IMAGE follows the pick and the roll: how to stop. */
+let unwatch: (() => void) | null = null;
 /** Bumps on every new load, so a slow one finished late is dropped. */
 let generation = 0;
 
@@ -109,14 +110,17 @@ function reload(): void {
 
 /** Start following the pick and the roll (once, the first time IMAGE paints). */
 function watch(): void {
-  if (watching) return;
-  watching = true;
-  subscribeScreen2Mode(() => {
+  if (unwatch) return;
+  const offMode = subscribeScreen2Mode(() => {
     if (screen2Mode() === 'image') reload();
   });
-  onRollChange(() => {
+  const offRoll = onRollChange(() => {
     if (screen2Mode() === 'image') reload();
   });
+  unwatch = () => {
+    offMode();
+    offRoll();
+  };
   reload();
 }
 
@@ -149,7 +153,8 @@ export function paintScreen2Image(ctx: CrtScreenSurface, rect: { x: number; y: n
 
 /** Tests: forget the picture. */
 export function resetScreen2ImageForTest(): void {
+  unwatch?.();
+  unwatch = null;
   held = { state: 'loading' };
-  watching = false;
   generation++;
 }

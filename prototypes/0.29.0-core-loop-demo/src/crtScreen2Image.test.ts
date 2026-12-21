@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SCREEN2_MODES, nextScreen2Mode, resetScreen2ForTest, screen2ImageId, screen2Mode, setScreen2Image, setScreen2Mode, subscribeScreen2Mode } from './crtScreen2';
-import { fitInside, imageWaitText, pickShown } from './crtScreen2Image';
+import { fitInside, imageWaitText, paintScreen2Image, pickShown, resetScreen2ImageForTest } from './crtScreen2Image';
+import { addShot, memoryRollStore, removeShot, setCaption, setRollStoreForTest } from './filmRoll';
 import { DISPLAY_APPS, SETTINGS_OPTIONS } from './crtSettingsApp';
 import { PIXEL_ICONS, pixelTextWidth } from './pixelFont';
 
@@ -86,5 +87,160 @@ describe('SETTINGS ▸ DISPLAYS', () => {
     expect(icon.w).toBe(16);
     expect(icon.h).toBe(16);
     for (const row of icon.rows) expect(row).toMatch(/^[.#+]{16}$/);
+  });
+});
+
+describe('IMAGE painting a photo', () => {
+  /** A photo decode the test lets finish when it likes. */
+  type Decode = { tag: string; finish(): void; fail(): void };
+  let decodes: Decode[];
+  /** Decode at once (true) or wait for the test (false). */
+  let decodeAtOnce: boolean;
+
+  beforeEach(() => {
+    decodes = [];
+    decodeAtOnce = true;
+    setRollStoreForTest(memoryRollStore());
+    // A canvas stand-in: what is drawn on it remembers which photo it was.
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const canvas: { width: number; height: number; tag?: string; getContext(): unknown } = {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: 'low',
+            drawImage: (bitmap: { tag: string }) => {
+              canvas.tag = bitmap.tag;
+            },
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+            putImageData: () => {},
+          }),
+        };
+        return canvas;
+      },
+    });
+    // The photo's "pixels" are its blob's text: the shot's name.
+    vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
+      const tag = await blob.text();
+      const bitmap = { tag, width: 640, height: 480, close: () => {} };
+      if (decodeAtOnce) {
+        if (tag === 'broken') throw new Error('not a picture');
+        return bitmap;
+      }
+      return new Promise((resolve, reject) => {
+        decodes.push({ tag, finish: () => resolve(bitmap), fail: () => reject(new Error('not a picture')) });
+      });
+    });
+  });
+
+  afterEach(() => {
+    resetScreen2ImageForTest();
+    resetScreen2ForTest();
+    setRollStoreForTest(null);
+    vi.unstubAllGlobals();
+  });
+
+  /** Let the roll's reads and the decodes run. */
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  /** Paint IMAGE once: which photo it drew, if any, and how much text. */
+  const paint = () => {
+    const drawn: string[] = [];
+    let rects = 0;
+    paintScreen2Image(
+      {
+        fillStyle: '',
+        globalAlpha: 1,
+        fillRect: () => {
+          rects++;
+        },
+        drawImage: (image) => {
+          drawn.push((image as unknown as { tag: string }).tag);
+        },
+      },
+      { x: 2, y: 13, w: 252, h: 177 },
+    );
+    return { drawn, rects };
+  };
+
+  const shoot = (name: string, ts: number) =>
+    addShot({ jpeg: new Blob([name], { type: 'image/jpeg' }), width: 640, height: 480, roomId: 'r', roomName: 'Room' }, ts);
+
+  it('says to take a photo while the roll is empty', async () => {
+    setScreen2Mode('image');
+    paint();
+    await settle();
+    const { drawn, rects } = paint();
+    expect(drawn).toEqual([]);
+    expect(rects).toBeGreaterThan(20);
+  });
+
+  it('a later pick wins over a slow earlier one', async () => {
+    const a = await shoot('A', 1000);
+    const b = await shoot('B', 2000);
+    decodeAtOnce = false;
+    setScreen2Image(a.id);
+    paint();
+    await settle();
+    expect(decodes.map((d) => d.tag)).toEqual(['A']);
+    setScreen2Image(b.id);
+    await settle();
+    expect(decodes.map((d) => d.tag)).toEqual(['A', 'B']);
+    // B comes back first, then the slow A: A is dropped.
+    decodes[1]!.finish();
+    await settle();
+    decodes[0]!.finish();
+    await settle();
+    expect(paint().drawn).toEqual(['B']);
+  });
+
+  it('shows the newest once the picked photo goes from the roll', async () => {
+    const a = await shoot('A', 1000);
+    await shoot('B', 2000);
+    setScreen2Image(a.id);
+    paint();
+    await settle();
+    expect(paint().drawn).toEqual(['A']);
+    await removeShot(a.id);
+    await settle();
+    expect(paint().drawn).toEqual(['B']);
+  });
+
+  it('draws a photo once and paints it from then on, through changes that keep it', async () => {
+    const a = await shoot('A', 1000);
+    const calls = vi.fn();
+    const decode = globalThis.createImageBitmap;
+    vi.stubGlobal('createImageBitmap', (blob: Blob) => {
+      calls();
+      return decode(blob);
+    });
+    setScreen2Image(a.id);
+    paint();
+    await settle();
+    for (let i = 0; i < 5; i++) expect(paint().drawn).toEqual(['A']);
+    // A caption or SHOW coming round again keeps the same photo up.
+    await setCaption(a.id, 'the cupola');
+    setScreen2Mode('off');
+    setScreen2Mode('image');
+    await settle();
+    expect(paint().drawn).toEqual(['A']);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when a photo won't decode, and moves on to the next pick", async () => {
+    const bad = await shoot('broken', 1000);
+    const good = await shoot('G', 2000);
+    setScreen2Image(bad.id);
+    paint();
+    await settle();
+    const failed = paint();
+    expect(failed.drawn).toEqual([]);
+    expect(failed.rects).toBeGreaterThan(20);
+    setScreen2Image(good.id);
+    await settle();
+    expect(paint().drawn).toEqual(['G']);
   });
 });
