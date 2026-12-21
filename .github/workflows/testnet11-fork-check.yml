@@ -11,8 +11,12 @@ name: "🧪 testnet11 fork check (probe branch, never to merge)"
 #
 #   first run (50916058210): probe-testnet11/probe.py and, beside it, the node
 #   of main as it is with its wallet held off.
-#   this run: probe-testnet11/push.py, what a full node tells a light wallet
-#   by itself, and how late a new block's notice comes.
+#   second run (50918516800): probe-testnet11/push.py, what a full node tells a
+#   light wallet by itself; and the node's own chain client as shipped.
+#   this run: the node's chain client with newer Chia libraries and the
+#   repaired hello, reading today's chain; how fast a waiting transaction
+#   spreads between full nodes; and whether the release's own build line still
+#   builds on Windows and macOS with those libraries.
 #
 # Addresses, long hex and long tokens are cut short in everything printed.
 
@@ -35,7 +39,7 @@ jobs:
   ask:
     name: Ask testnet11's full nodes (reads only)
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
@@ -62,8 +66,8 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"T11_GENESIS={t11['GENESIS_CHALLENGE']}\nT11_DISH_PH={dish}\n")
           PY
-      - name: What a full node tells a light wallet by itself
-        run: OLD_PY="$PWD/old/bin/python" ./new/bin/python probe-testnet11/push.py
+      - name: How fast a waiting transaction reaches the other full nodes
+        run: OLD_PY="$PWD/old/bin/python" ./new/bin/python probe-testnet11/spread.py
 
   lane:
     name: The node's own chain client, reads only
@@ -78,11 +82,27 @@ jobs:
           key: fork-check
       - name: Build
         run: cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --manifest-path "$NODE_DIR/Cargo.toml"
-      - name: As shipped, then with 5 and 6 added to the hello
+      - name: Repaired, on the real testnet11
         run: |
           cut_short() { sed -E 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
           export SSF_LIVE_PROBE=1
           export T11_DISH_PH="$(grep -A4 'net: ChiaNet::Testnet11,' "$NODE_DIR/src/chia_faucet.rs" | grep -A3 'lobby: true' | grep -oE 'puzzle_hash: "[0-9a-f]{64}"' | head -1 | cut -d'"' -f2)"
           run() { cargo test --locked --features chia-publish --bin ssf-p2p-node --manifest-path "$NODE_DIR/Cargo.toml" live_lane_against_testnet11 -- --nocapture 2>&1 | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | grep -vE 'Compiling|warning|^\S+ *(\||=|-->|[0-9]+ \|)' | cut -c1-520; }
-          echo "=== as shipped"; SSF_LIVE_ROUNDS=14 run
-          echo "=== with 5 and 6 added"; SSF_PROBE_CAPS_5_6=1 SSF_LIVE_ROUNDS=8 run
+          echo "=== repaired: newer libraries, 5 and 6 in the hello, only nodes that took the fork"; SSF_LIVE_ROUNDS=14 run
+
+  builds:
+    name: The release's build line on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: bash
+        run: |
+          cargo build --locked --release --features chia-publish,torrent,house-fold --manifest-path "$NODE_DIR/Cargo.toml" 2>&1 | grep -vE '^ +(Compiling|Downloaded|Downloading)' | tail -30
+          ls -la "$NODE_DIR"/target/release/ssf-p2p-node*

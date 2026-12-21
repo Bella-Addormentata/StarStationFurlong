@@ -3817,10 +3817,10 @@ fn hints_made(spend: &PuzzleAndSolution, height: u32, consensus: &ConsensusConst
     let mut a = Allocator::new();
     let puzzle = spend.puzzle_reveal.to_clvm(&mut a).map_err(|e| anyhow!("the puzzle reveal: {e:?}"))?;
     let solution = spend.solution.to_clvm(&mut a).map_err(|e| anyhow!("the solution: {e:?}"))?;
-    let Reduction(_, mut conditions) = run_program(&mut a, &ChiaDialect::new(flags), puzzle, solution, consensus.max_block_cost_clvm)
+    let Reduction(_, mut conditions) = run_program(&mut a, &ChiaDialect::new(flags.to_clvm_flags()), puzzle, solution, consensus.max_block_cost_clvm)
         .map_err(|e| anyhow!("the puzzle does not run: {e:?}"))?;
     let mut made = HashMap::new();
-    let invalid = |e: chia_consensus::validation_error::ValidationErr| anyhow!("its conditions: {:?}", e.1);
+    let invalid = |e: chia_consensus::validation_error::ValidationErr| anyhow!("its conditions: {e:?}");
     while let Some((condition, more)) = next(&a, conditions).map_err(invalid)? {
         conditions = more;
         if parse_opcode(&a, first(&a, condition).map_err(invalid)?, flags) != Some(CREATE_COIN) {
@@ -4535,6 +4535,7 @@ mod tests {
         let dish: [u8; 32] = hex::decode(std::env::var("T11_DISH_PH").unwrap()).unwrap().try_into().unwrap();
         let rounds: u64 = std::env::var("SSF_LIVE_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(16);
         let t0 = Instant::now();
+        let mut looked = false;
         for _ in 0..rounds {
             let began = Instant::now();
             let one = carrier.peak_height().await;
@@ -4545,7 +4546,29 @@ mod tests {
             if two.is_ok() {
                 let began = Instant::now();
                 match money.coin_records_by_puzzle_hash(Bytes32::new(dish), true, None).await {
-                    Ok(found) => println!("LIVE {:5.0}s the lobby dish as two nodes agree: {} coins ever, last spent at {:?} ({:.1} s)", t0.elapsed().as_secs_f32(), found.records.len(), found.records.iter().map(|r| r.spent_block_index).max(), began.elapsed().as_secs_f32()),
+                    Ok(found) => {
+                        println!("LIVE {:5.0}s the lobby dish as two nodes agree: {} coins ever, last spent at {:?} ({:.1} s)", t0.elapsed().as_secs_f32(), found.records.len(), found.records.iter().map(|r| r.spent_block_index).max(), began.elapsed().as_secs_f32());
+                        if !looked {
+                            looked = true;
+                            if let Some(last) = found.records.iter().filter(|r| r.spent).max_by_key(|r| r.spent_block_index) {
+                                let began = Instant::now();
+                                let spend = money.puzzle_and_solution(last.coin.coin_id(), last.spent_block_index).await;
+                                println!("LIVE {:5.0}s its last claim's puzzle and solution: {} ({:.1} s)", t0.elapsed().as_secs_f32(), match spend { Ok(Some(_)) => "read".to_string(), Ok(None) => "none".to_string(), Err(e) => e.to_string() }, began.elapsed().as_secs_f32());
+                            }
+                            // Every beacon anybody ever wrote, edition by edition: the
+                            // hint is public (chia_lane::derive_beacon_hint), only counts are said.
+                            let peak = two.as_ref().copied().unwrap_or(0);
+                            let mut all = Vec::new();
+                            for era in 140..=crate::chia_lane::era_of(peak) {
+                                let hint = Bytes32::new(crate::chia_lane::derive_beacon_hint(crate::chia_network::ChiaNet::Testnet11, era));
+                                match money.coin_records_by_hint(hint, None, true, None).await {
+                                    Ok(l) => all.push(format!("{era}:{}", l.records.len())),
+                                    Err(e) => all.push(format!("{era}:{e}")),
+                                }
+                            }
+                            println!("LIVE {:5.0}s beacons on the chain, edition by edition: {}", t0.elapsed().as_secs_f32(), all.join(" "));
+                        }
+                    }
                     Err(e) => println!("LIVE {:5.0}s the lobby dish: {e}", t0.elapsed().as_secs_f32()),
                 }
             }
@@ -8498,7 +8521,7 @@ mod tests {
 
     /// The first memo of the coin `spend` makes at puzzle hash `[3; 32]` and
     /// amount 1, run under `ChiaDialect::new(flags)`.
-    fn filed_by(spend: &PuzzleAndSolution, flags: u32) -> Bytes32 {
+    fn filed_by(spend: &PuzzleAndSolution, flags: clvmr::chia_dialect::ClvmFlags) -> Bytes32 {
         let mut a = Allocator::new();
         let puzzle = spend.puzzle_reveal.to_clvm(&mut a).unwrap();
         let solution = spend.solution.to_clvm(&mut a).unwrap();
@@ -8539,7 +8562,7 @@ mod tests {
         let wallet = chia_sdk_types::run_puzzle(&mut a, puzzle, solution).unwrap();
         let wallet = clvmr::serde::node_to_bytes(&a, wallet).unwrap();
         assert_eq!(memo_of(&wallet), other, "a wallet's run takes the other branch");
-        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ENABLE_KECCAK_OPS_OUTSIDE_GUARD), other);
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::ENABLE_KECCAK_OPS_OUTSIDE_GUARD), other);
     }
 
     /// The same for the sha256tree operator (63) outside the guard, which
@@ -8556,8 +8579,8 @@ mod tests {
                 assert_eq!(made.get(&(Bytes32::new([3u8; 32]), 1)).map(|h| h.to_vec()), Some(filed.to_vec()), "height {height}");
             }
         }
-        assert_eq!(filed_by(&spend, 0), filed);
-        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ENABLE_SHA256_TREE), other, "with the operator enabled, the other branch");
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::empty()), filed);
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::ENABLE_SHA256_TREE), other, "with the operator enabled, the other branch");
     }
 
     /// One settling takes every coin at the hint's own puzzle hash and the

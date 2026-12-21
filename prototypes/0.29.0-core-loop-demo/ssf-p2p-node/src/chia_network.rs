@@ -56,6 +56,17 @@ pub enum ChiaNet {
     Mainnet,
 }
 
+/// testnet11 as Chia 3.0 runs it: its second hard fork came at 5,086,000
+/// (Chia's own `initial-config.yaml`); the SDK's constants still hold a
+/// placeholder.
+pub const TESTNET11_HARD_FORK2: u32 = 5_086_000;
+static TESTNET11_FORKED: std::sync::LazyLock<chia_consensus::consensus_constants::ConsensusConstants> =
+    std::sync::LazyLock::new(|| chia_consensus::consensus_constants::ConsensusConstants {
+        hard_fork2_height: TESTNET11_HARD_FORK2,
+        plot_v1_phase_out_epoch_bits: 5,
+        ..chia_sdk_types::TESTNET11_CONSTANTS.clone()
+    });
+
 impl ChiaNet {
     /// Every network, for tests that run over both.
     pub const ALL: [ChiaNet; 2] = [ChiaNet::Testnet11, ChiaNet::Mainnet];
@@ -153,7 +164,7 @@ impl ChiaNet {
     #[cfg(feature = "chia-read")]
     pub fn constants(self) -> &'static chia_consensus::consensus_constants::ConsensusConstants {
         match self {
-            ChiaNet::Testnet11 => &chia_sdk_types::TESTNET11_CONSTANTS,
+            ChiaNet::Testnet11 => &TESTNET11_FORKED,
             ChiaNet::Mainnet => &chia_sdk_types::MAINNET_CONSTANTS,
         }
     }

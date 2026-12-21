@@ -489,9 +489,9 @@ enum Judged {
 fn pre_validate(net: ChiaNet, peak: u32, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, ErrorCode> {
     let constants = net.constants();
     let flags = get_flags_for_height_and_constants(peak, constants) | MEMPOOL_MODE;
-    validate_clvm_and_signature(bundle, constants.max_block_cost_clvm / 2, constants, flags)
+    validate_clvm_and_signature(bundle, constants.max_block_cost_clvm / 2, constants, flags, Duration::from_secs(60))
         .map(|(conds, _)| conds)
-        .map_err(|ValidationErr(_, code)| code)
+        .map_err(|e: ValidationErr| e.error_code())
 }
 
 /// `compute_assert_height`: the height from which every height lock passes.
@@ -549,7 +549,7 @@ fn judge(net: ChiaNet, chain: &Chain, pool: &Pool, bundle: SpendBundle, conds: O
         return Judged::Failed(ErrorCode::WrongPuzzleHash);
     }
     let name = bundle.name();
-    let locks = check_time_locks(&records, &conds, peak, timestamp(peak));
+    let locks = check_time_locks(&records, &conds, peak, timestamp(peak), false).map_err(|e| e.error_code());
     let item = Item { assert_height: assert_height(&records, &conds), bundle, name, conds, arrival };
     match locks {
         Err(code @ (ErrorCode::AssertHeightAbsoluteFailed | ErrorCode::AssertHeightRelativeFailed)) => Judged::Pending(code, item),
@@ -837,7 +837,7 @@ impl Model {
             };
             records.insert(spend.coin_id, record);
         }
-        check_time_locks(&records, bundle_conds, height - 1, timestamp(height - 1)).is_ok()
+        check_time_locks(&records, bundle_conds, height - 1, timestamp(height - 1), false).is_ok()
     }
 
     /// Put one bundle in block `height`: what it creates first, then what it
@@ -1950,7 +1950,7 @@ impl MockChain {
         let constants = model.net.constants();
         let flags = get_flags_for_height_and_constants(model.chain.peak(), constants) | MEMPOOL_MODE;
         let mut a = clvmr::Allocator::new();
-        let (conds, _) = run_spendbundle(&mut a, bundle, constants.max_block_cost_clvm / 2, flags, constants).expect("a bundle that runs");
+        let (conds, _) = run_spendbundle(&mut a, bundle, constants.max_block_cost_clvm / 2, flags, constants, None).expect("a bundle that runs");
         u64::try_from(conds.removal_amount - conds.addition_amount).expect("a fee in range")
     }
 

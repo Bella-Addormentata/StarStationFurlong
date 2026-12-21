@@ -644,12 +644,8 @@ impl PeerConn {
             0,
             NodeType::Wallet,
             {
-                // PROBE BRANCH ONLY: two more capabilities on demand.
-                let mut caps = vec![(1, "1".to_string()), (2, "1".to_string()), (3, "1".to_string())];
-                if std::env::var("SSF_PROBE_CAPS_5_6").is_ok() {
-                    caps.extend([(5, "1".to_string()), (6, "1".to_string())]);
-                }
-                caps
+                // PROBE BRANCH ONLY: the repaired hello.
+                [1u16, 2, 3, 5, 6].into_iter().map(|c| (c, "1".to_string())).collect()
             },
         ))
         .await
@@ -663,6 +659,10 @@ impl PeerConn {
         }
         if handshake.node_type != NodeType::FullNode {
             bail!("peer is a {:?}, not a full node", handshake.node_type);
+        }
+        // PROBE BRANCH ONLY: past the fork a node without capability 6 stands still.
+        if std::env::var("SSF_LIVE_PROBE").is_ok() && !handshake.capabilities.iter().any(|c| c.0 == 6 && c.1 == "1") {
+            bail!("it has not taken testnet11's fork ({})", handshake.software_version);
         }
         if handshake.network_id != net.id {
             bail!("peer is on network {:?}, not {}", handshake.network_id, net.id);
@@ -1262,7 +1262,7 @@ pub(crate) mod mock {
         let g2 = chia_bls::G2Element::default();
         let vdf = VDFInfo::new(zero, 0, ClassgroupElement::new(Bytes100::from([0u8; 100])));
         let proof = VDFProof::new(0, Bytes::new(vec![]), false);
-        let pos = ProofOfSpace::new(zero, None, None, g1, 0, Bytes::new(vec![]));
+        let pos = ProofOfSpace::new(zero, None, None, g1, 0, 0, 0, 0, 0, Bytes::new(vec![]));
         let reward = RewardChainBlock::new(
             0,
             height,
