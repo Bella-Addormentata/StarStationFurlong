@@ -101,9 +101,16 @@ export function deskGearKey(itemId: string, item: DeskItem): string {
  *  with two items put on one spot at once settled alike for every reader
  *  (settlePlaces: the item that loses stays on the desk where it can). */
 export function readDeskPlaces(itemId: string): DeskPlaces {
+  const { places, movedAt } = readWrittenPlaces(itemId);
+  return settlePlaces(places, movedAt);
+}
+
+/** The places as written in the room's document, before settling, and when
+ *  each was written. */
+function readWrittenPlaces(itemId: string): { places: DeskPlaces; movedAt: Partial<Record<DeskItem, number>> } {
   const out: DeskPlaces = { ...DEFAULT_PLACES };
-  if (!docAlive() || !itemId) return out;
   const movedAt: Partial<Record<DeskItem, number>> = {};
+  if (!docAlive() || !itemId) return { places: out, movedAt };
   for (const kind of DESK_ITEMS) {
     const rec = gearMap!.get(deskGearKey(itemId, kind));
     if (typeof rec !== 'object' || rec === null) continue;
@@ -115,7 +122,7 @@ export function readDeskPlaces(itemId: string): DeskPlaces {
     out[kind] = place;
     movedAt[kind] = typeof r.t === 'number' && Number.isFinite(r.t) ? r.t : 0;
   }
-  return settlePlaces(out, movedAt);
+  return { places: out, movedAt };
 }
 
 /** The map key of a desk's drawer lock. */
@@ -172,8 +179,32 @@ export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): 
   const clean = parsePlace(place);
   if (!clean) return 'THAT IS NOT ON THE DESK.';
   if (!placeFits(item, clean)) return "IT DOESN'T GO THERE.";
+  // Only a move that stays where it is put: every reader settles the written
+  // places (a peer's move not seen here yet aside), and one that would at once
+  // be settled somewhere else is refused rather than shown done. Nothing
+  // else is written but the base below (next): the rest stay as they were put.
+  const t = Date.now();
+  const written = readWrittenPlaces(itemId);
+  const places: DeskPlaces = { ...written.places, [item]: clean };
+  const movedAt = { ...written.movedAt, [item]: t };
+  // Onto a monitor shown on the desk that came down off a stack (two players
+  // stacked at once): it is put down where it stands first, as the player
+  // sees it, so the new one has something to stand on.
+  let pin: DeskPlace | null = null;
+  if (clean.at === 'on' && written.places[clean.on].at !== 'desk') {
+    const shown = settlePlaces(written.places, written.movedAt)[clean.on];
+    pin = shown.at === 'desk' ? parsePlace(shown) : null;
+    if (pin) {
+      places[clean.on] = pin;
+      movedAt[clean.on] = t;
+    }
+  }
+  const after = settlePlaces(places, movedAt);
+  const same = (a: DeskPlace, b: DeskPlace) => JSON.stringify(a) === JSON.stringify(b);
+  if (!same(after[item], clean) || (pin && clean.at === 'on' && !same(after[clean.on], pin))) return "IT WON'T STAY THERE.";
   boundDoc!.transact(() => {
-    gearMap!.set(deskGearKey(itemId, item), { itemId, item, place: clean, t: Date.now() });
+    if (pin && clean.at === 'on') gearMap!.set(deskGearKey(itemId, clean.on), { itemId, item: clean.on, place: pin, t });
+    gearMap!.set(deskGearKey(itemId, item), { itemId, item, place: clean, t });
   });
   return null;
 }

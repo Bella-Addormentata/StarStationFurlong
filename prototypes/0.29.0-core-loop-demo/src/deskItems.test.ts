@@ -256,14 +256,20 @@ describe('small monitors stack two high', () => {
     expect(high.monitor4).toEqual(beside.monitor4);
     expect(high.monitor4.at).toBe('desk');
     if (high.monitor4.at === 'desk') expect(high.monitor4.x).toBeGreaterThan(0.15);
-    // Each on the other: neither stands on the desk, so both come down.
-    const loop = settlePlaces(places({ monitor2: { at: 'on', on: 'monitor3' }, monitor3: { at: 'on', on: 'monitor2' } }));
-    expect(loop.monitor2.at).not.toBe('on');
-    expect(loop.monitor3.at).not.toBe('on');
-    // One put on a member of the ring once it came down stays on it.
-    const ringed = settlePlaces(places({ monitor2: { at: 'on', on: 'monitor3' }, monitor3: { at: 'on', on: 'monitor2' }, monitor4: { at: 'on', on: 'monitor2' } }));
+    // Each on the other: the one put there first comes down, and the later
+    // one stays on it.
+    const ring = { monitor2: { at: 'on' as const, on: 'monitor3' as const }, monitor3: { at: 'on' as const, on: 'monitor2' as const } };
+    const loop = settlePlaces(places(ring), { monitor2: 9, monitor3: 2 });
+    expect(loop.monitor3.at).toBe('desk');
+    expect(loop.monitor2).toEqual({ at: 'on', on: 'monitor3' });
+    const other = settlePlaces(places(ring), { monitor2: 2, monitor3: 9 });
+    expect(other.monitor2.at).toBe('desk');
+    expect(other.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    // One on a member of the ring is decided after it, as on any base.
+    const ringed = settlePlaces(places({ ...ring, monitor4: { at: 'on', on: 'monitor2' } }), { monitor2: 2, monitor3: 5, monitor4: 9 });
     expect(ringed.monitor2.at).toBe('desk');
-    expect(ringed.monitor4).toEqual({ at: 'on', on: 'monitor2' });
+    expect(ringed.monitor3).toEqual({ at: 'on', on: 'monitor2' });
+    expect(ringed.monitor4.at).toBe('desk');
     // A full stack each side stays as it is.
     const full = places({ monitor2: left, monitor3: { at: 'on', on: 'monitor2' }, monitor4: right, monitor5: { at: 'on', on: 'monitor4' } });
     expect(settlePlaces(full)).toEqual(full);
@@ -296,6 +302,28 @@ describe('small monitors stack two high', () => {
     expect(deskPress('monitor2', { what: 'desk', x: -0.613, z: -0.151 }, places())).toEqual({ act: 'put-down', item: 'monitor2', x: -0.613, z: -0.151 });
     // Far into the monitor: no room.
     expect(deskPress('monitor2', { what: 'desk', x: 0.05, z: -0.15 }, places())).toEqual({ act: 'no-room' });
+  });
+
+  it('a move that would not stay is refused, and a monitor that came down is put down where it stands', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    expect(setDeskPlace('desk-1', 'monitor2', left)).toBeNull();
+    expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor2' })).toBeNull();
+    // Three high would not stay: refused, nothing written.
+    expect(setDeskPlace('desk-1', 'monitor4', { at: 'on', on: 'monitor3' })).toMatch(/WON'T STAY/);
+    expect(readDeskPlaces('desk-1').monitor4).toEqual({ at: 'drawer' });
+    // A peer put it there at the same moment: it comes down beside the stack ...
+    doc.getMap('deskGear').set(deskGearKey('desk-1', 'monitor4'), { itemId: 'desk-1', item: 'monitor4', place: { at: 'on', on: 'monitor3' }, t: 1 });
+    const shown = readDeskPlaces('desk-1').monitor4;
+    expect(shown.at).toBe('desk');
+    // ... where a player takes monitor3 off and puts it on top of it: monitor4
+    // is put down where it stands, and monitor3 stays on it.
+    expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor4' })).toBeNull();
+    const after = readDeskPlaces('desk-1');
+    expect(after.monitor3).toEqual({ at: 'on', on: 'monitor4' });
+    expect(after.monitor4).toEqual(parsePlace(shown));
+    expect(after.monitor2).toEqual(left);
+    resetDeskGearForTest();
   });
 
   it('in the room doc too', () => {

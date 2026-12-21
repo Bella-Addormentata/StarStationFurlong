@@ -282,8 +282,8 @@ const STACK_FALLBACK = { x: 0, z: -0.25 };
  *  desk nearest where its stack stands, or into the drawer when the desk is
  *  full. A monitor that came down stands on the desk like any other, so one
  *  put on top of it stays: each is decided once what it stands on is (a base
- *  on the desk first, then one that came down; a ring of them each on the
- *  next comes down, and one on it is decided after). */
+ *  on the desk first, then one that came down; in a ring of them each on
+ *  the next, the one put there first comes down and the rest follow). */
 function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, number>>): DeskPlaces {
   const out: DeskPlaces = { ...places };
   let pending = SMALL_MONITORS.filter((m) => out[m].at === 'on').sort(
@@ -324,23 +324,26 @@ function settleStacks(places: DeskPlaces, movedAt: Partial<Record<DeskItem, numb
       else comeDown(m, on);
     }
     if (next.length === pending.length) {
-      // Nothing decided: a ring, each on the next. Its members come down;
-      // one standing on a member is decided next round like any other.
+      // Nothing decided: a ring, each on the next (one put on another that
+      // had come down off it). The ring's earliest put there comes down,
+      // and the rest are decided after it, so the latest move stays.
       const waiting = new Set<DeskItem>(next);
       const onOf = (m: DeskItem) => {
         const q = out[m];
         return q.at === 'on' ? q.on : null;
       };
-      const ring = next.filter((m) => {
+      const inRing = (m: SmallMonitor) => {
         let at = onOf(m);
         for (let i = 0; i < next.length && at && waiting.has(at); i++) {
           if (at === m) return true;
           at = onOf(at);
         }
         return false;
-      });
-      for (const m of ring) comeDown(m, (out[m] as Extract<DeskPlace, { at: 'on' }>).on);
-      pending = next.filter((m) => !ring.includes(m));
+      };
+      // `next` keeps the order of `pending`: earliest put there first.
+      const first = next.find(inRing) ?? next[0]!;
+      comeDown(first, (out[first] as Extract<DeskPlace, { at: 'on' }>).on);
+      pending = next.filter((m) => m !== first);
       continue;
     }
     pending = next;

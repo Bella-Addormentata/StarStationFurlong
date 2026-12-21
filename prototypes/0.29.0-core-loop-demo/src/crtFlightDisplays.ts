@@ -224,7 +224,7 @@ export function paintTrajectoryDisplay(ctx: CrtScreenSurface, rect: Rect, d: Gog
     const a = track.here.angle;
     const sx = cx + ringPx * Math.cos(a);
     const sy = cy - ringPx * Math.sin(a);
-    if (transfer) drawPixelText(ctx, 'ALT', Math.round(sx) + 4, Math.round(sy) - 4, AMBER.mid);
+    if (transfer) drawPixelText(ctx, 'ALT', radarTagX(sx, pixelTextWidth('ALT'), x + size), Math.round(sy) - 4, AMBER.mid);
     else {
       // Prograde, along the ring as the angle grows.
       const px = -Math.sin(a);
@@ -290,8 +290,9 @@ export function radarRange(distancesKm: readonly number[]): number {
   return RADAR_RANGES.find((r) => r >= want) ?? RADAR_RANGES[RADAR_RANGES.length - 1]!;
 }
 
-/** Where a contact's name starts: right of its mark, or left of it where it
- *  would run past the scope's edge into the list beside it. */
+/** Where a mark's tag starts (a contact's name, TRAJECTORY's ALT): right of
+ *  the mark, or left of it where it would run past the plot's edge into the
+ *  text beside it. */
 export function radarTagX(markX: number, tagW: number, scopeRight: number): number {
   return Math.round(markX + 4 + tagW > scopeRight ? markX - 4 - tagW : markX + 4);
 }

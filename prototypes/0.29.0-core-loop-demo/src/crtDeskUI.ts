@@ -913,8 +913,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       const u = sideUnit(m.k);
       const says = SCREEN2_LABEL[displayMode(m.k)];
       u.label.textContent = `SHOW ▸ ${says}`;
-      // Its name says which monitor, so two on the same picture differ.
-      u.show.setAttribute('aria-label', `Screen ${DISPLAY_NUMBER[m.k]} shows ${says.toLowerCase()}: next picture`);
+      // Its name starts with what it says and adds which monitor, so two on
+      // the same picture differ and speech input still finds it.
+      u.show.setAttribute('aria-label', `SHOW ▸ ${says}, screen ${DISPLAY_NUMBER[m.k]}`);
     }
     const on = standing.length > 0;
     const was = `${root.classList.contains('two')}|${root.classList.contains('both')}`;
