@@ -275,6 +275,55 @@ function phoneScreenTexture(): THREE.CanvasTexture {
   return pixelTexture(cv);
 }
 
+/** 📱 The desk's phone dock, as a piece of its own: a cream box with a slot
+ *  in its top and a lamp on its front, and a phone standing in the slot
+ *  while one is docked (the lamp green then, dim red without). */
+export interface PhoneDockModel {
+  /** The dock: its foot's centre at the origin, its front (the lamp) to +z. */
+  group: THREE.Group;
+  /** The phone standing in it (hidden while none is docked). */
+  phone: THREE.Group;
+  /** A phone in it and the lamp green, or empty and the lamp dim red. */
+  setDocked(docked: boolean): void;
+}
+
+/** Build the desk's phone dock (the computer desk's own, and the helm's, Dorkmo
+ *  2026-12-21: "update the phone dock at the helm so that it matches the one
+ *  at the desk"). `screen` is what the standing phone shows: the desk's
+ *  amber app list unless given. */
+export function buildPhoneDockModel(m: BuildCtx['m'], screen?: THREE.Texture): PhoneDockModel {
+  const group = new THREE.Group();
+  group.name = 'phoneDock';
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = group) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
+  add(new THREE.BoxGeometry(0.16, 0.05, 0.12), m(CREAM, 0.6, 0.05), 0, 0.025, 0);
+  add(new THREE.BoxGeometry(0.1, 0.004, 0.034), m(0x0b0b0c, 0.9, 0), 0, 0.0505, -0.01);
+  const lamp = add(new THREE.BoxGeometry(0.01, 0.008, 0.004), m(0x5a1208, 0.5, 0, 0xff2a10, 0.25), 0.055, 0.03, 0.061);
+  const lampMat = lamp.material as THREE.MeshStandardMaterial;
+  // The phone itself, standing in the slot: hidden until one is docked.
+  const phone = new THREE.Group();
+  phone.name = 'phoneDockPhone';
+  phone.position.set(0, 0.05, -0.01);
+  phone.rotation.x = -0.18;
+  phone.visible = false;
+  group.add(phone);
+  add(new THREE.BoxGeometry(0.084, 0.16, 0.02), m(0x24272c, 0.55, 0.3), 0, 0.075, 0, phone);
+  add(new THREE.PlaneGeometry(0.068, 0.116), pictureMaterial(screen ?? phoneScreenTexture()), 0, 0.08, 0.0105, phone);
+  return {
+    group,
+    phone,
+    setDocked(docked) {
+      phone.visible = docked;
+      lampMat.emissive.setHex(docked ? 0x30ff40 : 0xff2a10);
+      lampMat.emissiveIntensity = docked ? 1.4 : 0.25;
+    },
+  };
+}
+
 /** Build the desk into `ctx` and return its handle (also on the tube's userData). */
 export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   const { m, place, addLight, attach } = ctx;
@@ -457,22 +506,9 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   kbItem.add(kbCable);
 
   // ── The phone dock ──
-  place(new THREE.BoxGeometry(0.16, 0.05, 0.12), m(CREAM, 0.6, 0.05), DOCK_X, top + 0.025, DOCK_Z);
-  place(new THREE.BoxGeometry(0.1, 0.004, 0.034), m(0x0b0b0c, 0.9, 0), DOCK_X, top + 0.0505, DOCK_Z - 0.01);
-  const dockLamp = place(new THREE.BoxGeometry(0.01, 0.008, 0.004), m(0x5a1208, 0.5, 0, 0xff2a10, 0.25), DOCK_X + 0.055, top + 0.03, DOCK_Z + 0.061);
-  const lampMat = dockLamp.material as THREE.MeshStandardMaterial;
-  // The phone itself, standing in the slot: hidden until one is docked.
-  const phone = new THREE.Group();
-  phone.position.set(DOCK_X, top + 0.05, DOCK_Z - 0.01);
-  phone.rotation.x = -0.18;
-  phone.visible = false;
-  attach(phone);
-  const phoneBody = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.16, 0.02), m(0x24272c, 0.55, 0.3));
-  phoneBody.position.y = 0.075;
-  phone.add(phoneBody);
-  const phoneFace = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.116), pictureMaterial(phoneScreenTexture()));
-  phoneFace.position.set(0, 0.08, 0.0105);
-  phone.add(phoneFace);
+  const dockModel = buildPhoneDockModel(m);
+  dockModel.group.position.set(DOCK_X, top, DOCK_Z);
+  attach(dockModel.group);
 
   // ── The trackball ──
   const tb = new THREE.Group();
@@ -712,9 +748,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     },
     setDocked(d) {
       docked = d;
-      phone.visible = d;
-      lampMat.emissive.setHex(d ? 0x30ff40 : 0xff2a10);
-      lampMat.emissiveIntensity = d ? 1.4 : 0.25;
+      dockModel.setDocked(d);
       paint();
     },
     setApp(a, painter) {

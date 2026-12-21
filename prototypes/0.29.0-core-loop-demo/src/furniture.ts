@@ -120,7 +120,7 @@ import type { TvScreenView } from "./tvDoc";
 import type { BoardKind, BoardScreen } from "./boardDoc";
 import { BOARD_FACE_H, BOARD_FACE_SCALE, BOARD_FACE_W, boardFaceKey, paintBoardFace } from "./boardFace";
 import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from "./chalkboardBuild";
-import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk } from "./crtDeskBuild";
+import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -6144,58 +6144,31 @@ interface HelmPhoneCradle {
 }
 
 /**
- * 📱🧭 The phone cradle on the helm console (Dorkmo 2026-12-19: "perhaps the
- * flight deck should also have a phone dock like the desk"): a small stand
- * on the desk's near edge between the goggles and the throttle, leaning back
- * toward the screen, its face to the pilot. While this player's phone sits
- * in the helm's dock a phone stands in it, its screen lit, and the lamp on
- * its foot turns green (local only, as the goggles are).
+ * 📱🧭 The phone dock on the helm console (Dorkmo 2026-12-19: "perhaps the
+ * flight deck should also have a phone dock like the desk"; 2026-12-21:
+ * "update the phone dock at the helm so that it matches the one at the
+ * desk"): the computer desk's own dock (crtDeskBuild.buildPhoneDockModel), a
+ * cream box with a slot and a lamp, on the desk's near edge between the
+ * goggles and the throttle, its front to the pilot. While this player's
+ * phone sits in the helm's dock a phone stands in its slot, its screen on
+ * the flight plans, and the lamp turns green (local only, as the goggles
+ * are).
  */
 function buildHelmPhoneCradle(m: BuildCtx["m"], attach: BuildCtx["attach"]): HelmPhoneCradle {
   const DESK_TOP = 0.77;
-  const cradle = new THREE.Group();
-  cradle.name = "helmPhoneCradle";
-  cradle.position.set(0.17, DESK_TOP, -0.17);
-  cradle.rotation.y = -0.22; // turned a little toward the pilot's middle
-  const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, y, z);
-    parent.add(mesh);
-    return mesh;
-  };
-  const metal = m(0x2b303a, 0.45, 0.7);
-  const gold = m(0xb08a3a, 0.35, 0.8);
-  // The foot, flat on the desk, with a gold edge to the pilot.
-  add(cradle, new THREE.BoxGeometry(0.1, 0.012, 0.075), metal, 0, 0.006, 0);
-  add(cradle, new THREE.BoxGeometry(0.1, 0.004, 0.004), gold, 0, 0.012, -0.0375);
-  // The back, leaning away from the pilot (who stands on −z).
-  const LEAN = 0.32;
-  const back = new THREE.Group();
-  back.position.set(0, 0.012, 0.012);
-  back.rotation.x = LEAN;
-  cradle.add(back);
-  add(back, new THREE.BoxGeometry(0.084, 0.12, 0.008), metal, 0, 0.06, 0.004);
-  // A lip in front for the phone's foot, and two side jaws.
-  add(back, new THREE.BoxGeometry(0.084, 0.012, 0.016), metal, 0, 0.006, -0.012);
-  for (const sx of [-1, 1]) add(back, new THREE.BoxGeometry(0.006, 0.04, 0.016), metal, sx * 0.042, 0.06, -0.006);
-  // The phone, standing in it: dark slab, screen lit to the pilot.
-  const phone = new THREE.Group();
-  phone.name = "helmPhoneCradlePhone";
-  back.add(phone);
-  add(phone, new THREE.BoxGeometry(0.074, 0.118, 0.008), m(0x0a0d16, 0.4, 0.3), 0, 0.071, -0.004);
-  const screen = add(phone, new THREE.PlaneGeometry(0.064, 0.1), new THREE.MeshBasicMaterial({ map: phonePlansTexture() }), 0, 0.073, -0.0085);
-  screen.rotation.y = Math.PI; // its face to −z, the pilot
-  // The lamp on the foot: green with a phone in, dim red without.
-  const lampOn = m(0x3cff50, 0.4, 0.1, 0x3cff50, 1.2);
-  const lampOff = m(0x5a1410, 0.4, 0.1, 0x2a0503, 0.3);
-  const lamp = add(cradle, new THREE.SphereGeometry(0.0045, 8, 6), lampOff, 0.04, 0.014, -0.028);
-  attach(cradle);
+  const dock = buildPhoneDockModel(m, phonePlansTexture());
+  dock.group.name = "helmPhoneCradle";
+  dock.phone.name = "helmPhoneCradlePhone";
+  dock.group.position.set(0.17, DESK_TOP, -0.15);
+  // Its front (+z in the model) to the pilot, who stands on −z, turned a
+  // little toward the pilot's middle.
+  dock.group.rotation.y = Math.PI - 0.22;
+  attach(dock.group);
   let shown: boolean | null = null;
   const show = (docked: boolean): void => {
     if (shown === docked) return;
     shown = docked;
-    phone.visible = docked;
-    lamp.material = docked ? lampOn : lampOff;
+    dock.setDocked(docked);
   };
   show(false);
   return { show };
