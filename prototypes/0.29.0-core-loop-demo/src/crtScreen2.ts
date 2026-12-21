@@ -6,7 +6,7 @@
  * The second monitor is a display, not a second terminal: it shows one thing
  * of the player's choosing while the big screen runs any app, the map while
  * a game is up, say. SHOW on its chin steps through what it can show, and
- * the desk computer's SETTINGS ▸ SCREEN 2 picks it too; the choice is this player's, kept in the browser, as everything a desk's screen
+ * the desk computer's SETTINGS ▸ DISPLAYS picks it too, a photo included; the choice is this player's, kept in the browser, as everything a desk's screen
  * shows is local to whoever looks at it.
  *
  * Pure painting on the same 256 × 192 canvas as the first tube (the 3D piece,
@@ -20,13 +20,17 @@
 import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, type CrtAppPainter, type CrtScreenSurface } from './crtDeskScreen';
 import { drawPixelText, pixelTextWidth } from './pixelFont';
 
-/** What the second monitor can show, in SHOW's order. */
-export const SCREEN2_MODES = ['maps', 'chat', 'call', 'clock', 'off'] as const;
+/** What the second monitor can show, in SHOW's order: an app's picture, the
+ *  clock, a photo from the player's own SpacePhone (crtScreen2Image.ts), or
+ *  nothing. */
+export const SCREEN2_MODES = ['maps', 'chat', 'call', 'clock', 'image', 'off'] as const;
 export type Screen2Mode = (typeof SCREEN2_MODES)[number];
 
-export const SCREEN2_LABEL: Record<Screen2Mode, string> = { maps: 'MAP', chat: 'CHAT', call: 'CALL', clock: 'CLOCK', off: 'OFF' };
+export const SCREEN2_LABEL: Record<Screen2Mode, string> = { maps: 'MAP', chat: 'CHAT', call: 'CALL', clock: 'CLOCK', image: 'IMAGE', off: 'OFF' };
 
 const STORE_KEY = 'ssf-desk-screen2';
+/** The photo IMAGE shows: a shot's id on this browser's film roll. */
+const IMAGE_KEY = 'ssf-desk-screen2-image';
 
 function isMode(v: unknown): v is Screen2Mode {
   return typeof v === 'string' && (SCREEN2_MODES as readonly string[]).includes(v);
@@ -57,7 +61,34 @@ export function subscribeScreen2Mode(listener: () => void): () => void {
   };
 }
 
-/** Pick what to show (SETTINGS ▸ SCREEN 2), kept in the browser. */
+let imageId: string | null | undefined;
+
+/** The photo IMAGE shows (its film-roll id), or null: none picked yet. */
+export function screen2ImageId(): string | null {
+  if (imageId !== undefined) return imageId;
+  let stored: unknown = null;
+  try {
+    stored = typeof localStorage !== 'undefined' ? localStorage.getItem(IMAGE_KEY) : null;
+  } catch {
+    stored = null;
+  }
+  imageId = typeof stored === 'string' && stored.length > 0 && stored.length <= 200 ? stored : null;
+  return imageId;
+}
+
+/** Show a photo (SETTINGS ▸ DISPLAYS): picks IMAGE too. */
+export function setScreen2Image(id: string): void {
+  if (typeof id !== 'string' || !id || id.length > 200) return;
+  imageId = id;
+  try {
+    localStorage.setItem(IMAGE_KEY, id);
+  } catch {
+    // Kept for this visit only.
+  }
+  setScreen2Mode('image');
+}
+
+/** Pick what to show (SETTINGS ▸ DISPLAYS), kept in the browser. */
 export function setScreen2Mode(m: Screen2Mode): void {
   if (!isMode(m)) return;
   mode = m;
@@ -85,6 +116,7 @@ export function nextScreen2Mode(): Screen2Mode {
 /** Tests: forget the choice and the listeners. */
 export function resetScreen2ForTest(): void {
   mode = null;
+  imageId = undefined;
   modeListeners.clear();
 }
 

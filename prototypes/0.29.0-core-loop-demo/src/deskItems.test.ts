@@ -470,11 +470,11 @@ describe('the second monitor', () => {
     const off = subscribeScreen2Mode(() => heard++);
     setScreen2Mode('clock');
     expect(screen2Mode()).toBe('clock');
-    expect(nextScreen2Mode()).toBe('off');
+    expect(nextScreen2Mode()).toBe('image');
     expect(heard).toBe(2);
     // Not a choice: ignored.
     setScreen2Mode('tv' as never);
-    expect(screen2Mode()).toBe('off');
+    expect(screen2Mode()).toBe('image');
     expect(heard).toBe(2);
     off();
     setScreen2Mode('maps');

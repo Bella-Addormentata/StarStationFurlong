@@ -41,11 +41,11 @@ describe('the retro computer desk', () => {
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });
 
-  it('opens SETTINGS from the bar, not the rail: the drawer lock, then the second monitor', () => {
+  it('opens SETTINGS from the bar, not the rail: the drawer lock, then the displays', () => {
     expect(CRT_DESK_SETTINGS.rail).toBe(false);
     expect(PIXEL_ICONS[CRT_DESK_SETTINGS.icon]).toBeDefined();
     expect(CRT_DESK_APPS.map((a) => a.id)).not.toContain('settings');
-    expect(SETTINGS_OPTIONS.map((o) => o.id)).toEqual(['lock', 'screen2']);
+    expect(SETTINGS_OPTIONS.map((o) => o.id)).toEqual(['lock', 'displays']);
     for (const o of SETTINGS_OPTIONS) expect(PIXEL_ICONS[o.icon]).toBeDefined();
     // On the tube: the rail leaves SETTINGS off, the window names it, and
     // its page stays inside the glass.
