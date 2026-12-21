@@ -7,9 +7,10 @@
  *  - front      : the walkable stand-point at the front of the seat (outside
  *                 the inflated collision AABBs, so A* + collision can reach it).
  *                 Computed: the template's preferred front offset is used
- *                 exactly when its grid cell is walkable, otherwise the
- *                 nearest walkable cell around the footprint is substituted
- *                 (generalises the hand-tuned front-sofa side approaches).
+ *                 exactly when a walk can end there (walkCanEndAt), otherwise
+ *                 the nearest walkable cell around the footprint is
+ *                 substituted (generalises the hand-tuned front-sofa side
+ *                 approaches).
  *  - sit        : where the avatar's root rests while seated (inside the
  *                 furniture footprint — reached by a scripted slide that
  *                 bypasses collision)
@@ -23,7 +24,7 @@
  */
 
 import { FURNITURE, buildSeatList, hotTubBridgeLanding, isBridgeClick, islandHotTub } from './furniture';
-import { GRID_SIZE, walkable, worldToCol, worldToRow } from './pathfinding';
+import { walkCanEndAt } from './pathfinding';
 
 export interface Seat {
   id: string;
@@ -52,11 +53,7 @@ export const SEATS: Seat[] = [];
 /** Re-derive SEATS from the furniture registry + current walkable grid. */
 export function rebuildSeats(): void {
   SEATS.length = 0;
-  SEATS.push(...buildSeatList(FURNITURE, (x, z) => {
-    const row = worldToRow(z);
-    const col = worldToCol(x);
-    return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && walkable[row][col];
-  }));
+  SEATS.push(...buildSeatList(FURNITURE, walkCanEndAt));
 }
 
 rebuildSeats();

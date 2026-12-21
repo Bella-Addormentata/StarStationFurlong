@@ -112,7 +112,7 @@ import {
 // 🖥️ Interior wall mounts need the live room size to find the wall planes.
 // (floorPlanDoc imports neither this module nor anything that leads back to
 // it, and DoorWall is type-only — no cycle either way.)
-import { roomHalfExtents, roomWalkBounds } from "./floorPlanDoc";
+import { insideRoomWalk, roomHalfExtents, roomWalkBounds } from "./floorPlanDoc";
 import { isLocalPlayerInRoom, localPlayerXZ } from "./localPresence";
 import { createSpeakerVoice, isSpeakerPlaying } from "./partyAudio";
 // 📺 #186: the TV screen draws the view World derives from the room record.
@@ -13047,7 +13047,7 @@ export const DEFAULT_LOBBY_FURNITURE: readonly FurnitureItem[] = Object.freeze(
  * authored box whenever an item sits at its exact default pose. Captured
  * here, before anything mutates FURNITURE.
  */
-export const DEFAULT_FOOTPRINT_OVERRIDES: Record<
+const DEFAULT_FOOTPRINT_OVERRIDES: Record<
   string,
   { box: Box; x: number; z: number; rot: Rot }
 > = {};
@@ -13290,6 +13290,37 @@ for (const item of OUTDOOR_FURNITURE) {
       rot: item.rot,
     };
   }
+}
+
+/**
+ * 🏊 #80: how much further east than drawn a pool deck stands in a room with
+ * a door in its west wall, where its water would otherwise begin (metres;
+ * roomTemplates.ts deckClearOfDoors). It leaves a walkway along that wall,
+ * and the deck still ends inside the east one.
+ */
+export const POOL_DECK_SLIDE = 0.75;
+/**
+ * What a deck stood there blocks, by item id: the pool's water, and the
+ * Classic Lido's corner tub, back to the wall behind it. That strip is too
+ * narrow to walk along, and the walk grid would take it for a way through
+ * from the new walkway. Their sides are on the half-metre lattice, since a
+ * walker gets round a corner only from cells equally far from both of them.
+ */
+const SLID_DECK_BOXES: Record<string, { box: Box; x: number; z: number; rot: Rot }> = {
+  "pool-main": { box: { x0: -4.5, z0: -3, x1: 4.5, z1: 3 }, x: POOL_DECK_SLIDE, z: 0, rot: 0 },
+  "lido-hot-tub": { box: { x0: -4.5, z0: -6, x1: -1.5, z1: -2 }, x: -3.7 + POOL_DECK_SLIDE, z: -3.7, rot: 0 },
+};
+
+/**
+ * The hand-authored obstacle box of an item standing at an authored pose,
+ * undefined anywhere else: a moved item goes by its kind's own footprint. A
+ * pool deck has two such poses, as drawn and POOL_DECK_SLIDE further east.
+ */
+export function authoredFootprint(id: string, x: number, z: number, rot: Rot): Box | undefined {
+  for (const at of [DEFAULT_FOOTPRINT_OVERRIDES[id], SLID_DECK_BOXES[id]]) {
+    if (at && x === at.x && z === at.z && rot === at.rot) return { ...at.box };
+  }
+  return undefined;
 }
 
 // ── Casino Room ─────────────────────────────────────────────────────────────
@@ -14085,13 +14116,17 @@ export function poolBasinOf(item: FurnitureItem): PoolBasin {
     }
     // ASYMMETRIC water: local -x reaches the west infinity edge (the west
     // deck IS water — see buildLazyPool WX). Corners rotate with the item.
-    // Margin keeps the avatar's bulk off walls/edges; a "west" climb-out
-    // lands back inside the basin and the auto-swim converts it — by design
-    // (there is no deck out there, only horizon).
+    // Margin keeps the avatar's bulk off walls/edges. A "west" climb-out
+    // lands on the floor beyond the waterline where the room goes on that far
+    // (#80: the deck stood clear of a west door, or moved by its owner). Where
+    // the water ends at the wall it lands back inside the basin and the
+    // auto-swim converts it — by design (there is only horizon out there).
     // (Rect pools: lazy-pool and classic-pool share this basin.)
+    const shore = rotXZ(-(POOL_WATER_WEST + 0.65), 0, item.rot);
+    const dryWest = insideRoomWalk(item.pos.x + shore.x, item.pos.z + shore.z);
     const a = rotXZ(-4.8, -2.55, item.rot); // west/deep corner (WX - margin)
     const b = rotXZ(3.05, 2.55, item.rot); // east corner (HX - margin)
-    const e1 = rotXZ(-4.6, -3.25, item.rot); // exits: corridor cell centres
+    const e1 = rotXZ(dryWest ? -(POOL_WATER_WEST + 0.65) : -4.6, -3.25, item.rot); // exits: corridor cell centres
     const e2 = rotXZ(3.75, 3.25, item.rot);
     return {
       x0: item.pos.x + Math.min(a.x, b.x),

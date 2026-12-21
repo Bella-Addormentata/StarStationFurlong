@@ -13,7 +13,7 @@
  * resolution so pathfinding never routes the player through furniture.
  */
 
-import { OBSTACLES } from './obstacles';
+import { OBSTACLES, playerFitsAt, resolveObstacles } from './obstacles';
 import type { Box } from './obstacles';
 import { insideRoomWalk, ROOM_TILE_MAX, TILE_SIZE } from './floorPlanDoc';
 
@@ -151,6 +151,54 @@ export function nearestWalkableCell(
     }
   }
   return null;
+}
+
+/** How near a cell's centre a walker on a path takes it as reached, and
+ *  steps onto it (player.ts). */
+export const CELL_REACHED = 0.18;
+/** The same for the exact spot a walk ends at. */
+const GOAL_REACHED = 0.06;
+
+/**
+ * 🧍 Whether a walk can end right at (x, z). A free cell is not enough: the
+ * walker goes with collisions on, and where the boxes round the spot hold
+ * them off it, they would go on trying for good.
+ */
+export function walkCanEndAt(x: number, z: number): boolean {
+  const row = worldToRow(z);
+  const col = worldToCol(x);
+  if (!walkable[row]?.[col]) return false;
+  const held = resolveObstacles(x, z);
+  const centre = x === colToWorld(col) && z === rowToWorld(row);
+  // A centimetre to spare: right at that distance is not there yet.
+  return Math.hypot(held.x - x, held.z - z) < (centre ? CELL_REACHED : GOAL_REACHED) - 0.01;
+}
+
+/**
+ * 🚪 Where to stand for something used from (wx, wz), a door's front: right
+ * there when a walk can end there, or else at the nearest cell centre within
+ * `reach` metres where one can, best of all one with room for the whole
+ * player. Null when furniture leaves none.
+ */
+export function nearestStand(wx: number, wz: number, reach: number): { x: number; z: number } | null {
+  if (walkCanEndAt(wx, wz)) return { x: wx, z: wz };
+  const r0 = worldToRow(wz);
+  const c0 = worldToCol(wx);
+  const ring = Math.ceil(reach / CELL_SIZE);
+  let roomy: { x: number; z: number; d: number } | null = null;
+  let tight: { x: number; z: number; d: number } | null = null;
+  for (let dr = -ring; dr <= ring; dr++) {
+    for (let dc = -ring; dc <= ring; dc++) {
+      const x = colToWorld(c0 + dc);
+      const z = rowToWorld(r0 + dr);
+      const d = Math.hypot(x - wx, z - wz);
+      if (d > reach || !walkCanEndAt(x, z)) continue;
+      if (!tight || d < tight.d) tight = { x, z, d };
+      if ((!roomy || d < roomy.d) && playerFitsAt(x, z)) roomy = { x, z, d };
+    }
+  }
+  const best = roomy ?? tight;
+  return best && { x: best.x, z: best.z };
 }
 
 /**

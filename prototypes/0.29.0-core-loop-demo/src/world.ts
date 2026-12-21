@@ -95,7 +95,7 @@ import {
   arcadeWidePanels,
   FURNITURE,
   FURNITURE_DEFS,
-  DEFAULT_FOOTPRINT_OVERRIDES,
+  authoredFootprint,
   buildItemGroup,
   furnitureVisualYaw,
   BUNK_TOP_Y,
@@ -126,9 +126,8 @@ import {
   walkable,
   worldToRow,
   worldToCol,
-  colToWorld,
-  rowToWorld,
   findPath,
+  nearestStand,
   nearestWalkableCell,
 } from "./pathfinding";
 import { subscribeFurniture, readAllFurniture, layoutKeeps, layoutRemoved, layoutRemovedHere } from "./furnitureDoc";
@@ -3518,19 +3517,11 @@ export class World {
         };
         if (rec.mountParent !== undefined) item.mountParent = rec.mountParent; // 🛰️ hull stack
         // Records can't carry hand-authored footprintOverrides — restore the
-        // authored obstacle when the item sits at its exact default pose, so
+        // authored obstacle when the item sits at its exact authored pose, so
         // a doc round-trip (cross-room travel) bakes the same walkable grid
         // as a fresh boot (per-client grid drift otherwise).
-        const dov = DEFAULT_FOOTPRINT_OVERRIDES[id];
-        if (
-          dov &&
-          rec.x === dov.x &&
-          rec.z === dov.z &&
-          rec.rot === dov.rot &&
-          rec.mountParent === undefined
-        ) {
-          item.footprintOverride = { ...dov.box };
-        }
+        const authored = authoredFootprint(id, rec.x, rec.z, rec.rot);
+        if (authored && rec.mountParent === undefined) item.footprintOverride = authored;
         FURNITURE.push(item);
         this.registerFurnitureGroup(item, /* reveal */ true);
         changedIds.add(id);
@@ -3545,17 +3536,11 @@ export class World {
         existing.rot = rec.rot;
         // A moved item sheds its hand-authored obstacle override (matches
         // commitCarry) — the derived footprint is now the honest obstacle.
-        // Moved BACK to the exact default pose, it takes the authored box
+        // Moved BACK to the exact authored pose, it takes the authored box
         // again (keeps every client's grid identical for default layouts).
-        const mdov = DEFAULT_FOOTPRINT_OVERRIDES[id];
-        if (
-          mdov &&
-          rec.x === mdov.x &&
-          rec.z === mdov.z &&
-          rec.rot === mdov.rot &&
-          rec.mountParent === undefined
-        ) {
-          existing.footprintOverride = { ...mdov.box };
+        const authored = authoredFootprint(id, rec.x, rec.z, rec.rot);
+        if (authored && rec.mountParent === undefined) {
+          existing.footprintOverride = authored;
         } else if (existing.footprintOverride !== undefined) {
           delete existing.footprintOverride;
         }
@@ -5252,30 +5237,13 @@ export class World {
     // 🚪 Blocked-front fix (owner's report: SMALL doors 'sometimes' ignore
     // clicks): the small doors' stand-points (0, ±4.5) sit in the
     // furniture-heavy centre column — when furniture covers the front cell,
-    // findPath fails and the walk silently dies. Retarget to the nearest
-    // WALKABLE cell within 1.5 m of the front (biased to stay on the door's
-    // approach axis) instead of giving up. Large doors' wall-hugging fronts
-    // rarely need this; now neither kind ever no-ops.
-    const walkableDoor = ((): DoorTarget => {
-      const r = worldToRow(door.front.z),
-        c = worldToCol(door.front.x);
-      if (walkable[r]?.[c]) return door;
-      let best: { x: number; z: number; d: number } | null = null;
-      for (let dr = -3; dr <= 3; dr++) {
-        for (let dc = -3; dc <= 3; dc++) {
-          if (!walkable[r + dr]?.[c + dc]) continue;
-          const wx = colToWorld(c + dc),
-            wz = rowToWorld(r + dr);
-          const d = Math.hypot(wx - door.front.x, wz - door.front.z);
-          if (d <= 1.6 && (!best || d < best.d)) best = { x: wx, z: wz, d };
-        }
-      }
-      if (!best) {
-        showHint("The doorway is blocked by furniture.");
-        return door; // let the old behavior stand as the final fallback
-      }
-      return { ...door, front: { x: best.x, z: best.z } };
-    })();
+    // findPath fails and the walk silently dies, and when it stands right
+    // beside it (#80: a pool deck, by the wall) the walk stops short. Stand
+    // in the nearest spot within 1.6 m with room for a player instead. Large
+    // doors' wall-hugging fronts rarely need this; now neither ever no-ops.
+    const stand = nearestStand(door.front.x, door.front.z, 1.6);
+    if (!stand) showHint("The doorway is blocked by furniture.");
+    const walkableDoor: DoorTarget = stand ? { ...door, front: stand } : door;
 
     const ds = this.dockingSystem;
     /** A door offers transit when its pairing completed with a target seed,
