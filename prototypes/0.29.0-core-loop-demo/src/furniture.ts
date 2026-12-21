@@ -75,8 +75,9 @@ import {
 // 🐊 #185: the alligators table is sized by the engine's geometry the same
 // way — pivots, mouths, the rim and the ball all come from one source.
 import {
-  IA_BALL_R, IA_BASE_R, IA_HEAD_LEN, IA_MAX_BALLS, IA_MOUTH_R, IA_SEATS,
+  IA_BALL_R, IA_BASE_R, IA_HEAD_LEN, IA_LOW_R, IA_MAX_BALLS, IA_MOUTH_R, IA_SEATS,
   IA_SEAT_COLORS, IA_SURFACE_Y, IA_TABLE_R, birdAngle, pivotOf, seatAngle,
+  surfaceDip, surfaceSlope,
 } from "./games/alligators";
 // 🎲🎡 #226: the craps and roulette tables' live 3D pieces (felt, chips,
 // dice, pucks, wheel) — built here, driven by casinoTableSession.ts.
@@ -4463,6 +4464,9 @@ const alligatorsStands: StandTemplate[] = Array.from({ length: IA_SEATS }, (_, i
 const IA_JAW_TILT = 0.55;
 /** A stowed head's fold (rad): pitched down past vertical, under the rim. */
 const IA_STOW_PITCH = 1.75;
+/** A raised head's: it leans in along the slope below the rim, so its teeth
+ *  meet the felt. */
+const IA_RAISED_PITCH = Math.atan(surfaceSlope(IA_TABLE_R));
 /** Head hinge height above the surface. */
 const IA_HINGE_Y = 0.07;
 /** Ball colours — pastel eggs. */
@@ -4472,14 +4476,18 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
   const { m, place, attach } = ctx;
   const S = IA_SURFACE_Y;
 
-  // Pedestal, foot and the round cabinet (top face AT the playing surface).
+  // Pedestal, foot and the round cabinet (its top edge level with the rim's
+  // foot, open over the sunken playing surface).
   place(new THREE.CylinderGeometry(0.72, 0.78, 0.06, 40), m(0x17261d, 0.6, 0.2), 0, 0.03, 0);
   place(new THREE.CylinderGeometry(0.32, 0.46, S - 0.26, 28), m(0x1d3326, 0.55, 0.25), 0, 0.06 + (S - 0.26) / 2, 0);
-  const cabinet = place(
-    new THREE.CylinderGeometry(1.12, 1.0, 0.22, 56),
-    m(0x24452f, 0.5, 0.2),
-    0, S - 0.11, 0,
-  );
+  const wood = m(0x24452f, 0.5, 0.2);
+  const cabinet = place(new THREE.CylinderGeometry(1.12, 1.0, 0.22, 56, 1, true), wood, 0, S - 0.11, 0);
+  const underside = new THREE.CircleGeometry(1.0, 56);
+  underside.rotateX(Math.PI / 2);
+  place(underside, wood, 0, S - 0.22, 0);
+  const lip = new THREE.RingGeometry(IA_TABLE_R, 1.12, 56);
+  lip.rotateX(-Math.PI / 2);
+  place(lip, wood, 0, S, 0);
   // Rim: a raised ring round the playfield.
   const rimGeo = new THREE.TorusGeometry(IA_TABLE_R + 0.05, 0.05, 10, 72);
   rimGeo.rotateX(Math.PI / 2);
@@ -4493,17 +4501,21 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
   }
 
   // The spinning top — CanvasTexture (NearestFilter, the wall-screen idiom):
-  // a lily-pond swirl whose spokes and pads make the spin readable.
+  // a lily-pond swirl whose spokes and pads make the spin readable, on water
+  // that darkens toward the low ring, since unlit felt shows no slope.
   const feltCv = document.createElement("canvas");
   feltCv.width = 512;
   feltCv.height = 512;
   const c2d = feltCv.getContext("2d")!;
   c2d.fillStyle = "#123a3a";
   c2d.fillRect(0, 0, 512, 512);
-  for (let ring = 5; ring >= 1; ring--) {
-    c2d.fillStyle = ring % 2 === 0 ? "#174848" : "#1b5450";
+  const shallow = [38, 112, 100];
+  const deep = [10, 40, 46];
+  for (let px = 256; px > 0; px -= 8) {
+    const depth = surfaceDip((px - 4) / 256 * IA_TABLE_R) / surfaceDip(IA_LOW_R);
+    c2d.fillStyle = `rgb(${shallow.map((c, i) => Math.round(c + (deep[i] - c) * depth)).join(",")})`;
     c2d.beginPath();
-    c2d.arc(256, 256, ring * 50, 0, Math.PI * 2);
+    c2d.arc(256, 256, px, 0, Math.PI * 2);
     c2d.fill();
   }
   c2d.strokeStyle = "#2f7a62";
@@ -4535,8 +4547,12 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
   feltTex.magFilter = THREE.NearestFilter;
   feltTex.generateMipmaps = false;
   feltTex.colorSpace = THREE.SRGBColorSpace;
-  const feltGeo = new THREE.CircleGeometry(IA_TABLE_R, 72);
+  const feltGeo = new THREE.RingGeometry(0, IA_TABLE_R, 72, 20);
   feltGeo.rotateX(-Math.PI / 2);
+  const feltAt = feltGeo.getAttribute("position");
+  for (let i = 0; i < feltAt.count; i++) {
+    feltAt.setY(i, -surfaceDip(Math.hypot(feltAt.getX(i), feltAt.getZ(i))));
+  }
   const top = new THREE.Group();
   top.position.y = S + 0.002;
   top.add(new THREE.Mesh(feltGeo, new THREE.MeshBasicMaterial({
@@ -4570,7 +4586,10 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
     // seat's colour.
     const moundGeo = new THREE.SphereGeometry(IA_BASE_R, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2);
     moundGeo.scale(1, 0.32, 1);
-    place(moundGeo, m(0x2c5a3a, 0.7, 0.05), p.x, S, p.z);
+    const moss = m(0x2c5a3a, 0.7, 0.05);
+    place(moundGeo, moss, p.x, S, p.z);
+    // Its foot, down to the felt where that falls away from the rim.
+    place(new THREE.CylinderGeometry(IA_BASE_R, IA_BASE_R, 0.03, 28, 1, true), moss, p.x, S - 0.015, p.z);
     const collarGeo = new THREE.TorusGeometry(IA_BASE_R, 0.016, 6, 32);
     collarGeo.rotateX(Math.PI / 2);
     place(collarGeo, m(collar, 0.4, 0.2, collar, 0.35), p.x, S + 0.012, p.z);
@@ -4736,7 +4755,6 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
   const balls: THREE.Mesh[] = [];
   for (let k = 0; k < IA_MAX_BALLS; k++) {
     const ball = new THREE.Mesh(ballGeo, eggMats[k % eggMats.length]);
-    ball.position.y = S + IA_BALL_R;
     ball.visible = false;
     attach(ball);
     balls.push(ball);
@@ -4747,7 +4765,7 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
     setHead(seat, raised, swing, ext, jawOpen): void {
       const h = heads[seat];
       if (!h) return;
-      h.foldTarget = raised ? 0 : IA_STOW_PITCH;
+      h.foldTarget = raised ? IA_RAISED_PITCH : IA_STOW_PITCH;
       // swing is + toward the seated player's screen-right; inside the hinge
       // (whose +z points in) that is a turn toward local −x: rotation −swing.
       h.swing.rotation.y = -swing;
@@ -4758,8 +4776,7 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
       const b = balls[index];
       if (!b) return;
       b.visible = visible;
-      b.position.x = x;
-      b.position.z = z;
+      b.position.set(x, S + IA_BALL_R - surfaceDip(Math.hypot(x, z)), z);
     },
     setSpin(angle): void {
       // The engine turns +x toward +z; three's +rotation.y turns +x toward −z.
