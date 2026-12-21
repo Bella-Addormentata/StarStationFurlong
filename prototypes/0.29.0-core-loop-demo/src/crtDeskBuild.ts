@@ -32,6 +32,7 @@ import {
   type DeskItem, type DeskPick, type DeskPlaces, type SmallMonitor,
 } from './deskItems';
 import { displayMode, paintScreen2 } from './crtScreen2';
+import { brightnessFactor, brightnessLevel, knobTurn } from './crtBrightness';
 import { crtFaceGeometry, crtScreenMaterial, crtTick, type CrtLook } from './arcadeCrt';
 import {
   CRT_SCREEN_H,
@@ -183,6 +184,13 @@ export type DeskHand =
   | null;
 
 /** World drives it every frame; the focused desk's UI tells it what is up. */
+/** 🔆 A brightness knob on a monitor's chin: whose, and which way it turns
+ *  the picture (the first knob down, the second up; crtBrightness.ts). */
+export interface DeskKnob {
+  screen: 'monitor' | SmallMonitor;
+  dir: -1 | 1;
+}
+
 export interface CrtDeskHandle {
   update(dt: number): void;
   /** A phone sits in the dock (this game's player docked theirs). */
@@ -200,6 +208,9 @@ export interface CrtDeskHandle {
   setHand(at: DeskHand): void;
   /** What a ray from the DRAWER view points at, or null when it misses. */
   pick(ray: THREE.Raycaster): DeskPick | null;
+  /** 🔆 The brightness knob a ray meets first, if what it meets first is one
+   *  (on a monitor out on the desk). */
+  knobAt(ray: THREE.Raycaster): DeskKnob | null;
   /** The webcam's red lamp: lit while this player's camera is on. */
   setCameraLive(on: boolean): void;
   /** A desk-local point in the world (for the DESK view's camera). */
@@ -414,11 +425,13 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   interface MonitorSet {
     group: THREE.Group;
     tube: THREE.Mesh;
+    /** The knobs' pointers, turned to show the brightness (crtBrightness.ts). */
+    pointers: THREE.Mesh[];
     screenCtx: CanvasRenderingContext2D;
     screenTex: THREE.CanvasTexture;
     led: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture } | null;
   }
-  const buildMonitor = (withLed: boolean): MonitorSet => {
+  const buildMonitor = (withLed: boolean, screenId: 'monitor' | SmallMonitor): MonitorSet => {
     const group = new THREE.Group();
     const mp = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
       const mesh = new THREE.Mesh(geo, mat);
@@ -471,12 +484,20 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     group.add(tube);
 
     // The chin: knobs left; the red readout (the first monitor) or a grille,
-    // and a power lamp, right.
+    // and a power lamp, right. The first knob turns the picture down, the
+    // second up (crtBrightness.ts); their pointers show where it stands.
     const chinY = (fb + wb) / 2;
+    const pointers: THREE.Mesh[] = [];
     for (let i = 0; i < (withLed ? 3 : 2); i++) {
       const knob = mp(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 14), m(0xc9c0a6, 0.5, 0.2), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.011);
       knob.rotation.x = Math.PI / 2;
-      mp(new THREE.BoxGeometry(0.004, 0.026, 0.004), m(0x5a5446, 0.6, 0.1), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.023);
+      const pointer = mp(new THREE.BoxGeometry(0.004, 0.026, 0.004), m(0x5a5446, 0.6, 0.1), MON_X - 0.23 + i * 0.065, chinY, FRAME_FRONT_Z + 0.023);
+      if (i < 2) {
+        const knobFor: DeskKnob = { screen: screenId, dir: i === 0 ? -1 : 1 };
+        knob.userData.crtKnob = knobFor;
+        pointer.userData.crtKnob = knobFor;
+        pointers.push(pointer);
+      }
     }
     let led: MonitorSet['led'] = null;
     const ledW = 0.2;
@@ -492,10 +513,10 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       }
     }
     mp(new THREE.BoxGeometry(0.014, 0.014, 0.006), m(0xffb347, 0.4, 0, 0xff8a20, 1.2), MON_X + 0.27, chinY, FRAME_FRONT_Z + 0.003);
-    return { group, tube, screenCtx, screenTex, led };
+    return { group, tube, pointers, screenCtx, screenTex, led };
   };
 
-  const mon = buildMonitor(true);
+  const mon = buildMonitor(true, 'monitor');
   attach(mon.group);
   const { screenCtx, screenTex } = mon;
   const { ctx: ledCtx, tex: ledTex } = mon.led!;
@@ -508,7 +529,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   // player's choosing (crtScreen2.ts). They wait in the drawer until put on
   // the desk, or on top of one another.
   const smalls = Object.fromEntries(SMALL_MONITORS.map((k) => {
-    const set = buildMonitor(false);
+    const set = buildMonitor(false, k);
     set.group.scale.setScalar(MONITOR2_SCALE);
     attach(set.group);
     return [k, set];
@@ -764,6 +785,23 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     return out;
   };
 
+  // 🔆 Each monitor's brightness (this browser's own, crtBrightness.ts): the
+  // tube's picture dimmed or lifted through its material's colour, the knobs'
+  // pointers turned to match. Checked every frame, set only on a change.
+  const sets: Array<['monitor' | SmallMonitor, MonitorSet]> = [['monitor', mon], ...SMALL_MONITORS.map((k) => [k, smalls[k]] as ['monitor' | SmallMonitor, MonitorSet])];
+  const shownLevel = new Map<string, number>();
+  const showBrightness = () => {
+    for (const [id, set] of sets) {
+      const level = brightnessLevel(id);
+      if (shownLevel.get(id) === level) continue;
+      shownLevel.set(id, level);
+      (set.tube.material as THREE.MeshBasicMaterial).color.setScalar(brightnessFactor(level));
+      const turn = (-knobTurn(level) * Math.PI) / 180;
+      for (const p of set.pointers) p.rotation.z = turn;
+    }
+  };
+  showBrightness();
+
   const handle: CrtDeskHandle = {
     update(dt) {
       // The drawer slides at about a metre a second.
@@ -782,6 +820,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       }
       paint();
       paintSecond(dt);
+      showBrightness();
     },
     setDocked(d) {
       docked = d;
@@ -856,6 +895,14 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
         }
       }
       return hits.length > 0 ? { what: 'other' } : null;
+    },
+    knobAt(ray) {
+      const hit = ray.intersectObjects(pickables(), true)[0];
+      const knob = hit?.object.userData.crtKnob as DeskKnob | undefined;
+      const item = hit?.object.userData.deskItem as DeskItem | undefined;
+      // Not one in the hand or in the drawer.
+      if (!knob || !item || item === held || places[item]?.at === 'drawer') return null;
+      return knob;
     },
     setCameraLive(on) {
       tallyMat.emissiveIntensity = on ? 2.2 : 0.2;
