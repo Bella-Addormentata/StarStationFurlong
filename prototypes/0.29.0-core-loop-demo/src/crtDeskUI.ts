@@ -61,11 +61,13 @@ import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './cr
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, deskPress, wrongStoreText, type DeskItem } from './deskItems';
 import { SCREEN2_LABEL, nextScreen2Mode, registerScreen2Painter, screen2Mode, subscribeScreen2Mode } from './crtScreen2';
+import { paintScreen2Image } from './crtScreen2Image';
 
 // The second monitor can show the map or the chat whatever the big screen is running.
 registerScreen2Painter('maps', paintMapsOnTube);
 registerScreen2Painter('chat', paintChatOnTube);
 registerScreen2Painter('call', paintCallOnTube);
+registerScreen2Painter('image', paintScreen2Image);
 
 export interface CrtDeskUIDeps {
   itemId: string;
@@ -951,10 +953,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       sideChin.append(el('div', 'crtd-knob'), el('div', 'crtd-knob'));
       const show = el('button', 'crtd-show');
       show.type = 'button';
-      show.title = 'What the second monitor shows: the map, the chat, the clock, or nothing';
+      show.title = 'What the second monitor shows: the map, the chat, a call, the clock, a photo, or nothing';
       showLabel = el('span');
       show.append(showLabel);
-      // SHOW steps through what it shows; SETTINGS ▸ SCREEN 2 picks it too,
+      // SHOW steps through what it shows; SETTINGS ▸ DISPLAYS picks it too,
       // and either way the label and the copy follow.
       show.addEventListener('click', () => nextScreen2Mode());
       unScreen2 = subscribeScreen2Mode(() => renderSide());
