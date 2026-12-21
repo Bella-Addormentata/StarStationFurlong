@@ -32,7 +32,7 @@
  */
 
 import * as Y from 'yjs';
-import { DEFAULT_PLACES, DESK_ITEMS, parsePlace, placeFits, settlePlaces, type DeskItem, type DeskPlace, type DeskPlaces } from './deskItems';
+import { DEFAULT_PLACES, DESK_ITEMS, ITEM_NAME, parsePlace, placeFits, settlePlaces, stackedOn, type DeskItem, type DeskPlace, type DeskPlaces } from './deskItems';
 
 export type DeskGearPermission = { ok: true } | { ok: false; reason: string };
 
@@ -185,22 +185,29 @@ export function setDeskPlace(itemId: string, item: DeskItem, place: DeskPlace): 
   // else is written but the base below (next): the rest stay as they were put.
   const t = Date.now();
   const written = readWrittenPlaces(itemId);
+  const shownNow = settlePlaces(written.places, written.movedAt);
+  const same = (a: DeskPlace, b: DeskPlace) => JSON.stringify(a) === JSON.stringify(b);
+  // A monitor with another on top moves only once that one is off: one put
+  // there by another player while this one was in hand stops the drop too.
+  const top = stackedOn(shownNow, item);
+  if (top && !same(shownNow[item], clean)) return `TAKE ${ITEM_NAME[top]} OFF THE TOP FIRST.`;
   const places: DeskPlaces = { ...written.places, [item]: clean };
   const movedAt = { ...written.movedAt, [item]: t };
-  // Onto a monitor shown on the desk that came down off a stack (two players
-  // stacked at once): it is put down where it stands first, as the player
-  // sees it, so the new one has something to stand on.
+  // Onto a monitor shown somewhere other than where it was put (it came down
+  // off a stack, or lost its spot when two players put things down at once):
+  // it is put down where it stands first, as the player sees it and as if
+  // they had moved it there, so the new one stands where it was put on it.
   let pin: DeskPlace | null = null;
-  if (clean.at === 'on' && written.places[clean.on].at !== 'desk') {
-    const shown = settlePlaces(written.places, written.movedAt)[clean.on];
-    pin = shown.at === 'desk' ? parsePlace(shown) : null;
-    if (pin) {
+  if (clean.at === 'on') {
+    const shown = shownNow[clean.on];
+    const at = shown.at === 'desk' ? parsePlace(shown) : null;
+    if (at && !same(written.places[clean.on], at)) {
+      pin = at;
       places[clean.on] = pin;
       movedAt[clean.on] = t;
     }
   }
   const after = settlePlaces(places, movedAt);
-  const same = (a: DeskPlace, b: DeskPlace) => JSON.stringify(a) === JSON.stringify(b);
   if (!same(after[item], clean) || (pin && clean.at === 'on' && !same(after[clean.on], pin))) return "IT WON'T STAY THERE.";
   boundDoc!.transact(() => {
     if (pin && clean.at === 'on') gearMap!.set(deskGearKey(itemId, clean.on), { itemId, item: clean.on, place: pin, t });

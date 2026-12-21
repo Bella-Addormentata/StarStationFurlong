@@ -323,6 +323,30 @@ describe('small monitors stack two high', () => {
     expect(after.monitor3).toEqual({ at: 'on', on: 'monitor4' });
     expect(after.monitor4).toEqual(parsePlace(shown));
     expect(after.monitor2).toEqual(left);
+    // monitor4 now carries monitor3: it can't be moved (or put away) until
+    // monitor3 is off, even by a player who had picked it up before.
+    expect(setDeskPlace('desk-1', 'monitor4', { at: 'drawer' })).toMatch(/OFF THE TOP FIRST/);
+    expect(readDeskPlaces('desk-1').monitor3).toEqual({ at: 'on', on: 'monitor4' });
+    resetDeskGearForTest();
+  });
+
+  it('a monitor that lost its spot to an earlier one is put down where it shows when one is stacked on it', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    // Two players put monitor2 and monitor3 on the same spot at once: the
+    // earlier keeps it, the later shows beside it.
+    const map = doc.getMap('deskGear');
+    map.set(deskGearKey('desk-1', 'monitor2'), { itemId: 'desk-1', item: 'monitor2', place: left, t: 1 });
+    map.set(deskGearKey('desk-1', 'monitor3'), { itemId: 'desk-1', item: 'monitor3', place: left, t: 2 });
+    const shown = readDeskPlaces('desk-1').monitor3;
+    expect(shown).not.toEqual(left);
+    expect(setDeskPlace('desk-1', 'monitor4', { at: 'on', on: 'monitor3' })).toBeNull();
+    // Moving monitor2 away leaves the spot monitor3 was put on: it stays
+    // where it was stacked on, carrying monitor4.
+    expect(setDeskPlace('desk-1', 'monitor2', { at: 'drawer' })).toBeNull();
+    const after = readDeskPlaces('desk-1');
+    expect(after.monitor3).toEqual(parsePlace(shown));
+    expect(after.monitor4).toEqual({ at: 'on', on: 'monitor3' });
     resetDeskGearForTest();
   });
 
@@ -333,8 +357,10 @@ describe('small monitors stack two high', () => {
     expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor2' })).toBeNull();
     expect(readDeskPlaces('desk-1').monitor3).toEqual({ at: 'on', on: 'monitor2' });
     expect(setDeskPlace('desk-1', 'monitor3', { at: 'on', on: 'monitor3' })).toMatch(/DOESN'T GO/);
-    // Its base put away: it comes down onto the desk.
-    expect(setDeskPlace('desk-1', 'monitor2', { at: 'drawer' })).toBeNull();
+    // Its base can't be put away under it ...
+    expect(setDeskPlace('desk-1', 'monitor2', { at: 'drawer' })).toMatch(/TAKE MONITOR 3 OFF THE TOP FIRST/);
+    // ... but put away by a peer at the same moment, it comes down onto the desk.
+    doc.getMap('deskGear').set(deskGearKey('desk-1', 'monitor2'), { itemId: 'desk-1', item: 'monitor2', place: { at: 'drawer' }, t: Date.now() + 1 });
     expect(readDeskPlaces('desk-1').monitor3.at).toBe('desk');
     resetDeskGearForTest();
   });
