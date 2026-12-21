@@ -1,0 +1,95 @@
+name: "🧪 testnet11 fork check (probe branch, never to merge)"
+
+# Chia's test network testnet11 was set to fork at height 5,086,000 (Chia
+# 3.0.0-b1, 2026-12-04). This asks real full nodes, from GitHub's machines,
+# whether a node of this project as shipped can still use them, and what a
+# newer hello would change. It only READS: no wallet, no coin, no write to any
+# chain, no mainnet connection, and it never runs on a player's computer.
+#
+# It lives on the branch claude/testnet11-fork-check alone, is not meant to
+# reach main, and adds no host to any build.
+#
+#   job 1: probe-testnet11/probe.py, with Chia's own message formats.
+#   job 2: the node of main as it is, its wallet held off (SSF_CHIA_LANE=0),
+#          for eight minutes; its chain lines are printed.
+#
+# Addresses, long hex and long tokens are cut short in everything printed.
+
+on:
+  push:
+    branches: [claude/testnet11-fork-check]
+
+concurrency:
+  group: testnet11-fork-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_DIR: prototypes/0.29.0-core-loop-demo/ssf-p2p-node
+  CHIA_RAW: https://raw.githubusercontent.com/Chia-Network/chia-blockchain
+
+jobs:
+  ask:
+    name: Ask testnet11's full nodes (reads only)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Chia's own formats, today's and the ones this project ships
+        run: |
+          python -m venv new && ./new/bin/pip -q install chia_rs==0.56.1 websockets==17.4 cryptography pyyaml
+          python -m venv old && ./old/bin/pip -q install chia_rs==0.36.1
+          curl -sSf -o chia_ca.crt "$CHIA_RAW/3.0.0-b2/chia/ssl/chia_ca.crt"
+          curl -sSf -o chia_ca.key "$CHIA_RAW/3.0.0-b2/chia/ssl/chia_ca.key"
+          for tag in 2.7.6 3.0.0-b2 main; do curl -sSf -o "config-$tag.yaml" "$CHIA_RAW/$tag/chia/util/initial-config.yaml"; done
+          ./new/bin/python probe-testnet11/mkcert.py chia_ca.crt chia_ca.key
+      - name: What Chia's own settings say about testnet11
+        run: |
+          ./new/bin/python - <<'PY'
+          import os, re, yaml
+          for tag in ("2.7.6", "3.0.0-b2", "main"):
+              c = yaml.safe_load(open(f"config-{tag}.yaml"))["network_overrides"]["constants"]
+              print(tag, {k: v for k, v in c["testnet11"].items() if "FORK" in k or "PHASE" in k or "EPOCH" in k}, "| networks:", [n for n in c])
+          t11 = yaml.safe_load(open("config-3.0.0-b2.yaml"))["network_overrides"]["constants"]["testnet11"]
+          src = open(os.environ["NODE_DIR"] + "/src/chia_faucet.rs").read()
+          dish = re.search(r'net: ChiaNet::Testnet11,\s+lobby: true,\s+tag: "[0-9a-f]{64}",\s+puzzle_hash: "([0-9a-f]{64})"', src).group(1)
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"T11_GENESIS={t11['GENESIS_CHALLENGE']}\nT11_DISH_PH={dish}\n")
+          PY
+      - name: The probe
+        run: OLD_PY="$PWD/old/bin/python" ./new/bin/python probe-testnet11/probe.py
+
+  node:
+    name: The node as it is on main, wallet off
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '${{ env.NODE_DIR }} -> target'
+          key: fork-check
+      - name: Build
+        run: cargo build --locked --features chia-publish --manifest-path "$NODE_DIR/Cargo.toml"
+      - name: Eight minutes as a player's node, wallet held off
+        env:
+          SSF_CHIA_LANE: "0"
+        run: |
+          BIN="$PWD/$NODE_DIR/target/debug/ssf-p2p-node"
+          mkdir -p run && cd run
+          ( "$BIN" 2>&1 | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done ) > ../node.log &
+          sleep 480
+          pkill -x ssf-p2p-node || true
+          sleep 2
+      - name: Its chain lines, cut short
+        if: always()
+        run: |
+          cut_short() { sed -E 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          wc -l node.log
+          grep -iE 'chia|chain|full node|full-node|introducer|dht|knock|beacon|era ' node.log | cut_short | cut -c1-420 | head -250
