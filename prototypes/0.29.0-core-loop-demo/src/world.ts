@@ -6295,12 +6295,28 @@ export class World {
    * arrival, and on a FAILED beam it survives a full leave+rejoin.
    */
   public completeAccessBeamIn(): void {
-    deviceFocus.forceRelease();
-    roomEdit.forceExit();
-    this.endTransitVestibule();
+    this.dropWhatPlayerDoes();
     // 🧭 A beam-in has no transit history to preserve — zero is the honest
     // station heading (owner decision #4 on the oriented-transit design).
     resetStationBias();
+    this.stepOutOfVat();
+  }
+
+  /** 🧬 BACK TO MY CLONE VAT for a player who is home already (vatTrip.ts): the
+   *  same arrival, in the room they are in, with the view turned as it was. */
+  public wakeAtVat(): void {
+    this.dropWhatPlayerDoes();
+    this.stepOutOfVat();
+  }
+
+  /** Any device, edit session or door walk under way ends here. */
+  private dropWhatPlayerDoes(): void {
+    deviceFocus.forceRelease();
+    roomEdit.forceExit();
+    this.endTransitVestibule();
+  }
+
+  private stepOutOfVat(): void {
     // 🧬 Owner request: pass arrivals decant from the room's vat when one
     // exists — performRoomSwap awaits the room-state gate before arrive(),
     // so the host's real furniture layout is already synced here. Vat-less

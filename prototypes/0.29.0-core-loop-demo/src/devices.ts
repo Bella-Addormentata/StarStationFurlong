@@ -4720,8 +4720,8 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
     const homeName = deps.home?.elsewhere() ?? null;
     const home = atHome
       ? picked
-        ? '🏠 This module is your <b>home</b>: START AT HOME on the loading screen brings you here.'
-        : '🏠 You have not picked a <b>home</b> yet. Until you do, START AT HOME on the loading screen brings you here, to the module of yours you visited last.'
+        ? '🏠 This module is your <b>home</b>: START AT HOME on the loading screen brings you here, and so does BACK TO MY CLONE VAT on the SpacePhone.'
+        : '🏠 You have not picked a <b>home</b> yet. Until you do, START AT HOME on the loading screen and BACK TO MY CLONE VAT on the SpacePhone bring you here, to the module of yours you visited last.'
       : homeName !== null
         ? `🏠 Your home is <b>${escapeHtml(homeName)}</b>.`
         : '';

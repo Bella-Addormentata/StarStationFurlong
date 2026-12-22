@@ -505,6 +505,7 @@ import {
 } from "./playerBackup";
 import { TITLE_BUTTON, TITLE_BUTTON_QUIET, mountTitleStart, type TitleStart } from "./titleStart";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
+import { vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
   refreshExteriorView,
   setExteriorOwnerCheck,
@@ -5496,11 +5497,7 @@ async function performRoomSwap(
   choreography: RoomSwapChoreography,
 ): Promise<RoomSwapResult> {
   if (transitInProgress) return "busy";
-  transitInProgress = true;
-  let endTransit: () => void = () => {};
-  transitEnds = new Promise<void>((resolve) => {
-    endTransit = resolve;
-  });
+  const endTransit = holdTransit();
   // Snapshot BEFORE leaving: leaveRoom keeps activeBootstrap as last-room
   // memory, but joinRoom(target) overwrites it — this is the way back.
   const originalBoot = activeBootstrap;
@@ -5650,9 +5647,22 @@ async function performRoomSwap(
     const failure = err instanceof Error ? err : new Error(String(err));
     return stranded ? new StrandedOfflineError(failure.message) : failure;
   } finally {
-    transitInProgress = false;
     endTransit();
   }
+}
+
+/** Take the transit latch (free: the caller has looked); the function that
+ *  comes back lets it go. */
+function holdTransit(): () => void {
+  transitInProgress = true;
+  let ended: () => void = () => {};
+  transitEnds = new Promise<void>((resolve) => {
+    ended = resolve;
+  });
+  return () => {
+    transitInProgress = false;
+    ended();
+  };
 }
 
 /** Resolves once no room swap is under way; at once when none is. */
@@ -6118,7 +6128,8 @@ async function transitTo(
  * adapter transit but with no door walk on either side: on arrival the
  * avatar is simply placed at the room's default spawn in MANUAL control (a
  * "beam-in"). On failure the original room is restored and the avatar stays
- * exactly where it was.
+ * exactly where it was. `toRoomView`: a player looking at the station from
+ * outside sees the room on arrival (lookIntoRoom).
  * FUTURE (map slice): once the map table carries room pins, a used pass will
  * instead drop a pin at the room's location on the map with the access
  * permission attached — travel then goes through the map/doors, and this
@@ -6126,9 +6137,13 @@ async function transitTo(
  */
 async function accessBeamTransport(
   seedString: string,
+  toRoomView = false,
 ): Promise<RoomSwapResult> {
   return performRoomSwap(seedString, {
-    arrive: () => world.completeAccessBeamIn(),
+    arrive: () => {
+      if (toRoomView) lookIntoRoom();
+      world.completeAccessBeamIn();
+    },
     fail: () => {
       /* the avatar never left the origin room — nothing to restage */
     },
@@ -10418,6 +10433,7 @@ function setupSpacePhoneOverlay() {
     if (appSubtitle) appSubtitle.textContent = phoneViewMeta[id].subtitle;
     // Back chevron only makes sense inside an app view
     if (backBtn) backBtn.style.display = id === "home" ? "none" : "flex";
+    if (id === "home") paintVatButton();
     // Chat input focus lives in the chat-view-open path (was: on phone open)
     if (id === "chat") {
       chatInput?.focus();
@@ -11086,29 +11102,47 @@ function setupSpacePhoneOverlay() {
   // in/out of Friends flips it between the FRIENDS' ROOMS and VISITED sections).
   subscribeContacts(renderPassesList);
 
+  /** The phone is put away under the player, mid-read: a control left focused
+   *  inside it lets go (togglePhone's rule; the phone is only moved offscreen,
+   *  so it would keep taking Enter and Space), and a beacon CONFIRM armed in
+   *  the Network view is dropped, its warning no longer on screen. */
+  const putPhoneAway = (): void => {
+    const focused = document.activeElement;
+    if (container && focused instanceof HTMLElement && container.contains(focused)) focused.blur();
+    disarmBeacon();
+    disarmFairOnly();
+    container?.classList.remove("active");
+  };
+  document.getElementById("phone-vat-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation(); // a click on a phone that was put away takes it out again (#223)
+    void backToMyVat(putPhoneAway);
+  });
+  subscribePasses(paintVatButton);
+
   // Auto-enter driver: when the just-added pass finishes warming, take the user
   // in (and close the phone so the room is right there). OFFLINE surfaces a
   // clear, non-destructive message — the pass stays saved for a manual retry.
+  // 🧬 The phone's look for the player's home rides on it too (backToMyVat).
   subscribePasses(() => {
     if (!autoEnterRoomId) return;
     const rid = autoEnterRoomId;
     const state = passState(rid);
+    const forVat = lookingForVat();
     if (state === "ready") {
       autoEnterRoomId = null;
       const seed = passSeed(rid);
       if (seed) {
-        // The phone is put away under the player, mid-read: a control left
-        // focused inside it lets go (togglePhone's rule; the phone is only
-        // moved offscreen, so it would keep taking Enter and Space), and a
-        // beacon CONFIRM armed in the Network view is dropped, its warning
-        // no longer on screen.
-        const focused = document.activeElement;
-        if (container && focused instanceof HTMLElement && container.contains(focused)) focused.blur();
-        disarmBeacon();
-        disarmFairOnly();
-        container?.classList.remove("active");
-        void enterRoomFromPass(seed);
+        putPhoneAway();
+        if (forVat) void enterRoomFromPass(seed, (msg) => showHint(msg, 4000), /* toRoomView */ true);
+        else void enterRoomFromPass(seed);
       }
+    } else if (state === "offline" && forVat) {
+      autoEnterRoomId = null;
+      vatTripSilentId = rid;
+      paintVatButton();
+      // The line under the button says it, where that is on screen.
+      const seen = container?.classList.contains("active") && currentPhoneView === "home";
+      if (!seen) showHint(vatButtonView(vatTripNow()).line, 6000);
     } else if (state === "offline") {
       autoEnterRoomId = null;
       setAccessFeedback(
@@ -12867,8 +12901,8 @@ let autoEnterRoomId: string | null = null;
  *  room is already warm on the node (no minutes-long re-dial). Also the DEV
  *  "jump now" path (immediate, before READY). `say` takes its progress and
  *  failures: the ACCESS app's feedback line unless given (the holotable's
- *  BEAM INTO puts them on a hint, #192). */
-async function enterRoomFromPass(seed: string, say?: (msg: string) => void): Promise<void> {
+ *  BEAM INTO puts them on a hint, #192). `toRoomView`: accessBeamTransport. */
+async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRoomView = false): Promise<void> {
   const setAccessFeedback = say ?? ((msg: string) => {
     const el = document.getElementById("access-feedback");
     if (el) el.textContent = msg;
@@ -12880,7 +12914,7 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void): Pro
     return;
   }
   setAccessFeedback("Entering room…");
-  const result = await accessBeamTransport(seed);
+  const result = await accessBeamTransport(seed, toRoomView);
   if (result === "busy") {
     setAccessFeedback(
       "A transit is already in progress — try again in a moment.",
@@ -12897,6 +12931,114 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void): Pro
   }
   setAccessFeedback("Welcome aboard.");
   refreshAccessRoomRow();
+}
+
+// ── 🧬 BACK TO MY CLONE VAT (vatTrip.ts) ─────────────────────────────────────
+
+/** The home the phone looks for. The look rides on MY ROOMS' auto-enter, so any
+ *  other room the player picks meanwhile calls it off. */
+let vatTripRoomId: string | null = null;
+/** The home that gave no answer to the last look. */
+let vatTripSilentId: string | null = null;
+
+function lookingForVat(): boolean {
+  return vatTripRoomId !== null && autoEnterRoomId === vatTripRoomId;
+}
+
+function vatTripNow(home: PlayerHome | null = homeAtVat()): VatTripFacts {
+  const roomId = home?.roomId ?? "";
+  return {
+    home: home && { name: home.name || knownRoomName(roomId) },
+    here: !!home && activeBootstrap?.roomId === roomId,
+    hosted: roomHostedHere(roomId),
+    pass: !!home?.pass || wayInto(roomId) !== null,
+    ready: passSeed(roomId) !== null && passState(roomId) === "ready",
+    looking: lookingForVat(),
+    silent: vatTripSilentId === roomId,
+  };
+}
+
+/** The button on the phone's home screen, as things stand. */
+function paintVatButton(): void {
+  const btn = document.getElementById("phone-vat-btn") as HTMLButtonElement | null;
+  const line = document.getElementById("phone-vat-line");
+  if (!btn || !line) return;
+  const now = vatTripNow();
+  if (now.here) vatTripSilentId = null; // got there some other way
+  const view = vatButtonView(now);
+  btn.textContent = view.label;
+  btn.disabled = view.off;
+  if (line.textContent !== view.line) line.textContent = view.line;
+}
+
+/** 🧬 The button's press: the player goes back to the clone vat they chose. */
+async function backToMyVat(putPhoneAway: () => void): Promise<void> {
+  const home = homeAtVat();
+  const step = vatTripStep(vatTripNow(home));
+  if (!home || step === "none") return paintVatButton();
+  if (step === "stop") {
+    autoEnterRoomId = null;
+    return paintVatButton();
+  }
+  if (transitInProgress || world.getPlayer().isInAdapterTransit()) {
+    showHint("You are between two rooms. Try again once you are through.", 4000);
+    return;
+  }
+  // A manual choice of a room, like ACCESS's ENTER.
+  autoEnterRoomId = null;
+  vatTripSilentId = null;
+  const say = (msg: string) => showHint(msg, 4000);
+  if (step === "wake") {
+    putPhoneAway();
+    return wakeInThisRoom();
+  }
+  if (step === "look") {
+    vatTripRoomId = home.roomId;
+    const added = addPass(vatTripPass(home), home.name);
+    if (added.ok) autoEnterRoomId = home.roomId;
+    else say(added.error);
+    return paintVatButton();
+  }
+  putPhoneAway();
+  const own = roomHostedHere(home.roomId);
+  // Asked before the room the player is in is left for home.
+  if (own) await refreshLocalFingerprint();
+  const seed = !own
+    ? passSeed(home.roomId)
+    : localNodeLive
+      ? (home.pass ?? (await resolveOwnRoomAddress(home.roomId)))
+      : null;
+  if (seed) return enterRoomFromPass(seed, say, /* toRoomView */ true);
+  say("Your home is on this computer's own node, which is not answering. Try again once it runs.");
+}
+
+/** The way home to ask by: the pass kept with the home, which is made anew at
+ *  each visit, and the routes of the one in MY ROOMS beside its own. */
+function vatTripPass(home: PlayerHome): string {
+  const filed = passSeed(home.roomId);
+  const own = home.pass && decodeBootstrapInput(home.pass);
+  const extra = filed && decodeBootstrapInput(filed);
+  if (own && extra) return passLink(withPassRoutes(own, extra));
+  return home.pass ?? wayInto(home.roomId) ?? "";
+}
+
+/** The player is home already: back into its vat, under the curtain. */
+async function wakeInThisRoom(): Promise<void> {
+  const endTransit = holdTransit();
+  try {
+    await transitFadeTo(true);
+    lookIntoRoom();
+    world.wakeAtVat();
+  } finally {
+    await transitFadeTo(false);
+    endTransit();
+  }
+}
+
+/** From the views outside the station to the room's own: who asked to be put in
+ *  a room wants to see it. */
+function lookIntoRoom(): void {
+  for (let i = 0; i < 8 && multiScaleZoom && multiScaleZoom.getLevel() > 2; i++) multiScaleZoom.stepIn();
 }
 
 function passStatusLabel(state: PassState): string {
