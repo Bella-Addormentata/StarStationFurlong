@@ -349,6 +349,7 @@ import {
   readAllDoorsWithPhysical,
   readDoor,
   readPhysicalDoors,
+  doorsNeverWritten,
   subscribeDoors,
   transactDoorWrites,
 } from "./doorsDoc";
@@ -2593,7 +2594,7 @@ function planetShipStatus(): ShipStatusInput | null {
   // without it (shipPlaceId). It is at that station, or (in open orbit)
   // left its record's. 🚏 A timetable's stay is at its stop (the route's
   // copy places it, below), never where the stored record's rest left it.
-  const host = dockedStationFor(roomId, doors.values());
+  const host = dockedStationFor(roomId, doors.values(), undefined, undefined, doorsNeverWritten());
   const at = host ?? (places ? rec.locationId : shipPlaceId(rec));
   const from = byId(at) ?? byId(rec.locationId);
   const to = byId(rec.destinationId);
@@ -3671,7 +3672,7 @@ async function joinRoomAtEpoch(
     // off, that is where it left, whatever its origin did since (shipPlaceId).
     setRoomStationResolver((roomId) => {
       if (!roomId || roomId !== activeBootstrap?.roomId) return null;
-      const docked = dockedStationFor(roomId, readPhysicalDoors().values());
+      const docked = dockedStationFor(roomId, readPhysicalDoors().values(), undefined, undefined, doorsNeverWritten());
       if (docked) return docked;
       // A saved or built-in station's welcome room, or a module bolted into a
       // station by structure, stays put whatever it wears (a station-keeping

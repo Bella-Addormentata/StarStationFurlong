@@ -3,6 +3,11 @@
  * holotable (and later ship destinations) reads.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { dockChain } from './adapter';
+import {
+  bindDoorsDoc, buildDoorPairing, doorsNeverWritten, readPhysicalDoors, reapOrphanPairings, writeDoorPairing, writeDoorTombstone,
+} from './doorsDoc';
 import type { AtlasEntry } from './stationAtlas';
 import { MAX_GOSSIP_SKEW_MS, atlasComponent, atlasComponents, berthDoorIds } from './stationAtlas';
 import {
@@ -465,17 +470,44 @@ describe('stationForRoom / planetForRoom', () => {
     atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
     atlas.pod.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
     expect(registerStation({ id: 'aris-yard', name: 'ARIS YARD', planetId: 'planet-aris', orbitSlot: 0, welcomeRoomId: 'b1' })).toBe(true);
-    expect(dockedStationFor('ship', [], atlas)).toBe('aris-yard');
+    const unwalked = (roomId: string) => dockedStationFor(roomId, [], atlas, listStations(atlas), true);
+    expect(unwalked('ship')).toBe('aris-yard');
     // The station does not move to the ship, nor does a lone pod hold it.
-    expect(dockedStationFor('b1', [], atlas)).toBeNull();
+    expect(unwalked('b1')).toBeNull();
     delete atlas.b1.doors['d:port'];
-    expect(dockedStationFor('ship', [], atlas)).toBeNull();
+    expect(unwalked('ship')).toBeNull();
     // Its own doors decide once they say anything: here, that it let go.
     atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
     expect(dockedStationFor('ship', [{ paired: false as const, retiredAddress: 'ssf://join#room=b1' }], atlas)).toBeNull();
     // A gangway from the yard is structure: the atlas places the room.
     atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship' };
-    expect(dockedStationFor('ship', [], atlas)).toBeNull();
+    expect(unwalked('ship')).toBeNull();
+  });
+
+  it('leaves a module where it is once the door it undocked from is taken off, whatever dock the atlas remembers', () => {
+    const atlas = atlasOf(room('b1'), room('ship'));
+    // The yard's side of the dock, as this game last saw it.
+    atlas.b1.doors['d:port'] = { targetSeed: '', targetRoomId: 'ship', transient: true };
+    expect(registerStation({ id: 'aris-yard', name: 'ARIS YARD', planetId: 'planet-aris', orbitSlot: 0, welcomeRoomId: 'b1' })).toBe(true);
+    const at = () => dockedStationFor('ship', readPhysicalDoors().values(), atlas, listStations(atlas), doorsNeverWritten());
+    const ship = new Y.Doc();
+    bindDoorsDoc(ship);
+    // Its first visitor's game is about to write its side of that dock.
+    expect(at()).toBe('aris-yard');
+    const yard = 'ssf://join#room=b1';
+    writeDoorPairing('north', yard, buildDoorPairing(yard, { segments: dockChain(), farDoor: 'd:port', transient: true, dockedAt: 1000 }));
+    expect(at()).toBe('aris-yard');
+    writeDoorTombstone('north', yard, { farDoor: 'd:port', undockedAt: 2000 });
+    expect(at()).toBeNull();
+    // The door goes, and its record with it.
+    expect(reapOrphanPairings(new Set(['south']))).toEqual(['north']);
+    expect(at()).toBeNull();
+    // …and after the game is opened again.
+    const again = new Y.Doc();
+    Y.applyUpdate(again, Y.encodeStateAsUpdate(ship));
+    bindDoorsDoc(again);
+    expect(readPhysicalDoors().size).toBe(0);
+    expect(at()).toBeNull();
   });
 
   it('lists a ship some game saved as a station as the lone module it is', () => {

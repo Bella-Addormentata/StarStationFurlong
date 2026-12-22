@@ -1422,8 +1422,10 @@ function atlasStationForRoom(
  * one room — so two lone modules docked together stay where they are, and a
  * station never moves to the ship visiting it. A module nobody has walked
  * into yet has no record of its own: its first visitor writes it, moments
- * after arriving (main.ts's mirror), so until a door here says anything, live
- * or let go, the docks other rooms of the atlas hold into it place it.
+ * after arriving (main.ts's mirror), so while no door here was ever written
+ * (`unwritten`: doorsDoc.doorsNeverWritten), the docks other rooms of the
+ * atlas hold into it place it. A room whose doors were undocked and then taken
+ * off holds no record either, but let go: a dock into it is a stale one.
  * null: the atlas places the room.
  */
 export function dockedStationFor(
@@ -1431,15 +1433,14 @@ export function dockedStationFor(
   doors: Iterable<DoorRecord>,
   atlas: Record<string, AtlasEntry> = readAtlas(),
   stations: StationRecord[] = listStations(atlas),
+  unwritten = false,
 ): string | null {
   const own = atlasStationForRoom(roomId, atlas, stations);
   // Structure stays put whether or not it is listed: a full planet lists no
   // station for it, but its rooms still are not a lone module.
   if ((own && !own.derived) || atlasComponent(atlas, roomId).size > 1) return null;
   const partners: string[] = [];
-  let unwritten = true;
   for (const rec of doors) {
-    unwritten = false;
     if (rec.paired !== true || !rec.connectedRoomAddress) continue;
     // Only an address that names another room is a pairing (as
     // stationRoomCause reads it): peer-written junk, or a pairing back to
