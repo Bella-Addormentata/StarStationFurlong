@@ -5658,6 +5658,11 @@ interface PendingSlotPlay {
 }
 
 const pendingSlotPlays = new Map<string, PendingSlotPlay>();
+/** The last pull withdrawn at each machine, with its seed: the operator may
+ *  have taken it up just before, in an update still on its way here, and its
+ *  spin can only finish with the seed. (The last is enough: that update is
+ *  here long before another pull has been made and withdrawn.) */
+const withdrawnSlotPlays = new Map<string, PendingSlotPlay>();
 /** How often a waiting pull is checked for somebody left to answer it. */
 const SLOT_WAIT_CHECK_MS = 1_000;
 
@@ -5666,50 +5671,56 @@ function pendingSlotKey(machineId: string, playerId: string): string {
 }
 
 export function clearPendingSlotPlays(machineId: string): void {
-  for (const [key, pending] of pendingSlotPlays) {
-    if (pending.machineId === machineId) deletePendingSlotPlay(key);
+  for (const plays of [pendingSlotPlays, withdrawnSlotPlays]) {
+    for (const play of plays.values()) if (play.machineId === machineId) forgetSlotPlay(play);
   }
 }
 
-function deletePendingSlotPlay(key: string): void {
-  const pending = pendingSlotPlays.get(key);
-  if (pending?.watchTimer) window.clearInterval(pending.watchTimer);
-  pendingSlotPlays.delete(key);
+function forgetSlotPlay(play: PendingSlotPlay): void {
+  window.clearInterval(play.watchTimer);
+  const key = pendingSlotKey(play.machineId, play.playerId);
+  for (const plays of [pendingSlotPlays, withdrawnSlotPlays]) {
+    if (plays.get(key) === play) plays.delete(key);
+  }
 }
 
-/** Withdraw a pull no operator has taken up. False when it has been taken up
- *  (its spin is on the machine), or isn't waiting any more. */
-function cancelUnacceptedSlotPlay(key: string, pending: PendingSlotPlay): boolean {
+/** Withdraw a pull no operator has taken up, as far as this page has heard.
+ *  False when it has been taken up (its spin is on the machine), or isn't
+ *  waiting any more. */
+function withdrawSlotPlay(pending: PendingSlotPlay): boolean {
+  const key = pendingSlotKey(pending.machineId, pending.playerId);
   if (pendingSlotPlays.get(key) !== pending) return false;
   const state = readSlotMachineState(pending.machineId);
   if (state?.phase === 'spinning' && state.requestId === pending.requestId) return false;
   clearSlotPlayRequest(pending.machineId, pending.playerId);
-  deletePendingSlotPlay(key);
+  forgetSlotPlay(pending);
+  withdrawnSlotPlays.set(key, pending);
   return true;
 }
 
 /** Once a second while a pull waits: withdraw it when nobody is left to
  *  answer it, or when it has waited as long as an operator would take it. */
-function watchPendingSlotPlay(key: string, pending: PendingSlotPlay): void {
+function watchPendingSlotPlay(pending: PendingSlotPlay): void {
   if (pending.docEpoch !== casinoDocEpoch()) {
-    deletePendingSlotPlay(key); // another room's doc: nothing here is this pull's
+    forgetSlotPlay(pending); // another room's doc: nothing here is this pull's
     return;
   }
   if (pending.taken
     || (Date.now() - pending.requestedAt < SLOT_REQUEST_TTL_MS
       && slotOperatorState(pending.machineId) !== 'away')) return;
-  if (cancelUnacceptedSlotPlay(key, pending)) pending.onAnswer(null);
+  if (withdrawSlotPlay(pending)) pending.onAnswer(null);
 }
 
+/** Follow a pull, waiting or withdrawn: reveal its seed once the machine
+ *  spins for it, and hand on how it ended. */
 function revealPendingSlot(pending: PendingSlotPlay): void {
-  const key = pendingSlotKey(pending.machineId, pending.playerId);
   if (pending.docEpoch !== casinoDocEpoch()) {
-    deletePendingSlotPlay(key);
+    forgetSlotPlay(pending);
     return;
   }
   const state = readSlotMachineState(pending.machineId);
   if (state?.phase === 'settled' && state.requestId === pending.requestId) {
-    deletePendingSlotPlay(key);
+    forgetSlotPlay(pending);
     pending.onAnswer(state);
     return;
   }
@@ -5717,7 +5728,7 @@ function revealPendingSlot(pending: PendingSlotPlay): void {
     // The next round reached this page together with this one's end, which it
     // never saw by itself: the reels and the chips tell it, and this pull is
     // over.
-    deletePendingSlotPlay(key);
+    forgetSlotPlay(pending);
     return;
   }
   const houseCommit = state?.fairness?.commits?.[1];
@@ -5742,8 +5753,8 @@ function revealPendingSlot(pending: PendingSlotPlay): void {
 }
 
 subscribeCasino(() => {
-  for (const pending of pendingSlotPlays.values()) {
-    revealPendingSlot(pending);
+  for (const plays of [pendingSlotPlays, withdrawnSlotPlays]) {
+    for (const play of plays.values()) revealPendingSlot(play);
   }
 });
 
@@ -5835,11 +5846,13 @@ export function createSlotMachineUI(
         : `This machine's bank needs ${missing} more chips to cover its prizes. Its owner can add them.`);
   };
 
-  /** Nobody is there to spin the reels: say who would have to be. */
-  const tellUnattended = (): void => {
+  /** Nobody is there to spin the reels: say who would have to be, and with
+   *  `pulled` what became of the pull that waited for them. */
+  const tellUnattended = (pulled = false): void => {
     const config = fundingConfig();
     if (!deps.isHouse()) {
-      tell('OWNER AWAY', 'This machine only runs while its owner is here to run it. No chips were taken.');
+      tell('OWNER AWAY', `This machine only runs while its owner is here to run it. ${
+        pulled ? 'Your pull was called off.' : 'No chips were taken.'}`);
     } else if (config.ownerId !== myId) {
       tell('NOT RUNNING', 'This machine plays with another player\'s chips, and they aren\'t running it. Press SOURCE in its ⚙️ settings to use yours.');
     } else {
@@ -5851,6 +5864,11 @@ export function createSlotMachineUI(
    *  something does. Asked in the order that saves them steps: no point in
    *  buying chips for a machine nobody runs. */
   const pullStopped = (): boolean => {
+    const operator = slotOperatorState(deps.itemId);
+    if (operator === 'unknown') {
+      tell('RECONNECTING', 'This page is still catching up with the room. Pull again in a moment.');
+      return true;
+    }
     const config = readSlotFundingConfig(deps.itemId);
     if (!config) {
       tell('HOUSE SETUP', 'This machine isn\'t set up yet. Its owner has to sit down at it once.');
@@ -5860,7 +5878,6 @@ export function createSlotMachineUI(
       tell('SHARED OFF', SLOT_FAILURE_HINT['shared-funding-unavailable']);
       return true;
     }
-    const operator = slotOperatorState(deps.itemId);
     if (operator === 'away') {
       tellUnattended();
       return true;
@@ -5894,8 +5911,9 @@ export function createSlotMachineUI(
   const onAnswer = (state: SlotMachineState | null): void => {
     if (activeSlotMachineSessions.get(deps.itemId) !== cabinetSession) return;
     if (!state) {
-      if (slotOperatorState(deps.itemId) === 'away') tellUnattended();
-      else tell('NO ANSWER', 'The machine didn\'t answer, so your pull was called off. No chips were taken.');
+      // (No word on chips: withdrawnSlotPlays.)
+      if (slotOperatorState(deps.itemId) === 'away') tellUnattended(true);
+      else tell('NO ANSWER', 'The machine didn\'t answer, so your pull was called off.');
       return;
     }
     if (state.failure) deps.onHint?.(SLOT_FAILURE_HINT[state.failure]);
@@ -5925,7 +5943,7 @@ export function createSlotMachineUI(
       onAnswer,
     };
     pendingSlotPlays.set(key, pending);
-    pending.watchTimer = window.setInterval(() => watchPendingSlotPlay(key, pending), SLOT_WAIT_CHECK_MS);
+    pending.watchTimer = window.setInterval(() => watchPendingSlotPlay(pending), SLOT_WAIT_CHECK_MS);
     try {
       const [playerCommit, paytableHash] = await Promise.all([
         commitSlotSeed(seed),
@@ -5942,7 +5960,7 @@ export function createSlotMachineUI(
       });
       deps.onMessage?.('WAIT');
     } catch (error) {
-      deletePendingSlotPlay(key);
+      forgetSlotPlay(pending);
       tell('ERROR', 'That pull didn\'t go through. Try again.');
       throw error;
     }
@@ -6227,9 +6245,8 @@ export function createSlotMachineUI(
     },
     unmount(): void {
       if (activeSlotMachineSessions.get(deps.itemId) === cabinetSession) {
-        const key = pendingSlotKey(deps.itemId, myId);
-        const pending = pendingSlotPlays.get(key);
-        if (pending) cancelUnacceptedSlotPlay(key, pending);
+        const pending = pendingSlotPlays.get(pendingSlotKey(deps.itemId, myId));
+        if (pending) withdrawSlotPlay(pending);
         activeSlotMachineSessions.delete(deps.itemId);
       }
       unsubscribe?.();

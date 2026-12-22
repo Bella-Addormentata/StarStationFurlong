@@ -17,7 +17,9 @@ import {
   readChips,
   readSlotFundingConfig,
   readSlotMachineState,
+  readSlotOperatorLease,
   readSlotPlayRequests,
+  readSlotReveal,
   spendChips,
   writeSlotFundingConfig,
   writeSlotMachineState,
@@ -26,7 +28,10 @@ import {
 import { stubDom } from './computedCrapsUiKit';
 import { setSoleCroupierPredicate } from './croupier';
 import { createSlotMachineUI, operateActiveSlotMachine, type DeviceUI } from './devices';
-import { initialSlotMachineState, SLOT_REQUEST_TTL_MS, SLOT_SPIN_MS } from './games/slots';
+import {
+  commitSlotSeed, initialSlotMachineState, SLOT_REQUEST_TTL_MS, SLOT_SPIN_MS,
+  type SlotMachineState, type SlotPlayRequest,
+} from './games/slots';
 import { getPlayerId } from './identity';
 import { leaveSlotMachineRoom, tickSlotMachineRoom } from './slotCroupier';
 
@@ -35,6 +40,7 @@ const OWNER = 'player-Owner';
 const M = 'slot-machine-1';
 const T0 = 1_000_000_000;
 
+let doc: Y.Doc;
 let ui: DeviceUI | null = null;
 /** Whether this page's player owns the room (isHouse). */
 let house = true;
@@ -103,6 +109,21 @@ function ownerRenews(): void {
   writeSlotOperatorLease({ playerId: OWNER, sessionId: 'other-device:tab', expiresAt: Date.now() + 8_000 + renewal });
 }
 
+/** The spin the owner's page puts on the machine when it takes a pull up. */
+function spinFor(request: SlotPlayRequest): SlotMachineState {
+  return {
+    ...initialSlotMachineState(),
+    phase: 'spinning',
+    round: 2,
+    player: request.player,
+    bet: request.bet,
+    requestId: request.requestId,
+    acceptedAt: Date.now(),
+    funding: { mode: 'owner', ownerId: OWNER },
+    fairness: { mode: 'commit-reveal', commits: [request.playerCommit, 'c'.repeat(64)] },
+  };
+}
+
 beforeAll(() => {
   const digest = SubtleCrypto.prototype.digest;
   Object.defineProperty(crypto.subtle, 'digest', {
@@ -128,7 +149,8 @@ beforeEach(() => {
     removeEventListener: () => { keyDown = null; },
   });
   vi.stubGlobal('Element', class {});
-  bindCasinoDoc(new Y.Doc());
+  doc = new Y.Doc();
+  bindCasinoDoc(doc);
   setSoleCroupierPredicate(() => true);
   house = true;
   bets = [];
@@ -316,18 +338,7 @@ describe('a guest', () => {
     ownerElsewhere(10_000);
     sit();
     await pull();
-    const [request] = readSlotPlayRequests(M);
-    writeSlotMachineState(M, {
-      ...initialSlotMachineState(),
-      phase: 'spinning',
-      round: 2,
-      player: ME,
-      bet: request.bet,
-      requestId: request.requestId,
-      acceptedAt: Date.now(),
-      funding: { mode: 'owner', ownerId: OWNER },
-      fairness: { mode: 'commit-reveal', commits: [request.playerCommit, 'c'.repeat(64)] },
-    });
+    writeSlotMachineState(M, spinFor(readSlotPlayRequests(M)[0]));
     clearSlotOperatorLease();
     vi.advanceTimersByTime(SLOT_REQUEST_TTL_MS + 5_000);
     expect(signs).toEqual(['WAIT']); // still the operator's to end
@@ -336,23 +347,71 @@ describe('a guest', () => {
     expect(hints).toEqual(['The spin was called off. Your chips are back.']);
   });
 
-  it('is not held up by a spin whose end it never saw', async () => {
+  it.each([
+    {
+      why: 'nothing more was heard of the owner',
+      callOff: () => {
+        clearSlotOperatorLease();
+        vi.advanceTimersByTime(1_000);
+      },
+      again: ownerRenews,
+    },
+    { why: 'they stood up', callOff: () => ui!.unmount(), again: sit },
+  ])('still plays a pull called off because $why, when the owner had just taken it up', async ({ callOff, again }) => {
     buyInChips(ME, 100);
     ownerElsewhere(10_000);
     sit();
     await pull();
     const [request] = readSlotPlayRequests(M);
-    const spin = {
-      ...initialSlotMachineState(),
-      phase: 'spinning' as const,
-      round: 2,
-      player: ME,
-      bet: request.bet,
-      requestId: request.requestId,
-      acceptedAt: Date.now(),
-      funding: { mode: 'owner' as const, ownerId: OWNER },
-      fairness: { mode: 'commit-reveal' as const, commits: [request.playerCommit, 'c'.repeat(64)] as [string, string] },
-    };
+    callOff();
+    expect(readSlotPlayRequests(M)).toEqual([]);
+    expect(hints.join()).not.toContain('No chips were taken'); // this page can't know that
+    // What the owner's page wrote before then arrives late: its spin gets
+    // the seed it waits for, and ends as any other.
+    writeSlotMachineState(M, spinFor(request));
+    const reveal = readSlotReveal(M, ME)!;
+    expect(reveal).toMatchObject({ requestId: request.requestId, houseCommit: 'c'.repeat(64) });
+    expect(await commitSlotSeed(reveal.seed)).toBe(request.playerCommit);
+    writeSlotMachineState(M, { ...readSlotMachineState(M)!, phase: 'settled', credited: 0 });
+    again();
+    signs = [];
+    await pull();
+    expect(signs).toEqual(['WAIT']);
+  });
+
+  it('waits, and pulls nothing new, while this page holds only part of an update', async () => {
+    buyInChips(ME, 100);
+    ownerElsewhere(10_000);
+    sit();
+    await pull();
+    // Another page renews the lease just after a write this page has yet to
+    // get, and this page gets the renewal first: the lease reads as gone.
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+    const updates: Uint8Array[] = [];
+    other.on('update', (u: Uint8Array) => updates.push(u));
+    other.getMap('elsewhere').set('a', 1);
+    other.getMap('casino').set('slot-operator', { ...readSlotOperatorLease()!, expiresAt: Date.now() + 20_000 });
+    Y.applyUpdate(doc, updates[1]);
+    expect(readSlotOperatorLease()).toBeNull();
+    vi.advanceTimersByTime(5_000);
+    expect(signs).toEqual(['WAIT']);
+    expect(readSlotPlayRequests(M)).toHaveLength(1);
+    await pull();
+    expect(signs).toEqual(['WAIT', 'RECONNECTING']);
+    expect(hints).toEqual([expect.stringContaining('still catching up')]);
+    Y.applyUpdate(doc, updates[0]);
+    vi.advanceTimersByTime(5_000);
+    expect(signs).toEqual(['WAIT', 'RECONNECTING']);
+    expect(readSlotPlayRequests(M)).toHaveLength(1);
+  });
+
+  it('is not held up by a spin whose end it never saw', async () => {
+    buyInChips(ME, 100);
+    ownerElsewhere(10_000);
+    sit();
+    await pull();
+    const spin = spinFor(readSlotPlayRequests(M)[0]);
     writeSlotMachineState(M, spin);
     // The settled state came in the same update as the next player's round.
     writeSlotMachineState(M, { ...spin, round: 4, player: 'player-Bob', requestId: 'req-bob', phase: 'settled', credited: 0 });

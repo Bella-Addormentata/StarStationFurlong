@@ -355,9 +355,11 @@ export function isSlotOperator(now = Date.now()): boolean {
 
 /** Who would answer a pull on a machine now, as far as this page can tell:
  *  a session at work on it, or this page within a few seconds (`ready`); this
- *  page once another device's lease has run out (`starting`: see SPLITS); or
- *  nobody (`away`), so a pull would only wait. */
-export type SlotOperatorState = 'ready' | 'starting' | 'away';
+ *  page once another device's lease has run out (`starting`: see SPLITS);
+ *  nobody (`away`), so a pull would only wait; or it can't tell (`unknown`),
+ *  while the doc holds part of an update, where a lease rewritten in the
+ *  part still to come reads as none (casinoWhole). */
+export type SlotOperatorState = 'ready' | 'starting' | 'away' | 'unknown';
 
 /**
  * That state for one machine, which only a session of its bankroll's owner
@@ -370,6 +372,7 @@ export type SlotOperatorState = 'ready' | 'starting' | 'away';
  */
 export function slotOperatorState(machineId: string, now = Date.now()): SlotOperatorState {
   if (isLeavingRoom()) return 'away';
+  if (!casinoWhole()) return 'unknown';
   if (isEarlierBuildOperatingNow(now)) return 'ready';
   const playerId = getPlayerId();
   const ownerId = readSlotFundingConfig(machineId)?.ownerId;

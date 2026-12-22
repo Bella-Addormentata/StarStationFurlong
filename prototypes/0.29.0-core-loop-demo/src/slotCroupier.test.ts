@@ -485,6 +485,14 @@ describe('a doc holding part of an update', () => {
     expect(readChips(PLAYER)).toBe(100 - BET);
   });
 
+  it("doesn't tell who runs a machine until the rest comes", () => {
+    fund(M1);
+    const rest = partOfAnUpdate();
+    expect(slotOperatorState(M1)).toBe('unknown');
+    Y.applyUpdate(doc, rest);
+    expect(slotOperatorState(M1)).toBe('ready');
+  });
+
   it('tears down no machine whose stake reads as gone there, and refunds the stake once the rest comes', async () => {
     fund(M1);
     await requestSpin(M1);
