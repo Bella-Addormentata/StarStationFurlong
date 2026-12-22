@@ -1,0 +1,151 @@
+/**
+ * 🏗️ What the screens say about the work on a module (moduleBuild.ts): a door
+ * panel shows the steps of the job under way there, or what a new module of
+ * the size picked would take, or another length of this one, and a
+ * construction robot's console what its room is at.
+ * The markup only: the door panel's buttons and gates are docking.ts's, the
+ * console is devices.ts's.
+ *
+ * Pure: pinned by moduleBuildPanel.test.ts.
+ */
+
+import type { DisassemblyCandidate } from './disassembly';
+import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
+import { laborMsFor } from './labor';
+import {
+  MATERIALS, billOf, buildStatusText, busyWith, jobTitle, materialList, percentDone, stepName, totalHours,
+  type BuildStepCost, type LengthBuild, type Materials, type ModuleBuild,
+} from './moduleBuild';
+import { apartSteps, buildSteps, lengthOf, lengthSteps, moduleBill, ringsBill, sizeText } from './moduleSize';
+
+const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+const DONE = '#00e676';
+const SHORT = '#ffb300';
+const FAINT = 'rgba(212,168,75,0.45)';
+
+/** "🔩 24/24 …": each material there is against what it takes, the short ones
+ *  in amber. The icon's words are its tooltip. */
+function materialsHtml(have: Materials, need: Materials): string {
+  return MATERIALS.filter((m) => need[m.kind] > 0).map((m) => {
+    const short = have[m.kind] < need[m.kind];
+    return `<span title="${m.many}" style="white-space:nowrap; color:${short ? SHORT : DONE};">${m.icon} ${Math.min(have[m.kind], need[m.kind])}/${need[m.kind]}</span>`;
+  }).join(' ');
+}
+
+const row = (body: string): string =>
+  `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">${body}</div>`;
+
+function stepRow(b: ModuleBuild, i: number): string {
+  const { step, part } = b.progress;
+  const now = i === step;
+  const color = i < step ? DONE : now ? '#f0c060' : FAINT;
+  const bar = `<span style="flex:0 0 90px; height:5px; border-radius:3px; background:rgba(212,168,75,0.15); overflow:hidden;"><span style="display:block; height:100%; width:${Math.floor((i < step ? 1 : now ? part : 0) * 100)}%; background:${i < step ? DONE : '#d4a84b'};"></span></span>`;
+  return row(`<span style="color:${color}; font-weight:${now ? 800 : 400};">${i < step ? '✓' : now ? '▸' : '·'} ${esc(stepName(b.record.kind, i))}</span>${bar}`);
+}
+
+/** The box a panel shows while a job is under way there. `blocked` is why
+ *  the end of one that is done has to wait, `about` more on the job itself. */
+export function buildBoxHtml(b: ModuleBuild, o: { blocked?: string | null; busyWith?: string; about?: string } = {}): string {
+  const { kind, name, steps, back } = b.record;
+  const materials = back
+    ? `<div style="color:${FAINT};">Comes back to this room at the end: ${materialList(back)}.</div>`
+    : `<div style="display:flex; flex-wrap:wrap; gap:4px 10px;">${materialsHtml(b.have, billOf(steps))}</div>`;
+  return `
+    ${row(`<span style="font-size:11px; color:#f0c060;">🏗️ ${esc(jobTitle(kind, name))}</span><b style="color:#f0c060;">${percentDone(b)}%</b>`)}
+    ${o.about ? `<div style="line-height:1.4;">${esc(o.about)}</div>` : ''}
+    ${steps.map((_, i) => stepRow(b, i)).join('')}
+    <div style="line-height:1.4; color:${b.state === 'working' ? DONE : SHORT};">${esc(buildStatusText(b, o))}</div>
+    ${materials}`;
+}
+
+/** Real minutes `robots` of them take over `steps`. */
+export function minutesFor(steps: readonly BuildStepCost[], robots: number): number {
+  return Math.ceil(laborMsFor(totalHours(steps)) / robots / 60_000);
+}
+
+interface BuildRoom {
+  spare: Materials;
+  robots: readonly string[];
+}
+
+type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'blocked'>;
+
+/** What a job of `steps` takes, and what of it the room has. */
+export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): string {
+  const n = room.robots.length;
+  const crew = n === 0
+    ? `<span style="color:${SHORT};">No construction robot here yet</span>: set a robot's charging dock to <b>Construction</b>, or add one in DEV menu › BUILDING.`
+    : `<span style="color:${DONE};">${n} construction robot${n === 1 ? '' : 's'} here</span>, so about ${minutesFor(steps, n)} min.`;
+  const materials = materialsHtml(room.spare, billOf(steps));
+  return `
+    <div>One robot takes ${minutesFor(steps, 1)} min, four take ${minutesFor(steps, 4)}. ${crew}</div>
+    ${materials && `<div style="display:flex; flex-wrap:wrap; gap:4px 10px;">${materials}</div>
+    <div>You can start before all the materials are here: the robots stop where they run out.</div>`}`;
+}
+
+/** Under START BUILDING: what a module of this size takes. */
+export function buildNeedsHtml(room: BuildRoom, dims: RoomDims): string {
+  return `
+    <div>The diameter is for good: only taking the module apart changes it. Its length can change later, with an end cap off.</div>
+    ${jobNeedsHtml(room, buildSteps(dims))}`;
+}
+
+/** With TAKE APART: what that takes and gives back, or what stands in its way. */
+export function apartNeedsHtml(room: BuildRoom, m: Joined): string {
+  return `
+    <div><b style="color:#f0c060;">🔧 ${esc(m.name)}</b>, ${sizeText(m.dims)}</div>
+    ${m.blocked ? `<div style="color:${SHORT};">It can't be taken apart now: ${esc(m.blocked)}.</div>` : `
+    <div>The robots can take it apart. Its ${materialList(moduleBill(m.dims))} come back to this room, and what is inside goes with it.</div>
+    ${jobNeedsHtml(room, apartSteps(m.dims))}`}`;
+}
+
+const metres = (tiles: number): string => `${tiles * TILE_SIZE} m`;
+
+/** What is done to this module's length, at the end the players call `end`. */
+export function lengthText({ dims, to }: Pick<LengthBuild, 'dims' | 'to'>, end: string): string {
+  return `The cap at ${end} comes off, and the module gets ${metres(lengthOf(to))} long: it was ${metres(lengthOf(dims))}.`;
+}
+
+/** Under THIS MODULE'S LENGTH: what the length picked takes or gives back, or
+ *  what stands in its way. */
+export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild, 'dims' | 'to'>, end: string, blocked: string | null): string {
+  const more = lengthOf(to) - lengthOf(dims);
+  if (more === 0) {
+    return `<div>The robots can take an end cap off, put ${metres(1)} of module in there or take it out, and close it again. The diameter is for good: only taking the whole module apart changes that.</div>`;
+  }
+  return `
+    <div>The cap at ${esc(end)} comes off, ${metres(Math.abs(more))} of module ${more > 0 ? 'goes in' : 'comes out'} there, and the cap goes back on. What hangs on that end or stands against it goes along; the rest of the room stays as it is.</div>
+    ${blocked ? `<div style="color:${SHORT};">That can't be done now: ${esc(blocked)}.</div>` : `
+    ${more < 0 ? `<div>${materialList(ringsBill(dims, to))} come back to this room.</div>` : ''}
+    ${jobNeedsHtml(room, lengthSteps(dims, to))}`}`;
+}
+
+const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;
+
+/** The same on a construction robot's console: each module joined here that
+ *  nothing is being done to, with a TAKE APART of its own (`data-take-apart`).
+ *  `pressed` is the one whose button was pressed once. */
+export function takeApartHtml({ builds, robots }: Pick<BuildRoom, 'robots'> & { builds: readonly ModuleBuild[] }, modules: ReadonlyArray<Joined & { roomId: string }>, pressed: string | null): string {
+  return modules.filter((m) => !builds.some((b) => b.record.roomId === m.roomId)).map((m) => {
+    const sure = pressed === m.roomId;
+    const min = minutesFor(apartSteps(m.dims), Math.max(1, robots.length));
+    const button = `<button data-take-apart="${esc(m.roomId)}" type="button" style="flex-shrink:0; border-radius:6px; border:1px solid #ff8a80; background:rgba(255,138,128,${sure ? 0.25 : 0.08}); color:#ff8a80; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${sure ? 'PRESS AGAIN' : 'TAKE APART'}</button>`;
+    return row(`${line(`🔧 ${esc(m.name)}, ${sizeText(m.dims)}${m.blocked ? `: can't be taken apart now, ${esc(m.blocked)}.` : `, about ${min} min to take apart.${sure ? " It can't be put back afterwards, and what is inside goes with it." : ''}`}`, '#d4a84b')}${m.blocked ? '' : button}`);
+  }).join('');
+}
+
+/** A construction robot's console: each module its room is at work on, and
+ *  which of them this robot is on. */
+export function robotBuildHtml(builds: readonly ModuleBuild[], dockId: string, parked: boolean): string {
+  if (builds.length === 0) {
+    return line("🏗️ Nothing to build here now. Start a module at a free door's computer: this robot joins in by itself, and more robots finish sooner.");
+  }
+  const busy = busyWith(builds);
+  return builds.map((b) => {
+    const on = b.crew.includes(dockId);
+    return `<div style="height:6px; border-radius:3px; background:rgba(212,168,75,0.15); overflow:hidden;">
+        <div style="height:100%; width:${percentDone(b)}%; background:#2fe6a0;"></div></div>
+      ${line(`🏗️ ${esc(jobTitle(b.record.kind, b.record.name))}, ${percentDone(b)}%${on ? ' · this robot is on it' : ''}: ${esc(buildStatusText(b, { busyWith: busy }))}`)}`;
+  }).join('') + (parked ? line('⏸ This robot is parked: ▶ START puts it back to work.', '#ff8a50') : '');
+}

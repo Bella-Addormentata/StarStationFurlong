@@ -1,0 +1,423 @@
+/**
+ * 🎨 The painted steel a module under construction is made of: one picture
+ * with a patch for each kind of surface, after Dorkmo's four pictures
+ * (2026-12-22): grey riveted steel with dark seams and rust, tan insulation,
+ * copper pipes, floor grating. moduleBuildView.ts maps its pieces onto the
+ * patches, so the whole site is one material.
+ *
+ * Painted once, the same on every client (its own seeded noise).
+ */
+
+import * as THREE from 'three';
+
+/** The painted picture's side, pixels. */
+const SIZE = 1024;
+
+/** A patch: left, top, width, height in pixels. */
+type Patch = readonly [number, number, number, number];
+
+/** Every patch keeps clear of its neighbours by this much, so that a small
+ *  picture on screen doesn't bleed one into the next. */
+const GUTTER = 4;
+
+export const PATCHES = {
+  beam: [0, 0, 512, 64],
+  beamSide: [0, 64, 512, 64],
+  beamEnd: [512, 0, 64, 64],
+  steel: [576, 0, 64, 64],
+  dark: [640, 0, 64, 64],
+  bolt: [704, 0, 64, 64],
+  copper: [768, 0, 256, 32],
+  greyPipe: [768, 32, 256, 32],
+  red: [768, 64, 128, 32],
+  black: [768, 96, 128, 32],
+  bellows: [512, 64, 256, 64],
+  plate: [0, 128, 256, 256],
+  plateVent: [256, 128, 256, 256],
+  wide: [512, 128, 512, 256],
+  widePatched: [0, 384, 512, 256],
+  tan0: [512, 384, 256, 256],
+  tan1: [768, 384, 256, 256],
+  grate: [0, 640, 256, 256],
+  inside: [256, 640, 256, 256],
+  door: [512, 640, 192, 288],
+  gauges: [704, 640, 256, 192],
+  hatch: [704, 832, 192, 192],
+  screens: [896, 832, 128, 192],
+  vent: [0, 896, 128, 128],
+} as const satisfies Record<string, Patch>;
+
+export type PatchName = keyof typeof PATCHES;
+
+/** Where (u, v), each 0 to 1 over a patch from its bottom left, is in the
+ *  whole picture. */
+export function onPatch(name: PatchName, u: number, v: number): [number, number] {
+  const [x, y, w, h] = PATCHES[name];
+  return [
+    (x + GUTTER / 2 + u * (w - GUTTER)) / SIZE,
+    1 - (y + GUTTER / 2 + (1 - v) * (h - GUTTER)) / SIZE,
+  ];
+}
+
+const INK = '#1b222a';
+const STEEL = '#8d979e';
+const STEEL_LIGHT = '#a8b2b8';
+const STEEL_DARK = '#65717a';
+const GROOVE = '#46515a';
+const RUST = ['#a35f37', '#8c4d2b', '#b9774a'];
+
+/** Small repeatable noise (mulberry32). */
+function noise(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+type Ctx = CanvasRenderingContext2D;
+
+/** A steel surface: flat grey with a few lighter and darker brush marks. */
+function steel(ctx: Ctx, [x, y, w, h]: Patch, rnd: () => number, base = STEEL): void {
+  ctx.fillStyle = base;
+  ctx.fillRect(x, y, w, h);
+  const marks = Math.round((w * h) / 900);
+  for (let i = 0; i < marks; i++) {
+    ctx.globalAlpha = 0.16 + rnd() * 0.2;
+    ctx.fillStyle = rnd() < 0.55 ? STEEL_LIGHT : STEEL_DARK;
+    const mw = 6 + rnd() * w * 0.16;
+    ctx.fillRect(x + rnd() * (w - mw), y + rnd() * h, mw, 2 + rnd() * h * 0.05);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Rust: a ragged patch, running down in streaks on a plate. */
+function rust(ctx: Ctx, [x, y, w, h]: Patch, rnd: () => number, spots: number, streaks: boolean): void {
+  for (let i = 0; i < spots; i++) {
+    const wide = 14 + rnd() * 34;
+    const cx = x + 8 + rnd() * (w - wide - 16);
+    const cy = y + 8 + rnd() * h * 0.7;
+    ctx.fillStyle = RUST[Math.floor(rnd() * RUST.length)];
+    for (let k = 0; k < 9; k++) {
+      ctx.globalAlpha = 0.22 + rnd() * 0.4;
+      const bw = 3 + rnd() * wide * 0.35;
+      const bx = cx + rnd() * (wide - bw);
+      const down = streaks ? 6 + rnd() * 40 : 4 + rnd() * h * 0.35;
+      const by = cy + rnd() * 6;
+      ctx.fillRect(bx, by, bw, Math.min(down, y + h - by - 6));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function outline(ctx: Ctx, [x, y, w, h]: Patch, thick: number, color = INK): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = thick;
+  ctx.strokeRect(x + thick / 2, y + thick / 2, w - thick, h - thick);
+}
+
+function rivet(ctx: Ctx, x: number, y: number, r: number): void {
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = STEEL_LIGHT;
+  ctx.beginPath();
+  ctx.arc(x - r * 0.12, y - r * 0.12, r * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Rivets round the edge of a plate. */
+function rivets(ctx: Ctx, [x, y, w, h]: Patch, across: number, up: number, inset: number, r: number): void {
+  for (let i = 0; i < across; i++) {
+    const px = x + inset + (i * (w - 2 * inset)) / (across - 1);
+    rivet(ctx, px, y + inset, r);
+    rivet(ctx, px, y + h - inset, r);
+  }
+  for (let i = 1; i < up - 1; i++) {
+    const py = y + inset + (i * (h - 2 * inset)) / (up - 1);
+    rivet(ctx, x + inset, py, r);
+    rivet(ctx, x + w - inset, py, r);
+  }
+}
+
+function panel(ctx: Ctx, p: Patch, fill: string, thick = 4): void {
+  ctx.fillStyle = fill;
+  ctx.fillRect(...p);
+  outline(ctx, p, thick);
+}
+
+/** A round porthole or knob. */
+function disc(ctx: Ctx, x: number, y: number, r: number, fill: string, ink = 4): void {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = ink;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+}
+
+function paint(ctx: Ctx): void {
+  const rnd = noise(20261222);
+  const p = PATCHES;
+
+  // Beams: rivets at the ends, a sunk web along the sides.
+  for (const [patch, web] of [[p.beam, false], [p.beamSide, true]] as const) {
+    const [x, y, w, h] = patch;
+    steel(ctx, patch, rnd, web ? STEEL_DARK : STEEL_LIGHT);
+    rust(ctx, patch, rnd, 5, false);
+    if (web) {
+      ctx.fillStyle = GROOVE;
+      ctx.fillRect(x + 54, y + 18, w - 108, h - 36);
+      outline(ctx, [x + 54, y + 18, w - 108, h - 36], 4);
+    } else {
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#c4cccf';
+      ctx.fillRect(x, y + 8, w, 6);
+      ctx.globalAlpha = 1;
+    }
+    outline(ctx, patch, 7);
+    ctx.fillStyle = INK;
+    for (const cut of [44, w - 47]) ctx.fillRect(x + cut, y, 3, h);
+    for (const at of [22, w - 22]) {
+      rivet(ctx, x + at, y + 20, 7);
+      rivet(ctx, x + at, y + h - 20, 7);
+    }
+  }
+  // Its end: a hollow square.
+  steel(ctx, p.beamEnd, rnd, STEEL_LIGHT);
+  ctx.fillStyle = '#12171c';
+  ctx.fillRect(p.beamEnd[0] + 17, p.beamEnd[1] + 17, 30, 30);
+  outline(ctx, p.beamEnd, 6);
+
+  steel(ctx, p.steel, rnd);
+  steel(ctx, p.dark, rnd, '#39434c');
+  steel(ctx, p.bolt, rnd, STEEL_LIGHT);
+  ctx.fillStyle = INK;
+  ctx.fillRect(p.bolt[0], p.bolt[1], 64, 6);
+  ctx.fillRect(p.bolt[0], p.bolt[1] + 58, 64, 6);
+  rivet(ctx, p.bolt[0] + 32, p.bolt[1] + 32, 10);
+
+  // Pipes and cables: a dark edge, a shine along the top.
+  const tube = ([x, y, w, h]: Patch, dark: string, mid: string, shine: string, clamps: number) => {
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, dark);
+    g.addColorStop(0.3, mid);
+    g.addColorStop(0.45, shine);
+    g.addColorStop(0.6, mid);
+    g.addColorStop(1, dark);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < clamps; i++) {
+      const cx = x + ((i + 0.5) * w) / clamps;
+      ctx.fillStyle = INK;
+      ctx.fillRect(cx - 7, y, 14, h);
+      ctx.fillStyle = STEEL_LIGHT;
+      ctx.fillRect(cx - 4, y, 8, h);
+    }
+  };
+  tube(p.copper, '#6b3218', '#b9653a', '#e7996a', 2);
+  tube(p.greyPipe, '#434d55', '#8d979e', '#c3cbcf', 2);
+  tube(p.red, '#5d2412', '#a5502c', '#c9703f', 0);
+  tube(p.black, '#14191e', '#39424a', '#59646d', 0);
+  // Bellows: dark ribs, one of them copper.
+  {
+    const [x, y, w, h] = p.bellows;
+    for (let i = 0; i < 8; i++) {
+      const g = ctx.createLinearGradient(0, y + (i * h) / 8, 0, y + ((i + 1) * h) / 8);
+      g.addColorStop(0, '#14181c');
+      g.addColorStop(0.5, i === 5 ? '#a5602f' : '#59626a');
+      g.addColorStop(1, '#14181c');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y + (i * h) / 8, w, h / 8);
+    }
+  }
+
+  // Hull plates, single and double, with rust running down them.
+  for (const [patch, spots, across] of [[p.plate, 2, 5], [p.plateVent, 2, 5], [p.wide, 3, 9], [p.widePatched, 3, 9]] as const) {
+    const [x, y, w, h] = patch;
+    steel(ctx, patch, rnd, across === 5 ? STEEL : '#96a0a6');
+    rust(ctx, patch, rnd, spots, true);
+    if (patch === p.wide) {
+      ctx.fillStyle = INK;
+      ctx.fillRect(x + w / 2 - 2, y, 4, h);
+    }
+    if (patch === p.plateVent) {
+      const vent: Patch = [x + 150, y + 60, 70, 84];
+      panel(ctx, vent, STEEL_DARK);
+      ctx.fillStyle = INK;
+      for (let k = 0; k < 4; k++) ctx.fillRect(vent[0] + 12, vent[1] + 14 + k * 17, 46, 7);
+    }
+    if (patch === p.widePatched) {
+      const patchOn: Patch = [x + 300, y + 70, 130, 96];
+      panel(ctx, patchOn, STEEL_LIGHT);
+      rivets(ctx, patchOn, 3, 2, 15, 6);
+    }
+    outline(ctx, patch, 7);
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = '#ccd3d6';
+    ctx.fillRect(x + 9, y + 9, w - 18, 4);
+    ctx.globalAlpha = 1;
+    rivets(ctx, patch, across, 5, 24, 7);
+  }
+
+  // Insulation: tan, creased and torn-edged.
+  [p.tan0, p.tan1].forEach((patch) => {
+    const [x, y, w, h] = patch;
+    ctx.fillStyle = '#c0934f';
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 60; i++) {
+      ctx.globalAlpha = 0.25 + rnd() * 0.3;
+      ctx.fillStyle = rnd() < 0.5 ? '#dcb673' : '#94692f';
+      const r = 8 + rnd() * 26;
+      ctx.beginPath();
+      ctx.ellipse(x + r + rnd() * (w - 2 * r), y + r + rnd() * (h - 2 * r), r, r * (0.25 + rnd() * 0.4), rnd() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = '#6f4d22';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 9; i++) {
+      let px = x + rnd() * w;
+      let py = y + rnd() * h;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let k = 0; k < 3; k++) {
+        px = Math.min(x + w - 4, Math.max(x + 4, px + (rnd() - 0.5) * 70));
+        py = Math.min(y + h - 4, Math.max(y + 4, py + (rnd() - 0.5) * 50));
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    outline(ctx, patch, 6, '#4a3417');
+  });
+
+  // Floor grating: a frame and bars, and nothing between them.
+  {
+    const [x, y, w, h] = p.grate;
+    ctx.clearRect(x, y, w, h);
+    ctx.fillStyle = '#79848b';
+    const cols = 12;
+    const rows = 9;
+    for (let i = 0; i <= cols; i++) ctx.fillRect(x + (i * (w - 7)) / cols, y, 7, h);
+    for (let i = 0; i <= rows; i++) ctx.fillRect(x, y + (i * (h - 8)) / rows, w, 8);
+    outline(ctx, p.grate, 16, STEEL_LIGHT);
+    outline(ctx, p.grate, 5);
+    outline(ctx, [x + 14, y + 14, w - 28, h - 28], 3);
+  }
+
+  // The side door, with its porthole and handle.
+  {
+    const [x, y, w, h] = p.door;
+    steel(ctx, p.door, rnd, STEEL_LIGHT);
+    outline(ctx, p.door, 7);
+    const leaf: Patch = [x + 24, y + 24, w - 48, h - 40];
+    steel(ctx, leaf, rnd);
+    rust(ctx, [leaf[0], leaf[1] + leaf[3] * 0.6, leaf[2], leaf[3] * 0.4], rnd, 3, true);
+    outline(ctx, leaf, 6);
+    ctx.fillStyle = INK;
+    ctx.fillRect(x + w / 2 - 2, leaf[1], 4, leaf[3]);
+    disc(ctx, x + w / 2 - 14, y + 92, 33, STEEL_LIGHT, 5);
+    disc(ctx, x + w / 2 - 14, y + 92, 21, '#4fa3c4', 4);
+    ctx.fillStyle = '#c9ecf6';
+    ctx.fillRect(x + w / 2 - 26, y + 80, 9, 16);
+    panel(ctx, [x + w - 58, y + 130, 14, 34], STEEL_DARK, 3);
+  }
+
+  // Inside: panelled walls, with a pipe tray along the bottom.
+  {
+    const [x, y, w, h] = p.inside;
+    steel(ctx, p.inside, rnd, '#566169');
+    for (const [px, py, pw, ph] of [[14, 14, 110, 100], [136, 14, 106, 46], [136, 72, 106, 42], [14, 128, 228, 60]]) {
+      steel(ctx, [x + px, y + py, pw, ph], rnd, '#5f6b73');
+      outline(ctx, [x + px, y + py, pw, ph], 3, '#262e36');
+    }
+    ctx.fillStyle = '#7a4a2c';
+    ctx.fillRect(x, y + 206, w, 14);
+    ctx.fillStyle = '#434d55';
+    ctx.fillRect(x, y + 226, w, 12);
+    ctx.fillStyle = '#5fd38a';
+    ctx.fillRect(x + 150, y + 26, 16, 10);
+    ctx.fillStyle = '#d98b3f';
+    ctx.fillRect(x + 174, y + 26, 10, 10);
+    outline(ctx, [x, y, w, h], 4);
+  }
+
+  // An equipment box's face: a gauge glass, a plate and a label.
+  {
+    const [x, y] = p.gauges;
+    steel(ctx, p.gauges, rnd, STEEL_LIGHT);
+    rust(ctx, p.gauges, rnd, 2, true);
+    outline(ctx, p.gauges, 7);
+    rivets(ctx, p.gauges, 3, 2, 20, 6);
+    panel(ctx, [x + 44, y + 52, 74, 78], STEEL_DARK, 5);
+    panel(ctx, [x + 56, y + 64, 50, 54], '#b9ced6', 4);
+    ctx.fillStyle = '#e7f4f8';
+    ctx.fillRect(x + 62, y + 70, 12, 26);
+    panel(ctx, [x + 150, y + 104, 70, 34], '#c08a4c', 4);
+    ctx.fillStyle = '#5a3a18';
+    for (let k = 0; k < 3; k++) ctx.fillRect(x + 160, y + 112 + k * 8, 44, 3);
+    ctx.save();
+    ctx.translate(x + 184, y + 68);
+    ctx.rotate(Math.PI / 4);
+    panel(ctx, [-15, -15, 30, 30], '#c96a43', 4);
+    ctx.restore();
+  }
+  // A cover plate, small screens, a vent.
+  steel(ctx, p.hatch, rnd, STEEL_LIGHT);
+  rust(ctx, p.hatch, rnd, 2, true);
+  outline(ctx, p.hatch, 7);
+  rivets(ctx, p.hatch, 2, 2, 24, 8);
+  steel(ctx, p.screens, rnd, STEEL_LIGHT);
+  outline(ctx, p.screens, 6);
+  panel(ctx, [p.screens[0] + 26, p.screens[1] + 24, 76, 70], '#6fd0e6', 5);
+  panel(ctx, [p.screens[0] + 26, p.screens[1] + 108, 76, 40], '#d07a3a', 5);
+  rivet(ctx, p.screens[0] + 40, p.screens[1] + 168, 6);
+  rivet(ctx, p.screens[0] + 88, p.screens[1] + 168, 6);
+  steel(ctx, p.vent, rnd, STEEL);
+  outline(ctx, p.vent, 6);
+  ctx.fillStyle = INK;
+  for (let k = 0; k < 4; k++) ctx.fillRect(p.vent[0] + 22, p.vent[1] + 24 + k * 22, 84, 10);
+}
+
+let picture: THREE.CanvasTexture | null = null;
+
+/** The painted picture, made on first use; null without a page to paint on
+ *  (the tests). */
+export function buildPicture(): THREE.Texture | null {
+  if (picture || typeof document === 'undefined') return picture;
+  const cv = document.createElement('canvas');
+  cv.width = SIZE;
+  cv.height = SIZE;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  paint(ctx);
+  picture = new THREE.CanvasTexture(cv);
+  picture.colorSpace = THREE.SRGBColorSpace;
+  picture.anisotropy = 8;
+  return picture;
+}
+
+let halo: THREE.CanvasTexture | null = null;
+
+/** A soft round light, for the welding arcs. */
+export function haloPicture(): THREE.Texture | null {
+  if (halo || typeof document === 'undefined') return halo;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 64;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.18, 'rgba(255,255,255,0.75)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.16)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  halo = new THREE.CanvasTexture(cv);
+  return halo;
+}

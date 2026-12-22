@@ -67,23 +67,17 @@ import {
 import type { TablePull } from "./computedRobot";
 import { spawnFixedBubble } from "./chatBubbles";
 import { speakRobotLine } from "./robotVoice";
-import {
-  finishDisassemblyJob, raiseDisassemblyLabor, readDisassemblyJobs, readDisassemblyJobsIfComplete, readRobotConfig, subscribeRobot,
-} from "./robotDoc";
+import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
+import { stillJoined } from "./disassemblyDoc";
 import {
-  disassemblyCandidates,
-  doorsJoinedTo,
-  jobAnnouncement,
-  jobDueAt,
-  jobFraction,
-  laborHoursFor,
-  removalBlocker,
-  type CandidateInput,
-  type DisassemblyCandidate,
-  type DisassemblyJob,
-  type JobAnnouncement,
-} from "./disassembly";
+  buildAnnouncement, isDoorBuild, isLengthBuild, jobIdOf, percentDone,
+  type BuildAnnouncement, type DoorBuild, type LengthBuild, type ModuleBuild,
+} from "./moduleBuild";
+import { doorsHeld, readRoomBuilds } from "./moduleBuildDoc";
+import { ModuleBuildView, moduleSite } from "./moduleBuildView";
+import { LENGTH_STEPS, LengthView } from "./moduleLengthView";
+import { metresLonger } from "./moduleSize";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
@@ -107,6 +101,7 @@ import {
   bridgeDeckY,
   floorCutOutlines,
   isFloorCutKind,
+  isRoomSizedKind,
   rotXZ,
   type Rot,
 } from "./furniture";
@@ -134,19 +129,17 @@ import { subscribeFurniture, readAllFurniture, layoutKeeps, layoutRemoved, layou
 import {
   subscribeDoors,
   readAllDoors,
-  readAllDoorsIfComplete,
   writeDoorPairing,
   readPhysicalDoors,
   deleteDoorPairing,
   reapOrphanPairings,
-  transactDoorWrites,
-  writeDoorTombstone,
   type DoorRecord,
 } from "./doorsDoc";
-import { roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls } from "./floorPlanDoc";
+import { TILE_SIZE, lateralBefore, roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls, readRoomDims, takeRoomShift } from "./floorPlanDoc";
+import { movedSpot } from "./roomShift";
 import { cupolaFloorOutline, floorGridLines } from "./cupola";
 import { reposeDoorTargets } from "./doors";
-import { roomIdFromSeed, atlasLayout, readAtlas, dismantleInAtlas, isDismantled, sharedRoomsNaming } from "./stationAtlas";
+import { roomIdFromSeed, atlasLayout, moduleOnDoor, readAtlas, isDismantled, tubeAnchor } from "./stationAtlas";
 // 🛰️ A helm bolted into a station flies the STATION (station keeping).
 import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
@@ -159,7 +152,7 @@ import { currentRoomId, currentStation } from "./stations";
 import type { AtlasDoor } from "./stationAtlas";
 // 🚪 The arrival-door choice is pure and tested (doorMatch.test.ts).
 import {
-  chooseArrivalDoor, doorBeingCrossed, inwardFirstPersonYaw,
+  chooseArrivalDoor, doorBeingCrossed, inwardFirstPersonYaw, moduleHalves,
   type ArrivalDoor, type CrossingDoor,
 } from "./doorMatch";
 import type { FurnitureRecord } from "./furnitureDoc";
@@ -294,7 +287,7 @@ import { cashierGearCard, createCashierUI } from "./cashierSession";
 import type { CashierScreenHandle } from "./cashierScreen";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
-import { roomEdit, canEditRoom, holdsRoomDeed } from "./editMode";
+import { roomEdit, canEditRoom } from "./editMode";
 import { showHint } from "./hud";
 // 🎉 Party props: the focused panels and the doc the moment lives in.
 import {
@@ -332,7 +325,9 @@ export interface PeerDressParts {
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
   phone?: boolean;
 }
-import { buildOctagonHull, buildOctagonShell } from "./octagonHull";
+import { buildOctagonHull } from "./octagonHull";
+import { atlasHulls, mountedGroup, ownModule } from "./platedHull";
+import { ROT_WALL, exteriorItems } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
   readAllWindowLayout,
@@ -421,22 +416,15 @@ interface RemoteAvatar {
 const OCTAGON_HULL =
   new URLSearchParams(window.location.search).get("octagon") !== "0";
 
-/** 🧭 A neighbour door's tube anchor from its gossiped geometry — undefined
- *  falls back to the id-based pose (old gossip without wall data). Anchoring a
- *  NEIGHBOUR's tube by id would pose it from the CURRENT room's snapshot while
- *  atlasLayout places the module from harvested geometry — the tube would
- *  detach from the module it connects. */
-function doorAnchor(door: {
-  wall?: DoorWall;
-  lateral?: number;
-}): { wall: DoorWall; lateral: number } | undefined {
-  return door.wall !== undefined
-    ? { wall: door.wall, lateral: door.lateral ?? 0 }
-    : undefined;
-}
-
 // 🚪 #91: "the wall physically facing a given wall" now lives in
 // doorMatch.oppositeWallOf, beside the arrival chooser that is its only user.
+
+/** Where a robot stands for its work, and the way it faces. */
+interface RobotPost {
+  x: number;
+  z: number;
+  faceAngle: number;
+}
 
 export class World {
   private scene: THREE.Scene;
@@ -482,9 +470,23 @@ export class World {
    *  countdown (s) to the next reading of the timetable. */
   private pilotSpeech = new Map<string, PilotSpeech>();
   private pilotTimer = 0;
-  /** 🔧 The job, and the last tenth of it, each Disassemble robot
-   *  announced (local, like the captain's lines). */
-  private disassemblySaid = new Map<string, JobAnnouncement>();
+  /** 🏗️ What the robots are at here, by door, as last read (refreshBuilds);
+   *  🔧 the modules of those that have begun to come apart; how many
+   *  construction robots the room has; and the drawing of each module worked
+   *  on, at the end of its door's tube. */
+  private builds = new Map<string, ModuleBuild<DoorBuild>>();
+  private openedUp: ReadonlySet<string> = new Set();
+  private buildRobots = 0;
+  private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; footprint: XZPoint[]; opacity: number }>();
+  /** ↔️ This module's own change of length, as last read; its drawing, once
+   *  the end cap is coming off, with the equipment and the doors that go with
+   *  the cap; and the job the robots have yet to say is done. */
+  private lengthJob: ModuleBuild<LengthBuild> | null = null;
+  private lengthSite: { view: LengthView; key: string; footprint: XZPoint[]; opacity: number; gear: string[]; doors: ReadonlySet<string> } | null = null;
+  private lengthKnown: LengthBuild | null = null;
+  /** What those robots last said, and the builds they last knew of. */
+  private buildSaid: BuildAnnouncement | undefined;
+  private buildsKnown = new Map<string, ModuleBuild<DoorBuild>>();
   /** 🤖 #77B croupier: wall-clock ms of the last operator heartbeat write, and
    *  the last narration beat spoken per table (edge-detect one bubble per beat). */
   private croupierLastBeatAt = 0;
@@ -511,8 +513,14 @@ export class World {
   /** 🚪 #159: what the live hull's door apertures were cut from (see
    *  hullDoorSignature) — lets a refresh skip an identical rebuild. */
   private octagonHullDoorSig = "";
-  /** 🔭 cupolaSignature() when reconcileCupola last re-cut the room. */
-  private cupolaSig = "";
+  /** 📐 shapeSignature() when reconcileRoomShape last followed the room, and
+   *  the size the platform stands at. */
+  private shapeSig = "";
+  private builtHalf: RoomHalf = { halfX: 6, halfZ: 6 };
+  /** 📐 followRoomShift gave the room new numbers, and what is worked out from
+   *  them is still to follow, even in a room of the same size: two changes can
+   *  be heard of at once. */
+  private measureMoved = false;
   /** 🚪 #159: the apertures may be stale — the docking system said a frame
    *  moved or vanished, or a door began to open or finished closing
    *  (onDoorApertureChange). Settled once per frame in update(), so a join
@@ -596,8 +604,6 @@ export class World {
   private shellOpacity = new Map<string, number>();
   /** 🏙️ Scratch box for a tube's footprint (one per frame per tube). */
   private readonly vestibuleBox = new THREE.Box3();
-  /** First-person resting opacity of the neighbour shells (out a window). */
-  private static readonly FP_SHELL_OPACITY = 0.85;
   /** 🏙️ How fast something fades AWAY in the iso room view (per second);
    *  coming in uses the faster 6. Slow enough that the near side is seen to
    *  fade after the entry reveal. */
@@ -610,6 +616,8 @@ export class World {
   }> = [];
   /** One group per furniture item, keyed by item id (selection/movement — E2+). */
   public furnitureGroups: Map<string, THREE.Group> = new Map();
+  /** The room's first furniture is drawn (a room may hold none later). */
+  private furnitureBuilt = false;
   /** Live wall-computer screens, keyed by item id (M1 — driven at ~1 Hz). */
   private wallScreens: Map<string, WallScreenHandle> = new Map();
   /** Accumulator for the 1 Hz wall-screen status redraw. */
@@ -709,6 +717,8 @@ export class World {
   private particleGeo: THREE.BufferGeometry | null = null;
   private particlePositions: Float32Array | null = null;
   private particleMat: THREE.PointsMaterial | null = null;
+  /** The cool light along the -x wall. */
+  private wallFill: THREE.PointLight | null = null;
   // ── 💦 One-shot splash bursts (pool water entry) ──────────────────────────
   private splashes: Array<{
     points: THREE.Points;
@@ -944,8 +954,7 @@ export class World {
     // + shell derive from these. Default 2×2 room ⇒ {6,6} ⇒ 12×12, reproducing
     // every legacy literal below bit-for-bit.
     const { halfX, halfZ } = roomHalfExtents();
-    const platformW = 2 * halfX,
-      platformD = 2 * halfZ;
+    this.builtHalf = { halfX, halfZ };
 
     // Floor - warm light oak herringbone wood (solid, minus any pool holes)
     const floorGeometry = this.makeFloorGeometry();
@@ -1020,9 +1029,6 @@ export class World {
       const tex = new THREE.CanvasTexture(cv);
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
-      // Scale the repeat with the plane so plank size stays constant in world
-      // space (3.5 over 12 m for the default room; bigger rooms tile more).
-      tex.repeat.set((3.5 * platformW) / 12, (3.5 * platformD) / 12);
       // Point (nearest-neighbour) sampling — preserves sharp pixel edges when
       // the low-res framebuffer is scaled up by the pixelation pass.
       tex.minFilter = THREE.NearestFilter;
@@ -1043,6 +1049,7 @@ export class World {
     this.platformFloor = new THREE.Mesh(floorGeometry, floorMaterial);
     this.platformFloor.rotation.x = -Math.PI / 2;
     this.platformGroup.add(this.platformFloor);
+    this.applyFloorLook();
 
     // 🛑📐 #80: pool-hole cutter — exposed for testing + a demo hole under
     // `?octagon=1&hole=1` (the floor is solid otherwise). The pool furniture /
@@ -1070,13 +1077,11 @@ export class World {
     // ── Click-navigation plane ────────────────────────────────────────────────
     // Invisible horizontal plane covering the walkable floor used as the
     // raycast hit target for point-and-click navigation.
-    const clickGeo = new THREE.PlaneGeometry(platformW, platformD);
-    clickGeo.rotateX(-Math.PI / 2);
     const clickMat = new THREE.MeshBasicMaterial({
       visible: false,
       side: THREE.DoubleSide,
     });
-    this.clickPlane = new THREE.Mesh(clickGeo, clickMat);
+    this.clickPlane = new THREE.Mesh(this.makeClickGeometry(), clickMat);
     this.clickPlane.position.y = 0.005; // just above the floor
     this.clickPlane.userData = { isTile: true };
     this.platformGroup.add(this.clickPlane);
@@ -1453,7 +1458,7 @@ export class World {
 
   /**
    * 🛑🛰️ #80 S5: build the STATION AS SEEN FROM INSIDE — every neighbour module
-   * the atlas knows, as a translucent octagon SHELL posed in world space around
+   * the atlas knows, as its hull (platedHull.ts) posed in world space around
    * the current room (which sits at the platform origin), plus the neighbour↔
    * neighbour connector tubes. The update() gate shows this ONLY in first person,
    * so looking OUT a window shows the real station laid out beyond the glass
@@ -1473,6 +1478,7 @@ export class World {
     // exteriorView compose (do not negate rotY / swap sin signs — that mirrors
     // the whole ring). maxHops 8 = the full station, not a one-window peek.
     const poses = atlasLayout(currentRoomId, 8);
+    const hullOf = atlasHulls();
     const g = new THREE.Group();
     g.name = "fpNeighbourShells";
     for (const pose of poses) {
@@ -1484,21 +1490,16 @@ export class World {
       // from inside your own room, so it must never become a click target.
       // 🏙️ hops + footprint: the iso room view shows the adjacent modules
       // (hops 1), solid unless they stand between the camera and the room.
-      const half = { halfX: nd.cols * 3, halfZ: nd.rows * 3 };
+      // 🔭 With its cupola end walls, when gossiped; updateNeighbourShells
+      // sets each module's opacity per view (solid out a first-person window,
+      // solid or gone in iso).
+      const shell = hullOf(pose);
       mod.userData = {
         isFpNeighbour: true,
         roomId: pose.roomId,
         hops: pose.hops,
-        footprint: poseFootprint(pose, half),
+        footprint: poseFootprint(pose, { halfX: nd.cols * 3, halfZ: nd.rows * 3 }),
       };
-      // Built solid; updateNeighbourShells sets each module's opacity per
-      // view (translucent out a first-person window, solid or gone in iso).
-      const shell = buildOctagonShell(
-        half,
-        {},
-        {},
-        pose.cupola ?? null, // 🔭 its cupola end walls, when gossiped
-      );
       this.disableFog(shell.group); // stay crisp at station distances
       World.noteBaseOpacity(shell.group);
       mod.add(shell.group);
@@ -1535,8 +1536,8 @@ export class World {
         drawnEdges.add(key);
         const chain =
           door.segments && door.segments.length > 0
-            ? buildConnectorChain(doorId, door.segments, doorAnchor(door))
-            : buildVestibule(doorId, doorAnchor(door));
+            ? buildConnectorChain(doorId, door.segments, tubeAnchor(entry, door))
+            : buildVestibule(doorId, tubeAnchor(entry, door));
         // Pure BACKDROP: strip every interactive flag. `isConnectorChain` is
         // what the bend editor keys on; `isVestibule` + `doorId` are what the
         // level-2 vestibule-click handler collects (scene.traverse) then
@@ -1614,12 +1615,12 @@ export class World {
 
   /**
    * 🏙️ Drive the neighbour shells for the view (owner request). Out a
-   * first-person window: every module the atlas knows, translucent, with the
-   * tubes between them. In the iso room view: only the ADJACENT modules
-   * (hops 1), solid when they sit behind or beside the room, faded away when
-   * they stand between the camera and the room, except while the room-entry
-   * reveal holds everything solid. Hidden in the exterior views (which draw
-   * their own), during the morph and in hull edit.
+   * first-person window: every module the atlas knows, with the tubes between
+   * them. In the iso room view: only the ADJACENT modules (hops 1), solid when
+   * they sit behind or beside the room, faded away when they stand between the
+   * camera and the room, except while the room-entry reveal holds everything
+   * solid. Hidden in the exterior views (which draw their own), during the
+   * morph and in hull edit.
    */
   private updateNeighbourShells(
     deltaTime: number,
@@ -1648,8 +1649,13 @@ export class World {
         continue;
       }
       if (!ud.isFpNeighbour || !ud.roomId) continue;
+      if (this.openedUp.has(ud.roomId)) {
+        // 🔧 Its drawing shows what is left of it (updateBuildSites).
+        if (child.visible) World.setShellOpacity(child, 0);
+        continue;
+      }
       let target: number;
-      if (!iso) target = World.FP_SHELL_OPACITY;
+      if (!iso) target = 1;
       else if (ud.hops !== 1 || !ud.footprint) target = 0;
       else {
         target = isoModuleTarget({
@@ -1737,7 +1743,7 @@ export class World {
       const geo = drawable.geometry as THREE.BufferGeometry | undefined;
       if (geo && !seen.has(geo)) {
         seen.add(geo);
-        geo.dispose();
+        if (!geo.userData.sharedCache) geo.dispose(); // a hull's (platedHull.ts)
       }
       const matField = drawable.material as
         | THREE.Material
@@ -1889,43 +1895,154 @@ export class World {
    * rebuild re-reads collectWindowOpenings so holes + glass follow the doc.
    */
   private reconcileWindowLayout(): void {
+    this.followRoomShift();
     if (!OCTAGON_HULL || !this.octagonHull) return;
     // Rebuilds hull holes + glass, the click-boxes, AND a live edit session's
     // window raycast index (addOctagonHull does all three).
     this.addOctagonHull();
   }
 
-  /** 🔭 What the cupola rendering depends on: the stored walls and the room
-   *  size it is resolved against. */
-  private cupolaSignature(): string {
+  /** 📐 The room's shape: its size, and the walls that are cupolas. */
+  private shapeSignature(): string {
     return JSON.stringify([roomHalfExtents(), readCupolaWalls()]);
   }
 
   /**
-   * 🔭 Follow the floorPlan `cupola` setting: a change (the owner set or
-   * cleared it, here or on another client) re-cuts the hull, the floor's
-   * corners and the walkable grid. Called on every floorPlan change, so it
-   * bails when the cupola signature is unchanged.
+   * 📐 This module was made longer or shorter at one end: the room is measured
+   * from another middle, and nothing in it has moved for that. All that is on
+   * the screen takes its new numbers at once, so nobody is put off a seat or
+   * a computer. Whichever listener hears of the change first comes here, and
+   * the rest finds the work done. The pieces that went with the end cap are
+   * then somewhere else than the layout says, and move like any others.
    */
-  public reconcileCupola(): void {
-    const sig = this.cupolaSignature();
-    if (sig === this.cupolaSig) return;
-    this.cupolaSig = sig;
-    rebakeWalkableGrid();
-    this.player.onWalkShapeChanged(); // out of a glass corner; replan the walk
-    if (this.platformFloor) {
-      const old = this.platformFloor.geometry;
-      this.platformFloor.geometry = this.makeFloorGeometry();
-      old.dispose();
+  public followRoomShift(): void {
+    const by = takeRoomShift();
+    if (!by) return;
+    this.measureMoved = true;
+    const move = ({ position }: THREE.Object3D) => {
+      position.x += by.x;
+      position.z += by.z;
+    };
+    const editing = roomEdit.isEditModeActive();
+    if (editing) roomEdit.forceExit(); // puts down what is carried, where it was
+    for (const item of FURNITURE) {
+      item.pos = movedSpot(item.pos, by);
+      this.placeFurniture(item);
     }
-    this.applyFloorLook(); // 🖼️ a floor covering tiles per metre: re-size it
-    // 🔭 …and the edit grid's lines, trimmed to the new floor.
-    if (this.platformGrid) {
-      const old = this.platformGrid.geometry;
-      this.platformGrid.geometry = this.makeGridGeometry();
-      old.dispose();
+    this.player.shiftBy(by);
+    deviceFocus.shiftBy(by);
+    for (const avatar of this.remotePlayers.values()) {
+      avatar.targetX += by.x;
+      avatar.targetZ += by.z;
+      move(avatar.rig.masterGroup);
     }
+    // updatePairedVestibules leaves a tube alone while someone walks in it.
+    for (const tube of this.pairedVestibules.values()) move(tube);
+    if (this.airlock) move(this.airlock);
+    if (editing) roomEdit.enter(this);
+  }
+
+  /** Put the picture of a placed piece where the piece is. */
+  private placeFurniture(item: FurnitureItem): void {
+    // Records can't carry hand-authored footprintOverrides: a piece has its
+    // authored obstacle at its exact authored pose and the derived one
+    // anywhere else (as in commitCarry), on every client alike.
+    const authored = item.mountParent === undefined ? authoredFootprint(item.id, item.pos.x, item.pos.z, item.rot) : undefined;
+    if (authored) item.footprintOverride = authored;
+    else delete item.footprintOverride;
+    const group = this.furnitureGroups.get(item.id);
+    if (group) {
+      group.position.set(item.pos.x, 0, item.pos.z);
+      group.rotation.y = furnitureVisualYaw(item);
+    }
+    // 🕹️ A moved cabinet keeps its screen; its new spot sets how often
+    // watchers repaint it.
+    const arcade = this.arcadeCabinetVisuals.get(item.id);
+    if (arcade) {
+      registerArcadeVisual(item.id, arcade, { ...item.pos });
+      registerNativeArcadeVisual(item.id, arcade, { ...item.pos });
+    }
+  }
+
+  /**
+   * 📐 Follow the room's shape: this module was made longer or shorter, a
+   * module of another size was walked into, or the owner set or cleared a
+   * 🔭 cupola (here or on another client). Called on every floorPlan change,
+   * so it bails when the shape is unchanged.
+   */
+  public reconcileRoomShape(): void {
+    this.followRoomShift();
+    const sig = this.shapeSignature();
+    if (sig === this.shapeSig && !this.measureMoved) return;
+    this.shapeSig = sig;
+    const { halfX, halfZ } = roomHalfExtents();
+    const resized = this.measureMoved || halfX !== this.builtHalf.halfX || halfZ !== this.builtHalf.halfZ;
+    this.builtHalf = { halfX, halfZ };
+    this.measureMoved = false;
+    if (resized) {
+      // Water is cut to the room, and the way up to a seat or a device is
+      // measured on its floor.
+      for (const item of FURNITURE) {
+        if (!isRoomSizedKind(item.kind) || !this.removeFurnitureVisuals(item.id)) continue;
+        this.registerFurnitureGroup(item, /* reveal */ true);
+      }
+      this.rebakeRoom();
+    } else {
+      rebakeWalkableGrid();
+    }
+    this.player.reaimDoorWalks((door) => World.standBefore(door) ?? door.front);
+    this.player.onWalkShapeChanged(); // back onto the floor; replan the walk
+    const refit = (mesh: THREE.Mesh | THREE.LineSegments | null, geo: () => THREE.BufferGeometry) => {
+      if (!mesh) return;
+      mesh.geometry.dispose();
+      mesh.geometry = geo();
+    };
+    refit(this.platformFloor, () => this.makeFloorGeometry());
+    this.applyFloorLook(); // 🖼️ a floor's covering tiles per metre
+    refit(this.platformGrid, () => this.makeGridGeometry());
     if (OCTAGON_HULL && this.octagonHull) this.addOctagonHull();
+    if (!resized) return;
+    refit(this.clickPlane, () => this.makeClickGeometry());
+    if (!OCTAGON_HULL && this.capsuleRoof) this.refitBoxShell();
+    this.refreshOutdoorFloor(); // 🏊 the hole its water needs
+    if (this.wallFill) this.wallFill.position.x = 0.5 - halfX;
+    this.scatterMotes();
+    if (this.furnitureBuilt) this.reconcileRobots(this.computeRobotPatrol());
+    if (roomEdit.isEditModeActive()) {
+      roomEdit.forceExit();
+      roomEdit.enter(this);
+    }
+  }
+
+  /** What is worked out from the furniture and the floor it stands on, in the
+   *  order each step needs the one before it. */
+  private rebakeRoom(): void {
+    rebuildObstacles();
+    rebakeWalkableGrid();
+    rebuildSeats();
+    rebuildStands();
+    rebuildDevices();
+    this.rebuildSkylightMeshList(); // 🪟 skylight panels follow the roof cutaway
+  }
+
+  /** The flat-box shell of `?octagon=0`, for a room of another size. */
+  private refitBoxShell(): void {
+    const shell = [...this.sideWalls, this.northWall, ...this.platformElements, this.capsuleRoof, ...this.capsuleOuterWalls];
+    for (const o of shell) {
+      if (!o) continue;
+      this.platformGroup.remove(o);
+      this.disposeObject3D(o);
+    }
+    this.sideWalls.length = this.platformElements.length = this.capsuleOuterWalls.length = 0;
+    this.addSideWalls();
+    this.addCapsuleOuterStructure();
+    this.revealShell(1);
+  }
+
+  /** The invisible floor that walk clicks land on. */
+  private makeClickGeometry(): THREE.BufferGeometry {
+    const { halfX, halfZ } = roomHalfExtents();
+    return new THREE.PlaneGeometry(2 * halfX, 2 * halfZ).rotateX(-Math.PI / 2);
   }
 
   /**
@@ -2075,6 +2192,7 @@ export class World {
     for (const item of FURNITURE) {
       this.registerFurnitureGroup(item, false);
     }
+    this.furnitureBuilt = true;
 
     // In-world checkers mirror (#45): repaint every game table's board face
     // from the doc-synced `games` map, so spectators see the live game
@@ -2291,6 +2409,7 @@ export class World {
    * bit-identical legacy behavior.
    */
   public reconcileDoorPlacements(): void {
+    this.followRoomShift();
     // 🚪 #18: re-push the records FIRST — the read boundary folds any LEGACY
     // slide residue into them, and this method is what a floorPlan change
     // (an old peer still writing `door:` keys, or a room resize) fires. The
@@ -2458,6 +2577,7 @@ export class World {
    * all popped into being at once. Now every room presents its true default.
    */
   public reconcileDoorLayout(records: Map<string, DoorLayoutRecord>): void {
+    this.followRoomShift();
     if (!this.dockingSystem) return; // docking ports not built yet
     // 🚪 Empty means one of TWO things now, and the marker tells them apart:
     // an un-migrated room (fall back to the four defaults) versus a room that
@@ -3157,7 +3277,7 @@ export class World {
    * wallpaper surface, issue 326) when there is one, else the floor the room's
    * theme gives it (themeFloor). Re-run when the theme changes
    * (applyRoomVisuals), when the coverings change (reconcileWallpaper) and when
-   * the room is resized (reconcileCupola), since a covering tiles per metre.
+   * the room is resized (reconcileRoomShape), since every floor tiles per metre.
    * Only the look changes: the floor's opacity (the morph fade) is left alone.
    */
   private applyFloorLook(): void {
@@ -3189,6 +3309,11 @@ export class World {
     } else {
       // Restore original lobby wood herringbone.
       [map, roughness, metalness] = [this.woodTex, 0.78, 0.0];
+    }
+    // A plank or a tile is as large in every room: so many repeats over 12 m.
+    if (!covering) {
+      const per12m = this.themeFloor === "carpet" ? 2.5 : 3.5;
+      map?.repeat.set((per12m * halfX) / 6, (per12m * halfZ) / 6);
     }
     mat.map = map;
     // No tint: every texture here carries its own palette (a covering's spec
@@ -3237,7 +3362,6 @@ export class World {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(2.5, 2.5);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -3378,7 +3502,6 @@ export class World {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3.5, 3.5);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -3426,7 +3549,6 @@ export class World {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3.5, 3.5); // same repeat as the wood texture
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -3483,9 +3605,12 @@ export class World {
     }
   }
 
-  public reconcileFurniture(records: Map<string, FurnitureRecord>): void {
-    if (records.size === 0) return; // unseeded — keep local defaults
-    if (this.furnitureGroups.size === 0) return; // platform not built yet
+  /** `empty`: no records means nothing stands here, in a module nobody has
+   *  come to furnish yet. */
+  public reconcileFurniture(records: Map<string, FurnitureRecord>, empty = false): void {
+    this.followRoomShift();
+    if (records.size === 0 && !empty) return; // unseeded — keep local defaults
+    if (!this.furnitureBuilt) return; // platform not built yet
 
     const changedIds = new Set<string>();
 
@@ -3541,28 +3666,9 @@ export class World {
         this.evictAndDefocusForItem(id);
         existing.pos = { x: rec.x, z: rec.z };
         existing.rot = rec.rot;
-        // A moved item sheds its hand-authored obstacle override (matches
-        // commitCarry) — the derived footprint is now the honest obstacle.
-        // Moved BACK to the exact authored pose, it takes the authored box
-        // again (keeps every client's grid identical for default layouts).
-        const authored = authoredFootprint(id, rec.x, rec.z, rec.rot);
-        if (authored && rec.mountParent === undefined) {
-          existing.footprintOverride = authored;
-        } else if (existing.footprintOverride !== undefined) {
-          delete existing.footprintOverride;
-        }
-        const group = this.furnitureGroups.get(id);
-        if (group) {
-          group.position.set(rec.x, 0, rec.z);
-          group.rotation.y = furnitureVisualYaw(existing);
-        }
-        // 🕹️ A moved cabinet keeps its screen; its new spot sets how often
-        // watchers repaint it.
-        const arcade = this.arcadeCabinetVisuals.get(id);
-        if (arcade) {
-          registerArcadeVisual(id, arcade, { x: rec.x, z: rec.z });
-          registerNativeArcadeVisual(id, arcade, { x: rec.x, z: rec.z });
-        }
+        if (rec.mountParent === undefined) delete existing.mountParent;
+        else existing.mountParent = rec.mountParent;
+        this.placeFurniture(existing);
         changedIds.add(id);
       }
     }
@@ -3581,12 +3687,7 @@ export class World {
 
     // Same order commitCarry/commitSpawn use: seats AND devices bake world-space
     // fronts/poses off the fresh walkable grid, then replan in-flight nav.
-    rebuildObstacles();
-    rebakeWalkableGrid();
-    rebuildSeats();
-    rebuildStands();
-    rebuildDevices();
-    this.rebuildSkylightMeshList(); // 🪟 skylight panels follow the roof cutaway
+    this.rebakeRoom();
     // 🤖 #77C: a placed/removed/moved charging-dock spawns/disposes/repositions
     // its robot. The patrol ROUTE is recomputed from the CURRENT furniture too,
     // so adding/removing a pool re-routes the robots without a re-entry (a pool
@@ -3947,16 +4048,15 @@ export class World {
     // octagon hull it floated free of any wall — a stray blue bar up in the
     // roof. Only its soft fill light remains, so the west side keeps its cool
     // wash with no visible fixture.
-    addLight(new THREE.PointLight(0x1155bb, 0, 14), -5.5, 3.8, 0, 0.55);
+    this.wallFill = new THREE.PointLight(0x1155bb, 0, 14);
+    addLight(this.wallFill, 0.5 - roomHalfExtents().halfX, 3.8, 0, 0.55);
 
     // ── FLOATING DUST MOTES ───────────────────────────────────────────────────
     const COUNT = 220;
     this.particlePositions = new Float32Array(COUNT * 3);
+    this.scatterMotes();
     const pCols = new Float32Array(COUNT * 3);
     for (let i = 0; i < COUNT; i++) {
-      this.particlePositions[i * 3] = (Math.random() - 0.5) * 10.5;
-      this.particlePositions[i * 3 + 1] = Math.random() * 3.8 + 0.1;
-      this.particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 10.5;
       const rc = Math.random();
       if (rc < 0.38) {
         pCols[i * 3] = 0.92;
@@ -3999,6 +4099,21 @@ export class World {
     );
 
     console.log("✅ Atmosphere effects built");
+  }
+
+  /** Dust mote `i` somewhere over the floor, `y` above it. */
+  private placeMote(i: number, y: number): void {
+    const { halfX, halfZ } = roomHalfExtents();
+    this.particlePositions!.set(
+      [(Math.random() - 0.5) * (2 * halfX - 1.5), y, (Math.random() - 0.5) * (2 * halfZ - 1.5)],
+      i * 3,
+    );
+  }
+
+  /** The dust motes, all over the room. */
+  private scatterMotes(): void {
+    if (!this.particlePositions) return;
+    for (let i = 0; i < this.particlePositions.length / 3; i++) this.placeMote(i, Math.random() * 3.8 + 0.1);
   }
 
   // ── 💦 Splash bursts — one-shot water-entry particles (Lido pool) ──────────
@@ -4080,6 +4195,17 @@ export class World {
   /**
    * Start morphing from planet to platform
    */
+  /** Fade in the flat-box walls and their coping, `t` of the way. */
+  private revealShell(t: number): void {
+    for (const element of this.platformElements) {
+      if (element instanceof THREE.Mesh) (element.material as THREE.MeshStandardMaterial).opacity = t * 0.6;
+    }
+    // Semi-transparent, for a glass feel.
+    for (const wall of [...this.sideWalls, this.northWall]) {
+      if (wall) (wall.material as THREE.MeshStandardMaterial).opacity = t * 0.35;
+    }
+  }
+
   public startMorph() {
     if (this.isMorphing) return;
     // Morph restart: instantly tear down any live device focus (ortho camera
@@ -4173,28 +4299,7 @@ export class World {
     // longer auto-shows during the morph; setEditMode() owns its visibility.
     // (It sat under the near-opaque wooden floor anyway.)
 
-    // Fade in all platform elements
-    this.platformElements.forEach((element) => {
-      if (element instanceof THREE.Mesh && element.material) {
-        const material = element.material as
-          | THREE.MeshStandardMaterial
-          | THREE.MeshBasicMaterial;
-        if ("opacity" in material) {
-          material.opacity = eased * 0.6;
-        }
-      } else if (element instanceof THREE.PointLight) {
-        element.intensity = eased * 0.5;
-      }
-    });
-
-    // Fade in side walls — semi-transparent glass feel
-    this.sideWalls.forEach((wall) => {
-      (wall.material as THREE.MeshStandardMaterial).opacity = eased * 0.35;
-    });
-    if (this.northWall) {
-      (this.northWall.material as THREE.MeshStandardMaterial).opacity =
-        eased * 0.35;
-    }
+    this.revealShell(eased);
 
     // Fade in furniture to its design opacity — materials declaring a
     // userData.baseOpacity (the map table's translucent holo disc/ring, M4)
@@ -4518,7 +4623,7 @@ export class World {
     if (this.pilotTimer <= 0) {
       this.pilotTimer = World.PILOT_TICK_SECS;
       this.updateShipPilots();
-      this.updateDisassembly();
+      this.updateModuleBuilds();
     }
     // 🤖↔🦊 Robots keep out of everyone's personal space — the local fox
     // (focused on a table too: its mesh is hidden but it still stands
@@ -4555,6 +4660,8 @@ export class World {
       const room = roomHalfExtents();
       this.updatePairedVestibules(deltaTime, zoomLevel, revealing, cam, room);
       this.updateNeighbourShells(deltaTime, zoomLevel, revealing, cam, room);
+      this.updateBuildSites(deltaTime, zoomLevel, revealing, cam, room);
+      this.updateLengthSite(deltaTime, zoomLevel, revealing, cam, room);
       this.surroundLastZoom = zoomLevel;
     }
     this.updateFirstPersonAutoDoors(zoomLevel);
@@ -4655,11 +4762,7 @@ export class World {
       const n = this.particlePositions.length / 3;
       for (let i = 0; i < n; i++) {
         this.particlePositions[i * 3 + 1] += deltaTime * 0.09;
-        if (this.particlePositions[i * 3 + 1] > 4.0) {
-          this.particlePositions[i * 3 + 1] = 0.05;
-          this.particlePositions[i * 3] = (Math.random() - 0.5) * 10.5;
-          this.particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 10.5;
-        }
+        if (this.particlePositions[i * 3 + 1] > 4.0) this.placeMote(i, 0.05);
       }
       (
         this.particleGeo.attributes.position as THREE.BufferAttribute
@@ -5219,6 +5322,27 @@ export class World {
     else showHint(World.seatTakenHint(seat));
   }
 
+  /** Where to stand before a door: at its front, or in the nearest spot with
+   *  room for a player. Null where furniture leaves none. */
+  private static standBefore({ front }: DoorTarget): { x: number; z: number } | null {
+    return nearestStand(front.x, front.z, 1.6);
+  }
+
+  /** 🔧 Nobody goes into a module that is being taken apart, and is told so.
+   *  Asked again on the way there: robots can begin on it meanwhile. */
+  private refuseEntry(doorId: string): boolean {
+    const apart = this.dockingSystem?.comingApart(doorId);
+    if (apart) showHint(`${apart} is being taken apart: nobody goes in there now.`);
+    return !!apart;
+  }
+
+  /** The player has come to the far end of a door's tube: on into the module
+   *  there, or back. */
+  private crossOver(doorId: DoorId, seed: string): void {
+    if (this.refuseEntry(doorId)) this.failAdapterTransit(doorId);
+    else this.onAdapterTransit?.(seed, doorId);
+  }
+
   /**
    * Route a door-body click into the player's walk-through sequence, wiring
    * the (docking-system-agnostic) door hooks to this world's docking ports.
@@ -5231,6 +5355,13 @@ export class World {
       showHint("This port is blocked by the hearth.");
       return;
     }
+
+    const build = this.builds.get(door.id);
+    if (build?.record.kind === "new") {
+      showHint(`${build.record.name} is still being built here (${percentDone(build)}%). This door opens once it is done.`);
+      return;
+    }
+    if (this.refuseEntry(door.id)) return;
 
     // #67 D1: passage policy — an owner-restricted door refuses non-owners
     // before any walk choreography starts.
@@ -5251,7 +5382,7 @@ export class World {
     // beside it (#80: a pool deck, by the wall) the walk stops short. Stand
     // in the nearest spot within 1.6 m with room for a player instead. Large
     // doors' wall-hugging fronts rarely need this; now neither ever no-ops.
-    const stand = nearestStand(door.front.x, door.front.z, 1.6);
+    const stand = World.standBefore(door);
     if (!stand) showHint("The doorway is blocked by furniture.");
     const walkableDoor: DoorTarget = stand ? { ...door, front: stand } : door;
 
@@ -5262,6 +5393,7 @@ export class World {
      *  leaking the vestibule; fall through to the peek round-trip instead). */
     const transitReady = () => {
       if (this.isTransitBusy && this.isTransitBusy()) return false;
+      if (ds.comingApart(door.id)) return false;
       const state = ds.getDockingState(door.id);
       return (
         !!(state && state.pairedSuccessfully && state.connectedRoomAddress) &&
@@ -5275,11 +5407,13 @@ export class World {
           showHint("Docking port is LOCKED. Use the keypad.");
           return false;
         }
+        if (this.refuseEntry(door.id)) return false;
         ds.openDoor(door.id, onOpened);
         return true;
       },
       requestClose: () => ds.closeDoor(door.id),
       onThrough: () => {
+        if (this.refuseEntry(door.id)) return;
         const state = ds.getDockingState(door.id);
         showHint(
           transitReady()
@@ -5303,9 +5437,7 @@ export class World {
       },
       // Avatar reached the vestibule hold point — run the swap (main.ts).
       onAdapterHold: () => {
-        const state = ds.getDockingState(door.id);
-        const seed = state?.connectedRoomAddress ?? "";
-        this.onAdapterTransit?.(seed, door.id);
+        this.crossOver(door.id, ds.getDockingState(door.id)?.connectedRoomAddress ?? "");
       },
       holdInVestibule: () => this.airlock !== null,
       vestibulePath: () => this.vestibuleWalkPath(door),
@@ -5444,7 +5576,7 @@ export class World {
    */
   private drawnSegments(doorId: string): ConnectorSegment[] | null | undefined {
     const key: unknown = this.pairedVestibules.get(doorId)?.userData.segmentsKey;
-    if (typeof key !== "string" || key.startsWith("⚓")) {
+    if (typeof key !== "string" || key.startsWith("⚓") || key.startsWith("🏗️")) {
       return this.dockingSystem?.getDockingState(doorId)?.segments;
     }
     return JSON.parse(key) as ConnectorSegment[] | null;
@@ -5537,13 +5669,33 @@ export class World {
       stub.userData.segmentsKey = this.portStubKey(doorId);
       return stub;
     }
-    const segments = this.dockingSystem?.getDockingState(doorId)?.segments;
+    const { segments, shut } = this.tubeAt(doorId);
     const group =
       segments && segments.length > 0
         ? buildConnectorChain(doorId, segments)
         : buildVestibule(doorId);
-    group.userData.segmentsKey = JSON.stringify(segments ?? null);
+    group.userData.segmentsKey = World.tubeKey(segments, shut);
+    if (shut) group.add(buildConnectorEndCap(segments, "far"));
     return group;
+  }
+
+  /** 🏗️ The tube at a door: a module being built there has it already, by the
+   *  build's record. It is shut at the far end while there is nothing to walk
+   *  into: a module still going up, 🔧 or one that has begun to come apart. */
+  private tubeAt(doorId: string): { segments: ConnectorSegment[] | undefined; shut: boolean; building: boolean } {
+    const state = this.dockingSystem?.getDockingState(doorId);
+    if (state?.pairedSuccessfully) {
+      const shut = this.openedUp.size > 0 && this.openedUp.has(roomIdFromSeed(state.connectedRoomAddress));
+      return { segments: state.segments, shut, building: false };
+    }
+    const build = this.builds.get(doorId);
+    const building = build?.record.kind === "new";
+    return { segments: (building ? build!.record.pairing : state)?.segments, shut: building, building };
+  }
+
+  /** A tube's rebuild key: its segments, and whether its far end is shut. */
+  private static tubeKey(segments: readonly ConnectorSegment[] | null | undefined, shut: boolean): string {
+    return `${shut ? "🏗️" : ""}${JSON.stringify(segments ?? null)}`;
   }
 
   /** ⚓ #163: rebuild key for a lone port stub — never equal to a chain's
@@ -5759,7 +5911,7 @@ export class World {
           },
           requestClose: () => ds.closeDoor(door.id),
           onThrough: () => {},
-          onAdapterHold: () => this.onAdapterTransit?.(seed, door.id),
+          onAdapterHold: () => this.crossOver(door.id, seed),
           holdInVestibule: () => this.airlock !== null,
           vestibulePath: () => this.vestibuleWalkPath(door),
         });
@@ -5782,6 +5934,7 @@ export class World {
     this.drainOrphanVestibules(); // 🚪 #91: retry deferred removed-door tubes
     const playerPos = this.player.getPosition();
     const activeDoorId = this.player.getActiveDoorId();
+    const watched = ds.openPaneDoor();
 
     for (const door of DOORS) {
       const state = ds.getDockingState(door.id);
@@ -5789,14 +5942,17 @@ export class World {
       // #62 P4: an UNPAIRED door with an assembled chain renders it as a GHOST
       // (fixed light translucency) so the builder sees the connection curve
       // before pairing — the plan's live-preview affordance.
-      const ghost = !paired && (state?.segments?.length ?? 0) > 0;
+      // 🏗️ A door a module is being built at has its tube already, solid like
+      // a paired one's: the build's record holds the chain.
+      const { segments, shut, building } = this.tubeAt(door.id);
+      const ghost = !paired && !building && (state?.segments?.length ?? 0) > 0;
       // ⚓ #163: an UNPAIRED door wearing a dock port shows its own half of the
       // adapter, hatch sealed — a real fitting, so it is solid like any
       // vestibule (same proximity fade), not a ghost.
-      const portStub = !paired && !ghost && readDoorPolicy(door.id).adapter;
+      const portStub = !paired && !building && !ghost && readDoorPolicy(door.id).adapter;
       let vestibule = this.pairedVestibules.get(door.id);
 
-      if (!paired && !ghost && !portStub) {
+      if (!paired && !building && !ghost && !portStub) {
         // Defer disposal while EITHER a transit or a plain walk-through is on
         // this door — mid-PEEK the avatar physically stands in the gangway,
         // and an unpair must not pop the tube out around them (review L1;
@@ -5817,7 +5973,7 @@ export class World {
       // the door sequence ends picks the rebuild up).
       const wantKey = portStub
         ? this.portStubKey(door.id)
-        : JSON.stringify(state?.segments ?? null);
+        : World.tubeKey(segments, shut);
       if (
         vestibule &&
         vestibule.userData.segmentsKey !== wantKey &&
@@ -5835,9 +5991,18 @@ export class World {
         this.pairedVestibules.set(door.id, vestibule);
       }
 
+      // 📐 The wall it hangs on moves with the room's size.
+      const pose = physicalDoorPoseOrNull(door.id);
+      if (pose && activeDoorId !== door.id && this.transitVestibuleDoorId !== door.id) {
+        vestibule.position.set(pose.x, 0, pose.z);
+        vestibule.rotation.y = pose.outwardYaw;
+      }
+
       // 🛰️ Exterior view: chains STAY visible at level 3 (they are the station's
       // connective tissue from outside); levels 4+ (schematics) still hide them.
-      vestibule.visible = zoomLevel < 4 && !this.isMorphing;
+      // ↔️ On an end cap that is off, its port goes with the cap's drawing.
+      const loose = !this.hullEditView && !!this.lengthSite?.doors.has(door.id);
+      vestibule.visible = zoomLevel < 4 && !this.isMorphing && !loose;
       if (!vestibule.visible) continue;
 
       const crossing =
@@ -5855,8 +6020,11 @@ export class World {
         // "a few of the vestibules are missing or invisible … it seems to
         // change based on which module you are in").
         target = 1.0;
-      } else if (crossing) {
-        target = 1.0; // transit / walk-through in progress — fully material
+      } else if (crossing || zoomLevel <= 1) {
+        // A transit or walk-through is on, or the tube is seen from inside
+        // the room, through its door or out of a window: fully material, or
+        // the module at its end would show through it.
+        target = 1.0;
       } else {
         const dist = Math.hypot(
           playerPos.x - door.front.x,
@@ -5883,7 +6051,7 @@ export class World {
             room,
             cam,
           ),
-          revealing,
+          revealing: revealing || (shut && watched === door.id),
           crossing,
           hovered: this.hoveredVestibuleDoorId === door.id,
           proximity: target,
@@ -5958,25 +6126,30 @@ export class World {
     farWall?: DoorWall,
     farLateral?: number,
     // 🧭 …and the departure door's own lateral, so a back record's counterpart
-    // description can be matched against the door we actually left through.
-    departureLateral?: number,
+    // description can be matched against the door we actually left through
+    // (↔️ and where it was before its module was made longer or shorter).
+    departurePlace?: { lateral: number; was: number },
     // Set to the chooser's conflict flag when given: the pick is another
     // connection's door, so the caller must not record a repair onto it.
     out?: { conflict: boolean },
   ): DoorTarget | null {
     const depWall = departureWall ?? this.wallOfDoor(departureDoorId);
     const records = readAllDoors();
+    const held = doorsHeld(); // 🏗️ spoken for by the module the robots are at
     const doors: ArrivalDoor[] = DOORS.map((d) => {
       const pose = physicalDoorPoseOrNull(d.id);
       const rec = records.get(d.id);
       const paired = rec?.paired && rec.connectedRoomAddress ? rec : null;
+      const wall = pose?.wall ?? this.wallOfDoor(d.id);
+      const lateral = pose ? (pose.tangent === "x" ? pose.x : pose.z) : 0;
       return {
         id: d.id,
-        wall: pose?.wall ?? this.wallOfDoor(d.id),
-        lateral: pose ? (pose.tangent === "x" ? pose.x : pose.z) : 0,
+        wall,
+        lateral,
+        was: lateralBefore(wall, lateral),
         enabled: d.enabled,
         cardinal: isCardinalDoorId(d.id),
-        pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : null,
+        pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : held.get(d.id)?.roomId ?? null,
         pairedFarDoor: paired?.farDoor,
         pairedFarWall: paired?.farWall,
         pairedFarLateral: paired?.farLateral,
@@ -5985,7 +6158,8 @@ export class World {
     const pick = chooseArrivalDoor(doors, {
       departureDoorId,
       departureWall: depWall,
-      departureLateral,
+      departureLateral: departurePlace?.lateral,
+      departureWas: departurePlace?.was,
       fromRoomId,
       farDoor,
       farWall,
@@ -6014,7 +6188,7 @@ export class World {
     departureWall?: DoorWall,
     farWall?: DoorWall,
     farLateral?: number,
-    departureLateral?: number,
+    departurePlace?: { lateral: number; was: number },
     departureSegments?: readonly ConnectorSegment[],
   ): void {
     this.endTransitVestibule();
@@ -6034,7 +6208,7 @@ export class World {
       departureWall,
       farWall,
       farLateral,
-      departureLateral,
+      departurePlace,
     );
     if (!arrival) {
       // Doorless arrival room: nothing to walk in through. Unreachable while
@@ -6291,22 +6465,32 @@ export class World {
     const hasPool = FURNITURE.some(
       (i) => isPoolKind(i.kind),
     );
-    if (hasPool) return POOL_PATROL;
     // 🎰 A room is a casino because it HOLDS casino tables — the content-driven
     // rule the whole PR asserts. Theme is visual only, so it must not pick the
     // route; the placed roulette/craps table does.
     const hasCasinoTable = FURNITURE.some(
       (i) => i.kind === "roulette-table" || i.kind === "craps-table",
     );
-    return hasCasinoTable ? CASINO_PATROL : LOBBY_PATROL;
+    return this.patrolFor(hasPool ? POOL_PATROL : hasCasinoTable ? CASINO_PATROL : LOBBY_PATROL);
   }
+
+  /** 📐 `route`, drawn for a 12 m room, over this room's floor. The same list
+   *  each time, so that reconcileRobots knows an unchanged route. */
+  private patrolFor(route: Array<[number, number]>): Array<[number, number]> {
+    const { halfX, halfZ } = roomHalfExtents();
+    const fitted = this.fittedPatrol;
+    if (fitted?.route === route && fitted.halfX === halfX && fitted.halfZ === halfZ) return fitted.over;
+    const over = route.map(([x, z]): [number, number] => [(x * halfX) / 6, (z * halfZ) / 6]);
+    this.fittedPatrol = { route, halfX, halfZ, over };
+    return over;
+  }
+  private fittedPatrol: (RoomHalf & Record<"route" | "over", Array<[number, number]>>) | null = null;
 
   private reconcileRobots(waiterPatrol: Array<[number, number]> | null): void {
     if (this.robotsPatrol !== waiterPatrol) {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
       this.pilotSpeech.clear(); // 🚀 fresh robots, fresh announcements
-      this.disassemblySaid.clear();
       this.robotsPatrol = waiterPatrol;
       // 🔇 Fresh room: hold every robot line for the first second (owner
       // request — no greeting barked mid-load/entry; the class opens its
@@ -6455,7 +6639,7 @@ export class World {
 
   /** 🚀 The captain's berth-door post: just inside the route's dock-port
    *  door (toward the room's middle, on walkable floor), facing the door. */
-  private pilotDoorPost(doorId: string): { x: number; z: number; faceAngle: number } | null {
+  private pilotDoorPost(doorId: string): RobotPost | null {
     const g = this.dockingSystem?.getDoorGroups().get(doorId);
     if (!g) return null;
     const dx = g.position.x;
@@ -6467,158 +6651,243 @@ export class World {
     return { x: cell.x, z: cell.z, faceAngle: Math.atan2(dx - cell.x, dz - cell.z) };
   }
 
-  /** 🔧 How far apart robots on the same job stand at its door. */
+  /** 🏗️ How far apart robots on the same job stand at its door. */
   private static readonly WORK_SPACING = 0.9;
 
-  /** 🔧 What every disassembly check reads, as of now (disassembly.ts). */
-  private disassemblyInput(): CandidateInput {
-    // The room's doors read whole, or a capped read flagged as partial: a
-    // door to the module it left out would stay unsealed (removalBlocker
-    // holds the job).
-    const whole = readAllDoorsIfComplete();
-    return {
-      atlas: readAtlas(),
-      hereRoomId: World.activeRoomId(),
-      doors: whole ?? readAllDoors(),
-      ...(whole ? {} : { doorsPartial: true }),
-      ...(readDisassemblyJobsIfComplete() ? {} : { jobsPartial: true }),
-      playerId: getPlayerId(),
-      identityPub: getIdentityPub(),
-      welcomeRoomId: currentStation()?.welcomeRoomId ?? null,
-      // What this room's visitors published of the rooms naming a module,
-      // past the ones the atlas keeps.
-      namedBy: (roomId) => sharedRoomsNaming(roomId),
+  /**
+   * 🏗️ The construction robots and what they are at (moduleBuild.ts), twice a
+   * second. A robot at work stands inside the door of its module, or at the
+   * end whose cap is off, side by side with its crew, and runs a welding arm
+   * outside; the others wait on their docks. One of them says which step
+   * begins, what has run out, and what is done. Local to this game, like all
+   * the robots' walking: main.ts keeps the records.
+   */
+  private updateModuleBuilds(): void {
+    const { builds, robots } = this.refreshBuilds();
+    this.dockingSystem?.syncBuilds();
+    for (const [key, bot] of this.robots) {
+      const build = builds.find((b) => b.crew.includes(key));
+      const post = !build ? null : isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
+      bot.setWorkPost(post && this.workPost(post, build!.crew.indexOf(key)));
+    }
+    const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
+    const speaker = on?.crew[0] ?? robots[0];
+    const say = (text: string): boolean => {
+      const p = this.robots.get(speaker)?.getPosition();
+      return !!p && this.robotSay(`robotsay:${speaker}`, text, p.x, p.z);
     };
+    const line = on ? buildAnnouncement(on, this.buildSaid) : null;
+    if (line && say(line.text)) this.buildSaid = line.said;
+    for (const [doorId, { record }] of this.buildsKnown) {
+      if (this.builds.has(doorId)) continue;
+      const joined = this.dockingSystem?.getDockingState(doorId);
+      if (record.kind === "apart") {
+        if (isDismantled(record.roomId)) say(`✅ ${record.name} is off the station. What it was built of is in this room.`);
+      } else if (joined?.pairedSuccessfully && joined.connectedRoomAddress === record.pairing.connectedRoomAddress) {
+        say(`✅ ${record.name} is built. Its door is open.`);
+      }
+    }
+    this.buildsKnown = this.builds;
+    // ↔️ Said until it is heard: a room of a new size has its robots quiet.
+    const changed = this.lengthKnown;
+    if (this.lengthJob) this.lengthKnown = this.lengthJob.record;
+    else if (changed) {
+      const { cols, rows } = readRoomDims();
+      const done = changed.roomId === World.activeRoomId() && changed.to.cols === cols && changed.to.rows === rows;
+      if (!done || !speaker || say(`✅ ${changed.name} is ${Math.max(cols, rows) * TILE_SIZE} m long now.`)) this.lengthKnown = null;
+    }
   }
 
-  /** 🔧 The modules this room's robots could take apart (the dock console). */
-  public disassemblyCandidates(): DisassemblyCandidate[] {
-    return disassemblyCandidates(this.disassemblyInput());
+  /** 🏗️ Read what the robots are at, and put up or take down the drawings of
+   *  it: twice a second, and at once when a record changes (main.ts). */
+  public refreshBuilds(): ReturnType<typeof readRoomBuilds> {
+    const room = readRoomBuilds();
+    // 🔧 A module let go of meanwhile is whole again (docking.ts endBuilds
+    // drops its job), and one nobody has begun on is drawn like any other.
+    const atDoors = room.builds.filter(isDoorBuild).filter(({ record }) => record.kind === "new" || stillJoined(record));
+    this.builds = new Map(atDoors.map((b) => [b.record.doorId, b]));
+    this.openedUp = new Set(atDoors.flatMap(({ record, progress }) => (record.kind === "apart" && progress.whole > 0 ? [record.roomId] : [])));
+    this.buildRobots = room.robots.length;
+    const drawn = new Set<string>();
+    for (const [doorId, { record: { kind, roomId, dims, pairing } }] of this.builds) {
+      if (!physicalDoorPoseOrNull(doorId)) continue; // its door is not laid out (yet)
+      if (kind === "apart" && !this.openedUp.has(roomId)) continue;
+      drawn.add(doorId);
+      const birth = { wall: pairing.farWall ?? "y-", lateral: pairing.farLateral ?? 0 };
+      const at = moduleOnDoor(doorId, pairing, dims);
+      const cupolas = kind === "apart" ? readAtlas()[roomId]?.cupola ?? [] : [];
+      const key = JSON.stringify([roomId, birth, at, cupolas]);
+      const old = this.buildSites.get(doorId);
+      if (old?.key === key) continue;
+      old?.view.dispose();
+      const half = moduleHalves(dims);
+      const view = new ModuleBuildView(moduleSite(half, birth, cupolas));
+      view.place(at);
+      World.noteBaseOpacity(view.group);
+      this.platformGroup.add(view.group);
+      this.buildSites.set(doorId, {
+        view,
+        key,
+        roomId,
+        footprint: poseFootprint(at, half),
+        opacity: old?.opacity ?? this.shellOpacity.get(roomId) ?? 0,
+      });
+    }
+    for (const [doorId, site] of this.buildSites) {
+      if (drawn.has(doorId)) continue;
+      // Joined to its door, it is a neighbour from now on, and as solid.
+      this.shellOpacity.set(site.roomId, site.opacity);
+      site.view.dispose();
+      this.buildSites.delete(doorId);
+    }
+    this.lengthJob = room.builds.find(isLengthBuild) ?? null;
+    this.refreshLengthSite();
+    return room;
+  }
+
+  /** ↔️ Put up the drawing of this module's end cap coming off, or take it
+   *  down: the cap has everything with it that hangs on that end. */
+  private refreshLengthSite(): void {
+    const job = this.lengthJob?.progress.whole ? this.lengthJob.record : null;
+    const hull = job && ownModule();
+    const gear = job ? exteriorItems().filter(({ rot }) => ROT_WALL[rot] === job.end) : [];
+    const doors = job ? DOORS.map(({ id }) => id).filter((id) => this.wallOfDoor(id) === job.end) : [];
+    const ports = doors.filter((id) => readDoorPolicy(id).adapter);
+    const key = job && JSON.stringify([jobIdOf(job), hull, gear.map(({ id, kind, pos, rot }) => [id, kind, pos, rot]), ports]);
+    const old = this.lengthSite;
+    if ((old?.key ?? null) === key) return;
+    if (old) {
+      old.view.dispose();
+      for (const id of old.gear) this.showGear(id, true);
+      this.showInsides(old.doors, true);
+      this.lengthSite = null;
+    }
+    if (!job || !hull || !key) return;
+    const stubs = ports.map((id) => buildDockPortStub(id));
+    for (const stub of stubs) setVestibuleOpacity(stub, 1);
+    const view = new LengthView(job, hull, [...gear.map(mountedGroup), ...stubs]);
+    World.noteBaseOpacity(view.group);
+    this.platformGroup.add(view.group);
+    if (view.mark) this.platformGroup.add(view.mark);
+    this.lengthSite = { view, key, footprint: view.footprint, opacity: old?.opacity ?? 1, gear: gear.map(({ id }) => id), doors: new Set(doors) };
+  }
+
+  private showGear(id: string, shown: boolean): void {
+    const group = this.furnitureGroups.get(id);
+    if (group) group.visible = shown;
+  }
+
+  /** ↔️ From outside, everything in this module that its hull hides as a rule:
+   *  the lines on the floor and the dust over it, robots, visitors, and the
+   *  doors of the end that is off. */
+  private showInsides(doors: ReadonlySet<string>, shown: boolean): void {
+    for (const m of [this.platformGrid?.material as THREE.Material | undefined, this.particleMat]) if (m) m.visible = shown;
+    for (const bot of this.robots.values()) bot.group.visible = shown;
+    if (!shown) for (const { rig } of this.remotePlayers.values()) rig.masterGroup.visible = false; // shown again each frame
+    for (const [id, group] of this.dockingSystem?.getDoorGroups() ?? []) if (doors.has(id)) group.visible = shown;
+  }
+
+  /** ↔️ What the station view leaves out of this module's own hull: the end
+   *  cap, and how much of the barrel by it has to go too. */
+  public endCapOff(): { end: DoorWall; less: number } | null {
+    if (!this.lengthSite || !this.lengthJob) return null;
+    const { record } = this.lengthJob;
+    return { end: record.end, less: Math.max(0, -metresLonger(record.dims, record.to)) };
   }
 
   /**
-   * 🔧 The Disassemble robots (#192, disassembly.ts). A job whose labor has
-   * run out ends here, on the deed holder's client while they are in the
-   * room (their two tabs would write the same thing): the room's doors to
-   * the module are sealed as UNDOCK seals them, the job is marked done, and
-   * the module leaves the atlas for every map. A blocker found then (the
-   * module was joined to another meanwhile) holds it at 100% until it
-   * clears. Each robot on an open job works at that job's door, side by
-   * side with its crew, saying how far along it is, until the labor is done;
-   * then, and for any other Disassemble robot, it waits on its dock. The
-   * job's door is the one it was opened at while that still joins the
-   * module, else another door of this room that does (the first was
-   * undocked since); while none does, its robots wait on their docks, and
-   * the job ends detached when its labor is due. Run twice a second.
+   * 🏗️ Fade what the robots are at outside for the view, and say if it can be
+   * seen. In the iso room view it gives way like a finished neighbour where it
+   * stands between the camera and the room, except while `watched` at a door
+   * panel (a door's tube does the same).
    */
-  private updateDisassembly(): void {
-    const now = Date.now();
-    let jobs = readDisassemblyJobs();
-    if (jobs.length === 0) {
-      for (const [key, bot] of this.robots) {
-        if (readRobotConfig(key)?.routine === "disassemble") bot.setWorkPost(null);
-      }
-      this.disassemblySaid.clear();
-      return;
+  private showSite(
+    site: { view: { group: THREE.Object3D }; footprint: XZPoint[]; opacity: number }, watched: boolean,
+    deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf,
+  ): boolean {
+    const { group } = site.view;
+    if (zoomLevel >= 4 || this.isMorphing || this.hullEditView) {
+      group.visible = false;
+      return false;
     }
-    // Only the deed holder's client, standing in the room, ends a job: a
-    // module off the station can't be put back, so it is the deed's, not
-    // every venture shareholder's (main.ts's authority split), and the deed
-    // holder is who sets robots to a module. Their copy of the doors and the
-    // atlas is the room as it is. (The job record is peer-written, like all
-    // of the room doc: this decides what this client does, roomOwner.ts.)
-    if (this.hadActivePlayer && holdsRoomDeed()) {
-      let ended = false;
-      for (const job of jobs) {
-        const due = jobDueAt(job);
-        if (due !== null && due <= now) ended = this.finishDisassembly(job, due) || ended;
-      }
-      if (ended) jobs = readDisassemblyJobs();
-    }
-    let doorsNow: Pick<CandidateInput, "doors" | "hereRoomId"> | null = null;
-    const workDoors = new Map<string, string | null>();
-    const workDoor = (job: DisassemblyJob): string | null => {
-      if (!workDoors.has(job.roomId)) {
-        doorsNow ??= { doors: readAllDoors(), hereRoomId: World.activeRoomId() };
-        const joined = doorsJoinedTo(doorsNow, job.roomId);
-        workDoors.set(job.roomId, (joined.find((d) => d.doorId === job.doorId) ?? joined[0])?.doorId ?? null);
-      }
-      return workDoors.get(job.roomId) ?? null;
-    };
-    for (const [key, bot] of this.robots) {
-      const cfg = readRobotConfig(key);
-      if (cfg?.routine !== "disassemble") {
-        bot.setWorkPost(null);
-        this.disassemblySaid.delete(key);
-        continue;
-      }
-      const job = cfg.target ? jobs.find((j) => j.roomId === cfg.target) : undefined;
-      const slot = job ? job.crew.indexOf(key) : -1;
-      if (!job || job.finishedAt !== undefined || slot < 0) {
-        bot.setWorkPost(null);
-        this.disassemblySaid.delete(key);
-        continue;
-      }
-      // In the crew: it works at the job's door while labor is left, then
-      // waits on its dock until the module comes off (a blocker, or the
-      // deed holder away), having said it is done.
-      const fraction = jobFraction(job, now);
-      const door = fraction < 1 ? workDoor(job) : null;
-      bot.setWorkPost(door ? this.workPost(door, slot) : null);
-      // A line on starting on the job and at each tenth of it, once
-      // delivered (a robot set to another module starts over there).
-      const line = jobAnnouncement(job, fraction, this.disassemblySaid.get(key));
-      if (!line) continue;
-      const p = bot.getPosition();
-      if (this.robotSay(`robotsay:${key}`, line.text, p.x, p.z)) this.disassemblySaid.set(key, line.said);
+    const target = zoomLevel === 2
+      ? isoModuleTarget({ blocks: blocksRoomView(site.footprint, room, cam), revealing: revealing || watched })
+      : 1;
+    const rate = zoomLevel === 2 && target < site.opacity ? World.ISO_FADE_OUT_RATE : 6;
+    const next = zoomLevel !== this.surroundLastZoom
+      ? target
+      : site.opacity + (target - site.opacity) * Math.min(1, rate * deltaTime);
+    site.opacity = Math.abs(next - target) < 0.005 ? target : next;
+    if (group.userData.opacity !== site.opacity) World.setShellOpacity(group, site.opacity);
+    group.visible = site.opacity > 0.005;
+    return group.visible;
+  }
+
+  /** ↔️ This module getting longer or shorter, each frame. */
+  private updateLengthSite(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
+    const site = this.lengthSite;
+    const job = this.lengthJob;
+    if (!site || !job) return;
+    const { view } = site;
+    const inside = zoomLevel <= 2;
+    for (const id of site.gear) this.showGear(id, this.hullEditView);
+    this.showInsides(site.doors, inside);
+    const watched = !!this.dockingSystem?.openPaneDoor();
+    const seen = this.showSite(site, watched, deltaTime, zoomLevel, revealing, cam, room);
+    if (view.mark) view.mark.visible = inside && !this.isMorphing && !this.hullEditView;
+    if (!seen) return;
+    const { step, part, whole } = job.progress;
+    const steps = job.record.steps.length === LENGTH_STEPS ? step + part : whole * LENGTH_STEPS;
+    const working = job.state === "working";
+    view.update(deltaTime, steps, working ? job.crew.length : this.idleArms(), working, inside);
+  }
+
+  /** 🏗️ Robots with nothing to put up wait at their arms, unless there is work
+   *  at another place. */
+  private idleArms(): number {
+    return [this.lengthJob, ...this.builds.values()].some((b) => b?.state === "working") ? 0 : this.buildRobots;
+  }
+
+  /** 🏗️ The modules going up or coming down outside, each frame: seen from the
+   *  room, out of a window and from outside the station. */
+  private updateBuildSites(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
+    if (this.buildSites.size === 0) return;
+    const watched = this.dockingSystem?.openPaneDoor() ?? null;
+    const idle = this.idleArms();
+    for (const [doorId, site] of this.buildSites) {
+      const build = this.builds.get(doorId);
+      if (!this.showSite(site, watched === doorId, deltaTime, zoomLevel, revealing, cam, room) || !build) continue;
+      const { step, part, whole } = build.progress;
+      const working = build.state === "working";
+      // The drawing has four steps; a build of a later game may have others.
+      const done = build.record.steps.length === 4 ? step + part : whole * 4;
+      site.view.update(deltaTime, build.record.kind === "apart" ? 4 - done : done, working ? build.crew.length : idle, working);
     }
   }
 
-  /** 🔧 End a job whose labor ran out at `due`. True when the job changed. */
-  private finishDisassembly(job: DisassemblyJob, due: number): boolean {
-    const input = this.disassemblyInput();
-    // Nothing is decided on a capped read of the doors, not even that none
-    // joins the module now, nor of the robot records: the job holds until
-    // they read whole.
-    if (input.doorsPartial || input.jobsPartial) return false;
-    const joined = doorsJoinedTo(input, job.roomId);
-    if (joined.length === 0) {
-      // Disconnected some other way first: nothing here to take off. (Or it
-      // already came off, and a write that crossed the end reopened the job.)
-      finishDisassemblyJob(job.roomId, due, isDismantled(job.roomId) ? "removed" : "detached");
-      return true;
-    }
-    // The labor is worked out here, from the module's size, not taken from
-    // the record: a job costed below it (the module grew, or the record was
-    // written short) is raised to it and carries on.
-    const labor = laborHoursFor(input.atlas[job.roomId]?.dims);
-    if (job.laborHours < labor) {
-      raiseDisassemblyLabor(job.roomId, labor);
-      return true;
-    }
-    if (removalBlocker(input, job.roomId)) return false;
-    // One transaction of the room doc: the doors sealed, the job done and the
-    // module's tombstone in the shared atlas land together (dismantleInAtlas
-    // publishes it there, and writes our own atlas in the same step), so no
-    // reload or visitor ever finds the job ended and the module still mapped.
-    transactDoorWrites(() => {
-      for (const d of joined) writeDoorTombstone(d.doorId, d.address);
-      finishDisassemblyJob(job.roomId, due, "removed");
-      dismantleInAtlas(job.roomId, due);
-    });
-    const speaker = job.crew.map((k) => this.robots.get(k)).find((b) => b);
-    if (speaker) {
-      const p = speaker.getPosition();
-      this.robotSay(`robotsay:${job.crew[0]}`, `✅ ${job.name} is off the station.`, p.x, p.z);
-    }
-    return true;
+  /** 🔧 The modules drawn coming apart here, which the station view then
+   *  leaves out (exteriorView.ts). */
+  public modulesOpenedUp(): ReadonlySet<string> {
+    return this.openedUp;
   }
 
-  /** 🔧 Where the `slot`th robot of a job stands: inside the job's door like
-   *  the captain's berth post, then side by side along the wall. */
-  private workPost(doorId: string, slot: number): { x: number; z: number; faceAngle: number } | null {
-    const base = this.pilotDoorPost(doorId);
-    if (!base || slot <= 0) return base;
+  /** ↔️ Inside the end of this module whose cap is off, facing it; short of
+   *  what a module getting shorter is to lose. */
+  private endPost(job: LengthBuild): RobotPost {
+    const { halfX, halfZ } = roomHalfExtents();
+    const sign = job.end[1] === "+" ? 1 : -1;
+    const lying = job.end[0] === "x";
+    const out = sign * ((lying ? halfX : halfZ) + Math.min(0, metresLonger(job.dims, job.to)) - World.PILOT_DOOR_STANDOFF);
+    const want = lying ? { x: out, z: 0 } : { x: 0, z: out };
+    const faceAngle = lying ? (sign * Math.PI) / 2 : sign > 0 ? 0 : Math.PI;
+    return { ...(nearestWalkableCell(want.x, want.z, 3) ?? want), faceAngle };
+  }
+
+  /** 🏗️ Where the `slot`th robot of a job stands: the first at `base`, inside
+   *  the job's door like the captain at the berth or at the end that is open,
+   *  the others side by side along the wall. */
+  private workPost(base: RobotPost, slot: number): RobotPost {
+    if (slot <= 0) return base;
     const step = Math.ceil(slot / 2) * (slot % 2 === 1 ? 1 : -1) * World.WORK_SPACING;
     const want = {
       x: base.x + Math.cos(base.faceAngle) * step,
@@ -6874,7 +7143,7 @@ export class World {
       routineOf(k) !== "coach" && // a coach runs its class, never a table
       routineOf(k) !== "dance" && // 🎉 a dancer is on the floor, never at a table
       routineOf(k) !== "pilot" && // 🚀 a ship pilot keeps to the helm and the berth door
-      routineOf(k) !== "disassemble" && // 🔧 a robot taking a module apart stays on the job
+      routineOf(k) !== "build" && // 🏗️ a construction robot stays on the job
       (!hasDedicated || routineOf(k) === "croupier");
     const operatorPost = (
       tableId: string,
@@ -7291,7 +7560,7 @@ export class World {
         },
         playerId: () => getPlayerId(),
         identityPub: () => getIdentityPub(),
-        disassemblyCandidates: () => this.disassemblyCandidates(),
+        modulesToTakeApart: () => this.dockingSystem?.modulesToTakeApart() ?? [],
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
@@ -7630,8 +7899,8 @@ export class World {
       const ui = createRobotDockUI({
         itemId: deviceId,
         canEdit: () => canEditRoom().ok,
-        holdsDeed: () => holdsRoomDeed(),
-        disassemblyCandidates: () => this.disassemblyCandidates(),
+        modulesToTakeApart: () => this.dockingSystem?.modulesToTakeApart() ?? [],
+        takeApart: (roomId) => this.dockingSystem?.takeApart(roomId) ?? null,
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
@@ -7668,7 +7937,11 @@ export class World {
     if (device.kind === "deskComputer") {
       // 🖥 The retro computer desk: its full-screen terminal comes up over
       // the focus view, the phone dock first (crtDeskUI.ts).
-      const ui = createCrtDeskUI({ itemId: deviceId, handle: this.crtDesks.get(deviceId) ?? null });
+      const ui = createCrtDeskUI({
+        itemId: deviceId,
+        handle: this.crtDesks.get(deviceId) ?? null,
+        builds: { desk: this.dockingSystem, roomId: () => World.activeRoomId() },
+      });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }

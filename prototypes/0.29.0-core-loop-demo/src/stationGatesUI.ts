@@ -271,8 +271,9 @@ export function mountStationGates(host: HTMLElement, deps: StationGatesDeps, loo
   };
 
   const showChoices = (e: GateEls, row: StationGateRow): void => {
-    e.set.hidden = row.rights !== 'owner';
-    if (row.rights !== 'owner') return;
+    // 🏗️ Nor is there anything to set while robots are at a module there.
+    e.set.hidden = row.rights !== 'owner' || !!row.building;
+    if (e.set.hidden) return;
     e.set.setAttribute('aria-label', `Who may dock at gate ${row.gate ?? '-'}`);
     for (const c of accessChoices(row)) {
       let b = e.choices.get(c.access);

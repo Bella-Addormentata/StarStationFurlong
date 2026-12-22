@@ -23,11 +23,13 @@ import * as THREE from "three";
 import { readExterior, writeExteriorSlot } from "./exteriorDoc";
 import { doorDisplayName } from "./doorLayoutDoc";
 import type { DoorWall } from "./doorLayoutDoc";
-import { FURNITURE, buildItemGroup } from "./furniture";
+import { physicalDoorPoseOrNull } from "./doorLayout";
+import { doorsBuilding } from "./moduleBuildDoc";
 // 🛰️ Hull unification: the space view renders REAL exterior items (see the
 // hull-equipment block below) instead of the retired fittings dress.
-import { isExteriorItem } from "./hull";
-import { atlasLayout, readAtlas } from "./stationAtlas";
+import { ROT_WALL, exteriorItems } from "./hull";
+import { atlasHulls, buildPlatedHull, mountedGroup, ownModule } from "./platedHull";
+import { atlasLayout, moduleOnDoor, readAtlas, tubeAnchor } from "./stationAtlas";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
 import type { AtlasDoor } from "./stationAtlas";
 import {
@@ -36,30 +38,12 @@ import {
   setVestibuleOpacity,
 } from "./adapter";
 import type { VestibuleDoorId } from "./adapter";
-import { buildOctagonShell } from "./octagonHull";
-import { collectWindowOpenings } from "./windowLayout";
-import { roomHalfExtents, roomCupolas } from "./floorPlanDoc";
 
 /** 🛑📐 #80 S1: draw every module in the level-3 atlas view as an OCTAGON shell
  *  (the new cross-section) instead of the flat box. Now the DEFAULT — disable
  *  with `?octagon=0`; same flag world.ts reads for the interior barrel. */
 const OCTAGON_HULL =
   new URLSearchParams(window.location.search).get("octagon") !== "0";
-
-/** 🧭 A neighbour door's tube anchor from its gossiped geometry — undefined
- *  falls back to the id-based pose (old gossip without wall data). Anchoring a
- *  NEIGHBOUR's tube by id would pose it from the CURRENT room's snapshot while
- *  atlasLayout places the module from harvested geometry — the tube would
- *  detach from the module it connects. */
-function doorAnchor(door: {
-  wall?: DoorWall;
-  lateral?: number;
-}): { wall: DoorWall; lateral: number } | undefined {
-  return door.wall !== undefined
-    ? { wall: door.wall, lateral: door.lateral ?? 0 }
-    : undefined;
-}
-
 
 const HULL = 0x39445a;
 const HULL_DARK = 0x2a3444;
@@ -83,7 +67,12 @@ type WorldRef = {
     ) => boolean;
   } | null;
   getPairedVestibuleGroups?: () => Map<string, THREE.Group>;
+  modulesOpenedUp?: () => ReadonlySet<string>;
+  endCapOff?: () => EndCapOff | null;
 };
+/** ↔️ This room's own module with an end cap off, and how much of its barrel
+ *  is gone there: World draws the rest of it. */
+type EndCapOff = { end: DoorWall; less: number };
 const worldRef = (): WorldRef =>
   (window as unknown as { world?: WorldRef }).world ?? {};
 
@@ -92,6 +81,8 @@ let active = false;
  *  pass draws the planet and every station, ours at their scale. */
 let orbitView = false;
 let group: THREE.Group | null = null;
+/** The end cap this module was last drawn without. */
+let capOff: EndCapOff | null = null;
 let toolbar: HTMLDivElement | null = null;
 let editor: HTMLDivElement | null = null;
 let ownerCheck: () => boolean = () => false;
@@ -180,18 +171,18 @@ function box(
 function buildGroup(): THREE.Group {
   const g = new THREE.Group();
   g.name = "exteriorView";
+  capOff = worldRef().endCapOff?.() ?? null;
 
   // 🛑📐 #80: FROM SPACE the current module reads as an OCTAGON shell when the
   // preview flag is on. We skip the flat roof plating + dome/antennas/solar
   // dress (all authored for a flat 4.14 roof); the real exterior items below
   // stay put (dock ports are the world's own vestibules now — ⚓ #163).
   if (OCTAGON_HULL) {
-    const { halfX, halfZ } = roomHalfExtents();
     // 🪟 #80 S4: the CURRENT room's windows show as holes + glass on its solid
     // exterior barrel (neighbour shells below stay windowless — other modules'
     // windows aren't loaded here, by design).
     // 🔭 …and any cupola end walls show as framed glass.
-    g.add(buildOctagonShell({ halfX, halfZ }, {}, collectWindowOpenings(), roomCupolas().map((cupola) => cupola.wall)).group);
+    g.add(buildPlatedHull({ ...ownModule(), off: capOff ? { ...capOff, cap: false } : undefined }).group);
   } else {
   // Hull roof: plating over the 11.8 room at wall-top height, seams + trim +
   // amber corner clamps — the module reads as SEALED from above.
@@ -295,32 +286,10 @@ function buildGroup(): THREE.Group {
   // 🛰️ REAL hull equipment (hull unification, retires the old fittings
   // dress): every exterior-placed item — engines, hull tanks, whole stacks —
   // renders from its ONE builder at its true pose, so what you mounted in
-  // edit mode is exactly what you see from space. Materials are forced to
-  // their resting opacity (buildItemGroup starts them at 0 for the room
-  // morph fade, which never runs out here). Interior-only fittings no longer
-  // paint fake bells/saddles on the hull — the hull shows the truth.
-  for (const item of FURNITURE) {
-    if (!isExteriorItem(item)) continue;
-    const ig = buildItemGroup(item);
-    ig.position.set(item.pos.x, 0, item.pos.z);
-    ig.rotation.y = item.rot * (Math.PI / 2);
-    ig.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const mats = Array.isArray(mesh.material)
-        ? mesh.material
-        : [mesh.material];
-      for (const mat of mats) {
-        const m = mat as THREE.Material & {
-          opacity: number;
-          transparent: boolean;
-        };
-        const base = (m.userData.baseOpacity as number | undefined) ?? 1;
-        m.opacity = base;
-        m.transparent = base < 1;
-      }
-    });
-    g.add(ig);
+  // edit mode is exactly what you see from space. Interior-only fittings no
+  // longer paint fake bells/saddles on the hull — the hull shows the truth.
+  for (const item of exteriorItems()) {
+    if (ROT_WALL[item.rot] !== capOff?.end) g.add(mountedGroup(item));
   }
 
   // 🗺️ The KNOWN STATION (#62 P5 findings): every module the atlas has seen,
@@ -333,6 +302,16 @@ function buildGroup(): THREE.Group {
     // atlasLayout composes its own hop geometry now — near poses from each
     // room's gossiped wall+lateral, far rotation from the record's farWall.
     const poses = atlasLayout(currentRoomId, 8);
+    // 🛑📐 #80: the other modules' hulls, at their TRUE size when the atlas
+    // learned it (visited rooms gossip dims), else the default 2×2 (matches
+    // today's 11.8 box), 🔭 with their cupola end walls, when gossiped.
+    const hullOf = atlasHulls();
+    // 🏗️ World draws the modules being built here; the frame takes them in.
+    for (const [doorId, { pairing, dims }] of doorsBuilding()) {
+      if (!physicalDoorPoseOrNull(doorId)) continue;
+      const at = moduleOnDoor(doorId, pairing, dims);
+      lastStationExtent = Math.max(lastStationExtent, Math.hypot(at.x, at.z));
+    }
     for (const pose of poses) {
       lastStationExtent = Math.max(
         lastStationExtent,
@@ -347,19 +326,8 @@ function buildGroup(): THREE.Group {
         label: pose.name,
       };
       if (OCTAGON_HULL) {
-        // 🛑📐 #80: neighbours read as translucent octagon shells too — at their
-        // TRUE size when the atlas learned it (visited rooms gossip dims), else
-        // the default 2×2 (matches today's 11.8 box). Click-to-connect userData
-        // stays on `mod`.
-        const nd = pose.dims ?? { cols: 2, rows: 2 };
-        mod.add(
-          buildOctagonShell(
-            { halfX: nd.cols * 3, halfZ: nd.rows * 3 },
-            { opacity: 0.82 },
-            {},
-            pose.cupola ?? null, // 🔭 its cupola end walls, when gossiped
-          ).group,
-        );
+        // Click-to-connect userData stays on `mod`.
+        mod.add(hullOf(pose).group);
       } else {
         const hullMat = new THREE.MeshStandardMaterial({
           color: 0x3a4556,
@@ -413,10 +381,9 @@ function buildGroup(): THREE.Group {
     // paired-door tubes at level 3, and the reverse of one of those is the SAME
     // physical tube, so we skip any edge touching the current room and dedupe
     // each remaining neighbour↔neighbour link. The chain is built in the FROM
-    // module's local frame (buildConnectorChain / straight gangway fallback)
-    // and wrapped at that module's world pose. (Uses the current room's slide
-    // deltas + wall extents for the chain frame — a preview approximation that
-    // reads fine for same-size modules.)
+    // module's local frame (buildConnectorChain / straight gangway fallback,
+    // at its door by the atlas, on a module of its size) and wrapped at that
+    // module's world pose.
     const atlas = readAtlas();
     const poseByRoom = new Map<
       string,
@@ -441,8 +408,8 @@ function buildGroup(): THREE.Group {
         drawnEdges.add(key);
         const chain =
           door.segments && door.segments.length > 0
-            ? buildConnectorChain(doorId, door.segments, doorAnchor(door))
-            : buildVestibule(doorId, doorAnchor(door));
+            ? buildConnectorChain(doorId, door.segments, tubeAnchor(entry, door))
+            : buildVestibule(doorId, tubeAnchor(entry, door));
         // Not editable from the atlas — the bend editor targets the CURRENT
         // room's chain, so clear the flag its click-routing keys on.
         (chain.userData as { isConnectorChain?: boolean }).isConnectorChain =
@@ -474,7 +441,7 @@ function disposeGroup(g: THREE.Group): void {
     const geo = drawable.geometry as THREE.BufferGeometry | undefined;
     if (geo && !seen.has(geo)) {
       seen.add(geo);
-      geo.dispose();
+      if (!geo.userData.sharedCache) geo.dispose(); // a hull's (platedHull.ts)
     }
     const matField = drawable.material as THREE.Material | THREE.Material[] | undefined;
     if (!matField) return;
@@ -765,6 +732,13 @@ export function refreshExteriorView(): void {
 export function tickExterior(_dt: number): void {
   if (!active) return;
   bubbleReposition?.();
+  const off = worldRef().endCapOff?.();
+  if (off?.end !== capOff?.end || off?.less !== capOff?.less) refreshExteriorView();
+  // 🔧 World draws what is left of a module coming apart.
+  const openedUp = worldRef().modulesOpenedUp?.();
+  for (const mod of group?.children ?? []) {
+    if (mod.userData.isAtlasModule) mod.visible = !openedUp?.has(mod.userData.roomId as string);
+  }
 }
 
 export function setExteriorActive(on: boolean): void {

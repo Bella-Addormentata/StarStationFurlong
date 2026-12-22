@@ -23,6 +23,7 @@
 
 import * as Y from 'yjs';
 import type { DoorId } from './doors';
+import type { RoomShift } from './roomShift';
 import {
   CUPOLA_WALLS,
   cupolaPlans,
@@ -33,10 +34,6 @@ import {
 } from './cupola';
 
 export const DOOR_LATTICE = 0.5;
-/** |lateral| bound keeping opening+posts inside the 11.8 run for BOTH door
- *  sizes (large: 1.2 half-opening + 0.3 post + margin from the ±5.9 corner). */
-export const DOOR_LATERAL_LIMIT = 4.0;
-
 /** Legacy placements verbatim (doors.ts front points project onto the wall). */
 export const LEGACY_PLACEMENTS: Record<DoorId, { x: number; z: number }> = {
   north: { x: 0, z: -6 },
@@ -63,6 +60,13 @@ export const DEFAULT_DIMS: RoomDims = { cols: 2, rows: 2 };
 
 export interface RoomDims { cols: number; rows: number }
 
+/** Shape guard for a stored size (peer writes). */
+export function isRoomDims(v: unknown): v is RoomDims {
+  if (typeof v !== 'object' || v === null) return false;
+  const { cols, rows } = v as Partial<RoomDims>;
+  return [cols, rows].every((n) => Number.isInteger(n) && n! >= ROOM_TILE_MIN && n! <= ROOM_TILE_MAX);
+}
+
 /** Cached half-extents in metres — read cheaply per-cell in the walkable bake;
  *  recomputed only when the floorPlan map changes (see recomputeRoomHalf). */
 let roomHalf = { halfX: DEFAULT_DIMS.cols * TILE_SIZE / 2, halfZ: DEFAULT_DIMS.rows * TILE_SIZE / 2 };
@@ -71,6 +75,12 @@ const BASE_TILES = [[-1, -1], [0, -1], [-1, 0], [0, 0]] as const;
 
 let boundDoc: Y.Doc | null = null;
 let planMap: Y.Map<unknown> | null = null;
+/** The bound room's size as the station list has it (bindFloorPlan). */
+let listedDims: RoomDims | null = null;
+/** The bound room's state has arrived (roomPlanArrived). */
+let planArrived = false;
+/** How far the room's measure had moved when this page last looked (takeRoomShift). */
+let shiftSeen: RoomShift = { x: 0, z: 0 };
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -79,12 +89,32 @@ function notify(): void {
   }
 }
 
-export function bindFloorPlan(doc: Y.Doc): void {
-  boundDoc = doc;
-  planMap = doc.getMap('floorPlan');
-  planMap.observe(() => { recomputeRoomHalf(); notify(); });
+function planChanged(): void {
   recomputeRoomHalf();
   notify();
+}
+
+/** `listed`: the size the station list has for the room. It stands while the
+ *  room can't say so itself: until its state arrives, and in a module robots
+ *  built until its maker walks in and owns it. */
+export function bindFloorPlan(doc: Y.Doc, listed?: RoomDims): void {
+  boundDoc = doc;
+  planMap = doc.getMap('floorPlan');
+  planArrived = false;
+  listedDims = isRoomDims(listed) ? { cols: listed.cols, rows: listed.rows } : null;
+  shiftSeen = readMoved();
+  planMap.observe(planChanged);
+  if (listedDims) doc.getMap('roomInfo').observe((event) => { if (event.keysChanged.has('owner')) planChanged(); });
+  planChanged();
+}
+
+/** The state of the room of `doc` has arrived: what it doesn't say by now,
+ *  nobody has said. */
+export function roomPlanArrived(doc: Y.Doc): void {
+  if (doc !== boundDoc || planArrived) return;
+  planArrived = true;
+  shiftSeen = readMoved();
+  if (listedDims) planChanged();
 }
 
 export function subscribeFloorPlan(listener: () => void): () => void {
@@ -132,27 +162,22 @@ function doorWallCoord(doorId: DoorId): number {
 
 /** 🧱 #66 R1: the along-wall slide clamp for a door, derived from ITS wall's
  *  run — n/s doors slide in X (wall run 2·halfX), e/w in Z (run 2·halfZ). The
- *  opening + posts must stay clear of the corner (~2 m inset), and we never
- *  exceed the legacy DOOR_LATERAL_LIMIT cap. Default 2×2 room ⇒ min(4.0, 6−2)
- *  = 4.0, exactly the legacy bound (byte-identical). A narrow rectangle (e.g. a
- *  1-tile axis, half=3) shrinks it to 1.0 so a door can never slide off-wall. */
+ *  opening + posts must stay clear of the corner (~2 m inset): ±4 in the
+ *  default 2×2 room, ±1 on a wall one tile long. */
 const DOOR_LATERAL_CLEARANCE = 2.0;
 function doorLateralLimit(doorId: DoorId): number {
-  const { halfX, halfZ } = roomHalfExtents();
-  const half = doorId === 'north' || doorId === 'south' ? halfX : halfZ;
-  return Math.max(0, Math.min(DOOR_LATERAL_LIMIT, half - DOOR_LATERAL_CLEARANCE));
+  return doorLateralLimitForWall(doorId === 'north' ? 'y-' : doorId === 'south' ? 'y+' : doorId === 'east' ? 'x+' : 'x-');
 }
 
 /** 🚪 #28 S6b (door editor): the same along-wall clamp keyed by WALL rather than
  *  a cardinal door id — a FREE door has no cardinal id, only its wall. n/s doors
  *  slide in X (run 2·halfX), e/w in Z (run 2·halfZ); opening + posts stay ~2 m
- *  clear of the corner and never exceed the legacy cap. Default 2×2 room ⇒ 4.0. */
+ *  clear of the corner. `half`: a room of another size than this one. */
 export function doorLateralLimitForWall(
   wall: 'x+' | 'x-' | 'y+' | 'y-',
+  { halfX, halfZ } = roomHalfExtents(),
 ): number {
-  const { halfX, halfZ } = roomHalfExtents();
-  const half = wall === 'y-' || wall === 'y+' ? halfX : halfZ;
-  return Math.max(0, Math.min(DOOR_LATERAL_LIMIT, half - DOOR_LATERAL_CLEARANCE));
+  return Math.max(0, (wall === 'y-' || wall === 'y+' ? halfX : halfZ) - DOOR_LATERAL_CLEARANCE);
 }
 
 /** A door's default (un-slid) placement for the CURRENT room size: the derived
@@ -272,25 +297,18 @@ export function clearDoorSlide(doorId: string): void {
   });
 }
 
-// ── 📐 Room dimensions read/write (R0 — no consumers yet) ────────────────────
+// ── 📐 Room dimensions read/write ────────────────────────────────────────────
 
-function sanitizeTileCount(n: unknown): number | null {
-  if (typeof n !== 'number' || !Number.isInteger(n)) return null;
-  if (n < ROOM_TILE_MIN || n > ROOM_TILE_MAX) return null;
-  return n;
-}
-
-/** Sanitized read of the room's tile dimensions. Absent or malformed on EITHER
- *  axis ⇒ the whole thing falls back to DEFAULT_DIMS (2×2) — a partially-written
- *  or hostile `dims` can never yield a lopsided room. */
+/** The room's size in tiles. Absent or malformed on EITHER axis ⇒ the whole
+ *  thing falls back — a partially-written or hostile `dims` can never yield a
+ *  lopsided room: to the station list's word while that stands
+ *  (bindFloorPlan), else to DEFAULT_DIMS (2×2). */
 export function readRoomDims(): RoomDims {
   if (!docAlive()) return { ...DEFAULT_DIMS };
-  const raw = planMap!.get('dims') as Partial<RoomDims> | undefined;
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_DIMS };
-  const cols = sanitizeTileCount(raw.cols);
-  const rows = sanitizeTileCount(raw.rows);
-  if (cols === null || rows === null) return { ...DEFAULT_DIMS };
-  return { cols, rows };
+  const raw = planMap!.get('dims');
+  if (isRoomDims(raw)) return { cols: raw.cols, rows: raw.rows };
+  const saysItself = planArrived && boundDoc!.getMap('roomInfo').has('owner');
+  return { ...(listedDims && !saysItself ? listedDims : DEFAULT_DIMS) };
 }
 
 /** Cached half-extents in metres derived from the sanitized dims. Cheap enough
@@ -393,14 +411,15 @@ export function insideRoomWalk(x: number, z: number): boolean {
 }
 
 /** Clamp a plan point onto the walkable floor: the walkable box, then out of
- *  a cupola's cut corners (sliding along the glass). */
-export function clampToRoomWalk(x: number, z: number): { x: number; z: number } {
-  const { boundX, boundZ } = roomWalkBounds();
+ *  a cupola's cut corners (sliding along the glass). `half`, `cupolas`: a room
+ *  of another shape than this one. */
+export function clampToRoomWalk(x: number, z: number, half = roomHalf, cupolas: readonly CupolaPlan[] = roomCupolaPlan): { x: number; z: number } {
+  const [boundX, boundZ] = [half.halfX - WALL_CLEARANCE, half.halfZ - WALL_CLEARANCE];
   const cx = Math.max(-boundX, Math.min(boundX, x));
   const cz = Math.max(-boundZ, Math.min(boundZ, z));
   let point = { x: cx, z: cz };
-  for (let pass = 0; pass < roomCupolaPlan.length; pass++) {
-    for (const plan of roomCupolaPlan) point = clampOutOfCupolaCorners(plan, point.x, point.z, WALL_CLEARANCE);
+  for (let pass = 0; pass < cupolas.length; pass++) {
+    for (const plan of cupolas) point = clampOutOfCupolaCorners(plan, point.x, point.z, WALL_CLEARANCE);
   }
   return point;
 }
@@ -474,10 +493,7 @@ export function roomPlaceBounds(): { boundX: number; boundZ: number } {
  *  well as on read. Bumps meta.v→2 + minClient so a pre-rectangle client that
  *  loads a resized room is warned (it would render the legacy 2×2 walls). */
 export function writeRoomDims(cols: number, rows: number): void {
-  if (!docAlive()) return;
-  const c = sanitizeTileCount(cols);
-  const r = sanitizeTileCount(rows);
-  if (c === null || r === null) return;
+  if (!docAlive() || !isRoomDims({ cols, rows })) return;
   boundDoc!.transact(() => {
     // 🔭 A resize that makes the cupola wall a SIDE wall ends the cupola —
     // kept dormant, it could come back over doors or windows placed on that
@@ -485,7 +501,7 @@ export function writeRoomDims(cols: number, rows: number): void {
     // dormant before this resize (a peer set it while another resized) is
     // just as stale, so it goes too.
     const currentCupolas = readCupolaWalls();
-    const nextHalf = { halfX: c * TILE_SIZE / 2, halfZ: r * TILE_SIZE / 2 };
+    const nextHalf = { halfX: cols * TILE_SIZE / 2, halfZ: rows * TILE_SIZE / 2 };
     const nextCupolas = currentCupolas.filter((wall) =>
       cupolaPlans(roomHalfExtents(), wall).length > 0 && cupolaPlans(nextHalf, wall).length > 0,
     );
@@ -496,12 +512,102 @@ export function writeRoomDims(cols: number, rows: number): void {
         planMap!.delete('cupola');
       }
     }
-    planMap!.set('dims', { cols: c, rows: r });
-    const nonDefault = c !== DEFAULT_DIMS.cols || r !== DEFAULT_DIMS.rows;
+    planMap!.set('dims', { cols, rows });
+    const nonDefault = cols !== DEFAULT_DIMS.cols || rows !== DEFAULT_DIMS.rows;
     if (nonDefault) {
       planMap!.set('meta', { v: 2 });
       const roomInfo = boundDoc!.getMap('roomInfo');
       roomInfo.set('minClient', '0.32.36');
     }
   });
+}
+
+// ── ↔️ The room's measure ────────────────────────────────────────────────────
+// Every place in a room is measured from its module's middle. A module made
+// longer or shorter at one end has its middle somewhere else, and everything
+// in the room gets new numbers in the same transaction (moduleLengthDoc.ts).
+// `floorPlan.moved → { x, z }` is the sum of all of that so far: a game with
+// the room on its screen tells by it that nothing was moved about.
+//
+// Whoever has not heard of the last change still puts things down by the old
+// numbers. So the record of a place keeps the sum and the room's size it goes
+// by (`measure`), and is read as much further on as the sum has grown since.
+// One that keeps none, an older game's, stands as it is.
+
+type Measure = RoomShift & RoomDims;
+
+const MAX_MOVED = 1e6;
+
+function asShift(raw: unknown): RoomShift | null {
+  const { x, z } = (raw ?? {}) as Partial<RoomShift>;
+  return [x, z].every((v) => typeof v === 'number' && Math.abs(v) <= MAX_MOVED) ? { x: x!, z: z! } : null;
+}
+
+/** How far the measure of the room of `doc` has moved so far. */
+function movedIn(doc: Y.Doc): RoomShift {
+  return asShift(doc.getMap('floorPlan').get('moved')) ?? { x: 0, z: 0 };
+}
+
+const readMoved = (): RoomShift => (docAlive() ? movedIn(boundDoc!) : { x: 0, z: 0 });
+
+function measureOf(doc: Y.Doc): Measure {
+  const dims = doc === boundDoc ? readRoomDims() : doc.getMap('floorPlan').get('dims');
+  const { cols, rows } = isRoomDims(dims) ? dims : DEFAULT_DIMS;
+  return { ...movedIn(doc), cols, rows };
+}
+
+/** The record of a place in the room of `doc`, as the doc is to keep it. A
+ *  game that waits for the room's state can't tell its measure yet. */
+export function withMeasure<T extends object>(doc: Y.Doc, place: T): T & { measure?: Measure } {
+  return doc === boundDoc && !planArrived ? place : { ...place, measure: measureOf(doc) };
+}
+
+/** The record of a place that the room of `doc` keeps, in the numbers the room
+ *  has now. `move`: how a place of its kind moves along (roomShift.ts), in a
+ *  room that had the size `was` and has the size `is`. */
+export function placeNow<T extends object>(
+  doc: Y.Doc, kept: T, move: (place: T, by: RoomShift, was: RoomDims, is: RoomDims) => T,
+): T {
+  const { measure, ...rest } = kept as T & { measure?: unknown };
+  const place = rest as unknown as T;
+  const moved = asShift(measure);
+  if (!moved || !isRoomDims(measure)) return place;
+  const now = measureOf(doc);
+  const by = { x: now.x - moved.x, z: now.z - moved.z };
+  const same = by.x === 0 && by.z === 0 && now.cols === measure.cols && now.rows === measure.rows;
+  return same ? place : move(place, by, measure, now);
+}
+
+/** Where along `wall` a door of this room, now at `lateral`, was before the
+ *  module was first made longer or shorter: the records of other rooms may
+ *  still have it there. */
+export function lateralBefore(wall: 'x+' | 'x-' | 'y+' | 'y-', lateral: number): number {
+  const { x, z } = readMoved();
+  return lateral - (wall[0] === 'x' ? z : x);
+}
+
+/** Give the room another length: its size, and by how much what stays where it
+ *  is moves in the room's measure. First of all that is written, so whoever
+ *  hears of the rest measures it in the new room. */
+export function writeRoomLength({ cols, rows }: RoomDims, by: RoomShift): void {
+  if (!docAlive()) return;
+  const was = readMoved();
+  boundDoc!.transact(() => {
+    writeRoomDims(cols, rows);
+    planMap!.set('moved', { x: was.x + by.x, z: was.z + by.z });
+  });
+}
+
+/** By how much the room's measure moved since this was last asked, or null:
+ *  what a game has on its screen moves along (World.followRoomShift). Whoever
+ *  asks first has it. What a room's state says as it arrives is how it is, and
+ *  no change. The room's new size counts from here on, whichever of its maps
+ *  the page hears of first. */
+export function takeRoomShift(): RoomShift | null {
+  const now = readMoved();
+  const by = { x: now.x - shiftSeen.x, z: now.z - shiftSeen.z };
+  if (by.x === 0 && by.z === 0) return null;
+  shiftSeen = now;
+  recomputeRoomHalf();
+  return planArrived ? by : null;
 }

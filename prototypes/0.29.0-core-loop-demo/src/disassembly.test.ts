@@ -1,7 +1,7 @@
 /**
- * 🔧 The Disassemble robot job (#192): labor hours on the orbital clock, a
- * crew that settles the progress whenever it changes, which modules a room's
- * robots may take apart, and a module taken apart leaving every map.
+ * 🔧 Taking a module apart (#192): which modules a room's robots may take off
+ * the station, the start and the end of the job in the room doc, and a module
+ * taken apart leaving every map.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -13,18 +13,16 @@ import {
   noteRoomSeed, ownValue, pushAtlasToDoc, readAtlas, seedAtlasDefaults, sharedRoomsNaming, stationGates, visibleAtlas,
   withSharedAtlasOf, MAX_DISMANTLED, MAX_DOORS_PER_ENTRY, MAX_ENTRIES, type AtlasEntry,
 } from './stationAtlas';
-import {
-  disassemblyCandidates, doorsJoinedTo, isDisassemblyJobRecord, isDisassemblyWork, jobAnnouncement, jobDueAt, jobFraction,
-  jobFromWork, jobStatusText, laborHoursFor, laborMsFor, ownerIsMe, removalBlocker, startWork, stopWork, workRanOut, workedMs,
-  type CandidateInput, type DisassemblyJob, type DisassemblyJobRecord, type DisassemblyWork,
-} from './disassembly';
-import {
-  assignDisassembly, bindRobotDoc, clearRobotConfig, finishDisassemblyJob, raiseDisassemblyLabor,
-  readDisassemblyJob, readDisassemblyJobs, readDisassemblyJobsIfComplete, readRobotConfig, releaseOrphanedDocks,
-  startResumesDisassembly, writeRobotConfig, MAX_ROBOT_MAP_SCAN,
-} from './robotDoc';
-import { bindDoorsDoc, transactDoorWrites, writeDoorTombstone, type DoorRecord } from './doorsDoc';
-import { bindFurnitureDoc, deleteFurnitureItem, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { disassemblyCandidates, doorsJoinedTo, ownerIsMe, removalBlocker, type CandidateInput } from './disassembly';
+import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from './disassemblyDoc';
+import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone, type DoorRecord } from './doorsDoc';
+import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { getPlayerId } from './identity';
+import { getIdentityPub } from './keypair';
+import { noMaterials, type DoorBuild } from './moduleBuild';
+import { bindModuleBuildDoc, builtModules, readRoomBuilds } from './moduleBuildDoc';
+import { apartSteps, moduleBill } from './moduleSize';
+import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -39,169 +37,6 @@ const MIN = 60_000;
 
 beforeEach(() => store.clear());
 
-function job(over: Partial<DisassemblyJob> = {}): DisassemblyJob {
-  return {
-    roomId: 'room-b', name: 'GARDEN', doorId: 'east',
-    laborHours: 24, startedAt: 0, doneMs: 0, asOf: 0, crew: [], ...over,
-  };
-}
-
-describe('labor on the orbital clock', () => {
-  it('costs a module by its floor tiles, the default room when its size is unknown', () => {
-    expect(laborHoursFor()).toBe(24);
-    expect(laborHoursFor({ cols: 3, rows: 2 })).toBe(36);
-    expect(laborHoursFor({ cols: 5, rows: 5 })).toBe(150);
-    // A size out of range (an old store, a bad write) is costed as the default.
-    expect(laborHoursFor({ cols: 40, rows: 40 })).toBe(24);
-    expect(laborHoursFor({ cols: 0, rows: 3 })).toBe(24);
-    // One labor hour is one real minute of one robot's work (60x).
-    expect(laborMsFor(1)).toBe(MIN);
-  });
-
-  it('runs with its robots, each on its own clock, and never reads the clock backwards', () => {
-    const { crew: _crew, ...rec } = job();
-    const both = new Set(['d1', 'd2']);
-    const d1 = startWork(rec, 'd1', undefined, 0);
-    const j = jobFromWork(rec, [d1], both);
-    expect(j.crew).toEqual(['d1']);
-    expect(workedMs(j, 10 * MIN)).toBe(10 * MIN);
-    expect(jobDueAt(j)).toBe(24 * MIN);
-    // A second robot from minute 10: the rest goes twice as fast.
-    const d2 = startWork(rec, 'd2', undefined, 10 * MIN);
-    const two = jobFromWork(rec, [d1, d2], both);
-    expect(two).toMatchObject({ doneMs: 10 * MIN, asOf: 10 * MIN, crew: ['d1', 'd2'] });
-    expect(jobDueAt(two)).toBe(17 * MIN);
-    expect(workedMs(two, 12 * MIN)).toBe(14 * MIN);
-    // Never past the total.
-    expect(workedMs(two, 99 * MIN)).toBe(24 * MIN);
-    expect(jobFraction(two, 99 * MIN)).toBe(1);
-    // A clock behind the last record adds nothing, and stops nothing early.
-    expect(workedMs(two, 5 * MIN)).toBe(10 * MIN);
-    expect(stopWork(d2, 5 * MIN)).toMatchObject({ ms: 0, asOf: 10 * MIN, working: false });
-    // A robot no longer set to it (stopped, or its dock gone) works no more.
-    expect(jobFromWork(rec, [d1, d2], new Set(['d1'])).crew).toEqual(['d1']);
-    // Both stopped at minute 12: paused, each robot's labor its own.
-    const paused = jobFromWork(rec, [stopWork(d1, 12 * MIN), stopWork(d2, 12 * MIN)], both);
-    expect(paused).toMatchObject({ doneMs: 14 * MIN, asOf: 12 * MIN, crew: [] });
-    expect(jobDueAt(paused)).toBeNull();
-    expect(workedMs(paused, 50 * MIN)).toBe(14 * MIN);
-    // One back at minute 20 picks up where it was.
-    const again = startWork(rec, 'd1', stopWork(d1, 12 * MIN), 20 * MIN);
-    expect(again).toMatchObject({ ms: 12 * MIN, asOf: 20 * MIN, working: true });
-    expect(workedMs(jobFromWork(rec, [again, stopWork(d2, 12 * MIN)], both), 21 * MIN)).toBe(15 * MIN);
-    // Its labor all done when its last robot left: still due, as of then.
-    const done = jobFromWork(rec, [stopWork(d1, 30 * MIN), stopWork(d2, 30 * MIN)], both);
-    expect(done).toMatchObject({ doneMs: 24 * MIN, asOf: 30 * MIN });
-    expect(jobDueAt(done)).toBe(30 * MIN);
-    // A job opened again on the module counts none of the old one's labor.
-    const reopened = { ...rec, startedAt: 40 * MIN, asOf: 40 * MIN };
-    expect(jobFromWork(reopened, [stopWork(d1, 30 * MIN)], both).doneMs).toBe(0);
-    expect(startWork(reopened, 'd1', stopWork(d1, 30 * MIN), 41 * MIN)).toMatchObject({ ms: 0, startedAt: 40 * MIN });
-  });
-
-  it('settles a crew whose labor ran out at that time, never for the wait since', () => {
-    const { crew: _crew, ...rec } = job();
-    const both = new Set(['d1', 'd2']);
-    const d1 = startWork(rec, 'd1', undefined, 0);
-    const d2 = startWork(rec, 'd2', undefined, 0);
-    // Labor left: nothing to settle.
-    expect(workRanOut(rec, [d1, d2], both, 11 * MIN)).toEqual([]);
-    // Ran out at minute 12; at minute 20 each robot is credited to minute
-    // 12, the eight minutes since spent back on its dock.
-    expect(workRanOut(rec, [d1, d2], both, 20 * MIN)).toEqual([
-      { ...d1, ms: 12 * MIN, asOf: 12 * MIN, working: false },
-      { ...d2, ms: 12 * MIN, asOf: 12 * MIN, working: false },
-    ]);
-    // A start after it ran out (edits that crossed) moves the job's last
-    // record past the end, but the crew together is never credited past
-    // the job's labor: the earliest started first.
-    const late = startWork(rec, 'd2', undefined, 30 * MIN);
-    const settled = workRanOut(rec, [d1, late], both, 40 * MIN);
-    expect(settled).toEqual([
-      { ...d1, ms: 24 * MIN, asOf: 24 * MIN, working: false },
-      { ...late, working: false },
-    ]);
-    expect(jobFromWork(rec, settled, both).doneMs).toBe(24 * MIN);
-    // An ended job has nothing left to settle.
-    expect(workRanOut({ ...rec, doneMs: 24 * MIN, asOf: 24 * MIN, finishedAt: 24 * MIN, outcome: 'removed' }, [d1], both, 40 * MIN)).toEqual([]);
-  });
-
-  it('says where the job stands', () => {
-    expect(jobStatusText(job({ crew: ['d1'] }), 6 * MIN)).toBe('25% · 18 labor hours left · 1 robot · about 18 min at this pace');
-    expect(jobStatusText(job({ crew: ['d1', 'd2'], doneMs: 12 * MIN }), 0)).toBe('50% · 12 labor hours left · 2 robots · about 6 min at this pace');
-    expect(jobStatusText(job(), 0)).toContain('paused');
-    expect(jobStatusText(job({ crew: ['d1'] }), 30 * MIN, "it is still joined to POOL")).toBe("Work done, but it can't come off yet: it is still joined to POOL.");
-    expect(jobStatusText(job({ crew: ['d1'] }), 30 * MIN)).toBe("Work done; it comes off once the room's owner is here.");
-    expect(jobStatusText(job({ finishedAt: 5, outcome: 'removed' }), 0)).toBe('GARDEN was taken apart and is off the station.');
-    expect(jobStatusText(job({ finishedAt: 5, outcome: 'detached' }), 0)).toContain('nothing was taken apart');
-  });
-
-  it('a robot says it is on a job once, then each tenth, and starts over on another', () => {
-    const garden = job();
-    const start = jobAnnouncement(garden, 0, undefined)!;
-    expect(start.text).toBe('🔧 On it: taking GARDEN apart, 24 labor hours.');
-    expect(jobAnnouncement(garden, 0.05, start.said)).toBeNull();
-    const third = jobAnnouncement(garden, 0.31, start.said)!;
-    expect(third.text).toBe('🔧 GARDEN is 30% taken apart.');
-    expect(jobAnnouncement(garden, 0.39, third.said)).toBeNull();
-    // Set to another module at the same tenth: it starts over there, not
-    // silent because the tenth matches.
-    const lab = job({ roomId: 'room-c', name: 'LAB', laborHours: 36 });
-    expect(jobAnnouncement(lab, 0.3, third.said)?.text).toBe('🔧 On it: taking LAB apart, 30% done.');
-    // Likewise a job on the same module opened again.
-    expect(jobAnnouncement(job({ startedAt: 40 * MIN }), 0.3, third.said)?.text).toBe('🔧 On it: taking GARDEN apart, 30% done.');
-    expect(jobAnnouncement(garden, 1, third.said)?.text).toBe('🔧 GARDEN is 100% taken apart.');
-  });
-
-  it('reads only well-formed job records from the room doc', () => {
-    const rec = (over: Partial<DisassemblyJobRecord> = {}): DisassemblyJobRecord => ({
-      roomId: 'room-b', name: 'GARDEN', doorId: 'east', laborHours: 24,
-      startedAt: 0, doneMs: 10 * MIN, asOf: 10 * MIN, ...over,
-    });
-    expect(isDisassemblyJobRecord(rec())).toBe(true);
-    // Ended: how it ended, with all its labor settled when it did.
-    const ended = { doneMs: 24 * MIN, asOf: 24 * MIN, finishedAt: 24 * MIN };
-    expect(isDisassemblyJobRecord(rec({ ...ended, outcome: 'removed' }))).toBe(true);
-    expect(isDisassemblyJobRecord(rec({ ...ended, outcome: 'detached' }))).toBe(true);
-    expect(isDisassemblyJobRecord(rec(ended))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ outcome: 'removed' }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ finishedAt: 10 * MIN, outcome: 'removed' }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ ...ended, finishedAt: 25 * MIN, outcome: 'removed' }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ laborHours: 0 }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ laborHours: Infinity }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ doneMs: -1 }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ outcome: 'exploded' as never }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ name: 'x'.repeat(65) }))).toBe(false);
-    expect(isDisassemblyJobRecord(null)).toBe(false);
-    // Labor no crew could have done since it started, or past the job's.
-    expect(isDisassemblyJobRecord(rec({ asOf: 0, doneMs: 1 }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ startedAt: 10 * MIN, asOf: 5 * MIN, doneMs: 0 }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ asOf: 60 * MIN, doneMs: 25 * MIN }))).toBe(false);
-    expect(isDisassemblyJobRecord(rec({ asOf: 1 * MIN, doneMs: 16 * MIN }))).toBe(true);
-    expect(isDisassemblyJobRecord(rec({ asOf: 1 * MIN, doneMs: 16 * MIN + 1 }))).toBe(false);
-    // Ended sooner than sixteen robots could: more were working (robots
-    // started on two clients at once), and it stands.
-    expect(isDisassemblyJobRecord(rec({ doneMs: 24 * MIN, asOf: MIN, finishedAt: MIN, outcome: 'removed' }))).toBe(true);
-  });
-
-  it("reads only well-formed robot work records", () => {
-    const work = (over: Partial<DisassemblyWork> = {}): DisassemblyWork => ({
-      roomId: 'room-b', dockId: 'd1', startedAt: 0, ms: 5 * MIN, asOf: 10 * MIN, working: true, ...over,
-    });
-    expect(isDisassemblyWork(work())).toBe(true);
-    expect(isDisassemblyWork(work({ working: false }))).toBe(true);
-    // No longer at it than the job has been open.
-    expect(isDisassemblyWork(work({ ms: 10 * MIN }))).toBe(true);
-    expect(isDisassemblyWork(work({ ms: 10 * MIN + 1 }))).toBe(false);
-    expect(isDisassemblyWork(work({ startedAt: 11 * MIN, ms: 0 }))).toBe(false);
-    expect(isDisassemblyWork(work({ ms: -1 }))).toBe(false);
-    expect(isDisassemblyWork(work({ asOf: Infinity }))).toBe(false);
-    expect(isDisassemblyWork(work({ dockId: '' }))).toBe(false);
-    expect(isDisassemblyWork(work({ working: 'yes' as never }))).toBe(false);
-    expect(isDisassemblyWork(null)).toBe(false);
-  });
-});
-
 // ── Which modules can come off ───────────────────────────────────────────────
 
 const pairing = (room: string, over: Partial<Extract<DoorRecord, { paired: true }>> = {}): DoorRecord => ({
@@ -210,7 +45,7 @@ const pairing = (room: string, over: Partial<Extract<DoorRecord, { paired: true 
 
 /** HUB (here) — GARDEN by a gangway (east), LAB by a gangway (west), a ship
  *  docked at the south door, and a north door undocked from SHED. */
-function hub(): Map<string, DoorRecord> {
+function hub(me = 'p-me'): Map<string, DoorRecord> {
   harvestIntoAtlas({
     roomId: 'room-a', name: 'HUB',
     doors: [
@@ -218,12 +53,12 @@ function hub(): Map<string, DoorRecord> {
       { doorId: 'west', targetSeed: seed('room-c'), transient: false },
       { doorId: 'south', targetSeed: seed('ship-1'), transient: true },
     ],
-    owner: { id: 'p-me' },
+    owner: { id: me },
   });
   harvestIntoAtlas({
     roomId: 'room-b', name: 'GARDEN', dims: { cols: 3, rows: 2 },
     doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }],
-    owner: { id: 'p-me' },
+    owner: { id: me },
   });
   harvestIntoAtlas({
     roomId: 'room-c', name: 'LAB',
@@ -246,10 +81,38 @@ const input = (doors: Map<string, DoorRecord>, over: Partial<CandidateInput> = {
 describe('what a room can take apart', () => {
   it('lists the modules joined by a gangway, never a docked ship or an undocked door', () => {
     const list = disassemblyCandidates(input(hub()));
-    expect(list.map((c) => [c.roomId, c.doorId, c.laborHours, c.blocked])).toEqual([
-      ['room-b', 'east', 36, null],
-      ['room-c', 'west', 24, 'it belongs to Sam'],
+    expect(list.map((c) => [c.roomId, c.doorId, c.dims, c.blocked])).toEqual([
+      ['room-b', 'east', { cols: 3, rows: 2 }, null],
+      ['room-c', 'west', { cols: 2, rows: 2 }, 'it belongs to Sam'],
     ]);
+  });
+
+  it('lists a docked module that is yours or was built at the port, and lets no one guess at its owner', () => {
+    const doors = hub();
+    const skiff = (owner?: { id: string } | null) => harvestIntoAtlas({
+      roomId: 'ship-1', name: 'SKIFF', dims: { cols: 1, rows: 3 }, doors: [{ doorId: 'n', targetSeed: seed('room-a'), transient: true }],
+      ...(owner !== undefined && { owner }),
+    });
+    const listed = () => disassemblyCandidates(input(doors)).find((c) => c.roomId === 'ship-1');
+    skiff({ id: 'p-sam' });
+    expect(listed()).toBeUndefined();
+    skiff({ id: 'p-me' });
+    expect(listed()).toMatchObject({ doorId: 'south', doorIds: ['south'], dims: { cols: 1, rows: 3 }, blocked: null });
+    // A visitor's ship nobody ever claimed is no module of this room's, and
+    // not for its owner to take apart either.
+    skiff(null);
+    expect(listed()).toBeUndefined();
+    const unowned = "it is only docked here, and its owner can't be told";
+    expect(removalBlocker(input(doors), 'ship-1')).toBe(unowned);
+    // The robots here built this one at the port: listed, whoever has it now.
+    doors.set('south', pairing('ship-1', { transient: true, farDims: { cols: 1, rows: 3 } }));
+    expect(listed()?.blocked).toBe(unowned);
+    skiff({ id: 'p-me' });
+    expect(listed()?.blocked).toBeNull();
+    // Known by the size it was built at until someone has been inside.
+    doors.set('d:new', pairing('room-n', { farDims: { cols: 2, rows: 4 } }));
+    expect(disassemblyCandidates(input(doors)).find((c) => c.roomId === 'room-n'))
+      .toMatchObject({ dims: { cols: 2, rows: 4 }, blocked: "its layout isn't known yet; step inside it once" });
   });
 
   it('keeps the welcome room, and asks to see inside a module whose owner is unknown', () => {
@@ -435,22 +298,6 @@ describe('what a room can take apart', () => {
     expect(removalBlocker(input(doors), 'room-b')).toBeNull();
   });
 
-  it('waits while the module is docked at this room by a berth as well', () => {
-    const doors = hub();
-    // GARDEN joined by the gangway and docked at a berth of this room too:
-    // the end seals the gangway alone, so the berth would stay.
-    const docked = 'it is also docked at this room; undock it first';
-    doors.set('d:berth', pairing('room-b', { transient: true }));
-    expect(removalBlocker(input(doors), 'room-b')).toBe(docked);
-    expect(disassemblyCandidates(input(doors))[0]).toMatchObject({ roomId: 'room-b', doorIds: ['east'], blocked: docked });
-    // A DOCK is a berth whatever its flag says.
-    doors.set('d:berth', pairing('room-b', { segments: [{ kind: 'dock' }, { kind: 'dock' }] as never }));
-    expect(removalBlocker(input(doors), 'room-b')).toBe(docked);
-    // Undocked, the module hangs off the gangway alone again.
-    doors.set('d:berth', { paired: false, retiredAddress: seed('room-b') });
-    expect(removalBlocker(input(doors), 'room-b')).toBeNull();
-  });
-
   it("waits while this room's doors can't all be read", () => {
     const doors = hub();
     // A capped read (more records than a snapshot keeps, which a peer could
@@ -464,573 +311,164 @@ describe('what a room can take apart', () => {
     expect(removalBlocker(partial, 'room-c')).toBe('it belongs to Sam');
     // Read whole, it can come off.
     expect(removalBlocker(input(doors, { doorsPartial: false }), 'room-b')).toBeNull();
-    // So with the room's robot records: what a job has done can't be told.
+    // So with the room's building records: what a job has done can't be told.
     expect(removalBlocker(input(doors, { jobsPartial: true }), 'room-b'))
-      .toBe("this room's robot records can't all be read; it has too many");
+      .toBe("this room's building records can't all be read; it has too many");
   });
 
-  it('seals every door of this room joined to the module', () => {
+  it('seals every door of this room joined to the module, a berth among them', () => {
     const doors = hub();
-    doors.set('d:2', pairing('room-b'));
+    doors.set('d:2', pairing('room-b', { transient: true }));
     expect(doorsJoinedTo(input(doors), 'room-b')).toEqual([
       { doorId: 'd:2', address: seed('room-b') },
       { doorId: 'east', address: seed('room-b') },
     ]);
-    expect(disassemblyCandidates(input(doors))[0].doorIds).toEqual(['d:2', 'east']);
-    expect(doorsJoinedTo(input(doors), 'ship-1')).toEqual([]);
+    expect(disassemblyCandidates(input(doors))[0]).toMatchObject({ roomId: 'room-b', doorIds: ['d:2', 'east'], blocked: null });
+    expect(doorsJoinedTo(input(doors), 'shed')).toEqual([]);
   });
 });
 
-// ── The crew in the room doc ─────────────────────────────────────────────────
+// ── The job in the room doc ──────────────────────────────────────────────────
 
-const target = { roomId: 'room-b', name: 'GARDEN', doorId: 'east', laborHours: 24 };
+describe('taking a module apart', () => {
+  const T0 = 1_766_000_000_000;
+  const GARDEN = { cols: 3, rows: 2 };
+  let doc: Y.Doc;
 
-/** The docks the tests set robots on: d1–d3 and d00–d16. */
-const DOCKS = ['d1', 'd2', 'd3', ...Array.from({ length: 17 }, (_, i) => `d${String(i).padStart(2, '0')}`)];
+  /** A room's docs bound to `d`, as main.ts binds them on a join. */
+  const bind = (d: Y.Doc) => {
+    bindFurnitureDoc(d);
+    bindRobotDoc(d);
+    bindModuleBuildDoc(d);
+    bindDoorsDoc(d);
+    bindStationAtlasDoc(d, { roomId: 'room-a', isPassagePublic: () => false });
+  };
+  const job = () => readRoomBuilds().builds[0]?.record as DoorBuild | undefined;
+  /** Everything the room doc says, to tell whether anything was written. */
+  const all = () => JSON.stringify(['doors', 'moduleBuild', 'atlas'].map((m) => doc.getMap(m).toJSON()));
 
-/** A room doc with these charging docks placed in its layout (a robot works
- *  only from a placed dock), bound as the room's layout. */
-function roomWithDocks(ids: readonly string[] = DOCKS): Y.Doc {
-  const doc = new Y.Doc();
-  bindFurnitureDoc(doc);
-  for (const id of ids) writeFurnitureItem({ id, kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
-  return doc;
-}
-
-describe('the job in the robot map', () => {
-  beforeEach(() => bindRobotDoc(roomWithDocks()));
-
-  it('opens a job, and every crew change settles it first', () => {
-    assignDisassembly('d1', target, 0);
-    expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d1'], doneMs: 0, asOf: 0, startedAt: 0 });
-    // A second robot at minute 4.
-    assignDisassembly('d2', target, 4 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d1', 'd2'], doneMs: 4 * MIN, asOf: 4 * MIN });
-    // STOP parks d1 at minute 6: it leaves the crew, its target kept.
-    writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b', parked: true }, 6 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d2'], doneMs: 8 * MIN, asOf: 6 * MIN });
-    // START puts it back.
-    writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b' }, 7 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d1', 'd2'], doneMs: 9 * MIN });
-    // d2 is set to serve drinks, and d1's dock is removed: the work is kept.
-    writeRobotConfig('d2', { routine: 'serve' }, 8 * MIN);
-    clearRobotConfig('d1', 9 * MIN);
-    const paused = readDisassemblyJob('room-b')!;
-    expect(paused).toMatchObject({ crew: [], doneMs: 12 * MIN, asOf: 9 * MIN });
-    expect(workedMs(paused, 60 * MIN)).toBe(12 * MIN);
-    // Back on it later: it picks up where it was.
-    assignDisassembly('d2', target, 30 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d2'], doneMs: 12 * MIN, asOf: 30 * MIN });
+  /** HUB as its owner's game has it, with one construction robot. */
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    const doors = hub(getPlayerId());
+    bind(doc = new Y.Doc());
+    for (const [id, record] of doors) doc.getMap('doors').set(id, record);
+    writeFurnitureItem({ id: 'd1', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    writeRobotConfig('d1', { routine: 'build' });
+    return () => vi.useRealTimers();
   });
 
-  it('a parked robot set to a module joins the crew only when started', () => {
-    writeRobotConfig('d1', { routine: 'idle', parked: true }, 0);
-    assignDisassembly('d1', target, 0);
-    expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b', parked: true });
-    expect(readDisassemblyJob('room-b')?.crew).toEqual([]);
-    // So START on it is a pick of that module (the deed holder's), and
-    // STOP, or START on a robot set to no module, is not.
-    expect(startResumesDisassembly(readRobotConfig('d1'))).toBe(true);
-    expect(startResumesDisassembly({ routine: 'disassemble', target: 'room-b' })).toBe(false);
-    expect(startResumesDisassembly({ routine: 'disassemble', parked: true })).toBe(false);
-    expect(startResumesDisassembly({ routine: 'serve', parked: true })).toBe(false);
-    expect(startResumesDisassembly(null)).toBe(false);
-  });
-
-  it('moving a robot to another module moves its labor', () => {
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d1', { ...target, roomId: 'room-c', name: 'LAB', doorId: 'west' }, 5 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: [], doneMs: 5 * MIN });
-    expect(readDisassemblyJob('room-c')).toMatchObject({ crew: ['d1'], doneMs: 0, asOf: 5 * MIN });
-  });
-
-  it('ends a job once, and drops it when no robot is set to it any more', () => {
-    assignDisassembly('d1', target, 0);
-    finishDisassemblyJob('room-b', 24 * MIN, 'removed');
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: [], finishedAt: 24 * MIN, outcome: 'removed', doneMs: 24 * MIN });
-    // A second client ending it again changes nothing.
-    finishDisassemblyJob('room-b', 25 * MIN, 'detached');
-    expect(readDisassemblyJob('room-b')).toMatchObject({ finishedAt: 24 * MIN, outcome: 'removed' });
-    // The robot still points at it, so the console can say it is done…
-    expect(readDisassemblyJobs()).toHaveLength(1);
-    // …until it is set to something else.
-    writeRobotConfig('d1', { routine: 'idle' }, 30 * MIN);
-    expect(readDisassemblyJobs()).toHaveLength(0);
-  });
-
-  it('a job worked through stays due when its last robot is stopped', () => {
-    assignDisassembly('d1', target, 0);
-    // Done at minute 24 while the room's owner is away; at minute 30 the
-    // robot is stopped, credited to minute 24 (it has waited on its dock
-    // since). The work stands, and the job still ends when the owner is
-    // back, as of when its labor ran out.
-    writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b', parked: true }, 30 * MIN);
-    const j = readDisassemblyJob('room-b')!;
-    expect(j).toMatchObject({ crew: [], doneMs: 24 * MIN, asOf: 24 * MIN });
-    expect(jobDueAt(j)).toBe(24 * MIN);
-    finishDisassemblyJob('room-b', 24 * MIN, 'removed');
-    expect(readDisassemblyJob('room-b')).toMatchObject({ finishedAt: 24 * MIN, outcome: 'removed', doneMs: 24 * MIN });
-  });
-
-  it('a module re-joined after a finished job starts a fresh one', () => {
-    assignDisassembly('d1', target, 0);
-    finishDisassemblyJob('room-b', 24 * MIN, 'detached');
-    assignDisassembly('d1', target, 40 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d1'], doneMs: 0, startedAt: 40 * MIN });
-    expect(readDisassemblyJob('room-b')?.finishedAt).toBeUndefined();
-    // The dock's console offers it again: a robot is on a module only while
-    // its job there is open (the console's picks, devices.ts).
-    const devices = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'devices.ts'), 'utf8');
-    expect(devices).toContain('const on = c.roomId === target && open !== undefined;');
-  });
-
-  it('a crew counts at most 16 robots, and one waiting starts when one stops', () => {
-    const dock = (i: number) => `d${String(i).padStart(2, '0')}`;
-    for (let i = 0; i < 17; i++) assignDisassembly(dock(i), target, 0);
-    expect(readDisassemblyJob('room-b')?.crew).toEqual(Array.from({ length: 16 }, (_, i) => dock(i)));
-    // One stopped at minute 1: the robot waiting for room starts then,
-    // never credited for the minute it waited.
-    writeRobotConfig(dock(0), { routine: 'disassemble', target: 'room-b', parked: true }, MIN);
-    const j = readDisassemblyJob('room-b')!;
-    expect(j.crew).toEqual(Array.from({ length: 16 }, (_, i) => dock(i + 1)));
-    expect(workedMs(j, MIN)).toBe(16 * MIN);
-    expect(jobDueAt(j)).toBe(1.5 * MIN);
-  });
-
-  it('two clients starting robots at once still count 16, the later start waiting uncredited', () => {
-    const dock = (i: number) => `d${String(i).padStart(2, '0')}`;
-    const big = { ...target, laborHours: 600 };
-    const a = roomWithDocks();
-    bindRobotDoc(a);
-    for (let i = 0; i < 15; i++) assignDisassembly(dock(i), big, 0);
-    const b = new Y.Doc();
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    // Each client sets one more robot to it, sixteen as far as it knows:
-    // one at minute 1, the other at minute 2.
-    assignDisassembly(dock(15), big, MIN);
-    bindRobotDoc(b);
-    assignDisassembly(dock(16), big, 2 * MIN);
-    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    for (const doc of [a, b]) {
-      bindRobotDoc(doc);
-      const j = readDisassemblyJob('room-b')!;
-      // The earlier start works; the later one waits on its dock, and its
-      // time is no labor.
-      expect(j.crew).toEqual(Array.from({ length: 16 }, (_, i) => dock(i)));
-      expect(workedMs(j, 2 * MIN)).toBe(31 * MIN);
-      expect(workedMs(j, 3 * MIN)).toBe(47 * MIN);
-    }
-    // One stopped at minute 3: the waiting robot starts then.
-    writeRobotConfig(dock(0), { routine: 'disassemble', target: 'room-b', parked: true }, 3 * MIN);
-    const j = readDisassemblyJob('room-b')!;
-    expect(j.crew).toEqual(Array.from({ length: 16 }, (_, i) => dock(i + 1)));
-    expect(workedMs(j, 4 * MIN)).toBe(63 * MIN);
-  });
-
-  it('a robot whose edits crossed works again once they meet, never credited for the wait', () => {
-    const now = vi.spyOn(Date, 'now');
-    try {
-      const a = roomWithDocks();
-      a.clientID = 1;
-      bindRobotDoc(a);
-      assignDisassembly('d1', target, 0);
-      const b = new Y.Doc();
-      b.clientID = 2;
-      Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-      // One client stops d1 at minute 2; the other, not having heard, writes
-      // its config again as it stood (Disassemble pressed again), leaving
-      // its record as it was. That config is the one kept.
-      writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b', parked: true }, 2 * MIN);
-      bindRobotDoc(b);
-      writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b' }, 3 * MIN);
-      now.mockReturnValue(10 * MIN);
-      Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
-      Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-      for (const doc of [a, b]) {
-        bindRobotDoc(doc);
-        expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b' });
-        const j = readDisassemblyJob('room-b')!;
-        // Back on the job from when the edits met: the two minutes before
-        // the stop, none for the eight it stood, then on.
-        expect(j.crew).toEqual(['d1']);
-        expect(workedMs(j, 11 * MIN)).toBe(3 * MIN);
-      }
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  it('two robots stopped at once on two clients leave the crew, each with its own labor', () => {
-    const a = roomWithDocks();
-    bindRobotDoc(a);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    expect(readDisassemblyJob('room-b')?.crew).toEqual(['d1', 'd2']);
-    const b = new Y.Doc();
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    // One client stops d1 at minute 1; the other, not having heard of it,
-    // stops d2 at minute 12, both robots still working as far as it knows.
-    writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b', parked: true }, MIN);
-    bindRobotDoc(b);
-    writeRobotConfig('d2', { routine: 'disassemble', target: 'room-b', parked: true }, 12 * MIN);
-    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    for (const doc of [a, b]) {
-      bindRobotDoc(doc);
-      const j = readDisassemblyJob('room-b')!;
-      // Nobody works on it any more, and its labor is the thirteen minutes
-      // the two robots worked, never two robots for twelve: it is not due
-      // early, and it is never due without a robot back on it.
-      expect(j.crew).toEqual([]);
-      expect(workedMs(j, 60 * MIN)).toBe(13 * MIN);
-      expect(jobDueAt(j)).toBeNull();
-    }
-  });
-
-  it('reads every job and its crew in one bounded walk of the map', () => {
-    const doc = roomWithDocks();
-    bindRobotDoc(doc);
-    const lab = { ...target, roomId: 'room-c', name: 'LAB', doorId: 'west' };
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', lab, 0);
-    assignDisassembly('d3', lab, 0);
-    // A peer's junk after them: robots set to modules no job is open on.
-    const map = doc.getMap('robot');
-    doc.transact(() => {
-      for (let i = 0; i < 3 * MAX_ROBOT_MAP_SCAN; i++) map.set(`cfg:junk-${i}`, { routine: 'disassemble', target: `junk-${i}` });
+  it('puts the robots to it where the module hangs, as large as it is', () => {
+    expect(modulesToTakeApart('room-a').map((m) => [m.name, m.blocked])).toEqual([['GARDEN', null], ['LAB', 'it belongs to Sam']]);
+    expect(startTakingApart('room-a', 'room-b')).toBeNull();
+    expect(readRoomBuilds().builds).toHaveLength(1);
+    expect(readRoomBuilds().builds[0]).toMatchObject({ state: 'working', crew: ['d1'] });
+    expect(job()).toMatchObject({
+      kind: 'apart', roomId: 'room-b', name: 'GARDEN', doorId: 'east', dims: GARDEN, steps: apartSteps(GARDEN), back: moduleBill(GARDEN),
+      pairing: { connectedRoomAddress: seed('room-b'), farDims: GARDEN },
     });
-    const walk = map.entries.bind(map);
-    let walked = 0;
-    const entries = vi.spyOn(map, 'entries').mockImplementation(function* () {
-      for (const e of walk()) {
-        walked++;
-        yield e;
-      }
-    });
-    expect(readDisassemblyJobs().map((j) => [j.roomId, j.crew])).toEqual([['room-b', ['d1']], ['room-c', ['d2', 'd3']]]);
-    expect(entries).toHaveBeenCalledTimes(1);
-    expect(walked).toBeLessThanOrEqual(MAX_ROBOT_MAP_SCAN + 1);
-    entries.mockRestore();
+    // Until the last of it is off, the module is on the station.
+    expect(readDoor('east')?.paired).toBe(true);
+    expect(startTakingApart('room-a', 'room-b')).toMatch(/already being taken apart/);
   });
 
-  it("opens, raises and ends nothing while one walk can't read the whole map", () => {
-    const doc = roomWithDocks();
-    bindRobotDoc(doc);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    expect(readDisassemblyJobsIfComplete()?.map((j) => j.crew)).toEqual([['d1', 'd2']]);
-    // A peer floods the map: any record could sit past what a walk reads
-    // (on a fresh load, a peer's entries can come first).
-    const map = doc.getMap('robot');
-    doc.transact(() => {
-      for (let i = 0; i < MAX_ROBOT_MAP_SCAN; i++) map.set(`junk-${i}`, i);
-    });
-    expect(readDisassemblyJobsIfComplete()).toBeNull();
-    // What the walk read still shows (the console's progress)…
-    expect(readDisassemblyJobs().map((j) => j.crew)).toEqual([['d1', 'd2']]);
-    // …but no job opens on it, and none is raised.
-    assignDisassembly('d3', { ...target, roomId: 'room-c', name: 'LAB', doorId: 'west' }, 5 * MIN);
-    expect(map.get('job:room-c')).toBeUndefined();
-    expect(readRobotConfig('d3')).toBeNull();
-    raiseDisassemblyLabor('room-b', 48, 5 * MIN);
-    expect(readDisassemblyJob('room-b')?.laborHours).toBe(24);
-    // A robot stopped then writes its config and its own record alone: the
-    // record stops, uncredited (whether it was in the crew can't be told).
-    const others = () => JSON.stringify([...map.entries()]
-      .filter(([k]) => k !== 'cfg:d1' && !k.includes('"d1"') && !k.startsWith('junk-')));
-    const untouched = others();
-    writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b', parked: true }, 5 * MIN);
-    expect(map.get(`work:${JSON.stringify(['room-b', 'd1'])}`)).toMatchObject({ working: false, ms: 0, asOf: 0 });
-    expect(others()).toBe(untouched);
-    // Started again, it doesn't work yet: its clock never runs on from the
-    // start it had before.
-    writeRobotConfig('d1', { routine: 'disassemble', target: 'room-b' }, 6 * MIN);
-    expect(readDisassemblyJob('room-b')?.crew).toEqual(['d2']);
-    expect(others()).toBe(untouched);
-    // A robot whose config is written as it stood keeps working,
-    writeRobotConfig('d2', { routine: 'disassemble', target: 'room-b' }, 6 * MIN);
-    expect(map.get(`work:${JSON.stringify(['room-b', 'd2'])}`)).toMatchObject({ working: true });
-    const now = vi.spyOn(Date, 'now').mockReturnValue(6 * MIN + 30_000);
-    try {
-      // and edits arriving from elsewhere hold no crew while the map can't
-      // be read whole (more junk, here).
-      const more = new Y.Doc();
-      Y.applyUpdate(more, Y.encodeStateAsUpdate(doc));
-      more.getMap('robot').set('junk-more', 1);
-      Y.applyUpdate(doc, Y.encodeStateAsUpdate(more, Y.encodeStateVector(doc)));
-      expect(readDisassemblyJob('room-b')?.crew).toEqual(['d2']);
-      expect(others()).toBe(untouched);
-      // Once the junk is gone (a peer clears it), the crew is held to the
-      // records again: d1, set to the job and not stopped, starts afresh.
-      now.mockReturnValue(7 * MIN);
-      const peer = new Y.Doc();
-      Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
-      peer.transact(() => {
-        for (let i = 0; i < MAX_ROBOT_MAP_SCAN; i++) peer.getMap('robot').delete(`junk-${i}`);
-        peer.getMap('robot').delete('junk-more');
-      });
-      Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(doc)));
-      const j = readDisassemblyJobsIfComplete()?.[0];
-      expect(j?.crew).toEqual(['d1', 'd2']);
-      // d2's seven minutes, and none of d1's time stopped or waiting.
-      expect(map.get(`work:${JSON.stringify(['room-b', 'd1'])}`)).toMatchObject({ working: true, ms: 0, asOf: 7 * MIN });
-      expect(workedMs(j!, 7 * MIN)).toBe(7 * MIN);
-    } finally {
-      now.mockRestore();
-    }
+  it('works at the door asked for, where two of them lead to the module', () => {
+    writeDoorPairing('d:2', seed('room-b'));
+    expect(startTakingApart('room-a', 'room-b', 'east')).toBeNull();
+    expect(job()?.doorId).toBe('east');
   });
 
-  it('holds every job while the map holds more job records than one read keeps', () => {
-    const doc = roomWithDocks();
-    bindRobotDoc(doc);
-    assignDisassembly('d1', target, 0);
-    const map = doc.getMap('robot');
-    // A peer's well-formed records of jobs on other modules: up to the 64
-    // one read keeps, the map still reads whole…
-    const fake = (i: number) => ({ ...target, roomId: `fake-${i}`, startedAt: 0, doneMs: 0, asOf: 0 });
-    doc.transact(() => {
-      for (let i = 0; i < 63; i++) map.set(`job:fake-${i}`, fake(i));
-    });
-    expect(readDisassemblyJobsIfComplete()).toHaveLength(64);
-    // …and one more could hide any job, ours included: none opens or ends.
-    map.set('job:fake-63', fake(63));
-    expect(readDisassemblyJobsIfComplete()).toBeNull();
-    assignDisassembly('d2', { ...target, roomId: 'room-c', name: 'LAB', doorId: 'west' }, MIN);
-    expect(map.get('job:room-c')).toBeUndefined();
-    expect(readRobotConfig('d2')).toBeNull();
+  it('starts on none that can not come off, or is not there', () => {
+    const before = all();
+    expect(startTakingApart('room-a', 'room-c')).toBe('it belongs to Sam');
+    expect(startTakingApart('room-a', 'shed')).toBe('it is not joined to this room any more');
+    expect(all()).toBe(before);
   });
 
-  it('counts only robots whose docks are placed in the room\'s layout', () => {
-    const doc = roomWithDocks(['d1', 'd2']);
-    bindRobotDoc(doc);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    assignDisassembly('d3', target, 0);
-    // d3's dock isn't in the layout: no robot stands there to work.
-    expect(readDisassemblyJob('room-b')?.crew).toEqual(['d1', 'd2']);
-    // d2's dock leaves the layout by a write that didn't release its robot
-    // (an older client's, or a peer's): it adds no labor from then on, what
-    // it did since the last settlement goes with it, and its robot leaves
-    // the job for good.
-    deleteFurnitureItem('d2');
-    const j = readDisassemblyJob('room-b')!;
-    expect(j.crew).toEqual(['d1']);
-    expect(readRobotConfig('d2')).toBeNull();
-    expect(workedMs(j, 10 * MIN)).toBe(10 * MIN);
-    expect(jobDueAt(j)).toBe(24 * MIN);
-    // The same dock put back later comes back unprogrammed, instead of
-    // rejoining the crew as if it had worked all the time it was gone.
-    writeFurnitureItem({ id: 'd2', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    const back = readDisassemblyJob('room-b')!;
-    expect(readRobotConfig('d2')).toBeNull();
-    expect(back.crew).toEqual(['d1']);
-    expect(workedMs(back, 10 * MIN)).toBe(10 * MIN);
-    expect(jobDueAt(back)).toBe(24 * MIN);
-  });
-
-  it("a dock a peer's write removes leaves its job on every client", () => {
-    const a = roomWithDocks(['d1', 'd2']);
-    bindRobotDoc(a);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    // An older client's REMOVE, which doesn't release the robot: a plain
-    // delete in its copy of the room doc, sent to this one.
-    const b = new Y.Doc();
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    b.getMap('furniture').delete('d2');
-    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
-    expect(readRobotConfig('d2')).toBeNull();
-    expect(readDisassemblyJob('room-b')?.crew).toEqual(['d1']);
-    // The release reaches the older client too, so a dock it puts back
-    // there later starts unprogrammed as well.
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    expect(b.getMap('robot').has('cfg:d2')).toBe(false);
-  });
-
-  it('a dock that left before this client came leaves its job once the room has arrived', () => {
-    const a = roomWithDocks(['d1', 'd2']);
-    bindRobotDoc(a);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    // An older client's REMOVE while no client of this build was in the room:
-    // nothing released d2's robot.
-    const older = new Y.Doc();
-    Y.applyUpdate(older, Y.encodeStateAsUpdate(a));
-    older.getMap('furniture').delete('d2');
-    // This client comes in afterwards: the room arrives with d2's config and
-    // working record, and no dock, so no removal is ever seen here.
-    const c = roomWithDocks([]);
-    bindRobotDoc(c);
-    Y.applyUpdate(c, Y.encodeStateAsUpdate(older));
-    expect(readRobotConfig('d2')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    releaseOrphanedDocks();
-    expect(readRobotConfig('d2')).toBeNull();
-    expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    // The same dock put back starts unprogrammed: none of the time it was
-    // gone is labor.
-    writeFurnitureItem({ id: 'd2', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    const back = readDisassemblyJob('room-b')!;
-    expect(back.crew).toEqual(['d1']);
-    expect(workedMs(back, 20 * MIN)).toBe(20 * MIN);
-    expect(readRobotConfig('d2')).toBeNull();
-    // Only a Disassemble robot is released, and only one whose dock is gone.
-    writeRobotConfig('d3', { routine: 'dance' }, 20 * MIN);
-    releaseOrphanedDocks();
-    expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    expect(readRobotConfig('d3')).toEqual({ routine: 'dance' });
-  });
-
-  it("a dock that left before this client came leaves its job however much junk a peer put first", () => {
-    const a = roomWithDocks(['d1', 'd2']);
-    bindRobotDoc(a);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    const older = new Y.Doc();
-    Y.applyUpdate(older, Y.encodeStateAsUpdate(a));
-    older.getMap('furniture').delete('d2');
-    // A peer's junk reaches this client ahead of the room's records, so
-    // every bounded walk stops before d2's config.
-    const junk = new Y.Doc();
-    junk.transact(() => {
-      for (let i = 0; i < MAX_ROBOT_MAP_SCAN; i++) junk.getMap('robot').set(`junk-${i}`, i);
-    });
-    const c = roomWithDocks([]);
-    bindRobotDoc(c);
-    Y.applyUpdate(c, Y.encodeStateAsUpdate(junk));
-    Y.applyUpdate(c, Y.encodeStateAsUpdate(older));
-    expect([...c.getMap('robot').keys()].indexOf('cfg:d2')).toBeGreaterThanOrEqual(MAX_ROBOT_MAP_SCAN);
-    expect(readDisassemblyJobsIfComplete()).toBeNull();
-    releaseOrphanedDocks();
-    expect(readRobotConfig('d2')).toBeNull();
-    expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    expect(c.getMap('robot').get(`work:${JSON.stringify(['room-b', 'd2'])}`)).toMatchObject({ working: false, ms: 0 });
-    // The junk cleared and the same dock put back: it starts unprogrammed,
-    // and none of the time it was gone is labor.
+  it("lands the sealed doors, the job's end, its materials and the tombstone in one update of the room doc", () => {
+    writeDoorPairing('d:2', seed('room-b'), { transient: true });
+    startTakingApart('room-a', 'room-b');
+    vi.setSystemTime(T0 + 200 * MIN);
+    expect(builtModules()).toEqual([job()]);
+    const before = Y.encodeStateAsUpdate(doc);
+    const updates: Uint8Array[] = [];
+    doc.on('update', (u: Uint8Array) => updates.push(u));
+    expect(endTakingApart('room-a', job()!)).toBeNull();
+    expect(updates).toHaveLength(1);
+    // A reload, or a visitor, that has that update has all of it; one that
+    // hasn't has none.
     const peer = new Y.Doc();
-    Y.applyUpdate(peer, Y.encodeStateAsUpdate(c));
-    peer.transact(() => {
-      for (let i = 0; i < MAX_ROBOT_MAP_SCAN; i++) peer.getMap('robot').delete(`junk-${i}`);
+    Y.applyUpdate(peer, before);
+    bindModuleBuildDoc(peer);
+    expect([readRoomBuilds().builds.length, readRoomBuilds().stock]).toEqual([1, noMaterials()]);
+    expect(peer.getMap('atlas').get('room-b')).not.toHaveProperty('dismantledAt');
+    Y.applyUpdate(peer, updates[0]);
+    expect(peer.getMap('doors').get('east')).toMatchObject({ paired: false });
+    expect(peer.getMap('doors').get('d:2')).toMatchObject({ paired: false });
+    expect([readRoomBuilds().builds.length, readRoomBuilds().stock]).toEqual([0, moduleBill(GARDEN)]);
+    expect(peer.getMap('atlas').get('room-b')).toMatchObject({ dismantledAt: Date.now(), doors: {} });
+    expect(readAtlas()['room-b']).toBeUndefined();
+  });
+
+  it('gives back what the module is built of by the end, where its own room made it longer meanwhile', () => {
+    startTakingApart('room-a', 'room-b');
+    expect(job()?.back).toEqual(moduleBill(GARDEN));
+    const longer = { cols: 5, rows: 2 };
+    harvestIntoAtlas({
+      roomId: 'room-b', name: 'GARDEN', dims: longer, doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }], owner: { id: getPlayerId() },
     });
-    Y.applyUpdate(c, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(c)));
-    writeFurnitureItem({ id: 'd2', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    const back = readDisassemblyJobsIfComplete()![0];
-    expect(back.crew).toEqual(['d1']);
-    expect(workedMs(back, 20 * MIN)).toBe(20 * MIN);
+    vi.setSystemTime(T0 + 200 * MIN);
+    expect(endTakingApart('room-a', job()!)).toBeNull();
+    expect(readRoomBuilds().stock).toEqual(moduleBill(longer));
   });
 
-  it('releases a dock left behind once the room has arrived, never before, however late', () => {
-    // main.ts calls it after the post-sync harvest, once the room's state is
-    // here: at once, or when it lands after the gate gave up waiting.
-    const main = source('main.ts');
-    const join = between(main, 'void awaitInitialRoomState(SYNC_GATE_MS).then(() => {', 'refreshExteriorView();');
-    expect(join).toContain('if (epoch !== sessionEpoch || yjsSync !== sync) return;');
-    const release = between(join, 'onRoomStateReady(sync, () => {', '});');
-    expect(release).toContain('if (epoch !== sessionEpoch || yjsSync !== sync) return;');
-    expect(release).toContain('releaseOrphanedDocks();');
-    expect(main.split('releaseOrphanedDocks()').length).toBe(2);
-    const ready = between(main, 'function onRoomStateReady(sync: YjsSync, fn: () => void): void {', '\n}\n');
-    expect(ready).toContain('if (initialRoomStateReady(sync)) {');
-    expect(ready).toContain('if (done || !initialRoomStateReady(sync)) return;');
-    expect(ready).toContain('roomMap.observe(check);');
-    expect(ready).toContain('void sync.whenLinkedSynced.then(check);');
-    expect(ready).not.toContain('setTimeout');
+  it('leaves the module on the station while something new holds it there', () => {
+    startTakingApart('room-a', 'room-b');
+    // Someone joined POOL to it while the robots worked.
+    harvestIntoAtlas({ roomId: 'room-p', name: 'POOL', doors: [{ doorId: 's', targetSeed: seed('room-b'), transient: false }] });
+    vi.setSystemTime(T0 + 200 * MIN);
+    const before = all();
+    expect(endTakingApart('room-a', job()!)).toBe('it is still joined to POOL');
+    expect(all()).toBe(before);
+    // POOL gone again, the robots' work still stands.
+    harvestIntoAtlas({ roomId: 'room-p', name: 'POOL', doors: [] });
+    expect(endTakingApart('room-a', job()!)).toBeNull();
   });
 
-  it('a dock moved, or kept by a layout written whole, stays on its job', () => {
-    const doc = roomWithDocks(['d1', 'd2']);
-    bindRobotDoc(doc);
-    assignDisassembly('d1', target, 0);
-    assignDisassembly('d2', target, 0);
-    const d1 = { id: 'd1', kind: 'charging-dock', pos: { x: 3, z: 1 }, rot: 1, movable: true } as const;
-    const d2 = { id: 'd2', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true } as const;
-    // Moved across the room, then kept by a layout written whole (each key
-    // deleted and set again in one write).
-    writeFurnitureItem(d1);
-    replaceAllFurniture([d1, d2]);
-    expect(readRobotConfig('d1')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    expect(readRobotConfig('d2')).toEqual({ routine: 'disassemble', target: 'room-b' });
-    expect(readDisassemblyJob('room-b')).toMatchObject({ crew: ['d1', 'd2'], doneMs: 0, asOf: 0 });
-    // One that puts something else where a dock was takes its robot off.
-    replaceAllFurniture([d1, { ...d2, kind: 'sofa-front' }]);
-    expect(readRobotConfig('d2')).toBeNull();
-    expect(readDisassemblyJob('room-b')?.crew).toEqual(['d1']);
+  it('is of a module that is still there: undocked, or its door joined to another, it is not', () => {
+    startTakingApart('room-a', 'room-b');
+    const it = job()!;
+    expect(stillJoined(it)).toBe(true);
+    writeDoorPairing('east', seed('room-n'));
+    expect(stillJoined(it)).toBe(false);
+    writeDoorTombstone('east', seed('room-b'));
+    expect(stillJoined(it)).toBe(false);
   });
 
-  it('raises an open job costed below the module, keeping the work done', () => {
-    assignDisassembly('d1', { ...target, laborHours: 1 }, 0);
-    expect(readDisassemblyJob('room-b')?.laborHours).toBe(1);
-    // The console costs the module from its size: a short record is raised,
-    // its one labor hour done standing and the rest still to do.
-    assignDisassembly('d2', target, 1 * MIN);
-    expect(readDisassemblyJob('room-b')).toMatchObject({
-      laborHours: 24, doneMs: 1 * MIN, asOf: 1 * MIN, startedAt: 0, crew: ['d1', 'd2'],
+  it('knows a module of yours by your identity key, back on a fresh player id', () => {
+    harvestIntoAtlas({
+      roomId: 'room-c', name: 'LAB', doors: [{ doorId: 'east', targetSeed: seed('room-a'), transient: false }],
+      owner: { id: 'p-old', name: 'Ada', key: getIdentityPub() },
     });
-    // The module grew (found when the end is checked) while labor is left:
-    // likewise, its crew working on.
-    raiseDisassemblyLabor('room-b', 36, 5 * MIN);
-    const j = readDisassemblyJob('room-b')!;
-    expect(j.laborHours).toBe(36);
-    expect(workedMs(j, 5 * MIN)).toBe(9 * MIN);
-    expect(jobDueAt(j)).toBe(5 * MIN + 13.5 * MIN);
-    // Never lowered.
-    raiseDisassemblyLabor('room-b', 6, 6 * MIN);
-    assignDisassembly('d3', target, 6 * MIN);
-    expect(readDisassemblyJob('room-b')?.laborHours).toBe(36);
+    expect(startTakingApart('room-a', 'room-c')).toBeNull();
   });
 
-  it('a module that grew after its labor ran out counts none of the wait', () => {
-    assignDisassembly('d1', target, 0);
-    // Its labor ran out at minute 24, the deed holder away: d1 waits on its
-    // dock. A robot set to it at minute 30 waits there too, uncounted.
-    assignDisassembly('d2', target, 30 * MIN);
-    const waiting = readDisassemblyJob('room-b')!;
-    expect(waiting.crew).toEqual(['d1']);
-    expect(workedMs(waiting, 30 * MIN)).toBe(24 * MIN);
-    expect(jobDueAt(waiting)).toBe(24 * MIN);
-    // At minute 40 the end is checked and the module has grown: the rest is
-    // still to do, by both robots from now, none of the wait counted.
-    raiseDisassemblyLabor('room-b', 36, 40 * MIN);
-    const raised = readDisassemblyJob('room-b')!;
-    expect(raised).toMatchObject({ laborHours: 36, doneMs: 24 * MIN, asOf: 40 * MIN, crew: ['d1', 'd2'] });
-    expect(workedMs(raised, 40 * MIN)).toBe(24 * MIN);
-    expect(jobDueAt(raised)).toBe(46 * MIN);
+  it('ends nothing on a read of the doors that may have left one out', () => {
+    startTakingApart('room-a', 'room-b');
+    vi.setSystemTime(T0 + 200 * MIN);
+    doc.transact(() => {
+      for (let i = 0; i < 600; i++) doc.getMap('doors').set(`d:junk-${i}`, pairing('elsewhere'));
+    });
+    const before = all();
+    expect(endTakingApart('room-a', job()!)).toMatch(/doors can't all be read/);
+    expect(all()).toBe(before);
   });
 });
 
 // ── Off the station and out of every map ─────────────────────────────────────
 
 describe('a module taken apart', () => {
-  it("lands the sealed door, the job's end and the tombstone in one update of the room doc", () => {
-    hub();
-    const doc = roomWithDocks();
-    bindRobotDoc(doc);
-    bindDoorsDoc(doc);
-    bindStationAtlasDoc(doc, { roomId: 'room-a', isPassagePublic: () => false });
-    assignDisassembly('d1', target, 0);
-    const before = Y.encodeStateAsUpdate(doc);
-    const updates: Uint8Array[] = [];
-    doc.on('update', (u: Uint8Array) => updates.push(u));
-    // As world.ts ends a job (finishDisassembly).
-    transactDoorWrites(() => {
-      writeDoorTombstone('east', seed('room-b'));
-      finishDisassemblyJob('room-b', 24 * MIN, 'removed');
-      dismantleInAtlas('room-b', 24 * MIN);
-    });
-    expect(updates).toHaveLength(1);
-    // A reload, or a visitor, that has that update has all three; one that
-    // hasn't has none of them.
-    const peer = new Y.Doc();
-    Y.applyUpdate(peer, before);
-    expect(peer.getMap('robot').get('job:room-b')).not.toHaveProperty('outcome');
-    expect(peer.getMap('atlas').get('room-b')).not.toHaveProperty('dismantledAt');
-    Y.applyUpdate(peer, updates[0]);
-    expect(peer.getMap('doors').get('east')).toMatchObject({ paired: false });
-    expect(peer.getMap('robot').get('job:room-b')).toMatchObject({ outcome: 'removed' });
-    expect(peer.getMap('atlas').get('room-b')).toMatchObject({ dismantledAt: 24 * MIN, doors: {} });
-  });
-
   it('leaves the maps, its doors with it, and the station shrinks', () => {
     hub();
     expect(atlasComponents(readAtlas()).find((c) => c.has('room-a'))?.has('room-b')).toBe(true);
@@ -1669,9 +1107,9 @@ describe('a module taken apart', () => {
 /**
  * A module off the station can't be put back, so taking one apart is the
  * room's deed holder's (main.ts's authority split), never every venture
- * shareholder's. The gates live in world.ts, devices.ts and main.ts, which
- * these tests cannot run, so they read the source, as roomOwner.test.ts does
- * for #142's: what they catch is a gate widened back to the edit permission.
+ * shareholder's: dockingBuild.test.ts has that. What main.ts and the screens
+ * feed the check these tests cannot run, so they read the source, as
+ * roomOwner.test.ts does for #142's.
  */
 const source = (file: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), file), 'utf8');
 const between = (text: string, from: string, to: string): string => {
@@ -1682,70 +1120,7 @@ const between = (text: string, from: string, to: string): string => {
   return text.slice(start, end);
 };
 
-describe('the deed takes a module apart (source scan)', () => {
-
-  it("ends a job on the deed holder's game", () => {
-    const body = between(source('world.ts'), 'private updateDisassembly(', 'private finishDisassembly(');
-    expect(body).toContain('holdsRoomDeed()');
-    expect(body).not.toContain('canEditRoom');
-  });
-
-  it('sets a robot to a module for the deed holder alone, checked again at the click', () => {
-    const devices = source('devices.ts');
-    expect(devices).toContain('const mayTakeApart = (): boolean => (deps.holdsDeed ? deps.holdsDeed() : deps.canEdit());');
-    const wire = between(devices, 'const wireDisassemblyPicks = ', 'const redrawDisassembly = ');
-    const click = wire.indexOf("addEventListener('click'");
-    expect(click).toBeGreaterThan(-1);
-    const recheck = wire.indexOf('mayTakeApart()', click);
-    expect(recheck).toBeGreaterThan(click);
-    expect(recheck).toBeLessThan(wire.indexOf('assignDisassembly(', click));
-    expect(between(source('world.ts'), 'createRobotDockUI({', '});')).toContain('holdsDeed: () => holdsRoomDeed()');
-  });
-
-  it('puts a stopped robot back on its module for the deed holder alone, checked again at the click', () => {
-    const devices = source('devices.ts');
-    const mayPark = between(devices, 'const mayPark = (cfg: RobotConfig | null | undefined): boolean =>', ';\n');
-    expect(mayPark).toContain('startResumesDisassembly(cfg)\n      ? mayTakeApart()\n');
-    expect(devices).toContain('const parkUsable = mayPark(cfg);');
-    expect(devices).toContain("<button data-park=\"1\" ${parkUsable ? '' : 'disabled'}");
-    const park = between(devices, "panel.querySelector<HTMLButtonElement>('[data-park]')", 'wireDisassemblyPicks();');
-    const recheck = park.indexOf('if (!mayPark(c))');
-    expect(recheck).toBeGreaterThan(-1);
-    expect(recheck).toBeLessThan(park.indexOf('writeRobotConfig('));
-  });
-
-  it('lets an owner back on a fresh player id take a module apart, by the deed alone', () => {
-    // The owner gate knows only the player id; the deed (isDeedHolder) knows
-    // the identity key too. The Disassemble routine, its pick and its
-    // STOP/START take the deed; everything else stays the owner gate's.
-    const devices = source('devices.ts');
-    expect(devices).toContain(
-      "const mayRoutine = (to: RobotRoutine): boolean => deps.canEdit() || (to === 'disassemble' && mayTakeApart());",
-    );
-    expect(between(devices, 'const mayPark = (cfg: RobotConfig | null | undefined): boolean =>', ';\n'))
-      .toContain(": deps.canEdit() || (cfg?.routine === 'disassemble' && mayTakeApart())");
-    const dock = between(devices, 'export function createRobotDockUI(', '// ── 🚏📋 DEPARTURES BOARD console');
-    const render = between(dock, 'const render = (): void => {', '\n  return {\n    mount(host: HTMLElement): void {');
-    expect(render).toContain('const usable = mayRoutine(r) && (on || !captain);');
-    // Wired for the deed holder too, each re-checked at its click; the
-    // script's controls for the owner gate alone.
-    const wired = render.indexOf('if (!owner && !deed) return;');
-    expect(wired).toBeGreaterThan(-1);
-    expect(wired).toBeLessThan(render.indexOf("panel.querySelector<HTMLButtonElement>('[data-park]')"));
-    const routines = between(render, "panel.querySelectorAll<HTMLButtonElement>('[data-routine]')", 'if (!owner) return;');
-    const recheck = routines.indexOf('if (!mayRoutine(to))');
-    expect(recheck).toBeGreaterThan(-1);
-    expect(recheck).toBeLessThan(routines.indexOf('writeRobotConfig('));
-    const script = render.indexOf("panel.querySelectorAll<HTMLButtonElement>('[data-add]')");
-    expect(render.lastIndexOf('if (!owner) return;', script)).toBeGreaterThan(render.indexOf("'[data-routine]'"));
-  });
-
-  it("never takes having minted a module for owning it", () => {
-    const input = between(source('world.ts'), 'private disassemblyInput(', '\n  }');
-    expect(input).toContain('playerId: getPlayerId()');
-    expect(input).not.toContain('ledgerHasRoom');
-  });
-
+describe('whose a module is (source scan)', () => {
   it("reads an owner id the atlas can't carry as no owner, never keeping a former one", () => {
     const harvest = between(source('main.ts'), 'const ownerValue: unknown = sync.doc.getMap("roomInfo").get("owner");', 'pushAtlasToDoc();');
     expect(harvest).toContain('owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null,');
@@ -1757,8 +1132,7 @@ describe('the deed takes a module apart (source scan)', () => {
     const harvest = between(source('main.ts'), 'const ownerValue: unknown = sync.doc.getMap("roomInfo").get("owner");', 'pushAtlasToDoc();');
     expect(harvest).toContain('const ownerId = legacyOwnerMarker(rawOwner) ? "" : rawOwner;');
     expect(harvest).toContain('const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;');
-    // Matched at the robot pick and the end of the job, and on the plan card.
-    expect(between(source('world.ts'), 'private disassemblyInput(', '\n  }')).toContain('identityPub: getIdentityPub(),');
+    // Matched on the plan card too.
     expect(source('world.ts')).toContain('identityPub: () => getIdentityPub(),');
     expect(source('devices.ts')).toContain("identityPub: () => stationPlanDeps.identityPub?.() ?? '',");
     expect(source('stationPlanView.ts')).toContain(
@@ -1773,37 +1147,6 @@ describe('the deed takes a module apart (source scan)', () => {
     const leaving = gate.indexOf('if (roomLeavesUnderWay > 0) return false;');
     expect(leaving).toBeGreaterThan(-1);
     expect(leaving).toBeLessThan(gate.indexOf('if (!yjsSync)'));
-  });
-});
-
-/** The robots' door is world.ts's to pick, which these tests cannot run. */
-describe('where the robots work (source scan)', () => {
-  it('reads the doors whole, and ends nothing on a capped read', () => {
-    const input = between(source('world.ts'), 'private disassemblyInput(', '\n  }');
-    expect(input).toContain('namedBy: (roomId) => sharedRoomsNaming(roomId),');
-    expect(input).toContain('const whole = readAllDoorsIfComplete();');
-    expect(input).toContain('doors: whole ?? readAllDoors(),');
-    expect(input).toContain('...(whole ? {} : { doorsPartial: true }),');
-    expect(input).toContain('...(readDisassemblyJobsIfComplete() ? {} : { jobsPartial: true }),');
-    const finish = between(source('world.ts'), 'private finishDisassembly(', 'private workPost(');
-    const held = finish.indexOf('if (input.doorsPartial || input.jobsPartial) return false;');
-    expect(held).toBeGreaterThan(-1);
-    expect(held).toBeLessThan(finish.indexOf('doorsJoinedTo('));
-  });
-
-  it("publishes the module's tombstone in the transaction that seals its doors", () => {
-    const finish = between(source('world.ts'), 'private finishDisassembly(', 'private workPost(');
-    const end = between(finish, 'transactDoorWrites(() => {', '\n    });');
-    expect(end).toContain('finishDisassemblyJob(job.roomId, due, "removed");');
-    expect(end).toContain('dismantleInAtlas(job.roomId, due);');
-    expect(finish.split('dismantleInAtlas(').length).toBe(2);
-  });
-
-  it("works at a door that still joins the module, the job's own first", () => {
-    const body = between(source('world.ts'), 'private updateDisassembly(', 'private finishDisassembly(');
-    expect(body).toContain('doorsJoinedTo(doorsNow, job.roomId)');
-    expect(body).toContain('joined.find((d) => d.doorId === job.doorId) ?? joined[0]');
-    expect(body).not.toContain('this.workPost(job.doorId');
   });
 });
 

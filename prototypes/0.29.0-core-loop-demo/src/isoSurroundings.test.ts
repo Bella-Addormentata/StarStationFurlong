@@ -10,10 +10,32 @@ import {
   poseFootprint,
   REVEAL_HOLD_MS,
   REVEAL_MAX_MS,
+  roomViewHeight,
   type XZPoint,
 } from './isoSurroundings';
 
 const ROOM = { halfX: 6, halfZ: 6 };
+
+describe('how much the room view shows', () => {
+  /** The share of the screen's height the floor's outline takes across it, at its widest round the rig. */
+  const share = (halfX: number, halfZ: number) => Math.max(...Array.from({ length: 16 }, (_, i) => {
+    const d = isoCameraDir((i * Math.PI) / 8);
+    return (2 * (Math.abs(halfX * d.z) + Math.abs(halfZ * d.x))) / roomViewHeight({ halfX, halfZ });
+  }));
+
+  it('is what it always was for the standard room, and no closer for a small one', () => {
+    expect(roomViewHeight(ROOM)).toBe(14);
+    expect(roomViewHeight({ halfX: 3, halfZ: 3 })).toBe(14);
+    expect(roomViewHeight({ halfX: 3, halfZ: 6 })).toBe(14);
+  });
+
+  it('fits every larger room as well as the standard one, from every side', () => {
+    for (const halfX of [3, 6, 9, 12, 15]) {
+      for (const halfZ of [3, 6, 9, 12, 15]) expect(share(halfX, halfZ)).toBeLessThanOrEqual(share(6, 6) + 0.02);
+    }
+    expect(roomViewHeight({ halfX: 15, halfZ: 15 })).toBeCloseTo(35, 6);
+  });
+});
 /** A straight tube out of a wall at lateral 0 (2.4 m across, 3 m long). */
 const tube = (wall: 'x+' | 'x-' | 'z+' | 'z-', lateral = 0, half = 6): XZPoint[] => {
   switch (wall) {

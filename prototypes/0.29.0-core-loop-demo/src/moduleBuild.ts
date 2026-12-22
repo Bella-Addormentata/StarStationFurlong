@@ -1,0 +1,509 @@
+/**
+ * 🏗️ Building a module, step by step, and taking it apart again
+ *
+ * A new module used to stand at the end of its tube the moment it was asked
+ * for. Dorkmo's ask (2026-12-22): it runs through building steps, the steps
+ * take time (less with more construction robots), and the work goes only as
+ * far as the building materials allow. The four steps are Dorkmo's four
+ * pictures: the bare octagon frame, the docking rings and the floor grating,
+ * the hull plates over insulation and pipes, and the finished module. Taking
+ * a module apart is the same steps undone, and its materials come back. In
+ * between, with an end cap off, a module can be made longer or shorter
+ * (moduleSize.ts has the sizes and what each job costs).
+ *
+ * A module goes up, or comes down, at a door of the room it hangs on, and the
+ * job belongs to that room; its length is changed from inside. The record,
+ * the room's materials and its robots' labor are in the room's own doc
+ * (moduleBuildDoc.ts). Each robot keeps its own labor record, one labor hour
+ * is one real minute of one robot's work on the orbital clock (labor.ts), and
+ * progress is a pure function of the clock, so the work goes on while nobody
+ * is looking and every player sees the same.
+ *
+ * What the materials allow is a ceiling on that labor (reachOf): a step with
+ * half its beams at hand gets half way, and the robots wait there.
+ *
+ * Pure: no DOM, no docs. Pinned by moduleBuild.test.ts.
+ */
+
+import { laborMsFor, readLabor, workedMs, type Labor, type LaborJob, type LaborRead } from './labor';
+import type { DoorWall } from './doorLayoutDoc';
+import type { DoorPairing } from './doorsDoc';
+import type { RoomDims } from './floorPlanDoc';
+import type { BuildNews } from './moduleBuildNews';
+
+// ── Building materials ───────────────────────────────────────────────────────
+
+export type MaterialKind = 'beam' | 'plate' | 'insulation' | 'copper';
+
+/** A count of each building material. */
+export type Materials = Record<MaterialKind, number>;
+
+export interface MaterialInfo {
+  kind: MaterialKind;
+  icon: string;
+  one: string;
+  many: string;
+}
+
+export const MATERIALS: readonly MaterialInfo[] = [
+  { kind: 'beam', icon: '🔩', one: 'steel beam', many: 'steel beams' },
+  { kind: 'plate', icon: '🛡️', one: 'hull plate', many: 'hull plates' },
+  { kind: 'insulation', icon: '🟫', one: 'insulation blanket', many: 'insulation blankets' },
+  { kind: 'copper', icon: '🟠', one: 'copper pipe', many: 'copper pipes' },
+];
+
+const KINDS: readonly MaterialKind[] = MATERIALS.map((m) => m.kind);
+
+export function noMaterials(): Materials {
+  return { beam: 0, plate: 0, insulation: 0, copper: 0 };
+}
+
+/** One set of counts out of whatever `of` says for each kind. */
+export function eachKind(of: (kind: MaterialKind) => number): Materials {
+  const out = noMaterials();
+  for (const kind of KINDS) out[kind] = of(kind);
+  return out;
+}
+
+export function addMaterialsTo(a: Materials, b: Materials): Materials {
+  return eachKind((k) => a[k] + b[k]);
+}
+
+export function anyMaterials(m: Materials): boolean {
+  return KINDS.some((k) => m[k] > 0);
+}
+
+/** "8 hull plates and 1 copper pipe"; '' for none at all. */
+export function materialList(m: Materials): string {
+  const parts = MATERIALS.filter((i) => m[i.kind] > 0).map((i) => `${m[i.kind]} ${m[i.kind] === 1 ? i.one : i.many}`);
+  if (parts.length < 2) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** Most of one material a single count may say (peer-written numbers). */
+export const MAX_MATERIAL = 1_000_000;
+
+/** Shape guard: a set of counts crosses the room-doc trust boundary. Every
+ *  kind is there, a whole number, and no kind this build does not know: a
+ *  newer game's extra material would otherwise be left out of the sum. */
+export function isMaterials(v: unknown): v is Materials {
+  if (typeof v !== 'object' || v === null) return false;
+  const m = v as Record<string, unknown>;
+  return Object.keys(m).every((k) => (KINDS as readonly string[]).includes(k))
+    && KINDS.every((k) => Number.isInteger(m[k]) && (m[k] as number) >= 0 && (m[k] as number) <= MAX_MATERIAL);
+}
+
+// ── The steps ────────────────────────────────────────────────────────────────
+
+/** What one step of one build takes. Kept in the build's own record: a build
+ *  under way, and the materials a finished one used, stay what they were when
+ *  a later version of the game tunes these numbers. */
+export interface BuildStepCost {
+  /** Labor hours: real minutes of one robot's work. */
+  hours: number;
+  needs: Materials;
+}
+
+/**
+ * What the robots are at:
+ *  - `new`: a new module at one of the room's doors;
+ *  - `apart`: a finished one at a door, taken apart;
+ *  - `longer`, `shorter`: the room's own module, at one of its ends.
+ */
+export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter';
+
+export interface StepWords {
+  name: string;
+  /** What the robots do in it. */
+  does: string;
+}
+
+const CAP_OFF: StepWords = { name: 'END CAP OFF', does: 'cutting the end cap loose and swinging it out' };
+const CAP_ON: StepWords = { name: 'END CAP ON', does: 'bringing the end cap back and welding it on' };
+const FRAME: StepWords = { name: 'FRAME', does: 'welding the ribs and beams' };
+const HULL: StepWords = { name: 'HULL AND WIRING', does: 'riveting hull plates over insulation, pipes and wires' };
+const HULL_OFF: StepWords = { name: 'HULL OFF', does: 'lifting the hull plates and pulling the pipes and wires' };
+const FRAME_DOWN: StepWords = { name: 'FRAME DOWN', does: 'cutting the ribs and beams apart' };
+
+/** Each job's steps, in order. */
+export const STEP_WORDS: Record<BuildKind, readonly StepWords[]> = {
+  new: [
+    FRAME,
+    { name: 'RINGS AND FLOOR', does: 'hanging the docking rings and laying the floor grating' },
+    HULL,
+    { name: 'FIT-OUT', does: 'closing the last plates and fitting portholes, boxes and the bellows' },
+  ],
+  apart: [
+    { name: 'FITTINGS OFF', does: 'taking off the bellows, boxes and portholes and opening the ends' },
+    HULL_OFF,
+    { name: 'RINGS AND FLOOR OUT', does: 'taking up the floor grating and the docking rings' },
+    FRAME_DOWN,
+  ],
+  longer: [
+    CAP_OFF, FRAME,
+    { name: 'FLOOR', does: 'laying the floor grating' },
+    HULL,
+    { name: 'FIT-OUT', does: 'closing the last plates and fitting what goes on them' },
+    CAP_ON,
+  ],
+  shorter: [
+    CAP_OFF,
+    { name: 'FITTINGS OFF', does: 'taking off what hangs on the hull' },
+    HULL_OFF,
+    { name: 'FLOOR OUT', does: 'taking up the floor grating' },
+    FRAME_DOWN,
+    CAP_ON,
+  ],
+};
+
+export function stepName(kind: BuildKind, step: number): string {
+  return STEP_WORDS[kind][step]?.name ?? `STEP ${step + 1}`;
+}
+
+/** What a job does to the module called `name`, as a heading. */
+export function jobTitle(kind: BuildKind, name: string): string {
+  switch (kind) {
+    case 'new': return `BUILDING ${name}`;
+    case 'apart': return `TAKING ${name} APART`;
+    case 'longer': return `MAKING ${name} LONGER`;
+    case 'shorter': return `MAKING ${name} SHORTER`;
+  }
+}
+
+/** What the button that calls a job off says, and asks before it does. */
+export const CANCEL_WORDS: Record<BuildKind, { press: string; sure: string }> = {
+  new: { press: 'CANCEL BUILD', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
+  apart: { press: 'LEAVE IT WHOLE', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MODULE STAYS' },
+  longer: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
+  shorter: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE LENGTH STAYS' },
+};
+
+export function totalHours(steps: readonly Pick<BuildStepCost, 'hours'>[]): number {
+  return steps.reduce((t, s) => t + s.hours, 0);
+}
+
+/** Everything the steps take together. */
+export function billOf(steps: readonly BuildStepCost[]): Materials {
+  return steps.reduce((t, s) => addMaterialsTo(t, s.needs), noMaterials());
+}
+
+const MAX_STEPS = 8;
+const MAX_STEP_HOURS = 1000;
+
+/** Shape guard for a record's steps (peer writes). */
+export function isBuildSteps(v: unknown): v is BuildStepCost[] {
+  return Array.isArray(v) && v.length > 0 && v.length <= MAX_STEPS && v.every((s: unknown) => {
+    if (typeof s !== 'object' || s === null) return false;
+    const c = s as Partial<BuildStepCost>;
+    return typeof c.hours === 'number' && c.hours > 0 && c.hours <= MAX_STEP_HOURS
+      && isMaterials(c.needs);
+  });
+}
+
+// ── A build ──────────────────────────────────────────────────────────────────
+
+interface JobRecord {
+  /** The module's room id. */
+  roomId: string;
+  /** What it is, or is to be (a room template's name): a label. */
+  name: string;
+  /** Its size as the job starts, for good across. */
+  dims: RoomDims;
+  steps: BuildStepCost[];
+  /** The materials the room gets when the job is done. */
+  back?: Materials;
+  startedAt: number;
+  /** Labor hours the DEV menu waved through: as good as worked. */
+  waived?: number;
+}
+
+/** A module going up at a door of the room, or coming down there. The record
+ *  is gone once the module is joined to the door (or off it), or the job is
+ *  called off. */
+export interface DoorBuild extends JobRecord {
+  kind: 'new' | 'apart';
+  /** This room's door it hangs on. */
+  doorId: string;
+  /** The connection the door gets when the module is done, or has: its seed
+   *  link, the tube or dock between them, and which of its walls faces us. */
+  pairing: DoorPairing;
+}
+
+/** The room's own module, made longer or shorter. */
+export interface LengthBuild extends JobRecord {
+  kind: 'longer' | 'shorter';
+  /** The end whose cap comes off. */
+  end: DoorWall;
+  /** The size it has when the cap is back on. */
+  to: RoomDims;
+}
+
+/** An open job of the construction robots, as the room doc keeps it. */
+export type ModuleBuildRecord = DoorBuild | LengthBuild;
+
+/** What a job's records are filed under. A module is built once, and its room
+ *  id is new; the other jobs can come round again. */
+export function jobIdOf(b: Pick<ModuleBuildRecord, 'kind' | 'roomId' | 'startedAt'>): string {
+  return b.kind === 'new' ? b.roomId : `${b.roomId}@${b.startedAt}`;
+}
+
+export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
+
+/** What holds a door while a job is on: said to whoever would use it. */
+export function holdText(kind: BuildKind): string {
+  switch (kind) {
+    case 'new': return 'A module is being built at this door.';
+    case 'apart': return 'The module at this door is being taken apart.';
+    default: return 'This door is in an end cap that is off.';
+  }
+}
+
+/** How far the materials at hand let a build get. */
+export interface BuildReach {
+  /** Labor hours from the start. */
+  hours: number;
+  /** The step they give out in; steps.length when they last to the end. */
+  step: number;
+  /** What more that step needs. */
+  short: Materials;
+}
+
+/**
+ * The steps take their materials in order, and within a step in even amounts:
+ * with half the beams the frame gets half way. So a step gets as far as its
+ * scarcest material, and no later step starts before it is whole.
+ */
+export function reachOf(steps: readonly BuildStepCost[], have: Materials): BuildReach {
+  let left = { ...have };
+  let hours = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const { needs: n, hours: h } = steps[i];
+    const part = Math.min(1, ...KINDS.filter((k) => n[k] > 0).map((k) => left[k] / n[k]));
+    hours += h * part;
+    if (part < 1) return { hours, step: i, short: eachKind((k) => Math.max(0, n[k] - left[k])) };
+    left = eachKind((k) => left[k] - n[k]);
+  }
+  return { hours, step: steps.length, short: noMaterials() };
+}
+
+/** The room's materials shared out, by job id: the oldest build takes what it still
+ *  needs first, the next one what that leaves, so a build started later never
+ *  holds up one under way. */
+export function shareOut(stock: Materials, builds: readonly ModuleBuildRecord[]): Map<string, Materials> {
+  let left = { ...stock };
+  const out = new Map<string, Materials>();
+  for (const b of builds) {
+    const bill = billOf(b.steps);
+    const have = eachKind((k) => Math.min(bill[k], left[k]));
+    out.set(jobIdOf(b), have);
+    left = eachKind((k) => left[k] - have[k]);
+  }
+  return out;
+}
+
+/** Oldest first, the same order on every client. */
+export function byAge(a: ModuleBuildRecord, b: ModuleBuildRecord): number {
+  const [x, y] = [jobIdOf(a), jobIdOf(b)];
+  return a.startedAt - b.startedAt || (x < y ? -1 : x > y ? 1 : 0);
+}
+
+/** The robots' part of a build's first `hours`, as labor.ts counts it. */
+export function laborJob(b: ModuleBuildRecord, hours: number): LaborJob {
+  return { roomId: b.roomId, startedAt: b.startedAt, laborHours: Math.max(0, hours - (b.waived ?? 0)) };
+}
+
+/** Where some labor gets a build. */
+export interface BuildProgress {
+  /** The step under way; steps.length once all of them are done. */
+  step: number;
+  /** How much of that step is done, 0 to 1. */
+  part: number;
+  /** How much of the whole build is done, 0 to 1. */
+  whole: number;
+}
+
+/** Labor this close to a step's end counts as its end: the robots' work is
+ *  kept in milliseconds and a step's in hours. */
+export const NEAR_HOURS = 1e-6;
+
+export function progressAt(steps: readonly Pick<BuildStepCost, 'hours'>[], hours: number): BuildProgress {
+  const total = totalHours(steps);
+  let left = Math.min(total, Math.max(0, hours));
+  const whole = left / total;
+  for (let i = 0; i < steps.length; i++) {
+    if (left < steps[i].hours - NEAR_HOURS) return { step: i, part: left / steps[i].hours, whole };
+    left -= steps[i].hours;
+  }
+  return { step: steps.length, part: 0, whole: 1 };
+}
+
+/** What a build is doing.
+ *  - `working`: robots are on it;
+ *  - `materials`: it can get no further with the materials in the room;
+ *  - `robots`: there is no construction robot to work on it;
+ *  - `queued`: the room's robots are on another build;
+ *  - `built`: all its labor is done, and what it was for is still to happen:
+ *    the new module joined to its door, the one taken apart off the station,
+ *    the room its new size. */
+export type BuildState = 'working' | 'materials' | 'robots' | 'queued' | 'built';
+
+/** A build as read at one moment. */
+export interface ModuleBuild<R extends ModuleBuildRecord = ModuleBuildRecord> {
+  record: R;
+  state: BuildState;
+  /** The robots at work on it (their charging docks), sorted. */
+  crew: string[];
+  progress: BuildProgress;
+  /** The materials set aside for it, and how far they reach. */
+  have: Materials;
+  reach: BuildReach;
+  /** Labor hours done, and how many of them by the last change to its crew:
+   *  between two changes each robot adds an hour an hour. */
+  hours: number;
+  since: { at: number; hours: number };
+}
+
+/** A module going up or coming down at one of the room's doors. */
+export const isDoorBuild = (b: ModuleBuild): b is ModuleBuild<DoorBuild> => atDoor(b.record);
+/** The room's own module getting longer or shorter. */
+export const isLengthBuild = (b: ModuleBuild): b is ModuleBuild<LengthBuild> => !atDoor(b.record);
+
+export interface BuildFacts {
+  have: Materials;
+  /** Its robots' labor records. */
+  work: Iterable<Labor>;
+  /** The room's construction robots that are not stopped. */
+  robots: ReadonlySet<string>;
+  now: number;
+}
+
+/** Read one build. A robot counts as at work while its record says so and
+ *  there is still something it can do: at the end of the materials it waits. */
+export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
+  const reach = reachOf(b.steps, f.have);
+  const job: LaborRead = readLabor(laborJob(b, reach.hours), f.work, f.robots);
+  const hoursBy = (at: number) => (b.waived ?? 0) + workedMs(job, at) / laborMsFor(1);
+  const hours = hoursBy(f.now);
+  const progress = progressAt(b.steps, hours);
+  const canGoOn = hours < reach.hours - NEAR_HOURS;
+  const crew = canGoOn ? job.crew : [];
+  const state: BuildState = progress.step >= b.steps.length ? 'built'
+    : !canGoOn ? 'materials'
+      : crew.length > 0 ? 'working'
+        : f.robots.size === 0 ? 'robots' : 'queued';
+  return { record: b, state, crew, progress, have: f.have, reach, hours, since: { at: job.asOf, hours: hoursBy(job.asOf) } };
+}
+
+// ── Words ────────────────────────────────────────────────────────────────────
+
+const minutes = (hours: number, crew: number): number => Math.max(1, Math.ceil((laborMsFor(hours) / crew) / 60_000));
+
+/** Percent done, never 100 before it is. */
+export function percentDone(b: ModuleBuild): number {
+  return b.state === 'built' ? 100 : Math.min(99, Math.floor(b.progress.whole * 100));
+}
+
+/** What more the build's stalled step needs; '' when it isn't stalled. */
+export function shortList(b: ModuleBuild): string {
+  return b.state === 'materials' ? materialList(b.reach.short) : '';
+}
+
+/** What the end of a job waits for, once its labor is done. */
+const ENDS: Record<BuildKind, { done: string; next: string; not: string }> = {
+  new: { done: 'Built.', next: 'Joining it to the door.', not: 'Not joined to the door yet' },
+  apart: { done: 'Taken apart.', next: 'Clearing it away.', not: "It can't come off the station yet" },
+  longer: { done: 'The end cap is back on.', next: 'Opening the new part.', not: "The new part can't be opened yet" },
+  shorter: { done: 'The end cap is back on.', next: 'Closing up.', not: "It can't be closed up yet" },
+};
+
+/** The build a room's robots are on, for the ones waiting their turn. */
+export function busyWith(builds: readonly ModuleBuild[]): string | undefined {
+  return builds.find((b) => b.state === 'working')?.record.name;
+}
+
+/** One line on where a build stands, for the door panel, the robot console
+ *  and the station's BUILD list. `blocked` says why the end of one that is
+ *  done has to wait; `busyWith` names the build its robots are on. */
+export function buildStatusText(b: ModuleBuild, opts: { blocked?: string | null; busyWith?: string } = {}): string {
+  switch (b.state) {
+    case 'built': {
+      const { done, next, not } = ENDS[b.record.kind];
+      return `${done} ${opts.blocked ? `${not}: ${opts.blocked}.` : next}`;
+    }
+    case 'materials':
+      return `Out of materials. This step needs ${shortList(b)} more.`;
+    case 'robots':
+      return 'No construction robot in this room to work on it.';
+    case 'queued':
+      return opts.busyWith ? `Waiting its turn: the robots are on ${opts.busyWith}.` : 'Waiting its turn.';
+    case 'working':
+      return workText(b.crew.length, b.reach.hours - b.hours, b.reach.step >= b.record.steps.length);
+  }
+}
+
+/** A crew of `n` with `hours` of labor before them: to the end, or to where
+ *  the materials give out. */
+export function workText(n: number, hours: number, toEnd: boolean): string {
+  const robots = `${n} robot${n === 1 ? '' : 's'} at work`;
+  const min = minutes(hours, n);
+  return toEnd ? `${robots}, about ${min} min to go.` : `${robots}. The materials last about ${min} min more.`;
+}
+
+/** All the labor hours of a build in the news. */
+const newsHours = (n: BuildNews): number => n.steps.reduce((t, h) => t + h, 0);
+
+/** The news of all a room's builds, oldest first, with its robots where they
+ *  are by `now`: once they can get no further on one build they go on to the
+ *  next in line, whether anyone is there or not (moduleBuildDoc.ts tendIn). */
+export function movedOn(news: readonly BuildNews[], now: number): BuildNews[] {
+  let free: Pick<BuildNews, 'crew' | 'asOf'> | null = null;
+  return news.map((n) => {
+    const left = Math.max(0, Math.min(newsHours(n), n.reach) - n.done);
+    const on = n.crew === 0 && free && left > NEAR_HOURS ? { ...n, crew: free.crew, asOf: Math.max(free.asOf, n.asOf) } : n;
+    if (on.crew === 0) return on;
+    const out = on.asOf + laborMsFor(left) / on.crew;
+    free = out <= now ? { crew: on.crew, asOf: out } : null;
+    return on;
+  });
+}
+
+/** Where a build at another module is by `now`, going by the news of it from
+ *  `room` (movedOn), and a line on it. */
+export function readNews(n: BuildNews, room: string, now: number): { progress: BuildProgress; percent: number; stalled: boolean; status: string } {
+  const total = newsHours(n);
+  const reach = Math.min(total, n.reach);
+  const hours = Math.min(reach, n.done + (n.crew * Math.max(0, now - n.asOf)) / laborMsFor(1));
+  const progress = progressAt(n.steps.map((h) => ({ hours: h })), hours);
+  const built = progress.step >= n.steps.length;
+  const working = n.crew > 0 && hours < reach - NEAR_HOURS;
+  return {
+    progress,
+    percent: built ? 100 : Math.min(99, Math.floor(progress.whole * 100)),
+    stalled: !built && !working,
+    status: built ? `${ENDS[n.kind].done} The rest waits for someone who may build there to be in ${room}.`
+      : working ? workText(n.crew, reach - hours, reach >= total - NEAR_HOURS)
+        : hours >= reach - NEAR_HOURS ? `Out of materials in ${room}.`
+          : 'No robot is on it now.',
+  };
+}
+
+/** What a construction robot last said: the build, where it stood, and what
+ *  it was doing. */
+export interface BuildAnnouncement {
+  job: string;
+  step: number;
+  state: BuildState;
+}
+
+/** The line a crew robot says now, and what it has then said; null when it
+ *  has said it already. It speaks as a step begins, and when the materials
+ *  give out. */
+export function buildAnnouncement(b: ModuleBuild, said: BuildAnnouncement | undefined): { text: string; said: BuildAnnouncement } | null {
+  if (b.state !== 'working' && b.state !== 'materials') return null;
+  const now: BuildAnnouncement = { job: jobIdOf(b.record), step: b.progress.step, state: b.state };
+  if (said && said.job === now.job && said.step === now.step && said.state === now.state) return null;
+  const { kind } = b.record;
+  const text = b.state === 'materials' ? `🏗️ Out of materials. I need ${shortList(b)} more.`
+    : `🏗️ ${stepName(kind, b.progress.step)}: ${STEP_WORDS[kind][b.progress.step]?.does ?? 'on to the next step'}.`;
+  return { text, said: now };
+}

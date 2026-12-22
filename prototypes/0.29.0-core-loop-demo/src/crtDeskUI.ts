@@ -17,7 +17,8 @@
  * friends (crtChatApp.ts). PHONE LINK is the dock's: dock the SpacePhone and
  * the phone itself, every app on it, comes up on the big screen
  * (phoneDock.ts). VIDEO CHAT is a camera check through the webcam, once it
- * stands on the desk (crtVideoApp.ts); GAMES has SNAKE (crtGamesApp.ts).
+ * stands on the desk (crtVideoApp.ts); BUILD lists the modules being built
+ * on the station (crtBuildApp.ts); GAMES has SNAKE (crtGamesApp.ts).
  * MARKET has its place and says it is not installed yet; each app is one
  * entry in CRT_DESK_APPS and one mount below when it comes. ⚙ SETTINGS on
  * the bar opens the desk computer's options as icons, LOCK (the drawer's
@@ -65,6 +66,7 @@ import { mountCrtMaps, paintMapsOnTube, type CrtMapsApp } from './crtMapsApp';
 import { mountCrtChat, paintChatOnTube, type CrtChatApp } from './crtChatApp';
 import { mountCrtVideo, paintCallOnTube, paintVideoOnTube, type CrtVideoApp } from './crtVideoApp';
 import { foxEditorOpen } from './foxEditor';
+import { mountCrtBuild, paintBuildOnTube, type BuildDesk, type CrtBuildApp } from './crtBuildApp';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
@@ -110,6 +112,8 @@ export interface CrtDeskUIDeps {
   itemId: string;
   /** The desk's 3D piece: its tube shows the app, its dock the phone. */
   handle: CrtDeskHandle | null;
+  /** 🏗️ The room and its doors, for BUILD. */
+  builds: { desk: BuildDesk | null; roomId(): string };
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────────
@@ -672,6 +676,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintVideoOnTube);
       return;
     }
+    if (a.id === 'build' && buildApp) {
+      deps.handle?.setApp(app, paintBuildOnTube);
+      return;
+    }
     if (a.id === 'games' && gamesApp) {
       deps.handle?.setApp(app, paintGamesOnTube);
       return;
@@ -688,7 +696,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
-    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
@@ -703,6 +711,12 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         onPicture: () => { if (app === 'video') deps.handle?.setApp('video', paintVideoOnTube); },
         onLive: (live) => deps.handle?.setCameraLive(live),
         openDrawer: () => enterDrawer(),
+      });
+    } else if (a.id === 'build') {
+      content.classList.remove('slot');
+      buildApp = mountCrtBuild(content, {
+        ...deps.builds,
+        onPicture: () => { if (app === 'build') deps.handle?.setApp('build', paintBuildOnTube); },
       });
     } else if (a.id === 'games') {
       content.classList.remove('slot');
@@ -726,6 +740,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     mapsApp = null;
     videoApp?.unmount();
     videoApp = null;
+    buildApp?.unmount();
+    buildApp = null;
     gamesApp?.unmount();
     gamesApp = null;
     chatApp?.unmount();
@@ -772,6 +788,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       e.stopImmediatePropagation();
       // An open panel in CHAT ROOMS (a new room, an invite) closes first.
       if (chatApp?.escape()) return;
+      // A CANCEL pressed once in BUILD is let go first.
+      if (buildApp?.escape()) return;
       // A game being played pauses first.
       if (gamesApp?.escape()) return;
       // An option's page in SETTINGS goes back to the icons first.
@@ -1290,6 +1308,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let chatApp: CrtChatApp | null = null;
   /** VIDEO CHAT, while it is up. */
   let videoApp: CrtVideoApp | null = null;
+  /** BUILD, while it is up. */
+  let buildApp: CrtBuildApp | null = null;
   /** GAMES, while it is up. */
   let gamesApp: CrtGamesApp | null = null;
   /** SETTINGS, while it is up, and the bar's gear that opens it. */

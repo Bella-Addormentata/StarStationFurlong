@@ -23,6 +23,7 @@ import {
 } from './adapter';
 import type { DoorWall } from './doorLayoutDoc';
 import { defaultDoorLayoutRecords, doorSetIsMarkedEmpty, normalizeWall, readAllDoorLayout } from './doorLayoutDoc';
+import { isRoomDims, type RoomDims } from './floorPlanDoc';
 import { seedWithoutCards } from './network/roomCap';
 
 /**
@@ -64,6 +65,10 @@ export interface DoorPairing {
    *  tube; without this every peer would draw it centred until they visited.
    *  Absent ⇒ assume centred. */
   farLateral?: number;
+  /** 🏗️ The far module's size, as robots built it here (moduleBuild.ts): all
+   *  there is to go by until someone has been inside. After that its own word
+   *  counts (the station atlas). */
+  farDims?: RoomDims;
   /** Far room ring-orientation: 0 = square, 45 = diamond (octagon ring). */
   farYawDeg?: 0 | 45;
   /** #67 D2: TRANSIENT guest berth (docking-adapter pairing) — no chains, no
@@ -160,6 +165,12 @@ export function isDoorRecord(value: unknown): value is DoorRecord {
   return false;
 }
 
+/** 🏗️ A door record as every reader gets it, from anywhere a room doc keeps
+ *  one (a module being built holds its door's pairing-to-be). */
+export function sanitizeDoorRecord(value: unknown): DoorRecord | undefined {
+  return isDoorRecord(value) ? sanitizeDoorGeometry(value) : undefined;
+}
+
 /** #62 P2 geometry sanitizer: peer-written geometry is UNTRUSTED — every
  *  segment param is clamped to the parts catalog, an unknown segment kind or
  *  malformed list drops the WHOLE chain (⇒ legacy straight-gangway render,
@@ -232,6 +243,7 @@ function sanitizeDoorGeometry(r: DoorRecord): DoorRecord {
       && Math.abs(r.farLateral) <= 32) {
     out.farLateral = r.farLateral;
   }
+  if (isRoomDims(r.farDims)) out.farDims = { cols: r.farDims.cols, rows: r.farDims.rows };
   if (r.farYawDeg === 0 || r.farYawDeg === 45) out.farYawDeg = r.farYawDeg;
   if (r.transient === true) out.transient = true;
   if (isSaneStamp(r.dockedAt)) out.dockedAt = r.dockedAt;
@@ -456,6 +468,7 @@ export interface DoorGeometry {
   farDoor?: DoorPairing['farDoor'];
   farWall?: DoorPairing['farWall'];
   farLateral?: DoorPairing['farLateral'];
+  farDims?: DoorPairing['farDims'];
   farYawDeg?: DoorPairing['farYawDeg'];
   transient?: boolean;
   dockedAt?: DoorPairing['dockedAt'];
@@ -470,6 +483,7 @@ export function buildDoorPairing(address: string, geometry?: DoorGeometry): Door
   if (geometry?.farDoor) record.farDoor = geometry.farDoor;
   if (geometry?.farWall) record.farWall = geometry.farWall;
   if (geometry?.farLateral !== undefined) record.farLateral = geometry.farLateral;
+  if (geometry?.farDims) record.farDims = geometry.farDims;
   if (geometry?.farYawDeg !== undefined) record.farYawDeg = geometry.farYawDeg;
   if (geometry?.transient === true) record.transient = true;
   if (geometry?.dockedAt !== undefined) record.dockedAt = geometry.dockedAt;

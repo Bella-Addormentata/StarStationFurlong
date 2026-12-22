@@ -249,6 +249,10 @@ export interface ArrivalDoor {
   pairedFarDoor?: string;
   pairedFarWall?: DoorWall;
   pairedFarLateral?: number;
+  /** ↔️ Where along its wall it was before this module was first made longer
+   *  or shorter (floorPlanDoc.lateralBefore). A record of another room may
+   *  still say so. */
+  was?: number;
 }
 
 export interface ArrivalIntent {
@@ -257,6 +261,8 @@ export interface ArrivalIntent {
   departureWall?: DoorWall;
   /** …and where along it — the departure door's own lateral. */
   departureLateral?: number;
+  /** ↔️ …and where it was, as ArrivalDoor.was. */
+  departureWas?: number;
   /** The room we came from — the arrival room's own back-pointing record. */
   fromRoomId?: string;
   /** The departure record's far-side description of THIS room's door. */
@@ -275,6 +281,12 @@ export interface ArrivalPick {
    *  and must not record a repair pointing at it. */
   conflict: boolean;
 }
+
+/** Is the door at `now` the one a record has at `said`? Doors of one wall are
+ *  MIN_DOOR_GAP apart or more. ↔️ The record may date from before the module of
+ *  that door was made longer or shorter, when the door was at `was`. */
+const sameSpot = (said: number, now: number, was = now): boolean =>
+  Math.min(Math.abs(said - now), Math.abs(said - was)) < MIN_DOOR_GAP;
 
 const ID_OPPOSITE: Record<string, string> = {
   north: 'south', south: 'north', east: 'west', west: 'east',
@@ -326,22 +338,25 @@ export function chooseArrivalDoor(doors: ArrivalDoor[], intent: ArrivalIntent): 
     //     compass name may be a hypothetical's guess for either door;
     //   · our own record's description of the far door — its wall, then its
     //     lateral (two doors on one wall are MIN_DOOR_GAP apart or more).
+    // A lateral says nothing against a door that the record has by name: it
+    // moves along its wall when its module is made longer or shorter.
     // A legacy record carrying none of that offers no evidence against, and
     // is trusted exactly as before.
     const isThisLink = (b: ArrivalDoor): boolean => {
       if (b.pairedFarWall && departureWall && b.pairedFarWall !== departureWall) return false;
       if (
         b.pairedFarWall && departureWall && b.pairedFarWall === departureWall
+        && b.pairedFarDoor !== intent.departureDoorId
         && b.pairedFarLateral !== undefined && intent.departureLateral !== undefined
-        && Math.abs(b.pairedFarLateral - intent.departureLateral) >= MIN_DOOR_GAP
+        && !sameSpot(b.pairedFarLateral, intent.departureLateral, intent.departureWas)
       ) return false;
       if (
         b.pairedFarDoor && b.pairedFarDoor.startsWith('d:')
         && intent.departureDoorId.startsWith('d:') && b.pairedFarDoor !== intent.departureDoorId
       ) return false;
       if (farWall && b.wall !== farWall) return false;
-      if (farWall && intent.farLateral !== undefined
-        && Math.abs(b.lateral - intent.farLateral) >= MIN_DOOR_GAP) return false;
+      if (farWall && farDoor !== b.id && intent.farLateral !== undefined
+        && !sameSpot(intent.farLateral, b.lateral, b.was)) return false;
       return true;
     };
     const want = intent.farLateral ?? 0;

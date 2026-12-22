@@ -47,6 +47,7 @@ import * as THREE from 'three';
 import { rotateIsoOffset } from './cameraRig';
 import type { DeviceTarget, DeviceUI } from './devices';
 import type { Player } from './player';
+import { movedDevice, type RoomShift } from './roomShift';
 import { isFormFieldTarget } from './typingFocus';
 import { FovZoom } from './firstPersonZoom';
 import type { MultiScaleZoomView } from './zoom';
@@ -276,6 +277,19 @@ class DeviceFocusController {
   private resetView(): void {
     this.viewT = 1;
     this.viewAway = false;
+  }
+
+  /** 📐 The room's measure moved, and all that is in the room with it
+   *  (World.followRoomShift): the picture of a device in use stays the same. */
+  public shiftBy(by: RoomShift): void {
+    if (this.active) this.active.device = movedDevice(this.active.device, by);
+    if (this.nextTarget) this.nextTarget.device = movedDevice(this.nextTarget.device, by);
+    const at = [
+      this.easeFromPos, this.easeToPos, this.easeFromLook, this.easeToLook, this.currentLook,
+      this.viewFromPos, this.viewToPos, this.viewFromLook, this.viewToLook,
+    ];
+    if (this.focusCam) at.push(this.focusCam.position);
+    for (const p of at) p.set(p.x + by.x, p.y, p.z + by.z);
   }
 
   /** Current controller state (debug/verification handle). */

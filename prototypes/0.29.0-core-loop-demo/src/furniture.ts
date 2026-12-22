@@ -13197,7 +13197,7 @@ export function snapItemPos(
   return { x: snapAxis(x, extentX), z: snapAxis(z, extentZ) };
 }
 
-// 🛰️ The exterior wall-mounting machinery (WALL_LINE, snapExteriorPos,
+// 🛰️ The exterior wall-mounting machinery (snapExteriorPos,
 // validateExteriorPlacement, door lanes, stacking) moved to hull.ts — the
 // one authority for hull space shared with doors and vestibule chains.
 
@@ -13982,6 +13982,12 @@ export function poolCutContains(items: FurnitureItem[], wx: number, wz: number):
  *  else (Copilot review, PR #169). */
 export function isRoomAnchoredKind(kind: FurnitureKind): boolean {
   return kind === "beach-sea" || kind === "infinity-pool";
+}
+
+/** 📐 Kinds built to the size of the room they stand in: they are built again
+ *  when that changes. */
+export function isRoomSizedKind(kind: FurnitureKind): boolean {
+  return isRoomAnchoredKind(kind) || kind === "beach-river";
 }
 
 export function isPoolKind(kind: FurnitureKind): boolean {

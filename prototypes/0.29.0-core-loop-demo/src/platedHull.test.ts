@@ -1,0 +1,203 @@
+/**
+ * 🛰️ A module's plated hull, drawn where octagonHull.ts's plain shell would
+ * be: the same way round, with its windows, doors and cupolas in the same
+ * places.
+ */
+import * as THREE from 'three';
+import { beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import type { CupolaWall } from './cupola';
+import { bindDoorLayoutDoc, markDoorSetAuthoritative, type DoorWall } from './doorLayoutDoc';
+import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
+import { bindFloorPlan } from './floorPlanDoc';
+import { mergedPieces } from './moduleBuildView';
+import { barrelOf, bulkhead } from './moduleHullParts';
+import { buildOctagonShell, type HullWindows } from './octagonHull';
+import { atlasHulls, buildPlatedHull, ownModule, type PlatedModule } from './platedHull';
+import { atlasLayout, harvestIntoAtlas } from './stationAtlas';
+
+const store = new Map<string, string>();
+(globalThis as { localStorage?: unknown }).localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => { store.set(k, v); },
+  removeItem: (k: string) => { store.delete(k); },
+  clear: () => { store.clear(); },
+};
+beforeEach(() => store.clear());
+
+/** A room of each kind: square, long one way, long the other. */
+const ROOMS = [{ halfX: 6, halfZ: 6 }, { halfX: 6, halfZ: 12 }, { halfX: 12, halfZ: 6 }];
+const OUT: Record<DoorWall, THREE.Vector3> = {
+  'x+': new THREE.Vector3(1, 0, 0), 'x-': new THREE.Vector3(-1, 0, 0), 'y+': new THREE.Vector3(0, 0, 1), 'y-': new THREE.Vector3(0, 0, -1),
+};
+
+function hull(m: Partial<PlatedModule>) {
+  const shell = buildPlatedHull({ halfX: 6, halfZ: 6, cupolas: [], doors: [], ...m });
+  shell.group.updateMatrixWorld(true);
+  return shell;
+}
+const mesh = (group: THREE.Group, name: string) => group.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+const boxOf = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o);
+
+/** What a ray meets first, coming from `far` metres out at `point`. */
+function firstAt(group: THREE.Group, point: THREE.Vector3, out: THREE.Vector3, far = 5) {
+  return new THREE.Raycaster(point.clone().addScaledVector(out, far), out.clone().negate()).intersectObject(group, true)[0];
+}
+
+describe('the plated hull of a module', () => {
+  it('lies the way the room does', () => {
+    for (const room of ROOMS) {
+      const size = boxOf(mesh(hull(room).group, 'plated-hull')).getSize(new THREE.Vector3());
+      // A bellows stands 1.8 m off each end, a box or a lamp less off a side.
+      expect(size.x).toBeGreaterThanOrEqual(2 * room.halfX);
+      expect(size.x).toBeLessThan(2 * room.halfX + 4);
+      expect(size.z).toBeGreaterThanOrEqual(2 * room.halfZ);
+      expect(size.z).toBeLessThan(2 * room.halfZ + 4);
+    }
+  });
+
+  it('has its windows where the plain hull has them', () => {
+    const pane = (along: number, across: number) => [{ along, across, w: 1.6, h: 1.4, r: 0.2 }];
+    const windows: HullWindows = {
+      'wall-neg': pane(3, 1.8), 'roof-neg': pane(-3, 1.6), ridge: pane(2, 2.4), 'roof-pos': pane(1, 1.6), 'wall-pos': pane(-2, 1.8), 'basement-pos': pane(3, 1.5),
+    };
+    for (const room of ROOMS) {
+      const plain = buildOctagonShell(room, {}, windows).group;
+      const plated = hull({ ...room, windows }).group;
+      const panes = plain.children.filter((c) => c.name === 'octagon-shell-window-glass');
+      expect(panes).toHaveLength(6);
+      for (const glass of panes) {
+        const middle = boxOf(glass).getCenter(new THREE.Vector3());
+        const out = middle.clone().sub(new THREE.Vector3(0, 2, 0)).setComponent(room.halfX > room.halfZ ? 0 : 2, 0).normalize();
+        const normal = firstAt(plain, middle, out).normal!;
+        const way = normal.dot(out) < 0 ? normal.clone().negate() : normal;
+        const hit = firstAt(plated, middle, way);
+        expect(hit.object.name).toBe('plated-hull-glow');
+        expect(hit.point.distanceTo(middle)).toBeLessThan(0.2);
+        // …and past its edge the plates go on.
+        const beside = middle.clone().setComponent(room.halfX > room.halfZ ? 0 : 2, middle.getComponent(room.halfX > room.halfZ ? 0 : 2) + 1.1);
+        expect(firstAt(plated, beside, way).object.name).toBe('plated-hull');
+      }
+    }
+  });
+
+  it('has a collar at each door in use, on any wall', () => {
+    for (const room of ROOMS) {
+      for (const wall of ['x+', 'x-', 'y+', 'y-'] as const) {
+        const { group } = hull({ ...room, doors: [{ wall, lateral: 1.5 }] });
+        const out = OUT[wall];
+        /** How far off the wall the hull stands, `lateral` along it. */
+        const off = (lateral: number) => {
+          const half = out.x !== 0 ? room.halfX : room.halfZ;
+          const point = out.clone().multiplyScalar(half).add(new THREE.Vector3(out.x !== 0 ? 0 : lateral, 3.7, out.x !== 0 ? lateral : 0));
+          return firstAt(group, point, out).point.sub(point).dot(out);
+        };
+        // The collar is four metres wide and stands a little proud.
+        expect(off(1.5 - 1.9)).toBeCloseTo(0.1);
+        expect(off(1.5 + 1.9)).toBeCloseTo(0.1);
+        expect(off(1.5 + 2.1)).not.toBeCloseTo(0.1);
+        expect(off(1.5 - 2.1)).not.toBeCloseTo(0.1);
+      }
+    }
+  });
+
+  it('keeps the glass of its cupolas', () => {
+    const cases: Array<[typeof ROOMS[number], CupolaWall[]]> = [[ROOMS[1], ['y+']], [ROOMS[1], ['y-', 'y+']], [ROOMS[2], ['x-']], [ROOMS[2], ['x-', 'x+']]];
+    for (const [room, cupolas] of cases) {
+      const plain = new THREE.Box3();
+      for (const c of buildOctagonShell(room, {}, {}, cupolas).group.children) if (c.name === 'octagon-shell-cupola-glass') plain.union(boxOf(c));
+      const { group } = hull({ ...room, cupolas });
+      const glass = boxOf(mesh(group, 'plated-hull-glass'));
+      expect(glass.min.distanceTo(plain.min)).toBeLessThan(1e-3);
+      expect(glass.max.distanceTo(plain.max)).toBeLessThan(1e-3);
+    }
+    expect(mesh(hull({}).group, 'plated-hull-glass')).toBeUndefined();
+  });
+
+  it('comes apart in an end cap and all the rest', () => {
+    const corners = (group: THREE.Group) => group.children.reduce((n, c) => n + (c as THREE.Mesh).geometry.getAttribute('position').count, 0);
+    const windows: HullWindows = { 'roof-neg': [{ along: 0, across: 1.6, w: 1.6, h: 1.4, r: 0.2 }] };
+    for (const room of ROOMS) {
+      const ends: readonly DoorWall[] = room.halfX > room.halfZ ? ['x-', 'x+'] : ['y-', 'y+'];
+      const sides: readonly DoorWall[] = room.halfX > room.halfZ ? ['y-'] : ['x-'];
+      const doors = [...ends, ...sides].map((wall) => ({ wall, lateral: 0 }));
+      for (const cupolas of [[], [ends[1] as CupolaWall]]) {
+        const whole = { ...room, cupolas, doors, windows };
+        for (const end of ends) {
+          const [cap, rest] = [hull({ ...whole, off: { end, cap: true } }).group, hull({ ...whole, off: { end, cap: false, less: 0 } }).group];
+          const shut = mergedPieces(bulkhead(barrelOf(Math.min(room.halfX, room.halfZ), Math.max(room.halfX, room.halfZ)), 1)).steel.getAttribute('position').count;
+          expect(corners(cap) + corners(rest)).toBe(corners(hull(whole).group) + shut);
+          // Nobody looks into the module through the end that is open.
+          const middle = OUT[end].clone().multiplyScalar(Math.max(room.halfX, room.halfZ) - 1).setY(2);
+          const deep = (point: THREE.Vector3) => firstAt(rest, point, OUT[end], 9).point.dot(OUT[end]);
+          for (const side of [-0.7, 0, 0.7]) {
+            const aside = new THREE.Vector3(OUT[end].z, 0, OUT[end].x).multiplyScalar(side * Math.min(room.halfX, room.halfZ));
+            expect(deep(middle.clone().add(aside))).toBeGreaterThan(Math.max(room.halfX, room.halfZ) - 2.6);
+          }
+          // The cap is at its own end; the rest reaches to it, or less far.
+          const outermost = (group: THREE.Group) => {
+            const box = boxOf(group);
+            return Math.max(box.min.dot(OUT[end]), box.max.dot(OUT[end]));
+          };
+          const half = Math.max(room.halfX, room.halfZ);
+          const innermost = Math.min(boxOf(cap).min.dot(OUT[end]), boxOf(cap).max.dot(OUT[end]));
+          expect(innermost).toBeGreaterThan(half - 2.6);
+          const shorter = hull({ ...whole, off: { end, cap: false, less: 1 } }).group;
+          expect(outermost(rest) - outermost(shorter)).toBeCloseTo(1, 1);
+        }
+      }
+    }
+  });
+
+  it('is drawn once for modules alike, and fades one at a time', () => {
+    const [a, b, other] = [hull({ doors: [{ wall: 'x-', lateral: 0 }] }), hull({ doors: [{ wall: 'x-', lateral: 0 }] }), hull({})].map((s) => ({ ...s, steel: mesh(s.group, 'plated-hull') }));
+    expect(b.steel.geometry).toBe(a.steel.geometry);
+    expect(other.steel.geometry).not.toBe(a.steel.geometry);
+    expect(b.steel.material).not.toBe(a.steel.material);
+    let gone = 0;
+    a.steel.geometry.addEventListener('dispose', () => { gone++; });
+    a.steel.material.addEventListener('dispose', () => { gone += 10; });
+    a.dispose();
+    expect(gone).toBe(10); // its paint; b still needs the plates
+    expect(a.group.children).toEqual([]);
+    expect(b.group.children.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the hull of this room's own module", () => {
+  it('has a collar at each joined door, in a room from before doors had records too', () => {
+    const doc = new Y.Doc();
+    for (const bind of [bindFloorPlan, bindDoorsDoc, bindDoorLayoutDoc]) bind(doc);
+    writeDoorPairing('east', 'ssf://room#room=shed');
+    expect(ownModule().doors).toEqual([{ wall: 'x+', lateral: 0 }]);
+    // An empty set of records that says so is a room without doors.
+    markDoorSetAuthoritative();
+    expect(ownModule().doors).toEqual([]);
+  });
+});
+
+describe('the hulls of the other modules', () => {
+  it('are plated too, at their own size, with a collar where they join', () => {
+    const seed = (id: string) => `ssf://room#room=${id}`;
+    harvestIntoAtlas({
+      roomId: 'long', name: 'LONG', dims: { cols: 2, rows: 4 },
+      doors: [{ doorId: 'd:2', targetSeed: seed('home'), farDoor: 'west', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 5 }],
+    });
+    harvestIntoAtlas({
+      roomId: 'home', name: 'HOME', dims: { cols: 2, rows: 2 },
+      doors: [
+        { doorId: 'east', targetSeed: seed('new'), farDoor: 'd:1', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 0 },
+        { doorId: 'west', targetSeed: seed('long'), farDoor: 'd:2', farWall: 'x+', farLateral: 5, wall: 'x-', lateral: 0 },
+      ],
+    });
+    const hullOf = atlasHulls();
+    const hulls = new Map(atlasLayout('home', 8).map((pose) => [pose.roomId, hullOf(pose).group]));
+    expect([...hulls.values()].map((group) => group.name)).toEqual(['platedHull', 'platedHull']);
+    expect(boxOf(mesh(hulls.get('long')!, 'plated-hull')).getSize(new THREE.Vector3()).z).toBeGreaterThan(24);
+    // Nobody has been in the new module: its collar is where home says it joins.
+    const group = hulls.get('new')!;
+    group.updateMatrixWorld(true);
+    const collar = firstAt(group, new THREE.Vector3(-6, 3.7, 1.9), OUT['x-']);
+    expect(collar.point.x).toBeCloseTo(-6.1);
+  });
+});
