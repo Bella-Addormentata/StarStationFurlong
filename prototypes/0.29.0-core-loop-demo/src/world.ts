@@ -121,7 +121,7 @@ import {
   walkable,
   worldToRow,
   worldToCol,
-  findPath,
+  canWalkTo,
   nearestStand,
   nearestWalkableCell,
 } from "./pathfinding";
@@ -6417,33 +6417,12 @@ export class World {
     return free[0];
   }
 
-  /** "Can the player walk to this stand?" — A* from the player's cell (snapped
-   *  to solid ground first), or already standing at it. Shared by
+  /** "Can the player walk to this stand?", or already stands at it. Shared by
    *  pickFreeStand and the 🎲 #227 own-end pick at a checkers table. */
   private standReachability(): (s: StandSlot) => boolean {
     const me = this.player.getPosition();
-    let mr = worldToRow(me.z);
-    let mc = worldToCol(me.x);
-    // The player can be standing ON a non-walkable cell (the clone-vat spawn
-    // cell is one) — findPath from a non-walkable start returns spuriously empty,
-    // which would drop EVERY slot to the fallback front. Snap the start to the
-    // nearest walkable cell first so reachability is judged from solid ground.
-    if (!walkable[mr]?.[mc]) {
-      for (let rad = 1, done = false; rad <= 3 && !done; rad++) {
-        for (let dr = -rad; dr <= rad && !done; dr++) {
-          for (let dc = -rad; dc <= rad && !done; dc++) {
-            if (walkable[mr + dr]?.[mc + dc]) {
-              mr += dr;
-              mc += dc;
-              done = true;
-            }
-          }
-        }
-      }
-    }
     return (s: StandSlot) =>
-      Math.hypot(s.front.x - me.x, s.front.z - me.z) < 0.6 ||
-      findPath(mr, mc, worldToRow(s.front.z), worldToCol(s.front.x)).length > 0;
+      Math.hypot(s.front.x - me.x, s.front.z - me.z) < 0.6 || canWalkTo(me, s.front);
   }
 
   /**
@@ -6935,18 +6914,11 @@ export class World {
    *  camera too, and mirrors the demo in lockstep (the bot supplies the
    *  chibi-scaled pose — getFollowerPose). The pose only applies while
    *  idle, so walking away or sitting down breaks the follow. */
-  /** Can the local fox route to (x, z)? Start snapped to solid ground first
-   *  (the vat spawn cell is non-walkable, and findPath from there is empty);
-   *  standing next to the goal counts. Same test pickFreeStand applies. */
+  /** Can the local fox walk to (x, z)? Standing next to it counts. Same test
+   *  pickFreeStand applies. */
   private playerCanReach(x: number, z: number): boolean {
     const me = this.player.getPosition();
-    if (Math.hypot(x - me.x, z - me.z) < 0.6) return true;
-    const start = nearestWalkableCell(me.x, me.z, 3);
-    if (!start) return false;
-    return (
-      findPath(worldToRow(start.z), worldToCol(start.x), worldToRow(z), worldToCol(x))
-        .length > 0
-    );
+    return Math.hypot(x - me.x, z - me.z) < 0.6 || canWalkTo(me, { x, z });
   }
 
   private updateCoachFollow(
