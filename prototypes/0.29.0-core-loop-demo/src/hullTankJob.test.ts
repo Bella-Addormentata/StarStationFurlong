@@ -221,7 +221,7 @@ describe('several jobs', () => {
     expect(startModuleBuild({
       kind: 'new', roomId: 'module-n', name: 'Casino', dims: DEFAULT_DIMS, doorId: 'south', steps: buildSteps(),
       pairing: { paired: true, connectedRoomAddress: seed('module-n'), farDoor: 'd:1', farWall: 'y-', farLateral: 0 },
-    })).toBeNull();
+    }, at(0))).toBeNull(); // the older one, however fast this goes
     expect(startTanks('hub', ['ridge'], FAT)).toBeNull();
     expect(readRoomBuilds().builds.map((b) => b.record.kind)).toEqual(['new', 'tanks']);
   });

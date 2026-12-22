@@ -232,25 +232,59 @@ describe('the list on the DHT', () => {
     expect(await read()).toMatchObject({ versions: [NOW], whole: true });
   });
 
-  it('is made one again where the DHT\'s nodes hold several', async () => {
-    const [mine, theirs] = [many(9), many(18).slice(9)];
-    const held: DhtNote[] = [];
-    for (const [list, now] of [[mine, NOW], [theirs, NOW + 5]] as const) {
+  describe('where its nodes hold different versions', () => {
+    /** The first part of each list, as a computer wrote it that had read nothing. */
+    const written = async (list: MyModule[], now: number): Promise<DhtNote> => {
       await writeOnDht(HERE, list, now, []);
       const [k, item] = [...items].at(-1)!;
-      held.push(item);
       items.delete(k);
-    }
-    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-      if (init?.method || !url.endsWith(held[0].k)) return node(url, init);
-      return { status: 200, json: async () => ({ ok: true, done: true, notes: held }) };
+      return item;
+    };
+    /** Five nodes that keep the first part, each by the rules. The computer's own
+     *  node says what most of them did (dht_note.rs). */
+    const five = (held: (DhtNote | undefined)[]): void => {
+      const { k } = held.find((item) => item)!;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        const { cas, ...sent } = JSON.parse(String(init?.body ?? '{}')) as DhtNote & { cas?: number };
+        if ((sent.k ?? url.split('k=')[1]) !== k) return node(url, init);
+        const notes = held.filter((item, i) => item && held.findIndex((other) => other?.sig === item.sig) === i);
+        if (!init?.body) return { status: 200, json: async () => ({ ok: true, done: true, notes }) };
+        const takes = held.map((item) => !item || (sent.seq >= item.seq && (cas ?? item.seq) === item.seq));
+        takes.forEach((take, i) => { if (take) held[i] = sent; });
+        return { status: takes.filter((take) => take).length > 2 ? 200 : 409 };
+      });
+    };
+    const seqs = (held: (DhtNote | undefined)[]): (number | undefined)[] => held.map((item) => item?.seq);
+
+    it('takes in all of them, and leaves one in place of each', async () => {
+      const [mine, theirs] = [await written(many(9), NOW), await written(many(18).slice(9), NOW + 5)];
+      const held = [mine, mine, theirs, undefined, theirs];
+      five(held);
+      const { modules, versions, whole } = await read();
+      expect([new Set(modules), versions, whole]).toEqual([new Set(many(18)), [NOW, NOW + 5], true]);
+      expect(await writeOnDht(HERE, many(18), NOW, versions!)).toBe('stored');
+      expect(seqs(held)).toEqual(Array(5).fill(NOW + 6));
+      expect(await read()).toEqual({ modules: many(18), versions: [NOW + 6], whole: true });
     });
-    const { modules, versions, whole } = await read();
-    expect([new Set(modules), versions, whole]).toEqual([new Set([...mine, ...theirs]), [NOW, NOW + 5], true]);
-    items.set(held[0].k, held[0]); // this node would refuse one in place of the other's
-    expect(await writeOnDht(HERE, many(18), NOW, versions!)).toBe('stored');
-    vi.stubGlobal('fetch', node);
-    expect(await read()).toEqual({ modules: many(18), versions: [NOW + 6], whole: true });
+
+    it('leaves alone one that came in since, and finds that out where most nodes hold it', async () => {
+      const [first, second, late] = [await written([module(1)], NOW), await written([module(2)], NOW + 5), await written([module(3)], NOW + 7)];
+      for (const [held, outcome] of [[[first, second, late, second, second], 'stored'], [[first, late, late, second, late], 'refused']] as const) {
+        const after: DhtNote[] = [...held];
+        five(after);
+        expect(await writeOnDht(HERE, [module(1), module(2)], NOW + 9, [NOW, NOW + 5])).toBe(outcome);
+        expect(seqs(after)).toEqual(held.map((item) => (item === late ? NOW + 7 : NOW + 9)));
+      }
+    });
+
+    it('asks no further once a write did not get there', async () => {
+      for (const [answers, outcome] of [[[504], 'lost'], [[409, 504], 'refused']] as const) {
+        const slow = vi.fn(async () => ({ status: answers[slow.mock.calls.length - 1] }));
+        vi.stubGlobal('fetch', slow);
+        expect(await writeOnDht(HERE, [module(1)], NOW, [NOW - 5, NOW - 9, NOW - 12])).toBe(outcome);
+        expect(slow).toHaveBeenCalledTimes(answers.length);
+      }
+    });
   });
 });
 
@@ -259,19 +293,19 @@ describe('the list in the home', () => {
   const read = async (doc: Y.Doc, roomId = 'den'): Promise<unknown[]> => (await readInHome(doc, roomId)).modules;
   /** As a computer does that has read what is there. */
   const leave = async (doc: Y.Doc, n: number, now = NOW): Promise<void> =>
-    leaveInHome(doc, 'den', many(n), now, (await readInHome(doc, 'den')).sealed);
+    leaveInHome(doc, 'den', many(n), now, (await readInHome(doc, 'den')).names);
 
   it('is there whole, and shows a visitor its day and its rough length', async () => {
     const doc = new Y.Doc();
     await leave(doc, 60);
     expect(await read(doc)).toEqual(many(60));
-    const [[tag, raw]] = [...lists(doc).entries()];
+    const [[name, raw]] = [...lists(doc).entries()];
     expect(Object.keys(raw).sort()).toEqual(['day', 'sealed']);
     expect(raw.day).toBe(20_800);
     expect(atob(raw.sealed).length % 1024).toBe(0);
-    expect(tag).toMatch(/^[0-9a-f]{16}$/);
+    expect(name).toMatch(/^[0-9a-f]{16}$/);
     await leave(doc, 1);
-    expect(atob(lists(doc).get(tag)!.sealed)).toHaveLength(1024);
+    expect([...lists(doc).values()].map(({ sealed }) => atob(sealed).length)).toEqual([1024]);
   });
 
   it('opens for nobody else, nor from another room', async () => {
@@ -299,12 +333,33 @@ describe('the list in the home', () => {
       .toEqual([1, 1, 2, 2, 3]);
   });
 
-  it('is not written over what came in after it was read', async () => {
+  it('leaves alone what came in after it was read, and what it cannot read', async () => {
     const doc = new Y.Doc();
-    const { sealed } = await readInHome(doc, 'den'); // nothing yet
+    await leave(doc, 1);
+    const { names } = await readInHome(doc, 'den');
     await leave(doc, 3); // another computer of the player's
-    await leaveInHome(doc, 'den', many(1), NOW, sealed);
-    expect(await read(doc)).toHaveLength(3);
+    await leaveInHome(doc, 'den', many(9).slice(8), NOW, names);
+    expect(new Set(await read(doc))).toEqual(new Set([...many(3), module(8)]));
+    lists(doc).set('of a newer game', { day: 20_800, sealed: 'AAAA' });
+    await leave(doc, 9);
+    expect([...lists(doc).keys()]).toHaveLength(2);
+    expect(await read(doc)).toEqual(many(9));
+  });
+
+  it('is one again after two computers wrote it apart from each other, also where one says no more than the other', async () => {
+    const docs = [new Y.Doc(), new Y.Doc()];
+    const meet = (): void => {
+      for (const [to, from] of [docs, [...docs].reverse()]) Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
+    };
+    await leave(docs[0], 1);
+    meet();
+    await Promise.all([leave(docs[0], 3), leave(docs[1], 5)]);
+    meet();
+    expect(docs.map((doc) => lists(doc).size)).toEqual([2, 2]);
+    for (const doc of docs) expect(await read(doc)).toEqual(expect.arrayContaining(many(5)));
+    await Promise.all(docs.map((doc) => leave(doc, 5))); // …both see to it
+    meet();
+    for (const doc of docs) expect([lists(doc).size, await read(doc)]).toEqual([1, many(5)]);
   });
 
   it('makes room for itself among those of others, by the one renewed longest ago', async () => {
@@ -319,10 +374,12 @@ describe('the list in the home', () => {
   it('reads nothing from what makes no sense', async () => {
     const doc = new Y.Doc();
     await leave(doc, 1);
-    const [tag] = lists(doc).keys();
-    for (const raw of [undefined, 7, { day: 1 }, { day: 1, sealed: '*' }, { day: 1, sealed: 'AAAA' }]) {
-      lists(doc).set(tag, raw as never);
+    const [name] = lists(doc).keys();
+    for (const raw of [undefined, 7, { day: 1 }, { day: 1, sealed: '*' }, { day: Math.floor(NOW / DAY), sealed: 'AAAA' }]) {
+      lists(doc).set(name, raw as never);
       expect(await read(doc)).toEqual([]);
+      await leave(doc, 1); // …nor does it stand in the way
+      expect(await read(doc)).toEqual(many(1));
     }
   });
 });
@@ -422,12 +479,17 @@ describe('computers of one player', () => {
     laptop.say('ship');
     await laptop.play();
     link(); // …each had written without a word of the other's
+    // The desktop's game was closed by then. What it left is there all the same.
+    desktop.exchange.stop();
+    expect(await laptop.play()).toEqual(['den own']);
+    desktop.exchange.soon();
     for (const one of [desktop, laptop, desktop, laptop]) await one.play();
     expect([desktop.said(), laptop.said()]).toEqual([['den own', 'ship own'], ['den own', 'ship own']]);
     const settled = updates;
     expect(settled).toBeLessThan(4);
     for (const one of [desktop, laptop]) await one.play();
     expect(updates).toBe(settled);
+    expect(mine.getMap(HOME_LISTS_MAP).size).toBe(1);
   });
 
   it('write nothing over a list they could not read', async () => {

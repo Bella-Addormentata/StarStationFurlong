@@ -89,10 +89,12 @@ export function ownerWrite(doc: Y.Doc): string | undefined {
 /** Does the copy `doc` of a room have what the list's word on it goes by? Another
  *  computer of the player's may have been there since this copy was made, and the
  *  computers that keep the room can all have been off then, like this one: that
- *  they agree says nothing. What this computer said itself, it said by this copy. */
+ *  they agree says nothing. */
 export function copyIsCurrent(doc: Y.Doc, listed: ReturnType<typeof myModule>): boolean {
-  if (!listed?.elsewhere) return true;
-  if (!listed.by) return listed.is !== 'gone'; // no copy says that it was taken apart
+  if (!listed) return true;
+  // No copy says that it was taken apart. Where that was done on this computer,
+  // the player is in it again.
+  if (!listed.by) return listed.is !== 'gone' || !listed.elsewhere;
   const [writer, nth] = listed.by.split('.').map((n) => parseInt(n, 36));
   return (Y.decodeStateVector(Y.encodeStateVector(doc)).get(writer) ?? 0) > nth;
 }

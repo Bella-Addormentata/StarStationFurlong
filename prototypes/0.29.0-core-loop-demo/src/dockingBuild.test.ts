@@ -301,11 +301,16 @@ describe('TAKE APART at a door', () => {
     expect(docking.modulesToTakeApart().map((m) => m.name)).toEqual(['GARDEN']);
     expect(docking.takeApart('garden', 'east')).toBeNull();
     expect([docking.comingApart('east'), docking.canPass('east'), docking.canPass('north')]).toEqual(['GARDEN', false, true]);
+    const takenApart = vi.fn();
+    docking.onTakenApart(takenApart);
     vi.setSystemTime(T0 + 6 * MIN);
     docking.endBuilds();
     expect(percent()).toEqual([['apart', 0.25]]);
+    expect(takenApart).not.toHaveBeenCalled();
     inAnHour();
     docking.endBuilds();
+    docking.endBuilds();
+    expect(takenApart).toHaveBeenCalledTimes(1);
     expect([doorsNow(), readRoomBuilds()]).toEqual([[false, undefined], expect.objectContaining({ builds: [], stock: moduleBill() })]);
     expect(readAtlas().garden).toBeUndefined();
     expect([docking.comingApart('east'), docking.modulesToTakeApart()]).toEqual([null, []]);

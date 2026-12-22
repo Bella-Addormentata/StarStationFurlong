@@ -9,10 +9,12 @@
  * and for one nobody has been in yet, what was picked for it. How it gets from
  * one computer to the next is in myModulesTravel.ts.
  *
- * Every entry says when it was said, and of two that speak of one module the
- * later counts, whichever computer it is from. So copies that each missed what
- * another one heard come out the same again, in any order. A module that is no
- * longer theirs stays on the list as gone, or an older copy would bring it back.
+ * Every entry says when it was said, and since when the module is theirs or is
+ * no longer. Of two entries on one module the later word on each of these counts,
+ * whichever computer it is from: a new name from one that has not heard of a
+ * hand-over does not undo it. So copies that each missed what another one heard
+ * come out the same again, in any order. A module that is no longer theirs stays
+ * on the list as gone, or an older copy would bring it back.
  *
  * What an entry from a newer game says beside this is kept in it as it is: the
  * signed deed of a module, or the NFT that stands for it, can be added without
@@ -28,6 +30,8 @@ export interface MyModule {
   /** `own`: it is theirs. `building`: robots are at it, or nobody has been in
    *  it yet. `gone`: it is theirs no longer. */
   is: 'own' | 'building' | 'gone';
+  /** When it became that, where one of their computers saw it happen. */
+  since?: number;
   /** What it is called; '' for one without a name of its own. */
   name: string;
   /** The way in: the room's key, and the ids of the computers that keep it. */
@@ -52,13 +56,14 @@ const isVenture = (v: unknown): v is NonNullable<MyModule['venture']> =>
 
 /** An entry as something written down has it; null for what is none. */
 export function readModule(raw: unknown): MyModule | null {
-  const { roomId, at, is, name, key, nodes, by, venture, pick, ...more } = (raw ?? {}) as Record<string, unknown>;
+  const { roomId, at, is, since, name, key, nodes, by, venture, pick, ...more } = (raw ?? {}) as Record<string, unknown>;
   if (typeof roomId !== 'string' || !roomId || !Number.isSafeInteger(at) || typeof is !== 'string') return null;
   const ids = Array.isArray(nodes) ? nodes.filter((id): id is string => typeof id === 'string') : [];
   return {
     roomId,
     at: at as number,
     is: is as MyModule['is'],
+    ...(Number.isSafeInteger(since) && (since as number) <= (at as number) ? { since: since as number } : {}),
     name: typeof name === 'string' ? name : '',
     ...(typeof key === 'string' && key ? { key } : {}),
     ...(ids.length > 0 ? { nodes: ids.slice(0, NODES_MAX) } : {}),
@@ -69,14 +74,27 @@ export function readModule(raw: unknown): MyModule | null {
   };
 }
 
-/** Of two entries on one module, does `a` count? The later one does, and of two
- *  of the same moment every computer takes the same one. */
-function counts(a: MyModule, b: MyModule): boolean {
-  return a.at > b.at || (a.at === b.at && JSON.stringify(a) > JSON.stringify(b));
+/** What an entry says of whose the module is, and since when. */
+const whose = ({ since = 0, is, by = '' }: MyModule): [number, string] => [since, `${by} ${is}`];
+/** What it says beside that, and when it was said. */
+const rest = ({ at, since: _since, is: _is, by: _by, ...more }: MyModule): [number, string] => [at, JSON.stringify(more)];
+
+/** Which of two entries has the later word. Of two of the same moment every
+ *  computer takes the same one. */
+function later(a: MyModule, b: MyModule, word: typeof whose): MyModule {
+  const [[whenA, saidA], [whenB, saidB]] = [word(a), word(b)];
+  return whenA > whenB || (whenA === whenB && saidA >= saidB) ? a : b;
+}
+
+/** What two entries on one module come to: `a` itself where `b` adds nothing. */
+function together(a: MyModule, b: MyModule): MyModule {
+  const [{ is, since, by }, said] = [later(a, b, whose), later(a, b, rest)];
+  const both = { ...said, is, since, by };
+  return JSON.stringify(both) === JSON.stringify(said) ? said : readModule(both)!;
 }
 
 /** Do they say the same of it, whenever each did? */
-const same = (a: MyModule, b: MyModule): boolean => JSON.stringify({ ...a, at: 0 }) === JSON.stringify({ ...b, at: 0 });
+const same = (a: MyModule, b: MyModule): boolean => a.is === b.is && a.by === b.by && rest(a)[1] === rest(b)[1];
 
 // ── Kept on this computer ───────────────────────────────────────────────────
 
@@ -99,7 +117,8 @@ function trimmed(list: readonly MyModule[], now: number): MyModule[] {
     .slice(0, MODULES_MAX);
 }
 
-/** The list on this computer, and the modules that another one spoke of last. */
+/** The list on this computer, and the modules that another one said whose they
+ *  are. */
 interface Kept {
   pub: string;
   list: MyModule[];
@@ -143,8 +162,8 @@ export function myModules(pub: string, now: number): MyModule[] {
   return read(pub, now).list;
 }
 
-/** What the list says of one module, or null. `elsewhere`: another computer
- *  said it, so the copy of the room on this one may be from before. */
+/** What the list says of one module, or null. `elsewhere`: another computer said
+ *  so, and nothing was said of it on this one since. */
 export function myModule(pub: string, roomId: string, now: number): (MyModule & { elsewhere: boolean }) | null {
   const { list, heard } = read(pub, now);
   const module = list.find((m) => m.roomId === roomId);
@@ -152,12 +171,16 @@ export function myModule(pub: string, roomId: string, now: number): (MyModule & 
 }
 
 /** From now on this is so. A way in that `said` does not name stays as the list
- *  has it. True when the list said something else, or nothing. */
-export function sayOfModule(pub: string, said: Omit<MyModule, 'at'>, now: number): boolean {
+ *  has it, and so does the write it goes by. True when the list said something
+ *  else, or nothing. */
+export function sayOfModule(pub: string, said: Omit<MyModule, 'at' | 'since'>, now: number): boolean {
   const kept = read(pub, now);
   const known = kept.list.find((m) => m.roomId === said.roomId);
-  const way = { key: said.key ?? known?.key, nodes: said.nodes ?? known?.nodes };
-  const next = readModule({ ...known, ...said, ...way, at: momentAfter(now, known?.at ?? 0) });
+  const at = momentAfter(now, known?.at ?? 0);
+  const { key = known?.key, nodes = known?.nodes, by = known?.by } = said;
+  // By another write it was somebody else's in between, for all this one knows.
+  const still = !known || (known.is === said.is && (known.by ?? by) === by);
+  const next = readModule({ ...known, ...said, at, since: still ? known?.since : at, key, nodes, by });
   if (!next || (known && same(next, known))) return false;
   say(kept, next, now);
   return true;
@@ -169,7 +192,8 @@ export function sayGone(pub: string, roomId: string, now: number, by?: string): 
   const kept = read(pub, now);
   const known = kept.list.find((m) => m.roomId === roomId);
   if (known?.is === 'gone') return false;
-  say(kept, { roomId, at: momentAfter(now, known?.at ?? 0), is: 'gone', name: '', ...(by ? { by } : {}) }, now);
+  const at = momentAfter(now, known?.at ?? 0);
+  say(kept, { roomId, at, is: 'gone', since: at, name: '', ...(by ? { by } : {}) }, now);
   return true;
 }
 
@@ -188,6 +212,11 @@ export interface ModuleNews {
   before: MyModule | null;
 }
 
+/** Does it say anything new of whose the module is? What it says beside that may
+ *  be from before: two computers in one module that don't reach each other would
+ *  go on taking its name back from one another. */
+export const changedHands = ({ now, before }: ModuleNews): boolean => now.is !== before?.is || now.by !== before?.by;
+
 /** What another computer's list says comes into this one, or what several of them
  *  say, with a module more than once. Returns what is new by it. */
 export function hearOfModules(pub: string, said: readonly MyModule[], now: number): ModuleNews[] {
@@ -196,15 +225,14 @@ export function hearOfModules(pub: string, said: readonly MyModule[], now: numbe
   const have = new Map(had);
   for (const m of said) {
     const known = have.get(m.roomId);
-    if (tells(m, now) && (!known || counts(m, known))) have.set(m.roomId, m);
+    if (tells(m, now)) have.set(m.roomId, known ? together(known, m) : m);
   }
   const list = trimmed([...have.values()], now);
-  const later = list.filter((m) => m !== had.get(m.roomId));
-  if (later.length === 0) return [];
-  write({ pub, list, heard: [...new Set([...kept.heard, ...later.map((m) => m.roomId)])] }, now);
-  return later
-    .map((m) => ({ now: m, before: had.get(m.roomId) ?? null }))
-    .filter((news) => !news.before || !same(news.now, news.before));
+  const news = list.map((m) => ({ now: m, before: had.get(m.roomId) ?? null })).filter((one) => one.now !== one.before);
+  if (news.length === 0) return [];
+  const heard = news.filter(changedHands).map((one) => one.now.roomId);
+  write({ pub, list, heard: [...new Set([...kept.heard, ...heard])] }, now);
+  return news.filter((one) => !one.before || !same(one.now, one.before));
 }
 
 /** For the phone: modules this computer did not know came over. */

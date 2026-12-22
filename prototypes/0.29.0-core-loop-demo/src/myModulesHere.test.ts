@@ -260,26 +260,37 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect(ownerWrite(laptop)).toBe(ownerWrite(desktop));
   });
 
-  it('counts against this computer\'s own word, and against one that did not look in the room', () => {
+  it('counts where nobody looked in the room, but for one that was taken apart on another computer', () => {
     const doc = new Y.Doc();
     expect(ownerWrite(doc)).toBeUndefined();
     setOwner(doc, 'me');
-    const later = copyOf(doc);
-    setOwner(later, 'kim');
-    expect([copyIsCurrent(doc, null), copyIsCurrent(doc, said(later, 'gone', false))]).toEqual([true, true]);
-    const unseen = (is: MyModule['is']) => ({ ...own('den', { is }), elsewhere: true });
+    expect(copyIsCurrent(doc, null)).toBe(true);
+    const unseen = (is: MyModule['is'], elsewhere = true) => ({ ...own('den', { is }), elsewhere });
     expect([copyIsCurrent(doc, unseen('own')), copyIsCurrent(doc, unseen('building'))]).toEqual([true, true]);
-    // …but no copy says that a module was taken apart.
-    expect(copyIsCurrent(doc, unseen('gone'))).toBe(false);
+    expect([copyIsCurrent(doc, unseen('gone')), copyIsCurrent(doc, unseen('gone', false))]).toEqual([false, true]);
     expect(copyIsCurrent(doc, { ...unseen('gone'), by: 'nonsense' })).toBe(false);
+  });
+
+  it('stays from before, whatever else this computer says of the module', () => {
+    const laptop = new Y.Doc();
+    setOwner(laptop, 'kim');
+    const desktop = copyOf(laptop);
+    setOwner(desktop, 'me');
+    // Handed over on the desktop. The laptop hears of it, and goes in: it keeps the
+    // room from now on, and that is what its list says.
+    hearOfModules(getIdentityPub(), [own('den', { by: ownerWrite(desktop), since: NOW })], NOW);
+    expect(sayOfModule(getIdentityPub(), own('den', { nodes: [nodeId(2), nodeId(1)] }), NOW + 5)).toBe(true);
+    const listed = myModule(getIdentityPub(), 'den', NOW);
+    expect(listed).toMatchObject({ nodes: [nodeId(2), nodeId(1)], by: ownerWrite(desktop) });
+    expect([copyIsCurrent(laptop, listed), theirsByList(laptop, listed)]).toEqual([false, true]);
   });
 
   it('is told by an entry on either way out of the player\'s hands', () => {
     upsertDeed(deedOf('den'));
     giveUp('den', NOW, 'a1.2');
-    expect(myModule(getIdentityPub(), 'den', NOW)).toEqual({ roomId: 'den', at: NOW, is: 'gone', name: '', by: 'a1.2', elsewhere: false });
+    expect(myModule(getIdentityPub(), 'den', NOW)).toEqual({ roomId: 'den', at: NOW, is: 'gone', since: NOW, name: '', by: 'a1.2', elsewhere: false });
     giveUp('shed', NOW);
-    expect(myModule(getIdentityPub(), 'shed', NOW)).toEqual({ roomId: 'shed', at: NOW, is: 'gone', name: '', elsewhere: false });
+    expect(myModule(getIdentityPub(), 'shed', NOW)).toEqual({ roomId: 'shed', at: NOW, is: 'gone', since: NOW, name: '', elsewhere: false });
   });
 });
 
@@ -317,6 +328,8 @@ describe('the modules in the game (main.ts)', () => {
     expect(main.match(/\bgiveUpModule\(/g)).toHaveLength(4); // …and the function
     expect(main.match(/\bgiveUp\(/g)).toHaveLength(1);
     expect(bodyOf('world.dockingSystem?.onForgetModule((roomId) => {', '});')).toContain('giveUpModule(roomId);');
+    expect(main).toContain('world.dockingSystem?.onTakenApart(() => moduleExchange.soon());'); // …at once
+    expect(bodyOf('const moduleExchange = createModuleExchange({', '\n});\n')).toContain('notice: () => listWhatIsHere(moduleWay, Date.now()),');
   });
 
   it('lets a copy of the room that may be from before another computer\'s word decide nothing', () => {
@@ -330,7 +343,7 @@ describe('the modules in the game (main.ts)', () => {
     expect(sync).toContain('...(current ? { by } : {})');
     expect(main).toMatch(/by = ownerWrite\(doc\);[^]{0,900}giveUpModule\(moduleId, by\);/); // a hand-over from afar
     // The room the player is in is asked at once when word of it comes.
-    expect(main).toContain('if (news.some(({ now }) => now.roomId === activeBootstrap?.roomId)) syncDeedsLedgerFromCurrentRoom();');
+    expect(main).toContain('if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();');
     expect(sync.indexOf('giveUpModule(')).toBeGreaterThan(waits);
     expect(sync.indexOf('upsertDeed(')).toBeGreaterThan(waits);
     // What the player did in the room just now is no copy from before.

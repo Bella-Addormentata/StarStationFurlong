@@ -3027,6 +3027,13 @@ export class DoorDockingPortSystem {
     this.forgetModuleCallback = cb;
   }
 
+  /** main.ts takes a module that came apart here off the player's list. */
+  private takenApartCallback: (() => void) | null = null;
+
+  public onTakenApart(cb: () => void): void {
+    this.takenApartCallback = cb;
+  }
+
   private redrawGhost(): void {
     const doorId = this.openPaneDoor();
     if (doorId) this.updateProvisionGhost(doorId);
@@ -3190,7 +3197,10 @@ export class DoorDockingPortSystem {
     for (const job of builtModules()) {
       const blocker = this.endBuild(job);
       if (blocker) this.endBlockers.set(jobIdOf(job), blocker);
-      else this.endBlockers.delete(jobIdOf(job));
+      else {
+        this.endBlockers.delete(jobIdOf(job));
+        if (job.kind === "apart") this.takenApartCallback?.();
+      }
     }
     this.settleCalledOff();
   }

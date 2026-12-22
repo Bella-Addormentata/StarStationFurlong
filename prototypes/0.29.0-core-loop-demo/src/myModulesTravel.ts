@@ -10,9 +10,9 @@
  *    keeps a copy of that room is on: another one of theirs, or a friend's.
  *
  * A computer first reads what lies there and takes in what it did not know
- * itself. Then it leaves the list as it has it now, in place of the one it read
- * and of no other. So the list of another computer is never written over by one
- * that has not seen it, and all of them come to the same.
+ * itself. Then it leaves the list as it has it now, in place of what it read and
+ * of nothing else. So the list of another computer never goes before it was seen,
+ * and all of them come to the same.
  *
  * A player with one computer has none of this (lastRoomKeeper.ts
  * `otherComputers`).
@@ -123,11 +123,11 @@ export async function readOnDht(origin: string, now: number): Promise<OnDht> {
 }
 
 /** Leave the list there under this hour's keys, in place of the `versions` that
- *  were read. `refused` where another one lies there by now. */
+ *  were read. `refused` where most nodes hold another one by now. */
 export async function writeOnDht(origin: string, list: readonly MyModule[], now: number, versions: readonly number[]): Promise<DhtWrite> {
   const { first, others, name } = inParts(list.filter((m) => m.is === 'own' || now - m.at < PASSING_MS));
   const hour = hourOf(now);
-  const latest = Math.max(0, ...versions);
+  const [latest = 0, ...earlier] = [...new Set(versions)].sort((a, b) => b - a);
   // All of them are sealed before the first goes out: another player, with another
   // key, may be on this computer by then.
   const [head, ...rest] = await Promise.all([
@@ -138,14 +138,19 @@ export async function writeOnDht(origin: string, list: readonly MyModule[], now:
   // that was read stands until then.
   const sent = await Promise.all(rest.map((item) => writeDhtItem(origin, item)));
   if (sent.some((one) => one !== 'stored')) return 'lost';
-  // Where the DHT's nodes hold different ones, no version would do for all of them.
-  return writeDhtItem(origin, head, versions.length > 1 ? undefined : latest);
+  const written = await writeDhtItem(origin, head, latest);
+  // A node that holds an earlier version refused it, and so did one that holds a
+  // list nobody has read yet: that one stays.
+  let last = written;
+  for (const version of earlier) if (last !== 'lost') last = await writeDhtItem(origin, head, version);
+  return written;
 }
 
 // ── In the home ─────────────────────────────────────────────────────────────
 
-/** The room-doc map of the player's home that the list lies in: one of each
- *  player whose home it is. */
+/** The room-doc map of the player's home that the list lies in, under a name that
+ *  comes from what it says. So there is one of each player whose home it is, or
+ *  more where their computers wrote before they saw each other's. */
 export const HOME_LISTS_MAP = 'playerModules';
 /** A home takes no more of them than this; the one that was renewed longest ago
  *  makes room. */
@@ -156,32 +161,34 @@ const RENEW_DAYS = 30;
 
 const atHome = (roomId: string): string => `home:${roomId}`;
 
-/** What lies in the home `doc` for the player: their modules, and how they are
- *  written there. */
-export async function readInHome(doc: Y.Doc, roomId: string): Promise<{ modules: MyModule[]; sealed?: string }> {
-  const sealed = roomNote(doc.getMap(HOME_LISTS_MAP).get(LIST.tag('player')))?.sealed;
-  const raw = (sealed ? await LIST.open(atHome(roomId), sealed) : null) as { v?: unknown; m?: unknown } | null;
-  const modules = raw?.v === 1 && Array.isArray(raw.m) ? raw.m.map(readModule).filter((m) => m !== null) : [];
-  return { modules, sealed };
+/** What lies in the home `doc` for the player: their modules, and the names of the
+ *  lists they are from. */
+export async function readInHome(doc: Y.Doc, roomId: string): Promise<{ modules: MyModule[]; names: string[] }> {
+  const lists = [...doc.getMap<unknown>(HOME_LISTS_MAP).entries()].map(async ([name, raw]) => {
+    const { v, m } = ((await LIST.open(atHome(roomId), roomNote(raw)?.sealed ?? '')) ?? {}) as Record<string, unknown>;
+    return v === 1 && Array.isArray(m) ? { name, modules: m.map(readModule).filter((one) => one !== null) } : null;
+  });
+  const own = (await Promise.all(lists)).filter((list) => list !== null);
+  return { modules: own.flatMap(({ modules }) => modules), names: own.map(({ name }) => name) };
 }
 
-/** Leave the list in the home `doc`, where it is not what lies there already.
- *  `read` is what it was read from: a word of another computer that came in
- *  since is not written over, and is taken in first, next time. */
-export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number, read?: string): Promise<void> {
-  const own = LIST.tag('player');
+/** Leave the list in the home `doc`, in place of the ones that were read there, by
+ *  their `names`. One that came in since has another name, and stays to be read.
+ *  Nothing is written where the list lies there already. */
+export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number, names: readonly string[]): Promise<void> {
   const written = text.encode(JSON.stringify({ v: 1, m: list }));
   const length = Math.ceil((written.length + SEAL_ADDS) / LENGTH_STEP) * LENGTH_STEP;
   const sealed = b64(await LIST.seal(atHome(roomId), written, length));
+  const own = LIST.tag(sealed);
   const lists = doc.getMap<unknown>(HOME_LISTS_MAP);
   const day = dayOf(now);
   const there = roomNote(lists.get(own));
-  if (there?.sealed !== read) return;
-  if (there?.sealed === sealed && day - there.day < RENEW_DAYS) return;
+  if (there?.sealed === sealed && day - there.day < RENEW_DAYS && names.every((name) => name === own)) return;
   doc.transact(() => {
-    const others = [...lists.entries()].filter(([key]) => key !== own).map(([key, raw]) => ({ key, day: roomNote(raw)?.day ?? 0 }));
+    for (const name of names) lists.delete(name);
+    const others = [...lists.entries()].map(([name, raw]) => ({ name, day: roomNote(raw)?.day ?? 0 }));
     others.sort((a, b) => b.day - a.day);
-    for (const { key } of others.slice(LISTS_MAX - 1)) lists.delete(key);
+    for (const { name } of others.slice(LISTS_MAX - 1)) lists.delete(name);
     lists.set(own, { day, sealed } satisfies RoomNote);
   });
 }
@@ -266,9 +273,9 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
       watched.add(doc);
       doc.getMap(HOME_LISTS_MAP).observe((_event, { local }) => { if (!local) soon(); });
     }
-    const { modules, sealed } = await readInHome(doc, roomId);
+    const { modules, names } = await readInHome(doc, roomId);
     const list = takeIn(pub, modules);
-    if (list) await leaveInHome(doc, roomId, list, deps.now(), sealed);
+    if (list) await leaveInHome(doc, roomId, list, deps.now(), names);
   };
   const exchange = async (): Promise<void> => {
     if (!deps.hasOthers()) return;

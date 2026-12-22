@@ -482,7 +482,7 @@ import {
   ownerGateRefusal as ownerGateRefusalText,
 } from "./roomOwner";
 import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
-import { arrivedLine, myModule, sayOfModule, type MyModule } from "./myModules";
+import { arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
 import {
   becameTheirs,
   copyIsCurrent,
@@ -5789,8 +5789,8 @@ const moduleExchange = createModuleExchange({
   learned: (news) => {
     const arrived = learnModules(news, { forgetMinted, file: fileModule });
     if (arrived.length > 0) logToPhoneSystem(arrivedLine(arrived));
-    // The room the player is in may know better.
-    if (news.some(({ now }) => now.roomId === activeBootstrap?.roomId)) syncDeedsLedgerFromCurrentRoom();
+    // The room the player is in may know better whose it is.
+    if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();
     renderPassesList();
     renderVenturesApp();
   },
@@ -6686,6 +6686,8 @@ function wireAdapterTransit(): void {
     removeFromLedger(roomId);
     giveUpModule(roomId);
   });
+  // 🔧 One that came apart goes off the list as it is noticed (listWhatIsHere).
+  world.dockingSystem?.onTakenApart(() => moduleExchange.soon());
   // ⚓ #163: DOCK / UNDOCK tell the far room (farDoorWrite.ts) — its own
   // background session on the local node, like a pass prefetch.
   const farWriteDeps = {
