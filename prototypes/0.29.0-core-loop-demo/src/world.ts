@@ -5883,8 +5883,11 @@ export class World {
         // "a few of the vestibules are missing or invisible … it seems to
         // change based on which module you are in").
         target = 1.0;
-      } else if (crossing) {
-        target = 1.0; // transit / walk-through in progress — fully material
+      } else if (crossing || zoomLevel <= 1) {
+        // A transit or walk-through is on, or the tube is seen from inside
+        // the room, through its door or out of a window: fully material, or
+        // the module at its end would show through it.
+        target = 1.0;
       } else {
         const dist = Math.hypot(
           playerPos.x - door.front.x,

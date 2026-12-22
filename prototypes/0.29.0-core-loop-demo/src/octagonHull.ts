@@ -46,10 +46,10 @@ import {
 import { cupolaPlans, cupolaStripRun, cupolaTipOutline, type CupolaPlan, type CupolaWall } from './cupola';
 
 const HULL_COLOR = { wall: 0x2f4256, roof: 0x9bd4e8, basement: 0x24313f };
-/** First-person resting opacities (you're INSIDE — see everything). The roof is
- *  OPAQUE so it reads as a real ceiling (its inside surface), not see-through
- *  glass you look at the sky through. Roof windows are separate holes. */
-const FP_OPACITY = { roof: 1, wall: 0.9 };
+/** First-person resting opacity (you're INSIDE — see everything). OPAQUE, so
+ *  the roof reads as a real ceiling and the walls as walls, not as glass the
+ *  sky and the modules outside show through. Windows are separate holes. */
+const FP_OPACITY = 1;
 
 /** A face whose outward normal dots the camera direction above this is "near"
  *  the camera (its outside is toward us). Same idiom as the #51 door fade. */
@@ -387,9 +387,9 @@ export function buildOctagonHull(
 
   const updateFacing = (camDirX: number, camDirZ: number, firstPerson: boolean) => {
     if (firstPerson) {
-      // Inside: everything visible; roof translucent, walls near-solid.
-      for (const m of roofMeshes) setMesh(m, true, FP_OPACITY.roof);
-      for (const m of wallFaces) setMesh(m, true, FP_OPACITY.wall);
+      // Inside: everything visible, and solid.
+      for (const m of roofMeshes) setMesh(m, true, FP_OPACITY);
+      for (const m of wallFaces) setMesh(m, true, FP_OPACITY);
       for (const m of basementMeshes) setMesh(m, true, 1);
       return;
     }

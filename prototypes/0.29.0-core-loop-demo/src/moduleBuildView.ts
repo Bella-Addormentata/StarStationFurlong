@@ -209,6 +209,9 @@ function shapeOf(p: Piece): THREE.BufferGeometry {
     case 'port':
       return joined([
         box([4, 0.2, 3.95], [0, 0, -1.97], { out: 'plate', in: 'plate', side: 'steel', end: 'steel' }),
+        // The module's door, shut, as the tube shows it at its far end.
+        ...[-1, 1].map((s) => box([1.63, 0.04, 3.5], [s * 0.835, 0.11, -1.76], allOver('dark'))),
+        box([0.04, 0.03, 3.5], [0, 0.11, -1.76], allOver('black')),
         placed(turned([[0, -0.5], [1.05, -0.5], [1.05, -0.4], [1.7, -0.4], [1.7, -0.1]], ['steel', 'dark', 'bolt', 'steel'], 20), 0, 0, -2),
       ]);
     case 'truss':
