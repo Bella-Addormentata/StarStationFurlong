@@ -5030,6 +5030,7 @@ mod tests {
                 }
                 let (mut coin, mut steps, mut since, mut last, mut holds) = (start, 0u32, 0u32, None::<u32>, 0u64);
                 let mut paid: Vec<u64> = Vec::new();
+                let mut addresses: Vec<Bytes32> = Vec::new();
                 let end = loop {
                     let Some(made): Option<Vec<CoinState>> = children(coin).await else { break "no answer" };
                     steps += 1;
@@ -5039,6 +5040,9 @@ mod tests {
                     let Some(next) = made.iter().filter(|c| c.coin.puzzle_hash != old_dish).max_by_key(|c| c.coin.amount) else { break "it kept nothing" };
                     paid.extend(made.iter().filter(|c| c.coin != next.coin).map(|c| c.coin.amount));
                     holds = next.coin.amount;
+                    if !addresses.contains(&next.coin.puzzle_hash) {
+                        addresses.push(next.coin.puzzle_hash);
+                    }
                     if next.spent_height.is_none() {
                         break "its change is unspent since";
                     }
@@ -5057,6 +5061,56 @@ mod tests {
                         rule as f64 / 1e12,
                         holds as f64 / 1e12
                     );
+                    // The words it writes beside a payment, which name the faucet.
+                    let mut words: Vec<String> = Vec::new();
+                    if let Ok(Some(spend)) = money.puzzle_and_solution(filling.coin.parent_coin_info, filling.confirmed_block_index).await {
+                        for run in spend.solution.as_ref().split(|b| !(32..127).contains(b)).filter(|run| run.len() >= 5) {
+                            let word = String::from_utf8_lossy(run).chars().take(40).collect::<String>();
+                            if word.chars().filter(|c| c.is_ascii_alphabetic()).count() * 10 >= word.len() * 7 && words.len() < 6 {
+                                words.push(word);
+                            }
+                        }
+                    }
+                    println!("TRACE filling {}:   the words beside the payment: {words:?}", n + 1);
+                    // What its addresses saw since the fork, the newest last.
+                    let (mut made, mut spent, mut in_all) = (Vec::new(), Vec::new(), 0u64);
+                    for ph in &addresses {
+                        if let Ok(found) = money.coin_records_by_puzzle_hash(*ph, true, None).await {
+                            for r in &found.records {
+                                if r.confirmed_block_index > FORK {
+                                    made.push(r.confirmed_block_index);
+                                }
+                                if r.spent && r.spent_block_index > FORK {
+                                    spent.push(r.spent_block_index);
+                                } else if !r.spent {
+                                    in_all += r.coin.amount;
+                                }
+                            }
+                        }
+                    }
+                    made.sort_unstable();
+                    spent.sort_unstable();
+                    spent.dedup();
+                    println!(
+                        "TRACE filling {}:   its {} addresses since the fork: {} coins made, the newest at {:?}; coins spent in {} blocks, the last ten {:?}; unspent of these {:.0} TXCH",
+                        n + 1,
+                        addresses.len(),
+                        made.len(),
+                        made.last(),
+                        spent.len(),
+                        spent.iter().rev().take(10).collect::<Vec<_>>(),
+                        in_all as f64 / 1e12
+                    );
+                    for height in [Some(FORK), last, made.last().copied(), spent.last().copied()].into_iter().flatten() {
+                        for c in &lane.live_conns().await {
+                            if let Ok(Ok(r)) = c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(height, height + 12, false)).await {
+                                if let Some(at) = r.header_blocks.iter().find_map(|b| b.foliage_transaction_block.as_ref().map(|f| f.timestamp)) {
+                                    println!("TRACE filling {}:   block {height} was made {:.1} hours ago", n + 1, unix_now().saturating_sub(at) as f64 / 3600.0);
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     break;
                 }
                 println!("TRACE filling {}: {back} coins back stands a small wallet, no faucet", n + 1);
