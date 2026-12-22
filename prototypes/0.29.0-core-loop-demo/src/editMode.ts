@@ -67,7 +67,7 @@ import {
   snapExteriorPos, validateExteriorPlacement, isExteriorPos,
   mountChildrenOf, mountDescendantsOf,
 } from './hull';
-import type { FurnitureItem, Rot, Box } from './furniture';
+import type { FurnitureItem, FurnitureKind, Rot, Box } from './furniture';
 import { OBSTACLES, playerFitsAt, rebuildObstacles } from './obstacles';
 import {
   computeReachable, rebakeWalkableGrid, walkable, GRID_SIZE,
@@ -360,8 +360,12 @@ export function validatePlacement(
     return { ok: false, reason: 'in the cupola glass' };
   }
 
-  // 1b. 🖥️ Wall-mounted panel rules (doorways, windows, other furniture).
-  const wallVerdict = wallMountVerdict(item, pos, rot);
+  // 1b. 🖥️ Wall-mounted panel rules (doorways, windows, other furniture). A
+  //     control panel that makes way does so for a rose curtain too.
+  const others = ctx.panelMakesWay && !isRoomTerminalKind(item.kind)
+    ? FURNITURE.filter((o) => !isRoomTerminalKind(o.kind))
+    : FURNITURE;
+  const wallVerdict = wallMountVerdict(item, pos, rot, others);
   if (!wallVerdict.ok) return wallVerdict;
 
   // 1c. 🧱 A footprint against a wall must leave its doorways and hung panels
@@ -585,14 +589,16 @@ function nudgeToWalkable(p: { x: number; z: number }): { x: number; z: number } 
  *     this check existed. Same clearance, and the same reasoning, as the door
  *     editor's "must be REACHABLE" rule (validateDoorPlacement check 2b).
  *
- * Pure — it only reads the registry and the layout docs. `furniture`: what
- * stands in the room, where that isn't the registry as it is.
+ * Pure — it only reads the registry and the layout docs. `furniture`,
+ * `openings`: what stands in the room and where its doors are, where that
+ * isn't the registry or the layout as it is.
  */
 function wallMountVerdict(
   item: FurnitureItem,
   pos: { x: number; z: number },
   rot: Rot,
   furniture: readonly FurnitureItem[] = FURNITURE,
+  openings: readonly DoorOpening[] = currentDoorOpenings(),
 ): PlacementVerdict {
   const panel = wallMountBox(item.kind, pos, rot);
   if (!panel) return { ok: true };
@@ -617,15 +623,9 @@ function wallMountVerdict(
     return { ok: false, reason: 'it has to hang on a wall' };
   }
 
-  // 1. Doorways on this wall. The reserved span is the real opening plus a
-  //    post each side — the same frame width validateDoorPlacement measures
-  //    door-to-door gaps with.
-  const doorHalf = DOOR_OPENING_WIDTH / 2 + DOOR_POST_WIDTH;
-  for (const opening of currentDoorOpenings()) {
-    if (opening.wall !== wall) continue;
-    if (Math.abs(opening.lateral - alongWall) < doorHalf + halfW) {
-      return { ok: false, reason: 'a doorway needs that stretch of wall' };
-    }
+  // 1. Doorways on this wall.
+  if (openings.some((opening) => doorwayTakes(opening, item.kind, pos, rot))) {
+    return { ok: false, reason: 'a doorway needs that stretch of wall' };
   }
 
   // 2. Windows on this wall (octagon side walls only — the end caps carry
@@ -712,6 +712,16 @@ function wallFixturesVerdict(item: FurnitureItem, box: Box, panelMakesWay = fals
 /** The room's control panels. A room has one; a doc may hold more. */
 const roomPanels = (): FurnitureItem[] => FURNITURE.filter((o) => isRoomTerminalKind(o.kind));
 
+/** Does a doorway need the stretch of wall that something hangs on? The real
+ *  opening plus a post each side — the same frame width validateDoorPlacement
+ *  measures door-to-door gaps with. */
+function doorwayTakes(door: Omit<DoorOpening, 'id'>, kind: FurnitureKind, pos: { x: number; z: number }, rot: Rot): boolean {
+  const wall = wallOfMountRot(rot);
+  const along = wall === 'y-' || wall === 'y+' ? pos.x : pos.z;
+  return door.wall === wall
+    && Math.abs(door.lateral - along) < DOOR_OPENING_WIDTH / 2 + DOOR_POST_WIDTH + wallMountHalfWidth(kind);
+}
+
 /** Can a panel be used where it hangs? Nothing stands in it or hangs over it,
  *  no doorway takes its stretch of wall, and a player can walk up to it
  *  (panelSpot.floorFrom). */
@@ -724,8 +734,7 @@ function panelIsClear(
   const front = deviceFrontFor(panel.kind, panel.pos, panel.rot, null, () => true);
   if (!slab || !front || !floor.has(front)) return false;
   if (wallMountHungOver(panel.kind, panel.pos, panel.rot, furniture, panel.id)) return false;
-  const wall = wallOfMountRot(panel.rot);
-  if (currentDoorOpenings().some((d) => d.wall === wall && boxesOverlap(slab, doorOpeningAabb(d.wall, d.lateral)))) return false;
+  if (currentDoorOpenings().some((d) => doorwayTakes(d, panel.kind, panel.pos, panel.rot))) return false;
   return !furniture.some((o) => {
     const box = o.id === panel.id ? null : itemAabb(o);
     return !!box && boxesOverlap(slab, box);
@@ -739,6 +748,7 @@ function panelSpot(
   panel: FurnitureItem,
   furniture: readonly FurnitureItem[],
   floor: Floor,
+  openings: readonly DoorOpening[] = currentDoorOpenings(),
 ): { x: number; z: number; rot: Rot } | null {
   const cupolas = roomCupolas();
   const far = (s: { x: number; z: number }) => Math.hypot(s.x - panel.pos.x, s.z - panel.pos.z);
@@ -746,7 +756,7 @@ function panelSpot(
     const front = deviceFrontFor(panel.kind, s, s.rot, null, () => true);
     return !!front && floor.has(front)
       && cupolas.every((cupola) => cupolaClearsItem(cupola, panel.kind, s, s.rot, null))
-      && wallMountVerdict(panel, s, s.rot, furniture).ok;
+      && wallMountVerdict(panel, s, s.rot, furniture, openings).ok;
   }) ?? null;
 }
 
@@ -766,6 +776,12 @@ const ANY_FLOOR: Pick<Floor, 'has'> = { has: ({ x, z }) => insideRoomWalk(x, z) 
 
 /** The room as settleRoomPanels last left it, and where its panels hung. */
 let panelsLookedAt = { room: '', hung: '' };
+
+/** 🖥️ A room is joined, or joined again: its panels are looked at afresh. The
+ *  player may come in on another side of its furniture than last time. */
+export function forgetRoomPanels(): void {
+  panelsLookedAt = { room: '', hung: '' };
+}
 
 /**
  * 🖥️ Hang the room's control panel elsewhere when something blocks it: a
@@ -796,7 +812,7 @@ export function settleRoomPanels(): string | null {
 
   const room = JSON.stringify([
     activeRoomId(), roomHalfExtents(), readCupolaWalls(), currentDoorOpenings(),
-    FURNITURE.filter((o) => !isRoomTerminalKind(o.kind)).map((o) => [o.id, o.pos, o.rot]),
+    FURNITURE.filter((o) => !isRoomTerminalKind(o.kind)).map((o) => [o.id, o.kind, o.pos, o.rot]),
   ]);
   const hung = () => JSON.stringify(roomPanels().map((o) => [o.id, o.pos, o.rot]));
   if (room === panelsLookedAt.room) {
@@ -840,13 +856,15 @@ function mintDoorId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+type DoorOpening = { id: string; wall: DoorWall; lateral: number };
+
 /**
  * Every door's CURRENT opening as {wall, lateral}. 🚪 #18: one currency — a
  * record's wall+lateral IS the live physical pose for every door (the read
  * boundary shims un-migrated slots and folds legacy slide residue). #28 S6b.
  */
-function currentDoorOpenings(): Array<{ id: string; wall: DoorWall; lateral: number }> {
-  const openings: Array<{ id: string; wall: DoorWall; lateral: number }> = [];
+function currentDoorOpenings(): DoorOpening[] {
+  const openings: DoorOpening[] = [];
   // 🚪 #18: one currency — a record's wall+lateral IS the live physical pose
   // (the read boundary shims un-migrated slots and folds legacy slide
   // residue), so the old cardinal-only physical-pose detour is gone.
@@ -879,7 +897,9 @@ export type DoorPlacementVerdict = { ok: true } | { ok: false; reason: string };
  *  1. within the wall's lateral clamp (doorLateralLimitForWall — off the wall /
  *     too near a corner);
  *  2. its opening footprint clears every live furniture footprint (strict-
- *     inequality AABB overlap — a flush edge is fine, same rule as furniture);
+ *     inequality AABB overlap — a flush edge is fine, same rule as furniture).
+ *     🖥️ The room's control panel makes way for it, as long as the walls have
+ *     another place for the panel (settleRoomPanels hangs it there);
  *  3. its opening clears every OTHER door on the SAME wall (1-D interval gap:
  *     centres must be ≥ (w+w')/2 apart), excluding `excludeId`;
  *  4. 🪟 #80: its doorway (opening + posts) clears every WINDOW on that wall —
@@ -916,9 +936,18 @@ export function validateDoorPlacement(
     // door could be added or dragged straight onto the hung room terminal,
     // the mirror image of the state wallMountVerdict rule 1 refuses. Test the
     // panel's own swept slab instead.
+    if (isRoomTerminalKind(item.kind)) continue; // just below
     const ob = itemAabb(item) ?? wallMountBox(item.kind, item.pos, item.rot);
     if (!ob) continue;
     if (boxesOverlap(box, ob)) return { ok: false, reason: `blocked by ${item.id}` };
+  }
+  const inTheWay = roomPanels().filter((panel) => doorwayTakes({ wall, lateral }, panel.kind, panel.pos, panel.rot));
+  if (inTheWay.length) {
+    const player = worldProvider?.()?.getPlayer();
+    const floor = player ? floorFrom(OBSTACLES, floorSpotOf(player)) : null;
+    const openings = [...currentDoorOpenings().filter((o) => o.id !== excludeId), { id: '', wall, lateral }];
+    const stuck = inTheWay.find((panel) => !floor || !panelSpot(panel, FURNITURE, floor, openings));
+    if (stuck) return { ok: false, reason: `blocked by ${stuck.id}` };
   }
 
   // 2b. 🚪 #91 …and the door must be REACHABLE. Its walk target sits

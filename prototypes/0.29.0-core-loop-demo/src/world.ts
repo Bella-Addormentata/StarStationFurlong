@@ -6294,7 +6294,8 @@ export class World {
     const blocked = !bounce && insideBlockedDoor(arrival, World.controlPanel()) !== null;
     this.player.enterFromDoor(
       { ...arrival, front: blocked ? doorwayOf(arrival) : walkInEnd(arrival) },
-      blocked ? { ...hooks, onInside: () => this.putInside(arrival) } : hooks,
+      // Asked again at the end of the walk: somebody may block the door meanwhile.
+      bounce ? hooks : { ...hooks, onInside: () => this.putInside(arrival) },
       true,
       this.arrivalWalkIn(arrival.id) ?? undefined,
     );

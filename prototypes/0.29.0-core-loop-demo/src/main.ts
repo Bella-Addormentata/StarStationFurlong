@@ -151,7 +151,7 @@ import {
   voteTallyView,
   windowsView,
 } from "./treasuryView";
-import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, holdsRoomDeed, settleCupolaConflicts, settleRoomPanels, setRoomDeedCheck } from "./editMode";
+import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, holdsRoomDeed, settleCupolaConflicts, settleRoomPanels, forgetRoomPanels, setRoomDeedCheck } from "./editMode";
 // 🚀 #30 SH2 + SH3: the ship's own doc (fuel truth + flight state machine).
 // Rebinds at the T0 seam alongside furniture / doors / games — see the
 // bindShipDoc call below for the rebind rationale. flightArrived + findDest
@@ -3305,6 +3305,7 @@ async function joinRoomAtEpoch(
   // item id, drives world.reconcileFurniture on every change (incl. the initial
   // sync burst that gives a joiner the host's arrangement). Rebinds per join
   // like players/games/roomInfo (T0 seam).
+  forgetRoomPanels(); // before the furniture lands, which queues a look at them
   bindFurnitureDoc(sync.doc);
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)

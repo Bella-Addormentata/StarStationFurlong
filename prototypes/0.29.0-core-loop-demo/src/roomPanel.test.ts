@@ -18,7 +18,9 @@ import { DEVICES, rebuildDevices } from './devices';
 import { DOORS } from './doors';
 import { bindDoorLayoutDoc, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { poseFromWall } from './doorLayout';
-import { roomEdit, setEditWorldProvider, setRoomEditPermission, settleRoomPanels, validatePlacement } from './editMode';
+import {
+  forgetRoomPanels, roomEdit, setEditWorldProvider, setRoomEditPermission, settleRoomPanels, validateDoorPlacement, validatePlacement,
+} from './editMode';
 import { bindFloorPlan, insideRoomWalk, writeCupolaWalls } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE, type FurnitureItem, type FurnitureKind, type Rot } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, replaceAllFurniture } from './furnitureDoc';
@@ -69,6 +71,7 @@ beforeEach(() => {
   setEditWorldProvider(() => world as never);
   me = { x: 0, z: 0 };
   throughDoor = null;
+  forgetRoomPanels();
 });
 
 describe('the floor a player can get to', () => {
@@ -138,6 +141,13 @@ describe('a blocked control panel', () => {
     expect(panel().rot !== 2 || Math.abs(panel().pos.x - 2) > 1.5).toBe(true);
   });
 
+  it('gets out from behind a door post', () => {
+    furnish({ ...PANEL, pos: { x: 1.5, z: 5.97 } });
+    expect(settleRoomPanels()).toBe('');
+    writeDoorLayout({ id: 'd:new', wall: 'y+', lateral: 0, size: 'large' }); // its post goes to 1.3, the panel from 1.05
+    expect(settleRoomPanels()).toMatch(/^The room's control panel moved/);
+  });
+
   it('gets out from under a rose curtain', () => {
     furnish(PANEL, piece('rose', 'climbing-rose', 1.8, 5.97, 2));
     expect(settleRoomPanels()).toMatch(/^The room's control panel moved along/);
@@ -166,6 +176,25 @@ describe('a blocked control panel', () => {
     furnish({ ...panel(), pos: { ...PANEL.pos }, rot: PANEL.rot }, ...row(3));
     expect(settleRoomPanels()).toBe('');
     expect(panel().pos).toEqual(PANEL.pos);
+  });
+
+  it('moves to the owner\'s side when they come back on the other side of the furniture', () => {
+    furnish(PANEL, ...row(3));
+    settleRoomPanels();
+    expect(panel().pos.z).toBeLessThan(3);
+    me = { x: 0, z: 5 };
+    expect(settleRoomPanels()).toBe('');
+    forgetRoomPanels(); // another room, and back
+    expect(settleRoomPanels()).toMatch(/^The room's control panel moved/);
+    expect(canWalkTo(me, front())).toBe(true);
+  });
+
+  it('moves where another piece came in the place of one, under its name', () => {
+    furnish(PANEL, piece('x', 'armchair-left', 1.8, 3.5, 1));
+    expect(settleRoomPanels()).toBe('');
+    furnish(PANEL, piece('x', 'sofa-back', 1.8, 3.5, 1));
+    expect(canWalkTo(me, front())).toBe(false);
+    expect(settleRoomPanels()).toMatch(/^The room's control panel moved/);
   });
 
   it('moves again where only the panel changed, back to where something blocks it', () => {
@@ -267,6 +296,12 @@ describe('a piece put down in edit mode', () => {
     expect(at(chair('chair', 2.5, 5.5), { panelMakesWay: false }).ok).toBe(false);
   });
 
+  it('may be a rose curtain hung over the control panel', () => {
+    furnish(PANEL);
+    expect(at(piece('rose', 'climbing-rose', 1.8, 5.97, 2))).toEqual({ ok: true });
+    expect(at(piece('rose', 'climbing-rose', 1.8, 5.97, 2), { panelMakesWay: false }).ok).toBe(false);
+  });
+
   it('may not where the panel would have nowhere to go', () => {
     // Chairs all along the walls, but for the panel's own place.
     const along = Array.from({ length: 12 }, (_, i) => i - 5.5);
@@ -302,6 +337,24 @@ describe('a piece put down in edit mode', () => {
     furnish(PANEL, ...row(3));
     expect(at({ ...PANEL }).ok).toBe(false);
     expect(at({ ...PANEL, pos: { x: -5.97, z: -3 }, rot: 1 })).toEqual({ ok: true });
+  });
+});
+
+describe('a door put on the wall the control panel hangs on', () => {
+  it('may go right over it: the panel makes way', () => {
+    furnish(PANEL);
+    for (const lateral of [2, 3]) expect(validateDoorPlacement('y+', lateral)).toEqual({ ok: true });
+    writeDoorLayout({ id: 'd:new', wall: 'y+', lateral: 2, size: 'large' });
+    expect(settleRoomPanels()).toMatch(/^The room's control panel moved/);
+    expect(Math.abs(panel().pos.x - 2) >= 1.75 || panel().rot !== 2).toBe(true);
+  });
+
+  it('may not where the panel would have nowhere to go', () => {
+    const along = Array.from({ length: 12 }, (_, i) => i - 5.5);
+    furnish(PANEL, ...along.flatMap((a) => [chair(`w${a}`, -5.5, a), chair(`e${a}`, 5.5, a), chair(`n${a}`, a, -5.5),
+      ...(Math.abs(a - 2) > 2 ? [chair(`s${a}`, a, 5.5)] : [])]));
+    expect(settleRoomPanels()).toBe('');
+    expect(validateDoorPlacement('y+', 2)).toEqual({ ok: false, reason: 'blocked by room-computer' });
   });
 });
 
