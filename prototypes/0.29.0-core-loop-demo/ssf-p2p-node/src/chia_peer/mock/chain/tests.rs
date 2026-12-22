@@ -343,6 +343,145 @@ async fn a_full_mempool_refuses_fee_zero_and_takes_the_same_bundle_once_cleared(
     assert!(s.chain.unanswered().is_empty());
 }
 
+/// A mempool full of spends that pay more refuses a bundle over the nonzero
+/// minimum too, as INVALID_FEE_LOW_FEE, not final, and takes one that pays
+/// more than the least it holds.
+#[tokio::test]
+async fn a_mempool_full_of_dearer_spends_refuses_a_paying_bundle_as_low_fee() {
+    let s = setup().await;
+    let open = open_puzzle_hash();
+    let (cheap, dear) = (s.chain.fund(open, 1_000_000_000, None), s.chain.fund(open, 1_000_000_000, None));
+    s.chain.farm().await;
+    let paying = |coin: Coin, fee: u64| open_spend(coin, &[Cond::CreateCoin(open, coin.amount - fee, vec![])]);
+
+    s.chain.set_full_of(100);
+    let why = refusal(s.money.push_tx(paying(cheap, 50_000_000)).await);
+    assert!(why.contains("INVALID_FEE_LOW_FEE") && !refusal_is_final(&why), "{why}");
+    s.money.push_tx(paying(dear, 900_000_000)).await.expect("one that pays more than the least held is taken");
+    let h = s.chain.farm().await;
+    assert_eq!(s.chain.record(dear.coin_id()).unwrap().2, Some(h));
+    assert_eq!(s.chain.record(cheap.coin_id()).unwrap().2, None);
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// The farmers' least fee: a mempool with room takes a bundle under it and
+/// calls it live, and no block the mempools fill carries it, while one that
+/// pays it lands in the next.
+#[tokio::test]
+async fn a_bundle_under_the_farmers_least_fee_stays_in_the_mempool_and_out_of_every_block() {
+    let s = setup().await;
+    let open = open_puzzle_hash();
+    let (free, paid) = (s.chain.fund(open, 1000, None), s.chain.fund(open, 1_000_000_000, None));
+    s.chain.farm().await;
+    s.chain.set_farmers_ask(FARMERS_ASK);
+    let unpaid = pass_on(free);
+    s.money.push_tx(unpaid.clone()).await.expect("a mempool with room takes any fee");
+    s.money.push_tx(open_spend(paid, &[Cond::CreateCoin(open, paid.amount - 100_000_000, vec![])])).await.unwrap();
+
+    let h = s.chain.farm().await;
+    s.chain.farm_blocks(50).await;
+    assert_eq!(s.chain.record(paid.coin_id()).unwrap().2, Some(h));
+    assert_eq!(s.chain.record(free.coin_id()).unwrap().2, None, "left out of fifty blocks");
+    assert!(s.money.spend_live(unpaid.clone()).await.expect("both nodes hold it"), "and still in the mempools");
+    s.chain.include_next(unpaid);
+    let taken = s.chain.farm().await;
+    assert_eq!(s.chain.record(free.coin_id()).unwrap().2, Some(taken), "a farmer that asks for less may take it");
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// A bundle with an end (ASSERT_BEFORE_HEIGHT_ABSOLUTE) lands in a block
+/// whose last block before it is below the end, and leaves the mempool at
+/// the block of that height. The seen cache keeps its name, so a node
+/// answers it ALREADY_INCLUDING_TRANSACTION, no final word, and once it
+/// forgets the name, ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED, which is one.
+#[tokio::test]
+async fn a_bundle_past_its_end_leaves_the_mempool_and_its_name_stays_in_the_seen_cache() {
+    let s = setup().await;
+    let open = open_puzzle_hash();
+    let (lands, late) = (s.chain.fund(open, 1000, None), s.chain.fund(open, 1000, None));
+    let made = s.chain.farm().await;
+    s.chain.set_farmers_ask(FARMERS_ASK);
+    let until = |coin: Coin, end: u32| open_spend(coin, &[Cond::AssertBeforeHeightAbsolute(end), Cond::CreateCoin(open, coin.amount, vec![])]);
+    let last = until(lands, made + 3);
+    let bundle = until(late, made + 3);
+    s.money.push_tx(bundle.clone()).await.unwrap();
+
+    s.chain.farm_blocks(2).await;
+    assert_eq!(s.chain.mempool(), vec![bundle.name()], "one block under its end");
+    s.chain.include_next(last);
+    assert_eq!(s.chain.farm().await, made + 3);
+    assert_eq!(s.chain.record(lands.coin_id()).unwrap().2, Some(made + 3), "a block of that height may still carry one");
+    assert!(s.chain.mempool().is_empty(), "past its end");
+    let why = unanswered(s.money.spend_live(bundle.clone()).await);
+    assert!(why.contains("ALREADY_INCLUDING_TRANSACTION"), "{why}");
+    s.chain.forget_seen();
+    assert!(!s.money.spend_live(bundle.clone()).await.expect("a final word from both"), "dead by its end");
+    let why = refusal(s.money.push_tx(bundle).await);
+    assert!(why.contains("ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED") && refusal_is_final(&why), "{why}");
+    assert_eq!(s.chain.record(late.coin_id()).unwrap().2, None);
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// Blocks that are no transaction blocks carry nothing and close nothing:
+/// however many come, a bundle stays in the mempools and the next
+/// transaction block takes it though the bundle's end is far below, since an
+/// end is held against the last transaction block. The next bundle with an
+/// end below that block is past it. The lane finds the transaction blocks by
+/// the headers, one block at a time or many, and says when a range has none,
+/// or when a full node does not have the range.
+#[tokio::test]
+async fn an_end_is_held_against_the_last_transaction_block_and_never_the_peak() {
+    let s = setup().await;
+    let open = open_puzzle_hash();
+    let (lands, late) = (s.chain.fund(open, 1000, None), s.chain.fund(open, 1000, None));
+    let made = s.chain.farm().await;
+    let ends = made + 2;
+    let until = |coin: Coin| open_spend(coin, &[Cond::AssertBeforeHeightAbsolute(ends), Cond::CreateCoin(open, coin.amount, vec![])]);
+    let (first, second) = (until(lands), until(late));
+    assert_eq!(s.chain.farm().await, ends - 1);
+    s.money.push_tx(first.clone()).await.unwrap();
+
+    let gap = s.chain.farm_non_transaction(40).await;
+    assert_eq!((gap, s.chain.mempool()), (ends + 39, vec![first.name()]), "forty blocks on, it waits as it did");
+    assert_eq!(s.chain.record(lands.coin_id()).unwrap().2, None, "none of them carried it");
+    assert!(s.money.spend_live(first).await.expect("both nodes hold it"));
+    assert_eq!(s.money.transaction_block(ends, gap).await.unwrap(), None, "no transaction block among them");
+    assert_eq!(s.money.transaction_block(made, gap).await.unwrap(), Some(made));
+
+    let block = s.chain.farm().await;
+    assert_eq!(s.chain.record(lands.coin_id()).unwrap().2, Some(block), "the next one takes it, forty blocks past its end");
+    let why = refusal(s.money.push_tx(second).await);
+    assert!(why.contains("ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"), "{why}");
+    for from in [ends, block - 9, block - 1, block] {
+        assert_eq!(s.money.transaction_block(from, block).await.unwrap(), Some(block), "from block {from}");
+    }
+    assert_eq!(s.money.transaction_block(block + 1, block).await.unwrap(), None, "no blocks at all");
+    let why = unanswered(s.money.transaction_block(block + 1, block + 1).await);
+    assert!(why.contains("would not serve the headers"), "{why}");
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// A node that takes no transaction, behind the chain or on a chain without
+/// a block for minutes, refuses each NO_TRANSACTIONS_WHILE_SYNCING, no final
+/// word, and still answers one its mempool holds SUCCESS.
+#[tokio::test]
+async fn a_node_taking_no_transactions_refuses_all_but_the_ones_it_holds() {
+    let s = setup().await;
+    let open = open_puzzle_hash();
+    let (held, new) = (s.chain.fund(open, 1000, None), s.chain.fund(open, 1000, None));
+    s.chain.farm().await;
+    s.money.push_tx(pass_on(held)).await.unwrap();
+    s.chain.set_slow(true);
+    assert!(s.money.spend_live(pass_on(held)).await.expect("held by both"));
+    let why = refusal(s.money.push_tx(pass_on(new)).await);
+    assert!(why.contains("NO_TRANSACTIONS_WHILE_SYNCING") && !refusal_is_final(&why), "{why}");
+    s.chain.set_slow(false);
+    s.money.push_tx(pass_on(new)).await.expect("not remembered, so judged afresh");
+    let h = s.chain.farm().await;
+    assert_eq!([s.chain.record(held.coin_id()).unwrap().2, s.chain.record(new.coin_id()).unwrap().2], [Some(h); 2]);
+    assert!(s.chain.unanswered().is_empty());
+}
+
 /// An input the chain does not know is UNKNOWN_UNSPENT, not final (a node
 /// behind the input's block says so of a live spend); a spent one is a
 /// DOUBLE_SPEND, final; a second bundle on a coin a mempool item spends

@@ -80,10 +80,9 @@ pub(crate) const AUDIT_ERAS_BACK: u64 = 4;
 /// How many knock keys a run remembers having named
 /// ([`AuditBook::knock`]). At this many the memory starts again, and a key
 /// named before it may be named once more, which tells the review nothing
-/// wrong. A key is named once it has written, and a key's first write
-/// as a rule takes one of the era's 16 gifts
-/// (`claim_write::MAX_GIFTS_PER_ERA`), so a run stays under it for about
-/// sixteen eras.
+/// wrong. A key is named once it has written, and each write takes one of
+/// the era's gifts (`claim_write::MAX_GIFTS_PER_ERA`, 32), so a run stays
+/// under it for about eight eras.
 pub(crate) const MAX_KNOCKS_NAMED: usize = 256;
 
 /// Whether [`AUDIT_ENV`] set to `raw` turns the audit on, and the notice

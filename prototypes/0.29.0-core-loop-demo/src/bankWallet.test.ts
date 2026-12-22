@@ -3,10 +3,11 @@
  * node's fingerprint, and how the page asks the node to turn the wallet.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { BANK_LISTING_LINE, BANK_LISTING_LINE_TEST, ON_BY_ITSELF, UNKNOWN_NETWORK_TEXT, bankWalletView, chiaOffBankText, createInAppText, listsWhen, mintsOnlyInApp, olderNodeText, receiveNote, registryChiaLine, turnSsfWallet, type BankWalletUi } from './bankWallet';
+import { BANK_LISTING_LINE, BANK_LISTING_LINE_TEST, ON_BY_ITSELF, UNKNOWN_NETWORK_TEXT, bankWalletView, chiaOffBankText, createInAppText, listsWhen, mintsOnlyInApp, olderNodeText, olderThanFees, receiveNote, registryChiaLine, turnSsfWallet, type BankWalletUi } from './bankWallet';
 import { chiaOffWhy } from './chiaLane';
 import { MAINNET, TESTNET11, addressOn, type ChiaNetwork } from './chiaNetwork';
-import type { ChiaLane, ChiaListing, ChiaWalletSwitch, LocalFingerprint } from './nodeFingerprint';
+import { listMeOlderNote, listMeRow } from './listMe';
+import { parseNodeFingerprint, type ChiaLane, type ChiaListing, type ChiaWalletSwitch, type LocalFingerprint } from './nodeFingerprint';
 
 const BASE: LocalFingerprint = { hex: '00'.repeat(32), base64: 'A'.repeat(43) + '=', port: 4443, chia_net: TESTNET11 };
 const ADDR = 'txch1' + 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'.repeat(2).slice(0, 58);
@@ -72,13 +73,12 @@ describe('bankWalletView', () => {
     expect(bankWalletView(node({ state: 'ready', seed: true, legacy: true }), { ...IDLE, armed: true }).warning).toContain('same address');
   });
 
-  it('says once, above the address, that a re-minted wallet is new and not yet listed', () => {
+  it('says once, above the address, that a re-minted wallet is new', () => {
     for (const w of [{ state: 'on', stays: true, mnemonic: true, reminted: true }, { state: 'on', mnemonic: true, reminted: true }, { state: 'on', stays: true, held: true, reminted: true }] as ChiaWalletSwitch[]) {
       const v = bankWalletView(node(w, ADDR), IDLE);
       expect(v.showsAddress).toBe(true);
       expect(v.notice).toContain('new one made from 24 words, at a new address');
       expect(v.notice).toContain('old address');
-      expect(v.notice).toContain('not listed in the Phone Book');
     }
     expect(bankWalletView(node({ state: 'on', stays: true, mnemonic: true }, ADDR), IDLE).notice).toBeNull();
     // Only an on wallet with an address has one: a ready node is not re-minted yet.
@@ -182,14 +182,42 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
     expect(armed({ state: 'ready', mnemonic: true })).toContain(`new ${net.name} key from 24 words`);
     expect(armed({ state: 'ready' })).toContain(`a ${net.name} key you cannot write down`);
     expect(armed({ state: 'ready', legacy: true })).toContain(`its ${net.coins} stay at its old address`);
-    // From a node older than LIST ME: a wallet that held a coin listed
-    // itself on a test network, and paid for no write off one.
+    // From a node older than LIST ME: on a test network its writes paid the
+    // farmers nothing, so none lands any more; off one it wrote nothing.
     for (const w of [{ state: 'ready', mnemonic: true }, { state: 'ready', seed: true }, { state: 'ready', legacy: true }] as ChiaWalletSwitch[]) {
-      if (net.test) expect(armed(w)).toContain(`it lists itself in the Phone Book on ${net.chain}. Tap CONFIRM.`);
+      if (net.test) expect(armed(w)).toContain(`${olderThanFees(net)} Tap CONFIRM.`);
       else expect(armed(w)).toMatch(/On Chia mainnet the (new )?wallet pays for no Phone Book write\. Tap CONFIRM\.$/);
     }
     expect(bankWalletView(on({ state: 'on', reminted: true }, addr), IDLE).notice).toContain(`old wallet's ${net.coins}`);
     expect(bankWalletView(on({ state: 'on' }), IDLE).text).toContain(`did not read as a ${net.name} address`);
+  });
+
+  // 💸 What the nodes of the releases send: from stage 4 PR 12 to v0.56.0
+  // every one says that the lobby dish pays, though it pays the farmers
+  // nothing. The fee beside it is what tells this version's node from those.
+  it('reads the fee off the wire, and tells the node of an older release to update though it says the lobby dish pays', () => {
+    const wire = (chia_listing: unknown): LocalFingerprint => {
+      const { chia_net: _, ...node } = on({ state: 'on', stays: true }, addr);
+      return parseNodeFingerprint({ ...node, chia_network: { id: net.id, genesis: net.genesis }, chia_listing })!;
+    };
+    const now = wire({ on: true, chosen: true, dish: true, fee: 200_000_000 });
+    const older = wire({ on: true, chosen: true, dish: true });
+    for (const fp of [now, older]) expect(fp).toMatchObject({ chia_net: net, chia_address: addr });
+    const said = (fp: LocalFingerprint): string[] => [
+      bankWalletView(fp, IDLE).listing ?? '',
+      listsWhen(net, fp.chia_listing),
+      receiveNote(net, fp.chia_listing?.dish === true).text,
+      listMeRow(fp, { armed: false, turning: null, error: null }).note ?? '',
+    ];
+    if (net.test) {
+      expect(said(now).join(' ')).not.toContain('older than');
+      expect(said(now)[0]).toBe(BANK_LISTING_LINE_TEST);
+      expect(said(older)).toEqual(['', olderThanFees(net), expect.stringContaining(olderThanFees(net)), listMeOlderNote(net)]);
+    } else {
+      // Off a test network the lobby dish pays whether the node says so or not.
+      expect(said(older)).toEqual(said(now));
+      expect(said(older)[0]).toBe(BANK_LISTING_LINE);
+    }
   });
 
   it('shows the address of an on wallet with its own prefix', () => {
@@ -218,41 +246,45 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
     if (!net.test) expect(bankWalletView(on({ state: 'ready', mnemonic: true, backup: 'none', error: 'x' }), IDLE).error).toBe('x');
   });
 
-  it('promises a listing from the wallet only on a test network with LIST ME on, and says who pays off one', () => {
+  it('promises no listing for a coin in the wallet, says who pays for one, and tells a node older than the fee to update', () => {
     const listMeOn: ChiaListing = { on: true, chosen: !net.test };
     const listMeOff: ChiaListing = { on: false, chosen: net.test };
     const armed = (w: ChiaWalletSwitch, chia_listing?: ChiaListing) =>
       bankWalletView({ ...on({ ...w, backup: 'native' }), ...(chia_listing ? { chia_listing } : {}) }, { ...IDLE, armed: true }).warning ?? '';
     // TURN ON, CREATE and the CREATE that retires a raw-seed wallet, each
-    // with its own name for the wallet; only CREATE names the faucet dish.
-    const cases: [ChiaWalletSwitch, string, boolean][] = [
-      [{ state: 'ready', seed: true, mnemonic: true }, 'the wallet', false],
-      [{ state: 'ready', mnemonic: true }, 'the wallet', true],
-      [{ state: 'ready', legacy: true, mnemonic: true }, 'the new wallet', false],
+    // with its own name for the wallet.
+    const cases: [ChiaWalletSwitch, string][] = [
+      [{ state: 'ready', seed: true, mnemonic: true }, 'the wallet'],
+      [{ state: 'ready', mnemonic: true }, 'the wallet'],
+      [{ state: 'ready', legacy: true, mnemonic: true }, 'the new wallet'],
     ];
-    for (const [w, wallet, dish] of cases) {
+    for (const [w, wallet] of cases) {
       for (const listing of [undefined, listMeOn, listMeOff, { ...listMeOff, damaged: true as const }]) {
         const warning = armed(w, listing);
-        expect(warning.endsWith(`${listsWhen(net, listing, wallet, dish)} Tap CONFIRM.`)).toBe(true);
-        expect(warning.includes('it lists itself in the Phone Book')).toBe(net.test && (!listing || listing.on));
+        expect(warning.endsWith(`${listsWhen(net, listing, wallet)} Tap CONFIRM.`)).toBe(true);
+        expect(warning.includes('update Star Station')).toBe(net.test && (!listing || listing.on));
+        expect(warning).not.toContain('holds a coin');
         expect(warning).not.toContain('—');
       }
     }
     const where = '⚙️ SETTINGS → 🌐 NETWORK';
     if (net.test) {
-      expect(listsWhen(net, undefined)).toBe('Once the wallet holds a coin it lists itself in the Phone Book on the test chain.');
-      expect(listsWhen(net, listMeOn, 'the new wallet')).toBe('Once the new wallet holds a coin it lists itself in the Phone Book on the test chain.');
-      expect(listsWhen(net, listMeOn, 'the wallet', true)).toBe('Once the wallet holds a coin (one mojo from the faucet dish is enough) it lists itself in the Phone Book on the test chain.');
-      // LIST ME off: no listing is promised, and no mojo is asked for.
-      expect(listsWhen(net, listMeOff, 'the wallet', true)).toBe(`LIST ME is off for testnet11 (${where}), so your node writes no Phone Book listing there until you turn it on.`);
+      // 💸 A node that does not say the lobby dish pays, or names no fee
+      // with it, paid the farmers nothing: no block takes that any more, so
+      // no coin is asked for and the player is told to update.
+      const older = "Your station node is older than Chia's newest rules, so it can write nothing to testnet11, whatever its wallet holds: update Star Station to be listed in the Phone Book there.";
+      expect(olderThanFees(net)).toBe(older);
+      expect(listsWhen(net, undefined)).toBe(older);
+      expect(listsWhen(net, listMeOn, 'the new wallet')).toBe(older);
+      // LIST ME off: no listing is promised.
+      expect(listsWhen(net, listMeOff)).toBe(`LIST ME is off for testnet11 (${where}), so your node writes no Phone Book listing there until you turn it on.`);
       // A node that says the lobby dish pays (`dish`, its default on a test
       // network): no listing for a coin, no mojo asked for, and nothing said
       // of "never", since an older version paid from this wallet there.
       const dishPays = `On testnet11 the wallet pays for no Phone Book write: your station is listed there while LIST ME is on (${where}), paid by the lobby dish.`;
       expect(listsWhen(net, { ...listMeOn, dish: true })).toBe(dishPays);
-      expect(listsWhen(net, { ...listMeOn, dish: true }, 'the wallet', true)).toBe(dishPays);
       expect(listsWhen(net, { ...listMeOn, dish: true }, 'the new wallet')).toBe(dishPays.replace('the wallet', 'the new wallet'));
-      expect(listsWhen(net, { ...listMeOff, dish: true }, 'the wallet', true)).toBe(listsWhen(net, listMeOff, 'the wallet', true));
+      expect(listsWhen(net, { ...listMeOff, dish: true })).toBe(listsWhen(net, listMeOff));
       for (const [w] of cases) {
         const warning = armed(w, { ...listMeOn, dish: true });
         expect(warning).toContain('pays for no Phone Book write');
@@ -261,30 +293,23 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
         expect(warning).not.toContain('never');
       }
     } else {
-      // Off a test network the wallet never pays, whatever LIST ME says, and
-      // no faucet dish is promised.
-      expect(listsWhen(net, undefined, 'the wallet', true)).toBe('On Chia mainnet the wallet pays for no Phone Book write.');
+      // Off a test network the wallet never pays, whatever LIST ME says.
+      expect(listsWhen(net, undefined)).toBe('On Chia mainnet the wallet pays for no Phone Book write.');
       // The same whether or not the node says `dish`: off a test network
       // the lobby dish pays either way.
       for (const listing of [listMeOn, listMeOff, { ...listMeOn, dish: true as const }, { ...listMeOff, dish: true as const }]) {
-        expect(listsWhen(net, listing, 'the wallet', true)).toBe(
+        expect(listsWhen(net, listing)).toBe(
           `On Chia mainnet the wallet pays for no Phone Book write, and its address is never in the book: your station is listed there only while LIST ME is on (${where}), paid by the lobby dish.`,
         );
       }
     }
-    // The notice over a replaced wallet's new address holds the listing
-    // back only where the wallet pays for it.
+    // The notice over a replaced wallet's new address: an empty one holds
+    // no listing back, whatever the node says.
     const notice = (chia_listing?: ChiaListing) =>
       bankWalletView({ ...on({ state: 'on', stays: true, reminted: true }, addr), ...(chia_listing ? { chia_listing } : {}) }, IDLE).notice ?? '';
-    for (const listing of [undefined, listMeOn, listMeOff]) {
+    for (const listing of [undefined, listMeOn, listMeOff, { ...listMeOn, dish: true as const }, { ...listMeOff, dish: true as const }]) {
       expect(notice(listing)).toContain('at a new address');
-      expect(notice(listing).includes('not listed in the Phone Book')).toBe(net.test && (!listing || listing.on));
-    }
-    // Where the node says the lobby dish pays, an empty new wallet holds no
-    // listing back, on any network.
-    for (const listing of [{ ...listMeOn, dish: true as const }, { ...listMeOff, dish: true as const }]) {
-      expect(notice(listing)).toContain('at a new address');
-      expect(notice(listing)).not.toContain('not listed in the Phone Book');
+      expect(notice(listing)).not.toContain('Phone Book');
     }
   });
 
@@ -336,9 +361,10 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
     if (!net.test) expect(noCreate.text).toBe(createInAppText(net));
   });
 
-  it('promises a mojo from the faucet dish only on a test network', () => {
+  it('promises no mojo from the faucet dish with a new wallet', () => {
     const warning = bankWalletView(on({ state: 'ready', mnemonic: true, backup: 'native' }), { ...IDLE, armed: true }).warning ?? '';
-    expect(warning.includes('faucet')).toBe(net.test);
+    expect(warning).not.toContain('faucet');
+    expect(warning).not.toContain('mojo');
   });
 
   it('reads an older mainnet node, which sent `gated`, as an older node with no switch', () => {
@@ -380,7 +406,11 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
     if (net.test) {
       expect(note.lead).toBe('testnet11 only.');
       expect(note.text).toContain('a testnet faucet gives TXCH for free');
-      expect(note.text).toContain('for good');
+      // 💸 A node older than the fee: nothing it writes lands, so the note
+      // promises nothing for a coin.
+      expect(note.text).toContain(olderThanFees(net));
+      expect(note.text).not.toContain('for good');
+      expect(note.text).not.toContain('zero-fee');
       // A node that says the lobby dish pays for its listing and knocks:
       // the wallet's coin is for GIVE at the faucet dish, and the note
       // promises no chain write of the node's for it.
@@ -397,7 +427,6 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
       expect(note.text).toContain('Your node pays for no chain write from it, so it needs no coin');
       expect(note.text).toContain('send only a little');
       expect(note.text).not.toContain('spends from it');
-      // Zero-fee spends may stall on mainnet: no promise that one coin lasts.
       expect(note.text).not.toContain('for good');
       expect(note.text).not.toContain('faucet');
     }

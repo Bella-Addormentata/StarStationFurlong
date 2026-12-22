@@ -138,11 +138,19 @@
 //!     addresses admits a newcomer of a source and network group it lacks,
 //!     in place of one it holds twice over.
 //!   - Every connection passes the header‑0 genesis binding before it counts
-//!     (`chia_peer.rs`, §14 (4)); a peak announced more than
+//!     (`chia_peer.rs`, §14 (4)), and so does the check that the full node
+//!     was not left behind by the network, as one is that never took Chia's
+//!     second hard fork (`PeerConn::check_tip`): two of those agree with each
+//!     other on a chain that ended, and would let a living one go for
+//!     standing alone ahead of them. A peak announced more than
 //!     [`crate::chia_peer::PEAK_STALE`] ago is checked against the chain
 //!     before it is reported, more than [`PEAK_FRESH_AGREED`] ago for an
-//!     agreed read, the publisher's era clock. The peers that answer, a
-//!     carrier's one or an agreed pair, are remembered in the store.
+//!     agreed read, the publisher's era clock; and a connection whose peak
+//!     has not moved for [`STILL_LIMIT`] is let go, whatever it proves and
+//!     however often it announces that height again, so one the network
+//!     leaves behind while it is connected is dialled again and checked. The
+//!     peers that answer, a carrier's one or an agreed pair, are remembered
+//!     in the store.
 //!   - The pool lock is held for choosing and bookkeeping alone; dials,
 //!     introducer lookups and gossip requests run with it released, one
 //!     requester at a time, so a presence read with a live peer is answered
@@ -172,13 +180,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use chia_protocol::{
-    Bytes, Bytes32, CoinState, CoinStateFilters, RejectCoinState, RejectHeaderRequest, RejectPuzzleSolution, RejectPuzzleState,
-    RejectStateReason, RequestBlockHeader, RequestCoinState, RequestPeers, RequestPuzzleSolution, RequestPuzzleState,
-    RespondBlockHeader, RespondCoinState, RespondPeers, RespondPuzzleSolution, RespondPuzzleState, SendTransaction,
-    SpendBundle, TransactionAck,
+    Bytes, Bytes32, CoinState, CoinStateFilters, RejectBlockHeaders, RejectCoinState, RejectHeaderRequest, RejectPuzzleSolution,
+    RejectPuzzleState, RejectStateReason, RequestBlockHeader, RequestBlockHeaders, RequestCoinState, RequestPeers,
+    RequestPuzzleSolution, RequestPuzzleState, RespondBlockHeader, RespondBlockHeaders, RespondCoinState, RespondPeers,
+    RespondPuzzleSolution, RespondPuzzleState, SendTransaction, SpendBundle, TransactionAck,
 };
 use chia_consensus::conditions::{parse_args, Condition};
 use chia_consensus::consensus_constants::ConsensusConstants;
+use chia_consensus::flags::ConsensusFlags;
 use chia_consensus::opcodes::{parse_opcode, CREATE_COIN};
 use chia_consensus::spendbundle_validation::get_flags_for_height_and_constants;
 use clvm_traits::ToClvm;
@@ -188,7 +197,10 @@ use futures_util::future::join_all;
 use rand::seq::SliceRandom;
 
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PuzzleAndSolution};
-use crate::chia_peer::{canonical, group_of, Group, Network, Peak, PeerConn, Readers, Source, Sources, CONNECT_TIMEOUT, PEAK_STALE, PEAK_WAIT};
+use crate::chia_peer::{
+    canonical, group_of, Group, Network, Peak, PeerConn, Readers, Source, Sources, Unfit, CONNECT_TIMEOUT, HEADERS_AT_ONCE,
+    PEAK_STALE, PEAK_WAIT,
+};
 
 /// Known-good public peers, kept across runs (beside the node's other files).
 pub const STORE_FILE: &str = "chia_peers.json";
@@ -318,6 +330,24 @@ pub const PEAK_FRESH_AGREED: Duration = Duration::from_secs(30);
 /// during the check, and the peer's announcement of it arrives before, or a
 /// moment after, its answer (#271 review, round 23).
 pub const PEAK_GRACE: Duration = Duration::from_secs(1);
+/// How long a connection's peak may stand at one height before the
+/// connection is let go ([`Lane::prove_current`]). A block comes every 19
+/// seconds or so, and an hour without one has a cause: the full node was left
+/// behind (by a fork it does not know, or cut off from its own peers), or the
+/// whole chain rests. In the first case another full node takes the place,
+/// and the old one is refused at its next dial once its newest block is a day
+/// old (`chia_peer::STALE_AFTER`). In the second nothing is lost: the dial
+/// after the wait finds the same height.
+pub const STILL_LIMIT: Duration = Duration::from_secs(3600);
+
+/// So many blocks in a row hold a transaction block, wherever they begin.
+/// A block is none only when its signage point came no later than the last
+/// transaction block's infusion: it is infused within that block's sub-slot
+/// or the next one, and a sub-slot holds 128 blocks at most (Chia's
+/// `MAX_SUB_SLOT_BLOCKS`). One comes about every third block, so the first
+/// few headers show it as a rule, and [`transaction_block_on`] asks for no
+/// more than this.
+pub const TRANSACTION_BLOCK_WITHIN: u32 = 256;
 
 /// What a call site needs of a verdict (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +465,14 @@ struct LaneState {
     /// Why the last agreed choice found no pair in step, when it found pairs
     /// at all ([`Lane::choose_in_step`]): the request's final error says so.
     out_of_step: Option<String>,
+    /// Why the last full node that took a connection could not be read, when
+    /// it says something of this version of the game or of this computer too
+    /// ([`Unfit`]); forgotten once one can be. A request that finds nobody to
+    /// ask names it.
+    unfit: Option<Unfit>,
+    /// The same for the pins alone, until one can be read: an agreed read
+    /// waits for them whoever else can be read, so it names their reason.
+    pin_unfit: Option<Unfit>,
     store_loaded: bool,
     known: Vec<StoredPeer>,
     /// Tests only: judge discovered addresses as the node does, admitting
@@ -886,6 +924,12 @@ impl Lane {
         let state = self.state.lock().await;
         self.refuse_if_closed()?;
         let connected = state.conns.len();
+        // Nobody to ask, and the last full node reached said why: a game too
+        // old for its network, or a computer whose clock is wrong, is told
+        // so instead of hearing that nobody is there.
+        if let Some(unfit) = state.unfit.filter(|_| connected == 0) {
+            return Err(unanswered(format!("no full-node peer can be read; the last one reached was refused because {unfit}")));
+        }
         Err(unanswered(match (trust, state.out_of_step.as_deref()) {
             (Trust::Carrier, _) => "no full-node peer reachable".to_string(),
             (Trust::Agreed, Some(why)) => format!("no two full-node peers in step: {why}"),
@@ -957,8 +1001,13 @@ impl Lane {
             return Ok(Some(set));
         }
         if !self.pins.is_empty() && trust == Trust::Agreed && !state.conns.iter().any(|c| c.source() == Source::Pin) {
+            // A pin that was reached and could not be read said why.
+            let why = match state.pin_unfit {
+                Some(unfit) => format!("cannot be read, the last one reached was refused because {unfit}"),
+                None => "are unreachable".to_string(),
+            };
             return Err(unanswered(format!(
-                "the pinned full node(s) {} are unreachable; money paths stay non-final until one answers",
+                "the pinned full node(s) {} {why}; money paths stay non-final until one answers",
                 self.pins.join(", ")
             )));
         }
@@ -1638,6 +1687,10 @@ impl Lane {
                             continue;
                         }
                     }
+                    state.unfit = None;
+                    if cand.source() == Source::Pin {
+                        state.pin_unfit = None;
+                    }
                     if state.conns.len() < MAX_CONNS {
                         eprintln!("⛓️ chain peers: {} ({}) connected", cand.addr, cand.source().label());
                         state.conns.push(conn);
@@ -1647,6 +1700,12 @@ impl Lane {
                 }
                 Err(e) => {
                     eprintln!("⛓️ chain peers: {} ({}): {e:#}", cand.addr, cand.source().label());
+                    if let Some(unfit) = e.downcast_ref::<Unfit>() {
+                        state.unfit = Some(*unfit);
+                        if cand.source() == Source::Pin {
+                            state.pin_unfit = Some(*unfit);
+                        }
+                    }
                     self.aside(state, cand, now + cool_for);
                 }
             }
@@ -1931,7 +1990,9 @@ impl Lane {
     /// [`MAX_PEAK_LAG`] blocks makes the verdict non-final; and an
     /// announcement older than [`PEAK_FRESH_AGREED`] is checked against the
     /// chain first ([`PEAK_STALE`] for a carrier), since the agreed height is
-    /// the publisher's era clock.
+    /// the publisher's era clock. So is a peak that has stood at one height
+    /// for [`STILL_LIMIT`], however fresh its announcement: a peer that
+    /// announces that height again and again keeps it fresh.
     async fn peak(&self, trust: Trust) -> Result<u32, ChainError> {
         let peers = self.peers_for(trust).await?;
         let fresh_for = match trust {
@@ -1942,11 +2003,9 @@ impl Lane {
         for peer in &peers {
             match peer.wait_peak(PEAK_WAIT).await {
                 Some(announced) => {
-                    let peak = if peer.peak_age().is_some_and(|age| age > fresh_for) {
-                        self.prove_current(peer, announced).await?
-                    } else {
-                        announced
-                    };
+                    let old = peer.peak_age().is_some_and(|age| age > fresh_for);
+                    let still = peer.still_for().is_some_and(|still| still > STILL_LIMIT);
+                    let peak = if old || still { self.prove_current(peer, announced).await? } else { announced };
                     peaks.push((peer.clone(), peak));
                 }
                 None => {
@@ -2016,7 +2075,8 @@ impl Lane {
         Ok(low.height)
     }
 
-    /// A peak announced more than [`PEAK_STALE`] ago is checked before it
+    /// A peak announced too long ago for the read ([`Self::peak`]), or one
+    /// that has stood at its height for [`STILL_LIMIT`], is checked before it
     /// counts: the peer is asked for the header one block above it. No such
     /// block means the chain really has not moved (a quiet stretch), and the
     /// announcement is fresh again. A header means the chain has moved past
@@ -2027,8 +2087,12 @@ impl Lane {
     /// stopped relaying peaks (stalled, or half-open), so it is let go and the
     /// request is non-final until a live peer answers. A peak at the top of
     /// the `u32` range has no block above it to ask for: the announcement is
-    /// not credible, and the connection is let go the same. Returns the peak
-    /// to judge by: the one given, or the newer one.
+    /// not credible, and the connection is let go the same. Nor does a peak
+    /// that has stood at one height for [`STILL_LIMIT`] count any more,
+    /// though no block stands above it: a full node the network left behind
+    /// proves its peak for ever, so the connection is let go and dialled
+    /// again after [`RETRY_AFTER`], where the dial's own checks judge it.
+    /// Returns the peak to judge by: the one given, or the newer one.
     async fn prove_current(&self, peer: &Arc<PeerConn>, peak: Peak) -> Result<Peak, ChainError> {
         let Some(above) = peak.height.checked_add(1) else {
             self.drop_conn(peer).await;
@@ -2041,6 +2105,11 @@ impl Lane {
         let answer = peer.request_fallible::<RespondBlockHeader, RejectHeaderRequest, _>(RequestBlockHeader::new(above)).await;
         match answer {
             Ok(Err(_)) => {
+                if let Some(still) = peer.still_for().filter(|still| *still > STILL_LIMIT) {
+                    let why = format!("no block above height {} for {} minutes", peak.height, still.as_secs() / 60);
+                    self.let_go(&mut *self.state.lock().await, peer, RETRY_AFTER, &why);
+                    return Err(unanswered(format!("{}: {why}; the connection is let go", peer.addr())));
+                }
                 peer.touch_peak();
                 Ok(peak)
             }
@@ -2157,10 +2226,10 @@ pub(crate) fn live_verdict(outcomes: &[AckOutcome]) -> Result<bool, ChainError> 
 /// chosen afresh, so two lagging replacements could say it together while
 /// the spend sits in a mempool elsewhere; #271 review, round 19). The names
 /// are chia-blockchain's `Err` codes as `TransactionAck.error` spells them;
-/// an unknown reason is not final. One of the policy refusals is read
-/// further elsewhere: a push every peer refused for a fee too low for a
-/// full mempool is the chain being busy, in `chia_publish`'s
-/// `refusal_is_chain_busy` (stage 4 design §10).
+/// an unknown reason is not final. Two of the policy refusals are read
+/// further elsewhere: a push every peer refused for its fee, or because it
+/// takes none until the next block, waits for the chain, in
+/// `chia_publish`'s `refusal_waits` (stage 4 design §10).
 pub(crate) fn refusal_is_final(reason: &str) -> bool {
     const FINAL: &[&str] = &[
         "DOUBLE_SPEND",
@@ -3349,7 +3418,8 @@ async fn settle_listing(
 ///     for its veto), a pin's never;
 ///   * every peer refuses the lookup, which no honest node does: the public
 ///     peers' connections are dropped, a pin's never ([`answered`]);
-///   * an agreed spend does not run, or makes no such coin: the peers and
+///   * an agreed spend does not run, makes no such coin, or stands at a fork
+///     whose two sides make other coins of it ([`hints_made`]): the peers and
 ///     the chain agree, and the fault is the reading's.
 ///
 /// What the lane cannot tell from hiding: a node that takes several blocks
@@ -3501,7 +3571,7 @@ async fn settle_disputed(
             }
             Err(e) => {
                 return Err(unanswered(format!(
-                    "coins by hint: the spend of {parent} at height {height} the peers serve does not run ({e:#}); non-final, nobody let go"
+                    "coins by hint: the spend of {parent} at height {height} the peers serve does not tell its coins ({e:#}); non-final, nobody let go"
                 )))
             }
         }
@@ -3775,52 +3845,70 @@ async fn anchor_on(peer: &Arc<PeerConn>, anchor: (u32, Bytes32), lookup: Option<
 }
 
 /// The coins `spend` makes, by puzzle hash and amount, each with the hint a
-/// full node files it under (empty for none), the spend run as the
-/// network's blocks run it: `clvmr::run_program` under
-/// `ChiaDialect::new(flags)`, at most the block's cost
-/// (`max_block_cost_clvm`), `flags` those consensus sets at `height`
-/// (`get_flags_for_height_and_constants`, the flags block validation runs a
-/// block's spends and parses their conditions under), and each CREATE_COIN
-/// parsed under the same flags (`chia_consensus::conditions::parse_args`,
-/// the parse the full node's hint store is filled from,
-/// `hint_management.py`): the hint is the first element of its memos when
-/// that is an atom of 32 bytes or fewer, whatever follows it.
+/// full node files it under (empty for none), the spend run as the block at
+/// `height`, where the coins were made, ran it ([`hints_by`]).
 ///
-/// `height` is the height the coin was created at; block validation reads
-/// the flags at the previous transaction block's height instead, so at an
-/// activation height the two can differ for that one block, which this
-/// reads by the new rule a block early. At every height a 2.7.4 node runs
-/// today no flag that changes what a valid spend computes is set: the
-/// keccak256 operator outside the softfork guard (op 62) waits for hard
-/// fork 2, which is not scheduled, and the sha256tree operator outside it
-/// (op 63) is enabled at no height yet, hard fork 2's included; both are
-/// unknown operators returning nil meanwhile, here as in a block; the other flags a
-/// 2.7.4 node adds make a spend fail and change nothing a spend that ran in
-/// a block computed. Never a wallet's run: `chia_sdk_types::run_puzzle`
-/// enables keccak256 outside the guard (and runs the debug dialect in debug
-/// builds), so a spend branching on that operator would make its output
-/// with one first memo for the lane and another for the node's hint store.
+/// A fork changes the rules. A block goes by the height of the last
+/// transaction block before its signage point, which lies a few blocks below
+/// its own, and which its height alone does not tell. So a block at a fork's
+/// height, or less than `max_sub_slot_blocks` (128, far more than lie between
+/// the two) above it, may have gone by the rules of either side, and its
+/// spend is run by both. What both make counts. So does what one makes
+/// where the spend does not run by the other: every spend asked for here ran
+/// in its block. Where both run it and make other coins, or file them under
+/// other hints, there is no telling, and that is an `Err`: testnet11's second
+/// hard fork, say, gives the keccak256 operator (op 62) a meaning outside the
+/// softfork guard, where it returned nil before, and a spend may branch on it.
+///
+/// `Err`, too, when the spend does not run within the block's cost, or its
+/// result is no list of conditions a block would carry.
+fn hints_made(spend: &PuzzleAndSolution, height: u32, consensus: &ConsensusConstants) -> anyhow::Result<HashMap<(Bytes32, u64), Bytes>> {
+    #[cfg(test)]
+    {
+        *SPEND_RUNS.lock().unwrap().entry(spend.solution.to_vec()).or_default() += 1;
+    }
+    let above = get_flags_for_height_and_constants(height, consensus);
+    let below = get_flags_for_height_and_constants(height.saturating_sub(consensus.max_sub_slot_blocks), consensus);
+    let made = hints_by(spend, above, consensus);
+    if below == above {
+        return made;
+    }
+    match (made, hints_by(spend, below, consensus)) {
+        (Ok(after), Ok(before)) if after != before => {
+            Err(anyhow!("its block stands so near a fork that the rules of either side may have run it, and they make other coins of it"))
+        }
+        (Ok(made), _) | (Err(_), Ok(made)) => Ok(made),
+        (Err(e), Err(_)) => Err(e),
+    }
+}
+
+/// What [`hints_made`] says of `spend` run by the rules `flags` name, those
+/// block validation runs a block's spends and parses their conditions under
+/// (`get_flags_for_height_and_constants`): `clvmr::run_program` under
+/// `ChiaDialect::new(flags)`, at most the block's cost
+/// (`max_block_cost_clvm`), and each CREATE_COIN parsed under the same flags
+/// (`chia_consensus::conditions::parse_args`, the parse the full node's hint
+/// store is filled from, `hint_management.py`): the hint is the first element
+/// of its memos when that is an atom of 32 bytes or fewer, whatever follows
+/// it. Never a wallet's run: `chia_sdk_types::run_puzzle` enables keccak256
+/// outside the guard at every height (and runs the debug dialect in debug
+/// builds), so a spend branching on that operator would make its output with
+/// one first memo for the lane and another for the node's hint store.
 ///
 /// The readers' memo parse ([`crate::chia_resolve::created_coins`]) reads
 /// no memo where the list does not read as atoms throughout, nor an output
 /// whose CREATE_COIN takes more arguments than the memos, which a block may
 /// carry; the listing is the full node's, so the lane judges a row by the
-/// full node's rule. `Err` when the spend does not run within the block's
-/// cost, or its result is no list of conditions a block would carry.
-fn hints_made(spend: &PuzzleAndSolution, height: u32, consensus: &ConsensusConstants) -> anyhow::Result<HashMap<(Bytes32, u64), Bytes>> {
+/// full node's rule.
+fn hints_by(spend: &PuzzleAndSolution, flags: ConsensusFlags, consensus: &ConsensusConstants) -> anyhow::Result<HashMap<(Bytes32, u64), Bytes>> {
     use chia_consensus::validation_error::{first, next, rest};
-    #[cfg(test)]
-    {
-        *SPEND_RUNS.lock().unwrap().entry(spend.solution.to_vec()).or_default() += 1;
-    }
-    let flags = get_flags_for_height_and_constants(height, consensus);
     let mut a = Allocator::new();
     let puzzle = spend.puzzle_reveal.to_clvm(&mut a).map_err(|e| anyhow!("the puzzle reveal: {e:?}"))?;
     let solution = spend.solution.to_clvm(&mut a).map_err(|e| anyhow!("the solution: {e:?}"))?;
-    let Reduction(_, mut conditions) = run_program(&mut a, &ChiaDialect::new(flags), puzzle, solution, consensus.max_block_cost_clvm)
+    let Reduction(_, mut conditions) = run_program(&mut a, &ChiaDialect::new(flags.to_clvm_flags()), puzzle, solution, consensus.max_block_cost_clvm)
         .map_err(|e| anyhow!("the puzzle does not run: {e:?}"))?;
     let mut made = HashMap::new();
-    let invalid = |e: chia_consensus::validation_error::ValidationErr| anyhow!("its conditions: {:?}", e.1);
+    let invalid = |e: chia_consensus::validation_error::ValidationErr| anyhow!("its conditions: {e:?}");
     while let Some((condition, more)) = next(&a, conditions).map_err(invalid)? {
         conditions = more;
         if parse_opcode(&a, first(&a, condition).map_err(invalid)?, flags) != Some(CREATE_COIN) {
@@ -4155,6 +4243,30 @@ async fn spend_on(peer: Arc<PeerConn>, coin_id: Bytes32, height: u32) -> Result<
     Ok(answer.ok().map(|r| PuzzleAndSolution { puzzle_reveal: r.response.puzzle, solution: r.response.solution }))
 }
 
+/// The first transaction block one peer's headers show from height `from` to
+/// `to`, with its header hash, so two peers agree only on the same block.
+/// They are asked for by range, a few at a time, as the dial asks for the
+/// newest ones that carry a time (`check_tip` in `chia_peer.rs`).
+async fn transaction_block_on(peer: Arc<PeerConn>, from: u32, to: u32) -> Result<Option<(u32, Bytes32)>, ChainError> {
+    let to = to.min(from.saturating_add(TRANSACTION_BLOCK_WITHIN - 1));
+    let mut start = from;
+    while start <= to {
+        let end = to.min(start.saturating_add(HEADERS_AT_ONCE - 1));
+        let headers = peer
+            .request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(start, end, false))
+            .await
+            .map_err(ChainError::Unanswered)?
+            .map_err(|_| unanswered(format!("{} would not serve the headers from {start} to {end}", peer.addr())))?
+            .header_blocks;
+        if let Some((height, header)) = (start..=end).zip(&headers).find(|(_, header)| header.foliage_transaction_block.is_some()) {
+            return Ok(Some((height, header.header_hash())));
+        }
+        let Some(next) = end.checked_add(1) else { break };
+        start = next;
+    }
+    Ok(None)
+}
+
 impl ChainAccess for PeerLane {
     fn coin_records_by_hint(
         &self,
@@ -4226,6 +4338,13 @@ impl ChainAccess for PeerLane {
         async move { self.lane.peak(self.trust).await }
     }
 
+    fn transaction_block(&self, from: u32, to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send {
+        async move {
+            let found = self.lane.ask("transaction block", self.trust, move |peer| transaction_block_on(peer, from, to)).await?;
+            Ok(found.map(|(height, _)| height))
+        }
+    }
+
     fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
         async move { live_verdict(&self.lane.acks(bundle).await?) }
     }
@@ -4238,7 +4357,7 @@ impl ChainAccess for PeerLane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chia_peer::mock::{header_at, reply, spawn, spawn_as, spawn_on, Handler, MockNode};
+    use crate::chia_peer::mock::{header_at, headers_by_range, reply, spawn, spawn_as, spawn_on, Handler, MockNode};
     use crate::chia_peer::{tls_client_config, DIAL_TIMEOUT};
     use chia_protocol::{Coin, Message, NewPeakWallet, NodeType, Program, PuzzleSolutionResponse, TimestampedPeerInfo};
     use chia_traits::Streamable;
@@ -4249,7 +4368,15 @@ mod tests {
     }
 
     fn net() -> Network {
-        Network { id: "mocknet".to_string(), genesis: genesis(), port: 0, introducers: vec![], consensus: &chia_sdk_types::TESTNET11_CONSTANTS }
+        Network {
+            id: "mocknet".to_string(),
+            genesis: genesis(),
+            port: 0,
+            introducers: vec![],
+            consensus: &chia_sdk_types::TESTNET11_CONSTANTS,
+            hard_fork2: None,
+            stale_after: None,
+        }
     }
 
     static TLS: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| tls_client_config().unwrap());
@@ -4428,6 +4555,43 @@ mod tests {
         let got = money.coin_records_by_names(vec![coin(4).coin_id()], true, None).await.unwrap();
         assert!(got.records.is_empty() && !got.truncated, "neither peer knows the coin: a complete, empty listing");
         assert_eq!(got.judged_at, Some(95), "dated by the lower peer's height");
+    }
+
+    /// The first transaction block of a range is the one both peers' headers
+    /// show there, asked for eight at a time from the start of the range and
+    /// no further than a stretch that surely holds one
+    /// ([`TRANSACTION_BLOCK_WITHIN`], two sub-slots' blocks by Chia's own
+    /// limit). Peers that show different ones are no verdict.
+    #[tokio::test]
+    async fn a_transaction_block_counts_when_both_peers_show_the_same_one() {
+        for consensus in [&*chia_sdk_types::TESTNET11_CONSTANTS, &*chia_sdk_types::MAINNET_CONSTANTS] {
+            assert_eq!(TRANSACTION_BLOCK_WITHIN, 2 * consensus.max_sub_slot_blocks);
+        }
+        let every = |nth: u32| -> Handler {
+            let headers = headers_by_range(2_000, move |height| (height % nth == 0).then_some(1));
+            let rest = node(vec![], (1, None), vec![]);
+            Arc::new(move |m: &Message| if m.msg_type == chia_protocol::ProtocolMessageTypes::RequestBlockHeaders { headers(m) } else { rest(m) })
+        };
+        let spawned = |nth: u32| spawn("mocknet", NodeType::FullNode, genesis(), Some(peak_at(2_000)), every(nth));
+        let asked = |node: &MockNode| node.seen.lock().unwrap().iter().filter(|t| **t == chia_protocol::ProtocolMessageTypes::RequestBlockHeaders).count();
+
+        let (a, b) = (spawned(300).await, spawned(300).await);
+        let lane_ab = lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None);
+        let money = PeerLane::new(lane_ab.clone(), Trust::Agreed);
+        assert_eq!(money.transaction_block(1_197, 2_000).await.unwrap(), Some(1_200), "in the first eight");
+        assert_eq!((asked(&a), asked(&b)), (1, 1));
+        assert_eq!(money.transaction_block(1_000, 2_000).await.unwrap(), Some(1_200), "in the twenty-sixth");
+        assert_eq!((asked(&a), asked(&b)), (27, 27));
+        assert_eq!(money.transaction_block(1_201, 1_499).await.unwrap(), None, "none before the next");
+        assert_eq!(money.transaction_block(1_501, 2_000).await.unwrap(), None, "none within the stretch looked at");
+        assert_eq!((asked(&a), asked(&b)), (91, 91), "two stretches of 256 blocks, eight at a time");
+        assert_eq!(money.transaction_block(5, 4).await.unwrap(), None, "no block to ask for");
+        assert_eq!((asked(&a), asked(&b)), (91, 91));
+
+        let (c, d) = (spawned(300).await, spawned(299).await);
+        let lane_cd = lane(vec![(c.addr, Source::Introducer), (d.addr, Source::Gossip)], vec![], false, None);
+        let err = PeerLane::new(lane_cd, Trust::Agreed).transaction_block(1_190, 2_000).await.unwrap_err();
+        assert!(matches!(&err, ChainError::Unanswered(e) if e.to_string().contains("disagree")), "{err}");
     }
 
     /// A loopback address no full node answers at: every connection is closed
@@ -6121,6 +6285,109 @@ mod tests {
         let conns = lane_q.live_conns().await;
         assert_eq!(conns.len(), 1);
         assert!(conns[0].peak_age().is_some_and(|age| age < PEAK_STALE), "the announcement counts as fresh again");
+
+        // An hour at one height is no quiet chain any more: whatever the peer
+        // proves, the connection is let go, for the dial that follows to judge.
+        conns[0].backdate_move(STILL_LIMIT - Duration::from_secs(60));
+        conns[0].mark_peak_stale();
+        assert_eq!(carrier_q.peak_height().await.unwrap(), 100, "just under the hour it still counts");
+        conns[0].backdate_move(STILL_LIMIT + Duration::from_secs(60));
+        conns[0].mark_peak_stale();
+        let err = carrier_q.peak_height().await.unwrap_err();
+        assert!(err.to_string().contains("no block above height 100 for 61 minutes"), "{err}");
+        assert_eq!(lane_q.live_count().await, 0, "let go");
+        let state = lane_q.state.lock().await;
+        assert!(state.cooling.get(&quiet.addr).is_some_and(|until| *until > Instant::now() + RETRY_AFTER / 2), "and left alone for a while");
+        assert!(state.candidates.iter().any(|c| c.addr == quiet.addr), "but dialled again after it");
+    }
+
+    /// A peer that announces one height again and again keeps its
+    /// announcement fresh, and none of them moves the height: once it has
+    /// stood for the hour the peer is asked, and let go, all the same.
+    #[tokio::test]
+    async fn a_peer_that_keeps_announcing_one_height_is_let_go_after_the_hour_too() {
+        // It announces its height again before every answer.
+        let repeating: Handler = Arc::new(|m: &Message| match m.msg_type {
+            chia_protocol::ProtocolMessageTypes::RequestBlockHeader => {
+                let req = RequestBlockHeader::from_bytes(&m.data).unwrap();
+                let again = reply(&NewPeakWallet::new(peak_at(100).header_hash, 100, 0, 0));
+                if req.height > 100 {
+                    vec![again, reply(&RejectHeaderRequest::new(req.height))]
+                } else {
+                    vec![again, reply(&RespondBlockHeader::new(header_at(req.height, genesis())))]
+                }
+            }
+            _ => vec![],
+        });
+        let node = spawn("mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), repeating).await;
+        for trust in [Trust::Carrier, Trust::Agreed] {
+            // The one pin of a pin-only lane answers either kind of read.
+            let lane = lane(vec![], vec![node.addr.to_string()], true, None);
+            let reads = PeerLane::new(lane.clone(), trust);
+            assert_eq!(reads.peak_height().await.unwrap(), 100, "{trust:?}");
+            let conn = lane.live_conns().await[0].clone();
+            let stood = STILL_LIMIT - Duration::from_secs(60);
+            conn.backdate_move(stood);
+            conn.mark_peak_stale();
+            assert_eq!(reads.peak_height().await.unwrap(), 100, "{trust:?}: just under the hour it still counts");
+            assert!(conn.still_for().is_some_and(|still| still >= stood), "{trust:?}: the same height announced again is no move");
+            conn.backdate_move(STILL_LIMIT + Duration::from_secs(60));
+            assert!(conn.peak_age().is_some_and(|age| age < PEAK_FRESH_AGREED), "{trust:?}: its announcement is fresh");
+            let err = reads.peak_height().await.unwrap_err();
+            assert!(err.to_string().contains("no block above height 100 for 61 minutes"), "{trust:?}: {err}");
+            assert_eq!(lane.live_count().await, 0, "{trust:?}: let go");
+        }
+    }
+
+    /// Every full node reached refuses this node's hello, as they do on a
+    /// game that does not know their fork: the request's error says that,
+    /// not that nobody is there. Once a full node can be read, the reason is
+    /// forgotten.
+    #[tokio::test]
+    async fn a_game_too_old_for_the_network_is_told_so() {
+        use crate::chia_peer::mock::{spawn_with, Manner};
+        let refusing = Manner { knows_fork: true, hangs_up: Some(crate::chia_peer::REFUSED_CODE) };
+        let a = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let b = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let lane = lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None);
+        for trust in [Trust::Carrier, Trust::Agreed] {
+            let err = PeerLane::new(lane.clone(), trust).peak_height().await.unwrap_err();
+            assert!(matches!(err, ChainError::Unanswered(_)), "no verdict on anything, so a parked spend stays parked: {err}");
+            assert!(err.to_string().contains("this version of the game may be too old for the Chia network"), "{trust:?}: {err}");
+        }
+        let healthy = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        push_candidates(&mut *lane.state.lock().await, vec![Candidate::new(healthy.addr, Source::Gossip)]);
+        assert_eq!(PeerLane::new(lane.clone(), Trust::Carrier).peak_height().await.unwrap(), 100);
+        assert_eq!(lane.state.lock().await.unfit, None);
+        let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
+        assert!(err.to_string().contains("fewer than two agreeing"), "one that can be read is there: {err}");
+    }
+
+    /// A pin that hangs up on the hello was reached: an agreed read, which
+    /// waits for the pins, says why it cannot be read, also while a public
+    /// peer can be. Once a pin can be read, the reason is forgotten.
+    #[tokio::test]
+    async fn a_pin_that_cannot_be_read_is_named_with_its_reason() {
+        use crate::chia_peer::mock::{spawn_with, Manner};
+        let refusing = Manner { knows_fork: true, hangs_up: Some(crate::chia_peer::REFUSED_CODE) };
+        let old = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let public = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        for pin_only in [true, false] {
+            let lane = lane(vec![(public.addr, Source::Introducer)], vec![old.addr.to_string()], pin_only, None);
+            let carrier = PeerLane::new(lane.clone(), Trust::Carrier).peak_height().await;
+            assert_eq!(carrier.is_ok(), !pin_only, "beside the pin, the public peer can be read: {carrier:?}");
+            let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
+            assert!(matches!(err, ChainError::Unanswered(_)), "no verdict on anything, so a parked spend stays parked: {err}");
+            assert!(err.to_string().contains("the pinned full node(s)"), "pin only {pin_only}: {err}");
+            assert!(err.to_string().contains("this version of the game may be too old for the Chia network"), "pin only {pin_only}: {err}");
+            assert!(!err.to_string().contains("unreachable"), "pin only {pin_only}: {err}");
+        }
+
+        // Of two pins, dialled together, the second can be read.
+        let healthy = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        let both = lane(vec![], vec![old.addr.to_string(), healthy.addr.to_string()], true, None);
+        assert_eq!(PeerLane::new(both.clone(), Trust::Agreed).peak_height().await.unwrap(), 100);
+        assert_eq!(both.state.lock().await.pin_unfit, None);
     }
 
     #[tokio::test]
@@ -8463,7 +8730,7 @@ mod tests {
 
     /// The first memo of the coin `spend` makes at puzzle hash `[3; 32]` and
     /// amount 1, run under `ChiaDialect::new(flags)`.
-    fn filed_by(spend: &PuzzleAndSolution, flags: u32) -> Bytes32 {
+    fn filed_by(spend: &PuzzleAndSolution, flags: clvmr::chia_dialect::ClvmFlags) -> Bytes32 {
         let mut a = Allocator::new();
         let puzzle = spend.puzzle_reveal.to_clvm(&mut a).unwrap();
         let solution = spend.solution.to_clvm(&mut a).unwrap();
@@ -8480,8 +8747,8 @@ mod tests {
     }
 
     /// The keccak256 operator (62) outside the softfork guard is an unknown
-    /// operator at every height a 2.7.4 node runs (hard fork 2, which
-    /// enables it there, is not scheduled), returning nil: a spend branching
+    /// operator until hard fork 2 enables it there, for which the library's
+    /// own constants hold no height, returning nil: a spend branching
     /// on `(keccak256 (q . 1))` takes the nil branch in a block, and the full
     /// node files its output under that branch's memo, `[4; 32]`
     /// (chia_rs 0.48's `run_block_generator2` and `additions_and_removals`
@@ -8504,11 +8771,11 @@ mod tests {
         let wallet = chia_sdk_types::run_puzzle(&mut a, puzzle, solution).unwrap();
         let wallet = clvmr::serde::node_to_bytes(&a, wallet).unwrap();
         assert_eq!(memo_of(&wallet), other, "a wallet's run takes the other branch");
-        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ENABLE_KECCAK_OPS_OUTSIDE_GUARD), other);
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::ENABLE_KECCAK_OPS_OUTSIDE_GUARD), other);
     }
 
     /// The same for the sha256tree operator (63) outside the guard, which
-    /// no height a 2.7.4 node runs enables either: the nil branch, `[4; 32]`,
+    /// no fork enables yet, hard fork 2 included: the nil branch, `[4; 32]`,
     /// as a block runs it (the same chia_rs 0.48 runs); with the operator
     /// enabled, the other.
     #[test]
@@ -8521,8 +8788,57 @@ mod tests {
                 assert_eq!(made.get(&(Bytes32::new([3u8; 32]), 1)).map(|h| h.to_vec()), Some(filed.to_vec()), "height {height}");
             }
         }
-        assert_eq!(filed_by(&spend, 0), filed);
-        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ENABLE_SHA256_TREE), other, "with the operator enabled, the other branch");
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::empty()), filed);
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::ENABLE_SHA256_TREE), other, "with the operator enabled, the other branch");
+    }
+
+    /// testnet11's second hard fork, by the game's own constants. Which rules
+    /// ran a spend in the fork's first blocks nobody can tell from the
+    /// block's height, so there it is run by both: one that branches on
+    /// keccak256 tells nothing, one that only one side's rules run went by
+    /// those, and one that makes the same by both is read as anywhere else.
+    /// Below the fork and well above it each goes by the one side's rules.
+    #[test]
+    fn a_spend_in_a_forks_first_blocks_counts_only_as_both_sides_or_the_one_that_runs_it_make_it() {
+        let net = crate::chia_network::ChiaNet::Testnet11;
+        let consensus = net.constants();
+        let fork = net.hard_fork2().unwrap();
+        let clear = fork + consensus.max_sub_slot_blocks;
+        // The memo each files the coin of puzzle hash [3; 32] and amount 1 under.
+        let filed = |spend: &PuzzleAndSolution, height: u32| -> anyhow::Result<Vec<u8>> {
+            Ok(hints_made(spend, height, consensus)?.get(&(Bytes32::new([3u8; 32]), 1)).expect("the coin").to_vec())
+        };
+        let (old, new) = (vec![4u8; 32], vec![5u8; 32]);
+
+        let branching = branching_on(62);
+        assert_eq!(filed(&branching, fork - 1).unwrap(), old, "below the fork keccak256 is nil");
+        assert_eq!(filed(&branching, clear).unwrap(), new, "well above it, a hash");
+        for height in [fork, fork + 1, clear - 1] {
+            let err = filed(&branching, height).unwrap_err();
+            assert!(err.to_string().contains("so near a fork"), "{height}: {err}");
+        }
+
+        // The same with one branch raising, `(x)`, in place of making a coin.
+        let made = |memo: &str| format!("ffff01ff01ffff33ffa0{}ff01ffffa0{}808080", "03".repeat(32), memo.repeat(32));
+        let raising = "ffff01ff0880".to_string();
+        let one_sided = |then: String, otherwise: String| PuzzleAndSolution {
+            puzzle_reveal: Program::from(hex::decode(format!("ff02ffff03ffff3effff010180{then}{otherwise}80ff0180")).unwrap()),
+            solution: Program::from(vec![0x80u8]),
+        };
+        let only_after = one_sided(made("05"), raising.clone());
+        let only_before = one_sided(raising, made("04"));
+        assert!(filed(&only_after, fork - 1).is_err(), "no block below the fork carries it");
+        assert!(filed(&only_before, clear).is_err(), "nor one well above it this one");
+        for height in [fork, fork + 1, clear - 1] {
+            assert_eq!(filed(&only_after, height).unwrap(), new, "{height}: it ran, so by the new rules");
+            assert_eq!(filed(&only_before, height).unwrap(), old, "{height}: it ran, so by the old ones");
+        }
+
+        // No fork gives sha256tree a meaning outside the guard yet.
+        let same = branching_on(63);
+        for height in [fork - 1, fork, clear - 1, clear] {
+            assert_eq!(filed(&same, height).unwrap(), old, "{height}: both sides make the same");
+        }
     }
 
     /// One settling takes every coin at the hint's own puzzle hash and the

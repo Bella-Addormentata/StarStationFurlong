@@ -446,9 +446,10 @@ pub struct Fingerprint {
     /// publisher may write the Phone Book listing and the knocks (`on`),
     /// whether the player turned the switch or the network's default stands
     /// (`chosen`), `held` when `SSF_CHIA_FINDABLE=0` holds the listing off
-    /// beside it, `damaged` when its file cannot be read, and `dish` when
-    /// the lobby dish pays for those writes and the SSF wallet for none
-    /// (every view this version gives says so, `chia_listing::view_of`).
+    /// beside it, `damaged` when its file cannot be read, `dish` when
+    /// the lobby dish pays for those writes and the SSF wallet for none, and
+    /// `fee`, what that dish pays the farmers for each
+    /// (every view this version gives says both, `chia_listing::view_of`).
     /// Read live per
     /// request; absent from a read-only build, which writes nothing, and
     /// from an older node. Loopback only, like the address.
@@ -2555,8 +2556,8 @@ async fn node_main() -> Result<()> {
                 }
                 startup_wallet_meta = Some(meta);
                 // The wallet lease's parking outlives the process (#245 review,
-                // round 17): a zero-fee spend can still sit in the mempool after
-                // a restart, and the restored parking keeps its inputs, and a
+                // round 17): a spend can still sit in the mempool after a
+                // restart, and the restored parking keeps its inputs, and a
                 // mojo still landing, from being taken again. Beside the
                 // identity, same CWD-relative convention; before any writer runs. A file
                 // that exists but cannot be read SEALS the lease (round 19):
