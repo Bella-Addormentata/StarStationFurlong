@@ -5,10 +5,13 @@
  * All of it is in the room's own doc, one key per fact, so players writing at
  * once never overwrite each other:
  *  - `build:<roomId>`  an open build, by the new module's room id;
+ *  - `off:<roomId>`    since when one is off, until the player who started it
+ *    has had its connection's parts back (docking.ts settleCalledOff);
  *  - `used:<roomId>`   what a finished module took out of the materials;
  *  - `stock:<player>`  the materials one player ever put in;
- *  - `labor:[roomId, dockId]`  one robot's labor on one build, in the
- *    Disassemble job's record shape (disassembly.ts).
+ *  - `labor:[roomId, dockId, game]`  one robot's labor on one build, as that
+ *    game last settled it (putLabor), in the Disassemble job's record shape
+ *    (disassembly.ts).
  *
  * Nothing is written while the robots simply work: where a build stands is
  * read from the clock. Writes happen as something changes, and each one first
@@ -43,8 +46,10 @@ const MAX_NAME = 64;
 export const MAX_BUILD_SCAN = 1024;
 
 const buildKey = (roomId: string) => `build:${roomId}`;
+const offKey = (roomId: string) => `off:${roomId}`;
 const usedKey = (roomId: string) => `used:${roomId}`;
-const laborKey = (roomId: string, dockId: string) => `labor:${JSON.stringify([roomId, dockId])}`;
+/** What every key of a robot's labor on a build begins with. */
+const laborKeys = (roomId: string, dockId: string) => `labor:${JSON.stringify([roomId, dockId]).slice(0, -1)},`;
 
 let boundDoc: Y.Doc | null = null;
 let buildMap: Y.Map<unknown> | null = null;
@@ -118,8 +123,11 @@ interface BuildIndex {
   dead: ModuleBuildRecord[];
   /** The modules built here and joined to their doors, by room id. */
   finished: ReadonlySet<string>;
+  /** The modules whose builds are off, by room id. */
+  off: string[];
   /** The materials in the room, the open builds' own included. */
   stock: Materials;
+  /** Each robot's labor on each build, as last settled by any game. */
   labor: DisassemblyWork[];
   /** The walk stopped short of the map's end (MAX_BUILD_SCAN). */
   partial: boolean;
@@ -127,8 +135,9 @@ interface BuildIndex {
 
 function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const found: ModuleBuildRecord[] = [];
-  const labor: DisassemblyWork[] = [];
+  const labor = new Map<string, DisassemblyWork>();
   const finished = new Set<string>();
+  const off: string[] = [];
   let put = noMaterials();
   let used = noMaterials();
   let scanned = 0;
@@ -141,6 +150,8 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
     if (key.startsWith('build:')) {
       const b = asRecord(key, value);
       if (b) found.push(b);
+    } else if (key.startsWith('off:')) {
+      off.push(key.slice(4));
     } else if (key.startsWith('used:')) {
       if (!isMaterials(value)) continue;
       finished.add(key.slice(5));
@@ -148,7 +159,10 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
     } else if (key.startsWith('stock:')) {
       if (isMaterials(value)) put = addMaterialsTo(put, value);
     } else if (key.startsWith('labor:')) {
-      if (isDisassemblyWork(value) && laborKey(value.roomId, value.dockId) === key) labor.push(value);
+      if (!isDisassemblyWork(value) || !key.startsWith(laborKeys(value.roomId, value.dockId))) continue;
+      const id = JSON.stringify([value.roomId, value.dockId, value.startedAt]);
+      const known = labor.get(id);
+      if (!known || settledAfter(value, known)) labor.set(id, value);
     }
   }
   const builds: ModuleBuildRecord[] = [];
@@ -164,7 +178,30 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   }
   const stock = noMaterials();
   for (const k of Object.keys(stock) as Array<keyof Materials>) stock[k] = Math.max(0, put[k] - used[k]);
-  return { builds, dead, finished, stock, labor, partial };
+  return {
+    builds, dead, finished, stock, partial, labor: [...labor.values()],
+    off: off.filter((id) => !finished.has(id) && !builds.some((b) => b.roomId === id)),
+  };
+}
+
+/** Of two records of one robot's labor on one build: is `a` the later word?
+ *  The same on every client, whatever order the two arrived in. */
+function settledAfter(a: DisassemblyWork, b: DisassemblyWork): boolean {
+  return (a.asOf - b.asOf || a.ms - b.ms || Number(b.working) - Number(a.working)) > 0;
+}
+
+/** Write a robot's labor on a build. Each game has a key of its own for it,
+ *  so when two settle the builds before hearing of each other, neither's
+ *  word is lost and the later one counts. This one stands for all it has
+ *  heard of. */
+function putLabor(map: Y.Map<unknown>, w: DisassemblyWork): void {
+  const mine = `${laborKeys(w.roomId, w.dockId)}${map.doc?.clientID}]`;
+  dropLabor(map, w, mine);
+  map.set(mine, w);
+}
+
+function dropLabor(map: Y.Map<unknown>, w: DisassemblyWork, but?: string): void {
+  for (const key of [...map.keys()]) if (key !== but && key.startsWith(laborKeys(w.roomId, w.dockId))) map.delete(key);
 }
 
 /** One build's labor records, by dock. */
@@ -213,6 +250,14 @@ export function builtModules(now = Date.now()): ModuleBuildRecord[] {
  *  them since. */
 export function modulesBuiltHere(): ReadonlySet<string> {
   return indexBuilds(ensureMap()).finished;
+}
+
+/** The modules whose builds in this room are off, by room id: called off, or
+ *  begun at a door where another player's build was first. None from a read
+ *  that stopped short: one may have been finished after all. */
+export function buildsOff(): string[] {
+  const { off, partial } = indexBuilds(ensureMap());
+  return partial ? [] : off;
 }
 
 /** The open build at one of this room's doors, or null. */
@@ -275,12 +320,13 @@ function workedTwice(index: BuildIndex, robots: ReadonlySet<string>): Disassembl
 function tendIn(map: Y.Map<unknown>, robots: ReadonlySet<string>, now: number): void {
   let index = indexBuilds(map);
   if (index.partial) return;
-  for (const b of index.dead) map.delete(buildKey(b.roomId));
-  for (const w of index.labor) {
-    if (!index.builds.some((b) => b.roomId === w.roomId && b.startedAt === w.startedAt)) map.delete(laborKey(w.roomId, w.dockId));
+  for (const b of index.dead) {
+    map.delete(buildKey(b.roomId));
+    if (!index.finished.has(b.roomId)) map.set(offKey(b.roomId), now);
   }
+  for (const w of index.labor) if (!index.builds.some((b) => b.roomId === w.roomId)) dropLabor(map, w);
   const twice = workedTwice(index, robots);
-  for (const w of twice) map.set(laborKey(w.roomId, w.dockId), w);
+  for (const w of twice) putLabor(map, w);
   if (twice.length > 0) index = indexBuilds(map);
   const shares = shareOut(index.stock, index.builds);
   const freeAt = new Map<string, number>();
@@ -289,7 +335,7 @@ function tendIn(map: Y.Map<unknown>, robots: ReadonlySet<string>, now: number): 
     const work = laborOn(index, b);
     const job = laborJob(b, reachOf(b.steps, shares.get(b.roomId) ?? noMaterials()).hours);
     const put = (w: DisassemblyWork) => {
-      map.set(laborKey(b.roomId, w.dockId), w);
+      putLabor(map, w);
       work.set(w.dockId, w);
     };
     const settle = () => {
@@ -392,7 +438,7 @@ function robotsChangedIn(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): void
     if (partial) return;
     for (const w of labor) {
       if (!w.working || !(left.includes(w.dockId) || joined.includes(w.dockId))) continue;
-      map.set(laborKey(w.roomId, w.dockId), leaving.includes(w.dockId) ? stopWork(w, now) : { ...w, working: false });
+      putLabor(map, leaving.includes(w.dockId) ? stopWork(w, now) : { ...w, working: false });
     }
     tendIn(map, robots, now);
   });
@@ -427,9 +473,16 @@ export function startModuleBuild(
 
 /** Call a build off: its materials go back to the room, its labor is lost. */
 export function cancelModuleBuild(roomId: string, now = Date.now()): void {
-  change(now, (map) => {
+  change(now, (map, index) => {
+    if (!index.builds.some((b) => b.roomId === roomId)) return;
     map.delete(buildKey(roomId));
+    map.set(offKey(roomId), now);
   });
+}
+
+/** The player who started it has its connection's parts back. */
+export function buildSettled(roomId: string): void {
+  ensureMap().delete(offKey(roomId));
 }
 
 /** The module is joined to its door: the build is over, and what it took is

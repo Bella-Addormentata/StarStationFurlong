@@ -2,7 +2,8 @@
  * 🏗️ START BUILDING at a door (docking.ts startBuild): the node mints the new
  * module over an await, and the door may be another player's, elsewhere or
  * gone by the answer. Then nothing is started: the connection's parts come
- * back, and the module is forgotten.
+ * back, and the module is forgotten. So they do when the build is off later,
+ * for the player who started it and no other.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,7 +22,7 @@ const game = vi.hoisted(() => {
   };
   g.window = window;
   g.document = { getElementById: () => null };
-  return { store, window };
+  return { store, window, doc: null as Y.Doc | null };
 });
 
 import * as THREE from 'three';
@@ -32,7 +33,8 @@ import { defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
 import { standardSteps } from './moduleBuild';
-import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
+import { dropMint, keepMint } from './mintedModules';
+import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild, tendModuleBuilds } from './moduleBuildDoc';
 import { bindShipDoc, defaultFlight, writeFlightRecord } from './shipDoc';
 import { partsCount } from './stationParts';
 
@@ -47,7 +49,8 @@ describe('START BUILDING at a door', () => {
   /** Press it at the east door with a flex joint staged, `meanwhile` while
    *  the node is at it. */
   const press = async (meanwhile: () => void = () => {}) => {
-    docking.onProvisionModule(async () => {
+    docking.onProvisionModule(async (templateId, _door, placement) => {
+      keepMint('module-a', { templateId, birthWall: placement!.wall, parts: placement!.parts });
       meanwhile();
       return seed('module-a');
     });
@@ -56,7 +59,7 @@ describe('START BUILDING at a door', () => {
   };
 
   beforeEach(() => {
-    const doc = new Y.Doc();
+    const doc = game.doc = new Y.Doc();
     bindShipDoc(doc);
     bindDoorsDoc(doc);
     bindDoorPolicy(doc);
@@ -68,7 +71,10 @@ describe('START BUILDING at a door', () => {
     docking = new DoorDockingPortSystem(new THREE.Group());
     docking.syncDoorGroups(defaultDoorLayoutRecords());
     docking.onOwnerCheck(() => mine);
-    docking.onForgetModule((roomId) => forgotten.push(roomId));
+    docking.onForgetModule((roomId) => {
+      dropMint(roomId);
+      forgotten.push(roomId);
+    });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -97,6 +103,48 @@ describe('START BUILDING at a door', () => {
     startModuleBuild({ roomId: 'module-b', name: 'Casino', doorId: 'north', pairing: { paired: true, connectedRoomAddress: seed('module-b') }, steps: standardSteps() });
     await press(meanwhile);
     expect(said).toEqual([expect.stringMatching(why)]);
+    expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino']);
+    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+  });
+
+  it('has the parts back once it is called off', async () => {
+    await press();
+    docking.cancelBuild('module-a');
+    expect(readRoomBuilds().builds).toEqual([]);
+    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+    docking.settleCalledOff();
+    expect(partsCount('flex')).toBe(1);
+  });
+
+  it('gives them to whoever started it, however many call it off', async () => {
+    await press();
+    const doc = game.doc!;
+    // Another player's game, which never minted the module, and heard of the
+    // CANCEL pressed here only after its own.
+    const theirs = new Y.Doc();
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(doc));
+    const kept = game.store.get('ssf-minted-modules')!;
+    game.store.delete('ssf-minted-modules');
+    bindModuleBuildDoc(theirs);
+    docking.cancelBuild('module-a');
+    expect([readRoomBuilds().builds, partsCount('flex'), forgotten]).toEqual([[], 0, []]);
+    game.store.set('ssf-minted-modules', kept);
+    bindModuleBuildDoc(doc);
+    docking.cancelBuild('module-a');
+    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(theirs));
+    docking.settleCalledOff();
+    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+  });
+
+  it('gives them back when another player began at the door first', async () => {
+    await press();
+    // Theirs, a minute older, comes in now.
+    game.doc!.getMap('moduleBuild').set('build:module-b', {
+      roomId: 'module-b', name: 'Casino', doorId: 'east', pairing: { paired: true, connectedRoomAddress: seed('module-b') }, steps: standardSteps(), startedAt: Date.now() - 60_000,
+    });
+    tendModuleBuilds();
+    docking.settleCalledOff();
     expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino']);
     expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
   });

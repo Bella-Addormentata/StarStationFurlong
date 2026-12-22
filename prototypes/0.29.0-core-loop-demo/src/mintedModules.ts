@@ -8,6 +8,7 @@
  * Never longer: a room emptied by hand later must not be furnished again.
  */
 
+import type { ConnectorSegment } from './adapter';
 import type { DoorWall } from './doorLayoutDoc';
 
 /** What was picked when a module was minted. */
@@ -27,6 +28,9 @@ export interface MintedModule {
   /** ⚓ #163: the module was built at a dock port — its birth door is fitted
    *  with the other half of the docking adapter at first claim. */
   birthPort?: boolean;
+  /** 🏗️ The connection its build started with. Paid for from this player's
+   *  parts, so it is they who get them back if the build is called off. */
+  parts?: ConnectorSegment[];
 }
 
 const KEY = 'ssf-minted-modules'; // [[roomId, MintedModule], …], oldest first
@@ -43,7 +47,8 @@ function isMinted(v: unknown): v is MintedModule {
     && (m.birthWall === undefined || WALLS.includes(m.birthWall))
     && (m.birthLateral === undefined || Number.isFinite(m.birthLateral))
     && (m.birthDoorId === undefined || typeof m.birthDoorId === 'string')
-    && (m.birthPort === undefined || typeof m.birthPort === 'boolean');
+    && (m.birthPort === undefined || typeof m.birthPort === 'boolean')
+    && (m.parts === undefined || Array.isArray(m.parts));
 }
 
 function load(): Map<string, MintedModule> {

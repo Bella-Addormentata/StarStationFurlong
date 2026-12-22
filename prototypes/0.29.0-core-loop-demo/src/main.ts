@@ -363,7 +363,7 @@ import {
 } from "./doorsDoc";
 // ⚓ #163: the two-part docking adapter — dock facts for the transit mirror,
 // and the far room's end of every DOCK / UNDOCK.
-import { dockChain, isDockChain, projectionPoseFromWall } from "./adapter";
+import { dockChain, isDockChain, projectionPoseFromWall, type ConnectorSegment } from "./adapter";
 import { halfAlongWall } from "./doorMatch";
 import { gateAdmits, mirrorMayWrite } from "./dockRules";
 import { initFarDoorWrite, writeFarDock } from "./farDoorWrite";
@@ -2559,13 +2559,15 @@ function tellOwnerOfAsks(): void {
 }
 
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
- *  robots go where there is work, and a finished module is joined to its door
- *  by a player who may build there. Never from a stale replica. */
+ *  robots go where there is work, a finished module is joined to its door by
+ *  a player who may build there, and whoever started one that was called off
+ *  gets its parts back. Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     tendModuleBuilds();
     for (const build of builtModules()) world?.dockingSystem?.joinBuiltModule(build);
+    world?.dockingSystem?.settleCalledOff();
   } catch (err) {
     console.warn("[build] tending the builds failed:", err);
   }
@@ -5755,6 +5757,7 @@ function wireAdapterTransit(): void {
       lateral: number;
       doorId?: string;
       port?: boolean;
+      parts?: ConnectorSegment[];
     },
   ): Promise<string | null> => {
     const bytes = new Uint8Array(3);
@@ -5790,6 +5793,7 @@ function wireAdapterTransit(): void {
       birthLateral: placement?.lateral ?? 0,
       birthDoorId: placement?.doorId,
       birthPort: birthWall !== undefined && placement?.port === true,
+      parts: placement?.parts,
     };
     mintedRoomTemplates.set(roomId, born);
     if (birthWall) keepMint(roomId, born); // it may be days until it is built and entered

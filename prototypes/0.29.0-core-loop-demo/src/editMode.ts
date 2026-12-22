@@ -1103,6 +1103,9 @@ function wallForSideSurface(surface: HullSurface): DoorWall | null {
   return null;
 }
 
+/** 🏗️ Why a door with a module going up at it can't be moved. */
+const BUILD_HOLDS_DOOR = 'A module is being built at this door, so it stays where it is until the module is done.';
+
 // ── Highlight tints ───────────────────────────────────────────────────────────
 
 /** Hover: soft gold emissive wash (docking-terminal palette). */
@@ -2955,7 +2958,7 @@ class RoomEditController {
       return;
     }
     if (doorIsBuilding(doorId)) {
-      showHint('A module is being built at this door, so it stays where it is until the module is done.', 3200);
+      showHint(BUILD_HOLDS_DOOR, 3200);
       return;
     }
     const group = world.dockingSystem?.getDoorGroups().get(doorId);
@@ -3087,6 +3090,12 @@ class RoomEditController {
     // leave. The refusal cannot strand the door either — exit()'s
     // cancelDoorDrag('teardown') re-poses it at its origin lateral.
     if (!this.mayWriteRoomDoc()) return;
+    // 🏗️ Another player began a module at it while it was in hand.
+    if (doorIsBuilding(d.doorId)) {
+      this.cancelDoorDrag('teardown');
+      showHint(BUILD_HOLDS_DOOR, 3200);
+      return;
+    }
 
     const verdict = validateDoorPlacement(d.wall, d.candidateLateral, d.doorId);
     if (!verdict.ok) {
