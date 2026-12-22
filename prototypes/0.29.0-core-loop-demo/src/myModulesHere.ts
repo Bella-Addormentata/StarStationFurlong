@@ -99,6 +99,11 @@ export function copyIsCurrent(doc: Y.Doc, listed: ReturnType<typeof myModule>): 
 
 // ── What the list says, here ────────────────────────────────────────────────
 
+/** Is it theirs, with a way in, and was it not by the list until now? */
+export function becameTheirs(module: MyModule, before: MyModule | null): boolean {
+  return module.is === 'own' && module.key !== undefined && (before?.is !== 'own' || before.key === undefined);
+}
+
 /** The way into a module of the list, as a pass. */
 export function listedPass({ roomId, key, nodes = [] }: MyModule): HomePass | null {
   return key ? { v: 2, roomId, roomKeyB64: key, memberHints: nodes.map((irohNodeId) => ({ irohNodeId })) } : null;
@@ -125,8 +130,8 @@ export function withListedRoutes(boot: RoomBootstrap, now: number): RoomBootstra
 export interface LearnDeps {
   /** Nobody has to furnish the module any more. */
   forgetMinted(roomId: string): void;
-  /** The way into the module goes into MY ROOMS; `first`: the list had none
-   *  until now. False where there is no way in. */
+  /** The way into the module goes into MY ROOMS; `first`: it became theirs
+   *  just now ({@link becameTheirs}). False where there is no way in. */
   file(module: MyModule, first: boolean): boolean;
 }
 
@@ -160,7 +165,7 @@ export function learnModules(news: readonly ModuleNews[], { forgetMinted, file }
         lastSeen: module.at,
         pub,
       });
-      if (file(module, before?.is !== 'own' || !before.key) && isNew) arrived.push(name);
+      if (file(module, becameTheirs(module, before)) && isNew) arrived.push(name);
     }
   }
   return arrived;

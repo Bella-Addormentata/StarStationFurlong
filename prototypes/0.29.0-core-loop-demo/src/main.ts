@@ -484,6 +484,7 @@ import {
 import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
 import { arrivedLine, myModule, sayOfModule, type MyModule } from "./myModules";
 import {
+  becameTheirs,
   copyIsCurrent,
   giveUp,
   learnModules,
@@ -5737,7 +5738,12 @@ async function listRoomHere(): Promise<void> {
 }
 
 function listModule(module: Omit<MyModule, "at">): void {
-  if (sayOfModule(getIdentityPub(), module, Date.now())) moduleExchange.soon();
+  const pub = getIdentityPub();
+  const before = myModule(pub, module.roomId, Date.now());
+  if (!sayOfModule(pub, module, Date.now())) return;
+  moduleExchange.soon();
+  const now = myModule(pub, module.roomId, Date.now());
+  if (now && becameTheirs(now, before)) fileModule(now, true);
 }
 
 /** A module of the player's is theirs no longer; `by`, where its room says so. */
@@ -5752,9 +5758,9 @@ function forgetMinted(roomId: string): void {
   dropMint(roomId);
 }
 
-/** The way into a module of the list goes into MY ROOMS, once: a pass the player
- *  removes there stays removed. One that is there learns of the computers that
- *  keep the module since. */
+/** The way into a module of the list goes into MY ROOMS when it becomes theirs:
+ *  a pass the player removes there stays removed. One that is there learns of
+ *  the computers that keep the module since. */
 function fileModule(module: MyModule, first: boolean): boolean {
   const pass = listedPass(module);
   if (!pass) return false;

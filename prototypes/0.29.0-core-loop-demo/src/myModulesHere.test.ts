@@ -25,7 +25,7 @@ const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { dropMint, keepMint, keptMint } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
-const { copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, withListedRoutes } =
+const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, withListedRoutes } =
   await import('./myModulesHere');
 const { collectMemberHints } = await import('./network/roomCap');
 const { dismantleInAtlas } = await import('./stationAtlas');
@@ -320,6 +320,18 @@ describe('the modules in the game (main.ts)', () => {
     expect(main.match(/syncDeedsLedgerFromCurrentRoom\(true\)/g)).toHaveLength(3);
     // No observer hands its event over as `doneHere`.
     expect(main).not.toMatch(/\(syncDeedsLedgerFromCurrentRoom\)|, syncDeedsLedgerFromCurrentRoom[,)]/);
+  });
+
+  it('puts a module into MY ROOMS as it becomes theirs, here as on their other computers, and once', () => {
+    const [building, theirs, keyless] = [own('den', { is: 'building' }), own('den'), own('den', { key: undefined })];
+    expect([null, building, keyless, { ...theirs, is: 'gone' as const }].map((before) => becameTheirs(theirs, before))).toEqual([true, true, true, true]);
+    expect([becameTheirs(theirs, theirs), becameTheirs(keyless, null), becameTheirs(building, null)]).toEqual([false, false, false]);
+    // Walked into first on this computer, or handed over to them in here: no pass
+    // leads to it yet, and the node that made it is another one's.
+    const list = bodyOf('function listModule(');
+    expect(list.indexOf('const before = myModule(')).toBeLessThan(list.indexOf('sayOfModule('));
+    expect(list).toContain('if (now && becameTheirs(now, before)) fileModule(now, true);');
+    expect(bodyOf('function fileInMyRooms(')).toContain('!roomHostedHere(roomId) && passSeed(roomId) === null');
   });
 
   it('puts a module on the list as its robots begin, with what was picked for it and the way in', () => {
