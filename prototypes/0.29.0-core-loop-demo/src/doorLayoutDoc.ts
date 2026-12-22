@@ -29,7 +29,8 @@
 
 import * as Y from 'yjs';
 import { findDoor } from './doors';
-import { doorSlideDelta } from './floorPlanDoc';
+import { doorSlideDelta, placeNow, withMeasure } from './floorPlanDoc';
+import { movedDoor } from './roomShift';
 
 /**
  * 🧭 AXIS WALL LABELS (owner ruling 2026-08-09): the room's four sides named by
@@ -202,7 +203,7 @@ export function doorPlaceIn(doc: Y.Doc, id: string): { wall: DoorWall; lateral: 
   if (!isDoorLayoutRecord(rec) || rec.id !== id) return null;
   if (id in LEGACY_ID_WALL && (!rec.placed || doc.getMap('floorPlan').has(`door:${id}`))) return null;
   const wall = normalizeWall(rec.wall);
-  return wall ? { wall, lateral: Math.round(rec.lateral) } : null;
+  return wall ? { wall, lateral: Math.round(placeNow(doc, { ...rec, wall }, movedDoor).lateral) } : null;
 }
 
 /**
@@ -378,17 +379,13 @@ export function readAllDoorLayout(): Map<string, DoorLayoutRecord> {
   if (!docAlive()) return out;
   for (const [id, value] of doorLayoutMap!.entries()) {
     if (isDoorLayoutRecord(value) && value.id === id) {
+      // 🧭 Stored walls may still speak compass — normalize to axis labels
+      // at the read boundary, like every other legacy value.
+      const place = placeNow(boundDoc!, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
       // 🚪 withCompatSlot LAST: it substitutes the retired layout table's wall
       // and lateral for an un-migrated cardinal, and those are already on-grid,
       // so it must not be rounded back through the #91 normalization above.
-      const norm = withCompatSlot({
-        ...value,
-        // 🧭 Stored walls may still speak compass — normalize to axis labels
-        // at the read boundary, like every other legacy value.
-        wall: normalizeWall(value.wall) ?? value.wall,
-        size: 'large',
-        lateral: Math.round(value.lateral),
-      });
+      const norm = withCompatSlot({ ...place, size: 'large', lateral: Math.round(place.lateral) });
       // 🚪 #18 THE FOLD: the retired floorPlan slide store's residue joins the
       // record's lateral HERE, once, at the read boundary — after the compat
       // shim, whose substituted slot the old pose path also added the slide on
@@ -543,7 +540,7 @@ export function doorsIn(doc: Y.Doc): Array<{ doorId: string; wall?: DoorWall; la
 export function writeDoorLayout(rec: DoorLayoutRecord): void {
   if (!docAlive()) return;
   boundDoc!.transact(() => {
-    doorLayoutMap!.set(rec.id, rec);
+    doorLayoutMap!.set(rec.id, withMeasure(boundDoc!, rec));
   });
 }
 
@@ -622,7 +619,7 @@ export function seedDoorLayoutSingle(
     // 🚪 One transaction: the marker and the door land together, so no joiner
     // can see an authoritative-but-empty room that is really a one-door module.
     doorLayoutMap!.set(META_KEY, { v: 1 });
-    doorLayoutMap!.set(id, {
+    writeDoorLayout({
       id,
       wall,
       // 🧭 The owner PICKED this spot in the provision placement editor —
@@ -655,7 +652,7 @@ export function seedDoorLayoutCentred(): void {
   boundDoc!.transact(() => {
     doorLayoutMap!.set(META_KEY, { v: 1 });
     for (const [id, wall] of Object.entries(LEGACY_ID_WALL)) {
-      doorLayoutMap!.set(id, {
+      writeDoorLayout({
         id,
         wall,
         lateral: 0,
@@ -688,7 +685,7 @@ export function seedDoorLayoutDefaults(): void {
       // room being seeded does not move a single door — then flag it
       // authoritative so the compat shim leaves it alone forever after.
       const slot = migratedCardinalSlot(id);
-      doorLayoutMap!.set(id, {
+      writeDoorLayout({
         id,
         wall: slot.wall,
         lateral: slot.lateral,

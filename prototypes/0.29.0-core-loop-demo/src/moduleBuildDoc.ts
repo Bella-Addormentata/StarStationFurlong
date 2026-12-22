@@ -9,8 +9,10 @@
  *  - `off:<roomId>`    since when a new module's build is off, until the
  *    player who started it has had its connection's parts back (docking.ts
  *    settleCalledOff);
- *  - `done:<roomId>#n` what the n-th job to end on a module took out of the
- *    materials, and what it put back in;
+ *  - `done:<roomId>#n` what the n-th job to end on a module at a door took out
+ *    of the materials, and what it put back in;
+ *  - `done:<roomId>`   the same for this room's own length, all its changes in
+ *    one account;
  *  - `stock:<player>`  the materials one player ever put in;
  *  - `labor:[roomId, dockId, game]`  one robot's labor on one job, as that
  *    game last settled it (putLabor; labor.ts has the record).
@@ -35,8 +37,9 @@ import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, atDoor, billOf, byAge, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, jobIdOf, laborJob, noMaterials,
-  reachOf, readBuild, shareOut, totalHours, type DoorBuild, type LengthBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
+  MAX_MATERIAL, addMaterialsTo, atDoor, billOf, byAge, eachKind, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, jobIdOf, laborJob,
+  noMaterials, reachOf, readBuild, shareOut, totalHours, type DoorBuild, type LengthBuild, type Materials, type ModuleBuild,
+  type ModuleBuildRecord,
 } from './moduleBuild';
 import { endWallsOf, lengthOf, lengthened } from './moduleSize';
 import { configWorksOn, robotDockPlaced, robotsWorkingOn } from './robotDoc';
@@ -54,6 +57,12 @@ const offKey = (roomId: string) => `off:${roomId}`;
 /** By the module and how many jobs on it came before, never by the job's own
  *  id: two players who each did it before hearing of the other did one job. */
 const doneKey = (roomId: string, nth: number) => `done:${roomId}#${nth}`;
+/** Two players can each change a room's length a different number of times
+ *  before they hear of each other, and the size one of them came to is the one
+ *  that stays. This is only ever written together with the size
+ *  (moduleLengthDoc.ts endLengthJob), so the same player's stays of both: what
+ *  has been paid is what the module there is took. */
+const lengthKey = (roomId: string) => `done:${roomId}`;
 /** What every key of a robot's labor on a build begins with. */
 const laborKeys = (roomId: string, dockId: string) => `labor:${JSON.stringify([roomId, dockId]).slice(0, -1)},`;
 
@@ -114,6 +123,18 @@ interface DoneJob {
 function isDoneJob(v: unknown): v is DoneJob {
   const d = v as Partial<DoneJob> | null | undefined;
   return isStr(d?.job, 2 * MAX_ID) && isMaterials(d.used) && isMaterials(d.back);
+}
+
+/** A job added to an account: what was taken once and given back since is
+ *  neither. */
+function added(account: DoneJob, last: DoneJob): DoneJob {
+  const used = addMaterialsTo(account.used, last.used);
+  const back = addMaterialsTo(account.back, last.back);
+  return {
+    job: last.job,
+    used: eachKind((k) => Math.max(0, used[k] - back[k])),
+    back: eachKind((k) => Math.max(0, back[k] - used[k])),
+  };
 }
 
 /** Shape guard for a stored job (peer writes); its connection is bounded
@@ -561,10 +582,15 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
   change(now, (map, index) => {
     const b = index.builds.find((x) => jobIdOf(x) === job);
     if (!b) return;
-    let nth = 0;
-    while (map.has(doneKey(b.roomId, nth))) nth++;
     const done: DoneJob = { job, used: billOf(b.steps), back: back ?? b.back ?? noMaterials() };
-    map.set(doneKey(b.roomId, nth), done);
+    if (atDoor(b)) {
+      let nth = 0;
+      while (map.has(doneKey(b.roomId, nth))) nth++;
+      map.set(doneKey(b.roomId, nth), done);
+    } else {
+      const account = map.get(lengthKey(b.roomId));
+      map.set(lengthKey(b.roomId), isDoneJob(account) ? added(account, done) : done);
+    }
     map.delete(buildKey(job));
   });
 }

@@ -26,7 +26,7 @@ import { ROT_WALL, isExteriorItem } from './hull';
 import { lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
-import { movedBy, movedSpot } from './roomShift';
+import { movedDoor, movedScript, movedSpot, movedWindow } from './roomShift';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
 
 type Spot = { x: number; z: number };
@@ -73,12 +73,14 @@ const AGAINST = 0.6;
 const HUNG_NEAR = 1.05;
 
 /** Does a piece belong to the end cap: does it hang on that wall, inside or
- *  out, or stand against it? What is sunk in the floor stays with the floor. */
+ *  out, or stand against it? What is sunk in the floor stays with the floor.
+ *  What was put past the wall, by someone who had not heard that the module is
+ *  shorter now, stays too: a ring put in there has it inside again. */
 function onCap(id: string, f: FurnitureRecord, end: DoorWall, dims: RoomDims): boolean {
   if (isExteriorItem(itemOf(id, f), moduleHalves(dims))) return ROT_WALL[f.rot] === end;
   if (isWallMounted(f.kind)) return wallOfMountRot(f.rot) === end;
   if (isFloorCutKind(f.kind)) return false;
-  return (lengthOf(dims) * TILE_SIZE) / 2 - outermost(f, end) <= (boxOf(f) ? AGAINST : HUNG_NEAR);
+  return Math.abs((lengthOf(dims) * TILE_SIZE) / 2 - outermost(f, end)) <= (boxOf(f) ? AGAINST : HUNG_NEAR);
 }
 
 /** How far a piece reaches toward an end of the room, from the middle. */
@@ -95,7 +97,6 @@ const mapped = <T>(of: ReadonlyMap<string, T>, as: (v: T, id: string) => T): Map
 export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): ChangedRoom {
   const middle = newMiddle(room.dims, end, to);
   const shift = movedSpot({ x: 0, z: 0 }, { x: -middle.x, z: -middle.z });
-  const by = shift.x + shift.z; // along the module: one of them is 0
   const withCap = new Set([...room.furniture].filter(([id, f]) => onCap(id, f, end, room.dims)).map(([id]) => id));
   const half = moduleHalves(to);
   const cupolas = cupolaPlans(half, room.cupolas);
@@ -108,10 +109,10 @@ export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): Chang
       cupolas: room.cupolas,
       furniture: mapped(room.furniture, (f, id) => movedSpot(f, withCap.has(id) ? middle : shift)),
       // A door on an end wall goes with its wall, and stays where it is on it.
-      doors: mapped(room.doors, (d) => (d.wall[0] === end[0] ? d : { ...d, lateral: movedBy(d.lateral, by) })),
-      windows: mapped(room.windows, (w) => ({ ...w, along: movedBy(w.along, by) })),
+      doors: mapped(room.doors, (d) => movedDoor(d, shift)),
+      windows: mapped(room.windows, (w) => movedWindow(w, shift)),
       robots: mapped(room.robots, (r) => (!r.script ? r : {
-        ...r, script: r.script.map((step) => (step.kind !== 'goto' ? step : { ...step, ...onFloor(movedSpot(step, shift)) })),
+        ...r, script: movedScript(r.script, shift).map((step) => (step.kind === 'goto' ? { ...step, ...onFloor(step) } : step)),
       })),
     },
   };

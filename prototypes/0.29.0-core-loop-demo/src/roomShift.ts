@@ -9,6 +9,8 @@
 
 import { Vector3 } from 'three';
 import type { DeviceTarget } from './devices';
+import type { DoorWall } from './doorLayoutDoc';
+import type { RobotStep } from './robotDoc';
 import type { Seat } from './seats';
 
 export type RoomShift = { x: number; z: number };
@@ -20,6 +22,18 @@ export const movedBy = (v: number, by: number): number => Math.round((v + by) * 
 /** Anything with a place in the room; the rest of it stays. */
 export const movedSpot = <T extends { x: number; z: number }>(at: T, by: RoomShift): T =>
   ({ ...at, x: movedBy(at.x, by.x), z: movedBy(at.z, by.z) });
+
+/** A door: it keeps its wall, and moves along it. */
+export const movedDoor = <T extends { wall: DoorWall; lateral: number }>(door: T, by: RoomShift): T =>
+  ({ ...door, lateral: movedBy(door.lateral, door.wall[0] === 'x' ? by.z : by.x) });
+
+/** A window is placed along the module, and only that way does the measure
+ *  of a room ever move. */
+export const movedWindow = <T extends { along: number }>(window: T, by: RoomShift): T => ({ ...window, along: movedBy(window.along, by.x + by.z) });
+
+/** The places a robot's script walks to. */
+export const movedScript = (script: readonly RobotStep[], by: RoomShift): RobotStep[] =>
+  script.map((step) => (step.kind === 'goto' ? movedSpot(step, by) : step));
 
 const movedPoint = (at: Vector3, by: RoomShift): Vector3 => new Vector3(at.x + by.x, at.y, at.z + by.z);
 

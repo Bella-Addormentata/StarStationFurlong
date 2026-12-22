@@ -5,17 +5,19 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { bindDoorLayoutDoc, defaultDoorLayoutRecords, readAllDoorLayout, writeDoorLayout } from './doorLayoutDoc';
+import { bindDoorLayoutDoc, defaultDoorLayoutRecords, doorPlaceIn, readAllDoorLayout, writeDoorLabel, writeDoorLayout } from './doorLayoutDoc';
 import { setDoorRecords } from './doorLayout';
 import { bindDoorPolicy, gateAccessIn, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
-import { DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, takeRoomShift, writeCupolaWall, writeRoomDims } from './floorPlanDoc';
+import {
+  DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, takeRoomShift, writeCupolaWall, writeRoomDims, type RoomDims,
+} from './floorPlanDoc';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
-import type { LengthBuild } from './moduleBuild';
-import { bindModuleBuildDoc, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild } from './moduleBuildDoc';
+import { addMaterialsTo, eachKind, noMaterials, type LengthBuild } from './moduleBuild';
+import { addMaterials, bindModuleBuildDoc, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild } from './moduleBuildDoc';
 import { atItsLongest, changedModule, endLengthJob, endName, lengthBlocker, likelyEnd, startLengthJob, stillThatSize } from './moduleLengthDoc';
-import { buildSteps, lengthSteps, ringsBill } from './moduleSize';
+import { buildSteps, lengthOf, lengthSteps, ringsBill } from './moduleSize';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
 import { harvestIntoAtlas } from './stationAtlas';
 import { bindWindowLayoutDoc, readAllWindowLayout, writeWindowLayout } from './windowLayoutDoc';
@@ -59,6 +61,18 @@ function worked(): LengthBuild {
   const job = lengthBuild()!;
   expect(job.state).toBe('built');
   return job.record;
+}
+
+/** The whole of it, start to end. */
+function changed(end: 'y+' | 'y-', to: RoomDims): void {
+  expect(startLengthJob('hub', end, to)).toBeNull();
+  expect(endLengthJob('hub', worked())).toBeNull();
+}
+
+/** Two games that each went on alone hear of each other. */
+function meet(a: Y.Doc, b: Y.Doc): void {
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
 }
 
 let doc: Y.Doc;
@@ -185,6 +199,72 @@ describe('a module made shorter', () => {
     expect(stillThatSize(record)).toBe(true);
     writeRoomDims(2, 4);
     expect(stillThatSize(record)).toBe(false);
+  });
+});
+
+describe('two games that change the room before hearing of each other', () => {
+  // Yjs keeps the word of the higher client id.
+  it.each([[1, 2], [2, 1]])('are left with what the size that stays has cost (clients %i and %i)', (here, there) => {
+    const plenty = eachKind(() => 100);
+    addMaterials(plenty);
+    const far = copyOf(doc);
+    [doc.clientID, far.clientID] = [here, there];
+    changed('y+', LONG);
+    changed('y+', DEFAULT_DIMS);
+    bind(far);
+    changed('y+', LONG);
+    meet(doc, far);
+    for (const d of [doc, far]) {
+      bind(d);
+      expect(readRoomDims()).toEqual(here > there ? DEFAULT_DIMS : LONG);
+      const paid = lengthOf(readRoomDims()) > 2 ? ringsBill(DEFAULT_DIMS, LONG) : noMaterials();
+      expect(addMaterialsTo(readRoomBuilds().stock, paid)).toEqual(plenty);
+    }
+  });
+
+  it.each([[1, 2], [2, 1]])('find what the other one placed where it was placed (clients %i and %i)', (here, there) => {
+    writeRoomDims(LONG.cols, LONG.rows);
+    table('comes', 3.5, 8.5);
+    writeDoorLayout({ id: 'side', wall: 'x+', lateral: 0, placed: true });
+    const far = copyOf(doc);
+    [doc.clientID, far.clientID] = [here, there];
+    changed('y+', DEFAULT_DIMS); // what stays stands 3 m further along now
+    bind(far);
+    table('new', -2.5, -7.5);
+    table('stays', 1.5, 0.5); // moved over by a metre
+    writeDoorLabel('side', 'POOL');
+    writeDoorLayout({ id: 'long', wall: 'x-', lateral: -6, placed: true });
+    writeDoorLayout({ id: 'end', wall: 'y-', lateral: 2, placed: true });
+    writeWindowLayout({ id: 'w', surface: 'wall-pos', along: -4, across: 2, w: 3, h: 1.8, r: 0.4 });
+    writeRobotConfig('dock', { routine: 'custom', script: [{ kind: 'goto', x: 1, z: -5 }, { kind: 'wait', secs: 2 }] });
+    meet(doc, far);
+    for (const d of [doc, far]) {
+      bind(d);
+      expect(readRoomDims()).toEqual(DEFAULT_DIMS);
+      expect(readAllFurniture().get('new')).toEqual({ kind: 'lamp-table', x: -2.5, z: -4.5, rot: 0, movable: true });
+      // Both wrote this one, and one of them is heard: in the same measure.
+      expect(at('stays')).toEqual([here > there ? 0.5 : 1.5, 3.5]);
+      expect(['side', 'long', 'end'].map((id) => doorPlaceIn(d, id)!.lateral)).toEqual([3, -3, 2]);
+      expect(['side', 'long', 'end'].map((id) => readAllDoorLayout().get(id)!.lateral)).toEqual([3, -3, 2]);
+      expect(readAllWindowLayout().get('w')!.along).toBe(-1);
+      expect(readRobotConfig('dock')).toEqual({ routine: 'custom', script: [{ kind: 'goto', x: 1, z: -2 }, { kind: 'wait', secs: 2 }] });
+    }
+  });
+
+  it('take a record that says nothing of its measure as it stands', () => {
+    changed('y+', LONG);
+    // An older version of the game writes these, and it reads the room as it is.
+    const old = { kind: 'lamp-table', x: 1.5, z: -7.5, rot: 0, movable: true };
+    doc.getMap('furniture').set('old', old);
+    doc.getMap('furniture').set('odd', { ...old, measure: { x: 0, z: '3' } });
+    expect([readAllFurniture().get('old'), readAllFurniture().get('odd')]).toEqual([old, old]);
+    // So does this one, while it waits for the room's state.
+    const early = new Y.Doc();
+    bindFloorPlan(early);
+    bindFurnitureDoc(early);
+    table('early', 1.5, -7.5);
+    meet(doc, early);
+    expect(at('early')).toEqual([1.5, -7.5]);
   });
 });
 

@@ -14,7 +14,9 @@
  */
 
 import * as Y from 'yjs';
+import { placeNow, withMeasure } from './floorPlanDoc';
 import { placedFurnitureIn } from './furnitureDoc';
+import { movedScript } from './roomShift';
 
 /** 🚀 'pilot' (robot pilot routes, design §2a): the Ship pilot routine. It holds
  *  no route: it makes the dock's robot ELIGIBLE to be named the ship's robot
@@ -173,12 +175,16 @@ export function robotsWorkingOn(doc: Y.Doc, routine: RobotRoutine): Set<string> 
 
 /** The dock's configured routine, or null if never programmed (defaults apply). */
 export function readRobotConfig(dockId: string): RobotConfig | null {
-  return asRobotConfig(ensureMap().get(`cfg:${dockId}`));
+  const map = ensureMap();
+  const config = asRobotConfig(map.get(`cfg:${dockId}`));
+  if (!config?.script) return config;
+  return placeNow(map.doc!, config, (c, by) => ({ ...c, script: movedScript(c.script!, by) }));
 }
 
 /** Owner-only in practice (the programming UI gates on canEditRoom). */
 export function writeRobotConfig(dockId: string, config: RobotConfig): void {
-  ensureMap().set(`cfg:${dockId}`, config);
+  const map = ensureMap();
+  map.set(`cfg:${dockId}`, config.script ? withMeasure(map.doc!, config) : config);
 }
 
 /** Drop a dock's config (its dock was removed). */

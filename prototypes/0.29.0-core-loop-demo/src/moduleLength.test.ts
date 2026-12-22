@@ -116,6 +116,12 @@ describe('where everything comes to', () => {
     }
   });
 
+  it('has a piece left past the end inside again when it grows there', () => {
+    const { room: next, withCap } = withLength(room(SQUARE, { furniture: { left: piece('lamp-table', 3.5, 7.5) } }), 'y+', LONG);
+    expect(withCap.size).toBe(0);
+    expect(next.furniture.get('left')).toMatchObject({ x: 3.5, z: 4.5 });
+  });
+
   it('a pool stays in its floor, however near the end', () => {
     const { withCap } = withLength(room(LONG, { furniture: { pool: piece('lazy-pool', 0, 6) } }), 'y+', LONGER);
     expect(withCap.size).toBe(0);

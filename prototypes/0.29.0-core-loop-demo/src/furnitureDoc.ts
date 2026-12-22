@@ -20,8 +20,10 @@
  */
 
 import * as Y from 'yjs';
+import { placeNow, withMeasure } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
+import { movedSpot } from './roomShift';
 
 /** Serializable placement — one per furniture item id. Plain JSON (no nested
  *  Y types), the same discipline as the players/games maps. */
@@ -181,8 +183,9 @@ export function readAllFurniture(): Map<string, FurnitureRecord> {
   if (!docAlive()) return out;
   for (const [id, value] of furnitureMap!.entries()) {
     if (isFurnitureRecord(value)) {
+      const place = placeNow(boundDoc!, value, movedSpot);
       const override = MOVABLE_KIND_OVERRIDE[value.kind];
-      out.set(id, override === undefined ? value : { ...value, movable: override });
+      out.set(id, override === undefined ? place : { ...place, movable: override });
     }
   }
   return out;
@@ -193,7 +196,7 @@ export function readAllFurniture(): Map<string, FurnitureRecord> {
  *  room doc (robotDoc's crews) sees the layout of that same moment. */
 export function placedFurnitureIn(doc: Y.Doc, id: string): FurnitureRecord | null {
   const value = doc.getMap('furniture').get(id);
-  return isFurnitureRecord(value) ? value : null;
+  return isFurnitureRecord(value) ? placeNow(doc, value, movedSpot) : null;
 }
 
 /** Number of entries currently in the map (0 ⇒ unseeded — keep local defaults). */
@@ -206,7 +209,7 @@ function toRecord(item: FurnitureItem): FurnitureRecord {
     kind: item.kind, x: item.pos.x, z: item.pos.z, rot: item.rot, movable: item.movable,
   };
   if (item.mountParent !== undefined) rec.mountParent = item.mountParent;
-  return rec;
+  return withMeasure(boundDoc!, rec);
 }
 
 /** Publish one item's placement (spawn / move). Owner-only in practice. */

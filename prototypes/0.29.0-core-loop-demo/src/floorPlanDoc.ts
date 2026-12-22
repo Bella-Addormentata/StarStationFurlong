@@ -23,6 +23,7 @@
 
 import * as Y from 'yjs';
 import type { DoorId } from './doors';
+import type { RoomShift } from './roomShift';
 import {
   CUPOLA_WALLS,
   cupolaPlans,
@@ -79,7 +80,7 @@ let listedDims: RoomDims | null = null;
 /** The bound room's state has arrived (roomPlanArrived). */
 let planArrived = false;
 /** How far the room's measure had moved when this page last looked (takeRoomShift). */
-let shiftSeen = { x: 0, z: 0 };
+let shiftSeen: RoomShift = { x: 0, z: 0 };
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -527,14 +528,42 @@ export function writeRoomDims(cols: number, rows: number): void {
 // in the room gets new numbers in the same transaction (moduleLengthDoc.ts).
 // `floorPlan.moved → { x, z }` is the sum of all of that so far: a game with
 // the room on its screen tells by it that nothing was moved about.
+//
+// Whoever has not heard of the last change still puts things down by the old
+// numbers. So the record of a place keeps the sum it goes by (`measure`), and
+// is read as much further on as the sum has grown since. One that keeps none,
+// an older game's, stands as it is.
 
 const MAX_MOVED = 1e6;
 
-function readMoved(): { x: number; z: number } {
-  const raw = docAlive() ? (planMap!.get('moved') as Partial<{ x: number; z: number }> | undefined) : undefined;
-  const { x, z } = raw ?? {};
-  const sane = [x, z].every((v) => typeof v === 'number' && Math.abs(v) <= MAX_MOVED);
-  return sane ? { x: x!, z: z! } : { x: 0, z: 0 };
+function asShift(raw: unknown): RoomShift | null {
+  const { x, z } = (raw ?? {}) as Partial<RoomShift>;
+  return [x, z].every((v) => typeof v === 'number' && Math.abs(v) <= MAX_MOVED) ? { x: x!, z: z! } : null;
+}
+
+/** How far the measure of the room of `doc` has moved so far. */
+function movedIn(doc: Y.Doc): RoomShift {
+  return asShift(doc.getMap('floorPlan').get('moved')) ?? { x: 0, z: 0 };
+}
+
+const readMoved = (): RoomShift => (docAlive() ? movedIn(boundDoc!) : { x: 0, z: 0 });
+
+/** The record of a place in the room of `doc`, as the doc is to keep it. A
+ *  game that waits for the room's state can't tell its measure yet. */
+export function withMeasure<T extends object>(doc: Y.Doc, place: T): T & { measure?: RoomShift } {
+  return doc === boundDoc && !planArrived ? place : { ...place, measure: movedIn(doc) };
+}
+
+/** The record of a place that the room of `doc` keeps, in the numbers the room
+ *  has now. `move`: how a place of its kind moves along (roomShift.ts). */
+export function placeNow<T extends object>(doc: Y.Doc, kept: T, move: (place: T, by: RoomShift) => T): T {
+  const { measure, ...rest } = kept as T & { measure?: unknown };
+  const place = rest as unknown as T;
+  const then = asShift(measure);
+  if (!then) return place;
+  const now = movedIn(doc);
+  const by = { x: now.x - then.x, z: now.z - then.z };
+  return by.x === 0 && by.z === 0 ? place : move(place, by);
 }
 
 /** Where along `wall` a door of this room, now at `lateral`, was before the
@@ -548,7 +577,7 @@ export function lateralBefore(wall: 'x+' | 'x-' | 'y+' | 'y-', lateral: number):
 /** Give the room another length: its size, and by how much what stays where it
  *  is moves in the room's measure. First of all that is written, so whoever
  *  hears of the rest measures it in the new room. */
-export function writeRoomLength({ cols, rows }: RoomDims, by: { x: number; z: number }): void {
+export function writeRoomLength({ cols, rows }: RoomDims, by: RoomShift): void {
   if (!docAlive()) return;
   const was = readMoved();
   boundDoc!.transact(() => {
@@ -562,7 +591,7 @@ export function writeRoomLength({ cols, rows }: RoomDims, by: { x: number; z: nu
  *  asks first has it. What a room's state says as it arrives is how it is, and
  *  no change. The room's new size counts from here on, whichever of its maps
  *  the page hears of first. */
-export function takeRoomShift(): { x: number; z: number } | null {
+export function takeRoomShift(): RoomShift | null {
   const now = readMoved();
   const by = { x: now.x - shiftSeen.x, z: now.z - shiftSeen.z };
   if (by.x === 0 && by.z === 0) return null;
