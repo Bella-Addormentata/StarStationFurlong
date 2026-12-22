@@ -92,6 +92,7 @@ import {
   verifyIdentity,
   exportRecoveryKey,
   importRecoveryKey,
+  previewRecoveryKey,
   ysyncSigner,
   hasStoredIdentity,
   enableFastStrictChecks,
@@ -11732,7 +11733,8 @@ function setupContactsApp(): void {
     );
   });
 
-  // Recovery: reveal export / restore (destructive — swaps your identity).
+  // Recovery: reveal export / restore (destructive — swaps your identity, so
+  // it says whose key was pasted and asks first, #79).
   document
     .getElementById("contacts-export-btn")
     ?.addEventListener("click", () => {
@@ -11747,40 +11749,73 @@ function setupContactsApp(): void {
         "Recovery key revealed — store it somewhere only you control.",
       );
     });
-  document
-    .getElementById("contacts-import-key-btn")
-    ?.addEventListener("click", () => {
-      const inp = document.getElementById(
-        "contacts-recovery-in",
-      ) as HTMLInputElement | null;
-      const raw = inp?.value.trim();
-      if (!raw) {
-        setContactsFeedback("Paste a recovery key to restore.");
-        return;
-      }
-      const newPub = (window as any).__ssfIdentity.importRecoveryKey(raw);
-      if (!newPub) {
-        setContactsFeedback("That is not a valid recovery key.");
-        return;
-      }
-      if (inp) inp.value = "";
-      // The old identity's DM rooms are derived from the OLD pubkey pair and would
-      // sign/verify-mismatch under the new key — tear them down (review LOW).
-      closeDmOverlay();
-      void closeAllDms();
-      // Chat room records are signed by the old key too.
-      void closeAllChatRooms();
-      // 📞 So are call records, and the inbox is the old key's.
-      {
-        const calls = getCalls();
-        void calls?.stop().then(() => calls.start());
-      }
-      // Re-assert the restored identity into the current room's player entry.
-      updateLocalPlayerEntry();
-      refreshIdentityKeyRow();
-      refreshContactsApp();
-      setContactsFeedback("Identity restored. Your key fingerprint updated.");
-    });
+  const restoreIn = document.getElementById(
+    "contacts-recovery-in",
+  ) as HTMLInputElement | null;
+  const restoreBtn = document.getElementById("contacts-import-key-btn");
+  const restoreAsk = document.getElementById("contacts-restore-ask");
+  const restoreYes = document.getElementById("contacts-restore-yes");
+  const restoreNo = document.getElementById("contacts-restore-no");
+  /** The pasted key while the question about it is open, off the screen. */
+  let askedKey: string | null = null;
+  const showRestoreAsk = (key: string | null) => {
+    askedKey = key;
+    if (restoreAsk) restoreAsk.hidden = key === null;
+    for (const el of [restoreIn, restoreBtn]) if (el) el.hidden = key !== null;
+  };
+  restoreBtn?.addEventListener("click", () => {
+    const raw = restoreIn?.value.trim();
+    if (!raw) {
+      setContactsFeedback("Paste a recovery key to restore.");
+      return;
+    }
+    const who = previewRecoveryKey(raw);
+    if (!who) {
+      setContactsFeedback("That is not a valid recovery key.");
+      return;
+    }
+    if (restoreIn) restoreIn.value = "";
+    if (who.pub === getIdentityPub()) {
+      setContactsFeedback("That is your own key. You are this player already.");
+      return;
+    }
+    const text = document.getElementById("contacts-restore-text");
+    if (text) {
+      text.textContent =
+        `This is the key of player 🔑 ${who.fingerprint}. Restoring it replaces you, ` +
+        `🔑 ${getIdentityFingerprint()}, on this computer. If you have not saved your ` +
+        `own recovery key, you can't come back.`;
+    }
+    if (restoreYes) restoreYes.textContent = `Yes, become ${who.fingerprint}`;
+    setContactsFeedback("");
+    showRestoreAsk(raw);
+    restoreNo?.focus();
+  });
+  restoreNo?.addEventListener("click", () => {
+    showRestoreAsk(null);
+    setContactsFeedback(`Nothing changed. You are still 🔑 ${getIdentityFingerprint()}.`);
+  });
+  restoreYes?.addEventListener("click", () => {
+    const key = askedKey;
+    showRestoreAsk(null);
+    if (key === null || !importRecoveryKey(key)) return;
+    // The old identity's DM rooms are derived from the OLD pubkey pair and would
+    // sign/verify-mismatch under the new key — tear them down (review LOW).
+    closeDmOverlay();
+    void closeAllDms();
+    // Chat room records are signed by the old key too.
+    void closeAllChatRooms();
+    // 📞 So are call records, and the inbox is the old key's.
+    {
+      const calls = getCalls();
+      void calls?.stop().then(() => calls.start());
+    }
+    // Re-assert the restored identity into the current room's player entry.
+    updateLocalPlayerEntry();
+    refreshIdentityKeyRow();
+    refreshContactsApp();
+    setContactsFeedback("Identity restored. Your key fingerprint updated.");
+  });
 
   // Delegated list actions (call, friend toggle, DM, remove) for both lists.
   const onListClick = (e: Event) => {
@@ -13340,25 +13375,56 @@ function setupClickToEnter() {
         doRestore.type = "button";
         doRestore.textContent = "↩  RESTORE MY IDENTITY";
         doRestore.style.cssText = primary;
+        // Whose key it is, asked before this install becomes that player.
+        const yes = document.createElement("button");
+        yes.type = "button";
+        yes.textContent = "✓  YES, LOAD THIS PLAYER";
+        yes.style.cssText = primary;
+        const back = document.createElement("button");
+        back.type = "button";
+        back.textContent = "GO BACK";
+        back.style.cssText = secondary;
+        let askedKey = "";
+        const askForKey = () => {
+          askedKey = "";
+          for (const el of [ta, doRestore]) el.style.display = "";
+          for (const el of [yes, back]) el.style.display = "none";
+          note.textContent =
+            "Paste the recovery key you saved from the phone's CONTACTS → Backup / restore identity.";
+          ta.focus();
+        };
         doRestore.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          const pub = importRecoveryKey(ta.value);
-          if (!pub) {
+          const who = previewRecoveryKey(ta.value);
+          if (!who) {
             note.textContent =
               "That isn't a valid recovery key — check it and paste again.";
             return;
           }
+          askedKey = ta.value;
           ta.value = ""; // scrub the private key from the DOM immediately
+          for (const el of [ta, doRestore]) el.style.display = "none";
+          for (const el of [yes, back]) el.style.display = "";
+          note.textContent = `This is the key of player 🔑 ${who.fingerprint}. Load that player on this computer?`;
+          yes.focus();
+        });
+        back.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          askForKey();
+        });
+        yes.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (!importRecoveryKey(askedKey)) return;
+          askedKey = "";
           note.textContent = `Identity ${getIdentityFingerprint()} restored — loading your station…`;
-          doRestore.disabled = true;
+          yes.disabled = true;
+          back.disabled = true;
           setTimeout(() => window.location.reload(), 700);
         });
-        box.append(ta, doRestore);
+        box.append(ta, doRestore, yes, back);
         restoreBox = box;
         wrap.insertBefore(box, note);
-        note.textContent =
-          "Paste the recovery key you saved from Settings → Backup / restore identity.";
-        ta.focus();
+        askForKey();
       });
       wrap.append(btnNew, btnLoad, btnEnter, note, steps);
       content.appendChild(wrap);
