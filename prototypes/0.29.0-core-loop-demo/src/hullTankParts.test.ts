@@ -9,6 +9,7 @@ import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection
 import { TANK_ACROSS, TANK_GAP, tankLine, thickestOn, type HullTank } from './hullTank';
 import { formOf, onBarrel, tankBox, tankParts, tankPieces } from './hullTankParts';
 import { STEP_WORDS } from './moduleBuild';
+import { OFF_WALL } from './moduleBuildParts';
 import { mergedPieces } from './moduleBuildView';
 import { OUT, barrelOf, onSide } from './moduleHullParts';
 
@@ -137,8 +138,8 @@ describe('the pieces of a fuel tank', () => {
             const high = off.dot(OUT[side]);
             // On the hull it has the whole of its foot on this side; on the
             // tank it stands where that is at its thickest.
-            if (high < 0.1) {
-              expect(high).toBeCloseTo(0);
+            if (high < 0.2) {
+              expect(high).toBeCloseTo(OFF_WALL);
               expect(Math.hypot(off.x, off.y), what).toBeLessThan(half - 0.35);
               expect(Math.abs(off.z), what).toBeLessThan(b.long);
             } else {

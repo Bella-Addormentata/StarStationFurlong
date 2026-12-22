@@ -51,6 +51,11 @@ const strapRadius = (across: number): number => (across / 2) * (1 - pinched(acro
 /** A tank's bare shell is this much slimmer than the foil over it. */
 const BARE = 0.985;
 
+/** What stands on the hull ends this far off its plane. The walls of the room
+ *  are in that plane, and the room is drawn with its tanks but without its hull
+ *  (world.ts): anything as deep as they are would show through them. */
+const CLEAR = 0.02;
+
 /** A length of a tank's skin: bare steel, or foil, laid on another way for
  *  each look. */
 function lengthOfSkin({ x: long, y: across }: THREE.Vector3, look: number): THREE.BufferGeometry {
@@ -170,15 +175,16 @@ function elbow({ x: reach, y: down, z: wide }: THREE.Vector3): THREE.BufferGeome
   const r = wide / 2;
   const fat = r > 0.22;
   const ring = fat ? 'brass' : 'steel';
+  const hull = CLEAR - down;
   const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z);
   const collar = (y: number, wider: number, high: number) =>
     turned([[0, high], [r * wider, high], [r * wider, 0], [0, 0]], [ring, ring, ring], 10).translate(reach, y, 0);
   return joined([
-    tube(bentPath([V(-0.05, 0), V(reach, 0), V(reach, -down)], 2.4 * r), r, 'fuelPipe', 24),
-    collar(-down, COLLAR, 0.12), collar(-down * 0.52, 1.25, r * 0.7),
+    tube(bentPath([V(-0.05, 0), V(reach, 0), V(reach, hull)], 2.4 * r), r, 'fuelPipe', 24),
+    collar(hull, COLLAR, 0.12), collar(-down * 0.52, 1.25, r * 0.7),
     ...(fat ? [
-      tube(bentPath([V(reach, -down * 0.5), V(reach, -down * 0.5, 2.6 * r), V(reach, -down, 2.6 * r)], 0.35), r * 0.36, 'fuelPipe', 16, 6),
-      turned([[0, 0.1], [r * 0.7, 0.1], [r * 0.7, 0], [0, 0]], [ring, ring, ring], 8).translate(reach, -down, 2.6 * r),
+      tube(bentPath([V(reach, -down * 0.5), V(reach, -down * 0.5, 2.6 * r), V(reach, hull, 2.6 * r)], 0.35), r * 0.36, 'fuelPipe', 16, 6),
+      turned([[0, 0.1], [r * 0.7, 0.1], [r * 0.7, 0], [0, 0]], [ring, ring, ring], 8).translate(reach, hull, 2.6 * r),
     ] : []),
   ]);
 }
@@ -190,7 +196,7 @@ export function tankShape(shape: TankPart, size: THREE.Vector3, look: number): T
     case 'tankSkin': return lengthOfSkin(size, look);
     case 'tankEnd': return endOfTank(size, look);
     case 'strap': return strap(size);
-    case 'foot': return foot(size);
+    case 'foot': return foot(size).translate(0, CLEAR, 0);
     case 'flange': return flange(size);
     case 'elbow': return elbow(size);
   }

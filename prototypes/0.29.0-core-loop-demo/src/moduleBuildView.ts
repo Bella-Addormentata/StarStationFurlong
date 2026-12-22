@@ -306,10 +306,12 @@ class Arm {
     this.group.add(this.sparks, this.halo);
   }
 
-  /** Reach from `at` (its way up `up`) to `torch`. */
-  reach(dt: number, at: THREE.Vector3, up: THREE.Vector3, torch: THREE.Vector3, welding: boolean): void {
+  /** Reach from `at` (its way up `up`) to `torch`. Outside a `closed` module
+   *  it is set down anew on each side: the straight way there goes through the
+   *  room. */
+  reach(dt: number, at: THREE.Vector3, up: THREE.Vector3, torch: THREE.Vector3, welding: boolean, closed: boolean): void {
     this.time += dt;
-    const ease = this.placed ? 1 - Math.exp(-dt * 4) : 1;
+    const ease = this.placed && !(closed && this.up.dot(up) < 0.9) ? 1 - Math.exp(-dt * 4) : 1;
     this.placed = true;
     this.base.lerp(at, ease);
     this.up.lerp(up, ease).normalize();
@@ -366,6 +368,7 @@ class Arm {
     const way = new THREE.Vector3();
     for (let i = 0; i < SPARKS; i++) {
       way.randomDirection();
+      if (way.dot(this.up) < 0) way.negate(); // off what it welds
       const near = 0.12 + Math.random() * 0.35;
       const far = near + 0.08 + Math.random() * 0.3;
       at.setXYZ(i * 2, this.tip.x + way.x * near, this.tip.y + way.y * near, this.tip.z + way.z * near);
@@ -408,6 +411,8 @@ export interface Site {
   /** The module's, which the pieces are laid out on. `turned`: it lies along x. */
   barrel: Barrel;
   turned: boolean;
+  /** The work is on the outside of a module that people are in. */
+  closed?: boolean;
 }
 
 /** A module of this half-size as a barrel, as far as it has walls. */
@@ -430,7 +435,7 @@ export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly Cu
 /** Fuel tanks on the outside of a module of this half-size. */
 export function tankSite(half: RoomHalf, cupolas: readonly CupolaWall[], tanks: readonly HullTank[]): Site {
   const { barrel, turned } = barrelIn(half, cupolas);
-  return { barrel, turned, parts: tankParts(barrel, tanks.map((tank) => onBarrel(turned ? 'z' : 'x', tank))) };
+  return { barrel, turned, closed: true, parts: tankParts(barrel, tanks.map((tank) => onBarrel(turned ? 'z' : 'x', tank))) };
 }
 
 export class ModuleBuildView {
@@ -444,12 +449,14 @@ export class ModuleBuildView {
   private hands = 1;
   /** Its barrel lies along the module, which may lie along x. */
   private readonly turn: number;
+  private readonly closed: boolean;
 
-  constructor({ parts, barrel, turned }: Site) {
+  constructor({ parts, barrel, turned, closed = false }: Site) {
     this.group.name = 'moduleBuild';
     this.steel = buildSteel();
     this.steel.alphaTest = 0.5; // the floor's grating
     this.turn = turned ? Math.PI / 2 : 0;
+    this.closed = closed;
     // All of it, with the room its bellows and antennas take: what the camera
     // must see to draw any of it.
     const whole = new THREE.Sphere(
@@ -564,7 +571,7 @@ export class ModuleBuildView {
         return;
       }
       const { foot, welding } = torchAt(at.part, at.done, torch);
-      arm.reach(dt, foot.at, foot.up, torch, working && welding);
+      arm.reach(dt, foot.at, foot.up, torch, working && welding, this.closed);
     });
   }
 

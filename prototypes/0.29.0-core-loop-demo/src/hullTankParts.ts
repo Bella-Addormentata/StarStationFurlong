@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { SURFACE_BY_EDGE, type NarrowAxis } from './hullSection';
 import { TANK_GAP, strapsOn, type HullTank, type TankSize } from './hullTank';
 import { endStraight, flangeDeep, flangeRadius, pipeRadius, pipeReach, pipeTakes, strapWidth } from './hullTankShapes';
-import type { BuildPart, Foot } from './moduleBuildParts';
+import { OFF_WALL, type BuildPart, type Foot } from './moduleBuildParts';
 import { OUT, lay, lengthwise, onSide, type Barrel, type Piece } from './moduleHullParts';
 
 /** A tank as it lies on its module's barrel: the side by its number there, and
@@ -83,7 +83,7 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
   const arc = (x: number, half: number, far = r) => Array.from({ length: 9 }, (_, i) => on(x, half * (i / 4 - 1), far));
   /** An arm stands on the bare hull, or on the tank, as far as that is at its
    *  thickest. */
-  const onHull = (x: number, aside = 0): Foot => ({ at: at(x, 0, aside), up: out.clone() });
+  const onHull = (x: number, aside = 0): Foot => ({ at: at(x, OFF_WALL, aside), up: out.clone() });
   const full = joints[joints.length - 1] + endStraight(across) / 2;
   const onTank = (x: number): Foot => ({ at: on(THREE.MathUtils.clamp(x, -full, full), 0), up: out.clone() });
   /** The way `x` is from the middle of the tank. */
@@ -95,7 +95,7 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
     lay(at(x, AXIS), along.clone().multiplyScalar(way), out, size);
 
   const brackets = straps.flatMap((x) => [1, -1].map((s) => {
-    const welds = [-0.3, 0.3].map((d) => at(x + d, 0.1, s * 0.75 * r));
+    const welds = [-0.3, 0.3].map((d) => at(x + d, OFF_WALL, s * 0.75 * r));
     const stand = onHull(x - 1.9 * off(x));
     return piece('foot', 0, lay(at(x, 0), along.clone().multiplyScalar(s), out, [strapWidth(across), across, across]), out, { welds, feet: [stand, stand] });
   }));
@@ -132,7 +132,7 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
     return [
       piece('flange', 0, lay(at(s * tip, AXIS), out, facing, [wide, deep, wide]), facing, { seam: true, welds: round, feet: [onTank(s * straps[straps.length - 1])] }),
       piece('elbow', 0, lay(at(s * (tip + deep), AXIS), facing, out, [reach, AXIS, 2 * pipeRadius(across)]), facing, {
-        welds: [at(s * (tip + deep), AXIS), at(enters, 0.1)],
+        welds: [at(s * (tip + deep), AXIS), at(enters, OFF_WALL)],
         feet: [onTank(s * straps[straps.length - 1]), onHull(s * (tip - 0.5), Math.min(1.9, r, widthOf(b, t.side) / 2 - 0.4))],
       }),
     ];

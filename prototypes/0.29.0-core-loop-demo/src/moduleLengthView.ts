@@ -46,7 +46,7 @@ export function lengthSite(job: Job, { cupolas, doors }: Pick<PlatedModule, 'cup
   const metres = Math.abs(metresLonger(job.dims, job.to));
   const sign = job.end[1] === '+' ? 1 : -1;
   const part = sign > 0 ? { ...barrel, from: barrel.to - metres } : { ...barrel, to: barrel.from + metres };
-  return { turned, barrel: part, parts: ringPieces(part, sign, turned ? doors.map(turnedDoor) : doors) };
+  return { turned, closed: true, barrel: part, parts: ringPieces(part, sign, turned ? doors.map(turnedDoor) : doors) };
 }
 
 export class LengthView {
