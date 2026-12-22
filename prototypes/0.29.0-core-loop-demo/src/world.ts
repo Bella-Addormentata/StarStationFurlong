@@ -178,6 +178,7 @@ import {
   buildDockPortStub,
   connectorCentreline,
   headingAcrossConnector,
+  turnAcrossConnector,
   setVestibuleLightState,
   setVestibuleOpacity,
   walkwayBetween,
@@ -6005,6 +6006,7 @@ export class World {
     farWall?: DoorWall,
     farLateral?: number,
     departureLateral?: number,
+    departureSegments?: readonly ConnectorSegment[],
   ): void {
     this.endTransitVestibule();
     // 🚶 FP auto-doors: the player materializes AT the arrival door, inside
@@ -6038,15 +6040,18 @@ export class World {
     // exactly the rotation the door's ghost/projection showed the far module
     // at. Rotating the CAMERA by that same delta keeps your on-screen heading
     // continuous: walk "up-screen" out, you are still walking "up-screen" in.
+    // R3 (owner, #102): a bent tube turns the far room by its bend, so the
+    // bend is part of the delta too.
     //   departure heading  h_dep = outwardYaw(departure wall)
     //   arrival heading    h_arr = outwardYaw(arrival wall) + π
-    //   camera delta       Δ     = h_arr − h_dep   (= −rotY of the far module)
+    //   camera delta       Δ     = h_arr − h_dep − bend
+    //                            (= −rotY of the far module)
     // Unknown departure wall ⇒ NO rotation — an honest zero, never a guess
     // (owner decision: a guessed heading is a silent R2 violation).
     if (departureWall) {
-      const hDep = poseFromWall(departureWall, 0, 0).outwardYaw;
-      const hArr = physicalDoorPose(arrival.id).outwardYaw + Math.PI;
-      addStationBias(hArr - hDep);
+      addStationBias(
+        turnAcrossConnector(departureWall, departureSegments, physicalDoorPose(arrival.id).outwardYaw),
+      );
     }
     // 🚶🧭 Owner request: in first person, come out of the arrival door
     // looking straight into the new room, perpendicular to its frame. The

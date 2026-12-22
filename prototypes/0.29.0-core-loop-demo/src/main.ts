@@ -5291,6 +5291,7 @@ async function transitTo(
         depFarWall,
         depFarLateral,
         depLateral,
+        depGeometry?.segments,
       ),
     fail: () => world.failAdapterTransit(departureDoorId),
     // 🚪🔒 The airlock crossing (owner request): in first person, through a
