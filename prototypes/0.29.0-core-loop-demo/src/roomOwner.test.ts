@@ -76,6 +76,29 @@ describe('isRoomOwner — the retired wildcard (#141)', () => {
   });
 });
 
+describe('isRoomOwner: the same player on another computer (#79)', () => {
+  /** THEM is the id this player had on the computer they made the backup on. */
+  const restored = { ...plain, ownerHasMyKey: (owner: string) => owner === THEM };
+
+  it('grants the owner id that signed in with my key', () => {
+    expect(isRoomOwner(THEM, restored)).toBe(true);
+    expect(isRoomOwner(THEM, { ...plain, ownerHasMyKey: () => false })).toBe(false);
+  });
+
+  it('never looks the legacy marker or an absent owner up: anybody can write that entry', () => {
+    const asked: string[] = [];
+    const ctx = { ...plain, ownerHasMyKey: (owner: string) => { asked.push(owner); return true; } };
+    expect(isRoomOwner('Local-Clone', ctx)).toBe(false);
+    expect(isRoomOwner('', ctx)).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it('is asked by the game with the key this room knows the owner by', () => {
+    const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'main.ts'), 'utf8');
+    expect(main).toContain('ownerHasMyKey: (id) => playerKey(id) === getIdentityPub(),');
+  });
+});
+
 describe('legacyOwnerMarker — explains, never grants', () => {
   it('recognises the marker and the empty value', () => {
     expect(legacyOwnerMarker('Local-Clone')).toBe(true);

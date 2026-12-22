@@ -194,9 +194,21 @@ export function removePass(roomId: string): void {
   notify();
 }
 
+/** The saved pass to a room. The list is loaded once the node is up
+ *  (initRoomPasses); before that it is read from storage, since the loading
+ *  screen asks (#79). */
+function savedPass(roomId: string): RoomPass | undefined {
+  return (deps ? passes : load()).find((p) => p.roomId === roomId);
+}
+
 /** The stored seed for a room (for entering / dev-jump via performRoomSwap). */
 export function passSeed(roomId: string): string | null {
-  return passes.find((p) => p.roomId === roomId)?.seed ?? null;
+  return savedPass(roomId)?.seed ?? null;
+}
+
+/** The name a saved pass's room was last seen with (its id until then). */
+export function passName(roomId: string): string | null {
+  return savedPass(roomId)?.name ?? null;
 }
 
 /**

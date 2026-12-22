@@ -369,11 +369,12 @@
             </label>
             <details id="contacts-recovery">
               <summary>🔐 Backup / restore identity</summary>
-              <div class="phone-access-note">Your recovery key IS your identity — anyone who has it becomes you. There is no reset. Store it somewhere only you control.</div>
-              <button type="button" id="contacts-export-btn" aria-label="Reveal recovery key">Reveal recovery key</button>
-              <input type="text" id="contacts-recovery-out" readonly placeholder="Recovery key (hidden)" aria-label="Recovery key">
-              <input type="text" id="contacts-recovery-in" placeholder="Paste a recovery key to restore" autocomplete="off" aria-label="Recovery key to restore">
-              <button type="button" id="contacts-import-key-btn" aria-label="Restore identity from recovery key">Restore identity</button>
+              <div class="phone-access-note">Your backup brings you back on another computer: your key, your name, your fox and the way to your home. Anyone who has it becomes you, and there is no reset. Store it somewhere only you control. On paper, the first 43 characters are enough: they are your recovery key, without the way home.</div>
+              <div class="phone-access-note" id="contacts-backup-home"></div>
+              <button type="button" id="contacts-export-btn">Copy my backup</button>
+              <input type="text" id="contacts-recovery-out" readonly placeholder="Backup (hidden)" aria-label="Your backup">
+              <input type="text" id="contacts-recovery-in" placeholder="Paste a backup or recovery key" autocomplete="off" aria-label="Backup or recovery key to restore">
+              <button type="button" id="contacts-import-key-btn">Restore this player</button>
               <div id="contacts-restore-ask" role="alertdialog" aria-labelledby="contacts-restore-text" hidden>
                 <div id="contacts-restore-text"></div>
                 <button type="button" id="contacts-restore-yes">Yes</button>

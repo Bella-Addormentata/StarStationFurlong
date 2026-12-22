@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
-import { addPass, initRoomPasses, passState, removePass } from './roomPasses';
+import { addPass, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
 class FakeBiStream {
   written: Uint8Array[] = [];
@@ -80,6 +80,19 @@ afterEach(() => {
   delete g.WebTransport;
   if (!hadWindow) delete g.window;
   transports.length = 0;
+});
+
+describe('a saved pass before the list is loaded', () => {
+  // Comes first in this file: initRoomPasses loads the list for good.
+  it('is read from storage for the loading screen, which names the room ahead (#79)', () => {
+    const saved = [{ seed: 'ssf://room?seed=den', roomId: 'room-den', name: "Robin's Den", addedAt: 1 }];
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(saved), setItem: () => {} });
+    expect(passSeed('room-den')).toBe('ssf://room?seed=den');
+    expect(passName('room-den')).toBe("Robin's Den");
+    expect(passSeed('room-other')).toBeNull();
+    expect(passName('room-other')).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe('USE PASS prefetch (#231 P6b)', () => {

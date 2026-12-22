@@ -31,6 +31,8 @@ interface SavedHome extends PlayerHome {
   /** The player came with a backup and has not been home on this computer
    *  yet: the next start goes there. */
   going?: boolean;
+  /** The pass was handed on to MY ROOMS (homeToFile). */
+  filed?: boolean;
 }
 
 function read(pub: string): SavedHome | null {
@@ -44,6 +46,7 @@ function read(pub: string): SavedHome | null {
       name: typeof raw.name === 'string' ? raw.name : '',
       pass: typeof raw.pass === 'string' && raw.pass ? raw.pass : null,
       ...(raw.going === true ? { going: true } : {}),
+      ...(raw.filed === true ? { filed: true } : {}),
     };
   } catch {
     return null;
@@ -107,6 +110,15 @@ export function doneGoingHome(pub: string): void {
   write(rest);
 }
 
+/** The home, once, for its pass to be kept in MY ROOMS as well: null from then
+ *  on, so a pass the player removes there stays removed. */
+export function homeToFile(pub: string): PlayerHome | null {
+  const saved = read(pub);
+  if (!saved?.pass || saved.filed) return null;
+  write({ ...saved, filed: true });
+  return savedHome(pub);
+}
+
 /** What this computer knows of the player's modules (main.ts hands it in). */
 export interface HomeFacts {
   pub: string;
@@ -123,7 +135,10 @@ export interface HomeFacts {
 /** The player's home, or null when they have none this computer can reach. */
 export function homeOf(f: HomeFacts): PlayerHome | null {
   const saved = savedHome(f.pub);
-  if (saved && !f.gone(saved.roomId)) return saved;
+  if (saved && !f.gone(saved.roomId)) {
+    const pass = saved.pass ?? f.passFor(saved.roomId);
+    if (pass || f.hostedHere(saved.roomId)) return { ...saved, pass };
+  }
   const own = f.deeds.filter((d) => (d.pub ?? f.pub) === f.pub && !f.gone(d.roomId));
   for (const d of [...own.filter((e) => preferredSpawnVat(e.roomId) !== null), ...own]) {
     const pass = f.passFor(d.roomId);

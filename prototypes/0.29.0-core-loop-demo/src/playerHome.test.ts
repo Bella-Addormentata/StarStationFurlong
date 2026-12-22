@@ -13,7 +13,8 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { doneGoingHome, forgetHome, givenName, goingHome, homeOf, refreshHome, saveHome, savedHome } = await import('./playerHome');
+const { doneGoingHome, forgetHome, givenName, goingHome, homeOf, homeToFile, refreshHome, saveHome, savedHome } =
+  await import('./playerHome');
 const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { setPreferredSpawnVat } = await import('./spawnPoint');
 
@@ -68,6 +69,24 @@ describe('the home a player chose', () => {
     doneGoingHome(ME);
     expect(goingHome(ME)).toBe(false);
     expect(savedHome(ME)?.name).toBe('The Burrow');
+  });
+
+  it('is handed to MY ROOMS once, so a pass removed there stays removed', () => {
+    expect(homeToFile(ME)).toBeNull();
+    saveHome(ME, { ...DEN, pass: null });
+    expect(homeToFile(ME)).toBeNull(); // no way in known yet
+    refreshHome(ME, DEN);
+    expect(homeToFile(OTHER)).toBeNull();
+    expect(homeToFile(ME)).toEqual(DEN);
+    expect(homeToFile(ME)).toBeNull();
+    refreshHome(ME, { ...DEN, name: 'The Burrow', pass: 'ssf://room?seed=newer' });
+    expect(homeToFile(ME)).toBeNull();
+    // Loaded from a backup again: that pass is a new one to keep.
+    saveHome(ME, DEN, true);
+    expect(homeToFile(ME)).toEqual(DEN);
+    expect(goingHome(ME)).toBe(true);
+    doneGoingHome(ME);
+    expect(homeToFile(ME)).toBeNull();
   });
 
   it('is none where the saved record cannot be read', () => {
@@ -126,6 +145,18 @@ describe('home for a player who never chose one', () => {
     expect(homeOf(facts())?.roomId).toBe('module-2');
     stampDeeds(ME); // …and then the computer becomes Wren
     expect(homeOf(facts({ pub: OTHER, deeds: deedsLedger() }))).toBeNull();
+    expect(homeOf(facts())?.roomId).toBe('module-2');
+  });
+
+  it('takes a chosen one with no way in on file from the pass this computer holds, or passes it over', () => {
+    upsertDeed(deed('module-2', ME));
+    saveHome(ME, { roomId: 'far-1', name: 'Ferry', pass: null });
+    expect(homeOf(facts())).toEqual({ roomId: 'far-1', name: 'Ferry', pass: 'pass to far-1' });
+    // This computer's own module needs none.
+    saveHome(ME, { roomId: 'home-1', name: 'The Den', pass: null });
+    expect(homeOf(facts())).toEqual({ roomId: 'home-1', name: 'The Den', pass: null });
+    // Neither: nothing leads there from here.
+    saveHome(ME, { roomId: 'lost-1', name: 'Lost', pass: null });
     expect(homeOf(facts())?.roomId).toBe('module-2');
   });
 

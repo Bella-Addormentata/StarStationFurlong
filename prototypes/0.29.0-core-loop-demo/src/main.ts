@@ -93,7 +93,6 @@ import {
   verifyIdentity,
   exportRecoveryKey,
   importRecoveryKey,
-  previewRecoveryKey,
   ysyncSigner,
   hasStoredIdentity,
   enableFastStrictChecks,
@@ -468,7 +467,31 @@ import {
   legacyOwnerMarker,
   ownerGateRefusal as ownerGateRefusalText,
 } from "./roomOwner";
-import { deedsLedger, upsertDeed, removeDeed } from "./deeds";
+import { deedsLedger, upsertDeed, removeDeed, stampDeeds } from "./deeds";
+import {
+  doneGoingHome,
+  forgetHome,
+  givenName,
+  goingHome,
+  homeOf,
+  homeToFile,
+  refreshHome,
+  saveHome,
+  savedHome,
+  type PlayerHome,
+} from "./playerHome";
+import {
+  backupInWords,
+  backupProblem,
+  homePass,
+  homeSeed,
+  readBackup,
+  writeBackup,
+  type HomePass,
+  type LoadedBackup,
+} from "./playerBackup";
+import { TITLE_BUTTON, TITLE_BUTTON_QUIET, mountTitleStart, type TitleStart } from "./titleStart";
+import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
 import {
   refreshExteriorView,
   setExteriorOwnerCheck,
@@ -483,6 +506,7 @@ import {
 } from "./exteriorView";
 import {
   harvestIntoAtlas,
+  isDismantled,
   cleanAtlasOwner,
   freeGateNumberHere,
   readAtlas,
@@ -597,6 +621,7 @@ import {
   subscribePasses,
   setActivePassRoom,
   removePass,
+  passName,
   passRoomInfo,
   passSeed,
   type PassState,
@@ -924,6 +949,15 @@ let resumeRetried = false;
 /** 🛰️ "Is this a first run" — snapshotted before anything can lazily mint the
  *  identity seed, so the boot and the title screen agree (defaultStation.ts). */
 const IS_FIRST_RUN_INSTALL = !hasStoredIdentity();
+/** 🏠 The player's home while this page takes them there (#79): they were just
+ *  loaded from a backup, or pressed START AT HOME on the title. Every boot
+ *  then goes home, and waits for it as a newcomer's waits for the welcome
+ *  room (bootstrapNetworking). Null from the moment home is here, and for
+ *  everybody else. (A first run has no home, and asking would mint its key.) */
+let homeward: PlayerHome | null =
+  !IS_FIRST_RUN_INSTALL && goingHome(getIdentityPub()) ? savedHome(getIdentityPub()) : null;
+/** 🏠 …and home's own state has reached this page. */
+let homeReachedThisPage = false;
 /** 🛰️ Welcome only (welcomeOnly.ts): this page has seen the welcome room's
  *  shared state arrive. From then on the install is a returning one. */
 let welcomeReachedThisPage = false;
@@ -947,6 +981,8 @@ let welcomeDialFailureSaid = false;
  *  silent; and the title's own repaint, set only while the title shows the
  *  steps. */
 const firstRunDial = newDialTally();
+/** 🏠 The same for the way home (titleStart.ts). */
+const homeDial = newDialTally();
 /** The last dial report heard for each computer: the node says a dial's end
  *  to the page that began it twice (firstRunSteps.ts `isReportEcho`), and the
  *  second copy of a failure is not said again on the phone. */
@@ -974,6 +1010,17 @@ function firstRunFactsNow(): FirstRunFacts {
   };
 }
 
+/** 🏠 …and the facts of the way home. */
+function homewardFactsNow(): FirstRunFacts {
+  return {
+    ...firstRunFactsNow(),
+    dialing: homeDial.dialing.size,
+    failed: homeDial.failed.size,
+    linked: homeDial.linked,
+    arrived: homeReachedThisPage,
+  };
+}
+
 /** 🌉 One `bridge` report from this computer's node: where its dial of
  *  another computer stands (dialing / connected / failed). The node sends it
  *  two ways: on the stream of the handshake that asked for the dial (the
@@ -996,6 +1043,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       noteDial(firstRunDial, status.target, status.status);
       firstRunRepaint?.();
     }
+    if (env.room === homeward?.roomId) noteDial(homeDial, status.target, status.status);
     if (status.status === "dialing") {
       setNetworkRow(
         "network-bridge-status",
@@ -1838,7 +1886,8 @@ async function bootstrapNetworking() {
   // 🛰️ True while this boot is docking at the welcome room (welcomeOnly.ts):
   // an install that has not reached it yet. A join, never a claim, and one
   // that gets no answer waits there: nothing falls back to the home module.
-  let arrivingAtDefaultStation = false;
+  // 🏠 The same while it takes the player home (`homeward`, #79).
+  let docking = false;
   // 🛰️ The session count as this boot began (welcomeOnly.ts bootYields). The
   // looks for the player's own node below take a moment, and a newer join or
   // leave may take the session meanwhile: Retry-node, a pass the player
@@ -1852,9 +1901,9 @@ async function bootstrapNetworking() {
   const yields = (): boolean => bootYields(bootEpoch, sessionEpoch, transitInProgress, yjsSync !== null);
   const standDown = (): void => {
     console.info("🛰️ A newer join or leave owns the session: this boot stands down.");
-    // Still on the way to the welcome room: looked at again at the retry's
-    // pace, which does nothing while a session is live.
-    if (welcomeSeeking()) scheduleWelcomeRetry(/* failed */ false);
+    // Still on the way to the welcome room, or home: looked at again at the
+    // retry's pace, which does nothing while a session is live.
+    if (onTheWay()) scheduleWelcomeRetry(/* failed */ false);
   };
   // True from the moment this boot calls joinRoom: a failure from there on
   // is this boot's own session's (a superseded join returns silently).
@@ -1882,13 +1931,15 @@ async function bootstrapNetworking() {
       /* privacy mode — resume is best-effort */
     }
     // The one rule for where this boot goes: an explicit ?seed=/Use-link
-    // import always wins; a seeking install docks at the welcome room, and its
-    // saved last room is not resumed; a returning one resumes, else boots home.
+    // import always wins; a player on their way home goes there (#79); a
+    // seeking install docks at the welcome room, and its saved last room is
+    // not resumed; a returning one resumes, else boots home.
     const route = bootRoute(
       seeking,
       pendingBootstrapOverride?.roomId ?? null,
       DEFAULT_STATION.welcomeRoomId,
       !!savedLastRoom,
+      homeward?.roomId ?? null,
     );
     // 🆕 #79 P4: resume the room the player last shut down in (persisted on
     // entry). It becomes a normal JOIN into that room.
@@ -1960,10 +2011,11 @@ async function bootstrapNetworking() {
       // 🛰️ Welcome only: an install still on its way to the welcome room whose
       // own node is not up yet (a slow start, a node started after the game)
       // looks again by itself at the seek's pace, and docks once the node
-      // answers — it is not left offline until a manual Retry-node.
-      if (route === "dock") {
+      // answers — it is not left offline until a manual Retry-node. The same
+      // for a player on their way home.
+      if (route === "dock" || route === "homeward") {
         if (welcomeDockFailures === 0) {
-          logToPhoneSystem(welcomeRetryLine(DEFAULT_STATION.name));
+          logToPhoneSystem(welcomeRetryLine(wayName()));
         }
         scheduleWelcomeRetry();
       }
@@ -1986,13 +2038,17 @@ async function bootstrapNetworking() {
     // seeking: its home IS that room. A welcome link no build should ship,
     // one that names a room and does not decode here, leaves the boot as it
     // was (defaultStation.test.ts parses the shipped one).
-    if (route === "dock") {
-      const welcome = decodeBootstrapInput(DEFAULT_STATION.welcomeRoomLink);
-      if (welcome) {
+    // 🏠 The way home (#79) is the same path with the pass to the player's
+    // home, and `homeward` is in the welcome room's place throughout.
+    if (route === "dock" || route === "homeward") {
+      const way = decodeBootstrapInput(
+        route === "dock" ? DEFAULT_STATION.welcomeRoomLink : (homeward?.pass ?? ""),
+      );
+      if (way) {
         // Set before the resolve: a failure from here on is the docking's,
         // and is tried again rather than left offline (the catch below).
-        arrivingAtDefaultStation = true;
-        if (override && override.roomId === welcome.roomId) {
+        docking = true;
+        if (override && override.roomId === way.roomId) {
           // A pass resolved while this computer's node was not up yet stays
           // as it was given (resolveBridgeBootstrap), and one whose wtUrl is
           // another computer's would be dialed straight from the page at
@@ -2007,9 +2063,9 @@ async function bootstrapNetworking() {
               return false; // unreadable: the dial-failure path reports it
             }
           })();
-          boot = withPassRoutes(direct ? await resolveBridgeBootstrap(boot) : boot, welcome);
+          boot = withPassRoutes(direct ? await resolveBridgeBootstrap(boot) : boot, way);
         } else {
-          boot = await resolveBridgeBootstrap(welcome);
+          boot = await resolveBridgeBootstrap(way);
         }
         // 🛰️ The resolve above looked for the node, and a room swap may
         // have published its own override meanwhile: this boot stands down
@@ -2023,8 +2079,20 @@ async function bootstrapNetworking() {
         // join and re-dials the station rather than claiming home.
         pendingBootstrapOverride = boot;
         console.info(
-          `🛰️ Docking at ${DEFAULT_STATION.name}, the default station: this install has not reached it yet.`,
+          route === "homeward"
+            ? `🏠 Taking the player home: ${wayName()}.`
+            : `🛰️ Docking at ${DEFAULT_STATION.name}, the default station: this install has not reached it yet.`,
         );
+      } else if (route === "homeward") {
+        if (boot.roomId !== homeward?.roomId) {
+          // Neither a pass that reads nor this computer's own room: nothing
+          // here leads home, and the boot goes where it would have.
+          homeward = null;
+          return bootstrapNetworking();
+        }
+        // No pass, and none needed: home is this computer's own room, which
+        // `boot` already is. Joined, never claimed: it has its owner.
+        docking = true;
       }
     }
 
@@ -2043,7 +2111,7 @@ async function bootstrapNetworking() {
     joining = true;
     await joinRoom(
       boot,
-      /* claimRoomDefaults */ !override && !arrivingAtDefaultStation,
+      /* claimRoomDefaults */ !override && !docking,
     );
 
     // 🛰️ The join above only proves the LOCAL node answered. The station is
@@ -2054,7 +2122,7 @@ async function bootstrapNetworking() {
     // (owner direction 2026-11-12). Nothing is held meanwhile: the exterior
     // already shows the station (bundled atlas), and entering early lands in
     // a replica that fills in as the sync arrives.
-    if (arrivingAtDefaultStation) welcomeDockFailures = 0;
+    if (docking) welcomeDockFailures = 0;
   } catch (err) {
     // Review fix (T0 of #30): a join can fail AFTER the transport connected
     // (openChannel/start) — tear the half-open session down first
@@ -2078,13 +2146,13 @@ async function bootstrapNetworking() {
     // again by itself at the seek's pace, then on to the offline readouts
     // below. The override stays the welcome room's, so Retry-node docks too
     // and nothing can claim a local fork of it (review of #156, round 2).
-    if (arrivingAtDefaultStation) {
+    if (docking) {
       console.warn(
-        `${DEFAULT_STATION.name}: the docking could not start — trying again:`,
+        `${wayName()}: the docking could not start — trying again:`,
         err,
       );
       if (welcomeDockFailures === 0) {
-        logToPhoneSystem(welcomeRetryLine(DEFAULT_STATION.name));
+        logToPhoneSystem(welcomeRetryLine(wayName()));
       }
       scheduleWelcomeRetry();
     }
@@ -2945,6 +3013,14 @@ async function joinRoomAtEpoch(
       }
     }
     firstRunRepaint?.();
+  }
+  if (boot.roomId === homeward?.roomId) {
+    // 🏠 The same count for the way home.
+    const own = localFingerprint?.iroh_node_id;
+    const record = withHolderHints(networkProvider.getBootRecord(), boot.roomId);
+    for (const hint of collectMemberHints(record)) {
+      if (hint.irohNodeId !== own) noteDial(homeDial, hint.irohNodeId, "dialing");
+    }
   }
   await sync.start();
   if (epoch !== sessionEpoch) {
@@ -3928,6 +4004,14 @@ async function joinRoomAtEpoch(
   // arrival files the pass.
   if (boot.roomId === DEFAULT_STATION.welcomeRoomId && welcomeSeeking()) {
     seekWelcomeIn(epoch, sync);
+  } else if (boot.roomId === homeward?.roomId) {
+    // 🏠 On the way home the session asks for home the same way (#79).
+    seekRoomIn(epoch, sync, wayName(), () => noteHomeReached(sync));
+  }
+  fileHomePass();
+  if (boot.roomId === savedHome(getIdentityPub())?.roomId) {
+    // 🏠 Home by any way at all: MY ROOMS, a door, or the title's.
+    onWelcomeState(sync, () => noteHomeReached(sync));
   }
 
   // Bind shared room info map updates (Task: Room Name & Room Owner)
@@ -4869,21 +4953,28 @@ function welcomePassForMyRooms(): string {
  * retry's pace, which finds the node when it is back.
  */
 function seekWelcomeIn(epoch: number, sync: YjsSync): void {
+  seekRoomIn(epoch, sync, DEFAULT_STATION.name, () => noteWelcomeReached(sync));
+}
+
+/** 🛰️ The seek itself, for the room called `name`: the welcome room, or the
+ *  player's home on their way there (#79). `arrived` tells whether the room's
+ *  state is here, and records it. */
+function seekRoomIn(epoch: number, sync: YjsSync, name: string, arrived: () => boolean): void {
   if (welcomeSeekEpoch === epoch) return;
   welcomeSeekEpoch = epoch;
   const live = (): boolean => epoch === sessionEpoch && yjsSync === sync;
   void seekWelcome({
-    name: DEFAULT_STATION.name,
+    name,
     wait: (ms) => awaitWelcomeState(sync, ms),
     linkLost: networkProvider.whenLinkLost(),
     ask: () => sync.resync(),
-    arrived: () => noteWelcomeReached(sync),
+    arrived,
     current: live,
     say: logToPhoneSystem,
   }).then((end) => {
     if (end !== "link-lost") return;
-    console.warn(`${DEFAULT_STATION.name}: the link to the local node closed while waiting — docking afresh.`);
-    logToPhoneSystem(welcomeNodeLostLine(DEFAULT_STATION.name));
+    console.warn(`${name}: the link to the local node closed while waiting — docking afresh.`);
+    logToPhoneSystem(welcomeNodeLostLine(name));
     // A room swap under way owns the session until it ends, and is waited
     // out: it can also END with this dead session still the live one (the
     // link closed after its join), which is then left here like any other
@@ -4898,14 +4989,14 @@ function seekWelcomeIn(epoch: number, sync: YjsSync): void {
       },
       retry: () => scheduleWelcomeRetry(),
     }).catch((err) => {
-      console.warn(`${DEFAULT_STATION.name}: leaving the session whose link closed failed:`, err);
+      console.warn(`${name}: leaving the session whose link closed failed:`, err);
     });
   });
 }
 
 /** 🛰️ A docking that could not start, or whose link to the player's own node
  *  closed, is tried again by itself, one timer at a time, at the seek's pace
- *  (bootstrapNetworking, seekWelcomeIn). Nothing is done when the install has
+ *  (bootstrapNetworking, seekRoomIn). Nothing is done when the install has
  *  arrived meanwhile or a session is live (the player followed a link, or
  *  pressed Retry-node); a room swap under way is looked at again after it.
  *  `failed` false is a boot that stood down for a newer one
@@ -4916,13 +5007,238 @@ function scheduleWelcomeRetry(failed = true): void {
   const wait = welcomeSeekDelayMs(failed ? welcomeDockFailures++ : welcomeDockFailures);
   welcomeRetryTimer = window.setTimeout(() => {
     welcomeRetryTimer = null;
-    if (!welcomeSeeking() || yjsSync) return;
+    if (!onTheWay() || yjsSync) return;
     if (transitInProgress) {
       scheduleWelcomeRetry();
       return;
     }
     void bootstrapNetworking();
   }, wait);
+}
+
+// ── 🏠 The player's home (#79, playerHome.ts) ────────────────────────────────
+
+/** Whether this page still waits for a room that has not answered: the welcome
+ *  room, or the player's home on their way there. */
+function onTheWay(): boolean {
+  return homeward !== null || welcomeSeeking();
+}
+
+/** That room's name, for the lines that speak of it. */
+function wayName(): string {
+  return homeward ? homeward.name || "HOME" : DEFAULT_STATION.name;
+}
+
+/** The pass this computer holds to a room, its own minted ones included. */
+function heldSeed(roomId: string): string | null {
+  return passSeed(roomId) ?? moduleLedger().find((e) => e.roomId === roomId)?.seed ?? null;
+}
+
+/** The player's home, or null when they have none this computer can reach. */
+function homeNow(): PlayerHome | null {
+  return homeOf({
+    pub: getIdentityPub(),
+    deeds: deedsLedger(),
+    passFor: heldSeed,
+    hostedHere: roomHostedHere,
+    gone: isDismantled,
+  });
+}
+
+/** What this computer calls a room, or '' for one it knows no name of. */
+function knownRoomName(roomId: string): string {
+  if (roomId === DEFAULT_STATION.welcomeRoomId) return DEFAULT_STATION.name;
+  const deed = deedsLedger().find((d) => d.roomId === roomId);
+  for (const name of [deed?.name, passName(roomId), readAtlas()[roomId]?.name]) {
+    if (givenName(roomId, name)) return givenName(roomId, name);
+  }
+  return "";
+}
+
+function storedLastRoom(): string | null {
+  try {
+    return localStorage.getItem("ssf-last-room");
+  } catch {
+    return null; // privacy mode
+  }
+}
+
+/** The room a start takes a player to who presses nothing: where
+ *  bootstrapNetworking goes with no pass and no way home. */
+function roomAhead(): string {
+  let last: string | null = null;
+  try {
+    last = (JSON.parse(atob(storedLastRoom() ?? "")) as RoomBootstrap).roomId;
+  } catch {
+    /* none, or not readable: the boot goes home too */
+  }
+  const route = bootRoute(welcomeSeeking(), null, DEFAULT_STATION.welcomeRoomId, last !== null);
+  if (route === "dock") return DEFAULT_STATION.welcomeRoomId;
+  return route === "resume" && last ? last : getDefaultRoomId();
+}
+
+/** The loading screen of a returning player (titleStart.ts): the room ahead,
+ *  and START AT HOME where that is another one. Null for a player without a
+ *  home, and for a page opened with a pass, which goes where the pass leads: a
+ *  home that is still to be gone to waits for the next start. */
+function mountReturningTitle(open: () => void): TitleStart | null {
+  const host = document.getElementById("welcome-content");
+  const pass = pendingBootstrapOverride?.roomId;
+  if (pass && pass !== homeward?.roomId) homeward = null;
+  if (!host || (pass && !homeward)) return null;
+  const home = homeward ?? homeNow();
+  if (!home) return null;
+  const ahead = roomAhead();
+  const lastRoom = storedLastRoom();
+  return mountTitleStart({
+    host,
+    rooms: {
+      ahead: knownRoomName(ahead),
+      home: home.name,
+      homeAhead: home.roomId === ahead,
+      homeHere: roomHostedHere(home.roomId),
+    },
+    homeward: homeward !== null,
+    facts: homewardFactsNow,
+    goHome: () => {
+      homeward = home;
+      void startAfresh();
+    },
+    goAhead: () => {
+      homeward = null;
+      doneGoingHome(getIdentityPub());
+      void startAfresh(lastRoom);
+    },
+    open,
+  });
+}
+
+/** Leave what this page has joined, or is joining, and boot again by the rules
+ *  as they stand now. `lastRoom` puts back the room the player was in before
+ *  this start (null: none), which a join on the way home has overwritten. */
+async function startAfresh(lastRoom?: string | null): Promise<void> {
+  if (welcomeRetryTimer !== null) window.clearTimeout(welcomeRetryTimer);
+  welcomeRetryTimer = null;
+  welcomeDockFailures = 0;
+  // From its first step on, a boot or a join under way stands down.
+  await leaveRoom();
+  pendingBootstrapOverride = null;
+  // The room just left is not "our own room" (fetchDefaultBootstrap).
+  activeBootstrap = null;
+  if (lastRoom !== undefined) {
+    try {
+      if (lastRoom) localStorage.setItem("ssf-last-room", lastRoom);
+      else localStorage.removeItem("ssf-last-room");
+    } catch {
+      /* privacy mode */
+    }
+  }
+  await bootstrapNetworking();
+}
+
+/** Home's own state is here, by whichever way the player came. On the way home
+ *  that is the arrival: the title opens, and a player who came with a backup
+ *  is no newcomer, so no start sends them to the welcome room any more. True
+ *  while `sync` is the live session and holds the state. */
+function noteHomeReached(sync: YjsSync): boolean {
+  const roomId = activeBootstrap?.roomId;
+  if (yjsSync !== sync || !roomId || !welcomeStateHere(sync.doc.getMap("roomInfo"))) return false;
+  const pub = getIdentityPub();
+  const loaded = goingHome(pub) && savedHome(pub)?.roomId === roomId;
+  if (loaded) {
+    doneGoingHome(pub);
+    clearWelcomePending(welcomeStore());
+  }
+  if (loaded || homeward?.roomId === roomId) {
+    logToPhoneSystem(`🏠 You are home${homeward?.name ? `: ${homeward.name}` : ""}.`);
+  }
+  if (homeward?.roomId === roomId) {
+    homeward = null;
+    homeReachedThisPage = true;
+    if (welcomeRetryTimer !== null) window.clearTimeout(welcomeRetryTimer);
+    welcomeRetryTimer = null;
+  }
+  keepHomeFresh();
+  return true;
+}
+
+/** While the player is home: its name and the pass to it as they stand now, so
+ *  the next start and the next backup find it. `link` is a newly minted one. */
+function keepHomeFresh(link: string | null = null): void {
+  const roomId = activeBootstrap?.roomId;
+  const roomInfo = yjsSync?.doc.getMap("roomInfo");
+  if (!roomId || !roomInfo || !welcomeStateHere(roomInfo)) return;
+  refreshHome(getIdentityPub(), { roomId, name: givenName(roomId, String(roomInfo.get("name"))), pass: link });
+}
+
+/** The home's pass goes into MY ROOMS too, once, where the room is not this
+ *  computer's own: home is then a tap away wherever the player starts. */
+function fileHomePass(): void {
+  const home = homeToFile(getIdentityPub());
+  if (home?.pass && !roomHostedHere(home.roomId) && passSeed(home.roomId) === null) addPass(home.pass);
+}
+
+/** The module the player stands in is their home from now on. */
+function makeThisHome(): void {
+  const roomId = activeBootstrap?.roomId;
+  if (!roomId) return;
+  const name = givenName(roomId, String(yjsSync?.doc.getMap("roomInfo").get("name") ?? ""));
+  saveHome(getIdentityPub(), { roomId, name, pass: heldSeed(roomId) });
+  // …and the pass as this computer would hand it out now, when it is made.
+  void mintBootstrapLink().then(({ link }) => {
+    if (link && activeBootstrap?.roomId === roomId) keepHomeFresh(link);
+  });
+}
+
+/** The way into the player's home for a backup: as this computer would hand
+ *  out a pass to it now, with the computers the pass on file names beside.
+ *  Null while there is no way to tell (the node is off, and nothing on file). */
+async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
+  const held = home.pass ? decodeBootstrapInput(home.pass) : null;
+  let fresh: RoomBootstrap | null = null;
+  if (activeBootstrap?.roomId === home.roomId) {
+    fresh = (await mintBootstrapLink()).boot ?? null;
+  } else if (roomHostedHere(home.roomId)) {
+    const node = await fetchLocalFingerprint();
+    const key = held?.roomKeyB64 ?? getOrCreateRoomKeyB64(home.roomId);
+    if (node) fresh = ownNodeRecord(home.roomId, key, node, getLocalNodeHint(node));
+  }
+  const boot = fresh && held ? withPassRoutes(fresh, held) : (fresh ?? held);
+  return boot && homePass(boot);
+}
+
+/** 🔑 The player's backup (playerBackup.ts), and the home that is in it. */
+async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; carried: boolean }> {
+  const home = homeNow();
+  const pass = home && (await homePassNow(home));
+  const look = loadSavedLook();
+  const outfit = loadSavedOutfitId();
+  const vat = home && preferredSpawnVat(home.roomId);
+  const text = writeBackup(exportRecoveryKey(), {
+    name: getPlayerName(),
+    ...(look ? { look } : {}),
+    ...(outfit ? { outfit } : {}),
+    ...(home && pass ? { home: { pass, name: home.name, ...(vat ? { vat } : {}) } } : {}),
+  });
+  return { text, home, carried: pass !== null };
+}
+
+/** 🔑 This computer becomes the player of a backup or a recovery key: who they
+ *  are, and with a backup their name, their fox and their home, which the next
+ *  start goes to. Returns the home, or null when none came with it. */
+function becomePlayer({ key, extras }: LoadedBackup): PlayerHome | null {
+  // What this computer kept of the player who leaves stays theirs.
+  if (deedsLedger().length > 0) stampDeeds(getIdentityPub());
+  if (!importRecoveryKey(key)) return null;
+  if (extras?.name) setPlayerName(extras.name);
+  if (extras?.look) saveLook(extras.look);
+  if (extras?.outfit && getOutfitById(extras.outfit)) saveOutfitId(extras.outfit);
+  if (!extras?.home) return null;
+  const { pass, name, vat } = extras.home;
+  if (vat) setPreferredSpawnVat(pass.roomId, vat);
+  const home: PlayerHome = { roomId: pass.roomId, name: givenName(pass.roomId, name), pass: homeSeed(pass) };
+  saveHome(getIdentityPub(), home, /* going */ true);
+  return home;
 }
 
 /** Ease the transit curtain to fully opaque (true) or clear (false).
@@ -5875,9 +6191,10 @@ function resolveOwnerLabel(owner: string): string {
   return owner.length > 16 ? `${owner.slice(0, 8)}…` : owner;
 }
 
-/** True when WE hold owner authority here: owner is our player id, or —
- *  🚀 #68 V1 owner rule — the room belongs to a VENTURE and we hold ANY of
- *  its shares.
+/** True when WE hold owner authority here: owner is our player id, or the id
+ *  this same player had on another computer (🔑 #79: a backup brings the key
+ *  along and not the id), or — 🚀 #68 V1 owner rule — the room belongs to a
+ *  VENTURE and we hold ANY of its shares.
  *
  *  📋 THE AUTHORITY SPLIT, and this docblock is the one place it is written
  *  out — `roomOwner.ts` and `ventures.ts` point here rather than keeping
@@ -5935,7 +6252,14 @@ function isLocalPlayerRoomOwner(owner: string): boolean {
   return isRoomOwner(owner, {
     playerId: getPlayerId(),
     isVentureShareholder: isVentureShareholder(getIdentityPub()),
+    ownerHasMyKey: (id) => playerKey(id) === getIdentityPub(),
   });
+}
+
+/** The identity key a player id signed in with, from this room's `players`
+ *  map (peer-written: never look the legacy owner marker up, roomOwner.ts). */
+function playerKey(id: string): string | undefined {
+  return (yjsSync?.doc.getMap("players").get(id) as Partial<PlayerEntry> | undefined)?.keyB64;
 }
 
 /** The refusal text for an owner-gated action (roomOwner.ts), bound to this
@@ -8302,9 +8626,7 @@ function currentRoomDeedIsMine(): boolean {
     {
       playerId: getPlayerId(),
       identityPub: getIdentityPub(),
-      ownerKeyB64: (owner) =>
-        (yjsSync?.doc.getMap("players").get(owner) as Partial<PlayerEntry> | undefined)
-          ?.keyB64,
+      ownerKeyB64: playerKey,
     },
   );
 }
@@ -8316,6 +8638,7 @@ function currentRoomDeedIsMine(): boolean {
 function syncDeedsLedgerFromCurrentRoom(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !yjsSync) return;
+  keepHomeFresh(); // 🏠 the same observers bring a new name of the player's home
   const ownerVal = yjsSync.doc.getMap("roomInfo").get("owner") as
     | string
     | undefined;
@@ -8336,6 +8659,7 @@ function syncDeedsLedgerFromCurrentRoom(): void {
     ventureName: v?.name,
     isOffice: v ? v.snapshotAt === undefined : undefined,
     lastSeen: Date.now(),
+    pub: getIdentityPub(),
   });
 }
 
@@ -9029,9 +9353,7 @@ function renderVenturesApp(): void {
   const currentRoomId = activeBootstrap?.roomId ?? null;
   /** PERSONAL room ownership (raw — deliberately NOT the shareholder-extended
    *  gate: assigning/detaching property is the personal owner's call). */
-  const ownerValIsMe = () =>
-    ((yjsSync?.doc.getMap("roomInfo").get("owner") as string | undefined) ??
-      "") === getPlayerId();
+  const ownThisRoom = currentRoomDeedIsMine();
 
   // ── 🏠 Deed detail screen (REAL ESTATE) ──
   const deedDetail = deedDetailRoomId
@@ -9199,7 +9521,7 @@ function renderVenturesApp(): void {
         )
         .join("")}
       <div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:2px;">Every shareholder has full access to venture property.${detail.snapshotAt !== undefined ? " Cap table is a snapshot — trades happen at the office." : ""}</div>
-      ${detail.snapshotAt !== undefined && ownerValIsMe() ? `<div style="margin-top:6px;"><button type="button" data-venture-action="detach-property" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;">⏏ DETACH THIS MODULE</button></div>` : ""}
+      ${detail.snapshotAt !== undefined && ownThisRoom ? `<div style="margin-top:6px;"><button type="button" data-venture-action="detach-property" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;">⏏ DETACH THIS MODULE</button></div>` : ""}
       ${detail.snapshotAt === undefined ? `<div style="margin-top:6px;"><button type="button" data-venture-action="detach-office" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;">${officeDetachArmed ? "⚠ CONFIRM DEREGISTER" : "⏏ DEREGISTER THIS OFFICE"}</button><div style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${officeDetachArmed ? `Deregister 🚀 ${esc(detail.name)}? This erases its cap table — all ${detail.totalShares} shares — from the only room that holds it. There is no undo and no way to re-register.` : ""}</div><div style="font-size:9px; color:rgba(212,168,75,0.65);">Ungated on purpose (#142): a planted office record is otherwise unremovable, and nothing authorizes room-doc writes yet, so a gate would only block the cleanup. Two taps, because it cannot be undone.</div></div>` : ""}
       ${
         mine > 0 && detail.snapshotAt === undefined
@@ -9273,9 +9595,6 @@ function renderVenturesApp(): void {
   }
 
   // Founding is offered when this room is OURS outright and unchartered.
-  const ownerVal =
-    (yjsSync?.doc.getMap("roomInfo").get("owner") as string | undefined) ?? "";
-  const ownThisRoom = ownerVal === getPlayerId();
   const foundBlock =
     !current && ownThisRoom && currentRoomId
       ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">SIGN A CHARTER</div>
@@ -9288,7 +9607,7 @@ function renderVenturesApp(): void {
 
   // 🏠 V2: my unchartered room can JOIN a venture I hold shares in.
   const addBlock =
-    !current && ownerValIsMe() && currentRoomId
+    !current && ownThisRoom && currentRoomId
       ? ventureLedger()
           .filter((e) => e.myShares > 0 && e.capSeenAt)
           .map(
@@ -11615,6 +11934,7 @@ async function syncAccessPass(): Promise<void> {
   if (minted.link) {
     passOutput.value = minted.link;
     lastAutoPass = minted.link;
+    keepHomeFresh(minted.link);
   } else {
     passOutput.value =
       minted.error ??
@@ -11788,21 +12108,33 @@ function setupContactsApp(): void {
     );
   });
 
-  // Recovery: reveal export / restore (destructive — swaps your identity, so
-  // it says whose key was pasted and asks first, #79).
+  // Backup / restore (destructive — swaps your identity, so it says whose
+  // backup was pasted and asks first, #79).
   document
     .getElementById("contacts-export-btn")
     ?.addEventListener("click", () => {
-      const out = document.getElementById(
-        "contacts-recovery-out",
-      ) as HTMLInputElement | null;
-      if (out) {
-        out.value = (window as any).__ssfIdentity.exportRecoveryKey();
-        out.select();
-      }
-      setContactsFeedback(
-        "Recovery key revealed — store it somewhere only you control.",
-      );
+      void makeBackup().then(async ({ text, home, carried }) => {
+        const out = document.getElementById(
+          "contacts-recovery-out",
+        ) as HTMLInputElement | null;
+        if (out) {
+          out.value = text;
+          out.select();
+        }
+        const copied = await navigator.clipboard?.writeText(text).then(
+          () => true,
+          () => false,
+        );
+        const inIt = !home
+          ? "It has no home in it yet."
+          : carried
+            ? `Your home${home.name ? `, ${home.name},` : ""} is in it.`
+            : `The way to your home${home.name ? `, ${home.name},` : ""} is missing: this computer's node is not answering. Copy it again once it runs.`;
+        setContactsFeedback(
+          `${copied ? "Backup copied" : "Your backup is shown above, copy it yourself"}. ${inIt} ` +
+            "Keep it somewhere only you control.",
+        );
+      });
     });
   const restoreIn = document.getElementById(
     "contacts-recovery-in",
@@ -11811,39 +12143,39 @@ function setupContactsApp(): void {
   const restoreAsk = document.getElementById("contacts-restore-ask");
   const restoreYes = document.getElementById("contacts-restore-yes");
   const restoreNo = document.getElementById("contacts-restore-no");
-  /** The pasted key while the question about it is open, off the screen. */
-  let askedKey: string | null = null;
-  const showRestoreAsk = (key: string | null) => {
-    askedKey = key;
-    if (restoreAsk) restoreAsk.hidden = key === null;
-    for (const el of [restoreIn, restoreBtn]) if (el) el.hidden = key !== null;
+  /** The pasted backup while the question about it is open, off the screen. */
+  let asked: LoadedBackup | null = null;
+  const showRestoreAsk = (read: LoadedBackup | null) => {
+    asked = read;
+    if (restoreAsk) restoreAsk.hidden = read === null;
+    for (const el of [restoreIn, restoreBtn]) if (el) el.hidden = read !== null;
   };
   restoreBtn?.addEventListener("click", () => {
     const raw = restoreIn?.value.trim();
     if (!raw) {
-      setContactsFeedback("Paste a recovery key to restore.");
+      setContactsFeedback("Paste a backup or a recovery key to restore.");
       return;
     }
-    const who = previewRecoveryKey(raw);
-    if (!who) {
-      setContactsFeedback("That is not a valid recovery key.");
+    const read = readBackup(raw);
+    if (!read.ok) {
+      setContactsFeedback(backupProblem(read.why));
       return;
     }
     if (restoreIn) restoreIn.value = "";
-    if (who.pub === getIdentityPub()) {
-      setContactsFeedback("That is your own key. You are this player already.");
+    if (read.who.pub === getIdentityPub()) {
+      setContactsFeedback("That is your own backup. You are this player already.");
       return;
     }
     const text = document.getElementById("contacts-restore-text");
     if (text) {
       text.textContent =
-        `This is the key of player 🔑 ${who.fingerprint}. Restoring it replaces you, ` +
+        `${backupInWords(read, null)} Restoring it replaces you, ` +
         `🔑 ${getIdentityFingerprint()}, on this computer. If you have not saved your ` +
-        `own recovery key, you can't come back.`;
+        `own backup, you can't come back.`;
     }
-    if (restoreYes) restoreYes.textContent = `Yes, become ${who.fingerprint}`;
+    if (restoreYes) restoreYes.textContent = `Yes, become ${read.who.fingerprint}`;
     setContactsFeedback("");
-    showRestoreAsk(raw);
+    showRestoreAsk(read);
     restoreNo?.focus();
   });
   restoreNo?.addEventListener("click", () => {
@@ -11851,9 +12183,17 @@ function setupContactsApp(): void {
     setContactsFeedback(`Nothing changed. You are still 🔑 ${getIdentityFingerprint()}.`);
   });
   restoreYes?.addEventListener("click", () => {
-    const key = askedKey;
+    const read = asked;
     showRestoreAsk(null);
-    if (key === null || !importRecoveryKey(key)) return;
+    if (!read) return;
+    const home = becomePlayer(read);
+    if (read.extras) {
+      // 🏠 A whole backup starts the game afresh as that player: their name,
+      // their fox, and the way home on the loading screen (#79).
+      setContactsFeedback(`You are 🔑 ${getIdentityFingerprint()} now. ${home ? "Taking you home…" : "Starting again…"}`);
+      setTimeout(() => window.location.reload(), 700);
+      return;
+    }
     // The old identity's DM rooms are derived from the OLD pubkey pair and would
     // sign/verify-mismatch under the new key — tear them down (review LOW).
     closeDmOverlay();
@@ -11954,6 +12294,13 @@ function refreshContactsApp(): void {
   const fpEl = document.getElementById("contacts-my-fp");
   if (nameEl) nameEl.textContent = getPlayerName();
   if (fpEl) fpEl.textContent = `🔑 ${getIdentityFingerprint()}`;
+  const homeEl = document.getElementById("contacts-backup-home");
+  if (homeEl) {
+    const home = homeNow();
+    homeEl.textContent = home
+      ? `🏠 Your home is ${home.name || "in it"}. To change it, press WAKE UP HERE on a clone vat in another module of yours.`
+      : "🏠 You have no home yet. Press WAKE UP HERE on a clone vat in the module you want to start in, then copy a backup.";
+  }
 
   const friends = listFriends();
   const all = listContacts();
@@ -12887,6 +13234,22 @@ async function init() {
   subscribeFaucet(() => {
     if (document.getElementById("phone-app-bank")?.classList.contains("active")) renderBankApp();
   });
+  // 🏠 The clone vat's panel speaks of the player's home (#79). A tank picked
+  // in a module of their own makes that home, and so does the first tank a
+  // player without a home picks anywhere.
+  world.playerHome = {
+    here: () => savedHome(getIdentityPub())?.roomId === activeBootstrap?.roomId,
+    elsewhere: () => {
+      const home = savedHome(getIdentityPub());
+      return home && home.roomId !== activeBootstrap?.roomId ? home.name || "another module" : null;
+    },
+    set: makeThisHome,
+    tankPicked: (on) => {
+      const pub = getIdentityPub();
+      if (!on) forgetHome(pub, activeBootstrap?.roomId ?? "");
+      else if (!savedHome(pub) || currentRoomDeedIsMine()) makeThisHome();
+    },
+  };
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;
@@ -13196,6 +13559,8 @@ function setupClickToEnter() {
   /** 🎬 The player entered from the fox chooser (a first start's NEW
    *  PLAYER): the arrival plays (arrivalSequence.ts). */
   let arrivalChosen = false;
+  /** 🏠 A returning player's choice of where to start (titleStart.ts). */
+  let titleStart: TitleStart | null = null;
 
   /** Point-and-click navigation arms only once the world is actually
    *  visible — intro clicks can never raycast through the curtain. */
@@ -13206,8 +13571,9 @@ function setupClickToEnter() {
   };
 
   const maybeFade = () => {
-    if (faded || !dwellDone || !exteriorReady || !proceedChosen) return;
+    if (faded || !dwellDone || !exteriorReady || !proceedChosen || titleStart?.holds()) return;
     faded = true;
+    titleStart?.dispose();
     // 🎬 The arrival, unless the browser asks for less motion: the station
     // is then revealed from space as before.
     const playArrival = arrivalChosen && !prefersReducedMotion();
@@ -13243,14 +13609,8 @@ function setupClickToEnter() {
     const hint = content?.querySelector<HTMLElement>(".hint") ?? null;
     if (hint) hint.style.display = "none";
     if (content) {
-      const primary =
-        "padding:12px 30px; font:700 15px/1 inherit; letter-spacing:1.5px; color:#1a1206; " +
-        "background:linear-gradient(180deg,#ffd879,#f0b429); border:2px solid #ffe9a8; " +
-        "border-radius:12px; cursor:pointer; box-shadow:0 4px 18px rgba(240,180,41,0.4);";
-      const secondary =
-        "padding:9px 22px; font:600 12px/1 inherit; letter-spacing:1px; color:#f0d090; " +
-        "background:rgba(20,14,6,0.55); border:1px solid rgba(240,180,41,0.4); " +
-        "border-radius:10px; cursor:pointer;";
+      const primary = TITLE_BUTTON;
+      const secondary = TITLE_BUTTON_QUIET;
       const wrap = document.createElement("div");
       wrap.style.cssText =
         "display:flex; flex-direction:column; gap:12px; margin-top:24px; align-items:center;";
@@ -13401,12 +13761,13 @@ function setupClickToEnter() {
       const note = document.createElement("div");
       note.style.cssText =
         "font:400 11px/1.4 inherit; color:rgba(212,168,75,0.75); min-height:15px; max-width:300px; text-align:center;";
-      // 🔑 #79 P2: Load-from-Backup reveals a paste box wired to the EXISTING
-      // recovery-key restore (keypair.importRecoveryKey — the same seam the
-      // SpacePhone's "Restore identity" uses). The recovery key is the private
-      // identity: it is stored ONLY via importRecoveryKey (localStorage, exactly
-      // like a returning install), never logged, and cleared from the field the
-      // instant it's applied. A valid key reboots into that identity's station.
+      // 🔑 #79 P2: Load-from-Backup reveals a paste box for the text the
+      // SpacePhone's "Backup / restore identity" copies (playerBackup.ts), or
+      // a recovery key alone. The key in it is the private identity: it is
+      // stored ONLY via importRecoveryKey (localStorage, exactly like a
+      // returning install), never logged, and cleared from the field the
+      // instant it's applied. Then the page starts again as that player: at
+      // their home, when the text leads there.
       let restoreOpen = false;
       btnLoad.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -13417,8 +13778,8 @@ function setupClickToEnter() {
         box.style.cssText =
           "display:flex; flex-direction:column; gap:8px; align-items:center; width:300px;";
         const ta = document.createElement("textarea");
-        ta.rows = 2;
-        ta.placeholder = "Paste your recovery key…";
+        ta.rows = 3;
+        ta.placeholder = "Paste your backup…";
         ta.autocomplete = "off";
         ta.spellcheck = false;
         ta.style.cssText =
@@ -13428,9 +13789,9 @@ function setupClickToEnter() {
         ta.addEventListener("click", (ev) => ev.stopPropagation());
         const doRestore = document.createElement("button");
         doRestore.type = "button";
-        doRestore.textContent = "↩  RESTORE MY IDENTITY";
+        doRestore.textContent = "↩  LOAD MY PLAYER";
         doRestore.style.cssText = primary;
-        // Whose key it is, asked before this install becomes that player.
+        // Whose backup it is, asked before this install becomes that player.
         const yes = document.createElement("button");
         yes.type = "button";
         yes.textContent = "✓  YES, LOAD THIS PLAYER";
@@ -13439,39 +13800,40 @@ function setupClickToEnter() {
         back.type = "button";
         back.textContent = "GO BACK";
         back.style.cssText = secondary;
-        let askedKey = "";
-        const askForKey = () => {
-          askedKey = "";
+        let asked: LoadedBackup | null = null;
+        const askForBackup = () => {
+          asked = null;
           for (const el of [ta, doRestore]) el.style.display = "";
           for (const el of [yes, back]) el.style.display = "none";
           note.textContent =
-            "Paste the recovery key you saved from the phone's CONTACTS → Backup / restore identity.";
+            "Paste the backup you copied from the phone's CONTACTS → Backup / restore identity. " +
+            "A recovery key alone works too.";
           ta.focus();
         };
         doRestore.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          const who = previewRecoveryKey(ta.value);
-          if (!who) {
-            note.textContent =
-              "That isn't a valid recovery key — check it and paste again.";
+          const read = readBackup(ta.value);
+          if (!read.ok) {
+            note.textContent = backupProblem(read.why);
             return;
           }
-          askedKey = ta.value;
+          asked = read;
           ta.value = ""; // scrub the private key from the DOM immediately
           for (const el of [ta, doRestore]) el.style.display = "none";
           for (const el of [yes, back]) el.style.display = "";
-          note.textContent = `This is the key of player 🔑 ${who.fingerprint}. Load that player on this computer?`;
+          note.textContent = `${backupInWords(read, DEFAULT_STATION.name)} Load this player on this computer?`;
           yes.focus();
         });
         back.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          askForKey();
+          askForBackup();
         });
         yes.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          if (!importRecoveryKey(askedKey)) return;
-          askedKey = "";
-          note.textContent = `Identity ${getIdentityFingerprint()} restored — loading your station…`;
+          if (!asked) return;
+          const home = becomePlayer(asked);
+          asked = null;
+          note.textContent = `You are 🔑 ${getIdentityFingerprint()} again. ${home ? "Taking you home…" : "Loading the station…"}`;
           yes.disabled = true;
           back.disabled = true;
           setTimeout(() => window.location.reload(), 700);
@@ -13479,7 +13841,7 @@ function setupClickToEnter() {
         box.append(ta, doRestore, yes, back);
         restoreBox = box;
         wrap.insertBefore(box, note);
-        askForKey();
+        askForBackup();
       });
       wrap.append(btnNew, btnLoad, btnEnter, note, steps);
       content.appendChild(wrap);
@@ -13495,10 +13857,13 @@ function setupClickToEnter() {
     maybeFade();
   }, MIN_DWELL_MS);
   const skipDwell = () => {
+    titleStart?.skip();
     dwellDone = true;
     maybeFade();
   };
   window.addEventListener("click", skipDwell, { once: true });
+  // 🏠 Before the boot below: it settles where the boot goes.
+  if (!firstRun) titleStart = mountReturningTitle(skipDwell);
 
   if (hasEntered) return;
   hasEntered = true;

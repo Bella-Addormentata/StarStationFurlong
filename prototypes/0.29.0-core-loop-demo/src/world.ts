@@ -200,6 +200,7 @@ import {
   coinPusherGearCard,
   createRobotDockUI,
   createCloneVatUI,
+  type CloneVatHome,
   createDeparturesBoardUI,
   readDepartureScreen,
   readLiveRoomStatus,
@@ -629,6 +630,8 @@ export class World {
   /** 🖥 Retro computer desks: driven every frame (the tube's picture), and
    *  handed to the focused desk's terminal, which docks the phone in it. */
   private crtDesks: Map<string, CrtDeskHandle> = new Map();
+  /** 🏠 main.ts installs the player's home, for the clone vat's panel (#79). */
+  public playerHome: CloneVatHome | null = null;
   /** ⛓️🥣 main.ts installs the node request path (NetworkProvider.requestFaucet)
    *  so the dish screen can ask for status / take / give. */
   public onFaucetRequest: ((op: FaucetOp, amount?: number) => FaucetRequestTicket) | null = null;
@@ -4127,10 +4130,13 @@ export class World {
           vat.item.rot * (Math.PI / 2),
         );
         this.activeVatId = vat.item.id;
-        this.pendingVatSpawn = true;
-        this.vatSawExterior = false;
-        this.pendingVatSpawnGrace = 8; // fallback only — see the field docs
       }
+      // Queued without a vat too: the room may still be on its way here from
+      // another computer, or be another one by then (START AT HOME, #79). The
+      // look into the room finds the vat it has then (respawnAtVat).
+      this.pendingVatSpawn = true;
+      this.vatSawExterior = false;
+      this.pendingVatSpawnGrace = 8; // fallback only — see the field docs
     }
 
     const t = this.morphProgress;
@@ -7445,7 +7451,11 @@ export class World {
       const ui = createCloneVatUI({
         isMySpawn,
         isEffectiveSpawn: () => this.findSpawnVat()?.item.id === deviceId,
-        setMySpawn: (on) => setPreferredSpawnVat(roomId, on ? deviceId : null),
+        setMySpawn: (on) => {
+          setPreferredSpawnVat(roomId, on ? deviceId : null);
+          this.playerHome?.tankPicked(on);
+        },
+        home: this.playerHome,
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

@@ -15,8 +15,8 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { BACKUP_HOLDERS, homePass, homeSeed, readBackup, writeBackup } = await import('./playerBackup');
-const { exportRecoveryKey, getIdentityPub, importRecoveryKey } = await import('./keypair');
+const { BACKUP_HOLDERS, backupInWords, backupProblem, homePass, homeSeed, readBackup, writeBackup } = await import('./playerBackup');
+const { exportRecoveryKey, getIdentityFingerprint, getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { cleanLook } = await import('./foxLook');
 const { contactCardSignBytes } = await import('./network/roomCap');
 
@@ -44,11 +44,12 @@ const look = cleanLook({ fur: 2, eyes: 1 });
 const full = () => ({ name: 'Robin', look, outfit: 'cowboy', home: { pass: homePass(boot())!, name: "Robin's Den", vat: 'vat-1' } });
 
 beforeEach(() => { importRecoveryKey(seed(1)); });
+const me = () => ({ pub: getIdentityPub(), fingerprint: getIdentityFingerprint() });
 
 describe('a backup of a player', () => {
   it('brings back the key, the name, the fox and the way home', () => {
     const text = writeBackup(exportRecoveryKey(), full());
-    expect(readBackup(text)).toEqual({ ok: true, key: exportRecoveryKey(), extras: full() });
+    expect(readBackup(text)).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras: full() });
   });
 
   it('is one line a chat or a password manager keeps whole, the recovery key first', () => {
@@ -68,13 +69,13 @@ describe('a backup of a player', () => {
   it('keeps names in any script', () => {
     const extras = { name: 'Zoë 🦊 雪', home: { pass: homePass(boot())!, name: 'Łódź – 北' } };
     const read = readBackup(writeBackup(exportRecoveryKey(), extras));
-    expect(read).toEqual({ ok: true, key: exportRecoveryKey(), extras });
+    expect(read).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras });
   });
 
   it('is a plain recovery key where only the first 43 characters are left, or it was saved before backups', () => {
     const text = writeBackup(exportRecoveryKey(), full());
-    expect(readBackup(text.slice(0, 43))).toEqual({ ok: true, key: exportRecoveryKey(), extras: null });
-    expect(readBackup(`${exportRecoveryKey()}\n`)).toEqual({ ok: true, key: exportRecoveryKey(), extras: null });
+    expect(readBackup(text.slice(0, 43))).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras: null });
+    expect(readBackup(`${exportRecoveryKey()}\n`)).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras: null });
   });
 
   it('refuses a text that was cut short, at any length past the key', () => {
@@ -107,6 +108,31 @@ describe('a backup of a player', () => {
 
   it('is refused whole by a game from before backups, which looks for a bare key', () => {
     expect(importRecoveryKey(writeBackup(seed(2), full()))).toBeNull();
+  });
+});
+
+describe('what the boxes say of a pasted text', () => {
+  const read = (text: string) => {
+    const r = readBackup(text);
+    if (!r.ok) throw new Error(r.why);
+    return r;
+  };
+
+  it('is whose it is and where they start, before anybody is replaced', () => {
+    const key = exportRecoveryKey();
+    const mine = `🔑 ${getIdentityFingerprint()}`;
+    expect(backupInWords(read(writeBackup(key, full())), 'SSF-WELCOME')).toBe(`This is Robin, ${mine}. Home: Robin's Den.`);
+    expect(backupInWords(read(writeBackup(key, { ...full(), home: { ...full().home, name: '' } })), 'SSF-WELCOME'))
+      .toBe(`This is Robin, ${mine}. The way home is in it.`);
+    expect(backupInWords(read(key), 'SSF-WELCOME'))
+      .toBe(`This is player ${mine}. No home is in it, so you start at SSF-WELCOME.`);
+    // The phone's box, where a player with no home in it stays in the room.
+    expect(backupInWords(read(key), null)).toBe(`This is player ${mine}.`);
+  });
+
+  it('is what to paste instead, for one that lost a piece', () => {
+    expect(backupProblem('cut')).toContain('first 43 characters');
+    expect(backupProblem('key')).not.toContain('43');
   });
 });
 
@@ -155,9 +181,9 @@ describe('the way home in a backup', () => {
   it('is dropped, and the player kept, when the values in it are not what they should be', () => {
     const withHome = (home: unknown) => readBackup(writeBackup(seed(1), { name: 'Robin', home: home as never }));
     for (const bad of [{ pass: null }, { pass: { roomId: 7, roomKeyB64: seed(9) } }, { pass: { roomId: 'home-1' } }]) {
-      expect(withHome({ name: 'x', ...bad })).toEqual({ ok: true, key: seed(1), extras: { name: 'Robin' } });
+      expect(withHome({ name: 'x', ...bad })).toEqual({ ok: true, key: seed(1), who: me(), extras: { name: 'Robin' } });
     }
     const odd = readBackup(writeBackup(seed(1), { name: '  A   very long name for a small fox  ', look: { fur: 99 } as never, home: { ...full().home, name: 5 as never, vat: {} as never } }));
-    expect(odd).toEqual({ ok: true, key: seed(1), extras: { name: 'A very long name for a s', look: cleanLook({}), home: { pass: full().home.pass, name: '' } } });
+    expect(odd).toEqual({ ok: true, key: seed(1), who: me(), extras: { name: 'A very long name for a s', look: cleanLook({}), home: { pass: full().home.pass, name: '' } } });
   });
 });

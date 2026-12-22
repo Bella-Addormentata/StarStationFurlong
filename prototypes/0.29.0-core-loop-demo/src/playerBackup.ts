@@ -49,9 +49,16 @@ export interface PlayerBackup {
   home?: BackupHome;
 }
 
+/** A backup that was read: the key, and whose it is. `extras` is null for a
+ *  recovery key alone. */
+export interface LoadedBackup {
+  key: string;
+  who: { pub: string; fingerprint: string };
+  extras: PlayerBackup | null;
+}
+
 export type BackupRead =
-  /** `extras` is null for a recovery key alone. */
-  | { ok: true; key: string; extras: PlayerBackup | null }
+  | ({ ok: true } & LoadedBackup)
   /** `key`: this is no backup and no key. `cut`: it starts like a backup, but
    *  part of it is missing or mistyped. */
   | { ok: false; why: 'key' | 'cut' };
@@ -147,8 +154,9 @@ export function readBackup(text: string): BackupRead {
   const clean = text.replace(STRAY, '');
   if (!clean || clean.length > MAX_TEXT) return { ok: false, why: 'key' };
   const [key, rest, tag, ...more] = clean.split('.');
-  if (!previewRecoveryKey(key)) return { ok: false, why: 'key' };
-  if (rest === undefined) return { ok: true, key, extras: null };
+  const who = previewRecoveryKey(key);
+  if (!who) return { ok: false, why: 'key' };
+  if (rest === undefined) return { ok: true, key, who, extras: null };
   if (more.length > 0 || !tag || tag !== check(key, rest)) return { ok: false, why: 'cut' };
   try {
     const bytes = Uint8Array.from(atob(rest.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -159,6 +167,7 @@ export function readBackup(text: string): BackupRead {
     return {
       ok: true,
       key,
+      who,
       extras: {
         ...(name ? { name } : {}),
         ...(Array.isArray(raw.look) ? { look: lookFromArray(raw.look as number[]) } : {}),
@@ -169,4 +178,21 @@ export function readBackup(text: string): BackupRead {
   } catch {
     return { ok: false, why: 'cut' };
   }
+}
+
+/** Why a pasted text was not loaded, and what to do about it. */
+export function backupProblem(why: 'key' | 'cut'): string {
+  return why === 'key'
+    ? 'That is not a backup and not a recovery key. Check it and paste it again.'
+    : 'Part of that backup is missing or was changed. Paste the whole text again, or only its first ' +
+        '43 characters: they load the player, but not the way home.';
+}
+
+/** Whose backup it is, for the question before it is loaded. `start` names the
+ *  room a player with no home in it starts in; null where they stay. */
+export function backupInWords({ who, extras }: LoadedBackup, start: string | null): string {
+  const player = extras?.name ? `This is ${extras.name}, 🔑 ${who.fingerprint}` : `This is player 🔑 ${who.fingerprint}`;
+  const home = extras?.home;
+  if (home) return `${player}. ${home.name ? `Home: ${home.name}.` : 'The way home is in it.'}`;
+  return start ? `${player}. No home is in it, so you start at ${start}.` : `${player}.`;
 }

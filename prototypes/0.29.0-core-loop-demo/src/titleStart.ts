@@ -2,9 +2,10 @@
  * 🏠 A returning player's loading screen: a button to start at home (#79).
  *
  * The screen opens the station by itself, onto the room the player was last
- * in (owner, 2026-07-19 and #79). It still does. Where that room is not their
- * home it now names it, waits a few seconds, and offers START AT HOME (owner,
- * 2026-12-22: "a button to the loading splash screen before entering a room").
+ * in (owner, 2026-07-19 and #79). It still does, and now it names that room.
+ * Where the room is not their home it waits a few seconds and offers START AT
+ * HOME (owner, 2026-12-22: "a button to the loading splash screen before
+ * entering a room").
  *
  * On the way home, by that button or because the player was just loaded from a
  * backup, the screen stays up until home is here: this computer may hold no
@@ -24,7 +25,7 @@ export const OFFER_MS = 8_000;
 const MAX_TICK_MS = 500;
 
 export interface TitleState {
-  /** `offer`: START AT HOME stands and the clock runs. `homeward`: on the way
+  /** `offer`: the choice stands and the clock runs. `homeward`: on the way
    *  home, the screen waits for it. `open`: nothing holds the screen. */
   mode: 'offer' | 'homeward' | 'open';
   /** What is left of the offer, ms. */
@@ -33,11 +34,14 @@ export interface TitleState {
   waited: number;
 }
 
-export function titleState(homeward: boolean): TitleState {
-  return { mode: homeward ? 'homeward' : 'offer', left: OFFER_MS, waited: 0 };
+/** How the screen starts: `ahead` is home itself (nothing to choose), the
+ *  player is on their way there already, or it is another room. */
+export function titleState(ahead: 'home' | 'homeward' | 'elsewhere'): TitleState {
+  const mode = ahead === 'home' ? 'open' : ahead === 'homeward' ? 'homeward' : 'offer';
+  return { mode, left: OFFER_MS, waited: 0 };
 }
 
-/** `ms` later. `held`: the pointer or the keyboard is on the button, so the
+/** `ms` later. `held`: the pointer or the keyboard is on a button, so the
  *  screen does not close under it. `arrived`: home is here. */
 export function titleTick(s: TitleState, ms: number, held: boolean, arrived: boolean): TitleState {
   if (s.mode === 'offer') {
@@ -50,10 +54,21 @@ export function titleTick(s: TitleState, ms: number, held: boolean, arrived: boo
 
 /** The rooms the screen speaks of, by name; '' for one that has none. */
 export interface TitleRooms {
+  /** The room the station opens onto by itself. */
   ahead: string;
   home: string;
+  /** The room ahead is home. */
+  homeAhead: boolean;
   /** This computer's own node keeps the home: no other one is asked. */
   homeHere: boolean;
+}
+
+export interface TitleButton {
+  /** `home`: start there. `now`: open onto the room ahead without the rest of
+   *  the wait. `ahead`: leave the way home for the other room. */
+  to: 'home' | 'now' | 'ahead';
+  label: string;
+  strong: boolean;
 }
 
 export interface TitleView {
@@ -61,7 +76,7 @@ export interface TitleView {
   /** Beside the heading, for the eye only: a reader is not told each second. */
   clock: string;
   steps: StepLine[];
-  button: { to: 'home' | 'ahead'; label: string; strong: boolean };
+  buttons: TitleButton[];
   note: string;
 }
 
@@ -79,12 +94,19 @@ export function homeSteps(f: FirstRunFacts, rooms: TitleRooms): StepLine[] {
 
 export function titleView(s: TitleState, rooms: TitleRooms, facts: FirstRunFacts): TitleView {
   if (s.mode !== 'homeward') {
+    const ahead = `Next stop: ${rooms.ahead || (rooms.homeAhead ? 'home' : 'the room you were last in')}`;
+    if (rooms.homeAhead) {
+      return { heading: rooms.ahead ? `${ahead}, your home` : ahead, clock: '', steps: [], buttons: [], note: '' };
+    }
     return {
-      heading: `Next stop: ${rooms.ahead || 'the room you were last in'}`,
+      heading: ahead,
       clock: `${Math.ceil(s.left / 1000)} s`,
       steps: [],
-      button: { to: 'home', label: '🏠  START AT HOME', strong: true },
-      note: rooms.home,
+      buttons: [
+        { to: 'home', label: '🏠  START AT HOME', strong: true },
+        { to: 'now', label: 'GO THERE NOW', strong: false },
+      ],
+      note: rooms.home ? `Your home is ${rooms.home}.` : '',
     };
   }
   const late = s.waited >= ENTER_PATIENCE_MS;
@@ -92,11 +114,13 @@ export function titleView(s: TitleState, rooms: TitleRooms, facts: FirstRunFacts
     heading: rooms.home ? `Taking you home to ${rooms.home}` : 'Taking you home',
     clock: '',
     steps: homeSteps(facts, rooms),
-    button: {
-      to: 'ahead',
-      label: rooms.ahead ? `START AT ${rooms.ahead.toUpperCase()} INSTEAD` : 'START WHERE YOU LEFT OFF INSTEAD',
-      strong: late,
-    },
+    buttons: [
+      {
+        to: 'ahead',
+        label: rooms.ahead ? `START AT ${rooms.ahead.toUpperCase()} INSTEAD` : 'START WHERE YOU LEFT OFF INSTEAD',
+        strong: late,
+      },
+    ],
     note: !late
       ? ''
       : facts.node !== 'up'
@@ -133,22 +157,18 @@ export interface TitleStartDeps {
 export interface TitleStart {
   /** The screen stays up. */
   holds(): boolean;
-  /** A click beside the button: the offer is not waited out. */
+  /** A click beside the buttons: the offer is not waited out. */
   skip(): void;
-  /** The facts moved. */
-  repaint(): void;
-  /** Whether the screen opened, or is about to, onto the player's home. */
-  home(): boolean;
-  /** The screen is closing: its button and its clock stop. */
+  /** The screen is closing: its buttons and its clock stop. */
   dispose(): void;
 }
 
 export function mountTitleStart(deps: TitleStartDeps): TitleStart {
-  let state = titleState(deps.homeward);
-  let home = deps.homeward;
+  let state = titleState(deps.homeward ? 'homeward' : deps.rooms.homeAhead ? 'home' : 'elsewhere');
   let done = false;
   let last = performance.now();
   let painted = '';
+  let buttons: HTMLButtonElement[] = [];
 
   const wrap = document.createElement('div');
   wrap.id = 'title-start';
@@ -160,83 +180,106 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
   said.setAttribute('role', 'status');
   const clock = document.createElement('span');
   clock.setAttribute('aria-hidden', 'true');
-  clock.style.cssText = 'display:inline-block; min-width:3em; color:#aa873f;';
+  clock.style.cssText = 'display:inline-block; margin-left:0.8em; color:#aa873f;';
   heading.append(said, clock);
   const steps = document.createElement('div');
   steps.setAttribute('role', 'status');
-  steps.setAttribute('aria-live', 'polite');
   steps.style.cssText =
     'display:flex; flex-direction:column; gap:4px; width:380px; max-width:86vw; text-align:left; ' +
     'font-family:inherit; font-size:12px; line-height:1.45;';
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.id = 'title-start-btn';
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex; flex-direction:column; gap:12px; align-items:center;';
   const note = document.createElement('div');
   note.setAttribute('role', 'status');
   note.style.cssText = `${text} font-size:12px; max-width:380px; color:rgba(212,168,75,0.85); text-align:center;`;
-  wrap.append(heading, button, note, steps);
+  wrap.append(heading, row, note, steps);
   deps.host.appendChild(wrap);
 
-  const paint = (): void => {
+  const pressed = (to: TitleButton['to']): void => {
+    if (done || state.mode === 'open') return;
+    if (to === 'home') {
+      state = titleState('homeward');
+      deps.goHome();
+      paint();
+      return;
+    }
+    if (to === 'ahead') deps.goAhead();
+    state = { ...state, mode: 'open' };
+    deps.open();
+  };
+
+  function paint(): void {
     const v = titleView(state, deps.rooms, deps.facts());
     if (clock.textContent !== v.clock) clock.textContent = v.clock;
     // The rest only when it changed: a screen reader is told of changes and
-    // not of every tick, and the button is not rebuilt under a finger.
-    const now = JSON.stringify([v.heading, v.steps, v.button, v.note]);
+    // not of every tick, and a button is not rebuilt under a finger. Nothing
+    // changes on a screen that is opening.
+    const now = JSON.stringify([v.heading, v.steps, v.buttons, v.note]);
     if (now === painted) return;
     painted = now;
     said.textContent = v.heading;
+    clock.style.display = v.clock ? 'inline-block' : 'none';
     steps.replaceChildren(
       ...v.steps.map((l) => {
-        const row = document.createElement('div');
-        row.dataset.step = l.key;
-        row.style.color = STEP_COLOR[l.mark];
-        row.textContent = `${stepGlyph(l.mark)}  ${l.text}`;
-        return row;
+        const line = document.createElement('div');
+        line.dataset.step = l.key;
+        line.style.color = STEP_COLOR[l.mark];
+        line.textContent = `${stepGlyph(l.mark)}  ${l.text}`;
+        return line;
       }),
     );
     steps.style.display = v.steps.length ? 'flex' : 'none';
-    button.textContent = v.button.label;
-    button.dataset.to = v.button.to;
-    button.style.cssText = v.button.strong ? TITLE_BUTTON : TITLE_BUTTON_QUIET;
     note.textContent = v.note;
-  };
+    note.style.display = v.note ? '' : 'none';
+    // The same buttons keep their elements, and the focus with them.
+    if (buttons.map((b) => b.dataset.to).join() !== v.buttons.map((b) => b.to).join()) {
+      const focused = buttons.some((b) => b === document.activeElement);
+      buttons = v.buttons.map((b) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.dataset.to = b.to;
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          pressed(b.to);
+        });
+        return el;
+      });
+      row.replaceChildren(...buttons);
+      if (focused) buttons[0]?.focus();
+    }
+    buttons.forEach((el, i) => {
+      el.textContent = v.buttons[i].label;
+      el.style.cssText = v.buttons[i].strong ? TITLE_BUTTON : TITLE_BUTTON_QUIET;
+    });
+  }
 
+  // A mouse that merely rested where a button came up holds nothing: the
+  // screen still goes on by itself.
+  let moved = false;
+  const onMove = (e: PointerEvent): void => {
+    if (e.movementX !== 0 || e.movementY !== 0) moved = true;
+  };
   const look = (): void => {
     if (done) return;
     const now = performance.now();
-    const held = button.matches(':hover') || button.matches(':focus-visible');
-    const before = state.mode;
+    const held = buttons.some((b) => (moved && b.matches(':hover')) || b.matches(':focus-visible'));
+    const was = state.mode;
     state = titleTick(state, now - last, held, deps.facts().arrived);
     last = now;
     paint();
-    if (before !== 'open' && state.mode === 'open') deps.open();
+    if (was !== 'open' && state.mode === 'open') deps.open();
   };
   const timer = window.setInterval(look, 250);
-
-  button.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (done) return;
-    if (button.dataset.to === 'home') {
-      home = true;
-      state = titleState(true);
-      deps.goHome();
-      paint();
-    } else {
-      home = false;
-      state = { ...state, mode: 'open' };
-      deps.goAhead();
-      deps.open();
-    }
-  });
-  // The window's Tab is the phone's toggle: here it goes to the button.
+  // The window's Tab is the phone's toggle: here it goes round the buttons.
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key !== 'Tab') return;
+    if (e.key !== 'Tab' || buttons.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (nextTabStop(1, document.activeElement === button ? 0 : -1, e.shiftKey) === 0) focusInView(button);
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    focusInView(buttons[nextTabStop(buttons.length, at, e.shiftKey)]);
   };
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('pointermove', onMove);
   paint();
 
   return {
@@ -244,13 +287,12 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
     skip: () => {
       if (state.mode === 'offer') state = { ...state, mode: 'open' };
     },
-    repaint: look,
-    home: () => home,
     dispose: () => {
       done = true;
       window.clearInterval(timer);
       window.removeEventListener('keydown', onKey, true);
-      button.disabled = true;
+      window.removeEventListener('pointermove', onMove);
+      for (const b of buttons) b.disabled = true;
     },
   };
 }
