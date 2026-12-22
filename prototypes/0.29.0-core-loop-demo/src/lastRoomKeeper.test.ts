@@ -170,7 +170,10 @@ describe('the requests to this computer\'s node', () => {
 
   it('write one under this hour\'s key, as a request that asks a browser for no permission first', async () => {
     const sent: [string, RequestInit][] = [];
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => void sent.push([url, init]));
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      sent.push([url, init]);
+      return { status: 200 };
+    });
     await writeDhtNote('http://node', note(NOW - DAY, 'laptop'), NOW);
     const [[url, init]] = sent;
     expect(url).toBe('http://node/api/dht/note');

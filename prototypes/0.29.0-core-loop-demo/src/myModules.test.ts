@@ -118,6 +118,24 @@ describe('two computers', () => {
     expect(names(NOW + 179 * DAY)).toEqual(['den gone 0']);
     expect(names(NOW + 181 * DAY)).toEqual([]);
     expect(hearOfModules(ME, [gone('den', NOW)], NOW + 181 * DAY)).toEqual([]);
+    // Nor does it take an older word off the list by then: that would only come back.
+    sayOfModule(ME, own('shed', 0), NOW);
+    expect(hearOfModules(ME, [gone('shed', NOW + 1), own('attic', NOW)], NOW + 181 * DAY)).toHaveLength(1);
+    expect(names(NOW + 181 * DAY)).toEqual(['attic own 0', 'shed own 0']);
+  });
+
+  it('take in the whole of a long list, however often it was said', () => {
+    const list = Array.from({ length: 150 }, (_, i) => own(`m${i}`, NOW - i));
+    const earlier = list.map((m) => ({ ...m, at: m.at - DAY })); // the DHT has that of each hour
+    expect(hearOfModules(ME, [...earlier, ...list, ...list], NOW)).toHaveLength(150);
+    expect(myModules(ME, NOW)).toEqual(list);
+  });
+
+  it('do not hear each time of modules that there is no more room for', () => {
+    const list = Array.from({ length: 230 }, (_, i) => own(`m${i}`, NOW - i));
+    expect(hearOfModules(ME, list, NOW)).toHaveLength(200);
+    expect(hearOfModules(ME, list, NOW)).toEqual([]);
+    expect(myModules(ME, NOW)).toEqual(list.slice(0, 200));
   });
 
   it('come to the same list in any order, whatever each heard and missed', () => {

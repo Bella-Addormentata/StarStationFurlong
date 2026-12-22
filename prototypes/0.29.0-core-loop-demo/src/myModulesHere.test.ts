@@ -25,7 +25,7 @@ const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { dropMint, keepMint, keptMint } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
-const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, stillTheirs, withListedRoutes } =
+const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, theirsByList, withListedRoutes } =
   await import('./myModulesHere');
 const { collectMemberHints } = await import('./network/roomCap');
 const { dismantleInAtlas } = await import('./stationAtlas');
@@ -231,20 +231,21 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect(copyIsCurrent(desktop, said(laptop, 'own'))).toBe(false);
   });
 
-  it('does not say that it is theirs once they gave it away elsewhere', () => {
+  it('leaves it to that word whether the room is theirs, where it is from before', () => {
     const desktop = new Y.Doc();
     setOwner(desktop, 'me');
-    const laptop = copyOf(desktop);
-    expect([null, said(desktop, 'own')].map((listed) => stillTheirs(laptop, listed))).toEqual([true, true]);
+    const [mine, listed] = [copyOf(desktop), said(desktop, 'own')];
+    expect([null, listed].map((word) => theirsByList(mine, word))).toEqual([undefined, undefined]);
     setOwner(desktop, 'kim');
-    const gone = said(desktop, 'gone');
-    expect(stillTheirs(laptop, gone)).toBe(false);
-    expect(stillTheirs(laptop, { ...gone, by: undefined })).toBe(false); // taken apart
-    // Kim gives it back: the copy that says so knows of the hand-over.
+    const [kims, gone] = [copyOf(desktop), said(desktop, 'gone')];
+    expect([mine, kims].map((copy) => theirsByList(copy, gone))).toEqual([false, undefined]);
+    expect(theirsByList(mine, { ...gone, by: undefined })).toBe(false); // taken apart
+    // Kim gives it back.
     setOwner(desktop, 'me');
-    expect(stillTheirs(desktop, gone)).toBe(true);
-    // A copy from before one that is theirs says the same as the list.
-    expect(stillTheirs(laptop, said(desktop, 'own'))).toBe(true);
+    const back = said(desktop, 'own');
+    expect([mine, kims, desktop].map((copy) => theirsByList(copy, back))).toEqual([true, true, undefined]);
+    // The list has not heard of that yet, and this copy has.
+    expect(theirsByList(desktop, gone)).toBeUndefined();
   });
 
   it('counts, by the same owner, where two first visits did not hear of each other', () => {
@@ -338,11 +339,14 @@ describe('the modules in the game (main.ts)', () => {
     expect(main).not.toMatch(/\(syncDeedsLedgerFromCurrentRoom\)|, syncDeedsLedgerFromCurrentRoom[,)]/);
   });
 
-  it('takes a module out of MY ROOMS that they gave away on another computer, whatever the copy here says', () => {
+  it('files a module that changed hands on another computer by the list, whatever the copy here says', () => {
     const files = bodyOf('function categorizeRoom(');
+    expect(files).toContain('if (isMine !== mine.has(roomId)) {');
     expect(files).toContain('const doc = roomId === activeBootstrap?.roomId ? yjsSync?.doc : passDoc(roomId);');
-    expect(files).toContain('return stillTheirs(doc, myModule(getIdentityPub(), roomId, Date.now())) ? "mine" : "visited";');
-    expect(files.match(/return [^;]*"mine"/g)).toHaveLength(3); // …and by its deed, or where there is no copy to ask
+    const byList = files.indexOf('const listed = doc && theirsByList(doc, myModule(getIdentityPub(), roomId, Date.now()));');
+    expect(byList).toBeGreaterThan(0);
+    expect(files).toContain('if (listed !== undefined) return listed ? "mine" : "visited";');
+    for (const byCopy of ['return "mine";', 'return "friend";']) expect(files.indexOf(byCopy)).toBeGreaterThan(byList);
   });
 
   it('puts a module into MY ROOMS as it becomes theirs, here as on their other computers, and once', () => {

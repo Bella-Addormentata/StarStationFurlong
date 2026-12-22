@@ -164,6 +164,15 @@ export async function readDhtItems(origin: string, key: string): Promise<DhtRead
   }
 }
 
-export async function writeDhtItem(origin: string, item: DhtNote): Promise<void> {
-  await fetch(`${origin}/api/dht/note`, { method: 'POST', body: JSON.stringify(item), redirect: 'error' });
+/** What became of an item that was to be left there. `refused`: the DHT's nodes
+ *  hold a later one, or another than it was to take the place of. `lost`: it did
+ *  not get there. */
+export type DhtWrite = 'stored' | 'refused' | 'lost';
+
+/** Leave an item there, in place of any earlier one; with `over`, only in place of
+ *  the one of that version, or where there is none (BEP 44 `cas`). */
+export async function writeDhtItem(origin: string, item: DhtNote, over?: number): Promise<DhtWrite> {
+  const body = JSON.stringify({ ...item, cas: over });
+  const { status } = await fetch(`${origin}/api/dht/note`, { method: 'POST', body, redirect: 'error' });
+  return status === 200 ? 'stored' : status === 409 ? 'refused' : 'lost';
 }

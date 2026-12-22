@@ -57,25 +57,27 @@ const many = (n: number): MyModule[] => Array.from({ length: n }, (_, i) => modu
 /** The DHT, by the rules of its nodes (BEP 44), behind this computer's node. */
 const items = new Map<string, DhtNote>();
 /** What becomes of a request, by the key it is for. `part`: what came in before
- *  the time was up; `cut`: nothing did. */
+ *  the time was up; `cut`: nothing did, or it was not stored. */
 let answer: (key: string) => 'whole' | 'part' | 'cut' | 'silent' = () => 'whole';
 /** What the nodes hold that answer a `part`: not always the latest. */
 let early = items;
 let requests: string[] = [];
-const node = async (url: string, init?: RequestInit): Promise<{ json(): Promise<unknown> }> => {
-  const sent = init?.method === 'POST' ? (JSON.parse(String(init.body)) as DhtNote) : null;
-  const k = sent?.k ?? url.split('k=')[1];
-  requests.push(`${sent ? 'write' : 'read'} ${k.slice(0, 8)}`);
-  if (answer(k) === 'silent') throw new Error('no answer');
-  if (!sent) {
-    const how = answer(k);
+const node = async (url: string, init?: RequestInit): Promise<{ status: number; json(): Promise<unknown> }> => {
+  const { cas, ...sent } = (init?.method === 'POST' ? JSON.parse(String(init.body)) : {}) as Partial<DhtNote> & { cas?: number };
+  const k = sent.k ?? url.split('k=')[1];
+  requests.push(`${sent.k ? 'write' : 'read'} ${k.slice(0, 8)}`);
+  const how = answer(k);
+  if (how === 'silent') throw new Error('no answer');
+  if (!sent.k) {
     const found = (how === 'part' ? early : items).get(k);
-    return { json: async () => ({ ok: true, done: how === 'whole', notes: found && how !== 'cut' ? [found] : [] }) };
+    return { status: 200, json: async () => ({ ok: true, done: how === 'whole', notes: found && how !== 'cut' ? [found] : [] }) };
   }
   const held = items.get(k);
-  if (!held || sent.seq > held.seq || (sent.seq === held.seq && sent.v === held.v)) items.set(k, sent);
-  return { json: async () => ({ ok: true }) };
+  const refused = held && (sent.seq! < held.seq || (cas ?? held.seq) !== held.seq);
+  if (how === 'whole' && !refused) items.set(k, sent as DhtNote);
+  return { status: how !== 'whole' ? 503 : refused ? 409 : 200, json: async () => ({}) };
 };
+const writes = (): number => requests.filter((one) => one.startsWith('write')).length;
 
 beforeEach(() => {
   computers.clear();
@@ -89,46 +91,48 @@ beforeEach(() => {
 });
 
 describe('the list on the DHT', () => {
+  const HERE = 'http://node';
+  const read = (now = NOW) => readOnDht(HERE, now);
+
   it('lies there in items of one length, the latest word first, and is read back whole', async () => {
-    await writeOnDht('http://node', many(30), NOW, []);
+    expect(await writeOnDht(HERE, many(30), NOW, [])).toBe('stored');
     expect(items.size).toBeGreaterThan(5);
     expect(items.size).toBeLessThanOrEqual(8);
     expect(new Set([...items.values()].map((item) => atob(item.v).length))).toEqual(new Set([992]));
-    const there = await readOnDht('http://node', NOW + HOUR);
-    expect(there.modules).toEqual(many(30));
-    expect(there.versions).toEqual([0]); // …of the hour before: nothing is there for this one yet
-    expect((await readOnDht('http://node', NOW)).versions).toEqual(Array(items.size).fill(NOW));
+    expect(await read()).toEqual({ modules: many(30), versions: [NOW], whole: true });
+    // …and as one of the hour before: nothing is there for this one yet.
+    expect(await read(NOW + HOUR)).toEqual({ modules: many(30), versions: [], whole: true });
   });
 
   it('takes one item for the few modules most players have', () => {
-    expect(inParts(many(4))).toHaveLength(1);
-    expect(inParts(many(200))).toHaveLength(8);
-    expect(inParts([])).toEqual([]);
+    expect(inParts(many(4)).others).toEqual([]);
+    expect(inParts(many(200)).others).toHaveLength(7);
+    expect(inParts(many(4)).first.length).toBeLessThanOrEqual(964);
   });
 
   it('goes on without what no item can hold, and what has been gone for a month', async () => {
     const long = module(1, { name: 'x'.repeat(1000) });
     const old = { roomId: 'old', at: NOW - 31 * DAY, is: 'gone', name: '' } as MyModule;
     const lately = { ...old, roomId: 'lately', at: NOW - 29 * DAY };
-    await writeOnDht('http://node', [module(0), long, module(2), lately, old], NOW, []);
-    expect((await readOnDht('http://node', NOW)).modules).toEqual([module(0), module(2), lately]);
+    await writeOnDht(HERE, [module(0), long, module(2), lately, old], NOW, []);
+    expect((await read()).modules).toEqual([module(0), module(2), lately]);
   });
 
   it('is the player\'s alone', async () => {
-    await writeOnDht('http://node', many(9), NOW, []);
+    await writeOnDht(HERE, many(9), NOW, []);
     const mine = [...items.keys()];
     importRecoveryKey(key(2));
-    await writeOnDht('http://node', many(9), NOW, []);
+    await writeOnDht(HERE, many(9), NOW, []);
     expect(new Set([...items.keys()]).size).toBe(2 * mine.length); // under keys of their own
     items.clear();
     for (const k of requests.splice(0)) expect(k).toMatch(/^write/);
     importRecoveryKey(key(1));
-    await writeOnDht('http://node', many(9), NOW, []);
+    await writeOnDht(HERE, many(9), NOW, []);
     // Another player who knew where to look has a value that opens for nobody else.
     const [first] = items.values();
     importRecoveryKey(key(2));
     vi.stubGlobal('fetch', async () => ({ json: async () => ({ ok: true, done: true, notes: [first] }) }));
-    expect((await readOnDht('http://node', NOW)).modules).toEqual([]);
+    expect((await read()).modules).toEqual([]);
   });
 
   it('stays the player\'s where another one takes over the computer between two parts', async () => {
@@ -137,42 +141,116 @@ describe('the list on the DHT', () => {
       importRecoveryKey(key(2));
       return answered;
     });
-    await writeOnDht('http://node', many(9), NOW, []);
+    await writeOnDht(HERE, many(9), NOW, []);
     vi.stubGlobal('fetch', node);
-    expect((await readOnDht('http://node', NOW)).modules).toEqual([]);
+    expect((await read()).modules).toEqual([]);
     importRecoveryKey(key(1));
-    expect((await readOnDht('http://node', NOW)).modules).toEqual(many(9));
+    expect((await read()).modules).toEqual(many(9));
   });
 
   it('goes nowhere near another player\'s, where they take over while it is sealed', async () => {
-    const leaving = writeOnDht('http://node', many(9), NOW, []);
+    const leaving = writeOnDht(HERE, many(9), NOW, []);
     importRecoveryKey(key(2));
     await leaving;
-    expect((await readOnDht('http://node', NOW)).versions).toEqual([0]);
+    expect((await read()).versions).toEqual([]);
     importRecoveryKey(key(1));
-    expect((await readOnDht('http://node', NOW)).modules).toEqual(many(9));
+    expect((await read()).modules).toEqual(many(9));
   });
 
   it('can be written over one of a computer whose clock runs fast', async () => {
-    await writeOnDht('http://node', [module(1)], NOW, [NOW + DAY]);
-    const { versions } = await readOnDht('http://node', NOW);
-    expect(versions).toEqual([NOW + DAY + 1]);
-    await writeOnDht('http://node', [module(1), module(2)], NOW, versions!);
-    expect((await readOnDht('http://node', NOW)).modules).toHaveLength(2);
+    await writeOnDht(HERE, [module(1)], NOW + DAY, []);
+    const ahead = items.values().next().value!;
+    items.clear();
+    await writeOnDht(HERE, [module(1)], NOW, []);
+    const [k] = items.keys();
+    items.set(k, { ...items.get(k)!, seq: ahead.seq });
+    const { versions } = await read();
+    expect(versions).toEqual([NOW + DAY]);
+    expect(await writeOnDht(HERE, [module(1), module(2)], NOW, versions!)).toBe('stored');
+    expect(await read()).toMatchObject({ modules: [module(1), module(2)], versions: [NOW + DAY + 1] });
   });
 
-  it('has no versions to write over where this hour did not answer, or not to the end', async () => {
-    await writeOnDht('http://node', many(20), NOW - HOUR, []);
-    await writeOnDht('http://node', many(20), NOW, []);
-    const [part0, part1] = [...items.keys()].slice(-items.size / 2);
-    for (const how of ['silent', 'cut', 'part'] as const) {
-      answer = (k) => (k === part1 ? how : 'whole');
-      const there = await readOnDht('http://node', NOW);
-      expect(there.versions).toBeNull();
-      expect(there.modules.length).toBeGreaterThan(20); // the hour before is whole
-      answer = (k) => (k === part0 ? how : 'whole');
-      expect((await readOnDht('http://node', NOW)).versions).toBeNull();
+  it('is not written over by a computer that has not seen it', async () => {
+    await writeOnDht(HERE, [module(1)], NOW, []);
+    expect(await writeOnDht(HERE, [module(2)], NOW + 5, [])).toBe('refused');
+    expect(await writeOnDht(HERE, [module(2)], NOW + 5, [NOW - 5])).toBe('refused');
+    expect((await read()).modules).toEqual([module(1)]);
+    expect(await writeOnDht(HERE, [module(2)], NOW + 5, [NOW])).toBe('stored');
+  });
+
+  it('is read as one computer left it, while another writes a longer or a shorter one', async () => {
+    await writeOnDht(HERE, many(20), NOW, []);
+    const lists = [many(3), many(30).slice(10), many(30)];
+    for (const next of lists) {
+      const before = await read();
+      let written = 0;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        const answered = await node(url, init);
+        // The first part of this hour is with the reader, and the others are not yet.
+        if (url.endsWith([...items.keys()].find((k) => items.get(k)!.seq === before.versions![0])!) && written++ === 0) {
+          vi.stubGlobal('fetch', node);
+          expect(await writeOnDht(HERE, next, NOW, before.versions!)).toBe('stored');
+        }
+        return answered;
+      });
+      expect(await read()).toEqual(before);
+      expect(written).toBe(1);
+      expect((await read()).modules).toEqual(next);
     }
+  });
+
+  it('stands until all parts of the next one are there', async () => {
+    await writeOnDht(HERE, many(3), NOW, []);
+    const [first] = items.keys();
+    let parts = 0;
+    answer = (k) => (k !== first && ++parts === 2 ? 'cut' : 'whole');
+    expect(await writeOnDht(HERE, many(20), NOW, [NOW])).toBe('lost');
+    answer = () => 'whole';
+    expect(await read()).toEqual({ modules: many(3), versions: [NOW], whole: true });
+  });
+
+  it('has no versions to write over where a part of it did not come in', async () => {
+    await writeOnDht(HERE, many(20), NOW - HOUR, []);
+    const earlier = [...items.keys()].at(-1)!; // the first part goes out last
+    await writeOnDht(HERE, many(20), NOW, []);
+    const [first, another] = [[...items.keys()].at(-1)!, [...items.keys()].at(-2)!];
+    for (const how of ['silent', 'cut', 'part'] as const) {
+      answer = (k) => (k === first ? how : 'whole');
+      expect(await read()).toMatchObject({ versions: null, whole: false });
+      // The hour before is there: this one can be written, and that one is asked for again.
+      answer = (k) => (k === earlier ? how : 'whole');
+      expect(await read()).toMatchObject({ versions: [NOW], whole: false });
+    }
+    for (const how of ['silent', 'cut'] as const) {
+      answer = (k) => (k === another ? how : 'whole');
+      const there = await read();
+      expect(there).toMatchObject({ versions: null, whole: false });
+      expect(there.modules.length).toBeGreaterThan(30);
+    }
+    // There is only one of a further part: it is enough that it came in.
+    answer = (k) => (k === another ? 'part' : 'whole');
+    expect(await read()).toMatchObject({ versions: [NOW], whole: true });
+  });
+
+  it('is made one again where the DHT\'s nodes hold several', async () => {
+    const [mine, theirs] = [many(9), many(18).slice(9)];
+    const held: DhtNote[] = [];
+    for (const [list, now] of [[mine, NOW], [theirs, NOW + 5]] as const) {
+      await writeOnDht(HERE, list, now, []);
+      const [k, item] = [...items].at(-1)!;
+      held.push(item);
+      items.delete(k);
+    }
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method || !url.endsWith(held[0].k)) return node(url, init);
+      return { status: 200, json: async () => ({ ok: true, done: true, notes: held }) };
+    });
+    const { modules, versions, whole } = await read();
+    expect([new Set(modules), versions, whole]).toEqual([new Set([...mine, ...theirs]), [NOW, NOW + 5], true]);
+    items.set(held[0].k, held[0]); // this node would refuse one in place of the other's
+    expect(await writeOnDht(HERE, many(18), NOW, versions!)).toBe('stored');
+    vi.stubGlobal('fetch', node);
+    expect(await read()).toEqual({ modules: many(18), versions: [NOW + 6], whole: true });
   });
 });
 
@@ -359,7 +437,7 @@ describe('computers of one player', () => {
     answer = () => 'cut';
     laptop.say('ship');
     await laptop.play();
-    expect(requests.filter((one) => one.startsWith('write'))).toHaveLength(1);
+    expect(writes()).toBe(1);
     answer = () => 'whole';
     laptop.exchange.soon();
     expect(await laptop.play()).toEqual(['den own']);
@@ -384,6 +462,50 @@ describe('computers of one player', () => {
     expect(laptop.said()).toEqual(['den own', 'greenhouse own', 'ship own']);
     desktop.exchange.soon();
     expect(await desktop.play()).toEqual(['ship own']);
+  });
+
+  it('lose nothing where they write at the same time', async () => {
+    const all = ['laptop', 'desktop', 'travel'].map((name) => computer(name));
+    for (const one of all) one.say(`of-${all.indexOf(one)}`);
+    await all[0].play(); // …the others play on beside it
+    const { modules, versions } = await readOnDht('http://node', Date.now());
+    expect(modules.map((m) => m.roomId).sort()).toEqual(['of-0', 'of-1', 'of-2']);
+    expect(versions).toHaveLength(1);
+    for (const one of all) one.exchange.soon();
+    await all[0].play();
+    for (const one of all) expect(one.said()).toEqual(['of-0 own', 'of-1 own', 'of-2 own']);
+  });
+
+  it('try again later where another one always comes in between, and where a list did not get there', async () => {
+    const desktop = computer('desktop');
+    for (const status of [409, 503]) {
+      let [refusing, tried] = [true, 0];
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST' && refusing) tried++;
+        return init?.method === 'POST' && refusing ? { status } : node(url, init);
+      });
+      desktop.say(`module-${status}`);
+      await desktop.play();
+      expect(tried).toBe(status === 409 ? 3 : 1);
+      refusing = false;
+      await desktop.play();
+      expect((await readOnDht('http://node', Date.now())).modules.map((m) => m.roomId)).toContain(`module-${status}`);
+    }
+  });
+
+  it('ask again for the list of the hour before, where it did not come in', async () => {
+    const [desktop, laptop] = [computer('desktop'), computer('laptop')];
+    desktop.say('den');
+    await desktop.play();
+    const [k] = items.keys();
+    vi.setSystemTime(NOW + HOUR);
+    answer = (asked) => (asked === k ? 'cut' : 'whole');
+    laptop.say('ship');
+    expect(await laptop.play()).toEqual([]);
+    expect(items.size).toBe(2);
+    answer = () => 'whole';
+    expect(await laptop.play()).toEqual(['den own']);
+    expect((await readOnDht('http://node', Date.now() + 2 * HOUR)).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
   });
 
   it('ask a DHT that does not answer less and less often, and then no more', async () => {

@@ -88,10 +88,13 @@ const MODULES_MAX = 200;
  *  was given away meanwhile, until the player is in it again. */
 const GONE_MS = 180 * 24 * 3_600_000;
 
+/** One that is gone is spoken of for this long only. */
+const tells = (m: MyModule, now: number): boolean => m.is !== 'gone' || now - m.at < GONE_MS;
+
 /** The list as every computer orders and trims it: the latest word first. */
 function trimmed(list: readonly MyModule[], now: number): MyModule[] {
   return list
-    .filter((m) => m.is !== 'gone' || now - m.at < GONE_MS)
+    .filter((m) => tells(m, now))
     .sort((a, b) => b.at - a.at || (a.roomId < b.roomId ? -1 : 1))
     .slice(0, MODULES_MAX);
 }
@@ -185,19 +188,20 @@ export interface ModuleNews {
   before: MyModule | null;
 }
 
-/** What another computer's list says comes into this one. Returns what is new
- *  by it. */
+/** What another computer's list says comes into this one, or what several of them
+ *  say, with a module more than once. Returns what is new by it. */
 export function hearOfModules(pub: string, said: readonly MyModule[], now: number): ModuleNews[] {
   const kept = read(pub, now);
   const had = new Map(kept.list.map((m) => [m.roomId, m]));
   const have = new Map(had);
-  for (const m of trimmed(said, now)) {
+  for (const m of said) {
     const known = have.get(m.roomId);
-    if (!known || counts(m, known)) have.set(m.roomId, m);
+    if (tells(m, now) && (!known || counts(m, known))) have.set(m.roomId, m);
   }
-  const later = [...have.values()].filter((m) => m !== had.get(m.roomId));
+  const list = trimmed([...have.values()], now);
+  const later = list.filter((m) => m !== had.get(m.roomId));
   if (later.length === 0) return [];
-  write({ pub, list: [...have.values()], heard: [...new Set([...kept.heard, ...later.map((m) => m.roomId)])] }, now);
+  write({ pub, list, heard: [...new Set([...kept.heard, ...later.map((m) => m.roomId)])] }, now);
   return later
     .map((m) => ({ now: m, before: had.get(m.roomId) ?? null }))
     .filter((news) => !news.before || !same(news.now, news.before));
