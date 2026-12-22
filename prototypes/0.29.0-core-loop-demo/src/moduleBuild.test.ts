@@ -11,8 +11,8 @@ import {
   type Materials, type ModuleBuildRecord,
 } from './moduleBuild';
 import {
-  MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, builtModules, cancelModuleBuild, doorIsBuilding, doorsBuildingIn,
-  finishModuleBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
+  MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, buildSettled, buildsOff, builtModules, cancelModuleBuild, doorIsBuilding,
+  doorsBuildingIn, finishModuleBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
 import { bindRobotDoc, clearRobotConfig, releaseOrphanedDocks, writeRobotConfig } from './robotDoc';
@@ -339,11 +339,63 @@ describe('a room building modules', () => {
     start();
     start(casino, 1);
     const map = doc.getMap('moduleBuild');
-    const key = `labor:${JSON.stringify(['module-b', 'dock-1'])}`;
-    map.set(`labor:${JSON.stringify(['module-a', 'dock-1'])}`, { roomId: 'module-a', dockId: 'dock-1', startedAt: T0, ms: 0, asOf: at(20), working: true });
-    map.set(key, { roomId: 'module-b', dockId: 'dock-1', startedAt: at(1), ms: 0, asOf: at(15), working: true });
+    for (const key of [...map.keys()]) if (key.startsWith('labor:')) map.delete(key);
+    const labor = (roomId: string, over: object) => map.set(`labor:${JSON.stringify([roomId, 'dock-1', 7])}`, { roomId, dockId: 'dock-1', ms: 0, working: true, ...over });
+    labor('module-a', { startedAt: T0, asOf: at(20) });
+    labor('module-b', { startedAt: at(1), asOf: at(15) });
     expect(tendModuleBuilds(at(30))).toBe(true);
     expect(read(30).builds.map((b) => [b.state, b.hours])).toEqual([['working', 10], ['queued', 5]]);
+  });
+
+  it("keeps both games' word on the robots after a time apart", () => {
+    addMaterials(addMaterialsTo(moduleBill(), moduleBill()), at(0));
+    robot('dock-1', 0);
+    robot('dock-2', 0);
+    start();
+    start(casino, 1);
+    const far = new Y.Doc();
+    Y.applyUpdate(far, Y.encodeStateAsUpdate(doc));
+    // The first module is done at minute 24 and the robots go on to the next,
+    // in either game. Each then has one of them stopped, unheard by the other.
+    const stop = (dockId: string, min: number) => when(min, () => writeRobotConfig(dockId, { routine: 'build', parked: true }));
+    tendModuleBuilds(at(24));
+    stop('dock-1', 30);
+    bind(far);
+    tendModuleBuilds(at(24));
+    stop('dock-2', 31);
+    Y.applyUpdate(far, Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(far));
+    for (const d of [far, doc]) {
+      bind(d);
+      tendModuleBuilds(at(35));
+      expect(read(40).builds.map((b) => [b.state, b.hours])).toEqual([['built', 48], ['robots', 6 + 7]]);
+    }
+    // Whoever settles them next leaves one record of each.
+    when(40, () => writeRobotConfig('dock-1', { routine: 'build' }));
+    stop('dock-1', 41);
+    expect(read(50).builds[1].hours).toBe(14);
+    const keys = [...doc.getMap('moduleBuild').keys()].filter((k) => k.startsWith('labor:["module-b","dock-1"'));
+    expect(keys).toHaveLength(1);
+  });
+
+  it('keeps word of a build that is off for whoever started it', () => {
+    start();
+    start(casino, 1);
+    cancelModuleBuild('module-b', at(2));
+    cancelModuleBuild('module-b', at(3)); // twice is once
+    cancelModuleBuild('module-x', at(3)); // no build of this room
+    expect(buildsOff()).toEqual(['module-b']);
+    buildSettled('module-b');
+    expect(buildsOff()).toEqual([]);
+    // Begun at a door where another player's was first, unheard of until now.
+    doc.getMap('moduleBuild').set('build:module-c', record({ roomId: 'module-c', startedAt: at(1) }));
+    tendModuleBuilds(at(3));
+    expect(read(3).builds.map((b) => b.record.roomId)).toEqual(['module-a']);
+    expect(buildsOff()).toEqual(['module-c']);
+    // Joined to its door as another player called it off: it is there.
+    finishModuleBuild('module-a', at(60));
+    doc.getMap('moduleBuild').set('off:module-a', at(60));
+    expect(buildsOff()).toEqual(['module-c']);
   });
 
   it('reads past junk, and holds still once there is too much of it', () => {
@@ -361,7 +413,10 @@ describe('a room building modules', () => {
     expect(first(6).progress.part).toBe(0.5);
     expect(builtModules(at(6))).toEqual([]);
     expect(builtModules(at(48))).toEqual([record()]);
+    map.set('off:module-x', at(5));
+    expect(buildsOff()).toEqual(['module-x']);
     for (let i = 0; i < MAX_BUILD_SCAN; i++) map.set(`junk:${i}`, i);
+    expect(buildsOff()).toEqual([]);
     expect(read(6).partial).toBe(true);
     expect(startModuleBuild(record({ roomId: 'module-b', doorId: 'west' }), at(7))).toMatch(/can't all be read/);
     expect(tendModuleBuilds(at(99))).toBe(false);

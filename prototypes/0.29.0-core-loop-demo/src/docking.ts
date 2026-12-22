@@ -141,7 +141,10 @@ import {
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots.
 import { busyWith, standardSteps, type ModuleBuildRecord } from "./moduleBuild";
+import { keptMint } from "./mintedModules";
 import {
+  buildSettled,
+  buildsOff,
   cancelModuleBuild,
   doorIsBuilding,
   doorsBuilding,
@@ -485,6 +488,8 @@ export class DoorDockingPortSystem {
           /** ⚓ #163: a dock is staged — the module is born with its door
            *  wearing the other half (fitted at its first claim). */
           port?: boolean;
+          /** 🏗️ The connection a build starts with (mintedModules.ts). */
+          parts?: ConnectorSegment[];
         },
       ) => Promise<string | null>)
     | null = null;
@@ -2848,7 +2853,7 @@ export class DoorDockingPortSystem {
     this.renderBuild(doorId);
     let seed: string | null = null;
     try {
-      seed = await this.provisionModuleCallback!(templateId, doorId, { ...place, doorId: far.farDoor, port });
+      seed = await this.provisionModuleCallback!(templateId, doorId, { ...place, doorId: far.farDoor, port, parts: segments });
     } catch (err) {
       console.warn("[build] minting the module failed:", err);
     }
@@ -2885,14 +2890,29 @@ export class DoorDockingPortSystem {
   }
 
   /** 🏗️ Call a build off (its door's panel, or the BUILD app): the materials
-   *  stay in the room, and the connection's parts go to whoever does it. */
+   *  stay in the room, and the connection's parts go back to whoever started
+   *  it (settleCalledOff). */
   public cancelBuild(roomId: string): void {
     const build = [...doorsBuilding().values()].find((b) => b.roomId === roomId);
     if (!build || !this.canConstruct(build.doorId)) return;
     this.cancelArmed = null;
     cancelModuleBuild(roomId);
-    this.refundConnector(build.pairing.segments);
-    this.forgetModuleCallback?.(roomId);
+    this.settleCalledOff();
+  }
+
+  /** 🏗️ The builds started in this room by this player that are off, called
+   *  off by anyone or begun at a door where another player's was first: the
+   *  parts of the connection come back, and the module is forgotten. Once for
+   *  each, however many players called it off, since only the game that minted
+   *  the module knows it (mintedModules.ts). main.ts asks once a second. */
+  public settleCalledOff(): void {
+    for (const roomId of buildsOff()) {
+      const minted = keptMint(roomId);
+      if (!minted) continue; // another player's
+      this.forgetModuleCallback?.(roomId);
+      this.refundConnector(minted.parts);
+      buildSettled(roomId);
+    }
   }
 
   /**
@@ -5239,6 +5259,7 @@ export class DoorDockingPortSystem {
         lateral: number;
         doorId?: string;
         port?: boolean;
+        parts?: ConnectorSegment[];
       },
     ) => Promise<string | null>,
   ) {
