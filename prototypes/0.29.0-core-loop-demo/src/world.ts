@@ -86,6 +86,8 @@ import {
 } from "./disassembly";
 import { buildAnnouncement, percentDone, type BuildAnnouncement, type ModuleBuild } from "./moduleBuild";
 import { doorsBuilding, readRoomBuilds } from "./moduleBuildDoc";
+import { MODULE_BUILD_HALF } from "./moduleBuildParts";
+import { ModuleBuildView } from "./moduleBuildView";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
@@ -180,6 +182,7 @@ import {
   buildDockPortStub,
   connectorCentreline,
   headingAcrossConnector,
+  projectionPoseForDoor,
   turnAcrossConnector,
   setVestibuleLightState,
   setVestibuleOpacity,
@@ -485,10 +488,15 @@ export class World {
   /** 🔧 The job, and the last tenth of it, each Disassemble robot
    *  announced (local, like the captain's lines). */
   private disassemblySaid = new Map<string, JobAnnouncement>();
-  /** 🏗️ What the room is building, by door, as read twice a second, and what
-   *  its construction robots last said of it. */
+  /** 🏗️ What the room is building, by door, as last read (refreshBuilds); how
+   *  many construction robots it has; and each build's drawing at the end of
+   *  its door's tube. */
   private builds = new Map<string, ModuleBuild>();
+  private buildRobots = 0;
+  private buildSites = new Map<string, { view: ModuleBuildView; key: string; footprint: XZPoint[]; opacity: number }>();
+  /** What those robots last said, and the builds they last knew of. */
   private buildSaid: BuildAnnouncement | undefined;
+  private buildsKnown = new Map<string, ModuleBuild>();
   /** 🤖 #77B croupier: wall-clock ms of the last operator heartbeat write, and
    *  the last narration beat spoken per table (edge-detect one bubble per beat). */
   private croupierLastBeatAt = 0;
@@ -4554,6 +4562,7 @@ export class World {
       const room = roomHalfExtents();
       this.updatePairedVestibules(deltaTime, zoomLevel, revealing, cam, room);
       this.updateNeighbourShells(deltaTime, zoomLevel, revealing, cam, room);
+      this.updateBuildSites(deltaTime, zoomLevel, revealing, cam, room);
       this.surroundLastZoom = zoomLevel;
     }
     this.updateFirstPersonAutoDoors(zoomLevel);
@@ -5449,7 +5458,7 @@ export class World {
    */
   private drawnSegments(doorId: string): ConnectorSegment[] | null | undefined {
     const key: unknown = this.pairedVestibules.get(doorId)?.userData.segmentsKey;
-    if (typeof key !== "string" || key.startsWith("⚓")) {
+    if (typeof key !== "string" || key.startsWith("⚓") || key.startsWith("🏗️")) {
       return this.dockingSystem?.getDockingState(doorId)?.segments;
     }
     return JSON.parse(key) as ConnectorSegment[] | null;
@@ -5542,13 +5551,23 @@ export class World {
       stub.userData.segmentsKey = this.portStubKey(doorId);
       return stub;
     }
-    const segments = (this.builds.get(doorId)?.record.pairing ?? this.dockingSystem?.getDockingState(doorId))?.segments;
+    const state = this.dockingSystem?.getDockingState(doorId);
+    const build = state?.pairedSuccessfully ? undefined : this.builds.get(doorId);
+    const segments = (build?.record.pairing ?? state)?.segments;
     const group =
       segments && segments.length > 0
         ? buildConnectorChain(doorId, segments)
         : buildVestibule(doorId);
-    group.userData.segmentsKey = JSON.stringify(segments ?? null);
+    group.userData.segmentsKey = World.tubeKey(segments, !!build);
+    // 🏗️ Shut at the far end while there is no module behind it.
+    if (build) group.add(buildConnectorEndCap(segments, "far"));
     return group;
+  }
+
+  /** A tube's rebuild key: its segments, and whether the module at its end is
+   *  still being built (its far end is shut then). */
+  private static tubeKey(segments: readonly ConnectorSegment[] | null | undefined, building: boolean): string {
+    return `${building ? "🏗️" : ""}${JSON.stringify(segments ?? null)}`;
   }
 
   /** ⚓ #163: rebuild key for a lone port stub — never equal to a chain's
@@ -5825,7 +5844,7 @@ export class World {
       // the door sequence ends picks the rebuild up).
       const wantKey = portStub
         ? this.portStubKey(door.id)
-        : JSON.stringify((build?.record.pairing ?? state)?.segments ?? null);
+        : World.tubeKey((build?.record.pairing ?? state)?.segments, !!build);
       if (
         vestibule &&
         vestibule.userData.segmentsKey !== wantKey &&
@@ -6633,9 +6652,7 @@ export class World {
    * walking: main.ts keeps the records.
    */
   private updateModuleBuilds(): void {
-    const { builds, robots } = readRoomBuilds();
-    const before = this.builds;
-    this.builds = new Map(builds.map((b) => [b.record.doorId, b]));
+    const { builds, robots } = this.refreshBuilds();
     this.dockingSystem?.syncBuilds();
     for (const [key, bot] of this.robots) {
       if (readRobotConfig(key)?.routine !== "build") continue;
@@ -6650,11 +6667,84 @@ export class World {
     };
     const line = on ? buildAnnouncement(on, this.buildSaid) : null;
     if (line && say(line.text)) this.buildSaid = line.said;
-    for (const [doorId, { record }] of before) {
+    for (const [doorId, { record }] of this.buildsKnown) {
       const joined = this.dockingSystem?.getDockingState(doorId);
       if (!this.builds.has(doorId) && joined?.pairedSuccessfully && joined.connectedRoomAddress === record.pairing.connectedRoomAddress) {
         say(`✅ ${record.name} is built. Its door is open.`);
       }
+    }
+    this.buildsKnown = this.builds;
+  }
+
+  /** 🏗️ Read what the room is building, and put up or take down the drawings
+   *  of it: twice a second, and at once when a record changes (main.ts). */
+  public refreshBuilds(): ReturnType<typeof readRoomBuilds> {
+    const room = readRoomBuilds();
+    this.builds = new Map(room.builds.map((b) => [b.record.doorId, b]));
+    this.buildRobots = room.robots.length;
+    for (const [doorId, { record: { roomId, pairing } }] of this.builds) {
+      if (!physicalDoorPoseOrNull(doorId)) continue; // its door is not laid out (yet)
+      const wall = pairing.farWall ?? "y-";
+      const lateral = pairing.farLateral ?? 0;
+      const pose = projectionPoseForDoor(doorId, pairing.segments, wall, lateral);
+      const key = JSON.stringify([roomId, wall, lateral, pose]);
+      const old = this.buildSites.get(doorId);
+      if (old?.key === key) continue;
+      old?.view.dispose();
+      const view = new ModuleBuildView(wall, lateral);
+      view.group.position.set(pose.x, 0, pose.z);
+      view.group.rotation.y = pose.rotY;
+      World.noteBaseOpacity(view.group);
+      this.platformGroup.add(view.group);
+      this.buildSites.set(doorId, {
+        view,
+        key,
+        footprint: poseFootprint(pose, { halfX: MODULE_BUILD_HALF, halfZ: MODULE_BUILD_HALF }),
+        opacity: old?.opacity ?? 0,
+      });
+    }
+    for (const [doorId, site] of this.buildSites) {
+      if (this.builds.has(doorId) && physicalDoorPoseOrNull(doorId)) continue;
+      site.view.dispose();
+      this.buildSites.delete(doorId);
+    }
+    return room;
+  }
+
+  /**
+   * 🏗️ The modules going up outside, each frame: seen from the room, out of a
+   * window and from outside the station. In the iso room view one that stands
+   * between the camera and the room gives way like a finished neighbour,
+   * except while the panel of its door is open.
+   */
+  private updateBuildSites(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
+    if (this.buildSites.size === 0) return;
+    const watched = this.dockingSystem?.openPaneDoor() ?? null;
+    // Robots with nothing to put up wait at their arms, unless there is work
+    // at another door.
+    const idle = [...this.builds.values()].some((b) => b.state === "working") ? 0 : this.buildRobots;
+    for (const [doorId, site] of this.buildSites) {
+      const { group } = site.view;
+      const build = this.builds.get(doorId);
+      if (!build || zoomLevel >= 4 || this.isMorphing || this.hullEditView) {
+        group.visible = false;
+        continue;
+      }
+      const target = zoomLevel === 2
+        ? isoModuleTarget({ blocks: blocksRoomView(site.footprint, room, cam), revealing: revealing || watched === doorId })
+        : 1;
+      const rate = zoomLevel === 2 && target < site.opacity ? World.ISO_FADE_OUT_RATE : 6;
+      const next = zoomLevel !== this.surroundLastZoom
+        ? target
+        : site.opacity + (target - site.opacity) * Math.min(1, rate * deltaTime);
+      site.opacity = Math.abs(next - target) < 0.005 ? target : next;
+      if (group.userData.opacity !== site.opacity) World.setShellOpacity(group, site.opacity);
+      group.visible = site.opacity > 0.005;
+      if (!group.visible) continue;
+      const { step, part, whole } = build.progress;
+      const working = build.state === "working";
+      // The drawing has four steps; a build of a later game may have others.
+      site.view.update(deltaTime, build.record.steps.length === 4 ? step + part : whole * 4, working ? build.crew.length : idle, working);
     }
   }
 

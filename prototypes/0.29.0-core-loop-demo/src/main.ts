@@ -3568,14 +3568,17 @@ async function joinRoomAtEpoch(
     // ⚓🚦 A port fitted, removed or renumbered changes the station's gates; a
     // rights request or grant changes none, so it harvests nothing.
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
-    // 🏗️ A module begun, called off or built, or its robots' work: an open
-    // door panel shows it, and the door's gate closes or opens (doorPolicy).
+    // 🏗️ The modules being built here: World draws them, and as one is begun,
+    // called off or joined, its door's gate closes or opens (doorPolicy.ts).
     let builtAt = "";
     subscribeModuleBuilds(() => {
-      world?.dockingSystem?.refreshPolicyUI();
+      world?.refreshBuilds();
       const doors = [...doorsBuilding().keys()].join();
-      if (doors !== builtAt) harvestStationAtlas();
+      if (doors === builtAt) return;
       builtAt = doors;
+      harvestStationAtlas();
+      world?.dockingSystem?.refreshPolicyUI();
+      refreshExteriorView(); // its frame takes them in
     });
     // 🤝 A holder's node record landed, moved or went: the pass's hints and
     // the ACCESS app's list (refreshPassHints repaints it).

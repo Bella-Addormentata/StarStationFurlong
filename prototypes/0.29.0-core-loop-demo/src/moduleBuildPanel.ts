@@ -1,13 +1,15 @@
 /**
- * 🏗️ What a door panel says about building a module there: the four steps of
- * one under way, or what a new one would take (moduleBuild.ts). The markup
- * only; the panel's buttons and gates are docking.ts's.
+ * 🏗️ What the screens say about building a module (moduleBuild.ts): a door
+ * panel shows the four steps of the one under way there, or what a new one
+ * would take, and a construction robot's console what its room is building.
+ * The markup only: the door panel's buttons and gates are docking.ts's, the
+ * console is devices.ts's.
  *
  * Pure: pinned by moduleBuildPanel.test.ts.
  */
 
 import {
-  BUILD_STEPS, MATERIALS, billOf, buildStatusText, moduleBill, percentDone, stepName, totalHours,
+  BUILD_STEPS, MATERIALS, billOf, buildStatusText, busyWith, moduleBill, percentDone, stepName, totalHours,
   type Materials, type ModuleBuild,
 } from './moduleBuild';
 import { laborMsFor } from './disassembly';
@@ -63,4 +65,20 @@ export function buildNeedsHtml(room: { spare: Materials; robots: readonly string
     <div>One robot takes ${minutesFor(1)} min, four take ${minutesFor(4)}. ${crew}</div>
     <div style="display:flex; flex-wrap:wrap; gap:4px 10px;">${materialsHtml(room.spare, moduleBill())}</div>
     <div>You can start before all the materials are here: the robots stop where they run out.</div>`;
+}
+
+/** A construction robot's console: each module its room is building, and
+ *  which of them this robot is on. */
+export function robotBuildHtml(builds: readonly ModuleBuild[], dockId: string, parked: boolean): string {
+  const line = (text: string, color = '#2fe6a0') => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;
+  if (builds.length === 0) {
+    return line("🏗️ No module is being built from this room. Start one at a free door's computer: this robot joins in by itself, and more robots finish sooner.");
+  }
+  const busy = busyWith(builds);
+  return builds.map((b) => {
+    const on = b.crew.includes(dockId);
+    return `<div style="height:6px; border-radius:3px; background:rgba(212,168,75,0.15); overflow:hidden;">
+        <div style="height:100%; width:${percentDone(b)}%; background:#2fe6a0;"></div></div>
+      ${line(`🏗️ ${esc(b.record.name)}, ${percentDone(b)}%${on ? ' · this robot is on it' : ''}: ${esc(buildStatusText(b, { busyWith: busy }))}`)}`;
+  }).join('') + (parked ? line('⏸ This robot is parked: ▶ START puts it back to work.', '#ff8a50') : '');
 }

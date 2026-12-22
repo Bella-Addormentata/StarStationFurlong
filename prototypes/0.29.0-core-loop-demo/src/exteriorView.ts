@@ -23,6 +23,8 @@ import * as THREE from "three";
 import { readExterior, writeExteriorSlot } from "./exteriorDoc";
 import { doorDisplayName } from "./doorLayoutDoc";
 import type { DoorWall } from "./doorLayoutDoc";
+import { physicalDoorPoseOrNull } from "./doorLayout";
+import { doorsBuilding } from "./moduleBuildDoc";
 import { FURNITURE, buildItemGroup } from "./furniture";
 // 🛰️ Hull unification: the space view renders REAL exterior items (see the
 // hull-equipment block below) instead of the retired fittings dress.
@@ -33,6 +35,7 @@ import type { AtlasDoor } from "./stationAtlas";
 import {
   buildConnectorChain,
   buildVestibule,
+  projectionPoseForDoor,
   setVestibuleOpacity,
 } from "./adapter";
 import type { VestibuleDoorId } from "./adapter";
@@ -333,6 +336,12 @@ function buildGroup(): THREE.Group {
     // atlasLayout composes its own hop geometry now — near poses from each
     // room's gossiped wall+lateral, far rotation from the record's farWall.
     const poses = atlasLayout(currentRoomId, 8);
+    // 🏗️ World draws the modules being built here; the frame takes them in.
+    for (const [doorId, { pairing }] of doorsBuilding()) {
+      if (!physicalDoorPoseOrNull(doorId)) continue;
+      const at = projectionPoseForDoor(doorId, pairing.segments, pairing.farWall ?? null, pairing.farLateral ?? 0);
+      lastStationExtent = Math.max(lastStationExtent, Math.hypot(at.x, at.z));
+    }
     for (const pose of poses) {
       lastStationExtent = Math.max(
         lastStationExtent,

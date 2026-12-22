@@ -2774,7 +2774,7 @@ export class DoorDockingPortSystem {
   }
 
   /** The door whose panel is open, or null. */
-  private openPaneDoor(): string | null {
+  public openPaneDoor(): string | null {
     const pane = document.getElementById("docking-control-pane");
     if (!pane || pane.style.display === "none") return null;
     return (pane as unknown as { activeDoorId?: string }).activeDoorId ?? null;
@@ -2960,6 +2960,10 @@ export class DoorDockingPortSystem {
     show("docking-build-start", mayBuild && free);
     show("docking-build-needs", mayBuild && free, "flex");
     show("docking-build-box", !!build, "flex");
+    // 🔭 The view stays pulled back on the module going up, as it was on the
+    // placement ghost.
+    if (build) this.applyPlacementFraming();
+    else if (!this.provisionGhost) this.restorePlacementFraming();
     if (build) {
       const { roomId } = build.record;
       paint("docking-build-state", buildBoxHtml(build, { blocked: this.buildBlocker(roomId), busyWith: busyWith(room.builds) }));

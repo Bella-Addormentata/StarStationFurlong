@@ -236,6 +236,8 @@ import {
 } from './robotDoc';
 // 🔧 #192: the Disassemble job's labor and progress.
 import { jobFraction, jobStatusText, type DisassemblyCandidate } from './disassembly';
+import { readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
+import { robotBuildHtml } from './moduleBuildPanel';
 import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 import { isRobotVoiceEnabled, setRobotVoiceEnabled } from './robotVoice';
 // 🚀 The robot captain (slice 5): who may be named, and the captain's lock.
@@ -5105,7 +5107,8 @@ export interface RobotDockUIDeps {
   disassemblyCandidates?: () => DisassemblyCandidate[];
 }
 
-/** 🔧 How often an open Disassemble console redraws its progress. */
+/** 🔧 How often an open Disassemble console redraws its progress (🏗️ a Build
+ *  one too). */
 const DISASSEMBLY_REDRAW_MS = 5_000;
 
 /** HTML-attribute escape for owner-authored 'say' text (rendered in the editor
@@ -5116,7 +5119,8 @@ function escAttr(s: string): string {
 
 /**
  * The charging dock's focused UI (#77C s3/s4): choose the robot's ROUTINE from a
- * short menu — Serve drinks / Table croupier / Idle at dock / Custom script —
+ * short menu — Serve drinks / Table croupier / Idle at dock / Build modules /
+ * Custom script —
  * and, for a custom routine, edit a bounded step list (go-to / say / wait) the
  * robot loops. Written to the synced `robot` map (owner-only) so every client
  * runs this dock's robot the same way.
@@ -5130,11 +5134,17 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
    *  (the ship map re-renders the console only when that flips, so a script
    *  edit in progress is not redrawn under the owner's cursor). */
   let drawnCaptain = false;
-  /** 🔧 Redraws an open Disassemble console's job as its clock runs. */
+  /** 🔧🏗️ Redraws an open console's job as its clock runs. */
   let redraw: ReturnType<typeof setInterval> | null = null;
   /** 🔧 What the Disassemble section last drew, so the clock's redraw
    *  replaces only a part that changed (a click in progress survives it). */
   let drawnDis = { picks: '', status: '' };
+  /** 🏗️ What the Build routine's section says: what the room is building. */
+  const buildStatus = (parked: boolean): string => robotBuildHtml(readRoomBuilds().builds, deps.itemId, parked);
+  const redrawBuilds = (): void => {
+    const el = panel?.querySelector<HTMLElement>('[data-build-status]');
+    if (el) el.innerHTML = buildStatus(readRobotConfig(deps.itemId)?.parked === true);
+  };
 
   /** 🔧 May this player set a robot to take a module apart: the room's deed
    *  (the console's owner gate where it has no deed check). The deed alone:
@@ -5368,6 +5378,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       </div>
       ${pilotBlock}
       ${current === 'disassemble' ? disassemblyBlock(cfg?.target, parked) : ''}
+      ${current === 'build' ? `<div style="font-size:10px; color:${CH_DIM}; letter-spacing:1.5px; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">MODULES BEING BUILT</div>
+      <div data-build-status style="display:flex; flex-direction:column; gap:6px;">${buildStatus(parked)}</div>` : ''}
       <div style="font-size:10px; color:${CH_DIM}; letter-spacing:1.5px;">VOICE</div>
       ${voiceBtn}
       ${editor}
@@ -5497,9 +5509,10 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       const offShip = subscribeShip(() => {
         if ((routeCaptainDockId(readShipRoute()) === deps.itemId) !== drawnCaptain) render();
       });
-      unsubscribe = () => { offRobot(); offShip(); };
-      // 🔧 The job's clock runs with no doc write: redraw its progress.
-      redraw = setInterval(redrawDisassembly, DISASSEMBLY_REDRAW_MS);
+      const offBuilds = subscribeModuleBuilds(redrawBuilds);
+      unsubscribe = () => { offRobot(); offShip(); offBuilds(); };
+      // 🔧🏗️ The job's clock runs with no doc write: redraw its progress.
+      redraw = setInterval(() => { redrawDisassembly(); redrawBuilds(); }, DISASSEMBLY_REDRAW_MS);
       render();
     },
     unmount(): void {
