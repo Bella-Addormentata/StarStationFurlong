@@ -380,6 +380,18 @@ describe('a station that has no gate to say', () => {
   });
 });
 
+it("is for another module: given this one's own address, it asks nobody", async () => {
+  for (const farDoor of [undefined, 'north']) {
+    expect(await first({ ask: true }, { address: seedOf(SHIP), farDoor })).toEqual({ ok: false, reason: 'no-address' });
+    expect(note()).toBe("That is this module's own address. Paste the other module's seed link, or pick a KNOWN MODULE.");
+    expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+  }
+  expect(asked).toEqual([]);
+  // Another of its own doors, by name, is a far end like any.
+  await first({ ask: true }, { address: seedOf(SHIP), farDoor: 'south' });
+  expect(kinds()).toEqual(['dock']);
+});
+
 it('is for a port that is not docked, one DOCK at a time, by whoever may build there', async () => {
   let answer: (r: FarDockResult) => void = () => {};
   docking.onFarDockWrite(() => new Promise((resolve) => { answer = resolve; }));

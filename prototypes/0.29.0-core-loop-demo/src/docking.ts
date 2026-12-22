@@ -3262,6 +3262,7 @@ export class DoorDockingPortSystem {
    * The far room is asked as for any DOCK, so its gate decides; with no door
    * named it chooses one of its gates (farDoorWrite.gateForDock). The port's
    * own berth memory, if any, is another module's and stays unless this docks.
+   * Given this module's own address, only another of its doors by name will do.
    */
   public async dockFirst(
     doorId: string,
@@ -3274,10 +3275,18 @@ export class DoorDockingPortSystem {
       return { ok: false, reason: "no-port" };
     }
     const { address, ...berth } = to;
+    const roomId = roomIdFromSeed(address);
+    if (roomId === this.roomNow() && (!berth.farDoor || berth.farDoor === doorId)) {
+      this.setDockOp(doorId, {
+        note: "That is this module's own address. Paste the other module's seed link, or pick a KNOWN MODULE.",
+        tone: "bad",
+      });
+      return { ok: false, reason: "no-address" };
+    }
     return this.dockTo(doorId, {
       kind: "undocked",
       address,
-      roomId: roomIdFromSeed(address),
+      roomId,
       memory: { ...berth, undockedAt: port.kind === "undocked" ? port.memory.undockedAt : 0 },
     }, opts, true);
   }

@@ -442,7 +442,7 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
     expect(refused(roomWith({ 'd:a': { port: false } }))).toEqual({ ok: false, reason: 'no-far-door' });
     expect(refused(new Y.Doc())).toEqual({ ok: false, reason: 'no-far-door' });
     const home: NearEnd = { ...near, roomId: STATION, address: seedFor(STATION), doorId: 'd:a' };
-    expect(refused(roomWith({ 'd:a': {} }), {}, home)).toEqual({ ok: false, reason: 'no-far-door' });
+    expect(refused(roomWith({ 'd:a': {} }), {}, home)).toEqual({ ok: false, reason: 'gone' });
     expect(dock(roomWith({ 'd:a': {}, 'd:b': {} }), {}, home).result).toMatchObject({ ok: true, gate: { doorId: 'd:b' } });
   });
 
@@ -474,6 +474,8 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
     // A port there is told with its number.
     expect(refused(old, { farPlace, farDoor: 'east' }, { ...near, roomId: OTHER, address: seedFor(OTHER) }))
       .toEqual({ ok: false, reason: 'occupied', gate: { doorId: 'east', gate: 1, ...farPlace } });
+    // …and may be the one at that wall, where the id is no door's.
+    expect(refused(old, { farPlace, farDoor: 'd:never' })).toEqual({ ok: false, reason: 'gone' });
   });
 
   it('looks at only so many doors of a flooded room, its ports first, and does not dock where it cannot tell', () => {

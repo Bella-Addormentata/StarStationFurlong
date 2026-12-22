@@ -109,10 +109,12 @@ export function applyFarDockRequest(
     ? doorAtPlace(doc, req.farPlace, req.farDoor)
     : req.farDoor ? undefined : gateForDock(doc, req, near, farRoomId, nowMs);
   if (gate === null) {
-    // A room with no doors yet, or no port, gets its first as a player walks
-    // in (a one-sided dock). Not one whose doors stand elsewhere, nor one with
-    // more of them than are looked at: a gate may be among the rest.
-    const none = req.farPlace ? doorsIn(doc)?.length === 0 : gatesInUseIn(doc).complete;
+    // A room with no port yet gets its first as a player walks in (a one-sided
+    // dock). Not one whose only port is the one that asks, nor one with more
+    // doors than are looked at, where a gate may be among the rest; nor, for a
+    // DOCK aimed at a wall, one whose doors stand elsewhere.
+    const none = gatesInUseIn(doc).complete && dockPortsIn(doc).length === 0
+      && (!req.farPlace || doorsIn(doc)?.length === 0);
     return { result: { ok: false, reason: none ? 'no-far-door' : 'gone' }, wrote: false };
   }
   const farDoor = gate?.doorId ?? req.farDoor!;
@@ -177,7 +179,7 @@ export function applyFarDockRequest(
  * port, if any does; else the lowest numbered one that takes the ship now.
  * With none, the one its refusal says the most of: a free gate BY PERMISSION,
  * which can be asked for, then a taken one, then any. Null when it sees no
- * dock port (gatesInUseIn: whether that is every port the room has).
+ * dock port but the one that asks (gatesInUseIn: whether it saw them all).
  */
 export function gateForDock(
   doc: Y.Doc,
