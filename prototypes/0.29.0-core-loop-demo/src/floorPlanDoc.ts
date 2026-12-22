@@ -530,9 +530,11 @@ export function writeRoomDims(cols: number, rows: number): void {
 // the room on its screen tells by it that nothing was moved about.
 //
 // Whoever has not heard of the last change still puts things down by the old
-// numbers. So the record of a place keeps the sum it goes by (`measure`), and
-// is read as much further on as the sum has grown since. One that keeps none,
-// an older game's, stands as it is.
+// numbers. So the record of a place keeps the sum and the room's size it goes
+// by (`measure`), and is read as much further on as the sum has grown since.
+// One that keeps none, an older game's, stands as it is.
+
+type Measure = RoomShift & RoomDims;
 
 const MAX_MOVED = 1e6;
 
@@ -548,22 +550,32 @@ function movedIn(doc: Y.Doc): RoomShift {
 
 const readMoved = (): RoomShift => (docAlive() ? movedIn(boundDoc!) : { x: 0, z: 0 });
 
+function measureOf(doc: Y.Doc): Measure {
+  const dims = doc === boundDoc ? readRoomDims() : doc.getMap('floorPlan').get('dims');
+  const { cols, rows } = isRoomDims(dims) ? dims : DEFAULT_DIMS;
+  return { ...movedIn(doc), cols, rows };
+}
+
 /** The record of a place in the room of `doc`, as the doc is to keep it. A
  *  game that waits for the room's state can't tell its measure yet. */
-export function withMeasure<T extends object>(doc: Y.Doc, place: T): T & { measure?: RoomShift } {
-  return doc === boundDoc && !planArrived ? place : { ...place, measure: movedIn(doc) };
+export function withMeasure<T extends object>(doc: Y.Doc, place: T): T & { measure?: Measure } {
+  return doc === boundDoc && !planArrived ? place : { ...place, measure: measureOf(doc) };
 }
 
 /** The record of a place that the room of `doc` keeps, in the numbers the room
- *  has now. `move`: how a place of its kind moves along (roomShift.ts). */
-export function placeNow<T extends object>(doc: Y.Doc, kept: T, move: (place: T, by: RoomShift) => T): T {
+ *  has now. `move`: how a place of its kind moves along (roomShift.ts), in a
+ *  room that had the size `was` and has the size `is`. */
+export function placeNow<T extends object>(
+  doc: Y.Doc, kept: T, move: (place: T, by: RoomShift, was: RoomDims, is: RoomDims) => T,
+): T {
   const { measure, ...rest } = kept as T & { measure?: unknown };
   const place = rest as unknown as T;
-  const then = asShift(measure);
-  if (!then) return place;
-  const now = movedIn(doc);
-  const by = { x: now.x - then.x, z: now.z - then.z };
-  return by.x === 0 && by.z === 0 ? place : move(place, by);
+  const moved = asShift(measure);
+  if (!moved || !isRoomDims(measure)) return place;
+  const now = measureOf(doc);
+  const by = { x: now.x - moved.x, z: now.z - moved.z };
+  const same = by.x === 0 && by.z === 0 && now.cols === measure.cols && now.rows === measure.rows;
+  return same ? place : move(place, by, measure, now);
 }
 
 /** Where along `wall` a door of this room, now at `lateral`, was before the

@@ -12,7 +12,7 @@ import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
 import {
   DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, takeRoomShift, writeCupolaWall, writeRoomDims, type RoomDims,
 } from './floorPlanDoc';
-import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { bindFurnitureDoc, placedFurnitureIn, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
 import { addMaterialsTo, eachKind, noMaterials, type LengthBuild } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild } from './moduleBuildDoc';
@@ -248,6 +248,53 @@ describe('two games that change the room before hearing of each other', () => {
       expect(['side', 'long', 'end'].map((id) => readAllDoorLayout().get(id)!.lateral)).toEqual([3, -3, 2]);
       expect(readAllWindowLayout().get('w')!.along).toBe(-1);
       expect(readRobotConfig('dock')).toEqual({ routine: 'custom', script: [{ kind: 'goto', x: 1, z: -2 }, { kind: 'wait', secs: 2 }] });
+    }
+  });
+
+  // Seen from the end wall it is on, inside or out.
+  const wallPieces = (z: number) => {
+    writeFurnitureItem({ id: 'engine', kind: 'engine-block', pos: { x: -2, z: z + 0.5 }, rot: 0, movable: true });
+    writeFurnitureItem({ id: 'board', kind: 'corkboard', pos: { x: 1, z: z - 0.03 }, rot: 2, movable: true });
+    table('against', 3.5, z - 0.5);
+  };
+  const atWalls = (d: Y.Doc) => ['engine', 'board', 'against'].map((id) => {
+    expect(at(id)).toEqual([placedFurnitureIn(d, id)!.x, placedFurnitureIn(d, id)!.z]);
+    return at(id);
+  });
+
+  it.each([[1, 2], [2, 1]])('find what is at an end wall at that wall still (clients %i and %i)', (here, there) => {
+    wallPieces(6);
+    const far = copyOf(doc);
+    [doc.clientID, far.clientID] = [here, there];
+    changed('y+', LONG);
+    bind(far);
+    for (const id of ['engine', 'board', 'against']) {
+      const f = readAllFurniture().get(id)!;
+      writeFurnitureItem({ id, kind: f.kind, pos: { x: f.x - 1, z: f.z }, rot: f.rot, movable: true }); // sideways
+    }
+    writeFurnitureItem({ id: 'other', kind: 'corkboard', pos: { x: 1, z: -5.97 }, rot: 0, movable: true });
+    meet(doc, far);
+    const over = here > there ? 0 : -1;
+    for (const d of [doc, far]) {
+      bind(d);
+      expect(atWalls(d)).toEqual([[-2 + over, 9.5], [1 + over, 8.97], [3.5 + over, 8.5]]);
+      expect(at('other')).toEqual([1, -8.97]);
+    }
+  });
+
+  it.each([[1, 2], [2, 1]])('find it there too when both changed the length (clients %i and %i)', (here, there) => {
+    const far = copyOf(doc);
+    [doc.clientID, far.clientID] = [here, there];
+    changed('y-', { cols: 2, rows: 4 });
+    bind(far);
+    changed('y+', LONG);
+    wallPieces(9);
+    meet(doc, far);
+    const wall = here > there ? 12 : 9;
+    for (const d of [doc, far]) {
+      bind(d);
+      expect(lengthOf(readRoomDims()) * 3).toBe(wall);
+      expect(atWalls(d)).toEqual([[-2, wall + 0.5], [1, wall - 0.03], [3.5, wall - 0.5]]);
     }
   });
 

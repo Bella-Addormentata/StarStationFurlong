@@ -23,7 +23,7 @@ import {
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
 import { ROT_WALL, isExteriorItem } from './hull';
-import { lengthOf, metresLonger } from './moduleSize';
+import { endWallsOf, lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
 import { movedDoor, movedScript, movedSpot, movedWindow } from './roomShift';
@@ -76,8 +76,8 @@ const HUNG_NEAR = 1.05;
  *  out, or stand against it? What is sunk in the floor stays with the floor.
  *  What was put past the wall, by someone who had not heard that the module is
  *  shorter now, stays too: a ring put in there has it inside again. */
-function onCap(id: string, f: FurnitureRecord, end: DoorWall, dims: RoomDims): boolean {
-  if (isExteriorItem(itemOf(id, f), moduleHalves(dims))) return ROT_WALL[f.rot] === end;
+function onCap(f: FurnitureRecord, end: DoorWall, dims: RoomDims): boolean {
+  if (isExteriorItem(itemOf('', f), moduleHalves(dims))) return ROT_WALL[f.rot] === end;
   if (isWallMounted(f.kind)) return wallOfMountRot(f.rot) === end;
   if (isFloorCutKind(f.kind)) return false;
   return Math.abs((lengthOf(dims) * TILE_SIZE) / 2 - outermost(f, end)) <= (boxOf(f) ? AGAINST : HUNG_NEAR);
@@ -97,7 +97,7 @@ const mapped = <T>(of: ReadonlyMap<string, T>, as: (v: T, id: string) => T): Map
 export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): ChangedRoom {
   const middle = newMiddle(room.dims, end, to);
   const shift = movedSpot({ x: 0, z: 0 }, { x: -middle.x, z: -middle.z });
-  const withCap = new Set([...room.furniture].filter(([id, f]) => onCap(id, f, end, room.dims)).map(([id]) => id));
+  const withCap = new Set([...room.furniture].filter(([, f]) => onCap(f, end, room.dims)).map(([id]) => id));
   const half = moduleHalves(to);
   const cupolas = cupolaPlans(half, room.cupolas);
   const onFloor = (at: Spot): Spot => clampToRoomWalk(at.x, at.z, half, cupolas);
@@ -116,6 +116,14 @@ export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): Chang
       })),
     },
   };
+}
+
+/** A piece put down in a room of the size `was`, by someone who had not heard
+ *  that it has the size `is`: at the same end wall if it was at one, or else
+ *  where it was, which is `by` further on in the room's measure. */
+export function pieceNow(f: FurnitureRecord, by: Spot, was: RoomDims, is: RoomDims): FurnitureRecord {
+  const end = endWallsOf(was).find((wall) => onCap(f, wall, was));
+  return movedSpot(f, end ? newMiddle(was, end, is) : by);
 }
 
 // ── What is in the way ───────────────────────────────────────────────────────
