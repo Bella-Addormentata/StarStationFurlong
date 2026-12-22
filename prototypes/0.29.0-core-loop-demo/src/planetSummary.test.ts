@@ -105,6 +105,7 @@ beforeEach(() => {
 afterEach(() => {
   unbindPlanetSummaryForTest();
   setStationTrimResolver(null);
+  vi.useRealTimers();
 });
 
 describe('guards', () => {
@@ -1231,6 +1232,16 @@ describe('sharing through the room doc', () => {
     publishPlanetSummary();
     expect(news()).toMatchObject({ rested: true, retired: true });
     expect(shipsAroundPlanet(SOV)).toEqual([]);
+    expect(isStationElsewhere()).toBe(false);
+    // Said once an hour while somebody is aboard, so the word never goes
+    // stale (SHIP_STALE_MS) for the places they walk on to.
+    const said = news().updatedAt;
+    vi.useFakeTimers({ now: said + SHIP_HEARTBEAT_MS - 1, toFake: ['Date'] });
+    publishPlanetSummary();
+    expect(news().updatedAt).toBe(said);
+    vi.setSystemTime(said + SHIP_STALE_MS + 1);
+    publishPlanetSummary();
+    expect(news()).toMatchObject({ rested: true, retired: true, updatedAt: said + SHIP_STALE_MS + 1 });
     expect(isStationElsewhere()).toBe(false);
     // A gangway bolts her into a station: she may be its welcome room.
     bolted = true;

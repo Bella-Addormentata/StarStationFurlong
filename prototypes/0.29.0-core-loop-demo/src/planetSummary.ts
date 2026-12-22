@@ -1722,9 +1722,11 @@ export function publishPlanetSummary(now = Date.now()): void {
     const kept = room ? store.ships[room] : undefined;
     const inMap = room ? cleanShipSummary(shipMap!.get(room), now) : null;
     const prior = kept && inMap ? mergeShip(kept, inMap) ?? kept : kept ?? inMap;
-    // 🚀 With a part off it is a ship's still, and no station.
+    // 🚀 With a part off it is a ship's still, and no station: said as often
+    // as a whole ship's news is, so a visit keeps that word from going stale.
     const rested = room !== null && room === ownShipRoom();
-    if (room && prior && (!prior.retired || (prior.rested === true) !== rested)) {
+    if (room && prior && (!prior.retired || (prior.rested === true) !== rested
+      || (rested && now - prior.updatedAt >= SHIP_HEARTBEAT_MS))) {
       const { rested: _was, ...entry } = prior;
       store.ships[room] = { ...entry, ...(rested ? { rested } : {}), retired: true, updatedAt: stampPast(room) };
     }
