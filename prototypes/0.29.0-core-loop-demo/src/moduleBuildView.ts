@@ -162,7 +162,7 @@ const UNIT: Partial<Record<PartShape, (look: number) => THREE.BufferGeometry>> =
   grate: () => box([1, 1, 1], [0, 0, 0], { out: 'grate', in: 'grate', side: 'steel', end: 'steel' }),
   blanket: (look) => box([1, 1, 1], [0, 0, 0], { out: look === 0 ? 'tan0' : 'tan1', in: 'inside', side: 'tan0', end: 'tan0' }),
   plate: (look) => box([1, 1, 1], [0, 0, 0], {
-    out: (['plate', 'plateVent', 'wide', 'widePatched'] as const)[look], in: 'dark', side: 'dark', end: 'dark',
+    out: (['plate', 'plateVent', 'wide', 'widePatched', 'dark'] as const)[look], in: 'dark', side: 'dark', end: 'dark',
   }),
 };
 

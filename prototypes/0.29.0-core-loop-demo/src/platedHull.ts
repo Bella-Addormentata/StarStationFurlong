@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
 import { isPortDoor } from './dockRules';
-import { readAllDoorLayout, type DoorWall } from './doorLayoutDoc';
+import { doorsOfRoom, type DoorWall } from './doorLayoutDoc';
 import { readDoorPolicy } from './doorPolicy';
 import { readDoor } from './doorsDoc';
 import { roomCupolas, roomHalfExtents } from './floorPlanDoc';
@@ -49,7 +49,7 @@ export function ownModule(): PlatedModule {
     ...roomHalfExtents(),
     cupolas: roomCupolas().map((cupola) => cupola.wall),
     // The ones with a tube, a docking port or a module going up on them.
-    doors: [...readAllDoorLayout()].flatMap(([id, { wall, lateral }]) => {
+    doors: [...doorsOfRoom()].flatMap(([id, { wall, lateral }]) => {
       const record = readDoor(id);
       const used = record?.paired || building.has(id) || isPortDoor(readDoorPolicy(id).adapter === true, record);
       return used ? [{ wall, lateral }] : [];

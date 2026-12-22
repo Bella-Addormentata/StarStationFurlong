@@ -8,10 +8,7 @@
  * Whether the local player may do either is the caller's to ask (docking.ts).
  */
 
-import {
-  defaultDoorLayoutRecords, doorDisplayName, doorSetIsAuthoritative, markDoorSetAuthoritative, readAllDoorLayout, writeDoorLayout,
-  type DoorLayoutRecord, type DoorWall,
-} from './doorLayoutDoc';
+import { doorDisplayName, doorsOfRoom, markDoorSetAuthoritative, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { readDoor, transactDoorWrites } from './doorsDoc';
 import { TILE_SIZE, clearDoorSlide, readCupolaWalls, readRoomDims, writeRoomLength, type RoomDims } from './floorPlanDoc';
 import { readAllFurniture, writeFurnitureItem } from './furnitureDoc';
@@ -25,10 +22,7 @@ import { boxesOverlap } from './roomFit';
 import { atlasLayout, moduleOnDoor, modulesOverlap, ownValue, readAtlas, type PlacedModule } from './stationAtlas';
 import { readAllWindowLayout, writeWindowLayout } from './windowLayoutDoc';
 
-/** A room from before doors had records of their own has its four. */
-const doorsNow = (): Map<string, DoorLayoutRecord> => (doorSetIsAuthoritative() ? readAllDoorLayout() : defaultDoorLayoutRecords());
-
-const doorsOn = (end: DoorWall): string[] => [...doorsNow()].filter(([, { wall }]) => wall === end).map(([id]) => id);
+const doorsOn = (end: DoorWall): string[] => [...doorsOfRoom()].filter(([, { wall }]) => wall === end).map(([id]) => id);
 
 /** What the players call an end of this module: a module lies any way round,
  *  so its walls have no names, and it goes by what is on it. */
@@ -63,7 +57,7 @@ function layoutNow(): RoomLayout {
   return {
     dims: readRoomDims(),
     furniture,
-    doors: doorsNow(),
+    doors: doorsOfRoom(),
     windows: readAllWindowLayout(),
     cupolas: readCupolaWalls(),
     robots,

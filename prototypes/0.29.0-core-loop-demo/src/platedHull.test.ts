@@ -5,12 +5,15 @@
  */
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import type { CupolaWall } from './cupola';
-import type { DoorWall } from './doorLayoutDoc';
+import { bindDoorLayoutDoc, markDoorSetAuthoritative, type DoorWall } from './doorLayoutDoc';
+import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
+import { bindFloorPlan } from './floorPlanDoc';
 import { mergedPieces } from './moduleBuildView';
 import { barrelOf, bulkhead } from './moduleHullParts';
 import { buildOctagonShell, type HullWindows } from './octagonHull';
-import { atlasHulls, buildPlatedHull, type PlatedModule } from './platedHull';
+import { atlasHulls, buildPlatedHull, ownModule, type PlatedModule } from './platedHull';
 import { atlasLayout, harvestIntoAtlas } from './stationAtlas';
 
 const store = new Map<string, string>();
@@ -158,6 +161,18 @@ describe('the plated hull of a module', () => {
     expect(gone).toBe(10); // its paint; b still needs the plates
     expect(a.group.children).toEqual([]);
     expect(b.group.children.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the hull of this room's own module", () => {
+  it('has a collar at each joined door, in a room from before doors had records too', () => {
+    const doc = new Y.Doc();
+    for (const bind of [bindFloorPlan, bindDoorsDoc, bindDoorLayoutDoc]) bind(doc);
+    writeDoorPairing('east', 'ssf://room#room=shed');
+    expect(ownModule().doors).toEqual([{ wall: 'x+', lateral: 0 }]);
+    // An empty set of records that says so is a room without doors.
+    markDoorSetAuthoritative();
+    expect(ownModule().doors).toEqual([]);
   });
 });
 

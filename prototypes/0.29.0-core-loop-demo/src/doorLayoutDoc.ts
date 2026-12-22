@@ -410,6 +410,12 @@ export function readAllDoorLayout(): Map<string, DoorLayoutRecord> {
   return out;
 }
 
+/** The doors this room has: its own records, or the four of a room from before
+ *  there were any. */
+export function doorsOfRoom(): Map<string, DoorLayoutRecord> {
+  return doorSetIsAuthoritative() ? readAllDoorLayout() : defaultDoorLayoutRecords();
+}
+
 /** Number of entries (0 ⇒ unseeded — reconcile keeps the local cardinal defaults). */
 export function doorLayoutDocSize(): number {
   return docAlive() ? doorLayoutMap!.size - (doorLayoutMap!.has(META_KEY) ? 1 : 0) : 0;

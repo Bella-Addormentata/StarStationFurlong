@@ -516,6 +516,10 @@ export class World {
    *  the size the platform stands at. */
   private shapeSig = "";
   private builtHalf: RoomHalf = { halfX: 6, halfZ: 6 };
+  /** 📐 followRoomShift gave the room new numbers, and what is worked out from
+   *  them is still to follow, even in a room of the same size: two changes can
+   *  be heard of at once. */
+  private measureMoved = false;
   /** 🚪 #159: the apertures may be stale — the docking system said a frame
    *  moved or vanished, or a door began to open or finished closing
    *  (onDoorApertureChange). Settled once per frame in update(), so a join
@@ -1910,6 +1914,11 @@ export class World {
   public followRoomShift(): void {
     const by = takeRoomShift();
     if (!by) return;
+    this.measureMoved = true;
+    const move = ({ position }: THREE.Object3D) => {
+      position.x += by.x;
+      position.z += by.z;
+    };
     const editing = roomEdit.isEditModeActive();
     if (editing) roomEdit.forceExit(); // puts down what is carried, where it was
     for (const item of FURNITURE) {
@@ -1921,9 +1930,11 @@ export class World {
     for (const avatar of this.remotePlayers.values()) {
       avatar.targetX += by.x;
       avatar.targetZ += by.z;
-      avatar.rig.masterGroup.position.x += by.x;
-      avatar.rig.masterGroup.position.z += by.z;
+      move(avatar.rig.masterGroup);
     }
+    // updatePairedVestibules leaves a tube alone while someone walks in it.
+    for (const tube of this.pairedVestibules.values()) move(tube);
+    if (this.airlock) move(this.airlock);
     if (editing) roomEdit.enter(this);
   }
 
@@ -1958,11 +1969,12 @@ export class World {
   public reconcileRoomShape(): void {
     this.followRoomShift();
     const sig = this.shapeSignature();
-    if (sig === this.shapeSig) return;
+    if (sig === this.shapeSig && !this.measureMoved) return;
     this.shapeSig = sig;
     const { halfX, halfZ } = roomHalfExtents();
-    const resized = halfX !== this.builtHalf.halfX || halfZ !== this.builtHalf.halfZ;
+    const resized = this.measureMoved || halfX !== this.builtHalf.halfX || halfZ !== this.builtHalf.halfZ;
     this.builtHalf = { halfX, halfZ };
+    this.measureMoved = false;
     if (resized) {
       // Water is cut to the room, and the way up to a seat or a device is
       // measured on its floor.
@@ -1974,6 +1986,7 @@ export class World {
     } else {
       rebakeWalkableGrid();
     }
+    this.player.reaimDoorWalks((door) => World.standBefore(door) ?? door.front);
     this.player.onWalkShapeChanged(); // back onto the floor; replan the walk
     const refit = (mesh: THREE.Mesh | THREE.LineSegments | null, geo: () => THREE.BufferGeometry) => {
       if (!mesh) return;
@@ -5302,6 +5315,27 @@ export class World {
     else showHint(World.seatTakenHint(seat));
   }
 
+  /** Where to stand before a door: at its front, or in the nearest spot with
+   *  room for a player. Null where furniture leaves none. */
+  private static standBefore({ front }: DoorTarget): { x: number; z: number } | null {
+    return nearestStand(front.x, front.z, 1.6);
+  }
+
+  /** 🔧 Nobody goes into a module that is being taken apart, and is told so.
+   *  Asked again on the way there: robots can begin on it meanwhile. */
+  private refuseEntry(doorId: string): boolean {
+    const apart = this.dockingSystem?.comingApart(doorId);
+    if (apart) showHint(`${apart} is being taken apart: nobody goes in there now.`);
+    return !!apart;
+  }
+
+  /** The player has come to the far end of a door's tube: on into the module
+   *  there, or back. */
+  private crossOver(doorId: DoorId, seed: string): void {
+    if (this.refuseEntry(doorId)) this.failAdapterTransit(doorId);
+    else this.onAdapterTransit?.(seed, doorId);
+  }
+
   /**
    * Route a door-body click into the player's walk-through sequence, wiring
    * the (docking-system-agnostic) door hooks to this world's docking ports.
@@ -5320,11 +5354,7 @@ export class World {
       showHint(`${build.record.name} is still being built here (${percentDone(build)}%). This door opens once it is done.`);
       return;
     }
-    const apart = this.dockingSystem.comingApart(door.id);
-    if (apart) {
-      showHint(`${apart} is being taken apart: nobody goes in there now.`);
-      return;
-    }
+    if (this.refuseEntry(door.id)) return;
 
     // #67 D1: passage policy — an owner-restricted door refuses non-owners
     // before any walk choreography starts.
@@ -5345,7 +5375,7 @@ export class World {
     // beside it (#80: a pool deck, by the wall) the walk stops short. Stand
     // in the nearest spot within 1.6 m with room for a player instead. Large
     // doors' wall-hugging fronts rarely need this; now neither ever no-ops.
-    const stand = nearestStand(door.front.x, door.front.z, 1.6);
+    const stand = World.standBefore(door);
     if (!stand) showHint("The doorway is blocked by furniture.");
     const walkableDoor: DoorTarget = stand ? { ...door, front: stand } : door;
 
@@ -5356,6 +5386,7 @@ export class World {
      *  leaking the vestibule; fall through to the peek round-trip instead). */
     const transitReady = () => {
       if (this.isTransitBusy && this.isTransitBusy()) return false;
+      if (ds.comingApart(door.id)) return false;
       const state = ds.getDockingState(door.id);
       return (
         !!(state && state.pairedSuccessfully && state.connectedRoomAddress) &&
@@ -5369,11 +5400,13 @@ export class World {
           showHint("Docking port is LOCKED. Use the keypad.");
           return false;
         }
+        if (this.refuseEntry(door.id)) return false;
         ds.openDoor(door.id, onOpened);
         return true;
       },
       requestClose: () => ds.closeDoor(door.id),
       onThrough: () => {
+        if (this.refuseEntry(door.id)) return;
         const state = ds.getDockingState(door.id);
         showHint(
           transitReady()
@@ -5397,9 +5430,7 @@ export class World {
       },
       // Avatar reached the vestibule hold point — run the swap (main.ts).
       onAdapterHold: () => {
-        const state = ds.getDockingState(door.id);
-        const seed = state?.connectedRoomAddress ?? "";
-        this.onAdapterTransit?.(seed, door.id);
+        this.crossOver(door.id, ds.getDockingState(door.id)?.connectedRoomAddress ?? "");
       },
       holdInVestibule: () => this.airlock !== null,
       vestibulePath: () => this.vestibuleWalkPath(door),
@@ -5873,7 +5904,7 @@ export class World {
           },
           requestClose: () => ds.closeDoor(door.id),
           onThrough: () => {},
-          onAdapterHold: () => this.onAdapterTransit?.(seed, door.id),
+          onAdapterHold: () => this.crossOver(door.id, seed),
           holdInVestibule: () => this.airlock !== null,
           vestibulePath: () => this.vestibuleWalkPath(door),
         });

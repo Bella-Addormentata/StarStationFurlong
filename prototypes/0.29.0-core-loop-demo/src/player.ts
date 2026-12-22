@@ -98,7 +98,7 @@ import {
   riverClimbOut,
 } from "./furniture";
 import type { Seat } from "./seats";
-import type { DoorId, DoorTarget, DoorSequenceHooks } from "./doors";
+import { findDoor, type DoorId, type DoorTarget, type DoorSequenceHooks } from "./doors";
 import type { DeviceTarget, DeviceFocusHooks } from "./devices";
 
 // ── Static obstacle AABB list (XZ plane) ─────────────────────────────────────
@@ -1061,6 +1061,15 @@ export class Player {
     }
     if (this.deviceTarget) this.deviceTarget = movedDevice(this.deviceTarget, by);
     if (this.pendingDevice) this.pendingDevice.device = movedDevice(this.pendingDevice.device, by);
+  }
+
+  /** 🚪 The floor is another one: a walk to a door that stops at a place of its
+   *  own before it (World.requestDoorWalkthrough) gets a new one there. */
+  public reaimDoorWalks(standBefore: (door: DoorTarget) => { x: number; z: number }): void {
+    for (const walk of [this.doorTarget, this.pendingDoor?.door]) {
+      const door = walk && findDoor(walk.id);
+      if (door && walk !== door) walk.front = standBefore(door);
+    }
   }
 
   /** Returns the player's current world-space position. */

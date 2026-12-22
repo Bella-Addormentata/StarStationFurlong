@@ -542,14 +542,16 @@ export function buildSettled(roomId: string): void {
 }
 
 /** What a job was for has happened: it is over, what it took is gone from the
- *  room's materials, and what it gives back is there. */
-export function finishModuleBuild(job: string, now = Date.now()): void {
+ *  room's materials, and what it gives back is there (`back`: other than was
+ *  thought as it began). */
+export function finishModuleBuild(job: string, now = Date.now(), back?: Materials): void {
   change(now, (map, index) => {
     const b = index.builds.find((x) => jobIdOf(x) === job);
     if (!b) return;
     const bill = billOf(b.steps);
     if (anyMaterials(bill)) map.set(usedKey(job), bill);
-    if (b.back) map.set(backKey(job), b.back);
+    const gives = back ?? b.back;
+    if (gives) map.set(backKey(job), gives);
     map.delete(buildKey(job));
   });
 }

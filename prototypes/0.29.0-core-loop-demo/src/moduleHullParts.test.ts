@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { mergedPieces } from './moduleBuildView';
 import {
-  AXIS_Y, RING_OUTER, barrelOf, boundsOf, finishedPieces, hullCells, sheet, type FinishedHull, type HullDoor, type Piece,
+  AXIS_Y, PLATE, RING_OUTER, barrelOf, boundsOf, finishedPieces, hullCells, lining, sheet, type FinishedHull, type HullDoor, type Piece,
 } from './moduleHullParts';
 
 /** Half the width and the length of a barrel: every shape a room can have. */
@@ -64,6 +64,28 @@ describe('the hull of a finished module', () => {
       hull(6, 12, { taken: [box(-1.5, 12, 1.5, 14), box(-1.5, -14, 1.5, -12)] }),
     ];
     expect(cases.map(openings)).toEqual(cases.map(() => 0));
+  });
+
+  it('shows nothing of the room through the seams between its plates', () => {
+    for (const [wide, long] of SHAPES) {
+      const b = barrelOf(wide, long);
+      const plates = hullCells(b).map((c) => c.plate);
+      const seen = (pieces: Piece[]) => {
+        const mesh = new THREE.Mesh(mergedPieces(pieces).steel, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+        return plates.flatMap((p) => {
+          const size = new THREE.Vector3().setFromMatrixScale(p.place);
+          return [[-1, 0], [1, 0], [0, -1], [0, 1]].flatMap(([u, w]) => {
+            // The middle of the seam at one of its edges, looked into straight.
+            const seam = new THREE.Vector3(u * (0.5 + 0.015 / size.x), 0.5, w * (0.5 + 0.015 / size.z)).applyMatrix4(p.place);
+            if (Math.abs(seam.z) > long - 0.02) return [];
+            const eye = seam.clone().add(p.from);
+            return new THREE.Raycaster(eye, p.from.clone().negate(), 0, 1 + 5 * PLATE).intersectObject(mesh).length > 0 ? [] : [seam];
+          });
+        }).length;
+      };
+      expect(seen(plates)).toBeGreaterThan(0);
+      expect(seen([...plates, ...lining(b)])).toBe(0);
+    }
   });
 
   it('has a docking ring at each end, round the door that is there, no larger than the end', () => {

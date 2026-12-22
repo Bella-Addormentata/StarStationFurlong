@@ -328,6 +328,18 @@ export function hullCells(b: Barrel): HullCell[] {
   });
 }
 
+/** The dark under the plates of a finished hull, one sheet to a side: nothing
+ *  in the room shows through their seams. */
+export function lining(b: Barrel): Piece[] {
+  if (b.to - b.from < 0.2) return []; // an end cap by itself
+  const inset = PLATE + 0.03;
+  return SIDES_UP.map((side) => {
+    const [start, stop] = [side, (side + 1) % 8].map((i) => corner(b, i, inset, (b.from + b.to) / 2));
+    const size = [b.to - b.from, 0.02, start.distanceTo(stop)] as const;
+    return sheet('plate', start.lerp(stop, 0.5), OUT[side], size, 4);
+  });
+}
+
 // ── Fittings ─────────────────────────────────────────────────────────────────
 
 /** A set of fittings, or of wires inside (moduleBuildParts.ts), takes this
@@ -427,6 +439,7 @@ export function finishedPieces({ barrel: b, doors, ends, windows, taken }: Finis
   };
   return [
     ...hullCells(b).map((c) => c.plate),
+    ...lining(b),
     ...at.flatMap((end) => [dockingRing(b, end), ...endPanels(b, end)]),
     ...doors.filter((d) => END[d.wall] === undefined || ends.includes(END[d.wall]!)).map((d) => portAt(b, d)),
     ...hullFittings(b, doors).filter(free),

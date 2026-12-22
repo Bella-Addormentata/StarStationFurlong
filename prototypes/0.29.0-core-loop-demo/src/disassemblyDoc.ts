@@ -81,9 +81,12 @@ export function endTakingApart(hereRoomId: string, job: DoorBuild): string | nul
   const input = inputAt(hereRoomId);
   const blocker = removalBlocker(input, job.roomId);
   if (blocker) return blocker;
+  // Its own robots may have given it another length before word of this job got
+  // there: what comes back is what it was built of by now.
+  const { dims } = disassemblyCandidates(input).find(({ roomId }) => roomId === job.roomId) ?? job;
   transactDoorWrites(() => {
     for (const d of doorsJoinedTo(input, job.roomId)) writeDoorTombstone(d.doorId, d.address);
-    finishModuleBuild(jobIdOf(job));
+    finishModuleBuild(jobIdOf(job), Date.now(), moduleBill(dims));
     dismantleInAtlas(job.roomId, Date.now());
   });
   return null;

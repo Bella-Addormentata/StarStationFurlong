@@ -411,6 +411,18 @@ describe('taking a module apart', () => {
     expect(readAtlas()['room-b']).toBeUndefined();
   });
 
+  it('gives back what the module is built of by the end, where its own room made it longer meanwhile', () => {
+    startTakingApart('room-a', 'room-b');
+    expect(job()?.back).toEqual(moduleBill(GARDEN));
+    const longer = { cols: 5, rows: 2 };
+    harvestIntoAtlas({
+      roomId: 'room-b', name: 'GARDEN', dims: longer, doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }], owner: { id: getPlayerId() },
+    });
+    vi.setSystemTime(T0 + 200 * MIN);
+    expect(endTakingApart('room-a', job()!)).toBeNull();
+    expect(readRoomBuilds().stock).toEqual(moduleBill(longer));
+  });
+
   it('leaves the module on the station while something new holds it there', () => {
     startTakingApart('room-a', 'room-b');
     // Someone joined POOL to it while the robots worked.
