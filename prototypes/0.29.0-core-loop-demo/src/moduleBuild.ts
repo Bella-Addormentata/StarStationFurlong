@@ -249,6 +249,15 @@ export function jobIdOf(b: Pick<ModuleBuildRecord, 'kind' | 'roomId' | 'startedA
 
 export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
 
+/** What holds a door while a job is on: said to whoever would use it. */
+export function holdText(kind: BuildKind): string {
+  switch (kind) {
+    case 'new': return 'A module is being built at this door.';
+    case 'apart': return 'The module at this door is being taken apart.';
+    default: return 'This door is in an end cap that is off.';
+  }
+}
+
 /** How far the materials at hand let a build get. */
 export interface BuildReach {
   /** Labor hours from the start. */

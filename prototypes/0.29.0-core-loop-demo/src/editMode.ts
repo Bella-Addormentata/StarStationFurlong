@@ -78,8 +78,8 @@ import {
   roomCupolas, readCupolaWalls, writeCupolaWalls,
 } from './floorPlanDoc';
 import {
-  cupolaPlan, cupolaEndWalls, cupolaWallSelections, cupolaWallsLabel, cupolaSideWallRun, cupolaCornerClearance,
-  boxClearOfCupolaCorners, boxInCupolaTaper, cupolaStripRun, type CupolaPlan, type CupolaWall,
+  cupolaPlan, cupolaEndWalls, cupolaWallSelections, cupolaWallsLabel,
+  cupolaStripRun, type CupolaPlan, type CupolaWall,
 } from './cupola';
 import { roomViewHeight } from './isoSurroundings';
 import { SEATS, rebuildSeats } from './seats';
@@ -105,6 +105,7 @@ import {
 import {
   writeWindowLayout, deleteWindowLayout, readAllWindowLayout, WINDOW_DEFAULT,
 } from './windowLayoutDoc';
+import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
 import { writeWallpaper, readAllWallpaper } from './wallpaperLayoutDoc';
 import {
   AIR_HOCKEY_THEMES,
@@ -135,7 +136,8 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 import { readShipRoute, routeRulesFlightNow } from './shipRoute';
 import { isRouteRunning } from './pilotRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
-import { doorIsBuilding } from './moduleBuildDoc';
+import { holdText, type ModuleBuildRecord } from './moduleBuild';
+import { doorHeldBy } from './moduleBuildDoc';
 import { keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
@@ -632,21 +634,12 @@ function wallMountVerdict(
   //        the screen, and a fallback somewhere off to the side would face the
   //        avatar at a wall, not at the device.
   const front = deviceFrontFor(item.kind, pos, rot, null, () => true);
-  const reach = PLAYER_R + 0.06; // player radius + the FINE arrival epsilon
   for (const other of FURNITURE) {
     if (other.id === item.id) continue;
     const ob = itemAabb(other);
     if (!ob) continue;
-    if (panel.x0 < ob.x1 && panel.x1 > ob.x0 && panel.z0 < ob.z1 && panel.z1 > ob.z0) {
-      return { ok: false, reason: `${other.id} is against that wall` };
-    }
-    if (
-      front &&
-      front.x > ob.x0 - reach && front.x < ob.x1 + reach &&
-      front.z > ob.z0 - reach && front.z < ob.z1 + reach
-    ) {
-      return { ok: false, reason: `${other.id} blocks the way up to it` };
-    }
+    if (boxesOverlap(panel, ob)) return { ok: false, reason: `${other.id} is against that wall` };
+    if (front && blocksStand(ob, front)) return { ok: false, reason: `${other.id} blocks the way up to it` };
   }
 
   return { ok: true };
@@ -664,16 +657,14 @@ function wallMountVerdict(
  */
 function wallFixturesVerdict(item: FurnitureItem, box: Box): PlacementVerdict {
   for (const door of currentDoorOpenings()) {
-    const ob = doorOpeningAabb(door.wall, door.lateral);
-    if (box.x0 < ob.x1 && box.x1 > ob.x0 && box.z0 < ob.z1 && box.z1 > ob.z0) {
+    if (boxesOverlap(box, doorOpeningAabb(door.wall, door.lateral))) {
       return { ok: false, reason: `in the way of ${doorDisplayName(door.id)}` };
     }
   }
   for (const other of FURNITURE) {
     if (other.id === item.id || !isWallMounted(other.kind) || !FURNITURE_DEFS[other.kind].device) continue;
     const panel = wallMountBox(other.kind, other.pos, other.rot);
-    if (!panel) continue;
-    if (box.x0 < panel.x1 && box.x1 > panel.x0 && box.z0 < panel.z1 && box.z1 > panel.z0) {
+    if (panel && boxesOverlap(box, panel)) {
       return { ok: false, reason: `in front of ${other.id} on the wall` };
     }
   }
@@ -692,32 +683,6 @@ function mintDoorId(): string {
     }
   } catch { /* fall through to the non-crypto shape */ }
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/**
- * The door OPENING footprint as a world-space AABB — the opening's span along
- * the wall at the wall coordinate (±half), with a band INTO the room.
- *
- * 🚪 #91: the width is now the REAL opening (DOOR_OPENING_WIDTH), not the
- * aspirational 2/1 this used to assume while the built frame was 2.4/1.4 wide —
- * geometry and collision model finally agree. Depth stays shallow: this box
- * asks "is the DOORWAY itself clear". Whether the door can be REACHED is a
- * separate, tighter question — see doorStandBlocked.
- */
-function doorOpeningAabb(wall: DoorWall, lateral: number): Box {
-  const { halfX, halfZ } = roomHalfExtents();
-  const w = DOOR_OPENING_WIDTH;
-  const DEPTH = 1.0; // shallow band into the room from the wall line
-  switch (wall) {
-    case 'y-': // wall at z = -halfZ; band runs +z into the room
-      return { x0: lateral - w / 2, x1: lateral + w / 2, z0: -halfZ, z1: -halfZ + DEPTH };
-    case 'y+': // wall at z = +halfZ; band runs -z into the room
-      return { x0: lateral - w / 2, x1: lateral + w / 2, z0: halfZ - DEPTH, z1: halfZ };
-    case 'x-': // wall at x = -halfX; band runs +x into the room
-      return { x0: -halfX, x1: -halfX + DEPTH, z0: lateral - w / 2, z1: lateral + w / 2 };
-    case 'x+': // wall at x = +halfX; band runs -x into the room
-      return { x0: halfX - DEPTH, x1: halfX, z0: lateral - w / 2, z1: lateral + w / 2 };
-  }
 }
 
 /**
@@ -798,9 +763,7 @@ export function validateDoorPlacement(
     // panel's own swept slab instead.
     const ob = itemAabb(item) ?? wallMountBox(item.kind, item.pos, item.rot);
     if (!ob) continue;
-    if (box.x0 < ob.x1 && box.x1 > ob.x0 && box.z0 < ob.z1 && box.z1 > ob.z0) {
-      return { ok: false, reason: `blocked by ${item.id}` };
-    }
+    if (boxesOverlap(box, ob)) return { ok: false, reason: `blocked by ${item.id}` };
   }
 
   // 2b. 🚪 #91 …and the door must be REACHABLE. Its walk target sits
@@ -810,16 +773,9 @@ export function validateDoorPlacement(
   //     placed fine, and could never be used: the walk stalls at the obstacle
   //     and the watchdog abandons it. Same clearance the player collides at.
   const front = poseFromWall(wall, lateral).front;
-  const reach = PLAYER_R + 0.06; // player radius + the FINE arrival epsilon
   for (const item of FURNITURE) {
     const ob = itemAabb(item);
-    if (!ob) continue;
-    if (
-      front.x > ob.x0 - reach && front.x < ob.x1 + reach &&
-      front.z > ob.z0 - reach && front.z < ob.z1 + reach
-    ) {
-      return { ok: false, reason: `${item.id} blocks the way in` };
-    }
+    if (ob && blocksStand(ob, front)) return { ok: false, reason: `${item.id} blocks the way in` };
   }
 
   // 3. Doors on the same wall must be MIN_DOOR_GAP apart, centre to centre
@@ -874,59 +830,12 @@ export function validateDoorPlacement(
 
 // ── 🔭 Cupola end wall (cupola.ts) ──────────────────────────────────────────
 
-/** An EXTENT-LESS piece's origin keeps this far inside a cupola's cut
- *  corners — the same 1 m the placement box keeps it from the walls
- *  (floorPlanDoc.roomPlaceBounds). A footprint may stand flush against the
- *  glass, as it may against a wall (validatePlacement check 1). */
-const CUPOLA_PLACE_CLEARANCE = 1.0;
-
-/** Window end inset — octagonHull.WINDOW_INSET / windowLayout.WALL_INSET. */
-const WINDOW_END_INSET = 0.05;
-
-/** Doorway (opening + posts) kept this far short of where a side wall ends at
- *  the cupola — the same margin the door keeps from a window. */
-const CUPOLA_DOOR_MARGIN = 0.4;
-
-/** True when a piece stays out of the cupola. Wall panels must hang short
- *  of the taper. A footprint (`box`) may touch the cut line (flush against
- *  the glass, as against a wall) but not cross it; a generated feature's blocked area (`featureBoxes`: sea,
- *  river, pool — they meet the walls by design) only has to stay out of the
- *  cut-off corners; a piece with neither is tested at its origin. */
-function cupolaClearsItem(
-  plan: CupolaPlan,
-  kind: FurnitureItem['kind'],
-  pos: { x: number; z: number },
-  rot: Rot,
-  box: Box | null,
-  featureBoxes: readonly Box[] = [],
-): boolean {
-  if (isWallMounted(kind)) {
-    const mount = wallMountBox(kind, pos, rot);
-    return !mount || !boxInCupolaTaper(plan, mount);
-  }
-  if (box) return boxClearOfCupolaCorners(plan, box, -1e-6);
-  if (featureBoxes.length) return featureBoxes.every((b) => boxClearOfCupolaCorners(plan, b, 0));
-  return cupolaCornerClearance(plan, pos.x, pos.z) >= CUPOLA_PLACE_CLEARANCE;
-}
-
 /** cupolaClearsItem for a piece already in the room. */
 function cupolaClearsItemRecord(plan: CupolaPlan, item: FurnitureItem): boolean {
   const box = itemAabb(item);
   const gen = FURNITURE_DEFS[item.kind].obstacleBoxes;
   const featureBoxes = !box && gen ? gen(item, FURNITURE) : [];
   return cupolaClearsItem(plan, item.kind, item.pos, item.rot, box, featureBoxes);
-}
-
-/** True when a door on `wall` at `lateral` leaves the cupola alone: always on
- *  the far end cap, and on a side wall only while its doorway stops short of
- *  the taper. (The cupola wall itself is refused before this.) */
-function doorClearOfCupola(plan: CupolaPlan, wall: DoorWall, lateral: number): boolean {
-  const narrowAxis = plan.profile.narrowAxis;
-  const sideWall = narrowAxis === 'x' ? wall === 'x-' || wall === 'x+' : wall === 'y-' || wall === 'y+';
-  if (!sideWall) return true;
-  const run = cupolaSideWallRun(plan);
-  const half = DOOR_OPENING_WIDTH / 2 + DOOR_POST_WIDTH + CUPOLA_DOOR_MARGIN;
-  return lateral - half >= run.lo - 1e-6 && lateral + half <= run.hi + 1e-6;
 }
 
 export type CupolaVerdict = { ok: true } | { ok: false; reason: string };
@@ -959,12 +868,8 @@ export function validateCupolaWall(wall: CupolaWall): CupolaVerdict {
   }
   // 5. …nor a hull window reaching into the taper (the strips end there).
   const [lo, hi] = cupolaStripRun(plan, plan.profile.longHalf);
-  for (const rec of readAllWindowLayout().values()) {
-    // The same 0.05 m end inset the hull and the editor keep (clampOpening,
-    // clampWindowAlong), so a window that passes renders where it is stored.
-    if (rec.along - rec.w / 2 < lo + WINDOW_END_INSET - 1e-6 || rec.along + rec.w / 2 > hi - WINDOW_END_INSET + 1e-6) {
-      return { ok: false, reason: `move the window near the ${wall} end first` };
-    }
+  if ([...readAllWindowLayout().values()].some((rec) => !windowInRun(rec, [lo, hi]))) {
+    return { ok: false, reason: `move the window near the ${wall} end first` };
   }
   return { ok: true };
 }
@@ -1104,8 +1009,8 @@ function wallForSideSurface(surface: HullSurface): DoorWall | null {
   return null;
 }
 
-/** 🏗️ Why a door with a module going up at it can't be moved. */
-const BUILD_HOLDS_DOOR = 'A module is being built at this door, so it stays where it is until the module is done.';
+/** 🏗️ Why a door that the robots' work holds can't be moved. */
+const doorStays = ({ kind }: ModuleBuildRecord): string => `${holdText(kind)} It stays where it is until that is done.`;
 
 // ── Highlight tints ───────────────────────────────────────────────────────────
 
@@ -2751,8 +2656,9 @@ class RoomEditController {
       return;
     }
     // 🏗️ A module being built hangs off its door as a joined one does.
-    if (doorIsBuilding(doorId)) {
-      showHint('A module is being built at this door. Cancel the build first (open its keypad).', 3200);
+    const held = doorHeldBy(doorId);
+    if (held) {
+      showHint(`${holdText(held.kind)} Call that off first (open its keypad).`, 3200);
       return;
     }
     // 🚪 Removing the LAST door used to be refused outright, because an empty
@@ -2959,8 +2865,9 @@ class RoomEditController {
       showHint('Unpair this door first (open its keypad), then move it.', 2800);
       return;
     }
-    if (doorIsBuilding(doorId)) {
-      showHint(BUILD_HOLDS_DOOR, 3200);
+    const held = doorHeldBy(doorId);
+    if (held) {
+      showHint(doorStays(held), 3200);
       return;
     }
     const group = world.dockingSystem?.getDoorGroups().get(doorId);
@@ -3092,10 +2999,11 @@ class RoomEditController {
     // leave. The refusal cannot strand the door either — exit()'s
     // cancelDoorDrag('teardown') re-poses it at its origin lateral.
     if (!this.mayWriteRoomDoc()) return;
-    // 🏗️ Another player began a module at it while it was in hand.
-    if (doorIsBuilding(d.doorId)) {
+    // 🏗️ Another player put the robots to work at it while it was in hand.
+    const held = doorHeldBy(d.doorId);
+    if (held) {
       this.cancelDoorDrag('teardown');
-      showHint(BUILD_HOLDS_DOOR, 3200);
+      showHint(doorStays(held), 3200);
       return;
     }
 

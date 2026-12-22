@@ -3267,9 +3267,9 @@ opened no unit on it, so everything it does is credited to this one's gate`);
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
       './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],
-      // doorIsBuilding walks the room's open builds; moduleBuildDoc's writers
+      // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
-      './moduleBuildDoc': ['doorIsBuilding'],
+      './moduleBuildDoc': ['doorHeldBy'],
       // boardKindOf is a pure lookup over a constant table; forgetBoard writes.
       './boardDoc': ['boardKindOf', 'forgetBoard'],
       // isChalkboardKind compares a kind name; forgetChalkboard writes.

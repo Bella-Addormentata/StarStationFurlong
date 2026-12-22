@@ -71,7 +71,7 @@ import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
 import { buildAnnouncement, isDoorBuild, percentDone, type BuildAnnouncement, type DoorBuild, type ModuleBuild } from "./moduleBuild";
-import { doorsBuilding, readRoomBuilds } from "./moduleBuildDoc";
+import { doorsHeld, readRoomBuilds } from "./moduleBuildDoc";
 import { ModuleBuildView } from "./moduleBuildView";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
@@ -6032,7 +6032,7 @@ export class World {
   ): DoorTarget | null {
     const depWall = departureWall ?? this.wallOfDoor(departureDoorId);
     const records = readAllDoors();
-    const building = doorsBuilding(); // 🏗️ spoken for by the module being built there
+    const held = doorsHeld(); // 🏗️ spoken for by the module the robots are at
     const doors: ArrivalDoor[] = DOORS.map((d) => {
       const pose = physicalDoorPoseOrNull(d.id);
       const rec = records.get(d.id);
@@ -6043,7 +6043,7 @@ export class World {
         lateral: pose ? (pose.tangent === "x" ? pose.x : pose.z) : 0,
         enabled: d.enabled,
         cardinal: isCardinalDoorId(d.id),
-        pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : building.get(d.id)?.roomId ?? null,
+        pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : held.get(d.id)?.roomId ?? null,
         pairedFarDoor: paired?.farDoor,
         pairedFarWall: paired?.farWall,
         pairedFarLateral: paired?.farLateral,

@@ -78,6 +78,8 @@ let planMap: Y.Map<unknown> | null = null;
 let listedDims: RoomDims | null = null;
 /** The bound room's state has arrived (roomPlanArrived). */
 let planArrived = false;
+/** How far the room's measure had moved when this page last looked (takeRoomShift). */
+let shiftSeen = { x: 0, z: 0 };
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -99,6 +101,7 @@ export function bindFloorPlan(doc: Y.Doc, listed?: RoomDims): void {
   planMap = doc.getMap('floorPlan');
   planArrived = false;
   listedDims = isRoomDims(listed) ? { cols: listed.cols, rows: listed.rows } : null;
+  shiftSeen = readMoved();
   planMap.observe(planChanged);
   if (listedDims) doc.getMap('roomInfo').observe((event) => { if (event.keysChanged.has('owner')) planChanged(); });
   planChanged();
@@ -109,6 +112,7 @@ export function bindFloorPlan(doc: Y.Doc, listed?: RoomDims): void {
 export function roomPlanArrived(doc: Y.Doc): void {
   if (doc !== boundDoc || planArrived) return;
   planArrived = true;
+  shiftSeen = readMoved();
   if (listedDims) planChanged();
 }
 
@@ -406,14 +410,15 @@ export function insideRoomWalk(x: number, z: number): boolean {
 }
 
 /** Clamp a plan point onto the walkable floor: the walkable box, then out of
- *  a cupola's cut corners (sliding along the glass). */
-export function clampToRoomWalk(x: number, z: number): { x: number; z: number } {
-  const { boundX, boundZ } = roomWalkBounds();
+ *  a cupola's cut corners (sliding along the glass). `half`, `cupolas`: a room
+ *  of another shape than this one. */
+export function clampToRoomWalk(x: number, z: number, half = roomHalf, cupolas: readonly CupolaPlan[] = roomCupolaPlan): { x: number; z: number } {
+  const [boundX, boundZ] = [half.halfX - WALL_CLEARANCE, half.halfZ - WALL_CLEARANCE];
   const cx = Math.max(-boundX, Math.min(boundX, x));
   const cz = Math.max(-boundZ, Math.min(boundZ, z));
   let point = { x: cx, z: cz };
-  for (let pass = 0; pass < roomCupolaPlan.length; pass++) {
-    for (const plan of roomCupolaPlan) point = clampOutOfCupolaCorners(plan, point.x, point.z, WALL_CLEARANCE);
+  for (let pass = 0; pass < cupolas.length; pass++) {
+    for (const plan of cupolas) point = clampOutOfCupolaCorners(plan, point.x, point.z, WALL_CLEARANCE);
   }
   return point;
 }
@@ -514,4 +519,46 @@ export function writeRoomDims(cols: number, rows: number): void {
       roomInfo.set('minClient', '0.32.36');
     }
   });
+}
+
+// ── ↔️ The room's measure ────────────────────────────────────────────────────
+// Every place in a room is measured from its module's middle. A module made
+// longer or shorter at one end has its middle somewhere else, and everything
+// in the room gets new numbers in the same transaction (moduleLengthDoc.ts).
+// `floorPlan.moved → { x, z }` is the sum of all of that so far: a game with
+// the room on its screen tells by it that nothing was moved about.
+
+const MAX_MOVED = 1e6;
+
+function readMoved(): { x: number; z: number } {
+  const raw = docAlive() ? (planMap!.get('moved') as Partial<{ x: number; z: number }> | undefined) : undefined;
+  const { x, z } = raw ?? {};
+  const sane = [x, z].every((v) => typeof v === 'number' && Math.abs(v) <= MAX_MOVED);
+  return sane ? { x: x!, z: z! } : { x: 0, z: 0 };
+}
+
+/** Give the room another length: its size, and by how much what stays where it
+ *  is moves in the room's measure. First of all that is written, so whoever
+ *  hears of the rest measures it in the new room. */
+export function writeRoomLength({ cols, rows }: RoomDims, by: { x: number; z: number }): void {
+  if (!docAlive()) return;
+  const was = readMoved();
+  boundDoc!.transact(() => {
+    writeRoomDims(cols, rows);
+    planMap!.set('moved', { x: was.x + by.x, z: was.z + by.z });
+  });
+}
+
+/** By how much the room's measure moved since this was last asked, or null:
+ *  what a game has on its screen moves along (World.followRoomShift). Whoever
+ *  asks first has it. What a room's state says as it arrives is how it is, and
+ *  no change. The room's new size counts from here on, whichever of its maps
+ *  the page hears of first. */
+export function takeRoomShift(): { x: number; z: number } | null {
+  const now = readMoved();
+  const by = { x: now.x - shiftSeen.x, z: now.z - shiftSeen.z };
+  if (by.x === 0 && by.z === 0) return null;
+  shiftSeen = now;
+  recomputeRoomHalf();
+  return planArrived ? by : null;
 }

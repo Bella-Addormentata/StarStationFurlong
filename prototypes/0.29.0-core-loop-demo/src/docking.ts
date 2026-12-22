@@ -149,7 +149,7 @@ import {
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
 // 🔧 taken apart there again.
-import { CANCEL_WORDS, busyWith, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
+import { CANCEL_WORDS, busyWith, holdText, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
 import type { DisassemblyCandidate } from "./disassembly";
 import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from "./disassemblyDoc";
 import { acrossOf, buildSteps, lengthOf, newModuleDims } from "./moduleSize";
@@ -160,8 +160,9 @@ import {
   buildsOff,
   builtModules,
   cancelModuleBuild,
-  doorIsBuilding,
+  doorHeldBy,
   doorsBuilding,
+  doorsHeld,
   finishModuleBuild,
   readRoomBuilds,
   startModuleBuild,
@@ -182,12 +183,11 @@ function isCardinalDoorId(id: string): id is DoorId {
   return id === "north" || id === "south" || id === "east" || id === "west";
 }
 
-/** 🏗️ Why nothing else connects at this door while robots work on the module
- *  there; null when none do. */
+/** 🏗️ Why nothing else connects at this door while the robots' work holds it;
+ *  null when none does. */
 function doorBusy(doorId: string): string | null {
-  const job = doorsBuilding().get(doorId);
-  if (!job) return null;
-  return `${job.kind === "new" ? "A module is being built at this door." : "The module at this door is being taken apart."} It is free again once that is done or called off.`;
+  const job = doorHeldBy(doorId);
+  return job ? `${holdText(job.kind)} It is free again once that is done or called off.` : null;
 }
 
 /** 📐 One size on the panel, `way` across or along: ◀ 12 m ▶. */
@@ -786,7 +786,7 @@ export class DoorDockingPortSystem {
     this.initializeDoorStates();
     // 🛰️ hull.ts occupancy: exterior-mount validation consults our built
     // chains (latest instance wins — exactly one system is live per room).
-    setChainBoxProvider(() => this.builtChainBoxes());
+    setChainBoxProvider((but) => this.builtChainBoxes(but));
   }
 
   /**
@@ -795,13 +795,13 @@ export class DoorDockingPortSystem {
    * transform family as projectionPoseForDoor). Padded to the vestibule's
    * half-width so a mount can't sit flush against a tube wall either.
    */
-  private builtChainBoxes(): Box[] {
+  private builtChainBoxes(but?: ReadonlySet<string>): Box[] {
     const out: Box[] = [];
     // 🛰️ EVERY door with a chain, not just cardinals: a free door can grow a
     // gangway now, and a tube that reserves no exterior space lets a solar
     // panel be mounted straight through it.
     for (const doorId of this.doorState.keys()) {
-      out.push(...this.chainBoxesFor(doorId));
+      if (!but?.has(doorId)) out.push(...this.chainBoxesFor(doorId));
     }
     return out;
   }
@@ -2430,9 +2430,9 @@ export class DoorDockingPortSystem {
           // gate existed because this control drove the retired floorPlan
           // slide store; with the record the sole position, the free-door
           // keypad finally gets the nudge buttons too.
-          // (Nor one with a module being built on it.)
+          // (Nor one the robots' work holds.)
           const st2 = this.doorState.get(doorId);
-          if (st2?.pairedSuccessfully || doorIsBuilding(doorId)) return;
+          if (st2?.pairedSuccessfully || doorHeldBy(doorId)) return;
           seedDoorLayoutDefaults(); // seed-first — same rule as every door edit
           const rec = readAllDoorLayout().get(doorId);
           if (!rec) return; // door vanished under the open pane
@@ -2547,9 +2547,9 @@ export class DoorDockingPortSystem {
 
     // 🚪 #18: POSITION nudges for EVERY door — the last cardinal-gated
     // control. The readout is the record's along-wall centre.
-    const building = doorIsBuilding(doorId);
-    const fixed = st?.pairedSuccessfully === true || building;
-    const positionRow = `<div style="${row}"><span>🧱 POSITION <span style="color:rgba(212,168,75,0.4);">· slide along wall${st?.pairedSuccessfully ? " — unpair first" : building ? " — not while a module is being built here" : ""}</span></span>
+    const inWork = !!doorHeldBy(doorId);
+    const fixed = st?.pairedSuccessfully === true || inWork;
+    const positionRow = `<div style="${row}"><span>🧱 POSITION <span style="color:rgba(212,168,75,0.4);">· slide along wall${st?.pairedSuccessfully ? " — unpair first" : inWork ? " — not while the robots are at it" : ""}</span></span>
           <span style="flex-shrink:0; display:flex; gap:4px; align-items:center;">
             <button type="button" data-policy-action="slide-neg" ${fixed ? "disabled" : ""} style="${pill}">◀</button>
             <span style="font-size:9px; color:rgba(212,168,75,0.6); min-width:34px; text-align:center;">${(() => {
@@ -3150,10 +3150,10 @@ export class DoorDockingPortSystem {
     return job?.kind === "apart" ? job.name : null;
   }
 
-  /** 🏗️ Twice a second (World): a door being built at holds no chain staged
-   *  here before another player began, and an open panel keeps up. */
+  /** 🏗️ Twice a second (World): a door that robots work at holds no chain
+   *  staged here before another player began, and an open panel keeps up. */
   public syncBuilds(): void {
-    for (const doorId of doorsBuilding().keys()) {
+    for (const doorId of doorsHeld().keys()) {
       const state = this.doorState.get(doorId);
       if (state?.segments && !state.pairedSuccessfully) {
         this.untouchedPrefills.delete(doorId);
@@ -3860,8 +3860,8 @@ export class DoorDockingPortSystem {
       // 🚏 …or the route stopped wanting this dock: nor does this side take
       // it (the carve-out may have been this rider's only right to it).
       if (keeperWanted && this.keeperRight(doorId, "dock", port.roomId, opts) !== true) return false;
-      // 🏗️ …or a module began to be built at this door.
-      if (doorIsBuilding(doorId)) return false;
+      // 🏗️ …or the robots began something at this door.
+      if (doorHeldBy(doorId)) return false;
       // 🖥 …or the right to dock here went meanwhile (a PIN pilot's grant
       // ends when the owner changes the PIN, say).
       if (!this.mayDockHere(doorId, "dock", port.roomId, opts)) return false;
@@ -4424,7 +4424,7 @@ export class DoorDockingPortSystem {
     // still take a new module — hidden once paired (the real module replaced
     // the hypothesis) and for visitors without build rights.
     const mayProvision =
-      this.canConstruct(doorId) && !state.pairedSuccessfully && !doorIsBuilding(doorId);
+      this.canConstruct(doorId) && !state.pairedSuccessfully && !doorHeldBy(doorId);
     if (mayProvision) this.paintPlacement?.(doorId);
     else this.removeProvisionGhost();
 
@@ -4894,8 +4894,8 @@ export class DoorDockingPortSystem {
         console.warn(`[docking] refused ACCEPTED pairing on ${doorId} — station in transit`);
         return;
       }
-      if (doorIsBuilding(doorId)) {
-        console.warn(`[docking] refused ACCEPTED pairing on ${doorId} — a module is being built there`);
+      if (doorHeldBy(doorId)) {
+        console.warn(`[docking] refused ACCEPTED pairing on ${doorId} — the robots are at work there`);
         return;
       }
     }

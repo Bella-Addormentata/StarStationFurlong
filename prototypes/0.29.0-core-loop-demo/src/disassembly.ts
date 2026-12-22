@@ -146,6 +146,8 @@ export function removalBlocker(input: CandidateInput, roomId: string): string | 
   if (owner === undefined) return "its owner isn't known yet; step inside it once";
   const verified = owner !== null && !legacyOwnerMarker(owner.id);
   if (verified && !ownerIsMe(owner, input)) return `it belongs to ${owner.name || 'someone else'}`;
+  // The only work a module's own room does on that module itself.
+  if (entry.builds?.some((b) => b.roomId === roomId)) return 'its end cap is off';
   // A door to it left out of a capped read would stay unsealed.
   if (input.doorsPartial) return "this room's doors can't all be read; it has too many door records";
   if (input.jobsPartial) return "this room's building records can't all be read; it has too many";

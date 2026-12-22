@@ -328,7 +328,7 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import {
-  bindModuleBuildDoc, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
+  bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
@@ -3599,7 +3599,7 @@ async function joinRoomAtEpoch(
         newsTold = news;
         harvestStationAtlas();
       }
-      const doors = [...doorsBuilding().keys()].join();
+      const doors = [...doorsHeld().keys()].join();
       if (doors === builtAt) return;
       builtAt = doors;
       world?.dockingSystem?.refreshPolicyUI();
@@ -5656,7 +5656,7 @@ async function transitTo(
     if (
       depRoomId &&
       !(needsPort && freeGate === null) &&
-      !doorIsBuilding(arrivalDoorId) && // 🏗️ its module's own connection comes
+      !doorHeldBy(arrivalDoorId) && // 🏗️ its module's own connection comes
       mirrorMayWrite(existing, depRoomId, depDock, {
         portFlag: readDoorPolicy(arrivalDoorId).adapter === true,
       }) &&

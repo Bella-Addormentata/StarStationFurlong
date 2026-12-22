@@ -20,6 +20,7 @@ import {
   readAutoFerryGates,
   readGateAccess,
   readDockGates,
+  dockGatesIfCompleteIn,
   readDockGatesIfComplete,
   readGatesInUse,
   readUnnumberedPorts,
@@ -152,6 +153,11 @@ describe('the gate on a dock port', () => {
     expect(gateAccessIn(doc, 'north')).toEqual({ access: 'closed', granted: false });
     expect(gateAccessIn(doc, 'east')).toEqual({ access: 'open', granted: false });
     expect(readAutoFerryGates()!.map((g) => [g.doorId, g.policy.gateAccess])).toEqual([['east', undefined], ['north', 'closed']]);
+    // Another module's gates go by the work in that module, not here.
+    const other = new Y.Doc();
+    other.getMap('doorPolicy').set('north', { ...readDoorPolicy('north') });
+    expect(dockGatesIfCompleteIn(other)).toEqual({ gates: { north: 1 }, gateAccess: {} });
+    expect(dockGatesIfCompleteIn(doc)).toEqual(readDockGatesIfComplete());
     builds.delete('build:module-a');
     expect(readGateAccess()).toEqual({});
   });

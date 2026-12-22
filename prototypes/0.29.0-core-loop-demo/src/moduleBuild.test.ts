@@ -12,8 +12,8 @@ import {
   type BuildKind, type DoorBuild, type LengthBuild, type Materials,
 } from './moduleBuild';
 import {
-  MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, buildSettled, buildsOff, builtModules, cancelModuleBuild, doorIsBuilding,
-  doorsBuildingIn, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
+  MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, buildSettled, buildsOff, builtModules, cancelModuleBuild, doorHeldBy,
+  doorsHeldIn, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
 import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill } from './moduleSize';
@@ -284,9 +284,9 @@ describe('a room building modules', () => {
   it('holds one build to a door', () => {
     start();
     expect(start({ roomId: 'module-b' }, 1)).toMatch(/already being built at this door/);
-    expect(doorIsBuilding('east')).toBe(true);
-    expect(doorIsBuilding('west')).toBe(false);
-    expect([...doorsBuildingIn(doc)]).toEqual([['east', record()]]);
+    expect(doorHeldBy('east')).toEqual(record());
+    expect(doorHeldBy('west')).toBeUndefined();
+    expect([...doorsHeldIn(doc)]).toEqual([['east', record()]]);
     expect(buildAtDoor('east', at(1))?.record.roomId).toBe('module-a');
     expect(buildAtDoor('west', at(1))).toBeNull();
     // Two players at once, each before the other's arrived: the older stands.
@@ -394,7 +394,7 @@ describe('a room building modules', () => {
   it('takes a module apart for nothing, and has its materials after that', () => {
     robot('dock-1', 0);
     expect(startModuleBuild(apart(), at(0))).toBeNull();
-    expect(doorIsBuilding('east')).toBe(true);
+    expect(doorHeldBy('east')).toBeDefined();
     // The module is one job's at a time, whatever the door.
     expect(start({ doorId: 'west' }, 1)).toMatch(/already being taken apart/);
     expect(first(23)).toMatchObject({ state: 'working', reach: { short: noMaterials() } });
@@ -428,7 +428,7 @@ describe('a room building modules', () => {
     expect(startModuleBuild(longer({ end: 'y-' }), at(1))).toMatch(/end cap is off already/);
     expect(lengthBuild(at(1))?.record).toMatchObject({ end: 'y+', to: LONG });
     // It is at no door, and holds up none.
-    expect(doorsBuildingIn(doc).size).toBe(0);
+    expect(doorsHeldIn(doc).size).toBe(0);
     start(casino, 2);
     const hours = totalHours(longer().steps);
     expect(read(hours).builds.map((b) => b.state)).toEqual(['built', 'materials']);

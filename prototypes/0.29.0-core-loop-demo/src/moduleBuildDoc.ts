@@ -27,6 +27,7 @@
  */
 
 import * as Y from 'yjs';
+import { doorsIn } from './doorLayoutDoc';
 import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
 import { isRoomDims } from './floorPlanDoc';
 import { getPlayerId } from './identity';
@@ -301,23 +302,38 @@ export function lengthBuild(now = Date.now()): ModuleBuild<LengthBuild> | null {
   return readRoomBuilds(now).builds.find((b): b is ModuleBuild<LengthBuild> => !isDoorBuild(b)) ?? null;
 }
 
-/** The doors of any room's doc a module is being built or taken apart at,
- *  with their jobs. Such a door takes no other connection, stays where it is,
- *  and stays on its wall. */
-export function doorsBuildingIn(doc: Y.Doc): ReadonlyMap<string, DoorBuild> {
-  if ((doc as { isDestroyed?: boolean }).isDestroyed) return new Map();
-  const map = doc.getMap('moduleBuild');
-  return map.size === 0 ? new Map() : new Map(indexBuilds(map).builds.filter(atDoor).map((b) => [b.doorId, b]));
+function openJobsIn(doc: Y.Doc): readonly ModuleBuildRecord[] {
+  const map = (doc as { isDestroyed?: boolean }).isDestroyed ? null : doc.getMap('moduleBuild');
+  return map && map.size > 0 ? indexBuilds(map).builds : [];
 }
 
-/** doorsBuildingIn on the bound room. */
+/** The doors of the bound room a module is being built or taken apart at,
+ *  with their jobs. */
 export function doorsBuilding(): ReadonlyMap<string, DoorBuild> {
-  return docAlive() ? doorsBuildingIn(boundDoc!) : new Map();
+  return new Map((docAlive() ? openJobsIn(boundDoc!) : []).filter(atDoor).map((b) => [b.doorId, b]));
 }
 
-/** Is a module being built or taken apart at this door of the bound room? */
-export function doorIsBuilding(doorId: string): boolean {
-  return doorsBuilding().has(doorId);
+/** The doors of any room's doc that the robots' work holds, with the job: the
+ *  one a module is being built or taken apart at, and all of those in an end
+ *  cap that is off. Such a door takes no other connection, stays where it is,
+ *  and stays on its wall. */
+export function doorsHeldIn(doc: Y.Doc): ReadonlyMap<string, ModuleBuildRecord> {
+  const held = new Map<string, ModuleBuildRecord>();
+  for (const b of openJobsIn(doc)) {
+    if (atDoor(b)) held.set(b.doorId, b);
+    else for (const { doorId, wall } of doorsIn(doc) ?? []) if (wall === b.end) held.set(doorId, b);
+  }
+  return held;
+}
+
+/** doorsHeldIn on the bound room. */
+export function doorsHeld(): ReadonlyMap<string, ModuleBuildRecord> {
+  return docAlive() ? doorsHeldIn(boundDoc!) : new Map();
+}
+
+/** The job that holds this door of the bound room, if one does. */
+export function doorHeldBy(doorId: string): ModuleBuildRecord | undefined {
+  return doorsHeld().get(doorId);
 }
 
 // ── The robots' clocks ───────────────────────────────────────────────────────

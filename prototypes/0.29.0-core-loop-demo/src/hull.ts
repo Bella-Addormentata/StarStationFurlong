@@ -81,23 +81,22 @@ function wallOf(side: WallSide): { line: number; run: number } {
 }
 
 /** Is this world position outside the room's walls? */
-export function isExteriorPos(pos: { x: number; z: number }): boolean {
-  const { halfX, halfZ } = roomHalfExtents();
+export function isExteriorPos(pos: { x: number; z: number }, { halfX, halfZ } = roomHalfExtents()): boolean {
   return Math.abs(pos.x) > halfX - 1e-6 || Math.abs(pos.z) > halfZ - 1e-6;
 }
 
 /** Is this item hull-mounted right now? 'exterior-wall' kinds always are;
  *  dual-mode ('both') kinds are exterior exactly when they sit outside. */
-export function isExteriorItem(item: FurnitureItem): boolean {
+export function isExteriorItem(item: FurnitureItem, half = roomHalfExtents()): boolean {
   const mount = FURNITURE_DEFS[item.kind].mount;
   if (mount === 'exterior-wall') return true;
-  if (mount === 'both') return isExteriorPos(item.pos);
+  if (mount === 'both') return isExteriorPos(item.pos, half);
   return false;
 }
 
 /** Every currently hull-mounted item. */
 export function exteriorItems(): FurnitureItem[] {
-  return FURNITURE.filter(isExteriorItem);
+  return FURNITURE.filter((item) => isExteriorItem(item));
 }
 
 // ── Wall-frame helpers ───────────────────────────────────────────────────────
@@ -161,21 +160,24 @@ export function mountDescendantsOf(id: string): FurnitureItem[] {
 
 // ── Chain occupancy (docking.ts registers the provider) ──────────────────────
 
-let chainBoxProvider: (() => Box[]) | null = null;
+/** The boxes of every door's chain, but for the doors of `but`. */
+type ChainBoxes = (but?: ReadonlySet<string>) => Box[];
+
+let chainBoxProvider: ChainBoxes | null = null;
 
 /** docking.ts calls this once: returns the XZ AABBs swept by every BUILT
  *  vestibule chain (folded through its segment poses). */
-export function setChainBoxProvider(fn: () => Box[]): void {
+export function setChainBoxProvider(fn: ChainBoxes): void {
   chainBoxProvider = fn;
 }
 
-export function chainBoxes(): Box[] {
+export const chainBoxes: ChainBoxes = (but) => {
   try {
-    return chainBoxProvider?.() ?? [];
+    return chainBoxProvider?.(but) ?? [];
   } catch {
     return []; // a throwing provider must never block placement outright
   }
-}
+};
 
 /** Footprint boxes of every hull-mounted item (docking's warning check). */
 export function exteriorItemBoxes(): Array<{ id: string; box: Box }> {
