@@ -573,9 +573,14 @@ function cellSpot(row: number, col: number): Spot {
   const x = colToWorld(col);
   const z = rowToWorld(row);
   const held = resolveObstacles(x, z);
-  const inCell = Math.abs(held.x - x) < CELL_SIZE / 2 && Math.abs(held.z - z) < CELL_SIZE / 2;
-  return inCell && playerFitsAt(held.x, held.z) && insideRoomWalk(held.x, held.z) ? held : { x, z };
+  // On the edge of the cell counts: a gap no wider than the body can lie there.
+  const near = CELL_SIZE / 2 + 1e-6;
+  const inCell = Math.abs(held.x - x) <= near && Math.abs(held.z - z) <= near;
+  return inCell && standsAt(held) ? held : { x, z };
 }
+
+/** Whether a player's body fits right at a spot, in the room. */
+const standsAt = ({ x, z }: Spot): boolean => playerFitsAt(x, z) && insideRoomWalk(x, z);
 
 /** Whether the body passes straight from one spot to another: no box comes
  *  within PLAYER_R on the way (touching is fine). */
@@ -632,7 +637,11 @@ function cellUnder({ x, z }: Spot): [row: number, col: number] {
 
 function planLegs(from: Spot, to: Spot): { path: Spot[]; held: boolean } {
   const [sr, sc] = cellUnder(from);
-  const spots = new Map<number, Spot>([[sr * GRID_SIZE + sc, from]]);
+  const spots = new Map<number, Spot>();
+  // It ends right at `to` where they can stand: furniture can part a cell in
+  // two, and its own spot be on the far side.
+  if (standsAt(to)) spots.set(worldToRow(to.z) * GRID_SIZE + worldToCol(to.x), { x: to.x, z: to.z });
+  spots.set(sr * GRID_SIZE + sc, from);
   const spotOf = (row: number, col: number): Spot => {
     const key = row * GRID_SIZE + col;
     let spot = spots.get(key);
@@ -660,16 +669,27 @@ function planLegs(from: Spot, to: Spot): { path: Spot[]; held: boolean } {
 }
 
 /**
- * 🧍 The way for a player from where they are to the cell `to` is in, as
- * waypoints for the walk (player.ts). Empty when the cells don't connect, or
- * when they are in that cell already, as with findPath.
+ * 🧍 The way for a player from where they are to `to`, or as near it in its
+ * cell as they can stand, as waypoints for the walk (player.ts). Empty when
+ * the cells don't connect, or when they are in that cell already, as with
+ * findPath.
  */
 export function planWalk(from: Spot, to: Spot): Spot[] {
   return planLegs(from, to).path;
 }
 
 /**
- * 🧍 Whether a player at `from` can walk to the cell `to` is in, body and all.
+ * 🧍 Where a walk to a point on the floor ends: at the middle of its cell, or
+ * as near that as the furniture lets a player stand. At the point itself where
+ * furniture is between the two.
+ */
+export function floorSpot(x: number, z: number): Spot {
+  const spot = cellSpot(worldToRow(z), worldToCol(x));
+  return standsAt({ x, z }) && !clearLeg(spot, { x, z }) ? { x, z } : spot;
+}
+
+/**
+ * 🧍 Whether a player at `from` can walk to `to`, body and all.
  * One who stands on furniture (in the clone vat) starts from the floor by it.
  */
 export function canWalkTo(from: Spot, to: Spot): boolean {

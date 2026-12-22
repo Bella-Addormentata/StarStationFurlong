@@ -16,7 +16,7 @@ import { poseFromWall } from './doorLayout';
 import { bindDoorLayoutDoc, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE, type FurnitureItem } from './furniture';
-import { OBSTACLES, playerFitsAt, rebuildObstacles, type Box } from './obstacles';
+import { OBSTACLES, PLAYER_R, playerFitsAt, rebuildObstacles, type Box } from './obstacles';
 import type { InputManager } from './input';
 import {
   canWalkTo, nearestStand, planWalk, rebakeWalkableGrid, walkable, walkCanEndAt, worldToCol, worldToRow,
@@ -165,6 +165,32 @@ describe('a walk past furniture', () => {
     for (const fps of RATES) expect(walksToFloor(A, B, fps), `${fps}`).toBe(true);
   });
 
+  it('takes a gap just as wide as the body', () => {
+    // Its middle is the edge of the cells on both sides.
+    block({ x0: -6, z0: -1, x1: -PLAYER_R, z1: 1 }, { x0: PLAYER_R, z0: -1, x1: 6, z1: 1 });
+    expect(canWalkTo(A, B)).toBe(true);
+    for (const fps of RATES) expect(walksToFloor(A, B, fps), `${fps}`).toBe(true);
+  });
+
+  it('reaches a spot in a cell that furniture parts in two, from its own side', () => {
+    // Two corners meet over the cell. Off its middle a player is pushed to the
+    // north-east side of them; this walk stays on the south-west side.
+    block({ x0: -6, z0: -6, x1: -0.03, z1: -0.03 }, { x0: 0.53, z0: 0.53, x1: 6, z1: 6 });
+    const from = { x: -3, z: 3 };
+    const to = { x: 0.1, z: 0.4 };
+    expect(canWalkTo(from, to)).toBe(true);
+    expect(canWalkTo({ x: 3, z: -3 }, to)).toBe(false);
+    expect(walksToDoor(from, { ...doorAt('x-'), front: to })).toBe(true);
+    expect(walksToFloor(from, to)).toBe(true);
+  });
+
+  it('goes to the middle of the cell that is clicked on, as before', () => {
+    block();
+    standAt(A);
+    expect(walks(() => player.navigateTo(-2.1, 1.9), () => player.isStandingIdle() && player.mesh.position.x < 0)).toBe(true);
+    expect([player.mesh.position.x, player.mesh.position.z]).toEqual([-2.25, 1.75]);
+  });
+
   it('leaves the corner of the room', () => {
     block();
     // Flush against the south and the east wall: the edge of the walkable floor.
@@ -200,5 +226,16 @@ describe('a walk past furniture', () => {
     expect(stopped).toBeLessThan(5);
     expect(hints().slice(before)).toEqual(["Can't reach that spot."]);
     expect(player.mesh.position.z).toBeCloseTo(1.38, 1); // as near as it gets
+  });
+
+  it('gives a new walk its own time, however long the last one was held', () => {
+    block({ x0: -6, z0: -1, x1: 0, z1: 1 }, { x0: 0.5, z0: -1, x1: 6, z1: 1 });
+    for (const held of [1.5, 1.7, 1.9, 1.98]) {
+      standAt({ x: 0.25, z: 1.38 }); // right at the gap
+      player.navigateTo(B.x, B.z);
+      for (let i = 0; i < held * 144; i++) player.update(1 / 144, IDLE);
+      expect(player.isStandingIdle()).toBe(false); // still at it
+      expect(walks(() => player.navigateTo(A.x, A.z), () => player.mesh.position.z > 3, 144), `${held} s`).toBe(true);
+    }
   });
 });

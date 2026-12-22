@@ -68,7 +68,7 @@ import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
 import { WaypointReticle } from "./waypoint";
-import { CELL_REACHED, planWalk, walkStep } from "./pathfinding";
+import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
 import { roomWalkBounds, clampToRoomWalk } from "./floorPlanDoc";
 import { movedDevice, movedSeat, movedSpot, type RoomShift } from "./roomShift";
 import { OBSTACLES, PLAYER_R, resolveObstacles } from "./obstacles";
@@ -447,7 +447,7 @@ export class Player {
     this._cancelSit();
 
     const pos = this.mesh.position;
-    const path = planWalk(pos, { x: targetX, z: targetZ });
+    const path = planWalk(pos, floorSpot(targetX, targetZ));
     if (path.length === 0) {
       // Unreachable — but any door/sit approach cancelled above left its
       // waypoint path behind: stop rather than keep walking a route whose
@@ -456,7 +456,7 @@ export class Player {
       return;
     }
 
-    this.waypointPath = path;
+    this._setPath(path);
     this.navMode = "WAYPOINT";
 
     // Replace reticle at the final destination
@@ -559,7 +559,7 @@ export class Player {
     const pos = this.mesh.position;
     // May legitimately return an empty path when we're already standing on
     // the front cell — the APPROACH handler falls straight through to FINE.
-    this.waypointPath = planWalk(pos, seat.front);
+    this._setPath(planWalk(pos, seat.front));
 
     this.reticle = new WaypointReticle(this.scene, seat.front.x, seat.front.z);
   }
@@ -648,7 +648,7 @@ export class Player {
     const pos = this.mesh.position;
     // May legitimately return an empty path when we're already standing on
     // the front cell — the APPROACH handler falls straight through to FINE.
-    this.waypointPath = planWalk(pos, door.front);
+    this._setPath(planWalk(pos, door.front));
 
     this.reticle = new WaypointReticle(this.scene, door.front.x, door.front.z);
   }
@@ -770,7 +770,7 @@ export class Player {
     const pos = this.mesh.position;
     // May legitimately return an empty path when we're already standing on
     // the front cell — the APPROACH handler falls straight through to FINE.
-    this.waypointPath = planWalk(pos, device.front);
+    this._setPath(planWalk(pos, device.front));
 
     this.reticle = new WaypointReticle(
       this.scene,
@@ -1411,7 +1411,7 @@ export class Player {
       this.navMode = "MANUAL";
       return;
     }
-    this.waypointPath = path;
+    this._setPath(path);
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────
@@ -1631,6 +1631,14 @@ export class Player {
 
       this.character.setState("walk", this.logicalAngle);
     }
+  }
+
+  /** Walk along `path` from here on, with all the time a new walk has. */
+  private _setPath(path: Array<{ x: number; z: number }>): void {
+    this.waypointPath = path;
+    this.walkStuckTimer = 0;
+    this.walkLastPos.x = this.mesh.position.x;
+    this.walkLastPos.z = this.mesh.position.z;
   }
 
   /** Clear the waypoint queue and remove the reticle. */
