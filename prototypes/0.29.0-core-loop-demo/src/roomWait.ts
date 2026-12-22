@@ -44,6 +44,16 @@ export class RoomWait {
     this.set(null);
   }
 
+  /** The player goes somewhere by another way (a door), or has another home now:
+   *  a look for the home is over, and so is a trip that is still looking
+   *  something up. A pasted pass is waited for as before. True: a look was on. */
+  endLook(): boolean {
+    this.picks++;
+    const looked = this.forVat;
+    if (looked) this.clear();
+    return looked;
+  }
+
   private set(next: RoomWait['wait']): void {
     this.picks++;
     clearTimeout(this.wait?.limit);

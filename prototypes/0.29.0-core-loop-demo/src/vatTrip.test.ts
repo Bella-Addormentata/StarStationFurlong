@@ -63,7 +63,7 @@ describe('the look for the home, in main.ts', () => {
     expect(body('function makeThisHome(')).toMatch(/saveHome\(pub, .*\);\s+dropVatLook\(\);/);
     // An answer that comes all the same is weighed before it takes anybody anywhere.
     const driver = body('// Auto-enter driver:', '\n  });');
-    const stale = driver.indexOf('if (forVat && (homeAtVat()?.roomId !== rid || transitInProgress || world.getPlayer().isInAdapterTransit())) {');
+    const stale = driver.indexOf('if (forVat && (passSeed(rid) === null || homeAtVat()?.roomId !== rid || transitInProgress || world.getPlayer().isInAdapterTransit())) {');
     expect(stale).toBeGreaterThan(0);
     expect(stale).toBeLessThan(driver.indexOf('state === "ready"'));
   });
@@ -74,6 +74,7 @@ describe('the look for the home, in main.ts', () => {
     const checked = trip.indexOf('if (transitInProgress || activeBootstrap?.roomId !== from) return;');
     expect(asked).toBeGreaterThan(trip.indexOf('const from = activeBootstrap?.roomId;'));
     expect(checked).toBeGreaterThan(asked);
+    expect(trip.indexOf('if (roomWait.picks !== pick ||')).toBeGreaterThan(checked); // a door counts too (endLook)
     expect(trip.indexOf('return enterRoomFromPass(seed')).toBeGreaterThan(checked);
   });
 });

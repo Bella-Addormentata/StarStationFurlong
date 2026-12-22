@@ -40,6 +40,20 @@ describe('RoomWait', () => {
     expect(wait.picks).not.toBe(pick);
   });
 
+  it('ends a look at a door, and leaves a pasted pass be', () => {
+    const wait = new RoomWait();
+    wait.forHome('home', 30_000, vi.fn());
+    expect(wait.endLook()).toBe(true);
+    expect(wait.roomId).toBeNull();
+    // Nothing waited for, but a trip may be looking something up.
+    const pick = wait.picks;
+    expect(wait.endLook()).toBe(false);
+    expect(wait.picks).not.toBe(pick);
+    wait.forPass('other');
+    expect(wait.endLook()).toBe(false);
+    expect(wait.roomId).toBe('other');
+  });
+
   it("is a pasted pass's own, to the same room too", () => {
     const wait = new RoomWait();
     const silent = vi.fn();

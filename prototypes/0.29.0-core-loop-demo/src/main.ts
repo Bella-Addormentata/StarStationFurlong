@@ -10908,7 +10908,8 @@ function setupSpacePhoneOverlay() {
   // Guards: never while typing in any field, never with the phone or welcome
   // screen open, never during edit mode / device focus (they own the keys).
   window.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || miniChatOpen) return;
+    // A held Enter that put the phone away (BACK TO MY CLONE VAT) opens nothing.
+    if (e.key !== "Enter" || e.repeat || miniChatOpen) return;
     if (container?.classList.contains("active")) return;
     if (isFormFieldTarget(e.target as HTMLElement | null)) return;
     const welcome = document.getElementById("welcome");
@@ -11154,13 +11155,16 @@ function setupSpacePhoneOverlay() {
   });
   subscribePasses(paintVatButton);
   // 🏠 The home screen by keyboard: ↑/↓ step through its buttons, as in the
-  // Network view. A held Enter is one press: the vat button's second press
-  // calls off what the first began.
+  // Network view, and Space presses the one in focus: none of the three goes on
+  // to the room (Space drops a chip at the coin pusher). A held Enter is one
+  // press: the vat button's second press calls off what the first began.
   const homeScreen = document.getElementById("phone-home-screen");
   homeScreen?.addEventListener("keydown", (e) => {
     const held = e.repeat && (e.key === "Enter" || e.key === " ");
+    if (isFormFieldTarget(e.target as HTMLElement | null)) return; // the name being edited
     if (held && e.target instanceof HTMLButtonElement) e.preventDefault();
     else networkViewKeydown(homeScreen, e);
+    if (["ArrowUp", "ArrowDown", " "].includes(e.key)) e.stopPropagation();
   });
 
   // Auto-enter driver: when the just-added pass finishes warming, take the user
@@ -11172,8 +11176,8 @@ function setupSpacePhoneOverlay() {
     if (!rid) return;
     const state = passState(rid);
     const forVat = roomWait.forVat;
-    if (forVat && (homeAtVat()?.roomId !== rid || transitInProgress || world.getPlayer().isInAdapterTransit())) {
-      dropVatLook(); // another home, or on the way to another room
+    if (forVat && (passSeed(rid) === null || homeAtVat()?.roomId !== rid || transitInProgress || world.getPlayer().isInAdapterTransit())) {
+      dropVatLook(); // its pass was removed, another home, or on the way to another room
     } else if (state === "ready") {
       roomWait.clear();
       const seed = passSeed(rid);
@@ -13042,7 +13046,10 @@ async function backToMyVat(putPhoneAway: () => void): Promise<void> {
   // The player went elsewhere meanwhile, or asked for another room or home.
   if (transitInProgress || activeBootstrap?.roomId !== from) return;
   if (roomWait.picks !== pick || homeAtVat()?.roomId !== home.roomId) return;
-  if (seed) return enterRoomFromPass(seed, say, /* toRoomView */ true);
+  if (seed) {
+    putPhoneAway(); // it may have been taken out again
+    return enterRoomFromPass(seed, say, /* toRoomView */ true);
+  }
   say("Your home is on this computer's own node, which is not answering. Try again once it runs.");
 }
 
@@ -13058,10 +13065,9 @@ function vatIsSilent(roomId: string): void {
 /** The player is off to another room, or has another home now: the look for
  *  this one is over, and a late answer takes them nowhere. */
 function dropVatLook(): void {
-  if (!roomWait.forVat) return;
-  roomWait.clear();
+  const looked = roomWait.endLook();
   paintVatButton();
-  showHint("The phone stopped looking for your clone vat.", 4000);
+  if (looked) showHint("The phone stopped looking for your clone vat.", 4000);
 }
 
 /** The way home to ask by: the pass kept with the home, which is made anew at
@@ -13673,7 +13679,10 @@ async function init() {
       tankPicked: (on) => {
         const pub = getIdentityPub();
         const mine = activeBootstrap?.roomId === roomId && currentRoomDeedIsMine();
-        if (!on) forgetHome(pub, roomId);
+        if (!on) {
+          forgetHome(pub, roomId);
+          paintVatButton();
+        }
         else if (mine || !homeAtVat()) makeThisHome(roomId, way);
       },
     };
