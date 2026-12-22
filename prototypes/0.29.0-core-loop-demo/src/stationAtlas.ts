@@ -680,6 +680,39 @@ export function harvestIntoAtlas(entry: {
 }
 
 /**
+ * ⚓🚦 A module's gates as read from its own doc without standing in it (a
+ * station's helm and a ship's computer look at them over a session,
+ * gateLink.ts): our copy of that module takes them, and so does the shared
+ * atlas of the room we are in. A gate shut from the helm then reads shut on
+ * every list, not only once somebody visits its module.
+ *
+ * Only the gates are news here: the module's doors stay as old as they were,
+ * so the copy is stamped just past itself. It outranks the one it corrects,
+ * and nothing anybody read in that module since. A module this list does not
+ * hold is not added, and one taken apart has no gates to note.
+ */
+export function noteGatesInAtlas(
+  roomId: string,
+  read: { gates: Record<string, number>; gateAccess: Record<string, AtlasGateAccess> },
+): void {
+  const atlas = readStoredAtlas();
+  const entry = ownValue(atlas, roomId);
+  if (!entry || entry.dismantledAt !== undefined) return;
+  const gates = cleanGates(read.gates);
+  const gateAccess = cleanGateAccess(read.gateAccess, gates);
+  const told = (g: Record<string, number> | undefined, a: Record<string, AtlasGateAccess> | undefined): string =>
+    JSON.stringify(Object.keys(g ?? {}).sort().map((id) => [id, g![id], a?.[id]?.access ?? '', a?.[id]?.reservedFor ?? '']));
+  if (entry.gates && told(entry.gates, entry.gateAccess) === told(gates, gateAccess)) return;
+  entry.gates = gates;
+  if (Object.keys(gateAccess).length > 0) entry.gateAccess = gateAccess;
+  else delete entry.gateAccess;
+  delete entry.gatesUnknown;
+  entry.lastSeen = Math.min(entry.lastSeen + 1, Date.now() + MAX_GOSSIP_SKEW_MS);
+  writeAtlas(atlas);
+  pushAtlasToDoc();
+}
+
+/**
  * 🔧 A module was taken apart (#192, disassembly.ts): its entry becomes a
  * doorless tombstone stamped now (first-hand: this client ended the job),
  * every map stops showing it (readAtlas), and the tombstone is published to

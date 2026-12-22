@@ -9,9 +9,11 @@
  * `want` names the rooms to look at and hangs up on every other. An ask the
  * station has not answered yet keeps its room on the line for WAIT_MS after
  * the app closes, so the answer is told while the pilot walks about the ship
- * (`onAnswer`). Leaving the ship hangs up on everything (`close`), and
- * nobody is called again until the next room is joined (`wake`): the app may
- * still be up while the player is on their way.
+ * (`onAnswer`). A room that does not confirm a change is called afresh, so no
+ * gate is read from a copy that holds what its room may not. Leaving the ship
+ * hangs up on everything (`close`), and nobody is called again until the next
+ * room is joined (`wake`): the app may still be up while the player is on
+ * their way.
  */
 
 import * as Y from 'yjs';
@@ -39,12 +41,21 @@ const ACK_MS = 6_000;
 /** What a gate is read from: a change in any of these is news. */
 const MAPS = ['doorPolicy', 'doorLayout', 'doors', 'doorGrants', 'dockAsks', 'roomInfo'] as const;
 
+/** The rooms to look at, of a station with gates in more of them than can be:
+ *  `first`, the one the player asked after, ahead of the others. */
+export function roomsLookedAt(rooms: readonly GateRoom[], first = ''): GateRoom[] {
+  return [...rooms.filter((r) => r.roomId === first), ...rooms.filter((r) => r.roomId !== first)].slice(0, MAX_GATE_ROOMS);
+}
+
 export interface GateLinkDeps {
   open: (address: string) => Promise<RoomSession | null>;
   /** The ship's room: whose asks are waited on. */
   ship: () => string;
   /** The station answered an ask of this ship's. */
   onAnswer?: (ask: DockAsk, roomId: string) => void;
+  /** A room on the line as its node has it: when it answers, whenever it
+   *  changes, and with a change of ours once the node has that. */
+  onRead?: (roomId: string, doc: Y.Doc) => void;
   now?: () => number;
 }
 
@@ -55,6 +66,9 @@ export interface GateLink {
   doc(roomId: string): Y.Doc | null;
   /** Change a room on the line. True once its node has the change. */
   write(roomId: string, change: (doc: Y.Doc) => boolean): Promise<boolean>;
+  /** Change a room that need not be on the line: it is called for this alone,
+   *  and hung up on after. An ask left there waits for its answer as any does. */
+  visit(room: GateRoom, change: (doc: Y.Doc) => boolean): Promise<boolean>;
   /** Call the rooms that did not answer again, now. */
   retry(): void;
   subscribe(listener: () => void): () => void;
@@ -67,6 +81,9 @@ export interface GateLink {
 interface Line {
   room: GateRoom;
   state: GateLinkState;
+  /** The call under way, or the last one: over once the room has answered or
+   *  has not. */
+  called: Promise<void>;
   session: RoomSession | null;
   unwatch: (() => void) | null;
   retry: ReturnType<typeof setTimeout> | null;
@@ -74,8 +91,12 @@ interface Line {
   wanted: boolean;
   /** The gates here this ship asked for that have not answered yet. */
   waiting: Set<string>;
-  /** Writes the room's node has not acknowledged yet. */
+  /** Writes the room's node has not acknowledged yet, and visits under way. */
   writing: number;
+  /** The session a write went unconfirmed on (lookAfresh). */
+  doubted: RoomSession | null;
+  /** There is news to tell (onRead) once no write is on its way any more. */
+  untold: boolean;
   closed: boolean;
 }
 
@@ -129,16 +150,34 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     }
   };
 
+  const tellRead = (line: Line): void => {
+    line.untold = false;
+    if (!line.session) return;
+    try { deps.onRead?.(line.room.roomId, line.session.doc); } catch (e) { console.error('[gateLink] onRead threw:', e); }
+  };
+
   const watch = (line: Line, doc: Y.Doc): (() => void) => {
-    const heard = (): void => {
+    const heard = (_event: unknown, tr: Y.Transaction): void => {
       if (line.closed) return;
       readWaiting(line, doc);
+      // The copy here has our own changes in it before the room does.
+      if (line.writing > 0) line.untold ||= !tr.local;
+      else if (!tr.local) tellRead(line);
       notify();
       settle(line);
     };
     const maps = MAPS.map((name) => doc.getMap(name));
     for (const m of maps) m.observe(heard);
     return () => { for (const m of maps) m.unobserve(heard); };
+  };
+
+  /** Hang up on the room's session, and stay on its line. */
+  const letGo = (line: Line): void => {
+    const session = line.session;
+    line.unwatch?.();
+    line.unwatch = null;
+    line.session = null;
+    session?.close();
   };
 
   /** No answer from the room, or its link went away: call it again later. */
@@ -151,7 +190,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     if (line.retry) clearTimeout(line.retry);
     line.retry = null;
     line.state = 'opening';
-    void deps.open(line.room.address).catch(() => null).then((session) => {
+    line.called = deps.open(line.room.address).catch(() => null).then((session) => {
       if (line.closed) {
         session?.close();
         return;
@@ -161,12 +200,10 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
         line.state = 'live';
         line.unwatch = watch(line, session.doc);
         readWaiting(line, session.doc);
+        tellRead(line);
         void session.lost.then(() => {
           if (line.closed || line.session !== session) return;
-          line.unwatch?.();
-          line.unwatch = null;
-          line.session = null;
-          session.close();
+          letGo(line);
           noAnswer(line);
           notify();
         });
@@ -182,10 +219,64 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     for (const line of [...lines.values()]) drop(line);
   };
 
+  const start = (room: GateRoom, wanted: boolean): Line => {
+    const line: Line = {
+      room, state: 'opening', called: Promise.resolve(), session: null, unwatch: null, retry: null, hangUp: null,
+      wanted, waiting: new Set(), writing: 0, doubted: null, untold: false, closed: false,
+    };
+    lines.set(room.roomId, line);
+    call(line);
+    return line;
+  };
+
+  /** Keep a line until `run` is through with it, whoever looks away meanwhile. */
+  const holding = async (line: Line, run: () => Promise<boolean>): Promise<boolean> => {
+    line.writing += 1;
+    try {
+      return await run();
+    } finally {
+      line.writing -= 1;
+      if (line.untold && line.writing === 0 && line.session !== line.doubted) tellRead(line);
+      if (!line.closed) {
+        settle(line);
+        if (line.writing === 0) lookAfresh(line);
+      } else if (line.writing === 0) {
+        // Hung up on meanwhile: its session waited for this alone.
+        line.session?.close();
+      }
+    }
+  };
+
+  /** After a change the room did not confirm: the copy here holds it and the
+   *  room may not, so the room is read again on a session of its own. */
+  const lookAfresh = (line: Line): void => {
+    const doubted = line.doubted;
+    line.doubted = null;
+    if (line.closed || !doubted || line.session !== doubted) return;
+    letGo(line);
+    call(line);
+    notify();
+  };
+
+  const write = async (line: Line | undefined, change: (doc: Y.Doc) => boolean): Promise<boolean> => {
+    const session = line?.session;
+    if (!line || !session || session.closed) return false;
+    const since = Y.encodeStateVector(session.doc);
+    return holding(line, async () => {
+      if (!change(session.doc)) return false;
+      if (!await session.confirm(since, ACK_MS)) {
+        line.doubted = session;
+        return false;
+      }
+      line.untold = true;
+      return true;
+    });
+  };
+
   return {
     want(rooms) {
       if (asleep) return;
-      const next = new Map(rooms.filter((r) => r.roomId && r.address).slice(0, MAX_GATE_ROOMS).map((r) => [r.roomId, r]));
+      const next = new Map(roomsLookedAt(rooms.filter((r) => r.roomId && r.address)).map((r) => [r.roomId, r]));
       for (const line of [...lines.values()]) {
         line.wanted = next.has(line.room.roomId);
         if (line.wanted && line.hangUp) {
@@ -194,34 +285,22 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
         }
         settle(line);
       }
-      for (const [roomId, room] of next) {
-        if (lines.has(roomId)) continue;
-        const line: Line = {
-          room, state: 'opening', session: null, unwatch: null, retry: null, hangUp: null, wanted: true, waiting: new Set(), writing: 0, closed: false,
-        };
-        lines.set(roomId, line);
-        call(line);
-      }
+      for (const [roomId, room] of next) if (!lines.has(roomId)) start(room, true);
     },
     state: (roomId) => lines.get(roomId)?.state ?? null,
     doc(roomId) {
       const session = lines.get(roomId)?.session;
       return session && !session.closed ? session.doc : null;
     },
-    async write(roomId, change) {
-      const line = lines.get(roomId);
-      const session = line?.session;
-      if (!line || !session || session.closed) return false;
-      const since = Y.encodeStateVector(session.doc);
-      line.writing += 1;
-      try {
-        return change(session.doc) && await session.confirm(since, ACK_MS);
-      } finally {
-        line.writing -= 1;
-        // Hung up on meanwhile: its session waited for this write alone.
-        if (!line.closed) settle(line);
-        else if (line.writing === 0) line.session?.close();
-      }
+    write: (roomId, change) => write(lines.get(roomId), change),
+    async visit(room, change) {
+      if (asleep || !room.roomId || !room.address) return false;
+      const line = lines.get(room.roomId) ?? start(room, false);
+      return holding(line, async () => {
+        if (line.state === 'failed') call(line);
+        await line.called;
+        return write(line, change);
+      });
     },
     retry() {
       for (const line of lines.values()) if (line.state === 'failed') call(line);

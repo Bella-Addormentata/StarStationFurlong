@@ -539,6 +539,12 @@ export interface DockOpOptions {
    * ports; the door panel, gate settings and building stay the owner's.
    */
   pilot?: boolean;
+  /**
+   * 🛂 THE DOOR PANEL's DOCK and INITIATE: a gate that docks ships BY
+   * PERMISSION, and turns this one away, is asked for (docking.ts
+   * askForBerth). The helm has its own ASK TO DOCK.
+   */
+  ask?: boolean;
 }
 
 /** Read whatever a docking API answered as a DockAnswer: no answer counts as

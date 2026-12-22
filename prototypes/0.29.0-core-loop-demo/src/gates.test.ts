@@ -33,9 +33,11 @@ import {
 } from './doorPolicy';
 import {
   bindStationAtlasDoc,
+  dismantleInAtlas,
   freeGateNumber,
   freeGateNumberHere,
   harvestIntoAtlas,
+  noteGatesInAtlas,
   steppedGateNumberHere,
   readAtlas,
   stationGates,
@@ -498,6 +500,69 @@ describe('gate gossip that doors alone would skip', () => {
     const doc = new Y.Doc();
     bindStationAtlasDoc(doc, { roomId: 'room-z', isPassagePublic: () => false });
     expect((doc.getMap('atlas').get('room-lone') as { gates?: unknown } | undefined)?.gates).toEqual({ north: 7 });
+  });
+});
+
+describe('gates read in a module nobody here stands in', () => {
+  const shut = { gates: { south: 2, east: 3 }, gateAccess: { east: { access: 'closed' as const } } };
+  const boundTo = (doc: Y.Doc) => bindStationAtlasDoc(doc, { roomId: 'room-a', isPassagePublic: () => false });
+
+  it('correct this list, and the lists of everybody in the room we are in', () => {
+    twoRoomStation();
+    const theirs = new Map(store);
+    const doc = new Y.Doc();
+    boundTo(doc);
+    const before = readAtlas()['room-b']!;
+    noteGatesInAtlas('room-b', shut);
+    // Its doors are no news: they stay, and the copy is stamped just past itself.
+    expect(readAtlas()['room-b']).toEqual({ ...before, gateAccess: shut.gateAccess, lastSeen: before.lastSeen + 1 });
+    expect(stationGates(readAtlas(), 'room-a').map((g) => g.access)).toEqual([undefined, undefined, 'closed']);
+    // Another player there, whose own list says what ours said.
+    store.clear();
+    for (const [k, v] of theirs) store.set(k, v);
+    expect(readAtlas()['room-b']!.gateAccess).toBeUndefined();
+    boundTo(doc);
+    expect(readAtlas()['room-b']!.gateAccess).toEqual(shut.gateAccess);
+    // Opened again: that travels as well.
+    noteGatesInAtlas('room-b', { gates: shut.gates, gateAccess: {} });
+    expect(readAtlas()['room-b']!.gateAccess).toBeUndefined();
+    expect((doc.getMap('atlas').get('room-b') as { gateAccess?: unknown }).gateAccess).toBeUndefined();
+  });
+
+  it('are written down only when they are news, whatever order they come in', () => {
+    twoRoomStation();
+    noteGatesInAtlas('room-b', shut);
+    const after = store.get('ssf-station-atlas');
+    noteGatesInAtlas('room-b', { gates: { east: 3, south: 2 }, gateAccess: { ...shut.gateAccess } });
+    expect(store.get('ssf-station-atlas')).toBe(after);
+    // None at all is news too, and so is a list where the gates were not known.
+    noteGatesInAtlas('room-b', { gates: {}, gateAccess: {} });
+    expect(readAtlas()['room-b']!.gates).toEqual({});
+    harvestIntoAtlas({ roomId: 'room-b', name: 'DOCKS', doors: [], gates: null });
+    noteGatesInAtlas('room-b', shut);
+    expect(readAtlas()['room-b']!.gates).toEqual(shut.gates);
+    expect(readAtlas()['room-b']!.gatesUnknown).toBeUndefined();
+  });
+
+  it('give way to what anybody read there since', () => {
+    twoRoomStation();
+    const doc = new Y.Doc();
+    boundTo(doc);
+    noteGatesInAtlas('room-b', shut);
+    const b = doc.getMap('atlas').get('room-b') as { updatedAt: number };
+    const { gateAccess: _shut, ...open } = b as Record<string, unknown>;
+    doc.getMap('atlas').set('room-b', { ...open, updatedAt: b.updatedAt + 1 });
+    expect(readAtlas()['room-b']!.gateAccess).toBeUndefined();
+  });
+
+  it('add no module to the list, and no gate to one taken apart', () => {
+    twoRoomStation();
+    noteGatesInAtlas('room-new', shut);
+    expect(readAtlas()['room-new']).toBeUndefined();
+    dismantleInAtlas('room-b', Date.now());
+    const after = store.get('ssf-station-atlas');
+    noteGatesInAtlas('room-b', shut);
+    expect(store.get('ssf-station-atlas')).toBe(after);
   });
 });
 

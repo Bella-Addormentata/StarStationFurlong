@@ -51,6 +51,7 @@ import {
   renewUndockHold,
   shipDocBound,
   subscribeShip,
+  underWayIn,
   undockHeld,
   writeFlightRecord,
   writeFuelLevel,
@@ -699,6 +700,23 @@ describe('shipDoc flight progress', () => {
     expect(flightArrived(rec, 2_500)).toBe(true);
     expect(flightArrived({ status: 'redocking', locationId: HIGH_ORBIT.id }, 0)).toBe(true);
     expect(flightArrived({ status: 'docked', locationId: HOME.id }, 5_000)).toBe(false);
+  });
+
+  it("any module's room says whether it is under way: not at rest, nor arrived by the clock, nor by a record that does not hold up", () => {
+    const now = Date.now();
+    const room = (flight?: unknown) => {
+      const doc = new Y.Doc();
+      if (flight !== undefined) doc.getMap('ship').set('flight', flight);
+      return doc;
+    };
+    const flying = { status: 'in-flight', locationId: HOME.id, destinationId: HIGH_ORBIT.id, departedAt: now - 1_000, etaAt: now + 1_000 };
+    expect(underWayIn(room(flying), now)).toBe(true);
+    expect(underWayIn(room(flying), now + 1_000)).toBe(false);
+    expect(underWayIn(room({ status: 'free-flight', locationId: HOME.id }), now)).toBe(true);
+    for (const flight of [
+      undefined, 'in-flight', { ...flying, etaAt: now - 2_000 },
+      { status: 'docked', locationId: HOME.id }, { status: 'redocking', locationId: HOME.id },
+    ]) expect(underWayIn(room(flight), now)).toBe(false);
   });
 
   it('unknown destination id falls back to home (never throws)', () => {

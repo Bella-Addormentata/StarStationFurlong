@@ -94,15 +94,16 @@ describe('the cockpit (FLIGHT CONTROLS)', () => {
     // DOCKING presses the helm's own buttons too (helmCrtDocking.ts).
     const docking = readFileSync(new URL('./helmCrtDocking.ts', import.meta.url), 'utf8').match(/#helm-[\w-]+/g) ?? [];
     expect(docking.length).toBeGreaterThan(5);
-    for (const sel of [...COCKPIT_ACTIONS.map((a) => a.sel), ...docking]) {
+    for (const sel of [...COCKPIT_ACTIONS.flatMap((a) => a.sel.split(', ')), ...docking]) {
       const id = /^#([\w-]+)$/.exec(sel)?.[1];
       const dock = /^\[data-helm-dock="(\w+)"\]$/.exec(sel)?.[1];
       if (id) expect(new RegExp(`id(="| = ')${id}["']`).test(src), sel).toBe(true);
       else if (dock) expect(src).toContain('data-helm-dock="${verb}"');
-      else expect(sel).toBe('[data-sk-tab="ship"]');
+      else expect(['[data-sk-tab="ship"]', '[data-sk-tab="keep"][aria-pressed="false"]']).toContain(sel);
     }
     for (const mark of ['data-helm-why="depart"', 'data-helm-why="free"', 'data-helm-note']) expect(src).toContain(mark);
-    expect(src).toContain('data-sk-tab="ship"');
+    expect(src).toContain('data-sk-tab="${id}" aria-pressed="${id === on}"');
+    for (const face of ['keep', 'ship']) expect(src, face).toContain(`${"$"}{tab('${face}', on, `);
     for (const dir of TRIM_DIRS) expect(src, dir).toMatch(new RegExp(`data-sk-dir(="|=\\\\?")?${dir}|'${dir}'`));
   });
 });

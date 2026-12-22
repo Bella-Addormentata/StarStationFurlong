@@ -83,6 +83,8 @@ export interface HelmCrtUIDeps {
   flight: () => DeviceUI;
   /** The module's docking, as those panels have it (none: no DOCK here). */
   docking: HelmDockingDeps | null;
+  /** Does this player own the module, and so set its gates? */
+  ownsHere: () => boolean;
   /** Step back and open this helm again (its CRT just came off). */
   reopen: () => void;
 }
@@ -197,6 +199,7 @@ body.helm-crt-open #helm-goggles-btn { display: none; }
 .hdk-checks .bad { color: #ff6a3c; }
 .hdk-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .hdk-acts:empty, .hdk-acts[hidden] { display: none; }
+.hdk-station > .hdk-acts, .hdk-station > .hdk-gates, .hdk-station .hdk-scope, .hdk-station .hdk-state > :not(.hdk-title) { display: none; }
 .hdk .crtd-btn[hidden], .hdk-line:empty { display: none; }
 .hdk .crtd-btn:disabled { border-color: ${AMBER.dim}; color: ${AMBER.dim}; cursor: default; }
 .hdk .crtd-btn:disabled:hover { background: transparent; text-shadow: inherit; }
@@ -733,7 +736,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     if (app === 'phone') renderPhoneLink(appHost);
     else if (app === 'maps') mapsApp = mountCrtMaps(appHost);
     else if (app === 'controls') controlsApp = mountHelmControls(appHost, { flightHost, goggles: putOnGoggles });
-    else if (app === 'docking') dockingApp = mountHelmDocking(appHost, { flightHost, docking: deps.docking });
+    else if (app === 'docking') dockingApp = mountHelmDocking(appHost, { flightHost, docking: deps.docking, ownsHere: deps.ownsHere });
     else if (app === 'settings') renderSettings(appHost);
     paintTube();
   }
