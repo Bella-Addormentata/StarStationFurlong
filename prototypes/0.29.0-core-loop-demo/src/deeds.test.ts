@@ -3,7 +3,7 @@
  * becomes another player keeps the first one's deeds apart from theirs.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deedsLedger, stampDeeds, upsertDeed } from './deeds';
+import { deedsLedger, learnDeed, stampDeeds, upsertDeed } from './deeds';
 
 const stored = new Map<string, string>();
 vi.stubGlobal('localStorage', {
@@ -26,5 +26,23 @@ describe('stampDeeds', () => {
   it('writes nothing where every deed has its owner', () => {
     stampDeeds('robin');
     expect(stored.size).toBe(0);
+  });
+});
+
+describe('learnDeed', () => {
+  const deed = (n: number, lastSeen = n) => ({ roomId: `module-${n}`, name: `Module ${n}`, lastSeen, pub: 'robin' });
+
+  it('keeps all that a player\'s list can name, after the ones visited here', () => {
+    for (let n = 0; n < 70; n++) upsertDeed(deed(n));
+    for (let n = 100; n < 300; n++) learnDeed(deed(n));
+    const all = deedsLedger().map((d) => d.roomId);
+    expect(all).toHaveLength(270);
+    expect([all[0], all[70], all.at(-1)]).toEqual(['module-69', 'module-100', 'module-299']);
+  });
+
+  it('leaves one in its place, seen last when it was here or there', () => {
+    for (const n of [1, 2, 3]) upsertDeed(deed(n));
+    learnDeed({ ...deed(2), name: 'Greenhouse', lastSeen: 1 });
+    expect(deedsLedger()).toEqual([deed(3), { ...deed(2), name: 'Greenhouse' }, deed(1)]);
   });
 });

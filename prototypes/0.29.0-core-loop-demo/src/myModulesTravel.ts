@@ -70,14 +70,14 @@ export function inParts(list: readonly MyModule[]): Uint8Array[] {
 }
 
 /** What the DHT has of the list under the keys of one hour, and the version
- *  each part of it is at. No versions: it did not answer to the end. */
+ *  each part of it is at. No versions: it did not answer to the end, and may
+ *  hold a later one than came in. */
 async function readHour(origin: string, hour: number): Promise<{ modules: MyModule[]; versions: number[] | null }> {
   const modules: MyModule[] = [];
   const versions: number[] = [];
   for (let part = 0, parts = 1; part < parts; part++) {
     const place = onDht(hour, part);
-    const items = await readDhtItems(origin, LIST.dhtKey(place)).catch(() => null);
-    if (!items) return { modules, versions: null };
+    const { items, whole } = await readDhtItems(origin, LIST.dhtKey(place));
     versions.push(Math.max(0, ...items.map((item) => item.seq)));
     for (const item of items) {
       const read = readPart(await LIST.open(place, item.v));
@@ -85,6 +85,7 @@ async function readHour(origin: string, hour: number): Promise<{ modules: MyModu
       modules.push(...read.modules);
       if (part === 0) parts = Math.max(parts, read.parts);
     }
+    if (!whole) return { modules, versions: null };
   }
   return { modules, versions };
 }
@@ -106,12 +107,11 @@ export async function readOnDht(origin: string, now: number): Promise<OnDht> {
 /** Leave the list there, under this hour's keys. */
 export async function writeOnDht(origin: string, list: readonly MyModule[], now: number, versions: readonly number[]): Promise<void> {
   const parts = inParts(list.filter((m) => m.is === 'own' || now - m.at < PASSING_MS));
-  // All of them are sealed before the first goes out. That takes a moment each,
-  // and another player, with another key, may be on this computer by then.
-  const items = await Promise.all(parts.map(async (written, part) => {
-    const place = onDht(hourOf(now), part);
-    return LIST.dhtItem(place, momentAfter(now, versions[part] ?? 0), await LIST.seal(place, written, DHT_SEALED));
-  }));
+  // All of them are sealed before the first goes out: another player, with another
+  // key, may be on this computer by then.
+  const items = await Promise.all(
+    parts.map((written, part) => LIST.dhtItem(onDht(hourOf(now), part), momentAfter(now, versions[part] ?? 0), written)),
+  );
   for (const item of items) await writeDhtItem(origin, item);
 }
 
@@ -163,6 +163,11 @@ export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyM
 
 /** A change goes out this long after it, together with what follows it at once. */
 const SETTLE_MS = 3_000;
+/** The DHT did not answer to the end, so nothing was left there: it is asked
+ *  again after this long, and then after twice as long each time… */
+const ASK_AGAIN_MS = 30_000;
+/** …so many times. By then the next round comes (lastRoomKeeper.ts). */
+const ASK_AGAIN = 5;
 
 export interface ExchangeDeps {
   pub(): string;
@@ -193,6 +198,8 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
   let done = false;
   let running = false;
   let again = false;
+  /** How often in a row the DHT did not answer to the end. */
+  let cut = 0;
   const watched = new WeakSet<Y.Doc>();
 
   /** Take in what was read, and give back the list to leave. Null once another
@@ -200,16 +207,21 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
   const takeIn = (pub: string, modules: readonly MyModule[]): MyModule[] | null => {
     if (deps.pub() !== pub) return null;
     const news = hearOfModules(pub, modules, deps.now());
-    if (news.length > 0) deps.learned(news);
+    if (news.length > 0) {
+      deps.learned(news);
+      again = true; // the other way may have had its turn by now
+    }
     return myModules(pub, deps.now());
   };
-  const byDht = async (pub: string): Promise<void> => {
+  /** False where the DHT did not answer to the end. */
+  const byDht = async (pub: string): Promise<boolean> => {
     const origin = deps.node();
-    if (!origin) return;
+    if (!origin) return true;
     const now = deps.now();
-    const there = await readOnDht(origin, now);
-    const list = takeIn(pub, there.modules);
-    if (list && there.versions) await writeOnDht(origin, list, now, there.versions);
+    const { modules, versions } = await readOnDht(origin, now);
+    const list = takeIn(pub, modules);
+    if (list && versions) await writeOnDht(origin, list, now, versions);
+    return versions !== null;
   };
   const byHome = async (pub: string): Promise<void> => {
     const home = await deps.home();
@@ -236,21 +248,29 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
       const pub = deps.pub();
       const ways = await Promise.allSettled([byDht(pub), byHome(pub)]);
       for (const way of ways) if (way.status === 'rejected') console.warn('The list of modules did not get through:', way.reason);
+      const [dht] = ways;
+      cut = dht.status === 'fulfilled' && !dht.value ? cut + 1 : 0;
     } finally {
       running = false;
       if (again) soon();
+      else if (cut > 0 && cut <= ASK_AGAIN && settling === undefined) after(ASK_AGAIN_MS * 2 ** (cut - 1));
       again = false;
     }
   };
-  const soon = (): void => {
+  const after = (ms: number): void => {
     clearTimeout(settling);
-    settling = setTimeout(() => void exchange(), SETTLE_MS);
+    settling = setTimeout(() => {
+      settling = undefined;
+      void exchange();
+    }, ms);
   };
+  const soon = (): void => after(SETTLE_MS);
   return {
     soon,
     once: () => { if (!done) soon(); },
     stop: () => {
       clearTimeout(settling);
+      settling = undefined;
       done = false;
     },
   };

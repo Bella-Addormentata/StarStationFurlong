@@ -97,6 +97,12 @@ export function copyIsCurrent(doc: Y.Doc, listed: ReturnType<typeof myModule>): 
   return (Y.decodeStateVector(Y.encodeStateVector(doc)).get(writer) ?? 0) > nth;
 }
 
+/** The copy `doc` of a room says that it is theirs. Is it, or did they give it
+ *  away on another computer since? */
+export function stillTheirs(doc: Y.Doc, listed: ReturnType<typeof myModule>): boolean {
+  return listed?.is !== 'gone' || copyIsCurrent(doc, listed);
+}
+
 // ── What the list says, here ────────────────────────────────────────────────
 
 /** Is it theirs, with a way in, and was it not by the list until now? */

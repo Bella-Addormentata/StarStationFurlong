@@ -496,6 +496,7 @@ import {
   myDeeds,
   nodesHere,
   ownerWrite,
+  stillTheirs,
   withListedRoutes,
   type ModuleWay,
 } from "./myModulesHere";
@@ -687,6 +688,7 @@ import {
   setActivePassRoom,
   removePass,
   passName,
+  passDoc,
   passRoomInfo,
   passSeed,
   type PassState,
@@ -13591,7 +13593,9 @@ function roomOwnerInfo(roomId: string): {
 /** Which list a room belongs in. Owner unknown (not synced) ⇒ 'unreached' so we
  *  never mis-file a room we haven't actually reached, but for a module we hold
  *  the deed of (`mine`). `friendPubs` is passed in like it (computed once per
- *  render) rather than re-derived per room. */
+ *  render) rather than re-derived per room.
+ *  🏘️ One the player gave away on another computer is theirs no longer, though
+ *  the copy of it here may be from before (stillTheirs). */
 function categorizeRoom(roomId: string, friendPubs: Set<string>, mine: Set<string>): RoomCategory {
   const { ownerId, ownerPub } = roomOwnerInfo(roomId);
   if (!ownerId) return mine.has(roomId) ? "mine" : "unreached";
@@ -13605,7 +13609,9 @@ function categorizeRoom(roomId: string, friendPubs: Set<string>, mine: Set<strin
   // every legacy room as theirs. Same path as currentRoomDeedIsMine.
   if (legacyOwnerMarker(ownerId)) return "visited";
   if (ownerId === getPlayerId() || (ownerPub && ownerPub === getIdentityPub())) {
-    return "mine";
+    const doc = roomId === activeBootstrap?.roomId ? yjsSync?.doc : passDoc(roomId);
+    if (mine.has(roomId) || !doc) return "mine";
+    return stillTheirs(doc, myModule(getIdentityPub(), roomId, Date.now())) ? "mine" : "visited";
   }
   if (ownerPub && friendPubs.has(ownerPub)) return "friend";
   return "visited";

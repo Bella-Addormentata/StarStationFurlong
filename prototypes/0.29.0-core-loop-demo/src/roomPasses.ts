@@ -31,6 +31,7 @@
  * with full reachability (memberHints live only in the seed / active session).
  */
 
+import type * as Y from 'yjs';
 import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
@@ -213,6 +214,12 @@ export function passName(roomId: string): string | null {
   return savedPass(roomId)?.name ?? null;
 }
 
+/** The copy of a pass's room that was fetched in the background, as far as it
+ *  has come. */
+export function passDoc(roomId: string): Y.Doc | undefined {
+  return prefetches.get(roomId)?.sync?.doc;
+}
+
 /**
  * The owner of a warmed pass's room, read from its background prefetch doc —
  * returns `{}` until the room's `roomInfo` has actually synced (owner unknown =
@@ -222,7 +229,7 @@ export function passName(roomId: string): string | null {
  * in is the caller's job (its doc is the active session, not a prefetch here).
  */
 export function passRoomInfo(roomId: string): { ownerId?: string; ownerPub?: string } {
-  const doc = prefetches.get(roomId)?.sync?.doc;
+  const doc = passDoc(roomId);
   if (!doc) return {};
   const ownerId = doc.getMap('roomInfo').get('owner');
   if (typeof ownerId !== 'string' || !ownerId) return {};

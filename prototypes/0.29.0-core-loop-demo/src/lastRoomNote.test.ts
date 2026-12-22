@@ -95,6 +95,15 @@ describe('on the DHT', () => {
     expect(await openFromDht(item, HOURS)).toBeNull();
   });
 
+  it('stays the player\'s where another one takes over the computer while it is sealed', async () => {
+    const sealing = sealForDht(note(), HOURS);
+    importRecoveryKey(key(2));
+    const item = (await sealing)!;
+    expect(item.k).not.toBe(noteKey(HOURS));
+    importRecoveryKey(key(1));
+    expect(item).toEqual(await sealForDht(note(), HOURS));
+  });
+
   it('is what the node\'s own test takes, byte for byte (dht_note.rs)', async () => {
     importRecoveryKey(vector.key);
     expect(await sealForDht(vector.note as LastRoomNote, vector.hour)).toEqual(vector.item);

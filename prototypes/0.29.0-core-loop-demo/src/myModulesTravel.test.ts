@@ -56,19 +56,23 @@ const many = (n: number): MyModule[] => Array.from({ length: n }, (_, i) => modu
 
 /** The DHT, by the rules of its nodes (BEP 44), behind this computer's node. */
 const items = new Map<string, DhtNote>();
-/** What becomes of a request, by the key it is for. */
-let answer: (key: string) => 'whole' | 'cut' | 'silent' = () => 'whole';
+/** What becomes of a request, by the key it is for. `part`: what came in before
+ *  the time was up; `cut`: nothing did. */
+let answer: (key: string) => 'whole' | 'part' | 'cut' | 'silent' = () => 'whole';
+/** What the nodes hold that answer a `part`: not always the latest. */
+let early = items;
 let requests: string[] = [];
 const node = async (url: string, init?: RequestInit): Promise<{ json(): Promise<unknown> }> => {
   const sent = init?.method === 'POST' ? (JSON.parse(String(init.body)) as DhtNote) : null;
   const k = sent?.k ?? url.split('k=')[1];
   requests.push(`${sent ? 'write' : 'read'} ${k.slice(0, 8)}`);
   if (answer(k) === 'silent') throw new Error('no answer');
-  const held = items.get(k);
   if (!sent) {
-    const whole = answer(k) === 'whole';
-    return { json: async () => ({ ok: true, done: whole, notes: held && whole ? [held] : [] }) };
+    const how = answer(k);
+    const found = (how === 'part' ? early : items).get(k);
+    return { json: async () => ({ ok: true, done: how === 'whole', notes: found && how !== 'cut' ? [found] : [] }) };
   }
+  const held = items.get(k);
   if (!held || sent.seq > held.seq || (sent.seq === held.seq && sent.v === held.v)) items.set(k, sent);
   return { json: async () => ({ ok: true }) };
 };
@@ -79,6 +83,7 @@ beforeEach(() => {
   requests = [];
   at = 'desktop';
   answer = () => 'whole';
+  early = items;
   importRecoveryKey(key(1));
   vi.stubGlobal('fetch', node);
 });
@@ -139,6 +144,15 @@ describe('the list on the DHT', () => {
     expect((await readOnDht('http://node', NOW)).modules).toEqual(many(9));
   });
 
+  it('goes nowhere near another player\'s, where they take over while it is sealed', async () => {
+    const leaving = writeOnDht('http://node', many(9), NOW, []);
+    importRecoveryKey(key(2));
+    await leaving;
+    expect((await readOnDht('http://node', NOW)).versions).toEqual([0]);
+    importRecoveryKey(key(1));
+    expect((await readOnDht('http://node', NOW)).modules).toEqual(many(9));
+  });
+
   it('can be written over one of a computer whose clock runs fast', async () => {
     await writeOnDht('http://node', [module(1)], NOW, [NOW + DAY]);
     const { versions } = await readOnDht('http://node', NOW);
@@ -151,7 +165,7 @@ describe('the list on the DHT', () => {
     await writeOnDht('http://node', many(20), NOW - HOUR, []);
     await writeOnDht('http://node', many(20), NOW, []);
     const [part0, part1] = [...items.keys()].slice(-items.size / 2);
-    for (const how of ['silent', 'cut'] as const) {
+    for (const how of ['silent', 'cut', 'part'] as const) {
       answer = (k) => (k === part1 ? how : 'whole');
       const there = await readOnDht('http://node', NOW);
       expect(there.versions).toBeNull();
@@ -351,6 +365,75 @@ describe('computers of one player', () => {
     expect(await laptop.play()).toEqual(['den own']);
     desktop.exchange.soon();
     expect(await desktop.play()).toEqual(['ship own']);
+  });
+
+  it('write nothing over a later list than came in, and ask for the rest by themselves', async () => {
+    const [desktop, laptop] = [computer('desktop'), computer('laptop')];
+    desktop.say('den');
+    await desktop.play();
+    early = new Map(items); // the rest of the DHT's nodes answer too late
+    desktop.say('greenhouse');
+    await desktop.play();
+    const written = [...items.values()];
+    answer = () => 'part';
+    laptop.say('ship');
+    expect(await laptop.play()).toEqual(['den own']);
+    expect([...items.values()]).toEqual(written);
+    answer = () => 'whole';
+    for (let i = 0; i < 5; i++) await laptop.play();
+    expect(laptop.said()).toEqual(['den own', 'greenhouse own', 'ship own']);
+    desktop.exchange.soon();
+    expect(await desktop.play()).toEqual(['ship own']);
+  });
+
+  it('ask a DHT that does not answer less and less often, and then no more', async () => {
+    const desktop = computer('desktop');
+    answer = () => 'silent';
+    desktop.say('den');
+    const asked: number[] = [];
+    for (let minute = 0; minute < 40; minute++) {
+      const before = desktop.calls.notice;
+      for (let i = 0; i < 20; i++) {
+        await vi.advanceTimersByTimeAsync(3_000);
+        await allSealed();
+      }
+      if (desktop.calls.notice > before) asked.push(minute);
+    }
+    expect(desktop.calls.notice).toBe(6);
+    expect(asked.at(-1)).toBeLessThan(18);
+    answer = () => 'whole';
+    desktop.exchange.soon();
+    await desktop.play();
+    expect(items.size).toBe(1);
+  });
+
+  it('keep to a change that was made while the DHT did not answer', async () => {
+    const desktop = computer('desktop');
+    const waiting: ((why: Error) => void)[] = [];
+    vi.stubGlobal('fetch', () => new Promise((_, reject) => waiting.push(reject)));
+    desktop.say('den');
+    await desktop.play();
+    desktop.say('ship'); // …due in 3 seconds, and not when the DHT is asked again
+    vi.stubGlobal('fetch', node);
+    for (const reject of waiting) reject(new Error('no answer'));
+    await desktop.play();
+    expect((await readOnDht('http://node', Date.now())).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
+  });
+
+  it('pass on by one way what came by the other', async () => {
+    const desktop = computer('desktop');
+    desktop.say('den');
+    await desktop.play();
+    const home = new Y.Doc();
+    const laptop = computer('laptop', { home });
+    const written = new Promise<void>((resolve) => home.getMap(HOME_LISTS_MAP).observe(() => resolve()));
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      await written; // the home is done by the time the DHT answers
+      return node(url, init);
+    });
+    laptop.say('ship');
+    expect(await laptop.play()).toEqual(['den own']);
+    expect((await readInHome(home, 'den')).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
   });
 
   it('are asked for nothing when there is only one, and once a page otherwise', async () => {

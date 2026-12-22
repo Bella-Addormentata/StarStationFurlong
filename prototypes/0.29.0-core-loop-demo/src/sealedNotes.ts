@@ -75,8 +75,9 @@ export interface NoteKind {
   open(place: string, sealed: string): Promise<unknown>;
   /** The key it lies under on the DHT, in hex. */
   dhtKey(place: string): string;
-  /** The item that leaves `sealed` there. */
-  dhtItem(place: string, seq: number, sealed: Uint8Array): DhtNote;
+  /** The item that leaves `written` there, sealed. It is the player's who asks:
+   *  another one may be on this computer once it is done. */
+  dhtItem(place: string, seq: number, written: Uint8Array): Promise<DhtNote>;
   /** A name for `what` that only this player's computers can tell is theirs. */
   tag(what: string): string;
 }
@@ -110,9 +111,11 @@ export function noteKind(name: string, about: string): NoteKind {
       }
     },
     dhtKey: (place) => hex(ed.getPublicKey(signKey(place))),
-    dhtItem(place, seq, sealed) {
+    async dhtItem(place, seq, written) {
+      const key = signKey(place);
+      const sealed = await this.seal(place, written, DHT_SEALED);
       const signed = ed.etc.concatBytes(text.encode(`3:seqi${seq}e1:v${sealed.length}:`), sealed); // BEP 44
-      return { k: this.dhtKey(place), seq, sig: hex(ed.sign(signed, signKey(place))), v: b64(sealed) };
+      return { k: hex(ed.getPublicKey(key)), seq, sig: hex(ed.sign(signed, key)), v: b64(sealed) };
     },
     tag: (what) => hex(identitySecret(`${name}:tag:${what}`).slice(0, 8)),
   };
@@ -139,15 +142,26 @@ export function roomNote(raw: unknown): RoomNote | null {
 /** Longer than the node itself waits for the DHT. */
 const READ_MS = 20_000;
 
-/** Every version of the item under `key` that the DHT still holds. Throws where
- *  that can't be told: the node or the DHT does not answer, or not in time. */
-export async function readDhtItems(origin: string, key: string): Promise<DhtNote[]> {
-  const res = await fetch(`${origin}/api/dht/note?k=${key}`, { redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
-  const { notes, done } = (await res.json()) as { notes?: unknown; done?: unknown };
-  if (!Array.isArray(notes) || (notes.length === 0 && done !== true)) throw new Error('The DHT has not answered.');
-  return notes.map((item: Partial<DhtNote> | null) => ({
-    k: key, seq: Number(item?.seq) || 0, sig: String(item?.sig), v: String(item?.v),
-  }));
+export interface DhtRead {
+  /** The versions of an item that came in. */
+  items: DhtNote[];
+  /** The DHT answered to the end: it holds no others. */
+  whole: boolean;
+}
+
+/** The item under `key`. Nothing, and not the whole of it, where the node or the
+ *  DHT does not answer. */
+export async function readDhtItems(origin: string, key: string): Promise<DhtRead> {
+  try {
+    const res = await fetch(`${origin}/api/dht/note?k=${key}`, { redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
+    const { notes, done } = (await res.json()) as { notes?: unknown; done?: unknown };
+    const items = (Array.isArray(notes) ? notes : []).map((item: Partial<DhtNote> | null) => ({
+      k: key, seq: Number(item?.seq) || 0, sig: String(item?.sig), v: String(item?.v),
+    }));
+    return { items, whole: done === true };
+  } catch {
+    return { items: [], whole: false };
+  }
 }
 
 export async function writeDhtItem(origin: string, item: DhtNote): Promise<void> {

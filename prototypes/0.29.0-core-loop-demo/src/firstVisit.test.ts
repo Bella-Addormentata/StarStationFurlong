@@ -8,10 +8,10 @@ const T0 = Date.UTC(2026, 11, 22, 19);
 const HOUR = 3_600_000;
 
 /** A computer that made its first visit at `at`. */
-function visited(at: number, player: string, own?: number): Y.Doc {
+function visited(at: number, player: string, own?: number, random?: () => number): Y.Doc {
   const doc = new Y.Doc();
   if (own !== undefined) doc.clientID = own;
-  asWriter(doc, firstVisitWriter(at), () => {
+  asWriter(doc, firstVisitWriter(at, random), () => {
     doc.transact(() => {
       doc.getMap('roomInfo').set('owner', player);
       doc.getMap('roomInfo').set('name', 'module-abc123');
@@ -52,12 +52,24 @@ describe('two first visits to one module', () => {
 });
 
 describe('the number of a first visit', () => {
-  it('goes down with time and is one Yjs takes, on any clock', () => {
-    const times = [0, Date.UTC(2026, 0, 1), T0, T0 + 10 * 60_000, T0 + HOUR, Date.UTC(2100, 0, 1), Date.UTC(2300, 0, 1)];
-    const numbers = times.map((at) => firstVisitWriter(at, () => 0.5));
-    expect(numbers.every((n) => Number.isInteger(n) && n >= 0 && n < 2 ** 32)).toBe(true);
-    expect(numbers).toEqual([...numbers].sort((a, b) => b - a));
-    expect(new Set(numbers.slice(1, 5)).size).toBe(4);
+  const lowest = (): number => 0;
+  const highest = (): number => 1 - 2 ** -53;
+
+  it('goes down with time, whatever is drawn, and is exact on any clock', () => {
+    const times = [0, Date.UTC(2026, 0, 1), T0, T0 + 1000, Date.UTC(2100, 0, 1), Date.UTC(2300, 0, 1)];
+    expect(times.flatMap((at) => [firstVisitWriter(at, lowest), firstVisitWriter(at, highest)]).every(Number.isSafeInteger)).toBe(true);
+    expect(firstVisitWriter(0, highest)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(firstVisitWriter(Date.UTC(2300, 0, 1), lowest)).toBe(0);
+    for (const at of [T0, T0 + HOUR, Date.UTC(2100, 0, 1)]) {
+      expect(firstVisitWriter(at, lowest)).toBeGreaterThan(firstVisitWriter(at + 1000, highest));
+    }
+  });
+
+  it('is drawn anew for each visit in one second, and one of them counts on every computer', () => {
+    const drawn = new Set(Array.from({ length: 50 }, () => firstVisitWriter(T0)));
+    expect(drawn.size).toBeGreaterThan(45);
+    expect(met(visited(T0, 'desktop', 1, lowest), visited(T0, 'laptop', 2, highest))).toMatchObject({ owner: 'laptop' });
+    expect(met(visited(T0, 'desktop', 1, highest), visited(T0, 'laptop', 2, lowest))).toMatchObject({ owner: 'desktop' });
   });
 
   it('leaves the doc its own number, also when the visit fails', () => {

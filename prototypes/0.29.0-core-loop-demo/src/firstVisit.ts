@@ -15,11 +15,13 @@
 import type * as Y from 'yjs';
 
 const START = Date.UTC(2026, 0, 1);
-/** Two visits less than this apart come out in either order. */
-const STEP_MS = 10 * 60_000;
-/** Two in one step get another number each, but for one time in this many. */
-const IN_A_STEP = 1024;
-const STEPS = 2 ** 32 / IN_A_STEP; // 79 years
+/** Of two visits less than this apart, by their clocks, either may count. */
+const STEP_MS = 1000;
+const STEPS = 2 ** 32; // 136 years
+/** The rest is drawn: two visits under one number would pass for one, and the
+ *  copies of the module that differ would never agree. It adds up to 53 bits.
+ *  Yjs draws 32 for a writer of its own, the node's yrs 53, and both read those. */
+const IN_A_STEP = 2 ** 21;
 
 /** The number a first visit is written under. */
 export function firstVisitWriter(now: number, random: () => number = Math.random): number {

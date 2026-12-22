@@ -99,7 +99,7 @@ export function waitsForOthers(pub: string, now: number): WaitsFor {
  *  that is newer. `heard` gets those of every hour, each as it comes in. */
 export async function readDhtNotes(origin: string, now: number, heard: (notes: readonly LastRoomNote[]) => void): Promise<LastRoomNote[]> {
   const ofHour = async (hour: number): Promise<LastRoomNote[]> => {
-    const items = await readDhtItems(origin, noteKey(hour)).catch(() => []);
+    const { items } = await readDhtItems(origin, noteKey(hour));
     const notes = (await Promise.all(items.map((item) => openFromDht(item, hour)))).filter((note) => note !== null);
     if (notes.length > 0) heard(notes);
     return notes;

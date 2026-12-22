@@ -25,7 +25,7 @@ const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { dropMint, keepMint, keptMint } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
-const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, withListedRoutes } =
+const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, stillTheirs, withListedRoutes } =
   await import('./myModulesHere');
 const { collectMemberHints } = await import('./network/roomCap');
 const { dismantleInAtlas } = await import('./stationAtlas');
@@ -231,6 +231,22 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect(copyIsCurrent(desktop, said(laptop, 'own'))).toBe(false);
   });
 
+  it('does not say that it is theirs once they gave it away elsewhere', () => {
+    const desktop = new Y.Doc();
+    setOwner(desktop, 'me');
+    const laptop = copyOf(desktop);
+    expect([null, said(desktop, 'own')].map((listed) => stillTheirs(laptop, listed))).toEqual([true, true]);
+    setOwner(desktop, 'kim');
+    const gone = said(desktop, 'gone');
+    expect(stillTheirs(laptop, gone)).toBe(false);
+    expect(stillTheirs(laptop, { ...gone, by: undefined })).toBe(false); // taken apart
+    // Kim gives it back: the copy that says so knows of the hand-over.
+    setOwner(desktop, 'me');
+    expect(stillTheirs(desktop, gone)).toBe(true);
+    // A copy from before one that is theirs says the same as the list.
+    expect(stillTheirs(laptop, said(desktop, 'own'))).toBe(true);
+  });
+
   it('counts, by the same owner, where two first visits did not hear of each other', () => {
     const [desktop, laptop] = [NOW, NOW + 3_600_000].map((when) => {
       const doc = new Y.Doc();
@@ -320,6 +336,13 @@ describe('the modules in the game (main.ts)', () => {
     expect(main.match(/syncDeedsLedgerFromCurrentRoom\(true\)/g)).toHaveLength(3);
     // No observer hands its event over as `doneHere`.
     expect(main).not.toMatch(/\(syncDeedsLedgerFromCurrentRoom\)|, syncDeedsLedgerFromCurrentRoom[,)]/);
+  });
+
+  it('takes a module out of MY ROOMS that they gave away on another computer, whatever the copy here says', () => {
+    const files = bodyOf('function categorizeRoom(');
+    expect(files).toContain('const doc = roomId === activeBootstrap?.roomId ? yjsSync?.doc : passDoc(roomId);');
+    expect(files).toContain('return stillTheirs(doc, myModule(getIdentityPub(), roomId, Date.now())) ? "mine" : "visited";');
+    expect(files.match(/return [^;]*"mine"/g)).toHaveLength(3); // …and by its deed, or where there is no copy to ask
   });
 
   it('puts a module into MY ROOMS as it becomes theirs, here as on their other computers, and once', () => {

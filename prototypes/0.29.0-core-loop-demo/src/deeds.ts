@@ -33,7 +33,9 @@ export interface DeedEntry {
 }
 
 const DEEDS_KEY = 'ssf-deeds-ledger';
-const MAX_DEEDS = 64;
+/** The whole lists of two players (myModules.ts MODULES_MAX): one that did not
+ *  fit would be missing from VENTURES, and not be learned again. */
+const MAX_DEEDS = 400;
 
 export function deedsLedger(): DeedEntry[] {
   try {

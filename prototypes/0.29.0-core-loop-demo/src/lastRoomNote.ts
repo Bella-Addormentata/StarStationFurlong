@@ -62,7 +62,8 @@ function encode({ at, from, name, pass }: LastRoomNote): Uint8Array {
 }
 
 /** The note as it fits: the last computers named lose their addresses first
- *  (the node looks one up by its id too), and are then left out. */
+ *  (the node looks one up by its id too), and are then left out. Null for a note
+ *  with no way in short enough to write down. */
 function fitted(note: LastRoomNote): Uint8Array | null {
   let hints: RoomMemberHint[] = [...(note.pass.memberHints ?? [])];
   let name = note.name;
@@ -90,12 +91,6 @@ const NOTE = noteKind('last-room-note', 'ssf-last-room-note:v1');
 const onDht = (hour: number): string => `dht:${hour}`;
 const atHome = (roomId: string): string => `home:${roomId}`;
 
-/** Null for a note with no way in short enough to write down. */
-async function seal(note: LastRoomNote, place: string): Promise<Uint8Array | null> {
-  const written = fitted(note);
-  return written && NOTE.seal(place, written, DHT_SEALED);
-}
-
 async function open(sealed: string, place: string): Promise<LastRoomNote | null> {
   const raw = (await NOTE.open(place, sealed)) as { v?: unknown } | null;
   return raw?.v === 1 ? readNote(raw) : null;
@@ -109,8 +104,8 @@ export function noteKey(hour: number): string {
 /** The item that leaves `note` on the DHT during `hour`. The same note gives
  *  the same item, which a DHT node that has it only keeps for longer. */
 export async function sealForDht(note: LastRoomNote, hour: number): Promise<DhtNote | null> {
-  const value = await seal(note, onDht(hour));
-  return value && NOTE.dhtItem(onDht(hour), note.at, value);
+  const written = fitted(note);
+  return written && NOTE.dhtItem(onDht(hour), note.at, written);
 }
 
 /** The note in an item found under this player's key of `hour`. */
@@ -130,10 +125,11 @@ const HOME_NOTE_DAYS = 60;
 /** What puts `note` in this computer's own place in the home `doc`: it is sealed
  *  by then, and written in one step. Null for a note that is too long. */
 export async function placeAtHome(doc: Y.Doc, roomId: string, note: LastRoomNote, now: number): Promise<(() => void) | null> {
-  const value = await seal(note, atHome(roomId));
-  if (!value) return null;
-  const notes = doc.getMap<unknown>(HOME_NOTES_MAP);
+  const written = fitted(note);
+  if (!written) return null;
   const own = `${NOTE.tag('player')}${NOTE.tag(`install:${note.from}`)}`;
+  const value = await NOTE.seal(atHome(roomId), written, DHT_SEALED);
+  const notes = doc.getMap<unknown>(HOME_NOTES_MAP);
   const day = dayOf(now);
   return () => doc.transact(() => {
     for (const [key, raw] of [...notes.entries()]) {
