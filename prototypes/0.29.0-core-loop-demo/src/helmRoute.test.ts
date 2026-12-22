@@ -280,7 +280,7 @@ describe('routeStopCandidates', () => {
       'Gate 5 · reserved for this ship',
       'Gate 1',
       'Berth door',
-      'Gate 4 · needs a granted rider aboard · taken now · no pass',
+      'Gate 4 · by permission · taken now · no pass',
     ]);
     expect(describeGateChoice({ berth: { roomId: 'r', farDoor: 'x+' }, source: 'memory', held: true })).toBe('Remembered berth');
     expect(describeGateChoice({ berth: { roomId: 'r', farDoor: 'x+' }, source: 'dock', held: true })).toBe('The berth docked at now');

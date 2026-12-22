@@ -105,6 +105,7 @@ import {
   type ConstructionMode,
   type DoorPolicyRecord,
 } from "./doorPolicy";
+import { ASK_ACT_ANSWER, ASK_ACT_WORDS, answerDockAsk, askRows, readDockAsks, type AskAct } from "./dockAsks";
 import { getIdentityPub } from "./keypair";
 import { getPlayerName } from "./identity";
 import {
@@ -229,8 +230,8 @@ export type FarDockRequest =
       nearWall?: DoorWall;
       nearLateral?: number;
       dockedAt: number;
-      /** ⚓🚦 The docking captain's identity key, for a gate open to the
-       *  owner's granted captains (doorPolicy gateAccess 'pass'). */
+      /** ⚓🚦 The docking captain's identity key, for a gate that docks by
+       *  permission (doorPolicy gateAccess 'pass'). */
       requesterPub?: string;
     }
   | {
@@ -260,7 +261,7 @@ export type FarDockResult =
         | "closed"
         | "gone"
         /** ⚓🚦 The gate does not admit this ship (doorPolicy): closed,
-         *  reserved for another ship, or open only to granted captains. */
+         *  reserved for another ship, or by permission it does not have. */
         | "not-allowed"
         /** ⚓🚦 The far door wears no port and every gate number of its
          *  station is taken, so none is fitted. */
@@ -295,6 +296,8 @@ export interface DockPortView {
   canOperate: boolean;
   /** A dock/undock is running on this port right now. */
   busy: boolean;
+  /** …and it is an UNDOCK: this side let go, and the other is being told. */
+  leaving?: true;
   /** The last operation's outcome, player-facing. */
   note?: string;
   tone?: "ok" | "warn" | "bad";
@@ -328,7 +331,7 @@ export class DoorDockingPortSystem {
    *  flight, and the last outcome to show. */
   private dockOps = new Map<
     string,
-    { busy: boolean; note?: string; tone?: "ok" | "warn" | "bad" }
+    { busy: boolean; leaving?: true; note?: string; tone?: "ok" | "warn" | "bad" }
   >();
   /** One line under the assembly chips — a refused +DOCK or gangway part. */
   private assemblyNotice: { doorId: string; text: string } | null = null;
@@ -380,7 +383,7 @@ export class DoorDockingPortSystem {
    *  true when unwired so standalone/dev use keeps working. */
   private ownerCheckCallback: (() => boolean) | null = null;
 
-  private isRoomOwner(): boolean {
+  public isRoomOwner(): boolean {
     return this.ownerCheckCallback ? this.ownerCheckCallback() : true;
   }
 
@@ -2118,9 +2121,10 @@ export class DoorDockingPortSystem {
         if (gate === null) return; // nothing free that way
         writeDoorPolicy(doorId, { ...policy, gate });
       } else if (el.dataset.dockAction === "gate-access") {
-        // ⚓🚦 The owner decides who may dock here: OPEN → PASS (captains
-        // granted at this door) → RESERVED (the ship docked here now, when
-        // there is one) → CLOSED → OPEN. Owner only, like renumbering.
+        // ⚓🚦 The owner decides who may dock here: OPEN → BY PERMISSION
+        // (captains granted at this door, and ships cleared to dock at it) →
+        // RESERVED (the ship docked here now, when there is one) → CLOSED →
+        // OPEN. Owner only, like renumbering.
         if (!this.isRoomOwner()) return;
         const policy = readDoorPolicy(doorId);
         if (!policy.adapter) return;
@@ -2143,6 +2147,12 @@ export class DoorDockingPortSystem {
         if (!policy.adapter) return;
         const { autoFerry: _f, ...rest } = policy;
         writeDoorPolicy(doorId, policy.autoFerry ? rest : { ...rest, autoFerry: true });
+      } else if (el.dataset.dockAction === "ask") {
+        // 🛂 The owner answers a ship that asks for this gate, or takes a
+        // clearance back (dockAsks.ts). Owner only, like the access.
+        if (!this.isRoomOwner()) return;
+        const act = el.dataset.ask as AskAct;
+        if (act in ASK_ACT_ANSWER) answerDockAsk(doorId, el.dataset.ship ?? "", ASK_ACT_ANSWER[act]);
       }
     });
 
@@ -2836,10 +2846,12 @@ export class DoorDockingPortSystem {
    *  operation STARTED in, which an await may since have left. */
   private setDockOp(
     doorId: string,
-    op: { busy?: boolean; note?: string; tone?: "ok" | "warn" | "bad" },
+    op: { busy?: boolean; leaving?: true; note?: string; tone?: "ok" | "warn" | "bad" },
     roomId = this.roomNow(),
   ): void {
-    this.dockOps.set(`${roomId}|${doorId}`, { busy: op.busy ?? false, note: op.note, tone: op.tone });
+    this.dockOps.set(`${roomId}|${doorId}`, {
+      busy: op.busy ?? false, ...(op.leaving ? { leaving: true as const } : {}), note: op.note, tone: op.tone,
+    });
     const pane = document.getElementById("docking-control-pane");
     if (
       roomId === this.roomNow() &&
@@ -2981,6 +2993,7 @@ export class DoorDockingPortSystem {
         partnerName: partnerRoom ? this.partnerLabel(partnerRoom) : null,
         canOperate: pilot || this.canConstruct(id),
         busy: op?.busy ?? false,
+        ...(op?.leaving ? { leaving: true as const } : {}),
         note: op?.note,
         tone: op?.tone,
       });
@@ -3091,7 +3104,7 @@ export class DoorDockingPortSystem {
       });
       return true;
     }
-    this.setDockOp(doorId, { busy: true, note: `Undocked — telling ${name}…` }, roomId);
+    this.setDockOp(doorId, { busy: true, leaving: true, note: `Undocked — telling ${name}…` }, roomId);
     const near = this.doorLateral(doorId);
     const renewal = held ? setInterval(() => { renewUndockHold(doorId, undockedAt); }, UNDOCK_RENEW_MS) : null;
     const answered = () => {
@@ -3232,14 +3245,16 @@ export class DoorDockingPortSystem {
     const name = this.partnerLabel(port.roomId);
     const { farDoor, farWall, farLateral } = port.memory;
     // The same near-side gates INITIATE applies: the far door must not be
-    // known to be taken, and the module must not land on another. 🚏 Keeper
-    // mode asks the station instead of the local atlas.
-    if (!keeper) {
-      const taken = this.farDoorTakenBy(port.roomId, farDoor, farWall, farLateral);
-      if (taken && !(taken.roomId === roomId && taken.doorId === doorId)) {
-        this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL.occupied, tone: "bad" });
-        return { ok: false, reason: "occupied" };
-      }
+    // known to be taken, and the module must not land on another. The atlas
+    // may hold a berth taken long after it is free, so it has no say where
+    // the station itself answers (below); 🚏 in keeper mode it never has.
+    const listedTaken = (): boolean => {
+      const taken = keeper ? null : this.farDoorTakenBy(port.roomId, farDoor, farWall, farLateral);
+      return !!taken && !(taken.roomId === roomId && taken.doorId === doorId);
+    };
+    if (!(this.farDockWriter && farDoor) && listedTaken()) {
+      this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL.occupied, tone: "bad" });
+      return { ok: false, reason: "occupied" };
     }
     if (roomId) {
       const dims = readAtlas()[port.roomId]?.dims;
@@ -3425,12 +3440,17 @@ export class DoorDockingPortSystem {
       }
     }
     // ⚓🚦 The far room could not answer, so its gate could not admit us:
-    // dock one-sided only where this client's atlas knows the gate is open
-    // (or knows nothing of it). A gate for granted captains cannot be
-    // checked from here, so it waits for the far room too. Not when the far
-    // room wrote its half before the answer was lost (farGateAdmitted): its
-    // gate let us in, and this side must match the half that may stand.
-    const knownAccess = !farGateAdmitted(far) && farDoor ? readAtlas()[port.roomId]?.gateAccess?.[farDoor] : undefined;
+    // dock one-sided only where this client's atlas knows the gate is free
+    // and open (or knows nothing of it). A gate for granted captains cannot
+    // be checked from here, so it waits for the far room too. Not when the
+    // far room wrote its half before the answer was lost (farGateAdmitted):
+    // its gate let us in, and this side must match the half that may stand.
+    const answered = farGateAdmitted(far);
+    if (!answered && listedTaken()) {
+      this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL.occupied, tone: "bad" }, roomId);
+      return { ok: false, reason: "occupied" };
+    }
+    const knownAccess = !answered && farDoor ? readAtlas()[port.roomId]?.gateAccess?.[farDoor] : undefined;
     if (knownAccess && !gateAdmits(knownAccess, roomId, false)) {
       this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL["not-allowed"], tone: "bad" }, roomId);
       return { ok: false, reason: "not-allowed", gateAccess: knownAccess.access };
@@ -3602,16 +3622,16 @@ export class DoorDockingPortSystem {
     const policyNow = readDoorPolicy(doorId);
     const accessLabel =
       policyNow.gateAccess === "closed" ? "CLOSED"
-        : policyNow.gateAccess === "pass" ? "GRANTED CAPTAINS"
+        : policyNow.gateAccess === "pass" ? "BY PERMISSION"
           : policyNow.gateAccess === "reserved" ? `RESERVED · ${esc(this.partnerLabel(policyNow.reservedFor ?? ""))}`
             : "OPEN";
     const owner = this.isRoomOwner();
     const accessBtn = owner
-      ? `<button type="button" data-dock-action="gate-access" title="Who may dock at this gate: open to all, captains you granted at this door, reserved for the ship docked here now, or closed" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:#f2efe6; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${accessLabel}</button>`
+      ? `<button type="button" data-dock-action="gate-access" title="Who may dock at this gate: open to all, by permission (captains you granted at this door, and ships you approve here when they ask), reserved for the ship docked here now, or closed" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:#f2efe6; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${accessLabel}</button>`
       : `<span>${accessLabel}</span>`;
     // 🚏🤖 DOCK SCHEDULED FERRIES AUTOMATICALLY (gateKeeper.ts): an empty
-    // ferry has no key, so a gate for granted captains (or a closed one)
-    // never admits it. The button names itself and says whether it is on
+    // ferry has no key, so a gate by permission (or a closed one) never
+    // admits it. The button names itself and says whether it is on
     // (its ON/OFF text alone would not, read on its own).
     const autoLabel = policyNow.autoFerry ? "ON" : "OFF";
     const autoBtn = owner
@@ -3628,6 +3648,16 @@ export class DoorDockingPortSystem {
           ${autoShut ? `<span style="color:#ffb300;">⚠ an empty ferry docks only at a gate open to all or reserved for it</span>` : ""}
         </div>`
       : "";
+    // 🛂 The ships asking for this gate, and the ones cleared to dock at it.
+    // Asks count only while it is BY PERMISSION, so they show only then, to
+    // whoever may answer. Names are a peer's own words: escaped.
+    const askLines = owner && policyNow.adapter && policyNow.gateAccess === "pass"
+      ? askRows(readDockAsks(doorId)).map(({ ask, text, acts }) => `
+        <div style="display:flex; align-items:center; gap:6px; font-size:9.5px; color:#f2efe6;">
+          <span style="flex:1; min-width:0; overflow-wrap:anywhere;">🛂 ${esc(text)}</span>
+          ${acts.map((act) => `<button type="button" data-dock-action="ask" data-ask="${act}" data-ship="${esc(ask.ship)}" style="flex-shrink:0; border-radius:4px; border:1px solid ${act === "clear" ? "#00e676" : "#ff8a80"}; background:rgba(0,0,0,0.25); color:${act === "clear" ? "#00e676" : "#ff8a80"}; font-size:9px; font-weight:800; padding:2px 8px; cursor:pointer;">${ASK_ACT_WORDS[act]}</button>`).join("")}
+        </div>`).join("")
+      : "";
     rowEl.innerHTML = `
       <div style="border:1px solid rgba(242,239,230,0.35); border-radius:8px; padding:8px 10px; background:rgba(242,239,230,0.05); display:flex; flex-direction:column; gap:6px;">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
@@ -3635,6 +3665,7 @@ export class DoorDockingPortSystem {
           ${action}
         </div>
         ${gateLine}
+        ${askLines}
         ${op?.note ? `<div style="font-size:9.5px; color:${op.busy ? "#ffb300" : toneColor}; line-height:1.3;">${op.busy ? "⏳ " : ""}${esc(op.note)}</div>` : ""}
         ${!may && (port.kind === "docked" || port.kind === "undocked") ? `<div style="font-size:9px; color:rgba(242,239,230,0.5);">Docking here is up to the owner — or undock from your ship's own door or helm.</div>` : ""}
       </div>`;

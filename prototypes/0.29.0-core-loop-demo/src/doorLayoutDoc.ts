@@ -191,6 +191,21 @@ function withCompatSlot(rec: DoorLayoutRecord): DoorLayoutRecord {
 }
 
 /**
+ * A door's place as ANY room's own doc has it, for a client that reads that
+ * room without standing in it. Null where the door's record does not say: a
+ * legacy id's stands where its room's retired arrangement puts it until the
+ * room is migrated, and a slide left over from the retired store adds to it
+ * (readAllDoorLayout folds both in, for the room this client is in).
+ */
+export function doorPlaceIn(doc: Y.Doc, id: string): { wall: DoorWall; lateral: number } | null {
+  const rec = doc.getMap('doorLayout').get(id);
+  if (!isDoorLayoutRecord(rec) || rec.id !== id) return null;
+  if (id in LEGACY_ID_WALL && (!rec.placed || doc.getMap('floorPlan').has(`door:${id}`))) return null;
+  const wall = normalizeWall(rec.wall);
+  return wall ? { wall, lateral: Math.round(rec.lateral) } : null;
+}
+
+/**
  * 🚪 The door set an UNSEEDED room presents — the four cardinal berths, posed
  * through the shim so an un-migrated room's defaults match what its owner had.
  * (Lived in world.ts; moved here so the defaults and the stored records go
