@@ -107,6 +107,15 @@ describe('the flight keys', () => {
     expect(key('keydown', 'KeyW', { tagName: 'DIV' })).toBe(true); // a target with no closest() is the world's too
   });
 
+  it('let only ↑, ↓ and Space through to a list of buttons (the phone\'s home screen), so the pilot still steers', () => {
+    takeStickKeys();
+    const tile = { tagName: 'BUTTON', closest: () => ({ dataset: { stickAside: 'list' } }) };
+    for (const code of ['ArrowUp', 'ArrowDown', 'Space']) expect(key('keydown', code, tile), code).toBe(false);
+    expect(readStick()).toEqual({ thrust: 0, yaw: 0, strafe: 0, brake: false });
+    for (const code of ['KeyW', 'ArrowRight']) expect(key('keydown', code, tile), code).toBe(true);
+    expect(readStick()).toMatchObject({ thrust: 1, yaw: 1 });
+  });
+
   it('names the flight keys a standing-aside panel must hold back from input.ts', () => {
     for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyX', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) expect(isFlightKey(code)).toBe(true);
     for (const code of ['Tab', 'Escape', 'Enter', 'KeyF', 'KeyK']) expect(isFlightKey(code)).toBe(false);

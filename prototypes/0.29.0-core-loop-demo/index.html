@@ -276,13 +276,19 @@
         </div>
 
         <!-- 🏠 Home screen: app launcher grid (issue #20 S1 shell) -->
-        <div id="phone-home-screen" class="phone-app-view active">
+        <div id="phone-home-screen" class="phone-app-view active" tabindex="-1" data-stick-aside="list">
           <!-- 🧑‍🚀 Identity row (issue #20 S2) — inline-editable display name -->
           <div id="phone-identity-row">
             <span class="phone-identity-label">YOU:</span>
             <span id="phone-player-name" title="Click to edit your clone name">Clone-????</span>
             <button type="button" id="phone-player-name-edit" aria-label="Edit your clone name" title="Edit your clone name">✎ EDIT</button>
             <span id="phone-identity-key" title="Your cryptographic identity fingerprint">🔑 --------</span>
+          </div>
+          <!-- 🧬 Back to the clone vat the player chose (vatTrip.ts); main.ts
+               paintVatButton writes both lines. -->
+          <div id="phone-vat-trip">
+            <button type="button" id="phone-vat-btn" aria-describedby="phone-vat-line">🧬 BACK TO MY CLONE VAT</button>
+            <div id="phone-vat-line" role="status"></div>
           </div>
           <div id="phone-app-grid">
             <button type="button" class="phone-app-tile" data-phone-app="chat" aria-label="Open Clone Chat app">

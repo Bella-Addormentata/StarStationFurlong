@@ -356,6 +356,9 @@ button.crtd-knob:focus-visible { outline: 2px dashed #6b6250; outline-offset: 3p
 #spacephone-container.docked.dock-crt #phone-screen .phone-app-tile-icon { font-size: 30px !important; }
 #spacephone-container.docked.dock-crt #phone-app-grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
 #spacephone-container.docked.dock-crt .phone-app-tile { aspect-ratio: 3 / 2; }
+#spacephone-container.docked.dock-crt #phone-vat-trip { display: flex; align-items: center; gap: 10px; text-align: left; }
+#spacephone-container.docked.dock-crt #phone-vat-btn { width: auto; flex: none; }
+#spacephone-container.docked.dock-crt #phone-vat-line { margin-top: 0; }
 /* At the desk the phone lives in the dock: no sliver of it below the
    monitor, and the room's own controls wait behind it. */
 body.crt-desk-open #spacephone-container:not(.docked),

@@ -786,6 +786,7 @@
       /* Home screen app-launcher grid */
       #phone-home-screen.active {
         padding: 18px 14px;
+        outline: none; /* it takes the focus for ↑/↓; its buttons show theirs */
       }
 
       #phone-app-grid {
@@ -834,12 +835,57 @@
         text-transform: uppercase;
       }
 
+      /* 🧬 BACK TO MY CLONE VAT, over the tiles (vatTrip.ts), which are a little
+         lower for it: the whole home screen fits an 800 px window. */
+      #phone-app-grid .phone-app-tile {
+        aspect-ratio: 4 / 3;
+      }
+
+      #phone-vat-trip {
+        margin-bottom: 12px;
+        text-align: center;
+        font-family: monospace;
+      }
+
+      #phone-vat-btn {
+        width: 100%;
+        padding: 9px 8px;
+        background: rgba(0, 230, 118, 0.1);
+        border: 1px solid rgba(0, 230, 118, 0.35);
+        border-radius: 10px;
+        color: #69f0ae;
+        font-family: monospace;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        cursor: pointer;
+        transition: background 0.2s, border-color 0.2s;
+      }
+
+      #phone-vat-btn:hover:not(:disabled) {
+        background: rgba(0, 230, 118, 0.22);
+        border-color: rgba(0, 230, 118, 0.6);
+      }
+
+      #phone-vat-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      #phone-vat-line {
+        margin-top: 5px;
+        font-size: 10px;
+        line-height: 1.4;
+        color: rgba(224, 226, 238, 0.6);
+        overflow-wrap: anywhere;
+      }
+
       /* 🧑‍🚀 Identity row — 'YOU: <name> [✎ EDIT]' (issue #20 S2) */
       #phone-identity-row {
         display: flex;
         align-items: center;
         gap: 8px;
-        margin-bottom: 14px;
+        margin-bottom: 12px;
         padding: 8px 10px;
         background: rgba(10, 14, 34, 0.9);
         border: 1px solid rgba(212, 168, 75, 0.18);
