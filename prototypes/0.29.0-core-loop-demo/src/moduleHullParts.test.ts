@@ -64,7 +64,7 @@ describe('the hull of a finished module', () => {
       hull(6, 12, { taken: [box(-1.5, 12, 1.5, 14), box(-1.5, -14, 1.5, -12)] }),
     ];
     expect(cases.map(openings)).toEqual(cases.map(() => 0));
-  });
+  }, 30_000); // about 2 s alone, more than the usual 5 s beside the rest of the suite
 
   it('shows nothing of the room through the seams between its plates', () => {
     for (const [wide, long] of SHAPES) {

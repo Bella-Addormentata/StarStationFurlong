@@ -68,13 +68,13 @@ import {
   mountChildrenOf, mountDescendantsOf,
 } from './hull';
 import type { FurnitureItem, Rot, Box } from './furniture';
-import { OBSTACLES, rebuildObstacles } from './obstacles';
+import { OBSTACLES, playerFitsAt, rebuildObstacles } from './obstacles';
 import {
   computeReachable, rebakeWalkableGrid, walkable, GRID_SIZE,
   worldToCol, worldToRow, colToWorld, rowToWorld,
 } from './pathfinding';
 import {
-  roomHalfExtents, roomPlaceBounds, doorLateralLimitForWall, clearDoorSlide,
+  insideRoomWalk, roomHalfExtents, roomPlaceBounds, doorLateralLimitForWall, clearDoorSlide,
   roomCupolas, readCupolaWalls, writeCupolaWalls,
 } from './floorPlanDoc';
 import {
@@ -486,9 +486,10 @@ export function validatePlacement(
       if (panelIsClear(panel, after, floor!)) continue;
       if (panel.id === item.id) return { ok: false, reason: 'nobody could walk up to it there' };
       if (panelSpot(panel, after, floor!)) continue;
-      // One that is blocked already doesn't hold up the piece that clears it.
+      // One that has nowhere to go already doesn't hold up the piece that
+      // clears the way.
       const now = floorFrom(OBSTACLES, ctx.floodFrom);
-      if (now && panelIsClear(panel, FURNITURE, now)) {
+      if (now && (panelIsClear(panel, FURNITURE, now) || panelSpot(panel, FURNITURE, now))) {
         return { ok: false, reason: "the room's control panel would have nowhere to go" };
       }
     }
@@ -717,7 +718,7 @@ const roomPanels = (): FurnitureItem[] => FURNITURE.filter((o) => isRoomTerminal
 function panelIsClear(
   panel: FurnitureItem,
   furniture: readonly FurnitureItem[],
-  floor: Floor,
+  floor: Pick<Floor, 'has'>,
 ): boolean {
   const slab = wallMountBox(panel.kind, panel.pos, panel.rot);
   const front = deviceFrontFor(panel.kind, panel.pos, panel.rot, null, () => true);
@@ -760,10 +761,11 @@ function floorSpotOf(player: Player): { x: number; z: number } {
 
 const WALL_NAMES: Record<DoorWall, string> = { 'y-': 'north', 'y+': 'south', 'x-': 'west', 'x+': 'east' };
 
-/** The room as it was when its panels were last looked at, the panels left
- *  out. Two players who may both edit, each in a part of the room the other
- *  can't get to, would otherwise go on moving the panel to their own side. */
-let panelsLookedAt = '';
+/** Anywhere a player fits, whether or not they can get there. */
+const ANY_FLOOR: Pick<Floor, 'has'> = { has: ({ x, z }) => insideRoomWalk(x, z) && playerFitsAt(x, z) };
+
+/** The room as settleRoomPanels last left it, and where its panels hung. */
+let panelsLookedAt = { room: '', hung: '' };
 
 /**
  * 🖥️ Hang the room's control panel elsewhere when something blocks it: a
@@ -796,8 +798,14 @@ export function settleRoomPanels(): string | null {
     activeRoomId(), roomHalfExtents(), readCupolaWalls(), currentDoorOpenings(),
     FURNITURE.filter((o) => !isRoomTerminalKind(o.kind)).map((o) => [o.id, o.pos, o.rot]),
   ]);
-  if (room === panelsLookedAt) return '';
-  panelsLookedAt = room;
+  const hung = () => JSON.stringify(roomPanels().map((o) => [o.id, o.pos, o.rot]));
+  if (room === panelsLookedAt.room) {
+    if (hung() === panelsLookedAt.hung) return '';
+    // Only a panel moved. One that nothing stands in front of stays there: two
+    // players who may both edit, each in a part of the room the other can't
+    // get to, would otherwise go on moving it to their own side.
+    if (roomPanels().every((panel) => panelIsClear(panel, FURNITURE, ANY_FLOOR))) return '';
+  }
 
   let said = '';
   for (const panel of roomPanels()) {
@@ -814,6 +822,7 @@ export function settleRoomPanels(): string | null {
     world.rehang(panel, spot, spot.rot);
     writeFurnitureItem(panel);
   }
+  panelsLookedAt = { room, hung: hung() };
   return said;
 }
 

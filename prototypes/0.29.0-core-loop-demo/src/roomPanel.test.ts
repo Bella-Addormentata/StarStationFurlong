@@ -19,12 +19,12 @@ import { DOORS } from './doors';
 import { bindDoorLayoutDoc, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { poseFromWall } from './doorLayout';
 import { roomEdit, setEditWorldProvider, setRoomEditPermission, settleRoomPanels, validatePlacement } from './editMode';
-import { bindFloorPlan } from './floorPlanDoc';
+import { bindFloorPlan, insideRoomWalk, writeCupolaWalls } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE, type FurnitureItem, type FurnitureKind, type Rot } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, replaceAllFurniture } from './furnitureDoc';
-import { rebuildObstacles } from './obstacles';
-import { doorwayOf, floorFrom, insideBlockedDoor, wallStops } from './panelSpot';
-import { canWalkTo, nearestStand, rebakeWalkableGrid } from './pathfinding';
+import { PLAYER_R, rebuildObstacles } from './obstacles';
+import { doorwayOf, floorFrom, insideBlockedDoor, walkInEnd, wallStops } from './panelSpot';
+import { canWalkTo, rebakeWalkableGrid } from './pathfinding';
 import { ROOM_TEMPLATES, templateItemsFor } from './roomTemplates';
 import { rebuildSeats } from './seats';
 
@@ -76,6 +76,8 @@ describe('the floor a player can get to', () => {
 
   it('leads through a gap as wide as the body, not through a narrower one', () => {
     expect(floorFrom(across(0.8), { x: 0, z: 3 })!.has({ x: 0, z: -3 })).toBe(true);
+    expect(floorFrom(across(0.76), { x: 0, z: 3 })!.has({ x: 0, z: -3 })).toBe(true);
+    expect(floorFrom(across(0.75), { x: 0, z: 3 })!.has({ x: 0, z: -3 })).toBe(false);
     expect(floorFrom(across(0.7), { x: 0, z: 3 })!.has({ x: 0, z: -3 })).toBe(false);
     expect(floorFrom(across(0.7), { x: 0, z: 3 })!.has({ x: 2, z: 2 })).toBe(true);
   });
@@ -84,6 +86,20 @@ describe('the floor a player can get to', () => {
     const floor = floorFrom([{ x0: -1, z0: -1, x1: 1, z1: 1 }], { x: 3, z: 3 })!;
     expect(floor.has({ x: 1.3, z: 0 })).toBe(false);
     expect(floor.has({ x: 1.38, z: 0 })).toBe(true);
+  });
+
+  it('goes right up to the slanted walls of a cupola, and past furniture that leaves a way there', () => {
+    writeCupolaWalls(['y+']);
+    const room = floorFrom([], { x: 0, z: 0 })!;
+    for (let x = 3; x <= 5.5; x += 0.1) {
+      for (let z = 3; z <= 5.5; z += 0.1) expect(room.has({ x, z }), `${x},${z}`).toBe(insideRoomWalk(x, z));
+    }
+    // A long box that leaves only the way along the slanted wall, narrowest at its south side.
+    let wall = 5.5;
+    while (!insideRoomWalk(wall, 4.1 + PLAYER_R)) wall -= 0.001;
+    const box = (gap: number) => [{ x0: -6, z0: 3.9, x1: wall - PLAYER_R - gap, z1: 4.1 }];
+    expect(floorFrom(box(0.02), { x: 0, z: 0 })!.has({ x: 0, z: 5 })).toBe(true);
+    expect(floorFrom(box(-0.02), { x: 0, z: 0 })!.has({ x: 0, z: 5 })).toBe(false);
   });
 
   it('starts beside a piece the player stands in, and nowhere out in a door tube', () => {
@@ -152,6 +168,15 @@ describe('a blocked control panel', () => {
     expect(panel().pos).toEqual(PANEL.pos);
   });
 
+  it('moves again where only the panel changed, back to where something blocks it', () => {
+    furnish(PANEL, chair('chair', 2, 5));
+    settleRoomPanels();
+    const moved = { ...panel().pos };
+    furnish(PANEL, chair('chair', 2, 5)); // the same room set, put down once more
+    expect(settleRoomPanels()).toMatch(/^The room's control panel moved/);
+    expect(panel().pos).toEqual(moved);
+  });
+
   it('waits until the player is in the room, and the room on screen is what its doc holds', () => {
     furnish(PANEL, chair('chair', 2, 5));
     me = { x: -8, z: 0 };
@@ -208,14 +233,22 @@ describe('coming in by a blocked door', () => {
     expect(doorwayOf(door('y+'))).toEqual({ x: 0, z: 5.5 });
   });
 
+  it('ends the walk in at the front of the door, or in the doorway where furniture stands there', () => {
+    furnish(PANEL);
+    expect(walkInEnd(door('x-'))).toEqual({ x: -4.5, z: 0 });
+    furnish(PANEL, chair('chair', -4.5, 0)); // there is a way round it
+    expect(insideBlockedDoor(door('x-'), terminal())).toBeNull();
+    expect(walkInEnd(door('x-'))).toEqual({ x: -5.5, z: 0 });
+    expect(canWalkTo(walkInEnd(door('x-')), front())).toBe(true);
+  });
+
   it.each(['x-', 'x+', 'y-', 'y+'] as const)('leaves them where they can use the panel, in every room set by the %s door', (wall) => {
     for (const others of [[], ['x-', 'x+', 'y-', 'y+'].filter((w) => w !== wall) as DoorWall[]]) {
       bindDoorLayoutDoc(new Y.Doc());
       doors(wall, ...others);
       for (const [id, items] of [['default', DEFAULT_LOBBY_FURNITURE] as const, ...ROOM_TEMPLATES.map((t) => [t.id, templateItemsFor(t)] as const)]) {
         furnish(...items);
-        const { front: at } = door(wall);
-        me = insideBlockedDoor(door(wall), terminal()) ?? nearestStand(at.x, at.z, 1.6)!;
+        me = insideBlockedDoor(door(wall), terminal()) ?? walkInEnd(door(wall));
         const said = settleRoomPanels();
         expect(canWalkTo(me, front()), `${id}: ${said}`).toBe(true);
       }
@@ -241,9 +274,18 @@ describe('a piece put down in edit mode', () => {
       ...(Math.abs(a - 1.8) > 1.2 ? [chair(`s${a}`, a, 5.5)] : [])]));
     const last = piece('last', 'sofa-back', 2, 4.5);
     expect(at(last)).toEqual({ ok: false, reason: "the room's control panel would have nowhere to go" });
-    // One that is blocked already doesn't stop the next piece.
+    // One that has nowhere to go already doesn't stop the next piece.
     furnish(...FURNITURE, last);
     expect(at(chair('next', -2.5, -2.5))).toEqual({ ok: true });
+  });
+
+  it('may not take the last place of a panel that something else came to block meanwhile', () => {
+    const along = Array.from({ length: 12 }, (_, i) => i - 5.5);
+    // Two places are left, the panel's own and one on the north wall.
+    furnish(PANEL, ...along.flatMap((a) => [chair(`w${a}`, -5.5, a), chair(`e${a}`, 5.5, a),
+      ...(Math.abs(a) > 1.2 ? [chair(`n${a}`, a, -5.5)] : []), ...(Math.abs(a - 1.8) > 1.2 ? [chair(`s${a}`, a, 5.5)] : [])]),
+      piece('theirs', 'sofa-back', 2, 4.5));
+    expect(at(piece('last', 'sofa-back', 0, -4.5))).toEqual({ ok: false, reason: "the room's control panel would have nowhere to go" });
   });
 
   it('may block a door; what else is in reach stays so', () => {

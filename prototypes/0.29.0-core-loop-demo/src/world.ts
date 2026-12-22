@@ -125,7 +125,7 @@ import {
   nearestStand,
   nearestWalkableCell,
 } from "./pathfinding";
-import { doorwayOf, insideBlockedDoor } from "./panelSpot";
+import { doorwayOf, insideBlockedDoor, walkInEnd } from "./panelSpot";
 import { subscribeFurniture, readAllFurniture, layoutKeeps, layoutRemoved, layoutRemovedHere } from "./furnitureDoc";
 import {
   subscribeDoors,
@@ -6293,8 +6293,8 @@ export class World {
     // doorway, which is kept clear, and are put down from there.
     const blocked = !bounce && insideBlockedDoor(arrival, World.controlPanel()) !== null;
     this.player.enterFromDoor(
-      blocked ? { ...arrival, front: doorwayOf(arrival) } : arrival,
-      blocked ? { ...hooks, requestClose: () => { hooks.requestClose(); this.putInside(arrival); } } : hooks,
+      { ...arrival, front: blocked ? doorwayOf(arrival) : walkInEnd(arrival) },
+      blocked ? { ...hooks, onInside: () => this.putInside(arrival) } : hooks,
       true,
       this.arrivalWalkIn(arrival.id) ?? undefined,
     );
@@ -6376,7 +6376,7 @@ export class World {
       return;
     }
     this.player.enterFromDoor(
-      door,
+      { ...door, front: walkInEnd(door) },
       this._makeArrivalHooks(door, /* endTransitOnClose */ true),
       /* spawnAtThrough */ false, // walk back from where the hold left us
     );

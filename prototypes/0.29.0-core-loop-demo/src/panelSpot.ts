@@ -13,7 +13,7 @@ import { FRONT_INSET as DOOR_FRONT_INSET } from './doorLayout';
 import { insideRoomWalk, roomHalfExtents, roomWalkBounds } from './floorPlanDoc';
 import { snapInteriorWall, type Box, type FurnitureKind, type Rot } from './furniture';
 import { OBSTACLES, PLAYER_R, playerFitsAt } from './obstacles';
-import { nearestStand } from './pathfinding';
+import { nearestStand, walkCanEndAt } from './pathfinding';
 
 type Spot = { x: number; z: number };
 
@@ -22,8 +22,12 @@ type Spot = { x: number; z: number };
  *  door's tube. */
 const OFF_FLOOR = 1;
 
-/** Lines closer together than this are one: a gap that narrow is no gap. */
+/** Lines are told apart to the millimetre. */
 const LINE = 1000;
+
+/** How far a body is held off a box here: a millimetre less than it is, so
+ *  that a gap exactly as wide as the body has room for a line down it. */
+const HELD_OFF = PLAYER_R - 1 / LINE;
 
 /** The lines that cut an axis at every edge a player is held off by, and at
  *  every half metre, for a cupola's slanted corners. */
@@ -39,7 +43,8 @@ function cutLines(bound: number, edges: readonly number[]): number[] {
 export interface Floor {
   /** Can they go and stand right there? */
   has(spot: Spot): boolean;
-  /** How much of it there is, in square metres of places to stand. */
+  /** How much of it there is, in square metres of places to stand. A little
+   *  more than that at a cupola's slanted corners. */
   area: number;
 }
 
@@ -47,12 +52,14 @@ export interface Floor {
  * 🧍 The floor a player standing at `from` can get to among `boxes`. Null when
  * `from` is not on the floor (in a door's tube, in a pool).
  *
- * The floor is cut along every line a player is held at, so each patch is all
- * free or all taken and no gap is missed or made up.
+ * The floor is cut along every line a player is held at, so furniture leaves
+ * each patch all free or all taken, and no gap is missed or made up. Only a
+ * cupola's slanted wall cuts through patches. A straight cut that leaves some
+ * of a patch, or of the edge between two, leaves one of its corners.
  */
 export function floorFrom(boxes: readonly Box[], from: Spot): Floor | null {
   const { boundX, boundZ } = roomWalkBounds();
-  const held = boxes.map((b) => ({ x0: b.x0 - PLAYER_R, x1: b.x1 + PLAYER_R, z0: b.z0 - PLAYER_R, z1: b.z1 + PLAYER_R }));
+  const held = boxes.map((b) => ({ x0: b.x0 - HELD_OFF, x1: b.x1 + HELD_OFF, z0: b.z0 - HELD_OFF, z1: b.z1 + HELD_OFF }));
   const xs = cutLines(boundX, held.flatMap((b) => [b.x0, b.x1]));
   const zs = cutLines(boundZ, held.flatMap((b) => [b.z0, b.z1]));
   const cols = xs.length - 1;
@@ -61,8 +68,11 @@ export function floorFrom(boxes: readonly Box[], from: Spot): Floor | null {
   const patch = new Uint8Array(cols * rows);
   const midX = (c: number) => (xs[c] + xs[c + 1]) / 2;
   const midZ = (r: number) => (zs[r] + zs[r + 1]) / 2;
+  const corner = zs.map((z) => xs.map((x) => insideRoomWalk(x, z)));
   for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) patch[r * cols + c] = insideRoomWalk(midX(c), midZ(r)) ? 1 : 0;
+    for (let c = 0; c < cols; c++) {
+      patch[r * cols + c] = corner[r][c] || corner[r][c + 1] || corner[r + 1][c] || corner[r + 1][c + 1] ? 1 : 0;
+    }
   }
   for (const b of held) {
     const cFrom = xs.findIndex((_, c) => c < cols && midX(c) > b.x0);
@@ -93,11 +103,15 @@ export function floorFrom(boxes: readonly Box[], from: Spot): Floor | null {
     const c = i % cols;
     const r = (i - c) / cols;
     area += (xs[c + 1] - xs[c]) * (zs[r + 1] - zs[r]);
-    for (const next of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols]) {
-      if (patch[next] !== 1) continue;
+    const go = (next: number, edge: boolean) => {
+      if (!edge || patch[next] !== 1) return;
       patch[next] = 2;
       open.push(next);
-    }
+    };
+    if (c > 0) go(i - 1, corner[r][c] || corner[r + 1][c]);
+    if (c < cols - 1) go(i + 1, corner[r][c + 1] || corner[r + 1][c + 1]);
+    go(i - cols, corner[r][c] || corner[r][c + 1]);
+    go(i + cols, corner[r + 1][c] || corner[r + 1][c + 1]);
   }
 
   const EDGE = 1 / LINE;
@@ -138,6 +152,13 @@ export function doorwayOf({ front, through }: { front: Spot; through: Spot }): S
   const out = { x: through.x - front.x, z: through.z - front.z };
   const step = (DOOR_FRONT_INSET - 0.5) / Math.hypot(out.x, out.z);
   return { x: front.x + out.x * step, z: front.z + out.z * step };
+}
+
+/** 🚪 Where a player who walks in by a door stops: at its front, or where
+ *  furniture stands there, in the doorway. The walk in goes through whatever
+ *  is in its way, so it must not end inside something. */
+export function walkInEnd(door: { front: Spot; through: Spot }): Spot {
+  return walkCanEndAt(door.front.x, door.front.z) ? door.front : doorwayOf(door);
 }
 
 /**

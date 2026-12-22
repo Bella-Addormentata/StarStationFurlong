@@ -3265,7 +3265,7 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // readAllFurniture copies the records out of the map.
       './furnitureDoc': ['deleteFurnitureItem', 'readAllFurniture', 'writeFurnitureItem'],
       './roomInventory': ['activeRoomId', 'addToRoomInventory'],
-      './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'readCupolaWalls',
+      './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'insideRoomWalk', 'readCupolaWalls',
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
       './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],

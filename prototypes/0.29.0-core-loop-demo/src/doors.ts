@@ -164,6 +164,12 @@ export interface DoorSequenceHooks {
   requestOpen(onOpened: () => void): boolean;
   /** Ask the door to slide closed (fire-and-forget). */
   requestClose(): void;
+  /**
+   * 🚪 Fired once when the walk in from the tube is done and the player is let
+   * go. Not when something takes them away on the way in (Player.beamTo),
+   * which only asks the door to close.
+   */
+  onInside?: () => void;
   /** Fired when the avatar reaches the `through` point past the threshold. */
   onThrough(): void;
   /**
