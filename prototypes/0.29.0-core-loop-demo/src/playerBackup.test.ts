@@ -18,7 +18,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { BACKUP_HOLDERS, backupInWords, backupProblem, homePass, homeSeed, ownBackupInWords, readBackup, writeBackup } = await import('./playerBackup');
+const { BACKUP_HOLDERS, backupInWords, backupPass, backupProblem, homePass, homeSeed, ownBackupInWords, readBackup, writeBackup } = await import('./playerBackup');
 const { exportRecoveryKey, getIdentityFingerprint, getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { cleanLook } = await import('./foxLook');
 const { contactCardSignBytes } = await import('./network/roomCap');
@@ -41,6 +41,14 @@ function boot(holders = 1): RoomBootstrap {
     })),
     issuedAt: 1_766_000_000_000,
   };
+}
+
+/** A computer's hint with the contact card it signed. */
+function carded(fill: number) {
+  const sk = new Uint8Array(32).fill(fill);
+  const id = ed.etc.bytesToHex(ed.getPublicKey(sk));
+  const card = { nodeId: id, ck: 'Y2s=', kxPk: 'ab', issuedAt: 100 };
+  return { irohNodeId: id, nodeCard: { ...card, sig: ed.etc.bytesToHex(ed.sign(contactCardSignBytes(card), sk)) } };
 }
 
 const look = cleanLook({ fur: 2, eyes: 1 });
@@ -190,12 +198,7 @@ describe('the way home in a backup', () => {
   });
 
   it('carries the first computer\'s contact card alone, and only a card that computer signed', () => {
-    const signed = (sk: Uint8Array) => {
-      const id = ed.etc.bytesToHex(ed.getPublicKey(sk));
-      const card = { nodeId: id, ck: 'Y2s=', kxPk: 'ab', issuedAt: 100 };
-      return { irohNodeId: id, nodeCard: { ...card, sig: ed.etc.bytesToHex(ed.sign(contactCardSignBytes(card), sk)) } };
-    };
-    const [a, b] = [signed(new Uint8Array(32).fill(3)), signed(new Uint8Array(32).fill(4))];
+    const [a, b] = [carded(3), carded(4)];
     const pass = homePass({ ...boot(), memberHints: [a, b] })!;
     expect(pass.memberHints).toEqual([a, { irohNodeId: b.irohNodeId }]);
     const home = { pass, name: '' };
@@ -204,6 +207,32 @@ describe('the way home in a backup', () => {
     const read = readBackup(writeBackup(seed(1), { home: { ...home, pass: { ...pass, memberHints: [forged] } } }));
     expect(read).toMatchObject({ extras: { home: { pass: { memberHints: [{ irohNodeId: a.irohNodeId }] } } } });
     expect(JSON.stringify(read)).not.toContain('Zm9yZ2Vk');
+  });
+
+  it('has this computer\'s card by the switch as it stands now, whichever of the two passes the card is in', () => {
+    const [self, other] = [carded(3), carded(4)];
+    const bare = { irohNodeId: self.irohNodeId };
+    const [withCard, without] = [{ ...boot(), memberHints: [self] }, { ...boot(), memberHints: [bare] }];
+    const hints = (fresh: RoomBootstrap | null, held: RoomBootstrap | null, shareOwnCard: boolean, publicRoom = false) =>
+      backupPass(fresh, held, { publicRoom, shareOwnCard, selfNodeId: self.irohNodeId })?.memberHints;
+    for (const [fresh, held] of [[withCard, null], [withCard, without], [without, withCard], [null, withCard]] as const) {
+      expect(hints(fresh, held, true)).toEqual([self]);
+      // Share Card went off, or the room was opened to everybody, since the pass on file was made.
+      expect(hints(fresh, held, false)).toEqual([bare]);
+      expect(hints(fresh, held, true, /* publicRoom */ true)).toEqual([bare]);
+    }
+    // Another computer's card is there by that computer's own switch.
+    expect(hints(null, { ...boot(), memberHints: [other] }, false)).toEqual([other]);
+  });
+
+  it('names the computers of the pass on file behind this one, by this one\'s key', () => {
+    const fresh = { ...boot(), roomKeyB64: seed(8) };
+    const cards = { publicRoom: false, shareOwnCard: true, selfNodeId: nodeId(1) };
+    const pass = backupPass(fresh, boot(3), cards)!;
+    expect(pass.roomKeyB64).toBe(seed(8));
+    expect(pass.memberHints!.map((h) => h.irohNodeId)).toEqual([nodeId(1), nodeId(2), nodeId(3)]);
+    expect(backupPass(null, boot(3), cards)).toEqual(homePass(boot(3)));
+    expect(backupPass(null, null, cards)).toBeNull();
   });
 
   it('is never made from a pass with no room key: the key would be invented and open another room', () => {
@@ -252,11 +281,14 @@ describe('the backup in the game (main.ts)', () => {
     expect(bodyOf('function makeThisHome(')).toContain('if (link && home && boot?.roomId === home.roomId) refreshHome(pub, { ...home, pass: link });');
   });
 
-  it('keeps this computer\'s contact card in a backup copied away from a home it keeps', () => {
-    // The room's Share Card switch decides, and a room known to be public has none.
-    expect(bodyOf('async function homePassNow(')).toMatch(
-      /const publicRoom = roomPostureNow\(home\.roomId\) === true;\s+fresh\.memberHints = cardsForPass\(\[hint\], publicRoom, readShareCard\(home\.roomId\), hint\.irohNodeId\);/,
+  it('keeps this computer\'s contact card in a backup copied away from a home it keeps, by the switch of now', () => {
+    const now = bodyOf('async function homePassNow(');
+    expect(now).toContain('if (hint) fresh.memberHints = [hint];');
+    expect(now).toMatch(
+      /return backupPass\(fresh, held, \{\s+publicRoom: roomPostureNow\(home\.roomId\) === true,\s+shareOwnCard: readShareCard\(home\.roomId\) && nodeSharesCard\(node\),/,
     );
+    // The card's own id where the node is off: a pass on file may hold the card.
+    expect(now).toContain('selfNodeId: node?.iroh_node_id ?? (localNodeCard ?? readNodeCard())?.nodeId,');
   });
 
   it('leaves nothing of the player who was here: not their fox, nor their tank in the home', () => {

@@ -29,7 +29,7 @@ import { sha512 } from '@noble/hashes/sha512';
 import { lookFromArray, lookToArray, type FoxLook } from './foxLook';
 import { previewRecoveryKey } from './keypair';
 import type { RoomBootstrap, RoomMemberHint } from './network/protocol';
-import { collectMemberHints, latin1Json, mergeMemberHints } from './network/roomCap';
+import { cardsForPass, collectMemberHints, latin1Json, mergeMemberHints, withPassRoutes } from './network/roomCap';
 
 /** The way into a room, without what only the computer that wrote it can use
  *  (its own node's address and certificate): any computer reads it as a pass
@@ -115,6 +115,26 @@ export function homePass(boot: RoomBootstrap): HomePass | null {
       ...(i === 0 && hint.nodeCard ? { nodeCard: hint.nodeCard } : {}),
     }));
   return { v: 2, roomId: boot.roomId, roomKeyB64: boot.roomKeyB64, ...(hints.length ? { memberHints: hints } : {}) };
+}
+
+/** Whose contact cards may be in a pass to the home, as things stand now. */
+export interface HomeCards {
+  /** The room is known to be public: nobody's. */
+  publicRoom: boolean;
+  /** The room's Share Card, for this computer's own. */
+  shareOwnCard: boolean;
+  selfNodeId: string | null | undefined;
+}
+
+/** The pass a backup carries: `fresh`, as this computer would hand it out now,
+ *  with the computers that the pass on file, `held`, names beside. The cards
+ *  of both go by `cards`: the one on file can be from before the room's Share
+ *  Card was turned off. Null without a pass. */
+export function backupPass(fresh: RoomBootstrap | null, held: RoomBootstrap | null, cards: HomeCards): HomePass | null {
+  const boot = fresh && held ? withPassRoutes(fresh, held) : (fresh ?? held);
+  if (!boot) return null;
+  const { publicRoom, shareOwnCard, selfNodeId } = cards;
+  return homePass({ ...boot, memberHints: cardsForPass(collectMemberHints(boot), publicRoom, shareOwnCard, selfNodeId) });
 }
 
 /** A pass out of a backup as the seed every pass box of the game reads. */

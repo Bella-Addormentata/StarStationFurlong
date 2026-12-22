@@ -486,8 +486,8 @@ import {
 } from "./playerHome";
 import {
   backupInWords,
+  backupPass,
   backupProblem,
-  homePass,
   homeSeed,
   ownBackupInWords,
   readBackup,
@@ -5281,22 +5281,23 @@ async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
     const { boot } = await mintBootstrapLink();
     if (boot?.roomId === home.roomId) fresh = boot;
   }
-  if (!fresh && roomHostedHere(home.roomId)) {
-    const node = await fetchLocalFingerprint();
+  const node = await fetchLocalFingerprint();
+  if (!fresh && node && roomHostedHere(home.roomId)) {
     const key = held?.roomKeyB64 ?? getOrCreateRoomKeyB64(home.roomId);
-    const hint = node && getLocalNodeHint(node);
-    if (node) fresh = ownNodeRecord(home.roomId, key, node, hint);
+    const hint = getLocalNodeHint(node);
+    fresh = ownNodeRecord(home.roomId, key, node, hint);
     // That record is for a door, which everyone aboard reads, so it leaves our
     // contact card out. A backup is the player's own secret: the card goes in,
-    // to find this computer by once its addresses have changed, unless the
-    // room's Share Card is off or the room is known to be public.
-    if (fresh && hint) {
-      const publicRoom = roomPostureNow(home.roomId) === true;
-      fresh.memberHints = cardsForPass([hint], publicRoom, readShareCard(home.roomId), hint.irohNodeId);
-    }
+    // to find this computer by once its addresses have changed.
+    if (hint) fresh.memberHints = [hint];
   }
-  const boot = fresh && held ? withPassRoutes(fresh, held) : (fresh ?? held);
-  return boot && homePass(boot);
+  // …unless the room's Share Card is off now, or the room is known to be
+  // public: that goes for the pass on file too, which may be an older one.
+  return backupPass(fresh, held, {
+    publicRoom: roomPostureNow(home.roomId) === true,
+    shareOwnCard: readShareCard(home.roomId) && nodeSharesCard(node),
+    selfNodeId: node?.iroh_node_id ?? (localNodeCard ?? readNodeCard())?.nodeId,
+  });
 }
 
 /** 🔑 The player's backup (playerBackup.ts), and the home that is in it. */
