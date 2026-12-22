@@ -405,6 +405,7 @@ import {
   bindDoorPolicy,
   subscribeDoorPolicy,
   subscribeDoorPolicyRecords,
+  dockGatesIfCompleteIn,
   dockPortsIn,
   gateAccessIn,
   readAutoFerryGates,
@@ -417,6 +418,7 @@ import {
   writeDoorPolicy,
 } from "./doorPolicy";
 import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAsks";
+import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
@@ -499,6 +501,7 @@ import {
   moduleOverlapAt,
   atlasComponent,
   bindStationAtlasDoc,
+  noteGatesInAtlas,
   pushAtlasToDoc,
   subscribeSharedAtlas,
   seedAtlasDefaults,
@@ -2534,15 +2537,20 @@ const gateLink = createGateLink({
     const station = stationForRoom(roomId)?.name ?? readAtlas()[roomId]?.name ?? "The station";
     showHint(answerSays(ask.answer, gate, station), 8000);
   },
+  onRead: (roomId, doc) => {
+    const read = dockGatesIfCompleteIn(doc);
+    if (read) noteGatesInAtlas(roomId, read);
+  },
 });
 installGateLink(gateLink);
 
 /** 🛂 The asks for a gate of this room its owner was told of. */
 let asksTold: ReadonlySet<string> = new Set();
 /** 🛂 A ship asks to dock at a gate here: its owner is told once, wherever in
- *  the room they are, and answers at the gate's door panel. Run by the room's
- *  1 Hz watch, so one that asked while the owner was away is told as well,
- *  once the title has gone and a hint can be read. */
+ *  the room they are, and answers at the gate's door panel or on a station
+ *  helm's GATES page. Run by the room's 1 Hz watch, so one that asked while
+ *  the owner was away is told as well, once the title has gone and a hint can
+ *  be read. */
 function tellOwnerOfAsks(): void {
   if (document.body.classList.contains("pre-entry")) return;
   if (!yjsSync || !world?.dockingSystem?.isRoomOwner()) return;
@@ -2553,8 +2561,8 @@ function tellOwnerOfAsks(): void {
   const gate = readDoorPolicy(ask.doorId).gate;
   showHint(
     heard.fresh.length > 1
-      ? `${heard.fresh.length} ships ask to dock here. Answer at each gate's door panel.`
-      : `${ask.shipName} asks to dock at ${gate !== undefined ? `gate ${gate}` : "a gate here"}. Answer at its door panel.`,
+      ? `${heard.fresh.length} ships ask to dock here. Answer at each gate's door panel, or under GATES at the station's helm.`
+      : `${ask.shipName} asks to dock at ${gate !== undefined ? `gate ${gate}` : "a gate here"}. Answer at its door panel, or under GATES at the station's helm.`,
     8000,
   );
 }
@@ -5316,6 +5324,11 @@ async function farDockWrite(req: FarDockRequest): Promise<FarDockResult> {
   // The request's own room: a take-back can run after the player walked on.
   const roomId = req.nearRoomId || activeBootstrap?.roomId;
   if (!roomId) return { ok: false, reason: "no-address" };
+  // A module made here that nobody has entered yet has no doors to ask: its
+  // half is written as it is entered (transitTo's mirror).
+  if (req.kind === "dock" && mintedRoomIds.has(roomIdFromSeed(req.farAddress))) {
+    return { ok: false, reason: "unreachable", unclaimed: true };
+  }
   const address = await resolveOwnRoomAddress(roomId);
   if (!address) return { ok: false, reason: "no-address" };
   return writeFarDock(req, {
@@ -5841,6 +5854,12 @@ function wireAdapterTransit(): void {
   // 🚏🤖 …and so do the gate keeper's sessions to ferries.
   roomSessionDeps = farWriteDeps;
   world.dockingSystem?.onFarDockWrite(farDockWrite);
+  // 🛂 …and a gate BY PERMISSION that turns the door panel's DOCK away is
+  // asked for over the line to its room (docking.ts askForBerth). A gate of
+  // this captain's own clears the ship as it is asked.
+  world.dockingSystem?.onGateAsk(({ doorId, ship, ...room }) =>
+    askOverLine(gateLink, room, doorId, ship),
+  );
   // 🚏🛟 A5 "Rights": a running route lets a rider's keeper dock and undock
   // the route's own port toward the current stop, at the timetable's moments.
   world.dockingSystem?.onRouteDockRight((doorId, op, farRoomId) =>

@@ -172,7 +172,6 @@ import { MAX_CAPACITY, publishRoomOrder, type DepartureFerry, type DeparturesPub
 import type { DoorWall } from './doorLayoutDoc';
 import { dockPortFlagIn, type GateAccess } from './doorPolicy';
 import {
-  MAX_PAIRINGS,
   buildDoorPairing,
   buildDoorTombstone,
   readDoorFrom,
@@ -181,15 +180,12 @@ import {
   type DoorTombstone,
 } from './doorsDoc';
 import { applyFarDockRequest, berthAfterSettle } from './farDoorWrite';
-import { FURNITURE_DEFS } from './furniture';
-import { isFurnitureRecord } from './furnitureDoc';
+import { MAX_DOOR_ADDRESS_LEN, SHIP_MAP, ferryTimetableIn, roomOf, tankCapacityIn } from './ferryDoc';
 import {
   GUARD_BAND_MS,
   createRouteWalkCache,
   isRouteRunning,
-  liveDockFrom,
   routeFlightAt,
-  routeRulesFlight,
   type LiveDockAt,
   type RouteFlight,
   type RouteWalkCache,
@@ -223,8 +219,7 @@ import {
   type ShipRoute,
 } from './shipRoute';
 import { ROOM_SESSION_OPEN_MS } from './roomSession';
-import { TANK_CAPACITY, castOffHoldIn } from './shipDoc';
-import { roomIdFromSeed } from './stationAtlas';
+import { castOffHoldIn } from './shipDoc';
 import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -258,40 +253,7 @@ export const GATE_SETTLE_MS = 1_500;
 /** How long the node may take to acknowledge a write. */
 export const GATE_ACK_MS = 5_000;
 
-/** The longest door address the keeper reads. A pass is a few kilobytes
- *  (its member hints grow it), and door records are any peer's to write: a
- *  longer one names no room here, rather than costing a decode every tick. */
-export const MAX_DOOR_ADDRESS_LEN = 32_768;
-/** How many decoded addresses the keeper keeps: each tick reads the same
- *  records again, and a decode parses a URL, base64 and JSON. */
-const DECODED_ADDRESSES_KEPT = 256;
-
-/** The ship map's name in a room doc (shipDoc.ts). */
-const SHIP_MAP = 'ship';
-
 // ── What this room knows ─────────────────────────────────────────────────────
-
-const decodedAddresses = new Map<string, string>();
-
-/** The room a door record's address reaches ('' when it names none, or is
- *  longer than MAX_DOOR_ADDRESS_LEN), each address decoded once. */
-function roomOf(address: string | undefined): string {
-  if (typeof address !== 'string' || !address || address.length > MAX_DOOR_ADDRESS_LEN) return '';
-  const known = decodedAddresses.get(address);
-  if (known !== undefined) return known;
-  let roomId = '';
-  try {
-    roomId = roomIdFromSeed(address);
-  } catch {
-    roomId = '';
-  }
-  if (decodedAddresses.size >= DECODED_ADDRESSES_KEPT) {
-    const oldest = decodedAddresses.keys().next();
-    if (!oldest.done) decodedAddresses.delete(oldest.value);
-  }
-  decodedAddresses.set(address, roomId);
-  return roomId;
-}
 
 /** dockRules.holdsDockTo's test, with the address read as roomOf reads it:
  *  both rooms' door records are peer-written, and one whose address does not
@@ -518,51 +480,6 @@ export interface FerryLook {
   checkpoints: readonly RouteCheckpoint[];
 }
 
-/** Most furniture records tankCapacityIn visits in the ferry's room: the
- *  map is peer-written, and a flood of it must not make every tick of
- *  every session a long walk. Far above any module's furniture. */
-export const MAX_FURNITURE_SCANNED = 1_024;
-
-/** The ferry's tanks' capacity as its own room's doc has them: tanks ×
- *  TANK_CAPACITY, counted over that doc's furniture map as
- *  devices.shipFuelCapacity counts the live room's (a record that fails
- *  furnitureDoc's shape check is no tank), over at most
- *  MAX_FURNITURE_SCANNED records, and never more than a departures entry
- *  may carry (departuresDoc.MAX_CAPACITY). What its riders' timetable
- *  clamps to, whatever a board's copy says. Pure over the doc. */
-export function tankCapacityIn(doc: Y.Doc): number {
-  let tanks = 0;
-  let scanned = 0;
-  for (const value of doc.getMap('furniture').values()) {
-    if (++scanned > MAX_FURNITURE_SCANNED) break;
-    if (isFurnitureRecord(value) && FURNITURE_DEFS[value.kind]?.functions?.includes('fuelTank') === true) tanks++;
-  }
-  return Math.min(tanks * TANK_CAPACITY, MAX_CAPACITY);
-}
-
-/** Most keys ferryDoorsIn looks at in the ferry's doors map, junk included
- *  (as doorsDoc.readAllDoorsIfComplete bounds the bound room's): the map is
- *  peer-written, and a session reads it every tick. */
-export const MAX_FERRY_DOOR_KEYS = 4 * MAX_PAIRINGS;
-
-/** The ferry's door records, each read as doorsDoc.readDoorFrom reads one,
- *  or null when its room holds more valid records than a snapshot keeps
- *  (doorsDoc.MAX_PAIRINGS), or more keys of any kind than this looks at
- *  (MAX_FERRY_DOOR_KEYS): a dock left out could be the very one that holds
- *  the ferry. Pure over the doc. */
-function ferryDoorsIn(doc: Y.Doc): Map<string, DoorRecord> | null {
-  const out = new Map<string, DoorRecord>();
-  let scanned = 0;
-  for (const doorId of doc.getMap('doors').keys()) {
-    if (++scanned > MAX_FERRY_DOOR_KEYS) return null;
-    const rec = readDoorFrom(doc, doorId);
-    if (!rec) continue;
-    if (out.size >= MAX_PAIRINGS) return null;
-    out.set(doorId, rec);
-  }
-  return out;
-}
-
 function classify(rec: DoorRecord | undefined): DockPortState {
   try {
     return classifyDockPort(rec);
@@ -573,13 +490,13 @@ function classify(rec: DoorRecord | undefined): DockPortState {
 
 /**
  * Everything keeperStep needs, read from the FERRY's doc: its route and
- * checkpoints (shipRoute.routeIn), its live berth docks (each paired door
- * that is a dock or a guest berth: the timetable's live dock), its route
- * port. Every dock on a door other than the route's port is `stuck`: this
- * keeper may release none of them. Null when no route runs unpaused there,
- * or when its doors are more than a look reads (ferryDoorsIn): a dock left
- * out could be the one that holds the ferry, so the keeper takes no step.
- * Pure over the doc.
+ * checkpoints, its live berth docks (each paired door that is a dock or a
+ * guest berth: the timetable's live dock) and the flight they make
+ * (ferryDoc.ferryTimetableIn), its route port. Every dock on a door other
+ * than the route's port is `stuck`: this keeper may release none of them.
+ * Null when no route runs unpaused there, or when its doors are more than a
+ * look reads: a dock left out could be the one that holds the ferry, so the
+ * keeper takes no step. Pure over the doc.
  */
 export function ferryLook(o: {
   doc: Y.Doc;
@@ -592,21 +509,9 @@ export function ferryLook(o: {
   towing?: boolean;
   cache?: RouteWalkCache;
 }): FerryLook | null {
-  const { route, checkpoints } = routeIn(o.doc.getMap(SHIP_MAP), o.now);
-  if (!isRouteRunning(route)) return null;
-  const doors = ferryDoorsIn(o.doc);
-  if (!doors) return null;
-  const docks: Array<{ doorId: string; roomId: string; dockedAt: number }> = [];
-  for (const [doorId, rec] of doors) {
-    if (rec.paired !== true || !rec.connectedRoomAddress) continue;
-    if (rec.transient !== true && !isDockChain(rec.segments)) continue;
-    const roomId = roomOf(rec.connectedRoomAddress);
-    if (!roomId) continue;
-    const at = rec.dockedAt;
-    docks.push({ doorId, roomId, dockedAt: typeof at === 'number' && Number.isFinite(at) ? at : 0 });
-  }
-  const f = routeFlightAt(route, checkpoints, liveDockFrom(docks, o.sameStation, { routePort: route.shipPort }), o.now, o.capacity, o.cache);
-  if (!routeRulesFlight(f)) return null;
+  const read = ferryTimetableIn(o);
+  if (!read || read === 'unread') return null;
+  const { route, checkpoints, docks, flight: f } = read;
   const stop = route.stops[f.stopIndex];
   const next = route.stops[f.nextStopIndex];
   const portRec = readDoorFrom(o.doc, route.shipPort);
@@ -1121,7 +1026,7 @@ export async function stationDock(o: {
   }
 
   // 2. The ferry's side: the far-room decision a ship's DOCK uses.
-  const req: Extract<FarDockRequest, { kind: 'dock' }> = {
+  const req: Extract<FarDockRequest, { kind: 'dock' }> & { farDoor: string } = {
     kind: 'dock',
     nearRoomId: gate.near.roomId,
     ...(gateUndock !== undefined ? { replacesUndockedAt: gateUndock } : {}),
@@ -1135,7 +1040,7 @@ export async function stationDock(o: {
   const since = Y.encodeStateVector(doc);
   let applied: ReturnType<typeof applyFarDockRequest>;
   try {
-    applied = applyFarDockRequest(doc, req, gate.near);
+    applied = applyFarDockRequest(doc, req, gate.near, undefined, o.now());
   } catch (err) {
     console.warn('[gate] ferry-side dock threw:', err);
     takeBack();
