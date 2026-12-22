@@ -476,6 +476,17 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
       .toEqual({ ok: false, reason: 'occupied', gate: { doorId: 'east', gate: 1, ...farPlace } });
   });
 
+  it('looks at only so many doors of a flooded room, its ports first, and does not dock where it cannot tell', () => {
+    const doc = new Y.Doc();
+    doc.transact(() => { for (let i = 0; i < 3_000; i++) doc.getMap('doorLayout').set(`junk-${i}`, i); });
+    const at = (wall: 'x+' | 'x-') => dock(doc, { farPlace: { wall, lateral: 0 } }).result;
+    expect(at('x-')).toEqual({ ok: false, reason: 'gone' });
+    // Two doors behind all that, one of them with a port.
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(roomWith({ 'd:a': { wall: 'x+' }, 'd:b': { wall: 'x-', port: false } })));
+    expect(at('x+')).toMatchObject({ ok: true, gate: { doorId: 'd:a' } });
+    expect(at('x-')).toEqual({ ok: false, reason: 'gone' });
+  });
+
   it('takes no dock while the module itself is under way, by whichever door it is asked for', () => {
     // A flight's times count from this machine's clock.
     const now = Date.now();
@@ -1363,6 +1374,23 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
       expect(await sync.confirmOwnWrites(since, 2000)).toBe(true);
       await sync.stop();
     }
+  });
+
+  it('does not take a delete that was lost for made once something else got there', async () => {
+    const nodeDoc = stationDoc();
+    const node = { dropUpdates: true };
+    const sync = await connected(nodeDoc, node);
+    const since = Y.encodeStateVector(sync.doc);
+    sync.doc.getMap('doors').delete('d:bay');
+    expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+    node.dropUpdates = false;
+    sync.doc.getMap('dockAsks').set('a', 'asked');
+    expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+    expect(nodeDoc.getMap('dockAsks').has('a')).toBe(true);
+    expect(nodeDoc.getMap('doors').has('d:bay')).toBe(true);
+    Y.applyUpdate(nodeDoc, Y.encodeStateAsUpdate(sync.doc));
+    expect(await sync.confirmOwnWrites(since, 2000)).toBe(true);
+    await sync.stop();
   });
 
   it('asks again where the node was behind another player\'s change', async () => {

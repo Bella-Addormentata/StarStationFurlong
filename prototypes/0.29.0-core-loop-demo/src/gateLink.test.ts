@@ -237,6 +237,37 @@ describe('what the line reads of a room', () => {
     expect(access(far.docFor('hub'))).toBe('closed');
   });
 
+  it('waits while a change of ours is on its way, which the room may never get', async () => {
+    const named = (doc: Y.Doc, name: string): boolean => { doc.getMap('roomInfo').set('name', name); return true; };
+    link.want([room('hub')]);
+    await settle();
+    far.ackMs = 1_000;
+    // Another player's change comes in while ours is under way: both are told once ours is there.
+    const sent = link.write('hub', shut);
+    named(far.docFor('hub'), 'Hub');
+    expect(read).toEqual(['hub pass']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await sent).toBe(true);
+    expect(read).toEqual(['hub pass', 'hub closed']);
+
+    // Of two of ours the first gets there and the second does not: nothing is
+    // told of the copy that has both, and the room is read again.
+    const first = link.write('hub', (doc) => named(doc, 'Annex'));
+    await vi.advanceTimersByTimeAsync(500);
+    far.lost = true;
+    const second = link.write('hub', (doc) => { doc.getMap('doorPolicy').set('east', { adapter: true, gateAccess: 'pass' }); return true; });
+    far.lost = false;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await first).toBe(true);
+    named(far.docFor('hub'), 'Hub');
+    far.acks = false;
+    expect(read).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await second).toBe(false);
+    expect(read).toEqual(['hub pass', 'hub closed', 'hub closed']);
+    expect(far.calls).toEqual(['hub', 'hub']);
+  });
+
   it('comes before the listeners are, so what they read next has it', async () => {
     const heard: number[] = [];
     link.subscribe(() => heard.push(read.length));

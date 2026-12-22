@@ -295,9 +295,8 @@ export class YjsSync {
    * cannot reorder them) — they are in that reply iff the node applied them.
    * An earlier write that never got there counts too: a retry that finds its
    * change already made here adds nothing, and is no more done than the first.
-   * A write that only deletes makes no struct, and one that found all as it
-   * wanted it made nothing at all: the node has those once its reply also
-   * deletes all that this doc does (a SyncStep2 carries its whole delete set).
+   * A delete makes no struct, so the reply must also delete all that this doc
+   * does (a SyncStep2 carries its whole delete set).
    * A reply that lacks something is asked for again: another player's frame
    * can reach this doc before the node has applied it, and what was written
    * on top of it waits there until it has.
@@ -314,7 +313,7 @@ export class YjsSync {
     const from = this.#ackedTo;
     const clock = Y.getState(this.doc.store, me);
     const known = Y.decodeStateVector(since);
-    const deleted = clock > (known.get(me) ?? 0) ? null : Y.createDeleteSetFromStructStore(this.doc.store);
+    const deleted = Y.createDeleteSetFromStructStore(this.doc.store);
     if (from > 0) known.set(me, from);
     else known.delete(me);
     const probe = Y.encodeStateVector(known);
@@ -341,7 +340,7 @@ export class YjsSync {
         let mine = false;
         try {
           const { structs, ds } = Y.decodeUpdate(update);
-          mine = carriedTo(structs, me, from) >= clock && (!deleted || coversDeletes(ds, deleted));
+          mine = carriedTo(structs, me, from) >= clock && coversDeletes(ds, deleted);
         } catch {
           /* undecodable — not an ack */
         }

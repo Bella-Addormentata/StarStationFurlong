@@ -95,6 +95,8 @@ interface Line {
   writing: number;
   /** The session a write went unconfirmed on (lookAfresh). */
   doubted: RoomSession | null;
+  /** There is news to tell (onRead) once no write is on its way any more. */
+  untold: boolean;
   closed: boolean;
 }
 
@@ -148,15 +150,19 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     }
   };
 
-  const tellRead = (line: Line, doc: Y.Doc): void => {
-    try { deps.onRead?.(line.room.roomId, doc); } catch (e) { console.error('[gateLink] onRead threw:', e); }
+  const tellRead = (line: Line): void => {
+    line.untold = false;
+    if (!line.session) return;
+    try { deps.onRead?.(line.room.roomId, line.session.doc); } catch (e) { console.error('[gateLink] onRead threw:', e); }
   };
 
   const watch = (line: Line, doc: Y.Doc): (() => void) => {
     const heard = (_event: unknown, tr: Y.Transaction): void => {
       if (line.closed) return;
       readWaiting(line, doc);
-      if (!tr.local) tellRead(line, doc);
+      // The copy here has our own changes in it before the room does.
+      if (line.writing > 0) line.untold ||= !tr.local;
+      else if (!tr.local) tellRead(line);
       notify();
       settle(line);
     };
@@ -194,7 +200,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
         line.state = 'live';
         line.unwatch = watch(line, session.doc);
         readWaiting(line, session.doc);
-        tellRead(line, session.doc);
+        tellRead(line);
         void session.lost.then(() => {
           if (line.closed || line.session !== session) return;
           letGo(line);
@@ -216,7 +222,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
   const start = (room: GateRoom, wanted: boolean): Line => {
     const line: Line = {
       room, state: 'opening', called: Promise.resolve(), session: null, unwatch: null, retry: null, hangUp: null,
-      wanted, waiting: new Set(), writing: 0, doubted: null, closed: false,
+      wanted, waiting: new Set(), writing: 0, doubted: null, untold: false, closed: false,
     };
     lines.set(room.roomId, line);
     call(line);
@@ -230,6 +236,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       return await run();
     } finally {
       line.writing -= 1;
+      if (line.untold && line.writing === 0 && line.session !== line.doubted) tellRead(line);
       if (!line.closed) {
         settle(line);
         if (line.writing === 0) lookAfresh(line);
@@ -261,7 +268,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
         line.doubted = session;
         return false;
       }
-      tellRead(line, session.doc);
+      line.untold = true;
       return true;
     });
   };

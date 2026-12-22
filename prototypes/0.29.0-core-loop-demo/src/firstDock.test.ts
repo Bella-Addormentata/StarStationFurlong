@@ -341,6 +341,17 @@ describe('a station that has no gate to say', () => {
     expect(note()).toBe('Docked to Harbor on this side — it could not be told now; walking through completes it.');
   });
 
+  it('is not docked to where it would land on another module', async () => {
+    list.inTheWay = { roomId: 'lab', name: 'Lab' };
+    for (const answer of [{ reason: 'no-far-door' }, { reason: 'unreachable' }, { reason: 'unreachable', unclaimed: true }] as const) {
+      says({ ok: false, ...answer });
+      expect(await first()).toEqual({ ok: false, reason: 'overlap' });
+      expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+      expect(note()).toBe("Can't dock — Harbor would overlap Lab.");
+    }
+    expect(kinds()).toEqual(['dock', 'dock', 'dock']);
+  });
+
   it('is not docked to while it is under way itself', async () => {
     const now = Date.now();
     station.getMap('ship').set('flight', { status: 'in-flight', locationId: 'a', destinationId: 'b', departedAt: now - 1_000, etaAt: now + 600_000 });

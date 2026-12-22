@@ -3362,15 +3362,14 @@ export class DoorDockingPortSystem {
         ),
       )?.name ?? null;
     };
+    /** …and if there is one, says so at this port. */
+    const clashes = (): boolean => {
+      const other = overlaps();
+      if (other) this.setDockOp(doorId, { note: `Can't dock — ${name} would overlap ${other}.`, tone: "bad" }, roomId);
+      return !!other;
+    };
     // A gate the far room chooses is checked once it has.
-    const clash = chooses ? null : overlaps();
-    if (clash) {
-      this.setDockOp(doorId, {
-        note: `Can't dock — ${name} would overlap ${clash}.`,
-        tone: "bad",
-      });
-      return { ok: false, reason: "overlap" };
-    }
+    if (!chooses && clashes()) return { ok: false, reason: "overlap" };
     // 🚏 Keeper mode never docks one side alone: a station that cannot be
     // asked is no answer.
     if (keeper && (!this.farDockWriter || !farDoor)) {
@@ -3592,6 +3591,9 @@ export class DoorDockingPortSystem {
       }, roomId);
       return { ok: false, reason: "not-allowed" };
     }
+    // The far room named no gate, and wrote nothing: the module goes where a
+    // dock to an unknown door of it is drawn.
+    if (chooses && !far?.gate && clashes()) return { ok: false, reason: "overlap" };
     const next = redockRecord(port, dockedAt);
     writeDoorPairing(doorId, next.connectedRoomAddress, next);
     this.setDockOp(

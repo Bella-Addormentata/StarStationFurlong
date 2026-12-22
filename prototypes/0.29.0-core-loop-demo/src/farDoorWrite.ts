@@ -38,7 +38,7 @@ import {
 } from './doorPolicy';
 import { freeGateNumber, readAtlas, roomIdFromSeed, withSharedAtlasOf } from './stationAtlas';
 import { MIN_DOOR_GAP } from './doorLayout';
-import { doorExistsIn, doorPlaceIn, type DoorWall } from './doorLayoutDoc';
+import { doorExistsIn, doorPlaceIn, doorsIn, type DoorWall } from './doorLayoutDoc';
 import {
   farDockPatch, farUndockPatch, findFarDoor, holdsDockTo, type NearEnd,
 } from './dockRules';
@@ -109,9 +109,10 @@ export function applyFarDockRequest(
     ? doorAtPlace(doc, req.farPlace, req.farDoor)
     : req.farDoor ? undefined : gateForDock(doc, req, near, farRoomId, nowMs);
   if (gate === null) {
-    // A room that says where its doors stand has none at that wall. One with no
-    // doors yet gets its first as a player walks in (a one-sided dock).
-    const reason = req.farPlace && hasDoors(doc) ? 'gone' : 'no-far-door';
+    // A room that says where its doors stand has none at that wall (nor does
+    // one with more of them than are looked at). One with no doors yet gets its
+    // first as a player walks in (a one-sided dock).
+    const reason = req.farPlace && doorsIn(doc)?.length !== 0 ? 'gone' : 'no-far-door';
     return { result: { ok: false, reason }, wrote: false };
   }
   const farDoor = gate?.doorId ?? req.farDoor!;
@@ -204,13 +205,6 @@ export function gateForDock(
   return best?.port ?? null;
 }
 
-/** Does the room's layout hold a door? (Not the four of a room from before
- *  layouts: those are doors without a record.) */
-function hasDoors(doc: Y.Doc): boolean {
-  for (const doorId of doc.getMap('doorLayout').keys()) if (doorExistsIn(doc, doorId)) return true;
-  return false;
-}
-
 /**
  * ⚓ The door a DOCK aimed at a wall is for: the one that stands there, and
  * its port first when the wall holds more than one that close. The id it came
@@ -224,8 +218,7 @@ function doorAtPlace(doc: Y.Doc, at: { wall: DoorWall; lateral: number }, guess?
   const nearest = (doors: DockPortAt[]): DockPortAt | null =>
     doors.filter((d) => off(d) < MIN_DOOR_GAP).sort((a, b) => off(a) - off(b))[0] ?? null;
   const ports = dockPortsIn(doc);
-  const doors = [...doc.getMap('doorLayout').keys()].map((doorId) => ({ doorId, ...doorPlaceIn(doc, doorId) }));
-  const there = nearest(ports) ?? nearest(doors);
+  const there = nearest(ports) ?? nearest(doorsIn(doc) ?? []);
   if (there || !guess || !doorExistsIn(doc, guess) || doorPlaceIn(doc, guess)) return there;
   return { doorId: guess, ...ports.find((p) => p.doorId === guess), wall: at.wall, lateral: at.lateral };
 }
