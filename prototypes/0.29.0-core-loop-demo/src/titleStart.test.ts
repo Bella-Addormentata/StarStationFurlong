@@ -110,6 +110,8 @@ describe('the way home', () => {
     expect(step(up({ chiaOff: false, wallet: 'on', dialing: 2 }))).toEqual(['node done', 'dial busy', 'room wait']);
     expect(step(up({ linked: true }))).toEqual(['node done', 'dial done', 'room busy']);
     expect(step(up({ linked: true, arrived: true }))).toEqual(['node done', 'dial done', 'room done']);
+    // This computer has a copy from the last visit, and nobody else is on.
+    expect(step(up({ failed: 1, arrived: true }))).toEqual(['node done', 'room done']);
   });
 
   it('asks no other computer for a home this one keeps', () => {

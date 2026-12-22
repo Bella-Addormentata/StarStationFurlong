@@ -2876,19 +2876,10 @@ async function joinRoomAtEpoch(
 
   updateHUDP2P("CONNECTED", "#00e676");
 
-  // 🆕 #79 P4: remember this room so a returning boot resumes here. The home
-  // room reconnects from the LIVE local node (its loopback cert drifts across
-  // restarts), so persist ONLY non-home rooms; entering home clears the resume
-  // target. Stored as a base64 RoomBootstrap — the same shape a pass carries.
-  try {
-    if (boot.roomId === getDefaultRoomId()) {
-      localStorage.removeItem("ssf-last-room");
-    } else {
-      localStorage.setItem("ssf-last-room", btoa(JSON.stringify(boot)));
-    }
-  } catch {
-    /* privacy mode — resume is best-effort */
-  }
+  // 🆕 #79 P4: remember this room so a returning boot resumes here. 🏠 On the
+  // way home that is done once home is here (noteHomeReached): a player who
+  // closes the game before that was last in another room.
+  if (boot.roomId !== homeward?.roomId) rememberLastRoom(boot);
 
   // Seeding readout: our own node serves on 0.0.0.0 whenever it runs —
   // every player is part of the hosting fabric unless their connection
@@ -5063,6 +5054,22 @@ function storedLastRoom(): string | null {
   }
 }
 
+/** The room a returning boot resumes in from now on. The home room reconnects
+ *  from the LIVE local node (its loopback cert drifts across restarts), so
+ *  persist ONLY non-home rooms; entering home clears the resume target. Stored
+ *  as a base64 RoomBootstrap — the same shape a pass carries. */
+function rememberLastRoom(boot: RoomBootstrap): void {
+  try {
+    if (boot.roomId === getDefaultRoomId()) {
+      localStorage.removeItem("ssf-last-room");
+    } else {
+      localStorage.setItem("ssf-last-room", btoa(JSON.stringify(boot)));
+    }
+  } catch {
+    /* privacy mode — resume is best-effort */
+  }
+}
+
 /** The room a start takes a player to who presses nothing: where
  *  bootstrapNetworking goes with no pass and no way home. */
 function roomAhead(): string {
@@ -5115,7 +5122,7 @@ function mountReturningTitle(open: () => void): TitleStart | null {
 
 /** Leave what this page has joined, or is joining, and boot again by the rules
  *  as they stand now. `lastRoom` puts back the room the player was in before
- *  this start (null: none), which a join on the way home has overwritten. */
+ *  this start (null: none): home may have arrived as they chose the other. */
 async function startAfresh(lastRoom?: string | null): Promise<void> {
   if (welcomeRetryTimer !== null) window.clearTimeout(welcomeRetryTimer);
   welcomeRetryTimer = null;
@@ -5137,24 +5144,22 @@ async function startAfresh(lastRoom?: string | null): Promise<void> {
 }
 
 /** Home's own state is here, by whichever way the player came. On the way home
- *  that is the arrival: the title opens, and a player who came with a backup
- *  is no newcomer, so no start sends them to the welcome room any more. True
- *  while `sync` is the live session and holds the state. */
+ *  that is the arrival, and the title opens. Who got home, by the button or
+ *  with a backup, is no newcomer: no start sends them to the welcome room any
+ *  more. True while `sync` is the live session and holds the state. */
 function noteHomeReached(sync: YjsSync): boolean {
   const roomId = activeBootstrap?.roomId;
   if (yjsSync !== sync || !roomId || !welcomeStateHere(sync.doc.getMap("roomInfo"))) return false;
   const pub = getIdentityPub();
-  const loaded = goingHome(pub) && savedHome(pub)?.roomId === roomId;
-  if (loaded) {
+  const arrived = homeward?.roomId === roomId;
+  if (arrived || (goingHome(pub) && savedHome(pub)?.roomId === roomId)) {
     doneGoingHome(pub);
     clearWelcomePending(welcomeStore());
   }
-  if (loaded || homeward?.roomId === roomId) {
-    logToPhoneSystem(`🏠 You are home${homeward?.name ? `: ${homeward.name}` : ""}.`);
-  }
-  if (homeward?.roomId === roomId) {
+  if (arrived && activeBootstrap) {
     homeward = null;
     homeReachedThisPage = true;
+    rememberLastRoom(activeBootstrap);
     if (welcomeRetryTimer !== null) window.clearTimeout(welcomeRetryTimer);
     welcomeRetryTimer = null;
   }
@@ -12298,7 +12303,7 @@ function refreshContactsApp(): void {
   if (homeEl) {
     const home = homeNow();
     homeEl.textContent = home
-      ? `🏠 Your home is ${home.name || "in it"}. To change it, press WAKE UP HERE on a clone vat in another module of yours.`
+      ? `🏠 It leads to your home${home.name ? `, ${home.name}` : ""}. To change home, press WAKE UP HERE on a clone vat in another module of yours.`
       : "🏠 You have no home yet. Press WAKE UP HERE on a clone vat in the module you want to start in, then copy a backup.";
   }
 

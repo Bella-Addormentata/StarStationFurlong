@@ -81,10 +81,12 @@ export interface TitleView {
 }
 
 /** Where the search for home stands: the first run's own lines for the node
- *  and the dial, and one for the room, which here opens the station. */
+ *  and the dial, and one for the room, which here opens the station. No line
+ *  for the dial where this computer's own copy of home opened first. */
 export function homeSteps(f: FirstRunFacts, rooms: TitleRooms): StepLine[] {
   const home = rooms.home || 'your home';
-  const lines = firstRunSteps(f, home).filter((l) => l.key === 'node' || (l.key === 'dial' && !rooms.homeHere));
+  const asks = !rooms.homeHere && (f.linked || !f.arrived);
+  const lines = firstRunSteps(f, home).filter((l) => l.key === 'node' || (l.key === 'dial' && asks));
   if (f.arrived) lines.push({ key: 'room', mark: 'done', text: `${rooms.home || 'Your home'} is here.` });
   else if (rooms.homeHere && f.node === 'up') lines.push({ key: 'room', mark: 'busy', text: `Opening ${home}…` });
   else if (f.linked) lines.push({ key: 'room', mark: 'busy', text: `Asking it for ${home}…` });
@@ -175,7 +177,7 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
   wrap.style.cssText = 'display:flex; flex-direction:column; gap:12px; margin-top:24px; align-items:center;';
   const text = 'font-family:inherit; font-size:14px; line-height:1.45; color:#f0d090;';
   const heading = document.createElement('div');
-  heading.style.cssText = text;
+  heading.style.cssText = `${text} max-width:86vw; text-align:center;`;
   const said = document.createElement('span');
   said.setAttribute('role', 'status');
   const clock = document.createElement('span');
@@ -191,9 +193,16 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
   row.style.cssText = 'display:flex; flex-direction:column; gap:12px; align-items:center;';
   const note = document.createElement('div');
   note.setAttribute('role', 'status');
-  note.style.cssText = `${text} font-size:12px; max-width:380px; color:rgba(212,168,75,0.85); text-align:center;`;
+  note.style.cssText = `${text} font-size:12px; max-width:min(380px, 86vw); color:rgba(212,168,75,0.85); text-align:center;`;
   wrap.append(heading, row, note, steps);
   deps.host.appendChild(wrap);
+
+  /** Nothing holds the screen any more. It keeps the words it had, without
+   *  the buttons and the clock: the station can take a moment yet. */
+  const letGo = (): void => {
+    state = { ...state, mode: 'open' };
+    for (const el of [row, clock]) el.style.visibility = 'hidden';
+  };
 
   const pressed = (to: TitleButton['to']): void => {
     if (done || state.mode === 'open') return;
@@ -204,7 +213,7 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
       return;
     }
     if (to === 'ahead') deps.goAhead();
-    state = { ...state, mode: 'open' };
+    letGo();
     deps.open();
   };
 
@@ -212,8 +221,7 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
     const v = titleView(state, deps.rooms, deps.facts());
     if (clock.textContent !== v.clock) clock.textContent = v.clock;
     // The rest only when it changed: a screen reader is told of changes and
-    // not of every tick, and a button is not rebuilt under a finger. Nothing
-    // changes on a screen that is opening.
+    // not of every tick, and a button is not rebuilt under a finger.
     const now = JSON.stringify([v.heading, v.steps, v.buttons, v.note]);
     if (now === painted) return;
     painted = now;
@@ -249,7 +257,7 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
     }
     buttons.forEach((el, i) => {
       el.textContent = v.buttons[i].label;
-      el.style.cssText = v.buttons[i].strong ? TITLE_BUTTON : TITLE_BUTTON_QUIET;
+      el.style.cssText = `${v.buttons[i].strong ? TITLE_BUTTON : TITLE_BUTTON_QUIET} max-width:86vw;`;
     });
   }
 
@@ -260,14 +268,16 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
     if (e.movementX !== 0 || e.movementY !== 0) moved = true;
   };
   const look = (): void => {
-    if (done) return;
+    if (done || state.mode === 'open') return;
     const now = performance.now();
     const held = buttons.some((b) => (moved && b.matches(':hover')) || b.matches(':focus-visible'));
-    const was = state.mode;
-    state = titleTick(state, now - last, held, deps.facts().arrived);
+    const next = titleTick(state, now - last, held, deps.facts().arrived);
     last = now;
-    paint();
-    if (was !== 'open' && state.mode === 'open') deps.open();
+    if (next.mode !== 'open') state = next;
+    paint(); // the way home ends on "… is here"
+    if (next.mode !== 'open') return;
+    letGo();
+    deps.open();
   };
   const timer = window.setInterval(look, 250);
   // The window's Tab is the phone's toggle: here it goes round the buttons.
@@ -285,7 +295,7 @@ export function mountTitleStart(deps: TitleStartDeps): TitleStart {
   return {
     holds: () => !done && state.mode !== 'open',
     skip: () => {
-      if (state.mode === 'offer') state = { ...state, mode: 'open' };
+      if (state.mode === 'offer') letGo();
     },
     dispose: () => {
       done = true;
