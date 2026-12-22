@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { dockChain } from './adapter';
+import { CLEARED_MS, answerAskIn, askForGate } from './dockAsks';
 import { buildDoorPairing, buildDoorTombstone, readAllDoorsFrom, readDoorFrom } from './doorsDoc';
 import {
   applyFarDockRequest, berthAfterSettle, initFarDoorWrite, roomStateReady, underWriteDeadline, writeAndSettle, writeFarDock,
@@ -298,6 +299,44 @@ describe('applyFarDockRequest — DOCK', () => {
     const before = Y.encodeStateVector(doc);
     expect(dockAt(doc)).toEqual({ result: { ok: false, reason: 'closed' }, wrote: false });
     expect(Y.encodeStateVector(doc)).toEqual(before);
+  });
+
+  it('🛂 docks a ship at a gate by permission once its station cleared it there, for a day', () => {
+    const NOW = 1_800_000_000_000;
+    const gate = (gateAccess: string, over: Record<string, unknown> = {}) => {
+      const doc = new Y.Doc();
+      doc.getMap('doorLayout').set('d:bay', { id: 'd:bay', wall: 'y+', lateral: 0, placed: true });
+      doc.getMap('doorPolicy').set('d:bay', { passage: 'public', construction: 'owner', adapter: true, gate: 1, gateAccess, ...over });
+      return doc;
+    };
+    const ask = { doorId: 'd:bay', ship: SHIP, shipName: 'KITE', pub: 'pub-ada', captain: 'Ada' };
+    const dock = (doc: Y.Doc, now = NOW, from: NearEnd = near) => applyFarDockRequest(
+      doc,
+      { kind: 'dock', farAddress: seedFor(STATION), farDoor: 'd:bay', nearDoorId: from.doorId, dockedAt: 300, requesterPub: 'pub-ada' },
+      from,
+      undefined,
+      now,
+    );
+    const refused = (gateAccess: string) => ({ result: { ok: false, reason: 'not-allowed', gateAccess }, wrote: false });
+
+    const doc = gate('pass');
+    expect(dock(doc)).toEqual(refused('pass'));
+    askForGate(doc, ask, NOW);
+    expect(dock(doc)).toEqual(refused('pass'));
+    answerAskIn(doc, 'd:bay', SHIP, 'refused', NOW);
+    expect(dock(doc)).toEqual(refused('pass'));
+    answerAskIn(doc, 'd:bay', SHIP, 'cleared', NOW);
+    // Another ship its captain brings, or the same one a day late.
+    expect(dock(doc, NOW, { ...near, roomId: 'module-other', address: seedFor('module-other') })).toEqual(refused('pass'));
+    expect(dock(doc, NOW + CLEARED_MS)).toEqual(refused('pass'));
+    expect(dock(doc, NOW + CLEARED_MS - 1).wrote).toBe(true);
+    expect(readDoorFrom(doc, 'd:bay')?.paired).toBe(true);
+
+    // A gate closed, or kept for another ship, is shut to a cleared one too.
+    for (const shut of [gate('closed'), gate('reserved', { reservedFor: 'module-other' })]) {
+      askForGate(shut, ask, NOW, true);
+      expect(dock(shut).wrote).toBe(false);
+    }
   });
 
   it('refuses an occupied berth and a door that no longer exists — and writes nothing', () => {

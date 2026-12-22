@@ -399,6 +399,7 @@ import {
   bindDoorPolicy,
   subscribeDoorPolicy,
   subscribeDoorPolicyRecords,
+  dockPortsIn,
   gateAccessIn,
   readAutoFerryGates,
   readDockGates,
@@ -409,6 +410,9 @@ import {
   readDoorPolicy,
   writeDoorPolicy,
 } from "./doorPolicy";
+import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAsks";
+import { createGateLink, installGateLink } from "./gateLink";
+import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
 import {
   bindFloorPlan, subscribeFloorPlan, readRoomDims, endCupolaWalls, roomHalfExtents,
@@ -2523,6 +2527,47 @@ const gateKeeper = createGateKeeper({
   note: (doorId, text, tone) => world?.dockingSystem?.noteDockOp(doorId, text, tone),
 });
 
+/**
+ * 📡 The flight computer's DOCKING app looks at a station's gates itself, over
+ * a background session to each room that holds one (gateLink.ts). An ask that
+ * waits for its answer keeps its room on the line once the app is closed, so
+ * the pilot hears of it anywhere aboard.
+ */
+const gateLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => activeBootstrap?.roomId ?? "",
+  onAnswer: (ask, roomId) => {
+    if (!ask.answer) return;
+    const doc = gateLink.doc(roomId);
+    const gate = doc ? dockPortsIn(doc).find((port) => port.doorId === ask.doorId)?.gate : undefined;
+    const station = stationForRoom(roomId)?.name ?? readAtlas()[roomId]?.name ?? "The station";
+    showHint(answerSays(ask.answer, gate, station), 8000);
+  },
+});
+installGateLink(gateLink);
+
+/** 🛂 The asks for a gate of this room its owner was told of. */
+let asksTold: ReadonlySet<string> = new Set();
+/** 🛂 A ship asks to dock at a gate here: its owner is told once, wherever in
+ *  the room they are, and answers at the gate's door panel. Run by the room's
+ *  1 Hz watch, so one that asked while the owner was away is told as well,
+ *  once the title has gone and a hint can be read. */
+function tellOwnerOfAsks(): void {
+  if (document.body.classList.contains("pre-entry")) return;
+  if (!yjsSync || !world?.dockingSystem?.isRoomOwner()) return;
+  const heard = newAsks(readDockAsks().filter((a) => readDoorPolicy(a.doorId).gateAccess === "pass"), asksTold);
+  asksTold = heard.told;
+  const ask = heard.fresh[0];
+  if (!ask) return;
+  const gate = readDoorPolicy(ask.doorId).gate;
+  showHint(
+    heard.fresh.length > 1
+      ? `${heard.fresh.length} ships ask to dock here. Answer at each gate's door panel.`
+      : `${ask.shipName} asks to dock at ${gate !== undefined ? `gate ${gate}` : "a gate here"}. Answer at its door panel.`,
+    8000,
+  );
+}
+
 /** The one-module station whose welcome room IS this room, straight from
  *  the list (not stationForRoom, which a ship room resolves through its dock). */
 function ownStationOf(roomId: string): string | null {
@@ -3187,6 +3232,8 @@ async function joinRoomAtEpoch(
 
   // #67 D1/D1b: per-door policy + rights requests/grants ride the same doc.
   bindDoorPolicy(sync.doc);
+  // 🛂 …and so do the ships asking for a gate here, and the answers.
+  bindDockAsks(sync.doc);
 
   // 🪐 After the ship, trim and door records: the summary publishes the
   // first two at once, and whether this room is a ship (not one bolted into
@@ -3511,6 +3558,9 @@ async function joinRoomAtEpoch(
       world?.dockingSystem?.refreshPolicyUI();
       refreshExteriorView();
     });
+    // 🛂 A ship asked for a gate here, or the owner answered: an open door
+    // panel shows it.
+    subscribeDockAsks(() => world?.dockingSystem?.refreshPolicyUI());
     // ⚓🚦 A port fitted, removed or renumbered changes the station's gates; a
     // rights request or grant changes none, so it harvests nothing.
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
@@ -3782,6 +3832,7 @@ async function joinRoomAtEpoch(
   routeKeeper.reset();
   // 🚏🤖 …and the gate keeper hangs up on the last room's ferries.
   gateKeeper.reset();
+  gateLink.close(); // 📡 …and the last ship's flight computer on its gates
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -3802,6 +3853,7 @@ async function joinRoomAtEpoch(
     } catch (err) {
       console.warn("[gate] keeper tick failed:", err);
     }
+    tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
     // route fields) at a departure or an arrival. Publish when what this
@@ -4513,6 +4565,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   routeKeeper.reset();
   // 🚏🤖 The gate keeper's sessions to ferries end with the room too.
   gateKeeper.reset();
+  gateLink.close(); // 📡 …and the flight computer's to the gates it looks at
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
@@ -5551,7 +5604,7 @@ async function transitTo(
       (!depDock.isDock ||
         (existing?.paired === true && roomIdFromSeed(existing.connectedRoomAddress) === depRoomId) ||
         !yjsSync ||
-        gateAdmits(gateAccessIn(yjsSync.doc, arrivalDoorId, getIdentityPub() ?? undefined), depRoomId))
+        gateAdmits(gateAccessIn(yjsSync.doc, arrivalDoorId, getIdentityPub() ?? undefined, depRoomId), depRoomId))
     ) {
       // ⚓ ONE transaction for the pairing and, for a dock, its port: were the
       // pairing to land alone (a session cut between two updates), the port
@@ -5886,7 +5939,8 @@ function resolveOwnerLabel(owner: string): string {
  *
  *  Shareholder-extended (every caller of THIS predicate, as of #142):
  *    · room edit mode ......... setRoomEditPermission
- *    · docking + door policy .. dockingSystem.onOwnerCheck
+ *    · docking + door policy .. dockingSystem.onOwnerCheck (the ships that ask
+ *      for a gate too: tellOwnerOfAsks)
  *    · the room-NAME editor ... the roomInfo 'name' write
  *    · the exterior view ...... setExteriorOwnerCheck
  *    · the ship's helm ........ setHelmOwnerCheck (REFUEL / DEPART / arrival —

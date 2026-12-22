@@ -1,0 +1,230 @@
+/**
+ * 📡 A live look at a station's gates, from the ship (the flight computer's
+ * DOCKING app, helmCrtDocking.ts). What this game's station list says of a
+ * gate is as old as its last visit, so the app opens a background session to
+ * each room that holds one (roomSession.ts) and reads the gate itself: free
+ * or taken, who may dock, and the station's answer to this ship's ask
+ * (dockAsks.ts), which is written over the same session.
+ *
+ * `want` names the rooms to look at and hangs up on every other. An ask the
+ * station has not answered yet keeps its room on the line for WAIT_MS after
+ * the app closes, so the answer is told while the pilot walks about the ship
+ * (`onAnswer`). Joining another room hangs up on everything (`close`).
+ */
+
+import * as Y from 'yjs';
+import { askIn, type DockAsk } from './dockAsks';
+import { dockPortsIn } from './doorPolicy';
+import type { RoomSession } from './roomSession';
+
+/** A room that holds gates, and a pass this game holds for it. */
+export interface GateRoom {
+  roomId: string;
+  address: string;
+}
+
+export type GateLinkState = 'opening' | 'live' | 'failed';
+
+/** Most rooms looked at at once: a station's docks sit in one or two of its
+ *  modules, and each room is a session of its own. */
+export const MAX_GATE_ROOMS = 4;
+/** How long an unanswered ask keeps its room on the line, the app closed. */
+export const WAIT_MS = 30 * 60_000;
+/** How long after a call that failed the next one goes out. */
+export const RETRY_MS = 20_000;
+/** How long the room's node may take to acknowledge a write. */
+const ACK_MS = 6_000;
+/** What a gate is read from: a change in any of these is news. */
+const MAPS = ['doorPolicy', 'doorLayout', 'doors', 'doorGrants', 'dockAsks', 'roomInfo'] as const;
+
+export interface GateLinkDeps {
+  open: (address: string) => Promise<RoomSession | null>;
+  /** The ship's room: whose asks are waited on. */
+  ship: () => string;
+  /** The station answered an ask of this ship's. */
+  onAnswer?: (ask: DockAsk, roomId: string) => void;
+  now?: () => number;
+}
+
+export interface GateLink {
+  want(rooms: readonly GateRoom[]): void;
+  state(roomId: string): GateLinkState | null;
+  /** The room's live copy, or null while it is not on the line. */
+  doc(roomId: string): Y.Doc | null;
+  /** Change a room on the line. True once its node has the change. */
+  write(roomId: string, change: (doc: Y.Doc) => boolean): Promise<boolean>;
+  /** Call the rooms that did not answer again, now. */
+  retry(): void;
+  subscribe(listener: () => void): () => void;
+  close(): void;
+}
+
+interface Line {
+  room: GateRoom;
+  state: GateLinkState;
+  session: RoomSession | null;
+  unwatch: (() => void) | null;
+  retry: ReturnType<typeof setTimeout> | null;
+  hangUp: ReturnType<typeof setTimeout> | null;
+  wanted: boolean;
+  /** The gates here this ship asked for that have not answered yet. */
+  waiting: Set<string>;
+  closed: boolean;
+}
+
+export function createGateLink(deps: GateLinkDeps): GateLink {
+  const lines = new Map<string, Line>();
+  const listeners = new Set<() => void>();
+  const now = deps.now ?? (() => Date.now());
+
+  const notify = (): void => {
+    for (const l of [...listeners]) {
+      try { l(); } catch (e) { console.error('[gateLink] listener threw:', e); }
+    }
+  };
+
+  const drop = (line: Line): void => {
+    if (line.closed) return;
+    line.closed = true;
+    if (line.retry) clearTimeout(line.retry);
+    if (line.hangUp) clearTimeout(line.hangUp);
+    line.unwatch?.();
+    line.session?.close();
+    if (lines.get(line.room.roomId) === line) lines.delete(line.room.roomId);
+  };
+
+  /** Let go of a room nobody looks at, unless an ask there still waits. */
+  const settle = (line: Line): void => {
+    if (line.wanted || line.closed) return;
+    if (line.waiting.size === 0) {
+      drop(line);
+      return;
+    }
+    line.hangUp ??= setTimeout(() => drop(line), WAIT_MS);
+  };
+
+  /** This ship's asks as the room holds them now: the answers told once.
+   *  Each is read at its own gate, so no crowd of other ships' hides it. */
+  const readWaiting = (line: Line, doc: Y.Doc): void => {
+    const ship = deps.ship();
+    for (const doorId of new Set([...dockPortsIn(doc).map((p) => p.doorId), ...line.waiting])) {
+      const ask = askIn(doc, doorId, ship, now());
+      if (ask && ask.answer === undefined) {
+        line.waiting.add(doorId);
+        continue;
+      }
+      // Answered since; or taken back, or too old to count.
+      if (!line.waiting.delete(doorId) || !ask) continue;
+      try { deps.onAnswer?.(ask, line.room.roomId); } catch (e) { console.error('[gateLink] onAnswer threw:', e); }
+    }
+  };
+
+  const watch = (line: Line, doc: Y.Doc): (() => void) => {
+    const heard = (): void => {
+      if (line.closed) return;
+      readWaiting(line, doc);
+      notify();
+      settle(line);
+    };
+    const maps = MAPS.map((name) => doc.getMap(name));
+    for (const m of maps) m.observe(heard);
+    return () => { for (const m of maps) m.unobserve(heard); };
+  };
+
+  /** No answer from the room, or its link went away: call it again later. */
+  const noAnswer = (line: Line): void => {
+    line.state = 'failed';
+    line.retry = setTimeout(() => call(line), RETRY_MS);
+  };
+
+  const call = (line: Line): void => {
+    if (line.retry) clearTimeout(line.retry);
+    line.retry = null;
+    line.state = 'opening';
+    void deps.open(line.room.address).catch(() => null).then((session) => {
+      if (line.closed) {
+        session?.close();
+        return;
+      }
+      line.session = session;
+      if (session) {
+        line.state = 'live';
+        line.unwatch = watch(line, session.doc);
+        readWaiting(line, session.doc);
+        void session.lost.then(() => {
+          if (line.closed || line.session !== session) return;
+          line.unwatch?.();
+          line.unwatch = null;
+          line.session = null;
+          session.close();
+          noAnswer(line);
+          notify();
+        });
+      } else {
+        noAnswer(line);
+      }
+      notify();
+      settle(line);
+    });
+  };
+
+  return {
+    want(rooms) {
+      const next = new Map(rooms.filter((r) => r.roomId && r.address).slice(0, MAX_GATE_ROOMS).map((r) => [r.roomId, r]));
+      for (const line of [...lines.values()]) {
+        line.wanted = next.has(line.room.roomId);
+        if (line.wanted && line.hangUp) {
+          clearTimeout(line.hangUp);
+          line.hangUp = null;
+        }
+        settle(line);
+      }
+      for (const [roomId, room] of next) {
+        if (lines.has(roomId)) continue;
+        const line: Line = {
+          room, state: 'opening', session: null, unwatch: null, retry: null, hangUp: null, wanted: true, waiting: new Set(), closed: false,
+        };
+        lines.set(roomId, line);
+        call(line);
+      }
+    },
+    state: (roomId) => lines.get(roomId)?.state ?? null,
+    doc(roomId) {
+      const session = lines.get(roomId)?.session;
+      return session && !session.closed ? session.doc : null;
+    },
+    async write(roomId, change) {
+      const session = lines.get(roomId)?.session;
+      if (!session || session.closed) return false;
+      const since = Y.encodeStateVector(session.doc);
+      if (!change(session.doc)) return false;
+      return session.confirm(since, ACK_MS);
+    },
+    retry() {
+      for (const line of lines.values()) if (line.state === 'failed') call(line);
+      notify();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    close() {
+      for (const line of [...lines.values()]) drop(line);
+      notify();
+    },
+  };
+}
+
+// ── The one link of this game ────────────────────────────────────────────────
+
+let installed: GateLink | null = null;
+
+/** main.ts hands over the link it made (it knows how to call a room). Null
+ *  takes it back: the DOCKING app then goes by the station list alone. */
+export function installGateLink(link: GateLink | null): void {
+  installed = link;
+}
+
+export function helmGateLink(): GateLink | null {
+  return installed;
+}

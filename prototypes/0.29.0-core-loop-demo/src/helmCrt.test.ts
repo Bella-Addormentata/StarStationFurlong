@@ -91,10 +91,17 @@ describe('the cockpit (FLIGHT CONTROLS)', () => {
     const src = ['devices.ts', 'helmFreeFlight.ts', 'stationHelm.ts']
       .map((f) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8'))
       .join('\n');
-    for (const { sel } of COCKPIT_ACTIONS) {
+    // DOCKING presses the helm's own buttons too (helmCrtDocking.ts).
+    const docking = readFileSync(new URL('./helmCrtDocking.ts', import.meta.url), 'utf8').match(/#helm-[\w-]+/g) ?? [];
+    expect(docking.length).toBeGreaterThan(5);
+    for (const sel of [...COCKPIT_ACTIONS.map((a) => a.sel), ...docking]) {
       const id = /^#([\w-]+)$/.exec(sel)?.[1];
-      if (id) expect(src, sel).toContain(id);
+      const dock = /^\[data-helm-dock="(\w+)"\]$/.exec(sel)?.[1];
+      if (id) expect(new RegExp(`id(="| = ')${id}["']`).test(src), sel).toBe(true);
+      else if (dock) expect(src).toContain('data-helm-dock="${verb}"');
+      else expect(sel).toBe('[data-sk-tab="ship"]');
     }
+    for (const mark of ['data-helm-why="depart"', 'data-helm-why="free"', 'data-helm-note']) expect(src).toContain(mark);
     expect(src).toContain('data-sk-tab="ship"');
     for (const dir of TRIM_DIRS) expect(src, dir).toMatch(new RegExp(`data-sk-dir(="|=\\\\?")?${dir}|'${dir}'`));
   });
@@ -102,7 +109,7 @@ describe('the cockpit (FLIGHT CONTROLS)', () => {
 
 describe('the flight computer\'s tube', () => {
   it('has an icon for every app, with SETTINGS and the login off the rail', () => {
-    expect(HELM_CRT_APPS.filter((a) => a.rail !== false).map((a) => a.id)).toEqual(['flight', 'controls', 'phone', 'maps']);
+    expect(HELM_CRT_APPS.filter((a) => a.rail !== false).map((a) => a.id)).toEqual(['flight', 'controls', 'docking', 'phone', 'maps']);
     expect(HELM_CRT_APPS.filter((a) => a.rail === false).map((a) => a.id)).toEqual(['settings', 'login']);
     for (const a of HELM_CRT_APPS) expect(PIXEL_ICONS[a.icon], a.id).toBeDefined();
   });

@@ -24,7 +24,8 @@
  */
 
 import * as Y from 'yjs';
-import { LEGACY_ID_WALL, doorExistsIn, hasDoorLayout, isDoorLayoutRecord } from './doorLayoutDoc';
+import { LEGACY_ID_WALL, doorExistsIn, hasDoorLayout, isDoorLayoutRecord, normalizeWall, type DoorWall } from './doorLayoutDoc';
+import { clearedIn } from './dockAsks';
 
 export type PassageMode = 'public' | 'owner';
 export type ConstructionMode = 'owner' | 'request' | 'public';
@@ -64,8 +65,10 @@ export interface DoorPolicyRecord {
   autoFerry?: boolean;
 }
 
-/** ⚓🚦 open: any ship · pass: captains the owner granted at this door (the
- *  door panel's request/grant) · reserved: one named ship · closed: none. */
+/** ⚓🚦 open: any ship · pass: by permission, that is captains the owner
+ *  granted at this door (the door panel's request/grant) and 🛂 ships the
+ *  station cleared to dock here (dockAsks.ts) · reserved: one named ship ·
+ *  closed: none. */
 export type GateAccess = 'open' | 'pass' | 'reserved' | 'closed';
 export const GATE_ACCESS: readonly GateAccess[] = ['open', 'pass', 'reserved', 'closed'];
 const MAX_RESERVED_ID = 128;
@@ -302,14 +305,17 @@ export function readGateAccess(): Record<string, GateAccessRecord> {
 }
 
 /** ⚓🚦 One door's gate access in ANY doc (the far room's, during a DOCK),
- *  with whether `pub` holds the owner's grant at that door. */
+ *  with whether it lets this captain in (`granted`) where docking takes
+ *  permission: `pub` holds the owner's grant at that door, or 🛂 the station
+ *  cleared the ship whose room is `ship` to dock there (dockAsks.ts). */
 export function gateAccessIn(
-  doc: Y.Doc, doorId: string, pub?: string,
+  doc: Y.Doc, doorId: string, pub?: string, ship?: string, now: number = Date.now(),
 ): { access: GateAccess; reservedFor?: string; granted: boolean } {
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return { access: 'open', granted: false };
   const a: { access: GateAccess; reservedFor?: string } =
     accessRecord(sanitizePolicy(doc.getMap('doorPolicy').get(doorId))) ?? { access: 'open' };
-  const granted = !!pub && isGrantFor(doc.getMap('doorGrants').get(reqKey(doorId, pub)), doorId, pub);
+  const granted = (!!pub && isGrantFor(doc.getMap('doorGrants').get(reqKey(doorId, pub)), doorId, pub))
+    || (a.access === 'pass' && !!ship && clearedIn(doc, doorId, ship, now));
   return { ...a, granted };
 }
 
@@ -400,6 +406,33 @@ export function gatesInUseIn(doc: Y.Doc): GatesInUse {
     else unnumbered = true;
   }
   return { gates, complete, unnumbered };
+}
+
+/** ⚓🚦 One dock port of a room, as that room's own doc has it now. */
+export interface DockPortAt {
+  doorId: string;
+  gate?: number;
+  /** Its door's place on its wall, as the room's layout has it. */
+  wall?: DoorWall;
+  lateral?: number;
+}
+
+/** 🛂 The dock ports of ANY doc, in gate order (unnumbered ones last): what a
+ *  ship sees of a station's room it has on the line (gateLink.ts). */
+export function dockPortsIn(doc: Y.Doc): DockPortAt[] {
+  if ((doc as { isDestroyed?: boolean }).isDestroyed) return [];
+  const layout = doc.getMap('doorLayout');
+  return scanPorts(doc, doc.getMap('doorPolicy')).ports
+    .map(([doorId, p]) => {
+      const rec = layout.get(doorId);
+      const wall = isDoorLayoutRecord(rec) ? normalizeWall(rec.wall) : undefined;
+      return {
+        doorId,
+        ...(p.gate !== undefined ? { gate: p.gate } : {}),
+        ...(wall && isDoorLayoutRecord(rec) ? { wall, lateral: Math.round(rec.lateral) } : {}),
+      };
+    })
+    .sort((a, b) => (a.gate ?? MAX_GATE + 1) - (b.gate ?? MAX_GATE + 1) || (a.doorId < b.doorId ? -1 : 1));
 }
 
 /** ⚓🚦 What readGatesInUse read: the gates by door id, whether that is
