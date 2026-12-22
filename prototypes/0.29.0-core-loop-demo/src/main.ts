@@ -487,6 +487,8 @@ import {
   legacyOwnerMarker,
   ownerGateRefusal as ownerGateRefusalText,
 } from "./roomOwner";
+import { isDeedKey, isMadeRoomId, madeRoomId, plainRoomName, roomSalt } from "./roomDeed";
+import { DEED_MAP, beginDeed, deedIn, deedMender, deedOwnerIn, giveDeed, ownerKeyIn, plainOwnerKey } from "./roomDeedDoc";
 import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
 import { arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
 import {
@@ -739,6 +741,7 @@ import {
   recordOfferMade,
   dropOfferMade,
   settleDeedInDoc,
+  standByOffers,
   type TransferOffer,
 } from "./offers";
 // 🤝 Co-present settlement: the maker hands a deed over from a shared room when
@@ -1351,19 +1354,18 @@ function generateRoomKeyB64(): string {
   return toBase64Url(bytes);
 }
 
-function getOrCreateRoomKeyB64(roomId: string): string {
+function getOrCreateRoomKeyB64(roomId: string, fresh = generateRoomKeyB64()): string {
   const storageKey = `${ROOM_KEY_STORAGE_PREFIX}${roomId}`;
   try {
     const existing = localStorage.getItem(storageKey);
     if (existing) {
       return existing;
     }
-    const generated = generateRoomKeyB64();
-    localStorage.setItem(storageKey, generated);
-    return generated;
+    localStorage.setItem(storageKey, fresh);
   } catch {
-    return generateRoomKeyB64();
+    /* privacy mode: for this page alone */
   }
+  return fresh;
 }
 
 function getLocalNodeHint(
@@ -3279,7 +3281,7 @@ async function joinRoomAtEpoch(
   // join like players/roomInfo/chat (T0 seam) — gamesDoc attaches its
   // observer to the FRESH doc and re-notifies every subscriber (mounted game
   // UIs + the in-world board mirror in world.ts).
-  bindGamesDoc(sync.doc);
+  bindGamesDoc(sync.doc, boot.roomId);
 
   // 🎰 Bind the shared casino map (#69 G1/G2): chips + cage ledger + roulette
   // table state. Rebinds per join like games/furniture (T0 seam). The
@@ -4263,7 +4265,11 @@ async function joinRoomAtEpoch(
       // name. Legacy rooms hold 'Local-Clone' here — a marker that records the
       // ABSENCE of an owner and (since 🔒 #141) grants nothing.
       roomMap.set("owner", getPlayerId());
-      roomMap.set("name", boot.roomId || "Lobby");
+      roomMap.set("name", plainRoomName(boot.roomId) || "Lobby");
+      // 🔏 A new module is its maker's by its id, and this is the line that
+      // shows it. One from before that waits until its state is here, as it
+      // may have changed hands since: see syncDeedsLedgerFromCurrentRoom.
+      if (isMadeRoomId(boot.roomId)) beginDeed(sync.doc, boot.roomId, boot.roomKeyB64);
     });
     // 🪐 A ship's shared summary carries this name, and the roomInfo observer
     // that republishes it on a name change is only installed further down.
@@ -4535,21 +4541,46 @@ async function joinRoomAtEpoch(
     refreshShareCardToggle((window as unknown as { __ssfRoomId?: string }).__ssfRoomId);
   };
 
+  // 🔏 Whose the room is has changed, by its deed or by its plain line.
+  const ownerChanged = () => {
+    harvestStationAtlas();
+    // 📌 A new owner is a new notice-case author (#315).
+    refreshBoards();
+    // 🤝 A new owner's record leads the list and carries its addresses; a
+    // former owner's goes back to its id alone.
+    refreshPassHints();
+    refileHolderNode();
+  };
+  // …and what somebody took out of the deed, or wrote over that line, comes back.
+  const deedReady = () => yjsSync === sync && roomStateArrivedNow();
+  const mendDeed = deedMender(sync.doc, boot.roomId, deedReady);
+  const tendDeed = () => {
+    if (!deedReady()) return;
+    standByOffers(boot.roomId);
+    mendDeed();
+  };
+  for (const stateHere of [sync.whenServerSynced, sync.whenLinkedSynced]) {
+    void stateHere.then(() => {
+      if (yjsSync === sync) syncDeedsLedgerFromCurrentRoom();
+      tendDeed();
+    });
+  }
+  sync.doc.getMap(DEED_MAP).observe(() => {
+    updateRoomUI();
+    ownerChanged();
+    queueTreasuryRepaint();
+    tendDeed();
+  });
+
   roomMap.observe((_event) => {
     updateRoomUI();
     // 🪐 A ship's shared summary carries the room's name: one that syncs in
     // (or is changed) replaces the "SHIP" stand-in now, not at the heartbeat.
     if (_event.keysChanged.has("name")) publishPlanetSummary();
     // 🗺️ #192: the atlas carries the room's name and owner to the holotable.
-    if (_event.keysChanged.has("name") || _event.keysChanged.has("owner")) harvestStationAtlas();
-    // 📌 A new owner is a new notice-case author (#315).
-    if (_event.keysChanged.has("owner")) {
-      refreshBoards();
-      // 🤝 A new owner's record leads the list and carries its addresses; a
-      // former owner's goes back to its id alone.
-      refreshPassHints();
-      refileHolderNode();
-    }
+    if (_event.keysChanged.has("owner")) ownerChanged();
+    else if (_event.keysChanged.has("name")) harvestStationAtlas();
+    tendDeed();
     // 🏦 The treasury screen's funding verdict rests on WHO the room's owner
     // is, read live from this map and the players map — so an owner change
     // must repaint it, or a demoted binding keeps its badge until some
@@ -4586,6 +4617,7 @@ async function joinRoomAtEpoch(
     // 🏦 The owner's identity key lives in THIS map (players[owner].keyB64)
     // and can land after roomInfo — the OWNER UNKNOWN → OWNER-SIGNED flip.
     queueTreasuryRepaint();
+    tendDeed(); // the owner's key lies in here too
     // 🗺️ #192: the owner's display name rides into the atlas once their
     // entry lands or changes (only theirs: the rest of the roster is noise).
     const owner = sync.doc.getMap("roomInfo").get("owner");
@@ -6704,12 +6736,11 @@ function wireAdapterTransit(): void {
       parts?: ConnectorSegment[];
     },
   ): Promise<string | null> => {
-    const bytes = new Uint8Array(3);
-    crypto.getRandomValues(bytes);
-    const roomId = `module-${Array.from(bytes)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")}`;
-    const minted = await mintBootstrapLink(undefined, roomId);
+    // 🔏 Its id is worked out from the key of who makes it (roomDeed.ts): the
+    // module is theirs before anybody has been in it, and nobody else's.
+    const roomKey = generateRoomKeyB64();
+    const roomId = madeRoomId(getIdentityPub(), roomSalt(roomKey));
+    const minted = await mintBootstrapLink(undefined, roomId, roomKey);
     if (!minted.link) return null;
     mintedRoomIds.add(roomId);
     // 🛰️🚪 A module added from a BERTH is born with exactly ONE door — its way
@@ -6998,14 +7029,25 @@ function resolveOwnerLabel(owner: string): string {
  *  these rooms a verifiable owner again; until then the refusal is stated in
  *  the UI rather than left to read as a bug.
  *
+ *  🔏 A room with a signed deed (roomDeed.ts) has that verifiable owner: there
+ *  the deed decides in both halves of the split, and `roomInfo.owner` says no
+ *  more than what to call them.
+ *
  *  The predicate itself lives in roomOwner.ts so it can be unit-tested — this
  *  is a thin wrapper that supplies the live getters. */
 function isLocalPlayerRoomOwner(owner: string): boolean {
   return isRoomOwner(owner, {
     playerId: getPlayerId(),
+    identityPub: getIdentityPub(),
+    deedOwner: deedOwnerHere(),
     isVentureShareholder: isVentureShareholder(getIdentityPub()),
     ownerHasMyKey: (id) => playerKey(id) === getIdentityPub(),
   });
+}
+
+/** 🔏 Whose the room the player is in is by its signed deed (roomDeedDoc.ts). */
+function deedOwnerHere(): string | null | undefined {
+  return yjsSync ? deedOwnerIn(yjsSync.doc, yjsSync.roomId) : undefined;
 }
 
 /** The identity key a player id signed in with, from this room's `players`
@@ -7017,7 +7059,8 @@ function playerKey(id: string): string | undefined {
 /** The refusal text for an owner-gated action (roomOwner.ts), bound to this
  *  module's label resolver. */
 function ownerGateRefusal(owner: string, action: string): string {
-  return ownerGateRefusalText(owner, action, resolveOwnerLabel);
+  const unread = deedOwnerHere() !== null ? undefined : deedIn(yjsSync!.doc, yjsSync!.roomId) ? "newer" : "missing";
+  return ownerGateRefusalText(owner, action, resolveOwnerLabel, unread);
 }
 
 /**
@@ -7259,7 +7302,11 @@ function harvestStationAtlas(): void {
     ? (sync.doc.getMap("players").get(ownerId) as Partial<PlayerEntry> | undefined)
     : undefined;
   const ownerName = typeof ownerEntry?.name === "string" && ownerEntry.name ? ownerEntry.name : undefined;
-  const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;
+  const ownerKey = plainOwnerKey(sync.doc);
+  // 🔏 Where its deed says otherwise, somebody wrote over that line, and it is
+  // put right in a moment: until then the atlas keeps the owner it has.
+  const deedOwner = deedOwnerIn(sync.doc, roomId);
+  const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), builds: buildNewsHere(), doors,
     ...(gates ?? { gates: null }),
@@ -7267,7 +7314,7 @@ function harvestStationAtlas(): void {
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner
     // refuses it): left out, the owner would read as unread, keeping a
     // former owner for the card and for taking the module apart.
-    owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null,
+    ...(overwritten ? {} : { owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null }),
   });
   // Before the push below, whose write publishes the planet summary again.
   gatesReadIn = roomId;
@@ -9277,10 +9324,13 @@ function paintTreasuryBody(view: HTMLElement): void {
 let ventureDetailId = "";
 /** 🏠 Which deed detail is open ('' = none) — exclusive with ventureDetailId. */
 let deedDetailRoomId = "";
-/** Two-step hand-over guard: the recipient playerId armed by the first click;
- *  a second click on the SAME recipient executes. Any repaint keeps it — only
- *  back/open/select-change re-arm. */
-let deedHandoverArmed = "";
+/** The hand-over of a deed: who is picked in the list, the key of theirs that
+ *  CONFIRM shows once a first click armed it, and why nothing came of the last
+ *  try. Any repaint keeps it, or the list would fall back to its first player
+ *  right before a click lands — only back/open and another pick start over.
+ *  🔏 Anybody in the room can write over a player's key there, and the deed
+ *  goes to a key: another one than was shown gets nothing. */
+let deedHandover: { to: string; key?: string; note?: string } = { to: "" };
 /** 🩹 #142 two-step guard, same idiom as the hand-over above. Deregistering an
  *  office destroys the venture's ONLY authoritative cap table and cannot be
  *  undone, and the button is rendered for every visitor (the action is ungated
@@ -9379,6 +9429,7 @@ function currentRoomDeedIsMine(): boolean {
     {
       playerId: getPlayerId(),
       identityPub: getIdentityPub(),
+      deedOwner: deedOwnerHere(),
       ownerKeyB64: playerKey,
     },
   );
@@ -9403,6 +9454,13 @@ function syncDeedsLedgerFromCurrentRoom(): void {
   const mine = currentRoomDeedIsMine();
   const listed = myModule(getIdentityPub(), roomId, Date.now());
   const current = copyIsCurrent(yjsSync.doc, listed);
+  // 🔏 By its deed the module is nobody's that this game can tell: a newer one
+  // wrote on in it, or somebody took it out. That is not to say it is somebody
+  // else's. The first line of one that the player made, their key signs again.
+  if (deedOwnerHere() === null) {
+    if (current && listed?.is !== "gone" && roomStateArrivedNow()) beginDeed(yjsSync.doc, roomId, activeBootstrap?.roomKeyB64);
+    return;
+  }
   if (!current && mine !== (listed?.is !== "gone")) return;
   const by = current ? ownerWrite(yjsSync.doc) : listed?.by;
   if (!mine) {
@@ -9427,25 +9485,41 @@ function syncDeedsLedgerFromCurrentRoom(): void {
   upsertDeed(deed);
   const way = listed?.key ? {} : moduleWay(roomId);
   listModule({ ...moduleOf(deed), ...way, by });
+  // 🔏 One from before signed deeds gets its own, with the first line that only
+  // this player can sign. Not by a copy of the room that may be from before
+  // they gave it away.
+  if (current && roomStateArrivedNow()) beginDeed(yjsSync.doc, roomId, activeBootstrap?.roomKeyB64);
 }
 
-/** Rewrite `roomInfo.owner` to the recipient — the deed hand-over. Gated to
+/** The key in a player's entry in the room the player is in, if a deed can be
+ *  given to it. */
+function deedRecipientKey(playerId: string): string | undefined {
+  const entry = yjsSync?.doc.getMap("players").get(playerId) as
+    | Partial<PlayerEntry>
+    | undefined;
+  const key = entry?.keyB64;
+  return typeof key === "string" && isDeedKey(key) ? key : undefined;
+}
+
+/** The deed hand-over: a line on the room's signed deed that gives it to the
+ *  recipient's key (roomDeedDoc.ts), and `roomInfo.owner` to match. Gated to
  *  the room's RAW personal owner, refused at a venture's registered office
  *  (the charter holds that deed — sell shares instead), and the recipient
  *  must hold a KEYED players entry in THIS doc (they've been here; every
  *  owner surface resolves their pub through that entry). All the room's
  *  standing records — passes, policies, a venture property link —
- *  ride along; the new owner can change them. */
-function executeDeedHandover(toPlayerId: string): boolean {
+ *  ride along; the new owner can change them. `to`: the key the player was
+ *  shown, which has to be the recipient's still. */
+function executeDeedHandover(toPlayerId: string, to: string): boolean {
   if (!yjsSync || !activeBootstrap?.roomId) return false;
   if (!currentRoomDeedIsMine() || isOfficeHere()) return false;
   if (!toPlayerId || toPlayerId === getPlayerId()) return false;
-  const entry = yjsSync.doc.getMap("players").get(toPlayerId) as
-    | Partial<PlayerEntry>
-    | undefined;
-  if (!entry || typeof entry.keyB64 !== "string" || !entry.keyB64) return false;
-  const rm = yjsSync.doc.getMap("roomInfo");
-  yjsSync.doc.transact(() => rm.set("owner", toPlayerId));
+  if (deedRecipientKey(toPlayerId) !== to) return false;
+  const { doc, roomId } = yjsSync;
+  doc.transact(() => {
+    giveDeed(doc, roomId, to, activeBootstrap?.roomKeyB64);
+    doc.getMap("roomInfo").set("owner", toPlayerId);
+  });
   return true;
 }
 
@@ -9787,7 +9861,7 @@ function offersOutRows(
       return `<div style="display:flex; align-items:center; gap:4px; margin-top:4px; font-size:9px;">
       <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📤 ${what} ${to} · <span style="color:rgba(212,168,75,0.7);">${status}</span></span>
       ${live ? `<button type="button" data-venture-action="offer-recopy" data-nonce="${esc(offer.nonce)}" style="${pill}" title="copy again">📋</button>` : ""}
-      ${live && atAsset ? `<button type="button" data-venture-action="offer-revoke" data-nonce="${esc(offer.nonce)}" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" title="revoke">✗</button>` : ""}
+      ${atAsset && !mark ? `<button type="button" data-venture-action="offer-revoke" data-nonce="${esc(offer.nonce)}" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" title="revoke">✗</button>` : ""}
     </div>`;
     })
     .join("");
@@ -9808,6 +9882,11 @@ function renderVenturesApp(): void {
     view.addEventListener("change", (e) => {
       const sel = e.target as HTMLSelectElement | null;
       if (sel?.id === "offer-accept-as") offerAcceptAs = sel.value;
+      if (sel?.id === "deed-transfer-to") {
+        const { key, note } = deedHandover;
+        deedHandover = { to: sel.value };
+        if (key || note) renderVenturesApp(); // that was about the other one
+      }
     });
     view.addEventListener("click", (e) => {
       const el = (e.target as HTMLElement).closest<HTMLElement>(
@@ -9819,40 +9898,40 @@ function renderVenturesApp(): void {
       if (action === "open") {
         ventureDetailId = el.dataset.id ?? "";
         deedDetailRoomId = "";
-        deedHandoverArmed = "";
+        deedHandover = { to: "" };
         officeDetachArmed = false;
         offerCutNote = "";
       } else if (action === "back") {
         ventureDetailId = "";
         deedDetailRoomId = "";
-        deedHandoverArmed = "";
+        deedHandover = { to: "" };
         officeDetachArmed = false;
         offerCutNote = "";
       } else if (action === "deed-open") {
         deedDetailRoomId = el.dataset.id ?? "";
         ventureDetailId = "";
-        deedHandoverArmed = "";
+        deedHandover = { to: "" };
         officeDetachArmed = false;
         offerCutNote = "";
       } else if (action === "deed-transfer") {
-        const sel = document.getElementById(
-          "deed-transfer-to",
-        ) as HTMLSelectElement | null;
-        const toId = sel?.value ?? "";
-        if (!toId) return;
-        if (deedHandoverArmed !== toId) {
-          deedHandoverArmed = toId; // first click ARMS; the repaint shows CONFIRM
-        } else if (executeDeedHandover(toId)) {
-          deedHandoverArmed = "";
+        const { to, key: shown } = deedHandover;
+        const key = deedRecipientKey(to);
+        if (!key) {
+          deedHandover = {
+            to: "",
+            note: to ? "hand-over refused — recipient must have visited this room" : "Choose who gets it first.",
+          };
+        } else if (!shown) {
+          deedHandover = { to, key }; // first click ARMS; the repaint shows CONFIRM
+        } else if (executeDeedHandover(to, shown)) {
+          deedHandover = { to: "" };
           deedDetailRoomId = "";
           syncDeedsLedgerFromCurrentRoom(); // drops the deed we just handed over
         } else {
-          deedHandoverArmed = "";
-          const note = document.getElementById("deed-transfer-note");
-          if (note)
-            note.textContent =
-              "hand-over refused — recipient must have visited this room";
-          return; // keep the screen for correction
+          deedHandover = {
+            to,
+            note: "Nothing was handed over: this player's key in here is another one now. Ask them about it before you try again.",
+          };
         }
       } else if (action === "found") {
         offerCutNote = ""; // a fresh charter screen must not inherit offer feedback
@@ -10144,6 +10223,13 @@ function renderVenturesApp(): void {
     const dockedLinks = Object.keys(
       readAtlas()[deedDetail.roomId]?.doors ?? {},
     ).length;
+    // 🔏 roomDeed.ts, in words. From afar there is no room to look it up in.
+    const signedBy = deedOwnerHere();
+    const signed = signedBy === myPub
+      ? "🔏 The deed in this module is signed with your key. Nobody can take the module or give it away without it."
+      : signedBy === null
+        ? ownerGateRefusal("", "change")
+        : "The deed in this module is not signed yet. The game does that by itself once everything in here has loaded.";
 
     let transferBlock = "";
     if (here && currentRoomDeedIsMine()) {
@@ -10153,27 +10239,28 @@ function renderVenturesApp(): void {
         // Recipients: every KEYED players entry in this doc except me, on my
         // other computers too — they have been here, so their pub resolves on
         // every owner surface.
+        const { to, key: shown, note = "" } = deedHandover;
         const options: string[] = [];
-        let armedName = "";
+        let armed = "";
         yjsSync?.doc.getMap("players").forEach((raw, id) => {
+          const key = deedRecipientKey(id);
+          if (id === getPlayerId() || !key || key === myPub) return;
           const p = raw as Partial<PlayerEntry>;
-          if (id === getPlayerId() || typeof p.keyB64 !== "string" || !p.keyB64 || p.keyB64 === myPub)
-            return;
           const nm =
             typeof p.name === "string" && p.name ? p.name : "Unknown-Clone";
-          if (id === deedHandoverArmed) armedName = nm;
+          if (id === to && key === shown)
+            armed = `Hand this module to ${nm} (key ${contactFingerprint(key)})? Tap CONFIRM to sign the deed over.`;
           options.push(
-            `<option value="${esc(id)}"${id === deedHandoverArmed ? " selected" : ""}>${esc(nm)}</option>`,
+            `<option value="${esc(id)}"${id === to ? " selected" : ""}>${esc(nm)}</option>`,
           );
         });
-        const armed = !!deedHandoverArmed && !!armedName;
         transferBlock = options.length
           ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">HAND OVER THE DEED</div>
              <div style="display:flex; gap:4px; margin-top:4px;">
-               <select id="deed-transfer-to" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;">${options.join("")}</select>
+               <select id="deed-transfer-to" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;"><option value="">Choose who gets it</option>${options.join("")}</select>
                <button type="button" data-venture-action="deed-transfer" style="${pill}${armed ? " background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" : ""}">${armed ? "⚠ CONFIRM" : "🖋 HAND OVER"}</button>
              </div>
-             <div id="deed-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${armed ? `Hand this module to ${esc(armedName)}? Tap CONFIRM to sign the deed over.` : ""}</div>
+             <div id="deed-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(armed || note)}</div>
              <div style="font-size:9px; color:rgba(212,168,75,0.65);">The new owner takes the module as it stands — passes, door policies${ventureName ? ` and its 🚀 ${esc(ventureName)} link` : ""} ride along. You cannot take a deed back.</div>`
           : '<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">No one to hand the deed to yet — the recipient must visit this module once (their key signs into the room record).</div>';
       }
@@ -10245,8 +10332,9 @@ function renderVenturesApp(): void {
     view.innerHTML = `
       <button type="button" data-venture-action="back" style="${pill} margin-bottom:8px;">← REAL ESTATE</button>
       <div style="font-size:14px; font-weight:800; color:#f0c060;">🏠 ${esc(name)}</div>
-      <div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">DEED · module ${esc(deedDetail.roomId.slice(0, 10))}… · ${here ? "you are here" : "held from afar"}</div>
-      <div style="font-size:10px; margin-top:10px;">${ventureName ? `🚀 Assigned to <b>${esc(ventureName)}</b>${office ? ' <span style="color:rgba(212,168,75,0.7);">· registered office</span>' : ' <span style="color:rgba(212,168,75,0.7);">· venture property</span>'}` : "Held outright — sole personal owner."}</div>
+      <div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">DEED · ${esc(plainRoomName(deedDetail.roomId))} · ${here ? "you are here" : "held from afar"}</div>
+      ${here ? `<div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:4px;">${signed}</div>` : ""}
+      <div style="font-size:10px; margin-top:10px;">${ventureName ? `🚀 Assigned to <b>${esc(ventureName)}</b>${office ? ' <span style="color:rgba(212,168,75,0.7);">· registered office</span>' : ' <span style="color:rgba(212,168,75,0.7);">· venture property</span>'}` : here && signedBy === null ? "" : "Held outright — sole personal owner."}</div>
       ${dockedLinks > 0 ? `<div style="font-size:10px; margin-top:4px;">🚪 ${dockedLinks} docked link${dockedLinks === 1 ? "" : "s"}</div>` : ""}
       ${transferBlock}
       ${offerBlock}
@@ -10999,7 +11087,7 @@ function setupSpacePhoneOverlay() {
     if (id === "ventures") {
       ventureDetailId = "";
       deedDetailRoomId = "";
-      deedHandoverArmed = "";
+      deedHandover = { to: "" };
       offerAcceptAs = "";
       renderVenturesApp();
     }
@@ -12015,15 +12103,16 @@ function buildOutgoingBootstrap(
   parsedWtUrl: string,
   fingerprint: LocalFingerprint,
   roomIdOverride?: string,
+  newRoomKey?: string,
 ): RoomBootstrap {
   // roomIdOverride (T1 of #30): mint against a FRESH room on our own node
   // (PROVISION NEW MODULE) instead of the currently-joined room. The room key
-  // is minted+persisted per roomId, so re-provisioning the same id (never
-  // happens — ids are random) or later rejoining reuses the same key.
+  // is persisted per roomId, so later rejoining reuses it: `newRoomKey`, which
+  // that room's id was worked out from.
   const roomId =
     roomIdOverride ?? activeBootstrap?.roomId ?? getDefaultRoomId();
   const roomKeyB64 = roomIdOverride
-    ? getOrCreateRoomKeyB64(roomId)
+    ? getOrCreateRoomKeyB64(roomId, newRoomKey)
     : (activeBootstrap?.roomKeyB64 ?? getOrCreateRoomKeyB64(roomId));
 
   const localHint = getLocalNodeHint(fingerprint);
@@ -12089,6 +12178,7 @@ function passLink(boot: RoomBootstrap): string {
 async function mintBootstrapLink(
   rawAddress?: string,
   roomIdOverride?: string,
+  newRoomKey?: string,
 ): Promise<{
   link?: string;
   error?: string;
@@ -12126,7 +12216,7 @@ async function mintBootstrapLink(
     setNetworkRow("network-address-type", "AUTO (node hints)");
   }
 
-  const boot = buildOutgoingBootstrap(wtUrl, fingerprint, roomIdOverride);
+  const boot = buildOutgoingBootstrap(wtUrl, fingerprint, roomIdOverride, newRoomKey);
   return {
     link: passLink(boot),
     scope,
@@ -13642,10 +13732,12 @@ type RoomCategory = "mine" | "friend" | "visited" | "unreached";
 
 /** Owner of a room by roomId. The room you're CURRENTLY in reads from the live
  *  session doc; any other (saved-pass) room reads from its background prefetch
- *  doc (empty until it has synced). */
+ *  doc (empty until it has synced). `signed`: `ownerPub` is by the room's deed,
+ *  which counts and not `ownerId`. */
 function roomOwnerInfo(roomId: string): {
   ownerId?: string;
   ownerPub?: string;
+  signed?: boolean;
 } {
   const currentRoomId = (window as unknown as { __ssfRoomId?: string })
     .__ssfRoomId;
@@ -13657,14 +13749,12 @@ function roomOwnerInfo(roomId: string): {
     // peer-written `players` map. There is no honest entry to find — the
     // marker names no player — so any hit is planted, and a resolved pub is
     // exactly what lets a caller conclude the room is theirs. Callers still
-    // get `ownerId` for display; they just get no key to match against.
-    if (legacyOwnerMarker(ownerId)) return { ownerId };
-    const entry = doc.getMap("players").get(ownerId) as
-      | { keyB64?: string }
-      | undefined;
+    // get `ownerId` for display; they just get no key to match against
+    // (ownerKeyIn sees to it).
     return {
       ownerId,
-      ownerPub: typeof entry?.keyB64 === "string" ? entry.keyB64 : undefined,
+      ownerPub: ownerKeyIn(doc, roomId),
+      signed: deedOwnerIn(doc, roomId) !== undefined,
     };
   }
   return passRoomInfo(roomId);
@@ -13677,7 +13767,7 @@ function roomOwnerInfo(roomId: string): {
  *  🏘️ One that changed hands on another computer of theirs goes by the list of
  *  their modules, where the copy of it here is from before (theirsByList). */
 function categorizeRoom(roomId: string, friendPubs: Set<string>, mine: Set<string>): RoomCategory {
-  const { ownerId, ownerPub } = roomOwnerInfo(roomId);
+  const { ownerId, ownerPub, signed } = roomOwnerInfo(roomId);
   if (!ownerId) return mine.has(roomId) ? "mine" : "unreached";
   // 🔒 #141: the legacy 'Local-Clone' marker no longer files a room as MINE —
   // it filed every legacy room into every player's "mine" list at once. Those
@@ -13687,8 +13777,10 @@ function categorizeRoom(roomId: string, friendPubs: Set<string>, mine: Set<strin
   // resolving `ownerId` through the peer-written `players` map, so with the
   // marker as the key an attacker plants their own `keyB64` there and files
   // every legacy room as theirs. Same path as currentRoomDeedIsMine.
-  if (legacyOwnerMarker(ownerId)) return "visited";
-  const isMine = ownerId === getPlayerId() || (!!ownerPub && ownerPub === getIdentityPub());
+  if (!signed && legacyOwnerMarker(ownerId)) return "visited";
+  // 🔏 By its deed it is nobody's that this game can tell: the list knows.
+  if (signed && !ownerPub) return mine.has(roomId) ? "mine" : "visited";
+  const isMine = (!signed && ownerId === getPlayerId()) || (!!ownerPub && ownerPub === getIdentityPub());
   if (isMine !== mine.has(roomId)) {
     const doc = roomId === activeBootstrap?.roomId ? yjsSync?.doc : passDoc(roomId);
     const listed = doc && theirsByList(doc, myModule(getIdentityPub(), roomId, Date.now()));

@@ -34,7 +34,6 @@ import {
   listsThisComputer,
   needsRefile,
   noteRoomHeld,
-  ownerPubIn,
   readHolderHints,
   readHolders,
   resetRoomHoldersForTest,
@@ -202,18 +201,6 @@ describe('what a doc holds', () => {
     const other = new Y.Doc();
     other.getMap(HOLDER_NODES_MAP).set(ann.pub, signHolderNode(ROOM, hint(node('a')), NOW, ann));
     expect(roomStateIn(other)).toBe(false);
-  });
-
-  it('names the owner’s key through the players entry, never for the legacy marker', () => {
-    const doc = new Y.Doc();
-    expect(ownerPubIn(doc)).toBeUndefined();
-    doc.getMap('roomInfo').set('owner', 'player-1');
-    expect(ownerPubIn(doc)).toBeUndefined();
-    doc.getMap('players').set('player-1', { keyB64: ann.pub });
-    expect(ownerPubIn(doc)).toBe(ann.pub);
-    doc.getMap('players').set('Local-Clone', { keyB64: ben.pub });
-    doc.getMap('roomInfo').set('owner', 'Local-Clone');
-    expect(ownerPubIn(doc)).toBeUndefined();
   });
 });
 

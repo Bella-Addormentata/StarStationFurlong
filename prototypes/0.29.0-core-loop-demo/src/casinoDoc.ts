@@ -236,6 +236,7 @@ import {
   houseOfCommit, roomSignBytes,
 } from './computedHouse';
 import type { DelegationRec, FairSettingRec, RoomKind } from './computedHouse';
+import { deedOwnerIn } from './roomDeedDoc';
 import { legacyOwnerMarker } from './roomOwner';
 import { getPlayerId } from './identity';
 import { fastStrictCheck, fastStrictChecksOn, getIdentityPub, verifyIdentityStrict } from './keypair';
@@ -3747,11 +3748,14 @@ let houseDeedKey: string | null | undefined;
  *  merely arriving (undefined/null → a key) is no handover. */
 let deedChangedSeen = false;
 
-/** The room's deed holder's identity key, as this page pinned it: null when
- *  the room names no owner (or the legacy marker: nobody's), undefined while
- *  their key hasn't shown up. The marker is refused before any lookup
- *  (roomOwner.ts #141). */
+/** The room's deed holder's identity key: the one its signed deed names
+ *  (roomDeedDoc.ts), or in a room without a deed the owner's as this page
+ *  pinned it: null when the room names no owner (or the legacy marker:
+ *  nobody's), undefined while their key hasn't shown up. The marker is refused
+ *  before any lookup (roomOwner.ts #141). */
 function deedHolderKey(): string | null | undefined {
+  const signed = boundDoc ? deedOwnerIn(boundDoc, boundRoomId) : undefined;
+  if (signed !== undefined) return signed;
   const owner = boundDoc?.getMap('roomInfo').get('owner');
   if (typeof owner !== 'string' || legacyOwnerMarker(owner)) return null;
   return computedPinOf(owner);

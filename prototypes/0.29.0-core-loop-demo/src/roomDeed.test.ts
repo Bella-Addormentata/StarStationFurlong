@@ -1,0 +1,321 @@
+/**
+ * 🔏 The signed deed of a room (roomDeed.ts): whose it is by the lines that lie
+ * in it, which of them hold, and what counts where they say two things.
+ */
+import * as ed from '@noble/ed25519';
+import { sha256 } from '@noble/hashes/sha256';
+import { describe, expect, it, vi } from 'vitest';
+import { verifyIdentityStrict } from './keypair';
+import { offerSignBytes, type TransferOffer } from './offerBytes';
+import {
+  deedLineId, firstDeedLine, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, plainRoomName, readDeed, roomSalt, signDeedLine,
+  type Deed, type DeedDraft, type DeedLine,
+} from './roomDeed';
+
+const b64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64url');
+
+function player(name: string) {
+  const seed = sha256(new TextEncoder().encode(`ssf-deed-test|${name}`));
+  const pub = b64url(ed.getPublicKey(seed));
+  const sign = (bytes: Uint8Array): string => b64url(ed.sign(bytes, seed));
+  return { pub, sign, line: (draft: DeedDraft): DeedLine => signDeedLine(draft, sign) };
+}
+const ann = player('ann');
+const ben = player('ben');
+const cat = player('cat');
+type Player = typeof ann;
+
+const NOW = 1_800_000_000_000;
+const HOUR = 3_600_000;
+const ROOM_KEY = Buffer.alloc(32, 7).toString('base64url');
+const MADE = madeRoomId(ann.pub, roomSalt(ROOM_KEY));
+const OLD = 'module-a1b2c3';
+
+const first = (room = MADE, who = ann): DeedLine => who.line(firstDeedLine(room, who.pub, ROOM_KEY));
+const read = (lines: readonly unknown[], known?: readonly DeedLine[], plain?: string, room = MADE): Deed | null =>
+  readDeed(room, lines, { known, plain });
+/** The line after `lines`, as `who` writes it. */
+const next = (lines: readonly DeedLine[], who: Player, line: Pick<DeedDraft, 'k' | 'to' | 'offer' | 'nonce'>, now = NOW, room = MADE): DeedLine =>
+  who.line(nextDeedLine(read(lines, lines, undefined, room)!, line, now));
+function offer(maker: Player, over: Partial<TransferOffer> = {}, room = MADE): TransferOffer {
+  const unsigned = {
+    v: 1, kind: 'transfer-offer', asset: { kind: 'deed', roomId: room, roomName: 'Den' }, makerPub: maker.pub, makerName: 'Ann',
+    price: 0, issuedAt: NOW, expiresAt: NOW + 24 * HOUR, nonce: 'n1', ...over,
+  } as Omit<TransferOffer, 'sig'>;
+  return { ...unsigned, sig: maker.sign(offerSignBytes(unsigned)) };
+}
+
+describe('the id of a new room', () => {
+  it('is worked out from the key of who makes it and the key of the room, and never changes', () => {
+    // Rooms go by it for good: another way to work it out would leave them without an owner.
+    expect(roomSalt(ROOM_KEY)).toBe('StbHH-MEkrPjsbnxqZDmbg');
+    expect(madeRoomId('A'.repeat(43), 'salt')).toBe('module-nhlwiyr3ruxh3b5mtqejwkls3k');
+    expect(isMadeRoomId(MADE)).toBe(true);
+    expect(madeRoomId(ben.pub, roomSalt(ROOM_KEY))).not.toBe(MADE);
+    expect(madeRoomId(ann.pub, roomSalt(b64url(new Uint8Array(32))))).not.toBe(MADE);
+  });
+
+  it('is not taken for one from before, nor the other way round', () => {
+    for (const id of [OLD, 'module-abcdef', 'home-1', '', `${MADE}x`, MADE.toUpperCase()]) expect(isMadeRoomId(id)).toBe(false);
+  });
+
+  it('is too long for a name: the room goes by its beginning', () => {
+    expect(plainRoomName(MADE)).toBe(MADE.slice(0, 13));
+    expect(plainRoomName(OLD)).toBe(OLD);
+  });
+});
+
+describe('the first line', () => {
+  it('makes a new room its maker’s, and nobody else’s', () => {
+    expect(first().k).toBe('made');
+    expect(read([first()])).toMatchObject({ owner: ann.pub, since: 0 });
+    // Ben can't sign one that fits this id, in either way.
+    expect(firstDeedLine(MADE, ben.pub, ROOM_KEY).k).toBe('old');
+    expect(read([first(MADE, ben), ben.line({ v: 1, k: 'made', room: MADE, to: ben.pub, salt: roomSalt(ROOM_KEY) })])).toBeNull();
+    // Nor sign for Ann, or write over what she signed.
+    expect(read([ben.line(firstDeedLine(MADE, ann.pub, ROOM_KEY)), { ...first(), to: ben.pub }])).toBeNull();
+  });
+
+  it('is the same one on every computer of its owner’s', () => {
+    expect(first()).toEqual(first());
+    expect(first()).not.toHaveProperty('at');
+  });
+
+  it('is of another kind in a room from before deeds, where only the plain line can tell which one is right', () => {
+    const [anns, bens] = [first(OLD), first(OLD, ben)];
+    expect(anns.k).toBe('old');
+    expect(read([bens, anns], [], ann.pub, OLD)?.owner).toBe(ann.pub);
+    expect(read([anns, bens], [], ben.pub, OLD)?.owner).toBe(ben.pub);
+    expect(read([anns, bens], [anns], ben.pub, OLD)?.owner).toBe(ann.pub);
+  });
+
+  it('counts in its own room only', () => {
+    expect(read([first()], [], undefined, madeRoomId(ann.pub, 'other'))).toBeNull();
+    expect(read([first(OLD)], [], ann.pub, 'module-d4e5f6')).toBeNull();
+  });
+});
+
+describe('a room that changes hands', () => {
+  const gave = next([first()], ann, { k: 'gave', to: ben.pub });
+
+  it('is whose the last of its owners gave it to', () => {
+    expect(read([gave, first()])).toMatchObject({ owner: ben.pub, since: NOW });
+    const on = next([first(), gave], ben, { k: 'gave', to: cat.pub }, NOW + 5);
+    expect(read([on, gave, first()])).toMatchObject({ owner: cat.pub, since: NOW + 5, lines: [first(), gave, on] });
+    const back = next([first(), gave, on], cat, { k: 'gave', to: ann.pub }, NOW + 9);
+    expect(read([back, on, gave, first()])?.owner).toBe(ann.pub);
+  });
+
+  it('is not given by anybody else, nor by one who had it before', () => {
+    const deed = read([first()])!;
+    expect(read([first(), ben.line(nextDeedLine(deed, { k: 'gave', to: ben.pub }, NOW))])?.owner).toBe(ann.pub);
+    // Ann gives it a second time, once it is Ben's, as if it still were hers.
+    const twice = ann.line(nextDeedLine(read([first(), gave])!, { k: 'gave', to: cat.pub }, NOW + 5));
+    expect(read([first(), gave, twice])?.owner).toBe(ben.pub);
+  });
+
+  it('keeps nothing that was changed after it was signed', () => {
+    for (const changed of [{ ...gave, to: cat.pub }, { ...gave, at: NOW + 1 }, { ...gave, note: 'x' }, { ...gave, prev: undefined }]) {
+      expect(read([first(), changed])?.owner).toBe(ann.pub);
+    }
+  });
+
+  it('gives each line a time after the room came to its owner, though the clock is behind', () => {
+    const late = next([first(), gave], ben, { k: 'gave', to: cat.pub }, NOW - HOUR);
+    expect(late.at).toBe(NOW + 1);
+    expect(read([first(), gave, late])?.owner).toBe(cat.pub);
+    // One from before that, or without a time, is none of Ben's.
+    for (const at of [NOW, undefined]) expect(read([first(), gave, ben.line({ ...late, sig: undefined, at } as DeedDraft)])?.owner).toBe(ben.pub);
+  });
+
+  it('can be given on, whatever time the one before dated it', () => {
+    const dated = ann.line({ ...nextDeedLine(read([first()])!, { k: 'gave', to: ben.pub }, NOW), at: Number.MAX_SAFE_INTEGER });
+    const lines = [first(), dated];
+    expect(read(lines)?.owner).toBe(ben.pub);
+    for (const [who, to] of [[ben, cat], [cat, ann]]) {
+      lines.push(next(lines, who, { k: 'gave', to: to.pub }));
+      expect(read(lines)?.owner).toBe(to.pub);
+    }
+  });
+});
+
+describe('an offer that somebody takes', () => {
+  const take = (who: Player, taken: TransferOffer, now = NOW + HOUR, lines = [first()], room = MADE) =>
+    next(lines, who, { k: 'took', to: who.pub, offer: taken }, now, room);
+
+  it('makes the room theirs, by the owner’s signature on the offer and their own', () => {
+    expect(read([first(), take(ben, offer(ann))])).toMatchObject({ owner: ben.pub, since: NOW + HOUR });
+    expect(read([first(), take(ben, offer(ann, { toPub: ben.pub }))])?.owner).toBe(ben.pub);
+  });
+
+  it('does not where the offer is another one’s, over, for sale, or not the owner’s', () => {
+    const bad = [
+      take(ben, offer(ann, { toPub: cat.pub })),
+      take(ben, offer(ann), NOW + 25 * HOUR),
+      take(ben, offer(ann, { price: 5 })),
+      take(ben, offer(cat)),
+      take(ben, offer(ann, {}, OLD)),
+      take(ben, { ...offer(ann, { toPub: cat.pub }), toPub: ben.pub }),
+      take(ann, offer(ann)),
+      ann.line({ ...take(ben, offer(ann)) }),
+      next([first()], ben, { k: 'took', to: ben.pub }),
+      { ...take(ben, offer(ann)), offer: 5 },
+    ];
+    for (const line of bad) expect(read([first(), line])?.owner).toBe(ann.pub);
+  });
+
+  it('does not where the offer is from before the room came to who made it', () => {
+    // Ann made one, gave the room to Ben and got it back: the old offer is dead.
+    const lines = [first()];
+    lines.push(next(lines, ann, { k: 'gave', to: ben.pub }, NOW + 1));
+    lines.push(next(lines, ben, { k: 'gave', to: ann.pub }, NOW + 2));
+    expect(read([...lines, take(cat, offer(ann), NOW + HOUR, lines)])?.owner).toBe(ann.pub);
+    expect(read([...lines, take(cat, offer(ann, { issuedAt: NOW + 3 }), NOW + HOUR, lines)])?.owner).toBe(cat.pub);
+  });
+
+  it('is signed in a room from before deeds too, before its owner has signed the first line', () => {
+    const taken = offer(ann, {}, OLD);
+    const took = ben.line(nextDeedLine(offeredDeed(OLD, taken), { k: 'took', to: ben.pub, offer: taken }, NOW + HOUR));
+    expect(read([took], [], ben.pub, OLD)?.owner).toBe(ben.pub);
+    // Ann's computer, off meanwhile, signs hers: that is the line Ben's names.
+    expect(read([took, first(OLD)], [first(OLD)], ann.pub, OLD)?.owner).toBe(ben.pub);
+    // What Ben's game remembers of it is his line alone.
+    expect(read([], [took], undefined, OLD)?.owner).toBe(ben.pub);
+    // An offer that does not hold stands for nothing.
+    const late = ben.line(nextDeedLine(offeredDeed(OLD, taken), { k: 'took', to: ben.pub, offer: taken }, NOW + 25 * HOUR));
+    expect(read([late], [], ann.pub, OLD)).toBeNull();
+  });
+
+  it('is refused once its owner took the offer back, and any other one is not', () => {
+    const ends = next([first()], ann, { k: 'ends', to: ann.pub, nonce: 'n1' }, NOW + 1);
+    const deed = read([first(), ends])!;
+    expect(deed).toMatchObject({ owner: ann.pub, since: 0, ended: new Set(['n1']) });
+    expect(read([first(), ends, take(ben, offer(ann))], [first(), ends])?.owner).toBe(ann.pub);
+    // One that Cat took on a copy of the room without that line.
+    const other = take(cat, offer(ann, { nonce: 'n2' }));
+    expect(read([first(), ends, other], [first(), ends])?.owner).toBe(cat.pub);
+    // Nobody but Ann can end it.
+    const bens = ben.line(nextDeedLine(read([first()])!, { k: 'ends', to: ann.pub, nonce: 'n1' }, NOW + 1));
+    expect(read([first(), bens, take(ben, offer(ann))], [first()])?.owner).toBe(ben.pub);
+  });
+
+  it('taken by one and taken back by the other at a time is as each game heard of it first', () => {
+    const took = take(ben, offer(ann), NOW + 5);
+    const [before, after] = [NOW + 2, NOW + 8].map((at) => next([first()], ann, { k: 'ends', to: ann.pub, nonce: 'n1' }, at));
+    expect(read([first(), before, took], [first(), before])?.owner).toBe(ann.pub);
+    expect(read([first(), before, took], [first(), before], ben.pub)?.owner).toBe(ann.pub);
+    expect(read([first(), before, took], [first(), took])?.owner).toBe(ben.pub);
+    // A game that heard of neither goes by the plain line, then by which came first.
+    expect(read([first(), before, took], [], ben.pub)?.owner).toBe(ben.pub);
+    expect(read([first(), after, took], [], ann.pub)?.owner).toBe(ann.pub);
+    expect(read([first(), before, took])?.owner).toBe(ann.pub);
+    expect(read([first(), after, took])?.owner).toBe(ben.pub);
+  });
+});
+
+describe('a room given to two', () => {
+  const [bens, cats] = [ben, cat].map((to, i) => next([first()], ann, { k: 'gave', to: to.pub }, NOW + i));
+
+  it('stays with the one this game heard of first, whoever got it next from them', () => {
+    const on = next([first(), cats], cat, { k: 'gave', to: ann.pub }, NOW + 9);
+    expect(read([first(), bens, cats, on], [first(), bens], ann.pub)?.owner).toBe(ben.pub);
+    expect(read([first(), bens, cats, on], [first(), cats], ben.pub)?.owner).toBe(ann.pub);
+  });
+
+  it('is by the plain line for a game that heard of neither, then the earlier one’s', () => {
+    expect(read([first(), cats, bens], [], cat.pub)?.owner).toBe(cat.pub);
+    expect(read([first(), cats, bens], [], 'somebody')?.owner).toBe(ben.pub);
+  });
+});
+
+describe('what was signed once', () => {
+  it('holds in every later game', () => {
+    // Rooms go by these lines for good: another way to write one down, or to name
+    // it, would leave them without an owner.
+    const made = first();
+    const gave = next([made], ann, { k: 'gave', to: ben.pub });
+    const took = next([made, gave], cat, { k: 'took', to: cat.pub, offer: offer(ben, { issuedAt: NOW + 1 }) }, NOW + 2);
+    const ends = next([made, gave, took], cat, { k: 'ends', to: cat.pub, nonce: 'n2' }, NOW + 3);
+    expect([made, gave, took, ends, first(OLD)].map((line) => `${line.k} ${deedLineId(line)} ${line.sig}`)).toEqual([
+      'made INUshCY0bVwSna5UuV9nAaal79RQpJPuv2jhbta5PC4 Bu5NcxWg6120Ul6zNwwKp1sHtCCKIdv8YVtK2rKCqkmO_RgffDEs8Tjv7u968YvUCdNFRvXb5hJGyqzOrwroBQ',
+      'gave EeQsdBACXsdWTPhkndTSA_Mh-Of78cX-DaYYlpQROoo akQB0W_kPmPuxaZqRdSOjARaXi5-TiDskFj5B0LY0vMovqmNRu8eJn6lWBtdTKc9I939Exjbp3zlIFlQYQXDAg',
+      'took zaEV9VBBtoTKHYIsT60toCdRvTPOj-MFBGAtn3CE6io 7N78H91G4DNHcoZjfP-3a2V296gd5WySVNTxb5sBYZ4G1XXW7J1GeYVQ0OrLljicbcNoh9kd3IcKSgaxM4fUCQ',
+      'ends HN7PsPoyA_7PRBCF5LusbZN1vlu6qLiY224hmjjgl34 KLp7kFrI04Mt9kt9zLtRrM1MR_o7c_QoPXstcTwcND9q_P2kVi2JJbkXt6kSVQ7835_7JZBemKpLx5LY1QB-Dw',
+      'old xORdLOJsW09qnze0lnDFK3vTZpiXCeJG1qsZ0Z6QIX4 a7S8M7dV2f-2njaa3x36YUH1_VIMs2J-tr76_iJfwiBRwQ0NgKzJcETIGfuMcccOyJL3APGH3p4RB96ceZKjAg',
+    ]);
+  });
+});
+
+describe('what a later game may write', () => {
+  const nft = ann.line({ ...nextDeedLine(read([first()])!, { k: 'nft', to: ann.pub }, NOW), launcher: 'nft1abc' } as DeedDraft);
+
+  it('leaves the room nobody’s that this one can tell, and stays as it is', () => {
+    expect(read([first(), nft])).toMatchObject({ owner: null, lines: [first(), nft] });
+    const over = ann.line(nextDeedLine({ ...read([first(), nft])!, owner: ann.pub }, { k: 'gave', to: ben.pub }, NOW + 5));
+    expect(read([first(), nft, over])?.owner).toBeNull();
+  });
+
+  it('only by who has the room', () => {
+    expect(read([first(), ben.line({ ...nft, sig: undefined } as unknown as DeedDraft)])?.owner).toBe(ann.pub);
+  });
+
+  it('can add to the lines this one knows', () => {
+    const more = ann.line({ ...nextDeedLine(read([first()])!, { k: 'gave', to: ben.pub }, NOW), memo: { for: 'you' } } as DeedDraft);
+    expect(read([first(), more])).toMatchObject({ owner: ben.pub, lines: [first(), more] });
+  });
+});
+
+describe('a room somebody filled with lines', () => {
+  it('reads past what is none', () => {
+    const junk = [null, 5, 'x', {}, [], { ...first(), sig: 'short' }, { ...first(), to: 'me' }];
+    expect(read([...junk, first()])?.owner).toBe(ann.pub);
+    expect(read(junk)).toBeNull();
+    // Whoever signed it: of another version, or without an end.
+    const draft = firstDeedLine(MADE, ann.pub, ROOM_KEY);
+    for (const signed of [{ ...draft, v: 2 }, { ...draft, more: 'x'.repeat(5_000) }]) expect(read([ann.line(signed as DeedDraft)])).toBeNull();
+  });
+
+  it('checks a line once, however many times it was signed', () => {
+    // An owner's changed game can sign one line in many ways; each further one
+    // must not double the work.
+    let looks = 0;
+    const verify = (): boolean => {
+      if (++looks > 100) throw new Error('goes through the same lines again and again');
+      return true;
+    };
+    const lines: DeedLine[] = [first()];
+    let deed = readDeed(MADE, lines, { verify })!;
+    for (let i = 1; i <= 12; i++) {
+      const draft = nextDeedLine(deed, { k: 'gave', to: i % 2 ? ben.pub : ann.pub }, NOW + i);
+      const signed = ['A', 'B', 'C', 'D'].map((c) => ({ ...draft, sig: c.repeat(86) }));
+      lines.push(...signed);
+      deed = { ...deed, head: deedLineId(signed[0]), since: NOW + i };
+    }
+    looks = 0;
+    expect(readDeed(MADE, lines, { verify })).toMatchObject({ owner: ann.pub, since: NOW + 12 });
+  });
+
+  it('finds the owner’s behind any number of them, and looks at the signatures of those alone that could count', () => {
+    const verify = vi.fn(verifyIdentityStrict);
+    const { head } = read([first()])!;
+    const gave = next([first()], ann, { k: 'gave', to: ben.pub });
+    const junk = (n: number, prev: (i: number) => string | undefined): DeedLine[] => Array.from({ length: n }, (_, i) => (
+      { v: 1, k: 'gave', room: MADE, to: cat.pub, prev: prev(i), at: i + 1, sig: 'A'.repeat(86) }
+    ));
+    const elsewhere = [...junk(3_000, (i) => `${i}`.padStart(43, 'A')), ...junk(500, () => undefined)];
+    expect(readDeed(MADE, [...elsewhere, first(), gave], { verify })?.owner).toBe(ben.pub);
+    expect(verify.mock.calls.length).toBe(2);
+    expect(readDeed(MADE, [...junk(100, () => head), first(), gave], { verify })?.owner).toBe(ben.pub);
+  });
+
+  it('reads one that changed hands any number of times', () => {
+    const lines: DeedLine[] = [first()];
+    let deed: Deed = read(lines)!;
+    for (let i = 1; i <= 4_000; i++) {
+      const draft = nextDeedLine(deed, { k: 'gave', to: i % 2 ? ben.pub : ann.pub }, NOW + i);
+      lines.push({ ...draft, sig: 'A'.repeat(86) });
+      deed = { ...deed, head: deedLineId(draft), since: NOW + i };
+    }
+    expect(readDeed(MADE, lines, { verify: () => true })).toMatchObject({ owner: ann.pub, since: NOW + 4_000 });
+  });
+});

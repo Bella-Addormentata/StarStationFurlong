@@ -21,6 +21,7 @@
 import * as Y from 'yjs';
 import { getIdentityPub, signIdentity, verifyIdentity } from './keypair';
 import { offerSignBytes } from './offerBytes';
+import { deedIn, deedOfferTime, endDeedOffer, giveDeed, ownerKeyIn, takeDeed } from './roomDeedDoc';
 import type { OfferAsset, TransferOffer } from './offerBytes';
 import { leaveDeedOffer } from './computedFairOnly';
 import {
@@ -84,6 +85,7 @@ export function makeOffer(
   recipient: OfferRecipient,
   opts?: { price?: number; ttlMs?: number },
 ): TransferOffer {
+  const issuedAt = asset.kind === 'deed' ? deedOfferTime(asset.roomId, Date.now()) : Date.now();
   const unsigned: Omit<TransferOffer, 'sig'> = {
     v: 1,
     kind: 'transfer-offer',
@@ -94,8 +96,8 @@ export function makeOffer(
     toVentureId: recipient.toVentureId,
     toVentureName: recipient.toVentureName,
     price: opts?.price ?? 0,
-    issuedAt: Date.now(),
-    expiresAt: Date.now() + (opts?.ttlMs ?? OFFER_DEFAULT_TTL_MS),
+    issuedAt,
+    expiresAt: issuedAt + (opts?.ttlMs ?? OFFER_DEFAULT_TTL_MS),
     nonce: mintNonce(),
   };
   return { ...unsigned, sig: signIdentity(offerSignBytes(unsigned)) };
@@ -215,6 +217,7 @@ function writeMark(nonce: string, mark: OfferMark): void {
  *  every write. (UI gates to the maker; dev-phase LWW as everywhere.) */
 export function revokeOffer(offer: TransferOffer, myName: string): boolean {
   if (!docAlive()) return false;
+  if (offer.asset.kind === 'deed') endDeedOffer(boundDoc!, offer.asset.roomId, offer.nonce); // 🔏 no game takes it after that
   writeMark(offer.nonce, {
     status: 'revoked', byPub: getIdentityPub(), byName: myName,
     at: Date.now(), exp: offer.expiresAt, kind: offer.asset.kind,
@@ -251,6 +254,14 @@ function checkCommon(o: TransferOffer, myPub: string): string | null {
   return null;
 }
 
+/** Why the room of a deed offer is not the maker's to give any more, or null. */
+function deedMoved(doc: Y.Doc, o: TransferOffer): string | null {
+  const roomId = o.asset.kind === 'deed' ? o.asset.roomId : '';
+  const deed = deedIn(doc, roomId);
+  if (deed?.ended.has(o.nonce)) return 'The maker revoked this offer.';
+  return ownerKeyIn(doc, roomId) === o.makerPub && o.issuedAt > (deed?.since ?? 0) ? null : 'The deed has changed hands since this offer was made.';
+}
+
 /** 🔒 What the casino does as a deed is redeemed on this page, inside the
  *  redemption's transaction (computedTable registers adoptFairOnlyGames: the
  *  maker's FAIR ONLY games move to the redeemer's key with the deed, design
@@ -258,6 +269,38 @@ function checkCommon(o: TransferOffer, myPub: string): string | null {
 let deedRedeemed: ((o: TransferOffer) => void) | null = null;
 export function setDeedRedeemed(fn: ((o: TransferOffer) => void) | null): void {
   deedRedeemed = fn;
+}
+
+/** 🔏 The player's own games stand by their offers. One that somebody took with
+ *  a game from before signed deeds left a mark here and no line on the deed, so
+ *  the room still counts as the player's: their signature gives it now. Not once
+ *  the offer has run out: anybody can write a mark, and any time on it.
+ *
+ *  A changed game can still take one that ran out, by saying that it was earlier.
+ *  So a month later the offer is ended for good. Not at once: somebody may have
+ *  taken it in time, and their computer has not met this one since. */
+export function standByOffers(roomId: string): void {
+  if (!docAlive()) return;
+  for (const { offer } of offersMade()) {
+    if (offer.asset.kind !== 'deed' || offer.asset.roomId !== roomId || offer.makerPub !== getIdentityPub()) continue;
+    if (!deedIn(boundDoc!, roomId)) continue;
+    const moved = deedMoved(boundDoc!, offer) !== null;
+    if (Date.now() >= offer.expiresAt) {
+      if (Date.now() < offer.expiresAt + MARK_GC_GRACE_MS) continue;
+      if (!moved) endDeedOffer(boundDoc!, roomId, offer.nonce);
+      dropOfferMade(offer.nonce);
+      continue;
+    }
+    const mark = nonceMark(offer.nonce);
+    if (moved || mark?.status !== 'redeemed' || (offer.toPub ?? mark.byPub) !== mark.byPub) continue;
+    boundDoc!.transact(() => {
+      giveDeed(boundDoc!, roomId, mark.byPub);
+      // The plain owner as well, as with every hand-over: the list of the player's
+      // modules goes by the last change of that (ownerWrites.ts).
+      const room = boundDoc!.getMap('roomInfo');
+      room.set('owner', room.get('owner'));
+    });
+  }
 }
 
 /** Redeem a DEED offer — standing in the offered module. Verifies the maker
@@ -273,14 +316,14 @@ export function redeemDeedOffer(o: TransferOffer, ctx: DeedRedeemCtx): RedeemRes
   if (common) return { ok: false, error: common };
   if (isOfficeHere()) return { ok: false, error: 'A registered office cannot change hands — the Charter holds its deed.' };
 
-  // Owner-match: the current owner's players entry must carry the maker's key
-  // (the "coin not yet spent" check — a hand-over since issuance kills the
-  // offer; legacy unkeyed rooms fail here by design: no provable maker).
+  // Owner-match: the room must be the maker's still, by its signed deed or in
+  // an older room by the key in the owner's players entry (the "coin not yet
+  // spent" check — a hand-over since issuance kills the offer; legacy unkeyed
+  // rooms fail here by design: no provable maker).
   const ownerId = boundDoc!.getMap('roomInfo').get('owner') as string | undefined;
   if (typeof ownerId !== 'string' || !ownerId) return { ok: false, error: 'No owner recorded here yet.' };
-  const ownerEntry = boundDoc!.getMap('players').get(ownerId) as { keyB64?: string } | undefined;
-  if (ownerEntry?.keyB64 !== o.makerPub)
-    return { ok: false, error: 'The deed has changed hands since this offer was made.' };
+  const moved = deedMoved(boundDoc!, o);
+  if (moved) return { ok: false, error: moved };
 
   // Company recipient: the maker's designation (o.toVentureId) or, when the
   // offer leaves it open, the REDEEMER's accept-for-a-company choice. Either
@@ -296,6 +339,7 @@ export function redeemDeedOffer(o: TransferOffer, ctx: DeedRedeemCtx): RedeemRes
 
   const cutoff = Date.now() - MARK_GC_GRACE_MS;
   boundDoc!.transact(() => {
+    takeDeed(boundDoc!, ctx.currentRoomId, o); // 🔏 before the plain owner, which a room without a deed goes by
     boundDoc!.getMap('roomInfo').set('owner', ctx.myPlayerId);
     offersYMap!.forEach((raw, key) => {
       const m = readMark(raw);
@@ -408,8 +452,8 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
   // Owner-match against THIS doc — the maker must still hold the deed here.
   const ownerId = doc.getMap('roomInfo').get('owner');
   if (typeof ownerId !== 'string' || !ownerId) return { ok: false, error: 'No owner recorded at the module yet.' };
-  const cur = doc.getMap('players').get(ownerId) as { keyB64?: string } | undefined;
-  if (cur?.keyB64 !== o.makerPub) return { ok: false, error: 'The deed has changed hands since this offer was made.' };
+  const moved = deedMoved(doc, o);
+  if (moved) return { ok: false, error: moved };
 
   const cutoff = Date.now() - MARK_GC_GRACE_MS;
   doc.transact(() => {
@@ -421,6 +465,7 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
       keyB64: owner.keyB64,
       ...(owner.keySig ? { keySig: owner.keySig } : {}),
     });
+    giveDeed(doc, o.asset.kind === 'deed' ? o.asset.roomId : '', owner.keyB64); // 🔏 the maker's own game does this
     doc.getMap('roomInfo').set('owner', owner.playerId);
     // Personal settle: a module that WAS venture property leaves the company.
     if (vrec && vrec.snapshotAt !== undefined) doc.getMap('venture').delete('v');
@@ -458,7 +503,7 @@ export function offersMade(): MadeOfferEntry[] {
 export function recordOfferMade(offer: TransferOffer): void {
   try {
     const rest = offersMade().filter((e) =>
-      e.offer.nonce !== offer.nonce && e.offer.expiresAt > Date.now());
+      e.offer.nonce !== offer.nonce && (e.offer.expiresAt > Date.now() || e.offer.asset.kind === 'deed')); // those until they are ended: standByOffers
     localStorage.setItem(MADE_KEY, JSON.stringify(
       [{ offer, encoded: encodeOffer(offer) }, ...rest].slice(0, MAX_MADE)));
   } catch { /* session-only */ }

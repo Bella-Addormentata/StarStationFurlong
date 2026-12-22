@@ -16,7 +16,7 @@ describe("a room's first claim (source scan)", () => {
   const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'main.ts'), 'utf8');
 
   it('publishes the planet summary right after writing the room name', () => {
-    const claim = main.indexOf('roomMap.set("name", boot.roomId || "Lobby");');
+    const claim = main.indexOf('roomMap.set("name", plainRoomName(boot.roomId) || "Lobby");');
     expect(claim, 'the claim\'s name write not found in main.ts').toBeGreaterThan(-1);
     const observer = main.indexOf('roomMap.observe(', claim);
     expect(observer, 'the roomInfo observer not found after the claim').toBeGreaterThan(claim);

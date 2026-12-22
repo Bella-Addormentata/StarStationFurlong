@@ -36,6 +36,8 @@ import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
+import { plainRoomName } from './roomDeed';
+import { deedOwnerIn, ownerKeyIn } from './roomDeedDoc';
 
 export type PassState = 'connecting' | 'loading' | 'ready' | 'offline' | 'current';
 
@@ -166,7 +168,7 @@ export function setActivePassRoom(roomId: string | null): void {
  * decoded roomId, or an error string. Does NOT enter the room — the caller
  * renders the list; the user enters a room once it reads READY. `name` is what
  * the room is called where that is known already: a new entry shows it until
- * the room itself answers, in place of the room's id.
+ * the room itself answers, in place of what a room without a name is called.
  */
 export function addPass(seed: string, name = ''): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
@@ -182,7 +184,7 @@ export function addPass(seed: string, name = ''): { ok: true; roomId: string } |
     notify();
     return { ok: true, roomId };
   }
-  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || roomId, addedAt: Date.now() };
+  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: Date.now() };
   passes.push(pass);
   persist();
   startPrefetch(pass);
@@ -223,18 +225,19 @@ export function passDoc(roomId: string): Y.Doc | undefined {
 /**
  * The owner of a warmed pass's room, read from its background prefetch doc —
  * returns `{}` until the room's `roomInfo` has actually synced (owner unknown =
- * not-yet-reached). `ownerPub` is resolved from the players-map name↔key cert
- * (PlayerEntry.keyB64) so the caller can match it against the friends list,
- * which is keyed by pubkey. Owner categorisation for the room you're CURRENTLY
- * in is the caller's job (its doc is the active session, not a prefetch here).
+ * not-yet-reached). `ownerPub` is whose the room is by its signed deed, or in
+ * a room without one the key of the owner's players entry, so the caller can
+ * match it against the friends list, which is keyed by pubkey. `signed`: it is
+ * by the deed, which counts and not `ownerId`. Owner categorisation for the
+ * room you're CURRENTLY in is the caller's job (its doc is the active session,
+ * not a prefetch here).
  */
-export function passRoomInfo(roomId: string): { ownerId?: string; ownerPub?: string } {
+export function passRoomInfo(roomId: string): { ownerId?: string; ownerPub?: string; signed?: boolean } {
   const doc = passDoc(roomId);
   if (!doc) return {};
   const ownerId = doc.getMap('roomInfo').get('owner');
   if (typeof ownerId !== 'string' || !ownerId) return {};
-  const entry = doc.getMap('players').get(ownerId) as { keyB64?: string } | undefined;
-  return { ownerId, ownerPub: typeof entry?.keyB64 === 'string' ? entry.keyB64 : undefined };
+  return { ownerId, ownerPub: ownerKeyIn(doc, roomId), signed: deedOwnerIn(doc, roomId) !== undefined };
 }
 
 // ── Prefetch lifecycle ───────────────────────────────────────────────────────

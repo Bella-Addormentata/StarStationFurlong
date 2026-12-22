@@ -1159,15 +1159,18 @@ const between = (text: string, from: string, to: string): string => {
 describe('whose a module is (source scan)', () => {
   it("reads an owner id the atlas can't carry as no owner, never keeping a former one", () => {
     const harvest = between(source('main.ts'), 'const ownerValue: unknown = sync.doc.getMap("roomInfo").get("owner");', 'pushAtlasToDoc();');
-    expect(harvest).toContain('owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null,');
+    expect(harvest).toContain('...(overwritten ? {} : { owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null }),');
+    // Left as it was only while the line that names the owner is not what the
+    // room's signed deed says.
+    expect(harvest).toContain('const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;');
   });
 
   it('knows your modules by your identity key, as the deed check does', () => {
     // Harvested with the owner's key from the players map, never the legacy
-    // marker's (ownerId is empty for it, so nothing is looked up).
+    // marker's (plainOwnerKey looks nothing up for it; roomDeedDoc.test.ts).
     const harvest = between(source('main.ts'), 'const ownerValue: unknown = sync.doc.getMap("roomInfo").get("owner");', 'pushAtlasToDoc();');
     expect(harvest).toContain('const ownerId = legacyOwnerMarker(rawOwner) ? "" : rawOwner;');
-    expect(harvest).toContain('const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;');
+    expect(harvest).toContain('const ownerKey = plainOwnerKey(sync.doc);');
     // Matched on the plan card too.
     expect(source('world.ts')).toContain('identityPub: () => getIdentityPub(),');
     expect(source('devices.ts')).toContain("identityPub: () => stationPlanDeps.identityPub?.() ?? '',");

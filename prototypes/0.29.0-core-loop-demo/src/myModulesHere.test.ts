@@ -504,6 +504,21 @@ describe('the modules in the game (main.ts)', () => {
     expect(sync.indexOf('upsertDeed(')).toBeGreaterThan(waits);
   });
 
+  it('takes no module off where its deed can\'t be read: nobody that this game can tell is not somebody else', () => {
+    // A newer game wrote on in the deed, or somebody took it out of the room.
+    const sync = bodyOf('function syncDeedsLedgerFromCurrentRoom(');
+    const untold = sync.indexOf('if (deedOwnerHere() === null) {');
+    expect(untold).toBeGreaterThan(0);
+    expect(sync.slice(untold, sync.indexOf('\n  }\n', untold))).toMatch(
+      /if \(current && listed\?\.is !== "gone" && roomStateArrivedNow\(\)\) beginDeed\(yjsSync\.doc, roomId, activeBootstrap\?\.roomKeyB64\);\s+return;$/,
+    );
+    for (const decides of ['if (!current && mine', 'giveUpModule(', 'upsertDeed(']) expect(sync.indexOf(decides)).toBeGreaterThan(untold);
+    const files = bodyOf('function categorizeRoom(');
+    const byList = files.indexOf('if (signed && !ownerPub) return mine.has(roomId) ? "mine" : "visited";');
+    expect(byList).toBeGreaterThan(0);
+    expect(files.indexOf('const isMine = ')).toBeGreaterThan(byList);
+  });
+
   it('is asked first once the passes are there: one that is theirs goes into MY ROOMS by it', () => {
     const join = bodyOf('async function joinRoomAtEpoch(');
     const asked = join.indexOf('\n  syncDeedsLedgerFromCurrentRoom();');

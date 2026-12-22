@@ -33,8 +33,21 @@
  * "can this peer do it".
  */
 
+/** 🔏 Whose the room is by its signed deed (roomDeedDoc.ts deedOwnerIn), which
+ *  decides alone where there is one. */
+export interface SignedOwner {
+  /** The key that has the room; null for nobody that this game can tell.
+   *  Undefined: the room has no deed, and its plain line decides. */
+  deedOwner?: string | null;
+  /** The local identity public key, base64url: what the deed's owner is, and what
+   *  a `players` entry's `keyB64` is compared against when the owner id is not
+   *  our player id (an owner who returns on a new player id still holds their
+   *  deed). */
+  identityPub: string;
+}
+
 /** What the predicate needs to know about the local player. */
-export interface OwnerContext {
+export interface OwnerContext extends SignedOwner {
   /** The local player id, as written into `roomInfo.owner` since S2. */
   playerId: string;
   /** True when we hold ANY share of the venture registered in this room.
@@ -98,8 +111,12 @@ export interface OwnerContext {
  * everyone else. Accepted — going forward that state is unreachable anyway,
  * since founding a venture requires a room you own and nobody owns a legacy
  * room now.
+ *
+ * 🔏 A signed deed comes before all of it: with one the room is not legacy,
+ * whatever somebody has written over its owner.
  */
 export function isRoomOwner(owner: string, ctx: OwnerContext): boolean {
+  if (ctx.deedOwner !== undefined) return ctx.deedOwner !== null && (ctx.deedOwner === ctx.identityPub || ctx.isVentureShareholder);
   if (legacyOwnerMarker(owner)) return false;
   return owner === ctx.playerId || ctx.isVentureShareholder || ctx.ownerHasMyKey(owner);
 }
@@ -119,13 +136,9 @@ export function legacyOwnerMarker(owner: string): boolean {
 /** What the DEED predicate needs. Deliberately not `OwnerContext`: the deed
  *  is a narrower question than owner authority and must not drift into
  *  sharing a shape with it. */
-export interface DeedContext {
+export interface DeedContext extends SignedOwner {
   /** The local player id, as written into `roomInfo.owner` since S2. */
   playerId: string;
-  /** The local identity public key, base64url — what a `players` entry's
-   *  `keyB64` is compared against when the owner id is not our player id
-   *  (an owner who returns on a new player id still holds their deed). */
-  identityPub: string;
   /**
    * `players[owner].keyB64`, looked up on demand.
    *
@@ -162,8 +175,11 @@ export interface DeedContext {
  * 🔒 #141: no `'Local-Clone'` clause, and the marker is refused BEFORE the key
  * lookup. See `DeedContext.ownerKeyB64` for why that ordering is the whole
  * point rather than an optimisation.
+ *
+ * 🔏 Where the deed is signed, neither the id nor the entry is looked at.
  */
 export function isDeedHolder(owner: string | undefined, ctx: DeedContext): boolean {
+  if (ctx.deedOwner !== undefined) return ctx.deedOwner === ctx.identityPub;
   if (typeof owner !== 'string' || !owner) return false;
   if (legacyOwnerMarker(owner)) return false;
   if (owner === ctx.playerId) return true;
@@ -176,13 +192,18 @@ export function isDeedHolder(owner: string | undefined, ctx: DeedContext): boole
  * thing and a legacy room reads as legacy rather than as the baffling
  * "Only the owner (Local-Clone) can edit this room."
  *
- * `action` is a verb phrase ("edit", "rename").
+ * `action` is a verb phrase ("edit", "rename"). `unread`: why this game can't
+ * tell whose the room is by its deed, where that is so: a `newer` game wrote on
+ * in it, or the first line is `missing`.
  */
 export function ownerGateRefusal(
   owner: string,
   action: string,
   resolveOwnerLabel: (owner: string) => string,
+  unread?: 'newer' | 'missing',
 ): string {
+  if (unread === 'newer') return `A newer version of the game wrote in this module's deed whose it is. Update yours to ${action} it.`;
+  if (unread === 'missing') return `This module's signed deed has not come in yet, so no one can ${action} it until it has.`;
   return legacyOwnerMarker(owner)
     ? `This module predates room ownership, so no one can ${action} it. Its doc records no owner to check against (#141).`
     : `Only the owner (${resolveOwnerLabel(owner)}) can ${action} this room.`;

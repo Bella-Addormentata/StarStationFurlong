@@ -13,7 +13,7 @@ import { gateAccessIn } from './doorPolicy';
 import type { GateLink, GateRoom } from './gateLink';
 import { getPlayerId, getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
-import { ownerPubIn } from './roomHolders';
+import { deedOwnerIn, plainOwnerKey } from './roomDeedDoc';
 import { isRoomOwner } from './roomOwner';
 import { ownValue, readAtlas, type AtlasEntry } from './stationAtlas';
 
@@ -46,26 +46,28 @@ export function moduleName(roomId: string, atlas: Readonly<Record<string, AtlasE
   return name && name !== 'Module' ? name : '';
 }
 
-/** Does this player own the module whose room this is? By the raw owner: a
- *  venture's shareholders are known only for the room they stand in. */
-export function ownsRoomIn(doc: Y.Doc | null): boolean {
+/** Does this player own the module `roomId`, whose room this is? By the raw
+ *  owner: a venture's shareholders are known only for the room they stand in. */
+export function ownsRoomIn(doc: Y.Doc | null, roomId: string): boolean {
   const owner = doc?.getMap('roomInfo').get('owner');
   return !!doc && typeof owner === 'string' && isRoomOwner(owner, {
     playerId: getPlayerId(),
+    identityPub: getIdentityPub(),
+    deedOwner: deedOwnerIn(doc, roomId),
     isVentureShareholder: false,
-    ownerHasMyKey: () => ownerPubIn(doc) === getIdentityPub(),
+    ownerHasMyKey: () => plainOwnerKey(doc) === getIdentityPub(),
   });
 }
 
 /** Ask for a gate for this ship, in the gate's own room, by what the gate
  *  says there now. One of the captain's own needs nobody else's answer: the
  *  ship is cleared at once. An ask that waits for its answer stands as it is. */
-export function leaveAsk(doc: Y.Doc, doorId: string, ship: string, now: number = Date.now()): Exclude<GateAsked, 'unheard'> {
+export function leaveAsk(doc: Y.Doc, roomId: string, doorId: string, ship: string, now: number = Date.now()): Exclude<GateAsked, 'unheard'> {
   const pub = getIdentityPub() ?? '';
   const gate = gateAccessIn(doc, doorId, pub || undefined, ship, now);
   if (gateAdmits(gate, ship)) return 'cleared';
   if (gate.access !== 'pass') return 'shut';
-  const own = ownsRoomIn(doc);
+  const own = ownsRoomIn(doc, roomId);
   const asked = askIn(doc, doorId, ship, now);
   if (own || !asked || asked.answer !== undefined) {
     askForGate(doc, { doorId, ship, shipName: moduleName(ship), pub, captain: getPlayerName() }, now, own);
@@ -78,7 +80,7 @@ export function leaveAsk(doc: Y.Doc, doorId: string, ship: string, now: number =
 export async function askOverLine(link: GateLink, room: GateRoom, doorId: string, ship: string): Promise<GateAsked> {
   let asked: GateAsked = 'unheard';
   const sent = await link.visit(room, (doc) => {
-    asked = leaveAsk(doc, doorId, ship);
+    asked = leaveAsk(doc, room.roomId, doorId, ship);
     return true;
   });
   return sent ? asked : 'unheard';

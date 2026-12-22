@@ -21,6 +21,7 @@ import type { GateLink } from './gateLink';
 
 const NOW = 1_800_000_000_000;
 const SHIP = 'module-ship';
+const HUB = 'hub';
 
 /** A station's room with one gate at `east`. */
 function room(gateAccess: string, over: Record<string, unknown> = {}, owner = 'player-bo'): Y.Doc {
@@ -43,7 +44,7 @@ beforeEach(() => {
 describe('leaveAsk', () => {
   it("asks another player's gate by permission, in the ship's and the captain's names", () => {
     const doc = room('pass');
-    expect(leaveAsk(doc, 'east', SHIP, NOW)).toBe('asked');
+    expect(leaveAsk(doc, HUB, 'east', SHIP, NOW)).toBe('asked');
     expect(askIn(doc, 'east', SHIP, NOW)).toEqual({
       doorId: 'east', ship: SHIP, shipName: 'Kite', pub: 'pub-ada', captain: 'Ada', at: NOW,
     });
@@ -51,23 +52,23 @@ describe('leaveAsk', () => {
 
   it('leaves an ask that waits as it is, and asks again after a refusal', () => {
     const doc = room('pass');
-    leaveAsk(doc, 'east', SHIP, NOW);
-    expect(leaveAsk(doc, 'east', SHIP, NOW + 60_000)).toBe('asked');
+    leaveAsk(doc, HUB, 'east', SHIP, NOW);
+    expect(leaveAsk(doc, HUB, 'east', SHIP, NOW + 60_000)).toBe('asked');
     expect(askIn(doc, 'east', SHIP, NOW + 60_000)?.at).toBe(NOW);
     answerAskIn(doc, 'east', SHIP, 'refused', NOW + 90_000);
-    expect(leaveAsk(doc, 'east', SHIP, NOW + 120_000)).toBe('asked');
+    expect(leaveAsk(doc, HUB, 'east', SHIP, NOW + 120_000)).toBe('asked');
     expect(askIn(doc, 'east', SHIP, NOW + 120_000)).toMatchObject({ at: NOW + 120_000 });
     expect(askIn(doc, 'east', SHIP, NOW + 120_000)?.answer).toBeUndefined();
   });
 
   it("clears the ship at once at a gate of the captain's own, over an ask still waiting too", () => {
     const own = room('pass', {}, 'player-ada');
-    expect(leaveAsk(own, 'east', SHIP, NOW)).toBe('cleared');
+    expect(leaveAsk(own, HUB, 'east', SHIP, NOW)).toBe('cleared');
     expect(clearedIn(own, 'east', SHIP, NOW)).toBe(true);
     const waited = room('pass');
-    leaveAsk(waited, 'east', SHIP, NOW);
+    leaveAsk(waited, HUB, 'east', SHIP, NOW);
     waited.getMap('roomInfo').set('owner', 'player-ada');
-    expect(leaveAsk(waited, 'east', SHIP, NOW + 1_000)).toBe('cleared');
+    expect(leaveAsk(waited, HUB, 'east', SHIP, NOW + 1_000)).toBe('cleared');
   });
 
   it('asks nothing of a gate that takes the ship as it is', () => {
@@ -75,25 +76,25 @@ describe('leaveAsk', () => {
     bindDoorPolicy(granted);
     writeDoorGrant('east', 'pub-ada', 'Ada');
     const cleared = room('pass');
-    leaveAsk(cleared, 'east', SHIP, NOW);
+    leaveAsk(cleared, HUB, 'east', SHIP, NOW);
     answerAskIn(cleared, 'east', SHIP, 'cleared', NOW + 1);
     for (const doc of [room('open'), room('reserved', { reservedFor: SHIP }), granted, cleared]) {
       const before = Y.encodeStateVector(doc);
-      expect(leaveAsk(doc, 'east', SHIP, NOW + 2)).toBe('cleared');
+      expect(leaveAsk(doc, HUB, 'east', SHIP, NOW + 2)).toBe('cleared');
       expect(Y.encodeStateVector(doc)).toEqual(before);
     }
   });
 
   it('leaves no ask at a gate that docks no ship by permission now', () => {
     for (const doc of [room('closed'), room('reserved', { reservedFor: 'module-other' }), room('closed', {}, 'player-ada')]) {
-      expect(leaveAsk(doc, 'east', SHIP, NOW)).toBe('shut');
+      expect(leaveAsk(doc, HUB, 'east', SHIP, NOW)).toBe('shut');
       expect(asks(doc)).toBe(0);
     }
   });
 });
 
 describe('askOverLine', () => {
-  const at = { roomId: 'hub', address: 'pass-to-hub' };
+  const at = { roomId: HUB, address: 'pass-to-hub' };
   const line = (doc: Y.Doc | null, acks = true): GateLink => ({
     visit: async (r: typeof at, change: (d: Y.Doc) => boolean) => {
       expect(r).toEqual(at);
@@ -122,18 +123,18 @@ it('names modules from the station list, read once for many', () => {
 });
 
 it("knows the captain's own rooms by their owner", () => {
-  expect(ownsRoomIn(room('open', {}, 'player-ada'))).toBe(true);
-  expect(ownsRoomIn(room('open'))).toBe(false);
-  expect(ownsRoomIn(room('open', {}, 'Local-Clone'))).toBe(false);
-  expect(ownsRoomIn(new Y.Doc())).toBe(false);
-  expect(ownsRoomIn(null)).toBe(false);
+  expect(ownsRoomIn(room('open', {}, 'player-ada'), HUB)).toBe(true);
+  expect(ownsRoomIn(room('open'), HUB)).toBe(false);
+  expect(ownsRoomIn(room('open', {}, 'Local-Clone'), HUB)).toBe(false);
+  expect(ownsRoomIn(new Y.Doc(), HUB)).toBe(false);
+  expect(ownsRoomIn(null, HUB)).toBe(false);
 });
 
 it("knows them on a new computer too, where the captain has another id under the same key", () => {
   const doc = room('pass');
   doc.getMap('players').set('player-bo', { name: 'Bo', keyB64: 'pub-bo' });
-  expect(ownsRoomIn(doc)).toBe(false);
+  expect(ownsRoomIn(doc, HUB)).toBe(false);
   doc.getMap('players').set('player-bo', { name: 'Ada', keyB64: 'pub-ada' });
-  expect(ownsRoomIn(doc)).toBe(true);
-  expect(leaveAsk(doc, 'east', SHIP, NOW)).toBe('cleared');
+  expect(ownsRoomIn(doc, HUB)).toBe(true);
+  expect(leaveAsk(doc, HUB, 'east', SHIP, NOW)).toBe('cleared');
 });
