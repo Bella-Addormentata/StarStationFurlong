@@ -1,6 +1,7 @@
 /** 🏗️ The modules minted here and not entered yet, kept over a reload. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { dropMint, keepMint, keptMint } from './mintedModules';
+import { getIdentityPub, importRecoveryKey } from './keypair';
+import { dropMint, keepMint, keptMint, keptMints, stampMints } from './mintedModules';
 
 const store = new Map<string, string>();
 let full = false;
@@ -44,6 +45,21 @@ describe('a minted module', () => {
     full = false;
     keepMint('module-c', { templateId: 'empty' });
     expect(store.get(KEY)).toBe(JSON.stringify([['module-b', { templateId: 'casino' }], ['module-c', { templateId: 'empty' }]]));
+  });
+
+  it('is that player\'s who made it, and waits for them while another one is on this computer', () => {
+    const key = (fill: number): string => Buffer.alloc(32, fill).toString('base64url');
+    importRecoveryKey(key(1));
+    const pub = getIdentityPub();
+    keepMint('module-a', { templateId: 'empty', pub });
+    keepMint('module-b', { templateId: 'casino' }); // from before a mint said whose it is
+    expect(keptMints().map(([roomId]) => roomId)).toEqual(['module-a', 'module-b']);
+    stampMints(pub);
+    importRecoveryKey(key(2));
+    keepMint('module-c', { templateId: 'empty', pub: getIdentityPub() });
+    expect([keptMint('module-a'), keptMint('module-b'), keptMints().length]).toEqual([null, null, 1]);
+    importRecoveryKey(key(1));
+    expect(keptMints()).toEqual([['module-a', { templateId: 'empty', pub }], ['module-b', { templateId: 'casino', pub }]]);
   });
 
   it('gives way when there are far too many, the oldest first', () => {
