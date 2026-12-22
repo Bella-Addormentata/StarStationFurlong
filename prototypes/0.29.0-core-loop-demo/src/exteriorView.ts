@@ -21,18 +21,14 @@
 
 import * as THREE from "three";
 import { readExterior, writeExteriorSlot } from "./exteriorDoc";
-import { isPortDoor } from "./dockRules";
-import { doorDisplayName, readAllDoorLayout } from "./doorLayoutDoc";
+import { doorDisplayName } from "./doorLayoutDoc";
 import type { DoorWall } from "./doorLayoutDoc";
 import { physicalDoorPoseOrNull } from "./doorLayout";
-import { readDoorPolicy } from "./doorPolicy";
-import { readDoor } from "./doorsDoc";
 import { doorsBuilding } from "./moduleBuildDoc";
-import { FURNITURE, buildItemGroup } from "./furniture";
 // 🛰️ Hull unification: the space view renders REAL exterior items (see the
 // hull-equipment block below) instead of the retired fittings dress.
-import { exteriorItemBoxes, isExteriorItem } from "./hull";
-import { atlasHulls, buildPlatedHull } from "./platedHull";
+import { ROT_WALL, exteriorItems } from "./hull";
+import { atlasHulls, buildPlatedHull, mountedGroup, ownModule } from "./platedHull";
 import { atlasLayout, moduleOnDoor, readAtlas, tubeAnchor } from "./stationAtlas";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
 import type { AtlasDoor } from "./stationAtlas";
@@ -42,8 +38,6 @@ import {
   setVestibuleOpacity,
 } from "./adapter";
 import type { VestibuleDoorId } from "./adapter";
-import { collectWindowOpenings } from "./windowLayout";
-import { roomHalfExtents, roomCupolas } from "./floorPlanDoc";
 
 /** 🛑📐 #80 S1: draw every module in the level-3 atlas view as an OCTAGON shell
  *  (the new cross-section) instead of the flat box. Now the DEFAULT — disable
@@ -74,7 +68,11 @@ type WorldRef = {
   } | null;
   getPairedVestibuleGroups?: () => Map<string, THREE.Group>;
   modulesOpenedUp?: () => ReadonlySet<string>;
+  endCapOff?: () => EndCapOff | null;
 };
+/** ↔️ This room's own module with an end cap off, and how much of its barrel
+ *  is gone there: World draws the rest of it. */
+type EndCapOff = { end: DoorWall; less: number };
 const worldRef = (): WorldRef =>
   (window as unknown as { world?: WorldRef }).world ?? {};
 
@@ -83,6 +81,8 @@ let active = false;
  *  pass draws the planet and every station, ours at their scale. */
 let orbitView = false;
 let group: THREE.Group | null = null;
+/** The end cap this module was last drawn without. */
+let capOff: EndCapOff | null = null;
 let toolbar: HTMLDivElement | null = null;
 let editor: HTMLDivElement | null = null;
 let ownerCheck: () => boolean = () => false;
@@ -168,35 +168,21 @@ function box(
   return m;
 }
 
-/** The current room's doors with a tube, a docking port or a module going up
- *  on them. */
-function doorsInUse(): Array<{ wall: DoorWall; lateral: number }> {
-  const building = doorsBuilding();
-  return [...readAllDoorLayout()].flatMap(([id, { wall, lateral }]) => {
-    const record = readDoor(id);
-    const used = record?.paired || building.has(id) || isPortDoor(readDoorPolicy(id).adapter === true, record);
-    return used ? [{ wall, lateral }] : [];
-  });
-}
-
 function buildGroup(): THREE.Group {
   const g = new THREE.Group();
   g.name = "exteriorView";
+  capOff = worldRef().endCapOff?.() ?? null;
 
   // 🛑📐 #80: FROM SPACE the current module reads as an OCTAGON shell when the
   // preview flag is on. We skip the flat roof plating + dome/antennas/solar
   // dress (all authored for a flat 4.14 roof); the real exterior items below
   // stay put (dock ports are the world's own vestibules now — ⚓ #163).
   if (OCTAGON_HULL) {
-    const { halfX, halfZ } = roomHalfExtents();
     // 🪟 #80 S4: the CURRENT room's windows show as holes + glass on its solid
     // exterior barrel (neighbour shells below stay windowless — other modules'
     // windows aren't loaded here, by design).
     // 🔭 …and any cupola end walls show as framed glass.
-    const cupolas = roomCupolas().map((cupola) => cupola.wall);
-    g.add(buildPlatedHull({
-      halfX, halfZ, cupolas, doors: doorsInUse(), windows: collectWindowOpenings(), mounted: exteriorItemBoxes().map(({ box }) => box),
-    }).group);
+    g.add(buildPlatedHull({ ...ownModule(), off: capOff ? { ...capOff, cap: false } : undefined }).group);
   } else {
   // Hull roof: plating over the 11.8 room at wall-top height, seams + trim +
   // amber corner clamps — the module reads as SEALED from above.
@@ -300,32 +286,10 @@ function buildGroup(): THREE.Group {
   // 🛰️ REAL hull equipment (hull unification, retires the old fittings
   // dress): every exterior-placed item — engines, hull tanks, whole stacks —
   // renders from its ONE builder at its true pose, so what you mounted in
-  // edit mode is exactly what you see from space. Materials are forced to
-  // their resting opacity (buildItemGroup starts them at 0 for the room
-  // morph fade, which never runs out here). Interior-only fittings no longer
-  // paint fake bells/saddles on the hull — the hull shows the truth.
-  for (const item of FURNITURE) {
-    if (!isExteriorItem(item)) continue;
-    const ig = buildItemGroup(item);
-    ig.position.set(item.pos.x, 0, item.pos.z);
-    ig.rotation.y = item.rot * (Math.PI / 2);
-    ig.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const mats = Array.isArray(mesh.material)
-        ? mesh.material
-        : [mesh.material];
-      for (const mat of mats) {
-        const m = mat as THREE.Material & {
-          opacity: number;
-          transparent: boolean;
-        };
-        const base = (m.userData.baseOpacity as number | undefined) ?? 1;
-        m.opacity = base;
-        m.transparent = base < 1;
-      }
-    });
-    g.add(ig);
+  // edit mode is exactly what you see from space. Interior-only fittings no
+  // longer paint fake bells/saddles on the hull — the hull shows the truth.
+  for (const item of exteriorItems()) {
+    if (ROT_WALL[item.rot] !== capOff?.end) g.add(mountedGroup(item));
   }
 
   // 🗺️ The KNOWN STATION (#62 P5 findings): every module the atlas has seen,
@@ -768,6 +732,8 @@ export function refreshExteriorView(): void {
 export function tickExterior(_dt: number): void {
   if (!active) return;
   bubbleReposition?.();
+  const off = worldRef().endCapOff?.();
+  if (off?.end !== capOff?.end || off?.less !== capOff?.less) refreshExteriorView();
   // 🔧 World draws what is left of a module coming apart.
   const openedUp = worldRef().modulesOpenedUp?.();
   for (const mod of group?.children ?? []) {

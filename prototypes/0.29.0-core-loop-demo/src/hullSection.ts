@@ -59,6 +59,9 @@ export interface HullSectionOpts {
   /** Vertical wall height — FIXED regardless of floor layout. Default 4 (the
    *  legacy world.addSideWalls wallHeight). */
   wallHeight?: number;
+  /** The axis the octagon stands across, for a stretch of a barrel that is
+   *  shorter than it is wide. Default = the narrower one (narrowAxisFor). */
+  across?: NarrowAxis;
   /** Eave horizontal run as a fraction of the cross-section width W = 2·narrowHalf.
    *  Default = equal-LENGTH sections (eaves @ 45°). Clamped to (0, 0.5). */
   roofRunFraction?: number;
@@ -124,9 +127,8 @@ export function computeOctagonProfile(opts: HullSectionOpts): OctagonProfile {
   const { halfX, halfZ } = opts;
   const wallHeight = opts.wallHeight ?? DEFAULT_WALL_HEIGHT;
 
-  const narrowAxis = narrowAxisFor(halfX, halfZ);
-  const narrowHalf = Math.min(halfX, halfZ);
-  const longHalf = Math.max(halfX, halfZ);
+  const narrowAxis = opts.across ?? narrowAxisFor(halfX, halfZ);
+  const [narrowHalf, longHalf] = narrowAxis === 'x' ? [halfX, halfZ] : [halfZ, halfX];
   const W = 2 * narrowHalf;
 
   // Eave run (horizontal). 45° ⇒ rise === run. Clamp the fraction so the ridge

@@ -1,6 +1,6 @@
 /** 🏗️ BUILD on the computer desk: what it lists, here and across the station. */
 import { describe, expect, it } from 'vitest';
-import { paintBuildRows, rowsElsewhere, rowsHere, stockOf } from './crtBuildApp';
+import { paintBuildRows, rowsElsewhere, rowsHere, stockOf, type BuildNames } from './crtBuildApp';
 import { DEFAULT_DIMS } from './floorPlanDoc';
 import { noMaterials, progressAt, reachOf, type ModuleBuild } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
@@ -15,6 +15,7 @@ const build = (roomId: string, name: string, doorId: string, over: Partial<Modul
   state: 'working', crew: ['dock-1'], progress: progressAt(buildSteps(), 24), have: moduleBill(),
   reach: reachOf(buildSteps(), moduleBill()), hours: 24, since: { at: 0, hours: 24 }, ...over,
 });
+const names: BuildNames = { door: () => 'DOOR 4', end: (end) => (end === 'y+' ? 'the end with DOOR 3' : 'the bare end'), blocker: () => null };
 const news = (roomId: string, name: string, doorId: string): BuildNews =>
   ({ kind: 'new', roomId, name, doorId, steps: [12, 8, 16, 12], done: 12, reach: 48, crew: 1, asOf: 0 });
 const entry = (roomId: string, name: string, doors: Record<string, string>, builds?: BuildNews[]): AtlasEntry => ({
@@ -27,8 +28,9 @@ describe('BUILD on the computer desk', () => {
     const stuck = build('module-b', 'Casino', 'west', {
       state: 'built', crew: [], progress: progressAt(buildSteps(), 48), hours: 48,
     });
-    const rows = rowsHere({ builds: [build('module-a', 'Lab', 'east'), stuck] }, (d) => `DOOR ${d === 'east' ? 2 : 4}`,
-      (id) => (id === 'module-b' ? 'its door is gone' : null));
+    const rows = rowsHere({ builds: [build('module-a', 'Lab', 'east'), stuck] }, {
+      ...names, door: (d) => `DOOR ${d === 'east' ? 2 : 4}`, blocker: (id) => (id === 'module-b' ? 'its door is gone' : null),
+    });
     expect(rows[0]).toEqual({
       job: 'module-a', kind: 'new', name: 'Lab', where: 'AT DOOR 2', percent: 50,
       steps: ['FRAME', 'RINGS AND FLOOR', 'HULL AND WIRING', 'FIT-OUT'], now: 2,
@@ -51,11 +53,11 @@ describe('BUILD on the computer desk', () => {
       record: { kind: 'longer', roomId: 'hub', name: 'Hub', dims: DEFAULT_DIMS, to, end: 'y+', steps, startedAt: 9 },
       have: noMaterials(), reach: reachOf(steps, noMaterials()),
     };
-    const rows = rowsHere({ builds: [apart, longer] }, () => 'DOOR 4', () => null);
+    const rows = rowsHere({ builds: [apart, longer] }, names);
     // It gives materials back and takes none.
     expect(rows[0]).toMatchObject({ job: 'module-b@5', kind: 'apart', name: 'TAKING Casino APART', where: 'AT DOOR 4', percent: 50, materials: [] });
     expect(rows[0].steps).toEqual(['FITTINGS OFF', 'HULL OFF', 'RINGS AND FLOOR OUT', 'FRAME DOWN']);
-    expect(rows[1]).toMatchObject({ job: 'hub@9', kind: 'longer', name: 'MAKING Hub LONGER', where: 'AT ONE END', stalled: true });
+    expect(rows[1]).toMatchObject({ job: 'hub@9', kind: 'longer', name: 'MAKING Hub LONGER', where: 'AT THE END WITH DOOR 3', stalled: true });
     expect(rows[1].materials).toHaveLength(4);
   });
 

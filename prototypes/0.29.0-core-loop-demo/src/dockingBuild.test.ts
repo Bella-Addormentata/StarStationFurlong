@@ -7,6 +7,9 @@
  *
  * 🔧 TAKE APART there: for the room's owner alone, with nobody walking in and
  * no undocking until the module is off the station or left whole.
+ *
+ * ↔️ This module made longer: through whoever may change the room, and with
+ * room left for it beside what else is built.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,16 +36,19 @@ import * as Y from 'yjs';
 import { DoorDockingPortSystem } from './docking';
 import { classifyDockPort } from './dockRules';
 import { setDoorRecords } from './doorLayout';
-import { defaultDoorLayoutRecords } from './doorLayoutDoc';
+import { bindDoorLayoutDoc, defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
-import { setRoomDeedCheck } from './editMode';
-import { DEFAULT_DIMS } from './floorPlanDoc';
+import { setRoomDeedCheck, setRoomEditPermission } from './editMode';
+import { DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, writeRoomDims } from './floorPlanDoc';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { getPlayerId } from './identity';
 import { dropMint, keepMint, keptMint } from './mintedModules';
 import { jobIdOf } from './moduleBuild';
-import { bindModuleBuildDoc, finishModuleBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds, type NewBuild } from './moduleBuildDoc';
+import {
+  bindModuleBuildDoc, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds, type NewBuild,
+} from './moduleBuildDoc';
+import { startLengthJob } from './moduleLengthDoc';
 import { buildSteps, moduleBill } from './moduleSize';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, defaultFlight, writeFlightRecord } from './shipDoc';
@@ -326,5 +332,89 @@ describe('TAKE APART at a door', () => {
     docking.cancelBuild(jobIdOf(readRoomBuilds().builds[0].record));
     writeDoorTombstone('east', seed('garden'));
     expect(docking.takeApart('garden')).toBe('it is not joined to this room any more');
+  });
+});
+
+describe("this module's own length", () => {
+  const LONGER = { cols: 2, rows: 3 };
+  let docking: DoorDockingPortSystem;
+  let mayChange: boolean;
+  const job = () => jobIdOf(lengthBuild()!.record);
+
+  beforeEach(() => {
+    const doc = game.doc = new Y.Doc();
+    for (const bind of [bindShipDoc, bindDoorsDoc, bindDoorPolicy, bindFurnitureDoc, bindRobotDoc, bindModuleBuildDoc, bindFloorPlan, bindDoorLayoutDoc]) bind(doc);
+    roomPlanArrived(doc);
+    game.store.clear();
+    game.window.__ssfRoomId = 'hub';
+    harvestIntoAtlas({ roomId: 'hub', name: 'HUB', doors: [] });
+    mayChange = true;
+    setRoomEditPermission(() => (mayChange ? { ok: true } : { ok: false, reason: 'not yours' }));
+    docking = new DoorDockingPortSystem(new THREE.Group());
+    docking.syncDoorGroups(defaultDoorLayoutRecords());
+    docking.onOwnerCheck(() => false); // the door's rights are not asked
+    expect(startLengthJob('hub', 'y+', LONGER)).toBeNull();
+    return () => {
+      setRoomEditPermission(() => ({ ok: true }));
+      setDoorRecords(new Map());
+    };
+  });
+
+  it('changes at the end of the work, through someone who may change the room', () => {
+    docking.endBuilds();
+    expect([lengthBuild()!.state, readRoomDims()]).toEqual([expect.not.stringMatching('built'), DEFAULT_DIMS]);
+    skipToTheEnd();
+    mayChange = false;
+    docking.endBuilds();
+    expect([docking.buildBlocker(job()), readRoomDims()]).toEqual(['that takes someone who may change this room', DEFAULT_DIMS]);
+    mayChange = true;
+    docking.endBuilds();
+    expect([lengthBuild(), readRoomDims()]).toEqual([null, LONGER]);
+  });
+
+  it('waits for the end of a flight', () => {
+    skipToTheEnd();
+    writeFlightRecord({ ...defaultFlight(), status: 'free-flight' });
+    docking.endBuilds();
+    expect([docking.buildBlocker(job()), readRoomDims()]).toEqual(['this module is in flight', DEFAULT_DIMS]);
+  });
+
+  it('can be called off by whoever may change the room', () => {
+    mayChange = false;
+    docking.cancelBuild(job());
+    expect(docking.mayCancelBuild(job())).toBe(false);
+    mayChange = true;
+    expect(docking.mayCancelBuild(job())).toBe(true);
+    docking.cancelBuild(job());
+    expect([lengthBuild(), readRoomDims()]).toEqual([null, DEFAULT_DIMS]);
+  });
+
+  it('is off when the module has another size by then', () => {
+    writeRoomDims(4, 4);
+    docking.endBuilds();
+    expect([lengthBuild(), readRoomDims()]).toEqual([null, { cols: 4, rows: 4 }]);
+  });
+
+  it('leaves no room for a module where it grows to', () => {
+    // From a side door next to the end that grows, straight out or round the
+    // corner past that end.
+    setDoorRecords(new Map([['east', { wall: 'x+', lateral: 4 }]]));
+    const clash = (...bends: number[]) => docking['buildClash']({
+      roomId: 'module-a', doorId: 'east', dims: { cols: 2, rows: 5 },
+      pairing: { farWall: 'y-', farLateral: 0, segments: bends.map((bendDeg) => ({ kind: 'flex', bendDeg, stretch: 0 })) },
+    });
+    expect([clash(), clash(-45, -45)]).toEqual([null, 'this module, which is being made longer']);
+    docking.cancelBuild(job());
+    expect(clash(-45, -45)).toBeNull();
+  });
+
+  it('keeps the doors of the end cap free of anything else', async () => {
+    docking.onOwnerCheck(() => true);
+    docking.onProvisionModule(async () => seed('module-a'));
+    const said: string[] = [];
+    vi.stubGlobal('alert', (text: string) => said.push(text));
+    await docking['startBuild']('south', 'empty');
+    expect(said).toEqual([expect.stringMatching(/in an end cap that is off/)]);
+    vi.unstubAllGlobals();
   });
 });

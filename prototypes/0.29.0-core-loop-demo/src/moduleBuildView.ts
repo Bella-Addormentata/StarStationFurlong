@@ -1,9 +1,10 @@
 /**
- * 🏗️ A module under construction, as it hangs on the door it is built from:
- * the pieces of moduleBuildParts.ts, put up one after another as the robots
- * work, with a welding arm outside for each robot at it (up to MAX_ARMS). One
- * taken apart comes down the other way round. The look is Dorkmo's four
- * pictures (2026-12-22), painted by moduleBuildPaint.ts.
+ * 🏗️ A module under construction, as it hangs on the door it is built from,
+ * or the rings that make one longer: the pieces of moduleBuildParts.ts, put
+ * up one after another as the robots work, with a welding arm outside for
+ * each robot at it (up to MAX_ARMS). What is taken apart comes down the other
+ * way round. The look is Dorkmo's four pictures (2026-12-22), painted by
+ * moduleBuildPaint.ts.
  *
  * World places the group at the end of the door's tube, says how far the
  * build is, and fades the whole like any module beside the room. Pieces that
@@ -15,7 +16,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
 import type { RoomHalf } from './isoSurroundings';
 import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
-import { AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type HullDoor, type PartShape, type Piece } from './moduleHullParts';
+import { AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type Barrel, type HullDoor, type PartShape, type Piece } from './moduleHullParts';
 import { buildPicture, haloPicture, onPatch, type PatchName } from './moduleBuildPaint';
 
 // ── Painted geometry ─────────────────────────────────────────────────────────
@@ -507,7 +508,8 @@ class Arm {
 
 // ── The site ─────────────────────────────────────────────────────────────────
 
-/** One piece as drawn: an instance of its kind's mesh, or an object. */
+/** One piece as drawn: an instance of its kind's mesh, or an object, or
+ *  neither for a seam. */
 interface Drawn {
   part: BuildPart;
   /** Its number among its step's pieces. */
@@ -518,8 +520,30 @@ interface Drawn {
   done: number;
 }
 
-const smooth = (t: number) => t * t * (3 - 2 * t);
+export const smooth = (t: number) => t * t * (3 - 2 * t);
 const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** What the robots put together at a place, piece by piece. */
+export interface Site {
+  parts: readonly BuildPart[];
+  /** The module's, which the pieces are laid out on. `turned`: it lies along x. */
+  barrel: Barrel;
+  turned: boolean;
+}
+
+/** A module of this half-size as a barrel, as far as it has walls. */
+export function barrelIn({ halfX, halfZ }: RoomHalf, cupolas: readonly CupolaWall[]): Pick<Site, 'barrel' | 'turned'> {
+  const turned = halfX > halfZ;
+  const [wide, long] = turned ? [halfZ, halfX] : [halfX, halfZ];
+  return { turned, barrel: barrelOf(wide, long, cupolaStripRun(cupolaPlans({ halfX, halfZ }, cupolas), long)) };
+}
+
+/** A module of this half-size, hanging on its door `birth`. One that is taken
+ *  apart may have had a cupola since. */
+export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = []): Site {
+  const { barrel, turned } = barrelIn(half, cupolas);
+  return { barrel, turned, parts: modulePieces(barrel, turned ? turnedDoor(birth) : birth) };
+}
 
 export class ModuleBuildView {
   readonly group = new THREE.Group();
@@ -533,17 +557,11 @@ export class ModuleBuildView {
   /** Its barrel lies along the module, which may lie along x. */
   private readonly turn: number;
 
-  /** A module of this half-size, hanging on its door `birth`. One that is
-   *  taken apart may have had a cupola since. */
-  constructor({ halfX, halfZ }: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = []) {
+  constructor({ parts, barrel, turned }: Site) {
     this.group.name = 'moduleBuild';
     this.steel = buildSteel();
     this.steel.alphaTest = 0.5; // the floor's grating
-    const turned = halfX > halfZ;
     this.turn = turned ? Math.PI / 2 : 0;
-    const [wide, long] = turned ? [halfZ, halfX] : [halfX, halfZ];
-    const barrel = barrelOf(wide, long, cupolaStripRun(cupolaPlans({ halfX, halfZ }, cupolas), long));
-    const parts = modulePieces(barrel, turned ? turnedDoor(birth) : birth);
     // All of it, with the room its bellows and antennas take: what the camera
     // must see to draw any of it.
     const reach = Math.hypot(barrel.long, Math.max(...barrel.outline.map((p) => Math.hypot(p.a, p.y - AXIS_Y)))) + 3;
@@ -565,6 +583,10 @@ export class ModuleBuildView {
     const upTo: number[] = [];
     for (const part of parts) {
       const k = (upTo[part.step] = (upTo[part.step] ?? -1) + 1);
+      if (part.shape === 'seam') {
+        this.drawn.push({ part, k, index: 0, done: 0 });
+        continue;
+      }
       const kind = meshes.get(`${part.shape}${part.look}`);
       if (kind) {
         kind.mesh.setMatrixAt(kind.next, GONE);
@@ -577,6 +599,11 @@ export class ModuleBuildView {
       this.drawn.push({ part, k, index: 0, object, done: 0 });
     }
     this.group.traverse((o) => { o.raycast = () => {}; });
+  }
+
+  /** How many steps are done, as drawn. */
+  get steps(): number {
+    return Math.max(0, this.shown);
   }
 
   /** Where the module stands, and how it is turned. */
@@ -615,7 +642,8 @@ export class ModuleBuildView {
     const touched = new Set<THREE.InstancedMesh>();
     const inHand: Drawn[] = [];
     for (const d of this.drawn) {
-      let done = d.part.step < step ? 1 : d.part.step > step ? 0 : pieceDone(d.k, this.counts[step], part, this.hands);
+      const [from, to] = d.part.during ?? WHOLE;
+      let done = d.part.step < step ? 1 : d.part.step > step ? 0 : pieceDone(d.k, this.counts[step], (part - from) / (to - from), this.hands);
       // The truss comes off as the next step begins.
       if (d.part.jig && step > d.part.step) done = step > d.part.step + 1 ? 0 : SET_DOWN * Math.max(0, 1 - part * 10);
       if (done > 0 && done < 1 && !d.part.jig) inHand.push(d);

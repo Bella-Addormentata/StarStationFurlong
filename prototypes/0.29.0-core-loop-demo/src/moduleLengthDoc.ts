@@ -9,7 +9,8 @@
  */
 
 import {
-  defaultDoorLayoutRecords, doorDisplayName, doorSetIsAuthoritative, markDoorSetAuthoritative, readAllDoorLayout, writeDoorLayout, type DoorWall,
+  defaultDoorLayoutRecords, doorDisplayName, doorSetIsAuthoritative, markDoorSetAuthoritative, readAllDoorLayout, writeDoorLayout,
+  type DoorLayoutRecord, type DoorWall,
 } from './doorLayoutDoc';
 import { readDoor, transactDoorWrites } from './doorsDoc';
 import { TILE_SIZE, clearDoorSlide, readCupolaWalls, readRoomDims, writeRoomLength, type RoomDims } from './floorPlanDoc';
@@ -18,11 +19,38 @@ import { chainBoxes } from './hull';
 import { jobIdOf, type LengthBuild } from './moduleBuild';
 import { doorsHeld, finishModuleBuild, startModuleBuild } from './moduleBuildDoc';
 import { inTheWay, itemOf, newMiddle, withLength, type RoomLayout } from './moduleLength';
-import { acrossOf, lengthOf, lengthSteps, ringsBill } from './moduleSize';
+import { acrossOf, endWallsOf, lengthOf, lengthSteps, ringsBill } from './moduleSize';
 import { readRobotConfig, writeRobotConfig, type RobotConfig } from './robotDoc';
 import { boxesOverlap } from './roomFit';
 import { atlasLayout, moduleOnDoor, modulesOverlap, ownValue, readAtlas, type PlacedModule } from './stationAtlas';
 import { readAllWindowLayout, writeWindowLayout } from './windowLayoutDoc';
+
+/** A room from before doors had records of their own has its four. */
+const doorsNow = (): Map<string, DoorLayoutRecord> => (doorSetIsAuthoritative() ? readAllDoorLayout() : defaultDoorLayoutRecords());
+
+const doorsOn = (end: DoorWall): string[] => [...doorsNow()].filter(([, { wall }]) => wall === end).map(([id]) => id);
+
+/** What the players call an end of this module: a module lies any way round,
+ *  so its walls have no names, and it goes by what is on it. */
+export function endName(end: DoorWall): string {
+  const by = (wall: DoorWall): string => {
+    const doors = doorsOn(wall).map(doorDisplayName);
+    if (doors.length > 0) return `the end with ${doors.join(' and ')}`;
+    return readCupolaWalls().includes(wall) ? 'the cupola end' : 'the bare end';
+  };
+  const [one, other] = endWallsOf(readRoomDims());
+  if (by(one) !== by(other)) return by(end);
+  return end === one ? 'one end' : 'the other end';
+}
+
+/** The end a player at the panel of `doorId` most likely means: the door's
+ *  own, unless a module is joined there and none is at the other. */
+export function likelyEnd(doorId: string | null): DoorWall {
+  const holds = (end: DoorWall): number =>
+    doorsOn(end).reduce((sum, id) => sum + (readDoor(id)?.paired ? 10 : id === doorId ? 0 : 1), 0);
+  const [one, other] = endWallsOf(readRoomDims());
+  return holds(other) < holds(one) ? other : one;
+}
 
 /** Everything in the room that has a place in it, as of now. */
 function layoutNow(): RoomLayout {
@@ -35,8 +63,7 @@ function layoutNow(): RoomLayout {
   return {
     dims: readRoomDims(),
     furniture,
-    // A room from before doors had records of their own has its four.
-    doors: doorSetIsAuthoritative() ? readAllDoorLayout() : defaultDoorLayoutRecords(),
+    doors: doorsNow(),
     windows: readAllWindowLayout(),
     cupolas: readCupolaWalls(),
     robots,
@@ -46,6 +73,11 @@ function layoutNow(): RoomLayout {
 /** The module as it will stand, in the measure of the room as it is. */
 export function changedModule({ dims, end, to }: Pick<LengthBuild, 'dims' | 'end' | 'to'>): PlacedModule {
   return { ...newMiddle(dims, end, to), rotY: 0, dims: to };
+}
+
+/** The module as it is or as it will be, whichever takes more room. */
+export function atItsLongest(job: Pick<LengthBuild, 'dims' | 'end' | 'to'>): PlacedModule {
+  return lengthOf(job.to) > lengthOf(job.dims) ? changedModule(job) : { x: 0, z: 0, rotY: 0, dims: job.dims };
 }
 
 /** What stands outside where the module would come to, or null. `onCap`: the

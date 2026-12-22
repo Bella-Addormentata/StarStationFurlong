@@ -1,8 +1,8 @@
 /**
  * 🏗️ What the screens say about the work on a module (moduleBuild.ts): a door
  * panel shows the steps of the job under way there, or what a new module of
- * the size picked would take, and a construction robot's console what its
- * room is at.
+ * the size picked would take, or another length of this one, and a
+ * construction robot's console what its room is at.
  * The markup only: the door panel's buttons and gates are docking.ts's, the
  * console is devices.ts's.
  *
@@ -10,13 +10,13 @@
  */
 
 import type { DisassemblyCandidate } from './disassembly';
-import type { RoomDims } from './floorPlanDoc';
+import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
 import { laborMsFor } from './labor';
 import {
   MATERIALS, billOf, buildStatusText, busyWith, jobTitle, materialList, percentDone, stepName, totalHours,
-  type BuildStepCost, type Materials, type ModuleBuild,
+  type BuildStepCost, type LengthBuild, type Materials, type ModuleBuild,
 } from './moduleBuild';
-import { apartSteps, buildSteps, moduleBill, sizeText } from './moduleSize';
+import { apartSteps, buildSteps, lengthOf, lengthSteps, moduleBill, ringsBill, sizeText } from './moduleSize';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -45,14 +45,15 @@ function stepRow(b: ModuleBuild, i: number): string {
 }
 
 /** The box a panel shows while a job is under way there. `blocked` is why
- *  the end of one that is done has to wait. */
-export function buildBoxHtml(b: ModuleBuild, o: { blocked?: string | null; busyWith?: string } = {}): string {
+ *  the end of one that is done has to wait, `about` more on the job itself. */
+export function buildBoxHtml(b: ModuleBuild, o: { blocked?: string | null; busyWith?: string; about?: string } = {}): string {
   const { kind, name, steps, back } = b.record;
   const materials = back
     ? `<div style="color:${FAINT};">Comes back to this room at the end: ${materialList(back)}.</div>`
     : `<div style="display:flex; flex-wrap:wrap; gap:4px 10px;">${materialsHtml(b.have, billOf(steps))}</div>`;
   return `
     ${row(`<span style="font-size:11px; color:#f0c060;">🏗️ ${esc(jobTitle(kind, name))}</span><b style="color:#f0c060;">${percentDone(b)}%</b>`)}
+    ${o.about ? `<div style="line-height:1.4;">${esc(o.about)}</div>` : ''}
     ${steps.map((_, i) => stepRow(b, i)).join('')}
     <div style="line-height:1.4; color:${b.state === 'working' ? DONE : SHORT};">${esc(buildStatusText(b, o))}</div>
     ${materials}`;
@@ -97,6 +98,27 @@ export function apartNeedsHtml(room: BuildRoom, m: Joined): string {
     ${m.blocked ? `<div style="color:${SHORT};">It can't be taken apart now: ${esc(m.blocked)}.</div>` : `
     <div>The robots can take it apart. Its ${materialList(moduleBill(m.dims))} come back to this room, and what is inside goes with it.</div>
     ${jobNeedsHtml(room, apartSteps(m.dims))}`}`;
+}
+
+const metres = (tiles: number): string => `${tiles * TILE_SIZE} m`;
+
+/** What is done to this module's length, at the end the players call `end`. */
+export function lengthText({ dims, to }: Pick<LengthBuild, 'dims' | 'to'>, end: string): string {
+  return `The cap at ${end} comes off, and the module gets ${metres(lengthOf(to))} long: it was ${metres(lengthOf(dims))}.`;
+}
+
+/** Under THIS MODULE'S LENGTH: what the length picked takes or gives back, or
+ *  what stands in its way. */
+export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild, 'dims' | 'to'>, end: string, blocked: string | null): string {
+  const more = lengthOf(to) - lengthOf(dims);
+  if (more === 0) {
+    return `<div>The robots can take an end cap off, put ${metres(1)} of module in there or take it out, and close it again. The width is for good: only taking the whole module apart changes that.</div>`;
+  }
+  return `
+    <div>The cap at ${esc(end)} comes off, ${metres(Math.abs(more))} of module ${more > 0 ? 'goes in' : 'comes out'} there, and the cap goes back on. What hangs on that end or stands against it goes along; the rest of the room stays as it is.</div>
+    ${blocked ? `<div style="color:${SHORT};">That can't be done now: ${esc(blocked)}.</div>` : `
+    ${more < 0 ? `<div>${materialList(ringsBill(dims, to))} come back to this room.</div>` : ''}
+    ${jobNeedsHtml(room, lengthSteps(dims, to))}`}`;
 }
 
 const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;

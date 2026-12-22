@@ -4,23 +4,24 @@
  * perhaps it could be managed from the station's control room computer?").
  *
  * A build is started at the door it is built from, where its size, its tube
- * and its facing are picked, and so is taking a module apart. This lists
- * every job under way: the module's own, with what each still needs and a
- * CANCEL for whoever may build there, and those at the station's other
- * modules, as the station atlas has them (moduleBuildNews.ts). A build whose
- * door is gone can be called off here too. The tube in the room shows the
- * list as well.
+ * and its facing are picked, and so are taking a module apart and giving this
+ * one another length. This lists every job under way: the module's own, with
+ * what each still needs and a CANCEL for whoever may call it off, and those at
+ * the station's other modules, as the station atlas has them
+ * (moduleBuildNews.ts). A build whose door is gone can be called off here
+ * too. The tube in the room shows the list as well.
  */
 
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { doorDisplayName } from './doorLayoutDoc';
+import { doorDisplayName, type DoorWall } from './doorLayoutDoc';
 import {
-  CANCEL_WORDS, MATERIALS, billOf, buildStatusText, busyWith, isDoorBuild, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
+  CANCEL_WORDS, MATERIALS, atDoor, billOf, buildStatusText, busyWith, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
   type BuildKind, type ModuleBuild,
 } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
 import { readRoomBuilds, type RoomBuilds } from './moduleBuildDoc';
+import { endName } from './moduleLengthDoc';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 import { atlasComponent, readAtlas, type AtlasEntry } from './stationAtlas';
 
@@ -76,18 +77,25 @@ const materialsOf = (b: ModuleBuild): string[] => {
 
 const nameOf = ({ kind, name }: Pick<BuildRow, 'kind' | 'name'>): string => (kind === 'new' ? name : jobTitle(kind, name));
 
+/** The names of this module's doors and ends, and what `job` waits for. */
+export interface BuildNames {
+  door(doorId: string): string;
+  end(end: DoorWall): string;
+  blocker(job: string): string | null;
+}
+
 /** The jobs at this module's own doors, and on itself. */
-export function rowsHere(room: Pick<RoomBuilds, 'builds'>, doorName: (doorId: string) => string, blocker: (job: string) => string | null): BuildRow[] {
+export function rowsHere(room: Pick<RoomBuilds, 'builds'>, names: BuildNames): BuildRow[] {
   const busy = busyWith(room.builds);
   return room.builds.map((b) => ({
     job: jobIdOf(b.record),
     kind: b.record.kind,
     name: nameOf(b.record),
-    where: isDoorBuild(b) ? `AT ${doorName(b.record.doorId)}` : 'AT ONE END',
+    where: `AT ${atDoor(b.record) ? names.door(b.record.doorId) : names.end(b.record.end).toUpperCase()}`,
     percent: percentDone(b),
     steps: b.record.steps.map((_, i) => stepName(b.record.kind, i)),
     now: b.progress.step,
-    status: buildStatusText(b, { blocked: blocker(jobIdOf(b.record)), busyWith: busy }),
+    status: buildStatusText(b, { blocked: names.blocker(jobIdOf(b.record)), busyWith: busy }),
     stalled: b.state !== 'working' && b.state !== 'built',
     materials: materialsOf(b),
   }));
@@ -307,7 +315,7 @@ export function mountCrtBuild(host: HTMLElement, deps: CrtBuildDeps): CrtBuildAp
   function refresh(): void {
     const room = readRoomBuilds();
     listed = {
-      here: rowsHere(room, doorDisplayName, (job) => deps.desk?.buildBlocker(job) ?? null),
+      here: rowsHere(room, { door: doorDisplayName, end: endName, blocker: (job) => deps.desk?.buildBlocker(job) ?? null }),
       elsewhere: rowsElsewhere(readAtlas(), deps.roomId(), Date.now()),
     };
     const keep = new Set([...listed.here.map((r) => `here:${r.job}`), ...listed.elsewhere.map((r) => `away:${r.job}`)]);

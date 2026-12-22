@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_DIMS } from './floorPlanDoc';
 import { noMaterials, progressAt, reachOf, type DoorBuild, type Materials, type ModuleBuild } from './moduleBuild';
-import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml, jobNeedsHtml, robotBuildHtml, takeApartHtml } from './moduleBuildPanel';
-import { apartSteps, buildSteps, moduleBill } from './moduleSize';
+import {
+  apartNeedsHtml, buildBoxHtml, buildNeedsHtml, jobNeedsHtml, lengthNeedsHtml, lengthText, robotBuildHtml, takeApartHtml,
+} from './moduleBuildPanel';
+import { apartSteps, buildSteps, lengthSteps, moduleBill } from './moduleSize';
 
 const mats = (m: Partial<Materials>): Materials => ({ ...noMaterials(), ...m });
 const record = (over: Partial<DoorBuild> = {}): DoorBuild => ({
@@ -87,6 +89,36 @@ describe('the door panel', () => {
     const stays = words(apartNeedsHtml(room, { ...garden, blocked: 'it belongs to Sam' }));
     expect(stays).toContain("It can't be taken apart now: it belongs to Sam.");
     expect(stays).not.toContain('come back to this room');
+  });
+
+  it("says what another length of this module takes or gives back, or why it can't have it", () => {
+    const room = { spare: mats({ beam: 6 }), robots: ['a', 'b'] };
+    const at = (rows: number, blocked: string | null = null) =>
+      words(lengthNeedsHtml(room, { dims: { cols: 2, rows: 3 }, to: { cols: 2, rows } }, 'the end with DOOR 3', blocked));
+    expect(at(3)).toContain('put 6 m of module in there or take it out');
+    const longer = at(5);
+    expect(longer).toContain('The cap at the end with DOOR 3 comes off, 12 m of module goes in there, and the cap goes back on.');
+    expect(longer).toContain('🔩 6/20');
+    expect(longer).toContain('You can start before all the materials are here');
+    const shorter = at(2);
+    expect(shorter).toContain('6 m of module comes out there');
+    expect(shorter).toContain('10 steel beams, 12 hull plates, 4 insulation blankets and 7 copper pipes come back to this room.');
+    expect(shorter).not.toContain('before all the materials');
+    const blocked = at(2, 'sofa-<b> is in the part that would go: move it first');
+    expect(blocked).toContain("That can't be done now: sofa-&lt;b> is in the part that would go: move it first.");
+    expect(blocked).not.toMatch(/come back to this room|One robot/);
+  });
+
+  it('says which end is off while the robots are at it, and what the length was', () => {
+    const [dims, to] = [DEFAULT_DIMS, { cols: 2, rows: 4 }];
+    const steps = lengthSteps(dims, to);
+    const about = lengthText({ dims, to }, 'the end with <POOL>');
+    const text = words(buildBoxHtml(build(4, {
+      record: { kind: 'longer', roomId: 'hub', name: 'Hub', dims, to, end: 'y+', steps, startedAt: 0 }, progress: progressAt(steps, 4),
+    }), { about }));
+    expect(text).toContain('🏗️ MAKING Hub LONGER');
+    expect(text).toContain('The cap at the end with &lt;POOL> comes off, and the module gets 24 m long: it was 12 m.');
+    expect(text).toMatch(/✓ END CAP OFF\n▸ FRAME\n· FLOOR\n· HULL AND WIRING\n· FIT-OUT\n· END CAP ON/u);
   });
 });
 

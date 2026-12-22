@@ -39,7 +39,7 @@ import {
   defaultDoorLayoutRecords,
   doorSetIsAuthoritative,
 } from "./doorLayoutDoc";
-import { holdsRoomDeed, validateDoorPlacement } from "./editMode";
+import { canEditRoom, holdsRoomDeed, validateDoorPlacement } from "./editMode";
 import { ROOM_TEMPLATES } from "./roomTemplates";
 import { getCameraYaw } from "./cameraRig";
 import {
@@ -132,7 +132,6 @@ import { routePortTaken, ROUTE_PORT_REFUSAL } from "./routeParts";
 import { berthHeldByMove, berthStillThere, correctReleasePlace, detachLegacyBerthAt, releasePlaceOf } from "./shipArrival";
 import {
   DEFAULT_DIMS,
-  ROOM_TILE_MAX,
   ROOM_TILE_MIN,
   TILE_SIZE,
   doorLateralLimitForWall,
@@ -148,11 +147,14 @@ import {
   steppedGateNumberHere, type PlacedModule,
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
-// 🔧 taken apart there again.
-import { CANCEL_WORDS, busyWith, holdText, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
+// 🔧 taken apart there again; ↔️ this one they make longer or shorter.
+import { CANCEL_WORDS, atDoor, busyWith, holdText, isDoorBuild, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
 import type { DisassemblyCandidate } from "./disassembly";
 import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from "./disassemblyDoc";
+import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } from "./moduleLengthDoc";
+import { LENGTH_SECTION_HTML, LengthSection, type LengthPick } from "./moduleLengthSection";
 import { acrossOf, buildSteps, lengthOf, newModuleDims } from "./moduleSize";
+import { onSizePress, paintSize, sizeControl } from "./sizeControl";
 import { poseFootprint, roomViewHeight } from "./isoSurroundings";
 import { keepMint, keptMint } from "./mintedModules";
 import {
@@ -164,10 +166,11 @@ import {
   doorsBuilding,
   doorsHeld,
   finishModuleBuild,
+  lengthBuild,
   readRoomBuilds,
   startModuleBuild,
 } from "./moduleBuildDoc";
-import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml } from "./moduleBuildPanel";
+import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml, lengthText } from "./moduleBuildPanel";
 
 /** Advance a scalar toward a target by at most maxStep, landing exactly. */
 function moveToward(current: number, target: number, maxStep: number): number {
@@ -188,16 +191,6 @@ function isCardinalDoorId(id: string): id is DoorId {
 function doorBusy(doorId: string): string | null {
   const job = doorHeldBy(doorId);
   return job ? `${holdText(job.kind)} It is free again once that is done or called off.` : null;
-}
-
-/** 📐 One size on the panel, `way` across or along: ◀ 12 m ▶. */
-function sizeControl(way: "across" | "long", label: string, title: string): string {
-  const button = (end: "less" | "more", sign: string) =>
-    `<button id="docking-size-${way}-${end}" type="button" title="${title}" aria-label="${label} ${end}" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 7px; cursor:pointer;">${sign}</button>`;
-  return `<span style="color:rgba(212,168,75,0.6);" title="${title}">${label}</span>
-          ${button("less", "◀")}
-          <span id="docking-size-${way}" style="min-width:28px; text-align:center; color:#f0c060; font-weight:700;"></span>
-          ${button("more", "▶")}`;
 }
 
 /** 🏗️ What says where a module built at a door stands. */
@@ -558,7 +551,8 @@ export class DoorDockingPortSystem {
    *  geometry. */
   private provisionChoice = new Map<string, ModulePick>();
   /** The live placement ghost — a wireframe module + green door slab at the
-   *  chain's end. One at a time; rebuilt on every choice/chain edit. */
+   *  chain's end, or ↔️ the part this module would get or lose. One at a
+   *  time; rebuilt on every choice/chain edit. */
   private provisionGhost: THREE.Group | null = null;
   /** Paints the placement row + ghost — set by setupPanelListeners' closure,
    *  called from handlePanelRaycast when the pane opens. */
@@ -677,12 +671,17 @@ export class DoorDockingPortSystem {
    * a green slab on the chosen wall at the chosen lateral. Uses the SAME pose
    * math the real projection uses, so what you see is what the station gets.
    * Removed when the pane closes or the door pairs (the real module replaces
-   * the hypothesis).
+   * the hypothesis). ↔️ Another length picked for this module goes before it.
    */
   private updateProvisionGhost(doorId: string): void {
     this.removeProvisionGhost();
+    const own = this.ownLength.picked();
+    if (own) {
+      this.showHypothesis(this.lengthGhost(own), atItsLongest(own));
+      return;
+    }
     const state = this.doorState.get(doorId);
-    if (!state || state.pairedSuccessfully) return;
+    if (!state || !this.mayPlaceAt(doorId)) return;
     const choice = this.choiceFor(doorId);
     const at = moduleOnDoor(doorId, {
       segments: this.doorHasPort(doorId) ? dockChain() : state.segments,
@@ -722,6 +721,38 @@ export class DoorDockingPortSystem {
     g.add(slab);
     g.position.set(at.x, 0, at.z);
     g.rotation.y = at.rotY;
+    this.showHypothesis(g, at);
+  }
+
+  /** 🧭 May the local player pick a place for a new module here? While the
+   *  berth could still take one: not once it is joined (the real module
+   *  replaced the hypothesis), nor while the robots hold the door. */
+  private mayPlaceAt(doorId: string): boolean {
+    return this.canConstruct(doorId) && !this.doorState.get(doorId)?.pairedSuccessfully && !doorHeldBy(doorId);
+  }
+
+  /** ↔️ The rings this module would get at the end picked, in amber, or lose
+   *  there, in red. */
+  private lengthGhost({ dims, end, to }: LengthPick): THREE.Group {
+    const metres = (lengthOf(to) - lengthOf(dims)) * TILE_SIZE;
+    const { halfX, halfZ } = moduleHalves(dims);
+    const along = end[0] === "x" ? "x" : "z";
+    const part = Math.abs(metres) / 2;
+    const { group } = buildOctagonShell(
+      along === "x" ? { halfX: part, halfZ, across: "z" } : { halfX, halfZ: part, across: "x" },
+      metres > 0 ? { opacity: 0.35, edge: 0xd4a84b } : { opacity: 0.35, edge: 0xff5252, hull: 0xa03030, roof: 0xa03030, basement: 0x802626 },
+    );
+    group.name = "length-ghost";
+    group.position[along] = (end[1] === "+" ? 1 : -1) * ((along === "x" ? halfX : halfZ) + metres / 2);
+    // It can stand in the room: clicks pass through.
+    group.traverse((o) => {
+      o.raycast = () => {};
+    });
+    return group;
+  }
+
+  /** Put a hypothesis up: `g`, and the view pulled back on a module at `at`. */
+  private showHypothesis(g: THREE.Group, at: PlacedModule): void {
     this.roomsGroup.add(g);
     this.provisionGhost = g;
     // 🛑📐 The room's OWN hull, translucent at the room origin: the iso room
@@ -749,11 +780,11 @@ export class DoorDockingPortSystem {
   }
 
   /** 🔭 Rebuild a live placement hypothesis after the room's own shape
-   *  changed (a cupola set or cleared), so its translucent room shell shows
-   *  the current hull. No-op when no hypothesis is up. */
+   *  changed (a cupola set or cleared, the module longer or shorter), so its
+   *  translucent room shell shows the current hull. No-op when none is up. */
   refreshProvisionGhost(): void {
-    const doorId = this.provisionGhost?.userData.doorId as string | undefined;
-    if (doorId) this.updateProvisionGhost(doorId);
+    const doorId = this.openPaneDoor();
+    if (this.provisionGhost && doorId) this.updateProvisionGhost(doorId);
   }
 
   private removeProvisionGhost(): void {
@@ -1491,6 +1522,9 @@ export class DoorDockingPortSystem {
 
         <button id="docking-request-btn" style="width:100%; border-radius:6px; border:1px solid #1e88e5; background:rgba(30,136,229,0.15); color:#90caf9; padding:8px; font-weight:bold; cursor:pointer; text-transform:uppercase;">INITIATE PORT PLUG PAIRING</button>
 
+        <!-- ↔️ This module itself, longer or shorter (moduleLengthSection.ts). -->
+        ${LENGTH_SECTION_HTML}
+
         <!-- #67 D1/D1b: per-door policy + rights requests — COLLAPSED by
              default (regression fix: this block above the assembly pushed the
              chain pills below the fold; assembly is the primary action, this
@@ -1633,7 +1667,7 @@ export class DoorDockingPortSystem {
     });
     document.getElementById("docking-build-cancel")?.addEventListener("click", () => {
       const doorId = this.openPaneDoor();
-      const build = doorId ? this.jobAt(doorId) : undefined;
+      const build = doorId ? this.jobShown(doorId) : undefined;
       if (!doorId || !build) return;
       const job = jobIdOf(build);
       if (this.pressedOnce === job) this.cancelBuild(job);
@@ -1650,6 +1684,7 @@ export class DoorDockingPortSystem {
       } else this.pressedOnce = module.roomId;
       this.renderBuild(doorId);
     });
+    this.ownLength.wire(); // ↔️
 
     // Initiate pairings
     if (requestBtn) {
@@ -1976,20 +2011,8 @@ export class DoorDockingPortSystem {
           c.lateral === 0
             ? "CENTRE"
             : `${c.lateral > 0 ? "+" : ""}${c.lateral} m`;
-      const across = acrossOf(c.dims);
-      const long = lengthOf(c.dims);
-      const paintSize = (way: string, tiles: number, least: number) => {
-        const text = document.getElementById(`docking-size-${way}`);
-        if (text) text.textContent = `${tiles * TILE_SIZE} m`;
-        for (const [end, off] of [["less", tiles <= least], ["more", tiles >= ROOM_TILE_MAX]] as const) {
-          const b = document.getElementById(`docking-size-${way}-${end}`) as HTMLButtonElement | null;
-          if (!b) continue;
-          b.disabled = off;
-          b.style.opacity = off ? "0.35" : "1";
-        }
-      };
-      paintSize("across", across, ROOM_TILE_MIN);
-      paintSize("long", long, across);
+      paintSize("across", acrossOf(c.dims), ROOM_TILE_MIN);
+      paintSize("long", lengthOf(c.dims), acrossOf(c.dims));
       this.updateProvisionGhost(doorId);
     };
     // expose for handlePanelRaycast (defined in this closure, used there via a
@@ -2020,10 +2043,8 @@ export class DoorDockingPortSystem {
       shift(0);
       this.renderBuild(doorId);
     };
-    for (const [end, d] of [["less", -1], ["more", 1]] as const) {
-      document.getElementById(`docking-size-across-${end}`)?.addEventListener("click", () => resize(d, 0));
-      document.getElementById(`docking-size-long-${end}`)?.addEventListener("click", () => resize(0, d));
-    }
+    onSizePress("across", (by) => resize(by, 0));
+    onSizePress("long", (by) => resize(0, by));
     document
       .getElementById("docking-place-left")
       ?.addEventListener("click", () => shift(-1));
@@ -2898,6 +2919,17 @@ export class DoorDockingPortSystem {
   private pressedOnce: string | null = null;
   /** Why what a finished job was for can't happen yet, by job id. */
   private endBlockers = new Map<string, string>();
+  /** ↔️ This module's own length, on any of its doors' panels. */
+  private readonly ownLength = new LengthSection({
+    roomId: () => this.roomNow(),
+    doorId: () => this.openPaneDoor(),
+    refusal: () => this.lengthRefusal(),
+    onPick: () => {
+      const doorId = this.openPaneDoor();
+      if (doorId) this.updateProvisionGhost(doorId);
+    },
+    repaint: () => this.refreshPolicyUI(),
+  });
   /** main.ts forgets a module it minted whose build could not be started. */
   private forgetModuleCallback: ((roomId: string) => void) | null = null;
 
@@ -2913,7 +2945,8 @@ export class DoorDockingPortSystem {
   }
 
   /** What else stands where a module built at this door would, or null: a
-   *  module of the station, or another one this room is building. */
+   *  module of the station, another one this room is building, or what this
+   *  one is getting longer by. */
   private buildClash(b: BuildSite): string | null {
     const here = moduleOnDoor(b.doorId, b.pairing, b.dims);
     const joined = moduleOverlapAt(this.roomNow(), here, { joining: b.roomId });
@@ -2923,7 +2956,8 @@ export class DoorDockingPortSystem {
         return `${other.name}, which is being built`;
       }
     }
-    return null;
+    const own = lengthBuild()?.record;
+    return own?.kind === "longer" && modulesOverlap(here, changedModule(own)) ? "this module, which is being made longer" : null;
   }
 
   /** Why no module can be built at this door over this connection, or null.
@@ -3011,10 +3045,11 @@ export class DoorDockingPortSystem {
     else if (segments) refundForSegments(segments);
   }
 
-  /** 🏗️ May this player call a job off? Whoever may build at its door. */
+  /** 🏗️ May this player call a job off? Whoever may build at its door, or
+   *  for the room's own length, change the room. */
   public mayCancelBuild(job: string): boolean {
-    const build = [...doorsBuilding().values()].find((b) => jobIdOf(b) === job);
-    return !!build && this.canConstruct(build.doorId);
+    const record = readRoomBuilds().builds.find((b) => jobIdOf(b.record) === job)?.record;
+    return !!record && (atDoor(record) ? this.canConstruct(record.doorId) : canEditRoom().ok);
   }
 
   /** 🏗️ Call a job off (its door's panel, or the BUILD app): the materials
@@ -3054,6 +3089,8 @@ export class DoorDockingPortSystem {
     for (const job of doorsBuilding().values()) {
       if (job.kind === "apart" && !stillJoined(job)) cancelModuleBuild(jobIdOf(job));
     }
+    const own = lengthBuild()?.record;
+    if (own && !stillThatSize(own)) cancelModuleBuild(jobIdOf(own));
     for (const job of builtModules()) {
       const blocker = this.endBuild(job);
       if (blocker) this.endBlockers.set(jobIdOf(job), blocker);
@@ -3067,8 +3104,17 @@ export class DoorDockingPortSystem {
     switch (job.kind) {
       case "new": return this.joinBuiltModule(job);
       case "apart": return this.takeOffBlocker(job.roomId) ?? endTakingApart(this.roomNow(), job);
-      default: return null;
+      case "longer":
+      case "shorter": return this.lengthRefusal() ?? endLengthJob(this.roomNow(), job);
     }
+  }
+
+  /** ↔️ Why this module can't get another length now through this player,
+   *  whatever length that is, or null. */
+  private lengthRefusal(): string | null {
+    if (!canEditRoom().ok) return "that takes someone who may change this room";
+    if (!pairingAllowedByFlight(readResolvedFlight()).ok) return "this module is in flight";
+    return dockLockedByMove([this.roomNow()], Date.now()) ? "the station is moving between planets" : null;
   }
 
   /** 🏗️ Join a finished module to its door. */
@@ -3143,6 +3189,12 @@ export class DoorDockingPortSystem {
     return [...jobs.values()].find((b) => b.kind === "apart" && b.roomId === behind);
   }
 
+  /** What a door's panel shows of the robots' work: the job there, or else
+   *  the one on this module itself. */
+  private jobShown(doorId: string): ModuleBuildRecord | undefined {
+    return this.jobAt(doorId) ?? lengthBuild()?.record;
+  }
+
   /** 🔧 The module behind this door by name, while it is being taken apart:
    *  nobody walks into it any more. */
   public comingApart(doorId: string): string | null {
@@ -3166,10 +3218,11 @@ export class DoorDockingPortSystem {
     if (open) this.renderBuild(open);
   }
 
-  /** 🏗️ The panel's building part. While the robots work at the door that is
-   *  all there is to do there; at a free door, whoever may build gets START
-   *  BUILDING, and everyone else mints a room of their own as ever; at one a
-   *  module is joined to, the room's owner gets TAKE APART. */
+  /** 🏗️ The panel's building part. While the robots work at the door, or have
+   *  the end cap off that it is in, that is all there is to do there; at a
+   *  free door, whoever may build gets START BUILDING, and everyone else mints
+   *  a room of their own as ever; at one a module is joined to, the room's
+   *  owner gets TAKE APART. ↔️ This module's own length is on every panel. */
   private renderBuild(doorId: string): void {
     const show = (id: string, on: boolean, as = "") => {
       const el = document.getElementById(id);
@@ -3185,29 +3238,37 @@ export class DoorDockingPortSystem {
       }
     };
     const room = readRoomBuilds();
-    const record = this.jobAt(doorId);
+    const record = this.jobShown(doorId);
     const build = record && room.builds.find((b) => jobIdOf(b.record) === jobIdOf(record));
-    const module = build ? undefined : this.moduleToTakeApart(doorId);
+    /** The door itself is the robots'. */
+    const held = !!build && (atDoor(build.record) || !!doorHeldBy(doorId));
+    const module = held ? undefined : this.moduleToTakeApart(doorId);
     const mayBuild = this.canConstruct(doorId);
-    const free = !build && readDoor(doorId)?.paired !== true;
-    for (const id of ["docking-assembly", "docking-address", "docking-provision-template", "docking-request-btn"]) show(id, !build);
+    const free = !held && readDoor(doorId)?.paired !== true;
+    for (const id of ["docking-assembly", "docking-address", "docking-provision-template", "docking-request-btn"]) show(id, !held);
     for (const id of ["docking-provision-place", "docking-provision-size"]) show(id, mayBuild && free, "flex");
-    show("docking-provision-btn", !build && !(mayBuild && free));
+    show("docking-provision-btn", !held && !(mayBuild && free));
     show("docking-build-start", mayBuild && free);
     show("docking-build-needs", mayBuild && free, "flex");
     show("docking-build-box", !!build, "flex");
     show("docking-apart-box", !!module, "flex");
+    this.ownLength.render(room, canEditRoom().ok && room.builds.every(isDoorBuild), paint);
     // 🔭 The view stays pulled back on the module they work on, as it was on
     // the placement ghost.
-    if (record) this.framePlacement(moduleOnDoor(record.doorId, record.pairing, record.dims));
+    if (held && record) this.framePlacement(atDoor(record) ? moduleOnDoor(record.doorId, record.pairing, record.dims) : atItsLongest(record));
     else if (!this.provisionGhost) this.restorePlacementFraming();
     if (record && build) {
       const job = jobIdOf(record);
-      paint("docking-build-state", buildBoxHtml(build, { blocked: this.buildBlocker(job), busyWith: busyWith(room.builds) }));
-      show("docking-build-cancel", mayBuild);
+      paint("docking-build-state", buildBoxHtml(build, {
+        blocked: this.buildBlocker(job),
+        busyWith: busyWith(room.builds),
+        about: atDoor(record) ? undefined : lengthText(record, endName(record.end)),
+      }));
+      show("docking-build-cancel", this.mayCancelBuild(job));
       const cancel = document.getElementById("docking-build-cancel");
       if (cancel) cancel.textContent = this.pressedOnce === job ? CANCEL_WORDS[record.kind].sure : `✖ ${CANCEL_WORDS[record.kind].press}`;
-    } else if (module) {
+    }
+    if (module) {
       paint("docking-apart-state", apartNeedsHtml(room, module));
       const start = document.getElementById("docking-apart-start");
       show("docking-apart-start", !module.blocked);
@@ -4421,10 +4482,9 @@ export class DoorDockingPortSystem {
     }
 
     // 🧭 NEW-MODULE placement editor: only meaningful while this berth could
-    // still take a new module — hidden once paired (the real module replaced
-    // the hypothesis) and for visitors without build rights.
-    const mayProvision =
-      this.canConstruct(doorId) && !state.pairedSuccessfully && !doorHeldBy(doorId);
+    // still take a new module.
+    this.ownLength.drop();
+    const mayProvision = this.mayPlaceAt(doorId);
     if (mayProvision) this.paintPlacement?.(doorId);
     else this.removeProvisionGhost();
 

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { CupolaWall } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
 import { MAX_ARMS, modulePieces } from './moduleBuildParts';
-import { ModuleBuildView } from './moduleBuildView';
+import { ModuleBuildView, moduleSite } from './moduleBuildView';
 import { STANDARD } from './moduleHullParts';
 
 /** How many pieces stand (instances with a size, objects shown); the arms
@@ -28,7 +28,7 @@ function standing(view: ModuleBuildView): number {
 }
 
 /** The standard module, hanging on the middle of this wall. */
-const viewAt = (wall: DoorWall) => new ModuleBuildView({ halfX: 6, halfZ: 6 }, { wall, lateral: 0 });
+const viewAt = (wall: DoorWall) => new ModuleBuildView(moduleSite({ halfX: 6, halfZ: 6 }, { wall, lateral: 0 }));
 const armsAt = (view: ModuleBuildView) => view.group.children.filter((c) => c.type === 'Group' && c.visible).length;
 
 describe('a module being built, as drawn', () => {
@@ -48,7 +48,7 @@ describe('a module being built, as drawn', () => {
 
   it('stands at any size where the finished module will, along x as well', () => {
     const boxOf = (halfX: number, halfZ: number, at: { x: number; z: number; rotY: number }, ...cupolas: CupolaWall[]) => {
-      const view = new ModuleBuildView({ halfX, halfZ }, { wall: 'y-', lateral: 0 }, cupolas);
+      const view = new ModuleBuildView(moduleSite({ halfX, halfZ }, { wall: 'y-', lateral: 0 }, cupolas));
       view.place(at);
       view.update(0.1, 3, 1, false); // plates on, the fit-out still to come
       view.group.updateMatrixWorld(true);

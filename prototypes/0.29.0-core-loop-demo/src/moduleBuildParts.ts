@@ -1,8 +1,10 @@
 /**
  * 🏗️ The pieces a module of any size is put together from, in the order they
  * go up: Dorkmo's four pictures (2026-12-22) as a parts list. Taken apart, it
- * comes down in the same order backwards. moduleBuild.ts has the steps' labor
- * and materials; moduleBuildView.ts draws these pieces.
+ * comes down in the same order backwards. The rings that make a module longer
+ * go up like that too, and come out backwards to make it shorter.
+ * moduleBuild.ts has the steps' labor and materials; moduleBuildView.ts draws
+ * these pieces.
  *
  *  1. FRAME: octagon ribs and the beams between them, held on a lattice truss
  *     that comes off again when the frame is whole;
@@ -24,7 +26,7 @@
 import * as THREE from 'three';
 import {
   AXIS_Y, OUT, PLATE, RING_OUTER, SIDES_UP, STANDARD, V, angleOf, bellowsAt, corner, dockingRing, doorway, endOf, endPanels, hullCells, hullFittings,
-  lay, portAt, rim, ringPlate, ringScale, run, setsAlong, sheet, within, type Barrel, type HullCell, type HullDoor, type HullEnd, type Piece,
+  lay, onSide, portAt, rim, ringPlate, ringScale, run, setsAlong, sheet, within, type Barrel, type HullCell, type HullDoor, type HullEnd, type Piece,
 } from './moduleHullParts';
 
 /** Where a welding arm stands: a point on a piece already in place, and the
@@ -35,8 +37,10 @@ export interface Foot {
 }
 
 export interface BuildPart extends Piece {
-  /** The step it goes up in, from 0. */
+  /** The step it goes up in, from 0, and in which part of that (all of it if
+   *  it doesn't say). */
   step: number;
+  during?: readonly [number, number];
   seam: boolean;
   /** Where the arm stands: for each loose weld, or once for a seam. */
   feet: Foot[];
@@ -189,7 +193,48 @@ export function modulePieces(b: Barrel, birth: HullDoor): BuildPart[] {
   const bellows = ends.filter((end) => !(onEnd && end === near)).map((end) => bellowsAt(b, end));
   const fitOut = [...ends.flatMap(closed), ...hullFittings(b, [birth]), ...bellows];
 
-  return withFeet([frame, floor, hull, fitOut]);
+  return withFeet([frame, floor, hull, fitOut], []);
+}
+
+/** ↔️ Of the step an end cap comes off or goes on in, how much goes on cutting
+ *  or welding its seam. In the rest of it the cap is on its way. */
+export const SEAM_WORK = 0.7;
+
+/**
+ * ↔️ A module getting longer at its end `sign`: the stretch of its new barrel
+ * from `b.from` to `b.to` that goes in there. Six steps, as moduleBuild.ts has
+ * them: the seam of the old end cut, the stretch put up like that much of a
+ * whole module, and the seam of the new one welded. The cap between them is
+ * moved as one (moduleLengthView.ts). A module getting shorter is the same
+ * backwards. `doors`: the module's, whose sides its fittings keep off.
+ */
+export function ringPieces(b: Barrel, sign: 1 | -1, doors: readonly HullDoor[]): BuildPart[] {
+  const [old, end] = sign > 0 ? [b.from, b.to] : [b.to, b.from];
+  /** An arm stands on the hull this far short of the seam, one to a side. */
+  const footing = (seam: number): Foot[] => SIDES_UP.map((side) => ({ at: onSide(b, side, 0, seam - sign * 1.4), up: OUT[side].clone() }));
+  const seam = (step: number, z: number, during: readonly [number, number]): BuildPart[] => SIDES_UP.map((side, i) => ({
+    shape: 'seam', place: new THREE.Matrix4(), from: OUT[side].clone(), seam: true, look: 0, step, during,
+    welds: [corner(b, side, 0, z), corner(b, (side + 1) % 8, 0, z)], feet: [footing(z)[i]],
+  }));
+  /** From the old end out; pieces as far as each other keep their order. */
+  const outwards = (pieces: Piece[]) => pieces
+    .map((d, i) => ({ d, i, at: Math.round(sign * middleOf(d).z * 4) }))
+    .sort((x, y) => x.at - y.at || x.i - y.i)
+    .map((x) => x.d);
+  const parts = stretch(b);
+  const cells = hullCells(b);
+  const last = (c: HullCell) => c.end === sign;
+  return [
+    ...seam(0, old, [0, SEAM_WORK]),
+    ...withFeet([
+      [],
+      [...outwards(parts.frame), ...parts.slack],
+      [...outwards(parts.floor), ...outwards(parts.grates)],
+      [...outwards(parts.pipes), ...parts.wires, ...plated(cells.filter((c) => !last(c)))],
+      [...plated(cells.filter(last)), ...hullFittings(b, doors)],
+    ], footing(old)),
+    ...seam(5, end, [1 - SEAM_WORK, 1]),
+  ];
 }
 
 const middleOf = (d: Piece): THREE.Vector3 =>
@@ -198,11 +243,12 @@ const middleOf = (d: Piece): THREE.Vector3 =>
 /** How far from its weld an arm likes to stand. */
 const REACH = 2.4;
 
-/** Give each piece its arms' standing places: on a beam that is up already,
- *  about an arm's reach from the weld. The very first pieces have none yet,
- *  and an arm stands on the truss, as far as that is out. */
-function withFeet(steps: Piece[][]): BuildPart[] {
-  const feet: Foot[] = [];
+/** Give each piece its arms' standing places: on `ground`, or on a beam that is
+ *  up already, about an arm's reach from the weld. The very first pieces of a
+ *  whole module have neither, and an arm stands on the truss, as far as that
+ *  is out. */
+function withFeet(steps: Piece[][], ground: readonly Foot[]): BuildPart[] {
+  const feet: Foot[] = [...ground];
   const at = new THREE.Vector3();
   const nearest = (weld: THREE.Vector3): Foot => {
     let best = feet[0];
@@ -227,7 +273,7 @@ function withFeet(steps: Piece[][]): BuildPart[] {
     for (const k of [-0.25, 0.25]) feet.push({ at: at.clone().addScaledVector(x, k), up });
   };
   const truss = steps[0].filter((d) => d.jig);
-  standOn(truss[0]);
+  if (truss.length > 0) standOn(truss[0]);
   steps.forEach((drafts, step) => {
     for (const d of drafts) {
       const welds = d.seam ? [d.welds.reduce((s, w) => s.add(w), V(0, 0, 0)).divideScalar(d.welds.length)] : d.welds;
@@ -235,7 +281,7 @@ function withFeet(steps: Piece[][]): BuildPart[] {
       if (d.shape === 'beam' || (d.jig && d !== truss[0])) standOn(d);
     }
     // The truss is gone from here on.
-    if (step === 0) feet.splice(0, 2 * truss.length);
+    if (step === 0) feet.splice(ground.length, 2 * truss.length);
   });
   return out;
 }

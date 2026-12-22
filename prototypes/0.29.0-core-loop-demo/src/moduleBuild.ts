@@ -365,6 +365,8 @@ export interface ModuleBuild<R extends ModuleBuildRecord = ModuleBuildRecord> {
 
 /** A module going up or coming down at one of the room's doors. */
 export const isDoorBuild = (b: ModuleBuild): b is ModuleBuild<DoorBuild> => atDoor(b.record);
+/** The room's own module getting longer or shorter. */
+export const isLengthBuild = (b: ModuleBuild): b is ModuleBuild<LengthBuild> => !atDoor(b.record);
 
 export interface BuildFacts {
   have: Materials;

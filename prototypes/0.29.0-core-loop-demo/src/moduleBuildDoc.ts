@@ -35,7 +35,7 @@ import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, anyMaterials, atDoor, billOf, byAge, isBuildSteps, isDoorBuild, isMaterials, jobIdOf, laborJob, noMaterials,
+  MAX_MATERIAL, addMaterialsTo, anyMaterials, atDoor, billOf, byAge, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, jobIdOf, laborJob, noMaterials,
   reachOf, readBuild, shareOut, totalHours, type DoorBuild, type LengthBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
 } from './moduleBuild';
 import { endWallsOf, lengthOf, lengthened } from './moduleSize';
@@ -299,7 +299,7 @@ export function buildAtDoor(doorId: string, now = Date.now()): ModuleBuild<DoorB
 
 /** The room's own change of length under way, or null. */
 export function lengthBuild(now = Date.now()): ModuleBuild<LengthBuild> | null {
-  return readRoomBuilds(now).builds.find((b): b is ModuleBuild<LengthBuild> => !isDoorBuild(b)) ?? null;
+  return readRoomBuilds(now).builds.find(isLengthBuild) ?? null;
 }
 
 function openJobsIn(doc: Y.Doc): readonly ModuleBuildRecord[] {

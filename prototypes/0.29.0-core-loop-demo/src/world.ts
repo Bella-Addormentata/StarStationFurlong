@@ -70,9 +70,13 @@ import { speakRobotLine } from "./robotVoice";
 import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
-import { buildAnnouncement, isDoorBuild, percentDone, type BuildAnnouncement, type DoorBuild, type ModuleBuild } from "./moduleBuild";
+import {
+  buildAnnouncement, isDoorBuild, isLengthBuild, jobIdOf, percentDone,
+  type BuildAnnouncement, type DoorBuild, type LengthBuild, type ModuleBuild,
+} from "./moduleBuild";
 import { doorsHeld, readRoomBuilds } from "./moduleBuildDoc";
-import { ModuleBuildView } from "./moduleBuildView";
+import { ModuleBuildView, moduleSite } from "./moduleBuildView";
+import { LENGTH_STEPS, LengthView, metresLonger } from "./moduleLengthView";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
@@ -130,7 +134,7 @@ import {
   reapOrphanPairings,
   type DoorRecord,
 } from "./doorsDoc";
-import { lateralBefore, roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls, takeRoomShift } from "./floorPlanDoc";
+import { TILE_SIZE, lateralBefore, roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls, readRoomDims, takeRoomShift } from "./floorPlanDoc";
 import { movedSpot } from "./roomShift";
 import { cupolaFloorOutline, floorGridLines } from "./cupola";
 import { reposeDoorTargets } from "./doors";
@@ -320,7 +324,8 @@ export interface PeerDressParts {
   phone?: boolean;
 }
 import { buildOctagonHull } from "./octagonHull";
-import { atlasHulls } from "./platedHull";
+import { atlasHulls, mountedGroup, ownModule } from "./platedHull";
+import { ROT_WALL, exteriorItems } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
   readAllWindowLayout,
@@ -412,6 +417,13 @@ const OCTAGON_HULL =
 // 🚪 #91: "the wall physically facing a given wall" now lives in
 // doorMatch.oppositeWallOf, beside the arrival chooser that is its only user.
 
+/** Where a robot stands for its work, and the way it faces. */
+interface RobotPost {
+  x: number;
+  z: number;
+  faceAngle: number;
+}
+
 export class World {
   private scene: THREE.Scene;
   private player: Player;
@@ -464,6 +476,12 @@ export class World {
   private openedUp: ReadonlySet<string> = new Set();
   private buildRobots = 0;
   private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; footprint: XZPoint[]; opacity: number }>();
+  /** ↔️ This module's own change of length, as last read; its drawing, once
+   *  the end cap is coming off, with the equipment and the doors that go with
+   *  the cap; and the job the robots have yet to say is done. */
+  private lengthJob: ModuleBuild<LengthBuild> | null = null;
+  private lengthSite: { view: LengthView; key: string; footprint: XZPoint[]; opacity: number; gear: string[]; doors: ReadonlySet<string> } | null = null;
+  private lengthKnown: LengthBuild | null = null;
   /** What those robots last said, and the builds they last knew of. */
   private buildSaid: BuildAnnouncement | undefined;
   private buildsKnown = new Map<string, ModuleBuild<DoorBuild>>();
@@ -4617,6 +4635,7 @@ export class World {
       this.updatePairedVestibules(deltaTime, zoomLevel, revealing, cam, room);
       this.updateNeighbourShells(deltaTime, zoomLevel, revealing, cam, room);
       this.updateBuildSites(deltaTime, zoomLevel, revealing, cam, room);
+      this.updateLengthSite(deltaTime, zoomLevel, revealing, cam, room);
       this.surroundLastZoom = zoomLevel;
     }
     this.updateFirstPersonAutoDoors(zoomLevel);
@@ -5937,7 +5956,9 @@ export class World {
 
       // 🛰️ Exterior view: chains STAY visible at level 3 (they are the station's
       // connective tissue from outside); levels 4+ (schematics) still hide them.
-      vestibule.visible = zoomLevel < 4 && !this.isMorphing;
+      // ↔️ On an end cap that is off, its port goes with the cap's drawing.
+      const loose = !this.hullEditView && !!this.lengthSite?.doors.has(door.id);
+      vestibule.visible = zoomLevel < 4 && !this.isMorphing && !loose;
       if (!vestibule.visible) continue;
 
       const crossing =
@@ -6574,7 +6595,7 @@ export class World {
 
   /** 🚀 The captain's berth-door post: just inside the route's dock-port
    *  door (toward the room's middle, on walkable floor), facing the door. */
-  private pilotDoorPost(doorId: string): { x: number; z: number; faceAngle: number } | null {
+  private pilotDoorPost(doorId: string): RobotPost | null {
     const g = this.dockingSystem?.getDoorGroups().get(doorId);
     if (!g) return null;
     const dx = g.position.x;
@@ -6591,18 +6612,19 @@ export class World {
 
   /**
    * 🏗️ The construction robots and what they are at (moduleBuild.ts), twice a
-   * second. A robot at work stands inside the door of its module, side by
-   * side with its crew, and runs a welding arm outside; the others wait on
-   * their docks. One of them says which step begins, what has run out, and
-   * what is done. Local to this game, like all the robots' walking: main.ts
-   * keeps the records.
+   * second. A robot at work stands inside the door of its module, or at the
+   * end whose cap is off, side by side with its crew, and runs a welding arm
+   * outside; the others wait on their docks. One of them says which step
+   * begins, what has run out, and what is done. Local to this game, like all
+   * the robots' walking: main.ts keeps the records.
    */
   private updateModuleBuilds(): void {
     const { builds, robots } = this.refreshBuilds();
     this.dockingSystem?.syncBuilds();
     for (const [key, bot] of this.robots) {
       const build = builds.find((b) => b.crew.includes(key));
-      bot.setWorkPost(build && isDoorBuild(build) ? this.workPost(build.record.doorId, build.crew.indexOf(key)) : null);
+      const post = !build ? null : isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
+      bot.setWorkPost(post && this.workPost(post, build!.crew.indexOf(key)));
     }
     const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
     const speaker = on?.crew[0] ?? robots[0];
@@ -6622,6 +6644,14 @@ export class World {
       }
     }
     this.buildsKnown = this.builds;
+    // ↔️ Said until it is heard: a room of a new size has its robots quiet.
+    const changed = this.lengthKnown;
+    if (this.lengthJob) this.lengthKnown = this.lengthJob.record;
+    else if (changed) {
+      const { cols, rows } = readRoomDims();
+      const done = changed.roomId === World.activeRoomId() && changed.to.cols === cols && changed.to.rows === rows;
+      if (!done || !speaker || say(`✅ ${changed.name} is ${Math.max(cols, rows) * TILE_SIZE} m long now.`)) this.lengthKnown = null;
+    }
   }
 
   /** 🏗️ Read what the robots are at, and put up or take down the drawings of
@@ -6647,7 +6677,7 @@ export class World {
       if (old?.key === key) continue;
       old?.view.dispose();
       const half = moduleHalves(dims);
-      const view = new ModuleBuildView(half, birth, cupolas);
+      const view = new ModuleBuildView(moduleSite(half, birth, cupolas));
       view.place(at);
       World.noteBaseOpacity(view.group);
       this.platformGroup.add(view.group);
@@ -6666,39 +6696,111 @@ export class World {
       site.view.dispose();
       this.buildSites.delete(doorId);
     }
+    this.lengthJob = room.builds.find(isLengthBuild) ?? null;
+    this.refreshLengthSite();
     return room;
   }
 
+  /** ↔️ Put up the drawing of this module's end cap coming off, or take it
+   *  down: the cap has everything with it that hangs on that end. */
+  private refreshLengthSite(): void {
+    const job = this.lengthJob?.progress.whole ? this.lengthJob.record : null;
+    const hull = job && ownModule();
+    const gear = job ? exteriorItems().filter(({ rot }) => ROT_WALL[rot] === job.end) : [];
+    const doors = job ? DOORS.map(({ id }) => id).filter((id) => this.wallOfDoor(id) === job.end) : [];
+    const ports = doors.filter((id) => readDoorPolicy(id).adapter);
+    const key = job && JSON.stringify([jobIdOf(job), hull, gear.map(({ id, kind, pos, rot }) => [id, kind, pos, rot]), ports]);
+    const old = this.lengthSite;
+    if ((old?.key ?? null) === key) return;
+    if (old) {
+      old.view.dispose();
+      for (const id of old.gear) this.showGear(id, true);
+      this.lengthSite = null;
+    }
+    if (!job || !hull || !key) return;
+    const stubs = ports.map((id) => buildDockPortStub(id));
+    for (const stub of stubs) setVestibuleOpacity(stub, 1);
+    const view = new LengthView(job, hull, [...gear.map(mountedGroup), ...stubs]);
+    World.noteBaseOpacity(view.group);
+    this.platformGroup.add(view.group);
+    if (view.mark) this.platformGroup.add(view.mark);
+    this.lengthSite = { view, key, footprint: view.footprint, opacity: old?.opacity ?? 1, gear: gear.map(({ id }) => id), doors: new Set(doors) };
+  }
+
+  private showGear(id: string, shown: boolean): void {
+    const group = this.furnitureGroups.get(id);
+    if (group) group.visible = shown;
+  }
+
+  /** ↔️ What the station view leaves out of this module's own hull: the end
+   *  cap, and how much of the barrel by it has to go too. */
+  public endCapOff(): { end: DoorWall; less: number } | null {
+    if (!this.lengthSite || !this.lengthJob) return null;
+    const { record } = this.lengthJob;
+    return { end: record.end, less: Math.max(0, -metresLonger(record)) };
+  }
+
   /**
-   * 🏗️ The modules going up or coming down outside, each frame: seen from the
-   * room, out of a window and from outside the station. In the iso room view one that stands
-   * between the camera and the room gives way like a finished neighbour,
-   * except while the panel of its door is open (its tube does the same).
+   * 🏗️ Fade what the robots are at outside for the view, and say if it can be
+   * seen. In the iso room view it gives way like a finished neighbour where it
+   * stands between the camera and the room, except while `watched` at a door
+   * panel (a door's tube does the same).
    */
+  private showSite(
+    site: { view: { group: THREE.Object3D }; footprint: XZPoint[]; opacity: number }, watched: boolean,
+    deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf,
+  ): boolean {
+    const { group } = site.view;
+    if (zoomLevel >= 4 || this.isMorphing || this.hullEditView) {
+      group.visible = false;
+      return false;
+    }
+    const target = zoomLevel === 2
+      ? isoModuleTarget({ blocks: blocksRoomView(site.footprint, room, cam), revealing: revealing || watched })
+      : 1;
+    const rate = zoomLevel === 2 && target < site.opacity ? World.ISO_FADE_OUT_RATE : 6;
+    const next = zoomLevel !== this.surroundLastZoom
+      ? target
+      : site.opacity + (target - site.opacity) * Math.min(1, rate * deltaTime);
+    site.opacity = Math.abs(next - target) < 0.005 ? target : next;
+    if (group.userData.opacity !== site.opacity) World.setShellOpacity(group, site.opacity);
+    group.visible = site.opacity > 0.005;
+    return group.visible;
+  }
+
+  /** ↔️ This module getting longer or shorter, each frame. */
+  private updateLengthSite(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
+    const site = this.lengthSite;
+    const job = this.lengthJob;
+    if (!site || !job) return;
+    const { view } = site;
+    const inside = zoomLevel <= 2;
+    for (const id of site.gear) this.showGear(id, this.hullEditView);
+    const watched = !!this.dockingSystem?.openPaneDoor();
+    const seen = this.showSite(site, watched, deltaTime, zoomLevel, revealing, cam, room);
+    if (view.mark) view.mark.visible = inside && !this.isMorphing && !this.hullEditView;
+    if (!seen) return;
+    const { step, part, whole } = job.progress;
+    const steps = job.record.steps.length === LENGTH_STEPS ? step + part : whole * LENGTH_STEPS;
+    const working = job.state === "working";
+    view.update(deltaTime, steps, working ? job.crew.length : this.idleArms(), working, inside);
+  }
+
+  /** 🏗️ Robots with nothing to put up wait at their arms, unless there is work
+   *  at another place. */
+  private idleArms(): number {
+    return [this.lengthJob, ...this.builds.values()].some((b) => b?.state === "working") ? 0 : this.buildRobots;
+  }
+
+  /** 🏗️ The modules going up or coming down outside, each frame: seen from the
+   *  room, out of a window and from outside the station. */
   private updateBuildSites(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
     if (this.buildSites.size === 0) return;
     const watched = this.dockingSystem?.openPaneDoor() ?? null;
-    // Robots with nothing to put up wait at their arms, unless there is work
-    // at another door.
-    const idle = [...this.builds.values()].some((b) => b.state === "working") ? 0 : this.buildRobots;
+    const idle = this.idleArms();
     for (const [doorId, site] of this.buildSites) {
-      const { group } = site.view;
       const build = this.builds.get(doorId);
-      if (!build || zoomLevel >= 4 || this.isMorphing || this.hullEditView) {
-        group.visible = false;
-        continue;
-      }
-      const target = zoomLevel === 2
-        ? isoModuleTarget({ blocks: blocksRoomView(site.footprint, room, cam), revealing: revealing || watched === doorId })
-        : 1;
-      const rate = zoomLevel === 2 && target < site.opacity ? World.ISO_FADE_OUT_RATE : 6;
-      const next = zoomLevel !== this.surroundLastZoom
-        ? target
-        : site.opacity + (target - site.opacity) * Math.min(1, rate * deltaTime);
-      site.opacity = Math.abs(next - target) < 0.005 ? target : next;
-      if (group.userData.opacity !== site.opacity) World.setShellOpacity(group, site.opacity);
-      group.visible = site.opacity > 0.005;
-      if (!group.visible) continue;
+      if (!this.showSite(site, watched === doorId, deltaTime, zoomLevel, revealing, cam, room) || !build) continue;
       const { step, part, whole } = build.progress;
       const working = build.state === "working";
       // The drawing has four steps; a build of a later game may have others.
@@ -6713,11 +6815,23 @@ export class World {
     return this.openedUp;
   }
 
-  /** 🏗️ Where the `slot`th robot of a job stands: inside the job's door like
-   *  the captain's berth post, then side by side along the wall. */
-  private workPost(doorId: string, slot: number): { x: number; z: number; faceAngle: number } | null {
-    const base = this.pilotDoorPost(doorId);
-    if (!base || slot <= 0) return base;
+  /** ↔️ Inside the end of this module whose cap is off, facing it; short of
+   *  what a module getting shorter is to lose. */
+  private endPost(job: LengthBuild): RobotPost {
+    const { halfX, halfZ } = roomHalfExtents();
+    const sign = job.end[1] === "+" ? 1 : -1;
+    const lying = job.end[0] === "x";
+    const out = sign * ((lying ? halfX : halfZ) + Math.min(0, metresLonger(job)) - World.PILOT_DOOR_STANDOFF);
+    const want = lying ? { x: out, z: 0 } : { x: 0, z: out };
+    const faceAngle = lying ? (sign * Math.PI) / 2 : sign > 0 ? 0 : Math.PI;
+    return { ...(nearestWalkableCell(want.x, want.z, 3) ?? want), faceAngle };
+  }
+
+  /** 🏗️ Where the `slot`th robot of a job stands: the first at `base`, inside
+   *  the job's door like the captain at the berth or at the end that is open,
+   *  the others side by side along the wall. */
+  private workPost(base: RobotPost, slot: number): RobotPost {
+    if (slot <= 0) return base;
     const step = Math.ceil(slot / 2) * (slot % 2 === 1 ? 1 : -1) * World.WORK_SPACING;
     const want = {
       x: base.x + Math.cos(base.faceAngle) * step,

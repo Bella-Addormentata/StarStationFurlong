@@ -109,6 +109,33 @@ describe('the plated hull of a module', () => {
     expect(mesh(hull({}).group, 'plated-hull-glass')).toBeUndefined();
   });
 
+  it('comes apart in an end cap and all the rest', () => {
+    const corners = (group: THREE.Group) => group.children.reduce((n, c) => n + (c as THREE.Mesh).geometry.getAttribute('position').count, 0);
+    const windows: HullWindows = { 'roof-neg': [{ along: 0, across: 1.6, w: 1.6, h: 1.4, r: 0.2 }] };
+    for (const room of ROOMS) {
+      const ends: readonly DoorWall[] = room.halfX > room.halfZ ? ['x-', 'x+'] : ['y-', 'y+'];
+      const sides: readonly DoorWall[] = room.halfX > room.halfZ ? ['y-'] : ['x-'];
+      const doors = [...ends, ...sides].map((wall) => ({ wall, lateral: 0 }));
+      for (const cupolas of [[], [ends[1] as CupolaWall]]) {
+        const whole = { ...room, cupolas, doors, windows };
+        for (const end of ends) {
+          const [cap, rest] = [hull({ ...whole, off: { end, cap: true } }).group, hull({ ...whole, off: { end, cap: false, less: 0 } }).group];
+          expect(corners(cap) + corners(rest)).toBe(corners(hull(whole).group));
+          // The cap is at its own end; the rest reaches to it, or less far.
+          const outermost = (group: THREE.Group) => {
+            const box = boxOf(group);
+            return Math.max(box.min.dot(OUT[end]), box.max.dot(OUT[end]));
+          };
+          const half = Math.max(room.halfX, room.halfZ);
+          const innermost = Math.min(boxOf(cap).min.dot(OUT[end]), boxOf(cap).max.dot(OUT[end]));
+          expect(innermost).toBeGreaterThan(half - 2.6);
+          const shorter = hull({ ...whole, off: { end, cap: false, less: 1 } }).group;
+          expect(outermost(rest) - outermost(shorter)).toBeCloseTo(1, 1);
+        }
+      }
+    }
+  });
+
   it('is drawn once for modules alike, and fades one at a time', () => {
     const [a, b, other] = [hull({ doors: [{ wall: 'x-', lateral: 0 }] }), hull({ doors: [{ wall: 'x-', lateral: 0 }] }), hull({})].map((s) => ({ ...s, steel: mesh(s.group, 'plated-hull') }));
     expect(b.steel.geometry).toBe(a.steel.geometry);

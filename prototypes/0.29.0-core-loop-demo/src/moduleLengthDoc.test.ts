@@ -9,12 +9,12 @@ import { bindDoorLayoutDoc, defaultDoorLayoutRecords, readAllDoorLayout, writeDo
 import { setDoorRecords } from './doorLayout';
 import { bindDoorPolicy, gateAccessIn, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
-import { DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, takeRoomShift, writeRoomDims } from './floorPlanDoc';
+import { DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, takeRoomShift, writeCupolaWall, writeRoomDims } from './floorPlanDoc';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
 import type { LengthBuild } from './moduleBuild';
 import { bindModuleBuildDoc, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild } from './moduleBuildDoc';
-import { endLengthJob, lengthBlocker, startLengthJob, stillThatSize } from './moduleLengthDoc';
+import { atItsLongest, changedModule, endLengthJob, endName, lengthBlocker, likelyEnd, startLengthJob, stillThatSize } from './moduleLengthDoc';
 import { buildSteps, lengthSteps, ringsBill } from './moduleSize';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
 import { harvestIntoAtlas } from './stationAtlas';
@@ -231,6 +231,39 @@ describe('what refuses it from outside', () => {
       builds: [{ kind: 'apart', roomId: 'hub', name: 'HUB', doorId: 'west', steps: [1, 1, 1, 1], done: 0, reach: 4, crew: 1, asOf: 1 }],
     });
     expect(lengthBlocker('hub', 'y+', LONG)).toBe('it is being taken apart from GARDEN');
+  });
+});
+
+describe('the ends of a module', () => {
+  const door = (id: string, wall: 'x+' | 'y+' | 'y-', label?: string) => writeDoorLayout({ id, wall, lateral: 0, placed: true, ...(label && { label }) });
+
+  it('go by what is on them, never by a direction', () => {
+    expect([endName('y-'), endName('y+')]).toEqual(['the end with DOOR 1', 'the end with DOOR 3']);
+    door('a', 'x+');
+    door('b', 'y+', 'POOL');
+    expect([endName('y-'), endName('y+')]).toEqual(['the bare end', 'the end with POOL']);
+  });
+
+  it('are told apart when they are alike', () => {
+    door('a', 'x+');
+    expect([endName('y-'), endName('y+')]).toEqual(['one end', 'the other end']);
+    writeCupolaWall('y+');
+    expect([endName('y-'), endName('y+')]).toEqual(['the bare end', 'the cupola end']);
+  });
+
+  it('start with the one whose door the player stands at, unless a module hangs on it', () => {
+    expect([likelyEnd('north'), likelyEnd('south'), likelyEnd('east'), likelyEnd(null)]).toEqual(['y-', 'y+', 'y-', 'y-']);
+    writeDoorPairing('south', seed('garden'));
+    expect(likelyEnd('south')).toBe('y-');
+    writeDoorPairing('north', seed('lab'));
+    expect(likelyEnd('south')).toBe('y-');
+  });
+
+  it('take up the most room before the cut or after it', () => {
+    const [longer, shorter] = [{ dims: DEFAULT_DIMS, end: 'y+', to: LONG }, { dims: LONG, end: 'y+', to: DEFAULT_DIMS }] as const;
+    expect(changedModule(longer)).toEqual({ x: 0, z: 3, rotY: 0, dims: LONG });
+    expect(atItsLongest(longer)).toEqual(changedModule(longer));
+    expect(atItsLongest(shorter)).toEqual({ x: 0, z: 0, rotY: 0, dims: LONG });
   });
 });
 

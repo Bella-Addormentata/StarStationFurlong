@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { DoorWall } from './doorLayoutDoc';
 import { STEP_WORDS } from './moduleBuild';
-import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
+import { MAX_ARMS, SEAM_WORK, SET_DOWN, modulePieces, pieceDone, ringPieces, torchAt, type BuildPart } from './moduleBuildParts';
 import { STANDARD, barrelOf, type Barrel } from './moduleHullParts';
 
 const WALLS: DoorWall[] = ['x-', 'x+', 'y-', 'y+'];
@@ -101,6 +101,62 @@ describe('the pieces of a module', () => {
     expect(counts).toEqual([...counts].sort((x, y) => x - y));
     expect(counts[0]).toBeLessThan(count(STANDARD));
     expect(counts[counts.length - 1]).toBeLessThan(1500);
+  });
+});
+
+describe('the rings that make a module longer', () => {
+  /** Six metres more at either end of a module, or twelve, up to a cupola. */
+  const STRETCHES: Array<[Barrel, 1 | -1]> = [
+    [barrelOf(6, 9, [3, 9]), 1], [barrelOf(6, 9, [-9, -3]), -1], [barrelOf(3, 15, [3, 15]), 1], [barrelOf(15, 15, [-13, -7]), -1],
+  ];
+
+  it('go up over the same steps the robots work, between two seams', () => {
+    for (const [b, sign] of STRETCHES) {
+      const pieces = ringPieces(b, sign, []);
+      const steps = pieces.map((p) => p.step);
+      expect(steps).toEqual([...steps].sort((x, y) => x - y));
+      expect(new Set(steps).size).toBe(STEP_WORDS.longer.length);
+      expect([...shapes(pieces, 0), ...shapes(pieces, 5)]).toEqual(['seam', 'seam']);
+      expect(shapes(pieces, 1)).toContain('beam');
+      expect([...shapes(pieces, 2)]).toEqual(expect.arrayContaining(['beam', 'grate']));
+      expect([...shapes(pieces, 3)]).toEqual(expect.arrayContaining(['pipe', 'blanket', 'plate']));
+      expect(shapes(pieces, 4)).toContain('plate');
+      for (const step of [1, 2]) expect(shapes(pieces, step)).not.toContain('plate');
+      // The cap is cut loose at the old end and welded on at the new one, all
+      // the way round, with time in that step left to move it.
+      const [old, end] = sign > 0 ? [b.from, b.to] : [b.to, b.from];
+      for (const [step, z, during] of [[0, old, [0, SEAM_WORK]], [5, end, [1 - SEAM_WORK, 1]]] as const) {
+        const seam = pieces.filter((p) => p.step === step);
+        expect(seam).toHaveLength(8);
+        for (const p of seam) {
+          expect(p.during).toEqual(during);
+          expect(p.welds.map((w) => w.z)).toEqual([z, z]);
+        }
+      }
+    }
+  });
+
+  it('go in where the module grows, from its old end out, and nowhere else', () => {
+    for (const [b, sign] of STRETCHES) {
+      const pieces = ringPieces(b, sign, []).filter((p) => p.shape !== 'seam');
+      const out = pieces.filter((p) => p.step === 1).map((p) => sign * middle(p).z);
+      const third = Math.floor(out.length / 3);
+      const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+      expect(mean(out.slice(0, third))).toBeLessThan(mean(out.slice(-third)));
+      for (const p of pieces) {
+        expect(middle(p).z).toBeGreaterThanOrEqual(b.from - 0.05);
+        expect(middle(p).z).toBeLessThanOrEqual(b.to + 0.05);
+      }
+    }
+  });
+
+  it('leave an arm somewhere to stand for every weld', () => {
+    for (const [b, sign] of STRETCHES) {
+      for (const p of ringPieces(b, sign, [])) {
+        expect(p.feet).toHaveLength(p.seam ? 1 : p.welds.length);
+        expect(p.feet.every((f, i) => f.at.distanceTo(p.welds[i]) < b.wide + 3 && Math.abs(f.up.length() - 1) < 1e-6)).toBe(true);
+      }
+    }
   });
 });
 

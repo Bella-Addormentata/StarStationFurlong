@@ -20,7 +20,9 @@ export type PartShape =
   // Many alike, drawn as instances of one box.
   | 'beam' | 'grate' | 'blanket' | 'plate'
   // One by one.
-  | 'pipe' | 'port' | 'truss' | 'ring' | 'cap' | 'cable' | 'conduit' | 'porthole' | 'panel' | 'antenna' | 'sidedoor' | 'bellows' | 'window';
+  | 'pipe' | 'port' | 'truss' | 'ring' | 'cap' | 'cable' | 'conduit' | 'porthole' | 'panel' | 'antenna' | 'sidedoor' | 'bellows' | 'window'
+  // Nothing by itself: where an end cap is cut off or welded on.
+  | 'seam';
 
 /** A piece, before the build gives it a turn and its arms' standing places. */
 export interface Piece {
@@ -97,7 +99,7 @@ export function corner(b: Barrel, i: number, inset: number, z: number): THREE.Ve
 }
 
 /** On side `side`: `along` it from its middle and at `z`, `high` off it. */
-function onSide(b: Barrel, side: number, along: number, z: number, high = 0): THREE.Vector3 {
+export function onSide(b: Barrel, side: number, along: number, z: number, high = 0): THREE.Vector3 {
   const p = b.outline[side];
   const q = b.outline[(side + 1) % 8];
   return V((p.a + q.a) / 2, (p.y + q.y) / 2, z).addScaledVector(ALONG[side], along).addScaledVector(OUT[side], high);

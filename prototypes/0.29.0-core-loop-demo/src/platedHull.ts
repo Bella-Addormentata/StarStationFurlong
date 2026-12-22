@@ -12,12 +12,20 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
-import type { Box } from './furniture';
+import { isPortDoor } from './dockRules';
+import { readAllDoorLayout, type DoorWall } from './doorLayoutDoc';
+import { readDoorPolicy } from './doorPolicy';
+import { readDoor } from './doorsDoc';
+import { roomCupolas, roomHalfExtents } from './floorPlanDoc';
+import { buildItemGroup, type Box, type FurnitureItem } from './furniture';
+import { exteriorItemBoxes } from './hull';
 import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } from './hullSection';
+import { doorsBuilding } from './moduleBuildDoc';
 import { buildSteel, mergedPieces } from './moduleBuildView';
 import { OUT, barrelOf, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
 import { clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell } from './octagonHull';
 import { MAX_ENTRIES, joinedDoorsOf, readAtlas, type AtlasPose } from './stationAtlas';
+import { collectWindowOpenings } from './windowLayout';
 
 /** A finished module, in its room's own frame. */
 export interface PlatedModule {
@@ -29,6 +37,42 @@ export interface PlatedModule {
   windows?: HullWindows;
   /** The floor plans of what is mounted on its walls (hull.ts). */
   mounted?: readonly Box[];
+  /** ↔️ One of its end caps is off: only that cap is drawn, or all the rest,
+   *  `less` metres of the barrel by that end taken out as well. */
+  off?: { end: DoorWall } & ({ cap: true } | { cap: false; less: number });
+}
+
+/** This room's own module, as its docs have it now. */
+export function ownModule(): PlatedModule {
+  const building = doorsBuilding();
+  return {
+    ...roomHalfExtents(),
+    cupolas: roomCupolas().map((cupola) => cupola.wall),
+    // The ones with a tube, a docking port or a module going up on them.
+    doors: [...readAllDoorLayout()].flatMap(([id, { wall, lateral }]) => {
+      const record = readDoor(id);
+      const used = record?.paired || building.has(id) || isPortDoor(readDoorPolicy(id).adapter === true, record);
+      return used ? [{ wall, lateral }] : [];
+    }),
+    windows: collectWindowOpenings(),
+    mounted: exteriorItemBoxes().map(({ box }) => box),
+  };
+}
+
+/** What is mounted on a hull (hull.ts), as it stands there: an engine, a tank.
+ *  A piece of furniture is built see-through, for the room to fade it in. */
+export function mountedGroup(item: FurnitureItem): THREE.Group {
+  const group = buildItemGroup(item);
+  group.position.set(item.pos.x, 0, item.pos.z);
+  group.rotation.y = item.rot * (Math.PI / 2);
+  group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of [o.material].flat() as THREE.Material[]) {
+      m.opacity = (m.userData.baseOpacity as number | undefined) ?? 1;
+      m.transparent = m.opacity < 1;
+    }
+  });
+  return group;
 }
 
 /** Painted steel, what shines on it, and a cupola's clear panes. */
@@ -38,13 +82,22 @@ interface Drawing {
   panes: THREE.BufferGeometry | null;
 }
 
-function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [] }: PlatedModule): Drawing {
+function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], off }: PlatedModule): Drawing {
   const profile = computeOctagonProfile({ halfX, halfZ });
   const turned = profile.narrowAxis === 'z';
   const toBarrel = new THREE.Matrix4().makeRotationY(turned ? -Math.PI / 2 : 0);
-  const plans = cupolaPlans({ halfX, halfZ }, cupolas);
-  const walled = cupolaStripRun(plans, profile.longHalf);
-  const openings = SURFACE_BY_EDGE.flatMap((surface, i): Piece[] => {
+  const both = cupolaPlans({ halfX, halfZ }, cupolas);
+  /** Which end is off; one counted along the module is that way in its barrel. */
+  const open = off?.end[1] === '+' ? 1 : -1;
+  const drawn = (sign: number) => !off || off.cap === (sign === open);
+  const plans = both.filter(({ sign }) => drawn(sign));
+  let walled: readonly [number, number] = cupolaStripRun(both, profile.longHalf);
+  if (off) {
+    const [from, to] = walled;
+    const less = off.cap ? to - from : off.less;
+    walled = (open > 0) === off.cap ? [from + less, to] : [from, to - less];
+  }
+  const openings = off?.cap ? [] : SURFACE_BY_EDGE.flatMap((surface, i): Piece[] => {
     const strip = surfaceEdge(profile, surface);
     const out = OUT[turned ? (12 - i) % 8 : i];
     return clampedOpenings(windows[surface], strip, ...walled).map((o) => {
@@ -60,8 +113,8 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [] }: Plat
   const clear = panes.flatMap(({ glass }) => glass ?? []);
   const { steel, glass } = mergedPieces(finishedPieces({
     barrel: barrelOf(profile.narrowHalf, profile.longHalf, walled),
-    doors: turned ? doors.map(turnedDoor) : doors,
-    ends: ([-1, 1] as const).filter((sign) => !plans.some((plan) => plan.sign === sign)),
+    doors: (off?.cap ? doors.filter(({ wall }) => wall === off.end) : doors).map((door) => (turned ? turnedDoor(door) : door)),
+    ends: ([-1, 1] as const).filter((sign) => drawn(sign) && !both.some((plan) => plan.sign === sign)),
     windows: openings,
     // Equipment stands on a wall, and out from it a little is in its way too.
     taken: mounted.map((b) => new THREE.Box3(
@@ -78,7 +131,7 @@ const KEPT = MAX_ENTRIES + 16;
 const drawings = new Map<string, Drawing>();
 
 function drawingOf(m: PlatedModule): Drawing {
-  const key = JSON.stringify([m.halfX, m.halfZ, m.cupolas, m.doors, m.windows, m.mounted]);
+  const key = JSON.stringify([m.halfX, m.halfZ, m.cupolas, m.doors, m.windows, m.mounted, m.off]);
   const drawing = drawings.get(key) ?? draw(m);
   drawings.delete(key); // to the end of the line
   drawings.set(key, drawing);
