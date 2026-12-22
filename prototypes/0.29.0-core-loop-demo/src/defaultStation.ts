@@ -12,9 +12,9 @@
  * the boot no longer falls back to the install's own home module
  * (identity.getDefaultRoomId). PROVISION NEW MODULE still mints rooms on
  * their own node, when they ask. An explicit ?seed= to another room wins for
- * that start; installs that have reached the welcome room are untouched — a
- * resume target (ssf-last-room) and the ordinary home boot (main.ts
- * bootstrapNetworking).
+ * that start. Every other install goes back to the room its player was last in
+ * (lastRoom.ts); one with no such room, and no module of its own, docks here
+ * again.
  *
  * ── Changing the default station ──────────────────────────────────────────
  * Edit WELCOME_ROOM_LINK below — ONE constant. It is an ordinary room pass:

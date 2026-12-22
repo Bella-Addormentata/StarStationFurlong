@@ -78,7 +78,7 @@ export interface FirstRunFacts {
  *  available on this computer. */
 export type StepMark = 'done' | 'busy' | 'wait' | 'off';
 
-export type StepKey = 'node' | 'chia' | 'wallet' | 'dial' | 'room';
+export type StepKey = 'node' | 'chia' | 'wallet' | 'dial' | 'room' | 'look';
 
 export interface StepLine {
   key: StepKey;

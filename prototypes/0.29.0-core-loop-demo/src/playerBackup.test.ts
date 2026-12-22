@@ -157,6 +157,12 @@ describe('what the boxes say of a pasted text', () => {
       .toBe(`This is player ${mine}. No home is in it, so you start at SSF-WELCOME.`);
     // The phone's box, where a player with no home in it stays in the room.
     expect(backupInWords(read(key), null)).toBe(`This is player ${mine}.`);
+    const { home: _home, ...homeless } = full();
+    const last = { at: 1_766_000_000_000, name: 'Casino Royale', pass: homePass(boot())! };
+    expect(backupInWords(read(writeBackup(key, { ...homeless, last })), 'SSF-WELCOME'))
+      .toBe(`This is Robin, ${mine}. No home is in it, so you start where you were last, at Casino Royale.`);
+    expect(backupInWords(read(writeBackup(key, { ...homeless, last: { ...last, name: '' } })), null))
+      .toBe(`This is Robin, ${mine}. No home is in it, so you start where you were last.`);
   });
 
   it('is what loading it sets, for a backup of the player who is here already', () => {
@@ -253,6 +259,15 @@ describe('the way home in a backup', () => {
     const odd = readBackup(writeBackup(seed(1), { name: '  A   very long name for a small fox  ', look: { fur: 99 } as never, home: { ...full().home, name: 5 as never, vat: {} as never } }));
     expect(odd).toEqual({ ok: true, key: seed(1), who: me(), extras: { name: 'A very long name for a s', look: cleanLook({}), home: { pass: full().home.pass, name: '' } } });
   });
+
+  it('leads a player without a home to the room they were in, and when that was', () => {
+    const withLast = (last: unknown) => readBackup(writeBackup(seed(1), { name: 'Robin', last: last as never }));
+    const last = { at: 1_766_000_000_000, name: 'Casino Royale', pass: homePass(boot())! };
+    expect(withLast(last)).toEqual({ ok: true, key: seed(1), who: me(), extras: { name: 'Robin', last } });
+    for (const bad of [{ ...last, at: 0 }, { ...last, at: '5' }, { ...last, pass: null }]) {
+      expect(withLast(bad)).toEqual({ ok: true, key: seed(1), who: me(), extras: { name: 'Robin' } });
+    }
+  });
 });
 
 describe('the backup in the game (main.ts)', () => {
@@ -309,7 +324,20 @@ describe('the backup in the game (main.ts)', () => {
   });
 
   it('puts the home in MY ROOMS under its name, which the room itself cannot say before it answers', () => {
-    expect(bodyOf('function fileHomePass(')).toContain('addPass(home.pass, home.name);');
+    expect(bodyOf('function fileHomePass(')).toContain('fileInMyRooms(home);');
+    expect(bodyOf('function fileInMyRooms(')).toContain('passSeed(roomId) === null) addPass(pass, name);');
+  });
+
+  it('goes by what the player did on this computer only where it is the same player', () => {
+    const become = bodyOf('function becomePlayer(');
+    const asks = become.indexOf('const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;');
+    expect(asks).toBeGreaterThan(0);
+    expect(become.indexOf('importRecoveryKey(key)')).toBeGreaterThan(asks);
+    // The page is loaded anew after this, and must not write the time back as it closes.
+    expect(become).toMatch(/if \(another\) \{\s+(?:\/\/[^\n]*\s+)*lastRoomKeeper\.stop\(\);\s+putLastRoomAt\(0\);\s+\}/);
+    // A bare key loads nothing anew: whoever it is stands in this room now.
+    const box = bodyOf('  restoreYes?.addEventListener("click", () => {', '\n  });\n');
+    expect(box.slice(box.indexOf('updateLocalPlayerEntry();'))).toMatch(/^updateLocalPlayerEntry\(\);\s+(?:\/\/[^\n]*\s+)*noteEntered\(\);/);
   });
 
   it('is loaded over an older one of the same player; only their bare key has nothing new in it', () => {
@@ -326,6 +354,7 @@ describe('the backup in the game (main.ts)', () => {
     expect(panel).toMatch(/const roomId = World\.activeRoomId\(\);\s+const home = this\.playerHome\?\.\(roomId\) \?\? null;/);
     expect(panel).toMatch(/setPreferredSpawnVat\(roomId, on \? deviceId : null\);\s+home\?\.tankPicked\(on\);/);
     const vat = bodyOf('  world.playerHome = (roomId) => {', '\n  };\n');
+    expect(vat).toContain('if (roomId === getDefaultRoomId() && !ownModuleMade()) return null;');
     expect(vat).toContain('activeBootstrap?.roomId === roomId && currentRoomDeedIsMine()');
     expect(vat).not.toContain('__ssfRoomId');
     // The home it names is the one the title and a backup lead to, picked or
@@ -341,7 +370,7 @@ describe('the backup in the game (main.ts)', () => {
     // A friend's module that MY ROOMS has no pass to: the record of the last
     // room is all there is, and a jump under the open panel replaces it.
     const vat = bodyOf('  world.playerHome = (roomId) => {', '\n  };\n');
-    expect(vat).toMatch(/^.*\n(?:\s+\/\/.*\n)*\s+const way = wayInto\(roomId\);\n\s+return \{/);
+    expect(vat).toMatch(/\n    const way = wayInto\(roomId\);\n    return \{/);
     expect(vat).toContain('set: () => makeThisHome(roomId, way),');
     expect(vat.match(/wayInto|heldSeed|cameBySeed/g)).toHaveLength(1);
     expect(bodyOf('function makeThisHome(')).toContain('saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: way });');

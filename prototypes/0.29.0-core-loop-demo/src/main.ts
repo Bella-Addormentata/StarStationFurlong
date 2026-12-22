@@ -497,6 +497,7 @@ import {
   backupInWords,
   backupPass,
   backupProblem,
+  homePass,
   homeSeed,
   ownBackupInWords,
   readBackup,
@@ -504,7 +505,35 @@ import {
   type HomePass,
   type LoadedBackup,
 } from "./playerBackup";
-import { TITLE_BUTTON, TITLE_BUTTON_QUIET, mountTitleStart, type TitleStart } from "./titleStart";
+import {
+  TITLE_BUTTON,
+  TITLE_BUTTON_QUIET,
+  mountTitleStart,
+  pressOnce,
+  type OnwardRoom,
+  type TitleStart,
+} from "./titleStart";
+import {
+  lastRoomAt,
+  noteLastRoom,
+  putLastRoom,
+  putLastRoomAt,
+  readLastRoom,
+  storedLastRoom,
+  type LastRoom,
+} from "./lastRoom";
+import { HOME_NOTES_MAP, notePass, placeAtHome, readAtHome, type LastRoomNote } from "./lastRoomNote";
+import {
+  createHomeLine,
+  createLastRoomKeeper,
+  expectOthers,
+  hearNote,
+  lookForLastRoom,
+  otherComputers,
+  readDhtNotes,
+  waitsForOthers,
+  writeDhtNote,
+} from "./lastRoomKeeper";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
 import { RoomWait } from "./roomWait";
 import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
@@ -548,6 +577,7 @@ import {
   recoverLostLink,
   seekWelcome,
   seekingWelcome,
+  startRetryDelayMs,
   welcomeArrivedLine,
   welcomeMarked,
   welcomeNodeLostLine,
@@ -555,10 +585,9 @@ import {
   welcomePassToKeep,
   welcomeRecordWithHeld,
   welcomeRetryLine,
-  welcomeSeekDelayMs,
   welcomeStateHere,
 } from "./welcomeOnly";
-import type { MarkStore } from "./welcomeOnly";
+import type { BootRoute, MarkStore } from "./welcomeOnly";
 import {
   STEP_COLOR,
   ENTER_READY_NOTE,
@@ -961,20 +990,24 @@ let pendingBootstrapOverride: RoomBootstrap | null = null;
  *  last-room resume or the default station (review of #156). */
 let urlSeedImport: Promise<void> | null = null;
 let activeBootstrap: RoomBootstrap | null = null;
-/** 🆕 #79 P4: guards a single home-fallback if resuming the last room fails. */
-let resumeRetried = false;
 /** 🛰️ "Is this a first run" — snapshotted before anything can lazily mint the
  *  identity seed, so the boot and the title screen agree (defaultStation.ts). */
 const IS_FIRST_RUN_INSTALL = !hasStoredIdentity();
-/** 🏠 The player's home while this page takes them there (#79): they were just
- *  loaded from a backup, or pressed START AT HOME on the title. Every boot
- *  then goes home, and waits for it as a newcomer's waits for the welcome
- *  room (bootstrapNetworking). Null from the moment home is here, and for
- *  everybody else. (A first run has no home, and asking would mint its key.) */
-let homeward: PlayerHome | null =
-  !IS_FIRST_RUN_INSTALL && goingHome(getIdentityPub()) ? savedHome(getIdentityPub()) : null;
-/** 🏠 …and home's own state has reached this page. */
-let homeReachedThisPage = false;
+/** 🏠🧭 A room this page takes the player to: every boot goes there, and waits
+ *  for it as a newcomer's waits for the welcome room (bootstrapNetworking). */
+interface Bound extends PlayerHome {
+  /** `home`: it is their home (#79). They were just loaded from a backup, or
+   *  pressed START AT HOME on the title. `last`: they were last in it, on
+   *  another computer of theirs (lastRoomKeeper.ts). */
+  why: "home" | "last";
+}
+/** Null from the moment that room is here, and for everybody else. */
+let bound: Bound | null = null;
+/** …and its own state has reached this page. */
+let boundReached = false;
+/** 🧭 When the player was in the room this start goes by: the last one on this
+ *  computer, or a later one on another (newsOfElsewhere). */
+let startGoesBy = lastRoomAt();
 /** 🛰️ Welcome only (welcomeOnly.ts): this page has seen the welcome room's
  *  shared state arrive. From then on the install is a returning one. */
 let welcomeReachedThisPage = false;
@@ -985,8 +1018,8 @@ let welcomeSeekEpoch: number | null = null;
  *  names and the seed. An arrival at the welcome room by it keeps it in MY
  *  ROOMS (welcomePassForMyRooms). */
 let suppliedUrlPass: { roomId: string; seed: string } | null = null;
-/** 🛰️ Dockings in a row that could not start: paces the retry
- *  (welcomeSeekDelayMs), and the line is said for the first only. */
+/** 🛰️ Starts in a row that could not begin: paces the retry
+ *  (startRetryDelayMs), and the line is said for the first only. */
 let welcomeDockFailures = 0;
 let welcomeRetryTimer: number | null = null;
 /** 🛰️ The dial-failure advice was said once while seeking: the node dials
@@ -998,8 +1031,8 @@ let welcomeDialFailureSaid = false;
  *  silent; and the title's own repaint, set only while the title shows the
  *  steps. */
 const firstRunDial = newDialTally();
-/** 🏠 The same for the way home (titleStart.ts). */
-const homeDial = newDialTally();
+/** 🏠🧭 The same for the room this page takes the player to (titleStart.ts). */
+let boundDial = newDialTally();
 /** The last dial report heard for each computer: the node says a dial's end
  *  to the page that began it twice (firstRunSteps.ts `isReportEcho`), and the
  *  second copy of a failure is not said again on the phone. */
@@ -1027,14 +1060,14 @@ function firstRunFactsNow(): FirstRunFacts {
   };
 }
 
-/** 🏠 …and the facts of the way home. */
-function homewardFactsNow(): FirstRunFacts {
+/** 🏠🧭 …and the facts of the way this page takes the player. */
+function boundFactsNow(): FirstRunFacts {
   return {
     ...firstRunFactsNow(),
-    dialing: homeDial.dialing.size,
-    failed: homeDial.failed.size,
-    linked: homeDial.linked,
-    arrived: homeReachedThisPage,
+    dialing: boundDial.dialing.size,
+    failed: boundDial.failed.size,
+    linked: boundDial.linked,
+    arrived: boundReached,
   };
 }
 
@@ -1060,7 +1093,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       noteDial(firstRunDial, status.target, status.status);
       firstRunRepaint?.();
     }
-    if (homeward && env.room === homeward.roomId) noteDial(homeDial, status.target, status.status);
+    if (bound && env.room === bound.roomId) noteDial(boundDial, status.target, status.status);
     if (status.status === "dialing") {
       setNetworkRow(
         "network-bridge-status",
@@ -1132,24 +1165,63 @@ function welcomeStore(): MarkStore | null {
   }
 }
 
+/** This install has a module of its own; the id for one is there from the first
+ *  start on. Whoever has been in it has its deed, or its place on the map where
+ *  this computer became another player since. */
+function ownModuleMade(): boolean {
+  const roomId = getDefaultRoomId();
+  return deedsLedger().some((d) => d.roomId === roomId) || !!readAtlas()[roomId];
+}
+
+/** 🧭 The room the player was last in, which a start goes back to
+ *  (lastRoom.ts); null for one who has been nowhere and has no module. */
+function lastRoomNow(): LastRoom | null {
+  return readLastRoom({
+    ownRoomId: getDefaultRoomId(),
+    ownMade: ownModuleMade(),
+    gone: isDismantled,
+    decode: decodeBootstrapInput,
+  });
+}
+
 /** 🛰️ Whether this install is still on its way to the welcome room
  *  (welcomeOnly.ts): a first run, or a later start of one that never arrived.
- *  While it is, no boot goes to the home module. */
-function welcomeSeeking(): boolean {
+ *  `nowhere` is asked where a start is settled: the mark says it from then on. */
+function welcomeSeeking(nowhere = false): boolean {
   return seekingWelcome({
     welcomeRoomId: DEFAULT_STATION.welcomeRoomId,
     homeRoomId: getDefaultRoomId(),
     firstRun: IS_FIRST_RUN_INSTALL,
     marked: welcomeMarked(welcomeStore()),
     reached: welcomeReachedThisPage,
+    nowhere,
   });
+}
+
+/** 🛰️ This start goes to the welcome room, where that is the way ahead of an
+ *  install that seeks it, or of a player with no room to go back to (`last`
+ *  null). A page that has been there before has to reach it anew. */
+function setOutForWelcome(last: LastRoom | null): void {
+  if (!welcomeSeeking(last === null)) return;
+  welcomeReachedThisPage = false;
+  markWelcomePending(welcomeStore());
 }
 // 🛰️ The mark goes down here, in the same step as the first-run snapshot
 // above and before anything can store the identity that makes the next start
 // a returning one. A page closed at any later moment (while a ?seed= link is
 // still being resolved through the local node, say) leaves an install that
 // still seeks, never one with an identity and no mark, which would boot home.
-if (welcomeSeeking()) markWelcomePending(welcomeStore());
+// 🧭 A returning player with no room to go back to, and no module of their
+// own, sets out for the welcome room too: none is made for them.
+setOutForWelcome(lastRoomNow());
+// 🏠🧭 Where this page takes the player: to where they were on another computer
+// after they were here, or home, when they were just loaded from a backup. (A
+// first run has neither, and asking would mint its key.)
+if (!IS_FIRST_RUN_INSTALL) {
+  setBound(homeFirst());
+  const elsewhere = newsOfElsewhere();
+  if (elsewhere) setBound(elsewhere);
+}
 let networkPanelInitialized = false;
 let phoneOverlayInitialized = false;
 // ── Adapter transit state (T1 of issue #30) ──────────────────────────────────
@@ -1881,14 +1953,10 @@ function refreshConnectionTypeRow(): void {
 }
 
 async function bootstrapNetworking() {
-  // 🆕 #79 P4: true while this boot is resuming a persisted last room, so a
-  // dial failure (that room's host offline) can fall back to home once.
-  let resumingLastRoom = false;
-  // 🛰️ True while this boot is docking at the welcome room (welcomeOnly.ts):
-  // an install that has not reached it yet. A join, never a claim, and one
-  // that gets no answer waits there: nothing falls back to the home module.
-  // 🏠 The same while it takes the player home (`homeward`, #79).
-  let docking = false;
+  // Where this boot goes (welcomeOnly.ts bootRoute). A link the player gave is
+  // tried once. Every other start is tried again by itself until it gets
+  // there, and nothing falls back to a module of the install's own.
+  let route: BootRoute = "explicit";
   // 🛰️ The session count as this boot began (welcomeOnly.ts bootYields). The
   // looks for the player's own node below take a moment, and a newer join or
   // leave may take the session meanwhile: Retry-node, a pass the player
@@ -1902,9 +1970,9 @@ async function bootstrapNetworking() {
   const yields = (): boolean => bootYields(bootEpoch, sessionEpoch, transitInProgress, yjsSync !== null);
   const standDown = (): void => {
     console.info("🛰️ A newer join or leave owns the session: this boot stands down.");
-    // Still on the way to the welcome room, or home: looked at again at the
-    // retry's pace, which does nothing while a session is live.
-    if (onTheWay()) scheduleWelcomeRetry(/* failed */ false);
+    // Looked at again at the retry's pace, which does nothing while a session
+    // is live.
+    if (route !== "explicit") scheduleWelcomeRetry(/* failed */ false);
   };
   // True from the moment this boot calls joinRoom: a failure from there on
   // is this boot's own session's (a superseded join returns silently).
@@ -1919,43 +1987,22 @@ async function bootstrapNetworking() {
     // the dial goes through the local node, and so the resume/default-station
     // branches below see the override whatever the timing.
     if (urlSeedImport) await urlSeedImport;
-    // 🛰️ Welcome only (welcomeOnly.ts): an install that has not reached the
-    // welcome room yet goes there at every start, and the mark keeps that true
-    // on a later start, when the identity this run stores has made it no
-    // first run. The mark was saved as the page loaded, before the identity
-    // could be (beside IS_FIRST_RUN_INSTALL).
-    const seeking = welcomeSeeking();
-    let savedLastRoom: string | null = null;
-    try {
-      savedLastRoom = localStorage.getItem("ssf-last-room");
-    } catch {
-      /* privacy mode — resume is best-effort */
-    }
     // The one rule for where this boot goes: an explicit ?seed=/Use-link
-    // import always wins; a player on their way home goes there (#79); a
-    // seeking install docks at the welcome room, and its saved last room is
-    // not resumed; a returning one resumes, else boots home.
-    const route = bootRoute(
-      seeking,
-      pendingBootstrapOverride?.roomId ?? null,
-      DEFAULT_STATION.welcomeRoomId,
-      !!savedLastRoom,
-      homeward?.roomId ?? null,
-    );
-    // 🆕 #79 P4: resume the room the player last shut down in (persisted on
-    // entry). It becomes a normal JOIN into that room.
-    if (route === "resume" && savedLastRoom) {
-      try {
-        pendingBootstrapOverride = JSON.parse(atob(savedLastRoom)) as RoomBootstrap;
-        resumingLastRoom = true;
-      } catch {
-        try {
-          localStorage.removeItem("ssf-last-room");
-        } catch {
-          /* privacy mode */
-        }
-      }
-    }
+    // import always wins; a player this page takes to a room, their home (#79)
+    // or where they were on another computer, goes there; one with a room to
+    // go back to goes back (🧭 lastRoom.ts); and an install that has not
+    // reached the welcome room yet docks there (welcomeOnly.ts). The mark keeps
+    // that true on a later start, when the identity this run stores has made it
+    // no first run: it was saved as the page loaded, before the identity could
+    // be (beside IS_FIRST_RUN_INSTALL).
+    const last = lastRoomNow();
+    // 🧭 With no room to go back to, every start is one to the welcome room, as
+    // on a first run. The mark can be off: the player's home came in while the
+    // title was up and took it down, and they chose SSF-WELCOME all the same;
+    // or the page was in the welcome room before it went on to where they were
+    // on another computer, and that room did not answer.
+    setOutForWelcome(last);
+    route = startRoute(pendingBootstrapOverride?.roomId ?? null, last);
     const override = pendingBootstrapOverride;
     let boot = override ?? (await fetchDefaultBootstrap());
     // Stale-cert self-dial guard (node-restart bug): an override captured
@@ -2009,17 +2056,14 @@ async function bootstrapNetworking() {
         "BASIC · join-only (no local node)",
         "#ffb300",
       );
-      // 🛰️ Welcome only: an install still on its way to the welcome room whose
-      // own node is not up yet (a slow start, a node started after the game)
-      // looks again by itself at the seek's pace, and docks once the node
-      // answers — it is not left offline until a manual Retry-node. The same
-      // for a player on their way home.
-      if (route === "dock" || route === "homeward") {
-        if (welcomeDockFailures === 0) {
-          logToPhoneSystem(welcomeRetryLine(wayName()));
-        }
-        scheduleWelcomeRetry();
+      // 🛰️ The install's own node is not up yet (a slow start, a node started
+      // after the game): the start looks again by itself, and goes where it was
+      // going once the node answers. It is not left offline until a manual
+      // Retry-node.
+      if (welcomeDockFailures === 0) {
+        logToPhoneSystem(welcomeRetryLine(wayName()));
       }
+      scheduleWelcomeRetry();
       return;
     }
 
@@ -2039,16 +2083,18 @@ async function bootstrapNetworking() {
     // seeking: its home IS that room. A welcome link no build should ship,
     // one that names a room and does not decode here, leaves the boot as it
     // was (defaultStation.test.ts parses the shipped one).
-    // 🏠 The way home (#79) is the same path with the pass to the player's
-    // home, and `homeward` is in the welcome room's place throughout.
-    if (route === "dock" || route === "homeward") {
-      const way = decodeBootstrapInput(
-        route === "dock" ? DEFAULT_STATION.welcomeRoomLink : (homeward?.pass ?? ""),
-      );
+    // 🏠 The way home (#79), or to where the player was on another computer, is
+    // the same path with the pass to that room, and `bound` is in the welcome
+    // room's place throughout. 🧭 So is the way back to the room they were last
+    // in here, with the way in it had then.
+    if (route === "dock" || route === "bound" || route === "resume") {
+      const way =
+        route === "resume"
+          ? (last?.boot ?? null)
+          : decodeBootstrapInput(
+              route === "dock" ? DEFAULT_STATION.welcomeRoomLink : (bound?.pass ?? ""),
+            );
       if (way) {
-        // Set before the resolve: a failure from here on is the docking's,
-        // and is tried again rather than left offline (the catch below).
-        docking = true;
         if (override && override.roomId === way.roomId) {
           // A pass resolved while this computer's node was not up yet stays
           // as it was given (resolveBridgeBootstrap), and one whose wtUrl is
@@ -2080,28 +2126,29 @@ async function bootstrapNetworking() {
         // join and re-dials the station rather than claiming home.
         pendingBootstrapOverride = boot;
         console.info(
-          route === "homeward"
-            ? `🏠 Taking the player home: ${wayName()}.`
-            : `🛰️ Docking at ${DEFAULT_STATION.name}, the default station: this install has not reached it yet.`,
+          route === "bound"
+            ? `${bound?.why === "home" ? "🏠 Taking the player home" : "🧭 Going on to where the player was on another computer"}: ${wayName()}.`
+            : route === "resume"
+              ? `🧭 Going back to where the player was last: ${wayName()}.`
+              : `🛰️ Docking at ${DEFAULT_STATION.name}, the default station: there is no other room to go to.`,
         );
-      } else if (route === "homeward") {
-        if (boot.roomId !== homeward?.roomId) {
+      } else if (route === "bound") {
+        if (boot.roomId !== bound?.roomId) {
           // Neither a pass that reads nor this computer's own room: nothing
           // here leads home, and the boot goes where it would have.
-          homeward = null;
+          setBound(null);
           return bootstrapNetworking();
         }
         // No pass, and none needed: home is this computer's own room, which
         // `boot` already is. Joined, never claimed: it has its owner.
-        docking = true;
       }
     }
 
     // Room-defaults claim gate (S2 review fix): only the DEFAULT-bootstrap
     // path — our own node's own room — may claim roomInfo owner/name
-    // defaults. Imported seeds (?seed= URL, Use-link) and the default station
-    // are JOINS into someone else's room and must never write defaults; see
-    // the claimRoomDefaults comment in joinRoomAtEpoch for the initial-sync
+    // defaults. Imported seeds (?seed= URL, Use-link), the default station and
+    // the room the player was last in are JOINS and must never write defaults;
+    // see the claimRoomDefaults comment in joinRoomAtEpoch for the initial-sync
     // race this prevents. pendingBootstrapOverride intentionally persists
     // after use, so a Retry-node following a seed import stays classified as
     // a join.
@@ -2110,10 +2157,7 @@ async function bootstrapNetworking() {
       return;
     }
     joining = true;
-    await joinRoom(
-      boot,
-      /* claimRoomDefaults */ !override && !docking,
-    );
+    await joinRoom(boot, /* claimRoomDefaults */ route === "home");
 
     // 🛰️ The join above only proves the LOCAL node answered. The station is
     // reached when the room's own state lands over the bridge (roomInfo
@@ -2123,7 +2167,7 @@ async function bootstrapNetworking() {
     // (owner direction 2026-11-12). Nothing is held meanwhile: the exterior
     // already shows the station (bundled atlas), and entering early lands in
     // a replica that fills in as the sync arrives.
-    if (docking) welcomeDockFailures = 0;
+    welcomeDockFailures = 0;
   } catch (err) {
     // Review fix (T0 of #30): a join can fail AFTER the transport connected
     // (openChannel/start) — tear the half-open session down first
@@ -2149,37 +2193,21 @@ async function bootstrapNetworking() {
       standDown();
       return;
     }
-    // 🛰️ Welcome only (welcomeOnly.ts): the docking itself could not start —
-    // the player's own node did not take the join. (A welcome room that does
-    // not answer is no failure: that session stays docked and keeps asking,
-    // seekWelcomeIn.) It never falls back to the home module: said once, and tried
-    // again by itself at the seek's pace, then on to the offline readouts
-    // below. The override stays the welcome room's, so Retry-node docks too
-    // and nothing can claim a local fork of it (review of #156, round 2).
-    if (docking) {
-      console.warn(
-        `${wayName()}: the docking could not start — trying again:`,
-        err,
-      );
+    // 🛰️ The start itself could not begin — the player's own node did not take
+    // the join. (A room that does not answer is no failure: that session stays
+    // and keeps asking, seekRoomIn.) It never falls back to the home module:
+    // said once, and tried again by itself at the seek's pace, then on to the
+    // offline readouts below. The override stays the room's, so Retry-node goes
+    // there too and nothing can claim a local fork of it (review of #156,
+    // round 2). 🧭 The room the player was last in stays kept: it was forgotten
+    // here once, and the start made a module for them instead. A link the
+    // player gave has the readouts alone.
+    if (route !== "explicit") {
+      console.warn(`${wayName()}: the start could not get there — trying again:`, err);
       if (welcomeDockFailures === 0) {
         logToPhoneSystem(welcomeRetryLine(wayName()));
       }
       scheduleWelcomeRetry();
-    }
-    // 🆕 #79 P4: if the RESUME into the last room failed (its host is offline),
-    // forget it and fall back to the home station — once (resumeRetried guards
-    // an infinite loop if home also fails). A normal pass-import failure is NOT
-    // a resume, so it keeps its existing offline diagnostics below.
-    if (resumingLastRoom && !resumeRetried) {
-      resumeRetried = true;
-      localStorage.removeItem("ssf-last-room");
-      pendingBootstrapOverride = null;
-      // Same fork-claim hazard as the default-station fallback above: a resume
-      // that failed AFTER its connect leaves activeBootstrap on the last room,
-      // and fetchDefaultBootstrap would rebuild "home" from it.
-      activeBootstrap = null;
-      console.warn("Resume into last room failed — falling back to home.");
-      return bootstrapNetworking();
     }
     console.warn("Failed to bootstrap connection link:", err);
     updateHUDP2P("OFFLINE", "#ff1744");
@@ -2954,11 +2982,6 @@ async function joinRoomAtEpoch(
 
   updateHUDP2P("CONNECTED", "#00e676");
 
-  // 🆕 #79 P4: remember this room so a returning boot resumes here. 🏠 On the
-  // way home that is done once home is here (noteHomeReached): a player who
-  // closes the game before that was last in another room.
-  if (boot.roomId !== homeward?.roomId) rememberLastRoom(boot);
-
   // Seeding readout: our own node serves on 0.0.0.0 whenever it runs —
   // every player is part of the hosting fabric unless their connection
   // blocks it. "Untested" until the self-test (or a real peer) proves it.
@@ -3083,12 +3106,12 @@ async function joinRoomAtEpoch(
     }
     firstRunRepaint?.();
   }
-  if (boot.roomId === homeward?.roomId) {
-    // 🏠 The same count for the way home.
+  if (boot.roomId === bound?.roomId) {
+    // 🏠🧭 The same count for the room this page takes the player to.
     const own = localFingerprint?.iroh_node_id;
     const record = withHolderHints(networkProvider.getBootRecord(), boot.roomId);
     for (const hint of collectMemberHints(record)) {
-      if (hint.irohNodeId !== own) noteDial(homeDial, hint.irohNodeId, "dialing");
+      if (hint.irohNodeId !== own) noteDial(boundDial, hint.irohNodeId, "dialing");
     }
   }
   await sync.start();
@@ -4144,10 +4167,24 @@ async function joinRoomAtEpoch(
   // arrival files the pass.
   if (boot.roomId === DEFAULT_STATION.welcomeRoomId && welcomeSeeking()) {
     seekWelcomeIn(epoch, sync);
-  } else if (boot.roomId === homeward?.roomId) {
-    // 🏠 On the way home the session asks for home the same way (#79).
-    seekRoomIn(epoch, sync, wayName(), () => noteHomeReached(sync));
+  } else if (boot.roomId === bound?.roomId) {
+    // 🏠🧭 On the way home, or to where the player was on another computer, the
+    // session asks for that room the same way.
+    seekRoomIn(epoch, sync, wayName(), () => noteBoundReached(sync));
+  } else if (boot.roomId === lastRoomNow()?.roomId) {
+    // 🧭 …and one that goes back to the room the player was last in, whose copy
+    // on this computer may be gone.
+    seekRoomIn(epoch, sync, lastRoomName(boot.roomId), () => roomIsHere(sync));
   }
+  if (boot.roomId === bound?.roomId && bound.why === "last") fileInMyRooms(bound);
+  // 🧭 #79 P4: starts come back here from now on (lastRoom.ts), once the room's
+  // own state is here: until then the player was last in another room.
+  onRoomHere(sync, () => {
+    if (yjsSync !== sync || !activeBootstrap) return;
+    noteLastRoom(activeBootstrap, getDefaultRoomId());
+    noteBoundReached(sync);
+    noteEntered();
+  });
   fileHomePass();
   if (boot.roomId === savedHome(getIdentityPub())?.roomId) {
     // 🏠 Home by any way at all: MY ROOMS, a door, or the title's.
@@ -4978,6 +5015,29 @@ function onRoomStateReady(sync: YjsSync, fn: () => void): void {
   void sync.whenLinkedSynced.then(check);
 }
 
+/** 🏠 A room that always has an owner and a name: the welcome room, and the
+ *  player's home. Two computers that both wait for such a room can link to each
+ *  other, and neither brings it (welcomeStateHere). Any other room may have
+ *  none, and its state is here after a sync with a linked computer. */
+function alwaysOwned(roomId: string): boolean {
+  return (
+    roomId === DEFAULT_STATION.welcomeRoomId ||
+    roomId === homeNow()?.roomId ||
+    (bound?.why === "home" && roomId === bound.roomId)
+  );
+}
+
+/** 🧭 The room itself is here, and no empty copy of it. */
+function roomIsHere(sync: YjsSync): boolean {
+  return alwaysOwned(sync.roomId) ? welcomeStateHere(sync.doc.getMap("roomInfo")) : initialRoomStateReady(sync);
+}
+
+/** 🧭 Run `fn` once it is, however long after the join. */
+function onRoomHere(sync: YjsSync, fn: () => void): void {
+  if (alwaysOwned(sync.roomId)) onWelcomeState(sync, fn);
+  else onRoomStateReady(sync, fn);
+}
+
 /** 🛰️ Run `fn` once the welcome room's own state is in `sync`'s doc
  *  (welcomeStateHere: roomInfo owner+name): at once if it is, else when the
  *  write that brings it lands. Narrower than onRoomStateReady on purpose: a
@@ -5138,20 +5198,21 @@ function seekRoomIn(epoch: number, sync: YjsSync, name: string, arrived: () => b
   });
 }
 
-/** 🛰️ A docking that could not start, or whose link to the player's own node
- *  closed, is tried again by itself, one timer at a time, at the seek's pace
- *  (bootstrapNetworking, seekRoomIn). Nothing is done when the install has
- *  arrived meanwhile or a session is live (the player followed a link, or
- *  pressed Retry-node); a room swap under way is looked at again after it.
- *  `failed` false is a boot that stood down for a newer one
+/** 🛰️ A start that could not begin, or whose link to the player's own node
+ *  closed, is tried again by itself, one timer at a time, at the seek's pace,
+ *  or sooner while that node may still be starting (startRetryDelayMs;
+ *  bootstrapNetworking, seekRoomIn), and goes where a Retry-node would.
+ *  Nothing is done when a session is live by then (the player followed a
+ *  link, or pressed Retry-node); a room swap under way is looked at again
+ *  after it. `failed` false is a boot that stood down for a newer one
  *  (bootstrapNetworking): looked at again at the same pace, and no failure
  *  counted. */
 function scheduleWelcomeRetry(failed = true): void {
   if (welcomeRetryTimer !== null) return;
-  const wait = welcomeSeekDelayMs(failed ? welcomeDockFailures++ : welcomeDockFailures);
+  const wait = startRetryDelayMs(failed ? welcomeDockFailures++ : welcomeDockFailures, localNodeLive);
   welcomeRetryTimer = window.setTimeout(() => {
     welcomeRetryTimer = null;
-    if (!onTheWay() || yjsSync) return;
+    if (yjsSync) return;
     if (transitInProgress) {
       scheduleWelcomeRetry();
       return;
@@ -5162,15 +5223,39 @@ function scheduleWelcomeRetry(failed = true): void {
 
 // ── 🏠 The player's home (#79, playerHome.ts) ────────────────────────────────
 
-/** Whether this page still waits for a room that has not answered: the welcome
- *  room, or the player's home on their way there. */
-function onTheWay(): boolean {
-  return homeward !== null || welcomeSeeking();
+/** Where a start goes, as things stand now (welcomeOnly.ts bootRoute). */
+function startRoute(
+  overrideRoomId: string | null,
+  last: LastRoom | null,
+  boundRoomId: string | null = bound?.roomId ?? null,
+): BootRoute {
+  return bootRoute({
+    seeking: welcomeSeeking(last === null),
+    welcomeRoomId: DEFAULT_STATION.welcomeRoomId,
+    overrideRoomId,
+    last: last && { roomId: last.roomId, own: last.boot === null },
+    boundRoomId,
+  });
 }
 
-/** That room's name, for the lines that speak of it. */
+/** The name of the room this page's start is on its way to, for the lines
+ *  that speak of it. */
 function wayName(): string {
-  return homeward ? homeward.name || "HOME" : DEFAULT_STATION.name;
+  const last = lastRoomNow();
+  switch (startRoute(pendingBootstrapOverride?.roomId ?? null, last)) {
+    case "bound":
+      return bound?.name || (bound?.why === "home" ? "HOME" : "YOUR LAST ROOM");
+    case "dock":
+      return DEFAULT_STATION.name;
+    case "explicit":
+      return knownRoomName(pendingBootstrapOverride?.roomId ?? "") || "THAT ROOM";
+    default:
+      return lastRoomName(last?.roomId ?? getDefaultRoomId());
+  }
+}
+
+function lastRoomName(roomId: string): string {
+  return knownRoomName(roomId) || "YOUR LAST ROOM";
 }
 
 /** The pass this computer holds to a room, its own minted ones included. */
@@ -5219,78 +5304,113 @@ function knownRoomName(roomId: string): string {
   return "";
 }
 
-function storedLastRoom(): string | null {
-  try {
-    return localStorage.getItem("ssf-last-room");
-  } catch {
-    return null; // privacy mode
-  }
-}
-
-/** The room a returning boot resumes in from now on. The home room reconnects
- *  from the LIVE local node (its loopback cert drifts across restarts), so
- *  persist ONLY non-home rooms; entering home clears the resume target. Stored
- *  as a base64 RoomBootstrap — the same shape a pass carries. */
-function rememberLastRoom(boot: RoomBootstrap): void {
-  try {
-    if (boot.roomId === getDefaultRoomId()) {
-      localStorage.removeItem("ssf-last-room");
-    } else {
-      localStorage.setItem("ssf-last-room", btoa(JSON.stringify(boot)));
-    }
-  } catch {
-    /* privacy mode — resume is best-effort */
-  }
-}
-
 /** The room a start takes a player to who presses nothing: where
- *  bootstrapNetworking goes with no pass and no way home. */
+ *  bootstrapNetworking goes with no pass and no room to be taken to. */
 function roomAhead(): string {
-  let last: string | null = null;
-  try {
-    last = (JSON.parse(atob(storedLastRoom() ?? "")) as RoomBootstrap).roomId;
-  } catch {
-    /* none, or not readable: the boot goes home too */
-  }
-  const route = bootRoute(welcomeSeeking(), null, DEFAULT_STATION.welcomeRoomId, last !== null);
-  if (route === "dock") return DEFAULT_STATION.welcomeRoomId;
-  return route === "resume" && last ? last : getDefaultRoomId();
+  const last = lastRoomNow();
+  if (startRoute(null, last, null) === "dock") return DEFAULT_STATION.welcomeRoomId;
+  return last?.roomId ?? getDefaultRoomId();
+}
+
+/** 🏠🧭 This page takes the player to that room from now on; null for the room
+ *  ahead. */
+function setBound(to: Bound | null): void {
+  bound = to;
+  boundReached = false;
+  boundDial = newDialTally();
+}
+
+/** Home, for a player just loaded from a backup who has not been there on this
+ *  computer yet. */
+function homeFirst(): Bound | null {
+  const pub = getIdentityPub();
+  const home = goingHome(pub) ? savedHome(pub) : null;
+  return home && { ...home, why: "home" };
 }
 
 /** The loading screen of a returning player (titleStart.ts): the room ahead,
- *  and START AT HOME where that is another one. Null for a player without a
- *  home, and for a page opened with a pass, which goes where the pass leads: a
- *  home that is still to be gone to waits for the next start. */
+ *  START AT HOME where that is another one, and the look for where they were on
+ *  their other computers. Null for a player with neither a home nor another
+ *  computer, and for a page opened with a pass, which goes where the pass
+ *  leads: a room that is still to be gone to waits for the next start. */
 function mountReturningTitle(open: () => void): TitleStart | null {
   const host = document.getElementById("welcome-content");
   const pass = pendingBootstrapOverride?.roomId;
-  if (pass && pass !== homeward?.roomId) homeward = null;
-  if (!host || (pass && !homeward)) return null;
-  const home = homeward ?? homeNow();
-  if (!home) return null;
+  if (pass && pass !== bound?.roomId) setBound(null);
+  if (!host || (pass && !bound)) return null;
+  const pub = getIdentityPub();
+  const others = otherComputers(pub);
+  const home = bound?.why === "home" ? bound : homeNow();
+  if (!home && !others) return null;
   const ahead = roomAhead();
   const lastRoom = storedLastRoom();
-  return mountTitleStart({
+  /** Where the start goes if the room of the other computer stays silent; null
+   *  for the room ahead. */
+  const instead = homeFirst();
+  const onward = (to: Bound): OnwardRoom => ({
+    name: to.name,
+    isHome: to.roomId === home?.roomId,
+    isAhead: to.roomId === ahead,
+    here: roomHostedHere(to.roomId),
+    instead: instead ? instead.name || "your home" : knownRoomName(ahead),
+  });
+  let told = false;
+  /** They start here although they were last in `to`: the phone says so, once. */
+  const tell = (to: Bound, silent: boolean): void => {
+    if (!told) tellOfElsewhere(to, silent);
+    told = true;
+  };
+  /** Notes came in: go on to where the player was last, if that is news. What
+   *  comes minutes later is of a computer that is played on beside this one. */
+  const heard = (): void => {
+    const to = performance.now() < 120_000 ? newsOfElsewhere() : null;
+    if (!to) return;
+    if (title.goOn(onward(to))) {
+      setBound(to);
+      void startAfresh(lastRoom);
+    } else {
+      tell(to, false);
+    }
+  };
+  const stillLooks = others
+    ? lookForLastRoom({
+        waitsFor: waitsForOthers(pub, Date.now()),
+        node: nodeAnswers,
+        dht: () => askDht(heard),
+        home: () => askHome(heard),
+        now: () => performance.now(),
+      })
+    : () => false;
+  const title = mountTitleStart({
     host,
     rooms: {
       ahead: knownRoomName(ahead),
-      home: home.name,
-      homeAhead: home.roomId === ahead,
-      homeHere: roomHostedHere(home.roomId),
+      home: home && home.name,
+      homeAhead: home?.roomId === ahead,
+      homeHere: home !== null && roomHostedHere(home.roomId),
     },
-    homeward: homeward !== null,
-    facts: homewardFactsNow,
+    homeward: bound?.why === "home",
+    onward: bound?.why === "last" ? onward(bound) : null,
+    facts: boundFactsNow,
+    looking: stillLooks,
     goHome: () => {
-      homeward = home;
+      setBound(home && { ...home, why: "home" });
       void startAfresh();
     },
     goAhead: () => {
-      homeward = null;
-      doneGoingHome(getIdentityPub());
+      setBound(null);
+      doneGoingHome(pub);
       void startAfresh(lastRoom);
+    },
+    giveUp: () => {
+      if (bound) tell(bound, true);
+      setBound(instead);
+      void startAfresh(lastRoom);
+      return instead !== null;
     },
     open,
   });
+  return title;
 }
 
 /** Leave what this page has joined, or is joining, and boot again by the rules
@@ -5310,42 +5430,39 @@ async function startAfresh(lastRoom?: string | null): Promise<void> {
   urlSeedImport = null;
   // The room just left is not "our own room" (fetchDefaultBootstrap).
   activeBootstrap = null;
-  if (lastRoom !== undefined) {
-    try {
-      if (lastRoom) localStorage.setItem("ssf-last-room", lastRoom);
-      else localStorage.removeItem("ssf-last-room");
-    } catch {
-      /* privacy mode */
-    }
-  }
+  if (lastRoom !== undefined) putLastRoom(lastRoom);
   await left;
   // It did start, and the session is that start's.
   if (epoch !== sessionEpoch) return;
   await bootstrapNetworking();
 }
 
-/** Home's own state is here, by whichever way the player came. On the way home
- *  that is the arrival, and the title opens. Who got home, by the button or
- *  with a backup, is no newcomer: no start sends them to the welcome room any
- *  more. True while `sync` is the live session and holds the state. */
-function noteHomeReached(sync: YjsSync): boolean {
+/** The room this page takes the player to is here, and the title opens. Who got
+ *  there, by the button, with a backup or from another computer, is no
+ *  newcomer: no start sends them to the welcome room any more, nor home first.
+ *  True once that is so, while `sync` is the live session. */
+function noteBoundReached(sync: YjsSync): boolean {
+  if (yjsSync !== sync || !bound || activeBootstrap?.roomId !== bound.roomId) return boundReached;
+  if (!roomIsHere(sync)) return false;
+  bound = null;
+  boundReached = true;
+  doneGoingHome(getIdentityPub());
+  clearWelcomePending(welcomeStore());
+  if (welcomeRetryTimer !== null) window.clearTimeout(welcomeRetryTimer);
+  welcomeRetryTimer = null;
+  return true;
+}
+
+/** Home's own state is here, by whichever way the player came. */
+function noteHomeReached(sync: YjsSync): void {
   const roomId = activeBootstrap?.roomId;
-  if (yjsSync !== sync || !roomId || !welcomeStateHere(sync.doc.getMap("roomInfo"))) return false;
+  if (yjsSync !== sync || !roomId || !welcomeStateHere(sync.doc.getMap("roomInfo"))) return;
   const pub = getIdentityPub();
-  const arrived = homeward?.roomId === roomId;
-  if (arrived || (goingHome(pub) && savedHome(pub)?.roomId === roomId)) {
+  if (goingHome(pub) && savedHome(pub)?.roomId === roomId) {
     doneGoingHome(pub);
     clearWelcomePending(welcomeStore());
   }
-  if (arrived && activeBootstrap) {
-    homeward = null;
-    homeReachedThisPage = true;
-    rememberLastRoom(activeBootstrap);
-    if (welcomeRetryTimer !== null) window.clearTimeout(welcomeRetryTimer);
-    welcomeRetryTimer = null;
-  }
   keepHomeFresh();
-  return true;
 }
 
 /** While the player is home: its name and the pass to it as they stand now, so
@@ -5364,7 +5481,11 @@ function keepHomeFresh(minted: { link?: string; boot?: RoomBootstrap } = {}): vo
  *  computer's own: home is then a tap away wherever the player starts. */
 function fileHomePass(): void {
   const home = homeToFile(getIdentityPub());
-  if (home?.pass && !roomHostedHere(home.roomId) && passSeed(home.roomId) === null) addPass(home.pass, home.name);
+  if (home) fileInMyRooms(home);
+}
+
+function fileInMyRooms({ roomId, name, pass }: PlayerHome): void {
+  if (pass && !roomHostedHere(roomId) && passSeed(roomId) === null) addPass(pass, name);
 }
 
 /** The module the player stands in, `roomId`, is their home from now on. `way`
@@ -5414,9 +5535,152 @@ async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
   });
 }
 
-/** 🔑 The player's backup (playerBackup.ts), and the home that is in it. */
-async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; carried: boolean }> {
+// ── 🧭🖥️ The player's other computers (lastRoomKeeper.ts) ─────────────────────
+
+/** The room the player was in on another computer, later than in the one this
+ *  start goes by. Null when there is no such news, or it is of the room the
+ *  start goes to anyway. What was said once is no news again. */
+function newsOfElsewhere(): Bound | null {
+  const note = otherComputers(getIdentityPub())?.note;
+  if (!note || note.at <= startGoesBy || isDismantled(note.pass.roomId)) return null;
+  startGoesBy = note.at;
+  return note.pass.roomId === (bound?.roomId ?? roomAhead()) ? null : wayTo(note);
+}
+
+/** The way to the room of a note: the note's own, and beside it what this
+ *  computer knows of the room. */
+function wayTo({ name, pass }: LastRoomNote): Bound {
+  const { roomId } = pass;
+  const bundled = roomId === DEFAULT_STATION.welcomeRoomId ? DEFAULT_STATION.welcomeRoomLink : "";
+  const held = decodeBootstrapInput(heldSeed(roomId) ?? bundled);
+  const both = held && homePass(withPassRoutes({ ...pass, wtUrl: "", certHashesB64: [] }, held));
+  return { roomId, name: name || knownRoomName(roomId), pass: homeSeed(both ?? pass), why: "last" };
+}
+
+/** What came in from the player's computers. This one's own notes come back
+ *  too, and say nothing new. */
+function hearNotes(notes: readonly LastRoomNote[]): void {
+  for (const note of notes) if (note.from !== getPlayerId()) hearNote(getIdentityPub(), note);
+}
+
+/** Settles once this computer's node answers (refreshLocalFingerprint). */
+async function nodeAnswers(): Promise<void> {
+  while (!localNodeLive) await new Promise((resolve) => setTimeout(resolve, 250));
+}
+
+async function dhtNotesNow(heard: () => void = () => {}): Promise<LastRoomNote[]> {
+  if (!localNodeLive) return [];
+  return readDhtNotes(localNodeOrigin, Date.now(), (notes) => {
+    hearNotes(notes);
+    heard();
+  });
+}
+
+/** The start asks the DHT for notes. `heard`: what it has is known now. */
+async function askDht(heard: () => void): Promise<boolean> {
+  return (await dhtNotesNow(heard)).length > 0;
+}
+
+/** …and the player's home. Its first copy may be this computer's own, and what
+ *  the others bring comes after it. False when there is none to be had. */
+async function askHome(heard: () => void): Promise<boolean> {
   const home = homeNow();
+  const doc = home && (await homeLine(home.roomId));
+  if (!doc) return false;
+  const read = async (): Promise<void> => {
+    hearNotes(await readAtHome(doc, home.roomId));
+    heard();
+  };
+  doc.getMap(HOME_NOTES_MAP).observe(() => void read());
+  await read();
+  return true;
+}
+
+const homeLine = createHomeLine({
+  live: (roomId) =>
+    yjsSync && activeBootstrap?.roomId === roomId && welcomeStateHere(yjsSync.doc.getMap("roomInfo"))
+      ? yjsSync.doc
+      : null,
+  open: async (roomId) => {
+    const home = homeNow();
+    const address = (home?.roomId === roomId && home.pass) || (await resolveOwnRoomAddress(roomId));
+    return address && roomSessionDeps ? openRoomSession(roomSessionDeps, address) : null;
+  },
+});
+
+/** The room the player is in, and the way into it for a note; null where that
+ *  can't be told now. */
+async function roomHere(): Promise<{ name: string; pass: HomePass } | null> {
+  const { boot } = await mintBootstrapLink();
+  // The player may walk on while it is made: it is then the other room's, or of
+  // one that has not opened yet.
+  if (!boot || !yjsSync || boot.roomId !== yjsSync.roomId || !inRoomNow()) return null;
+  const pass = notePass(boot, localFingerprint?.iroh_node_id);
+  const name = givenName(boot.roomId, String(yjsSync.doc.getMap("roomInfo").get("name") ?? ""));
+  return pass && { pass, name: name || knownRoomName(boot.roomId) };
+}
+
+const lastRoomKeeper = createLastRoomKeeper({
+  pub: getIdentityPub,
+  me: getPlayerId,
+  here: roomHere,
+  readDht: () => dhtNotesNow(),
+  writeDht: async (note) => {
+    if (localNodeLive) await writeDhtNote(localNodeOrigin, note, Date.now());
+  },
+  placeAtHome: async (note) => {
+    const home = homeNow();
+    const doc = home && (await homeLine(home.roomId));
+    return doc && placeAtHome(doc, home.roomId, note, Date.now());
+  },
+  now: Date.now,
+});
+for (const kind of ["keydown", "pointerdown", "wheel"]) {
+  window.addEventListener(kind, lastRoomKeeper.used, { capture: true, passive: true });
+}
+window.addEventListener("pagehide", lastRoomKeeper.left);
+
+/** The room's own state is here, and the loading screen is gone. */
+const inRoomNow = (): boolean =>
+  yjsSync !== null && roomIsHere(yjsSync) && !document.body.classList.contains("pre-entry");
+
+function noteEntered(): void {
+  if (!yjsSync || !inRoomNow()) return;
+  lastRoomKeeper.entered(yjsSync.roomId);
+  sayOfElsewhere();
+}
+
+/** For the phone, once the player is in a room: a room that opens draws the
+ *  chat anew, and what was written there before is gone. */
+let wordOfElsewhere = "";
+function sayOfElsewhere(): void {
+  if (!wordOfElsewhere || !inRoomNow()) return;
+  logToPhoneSystem(wordOfElsewhere);
+  wordOfElsewhere = "";
+}
+
+/** The phone's word on a room the player was last in, on another computer, while
+ *  they start elsewhere. `silent`: it has not answered. */
+function tellOfElsewhere(to: Bound, silent: boolean): void {
+  fileInMyRooms(to);
+  const kept = passSeed(to.roomId) === null ? "" : " It is in MY ROOMS.";
+  const said = silent
+    ? `${to.name ? `${to.name}, where you were on your other computer,` : "The room you were in on your other computer"} has not answered.`
+    : `On your other computer you were last in ${to.name || "another room"}.`;
+  wordOfElsewhere = `🧭 ${said}${kept}`;
+  sayOfElsewhere();
+}
+
+/** 🔑 The player's backup (playerBackup.ts), and the home that is in it.
+ *  `carried`: the way there is in it, or with no home the way to where they
+ *  are now. */
+async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; carried: boolean }> {
+  const pub = getIdentityPub();
+  const home = homeNow();
+  // The home in it is their home here too from now on: the computers it is
+  // loaded on leave their notes there (lastRoomKeeper.ts).
+  if (home && !savedHome(pub)) saveHome(pub, home);
+  if (expectOthers(pub, { copied: Date.now() })) noteEntered();
   const vat = home && preferredSpawnVat(home.roomId);
   const key = exportRecoveryKey();
   // As others see the player now, chosen or not: the computer the backup is
@@ -5426,21 +5690,32 @@ async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; ca
     look: loadSavedLook() ?? { ...DEFAULT_LOOK },
     outfit: loadSavedOutfitId() ?? "default",
   };
+  const here = home ? null : await roomHere();
+  const last = here && lastRoomAt() > 0 ? { at: lastRoomAt(), ...here } : null;
   const pass = home && (await homePassNow(home));
   const text = writeBackup(key, {
     ...player,
     ...(home && pass ? { home: { pass, name: home.name, ...(vat ? { vat } : {}) } } : {}),
+    ...(last ? { last } : {}),
   });
-  return { text, home, carried: pass !== null };
+  return { text, home, carried: pass !== null || last !== null };
 }
 
 /** 🔑 This computer becomes the player of a backup or a recovery key: who they
  *  are, and with a backup their name, their fox and their home, which the next
  *  start goes to. Returns the home, or null when none came with it. */
-function becomePlayer({ key, extras }: LoadedBackup): PlayerHome | null {
+function becomePlayer({ key, who, extras }: LoadedBackup): PlayerHome | null {
   // What this computer kept of the player who leaves stays theirs.
   if (deedsLedger().length > 0) stampDeeds(getIdentityPub());
+  const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;
   if (!importRecoveryKey(key)) return null;
+  if (another) {
+    // …and where that player was last says nothing of the one who comes, also
+    // when this page closes.
+    lastRoomKeeper.stop();
+    putLastRoomAt(0);
+  }
+  expectOthers(who.pub, { heard: Date.now() });
   if (extras) {
     if (extras.name) setPlayerName(extras.name);
     // Nothing of the player who leaves stays on: what the backup lacks, or
@@ -5448,6 +5723,7 @@ function becomePlayer({ key, extras }: LoadedBackup): PlayerHome | null {
     saveLook(extras.look ?? { ...DEFAULT_LOOK });
     saveOutfitId(extras.outfit && getOutfitById(extras.outfit) ? extras.outfit : "default");
   }
+  if (extras?.last) hearNote(who.pub, { from: "backup", ...extras.last });
   if (!extras?.home) return null;
   const { pass, name, vat } = extras.home;
   // No tank in it: the first one, whatever the player who leaves had picked.
@@ -5664,20 +5940,15 @@ async function performRoomSwap(
         stranded = true;
       }
     }
-    // 🛰️ Welcome only: a swap that leaves an install still on its way to the
-    // welcome room with no room at all (its own node went away under the
-    // swap, so neither the room it chose nor the one it left could be
-    // joined) is not left offline until a manual Retry-node. The seek it had
-    // ended when the swap left its session, and a leave that was meant is no
-    // lost link, so nothing else would dock again: the docking is tried
-    // again by itself at the seek's pace, after the swap is over, and goes
-    // where a Retry-node would.
-    if (stranded && welcomeSeeking()) {
-      const docksAtWelcome =
-        !pendingBootstrapOverride || pendingBootstrapOverride.roomId === DEFAULT_STATION.welcomeRoomId;
-      if (docksAtWelcome && welcomeDockFailures === 0) {
-        logToPhoneSystem(welcomeRetryLine(DEFAULT_STATION.name));
-      }
+    // 🛰️ A swap that leaves the player with no room at all (their own node
+    // went away under the swap, so neither the room they chose nor the one
+    // they left could be joined) is not left offline until a manual
+    // Retry-node. A seek the session had ended when the swap left it, and a
+    // leave that was meant is no lost link, so nothing else would join again:
+    // the start is tried again by itself at the seek's pace, after the swap is
+    // over, and goes where a Retry-node would.
+    if (stranded) {
+      if (welcomeDockFailures === 0) logToPhoneSystem(welcomeRetryLine(wayName()));
       scheduleWelcomeRetry();
     }
     choreography.fail();
@@ -12442,7 +12713,7 @@ function setupContactsApp(): void {
           () => false,
         );
         const inIt = !home
-          ? "It has no home in it yet."
+          ? `It has no home in it yet${carried ? ", and takes you to the room you are in now" : ""}.`
           : carried
             ? `Your home${home.name ? `, ${home.name},` : ""} is in it.`
             : `The way to your home${home.name ? `, ${home.name},` : ""} is missing: this computer's node is not answering. Copy it again once it runs.`;
@@ -12531,6 +12802,8 @@ function setupContactsApp(): void {
     }
     // Re-assert the restored identity into the current room's player entry.
     updateLocalPlayerEntry();
+    // 🧭 …and they are in this room from now on.
+    noteEntered();
     refreshIdentityKeyRow();
     refreshContactsApp();
     setContactsFeedback("Identity restored. Your key fingerprint updated.");
@@ -12623,7 +12896,7 @@ function refreshContactsApp(): void {
     const home = homeNow();
     homeEl.textContent = home
       ? `🏠 It leads to your home${home.name ? `, ${home.name}` : ""}. To change home, press WAKE UP HERE on a clone vat in another module of yours.`
-      : "🏠 You have no home yet. Press WAKE UP HERE on a clone vat in the module you want to start in, then copy a backup.";
+      : "🏠 You have no home yet, so it leads to the room you are in now. Press WAKE UP HERE on a clone vat in the module you want to start in, then copy a backup.";
   }
 
   const friends = listFriends();
@@ -13683,8 +13956,11 @@ async function init() {
   // picked in a module of their own makes that home, and so does the first tank
   // a player without a home picks anywhere.
   world.playerHome = (roomId) => {
+    // Before a player without a module has come to a room at all, the one they
+    // see is nobody's, and no home to come back to.
+    if (roomId === getDefaultRoomId() && !ownModuleMade()) return null;
     // Taken down as the panel opens: it can be the record of the last room
-    // alone, and that is the next room's once a jump has joined it.
+    // alone, and that is the next room's once a jump has opened it.
     const way = wayInto(roomId);
     return {
       here: () => homeAtVat()?.roomId === roomId,
@@ -14025,6 +14301,11 @@ function setupClickToEnter() {
     window.addEventListener("pointerout", onPagePointerOut);
   };
 
+  const endPreEntry = () => {
+    document.body.classList.remove("pre-entry");
+    noteEntered();
+  };
+
   const maybeFade = () => {
     if (faded || !dwellDone || !exteriorReady || !proceedChosen || titleStart?.holds()) return;
     faded = true;
@@ -14036,7 +14317,7 @@ function setupClickToEnter() {
     // SpacePhone tip) become eligible again — the exterior-active gate keeps
     // them hidden until the player actually enters the room. With the
     // arrival it ends when the arrival does.
-    if (!playArrival) document.body.classList.remove("pre-entry");
+    if (!playArrival) endPreEntry();
     const welcome = document.getElementById("welcome");
     if (welcome) {
       welcome.style.transition = "opacity 0.9s ease";
@@ -14047,13 +14328,15 @@ function setupClickToEnter() {
     }
     if (playArrival) {
       startArrival(() => {
-        document.body.classList.remove("pre-entry");
+        endPreEntry();
         armPointer();
       });
       return;
     }
     armPointer();
   };
+
+  document.getElementById("welcome-content")?.addEventListener("keydown", pressOnce);
 
   // 🆕 #79 P1: on a first run, replace the "Click to Enter" hint with the
   // New Player / Load-from-Backup choice. New Player reveals the station now;

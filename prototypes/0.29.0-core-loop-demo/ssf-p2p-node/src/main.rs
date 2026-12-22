@@ -95,6 +95,9 @@ mod chia_knock;
 // node holds in the read build.
 #[cfg(feature = "chia-read")]
 mod dht_knock;
+// 📝 The page's note on the Mainline DHT, for the player's other computers:
+// where they were last (dht_note.rs).
+mod dht_note;
 // 📌 This computer's public IPv4 as the Mainline DHT's nodes see it (BEP 42
 // votes), in place of the IP-echo websites the node asked before.
 mod public_v4;
@@ -816,6 +819,10 @@ pub struct HubState {
     /// Written and pruned by `release_dial`, read and pruned by `dialed_lately`.
     #[cfg(feature = "chia-read")]
     pub recent_dials: Mutex<HashMap<PublicKey, std::time::Instant>>,
+    /// 🌐 The node's own client on the Mainline DHT, for the page's note
+    /// (dht_note.rs). `None` with the DHT off (`SSF_NO_DHT=1`), or a client
+    /// that could not start.
+    pub own_dht: Option<n0_mainline::Dht>,
     /// 🚪 The DHT knock (dht_knock.rs): the node's own DHT client for knocks
     /// and the holder's book of opening holds. `None` with the DHT off
     /// (`SSF_NO_DHT=1`), the knock off (`SSF_DHT_KNOCK=0`), or a client that
@@ -2822,6 +2829,7 @@ async fn node_main() -> Result<()> {
         inbound_verified: Mutex::new(chia_contact::InboundVerified::default()),
         #[cfg(feature = "chia-read")]
         recent_dials: Mutex::new(HashMap::new()),
+        own_dht: own_dht.clone(),
         #[cfg(feature = "chia-read")]
         dht_knock,
         #[cfg(feature = "chia-read")]
@@ -8245,6 +8253,12 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
                         hub_clone.blobs.clone(), hub_clone.clone(), iroh_snapshot.clone(),
                         &mut socket, head, &body_start, origin_ok, &cors_origin,
                     ).await;
+                    return;
+                }
+                // 📝 The page's note on the DHT (dht_note.rs): sealed and signed
+                // by the page, so an allowed Origin is its whole gate.
+                if head.method != "OPTIONS" && dht_note::is_route(&head.path) {
+                    dht_note::handle_http(hub_clone.own_dht.clone(), &mut socket, head, &body_start, origin_ok, &cors_origin).await;
                     return;
                 }
                 // 🧲 The torrent lane's routes (torrent_lane.rs), behind the

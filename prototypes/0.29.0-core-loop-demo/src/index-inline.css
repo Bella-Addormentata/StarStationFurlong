@@ -1395,6 +1395,9 @@
         text-transform: uppercase;
         letter-spacing: 0.5px;
       }
+      #contacts-recovery .phone-access-note + .phone-access-note {
+        margin-top: 6px;
+      }
 
       #access-feedback,
       #contacts-feedback {
