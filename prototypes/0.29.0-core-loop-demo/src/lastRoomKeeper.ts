@@ -234,8 +234,12 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
   const tell = async (): Promise<void> => {
     if (!otherComputers(deps.pub())) return;
     if (unread) {
+      const readIn = room;
       unread = false;
       await deps.readDht();
+      // They walked on meanwhile: the next room has its own turn, once they
+      // have stayed in it for a moment.
+      if (room !== readIn) return;
     }
     stayed();
     const mine = await own();

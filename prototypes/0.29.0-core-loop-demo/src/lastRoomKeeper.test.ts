@@ -466,6 +466,17 @@ describe('while the game runs', () => {
     expect(new Set(said)).toEqual(new Set([`DHT: desk in pool at ${ROUND_MS}`, `home: desk in pool at ${ROUND_MS}`]));
   });
 
+  it('names no room they only walk through, also when the DHT answers just then', async () => {
+    const { dht, run, enter } = setup();
+    dht.ms = 4_000;
+    enter('casino');
+    await run(ROUND_MS + 3_000); // a round began, and the DHT has a second to go
+    enter('pool');
+    expect(await run(2_000)).toEqual([]);
+    enter('garden');
+    expect(new Set((await run(10_000)).map((said) => said.split(' at ')[0]))).toEqual(new Set(['DHT: desk in garden', 'home: desk in garden']));
+  });
+
   it('ends when another player takes over the computer, and begins again with them', async () => {
     const { keeper, dht, run, enter } = setup();
     enter('casino');

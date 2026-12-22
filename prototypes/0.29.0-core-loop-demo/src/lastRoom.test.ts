@@ -158,7 +158,13 @@ describe('the last room in the game (main.ts)', () => {
     );
   });
 
-  it('a player with no room to go back to seeks the welcome room from the page\'s first step', () => {
+  it('a player with no room to go back to seeks the welcome room from the page\'s first step, and at every start after it', () => {
     expect(main).toContain('if (welcomeSeeking(lastRoomNow() === null)) markWelcomePending(welcomeStore());');
+    // Their home may have come in, and taken the mark down, before they chose
+    // the welcome room on the title: a start that finds neither mark nor room
+    // would open a module of their own.
+    expect(start).toMatch(
+      /const last = lastRoomNow\(\);\s+(?:\/\/[^\n]*\s+)*if \(welcomeSeeking\(last === null\)\) markWelcomePending\(welcomeStore\(\)\);\s+route = startRoute\(/,
+    );
   });
 });

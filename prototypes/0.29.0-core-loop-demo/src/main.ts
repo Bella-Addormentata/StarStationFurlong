@@ -1984,6 +1984,10 @@ async function bootstrapNetworking() {
     // no first run: it was saved as the page loaded, before the identity could
     // be (beside IS_FIRST_RUN_INSTALL).
     const last = lastRoomNow();
+    // 🧭 With no room to go back to, every start is one to the welcome room, as
+    // on a first run. The mark can be off: the player's home came in while the
+    // title was up and took it down, and they chose SSF-WELCOME all the same.
+    if (welcomeSeeking(last === null)) markWelcomePending(welcomeStore());
     route = startRoute(pendingBootstrapOverride?.roomId ?? null, last);
     const override = pendingBootstrapOverride;
     let boot = override ?? (await fetchDefaultBootstrap());
