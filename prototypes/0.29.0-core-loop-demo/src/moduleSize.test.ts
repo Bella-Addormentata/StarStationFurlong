@@ -9,7 +9,7 @@ import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
 import { TANK_ACROSS } from './hullTank';
 import { addMaterialsTo, billOf, eachKind, isBuildSteps, materialList, noMaterials, totalHours } from './moduleBuild';
 import {
-  acrossOf, apartSteps, buildSteps, dealtOut, endWallsOf, lengthOf, lengthSteps, lengthened, moduleBill, newModuleDims, ringsBill, sizeText,
+  acrossOf, apartBill, apartSteps, buildSteps, dealtOut, endWallsOf, lengthOf, lengthSteps, lengthened, moduleBill, newModuleDims, ringsBill, sizeText,
   tankSteps, tanksBill, tanksOffSteps,
 } from './moduleSize';
 
@@ -146,6 +146,18 @@ describe('what fuel tanks take', () => {
     expect(totalHours(off)).toBeCloseTo(totalHours(tankSteps(sizes)) / 2);
     expect(billOf(off)).toEqual(noMaterials());
     expect(tanksBill([])).toEqual(noMaterials());
+  });
+
+  it('comes back with the module they are on, for the work of taking them off', () => {
+    const sizes = [{ across: 3, long: 12 }, { across: 6, long: 12 }];
+    const [plain, fuelled] = [apartSteps(DEFAULT_DIMS), apartSteps(DEFAULT_DIMS, sizes)];
+    expect(isBuildSteps(fuelled)).toBe(true);
+    expect(fuelled.slice(1)).toEqual(plain.slice(1));
+    expect(totalHours(fuelled) - totalHours(plain)).toBeCloseTo(totalHours(tanksOffSteps(sizes)));
+    expect(apartBill(DEFAULT_DIMS, sizes)).toEqual(addMaterialsTo(moduleBill(), tanksBill(sizes)));
+    expect(apartBill(DEFAULT_DIMS)).toEqual(moduleBill());
+    // As many of them, and as fat, as the largest module there is can have.
+    expect(isBuildSteps(apartSteps({ cols: 5, rows: 5 }, Array(8).fill({ across: 6, long: 30 })))).toBe(true);
   });
 
   it('deals out what a job took among its tanks, to the last plate', () => {

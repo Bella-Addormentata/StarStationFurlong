@@ -162,6 +162,14 @@ const each = <T>(of: Iterable<T>): T[] => [...new Set(of)];
 const over = ({ along, long }: HullTank, { from, to }: Pick<HullSpan, 'from' | 'to'>): boolean =>
   from < along + long / 2 - 1e-6 && to > along - long / 2 + 1e-6;
 
+/** Does one of these tanks lie on this side, anywhere from `from` to `to`? */
+export const tankBetween = (tanks: readonly HullTank[], side: HullSurface, from: number, to: number): boolean =>
+  tanks.some((t) => t.side === side && over(t, { from, to }));
+
+/** Is a tank as a whole on the stretch of the module with straight sides? */
+export const tankInRun = ({ along, long }: HullTank, [from, to]: readonly [number, number]): boolean =>
+  along - long / 2 >= from - 1e-6 && along + long / 2 <= to + 1e-6;
+
 /** Why this side takes no tank so thick, wherever it lies, or null. */
 function sideBlocker({ profile, taken, tanks }: HullPlan, tank: Pick<HullTank, 'side' | 'across'>): string | null {
   if (tanks.some((t) => t.side === tank.side)) return 'there is a fuel tank already';
@@ -178,8 +186,7 @@ function sideBlocker({ profile, taken, tanks }: HullPlan, tank: Pick<HullTank, '
 export function tankBlocker(plan: HullPlan, tank: HullTank, hits: (tank: HullTank) => string | null): string | null {
   const side = sideBlocker(plan, tank);
   if (side) return side;
-  const half = tank.long / 2;
-  if (tank.along - half < plan.run[0] - 1e-6 || tank.along + half > plan.run[1] + 1e-6) return 'it would reach past the end of the straight sides';
+  if (!tankInRun(tank, plan.run)) return 'it would reach past the end of the straight sides';
   const names = each(plan.taken.filter((t) => t.side === tank.side && over(tank, t)).map((t) => t.name));
   if (names.length > 0) return `${listed(names)} ${names.length > 1 ? 'are' : 'is'} in the way`;
   const other = hits(tank);
@@ -234,7 +241,7 @@ export function placeTank(plan: HullPlan, side: HullSurface, size: TankSize, hit
 /** Why a door can't be at `lateral` in a long wall of a module with these
  *  tanks, or null. `lane`: half the width it keeps clear outside. */
 export function doorByTank(profile: OctagonProfile, tanks: readonly HullTank[], wall: 'wall-neg' | 'wall-pos', lateral: number, lane: number): string | null {
-  if (tanks.some((t) => t.side === wall && over(t, { from: lateral - lane, to: lateral + lane }))) return 'a fuel tank is on the outside there';
+  if (tankBetween(tanks, wall, lateral - lane, lateral + lane)) return 'a fuel tank is on the outside there';
   return tanks.every((t) => clearOfDoors(profile, t, wall)) ? null : 'the fuel tanks outside leave no room for a module at this wall';
 }
 

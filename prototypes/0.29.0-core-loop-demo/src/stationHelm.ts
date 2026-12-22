@@ -50,10 +50,12 @@
 import type { DeviceUI } from './devices';
 import { subscribeDoors } from './doorsDoc';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
+import { subscribeExterior } from './exteriorDoc';
 import { subscribeFurniture } from './furnitureDoc';
 import { MIN_ALTITUDE_KM, MIN_ORBIT_SEPARATION_KM, maxAltitudeKm, realMsFor } from './orbits';
 import type { CircularOrbit } from './orbits';
-import { TANK_CAPACITY, clampFuelToCapacity, fuelDrawDeficit, readFlightRecord, readFuelLevel, subscribeShip } from './shipDoc';
+import { clampFuelToCapacity, fuelDrawDeficit, readFlightRecord, readFuelLevel, subscribeShip } from './shipDoc';
+import { capacityOf, shipTanks } from './shipTanks';
 import { subscribePlanetSummary } from './planetSummary';
 import type { StationRecord } from './stations';
 import {
@@ -405,8 +407,8 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
 
   /** Everything a burn decision reads, fresh. */
   const readContext = (): TrimContext & { station: StationRecord | null; tanks: number; capacity: number } => {
-    const tanks = countFunction('fuelTank');
-    const capacity = tanks * TANK_CAPACITY;
+    const tanks = shipTanks();
+    const capacity = capacityOf(tanks);
     const now = Date.now();
     const station = deps.station();
     return {
@@ -420,7 +422,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       firing: readBurnFiring(now, station),
       logFull: isBurnLogFull(),
       shared: readSharedTrim(station),
-      tanks,
+      tanks: tanks.length,
       capacity,
     };
   };
@@ -976,6 +978,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
     unsubs.push(subscribeStationMove(refresh));
     unsubs.push(subscribeShip(refresh));
     unsubs.push(subscribeFurniture(refresh));
+    unsubs.push(subscribeExterior(refresh));
     unsubs.push(subscribeDoors(refresh));
     // 🪐 A peer's trim of this station, or a newly learned neighbour.
     unsubs.push(subscribePlanetSummary(refresh));

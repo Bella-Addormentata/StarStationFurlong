@@ -4,7 +4,9 @@
 
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { keptRoutePartTaken, routeKeptParts, routePortTaken, tanksLockedByRoute, templateSwapLockedByRoute } from './routeParts';
+import {
+  TANKS_LOCK_REFUSAL, hullTanksRefusal, keptRoutePartTaken, routeKeptParts, routePortTaken, tanksLockedByRoute, templateSwapLockedByRoute,
+} from './routeParts';
 import type { FurnitureItem } from './furniture';
 
 const item = (id: string, kind: string): FurnitureItem => ({ id, kind, x: 0, z: 0, rot: 0, movable: true } as unknown as FurnitureItem);
@@ -122,6 +124,30 @@ describe('the tanks while the timetable flies the ship', () => {
 // 🚪 Copilot (PR 180, 21st review): in flight the route's ship port is
 // unpaired, so edit mode's paired-door refusal let it be removed, and the
 // ferry could then dock nowhere.
+describe('the long tanks round the hull', () => {
+  const noTank = [item('h1', 'helm-console'), item('e1', 'engine-block')];
+  const small = [...noTank, item('t1', 'fuel-tank')];
+  const there = ['ridge', 'roof-pos', 'floor'];
+
+  it('stay as they are while the timetable flies the ship, and none is added', () => {
+    for (const off of [['roof-pos'], []]) expect(hullTanksRefusal(small, there, off, true, true)).toBe(TANKS_LOCK_REFUSAL);
+  });
+
+  it('leave a running route one tank to fly on, the same one in every game', () => {
+    const refusal = (off: string[], runs = true, items = noTank) => hullTanksRefusal(items, there, off, runs, false);
+    expect(refusal(['roof-pos', 'floor'])).toBeNull();
+    expect(refusal(['ridge'])).toMatch(/keeps one of these tanks\. Take off another one/);
+    expect(refusal(there)).toMatch(/keeps one of these tanks/);
+    expect(hullTanksRefusal(noTank, ['floor'], ['floor'], true, false)).toMatch(/its last fuel tank/);
+    // Building more is no trouble, nor is any of it with the route stopped, or
+    // with a small tank aboard.
+    expect([refusal([]), refusal(there, false), refusal(there, true, small)]).toEqual([null, null, null]);
+    // Two games that each take another one off leave the one both keep.
+    const left = there.filter((side) => ![['roof-pos'], ['floor']].some((off) => refusal(off) === null && off.includes(side)));
+    expect(left).toEqual(['ridge']);
+  });
+});
+
 describe('the route’s ship port', () => {
   it('stays while the route runs (paused included), and only that door', () => {
     expect(routePortTaken('x-', { shipPort: 'x-', startedAt: 1000 })).toBe(true);

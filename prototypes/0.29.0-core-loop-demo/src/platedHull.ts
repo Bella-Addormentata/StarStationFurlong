@@ -142,9 +142,9 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], tanks 
   const panes = cupolaPanes(plans).map(({ frame, glass }) => ({ frame: frame.applyMatrix4(toBarrel), glass: glass?.applyMatrix4(toBarrel) }));
   const clear = panes.flatMap(({ glass }) => glass ?? []);
   const barrel = barrelOf(profile.narrowHalf, profile.longHalf, walled);
-  const lying = (of: readonly HullTank[]) => (off?.cap ? [] : of.map((tank) => onBarrel(profile.narrowAxis, tank)));
+  const lying = (of: readonly HullTank[]) => of.map((tank) => onBarrel(profile.narrowAxis, tank));
   const fuel = lying(tanks);
-  const { steel, glass } = mergedPieces([...(off && !off.cap ? bulkhead(barrel, open) : []), ...fuel.flatMap((tank) => tankPieces(barrel, tank)), ...finishedPieces({
+  const { steel, glass } = mergedPieces([...(off && !off.cap ? bulkhead(barrel, open) : []), ...(off?.cap ? [] : fuel.flatMap((tank) => tankPieces(barrel, tank))), ...finishedPieces({
     barrel,
     doors: (off?.cap ? doors.filter(({ wall }) => wall === off.end) : doors).map((door) => (turned ? turnedDoor(door) : door)),
     ends: ([-1, 1] as const).filter((sign) => drawn(sign) && !both.some((plan) => plan.sign === sign)),

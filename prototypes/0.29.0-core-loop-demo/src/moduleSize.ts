@@ -96,9 +96,11 @@ export function buildSteps(d: RoomDims = DEFAULT_DIMS): BuildStepCost[] {
   return rings.map((s, i) => ({ hours: s.hours + caps[i].hours, needs: addMaterialsTo(s.needs, caps[i].needs) }));
 }
 
-/** Taking it apart: the same steps undone, last first. */
-export function apartSteps(d: RoomDims): BuildStepCost[] {
-  return undone(buildSteps(d));
+/** Taking it apart: the same steps undone, last first. The fuel tanks on its
+ *  outside come off with its fittings. */
+export function apartSteps(d: RoomDims, tanks: readonly TankSize[] = []): BuildStepCost[] {
+  const [fittings, ...rest] = undone(buildSteps(d));
+  return [cost(fittings.hours + hoursOf(undone(tanks.flatMap(tankOf))), {}), ...rest];
 }
 
 /** Another length: one end cap off, rings put in or taken out, and the cap on
@@ -112,10 +114,14 @@ export function lengthSteps(from: RoomDims, to: RoomDims): BuildStepCost[] {
 
 const billOf = (part: readonly BuildStepCost[]): Materials => part.reduce((t, s) => addMaterialsTo(t, s.needs), noMaterials());
 
-/** All it takes to build a module of this size, and all it gives back when it
- *  is taken apart. */
+/** All it takes to build a module of this size. */
 export function moduleBill(d: RoomDims = DEFAULT_DIMS): Materials {
   return billOf(buildSteps(d));
+}
+
+/** All it gives back when it is taken apart, and the tanks on it with it. */
+export function apartBill(d: RoomDims, tanks: readonly TankSize[] = []): Materials {
+  return addMaterialsTo(moduleBill(d), tanksBill(tanks));
 }
 
 /** What is left over when it is made shorter. */

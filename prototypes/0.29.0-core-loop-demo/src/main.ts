@@ -3647,6 +3647,7 @@ async function joinRoomAtEpoch(
     subscribeFurniture(queueCupolaSettle);
     subscribeWindowLayout(queueCupolaSettle);
     subscribeDoorLayout(queueCupolaSettle);
+    subscribeExterior(queueCupolaSettle);
     queueCupolaSettle(); // …and a clash already in the docs on join
     // 🧱 #66 S1: door placements re-derive every anchor live (both tabs see
     // the door slide), refresh an open keypad's POSITION row, and re-dress
@@ -3804,6 +3805,7 @@ async function joinRoomAtEpoch(
         world?.refreshBuilds();
         world?.dockingSystem?.refreshPolicyUI();
         harvestStationAtlas();
+        publishPlanetSummary();
       }
       refreshExteriorView();
     });
@@ -3871,6 +3873,7 @@ async function joinRoomAtEpoch(
     onRouteWritten((n) => departures.routeWritten(n));
     // ⛽ …and a tank fitted or taken off while the route runs.
     subscribeFurniture(() => departures.tanksChanged());
+    subscribeExterior(() => departures.tanksChanged());
     // …and every board in the room reads its rows here.
     setDepartureBoardSource(departureBoardFor);
   }

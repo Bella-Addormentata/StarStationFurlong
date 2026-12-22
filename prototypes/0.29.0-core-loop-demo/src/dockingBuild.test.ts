@@ -10,6 +10,8 @@
  *
  * ↔️ This module made longer: through whoever may change the room, and with
  * room left for it beside what else is built.
+ *
+ * 🛢️ Fuel tanks on its outside: likewise, and with nothing put where they are.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,13 +42,17 @@ import { bindDoorLayoutDoc, defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
 import { setRoomDeedCheck, setRoomEditPermission } from './editMode';
+import { bindExteriorDoc, putTankIn, readHullTanks } from './exteriorDoc';
 import { DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, writeRoomDims } from './floorPlanDoc';
+import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { snapExteriorPos, validateExteriorPlacement } from './hull';
+import { startTanks, startTanksOff } from './hullTankJob';
 import { getPlayerId } from './identity';
 import { dropMint, keepMint, keptMint } from './mintedModules';
-import { jobIdOf } from './moduleBuild';
+import { jobIdOf, noMaterials } from './moduleBuild';
 import {
-  bindModuleBuildDoc, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds, type NewBuild,
+  bindModuleBuildDoc, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tankBuilds, tendModuleBuilds, type NewBuild,
 } from './moduleBuildDoc';
 import { startLengthJob } from './moduleLengthDoc';
 import { buildSteps, moduleBill } from './moduleSize';
@@ -416,5 +422,89 @@ describe("this module's own length", () => {
     await docking['startBuild']('south', 'empty');
     expect(said).toEqual([expect.stringMatching(/in an end cap that is off/)]);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('the fuel tanks on its outside', () => {
+  const FAT = { across: 6, long: 12 };
+  let docking: DoorDockingPortSystem;
+  let mayChange: boolean;
+  const job = () => jobIdOf(tankBuilds()[0].record);
+  const sides = () => readHullTanks().map(({ side }) => side);
+
+  beforeEach(() => {
+    const doc = game.doc = new Y.Doc();
+    for (const bind of [
+      bindShipDoc, bindDoorsDoc, bindDoorPolicy, bindFurnitureDoc, bindRobotDoc, bindModuleBuildDoc, bindFloorPlan, bindDoorLayoutDoc, bindExteriorDoc,
+    ]) bind(doc);
+    roomPlanArrived(doc);
+    game.store.clear();
+    game.window.__ssfRoomId = 'hub';
+    harvestIntoAtlas({ roomId: 'hub', name: 'HUB', doors: [] });
+    mayChange = true;
+    setRoomEditPermission(() => (mayChange ? { ok: true } : { ok: false, reason: 'not yours' }));
+    docking = new DoorDockingPortSystem(new THREE.Group());
+    docking.syncDoorGroups(defaultDoorLayoutRecords());
+    docking.onOwnerCheck(() => false); // the door's rights are not asked
+    return () => {
+      setRoomEditPermission(() => ({ ok: true }));
+      setDoorRecords(new Map());
+    };
+  });
+
+  it('are there at the end of the work, through someone who may change the room', () => {
+    expect(startTanks('hub', ['ridge', 'floor'], FAT)).toBeNull();
+    docking.endBuilds();
+    expect([tankBuilds().length, sides()]).toEqual([1, []]);
+    skipToTheEnd();
+    mayChange = false;
+    docking.endBuilds();
+    expect([docking.buildBlocker(job()), docking.mayCancelBuild(job()), sides()]).toEqual(['that takes someone who may change this room', false, []]);
+    mayChange = true;
+    docking.endBuilds();
+    expect([tankBuilds(), sides()]).toEqual([[], ['ridge', 'floor']]);
+  });
+
+  it('wait for the end of a flight, like those that come off', () => {
+    startTanks('hub', ['ridge'], FAT);
+    skipToTheEnd();
+    docking.endBuilds();
+    startTanksOff('hub', ['ridge']);
+    skipToTheEnd();
+    writeFlightRecord({ ...defaultFlight(), status: 'free-flight' });
+    docking.endBuilds();
+    expect([docking.buildBlocker(job()), sides()]).toEqual(['this module is in flight', ['ridge']]);
+  });
+
+  it('can be called off', () => {
+    startTanks('hub', ['ridge'], FAT);
+    skipBuildStep();
+    docking.cancelBuild(job());
+    expect([tankBuilds(), sides()]).toEqual([[], []]);
+  });
+
+  it('are not taken off when they are gone by then', () => {
+    startTanks('hub', ['ridge'], FAT);
+    skipToTheEnd();
+    docking.endBuilds();
+    startTanksOff('hub', ['ridge']);
+    game.doc!.getMap('exterior').delete('tank:ridge');
+    docking.endBuilds();
+    expect(tankBuilds()).toEqual([]);
+  });
+
+  it('leave no room for a module or an engine where they lie', () => {
+    writeRoomDims(2, 5);
+    setDoorRecords(new Map([['east', { wall: 'x+', lateral: 9 }]]));
+    // Beside this one, from the door on along the tank.
+    const clash = (rows: number) => docking['buildClash']({
+      roomId: 'module-a', doorId: 'east', dims: { cols: 2, rows }, pairing: { farWall: 'x-', farLateral: 3 * rows - 6, segments: [] },
+    });
+    const at = snapExteriorPos('engine-block', 9, -8);
+    const engine: FurnitureItem = { id: 'e', kind: 'engine-block', pos: at, rot: at.rot, movable: true };
+    const fits = () => validateExteriorPlacement(engine, at, at.rot).ok;
+    expect([clash(2), clash(5), fits()]).toEqual([null, null, true]);
+    putTankIn(game.doc!, { side: 'wall-pos', across: 4.5, long: 8, along: -8, took: noMaterials(), job: 'hub@1' });
+    expect([clash(2), clash(5), fits()]).toEqual([null, 'a fuel tank on this module', false]);
   });
 });

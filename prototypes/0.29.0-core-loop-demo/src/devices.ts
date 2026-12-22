@@ -30,12 +30,13 @@ import { FURNITURE, FURNITURE_DEFS, buildDeviceList, itemAabb } from './furnitur
 // 🚀 #30 SH1: the helm re-renders its checklist when the furniture doc moves
 // (an engine landing while someone reads the status flips the row live).
 import { subscribeFurniture as subscribeFurnitureForHelm } from './furnitureDoc';
+import { subscribeExterior } from './exteriorDoc';
+import { capacityOf, shipTanks, tanksBySize } from './shipTanks';
 // 🚀 #30 SH2 + SH3: fuel level + flight state come from the ship doc; the
 // helm is the primary read/write surface for both. Owner-gated at the caller;
 // shape-guarded on read (a hostile peer could write any junk).
 import {
   CAST_OFF_RENEW_MS,
-  TANK_CAPACITY,
   canDepart,
   castOffHeldBy,
   clampFuelToCapacity,
@@ -283,7 +284,7 @@ import { qrSvg } from './qrCode';
 function fuelGauge(fuel: number, capacity: number): { text: string; pct: number; color: string } {
   const pct = capacity > 0 ? Math.max(0, Math.min(100, Math.round((fuel / capacity) * 100))) : 0;
   return {
-    text: capacity > 0 ? `${fuel} / ${capacity}` : '— NO TANK',
+    text: capacity > 0 ? `${fuel.toLocaleString('en-US')} / ${capacity.toLocaleString('en-US')}` : '— NO TANK',
     pct,
     color: pct > 40 ? '#00E676' : pct > 10 ? '#FFB74D' : '#FF8A80',
   };
@@ -2096,14 +2097,14 @@ function countFunction(fnTag: string): number {
  *  render the ship-ness affordance without duplicating the tag lookup. */
 export function isShipReady(): boolean {
   return countFunction('engine') >= 1
-      && countFunction('fuelTank') >= 1
+      && shipTanks().length >= 1
       && countFunction('helm') >= 1;
 }
 
-/** 🚏 The tanks' derived capacity (tanks × TANK_CAPACITY): what the route's
- *  fuel meter and timetable clamp to (main.ts installs them with it). */
+/** 🚏 The tanks' derived capacity (shipTanks.ts): what the route's fuel meter
+ *  and timetable clamp to (main.ts installs them with it). */
 export function shipFuelCapacity(): number {
-  return countFunction('fuelTank') * TANK_CAPACITY;
+  return capacityOf(shipTanks());
 }
 
 // ── 🚏🤖 The robot captain (design §2a) ───────────────────────────────────────
@@ -2204,7 +2205,7 @@ export function readHelmShip(now = Date.now()): HelmShip {
     castingOff: castingOffHere() || readCastOffHold(now) !== null,
     grounded: groundedBy() !== null,
     engines: countFunction('engine'),
-    tanks: countFunction('fuelTank'),
+    tanks: shipTanks().length,
     fuel: clampFuelToCapacity(readFuelLevel(capacity), capacity),
     capacity,
     gangways: enumerateChainedDoors().length,
@@ -2403,7 +2404,7 @@ export function noteShipArrival(outcome: ArrivalOutcome | null): void {
 function departureNow(fromId: string, destId: string): { hop: HopPlan; fuel: number; capacity: number } | null {
   const now = Date.now();
   if (isTowing(currentRoomId(), now)) return null;
-  const capacity = countFunction('fuelTank') * TANK_CAPACITY;
+  const capacity = shipFuelCapacity();
   const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
   const hop = destId ? planHop(fromId, destId, now) : null;
   const refusal = canDepart({
@@ -2569,7 +2570,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
   /** Let go of the stick (keys and pose): the ship coasts on. */
   const letGo = (): void => {
     releaseStickKeys();
-    releaseStick(countFunction('fuelTank') * TANK_CAPACITY);
+    releaseStick(shipFuelCapacity());
   };
 
   const flashRoute = (text: string, tone: 'ok' | 'warn' = 'warn'): void => {
@@ -2599,10 +2600,10 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       : null;
 
     // ── Derived + doc reads (all shape-guarded / defaults on failure) ───────
-    const tanks = countFunction('fuelTank');
+    const tanks = shipTanks();
     const engines = countFunction('engine');
     const helms = countFunction('helm');
-    const capacity = tanks * TANK_CAPACITY;
+    const capacity = capacityOf(tanks);
     const now = Date.now();
     // 🚏 A4: the route's timetable while it rules the flight, else the stored
     // record (routeFlight is null then).
@@ -2661,7 +2662,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       <div style="display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid rgba(212,168,75,0.10); font-size:11px;">
         <span style="color:rgba(212,168,75,0.75);">${label}</span><span>${value}</span>
       </div>`;
-    const ready = engines >= 1 && tanks >= 1;
+    const ready = engines >= 1 && tanks.length >= 1;
     const ports = docking?.ports() ?? [];
     if (!ports.some((p) => p.doorId === selected)) {
       selected = (ports.find((p) => p.state.kind === 'docked') ?? ports[0])?.doorId ?? null;
@@ -2963,7 +2964,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       ${row('LOCATION', esc(flight.status === 'in-flight' ? `leaving ${location.name}`
         : flight.status === 'free-flight' ? `flying free, undocked from ${location.name}` : location.name))}
       ${row('ENGINES', `${check(engines >= 1)} ${engines} mounted`)}
-      ${row('FUEL TANKS', `${check(tanks >= 1)} ${tanks} × ${TANK_CAPACITY}${tanks > 0 ? '' : ' — install a fuel tank'}`)}
+      ${row('FUEL TANKS', `${check(tanks.length >= 1)} ${tanks.length > 0 ? tanksBySize(tanks) : 'none — install a fuel tank'}`)}
       ${row('HELM', `${check(helms >= 1)} ${helms} online`)}
       ${row('DOCKING', dockingRow)}
       ${row('CHAINED', chained.length === 0
@@ -4143,7 +4144,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
 
   /** Start a tow — the panel's only write. */
   const startTow = (planetId: string): void => {
-    const capacity = countFunction('fuelTank') * TANK_CAPACITY;
+    const capacity = shipFuelCapacity();
     const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
     const now = Date.now();
     const plan = planStationTow(towContext(countFunction('engine'), fuel, helmIsCommander(), now), planetId);
@@ -4241,7 +4242,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
   const undockAndFly = (): void => {
     if (!helmIsCommander() || !isShipReady()) return;
     const nowMs = Date.now();
-    const capacity = countFunction('fuelTank') * TANK_CAPACITY;
+    const capacity = shipFuelCapacity();
     const flight = readResolvedFlight(nowMs);
     if (flight.status !== 'docked' || isRouteRunning(readShipRoute())) return;
     if (enumerateChainedDoors().length > 0 || isTowing(currentRoomId(), nowMs)) return;
@@ -4418,7 +4419,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const now = Date.now();
     const pose = resolvedFreePose(now);
     if (!pose || pose.parked) return;
-    const capacity = countFunction('fuelTank') * TANK_CAPACITY;
+    const capacity = shipFuelCapacity();
     const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
     const cost = Math.ceil(parkCost(pose) - 1e-9);
     if (fuel < cost) {
@@ -4474,7 +4475,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     drawFreeRadar(canvas, pose, stations, now);
     const r = freeReadout(pose, stations);
     writeFreeFigures(panel, r);
-    const capacity = countFunction('fuelTank') * TANK_CAPACITY;
+    const capacity = shipFuelCapacity();
     if (freePanelKey(r, clampFuelToCapacity(readFuelLevel(capacity), capacity)) !== freeKey) render();
   };
 
@@ -4519,10 +4520,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       host.appendChild(panel);
       // 🧭📱 The phone's PLANS can load a plan here while this face is open.
       setHelmPlanLoader(loadPlan);
-      // Doc observers: furniture (fittings), ship (fuel + flight), doors
-      // (chains + transient berths), docks (port states). Each clears the
-      // refuel arm — a peer refuel is an obvious "cancel" for us.
+      // Doc observers: furniture (fittings), the hull's own tanks, ship (fuel
+      // + flight), doors (chains + transient berths), docks (port states).
+      // Each clears the refuel arm — a peer refuel is an obvious "cancel" for
+      // us.
       unsubs.push(subscribeFurnitureForHelm(() => { refuelArmed = false; render(); }));
+      unsubs.push(subscribeExterior(() => { refuelArmed = false; render(); }));
       // 🕹️ Flying free, a pose write (every 500 ms at the stick) is drawn in
       // place by the frame loop: only the flight record or the fuel level
       // redraws the panel then.
@@ -4530,7 +4533,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       // rides the key (PARK's affordability is the frame loop's freePanelKey).
       let shipSeen = '';
       unsubs.push(subscribeShip(() => {
-        const capacity = countFunction('fuelTank') * TANK_CAPACITY;
+        const capacity = shipFuelCapacity();
         const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
         const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= capacity}`;
         const same = seen === shipSeen;
@@ -4662,7 +4665,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       if (stickKeysTaken()) {
         // No longer the commander, or a part it flies by was taken off.
         if (!helmIsCommander() || !isShipReady()) { letGo(); render(); return; }
-        pilotFrame(readStick(), dt, countFunction('fuelTank') * TANK_CAPACITY, now);
+        pilotFrame(readStick(), dt, shipFuelCapacity(), now);
       }
       drawFreePanel(now);
     },

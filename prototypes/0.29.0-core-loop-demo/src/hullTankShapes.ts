@@ -34,6 +34,13 @@ export const flangeRadius = (across: number): number => 0.17 * across;
 export const flangeDeep = (across: number): number => 0.04 + 0.035 * across;
 export const pipeRadius = (across: number): number => 0.06 * across;
 
+/** How much wider than the pipe its collar on the hull is. */
+const COLLAR = 1.6;
+/** How far out of the flange the pipe goes before it turns to the hull, and
+ *  how much of the module's length that takes, its collar included. */
+export const pipeReach = (across: number): number => 1.5 * pipeRadius(across);
+export const pipeTakes = (across: number): number => pipeReach(across) + COLLAR * pipeRadius(across);
+
 /** Round a tank, in straight stretches. */
 const segmentsOf = (across: number): number => (across < 2 ? 12 : across < 4 ? 16 : 24);
 
@@ -168,7 +175,7 @@ function elbow({ x: reach, y: down, z: wide }: THREE.Vector3): THREE.BufferGeome
     turned([[0, high], [r * wider, high], [r * wider, 0], [0, 0]], [ring, ring, ring], 10).translate(reach, y, 0);
   return joined([
     tube(bentPath([V(-0.05, 0), V(reach, 0), V(reach, -down)], 2.4 * r), r, 'fuelPipe', 24),
-    collar(-down, 1.6, 0.12), collar(-down * 0.52, 1.25, r * 0.7),
+    collar(-down, COLLAR, 0.12), collar(-down * 0.52, 1.25, r * 0.7),
     ...(fat ? [
       tube(bentPath([V(reach, -down * 0.5), V(reach, -down * 0.5, 2.6 * r), V(reach, -down, 2.6 * r)], 0.35), r * 0.36, 'fuelPipe', 16, 6),
       turned([[0, 0.1], [r * 0.7, 0.1], [r * 0.7, 0], [0, 0]], [ring, ring, ring], 8).translate(reach, -down, 2.6 * r),

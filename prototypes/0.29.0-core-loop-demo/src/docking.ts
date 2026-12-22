@@ -74,7 +74,7 @@ import {
 // 🛰️ Hull space: built chains register their swept boxes so exterior mounts
 // can't be placed through a vestibule — and the assembly UI warns the other
 // way when a chain would run through mounted equipment.
-import { setChainBoxProvider, exteriorItemBoxes } from "./hull";
+import { setChainBoxProvider, setTankCheck, exteriorItemBoxes } from "./hull";
 import { buildOctagonShell, type OctagonShell } from "./octagonHull";
 import { buildPlatedHull, ownModule } from "./platedHull";
 import { FURNITURE, type Box } from "./furniture";
@@ -152,12 +152,12 @@ import {
 // 🛢️ put fuel tanks on its outside.
 import { CANCEL_WORDS, atDoor, atEnd, busyWith, holdText, isDoorBuild, isLengthBuild, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
 import type { DisassemblyCandidate } from "./disassembly";
-import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from "./disassemblyDoc";
+import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined, takenApartFrom } from "./disassemblyDoc";
 import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } from "./moduleLengthDoc";
 import { LENGTH_SECTION_HTML, LengthSection, type LengthPick } from "./moduleLengthSection";
 import { readHullTanks } from "./exteriorDoc";
 import { TANK_GAP, tankLine, thickestOn, viewedFrom } from "./hullTank";
-import { endTankJob, tankInWay, tanksStillThere } from "./hullTankJob";
+import { endTankJob, tankInWay, tanksStillThere, wallHasTank } from "./hullTankJob";
 import { TANK_SECTION_HTML, TankSection, type TankPicks } from "./hullTankSection";
 import { acrossOf, buildSteps, lengthOf, metresLonger, newModuleDims } from "./moduleSize";
 import { onSizePress, paintSize, sizeControl } from "./sizeControl";
@@ -895,6 +895,7 @@ export class DoorDockingPortSystem {
     // 🛰️ hull.ts occupancy: exterior-mount validation consults our built
     // chains (latest instance wins — exactly one system is live per room).
     setChainBoxProvider((but) => this.builtChainBoxes(but));
+    setTankCheck(wallHasTank);
   }
 
   /**
@@ -3011,7 +3012,7 @@ export class DoorDockingPortSystem {
   /** 🛢️ The fuel tanks on its outside, on the same panels. */
   private readonly ownTanks = new TankSection({
     roomId: () => this.roomNow(),
-    refusal: (off) => this.tankRefusal(off),
+    refusal: (off) => this.tankRefusal(off) ?? takenApartFrom(this.roomNow()),
     onPick: () => this.redrawGhost(),
     repaint: () => {
       const doorId = this.openPaneDoor();

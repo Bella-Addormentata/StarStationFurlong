@@ -418,10 +418,13 @@ export function barrelIn({ halfX, halfZ }: RoomHalf, cupolas: readonly CupolaWal
 }
 
 /** A module of this half-size, hanging on its door `birth`. One that is taken
- *  apart may have had a cupola since. */
-export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = []): Site {
+ *  apart may have had a cupola since, and fuel tanks put on its outside, which
+ *  come off before anything else does. */
+export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = [], tanks: readonly HullTank[] = []): Site {
   const { barrel, turned } = barrelIn(half, cupolas);
-  return { barrel, turned, parts: modulePieces(barrel, turned ? turnedDoor(birth) : birth) };
+  const pieces = modulePieces(barrel, turned ? turnedDoor(birth) : birth);
+  const last = Math.max(...pieces.map(({ step }) => step));
+  return { barrel, turned, parts: [...pieces, ...tankSite(half, cupolas, tanks).parts.map((part) => ({ ...part, step: last }))] };
 }
 
 /** Fuel tanks on the outside of a module of this half-size. */

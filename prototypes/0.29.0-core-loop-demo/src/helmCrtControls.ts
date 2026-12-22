@@ -55,7 +55,7 @@ export function cockpitReadouts(d: GoggleHudData | null): Array<[string, string]
   out.push(['HDG', d.headingDeg === null ? '---' : String(Math.round(d.headingDeg) % 360).padStart(3, '0')]);
   out.push(['PERIOD', d.periodS === null ? '---' : hudPeriod(d.periodS)]);
   out.push(['PLANET', d.planet ?? '---']);
-  out.push(['TANKS', String(d.tanks)]);
+  out.push(['TANKS', String(d.tanks.length)]);
   out.push(['ENGINES', String(d.engines)]);
   return out;
 }

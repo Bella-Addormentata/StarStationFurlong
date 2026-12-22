@@ -17,7 +17,7 @@ import {
   MATERIALS, billOf, buildStatusText, busyWith, jobTitle, materialList, percentDone, stepName, totalHours,
   type BuildStepCost, type LengthBuild, type Materials, type ModuleBuild, type TankBuild,
 } from './moduleBuild';
-import { apartSteps, buildSteps, lengthOf, lengthSteps, moduleBill, ringsBill, sizeText, tankSteps, tanksBill, tanksOffSteps } from './moduleSize';
+import { apartBill, apartSteps, buildSteps, lengthOf, lengthSteps, ringsBill, sizeText, tankSteps, tanksBill, tanksOffSteps } from './moduleSize';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -70,7 +70,7 @@ interface BuildRoom {
   robots: readonly string[];
 }
 
-type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'blocked'>;
+type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'tanks' | 'blocked'>;
 
 /** What a job of `steps` takes, and what of it the room has. */
 export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): string {
@@ -97,8 +97,8 @@ export function apartNeedsHtml(room: BuildRoom, m: Joined): string {
   return `
     <div><b style="color:#f0c060;">🔧 ${esc(m.name)}</b>, ${sizeText(m.dims)}</div>
     ${m.blocked ? `<div style="color:${SHORT};">It can't be taken apart now: ${esc(m.blocked)}.</div>` : `
-    <div>The robots can take it apart. Its ${materialList(moduleBill(m.dims))} come back to this room, and what is inside goes with it.</div>
-    ${jobNeedsHtml(room, apartSteps(m.dims))}`}`;
+    <div>The robots can take it apart. Its ${materialList(apartBill(m.dims, m.tanks))} come back to this room${m.tanks.length > 0 ? `, those of the ${tankCount(m.tanks.length)} on it too` : ''}, and what is inside goes with it.</div>
+    ${jobNeedsHtml(room, apartSteps(m.dims, m.tanks))}`}`;
 }
 
 const metres = (tiles: number): string => `${tiles * TILE_SIZE} m`;
@@ -168,7 +168,7 @@ const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size
 export function takeApartHtml({ builds, robots }: Pick<BuildRoom, 'robots'> & { builds: readonly ModuleBuild[] }, modules: ReadonlyArray<Joined & { roomId: string }>, pressed: string | null): string {
   return modules.filter((m) => !builds.some((b) => b.record.roomId === m.roomId)).map((m) => {
     const sure = pressed === m.roomId;
-    const min = minutesFor(apartSteps(m.dims), Math.max(1, robots.length));
+    const min = minutesFor(apartSteps(m.dims, m.tanks), Math.max(1, robots.length));
     const button = `<button data-take-apart="${esc(m.roomId)}" type="button" style="flex-shrink:0; border-radius:6px; border:1px solid #ff8a80; background:rgba(255,138,128,${sure ? 0.25 : 0.08}); color:#ff8a80; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${sure ? 'PRESS AGAIN' : 'TAKE APART'}</button>`;
     return row(`${line(`🔧 ${esc(m.name)}, ${sizeText(m.dims)}${m.blocked ? `: can't be taken apart now, ${esc(m.blocked)}.` : `, about ${min} min to take apart.${sure ? " It can't be put back afterwards, and what is inside goes with it." : ''}`}`, '#d4a84b')}${m.blocked ? '' : button}`);
   }).join('');

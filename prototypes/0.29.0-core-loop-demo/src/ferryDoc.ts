@@ -12,8 +12,10 @@ import type * as Y from 'yjs';
 import { isDockChain } from './adapter';
 import { MAX_CAPACITY } from './departuresDoc';
 import { MAX_PAIRINGS, readDoorFrom, type DoorRecord } from './doorsDoc';
+import { tanksIn } from './exteriorDoc';
 import { FURNITURE_DEFS } from './furniture';
 import { isFurnitureRecord } from './furnitureDoc';
+import { tankHolds } from './hullTank';
 import {
   isRouteRunning,
   liveDockFrom,
@@ -65,12 +67,12 @@ export function roomOf(address: string | undefined): string {
  *  every session a long walk. Far above any module's furniture. */
 export const MAX_FURNITURE_SCANNED = 1_024;
 
-/** The ferry's tanks' capacity as its own room's doc has them: tanks ×
- *  TANK_CAPACITY, counted over that doc's furniture map as
- *  devices.shipFuelCapacity counts the live room's (a record that fails
- *  furnitureDoc's shape check is no tank), over at most
- *  MAX_FURNITURE_SCANNED records, and never more than a departures entry
- *  may carry (departuresDoc.MAX_CAPACITY). What its riders' timetable
+/** The ferry's tanks' capacity as its own room's doc has them, counted as
+ *  devices.shipFuelCapacity counts the live room's: TANK_CAPACITY to each
+ *  tank in that doc's furniture map (a record that fails furnitureDoc's
+ *  shape check is no tank), over at most MAX_FURNITURE_SCANNED records,
+ *  and what the ones round its hull hold; and never more than a departures
+ *  entry may carry (departuresDoc.MAX_CAPACITY). What its riders' timetable
  *  clamps to, whatever a board's copy says. */
 export function tankCapacityIn(doc: Y.Doc): number {
   let tanks = 0;
@@ -79,7 +81,8 @@ export function tankCapacityIn(doc: Y.Doc): number {
     if (++scanned > MAX_FURNITURE_SCANNED) break;
     if (isFurnitureRecord(value) && FURNITURE_DEFS[value.kind]?.functions?.includes('fuelTank') === true) tanks++;
   }
-  return Math.min(tanks * TANK_CAPACITY, MAX_CAPACITY);
+  const outside = tanksIn(doc).reduce((sum, tank) => sum + tankHolds(tank), 0);
+  return Math.min(tanks * TANK_CAPACITY + outside, MAX_CAPACITY);
 }
 
 /** Most keys ferryDoorsIn looks at in the ferry's doors map, junk included

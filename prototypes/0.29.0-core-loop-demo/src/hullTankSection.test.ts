@@ -1,0 +1,225 @@
+/**
+ * 🛢️ FUEL TANKS OUTSIDE on a door panel: what a tap on a side of the module
+ * picks, what the section says of it, and the jobs it starts.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import { setDoorRecords } from './doorLayout';
+import { bindDoorLayoutDoc, readAllDoorLayout, writeDoorLayout } from './doorLayoutDoc';
+import { bindDoorsDoc } from './doorsDoc';
+import { bindExteriorDoc, putTankIn, readHullTanks } from './exteriorDoc';
+import { bindFloorPlan, roomPlanArrived, writeRoomDims } from './floorPlanDoc';
+import { FURNITURE } from './furniture';
+import { bindFurnitureDoc } from './furnitureDoc';
+import { setChainBoxProvider } from './hull';
+import { SURFACES, type HullSurface } from './hullSection';
+import { SIDE_NAMES } from './hullTank';
+import { endTankJob } from './hullTankJob';
+import { TANK_SECTION_HTML, TankSection, type TankPicks } from './hullTankSection';
+import { noMaterials } from './moduleBuild';
+import { bindModuleBuildDoc, readRoomBuilds, skipBuildStep, tankBuilds } from './moduleBuildDoc';
+import { bindRobotDoc } from './robotDoc';
+import { bindWindowLayoutDoc } from './windowLayoutDoc';
+
+(globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+
+/** As much of a page as the section touches. */
+class Part {
+  style: Record<string, string> = {};
+  textContent = '';
+  html = '';
+  open = false;
+  disabled = false;
+  readonly attributes = new Map<string, string>();
+  private readonly heard = new Map<string, (e: object) => void>();
+  addEventListener(kind: string, hear: (e: object) => void): void { this.heard.set(kind, hear); }
+  fire(kind: string, e: object = {}): void { this.heard.get(kind)?.(e); }
+  getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
+  setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+}
+
+let doc: Y.Doc;
+let parts: Map<string, Part>;
+let section: TankSection;
+let refusal: (off: readonly HullSurface[]) => string | null;
+let mayChange: boolean;
+let picks: Array<TankPicks | null>;
+const part = (id: string): Part => parts.get(`docking-${id}`)!;
+const press = (id: string): void => part(id).fire('click');
+const tap = (side: HullSurface): void => press(`tank-${side}`);
+const words = (id: string): string => part(id).html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const said = (side: HullSurface): string => part(`tank-${side}`).attributes.get('aria-label')!;
+const shown = (id: string): boolean => part(id).style.display !== 'none';
+const paint = (): void => section.render(readRoomBuilds(), mayChange, (id, html) => { parts.get(id)!.html = html; });
+const doors = (...at: Array<[id: string, wall: 'x+' | 'x-' | 'y+' | 'y-', label?: string]>): void => {
+  for (const [id, wall, label] of at) writeDoorLayout({ id, wall, lateral: 0, placed: true, ...(label && { label }) });
+  setDoorRecords(readAllDoorLayout());
+};
+const open = (): void => {
+  part('tanks').open = true;
+  part('tanks').fire('toggle');
+};
+/** The job under way, worked and ended. */
+function worked(): void {
+  while (skipBuildStep()) { /* on to the next step */ }
+  expect(endTankJob('hub', tankBuilds()[0].record)).toBeNull();
+  paint();
+}
+
+/** A module 12 m across and 18 m long, with a door in one end. */
+beforeEach(() => {
+  doc = new Y.Doc();
+  for (const bind of [
+    bindFloorPlan, bindFurnitureDoc, bindDoorLayoutDoc, bindWindowLayoutDoc, bindRobotDoc, bindModuleBuildDoc, bindDoorsDoc, bindExteriorDoc,
+  ]) bind(doc);
+  roomPlanArrived(doc);
+  writeRoomDims(2, 3);
+  FURNITURE.length = 0;
+  setChainBoxProvider(() => []);
+  doors(['south', 'y+', 'POOL']);
+  parts = new Map([...TANK_SECTION_HTML.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, new Part()]));
+  vi.stubGlobal('document', { getElementById: (id: string) => parts.get(id) ?? null });
+  vi.stubGlobal('alert', (text: string) => { throw new Error(text); });
+  [refusal, mayChange, picks] = [() => null, true, []];
+  section = new TankSection({ roomId: () => 'hub', refusal: (off) => refusal(off), onPick: () => picks.push(section.picked()), repaint: paint });
+  section.wire();
+  return () => vi.unstubAllGlobals();
+});
+
+describe('FUEL TANKS OUTSIDE', () => {
+  it('shows nothing until it is unfolded, and then the module from one end with eight sides to tap', () => {
+    paint();
+    expect([section.picked(), picks, shown('tanks')]).toEqual([null, [], true]);
+    open();
+    expect(section.picked()).toEqual({ up: [], off: [] });
+    expect(words('tanks-side')).toContain('This module seen from the end with POOL.');
+    for (const side of SURFACES) expect(said(side)).toBe(`${SIDE_NAMES[side][0].toUpperCase()}${SIDE_NAMES[side].slice(1)}: free`);
+    expect(part('tanks-hull').attributes.get('points')!.split(' ')).toHaveLength(8);
+    // As thick as fits the module, and as long as it is.
+    expect([part('size-thick').textContent, part('size-tank').textContent]).toEqual(['3 m', '18 m']);
+    expect([shown('tanks-start'), shown('tanks-take')]).toEqual([false, false]);
+  });
+
+  it('has a tank built on each side tapped, by a finger or a key', () => {
+    open();
+    tap('ridge');
+    let used = 0;
+    part('tank-floor').fire('keydown', { key: 'Enter', preventDefault: () => used++ });
+    part('tank-roof-neg').fire('keydown', { key: 'Tab', preventDefault: () => used++ });
+    expect(used).toBe(1);
+    expect(section.picked()!.up.map(({ side, across, long, along }) => [side, across, long, along])).toEqual([['ridge', 3, 18, 0], ['floor', 3, 18, 0]]);
+    expect(part('tank-ridge').attributes.get('aria-pressed')).toBe('true');
+    expect([part('tanks-start').textContent, words('tanks-up')]).toEqual(['🏗️ BUILD 2 FUEL TANKS', expect.stringContaining('2 fuel tanks, 3 m thick, 18 m long')]);
+    tap('floor'); // another tap lets go of it
+    press('tanks-start');
+    expect(tankBuilds()[0].record).toMatchObject({ kind: 'tanks', name: '1 fuel tank', tanks: [{ side: 'ridge', across: 3, long: 18, along: 0 }] });
+    expect(section.picked()).toEqual({ up: [], off: [] });
+    expect(said('ridge')).toBe('Roof: a tank 3 m thick, 18 m long is being built, 0% done');
+    worked();
+    expect(said('ridge')).toBe('Roof: a tank 3 m thick, 18 m long, for 3,600 units of fuel');
+    expect(part('tanks-there').textContent).toBe('1, FOR 3,600 UNITS OF FUEL');
+  });
+
+  it('goes from the thinnest to half the module, and from six metres to all of it', () => {
+    open();
+    press('size-thick-more');
+    press('size-thick-more');
+    expect([part('size-thick').textContent, part('size-thick-more').disabled]).toEqual(['6 m', true]);
+    for (let k = 0; k < 3; k++) press('size-thick-less');
+    expect([part('size-thick').textContent, part('size-thick-less').disabled]).toEqual(['1.5 m', true]);
+    for (let k = 0; k < 6; k++) press('size-tank-less');
+    expect([part('size-tank').textContent, part('size-tank-less').disabled, part('size-tank-more').disabled]).toEqual(['6 m', true, false]);
+    tap('wall-neg');
+    expect(section.picked()!.up).toEqual([{ side: 'wall-neg', across: 1.5, long: 6, along: 0 }]);
+    // On a smaller module, as large as that takes.
+    press('size-tank-more');
+    writeRoomDims(1, 1);
+    paint();
+    expect(section.picked()!.up).toEqual([{ side: 'wall-neg', across: 1.5, long: 6, along: 0 }]);
+  });
+
+  it('picks all that fit, and none again', () => {
+    doors(['east', 'x+']);
+    open();
+    expect(part('tanks-all').textContent).toBe('PICK ALL THAT FIT');
+    press('tanks-all');
+    // Not the wall with a door in its middle.
+    expect(section.picked()!.up.map(({ side }) => side)).toEqual(SURFACES.filter((side) => side !== 'wall-pos'));
+    expect(part('tanks-all').textContent).toBe('PICK NONE');
+    // Fat ones leave no room beside that wall: those two wait for a thinner size.
+    press('size-thick-more');
+    expect(section.picked()!.up.map(({ side }) => side)).toEqual(SURFACES.filter((side) => !side.endsWith('-pos')));
+    press('size-thick-less');
+    expect(section.picked()!.up).toHaveLength(7);
+    press('tanks-all');
+    expect(section.picked()!.up).toEqual([]);
+  });
+
+  it('says why a side takes none, and what to do about a door', () => {
+    doors(['east', 'x+', 'LAB <1>']);
+    open();
+    tap('wall-pos');
+    expect(section.picked()!.up).toEqual([]);
+    expect(part('tanks-side').html).toContain('Right wall: LAB &lt;1> is in the way: 6 m is the longest that fits. A door can be moved or taken out in EDIT ROOM.');
+    expect(part('tank-wall-pos-mark').textContent).toBe('✕');
+    expect(part('tanks-doors-pos').textContent).toBe('LAB <1>');
+    tap('roof-neg');
+    expect(words('tanks-side')).toContain('Upper left: picked for a tank.');
+  });
+
+  it('has those that are there taken off, for their materials', () => {
+    for (const side of ['ridge', 'floor'] as const) putTankIn(doc, { side, across: 3, long: 12, along: 0, took: noMaterials(), job: 'hub@1' });
+    open();
+    expect(part('tanks-there').textContent).toBe('2, FOR 4,800 UNITS OF FUEL');
+    tap('floor');
+    tap('roof-pos');
+    expect(section.picked()).toMatchObject({ up: [{ side: 'roof-pos' }], off: [{ side: 'floor' }] });
+    expect([part('tanks-start').textContent, part('tanks-take').textContent]).toEqual(['🏗️ BUILD 1 FUEL TANK', '🔧 TAKE OFF 1 FUEL TANK']);
+    expect(words('tanks-off')).toContain('come back to this room');
+    press('tanks-take');
+    expect(tankBuilds()[0].record).toMatchObject({ kind: 'tanksOff', tanks: [{ side: 'floor' }] });
+    expect(section.picked()).toMatchObject({ up: [{ side: 'roof-pos' }], off: [] });
+    expect(said('floor')).toBe('Underside: its tank is coming off, 0% done');
+    worked();
+    expect([said('floor'), readHullTanks().length]).toEqual(['Underside: free', 1]);
+  });
+
+  it('starts nothing that is refused, and says why', () => {
+    putTankIn(doc, { side: 'floor', across: 3, long: 12, along: 0, took: noMaterials(), job: 'hub@1' });
+    open();
+    tap('ridge');
+    tap('floor');
+    refusal = (off) => (off.length > 0 ? 'the route needs <it>' : null);
+    paint();
+    expect([shown('tanks-start'), shown('tanks-take')]).toEqual([true, false]);
+    expect(part('tanks-off').html).toContain("That can't be done now: the route needs &lt;it>.");
+    expect(() => press('tanks-take')).toThrow("That can't be done now: the route needs <it>.");
+    refusal = () => 'this module is in flight';
+    expect(() => press('tanks-start')).toThrow('this module is in flight');
+    paint();
+    expect([shown('tanks-start'), shown('tanks-take'), tankBuilds()]).toEqual([false, false, []]);
+  });
+
+  it('lets go of what is picked when the panel closes, the section folds, or someone else was quicker', () => {
+    open();
+    tap('ridge');
+    section.drop();
+    expect([section.picked(), part('tanks').open]).toEqual([null, false]);
+    open();
+    expect(section.picked()).toEqual({ up: [], off: [] });
+    tap('ridge');
+    tap('floor');
+    putTankIn(doc, { side: 'ridge', across: 3, long: 12, along: 0, took: noMaterials(), job: 'hub@1' });
+    paint();
+    expect(section.picked()).toMatchObject({ up: [{ side: 'floor' }], off: [] });
+    part('tanks').open = false;
+    part('tanks').fire('toggle');
+    expect(picks.at(-1)).toBeNull();
+  });
+
+  it('is not there for one who may not change the room', () => {
+    mayChange = false;
+    open();
+    expect([shown('tanks'), section.picked()]).toEqual([false, null]);
+  });
+});

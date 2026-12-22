@@ -8,11 +8,13 @@
  * Whether the local player may do either is the caller's to ask (docking.ts).
  */
 
+import { takenApartFrom } from './disassemblyDoc';
 import { doorDisplayName, doorsOfRoom, markDoorSetAuthoritative, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { readDoor, transactDoorWrites } from './doorsDoc';
 import { TILE_SIZE, clearDoorSlide, readCupolaWalls, readRoomDims, writeRoomLength, type RoomDims } from './floorPlanDoc';
 import { readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { chainBoxes } from './hull';
+import { tankInWay, tanksToBe } from './hullTankJob';
 import { jobIdOf, type LengthBuild } from './moduleBuild';
 import { doorsHeld, finishModuleBuild, startModuleBuild } from './moduleBuildDoc';
 import { inTheWay, itemOf, newMiddle, withLength, type RoomLayout } from './moduleLength';
@@ -46,7 +48,7 @@ export function likelyEnd(doorId: string | null): DoorWall {
   return holds(other) < holds(one) ? other : one;
 }
 
-/** Everything in the room that has a place in it, as of now. */
+/** Everything on the module that has a place in the room, as of now. */
 function layoutNow(): RoomLayout {
   const furniture = readAllFurniture();
   const robots = new Map<string, RobotConfig>();
@@ -59,6 +61,7 @@ function layoutNow(): RoomLayout {
     furniture,
     doors: doorsOfRoom(),
     windows: readAllWindowLayout(),
+    tanks: tanksToBe(),
     cupolas: readCupolaWalls(),
     robots,
   };
@@ -80,6 +83,8 @@ function grownInto(roomId: string, job: Pick<LengthBuild, 'dims' | 'end' | 'to'>
   const grown = changedModule(job);
   const joined = atlasLayout(roomId, 8).find((m) => modulesOverlap(grown, m));
   if (joined) return joined.name;
+  const tank = tankInWay(roomId, grown);
+  if (tank) return tank;
   for (const b of doorsHeld().values()) {
     if (b.kind === 'new' && modulesOverlap(grown, moduleOnDoor(b.doorId, b.pairing, b.dims))) return `${b.name}, which is being built`;
   }
@@ -102,8 +107,8 @@ export function lengthBlocker(roomId: string, end: DoorWall, to: RoomDims): stri
     if (readDoor(id)?.paired) return `${doorDisplayName(id)} at that end leads to another module: undock it first`;
     if (held.get(id)?.kind === 'new') return `a module is being built at ${doorDisplayName(id)}, at that end`;
   }
-  const taker = Object.values(readAtlas()).find((e) => e.builds?.some((b) => b.kind === 'apart' && b.roomId === roomId));
-  if (taker) return `it is being taken apart from ${taker.name}`;
+  const taken = takenApartFrom(roomId);
+  if (taken) return taken;
   const inside = inTheWay(room, end, to, doorDisplayName);
   if (inside || lengthOf(to) < lengthOf(room.dims)) return inside;
   const outside = grownInto(roomId, { dims: room.dims, end, to }, onCap);

@@ -8,7 +8,7 @@
  */
 
 import { cupolaPlans, cupolaStripRun } from './cupola';
-import { doorDisplayName, doorsOfRoom } from './doorLayoutDoc';
+import { doorDisplayName, doorsOfRoom, type DoorWall } from './doorLayoutDoc';
 import { moduleHalves } from './doorMatch';
 import { readHullTanks } from './exteriorDoc';
 import { DEFAULT_DIMS, readCupolaWalls, readRoomDims, roomHalfExtents, type RoomDims } from './floorPlanDoc';
@@ -16,8 +16,8 @@ import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import { EXT_DOOR_BAND, ROT_WALL, chainBoxes, exteriorItemBoxes } from './hull';
 import { computeOctagonProfile, type HullSurface, type OctagonProfile } from './hullSection';
 import {
-  SIDE_NAMES, placeTank, planOf, runsInto, sideOfWall, tankBlocker, tankCount, tankLine, tanksMeet, type HullPlan, type HullSpan, type HullTank,
-  type TankSize,
+  SIDE_NAMES, doorByTank, placeTank, planOf, runsInto, sideOfWall, tankBetween, tankBlocker, tankCount, tankLine, tanksMeet, type HullPlan,
+  type HullSpan, type HullTank, type TankSize,
 } from './hullTank';
 import { addMaterialsTo, jobIdOf, type TankBuild } from './moduleBuild';
 import { doorsBuilding, finishModuleBuild, startModuleBuild, tankBuilds } from './moduleBuildDoc';
@@ -99,6 +99,26 @@ export function tankInWay(roomId: string, module: PlacedModule): string | null {
   if (meets(computeOctagonProfile(roomHalfExtents()), tanksToBe())) return 'a fuel tank on this module';
   const other = atlasLayout(roomId, 8).find((m) => m.tanks && meets(profileOf(m.dims), m.tanks, m));
   return other ? `a fuel tank on ${other.name}` : null;
+}
+
+/** Why the tanks outside, or those being put there, leave no door at `lateral`
+ *  in this wall, or null. */
+export function doorRefusedByTanks(wall: DoorWall, lateral: number): string | null {
+  const profile = computeOctagonProfile(roomHalfExtents());
+  const side = sideOfWall(profile.narrowAxis, wall);
+  return side && doorByTank(profile, tanksToBe(), side, lateral, EXT_DOOR_BAND);
+}
+
+/** Is one of them in the way of a window, or of an engine or a small tank, that
+ *  takes `half` of this side either way from `at`? */
+export function sideHasTank(side: HullSurface, at: number, half: number): boolean {
+  return tankBetween(tanksToBe(), side, at - half - MARGIN, at + half + MARGIN);
+}
+
+/** The same outside a wall of the room. */
+export function wallHasTank(wall: DoorWall, at: number, half: number): boolean {
+  const side = sideOfWall(computeOctagonProfile(roomHalfExtents()).narrowAxis, wall);
+  return side !== null && sideHasTank(side, at, half);
 }
 
 /** Put the room's robots to building a tank of this size on each of these

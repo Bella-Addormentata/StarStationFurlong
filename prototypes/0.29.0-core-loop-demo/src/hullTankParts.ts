@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { SURFACE_BY_EDGE, type NarrowAxis } from './hullSection';
 import { TANK_GAP, strapsOn, type HullTank, type TankSize } from './hullTank';
-import { endStraight, flangeDeep, flangeRadius, pipeRadius, strapWidth } from './hullTankShapes';
+import { endStraight, flangeDeep, flangeRadius, pipeRadius, pipeReach, pipeTakes, strapWidth } from './hullTankShapes';
 import type { BuildPart, Foot } from './moduleBuildParts';
 import { OUT, lay, lengthwise, onSide, type Barrel, type Piece } from './moduleHullParts';
 
@@ -40,14 +40,21 @@ export interface TankForm {
 
 export function formOf(size: TankSize): TankForm {
   const { across, long } = size;
-  const tip = long / 2 - flangeDeep(across) - 2.5 * pipeRadius(across);
+  const tip = long / 2 - flangeDeep(across) - pipeTakes(across);
   const last = tip - Math.min(0.3 * across, tip / 2) - endStraight(across);
+  // The ends of one no longer than it is thick meet under a single strap.
+  if (last < strapWidth(across) / 2) return { straps: [0], joints: [0], tip };
   const n = strapsOn(size);
   const straps = Array.from({ length: n }, (_, i) => last * ((2 * i) / (n - 1) - 1));
   const lengths = Math.max(1, Math.round((straps[1] - straps[0]) / 2.6));
   const joints = [...straps.slice(1).flatMap((to, i) => Array.from({ length: lengths }, (_, k) => straps[i] + ((to - straps[i]) * k) / lengths)), last];
   return { straps, joints, tip };
 }
+
+const widthOf = ({ outline }: Barrel, side: number): number => {
+  const [p, q] = [outline[side], outline[(side + 1) % 8]];
+  return Math.hypot(q.a - p.a, q.y - p.y);
+};
 
 /** The space a tank takes, down to the hull. It never quite touches what is on
  *  the end of the module. */
@@ -74,9 +81,11 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
   /** On the skin, `turn` round from the outermost line. */
   const on = (x: number, turn: number, far = r) => at(x, AXIS + Math.cos(turn) * far, Math.sin(turn) * far);
   const arc = (x: number, half: number, far = r) => Array.from({ length: 9 }, (_, i) => on(x, half * (i / 4 - 1), far));
-  /** An arm stands on the bare hull, or on the tank. */
+  /** An arm stands on the bare hull, or on the tank, as far as that is at its
+   *  thickest. */
   const onHull = (x: number, aside = 0): Foot => ({ at: at(x, 0, aside), up: out.clone() });
-  const onTank = (x: number): Foot => ({ at: on(x, 0), up: out.clone() });
+  const full = joints[joints.length - 1] + endStraight(across) / 2;
+  const onTank = (x: number): Foot => ({ at: on(THREE.MathUtils.clamp(x, -full, full), 0), up: out.clone() });
   /** The way `x` is from the middle of the tank. */
   const off = (x: number) => (x < 0 ? -1 : 1);
 
@@ -114,7 +123,7 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
   }));
 
   const pipes = [-1, 1].flatMap((s) => {
-    const reach = 1.5 * pipeRadius(across);
+    const reach = pipeReach(across);
     const deep = flangeDeep(across);
     const wide = 2 * flangeRadius(across);
     const facing = along.clone().multiplyScalar(s);
@@ -124,7 +133,7 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
       piece('flange', 0, lay(at(s * tip, AXIS), out, facing, [wide, deep, wide]), facing, { seam: true, welds: round, feet: [onTank(s * straps[straps.length - 1])] }),
       piece('elbow', 0, lay(at(s * (tip + deep), AXIS), facing, out, [reach, AXIS, 2 * pipeRadius(across)]), facing, {
         welds: [at(s * (tip + deep), AXIS), at(enters, 0.1)],
-        feet: [onTank(s * straps[straps.length - 1]), onHull(s * (tip - 0.5), Math.min(1.9, r))],
+        feet: [onTank(s * straps[straps.length - 1]), onHull(s * (tip - 0.5), Math.min(1.9, r, widthOf(b, t.side) / 2 - 0.4))],
       }),
     ];
   });

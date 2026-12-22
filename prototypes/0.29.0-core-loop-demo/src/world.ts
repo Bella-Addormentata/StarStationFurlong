@@ -6743,13 +6743,13 @@ export class World {
       drawn.add(doorId);
       const birth = { wall: pairing.farWall ?? "y-", lateral: pairing.farLateral ?? 0 };
       const at = moduleOnDoor(doorId, pairing, dims);
-      const cupolas = kind === "apart" ? readAtlas()[roomId]?.cupola ?? [] : [];
-      const key = JSON.stringify([roomId, birth, at, cupolas]);
+      const { cupola: cupolas = [], tanks = [] } = (kind === "apart" && readAtlas()[roomId]) || {};
+      const key = JSON.stringify([roomId, birth, at, cupolas, tanks]);
       const old = this.buildSites.get(doorId);
       if (old?.key === key) continue;
       old?.view.dispose();
       const half = moduleHalves(dims);
-      const view = new ModuleBuildView(moduleSite(half, birth, cupolas));
+      const view = new ModuleBuildView(moduleSite(half, birth, cupolas, tanks));
       view.place(at);
       World.noteBaseOpacity(view.group);
       this.platformGroup.add(view.group);

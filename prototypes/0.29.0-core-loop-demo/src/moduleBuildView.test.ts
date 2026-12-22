@@ -7,8 +7,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { CupolaWall } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
+import { tankLine, type HullTank } from './hullTank';
+import { computeOctagonProfile } from './hullSection';
 import { MAX_ARMS, modulePieces } from './moduleBuildParts';
-import { ModuleBuildView, moduleSite } from './moduleBuildView';
+import { ModuleBuildView, moduleSite, tankSite } from './moduleBuildView';
 import { STANDARD } from './moduleHullParts';
 
 /** How many pieces stand (instances with a size, objects shown); the arms
@@ -92,6 +94,22 @@ describe('a module being built, as drawn', () => {
     expect(armsAt(view)).toBe(0);
   });
 
+  it('has the fuel tanks on it come off before anything else, when it is taken apart', () => {
+    const half = { halfX: 6, halfZ: 6 };
+    const tank: HullTank = { side: 'ridge', across: 3, long: 12, along: 0 };
+    const { parts } = moduleSite(half, { wall: 'y-', lateral: 0 }, [], [tank]);
+    const plain = moduleSite(half, { wall: 'y-', lateral: 0 }).parts;
+    expect(parts.slice(0, plain.length).map((p) => [p.shape, p.step])).toEqual(plain.map((p) => [p.shape, p.step]));
+    const its = parts.slice(plain.length);
+    expect(its.map((p) => p.shape)).toEqual(expect.arrayContaining(['foot', 'tankSkin', 'strap', 'elbow']));
+    expect(new Set(its.map((p) => p.step))).toEqual(new Set([3]));
+    const view = new ModuleBuildView(moduleSite(half, { wall: 'y-', lateral: 0 }, [], [tank]));
+    view.update(0.1, 4, 1, false);
+    const whole = standing(view);
+    view.update(0.1, 3, 1, false);
+    expect(whole - standing(view)).toBe(parts.filter((p) => p.step === 3).length);
+  });
+
   it('puts the arcs out when nothing is in hand', () => {
     const view = viewAt('x-');
     const arcs = () => {
@@ -133,5 +151,45 @@ describe('a module being built, as drawn', () => {
     view.dispose();
     expect(scene.children).toEqual([]);
     expect(kept.size).toBe(0);
+  });
+});
+
+describe('fuel tanks being put on a module, as drawn', () => {
+  const tanks: HullTank[] = [{ side: 'roof-pos', across: 3, long: 10, along: 2 }, { side: 'floor', across: 1.5, long: 6, along: -3 }];
+
+  it('go up step by step where they will be, along x as well', () => {
+    for (const half of [{ halfX: 6, halfZ: 9 }, { halfX: 9, halfZ: 6 }]) {
+      const site = tankSite(half, [], tanks);
+      const view = new ModuleBuildView(site);
+      for (const step of [0, 1, 2, 3]) {
+        view.update(0.1, step + 1, 1, false);
+        expect(standing(view)).toBe(site.parts.filter((p) => p.step <= step).length);
+      }
+      view.place({ x: 0, z: 0, rotY: 0 });
+      view.group.updateMatrixWorld(true);
+      const at = new THREE.Vector3();
+      const m = new THREE.Matrix4();
+      const feet: THREE.Vector3[] = [];
+      for (const child of view.group.children) {
+        if (!(child instanceof THREE.InstancedMesh)) continue;
+        for (let i = 0; i < child.count; i++) {
+          child.getMatrixAt(i, m);
+          feet.push(at.setFromMatrixPosition(m.premultiply(child.matrixWorld)).clone());
+        }
+      }
+      // Every piece of them is by the one or the other.
+      const lines = tanks.map((t) => tankLine(computeOctagonProfile(half), t)).map(({ from, to, r }) => ({
+        line: new THREE.Line3(new THREE.Vector3(from.x, from.y, from.z), new THREE.Vector3(to.x, to.y, to.z)), r,
+      }));
+      for (const foot of feet) {
+        expect(Math.min(...lines.map(({ line, r }) => line.closestPointToPoint(foot, true, at).distanceTo(foot) - r))).toBeLessThan(0.3);
+      }
+      view.dispose();
+    }
+  });
+
+  it('are clear of a cupola, on what the module has of straight sides', () => {
+    const { barrel } = tankSite({ halfX: 6, halfZ: 9 }, ['y+'], tanks);
+    expect([barrel.from, barrel.to]).toEqual([-9, expect.closeTo(7, 0)]);
   });
 });

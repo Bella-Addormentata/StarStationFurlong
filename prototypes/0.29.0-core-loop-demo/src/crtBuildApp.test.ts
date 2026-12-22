@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { paintBuildRows, rowsElsewhere, rowsHere, stockOf, type BuildNames } from './crtBuildApp';
 import { DEFAULT_DIMS } from './floorPlanDoc';
+import type { HullTank } from './hullTank';
 import { noMaterials, progressAt, reachOf, type ModuleBuild } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
 import { apartSteps, buildSteps, lengthSteps, moduleBill, tankSteps } from './moduleSize';
@@ -62,11 +63,11 @@ describe('BUILD on the computer desk', () => {
   });
 
   it('lists the tanks going up outside this module, and at another one', () => {
-    const tanks = [{ side: 'roof', across: 3, long: 12, along: 0 }, { side: 'underside', across: 3, long: 12, along: 0 }] as const;
+    const tanks: HullTank[] = [{ side: 'ridge', across: 3, long: 12, along: 0 }, { side: 'floor', across: 3, long: 12, along: 0 }];
     const steps = tankSteps(tanks);
     const outside: ModuleBuild = {
       ...build('hub', 'Hub', ''), progress: progressAt(steps, 0), hours: 0, crew: [], state: 'materials',
-      record: { kind: 'tanks', roomId: 'hub', name: '2 fuel tanks', dims: DEFAULT_DIMS, tanks: [...tanks], steps, startedAt: 9 },
+      record: { kind: 'tanks', roomId: 'hub', name: '2 fuel tanks', dims: DEFAULT_DIMS, tanks, steps, startedAt: 9 },
       have: noMaterials(), reach: reachOf(steps, noMaterials()),
     };
     const [row] = rowsHere({ builds: [outside] }, names);

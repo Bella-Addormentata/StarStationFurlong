@@ -9,11 +9,17 @@ import * as Y from 'yjs';
 import type { CupolaWall } from './cupola';
 import { bindDoorLayoutDoc, markDoorSetAuthoritative, type DoorWall } from './doorLayoutDoc';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
+import { bindExteriorDoc, putTankIn } from './exteriorDoc';
 import { bindFloorPlan } from './floorPlanDoc';
+import { SURFACES, computeOctagonProfile } from './hullSection';
+import { TANK_GAP, middleOfSide, tankLine, type HullTank } from './hullTank';
+import { startTanksOff } from './hullTankJob';
+import { noMaterials } from './moduleBuild';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { mergedPieces } from './moduleBuildView';
 import { barrelOf, bulkhead } from './moduleHullParts';
 import { buildOctagonShell, type HullWindows } from './octagonHull';
-import { atlasHulls, buildPlatedHull, ownModule, type PlatedModule } from './platedHull';
+import { atlasHulls, buildPlatedHull, ownModule, tankAlone, type PlatedModule } from './platedHull';
 import { atlasLayout, harvestIntoAtlas } from './stationAtlas';
 
 const store = new Map<string, string>();
@@ -101,6 +107,64 @@ describe('the plated hull of a module', () => {
     }
   });
 
+  describe('with fuel tanks on its outside', () => {
+    const tank = (side: HullTank['side'], over: Partial<HullTank> = {}): HullTank => ({ side, across: 3, long: 8, along: 0, ...over });
+    /** The middle of a side of this room's module, `along` it, and the way out of it. */
+    const sideAt = (room: typeof ROOMS[number], side: HullTank['side'], along: number) => {
+      const profile = computeOctagonProfile(room);
+      const { at, out } = middleOfSide(profile, side);
+      const inRoom = (a: number, y: number, b: number) => (profile.narrowAxis === 'x' ? new THREE.Vector3(a, y, b) : new THREE.Vector3(b, y, a));
+      return { at: inRoom(at.a, at.y, along), out: inRoom(out.a, out.y, 0) };
+    };
+
+    it('has them where the rules do, on every side', () => {
+      for (const room of ROOMS) {
+        const long = Math.max(room.halfX, room.halfZ);
+        const { group } = hull({ ...room, tanks: SURFACES.map((side) => tank(side, { along: 4 - long })) });
+        for (const side of SURFACES) {
+          const { at, out } = sideAt(room, side, 4 - long);
+          const hit = firstAt(group, at, out, 9);
+          // Under a strap or its foil, a tank's thickness off the plates.
+          expect(hit.point.sub(at).dot(out), side).toBeGreaterThan(TANK_GAP + 2.9);
+          const past = sideAt(room, side, 4 - long + 4.6);
+          expect(firstAt(group, past.at, out, 9).point.sub(past.at).dot(out), side).toBeLessThan(1);
+        }
+      }
+    });
+
+    it('leaves the room under them free, and under those the robots have in hand', () => {
+      for (const over of [{ tanks: [tank('ridge'), tank('wall-pos')] }, { inHand: [tank('ridge'), tank('wall-pos')] }]) {
+        for (const room of ROOMS) {
+          const { group } = hull({ ...room, ...over });
+          for (const side of ['ridge', 'wall-pos'] as const) {
+            for (const along of [-3, -1.5, 0.4, 2, 3.4]) {
+              const { at, out } = sideAt(room, side, along);
+              // From between the tank and the plates, or from where it will be.
+              const hit = firstAt(group, at, out, 'tanks' in over ? 0.11 : 3);
+              expect(Math.abs(hit.point.sub(at).dot(out)), `${side} at ${along}`).toBeLessThan(0.105);
+            }
+          }
+        }
+      }
+    });
+
+    it('draws one by itself in the same place', () => {
+      for (const room of ROOMS) {
+        const one = tank('roof-pos', { along: 1 });
+        const { group, dispose } = tankAlone(room, [], one);
+        const { from, to, r } = tankLine(computeOctagonProfile(room), one);
+        const box = boxOf(group);
+        const middle = new THREE.Vector3((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
+        expect(box.containsPoint(middle)).toBe(true);
+        for (const out of [new THREE.Vector3(0, 1, 0), sideAt(room, 'wall-pos', 0).out]) {
+          expect(box.max.dot(out) - middle.dot(out)).toBeCloseTo(r, 0);
+        }
+        dispose();
+        expect(group.children).toHaveLength(1);
+      }
+    });
+  });
+
   it('keeps the glass of its cupolas', () => {
     const cases: Array<[typeof ROOMS[number], CupolaWall[]]> = [[ROOMS[1], ['y+']], [ROOMS[1], ['y-', 'y+']], [ROOMS[2], ['x-']], [ROOMS[2], ['x-', 'x+']]];
     for (const [room, cupolas] of cases) {
@@ -122,7 +186,8 @@ describe('the plated hull of a module', () => {
       const sides: readonly DoorWall[] = room.halfX > room.halfZ ? ['y-'] : ['x-'];
       const doors = [...ends, ...sides].map((wall) => ({ wall, lateral: 0 }));
       for (const cupolas of [[], [ends[1] as CupolaWall]]) {
-        const whole = { ...room, cupolas, doors, windows };
+        // A tank to within two metres of either end: antennas make room for it.
+        const whole = { ...room, cupolas, doors, windows, tanks: [{ side: 'ridge', across: 3, long: 8, along: 0 } as const] };
         for (const end of ends) {
           const [cap, rest] = [hull({ ...whole, off: { end, cap: true } }).group, hull({ ...whole, off: { end, cap: false, less: 0 } }).group];
           const shut = mergedPieces(bulkhead(barrelOf(Math.min(room.halfX, room.halfZ), Math.max(room.halfX, room.halfZ)), 1)).steel.getAttribute('position').count;
@@ -142,8 +207,8 @@ describe('the plated hull of a module', () => {
           const half = Math.max(room.halfX, room.halfZ);
           const innermost = Math.min(boxOf(cap).min.dot(OUT[end]), boxOf(cap).max.dot(OUT[end]));
           expect(innermost).toBeGreaterThan(half - 2.6);
-          const shorter = hull({ ...whole, off: { end, cap: false, less: 1 } }).group;
-          expect(outermost(rest) - outermost(shorter)).toBeCloseTo(1, 1);
+          const [long, shorter] = [0, 1].map((less) => hull({ ...whole, tanks: [], off: { end, cap: false, less } }).group);
+          expect(outermost(long) - outermost(shorter)).toBeCloseTo(1, 1);
         }
       }
     }
@@ -174,6 +239,16 @@ describe("the hull of this room's own module", () => {
     markDoorSetAuthoritative();
     expect(ownModule().doors).toEqual([]);
   });
+
+  it('has the tanks that stand, and leaves out one the robots are taking off', () => {
+    const doc = new Y.Doc();
+    for (const bind of [bindFloorPlan, bindDoorsDoc, bindDoorLayoutDoc, bindExteriorDoc, bindModuleBuildDoc]) bind(doc);
+    const tank = (side: HullTank['side']) => ({ side, across: 3, long: 12, along: 0 });
+    for (const side of ['ridge', 'floor'] as const) putTankIn(doc, { ...tank(side), took: noMaterials(), job: 'home@1' });
+    expect(ownModule()).toMatchObject({ tanks: [tank('ridge'), tank('floor')], inHand: [] });
+    expect(startTanksOff('home', ['ridge'])).toBeNull();
+    expect(ownModule()).toMatchObject({ tanks: [tank('floor')], inHand: [tank('ridge')] });
+  });
 });
 
 describe('the hulls of the other modules', () => {
@@ -184,7 +259,7 @@ describe('the hulls of the other modules', () => {
       doors: [{ doorId: 'd:2', targetSeed: seed('home'), farDoor: 'west', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 5 }],
     });
     harvestIntoAtlas({
-      roomId: 'home', name: 'HOME', dims: { cols: 2, rows: 2 },
+      roomId: 'home', name: 'HOME', dims: { cols: 2, rows: 2 }, tanks: [{ side: 'ridge', across: 4.5, long: 12, along: 0 }],
       doors: [
         { doorId: 'east', targetSeed: seed('new'), farDoor: 'd:1', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 0 },
         { doorId: 'west', targetSeed: seed('long'), farDoor: 'd:2', farWall: 'x+', farLateral: 5, wall: 'x-', lateral: 0 },
@@ -194,6 +269,9 @@ describe('the hulls of the other modules', () => {
     const hulls = new Map(atlasLayout('home', 8).map((pose) => [pose.roomId, hullOf(pose).group]));
     expect([...hulls.values()].map((group) => group.name)).toEqual(['platedHull', 'platedHull']);
     expect(boxOf(mesh(hulls.get('long')!, 'plated-hull')).getSize(new THREE.Vector3()).z).toBeGreaterThan(24);
+    // …with the fuel tanks on it, seen from another room of the station.
+    const seen = atlasLayout('long', 8).find(({ roomId }) => roomId === 'home')!;
+    expect(boxOf(hullOf(seen).group).max.y).toBeGreaterThan(computeOctagonProfile({ halfX: 6, halfZ: 6 }).ridgeY + 4.5);
     // Nobody has been in the new module: its collar is where home says it joins.
     const group = hulls.get('new')!;
     group.updateMatrixWorld(true);
