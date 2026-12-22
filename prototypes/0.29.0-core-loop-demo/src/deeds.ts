@@ -57,6 +57,16 @@ export function upsertDeed(entry: DeedEntry): void {
   writeDeeds([entry, ...rest]);
 }
 
+/** 🏘️ A deed another computer of the player's knows of (myModules.ts). One that
+ *  is new here goes to the end: the order says which module was visited last on
+ *  this computer. */
+export function learnDeed(entry: DeedEntry): void {
+  const all = deedsLedger();
+  const held = all.find((e) => e.roomId === entry.roomId);
+  const known = held && { ...entry, lastSeen: Math.max(entry.lastSeen, held.lastSeen) };
+  writeDeeds(known ? all.map((e) => (e === held ? known : e)) : [...all, entry]);
+}
+
 export function removeDeed(roomId: string): void {
   const all = deedsLedger();
   const rest = all.filter((e) => e.roomId !== roomId);

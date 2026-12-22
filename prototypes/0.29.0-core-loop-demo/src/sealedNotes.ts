@@ -118,17 +118,33 @@ export function noteKind(name: string, about: string): NoteKind {
   };
 }
 
+// ── In a room's doc ─────────────────────────────────────────────────────────
+
+/** A sealed note as a room keeps it. The day it was written is all that anybody
+ *  can read. */
+export interface RoomNote {
+  day: number;
+  sealed: string;
+}
+
+export const dayOf = (ms: number): number => Math.floor(ms / (24 * HOUR_MS));
+
+export function roomNote(raw: unknown): RoomNote | null {
+  const { day, sealed } = (raw ?? {}) as Partial<RoomNote>;
+  return typeof day === 'number' && typeof sealed === 'string' ? { day, sealed } : null;
+}
+
 // ── The two requests to this computer's node (dht_note.rs) ──────────────────
 
 /** Longer than the node itself waits for the DHT. */
 const READ_MS = 20_000;
 
-/** Every version of the item under `key` that the DHT still holds. Throws when
- *  the node does not answer. */
+/** Every version of the item under `key` that the DHT still holds. Throws where
+ *  that can't be told: the node or the DHT does not answer, or not in time. */
 export async function readDhtItems(origin: string, key: string): Promise<DhtNote[]> {
   const res = await fetch(`${origin}/api/dht/note?k=${key}`, { redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
-  const { notes } = (await res.json()) as { notes?: unknown };
-  if (!Array.isArray(notes)) return [];
+  const { notes, done } = (await res.json()) as { notes?: unknown; done?: unknown };
+  if (!Array.isArray(notes) || (notes.length === 0 && done !== true)) throw new Error('The DHT has not answered.');
   return notes.map((item: Partial<DhtNote> | null) => ({
     k: key, seq: Number(item?.seq) || 0, sig: String(item?.sig), v: String(item?.v),
   }));

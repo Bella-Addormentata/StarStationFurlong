@@ -311,6 +311,11 @@ export function isDismantled(roomId: string): boolean {
   return ownValue(readStoredAtlas(), roomId)?.dismantledAt !== undefined;
 }
 
+/** 🔧 …and took apart itself: no gossip says so. */
+export function dismantledHere(roomId: string): boolean {
+  return ownValue(readStoredAtlas(), roomId)?.dismantledHere === true;
+}
+
 /** 🔧 Every room this install holds as taken apart, read in one go: the
  *  rooms the maps leave out (visibleAtlas), for a check over many rooms. */
 export function dismantledRoomIds(): Set<string> {

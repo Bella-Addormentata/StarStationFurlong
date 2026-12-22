@@ -23,7 +23,7 @@ import type * as Y from 'yjs';
 import { collectMemberHints, mergeMemberHints, routeHint } from './network/roomCap';
 import type { RoomBootstrap, RoomMemberHint } from './network/protocol';
 import { homePass, readLast, type BackupLast, type HomePass } from './playerBackup';
-import { DHT_SEALED, SEAL_ADDS, b64, noteKind, type DhtNote } from './sealedNotes';
+import { DHT_SEALED, SEAL_ADDS, b64, dayOf, noteKind, roomNote, type DhtNote, type RoomNote } from './sealedNotes';
 
 /** When the player was where ({@link momentAfter}), and the way in. */
 export interface LastRoomNote extends BackupLast {
@@ -126,18 +126,6 @@ const HOME_NOTES_MAX = 64;
 /** One that was not written again for this many days is cleared, by whoever
  *  leaves the next one: its computer is no longer played on. */
 const HOME_NOTE_DAYS = 60;
-const dayOf = (ms: number): number => Math.floor(ms / (24 * 3_600_000));
-
-/** A note as it lies in the home. The day is all that anybody can read. */
-interface HomeNote {
-  day: number;
-  sealed: string;
-}
-
-const homeNote = (raw: unknown): HomeNote | null => {
-  const { day, sealed } = (raw ?? {}) as Partial<HomeNote>;
-  return typeof day === 'number' && typeof sealed === 'string' ? { day, sealed } : null;
-};
 
 /** What puts `note` in this computer's own place in the home `doc`: it is sealed
  *  by then, and written in one step. Null for a note that is too long. */
@@ -149,10 +137,10 @@ export async function placeAtHome(doc: Y.Doc, roomId: string, note: LastRoomNote
   const day = dayOf(now);
   return () => doc.transact(() => {
     for (const [key, raw] of [...notes.entries()]) {
-      const kept = homeNote(raw);
+      const kept = roomNote(raw);
       if (!kept || Math.abs(kept.day - day) > HOME_NOTE_DAYS) notes.delete(key);
     }
-    if (notes.has(own) || notes.size < HOME_NOTES_MAX) notes.set(own, { day, sealed: b64(value) } satisfies HomeNote);
+    if (notes.has(own) || notes.size < HOME_NOTES_MAX) notes.set(own, { day, sealed: b64(value) } satisfies RoomNote);
   });
 }
 
@@ -161,7 +149,7 @@ export async function readAtHome(doc: Y.Doc, roomId: string): Promise<LastRoomNo
   const player = NOTE.tag('player');
   const mine = [...doc.getMap<unknown>(HOME_NOTES_MAP).entries()].filter(([key]) => key.startsWith(player));
   const opened = await Promise.all(
-    mine.slice(0, HOME_NOTES_MAX).map(([, raw]) => open(homeNote(raw)?.sealed ?? '', atHome(roomId))),
+    mine.slice(0, HOME_NOTES_MAX).map(([, raw]) => open(roomNote(raw)?.sealed ?? '', atHome(roomId))),
   );
   return opened.filter((note) => note !== null);
 }

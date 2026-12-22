@@ -1,0 +1,70 @@
+/** 🥇 Of two first visits to a new module the earlier one counts, with all that
+ *  was changed there since (firstVisit.ts). */
+import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { asWriter, firstVisitWriter } from './firstVisit';
+
+const T0 = Date.UTC(2026, 11, 22, 19);
+const HOUR = 3_600_000;
+
+/** A computer that made its first visit at `at`. */
+function visited(at: number, player: string, own?: number): Y.Doc {
+  const doc = new Y.Doc();
+  if (own !== undefined) doc.clientID = own;
+  asWriter(doc, firstVisitWriter(at), () => {
+    doc.transact(() => {
+      doc.getMap('roomInfo').set('owner', player);
+      doc.getMap('roomInfo').set('name', 'module-abc123');
+    });
+    doc.getMap('furniture').set('sofa', { x: 0 });
+    doc.getMap('furniture').set('lamp', { x: 1 });
+  });
+  return doc;
+}
+
+/** What both docs say once they met, whichever hears of the other first. */
+function met(a: Y.Doc, b: Y.Doc): unknown {
+  const said = [[a, b], [b, a]].map(([first, then]) => {
+    const doc = new Y.Doc();
+    for (const from of [first, then]) Y.applyUpdate(doc, Y.encodeStateAsUpdate(from));
+    return { ...doc.getMap('roomInfo').toJSON(), ...doc.getMap('furniture').toJSON() };
+  });
+  expect(said[0]).toEqual(said[1]);
+  return said[0];
+}
+
+describe('two first visits to one module', () => {
+  it.each([[1, 0xffffffff], [0xffffffff, 1]])('keep the earlier one, and what was changed after it (writers %i and %i)', (early, late) => {
+    const desktop = visited(T0, 'desktop', early);
+    desktop.getMap('roomInfo').set('name', 'Greenhouse');
+    desktop.getMap('furniture').set('sofa', { x: 4 });
+    desktop.getMap('furniture').delete('lamp');
+    const laptop = visited(T0 + 2 * HOUR, 'laptop', late);
+    expect(met(desktop, laptop)).toEqual({ owner: 'desktop', name: 'Greenhouse', sofa: { x: 4 } });
+  });
+
+  it('add up where each changed something else', () => {
+    const desktop = visited(T0, 'desktop');
+    const laptop = visited(T0 + HOUR, 'laptop');
+    laptop.getMap('furniture').set('chair', { x: 2 });
+    expect(met(desktop, laptop)).toMatchObject({ owner: 'desktop', chair: { x: 2 }, sofa: { x: 0 } });
+  });
+});
+
+describe('the number of a first visit', () => {
+  it('goes down with time and is one Yjs takes, on any clock', () => {
+    const times = [0, Date.UTC(2026, 0, 1), T0, T0 + 10 * 60_000, T0 + HOUR, Date.UTC(2100, 0, 1), Date.UTC(2300, 0, 1)];
+    const numbers = times.map((at) => firstVisitWriter(at, () => 0.5));
+    expect(numbers.every((n) => Number.isInteger(n) && n >= 0 && n < 2 ** 32)).toBe(true);
+    expect(numbers).toEqual([...numbers].sort((a, b) => b - a));
+    expect(new Set(numbers.slice(1, 5)).size).toBe(4);
+  });
+
+  it('leaves the doc its own number, also when the visit fails', () => {
+    const doc = new Y.Doc();
+    const own = doc.clientID;
+    asWriter(doc, 7, () => expect(doc.clientID).toBe(7));
+    expect(() => asWriter(doc, 7, () => { throw new Error('no'); })).toThrow('no');
+    expect(doc.clientID).toBe(own);
+  });
+});

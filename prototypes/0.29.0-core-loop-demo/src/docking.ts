@@ -3168,7 +3168,7 @@ export class DoorDockingPortSystem {
   public settleCalledOff(): void {
     for (const roomId of buildsOff()) {
       const minted = keptMint(roomId);
-      if (!minted) continue; // another player's
+      if (!minted || minted.elsewhere) continue; // another player's, or another computer's of theirs
       this.refundConnector(minted.parts);
       keepMint(roomId, { ...minted, parts: undefined });
       buildSettled(roomId);

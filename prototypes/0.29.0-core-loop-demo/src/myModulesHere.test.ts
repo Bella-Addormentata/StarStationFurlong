@@ -1,0 +1,276 @@
+/**
+ * 🏘️🖥️ What a computer puts on the list of the player's modules by itself, and
+ * what comes about on it by what another one of theirs said first.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** What each computer keeps; `at` is the one that is played on now. */
+const computers = new Map<string, Map<string, string>>();
+let at = 'desktop';
+const here = (): Map<string, string> => {
+  if (!computers.has(at)) computers.set(at, new Map());
+  return computers.get(at)!;
+};
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => here().get(k) ?? null,
+  setItem: (k: string, v: string) => void here().set(k, v),
+  removeItem: (k: string) => void here().delete(k),
+});
+
+const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
+const { getIdentityPub, importRecoveryKey } = await import('./keypair');
+const { dropMint, keepMint, keptMint } = await import('./mintedModules');
+const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
+const { giveUp, learnModules, listWhatIsHere, listedSeed, moduleBuilding, moduleOf, myDeeds, nodesHere, withListedRoutes } = await import('./myModulesHere');
+const { collectMemberHints } = await import('./network/roomCap');
+const { dismantleInAtlas } = await import('./stationAtlas');
+const { addToLedger, moduleLedger } = await import('./stationParts');
+type MyModule = import('./myModules').MyModule;
+
+const NOW = 1_797_000_000_000;
+const key = (fill: number): string => Buffer.alloc(32, fill).toString('base64url');
+const nodeId = (n: number): string => n.toString(16).padStart(64, 'a');
+const own = (roomId: string, over: Partial<MyModule> = {}): MyModule => ({
+  roomId, at: NOW, is: 'own', name: 'The Den', key: key(9), nodes: [nodeId(1)], ...over,
+});
+const pick = { templateId: 'casino', birthWall: 'x-' as const, birthDoorId: 'd1', dims: { cols: 3, rows: 5 } };
+const way = (roomId: string) => ({ key: `key of ${roomId}`, nodes: [nodeId(1)] });
+const deedOf = (roomId: string, over = {}) => ({ roomId, name: 'The Den', lastSeen: NOW, pub: getIdentityPub(), ...over });
+
+/** One exchange, as the computers of the player's have it: the list of one is
+ *  heard of on another, which does what it says. */
+const over = (from: string, to: string, file = (_module: MyModule, _first: boolean): boolean => true): string[] => {
+  at = from;
+  listWhatIsHere(way, NOW);
+  const list = myModules(getIdentityPub(), NOW);
+  at = to;
+  return learnModules(hearOfModules(getIdentityPub(), list, NOW), { forgetMinted: dropMint, file });
+};
+
+beforeEach(() => {
+  computers.clear();
+  for (const name of ['laptop', 'desktop']) {
+    at = name;
+    importRecoveryKey(key(1));
+  }
+});
+
+describe('the deeds of the player who is here', () => {
+  it('are not those of another one on this computer, nor of what was taken apart', () => {
+    for (const roomId of ['den', 'shed']) upsertDeed(deedOf(roomId));
+    upsertDeed(deedOf('theirs', { pub: 'another-key' }));
+    upsertDeed(deedOf('old', { pub: undefined }));
+    dismantleInAtlas('shed', NOW);
+    expect(myDeeds().map((d) => d.roomId)).toEqual(['old', 'den']);
+    stampDeeds(getIdentityPub());
+    importRecoveryKey(key(2));
+    expect(myDeeds()).toEqual([]);
+  });
+
+  it('are none for a newcomer, who gets no key by the question', async () => {
+    at = 'fresh';
+    vi.resetModules(); // …nor is one in memory
+    const fresh = await import('./myModulesHere');
+    expect(fresh.myDeeds()).toEqual([]);
+    expect(fresh.listedSeed('den', NOW)).toBeNull();
+    expect([...here().keys()]).toEqual([]);
+    expect((await import('./keypair')).hasStoredIdentity()).toBe(false);
+  });
+});
+
+describe('what a computer knows goes on the list', () => {
+  it('the modules from before there was one, as of when the player was there', () => {
+    upsertDeed(deedOf('den', { lastSeen: NOW - 5, ventureId: 'v', ventureName: 'Foxes Ltd', isOffice: false }));
+    upsertDeed(deedOf('module-0a0b0c', { name: 'module-0a0b0c', lastSeen: NOW - 9 }));
+    keepMint('ship', { ...pick, parts: [], pub: getIdentityPub() });
+    addToLedger('ship', 'seed');
+    const mintedAt = moduleLedger()[0].mintedAt;
+    listWhatIsHere(way, NOW);
+    expect(myModules(getIdentityPub(), NOW)).toEqual([
+      { roomId: 'den', at: NOW - 5, is: 'own', name: 'The Den', ...way('den'), venture: { id: 'v', name: 'Foxes Ltd' } },
+      { roomId: 'module-0a0b0c', at: NOW - 9, is: 'own', name: '', ...way('module-0a0b0c') }, // it has no name of its own
+      { roomId: 'ship', at: mintedAt, is: 'building', name: '', ...way('ship'), pick }, // …the parts are this computer's
+    ].sort((a, b) => b.at - a.at));
+  });
+
+  it('and what was taken apart here goes off it, on every computer', () => {
+    upsertDeed(deedOf('den'));
+    over('desktop', 'laptop');
+    expect(myDeeds()).toHaveLength(1);
+    at = 'desktop';
+    dismantleInAtlas('den', NOW);
+    expect(over('desktop', 'laptop')).toEqual([]);
+    expect([myDeeds(), myModule(getIdentityPub(), 'den', NOW)?.is]).toEqual([[], 'gone']);
+  });
+
+  it('names a computer first when it is new, and leaves the order alone from then on', () => {
+    expect(nodesHere(['a', 'b'], 'c', ['d'])).toEqual(['c', 'a', 'b', 'd']);
+    expect(nodesHere(['c', 'a', 'b'], 'b', ['a', 'd', 'e'])).toEqual(['c', 'a', 'b', 'd']); // four at most
+    expect(nodesHere(['a'], undefined, [])).toEqual(['a']);
+  });
+});
+
+describe('what another computer said comes about here', () => {
+  it('a module of theirs: its deed, and its way in for MY ROOMS, once', () => {
+    upsertDeed(deedOf('den', { ventureId: 'v', ventureName: 'Foxes Ltd', isOffice: true }));
+    const filed: [string, boolean][] = [];
+    const file = (module: MyModule, first: boolean): boolean => {
+      filed.push([module.roomId, first]);
+      return true;
+    };
+    expect(over('desktop', 'laptop', file)).toEqual(['The Den']);
+    expect(myDeeds()).toEqual([deedOf('den', { ventureId: 'v', ventureName: 'Foxes Ltd', isOffice: true })]);
+    // Renamed there: the deed follows, and nothing new arrived.
+    at = 'desktop';
+    sayOfModule(getIdentityPub(), { ...own('den'), name: 'The Lair' }, NOW + 1);
+    expect(over('desktop', 'laptop', file)).toEqual([]);
+    expect(myDeeds().map((d) => d.name)).toEqual(['The Lair']);
+    expect(filed).toEqual([['den', true], ['den', false]]);
+  });
+
+  it('…is not said to have come over where the player has it already, or no way in came with it', () => {
+    upsertDeed(deedOf('den'));
+    at = 'laptop';
+    upsertDeed(deedOf('den', { lastSeen: NOW - 1 }));
+    expect(over('desktop', 'laptop')).toEqual([]);
+    at = 'desktop';
+    upsertDeed(deedOf('shed'));
+    expect(over('desktop', 'laptop', () => false)).toEqual([]);
+  });
+
+  it('keeps the order of the deeds: the first is where the player was last on this computer', () => {
+    upsertDeed(deedOf('den'));
+    at = 'laptop';
+    upsertDeed(deedOf('shed', { lastSeen: NOW - 50 }));
+    over('desktop', 'laptop');
+    expect(deedsLedger().map((d) => d.roomId)).toEqual(['shed', 'den']);
+  });
+
+  it('a module given away is off this one too, whoever hears of it when', () => {
+    upsertDeed(deedOf('den'));
+    over('desktop', 'laptop');
+    over('laptop', 'desktop');
+    giveUp('den', NOW + 5);
+    expect(myDeeds()).toEqual([]);
+    over('desktop', 'laptop');
+    expect(myDeeds()).toEqual([]);
+    expect(listedSeed('den', NOW)).toBeNull();
+    // The older word of a computer that has not heard does not bring it back.
+    at = 'tablet';
+    importRecoveryKey(key(1));
+    upsertDeed(deedOf('den'));
+    over('tablet', 'desktop');
+    expect(myDeeds()).toEqual([]);
+    over('desktop', 'tablet');
+    expect(myDeeds()).toEqual([]);
+  });
+
+  it('a module under construction can be furnished by whichever computer they walk into it on', () => {
+    keepMint('ship', { ...pick, parts: [], pub: getIdentityPub() });
+    addToLedger('ship', 'seed');
+    expect(over('desktop', 'laptop')).toEqual([]); // it is no room to go to yet
+    expect(keptMint('ship')).toEqual({ ...pick, pub: getIdentityPub(), elsewhere: true });
+    expect(myDeeds()).toEqual([]);
+    // They walk in on the laptop. The desktop does not furnish it again, and
+    // goes to it as to any room that another computer keeps.
+    upsertDeed(deedOf('ship'));
+    dropMint('ship');
+    sayOfModule(getIdentityPub(), { ...moduleOf(deedOf('ship')), ...way('ship') }, NOW + 9);
+    expect(over('laptop', 'desktop')).toEqual([]);
+    expect([keptMint('ship'), moduleLedger(), myDeeds().map((d) => d.roomId)]).toEqual([null, [], ['ship']]);
+  });
+
+  it('a build that could not be started is forgotten everywhere', () => {
+    keepMint('ship', { ...pick, pub: getIdentityPub() });
+    over('desktop', 'laptop');
+    at = 'desktop';
+    dropMint('ship');
+    giveUp('ship', NOW + 5);
+    over('desktop', 'laptop');
+    expect(keptMint('ship')).toBeNull();
+  });
+
+  it('leaves alone what a newer game says of a module in a word of its own', () => {
+    hearOfModules(getIdentityPub(), [own('den')], NOW);
+    expect(learnModules([{ now: own('den', { is: 'lent' as 'own' }), before: null }], { forgetMinted: dropMint, file: () => true })).toEqual([]);
+    expect(myDeeds()).toEqual([]);
+  });
+});
+
+describe('the way in by the list', () => {
+  it('is a pass to the module, by the computers that keep it', () => {
+    hearOfModules(getIdentityPub(), [own('den', { nodes: [nodeId(1), nodeId(2)] }), own('shed', { key: undefined })], NOW);
+    const pass = JSON.parse(atob(listedSeed('den', NOW)!));
+    expect([pass.roomId, pass.roomKeyB64]).toEqual(['den', key(9)]);
+    expect(collectMemberHints(pass).map((h) => h.irohNodeId)).toEqual([nodeId(1), nodeId(2)]);
+    expect([listedSeed('shed', NOW), listedSeed('attic', NOW)]).toEqual([null, null]);
+  });
+
+  it('adds those computers to a door\'s pass, which names only the one that made the module', () => {
+    hearOfModules(getIdentityPub(), [own('den', { nodes: [nodeId(2), nodeId(1)] })], NOW);
+    const door = { v: 2, roomId: 'den', roomKeyB64: key(9), wtUrl: 'https://127.0.0.1:1', certHashesB64: ['h'], memberHints: [{ irohNodeId: nodeId(1), irohRelayUrls: ['https://relay.example/'] }] };
+    const both = withListedRoutes(door as never, NOW);
+    expect(both).toMatchObject({ roomKeyB64: key(9), wtUrl: 'https://127.0.0.1:1' });
+    expect(collectMemberHints(both).map((h) => [h.irohNodeId, h.irohRelayUrls?.length ?? 0])).toEqual([[nodeId(1), 1], [nodeId(2), 0]]);
+    const elsewhere = { ...door, roomId: 'attic' };
+    expect(withListedRoutes(elsewhere as never, NOW)).toBe(elsewhere);
+  });
+});
+
+describe('the modules in the game (main.ts)', () => {
+  const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
+  const bodyOf = (from: string, to = '\n}\n'): string => {
+    const start = main.indexOf(from);
+    expect(start, from).toBeGreaterThan(0);
+    return main.slice(start, main.indexOf(to, start));
+  };
+
+  it('says a module is theirs no longer only by what was done here, never because this computer does not have it', () => {
+    // The room names another owner; a hand-over from afar; a build that never
+    // began. What the robots took apart is listWhatIsHere's.
+    expect(main.match(/\bgiveUpModule\(/g)).toHaveLength(4); // …and the function
+    expect(main.match(/\bgiveUp\(/g)).toHaveLength(1);
+    expect(bodyOf('world.dockingSystem?.onForgetModule((roomId) => {', '});')).toContain('giveUpModule(roomId);');
+  });
+
+  it('lets a copy of the room that may be from before another computer\'s word decide nothing', () => {
+    const sync = bodyOf('function syncDeedsLedgerFromCurrentRoom(');
+    expect(sync).toContain('(sure = yjsSync?.linkedSynced === true)');
+    const waits = sync.indexOf('if (listed?.elsewhere && !sure && mine !== (listed.is !== "gone")) return;');
+    expect(waits).toBeGreaterThan(0);
+    expect(sync.indexOf('giveUpModule(')).toBeGreaterThan(waits);
+    expect(sync.indexOf('upsertDeed(')).toBeGreaterThan(waits);
+    // What the player did in the room just now is no copy from before.
+    expect(main.match(/syncDeedsLedgerFromCurrentRoom\(true\)/g)).toHaveLength(3);
+    // No observer hands its event over as `sure`.
+    expect(main).not.toMatch(/\(syncDeedsLedgerFromCurrentRoom\)|, syncDeedsLedgerFromCurrentRoom[,)]/);
+  });
+
+  it('puts a module on the list as its robots begin, with what was picked for it and the way in', () => {
+    const mint = bodyOf('const provisionModuleSeed = ', '\n  };\n');
+    expect(mint.indexOf('addToLedger(roomId, minted.link);')).toBeLessThan(mint.indexOf('listModule('));
+    expect(mint).toMatch(/if \(birthWall\) \{\s+keepMint\(roomId, born\);[^\n]*\s+(?:\/\/[^\n]*\s+)*listModule\(\{ \.\.\.moduleBuilding\(roomId, born\), \.\.\.moduleWay\(roomId\) \}\);/);
+    expect(mint).toContain('pub: getIdentityPub(),');
+  });
+
+  it('writes the first visit to a module as one, and any other room under the page\'s own number', () => {
+    const join = bodyOf('async function joinRoomAtEpoch(');
+    expect(join).toContain('const firstVisit = mintedRoomTemplates.has(boot.roomId) ? firstVisitWriter(Date.now()) : null;');
+    expect(join).toMatch(/if \(firstVisit === null\) write\(\);\s+else asWriter\(sync\.doc, firstVisit, write\);/);
+    expect(join).toContain('if (claimRoomDefaults && !roomMap.has("owner")) asOwner(claimDefaults);');
+    expect(join).toContain('void sync.whenServerSynced.then(() => asOwner(seedDefaults));');
+  });
+
+  it('goes through a door by every computer that keeps the module', () => {
+    expect(bodyOf('async function performRoomSwap(')).toContain('resolveBridgeBootstrap(withListedRoutes(imported, Date.now()))');
+  });
+
+  it('shows the player\'s own deeds alone, wherever it shows any', () => {
+    // What is left of the ledger as a whole: a module was made here at all, the
+    // home's own look at whose they are, a name for a room, and the change of player.
+    expect(main.match(/\bdeedsLedger\(\)/g)).toHaveLength(4);
+    expect(main.match(/\bmyDeeds\(\)/g)!.length).toBeGreaterThan(5);
+  });
+});
