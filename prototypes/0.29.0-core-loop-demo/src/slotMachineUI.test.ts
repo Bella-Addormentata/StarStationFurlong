@@ -104,9 +104,9 @@ function ownerElsewhere(chips: number, present = true): void {
 }
 
 let renewal = 0;
-function ownerRenews(): void {
+function ownerRenews(playerId = OWNER): void {
   renewal += 1;
-  writeSlotOperatorLease({ playerId: OWNER, sessionId: 'other-device:tab', expiresAt: Date.now() + 8_000 + renewal });
+  writeSlotOperatorLease({ playerId, sessionId: 'other-device:tab', expiresAt: Date.now() + 8_000 + renewal });
 }
 
 /** The spin the owner's page puts on the machine when it takes a pull up. */
@@ -354,7 +354,7 @@ describe('a guest', () => {
         clearSlotOperatorLease();
         vi.advanceTimersByTime(1_000);
       },
-      again: ownerRenews,
+      again: () => ownerRenews(),
     },
     { why: 'they stood up', callOff: () => ui!.unmount(), again: sit },
   ])('still plays a pull called off because $why, when the owner had just taken it up', async ({ callOff, again }) => {
@@ -377,6 +377,24 @@ describe('a guest', () => {
     signs = [];
     await pull();
     expect(signs).toEqual(['WAIT']);
+  });
+
+  it('still plays one called off before the last, when that is the one the owner had taken up', async () => {
+    buyInChips(ME, 100);
+    ownerElsewhere(10_000);
+    const requests: SlotPlayRequest[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      ownerRenews();
+      sit();
+      await pull();
+      requests.push(readSlotPlayRequests(M)[0]);
+      ui!.unmount();
+      vi.advanceTimersByTime(20_000);
+    }
+    writeSlotMachineState(M, spinFor(requests[0]));
+    const reveal = readSlotReveal(M, ME)!;
+    expect(reveal.requestId).toBe(requests[0].requestId);
+    expect(await commitSlotSeed(reveal.seed)).toBe(requests[0].playerCommit);
   });
 
   it('waits, and pulls nothing new, while this page holds only part of an update', async () => {
@@ -453,6 +471,22 @@ describe('a machine nobody runs by itself (a venture room)', () => {
     await pull();
     expect(signs).toEqual(['NOT RUNNING']);
     expect(hints).toEqual([expect.stringContaining('Press SOURCE in its ⚙️ settings to use yours.')]);
+  });
+
+  it.each([
+    { whose: 'their own', ownerId: ME, button: 'RUN MANUAL CROUPIER' },
+    { whose: "another owner's", ownerId: OWNER, button: 'SOURCE' },
+  ])('tells an owner that their pull is off once nobody runs a machine playing with $whose chips', async ({ ownerId, button }) => {
+    for (const player of [ME, OWNER]) buyInChips(player, 10_000);
+    writeSlotFundingConfig(M, { mode: 'owner', ownerId });
+    ownerRenews(ownerId); // from another device
+    sit();
+    await pull();
+    expect(signs).toEqual(['WAIT']);
+    clearSlotOperatorLease();
+    vi.advanceTimersByTime(1_000);
+    expect(signs).toEqual(['WAIT', 'NOT RUNNING']);
+    expect(hints).toEqual([expect.stringMatching(new RegExp(`^Your pull was called off\\. .*Press ${button} in its`))]);
   });
 });
 

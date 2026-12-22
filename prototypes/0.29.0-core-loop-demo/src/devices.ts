@@ -5658,11 +5658,13 @@ interface PendingSlotPlay {
 }
 
 const pendingSlotPlays = new Map<string, PendingSlotPlay>();
-/** The last pull withdrawn at each machine, with its seed: the operator may
- *  have taken it up just before, in an update still on its way here, and its
- *  spin can only finish with the seed. (The last is enough: that update is
- *  here long before another pull has been made and withdrawn.) */
-const withdrawnSlotPlays = new Map<string, PendingSlotPlay>();
+/** Pulls withdrawn here, each with its seed: the operator may have taken one
+ *  up just before, in an update still on its way here, and that spin can only
+ *  finish with its own seed. */
+const withdrawnSlotPlays = new Set<PendingSlotPlay>();
+/** How long a withdrawn pull is kept: an operator takes a pull up within
+ *  SLOT_REQUEST_TTL_MS, and waits half a minute for its seed. */
+const WITHDRAWN_KEPT_MS = 2 * SLOT_REQUEST_TTL_MS;
 /** How often a waiting pull is checked for somebody left to answer it. */
 const SLOT_WAIT_CHECK_MS = 1_000;
 
@@ -5679,9 +5681,8 @@ export function clearPendingSlotPlays(machineId: string): void {
 function forgetSlotPlay(play: PendingSlotPlay): void {
   window.clearInterval(play.watchTimer);
   const key = pendingSlotKey(play.machineId, play.playerId);
-  for (const plays of [pendingSlotPlays, withdrawnSlotPlays]) {
-    if (plays.get(key) === play) plays.delete(key);
-  }
+  if (pendingSlotPlays.get(key) === play) pendingSlotPlays.delete(key);
+  withdrawnSlotPlays.delete(play);
 }
 
 /** Withdraw a pull no operator has taken up, as far as this page has heard.
@@ -5694,7 +5695,10 @@ function withdrawSlotPlay(pending: PendingSlotPlay): boolean {
   if (state?.phase === 'spinning' && state.requestId === pending.requestId) return false;
   clearSlotPlayRequest(pending.machineId, pending.playerId);
   forgetSlotPlay(pending);
-  withdrawnSlotPlays.set(key, pending);
+  for (const old of withdrawnSlotPlays) {
+    if (Date.now() - old.requestedAt > WITHDRAWN_KEPT_MS) forgetSlotPlay(old);
+  }
+  withdrawnSlotPlays.add(pending);
   return true;
 }
 
@@ -5847,16 +5851,17 @@ export function createSlotMachineUI(
   };
 
   /** Nobody is there to spin the reels: say who would have to be, and with
-   *  `pulled` what became of the pull that waited for them. */
+   *  `pulled` that the pull which waited for them is off. */
   const tellUnattended = (pulled = false): void => {
     const config = fundingConfig();
+    const off = pulled ? 'Your pull was called off. ' : '';
     if (!deps.isHouse()) {
-      tell('OWNER AWAY', `This machine only runs while its owner is here to run it. ${
-        pulled ? 'Your pull was called off.' : 'No chips were taken.'}`);
+      tell('OWNER AWAY', `${off}This machine only runs while its owner is here to run it.${
+        pulled ? '' : ' No chips were taken.'}`);
     } else if (config.ownerId !== myId) {
-      tell('NOT RUNNING', 'This machine plays with another player\'s chips, and they aren\'t running it. Press SOURCE in its ⚙️ settings to use yours.');
+      tell('NOT RUNNING', `${off}This machine plays with another player's chips, and they aren't running it. Press SOURCE in its ⚙️ settings to use yours.`);
     } else {
-      tell('NOT RUNNING', 'Nobody is running this machine. Press RUN MANUAL CROUPIER in its ⚙️ settings.');
+      tell('NOT RUNNING', `${off}Nobody is running this machine. Press RUN MANUAL CROUPIER in its ⚙️ settings.`);
     }
   };
 
