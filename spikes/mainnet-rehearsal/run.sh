@@ -21,9 +21,9 @@
 #   turned on for A, then for B. A writes its listing; B writes its listing and
 #   then its knock on A; A reads the knock. Each write takes 1 mojo and the
 #   farmers' fee (0.0002 XCH) out of the mainnet lobby dish: three writes are
-#   expected. The dish pays one write every 32 blocks at most and the nodes are
-#   stopped 90 minutes after the first switch at the latest, so ten writes
-#   (0.002 XCH) is the most this can spend.
+#   expected. LIST ME is turned off again for both at six writes (0.0012 XCH),
+#   and 90 minutes after the first switch at the latest; the dish pays one
+#   write every 32 blocks at most, so a seventh cannot slip in meanwhile.
 #
 # The log of a run is public. Every line of a node, a page or the dev server
 # passes `mask` before it is printed: addresses of computers are blanked, long
@@ -43,6 +43,8 @@ B_PORT=8081
 A_UDP=44451
 B_UDP=44452
 RUN_MINUTES=90
+# Twice the three writes expected: at this many, LIST ME is turned off for both.
+MAX_WRITES=6
 # For a try away from GitHub's machines: a shorter look, another browser.
 LOOK_MINUTES="${REH_LOOK_MINUTES:-12}"
 BROWSER="${REH_BROWSER:---channel chrome}"
@@ -81,6 +83,14 @@ wait_until() {
   shift 2
   if [ -n "$GAVE_UP" ]; then say "not waited for ($GAVE_UP): $what"; return 1; fi
   while ! "$@"; do
+    if [ "$DEADLINE" -gt 0 ] && [ "$(writes_made)" -ge "$MAX_WRITES" ]; then
+      GAVE_UP="$MAX_WRITES writes were made"
+      post $A_PORT '/api/chia/listing?on=0' > /dev/null
+      post $B_PORT '/api/chia/listing?on=0' > /dev/null
+      bad "the nodes made $MAX_WRITES writes, twice what is expected, so LIST ME was turned off for both"
+      say "not waited for ($GAVE_UP): $what"
+      return 1
+    fi
     if [ $((SECONDS - began)) -ge "$limit" ]; then say "not within $limit s: $what"; return 1; fi
     if [ "$DEADLINE" -gt 0 ] && [ "$SECONDS" -ge "$DEADLINE" ]; then say "the run's $RUN_MINUTES minutes are over before: $what"; return 1; fi
     alive || { say "a node stopped before: $what"; return 1; }
@@ -141,7 +151,7 @@ look() { SSF_REH_LOOK=1 probe live_rehearsal_look LOOK "look-$1" "${2:-10}"; }
 dish_coins() { grep -E '^LOOK the dish, every coin' "$OUT/look-$1.log" | head -n 1; }
 
 if [ "$WRITES" = yes ]; then
-  say "THIS ATTEMPT WRITES on Chia mainnet: three writes expected (0.0006 XCH and 3 mojos out of the lobby dish), ten at the most (0.002 XCH)."
+  say "THIS ATTEMPT WRITES on Chia mainnet: three writes expected (0.0006 XCH and 3 mojos out of the lobby dish). At $MAX_WRITES writes LIST ME is turned off for both, so 0.0012 XCH is the most it can spend."
 else
   say "This attempt only reads. Nothing is written to the chain, and no coin moves."
 fi
@@ -229,6 +239,8 @@ turn_on() {
   if [ "$(list_me "$2")" = true ]; then ok "LIST ME is on for $1"; else bad "LIST ME did not turn on for $1"; GAVE_UP="LIST ME is not on for $1"; fi
 }
 KNOCKED='ChiaHub knock: (knocked|knock pushed, unanswered[^)]*\)) on '
+# Every listing and knock the two nodes have pushed so far, by their logs.
+writes_made() { echo $(( $(count "$OUT/a.log" "$WROTE") + $(count "$OUT/a.log" "$KNOCKED") + $(count "$OUT/b.log" "$WROTE") + $(count "$OUT/b.log" "$KNOCKED") )); }
 FOUND='rung-6: .* found by contact key|ChiaHub watcher: presence of [0-9a-f]+ read .* era record at height [0-9]+'
 
 if [ "$WRITES" = yes ]; then
@@ -261,7 +273,9 @@ if [ "$WRITES" = yes ]; then
   post $A_PORT '/api/chia/listing?on=0' | jq -c '{ok, on: .listing.on}' 2>/dev/null | sed 's/^/[A LIST ME] /'
   post $B_PORT '/api/chia/listing?on=0' | jq -c '{ok, on: .listing.on}' 2>/dev/null | sed 's/^/[B LIST ME] /'
   if [ "$(list_me $A_PORT)" = false ] && [ "$(list_me $B_PORT)" = false ]; then ok "LIST ME is off for both again"; else bad "LIST ME did not turn off for both"; fi
+  say "the two nodes pushed $(writes_made) write(s) while LIST ME was on"
   GAVE_UP=
+  DEADLINE=0
   open_path
   if wait_until 600 "B's page is in A's room (told apart from the knock: the path was opened by hand)" has "$OUT/guest.log" 'LINKED to the host|"linked":true'; then
     say "NOTE  with the path open, B's page joined A's room"
