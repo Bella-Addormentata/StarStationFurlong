@@ -5,7 +5,7 @@
 //! [`resolve_presence_by_ck`]). The inbox and beacon kinds of P6b will only
 //! change the hint and the opener again ([`read_hint_with`]).
 //!
-//! Flow (source-verified chia-sdk 0.34 API):
+//! Flow (the chia-sdk calls checked against the crates' own source):
 //!   hint -> get_coin_records_by_hint (spent coins INCLUDED — every publish
 //!   spends the previous record coin; pages followed via `next_cursor`) ->
 //!   get_puzzle_and_solution on the PARENT coin -> run_puzzle -> the create_coin

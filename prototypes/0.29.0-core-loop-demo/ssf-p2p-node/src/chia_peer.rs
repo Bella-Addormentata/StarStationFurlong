@@ -61,7 +61,7 @@ type Socket = WebSocketStream<TlsStream<TcpStream>>;
 type Sink = SplitSink<Socket, WsMessage>;
 type Stream = SplitStream<Socket>;
 
-/// The wallet protocol version this node speaks (the one `chia-protocol` 0.36
+/// The wallet protocol version this node speaks (the one `chia-protocol` 0.54
 /// encodes; a Chia release that moves it means a chia-crate bump, plan §14).
 pub const PROTOCOL_VERSION: &str = "0.0.37";
 /// One bound for the TLS handshake, the websocket upgrade and the Chia
@@ -1252,7 +1252,7 @@ pub(crate) mod mock {
         let g2 = chia_bls::G2Element::default();
         let vdf = VDFInfo::new(zero, 0, ClassgroupElement::new(Bytes100::from([0u8; 100])));
         let proof = VDFProof::new(0, Bytes::new(vec![]), false);
-        let pos = ProofOfSpace::new(zero, None, None, g1, 0, Bytes::new(vec![]));
+        let pos = ProofOfSpace::new(zero, None, None, g1, 0, 0, 0, 0, 0, Bytes::new(vec![]));
         let reward = RewardChainBlock::new(
             0,
             height,

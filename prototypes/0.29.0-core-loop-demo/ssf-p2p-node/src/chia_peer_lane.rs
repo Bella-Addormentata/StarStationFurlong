@@ -3817,10 +3817,10 @@ fn hints_made(spend: &PuzzleAndSolution, height: u32, consensus: &ConsensusConst
     let mut a = Allocator::new();
     let puzzle = spend.puzzle_reveal.to_clvm(&mut a).map_err(|e| anyhow!("the puzzle reveal: {e:?}"))?;
     let solution = spend.solution.to_clvm(&mut a).map_err(|e| anyhow!("the solution: {e:?}"))?;
-    let Reduction(_, mut conditions) = run_program(&mut a, &ChiaDialect::new(flags), puzzle, solution, consensus.max_block_cost_clvm)
+    let Reduction(_, mut conditions) = run_program(&mut a, &ChiaDialect::new(flags.to_clvm_flags()), puzzle, solution, consensus.max_block_cost_clvm)
         .map_err(|e| anyhow!("the puzzle does not run: {e:?}"))?;
     let mut made = HashMap::new();
-    let invalid = |e: chia_consensus::validation_error::ValidationErr| anyhow!("its conditions: {:?}", e.1);
+    let invalid = |e: chia_consensus::validation_error::ValidationErr| anyhow!("its conditions: {e:?}");
     while let Some((condition, more)) = next(&a, conditions).map_err(invalid)? {
         conditions = more;
         if parse_opcode(&a, first(&a, condition).map_err(invalid)?, flags) != Some(CREATE_COIN) {
@@ -8463,7 +8463,7 @@ mod tests {
 
     /// The first memo of the coin `spend` makes at puzzle hash `[3; 32]` and
     /// amount 1, run under `ChiaDialect::new(flags)`.
-    fn filed_by(spend: &PuzzleAndSolution, flags: u32) -> Bytes32 {
+    fn filed_by(spend: &PuzzleAndSolution, flags: clvmr::chia_dialect::ClvmFlags) -> Bytes32 {
         let mut a = Allocator::new();
         let puzzle = spend.puzzle_reveal.to_clvm(&mut a).unwrap();
         let solution = spend.solution.to_clvm(&mut a).unwrap();
@@ -8504,7 +8504,7 @@ mod tests {
         let wallet = chia_sdk_types::run_puzzle(&mut a, puzzle, solution).unwrap();
         let wallet = clvmr::serde::node_to_bytes(&a, wallet).unwrap();
         assert_eq!(memo_of(&wallet), other, "a wallet's run takes the other branch");
-        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ENABLE_KECCAK_OPS_OUTSIDE_GUARD), other);
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::ENABLE_KECCAK_OPS_OUTSIDE_GUARD), other);
     }
 
     /// The same for the sha256tree operator (63) outside the guard, which
@@ -8521,8 +8521,8 @@ mod tests {
                 assert_eq!(made.get(&(Bytes32::new([3u8; 32]), 1)).map(|h| h.to_vec()), Some(filed.to_vec()), "height {height}");
             }
         }
-        assert_eq!(filed_by(&spend, 0), filed);
-        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ENABLE_SHA256_TREE), other, "with the operator enabled, the other branch");
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::empty()), filed);
+        assert_eq!(filed_by(&spend, clvmr::chia_dialect::ClvmFlags::ENABLE_SHA256_TREE), other, "with the operator enabled, the other branch");
     }
 
     /// One settling takes every coin at the hint's own puzzle hash and the
