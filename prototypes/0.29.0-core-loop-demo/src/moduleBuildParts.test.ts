@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { DoorWall } from './doorLayoutDoc';
 import { BUILD_STEPS } from './moduleBuild';
-import { MAX_ARMS, MODULE_BUILD_HALF, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
+import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
+import { MODULE_BUILD_HALF } from './moduleHullParts';
 
 const WALLS: DoorWall[] = ['x-', 'x+', 'y-', 'y+'];
 const IN: Record<DoorWall, readonly [number, number]> = { 'x-': [1, 0], 'x+': [-1, 0], 'y-': [0, 1], 'y+': [0, -1] };

@@ -86,7 +86,7 @@ import {
 } from "./disassembly";
 import { buildAnnouncement, percentDone, type BuildAnnouncement, type ModuleBuild } from "./moduleBuild";
 import { doorsBuilding, readRoomBuilds } from "./moduleBuildDoc";
-import { MODULE_BUILD_HALF } from "./moduleBuildParts";
+import { MODULE_BUILD_HALF } from "./moduleHullParts";
 import { ModuleBuildView } from "./moduleBuildView";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.

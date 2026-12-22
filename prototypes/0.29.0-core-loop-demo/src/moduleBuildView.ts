@@ -12,10 +12,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DoorWall } from './doorLayoutDoc';
-import {
-  MAX_ARMS, RING_INNER, RING_OUTER, SET_DOWN, modulePieces, pieceDone, torchAt,
-  type BuildPart, type PartShape,
-} from './moduleBuildParts';
+import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
+import { RING_INNER, RING_OUTER, type PartShape, type Piece } from './moduleHullParts';
 import { buildPicture, haloPicture, onPatch, type PatchName } from './moduleBuildPaint';
 
 // ── Painted geometry ─────────────────────────────────────────────────────────
@@ -148,7 +146,7 @@ function placed(g: THREE.BufferGeometry, x: number, y: number, z: number, turn?:
 }
 
 /** The size a piece's place stretches it to. */
-function sizeOf(p: BuildPart): THREE.Vector3 {
+function sizeOf(p: Piece): THREE.Vector3 {
   return new THREE.Vector3().setFromMatrixScale(p.place);
 }
 
@@ -197,13 +195,17 @@ function lattice(long: number, wide: number): THREE.BufferGeometry {
   return joined(parts);
 }
 
-/** One of a kind: the geometry at its true size, in its place's frame. */
-function shapeOf(p: BuildPart): THREE.BufferGeometry {
+/** The geometry of an instanced piece's unit, or of one of a kind at its true
+ *  size, in its place's frame. */
+function shapeOf(p: Piece): THREE.BufferGeometry {
   const size = sizeOf(p);
+  const look = p.look ?? 0;
+  /** A ring's profile, as wide as this one is. */
+  const wide = (profile: readonly Range[]): Range[] => profile.map(([r, h]) => [r * size.x, h]);
   const steel = allOver('steel');
   switch (p.shape) {
     case 'ring':
-      return turned(RING_PROFILE, ['dark', 'steel', 'steel', 'bolt', 'bolt', 'bolt'], 32);
+      return turned(wide(RING_PROFILE), ['dark', 'steel', 'steel', 'bolt', 'bolt', 'bolt'], 32);
     case 'port':
       return joined([
         box([4, 0.2, 3.95], [0, 0, -1.97], { out: 'plate', in: 'plate', side: 'steel', end: 'steel' }),
@@ -212,26 +214,22 @@ function shapeOf(p: BuildPart): THREE.BufferGeometry {
     case 'truss':
       return lattice(size.x, size.y);
     case 'cap': {
-      const path = p.path!;
-      const arcs = path.length - 3;
-      const [a, b] = path.slice(-2);
-      const at = (v: THREE.Vector3): Vec => [v.x, v.y, v.z];
+      // From its inner edge to the outer one.
+      const at = (i: number) => p.path![i].toArray() as [number, number, number];
+      const n = p.path!.length / 2;
       const q = new Quads();
-      for (let k = 0; k < arcs; k++) {
-        const u: Range = [k / arcs, (k + 1) / arcs];
-        q.quad(at(path[k]), at(path[k + 1]), at(a.clone().lerp(b, u[1])), at(a.clone().lerp(b, u[0])), 'plate', u);
-      }
+      for (let k = 0; k + 1 < n; k++) q.quad(at(k), at(k + 1), at(n + k + 1), at(n + k), 'plate', [k / (n - 1), (k + 1) / (n - 1)]);
       return q.geometry();
     }
     case 'pipe':
       return tube(new THREE.LineCurve3(p.path![0], p.path![1]), 0.1, 'copper', 16);
     case 'cable': {
       const [a, sag, b] = p.path!;
-      return tube(new THREE.QuadraticBezierCurve3(a, sag.clone().multiplyScalar(2).sub(a.clone().lerp(b, 0.5)), b), 0.045, p.look === 0 ? 'red' : 'black', 16, 6);
+      return tube(new THREE.QuadraticBezierCurve3(a, sag.clone().multiplyScalar(2).sub(a.clone().lerp(b, 0.5)), b), 0.045, look === 0 ? 'red' : 'black', 16, 6);
     }
     case 'conduit': {
       const path = p.path!;
-      const patch = p.look === 0 ? 'copper' : 'greyPipe';
+      const patch = look === 0 ? 'copper' : 'greyPipe';
       const collar = (at: THREE.Vector3) => placed(
         turned([[0, 0.05], [0.24, 0.05], [0.24, -0.05], [0, -0.05]], ['steel', 'dark'], 10),
         ...at.toArray(),
@@ -248,9 +246,9 @@ function shapeOf(p: BuildPart): THREE.BufferGeometry {
       return turned([[r * 0.68, -0.05], [r * 0.68, size.y / 2], [r, size.y / 2], [r, -size.y / 2]], ['dark', 'bolt', 'steel'], 14);
     }
     case 'panel': {
-      const face = (['hatch', 'gauges', 'screens', 'vent'] as const)[p.look];
+      const face = (['hatch', 'gauges', 'screens', 'vent'] as const)[look];
       const body = box([size.x, size.y, size.z], [0, 0, 0], { ...steel, out: face });
-      if (p.look !== 1) return body;
+      if (look !== 1) return body;
       // The equipment box has a carrying handle at each end.
       const handle = (s: number, patch: PatchName) => tube(bentPath([
         [s * size.x * 0.5, 0.05, -0.4], [s * (size.x * 0.5 + 0.22), 0.05, -0.4], [s * (size.x * 0.5 + 0.22), 0.05, 0.4], [s * size.x * 0.5, 0.05, 0.4],
@@ -271,24 +269,82 @@ function shapeOf(p: BuildPart): THREE.BufferGeometry {
         // The step under it.
         tube(bentPath([[-0.7, 0.1, size.z / 2 - 0.1], [-0.7, 0.55, size.z / 2 + 0.1], [0.7, 0.55, size.z / 2 + 0.1], [0.7, 0.1, size.z / 2 - 0.1]].map((v) => new THREE.Vector3(...v)), 0.12), 0.06, 'greyPipe', 24, 6),
       ]);
+    case 'window': {
+      // A frame round the pane (glowOf).
+      const RAIL = 0.14;
+      const rails: Array<[Vec, Vec]> = [-1, 1].flatMap((s): Array<[Vec, Vec]> => [
+        [[size.x, size.y, RAIL], [0, 0, (s * (size.z - RAIL)) / 2]],
+        [[RAIL, size.y, size.z - 2 * RAIL], [(s * (size.x - RAIL)) / 2, 0, 0]],
+      ]);
+      return joined(rails.map(([rail, at]) => box(rail, at, steel)));
+    }
     case 'bellows': {
       const ribs: Range[] = [];
       for (let k = 0; k <= 12; k++) ribs.push([k % 2 === 0 ? RING_INNER - 0.35 : RING_INNER - 0.05, 0.1 + k * 0.1]);
       const ring: Range[] = [[RING_INNER - 0.35, 1.2], [RING_INNER - 0.35, 1.75], [RING_INNER + 0.3, 1.75], [RING_INNER + 0.3, 1.25], [RING_INNER - 0.35, 1.2]];
       const lugs = Array.from({ length: 8 }, (_, k) => {
-        const g = box([0.75, 0.42, 0.16], [0, 1.5, RING_INNER + 0.36], { ...steel, side: 'bolt' });
+        const g = box([0.75, 0.42, 0.16], [0, 1.5, RING_INNER * size.x + 0.36], { ...steel, side: 'bolt' });
         return g.rotateY((k * Math.PI) / 4);
       });
-      // Behind it all, the shut hatch with its lamp (single, below).
+      // Behind it all, the shut hatch with its lamp (glowOf).
       const hatch: Range[] = [[RING_INNER - 0.35, 0.12], [1.35, 0.3], [1.35, 0.42], [0.6, 0.42], [0.6, 0.55], [0, 0.55]];
       return joined([
-        turned(ribs, ['dark', 'greyPipe'], 28), turned(ring, ['dark', 'bolt', 'bolt', 'dark'], 28),
-        turned(hatch, ['steel', 'dark', 'bolt', 'dark', 'steel'], 20), ...lugs,
+        turned(wide(ribs), ['dark', 'greyPipe'], 28), turned(wide(ring), ['dark', 'bolt', 'bolt', 'dark'], 28),
+        turned(wide(hatch), ['steel', 'dark', 'bolt', 'dark', 'steel'], 20), ...lugs,
       ]);
     }
     default:
-      return UNIT[p.shape]!(p.look);
+      return UNIT[p.shape]!(look);
   }
+}
+
+/** Portholes, blue in the slopes and warm in the roof, windows, and the lamp
+ *  on the hatch behind the bellows. */
+const GLASS = [0x7cc8de, 0xd9a860];
+const LAMP = 0xffd489;
+
+/** What shines on a piece, in its place's frame at its true size. */
+function glowOf(p: Piece): { glass: THREE.BufferGeometry; color: number } | null {
+  const size = sizeOf(p);
+  const flat = (g: THREE.BufferGeometry, high: number) => g.rotateX(-Math.PI / 2).translate(0, high, 0);
+  switch (p.shape) {
+    case 'porthole': return { glass: flat(new THREE.CircleGeometry(size.x * 0.35, 18), 0.04), color: GLASS[p.look ?? 0] };
+    case 'window': return { glass: flat(new THREE.PlaneGeometry(size.x - 0.1, size.z - 0.1), 0.04), color: GLASS[0] };
+    case 'bellows': return { glass: flat(new THREE.CircleGeometry(0.42 * size.x, 18), 0.57), color: LAMP };
+    default: return null;
+  }
+}
+
+/** Its place without its size, for a geometry at its true size. */
+function spotOf(p: Piece): THREE.Matrix4 {
+  const size = sizeOf(p);
+  return p.place.clone().scale(new THREE.Vector3(1 / size.x, 1 / size.y, 1 / size.z));
+}
+
+/** Pieces that will never move again, as one geometry of painted steel and
+ *  one of what shines on them, by its color. */
+export function mergedPieces(pieces: readonly Piece[]): { steel: THREE.BufferGeometry; glass: THREE.BufferGeometry | null } {
+  const steel = joined(pieces.map((p) => shapeOf(p).applyMatrix4(UNIT[p.shape] ? p.place : spotOf(p))));
+  const lit = pieces.flatMap((p) => {
+    const glow = glowOf(p);
+    if (!glow) return [];
+    const g = glow.glass.applyMatrix4(spotOf(p)).toNonIndexed();
+    glow.glass.dispose();
+    const { r, g: green, b } = new THREE.Color(glow.color);
+    g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.getAttribute('position').count }, () => [r, green, b]).flat(), 3));
+    return [g];
+  });
+  return { steel, glass: lit.length > 0 ? joined(lit) : null };
+}
+
+/** The painted steel every piece is made of. It lights itself a little, so
+ *  that a module's dark side reads against space. */
+export function buildSteel(): THREE.MeshStandardMaterial {
+  const map = buildPicture();
+  return new THREE.MeshStandardMaterial({
+    map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: map ? 0.42 : 0,
+    roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide, fog: false,
+  });
 }
 
 /** Give a plain geometry one patch all over. */
@@ -441,11 +497,6 @@ interface Drawn {
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
 
-/** Portholes, blue in the slopes and warm in the roof, and the lamp on the
- *  hatch behind the bellows. */
-const GLASS = [0x7cc8de, 0xd9a860];
-const LAMP = 0xffd489;
-
 export class ModuleBuildView {
   readonly group = new THREE.Group();
   private readonly drawn: Drawn[] = [];
@@ -458,11 +509,8 @@ export class ModuleBuildView {
 
   constructor(wall: DoorWall, lateral: number) {
     this.group.name = 'moduleBuild';
-    const map = buildPicture();
-    this.steel = new THREE.MeshStandardMaterial({
-      map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: map ? 0.42 : 0,
-      roughness: 0.85, metalness: 0.05, alphaTest: 0.5, side: THREE.DoubleSide, fog: false,
-    });
+    this.steel = buildSteel();
+    this.steel.alphaTest = 0.5; // the floor's grating
     const parts = modulePieces(wall, lateral);
     const kinds = new Map<string, BuildPart[]>();
     for (const part of parts) {
@@ -502,14 +550,8 @@ export class ModuleBuildView {
   private single(part: BuildPart): THREE.Object3D {
     const mesh = new THREE.Mesh(shapeOf(part), this.steel);
     mesh.matrixAutoUpdate = false;
-    const lit = part.shape === 'porthole' ? { r: sizeOf(part).x * 0.35, high: 0.04, color: GLASS[part.look] }
-      : part.shape === 'bellows' ? { r: 0.42, high: 0.57, color: LAMP } : null;
-    if (lit) {
-      mesh.add(new THREE.Mesh(
-        new THREE.CircleGeometry(lit.r, 18).rotateX(-Math.PI / 2).translate(0, lit.high, 0),
-        new THREE.MeshBasicMaterial({ color: lit.color, fog: false, side: THREE.DoubleSide }),
-      ));
-    }
+    const glow = glowOf(part);
+    if (glow) mesh.add(new THREE.Mesh(glow.glass, new THREE.MeshBasicMaterial({ color: glow.color, fog: false, side: THREE.DoubleSide })));
     return mesh;
   }
 
