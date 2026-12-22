@@ -65,8 +65,8 @@ export interface StationGateReads {
   docOf: (roomId: string) => Y.Doc | null;
   /** A module's name, or '' when this game knows none. */
   nameOf: (roomId: string) => string;
-  /** What this game last knew to be on a door's other side, or ''. */
-  partnerOf: (roomId: string, doorId: string) => string;
+  /** What this game last knew to be on a door's other side. */
+  partnerOf: (roomId: string, doorId: string) => { roomId: string; gangway: boolean } | null;
   /** Does this player own the module (its gates are theirs to set)? */
   owns: (roomId: string, doc: Y.Doc) => boolean;
   now: number;
@@ -121,6 +121,7 @@ export function stationGateRows(o: StationGateReads): StationGateRow[] {
   for (const g of listed) {
     if (live.has(g.roomId)) continue;
     const known = (id: string): GatePartner => ({ roomId: id, name: o.nameOf(id) });
+    const other = g.occupied ? o.partnerOf(g.roomId, g.doorId) : null;
     rows.push({
       key: gateKey(g.roomId, g.doorId),
       roomId: g.roomId,
@@ -130,7 +131,7 @@ export function stationGateRows(o: StationGateReads): StationGateRow[] {
       here: false,
       live: false,
       reachable: g.address !== undefined,
-      joined: g.occupied ? { ...known(o.partnerOf(g.roomId, g.doorId)), gangway: false } : null,
+      joined: g.occupied ? { ...known(other?.roomId ?? ''), gangway: other?.gangway ?? false } : null,
       access: g.access ?? 'open',
       ...(g.reservedFor ? { reservedFor: known(g.reservedFor) } : {}),
       asks: [],

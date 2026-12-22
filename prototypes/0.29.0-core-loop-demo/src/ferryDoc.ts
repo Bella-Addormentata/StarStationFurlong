@@ -22,10 +22,10 @@ import {
   type RouteFlight,
   type RouteWalkCache,
 } from './pilotRoute';
-import { sameStationReader } from './routeKeeper';
+import { directoryStationFor, sameStationReader } from './routeKeeper';
 import { TANK_CAPACITY, underWayIn } from './shipDoc';
 import { routeIn, type RouteCheckpoint, type RouteStop, type ShipRoute } from './shipRoute';
-import { roomIdFromSeed } from './stationAtlas';
+import { readAtlas, roomIdFromSeed, withSharedAtlasOf } from './stationAtlas';
 
 /** The ship map's name in a room doc (shipDoc.ts). */
 export const SHIP_MAP = 'ship';
@@ -156,11 +156,14 @@ export function ferryTimetableIn(o: {
 
 /** Is the module this doc is the room of under way? By its timetable while it
  *  flies by one, else by the flight stored there (shipDoc.underWayIn). A ferry
- *  whose timetable can't be read may well be, so it counts as under way. */
+ *  whose timetable can't be read may well be, so it counts as under way. Its
+ *  stops' stations are read with its own room's station list: this game may
+ *  never have been to them. */
 export function moduleUnderWayIn(
   doc: Y.Doc,
   now: number = Date.now(),
-  sameStation: (stop: RouteStop, roomId: string) => boolean = sameStationReader(),
+  sameStation: (stop: RouteStop, roomId: string) => boolean =
+    sameStationReader(directoryStationFor, (roomId) => withSharedAtlasOf(doc, readAtlas(), roomId)),
 ): boolean {
   const ferry = ferryTimetableIn({ doc, now, sameStation });
   if (ferry === 'unread') return true;

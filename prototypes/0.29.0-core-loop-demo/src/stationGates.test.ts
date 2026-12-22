@@ -54,7 +54,7 @@ const reads = (over: Partial<StationGateReads> = {}): StationGateReads => ({
   passFor: () => undefined,
   docOf: () => null,
   nameOf: (roomId) => NAMES[roomId] ?? '',
-  partnerOf: () => '',
+  partnerOf: () => null,
   owns: () => true,
   now: NOW,
   ...over,
@@ -86,7 +86,8 @@ describe('the station\'s gates', () => {
     expect(stationGateRooms(reads({ station }))).toEqual([{ roomId: 'annex', address: seed('annex') }]);
 
     // Not on the line: as the list has it, to look at only.
-    const partnerOf = (roomId: string, doorId: string) => (roomId === 'annex' && doorId === 'east' ? 'module-heron' : '');
+    const partnerOf = (roomId: string, doorId: string) =>
+      (roomId === 'annex' && doorId === 'east' ? { roomId: 'module-heron', gangway: false } : null);
     expect(stationGateRows(reads({ station, docOf: only({ hub }), partnerOf }))).toMatchObject([
       { gate: 1, live: true, rights: 'owner' },
       { gate: 2, module: 'Annex', live: false, reachable: true, rights: 'no-line', access: 'reserved', reservedFor: { name: 'Heron' }, joined: { name: 'Heron' } },
@@ -145,6 +146,16 @@ describe('the station\'s gates', () => {
     const [row] = stationGateRows(reads({ docOf: only({ hub }) }));
     expect(row.joined).toEqual({ roomId: 'annex', name: 'Annex', gangway: true });
     expect(gateNow(row)).toBe('Joined to Annex by a gangway');
+
+    // Its other end, off the line: by what the list last knew of that door.
+    const far = (gangway: boolean) => stationGateRows(reads({
+      station: { berths: [{ address: seed('annex'), farDoor: 'east', gate: 2, occupied: true }] },
+      docOf: only({ hub }),
+      partnerOf: () => ({ roomId: 'hub', gangway }),
+    }))[1];
+    expect(gateNow(far(true))).toBe('Joined to Hub by a gangway · Open to any ship');
+    expect(gatesInAll([far(true)])).toBe('1 gate · no ship docked');
+    expect(far(false).joined).toEqual({ roomId: 'hub', name: 'Hub', gangway: false });
   });
 });
 

@@ -75,6 +75,15 @@ describe('is the module under way?', () => {
     expect(ferryTimetableIn({ doc, now: held, sameStation })).toMatchObject({ docks: [{ doorId: PORT, roomId: 'room-1' }] });
     dockTo('elsewhere');
     expect(moduleUnderWayIn(doc, held, sameStation)).toBe(true);
+    // Another module of the stop's station: this game never heard of it, and
+    // the ferry's own room has it in its station list.
+    dockTo('annex-1');
+    expect(moduleUnderWayIn(doc, held)).toBe(true);
+    doc.getMap('atlas').set('room-1', {
+      roomId: 'room-1', name: 'Stop 1', updatedAt: T0,
+      doors: { 'y+': { targetSeed: seed('annex-1'), targetRoomId: 'annex-1' } },
+    });
+    expect(moduleUnderWayIn(doc, held)).toBe(false);
   });
 
   it('a ferry may be, where its doors are more than a look reads', () => {

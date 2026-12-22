@@ -26,7 +26,7 @@ import { helmGateLink, roomsLookedAt, type GateRoom } from './gateLink';
 import { gateLabel } from './helmDocking';
 import { berthPassFor } from './shipArrival';
 import { shipDocHandle } from './shipDoc';
-import { readAtlas } from './stationAtlas';
+import { isBerthDoor, readAtlas } from './stationAtlas';
 import { findStation, isKnownStation, withStationSnapshot } from './stationDirectory';
 import {
   accessChoices,
@@ -205,7 +205,10 @@ export function mountStationGates(host: HTMLElement, deps: StationGatesDeps, loo
         ...o,
         docOf,
         nameOf: (roomId) => moduleName(roomId, atlas),
-        partnerOf: (roomId, doorId) => atlas[roomId]?.doors[doorId]?.targetRoomId ?? '',
+        partnerOf: (roomId, doorId) => {
+          const door = atlas[roomId]?.doors[doorId];
+          return door?.targetRoomId ? { roomId: door.targetRoomId, gangway: !isBerthDoor(door) } : null;
+        },
         owns: (roomId, doc) => (roomId === here ? deps.ownsHere() : ownsRoomIn(doc)),
         now: Date.now(),
       }),
