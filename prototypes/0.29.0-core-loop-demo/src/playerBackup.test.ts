@@ -205,11 +205,12 @@ describe('the way home in a backup', () => {
 });
 
 describe('the backup in the game (main.ts)', () => {
-  const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
-  const bodyOf = (from: string, to = '\n}\n'): string => {
-    const at = main.indexOf(from);
+  const read = (file: string): string => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
+  const main = read('./main.ts');
+  const bodyOf = (from: string, to = '\n}\n', source = main): string => {
+    const at = source.indexOf(from);
     expect(at, from).toBeGreaterThan(0);
-    return main.slice(at, main.indexOf(to, at));
+    return source.slice(at, source.indexOf(to, at));
   };
 
   it('reads the player at one moment, the fox they never chose included, before it waits for the way home', () => {
@@ -225,12 +226,26 @@ describe('the backup in the game (main.ts)', () => {
     expect(bodyOf('async function homePassNow(')).toMatch(/await mintBootstrapLink\(\);\s+if \(boot\?\.roomId === home\.roomId\) fresh = boot;/);
     // The pass kept on file for the next start, too.
     expect(bodyOf('function keepHomeFresh(')).toContain('(minted.boot?.roomId === roomId && minted.link) || null;');
+    // …and the one a picked tank keeps, whether the room's own state is here yet or not.
+    expect(bodyOf('function makeThisHome(')).toContain('if (link && home && boot?.roomId === home.roomId) refreshHome(pub, { ...home, pass: link });');
   });
 
-  it('leaves nothing on of the fox who was here', () => {
+  it('keeps this computer\'s contact card in a backup copied away from a home it keeps', () => {
+    // The room's Share Card switch decides, and a room known to be public has none.
+    expect(bodyOf('async function homePassNow(')).toMatch(
+      /const publicRoom = roomPostureNow\(home\.roomId\) === true;\s+fresh\.memberHints = cardsForPass\(\[hint\], publicRoom, readShareCard\(home\.roomId\), hint\.irohNodeId\);/,
+    );
+  });
+
+  it('leaves nothing of the player who was here: not their fox, nor their tank in the home', () => {
     const become = bodyOf('function becomePlayer(');
     expect(become).toContain('saveLook(extras.look ?? { ...DEFAULT_LOOK });');
     expect(become).toContain('saveOutfitId(extras.outfit && getOutfitById(extras.outfit) ? extras.outfit : "default");');
+    expect(become).toContain('setPreferredSpawnVat(pass.roomId, vat ?? null);');
+  });
+
+  it('puts the home in MY ROOMS under its name, which the room itself cannot say before it answers', () => {
+    expect(bodyOf('function fileHomePass(')).toContain('addPass(home.pass, home.name);');
   });
 
   it('is loaded over an older one of the same player; only their bare key has nothing new in it', () => {
@@ -238,5 +253,17 @@ describe('the backup in the game (main.ts)', () => {
     expect(box).toMatch(/const own = read\.who\.pub === getIdentityPub\(\);\s+if \(own && !read\.extras\) \{[^}]*return;\s+\}/);
     expect(box.match(/return;/g)).toHaveLength(3); // nothing pasted, not a backup, that bare key
     expect(box).toContain('ownBackupInWords(read)');
+  });
+
+  it('has the home the clone vat\'s panel speaks of set for the room the panel was opened in', () => {
+    // A slow jump leaves the panel up while the page already calls the next
+    // room the current one: the home follows the tank, which is kept by room.
+    const panel = bodyOf('if (device.kind === "cloneVat") {', '\n    }\n', read('./world.ts'));
+    expect(panel).toMatch(/const roomId = World\.activeRoomId\(\);\s+const home = this\.playerHome\?\.\(roomId\) \?\? null;/);
+    expect(panel).toMatch(/setPreferredSpawnVat\(roomId, on \? deviceId : null\);\s+home\?\.tankPicked\(on\);/);
+    const vat = bodyOf('  world.playerHome = (roomId) => ({', '\n  });\n');
+    expect(vat).toContain('activeBootstrap?.roomId === roomId && currentRoomDeedIsMine()');
+    expect(vat).not.toContain('__ssfRoomId');
+    expect(bodyOf('function makeThisHome(')).toContain('activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;');
   });
 });

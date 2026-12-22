@@ -631,8 +631,9 @@ export class World {
   /** 🖥 Retro computer desks: driven every frame (the tube's picture), and
    *  handed to the focused desk's terminal, which docks the phone in it. */
   private crtDesks: Map<string, CrtDeskHandle> = new Map();
-  /** 🏠 main.ts installs the player's home, for the clone vat's panel (#79). */
-  public playerHome: CloneVatHome | null = null;
+  /** 🏠 main.ts installs the player's home as seen from a room, for the clone
+   *  vat's panel (#79). */
+  public playerHome: ((roomId: string) => CloneVatHome) | null = null;
   /** ⛓️🥣 main.ts installs the node request path (NetworkProvider.requestFaucet)
    *  so the dish screen can ask for status / take / give. */
   public onFaucetRequest: ((op: FaucetOp, amount?: number) => FaucetRequestTicket) | null = null;
@@ -7445,16 +7446,19 @@ export class World {
       // 🧬 The spawn-point picker: local preference per room (spawnPoint.ts).
       // The decant choreography itself stays with respawnAtVat — this panel
       // only decides WHICH tank it uses for me.
+      // The panel speaks of the room it was opened in, for as long as it is
+      // up: a slow jump leaves it up while the next room is being joined.
       const roomId = World.activeRoomId();
+      const home = this.playerHome?.(roomId) ?? null;
       const isMySpawn = () => preferredSpawnVat(roomId) === deviceId;
       const ui = createCloneVatUI({
         isMySpawn,
         isEffectiveSpawn: () => this.findSpawnVat()?.item.id === deviceId,
         setMySpawn: (on) => {
           setPreferredSpawnVat(roomId, on ? deviceId : null);
-          this.playerHome?.tankPicked(on);
+          home?.tankPicked(on);
         },
-        home: this.playerHome,
+        home,
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

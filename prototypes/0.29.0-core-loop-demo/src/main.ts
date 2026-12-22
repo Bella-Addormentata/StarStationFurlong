@@ -5252,15 +5252,22 @@ function keepHomeFresh(minted: { link?: string; boot?: RoomBootstrap } = {}): vo
  *  computer's own: home is then a tap away wherever the player starts. */
 function fileHomePass(): void {
   const home = homeToFile(getIdentityPub());
-  if (home?.pass && !roomHostedHere(home.roomId) && passSeed(home.roomId) === null) addPass(home.pass);
+  if (home?.pass && !roomHostedHere(home.roomId) && passSeed(home.roomId) === null) addPass(home.pass, home.name);
 }
 
 /** The module the player stands in, `roomId`, is their home from now on. */
 function makeThisHome(roomId: string): void {
-  const name = givenName(roomId, String(yjsSync?.doc.getMap("roomInfo").get("name") ?? ""));
-  saveHome(getIdentityPub(), { roomId, name: name || knownRoomName(roomId), pass: heldSeed(roomId) });
-  // …and the pass as this computer would hand it out now, when it is made.
-  void mintBootstrapLink().then(keepHomeFresh);
+  const pub = getIdentityPub();
+  // The room open now, unless the player is being taken to the next one.
+  const live = activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;
+  const name = givenName(roomId, String(live?.get("name") ?? ""));
+  saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: heldSeed(roomId) });
+  // …and the pass as this computer would hand it out now, when it is made: the
+  // player chose the room, whether its own state is here yet or not.
+  void mintBootstrapLink().then(({ link, boot }) => {
+    const home = savedHome(pub);
+    if (link && home && boot?.roomId === home.roomId) refreshHome(pub, { ...home, pass: link });
+  });
 }
 
 /** The way into the player's home for a backup: as this computer would hand
@@ -5277,7 +5284,16 @@ async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
   if (!fresh && roomHostedHere(home.roomId)) {
     const node = await fetchLocalFingerprint();
     const key = held?.roomKeyB64 ?? getOrCreateRoomKeyB64(home.roomId);
-    if (node) fresh = ownNodeRecord(home.roomId, key, node, getLocalNodeHint(node));
+    const hint = node && getLocalNodeHint(node);
+    if (node) fresh = ownNodeRecord(home.roomId, key, node, hint);
+    // That record is for a door, which everyone aboard reads, so it leaves our
+    // contact card out. A backup is the player's own secret: the card goes in,
+    // to find this computer by once its addresses have changed, unless the
+    // room's Share Card is off or the room is known to be public.
+    if (fresh && hint) {
+      const publicRoom = roomPostureNow(home.roomId) === true;
+      fresh.memberHints = cardsForPass([hint], publicRoom, readShareCard(home.roomId), hint.irohNodeId);
+    }
   }
   const boot = fresh && held ? withPassRoutes(fresh, held) : (fresh ?? held);
   return boot && homePass(boot);
@@ -5319,7 +5335,8 @@ function becomePlayer({ key, extras }: LoadedBackup): PlayerHome | null {
   }
   if (!extras?.home) return null;
   const { pass, name, vat } = extras.home;
-  if (vat) setPreferredSpawnVat(pass.roomId, vat);
+  // No tank in it: the first one, whatever the player who leaves had picked.
+  setPreferredSpawnVat(pass.roomId, vat ?? null);
   const home: PlayerHome = { roomId: pass.roomId, name: givenName(pass.roomId, name), pass: homeSeed(pass) };
   saveHome(getIdentityPub(), home, /* going */ true);
   return home;
@@ -13327,25 +13344,24 @@ async function init() {
   subscribeFaucet(() => {
     if (document.getElementById("phone-app-bank")?.classList.contains("active")) renderBankApp();
   });
-  // 🏠 The clone vat's panel speaks of the player's home (#79). A tank picked
-  // in a module of their own makes that home, and so does the first tank a
-  // player without a home picks anywhere.
-  // The room is the one the panel keeps the tank for (World.activeRoomId): with
-  // the node off there is no session, and the player still stands in it.
-  const roomHere = (): string => (window as unknown as { __ssfRoomId: string }).__ssfRoomId;
-  world.playerHome = {
-    here: () => savedHome(getIdentityPub())?.roomId === roomHere(),
+  // 🏠 The clone vat's panel speaks of the player's home (#79), as seen from
+  // the room the panel was opened in, which keeps the tank as well. A tank
+  // picked in a module of their own makes that home, and so does the first tank
+  // a player without a home picks anywhere.
+  world.playerHome = (roomId) => ({
+    here: () => savedHome(getIdentityPub())?.roomId === roomId,
     elsewhere: () => {
       const home = savedHome(getIdentityPub());
-      return home && home.roomId !== roomHere() ? home.name || "another module" : null;
+      return home && home.roomId !== roomId ? home.name || "another module" : null;
     },
-    set: () => makeThisHome(roomHere()),
+    set: () => makeThisHome(roomId),
     tankPicked: (on) => {
       const pub = getIdentityPub();
-      if (!on) forgetHome(pub, roomHere());
-      else if (!savedHome(pub) || currentRoomDeedIsMine()) makeThisHome(roomHere());
+      const mine = activeBootstrap?.roomId === roomId && currentRoomDeedIsMine();
+      if (!on) forgetHome(pub, roomId);
+      else if (!savedHome(pub) || mine) makeThisHome(roomId);
     },
-  };
+  });
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;

@@ -65,7 +65,7 @@ export interface TitleRooms {
 
 export interface TitleButton {
   /** `home`: start there. `now`: open onto the room ahead without the rest of
-   *  the wait. `ahead`: leave the way home for the other room. */
+   *  the wait. `ahead`: leave the way home, for the room ahead. */
   to: 'home' | 'now' | 'ahead';
   label: string;
   strong: boolean;
@@ -112,22 +112,21 @@ export function titleView(s: TitleState, rooms: TitleRooms, facts: FirstRunFacts
     };
   }
   const late = s.waited >= ENTER_PATIENCE_MS;
+  // Home can be the room ahead too (a player who was there last loads their
+  // own backup): then there is no other room to offer, only the wait to end.
+  const other = rooms.ahead ? `START AT ${rooms.ahead.toUpperCase()} INSTEAD` : 'START WHERE YOU LEFT OFF INSTEAD';
   return {
     heading: rooms.home ? `Taking you home to ${rooms.home}` : 'Taking you home',
     clock: '',
     steps: homeSteps(facts, rooms),
-    buttons: [
-      {
-        to: 'ahead',
-        label: rooms.ahead ? `START AT ${rooms.ahead.toUpperCase()} INSTEAD` : 'START WHERE YOU LEFT OFF INSTEAD',
-        strong: late,
-      },
-    ],
+    buttons: [{ to: 'ahead', label: rooms.homeAhead ? 'OPEN THE STATION NOW' : other, strong: late }],
     note: !late
       ? ''
       : facts.node !== 'up'
         ? "Your computer's node is not answering, and home can only be reached through it."
-        : `${rooms.home || 'Your home'} has not answered yet. The computer that keeps it may be off. You can wait, or start elsewhere: START AT HOME is on this screen every time.`,
+        : `${rooms.home || 'Your home'} has not answered yet. The computer that keeps it may be off. You can wait, or ${
+            rooms.homeAhead ? 'open the station without it.' : 'start elsewhere: START AT HOME is on this screen every time.'
+          }`,
   };
 }
 
@@ -150,7 +149,7 @@ export interface TitleStartDeps {
   facts(): FirstRunFacts;
   /** START AT HOME was pressed. */
   goHome(): void;
-  /** The other room was picked on the way home. */
+  /** The way home was left, for the room ahead. */
   goAhead(): void;
   /** Nothing holds the screen any more: open the station. */
   open(): void;

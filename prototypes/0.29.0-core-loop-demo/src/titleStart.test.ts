@@ -103,6 +103,17 @@ describe('the way home', () => {
     expect(labels(early, rooms({ ahead: '' }))).toEqual(['START WHERE YOU LEFT OFF INSTEAD']);
   });
 
+  it('offers only to end the wait, where home is the room ahead as well', () => {
+    const same = rooms({ ahead: "Robin's Den", homeAhead: true });
+    expect(titleView(titleState('homeward'), same, up())).toMatchObject({
+      heading: "Taking you home to Robin's Den",
+      buttons: [{ to: 'ahead', label: 'OPEN THE STATION NOW', strong: false }],
+    });
+    const late = titleView(run(titleState('homeward'), ENTER_PATIENCE_MS), same, up());
+    expect(late.buttons).toEqual([{ to: 'ahead', label: 'OPEN THE STATION NOW', strong: true }]);
+    expect(late.note).toMatch(/has not answered yet\. .* You can wait, or open the station without it\.$/);
+  });
+
   const step = (f: FirstRunFacts, r = rooms()) => homeSteps(f, r).map((l) => `${l.key} ${l.mark}`);
 
   it('says where the search stands, and nothing of Chia or the wallet', () => {

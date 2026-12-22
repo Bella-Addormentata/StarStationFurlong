@@ -95,6 +95,19 @@ describe('a saved pass before the list is loaded', () => {
   });
 });
 
+describe('a room added to the list', () => {
+  it('goes by the name it was added with until it answers, and by its id without one (#79)', () => {
+    initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
+    const seed = (roomId: string) => btoa(JSON.stringify({ v: 2, roomId, wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5' }));
+    addPass(seed('room-den'), "Robin's Den");
+    addPass(seed('room-other'));
+    expect(passName('room-den')).toBe("Robin's Den");
+    expect(passName('room-other')).toBe('room-other');
+    removePass('room-den');
+    removePass('room-other');
+  });
+});
+
 describe('USE PASS prefetch (#231 P6b)', () => {
   it("hands the node the pass's cards from the prefetch itself, so a host no live route reaches can be knocked on", async () => {
     // #272 review round 9: the primary session joins a pass's room only once
