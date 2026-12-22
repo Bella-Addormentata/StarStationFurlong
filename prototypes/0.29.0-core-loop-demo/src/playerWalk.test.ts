@@ -249,3 +249,37 @@ describe('a walk past furniture', () => {
     }
   });
 });
+
+describe('coming in by a door', () => {
+  const door = (): DoorTarget => ({ id: 'south', enabled: true, ...poseFromWall('y+', 0) });
+  /** Sends the player in from the tube. What they are put in place with when
+   *  they are in, a blocked door's onInside, is a beam (World.putInside). */
+  function comesIn(): { asked: string[] } {
+    const asked: string[] = [];
+    player.enterFromDoor(door(), {
+      requestOpen: (opened) => { opened(); return true; },
+      requestClose: () => { asked.push('close'); },
+      onThrough: () => {},
+      onInside: () => { asked.push('inside'); player.beamTo(3, 3); },
+    });
+    return { asked };
+  }
+  beforeEach(() => furnish([]));
+
+  it('says so once the player is in, who can then be put elsewhere', () => {
+    const { asked } = comesIn();
+    expect(walks(() => {}, () => player.getDoorPhase() === 'NONE')).toBe(true);
+    expect(asked).toEqual(['close', 'inside']);
+    expect(player.getPosition()).toMatchObject({ x: 3, z: 3 });
+  });
+
+  it('only shuts the door behind a player who is beamed away on the way in', () => {
+    const { asked } = comesIn();
+    player.update(1 / 60, IDLE);
+    expect(player.getDoorPhase()).toBe('ARRIVE');
+    player.beamTo(-2, 1);
+    expect(asked).toEqual(['close']);
+    expect(player.getPosition()).toMatchObject({ x: -2, z: 1 });
+    expect(player.getDoorPhase()).toBe('NONE');
+  });
+});
