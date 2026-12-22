@@ -875,6 +875,9 @@ describe('🚪 where tubes meet a module', () => {
     harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', doors: [back] });
     expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: 0 }]);
     expect(joinedDoorsOf(readAtlas(), 'nowhere')).toEqual([]);
+    // Made longer since: its door is elsewhere along the wall, and still one.
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', dims: { cols: 2, rows: 3 }, doors: [{ ...back, lateral: -3 }] });
+    expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: -3 }]);
   });
 });
 

@@ -537,6 +537,14 @@ function readMoved(): { x: number; z: number } {
   return sane ? { x: x!, z: z! } : { x: 0, z: 0 };
 }
 
+/** Where along `wall` a door of this room, now at `lateral`, was before the
+ *  module was first made longer or shorter: the records of other rooms may
+ *  still have it there. */
+export function lateralBefore(wall: 'x+' | 'x-' | 'y+' | 'y-', lateral: number): number {
+  const { x, z } = readMoved();
+  return lateral - (wall[0] === 'x' ? z : x);
+}
+
 /** Give the room another length: its size, and by how much what stays where it
  *  is moves in the room's measure. First of all that is written, so whoever
  *  hears of the rest measures it in the new room. */

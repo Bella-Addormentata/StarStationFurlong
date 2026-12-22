@@ -423,7 +423,7 @@ import { createGateLink, installGateLink } from "./gateLink";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
 import {
-  bindFloorPlan, roomPlanArrived, subscribeFloorPlan, readRoomDims, writeRoomDims, endCupolaWalls, roomHalfExtents, type RoomDims,
+  bindFloorPlan, roomPlanArrived, subscribeFloorPlan, readRoomDims, writeRoomDims, endCupolaWalls, lateralBefore, roomHalfExtents, type RoomDims,
 } from "./floorPlanDoc";
 import { physicalDoorPoseOrNull } from "./doorLayout";
 import {
@@ -3644,6 +3644,7 @@ async function joinRoomAtEpoch(
     // the exterior (a slid door carries its vestibule and dock port along).
     subscribeFloorPlan(() => {
       queueCupolaSettle();
+      world?.reconcileDoorPlacements(); // first: the rest reads where the doors are
       // 🔭 A resize or a cupola set / cleared changes what the atlas maps
       // draw of this module (issue 219): harvest it then, not on every door
       // slide the floor plan also carries.
@@ -3653,7 +3654,6 @@ async function joinRoomAtEpoch(
         harvestStationAtlas();
         world?.refreshFpNeighbourShells();
       }
-      world?.reconcileDoorPlacements();
       world?.reconcileRoomShape(); // 📐 resized, or 🔭 a cupola set / cleared
       multiScaleZoom?.roomResized();
       roomEdit.onFloorPlanChanged(); // …and an open edit session's 🔭 label
@@ -5366,6 +5366,9 @@ async function transitTo(
   const depLateral = depPose
     ? depPose.tangent === "x" ? depPose.x : depPose.z
     : undefined;
+  const depPlace = depWall && depLateral !== undefined
+    ? { lateral: depLateral, was: lateralBefore(depWall, depLateral) }
+    : undefined;
   const depGeometry = depState?.segments?.length
     ? {
         segments: depState.segments,
@@ -5454,7 +5457,7 @@ async function transitTo(
         depWall,
         depFarWall,
         depFarLateral,
-        depLateral,
+        depPlace,
         depGeometry?.segments,
       ),
     fail: () => world.failAdapterTransit(departureDoorId),
@@ -5486,7 +5489,7 @@ async function transitTo(
     depWall,
     depFarWall,
     depFarLateral,
-    depLateral,
+    depPlace,
     arrivalInfo,
   )?.id;
   if (!arrivalDoorId) return;

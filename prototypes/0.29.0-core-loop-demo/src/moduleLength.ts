@@ -26,6 +26,7 @@ import { ROT_WALL, isExteriorItem } from './hull';
 import { lengthOf } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
+import { movedBy, movedSpot } from './roomShift';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
 
 type Spot = { x: number; z: number };
@@ -54,12 +55,6 @@ export interface ChangedRoom {
 const facing = (end: DoorWall): { axis: 'x' | 'z'; out: 1 | -1 } => ({ axis: end[0] === 'x' ? 'x' : 'z', out: end[1] === '+' ? 1 : -1 });
 
 const along = (axis: 'x' | 'z', by: number): Spot => (axis === 'x' ? { x: by, z: 0 } : { x: 0, z: by });
-
-/** A coordinate moved by whole metres, without the last digits of a sum (and
- *  without a minus on zero). */
-export const movedBy = (v: number, by: number): number => Math.round((v + by) * 1e6) / 1e6 || 0;
-
-const movedSpot = (at: Spot, by: Spot): Spot => ({ x: movedBy(at.x, by.x), z: movedBy(at.z, by.z) });
 
 /** Where the module's middle comes to, seen from where it is now. */
 export function newMiddle(from: RoomDims, end: DoorWall, to: RoomDims): Spot {
@@ -99,7 +94,7 @@ const mapped = <T>(of: ReadonlyMap<string, T>, as: (v: T, id: string) => T): Map
 /** The room when its module, with the cap off at `end`, has the size `to`. */
 export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): ChangedRoom {
   const middle = newMiddle(room.dims, end, to);
-  const shift = movedSpot({ x: -middle.x, z: -middle.z }, { x: 0, z: 0 });
+  const shift = movedSpot({ x: 0, z: 0 }, { x: -middle.x, z: -middle.z });
   const by = shift.x + shift.z; // along the module: one of them is 0
   const withCap = new Set([...room.furniture].filter(([id, f]) => onCap(id, f, end, room.dims)).map(([id]) => id));
   const half = moduleHalves(to);
@@ -111,7 +106,7 @@ export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): Chang
     room: {
       dims: to,
       cupolas: room.cupolas,
-      furniture: mapped(room.furniture, (f, id) => ({ ...f, ...movedSpot(f, withCap.has(id) ? middle : shift) })),
+      furniture: mapped(room.furniture, (f, id) => movedSpot(f, withCap.has(id) ? middle : shift)),
       // A door on an end wall goes with its wall, and stays where it is on it.
       doors: mapped(room.doors, (d) => (d.wall[0] === end[0] ? d : { ...d, lateral: movedBy(d.lateral, by) })),
       windows: mapped(room.windows, (w) => ({ ...w, along: movedBy(w.along, by) })),

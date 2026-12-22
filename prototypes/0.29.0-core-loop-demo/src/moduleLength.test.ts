@@ -8,7 +8,7 @@ import { moduleHalves } from './doorMatch';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
 import type { FurnitureKind, Rot } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
-import { inTheWay, movedBy, newMiddle, withLength, type RoomLayout } from './moduleLength';
+import { inTheWay, newMiddle, withLength, type RoomLayout } from './moduleLength';
 import { endWallsOf, lengthOf, lengthened } from './moduleSize';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
 
@@ -109,7 +109,7 @@ describe('where everything comes to', () => {
           expect(after.furniture.get('cap')![axis]).toBe(out * (half(to) - 0.5));
           expect(after.furniture.get('far')![axis]).toBe(-out * (half(to) - 0.5));
           // The module's middle, from where it was: half of what it grew.
-          expect(newMiddle(dims, end, to)[axis]).toBe(movedBy(0, out * rings * 3));
+          expect(newMiddle(dims, end, to)[axis]).toBe(out * rings * 3 || 0);
           expect(moduleHalves(to)).toEqual({ halfX: to.cols * 3, halfZ: to.rows * 3 });
         }
       }

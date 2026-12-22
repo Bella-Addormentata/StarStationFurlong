@@ -130,7 +130,8 @@ import {
   reapOrphanPairings,
   type DoorRecord,
 } from "./doorsDoc";
-import { roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls } from "./floorPlanDoc";
+import { lateralBefore, roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls, takeRoomShift } from "./floorPlanDoc";
+import { movedSpot } from "./roomShift";
 import { cupolaFloorOutline, floorGridLines } from "./cupola";
 import { reposeDoorTargets } from "./doors";
 import { roomIdFromSeed, atlasLayout, moduleOnDoor, readAtlas, isDismantled, tubeAnchor } from "./stationAtlas";
@@ -1865,6 +1866,7 @@ export class World {
    * rebuild re-reads collectWindowOpenings so holes + glass follow the doc.
    */
   private reconcileWindowLayout(): void {
+    this.followRoomShift();
     if (!OCTAGON_HULL || !this.octagonHull) return;
     // Rebuilds hull holes + glass, the click-boxes, AND a live edit session's
     // window raycast index (addOctagonHull does all three).
@@ -1877,12 +1879,63 @@ export class World {
   }
 
   /**
+   * 📐 This module was made longer or shorter at one end: the room is measured
+   * from another middle, and nothing in it has moved for that. All that is on
+   * the screen takes its new numbers at once, so nobody is put off a seat or
+   * a computer. Whichever listener hears of the change first comes here, and
+   * the rest finds the work done. The pieces that went with the end cap are
+   * then somewhere else than the layout says, and move like any others.
+   */
+  public followRoomShift(): void {
+    const by = takeRoomShift();
+    if (!by) return;
+    const editing = roomEdit.isEditModeActive();
+    if (editing) roomEdit.forceExit(); // puts down what is carried, where it was
+    for (const item of FURNITURE) {
+      item.pos = movedSpot(item.pos, by);
+      this.placeFurniture(item);
+    }
+    this.player.shiftBy(by);
+    deviceFocus.shiftBy(by);
+    for (const avatar of this.remotePlayers.values()) {
+      avatar.targetX += by.x;
+      avatar.targetZ += by.z;
+      avatar.rig.masterGroup.position.x += by.x;
+      avatar.rig.masterGroup.position.z += by.z;
+    }
+    if (editing) roomEdit.enter(this);
+  }
+
+  /** Put the picture of a placed piece where the piece is. */
+  private placeFurniture(item: FurnitureItem): void {
+    // Records can't carry hand-authored footprintOverrides: a piece has its
+    // authored obstacle at its exact authored pose and the derived one
+    // anywhere else (as in commitCarry), on every client alike.
+    const authored = item.mountParent === undefined ? authoredFootprint(item.id, item.pos.x, item.pos.z, item.rot) : undefined;
+    if (authored) item.footprintOverride = authored;
+    else delete item.footprintOverride;
+    const group = this.furnitureGroups.get(item.id);
+    if (group) {
+      group.position.set(item.pos.x, 0, item.pos.z);
+      group.rotation.y = furnitureVisualYaw(item);
+    }
+    // 🕹️ A moved cabinet keeps its screen; its new spot sets how often
+    // watchers repaint it.
+    const arcade = this.arcadeCabinetVisuals.get(item.id);
+    if (arcade) {
+      registerArcadeVisual(item.id, arcade, { ...item.pos });
+      registerNativeArcadeVisual(item.id, arcade, { ...item.pos });
+    }
+  }
+
+  /**
    * 📐 Follow the room's shape: this module was made longer or shorter, a
    * module of another size was walked into, or the owner set or cleared a
    * 🔭 cupola (here or on another client). Called on every floorPlan change,
    * so it bails when the shape is unchanged.
    */
   public reconcileRoomShape(): void {
+    this.followRoomShift();
     const sig = this.shapeSignature();
     if (sig === this.shapeSig) return;
     this.shapeSig = sig;
@@ -2317,6 +2370,7 @@ export class World {
    * bit-identical legacy behavior.
    */
   public reconcileDoorPlacements(): void {
+    this.followRoomShift();
     // 🚪 #18: re-push the records FIRST — the read boundary folds any LEGACY
     // slide residue into them, and this method is what a floorPlan change
     // (an old peer still writing `door:` keys, or a room resize) fires. The
@@ -2484,6 +2538,7 @@ export class World {
    * all popped into being at once. Now every room presents its true default.
    */
   public reconcileDoorLayout(records: Map<string, DoorLayoutRecord>): void {
+    this.followRoomShift();
     if (!this.dockingSystem) return; // docking ports not built yet
     // 🚪 Empty means one of TWO things now, and the marker tells them apart:
     // an un-migrated room (fall back to the four defaults) versus a room that
@@ -3512,6 +3567,7 @@ export class World {
   }
 
   public reconcileFurniture(records: Map<string, FurnitureRecord>): void {
+    this.followRoomShift();
     if (records.size === 0) return; // unseeded — keep local defaults
     if (this.furnitureGroups.size === 0) return; // platform not built yet
 
@@ -3569,28 +3625,9 @@ export class World {
         this.evictAndDefocusForItem(id);
         existing.pos = { x: rec.x, z: rec.z };
         existing.rot = rec.rot;
-        // A moved item sheds its hand-authored obstacle override (matches
-        // commitCarry) — the derived footprint is now the honest obstacle.
-        // Moved BACK to the exact authored pose, it takes the authored box
-        // again (keeps every client's grid identical for default layouts).
-        const authored = authoredFootprint(id, rec.x, rec.z, rec.rot);
-        if (authored && rec.mountParent === undefined) {
-          existing.footprintOverride = authored;
-        } else if (existing.footprintOverride !== undefined) {
-          delete existing.footprintOverride;
-        }
-        const group = this.furnitureGroups.get(id);
-        if (group) {
-          group.position.set(rec.x, 0, rec.z);
-          group.rotation.y = furnitureVisualYaw(existing);
-        }
-        // 🕹️ A moved cabinet keeps its screen; its new spot sets how often
-        // watchers repaint it.
-        const arcade = this.arcadeCabinetVisuals.get(id);
-        if (arcade) {
-          registerArcadeVisual(id, arcade, { x: rec.x, z: rec.z });
-          registerNativeArcadeVisual(id, arcade, { x: rec.x, z: rec.z });
-        }
+        if (rec.mountParent === undefined) delete existing.mountParent;
+        else existing.mountParent = rec.mountParent;
+        this.placeFurniture(existing);
         changedIds.add(id);
       }
     }
@@ -6024,8 +6061,9 @@ export class World {
     farWall?: DoorWall,
     farLateral?: number,
     // 🧭 …and the departure door's own lateral, so a back record's counterpart
-    // description can be matched against the door we actually left through.
-    departureLateral?: number,
+    // description can be matched against the door we actually left through
+    // (↔️ and where it was before its module was made longer or shorter).
+    departurePlace?: { lateral: number; was: number },
     // Set to the chooser's conflict flag when given: the pick is another
     // connection's door, so the caller must not record a repair onto it.
     out?: { conflict: boolean },
@@ -6037,10 +6075,13 @@ export class World {
       const pose = physicalDoorPoseOrNull(d.id);
       const rec = records.get(d.id);
       const paired = rec?.paired && rec.connectedRoomAddress ? rec : null;
+      const wall = pose?.wall ?? this.wallOfDoor(d.id);
+      const lateral = pose ? (pose.tangent === "x" ? pose.x : pose.z) : 0;
       return {
         id: d.id,
-        wall: pose?.wall ?? this.wallOfDoor(d.id),
-        lateral: pose ? (pose.tangent === "x" ? pose.x : pose.z) : 0,
+        wall,
+        lateral,
+        was: lateralBefore(wall, lateral),
         enabled: d.enabled,
         cardinal: isCardinalDoorId(d.id),
         pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : held.get(d.id)?.roomId ?? null,
@@ -6052,7 +6093,8 @@ export class World {
     const pick = chooseArrivalDoor(doors, {
       departureDoorId,
       departureWall: depWall,
-      departureLateral,
+      departureLateral: departurePlace?.lateral,
+      departureWas: departurePlace?.was,
       fromRoomId,
       farDoor,
       farWall,
@@ -6081,7 +6123,7 @@ export class World {
     departureWall?: DoorWall,
     farWall?: DoorWall,
     farLateral?: number,
-    departureLateral?: number,
+    departurePlace?: { lateral: number; was: number },
     departureSegments?: readonly ConnectorSegment[],
   ): void {
     this.endTransitVestibule();
@@ -6101,7 +6143,7 @@ export class World {
       departureWall,
       farWall,
       farLateral,
-      departureLateral,
+      departurePlace,
     );
     if (!arrival) {
       // Doorless arrival room: nothing to walk in through. Unreachable while

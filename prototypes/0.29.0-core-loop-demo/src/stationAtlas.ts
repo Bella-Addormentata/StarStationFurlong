@@ -1500,17 +1500,12 @@ export interface FarEnd {
   farHalf: number | undefined;
 }
 
-/**
- * 🧭 The far end of a door of `ownerId`'s, by its record: never guessed from
- * the far door's id. The far room's own word on the door that leads back here
- * comes first: the record keeps a copy from when it was written, and a module
- * made longer or shorter since has that door elsewhere along its wall.
- */
-export function farEndOf(
+/** 🧭 The door a record of `ownerId`'s leads to, as the room there has it. */
+function farDoorListed(
   atlas: Readonly<Record<string, AtlasEntry>>,
   ownerId: string,
-  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor' | 'farWall' | 'farLateral' | 'farDims'>,
-): FarEnd {
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor'>,
+): AtlasDoor | undefined {
   // 🔗 farDoor inference (owner's octagon-render fix, 2026-07-19): a
   // record written by a manual INITIATE (far-door dropdown left empty)
   // carries NO farDoor — the pose then falls back to rotY = heading,
@@ -1518,10 +1513,35 @@ export function farEndOf(
   // seven 18.6 m hops and one 78 m chasm, the scattered-boxes render).
   // But the FAR room's own record pointing back at us NAMES the door —
   // infer it from the graph before composing the hop.
-  const far = ownValue(atlas, door.targetRoomId);
-  const farDoorId = door.farDoor ?? Object.entries(far?.doors ?? {}).find(([, r]) => r?.targetRoomId === ownerId)?.[0];
-  const known = farDoorId ? ownValue(far?.doors, farDoorId) : undefined;
-  const own = known?.wall && known.targetRoomId === ownerId ? known : undefined;
+  const doors = ownValue(atlas, door.targetRoomId)?.doors ?? {};
+  const id = door.farDoor ?? Object.entries(doors).find(([, r]) => r?.targetRoomId === ownerId)?.[0];
+  return id ? ownValue(doors, id) : undefined;
+}
+
+/** 🧭 The same, if it leads back and the room there says where it is. That is
+ *  the word that counts: `ownerId`'s record keeps a copy from when it was
+ *  written, and a module made longer or shorter since has the door elsewhere
+ *  along its wall. */
+export function farDoorBack(
+  atlas: Readonly<Record<string, AtlasEntry>>,
+  ownerId: string,
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor'>,
+): (AtlasDoor & { wall: DoorWall }) | undefined {
+  const known = farDoorListed(atlas, ownerId, door);
+  return known?.wall && known.targetRoomId === ownerId ? { ...known, wall: known.wall } : undefined;
+}
+
+/**
+ * 🧭 The far end of a door of `ownerId`'s: by the word of the room there, else
+ * by the record, never guessed from the far door's id.
+ */
+export function farEndOf(
+  atlas: Readonly<Record<string, AtlasEntry>>,
+  ownerId: string,
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor' | 'farWall' | 'farLateral' | 'farDims'>,
+): FarEnd {
+  const known = farDoorListed(atlas, ownerId, door);
+  const own = farDoorBack(atlas, ownerId, door);
   const farWall = own?.wall ?? door.farWall ?? known?.wall ?? null;
   // An id listed on ANOTHER wall is a guess (docking.ts farDoorTakenBy), not
   // this door: its place along its own wall says nothing here.
@@ -1941,8 +1961,10 @@ export function joinedDoorsOf(atlas: Readonly<Record<string, AtlasEntry>>, roomI
     if (wall) at.set(`${wall} ${lateral.toFixed(1)}`, { wall, lateral });
   };
   for (const door of Object.values(ownValue(atlas, roomId)?.doors ?? {})) if (door) add(door.wall, door.lateral);
-  for (const entry of Object.values(atlas)) {
-    for (const door of Object.values(entry.doors ?? {})) if (door?.targetRoomId === roomId) add(door.farWall, door.farLateral);
+  for (const [id, entry] of Object.entries(atlas)) {
+    for (const door of Object.values(entry.doors ?? {})) {
+      if (door?.targetRoomId === roomId && !farDoorBack(atlas, id, door)) add(door.farWall, door.farLateral);
+    }
   }
   return [...at.values()];
 }

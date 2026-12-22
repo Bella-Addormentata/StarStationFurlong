@@ -70,6 +70,7 @@ import type { WorkoutPose } from "./voxelCharacter";
 import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, findPath, worldToCol, worldToRow } from "./pathfinding";
 import { roomWalkBounds, clampToRoomWalk } from "./floorPlanDoc";
+import { movedDevice, movedSeat, movedSpot, type RoomShift } from "./roomShift";
 import { OBSTACLES, PLAYER_R, resolveObstacles } from "./obstacles";
 import {
   VAT_HOLD_ALONG,
@@ -1028,6 +1029,38 @@ export class Player {
       p.z = onFloor.z;
     }
     this.onObstaclesChanged();
+  }
+
+  /**
+   * 📐 The room is measured from another middle now (World.followRoomShift):
+   * every place this player has in mind moves along, so that sitting, a walk
+   * to a device or through a tube, or a dive goes on as if nothing happened.
+   * The door of a walk-through moves in place (doors.ts).
+   */
+  public shiftBy(by: RoomShift): void {
+    const spot = <T extends { x: number; z: number }>(at: T): T => movedSpot(at, by);
+    this.mesh.position.x += by.x;
+    this.mesh.position.z += by.z;
+    this.reticle?.shiftBy(by);
+    this.waypointPath = this.waypointPath.map(spot);
+    this.adapterOutPath = this.adapterOutPath.map(spot);
+    this.vestibuleTrail = this.vestibuleTrail.map(spot);
+    this.vatCentre = spot(this.vatCentre);
+    this.fineLastPos = spot(this.fineLastPos);
+    for (const key of ["sitSlideFrom", "diveFrom", "climbFrom"] as const) {
+      const at = this[key];
+      if (at) this[key] = spot(at);
+    }
+    for (const key of ["climbTo", "pendingDest", "adapterOutTarget"] as const) {
+      const at = this[key];
+      if (at) this[key] = spot(at);
+    }
+    for (const key of ["sitTarget", "pendingSeat"] as const) {
+      const seat = this[key];
+      if (seat) this[key] = movedSeat(seat, by);
+    }
+    if (this.deviceTarget) this.deviceTarget = movedDevice(this.deviceTarget, by);
+    if (this.pendingDevice) this.pendingDevice.device = movedDevice(this.pendingDevice.device, by);
   }
 
   /** Returns the player's current world-space position. */

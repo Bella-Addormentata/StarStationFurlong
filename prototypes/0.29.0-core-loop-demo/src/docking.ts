@@ -144,7 +144,7 @@ import {
 import { narrowAxisFor } from "./hullSection";
 import type { CupolaWall } from "./cupola";
 import {
-  readAtlas, atlasLayout, dimsBehind, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
+  readAtlas, atlasLayout, dimsBehind, farDoorBack, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
   steppedGateNumberHere, type PlacedModule,
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
@@ -4527,7 +4527,8 @@ export class DoorDockingPortSystem {
     >();
     for (const [otherId, entry] of Object.entries(atlas)) {
       for (const od of Object.values(entry?.doors ?? {})) {
-        if (!od?.targetRoomId) continue;
+        // What the far room says itself of the door is read below.
+        if (!od?.targetRoomId || farDoorBack(atlas, otherId, od)) continue;
         let list = claimsByRoom.get(od.targetRoomId);
         if (!list) claimsByRoom.set(od.targetRoomId, (list = []));
         list.push({ id: od.farDoor, wall: od.farWall, lateral: od.farLateral, from: otherId });
@@ -5406,8 +5407,9 @@ export class DoorDockingPortSystem {
    * places a claim can live: the far room's own record for that door id; a
    * paired door of the far room within MIN_DOOR_GAP of the aimed wall +
    * lateral (a hypothetical's compass id names no real door, its geometry
-   * does); and any OTHER room's record whose far end is that door. "auto"
-   * (no id, no wall) cannot be checked here — the arrival enforces it.
+   * does); and any OTHER room's record whose far end is that door, unless the
+   * far room has its own record of that connection. "auto" (no id, no wall)
+   * cannot be checked here — the arrival enforces it.
    */
   private farDoorTakenBy(
     farRoomId: string,
@@ -5439,7 +5441,7 @@ export class DoorDockingPortSystem {
     for (const [otherId, entry] of Object.entries(atlas)) {
       if (otherId === farRoomId) continue;
       for (const [odid, od] of Object.entries(entry?.doors ?? {})) {
-        if (!od || od.targetRoomId !== farRoomId) continue;
+        if (!od || od.targetRoomId !== farRoomId || farDoorBack(atlas, otherId, od)) continue;
         const taken = farWall
           ? nearOnWall(od.farWall, od.farLateral)
           : !!farDoor && od.farDoor === farDoor;
