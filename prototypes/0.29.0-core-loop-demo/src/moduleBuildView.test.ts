@@ -59,6 +59,20 @@ describe('a module being built, as drawn', () => {
     expect(armsAt(view)).toBe(0);
   });
 
+  it('puts the arcs out when nothing is in hand', () => {
+    const view = new ModuleBuildView('x-', 0);
+    const arcs = () => {
+      let lit = 0;
+      view.group.traverse((o) => { if (o instanceof THREE.Sprite && o.visible) lit++; });
+      return lit;
+    };
+    for (let i = 0; i < 60 && arcs() === 0; i++) view.update(0.05, 1.5, 3, true);
+    expect(arcs()).toBeGreaterThan(0);
+    // The step is finished at once (DEV menu), and the next has no materials.
+    view.update(0.05, 2, 3, false);
+    expect([armsAt(view), arcs()]).toEqual([3, 0]);
+  });
+
   it('is never in the way of the pointer', () => {
     const view = new ModuleBuildView('y+', 0);
     view.update(0.1, 3.5, 4, true);
