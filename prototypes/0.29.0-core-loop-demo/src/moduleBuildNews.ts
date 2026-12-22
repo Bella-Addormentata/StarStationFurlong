@@ -3,8 +3,9 @@
  * (moduleBuild.ts): a few numbers its room keeps in the station atlas, from
  * which the BUILD app on a computer desk anywhere on the station works out
  * how far it is by now (moduleBuild.ts readNews). A crew works at a steady
- * pace until the work or its materials run out, so the numbers change only
- * when the crew or the materials do, and hold with nobody in the room.
+ * pace until the work or its materials run out, then goes on to the next
+ * build in line, so the numbers change only when the crew or the materials
+ * do, and hold with nobody in the room.
  *
  * Pure: pinned by moduleBuildNews.test.ts. The numbers are peer-written, like
  * all of the atlas: cleanNews lets through what makes sense.

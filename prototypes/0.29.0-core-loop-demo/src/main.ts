@@ -327,7 +327,7 @@ import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
-import { bindModuleBuildDoc, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds } from "./moduleBuildDoc";
+import { bindModuleBuildDoc, builtModules, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
 import { chipDotsHtml } from "./chipDisplay";
@@ -2563,9 +2563,7 @@ function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     tendModuleBuilds();
-    for (const build of readRoomBuilds().builds) {
-      if (build.state === "built") world?.dockingSystem?.joinBuiltModule(build.record);
-    }
+    for (const build of builtModules()) world?.dockingSystem?.joinBuiltModule(build);
   } catch (err) {
     console.warn("[build] tending the builds failed:", err);
   }

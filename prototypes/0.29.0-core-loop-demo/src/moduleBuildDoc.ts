@@ -200,6 +200,13 @@ export function readRoomBuilds(now = Date.now()): RoomBuilds {
   return readIn(ensureMap(), now);
 }
 
+/** The builds whose modules are done, to be joined to their doors. None from
+ *  a read that stopped short: what it missed may say otherwise. */
+export function builtModules(now = Date.now()): ModuleBuildRecord[] {
+  const { builds, partial } = readRoomBuilds(now);
+  return partial ? [] : builds.filter((b) => b.state === 'built').map((b) => b.record);
+}
+
 /** The open build at one of this room's doors, or null. */
 export function buildAtDoor(doorId: string, now = Date.now()): ModuleBuild | null {
   return readRoomBuilds(now).builds.find((b) => b.record.doorId === doorId) ?? null;
@@ -232,6 +239,20 @@ function canGoOn(job: DisassemblyJobRecord, work: Map<string, DisassemblyWork>, 
   return jobLaborMs(job) - workedMs(jobFromWork(job, work.values(), robots), now) > 0.5;
 }
 
+/** Two players who each start a build before hearing of the other's put the
+ *  same robots on both. A robot is on the oldest of them, and a younger one
+ *  counts its hours only up to when it began there: its records on those,
+ *  so stopped. */
+function workedTwice(index: BuildIndex, robots: ReadonlySet<string>): DisassemblyWork[] {
+  const since = new Map<string, number>();
+  return index.builds.flatMap((b) => [...laborOn(index, b).values()].flatMap((w) => {
+    if (!w.working || !robots.has(w.dockId)) return [];
+    const older = since.get(w.dockId);
+    since.set(w.dockId, Math.min(older ?? w.asOf, w.asOf));
+    return older === undefined ? [] : [stopWork(w, older)];
+  }));
+}
+
 /**
  * Settle the builds as of `now` and put the robots where they can get on,
  * inside the caller's transaction. Oldest build first:
@@ -240,18 +261,19 @@ function canGoOn(job: DisassemblyJobRecord, work: Map<string, DisassemblyWork>, 
  *  - the first build with something left to do gets every robot. One that
  *    came free of an older build starts from that moment, others from `now`;
  *  - robots still on a later one leave it, credited to `now`.
- * Every client reading the same records settles them alike.
+ * Every client reading the same records settles them alike. `robots`: the
+ * room's construction robots, or those it had until a change just made.
  */
-function tendIn(map: Y.Map<unknown>, now: number): void {
-  const doc = map.doc;
-  if (!doc) return;
-  const index = indexBuilds(map);
+function tendIn(map: Y.Map<unknown>, robots: ReadonlySet<string>, now: number): void {
+  let index = indexBuilds(map);
   if (index.partial) return;
   for (const b of index.dead) map.delete(buildKey(b.roomId));
   for (const w of index.labor) {
     if (!index.builds.some((b) => b.roomId === w.roomId && b.startedAt === w.startedAt)) map.delete(laborKey(w.roomId, w.dockId));
   }
-  const robots = robotsWorkingOn(doc, 'build');
+  const twice = workedTwice(index, robots);
+  for (const w of twice) map.set(laborKey(w.roomId, w.dockId), w);
+  if (twice.length > 0) index = indexBuilds(map);
   const shares = shareOut(index.stock, index.builds);
   const freeAt = new Map<string, number>();
   let taken = false;
@@ -319,7 +341,7 @@ function needsTending(map: Y.Map<unknown>, now: number): boolean {
 export function tendModuleBuilds(now = Date.now()): boolean {
   const map = ensureMap();
   if (!needsTending(map, now)) return false;
-  boundDoc!.transact(() => tendIn(map, now));
+  boundDoc!.transact(() => tendIn(map, robotsWorkingOn(boundDoc!, 'build'), now));
   return true;
 }
 
@@ -328,15 +350,18 @@ export function tendModuleBuilds(now = Date.now()): boolean {
 function change(now: number, write: (map: Y.Map<unknown>, index: BuildIndex) => void): void {
   const map = ensureMap();
   boundDoc!.transact(() => {
-    tendIn(map, now);
+    const robots = robotsWorkingOn(boundDoc!, 'build');
+    tendIn(map, robots, now);
     write(map, indexBuilds(map));
-    tendIn(map, now);
+    tendIn(map, robots, now);
   });
 }
 
-/** Robots set to building, or taken off it, by a write made here: one that
- *  leaves is credited to now if its dock still stands (one removed first was
- *  not at work any more), and one that joins starts afresh. */
+/** Robots set to building, or taken off it, by a write made here. The builds
+ *  are settled for the robots there were until now, which may have gone from
+ *  one to the next since anyone looked. Then one that leaves is credited to
+ *  now if its dock still stands (one removed first was not at work any
+ *  more), and one that joins starts afresh. */
 function robotsChangedIn(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): void {
   const doc = map.doc;
   if (!doc || map.size === 0) return;
@@ -352,27 +377,16 @@ function robotsChangedIn(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): void
   });
   if (left.length === 0 && joined.length === 0) return;
   doc.transact(() => {
-    const index = indexBuilds(map);
-    if (!index.partial) {
-      const shares = shareOut(index.stock, index.builds);
-      const before = new Set([...robotsWorkingOn(doc, 'build')].filter((d) => !joined.includes(d)).concat(left));
-      for (const b of index.builds) {
-        const work = laborOn(index, b);
-        const job = laborJob(b, reachOf(b.steps, shares.get(b.roomId) ?? noMaterials()).hours);
-        const due = jobDueAt(jobFromWork(job, work.values(), before));
-        for (const dockId of left) {
-          const w = work.get(dockId);
-          if (!w?.working) continue;
-          const stopped = robotDockPlaced(doc, dockId) ? stopWork(w, due === null ? now : Math.min(now, due)) : { ...w, working: false };
-          map.set(laborKey(b.roomId, dockId), stopped);
-        }
-        for (const dockId of joined) {
-          const w = work.get(dockId);
-          if (w?.working) map.set(laborKey(b.roomId, dockId), { ...w, working: false });
-        }
-      }
+    const robots = robotsWorkingOn(doc, 'build');
+    const leaving = left.filter((d) => robotDockPlaced(doc, d));
+    tendIn(map, new Set([...robots, ...leaving].filter((d) => !joined.includes(d))), now);
+    const { labor, partial } = indexBuilds(map);
+    if (partial) return;
+    for (const w of labor) {
+      if (!w.working || !(left.includes(w.dockId) || joined.includes(w.dockId))) continue;
+      map.set(laborKey(w.roomId, w.dockId), leaving.includes(w.dockId) ? stopWork(w, now) : { ...w, working: false });
     }
-    tendIn(map, now);
+    tendIn(map, robots, now);
   });
 }
 

@@ -14,7 +14,7 @@
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { doorDisplayName } from './doorLayoutDoc';
-import { MATERIALS, billOf, buildStatusText, busyWith, percentDone, readNews, stepName, type ModuleBuild } from './moduleBuild';
+import { MATERIALS, billOf, buildStatusText, busyWith, movedOn, percentDone, readNews, stepName, type ModuleBuild } from './moduleBuild';
 import { readRoomBuilds, type RoomBuilds } from './moduleBuildDoc';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 import { atlasComponent, readAtlas, type AtlasEntry } from './stationAtlas';
@@ -89,7 +89,7 @@ export function rowsElsewhere(atlas: Record<string, AtlasEntry>, hereId: string,
     .filter((id) => id !== hereId && Object.prototype.hasOwnProperty.call(atlas, id))
     .map((id) => atlas[id])
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1))
-    .flatMap((entry) => (entry.builds ?? [])
+    .flatMap((entry) => movedOn(entry.builds ?? [], now)
       // Joined since that was written down.
       .filter((n) => entry.doors[n.doorId]?.targetRoomId !== n.roomId)
       .map((n) => {

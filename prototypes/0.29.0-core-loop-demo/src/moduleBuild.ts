@@ -355,10 +355,28 @@ export function workText(n: number, hours: number, toEnd: boolean): string {
   return toEnd ? `${robots}, about ${min} min to go.` : `${robots}. The materials last about ${min} min more.`;
 }
 
+/** All the labor hours of a build in the news. */
+const newsHours = (n: BuildNews): number => n.steps.reduce((t, h) => t + h, 0);
+
+/** The news of all a room's builds, oldest first, with its robots where they
+ *  are by `now`: once they can get no further on one build they go on to the
+ *  next in line, whether anyone is there or not (moduleBuildDoc.ts tendIn). */
+export function movedOn(news: readonly BuildNews[], now: number): BuildNews[] {
+  let free: Pick<BuildNews, 'crew' | 'asOf'> | null = null;
+  return news.map((n) => {
+    const left = Math.max(0, Math.min(newsHours(n), n.reach) - n.done);
+    const on = n.crew === 0 && free && left > NEAR_HOURS ? { ...n, crew: free.crew, asOf: Math.max(free.asOf, n.asOf) } : n;
+    if (on.crew === 0) return on;
+    const out = on.asOf + laborMsFor(left) / on.crew;
+    free = out <= now ? { crew: on.crew, asOf: out } : null;
+    return on;
+  });
+}
+
 /** Where a build at another module is by `now`, going by the news of it from
- *  `room`, and a line on it. */
+ *  `room` (movedOn), and a line on it. */
 export function readNews(n: BuildNews, room: string, now: number): { progress: BuildProgress; percent: number; stalled: boolean; status: string } {
-  const total = n.steps.reduce((t, h) => t + h, 0);
+  const total = newsHours(n);
   const reach = Math.min(total, n.reach);
   const hours = Math.min(reach, n.done + (n.crew * Math.max(0, now - n.asOf)) / laborMsFor(1));
   const progress = progressAt(n.steps.map((h) => ({ hours: h })), hours);

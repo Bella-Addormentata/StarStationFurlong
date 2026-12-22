@@ -45,6 +45,14 @@ describe('BUILD on the computer desk', () => {
     expect(rowsElsewhere(atlas, 'elsewhere', 0)).toEqual([]);
   });
 
+  it('has the robots there go on to the next in line', () => {
+    const next = { ...news('module-y', 'Gym', 's'), done: 0, crew: 0 };
+    const atlas = { hub: entry('hub', 'Hub', { n: 'docks' }), docks: entry('docks', 'Docks', { s: 'hub' }, [news('module-x', 'Lab', 'w'), next]) };
+    const rows = (min: number) => rowsElsewhere(atlas, 'hub', min * 60_000).map((r) => [r.name, r.percent, r.stalled]);
+    expect(rows(24)).toEqual([['Lab', 75, false], ['Gym', 0, true]]);
+    expect(rows(48)).toEqual([['Lab', 100, false], ['Gym', 25, false]]);
+  });
+
   it('says what the module has to build with', () => {
     expect(stockOf({ robots: ['a', 'b'], stock: { ...noMaterials(), beam: 8 } }))
       .toEqual(['2 CONSTRUCTION ROBOTS', 'STEEL BEAMS 8', 'HULL PLATES 0', 'INSULATION BLANKETS 0', 'COPPER PIPES 0']);
