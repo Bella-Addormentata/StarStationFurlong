@@ -1622,12 +1622,12 @@ export class World {
 
   /**
    * 🏙️ Drive the neighbour shells for the view (owner request). Out a
-   * first-person window: every module the atlas knows, translucent, with the
-   * tubes between them. In the iso room view: only the ADJACENT modules
-   * (hops 1), solid when they sit behind or beside the room, faded away when
-   * they stand between the camera and the room, except while the room-entry
-   * reveal holds everything solid. Hidden in the exterior views (which draw
-   * their own), during the morph and in hull edit.
+   * first-person window: every module the atlas knows, translucent unless
+   * robots built it, with the tubes between them. In the iso room view: only
+   * the ADJACENT modules (hops 1), solid when they sit behind or beside the
+   * room, faded away when they stand between the camera and the room, except
+   * while the room-entry reveal holds everything solid. Hidden in the
+   * exterior views (which draw their own), during the morph and in hull edit.
    */
   private updateNeighbourShells(
     deltaTime: number,
