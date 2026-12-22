@@ -94,6 +94,7 @@ use n0_mainline::{Dht, Id, MutableItem, SigningKey};
 #[cfg(test)]
 use n0_mainline::DhtBuilder;
 
+use crate::dht_note::{read_versions, NoteRead};
 use crate::SharedHub;
 
 /// A knock point lives for one hour of the clock: the knocker announces at the
@@ -784,33 +785,10 @@ impl KnockDht {
         self.dht.announce_peer(id, Some(port)).await.map(|_| ()).map_err(|e| e.to_string())
     }
 
-    /// Every version of the note signed by `public` that the DHT handed over
-    /// within `within` ([`NOTE_VERSIONS_MAX`] at most, the newest kept), and
-    /// whether the read got to its end by then. `None` only when the DHT
-    /// client has stopped. As with a lookup, what came early is kept when the
-    /// tail is slow.
+    /// What the DHT holds of the note signed by `public`
+    /// ([`crate::dht_note::read_versions`]).
     async fn read_note(&self, public: &[u8; 32], within: Duration) -> Option<NoteRead> {
-        let deadline = tokio::time::Instant::now() + within;
-        let mut answers = match tokio::time::timeout_at(deadline, self.dht.get_mutable(public, None, None)).await {
-            Ok(Ok(answers)) => answers,
-            Ok(Err(_)) => return None,
-            Err(_) => return Some(NoteRead { items: Vec::new(), complete: false }),
-        };
-        let mut items: Vec<MutableItem> = Vec::new();
-        let complete = loop {
-            match tokio::time::timeout_at(deadline, answers.next()).await {
-                Ok(Some(item)) => {
-                    if !items.iter().any(|kept| kept.seq() == item.seq() && kept.value() == item.value()) {
-                        items.push(item);
-                        items.sort_by_key(|kept| std::cmp::Reverse(kept.seq()));
-                        items.truncate(NOTE_VERSIONS_MAX);
-                    }
-                }
-                Ok(None) => break true,
-                Err(_) => break false,
-            }
-        };
-        Some(NoteRead { items, complete })
+        read_versions(&self.dht, public, within).await
     }
 
     /// Leave `mine`, this computer's public IPv6 addresses, in the note for
@@ -882,16 +860,6 @@ impl KnockDht {
             None => Err("other knocks crossed every write of the note; the next knock writes it".to_string()),
         }
     }
-}
-
-/// Versions of one note a read keeps at most.
-const NOTE_VERSIONS_MAX: usize = 16;
-
-/// What a read of a note found: the versions it saw, newest first, and
-/// whether the read got to its end in the time it had.
-pub(crate) struct NoteRead {
-    items: Vec<MutableItem>,
-    complete: bool,
 }
 
 /// The versions among `items` that `key` opens, as (version, entries).
