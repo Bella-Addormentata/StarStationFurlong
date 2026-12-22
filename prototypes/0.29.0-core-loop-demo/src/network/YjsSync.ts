@@ -105,6 +105,24 @@ function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
   });
 }
 
+type Deletes = ReturnType<typeof Y.createDeleteSetFromStructStore>;
+
+/** Does `held` delete all that `wanted` does? (`wanted` in clock order, as Yjs
+ *  builds it; the other is a peer's, in whatever order it came.) */
+function coversDeletes(held: Deletes, wanted: Deletes): boolean {
+  for (const [client, ranges] of wanted.clients) {
+    const has = [...(held.clients.get(client) ?? [])].sort((a, b) => a.clock - b.clock);
+    let i = 0;
+    for (const { clock, len } of ranges) {
+      for (let at = clock; at < clock + len; at = has[i].clock + has[i].len) {
+        while (i < has.length && has[i].clock + has[i].len <= at) i++;
+        if (i >= has.length || has[i].clock > at) return false;
+      }
+    }
+  }
+  return true;
+}
+
 export class YjsSync {
   readonly doc: Y.Doc;
   /**
@@ -257,6 +275,9 @@ export class YjsSync {
    * a SyncStep1 from its replica, and the writes went out first on the same
    * ordered stream (flush() runs before the probe is emitted, so signing
    * cannot reorder them) — they are in that reply iff the node applied them.
+   * A write that only deletes makes no struct, and one that found all as it
+   * wanted it made nothing at all: the node has those once its reply deletes
+   * all that this doc does (a SyncStep2 carries its whole delete set).
    * False on timeout — and the deadline covers the flush as well: a transport
    * whose write never completes must not hold the caller (a far session, and
    * with it that room's queue) past `timeoutMs`. Additive: no other path
@@ -267,6 +288,8 @@ export class YjsSync {
     const deadline = Date.now() + timeoutMs;
     if (!(await settlesWithin(this.flush(), timeoutMs))) return false;
     const me = this.doc.clientID;
+    const wrote = Y.getState(this.doc.store, me) > (Y.decodeStateVector(since).get(me) ?? 0);
+    const deleted = Y.createDeleteSetFromStructStore(this.doc.store);
     return new Promise<boolean>((resolve) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -280,7 +303,8 @@ export class YjsSync {
       const waiter = (update: Uint8Array) => {
         let mine = false;
         try {
-          mine = Y.decodeUpdate(update).structs.some((s) => s.id.client === me);
+          const { structs, ds } = Y.decodeUpdate(update);
+          mine = wrote ? structs.some((s) => s.id.client === me) : coversDeletes(ds, deleted);
         } catch {
           /* undecodable — not an ack */
         }

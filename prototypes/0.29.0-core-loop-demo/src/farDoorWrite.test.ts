@@ -1110,6 +1110,41 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
     await sync.stop();
   });
 
+  it('knows a write that only deletes, once the node has it', async () => {
+    const nodeDoc = stationDoc();
+    // More was deleted there before: another player's asks, come and gone.
+    const asks = nodeDoc.getMap('dockAsks');
+    for (const key of ['a', 'b', 'c']) asks.set(key, key);
+    asks.delete('b');
+    const sync = await connected(nodeDoc);
+    const since = Y.encodeStateVector(sync.doc);
+    sync.doc.getMap('dockAsks').delete('a');
+    expect(Y.encodeStateVector(sync.doc)).toEqual(since); // a delete makes no struct
+    expect(await sync.confirmOwnWrites(since, 2000)).toBe(true);
+    expect([...asks.keys()]).toEqual(['c']);
+    await sync.stop();
+  });
+
+  it('times out false while the node still has what was deleted', async () => {
+    const nodeDoc = stationDoc();
+    const sync = await connected(nodeDoc, { dropUpdates: true });
+    const since = Y.encodeStateVector(sync.doc);
+    sync.doc.getMap('doors').delete('d:bay');
+    expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+    expect(nodeDoc.getMap('doors').has('d:bay')).toBe(true);
+    await sync.stop();
+  });
+
+  it('answers at once where nothing had to be written, as long as the node does', async () => {
+    const wedge = { on: false };
+    const sync = await connected(stationDoc(), { wedge });
+    const since = Y.encodeStateVector(sync.doc);
+    expect(await sync.confirmOwnWrites(since, 2000)).toBe(true);
+    wedge.on = true;
+    expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+    void sync.stop();
+  });
+
   it('times out false even when the write itself never leaves (the deadline covers the flush)', async () => {
     const wedge = { on: false };
     const sync = await connected(stationDoc(), { wedge });
