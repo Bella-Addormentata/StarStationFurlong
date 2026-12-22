@@ -28,13 +28,13 @@ afterAll(() => vi.unstubAllGlobals());
 describe('the home on the clone vat\'s panel', () => {
   it('is this module, once the player picked it', () => {
     const { text, buttons } = panel({ here: true, picked: true }, true);
-    expect(text).toContain('This module is your home: START AT HOME on the loading screen brings you here.');
+    expect(text).toContain('This module is your home: START AT HOME on the loading screen brings you here, and so does BACK TO MY CLONE VAT on the SpacePhone.');
     expect(buttons).toEqual(['vat-spawn-toggle']);
   });
 
   it('is this module before they picked one, and says so: it follows them to their next one', () => {
     const { text, buttons } = panel({ here: true }, true);
-    expect(text).toContain('You have not picked a home yet. Until you do, START AT HOME on the loading screen brings you here');
+    expect(text).toContain('You have not picked a home yet. Until you do, START AT HOME on the loading screen and BACK TO MY CLONE VAT on the SpacePhone bring you here');
     expect(text).not.toContain('This module is your home');
     expect(text).toContain('copy a backup');
     // The tank was picked before homes existed; this keeps the module.

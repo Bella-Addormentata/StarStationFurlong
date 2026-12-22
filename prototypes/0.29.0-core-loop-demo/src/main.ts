@@ -291,7 +291,7 @@ import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
 import { parseFlightPlan, planChatText, setPlanSharer, type FlightPlan } from "./flightPlan";
 import { holdPlanCardFocus, planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
-import { setPhoneDockHost } from "./phoneDock";
+import { isPhoneDocked, setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
 import { forgetMediaConsent, setNodeMediaOrigin, setOwnMediaOrigins } from "./tvConsent";
@@ -506,6 +506,8 @@ import {
 } from "./playerBackup";
 import { TITLE_BUTTON, TITLE_BUTTON_QUIET, mountTitleStart, type TitleStart } from "./titleStart";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
+import { RoomWait } from "./roomWait";
+import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
   refreshExteriorView,
   setExteriorOwnerCheck,
@@ -5373,6 +5375,7 @@ function makeThisHome(roomId: string, way: string | null): void {
   const live = activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;
   const name = givenName(roomId, String(live?.get("name") ?? ""));
   saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: way });
+  dropVatLook(); // the phone was after the home from before
   // …and the pass as this computer would hand it out now, when it is made: the
   // player chose the room, whether its own state is here yet or not.
   void mintBootstrapLink().then(({ link, boot }) => {
@@ -5532,11 +5535,7 @@ async function performRoomSwap(
   choreography: RoomSwapChoreography,
 ): Promise<RoomSwapResult> {
   if (transitInProgress) return "busy";
-  transitInProgress = true;
-  let endTransit: () => void = () => {};
-  transitEnds = new Promise<void>((resolve) => {
-    endTransit = resolve;
-  });
+  const endTransit = holdTransit();
   // Snapshot BEFORE leaving: leaveRoom keeps activeBootstrap as last-room
   // memory, but joinRoom(target) overwrites it — this is the way back.
   const originalBoot = activeBootstrap;
@@ -5686,9 +5685,22 @@ async function performRoomSwap(
     const failure = err instanceof Error ? err : new Error(String(err));
     return stranded ? new StrandedOfflineError(failure.message) : failure;
   } finally {
-    transitInProgress = false;
     endTransit();
   }
+}
+
+/** Take the transit latch (free: the caller has looked); the function that
+ *  comes back lets it go. */
+function holdTransit(): () => void {
+  transitInProgress = true;
+  let ended: () => void = () => {};
+  transitEnds = new Promise<void>((resolve) => {
+    ended = resolve;
+  });
+  return () => {
+    transitInProgress = false;
+    ended();
+  };
 }
 
 /** Resolves once no room swap is under way; at once when none is. */
@@ -6154,7 +6166,8 @@ async function transitTo(
  * adapter transit but with no door walk on either side: on arrival the
  * avatar is simply placed at the room's default spawn in MANUAL control (a
  * "beam-in"). On failure the original room is restored and the avatar stays
- * exactly where it was.
+ * exactly where it was. `toRoomView`: a player looking at the station from
+ * outside sees the room on arrival (lookIntoRoom).
  * FUTURE (map slice): once the map table carries room pins, a used pass will
  * instead drop a pin at the room's location on the map with the access
  * permission attached — travel then goes through the map/doors, and this
@@ -6162,9 +6175,13 @@ async function transitTo(
  */
 async function accessBeamTransport(
   seedString: string,
+  toRoomView = false,
 ): Promise<RoomSwapResult> {
   return performRoomSwap(seedString, {
-    arrive: () => world.completeAccessBeamIn(),
+    arrive: () => {
+      if (toRoomView) lookIntoRoom();
+      world.completeAccessBeamIn();
+    },
     fail: () => {
       /* the avatar never left the origin room — nothing to restage */
     },
@@ -6179,6 +6196,7 @@ async function accessBeamTransport(
  */
 function wireAdapterTransit(): void {
   world.onAdapterTransit = (seed, departureDoorId) => {
+    dropVatLook();
     void transitTo(seed, departureDoorId);
   };
   // Review fix F4: expose the transit latch so a door click during an
@@ -6195,7 +6213,7 @@ function wireAdapterTransit(): void {
   world.onBeamInto = (seed, afterStepBack) =>
     beamAfterStepBack(seed, {
       cancelPending: () => {
-        autoEnterRoomId = null;
+        roomWait.clear();
       },
       afterStepBack,
       enter: (s) => void enterRoomFromPass(s, (msg) => showHint(msg, 4000)),
@@ -10454,6 +10472,14 @@ function setupSpacePhoneOverlay() {
     if (appSubtitle) appSubtitle.textContent = phoneViewMeta[id].subtitle;
     // Back chevron only makes sense inside an app view
     if (backBtn) backBtn.style.display = id === "home" ? "none" : "flex";
+    if (id === "home") {
+      paintVatButton();
+      // Land focus in the view so its ↑/↓ traversal reaches the vat button and
+      // the tiles without a pointer (Tab is the app's phone toggle, not a tab
+      // stop). A phone put in a dock leaves the keys to the computer there.
+      const home = document.getElementById("phone-home-screen");
+      if (!isPhoneDocked() || container?.contains(document.activeElement)) home?.focus({ preventScroll: true });
+    }
     // Chat input focus lives in the chat-view-open path (was: on phone open)
     if (id === "chat") {
       chatInput?.focus();
@@ -10828,6 +10854,10 @@ function setupSpacePhoneOverlay() {
         return;
       container.classList.toggle("active");
       if (container.classList.contains("active")) {
+        // The home screen takes the focus: what had it gets it back when the
+        // phone closes (releasePhoneOpener), unless that is in the phone.
+        const active = document.activeElement as HTMLElement | null;
+        phoneOpener = active && !phoneShell.contains(active) ? active : null;
         // Always land on the home screen (see view-router policy note above)
         showPhoneView("home");
         logToPhoneSystem("Entering SpacePhone net...");
@@ -10896,7 +10926,8 @@ function setupSpacePhoneOverlay() {
   // Guards: never while typing in any field, never with the phone or welcome
   // screen open, never during edit mode / device focus (they own the keys).
   window.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || miniChatOpen) return;
+    // A held Enter that put the phone away (BACK TO MY CLONE VAT) opens nothing.
+    if (e.key !== "Enter" || e.repeat || miniChatOpen) return;
     if (container?.classList.contains("active")) return;
     if (isFormFieldTarget(e.target as HTMLElement | null)) return;
     const welcome = document.getElementById("welcome");
@@ -11077,7 +11108,7 @@ function setupSpacePhoneOverlay() {
       // so arm an auto-enter — we still wait for it to warm to READY (the
       // sync-before-enter gate, #60) before swapping, so you never land in a
       // half-loaded room, but you no longer have to notice + click ENTER.
-      autoEnterRoomId = result.roomId;
+      roomWait.forPass(result.roomId);
       setAccessFeedback(
         `🛰️ Connecting to that room — you'll be taken in automatically once it's ready. ` +
           `A first cross-internet connect can take up to ~30s.`,
@@ -11108,7 +11139,7 @@ function setupSpacePhoneOverlay() {
         setAccessFeedback(result.error);
         return;
       }
-      autoEnterRoomId = result.roomId;
+      roomWait.forPass(result.roomId);
       setAccessFeedback(
         `🛰️ Connecting to ${DEFAULT_STATION.name} — you'll be taken in automatically once it's ready. ` +
           `A first cross-internet connect can take up to ~30s.`,
@@ -11122,37 +11153,68 @@ function setupSpacePhoneOverlay() {
   // in/out of Friends flips it between the FRIENDS' ROOMS and VISITED sections).
   subscribeContacts(renderPassesList);
 
+  /** The phone is put away under the player, mid-read: a control left focused
+   *  inside it lets go (togglePhone's rule; the phone is only moved offscreen,
+   *  so it would keep taking Enter and Space), and a beacon CONFIRM armed in
+   *  the Network view is dropped, its warning no longer on screen. A line half
+   *  written in the quick chat stays in its field. */
+  const putPhoneAway = (): void => {
+    const focused = document.activeElement;
+    if (container && focused instanceof HTMLElement && container.contains(focused)) focused.blur();
+    disarmBeacon();
+    disarmFairOnly();
+    phoneOpener = null; // the room is where this leaves focus
+    closeMiniChat(); // the quick chat is the phone too, peeking
+    container?.classList.remove("active");
+  };
+  document.getElementById("phone-vat-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation(); // a click on a phone that was put away takes it out again (#223)
+    void backToMyVat(putPhoneAway);
+  });
+  subscribePasses(paintVatButton);
+  // 🏠 The home screen by keyboard: ↑/↓ step through its buttons, as in the
+  // Network view, and Space presses the one in focus: none of the three goes on
+  // to the room (Space drops a chip at the coin pusher). A held Enter is one
+  // press: the vat button's second press calls off what the first began.
+  const homeScreen = document.getElementById("phone-home-screen");
+  homeScreen?.addEventListener("keydown", (e) => {
+    const held = e.repeat && (e.key === "Enter" || e.key === " ");
+    if (isFormFieldTarget(e.target as HTMLElement | null)) return; // the name being edited
+    if (held && e.target instanceof HTMLButtonElement) e.preventDefault();
+    else networkViewKeydown(homeScreen, e);
+    if (["ArrowUp", "ArrowDown", " "].includes(e.key)) e.stopPropagation();
+  });
+
   // Auto-enter driver: when the just-added pass finishes warming, take the user
   // in (and close the phone so the room is right there). OFFLINE surfaces a
   // clear, non-destructive message — the pass stays saved for a manual retry.
+  // 🧬 The phone's look for the player's home rides on it too (backToMyVat).
   subscribePasses(() => {
-    if (!autoEnterRoomId) return;
-    const rid = autoEnterRoomId;
+    const rid = roomWait.roomId;
+    if (!rid) return;
     const state = passState(rid);
-    if (state === "ready") {
-      autoEnterRoomId = null;
+    const forVat = roomWait.forVat;
+    if (forVat && (passSeed(rid) === null || homeAtVat()?.roomId !== rid || transitInProgress || world.getPlayer().isInAdapterTransit())) {
+      dropVatLook(); // its pass was removed, another home, or on the way to another room
+    } else if (state === "ready") {
+      roomWait.clear();
       const seed = passSeed(rid);
       if (seed) {
-        // The phone is put away under the player, mid-read: a control left
-        // focused inside it lets go (togglePhone's rule; the phone is only
-        // moved offscreen, so it would keep taking Enter and Space), and a
-        // beacon CONFIRM armed in the Network view is dropped, its warning
-        // no longer on screen.
-        const focused = document.activeElement;
-        if (container && focused instanceof HTMLElement && container.contains(focused)) focused.blur();
-        disarmBeacon();
-        disarmFairOnly();
-        container?.classList.remove("active");
-        void enterRoomFromPass(seed);
+        putPhoneAway();
+        if (forVat) void enterRoomFromPass(seed, (msg) => showHint(msg, 4000), /* toRoomView */ true);
+        else void enterRoomFromPass(seed);
       }
+    } else if (state === "offline" && forVat) {
+      roomWait.clear();
+      vatIsSilent(rid);
     } else if (state === "offline") {
-      autoEnterRoomId = null;
+      roomWait.clear();
       setAccessFeedback(
         `Couldn't reach that room yet — it may be offline or still hole-punching. ` +
           `It's saved in your list; tap ENTER to retry.`,
       );
     } else if (state === "current") {
-      autoEnterRoomId = null; // already there
+      roomWait.clear(); // already there
     }
   });
 
@@ -12895,16 +12957,17 @@ function gossipIntroductions(session: DmSession): void {
 // ── MY ROOMS list (issue #60 staged room-list) ───────────────────────────────
 
 /** The room a just-added pass should auto-enter once it warms to READY (the
- *  streamlined "join now" flow). Cleared on enter, on OFFLINE timeout, or when
- *  the user makes a manual choice (ENTER/JUMP another room). */
-let autoEnterRoomId: string | null = null;
+ *  streamlined "join now" flow), or the home the phone looks for (🧬
+ *  backToMyVat). Cleared on enter, on OFFLINE timeout, or when the user makes
+ *  a manual choice (ENTER/JUMP another room). */
+const roomWait = new RoomWait();
 
 /** Enter a room from its pass — the ACCESS beam, now fast because a READY
  *  room is already warm on the node (no minutes-long re-dial). Also the DEV
  *  "jump now" path (immediate, before READY). `say` takes its progress and
  *  failures: the ACCESS app's feedback line unless given (the holotable's
- *  BEAM INTO puts them on a hint, #192). */
-async function enterRoomFromPass(seed: string, say?: (msg: string) => void): Promise<void> {
+ *  BEAM INTO puts them on a hint, #192). `toRoomView`: accessBeamTransport. */
+async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRoomView = false): Promise<void> {
   const setAccessFeedback = say ?? ((msg: string) => {
     const el = document.getElementById("access-feedback");
     if (el) el.textContent = msg;
@@ -12916,7 +12979,7 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void): Pro
     return;
   }
   setAccessFeedback("Entering room…");
-  const result = await accessBeamTransport(seed);
+  const result = await accessBeamTransport(seed, toRoomView);
   if (result === "busy") {
     setAccessFeedback(
       "A transit is already in progress — try again in a moment.",
@@ -12933,6 +12996,125 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void): Pro
   }
   setAccessFeedback("Welcome aboard.");
   refreshAccessRoomRow();
+}
+
+// ── 🧬 BACK TO MY CLONE VAT (vatTrip.ts) ─────────────────────────────────────
+
+/** The home that gave no answer to the last look. */
+let vatTripSilentId: string | null = null;
+
+function vatTripNow(home: PlayerHome | null = homeAtVat()): VatTripFacts {
+  const roomId = home?.roomId ?? "";
+  return {
+    home: home && { name: home.name || knownRoomName(roomId) },
+    here: !!home && activeBootstrap?.roomId === roomId,
+    hosted: roomHostedHere(roomId),
+    pass: !!home?.pass || wayInto(roomId) !== null,
+    looking: roomWait.forVat && roomWait.roomId === roomId,
+    silent: vatTripSilentId === roomId && passState(roomId) !== "ready", // it may have answered since
+  };
+}
+
+/** The button on the phone's home screen, as things stand. */
+function paintVatButton(): void {
+  const btn = document.getElementById("phone-vat-btn") as HTMLButtonElement | null;
+  const line = document.getElementById("phone-vat-line");
+  if (!btn || !line) return;
+  const now = vatTripNow();
+  if (now.here) vatTripSilentId = null; // got there some other way
+  const view = vatButtonView(now);
+  btn.textContent = view.label;
+  btn.disabled = view.off;
+  if (line.textContent !== view.line) line.textContent = view.line;
+}
+
+/** 🧬 The button's press: the player goes back to the clone vat they chose. */
+async function backToMyVat(putPhoneAway: () => void): Promise<void> {
+  const home = homeAtVat();
+  const step = vatTripStep(vatTripNow(home));
+  if (!home || step === "none") return paintVatButton();
+  if (step === "stop") {
+    roomWait.clear();
+    return paintVatButton();
+  }
+  if (transitInProgress || world.getPlayer().isInAdapterTransit()) {
+    showHint("You are between two rooms. Try again once you are through.", 4000);
+    return;
+  }
+  // A manual choice of a room, like ACCESS's ENTER.
+  roomWait.clear();
+  vatTripSilentId = null;
+  const say = (msg: string) => showHint(msg, 4000);
+  if (step === "wake") {
+    putPhoneAway();
+    return wakeInThisRoom();
+  }
+  if (step === "look") {
+    const added = addPass(vatTripPass(home), home.name);
+    if (added.ok) roomWait.forHome(home.roomId, VAT_LOOK_MS, vatIsSilent);
+    else say(roomPassesInited ? added.error : "The game is not connected yet. Try again in a moment.");
+    return paintVatButton();
+  }
+  putPhoneAway();
+  const from = activeBootstrap?.roomId;
+  const pick = roomWait.picks;
+  // Its own node keeps the home: asked before the room the player is in is left.
+  await refreshLocalFingerprint();
+  const seed = localNodeLive ? (home.pass ?? (await resolveOwnRoomAddress(home.roomId))) : null;
+  // The player went elsewhere meanwhile, or asked for another room or home.
+  if (transitInProgress || activeBootstrap?.roomId !== from) return;
+  if (roomWait.picks !== pick || homeAtVat()?.roomId !== home.roomId) return;
+  if (seed) {
+    putPhoneAway(); // it may have been taken out again
+    return enterRoomFromPass(seed, say, /* toRoomView */ true);
+  }
+  say("Your home is on this computer's own node, which is not answering. Try again once it runs.");
+}
+
+/** The home looked for gave no answer. The line under the button says so, or a
+ *  hint where that is out of sight. */
+function vatIsSilent(roomId: string): void {
+  vatTripSilentId = roomId;
+  paintVatButton();
+  const screen = document.getElementById("phone-home-screen");
+  if (!screen || !treasuryViewOnScreen(screen)) showHint(vatButtonView(vatTripNow()).line, 6000);
+}
+
+/** The player is off to another room, or has another home now: the look for
+ *  this one is over, and a late answer takes them nowhere. */
+function dropVatLook(): void {
+  const looked = roomWait.endLook();
+  paintVatButton();
+  if (looked) showHint("The phone stopped looking for your clone vat.", 4000);
+}
+
+/** The way home to ask by: the pass kept with the home, which is made anew at
+ *  each visit, and the routes of the one in MY ROOMS beside its own. */
+function vatTripPass(home: PlayerHome): string {
+  const filed = passSeed(home.roomId);
+  const own = home.pass && decodeBootstrapInput(home.pass);
+  const extra = filed && decodeBootstrapInput(filed);
+  if (own && extra) return passLink(withPassRoutes(own, extra));
+  return home.pass ?? wayInto(home.roomId) ?? "";
+}
+
+/** The player is home already: back into its vat, under the curtain. */
+async function wakeInThisRoom(): Promise<void> {
+  const endTransit = holdTransit();
+  try {
+    await transitFadeTo(true);
+    lookIntoRoom();
+    world.wakeAtVat();
+  } finally {
+    await transitFadeTo(false);
+    endTransit();
+  }
+}
+
+/** From the views outside the station to the room's own: who asked to be put in
+ *  a room wants to see it. */
+function lookIntoRoom(): void {
+  for (let i = 0; i < 8 && multiScaleZoom && multiScaleZoom.getLevel() > 2; i++) multiScaleZoom.stepIn();
 }
 
 function passStatusLabel(state: PassState): string {
@@ -13061,7 +13243,7 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
     enter.setAttribute("aria-label", `Enter ${e.name}`);
     if (e.state === "ready") {
       enter.addEventListener("click", () => {
-        autoEnterRoomId = null;
+        roomWait.clear();
         void enterRoomFromPass(e.seed);
       });
     }
@@ -13073,7 +13255,7 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
     jump.title = "DEV: jump immediately (before READY)";
     jump.setAttribute("aria-label", `DEV jump to ${e.name} now`);
     jump.addEventListener("click", () => {
-      autoEnterRoomId = null;
+      roomWait.clear();
       void enterRoomFromPass(e.seed);
     });
     actions.append(jump);
@@ -13515,7 +13697,10 @@ async function init() {
       tankPicked: (on) => {
         const pub = getIdentityPub();
         const mine = activeBootstrap?.roomId === roomId && currentRoomDeedIsMine();
-        if (!on) forgetHome(pub, roomId);
+        if (!on) {
+          forgetHome(pub, roomId);
+          paintVatButton();
+        }
         else if (mine || !homeAtVat()) makeThisHome(roomId, way);
       },
     };

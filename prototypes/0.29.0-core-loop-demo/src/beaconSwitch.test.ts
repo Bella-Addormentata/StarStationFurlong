@@ -411,15 +411,18 @@ describe('main.ts and index.html wire the beacon switch', () => {
     expect(guard).toBeLessThan(wiring.indexOf('const act = beaconBtn.dataset.act;'));
     // The pass auto-enter puts the phone away under the player: the focused
     // control lets go and the CONFIRM is dropped, before the phone goes.
-    const auto = main.indexOf('// Auto-enter driver:');
-    expect(auto).toBeGreaterThan(0);
-    const away = main.slice(auto, main.indexOf('void enterRoomFromPass(seed);', auto));
+    const put = main.indexOf('const putPhoneAway = (): void => {');
+    expect(put).toBeGreaterThan(0);
+    const away = main.slice(put, main.indexOf('\n  };', put));
     const blur = away.indexOf('if (container && focused instanceof HTMLElement && container.contains(focused)) focused.blur();');
     const drop = away.indexOf('disarmBeacon();');
     const gone = away.indexOf('container?.classList.remove("active");');
     expect(blur).toBeGreaterThan(0);
     expect(drop).toBeGreaterThan(blur);
     expect(gone).toBeGreaterThan(drop);
+    const auto = main.indexOf('// Auto-enter driver:');
+    expect(auto).toBeGreaterThan(0);
+    expect(main.slice(auto, main.indexOf('void enterRoomFromPass(seed', auto))).toContain('putPhoneAway();');
     // Tab and the bezel: the same on the phone's own close.
     const toggle = main.indexOf('const togglePhone = (): void => {');
     expect(toggle).toBeGreaterThan(0);

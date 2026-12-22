@@ -704,7 +704,7 @@ describe('BEAM INTO (source scan)', () => {
     // pass still warming must not carry you off (beamAfterStepBack).
     const onBeam = between(main, 'world.onBeamInto = (seed, afterStepBack) =>', '});');
     expect(onBeam).toContain('beamAfterStepBack(seed, {');
-    expect(between(onBeam, 'cancelPending: () => {', '},')).toContain('autoEnterRoomId = null;');
+    expect(between(onBeam, 'cancelPending: () => {', '},')).toContain('roomWait.clear();');
     expect(onBeam).toContain('afterStepBack,');
     expect(onBeam).toContain('enter: (s) => void enterRoomFromPass(s, (msg) => showHint(msg, 4000)),');
     const held = between(main, 'function heldPassFor(roomId: string): string | undefined {', '\n}');
