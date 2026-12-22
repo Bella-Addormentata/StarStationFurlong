@@ -5124,6 +5124,85 @@ mod tests {
         println!("TRACE done after {:.0} s", t0.elapsed().as_secs_f32());
     }
 
+    /// PROBE BRANCH ONLY: has the community's faucet, which writes its name beside
+    /// each payment, paid anybody in the newest blocks? It only reads.
+    #[tokio::test]
+    async fn live_payments_of_the_community_faucet_lately() {
+        use crate::chia_network::ChiaNet;
+        use chia_protocol::{RejectAdditionsRequest, RequestAdditions, RespondAdditions};
+        if std::env::var("SSF_FAUCET_TRACE").is_err() {
+            return;
+        }
+        let store = std::env::temp_dir().join(format!("ssf-lately-{}.json", rand::random::<u64>()));
+        let lane = Arc::new(Lane::new(Network::of(ChiaNet::Testnet11), vec![], false, Some(store.clone())));
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let t0 = Instant::now();
+        let peak = loop {
+            match money.peak_height().await {
+                Ok(peak) => break peak,
+                Err(e) if t0.elapsed() > Duration::from_secs(400) => panic!("{e}"),
+                Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
+            }
+        };
+        let (mut end, mut asked, mut blocks, mut candidates, mut lookups) = (peak, 0u32, 0u32, 0u32, 0u32);
+        let mut oldest = None::<u64>;
+        let mut found: Vec<(u32, u64, u64)> = Vec::new();
+        while blocks < 6000 && asked < 1200 && found.len() < 12 && t0.elapsed() < Duration::from_secs(1100) {
+            let start = end.saturating_sub(31);
+            let mut headers = None;
+            for c in &lane.live_conns().await {
+                if let Ok(Ok(r)) = c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(start, end, false)).await {
+                    headers = Some(r.header_blocks);
+                    break;
+                }
+            }
+            let Some(headers) = headers else {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let _ = money.peak_height().await;
+                continue;
+            };
+            for (height, header) in (start..=end).zip(&headers).collect::<Vec<_>>().into_iter().rev() {
+                blocks += 1;
+                let Some(at) = header.foliage_transaction_block.as_ref().map(|f| f.timestamp) else { continue };
+                oldest = Some(at);
+                if header.transactions_info.as_ref().is_none_or(|i| i.cost == 0) {
+                    continue;
+                }
+                asked += 1;
+                let mut made = None;
+                for c in &lane.live_conns().await {
+                    if let Ok(Ok(r)) = c.request_fallible::<RespondAdditions, RejectAdditionsRequest, _>(RequestAdditions::new(height, None, None)).await {
+                        made = Some(r.coins);
+                        break;
+                    }
+                }
+                for coin in made.into_iter().flatten().flat_map(|(_, coins)| coins) {
+                    if ![1u64, 2, 3, 5, 10, 20].iter().any(|n| coin.amount == n * 1_000_000_000_000) {
+                        continue;
+                    }
+                    candidates += 1;
+                    if lookups >= 150 {
+                        continue;
+                    }
+                    lookups += 1;
+                    if let Ok(Some(spend)) = money.puzzle_and_solution(coin.parent_coin_info, height).await {
+                        if spend.solution.as_ref().windows(13).any(|w| w == b"XCHDEV_FAUCET") {
+                            found.push((height, coin.amount / 1_000_000_000_000, unix_now().saturating_sub(at)));
+                        }
+                    }
+                }
+            }
+            end = start - 1;
+        }
+        let _ = std::fs::remove_file(&store);
+        println!(
+            "TRACE the newest {blocks} blocks, back to {:.1} hours ago: {asked} hold spends, {candidates} coins of a round amount, {lookups} looked at",
+            oldest.map_or(0.0, |at| unix_now().saturating_sub(at) as f64 / 3600.0)
+        );
+        println!("TRACE the community faucet's payments among them (height, TXCH, hours ago): {:?}", found.iter().map(|(h, n, s)| (*h, *n, (*s as f64 / 360.0).round() / 10.0)).collect::<Vec<_>>());
+        println!("TRACE done after {:.0} s", t0.elapsed().as_secs_f32());
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;
