@@ -327,7 +327,9 @@ import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
-import { bindModuleBuildDoc, builtModules, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds } from "./moduleBuildDoc";
+import {
+  bindModuleBuildDoc, builtModules, doorIsBuilding, doorsBuilding, modulesBuiltHere, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
+} from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
 import { chipDotsHtml } from "./chipDisplay";
@@ -6207,6 +6209,7 @@ function harvestStationAtlas(): void {
   // The room's own doors first (each read past the snapshot's cap), then
   // the rest: a flood written ahead of a gangway never pushes it past the
   // atlas's door bound, which would leave the module a station of its own.
+  const built = modulesBuiltHere();
   const doors = [...readAllDoorsWithPhysical().entries()]
     .flatMap(([doorId, r]) => {
       if (!r.paired || !r.connectedRoomAddress) return [];
@@ -6233,6 +6236,7 @@ function harvestStationAtlas(): void {
         // as structure. A dock chain counts as a berth either way
         // (harvestIntoAtlas).
         transient: r.transient === true,
+        plated: built.has(roomIdFromSeed(r.connectedRoomAddress)),
         ...(pose
           ? {
               wall: pose.wall,

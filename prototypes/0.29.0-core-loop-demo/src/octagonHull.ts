@@ -512,22 +512,18 @@ export function buildOctagonShell(
   }
 
   // 🔭 the cupola's framed glass, seen from outside.
-  for (const cupola of cupolas) {
-    for (const piece of cupolaPieces(cupola)) {
-      const pane = framedPane(piece.corners, CUPOLA_FRAME);
-      if (!pane) continue;
-      geometries.push(pane.frame);
-      const mesh = new THREE.Mesh(pane.frame, mk(hull));
-      mesh.name = 'octagon-shell-cupola-frame';
-      group.add(mesh);
-      if (pane.glass) {
-        geometries.push(pane.glass);
-        const gMat = newGlassMaterial();
-        materials.push(gMat);
-        const gMesh = new THREE.Mesh(pane.glass, gMat);
-        gMesh.name = 'octagon-shell-cupola-glass';
-        group.add(gMesh);
-      }
+  for (const pane of cupolaPanes(cupolas)) {
+    geometries.push(pane.frame);
+    const mesh = new THREE.Mesh(pane.frame, mk(hull));
+    mesh.name = 'octagon-shell-cupola-frame';
+    group.add(mesh);
+    if (pane.glass) {
+      geometries.push(pane.glass);
+      const gMat = newGlassMaterial();
+      materials.push(gMat);
+      const gMesh = new THREE.Mesh(pane.glass, gMat);
+      gMesh.name = 'octagon-shell-cupola-glass';
+      group.add(gMesh);
     }
   }
 
@@ -597,7 +593,7 @@ function roundedRectPath(cx: number, cy: number, w: number, h: number, r: number
 
 /** A fresh translucent glass material (barely-there blue; depthWrite off so a
  *  pane never occludes the sky/planet behind it). One per pane. */
-function newGlassMaterial(): THREE.MeshStandardMaterial {
+export function newGlassMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color: 0x9bd4e8,
     roughness: 0.1,
@@ -672,7 +668,7 @@ function clampOpening(strip: StripEdge, bLo: number, bHi: number, o: WindowOpeni
 }
 
 /** Map + clamp a surface's raw openings to the ones that actually fit. */
-function clampedOpenings(
+export function clampedOpenings(
   raw: WindowOpening[] | undefined,
   strip: StripEdge,
   bLo: number,
@@ -1055,6 +1051,12 @@ export function cupolaPieces(plan: CupolaPlan): CupolaPiece[] {
   pieces.push({ region: 'roof', corners: band([1, 2, 3, 4]), normal: capNormal });
   pieces.push({ region: 'basement', corners: band([5, 6, 7, 0]), normal: capNormal });
   return pieces.filter((p) => polygonArea3(p.corners) > 1e-4);
+}
+
+/** The cupolas from outside, a pane at a time: its frame, and its glass if it
+ *  is large enough to hold any. In the room's frame. */
+export function cupolaPanes(cupolas: readonly CupolaPlan[]): Array<{ frame: THREE.BufferGeometry; glass: THREE.BufferGeometry | null }> {
+  return cupolas.flatMap(cupolaPieces).flatMap((piece) => framedPane(piece.corners, CUPOLA_FRAME) ?? []);
 }
 
 /** Unit plan normal leaning `side` along the narrow axis and `sign` along the

@@ -21,15 +21,19 @@
 
 import * as THREE from "three";
 import { readExterior, writeExteriorSlot } from "./exteriorDoc";
-import { doorDisplayName } from "./doorLayoutDoc";
+import { isPortDoor } from "./dockRules";
+import { doorDisplayName, readAllDoorLayout } from "./doorLayoutDoc";
 import type { DoorWall } from "./doorLayoutDoc";
 import { physicalDoorPoseOrNull } from "./doorLayout";
+import { readDoorPolicy } from "./doorPolicy";
+import { readDoor } from "./doorsDoc";
 import { doorsBuilding } from "./moduleBuildDoc";
 import { FURNITURE, buildItemGroup } from "./furniture";
 // 🛰️ Hull unification: the space view renders REAL exterior items (see the
 // hull-equipment block below) instead of the retired fittings dress.
-import { isExteriorItem } from "./hull";
-import { atlasLayout, readAtlas } from "./stationAtlas";
+import { exteriorItemBoxes, isExteriorItem } from "./hull";
+import { atlasHulls, buildPlatedHull } from "./platedHull";
+import { atlasLayout, platedRooms, readAtlas } from "./stationAtlas";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
 import type { AtlasDoor } from "./stationAtlas";
 import {
@@ -180,6 +184,17 @@ function box(
   return m;
 }
 
+/** The current room's doors with a tube, a docking port or a module going up
+ *  on them. */
+function doorsInUse(): Array<{ wall: DoorWall; lateral: number }> {
+  const building = doorsBuilding();
+  return [...readAllDoorLayout()].flatMap(([id, { wall, lateral }]) => {
+    const record = readDoor(id);
+    const used = record?.paired || building.has(id) || isPortDoor(readDoorPolicy(id).adapter === true, record);
+    return used ? [{ wall, lateral }] : [];
+  });
+}
+
 function buildGroup(): THREE.Group {
   const g = new THREE.Group();
   g.name = "exteriorView";
@@ -194,7 +209,14 @@ function buildGroup(): THREE.Group {
     // exterior barrel (neighbour shells below stay windowless — other modules'
     // windows aren't loaded here, by design).
     // 🔭 …and any cupola end walls show as framed glass.
-    g.add(buildOctagonShell({ halfX, halfZ }, {}, collectWindowOpenings(), roomCupolas().map((cupola) => cupola.wall)).group);
+    const cupolas = roomCupolas().map((cupola) => cupola.wall);
+    // 🏗️ A module robots built keeps the hull they gave it.
+    const shell = platedRooms(readAtlas()).has(roomIdGetter())
+      ? buildPlatedHull({
+        halfX, halfZ, cupolas, doors: doorsInUse(), windows: collectWindowOpenings(), mounted: exteriorItemBoxes().map(({ box }) => box),
+      })
+      : buildOctagonShell({ halfX, halfZ }, {}, collectWindowOpenings(), cupolas);
+    g.add(shell.group);
   } else {
   // Hull roof: plating over the 11.8 room at wall-top height, seams + trim +
   // amber corner clamps — the module reads as SEALED from above.
@@ -336,6 +358,11 @@ function buildGroup(): THREE.Group {
     // atlasLayout composes its own hop geometry now — near poses from each
     // room's gossiped wall+lateral, far rotation from the record's farWall.
     const poses = atlasLayout(currentRoomId, 8);
+    // 🛑📐 #80: neighbours read as translucent octagon shells too — at their
+    // TRUE size when the atlas learned it (visited rooms gossip dims), else
+    // the default 2×2 (matches today's 11.8 box), 🔭 with their cupola end
+    // walls, when gossiped. One robots built is solid plate.
+    const hullOf = atlasHulls({ opacity: 0.82 });
     // 🏗️ World draws the modules being built here; the frame takes them in.
     for (const [doorId, { pairing }] of doorsBuilding()) {
       if (!physicalDoorPoseOrNull(doorId)) continue;
@@ -356,19 +383,8 @@ function buildGroup(): THREE.Group {
         label: pose.name,
       };
       if (OCTAGON_HULL) {
-        // 🛑📐 #80: neighbours read as translucent octagon shells too — at their
-        // TRUE size when the atlas learned it (visited rooms gossip dims), else
-        // the default 2×2 (matches today's 11.8 box). Click-to-connect userData
-        // stays on `mod`.
-        const nd = pose.dims ?? { cols: 2, rows: 2 };
-        mod.add(
-          buildOctagonShell(
-            { halfX: nd.cols * 3, halfZ: nd.rows * 3 },
-            { opacity: 0.82 },
-            {},
-            pose.cupola ?? null, // 🔭 its cupola end walls, when gossiped
-          ).group,
-        );
+        // Click-to-connect userData stays on `mod`.
+        mod.add(hullOf(pose).shell.group);
       } else {
         const hullMat = new THREE.MeshStandardMaterial({
           color: 0x3a4556,

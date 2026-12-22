@@ -322,9 +322,13 @@ function spotOf(p: Piece): THREE.Matrix4 {
 }
 
 /** Pieces that will never move again, as one geometry of painted steel and
- *  one of what shines on them, by its color. */
-export function mergedPieces(pieces: readonly Piece[]): { steel: THREE.BufferGeometry; glass: THREE.BufferGeometry | null } {
-  const steel = joined(pieces.map((p) => shapeOf(p).applyMatrix4(UNIT[p.shape] ? p.place : spotOf(p))));
+ *  one of what shines on them, by its color. `plain`: other geometry to be
+ *  of the same steel. */
+export function mergedPieces(pieces: readonly Piece[], plain: readonly THREE.BufferGeometry[] = []): { steel: THREE.BufferGeometry; glass: THREE.BufferGeometry | null } {
+  const steel = joined([
+    ...pieces.map((p) => shapeOf(p).applyMatrix4(UNIT[p.shape] ? p.place : spotOf(p))),
+    ...plain.map((g) => paintFlat(g.toNonIndexed(), 'steel')),
+  ]);
   const lit = pieces.flatMap((p) => {
     const glow = glowOf(p);
     if (!glow) return [];
@@ -348,10 +352,11 @@ export function buildSteel(): THREE.MeshStandardMaterial {
 }
 
 /** Give a plain geometry one patch all over. */
-function paintFlat(g: THREE.BufferGeometry, patch: PatchName): void {
+function paintFlat(g: THREE.BufferGeometry, patch: PatchName): THREE.BufferGeometry {
   const [u, v] = onPatch(patch, 0.5, 0.5);
   const uv = g.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+  return g;
 }
 
 // ── A welding arm ────────────────────────────────────────────────────────────

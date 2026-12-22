@@ -116,6 +116,8 @@ interface BuildIndex {
   /** Stored builds that are none: one whose module is finished already, or a
    *  second one two players started at the same door at once. */
   dead: ModuleBuildRecord[];
+  /** The modules built here and joined to their doors, by room id. */
+  finished: ReadonlySet<string>;
   /** The materials in the room, the open builds' own included. */
   stock: Materials;
   labor: DisassemblyWork[];
@@ -162,7 +164,7 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   }
   const stock = noMaterials();
   for (const k of Object.keys(stock) as Array<keyof Materials>) stock[k] = Math.max(0, put[k] - used[k]);
-  return { builds, dead, stock, labor, partial };
+  return { builds, dead, finished, stock, labor, partial };
 }
 
 /** One build's labor records, by dock. */
@@ -205,6 +207,12 @@ export function readRoomBuilds(now = Date.now()): RoomBuilds {
 export function builtModules(now = Date.now()): ModuleBuildRecord[] {
   const { builds, partial } = readRoomBuilds(now);
   return partial ? [] : builds.filter((b) => b.state === 'built').map((b) => b.record);
+}
+
+/** The modules this room's robots built, by room id, whatever has become of
+ *  them since. */
+export function modulesBuiltHere(): ReadonlySet<string> {
+  return indexBuilds(ensureMap()).finished;
 }
 
 /** The open build at one of this room's doors, or null. */

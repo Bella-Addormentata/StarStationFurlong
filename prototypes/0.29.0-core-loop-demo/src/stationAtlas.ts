@@ -72,6 +72,10 @@ export interface AtlasDoor {
    *  DOCK chain whatever this says (a dock is always transient); an unknown
    *  gangway groups like structure, as before. */
   transient?: boolean;
+  /** 🏗️ This room's robots built the module behind the door
+   *  (moduleBuildDoc.ts modulesBuiltHere). It says so before anyone has been
+   *  in there, for the module's own entry to say from then on. */
+  plated?: true;
 }
 
 export interface AtlasEntry {
@@ -91,6 +95,10 @@ export interface AtlasEntry {
   /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
    *  BUILD app elsewhere on the station. Empty: none; absent: not known. */
   builds?: BuildNews[];
+  /** 🏗️ Robots built the module, so its hull is plated (platedHull.ts),
+   *  wherever it is docked since. Absent: they didn't, or it isn't known;
+   *  nothing ever takes it back. */
+  plated?: true;
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -572,7 +580,7 @@ export function harvestIntoAtlas(entry: {
   doors: Array<{
     doorId: string; targetSeed: string; segments?: ConnectorSegment[];
     farDoor?: string; farWall?: DoorWall; farLateral?: number; farYawDeg?: 0 | 45;
-    wall?: DoorWall; lateral?: number; transient?: boolean;
+    wall?: DoorWall; lateral?: number; transient?: boolean; plated?: boolean;
   }>;
   /** ⚓🚦 The room's dock ports by door id → gate number (doorPolicy).
    *  Null when the room's gates are not known (a port here has no number
@@ -616,6 +624,7 @@ export function harvestIntoAtlas(entry: {
       ...(isDockChain(d.segments)
         ? { transient: true }
         : typeof d.transient === 'boolean' ? { transient: d.transient } : {}),
+      ...platedSpread(d.plated),
     };
   }
   const entryGates = entry.gates ? cleanGates(entry.gates) : undefined;
@@ -646,6 +655,7 @@ export function harvestIntoAtlas(entry: {
     dims: entry.dims ?? prior?.dims,
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
     ...buildsSpread(entry.builds ?? prior?.builds),
+    ...platedSpread(platedRooms(atlas).has(entry.roomId)),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -1687,6 +1697,8 @@ interface SharedAtlasEntry {
      *  included, so a reader can tell "not a berth" from an older client's
      *  silence. */
     transient?: boolean;
+    /** 🏗️ See AtlasDoor. Anything but true is silence. */
+    plated?: true;
   }>;
   /** 🛑📐 The module's true tile size. PUBLIC by owner ruling — anyone may see
    *  a module's outside: its size, its position and its connections. Only the
@@ -1698,6 +1710,8 @@ interface SharedAtlasEntry {
   cupola?: CupolaWall[];
   /** 🏗️ The modules being built at its doors (AtlasEntry.builds). */
   builds?: BuildNews[];
+  /** 🏗️ Robots built it (AtlasEntry.plated). Anything but true is silence. */
+  plated?: true;
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -1840,6 +1854,37 @@ function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: Buil
   return builds !== undefined ? { builds: cleanNews(builds) } : {};
 }
 
+/** `{ plated: true }` for exactly true, else nothing. */
+function platedSpread(plated: unknown): { plated?: true } {
+  return plated === true ? { plated: true } : {};
+}
+
+/** 🏗️ The modules robots built, as far as `atlas` knows: by a module's own
+ *  entry, or by the door it was built at. */
+export function platedRooms(atlas: Readonly<Record<string, AtlasEntry>>): Set<string> {
+  const out = new Set<string>();
+  for (const [id, entry] of Object.entries(atlas)) {
+    if (entry.plated) out.add(id);
+    for (const door of Object.values(entry.doors ?? {})) if (door?.plated) out.add(door.targetRoomId);
+  }
+  return out;
+}
+
+/** 🚪 Where tubes and docks meet a module's hull: its own paired doors, and
+ *  the walls its neighbours' records end at (all there is to go by before
+ *  anyone has been inside). */
+export function joinedDoorsOf(atlas: Readonly<Record<string, AtlasEntry>>, roomId: string): Array<{ wall: DoorWall; lateral: number }> {
+  const at = new Map<string, { wall: DoorWall; lateral: number }>();
+  const add = (wall: DoorWall | undefined, lateral = 0) => {
+    if (wall) at.set(`${wall} ${lateral.toFixed(1)}`, { wall, lateral });
+  };
+  for (const door of Object.values(ownValue(atlas, roomId)?.doors ?? {})) if (door) add(door.wall, door.lateral);
+  for (const entry of Object.values(atlas)) {
+    for (const door of Object.values(entry.doors ?? {})) if (door?.targetRoomId === roomId) add(door.farWall, door.farLateral);
+  }
+  return [...at.values()];
+}
+
 /**
  * Bind (or re-bind) the shared atlas to a room doc — main.ts T0 seam, beside
  * the games/furniture/casino bindings. Pulls immediately, pushes what this
@@ -1951,6 +1996,10 @@ function pullSharedAtlas(): void {
         prior.cupola = cleanCupola(value.cupola);
         changed = true;
       }
+      if (value.plated === true && !prior.plated && prior.dismantledAt === undefined) {
+        prior.plated = true;
+        changed = true;
+      }
       continue;
     }
     const doors: Record<string, AtlasDoor> = {};
@@ -1995,6 +2044,8 @@ function pullSharedAtlas(): void {
             && typeof prior?.doors[d]?.transient === 'boolean'
             ? { transient: prior.doors[d].transient }
             : {}),
+        ...platedSpread(door.plated === true
+          || (prior?.doors[d]?.targetRoomId === door.targetRoomId && prior?.doors[d]?.plated === true)),
       };
       kept++;
     }
@@ -2021,6 +2072,7 @@ function pullSharedAtlas(): void {
       // 🔭🏗️ Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
       ...(value.dismantledAt === undefined ? buildsSpread(value.builds ?? prior?.builds) : {}),
+      ...platedSpread(value.plated === true || prior?.plated),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
       // Access rides with the gates it belongs to: a publisher that sent
@@ -2148,11 +2200,14 @@ export function pushAtlasToDoc(): void {
         const owned = known.dismantledAt === undefined && owner !== undefined && !sameOwner(owner, docOwner);
         // 🔭 …and so do cupola walls we know and that copy lacks.
         const domed = known.dismantledAt === undefined && known.cupola === undefined && entry.cupola !== undefined;
-        if (flagged || owned || domed) {
+        // 🏗️ …and that robots built it.
+        const plated = known.dismantledAt === undefined && known.plated !== true && entry.plated === true;
+        if (flagged || owned || domed || plated) {
           sharedMap!.set(entry.roomId, {
             ...(flagged ?? known),
             ...(owned ? { owner } : {}),
             ...(domed ? cupolaSpread(entry.cupola) : {}),
+            ...platedSpread(plated),
             updatedAt: Math.min(known.updatedAt + 1, Date.now() + MAX_GOSSIP_SKEW_MS),
           });
         }
@@ -2173,6 +2228,7 @@ export function pushAtlasToDoc(): void {
           lateral: door.lateral,
           // Known either way ⇒ published either way; unknown stays unsent.
           ...(typeof door.transient === 'boolean' ? { transient: door.transient } : {}),
+          ...platedSpread(door.plated),
           // 🔑 A door's seed travels whatever the posture, so it travels with
           // the route alone: a docked module's pass carries its members' node
           // cards, and a public room's audience gets no contact key out of it
@@ -2195,6 +2251,7 @@ export function pushAtlasToDoc(): void {
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
         // 🏗️ What is being built there, for the station's other computers.
         ...buildsSpread(onlyGates ? known!.builds : entry.builds),
+        ...platedSpread(entry.plated),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),

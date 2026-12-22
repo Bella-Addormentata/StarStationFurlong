@@ -335,7 +335,8 @@ export interface PeerDressParts {
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
   phone?: boolean;
 }
-import { buildOctagonHull, buildOctagonShell } from "./octagonHull";
+import { buildOctagonHull } from "./octagonHull";
+import { atlasHulls } from "./platedHull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
   readAllWindowLayout,
@@ -493,7 +494,7 @@ export class World {
    *  its door's tube. */
   private builds = new Map<string, ModuleBuild>();
   private buildRobots = 0;
-  private buildSites = new Map<string, { view: ModuleBuildView; key: string; footprint: XZPoint[]; opacity: number }>();
+  private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; footprint: XZPoint[]; opacity: number }>();
   /** What those robots last said, and the builds they last knew of. */
   private buildSaid: BuildAnnouncement | undefined;
   private buildsKnown = new Map<string, ModuleBuild>();
@@ -1482,6 +1483,7 @@ export class World {
     // exteriorView compose (do not negate rotY / swap sin signs — that mirrors
     // the whole ring). maxHops 8 = the full station, not a one-window peek.
     const poses = atlasLayout(currentRoomId, 8);
+    const hullOf = atlasHulls();
     const g = new THREE.Group();
     g.name = "fpNeighbourShells";
     for (const pose of poses) {
@@ -1493,21 +1495,18 @@ export class World {
       // from inside your own room, so it must never become a click target.
       // 🏙️ hops + footprint: the iso room view shows the adjacent modules
       // (hops 1), solid unless they stand between the camera and the room.
-      const half = { halfX: nd.cols * 3, halfZ: nd.rows * 3 };
+      // Built solid, 🔭 with its cupola end walls, when gossiped;
+      // updateNeighbourShells sets each module's opacity per view (out a
+      // first-person window a plain one is translucent and one robots built
+      // is not; solid or gone in iso).
+      const { shell, plated } = hullOf(pose);
       mod.userData = {
         isFpNeighbour: true,
         roomId: pose.roomId,
         hops: pose.hops,
-        footprint: poseFootprint(pose, half),
+        footprint: poseFootprint(pose, { halfX: nd.cols * 3, halfZ: nd.rows * 3 }),
+        plated,
       };
-      // Built solid; updateNeighbourShells sets each module's opacity per
-      // view (translucent out a first-person window, solid or gone in iso).
-      const shell = buildOctagonShell(
-        half,
-        {},
-        {},
-        pose.cupola ?? null, // 🔭 its cupola end walls, when gossiped
-      );
       this.disableFog(shell.group); // stay crisp at station distances
       World.noteBaseOpacity(shell.group);
       mod.add(shell.group);
@@ -1651,6 +1650,7 @@ export class World {
         roomId?: string;
         hops?: number;
         footprint?: XZPoint[];
+        plated?: boolean;
       };
       if (ud.isFpConnector) {
         child.visible = !iso;
@@ -1658,7 +1658,7 @@ export class World {
       }
       if (!ud.isFpNeighbour || !ud.roomId) continue;
       let target: number;
-      if (!iso) target = World.FP_SHELL_OPACITY;
+      if (!iso) target = ud.plated ? 1 : World.FP_SHELL_OPACITY;
       else if (ud.hops !== 1 || !ud.footprint) target = 0;
       else {
         target = isoModuleTarget({
@@ -6700,12 +6700,15 @@ export class World {
       this.buildSites.set(doorId, {
         view,
         key,
+        roomId,
         footprint: poseFootprint(pose, { halfX: MODULE_BUILD_HALF, halfZ: MODULE_BUILD_HALF }),
         opacity: old?.opacity ?? 0,
       });
     }
     for (const [doorId, site] of this.buildSites) {
       if (this.builds.has(doorId) && physicalDoorPoseOrNull(doorId)) continue;
+      // Joined to its door, it is a neighbour from now on, and as solid.
+      this.shellOpacity.set(site.roomId, site.opacity);
       site.view.dispose();
       this.buildSites.delete(doorId);
     }
