@@ -11,9 +11,12 @@ name: "🧪 testnet11 fork check (probe branch, never to merge)"
 #   earlier runs: 50916058210 (the node of main as it was), 50918516800 (what a
 #   full node tells a light wallet by itself), and one with the newer Chia
 #   libraries and the repaired hello.
-#   this run: the finished repair, as the two pull requests have it. Its chain
-#   client for half an hour, started from a saved list that names two full nodes
-#   nobody updated; and beside it the whole node, its wallet held off.
+#   50972392625: the finished repair for half an hour, started from a saved list
+#   that names two full nodes nobody updated, and beside it the whole node, its
+#   wallet held off.
+#   this run: a few minutes of the chain client alone. How full the mempools and
+#   the newest blocks are, what those blocks' spends pay the farmers, and the
+#   new question for the first transaction block of a range.
 #
 # Addresses, long hex and long tokens are cut short in everything printed.
 
@@ -45,10 +48,10 @@ jobs:
           key: fork-check
       - name: Build
         run: cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --manifest-path "$NODE_DIR/Cargo.toml"
-      - name: Half an hour on the real testnet11
+      - name: A few minutes on the real testnet11
         env:
           SSF_LIVE_PROBE: "1"
-          SSF_LIVE_MINUTES: "30"
+          SSF_LIVE_MINUTES: "4"
           # The lobby dish of every version up to v0.56.0, as its source names it.
           T11_OLD_DISH_PH: beff638c986f5ccf22f30373c7967c5255f27d51d549a1938f53554922a4395f
         run: |
@@ -59,6 +62,7 @@ jobs:
 
   node:
     name: The whole node, its wallet held off
+    if: ${{ false }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:

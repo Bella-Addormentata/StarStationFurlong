@@ -4692,7 +4692,7 @@ mod tests {
     async fn live_lane_against_testnet11() {
         use crate::chia_network::ChiaNet;
         use crate::chia_peer::Unfit;
-        use chia_protocol::{RequestFeeEstimates, RespondFeeEstimates};
+        use chia_protocol::{RequestCostInfo, RequestFeeEstimates, RespondCostInfo, RespondFeeEstimates};
         if std::env::var("SSF_LIVE_PROBE").is_err() {
             return;
         }
@@ -4846,6 +4846,20 @@ mod tests {
                         ),
                         Err(e) => say!("  a node's guess of the fee: {e:#}"),
                     }
+                    // How full its mempool is: whether what pays little has room.
+                    match c.request::<RespondCostInfo, _>(RequestCostInfo {}).await {
+                        Ok(i) => say!(
+                            "  its mempool: cost {} of {} ({:.2} %, {:.2} blocks full), fees {} mojos, {:.1} for each unit of cost; when full it asks {}",
+                            i.mempool_cost,
+                            i.max_mempool_cost,
+                            100.0 * i.mempool_cost as f64 / i.max_mempool_cost.max(1) as f64,
+                            i.mempool_cost as f64 / i.max_block_cost.max(1) as f64,
+                            i.mempool_fee,
+                            i.mempool_fee as f64 / i.mempool_cost.max(1) as f64,
+                            i.bump_fee_per_cost
+                        ),
+                        Err(e) => say!("  its mempool: {e:#}"),
+                    }
                 }
                 if !looked {
                     // Every beacon anybody ever wrote, week by week: the hint is
@@ -4860,6 +4874,44 @@ mod tests {
                         }
                     }
                     say!("beacons on the chain, week by week: {}", all.join(" "));
+                    // The newest blocks as one node's headers show them: which carry
+                    // transactions, how full those are and what they pay; then the
+                    // same first transaction block by the word of two nodes, as the
+                    // lease asks for it.
+                    let (from, to) = (peak.saturating_sub(600), peak.saturating_sub(1));
+                    let mut carry: Vec<(u32, u64, u64)> = Vec::new();
+                    let mut start = from;
+                    while let Some(c) = conns.first().filter(|_| start <= to) {
+                        let end = to.min(start + 31);
+                        match c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(start, end, false)).await {
+                            Ok(Ok(r)) => carry.extend((start..=end).zip(&r.header_blocks).filter_map(|(h, b)| b.transactions_info.as_ref().map(|i| (h, i.cost, i.fees)))),
+                            Ok(Err(_)) => say!("  the headers from {start} to {end}: refused"),
+                            Err(e) => say!("  the headers from {start} to {end}: {e:#}"),
+                        }
+                        start = end + 1;
+                    }
+                    let gap = carry.windows(2).map(|w| w[1].0 - w[0].0).max();
+                    let block = 11_000_000_000u64;
+                    let busy: Vec<&(u32, u64, u64)> = carry.iter().filter(|(_, cost, _)| *cost > 0).collect();
+                    say!(
+                        "of the {} newest blocks {} carry transactions, at most {gap:?} apart; {} of them hold a spend, the fullest {:.1} % full, all together {:.1} % full",
+                        to - from + 1,
+                        carry.len(),
+                        busy.len(),
+                        100.0 * busy.iter().map(|b| b.1).max().unwrap_or(0) as f64 / block as f64,
+                        100.0 * busy.iter().map(|b| b.1 as f64).sum::<f64>() / (block as f64 * carry.len().max(1) as f64)
+                    );
+                    for (h, cost, fees) in busy.iter().rev().take(30) {
+                        say!("  block {h}: cost {cost} ({:.1} % full), fees {fees}, {:.1} mojos for each unit of cost", 100.0 * *cost as f64 / block as f64, *fees as f64 / *cost as f64);
+                    }
+                    for back in [500u32, 200, 60] {
+                        let began = Instant::now();
+                        let start = peak.saturating_sub(back);
+                        let agreed = money.transaction_block(start, peak.saturating_sub(10)).await;
+                        let seen = carry.iter().map(|b| b.0).find(|h| *h >= start);
+                        say!("the first transaction block from {start} on: two nodes say {agreed:?}, the headers show {seen:?} ({:.1} s)", began.elapsed().as_secs_f32());
+                        assert_eq!(agreed.ok().flatten(), seen, "the lease's question and one node's headers agree");
+                    }
                 }
                 looked = true;
             }
