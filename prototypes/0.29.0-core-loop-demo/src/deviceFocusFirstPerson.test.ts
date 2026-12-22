@@ -196,6 +196,24 @@ describe('👁️ #328: a device clicked in first person', () => {
     expect(g.deviceFocus.getState()).toBe('FOCUSED');
   });
 
+  it('a wheel zoom still settling as the device opens has settled when the view comes back', () => {
+    const wide = (): number => (g.cam() as THREE.PerspectiveCamera).fov;
+    const frame = (): void => { vi.advanceTimersByTime(1000 * FRAME); g.frames(1); };
+    g.firstPerson();
+    frame();
+    g.zoom.getFirstPersonZoom()!.wheel(-300); // three notches in
+    frame();
+    g.open();
+    for (let i = 0; i < 40; i++) frame();
+    g.deviceFocus.release();
+    let before = 0;
+    while (g.deviceFocus.getState() !== 'IDLE') { before = wide(); frame(); }
+    expect(Math.abs(wide() - before)).toBeLessThan(0.1);
+    const back = wide();
+    frame();
+    expect(wide()).toBe(back);
+  });
+
   it('a zoom out pressed just before arriving is dropped, not run under the device', () => {
     g.firstPerson();
     g.zoom.stepOut(); // the blink starts; the view changes when the lids meet

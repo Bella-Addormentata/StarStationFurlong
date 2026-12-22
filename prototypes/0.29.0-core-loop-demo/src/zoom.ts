@@ -520,6 +520,7 @@ export class MultiScaleZoomView {
     if (this.currentLevel !== 1) return;
     yaw = heading;
     pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, tilt));
+    firstPersonFov.snap(); // the device's way back ended there (firstPersonRest)
     this.updateViewContext();
   }
 
