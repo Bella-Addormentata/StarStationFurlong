@@ -5514,16 +5514,17 @@ async function nodeAnswers(): Promise<void> {
   while (!localNodeLive) await new Promise((resolve) => setTimeout(resolve, 250));
 }
 
-async function dhtNotesNow(): Promise<LastRoomNote[]> {
-  return localNodeLive ? readDhtNotes(localNodeOrigin, Date.now()) : [];
+async function dhtNotesNow(heard: () => void = () => {}): Promise<LastRoomNote[]> {
+  if (!localNodeLive) return [];
+  return readDhtNotes(localNodeOrigin, Date.now(), (notes) => {
+    hearNotes(notes);
+    heard();
+  });
 }
 
 /** The start asks the DHT for notes. `heard`: what it has is known now. */
 async function askDht(heard: () => void): Promise<boolean> {
-  const notes = await dhtNotesNow();
-  hearNotes(notes);
-  heard();
-  return notes.length > 0;
+  return (await dhtNotesNow(heard)).length > 0;
 }
 
 /** …and the player's home. Its first copy may be this computer's own, and what
@@ -5569,7 +5570,7 @@ const lastRoomKeeper = createLastRoomKeeper({
   pub: getIdentityPub,
   me: getPlayerId,
   here: roomHere,
-  readDht: dhtNotesNow,
+  readDht: () => dhtNotesNow(),
   writeDht: async (note) => {
     if (localNodeLive) await writeDhtNote(localNodeOrigin, note, Date.now());
   },
@@ -5577,8 +5578,8 @@ const lastRoomKeeper = createLastRoomKeeper({
     const home = homeNow();
     const doc = home && (await homeLine(home.roomId));
     if (doc) await leaveAtHome(doc, home.roomId, note, Date.now());
+    return doc !== null;
   },
-  heard: hearNotes,
   now: Date.now,
 });
 for (const kind of ["keydown", "pointerdown", "wheel"]) {

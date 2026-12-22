@@ -15,10 +15,8 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const {
-  HOME_NOTES_MAP, hourOf, hoursToRead, leaveAtHome, momentAfter, newestNote, noteKey, notePass, openFromDht, readAtHome, readNote,
-  sealForDht,
-} = await import('./lastRoomNote');
+const { HOME_NOTES_MAP, leaveAtHome, newestNote, noteKey, notePass, openFromDht, readAtHome, readNote, sealForDht } = await import('./lastRoomNote');
+const { hourOf, hoursToRead, momentAfter } = await import('./sealedNotes');
 const { getIdentityPub, identitySecret, importRecoveryKey, verifyIdentity } = await import('./keypair');
 type LastRoomNote = import('./lastRoomNote').LastRoomNote;
 

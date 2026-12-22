@@ -19,7 +19,8 @@ const {
   readDhtNotes, waitsForOthers, writeDhtNote,
 } = await import('./lastRoomKeeper');
 const { lastRoomAt, putLastRoomAt } = await import('./lastRoom');
-const { hourOf, noteKey, sealForDht } = await import('./lastRoomNote');
+const { noteKey, sealForDht } = await import('./lastRoomNote');
+const { hourOf } = await import('./sealedNotes');
 const { importRecoveryKey } = await import('./keypair');
 type LastRoomNote = import('./lastRoomNote').LastRoomNote;
 type WaitsFor = import('./lastRoomKeeper').WaitsFor;
@@ -115,15 +116,56 @@ describe('the requests to this computer\'s node', () => {
       const notes = url.endsWith(noteKey(hour - 1)) ? [item, { v: 'x' }, null] : [];
       return { json: async () => ({ ok: true, done: true, notes }) };
     });
-    expect(await readDhtNotes('http://node', NOW + 30 * 60_000)).toEqual([note(NOW, 'laptop')]);
+    const heard = vi.fn();
+    expect(await readDhtNotes('http://node', NOW + 30 * 60_000, heard)).toEqual([note(NOW, 'laptop')]);
+    expect(heard.mock.calls).toEqual([[[note(NOW, 'laptop')]]]);
     expect(asked).toEqual([hour, hour - 1, hour - 2].map((h) => `http://node/api/dht/note?k=${noteKey(h)}`));
   });
 
+  it('do not wait for an hour before the newest one with a note, whose own are heard when they come', async () => {
+    const hour = hourOf(NOW);
+    const items = new Map([
+      [noteKey(hour), await sealForDht(note(NOW, 'laptop'), hour)],
+      [noteKey(hour - 2), await sealForDht(note(NOW - DAY / 12, 'desk'), hour - 2)],
+    ]);
+    let late = (): void => {};
+    vi.stubGlobal('fetch', async (url: string) => {
+      const k = url.split('k=')[1];
+      if (k === noteKey(hour - 2)) await new Promise<void>((resolve) => { late = resolve; });
+      return { json: async () => ({ ok: true, notes: items.has(k) ? [items.get(k)] : [] }) };
+    });
+    const heard: string[] = [];
+    const read = await readDhtNotes('http://node', NOW + 30 * 60_000, (notes) => heard.push(...notes.map((n) => n.from)));
+    expect(read.map((n) => n.from)).toEqual(['laptop']);
+    expect(heard).toEqual(['laptop']);
+    late();
+    await vi.waitFor(() => expect(heard).toEqual(['laptop', 'desk']));
+  });
+
+  it('wait for a newer hour that is slow, also when an earlier one has a note', async () => {
+    const hour = hourOf(NOW);
+    let slow = (): void => {};
+    vi.stubGlobal('fetch', async (url: string) => {
+      const mine = [hour, hour - 1, hour - 2].find((h) => url.endsWith(noteKey(h)))!;
+      if (mine === hour) await new Promise<void>((resolve) => { slow = resolve; });
+      return { json: async () => ({ ok: true, notes: [await sealForDht(note(mine, 'laptop'), mine)] }) };
+    });
+    const heard: number[] = [];
+    let done: LastRoomNote[] | null = null;
+    void readDhtNotes('http://node', NOW + 30 * 60_000, (notes) => heard.push(notes[0].at)).then((notes) => { done = notes; });
+    await vi.waitFor(() => expect(heard.sort()).toEqual([hour - 2, hour - 1]));
+    expect(done).toBeNull();
+    slow();
+    await vi.waitFor(() => expect(done).toEqual([note(hour, 'laptop')]));
+  });
+
   it('find nothing on a node from before notes, or one whose DHT is off', async () => {
+    const heard = vi.fn();
     vi.stubGlobal('fetch', async () => ({ json: async () => ({ ok: false, error: 'the DHT is off on this node' }) }));
-    expect(await readDhtNotes('http://node', NOW)).toEqual([]);
+    expect(await readDhtNotes('http://node', NOW, heard)).toEqual([]);
     vi.stubGlobal('fetch', async () => ({ json: async () => { throw new SyntaxError('not JSON'); } }));
-    expect(await readDhtNotes('http://node', NOW)).toEqual([]);
+    expect(await readDhtNotes('http://node', NOW, heard)).toEqual([]);
+    expect(heard).not.toHaveBeenCalled();
   });
 
   it('write one under this hour\'s key, as a request that asks a browser for no permission first', async () => {
@@ -210,6 +252,7 @@ describe('while the game runs', () => {
      *  work that out. */
     const room = { id: 'casino' as string | null, ms: 0 };
     const dht = { notes: [] as LastRoomNote[], ms: 0, reads: 0 };
+    const home = { reached: true };
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const said = (n: LastRoomNote): string => `${n.from} in ${n.pass.roomId} at ${n.at - NOW}`;
     if (!alone) expectOthers(ME, { copied: NOW });
@@ -223,11 +266,13 @@ describe('while the game runs', () => {
       readDht: async () => {
         dht.reads++;
         if (dht.ms) await wait(dht.ms);
-        return dht.notes;
+        for (const n of dht.notes) if (n.from !== 'desk') hearNote(ME, n);
       },
       writeDht: async (n) => void log.push(`DHT: ${said(n)}`),
-      leaveAtHome: async (n) => void log.push(`home: ${said(n)}`),
-      heard: (notes) => { for (const n of notes) if (n.from !== 'desk') hearNote(ME, n); },
+      leaveAtHome: async (n) => {
+        if (home.reached) log.push(`home: ${said(n)}`);
+        return home.reached;
+      },
       now: Date.now,
     });
     const run = async (ms: number): Promise<string[]> => {
@@ -239,7 +284,7 @@ describe('while the game runs', () => {
       room.id = id;
       keeper.entered(id);
     };
-    return { keeper, room, dht, run, enter };
+    return { keeper, room, dht, home, run, enter };
   };
 
   it('a player with one computer leaves no note, and this computer still knows when they were here', async () => {
@@ -276,6 +321,16 @@ describe('while the game runs', () => {
     await run(10_000);
     // Nothing pressed since: the home has it already.
     expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0']);
+    expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0']);
+  });
+
+  it('goes to a home that could not be reached as soon as it can be, also when nothing was pressed since', async () => {
+    const { home, run, enter } = setup();
+    home.reached = false;
+    enter('casino');
+    expect(await run(10_000)).toEqual(['DHT: desk in casino at 0']);
+    home.reached = true;
+    expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0', 'home: desk in casino at 0']);
     expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0']);
   });
 
@@ -433,13 +488,15 @@ describe('while the game runs', () => {
 
 describe('the line to the home', () => {
   const setup = (answers = true) => {
-    const opened: { doc: Y.Doc; closed: boolean }[] = [];
+    const opened: { doc: Y.Doc; closed: boolean; lose(): void }[] = [];
     const rooms = { live: null as Y.Doc | null };
     const line = createHomeLine({
       live: () => rooms.live,
       open: async () => {
-        if (!answers) { opened.push({ doc: new Y.Doc(), closed: true }); return null; }
-        const session = { doc: new Y.Doc(), closed: false, close: () => { session.closed = true; } };
+        if (!answers) { opened.push({ doc: new Y.Doc(), closed: true, lose: () => {} }); return null; }
+        let lose = (): void => {};
+        const lost = new Promise<void>((resolve) => { lose = resolve; });
+        const session = { doc: new Y.Doc(), closed: false, close: () => { session.closed = true; }, lost, lose };
         opened.push(session);
         return session as unknown as RoomSession;
       },
@@ -473,6 +530,20 @@ describe('the line to the home', () => {
     expect(await line('home')).toBeNull();
     expect(await line('home')).toBeNull();
     expect(opened).toHaveLength(2);
+  });
+
+  it('is a new one once the node behind it started anew', async () => {
+    const { line, opened } = setup();
+    const doc = await line('home');
+    opened[0].lose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opened[0].closed).toBe(true);
+    expect(await line('home')).not.toBe(doc);
+    expect(opened).toHaveLength(2);
+    // The old one's end is no news to the new one.
+    opened[0].lose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opened[1].closed).toBe(false);
   });
 
   it('hangs up on a home the player has moved out of', async () => {

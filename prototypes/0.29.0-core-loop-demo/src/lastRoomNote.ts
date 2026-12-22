@@ -15,21 +15,15 @@
  *  - in the player's home, for as long as a computer that keeps a copy of that
  *    room is on: another one of theirs, or one of a friend who has visited.
  *
- * Every computer of the player's opens it, and nobody else can: what seals it
- * is worked out from the player's own key (keypair.ts identitySecret), and so
- * is where it lies on the DHT. Whoever holds it otherwise, a DHT node or a
- * visitor of the home, has a value of one fixed length. On the DHT it lies
- * under a key that names no player and is another one every hour, so its nodes
- * cannot follow anyone from day to day either.
+ * Every computer of the player's opens it, and nobody else can (sealedNotes.ts).
+ * Whoever holds it otherwise, a DHT node or a visitor of the home, has a value
+ * of one fixed length.
  */
-import * as ed from '@noble/ed25519';
-import { hmac } from '@noble/hashes/hmac';
-import { sha512 } from '@noble/hashes/sha512';
 import type * as Y from 'yjs';
-import { identitySecret } from './keypair';
 import { collectMemberHints, mergeMemberHints, routeHint } from './network/roomCap';
 import type { RoomBootstrap, RoomMemberHint } from './network/protocol';
 import { homePass, readLast, type BackupLast, type HomePass } from './playerBackup';
+import { DHT_SEALED, SEAL_ADDS, b64, noteKind, type DhtNote } from './sealedNotes';
 
 /** When the player was where ({@link momentAfter}), and the way in. */
 export interface LastRoomNote extends BackupLast {
@@ -37,44 +31,9 @@ export interface LastRoomNote extends BackupLast {
   from: string;
 }
 
-/** An item as the node takes and gives it (dht_note.rs `WireNote`): the key it
- *  lies under and its signature in hex, the sealed value in base64. */
-export interface DhtNote {
-  k: string;
-  seq: number;
-  sig: string;
-  v: string;
-}
-
-/** The sealed value's length: a DHT node may refuse one over 996 bytes. */
-const SEALED = 992;
-const IV = 12;
-/** Beside the IV and AES-GCM's own 16 bytes. */
-const ROOM_FOR_TEXT = SEALED - IV - 16;
-
-const HOUR_MS = 3_600_000;
-/** Two computers' clocks may be this far apart around the turn of an hour. */
-const CLOCK_SLACK_MS = 600_000;
+const ROOM_FOR_TEXT = DHT_SEALED - SEAL_ADDS;
 
 const text = new TextEncoder();
-const bs = (bytes: Uint8Array): BufferSource => bytes as Uint8Array<ArrayBuffer>;
-
-export function hourOf(ms: number): number {
-  return Math.floor(ms / HOUR_MS);
-}
-
-/** The hours a note that still lies on the DHT can be from, the newest first. */
-export function hoursToRead(now: number): number[] {
-  const hour = hourOf(now);
-  return [...(hourOf(now + CLOCK_SLACK_MS) > hour ? [hour + 1] : []), hour, hour - 1, hour - 2];
-}
-
-/** The moment a new note gets: now, and after every note this computer knows
- *  of, so that one from a computer whose clock runs fast does not stand above
- *  all that comes later. */
-export function momentAfter(now: number, known: number): number {
-  return Math.max(Math.floor(now), known + 1);
-}
 
 /** The one that says where the player was last. */
 export function newestNote(notes: readonly (LastRoomNote | null | undefined)[]): LastRoomNote | null {
@@ -127,61 +86,31 @@ export function readNote(raw: unknown): LastRoomNote | null {
   return last && typeof from === 'string' && from && from.length <= 64 ? { from, ...last } : null;
 }
 
-const ABOUT = text.encode('ssf-last-room-note:v1');
-
-/** Each place has a secret of its own: a note copied to another opens nothing
- *  there. */
-const sealKey = (place: string): Uint8Array => identitySecret(`last-room-note:seal:${place}`);
-/** …and the DHT, which finds an item by the key it is signed with, one more. */
-const signKey = (place: string): Uint8Array => identitySecret(`last-room-note:sign:${place}`);
+const NOTE = noteKind('last-room-note', 'ssf-last-room-note:v1');
 const onDht = (hour: number): string => `dht:${hour}`;
 const atHome = (roomId: string): string => `home:${roomId}`;
-
-async function cipher(use: 'encrypt' | 'decrypt', place: string, iv: Uint8Array, bytes: Uint8Array): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', bs(sealKey(place)), 'AES-GCM', false, [use]);
-  return new Uint8Array(await crypto.subtle[use]({ name: 'AES-GCM', iv: bs(iv), additionalData: bs(ABOUT) }, key, bs(bytes)));
-}
 
 /** Null for a note with no way in short enough to write down. */
 async function seal(note: LastRoomNote, place: string): Promise<Uint8Array | null> {
   const written = fitted(note);
-  if (!written) return null;
-  const plain = new Uint8Array(ROOM_FOR_TEXT).fill(0x20); // JSON may end on spaces
-  plain.set(written);
-  // Another text has another IV, with no need to count or to remember any.
-  const iv = hmac(sha512, sealKey(place), plain).slice(0, IV);
-  return ed.etc.concatBytes(iv, await cipher('encrypt', place, iv, plain));
+  return written && NOTE.seal(place, written, DHT_SEALED);
 }
 
-/** The seal says that the player wrote it. Null for anything else. */
 async function open(sealed: string, place: string): Promise<LastRoomNote | null> {
-  try {
-    const value = Uint8Array.from(atob(sealed), (c) => c.charCodeAt(0));
-    if (value.length !== SEALED) return null;
-    const plain = await cipher('decrypt', place, value.subarray(0, IV), value.subarray(IV));
-    const raw = JSON.parse(new TextDecoder().decode(plain)) as { v?: unknown };
-    return raw.v === 1 ? readNote(raw) : null;
-  } catch {
-    return null;
-  }
+  const raw = (await NOTE.open(place, sealed)) as { v?: unknown } | null;
+  return raw?.v === 1 ? readNote(raw) : null;
 }
-
-const b64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
-const hex = (bytes: Uint8Array): string => ed.etc.bytesToHex(bytes);
 
 /** The key this player's note of `hour` lies under. */
 export function noteKey(hour: number): string {
-  return hex(ed.getPublicKey(signKey(onDht(hour))));
+  return NOTE.dhtKey(onDht(hour));
 }
 
 /** The item that leaves `note` on the DHT during `hour`. The same note gives
  *  the same item, which a DHT node that has it only keeps for longer. */
 export async function sealForDht(note: LastRoomNote, hour: number): Promise<DhtNote | null> {
   const value = await seal(note, onDht(hour));
-  if (!value) return null;
-  const seq = note.at;
-  const signed = ed.etc.concatBytes(text.encode(`3:seqi${seq}e1:v${value.length}:`), value); // BEP 44
-  return { k: noteKey(hour), seq, sig: hex(ed.sign(signed, signKey(onDht(hour)))), v: b64(value) };
+  return value && NOTE.dhtItem(onDht(hour), note.at, value);
 }
 
 /** The note in an item found under this player's key of `hour`. */
@@ -197,7 +126,7 @@ const HOME_NOTES_MAX = 64;
 /** One that was not written again for this many days is cleared, by whoever
  *  leaves the next one: its computer is no longer played on. */
 const HOME_NOTE_DAYS = 60;
-const dayOf = (ms: number): number => Math.floor(ms / (24 * HOUR_MS));
+const dayOf = (ms: number): number => Math.floor(ms / (24 * 3_600_000));
 
 /** A note as it lies in the home. The day is all that anybody can read. */
 interface HomeNote {
@@ -210,15 +139,12 @@ const homeNote = (raw: unknown): HomeNote | null => {
   return typeof day === 'number' && typeof sealed === 'string' ? { day, sealed } : null;
 };
 
-/** A name for `what` that only this player's computers can tell is theirs. */
-const tag = (what: string): string => hex(identitySecret(`last-room-note:tag:${what}`).slice(0, 8));
-
 /** Leave `note` in the home `doc`, in this computer's own place. */
 export async function leaveAtHome(doc: Y.Doc, roomId: string, note: LastRoomNote, now: number): Promise<void> {
   const value = await seal(note, atHome(roomId));
   if (!value) return;
   const notes = doc.getMap<unknown>(HOME_NOTES_MAP);
-  const own = `${tag('player')}${tag(`install:${note.from}`)}`;
+  const own = `${NOTE.tag('player')}${NOTE.tag(`install:${note.from}`)}`;
   const day = dayOf(now);
   doc.transact(() => {
     for (const [key, raw] of [...notes.entries()]) {
@@ -231,7 +157,7 @@ export async function leaveAtHome(doc: Y.Doc, roomId: string, note: LastRoomNote
 
 /** What the player's computers left in the home `doc`. */
 export async function readAtHome(doc: Y.Doc, roomId: string): Promise<LastRoomNote[]> {
-  const player = tag('player');
+  const player = NOTE.tag('player');
   const mine = [...doc.getMap<unknown>(HOME_NOTES_MAP).entries()].filter(([key]) => key.startsWith(player));
   const opened = await Promise.all(
     mine.slice(0, HOME_NOTES_MAX).map(([, raw]) => open(homeNote(raw)?.sealed ?? '', atHome(roomId))),

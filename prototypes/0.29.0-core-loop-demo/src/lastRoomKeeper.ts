@@ -23,10 +23,9 @@
  */
 import type * as Y from 'yjs';
 import { lastRoomAt, putLastRoomAt } from './lastRoom';
-import {
-  hourOf, hoursToRead, momentAfter, newestNote, noteKey, openFromDht, readNote, sealForDht, type LastRoomNote,
-} from './lastRoomNote';
+import { newestNote, noteKey, openFromDht, readNote, sealForDht, type LastRoomNote } from './lastRoomNote';
 import type { RoomSession } from './roomSession';
+import { hourOf, hoursToRead, momentAfter, readDhtItems, writeDhtItem } from './sealedNotes';
 
 // ── What this computer knows of the player's others ─────────────────────────
 
@@ -93,27 +92,26 @@ export function waitsForOthers(pub: string, now: number): WaitsFor {
   return now - copied < WAIT_FOR_MS ? 'dht' : 'nothing';
 }
 
-// ── The two requests to this computer's node (dht_note.rs) ──────────────────
+// ── On the DHT ──────────────────────────────────────────────────────────────
 
-/** Longer than the node itself waits for the DHT. */
-const READ_MS = 20_000;
-
-/** Every note of the player's that the DHT still holds. */
-export async function readDhtNotes(origin: string, now: number): Promise<LastRoomNote[]> {
-  const ofHour = async (hour: number): Promise<(LastRoomNote | null)[]> => {
-    const res = await fetch(`${origin}/api/dht/note?k=${noteKey(hour)}`, { redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
-    const { notes } = (await res.json()) as { notes?: unknown };
-    if (!Array.isArray(notes)) return [];
-    return Promise.all(notes.map((item: { v?: unknown }) => openFromDht({ v: String(item?.v) }, hour)));
+/** The notes of the player's that the DHT holds for the newest hour that has
+ *  any: a game leaves the newest one it knows of, so an earlier hour has none
+ *  that is newer. `heard` gets those of every hour, each as it comes in. */
+export async function readDhtNotes(origin: string, now: number, heard: (notes: readonly LastRoomNote[]) => void): Promise<LastRoomNote[]> {
+  const ofHour = async (hour: number): Promise<LastRoomNote[]> => {
+    const items = await readDhtItems(origin, noteKey(hour)).catch(() => []);
+    const notes = (await Promise.all(items.map((item) => openFromDht(item, hour)))).filter((note) => note !== null);
+    if (notes.length > 0) heard(notes);
+    return notes;
   };
-  const read = await Promise.all(hoursToRead(now).map((hour) => ofHour(hour).catch(() => [])));
-  return read.flat().filter((note) => note !== null);
+  for (const notes of hoursToRead(now).map(ofHour)) if ((await notes).length > 0) return notes;
+  return [];
 }
 
 /** Leave `note` on the DHT, under this hour's key. */
 export async function writeDhtNote(origin: string, note: LastRoomNote, now: number): Promise<void> {
   const item = await sealForDht(note, hourOf(now));
-  if (item) await fetch(`${origin}/api/dht/note`, { method: 'POST', body: JSON.stringify(item), redirect: 'error' });
+  if (item) await writeDhtItem(origin, item);
 }
 
 // ── The start ───────────────────────────────────────────────────────────────
@@ -181,10 +179,11 @@ export interface KeeperDeps {
   /** The room the player is in and the way into it; null where that can't be
    *  told now. */
   here(): Promise<Pick<LastRoomNote, 'name' | 'pass'> | null>;
-  readDht(): Promise<LastRoomNote[]>;
+  /** Once it answers, what the DHT has is known here (hearNote). */
+  readDht(): Promise<unknown>;
   writeDht(note: LastRoomNote): Promise<void>;
-  leaveAtHome(note: LastRoomNote): Promise<void>;
-  heard(notes: readonly LastRoomNote[]): void;
+  /** False where the home can't be reached now. */
+  leaveAtHome(note: LastRoomNote): Promise<boolean>;
   now(): number;
 }
 
@@ -213,8 +212,8 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
    *  (momentAfter). One that comes in afterwards and is later still counts:
    *  they may have gone on to that computer. */
   let moment = 0;
-  /** The home has not been told of it yet. */
-  let untold = false;
+  /** The moment the home was told of last. */
+  let atHome = 0;
   /** They may have been at another computer since the DHT was read last. */
   let unread = false;
 
@@ -236,14 +235,15 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     if (!otherComputers(deps.pub())) return;
     if (unread) {
       unread = false;
-      deps.heard(await deps.readDht());
+      await deps.readDht();
     }
     stayed();
     const mine = await own();
     const newest = newestNote([mine, otherComputers(deps.pub())?.note]);
-    const atHome = untold ? mine : null;
-    if (mine) untold = false;
-    const left = await Promise.allSettled([newest && deps.writeDht(newest), atHome && deps.leaveAtHome(atHome)]);
+    const toHome = async (): Promise<void> => {
+      if (mine && mine.at > atHome && (await deps.leaveAtHome(mine))) atHome = Math.max(atHome, mine.at);
+    };
+    const left = await Promise.allSettled([newest && deps.writeDht(newest), toHome()]);
     for (const one of left) if (one.status === 'rejected') console.warn('The note of the last room was not left:', one.reason);
   };
   const tellSoon = (): void => {
@@ -258,6 +258,7 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     clearTimeout(settling);
     clearInterval(rounds);
     room = '';
+    atHome = 0;
   };
   return {
     entered: (roomId) => {
@@ -270,7 +271,6 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
         // same time, and the DHT keeps the first it got of two such.
         moment = momentAfter(lastUse, Math.max(theirs(), lastRoomAt()));
         putLastRoomAt(moment);
-        untold = true;
       }
       clearInterval(rounds);
       rounds = setInterval(round, ROUND_MS);
@@ -282,7 +282,6 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
       if (!room) return;
       const known = theirs();
       moment = momentAfter(lastUse, known);
-      untold = true;
       // Another computer's note is the newest there is, and they are here now,
       // whatever that computer's clock says.
       const behind = known > lastRoomAt();
@@ -325,7 +324,10 @@ export function createHomeLine({ live, open }: HomeLineDeps): (roomId: string) =
     const kept = line?.roomId === roomId ? await line.session : null;
     if (!kept || kept.closed) {
       hangUp();
-      line = { roomId, session: open(roomId), end: setTimeout(hangUp, LINE_MS) };
+      const mine = { roomId, session: open(roomId), end: setTimeout(hangUp, LINE_MS) };
+      line = mine;
+      // The node behind it started anew: what this copy says is old from then on.
+      void mine.session.then((session) => session?.lost).then(() => { if (line === mine) hangUp(); });
     } else if (line) {
       clearTimeout(line.end);
       line.end = setTimeout(hangUp, LINE_MS);
