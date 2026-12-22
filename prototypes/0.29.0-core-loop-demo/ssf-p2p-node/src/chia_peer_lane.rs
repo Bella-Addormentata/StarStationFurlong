@@ -5147,7 +5147,10 @@ mod tests {
         let (mut end, mut asked, mut blocks, mut candidates, mut lookups) = (peak, 0u32, 0u32, 0u32, 0u32);
         let mut oldest = None::<u64>;
         let mut found: Vec<(u32, u64, u64)> = Vec::new();
-        while blocks < 6000 && asked < 1200 && found.len() < 12 && t0.elapsed() < Duration::from_secs(1100) {
+        // Payments of exactly half a coin, which a third faucet says it makes:
+        // the height, how long ago, a short mark of who paid, and any words.
+        let mut halves: Vec<(u32, u64, String, Vec<String>)> = Vec::new();
+        while blocks < 1700 && asked < 1200 && found.len() < 30 && t0.elapsed() < Duration::from_secs(1100) {
             let start = end.saturating_sub(31);
             let mut headers = None;
             for c in &lane.live_conns().await {
@@ -5177,6 +5180,23 @@ mod tests {
                     }
                 }
                 for coin in made.into_iter().flatten().flat_map(|(_, coins)| coins) {
+                    if coin.amount == 500_000_000_000 && halves.len() < 40 {
+                        let (mut mark, mut words) = (String::from("?"), Vec::new());
+                        if let Ok(Some(spend)) = money.puzzle_and_solution(coin.parent_coin_info, height).await {
+                            use std::hash::{Hash, Hasher};
+                            let mut h = std::collections::hash_map::DefaultHasher::new();
+                            spend.puzzle_reveal.as_ref().hash(&mut h);
+                            mark = format!("{:06x}", h.finish() & 0xff_ffff);
+                            for run in spend.solution.as_ref().split(|b| !(32..127).contains(b)).filter(|run| run.len() >= 5) {
+                                let word = String::from_utf8_lossy(run).chars().take(30).collect::<String>();
+                                if word.chars().filter(|c| c.is_ascii_alphabetic()).count() * 10 >= word.len() * 8 && words.len() < 3 {
+                                    words.push(word);
+                                }
+                            }
+                        }
+                        halves.push((height, unix_now().saturating_sub(at), mark, words));
+                        continue;
+                    }
                     if ![1u64, 2, 3, 5, 10, 20].iter().any(|n| coin.amount == n * 1_000_000_000_000) {
                         continue;
                     }
@@ -5199,6 +5219,7 @@ mod tests {
             "TRACE the newest {blocks} blocks, back to {:.1} hours ago: {asked} hold spends, {candidates} coins of a round amount, {lookups} looked at",
             oldest.map_or(0.0, |at| unix_now().saturating_sub(at) as f64 / 3600.0)
         );
+        println!("TRACE coins of exactly 0.5 TXCH (height, hours ago, who paid, words): {:?}", halves.iter().map(|(h, s, m, w)| (*h, (*s as f64 / 360.0).round() / 10.0, m, w)).collect::<Vec<_>>());
         println!("TRACE the community faucet's payments among them (height, TXCH, hours ago): {:?}", found.iter().map(|(h, n, s)| (*h, *n, (*s as f64 / 360.0).round() / 10.0)).collect::<Vec<_>>());
         println!("TRACE done after {:.0} s", t0.elapsed().as_secs_f32());
     }
