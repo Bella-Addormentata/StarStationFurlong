@@ -125,7 +125,36 @@ describe('the last room in the game (main.ts)', () => {
   it('counts a room once its own state is here, and no sooner', () => {
     expect(main.match(/\bnoteLastRoom\(/g)).toHaveLength(1);
     expect(between('async function joinRoomAtEpoch(', '\n}\n')).toMatch(
-      /onRoomStateReady\(sync, \(\) => \{\s+if \(yjsSync !== sync \|\| !activeBootstrap\) return;\s+noteLastRoom\(activeBootstrap, getDefaultRoomId\(\)\);/,
+      /onRoomHere\(sync, \(\) => \{\s+if \(yjsSync !== sync \|\| !activeBootstrap\) return;\s+noteLastRoom\(activeBootstrap, getDefaultRoomId\(\)\);/,
+    );
+  });
+
+  it('takes no empty copy for the home or the welcome room, which another computer that waits for it too can hand over', () => {
+    // Every other room goes by the sync alone: it may have no owner to wait for.
+    expect(between('function roomIsHere(', '\n}\n')).toContain(
+      'return alwaysOwned(sync.roomId) ? welcomeStateHere(sync.doc.getMap("roomInfo")) : initialRoomStateReady(sync);',
+    );
+    expect(between('function onRoomHere(', '\n}\n')).toMatch(
+      /if \(alwaysOwned\(sync\.roomId\)\) onWelcomeState\(sync, fn\);\s+else onRoomStateReady\(sync, fn\);/,
+    );
+    const owned = between('function alwaysOwned(', '\n}\n');
+    for (const room of ['DEFAULT_STATION.welcomeRoomId', 'homeNow()?.roomId', 'bound.roomId']) expect(owned).toContain(room);
+    // The title, the seek and the notes go by the same rule.
+    expect(between('function noteBoundReached(', '\n}\n')).toContain('if (!roomIsHere(sync)) return false;');
+    expect(between('const inRoomNow = ', ';\n')).toContain('roomIsHere(yjsSync)');
+    expect(main).toContain('seekRoomIn(epoch, sync, lastRoomName(boot.roomId), () => roomIsHere(sync));');
+  });
+
+  it('is named to the player\'s other computers once they have a backup, and for nothing that others can write', () => {
+    // Copied here, loaded here: that is all.
+    expect(main.match(/\bexpectOthers\(/g)).toHaveLength(2);
+    expect(between('async function makeBackup(', '\n}\n')).toContain('if (expectOthers(pub, { copied: Date.now() })) noteEntered();');
+    expect(between('function becomePlayer(', '\n}\n')).toContain('expectOthers(who.pub, { heard: Date.now() });');
+  });
+
+  it('is named with the way in once it has opened, and with that of no other room', () => {
+    expect(between('async function roomHere(', '\n}\n')).toContain(
+      'if (!boot || !yjsSync || boot.roomId !== yjsSync.roomId || !inRoomNow()) return null;',
     );
   });
 

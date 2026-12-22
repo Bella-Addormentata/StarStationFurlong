@@ -187,7 +187,7 @@ describe('the look for where they were on another computer', () => {
 });
 
 describe('the way to where they were on another computer', () => {
-  const pool: OnwardRoom = { name: 'Pool', isHome: false, here: false, instead: 'Casino Royale' };
+  const pool: OnwardRoom = { name: 'Pool', isHome: false, isAhead: false, here: false, instead: 'Casino Royale' };
   const view = (s: TitleState, r = rooms(), to = pool, f = up()) => titleView(s, r, f, { onward: to });
   const early = titleState('onward');
   const late = run(early, 10_000);
@@ -239,6 +239,14 @@ describe('the way to where they were on another computer', () => {
     expect(v.buttons.map((b) => b.to)).toEqual(['ahead']);
     // No home at all.
     expect(view(late, rooms({ home: null })).buttons).toEqual([{ to: 'ahead', label: 'START AT CASINO ROYALE INSTEAD', strong: true }]);
+    // The start was to go home first, and this computer was last where they were on the other one.
+    expect(view(early, rooms({ ahead: 'Pool' }), { ...pool, isAhead: true, instead: "Robin's Den" }).buttons.map((b) => b.to)).toEqual(['home']);
+  });
+
+  it('offers the other room where both have the same name, and does not call it by that', () => {
+    const other = { to: 'ahead', label: 'START WHERE THIS COMPUTER WAS INSTEAD' };
+    expect(view(late, rooms({ ahead: 'Pool', home: null })).buttons).toEqual([{ ...other, strong: true }]);
+    expect(view(early, rooms({ ahead: 'Pool' })).buttons).toMatchObject([{ to: 'home' }, other]);
   });
 
   it('reads right for rooms without a name', () => {

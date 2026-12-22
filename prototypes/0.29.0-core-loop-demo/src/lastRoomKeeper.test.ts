@@ -22,6 +22,7 @@ const { lastRoomAt, putLastRoomAt } = await import('./lastRoom');
 const { hourOf, noteKey, sealForDht } = await import('./lastRoomNote');
 const { importRecoveryKey } = await import('./keypair');
 type LastRoomNote = import('./lastRoomNote').LastRoomNote;
+type WaitsFor = import('./lastRoomKeeper').WaitsFor;
 
 const ME = 'my-key';
 const DAY = 24 * 3_600_000;
@@ -41,37 +42,42 @@ afterEach(() => { vi.useRealTimers(); });
 describe('what this computer knows of the others', () => {
   it('is nothing for a player with one computer, and no start waits', () => {
     expect(otherComputers(ME)).toBeNull();
-    expect(waitsForOthers(ME, NOW)).toBe(false);
+    expect(waitsForOthers(ME, NOW)).toBe('nothing');
   });
 
-  it('begins with a copied backup: there may be one, and no start waits for it yet', () => {
-    expect(expectOthers(ME)).toBe(true);
-    expect(expectOthers(ME)).toBe(false); // no news the second time
-    expect(otherComputers(ME)).toEqual({ heard: 0, note: null });
-    expect(waitsForOthers(ME, NOW)).toBe(false);
+  it('begins with a copied backup: there may be one, and a start waits for the DHT to say', () => {
+    expect(expectOthers(ME, { copied: NOW })).toBe(true);
+    expect(expectOthers(ME, { copied: NOW + 5 })).toBe(false); // no news the second time
+    expect(otherComputers(ME)).toEqual({ copied: NOW + 5, heard: 0, note: null });
+    expect(waitsForOthers(ME, NOW + 29 * DAY)).toBe('dht');
+    // Nobody was heard of in a month: it is kept in a safe place.
+    expect(waitsForOthers(ME, NOW + 31 * DAY)).toBe('nothing');
+    // …and once more it may be loaded somewhere.
+    expectOthers(ME, { copied: NOW + 31 * DAY });
+    expect(waitsForOthers(ME, NOW + 31 * DAY)).toBe('dht');
   });
 
   it('has one for certain once a backup was loaded, or a note of another one came in', () => {
-    expect(expectOthers(ME, NOW)).toBe(true);
-    expect(waitsForOthers(ME, NOW)).toBe(true);
+    expect(expectOthers(ME, { heard: NOW })).toBe(true);
+    expect(waitsForOthers(ME, NOW)).toBe('all');
     stored.clear();
-    expectOthers(ME);
+    expectOthers(ME, { copied: NOW });
     hearNote(ME, note(NOW, 'laptop'));
-    expect(waitsForOthers(ME, NOW)).toBe(true);
-    expect(expectOthers(ME)).toBe(false);
-    expect(otherComputers(ME)?.note).toEqual(note(NOW, 'laptop'));
+    expect(waitsForOthers(ME, NOW)).toBe('all');
+    expect(expectOthers(ME, { copied: NOW })).toBe(false);
+    expect(otherComputers(ME)).toEqual({ copied: NOW, heard: NOW, note: note(NOW, 'laptop') });
   });
 
   it('keeps the newest note, in whatever order they come in', () => {
     hearNote(ME, note(NOW - 5, 'laptop', 'pool'));
     hearNote(ME, note(NOW - 9, 'desk', 'garden'));
-    expect(otherComputers(ME)).toEqual({ heard: NOW - 5, note: note(NOW - 5, 'laptop', 'pool') });
+    expect(otherComputers(ME)).toEqual({ copied: 0, heard: NOW - 5, note: note(NOW - 5, 'laptop', 'pool') });
   });
 
   it('does not wait for one that was not heard of for a month', () => {
     hearNote(ME, note(NOW - 29 * DAY, 'laptop'));
-    expect(waitsForOthers(ME, NOW)).toBe(true);
-    expect(waitsForOthers(ME, NOW + 2 * DAY)).toBe(false);
+    expect(waitsForOthers(ME, NOW)).toBe('all');
+    expect(waitsForOthers(ME, NOW + 2 * DAY)).toBe('nothing');
   });
 
   it('is the player\'s own: another one on this computer has other computers', () => {
@@ -83,7 +89,7 @@ describe('what this computer knows of the others', () => {
     stored.set('ssf-other-computers', '{');
     expect(otherComputers(ME)).toBeNull();
     stored.set('ssf-other-computers', JSON.stringify({ v: 1, pub: ME, heard: 'x', note: { at: 1 } }));
-    expect(otherComputers(ME)).toEqual({ heard: 0, note: null });
+    expect(otherComputers(ME)).toEqual({ copied: 0, heard: 0, note: null });
     const store = globalThis.localStorage;
     vi.stubGlobal('localStorage', undefined);
     expect(otherComputers(ME)).toBeNull();
@@ -134,8 +140,10 @@ describe('the requests to this computer\'s node', () => {
 
 describe('a start', () => {
   /** Whether the loading screen still waits, asked each second. */
-  const waited = async (dht: () => Promise<boolean>, home: () => Promise<boolean>, node = async () => {}): Promise<number> => {
-    const waits = lookForLastRoom({ node, dht, home, now: Date.now });
+  const waited = async (
+    dht: () => Promise<boolean>, home: () => Promise<boolean>, node = async () => {}, waitsFor: WaitsFor = 'all',
+  ): Promise<number> => {
+    const waits = lookForLastRoom({ waitsFor, node, dht, home, now: Date.now });
     await vi.advanceTimersByTimeAsync(0);
     for (let s = 0; s < 60; s++) {
       if (!waits()) return s;
@@ -167,6 +175,21 @@ describe('a start', () => {
     expect(await waited(async () => { throw new Error('no node'); }, async () => false)).toBe(0);
   });
 
+  it('waits for the DHT\'s answer alone while a copied backup is all that speaks of another computer', async () => {
+    const home = vi.fn(never);
+    expect(await waited(after(3, false), home, undefined, 'dht')).toBe(3);
+    expect(await waited(never, home, undefined, 'dht')).toBe(s(DHT_WAIT_MS));
+    expect(await waited(never, home, never, 'dht')).toBe(s(NODE_WAIT_MS));
+    // The home is asked all the same: what it has comes in later.
+    expect(home).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for nothing once no other computer was heard of for long, and still asks', async () => {
+    const dht = vi.fn(never);
+    expect(await waited(dht, never, undefined, 'nothing')).toBe(0);
+    expect(dht).toHaveBeenCalledOnce();
+  });
+
   it('waits for a node that is still starting, and asks once it is there', async () => {
     expect(await waited(never, never, never)).toBe(s(NODE_WAIT_MS));
     expect(await waited(after(3, true), never, after(9, undefined))).toBe(12);
@@ -180,16 +203,28 @@ describe('a start', () => {
 });
 
 describe('while the game runs', () => {
-  const setup = () => {
+  const MIN = 60_000;
+  const setup = ({ alone = false } = {}) => {
     const log: string[] = [];
-    const room = { id: 'casino' as string | null };
-    const dht: { notes: LastRoomNote[] } = { notes: [] };
+    /** The room the way in is of (null: the node is away), and what it takes to
+     *  work that out. */
+    const room = { id: 'casino' as string | null, ms: 0 };
+    const dht = { notes: [] as LastRoomNote[], ms: 0, reads: 0 };
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const said = (n: LastRoomNote): string => `${n.from} in ${n.pass.roomId} at ${n.at - NOW}`;
+    if (!alone) expectOthers(ME, { copied: NOW });
     const keeper = createLastRoomKeeper({
       pub: () => ME,
       me: () => 'desk',
-      here: async () => (room.id === null ? null : { name: '', pass: note(1, 'x', room.id).pass }),
-      readDht: async () => dht.notes,
+      here: async () => {
+        if (room.ms) await wait(room.ms);
+        return room.id === null ? null : { name: '', pass: note(1, 'x', room.id).pass };
+      },
+      readDht: async () => {
+        dht.reads++;
+        if (dht.ms) await wait(dht.ms);
+        return dht.notes;
+      },
       writeDht: async (n) => void log.push(`DHT: ${said(n)}`),
       leaveAtHome: async (n) => void log.push(`home: ${said(n)}`),
       heard: (notes) => { for (const n of notes) if (n.from !== 'desk') hearNote(ME, n); },
@@ -199,37 +234,45 @@ describe('while the game runs', () => {
       await vi.advanceTimersByTimeAsync(ms);
       return log.splice(0);
     };
-    return { keeper, room, dht, run };
+    /** Walk into a room, whose state is here at once. */
+    const enter = (id: string): void => {
+      room.id = id;
+      keeper.entered(id);
+    };
+    return { keeper, room, dht, run, enter };
   };
 
   it('a player with one computer leaves no note, and this computer still knows when they were here', async () => {
-    const { keeper, room, run } = setup();
-    keeper.entered(room.id ?? 'casino');
+    const { keeper, run, enter } = setup({ alone: true });
+    enter('casino');
     expect(lastRoomAt()).toBe(NOW);
+    expect(await run(10 * MIN)).toEqual([]);
+    keeper.used();
     expect(await run(3 * ROUND_MS)).toEqual([]);
+    keeper.left();
+    expect(lastRoomAt()).toBe(NOW + 10 * MIN);
   });
 
   it('a note goes out once they are in a room, to the DHT and to the home, and none of the rooms they only walk through', async () => {
-    const { keeper, room, run } = setup();
-    expectOthers(ME);
-    keeper.entered(room.id ?? 'casino');
+    const { run, enter } = setup();
+    enter('casino');
     await run(1_000);
-    room.id = 'pool';
-    keeper.entered(room.id ?? 'casino');
+    enter('pool');
     expect(await run(10_000)).toEqual(['DHT: desk in pool at 1000', 'home: desk in pool at 1000']);
   });
 
-  it('comes after the notes known here, by whatever clock they were written', () => {
-    const { keeper, room } = setup();
+  it('comes after the notes known here, by whatever clock they were written, and so does the next room\'s', () => {
+    const { enter } = setup();
     hearNote(ME, note(NOW + 7_000, 'laptop'));
-    keeper.entered(room.id ?? 'casino');
+    enter('casino');
     expect(lastRoomAt()).toBe(NOW + 7_001);
+    enter('pool');
+    expect(lastRoomAt()).toBe(NOW + 7_002);
   });
 
   it('is written again while the game runs, for as long as this one is the newest', async () => {
-    const { keeper, room, run } = setup();
-    expectOthers(ME);
-    keeper.entered(room.id ?? 'casino');
+    const { run, enter } = setup();
+    enter('casino');
     await run(10_000);
     // Nothing pressed since: the home has it already.
     expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0']);
@@ -237,53 +280,84 @@ describe('while the game runs', () => {
   });
 
   it('keeps another computer\'s newer note alive, and does not move the player', async () => {
-    const { keeper, room, dht, run } = setup();
-    expectOthers(ME);
-    keeper.entered(room.id ?? 'casino');
+    const { dht, run, enter } = setup();
+    enter('casino');
     await run(10_000);
-    dht.notes = [note(NOW + 60_000, 'laptop', 'pool')];
+    dht.notes = [note(NOW + MIN, 'laptop', 'pool')];
     expect(await run(ROUND_MS)).toEqual(['DHT: laptop in pool at 60000']);
     expect(otherComputers(ME)?.note?.pass.roomId).toBe('pool');
   });
 
   it('is the newest again soon after the player came back from the other computer', async () => {
-    const { keeper, room, dht, run } = setup();
-    expectOthers(ME);
-    keeper.entered(room.id ?? 'casino');
+    const { keeper, dht, run, enter } = setup();
+    enter('casino');
     await run(10_000);
-    dht.notes = [note(NOW + 60_000, 'laptop', 'pool')];
-    await run(6 * 60_000);
+    dht.notes = [note(NOW + MIN, 'laptop', 'pool')];
+    await run(6 * MIN);
     keeper.used();
     const at = Date.now() - NOW;
     keeper.used(); // and goes on
     expect(await run(5_000)).toEqual([`DHT: desk in casino at ${at}`, `home: desk in casino at ${at}`]);
     // Someone who only went on playing asks for nothing between the rounds.
-    await run(60_000);
+    await run(MIN);
     keeper.used();
     expect(await run(5_000)).toEqual([]);
   });
 
-  it('a room the game joins again by itself is no visit of theirs: they may be at the other computer', async () => {
-    const { keeper, room, run } = setup();
-    expectOthers(ME);
-    keeper.entered('casino');
-    await run(60_000);
+  it('is the newest again soon after they came back from one whose clock runs an hour fast', async () => {
+    const { keeper, dht, run, enter } = setup();
+    enter('casino');
+    await run(10_000);
+    dht.notes = [note(NOW + 61 * MIN, 'laptop', 'pool')];
+    await run(6 * MIN);
     keeper.used();
-    await run(10 * 60_000);
-    keeper.entered('casino'); // the link to the node was lost
+    // What the other one left is read now, and stands above this press…
+    expect(await run(5_000)).toEqual(['DHT: laptop in pool at 3660000', `home: desk in casino at ${6 * MIN + 10_000}`]);
+    // …and not above the next, which comes after it whatever the clocks say.
+    keeper.used();
+    expect(lastRoomAt()).toBe(NOW + 61 * MIN + 1);
+    await run(1_000);
+    keeper.used(); // someone who plays on does not put it off
+    await run(1_000);
+    keeper.used();
+    expect(await run(1_000)).toEqual(['DHT: desk in casino at 3660001', 'home: desk in casino at 3660001']);
+    keeper.used();
+    expect(await run(5_000)).toEqual([]);
+    keeper.left();
+    expect(lastRoomAt()).toBe(NOW + 61 * MIN + 1);
+  });
+
+  it('what they pressed before they went to the other computer does not stand above its note', async () => {
+    const { keeper, dht, run, enter } = setup();
+    enter('casino');
+    await run(4 * MIN);
+    keeper.used();
+    await run(MIN);
+    dht.notes = [note(NOW + 5 * MIN, 'laptop', 'pool')];
+    expect(await run(ROUND_MS)).toEqual(['DHT: laptop in pool at 300000', 'home: desk in casino at 240000']);
+    keeper.left();
+    expect(lastRoomAt()).toBe(NOW + 4 * MIN);
+  });
+
+  it('a room the game joins again by itself is no visit of theirs: they may be at the other computer', async () => {
+    const { keeper, run, enter } = setup();
+    enter('casino');
+    await run(MIN);
+    keeper.used();
+    await run(10 * MIN);
+    enter('casino'); // the link to the node was lost
     expect(await run(10_000)).toEqual(['DHT: desk in casino at 60000', 'home: desk in casino at 60000']);
-    room.id = 'pool';
-    keeper.entered('pool'); // …and this is one
+    enter('pool'); // …and this is one
     expect((await run(10_000))[0]).toBe('DHT: desk in pool at 670000');
   });
 
   it('is of the last moment they played here when the game is closed', () => {
-    const { keeper, room } = setup();
+    const { keeper, enter } = setup({ alone: true });
     keeper.used();
     keeper.left();
     expect(lastRoomAt()).toBe(0); // the loading screen was all they saw
     putLastRoomAt(NOW - DAY);
-    keeper.entered(room.id ?? 'casino');
+    enter('casino');
     vi.advanceTimersByTime(90_000);
     keeper.used();
     vi.advanceTimersByTime(90_000);
@@ -293,12 +367,54 @@ describe('while the game runs', () => {
 
   it('says nothing of a room it cannot name the way to, and tries again', async () => {
     const { keeper, room, run } = setup();
-    expectOthers(ME);
     room.id = null; // the node is away
-    keeper.entered(room.id ?? 'casino');
+    keeper.entered('casino');
     expect(await run(10_000)).toEqual([]);
     room.id = 'casino';
-    expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0']);
+    expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0', 'home: desk in casino at 0']);
+  });
+
+  it('says nothing of a room they are only on the way to, however long that takes', async () => {
+    const { keeper, room, dht, run, enter } = setup();
+    enter('casino');
+    await run(1_000);
+    room.id = 'pool'; // joined, and its computer does not answer
+    expect(await run(10_000)).toEqual([]);
+    dht.notes = [note(NOW - MIN, 'laptop', 'garden')];
+    expect(await run(ROUND_MS)).toEqual(['DHT: laptop in garden at -60000']);
+    keeper.entered('pool');
+    expect(await run(10_000)).toEqual(['DHT: desk in pool at 1211000', 'home: desk in pool at 1211000']);
+  });
+
+  it('names the room they are in when the answers come in, with the time of that one', async () => {
+    const { room, dht, run, enter } = setup();
+    dht.ms = 4_000;
+    room.ms = 4_000;
+    enter('casino');
+    await run(10_000);
+    await run(ROUND_MS - 10_000); // a round begins
+    enter('pool');
+    const said = await run(20_000);
+    expect(new Set(said)).toEqual(new Set([`DHT: desk in pool at ${ROUND_MS}`, `home: desk in pool at ${ROUND_MS}`]));
+  });
+
+  it('ends when another player takes over the computer, and begins again with them', async () => {
+    const { keeper, dht, run, enter } = setup();
+    enter('casino');
+    await run(6 * MIN);
+    keeper.used();
+    dht.ms = 4_000;
+    await run(5_000); // the DHT is being asked
+    keeper.stop();
+    putLastRoomAt(0);
+    keeper.used();
+    expect(await run(3 * ROUND_MS)).toEqual([]);
+    expect(dht.reads).toBe(1);
+    keeper.left();
+    expect(lastRoomAt()).toBe(0);
+    enter('casino');
+    expect(lastRoomAt()).toBe(Date.now());
+    expect(await run(10_000)).toHaveLength(2);
   });
 });
 

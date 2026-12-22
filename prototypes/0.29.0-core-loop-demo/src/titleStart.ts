@@ -87,7 +87,7 @@ export interface TitleRooms {
   ahead: string;
   /** Null for a player who has none. */
   home: string | null;
-  /** The room ahead is home. */
+  /** The room ahead is home. Never for a player who has none. */
   homeAhead: boolean;
   /** This computer's own node keeps the home: no other one is asked. */
   homeHere: boolean;
@@ -98,6 +98,8 @@ export interface OnwardRoom {
   name: string;
   /** It is their home. */
   isHome: boolean;
+  /** It is the room ahead: the start was to go home first. */
+  isAhead: boolean;
   /** This computer's own node keeps it. */
   here: boolean;
   /** The room this start goes to if that one stays silent. */
@@ -189,8 +191,10 @@ function onwardView(s: TitleState, rooms: TitleRooms, facts: FirstRunFacts, to: 
   const buttons: TitleButton[] = [];
   if (rooms.home !== null && !to.isHome) buttons.push({ to: 'home', label: '🏠  START AT HOME', strong: late });
   // Where the room ahead is home, START AT HOME says it already.
-  if ((rooms.home === null || !rooms.homeAhead) && (!rooms.ahead || rooms.ahead !== to.name)) {
-    const label = rooms.ahead ? `START AT ${rooms.ahead.toUpperCase()} INSTEAD` : 'START WHERE THIS COMPUTER WAS INSTEAD';
+  if (!to.isAhead && !rooms.homeAhead) {
+    // By name only where that tells it from the room they are on the way to.
+    const named = rooms.ahead !== '' && rooms.ahead !== to.name;
+    const label = named ? `START AT ${rooms.ahead.toUpperCase()} INSTEAD` : 'START WHERE THIS COMPUTER WAS INSTEAD';
     buttons.push({ to: 'ahead', label, strong: late && buttons.length === 0 });
   }
   const way = `Taking you${to.isHome ? ' home' : ''}${to.name ? ` to ${to.name}` : ''}`;

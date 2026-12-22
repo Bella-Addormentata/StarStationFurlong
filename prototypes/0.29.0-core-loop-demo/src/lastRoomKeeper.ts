@@ -15,11 +15,11 @@
  *    computers is on, and about two hours more.
  *  - After that the player's home may still have it, from a computer that keeps
  *    a copy of the home. The start asks there too.
- *  - A player with one computer has none of this. It begins when a backup is
- *    copied, or another install under the player's key turns up in a room:
- *    notes go out from then on, and a start looks for others' beside
- *    everything else. It waits for them only once another computer was heard
- *    of ({@link waitsForOthers}).
+ *  - A player with one computer has none of this. It begins when they copy
+ *    their backup, or load it. (Another install under their key in a room's
+ *    player list is no sign of one: anybody can write that there.) From then
+ *    on notes go out, and a start looks for others' beside everything else.
+ *    What it waits for is in {@link waitsForOthers}.
  */
 import type * as Y from 'yjs';
 import { lastRoomAt, putLastRoomAt } from './lastRoom';
@@ -33,6 +33,8 @@ import type { RoomSession } from './roomSession';
 const KEY = 'ssf-other-computers';
 
 export interface OtherComputers {
+  /** When the player last copied their backup here, in ms; 0: they did not. */
+  copied: number;
   /** When one was last heard of, in ms. 0: none was, there may be one. */
   heard: number;
   /** The newest note of theirs. */
@@ -44,7 +46,8 @@ export function otherComputers(pub: string): OtherComputers | null {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Record<string, unknown> | null;
     if (raw?.pub !== pub) return null;
-    return { heard: typeof raw.heard === 'number' ? raw.heard : 0, note: readNote(raw.note) };
+    const { copied, heard, note } = raw;
+    return { copied: typeof copied === 'number' ? copied : 0, heard: typeof heard === 'number' ? heard : 0, note: readNote(note) };
   } catch {
     return null;
   }
@@ -58,27 +61,36 @@ function put(pub: string, others: OtherComputers): void {
   }
 }
 
-/** The player may play on others too: they copied their backup, say. `heard` is
- *  now where they do for certain. True when this computer knew of none. */
-export function expectOthers(pub: string, heard = 0): boolean {
+const NONE: OtherComputers = { copied: 0, heard: 0, note: null };
+
+/** The player copied their backup here now, and may load it on another
+ *  computer; or loaded it here now, so there is another one for certain. True
+ *  when this computer knew of none. */
+export function expectOthers(pub: string, since: { copied: number } | { heard: number }): boolean {
   const known = otherComputers(pub);
-  if (!known || heard > known.heard) put(pub, { heard, note: known?.note ?? null });
+  put(pub, { ...(known ?? NONE), ...since });
   return !known;
 }
 
 /** A note of another computer came in. */
 export function hearNote(pub: string, note: LastRoomNote): void {
-  const known = otherComputers(pub);
-  put(pub, { heard: Math.max(known?.heard ?? 0, note.at), note: newestNote([known?.note, note]) });
+  const known = otherComputers(pub) ?? NONE;
+  put(pub, { ...known, heard: Math.max(known.heard, note.at), note: newestNote([known.note, note]) });
 }
 
-/** A computer that was not heard of for this long is not waited for. */
+/** A computer that was not heard of for this long is not waited for, nor one
+ *  that was not heard of at all this long after the backup was copied. */
 const WAIT_FOR_MS = 30 * 24 * 3_600_000;
 
-/** Whether a start waits for what the others say. */
-export function waitsForOthers(pub: string, now: number): boolean {
-  const others = otherComputers(pub);
-  return others !== null && now - others.heard < WAIT_FOR_MS;
+/** What a start waits for: `all` that the others left; the answer of the `dht`
+ *  alone, which takes seconds, while a copied backup is all that speaks of one,
+ *  for it may just be kept in a safe place; or `nothing`. */
+export type WaitsFor = 'all' | 'dht' | 'nothing';
+
+export function waitsForOthers(pub: string, now: number): WaitsFor {
+  const { copied, heard } = otherComputers(pub) ?? NONE;
+  if (now - heard < WAIT_FOR_MS) return 'all';
+  return now - copied < WAIT_FOR_MS ? 'dht' : 'nothing';
 }
 
 // ── The two requests to this computer's node (dht_note.rs) ──────────────────
@@ -116,6 +128,7 @@ export const DHT_WAIT_MS = 12_000;
 export const HOME_WAIT_MS = 8_000;
 
 export interface LookDeps {
+  waitsFor: WaitsFor;
   /** Settles once this computer's node answers. */
   node(): Promise<void>;
   /** Ask the DHT. True when it has a note, this computer's own included: that
@@ -127,9 +140,9 @@ export interface LookDeps {
   now(): number;
 }
 
-/** Look for where the player was last. The answer says whether the loading
- *  screen should still wait. */
-export function lookForLastRoom({ node, dht, home, now }: LookDeps): () => boolean {
+/** Look for where the player was last. Both places are asked, whatever the start
+ *  waits for. The answer says whether the loading screen should still wait. */
+export function lookForLastRoom({ waitsFor, node, dht, home, now }: LookDeps): () => boolean {
   let since = now();
   let asked = false;
   let onDht: boolean | null = null;
@@ -141,10 +154,11 @@ export function lookForLastRoom({ node, dht, home, now }: LookDeps): () => boole
     void home().catch(() => false).then((read) => { mayBeAtHome = read; });
   });
   return () => {
+    if (waitsFor === 'nothing') return false;
     const waited = now() - since;
     if (!asked) return waited < NODE_WAIT_MS;
     if (onDht === null) return waited < DHT_WAIT_MS;
-    return !onDht && mayBeAtHome && waited < HOME_WAIT_MS;
+    return waitsFor === 'all' && !onDht && mayBeAtHome && waited < HOME_WAIT_MS;
   };
 }
 
@@ -183,38 +197,58 @@ export interface LastRoomKeeper {
   used(): void;
   /** The page closes. */
   left(): void;
+  /** Another player takes over this computer: nothing more is written of the
+   *  one who was in the room, until somebody is in one again. */
+  stop(): void;
 }
 
 export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
   let settling: ReturnType<typeof setTimeout> | undefined;
   let rounds: ReturnType<typeof setInterval> | undefined;
+  /** The room the player is in; '' before they are in one. */
   let room = '';
+  /** When they last used the game, by this computer's clock… */
   let lastUse = 0;
+  /** …and the moment a note gives for it, after all notes known at the time
+   *  (momentAfter). One that comes in afterwards and is later still counts:
+   *  they may have gone on to that computer. */
+  let moment = 0;
+  /** The home has not been told of it yet. */
+  let untold = false;
+
+  /** The newest note of another computer, by its time. */
+  const theirs = (): number => otherComputers(deps.pub())?.note?.at ?? 0;
   /** The player was in this room at least until they last used the game. */
-  const stayed = (): boolean => {
-    if (rounds === undefined || lastUse <= lastRoomAt()) return false;
-    putLastRoomAt(lastUse);
-    return true;
+  const stayed = (): void => {
+    if (room && moment > lastRoomAt()) putLastRoomAt(moment);
   };
+  /** This computer's own note. Null on the way to another room as well: the way
+   *  into that one may be the answer already, while the time is still that of
+   *  the room they left, and nobody knows yet whether the new one opens. */
   const own = async (): Promise<LastRoomNote | null> => {
     const here = await deps.here();
-    return here && { at: lastRoomAt(), from: deps.me(), ...here };
+    return here && here.pass.roomId === room ? { at: lastRoomAt(), from: deps.me(), ...here } : null;
   };
-  const leave = async (onDht: LastRoomNote | null, atHome: LastRoomNote | null): Promise<void> => {
-    const left = await Promise.allSettled([onDht && deps.writeDht(onDht), atHome && deps.leaveAtHome(atHome)]);
+  /** The newest note goes to the DHT, and this computer's own to the home. */
+  const tell = async (readFirst: boolean): Promise<void> => {
+    if (!otherComputers(deps.pub())) return;
+    if (readFirst) deps.heard(await deps.readDht());
+    stayed();
+    const mine = await own();
+    const newest = newestNote([mine, otherComputers(deps.pub())?.note]);
+    const atHome = untold ? mine : null;
+    if (mine) untold = false;
+    const left = await Promise.allSettled([newest && deps.writeDht(newest), atHome && deps.leaveAtHome(atHome)]);
     for (const one of left) if (one.status === 'rejected') console.warn('The note of the last room was not left:', one.reason);
   };
-  const note = async (): Promise<void> => {
-    if (!otherComputers(deps.pub())) return;
-    const mine = await own();
-    await leave(mine, mine);
+  const tellSoon = (readFirst: boolean): void => {
+    clearTimeout(settling);
+    settling = setTimeout(() => void tell(readFirst), SETTLE_MS);
   };
-  const round = async (): Promise<void> => {
-    if (!otherComputers(deps.pub())) return;
-    deps.heard(await deps.readDht());
-    const played = stayed();
-    const mine = await own();
-    await leave(newestNote([mine, otherComputers(deps.pub())?.note]), played ? mine : null);
+  const stop = (): void => {
+    clearTimeout(settling);
+    clearInterval(rounds);
+    room = '';
   };
   return {
     entered: (roomId) => {
@@ -223,21 +257,31 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
       } else {
         room = roomId;
         lastUse = deps.now();
-        putLastRoomAt(momentAfter(lastUse, otherComputers(deps.pub())?.note?.at ?? 0));
+        // After the note of the room before it too, or this one could have the
+        // same time, and the DHT keeps the first it got of two such.
+        moment = momentAfter(lastUse, Math.max(theirs(), lastRoomAt()));
+        putLastRoomAt(moment);
+        untold = true;
       }
-      clearTimeout(settling);
       clearInterval(rounds);
-      settling = setTimeout(() => void note(), SETTLE_MS);
-      rounds = setInterval(() => void round(), ROUND_MS);
+      rounds = setInterval(() => void tell(true), ROUND_MS);
+      tellSoon(false);
     },
     used: () => {
       const away = deps.now() - lastUse > AWAY_MS;
       lastUse = deps.now();
-      if (!away || rounds === undefined) return;
-      clearTimeout(settling);
-      settling = setTimeout(() => void round(), SETTLE_MS);
+      if (!room) return;
+      const known = theirs();
+      moment = momentAfter(lastUse, known);
+      untold = true;
+      // Another computer's note is the newest there is, and they are here now,
+      // whatever that computer's clock says.
+      const behind = known > lastRoomAt();
+      if (behind) stayed();
+      if (away || behind) tellSoon(true);
     },
-    left: () => void stayed(),
+    left: stayed,
+    stop,
   };
 }
 

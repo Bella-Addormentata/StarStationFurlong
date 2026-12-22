@@ -4121,15 +4121,12 @@ async function joinRoomAtEpoch(
   } else if (boot.roomId === lastRoomNow()?.roomId) {
     // 🧭 …and one that goes back to the room the player was last in, whose copy
     // on this computer may be gone.
-    seekRoomIn(epoch, sync, lastRoomName(boot.roomId), () => initialRoomStateReady(sync));
+    seekRoomIn(epoch, sync, lastRoomName(boot.roomId), () => roomIsHere(sync));
   }
-  if (boot.roomId === bound?.roomId) {
-    if (bound.why === "last") fileInMyRooms(bound);
-    onWelcomeState(sync, () => noteBoundReached(sync));
-  }
+  if (boot.roomId === bound?.roomId && bound.why === "last") fileInMyRooms(bound);
   // 🧭 #79 P4: starts come back here from now on (lastRoom.ts), once the room's
   // own state is here: until then the player was last in another room.
-  onRoomStateReady(sync, () => {
+  onRoomHere(sync, () => {
     if (yjsSync !== sync || !activeBootstrap) return;
     noteLastRoom(activeBootstrap, getDefaultRoomId());
     noteBoundReached(sync);
@@ -4965,6 +4962,29 @@ function onRoomStateReady(sync: YjsSync, fn: () => void): void {
   void sync.whenLinkedSynced.then(check);
 }
 
+/** 🏠 A room that always has an owner and a name: the welcome room, and the
+ *  player's home. Two computers that both wait for such a room can link to each
+ *  other, and neither brings it (welcomeStateHere). Any other room may have
+ *  none, and its state is here after a sync with a linked computer. */
+function alwaysOwned(roomId: string): boolean {
+  return (
+    roomId === DEFAULT_STATION.welcomeRoomId ||
+    roomId === homeNow()?.roomId ||
+    (bound?.why === "home" && roomId === bound.roomId)
+  );
+}
+
+/** 🧭 The room itself is here, and no empty copy of it. */
+function roomIsHere(sync: YjsSync): boolean {
+  return alwaysOwned(sync.roomId) ? welcomeStateHere(sync.doc.getMap("roomInfo")) : initialRoomStateReady(sync);
+}
+
+/** 🧭 Run `fn` once it is, however long after the join. */
+function onRoomHere(sync: YjsSync, fn: () => void): void {
+  if (alwaysOwned(sync.roomId)) onWelcomeState(sync, fn);
+  else onRoomStateReady(sync, fn);
+}
+
 /** 🛰️ Run `fn` once the welcome room's own state is in `sync`'s doc
  *  (welcomeStateHere: roomInfo owner+name): at once if it is, else when the
  *  write that brings it lands. Narrower than onRoomStateReady on purpose: a
@@ -5277,6 +5297,7 @@ function mountReturningTitle(open: () => void): TitleStart | null {
   const onward = (to: Bound): OnwardRoom => ({
     name: to.name,
     isHome: to.roomId === home?.roomId,
+    isAhead: to.roomId === ahead,
     here: roomHostedHere(to.roomId),
     instead: instead ? instead.name || "your home" : knownRoomName(ahead),
   });
@@ -5300,14 +5321,13 @@ function mountReturningTitle(open: () => void): TitleStart | null {
   };
   const stillLooks = others
     ? lookForLastRoom({
+        waitsFor: waitsForOthers(pub, Date.now()),
         node: nodeAnswers,
         dht: () => askDht(heard),
         home: () => askHome(heard),
         now: () => performance.now(),
       })
     : () => false;
-  // For the news of another computer that was heard of, the screen waits.
-  const waits = waitsForOthers(pub, Date.now());
   const title = mountTitleStart({
     host,
     rooms: {
@@ -5319,7 +5339,7 @@ function mountReturningTitle(open: () => void): TitleStart | null {
     homeward: bound?.why === "home",
     onward: bound?.why === "last" ? onward(bound) : null,
     facts: boundFactsNow,
-    looking: () => waits && stillLooks(),
+    looking: stillLooks,
     goHome: () => {
       setBound(home && { ...home, why: "home" });
       void startAfresh();
@@ -5370,13 +5390,7 @@ async function startAfresh(lastRoom?: string | null): Promise<void> {
  *  True once that is so, while `sync` is the live session. */
 function noteBoundReached(sync: YjsSync): boolean {
   if (yjsSync !== sync || !bound || activeBootstrap?.roomId !== bound.roomId) return boundReached;
-  // Their home always has an owner and a name: two computers that both wait for
-  // it can link to each other, and neither brings the room (welcomeStateHere).
-  const here =
-    bound.why === "home" || bound.roomId === homeNow()?.roomId
-      ? welcomeStateHere(sync.doc.getMap("roomInfo"))
-      : initialRoomStateReady(sync);
-  if (!here) return false;
+  if (!roomIsHere(sync)) return false;
   bound = null;
   boundReached = true;
   doneGoingHome(getIdentityPub());
@@ -5543,8 +5557,9 @@ const homeLine = createHomeLine({
  *  can't be told now. */
 async function roomHere(): Promise<{ name: string; pass: HomePass } | null> {
   const { boot } = await mintBootstrapLink();
-  // The player may walk on while it is made: it is then the other room's.
-  if (!boot || !yjsSync || boot.roomId !== activeBootstrap?.roomId) return null;
+  // The player may walk on while it is made: it is then the other room's, or of
+  // one that has not opened yet.
+  if (!boot || !yjsSync || boot.roomId !== yjsSync.roomId || !inRoomNow()) return null;
   const pass = notePass(boot, localFingerprint?.iroh_node_id);
   const name = givenName(boot.roomId, String(yjsSync.doc.getMap("roomInfo").get("name") ?? ""));
   return pass && { pass, name: name || knownRoomName(boot.roomId) };
@@ -5573,7 +5588,7 @@ window.addEventListener("pagehide", lastRoomKeeper.left);
 
 /** The room's own state is here, and the loading screen is gone. */
 const inRoomNow = (): boolean =>
-  yjsSync !== null && initialRoomStateReady(yjsSync) && !document.body.classList.contains("pre-entry");
+  yjsSync !== null && roomIsHere(yjsSync) && !document.body.classList.contains("pre-entry");
 
 function noteEntered(): void {
   if (!yjsSync || !inRoomNow()) return;
@@ -5611,7 +5626,7 @@ async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; ca
   // The home in it is their home here too from now on: the computers it is
   // loaded on leave their notes there (lastRoomKeeper.ts).
   if (home && !savedHome(pub)) saveHome(pub, home);
-  if (expectOthers(pub)) noteEntered();
+  if (expectOthers(pub, { copied: Date.now() })) noteEntered();
   const vat = home && preferredSpawnVat(home.roomId);
   const key = exportRecoveryKey();
   // As others see the player now, chosen or not: the computer the backup is
@@ -5621,15 +5636,15 @@ async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; ca
     look: loadSavedLook() ?? { ...DEFAULT_LOOK },
     outfit: loadSavedOutfitId() ?? "default",
   };
-  const at = lastRoomAt();
-  const here = home || at === 0 ? null : await roomHere();
+  const here = home ? null : await roomHere();
+  const last = here && lastRoomAt() > 0 ? { at: lastRoomAt(), ...here } : null;
   const pass = home && (await homePassNow(home));
   const text = writeBackup(key, {
     ...player,
     ...(home && pass ? { home: { pass, name: home.name, ...(vat ? { vat } : {}) } } : {}),
-    ...(here ? { last: { at, ...here } } : {}),
+    ...(last ? { last } : {}),
   });
-  return { text, home, carried: pass !== null || here !== null };
+  return { text, home, carried: pass !== null || last !== null };
 }
 
 /** 🔑 This computer becomes the player of a backup or a recovery key: who they
@@ -5638,10 +5653,15 @@ async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; ca
 function becomePlayer({ key, who, extras }: LoadedBackup): PlayerHome | null {
   // What this computer kept of the player who leaves stays theirs.
   if (deedsLedger().length > 0) stampDeeds(getIdentityPub());
-  // …and where that player was last says nothing of the one who comes.
-  if (!hasStoredIdentity() || getIdentityPub() !== who.pub) putLastRoomAt(0);
+  const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;
   if (!importRecoveryKey(key)) return null;
-  expectOthers(who.pub, Date.now());
+  if (another) {
+    // …and where that player was last says nothing of the one who comes, also
+    // when this page closes.
+    lastRoomKeeper.stop();
+    putLastRoomAt(0);
+  }
+  expectOthers(who.pub, { heard: Date.now() });
   if (extras) {
     if (extras.name) setPlayerName(extras.name);
     // Nothing of the player who leaves stays on: what the backup lacks, or
@@ -12669,6 +12689,8 @@ function setupContactsApp(): void {
     }
     // Re-assert the restored identity into the current room's player entry.
     updateLocalPlayerEntry();
+    // 🧭 …and they are in this room from now on.
+    noteEntered();
     refreshIdentityKeyRow();
     refreshContactsApp();
     setContactsFeedback("Identity restored. Your key fingerprint updated.");
@@ -12826,14 +12848,11 @@ function harvestContactsIntoMesh(): void {
  *  introduction supplies reachability. */
 const verifiedCertCache = new Set<string>(); // memo of (keyB64|name|keySig) already verified
 function harvestRoomPlayersIntoMesh(players: {
-  forEach: (cb: (v: unknown, id: string) => void) => void;
+  forEach: (cb: (v: unknown) => void) => void;
 }): void {
-  const pub = getIdentityPub();
-  players.forEach((value, id) => {
+  players.forEach((value) => {
     const e = value as Partial<PlayerEntry>;
     if (!e.keyB64 || !e.keySig || !e.name) return;
-    // 🧭 Another install under this player's key: another computer of theirs.
-    if (e.keyB64 === pub && id !== getPlayerId() && expectOthers(pub)) noteEntered();
     // Memoize the Ed25519 verify so a busy players map (a name/outfit edit fires
     // the observer) doesn't re-verify every entry each change (review perf).
     const cacheKey = `${e.keyB64}|${e.name}|${e.keySig}`;

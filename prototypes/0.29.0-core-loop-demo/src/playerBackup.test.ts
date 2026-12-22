@@ -330,10 +330,14 @@ describe('the backup in the game (main.ts)', () => {
 
   it('goes by what the player did on this computer only where it is the same player', () => {
     const become = bodyOf('function becomePlayer(');
-    const forgets = become.indexOf('if (!hasStoredIdentity() || getIdentityPub() !== who.pub) putLastRoomAt(0);');
-    expect(forgets).toBeGreaterThan(0);
-    expect(become.indexOf('importRecoveryKey(key)')).toBeGreaterThan(forgets);
-    expect(become.indexOf('expectOthers(who.pub, Date.now());')).toBeGreaterThan(forgets);
+    const asks = become.indexOf('const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;');
+    expect(asks).toBeGreaterThan(0);
+    expect(become.indexOf('importRecoveryKey(key)')).toBeGreaterThan(asks);
+    // The page is loaded anew after this, and must not write the time back as it closes.
+    expect(become).toMatch(/if \(another\) \{\s+(?:\/\/[^\n]*\s+)*lastRoomKeeper\.stop\(\);\s+putLastRoomAt\(0\);\s+\}/);
+    // A bare key loads nothing anew: whoever it is stands in this room now.
+    const box = bodyOf('  restoreYes?.addEventListener("click", () => {', '\n  });\n');
+    expect(box.slice(box.indexOf('updateLocalPlayerEntry();'))).toMatch(/^updateLocalPlayerEntry\(\);\s+(?:\/\/[^\n]*\s+)*noteEntered\(\);/);
   });
 
   it('is loaded over an older one of the same player; only their bare key has nothing new in it', () => {
