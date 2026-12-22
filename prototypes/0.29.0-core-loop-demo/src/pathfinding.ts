@@ -689,10 +689,12 @@ export function floorSpot(x: number, z: number): Spot {
 }
 
 /**
- * 🧍 Whether a player at `from` can walk to `to`, body and all.
- * One who stands on furniture (in the clone vat) starts from the floor by it.
+ * 🧍 Whether a player at `from` can walk to `to`, body and all, and stand
+ * right there. One who stands on furniture (in the clone vat) starts from the
+ * floor by it.
  */
 export function canWalkTo(from: Spot, to: Spot): boolean {
+  if (!walkCanEndAt(to.x, to.z)) return false;
   const onFloor = insideRoomWalk(from.x, from.z) && !insideObstacle(from.x, from.z);
   const start = onFloor ? from : nearestWalkableCell(from.x, from.z, 3);
   if (!start) return false;

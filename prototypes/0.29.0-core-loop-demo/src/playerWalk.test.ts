@@ -208,6 +208,16 @@ describe('a walk past furniture', () => {
     expect(canWalkTo(B, behind)).toBe(true);
   });
 
+  it('has no way to a spot too near furniture to stand at', () => {
+    block({ x0: -6, z0: -1, x1: 0, z1: 1 });
+    // Beside the box, in a free cell: the body is held off it at x 0.38.
+    const beside = { x: 0.1, z: 0.25 };
+    expect(free(beside)).toBe(true);
+    expect(canWalkTo({ x: 1.25, z: 2.25 }, beside)).toBe(false);
+    expect(canWalkTo({ x: 0.45, z: 0.25 }, beside)).toBe(false); // in that cell already
+    expect(canWalkTo({ x: 1.25, z: 2.25 }, { x: 0.4, z: 0.25 })).toBe(true);
+  });
+
   it('stops where there is no way on, and says so', () => {
     vi.useFakeTimers();
     block({ x0: -6, z0: -1, x1: 0, z1: 1 }, { x0: 0.5, z0: -1, x1: 6, z1: 1 });
