@@ -10,12 +10,13 @@
  *   diagonal step  = √2 ≈ 1.414
  *
  * The obstacle map is derived from the same AABB list used for collision
- * resolution so pathfinding never routes the player through furniture.
+ * resolution so pathfinding never routes the player through furniture. A
+ * player's own walk is planned with the width of their body too (planWalk).
  */
 
-import { OBSTACLES, playerFitsAt, resolveObstacles } from './obstacles';
+import { OBSTACLES, PLAYER_R, playerFitsAt, resolveObstacles } from './obstacles';
 import type { Box } from './obstacles';
-import { insideRoomWalk, ROOM_TILE_MAX, TILE_SIZE } from './floorPlanDoc';
+import { clampToRoomWalk, insideRoomWalk, roomWalkBounds, ROOM_TILE_MAX, TILE_SIZE } from './floorPlanDoc';
 
 // ── Grid constants ────────────────────────────────────────────────────────────
 /** World-space size of each grid cell (metres) */
@@ -169,10 +170,12 @@ export function walkCanEndAt(x: number, z: number): boolean {
   const col = worldToCol(x);
   if (!walkable[row]?.[col]) return false;
   const held = resolveObstacles(x, z);
-  const centre = x === colToWorld(col) && z === rowToWorld(row);
   // A centimetre to spare: right at that distance is not there yet.
-  return Math.hypot(held.x - x, held.z - z) < (centre ? CELL_REACHED : GOAL_REACHED) - 0.01;
+  return Math.hypot(held.x - x, held.z - z) < (atCellCentre(x, z) ? CELL_REACHED : GOAL_REACHED) - 0.01;
 }
+
+const atCellCentre = (x: number, z: number): boolean =>
+  x === colToWorld(worldToCol(x)) && z === rowToWorld(worldToRow(z));
 
 /**
  * 🚪 Where to stand for something used from (wx, wz), a door's front: right
@@ -429,12 +432,14 @@ function octile(dr: number, dc: number): number {
  * Returns an ordered array of world-space waypoints [{ x, z }, …] from the
  * first step after the start position up to and including the goal, or an
  * empty array when no path exists. `grid` is the walk grid to plan on
- * (robots pass `robotClear`).
+ * (robots pass `robotClear`). `stepExtra` adds to what the step from one cell
+ * to its neighbour costs (planWalk).
  */
 export function findPath(
   startRow: number, startCol: number,
   goalRow:  number, goalCol:  number,
   grid: boolean[][] = walkable,
+  stepExtra?: (row: number, col: number, toRow: number, toCol: number) => number,
 ): Array<{ x: number; z: number }> {
   // Clamp goal to grid bounds
   goalRow  = Math.max(0, Math.min(GRID_SIZE - 1, goalRow));
@@ -505,9 +510,10 @@ export function findPath(
       const nk = key(nr, nc);
       if (closedSet.has(nk)) continue;
 
-      const tentativeG = current.g + cost;
-
       const existing = openSet.get(nk);
+      if (existing && current.g + cost >= existing.g) continue;
+
+      const tentativeG = current.g + cost + (stepExtra?.(current.row, current.col, nr, nc) ?? 0);
       if (existing && tentativeG >= existing.g) continue;
 
       const h = octile(Math.abs(goalRow - nr), Math.abs(goalCol - nc));
@@ -524,6 +530,156 @@ export function findPath(
   }
 
   return []; // no path found
+}
+
+// ── The player's walk ─────────────────────────────────────────────────────────
+// The grid above looks at cell centres against the raw boxes; a player's body
+// is held PLAYER_R off every box. So a route over free cells can lead past an
+// armchair where the body can't follow, and the walk would push at it for good.
+// Their walks are planned with the body: from spot to spot where it fits, by
+// legs it can take. Only where there is no such way does one keep a leg it
+// can't, so that it still goes as near as it gets (player.ts gives up there).
+
+type Spot = { x: number; z: number };
+
+/** What a leg the body can't take adds: more than the longest way round. */
+const HELD_COST = 10_000;
+/** …one that pushes the body along the furniture, through a tight place… */
+const SQUEEZE_COST = 2;
+/** …and one that turns a corner on the way. */
+const CORNER_COST = 0.5;
+
+/**
+ * 🧍 Where a player at (x, z) is after `step` metres straight toward `to`,
+ * with collisions on: inside the room, and out of every box they would be in.
+ * The walk along a path (player.ts) and the plan for it take the same step.
+ */
+export function walkStep(x: number, z: number, to: Spot, step: number): Spot {
+  const dx = to.x - x;
+  const dz = to.z - z;
+  const dist = Math.hypot(dx, dz);
+  if (dist === 0) return { x, z };
+  const go = Math.min(step, dist) / dist;
+  const { boundX, boundZ } = roomWalkBounds();
+  const r1 = resolveObstacles(Math.max(-boundX, Math.min(boundX, x + dx * go)), z);
+  const r2 = resolveObstacles(r1.x, Math.max(-boundZ, Math.min(boundZ, z + dz * go)));
+  // 🔭 …and out of a cupola's cut corners.
+  return clampToRoomWalk(r2.x, r2.z);
+}
+
+/** Where a player on a walk stands in a cell: at its centre, or beside the
+ *  furniture that keeps them off it. The centre too where they fit nowhere. */
+function cellSpot(row: number, col: number): Spot {
+  const x = colToWorld(col);
+  const z = rowToWorld(row);
+  const held = resolveObstacles(x, z);
+  const inCell = Math.abs(held.x - x) < CELL_SIZE / 2 && Math.abs(held.z - z) < CELL_SIZE / 2;
+  return inCell && playerFitsAt(held.x, held.z) && insideRoomWalk(held.x, held.z) ? held : { x, z };
+}
+
+/** Whether the body passes straight from one spot to another: no box comes
+ *  within PLAYER_R on the way (touching is fine). */
+function clearLeg(from: Spot, to: Spot): boolean {
+  const r = PLAYER_R - 1e-6;
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  for (const b of OBSTACLES) {
+    const x0 = b.x0 - r - from.x;
+    const x1 = b.x1 + r - from.x;
+    const z0 = b.z0 - r - from.z;
+    const z1 = b.z1 + r - from.z;
+    // Beside the whole leg: nearly every box.
+    if (x0 >= Math.max(0, dx) || x1 <= Math.min(0, dx) || z0 >= Math.max(0, dz) || z1 <= Math.min(0, dz)) continue;
+    // Otherwise it crosses the leg, unless that passes one of its corners:
+    // out of the box on one axis before it is in it on the other.
+    const enter = Math.max(0, dx && (dx > 0 ? x0 : x1) / dx, dz && (dz > 0 ? z0 : z1) / dz);
+    const leave = Math.min(1, dx ? (dx > 0 ? x1 : x0) / dx : 1, dz ? (dz > 0 ? z1 : z0) / dz : 1);
+    if (enter < leave) return false;
+  }
+  return true;
+}
+
+/** Whether the walk itself brings the body from one spot to another, pushed
+ *  along the furniture, in short frames and in long ones. */
+function squeezesBy(from: Spot, to: Spot): boolean {
+  return [0.02, 0.05, 0.1].every((step) => {
+    let at = from;
+    for (let left = Math.hypot(to.x - from.x, to.z - from.z) * 1.5 + 0.2; left > 0; left -= step) {
+      if (Math.hypot(to.x - at.x, to.z - at.z) < CELL_REACHED - 0.01) return true;
+      at = walkStep(at.x, at.z, to, step);
+    }
+    return false;
+  });
+}
+
+/** The leg from one spot to the next: what it adds to the length, and the
+ *  corner of the furniture it turns, along one side of it and then the other. */
+function legBetween(from: Spot, to: Spot): { extra: number; corner?: Spot } {
+  if (clearLeg(from, to)) return { extra: 0 };
+  for (const corner of [{ x: from.x, z: to.z }, { x: to.x, z: from.z }]) {
+    if (insideRoomWalk(corner.x, corner.z) && clearLeg(from, corner) && clearLeg(corner, to)) {
+      return { extra: CORNER_COST, corner };
+    }
+  }
+  return { extra: squeezesBy(from, to) ? SQUEEZE_COST : HELD_COST };
+}
+
+/** The cell a player stands in. Flush against the south or east wall they are
+ *  right on the edge of the next one, which is not floor any more. */
+function cellUnder({ x, z }: Spot): [row: number, col: number] {
+  return [worldToRow(z - Math.sign(z) * 1e-6), worldToCol(x - Math.sign(x) * 1e-6)];
+}
+
+function planLegs(from: Spot, to: Spot): { path: Spot[]; held: boolean } {
+  const [sr, sc] = cellUnder(from);
+  const spots = new Map<number, Spot>([[sr * GRID_SIZE + sc, from]]);
+  const spotOf = (row: number, col: number): Spot => {
+    const key = row * GRID_SIZE + col;
+    let spot = spots.get(key);
+    if (!spot) spots.set(key, (spot = cellSpot(row, col)));
+    return spot;
+  };
+  const cells = findPath(sr, sc, worldToRow(to.z), worldToCol(to.x), walkable,
+    (row, col, toRow, toCol) => legBetween(spotOf(row, col), spotOf(toRow, toCol)).extra);
+  const path: Spot[] = [];
+  let held = false;
+  let at = from;
+  for (const cell of cells) {
+    const next = spotOf(worldToRow(cell.z), worldToCol(cell.x));
+    const { extra, corner } = legBetween(at, next);
+    if (extra === HELD_COST) held = true;
+    if (corner) path.push(corner);
+    path.push(next);
+    at = next;
+  }
+  if (path.length === 0 && (sr !== worldToRow(to.z) || sc !== worldToCol(to.x))) return { path, held }; // no way at all
+  // A walk that is to end right at a cell's centre may be held a little off
+  // it, and takes it as reached from there (walkCanEndAt).
+  if (!playerFitsAt(to.x, to.z) && atCellCentre(to.x, to.z) && walkCanEndAt(to.x, to.z)) path.push({ x: to.x, z: to.z });
+  return { path, held };
+}
+
+/**
+ * 🧍 The way for a player from where they are to the cell `to` is in, as
+ * waypoints for the walk (player.ts). Empty when the cells don't connect, or
+ * when they are in that cell already, as with findPath.
+ */
+export function planWalk(from: Spot, to: Spot): Spot[] {
+  return planLegs(from, to).path;
+}
+
+/**
+ * 🧍 Whether a player at `from` can walk to the cell `to` is in, body and all.
+ * One who stands on furniture (in the clone vat) starts from the floor by it.
+ */
+export function canWalkTo(from: Spot, to: Spot): boolean {
+  const onFloor = insideRoomWalk(from.x, from.z) && !insideObstacle(from.x, from.z);
+  const start = onFloor ? from : nearestWalkableCell(from.x, from.z, 3);
+  if (!start) return false;
+  const [row, col] = cellUnder(start);
+  if (row === worldToRow(to.z) && col === worldToCol(to.x)) return true;
+  const { path, held } = planLegs(start, to);
+  return path.length > 0 && !held;
 }
 
 // ── Scratch-grid reachability (E3 of #25 — move-furniture connectivity gate) ──
