@@ -17,6 +17,7 @@ import { HULL_KM, bodyOffset, type FreePose, type FreeReadout } from './freeFlig
 import type { ScopeView } from './dockScope';
 import { dockPortsIn, gateAccessIn } from './doorPolicy';
 import { readDoorFrom } from './doorsDoc';
+import type { GateAsked } from './gateAsk';
 import type { GateRoom } from './gateLink';
 import type { FlightStatus } from './shipDoc';
 import { roomIdFromSeed } from './stationAtlas';
@@ -103,9 +104,10 @@ export function gateKey(roomId: string, doorId: string): string {
 }
 
 /** One gate as the station list has it. */
-type Listed = Omit<StationBerth, 'address' | 'farDoor'> & { roomId: string; doorId: string; address?: string };
+export type ListedGate = Omit<StationBerth, 'address' | 'farDoor'> & { roomId: string; doorId: string; address?: string };
 
-function roomOf(seed: string): string {
+/** The room a pass or an address names, or ''. */
+export function roomOf(seed: string): string {
   try {
     return roomIdFromSeed(seed);
   } catch {
@@ -114,8 +116,8 @@ function roomOf(seed: string): string {
 }
 
 /** The station list's gates, with a pass to each where this game holds one. */
-function listedGates(o: Pick<GateReads, 'station' | 'passFor'>): Listed[] {
-  const out = new Map<string, Listed>();
+export function listedGates(o: Pick<GateReads, 'station' | 'passFor'>): ListedGate[] {
+  const out = new Map<string, ListedGate>();
   const add = (roomId: string, doorId: string | undefined, g: Omit<StationBerth, 'address' | 'farDoor'>, address: string | undefined) => {
     if (!roomId || !doorId || out.has(gateKey(roomId, doorId))) return;
     out.set(gateKey(roomId, doorId), { ...g, roomId, doorId, ...(address ? { address } : {}) });
@@ -126,7 +128,8 @@ function listedGates(o: Pick<GateReads, 'station' | 'passFor'>): Listed[] {
   return [...out.values()].sort(byGate);
 }
 
-function byGate(a: { gate?: number; doorId: string }, b: { gate?: number; doorId: string }): number {
+/** Gate order: by number, then by door. */
+export function byGate(a: { gate?: number; doorId: string }, b: { gate?: number; doorId: string }): number {
   return (a.gate ?? Infinity) === (b.gate ?? Infinity)
     ? (a.doorId < b.doorId ? -1 : a.doorId > b.doorId ? 1 : 0)
     : (a.gate ?? Infinity) - (b.gate ?? Infinity);
@@ -223,7 +226,7 @@ function liveStatus(doc: Y.Doc, doorId: string, o: Pick<GateReads, 'ship' | 'pub
   }
 }
 
-function listedStatus(g: Listed, ship: string): GateStatus {
+function listedStatus(g: ListedGate, ship: string): GateStatus {
   if (g.occupied) return 'taken';
   if (g.access === 'closed') return 'closed';
   if (g.access === 'reserved' && g.reservedFor !== ship) return 'reserved';
@@ -240,6 +243,16 @@ export function gateSays(row: Pick<GateRow, 'status' | 'by'>): string {
 
 export function gateLabel(row: Pick<GateRow, 'gate'>): string {
   return row.gate === undefined ? 'GATE -' : `GATE ${row.gate}`;
+}
+
+/** What came of an ask, on the DOCKING app's screen. */
+export function askedWords(asked: GateAsked, gate: string): string {
+  switch (asked) {
+    case 'asked': return `ASKED FOR ${gate}. ITS OWNER HAS A DAY TO ANSWER: YOU HEAR IT ABOARD.`;
+    case 'cleared': return `THE SHIP MAY DOCK AT ${gate}.`;
+    case 'shut': return `${gate} DOCKS NO SHIP BY PERMISSION ANY MORE.`;
+    case 'unheard': return `${gate}: THE STATION DID NOT HEAR THE ASK. TRY AGAIN IN A MOMENT.`;
+  }
 }
 
 /** What the pilot hears when the station answers an ask, the DOCKING app
@@ -268,7 +281,8 @@ export const ACT_WORDS: Record<GateAct, string> = {
   'take-back': 'TAKE IT BACK',
 };
 
-export function gateAct(row: Pick<GateRow, 'status' | 'live' | 'berth'>, mode: GateMode, picked: boolean): GateAct | null {
+/** `call`: the gate's room is not on the line, and is there to be called. */
+export function gateAct(row: Pick<GateRow, 'status' | 'live' | 'berth'>, mode: GateMode, picked: boolean, call = false): GateAct | null {
   if (mode === 'look') return null;
   switch (row.status) {
     case 'free':
@@ -276,8 +290,8 @@ export function gateAct(row: Pick<GateRow, 'status' | 'live' | 'berth'>, mode: G
     case 'cleared':
       if (!row.berth) return null;
       return mode === 'dock' ? 'dock' : picked ? 'unpick' : 'pick';
-    // Asking writes in the gate's own room, so only while it is on the line.
-    case 'ask': return row.live ? 'ask' : null;
+    // Asking writes in the gate's own room: on the line, or called for it.
+    case 'ask': return row.live || call ? 'ask' : null;
     case 'refused': return row.live ? 'ask-again' : null;
     case 'asked': return row.live ? 'take-back' : null;
     // A pick on a gate that shut or filled since can still be taken off.

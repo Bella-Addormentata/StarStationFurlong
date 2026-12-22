@@ -150,6 +150,7 @@ import { roomIdFromSeed, atlasLayout, readAtlas, dismantleInAtlas, isDismantled,
 // 🛰️ A helm bolted into a station flies the STATION (station keeping).
 import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
+import { mountStationGates, shipsAskingHere } from "./stationGatesUI";
 import { withFlightGoggles } from "./flightGoggles";
 import { withHelmPhoneDock } from "./helmPhoneDock";
 import { createHelmCrtUI, withCrtInstall } from "./helmCrtUI";
@@ -7416,7 +7417,13 @@ export class World {
       // keeping once its module comes to steer a station. The room's own
       // doors count, each read past the doors' read cap, as DEPART reads them.
       const bolted = () => steersStation(currentRoomId(), readPhysicalDoors());
-      const panels = (face: () => DeviceUI) => createStationHelmUI({ bolted, station: () => currentStation(), shipFace: face });
+      // 🛂 The station's side of docking: every gate of it, on one page.
+      const ownsHere = () => ds?.isRoomOwner() === true;
+      const gates = {
+        mount: (host: HTMLElement) => mountStationGates(host, { docking: docking ?? null, ownsHere }),
+        asking: shipsAskingHere,
+      };
+      const panels = (face: () => DeviceUI) => createStationHelmUI({ bolted, station: () => currentStation(), shipFace: face, gates });
       // 🖥 With a CRT on the console (the room owner installs it), the helm
       // opens FURLONG-DOS instead: those panels become its FLIGHT app, beside
       // FLIGHT CONTROLS, DOCKING, the phone dock (its own, so no cradle) and the PIN
@@ -7427,7 +7434,7 @@ export class World {
       // on for the red outside view with its HUD (flightGoggles.ts).
       const ui = withFlightGoggles(
         helmHasCrt(deviceId)
-          ? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), docking: docking ?? null, reopen })
+          ? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), docking: docking ?? null, ownsHere, reopen })
           : withCrtInstall(panels(shipFace), deviceId, reopen),
         deviceId,
       );

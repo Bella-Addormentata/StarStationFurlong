@@ -39,7 +39,8 @@ export const COCKPIT_ACTIONS: ReadonlyArray<{ sel: string; key: string }> = [
   { sel: '#helm-redock-btn', key: 'redock' },
   { sel: '#helm-refuel-btn', key: 'refuel' },
   { sel: '[data-sk-tab="ship"]', key: 'ship-face' },
-  { sel: '#helm-keep-back', key: 'keep-face' },
+  // The ship's face has a button back; the station's GATES, a tab.
+  { sel: '#helm-keep-back, [data-sk-tab="keep"][aria-pressed="false"]', key: 'keep-face' },
 ];
 
 /** The station's trim pad: the FLIGHT app's trim buttons. */

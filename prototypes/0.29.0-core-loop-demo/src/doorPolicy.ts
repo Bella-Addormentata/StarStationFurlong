@@ -343,6 +343,25 @@ export function fitDockPortIn(doc: Y.Doc, doorId: string, gate?: number | null):
   });
 }
 
+/** 🛂 Set who may dock at a gate of ANY doc: a station's helm sets the gates
+ *  of its other modules too (stationGates.ts). The rest of the door's policy
+ *  stays as stored. False, and nothing written, when the door wears no port
+ *  or a reservation names no ship. Owner only: the caller checks. */
+export function writeGateAccessIn(doc: Y.Doc, doorId: string, access: GateAccess, reservedFor = ''): boolean {
+  if ((doc as { isDestroyed?: boolean }).isDestroyed || !doorExistsIn(doc, doorId)) return false;
+  const map = doc.getMap('doorPolicy');
+  const { gateAccess: _a, reservedFor: _r, ...rest } = sanitizePolicy(map.get(doorId));
+  if (!rest.adapter || (access === 'reserved' && !reservedFor)) return false;
+  doc.transact(() => {
+    map.set(doorId, policyShape({
+      ...rest,
+      ...(access === 'open' ? {} : { gateAccess: access }),
+      ...(access === 'reserved' ? { reservedFor } : {}),
+    }));
+  });
+  return true;
+}
+
 /** ⚓🚦 Every gate this room's ports carry, by door id — what the atlas
  *  harvest publishes for the station's boards and arriving ships. */
 export function readDockGates(): Record<string, number> {
@@ -361,8 +380,16 @@ export function readDockGates(): Record<string, number> {
  *  list missing a port is no list of the room's gates: the atlas harvest
  *  would drop that gate for everyone. */
 export function readDockGatesIfComplete(): { gates: Record<string, number>; gateAccess: Record<string, GateAccessRecord> } | null {
-  if (!docAlive()) return null;
-  const { ports, complete } = scanPorts(boundDoc!, policyMap!);
+  return docAlive() ? dockGatesIfCompleteIn(boundDoc!) : null;
+}
+
+/** ⚓🚦 readDockGatesIfComplete for ANY doc (a module of the station looked at
+ *  over the line, gateLink.ts). */
+export function dockGatesIfCompleteIn(
+  doc: Y.Doc,
+): { gates: Record<string, number>; gateAccess: Record<string, GateAccessRecord> } | null {
+  if ((doc as { isDestroyed?: boolean }).isDestroyed) return null;
+  const { ports, complete } = scanPorts(doc, doc.getMap('doorPolicy'));
   if (!complete) return null;
   const gates: Record<string, number> = {};
   const gateAccess: Record<string, GateAccessRecord> = {};

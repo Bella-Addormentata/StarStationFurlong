@@ -6,7 +6,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { CLEARED_MS, answerAskIn, askForGate, dropAskIn, type DockAsk } from './dockAsks';
-import { MAX_GATE_ROOMS, RETRY_MS, WAIT_MS, createGateLink, helmGateLink, installGateLink, type GateLink } from './gateLink';
+import {
+  MAX_GATE_ROOMS, RETRY_MS, WAIT_MS, createGateLink, helmGateLink, installGateLink, roomsLookedAt, type GateLink,
+} from './gateLink';
 import type { RoomSession } from './roomSession';
 
 const SHIP = 'module-ship';
@@ -175,6 +177,51 @@ describe('the rooms on the line', () => {
   });
 });
 
+describe('what the line reads of a room', () => {
+  const access = (doc: Y.Doc) => (doc.getMap('doorPolicy').get('east') as { gateAccess?: string }).gateAccess;
+  const shut = (doc: Y.Doc): boolean => {
+    doc.getMap('doorPolicy').set('east', { passage: 'public', construction: 'owner', adapter: true, gate: 1, gateAccess: 'closed' });
+    return true;
+  };
+  let read: string[];
+  beforeEach(() => {
+    read = [];
+    link.close();
+    link = createGateLink({ open: far.open, ship: () => SHIP, onRead: (roomId, doc) => { read.push(`${roomId} ${access(doc)}`); } });
+  });
+
+  it('is told when the room answers, and when its node sends a change', async () => {
+    link.want([room('hub')]);
+    expect(read).toEqual([]);
+    await settle();
+    expect(read).toEqual(['hub pass']);
+    const node = new Y.Doc();
+    Y.applyUpdate(node, Y.encodeStateAsUpdate(far.docFor('hub')));
+    shut(node);
+    Y.applyUpdate(far.docFor('hub'), Y.encodeStateAsUpdate(node));
+    expect(read).toEqual(['hub pass', 'hub closed']);
+  });
+
+  it('is told of a change of ours once the node has it, and never of one it has not', async () => {
+    link.want([room('hub')]);
+    await settle();
+    far.acks = false;
+    expect(await link.write('hub', shut)).toBe(false);
+    expect(read).toEqual(['hub pass']);
+    far.acks = true;
+    expect(await link.write('hub', shut)).toBe(true);
+    expect(read).toEqual(['hub pass', 'hub closed']);
+  });
+
+  it('comes before the listeners are, so what they read next has it', async () => {
+    const heard: number[] = [];
+    link.subscribe(() => heard.push(read.length));
+    link.want([room('hub')]);
+    await settle();
+    expect(heard[heard.length - 1]).toBe(1);
+  });
+});
+
 describe('a write to a room on the line', () => {
   it('has gone through once the room\'s node says so', async () => {
     expect(await link.write('hub', () => true)).toBe(false);
@@ -205,6 +252,94 @@ describe('a write to a room on the line', () => {
       link.wake();
     }
   });
+});
+
+describe('a visit to a room that need not be on the line', () => {
+  it('calls it for the one change, and hangs up once that has gone through', async () => {
+    far.ackMs = 1_000;
+    const sent = link.visit(room('hub'), (doc) => { dropAskIn(doc, 'east', SHIP); return true; });
+    expect(link.state('hub')).toBe('opening');
+    await settle();
+    expect(far.onLine()).toEqual(['hub']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await sent).toBe(true);
+    expect(far.calls).toEqual(['hub']);
+    expect(far.onLine()).toEqual([]);
+    expect(link.state('hub')).toBeNull();
+  });
+
+  it('goes over the line that is up, or being called, and leaves it as it was', async () => {
+    link.want([room('hub')]);
+    const early = link.visit(room('hub'), () => true);
+    await settle();
+    expect(await early).toBe(true);
+    expect(await link.visit(room('hub'), () => true)).toBe(true);
+    expect(far.calls).toEqual(['hub']);
+    expect(far.onLine()).toEqual(['hub']);
+  });
+
+  it('that left an ask keeps the room on the line for its answer', async () => {
+    expect(await link.visit(room('hub'), (doc) => askForGate(doc, ask))).toBe(true);
+    expect(far.onLine()).toEqual(['hub']);
+    answerAskIn(far.docFor('hub'), 'east', SHIP, 'cleared');
+    expect(answers.map(([a, roomId]) => [a.answer, roomId])).toEqual([['cleared', 'hub']]);
+    expect(far.onLine()).toEqual([]);
+  });
+
+  it('comes to nothing where the room does not answer, and does not call it again by itself', async () => {
+    far.down.add('hub');
+    const change = vi.fn(() => true);
+    expect(await link.visit(room('hub'), change)).toBe(false);
+    expect(change).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3 * RETRY_MS);
+    expect(far.calls).toEqual(['hub']);
+    expect(link.state('hub')).toBeNull();
+  });
+
+  it('calls a room that did not answer the last call again at once', async () => {
+    far.down.add('hub');
+    link.want([room('hub')]);
+    await settle();
+    expect(link.state('hub')).toBe('failed');
+    far.down.delete('hub');
+    expect(await link.visit(room('hub'), () => true)).toBe(true);
+    expect(link.state('hub')).toBe('live');
+    // The call that was to come after the failed one is not made as well.
+    await vi.advanceTimersByTimeAsync(3 * RETRY_MS);
+    expect(far.calls).toEqual(['hub', 'hub']);
+  });
+
+  it('is finished though the player looks away meanwhile, and is not begun on the way to another room', async () => {
+    far.ackMs = 1_000;
+    link.want([room('hub')]);
+    const sent = link.visit(room('hub'), () => true);
+    await settle();
+    link.want([]);
+    expect(far.onLine()).toEqual(['hub']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await sent).toBe(true);
+    expect(far.onLine()).toEqual([]);
+
+    // One whose room had not answered yet when the player left writes nothing.
+    const change = vi.fn(() => true);
+    const late = link.visit(room('annex'), change);
+    link.close();
+    await settle();
+    expect(await late).toBe(false);
+    expect(await link.visit(room('annex'), change)).toBe(false);
+    expect(change).not.toHaveBeenCalled();
+    expect(far.onLine()).toEqual([]);
+    expect(await link.visit({ roomId: 'annex', address: '' }, change)).toBe(false);
+  });
+});
+
+it('looks at the room the player asked after ahead of the others, where a station has more than can be', () => {
+  const all = ['a', 'b', 'c', 'd', 'e', 'f'].map(room);
+  const ids = (first?: string) => roomsLookedAt(all, first).map((r) => r.roomId).join('');
+  expect(ids()).toBe('abcd');
+  expect(ids('f')).toBe('fabc');
+  expect(ids('b')).toBe('bacd');
+  expect(ids('elsewhere')).toBe('abcd');
 });
 
 describe('an ask that waits for its answer', () => {

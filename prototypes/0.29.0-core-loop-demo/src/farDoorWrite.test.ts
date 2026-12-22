@@ -19,6 +19,7 @@ import {
 } from './farDoorWrite';
 import { YjsSync } from './network/YjsSync';
 import { classifyDockPort, holdsOurRedock, type NearEnd } from './dockRules';
+import type { FarDockRequest } from './docking';
 import { bindStationMoveDoc, dockLockedByMove, installStationMoveResolver, readRememberedMoves } from './stationMove';
 import { DEFAULT_STATION_RECORD, setStationMoveResolver, type StationMove } from './stations';
 
@@ -356,6 +357,134 @@ describe('applyFarDockRequest — DOCK', () => {
     );
     expect(gone).toEqual({ result: { ok: false, reason: 'gone' }, wrote: false });
     expect(Y.encodeStateVector(doc)).toEqual(before);
+  });
+});
+
+describe('applyFarDockRequest — a DOCK that leaves its door to the room', () => {
+  const NOW = 1_800_000_000_000;
+  const OTHER = 'module-other';
+  type Gate = { access?: string; reservedFor?: string; by?: string; dockedAt?: number; wall?: string; lateral?: number; gate?: number; port?: boolean };
+
+  /** A room with these doors, gates numbered in order unless one says. */
+  const roomWith = (doors: Record<string, Gate>): Y.Doc => {
+    const doc = new Y.Doc();
+    Object.entries(doors).forEach(([id, d], i) => {
+      doc.getMap('doorLayout').set(id, { id, wall: d.wall ?? 'y+', lateral: d.lateral ?? 0, placed: true });
+      doc.getMap('doorPolicy').set(id, {
+        passage: 'public', construction: 'owner',
+        ...(d.port === false ? {} : { adapter: true, gate: d.gate ?? i + 1 }),
+        ...(d.access ? { gateAccess: d.access } : {}), ...(d.reservedFor ? { reservedFor: d.reservedFor } : {}),
+      });
+      if (d.by) {
+        doc.getMap('doors').set(id, buildDoorPairing(seedFor(d.by), {
+          segments: dockChain(), farDoor: near.doorId, transient: true, dockedAt: d.dockedAt ?? 100,
+        }));
+      }
+    });
+    return doc;
+  };
+  const dock = (doc: Y.Doc, over: Partial<Extract<FarDockRequest, { kind: 'dock' }>> = {}, from: NearEnd = near, now = NOW) => applyFarDockRequest(
+    doc,
+    { kind: 'dock', farAddress: seedFor(STATION), nearDoorId: from.doorId, dockedAt: 300, ...over },
+    from,
+    STATION,
+    now,
+  );
+  /** What was refused, once it is certain that nothing was written. */
+  const refused = (doc: Y.Doc, ...rest: [Partial<Extract<FarDockRequest, { kind: 'dock' }>>?, NearEnd?, number?]) => {
+    const before = Y.encodeStateVector(doc);
+    const { result, wrote } = dock(doc, ...rest);
+    expect(wrote).toBe(false);
+    expect(Y.encodeStateVector(doc)).toEqual(before);
+    return result;
+  };
+
+  it('docks at the lowest numbered gate that takes the ship, and says which', () => {
+    const doc = roomWith({
+      'd:a': { gate: 5 },
+      'd:b': { by: OTHER },
+      'd:c': { access: 'reserved', reservedFor: SHIP, wall: 'x+', lateral: 2 },
+      'd:d': { access: 'closed', gate: 1 },
+    });
+    expect(dock(doc)).toEqual({
+      result: { ok: true, detail: 'written', gate: { doorId: 'd:c', gate: 3, wall: 'x+', lateral: 2 } }, wrote: true,
+    });
+    expect(readDoorFrom(doc, 'd:c')).toMatchObject({ paired: true, farDoor: near.doorId, dockedAt: 300 });
+    expect(readDoorFrom(doc, 'd:a')).toBeUndefined();
+    // A gate it is cleared for, or its captain granted, is one that takes it.
+    const asked = roomWith({ 'd:a': { access: 'pass' }, 'd:b': {} });
+    askForGate(asked, { doorId: 'd:a', ship: SHIP, shipName: 'KITE', pub: 'pub-ada', captain: 'Ada' }, NOW, true);
+    expect(dock(asked).result.gate).toMatchObject({ doorId: 'd:a' });
+  });
+
+  it('with none, names the one to ask for, else a taken one, else a shut one', () => {
+    const shut: Gate = { access: 'closed' };
+    const kept: Gate = { access: 'reserved', reservedFor: OTHER };
+    expect(refused(roomWith({ 'd:a': shut, 'd:b': { by: OTHER }, 'd:c': { access: 'pass' }, 'd:d': { access: 'pass', by: OTHER } })))
+      .toEqual({ ok: false, reason: 'not-allowed', gateAccess: 'pass', gate: { doorId: 'd:c', gate: 3, wall: 'y+', lateral: 0 } });
+    expect(refused(roomWith({ 'd:a': shut, 'd:b': { by: OTHER }, 'd:c': kept })))
+      .toMatchObject({ ok: false, reason: 'occupied', gate: { doorId: 'd:b' } });
+    expect(refused(roomWith({ 'd:a': kept, 'd:b': shut })))
+      .toMatchObject({ ok: false, reason: 'not-allowed', gateAccess: 'reserved', gate: { doorId: 'd:a' } });
+  });
+
+  it('goes back to the gate that holds a dock of this very port, whatever others are free', () => {
+    // Its own unacknowledged write of a moment ago, tried again.
+    const again = roomWith({ 'd:a': {}, 'd:b': { by: SHIP, dockedAt: 300 } });
+    expect(dock(again).result).toMatchObject({ ok: true, gate: { doorId: 'd:b' } });
+    expect(readDoorFrom(again, 'd:a')).toBeUndefined();
+    // One made from the station's side since stands, and is told as such.
+    expect(refused(roomWith({ 'd:a': {}, 'd:b': { by: SHIP, dockedAt: 900 } })))
+      .toMatchObject({ ok: false, reason: 'superseded', stamp: 900, gate: { doorId: 'd:b' } });
+  });
+
+  it('finds no gate in a room without a dock port, nor its own port in its own room', () => {
+    expect(refused(roomWith({ 'd:a': { port: false } }))).toEqual({ ok: false, reason: 'no-far-door' });
+    expect(refused(new Y.Doc())).toEqual({ ok: false, reason: 'no-far-door' });
+    const home: NearEnd = { ...near, roomId: STATION, address: seedFor(STATION), doorId: 'd:a' };
+    expect(refused(roomWith({ 'd:a': {} }), {}, home)).toEqual({ ok: false, reason: 'no-far-door' });
+    expect(dock(roomWith({ 'd:a': {}, 'd:b': {} }), {}, home).result).toMatchObject({ ok: true, gate: { doorId: 'd:b' } });
+  });
+
+  it('aimed at a wall, docks at the door that stands there, its port first, and fits one where it has none', () => {
+    const doors: Record<string, Gate> = {
+      'd:a': { wall: 'x+', lateral: -4 }, 'd:b': { wall: 'x+', lateral: 1 }, 'd:c': { wall: 'x+', lateral: 5, port: false }, 'd:d': { wall: 'x-' },
+    };
+    const at = (wall: 'x+' | 'x-' | 'y-', lateral: number, farDoor = 'd:guess') =>
+      dock(roomWith(doors), { farDoor, farPlace: { wall, lateral } }).result;
+    expect(at('x+', 0)).toMatchObject({ ok: true, gate: { doorId: 'd:b', wall: 'x+', lateral: 1 } });
+    expect(at('x+', -3, 'd:b')).toMatchObject({ ok: true, gate: { doorId: 'd:a' } });
+    expect(at('x+', 5)).toMatchObject({ ok: true, gate: { doorId: 'd:c' } });
+    expect(at('x-', 0)).toMatchObject({ ok: true, gate: { doorId: 'd:d' } });
+    expect(at('y-', 0, 'd:a')).toEqual({ ok: false, reason: 'no-far-door' });
+
+    const plain = roomWith({ 'd:c': { wall: 'x+', port: false } });
+    expect(dock(plain, { farPlace: { wall: 'x+', lateral: 0 } }).wrote).toBe(true);
+    expect(plain.getMap('doorPolicy').toJSON()['d:c']).toMatchObject({ adapter: true, gate: 1 });
+  });
+
+  it('aimed at a wall of a room that does not say where its doors stand, goes by the id it came with', () => {
+    // A room from before the layout: its four compass doors are doors all the same.
+    const old = new Y.Doc();
+    const farPlace = { wall: 'x+' as const, lateral: 0 };
+    expect(refused(old, { farPlace, farDoor: 'd:never' })).toEqual({ ok: false, reason: 'no-far-door' });
+    expect(dock(old, { farPlace, farDoor: 'east' }).result).toEqual({ ok: true, detail: 'written', gate: { doorId: 'east' } });
+    expect(readDoorFrom(old, 'east')?.paired).toBe(true);
+  });
+
+  it('takes no first dock while the module itself is under way, but does at a berth asked for by name', () => {
+    // A flight's times count from this machine's clock.
+    const now = Date.now();
+    const flying = () => {
+      const doc = roomWith({ 'd:a': {} });
+      doc.getMap('ship').set('flight', { status: 'in-flight', locationId: 'st-1', destinationId: 'st-2', departedAt: now - 1_000, etaAt: now + 1_000 });
+      return doc;
+    };
+    expect(refused(flying(), {}, near, now)).toEqual({ ok: false, reason: 'moving', underWay: true });
+    expect(refused(flying(), { farDoor: 'd:a', farPlace: { wall: 'y+', lateral: 0 } }, near, now)).toEqual({ ok: false, reason: 'moving', underWay: true });
+    expect(dock(flying(), { farDoor: 'd:a' }, near, now).wrote).toBe(true);
+    // Arrived by the clock, whoever has yet to write so.
+    expect(dock(flying(), {}, near, now + 1_000).wrote).toBe(true);
   });
 });
 
@@ -857,6 +986,24 @@ describe('writeFarDock — a dock between two doors of ONE module', () => {
     }
   });
 
+  it('a first DOCK in the same module goes to another of its gates, and says which', async () => {
+    vi.useFakeTimers();
+    try {
+      const ship = new Y.Doc();
+      for (const [id, wall, gate] of [['d:a', 'x-', 1], ['d:b', 'x+', 2]] as const) {
+        ship.getMap('doorLayout').set(id, { id, wall, lateral: 0, placed: true });
+        ship.getMap('doorPolicy').set(id, { passage: 'public', construction: 'owner', adapter: true, gate });
+      }
+      initFarDoorWrite({ decode: () => boot, resolve: async (b) => b, hostedHere: () => true, activeRoomDoc: () => ship });
+      const docking = writeFarDock({ kind: 'dock', farAddress: seedFor(SHIP), nearDoorId: 'd:a', dockedAt: 102 }, nearA);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await docking).toEqual({ ok: true, detail: 'written', gate: { doorId: 'd:b', gate: 2, wall: 'x+', lateral: 0 } });
+      expect(readDoorFrom(ship, 'd:b')).toMatchObject({ paired: true, farDoor: 'd:a', dockedAt: 102 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says unreachable — and writes nothing — once this client stands elsewhere', async () => {
     const ship = shipDoc();
     initFarDoorWrite({ decode: () => boot, resolve: async (b) => b, hostedHere: () => true, activeRoomDoc: () => null });
@@ -942,6 +1089,47 @@ describe('writeAndSettle — a move the far room books while the write waits', (
       expect(await out).toEqual({ ok: true, detail: 'written' });
       expect(learned(tow)).toBe(true);
       expect(dockLockedByMove([home], Date.now())).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('writeAndSettle — a first DOCK, whose gate the room names', () => {
+  const gate = { doorId: 'd:bay', gate: 4, wall: 'y+', lateral: 0 };
+  const dock = { kind: 'dock' as const, farAddress: seedFor(STATION), nearDoorId: near.doorId, dockedAt: 300 };
+  const bay = (): Y.Doc => {
+    const doc = new Y.Doc();
+    doc.getMap('doorLayout').set('d:bay', { id: 'd:bay', wall: 'y+', lateral: 0, placed: true });
+    doc.getMap('doorPolicy').set('d:bay', { passage: 'public', construction: 'owner', adapter: true, gate: 4 });
+    return doc;
+  };
+
+  it('names it with a write nobody acknowledged, so that one can be taken back', async () => {
+    const written: unknown[] = [];
+    const out = await writeAndSettle(bay(), dock, near, STATION, async () => false, (r) => { written.push(r); });
+    expect(out).toEqual({ ok: false, reason: 'unreachable', unconfirmed: true, gate });
+    expect(written).toEqual([{ ok: true, detail: 'written', gate }]);
+    // Nothing written, nothing to tell.
+    const none: unknown[] = [];
+    await writeAndSettle(new Y.Doc(), dock, near, STATION, async () => true, (r) => { none.push(r); });
+    expect(none).toEqual([]);
+  });
+
+  it('names it with a claim that won, and with one that lost it to another ship', async () => {
+    vi.useFakeTimers();
+    try {
+      const doc = bay();
+      const won = writeAndSettle(doc, dock, near, STATION, async () => true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await won).toEqual({ ok: true, detail: 'written', gate });
+
+      const contested = bay();
+      const lost = writeAndSettle(contested, dock, near, STATION, async () => true);
+      await vi.advanceTimersByTimeAsync(0);
+      contested.getMap('doors').set('d:bay', buildDoorPairing(seedFor('module-rival'), { segments: dockChain(), farDoor: 'nose', transient: true, dockedAt: 301 }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await lost).toEqual({ ok: false, reason: 'occupied', gate });
     } finally {
       vi.useRealTimers();
     }

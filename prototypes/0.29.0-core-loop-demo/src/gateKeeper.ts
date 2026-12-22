@@ -1121,7 +1121,7 @@ export async function stationDock(o: {
   }
 
   // 2. The ferry's side: the far-room decision a ship's DOCK uses.
-  const req: Extract<FarDockRequest, { kind: 'dock' }> = {
+  const req: Extract<FarDockRequest, { kind: 'dock' }> & { farDoor: string } = {
     kind: 'dock',
     nearRoomId: gate.near.roomId,
     ...(gateUndock !== undefined ? { replacesUndockedAt: gateUndock } : {}),

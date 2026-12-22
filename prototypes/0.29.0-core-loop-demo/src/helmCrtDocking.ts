@@ -20,19 +20,24 @@
  * controls, pressed there as FLIGHT CONTROLS does (helmCrtControls.ts), and
  * UNDOCK and DOCK are the docking computer's, so every check, refusal and
  * write stays the helm's. What the list shows is worked out in helmDocking.ts.
+ *
+ * Aboard a station the app is the station's side of docking instead: its
+ * GATES page, as on the station helm's own tab (stationGatesUI.ts).
  */
 
 import type { HelmDockingDeps, HelmShip } from './devices';
 import { noteShipArrival, readHelmShip } from './devices';
 import { AMBER, type CrtAppPainter } from './crtDeskScreen';
-import { askForGate, dropAskIn } from './dockAsks';
+import { dropAskIn } from './dockAsks';
+import { askOverLine, moduleName, ownsRoomIn } from './gateAsk';
 import { paintDockScope, type ScopeView } from './dockScope';
 import { readout, type FreeReadout } from './freeFlight';
 import { freeStationsAround, resolvedFreePose } from './freeFlightPilot';
-import { MAX_GATE_ROOMS, helmGateLink, type GateRoom } from './gateLink';
+import { helmGateLink, roomsLookedAt, type GateRoom } from './gateLink';
 import { readGatePick, writeGatePick } from './gatePick';
 import {
   ACT_WORDS,
+  askedWords,
   dockPhase,
   freeScopePort,
   gateAct,
@@ -51,14 +56,13 @@ import {
 import { cockpitLabel, followButton, followPicker, pickDestination } from './helmCrtControls';
 import { formatDistance, formatSpeed } from './helmFreeFlight';
 import { formatRouteSpan, helmFlightFigures } from './helmRoute';
-import { getPlayerId, getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { drawPixelText, fitPixelText, PIXEL_ADVANCE } from './pixelFont';
-import { isRoomOwner } from './roomOwner';
+import { paintLinesApp } from './helmCrtScreen';
 import { berthPassFor, dockAtGate, type ArrivalOutcome, type ShipDockingApi } from './shipArrival';
-import { shipDocHandle } from './shipDoc';
 import { readAtlas } from './stationAtlas';
 import { findStation, isKnownStation, withStationSnapshot } from './stationDirectory';
+import { mountStationGates, type StationGatesView } from './stationGatesUI';
 import { currentRoomId } from './stations';
 import type { DockPortView } from './docking';
 
@@ -95,6 +99,8 @@ export interface HelmDockingAppDeps {
   flightHost: HTMLElement;
   /** The module's ports, UNDOCK and DOCK as the helm has them. */
   docking: HelmDockingDeps | null;
+  /** Does this player own the module, and so set its gates? */
+  ownsHere: () => boolean;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -139,11 +145,6 @@ const EMPTY_LIST: Record<'none' | 'unlisted' | 'gateless', string> = {
   gateless: 'NO GATE IS KNOWN HERE. A GATE IS A DOOR WITH A DOCK PORT: ITS DOOR PANEL FITS ONE WITH +DOCK.',
 };
 
-function moduleName(roomId: string): string {
-  const name = readAtlas()[roomId]?.name;
-  return name && name !== 'Module' ? name : '';
-}
-
 function docksOf(ports: readonly DockPortView[]): Array<{ roomId: string; farDoor?: string }> {
   return ports.flatMap((p) => (p.state.kind === 'docked'
     ? [{ roomId: p.state.roomId, ...(p.state.record.farDoor !== undefined ? { farDoor: p.state.record.farDoor } : {}) }]
@@ -157,7 +158,7 @@ function headline(phase: DockPhase, r: Pick<Reading, 'ship' | 'ports' | 'figures
   const span = (s: number) => formatRouteSpan(s * 1000).toUpperCase();
   switch (phase) {
     case 'station':
-      return [`PART OF ${at}`, 'A STATION DOCKS NOWHERE ITSELF: SHIPS DOCK AT ITS GATES.'];
+      return [`GATES AT ${at}`, ''];
     case 'docked': {
       const docks = r.ports.filter((p) => p.state.kind === 'docked');
       const berth = hereRows.find((g) => g.status === 'here');
@@ -199,10 +200,7 @@ function refusedWords(outcome: Extract<ArrivalOutcome, { kind: 'none' }>, gate: 
 export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): HelmDockingApp {
   const { flightHost, docking } = deps;
   const link = helmGateLink();
-  // A station's helm stands in a module that may hold gates itself: that room
-  // is read where it is, and only the others are called.
-  const docOf = (roomId: string) => (roomId === currentRoomId() ? shipDocHandle()?.doc : link?.doc(roomId)) ?? null;
-  const lineTo = (roomId: string) => (roomId === currentRoomId() ? 'live' : link?.state(roomId) ?? null);
+  const docOf = (roomId: string) => link?.doc(roomId) ?? null;
   const api: ShipDockingApi | null = docking ? { ports: docking.ports, undock: docking.undock, dock: docking.dock } : null;
 
   const wrap = el('div', 'hdk');
@@ -254,6 +252,11 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
   let flash: { text: string; until: number } | null = null;
   /** A DOCK asked from the list, until it settles. */
   let asking = '';
+  /** The room of the gate last pressed: looked at ahead of the others, so
+   *  what came of it is read there and not off the station list. */
+  let pressedIn = '';
+  /** The station's side of docking, up instead while this module is one's. */
+  let station: StationGatesView | null = null;
   let drift = 0;
   let closing = 0;
   let scopeT = Infinity;
@@ -285,7 +288,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
     const free = pose ? readout(pose, freeStationsAround(pose.planetId, now)) : null;
     const known = (id: string | undefined, here: boolean): Looked | null =>
       (id && isKnownStation(id) ? { id, name: findStation(id).name, here } : null);
-    const atRest = ship.flight.status === 'docked' || phase === 'docking';
+    const atRest = phase !== 'station' && (ship.flight.status === 'docked' || phase === 'docking');
     const here = atRest ? known(ship.place.id, true) : null;
     const next = phase === 'free'
       ? known(free?.nearest?.station.id, false)
@@ -295,20 +298,21 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
           ? null
           : known(flightHost.querySelector<HTMLSelectElement>('#helm-dest-picker')?.value, false);
     const looked = tab === 'next' ? next ?? here : here ?? next;
-    const station = looked ? findStation(looked.id) : null;
+    const at = looked ? findStation(looked.id) : null;
     const passFor = (roomId: string) => berthPassFor(roomId, ports);
-    const rooms = station ? gateRooms({ station, passFor }).slice(0, MAX_GATE_ROOMS) : [];
-    const rowsOf = (st: NonNullable<typeof station>) => gateRows({
+    const rooms = at ? roomsLookedAt(gateRooms({ station: at, passFor }), pressedIn) : [];
+    const atlas = readAtlas();
+    const rowsOf = (st: NonNullable<typeof at>) => gateRows({
       station: st,
       ship: currentRoomId(),
       docks: docksOf(ports),
       pub: getIdentityPub() ?? '',
       passFor,
       docOf,
-      nameOf: moduleName,
+      nameOf: (roomId) => moduleName(roomId, atlas),
       now,
     });
-    const rows = station ? rowsOf(station) : [];
+    const rows = at ? rowsOf(at) : [];
     const hereRows = here && looked?.id !== here.id ? rowsOf(findStation(here.id)) : rows;
     const [titleText, subText] = headline(phase, { ship, ports, figures, free }, hereRows);
     return {
@@ -403,7 +407,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
     for (const note of flightHost.querySelectorAll('[data-helm-note]')) add(note.textContent);
     // Why DEPART or UNDOCK & FLY cannot be pressed, in the helm's words.
     if (r.checks.length > 0) for (const why of flightHost.querySelectorAll('[data-helm-why]')) add(why.textContent);
-    if (!r.ship.commander && r.phase !== 'station') add('ONLY WHOEVER MAY FLY THIS SHIP CAN DOCK AND UNDOCK IT HERE.');
+    if (!r.ship.commander) add('ONLY WHOEVER MAY FLY THIS SHIP CAN DOCK AND UNDOCK IT HERE.');
     setText(said, lines.join('\n'));
   };
 
@@ -417,6 +421,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
     const ship = currentRoomId();
     const gate = gateLabel(row);
     const stationId = r.looked.id;
+    pressedIn = row.roomId;
     switch (what) {
       case 'dock': {
         if (!api || !row.berth || asking) return;
@@ -463,33 +468,16 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
         refresh();
         return;
       case 'ask':
-      case 'ask-again': {
-        const doc = link?.doc(row.roomId);
-        if (!link || !doc) return;
-        // A gate of the captain's own needs nobody else's answer.
-        const mine = ownsRoomOf(row.roomId);
-        void link.write(row.roomId, (d) => askForGate(d, {
-          doorId: row.doorId,
-          ship,
-          shipName: moduleName(ship) || 'Unnamed ship',
-          pub: getIdentityPub() ?? '',
-          captain: getPlayerName(),
-        }, now, mine)).then((sent) => {
-          if (gone) return;
-          flashNow(!sent ? `${gate}: THE STATION DID NOT HEAR THE ASK. TRY AGAIN IN A MOMENT.`
-            : mine ? `${gate} IS YOURS TO GIVE: THE SHIP IS CLEARED TO DOCK THERE FOR A DAY.`
-              : `ASKED FOR ${gate}. ITS OWNER ANSWERS AT THE GATE'S DOOR PANEL.`);
-        });
+      case 'ask-again':
+        if (!link || !row.berth) return;
+        void askOverLine(link, { roomId: row.roomId, address: row.berth.address }, row.doorId, ship)
+          .then((asked) => { if (!gone) flashNow(askedWords(asked, gate)); });
         refresh();
-      }
     }
   };
 
-  /** Does this player own the module a gate is in? Read from its live copy. */
-  const ownsRoomOf = (roomId: string): boolean => {
-    const owner = docOf(roomId)?.getMap('roomInfo').get('owner');
-    return typeof owner === 'string' && isRoomOwner(owner, { playerId: getPlayerId(), isVentureShareholder: false });
-  };
+  /** Is the gate's room off the line only because others are looked at? */
+  const canCall = (g: GateRow): boolean => link !== null && g.berth !== null && link.state(g.roomId) === null;
 
   const showGates = (r: Reading): void => {
     const now = Date.now();
@@ -514,7 +502,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
     }
 
     // The line to the gates' rooms.
-    const states = r.rooms.map((room) => lineTo(room.roomId));
+    const states = r.rooms.map((room) => link?.state(room.roomId) ?? null);
     const failed = states.filter((s) => s === 'failed').length;
     const live = states.length > 0 && states.every((s) => s === 'live');
     setText(lineEl, r.rows.length === 0 && r.rooms.length === 0 ? ''
@@ -524,7 +512,8 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
     lineEl.classList.toggle('live', live);
     retryBtn.hidden = failed === 0;
 
-    const mode = r.looked && !r.ship.onRoute ? gateMode(r.phase, r.looked.here, r.ship.commander) : 'look';
+    // A ferry's stops name its gates, and a station flown by hand docks nowhere.
+    const mode = r.looked && !r.ship.onRoute && !r.ship.grounded ? gateMode(r.phase, r.looked.here, r.ship.commander) : 'look';
     const pick = r.looked ? readGatePick(r.looked.id, now) : null;
     const keys = new Set(r.rows.map((g) => g.key));
     for (const [key, e] of [...rowEls]) {
@@ -549,7 +538,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       }
       if (list.children[i] !== e.row) list.insertBefore(e.row, list.children[i] ?? null);
       const picked = pick !== null && pick.roomId === g.roomId && pick.doorId === g.doorId;
-      const what = asking ? null : gateAct(g, mode, picked);
+      const what = asking ? null : gateAct(g, mode, picked, canCall(g));
       setText(e.gate, gateLabel(g));
       setText(e.module, g.module.toUpperCase());
       setText(e.says, `${gateSays(g)}${picked ? ' · PICKED' : ''}`);
@@ -558,23 +547,23 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       e.act.hidden = what === null;
       if (what) {
         e.act.dataset.act = what;
-        setText(e.act, `▸ ${what === 'ask' && ownsRoomOf(g.roomId) ? 'CLEAR THIS SHIP' : ACT_WORDS[what]}`);
+        setText(e.act, `▸ ${what === 'ask' && ownsRoomIn(docOf(g.roomId)) ? 'CLEAR THIS SHIP' : ACT_WORDS[what]}`);
         e.act.disabled = what === 'dock' && !r.ports.some((p) => p.canOperate && !p.busy && p.state.kind !== 'docked');
       }
     });
     setText(hint, r.rows.length > 0
       ? hintFor(r, mode)
       : !r.looked
-        ? r.phase === 'station' || r.phase === 'docking' || r.phase === 'free' ? (r.ship.place.listed ? '' : EMPTY_LIST.unlisted) : EMPTY_LIST.none
+        ? r.phase === 'docking' || r.phase === 'free' ? (r.ship.place.listed ? '' : EMPTY_LIST.unlisted) : EMPTY_LIST.none
         : r.rooms.length > 0 && states.some((s) => s === 'opening' || s === null) && link ? '' : EMPTY_LIST.gateless);
   };
 
   const hintFor = (r: Reading, mode: ReturnType<typeof gateMode>): string => {
     if (r.ship.onRoute) return 'ITS ROUTE DOCKS THIS SHIP AT THE GATE EACH STOP NAMES.';
-    if (r.phase === 'station') return '';
+    if (r.ship.grounded) return 'A STATION FLOWN BY HAND DOCKS NOWHERE. PARK IT, AND SHIPS DOCK AT IT AGAIN.';
     if (r.phase === 'docked' && r.looked?.here) return 'TO MOVE TO ANOTHER GATE, UNDOCK FIRST.';
     // Nothing here to press, for want of a pass.
-    if (mode !== 'look' && r.rows.some((g) => g.status === 'no-pass') && r.rows.every((g) => gateAct(g, mode, false) === null)) {
+    if (mode !== 'look' && r.rows.some((g) => g.status === 'no-pass') && r.rows.every((g) => gateAct(g, mode, false, canCall(g)) === null)) {
       return 'A SHIP DOCKS AND ASKS OVER A PASS TO THE GATE\u2019S MODULE. ADD ONE IN ACCESS ON YOUR PHONE.';
     }
     if (mode === 'pick' && !r.looked?.here) return 'PICK THE GATE THE SHIP TRIES FIRST. WITH NONE PICKED, OR IF IT IS TAKEN BY THEN, THE STATION FINDS IT ANOTHER.';
@@ -622,8 +611,18 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
   };
 
   const paintScope = (): void => {
-    if (!ctx || !reading) return;
+    if (!ctx || !reading || station) return;
     paintDockScope(ctx, { x: 0, y: 0, w: SCOPE_W, h: SCOPE_H }, scopeView(reading, Date.now()));
+  };
+
+  /** Aboard a station its gates page takes the place of all but the title. */
+  const showStation = (on: boolean): boolean => {
+    if (on !== (station !== null)) {
+      station?.unmount();
+      station = on ? mountStationGates(wrap, { docking, ownsHere: deps.ownsHere }, 'crt') : null;
+      wrap.classList.toggle('hdk-station', on);
+    }
+    return on;
   };
 
   let lastPhase: DockPhase | null = null;
@@ -643,9 +642,10 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       lastPhase = r.phase;
     }
     reading = r;
-    link?.want(r.rooms.filter((room) => room.roomId !== currentRoomId()));
     setText(title, r.title);
     setText(sub, r.sub);
+    if (showStation(r.phase === 'station')) return;
+    link?.want(r.rooms);
     const lines = r.checks.map((c) => `${c.ok ? '■' : '□'} ${c.text}`);
     if (checks.dataset.lines !== lines.join('\n')) {
       checks.dataset.lines = lines.join('\n');
@@ -671,10 +671,12 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       watch.disconnect();
       for (const off of offs) off?.();
       // An ask that still waits keeps its room on the line (gateLink.ts).
-      link?.want([]);
+      if (station) station.unmount();
+      else link?.want([]);
       wrap.remove();
     },
     update(dt) {
+      station?.update(dt);
       readT += dt;
       scopeT += dt;
       if (reading && (reading.phase === 'fly' || reading.phase === 'docking' || reading.phase === 'free')) drift += dt;
@@ -688,6 +690,10 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
     paintTube(tubeCtx, rect) {
       const r = reading;
       if (!r) return;
+      if (station) {
+        paintLinesApp([r.title, ...station.lines()])(tubeCtx, rect);
+        return;
+      }
       const words = 24;
       paintDockScope(tubeCtx, { x: rect.x, y: rect.y, w: rect.w, h: rect.h - words }, scopeView(r, Date.now()));
       const max = Math.floor((rect.w - 8) / PIXEL_ADVANCE);

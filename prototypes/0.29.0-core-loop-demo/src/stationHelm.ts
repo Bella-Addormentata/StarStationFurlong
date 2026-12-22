@@ -12,7 +12,8 @@
  * or use the arrow keys (the stick takes the keyboard focus as the face
  * opens). Each is ONE discrete burn (stationKeeping.planTrim); everything
  * else on the dashboard is derived from the room's burns and the clock. Tab
- * is the SpacePhone's (main.ts), so F opens FUEL & DOCKING and K comes back.
+ * is the SpacePhone's (main.ts), so F opens FUEL & DOCKING, T the station's
+ * GATES, and K comes back.
  *
  * Every helm opens through here (world.ts): one in a module that steers no
  * station opens on the ship face, which offers station keeping within half
@@ -28,7 +29,9 @@
  * ENGINE BLOCKs fire the burns and FUEL TANKs feed them (the shipDoc fuel
  * gauge). The FUEL & DOCKING tab is the ship helm face itself (devices.ts
  * createHelmUI), whose REFUEL and DOCKING COMPUTER serve a station module as
- * well — nothing the helm did before is lost.
+ * well — nothing the helm did before is lost. The GATES tab is the station's
+ * side of docking (stationGatesUI.ts): who is docked, who may dock, and the
+ * ships that ask.
  *
  * MOVE TO ANOTHER PLANET (stationMove.ts) sits under the stick: for each other
  * planet, the next launch window, the flight time and the propellant both
@@ -100,6 +103,7 @@ import {
 } from './stationMove';
 import type { MoveContext } from './stationMove';
 import { isOrbitChange, listStations, planetById } from './stations';
+import type { StationGatesView } from './stationGatesUI';
 
 const DEG = Math.PI / 180;
 
@@ -302,7 +306,12 @@ export interface StationHelmDeps {
   /** The ship helm face: where a helm that steers no station opens, and
    *  what the FUEL & DOCKING tab mounts. */
   shipFace: () => DeviceUI;
+  /** 🛂 The station's gates (stationGatesUI.ts), and how many ships wait for
+   *  an answer at the ones here. Absent: a helm without that tab. */
+  gates?: { mount: (host: HTMLElement) => StationGatesView; asking: () => number };
 }
+
+type Face = 'keep' | 'ship' | 'gates';
 
 /** How far the knob travels in its well (CSS px), and how far a flick must
  *  go to fire. */
@@ -366,8 +375,9 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
   const steering = (): boolean => deps.bolted() && readFlightRecord().status !== 'free-flight';
   let host: HTMLElement | null = null;
   let panel: HTMLDivElement | null = null;
-  let face: 'keep' | 'ship' = 'keep';
+  let face: Face = 'keep';
   let ship: DeviceUI | null = null;
+  let gates: StationGatesView | null = null;
   let back: HTMLButtonElement | null = null;
   let sinceBack = 0;
   const unsubs: Array<() => void> = [];
@@ -616,6 +626,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
   const refresh = (): void => {
     if (!panel) return;
     sinceText = 0;
+    showAsking();
     const c = readContext();
     const station = c.station;
     const trim = helmTrim(station, c.trim, c.shared);
@@ -736,12 +747,16 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
     <div style="display:flex; justify-content:space-between; gap:10px; padding:4px 0; border-bottom:1px solid rgba(212,168,75,0.10); font-size:11px;">
       <span style="color:${GOLD_DIM};">${label}</span><span id="${id}" style="text-align:right;"></span>
     </div>`;
-  const tabStyle = (on: boolean) => `flex:1; padding:6px; border-radius:6px; border:1px solid ${on ? AMBER : 'rgba(212,168,75,0.25)'}; background:${on ? 'rgba(255,179,0,0.14)' : 'transparent'}; color:${on ? AMBER : GOLD_DIM}; font-family:inherit; font-size:10px; font-weight:800; letter-spacing:1px; cursor:pointer;`;
+  const tabStyle = (on: boolean) => `position:relative; flex:1 1 auto; padding:6px 4px; border-radius:6px; border:1px solid ${on ? AMBER : 'rgba(212,168,75,0.25)'}; background:${on ? 'rgba(255,179,0,0.14)' : 'transparent'}; color:${on ? AMBER : GOLD_DIM}; font-family:inherit; font-size:10px; font-weight:800; letter-spacing:0.5px; cursor:pointer;`;
+  const tab = (id: Face, on: Face, key: string, label: string) =>
+    `<button type="button" data-sk-tab="${id}" aria-pressed="${id === on}" aria-keyshortcuts="${key}" style="${tabStyle(id === on)}">${label}</button>`;
 
-  const mountKeep = (h: HTMLElement): void => {
-    panel = document.createElement('div');
-    panel.id = 'device-station-helm-pane';
-    panel.style.cssText = `
+  /** The panel of the two faces drawn here: the helm's title, the ways to
+   *  each face, and `body`. */
+  const drawPanel = (on: Face, body: string): HTMLDivElement => {
+    const pane = document.createElement('div');
+    pane.id = 'device-station-helm-pane';
+    pane.style.cssText = `
       position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%);
       width: 400px; max-height: 88vh; overflow-y: auto;
       background: rgba(4, 8, 22, 0.94); border: 1px solid rgba(212, 168, 75, 0.28);
@@ -750,15 +765,39 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       color: ${GOLD}; font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
       box-sizing: border-box; pointer-events: auto;
     `;
-    panel.innerHTML = `
+    pane.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid rgba(212,168,75,0.18); padding-bottom:8px;">
         <span style="font-size:12px; font-weight:800; color:#F0C060; letter-spacing:1px;">🛰️ STATION HELM</span>
         <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
       </div>
       <div style="display:flex; gap:6px; margin:8px 0 4px;">
-        <button type="button" data-sk-tab="keep" aria-pressed="true" aria-keyshortcuts="K" style="${tabStyle(true)}">STATION KEEPING [K]</button>
-        <button type="button" data-sk-tab="ship" aria-pressed="false" aria-keyshortcuts="F" style="${tabStyle(false)}">FUEL &amp; DOCKING [F]</button>
+        ${tab('keep', on, 'K', 'STATION KEEPING [K]')}
+        ${tab('ship', on, 'F', 'FUEL &amp; DOCKING [F]')}
+        ${deps.gates ? tab('gates', on, 'T', 'GATES [T]<span id="sk-asking"></span>') : ''}
       </div>
+      ${body}
+    `;
+    // Clicks stay in the panel: the window-level canvas handler releases the
+    // focus on any click that reaches it.
+    pane.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const to = (e.target as HTMLElement).closest<HTMLElement>('[data-sk-tab]')?.dataset.skTab;
+      if (to === 'keep' || to === 'ship' || (to === 'gates' && deps.gates)) show(to);
+    });
+    return pane;
+  };
+
+  /** 🛂 On the corner of GATES, so the tabs keep their one line: how many
+   *  ships wait for an answer at the gates here. */
+  const showAsking = (): void => {
+    const n = deps.gates?.asking() ?? 0;
+    const words = `${n} ship${n === 1 ? ' asks' : 's ask'} to dock`;
+    setText('#sk-asking', n > 0
+      ? `<b title="${words}" aria-label="${words}" style="position:absolute; top:-7px; right:-6px; min-width:14px; box-sizing:border-box; padding:1px 4px; border-radius:8px; background:${AMBER}; color:#120801; letter-spacing:0;">${n}</b>` : '');
+  };
+
+  const mountKeep = (h: HTMLElement): void => {
+    panel = drawPanel('keep', `
       ${row('STATION', 'sk-station')}
       ${row('ORBIT', 'sk-orbit')}
       ${row('ALTITUDE', 'sk-alt')}
@@ -802,12 +841,9 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px; margin-top:10px; line-height:1.5;">
         SSF STATION KEEPING v0 · circular orbit · a lower orbit runs faster · one flick = one burn = ${TRIM_FUEL} fuel
       </div>
-    `;
+    `);
 
-    // Clicks stay in the panel: the window-level canvas handler releases the
-    // focus on any click that reaches it.
     panel.addEventListener('click', (e) => {
-      e.stopPropagation();
       const target = e.target as HTMLElement;
       const dirBtn = target.closest<HTMLButtonElement>('[data-sk-dir]');
       if (dirBtn && !dirBtn.disabled) {
@@ -838,12 +874,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
         return;
       }
       const moveBtn = target.closest<HTMLButtonElement>('[data-sk-move]');
-      if (moveBtn?.dataset.skMove) {
-        startMove(moveBtn.dataset.skMove);
-        return;
-      }
-      const tab = target.closest<HTMLElement>('[data-sk-tab]');
-      if (tab?.dataset.skTab === 'ship') showShip();
+      if (moveBtn?.dataset.skMove) startMove(moveBtn.dataset.skMove);
     });
 
     // 🎚️ The ALT wheels: the mouse wheel turns the digit under the pointer.
@@ -983,7 +1014,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       back.style.cssText = `position:absolute; top:14px; left:50%; transform:translateX(-50%); pointer-events:auto; padding:7px 14px; border-radius:8px; border:1px solid ${AMBER}; background:rgba(4,8,22,0.94); color:${AMBER}; font-family:'SF Mono','Monaco','Consolas',monospace; font-size:11px; font-weight:800; letter-spacing:1px; cursor:pointer; box-shadow:0 6px 24px rgba(0,0,0,0.8);`;
       back.addEventListener('click', (e) => {
         e.stopPropagation();
-        showKeep();
+        show('keep');
       });
       host.appendChild(back);
     } else if (!steers && back) {
@@ -993,66 +1024,65 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
   };
 
   const mountShip = (h: HTMLElement): void => {
-    face = 'ship';
     ship = deps.shipFace();
     ship.mount(h);
     placeBack();
   };
 
-  const showShip = (): void => {
-    if (!host || face === 'ship') return;
-    unmountKeep();
-    mountShip(host);
+  const mountGates = (h: HTMLElement): void => {
+    panel = drawPanel('gates', '<div id="sk-gates" style="margin-top:8px;"></div>');
+    h.appendChild(panel);
+    gates = deps.gates?.mount(q<HTMLElement>('#sk-gates')!) ?? null;
+    showAsking();
   };
 
-  const showKeep = (): void => {
-    if (!host || face === 'keep') return;
+  const mountFace = (h: HTMLElement, next: Face): void => {
+    face = next;
+    if (next === 'ship') mountShip(h);
+    else if (next === 'gates') mountGates(h);
+    else mountKeep(h);
+  };
+
+  const unmountFace = (): void => {
     ship?.unmount();
     ship = null;
     back?.remove();
     back = null;
-    face = 'keep';
-    mountKeep(host);
+    gates?.unmount();
+    gates = null;
+    unmountKeep();
+  };
+
+  const show = (next: Face): void => {
+    if (!host || face === next) return;
+    unmountFace();
+    mountFace(host, next);
   };
 
   /** The faces' keys, since Tab is the SpacePhone's and the stick keeps the
-   *  arrows: F opens FUEL & DOCKING, and K comes back to station keeping
-   *  while the ship face offers it. Never while typing, at the SpacePhone, or
-   *  with a modifier held (the browser's own shortcuts). */
+   *  arrows: F opens FUEL & DOCKING, T the station's GATES, and K comes back
+   *  to station keeping. From the ship face, T and K only while it offers the
+   *  way back. Never while typing, at the SpacePhone, or with a modifier held
+   *  (the browser's own shortcuts). */
   const onKey = (e: KeyboardEvent): void => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (takesKeys(e.target as Element | null) || phoneOpen()) return;
     const key = e.key.toLowerCase();
-    if (key === 'f' && face === 'keep') {
-      e.preventDefault();
-      showShip();
-    } else if (key === 'k' && face === 'ship' && back) {
-      e.preventDefault();
-      showKeep();
-    }
+    const next: Face | null = key === 'f' ? 'ship' : key === 'k' ? 'keep' : key === 't' && deps.gates ? 'gates' : null;
+    if (!next || next === face || (face === 'ship' && !back)) return;
+    e.preventDefault();
+    show(next);
   };
 
   return {
     mount(h: HTMLElement): void {
       host = h;
       window.addEventListener('keydown', onKey);
-      if (steering()) {
-        face = 'keep';
-        mountKeep(h);
-      } else {
-        mountShip(h);
-      }
+      mountFace(h, steering() ? 'keep' : 'ship');
     },
     unmount(): void {
       window.removeEventListener('keydown', onKey);
-      if (face === 'ship') {
-        ship?.unmount();
-        ship = null;
-        back?.remove();
-        back = null;
-      } else {
-        unmountKeep();
-      }
+      unmountFace();
       face = 'keep';
       host = null;
       view = null;
@@ -1072,7 +1102,15 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       sinceText += dt;
       // No longer steering the station (a gangway taken down, or 🅿️ the
       // station flying by itself): the ship face, as a fresh mount opens.
-      if (sinceText >= TEXT_REFRESH_S && !steering()) { showShip(); return; }
+      if (sinceText >= TEXT_REFRESH_S && !steering()) { show('ship'); return; }
+      if (face === 'gates') {
+        gates?.update(dt);
+        if (sinceText >= TEXT_REFRESH_S) {
+          sinceText = 0;
+          showAsking();
+        }
+        return;
+      }
       if (sinceText >= TEXT_REFRESH_S || (flash && Date.now() >= flash.until)) {
         if (flash && Date.now() >= flash.until) flash = null;
         if (moveFlash && Date.now() >= moveFlash.until) moveFlash = null;

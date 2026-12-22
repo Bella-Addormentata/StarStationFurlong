@@ -8,9 +8,10 @@
  * An ask is one record in the GATE's own room doc, map `dockAsks`, keyed by
  * the gate's door and the ship's room. The ship's game writes it over a
  * background session (gateLink.ts), the station's owner answers on the same
- * record (the gate's door panel), and the ship's game reads the answer over
- * the session it asked on. A DOCK is judged by it where every DOCK is judged,
- * in the gate's own room (farDoorWrite.applyFarDockRequest).
+ * record (the gate's door panel, or GATES at a station's helm:
+ * stationGatesUI.ts), and the ship's game reads the answer over the session it
+ * asked on. A DOCK is judged by it where every DOCK is judged, in the gate's
+ * own room (farDoorWrite.applyFarDockRequest).
  *
  * Why not a door grant: a grant stands until it is taken back, and lets its
  * captain BUILD at that door. A clearance is one ship's, at one gate, for
@@ -221,8 +222,8 @@ function leftWords(ms: number): string {
 }
 
 /** The ships asking for a gate, and the ones cleared to dock there, as its
- *  owner reads them (the gate's door panel). A ship turned down is not
- *  listed: it may ask again. */
+ *  owner reads them (its door panel, and GATES at a helm). A ship turned down
+ *  is not listed: it may ask again. */
 export function askRows(asks: readonly DockAsk[], now: number = Date.now()): AskRow[] {
   return asks.flatMap((ask): AskRow[] => {
     if (ask.answer === 'refused') return [];
