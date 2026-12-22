@@ -86,6 +86,8 @@ There are two kinds of request (`chia_chain.rs`):
 
 For each coin a hint read finds, the node also asks for the spend of that coin's parent, by coin id.
 
+A dish's coins are asked for from the dish's price up: the request names 200,000,001 mojos (the gift and the farmers' fee, `dish_unspent` in `chia_faucet.rs`) as the smallest coin wanted, the same number from every node, and a full node leaves the smaller coins out before it counts a page. The dish's address is public, and a coin under the price can never be claimed, so it stays there for good. Without that number, coins of a mojo each, which anybody can send there, would fill the pages a listing follows (8 at most, `MAX_FAUCET_PAGES`) and keep every write from finding a coin that pays. Every other listing by address asks for every coin: a burner's coins are 1 mojo each.
+
 The carrier peer therefore sees, from one IP, the station's whole watch set. The agreed peers see its burner addresses, its inbox hints and every spend bundle in full, and its money address whenever the wallet's coins are read (the row above: on mainnet, when the Bank shows the balance). These are not three separate full nodes: all are picked from the same four connections at most, a pin is in both sets, and without a pin the first connection usually is. So one full node can see all of it together.
 
 Outside the lane, the node also asks a website for its public IPv4 address over plain HTTP by default, at start and every 5 minutes: the first of two, and the second when the first gives no public address (`DEFAULT_IP_ECHO_HOSTS` in `main.rs`; `SSF_EXTERNAL_ADDRS=off` stops it). The register's first row covers it, and turning Chia off does not touch it.
