@@ -498,6 +498,17 @@ describe('while the game runs', () => {
     expect(new Set((await run(10_000)).map((said) => said.split(' at ')[0]))).toEqual(new Set(['DHT: desk in garden', 'home: desk in garden']));
   });
 
+  it('…nor one they walk into while the way into the room before is worked out', async () => {
+    const { room, run, enter } = setup();
+    room.ms = 4_000;
+    enter('casino');
+    await run(5_000); // the way in is asked for at 3 s
+    enter('pool');
+    expect(await run(2_500)).toEqual([]);
+    enter('garden');
+    expect(new Set(await run(10_000))).toEqual(new Set(['DHT: desk in garden at 7500', 'home: desk in garden at 7500']));
+  });
+
   it('ends when another player takes over the computer, and begins again with them', async () => {
     const { keeper, dht, run, enter } = setup();
     enter('casino');

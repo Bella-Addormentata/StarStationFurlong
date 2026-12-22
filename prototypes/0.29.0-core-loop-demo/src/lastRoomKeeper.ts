@@ -245,16 +245,16 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
   /** The newest note goes to the DHT, and this computer's own to the home. */
   const tell = async (): Promise<void> => {
     if (!otherComputers(deps.pub())) return;
+    const toldIn = room;
     if (unread) {
-      const readIn = room;
       unread = false;
       await deps.readDht();
-      // They walked on meanwhile: the next room has its own turn, once they
-      // have stayed in it for a moment.
-      if (room !== readIn) return;
     }
     stayed();
     const mine = await own();
+    // They walked on meanwhile: the next room has its own turn, once they have
+    // stayed in it for a moment.
+    if (room !== toldIn) return;
     const newest = newestNote([mine, otherComputers(deps.pub())?.note]);
     const left = await Promise.allSettled([newest && deps.writeDht(newest), mine && tellHome(mine)]);
     for (const one of left) if (one.status === 'rejected') console.warn('The note of the last room was not left:', one.reason);
