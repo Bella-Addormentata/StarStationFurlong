@@ -5096,15 +5096,30 @@ function heldSeed(roomId: string): string | null {
   return passSeed(roomId) ?? moduleLedger().find((e) => e.roomId === roomId)?.seed ?? null;
 }
 
+/** The way the player came into a room without keeping its pass: the link this
+ *  page was opened with, or the record of the room they were in last. */
+function cameBySeed(roomId: string): string | null {
+  if (suppliedUrlPass?.roomId === roomId) return suppliedUrlPass.seed;
+  const last = storedLastRoom();
+  return last && decodeBootstrapSeed(last)?.roomId === roomId ? last : null;
+}
+
 /** The player's home, or null when they have none this computer can reach. */
 function homeNow(): PlayerHome | null {
   return homeOf({
     pub: getIdentityPub(),
     deeds: deedsLedger(),
-    passFor: heldSeed,
+    passFor: (roomId) => heldSeed(roomId) ?? cameBySeed(roomId),
     hostedHere: roomHostedHere,
     gone: isDismantled,
   });
+}
+
+/** The home as the clone vat speaks of it: the one the player picked, with its
+ *  pass here yet or not, else the one they have without picking (homeNow). */
+function homeAtVat(): PlayerHome | null {
+  const picked = savedHome(getIdentityPub());
+  return picked && !isDismantled(picked.roomId) ? picked : homeNow();
 }
 
 /** What this computer calls a room, or '' for one it knows no name of. */
@@ -5202,8 +5217,10 @@ async function startAfresh(lastRoom?: string | null): Promise<void> {
   const left = leaveRoom();
   const epoch = sessionEpoch; // the leave's own, claimed in that step
   // In the same step: closing the room can take a while, and whatever starts
-  // meanwhile (the other button, the retry above) goes by the new rules.
+  // meanwhile (the other button, the retry above) goes by the new rules. The
+  // link this page was opened with is no longer one, nor worth a wait.
   pendingBootstrapOverride = null;
+  urlSeedImport = null;
   // The room just left is not "our own room" (fetchDefaultBootstrap).
   activeBootstrap = null;
   if (lastRoom !== undefined) {
@@ -11888,6 +11905,8 @@ function setupNetworkDetailsPanel() {
       suppliedUrlPass = { roomId: imported.roomId, seed: urlSeed };
       urlSeedImport = resolveBridgeBootstrap(imported)
         .then((resolved) => {
+          // Another room was chosen while this one was looked up.
+          if (pendingBootstrapOverride !== imported) return;
           pendingBootstrapOverride = resolved;
           if (feedback) {
             feedback.textContent =
@@ -13369,9 +13388,10 @@ async function init() {
   // picked in a module of their own makes that home, and so does the first tank
   // a player without a home picks anywhere.
   world.playerHome = (roomId) => ({
-    here: () => savedHome(getIdentityPub())?.roomId === roomId,
+    here: () => homeAtVat()?.roomId === roomId,
+    picked: () => savedHome(getIdentityPub())?.roomId === roomId,
     elsewhere: () => {
-      const home = savedHome(getIdentityPub());
+      const home = homeAtVat();
       return home && home.roomId !== roomId ? home.name || "another module" : null;
     },
     set: () => makeThisHome(roomId),
@@ -13379,7 +13399,7 @@ async function init() {
       const pub = getIdentityPub();
       const mine = activeBootstrap?.roomId === roomId && currentRoomDeedIsMine();
       if (!on) forgetHome(pub, roomId);
-      else if (!savedHome(pub) || mine) makeThisHome(roomId);
+      else if (mine || !homeAtVat()) makeThisHome(roomId);
     },
   });
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());

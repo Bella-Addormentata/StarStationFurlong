@@ -166,12 +166,21 @@ describe('the screen in the game (main.ts)', () => {
     const waits = afresh.indexOf('await left;');
     expect(leaves).toBeGreaterThan(0);
     // The rules change in the leave's own first step…
-    for (const rule of ['const epoch = sessionEpoch;', 'pendingBootstrapOverride = null;', 'activeBootstrap = null;', '"ssf-last-room", lastRoom']) {
+    for (const rule of ['const epoch = sessionEpoch;', 'pendingBootstrapOverride = null;', 'urlSeedImport = null;', 'activeBootstrap = null;', '"ssf-last-room", lastRoom']) {
       expect(afresh.indexOf(rule), rule).toBeGreaterThan(leaves);
       expect(afresh.lastIndexOf(rule), rule).toBeLessThan(waits);
     }
     // …and all that comes after the wait is this start's own boot, if it is still the newest.
     expect(afresh.slice(waits)).toMatch(/^await left;\s+(?:\/\/[^\n]*\s+)*if \(epoch !== sessionEpoch\) return;\s+await bootstrapNetworking\(\);\s*$/);
+  });
+
+  it('a link that is still being looked up brings nobody back from the room they chose meanwhile', () => {
+    const link = between('  const urlSeed = new URL(window.location.href)', '\n  }\n');
+    const settles = link.slice(link.indexOf('resolveBridgeBootstrap(imported)'));
+    expect(settles).toMatch(/\.then\(\(resolved\) => \{\s+(?:\/\/[^\n]*\s+)*if \(pendingBootstrapOverride !== imported\) return;\s+pendingBootstrapOverride = resolved;/);
+    // The slot it looks at is the one it took itself, in the same step.
+    expect(link.indexOf('pendingBootstrapOverride = imported;')).toBeGreaterThan(0);
+    expect(link.indexOf('pendingBootstrapOverride = imported;')).toBeLessThan(link.indexOf('urlSeedImport ='));
   });
 
   it('a boot that failed cleans up after itself only, when a start was chosen meanwhile', () => {

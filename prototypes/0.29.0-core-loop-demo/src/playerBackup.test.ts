@@ -273,6 +273,15 @@ describe('the backup in the game (main.ts)', () => {
     }
   });
 
+  it('finds the way into a module of their own that the player came to by a link, too', () => {
+    // A bare key on a new computer, then a link to the module: its pass is in
+    // no list of this computer, but the page came by it, or the last start did.
+    expect(bodyOf('function homeNow(')).toContain('passFor: (roomId) => heldSeed(roomId) ?? cameBySeed(roomId),');
+    const by = bodyOf('function cameBySeed(');
+    expect(by).toContain('if (suppliedUrlPass?.roomId === roomId) return suppliedUrlPass.seed;');
+    expect(by).toContain('decodeBootstrapSeed(last)?.roomId === roomId ? last : null;');
+  });
+
   it('carries a pass to the home and to no other room, wherever the player walks while it is made', () => {
     expect(bodyOf('async function homePassNow(')).toMatch(/await mintBootstrapLink\(\);\s+if \(boot\?\.roomId === home\.roomId\) fresh = boot;/);
     // The pass kept on file for the next start, too.
@@ -318,6 +327,12 @@ describe('the backup in the game (main.ts)', () => {
     const vat = bodyOf('  world.playerHome = (roomId) => ({', '\n  });\n');
     expect(vat).toContain('activeBootstrap?.roomId === roomId && currentRoomDeedIsMine()');
     expect(vat).not.toContain('__ssfRoomId');
+    // The home it names is the one the title and a backup lead to, picked or
+    // not; a tank in a friend's module takes it from no module of their own.
+    expect(vat).toContain('here: () => homeAtVat()?.roomId === roomId,');
+    expect(vat).toContain('const home = homeAtVat();');
+    expect(vat).toContain('else if (mine || !homeAtVat()) makeThisHome(roomId);');
+    expect(bodyOf('function homeAtVat(')).toContain('return picked && !isDismantled(picked.roomId) ? picked : homeNow();');
     expect(bodyOf('function makeThisHome(')).toContain('activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;');
   });
 });

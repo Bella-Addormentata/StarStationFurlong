@@ -4672,9 +4672,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
 
 /** 🏠 The player's home, as the panel speaks of it (main.ts; playerHome.ts). */
 export interface CloneVatHome {
-  /** They picked this module. */
+  /** It is this module, picked or not. */
   here: () => boolean;
-  /** The name of the one they picked elsewhere, or null without one. */
+  /** They picked this module. Until they pick one, home is the module of
+   *  theirs they visited last. */
+  picked: () => boolean;
+  /** The name of the one that is elsewhere, or null without one. */
   elsewhere: () => string | null;
   /** This module is their home from now on. */
   set: () => void;
@@ -4712,9 +4715,12 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
         ? 'This is the module\'s <b>first tank</b> — clones with no saved pick (you included) wake up here.'
         : 'Your clone currently wakes up elsewhere in this module.';
     const atHome = deps.home?.here() ?? false;
+    const picked = deps.home?.picked() ?? false;
     const homeName = deps.home?.elsewhere() ?? null;
     const home = atHome
-      ? '🏠 This module is your <b>home</b>: START AT HOME on the loading screen brings you here.'
+      ? picked
+        ? '🏠 This module is your <b>home</b>: START AT HOME on the loading screen brings you here.'
+        : '🏠 You have not picked a <b>home</b> yet. Until you do, START AT HOME on the loading screen brings you here, to the module of yours you visited last.'
       : homeName !== null
         ? `🏠 Your home is <b>${escapeHtml(homeName)}</b>.`
         : '';
@@ -4731,7 +4737,7 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
       </div>
       <div style="font-size:11px; line-height:1.6; margin-top:10px;">${status}</div>${home && `
       <div style="font-size:11px; line-height:1.6; margin-top:6px;">${home}</div>`}
-      <div style="margin-top:12px;">${mine && deps.home && !atHome ? button('vat-home-set', '🏠 MAKE THIS MY HOME', false) : ''}${
+      <div style="margin-top:12px;">${mine && deps.home && !picked ? button('vat-home-set', '🏠 MAKE THIS MY HOME', false) : ''}${
         button('vat-spawn-toggle', mine ? '✗ FORGET THIS TANK' : '⭐ WAKE UP HERE', mine)}
       </div>
       <div style="font-size:10px; color:rgba(212,168,75,0.65); line-height:1.6; margin-top:4px;">

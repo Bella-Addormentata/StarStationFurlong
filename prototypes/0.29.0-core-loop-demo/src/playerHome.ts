@@ -1,11 +1,12 @@
 /**
  * 🏠 Where a player's home is (#79).
  *
- * Home is the module where the player last pressed ⭐ WAKE UP HERE on a clone
- * vat (spawnPoint.ts keeps which tank). Until they press it somewhere, home is
- * a module of their own: the one visited last, one with a tank they picked
- * before homes existed ahead of the rest. The loading screen offers it
- * (titleStart.ts) and a backup of the player carries it (playerBackup.ts).
+ * Home is the module of theirs where the player last pressed ⭐ WAKE UP HERE on
+ * a clone vat (spawnPoint.ts keeps which tank), or any module they made it on
+ * the vat's panel. Until they do either, it is the module of theirs visited
+ * last, one with a tank they picked before homes existed ahead of the rest. The
+ * loading screen offers it (titleStart.ts) and a backup of the player carries
+ * it (playerBackup.ts).
  *
  * Kept on this computer under the player's key, so a computer that becomes
  * another player does not send them to this one's home.
