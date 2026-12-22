@@ -920,14 +920,19 @@ function cleanGateAccess(v: Record<string, unknown>, gates: Record<string, numbe
   return out;
 }
 
+/** Is a doc copy of a room stamped `updatedAt` a later word on it than our
+ *  entry `prior`? Any is, where ours is missing or bundled. */
+function docIsLater(prior: AtlasEntry | undefined, updatedAt: number): boolean {
+  return !prior || prior.bundled === true || updatedAt > prior.lastSeen;
+}
+
 /** ⚓🚦 Whether a doc copy of a room stamped `updatedAt` decides its gates
  *  over our entry `prior` (pullSharedAtlas, withSharedAtlasOf): when ours is
  *  missing, bundled, older, or never heard of gates. A copy no newer than ours
  *  replaces nothing we know of them, our word that they are not known
  *  included. */
 function docDecidesGates(prior: AtlasEntry | undefined, updatedAt: number): boolean {
-  return !prior || prior.bundled === true || updatedAt > prior.lastSeen
-    || (prior.gates === undefined && !prior.gatesUnknown);
+  return docIsLater(prior, updatedAt) || (prior?.gates === undefined && !prior?.gatesUnknown);
 }
 
 /** One gate of a station: a dock port, its room and its number. */
@@ -2018,9 +2023,13 @@ function pullSharedAtlas(): void {
       name: value.name || prior?.name || 'Module',
       seed: value.seed ?? prior?.seed,
       dims: value.dims ?? prior?.dims,
-      // 🔭🏗️ Silence (an older client) keeps what we knew, like dims.
+      // 🔭 Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
-      ...(value.dismantledAt === undefined ? buildsSpread(value.builds ?? prior?.builds) : {}),
+      // 🏗️ …and of what is being built, the later word stands, as with gates:
+      // an older copy its doors let in here brings no ended build back.
+      ...(value.dismantledAt === undefined
+        ? buildsSpread(docIsLater(prior, value.updatedAt) ? value.builds ?? prior?.builds : prior?.builds ?? value.builds)
+        : {}),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
       // Access rides with the gates it belongs to: a publisher that sent
@@ -2193,8 +2202,9 @@ export function pushAtlasToDoc(): void {
         ...(!onlyGates && entry.dims ? { dims: entry.dims } : {}),
         // 🔭 Cupolas travel with the size, so every atlas map draws them.
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
-        // 🏗️ What is being built there, for the station's other computers.
-        ...buildsSpread(onlyGates ? known!.builds : entry.builds),
+        // 🏗️ What is being built there, for the station's other computers: the
+        // doc's own word of it where that is as new as ours.
+        ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),
