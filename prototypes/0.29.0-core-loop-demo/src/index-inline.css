@@ -1408,6 +1408,12 @@
       #contacts-my-card,
       #contacts-recovery-out,
       #contacts-recovery-in { font-family: monospace; font-size: 9px; }
+      #contacts-restore-text {
+        margin: 6px 0;
+        font-size: 10px;
+        line-height: 1.45;
+        color: #ffb59a;
+      }
       #contacts-discoverable-row {
         display: flex;
         align-items: center;

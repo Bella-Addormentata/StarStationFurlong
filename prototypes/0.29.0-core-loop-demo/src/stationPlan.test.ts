@@ -718,6 +718,19 @@ describe('BEAM INTO (source scan)', () => {
     expect(held).not.toContain('doors');
   });
 
+  it("docks at the player's own home by their node's address, and anywhere else by a pass they hold", () => {
+    const main = source('main.ts');
+    const berths = between(main, 'const localSeedFor = (roomId: string): string | undefined => {', '\n    };');
+    const order = ['ownHomeSeed()', 'readAtlas()[roomId]?.seed', 'heldPassFor(roomId)', 'DEFAULT_STATION.welcomeRoomLink'].map((s) => berths.indexOf(s));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(main).toContain('setBerthSeedResolver(localSeedFor);');
+    // Never the mint of a shared pass: that one carries the contact card.
+    const own = between(main, 'function ownHomeSeed(): string | undefined {', '\n}');
+    expect(own).toContain('ownNodeRecord(home, getOrCreateRoomKeyB64(home), localFingerprint,');
+    expect(own).not.toContain('buildOutgoingBootstrap');
+  });
+
   it("holds a neighbour's door seed in the atlas, which is why the beam never reads it", () => {
     harvestIntoAtlas({
       roomId: 'room-a', name: 'HUB',

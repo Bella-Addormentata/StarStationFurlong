@@ -12,9 +12,14 @@ import {
   connectorCentreline,
   foldChainEnd,
   headingAcrossConnector,
+  projectionPoseFromWall,
+  turnAcrossConnector,
   walkwayBetween,
   type ConnectorSegment,
 } from './adapter';
+import { poseFromWall } from './doorLayout';
+import type { DoorWall } from './doorLayoutDoc';
+import { mirrorSegments } from './stationParts';
 
 const BENT: ConnectorSegment[] = [
   { kind: 'ext', bays: 4 },
@@ -106,6 +111,31 @@ describe('headingAcrossConnector', () => {
   it('keeps a look off to one side the same amount off', () => {
     const h = headingAcrossConnector(0.3 + 0.2, 0.3, 0, 2);
     expect(wrap(h - (2 + Math.PI + 0.2))).toBeCloseTo(0, 9);
+  });
+});
+
+describe('turnAcrossConnector', () => {
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+  const WALLS: DoorWall[] = ['x+', 'x-', 'y+', 'y-'];
+  const TUBES: (ConnectorSegment[] | null)[] = [null, BENT, [{ kind: 'flex', bendDeg: 40.1 }], [{ kind: 'ext', bays: 2 }, { kind: 'flex', bendDeg: -22.5 }]];
+  const outward = (wall: DoorWall) => poseFromWall(wall, 0, 0).outwardYaw;
+
+  it('undoes the angle the outside view draws the far module at, bend and all', () => {
+    for (const near of WALLS) for (const far of WALLS) for (const tube of TUBES) {
+      const { rotY } = projectionPoseFromWall(near, 0, tube ?? undefined, far);
+      expect(wrap(turnAcrossConnector(near, tube, outward(far)) + rotY), `${near} to ${far}`).toBeCloseTo(0, 9);
+    }
+    // Opposite walls: nothing but the bend.
+    expect(turnAcrossConnector('x+', null, outward('x-'))).toBeCloseTo(0, 9);
+    expect(turnAcrossConnector('x+', [{ kind: 'flex', bendDeg: 40.1 }], outward('x-'))).toBeCloseTo((-40.1 * Math.PI) / 180, 9);
+  });
+
+  it('is taken back on the way home through the same tube', () => {
+    for (const near of WALLS) for (const far of WALLS) for (const tube of TUBES) {
+      const there = turnAcrossConnector(near, tube, outward(far));
+      const back = turnAcrossConnector(far, tube && mirrorSegments(tube), outward(near));
+      expect(wrap(there + back), `${near} to ${far}`).toBeCloseTo(0, 9);
+    }
   });
 });
 

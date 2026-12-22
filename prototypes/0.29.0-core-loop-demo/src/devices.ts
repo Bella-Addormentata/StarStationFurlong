@@ -186,6 +186,7 @@ import {
   writeSlotPlayRequest, writeSlotReveal,
   readSlotFundingConfig, writeSlotFundingConfig, readSlotFundingBalance,
   depositSlotFunding, withdrawSlotFunding, writeSlotOddsConfig, casinoWhole,
+  slotBankrollShortfall,
   // 🪙 Coin pusher (#135) — the player's and owner's request keys; the
   // operator (pusherCroupier.ts) moves the chips.
   readCoinPusherState, readCoinPusherRequest, writeCoinPusherRequest,
@@ -201,10 +202,11 @@ import { coinPusherOperatorState, type CoinPusherOperatorState } from './pusherC
 import { gearSection } from './gearCardParts';
 import type { GearCardSpec } from './settingsGear';
 import {
-  DEFAULT_PAYTABLE, MAX_SLOT_MULTIPLIER, SLOT_REQUEST_TTL_MS,
-  commitSlotSeed, computeRTP, hashSlotPaytable, isSlotOddsConfig, randomSlotSeed,
+  DEFAULT_PAYTABLE, MAX_SLOT_MULTIPLIER, MAX_SLOT_STAKE, SLOT_BETS, SLOT_REQUEST_TTL_MS,
+  commitSlotSeed, computeRTP, hashSlotPaytable, isSlotOddsConfig, maxSlotPayout, randomSlotSeed,
+  slotReserve,
 } from './games/slots';
-import type { SlotFundingConfig, SlotPayEntry } from './games/slots';
+import type { SlotFailure, SlotFundingConfig, SlotMachineState, SlotPayEntry } from './games/slots';
 // 🪙 Coin pusher engine (#135) — pure physics, no doc / DOM access. The panel
 // reads the sweep clock and the machine's meter from it.
 import {
@@ -223,6 +225,7 @@ import { canRunCroupier, RECONNECTING_NOTICE } from './croupier';
 import {
   isManualSlotMachineRunning,
   setManualSlotMachineRunning,
+  slotOperatorState,
 } from './slotCroupier';
 // 🤖 #77C s3: per-dock robot routine config (the programming console).
 import {
@@ -259,6 +262,8 @@ import {
   faucetPending,
   faucetPendingUnanswered,
   formatMojos,
+  giftsLeft,
+  grouped,
   jarLevel,
   latestFaucetError,
   latestFaucetStatus,
@@ -4715,14 +4720,14 @@ export interface FaucetDishUIDeps {
   chiaLane?: () => ChiaLane | undefined;
 }
 
-/** Give buttons, in mojos, labelled with the network's ticker. The lobby
- *  gift is one mojo, so 1,000 mojos is a thousand gifts; the largest button,
- *  0.001 TXCH (a billion mojos), is still small change on testnet11. Only a
- *  test network has them: on mainnet the dish takes no gifts. */
+/** Give buttons, in mojos, labelled with the network's ticker. 💸 Each gift
+ *  the jar pays takes 0.0002 TXCH out of it, nearly all of it the farmers'
+ *  fee, so the smallest button pays for 49 of them and the largest for 4,999.
+ *  Only a test network has them: on mainnet the dish takes no gifts. */
 export const FAUCET_GIVE_AMOUNTS: ReadonlyArray<{ mojos: number; label: (ticker: string) => string }> = [
-  { mojos: 1_000, label: () => '+1,000 MOJOS' },
-  { mojos: 1_000_000, label: () => '+1,000,000' },
-  { mojos: 1_000_000_000, label: (ticker) => `+0.001 ${ticker}` },
+  { mojos: 10_000_000_000, label: (ticker) => `+0.01 ${ticker}` },
+  { mojos: 100_000_000_000, label: (ticker) => `+0.1 ${ticker}` },
+  { mojos: 1_000_000_000_000, label: (ticker) => `+1 ${ticker}` },
 ];
 
 /** While the screen is open, re-read the chain this often (reads are free). */
@@ -4732,9 +4737,13 @@ const FAUCET_SCREEN_POLL_MS = 20_000;
  * The faucet dish's focused UI: the JAR (exact mojos, coins, the address to
  * pay into from any wallet), the DISH (is a mojo ready, when the next one is),
  * TAKE A MOJO (a keyless claim the node submits, only while our wallet is
- * empty, and on a test network only) and GIVE (a fee-0 spend from our wallet
+ * empty, and on a test network only) and GIVE (a spend from our wallet
  * into the jar). Everything shown comes from the node's last `faucet` reply;
  * nothing here touches keys.
+ *
+ * 💸 Both pay the farmers, or no block takes them: a claim out of the jar, a
+ * GIVE out of our wallet, beside the gift. The screen says each fee before
+ * the click, and how many gifts the jar still pays for.
  *
  * ⛓️ The slot (GIVE, the pay-in line, the QR code and the jar's address)
  * shows only on a test network: the status's network when the fingerprint
@@ -4822,9 +4831,11 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
     // dish's polls (`walletSkipped`), and the figures the store keeps then
     // are the Bank's last read, not this status's.
     const wallet = st && !st.walletSkipped ? st.walletMojos : null;
-    // GIVE spends what the node can spend NOW (owned minus coins still confirming
-    // an earlier spend); the balance line shows what the wallet owns.
+    // The balance line shows what the wallet owns, and what of it an earlier
+    // spend still holds. 💸 GIVE goes by the largest gift the node can pay
+    // NOW, its fees taken off.
     const spendable = wallet === null ? null : (st?.walletSpendableMojos ?? wallet);
+    const reach = wallet === null ? null : (st?.walletGiveMojos ?? spendable);
     const confirming = wallet !== null && spendable !== null && spendable < wallet ? wallet - spendable : 0n;
     // ⛓️ The network: the ticker, and whether the slot shows at all.
     drawnFor = fpNetKey();
@@ -4841,7 +4852,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
     const canTake = takeOpen && !!st?.canClaim && pending === null;
     // GIVE pays the jar's address, so it needs the same address check as the
     // pay-in line, the QR and COPY.
-    const canGive = (mojos: number): boolean => payIn && !!st?.canGive && spendable !== null && spendable >= BigInt(mojos) && pending === null;
+    const canGive = (mojos: number): boolean => payIn && !!st?.canGive && reach !== null && reach >= BigInt(mojos) && pending === null;
     // A push the gateway never answered: the node keeps the spend's coins
     // parked and the action pending until the chain or the mempool settles it,
     // and the screen says so instead of reading a refusal (#245 review, round 14).
@@ -4875,7 +4886,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         ${escapeHtml(`${chiaOffWhy(off)}, so the dish reads nothing from the chain, and takes and gives nothing.${back ? ` ${back}` : ''}`)}
       </div>
       <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
-        SSF FAUCET DISH v1 · a keyless Chia coin per room${net ? ` · ${escapeHtml(net.name)}` : ''}
+        SSF FAUCET DISH v2 · a keyless Chia coin per room${net ? ` · ${escapeHtml(net.name)}` : ''}
       </div>
     `;
       return;
@@ -4894,8 +4905,10 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
           <div style="height:100%; width:${Math.round(level * 100)}%; background:${CH_GOLD};"></div>
         </div>
         ${st ? row('IN THE JAR', st.partial ? `${formatMojos(st.totalMojos, ticker)}+ (listing cut short; the jar holds more)` : formatMojos(st.totalMojos, ticker)) : ''}
+        ${st && st.fee > 0 ? row('GIFTS LEFT', `about ${grouped(giftsLeft(st))}${st.partial ? '+' : ''}`) : ''}
         ${st ? row('GIFT SLOTS (COINS)', st.partial ? `${st.coins}+ (listing cut short; the jar holds more)` : String(st.coins)) : ''}
         ${st ? row('EACH GIFT', `${formatMojos(st.gift, ticker)} · one per coin every ${st.gap} blocks`) : ''}
+        ${st && st.fee > 0 ? row('FEE PER GIFT', `${formatMojos(st.fee, ticker)} · the jar pays it to the farmers`) : ''}
         ${st ? row('CHAIN HEIGHT', String(st.peak)) : row('CHAIN', 'reading…')}
       </div>
       <div>
@@ -4904,7 +4917,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         <div ${takeOpen ? '' : 'id="faucet-no-take" '}style="font-size:9px; color:${CH_DIM}; margin-top:${takeOpen ? 5 : 0}px; line-height:1.5;">
           ${!takeOpen
             ? (net ? `On ${escapeHtml(net.name)} the dish gives no mojo to your wallet.` : 'The dish gives no mojo on a Chia network this page does not know.')
-            : st?.note ? escapeHtml(st.note) : 'For players whose wallet is empty: the node claims it for you, keyless and with no fee.'}
+            : st?.note ? escapeHtml(st.note) : 'For players whose wallet is empty: the node claims it for you, keyless, and you pay nothing.'}
           ${wallet !== null ? `<br>Your wallet: ${formatMojos(wallet, ticker)}${st?.walletPartial ? '+ (listing cut short; it holds more)' : ''}${confirming > 0n ? ` (${formatMojos(confirming, ticker)} still confirming a spend)` : ''}.` : ''}
         </div>
       </div>
@@ -4913,10 +4926,13 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         <div style="display:flex; gap:8px;">
           ${FAUCET_GIVE_AMOUNTS.map((g, i) => btn(`faucet-give-${i}`, g.label(net.ticker), !canGive(g.mojos))).join('')}
         </div>
+        ${st && st.giveFee > 0 ? `<div id="faucet-give-fee" style="font-size:9px; color:${CH_DIM}; margin-top:5px; line-height:1.5;">
+          A gift also pays the farmers ${formatMojos(st.giveFee, net.ticker)} from your wallet, for each of its coins it is made of.
+        </div>` : ''}
         ${st && !payIn ? `<div id="faucet-bad-address" style="font-size:9px; color:${CH_DIM}; margin-top:5px; line-height:1.5;">
           The node sent a jar address that is not on ${escapeHtml(net.name)}, so the dish shows no address.
         </div>` : `<div style="font-size:9px; color:${CH_DIM}; margin-top:5px; line-height:1.5;">
-          Or pay into the jar from any Chia wallet (${escapeHtml(net.name)}): scan the code or copy the address.
+          Or pay into the jar from any Chia wallet (${escapeHtml(net.name)}): scan the code or copy the address.${st && st.fee > 0 ? ` One payment is enough, from ${formatMojos(st.gift + st.fee, net.ticker)} up: the jar makes more slots of it as gifts are taken.` : ''}
         </div>
         ${st && payIn ? `<div style="display:flex; justify-content:center; margin-top:6px;">${qrSvg(st.address, { module: 2, dark: '#040816', light: CH_GOLD, label: `QR code of the jar's ${net.name} address` })}</div>` : ''}
         <div style="display:flex; gap:8px; align-items:center; margin-top:4px;">
@@ -4930,7 +4946,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         </div>
       </div>`}
       <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
-        SSF FAUCET DISH v1 · a keyless Chia coin per room · one gift per coin per ${st?.gap ?? 32} blocks${net ? ` · ${escapeHtml(net.name)}` : ''}
+        SSF FAUCET DISH v2 · a keyless Chia coin per room · one gift per coin per ${st?.gap ?? 32} blocks${net ? ` · ${escapeHtml(net.name)}` : ''}
       </div>
     `;
     // A TAKE or GIVE is pending from the click until a status shows it landed
@@ -5604,7 +5620,13 @@ export interface SlotMachineUIDeps {
   itemId: string;
   isHouse: () => boolean;
   onDenominationChange?: (amount: number) => void;
+  /** A word or two on the cabinet's sign (14 characters at most). */
   onMessage?: (message: string) => void;
+  /** The same in a full sentence: why a pull didn't go through, and what
+   *  would help. */
+  onHint?: (text: string) => void;
+  /** The lever was pulled (a click on it, or Space). */
+  onPull?: () => void;
 }
 
 export type SlotMachineCabinetControl = 'denomination' | 'pull';
@@ -5639,44 +5661,91 @@ interface PendingSlotPlay {
   playerId: string;
   requestId: string;
   seed: string;
-  expiryTimer: number;
+  requestedAt: number;
+  watchTimer: number;
+  /** The machine has spun for this pull: only its operator can end it now. */
+  taken: boolean;
+  /** The pull's answer: the machine's settled state, or null when it was
+   *  withdrawn unanswered. */
+  onAnswer: (state: SlotMachineState | null) => void;
 }
 
 const pendingSlotPlays = new Map<string, PendingSlotPlay>();
+/** Pulls withdrawn here, each with its seed: the operator may have taken one
+ *  up just before, in an update still on its way here, and that spin can only
+ *  finish with its own seed. */
+const withdrawnSlotPlays = new Set<PendingSlotPlay>();
+/** How long a withdrawn pull is kept: an operator takes a pull up within
+ *  SLOT_REQUEST_TTL_MS, and waits half a minute for its seed. */
+const WITHDRAWN_KEPT_MS = 2 * SLOT_REQUEST_TTL_MS;
+/** How often a waiting pull is checked for somebody left to answer it. */
+const SLOT_WAIT_CHECK_MS = 1_000;
 
 function pendingSlotKey(machineId: string, playerId: string): string {
   return `${machineId}\0${playerId}`;
 }
 
 export function clearPendingSlotPlays(machineId: string): void {
-  for (const [key, pending] of pendingSlotPlays) {
-    if (pending.machineId === machineId) deletePendingSlotPlay(key);
+  for (const plays of [pendingSlotPlays, withdrawnSlotPlays]) {
+    for (const play of plays.values()) if (play.machineId === machineId) forgetSlotPlay(play);
   }
 }
 
-function deletePendingSlotPlay(key: string): void {
-  const pending = pendingSlotPlays.get(key);
-  if (pending?.expiryTimer) window.clearTimeout(pending.expiryTimer);
-  pendingSlotPlays.delete(key);
+function forgetSlotPlay(play: PendingSlotPlay): void {
+  window.clearInterval(play.watchTimer);
+  const key = pendingSlotKey(play.machineId, play.playerId);
+  if (pendingSlotPlays.get(key) === play) pendingSlotPlays.delete(key);
+  withdrawnSlotPlays.delete(play);
 }
 
-function cancelUnacceptedSlotPlay(key: string, pending: PendingSlotPlay): void {
-  if (pendingSlotPlays.get(key) !== pending) return;
-  const state = readSlotMachineState(pending.machineId);
-  if (state?.phase === 'spinning' && state.requestId === pending.requestId) return;
-  clearSlotPlayRequest(pending.machineId, pending.playerId);
-  deletePendingSlotPlay(key);
-}
-
-function revealPendingSlot(pending: PendingSlotPlay): void {
+/** Withdraw a pull no operator has taken up, as far as this page has heard.
+ *  False when it has been taken up (its spin is on the machine), or isn't
+ *  waiting any more. */
+function withdrawSlotPlay(pending: PendingSlotPlay): boolean {
   const key = pendingSlotKey(pending.machineId, pending.playerId);
+  if (pendingSlotPlays.get(key) !== pending) return false;
+  const state = readSlotMachineState(pending.machineId);
+  if (state?.phase === 'spinning' && state.requestId === pending.requestId) return false;
+  clearSlotPlayRequest(pending.machineId, pending.playerId);
+  forgetSlotPlay(pending);
+  for (const old of withdrawnSlotPlays) {
+    if (Date.now() - old.requestedAt > WITHDRAWN_KEPT_MS) forgetSlotPlay(old);
+  }
+  withdrawnSlotPlays.add(pending);
+  return true;
+}
+
+/** Once a second while a pull waits: withdraw it when nobody is left to
+ *  answer it, or when it has waited as long as an operator would take it. */
+function watchPendingSlotPlay(pending: PendingSlotPlay): void {
   if (pending.docEpoch !== casinoDocEpoch()) {
-    deletePendingSlotPlay(key);
+    forgetSlotPlay(pending); // another room's doc: nothing here is this pull's
+    return;
+  }
+  if (pending.taken
+    || (Date.now() - pending.requestedAt < SLOT_REQUEST_TTL_MS
+      && slotOperatorState(pending.machineId) !== 'away')) return;
+  if (withdrawSlotPlay(pending)) pending.onAnswer(null);
+}
+
+/** Follow a pull, waiting or withdrawn: reveal its seed once the machine
+ *  spins for it, and hand on how it ended. */
+function revealPendingSlot(pending: PendingSlotPlay): void {
+  if (pending.docEpoch !== casinoDocEpoch()) {
+    forgetSlotPlay(pending);
     return;
   }
   const state = readSlotMachineState(pending.machineId);
   if (state?.phase === 'settled' && state.requestId === pending.requestId) {
-    deletePendingSlotPlay(key);
+    forgetSlotPlay(pending);
+    pending.onAnswer(state);
+    return;
+  }
+  if (pending.taken && state && state.requestId !== pending.requestId) {
+    // The next round reached this page together with this one's end, which it
+    // never saw by itself: the reels and the chips tell it, and this pull is
+    // over.
+    forgetSlotPlay(pending);
     return;
   }
   const houseCommit = state?.fairness?.commits?.[1];
@@ -5684,6 +5753,7 @@ function revealPendingSlot(pending: PendingSlotPlay): void {
     || state.player !== pending.playerId
     || state.requestId !== pending.requestId
     || !houseCommit) return;
+  pending.taken = true;
 
   const published = readSlotReveal(pending.machineId, pending.playerId);
   if (published?.requestId === pending.requestId
@@ -5700,10 +5770,26 @@ function revealPendingSlot(pending: PendingSlotPlay): void {
 }
 
 subscribeCasino(() => {
-  for (const pending of pendingSlotPlays.values()) {
-    revealPendingSlot(pending);
+  for (const plays of [pendingSlotPlays, withdrawnSlotPlays]) {
+    for (const play of plays.values()) revealPendingSlot(play);
   }
 });
+
+/** Why the operator turned a pull down or called its spin off, for the player
+ *  who pulled. None of these costs them a chip. */
+const SLOT_FAILURE_HINT: Record<SlotFailure, string> = {
+  'insufficient-player-funds': 'You no longer had the chips for that bet. Buy more at a cashier.',
+  'insufficient-bankroll': 'The bank behind this machine ran short just as you pulled. No chips were taken.',
+  'shared-funding-unavailable': 'This machine\'s shared bankroll is switched off. Its owner can pick another one in its ⚙️ settings.',
+  'odds-changed': 'The odds changed just as you pulled. No chips were taken: check the paytable and pull again.',
+  'request-expired': 'That pull waited too long, so it was called off. No chips were taken.',
+  'reveal-timeout': 'The spin was called off because this page answered too late. Your chips are back.',
+  'invalid-house-commit': 'The spin was called off. Your chips are back.',
+};
+
+/** Whether this page has told its player why their own machine never changes
+ *  their chip count: once is enough. */
+let ownMachineExplained = false;
 
 export function createSlotMachineUI(
   deps: SlotMachineUIDeps,
@@ -5729,37 +5815,137 @@ export function createSlotMachineUI(
     };
   };
 
+  const shownPaytable = (): readonly SlotPayEntry[] =>
+    readSlotOddsConfig(deps.itemId)?.paytable ?? DEFAULT_PAYTABLE;
+
   const clonePaytable = (paytable: readonly SlotPayEntry[]): SlotPayEntry[] =>
     paytable.map((entry) => ({
       ...entry,
       symbols: [...entry.symbols] as SlotPayEntry['symbols'],
     }));
 
+  /** Chips the bankroll is short of before it takes `bet` from this player
+   *  (null: from anyone playing with chips of their own). 0: it takes it. */
+  const bankShortOf = (bet: number, playerId: string | null): number =>
+    slotBankrollShortfall(deps.itemId, playerId, bet, fundingConfig(), slotReserve(bet, shownPaytable()));
+
+  /** The highest bet button up to `limit` whose prizes the bankroll covers,
+   *  or null when it covers none. */
+  const coveredBet = (limit: number, playerId: string | null): number | null =>
+    [...SLOT_BETS].reverse().find((bet) => bet <= limit && bankShortOf(bet, playerId) === 0) ?? null;
+
+  const tell = (sign: string, hint: string): void => {
+    deps.onMessage?.(sign);
+    deps.onHint?.(hint);
+  };
+
+  const setBet = (amount: number): void => {
+    denom = amount;
+    deps.onDenominationChange?.(amount);
+  };
+
+  /** The bankroll can't cover `bet`: say how far it goes, and put the bet
+   *  there. (Never spun by itself: the player pulls again, or doesn't.) */
+  const tellBankShort = (bet: number): void => {
+    const own = fundingConfig().mode === 'machine';
+    const most = coveredBet(bet, myId);
+    if (most !== null) {
+      setBet(most);
+      tell(`MAX BET ${most}`, `A bet of ${bet} could win ${maxSlotPayout(bet, shownPaytable())} chips, and ${
+        own ? 'this machine\'s bank' : 'its owner'} can only cover bets up to ${most} right now.`);
+      return;
+    }
+    const missing = bankShortOf(SLOT_BETS[0], myId);
+    tell('HOUSE SHORT', !own
+      ? `The owner needs ${missing} more chips to cover this machine's prizes. No chips were taken.`
+      : deps.isHouse()
+        ? `This machine's bank needs ${missing} more chips to cover its prizes. Add some in its ⚙️ settings.`
+        : `This machine's bank needs ${missing} more chips to cover its prizes. Its owner can add them.`);
+  };
+
+  /** Nobody is there to spin the reels: say who would have to be, and with
+   *  `pulled` that the pull which waited for them is off. */
+  const tellUnattended = (pulled = false): void => {
+    const config = fundingConfig();
+    const off = pulled ? 'Your pull was called off. ' : '';
+    if (!deps.isHouse()) {
+      tell('OWNER AWAY', `${off}This machine only runs while its owner is here to run it.${
+        pulled ? '' : ' No chips were taken.'}`);
+    } else if (config.ownerId !== myId) {
+      tell('NOT RUNNING', `${off}This machine plays with another player's chips, and they aren't running it. Press SOURCE in its ⚙️ settings to use yours.`);
+    } else {
+      tell('NOT RUNNING', `${off}Nobody is running this machine. Press RUN MANUAL CROUPIER in its ⚙️ settings.`);
+    }
+  };
+
+  /** What keeps a pull from going through now, told to the player; true when
+   *  something does. Asked in the order that saves them steps: no point in
+   *  buying chips for a machine nobody runs. */
+  const pullStopped = (): boolean => {
+    const operator = slotOperatorState(deps.itemId);
+    if (operator === 'unknown') {
+      tell('RECONNECTING', 'This page is still catching up with the room. Pull again in a moment.');
+      return true;
+    }
+    const config = readSlotFundingConfig(deps.itemId);
+    if (!config) {
+      tell('HOUSE SETUP', 'This machine isn\'t set up yet. Its owner has to sit down at it once.');
+      return true;
+    }
+    if (config.mode === 'shared') {
+      tell('SHARED OFF', SLOT_FAILURE_HINT['shared-funding-unavailable']);
+      return true;
+    }
+    if (operator === 'away') {
+      tellUnattended();
+      return true;
+    }
+    if (operator === 'starting') {
+      tell('STARTING', 'This machine is still starting up. Try again in a minute.');
+      return true;
+    }
+    if (readSlotMachineState(deps.itemId)?.phase === 'spinning'
+      || pendingSlotPlays.has(pendingSlotKey(deps.itemId, myId))) {
+      deps.onMessage?.('BUSY'); // the reels are turning, or about to: no more to say
+      return true;
+    }
+    if (bankShortOf(denom, myId) > 0) {
+      tellBankShort(denom);
+      return true;
+    }
+    const chips = readChips(myId);
+    if (chips < denom) {
+      tell('NO CHIPS', chips === 0
+        ? 'You have no chips. Buy some at a cashier, then pull again.'
+        : `This bet takes ${denom} chips and you have ${chips}. Pick a smaller bet, or buy more at a cashier.`);
+      return true;
+    }
+    return false;
+  };
+
+  /** A pull's answer (PendingSlotPlay.onAnswer). The sign and the reels tell
+   *  everyone how a spin ended (furniture.ts); this adds what only its player
+   *  needs, while they are still at the cabinet. */
+  const onAnswer = (state: SlotMachineState | null): void => {
+    if (activeSlotMachineSessions.get(deps.itemId) !== cabinetSession) return;
+    if (!state) {
+      // (No word on chips: withdrawnSlotPlays.)
+      if (slotOperatorState(deps.itemId) === 'away') tellUnattended(true);
+      else tell('NO ANSWER', 'The machine didn\'t answer, so your pull was called off.');
+      return;
+    }
+    if (state.failure) deps.onHint?.(SLOT_FAILURE_HINT[state.failure]);
+    else if (!ownMachineExplained && state.funding?.mode === 'owner' && state.funding.ownerId === myId) {
+      ownMachineExplained = true;
+      deps.onHint?.('This machine plays with your own chips, so your chip count stays the same whether you win or lose.');
+    }
+  };
+
   const pullLever = async (): Promise<void> => {
-    const current = readSlotMachineState(deps.itemId);
+    deps.onPull?.();
+    if (pullStopped()) return;
     const key = pendingSlotKey(deps.itemId, myId);
-    if (current?.phase === 'spinning' || pendingSlotPlays.has(key)) {
-      deps.onMessage?.('BUSY');
-      return;
-    }
-    if (readSlotFundingConfig(deps.itemId)?.mode === 'shared') {
-      flash = 'SHARED BANKROLL NEEDS AN AUTHORITATIVE SETTLEMENT SERVICE';
-      deps.onMessage?.('SHARED OFF');
-      render();
-      return;
-    }
-    if (!readSlotFundingConfig(deps.itemId)) {
-      flash = 'HOUSE SETUP REQUIRED';
-      deps.onMessage?.('HOUSE SETUP');
-      render();
-      return;
-    }
-    if (readChips(myId) < denom) {
-      flash = 'NOT ENOUGH CHIPS — VISIT THE CASHIER';
-      deps.onMessage?.('NO CHIPS');
-      render();
-      return;
-    }
+    const bet = denom;
     const seed = randomSlotSeed();
     const requestedAt = Date.now();
     const requestId = `${requestedAt.toString(36)}-${crypto.randomUUID()}`;
@@ -5769,43 +5955,48 @@ export function createSlotMachineUI(
       playerId: myId,
       requestId,
       seed,
-      expiryTimer: 0,
+      requestedAt,
+      watchTimer: 0,
+      taken: false,
+      onAnswer,
     };
     pendingSlotPlays.set(key, pending);
-    pending.expiryTimer = window.setTimeout(
-      () => cancelUnacceptedSlotPlay(key, pending),
-      SLOT_REQUEST_TTL_MS,
-    );
+    pending.watchTimer = window.setInterval(() => watchPendingSlotPlay(pending), SLOT_WAIT_CHECK_MS);
     try {
-      const displayedPaytable = readSlotOddsConfig(deps.itemId)?.paytable ?? DEFAULT_PAYTABLE;
       const [playerCommit, paytableHash] = await Promise.all([
         commitSlotSeed(seed),
-        hashSlotPaytable(displayedPaytable),
+        hashSlotPaytable(shownPaytable()),
       ]);
       if (pendingSlotPlays.get(key) !== pending) return;
       writeSlotPlayRequest(deps.itemId, {
         requestId,
         player: myId,
-        bet: denom,
+        bet,
         requestedAt,
         playerCommit,
         paytableHash,
       });
       deps.onMessage?.('WAIT');
     } catch (error) {
-      deletePendingSlotPlay(key);
-      deps.onMessage?.('ERROR');
+      forgetSlotPlay(pending);
+      tell('ERROR', 'That pull didn\'t go through. Try again.');
       throw error;
     }
-    render();
   };
 
   const selectDenomination = (amount: number): void => {
-    if (![1, 5, 25, 100].includes(amount)) return;
-    denom = amount;
-    deps.onDenominationChange?.(amount);
-    render();
+    if (!SLOT_BETS.some((bet) => bet === amount)) return;
+    // A bet the bankroll can't cover becomes the highest it can. One it can't
+    // cover at any stake stays as picked: the pull says what is missing.
+    const most = coveredBet(amount, myId);
+    if (most !== null && most < amount) tellBankShort(amount);
+    else setBet(amount);
   };
+
+  /** The bet a player sits down to: 5, or 1 where only that is covered or
+   *  within their chips. */
+  const openingBet = (): number =>
+    [5, 1].find((bet) => bankShortOf(bet, myId) === 0 && readChips(myId) >= bet) ?? 5;
 
   const cabinetSession: ActiveSlotMachineSession = {
     selectDenomination,
@@ -5866,7 +6057,7 @@ export function createSlotMachineUI(
       render();
       return;
     }
-    const next = clonePaytable(readSlotOddsConfig(deps.itemId)?.paytable ?? DEFAULT_PAYTABLE);
+    const next = clonePaytable(shownPaytable());
     const entry = next[index];
     if (!entry) return;
     entry.multiplier = Math.max(0, Math.min(MAX_SLOT_MULTIPLIER, entry.multiplier + delta));
@@ -5915,7 +6106,7 @@ export function createSlotMachineUI(
   const render = (): void => {
     if (!panel) return;
     const state = readSlotMachineState(deps.itemId);
-    const paytable = readSlotOddsConfig(deps.itemId)?.paytable ?? DEFAULT_PAYTABLE;
+    const paytable = shownPaytable();
     const fingerprint = JSON.stringify(paytable);
     if (fingerprint !== paytableFingerprint) {
       paytableFingerprint = fingerprint;
@@ -5957,6 +6148,15 @@ export function createSlotMachineUI(
         balance.textContent =
           `AVAILABLE BANKROLL: ${readSlotFundingBalance(deps.itemId, funding)} CHIPS`;
       }
+      const cover = panel.querySelector<HTMLElement>('#sl-funding-cover');
+      if (cover) {
+        // (An owner playing with their own chips needs no cover.)
+        const bets = funding.mode === 'owner' ? 'GUEST BETS' : 'BETS';
+        const most = coveredBet(MAX_SLOT_STAKE, null);
+        cover.textContent = most !== null
+          ? `COVERS ${bets} UP TO ${most}`
+          : `COVERS NO ${bets} YET · ${bankShortOf(SLOT_BETS[0], null)} MORE CHIPS NEEDED`;
+      }
       const transfer = funding.mode === 'machine';
       const deposit = panel.querySelector<HTMLButtonElement>('#sl-fund-deposit');
       const withdraw = panel.querySelector<HTMLButtonElement>('#sl-fund-withdraw');
@@ -5985,7 +6185,7 @@ export function createSlotMachineUI(
     }
     if (event.code !== 'Space') return;
     event.preventDefault();
-    pullLever().catch((err) => console.error('[slots] request failed:', err));
+    cabinetSession.pull();
   };
 
   return {
@@ -5995,7 +6195,7 @@ export function createSlotMachineUI(
       }
       if (!serviceMode) {
         activeSlotMachineSessions.set(deps.itemId, cabinetSession);
-        deps.onDenominationChange?.(denom);
+        setBet(openingBet());
         window.addEventListener('keydown', onKeyDown);
         return;
       }
@@ -6021,6 +6221,7 @@ export function createSlotMachineUI(
           <button id="sl-manual-croupier" style="padding:7px;background:rgba(0,192,96,.08);border:1px solid #00A060;color:#8FFFC0;font:800 9px inherit;cursor:pointer;">RUN MANUAL CROUPIER</button>
           <button id="sl-funding-mode" style="padding:7px;background:rgba(212,168,75,.08);border:1px solid #D4A84B;color:#F0C060;font:800 9px inherit;cursor:pointer;"></button>
           <div id="sl-funding-balance" style="font-size:9px;color:#E8ECF2;"></div>
+          <div id="sl-funding-cover" style="font-size:9px;color:#E8ECF2;"></div>
           <div style="display:flex;gap:6px;">
             <button id="sl-fund-deposit" style="flex:1;padding:6px;background:rgba(0,230,118,.08);border:1px solid #00A060;color:#8FFFC0;font:800 9px inherit;cursor:pointer;">DEPOSIT 100</button>
             <button id="sl-fund-withdraw" style="flex:1;padding:6px;background:rgba(255,179,0,.08);border:1px solid #B07800;color:#FFD782;font:800 9px inherit;cursor:pointer;">WITHDRAW 100</button>
@@ -6062,9 +6263,8 @@ export function createSlotMachineUI(
     },
     unmount(): void {
       if (activeSlotMachineSessions.get(deps.itemId) === cabinetSession) {
-        const key = pendingSlotKey(deps.itemId, myId);
-        const pending = pendingSlotPlays.get(key);
-        if (pending) cancelUnacceptedSlotPlay(key, pending);
+        const pending = pendingSlotPlays.get(pendingSlotKey(deps.itemId, myId));
+        if (pending) withdrawSlotPlay(pending);
         activeSlotMachineSessions.delete(deps.itemId);
       }
       unsubscribe?.();

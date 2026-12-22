@@ -43,19 +43,31 @@
 //!     (ALREADY_INCLUDING_TRANSACTION) are looked in, and after the CLVM
 //!     run and the signature check passed, since a bundle they refuse is
 //!     refused by its own name however long they took;
-//!   - each new block on the fast path of `new_peak` (the items it spent
-//!     leave the mempool and the seen cache, then the caches are tried
-//!     again), and a reorganisation on the slow path (a new mempool, the seen
-//!     cache emptied, the old items tried again on the new chain);
+//!   - each new block on the fast path of `new_peak` (the items past their
+//!     ASSERT_BEFORE_HEIGHT_ABSOLUTE leave the mempool, though not the seen
+//!     cache, `Mempool.new_tx_block`; the items it spent leave both; then the
+//!     caches are tried again), and a reorganisation on the slow path (a new
+//!     mempool, the seen cache emptied, the old items tried again on the new
+//!     chain);
+//!   - a node that takes no transaction ([`MockChain::set_slow`]): it is
+//!     behind the chain, or its newest transaction block is over seven
+//!     minutes old, and `add_transaction` answers every bundle that is not in
+//!     its mempool FAILED NO_TRANSACTIONS_WHILE_SYNCING;
+//!   - the least fee a farmer takes ([`MockChain::set_farmers_ask`]), since
+//!     Chia 2.7.6 the `minimum_block_fee_per_cost` of its settings, 4 mojos
+//!     per unit of cost by default: a bundle under it stays in the mempools
+//!     and out of every block they fill. Here a farmer takes any fee until it
+//!     is set;
 //!   - `TransactionAck.error` as the full node spells it, `Err(code).name`,
 //!     looked up by the code chia_rs gives ([`err_name`]).
 //!
-//! Left out, on purpose, since no test here needs it: the `ASSERT_BEFORE_*`
-//! expiry of mempool items at a new peak, the `IMPOSSIBLE_*` constraint
-//! checks, replacement by fee (a conflicting bundle always waits in the
-//! conflict cache), the canonical-encoding check, fast-forward singleton
-//! spends, `INVALID_FEE_LOW_FEE` (a full mempool here refuses only what is
-//! under the nonzero minimum, which every fee-0 bundle is) and block cost
+//! Left out, on purpose, since no test here needs it: the expiry of mempool
+//! items at a new peak by any `ASSERT_BEFORE_*` but the absolute height's,
+//! the `IMPOSSIBLE_*` constraint checks, replacement by fee (a conflicting
+//! bundle always waits in the conflict cache), the canonical-encoding check,
+//! fast-forward singleton spends, eviction by fee (a full mempool here lets
+//! nothing go: it refuses what pays no more than a rate the test names,
+//! [`MockChain::set_full_of`]) and block cost
 //! limits (a block carries every bundle that fits the chain). Blocks are all
 //! transaction blocks, one every [`BLOCK_SECS`]. Also left out:
 //!   - relay between nodes: a bundle is in the mempool of the nodes it was
@@ -66,9 +78,7 @@
 //!   - subscriptions: `RequestCoinState.subscribe` and
 //!     `subscribe_when_finished` are ignored, and no `CoinStateUpdate` is
 //!     ever sent;
-//!   - per-message rate limits;
-//!   - a node that is syncing (`NO_TRANSACTIONS_WHILE_SYNCING`): every node
-//!     is synced to the chain it serves.
+//!   - per-message rate limits.
 //!
 //! Every reorganisation reaches every node not held at once, behind the
 //! barrier ([`MockChain::farm_blocks`]); real nodes take a fork seconds
@@ -126,7 +136,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
-use super::{acceptor, header_on, reply, MockNode};
+use super::{acceptor, full_node_capabilities, header_on, reply, MockNode};
 use crate::chia_network::ChiaNet;
 use crate::chia_peer::{tls_client_config, Network, Source, PROTOCOL_VERSION};
 use crate::chia_peer_lane::Lane;
@@ -144,6 +154,10 @@ const SEEN_CACHE: usize = 10_000;
 /// A full node's `nonzero_fee_minimum_fpc`: under a full mempool, the least
 /// fee per unit of cost it takes. A fee-0 bundle is always under it.
 const NONZERO_FEE_MINIMUM_FPC: u128 = 5;
+/// A farmer's `minimum_block_fee_per_cost` by default since Chia 2.7.6: the
+/// least fee per unit of cost it puts in a block
+/// ([`MockChain::set_farmers_ask`]).
+pub(crate) const FARMERS_ASK: u128 = 4;
 /// The most coin states one answer carries: a full node's default
 /// `max_subscribe_response_items` for a wallet peer.
 const PAGE_LIMIT: usize = 100_000;
@@ -434,9 +448,10 @@ struct Pool {
     conflicts: Vec<Item>,
     seen: VecDeque<Bytes32>,
     /// The §12 switch: the mempool is at capacity, and takes nothing under
-    /// the nonzero fee minimum, save its own items tried again at a
-    /// reorganisation ([`new_peak_slow`]).
-    full: bool,
+    /// the nonzero fee minimum, nor what pays no more than this many mojos
+    /// per unit of cost, the least it holds, save its own items tried again
+    /// at a reorganisation ([`new_peak_slow`]).
+    full: Option<u128>,
 }
 
 impl Pool {
@@ -485,13 +500,21 @@ enum Judged {
 
 /// `pre_validate_spendbundle`: the CLVM run, the puzzle hashes, the
 /// conditions and the aggregate signature, with a transaction's cost cap
-/// (half a block's) and the flags of the node's peak in mempool mode.
+/// (half a block's) and the flags of the node's peak in mempool mode. The
+/// library's own time limit is left out ([`Duration::MAX`]): a node too busy
+/// to validate in time is staged ([`MockChain::set_busy`]), never a slow
+/// test machine.
 fn pre_validate(net: ChiaNet, peak: u32, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, ErrorCode> {
     let constants = net.constants();
     let flags = get_flags_for_height_and_constants(peak, constants) | MEMPOOL_MODE;
-    validate_clvm_and_signature(bundle, constants.max_block_cost_clvm / 2, constants, flags, Duration::from_secs(60))
+    validate_clvm_and_signature(bundle, constants.max_block_cost_clvm / 2, constants, flags, Duration::MAX)
         .map(|(conds, _)| conds)
         .map_err(|e: ValidationErr| e.error_code())
+}
+
+/// What a bundle pays the farmers.
+fn fees(conds: &OwnedSpendBundleConditions) -> u128 {
+    conds.removal_amount.saturating_sub(conds.addition_amount)
 }
 
 /// `compute_assert_height`: the height from which every height lock passes.
@@ -537,9 +560,13 @@ fn judge(net: ChiaNet, chain: &Chain, pool: &Pool, bundle: SpendBundle, conds: O
     if cost > net.constants().max_block_cost_clvm / 2 {
         return Judged::Failed(ErrorCode::CostExceeded);
     }
-    let fees = conds.removal_amount.saturating_sub(conds.addition_amount);
-    if pool.full && fees < NONZERO_FEE_MINIMUM_FPC * u128::from(cost) {
-        return Judged::Failed(ErrorCode::InvalidFeeTooCloseToZero);
+    if let Some(least) = pool.full {
+        if fees(&conds) < NONZERO_FEE_MINIMUM_FPC * u128::from(cost) {
+            return Judged::Failed(ErrorCode::InvalidFeeTooCloseToZero);
+        }
+        if fees(&conds) <= least * u128::from(cost) {
+            return Judged::Failed(ErrorCode::InvalidFeeLowFee);
+        }
     }
     if records.values().any(|record| record.spent_block_index > 0) {
         return Judged::Failed(ErrorCode::DoubleSpend);
@@ -592,9 +619,12 @@ fn retry_caches(net: ChiaNet, chain: &Chain, pool: &mut Pool) {
 }
 
 /// `new_peak` on its fast path, for blocks on top of the node's last peak:
-/// every item spending a coin they spent leaves the mempool and the seen
-/// cache, then the caches are tried again.
+/// every item past its end leaves the mempool (`Mempool.new_tx_block`, which
+/// the seen cache is not told of), every item spending a coin they spent
+/// leaves the mempool and the seen cache, then the caches are tried again.
 fn new_peak_fast(net: ChiaNet, chain: &Chain, pool: &mut Pool, spent: &HashSet<Bytes32>) {
+    let peak = chain.peak();
+    pool.items.retain(|item| item.conds.before_height_absolute.is_none_or(|end| end > peak));
     let gone: Vec<Bytes32> = pool.items.iter().filter(|item| item.removals().any(|r| spent.contains(&r))).map(|item| item.name).collect();
     pool.items.retain(|item| !gone.contains(&item.name));
     for name in &gone {
@@ -615,7 +645,7 @@ fn new_peak_fast(net: ChiaNet, chain: &Chain, pool: &mut Pool, spent: &HashSet<B
 fn new_peak_slow(net: ChiaNet, chain: &Chain, pool: &mut Pool) {
     let old = std::mem::take(&mut pool.items);
     pool.seen.clear();
-    let full = std::mem::replace(&mut pool.full, false);
+    let full = pool.full.take();
     for item in old {
         let name = item.name;
         if readmit(net, chain, pool, item) {
@@ -640,6 +670,8 @@ struct NodeState {
     held: Option<Chain>,
     /// Too busy to validate a bundle in time ([`MockChain::set_busy`]).
     busy: bool,
+    /// Taking no transaction ([`MockChain::set_slow`]).
+    slow: bool,
     /// Its announcements withheld while it follows the chain
     /// ([`MockChain::quiet`]), until it answers a request of the kind given
     /// and the time given has passed after that ([`MockChain::speak_after`]),
@@ -724,6 +756,9 @@ struct Model {
     forks: u64,
     funded: u64,
     arrivals: u64,
+    /// The least fee per unit of cost a farmer takes from the mempools
+    /// ([`MockChain::set_farmers_ask`]).
+    farmers_ask: u128,
     page_limit: usize,
     /// The most ids one `RespondCoinState` takes ([`MockChain::set_lookup_limit`]).
     lookup_limit: usize,
@@ -752,7 +787,8 @@ impl Model {
     }
 
     /// `send_transaction` and `add_transaction` on one node, in their order:
-    /// a bundle in the mempool is SUCCESS and leaves the seen cache; one in
+    /// a bundle in the mempool is SUCCESS and leaves the seen cache; any other
+    /// is refused by a node taking none ([`MockChain::set_slow`]); one in
     /// the seen cache is ALREADY_INCLUDING_TRANSACTION; one pre-validation
     /// refuses stays in the seen cache, refused; one it passes on a busy node
     /// is refused INVALID_SPEND_BUNDLE and not remembered (pre-validation's
@@ -762,11 +798,14 @@ impl Model {
         let name = bundle.name();
         let net = self.net;
         let Model { chain, nodes, arrivals, .. } = self;
-        let NodeState { pool, held, busy, .. } = &mut nodes[node];
+        let NodeState { pool, held, busy, slow, .. } = &mut nodes[node];
         let view = held.as_ref().unwrap_or(chain);
         if pool.holds(&name) {
             pool.remove_seen(&name);
             return (SUCCESS, None);
+        }
+        if *slow {
+            return (FAILED, Some(err_name(ErrorCode::NoTransactionsWhileSyncing)));
         }
         if pool.seen(&name) {
             return (FAILED, Some(err_name(ErrorCode::AlreadyIncludingTransaction)));
@@ -871,7 +910,8 @@ impl Model {
     /// Build the next block on the main chain: the funded coins, then
     /// `first` (bundles pushed elsewhere, which must fit), then, when
     /// `from_mempool`, every node's mempool items in the order they arrived,
-    /// each that still fits. Returns its height.
+    /// each that still fits and pays what the farmers ask
+    /// ([`MockChain::set_farmers_ask`]). Returns its height.
     fn build_block(&mut self, first: Vec<SpendBundle>, from_mempool: bool) -> u32 {
         let height = self.chain.peak() + 1;
         let mut spent = Vec::new();
@@ -891,7 +931,8 @@ impl Model {
             items.sort_by_key(|item| item.arrival);
             let mut carried = HashSet::new();
             for item in items {
-                if carried.contains(&item.name) || !self.fits(&item.conds, height) {
+                let pays = fees(&item.conds) >= self.farmers_ask * u128::from(item.conds.cost);
+                if carried.contains(&item.name) || !pays || !self.fits(&item.conds, height) {
                     continue;
                 }
                 carried.insert(item.name);
@@ -1228,7 +1269,8 @@ impl Shared {
     fn handshake(&self, announced: &mut watch::Receiver<Announcement>) -> Vec<WsMessage> {
         let model = self.model.lock().unwrap();
         let now = *announced.borrow_and_update();
-        let handshake = Handshake::new(model.network.id.clone(), PROTOCOL_VERSION.to_string(), "mock".to_string(), 0, NodeType::FullNode, vec![]);
+        let capabilities = full_node_capabilities(true);
+        let handshake = Handshake::new(model.network.id.clone(), PROTOCOL_VERSION.to_string(), "mock".to_string(), 0, NodeType::FullNode, capabilities);
         let mut out = vec![binary(&reply(&handshake))];
         out.extend(now.frames(now.height));
         out
@@ -1364,9 +1406,11 @@ pub(crate) struct MockChain(Arc<Shared>);
 pub(crate) struct Saved(Chain);
 
 impl MockChain {
-    /// Block 0 alone, on `net`'s genesis challenge.
+    /// Block 0 alone, on `net`'s genesis challenge. The chain's blocks are
+    /// dated from [`BASE_TIMESTAMP`] on, years ago, so a lane on it reads
+    /// them whatever their age ([`Network::stale_after`]).
     pub(crate) fn new(net: ChiaNet) -> Self {
-        let network = Network { introducers: vec![], ..Network::of(net) };
+        let network = Network { introducers: vec![], stale_after: None, ..Network::of(net) };
         let chain = Chain::new(network.genesis);
         let announced = Announcement { generation: 0, height: 0, header_hash: chain.hash(0).expect("block 0"), fork_point: 0 };
         let model = Model {
@@ -1382,6 +1426,7 @@ impl MockChain {
             forks: 0,
             funded: 0,
             arrivals: 0,
+            farmers_ask: 0,
             page_limit: PAGE_LIMIT,
             lookup_limit: PAGE_LIMIT,
             received: Vec::new(),
@@ -1424,6 +1469,7 @@ impl MockChain {
                 hints,
                 held: None,
                 busy: false,
+                slow: false,
                 quiet: None,
                 restless: None,
                 lies: Lies::default(),
@@ -1451,7 +1497,7 @@ impl MockChain {
                 tokio::spawn(serve(shared.clone(), index, node_requests.clone(), acceptor.clone(), tcp, announced, conn));
             }
         });
-        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen: requests, task }
+        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen: requests, hellos: Arc::default(), task }
     }
 
     /// Two nodes on this chain: what an agreed lane needs.
@@ -1696,15 +1742,46 @@ impl MockChain {
     /// items it holds keep their place, a reorganisation included.
     pub(crate) fn set_full(&self, full: bool) {
         for node in &mut self.lock().nodes {
-            node.pool.full = full;
+            node.pool.full = full.then_some(0);
         }
     }
 
-    /// One node's mempool made full (or not).
+    /// Every node's mempool made full of spends that pay `least` mojos per
+    /// unit of cost or more: from here it refuses besides, with
+    /// INVALID_FEE_LOW_FEE, a bundle that pays no more than that, as a full
+    /// node weighs a new one against the least of what it would let go
+    /// (`get_min_fee_rate`).
+    pub(crate) fn set_full_of(&self, least: u128) {
+        for node in &mut self.lock().nodes {
+            node.pool.full = Some(least);
+        }
+    }
+
+    /// One node's mempool made full (or not), as [`Self::set_full`].
     pub(crate) fn set_full_on(&self, node: &MockNode, full: bool) {
         let mut model = self.lock();
         let index = model.index_of(node);
-        model.nodes[index].pool.full = full;
+        model.nodes[index].pool.full = full.then_some(0);
+    }
+
+    /// Every node made to take no transaction (or to take them again), as a
+    /// full node takes none while it is behind the chain or while its newest
+    /// transaction block is over seven minutes old: it refuses every bundle
+    /// its mempool does not hold with NO_TRANSACTIONS_WHILE_SYNCING, and
+    /// remembers none of them. Its mempool and its blocks go on as ever.
+    pub(crate) fn set_slow(&self, slow: bool) {
+        for node in &mut self.lock().nodes {
+            node.slow = slow;
+        }
+    }
+
+    /// The least fee per unit of cost the farmers take from the mempools, 0
+    /// until it is set: [`FARMERS_ASK`] is what they ask by default since
+    /// Chia 2.7.6. A bundle a test hands a block
+    /// ([`Self::include_next`]) goes in whatever it pays, as a farmer may
+    /// ask for less.
+    pub(crate) fn set_farmers_ask(&self, least: u128) {
+        self.lock().farmers_ask = least;
     }
 
     /// One node made too busy to validate a bundle in time (or not), as a
@@ -1995,6 +2072,7 @@ pub(crate) enum Cond {
     /// whole: any CLVM, a list of atoms or not.
     CreateCoinMemos(Bytes32, u64, Program),
     AssertHeightRelative(u32),
+    AssertBeforeHeightAbsolute(u32),
     /// `AGG_SIG_ME` public key (48 bytes) and message.
     AggSigMe(Bytes, Bytes),
     AssertMyPuzzleHash(Bytes32),
@@ -2015,6 +2093,7 @@ pub(crate) fn open_coin_spend(coin: Coin, conditions: &[Cond]) -> CoinSpend {
             Cond::CreateCoin(puzzle_hash, amount, memos) => clvm_list!(51, *puzzle_hash, *amount, memos.clone()).to_clvm(&mut a),
             Cond::CreateCoinMemos(puzzle_hash, amount, memos) => clvm_list!(51, *puzzle_hash, *amount, memos.clone()).to_clvm(&mut a),
             Cond::AssertHeightRelative(blocks) => clvm_list!(82, *blocks).to_clvm(&mut a),
+            Cond::AssertBeforeHeightAbsolute(end) => clvm_list!(87, *end).to_clvm(&mut a),
             Cond::AggSigMe(key, message) => clvm_list!(50, key.clone(), message.clone()).to_clvm(&mut a),
             Cond::AssertMyPuzzleHash(puzzle_hash) => clvm_list!(72, *puzzle_hash).to_clvm(&mut a),
             Cond::AssertCoinAnnouncement(id) => clvm_list!(61, *id).to_clvm(&mut a),

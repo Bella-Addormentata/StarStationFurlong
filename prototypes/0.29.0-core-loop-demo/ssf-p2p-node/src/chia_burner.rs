@@ -1144,8 +1144,10 @@ mod tests {
     /// fixed text below, holds neither the secret's hex (either case) nor its
     /// bytes as an array, and has no run of 64 hex digits at all (32 bytes
     /// in hex, whatever their order). The secret is read from the private
-    /// field, which only this module's tests can reach. `SecretKey`'s own
-    /// Debug, which prints its key, is the control that the checks see a leak.
+    /// field, which only this module's tests can reach. Three texts that do
+    /// show a key are the control that each check sees a leak: `SecretKey`'s
+    /// own Debug printed its key up to chia-bls 0.36 and prints a fixed word
+    /// since, so it no longer serves as one.
     #[test]
     fn debug_of_every_key_type_is_redacted() {
         fn longest_hex_run(s: &str) -> usize {
@@ -1158,8 +1160,13 @@ mod tests {
             assert!(longest_hex_run(dbg) < 64, "{what}: Debug holds a 64-hex-digit run");
         }
         let money = zero_money();
-        assert!(format!("{:?}", money.0).contains(&hex::encode(money.0.to_bytes())), "the control: SecretKey's own Debug prints its key");
-        assert!(longest_hex_run(&format!("{:?}", money.0)) >= 64, "the control: the run check sees it");
+        let secret = money.0.to_bytes();
+        for leak in [format!("Key({})", hex::encode(secret)), format!("Key({})", hex::encode_upper(secret)), format!("Key({secret:?})")] {
+            let seen = std::panic::catch_unwind(|| assert_redacted(&leak, &secret, "the control"));
+            assert!(seen.is_err(), "the control: a Debug that shows the key fails the checks");
+        }
+        assert!(longest_hex_run(&hex::encode(secret)) >= 64, "the control: the run check sees 32 bytes in hex");
+        assert_eq!(format!("{:?}", money.0), "<PrivateKey>", "the library's own Debug no longer prints the key either");
 
         assert_eq!(format!("{money:?}"), "MoneyKey(..)");
         assert_redacted(&format!("{money:?}"), &money.0.to_bytes(), "MoneyKey");

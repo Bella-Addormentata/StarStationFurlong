@@ -22,7 +22,7 @@ import {
 } from "./poolWaiter";
 import type { WorkoutPose } from "./voxelCharacter";
 import { InputManager } from "./input";
-import { findSeatAt, rebuildSeats, SEATS, type Seat } from "./seats";
+import { findSeatAt, rebuildSeats, SEATS, seatNearest, type Seat } from "./seats";
 import { freeSeatFor, keepsSeat, seatClaimedBy } from "./seatOccupancy";
 import { STANDS, rebuildStands, standsForItem } from "./stands";
 import { isComputedTable, readTableState, readCrapsTableState } from "./casinoDoc";
@@ -95,7 +95,7 @@ import {
   arcadeWidePanels,
   FURNITURE,
   FURNITURE_DEFS,
-  DEFAULT_FOOTPRINT_OVERRIDES,
+  authoredFootprint,
   buildItemGroup,
   furnitureVisualYaw,
   BUNK_TOP_Y,
@@ -126,9 +126,8 @@ import {
   walkable,
   worldToRow,
   worldToCol,
-  colToWorld,
-  rowToWorld,
   findPath,
+  nearestStand,
   nearestWalkableCell,
 } from "./pathfinding";
 import { subscribeFurniture, readAllFurniture, layoutKeeps, layoutRemoved, layoutRemovedHere } from "./furnitureDoc";
@@ -179,6 +178,7 @@ import {
   buildDockPortStub,
   connectorCentreline,
   headingAcrossConnector,
+  turnAcrossConnector,
   setVestibuleLightState,
   setVestibuleOpacity,
   walkwayBetween,
@@ -240,6 +240,7 @@ import type {
   SlotMachineVisualHandle,
   PropAnimHandle,
   SlotMachineCabinetControl,
+  SlotMachineUIDeps,
   CoinPusherVisualHandle,
   ArcadeCabinetVisualHandle,
   AirHockeyVisualHandle,
@@ -660,8 +661,9 @@ export class World {
    *  (straight into the room, perpendicular to the frame). main.ts wires it
    *  to the zoom view, which ignores it outside first person. */
   public onFirstPersonArrival: ((yaw: number) => void) | null = null;
-  /** 🚪🔒 Walking a tube: ease a first-person look toward this heading. */
-  public onFirstPersonSteer: ((yaw: number, dt: number) => void) | null = null;
+  /** 🚪🔒 Walking a tube, or over to something clicked (#328): ease a
+   *  first-person look toward this heading, `ease` seconds the time constant. */
+  public onFirstPersonSteer: ((yaw: number, dt: number, ease?: number) => void) | null = null;
   /** 🚪🔒 The first-person look's heading (null outside first person). */
   public getFirstPersonHeading: (() => number | null) | null = null;
   public onRequestRoomView: ((onReady: () => void) => void) | null = null;
@@ -3516,19 +3518,11 @@ export class World {
         };
         if (rec.mountParent !== undefined) item.mountParent = rec.mountParent; // 🛰️ hull stack
         // Records can't carry hand-authored footprintOverrides — restore the
-        // authored obstacle when the item sits at its exact default pose, so
+        // authored obstacle when the item sits at its exact authored pose, so
         // a doc round-trip (cross-room travel) bakes the same walkable grid
         // as a fresh boot (per-client grid drift otherwise).
-        const dov = DEFAULT_FOOTPRINT_OVERRIDES[id];
-        if (
-          dov &&
-          rec.x === dov.x &&
-          rec.z === dov.z &&
-          rec.rot === dov.rot &&
-          rec.mountParent === undefined
-        ) {
-          item.footprintOverride = { ...dov.box };
-        }
+        const authored = authoredFootprint(id, rec.x, rec.z, rec.rot);
+        if (authored && rec.mountParent === undefined) item.footprintOverride = authored;
         FURNITURE.push(item);
         this.registerFurnitureGroup(item, /* reveal */ true);
         changedIds.add(id);
@@ -3543,17 +3537,11 @@ export class World {
         existing.rot = rec.rot;
         // A moved item sheds its hand-authored obstacle override (matches
         // commitCarry) — the derived footprint is now the honest obstacle.
-        // Moved BACK to the exact default pose, it takes the authored box
+        // Moved BACK to the exact authored pose, it takes the authored box
         // again (keeps every client's grid identical for default layouts).
-        const mdov = DEFAULT_FOOTPRINT_OVERRIDES[id];
-        if (
-          mdov &&
-          rec.x === mdov.x &&
-          rec.z === mdov.z &&
-          rec.rot === mdov.rot &&
-          rec.mountParent === undefined
-        ) {
-          existing.footprintOverride = { ...mdov.box };
+        const authored = authoredFootprint(id, rec.x, rec.z, rec.rot);
+        if (authored && rec.mountParent === undefined) {
+          existing.footprintOverride = authored;
         } else if (existing.footprintOverride !== undefined) {
           delete existing.footprintOverride;
         }
@@ -4399,6 +4387,10 @@ export class World {
       // 🚪🔒 Walking a tube in first person, you face the way you walk.
       const tubeHeading = this.player.getTubeWalkHeading();
       if (tubeHeading !== null) this.onFirstPersonSteer?.(tubeHeading, deltaTime);
+      // 👁️ #328: on the way to a device or a chair you clicked, you look at
+      // it, and out into the room as you sit; unless the mouse has the look.
+      const look = this.player.getApproachLook();
+      if (look && !document.pointerLockElement) this.onFirstPersonSteer?.(look.heading, deltaTime, look.ease);
     }
     // 🪑 Stamp the moment a local seat claim begins (a seat clash compares it).
     this.syncLocalSeat();
@@ -5198,14 +5190,24 @@ export class World {
       // 🪑 One person per seat: a taken seat sends the click to a free spot
       // on the same piece, and a full piece says so instead of walking over.
       const seat = findSeatAt(x, z);
-      if (seat) {
-        const free = this.freeSeatForLocal(seat);
-        if (free) this.player.navigateToSeat(free);
-        else showHint(World.seatTakenHint(seat));
-      } else {
-        this.player.navigateTo(x, z);
-      }
+      if (seat) this.takeSeat(seat);
+      else this.player.navigateTo(x, z);
     }
+  }
+
+  /** 👁️🪑 #328: sit down on a piece clicked at `p`, a point on the piece
+   *  itself (first person). False when it has no place to sit. */
+  public sitOnPiece(itemId: string, p: { x: number; y: number; z: number }): boolean {
+    const seat = seatNearest(itemId, p);
+    if (!seat || !this.isPlayerActive()) return false;
+    this.takeSeat(seat);
+    return true;
+  }
+
+  private takeSeat(seat: Seat): void {
+    const free = this.freeSeatForLocal(seat);
+    if (free) this.player.navigateToSeat(free);
+    else showHint(World.seatTakenHint(seat));
   }
 
   /**
@@ -5236,30 +5238,13 @@ export class World {
     // 🚪 Blocked-front fix (owner's report: SMALL doors 'sometimes' ignore
     // clicks): the small doors' stand-points (0, ±4.5) sit in the
     // furniture-heavy centre column — when furniture covers the front cell,
-    // findPath fails and the walk silently dies. Retarget to the nearest
-    // WALKABLE cell within 1.5 m of the front (biased to stay on the door's
-    // approach axis) instead of giving up. Large doors' wall-hugging fronts
-    // rarely need this; now neither kind ever no-ops.
-    const walkableDoor = ((): DoorTarget => {
-      const r = worldToRow(door.front.z),
-        c = worldToCol(door.front.x);
-      if (walkable[r]?.[c]) return door;
-      let best: { x: number; z: number; d: number } | null = null;
-      for (let dr = -3; dr <= 3; dr++) {
-        for (let dc = -3; dc <= 3; dc++) {
-          if (!walkable[r + dr]?.[c + dc]) continue;
-          const wx = colToWorld(c + dc),
-            wz = rowToWorld(r + dr);
-          const d = Math.hypot(wx - door.front.x, wz - door.front.z);
-          if (d <= 1.6 && (!best || d < best.d)) best = { x: wx, z: wz, d };
-        }
-      }
-      if (!best) {
-        showHint("The doorway is blocked by furniture.");
-        return door; // let the old behavior stand as the final fallback
-      }
-      return { ...door, front: { x: best.x, z: best.z } };
-    })();
+    // findPath fails and the walk silently dies, and when it stands right
+    // beside it (#80: a pool deck, by the wall) the walk stops short. Stand
+    // in the nearest spot within 1.6 m with room for a player instead. Large
+    // doors' wall-hugging fronts rarely need this; now neither ever no-ops.
+    const stand = nearestStand(door.front.x, door.front.z, 1.6);
+    if (!stand) showHint("The doorway is blocked by furniture.");
+    const walkableDoor: DoorTarget = stand ? { ...door, front: stand } : door;
 
     const ds = this.dockingSystem;
     /** A door offers transit when its pairing completed with a target seed,
@@ -5743,6 +5728,7 @@ export class World {
         crossing?.id === door.id &&
         paired &&
         passable &&
+        !deviceFocus.isActive() && // standing at a device by the door (#328)
         this.fpTransitArmed &&
         now > this.fpArrivalCooldownUntil &&
         !(this.isTransitBusy && this.isTransitBusy()) &&
@@ -6020,6 +6006,7 @@ export class World {
     farWall?: DoorWall,
     farLateral?: number,
     departureLateral?: number,
+    departureSegments?: readonly ConnectorSegment[],
   ): void {
     this.endTransitVestibule();
     // 🚶 FP auto-doors: the player materializes AT the arrival door, inside
@@ -6053,15 +6040,18 @@ export class World {
     // exactly the rotation the door's ghost/projection showed the far module
     // at. Rotating the CAMERA by that same delta keeps your on-screen heading
     // continuous: walk "up-screen" out, you are still walking "up-screen" in.
+    // R3 (owner, #102): a bent tube turns the far room by its bend, so the
+    // bend is part of the delta too.
     //   departure heading  h_dep = outwardYaw(departure wall)
     //   arrival heading    h_arr = outwardYaw(arrival wall) + π
-    //   camera delta       Δ     = h_arr − h_dep   (= −rotY of the far module)
+    //   camera delta       Δ     = h_arr − h_dep − bend
+    //                            (= −rotY of the far module)
     // Unknown departure wall ⇒ NO rotation — an honest zero, never a guess
     // (owner decision: a guessed heading is a silent R2 violation).
     if (departureWall) {
-      const hDep = poseFromWall(departureWall, 0, 0).outwardYaw;
-      const hArr = physicalDoorPose(arrival.id).outwardYaw + Math.PI;
-      addStationBias(hArr - hDep);
+      addStationBias(
+        turnAcrossConnector(departureWall, departureSegments, physicalDoorPose(arrival.id).outwardYaw),
+      );
     }
     // 🚶🧭 Owner request: in first person, come out of the arrival door
     // looking straight into the new room, perpendicular to its frame. The
@@ -7143,34 +7133,24 @@ export class World {
   ): boolean {
     const device = findDevice(deviceId);
     if (!device || device.kind !== "slotMachine" || !this.isPlayerActive()) return false;
-    const visual = this.slotMachineVisuals.get(deviceId);
-    const deps = {
-      itemId: deviceId,
-      isHouse: () => canEditRoom().ok,
-      onDenominationChange: (amount: number) => visual?.setDenomination(amount),
-      onMessage: (message: string) => visual?.showMessage(message),
-    };
+    const deps = this.slotMachineUIDeps(deviceId);
     // ⚙️ (kick panel) opens the machine's card for anyone, read-only unless
     // they can edit the room; the marquee's service key stays owner-only.
     if (control === "service" || control === "settings") {
       const permission = canEditRoom();
       if (control === "service" && !permission.ok) {
-        visual?.showMessage("OWNER ONLY");
+        deps.onMessage?.("OWNER ONLY");
         showHint(permission.reason);
         return true;
       }
       const serviceUI = createSlotMachineUI(deps, true);
       if (deviceFocus.getActiveDeviceId() === deviceId
         && deviceFocus.replaceFocusedUI(serviceUI)) return true;
-      const beginServiceFocus = () =>
-        deviceFocus.beginFocus(this.player, device, serviceUI);
-      if (this.seatedSlotSession?.itemId === deviceId && this.onRequestRoomView) {
+      if (this.seatedSlotSession?.itemId === deviceId) {
         this.seatedSlotSession.ui.unmount();
         this.seatedSlotSession = null;
-        this.onRequestRoomView(beginServiceFocus);
-      } else {
-        beginServiceFocus();
       }
+      deviceFocus.beginFocus(this.player, device, serviceUI);
       return true;
     }
     const hasCabinetSession = deviceFocus.getActiveDeviceId() === deviceId
@@ -7179,9 +7159,21 @@ export class World {
       this.requestDeviceFocus(deviceId);
       return true;
     }
-    const operated = operateActiveSlotMachine(deviceId, control, value);
-    if (operated && control === "pull") visual?.pullLever();
-    return operated;
+    return operateActiveSlotMachine(deviceId, control, value);
+  }
+
+  /** What a slot machine's play session and settings card show in the room:
+   *  its sign and lever, and a line on the HUD when a pull can't go through. */
+  private slotMachineUIDeps(itemId: string): SlotMachineUIDeps {
+    const visual = this.slotMachineVisuals.get(itemId);
+    return {
+      itemId,
+      isHouse: () => canEditRoom().ok,
+      onDenominationChange: (amount) => visual?.setDenomination(amount),
+      onMessage: (message) => visual?.showMessage(message),
+      onHint: (text) => showHint(text, 5000),
+      onPull: () => visual?.pullLever(),
+    };
   }
 
   /** 🏧 A cashier kiosk's live screen (its builder stows the handle on the
@@ -7221,16 +7213,17 @@ export class World {
     }
     if (this.seatedSlotSession?.itemId === itemId) return;
     this.seatedSlotSession?.ui.unmount();
-    const visual = this.slotMachineVisuals.get(itemId);
-    const ui = createSlotMachineUI({
-      itemId,
-      isHouse: () => canEditRoom().ok,
-      onDenominationChange: (amount) => visual?.setDenomination(amount),
-      onMessage: (message) => visual?.showMessage(message),
-    });
+    const ui = createSlotMachineUI(this.slotMachineUIDeps(itemId));
     ui.mount(document.body);
     this.seatedSlotSession = { itemId, ui };
     this.onFirstPersonSeat?.(this.player.getSeatedFacing());
+  }
+
+  /** 👁️ #328: run `go` in the room view, zooming out of first person first:
+   *  room editing works on the room seen from above. */
+  private inRoomView(go: () => void): void {
+    if (this.onRequestRoomView) this.onRequestRoomView(go);
+    else go();
   }
 
   /** `click`: where the click met the device and the mesh it met, when one
@@ -7255,11 +7248,11 @@ export class World {
         // completes (release-with-continuation, not nesting).
         editRoom: {
           permission: () => canEditRoom(),
-          request: () => deviceFocus.releaseThen(() => roomEdit.enter(this)),
+          request: () => deviceFocus.releaseThen(() => this.inRoomView(() => roomEdit.enter(this))),
           // 🛰️ Same machinery, hull presentation — camera pulls back and the
           // walls drop so the OUTSIDE is visible and clickable.
           requestHull: () =>
-            deviceFocus.releaseThen(() => roomEdit.enter(this, "hull")),
+            deviceFocus.releaseThen(() => this.inRoomView(() => roomEdit.enter(this, "hull"))),
         },
       });
       deviceFocus.beginFocus(this.player, device, ui);
@@ -7547,17 +7540,7 @@ export class World {
     }
 
     if (device.kind === "slotMachine") {
-      const visual = this.slotMachineVisuals.get(deviceId);
-      deviceFocus.beginFocus(
-        this.player,
-        device,
-        createSlotMachineUI({
-          itemId: deviceId,
-          isHouse: () => canEditRoom().ok,
-          onDenominationChange: (amount) => visual?.setDenomination(amount),
-          onMessage: (message) => visual?.showMessage(message),
-        }),
-      );
+      deviceFocus.beginFocus(this.player, device, createSlotMachineUI(this.slotMachineUIDeps(deviceId)));
       return;
     }
 

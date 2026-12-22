@@ -147,6 +147,16 @@ pub fn enqueue(queue: &mut VecDeque<KnockRequest>, req: KnockRequest) -> bool {
     true
 }
 
+/// The request to make again for `lost`, a knock of ours that never landed
+/// ([`crate::chia_resolve::WriteStanding::Dead`]): the host never saw it, and
+/// the dial that asked for it ended long before, so nothing else would ask.
+/// `None` once its era is over at the agreed peak `peak`, or when we hold no
+/// card of the host's any more (`keys`: the card's two keys).
+pub fn knock_again(lost: &SentKnock, peak: Option<u32>, keys: Option<([u8; 32], [u8; 32])>) -> Option<KnockRequest> {
+    let (ck_host, kx_host) = keys?;
+    (era_of(peak?) == lost.era).then(|| KnockRequest { room: lost.room.clone(), host: lost.host.clone(), ck_host, kx_host, attempts: 0 })
+}
+
 /// A knock this node wrote.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SentKnock {
@@ -447,7 +457,8 @@ impl KnockBook {
     /// A knock of ours that never counts — the chain confirmed it OUTSIDE its
     /// era (the host's reader rejects it, so nobody dials back), or its spend
     /// never landed ([`crate::chia_resolve::WriteStanding::Dead`]): forgotten,
-    /// the next dial exhaustion knocks again. Named by coin id AND hint, as
+    /// and asked for again while its era lasts ([`knock_again`]) or by the
+    /// next dial exhaustion. Named by coin id AND hint, as
     /// [`Self::confirm_sent`]. Returns true when one went.
     pub fn drop_sent(&mut self, coin_id: &str, hint: &str) -> bool {
         let before = self.sent.len();
@@ -710,6 +721,29 @@ mod tests {
         assert!(book.drop_sent("c1", "ab"));
         assert!(!book.drop_sent("c1", "ab"));
         assert!(!book.knocked_this_era("H", 3), "a dropped knock may be knocked again");
+    }
+
+    /// A knock that never landed is asked for again while its era lasts, for
+    /// the same host and room, from the card we hold of the host now and
+    /// with its attempts whole. Not once the era is over, where the host no
+    /// longer looks under its hint and a new era's knock is another dial's
+    /// to ask, nor with no agreed peak, nor for a host whose card is gone.
+    #[test]
+    fn a_knock_that_never_landed_is_asked_for_again_while_its_era_lasts() {
+        let lost = sent("H", 3, "c1", 100);
+        let era = 3 * crate::chia_lane::ERA_BLOCKS;
+        let keys = Some(([1u8; 32], [2u8; 32]));
+        let again = KnockRequest { room: "r".into(), host: "H".into(), ck_host: [1u8; 32], kx_host: [2u8; 32], attempts: 0 };
+        for peak in [era, era + crate::chia_lane::ERA_BLOCKS - 1] {
+            assert_eq!(knock_again(&lost, Some(peak), keys), Some(again.clone()), "at {peak}");
+            assert_eq!(knock_again(&lost, Some(peak), None), None, "no card of the host's any more");
+        }
+        for peak in [None, Some(era - 1), Some(era + crate::chia_lane::ERA_BLOCKS)] {
+            assert_eq!(knock_again(&lost, peak, keys), None, "at {peak:?}");
+        }
+        let mut queue = VecDeque::new();
+        assert!(enqueue(&mut queue, again.clone()));
+        assert!(!enqueue(&mut queue, knock_again(&lost, Some(era), keys).unwrap()), "a dial asked meanwhile: one knock, not two");
     }
 
     #[test]

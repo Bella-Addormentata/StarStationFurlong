@@ -1255,6 +1255,26 @@ export function headingAcrossConnector(
   return Math.atan2(Math.sin(h), Math.cos(h));
 }
 
+/**
+ * 🧭 The turn that keeps a heading, or the camera, pointing the same way
+ * through the station from the room at one end of a connection to the room at
+ * the other (#102): the walls the two doors are in, and the bend of the tube
+ * between them. It undoes the angle the outside view draws the far module at
+ * (projectionPoseFromWall's rotY).
+ */
+export function turnAcrossConnector(
+  departureWall: DoorWall,
+  segments: readonly ConnectorSegment[] | null | undefined,
+  arrivalOutwardYaw: number,
+): number {
+  return headingAcrossConnector(
+    0,
+    poseFromWall(departureWall, 0, 0).outwardYaw,
+    connectorCentreline(segments).endYaw,
+    arrivalOutwardYaw,
+  );
+}
+
 // ── #62 P3: far-room projection pose ─────────────────────────────────────────
 
 /** Room half-width (11.8 / 2) — the projection box's centre sits this far past

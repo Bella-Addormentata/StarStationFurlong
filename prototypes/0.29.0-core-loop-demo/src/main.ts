@@ -25,6 +25,7 @@ import {
   nodeSharesCard,
   normalizeMemberHint,
   normalizeStringArray,
+  ownNodeRecord,
   passageReading,
   readNodeCard,
   readShareCard,
@@ -73,6 +74,7 @@ import { getOutfitById, loadSavedOutfitId, saveOutfitId } from "./outfits";
 import { laneFromEnvelope, laneOfPeerId, looksByLane, type PeerDress } from "./peerLooks";
 import { DEFAULT_LOOK, cleanLook, loadSavedLook, lookParts, lookToArray, saveLook, type FoxLook } from "./foxLook";
 import { deviceFocus, isDeviceFocusActive } from "./deviceFocus";
+import { pickPiece, type PieceHit } from "./firstPersonPick";
 import { wheelPixels, wheelTargetZooms, type FovZoom } from "./firstPersonZoom";
 import {
   getPlayerId,
@@ -91,6 +93,7 @@ import {
   verifyIdentity,
   exportRecoveryKey,
   importRecoveryKey,
+  previewRecoveryKey,
   ysyncSigner,
   hasStoredIdentity,
   enableFastStrictChecks,
@@ -158,6 +161,7 @@ import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, set
 import {
   bindShipDoc,
   flightArrived,
+  hasShipRecord,
   pairingAllowedByFlight,
   readFlightRecord,
   subscribeShip,
@@ -169,6 +173,7 @@ import {
 import {
   arrivalNoteHere,
   clearShipArrivalNote,
+  findDevice,
   isShipReady,
   noteShipArrival,
   setDepartureBoardSource,
@@ -245,6 +250,7 @@ import {
 // orbits, and flight records written on another install still resolve here.
 import {
   bindPlanetSummaryDoc,
+  hostStationsFor,
   installKnownPlacesResolver,
   installTrimResolver,
   LEARNED_PREFIX,
@@ -346,6 +352,7 @@ import {
   readAllDoorsWithPhysical,
   readDoor,
   readPhysicalDoors,
+  doorsNeverWritten,
   subscribeDoors,
   transactDoorWrites,
 } from "./doorsDoc";
@@ -2590,7 +2597,7 @@ function planetShipStatus(): ShipStatusInput | null {
   // without it (shipPlaceId). It is at that station, or (in open orbit)
   // left its record's. 🚏 A timetable's stay is at its stop (the route's
   // copy places it, below), never where the stored record's rest left it.
-  const host = dockedStationFor(roomId, doors.values());
+  const host = dockedStationFor(roomId, doors.values(), undefined, undefined, doorsNeverWritten());
   const at = host ?? (places ? rec.locationId : shipPlaceId(rec));
   const from = byId(at) ?? byId(rec.locationId);
   const to = byId(rec.destinationId);
@@ -3207,6 +3214,20 @@ async function joinRoomAtEpoch(
       if (!roomId) return null;
       return isShipReady() && !isStationRoom(roomId, []) && !isBoltedIntoStation(readPhysicalDoors(), roomId) ? null : roomId;
     },
+    // 🚀 A ship by its own record, with a part off too. Bolted into a station
+    // it is a room of that station, whatever it was before.
+    shipRoom: () => {
+      const roomId = activeBootstrap?.roomId ?? "";
+      if (!roomId || !hasShipRecord()) return null;
+      return isBoltedIntoStation(readPhysicalDoors(), roomId) || atlasComponent(readAtlas(), roomId).size > 1 ? null : roomId;
+    },
+    // Our own home, and a station this game made (minted from no door), are
+    // stations with or without a node to answer for them.
+    roomKnown: () => {
+      const roomId = activeBootstrap?.roomId ?? "";
+      const minted = mintedRoomTemplates.get(roomId);
+      return roomReplicaSeeded || roomStateArrivedNow() || roomId === getDefaultRoomId() || (!!minted && !minted.birthWall);
+    },
   });
 
   // 🛰️ #65: exterior attachments (solar panels) ride the room doc too.
@@ -3278,6 +3299,8 @@ async function joinRoomAtEpoch(
     void synced.then(() => {
       if (epoch !== sessionEpoch || yjsSync !== sync) return;
       refreshWarmNeighbours();
+      // 🪐 A one-room station held back until its state was here (roomKnown).
+      publishPlanetSummary();
       // 📌 A board view the node sent before the host's state arrived.
       retryBoardView();
       // 🤝 This computer's node, filed now the room's state is here, and the
@@ -3577,7 +3600,8 @@ async function joinRoomAtEpoch(
     installStationMoveResolver();
     // 🛰️ #30 SH3: the helm flies between the stations the record lists. A
     // station's berth is its welcome room, dockable when this client holds a
-    // seed for it — the atlas's, or the build's own pass for the default one.
+    // seed for it (localSeedFor: its own home's address, the atlas's, a pass
+    // in ACCESS or the module ledger, or the build's own for the default one).
     // A seed is only this room's when it names this room (atlas entries can
     // come from peers): one naming another room would dock elsewhere.
     const seedNames = (seed: string | undefined, roomId: string): seed is string => {
@@ -3585,8 +3609,17 @@ async function joinRoomAtEpoch(
       try { return roomIdFromSeed(seed) === roomId; } catch { return false; }
     };
     const localSeedFor = (roomId: string): string | undefined => {
+      // 🏠 The player's own home: its address is their own node's, whatever a
+      // peer's copy of the atlas says.
+      const home = roomId === getDefaultRoomId() ? ownHomeSeed() : undefined;
+      if (home) return home;
       const atlasSeed = readAtlas()[roomId]?.seed;
       if (seedNames(atlasSeed, roomId)) return atlasSeed;
+      // 🎫 A pass in ACCESS, or a module built here, that the atlas has no
+      // seed for: it takes one only from a visit, or from a door that leads
+      // there.
+      const held = heldPassFor(roomId);
+      if (held) return held;
       // The build's own pass for the default station is trusted as shipped.
       return roomId === DEFAULT_STATION.welcomeRoomId ? DEFAULT_STATION.welcomeRoomLink || undefined : undefined;
     };
@@ -3642,7 +3675,7 @@ async function joinRoomAtEpoch(
     // off, that is where it left, whatever its origin did since (shipPlaceId).
     setRoomStationResolver((roomId) => {
       if (!roomId || roomId !== activeBootstrap?.roomId) return null;
-      const docked = dockedStationFor(roomId, readPhysicalDoors().values());
+      const docked = dockedStationFor(roomId, readPhysicalDoors().values(), undefined, undefined, doorsNeverWritten());
       if (docked) return docked;
       // A saved or built-in station's welcome room, or a module bolted into a
       // station by structure, stays put whatever it wears (a station-keeping
@@ -3797,7 +3830,12 @@ async function joinRoomAtEpoch(
     cancelTowLeftBehind(boot.roomId, readResolvedFlight(), Date.now(), dockedToStation);
     // 🚚 Where the ship rests, kept by what this room sees first-hand, so it
     // stays put once its station leaves without it.
-    if (isShipReady()) keepRestPlace(boot.roomId);
+    // 🚀 That record is also what tells the ship from a station, so one a
+    // game once took for a station gets it at its next dock.
+    if (isShipReady()) {
+      const addedAtADoor = sync.doc.getMap("roomInfo").get("doorLayout") === "legacy";
+      keepRestPlace(boot.roomId, Date.now(), hostStationsFor(boot.roomId, addedAtADoor));
+    }
     // 🪐 Where each station's last move settled it, shared once for everyone:
     // every station this game lists, aboard or not.
     if (planetSummaryBeat % 10 === 0) pinSettledArrivals(listStations(), Date.now());
@@ -3958,8 +3996,9 @@ async function joinRoomAtEpoch(
       // This stamp used to be load-bearing — a single door only landed centred
       // under the "legacy" arrangement, and the paired ones would have parked
       // it ±PAIR_OFFSET off, or for id 'south' on another wall entirely. It is
-      // kept only so an OLD client entering this module still poses its door
-      // correctly; drop it with the compat shim in doorLayoutDoc.
+      // kept so an OLD client entering this module still poses its door
+      // correctly, and as the one trace of a module added at a door, which
+      // tells a ship from the station it was built at (hostStationsFor).
       roomMap.set("doorLayout", "legacy");
     }
   }
@@ -5132,6 +5171,20 @@ function heldPassFor(roomId: string): string | undefined {
   ]);
 }
 
+/** 🏠 The way to this install's own home, for a ship to dock there. Nothing
+ *  else holds one: its owner never needed a pass, so it is in no pass list,
+ *  ledger or atlas entry. A ship that had docked anywhere since leaving home
+ *  knew the home's gates, came back, and could ask none of them. Read from
+ *  the node's last fingerprint each time, since a node that starts again has
+ *  a new certificate; none until a node has answered. */
+function ownHomeSeed(): string | undefined {
+  if (!localFingerprint) return undefined;
+  const home = getDefaultRoomId();
+  return passLink(
+    ownNodeRecord(home, getOrCreateRoomKeyB64(home), localFingerprint, getLocalNodeHint(localFingerprint)),
+  );
+}
+
 /**
  * An address OTHER rooms can reach `roomId` by — what a mirror record, or a
  * far room's end of a dock, must point back at. The walker's own rooms are
@@ -5289,6 +5342,7 @@ async function transitTo(
         depFarWall,
         depFarLateral,
         depLateral,
+        depGeometry?.segments,
       ),
     fail: () => world.failAdapterTransit(departureDoorId),
     // 🚪🔒 The airlock crossing (owner request): in first person, through a
@@ -10881,6 +10935,24 @@ function buildOutgoingBootstrap(
   };
 }
 
+/** A boot record as the pass link it is shared by. */
+function passLink(boot: RoomBootstrap): string {
+  // 🐛 0.16.0: links minted inside the packaged app carried the origin
+  // http://tauri.localhost — a WebView-internal host that resolves NOWHERE
+  // outside the app, so shared links silently went nowhere when opened in a
+  // browser. Mint a scheme-neutral ssf:// carrier instead (the import box
+  // parses any URL with a ?seed= param); dev-server origins stay clickable.
+  const origin = window.location.origin;
+  const isShareableHttpOrigin =
+    origin.startsWith("http") &&
+    !origin.includes("tauri.localhost") &&
+    !origin.startsWith("tauri://");
+  const seedParam = `seed=${encodeURIComponent(encodeBootstrapSeed(boot))}`;
+  return isShareableHttpOrigin
+    ? `${origin}${window.location.pathname}?${seedParam}`
+    : `ssf://room?${seedParam}`;
+}
+
 async function mintBootstrapLink(
   rawAddress?: string,
   roomIdOverride?: string,
@@ -10922,21 +10994,8 @@ async function mintBootstrapLink(
   }
 
   const boot = buildOutgoingBootstrap(wtUrl, fingerprint, roomIdOverride);
-  // 🐛 0.16.0: links minted inside the packaged app carried the origin
-  // http://tauri.localhost — a WebView-internal host that resolves NOWHERE
-  // outside the app, so shared links silently went nowhere when opened in a
-  // browser. Mint a scheme-neutral ssf:// carrier instead (the import box
-  // parses any URL with a ?seed= param); dev-server origins stay clickable.
-  const origin = window.location.origin;
-  const isShareableHttpOrigin =
-    origin.startsWith("http") &&
-    !origin.includes("tauri.localhost") &&
-    !origin.startsWith("tauri://");
-  const seedParam = `seed=${encodeURIComponent(encodeBootstrapSeed(boot))}`;
   return {
-    link: isShareableHttpOrigin
-      ? `${origin}${window.location.pathname}?${seedParam}`
-      : `ssf://room?${seedParam}`,
+    link: passLink(boot),
     scope,
     // R1: the minted bootstrap rides along so callers (Copy Invite pre-flight)
     // can inspect the ACTUAL outgoing hints instead of re-deriving them.
@@ -11729,7 +11788,8 @@ function setupContactsApp(): void {
     );
   });
 
-  // Recovery: reveal export / restore (destructive — swaps your identity).
+  // Recovery: reveal export / restore (destructive — swaps your identity, so
+  // it says whose key was pasted and asks first, #79).
   document
     .getElementById("contacts-export-btn")
     ?.addEventListener("click", () => {
@@ -11744,40 +11804,73 @@ function setupContactsApp(): void {
         "Recovery key revealed — store it somewhere only you control.",
       );
     });
-  document
-    .getElementById("contacts-import-key-btn")
-    ?.addEventListener("click", () => {
-      const inp = document.getElementById(
-        "contacts-recovery-in",
-      ) as HTMLInputElement | null;
-      const raw = inp?.value.trim();
-      if (!raw) {
-        setContactsFeedback("Paste a recovery key to restore.");
-        return;
-      }
-      const newPub = (window as any).__ssfIdentity.importRecoveryKey(raw);
-      if (!newPub) {
-        setContactsFeedback("That is not a valid recovery key.");
-        return;
-      }
-      if (inp) inp.value = "";
-      // The old identity's DM rooms are derived from the OLD pubkey pair and would
-      // sign/verify-mismatch under the new key — tear them down (review LOW).
-      closeDmOverlay();
-      void closeAllDms();
-      // Chat room records are signed by the old key too.
-      void closeAllChatRooms();
-      // 📞 So are call records, and the inbox is the old key's.
-      {
-        const calls = getCalls();
-        void calls?.stop().then(() => calls.start());
-      }
-      // Re-assert the restored identity into the current room's player entry.
-      updateLocalPlayerEntry();
-      refreshIdentityKeyRow();
-      refreshContactsApp();
-      setContactsFeedback("Identity restored. Your key fingerprint updated.");
-    });
+  const restoreIn = document.getElementById(
+    "contacts-recovery-in",
+  ) as HTMLInputElement | null;
+  const restoreBtn = document.getElementById("contacts-import-key-btn");
+  const restoreAsk = document.getElementById("contacts-restore-ask");
+  const restoreYes = document.getElementById("contacts-restore-yes");
+  const restoreNo = document.getElementById("contacts-restore-no");
+  /** The pasted key while the question about it is open, off the screen. */
+  let askedKey: string | null = null;
+  const showRestoreAsk = (key: string | null) => {
+    askedKey = key;
+    if (restoreAsk) restoreAsk.hidden = key === null;
+    for (const el of [restoreIn, restoreBtn]) if (el) el.hidden = key !== null;
+  };
+  restoreBtn?.addEventListener("click", () => {
+    const raw = restoreIn?.value.trim();
+    if (!raw) {
+      setContactsFeedback("Paste a recovery key to restore.");
+      return;
+    }
+    const who = previewRecoveryKey(raw);
+    if (!who) {
+      setContactsFeedback("That is not a valid recovery key.");
+      return;
+    }
+    if (restoreIn) restoreIn.value = "";
+    if (who.pub === getIdentityPub()) {
+      setContactsFeedback("That is your own key. You are this player already.");
+      return;
+    }
+    const text = document.getElementById("contacts-restore-text");
+    if (text) {
+      text.textContent =
+        `This is the key of player 🔑 ${who.fingerprint}. Restoring it replaces you, ` +
+        `🔑 ${getIdentityFingerprint()}, on this computer. If you have not saved your ` +
+        `own recovery key, you can't come back.`;
+    }
+    if (restoreYes) restoreYes.textContent = `Yes, become ${who.fingerprint}`;
+    setContactsFeedback("");
+    showRestoreAsk(raw);
+    restoreNo?.focus();
+  });
+  restoreNo?.addEventListener("click", () => {
+    showRestoreAsk(null);
+    setContactsFeedback(`Nothing changed. You are still 🔑 ${getIdentityFingerprint()}.`);
+  });
+  restoreYes?.addEventListener("click", () => {
+    const key = askedKey;
+    showRestoreAsk(null);
+    if (key === null || !importRecoveryKey(key)) return;
+    // The old identity's DM rooms are derived from the OLD pubkey pair and would
+    // sign/verify-mismatch under the new key — tear them down (review LOW).
+    closeDmOverlay();
+    void closeAllDms();
+    // Chat room records are signed by the old key too.
+    void closeAllChatRooms();
+    // 📞 So are call records, and the inbox is the old key's.
+    {
+      const calls = getCalls();
+      void calls?.stop().then(() => calls.start());
+    }
+    // Re-assert the restored identity into the current room's player entry.
+    updateLocalPlayerEntry();
+    refreshIdentityKeyRow();
+    refreshContactsApp();
+    setContactsFeedback("Identity restored. Your key fingerprint updated.");
+  });
 
   // Delegated list actions (call, friend toggle, DM, remove) for both lists.
   const onListClick = (e: Event) => {
@@ -12720,7 +12813,7 @@ function setupZoomView() {
   multiScaleZoom.mount(document.body);
   world.onFirstPersonSeat = (faceAngle) => multiScaleZoom?.requestFirstPerson(faceAngle);
   world.onFirstPersonArrival = (yaw) => multiScaleZoom?.faceFirstPersonHeading(yaw);
-  world.onFirstPersonSteer = (yaw, dt) => multiScaleZoom?.steerFirstPersonHeading(yaw, dt);
+  world.onFirstPersonSteer = (yaw, dt, ease) => multiScaleZoom?.steerFirstPersonHeading(yaw, dt, ease);
   world.getFirstPersonHeading = () => multiScaleZoom?.getFirstPersonHeading() ?? null;
   world.onRequestRoomView = (onReady) => multiScaleZoom?.requestRoomView(onReady);
   (window as any).multiScaleZoom = multiScaleZoom;
@@ -13337,25 +13430,56 @@ function setupClickToEnter() {
         doRestore.type = "button";
         doRestore.textContent = "↩  RESTORE MY IDENTITY";
         doRestore.style.cssText = primary;
+        // Whose key it is, asked before this install becomes that player.
+        const yes = document.createElement("button");
+        yes.type = "button";
+        yes.textContent = "✓  YES, LOAD THIS PLAYER";
+        yes.style.cssText = primary;
+        const back = document.createElement("button");
+        back.type = "button";
+        back.textContent = "GO BACK";
+        back.style.cssText = secondary;
+        let askedKey = "";
+        const askForKey = () => {
+          askedKey = "";
+          for (const el of [ta, doRestore]) el.style.display = "";
+          for (const el of [yes, back]) el.style.display = "none";
+          note.textContent =
+            "Paste the recovery key you saved from the phone's CONTACTS → Backup / restore identity.";
+          ta.focus();
+        };
         doRestore.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          const pub = importRecoveryKey(ta.value);
-          if (!pub) {
+          const who = previewRecoveryKey(ta.value);
+          if (!who) {
             note.textContent =
               "That isn't a valid recovery key — check it and paste again.";
             return;
           }
+          askedKey = ta.value;
           ta.value = ""; // scrub the private key from the DOM immediately
+          for (const el of [ta, doRestore]) el.style.display = "none";
+          for (const el of [yes, back]) el.style.display = "";
+          note.textContent = `This is the key of player 🔑 ${who.fingerprint}. Load that player on this computer?`;
+          yes.focus();
+        });
+        back.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          askForKey();
+        });
+        yes.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (!importRecoveryKey(askedKey)) return;
+          askedKey = "";
           note.textContent = `Identity ${getIdentityFingerprint()} restored — loading your station…`;
-          doRestore.disabled = true;
+          yes.disabled = true;
+          back.disabled = true;
           setTimeout(() => window.location.reload(), 700);
         });
-        box.append(ta, doRestore);
+        box.append(ta, doRestore, yes, back);
         restoreBox = box;
         wrap.insertBefore(box, note);
-        note.textContent =
-          "Paste the recovery key you saved from Settings → Backup / restore identity.";
-        ta.focus();
+        askForKey();
       });
       wrap.append(btnNew, btnLoad, btnEnter, note, steps);
       content.appendChild(wrap);
@@ -13480,6 +13604,21 @@ function pickTvSet(scene: THREE.Scene, ray: THREE.Raycaster): string | null {
   return deviceId;
 }
 
+/** 👁️ #328: the piece of furniture a first-person click is on, or null in
+ *  the other views, over bare floor and wall, and when a door or a keypad
+ *  stands nearer: those take their own clicks below. */
+function firstPersonPiece(scene: THREE.Scene, ray: THREE.Raycaster): PieceHit | null {
+  if (multiScaleZoom?.getLevel() !== 1) return null;
+  const piece = pickPiece(ray, world.furnitureGroups);
+  if (!piece) return null;
+  const doors: THREE.Object3D[] = [];
+  scene.traverse((child) => {
+    if (child.userData.isDoorBody || child.userData.isControlPanel) doors.push(child);
+  });
+  const door = ray.intersectObjects(doors, true)[0];
+  return door && door.distance < piece.distance ? null : piece;
+}
+
 /** 🏙️ Does the ray meet the ground outside the current room's floor grid
  *  (or never meet it)? Out there a click or a hover is about a door's tube. */
 function rayLandsPastFloor(ray: THREE.Ray): boolean {
@@ -13600,12 +13739,20 @@ function onCanvasClick(event: MouseEvent): void {
 
   raycaster.setFromCamera(mouse, camera);
 
+  // ── 👁️ #328: first person looks along the floor, so the door on the far
+  //    wall is right behind the cashier, and the slot machine behind a chair.
+  //    There the click is for the nearest piece under the pointer, and no pass
+  //    below may take it for something further off. Null in the room view,
+  //    which looks down and tells things apart by the order of the passes.
+  const piece = firstPersonPiece(scene, raycaster);
+  const inReach = (itemId: string): boolean => !piece || piece.itemId === itemId;
+
   // ── 📡 #258: a TV clicked is the SpacePhone's IR blaster aimed at it, in
   //    first person too (no walk-over, no panel). With the blaster up and
   //    a click on anything else, that click only puts it down.
   if (!multiScaleZoom || multiScaleZoom.getLevel() <= 2) {
     const tvId = pickTvSet(scene, raycaster);
-    if (tvId) {
+    if (tvId && inReach(tvId)) {
       (window as unknown as { __ssfAimTvBlaster?: (id: string) => void }).__ssfAimTvBlaster?.(tvId);
       return;
     }
@@ -13616,20 +13763,23 @@ function onCanvasClick(event: MouseEvent): void {
   }
 
   const gearItem = pickSettingsGear(scene, raycaster);
-  if (gearItem && world.openSettingsCard(gearItem)) return;
+  if (gearItem && inReach(gearItem) && world.openSettingsCard(gearItem)) return;
 
   const slotControl = findSlotMachineControl(scene);
   if (slotControl
+    && inReach(slotControl.deviceId)
     && world.handleSlotMachineControl(
       slotControl.deviceId,
       slotControl.control,
       slotControl.value,
     )) return;
   const arcadeControl = findArcadeControl(scene);
-  if (arcadeControl && world.handleArcadeControl(arcadeControl.deviceId, arcadeControl.control)) return;
+  if (arcadeControl
+    && inReach(arcadeControl.deviceId)
+    && world.handleArcadeControl(arcadeControl.deviceId, arcadeControl.control)) return;
 
   // ── Intercept Golden Keypad Clicks for our Docking System
-  if (world.dockingSystem) {
+  if (world.dockingSystem && !piece) {
     const interactables: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (child.userData && child.userData.isControlPanel) {
@@ -13652,7 +13802,7 @@ function onCanvasClick(event: MouseEvent): void {
   }
 
   // ── Door-body clicks → walk-through sequence (keypads keep priority) ──────
-  {
+  if (!piece) {
     const doorBodies: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (child.userData && child.userData.isDoorBody) {
@@ -13676,7 +13826,7 @@ function onCanvasClick(event: MouseEvent): void {
   //    meshes themselves are the click target (same affordance as the
   //    vestibule tubes below). The hit's ground x/z lands inside the dive
   //    seat's clickBox, so the normal floor-click routing takes over.
-  {
+  if (!piece || piece.object.userData.isDiveTower) {
     const towerMeshes: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (child.userData && child.userData.isDiveTower) {
@@ -13734,20 +13884,23 @@ function onCanvasClick(event: MouseEvent): void {
     }
   }
 
+  // ── 👁️ #328: a piece clicked in first person → walk to it and use it, as a
+  //    click in the room view does: a device takes the camera from the
+  //    player's eye and gives it back there (deviceFocus.ts), and a chair or a
+  //    bed is somewhere to sit, wherever on it the click landed. A click on
+  //    any other piece is one on the floor under the pointer (a chair's leg on
+  //    a rug is still the chair).
+  if (piece) {
+    if (!piece.object.userData.skipDeviceHit && findDevice(piece.itemId)) {
+      world.requestDeviceFocus(piece.itemId, piece);
+      return;
+    }
+    if (world.sitOnPiece(piece.itemId, piece.point)) return;
+  }
+
   // ── Device clicks → walk-to + first-person focus (#33 D0; keypads and door
-  //    bodies keep priority). v1: routed at zoom level 2 only (plan §D0.2 —
-  //    the level-1 perspective raycast is deferred). #49 keeps this gate:
-  //    from first person, seats/floor-walk (via the click plane below) and
-  //    keypad/door clicks work, but a device click would swap in the
-  //    device-focus camera mid-first-person — that hand-off is deferred with
-  //    the rest of D0.2. A first-person device click falls through to the
-  //    floor plane and walks the player next to the device instead.
-  // 🚶 First-person click model (owner request): bare floor is NOT a walk
-  // target in first person — WASD moves you. This flag lets a level-1 DEVICE
-  // click keep its old behavior (fall through to the floor and walk the
-  // player next to the device) while a plain floor click toggles free look.
-  let fpDeviceClicked = false;
-  if (!multiScaleZoom || multiScaleZoom.getLevel() <= 2) {
+  //    bodies keep priority). The room view's pass: first person's is above.
+  if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {
     const deviceMeshes: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (
@@ -13778,13 +13931,8 @@ function onCanvasClick(event: MouseEvent): void {
     ) {
       const deviceId = deviceHits[0].object.userData.deviceId as string;
       if (deviceId) {
-        if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {
-          world.requestDeviceFocus(deviceId, deviceHits[0]);
-          return; // Halt floor-click routing
-        }
-        // Level 1: the focus-camera hand-off stays deferred (#33 D0.2) —
-        // walk beside the device via the floor fall-through instead.
-        fpDeviceClicked = true;
+        world.requestDeviceFocus(deviceId, deviceHits[0]);
+        return; // Halt floor-click routing
       }
     }
   }
@@ -13793,13 +13941,12 @@ function onCanvasClick(event: MouseEvent): void {
 
   for (const hit of hits) {
     if (hit.object.userData.isTile) {
-      // 🚶 First person: a click on BARE floor (no seat, no device) is the
-      // MODE TOGGLE back to free look — never a walk command. Seats (chairs,
-      // bunks) remain clickable items, and device clicks walk you over.
+      // 🚶 First person (owner request): a click on BARE floor (no seat, no
+      // device) is the MODE TOGGLE back to free look — never a walk command:
+      // WASD moves you. The pool's water is a seat too: it takes you in.
       if (
         multiScaleZoom &&
         multiScaleZoom.getLevel() === 1 &&
-        !fpDeviceClicked &&
         !findSeatAt(hit.point.x, hit.point.z)
       ) {
         if (event.target === window.gameRenderer?.renderer?.domElement) {

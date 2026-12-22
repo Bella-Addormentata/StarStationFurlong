@@ -68,9 +68,9 @@ import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
 import { WaypointReticle } from "./waypoint";
-import { findPath, worldToCol, worldToRow } from "./pathfinding";
+import { CELL_REACHED, findPath, worldToCol, worldToRow } from "./pathfinding";
 import { roomWalkBounds, clampToRoomWalk } from "./floorPlanDoc";
-import { OBSTACLES, PLAYER_R } from "./obstacles";
+import { OBSTACLES, PLAYER_R, resolveObstacles } from "./obstacles";
 import {
   VAT_HOLD_ALONG,
   vatPallorAt,
@@ -116,29 +116,6 @@ const SNAP_INCREMENT = Math.PI / 4;
 
 function snapTo8Ways(angle: number): number {
   return Math.round(angle / SNAP_INCREMENT) * SNAP_INCREMENT;
-}
-
-function resolveObstacles(x: number, z: number): { x: number; z: number } {
-  let rx = x,
-    rz = z;
-  for (const b of OBSTACLES) {
-    const ex0 = b.x0 - PLAYER_R,
-      ex1 = b.x1 + PLAYER_R;
-    const ez0 = b.z0 - PLAYER_R,
-      ez1 = b.z1 + PLAYER_R;
-    if (rx > ex0 && rx < ex1 && rz > ez0 && rz < ez1) {
-      const dL = rx - ex0,
-        dR = ex1 - rx,
-        dT = rz - ez0,
-        dB = ez1 - rz;
-      const m = Math.min(dL, dR, dT, dB);
-      if (m === dL) rx = ex0;
-      else if (m === dR) rx = ex1;
-      else if (m === dT) rz = ez0;
-      else rz = ez1;
-    }
-  }
-  return { x: rx, z: rz };
 }
 
 // ── Navigation mode ───────────────────────────────────────────────────────────
@@ -195,7 +172,7 @@ export class Player {
   /** Ordered list of world-space waypoints remaining in the current path. */
   private waypointPath: Array<{ x: number; z: number }> = [];
   /** Arrival threshold (metres) — close enough to snap to the next node. */
-  private readonly ARRIVE_DIST = 0.18;
+  private readonly ARRIVE_DIST = CELL_REACHED;
 
   /** Active reticle shown at the final destination, or null when idle. */
   private reticle: WaypointReticle | null = null;
@@ -856,6 +833,33 @@ export class Player {
   /** Current device-focus phase (debug/verification handle). */
   getDevicePhase(): DevicePhase {
     return this.devicePhase;
+  }
+
+  /**
+   * 👁️ #328: where first person looks on the way to something that was
+   * clicked, or null when on the way to nothing: at the device or the seat
+   * while walking over; then, as the avatar turns its back to the chair to
+   * sit, out the way the chair faces. `heading` follows the first-person
+   * look's convention (radians), `ease` is the turn's time constant in
+   * seconds: sitting down takes half a second and the turn is done by then.
+   */
+  getApproachLook(): { heading: number; ease: number } | null {
+    const seat = this.sitTarget;
+    if (seat && !seat.swim) {
+      if (this.sitPhase === "TURN" || this.sitPhase === "SIT_DOWN") return { heading: seat.faceAngle, ease: 0.12 };
+      if (this.sitPhase === "APPROACH" || this.sitPhase === "FINE") return { heading: this._headingTo(seat.sit, seat.faceAngle), ease: 0.25 };
+      return null;
+    }
+    const device = this.deviceTarget;
+    if (!device || this.devicePhase === "NONE" || this.devicePhase === "ENGAGED") return null;
+    return { heading: this._headingTo(device.anchor, device.faceAngle), ease: 0.25 };
+  }
+
+  /** The heading from here to `at`, or `close` when standing right by it. */
+  private _headingTo(at: { x: number; z: number }, close: number): number {
+    const dx = at.x - this.mesh.position.x;
+    const dz = at.z - this.mesh.position.z;
+    return Math.hypot(dx, dz) > 0.3 ? Math.atan2(dx, dz) : close;
   }
 
   /**

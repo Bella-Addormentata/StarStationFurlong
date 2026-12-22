@@ -4,7 +4,9 @@
  * The dish is the room's faucet coin made physical (issue #231 onboarding
  * phase; design note ssf-p2p/faucet-dish-design.md): a keyless Chia coin set at
  * one address per room, from which the puzzle hands one GIFT per coin per GAP
- * blocks to whoever submits the spend. The NODE does every chain read and
+ * blocks to whoever submits the spend. 💸 The farmers' FEE of each gift comes
+ * out of the same coin: since December 2026 a spend that pays none reaches no
+ * block. The NODE does every chain read and
  * spend (chia_faucet.rs); this module only keeps the last status the node sent
  * per room, parses the node's `faucet` envelopes, and turns the numbers into
  * what the fixture and its screen show.
@@ -30,6 +32,13 @@ export interface FaucetStatus {
   /** Mojos per claim and blocks between claims of one coin (puzzle constants). */
   gift: number;
   gap: number;
+  /** 💸 The farmers' fee of each claim, in mojos, which the jar pays out of
+   *  the coin it is taken from (a puzzle constant too). 0 from a node older
+   *  than the fee. */
+  fee: number;
+  /** 💸 What a GIVE pays the farmers out of our wallet, beside the gift, for
+   *  each of our coins it spends. 0 from an older node. */
+  giveFee: number;
   /** Chain peak the status was read at. */
   peak: number;
   /** Mojos in claimable coins. A bigint: the node sends mojo totals as decimal
@@ -47,9 +56,12 @@ export interface FaucetStatus {
   /** Mojos our wallet OWNS on chain, when the node has a wallet loaded. */
   walletMojos: bigint | null;
   /** Of those, what the node can SPEND right now: owned minus coins a spend
-   *  already consumed but the chain has not confirmed yet. GIVE is gated on
-   *  this; an older node omits it (then it equals walletMojos). */
+   *  already consumed but the chain has not confirmed yet. An older node
+   *  omits it (then it equals walletMojos). */
   walletSpendableMojos: bigint | null;
+  /** 💸 The largest gift those can pay, their fees taken off: GIVE is gated
+   *  on this. An older node omits it (then it equals walletSpendableMojos). */
+  walletGiveMojos: bigint | null;
   /** The node's WALLET listing was cut short the same way (our address is as
    *  permissionless as the faucet's): the two wallet totals cover the pages it
    *  read, the wallet holds more, and GIVE spends from the coins it read. */
@@ -57,7 +69,7 @@ export interface FaucetStatus {
   /** ⛓️ The node has a wallet loaded and left it unread for this status: off
    *  a test network it reads the wallet's coins only for a request that asks
    *  for the balance (the Bank's), so that the dish's own polls do not show
-   *  full nodes the wallet's address. The three wallet fields above are then
+   *  full nodes the wallet's address. The four wallet fields above are then
    *  those of the newest status that read it (see setFaucetReply), or null
    *  when none did. False from an older node. */
   walletSkipped: boolean;
@@ -106,6 +118,7 @@ export interface WalletFigures {
   snapshot: number;
   walletMojos: bigint | null;
   walletSpendableMojos: bigint | null;
+  walletGiveMojos: bigint | null;
   walletPartial: boolean;
 }
 
@@ -122,6 +135,7 @@ export function keepWalletFigures(st: FaucetStatus, kept: WalletFigures | null |
     ...st,
     walletMojos: kept.walletMojos,
     walletSpendableMojos: kept.walletSpendableMojos,
+    walletGiveMojos: kept.walletGiveMojos,
     walletPartial: kept.walletPartial,
   };
 }
@@ -139,7 +153,9 @@ export interface FaucetRequestTicket {
 
 /** Testnet11 / mainnet block cadence: 32 blocks per 10 minutes. */
 export const SECONDS_PER_BLOCK = 18.75;
-/** Coins (gift slots) at which the jar reads FULL. One lobby drip is one coin. */
+/** Gifts left at which the jar reads FULL: what about 1 TXCH pays for. */
+export const FULL_JAR_GIFTS = 5_000;
+/** Coins (gift slots) at which the jar of a node older than the fee reads FULL. */
 export const FULL_JAR_COINS = 8;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 /** A count off the wire (coins, blocks, the snapshot number): a safe
@@ -175,12 +191,22 @@ export function asFaucetStatus(raw: unknown): FaucetStatus | null {
   if (wallet === undefined) return null;
   const spendable = optMojos(r.walletSpendableMojos);
   if (spendable === undefined) return null;
+  const give = optMojos(r.walletGiveMojos);
+  if (give === undefined) return null;
+  // 💸 Absent from an older node; anything else off is refused, since a fee
+  // read as none would show the player a price that is not so.
+  const optCount = (v: unknown): number | undefined => (v === null || v === undefined ? 0 : isCount(v) ? v : undefined);
+  const fee = optCount(r.fee);
+  const giveFee = optCount(r.giveFee);
+  if (fee === undefined || giveFee === undefined) return null;
   return {
     net: networkOfId(r.network),
     address: r.address,
     puzzleHash: r.puzzleHash,
     gift: r.gift as number,
     gap: r.gap as number,
+    fee,
+    giveFee,
     peak: r.peak as number,
     totalMojos: total,
     coins: r.coins as number,
@@ -190,6 +216,7 @@ export function asFaucetStatus(raw: unknown): FaucetStatus | null {
     canGive: r.canGive === true,
     walletMojos: wallet,
     walletSpendableMojos: spendable ?? wallet,
+    walletGiveMojos: give ?? spendable ?? wallet,
     walletPartial: r.walletPartial === true,
     walletSkipped: r.walletSkipped === true,
     partial: r.partial === true,
@@ -224,32 +251,46 @@ export function parseFaucetReply(payloadB64: string): FaucetReply | null {
   return reply;
 }
 
-/** The jar's fill level, 0..1, from gift SLOTS (coins), not mojos: a one-mojo
- *  gift makes any funded jar bottomless in mojos, so mojos would read FULL
- *  forever; coins are what a passer-by can actually feel (gifts per window). */
+/** 💸 About how many gifts the jar still pays for: its mojos by what each
+ *  gift takes out of it, the farmers' fee included. The end of a coin pays
+ *  for less than one, so it is at most one too many for each coin. */
+export function giftsLeft(status: FaucetStatus): bigint {
+  const each = BigInt(status.gift) + BigInt(status.fee);
+  return each > 0n ? status.totalMojos / each : 0n;
+}
+
+/** The jar's fill level, 0..1, from the gifts it still pays for. Not from its
+ *  coins: the puzzle makes two of a large one at each gift, so their number
+ *  grows while the jar empties. The jar of a node older than the fee goes by
+ *  its coins: its gifts took a mojo each, so by gifts any funded jar would
+ *  read FULL forever. */
 export function jarLevel(status: FaucetStatus | null): number {
   if (!status || status.coins <= 0) return 0;
-  return Math.min(1, status.coins / FULL_JAR_COINS);
+  if (status.fee <= 0) return Math.min(1, status.coins / FULL_JAR_COINS);
+  return Math.min(1, Number(giftsLeft(status)) / FULL_JAR_GIFTS);
 }
 
 export function blocksToMinutes(blocks: number): number {
   return Math.max(1, Math.round((blocks * SECONDS_PER_BLOCK) / 60));
 }
 
+/** A whole number for the screen, its thousands grouped. */
+export const grouped = (n: bigint | number): string => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
 /** Mojos for the focused screen: thousands grouped; the network's coin
- *  (`ticker`: TXCH, XCH) alongside from 1e9, and none when the network is
- *  not known (null). Exact at any size (digit strings, no floating point). */
+ *  (`ticker`: TXCH, XCH) alongside from 1e8, the size of a fee, and none when
+ *  the network is not known (null). Exact at any size (digit strings, no
+ *  floating point). */
 export function formatMojos(mojos: bigint | number, ticker: string | null): string {
   const n = typeof mojos === 'bigint' ? (mojos < 0n ? 0n : mojos) : BigInt(Math.max(0, Math.floor(mojos)));
-  const grouped = n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const unit = n === 1n ? 'mojo' : 'mojos';
-  if (ticker !== null && n >= 1_000_000_000n) {
+  if (ticker !== null && n >= 100_000_000n) {
     const whole = n / MOJOS_PER_COIN;
     const frac = (n % MOJOS_PER_COIN).toString().padStart(12, '0');
     const shown = whole >= 1n ? `${whole}.${frac.slice(0, 3)}` : `0.${frac.slice(0, 6).replace(/0+$/, '') || '0'}`;
-    return `${grouped} ${unit} (${shown} ${ticker})`;
+    return `${grouped(n)} ${unit} (${shown} ${ticker})`;
   }
-  return `${grouped} ${unit}`;
+  return `${grouped(n)} ${unit}`;
 }
 
 /** The one line the dish shows about what is in it right now. */
@@ -350,7 +391,7 @@ export function latestWalletError(roomId: string): string | null {
 
 /** A take or give is in flight: from the click until the node reports it
  *  settled (landed, dropped or refused). Never cleared on elapsed time: a
- *  zero-fee spend can wait in the mempool for longer than any timeout, and a
+ *  spend can wait in a busy mempool for longer than any timeout, and a
  *  GIVE button re-enabled by the clock while the first gift still waits would
  *  invite a second one (#245 review, round 11). */
 export function faucetPending(roomId: string): FaucetOp | null {
@@ -499,6 +540,7 @@ export function setFaucetReply(roomId: string, reply: FaucetReply, seq?: number)
           snapshot: st.snapshot,
           walletMojos: st.walletMojos,
           walletSpendableMojos: st.walletSpendableMojos,
+          walletGiveMojos: st.walletGiveMojos,
           walletPartial: st.walletPartial,
         });
       }

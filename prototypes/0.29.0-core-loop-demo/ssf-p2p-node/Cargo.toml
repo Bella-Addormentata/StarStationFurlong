@@ -79,7 +79,8 @@ chia-puzzle-types = { version = "0.54", optional = true }
 chia-sdk-utils = { version = "0.39", optional = true }
 # 🏦 The SSF wallet's 24 words (chia_wallet.rs): its identity is 32 bytes of
 # BIP39 entropy, and its keys come from the words the way Chia and Sage derive
-# them. Already in the graph under `chia-publish` (through chia-sdk-driver);
+# them. chia-sdk-driver brings its own bip39 (3.0 since its 0.39), which makes
+# no words here: this one stays the one the wallet's words were checked with.
 # `zeroize` makes a `Mnemonic` wipe its word indices when dropped, and the
 # direct `zeroize` dep wipes the buffers the identity file passes through.
 bip39 = { version = "2.2.2", optional = true, features = ["zeroize"] }
@@ -104,8 +105,8 @@ chia-sdk-signer = { version = "0.39", optional = true }
 # websocket crate without any TLS feature (the TLS stream is opened here), and
 # `chia-ssl` for the Chia-CA-signed client certificate every full node
 # requires (minted per process, never written to disk). `chia-ssl` pulls `rsa`
-# (0.10 release candidate; RSA is used for local key generation and
-# certificate signing only, never to decrypt anything from the network).
+# (0.10; RSA is used for local key generation and certificate signing only,
+# never to decrypt anything from the network).
 chia-ssl = { version = "0.54", optional = true }
 chia-traits = { version = "0.54", optional = true }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }

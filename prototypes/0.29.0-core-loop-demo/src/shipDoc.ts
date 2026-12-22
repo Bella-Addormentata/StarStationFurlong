@@ -1133,6 +1133,21 @@ export function readRestPlace(): RestPlace | null {
   return out;
 }
 
+/** 🚀 Does this room's own record say it is a ship's? A rest is only ever
+ *  kept for one (a fitted module a station's dock has held, or one that has
+ *  flown), and only a ship waits in open orbit by its flight record: an
+ *  arrival whose station had gone leaves it there, with no rest. (A one-room
+ *  station flown by hand has no rest, and its flight record names itself.)
+ *  Asked without the station ids readRestPlace and readFlightRecord resolve,
+ *  which are read off the station list, so the list may ask it too
+ *  (planetSummary.isShipsStandIn). */
+export function hasShipRecord(): boolean {
+  if (!docAlive()) return false;
+  if (isRestPlace(shipMap!.get('rest'))) return true;
+  const flight = shipMap!.get('flight');
+  return isFlightRecord(flight) && adriftPlace(flight.locationId) !== null;
+}
+
 /** Record where the ship rests (null forgets it). Returns whether the doc
  *  now holds what was asked. */
 export function writeRestPlace(rest: RestPlace | null): boolean {
