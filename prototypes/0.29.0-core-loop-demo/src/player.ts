@@ -2583,6 +2583,7 @@ export class Player {
           this.navMode = "MANUAL";
           this.character.setState("idle", this.logicalAngle);
           hooks.requestClose();
+          hooks.onInside?.();
           // No pending resumes: everything queued before/during a transit is
           // deliberately dropped (enterFromDoor clears the pending slots).
           return;
