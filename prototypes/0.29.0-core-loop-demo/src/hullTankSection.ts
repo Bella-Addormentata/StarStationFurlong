@@ -44,18 +44,26 @@ const SHORT = '#ffb300';
 const LINK = 'border:1px solid rgba(212,168,75,0.3); border-radius:5px; background:rgba(212,168,75,0.10); color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;';
 const START = 'align-self:flex-start; border-radius:6px; font-size:10px; font-weight:800; padding:5px 12px; cursor:pointer;';
 
-/** The picture's half-width and half-height. */
+/** A spot on the picture, from its middle. */
+type Spot = readonly [x: number, y: number];
+
+/** The picture's half-width and half-height, and its corners. */
 const [WIDE, HIGH] = [160, 116];
+const CORNERS: readonly Spot[] = [[WIDE, HIGH], [-WIDE, HIGH], [-WIDE, -HIGH], [WIDE, -HIGH]];
 
 /** A side to tap: a slice of the whole picture, so that a finger finds it. */
 const sideHtml = (side: HullSurface): string => `
-              <g id="docking-tank-${side}" role="button" tabindex="0" style="cursor:pointer;">
+              <g id="docking-tank-${side}" class="docking-tank" role="button" tabindex="0">
                 <polygon id="docking-tank-${side}-slice" fill="transparent"/>
                 <circle id="docking-tank-${side}-round" stroke-width="1.5"/>
                 <text id="docking-tank-${side}-mark" text-anchor="middle" dominant-baseline="central" font-size="9" font-weight="700"></text>
               </g>`;
 
 export const TANK_SECTION_HTML = `
+        <style>
+          .docking-tank { cursor:pointer; outline:none; }
+          .docking-tank:focus-visible circle { stroke:#fff; stroke-width:3; }
+        </style>
         <details id="docking-tanks" style="display:none; border-top:1px solid rgba(212,168,75,0.14); padding-top:8px;">
           <summary style="cursor:pointer; color:rgba(212,168,75,0.6); font-size:10px; letter-spacing:1px; user-select:none;">🛢️ FUEL TANKS OUTSIDE <span id="docking-tanks-there" style="letter-spacing:0; color:${FAINT};"></span></summary>
           <div style="display:flex; flex-direction:column; gap:7px; margin-top:8px; font-size:9.5px; line-height:1.4; color:rgba(212,168,75,0.7);">
@@ -264,23 +272,23 @@ export class TankSection {
     const metre = Math.min(
       (WIDE - 4) / (profile.narrowHalf + TANK_GAP + most), (HIGH - 4) / (profile.ridgeY - middle + TANK_GAP + most),
     );
-    const at = ({ a, y }: SectionPoint, by = 1): string => `${(a * metre * by).toFixed(1)},${((middle - y) * metre * by).toFixed(1)}`;
-    dress('docking-tanks-hull', { points: profile.outline.map((p) => at(p)).join(' ') });
+    const at = ({ a, y }: SectionPoint): Spot => [a * metre, (middle - y) * metre];
+    dress('docking-tanks-hull', { points: points(profile.outline.map(at)) });
     for (const [side, sign] of [['neg', -1], ['pos', 1]] as const) {
       const names = [...new Set(taken.filter((t) => t.door && t.side === `wall-${side}`).map(({ name }) => name))];
       dress(`docking-tanks-doors-${side}`, { x: (sign * (profile.narrowHalf * metre - 5)).toFixed(1), y: '0' });
       say(`docking-tanks-doors-${side}`, names.length === 0 ? '' : `${names[0].length > 9 ? `${names[0].slice(0, 8)}…` : names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}`);
     }
-    const edges = slices(profile);
+    const edges = edgesOf(profile);
     for (const s of sides) {
       const picked = this.picks.has(s.side);
       const across = s.is === 'shut' ? this.read!.size.across : s.tank.across;
-      const [x, y] = at(tankMiddle(profile, { side: s.side, across })).split(',');
+      const [x, y] = at(tankMiddle(profile, { side: s.side, across })).map((v) => v.toFixed(1));
       const { fill, stroke, dash, mark } = lookOf(s, picked);
       dress(`docking-tank-${s.side}`, {
         'aria-label': `${capital(SIDE_NAMES[s.side])}: ${this.wordsOf(s)}`, 'aria-pressed': String(picked),
       });
-      dress(`docking-tank-${s.side}-slice`, { points: ['0,0', ...edges[s.side].map((p) => at(p, 20))].join(' ') });
+      dress(`docking-tank-${s.side}-slice`, { points: points(slice(at(edges[s.side][0]), at(edges[s.side][1]))) });
       dress(`docking-tank-${s.side}-round`, { cx: x, cy: y, r: ((across / 2) * metre).toFixed(1), fill, stroke, 'stroke-dasharray': dash });
       dress(`docking-tank-${s.side}-mark`, { x, y, fill: stroke });
       say(`docking-tank-${s.side}-mark`, mark);
@@ -317,9 +325,22 @@ const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
  *  there is, where it has none for any. */
 const longestOn = ({ run }: HullPlan): number => Math.max(TANK_LONG_MIN, longestIn(run[1] - run[0]));
 
-/** The two corners of each side of the octagon, seen from its middle. */
-function slices({ outline, edges }: OctagonProfile): Record<HullSurface, [SectionPoint, SectionPoint]> {
+/** The two corners of each side of the octagon. */
+function edgesOf({ outline, edges }: OctagonProfile): Record<HullSurface, [SectionPoint, SectionPoint]> {
   return Object.fromEntries(edges.map(({ from, to }, i) => [SURFACE_BY_EDGE[i], [outline[from], outline[to]]])) as Record<HullSurface, [SectionPoint, SectionPoint]>;
+}
+
+const points = (spots: readonly Spot[]): string => spots.map((spot) => spot.map((v) => v.toFixed(1)).join(',')).join(' ');
+
+/** What is seen of the picture between these two ways out from its middle. */
+function slice(from: Spot, to: Spot): Spot[] {
+  const out = ([x, y]: Spot): Spot => {
+    const far = Math.min(WIDE / Math.abs(x), HIGH / Math.abs(y));
+    return [x * far, y * far];
+  };
+  const turn = (p: Spot, q: Spot): number => Math.sign(p[0] * q[1] - p[1] * q[0]);
+  const between = CORNERS.filter((c) => turn(from, c) === turn(from, to) && turn(c, to) === turn(from, to));
+  return [[0, 0], out(from), ...between, out(to)];
 }
 
 function lookOf(s: Side, picked: boolean): { fill: string; stroke: string; dash: string; mark: string } {

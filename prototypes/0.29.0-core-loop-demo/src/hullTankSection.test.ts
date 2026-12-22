@@ -95,6 +95,13 @@ describe('FUEL TANKS OUTSIDE', () => {
     expect(words('tanks-side')).toContain('This module seen from the end with POOL.');
     for (const side of SURFACES) expect(said(side)).toBe(`${SIDE_NAMES[side][0].toUpperCase()}${SIDE_NAMES[side].slice(1)}: free`);
     expect(part('tanks-hull').attributes.get('points')!.split(' ')).toHaveLength(8);
+    // The slices to tap fill the picture, which is 320 by 232, and end with it.
+    const areas = SURFACES.map((side) => {
+      const at = part(`tank-${side}-slice`).attributes.get('points')!.split(' ').map((p) => p.split(',').map(Number));
+      for (const [x, y] of at) expect(Math.abs(x) <= 160 && Math.abs(y) <= 116, side).toBe(true);
+      return Math.abs(at.reduce((sum, [x, y], i) => sum + x * at[(i + 1) % at.length][1] - y * at[(i + 1) % at.length][0], 0)) / 2;
+    });
+    expect(areas.reduce((sum, a) => sum + a) / (320 * 232)).toBeCloseTo(1, 3);
     // As thick as fits the module, and as long as it is.
     expect([part('size-thick').textContent, part('size-tank').textContent]).toEqual(['3 m', '18 m']);
     expect([shown('tanks-start'), shown('tanks-take')]).toEqual([false, false]);
