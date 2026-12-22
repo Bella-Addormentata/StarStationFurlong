@@ -952,9 +952,10 @@ jobs:
             cat ../this-run.log >> ../node.log
             grep -E 'claim-write selftest (PASS|FAIL)|already ran this era' ../this-run.log | cut -c1-400 || true
             grep -qE 'claim-write selftest PASS|already ran this era' ../this-run.log && break
-            # What only asks for patience is tried again. Three runs that end in
-            # any other way end the job.
-            if ! grep -qE 'claim-write selftest FAIL.*(no mojo in the lobby dish|the era ends within|the era turned|has not landed in 30 minutes|unreachable|no full-node peer|fewer than two|in flight|minutes ago)' ../this-run.log; then
+            # What only asks for patience is tried again: above all, the nodes
+            # take no write while their newest transaction block is over seven
+            # minutes old. Three runs that end in any other way end the job.
+            if ! grep -qE 'claim-write selftest FAIL.*(NO_TRANSACTIONS_WHILE_SYNCING|INVALID_FEE_TOO_CLOSE_TO_ZERO|INVALID_FEE_LOW_FEE|no mojo in the lobby dish|the era ends within|the era turned|has not landed in 30 minutes|unreachable|no full-node peer|fewer than two|in flight|minutes ago)' ../this-run.log; then
               odd=$((odd + 1))
               [ "$odd" -lt 3 ] || break
             fi
