@@ -159,7 +159,7 @@ export function addToLedger(roomId: string, seed: string): void {
   notify();
 }
 
-/** 🏗️ A module whose build was called off: it will never be. */
+/** 🏗️ A module whose build could not be started: it will never be. */
 export function removeFromLedger(roomId: string): void {
   const entries = moduleLedger();
   const left = entries.filter((e) => e.roomId !== roomId);

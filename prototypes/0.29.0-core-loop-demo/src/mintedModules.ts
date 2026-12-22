@@ -4,8 +4,9 @@
  * A new module's room is empty until its maker first walks in: that visit
  * claims it, hangs its one door and furnishes it from what was picked at the
  * door panel. Its robots take a while to build it (moduleBuild.ts), so the
- * pick is kept over a reload until then, or until the build is called off.
- * Never longer: a room emptied by hand later must not be furnished again.
+ * pick is kept over a reload until then, also once the build is called off:
+ * another player's game may have finished it before it heard. Never longer: a
+ * room emptied by hand later must not be furnished again.
  */
 
 import type { ConnectorSegment } from './adapter';
@@ -29,7 +30,8 @@ export interface MintedModule {
    *  with the other half of the docking adapter at first claim. */
   birthPort?: boolean;
   /** 🏗️ The connection its build started with. Paid for from this player's
-   *  parts, so it is they who get them back if the build is called off. */
+   *  parts, so it is they who get them back if the build is called off.
+   *  Absent once they have. */
   parts?: ConnectorSegment[];
 }
 
@@ -84,7 +86,7 @@ export function keptMint(roomId: string): MintedModule | null {
   return load().get(roomId) ?? null;
 }
 
-/** It has been entered, or will never be. */
+/** It has been entered, or its build could not be started. */
 export function dropMint(roomId: string): void {
   const mints = load();
   if (mints.delete(roomId)) save(mints);
