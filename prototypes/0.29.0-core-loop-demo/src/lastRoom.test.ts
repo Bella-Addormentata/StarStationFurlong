@@ -159,12 +159,15 @@ describe('the last room in the game (main.ts)', () => {
   });
 
   it('a player with no room to go back to seeks the welcome room from the page\'s first step, and at every start after it', () => {
-    expect(main).toContain('if (welcomeSeeking(lastRoomNow() === null)) markWelcomePending(welcomeStore());');
+    expect(main).toContain('\nsetOutForWelcome(lastRoomNow());\n');
     // Their home may have come in, and taken the mark down, before they chose
-    // the welcome room on the title: a start that finds neither mark nor room
-    // would open a module of their own.
-    expect(start).toMatch(
-      /const last = lastRoomNow\(\);\s+(?:\/\/[^\n]*\s+)*if \(welcomeSeeking\(last === null\)\) markWelcomePending\(welcomeStore\(\)\);\s+route = startRoute\(/,
+    // the welcome room on the title; or the page was in that room, and went on
+    // to one of their other computer that does not answer. A start that finds
+    // neither mark nor room would open a module of their own.
+    expect(start).toMatch(/const last = lastRoomNow\(\);\s+(?:\/\/[^\n]*\s+)*setOutForWelcome\(last\);\s+route = startRoute\(/);
+    expect(between('function setOutForWelcome(', '\n}\n')).toMatch(
+      /if \(!welcomeSeeking\(last === null\)\) return;\s+welcomeReachedThisPage = false;\s+markWelcomePending\(welcomeStore\(\)\);/,
     );
+    expect(between('function startRoute(', '\n}\n')).toContain('seeking: welcomeSeeking(last === null),');
   });
 });

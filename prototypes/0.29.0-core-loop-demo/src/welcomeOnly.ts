@@ -89,10 +89,13 @@ export interface WelcomeFacts {
   reached: boolean;
 }
 
-/** Whether this install is still on its way to the welcome room. */
+/** Whether this install is still on its way to the welcome room. One with
+ *  nowhere else to go sets out for it again, also on a page that has been
+ *  there: it went on to where the player was on another computer, and they
+ *  turned back, or that room did not answer. */
 export function seekingWelcome(f: WelcomeFacts): boolean {
   if (!f.welcomeRoomId || f.welcomeRoomId === f.homeRoomId) return false;
-  return !f.reached && (f.firstRun || f.marked || f.nowhere);
+  return f.nowhere || (!f.reached && (f.firstRun || f.marked));
 }
 
 /**

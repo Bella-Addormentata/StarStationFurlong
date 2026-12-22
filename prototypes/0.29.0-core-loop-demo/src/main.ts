@@ -522,7 +522,7 @@ import {
   storedLastRoom,
   type LastRoom,
 } from "./lastRoom";
-import { HOME_NOTES_MAP, leaveAtHome, notePass, readAtHome, type LastRoomNote } from "./lastRoomNote";
+import { HOME_NOTES_MAP, notePass, placeAtHome, readAtHome, type LastRoomNote } from "./lastRoomNote";
 import {
   createHomeLine,
   createLastRoomKeeper,
@@ -1186,7 +1186,7 @@ function lastRoomNow(): LastRoom | null {
 
 /** 🛰️ Whether this install is still on its way to the welcome room
  *  (welcomeOnly.ts): a first run, or a later start of one that never arrived.
- *  `nowhere` is asked as the page loads: the mark says it from then on. */
+ *  `nowhere` is asked where a start is settled: the mark says it from then on. */
 function welcomeSeeking(nowhere = false): boolean {
   return seekingWelcome({
     welcomeRoomId: DEFAULT_STATION.welcomeRoomId,
@@ -1197,6 +1197,15 @@ function welcomeSeeking(nowhere = false): boolean {
     nowhere,
   });
 }
+
+/** 🛰️ This start goes to the welcome room, where that is the way ahead of an
+ *  install that seeks it, or of a player with no room to go back to (`last`
+ *  null). A page that has been there before has to reach it anew. */
+function setOutForWelcome(last: LastRoom | null): void {
+  if (!welcomeSeeking(last === null)) return;
+  welcomeReachedThisPage = false;
+  markWelcomePending(welcomeStore());
+}
 // 🛰️ The mark goes down here, in the same step as the first-run snapshot
 // above and before anything can store the identity that makes the next start
 // a returning one. A page closed at any later moment (while a ?seed= link is
@@ -1204,7 +1213,7 @@ function welcomeSeeking(nowhere = false): boolean {
 // still seeks, never one with an identity and no mark, which would boot home.
 // 🧭 A returning player with no room to go back to, and no module of their
 // own, sets out for the welcome room too: none is made for them.
-if (welcomeSeeking(lastRoomNow() === null)) markWelcomePending(welcomeStore());
+setOutForWelcome(lastRoomNow());
 // 🏠🧭 Where this page takes the player: to where they were on another computer
 // after they were here, or home, when they were just loaded from a backup. (A
 // first run has neither, and asking would mint its key.)
@@ -1989,8 +1998,10 @@ async function bootstrapNetworking() {
     const last = lastRoomNow();
     // 🧭 With no room to go back to, every start is one to the welcome room, as
     // on a first run. The mark can be off: the player's home came in while the
-    // title was up and took it down, and they chose SSF-WELCOME all the same.
-    if (welcomeSeeking(last === null)) markWelcomePending(welcomeStore());
+    // title was up and took it down, and they chose SSF-WELCOME all the same;
+    // or the page was in the welcome room before it went on to where they were
+    // on another computer, and that room did not answer.
+    setOutForWelcome(last);
     route = startRoute(pendingBootstrapOverride?.roomId ?? null, last);
     const override = pendingBootstrapOverride;
     let boot = override ?? (await fetchDefaultBootstrap());
@@ -2119,7 +2130,7 @@ async function bootstrapNetworking() {
             ? `${bound?.why === "home" ? "🏠 Taking the player home" : "🧭 Going on to where the player was on another computer"}: ${wayName()}.`
             : route === "resume"
               ? `🧭 Going back to where the player was last: ${wayName()}.`
-              : `🛰️ Docking at ${DEFAULT_STATION.name}, the default station: this install has not reached it yet.`,
+              : `🛰️ Docking at ${DEFAULT_STATION.name}, the default station: there is no other room to go to.`,
         );
       } else if (route === "bound") {
         if (boot.roomId !== bound?.roomId) {
@@ -5219,7 +5230,7 @@ function startRoute(
   boundRoomId: string | null = bound?.roomId ?? null,
 ): BootRoute {
   return bootRoute({
-    seeking: welcomeSeeking(),
+    seeking: welcomeSeeking(last === null),
     welcomeRoomId: DEFAULT_STATION.welcomeRoomId,
     overrideRoomId,
     last: last && { roomId: last.roomId, own: last.boot === null },
@@ -5617,11 +5628,10 @@ const lastRoomKeeper = createLastRoomKeeper({
   writeDht: async (note) => {
     if (localNodeLive) await writeDhtNote(localNodeOrigin, note, Date.now());
   },
-  leaveAtHome: async (note) => {
+  placeAtHome: async (note) => {
     const home = homeNow();
     const doc = home && (await homeLine(home.roomId));
-    if (doc) await leaveAtHome(doc, home.roomId, note, Date.now());
-    return doc !== null;
+    return doc && placeAtHome(doc, home.roomId, note, Date.now());
   },
   now: Date.now,
 });

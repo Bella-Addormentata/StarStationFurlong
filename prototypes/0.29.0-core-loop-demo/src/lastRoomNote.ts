@@ -139,14 +139,15 @@ const homeNote = (raw: unknown): HomeNote | null => {
   return typeof day === 'number' && typeof sealed === 'string' ? { day, sealed } : null;
 };
 
-/** Leave `note` in the home `doc`, in this computer's own place. */
-export async function leaveAtHome(doc: Y.Doc, roomId: string, note: LastRoomNote, now: number): Promise<void> {
+/** What puts `note` in this computer's own place in the home `doc`: it is sealed
+ *  by then, and written in one step. Null for a note that is too long. */
+export async function placeAtHome(doc: Y.Doc, roomId: string, note: LastRoomNote, now: number): Promise<(() => void) | null> {
   const value = await seal(note, atHome(roomId));
-  if (!value) return;
+  if (!value) return null;
   const notes = doc.getMap<unknown>(HOME_NOTES_MAP);
   const own = `${NOTE.tag('player')}${NOTE.tag(`install:${note.from}`)}`;
   const day = dayOf(now);
-  doc.transact(() => {
+  return () => doc.transact(() => {
     for (const [key, raw] of [...notes.entries()]) {
       const kept = homeNote(raw);
       if (!kept || Math.abs(kept.day - day) > HOME_NOTE_DAYS) notes.delete(key);

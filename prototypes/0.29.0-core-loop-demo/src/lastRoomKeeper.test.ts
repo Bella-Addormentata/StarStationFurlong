@@ -252,7 +252,7 @@ describe('while the game runs', () => {
      *  work that out. */
     const room = { id: 'casino' as string | null, ms: 0 };
     const dht = { notes: [] as LastRoomNote[], ms: 0, reads: 0 };
-    const home = { reached: true };
+    const home = { reached: true, ms: 0 };
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const said = (n: LastRoomNote): string => `${n.from} in ${n.pass.roomId} at ${n.at - NOW}`;
     if (!alone) expectOthers(ME, { copied: NOW });
@@ -269,9 +269,9 @@ describe('while the game runs', () => {
         for (const n of dht.notes) if (n.from !== 'desk') hearNote(ME, n);
       },
       writeDht: async (n) => void log.push(`DHT: ${said(n)}`),
-      leaveAtHome: async (n) => {
-        if (home.reached) log.push(`home: ${said(n)}`);
-        return home.reached;
+      placeAtHome: async (n) => {
+        if (home.ms) await wait(home.ms);
+        return home.reached ? () => void log.push(`home: ${said(n)}`) : null;
       },
       now: Date.now,
     });
@@ -332,6 +332,27 @@ describe('while the game runs', () => {
     home.reached = true;
     expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0', 'home: desk in casino at 0']);
     expect(await run(ROUND_MS)).toEqual(['DHT: desk in casino at 0']);
+  });
+
+  it('takes no newer one\'s place in a home that answers late', async () => {
+    const { home, run, enter } = setup();
+    home.ms = 20_000; // a line to it has to be made
+    enter('casino');
+    await run(10_000);
+    enter('pool');
+    home.ms = 0; // they walked home: it is open here
+    expect(await run(5_000)).toEqual(['DHT: desk in pool at 10000', 'home: desk in pool at 10000']);
+    expect(await run(5 * MIN)).toEqual([]);
+  });
+
+  it('is of the room they are in when a home answers late, and not of the one they left', async () => {
+    const { home, run, enter } = setup();
+    home.ms = 20_000;
+    enter('casino');
+    await run(10_000);
+    enter('pool');
+    expect(await run(15_000)).toEqual(['DHT: desk in pool at 10000']); // it answered for the casino at 23 s
+    expect(await run(10_000)).toEqual(['home: desk in pool at 10000']);
   });
 
   it('keeps another computer\'s newer note alive, and does not move the player', async () => {
@@ -494,6 +515,16 @@ describe('while the game runs', () => {
     enter('casino');
     expect(lastRoomAt()).toBe(Date.now());
     expect(await run(10_000)).toHaveLength(2);
+  });
+
+  it('…also when the home of the one who left answers only then', async () => {
+    const { keeper, home, run, enter } = setup();
+    home.ms = 20_000;
+    enter('casino');
+    expect(await run(10_000)).toEqual(['DHT: desk in casino at 0']);
+    keeper.stop();
+    putLastRoomAt(0);
+    expect(await run(MIN)).toEqual([]);
   });
 });
 

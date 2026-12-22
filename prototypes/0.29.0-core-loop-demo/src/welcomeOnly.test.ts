@@ -79,7 +79,9 @@ describe('welcome only: who is still on the way to the welcome room', () => {
 
   it('a returning player with no room to go back to and no module sets out again', () => {
     expect(seekingWelcome(facts({ nowhere: true }))).toBe(true);
-    expect(seekingWelcome(facts({ nowhere: true, reached: true }))).toBe(false);
+    // This page was there, and went on to the room of their other computer,
+    // which did not answer.
+    expect(seekingWelcome(facts({ nowhere: true, reached: true }))).toBe(true);
   });
 
   it('ends with arrival, for the rest of the page too', () => {
@@ -211,6 +213,16 @@ describe('welcome only: where a boot goes', () => {
       }
     }
     expect(route({ welcomeRoomId: '' })).toBe('home');
+  });
+
+  it('no start makes a module, whatever the page has seen before it', () => {
+    const either = [false, true];
+    for (const firstRun of either) for (const marked of either) for (const reached of either) {
+      for (const last of [null, at(WELCOME), at(OTHER)]) {
+        const seeking = seekingWelcome(facts({ firstRun, marked, reached, nowhere: last === null }));
+        expect(route({ seeking, last })).toBe(last === null || (seeking && last.roomId === WELCOME) ? 'dock' : 'resume');
+      }
+    }
   });
 });
 

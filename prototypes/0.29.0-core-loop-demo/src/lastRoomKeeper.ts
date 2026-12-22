@@ -182,8 +182,9 @@ export interface KeeperDeps {
   /** Once it answers, what the DHT has is known here (hearNote). */
   readDht(): Promise<unknown>;
   writeDht(note: LastRoomNote): Promise<void>;
-  /** False where the home can't be reached now. */
-  leaveAtHome(note: LastRoomNote): Promise<boolean>;
+  /** What puts this note in its place in the home, which can take long to
+   *  answer. Null where the home can't be reached now. */
+  placeAtHome(note: LastRoomNote): Promise<(() => void) | null>;
   now(): number;
 }
 
@@ -230,6 +231,17 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     const here = await deps.here();
     return here && here.pass.roomId === room ? { at: lastRoomAt(), from: deps.me(), ...here } : null;
   };
+  /** The home was not told of this note, and it is still this computer's newest. */
+  const due = (note: LastRoomNote): boolean => room !== '' && note.at > atHome && note.at >= lastRoomAt();
+  /** This computer's own note goes to the home, which can take long to answer:
+   *  they may have walked on by then, into the home itself even, where the next
+   *  note is written at once. This one must not take its place. */
+  const tellHome = async (note: LastRoomNote): Promise<void> => {
+    const write = due(note) && (await deps.placeAtHome(note));
+    if (!write || !due(note)) return;
+    write();
+    atHome = note.at;
+  };
   /** The newest note goes to the DHT, and this computer's own to the home. */
   const tell = async (): Promise<void> => {
     if (!otherComputers(deps.pub())) return;
@@ -244,10 +256,7 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     stayed();
     const mine = await own();
     const newest = newestNote([mine, otherComputers(deps.pub())?.note]);
-    const toHome = async (): Promise<void> => {
-      if (mine && mine.at > atHome && (await deps.leaveAtHome(mine))) atHome = Math.max(atHome, mine.at);
-    };
-    const left = await Promise.allSettled([newest && deps.writeDht(newest), toHome()]);
+    const left = await Promise.allSettled([newest && deps.writeDht(newest), mine && tellHome(mine)]);
     for (const one of left) if (one.status === 'rejected') console.warn('The note of the last room was not left:', one.reason);
   };
   const tellSoon = (): void => {

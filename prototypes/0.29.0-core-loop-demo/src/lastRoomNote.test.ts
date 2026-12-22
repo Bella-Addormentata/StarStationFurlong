@@ -15,7 +15,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { HOME_NOTES_MAP, leaveAtHome, newestNote, noteKey, notePass, openFromDht, readAtHome, readNote, sealForDht } = await import('./lastRoomNote');
+const { HOME_NOTES_MAP, newestNote, noteKey, notePass, openFromDht, placeAtHome, readAtHome, readNote, sealForDht } = await import('./lastRoomNote');
 const { hourOf, hoursToRead, momentAfter } = await import('./sealedNotes');
 const { getIdentityPub, identitySecret, importRecoveryKey, verifyIdentity } = await import('./keypair');
 type LastRoomNote = import('./lastRoomNote').LastRoomNote;
@@ -160,6 +160,15 @@ describe('on the DHT', () => {
 describe('in the home', () => {
   const HOME = 'home-1';
   const left = (doc: Y.Doc): Map<string, unknown> => new Map(doc.getMap(HOME_NOTES_MAP).entries());
+  const leaveAtHome = async (...it: Parameters<typeof placeAtHome>): Promise<void> => (await placeAtHome(...it))?.();
+
+  it('is sealed first, and then written in one step', async () => {
+    const doc = new Y.Doc();
+    const write = await placeAtHome(doc, HOME, note(), NOW);
+    expect(left(doc).size).toBe(0);
+    write?.();
+    expect(left(doc).size).toBe(1);
+  });
 
   it('has one of each computer, the newest in its place', async () => {
     const doc = new Y.Doc();
