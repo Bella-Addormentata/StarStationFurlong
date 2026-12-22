@@ -30,6 +30,7 @@ import { laborMsFor, readLabor, workedMs, type Labor, type LaborJob, type LaborR
 import type { DoorWall } from './doorLayoutDoc';
 import type { DoorPairing } from './doorsDoc';
 import type { RoomDims } from './floorPlanDoc';
+import { SURFACES } from './hullSection';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
 
@@ -258,12 +259,22 @@ export interface LengthBuild extends JobRecord {
   to: RoomDims;
 }
 
-/** Fuel tanks put on the outside of the room's own module, or taken off. */
-export interface TankBuild extends JobRecord {
-  kind: 'tanks' | 'tanksOff';
+/** Fuel tanks put on the outside of the room's own module… */
+export interface TanksUp extends JobRecord {
+  kind: 'tanks';
   /** One to a side. */
   tanks: HullTank[];
 }
+
+/** …or taken off it. */
+export interface TanksOff extends JobRecord {
+  kind: 'tanksOff';
+  /** One to a side, each with the job that put it there: by the end another
+   *  player's game may have one there that nobody asked to be taken off. */
+  tanks: Array<HullTank & { job: string }>;
+}
+
+export type TankBuild = TanksUp | TanksOff;
 
 /** The jobs that hold doors of the room while they are on (holdText). */
 export type HoldingBuild = DoorBuild | LengthBuild;
@@ -271,15 +282,22 @@ export type HoldingBuild = DoorBuild | LengthBuild;
 /** An open job of the construction robots, as the room doc keeps it. */
 export type ModuleBuildRecord = HoldingBuild | TankBuild;
 
-/** What a job's records are filed under. A module is built once, and its room
- *  id is new; the other jobs can come round again. */
-export function jobIdOf(b: Pick<ModuleBuildRecord, 'kind' | 'roomId' | 'startedAt'>): string {
-  return b.kind === 'new' ? b.roomId : `${b.roomId}@${b.startedAt}`;
-}
-
 export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
 export const atEnd = (b: ModuleBuildRecord): b is LengthBuild => b.kind === 'longer' || b.kind === 'shorter';
 export const onHull = (b: ModuleBuildRecord): b is TankBuild => b.kind === 'tanks' || b.kind === 'tanksOff';
+
+/** What a job is at, as its records name it: a module, and for tanks the
+ *  numbers of the sides they are on. Two players who are out of touch may each
+ *  begin one in the same millisecond, and what is at different sides is two. */
+export function siteOf(b: ModuleBuildRecord): string {
+  return onHull(b) ? `${b.roomId}#${b.tanks.map(({ side }) => SURFACES.indexOf(side)).sort().join('')}` : b.roomId;
+}
+
+/** What a job's records are filed under. A module is built once, and its room
+ *  id is new; the other jobs can come round again. */
+export function jobIdOf(b: ModuleBuildRecord): string {
+  return b.kind === 'new' ? b.roomId : `${siteOf(b)}@${b.startedAt}`;
+}
 
 /** What holds a door while a job is on: said to whoever would use it. */
 export function holdText(kind: HoldingBuild['kind']): string {
@@ -341,7 +359,7 @@ export function byAge(a: ModuleBuildRecord, b: ModuleBuildRecord): number {
 
 /** The robots' part of a build's first `hours`, as labor.ts counts it. */
 export function laborJob(b: ModuleBuildRecord, hours: number): LaborJob {
-  return { roomId: b.roomId, startedAt: b.startedAt, laborHours: Math.max(0, hours - (b.waived ?? 0)) };
+  return { roomId: siteOf(b), startedAt: b.startedAt, laborHours: Math.max(0, hours - (b.waived ?? 0)) };
 }
 
 /** Where some labor gets a build. */

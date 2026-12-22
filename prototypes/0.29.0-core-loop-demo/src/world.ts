@@ -6720,7 +6720,7 @@ export class World {
     for (const [id, { kind, name, roomId, tanks: at }] of this.tanksKnown) {
       if (tanks.has(id) || roomId !== World.activeRoomId()) continue;
       if (there.some(({ job }) => job === id)) say(`✅ ${name}: built, and open for fuel.`);
-      else if (kind === "tanksOff" && !at.some(({ side }) => there.some((t) => t.side === side))) say(`✅ ${name}: off the hull. What they were built of is in this room.`);
+      else if (kind === "tanksOff" && !at.some((t) => there.some(({ side, job }) => side === t.side && job === t.job))) say(`✅ ${name}: off the hull. What they were built of is in this room.`);
     }
     this.tanksKnown = tanks;
     // ↔️ Said until it is heard: a room of a new size has its robots quiet.

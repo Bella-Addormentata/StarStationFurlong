@@ -124,6 +124,9 @@ export function putTankIn(doc: Y.Doc, tank: MountedTank): void {
   doc.getMap('exterior').set(tankKey(tank.side), withMeasure(doc, tank));
 }
 
-export function dropTankIn(doc: Y.Doc, side: HullSurface): void {
-  doc.getMap('exterior').delete(tankKey(side));
+/** Take this tank off its side, and no other one that is there by now. */
+export function dropTankIn(doc: Y.Doc, { side, job }: Pick<MountedTank, 'side' | 'job'>): void {
+  const map = doc.getMap('exterior');
+  const kept = map.get(tankKey(side));
+  if (isMountedTank(kept) && kept.job === job) map.delete(tankKey(side));
 }

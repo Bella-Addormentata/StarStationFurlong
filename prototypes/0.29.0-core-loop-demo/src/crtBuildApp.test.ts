@@ -71,7 +71,7 @@ describe('BUILD on the computer desk', () => {
       have: noMaterials(), reach: reachOf(steps, noMaterials()),
     };
     const [row] = rowsHere({ builds: [outside] }, names);
-    expect(row).toMatchObject({ job: 'hub@9', kind: 'tanks', name: 'BUILDING 2 fuel tanks', where: 'OUTSIDE THIS MODULE', percent: 0, stalled: true });
+    expect(row).toMatchObject({ job: 'hub#26@9', kind: 'tanks', name: 'BUILDING 2 fuel tanks', where: 'OUTSIDE THIS MODULE', percent: 0, stalled: true });
     expect(row.materials).toHaveLength(4);
     const told: BuildNews = { ...news('docks', '1 fuel tank', ''), kind: 'tanks', doorId: undefined, steps: [1, 4, 2, 0.5], done: 0, crew: 0 };
     const elsewhere = rowsElsewhere({

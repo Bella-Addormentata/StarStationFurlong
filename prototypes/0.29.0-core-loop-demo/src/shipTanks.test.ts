@@ -1,7 +1,7 @@
 /** ⛽ What a module's fuel tanks hold, the small ones and those round its hull. */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { bindExteriorDoc, dropTankIn, putTankIn } from './exteriorDoc';
+import { bindExteriorDoc, dropTankIn, putTankIn, readHullTanks } from './exteriorDoc';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import type { HullTank } from './hullTank';
 import { noMaterials } from './moduleBuild';
@@ -43,7 +43,7 @@ describe("a module's fuel tanks", () => {
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([false, 0]);
     mount(THIN);
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 2400]);
-    dropTankIn(doc, 'roof-neg');
+    dropTankIn(doc, readHullTanks()[0]);
     fit('fuel-tank');
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 100]);
   });

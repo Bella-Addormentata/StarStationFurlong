@@ -30,6 +30,7 @@ const MAX_ID = 128;
 /** A job as far as labor goes: a module's (or part of it), and when it was
  *  begun, so a later job on the same module counts none of this one's. */
 export interface LaborJob {
+  /** The module's room id, and which part of it (moduleBuild.ts siteOf). */
   roomId: string;
   startedAt: number;
   laborHours: number;
@@ -63,7 +64,7 @@ export function laborMsFor(hours: number): number {
   return realMsFor(hours * 3600);
 }
 
-const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= MAX_ID;
+const isId = (v: unknown, max = MAX_ID): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /** Shape guard for a robot's record (peer writes). A robot can't have worked
@@ -71,7 +72,7 @@ const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 export function isLabor(v: unknown): v is Labor {
   if (typeof v !== 'object' || v === null) return false;
   const w = v as Partial<Labor>;
-  return isId(w.roomId) && isId(w.dockId)
+  return isId(w.roomId, 2 * MAX_ID) && isId(w.dockId)
     && isTime(w.startedAt) && isTime(w.ms) && isTime(w.asOf)
     && w.ms <= w.asOf - w.startedAt
     && typeof w.working === 'boolean';

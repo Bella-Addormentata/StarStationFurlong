@@ -64,7 +64,7 @@ export const TANK_SECTION_HTML = `
           .docking-tank { cursor:pointer; outline:none; }
           .docking-tank:focus-visible circle { stroke:#fff; stroke-width:3; }
         </style>
-        <details id="docking-tanks" style="display:none; border-top:1px solid rgba(212,168,75,0.14); padding-top:8px;">
+        <details id="docking-tanks" name="docking-module" style="display:none; border-top:1px solid rgba(212,168,75,0.14); padding-top:8px;">
           <summary style="cursor:pointer; color:rgba(212,168,75,0.6); font-size:10px; letter-spacing:1px; user-select:none;">🛢️ FUEL TANKS OUTSIDE <span id="docking-tanks-there" style="letter-spacing:0; color:${FAINT};"></span></summary>
           <div style="display:flex; flex-direction:column; gap:7px; margin-top:8px; font-size:9.5px; line-height:1.4; color:rgba(212,168,75,0.7);">
             <svg viewBox="${-WIDE} ${-HIGH} ${2 * WIDE} ${2 * HIGH}" style="width:100%; border-radius:8px; background:rgba(0,0,0,0.28); touch-action:manipulation; user-select:none;">

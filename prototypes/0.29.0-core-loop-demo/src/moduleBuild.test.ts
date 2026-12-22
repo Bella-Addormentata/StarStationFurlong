@@ -327,6 +327,23 @@ describe('a room building modules', () => {
     expect(first(7).progress).toMatchObject({ step: 3, part: 0.5 });
     skipBuildStep(undefined, at(7));
     expect(first(7).state).toBe('built');
+    // What v0.57.0 waved through it kept in the job itself.
+    cancelModuleBuild('module-a', at(8));
+    doc.getMap('moduleBuild').set('build:module-b', record({ ...casino, startedAt: at(8), waived: 12 }));
+    expect(read(8).builds.map((b) => b.progress.step)).toEqual([1]);
+    skipBuildStep(undefined, at(8));
+    expect(read(8).builds.map((b) => b.progress.step)).toEqual([2]);
+  });
+
+  it('leaves alone what goes with a job that it can not read, a newer one', () => {
+    const map = doc.getMap('moduleBuild');
+    map.set('build:home@5', { ...longer({ startedAt: 5 }), kind: 'wider' });
+    map.set('labor:["home","dock-1",5,1]', { roomId: 'home', dockId: 'dock-1', startedAt: 5, ms: 0, asOf: at(0), working: true });
+    map.set('waived:home@5', 3);
+    expect(tendModuleBuilds(at(1))).toBe(false);
+    map.delete('build:home@5');
+    expect(tendModuleBuilds(at(1))).toBe(true);
+    expect([...map.keys()]).toEqual([]);
   });
 
   it('merges what two players do at once', () => {

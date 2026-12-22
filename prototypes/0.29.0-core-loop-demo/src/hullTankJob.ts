@@ -142,15 +142,9 @@ export function startTanksOff(roomId: string, sides: readonly HullSurface[]): st
   if (there.length === 0) return 'there is no tank there';
   return startModuleBuild({
     kind: 'tanksOff', roomId, name: tankCount(there.length), dims: readRoomDims(),
-    tanks: there.map(({ side, across, long, along }) => ({ side, across, long, along })),
+    tanks: there.map(({ side, across, long, along, job }) => ({ side, across, long, along, job })),
     steps: tanksOffSteps(there), back: there.map(({ took }) => took).reduce(addMaterialsTo),
   });
-}
-
-/** Is there still something for the job to do: a tank to take off? */
-export function tanksStillThere({ kind, tanks }: TankBuild): boolean {
-  const there = readHullTanks();
-  return kind === 'tanks' || tanks.some(({ side }) => there.some((t) => t.side === side));
 }
 
 /** The robots are done: the tanks are the module's, or gone. Why that can't be

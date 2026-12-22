@@ -157,7 +157,7 @@ import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } fro
 import { LENGTH_SECTION_HTML, LengthSection, type LengthPick } from "./moduleLengthSection";
 import { readHullTanks } from "./exteriorDoc";
 import { TANK_GAP, tankLine, thickestOn, viewedFrom } from "./hullTank";
-import { endTankJob, tankInWay, tanksStillThere, wallHasTank } from "./hullTankJob";
+import { endTankJob, tankInWay, wallHasTank } from "./hullTankJob";
 import { TANK_SECTION_HTML, TankSection, type TankPicks } from "./hullTankSection";
 import { acrossOf, buildSteps, lengthOf, metresLonger, newModuleDims } from "./moduleSize";
 import { onSizePress, paintSize, sizeControl } from "./sizeControl";
@@ -690,19 +690,19 @@ export class DoorDockingPortSystem {
    * a green slab on the chosen wall at the chosen lateral. Uses the SAME pose
    * math the real projection uses, so what you see is what the station gets.
    * Removed when the pane closes or the door pairs (the real module replaces
-   * the hypothesis). ↔️ Another length picked for this module goes before it,
-   * and 🛢️ so does its outside while the fuel tanks there are looked at.
+   * the hypothesis). 🛢️ This module's outside goes before it while the fuel
+   * tanks there are looked at, and ↔️ so does another length picked for it.
    */
   private updateProvisionGhost(doorId: string): void {
     this.removeProvisionGhost();
-    const own = this.ownLength.picked();
-    if (own) {
-      this.showHypothesis(this.lengthGhost(own), this.viewOf(atItsLongest(own)));
-      return;
-    }
     const tanks = this.ownTanks.picked();
     if (tanks) {
       this.showHypothesis(this.tankGhosts(tanks), this.viewOfOutside(), this.seeThroughHull());
+      return;
+    }
+    const own = this.ownLength.picked();
+    if (own) {
+      this.showHypothesis(this.lengthGhost(own), this.viewOf(atItsLongest(own)));
       return;
     }
     const state = this.doorState.get(doorId);
@@ -3186,7 +3186,6 @@ export class DoorDockingPortSystem {
     }
     const own = lengthBuild()?.record;
     if (own && !stillThatSize(own)) cancelModuleBuild(jobIdOf(own));
-    for (const { record } of tankBuilds()) if (!tanksStillThere(record)) cancelModuleBuild(jobIdOf(record));
     for (const job of builtModules()) {
       const blocker = this.endBuild(job);
       if (blocker) this.endBlockers.set(jobIdOf(job), blocker);

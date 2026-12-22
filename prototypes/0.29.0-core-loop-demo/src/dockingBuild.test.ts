@@ -505,6 +505,17 @@ describe('the fuel tanks on its outside', () => {
     expect(tankBuilds()).toEqual([]);
   });
 
+  it('are what the view shows while they are looked at, and another length picked is after that', () => {
+    vi.spyOn(docking['ownLength'], 'picked').mockReturnValue({ dims: DEFAULT_DIMS, end: 'y+', to: { cols: 2, rows: 3 } });
+    const looked = vi.spyOn(docking['ownTanks'], 'picked').mockReturnValue({ up: [{ side: 'ridge', ...FAT, along: 0 }], off: [] });
+    docking['seeThroughHull'] = docking['faintShell']; // no canvas to paint it on
+    docking['updateProvisionGhost']('east');
+    expect(docking['provisionGhost']!.name).toBe('tank-ghosts');
+    looked.mockReturnValue(null);
+    docking['updateProvisionGhost']('east');
+    expect(docking['provisionGhost']!.name).toBe('length-ghost');
+  });
+
   it('leave no room for a module or an engine where they lie', () => {
     writeRoomDims(2, 5);
     setDoorRecords(new Map([['east', { wall: 'x+', lateral: 9 }]]));
