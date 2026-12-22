@@ -167,10 +167,9 @@ export function gateRows(o: GateReads): GateRow[] {
         // Its end of a dock this ship has let go of holds nobody.
         taken: rec?.paired === true && partner !== o.ship,
       });
-      // The door's place as the list has it (the atlas posed it), else as
-      // the room does.
-      const wall = known?.farWall ?? port.wall;
-      const lateral = known?.farWall !== undefined ? known.farLateral : port.lateral;
+      // The door's place as its room has it now, else as the list last did.
+      const wall = port.wall ?? known?.farWall;
+      const lateral = port.wall !== undefined ? port.lateral : known?.farLateral;
       rows.push({
         key: gateKey(roomId, port.doorId),
         roomId,

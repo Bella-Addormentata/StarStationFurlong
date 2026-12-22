@@ -1237,7 +1237,14 @@ export function dockAtGate(
     const port = readDoor(plan.doorId);
     if (outcome.kind === 'none' && before && before.paired !== true && before.dock
       && port && port.paired !== true && sameRoom(port.retiredAddress, plan.address)) {
-      writeDoorTombstone(plan.doorId, before.retiredAddress, before.dock);
+      // Only what this DOCK left on the port gives way: the berth it was
+      // pointed at (another pilot may have pointed it elsewhere since), or
+      // none, where DOCK found the gate gone for good.
+      const asked = (plan.retarget ?? before.dock).undockedAt;
+      if (port.dock ? port.dock.undockedAt === asked && port.dock.farDoor === berth.farDoor
+        : docking.ports().some((p) => p.doorId === plan.doorId)) {
+        writeDoorTombstone(plan.doorId, before.retiredAddress, before.dock);
+      }
     }
     opts.onSettled?.(outcome);
   };

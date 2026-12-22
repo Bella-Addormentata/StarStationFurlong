@@ -106,7 +106,8 @@ function gone(doc: Y.Doc): boolean {
 }
 
 /** The asks a room holds, of one gate or of all: the ones still to answer
- *  first, then the newest. Ended ones are left out. */
+ *  first, then the ships cleared to dock, then the ones turned down, the
+ *  newest first in each. Ended ones are left out. */
 export function readAsksIn(doc: Y.Doc, now: number = Date.now(), doorId?: string): DockAsk[] {
   if (gone(doc)) return [];
   const out: DockAsk[] = [];
@@ -116,9 +117,9 @@ export function readAsksIn(doc: Y.Doc, now: number = Date.now(), doorId?: string
     const ask = readRecord(key, v, now);
     if (ask && (doorId === undefined || ask.doorId === doorId) && now < askEndsAt(ask)) out.push(ask);
   }
-  const waits = (a: DockAsk) => (a.answer === undefined ? 0 : 1);
+  const place = (a: DockAsk) => (a.answer === undefined ? 0 : a.answer === 'cleared' ? 1 : 2);
   return out
-    .sort((a, b) => waits(a) - waits(b) || (b.answeredAt ?? b.at) - (a.answeredAt ?? a.at) || (a.ship < b.ship ? -1 : 1))
+    .sort((a, b) => place(a) - place(b) || (b.answeredAt ?? b.at) - (a.answeredAt ?? a.at) || (a.ship < b.ship ? -1 : 1))
     .slice(0, MAX_ASKS);
 }
 

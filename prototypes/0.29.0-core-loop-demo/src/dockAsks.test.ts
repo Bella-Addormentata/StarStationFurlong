@@ -162,6 +162,21 @@ describe('a room that writes what it likes', () => {
     expect(list.every((a) => a.answer === undefined)).toBe(true);
   });
 
+  it('lists a ship cleared to dock before the ones turned down since', () => {
+    const doc = new Y.Doc();
+    askForGate(doc, who({ ship: 'cleared' }), NOW);
+    answerAskIn(doc, 'south', 'cleared', 'cleared', NOW);
+    for (let i = 0; i < MAX_ASKS; i++) {
+      askForGate(doc, who({ ship: `no${i}` }), NOW + i);
+      answerAskIn(doc, 'south', `no${i}`, 'refused', NOW + 100 + i);
+    }
+    const list = readAsksIn(doc, NOW + 1_000);
+    expect(list).toHaveLength(MAX_ASKS);
+    expect(list[0].ship).toBe('cleared');
+    // …so its owner can still take the clearance back.
+    expect(askRows(list, NOW + 1_000).map((r) => [r.ask.ship, r.acts])).toEqual([['cleared', ['revoke']]]);
+  });
+
   it('cannot hide one ship\'s clearance behind a flood of others', () => {
     const doc = new Y.Doc();
     doc.transact(() => {

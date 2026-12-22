@@ -1895,6 +1895,46 @@ describe('arrival gates', () => {
         expect(shipPlaceId(readFlightRecord())).toBe('furlong-station');
       });
 
+      it('turned away, leaves alone a port another pilot pointed at another gate meanwhile', async () => {
+        beside();
+        const base = gatedDocking(['west']);
+        const theirs = { farDoor: 'east', farWall: 'x+' as const, undockedAt: Date.now() + 5_000 };
+        const s = settled();
+        dockAtGate({
+          ...base,
+          dock: async (doorId: string) => {
+            writeDoorTombstone(doorId, SEED_GATE_ROOM, theirs);
+            return { ok: false, reason: 'changed' } as const;
+          },
+        }, 'furlong-station', gate(2, 'west'), { onSettled: s.onSettled });
+        expect(await s.promise).toMatchObject({ kind: 'none' });
+        const north = classifyDockPort(readDoor('north'));
+        expect(north.kind === 'undocked' && [north.address, north.memory]).toEqual([SEED_GATE_ROOM, theirs]);
+      });
+
+      it('turned away from a gate gone for good, remembers its last berth, unless the port is gone as well', async () => {
+        for (const ports of [undefined, () => []]) {
+          beside();
+          const before = readDoor('north');
+          const base = gatedDocking(['west']);
+          let asked = false;
+          const s = settled();
+          dockAtGate({
+            ...base,
+            ports: () => (asked && ports ? ports() : base.ports()),
+            // DOCK drops the memory of a berth that was removed.
+            dock: async (doorId: string) => {
+              asked = true;
+              writeDoorTombstone(doorId, SEED_GATE_ROOM);
+              return { ok: false, reason: 'gone' } as const;
+            },
+          }, 'furlong-station', gate(2, 'west'), { onSettled: s.onSettled });
+          expect(await s.promise).toMatchObject({ kind: 'none' });
+          if (ports) expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+          else expect(readDoor('north')).toEqual(before);
+        }
+      });
+
       it('is for a ship at rest there alone', () => {
         const docking = gatedDocking([]);
         beside('high-orbit');

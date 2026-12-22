@@ -150,6 +150,25 @@ describe('the gates by their own room, on the line', () => {
     expect(gateRows(live(doc))[1].berth).toEqual({ address: seed('hub'), farDoor: 'west', farWall: 'x+', farLateral: 2, gate: 2 });
   });
 
+  it('stand where their room has them now, and where the list had them if the room does not say', () => {
+    const listed = { address: seed('hub'), farDoor: 'east', farWall: 'y+' as const, farLateral: 1, gate: 1 };
+    const place = (doc: Y.Doc) => {
+      const berth = gateRows(live(doc, { station: { berths: [listed] } }))[0].berth;
+      return [berth?.farWall, berth?.farLateral];
+    };
+    const doc = gateRoom({ east: { gate: 1 } });
+    expect(place(doc)).toEqual(['x+', 2]);
+    doc.getMap('doorLayout').set('east', { id: 'east', wall: 'south', lateral: -3.4, placed: true });
+    expect(place(doc)).toEqual(['y+', -3]);
+    // A record from before doors were placed one by one, or one with a slide
+    // left over from then, is not where the door stands.
+    doc.getMap('doorLayout').set('east', { id: 'east', wall: 'x+', lateral: 0 });
+    expect(place(doc)).toEqual(['y+', 1]);
+    doc.getMap('doorLayout').set('east', { id: 'east', wall: 'x+', lateral: 2, placed: true });
+    doc.getMap('floorPlan').set('door:east', { delta: 1 });
+    expect(place(doc)).toEqual(['y+', 1]);
+  });
+
   it('are taken by another ship, by name when this game knows it', () => {
     const doc = gateRoom({ east: { gate: 1 }, west: { gate: 2 } });
     docked(doc, 'east', 'module-other');

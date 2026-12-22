@@ -9,7 +9,9 @@
  * `want` names the rooms to look at and hangs up on every other. An ask the
  * station has not answered yet keeps its room on the line for WAIT_MS after
  * the app closes, so the answer is told while the pilot walks about the ship
- * (`onAnswer`). Joining another room hangs up on everything (`close`).
+ * (`onAnswer`). Leaving the ship hangs up on everything (`close`), and
+ * nobody is called again until the next room is joined (`wake`): the app may
+ * still be up while the player is on their way.
  */
 
 import * as Y from 'yjs';
@@ -56,7 +58,10 @@ export interface GateLink {
   /** Call the rooms that did not answer again, now. */
   retry(): void;
   subscribe(listener: () => void): () => void;
+  /** Hang up on everything, and call nobody until `wake`. */
   close(): void;
+  /** A room is joined: its ship may look at gates again. */
+  wake(): void;
 }
 
 interface Line {
@@ -69,6 +74,8 @@ interface Line {
   wanted: boolean;
   /** The gates here this ship asked for that have not answered yet. */
   waiting: Set<string>;
+  /** Writes the room's node has not acknowledged yet. */
+  writing: number;
   closed: boolean;
 }
 
@@ -76,6 +83,8 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
   const lines = new Map<string, Line>();
   const listeners = new Set<() => void>();
   const now = deps.now ?? (() => Date.now());
+  /** Between two rooms: nobody is called. */
+  let asleep = false;
 
   const notify = (): void => {
     for (const l of [...listeners]) {
@@ -89,13 +98,14 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     if (line.retry) clearTimeout(line.retry);
     if (line.hangUp) clearTimeout(line.hangUp);
     line.unwatch?.();
-    line.session?.close();
+    if (line.writing === 0) line.session?.close();
     if (lines.get(line.room.roomId) === line) lines.delete(line.room.roomId);
   };
 
-  /** Let go of a room nobody looks at, unless an ask there still waits. */
+  /** Let go of a room nobody looks at, unless an ask there still waits, or a
+   *  write to it (an ask taken back, say) is still on its way. */
   const settle = (line: Line): void => {
-    if (line.wanted || line.closed) return;
+    if (line.wanted || line.closed || line.writing > 0) return;
     if (line.waiting.size === 0) {
       drop(line);
       return;
@@ -168,8 +178,13 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     });
   };
 
+  const hangUpAll = (): void => {
+    for (const line of [...lines.values()]) drop(line);
+  };
+
   return {
     want(rooms) {
+      if (asleep) return;
       const next = new Map(rooms.filter((r) => r.roomId && r.address).slice(0, MAX_GATE_ROOMS).map((r) => [r.roomId, r]));
       for (const line of [...lines.values()]) {
         line.wanted = next.has(line.room.roomId);
@@ -182,7 +197,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       for (const [roomId, room] of next) {
         if (lines.has(roomId)) continue;
         const line: Line = {
-          room, state: 'opening', session: null, unwatch: null, retry: null, hangUp: null, wanted: true, waiting: new Set(), closed: false,
+          room, state: 'opening', session: null, unwatch: null, retry: null, hangUp: null, wanted: true, waiting: new Set(), writing: 0, closed: false,
         };
         lines.set(roomId, line);
         call(line);
@@ -194,11 +209,19 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       return session && !session.closed ? session.doc : null;
     },
     async write(roomId, change) {
-      const session = lines.get(roomId)?.session;
-      if (!session || session.closed) return false;
+      const line = lines.get(roomId);
+      const session = line?.session;
+      if (!line || !session || session.closed) return false;
       const since = Y.encodeStateVector(session.doc);
-      if (!change(session.doc)) return false;
-      return session.confirm(since, ACK_MS);
+      line.writing += 1;
+      try {
+        return change(session.doc) && await session.confirm(since, ACK_MS);
+      } finally {
+        line.writing -= 1;
+        // Hung up on meanwhile: its session waited for this write alone.
+        if (!line.closed) settle(line);
+        else if (line.writing === 0) line.session?.close();
+      }
     },
     retry() {
       for (const line of lines.values()) if (line.state === 'failed') call(line);
@@ -209,8 +232,13 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       return () => { listeners.delete(listener); };
     },
     close() {
-      for (const line of [...lines.values()]) drop(line);
+      asleep = true;
+      hangUpAll();
       notify();
+    },
+    wake() {
+      hangUpAll();
+      asleep = false;
     },
   };
 }

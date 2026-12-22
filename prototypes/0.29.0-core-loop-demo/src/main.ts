@@ -3832,7 +3832,7 @@ async function joinRoomAtEpoch(
   routeKeeper.reset();
   // 🚏🤖 …and the gate keeper hangs up on the last room's ferries.
   gateKeeper.reset();
-  gateLink.close(); // 📡 …and the last ship's flight computer on its gates
+  gateLink.wake(); // 📡 …and the flight computer of this one may look at gates
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {

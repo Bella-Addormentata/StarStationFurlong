@@ -32,6 +32,8 @@ function rooms() {
   /** Cut each session's link, in the order they were opened. */
   const cuts: Array<() => void> = [];
   let acks = true;
+  /** Each session waits this long for its node's word on a write. */
+  let ackMs = 0;
   const open = async (address: string): Promise<RoomSession | null> => {
     const roomId = address.replace('pass-to-', '');
     calls.push(roomId);
@@ -41,7 +43,10 @@ function rooms() {
       doc: docFor(roomId),
       hungUp: false,
       get closed() { return this.hungUp; },
-      confirm: async () => acks,
+      confirm: async () => {
+        if (ackMs) await new Promise((r) => setTimeout(r, ackMs));
+        return acks && !s.hungUp;
+      },
       close() { this.hungUp = true; },
       lost: new Promise<void>((resolve) => { cuts.push(resolve); }),
     };
@@ -51,6 +56,7 @@ function rooms() {
   return {
     docFor, calls, sessions, down, cuts, open,
     set acks(v: boolean) { acks = v; },
+    set ackMs(v: number) { ackMs = v; },
     onLine: () => sessions.filter((s) => !s.hungUp).map((s) => s.roomId),
   };
 }
@@ -181,6 +187,24 @@ describe('a write to a room on the line', () => {
     far.acks = false;
     expect(await link.write('hub', () => true)).toBe(false);
   });
+
+  it('is let through before its room is hung up on: an ask taken back as the app closes, or the player leaves', async () => {
+    for (const leave of [() => link.want([]), () => link.close()]) {
+      link.want([room('hub')]);
+      await settle();
+      expect(await link.write('hub', (doc) => askForGate(doc, ask))).toBe(true);
+      far.ackMs = 2_000;
+      const sent = link.write('hub', (doc) => { dropAskIn(doc, 'east', SHIP); return true; });
+      leave();
+      expect(far.onLine()).toEqual(['hub']);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await sent).toBe(true);
+      expect(far.onLine()).toEqual([]);
+      expect(link.state('hub')).toBeNull();
+      far.ackMs = 0;
+      link.wake();
+    }
+  });
 });
 
 describe('an ask that waits for its answer', () => {
@@ -260,6 +284,23 @@ describe('an ask that waits for its answer', () => {
     expect(answers).toEqual([]);
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(far.calls).toHaveLength(2);
+  });
+
+  it('nor is anyone called from an app still up on the way, until the next room is joined', async () => {
+    const off = link.subscribe(() => link.want([room('hub')]));
+    link.want([room('hub')]);
+    await settle();
+    expect(far.calls).toEqual(['hub']);
+    link.close();
+    link.want([room('annex')]);
+    await settle();
+    expect(far.calls).toEqual(['hub']);
+    expect(link.state('hub')).toBeNull();
+    off();
+    link.wake();
+    link.want([room('annex')]);
+    await settle();
+    expect(far.onLine()).toEqual(['annex']);
   });
 });
 

@@ -24,7 +24,7 @@
  */
 
 import * as Y from 'yjs';
-import { LEGACY_ID_WALL, doorExistsIn, hasDoorLayout, isDoorLayoutRecord, normalizeWall, type DoorWall } from './doorLayoutDoc';
+import { LEGACY_ID_WALL, doorExistsIn, hasDoorLayout, doorPlaceIn, isDoorLayoutRecord, type DoorWall } from './doorLayoutDoc';
 import { clearedIn } from './dockAsks';
 
 export type PassageMode = 'public' | 'owner';
@@ -412,7 +412,7 @@ export function gatesInUseIn(doc: Y.Doc): GatesInUse {
 export interface DockPortAt {
   doorId: string;
   gate?: number;
-  /** Its door's place on its wall, as the room's layout has it. */
+  /** Its door's place, where the room's layout says it (doorPlaceIn). */
   wall?: DoorWall;
   lateral?: number;
 }
@@ -421,17 +421,12 @@ export interface DockPortAt {
  *  ship sees of a station's room it has on the line (gateLink.ts). */
 export function dockPortsIn(doc: Y.Doc): DockPortAt[] {
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return [];
-  const layout = doc.getMap('doorLayout');
   return scanPorts(doc, doc.getMap('doorPolicy')).ports
-    .map(([doorId, p]) => {
-      const rec = layout.get(doorId);
-      const wall = isDoorLayoutRecord(rec) ? normalizeWall(rec.wall) : undefined;
-      return {
-        doorId,
-        ...(p.gate !== undefined ? { gate: p.gate } : {}),
-        ...(wall && isDoorLayoutRecord(rec) ? { wall, lateral: Math.round(rec.lateral) } : {}),
-      };
-    })
+    .map(([doorId, p]) => ({
+      doorId,
+      ...(p.gate !== undefined ? { gate: p.gate } : {}),
+      ...doorPlaceIn(doc, doorId),
+    }))
     .sort((a, b) => (a.gate ?? MAX_GATE + 1) - (b.gate ?? MAX_GATE + 1) || (a.doorId < b.doorId ? -1 : 1));
 }
 

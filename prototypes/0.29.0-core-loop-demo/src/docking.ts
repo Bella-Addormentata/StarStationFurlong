@@ -3245,14 +3245,16 @@ export class DoorDockingPortSystem {
     const name = this.partnerLabel(port.roomId);
     const { farDoor, farWall, farLateral } = port.memory;
     // The same near-side gates INITIATE applies: the far door must not be
-    // known to be taken, and the module must not land on another. 🚏 Keeper
-    // mode asks the station instead of the local atlas.
-    if (!keeper) {
-      const taken = this.farDoorTakenBy(port.roomId, farDoor, farWall, farLateral);
-      if (taken && !(taken.roomId === roomId && taken.doorId === doorId)) {
-        this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL.occupied, tone: "bad" });
-        return { ok: false, reason: "occupied" };
-      }
+    // known to be taken, and the module must not land on another. The atlas
+    // may hold a berth taken long after it is free, so it has no say where
+    // the station itself answers (below); 🚏 in keeper mode it never has.
+    const listedTaken = (): boolean => {
+      const taken = keeper ? null : this.farDoorTakenBy(port.roomId, farDoor, farWall, farLateral);
+      return !!taken && !(taken.roomId === roomId && taken.doorId === doorId);
+    };
+    if (!(this.farDockWriter && farDoor) && listedTaken()) {
+      this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL.occupied, tone: "bad" });
+      return { ok: false, reason: "occupied" };
     }
     if (roomId) {
       const dims = readAtlas()[port.roomId]?.dims;
@@ -3438,12 +3440,17 @@ export class DoorDockingPortSystem {
       }
     }
     // ⚓🚦 The far room could not answer, so its gate could not admit us:
-    // dock one-sided only where this client's atlas knows the gate is open
-    // (or knows nothing of it). A gate for granted captains cannot be
-    // checked from here, so it waits for the far room too. Not when the far
-    // room wrote its half before the answer was lost (farGateAdmitted): its
-    // gate let us in, and this side must match the half that may stand.
-    const knownAccess = !farGateAdmitted(far) && farDoor ? readAtlas()[port.roomId]?.gateAccess?.[farDoor] : undefined;
+    // dock one-sided only where this client's atlas knows the gate is free
+    // and open (or knows nothing of it). A gate for granted captains cannot
+    // be checked from here, so it waits for the far room too. Not when the
+    // far room wrote its half before the answer was lost (farGateAdmitted):
+    // its gate let us in, and this side must match the half that may stand.
+    const answered = farGateAdmitted(far);
+    if (!answered && listedTaken()) {
+      this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL.occupied, tone: "bad" }, roomId);
+      return { ok: false, reason: "occupied" };
+    }
+    const knownAccess = !answered && farDoor ? readAtlas()[port.roomId]?.gateAccess?.[farDoor] : undefined;
     if (knownAccess && !gateAdmits(knownAccess, roomId, false)) {
       this.setDockOp(doorId, { note: FAR_DOCK_REFUSAL["not-allowed"], tone: "bad" }, roomId);
       return { ok: false, reason: "not-allowed", gateAccess: knownAccess.access };
