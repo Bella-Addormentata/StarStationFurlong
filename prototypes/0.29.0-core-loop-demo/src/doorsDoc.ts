@@ -330,6 +330,18 @@ function readDoorsMap(map: Y.Map<unknown>): Map<string, DoorRecord> {
 }
 
 /**
+ * ⚓ Has no door record ever been written in this room? That is a module nobody
+ * has walked into yet. One whose door was undocked and then taken off reads
+ * just as empty (reapOrphanPairings), but its map still knows the key: Yjs
+ * keeps a deleted key's entry, through saving and loading too, in `_map`
+ * alone (boardDoc reads it so as well). Without that, the answer is no.
+ */
+export function doorsNeverWritten(): boolean {
+  if (!docAlive()) return false;
+  return (doorsMap as unknown as { _map?: Map<string, unknown> })._map?.size === 0;
+}
+
+/**
  * 🚚 readAllDoors, or null when the room holds more valid door records than
  * a snapshot keeps (MAX_PAIRINGS), or more keys of any kind than this looks
  * at (MAX_SCANNED_DOOR_KEYS): either snapshot might leave out the very door.

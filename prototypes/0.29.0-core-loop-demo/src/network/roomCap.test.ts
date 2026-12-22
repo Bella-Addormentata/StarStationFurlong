@@ -21,6 +21,7 @@ import {
   nodeSharesCard,
   normalizeContactCard,
   normalizeMemberHint,
+  ownNodeRecord,
   passageReading,
   readNodeCard,
   readShareCard,
@@ -526,6 +527,35 @@ describe('a held pass with another pass\'s routes beside it (withPassRoutes)', (
     expect(withPassRoutes(held, { ...bundled, roomId: 'X' })).toBe(held);
     const once = withPassRoutes(held, bundled);
     expect(withPassRoutes(once, bundled).memberHints).toEqual(once.memberHints);
+  });
+});
+
+describe("a room on this computer's own node, for a dock (ownNodeRecord)", () => {
+  const node = { port: 4443, base64: 'Y2VydA==' };
+  const hint = { irohNodeId: nodeOf('home'), irohRelayUrls: ['https://relay'], irohDirectAddrs: ['192.0.2.7:4000'], nodeCard: signed('home') };
+
+  it('names the room, its key, the node by loopback, and the routes others dial it by', () => {
+    const route = { irohNodeId: nodeOf('home'), irohRelayUrls: ['https://relay'], irohDirectAddrs: ['192.0.2.7:4000'] };
+    expect(ownNodeRecord('home-1', 'a2V5', node, hint)).toEqual({
+      v: 2, roomId: 'home-1', roomKeyB64: 'a2V5', wtUrl: 'https://127.0.0.1:4443', certHashesB64: ['Y2VydA=='],
+      memberHints: [route], ...route,
+    });
+  });
+
+  it("carries no contact card: a ship's door shows the pass to everyone aboard", () => {
+    expect(JSON.stringify(ownNodeRecord('home-1', 'a2V5', node, hint))).not.toContain(signed('home').ck);
+  });
+
+  it('is the same record on every read, and a new one after the node starts again', () => {
+    const read = (at: typeof node) => JSON.stringify(ownNodeRecord('home-1', 'a2V5', at, hint));
+    expect(read(node)).toBe(read({ ...node }));
+    expect(read({ ...node, base64: 'bmV3' })).not.toBe(read(node));
+  });
+
+  it('is a loopback record alone while the node names no routes', () => {
+    expect(ownNodeRecord('home-1', 'a2V5', node, null)).toEqual({
+      v: 2, roomId: 'home-1', roomKeyB64: 'a2V5', wtUrl: 'https://127.0.0.1:4443', certHashesB64: ['Y2VydA=='],
+    });
   });
 });
 
