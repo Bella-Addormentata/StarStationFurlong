@@ -9,8 +9,8 @@
  *  - `off:<roomId>`    since when a new module's build is off, until the
  *    player who started it has had its connection's parts back (docking.ts
  *    settleCalledOff);
- *  - `used:<job>`      what a finished job took out of the materials;
- *  - `back:<job>`      what it put back in;
+ *  - `done:<roomId>#n` what the n-th job to end on a module took out of the
+ *    materials, and what it put back in;
  *  - `stock:<player>`  the materials one player ever put in;
  *  - `labor:[roomId, dockId, game]`  one robot's labor on one job, as that
  *    game last settled it (putLabor; labor.ts has the record).
@@ -35,7 +35,7 @@ import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, anyMaterials, atDoor, billOf, byAge, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, jobIdOf, laborJob, noMaterials,
+  MAX_MATERIAL, addMaterialsTo, atDoor, billOf, byAge, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, jobIdOf, laborJob, noMaterials,
   reachOf, readBuild, shareOut, totalHours, type DoorBuild, type LengthBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
 } from './moduleBuild';
 import { endWallsOf, lengthOf, lengthened } from './moduleSize';
@@ -51,8 +51,9 @@ export const MAX_BUILD_SCAN = 1024;
 
 const buildKey = (job: string) => `build:${job}`;
 const offKey = (roomId: string) => `off:${roomId}`;
-const usedKey = (job: string) => `used:${job}`;
-const backKey = (job: string) => `back:${job}`;
+/** By the module and how many jobs on it came before, never by the job's own
+ *  id: two players who each did it before hearing of the other did one job. */
+const doneKey = (roomId: string, nth: number) => `done:${roomId}#${nth}`;
 /** What every key of a robot's labor on a build begins with. */
 const laborKeys = (roomId: string, dockId: string) => `labor:${JSON.stringify([roomId, dockId]).slice(0, -1)},`;
 
@@ -102,6 +103,18 @@ export function subscribeModuleBuilds(listener: () => void): () => void {
 // ── Reading ──────────────────────────────────────────────────────────────────
 
 const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+
+/** A job that came to its end. */
+interface DoneJob {
+  job: string;
+  used: Materials;
+  back: Materials;
+}
+
+function isDoneJob(v: unknown): v is DoneJob {
+  const d = v as Partial<DoneJob> | null | undefined;
+  return isStr(d?.job, 2 * MAX_ID) && isMaterials(d.used) && isMaterials(d.back);
+}
 
 /** Shape guard for a stored job (peer writes); its connection is bounded
  *  like any door's. Null for anything else. */
@@ -177,11 +190,11 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
       if (b) found.push(b);
     } else if (key.startsWith('off:')) {
       off.push(key.slice(4));
-    } else if (key.startsWith('used:') || key.startsWith('back:')) {
-      if (!isMaterials(value)) continue;
-      finished.add(key.slice(5));
-      if (key.startsWith('used:')) used = addMaterialsTo(used, value);
-      else put = addMaterialsTo(put, value);
+    } else if (key.startsWith('done:')) {
+      if (!isDoneJob(value)) continue;
+      finished.add(value.job);
+      used = addMaterialsTo(used, value.used);
+      put = addMaterialsTo(put, value.back);
     } else if (key.startsWith('stock:')) {
       if (isMaterials(value)) put = addMaterialsTo(put, value);
     } else if (key.startsWith('labor:')) {
@@ -548,10 +561,10 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
   change(now, (map, index) => {
     const b = index.builds.find((x) => jobIdOf(x) === job);
     if (!b) return;
-    const bill = billOf(b.steps);
-    if (anyMaterials(bill)) map.set(usedKey(job), bill);
-    const gives = back ?? b.back;
-    if (gives) map.set(backKey(job), gives);
+    let nth = 0;
+    while (map.has(doneKey(b.roomId, nth))) nth++;
+    const done: DoneJob = { job, used: billOf(b.steps), back: back ?? b.back ?? noMaterials() };
+    map.set(doneKey(b.roomId, nth), done);
     map.delete(buildKey(job));
   });
 }

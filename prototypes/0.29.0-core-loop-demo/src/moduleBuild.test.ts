@@ -440,6 +440,31 @@ describe('a room building modules', () => {
     expect(read(150).stock).toEqual(ringsBill(LONG, SIZE));
   });
 
+  it('counts once what two players each did before hearing of the other', () => {
+    addMaterials(billOf(lengthSteps(SIZE, LONG)), at(0));
+    const far = new Y.Doc();
+    Y.applyUpdate(far, Y.encodeStateAsUpdate(doc));
+    const both = (min: number) => {
+      for (const job of [apart({ startedAt: at(min) }), longer({ startedAt: at(min) })]) {
+        expect(startModuleBuild(job, at(min))).toBeNull();
+        finishModuleBuild(jobIdOf(job), at(min + 30));
+      }
+    };
+    both(0);
+    bind(far);
+    both(40); // begun when the other was long done
+    Y.applyUpdate(far, Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(far));
+    for (const d of [far, doc]) {
+      bind(d);
+      expect(read(80).stock).toEqual(moduleBill());
+    }
+    // Joined to the station once more, the module can come apart once more.
+    startModuleBuild(apart({ startedAt: at(90) }), at(90));
+    finishModuleBuild(jobIdOf(apart({ startedAt: at(90) })), at(120));
+    expect(read(120).stock).toEqual(addMaterialsTo(moduleBill(), moduleBill()));
+  });
+
   it('reads no job that makes no sense', () => {
     const map = doc.getMap('moduleBuild');
     const put = (b: DoorBuild | LengthBuild, over: object = {}) => map.set(`build:${jobIdOf(b)}`, { ...b, ...over });
@@ -486,6 +511,8 @@ describe('a room building modules', () => {
     map.set('build:bad-door', record({ roomId: 'bad-door', doorId: 'nowhere' }));
     map.set('build:no-seed', { ...record({ roomId: 'no-seed' }), pairing: { paired: false, retiredAddress: '' } });
     map.set('stock:peer', { beam: -5 });
+    map.set('done:x#0', null);
+    map.set('done:module-a#0', { job: 'module-a', used: { beam: 1 }, back: noMaterials() });
     map.set('labor:x', { roomId: 'module-a' });
     start();
     expect(read(6).builds.map((b) => b.record.roomId)).toEqual(['module-a']);

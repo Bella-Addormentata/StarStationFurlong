@@ -221,7 +221,7 @@ describe('START BUILDING at a door', () => {
     docking.cancelBuild('module-a');
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(theirs));
     docking.settleCalledOff();
-    expect(doc.getMap('moduleBuild').has('used:module-a')).toBe(true);
+    expect(doc.getMap('moduleBuild').has('done:module-a#0')).toBe(true);
     expect([keptMint('module-a'), partsCount('flex')]).toEqual([{ templateId: 'grand-lobby', birthWall: expect.any(String) }, 1]);
   });
 });
