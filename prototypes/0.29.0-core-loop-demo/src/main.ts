@@ -328,6 +328,7 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { bindModuleBuildDoc, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds } from "./moduleBuildDoc";
+import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
 import { chipDotsHtml } from "./chipDisplay";
 import {
@@ -2570,6 +2571,13 @@ function tendBuilds(): void {
   }
 }
 
+/** 📡 What the station hears of the builds here, or undefined when their
+ *  records can't all be read. */
+function buildNewsHere(): BuildNews[] | undefined {
+  const { builds, partial } = readRoomBuilds();
+  return partial ? undefined : builds.map(newsOf);
+}
+
 /** The one-module station whose welcome room IS this room, straight from
  *  the list (not stationForRoom, which a ship room resolves through its dock). */
 function ownStationOf(roomId: string): string | null {
@@ -3568,15 +3576,21 @@ async function joinRoomAtEpoch(
     // ⚓🚦 A port fitted, removed or renumbered changes the station's gates; a
     // rights request or grant changes none, so it harvests nothing.
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
-    // 🏗️ The modules being built here: World draws them, and as one is begun,
-    // called off or joined, its door's gate closes or opens (doorPolicy.ts).
+    // 🏗️ The modules being built here: World draws them, the rest of the
+    // station hears of them, and as one is begun, called off or joined, its
+    // door's gate closes or opens (doorPolicy.ts).
     let builtAt = "";
+    let newsTold = "";
     subscribeModuleBuilds(() => {
       world?.refreshBuilds();
+      const news = JSON.stringify(buildNewsHere());
+      if (news !== newsTold) {
+        newsTold = news;
+        harvestStationAtlas();
+      }
       const doors = [...doorsBuilding().keys()].join();
       if (doors === builtAt) return;
       builtAt = doors;
-      harvestStationAtlas();
       world?.dockingSystem?.refreshPolicyUI();
       refreshExteriorView(); // its frame takes them in
     });
@@ -6274,7 +6288,7 @@ function harvestStationAtlas(): void {
   const ownerName = typeof ownerEntry?.name === "string" && ownerEntry.name ? ownerEntry.name : undefined;
   const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;
   harvestIntoAtlas({
-    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), doors,
+    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), builds: buildNewsHere(), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

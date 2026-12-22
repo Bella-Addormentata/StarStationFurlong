@@ -125,7 +125,7 @@ export function stepName(step: number): string {
   return BUILD_STEPS[step]?.name ?? `STEP ${step + 1}`;
 }
 
-export function totalHours(steps: readonly BuildStepCost[]): number {
+export function totalHours(steps: readonly Pick<BuildStepCost, 'hours'>[]): number {
   return steps.reduce((t, s) => t + s.hours, 0);
 }
 
@@ -241,9 +241,9 @@ export interface BuildProgress {
 
 /** Labor this close to a step's end counts as its end: the robots' work is
  *  kept in milliseconds and a step's in hours. */
-const NEAR_HOURS = 1e-6;
+export const NEAR_HOURS = 1e-6;
 
-export function progressAt(steps: readonly BuildStepCost[], hours: number): BuildProgress {
+export function progressAt(steps: readonly Pick<BuildStepCost, 'hours'>[], hours: number): BuildProgress {
   const total = totalHours(steps);
   let left = Math.min(total, Math.max(0, hours));
   const whole = left / total;
@@ -272,8 +272,10 @@ export interface ModuleBuild {
   /** The materials set aside for it, and how far they reach. */
   have: Materials;
   reach: BuildReach;
-  /** Labor hours done. */
+  /** Labor hours done, and how many of them by the last change to its crew:
+   *  between two changes each robot adds an hour an hour. */
   hours: number;
+  since: { at: number; hours: number };
 }
 
 export interface BuildFacts {
@@ -295,7 +297,8 @@ export function jobToReach(b: ModuleBuildRecord, reach: BuildReach, f: Pick<Buil
 export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
   const reach = reachOf(b.steps, f.have);
   const job = jobToReach(b, reach, f);
-  const hours = (b.waived ?? 0) + workedMs(job, f.now) / laborMsFor(1);
+  const hoursBy = (at: number) => (b.waived ?? 0) + workedMs(job, at) / laborMsFor(1);
+  const hours = hoursBy(f.now);
   const progress = progressAt(b.steps, hours);
   const canGoOn = hours < reach.hours - NEAR_HOURS;
   const crew = canGoOn ? job.crew : [];
@@ -303,7 +306,7 @@ export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
     : !canGoOn ? 'materials'
       : crew.length > 0 ? 'working'
         : f.robots.size === 0 ? 'robots' : 'queued';
-  return { record: b, state, crew, progress, have: f.have, reach, hours };
+  return { record: b, state, crew, progress, have: f.have, reach, hours, since: { at: job.asOf, hours: hoursBy(job.asOf) } };
 }
 
 // ── Words ────────────────────────────────────────────────────────────────────
@@ -329,8 +332,6 @@ export function busyWith(builds: readonly ModuleBuild[]): string | undefined {
  *  and the station's BUILD list. `blocked` says why a built module can't be
  *  joined to its door yet; `busyWith` names the build its robots are on. */
 export function buildStatusText(b: ModuleBuild, opts: { blocked?: string | null; busyWith?: string } = {}): string {
-  const n = b.crew.length;
-  const robots = `${n} robot${n === 1 ? '' : 's'}`;
   switch (b.state) {
     case 'built':
       return opts.blocked ? `Built. Not joined to the door yet: ${opts.blocked}.` : 'Built. Joining it to the door.';
@@ -340,14 +341,17 @@ export function buildStatusText(b: ModuleBuild, opts: { blocked?: string | null;
       return 'No construction robot in this room to work on it.';
     case 'queued':
       return opts.busyWith ? `Waiting its turn: the robots are on ${opts.busyWith}.` : 'Waiting its turn.';
-    case 'working': {
-      const toEnd = totalHours(b.record.steps) - b.hours;
-      const toReach = b.reach.hours - b.hours;
-      return b.reach.step >= b.record.steps.length
-        ? `${robots} at work, about ${minutes(toEnd, n)} min to go.`
-        : `${robots} at work. The materials last about ${minutes(toReach, n)} min more.`;
-    }
+    case 'working':
+      return workText(b.crew.length, b.reach.hours - b.hours, b.reach.step >= b.record.steps.length);
   }
+}
+
+/** A crew of `n` with `hours` of labor before them: to the end, or to where
+ *  the materials give out. */
+export function workText(n: number, hours: number, toEnd: boolean): string {
+  const robots = `${n} robot${n === 1 ? '' : 's'} at work`;
+  const min = minutes(hours, n);
+  return toEnd ? `${robots}, about ${min} min to go.` : `${robots}. The materials last about ${min} min more.`;
 }
 
 /** What a construction robot last said: the build, where it stood, and what

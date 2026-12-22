@@ -2865,6 +2865,12 @@ export class DoorDockingPortSystem {
     else if (segments) refundForSegments(segments);
   }
 
+  /** 🏗️ May this player call a build off? Whoever may build at its door. */
+  public mayCancelBuild(roomId: string): boolean {
+    const build = [...doorsBuilding().values()].find((b) => b.roomId === roomId);
+    return !!build && this.canConstruct(build.doorId);
+  }
+
   /** 🏗️ Call a build off (its door's panel, or the BUILD app): the materials
    *  stay in the room, and the connection's parts go to whoever does it. */
   public cancelBuild(roomId: string): void {

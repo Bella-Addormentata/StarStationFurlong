@@ -10,7 +10,7 @@ const build = (hours: number, over: Partial<ModuleBuild> = {}, name = 'Grand Lob
     pairing: { paired: true, connectedRoomAddress: 'ssf://room#room=module-a' },
   },
   state: 'working', crew: ['dock-1', 'dock-2'], progress: progressAt(standardSteps(), hours),
-  have: moduleBill(), reach: reachOf(standardSteps(), moduleBill()), hours, ...over,
+  have: moduleBill(), reach: reachOf(standardSteps(), moduleBill()), hours, since: { at: 0, hours }, ...over,
 });
 /** The words alone, one line to an element. */
 const words = (html: string) => html.replace(/<[^>]*>/g, '\n').replace(/\s*\n\s*/g, '\n').trim();

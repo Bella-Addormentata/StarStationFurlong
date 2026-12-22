@@ -722,6 +722,47 @@ describe('🔭 cupola walls travel with the atlas (issue 219)', () => {
   });
 });
 
+describe('🏗️ what a module is building travels with the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  const news = { roomId: 'module-new', name: 'Lab', doorId: 'e', steps: [12, 8], done: 3, reach: 20, crew: 2, asOf: 1000 };
+  const copy = (over: object, ahead: number) => ({
+    roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + ahead, ...over,
+  });
+
+  it('is harvested, published and read elsewhere, until a newer copy says it is over', () => {
+    bind('module-a');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', builds: [news], doors: [door] });
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-a');
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('module-a', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+    // An older client in that room says nothing of it.
+    peer.getMap('atlas').set('module-a', copy({}, 1000));
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+    peer.getMap('atlas').set('module-a', copy({ builds: [] }, 2000));
+    expect(readAtlas()['module-a'].builds).toEqual([]);
+  });
+
+  it('is kept by a harvest that could not read it', () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', builds: [news], doors: [door] });
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [door] });
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+  });
+
+  it('is cleaned of what a peer made up, and refused when it is no short list', () => {
+    doc.getMap('atlas').set('module-a', copy({ builds: [news, { ...news, crew: -1 }, 'x'] }, 0));
+    doc.getMap('atlas').set('module-b', { ...copy({ builds: { length: 1 } }, 0), roomId: 'module-b' });
+    doc.getMap('atlas').set('module-c', { ...copy({ builds: Array.from({ length: 1000 }, () => news) }, 0), roomId: 'module-c' });
+    bind('module-self');
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+    expect(readAtlas()['module-b']).toBeUndefined();
+    expect(readAtlas()['module-c']).toBeUndefined();
+  });
+});
+
 describe('🔭 cupola gossip edges (issue 219, review)', () => {
   it('refuses a cross-axis pair', () => {
     doc.getMap('atlas').set('module-x', {

@@ -1,0 +1,73 @@
+/** 🏗️ BUILD on the computer desk: what it lists, here and across the station. */
+import { describe, expect, it } from 'vitest';
+import { paintBuildRows, rowsElsewhere, rowsHere, stockOf } from './crtBuildApp';
+import { moduleBill, noMaterials, progressAt, reachOf, standardSteps, type ModuleBuild } from './moduleBuild';
+import type { BuildNews } from './moduleBuildNews';
+import type { AtlasEntry } from './stationAtlas';
+
+const build = (roomId: string, name: string, doorId: string, over: Partial<ModuleBuild> = {}): ModuleBuild => ({
+  record: { roomId, name, doorId, steps: standardSteps(), startedAt: 0, pairing: { paired: true, connectedRoomAddress: `ssf://room#room=${roomId}` } },
+  state: 'working', crew: ['dock-1'], progress: progressAt(standardSteps(), 24), have: moduleBill(),
+  reach: reachOf(standardSteps(), moduleBill()), hours: 24, since: { at: 0, hours: 24 }, ...over,
+});
+const news = (roomId: string, name: string, doorId: string): BuildNews =>
+  ({ roomId, name, doorId, steps: [12, 8, 16, 12], done: 12, reach: 48, crew: 1, asOf: 0 });
+const entry = (roomId: string, name: string, doors: Record<string, string>, builds?: BuildNews[]): AtlasEntry => ({
+  roomId, name, lastSeen: 1, builds,
+  doors: Object.fromEntries(Object.entries(doors).map(([id, target]) => [id, { targetSeed: '', targetRoomId: target }])),
+});
+
+describe('BUILD on the computer desk', () => {
+  it("lists this module's builds with what they need and why one waits", () => {
+    const stuck = build('module-b', 'Casino', 'west', {
+      state: 'built', crew: [], progress: progressAt(standardSteps(), 48), hours: 48,
+    });
+    const rows = rowsHere({ builds: [build('module-a', 'Lab', 'east'), stuck] }, (d) => `DOOR ${d === 'east' ? 2 : 4}`,
+      (id) => (id === 'module-b' ? 'its door is gone' : null));
+    expect(rows[0]).toEqual({
+      roomId: 'module-a', name: 'Lab', where: 'AT DOOR 2', percent: 50,
+      steps: ['FRAME', 'RINGS AND FLOOR', 'HULL AND WIRING', 'FIT-OUT'], now: 2,
+      status: '1 robot at work, about 24 min to go.', stalled: false,
+      materials: ['STEEL BEAMS 24/24', 'HULL PLATES 32/32', 'INSULATION BLANKETS 8/8', 'COPPER PIPES 16/16'],
+    });
+    expect(rows[1]).toMatchObject({ percent: 100, now: 4, stalled: false, status: 'Built. Not joined to the door yet: its door is gone.' });
+  });
+
+  it("lists the rest of the station's, wherever the desk stands, and no other station's", () => {
+    const atlas = {
+      hub: entry('hub', 'Hub', { n: 'docks', e: 'ship' }, [news('module-h', 'Bar', 'w')]),
+      docks: entry('docks', 'Docks', { s: 'hub', e: 'module-d' }, [news('module-x', 'Lab', 'w'), news('module-d', 'Pool', 'e')]),
+      far: entry('far', 'Far', {}, [news('module-f', 'Farm', 'w')]),
+    };
+    // Pool is joined to its door by now, whatever that room last said of it.
+    expect(rowsElsewhere(atlas, 'hub', 0)).toEqual([expect.objectContaining({ roomId: 'module-x', where: 'FROM DOCKS', percent: 25, now: 1, materials: [] })]);
+    expect(rowsElsewhere(atlas, 'docks', 0).map((r) => r.name)).toEqual(['Bar']);
+    expect(rowsElsewhere(atlas, 'elsewhere', 0)).toEqual([]);
+  });
+
+  it('says what the module has to build with', () => {
+    expect(stockOf({ robots: ['a', 'b'], stock: { ...noMaterials(), beam: 8 } }))
+      .toEqual(['2 CONSTRUCTION ROBOTS', 'STEEL BEAMS 8', 'HULL PLATES 0', 'INSULATION BLANKETS 0', 'COPPER PIPES 0']);
+    expect(stockOf({ robots: ['a'], stock: noMaterials() })[0]).toBe('1 CONSTRUCTION ROBOT');
+    expect(stockOf({ robots: [], stock: noMaterials() })[0]).toBe('NO CONSTRUCTION ROBOTS');
+  });
+
+  it('keeps to its window on the tube, however many there are', () => {
+    const rect = { x: 25, y: 26, w: 227, h: 150 };
+    const paint = (rows: Array<{ name: string; percent: number; stalled: boolean }>) => {
+      const rects: Array<[number, number, number, number]> = [];
+      paintBuildRows({ fillStyle: '', globalAlpha: 1, fillRect: (...r) => { rects.push(r); } }, rect, rows);
+      return rects;
+    };
+    for (const rows of [[], [{ name: 'Lab', percent: 0, stalled: true }], Array.from({ length: 40 }, () => ({ name: 'A very long name for a module indeed', percent: 100, stalled: false }))]) {
+      const rects = paint(rows);
+      expect(rects.length).toBeGreaterThan(20);
+      for (const [x, y, w, h] of rects) {
+        expect(x).toBeGreaterThanOrEqual(rect.x);
+        expect(y).toBeGreaterThanOrEqual(rect.y);
+        expect(x + w).toBeLessThanOrEqual(rect.x + rect.w);
+        expect(y + h).toBeLessThanOrEqual(rect.y + rect.h);
+      }
+    }
+  });
+});

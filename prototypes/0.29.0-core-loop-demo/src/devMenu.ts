@@ -363,6 +363,26 @@ function clearanceOk(item: FurnitureItem, pos: { x: number; z: number }, margin:
   return true;
 }
 
+/** 🤖 Half of a charging dock's round pad, in metres (buildChargingDock). */
+const PAD_HALF = 0.62;
+
+/** A charging dock has no footprint, so the drop gate lets one stand in a sofa
+ *  or in another dock. The spawner keeps its pad clear of both: a crew of
+ *  robots gets a dock each to be seen on. */
+function padTaken(item: FurnitureItem, at: { x: number; z: number }): boolean {
+  if (item.kind !== 'charging-dock') return false;
+  const over = (x0: number, x1: number, z0: number, z1: number) =>
+    at.x - PAD_HALF < x1 && at.x + PAD_HALF > x0 && at.z - PAD_HALF < z1 && at.z + PAD_HALF > z0;
+  return FURNITURE.some((other) => {
+    if (other.kind === 'charging-dock') {
+      const { x, z } = other.pos;
+      return over(x - PAD_HALF, x + PAD_HALF, z - PAD_HALF, z + PAD_HALF);
+    }
+    const box = itemAabb(other);
+    return !!box && over(box.x0, box.x1, box.z0, box.z1);
+  });
+}
+
 /**
  * Search outward from the player over the kind's snap lattice for the first
  * position validatePlacement approves (bounds → overlap → player clearance →
@@ -420,7 +440,7 @@ function findSpawnSpot(world: World, item: FurnitureItem): { x: number; z: numbe
   for (const margin of [1.0, 0.5, 0]) {
     for (const c of candidates) {
       const probe = c.rot === undefined ? item : { ...item, rot: c.rot };
-      if (!clearanceOk(probe, { x: c.x, z: c.z }, margin)) continue;
+      if (!clearanceOk(probe, { x: c.x, z: c.z }, margin) || padTaken(probe, c)) continue;
       if (validatePlacement(probe, { x: c.x, z: c.z }, probe.rot, ctx).ok) {
         return c.rot === undefined ? { x: c.x, z: c.z } : { x: c.x, z: c.z, rot: c.rot };
       }

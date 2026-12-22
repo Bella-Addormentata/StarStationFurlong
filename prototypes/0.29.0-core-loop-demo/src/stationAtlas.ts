@@ -38,6 +38,7 @@ import { isAcceptableDoorKey } from './doorsDoc';
 import { isDockChain, projectionPoseForDoor, projectionPoseFromWall } from './adapter';
 import { halfAlongWall } from './doorMatch';
 import { CUPOLA_WALLS, type CupolaWall } from './cupola';
+import { cleanNews, type BuildNews } from './moduleBuildNews';
 import { seedWithoutCards } from './network/roomCap';
 
 export interface AtlasDoor {
@@ -87,6 +88,9 @@ export interface AtlasEntry {
    *  known to have none; absent: not known (an older client's gossip, or a
    *  room never harvested), drawn plain. */
   cupola?: CupolaWall[];
+  /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
+   *  BUILD app elsewhere on the station. Empty: none; absent: not known. */
+  builds?: BuildNews[];
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -563,6 +567,8 @@ export function harvestIntoAtlas(entry: {
   dims?: { cols: number; rows: number };
   /** 🔭 The room's cupola end walls; absent when unread (what we knew stands). */
   cupola?: readonly CupolaWall[];
+  /** 🏗️ The modules being built here; absent when unread, likewise. */
+  builds?: readonly BuildNews[];
   doors: Array<{
     doorId: string; targetSeed: string; segments?: ConnectorSegment[];
     farDoor?: string; farWall?: DoorWall; farLateral?: number; farYawDeg?: 0 | 45;
@@ -639,6 +645,7 @@ export function harvestIntoAtlas(entry: {
     seed: entry.seed ?? prior?.seed,
     dims: entry.dims ?? prior?.dims,
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
+    ...buildsSpread(entry.builds ?? prior?.builds),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -1689,6 +1696,8 @@ interface SharedAtlasEntry {
    *  the module's outside. Sent whenever known, empty included, so a newer
    *  copy can say a cupola came off. */
   cupola?: CupolaWall[];
+  /** 🏗️ The modules being built at its doors (AtlasEntry.builds). */
+  builds?: BuildNews[];
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -1756,6 +1765,8 @@ function isSharedAtlasEntry(value: unknown): value is SharedAtlasEntry {
     && (e.dims === undefined || isSaneDims(e.dims))
     // 🔭 Cupola walls feed the renderers too: a short list of wall names.
     && (e.cupola === undefined || isPlainCupola(e.cupola))
+    // 🏗️ A short list; cleanNews reads its items.
+    && (e.builds === undefined || (Array.isArray(e.builds) && e.builds.length <= MAX_DOORS_PER_ENTRY))
     // ⚓🚦 Gates ride as plain door-keyed maps, bounded like `doors`, so an
     // oversized peer value never becomes `known` (and never gets stringified).
     && (e.gates === undefined || isPlainGates(e.gates))
@@ -1821,6 +1832,12 @@ function cleanCupola(walls: readonly CupolaWall[]): CupolaWall[] {
 /** `{ cupola }` when the cupola walls are known (empty included), else nothing. */
 function cupolaSpread(cupola: readonly CupolaWall[] | undefined): { cupola?: CupolaWall[] } {
   return cupola !== undefined ? { cupola: [...cupola] } : {};
+}
+
+/** `{ builds }` when what is being built there is known (nothing included),
+ *  as much of it as makes sense; else nothing. */
+function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: BuildNews[] } {
+  return builds !== undefined ? { builds: cleanNews(builds) } : {};
 }
 
 /**
@@ -2001,8 +2018,9 @@ function pullSharedAtlas(): void {
       name: value.name || prior?.name || 'Module',
       seed: value.seed ?? prior?.seed,
       dims: value.dims ?? prior?.dims,
-      // 🔭 Silence (an older client) keeps what we knew, like dims.
+      // 🔭🏗️ Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
+      ...(value.dismantledAt === undefined ? buildsSpread(value.builds ?? prior?.builds) : {}),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
       // Access rides with the gates it belongs to: a publisher that sent
@@ -2175,6 +2193,8 @@ export function pushAtlasToDoc(): void {
         ...(!onlyGates && entry.dims ? { dims: entry.dims } : {}),
         // 🔭 Cupolas travel with the size, so every atlas map draws them.
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
+        // 🏗️ What is being built there, for the station's other computers.
+        ...buildsSpread(onlyGates ? known!.builds : entry.builds),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),

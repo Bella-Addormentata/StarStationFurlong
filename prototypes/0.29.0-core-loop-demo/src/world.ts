@@ -7791,7 +7791,11 @@ export class World {
     if (device.kind === "deskComputer") {
       // 🖥 The retro computer desk: its full-screen terminal comes up over
       // the focus view, the phone dock first (crtDeskUI.ts).
-      const ui = createCrtDeskUI({ itemId: deviceId, handle: this.crtDesks.get(deviceId) ?? null });
+      const ui = createCrtDeskUI({
+        itemId: deviceId,
+        handle: this.crtDesks.get(deviceId) ?? null,
+        builds: { desk: this.dockingSystem, roomId: () => World.activeRoomId() },
+      });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
     }
