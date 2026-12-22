@@ -203,10 +203,12 @@ export interface ShipSummary {
   /** Set when the room stopped being a ship (bolted into a station, a
    *  fitting removed): a newer stamp that withdraws the entry everywhere. */
   retired?: true;
-  /** 🚀 The room's own record says it is a ship's (shipDoc.hasRestPlace), so
+  /** 🚀 The room's own record says it is a ship's (shipDoc.hasShipRecord), so
    *  a station summary of it that nobody saved is only its stand-in: some
    *  game took the room for a station before it was fitted, or before its
-   *  state had arrived. Additive: an older client's clean drops it. */
+   *  state had arrived. A ship with a part off keeps it beside `retired`; one
+   *  bolted into a station goes out without. Additive: an older client's
+   *  clean drops it (mergeShip). */
   rested?: true;
   /** 🕹️ A ship flown by hand (status `free-flight`, issue 203): its pose as
    *  last written, which readers coast forward (freeFlight.coastTo). An
@@ -912,6 +914,9 @@ function goneAt(gone: TrimGone[] | undefined, room: string): number {
 function mergeShip(prior: ShipSummary | undefined, incoming: ShipSummary): ShipSummary | null {
   if (!prior || incoming.updatedAt > prior.updatedAt) return incoming;
   if (incoming.updatedAt < prior.updatedAt) return null;
+  // 🚀 The same news, one copy of it handed on by an older client, which
+  // drops `rested`: the one that still says it is whole.
+  if (prior.rested !== incoming.rested) return incoming.rested ? incoming : null;
   return tieBreak(prior, incoming) === prior ? null : incoming;
 }
 
@@ -1046,10 +1051,10 @@ function isUnclaimed(st: StationRecord): boolean {
     && storedStations().get(st.welcomeRoomId)?.ownerId === undefined;
 }
 
-/** 🚀 Is this station summary only the stand-in of `ship` (rested)? */
+/** 🚀 Is this station summary only the stand-in of `ship` (rested, with a
+ *  part off too)? */
 function standsInFor(st: StationSummary, ship: ShipSummary | undefined): boolean {
-  return ship?.rested === true && !ship.retired
-    && st.ownerId === undefined && !st.welcomeRoomId.startsWith(HOME_PREFIX);
+  return ship?.rested === true && st.ownerId === undefined && !st.welcomeRoomId.startsWith(HOME_PREFIX);
 }
 
 /** 🚀 Let go of the stations that are only ships' stand-ins. */
@@ -1072,23 +1077,23 @@ function isShipsStandIn(st: StationRecord): boolean {
  * from a one-module station (main.ts's flight watch keeps a ship's rest by it,
  * shipArrival.keepRestPlace). The first game to walk into a new module could
  * take it for a station of its own, before its engine, tank and helm were
- * fitted, and a station never DEPARTs. So a record of `room` that nobody saved
- * gives way to the station a dock holds it at:
- * - the built-in one, one an install saved, a player's home, or one of
- *   several modules;
- * - another one-module place nobody saved, only when `room` was added from
- *   another room's door and that place was known first: the station it was
- *   built at, never a ship calling here.
- * A room with no such record reads the list as it is.
+ * fitted, and a station never DEPARTs. So where `room` was added at another
+ * room's door (`addedAtADoor`; a station made by JUMP never was), a record of
+ * it that nobody saved gives way to the station a dock holds it at. Not to
+ * one that nobody saved either and that was first heard of long after it, as
+ * a module built at `room` since would be. Each was stamped by the game that
+ * first saw it, so long is by more than two computers' clocks may be apart
+ * (MAX_SKEW_MS): the station a ship was built at can seem the later of the
+ * two. A room with no such record reads the list as it is.
  */
 export function hostStationsFor(room: string, addedAtADoor: boolean): StationRecord[] {
   const stations = listStations();
-  const own = stations.find((st) => st.welcomeRoomId === room);
+  const own = addedAtADoor ? stations.find((st) => st.welcomeRoomId === room) : undefined;
   if (!own || !isUnclaimed(own)) return stations;
   const known = storedStations();
   const since = (st: StationRecord) => known.get(st.welcomeRoomId)?.updatedAt ?? Infinity;
-  return stations.map((st) => (!isUnclaimed(st) || (addedAtADoor && since(st) < since(own))
-    ? st : { ...st, derived: true as const }));
+  const late = since(own) + MAX_SKEW_MS;
+  return stations.map((st) => (st === own || (isUnclaimed(st) && since(st) > late) ? { ...st, derived: true as const } : st));
 }
 
 // ── From this client: its station and its ship ──────────────────────────────
@@ -1484,7 +1489,7 @@ export interface PlanetSummaryContext {
    *  stands. Optional: without it nothing is withdrawn. */
   notShipRoom?: () => string | null;
   /** 🚀 The room this client stands in when its own ship record says it is a
-   *  ship's (shipDoc.hasRestPlace), fitted now or not: a station record of it
+   *  ship's (shipDoc.hasShipRecord), fitted now or not: a station record of it
    *  that nobody saved is only its stand-in, and never stands. Asked while
    *  the station list is read, so it must not list stations. Optional:
    *  without it only a ready ship's stand-in is told apart. */
@@ -1712,12 +1717,16 @@ export function publishPlanetSummary(now = Date.now()): void {
     if (s && !same) store.ships[s.roomId] = { ...s, updatedAt: stampPast(s.roomId) };
   } else {
     // This room is no ship (any more): withdraw an entry still naming it.
-    const room = ctx.notShipRoom?.() ?? null;
+    // Not before its state is here: until then every room looks like none.
+    const room = ctx.roomKnown?.() === false ? null : ctx.notShipRoom?.() ?? null;
     const kept = room ? store.ships[room] : undefined;
     const inMap = room ? cleanShipSummary(shipMap!.get(room), now) : null;
     const prior = kept && inMap ? mergeShip(kept, inMap) ?? kept : kept ?? inMap;
-    if (room && prior && !prior.retired) {
-      store.ships[room] = { ...prior, retired: true, updatedAt: stampPast(room) };
+    // 🚀 With a part off it is a ship's still, and no station.
+    const rested = room !== null && room === ownShipRoom();
+    if (room && prior && (!prior.retired || (prior.rested === true) !== rested)) {
+      const { rested: _was, ...entry } = prior;
+      store.ships[room] = { ...entry, ...(rested ? { rested } : {}), retired: true, updatedAt: stampPast(room) };
     }
   }
   dropStandIns(store);

@@ -159,7 +159,7 @@ import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, set
 import {
   bindShipDoc,
   flightArrived,
-  hasRestPlace,
+  hasShipRecord,
   pairingAllowedByFlight,
   readFlightRecord,
   subscribeShip,
@@ -3210,11 +3210,11 @@ async function joinRoomAtEpoch(
       if (!roomId) return null;
       return isShipReady() && !isStationRoom(roomId, []) && !isBoltedIntoStation(readPhysicalDoors(), roomId) ? null : roomId;
     },
-    // 🚀 A ship by its own record: a rest is only ever kept for one. Bolted
-    // into a station it is a room of that station, whatever it was before.
+    // 🚀 A ship by its own record, with a part off too. Bolted into a station
+    // it is a room of that station, whatever it was before.
     shipRoom: () => {
       const roomId = activeBootstrap?.roomId ?? "";
-      if (!roomId || !hasRestPlace()) return null;
+      if (!roomId || !hasShipRecord()) return null;
       return isBoltedIntoStation(readPhysicalDoors(), roomId) || atlasComponent(readAtlas(), roomId).size > 1 ? null : roomId;
     },
     // Our own home, and a station this game made (minted from no door), are

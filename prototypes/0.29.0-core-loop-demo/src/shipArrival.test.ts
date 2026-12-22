@@ -56,6 +56,7 @@ import {
 import {
   bindShipDoc,
   endUndockHold,
+  hasShipRecord,
   holdUndock,
   isRestPlace,
   MAX_REST_DOCKS,
@@ -653,6 +654,9 @@ describe('a round trip', () => {
     expect(completeArrival(fakeDocking(['north']), { force: true }))
       .toEqual({ kind: 'none', stationName: 'gone-soon', reason: 'unlisted-station' });
     expect(readFlightRecord()).toEqual({ status: 'docked', locationId: then });
+    // At rest nowhere, and a ship by her own record all the same.
+    expect(readRestPlace()).toBeNull();
+    expect(hasShipRecord()).toBe(true);
   });
 
   it('waits out the grace for a commander who can dock, then settles berthless', () => {

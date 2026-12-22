@@ -36,6 +36,7 @@ import {
   flightArrived,
   flightProgress,
   flightWritePath,
+  hasShipRecord,
   holdCastOff,
   holdUndock,
   isFlightRecord,
@@ -865,6 +866,33 @@ describe('rest records written on another install', () => {
     } finally {
       setStationDirectory(null);
     }
+  });
+});
+
+describe('a ship by her own record', () => {
+  it('is one that has rested at a station, or waits in open orbit', () => {
+    const doc = freshDoc();
+    const at = adriftAt('planet-aris', 2);
+    expect(hasShipRecord()).toBe(false);
+    // A one-room station flown by hand and parked names itself.
+    expect(writeFlightRecord({ status: 'free-flight', locationId: 'high-orbit' })).toBe(true);
+    expect(writeFlightRecord({ status: 'redocking', locationId: 'high-orbit' })).toBe(true);
+    expect(writeFlightRecord({ status: 'docked', locationId: 'high-orbit' })).toBe(true);
+    expect(hasShipRecord()).toBe(false);
+    expect(writeRestPlace({ at, since: 5 })).toBe(true);
+    expect(hasShipRecord()).toBe(true);
+    // An arrival whose station had gone leaves her where it was, with no rest.
+    expect(writeRestPlace(null)).toBe(true);
+    expect(hasShipRecord()).toBe(false);
+    expect(writeFlightRecord({ status: 'docked', locationId: at })).toBe(true);
+    expect(hasShipRecord()).toBe(true);
+    // …until she comes to rest at the next.
+    expect(writeFlightRecord({ status: 'in-flight', locationId: at, destinationId: 'high-orbit', departedAt: 1, etaAt: 2 })).toBe(true);
+    expect(hasShipRecord()).toBe(true);
+    // Junk a peer wrote says nothing.
+    doc.getMap('ship').set('flight', { status: 'docked', locationId: 7 });
+    doc.getMap('ship').set('rest', { at: 'high-orbit', since: 5 });
+    expect(hasShipRecord()).toBe(false);
   });
 });
 
