@@ -23,11 +23,11 @@ describe('the network rows', () => {
   it('pins both rows to their literal values', () => {
     expect(TESTNET11).toEqual({
       id: 'testnet11', genesis: TESTNET11_GENESIS, prefix: 'txch', ticker: 'TXCH',
-      name: 'testnet11', chain: 'the test chain', coins: 'testnet coins', test: true,
+      name: 'testnet11', coins: 'testnet coins', test: true,
     });
     expect(MAINNET).toEqual({
       id: 'mainnet', genesis: MAINNET_GENESIS, prefix: 'xch', ticker: 'XCH',
-      name: 'Chia mainnet', chain: 'Chia mainnet', coins: 'mainnet coins', test: false,
+      name: 'Chia mainnet', coins: 'mainnet coins', test: false,
     });
     expect(CHIA_NETWORKS).toEqual([TESTNET11, MAINNET]);
     expect(MOJOS_PER_COIN).toBe(1_000_000_000_000n);

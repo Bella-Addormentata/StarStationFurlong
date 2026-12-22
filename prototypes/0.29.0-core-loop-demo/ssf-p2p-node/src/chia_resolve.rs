@@ -5,7 +5,7 @@
 //! [`resolve_presence_by_ck`]). The inbox and beacon kinds of P6b will only
 //! change the hint and the opener again ([`read_hint_with`]).
 //!
-//! Flow (source-verified chia-sdk 0.34 API):
+//! Flow (the chia-sdk calls checked against the crates' own source):
 //!   hint -> get_coin_records_by_hint (spent coins INCLUDED — every publish
 //!   spends the previous record coin; pages followed via `next_cursor`) ->
 //!   get_puzzle_and_solution on the PARENT coin -> run_puzzle -> the create_coin
@@ -23,6 +23,10 @@
 //!     cursor, and the height only moves once a listing ended fully examined.
 //!   * Parent fetches are capped per poll ([`MAX_PARENT_FETCHES_PER_POLL`]); a
 //!     flooded hint costs a bounded number of calls, not a scan of 50,000 ids.
+//!   * A coin whose parent's spend does not run here is SKIPPED, never an
+//!     error: anyone may file a coin under a public hint, made by a puzzle this
+//!     node's library does not know (Chia's second hard fork added operators),
+//!     and one such coin must not hide the records beside it.
 //!   * Records are RANKED by their signed `issued_at`, never by block height:
 //!     the publisher signs the time, the block only proves "after". Replayed old
 //!     ciphertexts therefore never outrank a fresh record.
@@ -37,7 +41,7 @@
 use std::collections::HashSet;
 
 use anyhow::{anyhow, Result};
-use chia_protocol::{Bytes, Bytes32};
+use chia_protocol::{Bytes, Bytes32, Program};
 use chia_puzzle_types::Memos;
 use crate::chia_chain::{ChainAccess, PuzzleAndSolution};
 use chia_sdk_types::{run_puzzle, Conditions};
@@ -315,6 +319,7 @@ pub async fn read_hint_items<T: Send>(
 
     let mut out = Vec::new();
     let mut fetched = 0usize;
+    let mut unreadable = 0usize;
     let mut capped = false;
     for rec in coins {
         let coin_id: [u8; 32] = rec.coin.coin_id().to_bytes();
@@ -346,13 +351,27 @@ pub async fn read_hint_items<T: Send>(
                 }
             };
         cursor.mark_seen(coin_id);
-        let ciphertext = match extract_ciphertext(&parent_spend, hint)? {
-            Some(ct) => ct,
-            None => continue,
+        // A spend that does not run here is no record of ours, whose puzzles
+        // every node runs: a stranger's coin, examined and passed over like one
+        // with nothing to open. As an error it would end the read of the whole
+        // hint at every beat, and the records beside it would never be found.
+        let ciphertext = match extract_ciphertext(&parent_spend, hint) {
+            Ok(Some(ct)) => ct,
+            Ok(None) => continue,
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         if let Some(item) = opener(&ciphertext, rec.coin.parent_coin_info, rec.confirmed_block_index) {
             out.push(FoundItem { item, coin_id: Bytes32::new(coin_id), confirmed_height: rec.confirmed_block_index, hint });
         }
+    }
+    if unreadable > 0 {
+        eprintln!(
+            "⛓️ ChiaHub resolve: {unreadable} coin(s) under hint {} skipped: the spend that made them does not run here",
+            hex::encode(&hint.to_bytes()[..8])
+        );
     }
     cursor.backlog = capped;
     if capped {
@@ -810,8 +829,10 @@ pub enum LeaseWord {
     /// the lease file while the spend SETTLES (#272 review round 10), so the
     /// word outlives a restart until the input is spent SETTLED_DEPTH deep.
     Spent,
-    /// Released because every peer refused the bundle: the spend will never
-    /// land. The one word that can call an unspent input DEAD.
+    /// Released because every peer refused the bundle, or because it ran out
+    /// (`chia_publish`'s `ran_out`): the spend will never land. Or let go at a
+    /// start because it paid the farmers nothing, as every spend up to v0.56.0
+    /// did. The one word that can call an unspent input DEAD.
     Dropped,
     /// Nothing known: not parked and no release remembered — a restart, a
     /// lease that was never restored (publishing off), a read-only build.
@@ -822,14 +843,14 @@ pub enum LeaseWord {
 /// is told by its text alone, which the writers' lines and the Phone Book
 /// print as it is, so each is one constant, compared and never typed again.
 ///
-/// Every peer refused the spend for good, and its input is still unspent
-/// ([`LeaseWord::Dropped`]).
+/// Every peer refused the spend for good, or it ran out, and its input is
+/// still unspent ([`LeaseWord::Dropped`]).
 pub const DEAD_DROPPED: &str = "the mempool dropped it";
 /// The write's one coin was spent with no coin of the write's under its
 /// hint. The same key signed that spend: another write of ours from the
 /// coin, or the same words in another wallet.
 pub const DEAD_OTHER_SPEND: &str = "its coin went to another spend of ours";
-/// A burner's first write lost the lobby dish coin its bundle claimed
+/// A burner's write lost the lobby dish coin its bundle claimed
 /// (stage 4 design §10, a lost race or a redirected claim): the claim is
 /// keyless, so anyone's claim can take the coin, and the write is built
 /// again from another one ([`WriteStanding::for_coins`]).
@@ -859,11 +880,12 @@ pub enum WriteStanding {
 
 impl WriteStanding {
     /// This standing as the write's `coins` tell it (stage 4 design §4.4,
-    /// §10). A write found by one coin and parked at another is a burner's
-    /// first write, the gift g and the dish coin F, and the coin that "went
+    /// §10). A write found by one coin and parked at another is a burner's,
+    /// the gift g and the dish coin F, and the coin that "went
     /// to another spend" is F: its claim is keyless, so the spend is another
     /// claim, a stranger's as likely as ours, and the death reads
-    /// [`DEAD_DISH_CLAIMED`]. A write of one coin, and every other standing,
+    /// [`DEAD_DISH_CLAIMED`]. A write of one coin (the SSF wallet's, or a
+    /// burner's rewrite by a version up to v0.56.0), and every other standing,
     /// is left as it is. The two readers that hold a write's coins tell it
     /// so (`chia_publish`'s mark readers and the watcher's knock verdicts).
     pub fn for_coins(self, coins: WriteCoins) -> WriteStanding {
@@ -908,7 +930,8 @@ impl WriteStanding {
 /// the hint went to ANOTHER spend of ours — but only on a listing judged at or
 /// past that spend, since a source still behind it may not list the child yet.
 /// An input unspent is dead only on the lease's word that the peers refused
-/// the spend ([`LeaseWord::Dropped`]); still parked, released as spent (the
+/// the spend or that it ran out ([`LeaseWord::Dropped`]); still parked,
+/// released as spent (the
 /// lookups lag the lease then) or unknown to this run, it stays pending —
 /// silence never kills a write (#272 review round 2). `held` says whether the
 /// lease still holds the write's OWN spend — parked, or settling (#272 review
@@ -947,10 +970,11 @@ pub fn parse_hex32(hex_id: &str) -> Option<Bytes32> {
 /// `parked`, the on-chain input the wallet lease parked for its spend, which
 /// the spent-height lookup ([`spent_heights`]) and the lease's word
 /// ([`LeaseWord`]) are about. They are one coin for a spend-to-self of one
-/// coin, as every write paid by the SSF wallet's keys is, and a burner's
-/// rewrite: the input it consumed, which its new coin names. A burner's
-/// first write (`chia_publish`'s claim-and-write, stage 4 design §4.1) has
-/// two: the gift g as its parent and the dish coin F as its parked input.
+/// coin, as every write paid by the SSF wallet's keys is, and as a burner's
+/// rewrite was up to v0.56.0: the input it consumed, which its new coin
+/// names. A burner's write (`chia_publish`'s claim-and-write, stage 4 design
+/// §4.1) has two: the gift g as its parent and the dish coin F as its parked
+/// input.
 /// A mark or a knock entry files both, the parent as its `coin_id` and the
 /// parked input beside it as its `parked` ([`WriteCoins::filed`]); one an
 /// older node saved has no `parked`, and reads back as its one coin, as it
@@ -976,7 +1000,7 @@ impl WriteCoins {
     /// either is malformed, as [`parse_hex32`] says, an empty `coin_id`
     /// included: a mark then has nothing to judge, and a knock entry is dead
     /// as malformed. A malformed `parked` never falls back to the one coin:
-    /// a burner's first write filed so would have its input's spent height
+    /// a burner's write filed so would have its input's spent height
     /// and the lease's word read at its gift g, which the lease never parked.
     /// One that never lands (its dish coin F taken by another spend, or its
     /// spend dropped) leaves g on no chain, so it would read pending for ever
@@ -1120,6 +1144,47 @@ pub(crate) struct CreatedCoin {
     pub memos: Vec<Bytes>,
 }
 
+/// The conditions a spend gives, `puzzle` run with `solution`. `Err` when it
+/// does not run, or its result is no list of conditions.
+fn conditions_of(allocator: &mut Allocator, puzzle: &Program, solution: &Program) -> Result<Conditions<NodePtr>> {
+    let puzzle: NodePtr = puzzle.to_clvm(allocator).map_err(|e| anyhow!("puzzle_reveal to_clvm: {e:?}"))?;
+    let solution: NodePtr = solution.to_clvm(allocator).map_err(|e| anyhow!("solution to_clvm: {e:?}"))?;
+    let output = run_puzzle(allocator, puzzle, solution).map_err(|e| anyhow!("run_puzzle: {e:?}"))?;
+    Conditions::<NodePtr>::from_clvm(allocator, output).map_err(|e| anyhow!("conditions from_clvm: {e:?}"))
+}
+
+/// The block a bundle of `spends` runs out at: the lowest its spends name
+/// (ASSERT_BEFORE_HEIGHT_ABSOLUTE), since the chain takes a bundle whole. A
+/// block can hold it only while the transaction block before that block is
+/// lower. `None` for one that names no end, as no bundle did up to v0.56.0.
+/// A spend that does not run names none here.
+#[cfg(feature = "chia-publish")]
+pub(crate) fn bundle_ends(spends: &[chia_protocol::CoinSpend]) -> Option<u32> {
+    let ends = |spend: &chia_protocol::CoinSpend| {
+        let mut allocator = Allocator::new();
+        let conditions = conditions_of(&mut allocator, &spend.puzzle_reveal, &spend.solution).ok()?;
+        conditions.into_iter().filter_map(|c| c.into_assert_before_height_absolute()).map(|c| c.height).min()
+    };
+    spends.iter().filter_map(ends).min()
+}
+
+/// What a bundle of `spends` pays the farmers: the coins it spends less the
+/// coins it makes. `None` for no spends at all, when a spend does not run,
+/// and when the bundle makes more than it spends.
+#[cfg(feature = "chia-publish")]
+pub(crate) fn bundle_fee(spends: &[chia_protocol::CoinSpend]) -> Option<u64> {
+    if spends.is_empty() {
+        return None;
+    }
+    let mut made = 0u128;
+    for spend in spends {
+        let run = PuzzleAndSolution { puzzle_reveal: spend.puzzle_reveal.clone(), solution: spend.solution.clone() };
+        made += created_coins(&run).ok()?.iter().map(|out| u128::from(out.amount)).sum::<u128>();
+    }
+    let spent: u128 = spends.iter().map(|spend| u128::from(spend.coin.amount)).sum();
+    u64::try_from(spent.checked_sub(made)?).ok()
+}
+
 /// THE condition walk over a spend: run its puzzle with its solution and list
 /// every CREATE_COIN its conditions hold, in order ([`CreatedCoin`]). The
 /// readers take a ciphertext through it ([`extract_ciphertext`]), and the
@@ -1128,20 +1193,8 @@ pub(crate) struct CreatedCoin {
 /// list of conditions.
 pub(crate) fn created_coins(coin_spend: &PuzzleAndSolution) -> Result<Vec<CreatedCoin>> {
     let mut allocator = Allocator::new();
-    let puzzle: NodePtr = coin_spend
-        .puzzle_reveal
-        .to_clvm(&mut allocator)
-        .map_err(|e| anyhow!("puzzle_reveal to_clvm: {e:?}"))?;
-    let solution: NodePtr = coin_spend
-        .solution
-        .to_clvm(&mut allocator)
-        .map_err(|e| anyhow!("solution to_clvm: {e:?}"))?;
-    let output = run_puzzle(&mut allocator, puzzle, solution)
-        .map_err(|e| anyhow!("run_puzzle: {e:?}"))?;
-    let conditions = Conditions::<NodePtr>::from_clvm(&allocator, output)
-        .map_err(|e| anyhow!("conditions from_clvm: {e:?}"))?;
     let mut created = Vec::new();
-    for condition in conditions {
+    for condition in conditions_of(&mut allocator, &coin_spend.puzzle_reveal, &coin_spend.solution)? {
         let Some(create_coin) = condition.into_create_coin() else {
             continue;
         };
@@ -1585,7 +1638,7 @@ mod tests {
             assert_eq!(standing.clone().by_another_copy(), foreign);
             assert_eq!(standing.is_foreign(), standing == Dead(DEAD_FOREIGN), "{standing:?}");
         }
-        // A burner's first write that lost its dish coin is never another
+        // A burner's write that lost its dish coin is never another
         // copy's doing: told by its coins first, it is no longer the death
         // the listing's verdict retells.
         assert_eq!(Dead(DEAD_OTHER_SPEND).for_coins(split).by_another_copy(), Dead(DEAD_DISH_CLAIMED));
@@ -1648,6 +1701,10 @@ mod tests {
         }
 
         fn peak_height(&self) -> impl std::future::Future<Output = Result<u32, crate::chia_chain::ChainError>> + Send {
+            async { Err(unanswered()) }
+        }
+
+        fn transaction_block(&self, _from: u32, _to: u32) -> impl std::future::Future<Output = Result<Option<u32>, crate::chia_chain::ChainError>> + Send {
             async { Err(unanswered()) }
         }
 
@@ -1729,6 +1786,15 @@ mod tests {
             self.filed.entry(hint).or_default().push(record);
         }
 
+        /// File a coin under `hint` whose parent's spend does not run: it
+        /// raises, as one that calls an operator this node does not know may.
+        fn file_unreadable(&mut self, hint: Bytes32, parent: [u8; 32], height: u32) {
+            self.file(hint, vec![], parent, height);
+            let raises = PuzzleAndSolution { puzzle_reveal: chia_protocol::Program::from(vec![0xff, 0x08, 0x80]), solution: chia_protocol::Program::from(vec![0x80]) };
+            assert!(extract_ciphertext(&raises, hint).is_err());
+            self.spends.insert(Bytes32::new(parent), raises);
+        }
+
         /// The hints listed since the last call, in the order asked.
         fn asked(&self) -> Vec<[u8; 32]> {
             std::mem::take(&mut *self.asked.lock().unwrap())
@@ -1776,6 +1842,10 @@ mod tests {
         }
 
         fn peak_height(&self) -> impl std::future::Future<Output = Result<u32, crate::chia_chain::ChainError>> + Send {
+            async { Err(unanswered()) }
+        }
+
+        fn transaction_block(&self, _from: u32, _to: u32) -> impl std::future::Future<Output = Result<Option<u32>, crate::chia_chain::ChainError>> + Send {
             async { Err(unanswered()) }
         }
 
@@ -1861,6 +1931,54 @@ mod tests {
             let beacons = read_beacons(net, &chain, peak, now).await.unwrap();
             assert_eq!(beacons.iter().map(|f| f.item.node_id).collect::<Vec<_>>(), vec![sk.public()], "{net:?}: the beacon");
         }
+    }
+
+    /// Anyone may file a coin under a hint they can see, and the chain knows
+    /// puzzles this node does not. One coin whose parent's spend does not run
+    /// here is passed over by every reader: the listing, the knock and the
+    /// beacon beside it are read all the same, the bad coin counts as
+    /// examined, so no later beat fetches it again, and nothing is left to
+    /// read. As an error it ended the read of its hint at every beat.
+    #[tokio::test]
+    async fn a_coin_whose_spend_does_not_run_hides_no_record_beside_it() {
+        use crate::chia_lane::{AddrEntry, BeaconV2, KnockV2, PresenceV2, ERA_BLOCKS, KIND_KNOCK, KIND_PRESENCE};
+        let net = ChiaNet::Testnet11;
+        let (ck, kx_secret, room_key) = ([21u8; 32], [22u8; 32], [23u8; 32]);
+        let kx_public = curve25519_dalek::MontgomeryPoint::mul_base_clamped(kx_secret).to_bytes();
+        let lane = chia_lane::derive_lane_token(&room_key);
+        let (now, era) = (1_791_700_000u64, 12u64);
+        let (height, peak) = (12 * ERA_BLOCKS + 10, 12 * ERA_BLOCKS + 50);
+        let sk = iroh::SecretKey::generate();
+        let hints = [chia_lane::derive_ck_hint(net, &ck, era), chia_lane::derive_inbox_hint(net, &ck, &lane, era), chia_lane::derive_beacon_hint(net, era)];
+
+        let mut chain = MemoChain::default();
+        // One newer than the record under each hint and one older, so one is
+        // met first and one last whichever way a reader goes.
+        for (i, hint) in (0u8..).zip(hints) {
+            chain.file_unreadable(Bytes32::new(hint), [0x60 + i; 32], height + 5);
+            chain.file_unreadable(Bytes32::new(hint), [0x70 + i; 32], height - 5);
+        }
+        let addrs = vec![AddrEntry { addr: "198.51.100.7:4444".parse().unwrap(), flags: 1 }];
+        let listing = PresenceV2 { era, node_id: sk.public(), kx_pk: [1u8; 32], issued_at: now - 60, expires_at: now + 3600, addrs };
+        let sealed = chia_lane::seal_v2(net, &ck, KIND_PRESENCE, era, &chia_lane::encode_presence_v2(&listing, &sk).unwrap()).unwrap();
+        chain.file(Bytes32::new(hints[0]), sealed, [0x30; 32], height);
+        let knock = KnockV2 { era, from: sk.public(), ck_from: None, issued_at: now - 60, expires_at: now + 3600, rooms: vec![chia_lane::room_lane_id("r")], reply: vec![] };
+        let input = [0x40; 32];
+        let sealed = chia_lane::seal_to_kx(net, &kx_public, KIND_KNOCK, era, &input, &lane, &chia_lane::encode_knock_v2(&knock, &sk).unwrap()).unwrap();
+        chain.file(Bytes32::new(hints[1]), sealed, input, height);
+        let beacon = BeaconV2 { era, node_id: sk.public(), issued_at: now - 60, expires_at: now + 3600 };
+        chain.file(Bytes32::new(hints[2]), chia_lane::encode_beacon_v2(&beacon, &sk).unwrap().to_vec(), [0x50; 32], height);
+
+        let mut cursors = std::collections::HashMap::new();
+        let listings = read_ck(net, &chain, &ck, peak, now, &mut cursors).await.unwrap();
+        assert_eq!(listings.iter().map(|f| f.record.node_id.clone()).collect::<Vec<_>>(), vec![sk.public().to_string()], "the listing");
+        let knocks = read_inbox(net, &chain, &kx_secret, &ck, &room_key, "r", peak, now, &mut cursors).await.unwrap();
+        assert_eq!(knocks.iter().map(|f| f.item.from).collect::<Vec<_>>(), vec![sk.public()], "the knock");
+        for hint in &hints[..2] {
+            assert_eq!((cursors[hint].last_height, cursors[hint].has_more()), (height + 5, false), "the hint is read to its end, the bad coins with it");
+        }
+        let beacons = read_beacons(net, &chain, peak, now).await.unwrap();
+        assert_eq!(beacons.iter().map(|f| f.item.node_id).collect::<Vec<_>>(), vec![sk.public()], "the beacon");
     }
 
     /// Stage 4 design §3.5 from writer to reader: what the presence, knock
@@ -2160,12 +2278,44 @@ mod tests {
         assert!(created_coins(&raises).is_err() && extract_ciphertext(&raises, hint).is_err());
     }
 
+    /// 💸 What a bundle pays the farmers ([`bundle_fee`]) is what its spends
+    /// take in less every coin they make, whichever spend makes it: nothing
+    /// for one that gives back all it takes, as every spend up to v0.56.0
+    /// did. A bundle of no spends, one that makes more than it takes and one
+    /// with a spend that does not run have no fee to tell.
+    #[cfg(feature = "chia-publish")]
+    #[test]
+    fn a_bundles_fee_is_what_it_takes_in_less_every_coin_it_makes() {
+        use crate::chia_chain::testing::spend_creating;
+        use chia_protocol::{Coin, CoinSpend};
+        let spend = |amount: u64, makes: &[u64]| {
+            let outputs: Vec<(Bytes32, u64, Vec<Bytes>)> = makes.iter().map(|a| (Bytes32::new([*a as u8; 32]), *a, vec![])).collect();
+            let run = spend_creating(&outputs);
+            CoinSpend::new(Coin::new(Bytes32::new([1u8; 32]), Bytes32::new([2u8; 32]), amount), run.puzzle_reveal, run.solution)
+        };
+        for (what, spends, fee) in [
+            ("no spend", vec![], None),
+            ("all of it back", vec![spend(5, &[5])], Some(0)),
+            ("less than it takes", vec![spend(9, &[5, 1])], Some(3)),
+            ("a mojo in, a mojo out beside a dish coin", vec![spend(200, &[1, 99]), spend(1, &[1])], Some(100)),
+            ("one spend makes what the other takes in", vec![spend(5, &[]), spend(1, &[6])], Some(0)),
+            ("the largest coins", vec![spend(u64::MAX, &[]), spend(u64::MAX, &[u64::MAX])], Some(u64::MAX)),
+            ("more than it takes", vec![spend(5, &[6])], None),
+            ("more than any coin holds", vec![spend(u64::MAX, &[]), spend(1, &[])], None),
+        ] {
+            assert_eq!(bundle_fee(&spends), fee, "{what}");
+        }
+        let raises = CoinSpend::new(Coin::new(Bytes32::new([1u8; 32]), Bytes32::new([2u8; 32]), 5), Program::from(vec![0xff, 0x08, 0x80]), Program::from(vec![0x80]));
+        assert_eq!(bundle_fee(&[spend(5, &[5]), raises.clone()]), None, "a spend that raises");
+        assert_eq!(bundle_ends(&[raises]), None, "and it names no end");
+    }
+
     /// Stage 4 design §4.4: a mark or a knock entry files its write's parent
     /// as `coin_id` and its parked input as `parked`. One an older node saved
     /// files no parked input and reads back as its one coin, the parent and
     /// the parked input alike, as it was judged before; a write the SSF
     /// wallet's keys pay for files its one coin twice and reads back the
-    /// same; a burner's first write reads back as its gift and its dish coin.
+    /// same; a burner's write reads back as its gift and its dish coin.
     /// A malformed coin id or parked input files nothing, and neither does a
     /// parked input with no coin beside it.
     #[test]

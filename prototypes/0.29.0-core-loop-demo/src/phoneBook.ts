@@ -150,7 +150,7 @@ export function phoneBookIndicator(fp: LocalFingerprint | null | undefined): Pho
       return shown(PHONE_BOOK_GREEN, true, listedTitle(p) + (error ? ` · ${error}` : ''));
     case 'sent':
       // What the node does if the chain stays silent, not how long the chain
-      // takes: a zero-fee spend can wait longer, and a node with the watcher
+      // takes: a spend can wait longer on a busy one, and a node with the watcher
       // off says so in its own words instead.
       return shown(
         PHONE_BOOK_GREEN,

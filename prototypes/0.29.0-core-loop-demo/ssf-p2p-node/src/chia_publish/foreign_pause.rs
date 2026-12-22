@@ -3,23 +3,23 @@
 //!
 //! The listing's key P(e) comes from the wallet's words and this station's
 //! contact key (§3.2), so only a cloned data folder, or someone holding
-//! both, shares it (§3.3). Two copies writing one listing take each other's
-//! coin in turn, and readers find whichever wrote last. The node cannot
+//! both, shares it (§3.3). Two copies writing one listing file their records
+//! under one hint, and readers find whichever wrote last. The node cannot
 //! stop the other copy. What it can do is stop adding to the churn and say
 //! so: the first time in an era that it learns of a spend at P(e) that its
 //! own lease never parked, its listing, its knocks and its beacon pause for
 //! two hours; a second time in the era, they pause until the next era. No
-//! money is at risk either way: a burner's coin is 1 mojo of the lobby
-//! dish's.
+//! money of the player's is at risk either way: the lobby dish pays for every
+//! write, the other copy's too.
 //!
 //! It learns of such a spend in two places, and each hands this module the
 //! coin it learned it by. The listing's writer compares the spent coins at
 //! the key with the lease's records of its own spends before it writes
-//! (`claim_write::ForeignSpend`), and the listing's verdict reads a write
-//! whose one coin went to a spend that was not ours
-//! (`super::listing_word`). The coin is the evidence: told of the same coin
-//! twice, as after a restart that lost the lease's last save, the pause
-//! counts it once.
+//! (`claim_write::ForeignSpend`), and the listing's verdict reads a rewrite
+//! of a version up to v0.56.0, made from the key's own coin, whose coin went
+//! to a spend that was not ours (`super::listing_word`). The coin is the
+//! evidence: told of the same coin twice, as after a restart that lost the
+//! lease's last save, the pause counts it once.
 //!
 //! The two hours are the owner's time to stop the other copy, so what that
 //! copy spent before they ended is one time, not two. A coin told of while
