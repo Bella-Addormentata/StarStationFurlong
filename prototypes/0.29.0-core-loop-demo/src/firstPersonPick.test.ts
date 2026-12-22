@@ -78,6 +78,36 @@ describe('👁️ the piece under the pointer', () => {
     // Furniture materials are transparent for the room's fade in; solid is solid.
     expect(pickPiece(look(), new Map([['chair', piece(3, glass(1))], ['cashier', cashier]]))?.itemId).toBe('chair');
   });
+
+  it.each([
+    ['a bouquet, a photo cut out of its background', { alphaTest: 0.4 }],
+    ['a neon sign, on nothing', { transparent: true, opacity: 1 }],
+  ])('looks past the air around %s, but not past what is drawn', (_what, how) => {
+    // A picture 2 m square, drawn in its lower right quarter alone.
+    const context = {
+      canvas: { width: 10, height: 10 },
+      getImageData: (x: number, y: number) => ({ data: [0, 0, 0, x >= 5 && y >= 5 ? 255 : 0] }),
+    };
+    const canvas = { ...context.canvas, getContext: () => context } as unknown as HTMLCanvasElement;
+    const material = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(canvas), ...how });
+    const picture = new THREE.Group();
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+    plane.position.set(0, 1, 3);
+    plane.rotation.y = Math.PI; // facing the eye, whose right is -x
+    picture.add(plane);
+    picture.updateMatrixWorld(true);
+    const door = piece(5);
+    door.scale.setScalar(8);
+    door.updateMatrixWorld(true);
+    const pieces = new Map([['picture', picture], ['door', door]]);
+    const clicked = (right: number, y: number) => pickPiece(look(new THREE.Vector3(-right, y - 1.25, 3)), pieces)?.itemId;
+    expect(clicked(0.5, 0.5)).toBe('picture');
+    expect(clicked(-0.5, 0.5)).toBe('door');
+    expect(clicked(0.5, 1.5)).toBe('door');
+    // A solid thing shows the whole of its picture, whatever its alpha.
+    plane.material = new THREE.MeshStandardMaterial({ map: material.map });
+    expect(clicked(-0.5, 0.5)).toBe('picture');
+  });
 });
 
 // ── Where to sit on it ───────────────────────────────────────────────────────
