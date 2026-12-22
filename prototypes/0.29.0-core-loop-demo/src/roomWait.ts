@@ -3,9 +3,15 @@
  * into ACCESS, or the home the SpacePhone looks for (🧬 vatTrip.ts). One at a
  * time, and who asked and the time limit go with the room: whatever is asked
  * for next takes the place of all three.
+ *
+ * `picks` counts what was asked for and called off. A trip that has to look
+ * something up before it leaves reads it before and after: another number means
+ * that the player chose something else meanwhile.
  */
 export class RoomWait {
   private wait: { roomId: string; forVat: boolean; limit?: ReturnType<typeof setTimeout> } | null = null;
+
+  picks = 0;
 
   /** The room waited for, or null. */
   get roomId(): string | null {
@@ -39,6 +45,7 @@ export class RoomWait {
   }
 
   private set(next: RoomWait['wait']): void {
+    this.picks++;
     clearTimeout(this.wait?.limit);
     this.wait = next;
   }

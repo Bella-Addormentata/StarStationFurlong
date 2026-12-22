@@ -10,7 +10,9 @@
  *
  * A home that this computer's own node keeps opens at once. Any other is looked
  * for first, as a pasted pass is: an empty copy of it would look like a home
- * that was cleared out, so nobody is taken there before it has answered.
+ * that was cleared out, so nobody is taken there before it has answered. READY
+ * in MY ROOMS is no answer: the node may have been restarted since. One that is
+ * here answers in a third of a second.
  *
  * The rules and the words are here, pure; main.ts has the trip (backToMyVat).
  */
@@ -28,8 +30,6 @@ export interface VatTripFacts {
   hosted: boolean;
   /** This computer has a pass to it. */
   pass: boolean;
-  /** MY ROOMS has it warm: its state is here. */
-  ready: boolean;
   /** The phone is looking for it now. */
   looking: boolean;
   /** The last look ended without an answer. */
@@ -48,7 +48,7 @@ export function vatTripStep(f: VatTripFacts): VatTripStep {
   if (!f.home) return 'none';
   if (f.here) return 'wake';
   if (f.looking) return 'stop';
-  if (f.hosted || (f.pass && f.ready)) return 'beam';
+  if (f.hosted) return 'beam';
   return f.pass ? 'look' : 'none';
 }
 

@@ -18,7 +18,10 @@
  * offscreen, the mark gone with it — is still the stick's, so the pilot is
  * never walked away from the helm by a key that was not meant for the
  * panel. Such a panel must stop the flight keys it receives from bubbling
- * on to input.ts itself (isFlightKey says which).
+ * on to input.ts itself (isFlightKey says which). A plain list of buttons
+ * (the phone's home screen) marks itself `data-stick-aside="list"`: only
+ * ↑, ↓ and Space pressed in it pass the stick by, so W, A, S and D still fly
+ * the ship with the phone out.
  *
  *   W / ↑  thrust forward        S / ↓  thrust back
  *   A / ←  turn left             D / →  turn right
@@ -94,11 +97,16 @@ const held = new Set<string>();
  *  another (the phone over the theatre). */
 let standingAside = 0;
 
+/** The flight keys a list of buttons takes for itself. */
+const LIST_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'Space']);
+
 /** Whether the key was pressed with focus inside a panel marked
- *  `data-stick-aside` (the phone's TV remote): the key is the panel's. */
-function insideStandingAsidePanel(target: EventTarget | null): boolean {
-  const el = target as (HTMLElement & { closest?: (sel: string) => Element | null }) | null;
-  return !!el && typeof el.closest === 'function' && el.closest('[data-stick-aside]') !== null;
+ *  `data-stick-aside` (the phone's TV remote): the key is the panel's. Of a
+ *  "list" only LIST_KEYS are. */
+function insideStandingAsidePanel(target: EventTarget | null, code: string): boolean {
+  const el = target as HTMLElement | null;
+  const panel = typeof el?.closest === 'function' ? el.closest<HTMLElement>('[data-stick-aside]') : null;
+  return !!panel && (panel.dataset?.stickAside !== 'list' || LIST_KEYS.has(code));
 }
 
 /** Whether a key code is one the stick binds (W/A/S/D/Q/E/X, the arrows,
@@ -108,7 +116,7 @@ export function isFlightKey(code: string): boolean {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (!taken || standingAside > 0 || isFormFieldTarget(e.target as HTMLElement | null) || insideStandingAsidePanel(e.target)) return;
+  if (!taken || standingAside > 0 || isFormFieldTarget(e.target as HTMLElement | null) || insideStandingAsidePanel(e.target, e.code)) return;
   const action = ACTION_OF.get(e.code);
   if (!action) return;
   held.add(e.code);

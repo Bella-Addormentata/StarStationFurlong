@@ -8,16 +8,14 @@ const facts = (f: Partial<VatTripFacts> = {}): VatTripFacts => ({
   here: false,
   hosted: false,
   pass: true,
-  ready: false,
   looking: false,
   silent: false,
   ...f,
 });
 
 describe('BACK TO MY CLONE VAT', () => {
-  it('goes straight to a home this computer keeps, or one that is here already', () => {
+  it('goes straight to a home this computer keeps', () => {
     expect(vatTripStep(facts({ hosted: true, pass: false }))).toBe('beam');
-    expect(vatTripStep(facts({ ready: true }))).toBe('beam');
     expect(vatButtonView(facts({ hosted: true }))).toEqual({ label: '🧬 BACK TO MY CLONE VAT', line: 'In The Den.', off: false });
   });
 
@@ -32,8 +30,6 @@ describe('BACK TO MY CLONE VAT', () => {
     const silent = facts({ silent: true });
     expect(vatTripStep(silent)).toBe('look');
     expect(vatButtonView(silent)).toMatchObject({ line: 'No answer from The Den. A computer that has it must be on.', off: false });
-    // It has answered since.
-    expect(vatButtonView(facts({ silent: true, ready: true })).line).toBe('In The Den.');
   });
 
   it('puts a player who is home back into the vat, whatever else is going on', () => {

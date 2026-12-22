@@ -33,6 +33,13 @@ describe('RoomWait', () => {
     expect(wait.roomId).toBe('home');
   });
 
+  it('tells a trip that was looking something up that the player chose again', () => {
+    const wait = new RoomWait();
+    const pick = wait.picks;
+    wait.clear(); // ENTER, JUMP and the holotable's BEAM INTO, with nothing waited for
+    expect(wait.picks).not.toBe(pick);
+  });
+
   it("is a pasted pass's own, to the same room too", () => {
     const wait = new RoomWait();
     const silent = vi.fn();

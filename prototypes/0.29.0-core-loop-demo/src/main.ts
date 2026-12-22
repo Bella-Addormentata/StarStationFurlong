@@ -11119,13 +11119,15 @@ function setupSpacePhoneOverlay() {
   /** The phone is put away under the player, mid-read: a control left focused
    *  inside it lets go (togglePhone's rule; the phone is only moved offscreen,
    *  so it would keep taking Enter and Space), and a beacon CONFIRM armed in
-   *  the Network view is dropped, its warning no longer on screen. */
+   *  the Network view is dropped, its warning no longer on screen. A line half
+   *  written in the quick chat stays in its field. */
   const putPhoneAway = (): void => {
     const focused = document.activeElement;
     if (container && focused instanceof HTMLElement && container.contains(focused)) focused.blur();
     disarmBeacon();
     disarmFairOnly();
     phoneOpener = null; // the room is where this leaves focus
+    closeMiniChat(); // the quick chat is the phone too, peeking
     container?.classList.remove("active");
   };
   document.getElementById("phone-vat-btn")?.addEventListener("click", (e) => {
@@ -12968,9 +12970,8 @@ function vatTripNow(home: PlayerHome | null = homeAtVat()): VatTripFacts {
     here: !!home && activeBootstrap?.roomId === roomId,
     hosted: roomHostedHere(roomId),
     pass: !!home?.pass || wayInto(roomId) !== null,
-    ready: passSeed(roomId) !== null && passState(roomId) === "ready",
     looking: roomWait.forVat && roomWait.roomId === roomId,
-    silent: vatTripSilentId === roomId,
+    silent: vatTripSilentId === roomId && passState(roomId) !== "ready", // it may have answered since
   };
 }
 
@@ -13015,18 +13016,14 @@ async function backToMyVat(putPhoneAway: () => void): Promise<void> {
     return paintVatButton();
   }
   putPhoneAway();
-  const own = roomHostedHere(home.roomId);
   const from = activeBootstrap?.roomId;
-  // Asked before the room the player is in is left for home.
-  if (own) await refreshLocalFingerprint();
-  const seed = !own
-    ? passSeed(home.roomId)
-    : localNodeLive
-      ? (home.pass ?? (await resolveOwnRoomAddress(home.roomId)))
-      : null;
+  const pick = roomWait.picks;
+  // Its own node keeps the home: asked before the room the player is in is left.
+  await refreshLocalFingerprint();
+  const seed = localNodeLive ? (home.pass ?? (await resolveOwnRoomAddress(home.roomId))) : null;
   // The player went elsewhere meanwhile, or asked for another room or home.
   if (transitInProgress || activeBootstrap?.roomId !== from) return;
-  if (roomWait.roomId || homeAtVat()?.roomId !== home.roomId) return;
+  if (roomWait.picks !== pick || homeAtVat()?.roomId !== home.roomId) return;
   if (seed) return enterRoomFromPass(seed, say, /* toRoomView */ true);
   say("Your home is on this computer's own node, which is not answering. Try again once it runs.");
 }
