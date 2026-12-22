@@ -15,7 +15,11 @@ const SHIP = 'module-ship';
 const room = (roomId: string) => ({ roomId, address: `pass-to-${roomId}` });
 const ask = { doorId: 'east', ship: SHIP, shipName: 'KITE', pub: 'pub-ada', captain: 'Ada' };
 
-/** A station's rooms, each with one gate, and the calls made to them. */
+/**
+ * A station's rooms, each with one gate, and the calls made to them. A session
+ * has a copy of its room of its own, as YjsSync keeps one: it hears what the
+ * room is told, and the room hears what is written there, unless that is lost.
+ */
 function rooms() {
   const docs = new Map<string, Y.Doc>();
   const docFor = (roomId: string): Y.Doc => {
@@ -34,22 +38,34 @@ function rooms() {
   /** Cut each session's link, in the order they were opened. */
   const cuts: Array<() => void> = [];
   let acks = true;
+  let lost = false;
   /** Each session waits this long for its node's word on a write. */
   let ackMs = 0;
   const open = async (address: string): Promise<RoomSession | null> => {
     const roomId = address.replace('pass-to-', '');
     calls.push(roomId);
     if (down.has(roomId)) return null;
+    const node = docFor(roomId);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(node));
+    const heard = (u: Uint8Array, origin: unknown) => { if (origin !== doc) Y.applyUpdate(doc, u, node); };
+    const written = (u: Uint8Array, origin: unknown) => { if (origin !== node && !lost) Y.applyUpdate(node, u, doc); };
+    node.on('update', heard);
+    doc.on('update', written);
     const s = {
       roomId,
-      doc: docFor(roomId),
+      doc,
       hungUp: false,
       get closed() { return this.hungUp; },
       confirm: async () => {
         if (ackMs) await new Promise((r) => setTimeout(r, ackMs));
-        return acks && !s.hungUp;
+        return acks && !lost && !s.hungUp;
       },
-      close() { this.hungUp = true; },
+      close() {
+        this.hungUp = true;
+        node.off('update', heard);
+        doc.off('update', written);
+      },
       lost: new Promise<void>((resolve) => { cuts.push(resolve); }),
     };
     sessions.push(s);
@@ -57,7 +73,10 @@ function rooms() {
   };
   return {
     docFor, calls, sessions, down, cuts, open,
+    /** What is written gets there, and the node's word on it does not. */
     set acks(v: boolean) { acks = v; },
+    /** What is written does not get there. */
+    set lost(v: boolean) { lost = v; },
     set ackMs(v: number) { ackMs = v; },
     onLine: () => sessions.filter((s) => !s.hungUp).map((s) => s.roomId),
   };
@@ -87,7 +106,7 @@ describe('the rooms on the line', () => {
     expect(link.doc('hub')).toBeNull();
     await settle();
     expect(link.state('hub')).toBe('live');
-    expect(link.doc('hub')).toBe(far.docFor('hub'));
+    expect(Y.encodeStateVector(link.doc('hub')!)).toEqual(Y.encodeStateVector(far.docFor('hub')));
     link.want([room('hub')]);
     link.want([room('hub'), room('annex')]);
     await settle();
@@ -195,22 +214,27 @@ describe('what the line reads of a room', () => {
     expect(read).toEqual([]);
     await settle();
     expect(read).toEqual(['hub pass']);
-    const node = new Y.Doc();
-    Y.applyUpdate(node, Y.encodeStateAsUpdate(far.docFor('hub')));
-    shut(node);
-    Y.applyUpdate(far.docFor('hub'), Y.encodeStateAsUpdate(node));
+    shut(far.docFor('hub'));
     expect(read).toEqual(['hub pass', 'hub closed']);
   });
 
   it('is told of a change of ours once the node has it, and never of one it has not', async () => {
     link.want([room('hub')]);
     await settle();
-    far.acks = false;
-    expect(await link.write('hub', shut)).toBe(false);
+    far.lost = true;
+    far.ackMs = 1_000;
+    const sent = link.write('hub', shut);
+    await vi.advanceTimersByTimeAsync(999);
     expect(read).toEqual(['hub pass']);
-    far.acks = true;
+    // Called afresh, it is read as it is, and the change can be made again.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await sent).toBe(false);
+    expect(read).toEqual(['hub pass', 'hub pass']);
+    far.ackMs = 0;
+    far.lost = false;
     expect(await link.write('hub', shut)).toBe(true);
-    expect(read).toEqual(['hub pass', 'hub closed']);
+    expect(read).toEqual(['hub pass', 'hub pass', 'hub closed']);
+    expect(access(far.docFor('hub'))).toBe('closed');
   });
 
   it('comes before the listeners are, so what they read next has it', async () => {
@@ -231,8 +255,55 @@ describe('a write to a room on the line', () => {
     expect(far.docFor('hub').getMap('dockAsks').size).toBe(1);
     // Nothing changed, or no acknowledgment: not sent.
     expect(await link.write('hub', () => false)).toBe(false);
+    expect(far.calls).toEqual(['hub']);
     far.acks = false;
     expect(await link.write('hub', () => true)).toBe(false);
+  });
+
+  it('that is not confirmed has its room called afresh, and read as it is', async () => {
+    link.want([room('hub')]);
+    await settle();
+    const seen: unknown[] = [];
+    link.subscribe(() => seen.push([link.state('hub'), link.doc('hub')?.getMap('dockAsks').size]));
+    far.lost = true;
+    expect(await link.write('hub', (doc) => askForGate(doc, ask))).toBe(false);
+    await settle();
+    expect(seen).toEqual([['live', 1], ['opening', undefined], ['live', 0]]);
+    expect(far.calls).toEqual(['hub', 'hub']);
+    expect(far.onLine()).toEqual(['hub']);
+    // Nobody was asked: nothing is waited for with the app closed.
+    link.want([]);
+    expect(far.onLine()).toEqual([]);
+
+    // One that got there after all is found there, and its answer is told.
+    far.lost = false;
+    far.acks = false;
+    link.want([room('hub')]);
+    await settle();
+    expect(await link.write('hub', (doc) => askForGate(doc, ask))).toBe(false);
+    link.want([]);
+    await settle();
+    expect(far.onLine()).toEqual(['hub']);
+    answerAskIn(far.docFor('hub'), 'east', SHIP, 'cleared');
+    expect(answers.map(([a]) => a.answer)).toEqual(['cleared']);
+    expect(far.onLine()).toEqual([]);
+  });
+
+  it('waits for the others under way before its room is called afresh', async () => {
+    link.want([room('hub')]);
+    await settle();
+    far.lost = true;
+    far.ackMs = 2_000;
+    const first = link.write('hub', () => true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = link.write('hub', () => true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await first).toBe(false);
+    expect(far.calls).toEqual(['hub']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await second).toBe(false);
+    expect(far.calls).toEqual(['hub', 'hub']);
+    expect(far.onLine()).toEqual(['hub']);
   });
 
   it('is let through before its room is hung up on: an ask taken back as the app closes, or the player leaves', async () => {
@@ -283,6 +354,19 @@ describe('a visit to a room that need not be on the line', () => {
     expect(far.onLine()).toEqual(['hub']);
     answerAskIn(far.docFor('hub'), 'east', SHIP, 'cleared');
     expect(answers.map(([a, roomId]) => [a.answer, roomId])).toEqual([['cleared', 'hub']]);
+    expect(far.onLine()).toEqual([]);
+  });
+
+  it('that is not confirmed leaves nobody on the line, unless its ask is there', async () => {
+    far.lost = true;
+    expect(await link.visit(room('hub'), (doc) => askForGate(doc, ask))).toBe(false);
+    await settle();
+    expect(far.onLine()).toEqual([]);
+    expect(link.state('hub')).toBeNull();
+    // One that asks for nothing is not worth another call.
+    expect(await link.visit(room('annex'), () => true)).toBe(false);
+    await settle();
+    expect(far.calls).toEqual(['hub', 'hub', 'annex']);
     expect(far.onLine()).toEqual([]);
   });
 

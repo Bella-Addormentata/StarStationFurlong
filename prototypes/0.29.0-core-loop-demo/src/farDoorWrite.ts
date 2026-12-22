@@ -43,7 +43,7 @@ import {
   farDockPatch, farUndockPatch, findFarDoor, holdsDockTo, type NearEnd,
 } from './dockRules';
 import type { FarDockRequest, FarDockResult } from './docking';
-import { underWayIn } from './shipDoc';
+import { moduleUnderWayIn } from './ferryDoc';
 import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
 
 // ── The decision (pure over a doc) ───────────────────────────────────────────
@@ -100,15 +100,20 @@ export function applyFarDockRequest(
   if (roomDocLockedByMove(doc, farRoomId, nowMs)) {
     return { result: { ok: false, reason: 'moving' }, wrote: false };
   }
-  // …nor does a ship under way take a first one: it docks once it has arrived.
-  // (A berth asked for by name is one it had, or a ferry's keeper at work.)
-  if ((!req.farDoor || req.farPlace) && underWayIn(doc, nowMs)) {
+  // …nor one under way itself: it docks once it has arrived. (A ferry at its
+  // stop is not: its keeper there docks it.)
+  if (moduleUnderWayIn(doc, nowMs)) {
     return { result: { ok: false, reason: 'moving', underWay: true }, wrote: false };
   }
   const gate = req.farPlace
     ? doorAtPlace(doc, req.farPlace, req.farDoor)
     : req.farDoor ? undefined : gateForDock(doc, req, near, farRoomId, nowMs);
-  if (gate === null) return { result: { ok: false, reason: 'no-far-door' }, wrote: false };
+  if (gate === null) {
+    // A room that says where its doors stand has none at that wall. One with no
+    // doors yet gets its first as a player walks in (a one-sided dock).
+    const reason = req.farPlace && hasDoors(doc) ? 'gone' : 'no-far-door';
+    return { result: { ok: false, reason }, wrote: false };
+  }
   const farDoor = gate?.doorId ?? req.farDoor!;
   const named = gate ? { gate } : {};
   // The requester's key is its own claim, as every door write is in the
@@ -199,20 +204,30 @@ export function gateForDock(
   return best?.port ?? null;
 }
 
+/** Does the room's layout hold a door? (Not the four of a room from before
+ *  layouts: those are doors without a record.) */
+function hasDoors(doc: Y.Doc): boolean {
+  for (const doorId of doc.getMap('doorLayout').keys()) if (doorExistsIn(doc, doorId)) return true;
+  return false;
+}
+
 /**
  * ⚓ The door a DOCK aimed at a wall is for: the one that stands there, and
  * its port first when the wall holds more than one that close. The id it came
  * with is a guess, and counts only in a room whose layout does not say where
- * that door stands. Null when no door is there.
+ * that door stands: it is taken to stand where the DOCK is aimed. Null when no
+ * door is there.
  */
 function doorAtPlace(doc: Y.Doc, at: { wall: DoorWall; lateral: number }, guess?: string): DockPortAt | null {
   const off = (d: { wall?: DoorWall; lateral?: number }): number =>
     d.wall === at.wall ? Math.abs((d.lateral ?? 0) - at.lateral) : Infinity;
   const nearest = (doors: DockPortAt[]): DockPortAt | null =>
     doors.filter((d) => off(d) < MIN_DOOR_GAP).sort((a, b) => off(a) - off(b))[0] ?? null;
+  const ports = dockPortsIn(doc);
   const doors = [...doc.getMap('doorLayout').keys()].map((doorId) => ({ doorId, ...doorPlaceIn(doc, doorId) }));
-  return nearest(dockPortsIn(doc)) ?? nearest(doors)
-    ?? (guess && doorExistsIn(doc, guess) && !doorPlaceIn(doc, guess) ? { doorId: guess } : null);
+  const there = nearest(ports) ?? nearest(doors);
+  if (there || !guess || !doorExistsIn(doc, guess) || doorPlaceIn(doc, guess)) return there;
+  return { doorId: guess, ...ports.find((p) => p.doorId === guess), wall: at.wall, lateral: at.lateral };
 }
 
 /** The far room's id from its address ('' when it names none). */

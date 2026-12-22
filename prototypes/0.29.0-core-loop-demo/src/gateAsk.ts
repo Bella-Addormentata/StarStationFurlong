@@ -28,6 +28,16 @@ export type GateAsked =
   /** The gate's room did not answer, or did not confirm the ask. */
   | 'unheard';
 
+/** A gate to ask for, and the ship that asks. */
+export interface GateToAsk {
+  /** The gate's room, and an address that reaches it. */
+  roomId: string;
+  address: string;
+  doorId: string;
+  /** The ship's room, wherever its pilot stands by the time it is asked. */
+  ship: string;
+}
+
 /** A module's name, or '' when this game knows none. Reading the station list
  *  parses all of it: whoever names many reads it once, for all of them. */
 export function moduleName(roomId: string, atlas: Readonly<Record<string, AtlasEntry>> = readAtlas()): string {

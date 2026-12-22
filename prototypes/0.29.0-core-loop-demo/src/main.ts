@@ -5795,8 +5795,8 @@ function wireAdapterTransit(): void {
   // 🛂 …and a gate BY PERMISSION that turns the door panel's DOCK away is
   // asked for over the line to its room (docking.ts askForBerth). A gate of
   // this captain's own clears the ship as it is asked.
-  world.dockingSystem?.onGateAsk(({ doorId, ...room }) =>
-    askOverLine(gateLink, room, doorId, activeBootstrap?.roomId ?? ""),
+  world.dockingSystem?.onGateAsk(({ doorId, ship, ...room }) =>
+    askOverLine(gateLink, room, doorId, ship),
   );
   // 🚏🛟 A5 "Rights": a running route lets a rider's keeper dock and undock
   // the route's own port toward the current stop, at the timetable's moments.

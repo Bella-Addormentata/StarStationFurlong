@@ -9,9 +9,11 @@
  * `want` names the rooms to look at and hangs up on every other. An ask the
  * station has not answered yet keeps its room on the line for WAIT_MS after
  * the app closes, so the answer is told while the pilot walks about the ship
- * (`onAnswer`). Leaving the ship hangs up on everything (`close`), and
- * nobody is called again until the next room is joined (`wake`): the app may
- * still be up while the player is on their way.
+ * (`onAnswer`). A room that does not confirm a change is called afresh, so no
+ * gate is read from a copy that holds what its room may not. Leaving the ship
+ * hangs up on everything (`close`), and nobody is called again until the next
+ * room is joined (`wake`): the app may still be up while the player is on
+ * their way.
  */
 
 import * as Y from 'yjs';
@@ -91,6 +93,8 @@ interface Line {
   waiting: Set<string>;
   /** Writes the room's node has not acknowledged yet, and visits under way. */
   writing: number;
+  /** The session a write went unconfirmed on (lookAfresh). */
+  doubted: RoomSession | null;
   closed: boolean;
 }
 
@@ -161,6 +165,15 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     return () => { for (const m of maps) m.unobserve(heard); };
   };
 
+  /** Hang up on the room's session, and stay on its line. */
+  const letGo = (line: Line): void => {
+    const session = line.session;
+    line.unwatch?.();
+    line.unwatch = null;
+    line.session = null;
+    session?.close();
+  };
+
   /** No answer from the room, or its link went away: call it again later. */
   const noAnswer = (line: Line): void => {
     line.state = 'failed';
@@ -184,10 +197,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
         tellRead(line, session.doc);
         void session.lost.then(() => {
           if (line.closed || line.session !== session) return;
-          line.unwatch?.();
-          line.unwatch = null;
-          line.session = null;
-          session.close();
+          letGo(line);
           noAnswer(line);
           notify();
         });
@@ -206,7 +216,7 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
   const start = (room: GateRoom, wanted: boolean): Line => {
     const line: Line = {
       room, state: 'opening', called: Promise.resolve(), session: null, unwatch: null, retry: null, hangUp: null,
-      wanted, waiting: new Set(), writing: 0, closed: false,
+      wanted, waiting: new Set(), writing: 0, doubted: null, closed: false,
     };
     lines.set(room.roomId, line);
     call(line);
@@ -220,10 +230,25 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       return await run();
     } finally {
       line.writing -= 1;
-      // Hung up on meanwhile: its session waited for this alone.
-      if (!line.closed) settle(line);
-      else if (line.writing === 0) line.session?.close();
+      if (!line.closed) {
+        settle(line);
+        if (line.writing === 0) lookAfresh(line);
+      } else if (line.writing === 0) {
+        // Hung up on meanwhile: its session waited for this alone.
+        line.session?.close();
+      }
     }
+  };
+
+  /** After a change the room did not confirm: the copy here holds it and the
+   *  room may not, so the room is read again on a session of its own. */
+  const lookAfresh = (line: Line): void => {
+    const doubted = line.doubted;
+    line.doubted = null;
+    if (line.closed || !doubted || line.session !== doubted) return;
+    letGo(line);
+    call(line);
+    notify();
   };
 
   const write = async (line: Line | undefined, change: (doc: Y.Doc) => boolean): Promise<boolean> => {
@@ -231,7 +256,11 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
     if (!line || !session || session.closed) return false;
     const since = Y.encodeStateVector(session.doc);
     return holding(line, async () => {
-      if (!change(session.doc) || !await session.confirm(since, ACK_MS)) return false;
+      if (!change(session.doc)) return false;
+      if (!await session.confirm(since, ACK_MS)) {
+        line.doubted = session;
+        return false;
+      }
       tellRead(line, session.doc);
       return true;
     });

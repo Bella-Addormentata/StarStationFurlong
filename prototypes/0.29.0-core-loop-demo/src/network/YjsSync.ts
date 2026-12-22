@@ -123,6 +123,21 @@ function coversDeletes(held: Deletes, wanted: Deletes): boolean {
   return true;
 }
 
+/** How far `structs` carry `client`'s own from `from` on, without a gap: what
+ *  comes after a gap, a peer only keeps back until the gap is filled. */
+function carriedTo(structs: ReturnType<typeof Y.decodeUpdate>['structs'], client: number, from: number): number {
+  let at = from;
+  const own = structs.filter((s) => s.id.client === client && !(s instanceof Y.Skip));
+  for (const s of own.sort((a, b) => a.id.clock - b.id.clock)) {
+    if (s.id.clock > at) break;
+    at = Math.max(at, s.id.clock + s.length);
+  }
+  return at;
+}
+
+/** How long after a reply that lacks a write confirmOwnWrites asks again. */
+const REASK_MS = 1_000;
+
 export class YjsSync {
   readonly doc: Y.Doc;
   /**
@@ -190,6 +205,8 @@ export class YjsSync {
   #pending = new Set<Promise<void>>();
   /** ⚓ #163 confirmOwnWrites waiters, fed every inbound SyncStep2. */
   #ackWaiters: Array<(update: Uint8Array) => void> = [];
+  /** How far a reply has shown the node to hold what this doc wrote itself. */
+  #ackedTo = 0;
 
   constructor(private readonly opts: YjsSyncOptions) {
     this.doc = new Y.Doc();
@@ -270,14 +287,20 @@ export class YjsSync {
    * ⚓ #163: prove the node APPLIED this doc's own writes — the acknowledgment
    * a short-lived far-room session (farDoorWrite.ts) needs before it may say
    * "done" and hang up. Sends a SyncStep1 carrying `since`, a state vector
-   * captured BEFORE the writes, and resolves true as soon as a SyncStep2
-   * arrives holding any struct authored by this doc's client. The node answers
-   * a SyncStep1 from its replica, and the writes went out first on the same
-   * ordered stream (flush() runs before the probe is emitted, so signing
+   * captured BEFORE the writes, wound back for this doc's own client to where
+   * a reply last showed the node to be, and resolves true once a SyncStep2
+   * brings back every struct this client has made since, with no gap. The node
+   * answers a SyncStep1 from its replica, and the writes went out first on the
+   * same ordered stream (flush() runs before the probe is emitted, so signing
    * cannot reorder them) — they are in that reply iff the node applied them.
+   * An earlier write that never got there counts too: a retry that finds its
+   * change already made here adds nothing, and is no more done than the first.
    * A write that only deletes makes no struct, and one that found all as it
-   * wanted it made nothing at all: the node has those once its reply deletes
-   * all that this doc does (a SyncStep2 carries its whole delete set).
+   * wanted it made nothing at all: the node has those once its reply also
+   * deletes all that this doc does (a SyncStep2 carries its whole delete set).
+   * A reply that lacks something is asked for again: another player's frame
+   * can reach this doc before the node has applied it, and what was written
+   * on top of it waits there until it has.
    * False on timeout — and the deadline covers the flush as well: a transport
    * whose write never completes must not hold the caller (a far session, and
    * with it that room's queue) past `timeoutMs`. Additive: no other path
@@ -288,15 +311,29 @@ export class YjsSync {
     const deadline = Date.now() + timeoutMs;
     if (!(await settlesWithin(this.flush(), timeoutMs))) return false;
     const me = this.doc.clientID;
-    const wrote = Y.getState(this.doc.store, me) > (Y.decodeStateVector(since).get(me) ?? 0);
-    const deleted = Y.createDeleteSetFromStructStore(this.doc.store);
+    const from = this.#ackedTo;
+    const clock = Y.getState(this.doc.store, me);
+    const known = Y.decodeStateVector(since);
+    const deleted = clock > (known.get(me) ?? 0) ? null : Y.createDeleteSetFromStructStore(this.doc.store);
+    if (from > 0) known.set(me, from);
+    else known.delete(me);
+    const probe = Y.encodeStateVector(known);
     return new Promise<boolean>((resolve) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
+      let again: ReturnType<typeof setTimeout> | null = null;
+      const ask = () => {
+        again = null;
+        // Hung up meanwhile: there is nobody left to ask.
+        if (!this.#active) return;
+        this.#emitEnvelope('ysync', this.#packYSyncPayload(0, 0, probe))
+          .catch((e) => console.warn('YjsSync failed to ask for its writes back:', e));
+      };
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
         if (timer !== null) clearTimeout(timer);
+        if (again !== null) clearTimeout(again);
         this.#ackWaiters = this.#ackWaiters.filter((w) => w !== waiter);
         resolve(ok);
       };
@@ -304,15 +341,20 @@ export class YjsSync {
         let mine = false;
         try {
           const { structs, ds } = Y.decodeUpdate(update);
-          mine = wrote ? structs.some((s) => s.id.client === me) : coversDeletes(ds, deleted);
+          mine = carriedTo(structs, me, from) >= clock && (!deleted || coversDeletes(ds, deleted));
         } catch {
           /* undecodable — not an ack */
         }
-        if (mine) finish(true);
+        if (!mine) {
+          again ??= setTimeout(ask, REASK_MS);
+          return;
+        }
+        this.#ackedTo = Math.max(this.#ackedTo, clock);
+        finish(true);
       };
       this.#ackWaiters.push(waiter);
       timer = setTimeout(() => finish(false), Math.max(0, deadline - Date.now()));
-      void this.#emitEnvelope('ysync', this.#packYSyncPayload(0, 0, since));
+      ask();
     });
   }
 

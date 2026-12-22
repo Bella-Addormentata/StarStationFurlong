@@ -26,10 +26,18 @@ vi.hoisted(() => {
   g.document = { getElementById: () => null };
 });
 
-/** What this game's station list holds, and the module a dock would land on. */
-const list = vi.hoisted(() => ({ atlas: {} as Record<string, unknown>, inTheWay: null as { roomId: string; name: string } | null }));
+/** What this game's station list holds, the module a dock would land on, and
+ *  the places that was asked of. */
+const list = vi.hoisted(() => ({
+  atlas: {} as Record<string, unknown>, inTheWay: null as { roomId: string; name: string } | null, checked: [] as unknown[],
+}));
 vi.mock('./stationAtlas', async (original) => ({
-  ...(await original<object>()), readAtlas: () => list.atlas, moduleOverlapAt: () => list.inTheWay,
+  ...(await original<object>()),
+  readAtlas: () => list.atlas,
+  moduleOverlapAt: (_roomId: string, place: unknown) => {
+    list.checked.push(place);
+    return list.inTheWay;
+  },
 }));
 vi.mock('./identity', async (original) => ({ ...(await original<object>()), getPlayerId: () => 'player-ada', getPlayerName: () => 'Ada' }));
 vi.mock('./keypair', async (original) => ({ ...(await original<object>()), getIdentityPub: () => 'pub-ada' }));
@@ -43,7 +51,7 @@ import { DoorDockingPortSystem, type FarDockRequest, type FarDockResult } from '
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, buildDoorPairing, readDoor, readDoorFrom, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
 import { applyFarDockRequest } from './farDoorWrite';
-import { leaveAsk, type GateAsked } from './gateAsk';
+import { leaveAsk, type GateAsked, type GateToAsk } from './gateAsk';
 import { bindShipDoc } from './shipDoc';
 
 const SHIP = 'ship-room';
@@ -85,6 +93,11 @@ const first = (opts: DockOpOptions = { ask: true }, to: Parameters<DoorDockingPo
   docking.dockFirst('north', to, opts);
 const note = (): string => docking.listDockPorts().find((p) => p.doorId === 'north')?.note ?? '';
 const kinds = (): string[] => asked.map((r) => r.kind);
+/** Ways the port is not the ship's to dock by the time its berth has answered. */
+const CHANGES: ReadonlyArray<() => void> = [
+  () => writeDoorPolicy('north', { passage: 'public', construction: 'owner', adapter: false }),
+  () => { (window as unknown as { __ssfRoomId: string }).__ssfRoomId = 'elsewhere'; },
+];
 /** Everything the two rooms hold, to tell that nothing was written. */
 const both = () => JSON.stringify([readDoor('north'), station.getMap('doors').toJSON(), station.getMap('doorPolicy').toJSON()]);
 
@@ -97,6 +110,7 @@ beforeEach(() => {
   writeDoorPolicy('north', { passage: 'public', construction: 'owner', adapter: true });
   list.atlas = { [STATION]: { roomId: STATION, name: 'Harbor', doors: {} } };
   list.inTheWay = null;
+  list.checked = [];
   asked = [];
   meanwhile = () => {};
   station = stationRoom({ east: {} });
@@ -108,7 +122,7 @@ beforeEach(() => {
     meanwhile(req);
     return answer;
   });
-  docking.onGateAsk(async ({ roomId, doorId }) => (roomId === STATION ? leaveAsk(station, doorId, SHIP) : 'unheard'));
+  docking.onGateAsk(async ({ roomId, doorId, ship }) => (roomId === STATION ? leaveAsk(station, doorId, ship) : 'unheard'));
 });
 
 describe('with no door named, the station names the gate', () => {
@@ -145,20 +159,16 @@ describe('with no door named, the station names the gate', () => {
     expect(kinds()).toEqual(['dock', 'undock']);
     expect(readDoorFrom(station, 'east')?.paired).toBe(false);
     expect(classifyDockPort(readDoor('north')).kind).toBe('free');
-    expect(note()).toBe("At the free gate, Harbor would overlap Lab — the berth at Harbor was released again. Dock at another port, or pick another gate at the ship's helm.");
+    expect(note()).toBe("At the gate there, Harbor would overlap Lab — the berth at Harbor was released again. Dock at another port, or pick another gate at the ship's helm.");
 
     station = stationRoom({ east: { access: 'pass' } });
     expect(await first()).toEqual({ ok: false, reason: 'overlap' });
     expect(readAsksIn(station)).toEqual([]);
-    expect(note()).toBe("Can't dock — Harbor would overlap Lab.");
+    expect(note()).toBe("At the gate there, Harbor would overlap Lab. Dock at another port, or pick another gate at the ship's helm.");
   });
 
   it('gives the gate back when the port was taken off meanwhile, or the player walked on', async () => {
-    const changes: Array<() => void> = [
-      () => writeDoorPolicy('north', { passage: 'public', construction: 'owner', adapter: false }),
-      () => { (window as unknown as { __ssfRoomId: string }).__ssfRoomId = 'elsewhere'; },
-    ];
-    for (const change of changes) {
+    for (const change of CHANGES) {
       asked = [];
       station = stationRoom({ east: {} });
       meanwhile = (req) => { if (req.kind === 'dock') change(); };
@@ -199,6 +209,20 @@ describe('a gate BY PERMISSION', () => {
     expect(await first()).toMatchObject({ ok: true });
     expect(readDoor('north')).toMatchObject({ paired: true, farDoor: 'west' });
     expect(readDoorFrom(station, 'west')?.paired).toBe(true);
+  });
+
+  it('is asked for the ship at this port, and for none that is not there to dock any more', async () => {
+    let told: GateToAsk[] = [];
+    docking.onGateAsk(async (ask) => { told.push(ask); return 'asked'; });
+    await first();
+    expect(told).toEqual([{ roomId: STATION, address: TO.address, doorId: 'west', ship: SHIP }]);
+    told = [];
+    for (const change of CHANGES) {
+      meanwhile = change;
+      expect(await first()).toEqual({ ok: false, reason: 'changed' });
+      writeDoorPolicy('north', { passage: 'public', construction: 'owner', adapter: true });
+    }
+    expect(told).toEqual([]);
   });
 
   it("docks at once at the captain's own station", async () => {
@@ -251,6 +275,25 @@ describe('aimed at a wall (the panel\'s CONNECT to a module its chain touches)',
     expect(await first({ ask: true }, { ...TO, farDoor: 'x-', farWall: 'x-', farLateral: 0.4 })).toMatchObject({ ok: true });
     expect(asked[0]).toMatchObject({ farDoor: 'x-', farPlace: { wall: 'x-', lateral: 0.4 } });
     expect(readDoor('north')).toMatchObject({ paired: true, farDoor: 'west', farWall: 'x-', farLateral: 1 });
+  });
+
+  it('is checked again where that door stands, and given back when the module does not fit there', async () => {
+    station = stationRoom({ east: {}, west: {} });
+    meanwhile = () => { list.inTheWay = { roomId: 'lab', name: 'Lab' }; };
+    expect(await first({ ask: true }, { ...TO, farDoor: 'x-', farWall: 'x-', farLateral: 0.4 })).toEqual({ ok: false, reason: 'overlap' });
+    expect(kinds()).toEqual(['dock', 'undock']);
+    expect(readDoorFrom(station, 'west')?.paired).toBe(false);
+    expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+    expect(note()).toMatch(/^At the gate there, Harbor would overlap Lab — the berth at Harbor was released again\./);
+    expect(list.checked).toHaveLength(2);
+    expect(list.checked[1]).not.toEqual(list.checked[0]);
+  });
+
+  it('docks nowhere when the module has no door on that side, and says what does', async () => {
+    const before = both();
+    expect(await first({ ask: true }, { ...TO, farDoor: 'x-', farWall: 'x-' })).toEqual({ ok: false, reason: 'gone' });
+    expect(both()).toBe(before);
+    expect(note()).toBe('Harbor has no door on that side. INITIATE again for a gate it picks, or choose one of its doors under FAR.');
   });
 
   it('goes nowhere, and asks nobody, where the module would land on another', async () => {

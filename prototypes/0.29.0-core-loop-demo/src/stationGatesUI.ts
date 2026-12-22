@@ -363,7 +363,9 @@ export function mountStationGates(host: HTMLElement, deps: StationGatesDeps, loo
     readT = 0;
     reading = read();
     const { rows, rooms, ports } = reading;
-    link?.want(rooms);
+    // Behind another app of the computer, a page leaves the line to whichever
+    // is on show: two of them would hang up on each other's rooms.
+    if (wrap.getClientRects().length > 0) link?.want(rooms);
     if (flash && Date.now() >= flash.until) flash = null;
     setText(sum, rows.length > 0 ? gatesInAll(rows) : 'No gates');
     const states = rooms.map((r) => link?.state(r.roomId) ?? null);

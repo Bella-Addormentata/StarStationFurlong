@@ -40,6 +40,7 @@ import {
   writeDoorRecordTo,
   type DoorRecord,
 } from './doorsDoc';
+import { MAX_DOOR_ADDRESS_LEN, MAX_FERRY_DOOR_KEYS, MAX_FURNITURE_SCANNED, tankCapacityIn } from './ferryDoc';
 import {
   GATE_CAST_OFF_DEFER_MS,
   GATE_DOCK_DEFER_MS,
@@ -47,9 +48,6 @@ import {
   GATE_REDIAL_MS,
   GATE_SESSION_MAX_MS,
   GATE_STALE_MS,
-  MAX_DOOR_ADDRESS_LEN,
-  MAX_FERRY_DOOR_KEYS,
-  MAX_FURNITURE_SCANNED,
   boardDocksOf,
   createGateKeeper,
   callClose,
@@ -64,7 +62,6 @@ import {
   stationCastOff,
   stationDock,
   stationLook,
-  tankCapacityIn,
   type FerryBerthing,
   type FerrySession,
   type GateEnd,

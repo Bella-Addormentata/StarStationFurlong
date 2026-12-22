@@ -107,7 +107,7 @@ import {
   type DoorPolicyRecord,
 } from "./doorPolicy";
 import { ASK_ACT_ANSWER, ASK_ACT_WORDS, answerDockAsk, askRows, readDockAsks, type AskAct } from "./dockAsks";
-import type { GateAsked } from "./gateAsk";
+import type { GateAsked, GateToAsk } from "./gateAsk";
 import { getIdentityPub } from "./keypair";
 import { getPlayerName } from "./identity";
 import {
@@ -345,10 +345,8 @@ export class DoorDockingPortSystem {
   private farDockWriter:
     | ((req: FarDockRequest) => Promise<FarDockResult>)
     | null = null;
-  /** 🛂 Asks a gate's owner for the ship in this room (onGateAsk). */
-  private gateAsker:
-    | ((berth: { roomId: string; address: string; doorId: string }) => Promise<GateAsked>)
-    | null = null;
+  /** 🛂 Asks a gate's owner for a ship (onGateAsk). */
+  private gateAsker: ((ask: GateToAsk) => Promise<GateAsked>) | null = null;
   /** Per-port dock operation, keyed `${roomId}|${doorId}` (see dockOp): in
    *  flight, and the last outcome to show. */
   private dockOps = new Map<
@@ -1663,12 +1661,17 @@ export class DoorDockingPortSystem {
                 alert("Already docked there — UNDOCK first to dock again.");
                 return;
               }
+              const { farDoor, farWall, farLateral } = state;
               void this.dockFirst(activeDoorId, {
-                address: state.connectedRoomAddress,
-                farDoor: state.farDoor,
-                farWall: state.farWall,
-                farLateral: state.farLateral,
-              }, { ask: true });
+                address: state.connectedRoomAddress, farDoor, farWall, farLateral,
+              }, { ask: true }).then((answer) => {
+                // No door at the wall the chain met: the next INITIATE leaves
+                // the gate to the module, as FAR's `auto` says already.
+                if (answer.ok || answer.reason !== "gone" || !farWall || state.farWall !== farWall) return;
+                state.farDoor = undefined;
+                state.farWall = undefined;
+                state.farLateral = undefined;
+              });
               document.getElementById("docking-dock-row")?.scrollIntoView({ block: "nearest" });
               return;
             }
@@ -3330,6 +3333,8 @@ export class DoorDockingPortSystem {
     const asks = !!this.farDockWriter && (first || !!farDoor);
     /** Does the far room choose which of its gates this is? */
     const chooses = asks && !farDoor && !farWall;
+    /** A wall this DOCK is aimed at: the far room says which door is there. */
+    const aimed = first && farWall ? { wall: farWall, lateral: farLateral ?? 0 } : null;
     // The same near-side gates INITIATE applies: the far door must not be
     // known to be taken, and the module must not land on another. The atlas
     // may hold a berth taken long after it is free, so it has no say where
@@ -3424,7 +3429,7 @@ export class DoorDockingPortSystem {
           replacesUndockedAt: port.memory.undockedAt,
           farAddress: port.address,
           farDoor,
-          ...(first && farWall ? { farPlace: { wall: farWall, lateral: farLateral ?? 0 } } : {}),
+          ...(aimed ? { farPlace: aimed } : {}),
           nearDoorId: doorId,
           nearWall: near.wall,
           nearLateral: near.lateral,
@@ -3439,6 +3444,15 @@ export class DoorDockingPortSystem {
         ({ doorId: farDoor, wall: farWall, lateral: farLateral } = far.gate);
         port = { ...port, memory: { farDoor, farWall, farLateral, undockedAt: port.memory.undockedAt } };
       }
+      // The far room has said where its gate stands: does the module fit there?
+      // (Doors are placed as in the room this client stands in.)
+      const overlap = far.gate && this.roomNow() === roomId ? overlaps() : null;
+      const answer = far;
+      /** Let go of what this DOCK wrote at the berth, if it did, and say why. */
+      const settle = (): Promise<boolean> =>
+        this.settleChangedRedock(doorId, port, answer, {
+          roomId, farDoor: farDoor ?? "", dockedAt, near, name, berthAt, ...(overlap ? { overlap } : {}),
+        });
       if (!far.ok && far.reason === "superseded") {
         // The berth already holds a dock of THIS very port, stamped after our
         // undock — made from the far side, or by a crew member here at the
@@ -3484,11 +3498,11 @@ export class DoorDockingPortSystem {
       }
       if (!far.ok && far.reason === "not-allowed" && far.gateAccess === "pass" && opts.ask && farDoor) {
         // 🛂 It docks ships by permission, which this one does not have: ask,
-        // unless the ship does not fit there anyway.
-        const inWay = chooses ? overlaps() : null;
-        if (inWay) {
-          this.setDockOp(doorId, { note: `Can't dock — ${name} would overlap ${inWay}.`, tone: "bad" }, roomId);
-          return { ok: false, reason: "overlap" };
+        // unless the ship does not fit there anyway, or is not at this port to
+        // dock any more (its pilot may be aboard another by now).
+        if (overlap || !unchanged()) {
+          await settle();
+          return { ok: false, reason: overlap ? "overlap" : "changed" };
         }
         const heard = await this.askForBerth(doorId, port, farDoor, far.gate?.gate, roomId);
         if (heard === "cleared" && unchanged()) return this.dockTo(doorId, port, { ...opts, ask: false }, first);
@@ -3503,7 +3517,9 @@ export class DoorDockingPortSystem {
         this.setDockOp(doorId, {
           note: chooses
             ? `No gate at ${name} takes this ship now — each is taken, reserved or closed.`
-            : FAR_DOCK_REFUSAL[far.reason],
+            : aimed && far.reason === "gone"
+              ? `${name} has no door on that side. INITIATE again for a gate it picks, or choose one of its doors under FAR.`
+              : FAR_DOCK_REFUSAL[far.reason],
           tone: "bad",
         }, roomId);
         return {
@@ -3518,8 +3534,7 @@ export class DoorDockingPortSystem {
         // A port that changed meanwhile is settled as always (our dock
         // joined by a peer stands; a write that may still land is taken back).
         if (!unchanged()) {
-          const settled = await this.settleChangedRedock(doorId, port, far, { roomId, farDoor: farDoor ?? "", dockedAt, near, name, berthAt });
-          if (settled) return { ok: true, dockedAt };
+          if (await settle()) return { ok: true, dockedAt };
         } else if (farWriteMayStand(far)) {
           // Written, but never acknowledged: it may still land, and leave the
           // berth docked to a port that is not — and the route may never ask
@@ -3546,19 +3561,8 @@ export class DoorDockingPortSystem {
         }
         return { ok: false, reason: far.reason };
       }
-      // The gate the far room chose has a place now: does the module fit?
-      const overlap = chooses && farDoor ? overlaps() : null;
       if (overlap || !unchanged()) {
-        const settled = await this.settleChangedRedock(doorId, port, far, {
-          roomId,
-          farDoor: farDoor ?? "",
-          dockedAt,
-          near,
-          name,
-          berthAt,
-          ...(overlap ? { overlap } : {}),
-        });
-        return settled ? { ok: true, dockedAt } : { ok: false, reason: overlap ? "overlap" : "changed" };
+        return (await settle()) ? { ok: true, dockedAt } : { ok: false, reason: overlap ? "overlap" : "changed" };
       }
     }
     // ⚓🚦 The far room could not answer, so its gate could not admit us:
@@ -3635,7 +3639,7 @@ export class DoorDockingPortSystem {
     this.setDockOp(doorId, { busy: true, note: `${which} docks ships by permission — asking its owner…` }, roomId);
     let heard: GateAsked = "unheard";
     try {
-      heard = await this.gateAsker?.({ roomId: port.roomId, address: port.address, doorId: gateDoor }) ?? "unheard";
+      heard = await this.gateAsker?.({ roomId: port.roomId, address: port.address, doorId: gateDoor, ship: roomId }) ?? "unheard";
     } catch (err) {
       console.warn("[dock] asking for the gate threw:", err);
     }
@@ -3675,7 +3679,7 @@ export class DoorDockingPortSystem {
       name: string;
       /** Where the berth's station orbited as the DOCK was asked. */
       berthAt?: string;
-      /** The module this one would land on at the gate the far room chose:
+      /** The module this one would land on at the gate the far room named:
        *  this port is as it was, but does not dock there. */
       overlap?: string;
     },
@@ -3693,7 +3697,7 @@ export class DoorDockingPortSystem {
     const moving = dockLockedByMove([ask.roomId, port.roomId], Date.now());
     const gone = !moving && !berthStillThere(port.roomId, ask.berthAt);
     const lead = ask.overlap
-      ? `At the free gate, ${ask.name} would overlap ${ask.overlap}`
+      ? `At the gate there, ${ask.name} would overlap ${ask.overlap}`
       : moving
         ? "That station started moving between planets while docking"
         : gone
@@ -5176,9 +5180,9 @@ export class DoorDockingPortSystem {
     this.farDockWriter = cb;
   }
 
-  /** 🛂 main.ts asks a gate's owner for this room's ship, over its line to
-   *  the gate's room (a first dock turned away: askForBerth). */
-  public onGateAsk(cb: (berth: { roomId: string; address: string; doorId: string }) => Promise<GateAsked>) {
+  /** 🛂 main.ts asks a gate's owner for a ship, over its line to the gate's
+   *  room (a DOCK turned away: askForBerth). */
+  public onGateAsk(cb: (ask: GateToAsk) => Promise<GateAsked>) {
     this.gateAsker = cb;
   }
 

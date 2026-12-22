@@ -456,7 +456,8 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
     expect(at('x+', -3, 'd:b')).toMatchObject({ ok: true, gate: { doorId: 'd:a' } });
     expect(at('x+', 5)).toMatchObject({ ok: true, gate: { doorId: 'd:c' } });
     expect(at('x-', 0)).toMatchObject({ ok: true, gate: { doorId: 'd:d' } });
-    expect(at('y-', 0, 'd:a')).toEqual({ ok: false, reason: 'no-far-door' });
+    // None there, whatever other door it names: no dock on this side alone either.
+    expect(at('y-', 0, 'd:a')).toEqual({ ok: false, reason: 'gone' });
 
     const plain = roomWith({ 'd:c': { wall: 'x+', port: false } });
     expect(dock(plain, { farPlace: { wall: 'x+', lateral: 0 } }).wrote).toBe(true);
@@ -468,11 +469,14 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
     const old = new Y.Doc();
     const farPlace = { wall: 'x+' as const, lateral: 0 };
     expect(refused(old, { farPlace, farDoor: 'd:never' })).toEqual({ ok: false, reason: 'no-far-door' });
-    expect(dock(old, { farPlace, farDoor: 'east' }).result).toEqual({ ok: true, detail: 'written', gate: { doorId: 'east' } });
+    expect(dock(old, { farPlace, farDoor: 'east' }).result).toEqual({ ok: true, detail: 'written', gate: { doorId: 'east', ...farPlace } });
     expect(readDoorFrom(old, 'east')?.paired).toBe(true);
+    // A port there is told with its number.
+    expect(refused(old, { farPlace, farDoor: 'east' }, { ...near, roomId: OTHER, address: seedFor(OTHER) }))
+      .toEqual({ ok: false, reason: 'occupied', gate: { doorId: 'east', gate: 1, ...farPlace } });
   });
 
-  it('takes no first dock while the module itself is under way, but does at a berth asked for by name', () => {
+  it('takes no dock while the module itself is under way, by whichever door it is asked for', () => {
     // A flight's times count from this machine's clock.
     const now = Date.now();
     const flying = () => {
@@ -482,7 +486,7 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
     };
     expect(refused(flying(), {}, near, now)).toEqual({ ok: false, reason: 'moving', underWay: true });
     expect(refused(flying(), { farDoor: 'd:a', farPlace: { wall: 'y+', lateral: 0 } }, near, now)).toEqual({ ok: false, reason: 'moving', underWay: true });
-    expect(dock(flying(), { farDoor: 'd:a' }, near, now).wrote).toBe(true);
+    expect(refused(flying(), { farDoor: 'd:a' }, near, now)).toEqual({ ok: false, reason: 'moving', underWay: true });
     // Arrived by the clock, whoever has yet to write so.
     expect(dock(flying(), {}, near, now + 1_000).wrote).toBe(true);
   });
@@ -1227,10 +1231,24 @@ function varUint(n: number): number[] {
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
+/** What `doc` holds past `sv`, without what it keeps back for want of
+ *  something earlier: the node's library (yrs encode_diff) leaves that out. */
+function diffOf(doc: Y.Doc, sv: Uint8Array): Uint8Array {
+  const { pendingStructs, pendingDs } = doc.store;
+  Object.assign(doc.store, { pendingStructs: null, pendingDs: null });
+  try {
+    return Y.encodeStateAsUpdate(doc, sv);
+  } finally {
+    Object.assign(doc.store, { pendingStructs, pendingDs });
+  }
+}
+
 /** A node holding `nodeDoc`: applies Updates (unless `dropUpdates`), answers
  *  every SyncStep1 with a SyncStep2 from its replica, in stream order. With
- *  `wedge.on`, every write from then on never completes (a stuck transport). */
-function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: boolean } } = {}) {
+ *  `wedge.on`, every write from then on never completes (a stuck transport).
+ *  With `browser`, it answers as another player's game does, which tells what
+ *  it keeps back too. */
+function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: boolean }; browser?: boolean } = {}) {
   let toClient!: ReadableStreamDefaultController<Uint8Array>;
   const readable = new ReadableStream<Uint8Array>({ start: (c) => { toClient = c; } });
   let pending = new Uint8Array(0);
@@ -1260,7 +1278,7 @@ function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: b
         const subtype = readVarUint(msg, at);
         const dlen = readVarUint(msg, at);
         const data = msg.subarray(at.i, at.i + dlen);
-        if (subtype === 0) reply(1, Y.encodeStateAsUpdate(nodeDoc, data));
+        if (subtype === 0) reply(1, opts.browser ? Y.encodeStateAsUpdate(nodeDoc, data) : diffOf(nodeDoc, data));
         else if (!opts.dropUpdates) Y.applyUpdate(nodeDoc, data);
       }
     },
@@ -1269,7 +1287,7 @@ function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: b
 }
 
 describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
-  const connected = async (nodeDoc: Y.Doc, opts?: { dropUpdates?: boolean; wedge?: { on: boolean } }) => {
+  const connected = async (nodeDoc: Y.Doc, opts?: Parameters<typeof fakeNode>[1]) => {
     // bootRecord supplied, so the envelope builder never reaches for `window`.
     const sync = new YjsSync({ roomId: 'r', channel: fakeNode(nodeDoc, opts), bootRecord: () => ({}) });
     await sync.start();
@@ -1320,6 +1338,50 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
     sync.doc.getMap('doors').delete('d:bay');
     expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
     expect(nodeDoc.getMap('doors').has('d:bay')).toBe(true);
+    await sync.stop();
+  });
+
+  it('does not take a change that was lost for made, tried again or written on top of', async () => {
+    for (const browser of [false, true]) {
+      const nodeDoc = stationDoc();
+      const node = { dropUpdates: true, browser };
+      const sync = await connected(nodeDoc, node);
+      const asks = sync.doc.getMap('dockAsks');
+      let since = Y.encodeStateVector(sync.doc);
+      asks.set('a', 'asked');
+      expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+      node.dropUpdates = false;
+      // Tried again, it finds the ask made here, and writes nothing.
+      since = Y.encodeStateVector(sync.doc);
+      expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+      // The node gets what comes next, and keeps it back for want of the first.
+      asks.set('b', 'asked');
+      expect(await sync.confirmOwnWrites(since, 150)).toBe(false);
+      expect(nodeDoc.getMap('dockAsks').size).toBe(0);
+      // The first gets there after all: so have both.
+      Y.applyUpdate(nodeDoc, Y.encodeStateAsUpdate(sync.doc));
+      expect(await sync.confirmOwnWrites(since, 2000)).toBe(true);
+      await sync.stop();
+    }
+  });
+
+  it('asks again where the node was behind another player\'s change', async () => {
+    const nodeDoc = stationDoc();
+    const sync = await connected(nodeDoc);
+    const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    await later(50); // its opening push has gone out
+    const peer = new Y.Doc();
+    peer.getMap('dockAsks').set('a', 'asked');
+    const theirs = Y.encodeStateAsUpdate(peer);
+    // Their ask is here before the node has it, and is taken back here.
+    Y.applyUpdate(sync.doc, theirs, 'server-origin');
+    const since = Y.encodeStateVector(sync.doc);
+    sync.doc.getMap('dockAsks').delete('a');
+    const sent = sync.confirmOwnWrites(since, 4000);
+    await later(100);
+    Y.applyUpdate(nodeDoc, theirs);
+    expect(await sent).toBe(true);
+    expect(nodeDoc.getMap('dockAsks').size).toBe(0);
     await sync.stop();
   });
 
