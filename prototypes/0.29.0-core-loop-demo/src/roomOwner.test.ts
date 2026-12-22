@@ -15,9 +15,9 @@ const ME = 'player-me';
 const THEM = 'player-them';
 
 /** The ordinary case: a real player, holding no shares anywhere. */
-const plain = { playerId: ME, isVentureShareholder: false };
+const plain = { playerId: ME, isVentureShareholder: false, ownerHasMyKey: () => false };
 /** Same player, holding shares in the venture registered in THIS room. */
-const shareholder = { playerId: ME, isVentureShareholder: true };
+const shareholder = { ...plain, isVentureShareholder: true };
 
 describe('isRoomOwner — the retired wildcard (#141)', () => {
   it('grants when the owner is my player id', () => {
@@ -36,7 +36,7 @@ describe('isRoomOwner — the retired wildcard (#141)', () => {
   it('refuses Local-Clone for EVERY player, not just a stranger', () => {
     // The bug was not "the wrong person passes" — it was "everyone passes".
     for (const playerId of [ME, THEM, 'player-third', '']) {
-      expect(isRoomOwner('Local-Clone', { playerId, isVentureShareholder: false })).toBe(false);
+      expect(isRoomOwner('Local-Clone', { ...plain, playerId })).toBe(false);
     }
   });
 
@@ -65,14 +65,37 @@ describe('isRoomOwner — the retired wildcard (#141)', () => {
     // branch were reachable here, planting one would hand the attacker every
     // legacy room — moving the takeover from "walk in" to "plant one record"
     // rather than removing it.
-    const attacker = { playerId: 'player-attacker', isVentureShareholder: true };
+    const attacker = { ...shareholder, playerId: 'player-attacker' };
     expect(isRoomOwner('Local-Clone', attacker)).toBe(false);
   });
 
   it('grants nothing to a shareholder of a DIFFERENT room’s venture', () => {
     // The flag means "of the venture registered HERE" — the caller resolves it
     // against the current room, so a false flag must not leak a grant.
-    expect(isRoomOwner(THEM, { playerId: ME, isVentureShareholder: false })).toBe(false);
+    expect(isRoomOwner(THEM, plain)).toBe(false);
+  });
+});
+
+describe('isRoomOwner: the same player on another computer (#79)', () => {
+  /** THEM is the id this player had on the computer they made the backup on. */
+  const restored = { ...plain, ownerHasMyKey: (owner: string) => owner === THEM };
+
+  it('grants the owner id that signed in with my key', () => {
+    expect(isRoomOwner(THEM, restored)).toBe(true);
+    expect(isRoomOwner(THEM, plain)).toBe(false);
+  });
+
+  it('never looks the legacy marker or an absent owner up: anybody can write that entry', () => {
+    const asked: string[] = [];
+    const ctx = { ...plain, ownerHasMyKey: (owner: string) => { asked.push(owner); return true; } };
+    expect(isRoomOwner('Local-Clone', ctx)).toBe(false);
+    expect(isRoomOwner('', ctx)).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it('is asked by the game with the key this room knows the owner by', () => {
+    const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'main.ts'), 'utf8');
+    expect(main).toContain('ownerHasMyKey: (id) => playerKey(id) === getIdentityPub(),');
   });
 });
 
@@ -335,7 +358,6 @@ describe('isDeedHolder — the deed, not owner-equivalence', () => {
     // owner-equivalent gate and must not pass this one. A fabricated office
     // record is an unauthenticated peer write, so if the deed followed
     // shareholding, planting one would buy the right to sell the module.
-    const shareholder = { playerId: ME, isVentureShareholder: true };
     expect(isRoomOwner('player-them', shareholder)).toBe(true);
     expect(isDeedHolder('player-them', noEntries)).toBe(false);
   });

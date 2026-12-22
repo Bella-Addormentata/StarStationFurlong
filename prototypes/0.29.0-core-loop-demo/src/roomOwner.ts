@@ -51,6 +51,12 @@ export interface OwnerContext {
    *  and related to nothing about this room or its owner, so `true` here can
    *  be a stranger's doing. That is why the split exists. */
   isVentureShareholder: boolean;
+  /** 🔑 #79: does the owner's `players` entry carry our identity key, so the
+   *  owner is this same player under the id of another computer? The deed's
+   *  second way (`isDeedHolder`), and like there a FUNCTION: it resolves the
+   *  owner through the peer-written `players` map, so it is asked only once
+   *  the legacy marker has been refused. */
+  ownerHasMyKey: (owner: string) => boolean;
 }
 
 /**
@@ -95,7 +101,7 @@ export interface OwnerContext {
  */
 export function isRoomOwner(owner: string, ctx: OwnerContext): boolean {
   if (legacyOwnerMarker(owner)) return false;
-  return owner === ctx.playerId || ctx.isVentureShareholder;
+  return owner === ctx.playerId || ctx.isVentureShareholder || ctx.ownerHasMyKey(owner);
 }
 
 /**
