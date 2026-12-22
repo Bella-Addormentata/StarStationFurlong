@@ -16,6 +16,8 @@
  *    KEEPING. They stay mounted while another app is up, so the helm keeps
  *    ticking and a phone's LOAD INTO HELM still reaches it;
  *  - FLIGHT CONTROLS: the cockpit (helmCrtControls.ts);
+ *  - DOCKING: the docking scope, and a station's gates to dock at
+ *    (helmCrtDocking.ts);
  *  - PHONE LINK: the desk's phone dock;
  *  - MAPS: the desk's map.
  * ⚙ SETTINGS, the gear beside the clock (as at the desk), holds the
@@ -37,7 +39,7 @@
  * stick) work as they did, since FLIGHT stays mounted.
  */
 
-import type { DeviceUI } from './devices';
+import type { DeviceUI, HelmDockingDeps } from './devices';
 import { deviceFocus } from './deviceFocus';
 import { clearCrtPhoneBrightness, crtBrightnessKey, crtBrightnessKnob, ensureCrtDeskStyles, crtIconUrl, showCrtBrightness } from './crtDeskUI';
 import { crtScreenKey, subscribeBrightness } from './crtBrightness';
@@ -54,6 +56,7 @@ import { stickKeysTaken } from './freeFlightStick';
 import { HELM_CRT_APPS, HELM_SETTINGS_OPTIONS, paintLinesApp } from './helmCrtScreen';
 import { helmCrtHandle } from './helmCrtBuild';
 import { mountHelmControls, type HelmControlsApp } from './helmCrtControls';
+import { mountHelmDocking, type HelmDockingApp } from './helmCrtDocking';
 import {
   PIN_MAX,
   PIN_MIN,
@@ -78,6 +81,8 @@ export interface HelmCrtUIDeps {
   itemId: string;
   /** The helm's own UI (the panels that used to pop up), built fresh. */
   flight: () => DeviceUI;
+  /** The module's docking, as those panels have it (none: no DOCK here). */
+  docking: HelmDockingDeps | null;
   /** Step back and open this helm again (its CRT just came off). */
   reopen: () => void;
 }
@@ -178,8 +183,46 @@ body.helm-crt-open #helm-goggles-btn { display: none; }
 .hcc-act:disabled:hover { background: transparent; color: ${AMBER.dim}; text-shadow: inherit; }
 .hcc-act[hidden], .hcc-dest[hidden] { display: none; }
 .hcc-dest { display: flex; gap: 12px; align-items: center; }
-.hcc-dest select { flex: 1; font: inherit; font-size: 20px; color: ${AMBER.white}; background: ${AMBER.black};
+.hcc-dest select { flex: 1; min-width: 0; text-overflow: ellipsis; font: inherit; font-size: 20px; color: ${AMBER.white}; background: ${AMBER.black};
   border: 2px solid ${AMBER.hot}; padding: 4px 6px; }
+/* ⚓ DOCKING (helmCrtDocking.ts). */
+.hdk { display: flex; flex-direction: column; gap: 16px; }
+.hdk-top { display: flex; gap: 22px; align-items: flex-start; flex-wrap: wrap; }
+.hdk-scope { width: 380px; height: 260px; flex: none; image-rendering: pixelated; border: 2px solid ${AMBER.mid}; }
+.hdk-state { flex: 1; min-width: 320px; display: flex; flex-direction: column; gap: 10px; }
+.hdk-title { color: ${AMBER.white}; line-height: 1.2; }
+.hdk-sub { line-height: 1.3; }
+.hdk-checks { color: ${AMBER.mid}; line-height: 1.4; }
+.hdk-checks:empty { display: none; }
+.hdk-checks .bad { color: #ff6a3c; }
+.hdk-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.hdk-acts:empty, .hdk-acts[hidden] { display: none; }
+.hdk .crtd-btn[hidden], .hdk-line:empty { display: none; }
+.hdk .crtd-btn:disabled { border-color: ${AMBER.dim}; color: ${AMBER.dim}; cursor: default; }
+.hdk .crtd-btn:disabled:hover { background: transparent; text-shadow: inherit; }
+.hdk .hcc-status { white-space: pre-line; }
+.hdk-gates { display: flex; flex-direction: column; gap: 8px; }
+.hdk-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; border-bottom: 2px solid ${AMBER.dim}; }
+.hdk-tabs { display: flex; gap: 4px; }
+.hdk-tab { font: inherit; font-size: 20px; padding: 6px 12px; cursor: pointer; background: transparent; color: ${AMBER.mid};
+  border: 2px solid ${AMBER.dim}; border-bottom: 0; text-shadow: inherit; }
+.hdk-tab.on { color: ${AMBER.white}; border-color: ${AMBER.hot}; }
+.hdk-tab:hover, .hdk-tab:focus-visible { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; outline: none; }
+.hdk-line { color: ${AMBER.mid}; }
+.hdk-line.live { color: ${AMBER.hot}; }
+.hdk-small { padding: 4px 10px; }
+.hdk-row { display: grid; grid-template-columns: 5em minmax(8em, 1fr) minmax(10em, 1.3fr) 12em; gap: 14px; align-items: center;
+  min-height: 40px; padding: 2px 8px; border-bottom: 1px solid ${AMBER.deep}; }
+.hdk-row .crtd-btn { justify-self: end; }
+.hdk-gate { color: ${AMBER.white}; }
+.hdk-module { color: ${AMBER.mid}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdk-row[data-status="taken"] .hdk-says, .hdk-row[data-status="closed"] .hdk-says, .hdk-row[data-status="reserved"] .hdk-says,
+.hdk-row[data-status="no-pass"] .hdk-says { color: ${AMBER.mid}; }
+.hdk-row[data-status="refused"] .hdk-says { color: #ff6a3c; }
+.hdk-row[data-status="here"] { background: ${AMBER.deep}; }
+.hdk-row.picked { box-shadow: inset 4px 0 0 ${AMBER.hot}; }
+.hdk-hint { color: ${AMBER.mid}; line-height: 1.4; max-width: 44em; }
+.hdk-hint:empty { display: none; }
 `;
 
 function ensureStyles(): void {
@@ -231,6 +274,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
   let open = false;
   let mapsApp: CrtMapsApp | null = null;
   let controlsApp: HelmControlsApp | null = null;
+  let dockingApp: HelmDockingApp | null = null;
   let tubeT = 0;
   let unwatch: (() => void) | null = null;
   let unBright: (() => void) | null = null;
@@ -651,6 +695,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     const t = tube();
     if (!t) return;
     if (app === 'maps' && open) t.setApp('maps', paintMapsOnTube);
+    else if (dockingApp && open) t.setApp('docking', dockingApp.paintTube);
     else t.setApp(open ? app : 'login', paintLinesApp(tubeLines()));
   }
 
@@ -681,12 +726,14 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     }
     if (app === 'maps' && mapsApp) return;
     if (app === 'controls' && controlsApp) return;
+    if (app === 'docking' && dockingApp) return;
     teardownApps();
     appHost.replaceChildren();
     appHost.classList.remove('slot');
     if (app === 'phone') renderPhoneLink(appHost);
     else if (app === 'maps') mapsApp = mountCrtMaps(appHost);
     else if (app === 'controls') controlsApp = mountHelmControls(appHost, { flightHost, goggles: putOnGoggles });
+    else if (app === 'docking') dockingApp = mountHelmDocking(appHost, { flightHost, docking: deps.docking });
     else if (app === 'settings') renderSettings(appHost);
     paintTube();
   }
@@ -696,6 +743,8 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
     mapsApp = null;
     controlsApp?.unmount();
     controlsApp = null;
+    dockingApp?.unmount();
+    dockingApp = null;
     appHost?.classList.remove('maps');
     keyDone = null;
   }
@@ -1050,6 +1099,7 @@ export function createHelmCrtUI(deps: HelmCrtUIDeps): DeviceUI {
       }
       flightUI?.update(dt);
       controlsApp?.update(dt);
+      dockingApp?.update(dt);
       const now = crtClock(new Date());
       if (now !== clock) {
         clock = now;

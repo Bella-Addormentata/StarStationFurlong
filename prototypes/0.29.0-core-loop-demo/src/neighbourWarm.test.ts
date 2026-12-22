@@ -26,6 +26,7 @@ function fakeSession(roomId: string, fill?: (doc: Y.Doc) => void): FakeSession {
       s.closes++;
       s.closed = true;
     },
+    lost: new Promise<void>(() => {}),
   };
   return s as FakeSession;
 }

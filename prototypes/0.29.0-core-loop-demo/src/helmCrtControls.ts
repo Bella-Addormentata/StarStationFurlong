@@ -5,8 +5,8 @@
  * Big amber readouts of what the craft is doing (the goggles' own figures,
  * flightGoggles.readCockpitFigures), and the helm's main controls as big
  * pixel buttons:
- *  - DEPART, UNDOCK & FLY BY HAND, TAKE THE STICK, PARK, AUTO-DOCK, DOCK NOW
- *    and REFUEL;
+ *  - DEPART, UNDOCK, DOCK, UNDOCK & FLY BY HAND, TAKE THE STICK, PARK,
+ *    AUTO-DOCK, DOCK NOW and REFUEL;
  *  - a flight stick pad (THRUST, TURN, SLIDE, BRAKE), held down to fly while
  *    the stick is taken (freeFlightStick.setScreenStick);
  *  - the station's trim pad (RAISE, LOWER, AHEAD, BACK) on a station's helm;
@@ -30,6 +30,8 @@ import type { StickInput } from './freeFlight';
  *  long. */
 export const COCKPIT_ACTIONS: ReadonlyArray<{ sel: string; key: string }> = [
   { sel: '#helm-depart-btn', key: 'depart' },
+  { sel: '[data-helm-dock="undock"]', key: 'let-go' },
+  { sel: '[data-helm-dock="dock"]', key: 'dock-again' },
   { sel: '#helm-free-btn', key: 'free' },
   { sel: '#helm-free-stick', key: 'stick' },
   { sel: '#helm-free-park', key: 'park' },
@@ -66,6 +68,44 @@ export function cockpitLabel(text: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase();
+}
+
+/** Make `b` stand for `src`, one of the FLIGHT app's own buttons: its label,
+ *  and whether it can be pressed. Not shown while the helm shows none. */
+export function followButton(b: HTMLButtonElement, src: HTMLButtonElement | null): void {
+  b.hidden = !src;
+  if (!src) return;
+  const label = `▸ ${cockpitLabel(src.textContent ?? '')}`;
+  if (b.textContent !== label) b.textContent = label;
+  b.disabled = src.disabled;
+}
+
+/** …and `sel` (in `box`) for `pick`, the helm's destination picker. */
+export function followPicker(box: HTMLElement, sel: HTMLSelectElement, pick: HTMLSelectElement | null): void {
+  box.hidden = !pick;
+  if (!pick) return;
+  const opts = [...pick.options].map((o) => `${o.value}\u0000${o.textContent ?? ''}\u0000${o.disabled ? 1 : 0}`).join('\u0001');
+  if (sel.dataset.opts !== opts) {
+    sel.dataset.opts = opts;
+    sel.replaceChildren(
+      ...[...pick.options].map((o) => {
+        const c = el('option', '', cockpitLabel(o.textContent ?? ''));
+        c.value = o.value;
+        c.disabled = o.disabled;
+        return c;
+      }),
+    );
+  }
+  if (sel.value !== pick.value) sel.value = pick.value;
+  sel.disabled = pick.disabled;
+}
+
+/** Put the helm's destination picker on `value`, as picking it there does. */
+export function pickDestination(flightHost: HTMLElement, value: string): void {
+  const src = flightHost.querySelector<HTMLSelectElement>('#helm-dest-picker');
+  if (!src) return;
+  src.value = value;
+  src.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 /** The fuel bar as pixel blocks: "■■■■■■□□□□". */
@@ -219,10 +259,7 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
   goggleBtn.type = 'button';
   goggleBtn.addEventListener('click', () => deps.goggles());
   destSel.addEventListener('change', () => {
-    const src = deps.flightHost.querySelector<HTMLSelectElement>('#helm-dest-picker');
-    if (!src) return;
-    src.value = destSel.value;
-    src.dispatchEvent(new Event('change', { bubbles: true }));
+    pickDestination(deps.flightHost, destSel.value);
     refresh();
   });
   actions.append(actionsTitle, destBox, ...actionBtns.values(), goggleBtn);
@@ -264,34 +301,8 @@ export function mountHelmControls(host: HTMLElement, deps: { flightHost: HTMLEle
 
   /** Read the FLIGHT app's controls again: labels, which can be pressed. */
   const refresh = () => {
-    for (const a of COCKPIT_ACTIONS) {
-      const b = actionBtns.get(a.key)!;
-      const src = deps.flightHost.querySelector<HTMLButtonElement>(a.sel);
-      b.hidden = !src;
-      if (!src) continue;
-      const label = `▸ ${cockpitLabel(src.textContent ?? '')}`;
-      if (b.textContent !== label) b.textContent = label;
-      b.disabled = src.disabled;
-    }
-    // The destination picker, as the helm's.
-    const pick = deps.flightHost.querySelector<HTMLSelectElement>('#helm-dest-picker');
-    destBox.hidden = !pick;
-    if (pick) {
-      const opts = [...pick.options].map((o) => `${o.value}\u0000${o.textContent ?? ''}\u0000${o.disabled ? 1 : 0}`).join('\u0001');
-      if (destSel.dataset.opts !== opts) {
-        destSel.dataset.opts = opts;
-        destSel.replaceChildren(
-          ...[...pick.options].map((o) => {
-            const c = el('option', '', cockpitLabel(o.textContent ?? ''));
-            c.value = o.value;
-            c.disabled = o.disabled;
-            return c;
-          }),
-        );
-      }
-      if (destSel.value !== pick.value) destSel.value = pick.value;
-      destSel.disabled = pick.disabled;
-    }
+    for (const a of COCKPIT_ACTIONS) followButton(actionBtns.get(a.key)!, deps.flightHost.querySelector<HTMLButtonElement>(a.sel));
+    followPicker(destBox, destSel, deps.flightHost.querySelector<HTMLSelectElement>('#helm-dest-picker'));
     // The trim pad, on a station's helm (its STATION KEEPING face up).
     let anyTrim = false;
     for (const dir of TRIM_DIRS) {

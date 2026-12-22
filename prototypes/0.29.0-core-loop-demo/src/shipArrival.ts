@@ -34,6 +34,7 @@ import {
   type AdriftPlace, type StationOrbit, type StationRecord,
 } from './stations';
 import { stationFlyingFree } from './freeFlightPilot';
+import { readGatePick, writeGatePick } from './gatePick';
 import {
   findDestination,
   isBerthMemoryRecord,
@@ -181,8 +182,26 @@ export type ArrivalPlan =
    *  room this client cannot address). */
   | { kind: 'none'; reason: 'no-berth' | 'no-port' | 'already-docked'; barred?: true };
 
+/** 🎯 The gate the pilot picked at this station (gatePick.ts), as the berth
+ *  to try first: null with none picked, or when this game holds no pass for
+ *  its room. */
+export function pickedBerth(stationId: string, ports: readonly ArrivalPort[], now: number = Date.now()): StationBerth | null {
+  const pick = readGatePick(stationId, now);
+  const address = pick ? berthPassFor(pick.roomId, ports) : undefined;
+  if (!pick || !address) return null;
+  return {
+    address,
+    farDoor: pick.doorId,
+    ...(pick.wall !== undefined ? { farWall: pick.wall } : {}),
+    ...(pick.lateral !== undefined ? { farLateral: pick.lateral } : {}),
+    ...(pick.gate !== undefined ? { gate: pick.gate } : {}),
+  };
+}
+
 /**
  * ⚓🚦 Every berth an arriving ship may try, in order:
+ *   0. 🎯 the one its pilot picked, whatever this game's list says of it: the
+ *      pilot saw the gate itself (gateLink.ts), and the station decides;
  *   1. the gate asked for (a route stop's), when the station has it;
  *   2. the station's other gates in gate order, those its atlas shows taken
  *      last (the atlas may be a harvest behind, so they are still tried);
@@ -203,7 +222,10 @@ export function arrivalBerths(input: {
   /** ⚓🚦 The arriving ship's room: a gate reserved for it comes first, and
    *  one reserved for another ship is left out. */
   shipRoomId?: string;
+  /** 🎯 The gate the pilot picked (pickedBerth). */
+  picked?: StationBerth | null;
 }): StationBerth[] {
+  const picked = input.picked && isRoomSeed(input.picked.address) ? input.picked : null;
   const recalledAt = input.remembered && isRoomSeed(input.remembered.address) ? input.remembered : null;
   // ⚓🚦 A gate this client holds no pass for, in the room the ship's memory
   // knows: the memory's address reaches it, so it is a gate like the others
@@ -226,7 +248,7 @@ export function arrivalBerths(input: {
     : input.station;
   // A station known to have no gates (an empty list, not a missing one) has
   // no berth to ask, remembered or not.
-  if (Array.isArray(station.berths) && station.berths.length === 0) return [];
+  if (Array.isArray(station.berths) && station.berths.length === 0) return picked ? [picked] : [];
   // ⚓🚦 The station decides who may dock where: a closed gate, or one
   // reserved for another ship, is never asked (its far end would refuse).
   // Gates open to the owner's granted captains cannot be checked from here,
@@ -259,6 +281,7 @@ export function arrivalBerths(input: {
     : station.berth && isRoomSeed(station.berth.address) ? [station.berth] : [];
   const out: StationBerth[] = [];
   const add = (b: StationBerth) => { if (!out.some((o) => same(o, b))) out.push(b); };
+  if (picked) add(picked);
   const memoryFirst = remembered && (listed.length === 0
     || (listed.length === 1 && !listed[0].farDoor && sameRoom(listed[0].address, remembered.address)));
   if (memoryFirst) add(remembered);
@@ -285,6 +308,8 @@ export function planArrivalDock(input: {
   gate?: number;
   /** The arriving ship's room (arrivalBerths). */
   shipRoomId?: string;
+  /** 🎯 The gate the pilot picked (arrivalBerths). */
+  picked?: StationBerth | null;
   /** Dock here instead of the first candidate. */
   berth?: StationBerth;
 }): ArrivalPlan {
@@ -1148,7 +1173,9 @@ export function completeArrival(
   const ports = docking.ports();
   const remembered = resolveRememberedBerth(readStationBerth(station.id), ports);
   const shipRoomId = currentRoomId();
-  const plan = planArrivalDock({ station, remembered, ports, gate: opts.gate, shipRoomId });
+  // 🎯 The pilot's own pick, unless a route names its stop's gate.
+  const picked = opts.gate === undefined ? pickedBerth(station.id, ports, now) : null;
+  const plan = planArrivalDock({ station, remembered, ports, gate: opts.gate, shipRoomId, picked });
   if (plan.kind === 'none') {
     const outcome: ArrivalOutcome = {
       kind: 'none', stationName: station.name, reason: plan.reason, ...(plan.barred ? { barred: true as const } : {}),
@@ -1161,7 +1188,9 @@ export function completeArrival(
     return settle(outcome);
   }
   writeFlightRecord({ status: 'docked', locationId: rec.locationId });
-  const candidates = arrivalBerths({ station, remembered, gate: opts.gate, shipRoomId });
+  const candidates = arrivalBerths({ station, remembered, gate: opts.gate, shipRoomId, picked });
+  // The pick was for this arrival, which asks it now.
+  if (picked) writeGatePick(null);
   // Arrived, docking through each port in turn: should every berth refuse
   // the DOCK, the ship rests here without one.
   let arrived: RestPlace | null = null;
@@ -1175,6 +1204,58 @@ export function completeArrival(
   // berthStillThere), which the helm says as such.
   const refused = (): boolean => restUndocked(arrived, rec.locationId);
   void dockThroughBerths(docking, station, remembered, candidates, plan, opts.onSettled, shipRoomId, opts.onProgress, rest, refused);
+  return { kind: 'docking', stationName: station.name, ...(plan.gate !== undefined ? { gate: plan.gate } : {}) };
+}
+
+/**
+ * 🎯 DOCK a ship that rests beside a station, undocked, at the gate its pilot
+ * picks (the flight computer's DOCKING app). An arrival's own DOCK, at that
+ * one gate: when it turns the ship away the pilot picks another, and the port
+ * remembers its last berth again. Null when the ship does not rest there.
+ */
+export function dockAtGate(
+  docking: ShipDockingApi,
+  stationId: string,
+  berth: StationBerth,
+  opts: { now?: number; onSettled?: (outcome: ArrivalOutcome) => void } = {},
+): ArrivalOutcome | null {
+  const now = opts.now ?? Date.now();
+  const rec = readFlightRecord();
+  if (rec.status !== 'docked' || !isKnownStation(stationId) || shipPlaceId(rec, now) !== stationId) return null;
+  const station = findDestination(stationId);
+  const ports = docking.ports();
+  const remembered = resolveRememberedBerth(readStationBerth(stationId), ports);
+  const shipRoomId = currentRoomId();
+  const plan = planArrivalDock({ station, remembered, ports, berth, shipRoomId, now });
+  if (plan.kind === 'none') return { kind: 'none', stationName: station.name, reason: plan.reason };
+  // Beside the station by its rest (a ship cast off from a dock made by hand
+  // is), while its flight record still names an earlier one.
+  if (rec.locationId !== stationId) writeFlightRecord({ status: 'docked', locationId: stationId });
+  const before = readDoor(plan.doorId);
+  let arrived: RestPlace | null = null;
+  const settled = (outcome: ArrivalOutcome): void => {
+    const port = readDoor(plan.doorId);
+    if (outcome.kind === 'none' && before && before.paired !== true && before.dock
+      && port && port.paired !== true && sameRoom(port.retiredAddress, plan.address)) {
+      // Only what this DOCK left on the port gives way: the berth it was
+      // pointed at (another pilot may have pointed it elsewhere since), or
+      // none, where DOCK found the gate gone for good.
+      const asked = (plan.retarget ?? before.dock).undockedAt;
+      if (port.dock ? port.dock.undockedAt === asked && port.dock.farDoor === berth.farDoor
+        : docking.ports().some((p) => p.doorId === plan.doorId)) {
+        writeDoorTombstone(plan.doorId, before.retiredAddress, before.dock);
+      }
+    }
+    opts.onSettled?.(outcome);
+  };
+  void dockThroughBerths(
+    docking, station, remembered, [berth], plan, settled, shipRoomId, undefined,
+    (doorId) => {
+      restBeside(stationId, now, [doorId]);
+      return (arrived = readRestPlace());
+    },
+    () => restUndocked(arrived, stationId),
+  );
   return { kind: 'docking', stationName: station.name, ...(plan.gate !== undefined ? { gate: plan.gate } : {}) };
 }
 

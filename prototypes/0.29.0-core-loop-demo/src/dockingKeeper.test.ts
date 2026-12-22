@@ -25,6 +25,10 @@ vi.hoisted(() => {
   g.document = { getElementById: () => null };
 });
 
+/** What this game's station list holds (none, unless a test says). */
+const list = vi.hoisted(() => ({ atlas: {} as Record<string, unknown> }));
+vi.mock('./stationAtlas', async (original) => ({ ...(await original<object>()), readAtlas: () => list.atlas }));
+
 import * as THREE from 'three';
 import * as Y from 'yjs';
 import { DoorDockingPortSystem } from './docking';
@@ -194,6 +198,25 @@ describe("the helm's own DOCK for a player the helm lets fly (a flight computer'
     const answer = await docking.redockPortAnswer('north', { pilot: true });
     expect(answer.ok).toBe(true);
     expect(classifyDockPort(readDoor('north')).kind).toBe('docked');
+  });
+
+  it("goes by the station's own word on a berth its list has as taken, and by the list only where the station does not answer", async () => {
+    list.atlas = {
+      'stop-berth': { roomId: 'stop-berth', name: 'Stop', doors: { south: { wall: 'y+', lateral: 0, targetRoomId: 'long-gone-ship', farDoor: 'east' } } },
+    };
+    const asks: string[] = [];
+    const says = (answer: FarDockResult) => docking.onFarDockWrite(async (req) => {
+      asks.push(req.kind);
+      return answer;
+    });
+    says({ ok: false, reason: 'unreachable' });
+    expect(await docking.redockPortAnswer('north', { pilot: true })).toEqual({ ok: false, reason: 'occupied' });
+    expect(classifyDockPort(readDoor('north'))).toMatchObject({ kind: 'undocked', memory: { undockedAt: 1000 } });
+    says({ ok: true, detail: 'written' });
+    expect(await docking.redockPortAnswer('north', { pilot: true })).toMatchObject({ ok: true });
+    expect(classifyDockPort(readDoor('north')).kind).toBe('docked');
+    expect(asks).toEqual(['dock', 'dock']);
+    list.atlas = {};
   });
 
   it('refuses helm mode to a player the helm does not let fly', async () => {

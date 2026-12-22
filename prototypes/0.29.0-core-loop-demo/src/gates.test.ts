@@ -10,6 +10,7 @@ import {
   MAX_GATE,
   bindDoorPolicy,
   dockGatesIn,
+  dockPortsIn,
   fitDockPortIn,
   gateAccessIn,
   gatesInUseIn,
@@ -47,6 +48,7 @@ import type { StationSummary } from './planetSummary';
 import { destinationsFromRecords, setBerthPoseLookup } from './stationDirectory';
 import { farDockPatch, farGateAdmitted } from './dockRules';
 import { arrivalBerths, planArrivalDock } from './shipArrival';
+import { askForGate } from './dockAsks';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -1387,6 +1389,46 @@ describe('who may dock at a gate', () => {
     expect(gateAccessIn(far, 'south', 'pub-a')).toEqual({ access: 'pass', granted: true });
     expect(gateAccessIn(far, 'south', 'pub-b')).toEqual({ access: 'pass', granted: false });
     expect(gateAccessIn(far, 'north')).toEqual({ access: 'open', granted: false });
+  });
+
+  it('🛂 lets in a ship the station cleared, only where docking takes permission', () => {
+    const now = 1_800_000_000_000;
+    const far = new Y.Doc();
+    const policies = far.getMap('doorPolicy');
+    for (const doorId of ['south', 'north', 'east']) {
+      askForGate(far, { doorId, ship: 'ship-1', shipName: 'KITE', pub: 'pub-a', captain: 'A' }, now, true);
+    }
+    policies.set('south', { adapter: true, gate: 2, gateAccess: 'pass' });
+    policies.set('north', { adapter: true, gate: 3, gateAccess: 'closed' });
+    expect(gateAccessIn(far, 'south', 'pub-a', 'ship-1', now)).toEqual({ access: 'pass', granted: true });
+    expect(gateAccessIn(far, 'south', undefined, 'ship-1', now).granted).toBe(true);
+    // The clearance is the ship's, not its captain's.
+    expect(gateAccessIn(far, 'south', 'pub-a', 'ship-2', now).granted).toBe(false);
+    expect(gateAccessIn(far, 'south', 'pub-a', undefined, now).granted).toBe(false);
+    expect(gateAccessIn(far, 'north', 'pub-a', 'ship-1', now)).toEqual({ access: 'closed', granted: false });
+    expect(gateAccessIn(far, 'east', 'pub-a', 'ship-1', now)).toEqual({ access: 'open', granted: false });
+  });
+
+  it('lists the ports of a room on the line in gate order, each where its door is', () => {
+    const far = new Y.Doc();
+    const layout = far.getMap('doorLayout');
+    const policies = far.getMap('doorPolicy');
+    layout.set('d:b', { id: 'd:b', wall: 'x+', lateral: 2, placed: true });
+    layout.set('d:a', { id: 'd:a', wall: 'y-', lateral: -1, placed: true });
+    layout.set('d:c', { id: 'd:c', wall: 'x-', lateral: 0, placed: true });
+    layout.set('d:plain', { id: 'd:plain', wall: 'x-', lateral: 3, placed: true });
+    policies.set('d:a', { adapter: true, gate: 2 });
+    policies.set('d:b', { adapter: true, gate: 1 });
+    policies.set('d:c', { adapter: true });
+    policies.set('d:plain', { passage: 'public' });
+    policies.set('d:gone', { adapter: true, gate: 4 }); // no such door
+    expect(dockPortsIn(far)).toEqual([
+      { doorId: 'd:b', gate: 1, wall: 'x+', lateral: 2 },
+      { doorId: 'd:a', gate: 2, wall: 'y-', lateral: -1 },
+      { doorId: 'd:c', wall: 'x-', lateral: 0 },
+    ]);
+    far.destroy();
+    expect(dockPortsIn(far)).toEqual([]);
   });
 
   it('counts a grant only filed under its own door and captain', () => {

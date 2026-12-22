@@ -97,7 +97,8 @@ export function applyFarDockRequest(
   }
   // The requester's key is its own claim, as every door write is in the
   // dev phase (doorPolicy's enforcement posture): signed records are #67 D3.
-  const access = gateAccessIn(doc, req.farDoor, req.requesterPub);
+  // 🛂 So is the ship's room, which a clearance names (dockAsks.ts).
+  const access = gateAccessIn(doc, req.farDoor, req.requesterPub, near.roomId, nowMs);
   const patch = farDockPatch(
     readDoorFrom(doc, req.farDoor),
     farBerth(doc, req.farDoor),
@@ -112,9 +113,9 @@ export function applyFarDockRequest(
         ok: false,
         reason: patch.reason,
         ...(patch.stamp !== undefined ? { stamp: patch.stamp } : {}),
-        // 🚏⚓🚦 Which setting refused: a route's keeper tells a gate open
-        // only to granted captains (this rider's key) from one shut to the
-        // ship. Additive; the refusal itself is farDockPatch's, unchanged.
+        // 🚏⚓🚦 Which setting refused: a route's keeper tells a gate by
+        // permission (this rider's key) from one shut to the ship. Additive;
+        // the refusal itself is farDockPatch's, unchanged.
         ...(patch.reason === 'not-allowed' && access.access !== 'open' ? { gateAccess: access.access } : {}),
       },
       wrote: false,
