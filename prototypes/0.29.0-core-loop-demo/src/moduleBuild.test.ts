@@ -169,6 +169,22 @@ describe('a room building modules', () => {
     expect(first(60).reach.short).toEqual(mats({ beam: 8, plate: 8 }));
   });
 
+  it('keeps its labor whatever part of a step the materials allow', () => {
+    const steps = buildSteps(LONG);
+    const some = mats({ beam: 34, plate: 3 });
+    const { hours } = reachOf(steps, some);
+    expect(Number.isInteger(hours * MIN)).toBe(false);
+    robot('dock-1', 0);
+    addMaterials(some, at(0));
+    start({ dims: LONG, steps });
+    for (const min of [30, 60]) {
+      tendModuleBuilds(at(min));
+      expect(first(min)).toMatchObject({ state: 'materials', hours });
+    }
+    addMaterials(moduleBill(LONG), at(70));
+    expect(first(71)).toMatchObject({ state: 'working', hours: expect.closeTo(hours + 1, 4) });
+  });
+
   it('waits for a robot, and pauses when the last one stops', () => {
     addMaterials(moduleBill(), at(0));
     start();

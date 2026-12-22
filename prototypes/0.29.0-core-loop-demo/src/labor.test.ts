@@ -4,7 +4,7 @@
  * time after the work ran out.
  */
 import { describe, expect, it } from 'vitest';
-import { MAX_CREW, isLabor, jobDueAt, laborMsFor, laborRanOut, readLabor, startWork, stopWork, workedMs, type Labor, type LaborJob } from './labor';
+import { MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborMsFor, laborRanOut, readLabor, startWork, stopWork, workedMs, type Labor, type LaborJob } from './labor';
 
 const MIN = 60_000;
 const job: LaborJob = { roomId: 'room-b', startedAt: 0, laborHours: 24 };
@@ -82,6 +82,17 @@ describe('labor on the orbital clock', () => {
       { ...late, working: false },
     ]);
     expect(readLabor(job, settled, both).doneMs).toBe(24 * MIN);
+  });
+
+  it('settles in whole ms, so that no robot worked longer than its job was open', () => {
+    const now = 1_766_000_000_000;
+    for (let part = 1; part < 35; part++) {
+      const some = { ...job, startedAt: now, laborHours: (24 * part) / 35 };
+      const crew = ['d1', 'd2'].map((id) => startWork(some, id, undefined, now));
+      const settled = laborRanOut(some, crew, both, now + 99 * MIN);
+      expect(settled.every((w) => isLabor(w) && Number.isInteger(w.ms))).toBe(true);
+      expect(readLabor(some, settled, both).doneMs).toBe(jobLaborMs(some));
+    }
   });
 
   it('counts a crew of so many at most, the earliest started first', () => {

@@ -144,7 +144,11 @@ function byStart(a: Labor, b: Labor): number {
 /** Its crew's records once a job's labor has run out by `now`: each robot of
  *  the crew stopped when the labor ran out, credited for its work up to then
  *  and never for the time since, which it spent back on its dock; all of them
- *  together never past the job's labor. None while labor is left at `now`. */
+ *  together never past the job's labor. That may end within a millisecond, by
+ *  what the materials allow, and is rounded up: records keep whole ones. A
+ *  part of one loses digits as it is added to the time of day, and the robot
+ *  would have worked longer than its job was open (isLabor). None while labor
+ *  is left at `now`. */
 export function laborRanOut(job: LaborJob, work: Iterable<Labor>, active: ReadonlySet<string>, now: number): Labor[] {
   const mine = onJob(job, work);
   const read = readLabor(job, mine, active);
@@ -153,7 +157,7 @@ export function laborRanOut(job: LaborJob, work: Iterable<Labor>, active: Readon
   let left = jobLaborMs(job) - mine.reduce((t, w) => t + w.ms, 0);
   const out: Labor[] = [];
   for (const w of mine.filter((m) => read.crew.includes(m.dockId)).sort(byStart)) {
-    const credit = Math.max(0, Math.min(due - w.asOf, left));
+    const credit = Math.max(0, Math.min(due - w.asOf, Math.ceil(left)));
     left -= credit;
     out.push({ ...w, ms: w.ms + credit, asOf: w.asOf + credit, working: false });
   }
