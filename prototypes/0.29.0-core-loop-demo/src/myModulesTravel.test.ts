@@ -50,7 +50,7 @@ const key = (fill: number): string => Buffer.alloc(32, fill).toString('base64url
 const nodeId = (n: number): string => n.toString(16).padStart(64, 'a');
 const module = (n: number, over: Partial<MyModule> = {}): MyModule => ({
   roomId: `module-${n.toString(16).padStart(6, '0')}`, at: NOW - n, is: 'own', name: `Greenhouse number ${n}`,
-  key: Buffer.alloc(32, n).toString('base64'), nodes: [nodeId(1), nodeId(2)], ...over,
+  key: Buffer.alloc(32, n).toString('base64'), nodes: [nodeId(1), nodeId(2)], by: '1y5vgf3.0', ...over,
 });
 const many = (n: number): MyModule[] => Array.from({ length: n }, (_, i) => module(i));
 
@@ -85,18 +85,18 @@ beforeEach(() => {
 
 describe('the list on the DHT', () => {
   it('lies there in items of one length, the latest word first, and is read back whole', async () => {
-    await writeOnDht('http://node', many(40), NOW, []);
+    await writeOnDht('http://node', many(30), NOW, []);
     expect(items.size).toBeGreaterThan(5);
     expect(items.size).toBeLessThanOrEqual(8);
     expect(new Set([...items.values()].map((item) => atob(item.v).length))).toEqual(new Set([992]));
     const there = await readOnDht('http://node', NOW + HOUR);
-    expect(there.modules).toEqual(many(40));
+    expect(there.modules).toEqual(many(30));
     expect(there.versions).toEqual([0]); // …of the hour before: nothing is there for this one yet
     expect((await readOnDht('http://node', NOW)).versions).toEqual(Array(items.size).fill(NOW));
   });
 
   it('takes one item for the few modules most players have', () => {
-    expect(inParts(many(5))).toHaveLength(1);
+    expect(inParts(many(4))).toHaveLength(1);
     expect(inParts(many(200))).toHaveLength(8);
     expect(inParts([])).toEqual([]);
   });

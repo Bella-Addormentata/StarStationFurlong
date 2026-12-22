@@ -33,6 +33,10 @@ export interface MyModule {
   /** The way in: the room's key, and the ids of the computers that keep it. */
   key?: string;
   nodes?: string[];
+  /** Which write of the room's owner this goes by (myModulesHere.ts
+   *  ownerWrite). Absent where nobody looked in the room for it: the module was
+   *  taken apart, or known here before there was a list. */
+  by?: string;
   /** The venture it is assigned to (deeds.ts). */
   venture?: { id: string; name: string; office?: boolean };
   /** What was picked for one nobody has been in: whoever walks in first
@@ -48,7 +52,7 @@ const isVenture = (v: unknown): v is NonNullable<MyModule['venture']> =>
 
 /** An entry as something written down has it; null for what is none. */
 export function readModule(raw: unknown): MyModule | null {
-  const { roomId, at, is, name, key, nodes, venture, pick, ...more } = (raw ?? {}) as Record<string, unknown>;
+  const { roomId, at, is, name, key, nodes, by, venture, pick, ...more } = (raw ?? {}) as Record<string, unknown>;
   if (typeof roomId !== 'string' || !roomId || !Number.isSafeInteger(at) || typeof is !== 'string') return null;
   const ids = Array.isArray(nodes) ? nodes.filter((id): id is string => typeof id === 'string') : [];
   return {
@@ -58,6 +62,7 @@ export function readModule(raw: unknown): MyModule | null {
     name: typeof name === 'string' ? name : '',
     ...(typeof key === 'string' && key ? { key } : {}),
     ...(ids.length > 0 ? { nodes: ids.slice(0, NODES_MAX) } : {}),
+    ...(typeof by === 'string' && by ? { by } : {}),
     ...(isVenture(venture) ? { venture } : {}),
     ...(isPick(pick) ? { pick } : {}),
     ...more,
@@ -155,12 +160,13 @@ export function sayOfModule(pub: string, said: Omit<MyModule, 'at'>, now: number
   return true;
 }
 
-/** It is theirs no longer. Nothing else the list said of it stays. */
-export function sayGone(pub: string, roomId: string, now: number): boolean {
+/** It is theirs no longer, by the write `by` of its owner. Nothing else the list
+ *  said of it stays. */
+export function sayGone(pub: string, roomId: string, now: number, by?: string): boolean {
   const kept = read(pub, now);
   const known = kept.list.find((m) => m.roomId === roomId);
   if (known?.is === 'gone') return false;
-  say(kept, { roomId, at: momentAfter(now, known?.at ?? 0), is: 'gone', name: '' }, now);
+  say(kept, { roomId, at: momentAfter(now, known?.at ?? 0), is: 'gone', name: '', ...(by ? { by } : {}) }, now);
   return true;
 }
 

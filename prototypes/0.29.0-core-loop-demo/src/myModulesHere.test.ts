@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import { asWriter, firstVisitWriter } from './firstVisit';
 
 /** What each computer keeps; `at` is the one that is played on now. */
 const computers = new Map<string, Map<string, string>>();
@@ -23,7 +25,8 @@ const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { dropMint, keepMint, keptMint } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
-const { giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, withListedRoutes } = await import('./myModulesHere');
+const { copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, withListedRoutes } =
+  await import('./myModulesHere');
 const { collectMemberHints } = await import('./network/roomCap');
 const { dismantleInAtlas } = await import('./stationAtlas');
 const { addToLedger, moduleLedger } = await import('./stationParts');
@@ -199,6 +202,70 @@ describe('what another computer said comes about here', () => {
   });
 });
 
+describe('the copy of a room, and what another computer said of it since', () => {
+  const setOwner = (doc: Y.Doc, who: string): void => void doc.getMap('roomInfo').set('owner', who);
+  const copyOf = (doc: Y.Doc): Y.Doc => {
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+    return copy;
+  };
+  const said = (doc: Y.Doc, is: MyModule['is'], elsewhere = true) => ({ ...own('den', { is, by: ownerWrite(doc) }), elsewhere });
+
+  it('does not count until it has the hand-over that word goes by', () => {
+    const desktop = new Y.Doc();
+    asWriter(desktop, firstVisitWriter(NOW), () => setOwner(desktop, 'me'));
+    const laptop = copyOf(desktop);
+    expect(copyIsCurrent(laptop, said(desktop, 'own'))).toBe(true);
+    // Given away on the desktop. The laptop's copy says it is theirs, whichever
+    // computers that never heard of it agree.
+    setOwner(desktop, 'kim');
+    const gone = said(desktop, 'gone');
+    expect(copyIsCurrent(laptop, gone)).toBe(false);
+    laptop.getMap('roomInfo').set('name', 'Renamed here');
+    expect(copyIsCurrent(laptop, gone)).toBe(false);
+    Y.applyUpdate(laptop, Y.encodeStateAsUpdate(desktop));
+    expect(copyIsCurrent(laptop, gone)).toBe(true);
+    // Kim gives it back on the laptop: that is news to the desktop, not from before.
+    setOwner(laptop, 'me');
+    expect(copyIsCurrent(laptop, gone)).toBe(true);
+    expect(copyIsCurrent(desktop, said(laptop, 'own'))).toBe(false);
+  });
+
+  it('counts, by the same owner, where two first visits did not hear of each other', () => {
+    const [desktop, laptop] = [NOW, NOW + 3_600_000].map((when) => {
+      const doc = new Y.Doc();
+      asWriter(doc, firstVisitWriter(when), () => setOwner(doc, `on ${when}`));
+      return doc;
+    });
+    expect(copyIsCurrent(laptop, said(desktop, 'own'))).toBe(false);
+    Y.applyUpdate(laptop, Y.encodeStateAsUpdate(desktop));
+    expect(copyIsCurrent(laptop, said(desktop, 'own'))).toBe(true);
+    expect(ownerWrite(laptop)).toBe(ownerWrite(desktop));
+  });
+
+  it('counts against this computer\'s own word, and against one that did not look in the room', () => {
+    const doc = new Y.Doc();
+    expect(ownerWrite(doc)).toBeUndefined();
+    setOwner(doc, 'me');
+    const later = copyOf(doc);
+    setOwner(later, 'kim');
+    expect([copyIsCurrent(doc, null), copyIsCurrent(doc, said(later, 'gone', false))]).toEqual([true, true]);
+    const unseen = (is: MyModule['is']) => ({ ...own('den', { is }), elsewhere: true });
+    expect([copyIsCurrent(doc, unseen('own')), copyIsCurrent(doc, unseen('building'))]).toEqual([true, true]);
+    // …but no copy says that a module was taken apart.
+    expect(copyIsCurrent(doc, unseen('gone'))).toBe(false);
+    expect(copyIsCurrent(doc, { ...unseen('gone'), by: 'nonsense' })).toBe(false);
+  });
+
+  it('is told by an entry on either way out of the player\'s hands', () => {
+    upsertDeed(deedOf('den'));
+    giveUp('den', NOW, 'a1.2');
+    expect(myModule(getIdentityPub(), 'den', NOW)).toEqual({ roomId: 'den', at: NOW, is: 'gone', name: '', by: 'a1.2', elsewhere: false });
+    giveUp('shed', NOW);
+    expect(myModule(getIdentityPub(), 'shed', NOW)).toEqual({ roomId: 'shed', at: NOW, is: 'gone', name: '', elsewhere: false });
+  });
+});
+
 describe('the way in by the list', () => {
   it('is a pass to the module, by the computers that keep it', () => {
     hearOfModules(getIdentityPub(), [own('den', { nodes: [nodeId(1), nodeId(2)] }), own('shed', { key: undefined })], NOW);
@@ -237,14 +304,21 @@ describe('the modules in the game (main.ts)', () => {
 
   it('lets a copy of the room that may be from before another computer\'s word decide nothing', () => {
     const sync = bodyOf('function syncDeedsLedgerFromCurrentRoom(');
-    expect(sync).toContain('(sure = yjsSync?.linkedSynced === true)');
-    const waits = sync.indexOf('if (listed?.elsewhere && !sure && mine !== (listed.is !== "gone")) return;');
+    expect(sync).toContain('(doneHere = false)');
+    expect(sync).toContain('const current = doneHere || copyIsCurrent(yjsSync.doc, listed);');
+    const waits = sync.indexOf('if (!current && mine !== (listed?.is !== "gone")) return;');
     expect(waits).toBeGreaterThan(0);
+    // Its own word names the write it goes by, and an older copy names none.
+    expect(sync).toContain('giveUpModule(roomId, by);');
+    expect(sync).toContain('...(current ? { by } : {})');
+    expect(main).toMatch(/by = ownerWrite\(doc\);[^]{0,900}giveUpModule\(moduleId, by\);/); // a hand-over from afar
+    // The room the player is in is asked at once when word of it comes.
+    expect(main).toContain('if (news.some(({ now }) => now.roomId === activeBootstrap?.roomId)) syncDeedsLedgerFromCurrentRoom();');
     expect(sync.indexOf('giveUpModule(')).toBeGreaterThan(waits);
     expect(sync.indexOf('upsertDeed(')).toBeGreaterThan(waits);
     // What the player did in the room just now is no copy from before.
     expect(main.match(/syncDeedsLedgerFromCurrentRoom\(true\)/g)).toHaveLength(3);
-    // No observer hands its event over as `sure`.
+    // No observer hands its event over as `doneHere`.
     expect(main).not.toMatch(/\(syncDeedsLedgerFromCurrentRoom\)|, syncDeedsLedgerFromCurrentRoom[,)]/);
   });
 
@@ -257,10 +331,33 @@ describe('the modules in the game (main.ts)', () => {
 
   it('writes the first visit to a module as one, and any other room under the page\'s own number', () => {
     const join = bodyOf('async function joinRoomAtEpoch(');
-    expect(join).toContain('const firstVisit = mintedRoomTemplates.has(boot.roomId) ? firstVisitWriter(Date.now()) : null;');
+    expect(join).toContain('const firstVisit = mintedHere ? firstVisitWriter(Date.now()) : null;');
     expect(join).toMatch(/if \(firstVisit === null\) write\(\);\s+else asWriter\(sync\.doc, firstVisit, write\);/);
     expect(join).toContain('if (claimRoomDefaults && !roomMap.has("owner")) asOwner(claimDefaults);');
     expect(join).toContain('void sync.whenServerSynced.then(() => asOwner(seedDefaults));');
+  });
+
+  it('furnishes a new module once, on whichever computer it is entered first', () => {
+    const join = bodyOf('async function joinRoomAtEpoch(');
+    // What was picked for it is read as the join begins: word of a first visit on
+    // another computer takes it off file, maybe before the furniture is due.
+    expect(join.match(/mintedRoomTemplates\.get\(boot\.roomId\)/g)).toHaveLength(1);
+    expect(join.indexOf('const mintedHere = mintedRoomTemplates.get(boot.roomId);')).toBeLessThan(join.indexOf('const claimDefaults = '));
+    // One that somebody has been in gets nothing more, and no lobby on top.
+    const visited = join.indexOf('if (mintedHere && (!ownsRoom || furnitureDocSize() > 0)) return;');
+    expect(visited).toBeGreaterThan(join.indexOf('seedDoorLayoutEmpty();\n        else seedDoorLayoutDefaults();'));
+    for (const lobby of ['seedRoomTemplate(', 'seedFurnitureDefaults(', 'migrateDefaultLayout(', 'id: "lobby-chandelier"']) {
+      expect(join.indexOf(lobby)).toBeGreaterThan(visited);
+    }
+  });
+
+  it('takes a start straight into a module of theirs for a visit, and one still to be furnished for none', () => {
+    const here = bodyOf('async function listRoomHere(');
+    const visited = here.indexOf('if (!mintedRoomIds.has(deed.roomId) && keptMint(deed.roomId)) forgetMinted(deed.roomId);');
+    expect(visited).toBeGreaterThan(here.indexOf('if (deed) {'));
+    expect(visited).toBeLessThan(here.indexOf('listModule('));
+    // The title looks for it on the other computer: it never was on this one.
+    expect(bodyOf('function mountReturningTitle(')).toContain('here: roomHostedHere(to.roomId) && !keptMint(to.roomId),');
   });
 
   it('goes through a door by every computer that keeps the module', () => {

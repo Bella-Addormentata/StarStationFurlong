@@ -5,6 +5,7 @@
  * knows goes on the list, and what another computer said first comes about
  * here as well.
  */
+import * as Y from 'yjs';
 import { deedsLedger, learnDeed, removeDeed, type DeedEntry } from './deeds';
 import { getIdentityPub, hasStoredIdentity } from './keypair';
 import { keepMint, keptMint, keptMints, type MintedModule } from './mintedModules';
@@ -68,11 +69,32 @@ export function listWhatIsHere(way: (roomId: string) => ModuleWay, now: number):
   addModules(pub, known.map((m) => ({ ...m, ...way(m.roomId) })), now);
 }
 
-/** A module is the player's no longer, by what was done here. True when their
- *  other computers have not heard of it. */
-export function giveUp(roomId: string, now: number): boolean {
+/** A module is the player's no longer: it was taken apart, or it has another
+ *  owner by the write `by`. True when their other computers have not heard of it. */
+export function giveUp(roomId: string, now: number, by?: string): boolean {
   removeDeed(roomId);
-  return sayGone(getIdentityPub(), roomId, now);
+  return sayGone(getIdentityPub(), roomId, now, by);
+}
+
+// ── Which knows better: the list, or the copy of a room on this computer ────
+
+/** The write that made the owner of the room `doc` who it is: the number of its
+ *  writer, and which of theirs it was. */
+export function ownerWrite(doc: Y.Doc): string | undefined {
+  const items = (doc.getMap('roomInfo') as unknown as { _map?: Map<string, { id: Y.ID }> })._map;
+  const id = items?.get('owner')?.id;
+  return id && `${id.client.toString(36)}.${id.clock.toString(36)}`;
+}
+
+/** Does the copy `doc` of a room have what the list's word on it goes by? Another
+ *  computer of the player's may have been there since this copy was made, and the
+ *  computers that keep the room can all have been off then, like this one: that
+ *  they agree says nothing. What this computer said itself, it said by this copy. */
+export function copyIsCurrent(doc: Y.Doc, listed: ReturnType<typeof myModule>): boolean {
+  if (!listed?.elsewhere) return true;
+  if (!listed.by) return listed.is !== 'gone'; // no copy says that it was taken apart
+  const [writer, nth] = listed.by.split('.').map((n) => parseInt(n, 36));
+  return (Y.decodeStateVector(Y.encodeStateVector(doc)).get(writer) ?? 0) > nth;
 }
 
 // ── What the list says, here ────────────────────────────────────────────────

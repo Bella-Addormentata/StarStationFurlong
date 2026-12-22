@@ -4,8 +4,8 @@
  * (lastRoomNote.ts), and sealed like it, so that nobody else can read it.
  *
  *  - On the DHT, which keeps it for about two hours after a game last wrote it.
- *    About six modules fit in one item there, so a longer list is cut in parts,
- *    the latest word first.
+ *    Four or five modules fit in one item there, so a longer list is cut in
+ *    parts, the latest word first.
  *  - In the player's home, the whole of it, for as long as a computer that
  *    keeps a copy of that room is on: another one of theirs, or a friend's.
  *
@@ -29,7 +29,7 @@ const text = new TextEncoder();
 
 // ── On the DHT ──────────────────────────────────────────────────────────────
 
-/** Parts a list is cut in at most: some 45 modules. */
+/** Parts a list is cut in at most: some 35 modules. */
 const PARTS_MAX = 8;
 /** What is gone, and what was going to be built, is spoken of there for this
  *  long. The home has it for longer. */
