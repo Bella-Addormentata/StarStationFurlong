@@ -237,7 +237,7 @@ import {
 import type { DisassemblyCandidate } from './disassembly';
 import { readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { robotBuildHtml, takeApartHtml } from './moduleBuildPanel';
-import type { RobotRoutine, RobotStep } from './robotDoc';
+import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 import { isRobotVoiceEnabled, setRobotVoiceEnabled } from './robotVoice';
 // 🚀 The robot captain (slice 5): who may be named, and the captain's lock.
 import {
@@ -5190,9 +5190,13 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     render();
   };
 
-  const writeScript = (routine: RobotRoutine, script: RobotStep[]): void => {
-    writeRobotConfig(deps.itemId, { routine, script });
+  /** Asked again at each press: the right to program this robot may have gone
+   *  since the screen was drawn. */
+  const write = (config: RobotConfig): void => {
+    if (deps.canEdit()) writeRobotConfig(deps.itemId, config);
+    else render();
   };
+  const writeScript = (routine: RobotRoutine, script: RobotStep[]): void => write({ routine, script });
   const curScript = (): RobotStep[] => readRobotConfig(deps.itemId)?.script ?? [];
 
   const render = (): void => {
@@ -5329,7 +5333,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     // 🤖 STOP/START: toggle parked, preserving routine + script.
     panel.querySelector<HTMLButtonElement>('[data-park]')?.addEventListener('click', () => {
       const c = readRobotConfig(deps.itemId);
-      writeRobotConfig(deps.itemId, {
+      write({
         routine: c?.routine ?? 'serve',
         ...(c?.script?.length ? { script: c.script } : {}),
         parked: !(c?.parked === true),
@@ -5351,7 +5355,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
           return;
         }
         flash = null;
-        writeRobotConfig(deps.itemId, {
+        write({
           routine: to,
           ...(script.length ? { script } : {}),
           ...(c?.parked ? { parked: true } : {}),
