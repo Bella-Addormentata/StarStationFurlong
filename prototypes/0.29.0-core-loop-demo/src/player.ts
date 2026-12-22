@@ -68,7 +68,7 @@ import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
 import { WaypointReticle } from "./waypoint";
-import { CELL_REACHED, findPath, worldToCol, worldToRow } from "./pathfinding";
+import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
 import { roomWalkBounds, clampToRoomWalk } from "./floorPlanDoc";
 import { movedDevice, movedSeat, movedSpot, type RoomShift } from "./roomShift";
 import { OBSTACLES, PLAYER_R, resolveObstacles } from "./obstacles";
@@ -356,6 +356,12 @@ export class Player {
   private readonly FINE_STUCK_TIME = 1.5;
   /** Per-frame movement below this counts as "no progress". */
   private readonly FINE_STUCK_EPS = 0.005;
+  /** Where the walk along a path last got on, and the seconds since. */
+  private walkLastPos = { x: 0, z: 0 };
+  private walkStuckTimer = 0;
+  /** No headway along a path for this long → give up. Longer than a device
+   *  approach takes to settle for where it is (_updateWaypoint). */
+  private readonly WALK_STUCK_TIME = 2;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -441,12 +447,7 @@ export class Player {
     this._cancelSit();
 
     const pos = this.mesh.position;
-    const path = findPath(
-      worldToRow(pos.z),
-      worldToCol(pos.x),
-      worldToRow(targetZ),
-      worldToCol(targetX),
-    );
+    const path = planWalk(pos, floorSpot(targetX, targetZ));
     if (path.length === 0) {
       // Unreachable — but any door/sit approach cancelled above left its
       // waypoint path behind: stop rather than keep walking a route whose
@@ -455,7 +456,7 @@ export class Player {
       return;
     }
 
-    this.waypointPath = path;
+    this._setPath(path);
     this.navMode = "WAYPOINT";
 
     // Replace reticle at the final destination
@@ -558,12 +559,7 @@ export class Player {
     const pos = this.mesh.position;
     // May legitimately return an empty path when we're already standing on
     // the front cell — the APPROACH handler falls straight through to FINE.
-    this.waypointPath = findPath(
-      worldToRow(pos.z),
-      worldToCol(pos.x),
-      worldToRow(seat.front.z),
-      worldToCol(seat.front.x),
-    );
+    this._setPath(planWalk(pos, seat.front));
 
     this.reticle = new WaypointReticle(this.scene, seat.front.x, seat.front.z);
   }
@@ -652,12 +648,7 @@ export class Player {
     const pos = this.mesh.position;
     // May legitimately return an empty path when we're already standing on
     // the front cell — the APPROACH handler falls straight through to FINE.
-    this.waypointPath = findPath(
-      worldToRow(pos.z),
-      worldToCol(pos.x),
-      worldToRow(door.front.z),
-      worldToCol(door.front.x),
-    );
+    this._setPath(planWalk(pos, door.front));
 
     this.reticle = new WaypointReticle(this.scene, door.front.x, door.front.z);
   }
@@ -779,12 +770,7 @@ export class Player {
     const pos = this.mesh.position;
     // May legitimately return an empty path when we're already standing on
     // the front cell — the APPROACH handler falls straight through to FINE.
-    this.waypointPath = findPath(
-      worldToRow(pos.z),
-      worldToCol(pos.x),
-      worldToRow(device.front.z),
-      worldToCol(device.front.x),
-    );
+    this._setPath(planWalk(pos, device.front));
 
     this.reticle = new WaypointReticle(
       this.scene,
@@ -991,6 +977,7 @@ export class Player {
     // FINE stuck watchdog (E3 review F2): runs AFTER the phase updates so it
     // compares post-move positions.
     this._updateFineWatchdog(deltaTime);
+    this._updateWalkWatchdog(deltaTime);
 
     // Animate the reticle if active
     if (this.reticle) {
@@ -1287,8 +1274,33 @@ export class Player {
     this.fineStuckTimer += deltaTime;
     if (this.fineStuckTimer < this.FINE_STUCK_TIME) return;
     this.fineStuckTimer = 0;
-    // Wedged — abandon whichever approach owns the fine step (exactly one
-    // of these is non-NONE; the cancel helpers no-op for the others).
+    this._giveUpWalk();
+  }
+
+  /**
+   * 🧱 The same for the walk along a path. A path keeps a leg the body can't
+   * take only where furniture leaves no other way (planWalk); there the walk
+   * gets as near as it can, and would push at the furniture for good.
+   */
+  private _updateWalkWatchdog(deltaTime: number): void {
+    const pos = this.mesh.position;
+    const walking =
+      this.navMode === "WAYPOINT" && this.waypointPath.length > 0 && !this.swimMode;
+    if (!walking || Math.hypot(pos.x - this.walkLastPos.x, pos.z - this.walkLastPos.z) > 0.1) {
+      this.walkStuckTimer = 0;
+      this.walkLastPos.x = pos.x;
+      this.walkLastPos.z = pos.z;
+      return;
+    }
+    this.walkStuckTimer += deltaTime;
+    if (this.walkStuckTimer < this.WALK_STUCK_TIME) return;
+    this.walkStuckTimer = 0;
+    this._giveUpWalk();
+  }
+
+  /** Wedged — abandon whichever approach is under way (at most one of these
+   *  is non-NONE; the cancel helpers no-op for the others). */
+  private _giveUpWalk(): void {
     this._abortDoorApproach();
     this._cancelDeviceApproach();
     this._cancelSit();
@@ -1387,12 +1399,7 @@ export class Player {
             : this.waypointPath[this.waypointPath.length - 1];
 
     const pos = this.mesh.position;
-    const path = findPath(
-      worldToRow(pos.z),
-      worldToCol(pos.x),
-      worldToRow(goal.z),
-      worldToCol(goal.x),
-    );
+    const path = planWalk(pos, goal);
     if (path.length === 0) {
       // Destination unreachable in the new layout (or we already stand on
       // its cell — cancelling then is harmless): stop rather than walk a
@@ -1404,7 +1411,7 @@ export class Player {
       this.navMode = "MANUAL";
       return;
     }
-    this.waypointPath = path;
+    this._setPath(path);
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────
@@ -1591,31 +1598,18 @@ export class Player {
       }
 
       const step = Math.min(this.SPEED * deltaTime, dist);
-      const candX = pos.x + nx * step;
-      const candZ = pos.z + nz * step;
-      const { boundX, boundZ } = this.roomBounds();
       const fromX = pos.x;
       const fromZ = pos.z;
-      const r1 = resolveObstacles(
-        Math.max(-boundX, Math.min(boundX, candX)),
-        pos.z,
-      );
-      const r2 = resolveObstacles(
-        r1.x,
-        Math.max(-boundZ, Math.min(boundZ, candZ)),
-      );
-      // 🔭 …and out of a cupola's cut corners (clampToRoomWalk).
-      const onFloor = clampToRoomWalk(r2.x, r2.z);
-      pos.x = onFloor.x;
-      pos.z = onFloor.z;
+      const next = walkStep(pos.x, pos.z, target, step);
+      pos.x = next.x;
+      pos.z = next.z;
 
-      // 🧱 Wedged on a device approach (owner report 2026-09-25): the A*
-      // grid bakes raw boxes but the body collides against boxes inflated by
-      // PLAYER_R, so a cell can be grid-walkable while its centre is
-      // physically out of reach — the palm beside the party speaker pinned
-      // the fox 0.2 m short of the front and the panel never opened. Two
-      // tiers, both only within arm's reach (1.6 m — a table is reachable
-      // across a stool; the doc gate is what guards the action itself):
+      // 🧱 Wedged on a device approach (owner report 2026-09-25): furniture
+      // can leave the body no way to the front (planWalk) — the palm beside
+      // the party speaker pinned the fox 0.2 m short of it and the panel
+      // never opened. Two tiers, both only within arm's reach (1.6 m — a
+      // table is reachable across a stool; the doc gate is what guards the
+      // action itself):
       //  · on the LAST leg, no headway for half a second hands off to the
       //    fine step, which has the same tolerance;
       //  · with route still ahead, the same only after a long stall (1.5 s)
@@ -1637,6 +1631,14 @@ export class Player {
 
       this.character.setState("walk", this.logicalAngle);
     }
+  }
+
+  /** Walk along `path` from here on, with all the time a new walk has. */
+  private _setPath(path: Array<{ x: number; z: number }>): void {
+    this.waypointPath = path;
+    this.walkStuckTimer = 0;
+    this.walkLastPos.x = this.mesh.position.x;
+    this.walkLastPos.z = this.mesh.position.z;
   }
 
   /** Clear the waypoint queue and remove the reticle. */
