@@ -1,0 +1,81 @@
+name: "🎭 Mainnet rehearsal (probe branch, never to merge)"
+run-name: 'Mainnet rehearsal: "Re-run all jobs" starts the writes'
+
+# The rehearsal that stands in for the sign-off review before the release
+# builds move to Chia mainnet (docs/TDD/ChiaLanePrivacy.md §10): two throwaway
+# players on one of GitHub's machines, each a node built with the release's
+# features and started as the desktop app starts it.
+#
+# A push only READS. Each node gets a wallet (made on the machine; no coin
+# moves), LIST ME stays off as it does for a player on mainnet, and the run
+# passes when the guest's node says it would knock but may not, and the lobby
+# dish holds the same coins before and after.
+#
+# The WRITES are started by hand by the owner of the coins in the mainnet lobby
+# dish: "Re-run all jobs" on the run's page. Then LIST ME is turned on for both
+# players: one writes its listing, the other its listing and a knock, and the
+# first reads the knock. Each write takes 1 mojo and the farmers' fee
+# (0.0002 XCH) out of the dish. Three writes are expected; the dish pays one
+# write every 32 blocks at most and the nodes are stopped after 75 minutes, so
+# ten writes (0.002 XCH) is the most one press can spend.
+#
+# It lives on the branch claude/mainnet-rehearsal alone and is not meant to
+# reach main. Addresses of computers, long hex, Chia addresses and long tokens
+# are cut short in everything printed; the invite and the wallets' files never
+# leave the machine.
+
+on:
+  push:
+    branches: [claude/mainnet-rehearsal]
+
+concurrency:
+  group: mainnet-rehearsal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_DIR: prototypes/0.29.0-core-loop-demo/ssf-p2p-node
+  FEATURES: chia-publish,torrent,house-fold,chia-mainnet
+
+jobs:
+  rehearsal:
+    name: ${{ (github.run_attempt > 1 && github.triggering_actor == 'dorkmo') && 'Two players on mainnet, WITH WRITES' || 'Two players on mainnet, reads only' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 200
+    env:
+      REH_WRITES: ${{ (github.run_attempt > 1 && github.triggering_actor == 'dorkmo') && 'yes' || 'no' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '${{ env.NODE_DIR }} -> target'
+          key: mainnet-rehearsal
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Build the node with the release's features, and the look
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --manifest-path "$NODE_DIR/Cargo.toml"
+          mkdir -p bins && cp "$NODE_DIR/target/debug/ssf-p2p-node" bins/
+          cargo test --locked --features "$FEATURES" --bin ssf-p2p-node --no-run --message-format=json --manifest-path "$NODE_DIR/Cargo.toml" \
+            | jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable' | tail -1 > path.txt
+          cp "$(cat path.txt)" bins/look
+          strip bins/ssf-p2p-node bins/look && ls -la bins
+      - name: The build's own word on its network
+        run: |
+          # As release.yml checks its builds: a name the node does not know is
+          # refused, and the refusal says what an unset variable means.
+          out=$(SSF_CHIA_NETWORK=which ./bins/ssf-p2p-node 2>&1 || true)
+          echo "$out" | head -n 3
+          echo "$out" | grep -q 'or leave it unset for mainnet\.'
+      - name: Page dependencies
+        working-directory: prototypes/0.29.0-core-loop-demo
+        run: |
+          npm ci
+          npm i --no-save playwright-core
+      - name: The rehearsal
+        run: bash spikes/mainnet-rehearsal/run.sh

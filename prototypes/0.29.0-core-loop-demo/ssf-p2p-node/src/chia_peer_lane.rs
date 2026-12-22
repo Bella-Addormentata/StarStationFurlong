@@ -4695,6 +4695,162 @@ mod tests {
         assert!(err.to_string().contains("no full-node peer"), "{err}");
     }
 
+    /// PROBE BRANCH ONLY, never to merge: the rehearsal's look at Chia mainnet
+    /// before anything is written (`SSF_REH_LOOK=1`). It only reads.
+    ///
+    /// 1. The chain as this node's lane sees it: an agreed peak, and how old
+    ///    the newest transaction block is.
+    /// 2. The mainnet lobby dish, listed whole and from its price up, by the
+    ///    word of two full nodes each time, and what `dish_unspent` makes of it.
+    /// 3. Whether real full nodes leave the smaller coins out themselves: each
+    ///    connection the lane holds is asked for the dish's coins with no
+    ///    smallest amount, with the dish's price, and with the largest amount
+    ///    the dish has ever held. The lane's own listing drops what a peer
+    ///    sent against the number, so only the raw answers can show it.
+    #[tokio::test]
+    async fn live_rehearsal_look() {
+        use crate::chia_network::ChiaNet;
+        if std::env::var("SSF_REH_LOOK").ok().as_deref() != Some("1") {
+            return;
+        }
+        let minutes: u64 = std::env::var("SSF_LIVE_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(10);
+        let store = std::env::temp_dir().join(format!("ssf-rehearsal-{}.json", rand::random::<u64>()));
+        let net = Network::of(ChiaNet::Mainnet);
+        let genesis = net.genesis;
+        let lane = Arc::new(Lane::new(net, vec![], false, Some(store.clone())));
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let dish = crate::chia_faucet::FaucetParams::lobby(ChiaNet::Mainnet);
+        let price = dish.price();
+        println!("LOOK the mainnet dish is {} and a write costs it {price} mojos", dish.address(ChiaNet::Mainnet));
+        let t0 = Instant::now();
+        let deadline = Duration::from_secs(60 * minutes);
+        let mut failures: Vec<String> = Vec::new();
+
+        // 1 and 2: the lane's own word, asked until two full nodes agree.
+        let mut whole = None;
+        while whole.is_none() && t0.elapsed() < deadline {
+            let peak = money.peak_height().await;
+            let listed = money.coin_records_by_puzzle_hash(dish.puzzle_hash(), 0, true, None).await;
+            match (peak, listed) {
+                (Ok(peak), Ok(found)) if !found.truncated => whole = Some((peak, found.records)),
+                (peak, listed) => {
+                    println!(
+                        "LOOK {:4.0}s not yet: peak {:?}, the dish's listing {}, {} full nodes held",
+                        t0.elapsed().as_secs_f32(),
+                        peak.ok(),
+                        match listed {
+                            Ok(found) => format!("cut short after {} coins", found.records.len()),
+                            Err(e) => format!("unanswered ({e})"),
+                        },
+                        lane.live_conns().await.len()
+                    );
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                }
+            }
+        }
+        let Some((peak, whole)) = whole else {
+            let _ = std::fs::remove_file(&store);
+            panic!("LOOK no agreed answer from mainnet in {minutes} minutes");
+        };
+        let mut age = None;
+        if let Some(c) = lane.live_conns().await.first() {
+            if let Ok(Ok(r)) = c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(peak.saturating_sub(15), peak, false)).await {
+                age = r.header_blocks.iter().filter_map(|b| b.foliage_transaction_block.as_ref().map(|f| f.timestamp)).max().map(|t| unix_now().saturating_sub(t));
+            }
+        }
+        println!("LOOK peak {peak}, newest transaction block {age:?} s old, {} full nodes held", lane.live_conns().await.len());
+        let line = |records: &[CoinRecord]| -> Vec<(u64, u32, Option<u32>)> {
+            let mut coins: Vec<_> = records.iter().map(|r| (r.coin.amount, r.confirmed_block_index, r.spent.then_some(r.spent_block_index))).collect();
+            coins.sort_by_key(|c| (c.1, c.0));
+            coins
+        };
+        println!("LOOK the dish, every coin (mojos, made at, spent at): {:?}", line(&whole));
+        match money.coin_records_by_puzzle_hash(dish.puzzle_hash(), price, true, None).await {
+            Ok(found) => {
+                let expected: Vec<_> = whole.iter().filter(|r| r.coin.amount >= price).cloned().collect();
+                println!("LOOK the dish from its price up: {} of {} coins", found.records.len(), whole.len());
+                if found.truncated || line(&found.records) != line(&expected) {
+                    failures.push(format!("the lane's listing from the price up is not the whole listing's coins of the price or more: {:?}", line(&found.records)));
+                }
+            }
+            Err(e) => failures.push(format!("the lane's listing from the price up was not answered: {e}")),
+        }
+        match crate::chia_faucet::dish_unspent(&money, &dish).await {
+            Ok(unspent) => {
+                let ready = unspent.coins.iter().filter(|c| peak.saturating_sub(c.confirmed_height) >= crate::chia_faucet::GAP_BLOCKS).count();
+                let mojos: u64 = unspent.coins.iter().map(|c| c.coin.amount).sum();
+                println!(
+                    "LOOK dish_unspent: {} coin(s) that can pay, {mojos} mojos in all ({} writes), {ready} ready now, partial: {}",
+                    unspent.coins.len(),
+                    mojos / price,
+                    unspent.partial
+                );
+                if unspent.partial {
+                    failures.push("dish_unspent came back partial".to_string());
+                }
+            }
+            Err(e) => failures.push(format!("dish_unspent failed: {e:#}")),
+        }
+
+        // 3: the raw answers, connection by connection.
+        let mut amounts: Vec<u64> = whole.iter().map(|r| r.coin.amount).collect();
+        amounts.sort_unstable();
+        amounts.dedup();
+        let top = amounts.last().copied().unwrap_or(price);
+        let floors = [0u64, price, top];
+        let mut honoured = 0;
+        for (n, c) in lane.live_conns().await.iter().enumerate() {
+            let mut said = Vec::new();
+            let mut ok = true;
+            for min in floors {
+                let asked = c
+                    .request_fallible::<RespondPuzzleState, RejectPuzzleState, _>(RequestPuzzleState::new(
+                        vec![dish.puzzle_hash()],
+                        None,
+                        genesis,
+                        CoinStateFilters::new(true, true, false, min),
+                        false,
+                    ))
+                    .await;
+                match asked {
+                    Ok(Ok(page)) => {
+                        let got: Vec<u64> = page.coin_states.iter().map(|s| s.coin.amount).collect();
+                        let below = got.iter().filter(|a| **a < min).count();
+                        let wanted = whole.iter().filter(|r| r.coin.amount >= min).count();
+                        said.push(format!("from {min}: {} coins, {below} below it, finished {}", got.len(), page.is_finished));
+                        // A node a block ahead or behind may hold one coin more or less; a coin under the number is the failure.
+                        if below > 0 || !page.is_finished || got.len().abs_diff(wanted) > 1 {
+                            ok = false;
+                        }
+                    }
+                    Ok(Err(refused)) => {
+                        said.push(format!("from {min}: refused ({:?})", refused.reason));
+                        ok = false;
+                    }
+                    Err(e) => {
+                        said.push(format!("from {min}: unanswered ({e})"));
+                        ok = false;
+                    }
+                }
+            }
+            println!("LOOK full node {} raw: {}{}", n + 1, said.join("; "), if ok { "" } else { "  <-- NOT AS ASKED" });
+            if ok {
+                honoured += 1;
+            }
+        }
+        let left_out = whole.iter().filter(|r| r.coin.amount < top).count();
+        println!("LOOK {honoured} full node(s) left the smaller coins out as asked; the largest-amount ask had {left_out} smaller coin(s) to leave out");
+        if honoured < 2 {
+            failures.push(format!("only {honoured} full node(s) answered the three asks as asked"));
+        }
+        if left_out == 0 {
+            failures.push("the dish holds coins of one amount only, so no ask could show a coin left out".to_string());
+        }
+        let _ = std::fs::remove_file(&store);
+        println!("LOOK {}", if failures.is_empty() { "DONE: all as expected".to_string() } else { format!("FAILED: {}", failures.join(" | ")) });
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;
