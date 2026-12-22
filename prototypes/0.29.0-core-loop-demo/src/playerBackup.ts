@@ -8,14 +8,17 @@
  * name, the fox, and the way home (the home room's key and the computers that
  * keep the room).
  *
- *     <key, 43 characters>.<the rest, base64url JSON>.<check, 8 characters>
+ *     <key, 43 characters>.<its check, 4>.<the rest, base64url JSON>.<check, 8>
  *
- *  - The first 43 characters alone are the recovery key, as before. A key
- *    saved before backups existed still reads, and a game from before them
- *    refuses the longer text and changes nothing.
- *  - The check covers the key and the rest. A text that was cut short or
- *    mistyped is refused, and not loaded as somebody else: any 32 bytes are
- *    some player's key.
+ *  - The first 43 characters are the recovery key, as before. A key saved
+ *    before backups existed still reads, and a game from before them refuses
+ *    the longer text and changes nothing.
+ *  - The first 48 are the key and a check of it, which is enough on paper to
+ *    be that player again. Any 32 bytes are some player's key, so a mistyped
+ *    one is refused, and not loaded as somebody else.
+ *  - The last check covers everything. A text that was cut short or mistyped
+ *    is refused, and the first 48 characters are named as good alone only
+ *    where they are.
  *  - Whoever holds the text is the player, exactly as with the key. The pass
  *    in it opens one room of theirs.
  *
@@ -59,9 +62,10 @@ export interface LoadedBackup {
 
 export type BackupRead =
   | ({ ok: true } & LoadedBackup)
-  /** `key`: this is no backup and no key. `cut`: it starts like a backup, but
-   *  part of it is missing or mistyped. */
-  | { ok: false; why: 'key' | 'cut' };
+  /** `key`: this is no backup and no key. `broken`: the key in it is mistyped,
+   *  or may be. `cut`: its key is whole, and part of the rest is missing or
+   *  mistyped. */
+  | { ok: false; why: 'key' | 'broken' | 'cut' };
 
 /** How many computers that keep the home ride in a backup. Each adds about
  *  300 characters; any one of them that is on is enough. */
@@ -78,6 +82,10 @@ function toB64Url(bytes: Uint8Array): string {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function keyCheck(key: string): string {
+  return toB64Url(sha512(new TextEncoder().encode(`ssf-backup:v1:key\n${key}`)).slice(0, 3));
 }
 
 function check(key: string, rest: string): string {
@@ -125,7 +133,7 @@ export function writeBackup(key: string, extras: PlayerBackup): string {
     ...(home ? { home: { name: home.name, ...(home.vat ? { vat: home.vat } : {}), pass: home.pass } } : {}),
   });
   const rest = toB64Url(new TextEncoder().encode(json));
-  return `${key}.${rest}.${check(key, rest)}`;
+  return `${key}.${keyCheck(key)}.${rest}.${check(key, rest)}`;
 }
 
 function readHome(raw: unknown): BackupHome | undefined {
@@ -153,9 +161,11 @@ function readHome(raw: unknown): BackupHome | undefined {
 export function readBackup(text: string): BackupRead {
   const clean = text.replace(STRAY, '');
   if (!clean || clean.length > MAX_TEXT) return { ok: false, why: 'key' };
-  const [key, rest, tag, ...more] = clean.split('.');
+  const [key, keyTag, rest, tag, ...more] = clean.split('.');
   const who = previewRecoveryKey(key);
   if (!who) return { ok: false, why: 'key' };
+  if (keyTag !== undefined && keyTag !== keyCheck(key)) return { ok: false, why: 'broken' };
+  // The key alone, or with its check behind it.
   if (rest === undefined) return { ok: true, key, who, extras: null };
   if (more.length > 0 || !tag || tag !== check(key, rest)) return { ok: false, why: 'cut' };
   try {
@@ -181,11 +191,13 @@ export function readBackup(text: string): BackupRead {
 }
 
 /** Why a pasted text was not loaded, and what to do about it. */
-export function backupProblem(why: 'key' | 'cut'): string {
-  return why === 'key'
-    ? 'That is not a backup and not a recovery key. Check it and paste it again.'
+export function backupProblem(why: 'key' | 'broken' | 'cut'): string {
+  if (why === 'key') return 'That is not a backup and not a recovery key. Check it and paste it again.';
+  return why === 'broken'
+    ? 'The key in that text was mistyped or cut short, and would load somebody else. Copy the whole ' +
+        'text again, or check its first 48 characters.'
     : 'Part of that backup is missing or was changed. Paste the whole text again, or only its first ' +
-        '43 characters: they load the player, but not the way home.';
+        '48 characters: they load the player, but not the way home.';
 }
 
 /** Whose backup it is, for the question before it is loaded. `start` names the

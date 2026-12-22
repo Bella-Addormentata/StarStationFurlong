@@ -1,7 +1,8 @@
 /**
  * 🔑🏠 A player's backup (#79): the recovery key with the name, the fox and
  * the way home behind it. A key alone still reads, the first 43 characters
- * are always the key, and a text that lost a piece on its way is refused.
+ * are always the key, with a check of it behind, and a text that lost a piece
+ * on its way is refused.
  */
 
 import { readFileSync } from 'node:fs';
@@ -56,7 +57,7 @@ describe('a backup of a player', () => {
 
   it('is one line a chat or a password manager keeps whole, the recovery key first', () => {
     const text = writeBackup(exportRecoveryKey(), full());
-    expect(text).toMatch(/^[\w-]{43}\.[\w-]+\.[\w-]{8}$/);
+    expect(text).toMatch(/^[\w-]{43}\.[\w-]{4}\.[\w-]+\.[\w-]{8}$/);
     expect(text.slice(0, 43)).toBe(exportRecoveryKey());
     expect(text.length).toBeLessThan(1_200);
     expect(writeBackup(exportRecoveryKey(), { ...full(), home: { ...full().home, pass: homePass(boot(40))! } }).length).toBeLessThan(4_000);
@@ -74,24 +75,42 @@ describe('a backup of a player', () => {
     expect(read).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras });
   });
 
-  it('is a plain recovery key where only the first 43 characters are left, or it was saved before backups', () => {
+  it('is the player alone where only the first 48 characters are left, as on paper, or the bare key from before backups', () => {
     const text = writeBackup(exportRecoveryKey(), full());
-    expect(readBackup(text.slice(0, 43))).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras: null });
-    expect(readBackup(`${exportRecoveryKey()}\n`)).toEqual({ ok: true, key: exportRecoveryKey(), who: me(), extras: null });
+    const alone = { ok: true, key: exportRecoveryKey(), who: me(), extras: null };
+    expect(readBackup(text.slice(0, 48))).toEqual(alone);
+    expect(readBackup(text.slice(0, 43))).toEqual(alone);
+    expect(readBackup(`${exportRecoveryKey()}\n`)).toEqual(alone);
   });
 
-  it('refuses a text that was cut short, at any length past the key', () => {
+  it('refuses a text that was cut short, at any length past the key and its check', () => {
     const text = writeBackup(exportRecoveryKey(), full());
-    for (let n = 44; n < text.length; n++) expect(readBackup(text.slice(0, n)), String(n)).toEqual({ ok: false, why: 'cut' });
+    for (let n = 49; n < text.length; n++) expect(readBackup(text.slice(0, n)), String(n)).toEqual({ ok: false, why: 'cut' });
     expect(readBackup(`${text}.more`)).toEqual({ ok: false, why: 'cut' });
+    // Within the check nothing tells whether the key is whole.
+    for (let n = 44; n < 48; n++) expect(readBackup(text.slice(0, n)), String(n)).toEqual({ ok: false, why: 'broken' });
   });
 
-  it('refuses a mistyped character, in the key too: any 32 bytes are some other player', () => {
+  it('refuses a mistyped character, and says where the key itself is not to be used: any 32 bytes are some other player', () => {
     const text = writeBackup(exportRecoveryKey(), full());
-    for (const at of [0, 20, 60, text.length - 1]) {
-      const typo = text.slice(0, at) + (text[at] === 'x' ? 'y' : 'x') + text.slice(at + 1);
-      expect(readBackup(typo), String(at)).toEqual({ ok: false, why: 'cut' });
+    const typo = (at: number, whole = text) => whole.slice(0, at) + (whole[at] === 'x' ? 'y' : 'x') + whole.slice(at + 1);
+    for (let at = 0; at < 48; at++) {
+      if (at === 43) continue; // the dot: the next test
+      expect(readBackup(typo(at)), String(at)).toEqual({ ok: false, why: 'broken' });
+      expect(readBackup(typo(at, text.slice(0, 48))), `on paper, ${at}`).toEqual({ ok: false, why: 'broken' });
     }
+    for (const at of [49, 60, text.length - 10, text.length - 1]) {
+      expect(readBackup(typo(at)), String(at)).toEqual({ ok: false, why: 'cut' });
+    }
+  });
+
+  it('loads nobody where a character is lost or one too many in the key', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    for (const whole of [text, text.slice(0, 48), text.slice(0, 43)]) {
+      expect(readBackup(whole.slice(1)).ok).toBe(false);
+      expect(readBackup(`${whole.slice(0, 20)}AA${whole.slice(20)}`).ok).toBe(false);
+    }
+    expect(readBackup(text.slice(0, 43) + text.slice(44)).ok).toBe(false); // the dot
   });
 
   it('is no backup without a key in front', () => {
@@ -147,8 +166,11 @@ describe('what the boxes say of a pasted text', () => {
   });
 
   it('is what to paste instead, for one that lost a piece', () => {
-    expect(backupProblem('cut')).toContain('first 43 characters');
-    expect(backupProblem('key')).not.toContain('43');
+    expect(backupProblem('cut')).toContain('only its first 48 characters');
+    // …and never the start of it, where that is what was mistyped.
+    expect(backupProblem('broken')).toContain('would load somebody else');
+    expect(backupProblem('broken')).not.toContain('only');
+    expect(backupProblem('key')).not.toContain('48');
   });
 });
 
