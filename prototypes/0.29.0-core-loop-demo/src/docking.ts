@@ -176,6 +176,7 @@ import {
   readRoomBuilds,
   startModuleBuild,
   tankBuilds,
+  tanksInHand,
 } from "./moduleBuildDoc";
 import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml, lengthText, tanksText } from "./moduleBuildPanel";
 
@@ -3202,7 +3203,7 @@ export class DoorDockingPortSystem {
       case "longer":
       case "shorter": return this.moduleRefusal() ?? endLengthJob(this.roomNow(), job);
       case "tanks": return this.tankRefusal() ?? endTankJob(this.roomNow(), job);
-      case "tanksOff": return this.tankRefusal(job.tanks.map(({ side }) => side)) ?? endTankJob(this.roomNow(), job);
+      case "tanksOff": return this.tankRefusal(tanksInHand(job).map(({ side }) => side)) ?? endTankJob(this.roomNow(), job);
     }
   }
 

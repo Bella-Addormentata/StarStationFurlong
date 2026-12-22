@@ -30,7 +30,7 @@ import { laborMsFor, readLabor, workedMs, type Labor, type LaborJob, type LaborR
 import type { DoorWall } from './doorLayoutDoc';
 import type { DoorPairing } from './doorsDoc';
 import type { RoomDims } from './floorPlanDoc';
-import { SURFACES } from './hullSection';
+import { SURFACES, type HullSurface } from './hullSection';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
 
@@ -285,6 +285,15 @@ export type ModuleBuildRecord = HoldingBuild | TankBuild;
 export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
 export const atEnd = (b: ModuleBuildRecord): b is LengthBuild => b.kind === 'longer' || b.kind === 'shorter';
 export const onHull = (b: ModuleBuildRecord): b is TankBuild => b.kind === 'tanks' || b.kind === 'tanksOff';
+
+/** The tanks a job has in hand, `there` being those on the hull: the ones it
+ *  puts up at sides that are still free, or those it takes off that are still
+ *  there. On the others another player's game was quicker, and what that has
+ *  put there stays. */
+export function inHandOf(b: TankBuild, there: ReadonlyArray<{ side: HullSurface; job: string }>): readonly HullTank[] {
+  const by = new Map(there.map(({ side, job }) => [side, job]));
+  return b.kind === 'tanks' ? b.tanks.filter(({ side }) => !by.has(side)) : b.tanks.filter(({ side, job }) => by.get(side) === job);
+}
 
 /** What a job is at, as its records name it: a module, and for tanks the
  *  numbers of the sides they are on. Two players who are out of touch may each

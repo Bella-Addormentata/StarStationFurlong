@@ -23,7 +23,7 @@ import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } f
 import type { HullTank } from './hullTank';
 import { tanksStanding } from './hullTankJob';
 import { onBarrel, tankBox, tankPieces } from './hullTankParts';
-import { doorsBuilding, tankBuilds } from './moduleBuildDoc';
+import { doorsBuilding, tankBuilds, tanksInHand } from './moduleBuildDoc';
 import { barrelIn, buildSteel, mergedPieces } from './moduleBuildView';
 import { OUT, barrelOf, bulkhead, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
 import { clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell } from './octagonHull';
@@ -65,7 +65,7 @@ export function ownModule(): PlatedModule {
     windows: collectWindowOpenings(),
     mounted: exteriorItemBoxes().map(({ box }) => box),
     tanks: tanksStanding(),
-    inHand: tankBuilds().flatMap(({ record }) => record.tanks),
+    inHand: tankBuilds().flatMap(({ record }) => tanksInHand(record)),
   };
 }
 

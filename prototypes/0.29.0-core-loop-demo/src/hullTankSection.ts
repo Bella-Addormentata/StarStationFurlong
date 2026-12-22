@@ -15,7 +15,7 @@ import {
 } from './hullTank';
 import { hullNow, startTanks, startTanksOff, tankHits } from './hullTankJob';
 import { percentDone } from './moduleBuild';
-import { tankBuilds, type RoomBuilds } from './moduleBuildDoc';
+import { tankBuilds, tanksInHand, type RoomBuilds } from './moduleBuildDoc';
 import { fuelText, tanksOffHtml, tanksUpHtml } from './moduleBuildPanel';
 import { endName } from './moduleLengthDoc';
 import { onSizePress, paintMetres, sizeControl } from './sizeControl';
@@ -248,11 +248,10 @@ export class TankSection {
   private look(plan: HullPlan, tanks: readonly HullTank[]): Side[] {
     const size: TankSize = { across: Math.min(this.size.across, thickestOn(plan.profile)), long: Math.min(this.size.long ?? Infinity, longestOn(plan)) };
     const hits = tankHits(this.deps.roomId());
-    const jobs = tankBuilds();
+    const inHand = tankBuilds().flatMap((job) => tanksInHand(job.record).map((tank) => ({ job, tank })));
     const sides = SURFACES.map((side): Side => {
-      const job = jobs.find(({ record }) => record.tanks.some((t) => t.side === side));
-      const inHand = job?.record.tanks.find((t) => t.side === side);
-      if (job && inHand) return { side, is: job.record.kind === 'tanks' ? 'building' : 'leaving', tank: inHand, percent: percentDone(job) };
+      const work = inHand.find(({ tank }) => tank.side === side);
+      if (work) return { side, is: work.job.record.kind === 'tanks' ? 'building' : 'leaving', tank: work.tank, percent: percentDone(work.job) };
       const there = tanks.find((t) => t.side === side);
       if (there) return { side, is: 'there', tank: there };
       const place = placeTank(plan, side, size, hits);

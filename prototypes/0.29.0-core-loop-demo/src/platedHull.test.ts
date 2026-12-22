@@ -240,14 +240,17 @@ describe("the hull of this room's own module", () => {
     expect(ownModule().doors).toEqual([]);
   });
 
-  it('has the tanks that stand, and leaves out one the robots are taking off', () => {
+  it('has the tanks that stand, and leaves out those the robots are taking off', () => {
     const doc = new Y.Doc();
     for (const bind of [bindFloorPlan, bindDoorsDoc, bindDoorLayoutDoc, bindExteriorDoc, bindModuleBuildDoc]) bind(doc);
     const tank = (side: HullTank['side']) => ({ side, across: 3, long: 12, along: 0 });
-    for (const side of ['ridge', 'floor'] as const) putTankIn(doc, { ...tank(side), took: noMaterials(), job: 'home@1' });
-    expect(ownModule()).toMatchObject({ tanks: [tank('ridge'), tank('floor')], inHand: [] });
-    expect(startTanksOff('home', ['ridge'])).toBeNull();
-    expect(ownModule()).toMatchObject({ tanks: [tank('floor')], inHand: [tank('ridge')] });
+    for (const side of ['ridge', 'roof-pos', 'floor'] as const) putTankIn(doc, { ...tank(side), took: noMaterials(), job: 'home@1' });
+    expect(ownModule()).toMatchObject({ tanks: [tank('ridge'), tank('roof-pos'), tank('floor')], inHand: [] });
+    expect(startTanksOff('home', ['ridge', 'roof-pos'])).toBeNull();
+    expect(ownModule()).toMatchObject({ tanks: [tank('floor')], inHand: [tank('ridge'), tank('roof-pos')] });
+    // One that another player's game puts in the place of one is not coming off.
+    putTankIn(doc, { ...tank('ridge'), took: noMaterials(), job: 'home@2' });
+    expect(ownModule()).toMatchObject({ tanks: [tank('ridge'), tank('floor')], inHand: [tank('roof-pos')] });
   });
 });
 

@@ -74,7 +74,7 @@ import {
   buildAnnouncement, isDoorBuild, isLengthBuild, isTankBuild, jobIdOf, percentDone,
   type BuildAnnouncement, type DoorBuild, type LengthBuild, type ModuleBuild, type TankBuild,
 } from "./moduleBuild";
-import { doorsHeld, readRoomBuilds } from "./moduleBuildDoc";
+import { doorsHeld, readRoomBuilds, tanksInHand } from "./moduleBuildDoc";
 import { ModuleBuildView, moduleSite, tankSite } from "./moduleBuildView";
 import { readHullTanks } from "./exteriorDoc";
 import { planOf, tankLine, type HullTank } from "./hullTank";
@@ -6673,7 +6673,7 @@ export class World {
       const build = builds.find((b) => b.crew.includes(key));
       const slot = build?.crew.indexOf(key) ?? 0;
       const post = !build ? null : isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
-      bot.setWorkPost(build && isTankBuild(build) ? this.tankPost(build.record, slot) : post && this.workPost(post, slot));
+      bot.setWorkPost(build && isTankBuild(build) ? this.tankPost(tanksInHand(build.record), slot) : post && this.workPost(post, slot));
     }
     const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
     const speaker = on?.crew[0] ?? robots[0];
@@ -6788,7 +6788,7 @@ export class World {
       });
     };
     for (const tank of tanksStanding()) draw(tank.side, [tank], null);
-    for (const job of jobs) draw(jobIdOf(job.record), job.record.tanks, job);
+    for (const job of jobs) draw(jobIdOf(job.record), tanksInHand(job.record), job);
     for (const id of gone) {
       this.tanksOutside.get(id)!.view.dispose();
       this.tanksOutside.delete(id);
@@ -6969,7 +6969,7 @@ export class World {
    *  long wall next to them, turn about where they are on both sides, and a
    *  little off its middle, where a door often is. For the roof and the
    *  underside alone, in the middle of the room. */
-  private tankPost({ tanks }: TankBuild, slot: number): RobotPost {
+  private tankPost(tanks: readonly HullTank[], slot: number): RobotPost {
     const { narrowAxis, narrowHalf, longHalf } = computeOctagonProfile(roomHalfExtents());
     const walls = ([-1, 1] as const).filter((sign) => tanks.some(({ side }) => side.endsWith(sign < 0 ? "neg" : "pos")));
     const way = walls[slot % walls.length] ?? 0;

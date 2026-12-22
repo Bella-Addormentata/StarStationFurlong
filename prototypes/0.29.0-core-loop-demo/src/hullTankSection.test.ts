@@ -14,7 +14,7 @@ import { bindFurnitureDoc } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
 import { SURFACES, type HullSurface } from './hullSection';
 import { SIDE_NAMES } from './hullTank';
-import { endTankJob } from './hullTankJob';
+import { endTankJob, startTanksOff } from './hullTankJob';
 import { TANK_SECTION_HTML, TankSection, type TankPicks } from './hullTankSection';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc, readRoomBuilds, skipBuildStep, tankBuilds } from './moduleBuildDoc';
@@ -189,6 +189,22 @@ describe('FUEL TANKS OUTSIDE', () => {
     expect(said('floor')).toBe('Underside: its tank is coming off, 0% done');
     worked();
     expect([said('floor'), readHullTanks().length]).toEqual(['Underside: free', 1]);
+  });
+
+  it('knows one that another player has put in the place of one coming off', () => {
+    const tank = (side: HullSurface, job: string) => putTankIn(doc, { side, across: 3, long: 12, along: 0, took: noMaterials(), job });
+    tank('ridge', 'hub@1');
+    tank('floor', 'hub@1');
+    startTanksOff('hub', ['ridge', 'floor']);
+    tank('ridge', 'hub@2');
+    open();
+    expect([said('ridge'), said('floor')]).toEqual([
+      'Roof: a tank 3 m thick, 12 m long, for 2,400 units of fuel', 'Underside: its tank is coming off, 0% done',
+    ]);
+    tap('ridge');
+    expect(section.picked()).toMatchObject({ up: [], off: [{ side: 'ridge' }] });
+    press('tanks-take');
+    expect([tankBuilds().length, said('ridge')]).toEqual([2, 'Roof: its tank is coming off, 0% done']);
   });
 
   it('starts nothing that is refused, and says why', () => {

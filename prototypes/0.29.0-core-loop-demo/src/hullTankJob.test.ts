@@ -8,17 +8,17 @@ import * as Y from 'yjs';
 import { bindDoorLayoutDoc, defaultDoorLayoutRecords, readAllDoorLayout, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { setDoorRecords } from './doorLayout';
 import { bindDoorsDoc } from './doorsDoc';
-import { bindExteriorDoc, putTankIn, readHullTanks, tanksIn } from './exteriorDoc';
+import { bindExteriorDoc, readHullTanks, tanksIn } from './exteriorDoc';
 import { DEFAULT_DIMS, bindFloorPlan, roomPlanArrived, writeCupolaWall, writeRoomDims } from './floorPlanDoc';
 import { FURNITURE } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
 import { SURFACES, type HullSurface } from './hullSection';
-import { endTankJob, hullNow, startTanks, startTanksOff, tankHits, tankInWay, tanksToBe } from './hullTankJob';
+import { endTankJob, hullNow, startTanks, startTanksOff, tankHits, tankInWay, tanksStanding, tanksToBe } from './hullTankJob';
 import { addMaterialsTo, jobIdOf, noMaterials, type TankBuild, type TanksUp } from './moduleBuild';
 import {
   addMaterials, bindModuleBuildDoc, cancelModuleBuild, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tankBuilds,
-  tendModuleBuilds,
+  tanksInHand, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { endLengthJob, startLengthJob } from './moduleLengthDoc';
 import { buildSteps, tanksBill, tankSteps } from './moduleSize';
@@ -386,8 +386,44 @@ describe('two players at it before they hear of each other', () => {
     up(['ridge', 'floor'], FAT);
     for (const d of both(() => startTanksOff('hub', ['ridge', 'floor']), () => { off(['ridge']); up(['ridge'], THIN); })) {
       bind(d);
+      const job = tankBuilds()[0].record;
+      expect([sidesOf(tanksInHand(job)), tanksStanding()]).toEqual([['floor'], [{ side: 'ridge', ...THIN, along: 0 }]]);
+      // The new one can come off as well, by a job of its own.
+      expect(startTanksOff('hub', ['ridge'])).toBeNull();
+      expect([tankBuilds().map(({ record }) => sidesOf(tanksInHand(record))), tanksStanding()]).toEqual([[['floor'], ['ridge']], []]);
       expect(endTankJob('hub', worked())).toBeNull();
       expect(readHullTanks()).toMatchObject([{ side: 'ridge', ...THIN }]);
+    }
+  });
+
+  it('builds on the sides that are left where the other was quicker on one, for the materials of those', () => {
+    addMaterials(HAVE);
+    for (const d of both(() => startTanks('hub', ['ridge', 'floor'], FAT), () => up(['ridge'], THIN))) {
+      bind(d);
+      expect([sidesOf(tanksInHand(tankBuilds()[0].record)), tanksStanding()]).toEqual([['floor'], [{ side: 'ridge', ...THIN, along: 0 }]]);
+      expect(endTankJob('hub', worked())).toBeNull();
+      expect(readHullTanks()).toMatchObject([{ side: 'ridge', ...THIN }, { side: 'floor', ...FAT }]);
+      expect(addMaterialsTo(readRoomBuilds().stock, addMaterialsTo(tanksBill([THIN]), tanksBill([FAT])))).toEqual(HAVE);
+    }
+  });
+
+  it('has nothing left to build when the other was quicker everywhere', () => {
+    addMaterials(HAVE);
+    for (const d of both(() => startTanks('hub', ['ridge'], FAT), () => up(['ridge'], THIN))) {
+      bind(d);
+      tendModuleBuilds();
+      expect([tankBuilds(), readHullTanks()]).toMatchObject([[], [{ side: 'ridge', ...THIN }]]);
+      expect([...d.getMap('moduleBuild').keys()]).toEqual([expect.stringMatching(/^stock:/)]);
+    }
+  });
+
+  it('goes on taking off the others while the other builds in the place of one that is gone', () => {
+    addMaterials(HAVE);
+    up(['ridge', 'floor'], FAT);
+    for (const d of both(() => startTanksOff('hub', ['ridge', 'floor']), () => { off(['ridge']); startTanks('hub', ['ridge'], THIN); })) {
+      bind(d);
+      tendModuleBuilds();
+      expect(tankBuilds().map(({ record }) => [record.kind, sidesOf(tanksInHand(record))])).toEqual([['tanksOff', ['floor']], ['tanks', ['ridge']]]);
     }
   });
 
@@ -404,9 +440,9 @@ describe('two players at it before they hear of each other', () => {
   it('says why a tank that is built cannot stay', () => {
     startTanks('hub', ['ridge'], FAT);
     const job = worked();
-    putTankIn(doc, { side: 'ridge', ...THIN, along: 0, took: noMaterials(), job: 'hub@1' });
-    expect(endTankJob('hub', job)).toBe('roof: there is a fuel tank already');
-    expect(readHullTanks()).toMatchObject([THIN]);
+    writeWindowLayout({ id: 'w', surface: 'ridge', along: 0, across: 0, w: 2, h: 1, r: 0.2 });
+    expect(endTankJob('hub', job)).toMatch(/^roof: a window is in the way/);
+    expect([readHullTanks(), tankBuilds().length]).toEqual([[], 1]);
   });
 
   it('reads no tank that makes no sense', () => {

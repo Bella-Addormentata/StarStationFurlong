@@ -38,17 +38,17 @@
 import * as Y from 'yjs';
 import { doorsIn } from './doorLayoutDoc';
 import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
-import { dropTankIn, putTankIn, tanksIn } from './exteriorDoc';
+import { dropTankIn, putTankIn, tanksIn, type MountedTank } from './exteriorDoc';
 import { isRoomDims, placeNow, withMeasure } from './floorPlanDoc';
 import { SURFACES } from './hullSection';
-import { isHullTank } from './hullTank';
+import { isHullTank, type HullTank } from './hullTank';
 import { getPlayerId } from './identity';
 import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, atDoor, atEnd, billOf, byAge, eachKind, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, isTankBuild,
-  jobIdOf, laborJob, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, type DoorBuild, type HoldingBuild,
+  MAX_MATERIAL, addMaterialsTo, atDoor, atEnd, billOf, byAge, eachKind, inHandOf, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials,
+  isTankBuild, jobIdOf, laborJob, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, type DoorBuild, type HoldingBuild,
   type LengthBuild, type Materials, type ModuleBuild, type ModuleBuildRecord, type TankBuild, type TanksOff, type TanksUp,
 } from './moduleBuild';
 import { dealtOut, endWallsOf, lengthOf, lengthened } from './moduleSize';
@@ -192,23 +192,26 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
 }
 
 /** What only one job at a time can have: a door, a module at one, the room's
- *  own ends, and each side of its hull, which its length has to itself. */
-function placesOf(b: ModuleBuildRecord): string[] {
+ *  own ends, and each side of its hull, which its length has to itself. None
+ *  for one on tanks that has nothing left in hand. */
+function placesOf(b: ModuleBuildRecord, there: readonly MountedTank[]): string[] {
   if (atDoor(b)) return [`door:${b.doorId}`, `module:${b.roomId}`];
-  return onHull(b) ? b.tanks.map(({ side }) => `side:${side}`) : ['own', ...SURFACES.map((side) => `side:${side}`)];
+  return onHull(b) ? inHandOf(b, there).map(({ side }) => `side:${side}`) : ['own', ...SURFACES.map((side) => `side:${side}`)];
 }
 
 interface BuildIndex {
   /** The open jobs, oldest first, one to a place (placesOf). */
   builds: ModuleBuildRecord[];
   /** Stored jobs that are none: one that is finished already, a second one
-   *  two players started in the same place at once, or one on tanks to come
-   *  off that are all gone. */
+   *  two players started in the same place at once, or one on tanks that
+   *  another player's game has all put up, or taken off, first. */
   dead: ModuleBuildRecord[];
   /** The jobs that came to their end, by id. */
   finished: ReadonlySet<string>;
   /** The modules whose builds are off, by room id. */
   off: string[];
+  /** The fuel tanks on the module. */
+  tanks: MountedTank[];
   /** The materials in the room, the open jobs' own included. */
   stock: Materials;
   /** Each robot's labor on each open job, as last settled by any game. */
@@ -262,9 +265,8 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const taken = new Set<string>();
   for (const b of found.sort(byAge)) {
     const job = jobIdOf(b);
-    const places = placesOf(b);
-    const gone = b.kind === 'tanksOff' && !b.tanks.some((t) => tanks.some(({ side, job: by }) => side === t.side && by === t.job));
-    if (finished.has(job) || gone || places.some((p) => taken.has(p))) {
+    const places = placesOf(b, tanks);
+    if (finished.has(job) || places.length === 0 || places.some((p) => taken.has(p))) {
       dead.push(b);
       continue;
     }
@@ -289,7 +291,7 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const stock = noMaterials();
   for (const k of Object.keys(stock) as Array<keyof Materials>) stock[k] = Math.max(0, put[k] - used[k]);
   return {
-    builds, dead, finished, stock, partial, stale, labor: [...labor.values()],
+    builds, dead, finished, tanks, stock, partial, stale, labor: [...labor.values()],
     off: off.filter((id) => !finished.has(id) && !builds.some((b) => b.kind === 'new' && b.roomId === id)),
   };
 }
@@ -378,6 +380,11 @@ export function lengthBuild(now = Date.now()): ModuleBuild<LengthBuild> | null {
 /** The jobs on the tanks outside, oldest first. */
 export function tankBuilds(now = Date.now()): Array<ModuleBuild<TankBuild>> {
   return readRoomBuilds(now).builds.filter(isTankBuild);
+}
+
+/** The tanks that one of them has in hand as of now. */
+export function tanksInHand(b: TankBuild): readonly HullTank[] {
+  return inHandOf(b, tanksIn(ensureMap().doc!));
 }
 
 function openJobsIn(doc: Y.Doc): readonly ModuleBuildRecord[] {
@@ -603,8 +610,8 @@ export function startModuleBuild(build: NewBuild, now = Date.now()): string | nu
   let refusal: string | null = null;
   change(now, (map, index) => {
     const record: ModuleBuildRecord = { ...build, name: build.name.slice(0, MAX_NAME), startedAt: now };
-    const places = placesOf(record);
-    const other = index.builds.find((b) => placesOf(b).some((p) => places.includes(p)));
+    const places = placesOf(record, index.tanks);
+    const other = index.builds.find((b) => placesOf(b, index.tanks).some((p) => places.includes(p)));
     if (index.partial) refusal = "this room's building records can't all be read; it has too many";
     else if (other) refusal = heldText(other);
     else map.set(buildKey(jobIdOf(record)), onHull(record) ? withMeasure(map.doc!, record) : record);
@@ -637,7 +644,7 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
     const done: DoneJob = { job, used: billOf(b.steps), back: back ?? b.back ?? noMaterials() };
     if (b.kind === 'tanks') {
       const took = dealtOut(done.used, b.tanks.length);
-      b.tanks.forEach((tank, i) => putTankIn(map.doc!, { ...tank, took: took[i], job }));
+      for (const tank of inHandOf(b, index.tanks)) putTankIn(map.doc!, { ...tank, took: took[b.tanks.indexOf(tank)], job });
     } else if (b.kind === 'tanksOff') {
       for (const tank of b.tanks) dropTankIn(map.doc!, tank);
     } else if (atDoor(b)) {

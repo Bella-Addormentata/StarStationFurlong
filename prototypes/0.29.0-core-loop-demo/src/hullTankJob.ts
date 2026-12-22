@@ -20,7 +20,7 @@ import {
   type HullSpan, type HullTank, type TankSize,
 } from './hullTank';
 import { addMaterialsTo, jobIdOf, type TankBuild } from './moduleBuild';
-import { doorsBuilding, finishModuleBuild, startModuleBuild, tankBuilds } from './moduleBuildDoc';
+import { doorsBuilding, finishModuleBuild, startModuleBuild, tankBuilds, tanksInHand } from './moduleBuildDoc';
 import { tankSteps, tanksOffSteps } from './moduleSize';
 import { boxesOverlap } from './roomFit';
 import { atlasLayout, moduleOnDoor, type PlacedModule } from './stationAtlas';
@@ -34,13 +34,13 @@ const TUBE_HIGH = 3.65;
 
 /** The tanks on this module, and those the robots are putting there. */
 export function tanksToBe(): HullTank[] {
-  return [...readHullTanks(), ...tankBuilds().flatMap(({ record }) => (record.kind === 'tanks' ? record.tanks : []))];
+  return [...readHullTanks(), ...tankBuilds().flatMap(({ record }) => (record.kind === 'tanks' ? tanksInHand(record) : []))];
 }
 
 /** The tanks on this module that the robots leave be. What they are at has a
  *  drawing of its own (world.ts). */
 export function tanksStanding(): HullTank[] {
-  const leaving = tankBuilds().flatMap(({ record }) => (record.kind === 'tanksOff' ? record.tanks : [])).map(({ side }) => side);
+  const leaving = tankBuilds().flatMap(({ record }) => (record.kind === 'tanksOff' ? tanksInHand(record) : [])).map(({ side }) => side);
   return readHullTanks().filter(({ side }) => !leaving.includes(side)).map(({ side, across, long, along }) => ({ side, across, long, along }));
 }
 
@@ -153,7 +153,7 @@ export function endTankJob(roomId: string, job: TankBuild): string | null {
   if (job.kind === 'tanks') {
     const plan: HullPlan = { ...hullNow(), tanks: readHullTanks() };
     const hits = tankHits(roomId);
-    for (const tank of job.tanks) {
+    for (const tank of tanksInHand(job)) {
       const blocker = tankBlocker(plan, tank, hits);
       if (blocker) return `${SIDE_NAMES[tank.side]}: ${blocker}`;
     }
