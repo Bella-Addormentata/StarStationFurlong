@@ -402,7 +402,7 @@ fn parked_inputs(filed: &[Option<WriteCoins>]) -> Vec<Bytes32> {
 /// height (`spent`) and the lease's word (`words`) are read at its
 /// `coins.parked` (stage 4 design §4.4); `held` holds the batch's spends the
 /// lease still holds (round 12). A knock found by one coin and parked at
-/// another, a burner's first write, that died because its parked coin was
+/// another, a burner's write, that died because its parked coin was
 /// spent lost the dish coin to another claim, and is told so
 /// ([`WriteStanding::for_coins`]). `Err` when the hint could not be read:
 /// nothing is judged for it this tick.
@@ -884,10 +884,10 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
             // ── #231 P6b: the knocks WE sent — each pending one judged by the
             // chain's word (every tick while one is pending: the first boundary
             // is ten blocks after the confirmation): its own coin under the
-            // host's inbox hint confirms it; an input gone to another spend of
-            // ours, or unspent and dropped on the wallet lease's word, means
-            // the knock never landed and is forgotten (the next dial exhaustion
-            // knocks again). The input's spent flag alone proves nothing (#272
+            // host's inbox hint confirms it; an input gone to another spend, or
+            // unspent and dropped on the wallet lease's word, means the knock
+            // never landed: it is forgotten, and queued again while its era
+            // lasts (`knock_again`). The input's spent flag alone proves nothing (#272
             // review): a dropped knock's coin is the next write's input. The
             // lease is asked FIRST, the chain after, so a knock confirming in
             // between is seen by the lookups and never read as dropped. Each
@@ -909,13 +909,13 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
             // listing about its parked input, the hint lookup about its
             // parent (sent_knock_verdicts), as the entry filed them
             // (filed_coins): one coin for a knock the SSF wallet pays for,
-            // while a burner's first knock files its gift g and its dish
-            // coin F.
+            // while a burner's knock files its gift g and its dish coin F.
             let pending = hub.knocks.lock().unwrap().unsettled_sent(knock_peak);
             if !pending.is_empty() {
                 let filed = filed_coins(&pending);
                 let lane = &agreed;
                 let lease = move |coins: Vec<Bytes32>, spends: Vec<u64>| async move { lease_standing(lane, &coins, &spends).await };
+                let mut lost: Vec<(&SentKnock, &'static str)> = Vec::new();
                 match sent_knock_verdicts(&agreed, &pending, &filed, lease).await {
                     Ok(verdicts) => {
                         let mut book = hub.knocks.lock().unwrap();
@@ -945,8 +945,8 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
                                     }
                                 }
                                 WriteStanding::Dead(why) => {
-                                    println!("⛓️ ChiaHub knock: our knock never landed — {why}; forgotten, the next dial exhaustion knocks again");
                                     changed |= book.drop_sent(&coin_hex, &hint_hex);
+                                    lost.extend(pending.iter().filter(|k| k.coin_id == coin_hex && k.hint == hint_hex).map(|k| (k, why)));
                                 }
                                 WriteStanding::Pending if gone => {
                                     // Confirmed last tick, under no block now by a
@@ -966,6 +966,17 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
                         }
                     }
                     Err(e) => eprintln!("⛓️ ChiaHub knock: could not read our knocks' confirmation: {e:#}"),
+                }
+                // The knock arm asks again whether the room still takes
+                // knocks, whether we are linked by now and whether LIST ME is
+                // on; without a publisher nothing would read the queue.
+                for (knock, why) in lost {
+                    let keys = hub.peers.lock().unwrap().card_keys_of(&knock.host);
+                    let again = hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed)
+                        && crate::chia_knock::knock_again(knock, knock_peak, keys)
+                            .is_some_and(|req| crate::chia_knock::enqueue(&mut hub.knock_queue.lock().unwrap(), req));
+                    let next = if again { "knocking again" } else { "forgotten, the next dial exhaustion knocks again" };
+                    println!("⛓️ ChiaHub knock: our knock on {} for room {} never landed — {why}; {next}", short(&knock.host), knock.room);
                 }
             }
             // ── #231 P6b: the knocks READ, until settled (#272 review round
@@ -2077,8 +2088,8 @@ mod tests {
     }
 
     /// Stage 4 design §4.4, the batch itself: for knocks whose parent and
-    /// parked input differ, as a burner's first knock files them (its gift g
-    /// and its dish coin F), the batch is fed by the coins each entry filed
+    /// parked input differ, as a burner's knock files them (its gift g and
+    /// its dish coin F), the batch is fed by the coins each entry filed
     /// ([`filed_coins`]). The lease is asked first, before any listing, and
     /// with the names listing in one call about the parked inputs, in book
     /// order; each hint is asked about its entry's parent. So a parked input

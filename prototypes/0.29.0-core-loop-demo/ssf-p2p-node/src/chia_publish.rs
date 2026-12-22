@@ -7,15 +7,15 @@
 //! Two keys, two roles (this is the whole design):
 //!   - the IROH secret key SIGNS the record (identity + authorship — a
 //!     resolver dials the `node_id` inside it), via the shipped `chia_lane` crypto;
-//!   - a CHIA BLS secret key PAYS for the publish (spends one of its coins
-//!     back to itself, carrying the sealed record as memos). It is a burner
-//!     key of the record's own, which the lobby dish funds with one mojo
-//!     (`claim_write`), and never the SSF wallet's key (stage 4 design §13
-//!     row 12).
+//!   - a CHIA BLS secret key signs the spend that carries the sealed record
+//!     as memos. It is a burner key of the record's own, which the lobby dish
+//!     gives one mojo in the same bundle (`claim_write`), and never the SSF
+//!     wallet's key (stage 4 design §13 row 12).
 //!
-//! The mojo returns to the key that paid (spend-to-self at fee 0), so nothing
-//! leaves. Every SDK call was checked against the crates' own source (audit
-//! surfaces B/C/D).
+//! The lobby dish pays the farmers, for every write alike: since December 2026
+//! they leave out of their blocks what pays under 4 mojos for each unit of
+//! its cost. The mojo stays with the burner key. Every SDK call was checked
+//! against the crates' own source (audit surfaces B/C/D).
 //! Behind the `chia-publish` feature; runtime-gated by the SSF wallet switch at the
 //! caller (chia_wallet_switch.rs: the Bank's TURN ON, or `SSF_CHIA_LANE=1`).
 //!
@@ -46,10 +46,10 @@ use crate::chia_resolve::{LeaseWord, WriteCoins};
 use crate::chia_lane::{self, AddrEntry, BeaconV2, KnockV2, PresenceV2, ERA_BLOCKS, ERA_SECS, KIND_KNOCK, KIND_PRESENCE};
 use crate::chia_rooms::ChiaRoomCap;
 
-/// Fee (mojos) for a publish. 0 confirms when the mempool is quiet (the usual
-/// testnet state); the spend-to-self recreates the coin at `amount − fee`, so at
-/// fee 0 the principal is fully preserved. Bump under sustained congestion.
-const PUBLISH_FEE: u64 = 0;
+/// What a spend of [`build_publish_bundle`]'s pays the farmers: as much as
+/// one the lobby dish pays for, which costs them more
+/// (`chia_faucet::FEE_MOJOS`).
+const PUBLISH_FEE: u64 = crate::chia_faucet::FEE_MOJOS;
 
 /// The standard puzzle hash our coins are locked to (from the synthetic key).
 pub fn our_puzzle_hash(chia_sk: &SecretKey) -> Bytes32 {
@@ -87,13 +87,14 @@ pub const MAX_RECONCILE_PAGES: usize = 8;
 /// them parked for the reconciliation below to settle.
 ///
 /// A parked coin is released by what the chain and the mempool say, not by a
-/// timer (#245 review, round 7: a zero-fee spend can wait in the mempool for
-/// longer than any fixed window). [`WalletLease::reconcile`], run by every
+/// timer (#245 review, round 7: a spend can wait in the mempool for longer
+/// than any fixed window). [`WalletLease::reconcile`], run by every
 /// writer under the lease before it selects and by the dish's status read,
 /// releases a coin whose spend CONFIRMED (the chain lists it spent: it is
-/// gone) or was DROPPED (still unspent on chain and no longer in the mempool:
-/// it is free again), and keeps one whose spend still waits in the mempool,
-/// however long that takes. A coin the listing does not mention at all is
+/// gone) or was DROPPED (still unspent on chain, and no longer in the mempool
+/// or past the block its bundle ends at, [`ran_out`]: it is free again), and
+/// keeps one whose spend still waits in the mempool, however long that
+/// takes. A coin the listing does not mention at all is
 /// released only when that listing is complete AND judged at a height the
 /// coin was already seen confirmed at (#271 review, round 17): two peers
 /// still syncing, standing below the coin's creation, know nothing of it,
@@ -120,7 +121,7 @@ pub const MAX_RECONCILE_PAGES: usize = 8;
 /// The parking OUTLIVES the process (#245 review, round 17): every change is
 /// written to `wallet_lease.json` beside the wallet's identity, and the next run
 /// takes it back before any writer selects a coin ([`WalletLease::restore`]).
-/// A zero-fee spend can sit in the mempool across a restart while the chain
+/// A spend can sit in the mempool across a restart while the chain
 /// still lists its inputs unspent and the wallet empty; a lease that started
 /// empty would let a writer reselect those inputs, or a second TAKE draw
 /// another mojo while the first claim is still live. Restored spends are
@@ -242,10 +243,11 @@ type ListMeAsk = Box<dyn Fn() -> bool + Send + Sync>;
 /// LIST ME is back on.
 ///
 /// The cost, taken knowingly: a write the mempools dropped, whose LIST ME
-/// was then turned off, stays parked until the chain settles it or LIST ME
-/// is turned on again, since only the peers can say it is dead and asking
-/// them sends it. Its payer writes nothing meanwhile, which for a listing's
-/// key or a knock's is what off means.
+/// was then turned off, stays parked until the chain settles it, its bundle
+/// runs out ([`ran_out`]) or LIST ME is turned on again, since before its end
+/// only the peers can say it is dead and asking them sends it. Its payer
+/// writes nothing meanwhile, which for a listing's key or a knock's is what
+/// off means.
 ///
 /// A spend an older build parked carries no word of which it was: that
 /// build kept no marks, and on a test network it wrote the listing and the
@@ -265,10 +267,10 @@ pub enum Resend {
 
 /// Coins the lease remembers its own spends consumed at most
 /// ([`WalletLease`]'s `own`); past it the oldest is forgotten. The records
-/// take every burner's coins, not the listing's alone: in an era, at most
-/// [`MAX_NODE_WRITES_PER_ERA`] listing writes, one coin for each gift the
-/// fuse allows (`claim_write::MAX_GIFTS_PER_ERA`: every knock, and each
-/// first write built again after a lost race), a beacon, and the coins
+/// take every burner's coins, not the listing's alone: in an era, one coin
+/// for each gift the fuse allows (`claim_write::MAX_GIFTS_PER_ERA`: one a
+/// write, whoever writes, though one built again after it ran out or lost its
+/// dish coin adds another), and the coins
 /// adopted at a look ([`WalletLease::foreign_spends`]), which only another
 /// copy's spends add to. They are asked about the listing key of the era
 /// being written and about the listing mark still judged, this era's or
@@ -280,10 +282,11 @@ pub const MAX_OWN_SPENDS: usize = 256;
 /// The lease's records of its own spends (stage 4 design §10, "the new
 /// verdict tells ours from foreign by the lease's records"): every coin a
 /// spend it parked consumed at its payer's own address, for a payer that is
-/// not the money address's. Those are a burner's coins: the gift g of a
-/// first write and the coin a rewrite spends back to its key, not the dish
-/// coin a first write claims, which sits at the dish's address and is
-/// anyone's to claim. A coin spent at the listing's key that these records
+/// not the money address's. Those are a burner's coins: the gift g each
+/// write spends (and, of a version up to v0.56.0, the coin a rewrite spent
+/// back to its key), not the dish coin the write claims, which sits at the
+/// dish's address and is anyone's to claim. A coin spent at the listing's
+/// key that these records
 /// do not hold was spent by another holder of the key: another copy of this
 /// station, from a cloned folder or the same words.
 ///
@@ -394,8 +397,8 @@ struct Settling {
 /// key's coins are locked to ([`our_puzzle_hash`]). It is the key whose next
 /// write must wait for this spend, not the address of an input: a TAKE's
 /// input is the dish's coin and its payer the money address it pays into
-/// (`chia_faucet`'s claim), and a burner's first write spends a dish coin
-/// and the gift g with the burner as its payer ([`Payer::of_burner`]).
+/// (`chia_faucet`'s claim), and a burner's write spends a dish coin and the
+/// gift g with the burner as its payer ([`Payer::of_burner`]).
 ///
 /// Outside this module a `Payer` comes from a key alone ([`Payer::of`] for
 /// a wallet key, [`Payer::of_burner`] for a burner's):
@@ -465,8 +468,8 @@ impl HeldWrite {
     /// coin carrying the hint and a record. Its parent is the coin whose spend
     /// makes that coin, which the coin names; its parked input is the first
     /// coin the bundle spends that the lease holds for it: the same coin for
-    /// a write from one coin, the dish coin F for a burner's first write,
-    /// whose parent is the gift g (§4.1).
+    /// a write from one coin, the dish coin F for a burner's write, whose
+    /// parent is the gift g (§4.1).
     fn of(spend: u64, inputs: &[Bytes32], bundle: &SpendBundle, payer: Option<Payer>, spent_at: Option<u32>, hint: Bytes32) -> Option<HeldWrite> {
         let (parent, record) = bundle.coin_spends.iter().find_map(|cs| {
             let run = crate::chia_chain::PuzzleAndSolution { puzzle_reveal: cs.puzzle_reveal.clone(), solution: cs.solution.clone() };
@@ -764,12 +767,10 @@ pub static WALLET_LEASE: std::sync::LazyLock<WalletLease> = std::sync::LazyLock:
 /// browser's GIVING… pending and words the note): the spends the wallet's
 /// payer `money` pays for ([`WalletLease::outgoing_pending_for`], stage 4
 /// design §4.4), a spend with no payer recorded among them. What decides is
-/// the payer, not the input: the listing's spends from P(e) (its first
-/// write's lobby dish coin, its rewrites' own coin), each knock's from its
-/// own key K(h) (the lobby dish coin its one write claims, or a lone coin at
-/// K(h) it writes from), and the beacon's from B are not the wallet's, and a
-/// GIVE spends the wallet's own free coins, picked under the lease, so
-/// giving never waits on them.
+/// the payer, not the input: the listing's spends from P(e), each knock's
+/// from its own key K(h) and the beacon's from B, of a lobby dish coin each,
+/// are not the wallet's, and a GIVE spends the wallet's own free coins,
+/// picked under the lease, so giving never waits on them.
 pub fn wallet_spending(lease: &WalletLease, money: Payer) -> bool {
     lease.outgoing_pending_for(money)
 }
@@ -972,8 +973,8 @@ impl WalletLease {
     /// A coin some pushed spend consumed, as far as the chain and the mempool
     /// have told us (see [`WalletLease::reconcile`]): skip it when selecting.
     /// Only a verdict clears it, never the clock (#245 review, round 10): a
-    /// zero-fee spend can wait in the mempool for hours, so an eviction on
-    /// elapsed time would free a coin whose spend is still live — the very
+    /// spend can wait in the mempool for hours, so an eviction on elapsed
+    /// time would free a coin whose spend is still live — the very
     /// double-spend, or second gift, the lease exists to prevent. A chain
     /// that cannot be asked keeps the coin parked, fail closed; a chain that
     /// is down can take no spend either, so nothing is lost meanwhile.
@@ -1098,8 +1099,8 @@ impl WalletLease {
     /// parking) is the money address's, the one [`WalletLease::restore`]
     /// named; until a restore names it, such a spend counts for every payer,
     /// fail closed, as the global check counts it. A SETTLING spend counts no
-    /// more than it does there: its coins are spent in a block and the payer's
-    /// next coin is the one it created; a reorganization that drops the block
+    /// more than it does there: its coins are spent in a block, and the payer's
+    /// next write spends none of them; a reorganization that drops the block
     /// parks it again, and then it counts.
     ///
     /// The faucet coin a claim spent (the `incoming` marker) is left out, as
@@ -1126,7 +1127,8 @@ impl WalletLease {
     ///
     /// The claim-and-write's writer asks it of the burner it writes for
     /// (`claim_write::burner_write_with`, design §13 row 9): before any
-    /// write, and through [`WalletLease::holds_for`] before a gift. The
+    /// write, and through [`WalletLease::holds_for`] while the chain shows no
+    /// coin of a write of that burner's that landed. The
     /// listing's writer from P(e) (row 10, [`publish_node_presence_with`])
     /// is that writer, and asks it of P(e) so, and of the SSF wallet's payer
     /// as well before P(e)'s first write (`claim_write::BurnerWait::MoneyInFlight`).
@@ -1138,8 +1140,8 @@ impl WalletLease {
     /// for from B's funded coin holds this one's. Its second guard is the
     /// burner's own puzzle hash, which no payer record can lose: a saved
     /// bundle that spends a coin there ([`WalletLease::parks_spend_at`],
-    /// [`WalletLease::holds_spend_at`]), and a 1-mojo coin there that the
-    /// lease holds. A stale marker is kept off a burner's parking, since
+    /// [`WalletLease::holds_spend_at`]). A stale marker is kept off a
+    /// burner's parking, since
     /// `incoming_pending` reads the marker's coin alone and would read a
     /// burner's parking of it as a gift still landing: that writer never
     /// lets a burner claim the marker's coin
@@ -1163,8 +1165,8 @@ impl WalletLease {
     /// [`WalletLease::outgoing_pending_for`]. A settling spend counts when
     /// its payer is `payer`, and one with no payer recorded counts as a
     /// parked one does there: the money address's, or every payer's until a
-    /// restore names it. A rewrite waits on parked spends alone, since a
-    /// settling write's coin is the one it writes from next; a gift waits on
+    /// restore names it. A key that has had a write land, and so holds a coin
+    /// of 1 mojo, waits on parked spends alone; one that has not waits on
     /// settling ones too. If a stranger's claim of the dish coin lands where
     /// ours would have, the lease reads our bundle's input as spent and keeps
     /// the bundle settling, while the burner holds no coin. That bundle is
@@ -1181,8 +1183,8 @@ impl WalletLease {
 
     /// Does a parked spend's saved bundle spend a coin at `puzzle_hash`? A
     /// burner's every bundle spends exactly one coin at the burner's puzzle
-    /// hash (R1, stage 4 design §4.2): g for a first write, the burner's own
-    /// coin for a rewrite. So this recognises a burner's write in flight by
+    /// hash (R1, stage 4 design §4.2), the gift g it claims. So this
+    /// recognises a burner's write in flight by
     /// the bundle itself, whatever payer was filed for it or lost since
     /// ([`WalletLease::outgoing_pending_for`] names the ways one is lost),
     /// and the burner writer waits on it as on its payer's parked spends. A
@@ -1202,6 +1204,16 @@ impl WalletLease {
     /// always keeps its bundle, so none is missed.
     pub fn holds_spend_at(&self, puzzle_hash: Bytes32) -> bool {
         self.parks_spend_at(puzzle_hash) || self.settling.lock().unwrap().values().any(|s| spends_at(&s.bundle, puzzle_hash))
+    }
+
+    /// Does a bundle the lease holds, parked or settling, spend `coin`? What
+    /// the gift fuse asks before it takes a gift for lost
+    /// (`claim_write::GiftFuse`): the bundle that would make that coin spends
+    /// it as well, so while the lease holds the bundle the chain has not
+    /// judged it.
+    pub(crate) fn holds_spend_of(&self, coin: &Bytes32) -> bool {
+        let spends = |bundle: &SpendBundle| bundle.coin_spends.iter().any(|cs| cs.coin.coin_id() == *coin);
+        self.bundles.lock().unwrap().values().any(|p| spends(&p.bundle)) || self.settling.lock().unwrap().values().any(|s| spends(&s.bundle))
     }
 
     /// What the lease holds of the spends OTHER payers paid for, as T4 asks
@@ -1559,6 +1571,14 @@ impl WalletLease {
     /// relies on the numbers being distinct). Every payer a bundle or a
     /// settling spend names is well formed too (stage 4 design §4.4), parsed
     /// in the same check; one that names none is the money address's.
+    ///
+    /// A parked spend whose saved bundle pays no fee is let go here. Every
+    /// spend up to v0.56.0 was one, and Chia's farmers have left them out of
+    /// their blocks since December 2026, while a mempool with room still
+    /// takes them: the peers would call such a spend live for ever, and its
+    /// coin, and the key that paid for it, would wait on it as long. Its
+    /// coins read as dropped ([`LeaseWord::Dropped`]), so a write it carried
+    /// is made again with a fee. One that is settling landed, and stays.
     fn load(&self, file: &LeaseFile, now: Instant) -> Result<(usize, usize), String> {
         if file.v != 1 {
             return Err(format!("version {} this node does not read (it writes version 1)", file.v));
@@ -1654,6 +1674,19 @@ impl WalletLease {
                     own.note(coin, false);
                 }
             }
+        }
+        let unpaid: HashSet<u64> =
+            bundles.iter().filter(|(_, pushed)| crate::chia_resolve::bundle_fee(&pushed.bundle.coin_spends) == Some(0)).map(|(spend, _)| *spend).collect();
+        if !unpaid.is_empty() {
+            println!(
+                "⛓️ wallet lease: {} spend(s) an older version sent paid no fee, which Chia's farmers no longer take: let go, and their coins are free again",
+                unpaid.len()
+            );
+            let words: Vec<(Bytes32, LeaseWord)> =
+                parked.iter().filter(|(_, spend, _)| unpaid.contains(spend)).map(|(id, ..)| (*id, LeaseWord::Dropped)).collect();
+            self.remember(&words);
+            parked.retain(|(_, spend, _)| !unpaid.contains(spend));
+            bundles.retain(|(spend, _)| !unpaid.contains(spend));
         }
         {
             let mut pending = self.pending.lock().unwrap();
@@ -1902,9 +1935,8 @@ impl WalletLease {
     /// does send off a test network (§13 row 10), and it is asked about as
     /// on a test network. Left out, a burner's bundle that the mempools
     /// dropped would keep its input parked until another spend took that
-    /// coin, and a rewrite's input is the key's own coin, which no one else
-    /// can spend: the key would wait on its own spend at every later write
-    /// ([`claim_write::BurnerWait::Held`]) and never write again. A lease
+    /// coin or the bundle ran out ([`ran_out`]), and its key would wait on it
+    /// at every later write ([`claim_write::BurnerWait::Held`]). A lease
     /// not told its wallet's payer cannot tell the two kinds apart, and
     /// asks about none.
     ///
@@ -1970,24 +2002,38 @@ impl WalletLease {
         let mut spent_on_chain: HashMap<Bytes32, bool> = records.iter().map(|r| (r.coin.coin_id(), r.spent)).collect();
         let mut spent_heights: HashMap<Bytes32, u32> =
             records.iter().filter(|r| r.spent).map(|r| (r.coin.coin_id(), r.spent_block_index)).collect();
-        // One liveness question per spend the chain still lists unspent in
-        // full (see `mempool_probes`): its bundle goes to the peers again, and
-        // their acks say whether it is live (in a mempool, or taken back) or
-        // dead (refused everywhere, so it will never land).
+        // The height the listing was judged at for a coin it NAMES (its spent
+        // flag stands as of it, cut short or not), and for one it leaves out
+        // (which says nothing unless the listing ran to its end).
+        let judged = if undated { None } else { judged_at };
+        let judged_complete = if complete { judged } else { None };
+        // A spend past its end is dead by the chain's height alone
+        // ([`ran_out`]), whoever pays for it and whatever LIST ME says: the
+        // peers are not asked, since one that saw the bundle before may
+        // answer so whatever became of it.
+        let mut in_mempool: HashMap<u64, Option<bool>> =
+            due.iter().filter(|d| ran_out(d, &spent_on_chain, judged)).map(|d| (d.spend, Some(false))).collect();
+        // One liveness question per other spend the chain still lists unspent
+        // in full (see `mempool_probes`): its bundle goes to the peers again,
+        // and their acks say whether it is live (in a mempool, or taken back)
+        // or dead (refused everywhere, so it will never land).
         //
         // 🛑 Off a test network the SSF wallet's saved bundles never go out
         // again, and a burner's do ([`WalletLease::asks_the_peers`]): the
         // spends left out stay parked until the chain lists a coin of
-        // theirs spent or gone, as any spend the peers are not asked about.
-        let mut in_mempool: HashMap<u64, Option<bool>> = HashMap::new();
+        // theirs spent or gone, or they run out, as any spend the peers are
+        // not asked about.
         let after = self.probe_cursor.load(std::sync::atomic::Ordering::Relaxed);
         //
         // 📖 And no bundle of LIST ME's goes out again while LIST ME is off
         // ([`Resend::WhileListed`]), on any network: its spend stays parked
         // the same way.
         let list_me_on = self.list_me_on();
-        let asked: Vec<DueSpend> =
-            due.iter().filter(|d| self.asks_the_peers(net, d.payer) && self.sends_again(d.spend, list_me_on)).cloned().collect();
+        let asked: Vec<DueSpend> = due
+            .iter()
+            .filter(|d| !in_mempool.contains_key(&d.spend) && self.asks_the_peers(net, d.payer) && self.sends_again(d.spend, list_me_on))
+            .cloned()
+            .collect();
         let probes = mempool_probes(&asked, &spent_on_chain, after);
         if let Some((last, _)) = probes.last() {
             self.probe_cursor.store(*last, std::sync::atomic::Ordering::Relaxed);
@@ -2002,8 +2048,8 @@ impl WalletLease {
             };
             in_mempool.insert(spend, live);
         }
-        // A spend the peers call dead is not let go on their word alone: the
-        // chain is read once more first ([`second_word`]). A block that took
+        // A spend called dead is not let go on that word alone: the chain is
+        // read once more first ([`second_word`]). A block that took
         // the spend after the listing above was read makes every peer refuse
         // its bundle as a double spend, which reads as dead though the spend
         // landed, and released so it would keep no settling record: T4 would
@@ -2023,11 +2069,6 @@ impl WalletLease {
             };
             second_word(&due, again.as_ref(), &mut in_mempool, &mut spent_on_chain, &mut spent_heights);
         }
-        // The height the listing was judged at for a coin it NAMES (its spent
-        // flag stands as of it, cut short or not), and for one it leaves out
-        // (which says nothing unless the listing ran to its end).
-        let judged = if undated { None } else { judged_at };
-        let judged_complete = if complete { judged } else { None };
         let released = settle(&due, &spent_on_chain, &in_mempool, judged_complete);
         let mut words = release_words(&due, &released, &spent_on_chain, &in_mempool);
         // Round 10: a spend released as SPENT keeps its bundle SETTLING, under
@@ -2234,8 +2275,10 @@ pub async fn push_parked_as<I: Into<ParkedInput>>(
 /// How a push through [`push_parked`] failed, and what it left behind.
 #[derive(Debug)]
 pub enum PushError {
-    /// The chain source refused the spend (its reason inside): it holds
-    /// nothing of the spend, and the inputs were handed back. Nothing was
+    /// The chain source refused the spend (its reason inside; the text gives
+    /// it without the peers' addresses, or says that the chain is busy or
+    /// slow, [`refusal_names`], [`refusal_waits`]): it holds nothing of the
+    /// spend, and the inputs were handed back. Nothing was
     /// spent, so the action can be refused outright and tried again.
     Rejected(String),
     /// The chain source did not answer (a timeout, a dropped connection): the bundle
@@ -2253,7 +2296,10 @@ pub enum PushError {
 impl std::fmt::Display for PushError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Rejected(reason) => write!(f, "push_tx rejected: {reason}"),
+            Self::Rejected(reason) => match refusal_waits(reason) {
+                Some(wait) => f.write_str(wait.words()),
+                None => write!(f, "push_tx rejected: {}", refusal_names(reason)),
+            },
             Self::Unanswered(e) => write!(
                 f,
                 "push_tx unanswered: {e:#} (the coins it spends stay parked until the chain or the mempool settles them)"
@@ -2293,6 +2339,23 @@ impl std::fmt::Display for LeaseError {
 
 impl std::error::Error for LeaseError {}
 
+/// How far past its end a spend must be before the lease lets it go. A
+/// block can hold a bundle while the transaction block before it is below the
+/// bundle's end ([`crate::chia_resolve::bundle_ends`]), and a listing is
+/// judged at a height that is not always a transaction block's: one comes
+/// about every third block, and a gap of ten is all but unheard of.
+pub const RUN_OUT_MARGIN: u32 = 10;
+
+/// Whether a due spend has run out: the chain still lists every input of it
+/// unspent, on a listing `judged` [`RUN_OUT_MARGIN`] blocks past the end its
+/// bundle names. No block can hold it any more, and every mempool has let it
+/// go, so its coins are free. A spend that names no end never runs out.
+fn ran_out(d: &DueSpend, spent_on_chain: &HashMap<Bytes32, bool>, judged: Option<u32>) -> bool {
+    let (Some(judged), Some(bundle)) = (judged, &d.bundle) else { return false };
+    let unspent = !d.coins.is_empty() && d.coins.iter().all(|c| spent_on_chain.get(&c.coin_id) == Some(&false));
+    unspent && crate::chia_resolve::bundle_ends(&bundle.coin_spends).is_some_and(|ends| judged >= ends.saturating_add(RUN_OUT_MARGIN))
+}
+
 /// How many spends one reconciliation asks the peers about (one re-push
 /// each); the rest wait for the next pass. Spends in flight are one per writer
 /// action, so the bound is rarely reached, and it keeps a pass under the lease
@@ -2331,10 +2394,11 @@ pub fn mempool_probes(
         .collect()
 }
 
-/// The chain's second word on the spends the peers called dead
-/// (`in_mempool` holds `Some(false)` for each), before any is released on
-/// their word: `again` is a second listing of those spends' inputs, read
-/// after the peers answered (each coin it names, with the height it was
+/// The chain's second word on the spends the peers called dead or that ran
+/// out ([`ran_out`]; `in_mempool` holds `Some(false)` for each), before any
+/// is released on that word: `again` is a second listing of those spends'
+/// inputs, read after the peers answered (each coin it names, with the
+/// height it was
 /// spent at, or none for one unspent; `None`: it could not be read).
 ///
 /// The first listing named every input of such a spend unspent. A block
@@ -2385,8 +2449,9 @@ pub fn second_word(
 /// below that height (two peers still syncing know nothing of a coin created
 /// above their view, while its spend may be live on the chain ahead of them,
 /// #271 review, round 17); or when the input's height is unknown (parked by
-/// an older node). Every input UNSPENT → the peers decide: the spend is dead
-/// (`Some(false)`) → released; live, or not asked (`None`) → stays parked.
+/// an older node). Every input UNSPENT → the peers decide, or the end its
+/// bundle names ([`ran_out`]): the spend is dead (`Some(false)`) → released;
+/// live, or not asked (`None`) → stays parked.
 pub fn settle(
     due: &[DueSpend],
     spent_on_chain: &HashMap<Bytes32, bool>,
@@ -2412,7 +2477,8 @@ pub fn settle(
 
 /// Why each coin of the spends [`settle`] released goes: SPENT when the chain
 /// listed an input of its spend spent, DROPPED when every input was unspent and
-/// the peers refused the bundle. A spend released on the listing's silence
+/// the peers refused the bundle or it ran out. A spend released on the
+/// listing's silence
 /// alone (its coins absent at a height they were known at) gets no word — such
 /// a coin reads as unknown, which kills nothing (#231 P6b, #272 review round 2).
 pub fn release_words(
@@ -2550,9 +2616,10 @@ pub fn refuse_money_memo(net: crate::chia_network::ChiaNet) -> Result<(), MoneyM
     Err(MoneyMemoRefused(why))
 }
 
-/// Build the SIGNED SpendBundle: spend `coin` back to our own puzzle hash at
-/// `amount − fee`, carrying MEMOS = `( hint ciphertext )` (a proper 2-element
-/// CLVM list). Signed for `net` with the synthetic BLS key. The builder of
+/// Build the SIGNED SpendBundle: spend `coin` back to our own puzzle hash
+/// less [`PUBLISH_FEE`], carrying MEMOS = `( hint ciphertext )` (a proper
+/// 2-element CLVM list). `Err` for a coin that fee would leave nothing of.
+/// Signed for `net` with the synthetic BLS key. The builder of
 /// every memo spend the SSF wallet's key pays for, so off a test network it
 /// refuses ([`refuse_money_memo`]) before it signs anything. Since stage 4
 /// PR 12 no Phone Book write is built here: what is left is a test
@@ -2572,10 +2639,9 @@ pub fn build_publish_bundle(
     let synthetic_pk: PublicKey = synthetic_sk.public_key();
     let our_ph: Bytes32 = StandardArgs::curry_tree_hash(synthetic_pk).into();
 
-    if coin.amount < PUBLISH_FEE {
-        return Err(anyhow!("coin amount {} < fee {}", coin.amount, PUBLISH_FEE));
+    if coin.amount <= PUBLISH_FEE {
+        return Err(anyhow!("a coin of {} mojos cannot pay the fee of {PUBLISH_FEE}", coin.amount));
     }
-    let out_amount = coin.amount - PUBLISH_FEE;
 
     let mut ctx = SpendContext::new();
     // MEMOS value = ( hint . ( ciphertext . () ) ) == proper list [hint, ciphertext].
@@ -2583,7 +2649,7 @@ pub fn build_publish_bundle(
     let memos = ctx
         .memos(&(hint, (ciphertext, ())))
         .map_err(|e| anyhow!("alloc memos: {e:?}"))?;
-    let conditions = Conditions::new().create_coin(our_ph, out_amount, memos);
+    let conditions = Conditions::new().create_coin(our_ph, coin.amount - PUBLISH_FEE, memos).reserve_fee(PUBLISH_FEE);
     StandardLayer::new(synthetic_pk)
         .spend(&mut ctx, coin, conditions)
         .map_err(|e| anyhow!("standard-layer spend: {e:?}"))?;
@@ -2601,7 +2667,8 @@ pub fn build_publish_bundle(
 /// own verdict, and have it written again and again. No writer of this build
 /// calls it: the listing, the knocks and the beacon are written from burner
 /// keys, whose builder is `claim_write`'s. It serves the tests, which write
-/// with it what an older build's SSF wallet wrote.
+/// with it what an older build's SSF wallet wrote (with a fee, which that
+/// one's did not pay).
 #[cfg(test)]
 pub fn memo_bundle(net: crate::chia_network::ChiaNet, chia_sk: &SecretKey, coin: Coin, hint: Bytes32, body: Vec<u8>) -> Result<(SpendBundle, Bytes32)> {
     let memo = crate::chia_resolve::memo_digest(&body);
@@ -2687,7 +2754,7 @@ pub const ADDR_CHANGE_DEBOUNCE_SECS: u64 = 10 * 60;
 pub const ERA_GUARD_BLOCKS: u32 = 8 + crate::chia_peer_lane::MAX_PEAK_LAG;
 /// A write the watcher has not seen confirmed on chain after this long is
 /// tried again: the peers' acceptance puts a spend in the mempool, and a
-/// zero-fee spend can still be dropped from it. The wallet lease keeps a
+/// spend can still be dropped from it. The wallet lease keeps a
 /// retry from touching a coin whose spend is still pending, and the
 /// listing's writer spends no OTHER coin of its key beside a pending one
 /// either: while a spend of the listing key's is in flight or settling, the
@@ -2773,12 +2840,13 @@ pub struct NodePublishMark {
     pub chain_seen: bool,
     /// The parent of the record's own coin, hex: the coin whose spend made the
     /// coin carrying the record under the hint, which is how the write is
-    /// found again ([`crate::chia_resolve::child_under_hint`]). For a write
-    /// the SSF wallet pays for, and for a burner's rewrite, it is also the
-    /// input the spend consumed; for a burner's first write it is the gift g,
-    /// and `parked` names the dish coin F the spend consumed (stage 4 design
-    /// §4.1, §4.4). Empty in a mark an older node wrote: nothing to judge,
-    /// the watcher's read alone confirms.
+    /// found again ([`crate::chia_resolve::child_under_hint`]). It is the
+    /// gift g, and `parked` names the dish coin F the spend consumed (stage 4
+    /// design §4.1, §4.4). In a mark an older version saved it can also be the
+    /// input the spend consumed: of a write the SSF wallet paid for, and of a
+    /// burner's rewrite up to v0.56.0, which spent the burner's own coin.
+    /// Empty in a mark an older node still wrote: nothing to judge, the
+    /// watcher's read alone confirms.
     #[serde(default)]
     pub coin_id: String,
     /// The digest of the memo the write carried, hex
@@ -2817,10 +2885,10 @@ pub struct NodePublishMark {
     pub node_id: Option<String>,
     /// The on-chain input the wallet lease parked for the write's spend, hex,
     /// which the input's spent height and the lease's word are read at
-    /// ([`WriteCoins::filed`]): the dish coin F for a burner's first write,
-    /// whose `coin_id` is the gift g, and the same coin as `coin_id` for every
-    /// other write (stage 4 design §4.1, §4.4). Empty in a mark an older node
-    /// wrote, whose one coin is both.
+    /// ([`WriteCoins::filed`]): the dish coin F, where `coin_id` is the gift
+    /// g, and the same coin as `coin_id` for a write of one coin, as older
+    /// versions made (stage 4 design §4.1, §4.4). Empty in a mark an older
+    /// node still wrote, whose one coin is both.
     #[serde(default)]
     pub parked: String,
     /// Who paid for the write, as the lease parked its spend: the payer's
@@ -2889,16 +2957,21 @@ impl NodePublishMark {
         self.coin_id.is_empty() && self.spend.is_none() && self.last_at == 0 && !self.confirmed && !self.chain_seen
     }
 
-    /// The mark after its write is void (the mempool dropped the spend, or it
-    /// confirmed outside its era): nothing on chain, so pending from no time
-    /// at all, which makes the next write due at once — but the era, its
-    /// write count and the address signature stay, so the era's budget holds
-    /// and a changed address set is still told from an unchanged one. Its
+    /// The mark after its write is void (the spend ran out, the mempool
+    /// dropped it or another claim took its dish coin, or it confirmed
+    /// outside its era): nothing on chain, so pending from no time at all,
+    /// which makes the next write due at once. The era and the address
+    /// signature stay, so a changed address set is still told from an
+    /// unchanged one, and the era's write count gives the write back: it
+    /// cost nothing, and a few hours of a busy or a slow chain, on which one
+    /// write after another runs out, would otherwise use up the budget and
+    /// leave the station off the Phone Book until the next era. Its
     /// coins go with the write, its parked input as well as its coin id; its
     /// payer stays, as its hint does: the hint rule (stage 4 design §8.3)
     /// must still see who wrote under this era's hint once that write died.
     pub fn voided(&self) -> Self {
         NodePublishMark {
+            writes: self.writes.saturating_sub(1),
             last_at: 0,
             confirmed: false,
             chain_seen: false,
@@ -3194,8 +3267,9 @@ pub enum ListingHold {
 /// record's digest and the spend's number, and the address set, the date
 /// and the node id the record itself carries, opened under `ck`
 /// ([`chia_lane::open_v2`]). The era's write count goes on from a void
-/// mark of this era on record, which keeps it ([`NodePublishMark::voided`]),
-/// as the writer counted it: the void mark's count and this write, when the
+/// mark of this era on record, which gave its own write back
+/// ([`NodePublishMark::voided`]), as the writer counts it: the void mark's
+/// count and this write, when the
 /// void mark names the record's node id. Otherwise it is the floor, 1,
 /// since a lost mark's count is not on chain. The mark's reader then judges
 /// the write as any other ([`presence_step`]), and the hint rule holds the
@@ -3774,9 +3848,9 @@ pub fn presence_status_with(
 /// (`claim_write::listing_write_with`) under the gift rules and the fuse
 /// (§5.2). That writer stops with `claim_write::ForeignSpend` when the
 /// chain shows that another copy of this station spent a coin of P(e)
-/// (§10), which the heartbeat answers with its pause ([`ForeignPause`]). The
-/// era's first write claims a lobby dish coin in its own bundle, which funds
-/// P(e) with the gift g; a rewrite spends P(e)'s one coin. Either way the
+/// (§10), which the heartbeat answers with its pause ([`ForeignPause`]). Each
+/// write claims a lobby dish coin in its own bundle, which funds P(e) with
+/// the gift g and pays the farmers. The
 /// write names P(e) as its payer ([`Payer::of_burner`]), which the mark
 /// files for the hint rule (§8.3), and the money key pays for nothing.
 /// Returns the hint written under and what the write left behind
@@ -3794,7 +3868,8 @@ pub fn presence_status_with(
 /// `money` is the SSF wallet's payer ([`Payer::of`] its key). While the lease
 /// parks a spend it pays for, the era's first write from P(e) waits
 /// (`claim_write::BurnerWait::MoneyInFlight`), and goes out once that spend
-/// lands; a rewrite from P(e)'s own coin does not wait on it. The wait does
+/// lands; a rewrite, of a P(e) that has had a write land, does not wait on
+/// it. The wait does
 /// not decide the hint: a spend in flight that is this era's listing,
 /// pushed from the SSF wallet by a version that still paid for listings
 /// there, just before a stop that never saved its mark, would still have
@@ -3897,7 +3972,7 @@ pub struct MemoWrite {
     /// mark files as its `coin_id`, and its `parked` input, which the lease
     /// holds, the mark files beside it, and the verdict's spent-height and
     /// lease lookups ask about. One coin for a spend-to-self of one coin
-    /// ([`WriteCoins::one`]): the INPUT it consumed. A burner's first write
+    /// ([`WriteCoins::one`]): the INPUT it consumed. A burner's write
     /// (`claim_write::build_burner_bundle`) has two: the gift g as its parent
     /// and the dish coin F as its parked input.
     pub coins: WriteCoins,
@@ -3917,8 +3992,8 @@ pub struct MemoWrite {
     pub memo: Bytes32,
     /// The payer the lease parked the spend under, whose next write waits on
     /// this one (stage 4 design §4.4): [`Payer::of_burner`] the burner key
-    /// that wrote it, a first write's too, although the dish coin F it
-    /// parked is not at the burner's address. A write an older version paid
+    /// that wrote it, although the dish coin F it parked is not at the
+    /// burner's address. A write an older version paid
     /// for from the SSF wallet's keys names [`Payer::of`] the paying key:
     /// the wallet's for a listing and a knock, the beacon wallet's for the
     /// beacon, which is B's key, so its two forms name one payer. Every
@@ -3949,13 +4024,12 @@ pub const BURNERS_ENV: &str = "SSF_CHIA_BURNERS";
 /// ([`knock_attempt_counts`]), under which a knock that only waits, for a
 /// dish coin, for the fuse once the edition's
 /// `claim_write::MAX_GIFTS_PER_ERA` gifts are given, for a spend still
-/// settling or for an unread chain, uses none of its attempts; the beacon,
+/// settling or for an unread, busy or slow chain ([`chain_wait`]), uses none
+/// of its attempts; the beacon,
 /// where it is lit (chia_beacon_switch.rs), written from its key B as a burner
-/// key, which the lobby dish funds for its first write, from its slot or
+/// key, funded the same way, from its slot or
 /// after a late start (§4.1, the beacon rows; §4.3 T5, [`beacon_arm_due`]);
-/// and the claim-and-write self-test hook ([`claim_write_selftest`]). The
-/// line names no busy chain among the waits: a push refused for its fee
-/// still uses an attempt (§10).
+/// and the claim-and-write self-test hook ([`claim_write_selftest`]).
 ///
 /// `None` off a test network: there [`money_memo_line`] says once what the
 /// node writes, the beacon is the player's to light (chia_beacon_switch.rs,
@@ -3965,7 +4039,7 @@ pub const BURNERS_ENV: &str = "SSF_CHIA_BURNERS";
 pub fn burners_line(net: crate::chia_network::ChiaNet) -> Option<String> {
     net.is_test().then(|| {
         format!(
-            "⛓️ ChiaHub burners: on for {}. The Phone Book listing is written from a burner key the lobby dish funds, and goes out in each edition's first day, within about an hour of coming online after it, or at once for a station not listed last edition. Each knock is written from a burner key of its own, funded the same way, once per host and room per edition: a knock's key that has written is never written again. A knock that only waits (no mojo ready in the lobby dish, the edition's {} gifts given, a spend still settling, the chain unread) uses none of its {MAX_KNOCK_ATTEMPTS} attempts and is tried again in {} minutes. Where the beacon is lit (the SpacePhone's Network settings, or SSF_CHIA_BEACON=1) it is written from a key of its own, which the lobby dish funds for its first write, in each edition's first day or within about an hour of coming online after it. SSF_CHIA_CLAIM_WRITE_TEST=1 runs one claim-and-write from the lobby dish at startup. The SSF wallet pays for none of these writes.",
+            "⛓️ ChiaHub burners: on for {}. The Phone Book listing is written from a burner key the lobby dish funds, and goes out in each edition's first day, within about an hour of coming online after it, or at once for a station not listed last edition. Each knock is written from a burner key of its own, funded the same way, once per host and room per edition: a knock's key that has written is never written again. A knock that only waits (no mojo ready in the lobby dish, the edition's {} gifts given, a spend still settling, the chain unread, busy or slow) uses none of its {MAX_KNOCK_ATTEMPTS} attempts and is tried again in {} minutes. Where the beacon is lit (the SpacePhone's Network settings, or SSF_CHIA_BEACON=1) it is written from a key of its own, funded the same way, in each edition's first day or within about an hour of coming online after it. SSF_CHIA_CLAIM_WRITE_TEST=1 runs one claim-and-write from the lobby dish at startup. The dish pays the farmers' fee of each write. The SSF wallet pays for none of these writes.",
             net.name(),
             claim_write::MAX_GIFTS_PER_ERA,
             HEARTBEAT_RETRY_SECS / 60
@@ -4017,14 +4091,13 @@ pub const BEACON_PUSHED_FILE: &str = "beacon_pushed.json";
 /// own burner key K(h) (stage 4 design §5.2),
 /// and one that only waits ([`is_typed_wait`]: K(h)'s spend in flight or
 /// settling, its listing cut short, no dish coin ready, the edition's gifts
-/// all given, the lease not parking, the chain unread) is none, and the
+/// all given, the lease not parking, the chain unread, or busy or slow
+/// ([`chain_wait`])) is none, and the
 /// knock arm tries again after [`HEARTBEAT_RETRY_SECS`] ([`knock_paced`]);
 /// one that waits its turn after another write of this node (§4.3 T4,
 /// [`spaced`]) is none either, and is tried again at the arm's next tick;
-/// every other failure, a push the peers refused among them, is one
-/// ([`knock_attempt_counts`]). A push refused because the chain is busy
-/// ([`chain_busy`]) is such a refusal, and uses one (§10: a first push
-/// refused for its fee is a rejection). A knock
+/// every other failure, a push the peers refused for the write itself among
+/// them, is one ([`knock_attempt_counts`]). A knock
 /// withdrawn at spend time ([`Withdrawn`]), or found already written by its
 /// own key (`claim_write::AlreadyKnocked`, §4.1, the knock row), uses none
 /// either way: it is dropped with one line, not tried again
@@ -4044,9 +4117,11 @@ pub const MAX_KNOCK_ATTEMPTS: u8 = 3;
 /// - [`LeaseError`] and [`PushError::NotSent`]: the lease sealed, or not
 ///   parking the spend, so nothing left;
 /// - a failed chain read: a [`ChainError`], or a coin listing that failed
-///   (`chia_faucet::CoinLookupFailed`).
+///   (`chia_faucet::CoinLookupFailed`);
+/// - a push every peer refused only because the chain takes no write of
+///   ours just now ([`chain_wait`]).
 ///
-/// Nothing else is a wait: a push every peer refused
+/// Nothing else is a wait: a push refused for any other reason
 /// ([`PushError::Rejected`], a lost race among them), a body that could not
 /// be built or sealed, a builder's error or a broken burner rule
 /// (`claim_write::BurnerRule`), a refused claim, and anything untyped. Nor
@@ -4064,63 +4139,103 @@ fn is_typed_wait(e: &anyhow::Error) -> bool {
             || matches!(cause.downcast_ref::<PushError>(), Some(PushError::NotSent(_)))
             || cause.is::<ChainError>()
             || cause.is::<CoinLookupFailed>()
+    }) || chain_wait(e).is_some()
+}
+
+/// What a full node answers a push whose fee its full mempool will not take:
+/// one under 5 mojos per unit of cost, which no write of this build pays, and
+/// one no better than what it would have to let go (stage 4 design §10,
+/// Mempool full).
+const MEMPOOL_FULL: [&str; 2] = ["INVALID_FEE_TOO_CLOSE_TO_ZERO", "INVALID_FEE_LOW_FEE"];
+
+/// What a full node answers every push while it is behind the chain, or while
+/// its newest transaction block is over seven minutes old, as it is for
+/// minutes at a time on a chain that makes few blocks.
+const TAKES_NO_WRITES: &str = "NO_TRANSACTIONS_WHILE_SYNCING";
+
+/// Why the chain takes no write of ours just now ([`chain_wait`]). Nothing is
+/// wrong with the write: made again later, it can go out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChainWait {
+    /// The peers' mempools are full, and what they hold pays more
+    /// ([`MEMPOOL_FULL`]).
+    Busy,
+    /// A peer takes no write from anyone until the next block
+    /// ([`TAKES_NO_WRITES`]).
+    Slow,
+}
+
+impl ChainWait {
+    /// How a log line names it, in place of the peers' own reasons: no key,
+    /// hash or address.
+    fn words(self) -> &'static str {
+        match self {
+            ChainWait::Busy => "the chain is busy (its mempools are full, and what they hold pays more)",
+            ChainWait::Slow => "the chain is slow (its nodes take no write until the next block)",
+        }
+    }
+
+    /// How the Phone Book says it of the listing.
+    fn sentence(self) -> &'static str {
+        match self {
+            ChainWait::Busy => "The chain is busy. Your listing waits for room.",
+            ChainWait::Slow => "The chain is slow right now and takes no new writes. Your listing waits for its next block.",
+        }
+    }
+}
+
+/// Why a push every peer refused with `reason` only has to wait, or `None`
+/// when a peer refused it for the write itself. `reason` is the peers'
+/// reasons as the lane joins them, one per peer, separated by "; "
+/// (`chia_peer_lane::push_verdict`). It is a wait only when every one of
+/// them names [`MEMPOOL_FULL`] or [`TAKES_NO_WRITES`]: any other, a final
+/// one such as a lost race's DOUBLE_SPEND or a policy one such as
+/// UNKNOWN_UNSPENT, says the push may fail for more than the chain's state.
+fn refusal_waits(reason: &str) -> Option<ChainWait> {
+    let mut wait = ChainWait::Busy;
+    for peer in reason.split("; ") {
+        if peer.contains(TAKES_NO_WRITES) {
+            wait = ChainWait::Slow;
+        } else if !MEMPOOL_FULL.iter().any(|full| peer.contains(full)) {
+            return None;
+        }
+    }
+    Some(wait)
+}
+
+/// Why the write that failed with `e` only has to wait for the chain
+/// ([`refusal_waits`]): somewhere in its chain is a [`PushError::Rejected`]
+/// for that alone. Its inputs were handed back and nothing was paid, so it
+/// is a wait ([`is_typed_wait`]): the arm tries again on its retry cadence,
+/// and a knock keeps its attempts, since at three ticks an attempt a few
+/// minutes of a busy or a slow chain would end it.
+fn chain_wait(e: &anyhow::Error) -> Option<ChainWait> {
+    e.chain().find_map(|cause| match cause.downcast_ref::<PushError>() {
+        Some(PushError::Rejected(why)) => refusal_waits(why),
+        _ => None,
     })
 }
 
-/// The name a full node gives a bundle whose fee its full mempool will not
-/// take: every SSF write pays a fee of 0, so this is what a busy chain
-/// answers it (stage 4 design §10, Mempool full; that a full mempool refuses
-/// fee 0 is the design's inference). The mock chain's full mempool answers
-/// it too (`MockChain::set_full`).
-const FEE_TOO_CLOSE_TO_ZERO: &str = "INVALID_FEE_TOO_CLOSE_TO_ZERO";
-
-/// Whether a push every peer refused with `reason` was refused only because
-/// the chain is busy (stage 4 design §10, Mempool full). `reason` is the
-/// peers' reasons as the lane joins them, one per peer, separated by "; "
-/// (`chia_peer_lane::push_verdict`). It is busy only when every peer's
-/// reason names [`FEE_TOO_CLOSE_TO_ZERO`]: a peer that gave any other
-/// reason, a final one such as a lost race's DOUBLE_SPEND or a policy one
-/// such as UNKNOWN_UNSPENT, says the push may fail for more than the chain
-/// being busy, and the refusal is read as it always was, by its own text.
-/// Another fee code is not read as busy either.
-fn refusal_is_chain_busy(reason: &str) -> bool {
-    reason.split("; ").all(|peer| peer.contains(FEE_TOO_CLOSE_TO_ZERO))
-}
-
-/// Whether `e` is a push every peer refused because the chain is busy
-/// ([`refusal_is_chain_busy`]): somewhere in its chain is a
-/// [`PushError::Rejected`] for that reason alone. It is still a refusal, and
-/// so no wait ([`is_typed_wait`]): a first push refused for its fee is a
-/// rejection (stage 4 design §10), its input handed back, and a knock it
-/// refuses uses an attempt (§5.2). Only the words change, with burner keys
-/// on ([`knock_failure_words`], [`beacon_failure_line`]).
-fn chain_busy(e: &anyhow::Error) -> bool {
-    e.chain().any(|cause| matches!(cause.downcast_ref::<PushError>(), Some(PushError::Rejected(why)) if refusal_is_chain_busy(why)))
-}
-
-/// How a log line names a push refused because the chain is busy
-/// ([`chain_busy`]), in place of the peers' own reasons. It names no key,
-/// hash or address.
-const CHAIN_BUSY_WORDS: &str = "the chain is busy (a full mempool refused its zero fee)";
-
-/// Why a knock failed with `e`, in the knock arm's failure line
-/// ([`knock_failed`]): a push refused because the chain is busy reads
-/// [`CHAIN_BUSY_WORDS`] (stage 4 design §10), and it still uses an attempt
-/// (§5.2). Every other failure reads `e`'s own text.
-fn knock_failure_words(e: &anyhow::Error) -> String {
-    if chain_busy(e) {
-        CHAIN_BUSY_WORDS.to_string()
-    } else {
-        format!("{e:#}")
+/// The peers' reasons for refusing a push (`reason`, as the lane joins them:
+/// "address: REASON", one per peer, "; " between) without their addresses,
+/// each reason once: what a log line and the Phone Book may show.
+pub(crate) fn refusal_names(reason: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for peer in reason.split("; ") {
+        let name = peer.split_once(": ").map_or(peer, |(_, why)| why);
+        if !names.contains(&name) {
+            names.push(name);
+        }
     }
+    names.join("; ")
 }
 
 /// The beacon arm's line for the era `era` beacon's write that failed with
 /// `e`. The lobby dish funds the beacon's key, so the line asks for no
-/// funding: a push refused because the chain is busy ([`chain_busy`]) says
-/// the beacon waits and that waiting costs nothing (stage 4 design §10,
-/// Mempool full), a wait ([`is_typed_wait`]) says it waits, and anything
-/// else that it failed, each in its own text. The arm tries again on its
+/// funding: a push refused because the chain is busy or slow
+/// ([`chain_wait`]) says the beacon waits and that waiting costs nothing
+/// (stage 4 design §10, Mempool full), another wait ([`is_typed_wait`]) says
+/// it waits, and anything else that it failed, each in its own text. The arm tries again on its
 /// retry cadence after every one but T4's wait ([`spaced`]), whose line
 /// says the beacon waits its turn and is tried again at each tick; the
 /// beacon keeps no count of attempts. The burner's waits, the lane's
@@ -4128,8 +4243,8 @@ fn knock_failure_words(e: &anyhow::Error) -> String {
 /// neither does the line.
 fn beacon_failure_line(era: u64, e: &anyhow::Error) -> String {
     let retry = HEARTBEAT_RETRY_SECS / 60;
-    if chain_busy(e) {
-        format!("⛓️ ChiaHub beacon: the era {era} beacon waits — {CHAIN_BUSY_WORDS}; waiting costs nothing (retry in {retry} min)")
+    if let Some(wait) = chain_wait(e) {
+        format!("⛓️ ChiaHub beacon: the era {era} beacon waits — {}; waiting costs nothing (retry in {retry} min)", wait.words())
     } else if spaced(e) {
         format!("⛓️ ChiaHub beacon: the era {era} beacon waits its turn: {e:#} (tried again at each tick)")
     } else {
@@ -4157,26 +4272,36 @@ fn money_in_flight(e: &anyhow::Error) -> bool {
     e.chain().any(|cause| matches!(cause.downcast_ref::<claim_write::BurnerWait>(), Some(claim_write::BurnerWait::MoneyInFlight)))
 }
 
+/// The peers' reasons for refusing the push that failed with `e`, without
+/// their addresses ([`refusal_names`]), if every peer refused it.
+fn push_refused(e: &anyhow::Error) -> Option<String> {
+    e.chain().find_map(|cause| match cause.downcast_ref::<PushError>() {
+        Some(PushError::Rejected(why)) => Some(refusal_names(why)),
+        _ => None,
+    })
+}
+
 /// The Phone Book's words for a listing from a burner key that failed with
-/// `e` (stage 4 design §10). A dry dish ([`dish_dry`]) and a busy chain
-/// ([`chain_busy`]) get §10's own sentences, which say that the station
+/// `e` (stage 4 design §10). A dry dish ([`dish_dry`]) and a busy or slow
+/// chain ([`chain_wait`]) get §10's own sentences, which say that the station
 /// tries again and, where `last_week` says last era's listing is still read,
 /// that it still works. A first write waiting on a spend of the SSF wallet's
 /// ([`money_in_flight`], §8.3) says it goes out once that spend lands, in
-/// the same way. Every other failure reads as its own text (`{e:#}`), as the
-/// readout always gave it: a lost race's refusal, another wait of the
+/// the same way, and a push the peers refused for the write itself says so
+/// with their reasons ([`refusal_names`]). Every other failure reads as its
+/// own text (`{e:#}`), as the readout always gave it: another wait of the
 /// burner's, the lease's errors. None of the sentences names a key, a hash
 /// or an address.
 fn listing_failure_words(e: &anyhow::Error, last_week: bool) -> String {
     if dish_dry(e) {
         let still = if last_week { " Last week's listing still works." } else { "" };
         format!("The lobby dish has no mojo ready. Your station tries again every few minutes.{still}")
-    } else if chain_busy(e) {
-        if last_week {
-            "The chain is busy. Your listing waits for room. Waiting costs nothing, and last week's listing still works.".to_string()
-        } else {
-            "The chain is busy. Your listing waits for room. Waiting costs nothing.".to_string()
-        }
+    } else if let Some(wait) = chain_wait(e) {
+        let still = if last_week { ", and last week's listing still works" } else { "" };
+        format!("{} Waiting costs nothing{still}.", wait.sentence())
+    } else if let Some(why) = push_refused(e) {
+        let still = if last_week { " Last week's listing still works." } else { "" };
+        format!("The chain refused your listing ({why}). Your station tries again in a few minutes.{still}")
     } else if money_in_flight(e) {
         let still = if last_week { " Last week's listing still works." } else { "" };
         format!("A spend from the SSF wallet is still on its way. Your listing goes out once it lands.{still}")
@@ -4200,10 +4325,10 @@ fn foreign_spend(e: &anyhow::Error) -> Option<Bytes32> {
 
 /// The listing arm's log line for the era `era` listing's write that failed
 /// with `e`. A wait ([`is_typed_wait`]) says the listing waits, and a push
-/// refused because the chain is busy ([`chain_busy`]) says so in
-/// [`CHAIN_BUSY_WORDS`] and that waiting costs nothing (stage 4 design §10,
-/// Mempool full): it is a refusal, which paid nothing, and the arm tries
-/// again on its retry cadence, as after every failure. T4's wait
+/// refused because the chain is busy or slow ([`chain_wait`]) says so in its
+/// own words ([`ChainWait::words`]) and that waiting costs nothing (stage 4
+/// design §10, Mempool full): it paid nothing, and the arm tries again on
+/// its retry cadence, as after every failure. T4's wait
 /// ([`spaced`]) says the listing waits its turn and is tried again at each
 /// tick, with no rest. A write stopped for a spend by another copy of this
 /// station ([`foreign_spend`], §10) was not written, and names no retry:
@@ -4214,8 +4339,8 @@ fn listing_failure_line(era: u64, e: &anyhow::Error) -> String {
     let retry = HEARTBEAT_RETRY_SECS / 60;
     if foreign_spend(e).is_some() {
         format!("⛓️ ChiaHub presence: the era {era} listing was not written: {e:#}")
-    } else if chain_busy(e) {
-        format!("⛓️ ChiaHub presence: the era {era} listing waits — {CHAIN_BUSY_WORDS}; waiting costs nothing (retry in {retry} min)")
+    } else if let Some(wait) = chain_wait(e) {
+        format!("⛓️ ChiaHub presence: the era {era} listing waits — {}; waiting costs nothing (retry in {retry} min)", wait.words())
     } else if spaced(e) {
         format!("⛓️ ChiaHub presence: the era {era} listing waits its turn: {e:#} (tried again at each tick)")
     } else {
@@ -4227,8 +4352,8 @@ fn listing_failure_line(era: u64, e: &anyhow::Error) -> String {
 /// Whether a knock that failed with `e` uses one of its
 /// [`MAX_KNOCK_ATTEMPTS`]. A wait ([`is_typed_wait`]) does not, and every
 /// other failure does. That is how this node reads "only a push the peers
-/// refused counts" (stage 4 design §5.2): a dry dish or an unread chain
-/// never ends a knock, while a request that can never leave, such as one to
+/// refused counts" (stage 4 design §5.2): a dry dish, an unread chain or a
+/// busy one never ends a knock, while a request that can never leave, such as one to
 /// a host card whose key cannot be sealed to, is still dropped after its
 /// attempts, instead of being tried for ever.
 fn knock_attempt_counts(e: &anyhow::Error) -> bool {
@@ -4308,8 +4433,7 @@ fn knock_paced(wait: Option<Instant>, now: Instant) -> bool {
 /// reads). Every other failure uses an attempt: the request goes back in
 /// the queue while it has attempts left and is dropped after its
 /// [`MAX_KNOCK_ATTEMPTS`]th, `wait` left as it was. Each case says so in
-/// the log, a failure in [`knock_failure_words`]: a push refused because
-/// the chain is busy is named so, and uses an attempt like any refusal.
+/// the log, in `e`'s own text.
 fn knock_failed(mut req: KnockRequest, e: &anyhow::Error, now: Instant, queue: &mut std::collections::VecDeque<KnockRequest>, wait: &mut Option<Instant>) {
     if !knock_attempt_counts(e) {
         *wait = Some(now);
@@ -4323,13 +4447,12 @@ fn knock_failed(mut req: KnockRequest, e: &anyhow::Error, now: Instant, queue: &
         return;
     }
     req.attempts = req.attempts.saturating_add(1);
-    let why = knock_failure_words(e);
     if req.attempts < MAX_KNOCK_ATTEMPTS {
-        eprintln!("⛓️ ChiaHub knock: knock on {} for room {} failed: {why} (retry next tick)", short(&req.host), req.room);
+        eprintln!("⛓️ ChiaHub knock: knock on {} for room {} failed: {e:#} (retry next tick)", short(&req.host), req.room);
         queue.push_back(req);
     } else {
         eprintln!(
-            "⛓️ ChiaHub knock: knock on {} for room {} failed {} times: {why} — dropped; the next dial exhaustion asks again",
+            "⛓️ ChiaHub knock: knock on {} for room {} failed {} times: {e:#} — dropped; the next dial exhaustion asks again",
             short(&req.host),
             req.room,
             req.attempts
@@ -4490,9 +4613,9 @@ fn knock_sent_line(acked: bool, host: &str, room: &str, era: u64, hint: Bytes32)
 
 /// The beacon's own key B, which is never the key of a sealed record: a
 /// clear-text node id must never share coin lineage with the sealed records
-/// (D7). The lobby dish funds it for its first write, as it funds every
-/// burner (stage 4 design §5.1), and B's coin never parents a sealed
-/// record: it is spent only to itself, by the beacon (R3 in §4.2). An older
+/// (D7). The lobby dish funds each of its writes, as it funds every
+/// burner's (stage 4 design §5.1), and no coin of B's ever parents a sealed
+/// record: a gift to B is spent only to B, by the beacon (R3 in §4.2). An older
 /// version called it the beacon wallet's key and had it funded SEPARATELY,
 /// and a coin sent to it then is B's still. It is blake3 of the WALLET
 /// key (m/12381/8444/2/0,
@@ -4521,11 +4644,10 @@ pub struct BeaconMark {
     pub node_id: Option<String>,
     /// The parent of the beacon's own coin, hex: the coin whose spend made the
     /// coin carrying the beacon under the hint, which is how the write is
-    /// found again ([`crate::chia_resolve::child_under_hint`]). For B's
-    /// rewrite, and for a beacon an older version wrote from B as the beacon
-    /// wallet's key, it is also the input the spend consumed; for B's first
-    /// write it is the gift g, and `parked` names the dish coin F the spend
-    /// consumed (stage 4 design §4.1, §4.4).
+    /// found again ([`crate::chia_resolve::child_under_hint`]). It is the
+    /// gift g, and `parked` names the dish coin F the spend consumed (stage 4
+    /// design §4.1, §4.4). For a beacon an older version wrote from a coin of
+    /// B's own it is also the input the spend consumed.
     #[serde(default)]
     pub coin_id: String,
     /// The digest of the memo the beacon carried, hex
@@ -4538,7 +4660,7 @@ pub struct BeaconMark {
     pub memo: String,
     /// The beacon's own coin was read back under the era's hint. Until then
     /// the write is PENDING (#272 review): the peers' acceptance puts a spend
-    /// in a mempool, and a zero-fee spend can still be dropped from it. A
+    /// in a mempool, and a spend can still be dropped from it. A
     /// pending mark is settled by the chain's word — confirmed, or dead and
     /// then written again — never by the clock, and never written over.
     #[serde(default)]
@@ -5058,7 +5180,7 @@ async fn presence_standing_on(
 /// parent. For a spend-to-self of one coin ([`WriteCoins::one`]) the two
 /// are that coin, so every lookup is the one it always was, in the order it
 /// always ran: the lease first (#272 review round 2), then the hint, then
-/// the input. For a burner's first write (`claim_write::build_burner_bundle`)
+/// the input. For a burner's write (`claim_write::build_burner_bundle`)
 /// the hint lookup asks about the gift g and the other two about the dish
 /// coin F, in the same order.
 #[allow(clippy::too_many_arguments)]
@@ -5104,8 +5226,9 @@ async fn write_standing_on(
 /// mark's write was paid for by this station's listing burner for the
 /// mark's era, as its words and contact key make that key now
 /// (`own_burner`, [`own_listing_burner`]), the
-/// mark's write is of one coin (a rewrite: a first write's parked coin is
-/// the dish's, which anyone may claim), and exactly one spend of `lease`
+/// mark's write is of one coin (a rewrite of a version up to v0.56.0: the
+/// parked coin of every write since is the dish's, which anyone may claim),
+/// and exactly one spend of `lease`
 /// ever consumed that coin ([`WalletLease::spent_once`]), the mark's own.
 /// The coin is spent and that one spend's coin is nowhere, so the spend
 /// that took it was not ours, and only a holder of the listing's key could
@@ -5313,9 +5436,10 @@ pub enum PresenceStep {
     Keep,
     /// The mark changed — confirmed, moved, settled, or pending again: save it.
     Save(NodePublishMark),
-    /// The write is void, for the reason given: the mark keeps its era, write
-    /// count and addresses but forgets the write ([`NodePublishMark::voided`]),
-    /// which makes the listing due again at once.
+    /// The write is void, for the reason given: the mark keeps its era and
+    /// addresses but forgets the write and takes it off the era's count
+    /// ([`NodePublishMark::voided`]), which makes the listing due again at
+    /// once.
     Void(String),
 }
 
@@ -5331,8 +5455,8 @@ pub enum PresenceStep {
 /// may land again, and the clock's retry ([`node_publish_why`]) asks the lease,
 /// which refuses while it still holds the spend; a listing judged below the
 /// block, or undated, decides nothing. Dead on the lease's word, or confirmed
-/// outside its era, the write is void and the listing due again, the era's
-/// write budget kept. Nothing here is decided by the clock.
+/// outside its era, the write is void and the listing due again, and the
+/// era's write budget has it back. Nothing here is decided by the clock.
 pub fn presence_step(
     mark: &NodePublishMark,
     word: Option<(crate::chia_resolve::WriteStanding, bool)>,
@@ -5621,11 +5745,8 @@ async fn knock_on_path<R: rand::Rng + ?Sized + Send>(
 /// written under h by the knock's writer (`claim_write::knock_write_with`)
 /// under the gift rules and the fuse (§5.2). K(h) writes once: its one
 /// write claims a lobby dish coin F in its own bundle, which funds it with
-/// the gift g, and the knock is sealed to g, its coin's parent. Or, when
-/// K(h) already holds a lone 1-mojo coin whose parent is elsewhere (our
-/// claim lifted out of our bundle by a peer, or a stray of exactly 1 mojo,
-/// §5.4), it is written from that coin with no claim and no gift, and sealed
-/// to it (`claim_write::knock_write_with`). The seal is made under `gate`,
+/// the gift g, and the knock is sealed to g, its coin's parent. The seal is
+/// made under `gate`,
 /// after the lease and coin lookups (#272 review round 5), with `leave`
 /// asked there, so a room's word that changed while the spend was prepared
 /// is seen ([`Withdrawn`]). A key that already wrote is
@@ -5855,7 +5976,7 @@ pub fn sent_knock_of(req: &KnockRequest, era: u64, hint: Bytes32, write: &MemoWr
 /// link §8.3 forbids. So the entry is filed again, exactly as
 /// [`sent_knock_of`] files a write: the request's host and room, the era
 /// and the hint, the write's parent as its coin id and its parked input
-/// beside it (the gift g and the dish coin F for a burner's first write,
+/// beside it (the gift g and the dish coin F for a burner's write,
 /// §4.1), the digest of the record its coin carries, the lease's number for
 /// its spend, the payer the lease parked it under (`None` when none was
 /// filed, which counts as the SSF wallet's), and `now_unix` as the time it
@@ -6064,9 +6185,9 @@ async fn beacon_on_path<R: rand::Rng + ?Sized + Send>(
 /// §4.1, the two beacon rows), on a given lease, gift fuse, network, chain,
 /// instant and random source: the node id in the clear under the era's
 /// public hint on `net` ([`beacon_memo`]), by the beacon's writer
-/// (`claim_write::beacon_write_with`). B's first write claims a lobby dish
-/// coin in its own bundle, and every later era's spends B's own 1-mojo coin
-/// to itself, with no gift and no fee. It is spaced from every other
+/// (`claim_write::beacon_write_with`). Every era's write claims a lobby dish
+/// coin in its own bundle, which pays the farmers' fee, and B's older coins
+/// stay where they are. It is spaced from every other
 /// payer's spend, as every burner's write is (§4.3 T4,
 /// `claim_write::BurnerWait::Spaced`). The write names B as its
 /// payer ([`Payer::of_burner`]), the payer the beacon wallet's key names
@@ -7052,6 +7173,14 @@ mod tests {
         Payer(Bytes32::new([0xc0; 32]))
     }
 
+    /// `coin`, one of `sk`'s, spent under `conditions` and signed: a real
+    /// bundle for the lease, which reads what it pays and where it ends.
+    fn spend_under(sk: &SecretKey, coin: Coin, conditions: Conditions) -> SpendBundle {
+        let mut ctx = SpendContext::new();
+        StandardLayer::new(sk.public_key().derive_synthetic()).spend(&mut ctx, coin, conditions).unwrap();
+        sign_standard_spends(T11, sk, ctx.take()).unwrap()
+    }
+
     fn cap(key: u8, public_room: Option<bool>) -> ChiaRoomCap {
         ChiaRoomCap { room_key: [key; 32], share_card: true, public_room, seq: 0, restored: false, pass_private: false, prefetch: false }
     }
@@ -7925,10 +8054,22 @@ mod tests {
             assert_eq!(listing_failure_words(&e, false), dry, "{e:#}");
             said.extend([listing_failure_words(&e, true), listing_failure_words(&e, false)]);
         }
-        let full = anyhow::Error::from(PushError::Rejected("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into())).context("presence");
-        assert_eq!(listing_failure_words(&full, true), "The chain is busy. Your listing waits for room. Waiting costs nothing, and last week's listing still works.");
-        assert_eq!(listing_failure_words(&full, false), "The chain is busy. Your listing waits for room. Waiting costs nothing.");
-        said.extend([listing_failure_words(&full, true), listing_failure_words(&full, false)]);
+        let busy = "The chain is busy. Your listing waits for room.";
+        let slow = "The chain is slow right now and takes no new writes. Your listing waits for its next block.";
+        let refused = |why: &str| anyhow::Error::from(PushError::Rejected(why.into())).context("presence");
+        for (e, sentence) in [(refused(FULL), busy), (refused("a: INVALID_FEE_LOW_FEE"), busy), (refused(SYNCING), slow)] {
+            assert_eq!(listing_failure_words(&e, true), format!("{sentence} Waiting costs nothing, and last week's listing still works."), "{e:#}");
+            assert_eq!(listing_failure_words(&e, false), format!("{sentence} Waiting costs nothing."), "{e:#}");
+            said.extend([listing_failure_words(&e, true), listing_failure_words(&e, false)]);
+        }
+        // A push the peers refused for the write itself: their reasons, each
+        // once, and none of their addresses.
+        for (why, names) in [("a: DOUBLE_SPEND", "DOUBLE_SPEND"), ("a: DOUBLE_SPEND; b: DOUBLE_SPEND", "DOUBLE_SPEND"), (LOST_AND_FULL, "DOUBLE_SPEND; INVALID_FEE_TOO_CLOSE_TO_ZERO")] {
+            let told = format!("The chain refused your listing ({names}). Your station tries again in a few minutes.");
+            assert_eq!(listing_failure_words(&refused(why), true), format!("{told} Last week's listing still works."));
+            assert_eq!(listing_failure_words(&refused(why), false), told);
+            said.extend([listing_failure_words(&refused(why), true), listing_failure_words(&refused(why), false)]);
+        }
         let landing = "A spend from the SSF wallet is still on its way. Your listing goes out once it lands.";
         for e in [anyhow::Error::from(BurnerWait::MoneyInFlight), anyhow::Error::from(BurnerWait::MoneyInFlight).context("presence")] {
             assert_eq!(listing_failure_words(&e, true), format!("{landing} Last week's listing still works."), "{e:#}");
@@ -7943,8 +8084,6 @@ mod tests {
             said.extend([listing_failure_words(&e, true), listing_failure_words(&e, false)]);
         }
         let others: Vec<anyhow::Error> = vec![
-            anyhow::Error::from(PushError::Rejected("a: DOUBLE_SPEND".into())).context("presence"),
-            PushError::Rejected("a: DOUBLE_SPEND; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into()).into(),
             BurnerWait::Held.into(),
             BurnerWait::PeakUnavailable.into(),
             BurnerWait::FuseBlown { era: 8 }.into(),
@@ -8287,12 +8426,14 @@ mod tests {
         // … but a listing judged below the block, or undated, is no such word.
         assert_eq!(presence_step(&confirmed, Some((Pending, false)), era, h0 + 100), PresenceStep::Keep, "peers behind the confirmation: nothing is decided");
         // Dead on the lease's word, or confirmed outside its era: the write is
-        // void — the listing is due at once, the era's budget kept.
+        // void, the listing due at once, and the era's budget has it back.
         let PresenceStep::Void(why) = presence_step(&again, Some((Dead("the mempool dropped it"), false)), era, h0 + 100) else { panic!("dead: void") };
         assert!(why.contains("the mempool dropped it"), "{why}");
         assert!(matches!(presence_step(&pending, Some((found(h0 - 1, Some(h0 + 100)), false)), era, h0 + 100), PresenceStep::Void(why) if why.contains("outside its era")));
         let void = confirmed.voided();
-        assert_eq!((void.era, void.writes, void.addrs_sig.as_str(), void.hint.as_str()), (era, 3, "a", "h"), "the era, its write count and the addresses stay");
+        assert_eq!((void.era, void.addrs_sig.as_str(), void.hint.as_str()), (era, "a", "h"), "the era and the addresses stay");
+        assert_eq!(void.writes, 2, "the era's budget has the write back: it cost nothing");
+        assert_eq!(NodePublishMark { writes: 0, ..confirmed.clone() }.voided().writes, 0, "never under nothing");
         assert_eq!((void.last_at, void.confirmed, void.chain_seen, void.coin_id.as_str(), void.confirmed_height, void.settled, void.spend), (0, false, false, "", 0, false, None));
         assert_eq!((confirmed.memo.as_str(), void.memo.as_str()), ("m", ""), "the write's memo digest goes with the write");
         assert!(!void.unsettled_for(era, "n"), "nothing left to judge");
@@ -9141,11 +9282,13 @@ mod tests {
     }
 
     /// 🛑 Stage 4 design §4.5 (1): off a test network no saved bundle the
-    /// SSF wallet paid for goes out again. A mainnet node that an older
-    /// build left with a memo spend parked (a listing or a knock the SSF
-    /// wallet paid for, filed here under the wallet's payer; one filed
+    /// SSF wallet paid for goes out again. A mainnet node left with a memo
+    /// spend of the SSF wallet's parked, one that pays the farmers (what an
+    /// older build's listing or knock did not, so it is let go at the start,
+    /// `a_restart_lets_go_what_an_older_version_sent_unpaid`),
+    /// filed here under the wallet's payer (one filed
     /// with no payer, as the builds that wrote there filed every spend, is
-    /// kept back by the same rule, which the test named below walks)
+    /// kept back by the same rule, which the test named below walks),
     /// restarts on this one: reconciliation asks the
     /// chain and never hands the bundle to a peer, neither as the liveness
     /// question nor once its block is gone and the spend is parked again.
@@ -9159,11 +9302,10 @@ mod tests {
         use crate::chia_network::ChiaNet;
         use std::sync::atomic::Ordering::Relaxed;
         let sk = SecretKey::from_seed(&[12u8; 32]);
-        let ours = Coin::new(Bytes32::new([6u8; 32]), our_puzzle_hash(&sk), 1000);
+        let ours = Coin::new(Bytes32::new([6u8; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1000);
         let id = ours.coin_id();
-        // The memo spend as an older build pushed it: built here on
-        // testnet11, since mainnet's builder refuses it now, and signed for
-        // each network.
+        // The memo spend: built here on testnet11, since mainnet's builder
+        // refuses it, and signed for each network.
         let memo = build_publish_bundle(ChiaNet::Testnet11, &sk, ours, Bytes32::new([4u8; 32]), Bytes::new(vec![1, 2, 3])).unwrap();
         let listing = |spent: Option<u32>, judged_at: u32| {
             Scripted::new(vec![CoinListing {
@@ -9180,7 +9322,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("wallet_lease.json");
             let _ = std::fs::remove_file(&path);
-            // The older build parked the spend with its bundle, and stopped.
+            // The run before parked the spend with its bundle, and stopped.
             let before = WalletLease::new();
             before.restore(&path, money());
             before.park_with_bundle([(id, 900)], &bundle, money()).unwrap();
@@ -9319,7 +9461,7 @@ mod tests {
         lease.restore(&path, money());
         let dish = Coin::new(Bytes32::new([1u8; 32]), Bytes32::new([0xd0; 32]), 10);
         let (g, c, b, m) = (coin_at(burner(), 2), coin_at(burner(), 3), coin_at(beacon(), 4), coin_at(money(), 5));
-        // A first write: F at the dish, g at the burner. The lease parks F.
+        // A burner's write: F at the dish, g at the burner. The lease parks F.
         let first = lease.park_with_bundle([(dish.coin_id(), 900)], &spending(&[dish, g]), burner()).unwrap();
         let file = lease_file(&path);
         assert_eq!(file.v, 1, "the fields are additive: still version 1");
@@ -9659,13 +9801,13 @@ mod tests {
             assert_eq!(listing_word(&lease, &rewrite, own, word), through);
         }
         // Coins the records do not hold as one spend's alone: two spends of
-        // ours, the SSF wallet's, a coin never parked, and a first write's
-        // dish coin, judged by two coins.
+        // ours, the SSF wallet's, a coin never parked, and the dish coin of
+        // a write as this version makes it, judged by two coins.
         for (what, m) in [
             ("two spends of ours", mark(twice.coin_id(), Some(twice.coin_id()))),
             ("the SSF wallet's coin", mark(wallet.coin_id(), None)),
             ("a coin the lease never parked", mark(Bytes32::new([7u8; 32]), None)),
-            ("a first write: g and the dish coin", mark(g.coin_id(), Some(dish.coin_id()))),
+            ("a write as this version makes it: g and the dish coin", mark(g.coin_id(), Some(dish.coin_id()))),
             ("two coins, the parked one recorded once", mark(g.coin_id(), Some(once.coin_id()))),
             ("a mark that names no coin", NodePublishMark { payer: Some(burner().hex()), ..Default::default() }),
             ("a malformed coin", NodePublishMark { coin_id: "zz".into(), payer: Some(burner().hex()), ..Default::default() }),
@@ -9673,7 +9815,7 @@ mod tests {
             assert_eq!(m.payer.as_deref(), Some(own), "{what}: our key paid for it");
             assert_eq!(listing_word(&lease, &m, own, other_spend()), (other_spend(), None), "{what}");
         }
-        assert!(lease.spent_once(&g.coin_id()), "g is recorded once, but a first write is not judged by it");
+        assert!(lease.spent_once(&g.coin_id()), "g is recorded once, but a write is not judged by it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -9730,7 +9872,7 @@ mod tests {
         let wrapped = anyhow::Error::from(claim_write::ForeignSpend { coin }).context("presence");
         for e in [&stopped, &wrapped] {
             assert_eq!(foreign_spend(e), Some(coin));
-            assert!(!is_typed_wait(e) && !chain_busy(e) && !spaced(e) && !dish_dry(e), "neither a wait nor a refusal");
+            assert!(!is_typed_wait(e) && !spaced(e) && !dish_dry(e) && push_refused(e).is_none(), "neither a wait nor a refusal");
             let line = listing_failure_line(7, e);
             assert!(line.starts_with("⛓️ ChiaHub presence: the era 7 listing was not written: "), "{line}");
             assert!(!line.contains("retry") && !line.contains(&hex::encode(coin)), "{line}");
@@ -10829,6 +10971,151 @@ mod tests {
         assert!(lease.is_parked(&id));
     }
 
+    /// ⏳ A spend past the end its bundle names is let go by the chain's
+    /// height alone ([`ran_out`]): a listing judged [`RUN_OUT_MARGIN`] blocks
+    /// past it that still names every input unspent, read twice. No peer is
+    /// asked: one that saw the bundle before may answer that it has it,
+    /// whatever became of it. So it holds where the peers are never asked, a
+    /// spend of the SSF wallet's off a test network and one of LIST ME's with
+    /// LIST ME off, which would otherwise wait for ever.
+    ///
+    /// Until then nothing is let go: a block below the margin, a listing with
+    /// no date, a second listing unread, or one that shows the input spent
+    /// after all, which keeps the spend settling. And a spend that names no
+    /// end never runs out.
+    #[tokio::test]
+    async fn a_spend_past_its_end_is_let_go_by_the_chains_height_alone() {
+        use crate::chia_chain::{testing::Scripted, CoinListing, CoinRecord};
+        use crate::chia_network::ChiaNet;
+        let dir = std::env::temp_dir().join(format!("ssf-lease-ran-out-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sk = SecretKey::from_seed(&[0x21; 32]);
+        let ours = Coin::new(Bytes32::new([97u8; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1);
+        let id = ours.coin_id();
+        let pays = Conditions::new().create_coin(our_puzzle_hash(&sk), 1, chia_puzzle_types::Memos::None).reserve_fee(PUBLISH_FEE);
+        const ENDS: u32 = 1_056;
+        let ending = spend_under(&sk, ours, pays.clone().assert_before_height_absolute(ENDS));
+        let endless = spend_under(&sk, ours, pays);
+        let page = |spent: Option<u32>, judged_at: Option<u32>| CoinListing {
+            records: vec![CoinRecord { coin: ours, confirmed_block_index: 900, spent: spent.is_some(), spent_block_index: spent.unwrap_or(0) }],
+            truncated: false,
+            next_cursor: None,
+            judged_at,
+        };
+        let t0 = Instant::now();
+        let due = t0 + RECONCILE_GRACE;
+        let mut names = 0u32;
+        // A lease told the wallet's payer whose node has LIST ME off.
+        let mut parked = |bundle: &SpendBundle, payer: Payer, resend: Resend| {
+            names += 1;
+            let lease = restored_in(&dir, &format!("lease-{names}"));
+            lease.ask_list_me(|| false);
+            lease.park_pushed_at([(id, 900)], Some((bundle, payer)), resend, t0).unwrap();
+            lease
+        };
+        let asked = |chain: &Scripted| (chain.asked_names.lock().unwrap().len(), chain.sent.load(std::sync::atomic::Ordering::Relaxed));
+
+        let out = Some(ENDS + RUN_OUT_MARGIN);
+        for net in ChiaNet::ALL {
+            for (payer, resend) in [(money(), Resend::Always), (burner(), Resend::Always), (burner(), Resend::WhileListed)] {
+                let lease = parked(&ending, payer, resend);
+                let what = format!("{net:?}, {payer:?}, {resend:?}");
+                // One block short of the margin: the peers are asked where
+                // they ever are, and the spend stays parked.
+                let chain = Scripted::new(vec![page(None, out.map(|h| h - 1))]).with_liveness(true);
+                lease.reconcile_at(net, &chain, due).await;
+                let asks = usize::from(resend == Resend::Always && (net.is_test() || payer != money()));
+                assert_eq!(asked(&chain), (1, asks), "{what}: not run out yet");
+                assert!(lease.is_parked(&id), "{what}: held");
+                // Run out: let go though every peer would call it live.
+                let chain = Scripted::new(vec![page(None, out), page(None, out)]).with_liveness(true);
+                lease.reconcile_at(net, &chain, due).await;
+                assert_eq!(asked(&chain), (2, 0), "{what}: the chain read twice, no peer asked");
+                assert!(!lease.is_taken(&id), "{what}: the coin is free");
+                assert_eq!(lease.lease_word(&id), LeaseWord::Dropped, "{what}: its write reads as never landed");
+            }
+        }
+
+        // Run out by the first listing, spent by the second: it landed.
+        let lease = parked(&ending, burner(), Resend::Always);
+        lease.reconcile_at(T11, &Scripted::new(vec![page(None, out), page(Some(ENDS), out)]), due).await;
+        assert!(lease.is_settling(&id) && !lease.is_parked(&id));
+        assert_eq!(lease.lease_word(&id), LeaseWord::Spent);
+        assert_eq!(lease.other_spends(money(), money().0, due).landed, Some(ENDS));
+        // The second listing unread, or the first undated: nothing is let go.
+        for (what, pages) in [("unread", vec![page(None, out)]), ("undated", vec![page(None, None), page(None, None)])] {
+            let lease = parked(&ending, burner(), Resend::WhileListed);
+            lease.reconcile_at(T11, &Scripted::new(pages), due).await;
+            assert!(lease.is_parked(&id), "{what}");
+        }
+        // No end: held as long as the peers are not asked, or call it live.
+        let far = Some(ENDS + 10 * ERA_BLOCKS);
+        for resend in [Resend::Always, Resend::WhileListed] {
+            let lease = parked(&endless, burner(), resend);
+            let chain = Scripted::new(vec![page(None, far), page(None, far)]).with_liveness(true);
+            lease.reconcile_at(T11, &chain, due).await;
+            assert_eq!(asked(&chain), (1, usize::from(resend == Resend::Always)), "{resend:?}");
+            assert!(lease.is_parked(&id), "{resend:?}: it never runs out");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 💸 What a version up to v0.56.0 sent paid the farmers nothing, and
+    /// since December 2026 they leave such a spend out of their blocks while
+    /// a mempool with room still holds it: the peers would call it live for
+    /// ever, and its coin and its key would wait as long. So a restart on
+    /// this version lets go every parked spend that pays nothing, whoever
+    /// paid for it: its coin is free, its write reads as never landed, so it
+    /// is made again with a fee, and the next save has forgotten it. One that
+    /// pays stays parked, and one that landed stays settling, paid or not.
+    #[tokio::test]
+    async fn a_restart_lets_go_what_an_older_version_sent_unpaid() {
+        use crate::chia_chain::{testing::Scripted, CoinListing, CoinRecord};
+        let dir = std::env::temp_dir().join(format!("ssf-lease-unpaid-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sk = SecretKey::from_seed(&[0x22; 32]);
+        let ph = our_puzzle_hash(&sk);
+        let coin = |n: u8| Coin::new(Bytes32::new([n; 32]), ph, PUBLISH_FEE + 1);
+        let paying = |coin: Coin, fee: u64| {
+            let conditions = Conditions::new().create_coin(ph, coin.amount - fee, chia_puzzle_types::Memos::None);
+            let bundle = spend_under(&sk, coin, conditions);
+            assert_eq!(crate::chia_resolve::bundle_fee(&bundle.coin_spends), Some(fee));
+            bundle
+        };
+        let before = restored_in(&dir, "lease");
+        let t0 = Instant::now();
+        let (landed, wallets, burners, paid) = (coin(1), coin(2), coin(3), coin(4));
+        before.park_with_bundle_at([(landed.coin_id(), 900)], Some((&paying(landed, 0), burner())), t0).unwrap();
+        let spent = CoinListing {
+            records: vec![CoinRecord { coin: landed, confirmed_block_index: 900, spent: true, spent_block_index: 1000 }],
+            truncated: false,
+            next_cursor: None,
+            judged_at: Some(1001),
+        };
+        before.reconcile_at(T11, &Scripted::new(vec![spent]), t0 + RECONCILE_GRACE).await;
+        assert!(before.is_settling(&landed.coin_id()));
+        for (coin, fee, payer) in [(wallets, 0, money()), (burners, 0, burner()), (paid, PUBLISH_FEE, burner())] {
+            before.park_with_bundle_at([(coin.coin_id(), 900)], Some((&paying(coin, fee), payer)), t0).unwrap();
+        }
+        assert!([wallets, burners, paid].iter().all(|c| before.is_parked(&c.coin_id())), "all three parked when the older version stopped");
+
+        let path = dir.join("lease.json");
+        let after = WalletLease::new();
+        after.restore(&path, money());
+        for unpaid in [wallets, burners] {
+            assert!(!after.is_taken(&unpaid.coin_id()), "free again");
+            assert_eq!(after.lease_word(&unpaid.coin_id()), LeaseWord::Dropped, "its write reads as never landed");
+        }
+        assert!(after.is_parked(&paid.coin_id()) && after.lease_word(&paid.coin_id()) == LeaseWord::Parked, "one that pays may still land");
+        assert!(after.is_settling(&landed.coin_id()), "one that landed is on chain, paid or not");
+        assert!(!after.outgoing_pending_for(money()) && after.outgoing_pending_for(burner()), "the wallet waits on nothing");
+        // The next save has forgotten them.
+        after.persist().unwrap();
+        let file: LeaseFile = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!((file.parked.len(), file.bundles.len(), file.settling.len()), (1, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Stage 4 design §13 row 10: off a test network burner keys are the
     /// only keys that write, so a burner's parked spend is the one kind a
     /// reconciliation there asks the peers about
@@ -11358,7 +11645,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ssf-wallet-lease-stale-marker-claim-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let params = FaucetParams::lobby(T11);
-        let dish = |n: u8| FaucetCoin { coin: Coin::new(Bytes32::new([n; 32]), params.puzzle_hash(), 10), confirmed_height: 100 };
+        let dish = |n: u8| FaucetCoin { coin: Coin::new(Bytes32::new([n; 32]), params.puzzle_hash(), 10 * params.price()), confirmed_height: 100 };
         let (marked, free) = (dish(98), dish(99));
         let faucet = marked.coin.coin_id();
         let bundle = SpendBundle::new(vec![], Signature::default());
@@ -11463,7 +11750,7 @@ mod tests {
     async fn the_write_held_under_a_hint_is_read_under_the_leases_gate() {
         use crate::chia_chain::{testing::Scripted, CoinListing, CoinRecord};
         let sk = SecretKey::from_seed(&[0x5c; 32]);
-        let ours = Coin::new(Bytes32::new([0x5d; 32]), our_puzzle_hash(&sk), 1000);
+        let ours = Coin::new(Bytes32::new([0x5d; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1000);
         let (id, hint) = (ours.coin_id(), Bytes32::new([0x5e; 32]));
         let bundle = build_publish_bundle(T11, &sk, ours, hint, Bytes::new(vec![1, 2, 3])).unwrap();
         let listing = |spent: Option<u32>, judged_at: u32| {
@@ -11517,7 +11804,7 @@ mod tests {
     async fn the_write_held_under_a_hint_is_read_whole_under_the_leases_gate_while_another_thread_moves_it() {
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         let sk = SecretKey::from_seed(&[0x68; 32]);
-        let ours = Coin::new(Bytes32::new([0x69; 32]), our_puzzle_hash(&sk), 1000);
+        let ours = Coin::new(Bytes32::new([0x69; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1000);
         let (id, hint) = (ours.coin_id(), Bytes32::new([0x6a; 32]));
         let bundle = build_publish_bundle(T11, &sk, ours, hint, Bytes::new(vec![1, 2, 3])).unwrap();
         let settling = move |bundle: &SpendBundle| Settling { coins: vec![ParkedInput { coin_id: id, seen_at: Some(900) }], spent_at: 1000, bundle: bundle.clone(), payer: Some(money()) };
@@ -11621,7 +11908,7 @@ mod tests {
     async fn the_writes_held_under_a_hint_are_listed_newest_first_parked_or_settling() {
         let sk = SecretKey::from_seed(&[0x6b; 32]);
         let hint = Bytes32::new([0x6c; 32]);
-        let coins: Vec<Coin> = [0x6d, 0x6e, 0x71, 0x72].iter().map(|&b| Coin::new(Bytes32::new([b; 32]), our_puzzle_hash(&sk), 1000)).collect();
+        let coins: Vec<Coin> = [0x6d, 0x6e, 0x71, 0x72].iter().map(|&b| Coin::new(Bytes32::new([b; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1000)).collect();
         let lease = WalletLease::new();
         let t0 = Instant::now();
         let mut spends = Vec::new();
@@ -11733,7 +12020,7 @@ mod tests {
     /// coin its own coin names, and JUDGED by its parked input, the coin the
     /// lease holds: the spent height and the lease's word are that input's,
     /// never the parent's. One coin for a spend-to-self of one coin; a
-    /// burner's first write (`claim_write`'s) has the gift g as its parent
+    /// burner's write (`claim_write`'s) has the gift g as its parent
     /// and the dish coin as its parked input, as here.
     #[tokio::test]
     async fn a_write_is_found_by_its_parent_and_judged_by_its_parked_input() {
@@ -11768,7 +12055,7 @@ mod tests {
         assert_eq!(
             standing(&WalletLease::new(), &chain, split, hint, None, 0).await,
             Some((Pending, false)),
-            "the gift spent says nothing of the write: every first write spends it"
+            "the gift spent says nothing of the write: every write spends it"
         );
         // The lease's word is the parked input's.
         let dropped = WalletLease::new();
@@ -11945,7 +12232,7 @@ mod tests {
     fn a_writes_memo_digest_is_the_one_its_readers_take_from_its_spend() {
         use crate::chia_network::ChiaNet;
         let sk = SecretKey::from_seed(&[14u8; 32]);
-        let coin = Coin::new(Bytes32::new([153u8; 32]), our_puzzle_hash(&sk), 1000);
+        let coin = Coin::new(Bytes32::new([153u8; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1000);
         let hint = Bytes32::new([154u8; 32]);
         let body = b"a sealed write".to_vec();
         let (bundle, memo) = memo_bundle(ChiaNet::Testnet11, &sk, coin, hint, body.clone()).unwrap();
@@ -11963,6 +12250,33 @@ mod tests {
         assert_eq!(memos[0].as_ref(), hint.as_ref());
         assert_eq!(memo, crate::chia_resolve::memo_digest(memos[1].as_ref()), "the digest of the memo the verdict reads");
         assert!(ChiaNet::ALL.iter().filter(|net| !net.is_test()).all(|net| memo_bundle(*net, &sk, coin, hint, vec![1]).is_err()), "off a test network, refused as the builder refuses");
+    }
+
+    /// 💸 A memo spend the SSF wallet's key pays for
+    /// ([`build_publish_bundle`]) pays the farmers [`PUBLISH_FEE`], reserved
+    /// so that nobody it passes can take it, for the largest record there is
+    /// too: at least 6 mojos per unit of cost under the rules before the
+    /// second hard fork and after it, where farmers ask 4 and a full pool 5.
+    /// A coin that would be left with nothing pays for none.
+    #[test]
+    fn a_memo_spend_of_the_ssf_wallets_pays_the_farmers_whatever_it_carries() {
+        use crate::chia_lane::{KX_SEAL_OVERHEAD, RECORD_V2_LEN};
+        let sk = SecretKey::from_seed(&[0x23; 32]);
+        let hint = Bytes32::new([0x24; 32]);
+        let coin = |amount: u64| Coin::new(Bytes32::new([0x25; 32]), our_puzzle_hash(&sk), amount);
+        for len in [0, 64, RECORD_V2_LEN + KX_SEAL_OVERHEAD] {
+            for amount in [PUBLISH_FEE + 1, u64::MAX] {
+                let body = Bytes::new((0..len).map(|i| (i * 7 + 13) as u8).collect::<Vec<_>>());
+                let bundle = build_publish_bundle(T11, &sk, coin(amount), hint, body).unwrap();
+                assert_eq!(crate::chia_resolve::bundle_fee(&bundle.coin_spends), Some(PUBLISH_FEE));
+                let cost = chia_sdk_driver::spend_bundle_cost(&bundle.coin_spends, T11.constants(), None).unwrap();
+                assert!(PUBLISH_FEE >= cost * (chia_sdk_driver::MIN_FEE_PER_COST + 1), "{len} bytes from {amount}: {cost}");
+            }
+        }
+        for amount in [0, 1, PUBLISH_FEE] {
+            let why = build_publish_bundle(T11, &sk, coin(amount), hint, Bytes::new(vec![1])).unwrap_err().to_string();
+            assert_eq!(why, format!("a coin of {amount} mojos cannot pay the fee of {PUBLISH_FEE}"));
+        }
     }
 
     /// A mark keeps the digest of its write's memo from the moment the write
@@ -12050,7 +12364,7 @@ mod tests {
         assert_eq!(serde_json::from_slice::<SentKnock>(&serde_json::to_vec(&knock).unwrap()).unwrap(), knock);
     }
 
-    /// Stage 4 design §4.1 and §4.4: a burner's first write is filed by its
+    /// Stage 4 design §4.1 and §4.4: a burner's write is filed by its
     /// gift g as the coin, its dish coin F as the parked input and the burner
     /// as the payer — presence, beacon and sent knock alike — and each mark
     /// reads back as exactly the coins the write is judged by, across a
@@ -12183,7 +12497,7 @@ mod tests {
     /// Stage 4 design §4.4: a mark whose parked input is malformed has
     /// nothing to judge, as one whose coin is malformed: the presence and
     /// beacon verdicts are `None` before the lease or the chain is asked, and
-    /// never fall back to the one coin: for a burner's first write that never
+    /// never fall back to the one coin: for a burner's write that never
     /// lands, the lease and the spent height would then be asked about a gift
     /// the lease never parked and no chain holds, and the write would read
     /// pending for ever instead of dead. Filed whole, the same marks are
@@ -12232,7 +12546,7 @@ mod tests {
         let hint = Bytes32::new([4u8; 32]);
         for net in ChiaNet::ALL {
             for sk in [&money, &beacon] {
-                let coin = Coin::new(Bytes32::new([3u8; 32]), our_puzzle_hash(sk), 1000);
+                let coin = Coin::new(Bytes32::new([3u8; 32]), our_puzzle_hash(sk), PUBLISH_FEE + 1000);
                 let built = build_publish_bundle(net, sk, coin, hint, Bytes::new(vec![1, 2, 3]));
                 if net.is_test() {
                     let bundle = built.unwrap();
@@ -12277,7 +12591,7 @@ mod tests {
     fn a_spend_signed_for_one_network_fails_under_the_others_constants() {
         use crate::chia_network::ChiaNet;
         let sk = SecretKey::from_seed(&[11u8; 32]);
-        let coin = Coin::new(Bytes32::new([3u8; 32]), our_puzzle_hash(&sk), 1000);
+        let coin = Coin::new(Bytes32::new([3u8; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1000);
         let hint = Bytes32::new([4u8; 32]);
         let verifies = |bundle: &SpendBundle, under: ChiaNet| {
             let mut a = Allocator::new();
@@ -12315,10 +12629,10 @@ mod tests {
     /// On a test network the start line says what they do in this build:
     /// the listing and each knock written from burner keys of their own, a
     /// knock once per host and room per edition, the waits that use no
-    /// attempt, and the beacon, where it is on, written from a key of its
-    /// own that the lobby dish funds. It names no busy chain among the
-    /// waits, since a push refused for its fee still uses an attempt (§10),
-    /// and it ends by saying the SSF wallet pays for none of them. Off a
+    /// attempt, a busy chain among them, and the beacon, where it is on,
+    /// written from a key of its own that the lobby dish funds. It says who
+    /// pays the farmers, and ends by saying the SSF wallet pays for none of
+    /// them. Off a
     /// test network that line is not said: [`money_memo_line`] says there
     /// what the node writes.
     ///
@@ -12331,14 +12645,13 @@ mod tests {
     fn burner_keys_are_the_only_keys_and_the_old_variable_is_said_to_be_unread() {
         use crate::chia_network::ChiaNet;
         use std::ffi::OsStr;
-        const ON: &str = "⛓️ ChiaHub burners: on for testnet11. The Phone Book listing is written from a burner key the lobby dish funds, and goes out in each edition's first day, within about an hour of coming online after it, or at once for a station not listed last edition. Each knock is written from a burner key of its own, funded the same way, once per host and room per edition: a knock's key that has written is never written again. A knock that only waits (no mojo ready in the lobby dish, the edition's 16 gifts given, a spend still settling, the chain unread) uses none of its 3 attempts and is tried again in 5 minutes. Where the beacon is lit (the SpacePhone's Network settings, or SSF_CHIA_BEACON=1) it is written from a key of its own, which the lobby dish funds for its first write, in each edition's first day or within about an hour of coming online after it. SSF_CHIA_CLAIM_WRITE_TEST=1 runs one claim-and-write from the lobby dish at startup. The SSF wallet pays for none of these writes.";
+        const ON: &str = "⛓️ ChiaHub burners: on for testnet11. The Phone Book listing is written from a burner key the lobby dish funds, and goes out in each edition's first day, within about an hour of coming online after it, or at once for a station not listed last edition. Each knock is written from a burner key of its own, funded the same way, once per host and room per edition: a knock's key that has written is never written again. A knock that only waits (no mojo ready in the lobby dish, the edition's 32 gifts given, a spend still settling, the chain unread, busy or slow) uses none of its 3 attempts and is tried again in 5 minutes. Where the beacon is lit (the SpacePhone's Network settings, or SSF_CHIA_BEACON=1) it is written from a key of its own, funded the same way, in each edition's first day or within about an hour of coming online after it. SSF_CHIA_CLAIM_WRITE_TEST=1 runs one claim-and-write from the lobby dish at startup. The dish pays the farmers' fee of each write. The SSF wallet pays for none of these writes.";
         assert_eq!(burners_line(ChiaNet::Testnet11).as_deref(), Some(ON));
         for net in ChiaNet::ALL {
             let line = burners_line(net);
             assert_eq!(line.is_some(), net.is_test(), "said on a test network alone ({net:?})");
             if let Some(line) = line {
                 assert!(line.contains(net.name()), "{line}");
-                assert!(!line.contains("busy"), "no busy chain among the waits on {net:?}");
                 assert!(!line.contains(BURNERS_ENV) && !line.contains("=0"), "no variable turns them off: {line}");
                 assert!(line.ends_with("The SSF wallet pays for none of these writes."), "{line}");
             }
@@ -12374,9 +12687,17 @@ mod tests {
         }
     }
 
-    /// The [`knock_failures`] row of a push every peer refused for its fee
-    /// alone: the chain busy ([`chain_busy`]), and still a failure.
+    /// Two peers' refusals of one push, as the lane joins them: both
+    /// mempools full, both nodes taking none until the next block, and a
+    /// lost race told by one peer beside a full mempool.
+    const FULL: &str = "a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_LOW_FEE";
+    const SYNCING: &str = "a: NO_TRANSACTIONS_WHILE_SYNCING; b: NO_TRANSACTIONS_WHILE_SYNCING";
+    const LOST_AND_FULL: &str = "a: DOUBLE_SPEND; b: INVALID_FEE_TOO_CLOSE_TO_ZERO";
+
+    /// The [`knock_failures`] rows of a push every peer refused only because
+    /// the chain takes no write just now ([`chain_wait`]): waits.
     const BUSY: &str = "a push every peer refused for its fee, the chain busy";
+    const SLOW: &str = "a push every peer refused until the next block, the chain slow";
 
     /// Real errors of each kind a knock can fail with, as the code that
     /// fails makes them where a test can reach it: the waits of stage 4
@@ -12390,10 +12711,11 @@ mod tests {
     /// claim_write's own tests reach on a chain with no peak, and to a push
     /// every peer refused. A broken burner rule is the rule checker's own
     /// refusal (`check_burner_spends`), since the seam builds only from
-    /// inputs that keep the rules. Two of the pushes refused carry two
+    /// inputs that keep the rules. Three of the pushes refused carry two
     /// peers' reasons, joined as the lane joins them: both for the fee,
-    /// which is the chain being busy ([`BUSY`], §10), and one for each of a
-    /// lost race and the fee.
+    /// which is the chain being busy ([`BUSY`], §10), both until the next
+    /// block, which is the chain being slow ([`SLOW`]), and one for each of a
+    /// lost race and the fee. The first two are waits, the third is not.
     ///
     /// Last come the drops: the knocks that are not written and are never
     /// tried again ([`knock_not_written`]). One is a room's word withdrawn at
@@ -12442,11 +12764,12 @@ mod tests {
             ("the wallet's listing unread", find_spendable_coin_on(&WalletLease::new(), &Unanswering, Bytes32::new([0xa1; 32])).await.unwrap_err()),
             ("the peak unread", Unanswering.peak_height().await.unwrap_err().into()),
             ("a wait under a context", anyhow::Error::from(BurnerWait::NoCoinReady).context("knock on H")),
+            (BUSY, PushError::Rejected(FULL.into()).into()),
+            (SLOW, PushError::Rejected(SYNCING.into()).into()),
         ];
         let failures: Vec<(&'static str, anyhow::Error)> = vec![
             ("a push every peer refused, a lost race", PushError::Rejected("addr: DOUBLE_SPEND".into()).into()),
-            (BUSY, PushError::Rejected("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into()).into()),
-            ("a push one peer refused as spent and one for its fee", PushError::Rejected("a: DOUBLE_SPEND; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into()).into()),
+            ("a push one peer refused as spent and one for its fee", PushError::Rejected(LOST_AND_FULL.into()).into()),
             ("a host card whose key cannot be sealed to", knock_memo(T11, &iroh_sk, &host, &[6u8; 32], 0, coin, None, 1_791_700_000).unwrap_err()),
             ("a burner rule the bundle breaks", check_burner_spends(T11, nobody, &[]).unwrap_err().into()),
             ("a burner paying more than itself", BurnerRule::R5.into()),
@@ -12474,16 +12797,16 @@ mod tests {
 
     /// Stage 4 design §5.2: a knock that only waits (a burner's spend in
     /// flight or settling, no dish coin, the lease not parking, the chain
-    /// unread) uses no attempt, and every other failure uses one, a
-    /// push every peer refused and a host card that can never be sealed to
-    /// among them, so a request that can never leave is still dropped after
-    /// its attempts. A push refused because the chain is busy is such a
-    /// refusal (§10: a first push refused for its fee is a rejection): it
-    /// uses an attempt, and only its words say the chain is busy. No other
-    /// row reads as busy, the push one peer refused as spent among them. A
-    /// knock withdrawn at spend time, or whose own key already wrote, is
-    /// neither a wait nor the chain busy: it is dropped with its own line,
-    /// and no wait or failure is.
+    /// unread, busy or slow) uses no attempt, and every other failure uses
+    /// one, a push the peers refused for the write itself and a host card
+    /// that can never be sealed to among them, so a request that can never
+    /// leave is still dropped after its attempts. A push refused for its fee
+    /// by every peer, or until the next block, is the chain busy or slow and
+    /// a wait: at one attempt a tick, three minutes of it would end the knock.
+    /// No other row reads so, the push one peer refused as spent among them.
+    /// A knock withdrawn at spend time, or whose own key already wrote, is
+    /// neither a wait nor a failure: it is dropped with its own line, and no
+    /// wait or failure is.
     #[tokio::test]
     async fn a_knock_that_only_waits_uses_no_attempt_and_every_other_failure_uses_one() {
         let (waits, failures, drops) = knock_failures("attempts").await;
@@ -12491,22 +12814,24 @@ mod tests {
         let named = |list: &[(&str, anyhow::Error)], name: &str| list.iter().find(|(what, _)| *what == name).map(|(_, e)| format!("{e:#}")).unwrap();
         assert!(named(&failures, "a host card whose key cannot be sealed to").contains("low-order point"), "the seal's own error");
         assert!(named(&waits, "the dish's listing unread").starts_with("coin lookup: unanswered"), "the listing's own error");
-        assert!(failures.iter().any(|(what, _)| *what == BUSY), "the busy row is among the failures");
+        assert_eq!(named(&waits, BUSY), "the chain is busy (its mempools are full, and what they hold pays more)");
+        assert_eq!(named(&waits, SLOW), "the chain is slow (its nodes take no write until the next block)");
         for (what, e) in &waits {
             assert!(is_typed_wait(e), "{what} is a wait: {e:#}");
             assert!(!knock_attempt_counts(e), "{what} uses no attempt: {e:#}");
-            assert!(!chain_busy(e), "{what} is not the chain busy: {e:#}");
+            let chains = match *what {
+                BUSY => Some(ChainWait::Busy),
+                SLOW => Some(ChainWait::Slow),
+                _ => None,
+            };
+            assert_eq!(chain_wait(e), chains, "{what}: {e:#}");
         }
         for (what, e) in &failures {
             assert!(!is_typed_wait(e), "{what} is no wait: {e:#}");
             assert!(knock_attempt_counts(e), "{what} uses an attempt: {e:#}");
-            assert_eq!(chain_busy(e), *what == BUSY, "{what}: {e:#}");
-            let words = if *what == BUSY { CHAIN_BUSY_WORDS.to_string() } else { format!("{e:#}") };
-            assert_eq!(knock_failure_words(e), words, "{what}");
         }
         for (what, e) in &drops {
             assert!(!is_typed_wait(e), "{what} is no wait: {e:#}");
-            assert!(!chain_busy(e), "{what} is not the chain busy: {e:#}");
             assert!(knock_dropped_line(&host, e).is_some(), "{what} is dropped with its line: {e:#}");
         }
         for (what, e) in waits.iter().chain(&failures) {
@@ -12514,38 +12839,44 @@ mod tests {
         }
     }
 
-    /// Stage 4 design §10, Mempool full: a push every peer refused with
-    /// INVALID_FEE_TOO_CLOSE_TO_ZERO, the fee-0 refusal of a full mempool, is
-    /// the chain busy, one peer's or two peers' reasons as the lane joins
-    /// them, and under a writer's context. A refusal in which any peer gave
-    /// another reason is not: a lost race's DOUBLE_SPEND, a peer behind the
-    /// input's block, a mempool conflict, another fee code, or no reason at
-    /// all. Nor is anything but a refusal: a wait, a push unanswered or not
-    /// sent, or a dry dish.
+    /// Stage 4 design §10, Mempool full: a push every peer refused for its
+    /// fee, under either of the names a full mempool gives, waits for a busy
+    /// chain; one that every peer refused so, or because it takes no write
+    /// until the next block, any of them, waits for a slow one. One peer's
+    /// reason or two joined as the lane joins them, and read under a writer's
+    /// context. A refusal in which any peer gave another reason is no wait: a
+    /// lost race's DOUBLE_SPEND, a peer behind the input's block, a mempool
+    /// conflict, or no reason at all. Nor is anything but a refusal: another
+    /// wait, a push unanswered or not sent, or an untyped error naming the
+    /// code. What a line or the Phone Book shows of a refusal names each
+    /// reason once and no peer's address.
     #[test]
-    fn a_full_mempools_fee_refusal_is_the_chain_busy_and_nothing_else_is() {
+    fn a_push_refused_for_its_fee_or_until_the_next_block_waits_for_the_chain_and_nothing_else_does() {
         use super::claim_write::BurnerWait;
-        assert!(refusal_is_chain_busy("203.0.113.5:58444: INVALID_FEE_TOO_CLOSE_TO_ZERO"));
-        assert!(refusal_is_chain_busy("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_TOO_CLOSE_TO_ZERO"), "both peers' mempools full");
-        for not_busy in [
-            "a: DOUBLE_SPEND; b: INVALID_FEE_TOO_CLOSE_TO_ZERO",
-            "a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: DOUBLE_SPEND",
-            "a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: UNKNOWN_UNSPENT",
-            "a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: MEMPOOL_CONFLICT",
-            "x: INVALID_FEE_LOW_FEE",
-            "x: UNKNOWN_UNSPENT",
-            "x: DOUBLE_SPEND",
-            "",
+        use ChainWait::*;
+        for (reason, waits, names) in [
+            ("203.0.113.5:58444: INVALID_FEE_TOO_CLOSE_TO_ZERO", Some(Busy), "INVALID_FEE_TOO_CLOSE_TO_ZERO"),
+            ("[2001:db8::5]:58444: INVALID_FEE_LOW_FEE", Some(Busy), "INVALID_FEE_LOW_FEE"),
+            (FULL, Some(Busy), "INVALID_FEE_TOO_CLOSE_TO_ZERO; INVALID_FEE_LOW_FEE"),
+            (SYNCING, Some(Slow), "NO_TRANSACTIONS_WHILE_SYNCING"),
+            ("a: NO_TRANSACTIONS_WHILE_SYNCING; b: INVALID_FEE_LOW_FEE", Some(Slow), "NO_TRANSACTIONS_WHILE_SYNCING; INVALID_FEE_LOW_FEE"),
+            ("a: INVALID_FEE_LOW_FEE; b: NO_TRANSACTIONS_WHILE_SYNCING", Some(Slow), "INVALID_FEE_LOW_FEE; NO_TRANSACTIONS_WHILE_SYNCING"),
+            (LOST_AND_FULL, None, "DOUBLE_SPEND; INVALID_FEE_TOO_CLOSE_TO_ZERO"),
+            ("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: DOUBLE_SPEND", None, "INVALID_FEE_TOO_CLOSE_TO_ZERO; DOUBLE_SPEND"),
+            ("a: NO_TRANSACTIONS_WHILE_SYNCING; b: UNKNOWN_UNSPENT", None, "NO_TRANSACTIONS_WHILE_SYNCING; UNKNOWN_UNSPENT"),
+            ("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: MEMPOOL_CONFLICT", None, "INVALID_FEE_TOO_CLOSE_TO_ZERO; MEMPOOL_CONFLICT"),
+            ("203.0.113.5:58444: DOUBLE_SPEND; [2001:db8::5]:58444: DOUBLE_SPEND", None, "DOUBLE_SPEND"),
+            ("", None, ""),
         ] {
-            assert!(!refusal_is_chain_busy(not_busy), "{not_busy:?} is not the chain busy");
+            assert_eq!(refusal_waits(reason), waits, "{reason:?}");
+            assert_eq!(refusal_names(reason), names, "{reason:?}");
+            let e = anyhow::Error::from(PushError::Rejected(reason.into())).context("presence");
+            assert_eq!((chain_wait(&e), is_typed_wait(&e)), (waits, waits.is_some()), "{reason:?}, under a writer's context");
+            assert_eq!(push_refused(&e).as_deref(), Some(names), "{reason:?}");
+            let said = format!("{e:#}");
+            assert_eq!(said, format!("presence: {}", waits.map_or(format!("push_tx rejected: {names}"), |w| w.words().to_string())));
+            assert!(!said.contains("203.0.113.5") && !said.contains("2001:db8"), "no peer's address: {said}");
         }
-
-        let busy = || anyhow::Error::from(PushError::Rejected("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into()));
-        assert!(chain_busy(&busy()));
-        assert!(chain_busy(&busy().context("presence")), "read through a writer's context");
-        assert!(!is_typed_wait(&busy()), "a refusal, not a wait (§10: a first push refused for its fee is a rejection)");
-        let lost = anyhow::Error::from(PushError::Rejected("a: DOUBLE_SPEND; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into()));
-        assert!(!chain_busy(&lost));
         let others: Vec<(&str, anyhow::Error)> = vec![
             ("a burner's bundle settling", BurnerWait::Settling.into()),
             ("a push unanswered", PushError::Unanswered(anyhow!("timed out")).into()),
@@ -12554,19 +12885,20 @@ mod tests {
             ("an untyped error naming the code", anyhow!("x: INVALID_FEE_TOO_CLOSE_TO_ZERO")),
         ];
         for (what, e) in &others {
-            assert!(!chain_busy(e), "{what}: {e:#}");
+            assert_eq!((chain_wait(e), push_refused(e)), (None, None), "{what}: {e:#}");
         }
     }
 
     /// The beacon arm's failure line (stage 4 design §10). The lobby dish
     /// funds the beacon's key, so no line asks for funding: a push refused
-    /// because the chain is busy says the beacon waits and that waiting
+    /// because the chain is busy or slow says the beacon waits and that waiting
     /// costs nothing, naming no peer's reason; a wait says it waits;
     /// anything else says it failed. (An older build's line, for a beacon
     /// its own wallet paid for, said that wallet is funded separately.)
     #[test]
     fn the_beacon_line_says_a_wait_waits_and_asks_for_no_funding() {
-        let busy = anyhow::Error::from(PushError::Rejected("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into())).context("beacon");
+        let busy = anyhow::Error::from(PushError::Rejected(FULL.into())).context("beacon");
+        let slow = anyhow::Error::from(PushError::Rejected(SYNCING.into())).context("beacon");
         let lost = anyhow::Error::from(PushError::Rejected("a: DOUBLE_SPEND; b: DOUBLE_SPEND".into())).context("beacon");
         let waits: Vec<anyhow::Error> = vec![
             claim_write::BurnerWait::NoCoinReady.into(),
@@ -12576,9 +12908,12 @@ mod tests {
         ];
         assert_eq!(
             beacon_failure_line(7, &busy),
-            "⛓️ ChiaHub beacon: the era 7 beacon waits — the chain is busy (a full mempool refused its zero fee); waiting costs nothing (retry in 5 min)"
+            "⛓️ ChiaHub beacon: the era 7 beacon waits — the chain is busy (its mempools are full, and what they hold pays more); waiting costs nothing (retry in 5 min)"
         );
-        assert!(!beacon_failure_line(7, &busy).contains("INVALID_FEE_TOO_CLOSE_TO_ZERO"), "a busy chain's line gives no peer's reason");
+        assert_eq!(
+            beacon_failure_line(7, &slow),
+            "⛓️ ChiaHub beacon: the era 7 beacon waits — the chain is slow (its nodes take no write until the next block); waiting costs nothing (retry in 5 min)"
+        );
         assert_eq!(beacon_failure_line(7, &lost), format!("⛓️ ChiaHub beacon: the era 7 beacon failed: {lost:#} (retry in 5 min)"), "a lost race failed");
         for e in &waits {
             assert_eq!(beacon_failure_line(7, e), format!("⛓️ ChiaHub beacon: the era 7 beacon waits: {e:#} (retry in 5 min)"), "a wait waits: {e:#}");
@@ -12589,7 +12924,7 @@ mod tests {
             spaced,
             "⛓️ ChiaHub beacon: the era 7 beacon waits its turn: another write of this station went out a few minutes ago or is still in flight; this one goes out in its turn, some minutes after it (tried again at each tick)"
         );
-        for line in waits.iter().chain([&busy, &lost]).map(|e| beacon_failure_line(7, e)).chain([spaced]) {
+        for line in waits.iter().chain([&busy, &slow, &lost]).map(|e| beacon_failure_line(7, e)).chain([spaced]) {
             assert!(!line.contains("funded separately") && !line.contains("fund "), "no line asks for funding: {line}");
         }
     }
@@ -13397,7 +13732,7 @@ mod tests {
     }
 
     /// The listing arm's failure line. A wait says the listing waits, a
-    /// push refused because the chain is busy says so and that waiting
+    /// push refused because the chain is busy or slow says so and that waiting
     /// costs nothing, naming no peer's reason (stage 4 design §10), and
     /// anything else failed, in its own text. A listing spaced from another
     /// payer's write (§4.3 T4) waits its turn and names no retry cadence,
@@ -13405,16 +13740,20 @@ mod tests {
     #[test]
     fn the_listing_line_says_a_listing_waits_or_failed() {
         use super::claim_write::BurnerWait;
-        let busy = anyhow::Error::from(PushError::Rejected("a: INVALID_FEE_TOO_CLOSE_TO_ZERO; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into())).context("presence");
-        let lost = anyhow::Error::from(PushError::Rejected("a: DOUBLE_SPEND; b: INVALID_FEE_TOO_CLOSE_TO_ZERO".into())).context("presence");
+        let busy = anyhow::Error::from(PushError::Rejected(FULL.into())).context("presence");
+        let slow = anyhow::Error::from(PushError::Rejected(SYNCING.into())).context("presence");
+        let lost = anyhow::Error::from(PushError::Rejected(LOST_AND_FULL.into())).context("presence");
         let dry = anyhow::Error::from(BurnerWait::NoCoinReady).context("presence");
         let behind = anyhow::Error::from(BurnerWait::MoneyInFlight);
         let untyped = anyhow!("memo alloc failed");
         assert_eq!(
             listing_failure_line(7, &busy),
-            "⛓️ ChiaHub presence: the era 7 listing waits — the chain is busy (a full mempool refused its zero fee); waiting costs nothing (retry in 5 min)"
+            "⛓️ ChiaHub presence: the era 7 listing waits — the chain is busy (its mempools are full, and what they hold pays more); waiting costs nothing (retry in 5 min)"
         );
-        assert!(!is_typed_wait(&busy), "a busy chain is a refusal, worded as a wait");
+        assert_eq!(
+            listing_failure_line(7, &slow),
+            "⛓️ ChiaHub presence: the era 7 listing waits — the chain is slow (its nodes take no write until the next block); waiting costs nothing (retry in 5 min)"
+        );
         for e in [&dry, &behind] {
             assert!(is_typed_wait(e));
             assert_eq!(listing_failure_line(7, e), format!("⛓️ ChiaHub presence: the era 7 listing waits: {e:#} (retry in 5 min)"));
@@ -13428,7 +13767,7 @@ mod tests {
             listing_failure_line(7, &turn),
             "⛓️ ChiaHub presence: the era 7 listing waits its turn: presence: another write of this station went out a few minutes ago or is still in flight; this one goes out in its turn, some minutes after it (tried again at each tick)"
         );
-        for e in [&busy, &lost, &dry, &behind, &untyped, &turn] {
+        for e in [&busy, &slow, &lost, &dry, &behind, &untyped, &turn] {
             assert!(!listing_failure_line(7, e).contains("publish for era"), "no line is the SSF wallet's old one: {e:#}");
         }
     }
@@ -13457,7 +13796,7 @@ mod tests {
         for e in [&bare, &wrapped] {
             assert!(spaced(e) && is_typed_wait(e), "{e:#}");
             assert!(!knock_attempt_counts(e), "waiting is not a knock attempt: {e:#}");
-            assert!(!chain_busy(e) && !money_in_flight(e), "{e:#}");
+            assert!(chain_wait(e).is_none() && !money_in_flight(e), "{e:#}");
         }
         let (waits, failures, drops) = knock_failures("spaced").await;
         for (what, e) in waits.iter().chain(&failures).chain(&drops) {

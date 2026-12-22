@@ -262,6 +262,8 @@ import {
   faucetPending,
   faucetPendingUnanswered,
   formatMojos,
+  giftsLeft,
+  grouped,
   jarLevel,
   latestFaucetError,
   latestFaucetStatus,
@@ -4718,14 +4720,14 @@ export interface FaucetDishUIDeps {
   chiaLane?: () => ChiaLane | undefined;
 }
 
-/** Give buttons, in mojos, labelled with the network's ticker. The lobby
- *  gift is one mojo, so 1,000 mojos is a thousand gifts; the largest button,
- *  0.001 TXCH (a billion mojos), is still small change on testnet11. Only a
- *  test network has them: on mainnet the dish takes no gifts. */
+/** Give buttons, in mojos, labelled with the network's ticker. 💸 Each gift
+ *  the jar pays takes 0.0002 TXCH out of it, nearly all of it the farmers'
+ *  fee, so the smallest button pays for 49 of them and the largest for 4,999.
+ *  Only a test network has them: on mainnet the dish takes no gifts. */
 export const FAUCET_GIVE_AMOUNTS: ReadonlyArray<{ mojos: number; label: (ticker: string) => string }> = [
-  { mojos: 1_000, label: () => '+1,000 MOJOS' },
-  { mojos: 1_000_000, label: () => '+1,000,000' },
-  { mojos: 1_000_000_000, label: (ticker) => `+0.001 ${ticker}` },
+  { mojos: 10_000_000_000, label: (ticker) => `+0.01 ${ticker}` },
+  { mojos: 100_000_000_000, label: (ticker) => `+0.1 ${ticker}` },
+  { mojos: 1_000_000_000_000, label: (ticker) => `+1 ${ticker}` },
 ];
 
 /** While the screen is open, re-read the chain this often (reads are free). */
@@ -4735,9 +4737,13 @@ const FAUCET_SCREEN_POLL_MS = 20_000;
  * The faucet dish's focused UI: the JAR (exact mojos, coins, the address to
  * pay into from any wallet), the DISH (is a mojo ready, when the next one is),
  * TAKE A MOJO (a keyless claim the node submits, only while our wallet is
- * empty, and on a test network only) and GIVE (a fee-0 spend from our wallet
+ * empty, and on a test network only) and GIVE (a spend from our wallet
  * into the jar). Everything shown comes from the node's last `faucet` reply;
  * nothing here touches keys.
+ *
+ * 💸 Both pay the farmers, or no block takes them: a claim out of the jar, a
+ * GIVE out of our wallet, beside the gift. The screen says each fee before
+ * the click, and how many gifts the jar still pays for.
  *
  * ⛓️ The slot (GIVE, the pay-in line, the QR code and the jar's address)
  * shows only on a test network: the status's network when the fingerprint
@@ -4825,9 +4831,11 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
     // dish's polls (`walletSkipped`), and the figures the store keeps then
     // are the Bank's last read, not this status's.
     const wallet = st && !st.walletSkipped ? st.walletMojos : null;
-    // GIVE spends what the node can spend NOW (owned minus coins still confirming
-    // an earlier spend); the balance line shows what the wallet owns.
+    // The balance line shows what the wallet owns, and what of it an earlier
+    // spend still holds. 💸 GIVE goes by the largest gift the node can pay
+    // NOW, its fees taken off.
     const spendable = wallet === null ? null : (st?.walletSpendableMojos ?? wallet);
+    const reach = wallet === null ? null : (st?.walletGiveMojos ?? spendable);
     const confirming = wallet !== null && spendable !== null && spendable < wallet ? wallet - spendable : 0n;
     // ⛓️ The network: the ticker, and whether the slot shows at all.
     drawnFor = fpNetKey();
@@ -4844,7 +4852,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
     const canTake = takeOpen && !!st?.canClaim && pending === null;
     // GIVE pays the jar's address, so it needs the same address check as the
     // pay-in line, the QR and COPY.
-    const canGive = (mojos: number): boolean => payIn && !!st?.canGive && spendable !== null && spendable >= BigInt(mojos) && pending === null;
+    const canGive = (mojos: number): boolean => payIn && !!st?.canGive && reach !== null && reach >= BigInt(mojos) && pending === null;
     // A push the gateway never answered: the node keeps the spend's coins
     // parked and the action pending until the chain or the mempool settles it,
     // and the screen says so instead of reading a refusal (#245 review, round 14).
@@ -4878,7 +4886,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         ${escapeHtml(`${chiaOffWhy(off)}, so the dish reads nothing from the chain, and takes and gives nothing.${back ? ` ${back}` : ''}`)}
       </div>
       <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
-        SSF FAUCET DISH v1 · a keyless Chia coin per room${net ? ` · ${escapeHtml(net.name)}` : ''}
+        SSF FAUCET DISH v2 · a keyless Chia coin per room${net ? ` · ${escapeHtml(net.name)}` : ''}
       </div>
     `;
       return;
@@ -4897,8 +4905,10 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
           <div style="height:100%; width:${Math.round(level * 100)}%; background:${CH_GOLD};"></div>
         </div>
         ${st ? row('IN THE JAR', st.partial ? `${formatMojos(st.totalMojos, ticker)}+ (listing cut short; the jar holds more)` : formatMojos(st.totalMojos, ticker)) : ''}
+        ${st && st.fee > 0 ? row('GIFTS LEFT', `about ${grouped(giftsLeft(st))}${st.partial ? '+' : ''}`) : ''}
         ${st ? row('GIFT SLOTS (COINS)', st.partial ? `${st.coins}+ (listing cut short; the jar holds more)` : String(st.coins)) : ''}
         ${st ? row('EACH GIFT', `${formatMojos(st.gift, ticker)} · one per coin every ${st.gap} blocks`) : ''}
+        ${st && st.fee > 0 ? row('FEE PER GIFT', `${formatMojos(st.fee, ticker)} · the jar pays it to the farmers`) : ''}
         ${st ? row('CHAIN HEIGHT', String(st.peak)) : row('CHAIN', 'reading…')}
       </div>
       <div>
@@ -4907,7 +4917,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         <div ${takeOpen ? '' : 'id="faucet-no-take" '}style="font-size:9px; color:${CH_DIM}; margin-top:${takeOpen ? 5 : 0}px; line-height:1.5;">
           ${!takeOpen
             ? (net ? `On ${escapeHtml(net.name)} the dish gives no mojo to your wallet.` : 'The dish gives no mojo on a Chia network this page does not know.')
-            : st?.note ? escapeHtml(st.note) : 'For players whose wallet is empty: the node claims it for you, keyless and with no fee.'}
+            : st?.note ? escapeHtml(st.note) : 'For players whose wallet is empty: the node claims it for you, keyless, and you pay nothing.'}
           ${wallet !== null ? `<br>Your wallet: ${formatMojos(wallet, ticker)}${st?.walletPartial ? '+ (listing cut short; it holds more)' : ''}${confirming > 0n ? ` (${formatMojos(confirming, ticker)} still confirming a spend)` : ''}.` : ''}
         </div>
       </div>
@@ -4916,10 +4926,13 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         <div style="display:flex; gap:8px;">
           ${FAUCET_GIVE_AMOUNTS.map((g, i) => btn(`faucet-give-${i}`, g.label(net.ticker), !canGive(g.mojos))).join('')}
         </div>
+        ${st && st.giveFee > 0 ? `<div id="faucet-give-fee" style="font-size:9px; color:${CH_DIM}; margin-top:5px; line-height:1.5;">
+          A gift also pays the farmers ${formatMojos(st.giveFee, net.ticker)} from your wallet, for each of its coins it is made of.
+        </div>` : ''}
         ${st && !payIn ? `<div id="faucet-bad-address" style="font-size:9px; color:${CH_DIM}; margin-top:5px; line-height:1.5;">
           The node sent a jar address that is not on ${escapeHtml(net.name)}, so the dish shows no address.
         </div>` : `<div style="font-size:9px; color:${CH_DIM}; margin-top:5px; line-height:1.5;">
-          Or pay into the jar from any Chia wallet (${escapeHtml(net.name)}): scan the code or copy the address.
+          Or pay into the jar from any Chia wallet (${escapeHtml(net.name)}): scan the code or copy the address.${st && st.fee > 0 ? ` One payment is enough, from ${formatMojos(st.gift + st.fee, net.ticker)} up: the jar makes more slots of it as gifts are taken.` : ''}
         </div>
         ${st && payIn ? `<div style="display:flex; justify-content:center; margin-top:6px;">${qrSvg(st.address, { module: 2, dark: '#040816', light: CH_GOLD, label: `QR code of the jar's ${net.name} address` })}</div>` : ''}
         <div style="display:flex; gap:8px; align-items:center; margin-top:4px;">
@@ -4933,7 +4946,7 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         </div>
       </div>`}
       <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
-        SSF FAUCET DISH v1 · a keyless Chia coin per room · one gift per coin per ${st?.gap ?? 32} blocks${net ? ` · ${escapeHtml(net.name)}` : ''}
+        SSF FAUCET DISH v2 · a keyless Chia coin per room · one gift per coin per ${st?.gap ?? 32} blocks${net ? ` · ${escapeHtml(net.name)}` : ''}
       </div>
     `;
     // A TAKE or GIVE is pending from the click until a status shows it landed

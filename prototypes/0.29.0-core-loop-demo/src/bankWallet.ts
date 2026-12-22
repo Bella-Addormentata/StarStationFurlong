@@ -44,9 +44,10 @@
 // says so (`listing`). On a test network the node does the same (stage 4
 // PR 12) and says so in its LIST ME readout (`dish`); the Bank then
 // promises no listing for a coin, and asks for one only to GIVE at the
-// faucet dish. A test-network node that does not say it is an older one,
-// which pays for the listing from its wallet while LIST ME is on, and the
-// Bank words that as it did.
+// faucet dish. 💸 A test-network node that does not say it is an older one,
+// which wrote from its wallet and paid the farmers nothing. No block takes
+// such a write since Chia's December 2026 rules, so the Bank asks for no
+// coin and says to update (`olderThanFees`).
 
 import { chiaBackOn, chiaOffWhy } from './chiaLane';
 import type { ChiaNetwork } from './chiaNetwork';
@@ -118,15 +119,15 @@ const LIST_ME_WHERE = '⚙️ SETTINGS → 🌐 NETWORK';
  *  before CONFIRM. `listing` is the node's LIST ME: none from a node older
  *  than it, which listed itself on a test network whenever its wallet held
  *  a coin and wrote nothing off one. `wallet` names the wallet in the
- *  sentence; `dish` adds what the faucet dish gives, on a test network
- *  only (no lobby jar is promised real coins here).
+ *  sentence.
  *
  *  Off a test network it promises no listing from the wallet: there the
  *  lobby dish pays, and only while LIST ME is on. On a test network with
  *  LIST ME off it promises none either, and none where the node says the
  *  lobby dish pays there too (`listing.dish`): a coin in the wallet then
- *  lists nothing, so none is asked for. */
-export function listsWhen(net: ChiaNetwork, listing: ChiaListing | undefined, wallet = 'the wallet', dish = false): string {
+ *  lists nothing, so none is asked for. Nor does one from an older node,
+ *  whose writes no block takes any more. */
+export function listsWhen(net: ChiaNetwork, listing: ChiaListing | undefined, wallet = 'the wallet'): string {
   if (!net.test) {
     return listing
       ? `On ${net.name} ${wallet} pays for no Phone Book write, and its address is never in the book: your station is listed there only while LIST ME is on (${LIST_ME_WHERE}), paid by the lobby dish.`
@@ -138,27 +139,29 @@ export function listsWhen(net: ChiaNetwork, listing: ChiaListing | undefined, wa
   if (listing?.dish) {
     return `On ${net.name} ${wallet} pays for no Phone Book write: your station is listed there while LIST ME is on (${LIST_ME_WHERE}), paid by the lobby dish.`;
   }
-  return `Once ${wallet} holds a coin${dish ? ' (one mojo from the faucet dish is enough)' : ''} it lists itself in the Phone Book on ${net.chain}.`;
+  return olderThanFees(net);
 }
+
+/** 💸 A test-network node that does not say the lobby dish pays for its
+ *  writes: older than Chia's rules of December 2026, under which a write
+ *  that pays the farmers nothing reaches no block, whatever its wallet
+ *  holds. */
+export const olderThanFees = (net: ChiaNetwork): string =>
+  `Your station node is older than Chia's newest rules, so it can write nothing to ${net.name}, whatever its wallet holds: update Star Station to be listed in the Phone Book there.`;
 
 const TURN_ON_WARNING = (net: ChiaNetwork, listing: ChiaListing | undefined): string =>
   `Turn the SSF wallet back on? Your node loads the wallet it kept from before, with the same address. ${listsWhen(net, listing)} Tap CONFIRM.`;
 const CREATE_WARNING = (net: ChiaNetwork, listing: ChiaListing | undefined): string =>
-  `Create an SSF wallet? Your node makes a new ${net.name} key from 24 words, keeps them in its folder on this computer, and shows you the words to write down. ${listsWhen(net, listing, 'the wallet', true)} Tap CONFIRM.`;
+  `Create an SSF wallet? Your node makes a new ${net.name} key from 24 words, keeps them in its folder on this computer, and shows you the words to write down. ${listsWhen(net, listing)} Tap CONFIRM.`;
 /** CREATE on a node older than the 24 words (#352's), which never says
  *  `mnemonic`: its wallet is a raw key, which the next update replaces. */
 const CREATE_OLDER_NODE_WARNING = (net: ChiaNetwork, _listing: ChiaListing | undefined): string =>
   `Your station node is older than the Bank's 24-word backup: it makes a ${net.name} key you cannot write down, and updating Star Station later replaces that wallet with a new one at a new address. Update Star Station first, or tap CONFIRM to create it anyway.`;
 const CREATE_LEGACY_WARNING = (net: ChiaNetwork, listing: ChiaListing | undefined): string =>
   `Create a new SSF wallet? Your node's wallet from before was not made from 24 words, so no other Chia wallet can open it. Your node retires it (its file stays in your node's folder, and its ${net.coins} stay at its old address), makes a new ${net.name} key from 24 words at a new address, and shows you the words to write down. ${listsWhen(net, listing, 'the new wallet')} Tap CONFIRM.`;
-/** The notice over a replaced wallet's new address. Only where the wallet
- *  pays for the listing does an empty one hold the listing back: on a test
- *  network, with LIST ME on, from a node that does not say the lobby dish
- *  pays (`listing.dish`). */
-const REMINTED = (net: ChiaNetwork, listing: ChiaListing | undefined): string => {
-  const replaced = `Your node replaced its old SSF wallet with a new one made from 24 words, at a new address. The old wallet's ${net.coins} stay at its old address.`;
-  return net.test && !listing?.dish && (!listing || listing.on) ? `${replaced} Until the new one holds a coin, your node is not listed in the Phone Book.` : replaced;
-};
+/** The notice over a replaced wallet's new address. */
+const REMINTED = (net: ChiaNetwork): string =>
+  `Your node replaced its old SSF wallet with a new one made from 24 words, at a new address. The old wallet's ${net.coins} stay at its old address.`;
 
 /** 🆕 The notice over the address of a wallet the node turned on by itself
  *  (`ChiaWalletSwitch.auto`): how it came on, why a node keeps one, and
@@ -171,10 +174,10 @@ export const ON_BY_ITSELF = (net: ChiaNetwork): string =>
  *  turned on by itself (on a test network only: no node does so anywhere
  *  else), until its words are saved, and one this run made in place of a
  *  raw-seed wallet. */
-function onNotice(net: ChiaNetwork, w: ChiaWalletSwitch, listing: ChiaListing | undefined): string | null {
+function onNotice(net: ChiaNetwork, w: ChiaWalletSwitch): string | null {
   if (w.state !== 'on') return null;
   const byItself = net.test && w.auto === true && !w.held && !w.backed_up;
-  const said = [byItself ? ON_BY_ITSELF(net) : null, w.reminted ? REMINTED(net, listing) : null].filter((line): line is string => line !== null);
+  const said = [byItself ? ON_BY_ITSELF(net) : null, w.reminted ? REMINTED(net) : null].filter((line): line is string => line !== null);
   return said.length ? said.join(' ') : null;
 }
 
@@ -212,14 +215,15 @@ export const UNKNOWN_NETWORK_TEXT = 'Your node runs on a Chia network this page 
  *  a coin buys no chain write (the lobby dish pays for the listing and the
  *  knocks), so the note asks for none. On a test network whose node says
  *  the lobby dish pays there too (`dish`: the node's `ChiaListing.dish`),
- *  a coin is for GIVE at the faucet dish and nothing else. */
+ *  a coin is for GIVE at the faucet dish and nothing else. With a node
+ *  that does not say so it buys nothing there (`olderThanFees`). */
 export function receiveNote(net: ChiaNetwork, dish = false): { lead: string; text: string } {
   return net.test
     ? {
       lead: `${net.name} only.`,
       text: dish
         ? `Scan the code or paste the address in a ${net.name} wallet (a testnet faucet gives ${net.ticker} for free). The lobby dish pays for this node's Phone Book listing and its knocks, so this wallet needs a coin only to GIVE at the faucet dish. A mainnet wallet refuses a ${net.prefix} address, so real XCH cannot land here by mistake.`
-        : `Scan the code or paste the address in a ${net.name} wallet (a testnet faucet gives ${net.ticker} for free). One coin pays this node's chain writes (presence, knocks, the dish) for good, since every write is a zero-fee spend to self. A mainnet wallet refuses a ${net.prefix} address, so real XCH cannot land here by mistake.`,
+        : `Scan the code or paste the address in a ${net.name} wallet (a testnet faucet gives ${net.ticker} for free). ${olderThanFees(net)} A mainnet wallet refuses a ${net.prefix} address, so real XCH cannot land here by mistake.`,
     }
     : {
       lead: `Real ${net.ticker}.`,
@@ -282,7 +286,7 @@ export function bankWalletView(fp: LocalFingerprint | null | undefined, ui: Bank
   const none = { ...bare, listing: pays } as const;
   if (fp.chia_address) {
     if (!w) return { ...bare, text: '', error: null, showsAddress: true };
-    const notice = onNotice(net, w, listMe);
+    const notice = onNotice(net, w);
     if (w.held) {
       return { ...none, notice, text: "SSF wallet on — SSF_CHIA_LANE=1 in your node's environment holds it on.", error, showsAddress: true };
     }

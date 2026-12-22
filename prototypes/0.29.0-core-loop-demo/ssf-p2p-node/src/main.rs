@@ -2555,8 +2555,8 @@ async fn node_main() -> Result<()> {
                 }
                 startup_wallet_meta = Some(meta);
                 // The wallet lease's parking outlives the process (#245 review,
-                // round 17): a zero-fee spend can still sit in the mempool after
-                // a restart, and the restored parking keeps its inputs, and a
+                // round 17): a spend can still sit in the mempool after a
+                // restart, and the restored parking keeps its inputs, and a
                 // mojo still landing, from being taken again. Beside the
                 // identity, same CWD-relative convention; before any writer runs. A file
                 // that exists but cannot be read SEALS the lease (round 19):

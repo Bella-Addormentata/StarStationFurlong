@@ -21,8 +21,20 @@
 //! is built again from another dish coin when a reorganization gives its
 //! coin to another claimer
 //! (`a_reorg_that_gives_the_dish_coin_to_another_claimer_has_the_write_built_again_from_another_coin`),
-//! and waits out a full mempool with no fee added
-//! (`a_full_mempool_holds_a_claim_and_write_and_it_lands_once_cleared_with_no_fee_added`).
+//! and waits out a full mempool with nothing added to its fee
+//! (`a_full_mempool_holds_a_claim_and_write_and_it_lands_as_built_once_cleared`).
+//! Every later write claims a gift of its own, and the coins the earlier ones
+//! left stay unspent
+//! (`a_burner_claims_a_gift_of_its_own_for_every_write_and_spends_none_of_its_older_coins`).
+//! One no farmer takes runs out, which frees its dish coin and its key, and
+//! is written again
+//! (`a_write_no_farmer_takes_runs_out_and_frees_its_dish_coin_and_its_key_and_is_written_again`).
+//!
+//! The mock chain's farmers ask the fee that real ones ask by default
+//! ([`FARMERS_ASK`]), so no test shows a write landing that would be left out
+//! of every block. A spend that pays nothing, as versions up to v0.56.0 made
+//! them ([`older_rewrite`]) and as a holder of a burner's key may still
+//! ([`spent_elsewhere`]), lands only where a test puts it in a block itself.
 //!
 //! No writer of the node pays from the SSF wallet (stage 4 design §13 row
 //! 12). A version before that row did, on a test network, and a station
@@ -41,8 +53,8 @@
 //! [`publish_node_presence_with`], on the test's lease, gift fuse, network,
 //! chain, clock and seeded random source ([`Setup::listing`]). It lands and
 //! is read back (`a_burner_listing_lands_and_the_resolver_reads_it`), is
-//! rewritten from P(e)'s coin and written from P(e+1) once the era turns
-//! (`a_rewrite_spends_the_listing_burners_coin_and_the_next_era_writes_from_the_next_burner`),
+//! rewritten with P(e)'s next gift and written from P(e+1) once the era turns
+//! (`a_rewrite_claims_the_listing_burners_next_gift_and_the_next_era_writes_from_the_next_burner`),
 //! waits out a dry dish and is written again after a lost race or a full
 //! mempool (`a_burner_listing_that_finds_no_dish_coin_ready_waits_and_is_written_once_one_is_ready`,
 //! `a_burner_listing_that_loses_the_race_for_its_dish_coin_is_written_again_from_another_coin`,
@@ -77,18 +89,17 @@
 //! and only a spend the copy makes after our next write is a second time,
 //! which holds until the next era
 //! (`a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hours`).
-//! A rewrite that loses its coin to the copy's rewrite of the same coin is
-//! told by the listing's verdict instead ([`listing_verdict`]), by the
-//! lease's record of that write's one spend, and is counted once, the
-//! copy's later rewrite during the two hours with it
-//! (`a_rewrite_that_loses_its_coin_to_the_other_copys_rewrite_reads_dead_to_another_copy_and_is_counted_once`).
-//! A rewrite every node refuses because the copy's landed first leaves no
-//! record of its coin, so the next write stops for it
-//! (`a_rewrite_refused_as_the_other_copys_lands_leaves_no_record_of_its_coin_so_the_next_write_stops_for_it`).
+//! A rewrite a version up to v0.56.0 made, which loses its coin to the
+//! copy's rewrite of the same coin, is told by the listing's verdict instead
+//! ([`listing_verdict`]), by the lease's record of that write's one spend, and
+//! is counted once, what the copy writes during the two hours with it
+//! (`an_older_versions_rewrite_that_loses_its_coin_to_the_other_copys_reads_dead_to_another_copy_and_is_counted_once`).
+//! A write every node refuses because the copy's claim of the same dish coin
+//! landed first leaves no record of the gift, so the next write stops for it
+//! (`a_write_refused_as_the_other_copys_claim_of_its_dish_coin_lands_leaves_no_record_of_the_gift_so_the_next_write_stops_for_it`).
 //! A lease that kept no records adopts what its key spent at its first
-//! look, and a coin swept elsewhere is told and the key then funded again
-//! under the fuse
-//! (`a_lease_that_kept_no_records_adopts_what_its_key_spent_and_a_coin_swept_elsewhere_is_told_then_funded_again`).
+//! look, and a coin swept elsewhere is told once and then written past
+//! (`a_lease_that_kept_no_records_adopts_what_its_key_spent_and_a_coin_swept_elsewhere_is_told_and_then_written_past`).
 //! A listing of the key's coins cut short is neither compared nor adopted
 //! (`a_listing_of_the_keys_coins_cut_short_is_neither_compared_nor_adopted_and_the_spend_is_told_once_it_is_whole`).
 //! The beacon's key and a knock's are shared by twins on the same words
@@ -105,12 +116,12 @@
 //! one line and no attempt used ([`knock_not_written`], [`knock_arm`]),
 //! whether its spend was restored after a restart, has landed or settled,
 //! or the lease's file is lost
-//! (`a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_it_holds_or_held_its_coin_is_never_written_again`),
+//! (`a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_its_knock_landed_is_never_written_again`),
 //! and whether a clone spent its coin
 //! (`a_knock_whose_coin_a_clone_spent_elsewhere_is_already_knocked_on_any_lease_and_never_funded_again`).
-//! Only a coin the key made counts, so a stray or a claim a peer lifted out
+//! Only a coin the key spent counts, so a stray or a claim a peer lifted out
 //! of our bundle does not end a knock
-//! (`a_stray_at_a_knock_key_counts_as_a_knock_only_if_the_key_made_it_and_is_never_written_from_at_any_other_amount`).
+//! (`a_coin_others_put_at_a_knock_key_neither_stops_its_knock_nor_is_spent_and_only_a_coin_the_key_spent_means_already_knocked`).
 //! Two hosts take two burners
 //! (`two_knocks_to_two_hosts_in_one_era_come_from_two_burners_with_two_gifts`),
 //! even when their cards name one contact key and so share the inbox hint,
@@ -119,12 +130,12 @@
 //! as do a knock and the listing, of which only the listing's first write
 //! waits on the SSF wallet
 //! (`a_knock_and_the_listing_of_one_node_in_one_era_come_from_two_burners_and_only_the_listings_first_write_waits_on_the_ssf_wallet`).
-//! A dry dish and a blown fuse are waits, with no attempt used
+//! A dry dish, a blown fuse and a full mempool are waits, with no attempt used
 //! (`a_knock_with_no_dish_coin_ready_waits_without_an_attempt_and_goes_out_once_one_is`,
-//! `a_knock_the_blown_fuse_holds_waits_without_an_attempt_and_goes_out_from_the_next_eras_key`);
-//! a lost race, a full mempool and a root of another network each use one
+//! `a_knock_the_blown_fuse_holds_waits_without_an_attempt_and_goes_out_from_the_next_eras_key`,
+//! `a_knock_refused_by_a_full_mempool_waits_without_an_attempt_and_lands_as_built_once_cleared`);
+//! a lost race and a root of another network each use one
 //! (`a_knock_that_loses_its_dish_coin_to_a_strangers_claim_uses_an_attempt_and_goes_out_from_the_next_coin`,
-//! `a_knock_refused_by_a_full_mempool_reads_the_chain_is_busy_uses_an_attempt_and_lands_once_cleared_with_no_fee`,
 //! `a_knock_with_a_burner_root_of_another_network_is_refused_and_writes_nothing`);
 //! and a knock withdrawn at spend time is dropped
 //! (`a_knock_withdrawn_at_spend_time_sends_nothing_and_its_dish_coin_goes_to_the_next_knock`).
@@ -151,9 +162,9 @@
 //! [`Setup::beacon`]). B's first write claims a gift at B's unchanged
 //! address, and a newcomer reads it back as this node's beacon
 //! (`a_burner_beacons_first_write_claims_a_gift_at_bs_unchanged_address_and_is_read_back_as_this_nodes_beacon`).
-//! The next era's is written from B's oldest 1-mojo coin with no gift, never
-//! from a coin sent to fund B
-//! (`the_next_eras_burner_beacon_is_written_from_bs_oldest_one_mojo_coin_with_no_gift_and_never_from_its_funded_coin`).
+//! The next era's claims a gift of its own, and is never written from a coin
+//! B holds
+//! (`the_next_eras_burner_beacon_claims_a_gift_of_its_own_and_spends_none_of_bs_older_coins`).
 //! A beacon B paid for as a wallet in an older version, still in flight,
 //! holds this version's
 //! (`a_money_beacon_of_bs_still_in_flight_holds_the_burner_beacon_until_it_settles`),
@@ -168,15 +179,14 @@
 //! a lost race for one
 //! (`a_burner_beacon_that_loses_the_race_for_its_dish_coin_is_written_again_from_another_coin`),
 //! a full mempool
-//! (`a_burner_beacon_refused_by_a_full_mempool_reads_as_the_chain_busy_and_lands_once_cleared_with_no_fee`)
+//! (`a_burner_beacon_refused_by_a_full_mempool_waits_and_lands_as_built_once_cleared`)
 //! and a blown fuse
 //! (`a_burner_beacon_the_blown_fuse_holds_waits_claims_nothing_and_is_funded_in_the_next_era`).
 //! A beacon whose mark a restart lost is held while it is in flight and then
-//! rewritten from B's coin with no second gift
-//! (`a_burner_beacon_whose_mark_a_restart_lost_is_held_while_in_flight_and_then_rewritten_from_bs_coin_with_no_second_gift`).
-//! A clone's beacon from B's coin leaves ours to be written from the coin it
-//! made
-//! (`a_clones_beacon_from_bs_coin_leaves_ours_to_be_written_from_the_coin_it_made_with_no_gift`),
+//! written once more
+//! (`a_burner_beacon_whose_mark_a_restart_lost_is_held_while_in_flight_and_then_written_once_more`).
+//! A clone's beacon from B does not stop ours
+//! (`a_clones_beacon_from_b_does_not_stop_ours_and_a_newcomer_reads_the_newer`),
 //! and a reorganization that gives a first beacon's dish coin to a stranger
 //! has it written again from another coin, with one gift counted
 //! (`a_reorg_that_gives_a_first_beacons_dish_coin_to_a_stranger_has_it_written_again_from_another_coin_with_one_gift_counted`).
@@ -222,11 +232,11 @@
 //!
 //! The presence mark, the beacon mark and a knock entry file a write whole
 //! (§4.4): its parent as their coin id, its parked input beside it and its
-//! payer. A burner's first write filed there is confirmed by the marks' own
+//! payer. A burner's write filed there is confirmed by the marks' own
 //! readers on the test's lease and network, by g under the hint
-//! (`a_burners_first_write_filed_in_its_mark_is_confirmed_by_its_gift_under_the_hint_and_its_rewrite_by_its_one_coin`),
+//! (`a_burners_write_filed_in_its_mark_is_confirmed_by_its_gift_under_the_hint_and_so_is_its_rewrite`),
 //! and dies with F
-//! (`a_burners_first_write_whose_dish_coin_a_stranger_claimed_reads_dead_from_its_mark_once_settled_and_pending_for_ever_without_its_parked_input`).
+//! (`a_burners_write_whose_dish_coin_a_stranger_claimed_reads_dead_from_its_mark_once_settled_and_pending_for_ever_without_its_parked_input`).
 //!
 //! The sign-off review's audit (§11, `SSF_CHIA_AUDIT=1`) names the address
 //! each writer's coin sits at, read off the chain after the write the
@@ -267,15 +277,15 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::audit::{audit_of, AUDIT_ERAS_BACK};
-use super::claim_write::{build_burner_bundle, burner_write_with, AlreadyKnocked, BurnerInput, BurnerWait, GiftFuse};
+use super::claim_write::{build_burner_bundle, burner_write_with, write_ends, AlreadyKnocked, BurnerBundle, BurnerWait, GiftFuse, MAX_GIFTS_PER_ERA};
 use super::foreign_pause::{FOREIGN_PAUSE_SECS, PAUSED_NEXT_EDITION_WORDS, PAUSED_TWO_HOURS_WORDS};
 use crate::chia_burner::{BurnerKey, BurnerRoot, MoneyKey};
-use crate::chia_faucet::{claim_spend, claim_to, dish_claim, FaucetCoin, FaucetParams, GAP_BLOCKS, GIFT_MOJOS, MAX_FAUCET_PAGES};
+use crate::chia_faucet::{claim_spend, claim_start, claim_to, dish_claim, FaucetCoin, FaucetParams, FEE_MOJOS, GAP_BLOCKS, GIFT_MOJOS, MAX_FAUCET_PAGES};
 use crate::chia_knock::{KnockBook, SETTLED_DEPTH};
-use crate::chia_peer::mock::chain::{MockChain, FAILED};
+use crate::chia_peer::mock::chain::{MockChain, FAILED, FARMERS_ASK};
 use crate::chia_peer::mock::MockNode;
 use crate::chia_peer_lane::{Lane, PeerLane, Trust};
-use crate::chia_resolve::{child_under_hint, extract_ciphertext, memo_digest, read_beacons, read_ck, read_inbox, spent_heights, unix_now, HintChild, WriteStanding};
+use crate::chia_resolve::{bundle_ends, child_under_hint, extract_ciphertext, memo_digest, read_beacons, read_ck, read_inbox, spent_heights, unix_now, HintChild, WriteStanding};
 use chia_protocol::ProtocolMessageTypes;
 use rand::{rngs::StdRng, SeedableRng};
 
@@ -288,12 +298,25 @@ const CK: [u8; 32] = [21; 32];
 const ROOM: &str = "r";
 const ROOM_KEY: [u8; 32] = [23; 32];
 
+/// What one claim takes out of a dish coin: the gift, and the fee the
+/// farmers get for the whole bundle ([`FaucetParams::price`]).
+const PRICE: u64 = GIFT_MOJOS + FEE_MOJOS;
+
+/// A coin of a wallet's that pays the farmers for one memo spend and comes
+/// back to it as 1,000 mojos.
+const PURSE: u64 = PUBLISH_FEE + 1000;
+
+/// The fee per unit of cost that fills the mempools where a test makes them
+/// full ([`MockChain::set_full_of`]): more than any write of ours pays.
+const FULL_OF: u128 = 100;
+
 /// A chain, its two nodes, a lane on them at both trust levels, a wallet
 /// lease with no file, the gift fuse a burner's writes count their gifts in
 /// (stage 4 design §5.2), kept in memory alone, and the instant the lease is
 /// next reconciled at. The chain is the test network's ([`setup`]) unless a
 /// test asks for another's ([`setup_on`]); the lease is reconciled on the
-/// chain's network.
+/// chain's network. Its farmers ask the fee real ones ask by default
+/// ([`FARMERS_ASK`]), so a write that pays too little never lands here.
 struct Setup {
     net: crate::chia_network::ChiaNet,
     chain: MockChain,
@@ -318,6 +341,7 @@ async fn setup() -> Setup {
 /// that network's own keys ([`Setup::arm_beacon_on`]).
 async fn setup_on(net: crate::chia_network::ChiaNet) -> Setup {
     let chain = MockChain::new(net);
+    chain.set_farmers_ask(FARMERS_ASK);
     let (a, b) = chain.pair().await;
     let lane = chain.lane(&a, &b);
     let money = PeerLane::new(lane.clone(), Trust::Agreed);
@@ -459,9 +483,10 @@ impl Setup {
     /// test takes seconds), so it asks about no parked spend, and judges the
     /// settling ones by the same chain again.
     /// The write spends one coin, `input`, to itself ([`WriteCoins::one`]),
-    /// as every write but a burner's first does: that one is found by the
-    /// gift g and parked as the dish coin F (`claim_write`'s builder, stage 4
-    /// design §4.4). Judged as a mark an older node saved
+    /// as the SSF wallet's do and as a burner's rewrite did up to v0.56.0. A
+    /// burner's write is found by the gift g and parked as the dish coin F
+    /// (`claim_write`'s builder, stage 4 design §4.4), and judged by both
+    /// ([`Self::judge_split`]). Judged as a mark an older node saved
     /// is, with no memo digest: by its hint alone ([`Self::standing_with_memo`]
     /// for a mark this build saves).
     async fn standing(&mut self, hint: Bytes32, input: Bytes32, spend: u64) -> WriteStanding {
@@ -476,10 +501,11 @@ impl Setup {
     }
 
     /// [`Self::standing_with_memo`] of a burner's write, by the two coins it
-    /// is found and judged by (stage 4 design §4.4): for a first write, the
+    /// is found and judged by (stage 4 design §4.4): the
     /// gift g its coin names as its parent, which the hint lookup asks
     /// about, and the dish coin F the lease parked, which the lease's word
-    /// and the spent-height lookup ask about; for a rewrite, its one coin as
+    /// and the spent-height lookup ask about; for an older version's rewrite,
+    /// its one coin as
     /// both. `spend` is the number the writer kept beside the write, if any.
     async fn judge_split(&mut self, hint: Bytes32, coins: WriteCoins, memo: Bytes32, spend: Option<u64>) -> WriteStanding {
         self.judge(hint, coins, Some(memo), spend).await
@@ -750,9 +776,20 @@ fn our_memo(payer: &SecretKey, coin: Coin, hint: Bytes32, body: Vec<u8>) -> Spen
 }
 
 /// The coin a write of `payer`'s spending `coin` creates: back to the
-/// wallet at the coin's full amount, since a write pays no fee.
+/// wallet, less the fee the farmers get ([`PUBLISH_FEE`]).
 fn written(payer: &SecretKey, coin: Coin) -> Coin {
-    Coin::new(coin.coin_id(), our_puzzle_hash(payer), coin.amount)
+    Coin::new(coin.coin_id(), our_puzzle_hash(payer), coin.amount - PUBLISH_FEE)
+}
+
+/// `coin` of `payer`'s spent back to its own address whole, with `body`'s
+/// memo under `hint`: a write that pays nothing itself, for a bundle whose
+/// fee another spend pays.
+fn own_coin_to_itself(payer: &SecretKey, coin: Coin, hint: Bytes32, body: Vec<u8>) -> SpendBundle {
+    let mut ctx = SpendContext::new();
+    let memos = ctx.memos(&(hint, (Bytes::new(body), ()))).unwrap();
+    let conditions = Conditions::new().create_coin(our_puzzle_hash(payer), coin.amount, memos);
+    StandardLayer::new(payer.public_key().derive_synthetic()).spend(&mut ctx, coin, conditions).unwrap();
+    sign_standard_spends(NET, payer, ctx.take()).unwrap()
 }
 
 /// The digest of the memo `bundle` carries under `hint` ([`memo_digest`]):
@@ -767,10 +804,12 @@ fn memo_of(bundle: &SpendBundle, hint: Bytes32) -> Bytes32 {
     memo_digest(&carried.expect("the bundle carries a memo under the hint"))
 }
 
-/// The dish's TAKE of `dish` to `recipient`, keyless and fee 0, built by
-/// the builder `chia_faucet`'s claim uses ([`claim_spend`]).
-fn claim(params: &FaucetParams, dish: Coin, recipient: Bytes32) -> SpendBundle {
-    SpendBundle::new(vec![claim_spend(params, dish, recipient).unwrap()], Signature::default())
+/// The dish's TAKE of `dish` to `recipient`, keyless and paying the dish's
+/// own fee, built by the builder `chia_faucet`'s claim uses
+/// ([`claim_spend`]) as a claimer at the chain's peak builds it.
+fn claim(s: &Setup, params: &FaucetParams, dish: Coin, recipient: Bytes32) -> SpendBundle {
+    let start = claim_start(s.chain.peak());
+    SpendBundle::new(vec![claim_spend(params, dish, recipient, start).unwrap()], Signature::default())
 }
 
 /// The lobby dish of the test's network, the one dish that funds a burner
@@ -850,31 +889,32 @@ fn names_no_burner(e: &anyhow::Error, key: &BurnerKey) {
 
 /// `n` payers of burners no test writes for, from test wallets 100 up: what
 /// a used fuse has counted.
-fn strangers(n: u8) -> Vec<Payer> {
-    (0..n).map(|i| Payer::of_burner(&burner(100 + i, 0))).collect()
+fn strangers(n: u32) -> Vec<Payer> {
+    (0..n).map(|i| Payer::of_burner(&burner(100 + u8::try_from(i).unwrap(), 0))).collect()
 }
 
-/// Lobby dish coins of `amounts`, made in one block and then [`GAP_BLOCKS`]
-/// blocks old, so each is ready to claim: the coins, and the height that
-/// made them.
-async fn ready_dishes(s: &Setup, amounts: &[u64]) -> (Vec<Coin>, u32) {
-    let coins = amounts.iter().map(|amount| s.chain.fund(lobby().puzzle_hash(), *amount, None)).collect();
+/// Lobby dish coins that each hold what so many `claims` take ([`PRICE`]),
+/// made in one block and then [`GAP_BLOCKS`] blocks old, so each is ready to
+/// claim: the coins, and the height that made them.
+async fn ready_dishes(s: &Setup, claims: &[u64]) -> (Vec<Coin>, u32) {
+    let coins = claims.iter().map(|claims| s.chain.fund(lobby().puzzle_hash(), *claims * PRICE, None)).collect();
     let made = s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS).await;
     (coins, made)
 }
 
 /// [`ready_dishes`] of one coin.
-async fn ready_dish(s: &Setup, amount: u64) -> (Coin, u32) {
-    let (coins, made) = ready_dishes(s, &[amount]).await;
+async fn ready_dish(s: &Setup, claims: u64) -> (Coin, u32) {
+    let (coins, made) = ready_dishes(s, &[claims]).await;
     (coins[0], made)
 }
 
-/// A coin of `amount` in `net`'s lobby dish on the test's chain, made and
-/// then [`GAP_BLOCKS`] blocks old, so it is ready to claim there if the
-/// chain is `net`'s, and is no dish coin at all if it is another network's.
-async fn ready_dish_of(s: &Setup, net: crate::chia_network::ChiaNet, amount: u64) -> Coin {
-    let coin = s.chain.fund(FaucetParams::lobby(net).puzzle_hash(), amount, None);
+/// A coin in `net`'s lobby dish on the test's chain that holds what so many
+/// `claims` take, made and then [`GAP_BLOCKS`] blocks old, so it is ready to
+/// claim there if the chain is `net`'s, and is no dish coin at all if it is
+/// another network's.
+async fn ready_dish_of(s: &Setup, net: crate::chia_network::ChiaNet, claims: u64) -> Coin {
+    let coin = s.chain.fund(FaucetParams::lobby(net).puzzle_hash(), claims * PRICE, None);
     s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS).await;
     coin
@@ -891,6 +931,29 @@ fn gift(key: &BurnerKey, dish: Coin) -> Coin {
 /// burner, the burner's one coin (R5, R7 in §4.2).
 fn burner_coin(key: &BurnerKey, parent: Bytes32) -> Coin {
     Coin::new(parent, key.puzzle_hash(), 1)
+}
+
+/// `key`'s write of `body` under `hint` in `era`, paid for by the dish coin
+/// `f` that block `made` made: built as the burner's writer builds it at the
+/// chain's peak ([`dish_claim`], [`write_ends`], [`build_burner_bundle`]),
+/// and neither parked nor sent.
+fn built_by_hand(s: &Setup, key: &BurnerKey, (f, made): (Coin, u32), era: u64, hint: Bytes32, body: Vec<u8>) -> BurnerBundle {
+    let dish = FaucetCoin { coin: f, confirmed_height: made };
+    let claimed = dish_claim(&lobby(), dish, key.puzzle_hash(), claim_start(s.chain.peak())).unwrap();
+    build_burner_bundle(NET, key, &claimed, write_ends(&claimed, era), hint, body).unwrap()
+}
+
+/// The one of `coins` that is none of `spent`: the lobby coin a test's
+/// writes left, or the one the next write can only claim.
+fn left_of(coins: &[Coin], spent: &[Bytes32]) -> Coin {
+    let left: Vec<Coin> = coins.iter().filter(|c| !spent.contains(&c.coin_id())).copied().collect();
+    assert_eq!(left.len(), 1, "one coin left");
+    left[0]
+}
+
+/// Whether the chain holds `coin` unspent.
+fn unspent(s: &Setup, coin: Coin) -> bool {
+    s.chain.record(coin.coin_id()).is_some_and(|(_, _, spent)| spent.is_none())
 }
 
 /// Why a burner's write waited, if it did ([`BurnerWait`]), read as a
@@ -1017,7 +1080,8 @@ fn roll_back(s: &mut Setup, path: &std::path::Path, money: &SecretKey) {
 
 /// A spend of `coin`, the burner's, by a holder of `key` that is not this
 /// lease (a cloned folder, or a stolen W: stage 4 design §10), sending its 1
-/// mojo to `elsewhere`, signed and not parked.
+/// mojo to `elsewhere`, signed and not parked. It pays no fee, so a test puts
+/// it in a block itself ([`MockChain::include_next`]).
 fn spent_elsewhere(key: &BurnerKey, coin: Coin, elsewhere: Bytes32) -> SpendBundle {
     let mut ctx = SpendContext::new();
     let conditions = Conditions::new().create_coin(elsewhere, coin.amount, chia_puzzle_types::Memos::None);
@@ -1041,17 +1105,29 @@ fn cloned_folder(dir: &Dir, path: &std::path::Path, w: &SecretKey, era: u64, fun
     (lease, std::sync::Mutex::new(GiftFuse::preset(era, [funded])))
 }
 
-/// The other copy's rewrite of the listing from `coin`, the coin of the
-/// listing burner `key` made at height `made`: `node`'s record for `era`
-/// with `entries`, dated `now`, built as the listing's writer builds a
-/// rewrite ([`presence_memo`], [`build_burner_bundle`]) by a holder of the
-/// same words, contact key and node key, and parked on no lease of the
-/// test's. It makes the very coin a rewrite of ours from `coin` would make
-/// ([`burner_coin`]); only its memo tells the two apart.
-fn copys_rewrite(key: &BurnerKey, coin: Coin, made: u32, node: &iroh::SecretKey, era: u64, entries: &[AddrEntry], now: u64) -> SpendBundle {
+/// The other copy's write of the listing from the listing burner `key`, paid
+/// for by the dish coin `f` that block `made` made: `node`'s record for
+/// `era` with `entries`, dated `now`, built as the listing's writer builds it
+/// ([`presence_memo`], [`built_by_hand`]) by a holder of the same words,
+/// contact key and node key, and parked on no lease of the test's. From one
+/// dish coin it makes the very coins a write of ours would make, the gift and
+/// the record's coin; only its memo tells the two apart.
+fn copys_write(s: &Setup, key: &BurnerKey, (f, made): (Coin, u32), node: &iroh::SecretKey, era: u64, entries: &[AddrEntry], now: u64) -> SpendBundle {
     let (hint, memo) = presence_memo(NET, node, &CK, era, entries, now).unwrap();
-    let own = BurnerInput::Own(FaucetCoin { coin, confirmed_height: made });
-    build_burner_bundle(NET, key, &own, hint, memo).unwrap().bundle
+    built_by_hand(s, key, (f, made), era, hint, memo).bundle
+}
+
+/// The write `key`'s own 1-mojo coin `coin` was rewritten with in versions
+/// up to v0.56.0: that one coin spent to `key` again with `body`'s memo under
+/// `hint`, and no fee. No version makes one any more, and no farmer takes one
+/// from a mempool by default; a lease, a mark or a block an older version
+/// left may still hold one.
+fn older_rewrite(key: &BurnerKey, coin: Coin, hint: Bytes32, body: Vec<u8>) -> SpendBundle {
+    let mut ctx = SpendContext::new();
+    let memos = ctx.memos(&(hint, (Bytes::new(body), ()))).unwrap();
+    let conditions = Conditions::new().create_coin(key.puzzle_hash(), coin.amount, memos);
+    StandardLayer::new(key.public_key().derive_synthetic()).spend(&mut ctx, coin, conditions).unwrap();
+    key.sign_spends(NET, ctx.take()).unwrap()
 }
 
 /// The coin a listing's write stopped for, when it stopped because another
@@ -1070,7 +1146,7 @@ fn stopped_for(write: &Result<(Bytes32, MemoWrite)>) -> Option<Bytes32> {
 fn stopped(write: &Result<(Bytes32, MemoWrite)>, coin: Coin, key: &BurnerKey) {
     assert_eq!(stopped_for(write), Some(coin.coin_id()), "{:?}", write.as_ref().err());
     let e = write.as_ref().err().expect("stopped");
-    assert!(!is_typed_wait(e) && !chain_busy(e), "neither a wait nor the chain's refusal");
+    assert!(!is_typed_wait(e), "neither a wait nor the chain's refusal");
     names_no_burner(e, key);
     let line = listing_failure_line(0, e);
     assert!(!line.contains("retry"), "{line}");
@@ -1128,9 +1204,8 @@ fn knocked_already(write: &Result<MemoWrite>) -> bool {
 }
 
 /// That no text the knock arm gives for the knock's failure `e` names its key
-/// `key`: neither the knock's failure words ([`knock_failure_words`]), nor
-/// its drop line for `req`
-/// ([`knock_dropped_line`]), nor the log's text of it (`{e:#}`) holds the
+/// `key`: neither its drop line for `req` ([`knock_dropped_line`]) nor the
+/// log's text of it (`{e:#}`) holds the
 /// key's payer text, the hex of its puzzle hash, or its address on any
 /// network. A log that named it would tie the knock's coin to this station
 /// for whoever reads it, the link stage 4 design §2 closes.
@@ -1138,7 +1213,7 @@ fn knock_names_no_burner(e: &anyhow::Error, req: &KnockRequest, key: &BurnerKey)
     let hex = Payer::of_burner(key).hex();
     let addresses: Vec<String> =
         crate::chia_network::ChiaNet::ALL.iter().map(|net| chia_sdk_utils::Address::new(key.puzzle_hash(), net.prefix().to_string()).encode().unwrap()).collect();
-    for text in [knock_failure_words(e), knock_dropped_line(req, e).unwrap_or_default(), format!("{e:#}")] {
+    for text in [knock_dropped_line(req, e).unwrap_or_default(), format!("{e:#}")] {
         assert!(!text.contains(&hex), "{text}");
         assert!(addresses.iter().all(|a| !text.contains(a.as_str())), "{text}");
     }
@@ -1284,9 +1359,11 @@ async fn beacons_of(s: &Setup, era: u64, peak: u32, now: u64) -> Vec<(iroh::Publ
 /// stage 4 PR 12 made one on a test network (its `publish_memo_on`, the
 /// writer the SSF wallet paid through): under the lease's gate, with the
 /// lease reconciled at `at`, the wallet's largest free coin is spent to
-/// itself with `body`'s memo under `hint`, fee 0 ([`memo_bundle`]), under
+/// itself with `body`'s memo under `hint` ([`memo_bundle`]), under
 /// the card gate `gate` if one is given, and pushed parked under the wallet
-/// as its payer ([`push_parked_as`]). The node has no such writer any more.
+/// as its payer ([`push_parked_as`]). That version paid no fee; this pays
+/// what the farmers ask now, or no such write would land here. The node has
+/// no such writer any more.
 /// It is kept here, on the test's network, because a station that moved to
 /// burner keys in the middle of an era still has such a write on its lease,
 /// in its marks and on the chain, and the hint rule (§8.3), the steps that
@@ -1337,7 +1414,7 @@ async fn the_wallets_coin_picker_gives_the_largest_free_coin_and_passes_over_tho
     let mut s = setup().await;
     let payer = wallet(19);
     let ours = our_puzzle_hash(&payer);
-    let (small, large, middle) = (s.chain.fund(ours, 1, None), s.chain.fund(ours, 1000, None), s.chain.fund(ours, 30, None));
+    let (small, large, middle) = (s.chain.fund(ours, PUBLISH_FEE + 1, None), s.chain.fund(ours, PURSE, None), s.chain.fund(ours, PUBLISH_FEE + 30, None));
     let funded = s.chain.farm().await;
     let hint = Bytes32::new([0x19; 32]);
 
@@ -1357,16 +1434,17 @@ async fn the_wallets_coin_picker_gives_the_largest_free_coin_and_passes_over_tho
 /// A presence write lands, the resolver's reader opens it under the
 /// contact key's hint as its node's, and the lease, reconciled, holds the
 /// spend settling until it is SETTLED_DEPTH deep and then lets it go. The
-/// write pays no fee: its coin comes back to the wallet whole.
+/// write pays the farmers their fee, and the rest of its coin comes back to
+/// the wallet.
 #[tokio::test]
 async fn a_presence_write_lands_and_the_resolver_reads_it_back() {
     let mut s = setup().await;
     let (payer, node) = (wallet(1), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a presence write pays no fee");
+    assert_eq!(s.chain.fee_of(&bundle), PUBLISH_FEE, "what the farmers ask, and a little over");
     s.push(&payer, &bundle, (coin.coin_id(), funded)).await.unwrap();
     let spend = s.lease.spend_of(&coin.coin_id()).expect("parked under its spend");
     assert_eq!(s.chain.mempool(), vec![bundle.name()]);
@@ -1374,7 +1452,7 @@ async fn a_presence_write_lands_and_the_resolver_reads_it_back() {
     assert!(s.lease.is_parked(&coin.coin_id()));
 
     let landed = s.chain.farm().await;
-    assert_eq!(s.chain.children(coin.coin_id()), vec![written(&payer, coin)], "the coin came back whole");
+    assert_eq!(s.chain.children(coin.coin_id()), vec![written(&payer, coin)], "the coin came back, less the fee");
     let peak = s.carrier.peak_height().await.unwrap();
     assert_eq!(peak, landed);
     let found = read_ck(NET, &s.carrier, &CK, peak, unix_now(), &mut HashMap::new()).await.unwrap();
@@ -1407,7 +1485,7 @@ async fn a_presence_write_confirmed_outside_the_era_it_was_sealed_for_is_listed_
     let payer = wallet(2);
     let (early, late) = (iroh::SecretKey::generate(), iroh::SecretKey::generate());
     let ours = our_puzzle_hash(&payer);
-    let (first, second) = (s.chain.fund(ours, 1000, None), s.chain.fund(ours, 2000, None));
+    let (first, second) = (s.chain.fund(ours, PURSE, None), s.chain.fund(ours, PURSE + 1000, None));
     s.chain.farm_to(ERA_BLOCKS - 1).await;
     let (stale_hint, stale) = presence_write(&payer, &early, &CK, first, 0);
     let (_, fresh) = presence_write(&payer, &late, &CK, second, 1);
@@ -1447,7 +1525,7 @@ async fn a_knock_opens_for_the_host_and_for_nobody_else() {
     let hint = knock_hint(NET, &req, &ROOM_KEY, 0);
     let (knocker, thief, forger) = (wallet(3), wallet(4), wallet(5));
     let (knocker_node, forger_node) = (iroh::SecretKey::generate(), iroh::SecretKey::generate());
-    let coins: Vec<Coin> = [&knocker, &thief, &forger].iter().map(|w| s.chain.fund(our_puzzle_hash(w), 1000, None)).collect();
+    let coins: Vec<Coin> = [&knocker, &thief, &forger].iter().map(|w| s.chain.fund(our_puzzle_hash(w), PURSE, None)).collect();
     let funded = s.chain.farm().await;
 
     let ck_from = [41u8; 32];
@@ -1474,20 +1552,21 @@ async fn a_knock_opens_for_the_host_and_for_nobody_else() {
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// A full mempool refuses a fresh fee-0 write with Chia's reason; the lease
-/// hands its coin back, since the nodes hold nothing of it. Once the
-/// mempool clears, the same bundle, with no fee added, is taken and lands.
+/// A mempool full of spends that pay more refuses a fresh write with Chia's
+/// reason; the lease hands its coin back, since the nodes hold nothing of it.
+/// Once the mempool clears, the same bundle, with nothing added to its fee,
+/// is taken and lands.
 #[tokio::test]
-async fn a_full_mempool_refuses_a_fresh_fee_zero_write_and_takes_it_once_cleared_with_no_fee_added() {
+async fn a_full_mempool_refuses_a_fresh_write_and_takes_the_same_bundle_once_cleared() {
     let mut s = setup().await;
     let (payer, node) = (wallet(6), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     match s.push(&payer, &bundle, (coin.coin_id(), funded)).await {
-        Err(PushError::Rejected(why)) => assert!(why.contains("INVALID_FEE_TOO_CLOSE_TO_ZERO"), "{why}"),
+        Err(PushError::Rejected(why)) => assert!(why.contains("INVALID_FEE_LOW_FEE"), "{why}"),
         other => panic!("expected a rejection, got {other:?}"),
     }
     assert!(!s.lease.is_taken(&coin.coin_id()), "a rejection hands the coin back");
@@ -1497,7 +1576,7 @@ async fn a_full_mempool_refuses_a_fresh_fee_zero_write_and_takes_it_once_cleared
     s.push(&payer, &bundle, (coin.coin_id(), funded)).await.unwrap();
     let spend = s.lease.spend_of(&coin.coin_id()).unwrap();
     let landed = s.chain.farm().await;
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), PUBLISH_FEE);
     assert_eq!(s.chain.children(coin.coin_id()), vec![written(&payer, coin)]);
     assert_eq!(s.standing_with_memo(hint, coin.coin_id(), memo, spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
     assert_eq!(s.sent(), HashSet::from([bundle.name()]));
@@ -1513,7 +1592,7 @@ async fn a_full_mempool_refuses_a_fresh_fee_zero_write_and_takes_it_once_cleared
 async fn an_evicted_write_the_nodes_still_remember_stays_parked_until_they_forget_it_and_then_lands() {
     let mut s = setup().await;
     let (payer, node) = (wallet(7), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
@@ -1534,21 +1613,21 @@ async fn an_evicted_write_the_nodes_still_remember_stays_parked_until_they_forge
     assert_eq!(s.chain.mempool(), vec![bundle.name()], "the probe was taken");
     let landed = s.chain.farm().await;
     assert_eq!(s.standing_with_memo(hint, coin.coin_id(), memo, spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), PUBLISH_FEE);
     assert_eq!(s.sent(), HashSet::from([bundle.name()]), "the saved bundle, never built again");
     assert!(s.chain.unanswered().is_empty());
 }
 
 /// A write the lease probed while it sat in the mempool (which takes its
 /// name out of the seen cache, as a re-send of a mempool item does) and that
-/// a full mempool then evicted is refused INVALID_FEE_TOO_CLOSE_TO_ZERO on
+/// a full mempool then evicted is refused INVALID_FEE_LOW_FEE on
 /// the next probe, no final word, so it stays parked; once the mempool
-/// clears, the probe pushes the saved fee-0 bundle and it lands.
+/// clears, the probe pushes the saved bundle and it lands.
 #[tokio::test]
 async fn a_write_evicted_from_a_full_mempool_stays_parked_and_lands_once_the_mempool_clears() {
     let mut s = setup().await;
     let (payer, node) = (wallet(8), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
@@ -1557,10 +1636,10 @@ async fn a_write_evicted_from_a_full_mempool_stays_parked_and_lands_once_the_mem
     s.reconcile().await;
     assert!(s.lease.is_parked(&coin.coin_id()), "live in the mempool");
     s.chain.evict_all();
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     s.reconcile().await;
     assert!(s.lease.is_parked(&coin.coin_id()), "a full mempool is no final word");
-    let refused = (FAILED, Some("INVALID_FEE_TOO_CLOSE_TO_ZERO".to_string()));
+    let refused = (FAILED, Some("INVALID_FEE_LOW_FEE".to_string()));
     assert_eq!(s.chain.acks_for(bundle.name()).split_off(4), vec![refused; 2]);
     s.chain.farm().await;
     assert_eq!(s.chain.record(coin.coin_id()).unwrap().2, None);
@@ -1570,7 +1649,7 @@ async fn a_write_evicted_from_a_full_mempool_stays_parked_and_lands_once_the_mem
     assert_eq!(s.chain.mempool(), vec![bundle.name()]);
     let landed = s.chain.farm().await;
     assert_eq!(s.standing_with_memo(hint, coin.coin_id(), memo, spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
-    assert_eq!(s.chain.fee_of(&bundle), 0, "no fee added");
+    assert_eq!(s.chain.fee_of(&bundle), PUBLISH_FEE, "nothing added to it");
     assert_eq!(s.sent(), HashSet::from([bundle.name()]));
     assert!(s.chain.unanswered().is_empty());
 }
@@ -1580,13 +1659,12 @@ async fn a_write_evicted_from_a_full_mempool_stays_parked_and_lands_once_the_mem
 /// too busy to validate it in time: the next probe hears
 /// INVALID_SPEND_BUNDLE from both, a soft failure and no final word, so the
 /// coin stays parked under its own number and nothing is freed. Once the
-/// nodes are no longer busy, the probe pushes the saved fee-0 bundle and it
-/// lands.
+/// nodes are no longer busy, the probe pushes the saved bundle and it lands.
 #[tokio::test]
 async fn a_write_both_busy_nodes_refuse_stays_parked_and_lands_once_they_are_not_busy() {
     let mut s = setup().await;
     let (payer, node) = (wallet(15), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     s.push(&payer, &bundle, (coin.coin_id(), funded)).await.unwrap();
@@ -1611,7 +1689,7 @@ async fn a_write_both_busy_nodes_refuse_stays_parked_and_lands_once_they_are_not
     assert_eq!(s.chain.mempool(), vec![bundle.name()], "the probe pushed the saved bundle");
     let landed = s.chain.farm().await;
     assert_eq!(s.standing(hint, coin.coin_id(), spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
-    assert_eq!(s.chain.fee_of(&bundle), 0, "no fee added");
+    assert_eq!(s.chain.fee_of(&bundle), PUBLISH_FEE, "nothing added to it");
     assert_eq!(s.sent(), HashSet::from([bundle.name()]), "the saved bundle, never built again");
     assert!(s.chain.unanswered().is_empty());
 }
@@ -1625,7 +1703,7 @@ async fn a_write_both_busy_nodes_refuse_stays_parked_and_lands_once_they_are_not
 async fn a_reorg_drops_the_write_and_the_lease_pushes_its_saved_bundle_again_until_it_lands() {
     let mut s = setup().await;
     let (payer, node) = (wallet(9), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
@@ -1663,7 +1741,7 @@ async fn a_reorg_drops_the_write_and_the_lease_pushes_its_saved_bundle_again_unt
 async fn a_reorg_one_node_has_not_taken_yet_gives_no_verdict_and_the_lease_keeps_the_write_until_both_agree() {
     let mut s = setup().await;
     let (payer, node) = (wallet(14), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
@@ -1695,40 +1773,41 @@ async fn a_reorg_one_node_has_not_taken_yet_gives_no_verdict_and_the_lease_keeps
     assert_eq!(s.chain.mempool(), vec![bundle.name()], "the probe pushed the saved bundle");
     let again = s.chain.farm().await;
     assert_eq!(s.standing_with_memo(hint, coin.coin_id(), memo, spend).await, WriteStanding::Confirmed { height: again, seen_at: Some(again) });
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), PUBLISH_FEE);
     assert_eq!(s.sent(), HashSet::from([bundle.name()]), "one bundle, never built again");
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// A dish's TAKE and a write from the mojo it gives, sent as one bundle:
-/// the gift is created and spent in one block, and every lookup the
-/// resolver makes finds it. The reader opens the record through the gift,
-/// its parent; the gift and the dish coin are listed spent where they
-/// went; and the write is the child under the hint whose parent is the
-/// gift.
+/// A dish's TAKE and a write from the mojo it gives, sent as one bundle
+/// whose fee is the dish's alone: the gift is created and spent in one block,
+/// and every lookup the resolver makes finds it. The reader opens the record
+/// through the gift, its parent; the gift and the dish coin are listed spent
+/// where they went; and the write is the child under the hint whose parent is
+/// the gift.
 #[tokio::test]
 async fn an_ephemeral_coin_is_found_through_its_parent_by_every_lookup_the_resolver_makes() {
     let mut s = setup().await;
     let params = FaucetParams::for_room(NET, &ROOM_KEY);
-    let dish = s.chain.fund(params.puzzle_hash(), 10, None);
+    let dish = s.chain.fund(params.puzzle_hash(), 10 * PRICE, None);
     let filled = s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS).await;
     let (payer, node) = (wallet(10), iroh::SecretKey::generate());
     let gift = Coin::new(dish.coin_id(), our_puzzle_hash(&payer), GIFT_MOJOS);
-    let (hint, write) = presence_write(&payer, &node, &CK, gift, 0);
-    let both = SpendBundle::aggregate(&[claim(&params, dish, our_puzzle_hash(&payer)), write]);
-    assert_eq!(s.chain.fee_of(&both), 0);
+    let (hint, memo) = presence_memo(NET, &node, &CK, 0, &entries(), unix_now()).unwrap();
+    let write = own_coin_to_itself(&payer, gift, hint, memo);
+    let both = SpendBundle::aggregate(&[claim(&s, &params, dish, our_puzzle_hash(&payer)), write]);
+    assert_eq!(s.chain.fee_of(&both), FEE_MOJOS);
     s.push(&payer, &both, (dish.coin_id(), filled)).await.unwrap();
     let spend = s.lease.spend_of(&dish.coin_id()).unwrap();
     let landed = s.chain.farm().await;
     assert_eq!(s.chain.record(gift.coin_id()), Some((gift, landed, Some(landed))), "created and spent in one block");
-    let rest = Coin::new(dish.coin_id(), params.puzzle_hash(), 10 - GIFT_MOJOS);
+    let rest = Coin::new(dish.coin_id(), params.puzzle_hash(), 9 * PRICE);
     let mut dished = vec![gift, rest];
     dished.sort_by_key(Coin::coin_id);
     assert_eq!(s.chain.children(dish.coin_id()), dished);
 
     let found = read_ck(NET, &s.carrier, &CK, landed, unix_now(), &mut HashMap::new()).await.unwrap();
-    assert_eq!(found.iter().map(|f| (f.record.node_id.clone(), f.coin_id, f.confirmed_height)).collect::<Vec<_>>(), vec![(node.public().to_string(), written(&payer, gift).coin_id(), landed)]);
+    assert_eq!(found.iter().map(|f| (f.record.node_id.clone(), f.coin_id, f.confirmed_height)).collect::<Vec<_>>(), vec![(node.public().to_string(), Coin::new(gift.coin_id(), gift.puzzle_hash, GIFT_MOJOS).coin_id(), landed)]);
     let mut spent = spent_heights(&s.money, vec![dish.coin_id(), gift.coin_id()]).await.unwrap();
     spent.sort();
     let mut want = vec![(dish.coin_id(), landed), (gift.coin_id(), landed)];
@@ -1750,7 +1829,7 @@ async fn an_ephemeral_coin_is_found_through_its_parent_by_every_lookup_the_resol
 async fn a_foreign_spend_of_a_coin_our_write_holds_is_seen_as_another_spend_of_ours() {
     let mut s = setup().await;
     let (payer, node) = (wallet(11), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let memo = memo_of(&bundle, hint);
@@ -1796,7 +1875,7 @@ async fn a_foreign_spend_of_a_coin_our_write_holds_is_seen_as_another_spend_of_o
 async fn a_coin_made_again_under_another_hint_by_a_new_fork_does_not_confirm_the_write_the_old_fork_held() {
     let mut s = setup().await;
     let (payer, node) = (wallet(16), iroh::SecretKey::generate());
-    let coin = s.chain.fund(our_puzzle_hash(&payer), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&payer), PURSE, None);
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, coin, 0);
     let (other_hint, other) = presence_write(&payer, &iroh::SecretKey::generate(), &[22u8; 32], coin, 0);
@@ -1916,8 +1995,8 @@ async fn a_stale_inbox_row_on_one_node_hides_no_knock_lets_no_peer_go_and_our_kn
     let hint = knock_hint(NET, &req, &ROOM_KEY, 0);
     let (knocker, planter) = (wallet(17), wallet(18));
     let knocker_node = iroh::SecretKey::generate();
-    let coin = s.chain.fund(our_puzzle_hash(&knocker), 1000, None);
-    let planted = s.chain.fund(our_puzzle_hash(&planter), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&knocker), PURSE, None);
+    let planted = s.chain.fund(our_puzzle_hash(&planter), PURSE, None);
     let funded = s.chain.farm().await;
 
     // Our knock lands under the inbox hint, issued at a fixed time the
@@ -1976,7 +2055,7 @@ async fn a_restart_mid_write_pushes_the_saved_bundle_and_writes_once() {
     let path = dir.0.join("wallet_lease.json");
     let (payer, node) = (wallet(12), iroh::SecretKey::generate());
     let ours = our_puzzle_hash(&payer);
-    let (first, second) = (s.chain.fund(ours, 1000, None), s.chain.fund(ours, 2000, None));
+    let (first, second) = (s.chain.fund(ours, PURSE, None), s.chain.fund(ours, PURSE + 1000, None));
     let funded = s.chain.farm().await;
     let (hint, pushed) = presence_write(&payer, &node, &CK, first, 0);
     let (_, parked) = presence_write(&payer, &node, &CK, second, 0);
@@ -2016,7 +2095,7 @@ async fn a_closed_lane_makes_no_connection_and_the_mock_chain_sees_nothing() {
     s.lane.close().await;
     let (payer, node) = (wallet(13), iroh::SecretKey::generate());
     let ours = our_puzzle_hash(&payer);
-    let (first, second) = (s.chain.fund(ours, 1000, None), s.chain.fund(ours, 2000, None));
+    let (first, second) = (s.chain.fund(ours, PURSE, None), s.chain.fund(ours, PURSE + 1000, None));
     let funded = s.chain.farm().await;
     let (hint, bundle) = presence_write(&payer, &node, &CK, first, 0);
     match s.push(&payer, &bundle, (first.coin_id(), funded)).await {
@@ -2043,7 +2122,8 @@ async fn a_closed_lane_makes_no_connection_and_the_mock_chain_sees_nothing() {
 /// Stage 4 design §4.1, §5.1 and §5.2, the table's first row: a burner
 /// holding no coin is funded by the claim of the one ready lobby coin F in
 /// its write's own bundle. The bundle is two spends, F's claim and the gift
-/// g's, with one signature, the burner's over g, and no fee; the body is
+/// g's, with one signature, the burner's over g, and the dish's fee, and both
+/// spends run out at the claim's end; the body is
 /// sealed knowing g, its coin's parent; F is parked under the burner as its
 /// payer, never g, and the write names that payer; and the gift is counted
 /// once in the fuse. While F is parked, the burner's next write waits and
@@ -2051,10 +2131,10 @@ async fn a_closed_lane_makes_no_connection_and_the_mock_chain_sees_nothing() {
 /// F's remainder is back at the dish, and the resolver's reader opens the
 /// record through g, its parent.
 /// The write's verdict, by g under the hint and by F as its input, is
-/// confirmed. The lease keeps F settling as the burner's spend, which holds
-/// back a second gift (`holds_for`) and not the burner's own writes, whose
-/// next one spends the coin this one made
-/// (`a_burner_holding_its_coin_writes_from_it_and_is_given_no_second_gift`).
+/// confirmed. The lease keeps F settling as the burner's spend, which would
+/// hold back a burner nothing of which has landed (`holds_for`), and not this
+/// one, whose next write claims a gift of its own
+/// (`a_burner_claims_a_gift_of_its_own_for_every_write_and_spends_none_of_its_older_coins`).
 #[tokio::test]
 async fn a_claim_and_write_lands_and_the_resolver_opens_the_record_through_the_ephemeral_parent() {
     let mut s = setup().await;
@@ -2078,7 +2158,11 @@ async fn a_claim_and_write_lands_and_the_resolver_opens_the_record_through_the_e
     assert_eq!(write.payer, payer, "the write names the burner as its payer, the one F is parked under");
     let bundle = s.chain.received().last().cloned().expect("the write was sent");
     assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "two spends: F's claim, then g's");
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee, "the dish pays the farmers");
+    let ends = claim_start(s.chain.peak()) + lobby().window;
+    for spend in &bundle.coin_spends {
+        assert_eq!(bundle_ends(std::slice::from_ref(spend)), Some(ends), "each spend runs out at the claim's end");
+    }
     assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g));
     assert_eq!(write.memo, memo_of(&bundle, hint), "the digest the write keeps is the one its readers take");
     assert_eq!(s.gifts(0), 1, "one gift counted");
@@ -2091,7 +2175,7 @@ async fn a_claim_and_write_lands_and_the_resolver_opens_the_record_through_the_e
 
     let landed = s.chain.farm().await;
     assert_eq!(s.chain.record(g.coin_id()), Some((g, landed, Some(landed))), "g made and spent in one block");
-    let mut dished = vec![g, Coin::new(f.coin_id(), lobby().puzzle_hash(), 9)];
+    let mut dished = vec![g, Coin::new(f.coin_id(), lobby().puzzle_hash(), 9 * PRICE)];
     dished.sort_by_key(Coin::coin_id);
     assert_eq!(s.chain.children(f.coin_id()), dished, "g, and F's remainder back at the dish");
     assert_eq!(s.chain.children(g.coin_id()), vec![written]);
@@ -2128,7 +2212,7 @@ async fn a_claim_and_write_lands_and_the_resolver_opens_the_record_through_the_e
 #[tokio::test]
 async fn a_reorg_that_gives_the_dish_coin_to_another_claimer_has_the_write_built_again_from_another_coin() {
     let mut s = setup().await;
-    // One mojo, so the claim leaves no remainder that could come to be ready.
+    // What one claim takes, so it leaves no rest that could come to be ready.
     let (f1, _) = ready_dish(&s, 1).await;
     let (key, node) = (burner(31, 0), iroh::SecretKey::generate());
     let payer = Payer::of_burner(&key);
@@ -2140,9 +2224,9 @@ async fn a_reorg_that_gives_the_dish_coin_to_another_claimer_has_the_write_built
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
     assert!(s.lease.is_settling(&f1.coin_id()));
 
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 1, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), PRICE, None);
     let stranger = Bytes32::new([0x57; 32]);
-    let peak = s.chain.reorg_including(1, vec![claim(&lobby(), f1, stranger)]).await;
+    let peak = s.chain.reorg_including(1, vec![claim(&s, &lobby(), f1, stranger)]).await;
     assert_eq!(peak, landed + 1);
     assert_eq!(s.chain.record(f1.coin_id()).unwrap().2, Some(landed), "F1 spent at the same height, by the stranger's claim");
     assert_eq!(s.chain.children(f1.coin_id()), vec![Coin::new(f1.coin_id(), stranger, 1)]);
@@ -2193,7 +2277,7 @@ async fn a_reorg_that_gives_the_dish_coin_to_another_claimer_has_the_write_built
 /// chain. F and g read as they were before the claim (F unspent, g on no
 /// chain), the write reads pending, and the lease parks the bundle again
 /// under its own number, F the one input it lists, so its probe pushes the
-/// saved two-spend bundle again, one signature and no fee, as built. The
+/// saved two-spend bundle again, one signature and the same fee, as built. The
 /// burner's next write meanwhile waits, and no second gift is counted. The
 /// bundle lands on the new fork, with the same g, and is confirmed and read
 /// there.
@@ -2235,35 +2319,35 @@ async fn a_reorg_drops_a_claim_and_write_and_the_lease_pushes_its_saved_two_spen
     assert_eq!(s.sent(), HashSet::from([bundle.name()]), "one bundle, never built again");
     assert_eq!(bundle.coin_spends.len(), 2);
     assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g));
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee);
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §10, the mempool-full row, for a claim and write. A full
-/// mempool refuses its fee-0 bundle, which reads as the chain busy
-/// ([`chain_busy`]) and is a refusal, not a wait: F is handed back and no
+/// Stage 4 design §10, the mempool-full row, for a claim and write. A
+/// mempool full of spends that pay more refuses its bundle, which reads as
+/// the chain busy ([`ChainWait::Busy`]), a wait: F is handed back and no
 /// gift is counted. Once it clears, the write is built again, the same
-/// bundle with no fee added, and lands. A second burner's claim and write
+/// bundle with nothing added to its fee, and lands. A second burner's claim and write
 /// is taken, probed while it waits in the mempool, and then evicted from a
 /// full one, whose refusal is no final word: its dish coin stays parked,
 /// and the burner's next write waits. Once the mempool clears, the probe
 /// pushes the saved two-spend bundle, which lands as built.
 #[tokio::test]
-async fn a_full_mempool_holds_a_claim_and_write_and_it_lands_once_cleared_with_no_fee_added() {
+async fn a_full_mempool_holds_a_claim_and_write_and_it_lands_as_built_once_cleared() {
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 1).await;
     let key = burner(33, 0);
     let g = gift(&key, f);
     let hint = Bytes32::new([0x52; 32]);
     let body = b"a first record, held by a full mempool".to_vec();
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     let first = body.clone();
     let turned_away = s.burner_write(&key, 0, hint, None, move |_| Ok(first), 1).await;
     let why = refused(&turned_away).expect("every peer refused the push");
-    assert!(why.contains("INVALID_FEE_TOO_CLOSE_TO_ZERO"), "{why}");
+    assert!(why.contains("INVALID_FEE_LOW_FEE"), "{why}");
     let e = turned_away.as_ref().err().expect("refused");
-    assert!(chain_busy(e), "the nodes' own refusal reads as the chain busy: {e:#}");
-    assert!(!is_typed_wait(e), "and is a refusal, not a wait (§10)");
+    assert_eq!(chain_wait(e), Some(ChainWait::Busy), "the nodes' own refusal reads as the chain busy: {e:#}");
+    assert!(is_typed_wait(e), "a wait: nothing is wrong with the write");
     assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
     assert_eq!(s.gifts(0), 0, "a refused push counts no gift");
     assert!(s.chain.mempool().is_empty());
@@ -2271,10 +2355,10 @@ async fn a_full_mempool_holds_a_claim_and_write_and_it_lands_once_cleared_with_n
     s.chain.set_full(false);
     let write = s.burner_write(&key, 0, hint, None, move |_| Ok(body), 2).await.unwrap();
     let bundle = s.chain.received().last().cloned().expect("the write was sent");
-    assert_eq!(s.sent(), HashSet::from([bundle.name()]), "built again, the same bundle: no fee added");
+    assert_eq!(s.sent(), HashSet::from([bundle.name()]), "built again, the same bundle: nothing added to its fee");
     assert_eq!(bundle.coin_spends.len(), 2);
     let landed = s.chain.farm().await;
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee);
     assert_eq!(s.chain.children(g.coin_id()), vec![burner_coin(&key, g.coin_id())]);
     assert_eq!(s.judge_split(hint, write.coins, write.memo, write.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
     assert_eq!(s.gifts(0), 1);
@@ -2287,10 +2371,10 @@ async fn a_full_mempool_holds_a_claim_and_write_and_it_lands_once_cleared_with_n
     s.reconcile().await;
     assert!(s.lease.is_parked(&f2.coin_id()), "live in the mempool");
     s.chain.evict_all();
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     s.reconcile().await;
     assert!(s.lease.is_parked(&f2.coin_id()), "a full mempool is no final word");
-    let full = (FAILED, Some("INVALID_FEE_TOO_CLOSE_TO_ZERO".to_string()));
+    let full = (FAILED, Some("INVALID_FEE_LOW_FEE".to_string()));
     assert_eq!(s.chain.acks_for(second.name()).split_off(4), vec![full; 2]);
     s.chain.farm().await;
     assert_eq!(s.chain.record(f2.coin_id()).unwrap().2, None);
@@ -2303,32 +2387,72 @@ async fn a_full_mempool_holds_a_claim_and_write_and_it_lands_once_cleared_with_n
     assert_eq!(s.chain.mempool(), vec![second.name()], "the probe pushed the saved bundle");
     let again = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, held.coins, held.memo, held.spend).await, WriteStanding::Confirmed { height: again, seen_at: Some(again) });
-    assert_eq!((second.coin_spends.len(), s.chain.fee_of(&second)), (2, 0), "two spends, no fee added");
+    assert_eq!((second.coin_spends.len(), s.chain.fee_of(&second)), (2, lobby().fee), "two spends, nothing added to the fee");
     assert_eq!(s.sent(), HashSet::from([bundle.name(), second.name()]), "the saved bundle, never built again");
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §5.2, one landed gift per key, and §4.1, the rewrite row:
-/// a burner holding its 1-mojo coin writes from it and is never given a
-/// second gift. Right after its first write lands, while the lease still
-/// keeps F settling, its next write spends the coin the first one made: one
-/// spend, its own signature over that coin, the burner named as its payer,
-/// no lobby coin spent and no gift counted. Settled SETTLED_DEPTH deep, with
-/// the lease holding nothing of the burner's, a lobby coin ready and the fuse
-/// blown for the era, its next write is a rewrite again.
+/// A write no farmer takes, whole. The farmers ask more than the dish pays,
+/// so a burner's claim and write waits in the mempools, block after block,
+/// and its key's next write waits on it (`BurnerWait::Held`). At the end its
+/// claim carries the mempools drop it, and [`RUN_OUT_MARGIN`] blocks later the
+/// lease lets it go: its dish coin F and its key are free, and the next write
+/// is built anew from F, with the gift that ran out given back to the fuse,
+/// so one is counted. Once the farmers ask what the dish pays, that one lands.
 #[tokio::test]
-async fn a_burner_holding_its_coin_writes_from_it_and_is_given_no_second_gift() {
+async fn a_write_no_farmer_takes_runs_out_and_frees_its_dish_coin_and_its_key_and_is_written_again() {
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 1).await;
+    let key = burner(36, 0);
+    let hint = Bytes32::new([0x36; 32]);
+    s.chain.set_farmers_ask(FULL_OF);
+    let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record no farmer takes".to_vec()), 1).await.unwrap();
+    let bundle = s.chain.received().last().cloned().expect("the write was sent");
+    let ends = bundle_ends(&bundle.coin_spends).expect("it runs out");
+    s.chain.farm_to(ends - 1).await;
+    assert_eq!(s.chain.mempool(), vec![bundle.name()], "in the mempools to its last block");
+    s.chain.farm_to(ends + RUN_OUT_MARGIN - 1).await;
+    assert!(s.chain.mempool().is_empty(), "and dropped at its end");
+    let held = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record beside it".to_vec()), 2).await;
+    assert_eq!(waited(&held), Some(BurnerWait::Held), "a block short of the margin: the lease still holds it");
+    assert!(s.lease.is_parked(&f.coin_id()));
+
+    s.chain.farm().await;
+    let second = s.burner_write(&key, 0, hint, None, |_| Ok(b"the record, written again".to_vec()), 3).await.expect("run out: the key and the dish coin are free");
+    assert_eq!((second.coins, first.coins.parked), (WriteCoins { parent: gift(&key, f).coin_id(), parked: f.coin_id() }, f.coin_id()), "from the same dish coin");
+    assert_ne!(second.memo, first.memo, "built anew");
+    assert_eq!(s.gifts(0), 1, "the gift that ran out was given back");
+    let again = s.chain.received().last().cloned().expect("the write was sent again");
+    assert!(bundle_ends(&again.coin_spends).is_some_and(|later| later > ends + RUN_OUT_MARGIN), "with an end of its own");
+
+    s.chain.set_farmers_ask(FARMERS_ASK);
+    let landed = s.chain.farm().await;
+    assert_eq!(s.judge_split(hint, second.coins, second.memo, second.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
+    assert_eq!(s.sent(), HashSet::from([bundle.name(), again.name()]));
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// Stage 4 design §4.1 and §5.2: every write of a burner claims a gift of
+/// its own, since the 1-mojo coins its writes leave it have nothing to pay
+/// the farmers with. Right after its first write lands, while the lease still
+/// keeps F settling, its next one claims another ready lobby coin: F2's claim
+/// and the new gift's spend, its own signature over that gift, the burner
+/// named as its payer, and a second gift counted. Settled SETTLED_DEPTH deep,
+/// with a lobby coin ready and the fuse blown for the era, its next write
+/// waits as any burner's does. The coins its two writes made stay at the
+/// burner, unspent.
+#[tokio::test]
+async fn a_burner_claims_a_gift_of_its_own_for_every_write_and_spends_none_of_its_older_coins() {
+    let mut s = setup().await;
+    let (dish, _) = ready_dishes(&s, &[1, 1, 1]).await;
     let key = burner(35, 0);
     let payer = Payer::of_burner(&key);
     let hint = Bytes32::new([0x53; 32]);
     let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a first record".to_vec()), 1).await.unwrap();
-    let written = burner_coin(&key, gift(&key, f).coin_id());
-    let spare = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let written = burner_coin(&key, first.coins.parent);
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
-    assert!(s.lease.is_settling(&f.coin_id()) && s.lease.holds_for(payer));
+    assert!(s.lease.is_settling(&first.coins.parked) && s.lease.holds_for(payer));
 
     let mut handed = None;
     let body = |parent: Bytes32| -> Result<Vec<u8>> {
@@ -2336,33 +2460,35 @@ async fn a_burner_holding_its_coin_writes_from_it_and_is_given_no_second_gift() 
         Ok(b"a rewrite".to_vec())
     };
     let rewrite = s.burner_write(&key, 0, hint, None, body, 2).await.unwrap();
-    assert_eq!(handed, Some(written.coin_id()), "the body is sealed knowing the coin it spends");
-    assert_eq!(rewrite.coins, WriteCoins::one(written.coin_id()), "written from the burner's own coin");
-    assert_eq!(rewrite.spend, s.lease.spend_of(&written.coin_id()));
+    let f2 = *dish.iter().find(|c| c.coin_id() == rewrite.coins.parked).expect("another lobby coin, parked");
+    assert_ne!(f2.coin_id(), first.coins.parked);
+    let g2 = gift(&key, f2);
+    assert_eq!(handed, Some(g2.coin_id()), "the body is sealed knowing the new gift");
+    assert_eq!(rewrite.coins, WriteCoins { parent: g2.coin_id(), parked: f2.coin_id() });
+    assert_eq!(rewrite.spend, s.lease.spend_of(&f2.coin_id()));
     assert_eq!(rewrite.payer, payer, "the rewrite names the burner as its payer");
     let bundle = s.chain.received().last().cloned().expect("the write was sent");
-    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![written], "one spend, of the burner's own coin");
-    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, written));
-    assert_eq!(s.gifts(0), 1, "no second gift");
-    let next = burner_coin(&key, written.coin_id());
+    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f2, g2], "F2's claim, then g2's spend");
+    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g2));
+    assert_eq!(s.gifts(0), 2, "a second gift");
+    let next = burner_coin(&key, g2.coin_id());
     let rewritten = s.chain.farm().await;
-    assert_eq!(s.chain.children(written.coin_id()), vec![next]);
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.children(g2.coin_id()), vec![next]);
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee);
     assert_eq!(s.judge_split(hint, rewrite.coins, rewrite.memo, rewrite.spend).await, WriteStanding::Confirmed { height: rewritten, seen_at: Some(rewritten) });
 
     s.chain.farm_blocks(SETTLED_DEPTH).await;
     s.reconcile().await;
     assert!(!s.lease.holds_for(payer), "settled: the lease holds nothing of the burner's");
-    s.preset_fuse(0, strangers(16));
-    let again = s.burner_write(&key, 0, hint, None, |_| Ok(b"a rewrite past a blown fuse".to_vec()), 3).await.unwrap();
-    assert_eq!(again.coins, WriteCoins::one(next.coin_id()), "the fuse holds back gifts, never a rewrite");
-    assert_eq!(s.gifts(0), 16);
-    let last = s.chain.farm().await;
-    assert_eq!(s.chain.children(next.coin_id()), vec![burner_coin(&key, next.coin_id())]);
-    assert_eq!(s.chain.record(spare.coin_id()), Some((spare, landed, None)), "the ready lobby coin, never spent");
-    assert_eq!(s.chain.record(f.coin_id()).unwrap().2, Some(landed));
-    assert_eq!(s.judge_split(hint, again.coins, again.memo, again.spend).await, WriteStanding::Confirmed { height: last, seen_at: Some(last) });
-    assert_eq!(s.sent().len(), 3, "three writes, one gift");
+    s.preset_fuse(0, strangers(MAX_GIFTS_PER_ERA));
+    let blown = s.burner_write(&key, 0, hint, None, |_| Ok(b"a rewrite past a blown fuse".to_vec()), 3).await;
+    assert_eq!(waited(&blown), Some(BurnerWait::FuseBlown { era: 0 }), "the fuse holds back every write");
+    let spare = left_of(&dish, &[first.coins.parked, f2.coin_id()]);
+    assert!(unspent(&s, spare) && !s.lease.is_taken(&spare.coin_id()), "the ready lobby coin, left alone");
+    for (coin, at) in [(written, landed), (next, rewritten)] {
+        assert_eq!(s.chain.record(coin.coin_id()), Some((coin, at, None)), "a coin the burner's write left, never spent");
+    }
+    assert_eq!(s.sent().len(), 2, "two writes, two gifts");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -2384,8 +2510,7 @@ async fn a_restart_mid_claim_and_write_pushes_the_saved_two_spend_bundle_and_fun
     let (f, made) = ready_dish(&s, 10).await;
     let g = gift(&key, f);
     let (hint, memo) = presence_memo(NET, &node, &CK, 0, &entries(), unix_now()).unwrap();
-    let claimed = dish_claim(&lobby(), FaucetCoin { coin: f, confirmed_height: made }, key.puzzle_hash()).unwrap();
-    let built = build_burner_bundle(NET, &key, &BurnerInput::Claim(claimed), hint, memo).unwrap();
+    let built = built_by_hand(&s, &key, (f, made), 0, hint, memo);
 
     let before = WalletLease::new();
     restore(&before, &path, &money);
@@ -2402,7 +2527,7 @@ async fn a_restart_mid_claim_and_write_pushes_the_saved_two_spend_bundle_and_fun
     assert_eq!(s.chain.mempool(), vec![built.bundle.name()], "its reconciliation pushed the saved bundle");
 
     let landed = s.chain.farm().await;
-    let mut dished = vec![g, Coin::new(f.coin_id(), lobby().puzzle_hash(), 9)];
+    let mut dished = vec![g, Coin::new(f.coin_id(), lobby().puzzle_hash(), 9 * PRICE)];
     dished.sort_by_key(Coin::coin_id);
     assert_eq!(s.chain.children(f.coin_id()), dished, "one gift");
     assert_eq!(s.chain.children(g.coin_id()), vec![built.written]);
@@ -2448,9 +2573,8 @@ async fn a_claim_and_write_hands_its_body_the_gift_so_a_knock_sealed_in_it_opens
     let issued = unix_now();
     let ck_from = [43u8; 32];
 
-    let control_claim = dish_claim(&lobby(), FaucetCoin { coin: f2, confirmed_height: made }, control_key.puzzle_hash()).unwrap();
     let sealed_to_f2 = knock_memo(NET, &forger_node, &req, &ROOM_KEY, 0, f2.coin_id(), None, issued).unwrap();
-    let control = build_burner_bundle(NET, &control_key, &BurnerInput::Claim(control_claim), hint, sealed_to_f2).unwrap();
+    let control = built_by_hand(&s, &control_key, (f2, made), 0, hint, sealed_to_f2);
     push_for(&s.lease, &s.money, Payer::of_burner(&control_key), &control.bundle, &[(f2.coin_id(), made)]).await.unwrap();
 
     let gate = tokio::sync::Mutex::new(());
@@ -2496,7 +2620,7 @@ async fn a_claim_and_write_hands_its_body_the_gift_so_a_knock_sealed_in_it_opens
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §4.1 and §4.4, the marks: a burner's first write filed in
+/// Stage 4 design §4.1 and §4.4, the marks: a burner's write filed in
 /// the presence mark and the beacon mark names its two coins and its payer,
 /// the gift g as its coin id, the dish coin F as its parked input and the
 /// burner. Each mark's own reader judges it: pending in the mempool, then
@@ -2504,17 +2628,19 @@ async fn a_claim_and_write_hands_its_body_the_gift_so_a_knock_sealed_in_it_opens
 /// names g as its parent. The presence step saves it as seen on chain and the
 /// beacon step as confirmed, both coins and the payer kept. A landed write
 /// reads confirmed whatever its parked input says; that the readers ask
-/// about F is shown by a write that dies, in the stranger-claim test below. The burner's rewrite, from the coin the first write made,
-/// is filed with that one coin as both and is confirmed at its own height.
+/// about F is shown by a write that dies, in the stranger-claim test below.
+/// The burner's rewrite, with a gift of its own from another dish coin, is
+/// filed with its own two coins and is confirmed at its own height.
 #[tokio::test]
-async fn a_burners_first_write_filed_in_its_mark_is_confirmed_by_its_gift_under_the_hint_and_its_rewrite_by_its_one_coin() {
+async fn a_burners_write_filed_in_its_mark_is_confirmed_by_its_gift_under_the_hint_and_so_is_its_rewrite() {
     let mut s = setup().await;
-    let (f, _) = ready_dish(&s, 10).await;
+    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
     let (key, node) = (burner(54, 0), iroh::SecretKey::generate());
     let payer = Payer::of_burner(&key).hex();
-    let g = gift(&key, f);
     let (hint, memo) = presence_memo(NET, &node, &CK, 0, &entries(), unix_now()).unwrap();
     let write = s.burner_write(&key, 0, hint, None, |_| Ok(memo), 1).await.unwrap();
+    let f = *dish.iter().find(|c| c.coin_id() == write.coins.parked).expect("a lobby coin, parked");
+    let g = gift(&key, f);
     assert_eq!(write.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
 
     // One write filed in both marks under its hint, so that each reader
@@ -2545,19 +2671,20 @@ async fn a_burners_first_write_filed_in_its_mark_is_confirmed_by_its_gift_under_
     assert!(saved.confirmed && saved.confirmed_height == landed, "{saved:?}");
     assert_eq!((saved.coin_id.as_str(), saved.parked.as_str(), saved.payer.as_deref()), filed, "saved with its coins and its payer");
 
-    // The rewrite spends the coin the first write made, and its mark files
-    // that one coin as both.
-    let written = burner_coin(&key, g.coin_id());
+    // The rewrite claims the other dish coin, and its mark files that coin
+    // and its own gift.
     let (again_hint, memo) = presence_memo(NET, &node, &CK, 0, &entries(), unix_now()).unwrap();
     assert_eq!(again_hint, hint);
     let rewrite = s.burner_write(&key, 0, hint, None, |_| Ok(memo), 2).await.unwrap();
-    assert_eq!(rewrite.coins, WriteCoins::one(written.coin_id()), "written from the burner's own coin");
+    let f2 = left_of(&dish, &[f.coin_id()]);
+    let g2 = gift(&key, f2);
+    assert_eq!(rewrite.coins, WriteCoins { parent: g2.coin_id(), parked: f2.coin_id() }, "a gift of its own");
     let rewritten_mark = NodePublishMark::written(0, 2, "a".into(), unix_now(), hint, &rewrite, node.public().to_string());
-    let one = hex::encode(written.coin_id());
+    let (g2_hex, f2_hex) = (hex::encode(g2.coin_id()), hex::encode(f2.coin_id()));
     assert_eq!(
         (rewritten_mark.coin_id.as_str(), rewritten_mark.parked.as_str(), rewritten_mark.payer.as_deref()),
-        (one.as_str(), one.as_str(), Some(payer.as_str())),
-        "the rewrite's mark files its one coin as both, and the burner"
+        (g2_hex.as_str(), f2_hex.as_str(), Some(payer.as_str())),
+        "the rewrite's mark files its own two coins, and the burner"
     );
     let rewritten = s.chain.farm().await;
     assert!(rewritten > landed);
@@ -2582,9 +2709,9 @@ async fn a_burners_first_write_filed_in_its_mark_is_confirmed_by_its_gift_under_
 /// chain and the lease never parked it, so nothing the chain or the lease
 /// says of it can ever settle the write. That is why a mark files F.
 #[tokio::test]
-async fn a_burners_first_write_whose_dish_coin_a_stranger_claimed_reads_dead_from_its_mark_once_settled_and_pending_for_ever_without_its_parked_input() {
+async fn a_burners_write_whose_dish_coin_a_stranger_claimed_reads_dead_from_its_mark_once_settled_and_pending_for_ever_without_its_parked_input() {
     let mut s = setup().await;
-    // One mojo, so the stranger's claim leaves no remainder at the dish.
+    // What one claim takes, so the stranger's leaves no rest at the dish.
     let (f, _) = ready_dish(&s, 1).await;
     let (key, node) = (burner(55, 0), iroh::SecretKey::generate());
     let payer = Payer::of_burner(&key);
@@ -2602,7 +2729,7 @@ async fn a_burners_first_write_whose_dish_coin_a_stranger_claimed_reads_dead_fro
     let one_coin_beacon = BeaconMark { parked: String::new(), ..beacon.clone() };
 
     let stranger = Bytes32::new([0x65; 32]);
-    s.chain.include_next(claim(&lobby(), f, stranger));
+    s.chain.include_next(claim(&s, &lobby(), f, stranger));
     s.chain.farm().await;
     assert_eq!(s.chain.children(f.coin_id()), vec![Coin::new(f.coin_id(), stranger, 1)], "the stranger's claim took F");
     assert!(s.chain.mempool().is_empty(), "the block spent F, so the mempools let our bundle go");
@@ -2643,8 +2770,8 @@ async fn a_burners_first_write_whose_dish_coin_a_stranger_claimed_reads_dead_fro
 
 /// Stage 4 design §4.4, a write the SSF wallet paid for in a version before
 /// stage 4 PR 12 ([`Setup::money_listing`]), as this version's lease and
-/// marks hold it: wallet W's listing spends W's one coin to itself, fee
-/// 0, and names W as its payer, the payer the lease parked it under. Its
+/// marks hold it: wallet W's listing spends W's one coin to itself and
+/// names W as its payer, the payer the lease parked it under. Its
 /// mark files W's hex as the payer and the coin as both of its coins. While
 /// the bundle is in the mempool the lease holds it for W, as a parked spend
 /// and for a gift, and for no other wallet; once it lands it still holds it
@@ -2656,7 +2783,7 @@ async fn a_money_presence_write_files_the_wallet_as_its_payer_and_the_lease_hold
     let mut s = setup().await;
     let (w, node) = (wallet(70), iroh::SecretKey::generate());
     let (paid_by, other) = (Payer::of(&w), Payer::of(&wallet(71)));
-    let coin = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     s.chain.farm().await;
     let at = unix_now();
     let (hint, write) = s.money_listing(&w, &node, 0, &entries(), at).await.unwrap();
@@ -2667,7 +2794,6 @@ async fn a_money_presence_write_files_the_wallet_as_its_payer_and_the_lease_hold
     assert_eq!(write.spend, s.lease.spend_of(&coin.coin_id()));
     let bundle = s.chain.received().last().cloned().expect("the write was sent");
     assert_eq!(s.chain.mempool(), vec![bundle.name()]);
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a listing pays no fee");
     assert_eq!(write.memo, memo_of(&bundle, hint));
 
     let mark = NodePublishMark::written(0, 1, "a".into(), at, hint, &write, node.public().to_string());
@@ -2709,7 +2835,7 @@ async fn a_stale_take_marker_never_lets_a_burner_claim_its_dish_coin() {
     let (coins, made) = ready_dishes(&s, &[10, 10]).await;
     let (f1, f2) = (coins[0], coins[1]);
     let money = wallet(39);
-    let take = claim(&lobby(), f1, our_puzzle_hash(&money));
+    let take = claim(&s, &lobby(), f1, our_puzzle_hash(&money));
     let parking = park_for(&s.lease, Payer::of(&money), &take, &[(f1.coin_id(), made)]);
     s.lease.mark_incoming(f1.coin_id()).unwrap();
     s.lease.unpark(&parking);
@@ -2738,22 +2864,22 @@ async fn a_stale_take_marker_never_lets_a_burner_claim_its_dish_coin() {
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §5.2, the fuse: with sixteen gifts counted in era 0, a
-/// write for a burner holding no coin waits, naming the era, though a lobby
+/// Stage 4 design §5.2, the fuse: with [`MAX_GIFTS_PER_ERA`] gifts counted
+/// in era 0, a burner's write waits, naming the era, though a lobby
 /// coin is ready; nothing is sent and no lobby coin parked. The fuse counts
 /// per era, so in era 1 the next era's burner is funded.
 #[tokio::test]
-async fn the_fuse_stops_a_seventeenth_gift_and_sends_nothing() {
+async fn the_fuse_stops_the_gift_past_its_last_and_sends_nothing() {
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 10).await;
-    s.preset_fuse(0, strangers(16));
+    s.preset_fuse(0, strangers(MAX_GIFTS_PER_ERA));
     let hint = Bytes32::new([0x56; 32]);
-    let blown = s.burner_write(&burner(42, 0), 0, hint, None, |_| Ok(b"a seventeenth gift".to_vec()), 1).await;
+    let blown = s.burner_write(&burner(42, 0), 0, hint, None, |_| Ok(b"one gift too many".to_vec()), 1).await;
     assert_eq!(waited(&blown), Some(BurnerWait::FuseBlown { era: 0 }));
     assert!(!knock_attempt_counts(blown.as_ref().err().unwrap()), "a blown fuse is no knock attempt (§5.2)");
     assert!(s.chain.received().is_empty(), "nothing sent");
     assert!(!s.lease.is_taken(&f.coin_id()), "no lobby coin parked");
-    assert_eq!(s.gifts(0), 16);
+    assert_eq!(s.gifts(0), MAX_GIFTS_PER_ERA);
 
     let next_era = s.burner_write(&burner(42, 1), 1, hint, None, |_| Ok(b"the next era's first gift".to_vec()), 2).await.unwrap();
     assert_eq!(next_era.coins.parked, f.coin_id(), "a new era opens the fuse");
@@ -2764,32 +2890,32 @@ async fn the_fuse_stops_a_seventeenth_gift_and_sends_nothing() {
 /// Stage 4 design §10, a lost race whose two bundles both reached a mempool,
 /// and §5.2, the fuse: our claim and write is taken, and a stranger's claim
 /// of its dish coin F lands first, so our bundle never lands. Its gift was
-/// counted when it left, the sixteenth of the era, which blows the fuse for
-/// every other burner. While the lease keeps the bundle settling, the
-/// burner holding no coin is not funded again. Once F is spent
-/// SETTLED_DEPTH deep, the bundle reads dead and the lease lets it go, and
-/// the burner's next write gives its gift back to the fuse and is funded
-/// from another coin, F2, counted once: the fuse is at sixteen again, and
-/// the other burners still wait.
+/// counted when it left, the last the era allows ([`MAX_GIFTS_PER_ERA`]),
+/// which blows the fuse for every other burner. While the lease keeps the
+/// bundle settling, the burner holding no coin is not funded again. Once F is
+/// spent SETTLED_DEPTH deep, the bundle reads dead and the lease lets it go,
+/// and the burner's next write gives its gift back to the fuse and is funded
+/// from another coin, F2, counted once: the fuse is full again, and the other
+/// burners still wait.
 #[tokio::test]
 async fn a_claim_and_write_a_strangers_claim_beat_gives_its_gift_back_to_the_fuse_and_its_burner_is_funded_again() {
     let mut s = setup().await;
     s.past_the_hold();
     let (f, _) = ready_dish(&s, 1).await;
-    s.preset_fuse(0, strangers(15));
+    s.preset_fuse(0, strangers(MAX_GIFTS_PER_ERA - 1));
     let key = burner(43, 0);
     let payer = Payer::of_burner(&key);
     let hint = Bytes32::new([0x58; 32]);
     let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record that never lands".to_vec()), 1).await.unwrap();
     let lost = s.chain.received().last().cloned().expect("the write was sent");
-    assert_eq!(s.gifts(0), 16, "counted as it left: the sixteenth");
+    assert_eq!(s.gifts(0), MAX_GIFTS_PER_ERA, "counted as it left: the era's last");
     let fresh = burner(44, 0);
     let blown = s.burner_write(&fresh, 0, hint, None, |_| Ok(b"another burner".to_vec()), 2).await;
     assert_eq!(waited(&blown), Some(BurnerWait::FuseBlown { era: 0 }));
 
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 1, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), PRICE, None);
     let stranger = Bytes32::new([0x59; 32]);
-    s.chain.include_next(claim(&lobby(), f, stranger));
+    s.chain.include_next(claim(&s, &lobby(), f, stranger));
     let beaten = s.chain.farm().await;
     assert_eq!(s.chain.children(f.coin_id()), vec![Coin::new(f.coin_id(), stranger, 1)], "the stranger's claim took F");
     assert!(s.chain.mempool().is_empty(), "the block spent F, so the mempools let our bundle go");
@@ -2797,7 +2923,7 @@ async fn a_claim_and_write_a_strangers_claim_beat_gives_its_gift_back_to_the_fus
     assert!(s.lease.is_settling(&f.coin_id()));
     let settling = s.burner_write(&key, 0, hint, None, |_| Ok(b"not yet".to_vec()), 3).await;
     assert_eq!(waited(&settling), Some(BurnerWait::Settling));
-    assert_eq!(s.gifts(0), 16, "nothing given back while the bundle could still land");
+    assert_eq!(s.gifts(0), MAX_GIFTS_PER_ERA, "nothing given back while the bundle could still land");
 
     s.chain.farm_blocks(SETTLED_DEPTH).await;
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Dead("its dish coin went to another claim"));
@@ -2811,7 +2937,7 @@ async fn a_claim_and_write_a_strangers_claim_beat_gives_its_gift_back_to_the_fus
     let g2 = gift(&key, f2);
     assert_eq!(handed, Some(g2.coin_id()));
     assert_eq!(second.coins, WriteCoins { parent: g2.coin_id(), parked: f2.coin_id() });
-    assert_eq!(s.gifts(0), 16, "the dead bundle's gift given back, the new one counted");
+    assert_eq!(s.gifts(0), MAX_GIFTS_PER_ERA, "the dead bundle's gift given back, the new one counted");
     let still = s.burner_write(&fresh, 0, hint, None, |_| Ok(b"another burner".to_vec()), 5).await;
     assert_eq!(waited(&still), Some(BurnerWait::FuseBlown { era: 0 }), "the fuse is full again");
 
@@ -2828,9 +2954,10 @@ async fn a_claim_and_write_a_strangers_claim_beat_gives_its_gift_back_to_the_fus
 /// we push to reads the burner's puzzle hash in our bundle, pays strays of
 /// 2 mojos and of 0 there, and has F's claim, re-solved to its own address,
 /// land first, which costs it nothing. Our claim and write dies on a spent
-/// F, its gift counted as it left. Neither stray is a coin the burner writes from
-/// (R7), nor a sign that its gift landed, which would have left coins of 1
-/// mojo there. So once F is spent SETTLED_DEPTH deep and the lease lets the
+/// F, its gift counted as it left. Neither stray is a sign that something of
+/// the burner's landed, which would have left a coin of 1 mojo there, and the
+/// gift itself, asked for by its id, is on no chain. So once F is spent
+/// SETTLED_DEPTH deep and the lease lets the
 /// bundle go, the burner's next write gives the dead gift back and is
 /// funded from F2, and the era has one gift counted, not two: a peer that
 /// redirects our claims again and again delays the listing but never fills
@@ -2849,9 +2976,9 @@ async fn a_stray_at_a_burner_keeps_no_dead_gift_counted_once_a_redirected_claim_
 
     let mut strays = vec![s.chain.fund(key.puzzle_hash(), 2, None), s.chain.fund(key.puzzle_hash(), 0, None)];
     strays.sort_by_key(Coin::coin_id);
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 1, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), PRICE, None);
     let peer = Bytes32::new([0x62; 32]);
-    s.chain.include_next(claim(&lobby(), f, peer));
+    s.chain.include_next(claim(&s, &lobby(), f, peer));
     let redirected = s.chain.farm().await;
     assert_eq!(s.chain.children(f.coin_id()), vec![Coin::new(f.coin_id(), peer, 1)], "F's claim went to the peer");
     let listed = s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap();
@@ -2861,7 +2988,7 @@ async fn a_stray_at_a_burner_keeps_no_dead_gift_counted_once_a_redirected_claim_
     assert!(!listed.truncated);
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Pending, "the lease still holds the bundle");
     let settling = s.burner_write(&key, 0, hint, None, |_| Ok(b"not yet".to_vec()), 2).await;
-    assert_eq!(waited(&settling), Some(BurnerWait::Settling), "the strays are no coin it writes from, and its bundle still settles");
+    assert_eq!(waited(&settling), Some(BurnerWait::Settling), "the strays are no write of its own, and its bundle still settles");
     assert_eq!(s.gifts(0), 1);
 
     s.chain.farm_blocks(SETTLED_DEPTH).await;
@@ -2888,10 +3015,10 @@ async fn a_stray_at_a_burner_keeps_no_dead_gift_counted_once_a_redirected_claim_
 /// blocks of their own, and nodes that answer two coins a page, as a full
 /// node with a low `max_subscribe_response_items` or the redirecting peer
 /// itself may. The burner's listing then comes in two pages, the first cut
-/// short with a cursor. The fuse's check follows the cursor, as the writer's
-/// own listing does, and finds no coin of 1 mojo, so the dead gift is given
-/// back: the next write is funded from F2 and the era has one gift counted,
-/// not two.
+/// short with a cursor. The writer follows the cursor and finds no coin of 1
+/// mojo, and the fuse asks for the gift by its id, whatever else sits at the
+/// burner, so the dead gift is given back: the next write is funded from F2
+/// and the era has one gift counted, not two.
 #[tokio::test]
 async fn strays_past_one_page_at_a_burner_keep_no_dead_gift_counted() {
     let mut s = setup().await;
@@ -2902,9 +3029,9 @@ async fn strays_past_one_page_at_a_burner_keep_no_dead_gift_counted() {
     let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record a peer redirects".to_vec()), 1).await.unwrap();
     assert_eq!(s.gifts(0), 1, "counted as it left");
 
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 1, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), PRICE, None);
     let peer = Bytes32::new([0x64; 32]);
-    s.chain.include_next(claim(&lobby(), f, peer));
+    s.chain.include_next(claim(&s, &lobby(), f, peer));
     s.chain.farm().await;
     assert_eq!(s.chain.children(f.coin_id()), vec![Coin::new(f.coin_id(), peer, 1)], "F's claim went to the peer");
     let mut strays = Vec::new();
@@ -2923,7 +3050,7 @@ async fn strays_past_one_page_at_a_burner_keep_no_dead_gift_counted() {
     let second = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record from F2".to_vec()), 2).await.unwrap();
     let g2 = gift(&key, f2);
     assert_eq!(second.coins, WriteCoins { parent: g2.coin_id(), parked: f2.coin_id() }, "funded again from F2, beside the strays");
-    assert_eq!(s.gifts(0), 1, "the dead gift given back past the page and the new one counted: one, not two");
+    assert_eq!(s.gifts(0), 1, "the dead gift given back and the new one counted: one, not two");
 
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, second.coins, second.memo, second.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
@@ -2943,16 +3070,17 @@ async fn strays_past_one_page_at_a_burner_keep_no_dead_gift_counted() {
 #[tokio::test]
 async fn a_claim_and_write_that_loses_the_race_for_its_dish_coin_is_refused_handed_back_and_written_again_from_another_coin() {
     let mut s = setup().await;
-    let f = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     // F2 one block younger, so it is ready one block after F.
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS - 1).await;
     let key = burner(45, 0);
     let hint = Bytes32::new([0x5a; 32]);
     let stranger = Bytes32::new([0x5b; 32]);
-    s.money.push_tx(claim(&lobby(), f, stranger)).await.unwrap();
+    let theirs = claim(&s, &lobby(), f, stranger);
+    s.money.push_tx(theirs.clone()).await.unwrap();
     s.chain.block_before(ProtocolMessageTypes::SendTransaction);
 
     let lost = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record that loses the race".to_vec()), 1).await;
@@ -2963,7 +3091,7 @@ async fn a_claim_and_write_that_loses_the_race_for_its_dish_coin_is_refused_hand
     assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
     assert!(!s.lease.outgoing_pending_for(Payer::of_burner(&key)));
     assert_eq!(s.gifts(0), 0, "a refused push counts no gift");
-    let mut taken = vec![Coin::new(f.coin_id(), stranger, 1), Coin::new(f.coin_id(), lobby().puzzle_hash(), 9)];
+    let mut taken = vec![Coin::new(f.coin_id(), stranger, 1), Coin::new(f.coin_id(), lobby().puzzle_hash(), 9 * PRICE)];
     taken.sort_by_key(Coin::coin_id);
     assert_eq!(s.chain.children(f.coin_id()), taken, "the stranger's claim took F");
     let lost_name = s.chain.received().last().map(SpendBundle::name).expect("the write was sent");
@@ -2978,7 +3106,7 @@ async fn a_claim_and_write_that_loses_the_race_for_its_dish_coin_is_refused_hand
     assert_eq!(s.chain.children(g2.coin_id()), vec![burner_coin(&key, g2.coin_id())]);
     assert_eq!(s.judge_split(hint, write.coins, write.memo, write.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
     let landed_name = s.chain.received().last().map(SpendBundle::name).expect("the write was sent");
-    assert_eq!(s.sent(), HashSet::from([claim(&lobby(), f, stranger).name(), lost_name, landed_name]), "the stranger's claim, and our two");
+    assert_eq!(s.sent(), HashSet::from([theirs.name(), lost_name, landed_name]), "the stranger's claim, and our two");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -3022,14 +3150,14 @@ async fn a_claim_and_write_whose_ephemeral_parent_no_node_serves_reads_pending_a
 /// that landed is never given back. A burner's claim and write lands and
 /// settles, and then its coin is spent to another puzzle hash by a holder of
 /// its key that is not this lease (a cloned folder, or a stolen W). The
-/// burner now holds no coin and the lease nothing of its, so it is funded
-/// again (§5.2; for the listing's key the pause of §10 comes first,
-/// `a_lease_that_kept_no_records_adopts_what_its_key_spent_and_a_coin_swept_elsewhere_is_told_then_funded_again`), but its
-/// puzzle hash held coins of 1 mojo, so the first gift stays counted: two
-/// gifts landed through us, two counted. Only a burner that never held a
-/// coin of 1 mojo, as in the lost-race tests, has its gift given back,
-/// whatever strays of other amounts it holds
-/// (`a_stray_at_a_burner_keeps_no_dead_gift_counted_once_a_redirected_claim_kills_its_bundle`).
+/// burner now holds no coin and the lease nothing of its. Its next write is
+/// funded as every write is (§5.2; for the listing's key the pause of §10
+/// comes first,
+/// `a_lease_that_kept_no_records_adopts_what_its_key_spent_and_a_coin_swept_elsewhere_is_told_and_then_written_past`),
+/// and the first gift stays counted, since the chain lists it spent, by the
+/// write it paid for: two gifts landed through us, two counted. Only a gift
+/// the chain does not list, or lists unspent, as in the lost-race tests, is
+/// given back.
 #[tokio::test]
 async fn a_landed_gift_stays_counted_when_its_burners_coin_is_later_spent_elsewhere() {
     let mut s = setup().await;
@@ -3047,7 +3175,7 @@ async fn a_landed_gift_stays_counted_when_its_burners_coin_is_later_spent_elsewh
 
     let written = burner_coin(&key, first.coins.parent);
     let elsewhere = Bytes32::new([0x5d; 32]);
-    s.money.push_tx(spent_elsewhere(&key, written, elsewhere)).await.unwrap();
+    s.chain.include_next(spent_elsewhere(&key, written, elsewhere));
     let gone = s.chain.farm().await;
     assert_eq!(s.chain.record(written.coin_id()).unwrap().2, Some(gone), "the burner's coin spent outside the lease");
     assert_eq!(s.chain.children(written.coin_id()), vec![Coin::new(written.coin_id(), elsewhere, 1)]);
@@ -3055,7 +3183,7 @@ async fn a_landed_gift_stays_counted_when_its_burners_coin_is_later_spent_elsewh
 
     let second = s.burner_write(&key, 0, hint, None, |_| Ok(b"funded again".to_vec()), 2).await.unwrap();
     let spare = coins.into_iter().find(|c| c.coin_id() != first.coins.parked).expect("the other lobby coin");
-    assert_eq!(second.coins, WriteCoins { parent: gift(&key, spare).coin_id(), parked: spare.coin_id() }, "funded again, from the other coin");
+    assert_eq!(second.coins, WriteCoins { parent: gift(&key, spare).coin_id(), parked: spare.coin_id() }, "funded from the other coin");
     assert_eq!(s.gifts(0), 2, "the landed gift is not given back: two gifts, two counted");
     let again = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, second.coins, second.memo, second.spend).await, WriteStanding::Confirmed { height: again, seen_at: Some(again) });
@@ -3068,10 +3196,10 @@ async fn a_landed_gift_stays_counted_when_its_burners_coin_is_later_spent_elsewh
 /// the money address's. The burner writer still knows its burner's bundles
 /// by their spends at the burner's puzzle hash, and its coins by their own
 /// ids. A claim and write parked, its payer lost, holds the burner's next
-/// write though a second lobby coin is ready. Once it lands the burner
-/// writes from its coin, and that rewrite parked, its payer lost too, holds
-/// the next write, though the coin it parks is no longer the burner's own
-/// to write from. No second gift is ever built.
+/// write though two more lobby coins are ready. Once it lands the burner
+/// writes again, with the next gift, and that rewrite parked, its payer lost
+/// too, holds the write after it. No two bundles of the burner's are ever in
+/// flight at once.
 #[tokio::test]
 async fn a_burner_bundle_whose_payer_a_rollback_lost_still_holds_the_burners_next_write() {
     let mut s = setup().await;
@@ -3079,13 +3207,13 @@ async fn a_burner_bundle_whose_payer_a_rollback_lost_still_holds_the_burners_nex
     let path = dir.0.join("wallet_lease.json");
     let money = wallet(48);
     restore(&s.lease, &path, &money);
-    let (coins, _) = ready_dishes(&s, &[1, 1]).await;
+    let (coins, _) = ready_dishes(&s, &[1, 1, 1]).await;
     let key = burner(48, 0);
     let payer = Payer::of_burner(&key);
     let hint = Bytes32::new([0x5e; 32]);
     let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a first record".to_vec()), 1).await.unwrap();
     let pushed = s.chain.received().last().cloned().expect("the write was sent");
-    let spare = coins.into_iter().find(|c| c.coin_id() != first.coins.parked).expect("the other lobby coin");
+    let free = |s: &Setup| coins.iter().filter(|c| !s.lease.is_taken(&c.coin_id()) && unspent(s, **c)).count();
 
     roll_back(&mut s, &path, &money);
     assert!(s.lease.is_parked(&first.coins.parked));
@@ -3094,7 +3222,7 @@ async fn a_burner_bundle_whose_payer_a_rollback_lost_still_holds_the_burners_nex
     assert!(s.lease.parks_spend_at(key.puzzle_hash()), "the saved bundle spends g, at the burner");
     let held = s.burner_write(&key, 0, hint, None, |_| Ok(b"a second gift".to_vec()), 2).await;
     assert_eq!(waited(&held), Some(BurnerWait::Held), "the burner's bundle, known by its spend");
-    assert!(!s.lease.is_taken(&spare.coin_id()), "the spare lobby coin never claimed");
+    assert_eq!(free(&s), 2, "neither of the other lobby coins claimed");
     assert_eq!(s.sent(), HashSet::from([pushed.name()]), "no second gift built");
     assert_eq!(s.gifts(0), 1);
 
@@ -3102,19 +3230,20 @@ async fn a_burner_bundle_whose_payer_a_rollback_lost_still_holds_the_burners_nex
     let written = burner_coin(&key, first.coins.parent);
     assert_eq!(s.chain.record(written.coin_id()), Some((written, landed, None)));
     let rewrite = s.burner_write(&key, 0, hint, None, |_| Ok(b"a rewrite".to_vec()), 3).await.unwrap();
-    assert_eq!(rewrite.coins, WriteCoins::one(written.coin_id()), "the burner writes from its coin");
+    assert_eq!(s.gifts(0), 2, "the rewrite's own gift");
     let rewritten = s.chain.received().last().cloned().expect("the rewrite was sent");
 
     roll_back(&mut s, &path, &money);
-    assert!(s.lease.is_parked(&written.coin_id()) && !s.lease.holds_for(payer), "the rewrite's payer lost too");
-    let held = s.burner_write(&key, 0, hint, None, |_| Ok(b"a gift beside its coin".to_vec()), 4).await;
-    assert_eq!(waited(&held), Some(BurnerWait::Held), "its parked coin holds the burner");
-    assert!(!s.lease.is_taken(&spare.coin_id()), "the spare lobby coin never claimed");
+    assert!(s.lease.is_parked(&rewrite.coins.parked) && !s.lease.outgoing_pending_for(payer), "the rewrite's payer lost too");
+    let held = s.burner_write(&key, 0, hint, None, |_| Ok(b"a gift beside the rewrite".to_vec()), 4).await;
+    assert_eq!(waited(&held), Some(BurnerWait::Held), "the rewrite's bundle, known by its spend");
+    assert_eq!(free(&s), 1, "the last lobby coin, not claimed");
     assert_eq!(s.sent(), HashSet::from([pushed.name(), rewritten.name()]), "no gift built beside the rewrite");
-    assert_eq!(s.gifts(0), 1);
+    assert_eq!(s.gifts(0), 2);
 
     s.chain.farm().await;
-    assert_eq!(s.chain.children(written.coin_id()), vec![burner_coin(&key, written.coin_id())], "the rewrite lands, one coin at the burner");
+    assert_eq!(s.chain.children(rewrite.coins.parent), vec![burner_coin(&key, rewrite.coins.parent)], "the rewrite lands");
+    assert_eq!(s.chain.record(written.coin_id()), Some((written, landed, None)), "beside the first write's coin, never spent");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -3149,7 +3278,7 @@ async fn a_settling_burner_bundle_whose_payer_a_rollback_lost_still_holds_back_a
     assert_eq!(s.gifts(0), 1);
 
     let stranger = Bytes32::new([0x64; 32]);
-    s.chain.include_next(claim(&lobby(), f, stranger));
+    s.chain.include_next(claim(&s, &lobby(), f, stranger));
     s.chain.farm().await;
     assert_eq!(s.chain.children(f.coin_id()), vec![Coin::new(f.coin_id(), stranger, 1)], "the stranger's claim took F");
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Pending, "the lease still holds the bundle");
@@ -3185,9 +3314,9 @@ async fn a_settling_burner_bundle_whose_payer_a_rollback_lost_still_holds_back_a
 /// Stage 4 design §5.2, failing closed: a burner whose coin listing is cut
 /// short cannot tell that it holds no coin, so it is not funded. Strays of 2
 /// mojos paid to its puzzle hash (anyone can, §5.4) fill the listing past
-/// [`MAX_FAUCET_PAGES`] pages of one coin each, and none is a coin it writes
-/// from. The write waits, typed, which is no knock attempt; nothing is sent,
-/// the ready lobby coin is left alone and no gift is counted.
+/// [`MAX_FAUCET_PAGES`] pages of one coin each, and none is what a write of
+/// its own leaves. The write waits, typed, which is no knock attempt; nothing
+/// is sent, the ready lobby coin is left alone and no gift is counted.
 #[tokio::test]
 async fn a_burner_whose_coin_listing_is_cut_short_is_not_funded() {
     let mut s = setup().await;
@@ -3246,41 +3375,37 @@ async fn an_unanswered_claim_and_write_is_a_write_parked_and_counted_and_it_land
 }
 
 /// Stage 4 design §4.2, R7, and §5.4: anyone can pay a burner's public
-/// puzzle hash, and what they pay is never written from unless it is a
-/// coin of exactly 1 mojo. A burner holding only a stray of 2 mojos is
-/// funded as if it held nothing, the stray left alone; beside the coin its
-/// first write made, the older stray is passed over again and the rewrite
-/// spends that coin; and with a second 1-mojo coin paid to it later, the
-/// next rewrite spends the older of the two. One gift in all.
+/// puzzle hash, and what they pay is never written from, whatever it holds.
+/// A burner holding a stray of 2 mojos and one of exactly 1, the amount its
+/// own writes leave there, is funded for its first write as if it held
+/// nothing, and for its second again. Both strays and the first write's coin
+/// stay unspent.
 #[tokio::test]
-async fn a_burner_writes_only_from_a_one_mojo_coin_the_oldest_first_and_never_from_a_stray() {
+async fn a_burner_never_writes_from_a_coin_it_was_paid_not_even_one_of_a_mojo() {
     let mut s = setup().await;
-    let (f, _) = ready_dish(&s, 1).await;
+    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
     let key = burner(51, 0);
     let hint = Bytes32::new([0x60; 32]);
-    let stray = s.chain.fund(key.puzzle_hash(), 2, None);
+    let strays = [2, 1].map(|amount| s.chain.fund(key.puzzle_hash(), amount, None));
     let paid = s.chain.farm().await;
 
     let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a first record".to_vec()), 1).await.unwrap();
+    let f = *dish.iter().find(|c| c.coin_id() == first.coins.parked).expect("a lobby coin, parked");
     assert_eq!(first.coins, WriteCoins { parent: gift(&key, f).coin_id(), parked: f.coin_id() }, "funded as if it held nothing");
     let landed = s.chain.farm().await;
     let written = burner_coin(&key, first.coins.parent);
     assert_eq!(s.chain.record(written.coin_id()), Some((written, landed, None)));
 
     let rewrite = s.burner_write(&key, 0, hint, None, |_| Ok(b"a rewrite".to_vec()), 2).await.unwrap();
-    assert_eq!(rewrite.coins, WriteCoins::one(written.coin_id()), "the 1-mojo coin, not the older stray");
+    let f2 = left_of(&dish, &[f.coin_id()]);
+    assert_eq!(rewrite.coins, WriteCoins { parent: gift(&key, f2).coin_id(), parked: f2.coin_id() }, "and funded again");
     s.chain.farm().await;
-    let next = burner_coin(&key, written.coin_id());
-
-    let later = s.chain.fund(key.puzzle_hash(), 1, None);
-    let paid_later = s.chain.farm().await;
-    let oldest = s.burner_write(&key, 0, hint, None, |_| Ok(b"another rewrite".to_vec()), 3).await.unwrap();
-    assert_eq!(oldest.coins, WriteCoins::one(next.coin_id()), "the older of two 1-mojo coins");
-    s.chain.farm().await;
-    assert_eq!(s.chain.children(next.coin_id()), vec![burner_coin(&key, next.coin_id())]);
-    assert_eq!(s.chain.record(stray.coin_id()), Some((stray, paid, None)), "the stray, never spent");
-    assert_eq!(s.chain.record(later.coin_id()), Some((later, paid_later, None)), "the younger coin, not spent yet");
-    assert_eq!(s.gifts(0), 1, "one gift");
+    assert_eq!(s.chain.children(rewrite.coins.parent), vec![burner_coin(&key, rewrite.coins.parent)]);
+    for stray in strays {
+        assert_eq!(s.chain.record(stray.coin_id()), Some((stray, paid, None)), "a stray, never spent");
+    }
+    assert_eq!(s.chain.record(written.coin_id()), Some((written, landed, None)), "nor the coin its own write left");
+    assert_eq!(s.gifts(0), 2, "one gift a write");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -3289,7 +3414,7 @@ async fn a_burner_writes_only_from_a_one_mojo_coin_the_oldest_first_and_never_fr
 /// W's listing burner P(0) through the listing's own seam, though W holds no
 /// coin at all. The era's first write claims the one ready lobby coin F in
 /// its own bundle: two spends, F's claim and the gift g's, one signature,
-/// P(0)'s over g, and no fee. It is written under era 0's listing hint under
+/// P(0)'s over g, and the dish's fee. It is written under era 0's listing hint under
 /// the contact key, names P(0) as its payer, files g and F as its coins, and
 /// counts one gift; the lease parks F for P(0), not for W. Once it lands,
 /// the resolver opens the record through g under that hint as this node's,
@@ -3311,7 +3436,7 @@ async fn a_burner_listing_lands_and_the_resolver_reads_it() {
     let bundle = s.chain.received().last().cloned().expect("the listing was sent");
     assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "two spends: F's claim, then g's");
     assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g));
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a listing pays no fee");
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee, "the dish pays the farmers");
     assert_eq!(write.memo, memo_of(&bundle, hint));
     assert_eq!(s.gifts(0), 1, "one gift counted");
     assert!(s.lease.outgoing_pending_for(payer) && !s.lease.outgoing_pending_for(Payer::of(&w)), "parked for P(0), not for W");
@@ -3327,45 +3452,44 @@ async fn a_burner_listing_lands_and_the_resolver_reads_it() {
 }
 
 /// Stage 4 design §4.1, the rewrite row, and §3.1, a new era brings a new
-/// key. Era 0's listing from P(0) lands, its gift claimed from one of two
-/// ready lobby coins, F_a, and one gift is counted in era 0. An address
-/// change in the same era is rewritten under the same hint from P(0)'s one
-/// coin: one spend, P(0)'s own, no second gift, and the other lobby coin F_b
-/// left unspent. Once the era turns, era 1's listing comes from P(1),
-/// another payer, whose first write claims F_b and counts era 1's first
-/// gift, while P(0)'s last coin stays unspent. The resolver reads the era 1
-/// record, with the changed address, under era 1's hint.
+/// key. Era 0's listing from P(0) lands, its gift claimed from one of three
+/// ready lobby coins. An address change in the same era is rewritten under
+/// the same hint from P(0), with a second gift from another of them, and the
+/// first write's coin stays unspent. Once the era turns, era 1's listing
+/// comes from P(1), another payer, whose first write claims the last of them
+/// and counts era 1's first gift. The resolver reads the era 1 record, with
+/// the changed address, under era 1's hint.
 #[tokio::test]
-async fn a_rewrite_spends_the_listing_burners_coin_and_the_next_era_writes_from_the_next_burner() {
+async fn a_rewrite_claims_the_listing_burners_next_gift_and_the_next_era_writes_from_the_next_burner() {
     let mut s = setup().await;
-    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
+    let (dish, _) = ready_dishes(&s, &[1, 1, 1]).await;
     let (w, node) = (wallet(61), iroh::SecretKey::generate());
     let (p0, p1) = (burner(61, 0), burner(61, 1));
     let t = unix_now();
     let (hint0, first) = s.listing(&w, &node, 0, &entries(), t, 1).await.unwrap();
     let f_a = *dish.iter().find(|c| c.coin_id() == first.coins.parked).expect("a ready lobby coin, parked");
-    let f_b = *dish.iter().find(|c| c.coin_id() != f_a.coin_id()).unwrap();
-    let g0 = gift(&p0, f_a);
-    assert_eq!(first.coins.parent, g0.coin_id());
+    let g_a = gift(&p0, f_a);
+    assert_eq!(first.coins.parent, g_a.coin_id());
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint0, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
-    assert_eq!(s.gifts(0), 1, "era 0's one gift");
+    assert_eq!(s.gifts(0), 1, "era 0's first gift");
 
-    let c0 = burner_coin(&p0, g0.coin_id());
+    let c0 = burner_coin(&p0, g_a.coin_id());
     let moved = entries_of("203.0.113.9:4444", 0);
     let (again, rewrite) = s.listing(&w, &node, 0, &moved, t + 700, 2).await.unwrap();
     assert_eq!(again, hint0, "the same hint");
-    assert_eq!(rewrite.coins, WriteCoins::one(c0.coin_id()), "written from P(0)'s one coin");
+    let f_b = *dish.iter().find(|c| c.coin_id() == rewrite.coins.parked).expect("another lobby coin, parked");
+    let g_b = gift(&p0, f_b);
+    assert_eq!(rewrite.coins, WriteCoins { parent: g_b.coin_id(), parked: f_b.coin_id() }, "a gift of its own");
     assert_eq!(rewrite.payer, Payer::of_burner(&p0));
     let bundle = s.chain.received().last().cloned().expect("the rewrite was sent");
-    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![c0], "one spend, of P(0)'s own coin");
-    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&p0, c0));
-    assert_eq!(s.gifts(0), 1, "no second gift");
+    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f_b, g_b], "F_b's claim, then its gift's spend");
+    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&p0, g_b));
+    assert_eq!(s.gifts(0), 2, "era 0's second gift");
     let rewritten = s.chain.farm().await;
-    let c1 = burner_coin(&p0, c0.coin_id());
-    assert_eq!(s.chain.children(c0.coin_id()), vec![c1]);
     assert_eq!(s.judge_split(hint0, rewrite.coins, rewrite.memo, rewrite.spend).await, WriteStanding::Confirmed { height: rewritten, seen_at: Some(rewritten) });
-    assert_eq!(s.chain.record(f_b.coin_id()).map(|r| r.2), Some(None), "F_b unspent");
+    let f_c = left_of(&dish, &[f_a.coin_id(), f_b.coin_id()]);
+    assert!(unspent(&s, f_c), "the last lobby coin");
 
     s.chain.farm_to(ERA_BLOCKS).await;
     let (hint1, next) = s.listing(&w, &node, 1, &moved, t + 1_400, 3).await.unwrap();
@@ -3373,12 +3497,14 @@ async fn a_rewrite_spends_the_listing_burners_coin_and_the_next_era_writes_from_
     assert_ne!(hint1, hint0, "a new era, a new hint");
     assert_ne!(Payer::of_burner(&p1), Payer::of_burner(&p0), "and a new payer");
     assert_eq!(next.payer, Payer::of_burner(&p1), "era 1's listing comes from P(1)");
-    let g1 = gift(&p1, f_b);
-    assert_eq!(next.coins, WriteCoins { parent: g1.coin_id(), parked: f_b.coin_id() }, "P(1)'s first write claims F_b");
+    let g1 = gift(&p1, f_c);
+    assert_eq!(next.coins, WriteCoins { parent: g1.coin_id(), parked: f_c.coin_id() }, "P(1)'s first write claims it");
     assert_eq!(s.gifts(1), 1, "era 1's first gift");
     let landed = s.chain.farm().await;
     assert_eq!(chia_lane::era_of(landed), 1);
-    assert_eq!(s.chain.record(c1.coin_id()).map(|r| r.2), Some(None), "P(0)'s last coin, never spent again");
+    for coin in [c0, burner_coin(&p0, g_b.coin_id())] {
+        assert!(unspent(&s, coin), "a coin P(0)'s write left, never spent");
+    }
     let found = read_ck(NET, &s.carrier, &CK, landed, t + 1_400, &mut HashMap::new()).await.unwrap();
     let era1: Vec<_> = found.iter().filter(|r| r.hint == hint1).collect();
     assert_eq!(era1.len(), 1, "{found:?}");
@@ -3406,7 +3532,7 @@ async fn a_burner_rewrite_after_a_money_paid_listing_of_this_era_is_held_by_the_
     let (w, node) = (wallet(62), iroh::SecretKey::generate());
     let slot = root(62).slot(KIND_PRESENCE, 1);
     assert!((100..crate::chia_burner::SLOT_BLOCKS).contains(&slot), "the seed's era 1 slot leaves room before it: {slot}");
-    s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     s.chain.farm().await;
     let at = unix_now();
     let (hint, write) = s.money_listing(&w, &node, 0, &entries(), at).await.unwrap();
@@ -3496,22 +3622,22 @@ async fn a_burner_listing_that_finds_no_dish_coin_ready_waits_and_is_written_onc
 /// listing: a stranger's claim of the dish coin F waits in the mempools, and
 /// a block that carries it comes just as the listing from P(0) is sent, so
 /// every node refuses it as a double spend. That is a refusal, not a busy
-/// chain and not a wait, and its words are its own text, which names no
-/// burner. F is handed back and no gift is counted. The next listing claims
+/// chain and not a wait, and the Phone Book says so with the nodes' reason,
+/// naming no burner. F is handed back and no gift is counted. The next listing claims
 /// another lobby coin, F2, which has come to be ready, lands, and is read.
 #[tokio::test]
 async fn a_burner_listing_that_loses_the_race_for_its_dish_coin_is_written_again_from_another_coin() {
     let mut s = setup().await;
-    let f = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     // F2 one block younger, so it is ready one block after F.
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS - 1).await;
     let (w, node) = (wallet(65), iroh::SecretKey::generate());
     let key = burner(65, 0);
     let stranger = Bytes32::new([0x66; 32]);
-    s.money.push_tx(claim(&lobby(), f, stranger)).await.unwrap();
+    s.money.push_tx(claim(&s, &lobby(), f, stranger)).await.unwrap();
     s.chain.block_before(ProtocolMessageTypes::SendTransaction);
 
     let at = unix_now();
@@ -3520,9 +3646,10 @@ async fn a_burner_listing_that_loses_the_race_for_its_dish_coin_is_written_again
     let why = refused(&lost).expect("every peer refused the push");
     assert_eq!(why.matches("DOUBLE_SPEND").count(), 2, "{why}");
     let e = lost.as_ref().err().expect("refused");
-    assert!(!chain_busy(e) && !is_typed_wait(e), "a lost race: a refusal, not a busy chain or a wait");
-    for last_week in [true, false] {
-        assert_eq!(listing_failure_words(e, last_week), format!("{e:#}"), "its own text");
+    assert!(!is_typed_wait(e), "a lost race: a refusal, not a busy chain or a wait");
+    for (last_week, still) in [(true, " Last week's listing still works."), (false, "")] {
+        let words = format!("The chain refused your listing (DOUBLE_SPEND). Your station tries again in a few minutes.{still}");
+        assert_eq!(listing_failure_words(e, last_week), words);
     }
     names_no_burner(e, &key);
     assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
@@ -3543,27 +3670,27 @@ async fn a_burner_listing_that_loses_the_race_for_its_dish_coin_is_written_again
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §10, Mempool full, for the listing: every node's full
-/// mempool refuses the listing from P(0) for its zero fee. That reads as the
-/// chain being busy, and is still a refusal, not a wait: F is handed back,
+/// Stage 4 design §10, Mempool full, for the listing: every node's mempool
+/// is full of spends that pay more and refuses the listing from P(0). That
+/// reads as the chain being busy, a wait: F is handed back,
 /// no gift is counted, and nothing waits in a mempool. The Phone Book says
 /// §10's sentence, that waiting costs nothing and last week's listing still
 /// works, and neither it nor the log's text names P(0). Once the mempools
-/// clear, the next listing lands with no fee added and is read.
+/// clear, the next listing lands with nothing added to its fee and is read.
 #[tokio::test]
 async fn a_burner_listing_refused_by_a_full_mempool_reads_as_the_chain_busy_and_lands_once_cleared() {
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 1).await;
     let (w, node) = (wallet(66), iroh::SecretKey::generate());
     let key = burner(66, 0);
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     let at = unix_now();
     let turned_away = s.listing(&w, &node, 0, &entries(), at, 1).await.map(|(_, write)| write);
     let why = refused(&turned_away).expect("every peer refused the push");
-    assert!(why.contains("INVALID_FEE_TOO_CLOSE_TO_ZERO"), "{why}");
+    assert!(why.contains("INVALID_FEE_LOW_FEE"), "{why}");
     let e = turned_away.as_ref().err().expect("refused");
-    assert!(chain_busy(e), "the chain busy: {e:#}");
-    assert!(!is_typed_wait(e), "and a refusal, not a wait (§10)");
+    assert_eq!(chain_wait(e), Some(ChainWait::Busy), "the chain busy: {e:#}");
+    assert!(is_typed_wait(e), "a wait: nothing is wrong with the listing");
     assert_eq!(listing_failure_words(e, true), "The chain is busy. Your listing waits for room. Waiting costs nothing, and last week's listing still works.");
     names_no_burner(e, &key);
     assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
@@ -3575,7 +3702,7 @@ async fn a_burner_listing_refused_by_a_full_mempool_reads_as_the_chain_busy_and_
     let g = gift(&key, f);
     assert_eq!(write.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
     let bundle = s.chain.received().last().cloned().expect("the listing was sent");
-    assert_eq!(s.chain.fee_of(&bundle), 0, "no fee added");
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee, "nothing added to its fee");
     let landed = s.chain.farm().await;
     let found = read_ck(NET, &s.carrier, &CK, landed, unix_now(), &mut HashMap::new()).await.unwrap();
     assert_eq!(
@@ -3628,8 +3755,8 @@ async fn a_listing_on_a_root_of_another_network_is_refused_and_sends_nothing() {
 /// and neither its words nor the log's text names P(0). Once W's spend
 /// lands, P(0)'s first write goes out. The wait is the SSF wallet's alone:
 /// a live claim and write of another burner holds no wallet's first write,
-/// and a later spend of W's in flight holds no rewrite from P(0)'s own
-/// coin. A spend in flight that is this era's listing does not end with the
+/// and a later spend of W's in flight holds no rewrite of P(0)'s, which has
+/// had a write land. A spend in flight that is this era's listing does not end with the
 /// wait: the next tests show its lost mark filed again, holding P(0) for the
 /// era. T4's spacing between payers is a wait of its own, with tests of its
 /// own: here every spend has been in flight past T4's hold
@@ -3643,7 +3770,7 @@ async fn a_burner_listings_first_write_waits_while_a_spend_of_the_ssf_wallet_is_
     s.past_the_hold();
     let (w, v, node) = (wallet(68), wallet(69), iroh::SecretKey::generate());
     let key = burner(68, 0);
-    let (dish, _) = ready_dishes(&s, &[1, 1, 1]).await;
+    let (dish, _) = ready_dishes(&s, &[1, 1, 1, 1]).await;
 
     // Another burner's claim and write, live: wallet V's first listing
     // write is not held by it.
@@ -3657,7 +3784,7 @@ async fn a_burner_listings_first_write_waits_while_a_spend_of_the_ssf_wallet_is_
     let v_listing = s.chain.received().last().cloned().expect("V's listing was sent");
     s.turn().await;
 
-    let coin = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let funded = s.chain.farm().await;
     let knock = our_memo(&w, coin, Bytes32::new([0x5b; 32]), b"a knock of W's, in flight".to_vec());
     s.push(&w, &knock, (coin.coin_id(), funded)).await.unwrap();
@@ -3671,8 +3798,8 @@ async fn a_burner_listings_first_write_waits_while_a_spend_of_the_ssf_wallet_is_
     names_no_burner(e, &key);
     assert_eq!(s.sent(), HashSet::from([theirs.name(), v_listing.name(), knock.name()]), "nothing new sent");
     assert_eq!(s.chain.mempool(), vec![knock.name()], "W's knock, live");
-    let free = |s: &Setup| dish.iter().filter(|c| !s.lease.is_taken(&c.coin_id()) && s.chain.record(c.coin_id()).is_some_and(|r| r.2.is_none())).count();
-    assert_eq!(free(&s), 1, "no lobby coin parked for P(0)");
+    let free = |s: &Setup| dish.iter().filter(|c| !s.lease.is_taken(&c.coin_id()) && unspent(s, **c)).count();
+    assert_eq!(free(&s), 2, "no lobby coin parked for P(0)");
     assert_eq!(s.gifts(0), 2, "no gift counted for P(0): the other burner's and V's");
 
     s.turn().await;
@@ -3685,14 +3812,13 @@ async fn a_burner_listings_first_write_waits_while_a_spend_of_the_ssf_wallet_is_
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
 
-    let coin = s.chain.fund(our_puzzle_hash(&w), 500, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w), PUBLISH_FEE + 500, None);
     let funded = s.chain.farm().await;
     let knock = our_memo(&w, coin, Bytes32::new([0x5c; 32]), b"another knock of W's, in flight".to_vec());
     s.push(&w, &knock, (coin.coin_id(), funded)).await.unwrap();
     assert!(s.lease.outgoing_pending_for(Payer::of(&w)), "W's knock parked, live");
-    let written = burner_coin(&key, g.coin_id());
-    let (_, rewrite) = s.listing(&w, &node, 0, &entries_of("203.0.113.9:4444", 0), at + 700, 5).await.unwrap();
-    assert_eq!(rewrite.coins, WriteCoins::one(written.coin_id()), "a rewrite from P(0)'s own coin does not wait on it");
+    let (_, rewrite) = s.listing(&w, &node, 0, &entries_of("203.0.113.9:4444", 0), at + 700, 5).await.expect("a rewrite of P(0)'s does not wait on it");
+    assert_eq!((rewrite.payer, s.gifts(0)), (Payer::of_burner(&key), 4));
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -3721,7 +3847,7 @@ async fn a_listing_the_ssf_wallet_wrote_before_a_restart_that_lost_its_mark_is_f
     let path = dir.0.join("wallet_lease.json");
     let (w, node) = (wallet(70), iroh::SecretKey::generate());
     let (money, p0, id) = (Payer::of(&w).hex(), Payer::of_burner(&burner(70, 0)).hex(), node.public().to_string());
-    s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let (f, _) = ready_dish(&s, 1).await;
     s.lease = WalletLease::new();
     restore(&s.lease, &path, &w);
@@ -3744,7 +3870,8 @@ async fn a_listing_the_ssf_wallet_wrote_before_a_restart_that_lost_its_mark_is_f
     // under another hint (the contact key replaced), and this edition's
     // void one, which names no write at all. Over the void one the era's
     // write count goes on, as the writer counted it, so the era's budget
-    // holds: W's listing was the era's second write.
+    // holds: the void mark gave its own write back, so W's listing was the
+    // era's first.
     let hint_of = |ck: &[u8; 32], era: u64| hex::encode(chia_lane::derive_ck_hint(NET, ck, era));
     let other_era = NodePublishMark { era: 1, hint: hint_of(&CK, 1), ..saved.clone() };
     let other_hint = NodePublishMark { hint: hint_of(&[0x77; 32], 0), ..saved.clone() };
@@ -3752,8 +3879,8 @@ async fn a_listing_the_ssf_wallet_wrote_before_a_restart_that_lost_its_mark_is_f
         assert_eq!(refiled(&s.lease, Some(on_record)).await, Some(saved.clone()), "{what}");
     }
     let void = saved.voided();
-    let second = NodePublishMark { writes: 2, ..saved.clone() };
-    assert_eq!(refiled(&s.lease, Some(&void)).await, Some(second.clone()), "this edition's void mark");
+    assert_eq!(void.writes, 0, "the void mark's write, given back");
+    assert_eq!(refiled(&s.lease, Some(&void)).await, Some(saved.clone()), "this edition's void mark");
     // Another node id's void mark counts nothing of this node's, and a mark
     // of another edition keeps the floor.
     let counted = NodePublishMark { writes: 5, ..void.clone() };
@@ -3776,7 +3903,7 @@ async fn a_listing_the_ssf_wallet_wrote_before_a_restart_that_lost_its_mark_is_f
     s.reconcile().await;
     assert!(!s.lease.outgoing_pending_for(Payer::of(&w)) && s.lease.holds_for(Payer::of(&w)), "W's spend settling");
     assert_eq!(refiled(&s.lease, None).await, Some(saved.clone()), "still found while it settles");
-    assert_eq!(refiled(&s.lease, Some(&void)).await, Some(second), "…over a void mark too, spent in its own era");
+    assert_eq!(refiled(&s.lease, Some(&void)).await, Some(saved.clone()), "…over a void mark too, spent in its own era");
     assert_eq!(refiled(&s.lease, Some(&lost)).await, None, "a mark that names it is not filed again");
     let word = presence_standing_on(&s.lease, NET, &s.money, &lost).await;
     assert_eq!(word, Some((WriteStanding::Confirmed { height: landed, seen_at: Some(landed) }, false)), "the mark's reader confirms W's write");
@@ -3833,7 +3960,8 @@ async fn a_listing_from_the_burner_whose_mark_a_restart_lost_is_left_to_the_burn
 }
 
 /// Stage 4 design §4.3, last week's listing held listed: a burner's listing
-/// for era 0 lands in the era's last block and is confirmed, and the era
+/// for era 0 goes out in the last block the heartbeat writes in
+/// ([`era_guard`]), lands and is confirmed, and the era
 /// turns while it is still shallow. While era 1's first write waits for its
 /// slot, era 0's listing reads listed, and the heartbeat judges it by its
 /// own era until it settles ([`listing_judged_era`]). A
@@ -3846,13 +3974,15 @@ async fn last_weeks_listing_a_shallow_reorg_drops_after_the_era_turns_is_no_long
     ready_dish(&s, 1).await;
     let (w, node) = (wallet(73), iroh::SecretKey::generate());
     let id = node.public().to_string();
-    s.chain.farm_to(ERA_BLOCKS - 2).await;
+    let last = s.chain.farm_to(ERA_BLOCKS - ERA_GUARD_BLOCKS - 1).await;
+    assert!(!era_guard(last) && era_guard(last + 1), "the last block a write goes out in");
     let at = unix_now();
     let (hint, write) = s.listing(&w, &node, 0, &entries(), at, 1).await.unwrap();
     let landed = s.chain.farm().await;
-    assert_eq!(chia_lane::era_of(landed), 0, "in era 0's last block");
-    let peak = s.chain.farm().await;
+    assert_eq!(chia_lane::era_of(landed), 0, "in era 0");
+    let peak = s.chain.farm_to(ERA_BLOCKS).await;
     assert_eq!(chia_lane::era_of(peak), 1, "the era turned");
+    assert!(peak - landed < SETTLED_DEPTH, "and the listing is still shallow");
     s.reconcile().await;
     let sig = addrs_signature(&entries());
     let sent = NodePublishMark::written(0, 1, sig.clone(), at, hint, &write, id.clone());
@@ -3865,7 +3995,7 @@ async fn last_weeks_listing_a_shallow_reorg_drops_after_the_era_turns_is_no_long
     let held = presence_status_with(Some(&seen), Some(&hint1), &id, Some(1), &sig, 1, None, ListingHold::LastEra);
     assert_eq!((held.state, held.listed_era), (crate::ChiaPresenceState::Listed, 0), "last week's listing, listed");
 
-    s.chain.reorg(2).await;
+    s.chain.reorg(peak - landed + 1).await;
     s.reconcile().await;
     assert_eq!(listing_judged_era(Some(&seen), 1, &id), Some(0), "still unsettled: judged again");
     let word = presence_standing_on(&s.lease, NET, &s.money, &seen).await;
@@ -3893,7 +4023,7 @@ async fn a_lost_marks_write_confirmed_outside_its_era_is_filed_and_voided_once()
     let path = dir.0.join("wallet_lease.json");
     let (w, node) = (wallet(72), iroh::SecretKey::generate());
     let (money, p0) = (Payer::of(&w).hex(), Payer::of_burner(&burner(72, 0)).hex());
-    s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     s.chain.farm_to(ERA_BLOCKS - 1).await;
     s.lease = WalletLease::new();
     restore(&s.lease, &path, &w);
@@ -3918,24 +4048,24 @@ async fn a_lost_marks_write_confirmed_outside_its_era_is_filed_and_voided_once()
 /// Stage 4 design §10, "Burner spent elsewhere", with a cloned data folder
 /// and the two copies writing in turn. Era 0's listing lands from P(0) and
 /// settles, the folder is copied, and the copy, on a lease loaded from the
-/// copied file with a fuse of its own, rewrites the listing from P(0)'s
-/// coin c0. Our next write finds c0 spent with no record of it on our lease
-/// and stops for it: nothing is claimed, parked, sent or counted, it is
-/// neither a wait nor a refusal, and its words name neither the burner nor
-/// the coin. Counted on the pause by that coin, as the heartbeat counts it
-/// ([`listing_not_written`]), it holds the listing and the knocks for two
-/// hours in §10's own words, across a restart, for these listing keys alone
-/// ([`pause_keys`]), and the same coin told of again counts nothing.
+/// copied file with a fuse of its own, rewrites the listing from P(0) with a
+/// gift of its own. Our next write finds that gift spent with no record of it
+/// on our lease and stops for it: nothing is claimed, parked, sent or
+/// counted, it is neither a wait nor a refusal, and its words name neither
+/// the burner nor the coin. Counted on the pause by that coin, as the
+/// heartbeat counts it ([`listing_not_written`]), it holds the listing and
+/// the knocks for two hours in §10's own words, across a restart, for these
+/// listing keys alone ([`pause_keys`]), and the same coin told of again
+/// counts nothing.
 ///
 /// The copy, which nothing has stopped yet, writes once more while the two
 /// hours run. That is still the first time: when they end the lease's watch
-/// starts afresh ([`renew_watch`]), so our write after them goes on from the
-/// copy's latest coin and stops for none of what the copy spent meanwhile,
-/// with no second gift. The copy is then told of our spend in the same way,
-/// once, and writes again. That spend came after our write, so our next
-/// write stops for it as the second time in the era, which holds until the
-/// next era, in its own words. In era 1 nothing holds, and the listing is
-/// written from P(1) with era 1's gift.
+/// starts afresh ([`renew_watch`]), so our write after them stops for none of
+/// what the copy spent meanwhile, and goes out with the next gift. The copy is
+/// then told of our spend in the same way, once, and writes again. That spend
+/// came after our write, so our next write stops for it as the second time in
+/// the era, which holds until the next era, in its own words. In era 1 nothing
+/// holds, and the listing is written from P(1) with era 1's first gift.
 #[tokio::test]
 async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hours() {
     let mut s = setup().await;
@@ -3944,31 +4074,33 @@ async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hou
     let (w, node) = (wallet(140), iroh::SecretKey::generate());
     let (p0, p1) = (burner(140, 0), burner(140, 1));
     let payer = Payer::of_burner(&p0);
-    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
+    let (dish, _) = ready_dishes(&s, &[1; 6]).await;
+    // The gift P(0) spent for a write: what the chain lists of it at P(0).
+    let gift_of = |write: &MemoWrite| gift(&p0, *dish.iter().find(|c| c.coin_id() == write.coins.parked).expect("a lobby coin, claimed"));
     s.lease = WalletLease::new();
     restore(&s.lease, &path, &w);
     let t = unix_now();
     let (here, there) = (entries(), entries_of("203.0.113.9:4444", 0));
     let (_, first) = s.listing(&w, &node, 0, &here, t, 1).await.unwrap();
     s.turn().await;
-    let c0 = burner_coin(&p0, first.coins.parent);
     assert!(!s.lease.holds_for(payer), "settled: the lease holds nothing of P(0)'s");
 
     // The folder is copied, and the copy rewrites the listing.
     let mut copy = cloned_folder(&dir, &path, &w, 0, payer);
     s.change_copy(&mut copy);
     let (_, theirs) = s.listing(&w, &node, 0, &there, t + 600, 2).await.unwrap();
-    assert_eq!(theirs.coins, WriteCoins::one(c0.coin_id()), "the copy writes from P(0)'s one coin");
-    s.chain.farm().await;
-    let c1 = burner_coin(&p0, c0.coin_id());
+    let g1 = gift_of(&theirs);
+    assert_eq!((theirs.payer, theirs.coins.parent), (payer, g1.coin_id()), "the copy writes from P(0) with a gift of its own");
+    let taken = s.chain.farm().await;
+    assert_eq!(s.chain.record(g1.coin_id()), Some((g1, taken, Some(taken))));
     s.change_copy(&mut copy);
 
     let sent = s.sent();
     let at = t + 1_200;
     let stop = s.listing(&w, &node, 0, &here, at, 3).await;
-    stopped(&stop, c0, &p0);
+    stopped(&stop, g1, &p0);
     assert_eq!(s.sent(), sent, "nothing sent");
-    assert!(!s.lease.holds_for(payer) && !s.lease.is_taken(&c1.coin_id()), "nothing parked");
+    assert!(!s.lease.holds_for(payer) && dish.iter().all(|c| !s.lease.is_taken(&c.coin_id())), "nothing parked");
     assert_eq!(s.gifts(0), 1, "nothing counted");
 
     // Counted on the pause by its coin, as the heartbeat counts it: the
@@ -3990,10 +4122,9 @@ async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hou
 
     // The copy, not stopped yet, writes once more while they run.
     s.change_copy(&mut copy);
-    let (_, theirs) = s.listing(&w, &node, 0, &there, at + 600, 4).await.unwrap();
-    assert_eq!(theirs.coins, WriteCoins::one(c1.coin_id()), "the copy rewrites its own listing");
+    let (_, theirs) = s.listing(&w, &node, 0, &there, at + 600, 4).await.expect("the copy rewrites its own listing");
+    let g2 = gift_of(&theirs);
     s.chain.farm().await;
-    let c2 = burner_coin(&p0, c1.coin_id());
     s.change_copy(&mut copy);
 
     // The node starts again: the pause and the lease are read from their
@@ -4007,30 +4138,30 @@ async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hou
 
     // The two hours end. The watch starts afresh, so what the copy spent
     // meanwhile is the same time, not a second one: our write stops for
-    // neither c0 nor c1 and goes on from the copy's latest coin.
+    // neither of the copy's gifts.
     let over = at + FOREIGN_PAUSE_SECS;
     assert_eq!(paused_now(&mut pause, Some(0), over), two_hours, "held until the lease's watch is afresh");
     assert!(renew_watch(&s.lease, &mut pause, over), "the heartbeat's first tick after the two hours");
     assert!(!renew_watch(&s.lease, &mut pause, over), "once");
     assert_eq!(paused_now(&mut pause, Some(0), over), None, "two hours on, nothing holds");
-    assert!(!pause.note(0, over, c0.coin_id()), "the coin it was counted by is remembered across the restart, and counts nothing again");
+    assert!(!pause.note(0, over, g1.coin_id()), "the coin it was counted by is remembered across the restart, and counts nothing again");
     assert_eq!(paused_now(&mut pause, Some(0), over), None);
     assert!(listing_due(ListingStep::Write, true, paused_now(&mut pause, Some(0), over)));
-    let (_, ours) = s.listing(&w, &node, 0, &here, over, 5).await.unwrap();
-    assert_eq!(ours.coins, WriteCoins::one(c2.coin_id()), "from the coin the copy's last write made");
-    assert_eq!(s.gifts(0), 1, "with no second gift");
-    assert_eq!(paused_now(&mut pause, Some(0), over), None, "and nothing more is counted");
+    let (_, ours) = s.listing(&w, &node, 0, &here, over, 5).await.expect("it stops for neither of the copy's gifts");
+    let g3 = gift_of(&ours);
+    assert!(![g1, g2].contains(&g3), "a gift of our own");
+    assert_eq!(s.gifts(0), 2, "our second");
+    assert_eq!(paused_now(&mut pause, Some(0), over), None, "and nothing more is counted on the pause");
     s.chain.farm().await;
-    let c3 = burner_coin(&p0, c2.coin_id());
 
     // The copy is told of our spend, once, and writes again.
     s.change_copy(&mut copy);
     let sent = s.sent();
     let stop = s.listing(&w, &node, 0, &there, over + 600, 6).await;
-    stopped(&stop, c2, &p0);
+    stopped(&stop, g3, &p0);
     assert_eq!(s.sent(), sent, "the copy sends nothing either");
-    let (_, theirs) = s.listing(&w, &node, 0, &there, over + FOREIGN_PAUSE_SECS + 600, 7).await.unwrap();
-    assert_eq!(theirs.coins, WriteCoins::one(c3.coin_id()), "the copy writes from the coin ours made");
+    let (_, theirs) = s.listing(&w, &node, 0, &there, over + FOREIGN_PAUSE_SECS + 600, 7).await.expect("told once: the copy writes again");
+    let g4 = gift_of(&theirs);
     s.chain.farm().await;
     s.change_copy(&mut copy);
 
@@ -4038,7 +4169,7 @@ async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hou
     // holds until the next era.
     let again = over + FOREIGN_PAUSE_SECS + 1_200;
     let stop = s.listing(&w, &node, 0, &here, again, 8).await;
-    stopped(&stop, c3, &p0);
+    stopped(&stop, g4, &p0);
     assert_eq!(listing_not_written(&mut pause, stop.as_ref().err().unwrap(), true, 0, again), None);
     assert_eq!(paused_now(&mut pause, Some(0), again), Some(Paused::UntilNextEra));
     assert_eq!(paused_now(&mut pause, Some(0), again + 6 * 24 * 3600), Some(Paused::UntilNextEra), "for as long as the era lasts");
@@ -4050,18 +4181,19 @@ async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hou
     let next_era = again + 3 * 3600;
     assert_eq!(paused_now(&mut pause, Some(1), next_era), None, "in the next era nothing holds");
     let (_, next) = s.listing(&w, &node, 1, &here, next_era, 9).await.unwrap();
-    let f_b = *dish.iter().find(|c| c.coin_id() != first.coins.parked).expect("the other lobby coin");
+    let last = *dish.iter().find(|c| ![gift_of(&first), g1, g2, g3, g4].contains(&gift(&p0, **c))).expect("the last lobby coin");
     assert_eq!(next.payer, Payer::of_burner(&p1), "era 1's listing comes from P(1)");
-    assert_eq!(next.coins, WriteCoins { parent: gift(&p1, f_b).coin_id(), parked: f_b.coin_id() }, "with era 1's own gift");
+    assert_eq!(next.coins, WriteCoins { parent: gift(&p1, last).coin_id(), parked: last.coin_id() }, "with era 1's first gift");
     assert_eq!(s.gifts(1), 1);
     assert!(s.chain.unanswered().is_empty());
 }
 
 /// Stage 4 design §10, the verdict's half: "the new verdict tells ours from
-/// foreign by the lease's records". Our rewrite of the listing from P(0)'s
-/// coin c0 waits in the mempools when a block takes the other copy's
-/// rewrite of c0 instead. The coin that block makes is the very coin ours
-/// would have made (the same parent, puzzle hash and amount), under the
+/// foreign by the lease's records", for the mark a version up to v0.56.0
+/// left, whose rewrite spent P(0)'s coin c0 back to P(0) and paid nothing
+/// ([`older_rewrite`]). It waits in the mempools when a block takes the other
+/// copy's rewrite of c0 instead. The coin that block makes is the very coin
+/// ours would have made (the same parent, puzzle hash and amount), under the
 /// same hint, and only its memo is not ours. The mark reads pending while
 /// the lease keeps the spend settling, and that word is not retold. Once c0
 /// is spent SETTLED_DEPTH deep the chain's word is dead, its coin gone to
@@ -4075,20 +4207,21 @@ async fn a_spend_of_our_burner_the_lease_never_parked_pauses_listing_for_two_hou
 /// raised under the new keys.
 ///
 /// One episode is one time. The copy rewrites its listing once more while
-/// the two hours run, from the coin c1 its first rewrite made, which our
-/// lease has no record of. When the two hours end the watch starts afresh
-/// ([`renew_watch`]): our write adopts c1 and goes on from the copy's
-/// latest coin, with no second gift and nothing more counted. Left as it
-/// was, the watch would have stopped that write for c1 and counted the
-/// copy's one episode twice, silencing the station for the era. A copy
-/// still running does raise the second count: its rewrite of the coin our
-/// write made stops our next write, until the next era.
+/// the two hours run, now with a gift of its own as this version does, which
+/// our lease has no record of. When the two hours end the watch starts afresh
+/// ([`renew_watch`]): our write adopts that gift and goes out with one of its
+/// own, and nothing more is counted on the pause. Left as it
+/// was, the watch would have stopped that write for the copy's gift and
+/// counted the copy's one episode twice, silencing the station for the era. A
+/// copy still running does raise the second count: its write after ours stops
+/// our next one, until the next era.
 #[tokio::test]
-async fn a_rewrite_that_loses_its_coin_to_the_other_copys_rewrite_reads_dead_to_another_copy_and_is_counted_once() {
+async fn an_older_versions_rewrite_that_loses_its_coin_to_the_other_copys_reads_dead_to_another_copy_and_is_counted_once() {
     let mut s = setup().await;
-    ready_dish(&s, 1).await;
+    let (dish, dish_made) = ready_dishes(&s, &[1; 4]).await;
     let (w, node) = (wallet(141), iroh::SecretKey::generate());
     let p0 = burner(141, 0);
+    let payer = Payer::of_burner(&p0);
     let t = unix_now();
     let (here, there) = (entries(), entries_of("203.0.113.9:4444", 0));
     let (hint, first) = s.listing(&w, &node, 0, &here, t, 1).await.unwrap();
@@ -4096,11 +4229,19 @@ async fn a_rewrite_that_loses_its_coin_to_the_other_copys_rewrite_reads_dead_to_
     let c0 = burner_coin(&p0, first.coins.parent);
     let made = s.chain.record(c0.coin_id()).expect("the first listing landed").1;
 
-    let (_, rewrite) = s.listing(&w, &node, 0, &there, t + 600, 2).await.unwrap();
-    assert_eq!(rewrite.coins, WriteCoins::one(c0.coin_id()));
+    let body = |entries: &[AddrEntry], now: u64| presence_memo(NET, &node, &CK, 0, entries, now).unwrap().1;
+    let ours = older_rewrite(&p0, c0, hint, body(&there, t + 600));
+    push_for(&s.lease, &s.money, payer, &ours, &[(c0.coin_id(), made)]).await.unwrap();
     assert!(s.lease.spent_once(&c0.coin_id()), "one spend of ours on c0");
+    let rewrite = MemoWrite {
+        coins: WriteCoins::one(c0.coin_id()),
+        acked: true,
+        spend: s.lease.spend_of(&c0.coin_id()),
+        memo: memo_of(&ours, hint),
+        payer,
+    };
     let mark = NodePublishMark::written(0, 2, "b".into(), t + 600, hint, &rewrite, node.public().to_string());
-    let theirs = copys_rewrite(&p0, c0, made, &node, 0, &here, t + 601);
+    let theirs = older_rewrite(&p0, c0, hint, body(&here, t + 601));
     assert_ne!(memo_of(&theirs, hint), rewrite.memo, "the copy's memo is another");
     s.chain.include_next(theirs);
     let taken = s.chain.farm().await;
@@ -4151,83 +4292,86 @@ async fn a_rewrite_that_loses_its_coin_to_the_other_copys_rewrite_reads_dead_to_
     assert_eq!(after_void_words(lost, two_hours, true), "its next write waits for the pause to end");
     assert!(!listing_due(ListingStep::Write, true, two_hours));
 
-    // While the two hours run the copy rewrites its listing once more, from
-    // the coin its first rewrite made.
-    let made = s.chain.record(c1.coin_id()).expect("the copy's rewrite landed").1;
-    s.money.push_tx(copys_rewrite(&p0, c1, made, &node, 0, &here, at + 600)).await.unwrap();
+    // While the two hours run the copy rewrites its listing once more, as
+    // this version does.
+    let free = |s: &Setup| dish.iter().copied().find(|c| unspent(s, *c) && !s.lease.is_taken(&c.coin_id())).expect("a free lobby coin");
+    let f1 = free(&s);
+    s.money.push_tx(copys_write(&s, &p0, (f1, dish_made), &node, 0, &here, at + 600)).await.unwrap();
     s.chain.farm().await;
-    let c2 = burner_coin(&p0, c1.coin_id());
-    assert_eq!(s.chain.children(c1.coin_id()), vec![c2]);
-    assert!(!s.lease.spent_once(&c1.coin_id()), "no spend of ours alone is on record for c1");
+    let g1 = gift(&p0, f1);
+    assert_eq!(s.chain.children(g1.coin_id()), vec![burner_coin(&p0, g1.coin_id())]);
+    assert!(!s.lease.spent_once(&g1.coin_id()), "no spend of ours is on record for its gift");
 
-    // The two hours end: the watch starts afresh, and our write goes on
-    // from the copy's latest coin. The copy's one episode is one time.
+    // The two hours end: the watch starts afresh, and our write goes out.
+    // The copy's one episode is one time.
     let over = at + FOREIGN_PAUSE_SECS;
     assert!(renew_watch(&s.lease, &mut pause, over));
     assert_eq!(paused_now(&mut pause, Some(0), over), None);
-    let (_, next) = s.listing(&w, &node, 0, &there, over, 3).await.unwrap();
-    assert_eq!(next.coins, WriteCoins::one(c2.coin_id()), "the writer stops for neither c0 nor c1");
-    assert_eq!(s.gifts(0), 1, "with no second gift");
+    let (_, next) = s.listing(&w, &node, 0, &there, over, 3).await.expect("the writer stops for neither c0 nor the copy's gift");
+    assert_eq!((next.payer, s.gifts(0)), (payer, 2), "with a gift of its own");
     s.turn().await;
-    let c3 = burner_coin(&p0, c2.coin_id());
 
-    // A copy still running: its rewrite of the coin our write made is the
-    // second time in the era.
-    let made = s.chain.record(c3.coin_id()).expect("our write landed").1;
-    s.money.push_tx(copys_rewrite(&p0, c3, made, &node, 0, &here, over + 600)).await.unwrap();
+    // A copy still running: its write after ours is the second time in the
+    // era.
+    let f2 = free(&s);
+    s.money.push_tx(copys_write(&s, &p0, (f2, dish_made), &node, 0, &here, over + 600)).await.unwrap();
     s.chain.farm().await;
     let again = over + 1_200;
     let stop = s.listing(&w, &node, 0, &there, again, 4).await;
-    stopped(&stop, c3, &p0);
+    stopped(&stop, gift(&p0, f2), &p0);
     assert_eq!(listing_not_written(&mut pause, stop.as_ref().err().unwrap(), false, 0, again), None);
     assert_eq!(paused_now(&mut pause, Some(0), again), Some(Paused::UntilNextEra));
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §10, the other copy's rewrite landing as ours is sent. The
-/// copy's rewrite of P(0)'s coin c0 waits in the mempools, and a block that
-/// carries it comes just as our rewrite of c0 is sent, so every node
-/// refuses ours as a double spend. That is a refusal like any lost race's:
-/// c0 is handed back. The lease forgets that a spend of ours took c0, since
-/// a refused spend consumed nothing; left in its records, the copy's spend
-/// of c0 would read as our own for ever. So the next write finds c0 spent
-/// with no record of it and stops for it, and the one after goes on from
-/// the coin the copy made.
+/// Stage 4 design §10, the other copy's write landing as ours is sent, from
+/// the same dish coin F. The copy's write waits in the mempools, and a block
+/// that carries it comes just as ours is sent, so every node refuses ours as
+/// a double spend. That is a refusal like any lost race's: F is handed back.
+/// Both claims make the very same gift at P(0) (the same parent, puzzle hash
+/// and amount), so the lease forgets that a spend of ours took it, since a
+/// refused spend consumed nothing; left in its records, the copy's spend of
+/// the gift would read as our own for ever. So the next write finds the gift
+/// spent with no record of it and stops for it, and the one after claims
+/// another dish coin.
 #[tokio::test]
-async fn a_rewrite_refused_as_the_other_copys_lands_leaves_no_record_of_its_coin_so_the_next_write_stops_for_it() {
+async fn a_write_refused_as_the_other_copys_claim_of_its_dish_coin_lands_leaves_no_record_of_the_gift_so_the_next_write_stops_for_it() {
     let mut s = setup().await;
-    ready_dish(&s, 1).await;
+    let (dish, made) = ready_dishes(&s, &[1, 1]).await;
     let (w, node) = (wallet(142), iroh::SecretKey::generate());
     let p0 = burner(142, 0);
     let t = unix_now();
     let (here, there) = (entries(), entries_of("203.0.113.9:4444", 0));
     let (_, first) = s.listing(&w, &node, 0, &here, t, 1).await.unwrap();
     s.turn().await;
-    let c0 = burner_coin(&p0, first.coins.parent);
-    let made = s.chain.record(c0.coin_id()).expect("the first listing landed").1;
-    let theirs = copys_rewrite(&p0, c0, made, &node, 0, &here, t + 601);
-    s.money.push_tx(theirs.clone()).await.unwrap();
+    let f = left_of(&dish, &[first.coins.parked]);
+    let g = gift(&p0, f);
+    let theirs = copys_write(&s, &p0, (f, made), &node, 0, &here, t + 601);
+    s.money.push_tx(theirs).await.unwrap();
     s.chain.block_before(ProtocolMessageTypes::SendTransaction);
 
     let lost = s.listing(&w, &node, 0, &there, t + 600, 2).await;
-    assert!(!s.chain.reorg_staged(), "the block came as our rewrite was sent");
-    assert_eq!(s.chain.children(c0.coin_id()), vec![burner_coin(&p0, c0.coin_id())], "and took the copy's rewrite");
-    assert_eq!(stopped_for(&lost), None, "refused, not stopped: c0 was unspent when the writer looked");
+    assert!(!s.chain.reorg_staged(), "the block came as our write was sent");
+    assert_eq!(s.chain.children(f.coin_id()), vec![g], "and took the copy's claim of the same lobby coin");
+    assert_eq!(s.chain.children(g.coin_id()), vec![burner_coin(&p0, g.coin_id())]);
+    assert_eq!(stopped_for(&lost), None, "refused, not stopped: the gift was not there when the writer looked");
     let lost = lost.map(|(_, write)| write);
     let why = refused(&lost).expect("every peer refused the push");
     assert_eq!(why.matches("DOUBLE_SPEND").count(), 2, "{why}");
-    assert!(!s.lease.is_taken(&c0.coin_id()), "a refusal hands c0 back");
-    assert!(!s.lease.spent_once(&c0.coin_id()), "and no spend of ours is recorded on it");
+    assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
+    assert!(!s.lease.spent_once(&g.coin_id()), "and no spend of ours is recorded on the gift");
+    assert_eq!(s.gifts(0), 1, "nor counted");
 
-    // A block every connection has filed, so the lane's peak is the chain's.
-    s.chain.farm().await;
+    // Another lobby coin, so that what stops the next write is not a dry
+    // dish.
+    let (spare, _) = ready_dish(&s, 1).await;
     let sent = s.sent();
     let stop = s.listing(&w, &node, 0, &there, t + 1_200, 3).await;
-    stopped(&stop, c0, &p0);
+    stopped(&stop, g, &p0);
     assert_eq!(s.sent(), sent, "nothing sent");
-    let (_, next) = s.listing(&w, &node, 0, &there, t + 1_200 + FOREIGN_PAUSE_SECS, 4).await.unwrap();
-    assert_eq!(next.coins, WriteCoins::one(burner_coin(&p0, c0.coin_id()).coin_id()), "told once: the write goes on from the copy's coin");
-    assert_eq!(s.gifts(0), 1, "with no second gift");
+    let (_, next) = s.listing(&w, &node, 0, &there, t + 1_200 + FOREIGN_PAUSE_SECS, 4).await.expect("told once: the write goes out");
+    assert_eq!(next.coins, WriteCoins { parent: gift(&p0, spare).coin_id(), parked: spare.coin_id() });
+    assert_eq!(s.gifts(0), 2);
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -4236,112 +4380,116 @@ async fn a_rewrite_refused_as_the_other_copys_lands_leaves_no_record_of_its_coin
 /// holder of the key. Two listings of ours land from P(0), and the lease is
 /// then lost. The new lease's first look adopts every coin P(0) spent and
 /// stops for none, since it cannot tell this station's earlier spends from
-/// another copy's; the listing is written from P(0)'s coin, and only that
-/// spend is recorded as one spend's alone. A holder of the key then sends
-/// P(0)'s coin elsewhere, which leaves P(0) with no coin. The next write
-/// stops for that coin, counted on the pause. The one after funds P(0)
-/// again from the dish under the fuse (§5.2), its landed gift still
-/// counted: two gifts, two counted.
+/// another copy's; the listing is written with the next gift, and only that
+/// spend is recorded as one spend's alone. A holder of the key then sends the
+/// coin that write left at P(0) elsewhere. The next write stops for that coin,
+/// counted on the pause. The one after goes out with another gift, under the
+/// fuse (§5.2), the landed ones still counted: four gifts, four counted.
 #[tokio::test]
-async fn a_lease_that_kept_no_records_adopts_what_its_key_spent_and_a_coin_swept_elsewhere_is_told_then_funded_again() {
+async fn a_lease_that_kept_no_records_adopts_what_its_key_spent_and_a_coin_swept_elsewhere_is_told_and_then_written_past() {
     let mut s = setup().await;
-    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
+    let (dish, _) = ready_dishes(&s, &[1; 4]).await;
     let (w, node) = (wallet(143), iroh::SecretKey::generate());
     let p0 = burner(143, 0);
     let t = unix_now();
     let (here, there) = (entries(), entries_of("203.0.113.9:4444", 0));
     let (_, first) = s.listing(&w, &node, 0, &here, t, 1).await.unwrap();
     s.chain.farm().await;
-    let c0 = burner_coin(&p0, first.coins.parent);
     let (_, second) = s.listing(&w, &node, 0, &there, t + 600, 2).await.unwrap();
-    assert_eq!(second.coins, WriteCoins::one(c0.coin_id()));
     s.turn().await;
-    let c1 = burner_coin(&p0, c0.coin_id());
 
-    // The lease's file is lost: its records of g and c0 with it.
+    // The lease's file is lost: its records of the two gifts with it.
     s.lease = WalletLease::new();
-    let (_, third) = s.listing(&w, &node, 0, &here, t + 1_200, 3).await.unwrap();
-    assert_eq!(third.coins, WriteCoins::one(c1.coin_id()), "the first look adopts what P(0) spent and stops for none of it");
-    assert!(!s.lease.spent_once(&c0.coin_id()), "adopted: not known as one spend's alone");
-    assert!(s.lease.spent_once(&c1.coin_id()), "the new write's coin is");
+    let (_, third) = s.listing(&w, &node, 0, &here, t + 1_200, 3).await.expect("the first look adopts what P(0) spent and stops for none of it");
+    for gift in [first.coins.parent, second.coins.parent] {
+        assert!(!s.lease.spent_once(&gift), "adopted: not known as one spend's alone");
+    }
+    assert!(s.lease.spent_once(&third.coins.parent), "the new write's gift is");
+    assert_eq!(s.gifts(0), 3);
     s.turn().await;
-    let c2 = burner_coin(&p0, c1.coin_id());
+    let c3 = burner_coin(&p0, third.coins.parent);
 
-    // A holder of the key sends P(0)'s coin elsewhere.
+    // A holder of the key sends the coin that write left at P(0) elsewhere.
     let elsewhere = Bytes32::new([0x8f; 32]);
-    s.money.push_tx(spent_elsewhere(&p0, c2, elsewhere)).await.unwrap();
+    s.chain.include_next(spent_elsewhere(&p0, c3, elsewhere));
     s.chain.farm().await;
-    assert_eq!(s.chain.children(c2.coin_id()), vec![Coin::new(c2.coin_id(), elsewhere, 1)], "P(0) holds no coin now");
+    assert_eq!(s.chain.children(c3.coin_id()), vec![Coin::new(c3.coin_id(), elsewhere, 1)]);
     let sent = s.sent();
     let at = t + 1_800;
     let stop = s.listing(&w, &node, 0, &there, at, 4).await;
-    stopped(&stop, c2, &p0);
-    assert_eq!((s.sent(), s.gifts(0)), (sent, 1), "nothing sent, nothing claimed");
+    stopped(&stop, c3, &p0);
+    assert_eq!((s.sent(), s.gifts(0)), (sent, 3), "nothing sent, nothing claimed");
     let mut pause = ForeignPause::in_memory();
     assert_eq!(listing_not_written(&mut pause, stop.as_ref().err().unwrap(), false, 0, at), None);
     assert_eq!(paused_now(&mut pause, Some(0), at), Some(Paused::TwoHours { until: at + FOREIGN_PAUSE_SECS }));
 
     assert!(renew_watch(&s.lease, &mut pause, at + FOREIGN_PAUSE_SECS), "the watch starts afresh when the two hours end");
-    let (_, funded) = s.listing(&w, &node, 0, &there, at + FOREIGN_PAUSE_SECS, 5).await.unwrap();
-    let spare = *dish.iter().find(|c| c.coin_id() != first.coins.parked).expect("the other lobby coin");
-    assert_eq!(funded.coins, WriteCoins { parent: gift(&p0, spare).coin_id(), parked: spare.coin_id() }, "funded again, from the other lobby coin");
-    assert_eq!(s.gifts(0), 2, "the landed gift is not given back: two gifts, two counted");
+    let (_, fourth) = s.listing(&w, &node, 0, &there, at + FOREIGN_PAUSE_SECS, 5).await.unwrap();
+    let spare = left_of(&dish, &[first.coins.parked, second.coins.parked, third.coins.parked]);
+    assert_eq!(fourth.coins, WriteCoins { parent: gift(&p0, spare).coin_id(), parked: spare.coin_id() }, "from the last lobby coin");
+    assert_eq!(s.gifts(0), 4, "no landed gift is given back: four gifts, four counted");
     assert!(s.chain.unanswered().is_empty());
 }
 
 /// A listing of P(0)'s coins that is cut short is neither compared with the
 /// lease's records nor adopted into them (`claim_write::listing_write_with`).
-/// The other copy rewrites the listing from c0, and strays of 2 mojos paid
+/// The other copy rewrites the listing, and strays of 2 mojos paid
 /// to P(0) (anyone can, stage 4 design §5.4) then fill the listing past the
-/// pages one lookup follows. The pages that are read list c0 spent and the
-/// copy's coin c1 unspent, so the rewrite goes on from c1 as it always did,
-/// and nothing stops it. Once the listing is whole the next write stops for
-/// c0: the cut listing adopted nothing. A lease that kept no records then
-/// looks at a cut listing first, which names no coin to write from, and
-/// waits. Its first whole look adopts every spent coin and stops for none,
-/// our own earlier spend of c1 among them, which a watch started on the cut
-/// listing would have told of as another copy's.
+/// pages one lookup follows. The pages that are read list the copy's gift
+/// spent, and coins of 1 mojo that say writes from P(0) have landed, so our
+/// write goes out, and nothing stops it. Once the listing is whole the next
+/// write stops for that gift: the cut listing adopted nothing. A lease that
+/// kept no records then writes on a cut listing first. Its first whole look
+/// adopts every spent coin and stops for none, our own earlier gift past the
+/// cut among them, which a watch started on the cut listing would have told
+/// of as another copy's.
 #[tokio::test]
 async fn a_listing_of_the_keys_coins_cut_short_is_neither_compared_nor_adopted_and_the_spend_is_told_once_it_is_whole() {
     let mut s = setup().await;
-    ready_dish(&s, 1).await;
+    // A lobby coin a block, so that the lobby's own listing ends though a
+    // page holds two coin states.
+    let mut dish = Vec::new();
+    for _ in 0..5 {
+        dish.push(ready_dish(&s, 1).await);
+    }
     let (w, node) = (wallet(144), iroh::SecretKey::generate());
     let p0 = burner(144, 0);
     let t = unix_now();
     let (here, there) = (entries(), entries_of("203.0.113.9:4444", 0));
     let (_, first) = s.listing(&w, &node, 0, &here, t, 1).await.unwrap();
     s.turn().await;
-    let c0 = burner_coin(&p0, first.coins.parent);
-    let made = s.chain.record(c0.coin_id()).expect("the first listing landed").1;
-    s.money.push_tx(copys_rewrite(&p0, c0, made, &node, 0, &there, t + 600)).await.unwrap();
+    let (f, made) = *dish.iter().find(|(coin, _)| coin.coin_id() != first.coins.parked).expect("a free lobby coin");
+    s.money.push_tx(copys_write(&s, &p0, (f, made), &node, 0, &there, t + 600)).await.unwrap();
     s.chain.farm().await;
-    let c1 = burner_coin(&p0, c0.coin_id());
+    let g = gift(&p0, f);
     for _ in 0..=MAX_FAUCET_PAGES {
         s.chain.fund(p0.puzzle_hash(), 2, None);
     }
     s.chain.farm().await;
 
-    // Two coin states a page: the gift, then c0 and c1, then pages of the
-    // strays' block that never end.
+    // Two coin states a page: our first gift and the coin its write left,
+    // then the copy's, then pages of the strays' block that never end.
     let whole = 100_000;
     s.chain.set_page_limit(2);
-    let (_, cut) = s.listing(&w, &node, 0, &here, t + 1_200, 2).await.unwrap();
-    assert_eq!(cut.coins, WriteCoins::one(c1.coin_id()), "not compared: the rewrite goes on from the coin the pages list");
+    let (records, partial) = crate::chia_faucet::records_at(&s.money, p0.puzzle_hash()).await.unwrap();
+    assert!(partial && records.iter().any(|r| r.coin == g && r.spent), "cut short, after the copy's gift");
+    let (_, cut) = s.listing(&w, &node, 0, &here, t + 1_200, 2).await.expect("not compared: the write goes out");
     s.chain.farm().await;
-    let c2 = burner_coin(&p0, c1.coin_id());
     s.chain.set_page_limit(whole);
     let stop = s.listing(&w, &node, 0, &here, t + 1_800, 3).await;
-    stopped(&stop, c0, &p0);
+    stopped(&stop, g, &p0);
 
     // A lease that kept no records, and a cut listing as its first look.
     s.lease = WalletLease::new();
     s.chain.set_page_limit(2);
-    let wait = s.listing(&w, &node, 0, &here, t + 2_400, 4).await.map(|(_, write)| write);
-    assert_eq!(waited(&wait), Some(BurnerWait::ListingCutShort), "no coin to write from on the pages read: it waits");
+    let (records, partial) = crate::chia_faucet::records_at(&s.money, p0.puzzle_hash()).await.unwrap();
+    assert!(partial && records.iter().all(|r| r.coin.coin_id() != cut.coins.parent), "our last gift is past the cut");
+    s.listing(&w, &node, 0, &here, t + 2_400, 4).await.expect("not compared on the new lease either");
+    s.chain.farm().await;
     s.chain.set_page_limit(whole);
-    let (_, next) = s.listing(&w, &node, 0, &here, t + 3_000, 5).await.unwrap();
-    assert_eq!(next.coins, WriteCoins::one(c2.coin_id()), "the first whole look adopts every spent coin and stops for none");
-    assert_eq!(s.gifts(0), 1, "one gift, P(0)'s first");
+    s.listing(&w, &node, 0, &here, t + 3_000, 5).await.expect("the first whole look adopts every spent coin and stops for none");
+    assert!(!s.lease.spent_once(&cut.coins.parent) && !s.lease.spent_once(&g.coin_id()), "adopted");
+    assert_eq!(s.gifts(0), 4, "our four writes' gifts");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -4350,7 +4498,7 @@ async fn a_listing_of_the_keys_coins_cut_short_is_neither_compared_nor_adopted_a
 /// wallet's root for the host's inbox hint and node id, though the SSF
 /// wallet W holds no coin. Its payer is K(h), neither W nor the listing
 /// burner P(0). It is one bundle claiming a lobby dish coin F and spending
-/// the gift g, signed by K(h) alone over g, with no fee; F is parked under
+/// the gift g, signed by K(h) alone over g, with the dish's fee; F is parked under
 /// K(h), which holds the key's next write and not the wallet's, and the
 /// gift is counted once. Once it lands it opens for the host, with the
 /// knocker's contact key, through g, and a stranger who can derive the hint
@@ -4379,7 +4527,7 @@ async fn a_knock_from_its_own_burner_opens_for_the_host_only() {
     let bundle = s.chain.received().last().cloned().expect("the knock was sent");
     assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "F's claim, then g's spend");
     assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g));
-    assert_eq!(s.chain.fee_of(&bundle), 0);
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee);
     assert_eq!(s.gifts(0), 1, "one gift counted");
     assert!(s.lease.outgoing_pending_for(payer) && !s.lease.outgoing_pending_for(Payer::of(&w)), "K(h)'s write in flight, not W's");
 
@@ -4422,13 +4570,11 @@ async fn a_knock_from_its_own_burner_opens_for_the_host_only() {
 /// no attempt used, while the reconciliation pushes the saved bundle. Once
 /// it lands, the spend settling, the next knock is already knocked at once;
 /// so it is once the spend has settled and the lease let it go, and so it
-/// is on a fresh lease with the lease's file lost: there g's spent record
-/// answers, and with g hidden from both nodes' listings the coin the knock
-/// made answers, whose parent is at K(h) (§5.4: only K(h) makes such a
-/// coin). The one bundle sent is the one built before the stop, and since
+/// is on a fresh lease with the lease's file lost, where g's spent record
+/// answers. The one bundle sent is the one built before the stop, and since
 /// the stopped run never pushed it, the fuse counts no gift.
 #[tokio::test]
-async fn a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_it_holds_or_held_its_coin_is_never_written_again() {
+async fn a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_its_knock_landed_is_never_written_again() {
     let mut s = setup().await;
     let dir = Dir::new("restart-knock");
     let path = dir.0.join("wallet_lease.json");
@@ -4440,8 +4586,7 @@ async fn a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_it_hold
     let (f, made) = ready_dish(&s, 10).await;
     let g = gift(&key, f);
     let memo = knock_memo(NET, &node, &req, &ROOM_KEY, 0, g.coin_id(), None, unix_now()).unwrap();
-    let claimed = dish_claim(&lobby(), FaucetCoin { coin: f, confirmed_height: made }, key.puzzle_hash()).unwrap();
-    let built = build_burner_bundle(NET, &key, &BurnerInput::Claim(claimed), hint, memo).unwrap();
+    let built = built_by_hand(&s, &key, (f, made), 0, hint, memo);
     let before = WalletLease::new();
     restore(&before, &path, &w);
     park_for(&before, payer, &built.bundle, &[(f.coin_id(), made)]);
@@ -4479,13 +4624,6 @@ async fn a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_it_hold
     s.lease = WalletLease::new();
     let lost = s.knock(75, &node, &req, 0, || Ok(None), 4).await.map(|(_, write)| write);
     assert!(knocked_already(&lost), "the lease's file lost, g's spent record answers: {:?}", lost.as_ref().err());
-    for n in [&s.a, &s.b] {
-        s.chain.hide_on(n, g.coin_id());
-    }
-    let listed = s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap();
-    assert_eq!(listed.records.iter().map(|r| (r.coin, r.spent)).collect::<Vec<_>>(), vec![(built.written, false)], "g hidden: the knock's coin alone is listed");
-    let hidden = s.knock(75, &node, &req, 0, || Ok(None), 5).await.map(|(_, write)| write);
-    assert!(knocked_already(&hidden), "the coin's parent, at K(h), answers: {:?}", hidden.as_ref().err());
 
     assert_eq!(s.sent(), HashSet::from([built.bundle.name()]), "the saved bundle, never built again");
     assert_eq!(s.gifts(0), 0, "no gift counted");
@@ -4498,7 +4636,7 @@ async fn a_knock_key_still_in_flight_after_a_restart_only_waits_and_once_it_hold
 /// the knock made to another puzzle hash. K(h) now holds no coin, and the
 /// lease still holds the knock's spend settling: a rewritten slot would wait
 /// for it to settle, and on a lease with nothing of K(h)'s it would be
-/// funded again. A knock's key reads its spent records instead: the next
+/// written again. A knock's key reads its spent records instead: the next
 /// knock is already knocked on the test's lease and on a fresh one. Nothing
 /// is claimed, sent or counted, and the landed gift is not given back.
 #[tokio::test]
@@ -4517,8 +4655,7 @@ async fn a_knock_whose_coin_a_clone_spent_elsewhere_is_already_knocked_on_any_le
 
     let written = burner_coin(&key, write.coins.parent);
     let elsewhere = Bytes32::new([0x88; 32]);
-    let clone = spent_elsewhere(&key, written, elsewhere);
-    s.money.push_tx(clone.clone()).await.unwrap();
+    s.chain.include_next(spent_elsewhere(&key, written, elsewhere));
     let gone = s.chain.farm().await;
     assert!(gone - landed < SETTLED_DEPTH, "inside SETTLED_DEPTH of the landing");
     assert_eq!(s.chain.record(written.coin_id()).unwrap().2, Some(gone), "the knock's coin spent outside the lease");
@@ -4532,84 +4669,71 @@ async fn a_knock_whose_coin_a_clone_spent_elsewhere_is_already_knocked_on_any_le
     let fresh = s.knock(88, &node, &req, 0, || Ok(None), 3).await.map(|(_, write)| write);
     assert!(knocked_already(&fresh), "on a fresh lease, not funded again: {:?}", fresh.as_ref().err());
 
-    assert_eq!(s.sent(), HashSet::from([first.name(), clone.name()]), "nothing more sent");
+    assert_eq!(s.sent(), HashSet::from([first.name()]), "nothing more sent");
     assert!(!s.lease.is_taken(&other.coin_id()) && s.chain.record(other.coin_id()).is_some_and(|r| r.2.is_none()), "the other lobby coin, unclaimed");
-    assert_eq!(s.gifts(0), 1, "the landed gift stays counted");
-    assert!(s.fuse.lock().unwrap().holds(0, payer), "and is not given back");
+    assert_eq!(s.gifts(0), 1, "the landed gift stays counted, and is not given back");
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §4.2 R7, §5.4 and §9, strays at knock keys, each at
-/// another host's K(h) of one wallet. Only a coin K(h) wrote means "already
-/// knocked", and only K(h) can make a coin whose parent is at K(h):
-/// - a stray of 2 mojo does not stop the knock, which goes out from a lobby
-///   coin with a gift, and the stray stays unspent and in no bundle (R7);
-/// - a lone coin of 1 mojo whose parent is elsewhere, here our claim of a
-///   lobby coin lifted out of our bundle and pushed alone (§5.4), is
-///   written from once, with no gift, and the knock opens for its host
-///   through it; the next knock to that host is already knocked;
-/// - a coin of 1 mojo whose parent is at K(h) is K(h)'s own write: already
-///   knocked at once, though both nodes hide the parent's spent record from
-///   their listings;
-/// - and one whose parent no node returns could be: already knocked, fail
-///   closed.
+/// Stage 4 design §4.2 R7, §5.4 and §9, coins others put at knock keys, each
+/// at another host's K(h) of one wallet. Only K(h) can spend a coin there, so
+/// only a spent one means "already knocked", and an unspent one says nothing:
+/// - a stray of 2 mojos does not stop the knock;
+/// - nor does the gift of a claim of ours that a peer lifted out of our
+///   bundle and pushed alone (§5.4), which stays at K(h) unspent;
+/// - nor does a lone coin of 1 mojo a stranger paid there;
+/// - each of those knocks goes out with a gift of its own from a lobby coin
+///   of its own and opens for its host, and what the others put there stays
+///   unspent and in no bundle;
+/// - a coin there that K(h) spent is a write of it: already knocked at once,
+///   as the three are once they landed.
 ///
 /// No knock that is already knocked sends, claims or counts anything.
 #[tokio::test]
-async fn a_stray_at_a_knock_key_counts_as_a_knock_only_if_the_key_made_it_and_is_never_written_from_at_any_other_amount() {
+async fn a_coin_others_put_at_a_knock_key_neither_stops_its_knock_nor_is_spent_and_only_a_coin_the_key_spent_means_already_knocked() {
     let mut s = setup().await;
-    s.past_the_hold();
     let node = iroh::SecretKey::generate();
-    let [(two, two_kx), (lifted, lifted_kx), (made, _), (lone, _)] = [[0x76; 32], [0x77; 32], [0x78; 32], [0x79; 32]].map(host_card);
-    let (k_two, k_lifted, k_made, k_lone) = (knock_key(76, &two, 0), knock_key(76, &lifted, 0), knock_key(76, &made, 0), knock_key(76, &lone, 0));
-    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
-    let (f, f_lifted) = (dish[0], dish[1]);
+    let [(two, two_kx), (lifted, lifted_kx), (lone, lone_kx), (written, _)] = [[0x76; 32], [0x77; 32], [0x79; 32], [0x78; 32]].map(host_card);
+    let [k_two, k_lifted, k_lone, k_written] = [&two, &lifted, &lone, &written].map(|req| knock_key(76, req, 0));
+    let (dish, _) = ready_dishes(&s, &[1; 4]).await;
     let stray = s.chain.fund(k_two.puzzle_hash(), 2, None);
-    let claim_alone = claim(&lobby(), f_lifted, k_lifted.puzzle_hash());
-    s.money.push_tx(claim_alone.clone()).await.unwrap();
-    let own = s.chain.fund(k_made.puzzle_hash(), 1, None);
-    let nowhere = s.chain.fund(k_lone.puzzle_hash(), 1, None);
+    s.money.push_tx(claim(&s, &lobby(), dish[0], k_lifted.puzzle_hash())).await.unwrap();
+    let g_lifted = gift(&k_lifted, dish[0]);
+    let paid = s.chain.fund(k_lone.puzzle_hash(), 1, None);
+    let own = s.chain.fund(k_written.puzzle_hash(), 1, None);
     s.chain.farm().await;
-    let by_the_key = spent_elsewhere(&k_made, own, k_made.puzzle_hash());
-    s.money.push_tx(by_the_key.clone()).await.unwrap();
+    s.chain.include_next(spent_elsewhere(&k_written, own, k_written.puzzle_hash()));
     s.chain.farm().await;
-    for n in [&s.a, &s.b] {
-        s.chain.hide_on(n, own.coin_id());
-    }
-    let g_lifted = gift(&k_lifted, f_lifted);
-    assert_eq!(s.chain.record(g_lifted.coin_id()).map(|r| r.2), Some(None), "the lifted claim's gift, unspent at its K(h)");
+    assert!(unspent(&s, g_lifted), "the lifted claim's gift, at its K(h)");
+    assert!(!unspent(&s, own), "and a coin a key spent");
 
-    let (_, write) = s.knock(76, &node, &two, 0, || Ok(None), 1).await.unwrap();
-    assert_eq!(write.coins, WriteCoins { parent: gift(&k_two, f).coin_id(), parked: f.coin_id() }, "the 2-mojo stray does not stop the knock");
-    assert_eq!(s.gifts(0), 1);
-
-    let (_, from_lifted) = s.knock(76, &node, &lifted, 0, || Ok(None), 2).await.unwrap();
-    assert_eq!(from_lifted.coins, WriteCoins::one(g_lifted.coin_id()), "written from the lifted claim's gift");
-    assert_eq!(from_lifted.payer, Payer::of_burner(&k_lifted));
-    let bundle = s.chain.received().last().cloned().expect("the knock was sent");
-    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&k_lifted, g_lifted));
-    assert_eq!(s.gifts(0), 1, "no gift for it");
-    let sent = s.sent();
-
-    let landed = s.chain.farm().await;
-    assert_eq!(s.chain.record(stray.coin_id()).map(|r| r.2), Some(None), "the stray, unspent");
-    assert!(s.chain.received().iter().all(|b| b.coin_spends.iter().all(|cs| cs.coin != stray)), "and in no bundle");
-    for (req, kx, key, parent) in [(&two, &two_kx, &k_two, gift(&k_two, f).coin_id()), (&lifted, &lifted_kx, &k_lifted, g_lifted.coin_id())] {
+    let knocks = [(&two, &two_kx, &k_two, stray), (&lifted, &lifted_kx, &k_lifted, g_lifted), (&lone, &lone_kx, &k_lone, paid)];
+    for (n, (req, kx, key, coin)) in (1u32..).zip(knocks) {
+        let what = format!("beside a coin of {} mojo(s), knock {n}", coin.amount);
+        let (_, write) = s.knock(76, &node, req, 0, || Ok(None), u64::from(n)).await.expect(&what);
+        let f = *dish[1..].iter().find(|c| c.coin_id() == write.coins.parked).expect("a lobby coin, parked");
+        let g = gift(key, f);
+        assert_eq!((write.coins.parent, write.payer), (g.coin_id(), Payer::of_burner(key)), "{what}");
+        let bundle = s.chain.received().last().cloned().expect("the knock was sent");
+        assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "{what}: a gift of its own");
+        assert_eq!(s.gifts(0), n, "{what}");
+        let landed = s.chain.farm().await;
         let opened = read_inbox(NET, &s.carrier, kx, &req.ck_host, &ROOM_KEY, ROOM, landed, unix_now(), &mut HashMap::new()).await.unwrap();
-        assert_eq!(opened.iter().map(|o| o.coin_id).collect::<Vec<_>>(), vec![burner_coin(key, parent).coin_id()], "opens for its host");
+        assert_eq!(opened.iter().map(|o| o.coin_id).collect::<Vec<_>>(), vec![burner_coin(key, g.coin_id()).coin_id()], "{what}: opens for its host");
+        // The next knock comes from another payer: its turn first (T4).
+        s.turn().await;
+        assert!(unspent(&s, coin), "{what}: never spent");
     }
+    assert!(s.chain.received().iter().all(|b| b.coin_spends.iter().all(|cs| ![stray, g_lifted, paid].contains(&cs.coin))), "and in no bundle");
 
-    // The two knocks' turn passes first: T4 answers before a key's coins
-    // are read, and each knock's landing would space the other's key.
-    s.turn().await;
-    for (req, key, what) in [(&two, &k_two, "the knock beside the stray"), (&lifted, &k_lifted, "the knock from the lifted claim"), (&made, &k_made, "a coin K(h) made"), (&lone, &k_lone, "a coin whose parent no node returns")] {
-        let again = s.knock(76, &node, req, 0, || Ok(None), 3).await.map(|(_, write)| write);
+    let sent = s.sent();
+    for (req, key, what) in [(&two, &k_two, "beside the stray"), (&lifted, &k_lifted, "beside the lifted claim"), (&lone, &k_lone, "beside a lone mojo"), (&written, &k_written, "a coin the key spent")] {
+        let again = s.knock(76, &node, req, 0, || Ok(None), 9).await.map(|(_, write)| write);
         assert!(knocked_already(&again), "{what}: {:?}", again.as_ref().err());
         knock_names_no_burner(again.as_ref().err().unwrap(), req, key);
     }
-    assert_eq!(s.chain.record(nowhere.coin_id()).map(|r| r.2), Some(None), "never written from");
     assert_eq!(s.sent(), sent, "nothing more sent");
-    assert_eq!(s.gifts(0), 1, "nothing more counted");
+    assert_eq!(s.gifts(0), 3, "nothing more counted");
     assert!(!s.lease.outgoing_pending(), "nothing parked");
     assert!(s.chain.unanswered().is_empty());
 }
@@ -4784,7 +4908,7 @@ async fn a_knock_and_the_listing_of_one_node_in_one_era_come_from_two_burners_an
     let (node78, node79) = (iroh::SecretKey::generate(), iroh::SecretKey::generate());
     let ((host78, _), (host79, host79_kx)) = (host_card([0x7c; 32]), host_card([0x7d; 32]));
     let (dish, _) = ready_dishes(&s, &[1, 1, 1, 1]).await;
-    let coin = s.chain.fund(our_puzzle_hash(&w78), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w78), PURSE, None);
     let funded = s.chain.farm().await;
     let spend = our_memo(&w78, coin, Bytes32::new([0x78; 32]), b"a spend of W78's, in flight".to_vec());
     s.push(&w78, &spend, (coin.coin_id(), funded)).await.unwrap();
@@ -4859,17 +4983,17 @@ async fn a_knock_with_no_dish_coin_ready_waits_without_an_attempt_and_goes_out_o
 #[tokio::test]
 async fn a_knock_that_loses_its_dish_coin_to_a_strangers_claim_uses_an_attempt_and_goes_out_from_the_next_coin() {
     let mut s = setup().await;
-    let f = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     // F2 one block younger, so it is ready one block after F.
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS - 1).await;
     let node = iroh::SecretKey::generate();
     let (req, host_kx) = host_card([0x83; 32]);
     let key = knock_key(83, &req, 0);
     let stranger = Bytes32::new([0x83; 32]);
-    s.money.push_tx(claim(&lobby(), f, stranger)).await.unwrap();
+    s.money.push_tx(claim(&s, &lobby(), f, stranger)).await.unwrap();
     s.chain.block_before(ProtocolMessageTypes::SendTransaction);
 
     let lost = s.knock(83, &node, &req, 0, || Ok(None), 1).await.map(|(_, write)| write);
@@ -4877,7 +5001,7 @@ async fn a_knock_that_loses_its_dish_coin_to_a_strangers_claim_uses_an_attempt_a
     let why = refused(&lost).expect("every peer refused the push");
     assert_eq!(why.matches("DOUBLE_SPEND").count(), 2, "{why}");
     let e = lost.as_ref().err().expect("refused");
-    assert!(!chain_busy(e) && !is_typed_wait(e), "a lost race: a refusal, not a busy chain or a wait");
+    assert!(!is_typed_wait(e), "a lost race: a refusal, not a busy chain or a wait");
     knock_names_no_burner(e, &req, &key);
     let (queue, rest, found) = knock_arm(e, &req, 0);
     assert_eq!(queue.iter().map(|r| r.attempts).collect::<Vec<_>>(), vec![1], "queued again, one attempt used");
@@ -4897,31 +5021,32 @@ async fn a_knock_that_loses_its_dish_coin_to_a_strangers_claim_uses_an_attempt_a
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §10, Mempool full, for a knock: every node's full mempool
-/// refuses the knock from K(h) for its zero fee. That reads as the chain
-/// being busy in the knock's words, and is a refusal all the same (§10: a
-/// first push refused for its fee is a rejection), so it uses an attempt
-/// (§5.2). F is handed back, no gift is counted, nothing waits in a mempool,
-/// and no word of it names K(h). Once the mempools clear, the retry lands
-/// with no fee added and opens for the host.
+/// Stage 4 design §10, Mempool full, for a knock: every node's mempool is
+/// full of spends that pay more and refuses the knock from K(h). That reads
+/// as the chain being busy ([`ChainWait::Busy`]), a wait: nothing is wrong
+/// with the knock, so the knock arm queues it again with no attempt used
+/// (§5.2) and rests. F is handed back, no gift is counted, nothing waits in a
+/// mempool, and no word of it names K(h). Once the mempools clear, the same
+/// request goes out from F with nothing added to its fee, lands and opens for
+/// the host.
 #[tokio::test]
-async fn a_knock_refused_by_a_full_mempool_reads_the_chain_is_busy_uses_an_attempt_and_lands_once_cleared_with_no_fee() {
+async fn a_knock_refused_by_a_full_mempool_waits_without_an_attempt_and_lands_as_built_once_cleared() {
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 1).await;
     let node = iroh::SecretKey::generate();
     let (req, host_kx) = host_card([0x84; 32]);
     let key = knock_key(84, &req, 0);
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     let turned_away = s.knock(84, &node, &req, 0, || Ok(None), 1).await.map(|(_, write)| write);
     let why = refused(&turned_away).expect("every peer refused the push");
-    assert!(why.contains("INVALID_FEE_TOO_CLOSE_TO_ZERO"), "{why}");
+    assert!(why.contains("INVALID_FEE_LOW_FEE"), "{why}");
     let e = turned_away.as_ref().err().expect("refused");
-    assert!(chain_busy(e) && !is_typed_wait(e), "the chain busy, and a refusal: {e:#}");
-    assert_eq!(knock_failure_words(e), CHAIN_BUSY_WORDS);
-    assert!(knock_attempt_counts(e), "an attempt used");
+    assert_eq!(chain_wait(e), Some(ChainWait::Busy), "the chain busy: {e:#}");
+    assert!(is_typed_wait(e) && !knock_attempt_counts(e), "a wait, and no attempt");
     knock_names_no_burner(e, &req, &key);
-    let (queue, _, _) = knock_arm(e, &req, 0);
-    assert_eq!(queue.iter().map(|r| r.attempts).collect::<Vec<_>>(), vec![1]);
+    let (queue, rest, found) = knock_arm(e, &req, 0);
+    assert_eq!(queue, VecDeque::from([req.clone()]), "queued again with no attempt used");
+    assert!(rest.is_some() && !found.holds(&req.host, 0), "the arm rests, and the host is not noted");
     assert!(!s.lease.is_taken(&f.coin_id()) && s.chain.mempool().is_empty(), "F handed back, nothing waiting");
     assert_eq!(s.gifts(0), 0);
 
@@ -4930,7 +5055,7 @@ async fn a_knock_refused_by_a_full_mempool_reads_the_chain_is_busy_uses_an_attem
     let g = gift(&key, f);
     assert_eq!(write.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
     let bundle = s.chain.received().last().cloned().expect("the knock was sent");
-    assert_eq!(s.chain.fee_of(&bundle), 0, "no fee added");
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee, "nothing added to its fee");
     let landed = s.chain.farm().await;
     let opened = read_inbox(NET, &s.carrier, &host_kx, &req.ck_host, &ROOM_KEY, ROOM, landed, unix_now(), &mut HashMap::new()).await.unwrap();
     assert_eq!(opened.iter().map(|o| o.coin_id).collect::<Vec<_>>(), vec![burner_coin(&key, g.coin_id()).coin_id()]);
@@ -4938,8 +5063,8 @@ async fn a_knock_refused_by_a_full_mempool_reads_the_chain_is_busy_uses_an_attem
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §5.2, the fuse, for a knock: with sixteen gifts counted in
-/// era 0, the knock from era 0's K(h) waits (`BurnerWait::FuseBlown`),
+/// Stage 4 design §5.2, the fuse, for a knock: with [`MAX_GIFTS_PER_ERA`]
+/// gifts counted in era 0, the knock from era 0's K(h) waits (`BurnerWait::FuseBlown`),
 /// naming the era, though a lobby coin is ready; the knock arm queues it
 /// again with no attempt used, and nothing is sent or parked. The same
 /// request in era 1 goes out from era 1's K(h), another key, which the
@@ -4951,7 +5076,7 @@ async fn a_knock_the_blown_fuse_holds_waits_without_an_attempt_and_goes_out_from
     let (f, _) = ready_dish(&s, 10).await;
     let node = iroh::SecretKey::generate();
     let (req, _) = host_card([0x85; 32]);
-    s.preset_fuse(0, strangers(16));
+    s.preset_fuse(0, strangers(MAX_GIFTS_PER_ERA));
     let blown = s.knock(85, &node, &req, 0, || Ok(None), 1).await.map(|(_, write)| write);
     assert_eq!(waited(&blown), Some(BurnerWait::FuseBlown { era: 0 }));
     let e = blown.as_ref().err().expect("it waited");
@@ -4960,7 +5085,7 @@ async fn a_knock_the_blown_fuse_holds_waits_without_an_attempt_and_goes_out_from
     assert_eq!(queue, VecDeque::from([req.clone()]), "queued again with no attempt used");
     assert!(rest.is_some());
     assert!(s.chain.received().is_empty() && !s.lease.is_taken(&f.coin_id()), "nothing sent or parked");
-    assert_eq!(s.gifts(0), 16);
+    assert_eq!(s.gifts(0), MAX_GIFTS_PER_ERA);
 
     let (hint, next_era) = s.knock(85, &node, &req, 1, || Ok(None), 2).await.unwrap();
     assert_eq!(hint, knock_hint(NET, &req, &ROOM_KEY, 1), "era 1's inbox hint");
@@ -5154,9 +5279,9 @@ async fn a_reorg_that_gives_a_knocks_dish_coin_to_a_stranger_has_it_written_agai
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
 
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 1, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), PRICE, None);
     let stranger = Bytes32::new([0x90; 32]);
-    s.chain.reorg_including(1, vec![claim(&lobby(), f1, stranger)]).await;
+    s.chain.reorg_including(1, vec![claim(&s, &lobby(), f1, stranger)]).await;
     assert_eq!(s.chain.record(f1.coin_id()).unwrap().2, Some(landed), "F1 spent at the same height, by the stranger's claim");
     assert!(s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap().records.is_empty(), "K(h) has no record");
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Pending, "the lease still holds the bundle");
@@ -5244,7 +5369,7 @@ async fn a_knock_whose_entry_a_restart_lost_is_filed_again_from_the_write_the_le
     let money = Payer::of(&w);
     let ((req, host_kx), (other, _)) = (host_card([0x91; 32]), host_card([0x92; 32]));
     let key = knock_key(91, &req, 0);
-    let coin = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let (dish, _) = ready_dishes(&s, &[1, 1]).await;
     s.lease = WalletLease::new();
     restore(&s.lease, &path, &w);
@@ -5343,7 +5468,7 @@ async fn a_knock_the_ssf_wallet_parks_under_the_hint_after_the_steps_read_holds_
     let money = Payer::of(&w);
     let (req, _) = host_card([0x97; 32]);
     let key = knock_key(97, &req, 0);
-    let coin = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let (dish, made) = ready_dishes(&s, &[1, 1]).await;
     let hint = knock_hint(NET, &req, &ROOM_KEY, 0);
     let theirs = build_publish_bundle(NET, &w, coin, hint, Bytes::new(b"a sealed knock".to_vec())).unwrap();
@@ -5386,9 +5511,10 @@ async fn a_knock_the_ssf_wallet_parks_under_the_hint_after_the_steps_read_holds_
 /// Stage 4 design §4.1, the beacon's first row, and §3.1: the beacon is
 /// written from its key B as a burner key, and B's address is the one the
 /// beacon wallet always had. B holds a 1000-mojo coin an operator sent it
-/// on an older version's "fund" line; this version never spends it (R7). B's first write claims a lobby dish coin F in its own bundle: two
-/// spends, F's claim and the gift g's, one signature, B's own over g, and no
-/// fee. It names B as its payer, the payer the beacon wallet's key names
+/// on an older version's "fund" line; this version never spends it (R7). B's
+/// write claims a lobby dish coin F in its own bundle: two
+/// spends, F's claim and the gift g's, one signature, B's own over g, and the
+/// dish's fee. It names B as its payer, the payer the beacon wallet's key names
 /// too, and never the SSF wallet; one gift is counted. Once it lands a
 /// newcomer reads it under the era's public hint as this node's beacon, at
 /// B's new 1-mojo coin, and the beacon mark filed from the write, naming B,
@@ -5412,7 +5538,7 @@ async fn a_burner_beacons_first_write_claims_a_gift_at_bs_unchanged_address_and_
     let bundle = s.chain.received().last().cloned().expect("the beacon was sent");
     assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "two spends: F's claim, then g's");
     assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g));
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a beacon pays no fee");
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee, "the dish pays the farmers");
     assert_eq!(write.memo, memo_of(&bundle, hint));
     assert_eq!(s.gifts(0), 1, "one gift counted");
     assert!(s.lease.outgoing_pending_for(write.payer) && !s.lease.outgoing_pending_for(Payer::of(&wallet(120))), "parked for B, not for W");
@@ -5430,51 +5556,46 @@ async fn a_burner_beacons_first_write_claims_a_gift_at_bs_unchanged_address_and_
 }
 
 /// Stage 4 design §4.1, the beacon's second row: B is one key for every
-/// era, so the next era's beacon is a rewrite. Era 0's beacon lands from a
-/// gift and makes B's 1-mojo coin c0. A stranger then sends B another 1-mojo
-/// coin, and B still holds the 1000-mojo coin an operator once sent it. In
-/// era 1, with the fuse blown and a lobby coin ready, the beacon is written
-/// from c0, the oldest of B's 1-mojo coins: one spend, B's own signature, no
-/// gift and no lobby coin taken, so neither the blown fuse nor a dry dish
-/// holds a beacon B already has a coin for. It is read under era 1's hint at
-/// the coin c0's spend made. The stranger's coin and the funded coin are
-/// unspent (R1, R7).
+/// era, and each era's beacon has a gift of its own. Era 0's beacon lands and
+/// leaves B a 1-mojo coin c0. A stranger then sends B another 1-mojo coin,
+/// and B still holds the 1000-mojo coin an operator once sent it. In era 1,
+/// with one gift left on the fuse, the beacon claims the other ready lobby
+/// coin: two spends, B's own signature over the new gift, and the era's last
+/// gift counted. It is read under era 1's hint at the coin that gift's spend
+/// made. c0, the stranger's coin and the funded coin are unspent (R1, R7).
 #[tokio::test]
-async fn the_next_eras_burner_beacon_is_written_from_bs_oldest_one_mojo_coin_with_no_gift_and_never_from_its_funded_coin() {
+async fn the_next_eras_burner_beacon_claims_a_gift_of_its_own_and_spends_none_of_bs_older_coins() {
     let mut s = setup().await;
     let (key, node) = (beacon_key(121), iroh::SecretKey::generate());
     let funded = s.chain.fund(key.puzzle_hash(), 1000, None);
-    let (dish, _) = ready_dishes(&s, &[10, 10]).await;
+    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
     let now = unix_now();
     let (hint0, first) = s.beacon(121, &node, 0, now, 1).await.unwrap();
-    let f = *dish.iter().find(|c| c.coin_id() == first.coins.parked).expect("a ready lobby coin, parked");
-    let spare = *dish.iter().find(|c| c.coin_id() != f.coin_id()).unwrap();
-    let g = gift(&key, f);
-    assert_eq!(first.coins.parent, g.coin_id());
     s.chain.farm().await;
-    let c0 = burner_coin(&key, g.coin_id());
+    let c0 = burner_coin(&key, first.coins.parent);
     let theirs = s.chain.fund(key.puzzle_hash(), 1, None);
     s.chain.farm().await;
     assert_eq!(s.gifts(0), 1, "era 0's one gift");
 
     s.chain.farm_to(ERA_BLOCKS).await;
-    s.preset_fuse(1, strangers(16));
+    s.preset_fuse(1, strangers(MAX_GIFTS_PER_ERA - 1));
     let (hint1, next) = s.beacon(121, &node, 1, now, 2).await.unwrap();
     assert_eq!(hint1, Bytes32::new(chia_lane::derive_beacon_hint(NET, 1)));
     assert_ne!(hint1, hint0, "a new era, a new hint");
     assert_eq!(next.payer, first.payer, "and the same payer: B is one key for every era");
-    assert_eq!(next.coins, WriteCoins::one(c0.coin_id()), "written from B's oldest 1-mojo coin");
+    let f = left_of(&dish, &[first.coins.parked]);
+    let g = gift(&key, f);
+    assert_eq!(next.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() }, "with a gift of its own");
     let bundle = s.chain.received().last().cloned().expect("the beacon was sent");
-    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![c0], "one spend, of B's own coin");
-    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, c0));
-    assert_eq!(s.chain.fee_of(&bundle), 0);
-    assert_eq!(s.gifts(1), 16, "no gift: the blown fuse does not hold a rewrite");
-    assert!(!s.lease.is_taken(&spare.coin_id()), "no lobby coin taken");
+    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "two spends: F's claim, then g's");
+    assert_eq!(signatures(&bundle), signed_by_the_burner_alone(&key, g));
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee);
+    assert_eq!(s.gifts(1), MAX_GIFTS_PER_ERA, "the era's last gift");
 
     let landed = s.chain.farm().await;
     assert_eq!(chia_lane::era_of(landed), 1);
-    assert_eq!(beacons_of(&s, 1, landed, now).await, vec![(node.public(), burner_coin(&key, c0.coin_id()).coin_id(), landed)]);
-    for (coin, what) in [(theirs, "the stranger's 1-mojo coin"), (funded, "the funded coin"), (spare, "the other lobby coin")] {
+    assert_eq!(beacons_of(&s, 1, landed, now).await, vec![(node.public(), burner_coin(&key, g.coin_id()).coin_id(), landed)]);
+    for (coin, what) in [(c0, "the coin era 0's beacon left"), (theirs, "the stranger's 1-mojo coin"), (funded, "the funded coin")] {
         assert_eq!(s.chain.record(coin.coin_id()).map(|r| r.2), Some(None), "{what}, unspent");
     }
     assert!(s.chain.unanswered().is_empty());
@@ -5496,7 +5617,7 @@ async fn a_money_beacon_of_bs_still_in_flight_holds_the_burner_beacon_until_it_s
     let mut s = setup().await;
     let (b, key, node, empty) = (beacon_wallet(96), beacon_key(96), iroh::SecretKey::generate(), empty_data_folder());
     let payer = Payer::of_burner(&key);
-    let funded = s.chain.fund(our_puzzle_hash(&b), 1000, None);
+    let funded = s.chain.fund(our_puzzle_hash(&b), PURSE, None);
     let (f, _) = ready_dish(&s, 10).await;
     let (_, money_write) = s.money_beacon(96, &node, 0, unix_now()).await.expect("the older version's beacon");
     assert_eq!((money_write.coins, money_write.payer), (WriteCoins::one(funded.coin_id()), payer), "from B's funded coin, B paying");
@@ -5798,15 +5919,14 @@ async fn a_rewrite_is_not_spaced_from_its_own_last_write_and_the_ssf_wallets_spe
     let (w, node) = (wallet(134), iroh::SecretKey::generate());
     let (req, _) = host_card([0x36; 32]);
     let p = burner(134, 0);
-    let coin = s.chain.fund(our_puzzle_hash(&w), 1000, None);
-    ready_dishes(&s, &[1, 1]).await;
+    let coin = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
+    let (dish, _) = ready_dishes(&s, &[1, 1, 1]).await;
     let at = unix_now();
 
     let (_, first) = s.listing(&w, &node, 0, &entries(), at, 1).await.unwrap();
     let listed = s.chain.farm().await;
-    let c0 = burner_coin(&p, first.coins.parent);
     let (_, rewrite) = s.listing(&w, &node, 0, &entries_of("203.0.113.9:4444", 0), at + 700, 2).await.expect("a rewrite is not spaced from its own payer's last write");
-    assert_eq!((rewrite.coins, rewrite.payer), (WriteCoins::one(c0.coin_id()), first.payer), "from P(0)'s own coin");
+    assert_eq!((rewrite.payer, first.payer), (Payer::of_burner(&p), Payer::of_burner(&p)), "both P(0)'s");
     let rewritten = s.chain.farm().await;
     assert_eq!(rewritten, listed + 1, "in the next block");
 
@@ -5826,8 +5946,9 @@ async fn a_rewrite_is_not_spaced_from_its_own_last_write_and_the_ssf_wallets_spe
     assert_eq!(waited(&early), Some(BurnerWait::Spaced), "one block before its turn");
     assert_eq!(s.chain.farm().await, due);
     let (_, next) = s.listing(&w, &node, 0, &entries_of("203.0.113.9:5555", 0), at + 1_400, 6).await.expect("P(0)'s turn");
-    assert_eq!(next.coins, WriteCoins::one(burner_coin(&p, c0.coin_id()).coin_id()), "a rewrite from the coin its last made, with no gift");
-    assert_eq!(s.gifts(0), 1, "one gift, P(0)'s first");
+    let left = left_of(&dish, &[first.coins.parked, rewrite.coins.parked]);
+    assert_eq!(next.coins, WriteCoins { parent: gift(&p, left).coin_id(), parked: left.coin_id() }, "with the next gift");
+    assert_eq!(s.gifts(0), 3, "one gift a write, all P(0)'s");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -6045,15 +6166,15 @@ async fn a_burner_beacon_with_no_dish_coin_ready_waits_names_no_key_and_goes_out
 #[tokio::test]
 async fn a_burner_beacon_that_loses_the_race_for_its_dish_coin_is_written_again_from_another_coin() {
     let mut s = setup().await;
-    let f = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     // F2 one block younger, so it is ready one block after F.
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 10, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), 10 * PRICE, None);
     s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS - 1).await;
     let (key, node, empty) = (beacon_key(126), iroh::SecretKey::generate(), empty_data_folder());
     let stranger = Bytes32::new([0x67; 32]);
-    s.money.push_tx(claim(&lobby(), f, stranger)).await.unwrap();
+    s.money.push_tx(claim(&s, &lobby(), f, stranger)).await.unwrap();
     s.chain.block_before(ProtocolMessageTypes::SendTransaction);
 
     let lost = s.arm_beacon(126, &node, 0, &empty, unix_now(), 1).await;
@@ -6061,7 +6182,7 @@ async fn a_burner_beacon_that_loses_the_race_for_its_dish_coin_is_written_again_
     let why = beacon_refused(&lost).expect("every peer refused the push");
     assert_eq!(why.matches("DOUBLE_SPEND").count(), 2, "{why}");
     let e = lost.as_ref().err().expect("refused");
-    assert!(!chain_busy(e) && !is_typed_wait(e), "a lost race: a refusal, not a busy chain or a wait");
+    assert!(!is_typed_wait(e), "a lost race: a refusal, not a busy chain or a wait");
     assert_eq!(beacon_failure_line(0, e), format!("⛓️ ChiaHub beacon: the era 0 beacon failed: {e:#} (retry in {} min)", HEARTBEAT_RETRY_SECS / 60));
     names_no_beacon(e, &key);
     assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
@@ -6079,28 +6200,31 @@ async fn a_burner_beacon_that_loses_the_race_for_its_dish_coin_is_written_again_
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §10, Mempool full, for the beacon: every node's full
-/// mempool refuses the beacon from B for its zero fee. That reads as the
-/// chain being busy, and is still a refusal, not a wait: F is handed back,
+/// Stage 4 design §10, Mempool full, for the beacon: every node's mempool is
+/// full of spends that pay more and refuses the beacon from B. That reads as
+/// the chain being busy, a wait: F is handed back,
 /// no gift is counted, and nothing waits in a mempool. The line says the
 /// beacon waits and that waiting costs nothing, asks for no funding and
-/// names no key. Once the mempools clear, the next try lands with no fee
-/// added and is read.
+/// names no key. Once the mempools clear, the next try lands with nothing
+/// added to its fee and is read.
 #[tokio::test]
-async fn a_burner_beacon_refused_by_a_full_mempool_reads_as_the_chain_busy_and_lands_once_cleared_with_no_fee() {
+async fn a_burner_beacon_refused_by_a_full_mempool_waits_and_lands_as_built_once_cleared() {
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 10).await;
     let (key, node, empty) = (beacon_key(127), iroh::SecretKey::generate(), empty_data_folder());
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     let turned_away = s.arm_beacon(127, &node, 0, &empty, unix_now(), 1).await;
     let why = beacon_refused(&turned_away).expect("every peer refused the push");
-    assert!(why.contains("INVALID_FEE_TOO_CLOSE_TO_ZERO"), "{why}");
+    assert!(why.contains("INVALID_FEE_LOW_FEE"), "{why}");
     let e = turned_away.as_ref().err().expect("refused");
-    assert!(chain_busy(e), "the chain busy: {e:#}");
-    assert!(!is_typed_wait(e), "and a refusal, not a wait (§10)");
+    assert_eq!(chain_wait(e), Some(ChainWait::Busy), "the chain busy: {e:#}");
+    assert!(is_typed_wait(e), "a wait: nothing is wrong with the beacon");
     assert_eq!(
         beacon_failure_line(0, e),
-        format!("⛓️ ChiaHub beacon: the era 0 beacon waits — the chain is busy (a full mempool refused its zero fee); waiting costs nothing (retry in {} min)", HEARTBEAT_RETRY_SECS / 60)
+        format!(
+            "⛓️ ChiaHub beacon: the era 0 beacon waits — the chain is busy (its mempools are full, and what they hold pays more); waiting costs nothing (retry in {} min)",
+            HEARTBEAT_RETRY_SECS / 60
+        )
     );
     names_no_beacon(e, &key);
     assert!(!s.lease.is_taken(&f.coin_id()), "a refusal hands F back");
@@ -6113,15 +6237,15 @@ async fn a_burner_beacon_refused_by_a_full_mempool_reads_as_the_chain_busy_and_l
     let g = gift(&key, f);
     assert_eq!(write.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
     let bundle = s.chain.received().last().cloned().expect("the beacon was sent");
-    assert_eq!(s.chain.fee_of(&bundle), 0, "no fee added");
+    assert_eq!(s.chain.fee_of(&bundle), lobby().fee, "nothing added to its fee");
     let landed = s.chain.farm().await;
     assert_eq!(beacons_of(&s, 0, landed, now).await, vec![(node.public(), burner_coin(&key, g.coin_id()).coin_id(), landed)]);
     assert_eq!(s.gifts(0), 1);
     assert!(s.chain.unanswered().is_empty());
 }
 
-/// Stage 4 design §5.2, the fuse, for the beacon: with 16 gifts counted in
-/// era 0, the beacon from B waits (`BurnerWait::FuseBlown`), naming the
+/// Stage 4 design §5.2, the fuse, for the beacon: with [`MAX_GIFTS_PER_ERA`]
+/// gifts counted in era 0, the beacon from B waits (`BurnerWait::FuseBlown`), naming the
 /// era, though a lobby coin is ready. Nothing is sent or claimed, and the
 /// wait names no key. In era 1 the fuse's new era funds B, the same key,
 /// from that coin. Nothing here farms across an era: the era is the step's
@@ -6131,14 +6255,14 @@ async fn a_burner_beacon_the_blown_fuse_holds_waits_claims_nothing_and_is_funded
     let mut s = setup().await;
     let (f, _) = ready_dish(&s, 10).await;
     let (key, node, empty) = (beacon_key(128), iroh::SecretKey::generate(), empty_data_folder());
-    s.preset_fuse(0, strangers(16));
+    s.preset_fuse(0, strangers(MAX_GIFTS_PER_ERA));
     let blown = s.arm_beacon(128, &node, 0, &empty, unix_now(), 1).await;
     assert_eq!(beacon_waited(&blown), Some(BurnerWait::FuseBlown { era: 0 }));
     let e = blown.as_ref().err().expect("it waited");
     assert!(is_typed_wait(e));
     names_no_beacon(e, &key);
     assert!(s.chain.received().is_empty() && !s.lease.is_taken(&f.coin_id()), "nothing sent or claimed");
-    assert_eq!(s.gifts(0), 16);
+    assert_eq!(s.gifts(0), MAX_GIFTS_PER_ERA);
 
     let (hint, next_era) = beacon_wrote(s.arm_beacon(128, &node, 1, &empty, unix_now(), 2).await);
     assert_eq!(hint, Bytes32::new(chia_lane::derive_beacon_hint(NET, 1)), "era 1's beacon hint");
@@ -6154,25 +6278,22 @@ async fn a_burner_beacon_the_blown_fuse_holds_waits_claims_nothing_and_is_funded
 /// restored from its file, which reads B back as the spend's payer, and
 /// with no mark the beacon is due again. While the spend is in flight the
 /// next try only waits (`BurnerWait::Held`): no new bundle is sent and no
-/// second gift is counted. Once it lands, the next try is a rewrite from
-/// the coin the first one made, under the same hint, with no second gift:
-/// a lost mark costs one more beacon of this node in the era, from the same
-/// key, and nothing from the dish. A newcomer reads one beacon a node, the
-/// newer of the two.
+/// second gift is counted. Once it lands, the next try writes the beacon
+/// again under the same hint, with the next gift: a lost mark costs one more
+/// beacon of this node in the era, from the same key, and one gift. A
+/// newcomer reads one beacon a node, the newer of the two.
 #[tokio::test]
-async fn a_burner_beacon_whose_mark_a_restart_lost_is_held_while_in_flight_and_then_rewritten_from_bs_coin_with_no_second_gift() {
+async fn a_burner_beacon_whose_mark_a_restart_lost_is_held_while_in_flight_and_then_written_once_more() {
     let mut s = setup().await;
     let dir = Dir::new("restart-beacon");
     let path = dir.0.join("wallet_lease.json");
     let (w, key, node) = (wallet(129), beacon_key(129), iroh::SecretKey::generate());
     let payer = Payer::of_burner(&key);
-    let (f, _) = ready_dish(&s, 10).await;
-    let g = gift(&key, f);
+    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
     s.lease = WalletLease::new();
     restore(&s.lease, &path, &w);
     let now = unix_now();
     let (hint, first) = s.beacon(129, &node, 0, now, 1).await.unwrap();
-    assert_eq!(first.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
     let sent = s.sent();
     assert_eq!(s.gifts(0), 1);
 
@@ -6187,65 +6308,56 @@ async fn a_burner_beacon_whose_mark_a_restart_lost_is_held_while_in_flight_and_t
     assert_eq!(s.gifts(0), 1, "no second gift");
 
     let landed = s.chain.farm().await;
-    let c0 = burner_coin(&key, g.coin_id());
-    let (again, rewrite) = s.beacon(129, &node, 0, now, 3).await.unwrap();
+    let c0 = burner_coin(&key, first.coins.parent);
+    let (again, second) = s.beacon(129, &node, 0, now, 3).await.unwrap();
     assert_eq!(again, hint, "the same hint");
-    assert_eq!((rewrite.coins, rewrite.payer), (WriteCoins::one(c0.coin_id()), payer), "a rewrite, from the coin the first beacon made");
-    let bundle = s.chain.received().last().cloned().expect("the rewrite was sent");
-    assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![c0], "one spend, of B's own coin");
-    assert_eq!(s.gifts(0), 1, "and no second gift");
+    let g2 = gift(&key, left_of(&dish, &[first.coins.parked]));
+    assert_eq!((second.coins.parent, second.payer), (g2.coin_id(), payer), "written again, with the next gift");
+    assert_eq!(s.gifts(0), 2, "the second gift");
     let rewritten = s.chain.farm().await;
-    let c1 = burner_coin(&key, c0.coin_id());
-    assert_eq!(s.chain.record(c0.coin_id()), Some((c0, landed, Some(rewritten))), "the first beacon's coin, spent by the rewrite");
+    let c1 = burner_coin(&key, g2.coin_id());
+    assert_eq!(s.chain.record(c0.coin_id()), Some((c0, landed, None)), "the first beacon's coin, never spent");
     assert_eq!(s.chain.record(c1.coin_id()), Some((c1, rewritten, None)), "two beacons of this node in the era, from one key");
     assert_eq!(beacons_of(&s, 0, rewritten, now).await, vec![(node.public(), c1.coin_id(), rewritten)], "a newcomer reads one beacon a node, the newer");
     assert!(s.chain.unanswered().is_empty());
 }
 
 /// Stage 4 design §10, a cloned data folder, for the beacon's key: B is one
-/// key for every era, so a clone holds it too. Our era 0 beacon lands from a
-/// gift and makes B's coin c0. In era 1 the clone, another lease and another
-/// fuse on the same wallet and node id, writes its beacon from c0 and
-/// lands, making c1. Our own era 1 beacon then goes out from c1, the coin
-/// the clone's write made: B's one coin, whoever spent it last. Neither
-/// write takes a gift, so a clone costs the dish nothing after B's first
-/// era. The chain then carries two beacons with one node id in the era, of
+/// key for every era, so a clone holds it too. Our era 0 beacon lands. In era
+/// 1 the clone, another lease and another fuse on the same wallet and node
+/// id, writes its beacon from B with a gift of its own and lands. Our own era
+/// 1 beacon then goes out from B with the next gift, counted on our fuse
+/// alone. The chain then carries two beacons with one node id in the era, of
 /// which a newcomer reads the newer. Nothing stops or pauses for the clone's
-/// spend: twins on the same words share B (§3.3), so a spend of B's coin by
+/// spend: twins on the same words share B (§3.3), so a spend at B by
 /// another holder is no fault, and only the listing's key is watched (§10).
 #[tokio::test]
-async fn a_clones_beacon_from_bs_coin_leaves_ours_to_be_written_from_the_coin_it_made_with_no_gift() {
+async fn a_clones_beacon_from_b_does_not_stop_ours_and_a_newcomer_reads_the_newer() {
     let mut s = setup().await;
     let (key, node) = (beacon_key(130), iroh::SecretKey::generate());
-    let (f, _) = ready_dish(&s, 10).await;
-    let g = gift(&key, f);
+    let (dish, _) = ready_dishes(&s, &[1, 1, 1]).await;
     let now = unix_now();
     let (_, first) = s.beacon(130, &node, 0, now, 1).await.unwrap();
-    assert_eq!(first.coins.parent, g.coin_id());
-    s.chain.farm().await;
-    let c0 = burner_coin(&key, g.coin_id());
     s.chain.farm_to(ERA_BLOCKS).await;
 
     // The clone: a lease and a fuse of its own, the same wallet and node.
     let ours = std::mem::take(&mut s.lease);
     let our_fuse = std::mem::replace(&mut s.fuse, std::sync::Mutex::new(GiftFuse::new()));
     let (_, theirs) = s.beacon(130, &node, 1, now, 2).await.unwrap();
-    assert_eq!(theirs.coins, WriteCoins::one(c0.coin_id()), "the clone writes from B's one coin");
-    assert_eq!(s.gifts(1), 0, "with no gift");
+    assert_eq!((theirs.payer, s.gifts(1)), (Payer::of_burner(&key), 1), "the clone writes from B, with a gift of its own");
     let cloned = s.chain.farm().await;
-    let c1 = burner_coin(&key, c0.coin_id());
-    assert_eq!(s.chain.children(c0.coin_id()), vec![c1]);
+    let c1 = burner_coin(&key, theirs.coins.parent);
+    assert_eq!(s.chain.record(c1.coin_id()), Some((c1, cloned, None)));
 
     s.lease = ours;
     s.fuse = our_fuse;
-    let (_, next) = s.beacon(130, &node, 1, now, 3).await.unwrap();
-    assert_eq!(next.coins, WriteCoins::one(c1.coin_id()), "ours goes out from the coin the clone's write made");
-    assert_eq!(next.payer, first.payer);
-    assert_eq!((s.gifts(0), s.gifts(1)), (1, 0), "B was funded once, in its first era");
+    let (_, next) = s.beacon(130, &node, 1, now, 3).await.expect("nothing stops ours");
+    let g2 = gift(&key, left_of(&dish, &[first.coins.parked, theirs.coins.parked]));
+    assert_eq!((next.coins.parent, next.payer), (g2.coin_id(), first.payer), "with the next gift");
+    assert_eq!((s.gifts(0), s.gifts(1)), (1, 1), "the clone's is not on our fuse");
     let landed = s.chain.farm().await;
-    let c2 = burner_coin(&key, c1.coin_id());
-    assert_eq!(s.chain.record(c1.coin_id()), Some((c1, cloned, Some(landed))), "the clone's beacon, its coin spent by ours");
-    assert_eq!(s.chain.record(c2.coin_id()), Some((c2, landed, None)), "two beacons with one node id in the era");
+    let c2 = burner_coin(&key, g2.coin_id());
+    assert_eq!([c1, c2].map(|coin| s.chain.record(coin.coin_id())), [Some((c1, cloned, None)), Some((c2, landed, None))], "two beacons with one node id in the era");
     assert_eq!(beacons_of(&s, 1, landed, now).await, vec![(node.public(), c2.coin_id(), landed)], "a newcomer reads one beacon a node, the newer");
     assert!(s.chain.unanswered().is_empty());
 }
@@ -6272,9 +6384,9 @@ async fn a_reorg_that_gives_a_first_beacons_dish_coin_to_a_stranger_has_it_writt
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
 
-    let f2 = s.chain.fund(lobby().puzzle_hash(), 1, None);
+    let f2 = s.chain.fund(lobby().puzzle_hash(), PRICE, None);
     let stranger = Bytes32::new([0x92; 32]);
-    s.chain.reorg_including(1, vec![claim(&lobby(), f1, stranger)]).await;
+    s.chain.reorg_including(1, vec![claim(&s, &lobby(), f1, stranger)]).await;
     assert_eq!(s.chain.record(f1.coin_id()).unwrap().2, Some(landed), "F1 spent at the same height, by the stranger's claim");
     assert!(s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap().records.is_empty(), "B has no record");
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Pending, "the lease still holds the bundle");
@@ -6428,7 +6540,7 @@ async fn the_audits_line_for_a_knock_names_its_key_only_once_the_key_has_written
 
     // An older version's knock, paid for by the SSF wallet, filed again by
     // the arm's step while the lease holds it.
-    s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     ready_dishes(&s, &[1, 1]).await;
     s.money_knock(&w, &node, &b, 1, || Ok(None)).await.expect("the older version's knock");
     seed += 1;
@@ -6486,7 +6598,7 @@ async fn the_audits_line_for_the_beacon_names_the_one_address_its_coin_sits_at_w
     assert!(lines[1].starts_with("🔎 ChiaHub audit: beacon key · address txch1"), "{}", lines[1]);
     let (at, text) = audit_names(&lines[1]);
 
-    let funded = s.chain.fund(at, 1000, None);
+    let funded = s.chain.fund(at, PURSE, None);
     let (f, _) = ready_dish(&s, 10).await;
     let (hint, paid) = s.money_beacon(143, &node, 0, unix_now()).await.expect("the older version's beacon");
     assert_eq!(paid.coins, WriteCoins::one(funded.coin_id()), "a coin sent to the address the line names paid for it");
@@ -6520,7 +6632,7 @@ async fn the_knocks_and_the_beacons_steps_write_from_burner_keys_and_leave_the_s
     let (w, node, empty) = (wallet(145), iroh::SecretKey::generate(), empty_data_folder());
     let (req, _) = host_card([0x45; 32]);
     let (k, b) = (knock_key(145, &req, 0), beacon_key(145));
-    let coin = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let coin = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let (dishes, _) = ready_dishes(&s, &[1, 1]).await;
     let claimed = |key: &BurnerKey, write: &MemoWrite| dishes.iter().any(|f| write.coins == WriteCoins { parent: gift(key, *f).coin_id(), parked: f.coin_id() });
 
@@ -6553,7 +6665,7 @@ async fn the_knocks_and_the_beacons_steps_write_from_burner_keys_and_leave_the_s
 /// key and dates no push: another network's dish is no dish here. Once
 /// mainnet's lobby dish holds a ready coin the beacon claims it in its own
 /// bundle, signed by B alone for mainnet (the nodes check it against
-/// mainnet's genesis), with no fee, under mainnet's hint, and dates its push
+/// mainnet's genesis), with that dish's fee, under mainnet's hint, and dates its push
 /// in mainnet's own folder. A newcomer on mainnet reads it as this node's
 /// beacon; under testnet11's hints there is nothing. The SSF wallet's coin
 /// is never parked or spent.
@@ -6575,7 +6687,7 @@ async fn a_mainnet_beacon_is_written_from_b_with_no_wallet_key_and_funded_by_mai
 
     let lobby = FaucetParams::lobby(Mainnet);
     assert_ne!(lobby.puzzle_hash(), FaucetParams::lobby(NET).puzzle_hash(), "each network's lobby dish is its own");
-    let mine = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let mine = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let theirs = ready_dish_of(&s, NET, 10).await;
     let pushed = data.join(Mainnet.path(BEACON_PUSHED_FILE));
 
@@ -6601,7 +6713,7 @@ async fn a_mainnet_beacon_is_written_from_b_with_no_wallet_key_and_funded_by_mai
     assert_ne!(write.payer, Payer::of(&w), "never the SSF wallet");
     let bundle = s.chain.received().last().cloned().expect("the beacon was sent");
     assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin).collect::<Vec<_>>(), vec![f, g], "two spends: the lobby coin's claim, then g's");
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a beacon pays no fee");
+    assert_eq!(s.chain.fee_of(&bundle), lobby.fee, "mainnet's dish pays the farmers");
     assert_eq!(s.gifts(0), 1, "one gift counted");
     assert_eq!(read_other_beacon(&pushed), OtherBeacon::At(now), "its push is dated in mainnet's own folder");
     assert!(!data.join(BEACON_PUSHED_FILE).exists(), "and nothing at the folder's root, where testnet11's is kept");
@@ -6639,7 +6751,7 @@ async fn a_mainnet_beacon_is_written_from_b_with_no_wallet_key_and_funded_by_mai
 /// gift: another network's dish is no dish here. Once mainnet's lobby dish
 /// holds ready coins the listing is written from P(0) and the knock from
 /// K(h), keys of the wallet's mainnet root, each claiming a lobby coin of
-/// its own in its own bundle, with no fee, under mainnet's hints. The two
+/// its own in its own bundle, with that dish's fee, under mainnet's hints. The two
 /// share no key, gift or dish coin, and neither is the SSF wallet's.
 ///
 /// The crash window (§8.3) is closed there as on a test network. A station
@@ -6670,7 +6782,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     let (req, host_kx) = host_card([0x60; 32]);
     let (p0, k) = (root.presence(&CK, 0), knock_burner(root, Mainnet, &req, &ROOM_KEY, 0));
     let lobby = FaucetParams::lobby(Mainnet);
-    let mine = s.chain.fund(our_puzzle_hash(&w), 1000, None);
+    let mine = s.chain.fund(our_puzzle_hash(&w), PURSE, None);
     let theirs = ready_dish_of(&s, NET, 10).await;
     let mut rng = StdRng::seed_from_u64(1);
 
@@ -6686,7 +6798,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     assert!(s.chain.received().is_empty() && !s.lease.outgoing_pending(), "nothing sent or parked");
     assert_eq!(s.gifts(0), 0, "no gift counted");
 
-    let dishes: Vec<Coin> = (0..2).map(|_| s.chain.fund(lobby.puzzle_hash(), 10, None)).collect();
+    let dishes: Vec<Coin> = (0..2).map(|_| s.chain.fund(lobby.puzzle_hash(), 10 * PRICE, None)).collect();
     s.chain.farm().await;
     s.chain.farm_blocks(GAP_BLOCKS).await;
     let claimed = |key: &BurnerKey, write: &MemoWrite| {
@@ -6704,7 +6816,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     let f_listing = claimed(&p0, &listing).expect("from a mainnet lobby coin it claims: g its parent, the lobby coin parked");
     let bundle = s.chain.received().last().cloned().expect("the listing was sent");
     assert_eq!(bundle.coin_spends.iter().map(|cs| cs.coin.parent_coin_info).collect::<Vec<_>>(), vec![f_listing.parent_coin_info, f_listing.coin_id()], "two spends: the lobby coin's claim, then g's");
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a listing pays no fee");
+    assert_eq!(s.chain.fee_of(&bundle), lobby.fee, "mainnet's dish pays the farmers");
 
     // The knock, from K(h), by the step the heartbeat's arm takes.
     let (at, gate) = (s.later(), tokio::sync::Mutex::new(()));
@@ -6715,7 +6827,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     assert_eq!(knock.payer, Payer::of_burner(&k), "K(h) pays");
     let f_knock = claimed(&k, &knock).expect("from a mainnet lobby coin it claims");
     let bundle = s.chain.received().last().cloned().expect("the knock was sent");
-    assert_eq!(s.chain.fee_of(&bundle), 0, "a knock pays no fee");
+    assert_eq!(s.chain.fee_of(&bundle), lobby.fee);
     assert!(f_knock != f_listing && k.puzzle_hash() != p0.puzzle_hash() && knock.payer != listing.payer, "two burners, two lobby coins");
     assert_eq!(s.gifts(0), 2, "two gifts counted");
     assert!(s.lease.outgoing_pending_for(listing.payer) && s.lease.outgoing_pending_for(knock.payer) && !s.lease.outgoing_pending_for(Payer::of(&w)), "parked for the burners, not for the SSF wallet");
@@ -6765,18 +6877,17 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
 
 /// Stage 4 design §13 row 10, the lease off a test network
 /// ([`WalletLease::asks_the_peers`]), on a mock chain of mainnet's own. B's
-/// first beacon lands and makes its coin c0, and its next beacon is a
-/// rewrite from c0, which every mempool then drops and forgets. Nothing
-/// else can spend c0, so the chain will never settle that spend by itself.
+/// first beacon lands, and its next one, with a gift of its own, is one every
+/// mempool then drops and forgets.
 ///
 /// A lease that was not told its wallet's payer holds the same spend parked
-/// and sends nothing on mainnet, as every lease did before: the coin would
-/// stay parked for good, and B would wait on its own spend at every later
-/// try. The node's lease, restored as its wallet loads, knows the payer is
+/// and sends nothing on mainnet, as every lease did before: B would wait on
+/// its own spend at every later try until the write ran out. The node's
+/// lease, restored as its wallet loads, knows the payer is
 /// a burner's: the next try's own reconciliation sends the saved bundle
 /// again, as it was built, and the try waits on it
 /// (`BurnerWait::Held`). It lands, is read as this node's beacon, and the
-/// try after that writes from the coin it made.
+/// try after that writes with the next gift.
 #[tokio::test]
 async fn a_mainnet_beacon_the_mempools_dropped_is_sent_again_by_a_lease_that_knows_its_wallets_payer_and_lands() {
     use crate::chia_network::ChiaNet::Mainnet;
@@ -6786,49 +6897,51 @@ async fn a_mainnet_beacon_the_mempools_dropped_is_sent_again_by_a_lease_that_kno
     restore(&s.lease, &data.join(Mainnet.path("wallet_lease.json")), &w);
     let keys = PublisherKeys::of(Mainnet, w.clone());
     let key = MoneyKey::new(w.clone()).beacon();
-    let f = ready_dish_of(&s, Mainnet, 10).await;
+    for _ in 0..3 {
+        ready_dish_of(&s, Mainnet, 1).await;
+    }
     let now = unix_now();
     let (hint, first) = beacon_wrote(s.arm_beacon_on(&keys, &node, 0, &data, now, 1).await);
-    let g = Coin::new(f.coin_id(), key.puzzle_hash(), FaucetParams::lobby(Mainnet).gift);
-    assert_eq!(first.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
     s.turn().await;
-    let c0 = Coin::new(g.coin_id(), key.puzzle_hash(), 1);
-    let made = s.chain.record(c0.coin_id()).expect("B's coin, from its first beacon").1;
 
-    let (again, rewrite) = beacon_wrote(s.arm_beacon_on(&keys, &node, 0, &data, now, 2).await);
-    assert_eq!((again, rewrite.coins, rewrite.payer), (hint, WriteCoins::one(c0.coin_id()), Payer::of_burner(&key)), "a rewrite, from B's own coin");
-    let bundle = s.chain.received().last().cloned().expect("the rewrite was sent");
+    let (again, second) = beacon_wrote(s.arm_beacon_on(&keys, &node, 0, &data, now, 2).await);
+    assert_eq!((again, second.payer), (hint, Payer::of_burner(&key)), "B's next beacon of the era");
+    let f = second.coins.parked;
+    assert_ne!(f, first.coins.parked, "with a gift of its own");
+    let (_, made, unspent) = s.chain.record(f).expect("the lobby coin it claims");
+    assert_eq!(unspent, None);
+    let bundle = s.chain.received().last().cloned().expect("the beacon was sent");
     let sent = s.sent();
     s.chain.evict_all();
     s.chain.forget_seen();
     s.chain.farm().await;
     assert!(s.chain.mempool().is_empty());
-    assert_eq!(s.chain.record(c0.coin_id()).map(|r| r.2), Some(None), "in no mempool, so in no block");
+    assert_eq!(s.chain.record(f).map(|r| r.2), Some(None), "in no mempool, so in no block");
 
     // A lease not told its wallet's payer: the same spend, parked for B.
     let untold = WalletLease::new();
-    park_for(&untold, Payer::of_burner(&key), &bundle, &[(c0.coin_id(), made)]);
+    park_for(&untold, Payer::of_burner(&key), &bundle, &[(f, made)]);
     let pushes = s.asked(ProtocolMessageTypes::SendTransaction);
     let at = s.later();
     untold.reconcile_at(Mainnet, &s.money, at).await;
     assert_eq!(s.asked(ProtocolMessageTypes::SendTransaction), pushes, "it sends nothing off a test network");
-    assert!(s.chain.mempool().is_empty() && untold.is_parked(&c0.coin_id()), "so the coin stays parked, with nothing to settle it");
+    assert!(s.chain.mempool().is_empty() && untold.is_parked(&f), "so the spend stays parked, and lands in no block");
 
     // The node's own lease, at the next try.
     let held = s.arm_beacon_on(&keys, &node, 0, &data, now, 3).await;
     assert_eq!(beacon_waited(&held), Some(BurnerWait::Held), "B waits on its own spend");
     assert_eq!(s.chain.mempool(), vec![bundle.name()], "which the try's reconciliation sent again");
     assert_eq!(s.sent(), sent, "the saved bundle, never built again");
-    assert!(s.lease.is_parked(&c0.coin_id()), "live again, and still parked");
+    assert!(s.lease.is_parked(&f), "live again, and still parked");
 
     let landed = s.chain.farm().await;
-    let c1 = Coin::new(c0.coin_id(), key.puzzle_hash(), 1);
+    let c1 = burner_coin(&key, second.coins.parent);
     let found = read_beacons(Mainnet, &s.carrier, landed, now).await.unwrap();
     assert_eq!(found.iter().map(|b| (b.item.node_id, b.coin_id, b.confirmed_height)).collect::<Vec<_>>(), vec![(node.public(), c1.coin_id(), landed)], "it landed, and is read");
     s.turn().await;
     let (_, next) = beacon_wrote(s.arm_beacon_on(&keys, &node, 0, &data, now, 4).await);
-    assert_eq!(next.coins, WriteCoins::one(c1.coin_id()), "and B writes again, from the coin it made");
-    assert_eq!(s.gifts(0), 1, "one gift in all");
+    assert_eq!(next.payer, Payer::of_burner(&key), "and B writes again");
+    assert_eq!(s.gifts(0), 3, "three beacons, three gifts");
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -6859,34 +6972,32 @@ async fn a_beacons_push_is_dated_only_by_a_try_that_builds_a_bundle_and_a_date_t
 
     // The date cannot be saved.
     std::fs::create_dir(&pushed).unwrap();
-    let funded = s.chain.fund(our_puzzle_hash(&b), 1000, None);
-    let (f, _) = ready_dish(&s, 10).await;
+    let funded = s.chain.fund(our_puzzle_hash(&b), PURSE, None);
+    let (dish, _) = ready_dishes(&s, &[1; 4]).await;
     let failed = s.arm_beacon(152, &node, 0, &data, t0, 3).await;
     let e = failed.as_ref().err().expect("the date could not be saved");
     let text = format!("{e:#}");
     assert!(text.contains("this network's beacon_pushed.json could not be saved (") && text.contains("so the beacon was not sent"), "{text}");
-    assert!(!is_typed_wait(e) && !chain_busy(e), "a failure, not a wait");
+    assert!(!is_typed_wait(e), "a failure, not a wait");
     assert!(beacon_took_the_tick(&failed), "the try reached its writer");
     names_no_beacon(e, &key);
     assert!(s.chain.received().is_empty(), "nothing sent");
-    assert!(!s.lease.is_taken(&f.coin_id()) && !s.lease.is_taken(&funded.coin_id()) && !s.lease.outgoing_pending(), "nothing claimed or parked");
+    assert!(dish.iter().all(|f| !s.lease.is_taken(&f.coin_id())) && !s.lease.is_taken(&funded.coin_id()) && !s.lease.outgoing_pending(), "nothing claimed or parked");
     assert_eq!(s.gifts(0), 0, "no gift counted");
     assert!(pushed.is_dir(), "what lies at the path is left as it is");
     std::fs::remove_dir(&pushed).unwrap();
 
-    // The first write, from a gift, then a rewrite from the coin it made.
-    let (_, write) = beacon_wrote(s.arm_beacon(152, &node, 0, &data, t0, 5).await);
-    let g = gift(&key, f);
-    assert_eq!(write.coins, WriteCoins { parent: g.coin_id(), parked: f.coin_id() });
+    // Three writes, each with a gift of its own.
+    beacon_wrote(s.arm_beacon(152, &node, 0, &data, t0, 5).await);
+    assert_eq!(s.gifts(0), 1);
     assert_eq!(read_other_beacon(&pushed), OtherBeacon::At(t0), "dated at the time the step was given");
     assert_eq!(file_state(&pushed).0, format!(r#"{{"last_at":{t0}}}"#).into_bytes());
     #[cfg(unix)]
     assert_eq!(file_state(&pushed).1, 0o600, "a private file");
     s.turn().await;
-    let c0 = burner_coin(&key, g.coin_id());
     let t1 = t0 + 100;
-    let (_, write) = beacon_wrote(s.arm_beacon(152, &node, 0, &data, t1, 6).await);
-    assert_eq!(write.coins, WriteCoins::one(c0.coin_id()));
+    beacon_wrote(s.arm_beacon(152, &node, 0, &data, t1, 6).await);
+    assert_eq!(s.gifts(0), 2);
     assert_eq!(read_other_beacon(&pushed), OtherBeacon::At(t1), "a later write moves it forward");
 
     let held = s.arm_beacon(152, &node, 0, &data, t1 + 500, 7).await;
@@ -6894,17 +7005,16 @@ async fn a_beacons_push_is_dated_only_by_a_try_that_builds_a_bundle_and_a_date_t
     assert_eq!(read_other_beacon(&pushed), OtherBeacon::At(t1), "a try that waits moves no date");
 
     s.turn().await;
-    let c1 = burner_coin(&key, c0.coin_id());
-    let (_, rewrite) = beacon_wrote(s.arm_beacon(152, &node, 0, &data, t0 - 1000, 8).await);
-    assert_eq!(rewrite.coins, WriteCoins::one(c1.coin_id()));
+    beacon_wrote(s.arm_beacon(152, &node, 0, &data, t0 - 1000, 8).await);
+    assert_eq!(s.gifts(0), 3);
     assert_eq!(read_other_beacon(&pushed), OtherBeacon::At(t1), "a write dated earlier never moves the date back");
 
     s.turn().await;
-    s.chain.set_full(true);
+    s.chain.set_full_of(FULL_OF);
     let sent = s.sent();
     let t2 = t1 + 1000;
     let refused = s.arm_beacon(152, &node, 0, &data, t2, 9).await;
-    assert!(beacon_refused(&refused).is_some_and(|why| why.contains("INVALID_FEE_TOO_CLOSE_TO_ZERO")), "every peer refused it");
+    assert!(beacon_refused(&refused).is_some_and(|why| why.contains("INVALID_FEE_LOW_FEE")), "every peer refused it");
     assert_eq!(s.sent().len(), sent.len() + 1, "a bundle was built and offered");
     assert!(s.chain.mempool().is_empty() && !s.lease.outgoing_pending(), "and is in no mempool");
     assert_eq!(read_other_beacon(&pushed), OtherBeacon::At(t2), "dated all the same, before the push");
@@ -6921,7 +7031,8 @@ async fn a_beacons_push_is_dated_only_by_a_try_that_builds_a_bundle_and_a_date_t
 /// Fourteen days after mainnet's push testnet11's beacon goes out and dates
 /// its own push at the folder's root, leaving mainnet's file as it was.
 /// Mainnet's next beacon is then held back in its turn, by testnet11's
-/// date, and goes out once that is 14 days old, as a rewrite from B's coin.
+/// date, and goes out once that is 14 days old, paid for by the rest its
+/// first claim gave back to the lobby dish.
 /// Before the push was dated, a beacon whose mark was never saved held
 /// nothing back.
 #[tokio::test]
@@ -6975,7 +7086,8 @@ async fn a_beacon_pushed_on_one_network_holds_the_other_networks_beacon_back_for
     assert_eq!(read_other_beacon(&main_pushed), OtherBeacon::At(t0), "and dates nothing");
     let t2 = t1 + BEACON_GUARD_SECS;
     let (_, rewrite) = beacon_wrote(main.arm_beacon_on(&main_keys, &node, 0, &data, t2, 6).await);
-    assert_eq!(rewrite.coins, WriteCoins::one(Coin::new(g.coin_id(), key.puzzle_hash(), 1).coin_id()), "a rewrite, from B's own coin on mainnet");
+    let rest = Coin::new(f_main.coin_id(), f_main.puzzle_hash, 9 * PRICE);
+    assert_eq!(rewrite.coins, WriteCoins { parent: gift(&key, rest).coin_id(), parked: rest.coin_id() }, "from the rest of the lobby coin its first claimed");
     assert_eq!(read_other_beacon(&main_pushed), OtherBeacon::At(t2), "its date moved forward");
     assert!(main.chain.unanswered().is_empty() && test.chain.unanswered().is_empty());
 }

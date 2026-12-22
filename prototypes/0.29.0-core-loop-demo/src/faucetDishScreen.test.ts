@@ -11,12 +11,16 @@
  * jar figures, no TAKE, no slot and no address, and redraws as soon as the
  * fingerprint says Chia went off.
  *
+ * 💸 Every fee is on the screen before a click: what the jar pays the farmers
+ * for each gift, and what a GIVE pays them out of the wallet. A GIVE button
+ * is on only while the wallet can pay the gift and its fee.
+ *
  * The screen draws into one panel's innerHTML, so a stand-in document whose
  * elements keep their markup is all it needs here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAINNET, TESTNET11, addressOn, networkOfId, type ChiaNetwork } from './chiaNetwork';
-import { createFaucetDishUI } from './devices';
+import { FAUCET_GIVE_AMOUNTS, createFaucetDishUI } from './devices';
 import { clearFaucetRoom, markFaucetPending, openFaucetRoom, setFaucetReply, type FaucetStatus } from './faucetDish';
 import type { ChiaLane } from './nodeFingerprint';
 
@@ -29,6 +33,8 @@ const status = (net: ChiaNetwork | null, address: string): FaucetStatus => ({
   puzzleHash: '00'.repeat(32),
   gift: 1,
   gap: 32,
+  fee: 200_000_000,
+  giveFee: 100_000_000,
   peak: 140,
   totalMojos: 2_500_000_000_000n,
   coins: 2,
@@ -39,6 +45,7 @@ const status = (net: ChiaNetwork | null, address: string): FaucetStatus => ({
   canGive: true,
   walletMojos: 5_000_000_000_000n,
   walletSpendableMojos: 5_000_000_000_000n,
+  walletGiveMojos: 4_999_900_000_000n,
   walletPartial: false,
   walletSkipped: false,
   partial: false,
@@ -96,6 +103,19 @@ describe.each([TESTNET11, MAINNET])('the faucet dish screen on $name', (net) => 
     expect(h).toContain(`· ${net.name}`);
   });
 
+  // 💸 What the jar pays the farmers for each gift, and so how many gifts it
+  // still pays for: 2.5 coins at 0.0002 and a mojo each.
+  it('says what each gift costs the jar, and how many it still pays for', () => {
+    const h = html();
+    expect(h).toContain('GIFTS LEFT</span><span style="color:#d4a84b; text-align:right;">about 12,499</span>');
+    expect(h).toContain(`FEE PER GIFT</span><span style="color:#d4a84b; text-align:right;">200,000,000 mojos (0.0002 ${net.ticker}) · the jar pays it to the farmers</span>`);
+    expect(h).toContain('1 mojo · one per coin every 32 blocks');
+    expect(screen({ ...status(net, address), partial: true }, net)).toContain('about 12,499+</span>');
+    // A node older than the fee names none, and its dish never paid one.
+    const older = screen({ ...status(net, address), fee: 0, giveFee: 0 }, net);
+    for (const gone of ['GIFTS LEFT', 'FEE PER GIFT', 'farmers', 'One payment is enough']) expect(older).not.toContain(gone);
+  });
+
   // ⛓️ Off a test network the node leaves the wallet unread for the dish's
   // own polls, and the figures the store keeps then are the Bank's last
   // read: the dish shows the jar and no wallet line.
@@ -129,8 +149,8 @@ describe.each([TESTNET11, MAINNET])('the faucet dish screen on $name', (net) => 
     const h = html();
     if (net.test) {
       expect(h).toContain('faucet-give-0');
-      expect(h).toContain(`+0.001 ${net.ticker}`);
-      expect(h).toContain(`Or pay into the jar from any Chia wallet (${net.name}): scan the code or copy the address.`);
+      for (const label of ['+0.01', '+0.1', '+1']) expect(h).toContain(`">${label} ${net.ticker}</button>`);
+      expect(h).toContain(`Or pay into the jar from any Chia wallet (${net.name}): scan the code or copy the address. One payment is enough, from 200,000,001 mojos (0.0002 ${net.ticker}) up: the jar makes more slots of it as gifts are taken.`);
       expect(h).toContain('<svg');
       expect(h).toContain(`QR code of the jar's ${net.name} address`);
       expect(h).toContain(address);
@@ -188,8 +208,10 @@ describe('the faucet dish screen before the first status', () => {
     const h = screen(null, TESTNET11);
     expect(h).toContain('THE SLOT — GIVE');
     for (const i of [0, 1, 2]) expect(h).toMatch(new RegExp(`id="faucet-give-${i}" disabled`));
-    expect(h).toContain('+0.001 TXCH');
-    expect(h).toContain('Or pay into the jar from any Chia wallet (testnet11): scan the code or copy the address.');
+    expect(h).toContain('+0.01 TXCH');
+    // No status yet, so no fee to name.
+    expect(h).not.toContain('faucet-give-fee');
+    expect(h).toContain('Or pay into the jar from any Chia wallet (testnet11): scan the code or copy the address.\n');
     expect(h).toMatch(/<code id="faucet-address"[^>]*>…<\/code>/);
     expect(h).toMatch(/id="faucet-copy" disabled/);
     expect(h).not.toContain('<svg');
@@ -274,6 +296,42 @@ describe.each([
     }
     expect(gives.length).toBeGreaterThan(0);
     for (const id of gives) expect(h).toContain(`${id} disabled`);
+  });
+});
+
+// 💸 A GIVE pays the farmers out of the wallet, beside the gift. The screen
+// says how much before the click, and offers no gift that the wallet cannot
+// pay with its fee, whatever its balance is.
+describe('the faucet dish screen before a GIVE', () => {
+  const st = status(TESTNET11, addressOn(TESTNET11, BODY));
+  const givesOn = (h: string): boolean[] => FAUCET_GIVE_AMOUNTS.map((_, i) => {
+    expect(h).toContain(`id="faucet-give-${i}"`);
+    return !h.includes(`id="faucet-give-${i}" disabled`);
+  });
+
+  it('says what the wallet pays the farmers for a gift', () => {
+    const h = screen(st, TESTNET11);
+    expect(h).toContain('id="faucet-give-fee"');
+    expect(h).toContain('A gift also pays the farmers 100,000,000 mojos (0.0001 TXCH) from your wallet, for each of its coins it is made of.');
+    expect(screen({ ...st, giveFee: 0 }, TESTNET11)).not.toContain('faucet-give-fee');
+  });
+
+  it('offers a gift only while the wallet can pay it and its fee', () => {
+    expect(givesOn(screen(st, TESTNET11))).toEqual([true, true, true]);
+    // 1 TXCH exactly: the largest gift would leave nothing for its fee.
+    const one = { ...st, walletMojos: 10n ** 12n, walletSpendableMojos: 10n ** 12n, walletGiveMojos: 10n ** 12n - 100_000_000n };
+    expect(givesOn(screen(one, TESTNET11))).toEqual([true, true, false]);
+    // Many coins, none of which covers more than its own fee.
+    expect(givesOn(screen({ ...st, walletGiveMojos: 0n }, TESTNET11))).toEqual([false, false, false]);
+    // A node that names no such figure is asked what the wallet can spend.
+    expect(givesOn(screen({ ...st, walletSpendableMojos: 10n ** 11n, walletGiveMojos: null }, TESTNET11))).toEqual([true, true, false]);
+  });
+
+  it('gives what the buttons say, each worth more than one claim takes', () => {
+    for (const { mojos, label } of FAUCET_GIVE_AMOUNTS) {
+      expect(label('TXCH')).toBe(`+${mojos / 1e12} TXCH`);
+      expect(mojos).toBeGreaterThan(st.gift + st.fee);
+    }
   });
 });
 
