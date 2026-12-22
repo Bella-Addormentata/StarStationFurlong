@@ -94,9 +94,9 @@ export interface AtlasEntry {
    *  known to have none; absent: not known (an older client's gossip, or a
    *  room never harvested), drawn plain. */
   cupola?: CupolaWall[];
-  /** 🛢️ The fuel tanks on its outside (exteriorDoc.ts), for every view of the
-   *  station, and for what they are in the way of. Empty: none; absent: not
-   *  known. */
+  /** 🛢️ The fuel tanks on its outside (exteriorDoc.ts), for its hull wherever
+   *  that is drawn (platedHull.ts), and for what they are in the way of. Empty:
+   *  none; absent: not known. */
   tanks?: HullTank[];
   /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
    *  BUILD app elsewhere on the station. Empty: none; absent: not known. */

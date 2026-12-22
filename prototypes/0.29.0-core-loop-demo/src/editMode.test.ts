@@ -3270,6 +3270,9 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
       './moduleBuildDoc': ['doorHeldBy'],
+      // The tanks round the hull are read here; the construction robots' jobs
+      // put them there and take them off (moduleBuildDoc's finishModuleBuild).
+      './exteriorDoc': ['readHullTanks'],
       // boardKindOf is a pure lookup over a constant table; forgetBoard writes.
       './boardDoc': ['boardKindOf', 'forgetBoard'],
       // isChalkboardKind compares a kind name; forgetChalkboard writes.
