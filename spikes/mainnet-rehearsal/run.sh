@@ -117,14 +117,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
-look() { # label -> prints the look's lines, keeps them in $OUT/look-<label>.log
-  local label=$1 minutes=${2:-10}
-  SSF_REH_LOOK=1 SSF_LIVE_MINUTES="$minutes" "$LOOK" live_rehearsal_look --nocapture > "$OUT/look-$label.raw" 2>&1
+# probe <test> <PREFIX> <label> [minutes]: one of the node's own live tests
+# (they only read). Prints its lines that begin with PREFIX, with the full
+# nodes' addresses cut to two numbers and long hex cut to 8 digits, and keeps
+# them in $OUT/<label>.log.
+probe() {
+  local test=$1 prefix=$2 label=$3 minutes=${4:-10}
+  SSF_LIVE_MINUTES="$minutes" "$LOOK" "$test" --nocapture > "$OUT/$label.raw" 2>&1
   local code=$?
-  grep -E '^LOOK ' "$OUT/look-$label.raw" | sed -u -E 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g' | cut -c1-600 | tee "$OUT/look-$label.log"
-  [ "$code" -eq 0 ] || { grep -vE '^LOOK ' "$OUT/look-$label.raw" | mask | tail -n 25; }
+  grep -E "^$prefix " "$OUT/$label.raw" | sed -u -E \
+    -e 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g' \
+    -e 's/([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}/v6/g' \
+    -e 's/(^|[^0-9A-Za-z_:])([0-9a-fA-F]{1,4}:){1,6}:([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){0,5})?/\1v6/g' \
+    -e 's/(^|[^0-9A-Za-z_:])::[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){0,6}/\1v6/g' \
+    -e 's/([0-9a-fA-F]{8})[0-9a-fA-F]{8,}/\1…/g' | cut -c1-900 | tee "$OUT/$label.log"
+  [ "$code" -eq 0 ] || { grep -vE "^$prefix " "$OUT/$label.raw" | mask | tail -n 25; }
   return "$code"
 }
+look() { SSF_REH_LOOK=1 probe live_rehearsal_look LOOK "look-$1" "${2:-10}"; }
 dish_coins() { grep -E '^LOOK the dish, every coin' "$OUT/look-$1.log" | head -n 1; }
 
 if [ "$WRITES" = yes ]; then
@@ -178,6 +188,9 @@ for side in "A $A_PORT a" "B $B_PORT b"; do
   state=$(fp "$2" | jq -r '(.chia_wallet.state|tostring|ascii_downcase) + " " + (if .chia_address then "address" else "no-address" end) + " list_me=" + (.chia_listing.on|tostring)')
   if [ "$state" = "on address list_me=false" ]; then ok "$1 has a wallet, and LIST ME is still off"; else bad "$1's wallet: $state"; fi
 done
+# For the review, and never printed: each wallet's address.
+A_ADDR=$(fp $A_PORT | jq -r '.chia_address // empty')
+B_ADDR=$(fp $B_PORT | jq -r '.chia_address // empty')
 
 # --- 4. the pages -------------------------------------------------------------
 say "=== 4. The pages: A makes its room private and writes an invite ==="
@@ -250,6 +263,10 @@ fi
 
 # --- 8. stop everything, then what was written --------------------------------
 say "=== 8. Both nodes stop ==="
+# For the review, and never printed: every address each node knows of itself.
+A_ADDRS=$(fp $A_PORT | jq -c '.iroh_direct_addrs // []' 2>/dev/null); A_ADDRS=${A_ADDRS:-[]}
+B_ADDRS=$(fp $B_PORT | jq -c '.iroh_direct_addrs // []' 2>/dev/null); B_ADDRS=${B_ADDRS:-[]}
+say "the nodes know $(echo "$A_ADDRS" | jq length) and $(echo "$B_ADDRS" | jq length) address(es) of their own, which no body on the chain may hold"
 kill "${GUEST_PID:-}" "${HOST_PID:-}" 2>/dev/null
 kill -TERM "$A_DRIVER" "$B_DRIVER" 2>/dev/null
 for _ in $(seq 1 25); do any_alive || break; sleep 1; done
@@ -265,7 +282,21 @@ for side in "A $OUT/a.log $OUT/a" "B $OUT/b.log $OUT/b"; do
   fi
 done
 
-say "=== 9. The lobby dish afterwards (reads only) ==="
+say "=== 9. What the chain shows, read back through full nodes (reads only) ==="
+SINCE=$(grep -oE '^LOOK peak [0-9]+' "$OUT/look-before.log" 2>/dev/null | grep -oE '[0-9]+$' | head -n 1)
+jq -n --argjson since "${SINCE:-0}" --argjson writes "$([ "$WRITES" = yes ] && echo true || echo false)" \
+  --arg a_dir "$OUT/a" --arg b_dir "$OUT/b" --arg a_id "$A_ID" --arg b_id "$B_ID" \
+  --arg a_addr "${A_ADDR:-}" --arg b_addr "${B_ADDR:-}" --argjson a_addrs "$A_ADDRS" --argjson b_addrs "$B_ADDRS" \
+  '{since: $since, writes: $writes, nodes: [
+     {name: "A", dir: $a_dir, node_id: $a_id, address: $a_addr, addrs: $a_addrs},
+     {name: "B", dir: $b_dir, node_id: $b_id, address: $b_addr, addrs: $b_addrs}]}' > "$OUT/facts.json"
+if SSF_REH_REVIEW=1 SSF_REH_FACTS="$OUT/facts.json" probe live_rehearsal_review REVIEW review "$LOOK_MINUTES"; then
+  ok "the review of what the chain shows"
+else
+  bad "the review of what the chain shows"
+fi
+
+say "=== 10. The lobby dish afterwards (reads only) ==="
 if look after "$LOOK_MINUTES"; then :; else bad "the second look at mainnet"; fi
 if [ "$WRITES" = yes ]; then
   say "before: $(dish_coins before)"

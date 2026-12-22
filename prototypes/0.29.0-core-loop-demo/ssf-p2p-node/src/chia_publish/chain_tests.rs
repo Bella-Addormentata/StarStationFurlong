@@ -289,6 +289,9 @@ use crate::chia_resolve::{bundle_ends, child_under_hint, extract_ciphertext, mem
 use chia_protocol::ProtocolMessageTypes;
 use rand::{rngs::StdRng, SeedableRng};
 
+// PROBE BRANCH ONLY, never to merge: the mainnet rehearsal's review.
+mod rehearsal;
+
 const NET: crate::chia_network::ChiaNet = crate::chia_network::ChiaNet::Testnet11;
 
 /// The contact key the presence writes are sealed under.
