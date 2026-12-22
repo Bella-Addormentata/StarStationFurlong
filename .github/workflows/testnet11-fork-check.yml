@@ -1,9 +1,10 @@
 name: "🧪 testnet11 fork check (probe branch, never to merge)"
 
-# Waits until the new lobby dish on Chia's test network testnet11 holds coins,
-# asking two full nodes every 45 seconds from GitHub's machine. It only READS:
-# no wallet, no coin, no write to any chain, no mainnet connection, and it never
-# runs on a player's computer.
+# Looks whether the new lobby dish on Chia's test network testnet11 holds coins,
+# asking two full nodes from GitHub's machine, one look after the other until it
+# does. It only READS: no wallet, no coin, no write to any chain, no mainnet
+# connection, and it never runs on a player's computer. Each look is a job of its
+# own, so its lines can be read while the next one runs.
 #
 # It lives on the branch claude/testnet11-fork-check alone, is not meant to
 # reach main, and adds no host to any build.
@@ -25,10 +26,10 @@ env:
   NODE_DIR: prototypes/0.29.0-core-loop-demo/ssf-p2p-node
 
 jobs:
-  dish:
-    name: Until the new dish holds coins, reads only
+  build:
+    name: Build the look
     runs-on: ubuntu-22.04
-    timeout-minutes: 330
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -37,13 +38,370 @@ jobs:
           workspaces: '${{ env.NODE_DIR }} -> target'
           key: fork-check
       - name: Build
-        run: cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --manifest-path "$NODE_DIR/Cargo.toml"
-      - name: Watch the dish
-        env:
-          SSF_DISH_WATCH: "1"
-          SSF_LIVE_MINUTES: "300"
         run: |
           set -o pipefail
+          cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --message-format=json --manifest-path "$NODE_DIR/Cargo.toml" \
+            | jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable' | tail -1 > path.txt
+          mkdir -p look && cp "$(cat path.txt)" look/look && ls -la look
+      - uses: actions/upload-artifact@v4
+        with:
+          name: look
+          path: look/look
+          retention-days: 2
+
+  look1:
+    name: Look 1, 6 minutes at most
+    needs: build
+    if: ${{ success() }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "6"
+        run: |
+          set -o pipefail
+          chmod +x look
           cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
-          cargo test --locked --features chia-publish --bin ssf-p2p-node --manifest-path "$NODE_DIR/Cargo.toml" live_watch_of_the_new_dish -- --nocapture 2>&1 \
-            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | { grep --line-buffered -vE 'Compiling|warning|^\S+ *(\||=|-->|[0-9]+ \|)' || true; } | cut -c1-520
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look2:
+    name: Look 2, 15 minutes at most
+    needs: look1
+    if: ${{ always() && needs.look1.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look3:
+    name: Look 3, 15 minutes at most
+    needs: look2
+    if: ${{ always() && needs.look2.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look4:
+    name: Look 4, 15 minutes at most
+    needs: look3
+    if: ${{ always() && needs.look3.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look5:
+    name: Look 5, 15 minutes at most
+    needs: look4
+    if: ${{ always() && needs.look4.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look6:
+    name: Look 6, 15 minutes at most
+    needs: look5
+    if: ${{ always() && needs.look5.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look7:
+    name: Look 7, 15 minutes at most
+    needs: look6
+    if: ${{ always() && needs.look6.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look8:
+    name: Look 8, 15 minutes at most
+    needs: look7
+    if: ${{ always() && needs.look7.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look9:
+    name: Look 9, 15 minutes at most
+    needs: look8
+    if: ${{ always() && needs.look8.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look10:
+    name: Look 10, 15 minutes at most
+    needs: look9
+    if: ${{ always() && needs.look9.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look11:
+    name: Look 11, 15 minutes at most
+    needs: look10
+    if: ${{ always() && needs.look10.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look12:
+    name: Look 12, 15 minutes at most
+    needs: look11
+    if: ${{ always() && needs.look11.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look13:
+    name: Look 13, 15 minutes at most
+    needs: look12
+    if: ${{ always() && needs.look12.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look14:
+    name: Look 14, 15 minutes at most
+    needs: look13
+    if: ${{ always() && needs.look13.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look15:
+    name: Look 15, 15 minutes at most
+    needs: look14
+    if: ${{ always() && needs.look14.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look16:
+    name: Look 16, 15 minutes at most
+    needs: look15
+    if: ${{ always() && needs.look15.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520
+
+  look17:
+    name: Look 17, 15 minutes at most
+    needs: look16
+    if: ${{ always() && needs.look16.result == 'failure' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: look
+      - name: Does the new dish hold coins?
+        env:
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "15"
+        run: |
+          set -o pipefail
+          chmod +x look
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 \
+            | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | cut -c1-520

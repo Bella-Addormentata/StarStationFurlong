@@ -4943,7 +4943,7 @@ mod tests {
         let dish = crate::chia_faucet::FaucetParams::lobby(ChiaNet::Testnet11).puzzle_hash();
         let price = crate::chia_faucet::GIFT_MOJOS + crate::chia_faucet::FEE_MOJOS;
         let t0 = Instant::now();
-        let (mut last, mut said, mut filled) = (String::new(), None::<Instant>, false);
+        let (mut last, mut said, mut filled, mut stood) = (String::new(), None::<Instant>, false, None::<u32>);
         while !filled && t0.elapsed() < Duration::from_secs(60 * minutes) {
             let peak = money.peak_height().await;
             // How old the newest transaction block is: a full node takes no write
@@ -4962,12 +4962,13 @@ mod tests {
                 }
                 Err(e) => format!("no answer: {e}"),
             };
-            if word != last || said.is_none_or(|at| at.elapsed() > Duration::from_secs(300)) {
-                println!("DISH {:6.0}s peak {:?}, newest transaction block {age:?} s old; the new dish: {word}", t0.elapsed().as_secs_f32(), peak.as_ref().ok());
-                (last, said) = (word, Some(Instant::now()));
+            let at = peak.ok();
+            if word != last || (at.is_some() && at != stood) || said.is_none_or(|at| at.elapsed() > Duration::from_secs(300)) {
+                println!("DISH {:6.0}s peak {at:?}, newest transaction block {age:?} s old; the new dish: {word}", t0.elapsed().as_secs_f32());
+                (last, said, stood) = (word, Some(Instant::now()), at.or(stood));
             }
             if !filled {
-                tokio::time::sleep(Duration::from_secs(if t0.elapsed() < Duration::from_secs(60) { 5 } else { 45 })).await;
+                tokio::time::sleep(Duration::from_secs(if t0.elapsed() < Duration::from_secs(60) { 5 } else { 30 })).await;
             }
         }
         let _ = std::fs::remove_file(&store);
