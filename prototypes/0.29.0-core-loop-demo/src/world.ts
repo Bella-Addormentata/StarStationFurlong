@@ -71,11 +71,14 @@ import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
 import {
-  buildAnnouncement, isDoorBuild, isLengthBuild, jobIdOf, percentDone,
-  type BuildAnnouncement, type DoorBuild, type LengthBuild, type ModuleBuild,
+  buildAnnouncement, isDoorBuild, isLengthBuild, isTankBuild, jobIdOf, percentDone,
+  type BuildAnnouncement, type DoorBuild, type LengthBuild, type ModuleBuild, type TankBuild,
 } from "./moduleBuild";
-import { doorsHeld, readRoomBuilds } from "./moduleBuildDoc";
-import { ModuleBuildView, moduleSite } from "./moduleBuildView";
+import { doorsHeld, readRoomBuilds, tanksInHand } from "./moduleBuildDoc";
+import { ModuleBuildView, moduleSite, tankSite } from "./moduleBuildView";
+import { readHullTanks } from "./exteriorDoc";
+import { planOf, tankLine, type HullTank } from "./hullTank";
+import { tanksStanding } from "./hullTankJob";
 import { LENGTH_STEPS, LengthView } from "./moduleLengthView";
 import { metresLonger } from "./moduleSize";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
@@ -328,7 +331,7 @@ export interface PeerDressParts {
   phone?: boolean;
 }
 import { buildOctagonHull } from "./octagonHull";
-import { atlasHulls, mountedGroup, ownModule } from "./platedHull";
+import { atlasHulls, mountedGroup, ownModule, tankAlone } from "./platedHull";
 import { ROT_WALL, exteriorItems } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
@@ -366,6 +369,21 @@ import {
   type RoomHalf,
   type XZPoint,
 } from "./isoSurroundings";
+
+/** 🛢️ Fuel tanks outside this module as they are drawn for its room: one that
+ *  is there, or all that the robots have in hand on one job. */
+interface TankDrawing {
+  view: { group: THREE.Group; dispose(): void };
+  /** The same, for a job: its pieces go up one by one. */
+  work: ModuleBuildView | null;
+  job: ModuleBuild<TankBuild> | null;
+  key: string;
+  /** Below 0 until it is first drawn. */
+  opacity: number;
+  /** The floor plans of tanks that all lie along a wall of the room; null
+   *  with one among them over or under it. */
+  byWall: XZPoint[][] | null;
+}
 
 /**
  * A networked peer replica: a full fox rig plus interpolation state (issue #21
@@ -486,6 +504,11 @@ export class World {
   private lengthJob: ModuleBuild<LengthBuild> | null = null;
   private lengthSite: { view: LengthView; key: string; footprint: XZPoint[]; opacity: number; gear: string[]; doors: ReadonlySet<string> } | null = null;
   private lengthKnown: LengthBuild | null = null;
+  /** 🛢️ The fuel tanks outside this module, for the room, which draws no hull:
+   *  each that is there by its side, and those the robots have in hand by
+   *  their job; and the jobs of theirs last known of. */
+  private tanksOutside = new Map<string, TankDrawing>();
+  private tanksKnown = new Map<string, TankBuild>();
   /** What those robots last said, and the builds they last knew of. */
   private buildSaid: BuildAnnouncement | undefined;
   private buildsKnown = new Map<string, ModuleBuild<DoorBuild>>();
@@ -4675,6 +4698,7 @@ export class World {
       this.updateNeighbourShells(deltaTime, zoomLevel, revealing, cam, room);
       this.updateBuildSites(deltaTime, zoomLevel, revealing, cam, room);
       this.updateLengthSite(deltaTime, zoomLevel, revealing, cam, room);
+      this.updateTanks(deltaTime, zoomLevel, cam, room);
       this.surroundLastZoom = zoomLevel;
     }
     this.updateFirstPersonAutoDoors(zoomLevel);
@@ -6687,8 +6711,9 @@ export class World {
   /**
    * 🏗️ The construction robots and what they are at (moduleBuild.ts), twice a
    * second. A robot at work stands inside the door of its module, or at the
-   * end whose cap is off, side by side with its crew, and runs a welding arm
-   * outside; the others wait on their docks. One of them says which step
+   * end whose cap is off, or by the wall with the tanks outside, side by side
+   * with its crew, and runs a welding arm outside; the others wait on their
+   * docks. One of them says which step
    * begins, what has run out, and what is done. Local to this game, like all
    * the robots' walking: main.ts keeps the records.
    */
@@ -6697,8 +6722,9 @@ export class World {
     this.dockingSystem?.syncBuilds();
     for (const [key, bot] of this.robots) {
       const build = builds.find((b) => b.crew.includes(key));
+      const slot = build?.crew.indexOf(key) ?? 0;
       const post = !build ? null : isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
-      bot.setWorkPost(post && this.workPost(post, build!.crew.indexOf(key)));
+      bot.setWorkPost(build && isTankBuild(build) ? this.tankPost(tanksInHand(build.record), slot) : post && this.workPost(post, slot));
     }
     const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
     const speaker = on?.crew[0] ?? robots[0];
@@ -6718,6 +6744,15 @@ export class World {
       }
     }
     this.buildsKnown = this.builds;
+    // 🛢️ The tanks are up once the hull has them, and off once it hasn't.
+    const tanks = new Map(builds.filter(isTankBuild).map(({ record }) => [jobIdOf(record), record]));
+    const there = readHullTanks();
+    for (const [id, { kind, name, roomId, tanks: at }] of this.tanksKnown) {
+      if (tanks.has(id) || roomId !== World.activeRoomId()) continue;
+      if (there.some(({ job }) => job === id)) say(`✅ ${name}: built, and open for fuel.`);
+      else if (kind === "tanksOff" && !at.some((t) => there.some(({ side, job }) => side === t.side && job === t.job))) say(`✅ ${name}: off the hull. What they were built of is in this room.`);
+    }
+    this.tanksKnown = tanks;
     // ↔️ Said until it is heard: a room of a new size has its robots quiet.
     const changed = this.lengthKnown;
     if (this.lengthJob) this.lengthKnown = this.lengthJob.record;
@@ -6745,13 +6780,13 @@ export class World {
       drawn.add(doorId);
       const birth = { wall: pairing.farWall ?? "y-", lateral: pairing.farLateral ?? 0 };
       const at = moduleOnDoor(doorId, pairing, dims);
-      const cupolas = kind === "apart" ? readAtlas()[roomId]?.cupola ?? [] : [];
-      const key = JSON.stringify([roomId, birth, at, cupolas]);
+      const { cupola: cupolas = [], tanks = [] } = (kind === "apart" && readAtlas()[roomId]) || {};
+      const key = JSON.stringify([roomId, birth, at, cupolas, tanks]);
       const old = this.buildSites.get(doorId);
       if (old?.key === key) continue;
       old?.view.dispose();
       const half = moduleHalves(dims);
-      const view = new ModuleBuildView(moduleSite(half, birth, cupolas));
+      const view = new ModuleBuildView(moduleSite(half, birth, cupolas, tanks));
       view.place(at);
       World.noteBaseOpacity(view.group);
       this.platformGroup.add(view.group);
@@ -6772,7 +6807,62 @@ export class World {
     }
     this.lengthJob = room.builds.find(isLengthBuild) ?? null;
     this.refreshLengthSite();
+    this.refreshTanks(room.builds.filter(isTankBuild));
     return room;
+  }
+
+  /** 🛢️ Put up the drawings of the tanks outside this module, or take them
+   *  down. */
+  private refreshTanks(jobs: ReadonlyArray<ModuleBuild<TankBuild>>): void {
+    const half = roomHalfExtents();
+    const profile = computeOctagonProfile(half);
+    const cupolas = roomCupolas().map(({ wall }) => wall);
+    const gone = new Set(this.tanksOutside.keys());
+    const draw = (id: string, tanks: readonly HullTank[], job: ModuleBuild<TankBuild> | null): void => {
+      gone.delete(id);
+      const key = JSON.stringify([half, cupolas, tanks]);
+      const old = this.tanksOutside.get(id);
+      if (old?.key === key) {
+        old.job = job;
+        return;
+      }
+      old?.view.dispose();
+      const work = job && new ModuleBuildView(tankSite(half, cupolas, tanks));
+      work?.place({ x: 0, z: 0, rotY: 0 });
+      const view = work ?? tankAlone(half, cupolas, tanks[0]);
+      World.noteBaseOpacity(view.group);
+      this.platformGroup.add(view.group);
+      const plans = tanks.filter(({ side }) => side.startsWith("wall")).map((tank) => planOf(tankLine(profile, tank), -Infinity, Infinity)!);
+      this.tanksOutside.set(id, {
+        view, work, job, key, opacity: old?.opacity ?? -1,
+        byWall: plans.length === tanks.length ? plans.map(({ x0, x1, z0, z1 }) => boxCorners(x0, x1, z0, z1)) : null,
+      });
+    };
+    for (const tank of tanksStanding()) draw(tank.side, [tank], null);
+    for (const job of jobs) draw(jobIdOf(job.record), tanksInHand(job.record), job);
+    for (const id of gone) {
+      this.tanksOutside.get(id)!.view.dispose();
+      this.tanksOutside.delete(id);
+    }
+  }
+
+  /**
+   * 🛢️ The tanks outside this module, each frame. Out of its windows there are
+   * all of them to be seen; from outside the station those in hand, the rest
+   * being the hull's there (exteriorView.ts). The room view has no hull for
+   * them to be on: in it they show while they are looked at on a door's panel,
+   * and otherwise only behind the room, those along its wall.
+   */
+  private updateTanks(deltaTime: number, zoomLevel: number, cam: CamDir, room: RoomHalf): void {
+    if (this.tanksOutside.size === 0) return;
+    const watched = this.dockingSystem?.tanksWatched() === true;
+    for (const tank of this.tanksOutside.values()) {
+      const { view, work, job, byWall } = tank;
+      const behind = !!byWall && byWall.every((plan) => !blocksRoomView(plan, room, cam));
+      const seen = zoomLevel === 1 || (zoomLevel === 2 ? watched || behind : zoomLevel === 3 && !!job);
+      if (this.isMorphing || (!seen && zoomLevel !== 2)) view.group.visible = false;
+      else if (this.fadeSite(tank, seen ? 1 : 0, deltaTime, zoomLevel) && work && job) this.drawWork(work, job, deltaTime);
+    }
   }
 
   /** ↔️ Put up the drawing of this module's end cap coming off, or take it
@@ -6843,8 +6933,15 @@ export class World {
     const target = zoomLevel === 2
       ? isoModuleTarget({ blocks: blocksRoomView(site.footprint, room, cam), revealing: revealing || watched })
       : 1;
+    return this.fadeSite(site, target, deltaTime, zoomLevel);
+  }
+
+  /** 🏗️ Bring what is drawn outside closer to being as solid as `target`, and
+   *  say if it can be seen. At once in another view, and as it is first drawn. */
+  private fadeSite(site: { view: { group: THREE.Object3D }; opacity: number }, target: number, deltaTime: number, zoomLevel: number): boolean {
+    const { group } = site.view;
     const rate = zoomLevel === 2 && target < site.opacity ? World.ISO_FADE_OUT_RATE : 6;
-    const next = zoomLevel !== this.surroundLastZoom
+    const next = zoomLevel !== this.surroundLastZoom || site.opacity < 0
       ? target
       : site.opacity + (target - site.opacity) * Math.min(1, rate * deltaTime);
     site.opacity = Math.abs(next - target) < 0.005 ? target : next;
@@ -6875,7 +6972,19 @@ export class World {
   /** 🏗️ Robots with nothing to put up wait at their arms, unless there is work
    *  at another place. */
   private idleArms(): number {
-    return [this.lengthJob, ...this.builds.values()].some((b) => b?.state === "working") ? 0 : this.buildRobots;
+    const jobs = [this.lengthJob, ...this.builds.values(), ...[...this.tanksOutside.values()].map(({ job }) => job)];
+    return jobs.some((b) => b?.state === "working") ? 0 : this.buildRobots;
+  }
+
+  /** 🏗️ Draw a job with four steps as far as its robots are, one that takes
+   *  something off the other way round. */
+  private drawWork(view: ModuleBuildView, build: ModuleBuild<DoorBuild | TankBuild>, deltaTime: number): void {
+    const { step, part, whole } = build.progress;
+    const { kind, steps } = build.record;
+    const working = build.state === "working";
+    // The drawing has four steps; a job of a later game may have others.
+    const done = steps.length === 4 ? step + part : whole * 4;
+    view.update(deltaTime, kind === "apart" || kind === "tanksOff" ? 4 - done : done, working ? build.crew.length : this.idleArms(), working);
   }
 
   /** 🏗️ The modules going up or coming down outside, each frame: seen from the
@@ -6883,15 +6992,9 @@ export class World {
   private updateBuildSites(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
     if (this.buildSites.size === 0) return;
     const watched = this.dockingSystem?.openPaneDoor() ?? null;
-    const idle = this.idleArms();
     for (const [doorId, site] of this.buildSites) {
       const build = this.builds.get(doorId);
-      if (!this.showSite(site, watched === doorId, deltaTime, zoomLevel, revealing, cam, room) || !build) continue;
-      const { step, part, whole } = build.progress;
-      const working = build.state === "working";
-      // The drawing has four steps; a build of a later game may have others.
-      const done = build.record.steps.length === 4 ? step + part : whole * 4;
-      site.view.update(deltaTime, build.record.kind === "apart" ? 4 - done : done, working ? build.crew.length : idle, working);
+      if (this.showSite(site, watched === doorId, deltaTime, zoomLevel, revealing, cam, room) && build) this.drawWork(site.view, build, deltaTime);
     }
   }
 
@@ -6911,6 +7014,20 @@ export class World {
     const want = lying ? { x: out, z: 0 } : { x: 0, z: out };
     const faceAngle = lying ? (sign * Math.PI) / 2 : sign > 0 ? 0 : Math.PI;
     return { ...(nearestWalkableCell(want.x, want.z, 3) ?? want), faceAngle };
+  }
+
+  /** 🛢️ Where the `slot`th robot at the tanks outside stands: inside by the
+   *  long wall next to them, turn about where they are on both sides, and a
+   *  little off its middle, where a door often is. For the roof and the
+   *  underside alone, in the middle of the room. */
+  private tankPost(tanks: readonly HullTank[], slot: number): RobotPost {
+    const { narrowAxis, narrowHalf, longHalf } = computeOctagonProfile(roomHalfExtents());
+    const walls = ([-1, 1] as const).filter((sign) => tanks.some(({ side }) => side.endsWith(sign < 0 ? "neg" : "pos")));
+    const way = walls[slot % walls.length] ?? 0;
+    const [out, along] = [way * (narrowHalf - World.PILOT_DOOR_STANDOFF), way && longHalf / 2];
+    const want = narrowAxis === "x" ? { x: out, z: along } : { x: along, z: out };
+    const faceAngle = narrowAxis === "x" ? (way * Math.PI) / 2 : way < 0 ? Math.PI : 0;
+    return this.workPost({ ...(nearestWalkableCell(want.x, want.z, 3) ?? want), faceAngle }, Math.floor(slot / Math.max(1, walls.length)));
   }
 
   /** 🏗️ Where the `slot`th robot of a job stands: the first at `base`, inside

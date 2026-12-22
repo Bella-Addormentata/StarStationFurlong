@@ -74,9 +74,10 @@ import {
 // 🛰️ Hull space: built chains register their swept boxes so exterior mounts
 // can't be placed through a vestibule — and the assembly UI warns the other
 // way when a chain would run through mounted equipment.
-import { setChainBoxProvider, exteriorItemBoxes } from "./hull";
-import { buildOctagonShell } from "./octagonHull";
-import type { Box } from "./furniture";
+import { setChainBoxProvider, setTankCheck, exteriorItemBoxes } from "./hull";
+import { buildOctagonShell, type OctagonShell } from "./octagonHull";
+import { buildPlatedHull, ownModule } from "./platedHull";
+import { FURNITURE, type Box } from "./furniture";
 import {
   armedPreset,
   presetSegments,
@@ -127,8 +128,9 @@ import { dockLockedByMove, roomMovesKnown } from "./stationMove";
 // 🚏 A4: every flight gate here reads the flight the ship is really on — a
 // running ferry route's timetable (never written) while it rules, else the
 // stored record — or a far write lands while the ferry is between stops.
-import { readResolvedFlight, readShipRoute } from "./shipRoute";
-import { routePortTaken, ROUTE_PORT_REFUSAL } from "./routeParts";
+import { readResolvedFlight, readShipRoute, routeRulesFlightNow } from "./shipRoute";
+import { isRouteRunning } from "./pilotRoute";
+import { hullTanksRefusal, routePortTaken, ROUTE_PORT_REFUSAL } from "./routeParts";
 import { berthHeldByMove, berthStillThere, correctReleasePlace, detachLegacyBerthAt, releasePlaceOf } from "./shipArrival";
 import {
   DEFAULT_DIMS,
@@ -139,19 +141,24 @@ import {
   roomCupolas,
   type RoomDims,
 } from "./floorPlanDoc";
-import { narrowAxisFor } from "./hullSection";
+import { computeOctagonProfile, narrowAxisFor, type HullSurface } from "./hullSection";
 import type { CupolaWall } from "./cupola";
 import {
   readAtlas, atlasLayout, dimsBehind, farDoorBack, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
   steppedGateNumberHere, type PlacedModule,
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
-// 🔧 taken apart there again; ↔️ this one they make longer or shorter.
-import { CANCEL_WORDS, atDoor, busyWith, holdText, isDoorBuild, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
+// 🔧 taken apart there again; ↔️ this one they make longer or shorter, and
+// 🛢️ put fuel tanks on its outside.
+import { CANCEL_WORDS, atDoor, atEnd, busyWith, holdText, isDoorBuild, isLengthBuild, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
 import type { DisassemblyCandidate } from "./disassembly";
-import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from "./disassemblyDoc";
+import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined, takenApartFrom } from "./disassemblyDoc";
 import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } from "./moduleLengthDoc";
 import { LENGTH_SECTION_HTML, LengthSection, type LengthPick } from "./moduleLengthSection";
+import { readHullTanks } from "./exteriorDoc";
+import { TANK_GAP, tankLine, thickestOn, viewedFrom } from "./hullTank";
+import { endTankJob, tankInWay, wallHasTank } from "./hullTankJob";
+import { TANK_SECTION_HTML, TankSection, type TankPicks } from "./hullTankSection";
 import { acrossOf, buildSteps, lengthOf, metresLonger, newModuleDims } from "./moduleSize";
 import { onSizePress, paintSize, sizeControl } from "./sizeControl";
 import { poseFootprint, roomViewHeight } from "./isoSurroundings";
@@ -168,8 +175,10 @@ import {
   lengthBuild,
   readRoomBuilds,
   startModuleBuild,
+  tankBuilds,
+  tanksInHand,
 } from "./moduleBuildDoc";
-import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml, lengthText } from "./moduleBuildPanel";
+import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml, lengthText, tanksText } from "./moduleBuildPanel";
 
 /** Advance a scalar toward a target by at most maxStep, landing exactly. */
 function moveToward(current: number, target: number, maxStep: number): number {
@@ -560,11 +569,11 @@ export class DoorDockingPortSystem {
    *  WIDE — placing a module is a neighbourhood decision, so the view pulls
    *  back to show the surrounding modules while the ghost lives (owner ask).
    *  Same save/scale/restore idiom as hull-edit (editMode.enter('hull')),
-   *  with its own wider factor (see framePlacement). The CAMERA
+   *  with its own wider factor (see pullBackTo). The CAMERA
    *  REFERENCE is captured alongside the zoom: a first-person dive swaps the
    *  live camera slot, and a restore that re-read the slot would strand the
    *  ortho camera wide (and a later apply would compound the factor). */
-  /** How far it pulls back, times the room view's own zoom (framePlacement). */
+  /** How far it pulls back, times the room view's own zoom (pullBackTo). */
   private placementZoom = 1;
   private savedFraming: {
     camera: THREE.OrthographicCamera;
@@ -572,7 +581,7 @@ export class DoorDockingPortSystem {
   } | null = null;
   /** 🛑📐 The room's OWN translucent shell, shown while the ghost lives so
    *  the hypothesis can be read against the station's true orientation. */
-  private provisionRoomShell: THREE.Group | null = null;
+  private provisionRoomShell: OctagonShell | null = null;
 
   /** 🔭 Exterior-view hook: un-wide the camera BEFORE the space view
    *  snapshots its own zoom baseline (see setPlacementFramingRelease in
@@ -589,18 +598,30 @@ export class DoorDockingPortSystem {
    *  (it was released before the exterior view snapshotted its baseline). */
   public syncPlacementView(zoomLevel: number): void {
     if (this.provisionRoomShell)
-      this.provisionRoomShell.visible = zoomLevel === 2;
+      this.provisionRoomShell.group.visible = zoomLevel === 2;
     if (zoomLevel === 2 && this.provisionGhost && !this.savedFraming)
       this.applyPlacementFraming();
   }
 
-  /** 🔭 Pull the room view back on a module standing at `at`: to 31 m from top
-   *  to bottom for the standard one, whose far corner stands 22 m out, and
-   *  further for a larger one. */
-  private framePlacement(at: PlacedModule): void {
-    const reach = Math.max(...poseFootprint(at, moduleHalves(at.dims)).map((p) => Math.hypot(p.x, p.z)));
-    this.placementZoom = Math.min(1, roomViewHeight(roomHalfExtents()) / (31 * Math.max(1, reach / 22)));
+  /** 🔭 Pull the room view back until it is `high` metres from top to bottom. */
+  private pullBackTo(high: number): void {
+    this.placementZoom = Math.min(1, roomViewHeight(roomHalfExtents()) / high);
     this.applyPlacementFraming();
+  }
+
+  /** 🔭 How high the view is for a module standing at `at`: 31 m for the
+   *  standard one, whose far corner stands 22 m out, and more for a larger
+   *  one. */
+  private viewOf(at: PlacedModule): number {
+    const reach = Math.max(...poseFootprint(at, moduleHalves(at.dims)).map((p) => Math.hypot(p.x, p.z)));
+    return 31 * Math.max(1, reach / 22);
+  }
+
+  /** 🔭 …and for the outside of this one, with tanks as thick as it takes them
+   *  on any side. */
+  private viewOfOutside(): number {
+    const profile = computeOctagonProfile(roomHalfExtents());
+    return 2 * Math.hypot(Math.max(profile.ridgeY, profile.narrowHalf) + TANK_GAP + thickestOn(profile), profile.longHalf);
   }
 
   private applyPlacementFraming(): void {
@@ -670,13 +691,19 @@ export class DoorDockingPortSystem {
    * a green slab on the chosen wall at the chosen lateral. Uses the SAME pose
    * math the real projection uses, so what you see is what the station gets.
    * Removed when the pane closes or the door pairs (the real module replaces
-   * the hypothesis). ↔️ Another length picked for this module goes before it.
+   * the hypothesis). 🛢️ This module's outside goes before it while the fuel
+   * tanks there are looked at, and ↔️ so does another length picked for it.
    */
   private updateProvisionGhost(doorId: string): void {
     this.removeProvisionGhost();
+    const tanks = this.ownTanks.picked();
+    if (tanks) {
+      this.showHypothesis(this.tankGhosts(tanks), this.viewOfOutside(), this.seeThroughHull());
+      return;
+    }
     const own = this.ownLength.picked();
     if (own) {
-      this.showHypothesis(this.lengthGhost(own), atItsLongest(own));
+      this.showHypothesis(this.lengthGhost(own), this.viewOf(atItsLongest(own)));
       return;
     }
     const state = this.doorState.get(doorId);
@@ -720,7 +747,7 @@ export class DoorDockingPortSystem {
     g.add(slab);
     g.position.set(at.x, 0, at.z);
     g.rotation.y = at.rotY;
-    this.showHypothesis(g, at);
+    this.showHypothesis(g, this.viewOf(at));
   }
 
   /** 🧭 May the local player pick a place for a new module here? While the
@@ -750,37 +777,94 @@ export class DoorDockingPortSystem {
     return group;
   }
 
-  /** Put a hypothesis up: `g`, and the view pulled back on a module at `at`. */
-  private showHypothesis(g: THREE.Group, at: PlacedModule): void {
+  /** 🛢️ The tanks picked for this module's outside: in amber where one is to
+   *  be built, in red round one that is to come off. */
+  private tankGhosts({ up, off }: TankPicks): THREE.Group {
+    const group = new THREE.Group();
+    group.name = "tank-ghosts";
+    const profile = computeOctagonProfile(roomHalfExtents());
+    for (const [tanks, color, over] of [[up, 0xd4a84b, 0], [off, 0xff5252, 0.15]] as const) {
+      for (const tank of tanks) {
+        const { from, to, r } = tankLine(profile, tank);
+        const [a, b] = [from, to].map((p) => new THREE.Vector3(p.x, p.y, p.z));
+        const shape = new THREE.CapsuleGeometry(r + over, a.distanceTo(b), 4, 16);
+        const ghost = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, fog: false }));
+        ghost.add(new THREE.LineSegments(new THREE.EdgesGeometry(shape), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.6, fog: false })));
+        ghost.position.copy(a).lerp(b, 0.5);
+        // A capsule stands along y, the tank lies along the module.
+        ghost.rotation.set(profile.narrowAxis === "x" ? Math.PI / 2 : 0, 0, profile.narrowAxis === "x" ? 0 : Math.PI / 2);
+        group.add(ghost);
+      }
+    }
+    group.traverse((o) => {
+      o.raycast = () => {};
+    });
+    return group;
+  }
+
+  /** 🛢️ The panel is in the middle of the screen, and so is this module: it
+   *  moves to the side while the module's outside is looked at, where there
+   *  is a side to move to. */
+  private stepAside(aside: boolean): void {
+    const pane = document.getElementById("docking-control-pane");
+    if (pane) pane.style.left = aside && window.innerWidth >= 900 ? "214px" : "50%";
+  }
+
+  /** 🛢️ Is the player looking at the fuel tanks outside this module, on a
+   *  door's panel? Then the room view shows them (world.ts). */
+  public tanksWatched(): boolean {
+    return this.ownTanks.picked() !== null && this.openPaneDoor() !== null;
+  }
+
+  /** Put a hypothesis up: `g`, and the view pulled back until it is `high`
+   *  metres from top to bottom. `own` is what the room's own hull is drawn as
+   *  meanwhile. */
+  private showHypothesis(g: THREE.Group, high: number, own = this.faintShell()): void {
     this.roomsGroup.add(g);
     this.provisionGhost = g;
-    // 🛑📐 The room's OWN hull, translucent at the room origin: the iso room
-    // view renders the interior as an open box (the real barrel is hidden),
-    // so without this the station's true orientation is invisible exactly
-    // when the ghost must be read against it (owner report: "the old room
-    // is misaligned with its actual orientation"). Raycast-inert so door and
-    // floor clicks pass straight through it.
-    const { halfX, halfZ } = roomHalfExtents();
-    const own = buildOctagonShell(
-      { halfX, halfZ },
-      { opacity: 0.2, edge: 0xd4a84b },
-      {},
-      roomCupolas().map((cupola) => cupola.wall), // resolved cupolas (none in legacy view)
-    );
     own.group.traverse((o) => {
       o.raycast = () => {};
     });
     this.roomsGroup.add(own.group);
-    this.provisionRoomShell = own.group;
+    this.provisionRoomShell = own;
     // 🔭 Pull the room view back while the hypothesis lives. Rebuilds pass
     // through removeProvisionGhost first (restore → re-apply, same values),
     // both synchronous — no frame renders between, so nothing flickers.
-    this.framePlacement(at);
+    this.pullBackTo(high);
+  }
+
+  /** 🛑📐 The room's OWN hull, translucent at the room origin: the iso room
+   *  view renders the interior as an open box (the real barrel is hidden),
+   *  so without this the station's true orientation is invisible exactly
+   *  when the ghost must be read against it (owner report: "the old room
+   *  is misaligned with its actual orientation"). Raycast-inert, like any
+   *  hypothesis, so door and floor clicks pass straight through it. */
+  private faintShell(): OctagonShell {
+    return buildOctagonShell(
+      roomHalfExtents(),
+      { opacity: 0.2, edge: 0xd4a84b },
+      {},
+      roomCupolas().map((cupola) => cupola.wall), // resolved cupolas (none in legacy view)
+    );
+  }
+
+  /** 🛢️ The hull itself, for the tanks on it, and see-through for those
+   *  behind it. The tanks are World's to draw. */
+  private seeThroughHull(): OctagonShell {
+    const { tanks = [], inHand = [], ...module } = ownModule();
+    const hull = buildPlatedHull({ ...module, inHand: [...tanks, ...inHand] });
+    for (const mesh of hull.group.children as THREE.Mesh[]) {
+      const material = mesh.material as THREE.Material;
+      material.opacity *= 0.55;
+      material.transparent = true;
+    }
+    return hull;
   }
 
   /** 🔭 Rebuild a live placement hypothesis after the room's own shape
-   *  changed (a cupola set or cleared, the module longer or shorter), so its
-   *  translucent room shell shows the current hull. No-op when none is up. */
+   *  changed (a cupola set or cleared, the module longer or shorter), or the
+   *  tanks on it, so its translucent room shell shows the current hull. No-op
+   *  when none is up. */
   refreshProvisionGhost(): void {
     const doorId = this.openPaneDoor();
     if (this.provisionGhost && doorId) this.updateProvisionGhost(doorId);
@@ -791,13 +875,8 @@ export class DoorDockingPortSystem {
     const shell = this.provisionRoomShell;
     if (shell) {
       this.provisionRoomShell = null;
-      this.roomsGroup.remove(shell);
-      shell.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.geometry) m.geometry.dispose();
-        const mat = (m as { material?: THREE.Material }).material;
-        if (mat) mat.dispose();
-      });
+      this.roomsGroup.remove(shell.group);
+      shell.dispose();
     }
     const g = this.provisionGhost;
     if (!g) return;
@@ -817,6 +896,7 @@ export class DoorDockingPortSystem {
     // 🛰️ hull.ts occupancy: exterior-mount validation consults our built
     // chains (latest instance wins — exactly one system is live per room).
     setChainBoxProvider((but) => this.builtChainBoxes(but));
+    setTankCheck(wallHasTank);
   }
 
   /**
@@ -1500,7 +1580,7 @@ export class DoorDockingPortSystem {
              end shows exactly what the station gets. -->
         <div id="docking-provision-place" style="display:flex; align-items:center; gap:6px; margin-bottom:5px; font-size:10px;">
           <span style="color:rgba(212,168,75,0.6);">NEW MODULE DOOR:</span>
-          <button id="docking-place-rotate" type="button" title="Rotate the new module — which of its walls carries the door" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">⟳ WEST</button>
+          <button id="docking-place-rotate" type="button" title="Rotate the new module — which of its walls carries the door" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">⟳ 0°</button>
           <span style="flex:1;"></span>
           <button id="docking-place-left" type="button" title="Shift the door along its wall" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">◀</button>
           <span id="docking-place-lat" style="min-width:44px; text-align:center; color:rgba(212,168,75,0.7); font-size:9px;">CENTRE</span>
@@ -1523,6 +1603,9 @@ export class DoorDockingPortSystem {
 
         <!-- ↔️ This module itself, longer or shorter (moduleLengthSection.ts). -->
         ${LENGTH_SECTION_HTML}
+
+        <!-- 🛢️ …and the fuel tanks on its outside (hullTankSection.ts). -->
+        ${TANK_SECTION_HTML}
 
         <!-- #67 D1/D1b: per-door policy + rights requests — COLLAPSED by
              default (regression fix: this block above the assembly pushed the
@@ -1684,6 +1767,7 @@ export class DoorDockingPortSystem {
       this.renderBuild(doorId);
     });
     this.ownLength.wire(); // ↔️
+    this.ownTanks.wire(); // 🛢️
 
     // Initiate pairings
     if (requestBtn) {
@@ -2922,18 +3006,30 @@ export class DoorDockingPortSystem {
   private readonly ownLength = new LengthSection({
     roomId: () => this.roomNow(),
     doorId: () => this.openPaneDoor(),
-    refusal: () => this.lengthRefusal(),
-    onPick: () => {
-      const doorId = this.openPaneDoor();
-      if (doorId) this.updateProvisionGhost(doorId);
-    },
+    refusal: () => this.moduleRefusal(),
+    onPick: () => this.redrawGhost(),
     repaint: () => this.refreshPolicyUI(),
+  });
+  /** 🛢️ The fuel tanks on its outside, on the same panels. */
+  private readonly ownTanks = new TankSection({
+    roomId: () => this.roomNow(),
+    refusal: (off) => this.tankRefusal(off) ?? takenApartFrom(this.roomNow()),
+    onPick: () => this.redrawGhost(),
+    repaint: () => {
+      const doorId = this.openPaneDoor();
+      if (doorId) this.renderBuild(doorId);
+    },
   });
   /** main.ts forgets a module it minted whose build could not be started. */
   private forgetModuleCallback: ((roomId: string) => void) | null = null;
 
   public onForgetModule(cb: (roomId: string) => void): void {
     this.forgetModuleCallback = cb;
+  }
+
+  private redrawGhost(): void {
+    const doorId = this.openPaneDoor();
+    if (doorId) this.updateProvisionGhost(doorId);
   }
 
   /** The door whose panel is open, or null. */
@@ -2944,8 +3040,8 @@ export class DoorDockingPortSystem {
   }
 
   /** What else stands where a module built at this door would, or null: a
-   *  module of the station, another one this room is building, or what this
-   *  one is getting longer by. */
+   *  module of the station, another one this room is building, what this one
+   *  is getting longer by, or a fuel tank. */
   private buildClash(b: BuildSite): string | null {
     const here = moduleOnDoor(b.doorId, b.pairing, b.dims);
     const joined = moduleOverlapAt(this.roomNow(), here, { joining: b.roomId });
@@ -2956,7 +3052,8 @@ export class DoorDockingPortSystem {
       }
     }
     const own = lengthBuild()?.record;
-    return own?.kind === "longer" && modulesOverlap(here, changedModule(own)) ? "this module, which is being made longer" : null;
+    if (own?.kind === "longer" && modulesOverlap(here, changedModule(own))) return "this module, which is being made longer";
+    return tankInWay(this.roomNow(), here);
   }
 
   /** Why no module can be built at this door over this connection, or null.
@@ -3045,7 +3142,7 @@ export class DoorDockingPortSystem {
   }
 
   /** 🏗️ May this player call a job off? Whoever may build at its door, or
-   *  for the room's own length, change the room. */
+   *  for one on the room's own module, change the room. */
   public mayCancelBuild(job: string): boolean {
     const record = readRoomBuilds().builds.find((b) => jobIdOf(b.record) === job)?.record;
     return !!record && (atDoor(record) ? this.canConstruct(record.doorId) : canEditRoom().ok);
@@ -3104,13 +3201,22 @@ export class DoorDockingPortSystem {
       case "new": return this.joinBuiltModule(job);
       case "apart": return this.takeOffBlocker(job.roomId) ?? endTakingApart(this.roomNow(), job);
       case "longer":
-      case "shorter": return this.lengthRefusal() ?? endLengthJob(this.roomNow(), job);
+      case "shorter": return this.moduleRefusal() ?? endLengthJob(this.roomNow(), job);
+      case "tanks": return this.tankRefusal() ?? endTankJob(this.roomNow(), job);
+      case "tanksOff": return this.tankRefusal(tanksInHand(job).map(({ side }) => side)) ?? endTankJob(this.roomNow(), job);
     }
   }
 
-  /** ↔️ Why this module can't get another length now through this player,
-   *  whatever length that is, or null. */
-  private lengthRefusal(): string | null {
+  /** 🛢️ Why no tank can go up outside now through this player, or come off
+   *  the sides `off`, or null. */
+  private tankRefusal(off: readonly HullSurface[] = []): string | null {
+    return this.moduleRefusal()
+      ?? hullTanksRefusal(FURNITURE, readHullTanks().map(({ side }) => side), off, isRouteRunning(readShipRoute()), routeRulesFlightNow());
+  }
+
+  /** ↔️ Why nothing can be changed on this module itself now through this
+   *  player, whatever it is, or null. */
+  private moduleRefusal(): string | null {
     if (!canEditRoom().ok) return "that takes someone who may change this room";
     if (!pairingAllowedByFlight(readResolvedFlight()).ok) return "this module is in flight";
     return dockLockedByMove([this.roomNow()], Date.now()) ? "the station is moving between planets" : null;
@@ -3191,7 +3297,7 @@ export class DoorDockingPortSystem {
   /** What a door's panel shows of the robots' work: the job there, or else
    *  the one on this module itself. */
   private jobShown(doorId: string): ModuleBuildRecord | undefined {
-    return this.jobAt(doorId) ?? lengthBuild()?.record;
+    return this.jobAt(doorId) ?? lengthBuild()?.record ?? tankBuilds()[0]?.record;
   }
 
   /** 🔧 The module behind this door by name, while it is being taken apart:
@@ -3199,6 +3305,12 @@ export class DoorDockingPortSystem {
   public comingApart(doorId: string): string | null {
     const job = this.jobAt(doorId);
     return job?.kind === "apart" ? job.name : null;
+  }
+
+  /** 🛢️ The end of this module its sides go by, as the players call it. */
+  private sidesSeenFrom(): string {
+    const { halfX, halfZ } = roomHalfExtents();
+    return endName(viewedFrom(narrowAxisFor(halfX, halfZ)));
   }
 
   /** 🏗️ Twice a second (World): a door that robots work at holds no chain
@@ -3221,7 +3333,8 @@ export class DoorDockingPortSystem {
    *  the end cap off that it is in, that is all there is to do there; at a
    *  free door, whoever may build gets START BUILDING, and everyone else mints
    *  a room of their own as ever; at one a module is joined to, the room's
-   *  owner gets TAKE APART. ↔️ This module's own length is on every panel. */
+   *  owner gets TAKE APART. ↔️ This module's own length is on every panel, and
+   *  🛢️ so are the fuel tanks on its outside. */
   private renderBuild(doorId: string): void {
     const show = (id: string, on: boolean, as = "") => {
       const el = document.getElementById(id);
@@ -3244,24 +3357,32 @@ export class DoorDockingPortSystem {
     const module = held ? undefined : this.moduleToTakeApart(doorId);
     const mayBuild = this.canConstruct(doorId);
     const free = !held && readDoor(doorId)?.paired !== true;
+    const placing = mayBuild && free;
+    // A door that comes free with its panel open: nothing was painted yet of
+    // the place and the sizes of a new module there.
+    if (placing && document.getElementById("docking-provision-place")?.style.display === "none") this.paintPlacement?.(doorId);
     for (const id of ["docking-assembly", "docking-address", "docking-provision-template", "docking-request-btn"]) show(id, !held);
-    for (const id of ["docking-provision-place", "docking-provision-size"]) show(id, mayBuild && free, "flex");
-    show("docking-provision-btn", !held && !(mayBuild && free));
-    show("docking-build-start", mayBuild && free);
-    show("docking-build-needs", mayBuild && free, "flex");
+    for (const id of ["docking-provision-place", "docking-provision-size"]) show(id, placing, "flex");
+    show("docking-provision-btn", !held && !placing);
+    show("docking-build-start", placing);
+    show("docking-build-needs", placing, "flex");
     show("docking-build-box", !!build, "flex");
     show("docking-apart-box", !!module, "flex");
     this.ownLength.render(room, canEditRoom().ok && room.builds.every(isDoorBuild), paint);
+    this.ownTanks.render(room, canEditRoom().ok && !room.builds.some(isLengthBuild), paint);
     // 🔭 The view stays pulled back on the module they work on, as it was on
     // the placement ghost.
-    if (held && record) this.framePlacement(atDoor(record) ? moduleOnDoor(record.doorId, record.pairing, record.dims) : atItsLongest(record));
+    this.stepAside(this.tanksWatched());
+    if (this.ownTanks.picked()) this.pullBackTo(this.viewOfOutside());
+    else if (held && record && atDoor(record)) this.pullBackTo(this.viewOf(moduleOnDoor(record.doorId, record.pairing, record.dims)));
+    else if (held && record && atEnd(record)) this.pullBackTo(this.viewOf(atItsLongest(record)));
     else if (!this.provisionGhost) this.restorePlacementFraming();
     if (record && build) {
       const job = jobIdOf(record);
       paint("docking-build-state", buildBoxHtml(build, {
         blocked: this.buildBlocker(job),
         busyWith: busyWith(room.builds),
-        about: atDoor(record) ? undefined : lengthText(record, endName(record.end)),
+        about: atDoor(record) ? undefined : atEnd(record) ? lengthText(record, endName(record.end)) : tanksText(record, this.sidesSeenFrom()),
       }));
       show("docking-build-cancel", this.mayCancelBuild(job));
       const cancel = document.getElementById("docking-build-cancel");
@@ -3272,7 +3393,7 @@ export class DoorDockingPortSystem {
       const start = document.getElementById("docking-apart-start");
       show("docking-apart-start", !module.blocked);
       if (start) start.textContent = this.pressedOnce === module.roomId ? "PRESS AGAIN: IT CAN'T BE PUT BACK AFTERWARDS" : "🔧 TAKE APART";
-    } else if (mayBuild && free) {
+    } else if (placing) {
       paint("docking-build-needs", buildNeedsHtml(room, this.choiceFor(doorId).dims));
       const start = document.getElementById("docking-build-start") as HTMLButtonElement | null;
       if (start) {
@@ -4483,6 +4604,7 @@ export class DoorDockingPortSystem {
     // 🧭 NEW-MODULE placement editor: only meaningful while this berth could
     // still take a new module.
     this.ownLength.drop();
+    this.ownTanks.drop();
     const mayProvision = this.mayPlaceAt(doorId);
     if (mayProvision) this.paintPlacement?.(doorId);
     else this.removeProvisionGhost();

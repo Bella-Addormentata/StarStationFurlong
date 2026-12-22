@@ -136,8 +136,11 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 import { readShipRoute, routeRulesFlightNow } from './shipRoute';
 import { isRouteRunning } from './pilotRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
-import { holdText, type ModuleBuildRecord } from './moduleBuild';
+import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
+import { readHullTanks } from './exteriorDoc';
+import { tankInRun } from './hullTank';
+import { doorRefusedByTanks, sideHasTank, tanksToBe } from './hullTankJob';
 import { keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
@@ -905,7 +908,8 @@ export type DoorPlacementVerdict = { ok: true } | { ok: false; reason: string };
  *  4. 🪟 #80: its doorway (opening + posts) clears every WINDOW on that wall —
  *     the door-side mirror of world.windowClearsDoors (same 0.4 m margin),
  *     which only guards the WINDOW placement path; without this an added or
- *     moved door could slide under an existing window's cut.
+ *     moved door could slide under an existing window's cut;
+ *  5. 🛢️ the long fuel tanks outside leave room for what comes to it.
  * Pure; drives the ADD gate and the S6c move drag's red/green tint. #28 S6b/S6c.
  */
 export function validateDoorPlacement(
@@ -1009,7 +1013,10 @@ export function validateDoorPlacement(
     }
   }
 
-  return { ok: true };
+  // 5. 🛢️ No long fuel tank outside, there or so far out over the wall that no
+  //    module could come to the door.
+  const tank = doorRefusedByTanks(wall, lateral);
+  return tank ? { ok: false, reason: tank } : { ok: true };
 }
 
 // ── 🔭 Cupola end wall (cupola.ts) ──────────────────────────────────────────
@@ -1031,7 +1038,7 @@ export type CupolaVerdict = { ok: true } | { ok: false; reason: string };
  *  3. no side-wall door reaching into the taper;
  *  4. no furniture standing in the corners the cupola cuts off, and no wall
  *     panel hung past where it starts tapering;
- *  5. no hull window reaching into the taper.
+ *  5. no hull window reaching into the taper, and 🛢️ no long fuel tank.
  */
 export function validateCupolaWall(wall: CupolaWall): CupolaVerdict {
   const { halfX, halfZ } = roomHalfExtents();
@@ -1054,6 +1061,9 @@ export function validateCupolaWall(wall: CupolaWall): CupolaVerdict {
   const [lo, hi] = cupolaStripRun(plan, plan.profile.longHalf);
   if ([...readAllWindowLayout().values()].some((rec) => !windowInRun(rec, [lo, hi]))) {
     return { ok: false, reason: `move the window near the ${wall} end first` };
+  }
+  if (tanksToBe().some((tank) => !tankInRun(tank, [lo, hi]))) {
+    return { ok: false, reason: `take off the fuel tank outside that reaches to the ${wall} end first` };
   }
   return { ok: true };
 }
@@ -1126,8 +1136,9 @@ const WALLPAPER_SURFACE_LABEL: Record<WallpaperSurface, string> = {
  * on their centres (|Δalong| < (w+w')/2 AND |Δacross| < (h+h')/2), since windows
  * can now stack on tall strips. `excludeId` skips the window being edited. The
  * run/edge clamps are applied by the caller before this, and octagonHull clamps
- * again when it cuts the hole. Furniture is irrelevant. Pure; drives both the
- * ADD gate and the ghost's red/green.
+ * again when it cuts the hole. Furniture is irrelevant, but 🛢️ a long fuel tank
+ * outside would lie over the glass. Pure; drives both the ADD gate and the
+ * ghost's red/green.
  */
 export function validateWindowPlacement(
   surface: HullSurface,
@@ -1170,7 +1181,7 @@ export function validateWindowPlacement(
       }
     }
   }
-  return { ok: true };
+  return sideHasTank(surface, along, w / 2) ? { ok: false, reason: 'a fuel tank is on the outside there' } : { ok: true };
 }
 
 /** Clear margin between a window cut and a wall-mounted panel (metres) — the
@@ -1194,7 +1205,7 @@ function wallForSideSurface(surface: HullSurface): DoorWall | null {
 }
 
 /** 🏗️ Why a door that the robots' work holds can't be moved. */
-const doorStays = ({ kind }: ModuleBuildRecord): string => `${holdText(kind)} It stays where it is until that is done.`;
+const doorStays = ({ kind }: HoldingBuild): string => `${holdText(kind)} It stays where it is until that is done.`;
 
 // ── Highlight tints ───────────────────────────────────────────────────────────
 
@@ -2720,7 +2731,8 @@ class RoomEditController {
     const going = new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]);
     const kept = keptRoutePartTaken(itemId, FURNITURE, going, routeRuns);
     if (kept) {
-      showHint(kept.others
+      // 🛢️ The long tanks round the hull are others too.
+      showHint(kept.others || (kept.name === 'fuel tank' && readHullTanks().length > 0)
         ? `CAN'T REMOVE — the ship's route is running and keeps this ${kept.name} aboard. Remove another ${kept.name}, or stop the route at the helm first.`
         : `CAN'T REMOVE — the ship's route is running and this is its last ${kept.name}. Stop the route at the helm first.`, 3200);
       return;

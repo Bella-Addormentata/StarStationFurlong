@@ -72,7 +72,8 @@ export interface GoggleHudData {
   periodS: number | null;
   fuel: number;
   capacity: number;
-  tanks: number;
+  /** What each fuel tank holds (shipTanks.ts). */
+  tanks: readonly number[];
   engines: number;
   /** A station's trim against its slot. */
   trim?: { dRadiusKm: number; dPhaseDeg: number } | null;
@@ -470,7 +471,7 @@ export function drawHud(
   ctx.fillText(g.text, fx, fy);
   fy += 16 * u;
   ctx.fillStyle = HUD_RED_MID;
-  ctx.fillText(`TANKS ${d.tanks} · ENGINES ${d.engines}`, fx, fy);
+  ctx.fillText(`TANKS ${d.tanks.length} · ENGINES ${d.engines}`, fx, fy);
   ctx.fillStyle = HUD_RED;
   if (g.low && blinkOn) {
     fy += 20 * u;

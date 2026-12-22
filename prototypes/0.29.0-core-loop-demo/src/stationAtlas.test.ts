@@ -13,6 +13,7 @@ import {
   modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults,
 } from './stationAtlas';
 import type { BundledAtlasEntry } from './stationAtlas';
+import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
 
 /** vitest runs in node here, so the atlas's localStorage needs a shim. */
@@ -792,6 +793,65 @@ describe('🔭 cupola walls travel with the atlas (issue 219)', () => {
     expect(readAtlas()['module-a'].cupola).toEqual(['y+']);
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', cupola: [], doors: [] });
     expect(readAtlas()['module-a'].cupola).toEqual([]);
+  });
+});
+
+describe('🛢️ the fuel tanks outside travel with the atlas (issue 500)', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr', wall: 'y-' as const, lateral: 0 };
+  const tank = (side: HullTank['side'], across = 3): HullTank => ({ side, across, long: 12, along: 0 });
+  /** What the doc's own copy of a module says. */
+  const told = (over: object) => doc.getMap('atlas').set('module-a', {
+    roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + 1000, ...over,
+  });
+  const known = () => readAtlas()['module-a']?.tanks;
+
+  it('harvests, publishes and pulls them, and poses carry them', () => {
+    bind('module-self');
+    const took = { ...tank('ridge'), took: { beam: 4 }, job: 'x' };
+    harvestIntoAtlas({ roomId: 'module-self', name: 'SELF', dims: { cols: 2, rows: 3 }, tanks: [took, tank('floor')], doors: [door] });
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-self') as { tanks?: unknown };
+    // The size and the place alone: what it is built of stays in its room.
+    expect(published.tanks).toEqual([tank('ridge'), tank('floor')]);
+
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('module-self', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+    expect(readAtlas()['module-self'].tanks).toEqual([tank('ridge'), tank('floor')]);
+    expect(atlasPoses(readAtlas(), 'module-self')[0].tanks).toEqual([tank('ridge'), tank('floor')]);
+  });
+
+  it('go by the later word, and by ours where another says nothing', () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', tanks: [tank('ridge')], doors: [door] });
+    told({});
+    bind('module-self');
+    expect(known()).toEqual([tank('ridge')]);
+    told({ tanks: [], updatedAt: Date.now() + 2000 });
+    expect(known()).toEqual([]);
+    // One read before they came off, and passed on late.
+    told({ tanks: [tank('ridge')], doors: { n: { targetRoomId: 'module-nbr' }, m: { targetRoomId: 'module-far' } }, updatedAt: Date.now() - 5000 });
+    expect(known()).toEqual([]);
+    // A harvest that did not read them, and one that did.
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', tanks: [tank('floor')], doors: [door] });
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [door] });
+    expect(known()).toEqual([tank('floor')]);
+  });
+
+  it("are added to an older game's copy that is as new as ours", () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', tanks: [tank('floor')], doors: [door] });
+    told({ updatedAt: readAtlas()['module-a'].lastSeen + 1000 });
+    bind('module-self');
+    expect((doc.getMap('atlas').get('module-a') as { tanks?: unknown }).tanks).toEqual([tank('floor')]);
+  });
+
+  it('are read as far as they make sense: a tank to a side, at a size there is', () => {
+    told({ tanks: [tank('ridge'), tank('ridge', 6), { ...tank('floor'), across: 5 }, { side: 'end' }, null, 'x', { ...tank('roof-pos'), along: 1e9 }] });
+    bind('module-self');
+    expect(known()).toEqual([tank('ridge')]);
+    // A list too long to be one is no copy of a module at all.
+    told({ name: 'B', tanks: Array(9).fill(tank('ridge')), updatedAt: Date.now() + 9000 });
+    expect(readAtlas()['module-a'].name).toBe('A');
   });
 });
 

@@ -7,12 +7,13 @@
  * in the module:
  *
  *   - `fuel.level` — how much fuel is aboard right now (units). Capacity is
- *      derived (tanks × TANK_CAPACITY, never stored); level is doc truth so a
- *      REFUEL on one client moves the gauge on every other, and a DEPART debit
- *      is seen by everyone before the starfield swap. Station keeping's trim
- *      burns draw from the same tanks through a meter over their own records
- *      (setFuelDrawMeter), so a burn never races a REFUEL or DEPART for it,
- *      and each level write settles the burns it has seen (FuelDrawMeter.settle).
+ *      derived (what the tanks hold: shipTanks.ts), never stored; level is
+ *      doc truth so a REFUEL on one client moves the gauge on every other, and
+ *      a DEPART debit is seen by everyone before the starfield swap. Station
+ *      keeping's trim burns draw from the same tanks through a meter over
+ *      their own records (setFuelDrawMeter), so a burn never races a REFUEL or
+ *      DEPART for it, and each level write settles the burns it has seen
+ *      (FuelDrawMeter.settle).
  *   - `flight`     — the state machine (docked / undocking / in-flight /
  *      redocking) that spaceship-conversion-plan.md §1.4 rules is "a record,
  *      not a simulation": passengers travel with the module for free because
@@ -149,8 +150,9 @@ export interface FlightRecord {
   originAt?: string;
 }
 
-/** Serializable fuel record. Capacity is DERIVED (tanks × TANK_CAPACITY) — never
- *  stored — so removing a tank silently caps the effective level on read.
+/** Serializable fuel record. Capacity is DERIVED (what the tanks hold,
+ *  shipTanks.ts) — never stored — so removing a tank silently caps the
+ *  effective level on read.
  *  `meters` holds each draw meter's reading (setFuelDrawMeter) when the level
  *  was written, by the meter's name; a meter it leaves out read 0. `meter` is
  *  those readings added up: all a record from before per-meter readings

@@ -3,7 +3,9 @@
  * how long the module is to be, and what that takes or gives back
  * (moduleLengthDoc.ts has the job). Folded in like the door's policy, for
  * whoever may change the room. While the robots are at it the panel shows
- * their work instead (docking.ts renderBuild).
+ * their work instead (docking.ts renderBuild). Of this section and the one on
+ * the fuel tanks outside only one is unfolded at a time, as their `name` has
+ * it: the room view shows what is picked in it.
  */
 
 import { TILE_SIZE, readRoomDims, type RoomDims } from './floorPlanDoc';
@@ -31,7 +33,7 @@ export interface LengthSectionDeps {
 const LINK = 'border:1px solid rgba(212,168,75,0.3); border-radius:5px; background:rgba(212,168,75,0.10); color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;';
 
 export const LENGTH_SECTION_HTML = `
-        <details id="docking-own" style="display:none; border-top:1px solid rgba(212,168,75,0.14); padding-top:8px;">
+        <details id="docking-own" name="docking-module" style="display:none; border-top:1px solid rgba(212,168,75,0.14); padding-top:8px;">
           <summary style="cursor:pointer; color:rgba(212,168,75,0.6); font-size:10px; letter-spacing:1px; user-select:none;">↔️ THIS MODULE'S LENGTH <span id="docking-own-size" style="letter-spacing:0; color:rgba(212,168,75,0.45);"></span></summary>
           <div style="display:flex; flex-direction:column; gap:7px; margin-top:8px; font-size:9.5px; line-height:1.4; color:rgba(212,168,75,0.7);">
             <div style="display:flex; align-items:center; gap:4px; font-size:10px;">
