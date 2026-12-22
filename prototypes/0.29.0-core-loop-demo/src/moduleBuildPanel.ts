@@ -1,8 +1,8 @@
 /**
  * 🏗️ What the screens say about the work on a module (moduleBuild.ts): a door
  * panel shows the steps of the job under way there, or what a new module of
- * the size picked would take, or another length of this one, and a
- * construction robot's console what its room is at.
+ * the size picked would take, or another length of this one, or fuel tanks on
+ * its outside, and a construction robot's console what its room is at.
  * The markup only: the door panel's buttons and gates are docking.ts's, the
  * console is devices.ts's.
  *
@@ -11,12 +11,13 @@
 
 import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
+import { SIDE_NAMES, listed, tankCount, tankHolds, tankSizeText, type TankSize } from './hullTank';
 import { laborMsFor } from './labor';
 import {
   MATERIALS, billOf, buildStatusText, busyWith, jobTitle, materialList, percentDone, stepName, totalHours,
-  type BuildStepCost, type LengthBuild, type Materials, type ModuleBuild,
+  type BuildStepCost, type LengthBuild, type Materials, type ModuleBuild, type TankBuild,
 } from './moduleBuild';
-import { apartSteps, buildSteps, lengthOf, lengthSteps, moduleBill, ringsBill, sizeText } from './moduleSize';
+import { apartSteps, buildSteps, lengthOf, lengthSteps, moduleBill, ringsBill, sizeText, tankSteps, tanksBill, tanksOffSteps } from './moduleSize';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -119,6 +120,44 @@ export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild,
     ${blocked ? `<div style="color:${SHORT};">That can't be done now: ${esc(blocked)}.</div>` : `
     ${more < 0 ? `<div>${materialList(ringsBill(dims, to))} come back to this room.</div>` : ''}
     ${jobNeedsHtml(room, lengthSteps(dims, to))}`}`;
+}
+
+/** "2,400 units of fuel". */
+export const fuelText = (fuel: number): string => `${fuel.toLocaleString('en-US')} units of fuel`;
+
+const fuelIn = (tanks: readonly TankSize[]): string => fuelText(tanks.reduce((sum, tank) => sum + tankHolds(tank), 0));
+
+/** The sizes of these tanks, each once, with what there is to say of the ones
+ *  that have it. */
+function bySize<T extends TankSize>(tanks: readonly T[], say: (alike: T[], size: string) => string): string {
+  const sizes = [...new Set(tanks.map(tankSizeText))];
+  return sizes.map((size) => say(tanks.filter((t) => tankSizeText(t) === size), size)).join('; ');
+}
+
+/** Which tanks outside a job is on, for one who looks at the end of the module
+ *  the players call `end`. */
+export function tanksText({ tanks }: Pick<TankBuild, 'tanks'>, end: string): string {
+  const which = bySize(tanks, (alike, size) => `${size}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
+  return `${which}, as seen from ${end}. Room for ${fuelIn(tanks)}.`;
+}
+
+const cantBe = (blocked: string): string => `<div style="color:${SHORT};">That can't be done now: ${esc(blocked)}.</div>`;
+
+/** Under FUEL TANKS OUTSIDE: what those picked to be built hold and take, or
+ *  what stands in the way of that. */
+export function tanksUpHtml(room: BuildRoom, tanks: readonly TankSize[], blocked: string | null): string {
+  return `
+    <div><b style="color:#f0c060;">${bySize(tanks, (alike, size) => `${tankCount(alike.length)}, ${size}`)}</b>: room for ${fuelIn(tanks)}.</div>
+    ${blocked ? cantBe(blocked) : jobNeedsHtml(room, tankSteps(tanks))}`;
+}
+
+/** The same of those picked to come off, and what they give back. */
+export function tanksOffHtml(room: BuildRoom, tanks: readonly TankSize[], blocked: string | null): string {
+  return `
+    <div><b style="color:#ff8a80;">${tankCount(tanks.length)} to come off</b>: ${fuelIn(tanks)} less to hold.</div>
+    ${blocked ? cantBe(blocked) : `
+    <div>${materialList(tanksBill(tanks))} come back to this room.</div>
+    ${jobNeedsHtml(room, tanksOffSteps(tanks))}`}`;
 }
 
 const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;

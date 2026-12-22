@@ -6,9 +6,18 @@
  * `{ kind: 'solar' }`. Same discipline as furnitureDoc: rebind per join,
  * owner-gated writes (UI side), shape-checked reads, observers drive the
  * exterior-view rebuild. More kinds (antennas, dishes, radiators) later.
+ *
+ * 🛢️ The same map has the fuel tanks on the hull (issue 500, hullTank.ts), one
+ * key to a side: `tank:<side>`. The construction robots put them there and
+ * take them off (moduleBuildDoc.ts finishModuleBuild).
  */
 
 import * as Y from 'yjs';
+import { placeNow, withMeasure } from './floorPlanDoc';
+import { SURFACES, type HullSurface } from './hullSection';
+import { isHullTank, type HullTank } from './hullTank';
+import { isMaterials, type Materials } from './moduleBuild';
+import { movedWindow } from './roomShift';
 
 export type ExteriorKind = 'solar';
 export const EXTERIOR_SLOTS = ['0', '1', '2', '3'] as const;
@@ -72,4 +81,49 @@ export function writeExteriorSlot(slot: string, record: ExteriorRecord | null): 
     if (record) exteriorMap!.set(slot, record);
     else exteriorMap!.delete(slot);
   });
+}
+
+// ── 🛢️ Fuel tanks ───────────────────────────────────────────────────────────
+
+/** A tank on the hull, and what it was built of. That is out of the room's
+ *  materials for as long as the record is here, and back when it is not
+ *  (moduleBuildDoc.ts counts it so): whatever two players do to a side before
+ *  they hear of each other, the tank that is there in the end is paid for, and
+ *  no other. */
+export interface MountedTank extends HullTank {
+  took: Materials;
+  /** The job that put it there (moduleBuild.ts jobIdOf). */
+  job: string;
+}
+
+const tankKey = (side: HullSurface) => `tank:${side}`;
+const MAX_JOB = 256;
+
+/** Shape guard: a tank as a peer wrote it. */
+function isMountedTank(v: unknown): v is MountedTank {
+  if (!isHullTank(v)) return false;
+  const { took, job } = v as Partial<MountedTank>;
+  return isMaterials(took) && typeof job === 'string' && job.length <= MAX_JOB;
+}
+
+/** The fuel tanks on the module of any room's doc, in the order of its sides. */
+export function tanksIn(doc: Y.Doc): MountedTank[] {
+  const map = doc.getMap('exterior');
+  return SURFACES.flatMap((side) => {
+    const kept = map.get(tankKey(side));
+    return isMountedTank(kept) && kept.side === side ? [placeNow(doc, kept, movedWindow)] : [];
+  });
+}
+
+/** The fuel tanks on this room's module. */
+export function readHullTanks(): MountedTank[] {
+  return docAlive() ? tanksIn(boundDoc!) : [];
+}
+
+export function putTankIn(doc: Y.Doc, tank: MountedTank): void {
+  doc.getMap('exterior').set(tankKey(tank.side), withMeasure(doc, tank));
+}
+
+export function dropTankIn(doc: Y.Doc, side: HullSurface): void {
+  doc.getMap('exterior').delete(tankKey(side));
 }

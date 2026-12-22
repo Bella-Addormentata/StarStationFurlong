@@ -12,141 +12,17 @@
  */
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
+import type { HullTank } from './hullTank';
+import { onBarrel, tankParts } from './hullTankParts';
+import { tankShape } from './hullTankShapes';
 import type { RoomHalf } from './isoSurroundings';
 import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
-import { AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type Barrel, type HullDoor, type PartShape, type Piece } from './moduleHullParts';
-import { buildPicture, haloPicture, onPatch, type PatchName } from './moduleBuildPaint';
-
-// ── Painted geometry ─────────────────────────────────────────────────────────
-
-type Vec = readonly [number, number, number];
-type Range = readonly [number, number];
-const WHOLE: Range = [0, 1];
-
-/** Collects painted quads into one geometry. */
-class Quads {
-  private readonly at: number[] = [];
-  private readonly uv: number[] = [];
-
-  /** Corners in turn from the bottom left, over the `u` by `v` part of the
-   *  patch. */
-  quad(a: Vec, b: Vec, c: Vec, d: Vec, patch: PatchName, u = WHOLE, v = WHOLE): this {
-    const p = onPatch(patch, u[0], v[0]);
-    const q = onPatch(patch, u[1], v[0]);
-    const r = onPatch(patch, u[1], v[1]);
-    const s = onPatch(patch, u[0], v[1]);
-    this.at.push(...a, ...b, ...c, ...a, ...c, ...d);
-    this.uv.push(...p, ...q, ...r, ...p, ...r, ...s);
-    return this;
-  }
-
-  geometry(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.at, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.computeVertexNormals();
-    return g;
-  }
-}
-
-/** A box's patches: its outer face (+y) and the inner one, the two long sides
- *  (±z) and the ends (±x). */
-interface BoxPaint {
-  out: PatchName;
-  in: PatchName;
-  side: PatchName;
-  end: PatchName;
-}
-
-const allOver = (patch: PatchName): BoxPaint => ({ out: patch, in: patch, side: patch, end: patch });
-
-function box(size: Vec, at: Vec, paint: BoxPaint): THREE.BufferGeometry {
-  const p = (x: number, y: number, z: number): Vec => [at[0] + (x * size[0]) / 2, at[1] + (y * size[1]) / 2, at[2] + (z * size[2]) / 2];
-  return new Quads()
-    // The top of the outer face's picture is at −z (moduleBuildParts.ts lays
-    // the hull's pieces that way up).
-    .quad(p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1), paint.out)
-    .quad(p(1, -1, 1), p(-1, -1, 1), p(-1, -1, -1), p(1, -1, -1), paint.in)
-    .quad(p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1), paint.side)
-    .quad(p(1, -1, -1), p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1), paint.side)
-    .quad(p(1, -1, 1), p(1, -1, -1), p(1, 1, -1), p(1, 1, 1), paint.end)
-    .quad(p(-1, -1, -1), p(-1, -1, 1), p(-1, 1, 1), p(-1, 1, -1), paint.end)
-    .geometry();
-}
-
-/** A profile of (radius, height) points turned round the y axis; `patches`
- *  paint its stretches in turn, once to a segment. */
-function turned(profile: readonly Range[], patches: readonly PatchName[], segments: number): THREE.BufferGeometry {
-  const q = new Quads();
-  const at = (s: number, [r, h]: Range): Vec => {
-    const a = (s / segments) * Math.PI * 2;
-    return [Math.cos(a) * r, h, Math.sin(a) * r];
-  };
-  for (let s = 0; s < segments; s++) {
-    for (let k = 0; k + 1 < profile.length; k++) {
-      q.quad(at(s, profile[k]), at(s + 1, profile[k]), at(s + 1, profile[k + 1]), at(s, profile[k + 1]), patches[k % patches.length]);
-    }
-  }
-  return q.geometry();
-}
-
-/** A round bar along `curve`; its patch repeats about every two metres. */
-function tube(curve: THREE.Curve<THREE.Vector3>, radius: number, patch: PatchName, steps = 32, round = 8): THREE.BufferGeometry {
-  const REPEAT = 8;
-  const n = Math.max(1, Math.round(steps / REPEAT)) * REPEAT;
-  const frames = curve.computeFrenetFrames(n, false);
-  const points = curve.getSpacedPoints(n);
-  const at = (i: number, k: number): Vec => {
-    const a = (k / round) * Math.PI * 2;
-    const p = points[i].clone()
-      .addScaledVector(frames.normals[i], Math.cos(a) * radius)
-      .addScaledVector(frames.binormals[i], Math.sin(a) * radius);
-    return [p.x, p.y, p.z];
-  };
-  // The patch runs up one half of the bar and back down the other.
-  const up = (k: number) => 1 - Math.abs(1 - (2 * k) / round);
-  const q = new Quads();
-  for (let i = 0; i < n; i++) {
-    for (let k = 0; k < round; k++) {
-      q.quad(at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1), patch, [(i % REPEAT) / REPEAT, ((i % REPEAT) + 1) / REPEAT], [up(k), up(k + 1)]);
-    }
-  }
-  return q.geometry();
-}
-
-/** Straight stretches through `points` with rounded corners. */
-function bentPath(points: readonly THREE.Vector3[], bend: number): THREE.CurvePath<THREE.Vector3> {
-  const path = new THREE.CurvePath<THREE.Vector3>();
-  let from = points[0].clone();
-  for (let i = 1; i < points.length - 1; i++) {
-    const corner = points[i];
-    const back = from.clone().sub(corner);
-    const on = points[i + 1].clone().sub(corner);
-    const r = Math.min(bend, back.length() * 0.9, on.length() * 0.45);
-    const a = corner.clone().addScaledVector(back.normalize(), r);
-    const b = corner.clone().addScaledVector(on.normalize(), r);
-    path.add(new THREE.LineCurve3(from, a));
-    path.add(new THREE.QuadraticBezierCurve3(a, corner.clone(), b));
-    from = b;
-  }
-  path.add(new THREE.LineCurve3(from, points[points.length - 1].clone()));
-  return path;
-}
-
-/** Several geometries as one. */
-function joined(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const g = mergeGeometries(parts, false);
-  if (!g) return parts[0];
-  for (const p of parts) p.dispose();
-  return g;
-}
-
-function placed(g: THREE.BufferGeometry, x: number, y: number, z: number, turn?: (g: THREE.BufferGeometry) => void): THREE.BufferGeometry {
-  turn?.(g);
-  return g.translate(x, y, z);
-}
+import {
+  AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type Barrel, type HullDoor, type PartShape, type Piece, type TankPart,
+} from './moduleHullParts';
+import { buildPicture, haloPicture, type PatchName } from './moduleBuildPaint';
+import { Quads, WHOLE, allOver, bar, bentPath, box, joined, paintFlat, placed, tube, turned, type Range, type Vec } from './paintedGeometry';
 
 /** The size a piece's place stretches it to. */
 function sizeOf(p: Piece): THREE.Vector3 {
@@ -176,23 +52,17 @@ const RING_PROFILE: readonly Range[] = [
 function lattice(long: number, wide: number): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const h = wide / 2;
-  const bar = (a: Vec, b: Vec, thick: number) => {
-    const from = new THREE.Vector3(...a);
-    const along = new THREE.Vector3(...b).sub(from);
-    const g = box([along.length(), thick, thick], [0, 0, 0], allOver('steel'));
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), along.clone().normalize()));
-    parts.push(placed(g, ...from.addScaledVector(along, 0.5).toArray()));
-  };
+  const strut = (a: Vec, b: Vec, thick: number) => parts.push(bar(a, b, thick, 'steel'));
   const corners: Range[] = [[h, h], [h, -h], [-h, -h], [-h, h]];
   const bays = 4;
   corners.forEach(([y, z], i) => {
     const [y2, z2] = corners[(i + 1) % 4];
-    bar([-long / 2, y, z], [long / 2, y, z], 0.11);
+    strut([-long / 2, y, z], [long / 2, y, z], 0.11);
     for (let k = 0; k < bays; k++) {
       const x0 = -long / 2 + (k * long) / bays;
       const x1 = x0 + long / bays;
-      bar(k % 2 === 0 ? [x0, y, z] : [x0, y2, z2], k % 2 === 0 ? [x1, y2, z2] : [x1, y, z], 0.07);
-      bar([x1 - 0.05, y, z], [x1 - 0.05, y2, z2], 0.09);
+      strut(k % 2 === 0 ? [x0, y, z] : [x0, y2, z2], k % 2 === 0 ? [x1, y2, z2] : [x1, y, z], 0.07);
+      strut([x1 - 0.05, y, z], [x1 - 0.05, y2, z2], 0.09);
     }
   });
   return joined(parts);
@@ -300,6 +170,13 @@ function shapeOf(p: Piece): THREE.BufferGeometry {
         turned(wide(hatch), ['steel', 'dark', 'bolt', 'dark', 'steel'], 20), ...lugs,
       ]);
     }
+    case 'tankSkin':
+    case 'tankEnd':
+    case 'strap':
+    case 'foot':
+    case 'flange':
+    case 'elbow':
+      return tankShape(p.shape, size, look);
     default:
       return UNIT[p.shape]!(look);
   }
@@ -364,14 +241,6 @@ export function buildSteel(): THREE.MeshStandardMaterial {
     map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: map ? 0.42 : 0,
     roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide, fog: false,
   });
-}
-
-/** Give a plain geometry one patch all over. */
-function paintFlat(g: THREE.BufferGeometry, patch: PatchName): THREE.BufferGeometry {
-  const [u, v] = onPatch(patch, 0.5, 0.5);
-  const uv = g.getAttribute('uv');
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
-  return g;
 }
 
 // ── A welding arm ────────────────────────────────────────────────────────────
@@ -520,6 +389,16 @@ interface Drawn {
   done: number;
 }
 
+/** A fuel tank's pieces: as many alike as there are tanks being built. */
+const TANK_PARTS: ReadonlySet<PartShape> = new Set<TankPart>(['tankSkin', 'tankEnd', 'strap', 'foot', 'flange', 'elbow']);
+const isOneOfMany = ({ shape }: Piece): boolean => UNIT[shape] !== undefined || TANK_PARTS.has(shape);
+
+/** Pieces of one kind are instances of one mesh: a unit piece stretched to
+ *  their sizes, or one at the size they all have. */
+function kindOf(p: BuildPart): string {
+  return UNIT[p.shape] ? `${p.shape}${p.look}` : `${p.shape}${p.look} ${sizeOf(p).toArray().map((m) => m.toFixed(3))}`;
+}
+
 export const smooth = (t: number) => t * t * (3 - 2 * t);
 const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -545,6 +424,12 @@ export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly Cu
   return { barrel, turned, parts: modulePieces(barrel, turned ? turnedDoor(birth) : birth) };
 }
 
+/** Fuel tanks on the outside of a module of this half-size. */
+export function tankSite(half: RoomHalf, cupolas: readonly CupolaWall[], tanks: readonly HullTank[]): Site {
+  const { barrel, turned } = barrelIn(half, cupolas);
+  return { barrel, turned, parts: tankParts(barrel, tanks.map((tank) => onBarrel(turned ? 'z' : 'x', tank))) };
+}
+
 export class ModuleBuildView {
   readonly group = new THREE.Group();
   private readonly drawn: Drawn[] = [];
@@ -564,13 +449,17 @@ export class ModuleBuildView {
     this.turn = turned ? Math.PI / 2 : 0;
     // All of it, with the room its bellows and antennas take: what the camera
     // must see to draw any of it.
-    const reach = Math.hypot(barrel.long, Math.max(...barrel.outline.map((p) => Math.hypot(p.a, p.y - AXIS_Y)))) + 3;
-    const whole = new THREE.Sphere(new THREE.Vector3(0, AXIS_Y, 0), reach);
+    const whole = new THREE.Sphere(
+      new THREE.Vector3(0, AXIS_Y, 0),
+      Math.hypot(barrel.long, Math.max(...barrel.outline.map((p) => Math.hypot(p.a, p.y - AXIS_Y)))) + 3,
+    );
+    const at = new THREE.Vector3();
     const kinds = new Map<string, BuildPart[]>();
     for (const part of parts) {
       this.counts[part.step] = (this.counts[part.step] ?? 0) + 1;
-      if (!UNIT[part.shape]) continue;
-      const kind = `${part.shape}${part.look}`;
+      if (!isOneOfMany(part)) continue;
+      whole.radius = Math.max(whole.radius, at.setFromMatrixPosition(part.place).distanceTo(whole.center) + sizeOf(part).length() / 2);
+      const kind = kindOf(part);
       kinds.set(kind, [...(kinds.get(kind) ?? []), part]);
     }
     const meshes = new Map<string, { mesh: THREE.InstancedMesh; next: number }>();
@@ -587,7 +476,7 @@ export class ModuleBuildView {
         this.drawn.push({ part, k, index: 0, done: 0 });
         continue;
       }
-      const kind = meshes.get(`${part.shape}${part.look}`);
+      const kind = meshes.get(kindOf(part));
       if (kind) {
         kind.mesh.setMatrixAt(kind.next, GONE);
         this.drawn.push({ part, k, mesh: kind.mesh, index: kind.next++, done: 0 });
@@ -684,7 +573,7 @@ export class ModuleBuildView {
     if (done > 0) {
       const size = sizeOf(part);
       m.copy(part.place);
-      if (!d.mesh) m.scale(new THREE.Vector3(1 / size.x, 1 / size.y, 1 / size.z));
+      if (!UNIT[part.shape]) m.scale(new THREE.Vector3(1 / size.x, 1 / size.y, 1 / size.z));
       if (inPlace < 1) {
         const at = new THREE.Vector3().setFromMatrixPosition(part.place).addScaledVector(part.from, (1 - inPlace) * 1.8);
         m.scale(new THREE.Vector3().setScalar(Math.min(1, 0.2 + inPlace * 1.6))).setPosition(at);

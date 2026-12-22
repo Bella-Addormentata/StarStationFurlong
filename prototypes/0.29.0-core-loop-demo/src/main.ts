@@ -327,8 +327,9 @@ import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
+import { jobIdOf } from "./moduleBuild";
 import {
-  bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
+  bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tankBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
@@ -421,7 +422,7 @@ import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAs
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
 import { answerSays } from "./helmDocking";
-import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
+import { bindExteriorDoc, readHullTanks, subscribeExterior } from "./exteriorDoc";
 import {
   bindFloorPlan, roomPlanArrived, subscribeFloorPlan, readRoomDims, writeRoomDims, endCupolaWalls, lateralBefore, roomHalfExtents, type RoomDims,
 } from "./floorPlanDoc";
@@ -3595,7 +3596,8 @@ async function joinRoomAtEpoch(
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
     // 🏗️ The modules being built here: World draws them, the rest of the
     // station hears of them, and as one is begun, called off or joined, its
-    // door's gate closes or opens (doorPolicy.ts).
+    // door's gate closes or opens (doorPolicy.ts). 🛢️ A fuel tank in hand is
+    // World's to draw, and until then or after that the hull's.
     let builtAt = "";
     let newsTold = "";
     subscribeModuleBuilds(() => {
@@ -3605,10 +3607,11 @@ async function joinRoomAtEpoch(
         newsTold = news;
         harvestStationAtlas();
       }
-      const doors = [...doorsHeld().keys()].join();
-      if (doors === builtAt) return;
-      builtAt = doors;
+      const held = JSON.stringify([[...doorsHeld().keys()], tankBuilds().map(({ record }) => jobIdOf(record))]);
+      if (held === builtAt) return;
+      builtAt = held;
       world?.dockingSystem?.refreshPolicyUI();
+      world?.dockingSystem?.refreshProvisionGhost();
       refreshExteriorView(); // its frame takes them in
     });
     // 🤝 A holder's node record landed, moved or went: the pass's hints and
@@ -3791,7 +3794,19 @@ async function joinRoomAtEpoch(
     setStationRoomCheck(() => stationRoomCause(activeBootstrap?.roomId ?? "", readPhysicalDoors().values()));
     // 🛰️ #65: solar-panel changes (any client) rebuild an ACTIVE exterior view,
     // and the toolbar's ADD button follows ownership of the current room.
-    subscribeExterior(() => refreshExteriorView());
+    // 🛢️ So does a fuel tank put up on the hull or taken off it, which the
+    // rest of the station hears of as well.
+    let tanksTold = "";
+    subscribeExterior(() => {
+      const tanks = JSON.stringify(readHullTanks());
+      if (tanks !== tanksTold) {
+        tanksTold = tanks;
+        world?.refreshBuilds();
+        world?.dockingSystem?.refreshPolicyUI();
+        harvestStationAtlas();
+      }
+      refreshExteriorView();
+    });
     // 🔭 The space view snapshots camera.zoom on activation — the placement
     // framing must release FIRST or its wide factor pollutes that baseline
     // and compounds on every later placement (see setPlacementFramingRelease).
@@ -6328,7 +6343,7 @@ function harvestStationAtlas(): void {
   const ownerName = typeof ownerEntry?.name === "string" && ownerEntry.name ? ownerEntry.name : undefined;
   const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;
   harvestIntoAtlas({
-    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), builds: buildNewsHere(), doors,
+    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), builds: buildNewsHere(), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

@@ -1,7 +1,8 @@
 /**
  * 🏗️ `moduleBuild` map binding — the modules a room is building or taking
- * apart, its own changes of length, its building materials and its
- * construction robots' labor (moduleBuild.ts has the rules).
+ * apart, its own changes of length, the fuel tanks going up on its outside or
+ * coming off, its building materials and its construction robots' labor
+ * (moduleBuild.ts has the rules).
  *
  * All of it is in the room's own doc, one key per fact, so players writing at
  * once never overwrite each other. A job's id is jobIdOf's:
@@ -14,8 +15,10 @@
  *  - `done:<roomId>`   the same for this room's own length, all its changes in
  *    one account;
  *  - `stock:<player>`  the materials one player ever put in;
- *  - `labor:[roomId, dockId, game]`  one robot's labor on one job, as that
- *    game last settled it (putLabor; labor.ts has the record).
+ *  - `labor:[roomId, dockId, startedAt, game]`  one robot's labor on one job,
+ *    as that game last settled it (putLabor; labor.ts has the record).
+ * What the fuel tanks on the hull took is kept with each of them
+ * (exteriorDoc.ts).
  *
  * Nothing is written while the robots simply work: where a build stands is
  * read from the clock. Writes happen as something changes, and each one first
@@ -31,18 +34,22 @@
 import * as Y from 'yjs';
 import { doorsIn } from './doorLayoutDoc';
 import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
-import { isRoomDims } from './floorPlanDoc';
+import { dropTankIn, putTankIn, tanksIn } from './exteriorDoc';
+import { isRoomDims, placeNow, withMeasure } from './floorPlanDoc';
+import { SURFACES } from './hullSection';
+import { isHullTank } from './hullTank';
 import { getPlayerId } from './identity';
 import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, atDoor, billOf, byAge, eachKind, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, jobIdOf, laborJob,
-  noMaterials, reachOf, readBuild, shareOut, totalHours, type DoorBuild, type LengthBuild, type Materials, type ModuleBuild,
-  type ModuleBuildRecord,
+  MAX_MATERIAL, addMaterialsTo, atDoor, atEnd, billOf, byAge, eachKind, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials, isTankBuild,
+  jobIdOf, laborJob, noMaterials, onHull, reachOf, readBuild, shareOut, totalHours, type DoorBuild, type HoldingBuild, type LengthBuild,
+  type Materials, type ModuleBuild, type ModuleBuildRecord, type TankBuild,
 } from './moduleBuild';
-import { endWallsOf, lengthOf, lengthened } from './moduleSize';
+import { dealtOut, endWallsOf, lengthOf, lengthened } from './moduleSize';
 import { configWorksOn, robotDockPlaced, robotsWorkingOn } from './robotDoc';
+import { movedWindow } from './roomShift';
 
 const MAX_ID = 128;
 const MAX_NAME = 64;
@@ -63,7 +70,7 @@ const doneKey = (roomId: string, nth: number) => `done:${roomId}#${nth}`;
  *  (moduleLengthDoc.ts endLengthJob), so the same player's stays of both: what
  *  has been paid is what the module there is took. */
 const lengthKey = (roomId: string) => `done:${roomId}`;
-/** What every key of a robot's labor on a build begins with. */
+/** What every key of a robot's labor at one module begins with. */
 const laborKeys = (roomId: string, dockId: string) => `labor:${JSON.stringify([roomId, dockId]).slice(0, -1)},`;
 
 let boundDoc: Y.Doc | null = null;
@@ -137,18 +144,18 @@ function added(account: DoneJob, last: DoneJob): DoneJob {
   };
 }
 
-/** Shape guard for a stored job (peer writes); its connection is bounded
- *  like any door's. Null for anything else. */
-function asRecord(key: string, v: unknown): ModuleBuildRecord | null {
+/** Shape guard for a job stored in `doc` (peer writes); its connection is
+ *  bounded like any door's. Null for anything else. */
+function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null {
   if (typeof v !== 'object' || v === null) return null;
-  const b = v as Partial<Omit<DoorBuild, 'kind'>> & Partial<Omit<LengthBuild, 'kind'>> & { kind?: unknown };
+  const b = v as Partial<Omit<DoorBuild, 'kind'> & Omit<LengthBuild, 'kind'> & Omit<TankBuild, 'kind'>> & { kind?: unknown; measure?: unknown };
   const { roomId, name, dims, steps, back, startedAt, waived } = b;
   if (!isStr(roomId, MAX_ID) || typeof name !== 'string' || name.length > MAX_NAME) return null;
   if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt < 0) return null;
   if (!isRoomDims(dims) || !isBuildSteps(steps)) return null;
   if (waived !== undefined && !(typeof waived === 'number' && waived >= 0 && waived <= totalHours(steps))) return null;
   // Taking apart gives materials back, building takes them.
-  if ((b.kind === 'apart' || b.kind === 'shorter') !== isMaterials(back)) return null;
+  if ((b.kind === 'apart' || b.kind === 'shorter' || b.kind === 'tanksOff') !== isMaterials(back)) return null;
   const job = { roomId, name, dims: { cols: dims.cols, rows: dims.rows }, steps, startedAt, ...(back && { back }), ...(waived !== undefined && { waived }) };
   let record: ModuleBuildRecord;
   if (b.kind === 'new' || b.kind === 'apart') {
@@ -162,14 +169,28 @@ function asRecord(key: string, v: unknown): ModuleBuildRecord | null {
     const next = lengthened(dims, rings);
     if (!next || next.cols !== to.cols || next.rows !== to.rows || (rings > 0) !== (b.kind === 'longer')) return null;
     record = { ...job, kind: b.kind, end, to: next };
+  } else if (b.kind === 'tanks' || b.kind === 'tanksOff') {
+    const { tanks, measure } = b;
+    if (!Array.isArray(tanks) || tanks.length === 0 || tanks.length > SURFACES.length || !tanks.every(isHullTank)) return null;
+    if (new Set(tanks.map(({ side }) => side)).size < tanks.length) return null;
+    const kept: TankBuild & { measure: unknown } = {
+      ...job, kind: b.kind, tanks: tanks.map(({ side, across, long, along }) => ({ side, across, long, along })), measure,
+    };
+    record = placeNow<TankBuild>(doc, kept, (r, by) => ({ ...r, tanks: r.tanks.map((t) => movedWindow(t, by)) }));
   } else return null;
   return buildKey(jobIdOf(record)) === key ? record : null;
 }
 
-/** What only one job at a time can have: a door, a module at one, and the
- *  room's own ends. */
+/** Store an open job. The tanks in one have a place along the module. */
+function putJob(map: Y.Map<unknown>, b: ModuleBuildRecord): void {
+  map.set(buildKey(jobIdOf(b)), onHull(b) ? withMeasure(map.doc!, b) : b);
+}
+
+/** What only one job at a time can have: a door, a module at one, the room's
+ *  own ends, and each side of its hull, which its length has to itself. */
 function placesOf(b: ModuleBuildRecord): string[] {
-  return atDoor(b) ? [`door:${b.doorId}`, `module:${b.roomId}`] : ['own'];
+  if (atDoor(b)) return [`door:${b.doorId}`, `module:${b.roomId}`];
+  return onHull(b) ? b.tanks.map(({ side }) => `side:${side}`) : ['own', ...SURFACES.map((side) => `side:${side}`)];
 }
 
 interface BuildIndex {
@@ -207,7 +228,7 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
       break;
     }
     if (key.startsWith('build:')) {
-      const b = asRecord(key, value);
+      const b = asRecord(map.doc!, key, value);
       if (b) found.push(b);
     } else if (key.startsWith('off:')) {
       off.push(key.slice(4));
@@ -221,6 +242,10 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
     } else if (key.startsWith('labor:')) {
       if (isLabor(value) && key.startsWith(laborKeys(value.roomId, value.dockId))) worked.push([key, value]);
     }
+  }
+  for (const { job, took } of tanksIn(map.doc!)) {
+    finished.add(job);
+    used = addMaterialsTo(used, took);
   }
   const builds: ModuleBuildRecord[] = [];
   const dead: ModuleBuildRecord[] = [];
@@ -241,7 +266,7 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
       stale.push(key);
       continue;
     }
-    const id = JSON.stringify([w.roomId, w.dockId]);
+    const id = JSON.stringify([w.roomId, w.dockId, w.startedAt]);
     const known = labor.get(id);
     if (!known || settledAfter(w, known)) labor.set(id, w);
   }
@@ -266,13 +291,11 @@ function settledAfter(a: Labor, b: Labor): boolean {
  *  word is lost and the later one counts. This one stands for all it has
  *  heard of. */
 function putLabor(map: Y.Map<unknown>, w: Labor): void {
-  const mine = `${laborKeys(w.roomId, w.dockId)}${map.doc?.clientID}]`;
-  dropLabor(map, w, mine);
+  const mine = `${laborKeys(w.roomId, w.dockId)}${w.startedAt},${map.doc?.clientID}]`;
+  for (const [key, old] of [...map.entries()]) {
+    if (key !== mine && key.startsWith(laborKeys(w.roomId, w.dockId)) && isLabor(old) && old.startedAt === w.startedAt) map.delete(key);
+  }
   map.set(mine, w);
-}
-
-function dropLabor(map: Y.Map<unknown>, w: Labor, but?: string): void {
-  for (const key of [...map.keys()]) if (key !== but && key.startsWith(laborKeys(w.roomId, w.dockId))) map.delete(key);
 }
 
 /** One build's labor records, by dock. */
@@ -336,6 +359,11 @@ export function lengthBuild(now = Date.now()): ModuleBuild<LengthBuild> | null {
   return readRoomBuilds(now).builds.find(isLengthBuild) ?? null;
 }
 
+/** The jobs on the tanks outside, oldest first. */
+export function tankBuilds(now = Date.now()): Array<ModuleBuild<TankBuild>> {
+  return readRoomBuilds(now).builds.filter(isTankBuild);
+}
+
 function openJobsIn(doc: Y.Doc): readonly ModuleBuildRecord[] {
   const map = (doc as { isDestroyed?: boolean }).isDestroyed ? null : doc.getMap('moduleBuild');
   return map && map.size > 0 ? indexBuilds(map).builds : [];
@@ -351,22 +379,22 @@ export function doorsBuilding(): ReadonlyMap<string, DoorBuild> {
  *  one a module is being built or taken apart at, and all of those in an end
  *  cap that is off. Such a door takes no other connection, stays where it is,
  *  and stays on its wall. */
-export function doorsHeldIn(doc: Y.Doc): ReadonlyMap<string, ModuleBuildRecord> {
-  const held = new Map<string, ModuleBuildRecord>();
+export function doorsHeldIn(doc: Y.Doc): ReadonlyMap<string, HoldingBuild> {
+  const held = new Map<string, HoldingBuild>();
   for (const b of openJobsIn(doc)) {
     if (atDoor(b)) held.set(b.doorId, b);
-    else for (const { doorId, wall } of doorsIn(doc) ?? []) if (wall === b.end) held.set(doorId, b);
+    else if (atEnd(b)) for (const { doorId, wall } of doorsIn(doc) ?? []) if (wall === b.end) held.set(doorId, b);
   }
   return held;
 }
 
 /** doorsHeldIn on the bound room. */
-export function doorsHeld(): ReadonlyMap<string, ModuleBuildRecord> {
+export function doorsHeld(): ReadonlyMap<string, HoldingBuild> {
   return docAlive() ? doorsHeldIn(boundDoc!) : new Map();
 }
 
 /** The job that holds this door of the bound room, if one does. */
-export function doorHeldBy(doorId: string): ModuleBuildRecord | undefined {
+export function doorHeldBy(doorId: string): HoldingBuild | undefined {
   return doorsHeld().get(doorId);
 }
 
@@ -544,18 +572,28 @@ export function addMaterials(more: Materials, now = Date.now()): void {
 }
 
 /** A job to be started: its record, but for when. */
-export type NewBuild = Omit<DoorBuild, 'startedAt' | 'waived'> | Omit<LengthBuild, 'startedAt' | 'waived'>;
+export type NewBuild = Omit<DoorBuild, 'startedAt' | 'waived'> | Omit<LengthBuild, 'startedAt' | 'waived'> | Omit<TankBuild, 'startedAt' | 'waived'>;
+
+/** Why a job can't have what this one has. */
+function heldText(by: ModuleBuildRecord): string {
+  if (atEnd(by)) return 'an end cap is off already';
+  if (onHull(by)) return 'the robots have work to do on the fuel tanks outside first';
+  return `a module is already being ${by.kind === 'new' ? 'built' : 'taken apart'} at this door`;
+}
 
 /** Start a job. Why it can't be, or null once it is under way. */
 export function startModuleBuild(build: NewBuild, now = Date.now()): string | null {
   let refusal: string | null = null;
   change(now, (map, index) => {
-    const record = { ...build, name: build.name.slice(0, MAX_NAME), startedAt: now };
+    // When it began is part of a job's id (jobIdOf).
+    let startedAt = now;
+    while (index.builds.some((b) => b.startedAt === startedAt)) startedAt++;
+    const record = { ...build, name: build.name.slice(0, MAX_NAME), startedAt };
     const places = placesOf(record);
     const other = index.builds.find((b) => placesOf(b).some((p) => places.includes(p)));
     if (index.partial) refusal = "this room's building records can't all be read; it has too many";
-    else if (other) refusal = !atDoor(other) ? 'an end cap is off already' : `a module is already being ${other.kind === 'new' ? 'built' : 'taken apart'} at this door`;
-    else map.set(buildKey(jobIdOf(record)), record);
+    else if (other) refusal = heldText(other);
+    else putJob(map, record);
   });
   return refusal;
 }
@@ -583,7 +621,13 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
     const b = index.builds.find((x) => jobIdOf(x) === job);
     if (!b) return;
     const done: DoneJob = { job, used: billOf(b.steps), back: back ?? b.back ?? noMaterials() };
-    if (atDoor(b)) {
+    if (onHull(b)) {
+      const took = dealtOut(done.used, b.tanks.length);
+      b.tanks.forEach((tank, i) => {
+        if (b.kind === 'tanks') putTankIn(map.doc!, { ...tank, took: took[i], job });
+        else dropTankIn(map.doc!, tank.side);
+      });
+    } else if (atDoor(b)) {
       let nth = 0;
       while (map.has(doneKey(b.roomId, nth))) nth++;
       map.set(doneKey(b.roomId, nth), done);
@@ -608,7 +652,7 @@ export function skipBuildStep(job?: string, now = Date.now()): boolean {
     if (!b) return;
     const total = totalHours(b.steps);
     const left = totalHours(b.steps.slice(0, step + 1)) - open.hours;
-    map.set(buildKey(jobIdOf(b)), { ...b, waived: Math.min(total, (b.waived ?? 0) + Math.max(0, left)) });
+    putJob(map, { ...b, waived: Math.min(total, (b.waived ?? 0) + Math.max(0, left)) });
   });
   return true;
 }

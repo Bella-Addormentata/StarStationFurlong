@@ -136,7 +136,7 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 import { readShipRoute, routeRulesFlightNow } from './shipRoute';
 import { isRouteRunning } from './pilotRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
-import { holdText, type ModuleBuildRecord } from './moduleBuild';
+import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
 import { keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
 import type { World } from './world';
@@ -1010,7 +1010,7 @@ function wallForSideSurface(surface: HullSurface): DoorWall | null {
 }
 
 /** 🏗️ Why a door that the robots' work holds can't be moved. */
-const doorStays = ({ kind }: ModuleBuildRecord): string => `${holdText(kind)} It stays where it is until that is done.`;
+const doorStays = ({ kind }: HoldingBuild): string => `${holdText(kind)} It stays where it is until that is done.`;
 
 // ── Highlight tints ───────────────────────────────────────────────────────────
 

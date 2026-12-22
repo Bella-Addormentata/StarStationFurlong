@@ -1,6 +1,6 @@
 /**
- * 📐 A module's size, and what it takes to build it, take it apart, or make it
- * longer or shorter.
+ * 📐 A module's size, and what it takes to build it, take it apart, make it
+ * longer or shorter, or put fuel tanks on its outside.
  *
  * Dorkmo's ask (2026-12-22): the size is picked as a build starts and then
  * "somewhat baked in like a cake". The octagon's diameter is permanent; only
@@ -17,6 +17,7 @@
 import { cupolaEndWalls } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
 import { DEFAULT_DIMS, ROOM_TILE_MAX, ROOM_TILE_MIN, TILE_SIZE, type RoomDims } from './floorPlanDoc';
+import { slims, strapsOn, type TankSize } from './hullTank';
 import { addMaterialsTo, eachKind, noMaterials, type BuildStepCost, type Materials } from './moduleBuild';
 
 /** The octagon stands across the narrower side: its diameter in tiles… */
@@ -120,4 +121,45 @@ export function moduleBill(d: RoomDims = DEFAULT_DIMS): Materials {
 /** What is left over when it is made shorter. */
 export function ringsBill(from: RoomDims, to: RoomDims): Materials {
   return billOf(times(ringOf(acrossOf(from)), Math.abs(lengthOf(to) - lengthOf(from))));
+}
+
+// ── Fuel tanks on its outside (hullTank.ts) ──────────────────────────────────
+
+/** What a hull plate and an insulation blanket cover of a tank, in square
+ *  metres: about as much as they do of a module. */
+const PLATE_COVERS = 20;
+const BLANKET_COVERS = 55;
+
+/** One tank: its brackets, its shell, its foil and straps, and its pipes. */
+function tankOf(size: TankSize): BuildStepCost[] {
+  const skin = Math.PI * size.across * (size.long + size.across * 0.6);
+  const beam = strapsOn(size) * slims(size);
+  const plate = Math.max(1, Math.round(skin / PLATE_COVERS));
+  const insulation = Math.max(1, Math.round(skin / BLANKET_COVERS));
+  const copper = 2 * Math.ceil(slims(size) / 2);
+  return [cost(beam * 0.25, { beam }), cost(plate * 0.5, { plate }), cost(insulation, { insulation }), cost(copper * 0.5, { copper })];
+}
+
+/** The four steps of building tanks: the brackets of them all, then all their
+ *  shells, and so on. */
+export function tankSteps(sizes: readonly TankSize[]): BuildStepCost[] {
+  return sizes.map(tankOf).reduce((sum, one) => sum.map((s, i) => ({
+    hours: s.hours + one[i].hours, needs: addMaterialsTo(s.needs, one[i].needs),
+  })));
+}
+
+/** Taking them off again. */
+export function tanksOffSteps(sizes: readonly TankSize[]): BuildStepCost[] {
+  return undone(tankSteps(sizes));
+}
+
+/** All that these tanks are built of. */
+export function tanksBill(sizes: readonly TankSize[]): Materials {
+  return billOf(sizes.flatMap(tankOf));
+}
+
+/** What went into each of `n` tanks that took `all` between them: as much into
+ *  one as into the next, and nothing left over. */
+export function dealtOut(all: Materials, n: number): Materials[] {
+  return Array.from({ length: n }, (_, i) => eachKind((k) => Math.floor(all[k] / n) + (i < all[k] % n ? 1 : 0)));
 }

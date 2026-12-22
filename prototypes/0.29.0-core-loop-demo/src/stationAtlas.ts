@@ -39,6 +39,8 @@ import { isDockChain, projectionPoseForDoor, projectionPoseFromWall } from './ad
 import { halfAlongWall, moduleHalves } from './doorMatch';
 import { poseFootprint } from './isoSurroundings';
 import { CUPOLA_WALLS, type CupolaWall } from './cupola';
+import { SURFACES } from './hullSection';
+import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
 import { seedWithoutCards } from './network/roomCap';
 
@@ -92,6 +94,10 @@ export interface AtlasEntry {
    *  known to have none; absent: not known (an older client's gossip, or a
    *  room never harvested), drawn plain. */
   cupola?: CupolaWall[];
+  /** 🛢️ The fuel tanks on its outside (exteriorDoc.ts), for every view of the
+   *  station, and for what they are in the way of. Empty: none; absent: not
+   *  known. */
+  tanks?: HullTank[];
   /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
    *  BUILD app elsewhere on the station. Empty: none; absent: not known. */
   builds?: BuildNews[];
@@ -571,6 +577,8 @@ export function harvestIntoAtlas(entry: {
   dims?: { cols: number; rows: number };
   /** 🔭 The room's cupola end walls; absent when unread (what we knew stands). */
   cupola?: readonly CupolaWall[];
+  /** 🛢️ The fuel tanks on its outside; absent when unread, likewise. */
+  tanks?: readonly HullTank[];
   /** 🏗️ The modules being built here; absent when unread, likewise. */
   builds?: readonly BuildNews[];
   doors: Array<{
@@ -650,6 +658,7 @@ export function harvestIntoAtlas(entry: {
     seed: entry.seed ?? prior?.seed,
     dims: entry.dims ?? prior?.dims,
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
+    ...tanksSpread(entry.tanks ?? prior?.tanks),
     ...buildsSpread(entry.builds ?? prior?.builds),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
@@ -869,6 +878,7 @@ export function seedAtlasDefaults(bundle: BundledAtlasEntry[]): number {
       seed: prior?.seed || b.seed,
       dims: prior?.dims ?? b.dims,
       ...cupolaSpread(prior?.cupola),
+      ...tanksSpread(prior?.tanks),
       doors,
       lastSeen: prior?.lastSeen ?? 0,
       // Deliberately no localSeenAt: bundled knowledge is second-hand.
@@ -1451,6 +1461,8 @@ export interface AtlasPose {
   dims?: { cols: number; rows: number };
   /** 🔭 Its cupola end walls, when known (AtlasEntry.cupola). */
   cupola?: CupolaWall[];
+  /** 🛢️ The fuel tanks on its outside, when known. */
+  tanks?: HullTank[];
   x: number;
   z: number;
   rotY: number;
@@ -1620,6 +1632,7 @@ export function atlasPoses(
     seed: root.seed,
     dims: root.dims,
     ...cupolaSpread(root.cupola),
+    ...tanksSpread(root.tanks),
     x: 0, z: 0, rotY: 0, hops: 0,
   });
   const berths = opts.berths;
@@ -1647,6 +1660,7 @@ export function atlasPoses(
           seed: target?.seed ?? door.targetSeed,
           dims: dimsBehind(atlas, door),
           ...cupolaSpread(target?.cupola),
+          ...tanksSpread(target?.tanks),
           x: wx,
           z: wz,
           rotY: from.rotY + local.rotY,
@@ -1673,6 +1687,7 @@ export function atlasPoses(
           seed: other.seed,
           dims: other.dims,
           ...cupolaSpread(other.cupola),
+          ...tanksSpread(other.tanks),
           x: from.x - (l.x * cos + l.z * sin),
           z: from.z - (-l.x * sin + l.z * cos),
           rotY,
@@ -1817,6 +1832,8 @@ interface SharedAtlasEntry {
    *  the module's outside. Sent whenever known, empty included, so a newer
    *  copy can say a cupola came off. */
   cupola?: CupolaWall[];
+  /** 🛢️ The fuel tanks on its outside (AtlasEntry.tanks). Public likewise. */
+  tanks?: HullTank[];
   /** 🏗️ The modules being built at its doors (AtlasEntry.builds). */
   builds?: BuildNews[];
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
@@ -1886,6 +1903,8 @@ function isSharedAtlasEntry(value: unknown): value is SharedAtlasEntry {
     && (e.dims === undefined || isRoomDims(e.dims))
     // 🔭 Cupola walls feed the renderers too: a short list of wall names.
     && (e.cupola === undefined || isPlainCupola(e.cupola))
+    // 🛢️ …and so do fuel tanks: cleanTanks reads the items of a short list.
+    && (e.tanks === undefined || (Array.isArray(e.tanks) && e.tanks.length <= SURFACES.length))
     // 🏗️ A short list; cleanNews reads its items.
     && (e.builds === undefined || (Array.isArray(e.builds) && e.builds.length <= MAX_DOORS_PER_ENTRY))
     // ⚓🚦 Gates ride as plain door-keyed maps, bounded like `doors`, so an
@@ -1944,6 +1963,12 @@ function cleanCupola(walls: readonly CupolaWall[]): CupolaWall[] {
 /** `{ cupola }` when the cupola walls are known (empty included), else nothing. */
 function cupolaSpread(cupola: readonly CupolaWall[] | undefined): { cupola?: CupolaWall[] } {
   return cupola !== undefined ? { cupola: [...cupola] } : {};
+}
+
+/** `{ tanks }` when the fuel tanks outside are known (none included), as far
+ *  as they make sense; else nothing. */
+function tanksSpread(tanks: readonly HullTank[] | undefined): { tanks?: HullTank[] } {
+  return tanks !== undefined ? { tanks: cleanTanks(tanks) } : {};
 }
 
 /** `{ builds }` when what is being built there is known (nothing included),
@@ -2080,6 +2105,11 @@ function pullSharedAtlas(): void {
         prior.cupola = cleanCupola(value.cupola);
         changed = true;
       }
+      // 🛢️ …and the fuel tanks on it.
+      if (prior.tanks === undefined && value.tanks !== undefined && prior.dismantledAt === undefined) {
+        prior.tanks = cleanTanks(value.tanks);
+        changed = true;
+      }
       continue;
     }
     const doors: Record<string, AtlasDoor> = {};
@@ -2142,6 +2172,11 @@ function pullSharedAtlas(): void {
     const listed = docGates && value.gates !== undefined && isPlainGates(value.gates)
       ? cleanGates(value.gates)
       : undefined;
+    // 🏗️ …and of what is being built, and of the fuel tanks outside, the later
+    // word stands likewise: an older copy its doors let in here brings no
+    // ended build back, and no tank that was taken off.
+    const later = <T>(theirs: T | undefined, ours: T | undefined): T | undefined =>
+      (docIsLater(prior, value.updatedAt) ? theirs ?? ours : ours ?? theirs);
     const gatesUnknown = !listed && ((docGates && value.gatesUnknown === true) || prior?.gatesUnknown === true);
     atlas[rid] = {
       roomId: rid,
@@ -2150,10 +2185,8 @@ function pullSharedAtlas(): void {
       dims: value.dims ?? prior?.dims,
       // 🔭 Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
-      // 🏗️ …and of what is being built, the later word stands, as with gates:
-      // an older copy its doors let in here brings no ended build back.
       ...(value.dismantledAt === undefined
-        ? buildsSpread(docIsLater(prior, value.updatedAt) ? value.builds ?? prior?.builds : prior?.builds ?? value.builds)
+        ? { ...tanksSpread(later(value.tanks, prior?.tanks)), ...buildsSpread(later(value.builds, prior?.builds)) }
         : {}),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
@@ -2282,11 +2315,14 @@ export function pushAtlasToDoc(): void {
         const owned = known.dismantledAt === undefined && owner !== undefined && !sameOwner(owner, docOwner);
         // 🔭 …and so do cupola walls we know and that copy lacks.
         const domed = known.dismantledAt === undefined && known.cupola === undefined && entry.cupola !== undefined;
-        if (flagged || owned || domed) {
+        // 🛢️ …and the fuel tanks.
+        const tanked = known.dismantledAt === undefined && known.tanks === undefined && entry.tanks !== undefined;
+        if (flagged || owned || domed || tanked) {
           sharedMap!.set(entry.roomId, {
             ...(flagged ?? known),
             ...(owned ? { owner } : {}),
             ...(domed ? cupolaSpread(entry.cupola) : {}),
+            ...(tanked ? tanksSpread(entry.tanks) : {}),
             updatedAt: Math.min(known.updatedAt + 1, Date.now() + MAX_GOSSIP_SKEW_MS),
           });
         }
@@ -2328,8 +2364,10 @@ export function pushAtlasToDoc(): void {
         ...(!onlyGates && entry.dims ? { dims: entry.dims } : {}),
         // 🔭 Cupolas travel with the size, so every atlas map draws them.
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
-        // 🏗️ What is being built there, for the station's other computers: the
-        // doc's own word of it where that is as new as ours.
+        // 🛢️🏗️ The fuel tanks outside, and what is being built there, for the
+        // station's other computers: the doc's own word of them where that is
+        // as new as ours.
+        ...tanksSpread(!isOwn && knownAsNew ? known!.tanks ?? entry.tanks : entry.tanks),
         ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.

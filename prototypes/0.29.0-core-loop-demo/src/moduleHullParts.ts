@@ -16,11 +16,17 @@ import * as THREE from 'three';
 import type { DoorWall } from './doorLayoutDoc';
 import { DEFAULT_WALL_HEIGHT, computeOctagonProfile, type SectionPoint } from './hullSection';
 
+/** The skin of a tank in lengths, its two ends, the straps round it, their feet
+ *  on the hull, and at each end the flange and the pipe into the hull. */
+export type TankPart = 'tankSkin' | 'tankEnd' | 'strap' | 'foot' | 'flange' | 'elbow';
+
 export type PartShape =
   // Many alike, drawn as instances of one box.
   | 'beam' | 'grate' | 'blanket' | 'plate'
   // One by one.
   | 'pipe' | 'port' | 'truss' | 'ring' | 'cap' | 'cable' | 'conduit' | 'porthole' | 'panel' | 'antenna' | 'sidedoor' | 'bellows' | 'window'
+  // A fuel tank's (hullTankShapes.ts).
+  | TankPart
   // Nothing by itself: where an end cap is cut off or welded on.
   | 'seam';
 
@@ -117,7 +123,7 @@ export function lay(at: THREE.Vector3, x: THREE.Vector3, y: THREE.Vector3, size:
 
 /** Which way along the hull a piece facing `out` lies, so that its picture is
  *  the right way up on either side of the module. */
-const lengthwise = (out: THREE.Vector3) => (out.x > 0.1 ? V(0, 0, -1) : Z);
+export const lengthwise = (out: THREE.Vector3) => (out.x > 0.1 ? V(0, 0, -1) : Z);
 
 /** A flat piece welded round its edge. Its size is along the hull, its
  *  thickness, and across. */
