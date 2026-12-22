@@ -2,8 +2,8 @@
  * 🏗️ START BUILDING at a door (docking.ts startBuild): the node mints the new
  * module over an await, and the door may be another player's, elsewhere or
  * gone by the answer. Then nothing is started: the connection's parts come
- * back, and the module is forgotten. So they do when the build is off later,
- * for the player who started it and no other.
+ * back, and the module is forgotten. The parts come back as well when the
+ * build is off later, to the player who started it and no other.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,8 +34,8 @@ import { defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
 import { standardSteps } from './moduleBuild';
-import { dropMint, keepMint } from './mintedModules';
-import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild, tendModuleBuilds } from './moduleBuildDoc';
+import { dropMint, keepMint, keptMint } from './mintedModules';
+import { bindModuleBuildDoc, finishModuleBuild, readRoomBuilds, startModuleBuild, tendModuleBuilds } from './moduleBuildDoc';
 import { bindShipDoc, defaultFlight, writeFlightRecord } from './shipDoc';
 import { partsCount } from './stationParts';
 
@@ -124,8 +124,7 @@ describe('START BUILDING at a door', () => {
   it('has the parts back once it is called off', async () => {
     await press();
     docking.cancelBuild('module-a');
-    expect(readRoomBuilds().builds).toEqual([]);
-    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+    expect([readRoomBuilds().builds, partsCount('flex')]).toEqual([[], 1]);
     docking.settleCalledOff();
     expect(partsCount('flex')).toBe(1);
   });
@@ -141,14 +140,14 @@ describe('START BUILDING at a door', () => {
     game.store.delete('ssf-minted-modules');
     bindModuleBuildDoc(theirs);
     docking.cancelBuild('module-a');
-    expect([readRoomBuilds().builds, partsCount('flex'), forgotten]).toEqual([[], 0, []]);
+    expect([readRoomBuilds().builds, partsCount('flex')]).toEqual([[], 0]);
     game.store.set('ssf-minted-modules', kept);
     bindModuleBuildDoc(doc);
     docking.cancelBuild('module-a');
-    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+    expect(partsCount('flex')).toBe(1);
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(theirs));
     docking.settleCalledOff();
-    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+    expect([partsCount('flex'), doc.getMap('moduleBuild').has('off:module-a')]).toEqual([1, false]);
   });
 
   it('gives them back when another player began at the door first', async () => {
@@ -160,6 +159,21 @@ describe('START BUILDING at a door', () => {
     tendModuleBuilds();
     docking.settleCalledOff();
     expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino']);
-    expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+    expect(partsCount('flex')).toBe(1);
+  });
+
+  it('leaves the module theirs to furnish when another game finished it before it heard of the CANCEL', async () => {
+    await press();
+    const doc = game.doc!;
+    const theirs = new Y.Doc();
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(doc));
+    bindModuleBuildDoc(theirs);
+    finishModuleBuild('module-a');
+    bindModuleBuildDoc(doc);
+    docking.cancelBuild('module-a');
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(theirs));
+    docking.settleCalledOff();
+    expect(doc.getMap('moduleBuild').has('used:module-a')).toBe(true);
+    expect([keptMint('module-a'), partsCount('flex')]).toEqual([{ templateId: 'grand-lobby', birthWall: expect.any(String) }, 1]);
   });
 });

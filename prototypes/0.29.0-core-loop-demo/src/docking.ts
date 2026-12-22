@@ -141,7 +141,7 @@ import {
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots.
 import { busyWith, standardSteps, type ModuleBuildRecord } from "./moduleBuild";
-import { keptMint } from "./mintedModules";
+import { keepMint, keptMint } from "./mintedModules";
 import {
   buildSettled,
   buildsOff,
@@ -2776,7 +2776,7 @@ export class DoorDockingPortSystem {
   /** Why a finished module isn't joined to its door yet (joinBuiltModule),
    *  by its room id. */
   private joinBlockers = new Map<string, string>();
-  /** main.ts forgets a module it minted whose build was called off. */
+  /** main.ts forgets a module it minted whose build could not be started. */
   private forgetModuleCallback: ((roomId: string) => void) | null = null;
 
   public onForgetModule(cb: (roomId: string) => void): void {
@@ -2902,15 +2902,17 @@ export class DoorDockingPortSystem {
 
   /** 🏗️ The builds started in this room by this player that are off, called
    *  off by anyone or begun at a door where another player's was first: the
-   *  parts of the connection come back, and the module is forgotten. Once for
-   *  each, however many players called it off, since only the game that minted
-   *  the module knows it (mintedModules.ts). main.ts asks once a second. */
+   *  parts of the connection come back. Once for each, however many players
+   *  called it off, since only the game that minted the module knows it
+   *  (mintedModules.ts). What was picked for the module stays known: a game
+   *  that had not heard may have finished it and joined it to its door, and
+   *  then it is this player's to furnish. main.ts asks once a second. */
   public settleCalledOff(): void {
     for (const roomId of buildsOff()) {
       const minted = keptMint(roomId);
       if (!minted) continue; // another player's
-      this.forgetModuleCallback?.(roomId);
       this.refundConnector(minted.parts);
+      keepMint(roomId, { ...minted, parts: undefined });
       buildSettled(roomId);
     }
   }

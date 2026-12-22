@@ -5803,7 +5803,7 @@ function wireAdapterTransit(): void {
     return minted.link;
   };
   world.dockingSystem?.onProvisionModule(provisionModuleSeed);
-  // 🏗️ A build called off: its module is never entered.
+  // 🏗️ A build that could not be started: its module is never entered.
   world.dockingSystem?.onForgetModule((roomId) => {
     mintedRoomIds.delete(roomId);
     mintedRoomTemplates.delete(roomId);
