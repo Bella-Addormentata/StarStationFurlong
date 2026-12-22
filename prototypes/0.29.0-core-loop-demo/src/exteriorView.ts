@@ -33,17 +33,15 @@ import { FURNITURE, buildItemGroup } from "./furniture";
 // hull-equipment block below) instead of the retired fittings dress.
 import { exteriorItemBoxes, isExteriorItem } from "./hull";
 import { atlasHulls, buildPlatedHull } from "./platedHull";
-import { atlasLayout, platedRooms, readAtlas } from "./stationAtlas";
+import { atlasLayout, moduleOnDoor, readAtlas, tubeAnchor } from "./stationAtlas";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
 import type { AtlasDoor } from "./stationAtlas";
 import {
   buildConnectorChain,
   buildVestibule,
-  projectionPoseForDoor,
   setVestibuleOpacity,
 } from "./adapter";
 import type { VestibuleDoorId } from "./adapter";
-import { buildOctagonShell } from "./octagonHull";
 import { collectWindowOpenings } from "./windowLayout";
 import { roomHalfExtents, roomCupolas } from "./floorPlanDoc";
 
@@ -52,21 +50,6 @@ import { roomHalfExtents, roomCupolas } from "./floorPlanDoc";
  *  with `?octagon=0`; same flag world.ts reads for the interior barrel. */
 const OCTAGON_HULL =
   new URLSearchParams(window.location.search).get("octagon") !== "0";
-
-/** 🧭 A neighbour door's tube anchor from its gossiped geometry — undefined
- *  falls back to the id-based pose (old gossip without wall data). Anchoring a
- *  NEIGHBOUR's tube by id would pose it from the CURRENT room's snapshot while
- *  atlasLayout places the module from harvested geometry — the tube would
- *  detach from the module it connects. */
-function doorAnchor(door: {
-  wall?: DoorWall;
-  lateral?: number;
-}): { wall: DoorWall; lateral: number } | undefined {
-  return door.wall !== undefined
-    ? { wall: door.wall, lateral: door.lateral ?? 0 }
-    : undefined;
-}
-
 
 const HULL = 0x39445a;
 const HULL_DARK = 0x2a3444;
@@ -210,13 +193,9 @@ function buildGroup(): THREE.Group {
     // windows aren't loaded here, by design).
     // 🔭 …and any cupola end walls show as framed glass.
     const cupolas = roomCupolas().map((cupola) => cupola.wall);
-    // 🏗️ A module robots built keeps the hull they gave it.
-    const shell = platedRooms(readAtlas()).has(roomIdGetter())
-      ? buildPlatedHull({
-        halfX, halfZ, cupolas, doors: doorsInUse(), windows: collectWindowOpenings(), mounted: exteriorItemBoxes().map(({ box }) => box),
-      })
-      : buildOctagonShell({ halfX, halfZ }, {}, collectWindowOpenings(), cupolas);
-    g.add(shell.group);
+    g.add(buildPlatedHull({
+      halfX, halfZ, cupolas, doors: doorsInUse(), windows: collectWindowOpenings(), mounted: exteriorItemBoxes().map(({ box }) => box),
+    }).group);
   } else {
   // Hull roof: plating over the 11.8 room at wall-top height, seams + trim +
   // amber corner clamps — the module reads as SEALED from above.
@@ -358,15 +337,14 @@ function buildGroup(): THREE.Group {
     // atlasLayout composes its own hop geometry now — near poses from each
     // room's gossiped wall+lateral, far rotation from the record's farWall.
     const poses = atlasLayout(currentRoomId, 8);
-    // 🛑📐 #80: neighbours read as translucent octagon shells too — at their
-    // TRUE size when the atlas learned it (visited rooms gossip dims), else
-    // the default 2×2 (matches today's 11.8 box), 🔭 with their cupola end
-    // walls, when gossiped. One robots built is solid plate.
-    const hullOf = atlasHulls({ opacity: 0.82 });
+    // 🛑📐 #80: the other modules' hulls, at their TRUE size when the atlas
+    // learned it (visited rooms gossip dims), else the default 2×2 (matches
+    // today's 11.8 box), 🔭 with their cupola end walls, when gossiped.
+    const hullOf = atlasHulls();
     // 🏗️ World draws the modules being built here; the frame takes them in.
-    for (const [doorId, { pairing }] of doorsBuilding()) {
+    for (const [doorId, { pairing, dims }] of doorsBuilding()) {
       if (!physicalDoorPoseOrNull(doorId)) continue;
-      const at = projectionPoseForDoor(doorId, pairing.segments, pairing.farWall ?? null, pairing.farLateral ?? 0);
+      const at = moduleOnDoor(doorId, pairing, dims);
       lastStationExtent = Math.max(lastStationExtent, Math.hypot(at.x, at.z));
     }
     for (const pose of poses) {
@@ -384,7 +362,7 @@ function buildGroup(): THREE.Group {
       };
       if (OCTAGON_HULL) {
         // Click-to-connect userData stays on `mod`.
-        mod.add(hullOf(pose).shell.group);
+        mod.add(hullOf(pose).group);
       } else {
         const hullMat = new THREE.MeshStandardMaterial({
           color: 0x3a4556,
@@ -438,10 +416,9 @@ function buildGroup(): THREE.Group {
     // paired-door tubes at level 3, and the reverse of one of those is the SAME
     // physical tube, so we skip any edge touching the current room and dedupe
     // each remaining neighbour↔neighbour link. The chain is built in the FROM
-    // module's local frame (buildConnectorChain / straight gangway fallback)
-    // and wrapped at that module's world pose. (Uses the current room's slide
-    // deltas + wall extents for the chain frame — a preview approximation that
-    // reads fine for same-size modules.)
+    // module's local frame (buildConnectorChain / straight gangway fallback,
+    // at its door by the atlas, on a module of its size) and wrapped at that
+    // module's world pose.
     const atlas = readAtlas();
     const poseByRoom = new Map<
       string,
@@ -466,8 +443,8 @@ function buildGroup(): THREE.Group {
         drawnEdges.add(key);
         const chain =
           door.segments && door.segments.length > 0
-            ? buildConnectorChain(doorId, door.segments, doorAnchor(door))
-            : buildVestibule(doorId, doorAnchor(door));
+            ? buildConnectorChain(doorId, door.segments, tubeAnchor(entry, door))
+            : buildVestibule(doorId, tubeAnchor(entry, door));
         // Not editable from the atlas — the bend editor targets the CURRENT
         // room's chain, so clear the flag its click-routing keys on.
         (chain.userData as { isConnectorChain?: boolean }).isConnectorChain =
@@ -499,7 +476,7 @@ function disposeGroup(g: THREE.Group): void {
     const geo = drawable.geometry as THREE.BufferGeometry | undefined;
     if (geo && !seen.has(geo)) {
       seen.add(geo);
-      geo.dispose();
+      if (!geo.userData.sharedCache) geo.dispose(); // a hull's (platedHull.ts)
     }
     const matField = drawable.material as THREE.Material | THREE.Material[] | undefined;
     if (!matField) return;

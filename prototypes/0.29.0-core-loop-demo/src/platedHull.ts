@@ -1,10 +1,9 @@
 /**
- * 🛰️ The outside of a module that robots built, finished: the plates, rings
- * and fittings its build ended with (Dorkmo 2026-12-22, the fourth picture),
- * where a module minted whole has octagonHull.ts's plain shell. The pieces
- * are moduleHullParts.ts's and their paint moduleBuildPaint.ts's, for the
- * module as it is by now: its size, its cupolas, its windows, and whatever
- * its doors and its hull carry.
+ * 🛰️ The outside of every module: the riveted plates, docking rings and
+ * fittings a build ends with (Dorkmo 2026-12-22: "let's make all modules use
+ * that look, even existing modules"). The pieces are moduleHullParts.ts's and
+ * their paint moduleBuildPaint.ts's, for the module as it is by now: its
+ * size, its cupolas, its windows, and whatever its doors and its hull carry.
  *
  * All of a hull is two or three meshes. Modules of one shape share their
  * geometry, and each has materials of its own, to fade by itself.
@@ -13,15 +12,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
-import type { DoorWall } from './doorLayoutDoc';
 import type { Box } from './furniture';
 import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } from './hullSection';
 import { buildSteel, mergedPieces } from './moduleBuildView';
-import { OUT, barrelOf, finishedPieces, sheet, type HullDoor, type Piece } from './moduleHullParts';
-import {
-  buildOctagonShell, clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell, type OctagonShellStyle,
-} from './octagonHull';
-import { joinedDoorsOf, platedRooms, readAtlas, type AtlasPose } from './stationAtlas';
+import { OUT, barrelOf, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
+import { clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell } from './octagonHull';
+import { MAX_ENTRIES, joinedDoorsOf, readAtlas, type AtlasPose } from './stationAtlas';
 
 /** A finished module, in its room's own frame. */
 export interface PlatedModule {
@@ -34,13 +30,6 @@ export interface PlatedModule {
   /** The floor plans of what is mounted on its walls (hull.ts). */
   mounted?: readonly Box[];
 }
-
-/** The pieces lie in the barrel's frame. A room longer along x than z is that
- *  frame turned a quarter about y: these are its walls there, and which way
- *  `lateral` runs along them. */
-const TURNED: Record<DoorWall, readonly [DoorWall, 1 | -1]> = {
-  'x+': ['y+', -1], 'x-': ['y-', -1], 'y+': ['x-', 1], 'y-': ['x+', 1],
-};
 
 /** Painted steel, what shines on it, and a cupola's clear panes. */
 interface Drawing {
@@ -71,7 +60,7 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [] }: Plat
   const clear = panes.flatMap(({ glass }) => glass ?? []);
   const { steel, glass } = mergedPieces(finishedPieces({
     barrel: barrelOf(profile.narrowHalf, profile.longHalf, walled),
-    doors: turned ? doors.map(({ wall, lateral }) => ({ wall: TURNED[wall][0], lateral: lateral * TURNED[wall][1] })) : doors,
+    doors: turned ? doors.map(turnedDoor) : doors,
     ends: ([-1, 1] as const).filter((sign) => !plans.some((plan) => plan.sign === sign)),
     windows: openings,
     // Equipment stands on a wall, and out from it a little is in its way too.
@@ -82,9 +71,10 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [] }: Plat
   return { steel, glow: glass, panes: clear.length > 0 ? mergeGeometries(clear, false) : null };
 }
 
-/** The last shapes drawn. The views from space and out of the windows are
- *  built again whenever anything on the station changes. */
-const KEPT = 16;
+/** The last shapes drawn, more than a station has modules. The views from
+ *  space and out of the windows are built again whenever anything on the
+ *  station changes, and leave these be as they go (`sharedCache`). */
+const KEPT = MAX_ENTRIES + 16;
 const drawings = new Map<string, Drawing>();
 
 function drawingOf(m: PlatedModule): Drawing {
@@ -92,8 +82,20 @@ function drawingOf(m: PlatedModule): Drawing {
   const drawing = drawings.get(key) ?? draw(m);
   drawings.delete(key); // to the end of the line
   drawings.set(key, drawing);
-  for (const oldest of [...drawings.keys()].slice(0, -KEPT)) drawings.delete(oldest);
+  share(drawing, true);
+  for (const [oldest, old] of [...drawings].slice(0, -KEPT)) {
+    drawings.delete(oldest);
+    share(old, false);
+  }
   return drawing;
+}
+
+function share({ steel, glow, panes }: Drawing, kept: boolean): void {
+  for (const g of [steel, glow, panes]) {
+    if (!g) continue;
+    g.userData.sharedCache = kept;
+    if (!kept) g.dispose();
+  }
 }
 
 export function buildPlatedHull(m: PlatedModule): OctagonShell {
@@ -120,18 +122,10 @@ export function buildPlatedHull(m: PlatedModule): OctagonShell {
 }
 
 /** The hulls of the station's other modules as the atlas knows them, one at a
- *  time: plated if robots built the module, else plain, in `style`. */
-export function atlasHulls(style: OctagonShellStyle = {}): (pose: AtlasPose) => { shell: OctagonShell; plated: boolean } {
+ *  time. */
+export function atlasHulls(): (pose: AtlasPose) => OctagonShell {
   const atlas = readAtlas();
-  const built = platedRooms(atlas);
-  return ({ roomId, dims = { cols: 2, rows: 2 }, cupola = [] }) => {
-    const half = { halfX: dims.cols * 3, halfZ: dims.rows * 3 };
-    const plated = built.has(roomId);
-    return {
-      plated,
-      shell: plated
-        ? buildPlatedHull({ ...half, cupolas: cupola, doors: joinedDoorsOf(atlas, roomId) })
-        : buildOctagonShell(half, style, {}, cupola),
-    };
-  };
+  return ({ roomId, dims = { cols: 2, rows: 2 }, cupola = [] }) => buildPlatedHull({
+    halfX: dims.cols * 3, halfZ: dims.rows * 3, cupolas: cupola, doors: joinedDoorsOf(atlas, roomId),
+  });
 }

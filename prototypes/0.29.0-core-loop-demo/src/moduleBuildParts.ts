@@ -1,7 +1,8 @@
 /**
- * 🏗️ The pieces a new module is put together from, in the order they go up:
- * Dorkmo's four pictures (2026-12-22) as a parts list. moduleBuild.ts has the
- * steps' labor and materials; moduleBuildView.ts draws these pieces.
+ * 🏗️ The pieces a module of any size is put together from, in the order they
+ * go up: Dorkmo's four pictures (2026-12-22) as a parts list. Taken apart, it
+ * comes down in the same order backwards. moduleBuild.ts has the steps' labor
+ * and materials; moduleBuildView.ts draws these pieces.
  *
  *  1. FRAME: octagon ribs and the beams between them, held on a lattice truss
  *     that comes off again when the frame is whole;
@@ -12,19 +13,18 @@
  *  4. FIT-OUT: the end bays and the ends closed, portholes, the side door,
  *     boxes, antennas, copper pipes and the bellows.
  *
- * Everything is in the module's own frame, the one its finished hull is
- * drawn in (moduleHullParts.ts, which has the outside of it): the middle of
- * the floor at the origin, the barrel along z. The work starts at the door the
+ * Everything is in the barrel's own frame, the one the finished hull is drawn
+ * in (moduleHullParts.ts, which has the outside of it): the middle of the
+ * floor at the origin, the barrel along z. The work starts at the door the
  * module hangs on and moves away from the station.
  *
  * Geometry only: no DOM, nothing drawn. Pinned by moduleBuildParts.test.ts.
  */
 
 import * as THREE from 'three';
-import type { DoorWall } from './doorLayoutDoc';
 import {
-  AXIS_Y, OUT, PLATE, RING_OUTER, SIDES_UP, STANDARD, V, angleOf, bellowsAt, corner as cornerOf, dockingRing, doorway, endOf, endPanels,
-  hullCells, hullFittings, lay, portAt, rim, ringPlate, run, sheet, type HullCell, type HullEnd, type Piece,
+  AXIS_Y, OUT, PLATE, RING_OUTER, SIDES_UP, STANDARD, V, angleOf, bellowsAt, corner, dockingRing, doorway, endOf, endPanels, hullCells, hullFittings,
+  lay, portAt, rim, ringPlate, ringScale, run, setsAlong, sheet, within, type Barrel, type HullCell, type HullDoor, type HullEnd, type Piece,
 } from './moduleHullParts';
 
 /** Where a welding arm stands: a point on a piece already in place, and the
@@ -43,18 +43,12 @@ export interface BuildPart extends Piece {
   look: number;
 }
 
-const HALF = STANDARD.long;
 /** Beam thickness. */
 const BEAM = 0.36;
-/** Where the ribs stand. */
-const RIBS = [-5.8, -1.93, 1.93, 5.8];
 /** The octagon's corners from the keel up, left and right in turn. */
 const CORNERS_UP = [7, 6, 0, 5, 1, 4, 2, 3];
 
 const UP = V(0, 1, 0);
-
-/** Corner `i`, `inset` metres inside the hull. */
-const corner = (i: number, inset: number, z: number) => cornerOf(STANDARD, i, inset, z);
 
 /** A beam from `a` to `b`, `thick` metres square, facing `out`. */
 function beam(a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3, thick = BEAM): Piece {
@@ -85,90 +79,127 @@ function plated(cells: readonly HullCell[]): Piece[] {
   return out;
 }
 
-/** Every piece of a module hanging on the door at `wall`, `lateral` metres
- *  along it, in building order. */
-export function modulePieces(wall: DoorWall, lateral: number): BuildPart[] {
-  const birth = { wall, lateral };
-  const door = doorway(STANDARD, birth);
+/** `n` of the numbers from `from` to `to`, evenly spaced. */
+const spread = (from: number, to: number, n: number): number[] =>
+  Array.from({ length: n }, (_, k) => from + ((to - from) * k) / Math.max(1, n - 1));
+
+/** The two numbers either side of each gap between `at`. */
+const gaps = (at: readonly number[]): Array<readonly [number, number]> => at.slice(1).map((z, k) => [at[k], z]);
+
+/** The middles of `size` metres shared out in pieces of about `piece`. */
+function tiles(from: number, to: number, piece: number): { at: number[]; size: number } {
+  const n = Math.max(1, Math.round((to - from) / piece));
+  const size = (to - from) / n;
+  return { at: Array.from({ length: n }, (_, k) => from + (k + 0.5) * size), size };
+}
+
+/** What the walled stretch of a barrel is made of, a list for each step: all
+ *  of it but the ends, the doors and what the fit-out hangs on it. */
+function stretch(b: Barrel): { frame: Piece[]; slack: Piece[]; floor: Piece[]; grates: Piece[]; pipes: Piece[]; wires: Piece[] } {
+  const [from, to] = [b.from + 0.2, b.to - 0.2];
+  // A rib about every four metres.
+  const ribs = spread(from, to, Math.ceil((b.to - b.from) / 4) + 1);
+  const inside = PLATE + BEAM / 2;
+  const frame = [
+    ...ribs.flatMap((z) => SIDES_UP.map((side) => beam(corner(b, side, inside, z), corner(b, (side + 1) % 8, inside, z), OUT[side]))),
+    ...gaps(ribs).flatMap(([z0, z1]) => CORNERS_UP.map((i) => beam(
+      corner(b, i, inside, z0 + BEAM / 2), corner(b, i, inside, z1 - BEAM / 2),
+      [OUT[0], OUT[0], UP, UP, OUT[4], OUT[4], OUT[6], OUT[6]][i], 0.24,
+    ))),
+  ];
+  const slack = [0, 1].map((i) => slung(corner(b, 2 + i, 0.4, ribs[1]), corner(b, i === 0 ? 1 : 4, 0.4, ribs[2]), 1.1, i));
+
+  const FLOOR = -0.14;
+  const side = b.wide - 0.4;
+  const stringers = Math.max(1, Math.round((2 * b.wide) / 6) - 1);
+  const floor = [
+    ...ribs.flatMap((z) => [-1, 1].map((s) => beam(V(0, FLOOR, z), V(s * side, FLOOR, z), UP, 0.22))),
+    ...tiles(-side, side, (2 * side) / stringers).at.flatMap((x) =>
+      gaps(ribs).map(([z0, z1]) => beam(V(x, FLOOR, z0 + 0.11), V(x, FLOOR, z1 - 0.11), UP, 0.22))),
+  ];
+  const [across, along] = [tiles(-side, side, 2.9), tiles(from, to, 1.93)];
+  const grates = along.at.flatMap((z) => across.at.map((x) =>
+    sheet('grate', V(x, 0, z), UP, [across.size - 0.04, 0.05, along.size - 0.04], 0, V(1, 0, 0))));
+
+  const pipes = [-1, 1].flatMap((s) => [0.45, 0.8].flatMap((y) => gaps(ribs).map(([z0, z1]) =>
+    run('pipe', [V(s * (b.wide - 0.55), y, z0), V(s * (b.wide - 0.55), y, z1)], V(-s, 0, 0)))));
+  const wires = setsAlong(b).flatMap((mid) => ([
+    [1, -5.6, 1, -2.2, 0.8, 0], [4, -5.6, 4, -2.1, 1.1, 1], [2, -5.5, 3, -3.6, 1.0, 1],
+    [1, 2.1, 1, 5.6, 1.1, 1], [4, 2.2, 4, 5.6, 0.8, 0], [2, 3.4, 3, 5.5, 1.2, 0],
+  ] as const).map(([i, z0, j, z1, sag, look]) => slung(corner(b, i, 0.45, mid + z0), corner(b, j, 0.45, mid + z1), sag, look)))
+    .filter((p) => within(b, p));
+  return { frame, slack, floor, grates, pipes, wires };
+}
+
+/** Every piece of a module hanging on the door at `birth`, in building
+ *  order. */
+export function modulePieces(b: Barrel, birth: HullDoor): BuildPart[] {
+  const door = doorway(b, birth);
   const onEnd = door.inward.z !== 0;
   /** The end the work starts from, and the other one. */
-  const [near, far] = (door.inward.z < 0 ? [1, -1] as const : [-1, 1] as const).map((sign) => endOf(STANDARD, sign, [birth]));
-  /** How far into the module a point is, from its door. */
-  const depth = (p: THREE.Vector3) => p.clone().sub(door.at).dot(door.inward);
-  const middleOf = (d: Piece) => (d.path ? d.path[Math.floor(d.path.length / 2)].clone() : new THREE.Vector3().setFromMatrixPosition(d.place));
+  const [near, far] = (door.inward.z < 0 ? [1, -1] as const : [-1, 1] as const).map((sign) => endOf(b, sign, [birth]));
+  /** How far into the module a point is, from its door: what is off to the
+   *  side of a door in a long wall is further, so the frame grows from there. */
+  const depth = (p: THREE.Vector3) => {
+    const to = p.clone().sub(door.at);
+    const aside = onEnd ? 0 : Math.max(0, Math.abs(to.z) - STANDARD.long);
+    return to.dot(door.inward) + aside;
+  };
   /** From the door inwards; pieces as deep as each other keep their order. */
   const inwards = (pieces: Piece[]) => pieces
     .map((d, i) => ({ d, i, at: Math.round(depth(middleOf(d)) * 4) }))
-    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .sort((x, y) => x.at - y.at || x.i - y.i)
     .map((x) => x.d);
 
   const spokes = (end: HullEnd): Piece[] => CORNERS_UP.map((i) => beam(
-    rim(end, angleOf(STANDARD, end, i), RING_OUTER - 0.05, end.sign * (HALF - 0.2)),
-    corner(i, PLATE + BEAM / 2, end.sign * (HALF - 0.2)),
+    rim(end, angleOf(b, end, i), RING_OUTER * ringScale(b) - 0.05, end.sign * (b.long - 0.2)),
+    corner(b, i, PLATE + BEAM / 2, end.sign * (b.long - 0.2)),
     V(0, 0, end.sign), 0.26,
   ));
+  const parts = stretch(b);
 
   // ── 1. FRAME ──
-  const ribs = RIBS.flatMap((z) => SIDES_UP.map((side) => beam(
-    corner(side, PLATE + BEAM / 2, z), corner((side + 1) % 8, PLATE + BEAM / 2, z), OUT[side],
-  )));
-  const longerons = RIBS.slice(1).flatMap((z, k) => CORNERS_UP.map((i) => beam(
-    corner(i, PLATE + BEAM / 2, RIBS[k] + BEAM / 2), corner(i, PLATE + BEAM / 2, z - BEAM / 2),
-    [OUT[0], OUT[0], UP, UP, OUT[4], OUT[4], OUT[6], OUT[6]][i], 0.24,
-  )));
   const jigAt = door.at.clone().setY(AXIS_Y);
-  const truss: Piece[] = [0, 1, 2].map((i) => {
-    const a = jigAt.clone().addScaledVector(door.inward, 0.4 + i * 3.8);
-    const b = a.clone().addScaledVector(door.inward, 3.8);
-    return { ...beam(a, b, UP, 0.95), shape: 'truss', jig: true };
-  });
-  const slack = [0, 1].map((i) => slung(corner(2 + i, 0.4, RIBS[1]), corner(i === 0 ? 1 : 4, 0.4, RIBS[2]), 1.1, i));
-  const frame = [portAt(STANDARD, birth), ...(onEnd ? [dockingRing(STANDARD, near)] : []), ...truss, ...inwards([...ribs, ...longerons]), ...slack];
+  const reach = 2 * (onEnd ? b.long : b.wide) - 0.6;
+  const truss = tiles(0.4, 0.4 + reach, 3.8);
+  const jig: Piece[] = truss.at.map((t) => ({
+    ...beam(jigAt.clone().addScaledVector(door.inward, t - truss.size / 2), jigAt.clone().addScaledVector(door.inward, t + truss.size / 2), UP, 0.95),
+    shape: 'truss', jig: true,
+  }));
+  const frame = [portAt(b, birth), ...(onEnd ? [dockingRing(b, near)] : []), ...jig, ...inwards(parts.frame), ...parts.slack];
 
   // ── 2. RINGS AND FLOOR ──
-  const FLOOR = -0.14;
-  const joists = RIBS.flatMap((z) => [-1, 1].map((s) => beam(V(0, FLOOR, z), V(s * (HALF - 0.4), FLOOR, z), UP, 0.22)));
-  const stringers = RIBS.slice(1).map((z, k) => beam(V(0, FLOOR, RIBS[k] + 0.11), V(0, FLOOR, z - 0.11), UP, 0.22));
-  const grates = [0, 1, 2, 3, 4, 5].flatMap((row) => [-4.2, -1.4, 1.4, 4.2].map((x) =>
-    sheet('grate', V(x, 0, -4.83 + row * 1.933), UP, [2.76, 0.05, 1.89], 0, V(1, 0, 0))));
   const rings = [near, far].flatMap((end) => [
-    ...(onEnd && end === near ? [] : [dockingRing(STANDARD, end)]),
+    ...(onEnd && end === near ? [] : [dockingRing(b, end)]),
     ...spokes(end),
   ]);
-  const floor = [...rings, ...inwards([...joists, ...stringers]), ...inwards(grates)];
+  const floor = [...rings, ...inwards(parts.floor), ...inwards(parts.grates)];
 
   // ── 3. HULL AND WIRING ──
-  const cells = hullCells(STANDARD);
-  const pipes = [-1, 1].flatMap((s) => [0.45, 0.8].flatMap((y) => RIBS.slice(1).map((z, k) =>
-    run('pipe', [V(s * 5.45, y, RIBS[k]), V(s * 5.45, y, z)], V(-s, 0, 0)))));
-  const wires = [
-    slung(corner(1, 0.45, -5.6), corner(1, 0.45, -2.2), 0.8, 0),
-    slung(corner(4, 0.45, -5.6), corner(4, 0.45, -2.1), 1.1, 1),
-    slung(corner(2, 0.45, -5.5), corner(3, 0.45, -3.6), 1.0, 1),
-    slung(corner(1, 0.45, 2.1), corner(1, 0.45, 5.6), 1.1, 1),
-    slung(corner(4, 0.45, 2.2), corner(4, 0.45, 5.6), 0.8, 0),
-    slung(corner(2, 0.45, 3.4), corner(3, 0.45, 5.5), 1.2, 0),
-  ];
-  const hull = [...inwards(pipes), ...inwards(wires), ...plated(cells.filter((c) => c.end === 0))];
+  const cells = hullCells(b);
+  const hull = [...inwards(parts.pipes), ...inwards(parts.wires), ...plated(cells.filter((c) => c.end === 0))];
 
   // ── 4. FIT-OUT ──
   const closed = (end: HullEnd) => [
     ...plated(cells.filter((c) => c.end === end.sign)),
-    ...(onEnd && end === near ? [ringPlate(STANDARD, end)] : []),
-    ...endPanels(STANDARD, end),
+    ...(onEnd && end === near ? [ringPlate(b, end)] : []),
+    ...endPanels(b, end),
   ];
-  const bellows = (onEnd ? [far] : [near, far]).map((end) => bellowsAt(STANDARD, end));
-  const fitOut = [...closed(near), ...closed(far), ...hullFittings(STANDARD, [birth]), ...bellows];
+  const bellows = (onEnd ? [far] : [near, far]).map((end) => bellowsAt(b, end));
+  const fitOut = [...closed(near), ...closed(far), ...hullFittings(b, [birth]), ...bellows];
 
   return withFeet([frame, floor, hull, fitOut]);
 }
+
+const middleOf = (d: Piece): THREE.Vector3 =>
+  (d.path ? d.path[Math.floor(d.path.length / 2)].clone() : new THREE.Vector3().setFromMatrixPosition(d.place));
 
 /** How far from its weld an arm likes to stand. */
 const REACH = 2.4;
 
 /** Give each piece its arms' standing places: on a beam that is up already,
  *  about an arm's reach from the weld. The very first pieces have none yet,
- *  and an arm stands on the first beam of the truss. */
+ *  and an arm stands on the truss, as far as that is out. */
 function withFeet(steps: Piece[][]): BuildPart[] {
   const feet: Foot[] = [];
   const at = new THREE.Vector3();
@@ -185,7 +216,6 @@ function withFeet(steps: Piece[][]): BuildPart[] {
     return best;
   };
   const out: BuildPart[] = [];
-  const first = steps[0].find((d) => d.shape === 'truss')!;
   const standOn = (d: Piece) => {
     const x = new THREE.Vector3();
     const y = new THREE.Vector3();
@@ -195,15 +225,16 @@ function withFeet(steps: Piece[][]): BuildPart[] {
     at.setFromMatrixPosition(d.place).addScaledVector(y, 0.5);
     for (const k of [-0.25, 0.25]) feet.push({ at: at.clone().addScaledVector(x, k), up });
   };
-  standOn(first);
+  const truss = steps[0].filter((d) => d.jig);
+  standOn(truss[0]);
   steps.forEach((drafts, step) => {
     for (const d of drafts) {
       const welds = d.seam ? [d.welds.reduce((s, w) => s.add(w), V(0, 0, 0)).divideScalar(d.welds.length)] : d.welds;
       out.push({ ...d, step, look: d.look ?? 0, seam: d.seam ?? false, feet: welds.map(nearest) });
-      if (d.shape === 'beam') standOn(d);
+      if (d.shape === 'beam' || (d.jig && d !== truss[0])) standOn(d);
     }
     // The truss is gone from here on.
-    if (step === 0) feet.splice(0, 2);
+    if (step === 0) feet.splice(0, 2 * truss.length);
   });
   return out;
 }

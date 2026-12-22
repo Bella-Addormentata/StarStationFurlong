@@ -1,17 +1,22 @@
 /** 🏗️ BUILD on the computer desk: what it lists, here and across the station. */
 import { describe, expect, it } from 'vitest';
 import { paintBuildRows, rowsElsewhere, rowsHere, stockOf } from './crtBuildApp';
-import { moduleBill, noMaterials, progressAt, reachOf, standardSteps, type ModuleBuild } from './moduleBuild';
+import { DEFAULT_DIMS } from './floorPlanDoc';
+import { noMaterials, progressAt, reachOf, type ModuleBuild } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
+import { apartSteps, buildSteps, lengthSteps, moduleBill } from './moduleSize';
 import type { AtlasEntry } from './stationAtlas';
 
 const build = (roomId: string, name: string, doorId: string, over: Partial<ModuleBuild> = {}): ModuleBuild => ({
-  record: { roomId, name, doorId, steps: standardSteps(), startedAt: 0, pairing: { paired: true, connectedRoomAddress: `ssf://room#room=${roomId}` } },
-  state: 'working', crew: ['dock-1'], progress: progressAt(standardSteps(), 24), have: moduleBill(),
-  reach: reachOf(standardSteps(), moduleBill()), hours: 24, since: { at: 0, hours: 24 }, ...over,
+  record: {
+    kind: 'new', roomId, name, dims: DEFAULT_DIMS, doorId, steps: buildSteps(), startedAt: 0,
+    pairing: { paired: true, connectedRoomAddress: `ssf://room#room=${roomId}` },
+  },
+  state: 'working', crew: ['dock-1'], progress: progressAt(buildSteps(), 24), have: moduleBill(),
+  reach: reachOf(buildSteps(), moduleBill()), hours: 24, since: { at: 0, hours: 24 }, ...over,
 });
 const news = (roomId: string, name: string, doorId: string): BuildNews =>
-  ({ roomId, name, doorId, steps: [12, 8, 16, 12], done: 12, reach: 48, crew: 1, asOf: 0 });
+  ({ kind: 'new', roomId, name, doorId, steps: [12, 8, 16, 12], done: 12, reach: 48, crew: 1, asOf: 0 });
 const entry = (roomId: string, name: string, doors: Record<string, string>, builds?: BuildNews[]): AtlasEntry => ({
   roomId, name, lastSeen: 1, builds,
   doors: Object.fromEntries(Object.entries(doors).map(([id, target]) => [id, { targetSeed: '', targetRoomId: target }])),
@@ -20,17 +25,38 @@ const entry = (roomId: string, name: string, doors: Record<string, string>, buil
 describe('BUILD on the computer desk', () => {
   it("lists this module's builds with what they need and why one waits", () => {
     const stuck = build('module-b', 'Casino', 'west', {
-      state: 'built', crew: [], progress: progressAt(standardSteps(), 48), hours: 48,
+      state: 'built', crew: [], progress: progressAt(buildSteps(), 48), hours: 48,
     });
     const rows = rowsHere({ builds: [build('module-a', 'Lab', 'east'), stuck] }, (d) => `DOOR ${d === 'east' ? 2 : 4}`,
       (id) => (id === 'module-b' ? 'its door is gone' : null));
     expect(rows[0]).toEqual({
-      roomId: 'module-a', name: 'Lab', where: 'AT DOOR 2', percent: 50,
+      job: 'module-a', kind: 'new', name: 'Lab', where: 'AT DOOR 2', percent: 50,
       steps: ['FRAME', 'RINGS AND FLOOR', 'HULL AND WIRING', 'FIT-OUT'], now: 2,
       status: '1 robot at work, about 24 min to go.', stalled: false,
       materials: ['STEEL BEAMS 24/24', 'HULL PLATES 32/32', 'INSULATION BLANKETS 8/8', 'COPPER PIPES 16/16'],
     });
     expect(rows[1]).toMatchObject({ percent: 100, now: 4, stalled: false, status: 'Built. Not joined to the door yet: its door is gone.' });
+  });
+
+  it('lists the work on modules that stand', () => {
+    const casino = build('module-b', 'Casino', 'west');
+    const apart = {
+      ...casino, progress: progressAt(apartSteps(DEFAULT_DIMS), 12), have: noMaterials(),
+      record: { ...casino.record, kind: 'apart', steps: apartSteps(DEFAULT_DIMS), back: moduleBill(), startedAt: 5 },
+    } as ModuleBuild;
+    const to = { cols: 2, rows: 3 };
+    const steps = lengthSteps(DEFAULT_DIMS, to);
+    const longer: ModuleBuild = {
+      ...build('hub', 'Hub', ''), progress: progressAt(steps, 0), hours: 0, crew: [], state: 'materials',
+      record: { kind: 'longer', roomId: 'hub', name: 'Hub', dims: DEFAULT_DIMS, to, end: 'y+', steps, startedAt: 9 },
+      have: noMaterials(), reach: reachOf(steps, noMaterials()),
+    };
+    const rows = rowsHere({ builds: [apart, longer] }, () => 'DOOR 4', () => null);
+    // It gives materials back and takes none.
+    expect(rows[0]).toMatchObject({ job: 'module-b@5', kind: 'apart', name: 'TAKING Casino APART', where: 'AT DOOR 4', percent: 50, materials: [] });
+    expect(rows[0].steps).toEqual(['FITTINGS OFF', 'HULL OFF', 'RINGS AND FLOOR OUT', 'FRAME DOWN']);
+    expect(rows[1]).toMatchObject({ job: 'hub@9', kind: 'longer', name: 'MAKING Hub LONGER', where: 'AT ONE END', stalled: true });
+    expect(rows[1].materials).toHaveLength(4);
   });
 
   it("lists the rest of the station's, wherever the desk stands, and no other station's", () => {
@@ -40,9 +66,19 @@ describe('BUILD on the computer desk', () => {
       far: entry('far', 'Far', {}, [news('module-f', 'Farm', 'w')]),
     };
     // Pool is joined to its door by now, whatever that room last said of it.
-    expect(rowsElsewhere(atlas, 'hub', 0)).toEqual([expect.objectContaining({ roomId: 'module-x', where: 'FROM DOCKS', percent: 25, now: 1, materials: [] })]);
+    expect(rowsElsewhere(atlas, 'hub', 0)).toEqual([expect.objectContaining({ job: 'new:module-x', where: 'FROM DOCKS', percent: 25, now: 1, materials: [] })]);
     expect(rowsElsewhere(atlas, 'docks', 0).map((r) => r.name)).toEqual(['Bar']);
     expect(rowsElsewhere(atlas, 'elsewhere', 0)).toEqual([]);
+  });
+
+  it('drops a module taken apart there once it is off its door, not before', () => {
+    const apart: BuildNews = { ...news('module-d', 'Pool', 'e'), kind: 'apart', steps: [6, 8, 4, 6], done: 6, reach: 24 };
+    const longer: BuildNews = { ...apart, kind: 'longer', roomId: 'docks', name: 'Docks', doorId: undefined };
+    const at = (doors: Record<string, string>) => rowsElsewhere({
+      hub: entry('hub', 'Hub', { n: 'docks' }), docks: entry('docks', 'Docks', { s: 'hub', ...doors }, [apart, longer]),
+    }, 'hub', 0).map((r) => `${r.name} ${r.where}`);
+    expect(at({ e: 'module-d' })).toEqual(['TAKING Pool APART AT DOCKS', 'MAKING Docks LONGER AT DOCKS']);
+    expect(at({})).toEqual(['MAKING Docks LONGER AT DOCKS']);
   });
 
   it('has the robots there go on to the next in line', () => {

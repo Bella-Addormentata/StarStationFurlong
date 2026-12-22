@@ -18,7 +18,7 @@ beforeEach(() => store.clear());
 
 describe('a minted module', () => {
   it('keeps what was picked for it until it is entered', () => {
-    const minted = { templateId: 'casino', birthWall: 'x-' as const, birthLateral: 1.5, birthDoorId: 'd:1', birthPort: true };
+    const minted = { templateId: 'casino', birthWall: 'x-' as const, birthLateral: 1.5, birthDoorId: 'd:1', birthPort: true, dims: { cols: 2, rows: 5 } };
     keepMint('module-a', minted);
     keepMint('module-b', { templateId: 'empty' });
     expect(keptMint('module-a')).toEqual(minted);
@@ -28,7 +28,7 @@ describe('a minted module', () => {
   });
 
   it('is not read from an entry that makes no sense', () => {
-    store.set(KEY, JSON.stringify([['module-a', { templateId: 7 }], ['module-b', { templateId: 'empty', birthWall: 'up' }], 'x', ['module-c', { templateId: 'empty' }]]));
+    store.set(KEY, JSON.stringify([['module-a', { templateId: 7 }], ['module-b', { templateId: 'empty', birthWall: 'up' }], ['module-b', { templateId: 'empty', dims: 7 }], 'x', ['module-c', { templateId: 'empty' }]]));
     expect(['module-a', 'module-b', 'module-c'].map((id) => keptMint(id) !== null)).toEqual([false, false, true]);
     store.set(KEY, 'not json');
     expect(keptMint('module-c')).toBeNull();

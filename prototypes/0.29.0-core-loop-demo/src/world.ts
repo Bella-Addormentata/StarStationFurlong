@@ -84,9 +84,8 @@ import {
   type DisassemblyJob,
   type JobAnnouncement,
 } from "./disassembly";
-import { buildAnnouncement, percentDone, type BuildAnnouncement, type ModuleBuild } from "./moduleBuild";
+import { buildAnnouncement, isDoorBuild, percentDone, type BuildAnnouncement, type DoorBuild, type ModuleBuild } from "./moduleBuild";
 import { doorsBuilding, readRoomBuilds } from "./moduleBuildDoc";
-import { MODULE_BUILD_HALF } from "./moduleHullParts";
 import { ModuleBuildView } from "./moduleBuildView";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
@@ -150,7 +149,7 @@ import {
 import { roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls } from "./floorPlanDoc";
 import { cupolaFloorOutline, floorGridLines } from "./cupola";
 import { reposeDoorTargets } from "./doors";
-import { roomIdFromSeed, atlasLayout, readAtlas, dismantleInAtlas, isDismantled, sharedRoomsNaming } from "./stationAtlas";
+import { roomIdFromSeed, atlasLayout, moduleOnDoor, readAtlas, dismantleInAtlas, isDismantled, sharedRoomsNaming, tubeAnchor } from "./stationAtlas";
 // 🛰️ A helm bolted into a station flies the STATION (station keeping).
 import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
@@ -162,7 +161,7 @@ import { currentRoomId, currentStation } from "./stations";
 import type { AtlasDoor } from "./stationAtlas";
 // 🚪 The arrival-door choice is pure and tested (doorMatch.test.ts).
 import {
-  chooseArrivalDoor, doorBeingCrossed, inwardFirstPersonYaw,
+  chooseArrivalDoor, doorBeingCrossed, inwardFirstPersonYaw, moduleHalves,
   type ArrivalDoor, type CrossingDoor,
 } from "./doorMatch";
 import type { FurnitureRecord } from "./furnitureDoc";
@@ -182,7 +181,6 @@ import {
   buildDockPortStub,
   connectorCentreline,
   headingAcrossConnector,
-  projectionPoseForDoor,
   turnAcrossConnector,
   setVestibuleLightState,
   setVestibuleOpacity,
@@ -425,20 +423,6 @@ interface RemoteAvatar {
 const OCTAGON_HULL =
   new URLSearchParams(window.location.search).get("octagon") !== "0";
 
-/** 🧭 A neighbour door's tube anchor from its gossiped geometry — undefined
- *  falls back to the id-based pose (old gossip without wall data). Anchoring a
- *  NEIGHBOUR's tube by id would pose it from the CURRENT room's snapshot while
- *  atlasLayout places the module from harvested geometry — the tube would
- *  detach from the module it connects. */
-function doorAnchor(door: {
-  wall?: DoorWall;
-  lateral?: number;
-}): { wall: DoorWall; lateral: number } | undefined {
-  return door.wall !== undefined
-    ? { wall: door.wall, lateral: door.lateral ?? 0 }
-    : undefined;
-}
-
 // 🚪 #91: "the wall physically facing a given wall" now lives in
 // doorMatch.oppositeWallOf, beside the arrival chooser that is its only user.
 
@@ -492,12 +476,12 @@ export class World {
   /** 🏗️ What the room is building, by door, as last read (refreshBuilds); how
    *  many construction robots it has; and each build's drawing at the end of
    *  its door's tube. */
-  private builds = new Map<string, ModuleBuild>();
+  private builds = new Map<string, ModuleBuild<DoorBuild>>();
   private buildRobots = 0;
   private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; footprint: XZPoint[]; opacity: number }>();
   /** What those robots last said, and the builds they last knew of. */
   private buildSaid: BuildAnnouncement | undefined;
-  private buildsKnown = new Map<string, ModuleBuild>();
+  private buildsKnown = new Map<string, ModuleBuild<DoorBuild>>();
   /** 🤖 #77B croupier: wall-clock ms of the last operator heartbeat write, and
    *  the last narration beat spoken per table (edge-detect one bubble per beat). */
   private croupierLastBeatAt = 0;
@@ -609,8 +593,6 @@ export class World {
   private shellOpacity = new Map<string, number>();
   /** 🏙️ Scratch box for a tube's footprint (one per frame per tube). */
   private readonly vestibuleBox = new THREE.Box3();
-  /** First-person resting opacity of the neighbour shells (out a window). */
-  private static readonly FP_SHELL_OPACITY = 0.85;
   /** 🏙️ How fast something fades AWAY in the iso room view (per second);
    *  coming in uses the faster 6. Slow enough that the near side is seen to
    *  fade after the entry reveal. */
@@ -1463,7 +1445,7 @@ export class World {
 
   /**
    * 🛑🛰️ #80 S5: build the STATION AS SEEN FROM INSIDE — every neighbour module
-   * the atlas knows, as a translucent octagon SHELL posed in world space around
+   * the atlas knows, as its hull (platedHull.ts) posed in world space around
    * the current room (which sits at the platform origin), plus the neighbour↔
    * neighbour connector tubes. The update() gate shows this ONLY in first person,
    * so looking OUT a window shows the real station laid out beyond the glass
@@ -1495,17 +1477,15 @@ export class World {
       // from inside your own room, so it must never become a click target.
       // 🏙️ hops + footprint: the iso room view shows the adjacent modules
       // (hops 1), solid unless they stand between the camera and the room.
-      // Built solid, 🔭 with its cupola end walls, when gossiped;
-      // updateNeighbourShells sets each module's opacity per view (out a
-      // first-person window a plain one is translucent and one robots built
-      // is not; solid or gone in iso).
-      const { shell, plated } = hullOf(pose);
+      // 🔭 With its cupola end walls, when gossiped; updateNeighbourShells
+      // sets each module's opacity per view (solid out a first-person window,
+      // solid or gone in iso).
+      const shell = hullOf(pose);
       mod.userData = {
         isFpNeighbour: true,
         roomId: pose.roomId,
         hops: pose.hops,
         footprint: poseFootprint(pose, { halfX: nd.cols * 3, halfZ: nd.rows * 3 }),
-        plated,
       };
       this.disableFog(shell.group); // stay crisp at station distances
       World.noteBaseOpacity(shell.group);
@@ -1543,8 +1523,8 @@ export class World {
         drawnEdges.add(key);
         const chain =
           door.segments && door.segments.length > 0
-            ? buildConnectorChain(doorId, door.segments, doorAnchor(door))
-            : buildVestibule(doorId, doorAnchor(door));
+            ? buildConnectorChain(doorId, door.segments, tubeAnchor(entry, door))
+            : buildVestibule(doorId, tubeAnchor(entry, door));
         // Pure BACKDROP: strip every interactive flag. `isConnectorChain` is
         // what the bend editor keys on; `isVestibule` + `doorId` are what the
         // level-2 vestibule-click handler collects (scene.traverse) then
@@ -1622,12 +1602,12 @@ export class World {
 
   /**
    * 🏙️ Drive the neighbour shells for the view (owner request). Out a
-   * first-person window: every module the atlas knows, translucent unless
-   * robots built it, with the tubes between them. In the iso room view: only
-   * the ADJACENT modules (hops 1), solid when they sit behind or beside the
-   * room, faded away when they stand between the camera and the room, except
-   * while the room-entry reveal holds everything solid. Hidden in the
-   * exterior views (which draw their own), during the morph and in hull edit.
+   * first-person window: every module the atlas knows, with the tubes between
+   * them. In the iso room view: only the ADJACENT modules (hops 1), solid when
+   * they sit behind or beside the room, faded away when they stand between the
+   * camera and the room, except while the room-entry reveal holds everything
+   * solid. Hidden in the exterior views (which draw their own), during the
+   * morph and in hull edit.
    */
   private updateNeighbourShells(
     deltaTime: number,
@@ -1650,7 +1630,6 @@ export class World {
         roomId?: string;
         hops?: number;
         footprint?: XZPoint[];
-        plated?: boolean;
       };
       if (ud.isFpConnector) {
         child.visible = !iso;
@@ -1658,7 +1637,7 @@ export class World {
       }
       if (!ud.isFpNeighbour || !ud.roomId) continue;
       let target: number;
-      if (!iso) target = ud.plated ? 1 : World.FP_SHELL_OPACITY;
+      if (!iso) target = 1;
       else if (ud.hops !== 1 || !ud.footprint) target = 0;
       else {
         target = isoModuleTarget({
@@ -1746,7 +1725,7 @@ export class World {
       const geo = drawable.geometry as THREE.BufferGeometry | undefined;
       if (geo && !seen.has(geo)) {
         seen.add(geo);
-        geo.dispose();
+        if (!geo.userData.sharedCache) geo.dispose(); // a hull's (platedHull.ts)
       }
       const matField = drawable.material as
         | THREE.Material
@@ -6661,7 +6640,7 @@ export class World {
     for (const [key, bot] of this.robots) {
       if (readRobotConfig(key)?.routine !== "build") continue;
       const build = builds.find((b) => b.crew.includes(key));
-      bot.setWorkPost(build ? this.workPost(build.record.doorId, build.crew.indexOf(key)) : null);
+      bot.setWorkPost(build && isDoorBuild(build) ? this.workPost(build.record.doorId, build.crew.indexOf(key)) : null);
     }
     const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
     const speaker = on?.crew[0] ?? robots[0];
@@ -6684,27 +6663,26 @@ export class World {
    *  of it: twice a second, and at once when a record changes (main.ts). */
   public refreshBuilds(): ReturnType<typeof readRoomBuilds> {
     const room = readRoomBuilds();
-    this.builds = new Map(room.builds.map((b) => [b.record.doorId, b]));
+    this.builds = new Map(room.builds.filter(isDoorBuild).map((b) => [b.record.doorId, b]));
     this.buildRobots = room.robots.length;
-    for (const [doorId, { record: { roomId, pairing } }] of this.builds) {
+    for (const [doorId, { record: { roomId, dims, pairing } }] of this.builds) {
       if (!physicalDoorPoseOrNull(doorId)) continue; // its door is not laid out (yet)
-      const wall = pairing.farWall ?? "y-";
-      const lateral = pairing.farLateral ?? 0;
-      const pose = projectionPoseForDoor(doorId, pairing.segments, wall, lateral);
-      const key = JSON.stringify([roomId, wall, lateral, pose]);
+      const birth = { wall: pairing.farWall ?? "y-", lateral: pairing.farLateral ?? 0 };
+      const at = moduleOnDoor(doorId, { ...pairing, farWall: birth.wall }, dims);
+      const key = JSON.stringify([roomId, birth, at]);
       const old = this.buildSites.get(doorId);
       if (old?.key === key) continue;
       old?.view.dispose();
-      const view = new ModuleBuildView(wall, lateral);
-      view.group.position.set(pose.x, 0, pose.z);
-      view.group.rotation.y = pose.rotY;
+      const half = moduleHalves(dims);
+      const view = new ModuleBuildView(half, birth);
+      view.place(at);
       World.noteBaseOpacity(view.group);
       this.platformGroup.add(view.group);
       this.buildSites.set(doorId, {
         view,
         key,
         roomId,
-        footprint: poseFootprint(pose, { halfX: MODULE_BUILD_HALF, halfZ: MODULE_BUILD_HALF }),
+        footprint: poseFootprint(at, half),
         opacity: old?.opacity ?? 0,
       });
     }

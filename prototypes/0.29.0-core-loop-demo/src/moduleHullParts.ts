@@ -1,10 +1,9 @@
 /**
- * 🛰️ The outside of a module that robots built: riveted plates round the
- * barrel, the ends closed round their docking rings, and what the fit-out
- * hangs on them. The last two steps of a build put these pieces up
- * (moduleBuildParts.ts), and the finished module keeps them (platedHull.ts)
- * whatever its owner makes of it since: another size, more doors, windows,
- * cupolas, engines on its walls.
+ * 🛰️ The outside of a module: riveted plates round the barrel, the ends
+ * closed round their docking rings, and what the fit-out hangs on them. The
+ * last two steps of a build put these pieces up (moduleBuildParts.ts), and
+ * every finished module is drawn with them (platedHull.ts), at its own size
+ * and round its own doors, windows, cupolas and engines.
  *
  * Everything is in the barrel's own frame: the middle of the floor at the
  * origin, the barrel along z, its narrow way along x. A standard module's
@@ -76,9 +75,9 @@ export function barrelOf(wide: number, long: number, [from, to]: readonly [numbe
   return { outline: computeOctagonProfile({ halfX: wide, halfZ: long }).outline, wide, long, from, to };
 }
 
-/** A new module's half-size: every one starts as a 2×2 room. */
-export const MODULE_BUILD_HALF = 6;
-export const STANDARD = barrelOf(MODULE_BUILD_HALF, MODULE_BUILD_HALF);
+/** The barrel of the standard module, two tiles by two: the one the hull's
+ *  fittings are laid out on. */
+export const STANDARD = barrelOf(6, 6);
 
 /** Side `i`'s direction (from corner i to the next) and the way out of it,
  *  the same at every size. */
@@ -144,6 +143,17 @@ export interface HullDoor {
 
 const END: Partial<Record<DoorWall, 1 | -1>> = { 'y+': 1, 'y-': -1 };
 
+/** A module that lies along x is a barrel turned a quarter about y: these are
+ *  its walls there, and which way `lateral` runs along them. */
+const TURNED: Record<DoorWall, readonly [DoorWall, 1 | -1]> = {
+  'x+': ['y+', -1], 'x-': ['y-', -1], 'y+': ['x-', 1], 'y-': ['x+', 1],
+};
+
+/** A door of such a module in its barrel's frame. */
+export function turnedDoor({ wall, lateral }: HullDoor): HullDoor {
+  return { wall: TURNED[wall][0], lateral: lateral * TURNED[wall][1] };
+}
+
 /** Where a door is, and the way into the module from it. */
 export function doorway(b: Barrel, { wall, lateral }: HullDoor): { at: THREE.Vector3; inward: THREE.Vector3 } {
   switch (wall) {
@@ -181,7 +191,7 @@ export function endOf(b: Barrel, sign: 1 | -1, doors: readonly HullDoor[]): Hull
 
 /** How much of its full size the docking ring has: a one-tile module's end is
  *  too small for it. */
-const ringScale = (b: Barrel) => Math.min(1, (b.wide - 0.5) / RING_OUTER);
+export const ringScale = (b: Barrel) => Math.min(1, (b.wide - 0.5) / RING_OUTER);
 
 /** On a circle round the docking ring's middle. */
 export function rim(end: HullEnd, angle: number, r: number, z: number): THREE.Vector3 {
@@ -255,7 +265,8 @@ export function bellowsAt(b: Barrel, end: HullEnd): Piece {
 
 /** A hull plate and the insulation under it. */
 export interface HullCell {
-  /** At one end of the barrel (a build closes those last). */
+  /** At one end of the barrel (a build closes those last). A barrel of one
+   *  tile has its double plates for a middle. */
   end: 1 | -1 | 0;
   z: number;
   plate: Piece;
@@ -283,7 +294,7 @@ export function hullCells(b: Barrel): HullCell[] {
         const z1 = Math.min(-b.long + column * COLUMN, b.to);
         const length = z1 - z0;
         if (length < 0.2) return []; // a cupola's
-        const end = i === 0 ? -1 : i === spans.length - 1 ? 1 : 0;
+        const end = tiles === 1 && span === 2 ? 0 : i === 0 ? -1 : i === spans.length - 1 ? 1 : 0;
         const z = (z0 + z1) / 2;
         const at = V(start.a, start.y, z).addScaledVector(ALONG[side], (row + 0.5) * width);
         const out = OUT[side];
@@ -304,16 +315,36 @@ export function hullCells(b: Barrel): HullCell[] {
 
 // ── Fittings ─────────────────────────────────────────────────────────────────
 
+/** A set of fittings, or of wires inside (moduleBuildParts.ts), takes this
+ *  much of a barrel's length. */
+const SET = 2 * STANDARD.long;
+
+/** The middles of the sets along the barrel, counted from its y- end. The
+ *  last one may reach past the other end; what does is left out (within). */
+export function setsAlong(b: Barrel): number[] {
+  return Array.from({ length: Math.ceil((2 * b.long) / SET - 0.01) }, (_, k) => -b.long + SET * (k + 0.5));
+}
+
+/** Is a piece on the walled part of the barrel, clear of its ends? */
+export function within(b: Barrel, p: Piece): boolean {
+  const box = boundsOf(p);
+  return box.min.z > b.from + 0.2 && box.max.z < b.to - 0.2;
+}
+
 /** What the fit-out hangs on the barrel: portholes, the side door, boxes, the
  *  antenna and the pipes between them, on the wall and slope a visitor sees:
  *  away from the door the module hangs on when that is in a side. */
 export function hullFittings(b: Barrel, doors: readonly HullDoor[]): Piece[] {
+  return setsAlong(b).flatMap((mid) => fittingsAt(b, doors, mid)).filter((p) => within(b, p));
+}
+
+function fittingsAt(b: Barrel, doors: readonly HullDoor[], mid: number): Piece[] {
   const right = doors.some((d) => d.wall === 'x+') && !doors.some((d) => d.wall === 'x-');
   const wall = right ? 0 : 4;
   const slope = right ? 1 : 3;
   const down = right ? -1 : 1;
   const far = 4 - slope; // the slope across the ridge
-  const on = (side: number, along: number, z: number, high = 0) => onSide(b, side, along, z, high);
+  const on = (side: number, along: number, z: number, high = 0) => onSide(b, side, along, mid + z, high);
   const pieces = [
     sheet('porthole', on(2, 0, 0.3), UP, [1.9, 0.24, 1.9], 1),
     sheet('porthole', on(slope, 0.2, -0.9), OUT[slope], [1.25, 0.2, 1.25]),
@@ -326,7 +357,7 @@ export function hullFittings(b: Barrel, doors: readonly HullDoor[]): Piece[] {
     sheet('antenna', on(2, 0, 3.9, 0.3), UP, [1.9, 0.6, 1.5]),
   ];
   // Pipes on the slopes run over the corners of a barrel two tiles wide.
-  if (b.wide === MODULE_BUILD_HALF) {
+  if (b.wide === STANDARD.wide) {
     pieces.push(
       run('conduit', [on(2, 0.9 * down, 3.9, 0.35), on(2, 1.9 * down, 3.9, 0.35), on(slope, -1.2 * down, 3.9, 0.22), on(slope, -0.2 * down, 3.9, 0.22), on(slope, 0.4 * down, 3.2, 0.22), on(slope, 0.4 * down, 0.9, 0.22), on(slope, 0.4 * down, 0.9, 0)], OUT[slope]),
       run('conduit', [on(slope, 1.0 * down, 0.9, 0), on(slope, 1.0 * down, 0.9, 0.22), on(slope, 1.0 * down, 4.4, 0.22), on(slope, 1.9 * down, 5.1, 0.22), on(wall, -1.0 * down, 5.1, 0.22), on(wall, 1.6 * down, 5.1, 0.22), on(wall, 1.6 * down, 5.1, 0)], OUT[wall]),
@@ -383,10 +414,7 @@ export function finishedPieces({ barrel: b, doors, ends, windows, taken }: Finis
     ...hullCells(b).map((c) => c.plate),
     ...at.flatMap((end) => [dockingRing(b, end), ...endPanels(b, end)]),
     ...doors.filter((d) => END[d.wall] === undefined || ends.includes(END[d.wall]!)).map((d) => portAt(b, d)),
-    ...hullFittings(b, doors).filter((p) => {
-      const box = boundsOf(p);
-      return box.min.z > b.from + 0.2 && box.max.z < b.to - 0.2 && free(p);
-    }),
+    ...hullFittings(b, doors).filter(free),
     ...at.map((end) => {
       const bellows = bellowsAt(b, end);
       return !doors.some((d) => END[d.wall] === end.sign) && free(bellows) ? bellows : ringPlate(b, end);

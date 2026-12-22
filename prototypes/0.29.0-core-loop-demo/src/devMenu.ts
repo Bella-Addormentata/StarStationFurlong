@@ -98,8 +98,11 @@ import {
   autoAcceptEnabled, setAutoAccept, northDoorUnlocked, setNorthDoorUnlocked,
   subscribeStationParts, type PresetId,
 } from './stationParts';
-import { MATERIALS, materialList, moduleBill, noMaterials, stepName, type MaterialKind } from './moduleBuild';
-import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds } from './moduleBuildDoc';
+import {
+  MATERIALS, addMaterialsTo, anyMaterials, billOf, eachKind, materialList, noMaterials, stepName, type MaterialKind, type Materials,
+} from './moduleBuild';
+import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds, type RoomBuilds } from './moduleBuildDoc';
+import { moduleBill } from './moduleSize';
 import { writeRobotConfig } from './robotDoc';
 import { showHint } from './hud';
 import type { World } from './world';
@@ -604,14 +607,21 @@ function spawnFurniture(kind: FurnitureKind): string | null {
 /** How many of one material a press puts in the room. */
 const MATERIAL_BUNDLE = 8;
 
+/** What the jobs under way here are still short of together, or null. */
+function stillShort({ builds, stock }: Pick<RoomBuilds, 'builds' | 'stock'>): Materials | null {
+  const bill = builds.reduce((t, b) => addMaterialsTo(t, billOf(b.record.steps)), noMaterials());
+  const short = eachKind((k) => Math.max(0, bill[k] - stock[k]));
+  return anyMaterials(short) ? short : null;
+}
+
 /** Building materials for this room: a bundle of one kind, or without one all
- *  that a whole module takes. */
+ *  that the jobs here still need, else what a standard module takes. */
 function addBuildingMaterials(kind?: MaterialKind): void {
   if (!getWorld()?.isPlayerActive()) {
     showHint('DEV: enter the room first.');
     return;
   }
-  const more = kind ? { ...noMaterials(), [kind]: MATERIAL_BUNDLE } : moduleBill();
+  const more = kind ? { ...noMaterials(), [kind]: MATERIAL_BUNDLE } : stillShort(readRoomBuilds()) ?? moduleBill();
   addMaterials(more);
   showHint(`DEV: 🏗️ ${materialList(more)} put in this room.`);
 }
@@ -621,13 +631,13 @@ function addConstructionRobot(): void {
   const dockId = spawnFurniture('charging-dock');
   if (!dockId) return;
   writeRobotConfig(dockId, { routine: 'build' });
-  showHint('DEV: 🤖 a construction robot joined this room. It works on any module being built from here.');
+  showHint('DEV: 🤖 a construction robot joined this room. It works on any module being built or taken apart from here.');
 }
 
 function finishBuildStep(): void {
   showHint(skipBuildStep()
     ? 'DEV: ⏩ step finished. What it was short of is in the room too.'
-    : 'DEV: no module is being built from this room.');
+    : 'DEV: the construction robots have nothing to do in this room.');
 }
 
 /**
@@ -1319,6 +1329,7 @@ function refreshBuildRows(): void {
   if (!host) return;
   const { builds, stock, robots } = readRoomBuilds();
   const open = builds.find((b) => b.state !== 'built');
+  const short = stillShort({ builds, stock });
   const count = (n: number) => `<span style="color:rgba(255,179,0,0.5);">× ${n}</span>`;
   const row = (label: string, button: string) => `<div style="${ROW_STYLE}"><span>${label}</span>${button}</div>`;
   host.innerHTML = [
@@ -1327,15 +1338,15 @@ function refreshBuildRows(): void {
       `<button type="button" data-dev-action="add-material" data-kind="${m.kind}" style="${BTN_STYLE}">+${MATERIAL_BUNDLE}</button>`,
     )),
     row(
-      '📦 ALL FOR ONE MODULE',
-      `<button type="button" data-dev-action="add-material" title="${materialList(moduleBill())}" style="${BTN_STYLE}">+1 SET</button>`,
+      short ? '📦 ALL THE BUILDS HERE STILL NEED' : '📦 ALL FOR ONE MODULE, 12 × 12 M',
+      `<button type="button" data-dev-action="add-material" title="${materialList(short ?? moduleBill())}" style="${BTN_STYLE}">+1 SET</button>`,
     ),
     row(
       `🤖 CONSTRUCTION ROBOT ${count(robots.length)}`,
-      `<button type="button" data-dev-action="add-build-robot" title="A robot dock set to Build modules" style="${BTN_STYLE}">+1</button>`,
+      `<button type="button" data-dev-action="add-build-robot" title="A robot dock set to Construction" style="${BTN_STYLE}">+1</button>`,
     ),
     open
-      ? row(`⏩ FINISH ${stepName(open.progress.step)}`, `<button type="button" data-dev-action="skip-build-step" style="${BTN_STYLE}">FINISH</button>`)
+      ? row(`⏩ FINISH ${stepName(open.record.kind, open.progress.step)}`, `<button type="button" data-dev-action="skip-build-step" style="${BTN_STYLE}">FINISH</button>`)
       : row('<span style="color:rgba(255,179,0,0.4);">nothing being built: a free door\'s computer › START BUILDING</span>', ''),
   ].join('');
 }

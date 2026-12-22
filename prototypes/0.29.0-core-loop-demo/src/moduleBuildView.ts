@@ -11,9 +11,9 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { DoorWall } from './doorLayoutDoc';
+import type { RoomHalf } from './isoSurroundings';
 import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
-import { RING_INNER, RING_OUTER, type PartShape, type Piece } from './moduleHullParts';
+import { AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type HullDoor, type PartShape, type Piece } from './moduleHullParts';
 import { buildPicture, haloPicture, onPatch, type PatchName } from './moduleBuildPaint';
 
 // ── Painted geometry ─────────────────────────────────────────────────────────
@@ -528,12 +528,22 @@ export class ModuleBuildView {
   /** Steps done, as drawn: it follows what World says. */
   private shown = -1;
   private hands = 1;
+  /** Its barrel lies along the module, which may lie along x. */
+  private readonly turn: number;
 
-  constructor(wall: DoorWall, lateral: number) {
+  /** A module of this half-size, hanging on its door `birth`. */
+  constructor({ halfX, halfZ }: RoomHalf, birth: HullDoor) {
     this.group.name = 'moduleBuild';
     this.steel = buildSteel();
     this.steel.alphaTest = 0.5; // the floor's grating
-    const parts = modulePieces(wall, lateral);
+    const turned = halfX > halfZ;
+    this.turn = turned ? Math.PI / 2 : 0;
+    const barrel = turned ? barrelOf(halfZ, halfX) : barrelOf(halfX, halfZ);
+    const parts = modulePieces(barrel, turned ? turnedDoor(birth) : birth);
+    // All of it, with the room its bellows and antennas take: what the camera
+    // must see to draw any of it.
+    const reach = Math.hypot(barrel.long, Math.max(...barrel.outline.map((p) => Math.hypot(p.a, p.y - AXIS_Y)))) + 3;
+    const whole = new THREE.Sphere(new THREE.Vector3(0, AXIS_Y, 0), reach);
     const kinds = new Map<string, BuildPart[]>();
     for (const part of parts) {
       this.counts[part.step] = (this.counts[part.step] ?? 0) + 1;
@@ -544,9 +554,7 @@ export class ModuleBuildView {
     const meshes = new Map<string, { mesh: THREE.InstancedMesh; next: number }>();
     for (const [kind, alike] of kinds) {
       const mesh = new THREE.InstancedMesh(shapeOf(alike[0]), this.steel, alike.length);
-      // The module's own size round its middle: what the camera must see to
-      // draw any of it.
-      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2, 0), 12);
+      mesh.boundingSphere = whole;
       this.group.add(mesh);
       meshes.set(kind, { mesh, next: 0 });
     }
@@ -565,6 +573,12 @@ export class ModuleBuildView {
       this.drawn.push({ part, k, index: 0, object, done: 0 });
     }
     this.group.traverse((o) => { o.raycast = () => {}; });
+  }
+
+  /** Where the module stands, and how it is turned. */
+  place(at: { x: number; z: number; rotY: number }): void {
+    this.group.position.set(at.x, 0, at.z);
+    this.group.rotation.y = at.rotY + this.turn;
   }
 
   /** A piece drawn on its own. Its geometry is at true size, so its place

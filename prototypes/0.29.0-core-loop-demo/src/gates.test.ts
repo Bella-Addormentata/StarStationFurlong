@@ -49,7 +49,8 @@ import { destinationsFromRecords, setBerthPoseLookup } from './stationDirectory'
 import { farDockPatch, farGateAdmitted } from './dockRules';
 import { arrivalBerths, planArrivalDock } from './shipArrival';
 import { askForGate } from './dockAsks';
-import { standardSteps } from './moduleBuild';
+import { DEFAULT_DIMS } from './floorPlanDoc';
+import { buildSteps } from './moduleSize';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -140,7 +141,7 @@ describe('the gate on a dock port', () => {
     writeDoorPolicy('east', { passage: 'public', construction: 'owner', adapter: true, gate: 2, autoFerry: true });
     const builds = doc.getMap('moduleBuild');
     builds.set('build:module-a', {
-      roomId: 'module-a', name: 'Lab', doorId: 'north', steps: standardSteps(), startedAt: 1,
+      kind: 'new', roomId: 'module-a', name: 'Lab', dims: DEFAULT_DIMS, doorId: 'north', steps: buildSteps(), startedAt: 1,
       pairing: { paired: true, connectedRoomAddress: seed('module-a') },
     });
     // It keeps its number: the gate is only shut, on the boards and to a DOCK.

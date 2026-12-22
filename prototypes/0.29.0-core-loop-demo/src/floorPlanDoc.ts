@@ -33,10 +33,6 @@ import {
 } from './cupola';
 
 export const DOOR_LATTICE = 0.5;
-/** |lateral| bound keeping opening+posts inside the 11.8 run for BOTH door
- *  sizes (large: 1.2 half-opening + 0.3 post + margin from the ±5.9 corner). */
-export const DOOR_LATERAL_LIMIT = 4.0;
-
 /** Legacy placements verbatim (doors.ts front points project onto the wall). */
 export const LEGACY_PLACEMENTS: Record<DoorId, { x: number; z: number }> = {
   north: { x: 0, z: -6 },
@@ -63,6 +59,13 @@ export const DEFAULT_DIMS: RoomDims = { cols: 2, rows: 2 };
 
 export interface RoomDims { cols: number; rows: number }
 
+/** Shape guard for a stored size (peer writes). */
+export function isRoomDims(v: unknown): v is RoomDims {
+  if (typeof v !== 'object' || v === null) return false;
+  const { cols, rows } = v as Partial<RoomDims>;
+  return [cols, rows].every((n) => Number.isInteger(n) && n! >= ROOM_TILE_MIN && n! <= ROOM_TILE_MAX);
+}
+
 /** Cached half-extents in metres — read cheaply per-cell in the walkable bake;
  *  recomputed only when the floorPlan map changes (see recomputeRoomHalf). */
 let roomHalf = { halfX: DEFAULT_DIMS.cols * TILE_SIZE / 2, halfZ: DEFAULT_DIMS.rows * TILE_SIZE / 2 };
@@ -71,6 +74,10 @@ const BASE_TILES = [[-1, -1], [0, -1], [-1, 0], [0, 0]] as const;
 
 let boundDoc: Y.Doc | null = null;
 let planMap: Y.Map<unknown> | null = null;
+/** The bound room's size as the station list has it (bindFloorPlan). */
+let listedDims: RoomDims | null = null;
+/** The bound room's state has arrived (roomPlanArrived). */
+let planArrived = false;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -79,12 +86,30 @@ function notify(): void {
   }
 }
 
-export function bindFloorPlan(doc: Y.Doc): void {
-  boundDoc = doc;
-  planMap = doc.getMap('floorPlan');
-  planMap.observe(() => { recomputeRoomHalf(); notify(); });
+function planChanged(): void {
   recomputeRoomHalf();
   notify();
+}
+
+/** `listed`: the size the station list has for the room. It stands while the
+ *  room can't say so itself: until its state arrives, and in a module robots
+ *  built until its maker walks in and owns it. */
+export function bindFloorPlan(doc: Y.Doc, listed?: RoomDims): void {
+  boundDoc = doc;
+  planMap = doc.getMap('floorPlan');
+  planArrived = false;
+  listedDims = isRoomDims(listed) ? { cols: listed.cols, rows: listed.rows } : null;
+  planMap.observe(planChanged);
+  if (listedDims) doc.getMap('roomInfo').observe((event) => { if (event.keysChanged.has('owner')) planChanged(); });
+  planChanged();
+}
+
+/** The state of the room of `doc` has arrived: what it doesn't say by now,
+ *  nobody has said. */
+export function roomPlanArrived(doc: Y.Doc): void {
+  if (doc !== boundDoc || planArrived) return;
+  planArrived = true;
+  if (listedDims) planChanged();
 }
 
 export function subscribeFloorPlan(listener: () => void): () => void {
@@ -132,27 +157,22 @@ function doorWallCoord(doorId: DoorId): number {
 
 /** 🧱 #66 R1: the along-wall slide clamp for a door, derived from ITS wall's
  *  run — n/s doors slide in X (wall run 2·halfX), e/w in Z (run 2·halfZ). The
- *  opening + posts must stay clear of the corner (~2 m inset), and we never
- *  exceed the legacy DOOR_LATERAL_LIMIT cap. Default 2×2 room ⇒ min(4.0, 6−2)
- *  = 4.0, exactly the legacy bound (byte-identical). A narrow rectangle (e.g. a
- *  1-tile axis, half=3) shrinks it to 1.0 so a door can never slide off-wall. */
+ *  opening + posts must stay clear of the corner (~2 m inset): ±4 in the
+ *  default 2×2 room, ±1 on a wall one tile long. */
 const DOOR_LATERAL_CLEARANCE = 2.0;
 function doorLateralLimit(doorId: DoorId): number {
-  const { halfX, halfZ } = roomHalfExtents();
-  const half = doorId === 'north' || doorId === 'south' ? halfX : halfZ;
-  return Math.max(0, Math.min(DOOR_LATERAL_LIMIT, half - DOOR_LATERAL_CLEARANCE));
+  return doorLateralLimitForWall(doorId === 'north' ? 'y-' : doorId === 'south' ? 'y+' : doorId === 'east' ? 'x+' : 'x-');
 }
 
 /** 🚪 #28 S6b (door editor): the same along-wall clamp keyed by WALL rather than
  *  a cardinal door id — a FREE door has no cardinal id, only its wall. n/s doors
  *  slide in X (run 2·halfX), e/w in Z (run 2·halfZ); opening + posts stay ~2 m
- *  clear of the corner and never exceed the legacy cap. Default 2×2 room ⇒ 4.0. */
+ *  clear of the corner. `half`: a room of another size than this one. */
 export function doorLateralLimitForWall(
   wall: 'x+' | 'x-' | 'y+' | 'y-',
+  { halfX, halfZ } = roomHalfExtents(),
 ): number {
-  const { halfX, halfZ } = roomHalfExtents();
-  const half = wall === 'y-' || wall === 'y+' ? halfX : halfZ;
-  return Math.max(0, Math.min(DOOR_LATERAL_LIMIT, half - DOOR_LATERAL_CLEARANCE));
+  return Math.max(0, (wall === 'y-' || wall === 'y+' ? halfX : halfZ) - DOOR_LATERAL_CLEARANCE);
 }
 
 /** A door's default (un-slid) placement for the CURRENT room size: the derived
@@ -272,25 +292,18 @@ export function clearDoorSlide(doorId: string): void {
   });
 }
 
-// ── 📐 Room dimensions read/write (R0 — no consumers yet) ────────────────────
+// ── 📐 Room dimensions read/write ────────────────────────────────────────────
 
-function sanitizeTileCount(n: unknown): number | null {
-  if (typeof n !== 'number' || !Number.isInteger(n)) return null;
-  if (n < ROOM_TILE_MIN || n > ROOM_TILE_MAX) return null;
-  return n;
-}
-
-/** Sanitized read of the room's tile dimensions. Absent or malformed on EITHER
- *  axis ⇒ the whole thing falls back to DEFAULT_DIMS (2×2) — a partially-written
- *  or hostile `dims` can never yield a lopsided room. */
+/** The room's size in tiles. Absent or malformed on EITHER axis ⇒ the whole
+ *  thing falls back — a partially-written or hostile `dims` can never yield a
+ *  lopsided room: to the station list's word while that stands
+ *  (bindFloorPlan), else to DEFAULT_DIMS (2×2). */
 export function readRoomDims(): RoomDims {
   if (!docAlive()) return { ...DEFAULT_DIMS };
-  const raw = planMap!.get('dims') as Partial<RoomDims> | undefined;
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_DIMS };
-  const cols = sanitizeTileCount(raw.cols);
-  const rows = sanitizeTileCount(raw.rows);
-  if (cols === null || rows === null) return { ...DEFAULT_DIMS };
-  return { cols, rows };
+  const raw = planMap!.get('dims');
+  if (isRoomDims(raw)) return { cols: raw.cols, rows: raw.rows };
+  const saysItself = planArrived && boundDoc!.getMap('roomInfo').has('owner');
+  return { ...(listedDims && !saysItself ? listedDims : DEFAULT_DIMS) };
 }
 
 /** Cached half-extents in metres derived from the sanitized dims. Cheap enough
@@ -474,10 +487,7 @@ export function roomPlaceBounds(): { boundX: number; boundZ: number } {
  *  well as on read. Bumps meta.v→2 + minClient so a pre-rectangle client that
  *  loads a resized room is warned (it would render the legacy 2×2 walls). */
 export function writeRoomDims(cols: number, rows: number): void {
-  if (!docAlive()) return;
-  const c = sanitizeTileCount(cols);
-  const r = sanitizeTileCount(rows);
-  if (c === null || r === null) return;
+  if (!docAlive() || !isRoomDims({ cols, rows })) return;
   boundDoc!.transact(() => {
     // 🔭 A resize that makes the cupola wall a SIDE wall ends the cupola —
     // kept dormant, it could come back over doors or windows placed on that
@@ -485,7 +495,7 @@ export function writeRoomDims(cols: number, rows: number): void {
     // dormant before this resize (a peer set it while another resized) is
     // just as stale, so it goes too.
     const currentCupolas = readCupolaWalls();
-    const nextHalf = { halfX: c * TILE_SIZE / 2, halfZ: r * TILE_SIZE / 2 };
+    const nextHalf = { halfX: cols * TILE_SIZE / 2, halfZ: rows * TILE_SIZE / 2 };
     const nextCupolas = currentCupolas.filter((wall) =>
       cupolaPlans(roomHalfExtents(), wall).length > 0 && cupolaPlans(nextHalf, wall).length > 0,
     );
@@ -496,8 +506,8 @@ export function writeRoomDims(cols: number, rows: number): void {
         planMap!.delete('cupola');
       }
     }
-    planMap!.set('dims', { cols: c, rows: r });
-    const nonDefault = c !== DEFAULT_DIMS.cols || r !== DEFAULT_DIMS.rows;
+    planMap!.set('dims', { cols, rows });
+    const nonDefault = cols !== DEFAULT_DIMS.cols || rows !== DEFAULT_DIMS.rows;
     if (nonDefault) {
       planMap!.set('meta', { v: 2 });
       const roomInfo = boundDoc!.getMap('roomInfo');

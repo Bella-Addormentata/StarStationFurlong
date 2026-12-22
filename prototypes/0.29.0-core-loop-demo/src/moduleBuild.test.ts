@@ -1,20 +1,22 @@
 /**
- * 🏗️ Building a module in steps: how far the materials let it get, how the
- * robots' hours add up, and the room doc that keeps both.
+ * 🏗️ Building a module in steps, taking it apart and changing its length: how
+ * far the materials let it get, how the robots' hours add up, and the room
+ * doc that keeps both.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 import {
-  BUILD_STEPS, addMaterialsTo, buildAnnouncement, buildStatusText, isBuildSteps, isMaterials, materialList, moduleBill,
-  movedOn, noMaterials, percentDone, progressAt, readNews, reachOf, shareOut, standardSteps, totalHours,
-  type Materials, type ModuleBuildRecord,
+  STEP_WORDS, addMaterialsTo, billOf, buildAnnouncement, buildStatusText, isBuildSteps, isMaterials, jobIdOf, materialList,
+  movedOn, noMaterials, percentDone, progressAt, readNews, reachOf, shareOut, totalHours,
+  type BuildKind, type DoorBuild, type LengthBuild, type Materials,
 } from './moduleBuild';
 import {
   MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, buildSettled, buildsOff, builtModules, cancelModuleBuild, doorIsBuilding,
-  doorsBuildingIn, finishModuleBuild, modulesBuiltHere, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
+  doorsBuildingIn, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
+import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill } from './moduleSize';
 import { bindRobotDoc, clearRobotConfig, releaseOrphanedDocks, writeRobotConfig } from './robotDoc';
 
 const store = new Map<string, string>();
@@ -31,21 +33,32 @@ const T0 = 1_766_000_000_000;
 const at = (min: number) => T0 + min * MIN;
 const mats = (m: Partial<Materials>): Materials => ({ ...noMaterials(), ...m });
 
-const record = (over: Partial<ModuleBuildRecord> = {}): ModuleBuildRecord => ({
-  roomId: 'module-a', name: 'Grand Lobby', doorId: 'east',
+const SIZE = { cols: 2, rows: 2 };
+const LONG = { cols: 2, rows: 3 };
+const record = (over: Partial<DoorBuild> = {}): DoorBuild => ({
+  kind: 'new', roomId: 'module-a', name: 'Grand Lobby', dims: SIZE, doorId: 'east',
   pairing: { paired: true, connectedRoomAddress: 'ssf://room#room=module-a', farDoor: 'd:1', farWall: 'x-', farLateral: 0 },
-  steps: standardSteps(), startedAt: T0, ...over,
+  steps: buildSteps(), startedAt: T0, ...over,
 });
+/** Taking that module apart, and what comes of it. */
+const apart = (over: Partial<DoorBuild> = {}): DoorBuild => record({ kind: 'apart', steps: apartSteps(SIZE), back: moduleBill(), ...over });
+/** The room's own module, another 6 m long. */
+const longer = (over: Partial<LengthBuild> = {}): LengthBuild => ({
+  kind: 'longer', roomId: 'home', name: 'Hub', dims: SIZE, to: LONG, end: 'y+', steps: lengthSteps(SIZE, LONG), startedAt: T0, ...over,
+});
+const shorter = (over: Partial<LengthBuild> = {}): LengthBuild =>
+  longer({ kind: 'shorter', dims: LONG, to: SIZE, steps: lengthSteps(LONG, SIZE), back: ringsBill(LONG, SIZE), ...over });
 
-describe('what a module takes', () => {
-  it('is twice the labor of taking one apart, over four steps', () => {
-    expect(BUILD_STEPS.map((s) => s.name)).toEqual(['FRAME', 'RINGS AND FLOOR', 'HULL AND WIRING', 'FIT-OUT']);
-    expect(totalHours(BUILD_STEPS)).toBe(48);
-    expect(moduleBill()).toEqual({ beam: 24, plate: 32, insulation: 8, copper: 16 });
+describe('what a job takes', () => {
+  it('has a word for every step of every job', () => {
+    const steps: Record<BuildKind, number> = {
+      new: buildSteps().length, apart: apartSteps(SIZE).length, longer: lengthSteps(SIZE, LONG).length, shorter: lengthSteps(LONG, SIZE).length,
+    };
+    for (const kind of Object.keys(steps) as BuildKind[]) expect(STEP_WORDS[kind], kind).toHaveLength(steps[kind]);
   });
 
   it('gets as far as its scarcest material, step by step', () => {
-    const steps = standardSteps();
+    const steps = buildSteps();
     expect(reachOf(steps, moduleBill())).toEqual({ hours: 48, step: 4, short: noMaterials() });
     // Nothing at hand: nothing can start.
     expect(reachOf(steps, noMaterials())).toEqual({ hours: 0, step: 0, short: mats({ beam: 16 }) });
@@ -58,7 +71,7 @@ describe('what a module takes', () => {
   });
 
   it('says where the labor so far gets it', () => {
-    const steps = standardSteps();
+    const steps = buildSteps();
     expect(progressAt(steps, 0)).toEqual({ step: 0, part: 0, whole: 0 });
     expect(progressAt(steps, 6)).toEqual({ step: 0, part: 0.5, whole: 6 / 48 });
     // A step's end is the next one's start.
@@ -80,8 +93,8 @@ describe('what a module takes', () => {
     for (const bad of [null, 3, {}, { beam: 1 }, mats({ beam: -1 }), mats({ beam: 1.5 }), mats({ beam: NaN }), { ...noMaterials(), wood: 1 }]) {
       expect(isMaterials(bad)).toBe(false);
     }
-    expect(isBuildSteps(standardSteps())).toBe(true);
-    for (const bad of [[], [{ hours: -1, needs: noMaterials() }], [{ hours: Infinity, needs: noMaterials() }], [{ hours: 1 }], Array(9).fill(standardSteps()[0])]) {
+    expect(isBuildSteps(buildSteps())).toBe(true);
+    for (const bad of [[], [{ hours: -1, needs: noMaterials() }], [{ hours: Infinity, needs: noMaterials() }], [{ hours: 1 }], Array(9).fill(buildSteps()[0])]) {
       expect(isBuildSteps(bad)).toBe(false);
     }
   });
@@ -106,7 +119,7 @@ describe('a room building modules', () => {
     dock(id);
     writeRobotConfig(id, { routine: 'build' });
   });
-  const start = (over: Partial<ModuleBuildRecord> = {}, min = 0) => startModuleBuild({ ...record(over) }, at(min));
+  const start = (over: Partial<DoorBuild> = {}, min = 0) => startModuleBuild(record(over), at(min));
   const casino = { roomId: 'module-b', name: 'Casino', doorId: 'west' };
   const bind = (d: Y.Doc) => {
     bindFurnitureDoc(d);
@@ -260,10 +273,8 @@ describe('a room building modules', () => {
     // The same module again starts from nothing.
     start({}, 6);
     expect(first(7).progress.part).toBeCloseTo(1 / 12);
-    expect([...modulesBuiltHere()]).toEqual([]);
     finishModuleBuild('module-a', at(60));
     expect(read(60)).toMatchObject({ builds: [], stock: mats({ beam: 5 }) });
-    expect([...modulesBuiltHere()]).toEqual(['module-a']);
     // Ended twice (two games at once) takes them once.
     finishModuleBuild('module-a', at(61));
     expect(read(61).stock).toEqual(mats({ beam: 5 }));
@@ -380,6 +391,72 @@ describe('a room building modules', () => {
     expect(keys).toHaveLength(1);
   });
 
+  it('takes a module apart for nothing, and has its materials after that', () => {
+    robot('dock-1', 0);
+    expect(startModuleBuild(apart(), at(0))).toBeNull();
+    expect(doorIsBuilding('east')).toBe(true);
+    // The module is one job's at a time, whatever the door.
+    expect(start({ doorId: 'west' }, 1)).toMatch(/already being taken apart/);
+    expect(first(23)).toMatchObject({ state: 'working', reach: { short: noMaterials() } });
+    expect(read(23).stock).toEqual(noMaterials());
+    expect(first(24)).toMatchObject({ state: 'built', progress: { whole: 1 } });
+    // The plates and beams come off as it ends, not before.
+    expect(read(24).stock).toEqual(noMaterials());
+    const job = jobIdOf(apart());
+    finishModuleBuild(job, at(25));
+    finishModuleBuild(job, at(26));
+    expect(read(26)).toMatchObject({ builds: [], stock: moduleBill() });
+    // They build the next one.
+    start({ roomId: 'module-b' }, 30);
+    expect(first(31)).toMatchObject({ state: 'working', reach: { step: 4 } });
+  });
+
+  it('leaves a module whole when taking it apart is called off, and can begin again', () => {
+    robot('dock-1', 0);
+    startModuleBuild(apart(), at(0));
+    cancelModuleBuild(jobIdOf(apart()), at(10));
+    expect(read(10)).toMatchObject({ builds: [], stock: noMaterials() });
+    expect(buildsOff()).toEqual([]); // no connection to give back
+    startModuleBuild(apart(), at(20));
+    expect(first(21).hours).toBe(1);
+  });
+
+  it('works on the length of its own module, one change at a time', () => {
+    robot('dock-1', 0);
+    addMaterials(billOf(lengthSteps(SIZE, LONG)), at(0));
+    expect(startModuleBuild(longer(), at(0))).toBeNull();
+    expect(startModuleBuild(longer({ end: 'y-' }), at(1))).toMatch(/end cap is off already/);
+    expect(lengthBuild(at(1))?.record).toMatchObject({ end: 'y+', to: LONG });
+    // It is at no door, and holds up none.
+    expect(doorsBuildingIn(doc).size).toBe(0);
+    start(casino, 2);
+    const hours = totalHours(longer().steps);
+    expect(read(hours).builds.map((b) => b.state)).toEqual(['built', 'materials']);
+    finishModuleBuild(jobIdOf(longer()), at(hours));
+    expect(read(hours).stock).toEqual(noMaterials());
+    // Shorter again: the ring that comes out is there to use.
+    startModuleBuild(shorter({ startedAt: at(100) }), at(100));
+    finishModuleBuild(jobIdOf(shorter({ startedAt: at(100) })), at(150));
+    expect(read(150).stock).toEqual(ringsBill(LONG, SIZE));
+  });
+
+  it('reads no job that makes no sense', () => {
+    const map = doc.getMap('moduleBuild');
+    const put = (b: DoorBuild | LengthBuild, over: object = {}) => map.set(`build:${jobIdOf(b)}`, { ...b, ...over });
+    put(record(), { back: moduleBill() }); // a new module gives nothing back
+    put(apart({ roomId: 'module-b', doorId: 'west' }), { back: undefined });
+    put(longer(), { to: { cols: 3, rows: 2 } }); // the diameter stays
+    put(longer({ startedAt: at(1) }), { to: SIZE });
+    put(longer({ startedAt: at(2) }), { end: 'x+' }); // a side
+    put(shorter({ startedAt: at(3) }), { to: LONG });
+    put(record({ roomId: 'module-c', doorId: 'south' }), { kind: 'wider' });
+    put(record({ roomId: 'module-d', doorId: 'north' }), { dims: { cols: 2, rows: 6 } });
+    expect(read(5).builds).toEqual([]);
+    put(record());
+    put(longer());
+    expect(read(5).builds.map((b) => b.record.kind)).toEqual(['longer', 'new']);
+  });
+
   it('keeps word of a build that is off for whoever started it', () => {
     start();
     start(casino, 1);
@@ -427,7 +504,7 @@ describe('a room building modules', () => {
 });
 
 describe('what it says', () => {
-  const facts = (over: Record<string, unknown> = {}) => ({ record: record(), state: 'working', crew: ['a', 'b'], progress: progressAt(standardSteps(), 6), have: moduleBill(), reach: reachOf(standardSteps(), moduleBill()), hours: 6, ...over }) as never;
+  const facts = (over: Record<string, unknown> = {}) => ({ record: record(), state: 'working', crew: ['a', 'b'], progress: progressAt(buildSteps(), 6), have: moduleBill(), reach: reachOf(buildSteps(), moduleBill()), hours: 6, ...over }) as never;
 
   it('says what a build is doing and what it is short of', () => {
     expect(buildStatusText(facts())).toBe('2 robots at work, about 21 min to go.');
@@ -438,16 +515,20 @@ describe('what it says', () => {
     expect(buildStatusText(facts({ state: 'built', crew: [] }), { blocked: 'this module is in flight' })).toBe('Built. Not joined to the door yet: this module is in flight.');
     expect(percentDone(facts())).toBe(12);
     // All but done is not done.
-    expect(percentDone(facts({ progress: progressAt(standardSteps(), 47.99) }))).toBe(99);
+    expect(percentDone(facts({ progress: progressAt(buildSteps(), 47.99) }))).toBe(99);
+    const done = { state: 'built', crew: [] };
+    expect(buildStatusText(facts({ ...done, record: apart() }))).toBe('Taken apart. Clearing it away.');
+    expect(buildStatusText(facts({ ...done, record: shorter() }), { blocked: 'something stands in the way' }))
+      .toBe("The end cap is back on. It can't be closed up yet: something stands in the way.");
   });
 
   it('has a robot speak as a step begins and as the materials give out, once each', () => {
     const one = buildAnnouncement(facts(), undefined)!;
     expect(one.text).toBe('🏗️ FRAME: welding the ribs and beams.');
-    expect(buildAnnouncement(facts({ progress: progressAt(standardSteps(), 7) }), one.said)).toBeNull();
-    const two = buildAnnouncement(facts({ progress: progressAt(standardSteps(), 13) }), one.said)!;
+    expect(buildAnnouncement(facts({ progress: progressAt(buildSteps(), 7) }), one.said)).toBeNull();
+    const two = buildAnnouncement(facts({ progress: progressAt(buildSteps(), 13) }), one.said)!;
     expect(two.text).toMatch(/^🏗️ RINGS AND FLOOR: /);
-    const out = buildAnnouncement(facts({ state: 'materials', progress: progressAt(standardSteps(), 13), reach: { hours: 13, step: 1, short: mats({ plate: 7 }) } }), two.said)!;
+    const out = buildAnnouncement(facts({ state: 'materials', progress: progressAt(buildSteps(), 13), reach: { hours: 13, step: 1, short: mats({ plate: 7 }) } }), two.said)!;
     expect(out.text).toBe('🏗️ Out of materials. I need 7 hull plates more.');
     expect(buildAnnouncement(facts({ state: 'queued' }), out.said)).toBeNull();
   });

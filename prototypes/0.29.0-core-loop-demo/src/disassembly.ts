@@ -29,8 +29,9 @@
  */
 
 import type { AtlasEntry, AtlasOwner, NamingRoom } from './stationAtlas';
-import { MAX_DOORS_PER_ENTRY, berthDoorIds, isSaneDims, ownValue, roomIdFromSeed } from './stationAtlas';
+import { MAX_DOORS_PER_ENTRY, berthDoorIds, ownValue, roomIdFromSeed } from './stationAtlas';
 import type { DoorRecord } from './doorsDoc';
+import { isRoomDims } from './floorPlanDoc';
 import { isDockChain } from './adapter';
 import { realMsFor } from './orbits';
 import { isDeedHolder, legacyOwnerMarker } from './roomOwner';
@@ -108,7 +109,7 @@ export interface DisassemblyWork {
 
 /** Labor hours to take apart a module of this size. */
 export function laborHoursFor(dims?: { cols: number; rows: number }): number {
-  const d = dims && isSaneDims(dims) ? dims : FALLBACK_DIMS;
+  const d = dims && isRoomDims(dims) ? dims : FALLBACK_DIMS;
   return LABOR_HOURS_PER_TILE * d.cols * d.rows;
 }
 

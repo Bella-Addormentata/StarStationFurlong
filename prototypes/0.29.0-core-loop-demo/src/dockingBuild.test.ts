@@ -33,13 +33,20 @@ import { setDoorRecords } from './doorLayout';
 import { defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
-import { standardSteps } from './moduleBuild';
+import { DEFAULT_DIMS } from './floorPlanDoc';
 import { dropMint, keepMint, keptMint } from './mintedModules';
-import { bindModuleBuildDoc, finishModuleBuild, readRoomBuilds, startModuleBuild, tendModuleBuilds } from './moduleBuildDoc';
+import { bindModuleBuildDoc, finishModuleBuild, readRoomBuilds, startModuleBuild, tendModuleBuilds, type NewBuild } from './moduleBuildDoc';
+import type { DoorBuild } from './moduleBuild';
+import { buildSteps } from './moduleSize';
 import { bindShipDoc, defaultFlight, writeFlightRecord } from './shipDoc';
 import { partsCount } from './stationParts';
 
 const seed = (room: string) => `ssf://room#room=${room}`;
+/** Another module on its way at `doorId`. */
+const casino = (doorId: string): NewBuild => ({
+  kind: 'new', roomId: 'module-b', name: 'Casino', dims: DEFAULT_DIMS, doorId, steps: buildSteps(),
+  pairing: { paired: true, connectedRoomAddress: seed('module-b'), farWall: doorId === 'north' ? 'y+' : 'x-' },
+});
 
 describe('START BUILDING at a door', () => {
   let docking: DoorDockingPortSystem;
@@ -92,6 +99,29 @@ describe('START BUILDING at a door', () => {
     expect([partsCount('flex'), forgotten]).toEqual([0, []]);
   });
 
+  it('starts one of the size picked, for what that takes', async () => {
+    const dims = { cols: 3, rows: 5 };
+    docking['choiceFor']('east').dims = dims;
+    await press();
+    const [{ record }] = readRoomBuilds().builds;
+    expect(record).toMatchObject({ kind: 'new', dims, steps: buildSteps(dims), pairing: { farDims: dims } });
+    // Joined to the door, the module is known by that size until someone has
+    // been inside.
+    docking.joinBuiltModule(record as DoorBuild);
+    expect(readDoor('east')).toMatchObject({ paired: true, farDims: dims });
+  });
+
+  it('starts none where that size does not fit, however well a smaller one would', async () => {
+    startModuleBuild({ ...casino('north'), dims: { cols: 5, rows: 5 } }, Date.now());
+    docking['choiceFor']('east').dims = { cols: 2, rows: 5 };
+    await press();
+    expect([said, forgotten]).toEqual([[expect.stringMatching(/would overlap Casino, which is being built.*smaller size/)], []]);
+    docking['choiceFor']('east').dims = DEFAULT_DIMS;
+    await press();
+    expect(said).toHaveLength(1);
+    expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino', expect.any(String)]);
+  });
+
   it.each<[string, RegExp, () => void]>([
     ['another module joins the door', /already has a vestibule/, () => writeDoorPairing('east', seed('visitor'))],
     ['the door is removed', /this door is gone/, () => docking.removeDoorGroup('east')],
@@ -101,7 +131,7 @@ describe('START BUILDING at a door', () => {
     ['this module flies off', /FREE-FLIGHT/, () => { writeFlightRecord({ ...defaultFlight(), status: 'free-flight' }); }],
     ['the player walks out', /You left the room/, () => { game.window.__ssfRoomId = 'elsewhere'; }],
   ])('starts nothing when %s before the module is minted', async (_, why, meanwhile) => {
-    startModuleBuild({ roomId: 'module-b', name: 'Casino', doorId: 'north', pairing: { paired: true, connectedRoomAddress: seed('module-b') }, steps: standardSteps() });
+    startModuleBuild(casino('north'), Date.now());
     await press(meanwhile);
     expect(said).toEqual([expect.stringMatching(why)]);
     expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino']);
@@ -114,7 +144,7 @@ describe('START BUILDING at a door', () => {
     const asked: string[] = [];
     docking.onFarDockWrite(async (req) => {
       asked.push(req.kind);
-      if (req.kind === 'dock') startModuleBuild({ roomId: 'module-b', name: 'Casino', doorId: 'east', pairing: { paired: true, connectedRoomAddress: seed('module-b') }, steps: standardSteps() });
+      if (req.kind === 'dock') startModuleBuild(casino('east'), Date.now());
       return { ok: true, detail: 'written' };
     });
     expect((await docking.redockPortAnswer('east')).ok).toBe(false);
@@ -153,9 +183,7 @@ describe('START BUILDING at a door', () => {
   it('gives them back when another player began at the door first', async () => {
     await press();
     // Theirs, a minute older, comes in now.
-    game.doc!.getMap('moduleBuild').set('build:module-b', {
-      roomId: 'module-b', name: 'Casino', doorId: 'east', pairing: { paired: true, connectedRoomAddress: seed('module-b') }, steps: standardSteps(), startedAt: Date.now() - 60_000,
-    });
+    game.doc!.getMap('moduleBuild').set('build:module-b', { ...casino('east'), startedAt: Date.now() - 60_000 });
     tendModuleBuilds();
     docking.settleCalledOff();
     expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino']);

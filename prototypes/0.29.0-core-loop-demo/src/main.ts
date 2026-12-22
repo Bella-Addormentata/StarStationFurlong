@@ -328,7 +328,7 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import {
-  bindModuleBuildDoc, builtModules, doorIsBuilding, doorsBuilding, modulesBuiltHere, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
+  bindModuleBuildDoc, builtModules, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
@@ -421,7 +421,7 @@ import { createGateLink, installGateLink } from "./gateLink";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
 import {
-  bindFloorPlan, subscribeFloorPlan, readRoomDims, endCupolaWalls, roomHalfExtents,
+  bindFloorPlan, roomPlanArrived, subscribeFloorPlan, readRoomDims, writeRoomDims, endCupolaWalls, roomHalfExtents, type RoomDims,
 } from "./floorPlanDoc";
 import { physicalDoorPoseOrNull } from "./doorLayout";
 import {
@@ -2494,7 +2494,8 @@ const gateKeeper = createGateKeeper({
       ferry.farLateral ?? 0,
       ferry.farWall ? halfAlongWall(readAtlas()[ferry.roomId]?.dims, ferry.farWall) : undefined,
     );
-    return moduleOverlapAt(activeBootstrap?.roomId ?? "", at, { joining: ferry.roomId })?.name ?? null;
+    const candidate = { ...at, dims: readAtlas()[ferry.roomId]?.dims };
+    return moduleOverlapAt(activeBootstrap?.roomId ?? "", candidate, { joining: ferry.roomId })?.name ?? null;
   },
   writeDoor: (doorId, rec) => {
     if (yjsSync) writeDoorRecordTo(yjsSync.doc, doorId, rec);
@@ -2566,7 +2567,7 @@ function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     tendModuleBuilds();
-    for (const build of builtModules()) world?.dockingSystem?.joinBuiltModule(build);
+    for (const build of builtModules()) if (build.kind === "new") world?.dockingSystem?.joinBuiltModule(build);
     world?.dockingSystem?.settleCalledOff();
   } catch (err) {
     console.warn("[build] tending the builds failed:", err);
@@ -3300,7 +3301,7 @@ async function joinRoomAtEpoch(
 
   // 🧱 #66 S1: the floor plan (door placements) rides the doc; re-derive the
   // door anchors from the fresh doc immediately (joiners see slid doors).
-  bindFloorPlan(sync.doc);
+  bindFloorPlan(sync.doc, readAtlas()[boot.roomId]?.dims);
   world?.reconcileDoorPlacements();
   world?.reconcileCupola(); // 🔭 a warm doc may already carry a cupola
 
@@ -3359,6 +3360,7 @@ async function joinRoomAtEpoch(
   for (const synced of [sync.whenServerSynced, sync.whenLinkedSynced]) {
     void synced.then(() => {
       if (epoch !== sessionEpoch || yjsSync !== sync) return;
+      roomPlanArrived(sync.doc);
       refreshWarmNeighbours();
       // 🪐 A one-room station held back until its state was here (roomKnown).
       publishPlanetSummary();
@@ -4050,6 +4052,9 @@ async function joinRoomAtEpoch(
     // client minted this session cannot clobber remote state, which is the same
     // argument that licenses the owner/name write above.
     const mintedHere = mintedRoomTemplates.get(boot.roomId);
+    // 📐 …and in the size it was built in: its door's place, its furniture and
+    // the walk in all go by it.
+    if (mintedHere?.dims) writeRoomDims(mintedHere.dims.cols, mintedHere.dims.rows);
     // 🛰️ A room minted with NO berth is a fresh standalone station: it is
     // connected to nothing, so it starts with NO doors and its owner places
     // the first one. Claiming that explicitly is what stops the reconcile
@@ -5755,6 +5760,7 @@ function wireAdapterTransit(): void {
     placement?: {
       wall: DoorWall;
       lateral: number;
+      dims?: RoomDims;
       doorId?: string;
       port?: boolean;
       parts?: ConnectorSegment[];
@@ -5770,10 +5776,10 @@ function wireAdapterTransit(): void {
     mintedRoomIds.add(roomId);
     // 🛰️🚪 A module added from a BERTH is born with exactly ONE door — its way
     // back to this room — centred on a wall that carries the octagon
-    // cross-section. For a square room those are west and east
-    // (hullSection.narrowAxisFor returns 'x', so the barrel's flat END CAPS are
-    // north/south); the module's hull is built from its OWN half-extents, so
-    // that holds whichever wall of ours it was added from. `west` is the pick:
+    // cross-section. A new module is never wider than it is long, so those are
+    // west and east (hullSection.narrowAxisFor returns 'x': the barrel's flat
+    // END CAPS are north/south); the module's hull is built from its OWN
+    // half-extents, so that holds whichever wall of ours it was added from. `west` is the pick:
     // it is an octagon wall and it maps to the same physical wall under every
     // door layout. Which room it LEADS BACK to is the pairing's job, not the
     // compass — so a fixed wall is right for all four parent berths.
@@ -5791,6 +5797,7 @@ function wireAdapterTransit(): void {
       templateId,
       birthWall,
       birthLateral: placement?.lateral ?? 0,
+      dims: placement?.dims,
       birthDoorId: placement?.doorId,
       birthPort: birthWall !== undefined && placement?.port === true,
       parts: placement?.parts,
@@ -6213,7 +6220,6 @@ function harvestStationAtlas(): void {
   // The room's own doors first (each read past the snapshot's cap), then
   // the rest: a flood written ahead of a gangway never pushes it past the
   // atlas's door bound, which would leave the module a station of its own.
-  const built = modulesBuiltHere();
   const doors = [...readAllDoorsWithPhysical().entries()]
     .flatMap(([doorId, r]) => {
       if (!r.paired || !r.connectedRoomAddress) return [];
@@ -6232,6 +6238,7 @@ function harvestStationAtlas(): void {
         farDoor: r.farDoor,
         farWall: r.farWall,
         farLateral: r.farLateral,
+        farDims: r.farDims,
         farYawDeg: r.farYawDeg,
         // ⚓ A visiting ship's berth: drawn from space, never station structure.
         // This room's own live record is the truth, and doorsDoc keeps the
@@ -6240,7 +6247,6 @@ function harvestStationAtlas(): void {
         // as structure. A dock chain counts as a berth either way
         // (harvestIntoAtlas).
         transient: r.transient === true,
-        plated: built.has(roomIdFromSeed(r.connectedRoomAddress)),
         ...(pose
           ? {
               wall: pose.wall,

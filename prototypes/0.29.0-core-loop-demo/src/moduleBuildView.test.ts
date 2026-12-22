@@ -5,8 +5,10 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import type { DoorWall } from './doorLayoutDoc';
 import { MAX_ARMS, modulePieces } from './moduleBuildParts';
 import { ModuleBuildView } from './moduleBuildView';
+import { STANDARD } from './moduleHullParts';
 
 /** How many pieces stand (instances with a size, objects shown); the arms
  *  are apart. */
@@ -24,13 +26,15 @@ function standing(view: ModuleBuildView): number {
   return n;
 }
 
+/** The standard module, hanging on the middle of this wall. */
+const viewAt = (wall: DoorWall) => new ModuleBuildView({ halfX: 6, halfZ: 6 }, { wall, lateral: 0 });
 const armsAt = (view: ModuleBuildView) => view.group.children.filter((c) => c.type === 'Group' && c.visible).length;
 
 describe('a module being built, as drawn', () => {
   it('shows each step whole before the next, and the truss only for the frame', () => {
-    const pieces = modulePieces('y-', 0);
+    const pieces = modulePieces(STANDARD, { wall: 'y-', lateral: 0 });
     const upTo = (step: number) => pieces.filter((p) => p.step <= step && !p.jig).length;
-    const view = new ModuleBuildView('y-', 0);
+    const view = viewAt('y-');
     view.update(0.1, 0, 1, false);
     expect(standing(view)).toBe(0);
     view.update(0.1, 1, 1, false);
@@ -41,8 +45,33 @@ describe('a module being built, as drawn', () => {
     }
   });
 
+  it('stands at any size where the finished module will, along x as well', () => {
+    const boxOf = (halfX: number, halfZ: number, at: { x: number; z: number; rotY: number }) => {
+      const view = new ModuleBuildView({ halfX, halfZ }, { wall: 'y-', lateral: 0 });
+      view.place(at);
+      view.update(0.1, 3, 1, false); // plates on, the fit-out still to come
+      view.group.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      const [m, one] = [new THREE.Matrix4(), new THREE.Box3()];
+      for (const child of view.group.children) {
+        if (!(child instanceof THREE.InstancedMesh)) continue;
+        child.geometry.computeBoundingBox();
+        for (let i = 0; i < child.count; i++) {
+          child.getMatrixAt(i, m);
+          if (Math.abs(m.determinant()) < 1e-9) continue;
+          box.union(one.copy(child.geometry.boundingBox!).applyMatrix4(m.premultiply(child.matrixWorld)));
+        }
+      }
+      view.dispose();
+      return { x: [box.min.x, box.max.x].map(Math.round), z: [box.min.z, box.max.z].map(Math.round) };
+    };
+    expect(boxOf(6, 9, { x: 0, z: 20, rotY: 0 })).toEqual({ x: [-6, 6], z: [11, 29] });
+    expect(boxOf(9, 6, { x: 0, z: 20, rotY: 0 })).toEqual({ x: [-9, 9], z: [14, 26] });
+    expect(boxOf(6, 9, { x: 20, z: 0, rotY: Math.PI / 2 })).toEqual({ x: [11, 29], z: [-6, 6] });
+  });
+
   it('has an arm for each robot at work, none once it is built', () => {
-    const view = new ModuleBuildView('x-', 0);
+    const view = viewAt('x-');
     // Waiting for the first beams: nothing out there for an arm to stand on.
     view.update(0.1, 0, 3, false);
     expect(armsAt(view)).toBe(0);
@@ -60,7 +89,7 @@ describe('a module being built, as drawn', () => {
   });
 
   it('puts the arcs out when nothing is in hand', () => {
-    const view = new ModuleBuildView('x-', 0);
+    const view = viewAt('x-');
     const arcs = () => {
       let lit = 0;
       view.group.traverse((o) => { if (o instanceof THREE.Sprite && o.visible) lit++; });
@@ -74,7 +103,7 @@ describe('a module being built, as drawn', () => {
   });
 
   it('is never in the way of the pointer', () => {
-    const view = new ModuleBuildView('y+', 0);
+    const view = viewAt('y+');
     view.update(0.1, 3.5, 4, true);
     view.group.updateMatrixWorld(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(0, 30, 0), new THREE.Vector3(0, -1, 0));
@@ -83,7 +112,7 @@ describe('a module being built, as drawn', () => {
 
   it('leaves the scene with everything it made', () => {
     const scene = new THREE.Group();
-    const view = new ModuleBuildView('y-', 0);
+    const view = viewAt('y-');
     scene.add(view.group);
     view.update(0.1, 2.5, 2, true);
     const kept = new Set<THREE.BufferGeometry | THREE.Material>();

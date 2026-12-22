@@ -1,6 +1,7 @@
 /**
- * 🛰️ The hull of a module robots built, drawn where the plain one would be:
- * the same way round, with its windows, doors and cupolas in the same places.
+ * 🛰️ A module's plated hull, drawn where octagonHull.ts's plain shell would
+ * be: the same way round, with its windows, doors and cupolas in the same
+ * places.
  */
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -124,23 +125,25 @@ describe('the plated hull of a module', () => {
 });
 
 describe('the hulls of the other modules', () => {
-  it('are plated where robots built them, plain where not', () => {
+  it('are plated too, at their own size, with a collar where they join', () => {
     const seed = (id: string) => `ssf://room#room=${id}`;
+    harvestIntoAtlas({
+      roomId: 'long', name: 'LONG', dims: { cols: 2, rows: 4 },
+      doors: [{ doorId: 'd:2', targetSeed: seed('home'), farDoor: 'west', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 5 }],
+    });
     harvestIntoAtlas({
       roomId: 'home', name: 'HOME', dims: { cols: 2, rows: 2 },
       doors: [
-        { doorId: 'east', targetSeed: seed('built'), farDoor: 'd:1', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 0, plated: true },
-        { doorId: 'west', targetSeed: seed('bought'), farDoor: 'd:2', farWall: 'x+', farLateral: 0, wall: 'x-', lateral: 0, plated: false },
+        { doorId: 'east', targetSeed: seed('new'), farDoor: 'd:1', farWall: 'x-', farLateral: 0, wall: 'x+', lateral: 0 },
+        { doorId: 'west', targetSeed: seed('long'), farDoor: 'd:2', farWall: 'x+', farLateral: 5, wall: 'x-', lateral: 0 },
       ],
     });
     const hullOf = atlasHulls();
-    const hulls = new Map(atlasLayout('home', 8).map((pose) => [pose.roomId, hullOf(pose)]));
-    expect(hulls.get('built')!.plated).toBe(true);
-    expect(hulls.get('built')!.shell.group.name).toBe('platedHull');
-    expect(hulls.get('bought')!.plated).toBe(false);
-    expect(hulls.get('bought')!.shell.group.name).toBe('octagonShell');
+    const hulls = new Map(atlasLayout('home', 8).map((pose) => [pose.roomId, hullOf(pose).group]));
+    expect([...hulls.values()].map((group) => group.name)).toEqual(['platedHull', 'platedHull']);
+    expect(boxOf(mesh(hulls.get('long')!, 'plated-hull')).getSize(new THREE.Vector3()).z).toBeGreaterThan(24);
     // Nobody has been in the new module: its collar is where home says it joins.
-    const { group } = hulls.get('built')!.shell;
+    const group = hulls.get('new')!;
     group.updateMatrixWorld(true);
     const collar = firstAt(group, new THREE.Vector3(-6, 3.7, 1.9), OUT['x-']);
     expect(collar.point.x).toBeCloseTo(-6.1);

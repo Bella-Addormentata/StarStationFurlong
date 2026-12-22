@@ -3,29 +3,34 @@
  * module building menus? Just at the door computer panel? On larger stations
  * perhaps it could be managed from the station's control room computer?").
  *
- * A build is started at the door it is built from, where its tube and its
- * facing are picked. This lists every one under way: the module's own, with
- * what each still needs and a CANCEL for whoever may build there, and those
- * at the station's other modules, as the station atlas has them
- * (moduleBuildNews.ts). A build whose door is gone can be called off here
- * too. The tube in the room shows the list as well.
+ * A build is started at the door it is built from, where its size, its tube
+ * and its facing are picked, and so is taking a module apart. This lists
+ * every job under way: the module's own, with what each still needs and a
+ * CANCEL for whoever may build there, and those at the station's other
+ * modules, as the station atlas has them (moduleBuildNews.ts). A build whose
+ * door is gone can be called off here too. The tube in the room shows the
+ * list as well.
  */
 
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { doorDisplayName } from './doorLayoutDoc';
-import { MATERIALS, billOf, buildStatusText, busyWith, movedOn, percentDone, readNews, stepName, type ModuleBuild } from './moduleBuild';
+import {
+  CANCEL_WORDS, MATERIALS, billOf, buildStatusText, busyWith, isDoorBuild, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
+  type BuildKind, type ModuleBuild,
+} from './moduleBuild';
+import type { BuildNews } from './moduleBuildNews';
 import { readRoomBuilds, type RoomBuilds } from './moduleBuildDoc';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 import { atlasComponent, readAtlas, type AtlasEntry } from './stationAtlas';
 
-/** What the app asks of the doors (docking.ts). */
+/** What the app asks of the doors (docking.ts), by a job's id. */
 export interface BuildDesk {
-  /** May this player call the build off? */
-  mayCancelBuild(roomId: string): boolean;
-  cancelBuild(roomId: string): void;
-  /** Why a finished module isn't joined to its door yet, or null. */
-  buildBlocker(roomId: string): string | null;
+  /** May this player call the job off? */
+  mayCancelBuild(job: string): boolean;
+  cancelBuild(job: string): void;
+  /** Why the end of a job that is done has to wait, or null. */
+  buildBlocker(job: string): string | null;
 }
 
 export interface CrtBuildDeps {
@@ -44,11 +49,13 @@ export interface CrtBuildApp {
 
 // ── The list ─────────────────────────────────────────────────────────────────
 
-/** One module being built, as the list shows it. */
+/** One job on a module, as the list shows it. */
 export interface BuildRow {
-  roomId: string;
+  job: string;
+  kind: BuildKind;
+  /** The module being built, or what is done to one that stands. */
   name: string;
-  /** Where it hangs: this module's door, or the module it is built from. */
+  /** Where it is: at this module's door or end, or at another module. */
   where: string;
   percent: number;
   /** Its steps in order; `now` is the one under way (past them all: done). */
@@ -67,36 +74,46 @@ const materialsOf = (b: ModuleBuild): string[] => {
     .map((m) => `${m.many.toUpperCase()} ${Math.min(b.have[m.kind], bill[m.kind])}/${bill[m.kind]}`);
 };
 
-/** The builds at this module's own doors. */
-export function rowsHere(room: Pick<RoomBuilds, 'builds'>, doorName: (doorId: string) => string, blocker: (roomId: string) => string | null): BuildRow[] {
+const nameOf = ({ kind, name }: Pick<BuildRow, 'kind' | 'name'>): string => (kind === 'new' ? name : jobTitle(kind, name));
+
+/** The jobs at this module's own doors, and on itself. */
+export function rowsHere(room: Pick<RoomBuilds, 'builds'>, doorName: (doorId: string) => string, blocker: (job: string) => string | null): BuildRow[] {
   const busy = busyWith(room.builds);
   return room.builds.map((b) => ({
-    roomId: b.record.roomId,
-    name: b.record.name,
-    where: `AT ${doorName(b.record.doorId)}`,
+    job: jobIdOf(b.record),
+    kind: b.record.kind,
+    name: nameOf(b.record),
+    where: isDoorBuild(b) ? `AT ${doorName(b.record.doorId)}` : 'AT ONE END',
     percent: percentDone(b),
-    steps: b.record.steps.map((_, i) => stepName(i)),
+    steps: b.record.steps.map((_, i) => stepName(b.record.kind, i)),
     now: b.progress.step,
-    status: buildStatusText(b, { blocked: blocker(b.record.roomId), busyWith: busy }),
+    status: buildStatusText(b, { blocked: blocker(jobIdOf(b.record)), busyWith: busy }),
     stalled: b.state !== 'working' && b.state !== 'built',
     materials: materialsOf(b),
   }));
 }
 
-/** The builds at the station's other modules, by the module's name. */
+/** Has what the news of `entry` tells of come to its end since? The module is
+ *  joined to its door there, or off it. */
+function isOver(n: BuildNews, entry: AtlasEntry): boolean {
+  if (n.doorId === undefined) return false;
+  const joined = entry.doors[n.doorId]?.targetRoomId === n.roomId;
+  return n.kind === 'new' ? joined : !joined;
+}
+
+/** The jobs at the station's other modules, by the module's name. */
 export function rowsElsewhere(atlas: Record<string, AtlasEntry>, hereId: string, now: number): BuildRow[] {
   return [...atlasComponent(atlas, hereId)]
     .filter((id) => id !== hereId && Object.prototype.hasOwnProperty.call(atlas, id))
     .map((id) => atlas[id])
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1))
     .flatMap((entry) => movedOn(entry.builds ?? [], now)
-      // Joined since that was written down.
-      .filter((n) => entry.doors[n.doorId]?.targetRoomId !== n.roomId)
+      .filter((n) => !isOver(n, entry))
       .map((n) => {
         const { progress, percent, stalled, status } = readNews(n, entry.name, now);
         return {
-          roomId: n.roomId, name: n.name, where: `FROM ${entry.name.toUpperCase()}`, percent,
-          steps: n.steps.map((_, i) => stepName(i)), now: progress.step, status, stalled, materials: [],
+          job: `${n.kind}:${n.roomId}`, kind: n.kind, name: nameOf(n), where: `${n.kind === 'new' ? 'FROM' : 'AT'} ${entry.name.toUpperCase()}`, percent,
+          steps: n.steps.map((_, i) => stepName(n.kind, i)), now: progress.step, status, stalled, materials: [],
         };
       }));
 }
@@ -199,9 +216,6 @@ function writeAll(into: HTMLElement, texts: readonly string[]): void {
   texts.forEach((text, i) => write(into.children[i] as HTMLElement, text));
 }
 
-const CANCEL = '✕ CANCEL BUILD';
-const SURE = 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY';
-
 /** A build's card: made once, then only what changes on it is written, so
  *  its button stays the one under the pointer. */
 interface Card {
@@ -241,7 +255,7 @@ function makeCard(cancel: () => void, armed: () => boolean): Card {
       writeAll(materials, row.materials);
       materials.hidden = row.materials.length === 0;
       btn.hidden = !mayCancel;
-      write(btn, armed() ? SURE : CANCEL);
+      write(btn, armed() ? CANCEL_WORDS[row.kind].sure : `✕ ${CANCEL_WORDS[row.kind].press}`);
     },
   };
 }
@@ -265,38 +279,38 @@ export function mountCrtBuild(host: HTMLElement, deps: CrtBuildDeps): CrtBuildAp
   );
   host.append(wrap);
 
-  /** The build whose CANCEL was pressed once. */
+  /** The job whose CANCEL was pressed once. */
   let armed: string | null = null;
   const cards = new Map<string, Card>();
 
-  const cancel = (roomId: string) => {
-    if (armed === roomId) {
+  const cancel = (job: string) => {
+    if (armed === job) {
       armed = null;
-      deps.desk?.cancelBuild(roomId);
-    } else armed = roomId;
+      deps.desk?.cancelBuild(job);
+    } else armed = job;
     refresh();
   };
 
   const list = (into: HTMLElement, rows: readonly BuildRow[], mine: boolean) => {
     for (const row of rows) {
-      const key = `${mine ? 'here' : 'away'}:${row.roomId}`;
+      const key = `${mine ? 'here' : 'away'}:${row.job}`;
       let card = cards.get(key);
       if (!card) {
-        card = makeCard(() => cancel(row.roomId), () => armed === row.roomId);
+        card = makeCard(() => cancel(row.job), () => armed === row.job);
         cards.set(key, card);
       }
       if (card.box.parentElement !== into) into.append(card.box);
-      card.show(row, mine && deps.desk?.mayCancelBuild(row.roomId) === true);
+      card.show(row, mine && deps.desk?.mayCancelBuild(row.job) === true);
     }
   };
 
   function refresh(): void {
     const room = readRoomBuilds();
     listed = {
-      here: rowsHere(room, doorDisplayName, (id) => deps.desk?.buildBlocker(id) ?? null),
+      here: rowsHere(room, doorDisplayName, (job) => deps.desk?.buildBlocker(job) ?? null),
       elsewhere: rowsElsewhere(readAtlas(), deps.roomId(), Date.now()),
     };
-    const keep = new Set([...listed.here.map((r) => `here:${r.roomId}`), ...listed.elsewhere.map((r) => `away:${r.roomId}`)]);
+    const keep = new Set([...listed.here.map((r) => `here:${r.job}`), ...listed.elsewhere.map((r) => `away:${r.job}`)]);
     for (const [key, card] of cards) {
       if (keep.has(key)) continue;
       if (card.box.contains(document.activeElement)) wrap.focus({ preventScroll: true });

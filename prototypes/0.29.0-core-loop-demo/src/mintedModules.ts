@@ -11,6 +11,7 @@
 
 import type { ConnectorSegment } from './adapter';
 import type { DoorWall } from './doorLayoutDoc';
+import type { RoomDims } from './floorPlanDoc';
 
 /** What was picked when a module was minted. */
 export interface MintedModule {
@@ -23,6 +24,8 @@ export interface MintedModule {
   /** 🧭 …and where along that wall — the owner picked it in the provision
    *  placement editor. 0 = centred (the old behaviour). */
   birthLateral?: number;
+  /** 📐 The size picked for it, in tiles. Absent: the standard one. */
+  dims?: RoomDims;
   /** The birth door's ID, minted at provision time so the near room's pairing
    *  names the exact far door before anyone has walked through. */
   birthDoorId?: string;
@@ -48,6 +51,7 @@ function isMinted(v: unknown): v is MintedModule {
   return typeof m.templateId === 'string'
     && (m.birthWall === undefined || WALLS.includes(m.birthWall))
     && (m.birthLateral === undefined || Number.isFinite(m.birthLateral))
+    && (m.dims === undefined || (typeof m.dims === 'object' && m.dims !== null))
     && (m.birthDoorId === undefined || typeof m.birthDoorId === 'string')
     && (m.birthPort === undefined || typeof m.birthPort === 'boolean')
     && (m.parts === undefined || Array.isArray(m.parts));
