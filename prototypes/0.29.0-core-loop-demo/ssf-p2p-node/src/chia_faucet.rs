@@ -6,13 +6,20 @@
 //! §3.5: [`FaucetParams::for_room`]), locked by `puzzles/faucet.clsp`.
 //! Nobody holds a key for it: the puzzle alone decides how coins leave —
 //! exactly one GIFT per coin per GAP blocks, to whoever submits
-//! the spend, the rest back to the same puzzle hash, and (for the lobby) no fee
-//! at all: the claimer picks the fee and the claimer is anyone, so a fee cap
-//! would be a per-window burn allowance. Chialisp cannot act on its own and
-//! cannot read other coins, so the chain
+//! the spend, one exact FEE to the farmer, and the rest back to the same puzzle
+//! hash, in two coins while there is enough of it. The fee is the dish's to
+//! pay, since a newcomer has no coin of their own, and it is exact because the
+//! claimer is anyone: a fee they could choose is one they could burn. Chialisp
+//! cannot act on its own and cannot read other coins, so the chain
 //! neither pushes gifts nor checks that a claimer's wallet is empty: the
 //! passer-by's node submits the claim (this module), and "only when my wallet is
 //! empty" is this node's courtesy rule, not a chain rule.
+//!
+//! 💸 Up to v0.56.0 a claim paid no fee. Farmers have left out what pays under
+//! their minimum since Chia 2.7.6 (December 2026), so that dish can pay for
+//! nothing any more, and its puzzle, which allows no fee, cannot be taught to.
+//! The dish of this puzzle is another address on every network, and it has to
+//! be filled afresh: what the old one holds cannot be moved.
 //!
 //! Read side (the default build): the room's faucet address, the coins sitting
 //! at it, which of them are ready, and the status the browser draws the dish
@@ -53,32 +60,64 @@ use serde::{Deserialize, Serialize};
 use crate::chia_network::ChiaNet;
 use crate::chia_rooms::ChiaRoomCap;
 
-/// `puzzles/faucet.clsp` compiled with clvm_tools `run` (clvm_tools_rs 0.4.0),
+/// `puzzles/faucet.clsp` compiled with clvm_tools `run` (clvm_tools 0.4.10),
 /// serialized with `opc`. Re-generate with the two commands in the .clsp header;
 /// `mod_hash_is_pinned` fails if this hex and [`FAUCET_MOD_HASH`] ever drift.
-pub const FAUCET_MOD_HEX: &str = "ff02ffff01ff02ffff03ffff22ffff20ffff15ff8202ffff2f8080ffff20ffff15ff80ff8202ff8080ffff20ffff15ffff10ff0bff8202ff80ff81bf8080ffff09ffff0dff82017f80ffff012080ffff21ffff09ffff11ff81bfffff10ff0bff8202ff8080ff8080ffff20ffff15ff0bffff11ff81bfffff10ff0bff8202ff808080808080ffff01ff02ffff03ffff15ffff11ff81bfffff10ff0bff8202ff8080ff8080ffff01ff04ffff04ff0effff04ff5fffff04ffff11ff81bfffff10ff0bff8202ff8080ff80808080ffff04ffff04ff0affff04ff5fff808080ffff04ffff04ff0cffff04ff81bfff808080ffff04ffff04ff08ffff04ff17ff808080ffff04ffff04ff0effff04ff82017fffff04ff0bff80808080ff808080808080ffff01ff04ffff04ff0affff04ff5fff808080ffff04ffff04ff0cffff04ff81bfff808080ffff04ffff04ff08ffff04ff17ff808080ffff04ffff04ff0effff04ff82017fffff04ff0bff80808080ff808080808080ff0180ffff01ff08ffff01946661756365743a2062616420736f6c7574696f6e8080ff0180ffff04ffff01ffff5249ff4833ff018080";
+pub const FAUCET_MOD_HEX: &str = "ff02ffff01ff04ffff04ff1affff04ff82017fff808080ffff04ffff04ff12ffff04ffff10ff0bff17ff8202ff80ff808080ffff04ffff04ff1cffff04ff2fff808080ffff04ffff04ff14ffff04ff820bffff808080ffff04ffff04ff08ffff04ffff10ff820bffff5f80ff808080ffff04ffff04ff16ffff04ff8205ffffff04ff0bff80808080ffff02ffff03ffff15ffff10ff0bff1780ff8202ff80ffff01ff02ffff03ffff15ff80ff8202ff80ffff01ff0880ffff01ff04ffff04ff1effff04ffff10ff17ff8202ff80ff808080ff808080ff0180ffff01ff04ffff04ff1effff04ff17ff808080ffff02ffff03ffff15ff81bfff8202ff80ffff01ff04ffff04ff16ffff04ff82017fffff04ff8202ffff80808080ff8080ffff01ff04ffff04ff16ffff04ff82017fffff04ffff16ffff11ff8202ffffff010180ffff0181ff80ff80808080ffff04ffff04ff16ffff04ff82017fffff04ffff11ff8202ffffff16ffff11ff8202ffffff010180ffff0181ff8080ff80808080ff80808080ff01808080ff0180808080808080ffff04ffff01ffff57ff5352ffff4948ff3334ff018080";
 
 /// Tree hash of the uncurried faucet module (the "mod hash").
 pub const FAUCET_MOD_HASH: TreeHash = TreeHash::new([
-    0x2e, 0x17, 0xde, 0xb8, 0x72, 0xdd, 0xcb, 0xdf, 0xde, 0x5a, 0xf2, 0xeb, 0x1f, 0x24, 0x71, 0x40,
-    0x7e, 0x55, 0x6a, 0xe2, 0xba, 0x3d, 0x5d, 0x3a, 0xfa, 0xd6, 0xfd, 0x5f, 0x5e, 0x30, 0x81, 0x6e,
+    0x1a, 0xf4, 0xcb, 0x17, 0xb8, 0x2b, 0x27, 0x4a, 0x1d, 0x63, 0x84, 0x19, 0x7b, 0x06, 0x72, 0xe5,
+    0xb0, 0x99, 0x74, 0x08, 0xbe, 0x6f, 0xc9, 0x21, 0x83, 0x9a, 0x59, 0xd0, 0x55, 0xa9, 0x8e, 0x88,
 ]);
 
-/// v1 lobby parameters (design note §4): a one-mojo join token — enough to
-/// publish presence forever at fee 0 — once per coin every 32 blocks (~10 min),
-/// and NO fee on a claim: the puzzle is keyless, so whatever fee it allowed, a
-/// griefer could burn from every ready coin every window (#245 review). A
-/// claim therefore waits for an uncongested mempool, which on testnet11 is the
-/// normal state. Changing any of these changes every room's faucet address.
+/// The numbers every dish curries in. Changing any of them, or the puzzle,
+/// changes every room's faucet address, and a dish has to be filled afresh.
+///
+/// The gift: one mojo, which is what a record's coin holds. The
+/// claim-and-write spends it in the bundle that claims it.
 pub const GIFT_MOJOS: u64 = 1;
+/// The gap: one gift per coin every 32 blocks (~10 min).
 pub const GAP_BLOCKS: u32 = 32;
-pub const MAX_FEE_MOJOS: u64 = 0;
+/// 💸 The fee each claim pays the farmer, out of the dish coin it spends: the
+/// whole bundle's, so also that of the write a claim-and-write puts beside it.
+///
+/// Farmers leave out a spend that pays under 4 mojos per unit of its cost
+/// (Chia 2.7.6 and later, by default), and a full node whose pool is full
+/// takes none under 5. The costliest bundle this node builds is a knock whose
+/// claim leaves the dish two coins: 28.6 million of cost under the rules of
+/// the second hard fork, so 7 mojos per unit here
+/// (`claim_write`'s `the_dishes_fee_covers_every_bundle_a_burner_writes`).
+/// The room above 5 is there because a dish that pays too little cannot be
+/// mended, only replaced.
+///
+/// It is exact, never a claimer's choice: the puzzle is keyless, so a griefer
+/// could burn whatever it allowed from every ready coin every gap (#245
+/// review). This fee they can burn: at most 0.029 TXCH a day from one coin.
+pub const FEE_MOJOS: u64 = 200_000_000;
+/// How many blocks a claim is valid for (~20 min). A claim that no farmer
+/// took leaves the full nodes' pools at its end, where one with no end would
+/// hold its dish coin for as long as they run.
+pub const WINDOW_BLOCKS: u32 = 64;
+/// How far below the agreed peak a claim's window starts
+/// ([`claim_start`]). The chain counts a claim's window by the newest
+/// *transaction* block before the one it lands in, which about two blocks in
+/// three are not, so a window that starts at the peak itself would often wait
+/// for the next one. What is left of the window, 56 blocks, is above the 48
+/// under which a full node counts a spend as running out soon and keeps
+/// little room for it.
+pub const CLAIM_BACKDATE_BLOCKS: u32 = 8;
+/// What a claim leaves of its coin goes back to the dish as two coins from
+/// this many mojos on (0.2 TXCH), so each holds 0.1 TXCH or more, some 500
+/// claims. One payment to the dish so becomes many coins by itself: 3 TXCH
+/// are 16 coins once each has been claimed from four times over, and 16
+/// players can write in the same ten minutes.
+pub const SPLIT_MOJOS: u64 = 200_000_000_000;
 
 /// Domain-separated derivation of the per-room tag curried into the puzzle. It
 /// is one-way: a private room's address reveals nothing about its key. v1 is
-/// testnet11's tag, of the room key alone, so every testnet11 dish keeps the
-/// address it always had; v2 is mainnet's, of the room key and the network's
-/// tag ([`FaucetParams::for_room`], stage 4 design §3.5).
+/// testnet11's tag, of the room key alone; v2 is mainnet's, of the room key and
+/// the network's tag ([`FaucetParams::for_room`], stage 4 design §3.5).
 const CTX_ROOM_TAG_V1: &str = "ssf-faucet-room-tag-v1";
 const CTX_ROOM_TAG_V2: &str = "ssf-faucet-room-tag-v2";
 
@@ -116,21 +155,58 @@ pub fn take_refusal(net: ChiaNet, params: &FaucetParams) -> Option<&'static str>
 pub struct FaucetParams {
     pub room_tag: Bytes32,
     pub gift: u64,
+    /// What each claim pays the farmer ([`FEE_MOJOS`]).
+    pub fee: u64,
     pub gap: u32,
-    pub max_fee: u64,
+    /// How many blocks a claim is valid for ([`WINDOW_BLOCKS`]).
+    pub window: u32,
+    /// From how many mojos on the rest goes back as two coins
+    /// ([`SPLIT_MOJOS`]).
+    pub split: u64,
 }
 
 impl FaucetParams {
-    /// The room's faucet on `net`, v1 parameters. The welcome lobby's key
+    /// The room's faucet on `net`. The welcome lobby's key
     /// ships in every build, so its address on a network is the same for
     /// everyone — public by design — and each network has its own.
     pub fn for_room(net: ChiaNet, room_key: &[u8; 32]) -> Self {
-        Self {
-            room_tag: room_tag(net, room_key).into(),
-            gift: GIFT_MOJOS,
-            gap: GAP_BLOCKS,
-            max_fee: MAX_FEE_MOJOS,
+        Self::tagged(room_tag(net, room_key).into())
+    }
+
+    /// The dish of `room_tag`, with the numbers every dish has.
+    fn tagged(room_tag: Bytes32) -> Self {
+        Self { room_tag, gift: GIFT_MOJOS, fee: FEE_MOJOS, gap: GAP_BLOCKS, window: WINDOW_BLOCKS, split: SPLIT_MOJOS }
+    }
+
+    /// What one claim takes out of the dish: the gift and its fee. A coin
+    /// that holds less pays for no claim.
+    pub fn price(&self) -> u64 {
+        self.gift.saturating_add(self.fee)
+    }
+
+    /// Where the puzzle puts `rest`, what the gift and the fee leave of a
+    /// coin: the fee paid, and the amounts that go back to the dish. Too
+    /// little for another claim goes to the farmer with the fee, so no coin
+    /// is left that could never be claimed; [`Self::split`] or more goes back
+    /// as two coins, never of one size, since a spend cannot create the same
+    /// coin twice.
+    #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build claims nothing
+    fn shares(&self, rest: u64) -> (u64, Vec<u64>) {
+        if rest < self.price() {
+            (self.fee + rest, Vec::new())
+        } else if rest < self.split {
+            (self.fee, vec![rest])
+        } else {
+            let half = (rest - 1) / 2;
+            (self.fee, vec![half, rest - half])
         }
+    }
+
+    /// What a claim of a coin of `amount` pays the farmer ([`Self::shares`]):
+    /// 0 for one that cannot pay for a claim.
+    #[cfg(feature = "chia-publish")]
+    pub fn fee_from(&self, amount: u64) -> u64 {
+        amount.checked_sub(self.price()).map_or(0, |rest| self.shares(rest).0)
     }
 
     /// The lobby dish of `net`, the one [`Self::is_lobby`] accepts: the
@@ -162,7 +238,7 @@ impl FaucetParams {
     pub fn puzzle_hash(&self) -> Bytes32 {
         CurriedProgram {
             program: FAUCET_MOD_HASH,
-            args: clvm_curried_args!(self.room_tag, self.gift, self.gap, self.max_fee),
+            args: clvm_curried_args!(self.room_tag, self.gift, self.fee, self.gap, self.window, self.split),
         }
         .tree_hash()
         .into()
@@ -182,7 +258,7 @@ impl FaucetParams {
         let module = mod_program(a)?;
         CurriedProgram {
             program: module,
-            args: clvm_curried_args!(self.room_tag, self.gift, self.gap, self.max_fee),
+            args: clvm_curried_args!(self.room_tag, self.gift, self.fee, self.gap, self.window, self.split),
         }
         .to_clvm(a)
         .map_err(|e| anyhow!("curry faucet puzzle: {e:?}"))
@@ -191,14 +267,13 @@ impl FaucetParams {
 
 /// The tag a room's dish curries in on `net` (stage 4 design §3.5). On
 /// testnet11 it is `derive_key("ssf-faucet-room-tag-v1", room_key)`, as it
-/// always was, so every testnet11 dish keeps its address. On mainnet it is
+/// always was. On mainnet it is
 /// `derive_key("ssf-faucet-room-tag-v2", room_key ‖ G)`, G the network tag
 /// (`chia_lane::network_tag`, mainnet's genesis challenge), so the lobby
 /// dish of mainnet is not testnet11's: the dish's address is no longer the
 /// same on every network, and a claim on one chain says nothing of the
-/// other. Both fields are 32 bytes. The mod hash and the puzzle do not
-/// change. Mainnet has no lobby coin yet (it waits for this tag, §13), so
-/// no coin is left at the untagged address and no migration is owed.
+/// other. Both fields are 32 bytes. The mod hash and the puzzle are the same
+/// on every network.
 fn room_tag(net: ChiaNet, room_key: &[u8; 32]) -> [u8; 32] {
     match crate::chia_lane::network_tag(net) {
         None => blake3::derive_key(CTX_ROOM_TAG_V1, room_key),
@@ -217,37 +292,49 @@ pub fn mod_program(a: &mut Allocator) -> Result<NodePtr> {
     node_from_bytes(a, &bytes).map_err(|e| anyhow!("faucet mod deserialize: {e:?}"))
 }
 
-/// A claim's solution: `(my_puzzle_hash my_amount recipient_ph fee)`.
+/// The block a claim made at the agreed height `peak` is valid from
+/// ([`CLAIM_BACKDATE_BLOCKS`] below it). It runs out
+/// [`FaucetParams::window`] blocks after that.
+#[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build claims nothing
+pub fn claim_start(peak: u32) -> u32 {
+    peak.saturating_sub(CLAIM_BACKDATE_BLOCKS)
+}
+
+/// A claim's solution: `(my_puzzle_hash rest recipient_ph start)`, with
+/// `rest` what the gift and the fee leave of the coin.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build only shows the dish
 pub fn claim_solution(
     a: &mut Allocator,
     my_puzzle_hash: Bytes32,
-    my_amount: u64,
+    rest: u64,
     recipient: Bytes32,
-    fee: u64,
+    start: u32,
 ) -> Result<NodePtr> {
-    clvm_list!(my_puzzle_hash, my_amount, recipient, fee)
+    clvm_list!(my_puzzle_hash, rest, recipient, start)
         .to_clvm(a)
         .map_err(|e| anyhow!("faucet solution: {e:?}"))
 }
 
 /// The claim of `coin` at `params`'s dish that pays the gift to
-/// `recipient`, fee 0: the curried puzzle as its reveal and
+/// `recipient` and the dish's fee to the farmer, valid from block `start`
+/// ([`claim_start`]): the curried puzzle as its reveal and
 /// [`claim_solution`] as its solution, run here first, so a solution the
-/// puzzle rejects (a coin below the gift, say) never reaches the mempool.
+/// puzzle rejects never reaches the mempool. A coin that cannot pay for a
+/// claim ([`FaucetParams::price`]) is refused before that.
 /// No key signs it: the puzzle has no AGG_SIG condition, so a bundle of
 /// claims alone aggregates the identity signature (stage 4 design §5.4).
 /// TAKE sends it to the money address; the claim-and-write sends it to a
 /// burner, beside the burner's spend of the gift in the same bundle
 /// (§4.1, §5.1).
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build claims nothing
-pub fn claim_spend(params: &FaucetParams, coin: Coin, recipient: Bytes32) -> Result<chia_protocol::CoinSpend> {
+pub fn claim_spend(params: &FaucetParams, coin: Coin, recipient: Bytes32, start: u32) -> Result<chia_protocol::CoinSpend> {
     use chia_protocol::{CoinSpend, Program};
     use clvmr::serde::node_to_bytes;
 
+    let rest = rest_of(params, &coin)?;
     let mut a = Allocator::new();
     let puzzle = params.puzzle_reveal(&mut a)?;
-    let solution = claim_solution(&mut a, params.puzzle_hash(), coin.amount, recipient, 0)?;
+    let solution = claim_solution(&mut a, params.puzzle_hash(), rest, recipient, start)?;
     chia_sdk_types::run_puzzle(&mut a, puzzle, solution)
         .map_err(|e| anyhow!("faucet puzzle rejected our claim locally: {e:?}"))?;
     Ok(CoinSpend::new(
@@ -255,6 +342,14 @@ pub fn claim_spend(params: &FaucetParams, coin: Coin, recipient: Bytes32) -> Res
         Program::from(node_to_bytes(&a, puzzle).map_err(|e| anyhow!("serialize reveal: {e:?}"))?),
         Program::from(node_to_bytes(&a, solution).map_err(|e| anyhow!("serialize solution: {e:?}"))?),
     ))
+}
+
+/// What the gift and the fee of a claim leave of `coin`.
+#[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build claims nothing
+fn rest_of(params: &FaucetParams, coin: &Coin) -> Result<u64> {
+    coin.amount
+        .checked_sub(params.price())
+        .ok_or_else(|| anyhow!("faucet: a coin of {} mojo(s) cannot pay for a claim, which takes {}", coin.amount, params.price()))
 }
 
 /// One unspent coin at the faucet address, as the chain reports it.
@@ -265,9 +360,10 @@ pub struct FaucetCoin {
 }
 
 impl FaucetCoin {
-    /// A coin below GIFT can never satisfy the puzzle: dust, not a slot.
+    /// A coin that cannot pay the gift and its fee can never satisfy the
+    /// puzzle: dust, not a slot.
     pub fn claimable(&self, params: &FaucetParams) -> bool {
-        self.coin.amount >= params.gift
+        self.coin.amount >= params.price()
     }
     /// First height at which ASSERT_HEIGHT_RELATIVE lets this coin be spent.
     pub fn ready_at(&self, params: &FaucetParams) -> u32 {
@@ -286,10 +382,18 @@ pub struct FaucetStatus {
     pub address: String,
     pub puzzle_hash: String,
     pub gift: u64,
+    /// 💸 What each gift costs the dish beside itself: the farmer's fee
+    /// ([`FEE_MOJOS`]). 0 from a node older than the fee.
+    #[serde(default)]
+    pub fee: u64,
+    /// 💸 What a GIVE pays the farmer for each of our coins it spends
+    /// ([`GIVE_FEE_PER_COIN`]).
+    #[serde(default)]
+    pub give_fee: u64,
     pub gap: u32,
     pub peak: u32,
-    /// Mojos in claimable coins (dust below GIFT is not counted: it can never
-    /// leave). A decimal STRING on the wire — see [`mojo_string`]. `u128`: one
+    /// Mojos in claimable coins (dust that pays for no claim is not counted: it
+    /// can never leave). A decimal STRING on the wire — see [`mojo_string`]. `u128`: one
     /// coin holds up to `u64::MAX` mojos and the address is permissionless, so
     /// a SUM of coins can pass `u64` (Chia's own supply does); a `u64` sum
     /// would panic in debug builds and wrap in release (#245 review, round 4).
@@ -313,6 +417,10 @@ pub struct FaucetStatus {
     /// string). GIVE is gated on this; the empty-wallet courtesy check on `wallet_mojos`.
     #[serde(with = "opt_mojo_string")]
     pub wallet_spendable_mojos: Option<u128>,
+    /// 💸 The largest gift those can pay right now, its own fee taken off
+    /// ([`give_reach`]; decimal string). `None` from an older node.
+    #[serde(default, with = "opt_mojo_string")]
+    pub wallet_give_mojos: Option<u128>,
     /// The WALLET listing hit [`MAX_FAUCET_PAGES`]: our address is as
     /// permissionless as the faucet's, so a flood of outputs can cut it short,
     /// and then `wallet_mojos` / `wallet_spendable_mojos` are what the pages
@@ -442,6 +550,8 @@ pub fn summarize(net: ChiaNet, params: &FaucetParams, peak: u32, coins: &[Faucet
         address: params.address(net),
         puzzle_hash: hex::encode(params.puzzle_hash()),
         gift: params.gift,
+        fee: params.fee,
+        give_fee: GIVE_FEE_PER_COIN,
         gap: params.gap,
         peak,
         total_mojos: claimable.iter().map(|c| u128::from(c.coin.amount)).sum(),
@@ -452,6 +562,7 @@ pub fn summarize(net: ChiaNet, params: &FaucetParams, peak: u32, coins: &[Faucet
         can_give: false,
         wallet_mojos: None,
         wallet_spendable_mojos: None,
+        wallet_give_mojos: None,
         wallet_partial: false,
         wallet_skipped: false,
         partial,
@@ -745,6 +856,7 @@ async fn status_under_turn(ctx: &FaucetContext<'_>, client: &impl ChainAccess, p
                 let wallet = wallet_view(client, sk).await?;
                 st.wallet_mojos = Some(wallet.owned_mojos());
                 st.wallet_spendable_mojos = Some(wallet.spendable_mojos());
+                st.wallet_give_mojos = Some(give_reach(&wallet.spendable));
                 st.wallet_partial = wallet.partial;
                 let landing = crate::chia_publish::WALLET_LEASE.incoming_pending();
                 // From the lease, not the listing: a parked coin the cut-short
@@ -752,7 +864,7 @@ async fn status_under_turn(ctx: &FaucetContext<'_>, client: &impl ChainAccess, p
                 // The wallet's own spends alone (stage 4 design §4.4).
                 st.spending = dish_spending(&crate::chia_publish::WALLET_LEASE, sk);
                 st.landing = landing;
-                let dish = Dish { gift: params.gift, ready: st.ready > 0, empty: st.coins == 0, gives: ctx.net.is_test() };
+                let dish = Dish { least: params.price(), ready: st.ready > 0, empty: st.coins == 0, gives: ctx.net.is_test() };
                 let part = wallet_part(&wallet, landing, st.spending, sealed.as_ref(), dish);
                 st.can_give = part.can_give;
                 st.can_claim = part.can_claim;
@@ -842,37 +954,67 @@ async fn wallet_view(client: &impl ChainAccess, sk: &chia_bls::SecretKey) -> Res
 #[cfg(feature = "chia-publish")]
 pub const MAX_GIVE_INPUTS: usize = 64;
 
-/// What one gift can draw on: the [`MAX_GIVE_INPUTS`] largest coins together
-/// (the whole balance, for a wallet with no more coins than that).
+/// 💸 What a GIVE pays the farmer for each of our coins it spends, out of our
+/// wallet and on top of the gift: a flat amount, so the screen can say it
+/// before the click. It covers the coin that carries the gift and the change
+/// at 6 mojos per unit of cost or more, and each further coin at more
+/// (`a_gift_pays_the_farmers_whatever_it_is_paid_from`; [`FEE_MOJOS`] says
+/// what farmers ask). A coin that holds no more than this pays for nothing
+/// but itself, so a gift never spends one.
+pub const GIVE_FEE_PER_COIN: u64 = 100_000_000;
+
+/// What `coin` adds to a gift: its amount less the fee of spending it, 0 for
+/// one that does not cover its own.
+#[cfg(feature = "chia-publish")]
+fn gives(coin: &Coin) -> u64 {
+    coin.amount.saturating_sub(GIVE_FEE_PER_COIN)
+}
+
+/// The largest gift our coins can pay: what the [`MAX_GIVE_INPUTS`] largest
+/// add to it together, each less its fee.
 #[cfg(feature = "chia-publish")]
 pub fn give_reach(coins: &[Coin]) -> u128 {
-    let mut amounts: Vec<u64> = coins.iter().map(|c| c.amount).collect();
+    let mut amounts: Vec<u64> = coins.iter().map(gives).collect();
     amounts.sort_unstable_by(|a, b| b.cmp(a));
     amounts.iter().take(MAX_GIVE_INPUTS).map(|a| u128::from(*a)).sum()
 }
 
-/// Which of our coins pay a gift of `amount`: largest first until they cover it,
+/// Which of our coins pay a gift of `amount` and their own fees
+/// ([`GIVE_FEE_PER_COIN`] each): largest first until they cover it,
 /// so a wallet split over several small coins can still give what the screen
 /// enabled from its total (#245 review), but never more than
-/// [`MAX_GIVE_INPUTS`] of them. `None` when those cannot cover it; otherwise
-/// the coins and the change.
+/// [`MAX_GIVE_INPUTS`] of them, and never one that does not cover its fee.
+/// `None` when those cannot cover it; otherwise the coins and the change.
+///
+/// The coins of a spend the lease let go come before all others, and every
+/// one of them is spent (`let_go`, #502 review). A full node may still hold
+/// that spend: a gift that spends all its coins, and pays more, takes its
+/// place there, and with even one of them in common the chain can never take
+/// both. Only when one gift cannot spend them all is it paid from the
+/// largest coins alone.
 #[cfg(feature = "chia-publish")]
-pub fn pick_give_coins(mut coins: Vec<Coin>, amount: u64) -> Option<(Vec<Coin>, u64)> {
+pub fn pick_give_coins(mut coins: Vec<Coin>, amount: u64, let_go: impl Fn(&Coin) -> bool) -> Option<(Vec<Coin>, u64)> {
+    coins.retain(|c| gives(c) > 0);
     coins.sort_by_key(|c| std::cmp::Reverse(c.amount));
+    let (first, others): (Vec<Coin>, Vec<Coin>) = coins.iter().partition(|c| let_go(c));
+    covering(first.iter().chain(&others), amount, first.len()).or_else(|| covering(&coins, amount, 0))
+}
+
+/// The first of `coins`, `least` of them or more, that cover a gift of
+/// `amount` and their own fees, and the change; `None` when the first
+/// [`MAX_GIVE_INPUTS`] do not, or when the change is more than one coin can
+/// hold.
+#[cfg(feature = "chia-publish")]
+fn covering<'a>(coins: impl IntoIterator<Item = &'a Coin>, amount: u64, least: usize) -> Option<(Vec<Coin>, u64)> {
+    let amount = u128::from(amount);
     let mut chosen = Vec::new();
     // The running sum is `u128`: it may pass `u64::MAX` on the last coin taken.
-    // The change never does: before that coin the sum was below `amount`, so
-    // change < that coin's amount ≤ `u64::MAX`.
-    let amount = u128::from(amount);
     let mut sum: u128 = 0;
-    for coin in coins {
-        sum += u128::from(coin.amount);
-        chosen.push(coin);
-        if sum >= amount {
-            return Some((chosen, (sum - amount) as u64));
-        }
-        if chosen.len() == MAX_GIVE_INPUTS {
-            break;
+    for coin in coins.into_iter().take(MAX_GIVE_INPUTS) {
+        sum += u128::from(gives(coin));
+        chosen.push(*coin);
+        if chosen.len() >= least && sum >= amount {
+            return u64::try_from(sum - amount).ok().map(|change| (chosen, change));
         }
     }
     None
@@ -897,8 +1039,9 @@ struct WalletPart {
 #[cfg(feature = "chia-publish")]
 #[derive(Clone, Copy, Debug)]
 struct Dish {
-    /// The jar's gift: the least a GIVE may be.
-    gift: u64,
+    /// The least a GIVE may be: what one claim takes
+    /// ([`FaucetParams::price`]).
+    least: u64,
     /// A coin is ready to take.
     ready: bool,
     /// The jar holds no claimable coin at all.
@@ -921,9 +1064,8 @@ fn wallet_part(
     sealed: Option<&crate::chia_publish::LeaseError>,
     dish: Dish,
 ) -> WalletPart {
-    let Dish { gift, ready: dish_ready, empty: jar_empty, gives } = dish;
+    let Dish { least, ready: dish_ready, empty: jar_empty, gives } = dish;
     let open = sealed.is_none();
-    let spendable = wallet.spendable_mojos();
     let reach = give_reach(&wallet.spendable);
     // The courtesy check reads what we OWN: a coin parked by a spend in flight
     // is still ours, so the wallet is not empty. A gift from the dish that is
@@ -932,18 +1074,23 @@ fn wallet_part(
     // should one ever be, it proves nothing about the wallet: TAKE stays off
     // (fail closed, #245 review, round 16).
     let can_claim = open && wallet.owned.is_empty() && !wallet.partial && !landing && dish_ready;
-    // GIVE draws on at most MAX_GIVE_INPUTS coins: what those reach, not the
-    // whole balance, is what a gift can be.
-    let can_give = open && reach >= u128::from(gift);
+    // GIVE draws on at most MAX_GIVE_INPUTS coins, each less its fee: what
+    // those reach, not the whole balance, is what a gift can be.
+    let can_give = open && reach >= u128::from(least);
     let note = if let Some(why) = sealed {
         format!("this node takes no spend right now: {why}")
     } else if wallet.owned.is_empty() && landing {
         "your mojo from the dish is on its way (about a minute); the wallet shows it when the block lands".into()
-    } else if gives && reach < spendable {
+    } else if gives && wallet.spendable.iter().filter(|c| self::gives(c) > 0).count() > MAX_GIVE_INPUTS {
         // A giver's wallet (it holds coins), so the giving hint outranks the
         // note that the dish is for empty wallets.
         format!(
             "your wallet is split into many small coins: one gift is paid from at most {MAX_GIVE_INPUTS} of them ({reach} mojos); consolidate it to give more at once"
+        )
+    } else if gives && open && dish_ready && !can_give && !wallet.spendable.is_empty() {
+        format!(
+            "the dish is for players with an empty wallet; yours already holds a coin, but too little to give: a gift takes {} mojos, its fee included",
+            least.saturating_add(GIVE_FEE_PER_COIN)
         )
     } else if !wallet.owned.is_empty() && dish_ready {
         "the dish is for players with an empty wallet; yours already holds a coin".into()
@@ -983,12 +1130,10 @@ pub fn pick_ready_coin<'a, R: rand::Rng + ?Sized>(
 }
 
 /// A claim of one dish coin to a recipient, built and not pushed
-/// ([`dish_claim`]): the spend, and the two coins it creates, whose ids are
+/// ([`dish_claim`]): the spend, and the coins it creates, whose ids are
 /// known before anything leaves (stage 4 design §4.1). `gift` is the gift at
 /// the recipient: for a burner it is the ephemeral coin g, which the
-/// burner's write spends in the same bundle. `remainder` is the rest of the
-/// dish coin back at the dish, `None` when the coin held exactly the gift,
-/// as `puzzles/faucet.clsp` creates it only when it is above 0.
+/// burner's write spends in the same bundle.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build claims nothing
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DishClaim {
@@ -996,23 +1141,34 @@ pub struct DishClaim {
     pub dish: FaucetCoin,
     pub spend: chia_protocol::CoinSpend,
     pub gift: Coin,
-    pub remainder: Option<Coin>,
+    /// The rest of the dish coin, back at the dish: two coins, one, or none
+    /// ([`FaucetParams::shares`]).
+    pub back: Vec<Coin>,
+    /// What the claim pays the farmer: the dish's fee, and with it a rest too
+    /// small to pay for another claim.
+    pub fee: u64,
+    /// The block the claim runs out at: no block whose transaction block
+    /// before it is this high or higher can hold it.
+    pub ends: u32,
 }
 
-/// The claim of `dish` at `params`'s dish to `recipient` ([`claim_spend`]),
-/// with the coins it creates. Pure, and for any dish: which dish may fund
-/// whom is the caller's rule, not this one's. The spend is built and run
-/// first, so a coin below the gift is the puzzle's refusal, never an
-/// underflow here; fee 0, so the remainder is the coin less the gift.
+/// The claim of `dish` at `params`'s dish to `recipient`, valid from block
+/// `start` ([`claim_spend`], [`claim_start`]), with the coins it creates and
+/// the fee it pays. Pure, and for any dish: which dish may fund whom is the
+/// caller's rule, not this one's. The spend is built and run first, so a
+/// coin that cannot pay for a claim is refused, never an underflow here.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build claims nothing
-pub fn dish_claim(params: &FaucetParams, dish: FaucetCoin, recipient: Bytes32) -> Result<DishClaim> {
-    let spend = claim_spend(params, dish.coin, recipient)?;
-    let rest = dish.coin.amount.checked_sub(params.gift).ok_or_else(|| anyhow!("faucet: a coin below the gift"))?;
+pub fn dish_claim(params: &FaucetParams, dish: FaucetCoin, recipient: Bytes32, start: u32) -> Result<DishClaim> {
+    let spend = claim_spend(params, dish.coin, recipient, start)?;
+    let (fee, back) = params.shares(rest_of(params, &dish.coin)?);
     let parent = dish.coin.coin_id();
+    let dish_ph = params.puzzle_hash();
     Ok(DishClaim {
         params: *params,
         gift: Coin::new(parent, recipient, params.gift),
-        remainder: (rest > 0).then(|| Coin::new(parent, params.puzzle_hash(), rest)),
+        back: back.into_iter().map(|amount| Coin::new(parent, dish_ph, amount)).collect(),
+        fee,
+        ends: start.saturating_add(params.window),
         dish,
         spend,
     })
@@ -1076,7 +1232,7 @@ pub async fn claim_to<R: rand::Rng + ?Sized>(
     let peak = crate::chia_resolve::peak_height(client).await.ok_or(ClaimToError::PeakUnavailable)?;
     let coins = unspent_at(client, params.puzzle_hash()).await?.coins;
     let picked = pick_ready_coin(&coins, &params, peak, taken, rng).ok_or(ClaimToError::NoCoinReady)?;
-    dish_claim(&params, picked.clone(), recipient)
+    dish_claim(&params, picked.clone(), recipient, claim_start(peak))
 }
 
 /// CLAIM: spend a ready faucet coin picked at random ([`pick_ready_coin`]),
@@ -1134,7 +1290,7 @@ async fn claim(ctx: &FaucetContext<'_>, client: &impl ChainAccess, params: &Fauc
 
     // Dry-run locally first (claim_spend): a solution the puzzle rejects never
     // reaches the mempool.
-    let coin_spend = claim_spend(params, target.coin, recipient)?;
+    let coin_spend = claim_spend(params, target.coin, recipient, claim_start(peak))?;
     // Keyless: no AGG_SIG condition anywhere, so the aggregate is the identity.
     let bundle = SpendBundle::new(vec![coin_spend], chia_bls::Signature::default());
     // Not our coin, but a second TAKE before this one confirms must not pick it,
@@ -1188,7 +1344,13 @@ async fn claim(ctx: &FaucetContext<'_>, _client: &impl ChainAccess, params: &Fau
 }
 
 /// GIVE: pay `amount` mojos from our wallet into the faucet address, from as
-/// many of our coins (largest first) as it takes, under the wallet spend lease.
+/// many of our coins as it takes (those of a spend the lease let go, then the
+/// largest: [`pick_give_coins`]), under the wallet spend lease.
+/// Each of those coins pays its fee to the farmer beside the gift
+/// ([`GIVE_FEE_PER_COIN`]). One payment is enough whatever its size: the
+/// dish's puzzle makes more coins of it as it is claimed from
+/// ([`SPLIT_MOJOS`]). Less than one claim takes ([`FaucetParams::price`])
+/// could never leave the jar, so it is refused.
 /// Refused first off a test network ([`MAINNET_NO_GIVE`]), before the wallet
 /// or the chain is asked anything.
 #[cfg(feature = "chia-publish")]
@@ -1198,10 +1360,6 @@ async fn give(
     params: &FaucetParams,
     amount: u64,
 ) -> Result<FaucetReply> {
-    use chia_puzzle_types::{DeriveSynthetic, Memos};
-    use chia_sdk_driver::{SpendContext, StandardLayer};
-    use chia_sdk_types::Conditions;
-
     if !ctx.net.is_test() {
         return Err(anyhow!(MAINNET_NO_GIVE));
     }
@@ -1209,8 +1367,8 @@ async fn give(
         .wallet
         .as_ref()
         .ok_or_else(|| anyhow!(crate::chia_wallet_switch::no_wallet_words(ctx.env, ctx.net, ctx.turnable, "give")))?;
-    if amount < params.gift {
-        return Err(anyhow!("a gift below {} mojo(s) could never leave the jar", params.gift));
+    if amount < params.price() {
+        return Err(anyhow!("a gift below {} mojos could never leave the jar: that is one mojo and its fee", params.price()));
     }
     // Select, build and push under the lease: the heartbeat (or a second GIVE)
     // must not pick the same coins before this spend confirms.
@@ -1224,37 +1382,23 @@ async fn give(
     if wallet.spendable.is_empty() {
         return Err(anyhow!("a spend from your wallet is still confirming (about a minute); give again after it lands"));
     }
-    let total = wallet.spendable_mojos();
+    let paying = wallet.spendable.iter().filter(|c| gives(c) > 0).count();
     let reach = give_reach(&wallet.spendable);
-    let Some((coins, change)) = pick_give_coins(wallet.spendable, amount) else {
-        return Err(if u128::from(amount) <= total {
-            // Covered by the balance, not by MAX_GIVE_INPUTS coins of it (round 21).
+    // The coins of a gift this node let go are in this one too, so that the
+    // two can never both be paid.
+    let let_go = |c: &Coin| crate::chia_publish::WALLET_LEASE.lease_word(&c.coin_id()) == crate::chia_resolve::LeaseWord::Dropped;
+    let Some((coins, change)) = pick_give_coins(wallet.spendable, amount, let_go) else {
+        return Err(if paying > MAX_GIVE_INPUTS {
+            // MAX_GIVE_INPUTS coins do not cover it, whatever the balance is (round 21).
             anyhow!(
                 "your wallet is split into many small coins: one gift is paid from at most {MAX_GIVE_INPUTS} of them ({reach} mojos); give at most that in one go, or consolidate the wallet first"
             )
         } else {
-            anyhow!("your wallet can spend {total} mojos right now; give at most that in one go")
+            anyhow!("your wallet can give {reach} mojos right now, its fee aside; give at most that in one go")
         });
     };
-    let our_ph = crate::chia_publish::our_puzzle_hash(sk);
-    let faucet_ph = params.puzzle_hash();
-    let mut ctx_spend = SpendContext::new();
-    let layer = StandardLayer::new(sk.public_key().derive_synthetic());
-    for (i, coin) in coins.iter().enumerate() {
-        // The first coin carries the outputs (gift + change, fee 0 like every
-        // lane spend); the others are consumed into it.
-        let mut conditions = Conditions::new();
-        if i == 0 {
-            conditions = conditions.create_coin(faucet_ph, amount, Memos::None);
-            if change > 0 {
-                conditions = conditions.create_coin(our_ph, change, Memos::None);
-            }
-        }
-        layer
-            .spend(&mut ctx_spend, *coin, conditions)
-            .map_err(|e| anyhow!("standard-layer spend: {e:?}"))?;
-    }
-    let bundle = crate::chia_publish::sign_standard_spends(ctx.net, sk, ctx_spend.take())?;
+    let fee = GIVE_FEE_PER_COIN * coins.len() as u64;
+    let bundle = crate::chia_publish::sign_standard_spends(ctx.net, sk, give_spends(&sk.public_key(), &coins, params.puzzle_hash(), amount, change)?)?;
     // Coins parked before the push leaves (round 9): see push_parked.
     let inputs = coins
         .iter()
@@ -1263,7 +1407,7 @@ async fn give(
     let unanswered = pushed(crate::chia_publish::push_parked(client, crate::chia_publish::Payer::of(sk), bundle, inputs).await)?;
     match &unanswered {
         None => println!(
-            "⛓️🥣 faucet: gave {amount} mojo(s) into {} from {} coin(s), change {change}",
+            "⛓️🥣 faucet: gave {amount} mojo(s) into {} from {} coin(s), fee {fee}, change {change}",
             params.address(ctx.net),
             coins.len()
         ),
@@ -1282,6 +1426,33 @@ async fn give(
         after_snapshot: None,
         unanswered,
     })
+}
+
+/// The spends of a GIVE, unsigned: each of `coins`, which are the coins of
+/// `pk`'s wallet that [`pick_give_coins`] chose, spent whole. The first
+/// carries the outputs, the gift of `amount` at `faucet_ph` and the `change`
+/// back to the wallet, and the fee ([`GIVE_FEE_PER_COIN`] for each coin),
+/// reserved so that nobody the bundle passes can take it for a coin of their
+/// own; the others are consumed into it.
+#[cfg(feature = "chia-publish")]
+fn give_spends(pk: &chia_bls::PublicKey, coins: &[Coin], faucet_ph: Bytes32, amount: u64, change: u64) -> Result<Vec<chia_protocol::CoinSpend>> {
+    use chia_puzzle_types::{standard::StandardArgs, DeriveSynthetic, Memos};
+    use chia_sdk_driver::{SpendContext, StandardLayer};
+    use chia_sdk_types::Conditions;
+
+    let synthetic = pk.derive_synthetic();
+    let mut spends = SpendContext::new();
+    for (i, coin) in coins.iter().enumerate() {
+        let mut conditions = Conditions::new();
+        if i == 0 {
+            conditions = conditions.create_coin(faucet_ph, amount, Memos::None).reserve_fee(GIVE_FEE_PER_COIN * coins.len() as u64);
+            if change > 0 {
+                conditions = conditions.create_coin(StandardArgs::curry_tree_hash(synthetic).into(), change, Memos::None);
+            }
+        }
+        StandardLayer::new(synthetic).spend(&mut spends, *coin, conditions).map_err(|e| anyhow!("standard-layer spend: {e:?}"))?;
+    }
+    Ok(spends.take())
 }
 
 #[cfg(not(feature = "chia-publish"))]
@@ -1396,10 +1567,16 @@ mod tests {
     /// The network the existing tests run on.
     const T11: ChiaNet = ChiaNet::Testnet11;
 
-    /// The lobby's v1 parameters on a fixed room tag.
+    /// Every dish's numbers on a fixed room tag.
     fn test_params() -> FaucetParams {
-        FaucetParams { room_tag: Bytes32::new([7u8; 32]), gift: GIFT_MOJOS, gap: GAP_BLOCKS, max_fee: MAX_FEE_MOJOS }
+        FaucetParams::tagged(Bytes32::new([7u8; 32]))
     }
+
+    /// What one claim takes out of a dish: a coin of this much pays for one
+    /// and leaves nothing.
+    const PRICE: u64 = GIFT_MOJOS + FEE_MOJOS;
+    /// A dish coin that pays for many claims.
+    const TXCH: u64 = 1_000_000_000_000;
 
     /// The lobby dish itself on `net`: the welcome room's, whose key ships in
     /// every build ([`FaucetParams::lobby`], which
@@ -1413,11 +1590,6 @@ mod tests {
     /// ships.
     fn lobby_key() -> [u8; 32] {
         crate::chia_rooms::decode_room_key(crate::chia_rooms::BUNDLED_ROOM_KEYS_B64[0]).unwrap()
-    }
-
-    /// A private-room dish that allows a fee, to exercise the fee arithmetic.
-    fn fee_params() -> FaucetParams {
-        FaucetParams { max_fee: 50_000_000, ..test_params() }
     }
 
     /// Run the curried puzzle on a solution and return its conditions.
@@ -1438,6 +1610,12 @@ mod tests {
                     format!("assert_my_amount {}", m.amount)
                 } else if let Some(h) = c.clone().into_assert_height_relative() {
                     format!("assert_height_relative {}", h.height)
+                } else if let Some(h) = c.clone().into_assert_height_absolute() {
+                    format!("assert_height_absolute {}", h.height)
+                } else if let Some(h) = c.clone().into_assert_before_height_absolute() {
+                    format!("assert_before_height_absolute {}", h.height)
+                } else if let Some(f) = c.clone().into_reserve_fee() {
+                    format!("reserve_fee {}", f.amount)
                 } else {
                     format!("other {c:?}")
                 }
@@ -1507,43 +1685,50 @@ mod tests {
         }
     }
 
-    /// The mod hash is the one origin/main's code gave before the network
-    /// tag (247bc685): the tag goes into the curried room tag alone, never
-    /// into the module (stage 4 design §3.5).
+    /// The mod hash of the puzzle that pays a fee, and the hex beside its
+    /// source is the one in this file. A network's tag goes into the curried
+    /// room tag alone, never into the module (stage 4 design §3.5). It is not
+    /// the puzzle of v0.56.0 and before, whose dishes paid no fee.
     #[test]
     fn mod_hash_is_pinned() {
         let mut a = Allocator::new();
         let module = mod_program(&mut a).unwrap();
         assert_eq!(tree_hash(&a, module), FAUCET_MOD_HASH);
-        assert_eq!(
-            hex::encode(FAUCET_MOD_HASH),
-            "2e17deb872ddcbdfde5af2eb1f2471407e556ae2ba3d5d3afad6fd5f5e30816e"
-        );
+        assert_eq!(hex::encode(FAUCET_MOD_HASH), "1af4cb17b82b274a1d6384197b0672e5b0997408be6fc921839a59d055a98e88");
+        assert_eq!(include_str!("../puzzles/faucet.clvm.hex").trim(), FAUCET_MOD_HEX, "the compiled file beside the source");
+        assert_ne!(hex::encode(FAUCET_MOD_HASH), "2e17deb872ddcbdfde5af2eb1f2471407e556ae2ba3d5d3afad6fd5f5e30816e", "v0.56.0's");
     }
 
     #[test]
     fn curried_hash_and_address_match_the_reference_tooling() {
-        // Computed independently with clvm_tools (curry + sha256 tree hash) and
-        // the BIP-350 reference encoder — see the PR for the script.
+        // Computed independently in Python: the compiled hex's tree hash, a
+        // curry written from the definition, and the BIP-350 reference
+        // encoder. The same script gives the addresses v0.56.0 pinned.
         let params = test_params();
         assert_eq!(
             hex::encode(params.puzzle_hash()),
-            "ffd3a25bdaf219476e17d08cac6f3e223d685e9d0527e253d0da4d79d44c7249"
+            "923c6d780f00bbc0468d77e640015cf124df7d948ceeaf7864145870c075a380"
         );
-        assert_eq!(params.address(T11), "txch1llf6yk767gv5wmsh6zx2cme7yg7ksh5aq5n7y57smfxhn4zvwfyscfgx6a");
-        // The fee cap is curried too: a dish that allows one is another address.
+        assert_eq!(params.address(T11), "txch1jg7x67q0qzauq35dwlnyqq2u7yjd7lv53nh277ryz3v8psr45wqqhfasfq");
+        // The fee is curried too: a dish that pays another is another address.
         assert_eq!(
-            hex::encode(fee_params().puzzle_hash()),
-            "d7beae5412414d3ba9acd402455efefb92f939011185b73796927b99b9cdc49b"
+            hex::encode(FaucetParams { fee: 300_000_000, ..params }.puzzle_hash()),
+            "2819dc627ecea1ba3cb5227fc6ef170b4258382c979d694eea005be0f4187c49"
         );
         // The reveal we would put in a spend hashes to the same puzzle hash.
         let mut a = Allocator::new();
         let reveal = params.puzzle_reveal(&mut a).unwrap();
         assert_eq!(Bytes32::from(tree_hash(&a, reveal)), params.puzzle_hash());
-        // Different room, different gift: different address.
-        let other = FaucetParams { room_tag: Bytes32::new([8u8; 32]), ..params };
-        assert_ne!(other.puzzle_hash(), params.puzzle_hash());
-        assert_ne!(FaucetParams { gift: 2, ..params }.puzzle_hash(), params.puzzle_hash());
+        // Another room, and another of any number: another address.
+        for other in [
+            FaucetParams { room_tag: Bytes32::new([8u8; 32]), ..params },
+            FaucetParams { gift: 2, ..params },
+            FaucetParams { gap: 33, ..params },
+            FaucetParams { window: 65, ..params },
+            FaucetParams { split: SPLIT_MOJOS + 1, ..params },
+        ] {
+            assert_ne!(other.puzzle_hash(), params.puzzle_hash(), "{other:?}");
+        }
     }
 
     #[test]
@@ -1556,58 +1741,91 @@ mod tests {
         );
     }
 
+    /// Every claim gives one mojo to the recipient and pays the farmer the
+    /// dish's fee, under the same five assertions. What is left goes back to
+    /// the dish: in two coins from the split on, in one below it, and not at
+    /// all, but to the farmer as well, when it is too little for another
+    /// claim. [`FaucetParams::shares`] says the same of each amount.
     #[test]
     fn a_claim_yields_exactly_the_faucet_conditions() {
         let params = test_params();
         let ph = params.puzzle_hash();
         let recipient = Bytes32::new([9u8; 32]);
-        let conds = run(&params, clvm_list!(ph, 1000u64, recipient, 0u64)).unwrap();
-        assert_eq!(
-            conds,
-            vec![
-                format!("create_coin {} 999", hex::encode(ph)),
+        for (rest, fee, back) in [
+            (TXCH, FEE_MOJOS, vec![TXCH / 2 - 1, TXCH / 2 + 1]),
+            (TXCH + 1, FEE_MOJOS, vec![TXCH / 2, TXCH / 2 + 1]),
+            (SPLIT_MOJOS, FEE_MOJOS, vec![SPLIT_MOJOS / 2 - 1, SPLIT_MOJOS / 2 + 1]),
+            (SPLIT_MOJOS - 1, FEE_MOJOS, vec![SPLIT_MOJOS - 1]),
+            (PRICE, FEE_MOJOS, vec![PRICE]),
+            (PRICE - 1, FEE_MOJOS + PRICE - 1, vec![]),
+            (1, FEE_MOJOS + 1, vec![]),
+            (0, FEE_MOJOS, vec![]),
+        ] {
+            let mut expected = vec![
                 format!("assert_my_puzzle_hash {}", hex::encode(ph)),
-                "assert_my_amount 1000".to_string(),
+                format!("assert_my_amount {}", PRICE + rest),
                 "assert_height_relative 32".to_string(),
+                "assert_height_absolute 5128470".to_string(),
+                "assert_before_height_absolute 5128534".to_string(),
                 format!("create_coin {} 1", hex::encode(recipient)),
-            ]
-        );
-        // Where a dish allows a fee, it comes out of the remainder, never the gift.
-        let fee = fee_params();
-        let fph = fee.puzzle_hash();
-        let conds = run(&fee, clvm_list!(fph, 1000u64, recipient, 7u64)).unwrap();
-        assert_eq!(conds[0], format!("create_coin {} 992", hex::encode(fph)));
-        assert_eq!(conds[4], format!("create_coin {} 1", hex::encode(recipient)));
-        // The last mojo leaves no remainder coin behind.
-        let conds = run(&params, clvm_list!(ph, 1u64, recipient, 0u64)).unwrap();
-        assert_eq!(conds.len(), 4);
-        assert_eq!(conds[3], format!("create_coin {} 1", hex::encode(recipient)));
+                format!("reserve_fee {fee}"),
+            ];
+            expected.extend(back.iter().map(|amount| format!("create_coin {} {amount}", hex::encode(ph))));
+            assert_eq!(run(&params, clvm_list!(ph, rest, recipient, 5_128_470u32)).unwrap(), expected, "rest {rest}");
+            assert_eq!(params.shares(rest), (fee, back.clone()), "rest {rest}");
+            assert_eq!(1 + fee + back.iter().sum::<u64>(), PRICE + rest, "rest {rest}: nothing made, nothing lost");
+            assert!(back.iter().all(|amount| *amount >= PRICE), "rest {rest}: every coin left can be claimed");
+        }
     }
 
+    /// The claimer chooses only who gets the mojo and from which block on the
+    /// claim is valid. Whatever they say of the coin is asserted, so a lie is
+    /// the chain's refusal: here a claim that hides part of the coin, to have
+    /// a farmer of theirs take it, asserts another amount than the coin has.
     #[test]
-    fn the_puzzle_rejects_every_other_spend() {
+    fn a_claimer_can_burn_no_more_than_the_dishs_fee() {
         let params = test_params();
         let ph = params.puzzle_hash();
         let recipient = Bytes32::new([9u8; 32]);
-        // The lobby allows NO fee: a keyless claimer could otherwise burn the cap
-        // from every ready coin every window (#245 review).
-        assert!(run(&params, clvm_list!(ph, 1000u64, recipient, 1u64)).is_err(), "lobby: any fee at all");
-        assert!(run(&params, clvm_list!(ph, 1000u64, recipient, 0u64)).is_ok());
-        let fee = fee_params();
-        let fph = fee.puzzle_hash();
-        assert!(run(&fee, clvm_list!(fph, 1000u64, recipient, 50_000_001u64)).is_err(), "fee over cap");
-        assert!(run(&fee, clvm_list!(fph, 60_000_000u64, recipient, 50_000_000u64)).is_ok(), "fee at cap");
-        assert!(run(&fee, clvm_list!(fph, 1000u64, recipient, 50_000_000u64)).is_err(), "fee larger than the coin");
-        assert!(run(&params, clvm_list!(ph, 1000u64, recipient, -1i64)).is_err(), "negative fee");
-        assert!(run(&params, clvm_list!(ph, 0u64, recipient, 0u64)).is_err(), "nothing to give");
-        let short = chia_protocol::Bytes::new(vec![9u8; 31]);
-        assert!(run(&params, clvm_list!(ph, 1000u64, short, 0u64)).is_err(), "31-byte recipient");
-        // Leaving dust (0 < remainder < GIFT) is refused: that coin could never be claimed.
-        let gift5 = FaucetParams { gift: 5, ..params };
-        let ph5 = gift5.puzzle_hash();
-        assert!(run(&gift5, clvm_list!(ph5, 7u64, recipient, 0u64)).is_err(), "dust remainder");
-        assert!(run(&gift5, clvm_list!(ph5, 10u64, recipient, 0u64)).is_ok());
-        assert!(run(&gift5, clvm_list!(ph5, 5u64, recipient, 0u64)).is_ok());
+        // A coin that cannot pay for a claim: the puzzle itself refuses it.
+        for short in [-1i64, -(PRICE as i64)] {
+            assert!(run(&params, clvm_list!(ph, short, recipient, 100u32)).is_err(), "rest {short}");
+        }
+        // Any rest is asserted with the gift and the fee as the coin's own amount.
+        for told in [0, 5, PRICE, TXCH - 1] {
+            let conditions = run(&params, clvm_list!(ph, told, recipient, 100u32)).unwrap();
+            assert_eq!(conditions[1], format!("assert_my_amount {}", PRICE + told));
+        }
+        // So is the puzzle hash the rest goes back to.
+        let elsewhere = Bytes32::new([8u8; 32]);
+        let conditions = run(&params, clvm_list!(elsewhere, TXCH, recipient, 100u32)).unwrap();
+        assert_eq!(conditions[0], format!("assert_my_puzzle_hash {}", hex::encode(elsewhere)));
+        // Our own claim of a coin below the price never leaves this computer.
+        let coin = Coin::new(Bytes32::new([1u8; 32]), ph, PRICE - 1);
+        let err = claim_spend(&params, coin, recipient, 100).unwrap_err().to_string();
+        assert_eq!(err, "faucet: a coin of 200000000 mojo(s) cannot pay for a claim, which takes 200000001");
+    }
+
+    /// One payment to the dish becomes many coins by itself: 3 TXCH are 16
+    /// coins after every one of them was claimed from four times, none of
+    /// them below what the split leaves, and a coin under the split stays one
+    /// from then on, until its last claim takes what is left.
+    #[test]
+    fn one_payment_to_the_dish_becomes_many_coins() {
+        let params = test_params();
+        let mut coins = vec![3 * TXCH];
+        for (claims, count) in [(1, 2), (2, 4), (3, 8), (4, 16), (5, 16), (6, 16)] {
+            coins = coins.iter().flat_map(|amount| params.shares(amount - params.price()).1).collect();
+            assert_eq!(coins.len(), count, "after {claims} claims of each");
+            assert!(coins.iter().all(|amount| *amount >= SPLIT_MOJOS / 2 - 1 - 2 * PRICE), "{coins:?}");
+        }
+        // A whole dish is worth about 5,000 writes a TXCH, whatever its coins.
+        let (mut writes, mut coins) = (0u64, vec![TXCH]);
+        while let Some(amount) = coins.pop() {
+            writes += 1;
+            coins.extend(params.shares(amount - params.price()).1);
+        }
+        assert_eq!(writes, 4_999);
     }
 
     #[test]
@@ -1618,13 +1836,15 @@ mod tests {
             coin: Coin::new(Bytes32::new([1u8; 32]), ph, amount),
             confirmed_height: confirmed,
         };
-        let coins = vec![coin(1000, 100), coin(5, 130), coin(0, 50)];
+        // The last holds a mojo less than a claim takes: no slot, and not counted.
+        let coins = vec![coin(TXCH, 100), coin(PRICE, 130), coin(PRICE - 1, 50)];
         let st = summarize(T11, &params, 140, &coins, false);
-        assert_eq!((st.coins, st.ready, st.total_mojos), (2, 1, 1005));
+        assert_eq!((st.coins, st.ready, st.total_mojos), (2, 1, u128::from(TXCH + PRICE)));
+        assert_eq!((st.gift, st.fee, st.give_fee), (1, FEE_MOJOS, GIVE_FEE_PER_COIN), "what a gift costs the dish, and what a GIVE pays");
         assert_eq!(st.next_ready_in_blocks, Some(22));
         assert_eq!(st.address, params.address(T11));
         assert!(!st.can_claim && !st.can_give && st.wallet_mojos.is_none() && !st.partial);
-        assert!(st.wallet_spendable_mojos.is_none());
+        assert!(st.wallet_spendable_mojos.is_none() && st.wallet_give_mojos.is_none());
         // Everyone ready: no "next".
         let st = summarize(T11, &params, 200, &coins, true);
         assert_eq!((st.ready, st.next_ready_in_blocks, st.partial), (2, None, true));
@@ -1653,46 +1873,142 @@ mod tests {
         assert_eq!(st.total_mojos, 2 * u128::from(u64::MAX));
         st.wallet_mojos = Some(9_007_199_254_740_993);
         st.wallet_spendable_mojos = Some(9_007_199_254_740_000);
+        st.wallet_give_mojos = Some(9_007_199_154_740_000);
         let json = serde_json::to_string(&st).unwrap();
         assert!(json.contains("\"totalMojos\":\"36893488147419103230\""), "{json}");
         assert!(json.contains("\"walletMojos\":\"9007199254740993\""), "{json}");
         assert!(json.contains("\"walletSpendableMojos\":\"9007199254740000\""), "{json}");
+        assert!(json.contains("\"walletGiveMojos\":\"9007199154740000\""), "{json}");
         let back: FaucetStatus = serde_json::from_str(&json).unwrap();
         assert_eq!(back, st);
         st.wallet_mojos = None;
         st.wallet_spendable_mojos = None;
+        st.wallet_give_mojos = None;
         let json = serde_json::to_string(&st).unwrap();
         assert!(json.contains("\"walletMojos\":null"), "{json}");
         assert_eq!(serde_json::from_str::<FaucetStatus>(&json).unwrap(), st);
+        // A status from a node older than the fee names none of the three.
+        let mut old = serde_json::to_value(&st).unwrap();
+        for field in ["fee", "giveFee", "walletGiveMojos"] {
+            assert!(old.as_object_mut().unwrap().remove(field).is_some(), "{field}");
+        }
+        let old: FaucetStatus = serde_json::from_value(old).unwrap();
+        assert_eq!((old.fee, old.give_fee, old.wallet_give_mojos), (0, 0, None));
     }
 
     #[cfg(feature = "chia-publish")]
     #[test]
     fn give_takes_the_fewest_largest_coins_that_cover_the_gift() {
+        const F: u64 = GIVE_FEE_PER_COIN;
         let ph = Bytes32::new([5u8; 32]);
         let coin = |n: u8, amount: u64| Coin::new(Bytes32::new([n; 32]), ph, amount);
-        // Two 600-mojo coins cover a 1,000-mojo gift together (the screen enables
-        // the button from the 1,200 total), with 200 change.
-        let (chosen, change) = pick_give_coins(vec![coin(1, 600), coin(2, 600)], 1000).unwrap();
+        // Nothing was let go: the largest coins pay.
+        let pick_give_coins = |coins: Vec<Coin>, amount: u64| super::pick_give_coins(coins, amount, |_| false);
+        // Two coins cover a gift neither covers alone (the screen enables the
+        // button from what they reach together), each less its own fee.
+        let (chosen, change) = pick_give_coins(vec![coin(1, 600 + F), coin(2, 600 + F)], 1000).unwrap();
         assert_eq!((chosen.len(), change), (2, 200));
         // Largest first, and no more coins than needed.
-        let (chosen, change) = pick_give_coins(vec![coin(1, 10), coin(2, 5000), coin(3, 700)], 1000).unwrap();
-        assert_eq!((chosen.len(), chosen[0].amount, change), (1, 5000, 4000));
-        // An exact cover leaves no change; an uncoverable gift is refused.
-        assert_eq!(pick_give_coins(vec![coin(1, 400), coin(2, 600)], 1000).unwrap().1, 0);
+        let (chosen, change) = pick_give_coins(vec![coin(1, 10 + F), coin(2, 5000 + F), coin(3, 700 + F)], 1000).unwrap();
+        assert_eq!((chosen.len(), chosen[0].amount, change), (1, 5000 + F, 4000));
+        // An exact cover leaves no change; a gift their fees leave no room for is refused.
+        assert_eq!(pick_give_coins(vec![coin(1, 400 + F), coin(2, 600 + F)], 1000).unwrap().1, 0);
+        assert!(pick_give_coins(vec![coin(1, 400 + F), coin(2, 599 + F)], 1000).is_none());
+        assert!(pick_give_coins(vec![coin(1, 1000)], 1000).is_none(), "the gift alone, and nothing for its fee");
         // The running sum passes u64::MAX here; the change is still exact (a
         // saturating u64 sum reported 0 change for this pair).
-        let (chosen, change) = pick_give_coins(vec![coin(1, u64::MAX - 1), coin(2, 2)], u64::MAX).unwrap();
-        assert_eq!((chosen.len(), change), (2, 1));
-        assert!(pick_give_coins(vec![coin(1, 400), coin(2, 500)], 1000).is_none());
+        let (chosen, change) = pick_give_coins(vec![coin(1, u64::MAX), coin(2, u64::MAX)], u64::MAX).unwrap();
+        assert_eq!((chosen.len(), change), (2, u64::MAX - 2 * F));
         assert!(pick_give_coins(vec![], 1).is_none());
+        // A coin that holds no more than its own fee is never spent, however
+        // many there are and whatever they add up to.
+        let dust: Vec<Coin> = (0..100u8).map(|n| coin(n, F)).collect();
+        assert_eq!(give_reach(&dust), 0);
+        assert!(pick_give_coins(dust.clone(), 1).is_none());
+        let (chosen, change) = pick_give_coins([dust, vec![coin(200, 7 + F)]].concat(), 5).unwrap();
+        assert_eq!((chosen.len(), change), (1, 2));
         // One gift is paid from at most MAX_GIVE_INPUTS coins (round 21): a
-        // wallet dusted into 100 one-mojo coins reaches 64, covers 64, not 65.
-        let dust: Vec<Coin> = (0..100u8).map(|n| coin(n, 1)).collect();
-        assert_eq!(give_reach(&dust), MAX_GIVE_INPUTS as u128);
-        let (chosen, change) = pick_give_coins(dust.clone(), MAX_GIVE_INPUTS as u64).unwrap();
+        // wallet split into 100 coins that add a mojo each reaches 64, covers
+        // 64, not 65.
+        let split: Vec<Coin> = (0..100u8).map(|n| coin(n, 1 + F)).collect();
+        assert_eq!(give_reach(&split), MAX_GIVE_INPUTS as u128);
+        let (chosen, change) = pick_give_coins(split.clone(), MAX_GIVE_INPUTS as u64).unwrap();
         assert_eq!((chosen.len(), change), (MAX_GIVE_INPUTS, 0));
-        assert!(pick_give_coins(dust, MAX_GIVE_INPUTS as u64 + 1).is_none());
+        assert!(pick_give_coins(split, MAX_GIVE_INPUTS as u64 + 1).is_none());
+    }
+
+    /// 💸 The coins of a spend the lease let go are all in the next gift,
+    /// whatever their size and beside whatever else pays for it: a node that
+    /// still holds that spend takes the gift in its place, and the chain can
+    /// never take both. Only a gift that cannot spend them all is paid from
+    /// the largest coins, as with nothing let go.
+    #[cfg(feature = "chia-publish")]
+    #[test]
+    fn a_gift_spends_the_coins_of_a_spend_let_go_before_any_other() {
+        const F: u64 = GIVE_FEE_PER_COIN;
+        let ph = Bytes32::new([5u8; 32]);
+        let coin = |n: u8, amount: u64| Coin::new(Bytes32::new([n; 32]), ph, amount);
+        let pick = |coins: &[Coin], amount: u64, let_go: &[Coin]| {
+            super::pick_give_coins(coins.to_vec(), amount, |c| let_go.contains(c)).map(|(chosen, change)| (chosen.iter().map(|c| c.parent_coin_info[0]).collect::<Vec<u8>>(), change))
+        };
+        let (large, small, smaller) = (coin(1, 5000 + F), coin(2, 700 + F), coin(3, 10 + F));
+        let wallet = [large, small, smaller];
+        assert_eq!(pick(&wallet, 500, &[]), Some((vec![1], 4500)), "nothing let go: the largest");
+        assert_eq!(pick(&wallet, 500, &[small]), Some((vec![2], 200)), "the coin let go covers it alone");
+        assert_eq!(pick(&wallet, 500, &[smaller, small]), Some((vec![2, 3], 210)), "both, though one would do");
+        assert_eq!(pick(&wallet, 1000, &[smaller, small]), Some((vec![2, 3, 1], 4710)), "and the largest of the others for the rest");
+        assert_eq!(pick(&wallet, 5000 + 700 + 10 + 1, &[small]), None);
+        // One that does not cover its own fee is still never spent.
+        let dust = coin(4, F);
+        assert_eq!(pick(&[large, dust], 500, &[dust]), Some((vec![1], 4500)));
+        // More of them than one gift may spend, too little in the ones it may,
+        // or more change than a coin can hold: the largest coins pay, and the
+        // gift is never refused for it.
+        let many: Vec<Coin> = (10..10 + MAX_GIVE_INPUTS as u8 + 1).map(|n| coin(n, 1 + F)).collect();
+        assert_eq!(pick(&[&many[..], &[large]].concat(), 500, &many), Some((vec![1], 4500)));
+        let full = &many[..MAX_GIVE_INPUTS];
+        assert_eq!(pick(&[full, &[large]].concat(), 500, full), Some((vec![1], 4500)));
+        let (vast, vaster) = (coin(5, u64::MAX - 1), coin(6, u64::MAX));
+        assert_eq!(pick(&[vast, vaster], 500, &[vast, vaster]), Some((vec![6], u64::MAX - F - 500)));
+    }
+
+    /// 💸 A gift pays the farmers whatever it is paid from: one coin or
+    /// [`MAX_GIVE_INPUTS`], with change and without, each coin adds
+    /// [`GIVE_FEE_PER_COIN`], and the whole comes to at least 6 mojos per
+    /// unit of cost, under the rules before the second hard fork and after
+    /// it, where farmers ask 4 and a full pool 5. The gift reaches the dish
+    /// whole, and the change goes back to the wallet that gave.
+    #[cfg(feature = "chia-publish")]
+    #[test]
+    fn a_gift_pays_the_farmers_whatever_it_is_paid_from() {
+        use crate::chia_resolve::{bundle_fee, created_coins};
+        let sk = chia_bls::SecretKey::from_seed(&[0x31; 32]);
+        let (ours, dish) = (crate::chia_publish::our_puzzle_hash(&sk), lobby_params(T11).puzzle_hash());
+        for count in [1, 2, 3, 10, MAX_GIVE_INPUTS] {
+            // The change stays under what any one coin adds, so the gift needs
+            // them all.
+            for change in [0, 1, TXCH / 10] {
+                let (amount, n) = (10 * TXCH, count as u64);
+                // The last coin holds what the others leave to cover.
+                let each = amount / n + GIVE_FEE_PER_COIN;
+                let last = amount + change + n * GIVE_FEE_PER_COIN - each * (n - 1);
+                let coins: Vec<Coin> = (0..count).map(|i| Coin::new(Bytes32::new([i as u8; 32]), ours, if i + 1 == count { last } else { each })).collect();
+                let (chosen, left) = pick_give_coins(coins, amount, |_| false).unwrap();
+                assert_eq!((chosen.len(), left), (count, change));
+                let spends = give_spends(&sk.public_key(), &chosen, dish, amount, left).unwrap();
+                let what = format!("{count} coins, change {change}");
+                let fee = GIVE_FEE_PER_COIN * n;
+                assert_eq!(bundle_fee(&spends), Some(fee), "{what}");
+                let made: Vec<(Bytes32, u64)> = spends
+                    .iter()
+                    .flat_map(|cs| created_coins(&crate::chia_chain::PuzzleAndSolution { puzzle_reveal: cs.puzzle_reveal.clone(), solution: cs.solution.clone() }).unwrap())
+                    .map(|out| (out.puzzle_hash, out.amount))
+                    .collect();
+                assert_eq!(made, std::iter::once((dish, amount)).chain((change > 0).then_some((ours, change))).collect::<Vec<_>>(), "{what}");
+                let cost = chia_sdk_driver::spend_bundle_cost(&spends, T11.constants(), None).unwrap();
+                assert!(fee >= cost * (chia_sdk_driver::MIN_FEE_PER_COST + 1), "{what}: {cost}");
+            }
+        }
     }
 
     #[cfg(feature = "chia-publish")]
@@ -1701,11 +2017,22 @@ mod tests {
         use crate::chia_publish::LeaseError;
         let ph = Bytes32::new([5u8; 32]);
         let coin = |n: u8, amount: u64| Coin::new(Bytes32::new([n; 32]), ph, amount);
-        let funded = WalletView { owned: vec![coin(1, 5_000)], spendable: vec![coin(1, 5_000)], seen_at: HashMap::new(), partial: false };
-        let empty = WalletView { owned: vec![], spendable: vec![], seen_at: HashMap::new(), partial: false };
+        let view = |coins: Vec<Coin>| WalletView { owned: coins.clone(), spendable: coins, seen_at: HashMap::new(), partial: false };
+        let funded = view(vec![coin(1, TXCH)]);
+        let empty = view(vec![]);
         // Open: a funded wallet gives, an empty one takes.
         let part = wallet_part(&funded, false, false, None, T11_READY);
         assert!(part.can_give && !part.can_claim, "{part:?}");
+        // The least a wallet can give from is one claim's worth and the fee of
+        // paying it in. A mojo less, or the mojo a TAKE left there, gives
+        // nothing, and the note says what a gift takes.
+        let least = PRICE + GIVE_FEE_PER_COIN;
+        assert!(wallet_part(&view(vec![coin(1, least)]), false, false, None, T11_READY).can_give);
+        for amount in [least - 1, 1] {
+            let part = wallet_part(&view(vec![coin(1, amount)]), false, false, None, T11_READY);
+            assert!(!part.can_give && !part.can_claim, "{part:?}");
+            assert!(part.note.contains("too little to give: a gift takes 300000001 mojos, its fee included"), "{}", part.note);
+        }
         let part = wallet_part(&empty, false, false, None, T11_READY);
         assert!(part.can_claim && !part.can_give && part.note.is_empty(), "{part:?}");
         // Sealed: neither, whatever the balance, and the note carries the reason,
@@ -1716,17 +2043,25 @@ mod tests {
         assert!(part.note.contains("takes no spend") && part.note.contains("wallet_lease.json is unreadable"), "{}", part.note);
         let part = wallet_part(&empty, false, false, Some(&sealed), T11_READY);
         assert!(!part.can_claim && part.note.contains("sealed"), "{part:?}");
-        // A wallet dusted into more coins than one gift may spend: GIVE stays on
+        // A wallet split into more coins than one gift may spend: GIVE stays on
         // for what the largest coins reach, and the note says to consolidate.
-        let dust: Vec<Coin> = (0..100u8).map(|n| coin(n, 1)).collect();
-        let dusted = WalletView { owned: dust.clone(), spendable: dust, seen_at: HashMap::new(), partial: false };
-        let part = wallet_part(&dusted, false, false, None, T11_READY);
-        assert!(part.can_give && part.note.contains("many small coins") && part.note.contains("(64 mojos)"), "{part:?}");
+        let part = wallet_part(&view(split_coins(ph)), false, false, None, T11_READY);
+        assert!(part.can_give && part.note.contains("many small coins") && part.note.contains("(12800000064 mojos)"), "{part:?}");
+        // Coins that do not cover their own fee are not among them.
+        let dust: Vec<Coin> = (0..100u8).map(|n| coin(n, GIVE_FEE_PER_COIN)).collect();
+        let part = wallet_part(&view(dust), false, false, None, T11_READY);
+        assert!(!part.can_give && part.note.contains("too little to give"), "{part:?}");
+    }
+
+    /// A hundred coins at `ph` that add one claim's worth each to a gift.
+    #[cfg(feature = "chia-publish")]
+    fn split_coins(ph: Bytes32) -> Vec<Coin> {
+        (0..100u8).map(|n| Coin::new(Bytes32::new([n; 32]), ph, PRICE + GIVE_FEE_PER_COIN)).collect()
     }
 
     /// A ready testnet11 dish with a coin in it, for [`wallet_part`].
     #[cfg(feature = "chia-publish")]
-    const T11_READY: Dish = Dish { gift: 1, ready: true, empty: false, gives: true };
+    const T11_READY: Dish = Dish { least: PRICE, ready: true, empty: false, gives: true };
 
     /// Mainnet holds an SSF wallet now, so the wallet's part of the note
     /// runs there: it keeps what is about TAKE and leaves out every hint
@@ -1741,18 +2076,18 @@ mod tests {
         let ph = Bytes32::new([5u8; 32]);
         let coin = |n: u8, amount: u64| Coin::new(Bytes32::new([n; 32]), ph, amount);
         let view = |coins: Vec<Coin>, partial: bool| WalletView { owned: coins.clone(), spendable: coins, seen_at: HashMap::new(), partial };
-        let funded = view(vec![coin(1, 5_000)], false);
-        let dusted = view((0..100u8).map(|n| coin(n, 1)).collect(), false);
-        let cut_short = view(vec![coin(1, 5_000)], true);
+        let funded = view(vec![coin(1, TXCH)], false);
+        let split = view(split_coins(ph), false);
+        let cut_short = view(vec![coin(1, TXCH)], true);
         let empty = view(vec![], false);
-        let main = |ready: bool, jar_empty: bool| Dish { gift: 1, ready, empty: jar_empty, gives: false };
+        let main = |ready: bool, jar_empty: bool| Dish { least: PRICE, ready, empty: jar_empty, gives: false };
         let t11 = |ready: bool, jar_empty: bool| Dish { gives: true, ..main(ready, jar_empty) };
         // (wallet, spending, ready, jar empty, testnet11's note, mainnet's note)
         let cases: [(&WalletView, bool, bool, bool, &str, &str); 7] = [
             (&funded, true, false, true, "a spend from your wallet is still confirming (about a minute); giving waits for it", ""),
             (&funded, false, false, true, "", ""),
-            (&dusted, false, false, false, "consolidate it to give more at once", ""),
-            (&dusted, false, true, false, "consolidate it to give more at once", "the dish is for players with an empty wallet; yours already holds a coin"),
+            (&split, false, false, false, "consolidate it to give more at once", ""),
+            (&split, false, true, false, "consolidate it to give more at once", "the dish is for players with an empty wallet; yours already holds a coin"),
             (&cut_short, false, false, false, "giving uses the ones it read", ""),
             (&empty, false, false, true, "no mojo in the dish yet; it refills on the block clock", "the jar is empty, so there is no mojo to take"),
             (&empty, false, false, false, "no mojo in the dish yet; it refills on the block clock", "no mojo in the dish yet; it refills on the block clock"),
@@ -1896,8 +2231,8 @@ mod tests {
         let mut a = Allocator::new();
         let puzzle = params.puzzle_reveal(&mut a).unwrap();
         let recipient = Bytes32::new([4u8; 32]);
-        let solution = claim_solution(&mut a, ph, 1000, recipient, 0).unwrap();
-        let coin = Coin::new(Bytes32::new([2u8; 32]), ph, 1000);
+        let solution = claim_solution(&mut a, ph, TXCH - PRICE, recipient, 100).unwrap();
+        let coin = Coin::new(Bytes32::new([2u8; 32]), ph, TXCH);
         let spend = CoinSpend::new(
             coin,
             Program::from(node_to_bytes(&a, puzzle).unwrap()),
@@ -1918,7 +2253,7 @@ mod tests {
     fn the_dish_address_takes_the_networks_prefix_over_one_puzzle_hash() {
         let params = test_params();
         let ph = params.puzzle_hash();
-        assert_eq!(params.address(ChiaNet::Testnet11), "txch1llf6yk767gv5wmsh6zx2cme7yg7ksh5aq5n7y57smfxhn4zvwfyscfgx6a");
+        assert_eq!(params.address(ChiaNet::Testnet11), "txch1jg7x67q0qzauq35dwlnyqq2u7yjd7lv53nh277ryz3v8psr45wqqhfasfq");
         for net in ChiaNet::ALL {
             let addr = params.address(net);
             assert!(addr.starts_with(&format!("{}1", net.prefix())), "{addr}");
@@ -2035,8 +2370,8 @@ mod tests {
 
     /// Stage 4 design §5.2, on every network: a claim picks a ready coin at
     /// random among those the lease does not hold, never the largest first,
-    /// and never a coin that is not ready (inside its gap, or dust below the
-    /// gift) or that the lease holds.
+    /// and never a coin that is not ready (inside its gap, or with less in it
+    /// than a claim takes) or that the lease holds.
     #[test]
     fn a_claim_picks_a_random_ready_coin_the_lease_does_not_hold() {
         use rand::SeedableRng;
@@ -2045,12 +2380,12 @@ mod tests {
         let coin = |n: u8, amount: u64, height: u32| FaucetCoin { coin: Coin::new(Bytes32::new([n; 32]), ph, amount), confirmed_height: height };
         let peak = 200;
         let coins = vec![
-            coin(1, 1_000_000, 100), // ready, the largest
-            coin(2, 10, 120),        // ready
-            coin(3, 1, 150),         // ready, exactly one gift
-            coin(4, 5_000_000, 190), // inside its gap until 222
-            coin(5, 0, 100),         // dust: below the gift
-            coin(6, 7_000, 110),     // ready, but the lease holds it
+            coin(1, TXCH, 100),      // ready, the largest
+            coin(2, 2 * PRICE, 120), // ready
+            coin(3, PRICE, 150),     // ready, exactly one claim
+            coin(4, 5 * TXCH, 190),  // inside its gap until 222
+            coin(5, PRICE - 1, 100), // dust: it cannot pay the fee
+            coin(6, 7 * PRICE, 110), // ready, but the lease holds it
         ];
         let held = coins[5].coin.coin_id();
         let taken = |id: &Bytes32| *id == held;
@@ -2103,12 +2438,12 @@ mod tests {
         let lobby_note = "On mainnet the dish gives no mojo to this node's wallet. On mainnet the dish does not take gifts from this node.";
         let room_note = "On mainnet nobody takes from a room's own dish, since that would tie its takers to the room. On mainnet the dish does not take gifts from this node.";
         for (params, note) in [(lobby_params(ChiaNet::Mainnet), lobby_note), (test_params(), room_note)] {
-            let coin = FaucetCoin { coin: Coin::new(Bytes32::new([1u8; 32]), params.puzzle_hash(), 1000), confirmed_height: 100 };
+            let coin = FaucetCoin { coin: Coin::new(Bytes32::new([1u8; 32]), params.puzzle_hash(), TXCH), confirmed_height: 100 };
             let record = crate::chia_chain::CoinRecord { coin: coin.coin, confirmed_block_index: 100, spent: false, spent_block_index: 0 };
             let page = crate::chia_chain::CoinListing { records: vec![record], truncated: false, next_cursor: None, judged_at: None };
             let jar = || crate::chia_chain::testing::Scripted::new(vec![page.clone()]).with_peak(200);
             let st = rt.block_on(status(&ctx, &jar(), &params, false)).unwrap();
-            assert_eq!((st.network, st.coins, st.ready, st.total_mojos), (ChiaNet::Mainnet, 1, 1, 1000), "the jar is read");
+            assert_eq!((st.network, st.coins, st.ready, st.total_mojos), (ChiaNet::Mainnet, 1, 1, u128::from(TXCH)), "the jar is read");
             assert!(!st.wallet_skipped, "no wallet is loaded, so none was left unread");
             assert_eq!(st.address, params.address(ChiaNet::Mainnet));
             assert!(st.address.starts_with("xch1"), "{}", st.address);
@@ -2143,7 +2478,7 @@ mod tests {
         let params = lobby_params(ChiaNet::Mainnet);
         let sk = chia_bls::SecretKey::from_seed(&[6u8; 32]);
         let listing = |records: Vec<crate::chia_chain::CoinRecord>| crate::chia_chain::CoinListing { records, truncated: false, next_cursor: None, judged_at: None };
-        let ours = Coin::new(Bytes32::new([2u8; 32]), crate::chia_publish::our_puzzle_hash(&sk), 5_000);
+        let ours = Coin::new(Bytes32::new([2u8; 32]), crate::chia_publish::our_puzzle_hash(&sk), TXCH);
         let funded = crate::chia_chain::CoinRecord { coin: ours, confirmed_block_index: 150, spent: false, spent_block_index: 0 };
         let rooms = Mutex::new(HashMap::new());
         let ctx = FaucetContext {
@@ -2165,7 +2500,7 @@ mod tests {
         assert_eq!(st.note, note);
         let chain = crate::chia_chain::testing::Scripted::new(vec![listing(vec![]), listing(vec![funded])]).with_peak(200);
         let st = rt.block_on(status(&ctx, &chain, &params, true)).unwrap();
-        assert_eq!(st.wallet_mojos, Some(5_000), "{st:?}");
+        assert_eq!((st.wallet_mojos, st.wallet_give_mojos), (Some(u128::from(TXCH)), Some(u128::from(TXCH - GIVE_FEE_PER_COIN))), "{st:?}");
         assert!(!st.can_give && !st.can_claim, "a funded wallet still gives nothing on mainnet: {st:?}");
         assert_eq!(st.note, note);
     }
@@ -2194,15 +2529,15 @@ mod tests {
         let lobby_note = format!("{MAINNET_NO_TAKE} {MAINNET_NO_GIVE}");
         let room_note = format!("{MAINNET_NO_ROOM_DISH} {MAINNET_NO_GIVE}");
         for (params, note) in [(lobby_params(ChiaNet::Mainnet), lobby_note), (test_params(), room_note)] {
-            let coin = Coin::new(Bytes32::new([1u8; 32]), params.puzzle_hash(), 1000);
+            let coin = Coin::new(Bytes32::new([1u8; 32]), params.puzzle_hash(), TXCH);
             let record = crate::chia_chain::CoinRecord { coin, confirmed_block_index: 100, spent: false, spent_block_index: 0 };
             let jar = crate::chia_chain::CoinListing { records: vec![record], truncated: false, next_cursor: None, judged_at: None };
             let chain = crate::chia_chain::testing::Scripted::new(vec![jar]).with_peak(200);
             let st = rt.block_on(status(&ctx, &chain, &params, false)).unwrap();
             assert_eq!(chain.asked_spent.lock().unwrap().len(), 1, "one listing was asked for, the jar's");
-            assert_eq!((st.coins, st.ready, st.total_mojos), (1, 1, 1000), "the jar is read: {st:?}");
+            assert_eq!((st.coins, st.ready, st.total_mojos), (1, 1, u128::from(TXCH)), "the jar is read: {st:?}");
             assert!(st.wallet_skipped, "{st:?}");
-            assert_eq!((st.wallet_mojos, st.wallet_spendable_mojos, st.wallet_partial), (None, None, false), "{st:?}");
+            assert_eq!((st.wallet_mojos, st.wallet_spendable_mojos, st.wallet_give_mojos, st.wallet_partial), (None, None, None, false), "{st:?}");
             assert!(!st.spending && !st.landing && !st.can_give && !st.can_claim, "{st:?}");
             assert_eq!(st.note, note);
             assert!(st.snapshot > 0, "numbered as it completed");
@@ -2295,11 +2630,13 @@ mod tests {
             #[cfg(feature = "chia-publish")]
             turnable: true,
         };
-        let err = rt.block_on(give(&ctx, &chain, &test_params(), 0)).unwrap_err().to_string();
-        #[cfg(feature = "chia-publish")]
-        assert_eq!(err, "a gift below 1 mojo(s) could never leave the jar");
-        #[cfg(not(feature = "chia-publish"))]
-        assert_eq!(err, "this node was built without publishing; it cannot give");
+        for amount in [0, 1, PRICE - 1] {
+            let err = rt.block_on(give(&ctx, &chain, &test_params(), amount)).unwrap_err().to_string();
+            #[cfg(feature = "chia-publish")]
+            assert_eq!(err, "a gift below 200000001 mojos could never leave the jar: that is one mojo and its fee");
+            #[cfg(not(feature = "chia-publish"))]
+            assert_eq!(err, "this node was built without publishing; it cannot give");
+        }
     }
 
     // ── The network tag (stage 4 design §3.5; §12, "Network tag") ──────────
@@ -2318,47 +2655,49 @@ mod tests {
         address: &'static str,
     }
 
-    /// The lobby's dish and `ROOM_KEY`'s on each network. The testnet11 rows
-    /// were printed by origin/main's own code (247bc685, the tree before the
-    /// tag) by a test that was then removed, and copied here: they pin that
-    /// the tag moved no testnet11 dish. The mainnet rows were printed by
-    /// this file's code once the tag came in, and pin mainnet's dishes from
-    /// here on; `mainnets_room_tag_is_the_v2_derivation_of_the_room_key_and_g`
-    /// checks them against §3.5's line.
+    /// The lobby's dish and `ROOM_KEY`'s on each network. The tags are the
+    /// ones v0.56.0 gave them, so a dish still tells nothing of its room's key
+    /// and each network has its own. The puzzle hashes and addresses were
+    /// computed in Python from the compiled puzzle and these tags
+    /// (`curried_hash_and_address_match_the_reference_tooling` says how), not
+    /// printed by this file's code, and pin where every dish that pays a fee
+    /// is from here on;
+    /// `mainnets_room_tag_is_the_v2_derivation_of_the_room_key_and_g`
+    /// checks the tags against §3.5's line.
     const DISHES: [PinnedDish; 4] = [
         PinnedDish {
             net: ChiaNet::Testnet11,
             lobby: true,
             tag: "86db52c8cdda21832d9dfea1ebafca76e4778c32c9abc3c408cc47fe2d927f9b",
-            puzzle_hash: "beff638c986f5ccf22f30373c7967c5255f27d51d549a1938f53554922a4395f",
-            address: "txch1hmlk8rycdawv7ghnqdeu09nu2f2lyl2364y6ryu02d25jg4y890sxaqv8j",
+            puzzle_hash: "66b20dce25226028199a646b8e5f60ebab8e567385ac3afee8ce0f5d4dd45a9e",
+            address: "txch1v6eqmn39yfszsxv6v34cuhmqaw4cu4nnskkr4lhgec846nw5t20q0h2wya",
         },
         PinnedDish {
             net: ChiaNet::Testnet11,
             lobby: false,
             tag: "bce8be46af5b3612eba7df170cd7999c559ffa75b180ac9ada9e836f67470290",
-            puzzle_hash: "1164da9001df700fdc8e78edb17946f7a523a8b5e6a4eb7bd5cc08062b2fc3b8",
-            address: "txch1z9jd4yqpmacqlhyw0rkmz72x77jj8294u6jwk774esyqv2e0cwuq2hy7hv",
+            puzzle_hash: "71dc258bbcdea45273af9881085b79e8d1a7184eabecbea034e51d1f4f1f0194",
+            address: "txch1w8wztzaum6j9yua0nzqsskmearg6wxzw40ktagp5u5w37nclqx2qnnrxrw",
         },
         PinnedDish {
             net: ChiaNet::Mainnet,
             lobby: true,
             tag: "50a1ca66900b25316c5a7ac9f932e4821ae043fc5016201102868fca5720bdc5",
-            puzzle_hash: "cd0f2f4d727b9bbda146932688936f00539d45d7f985da56ae740cd07646c4d6",
-            address: "xch1e58j7ntj0wdmmg2xjvng3ym0qpfe63whlxza544wwsxdqajxcntqwuzmp6",
+            puzzle_hash: "ef6ca69175b02991e3897b8ee085ac07e21c566a9c679f70acfafd754558771b",
+            address: "xch1aak2dyt4kq5ercuf0w8wppdvql3pc4n2n3ne7u9vlt7h232cwuds0h76mf",
         },
         PinnedDish {
             net: ChiaNet::Mainnet,
             lobby: false,
             tag: "c8c23fbf59e0dba22f286c9a68c1d5e27fcfeaa817429350403bc002069361ac",
-            puzzle_hash: "f8b189fe85743d2533a6fbb86769213c1b923d4a7869d74dcf3886e5c0025caa",
-            address: "xch1lzccnl59ws7j2vaxlwuxw6fp8sdey0220p5awnw08zrwtsqztj4qc8xd0e",
+            puzzle_hash: "89f6bbb9810d446627ecfe448671170486adbc2a85c94eaa4a3e7bbe45a3f235",
+            address: "xch138mthwvpp4zxvflvlezgvughqjr2m0p2shy5a2j28eamu3dr7g6s93fla2",
         },
     ];
 
-    /// §12 Network tag: testnet11's lobby dish and a room's are where
-    /// origin/main put them, and mainnet's are their own (see [`DISHES`] for
-    /// where each row came from).
+    /// §12 Network tag: each network's lobby dish and a room's are where
+    /// [`DISHES`] has them (it says where each row came from), and only the
+    /// tag tells them apart.
     #[test]
     fn each_networks_dishes_match_the_pinned_vectors() {
         assert_eq!(crate::chia_rooms::BUNDLED_ROOM_KEYS_B64.len(), 1, "one welcome room, whose dish is the lobby's");
@@ -2368,7 +2707,12 @@ mod tests {
             assert_eq!(hex::encode(params.room_tag), d.tag, "{:?} lobby={}: tag", d.net, d.lobby);
             assert_eq!(hex::encode(params.puzzle_hash()), d.puzzle_hash, "{:?} lobby={}: puzzle hash", d.net, d.lobby);
             assert_eq!(params.address(d.net), d.address, "{:?} lobby={}: address", d.net, d.lobby);
-            assert_eq!((params.gift, params.gap, params.max_fee), (GIFT_MOJOS, GAP_BLOCKS, MAX_FEE_MOJOS), "only the tag is the network's");
+            assert_eq!(params, FaucetParams::tagged(params.room_tag), "only the tag is the network's");
+            assert_eq!(
+                (params.gift, params.fee, params.gap, params.window, params.split),
+                (1, 200_000_000, 32, 64, 200_000_000_000),
+                "the numbers the dishes were computed with"
+            );
         }
     }
 
@@ -2378,8 +2722,8 @@ mod tests {
     /// `derive_key("ssf-faucet-room-tag-v2", room_key ‖ G)`, for the lobby and
     /// a few other rooms. Mainnet's tag, and so its puzzle hash, differs from
     /// testnet11's for every one of them, no two dishes of the grid share an
-    /// address, and the module is the same one: the curried reveal still
-    /// hashes to the puzzle hash.
+    /// address, and the module is the same one: the curried reveal hashes to
+    /// the puzzle hash.
     #[test]
     fn mainnets_room_tag_is_the_v2_derivation_of_the_room_key_and_g() {
         let g = ChiaNet::Mainnet.genesis();
@@ -2402,7 +2746,6 @@ mod tests {
                 assert_eq!(Bytes32::from(tree_hash(&a, reveal)), params.puzzle_hash(), "{name}");
             }
         }
-        assert_eq!(hex::encode(FAUCET_MOD_HASH), "2e17deb872ddcbdfde5af2eb1f2471407e556ae2ba3d5d3afad6fd5f5e30816e", "the module is unchanged");
     }
 
     /// The lobby on each network is that network's own lobby dish; the other
@@ -2448,10 +2791,10 @@ mod tests {
     /// The claim TAKE sends, now built by `claim_spend` for TAKE and the
     /// claim-and-write alike: the same spend as one built by hand the way
     /// `address_matches_the_sdk_encoder_and_a_claim_bundle_is_keyless` builds
-    /// it, fee 0, and no signature is required of it (stage 4 design §5.4).
+    /// it, and no signature is required of it (stage 4 design §5.4).
     #[cfg(feature = "chia-publish")]
     #[test]
-    fn a_claim_spend_is_the_keyless_fee_zero_claim_take_sends() {
+    fn a_claim_spend_is_the_keyless_claim_take_sends() {
         use chia_protocol::{CoinSpend, Program};
         use clvmr::serde::node_to_bytes;
 
@@ -2460,14 +2803,14 @@ mod tests {
             let mut a = Allocator::new();
             let puzzle = params.puzzle_reveal(&mut a).unwrap();
             let recipient = Bytes32::new([4u8; 32]);
-            let solution = claim_solution(&mut a, ph, 1000, recipient, 0).unwrap();
-            let coin = Coin::new(Bytes32::new([2u8; 32]), ph, 1000);
+            let solution = claim_solution(&mut a, ph, TXCH - PRICE, recipient, 100).unwrap();
+            let coin = Coin::new(Bytes32::new([2u8; 32]), ph, TXCH);
             let by_hand = CoinSpend::new(
                 coin,
                 Program::from(node_to_bytes(&a, puzzle).unwrap()),
                 Program::from(node_to_bytes(&a, solution).unwrap()),
             );
-            let spend = claim_spend(&params, coin, recipient).unwrap();
+            let spend = claim_spend(&params, coin, recipient, 100).unwrap();
             assert_eq!(spend, by_hand);
             let mut b = Allocator::new();
             let constants = chia_sdk_signer::AggSigConstants::from(&*chia_sdk_types::TESTNET11_CONSTANTS);
@@ -2479,10 +2822,11 @@ mod tests {
     /// Stage 4 design §4.1: a dish claim names the coins its spend creates
     /// before anything leaves: the gift at the recipient, whose id is the
     /// hash of F's id, the recipient's puzzle hash and 1 (for a burner, g),
-    /// and the rest back at the dish, none when F held exactly the gift. The
-    /// readers' own condition walk finds those coins and no other, so the
-    /// claim pays no fee. A coin below the gift is the puzzle's refusal, not
-    /// an underflow.
+    /// and the rest back at the dish, in two coins, one or none. The
+    /// readers' own condition walk finds those coins and no other, past the
+    /// fee and the heights among the conditions, so what the claim pays the
+    /// farmer is what it says ([`DishClaim::fee`]). A coin that cannot pay
+    /// for a claim is refused, not an underflow.
     #[test]
     fn a_dish_claim_pays_the_gift_to_its_recipient_and_the_rest_back_to_the_dish() {
         let params = test_params();
@@ -2501,22 +2845,40 @@ mod tests {
                 .collect()
         };
 
-        let f = dish(10);
-        let claim = dish_claim(&params, f.clone(), recipient).unwrap();
-        assert_eq!((claim.params, &claim.dish), (params, &f));
-        assert_eq!(claim.spend, claim_spend(&params, f.coin, recipient).unwrap(), "the spend TAKE sends");
-        assert_eq!(claim.gift.coin_id(), Coin::new(f.coin.coin_id(), recipient, 1).coin_id(), "g's id is known before the push");
-        assert_eq!(claim.remainder, Some(Coin::new(f.coin.coin_id(), ph, 9)));
-        assert_eq!(created(&claim), vec![claim.remainder.unwrap(), claim.gift], "what the spend creates, and no fee");
-        assert_eq!(run(&params, claim.spend.solution.clone()).unwrap().len(), 5);
+        for (what, amount, fee, back) in [
+            ("split in two", TXCH + PRICE, FEE_MOJOS, vec![TXCH / 2 - 1, TXCH / 2 + 1]),
+            ("whole", 3 * PRICE, FEE_MOJOS, vec![2 * PRICE]),
+            ("too little for another claim", PRICE + 5, FEE_MOJOS + 5, vec![]),
+            ("nothing left", PRICE, FEE_MOJOS, vec![]),
+        ] {
+            let f = dish(amount);
+            let claim = dish_claim(&params, f.clone(), recipient, 992).unwrap();
+            assert_eq!((claim.params, &claim.dish), (params, &f), "{what}");
+            assert_eq!(claim.spend, claim_spend(&params, f.coin, recipient, 992).unwrap(), "{what}: the spend TAKE sends");
+            assert_eq!(claim.gift, Coin::new(f.coin.coin_id(), recipient, 1), "{what}: g's id is known before the push");
+            assert_eq!(claim.back, back.iter().map(|b| Coin::new(f.coin.coin_id(), ph, *b)).collect::<Vec<_>>(), "{what}");
+            assert_eq!((claim.fee, claim.ends), (fee, 1_056), "{what}");
+            let coins = created(&claim);
+            assert_eq!(coins, [vec![claim.gift], claim.back.clone()].concat(), "{what}: what the spend creates");
+            assert_eq!(amount - coins.iter().map(|c| c.amount).sum::<u64>(), claim.fee, "{what}: and what it pays");
+        }
+        let below = dish_claim(&params, dish(PRICE - 1), recipient, 992).unwrap_err();
+        assert!(below.to_string().contains("cannot pay for a claim"), "{below}");
+    }
 
-        let last = dish_claim(&params, dish(1), recipient).unwrap();
-        assert_eq!(last.remainder, None, "the last mojo leaves nothing at the dish");
-        assert_eq!(created(&last), vec![last.gift]);
-        assert_eq!(run(&params, last.spend.solution.clone()).unwrap().len(), 4);
-
-        let below = dish_claim(&params, dish(0), recipient).unwrap_err();
-        assert!(below.to_string().contains("rejected our claim locally"), "{below}");
+    /// A claim names a block the chain has passed when it is built, so it is
+    /// valid from the next transaction block on, and it runs out after the
+    /// 48 blocks a full node takes for soon. Early in a chain's life the
+    /// start is block 0, never an underflow.
+    #[test]
+    fn a_claims_window_starts_below_the_peak_and_ends_past_the_soon_line() {
+        assert_eq!((claim_start(5_128_470), claim_start(8), claim_start(3)), (5_128_462, 0, 0));
+        let params = test_params();
+        let coin = FaucetCoin { coin: Coin::new(Bytes32::new([5u8; 32]), params.puzzle_hash(), TXCH), confirmed_height: 100 };
+        let peak = 5_128_470;
+        let claim = dish_claim(&params, coin, Bytes32::new([9u8; 32]), claim_start(peak)).unwrap();
+        assert_eq!(claim.ends - peak, 56);
+        assert!(claim.ends - peak > 48);
     }
 
     /// One listing page of the coins at the lobby dish of `net`, each
@@ -2552,12 +2914,12 @@ mod tests {
         let recipient = Bytes32::new([0xc1; 32]);
         let peak = 200;
         let coins = [
-            (1, 10, 100), // ready
-            (2, 1, 150),  // ready, exactly one gift
-            (3, 7, 120),  // ready, but the caller holds it
-            (4, 50, 190), // inside its gap until 222
+            (1, TXCH, 100),      // ready
+            (2, PRICE, 150),     // ready, exactly one claim
+            (3, 2 * TXCH, 120),  // ready, but the caller holds it
+            (4, 50 * TXCH, 190), // inside its gap until 222
         ];
-        let held = Coin::new(Bytes32::new([3u8; 32]), FaucetParams::lobby(T11).puzzle_hash(), 7).coin_id();
+        let held = Coin::new(Bytes32::new([3u8; 32]), FaucetParams::lobby(T11).puzzle_hash(), 2 * TXCH).coin_id();
         let taken = |id: &Bytes32| *id == held;
         let mut seen: HashMap<u8, u32> = HashMap::new();
         for seed in 0..64u64 {
@@ -2566,6 +2928,7 @@ mod tests {
             assert_eq!(claim.params, FaucetParams::lobby(T11), "seed {seed}: the lobby dish alone");
             assert_eq!(claim.spend.coin, claim.dish.coin, "seed {seed}");
             assert_eq!(claim.gift, Coin::new(claim.dish.coin.coin_id(), recipient, GIFT_MOJOS), "seed {seed}");
+            assert_eq!(claim.ends, peak - CLAIM_BACKDATE_BLOCKS + WINDOW_BLOCKS, "seed {seed}: it runs out");
             assert_eq!(*chain.asked_spent.lock().unwrap(), vec![true], "seed {seed}: one listing of the dish");
             *seen.entry(claim.dish.coin.parent_coin_info.as_ref()[0]).or_default() += 1;
         }
@@ -2591,9 +2954,9 @@ mod tests {
         let recipient = Bytes32::new([0xc1; 32]);
         let mut rng = rand::rngs::StdRng::seed_from_u64(1);
         let typed = |e: &anyhow::Error| e.downcast_ref::<ClaimToError>().copied();
-        let ready = [(1, 10, 100)];
+        let ready = [(1, TXCH, 100)];
         for (why, coins, held) in [
-            ("inside its gap, or dust", &[(1, 10, 190), (2, 0, 100)][..], false),
+            ("inside its gap, or dust", &[(1, TXCH, 190), (2, PRICE - 1, 100)][..], false),
             ("every ready coin held", &ready[..], true),
             ("an empty dish", &[][..], false),
         ] {

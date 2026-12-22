@@ -44,11 +44,11 @@
 //! `SSF_CHIA_LANE=1`). The per-room `cap` plumbing that used to live here is
 //! read-side since D3 and moved to `chia_rooms`.
 //!
-//! Every chia-wallet-sdk 0.34 symbol/path/signature below was source-verified
+//! Every chia-wallet-sdk symbol/path/signature below was source-verified
 //! against the local registry crate source (B-7 API audit, "Surface A") — no
-//! fabricated SDK calls. Versions: chia-wallet-sdk 0.34, chia-bls 0.36.1,
-//! chia-puzzle-types 0.36.1, chia-protocol 0.36.1, chia-sdk-utils 0.34,
-//! bip39 2.2.2 (with `zeroize`).
+//! fabricated SDK calls. The audit read chia-sdk 0.34 and chia 0.36; the known
+//! answers in the tests below hold on the versions Cargo.toml names now.
+//! bip39 is 2.2.2 (with `zeroize`).
 #![cfg(feature = "chia-publish")]
 
 use std::collections::BTreeMap;
@@ -60,7 +60,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{anyhow, Context, Result};
 use bip39::Mnemonic;
 
-// --- Verified chia 0.34/0.36 surface (audit "Surface A"), imported from the
+// --- Verified chia surface (audit "Surface A"), imported from the
 // SUB-CRATES directly (see Cargo.toml note — the umbrella crate overflows the
 // Windows-GNU link). The umbrella's `prelude`/`chia::puzzle_types` re-exports map
 // 1:1 to these paths.

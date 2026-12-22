@@ -530,10 +530,10 @@ mod tests {
         }
         // What the switch allowed is parked as its own (`Resend`), so the
         // saved bundle stops going to the peers again when the switch is
-        // turned off. The slot's rule says which: the listing's first write
-        // and a knock are LIST ME's, and a rewrite and the beacon, which
-        // has its own switch, are not. The lease leaves LIST ME's spends
-        // out of its liveness question by the switch it is told to ask.
+        // turned off. The slot's rule says which: the listing and a knock
+        // are LIST ME's, and the beacon, which has its own switch, and the
+        // self-test are not. The lease leaves LIST ME's spends out of its
+        // liveness question by the switch it is told to ask.
         assert_eq!(code_lines(publish, "Resend::WhileListed"), ["if resend == Resend::WhileListed {"]);
         assert_eq!(code_lines(publish, "Resend::Always"), [
             "self.park_with_bundle_as(coin_ids, bundle, payer, Resend::Always)",
@@ -542,7 +542,7 @@ mod tests {
         ]);
         assert_eq!(code_lines(publish, "sends_again("), [
             "fn sends_again(&self, spend: u64, list_me_on: bool) -> bool {",
-            "due.iter().filter(|d| self.asks_the_peers(net, d.payer) && self.sends_again(d.spend, list_me_on)).cloned().collect();",
+            ".filter(|d| !in_mempool.contains_key(&d.spend) && self.asks_the_peers(net, d.payer) && self.sends_again(d.spend, list_me_on))",
             "} else if !self.sends_again(*spend, list_me_on) {",
         ]);
         let claim = lf(include_str!("claim_write.rs"));

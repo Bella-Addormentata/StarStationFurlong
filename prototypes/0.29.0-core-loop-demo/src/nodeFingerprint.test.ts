@@ -177,14 +177,21 @@ describe('parseNodeFingerprint', () => {
     expect(fp({ on: true, chosen: true, damaged: true })).toEqual({ on: false, chosen: true, damaged: true });
     // An older node sends no switch at all.
     expect(parseNodeFingerprint({ hex: HEX, base64: B64, port: 4443 })?.chia_listing).toBeUndefined();
-    // A node whose listing the lobby dish pays for says so (`dish`), beside
-    // whatever else the switch says.
-    expect(fp({ on: true, chosen: false, dish: true })).toEqual({ on: true, chosen: false, dish: true });
-    expect(fp({ on: false, chosen: true, held: true, dish: true })).toEqual({ on: false, chosen: true, held: true, dish: true });
-    expect(fp({ on: true, chosen: true, damaged: true, dish: true })).toEqual({ on: false, chosen: true, damaged: true, dish: true });
+    // A node whose listing the lobby dish pays for says so (`dish`) and names
+    // the farmers' fee, beside whatever else the switch says.
+    const fee = 200_000_000;
+    expect(fp({ on: true, chosen: false, dish: true, fee })).toEqual({ on: true, chosen: false, dish: true });
+    expect(fp({ on: false, chosen: true, held: true, dish: true, fee })).toEqual({ on: false, chosen: true, held: true, dish: true });
+    expect(fp({ on: true, chosen: true, damaged: true, dish: true, fee })).toEqual({ on: false, chosen: true, damaged: true, dish: true });
+    // 💸 One that says `dish` and names no fee (every release from stage 4
+    // PR 12 to v0.56.0) pays the farmers nothing, so no block takes what the
+    // dish pays for: it reads as a node that does not say it.
+    for (const none of [undefined, 0, -1, 0.5, '200000000', null, true, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(fp({ on: true, chosen: false, dish: true, fee: none })).toEqual({ on: true, chosen: false });
+    }
     // `held`, `damaged` and `dish` only as true: a payer is never guessed.
     for (const junk of [false, 'true', 1, null, 0]) {
-      expect(fp({ on: true, chosen: true, held: junk, damaged: junk, dish: junk })).toEqual({ on: true, chosen: true });
+      expect(fp({ on: true, chosen: true, held: junk, damaged: junk, dish: junk, fee })).toEqual({ on: true, chosen: true });
     }
     // An `on` or a `chosen` that is not a boolean, or no object at all: no
     // switch, never one guessed as on.

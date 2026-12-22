@@ -148,12 +148,40 @@ impl ChiaNet {
         }
     }
 
+    /// The height of Chia's second hard fork (Chia 3.0) on this network, or
+    /// `None` where Chia has set none yet: 5,086,000 on testnet11, reached in
+    /// December 2026 (`HARD_FORK2_HEIGHT` in chia-blockchain 3.0's
+    /// `initial-config.yaml`); mainnet waits for its date.
+    ///
+    /// From this height on the network's full nodes hang up on a peer whose
+    /// hello does not name the fork, and a full node that never updated
+    /// stands still just past it (`chia_peer.rs`, `HARD_FORK_2`).
+    pub fn hard_fork2(self) -> Option<u32> {
+        match self {
+            ChiaNet::Testnet11 => Some(5_086_000),
+            ChiaNet::Mainnet => None,
+        }
+    }
+
     /// The network's consensus constants, which the AGG_SIG messages a spend
-    /// signs are made from.
+    /// signs are made from, and which say by which rules a spend runs at a
+    /// height.
+    ///
+    /// The library's own set for testnet11 still holds a placeholder for the
+    /// second hard fork, a height no chain reaches, so a spend made after it
+    /// would be run by the old rules. This one holds the real height
+    /// ([`Self::hard_fork2`]) and, as Chia's own settings do, the end of the
+    /// old plots.
     #[cfg(feature = "chia-read")]
     pub fn constants(self) -> &'static chia_consensus::consensus_constants::ConsensusConstants {
+        use chia_consensus::consensus_constants::ConsensusConstants;
+        static TESTNET11: std::sync::LazyLock<ConsensusConstants> = std::sync::LazyLock::new(|| ConsensusConstants {
+            hard_fork2_height: ChiaNet::Testnet11.hard_fork2().expect("testnet11 has taken the fork"),
+            plot_v1_phase_out_epoch_bits: 5,
+            ..chia_sdk_types::TESTNET11_CONSTANTS.clone()
+        });
         match self {
-            ChiaNet::Testnet11 => &chia_sdk_types::TESTNET11_CONSTANTS,
+            ChiaNet::Testnet11 => &TESTNET11,
             ChiaNet::Mainnet => &chia_sdk_types::MAINNET_CONSTANTS,
         }
     }
@@ -321,6 +349,33 @@ mod tests {
         for net in ChiaNet::ALL {
             assert_eq!(hex::encode(net.constants().genesis_challenge), net.genesis_hex(), "{net:?}");
             assert_eq!(net.genesis(), net.constants().genesis_challenge.to_bytes(), "{net:?}: G is the challenge's own bytes");
+        }
+    }
+
+    /// Chia 3.0's hard fork: testnet11 has taken it, at the height Chia's own
+    /// settings give, and mainnet has no height yet. The constants a spend is
+    /// run by hold the same, so a spend is run by the new rules from that
+    /// height on and by the old ones below it, and the signatures' own
+    /// constants are the library's, untouched.
+    #[cfg(feature = "chia-read")]
+    #[test]
+    fn the_second_hard_fork_is_testnet11s_and_the_constants_know_it() {
+        use chia_consensus::flags::ConsensusFlags;
+        use chia_consensus::spendbundle_validation::get_flags_for_height_and_constants;
+
+        assert_eq!(ChiaNet::Testnet11.hard_fork2(), Some(5_086_000));
+        assert_eq!(ChiaNet::Mainnet.hard_fork2(), None, "Chia has set no height for mainnet");
+        let t = ChiaNet::Testnet11.constants();
+        assert_eq!(t.hard_fork2_height, 5_086_000);
+        assert_eq!(t.plot_v1_phase_out_epoch_bits, 5);
+        let forked = |net: ChiaNet, height: u32| get_flags_for_height_and_constants(height, net.constants()).contains(ConsensusFlags::NEW_COST_MODEL);
+        assert!(!forked(ChiaNet::Testnet11, 5_085_999), "the block before the fork runs by the old rules");
+        assert!(forked(ChiaNet::Testnet11, 5_086_000), "the fork's own block by the new ones");
+        assert!(!forked(ChiaNet::Mainnet, 20_000_000), "mainnet's blocks run by the old rules for as long as it has no height");
+        for (net, library) in [(ChiaNet::Testnet11, &*chia_sdk_types::TESTNET11_CONSTANTS), (ChiaNet::Mainnet, &*chia_sdk_types::MAINNET_CONSTANTS)] {
+            let ours = net.constants();
+            assert_eq!(ours.genesis_challenge, library.genesis_challenge, "{net:?}");
+            assert_eq!(ours.agg_sig_me_additional_data, library.agg_sig_me_additional_data, "{net:?}: what a signature covers does not change");
         }
     }
 

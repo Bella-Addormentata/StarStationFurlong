@@ -10,6 +10,8 @@ import {
   faucetPendingUnanswered,
   latestFaucetError,
   formatMojos,
+  giftsLeft,
+  grouped,
   jarLevel,
   keepWalletFigures,
   latestFaucetStatus,
@@ -28,6 +30,8 @@ const status = (over: Partial<FaucetStatus> = {}): FaucetStatus => ({
   puzzleHash: '00'.repeat(32),
   gift: 1,
   gap: 32,
+  fee: 0,
+  giveFee: 0,
   peak: 140,
   totalMojos: 1005n,
   coins: 2,
@@ -37,6 +41,7 @@ const status = (over: Partial<FaucetStatus> = {}): FaucetStatus => ({
   canGive: false,
   walletMojos: null,
   walletSpendableMojos: null,
+  walletGiveMojos: null,
   walletPartial: false,
   walletSkipped: false,
   partial: false,
@@ -57,6 +62,7 @@ const wire = (over: Partial<FaucetStatus> = {}): Record<string, unknown> => {
     totalMojos: st.totalMojos.toString(),
     walletMojos: st.walletMojos === null ? null : st.walletMojos.toString(),
     walletSpendableMojos: st.walletSpendableMojos === null ? null : st.walletSpendableMojos.toString(),
+    walletGiveMojos: st.walletGiveMojos === null ? null : st.walletGiveMojos.toString(),
   };
 };
 
@@ -86,6 +92,26 @@ describe('faucet dish: node replies', () => {
     delete older.snapshot;
     expect(asFaucetStatus(older)?.snapshot).toBe(0);
     expect(asFaucetStatus({ ...wire(), snapshot: 'twelve' })?.snapshot).toBe(0);
+  });
+
+  // 💸 The farmers' fees: the jar's for each gift, ours for each coin a GIVE
+  // spends, and the largest gift our coins can pay once those are off.
+  it('reads the fees and the largest gift, takes an older node\'s silence for none, and refuses a fee it cannot read', () => {
+    const fees = { fee: 200_000_000, giveFee: 100_000_000 };
+    const read = asFaucetStatus(wire({ ...fees, walletMojos: 5000n, walletSpendableMojos: 4000n, walletGiveMojos: 3000n }));
+    expect(read).toMatchObject({ ...fees, walletMojos: 5000n, walletSpendableMojos: 4000n, walletGiveMojos: 3000n });
+    // Nothing the wallet holds covers its own fee.
+    expect(asFaucetStatus(wire({ ...fees, walletMojos: 1n, walletSpendableMojos: 1n, walletGiveMojos: 0n }))?.walletGiveMojos).toBe(0n);
+    const older = wire({ walletMojos: 5000n, walletSpendableMojos: 4000n });
+    for (const field of ['fee', 'giveFee', 'walletGiveMojos']) delete older[field];
+    expect(asFaucetStatus(older)).toMatchObject({ fee: 0, giveFee: 0, walletGiveMojos: 4000n });
+    delete older.walletSpendableMojos;
+    expect(asFaucetStatus(older)?.walletGiveMojos).toBe(5000n);
+    for (const bad of ['200000000', -1, 0.5, 2 ** 53, true, {}]) {
+      expect(asFaucetStatus({ ...wire(), fee: bad }), `fee ${String(bad)}`).toBeNull();
+      expect(asFaucetStatus({ ...wire(), giveFee: bad }), `giveFee ${String(bad)}`).toBeNull();
+    }
+    expect(asFaucetStatus({ ...wire(), walletGiveMojos: 'some' })).toBeNull();
   });
 
   it('keeps mojo totals exact past 2^53 and still reads a plain safe number', () => {
@@ -139,12 +165,31 @@ describe('faucet dish: node replies', () => {
 });
 
 describe('faucet dish: what it shows', () => {
-  it('fills the jar by gift slots, not mojos', () => {
+  // 💸 Each gift takes the farmers' fee out of the jar with it, so the jar
+  // runs down as it is used, and its level is what it still pays for. The
+  // puzzle makes two coins of a large one at each gift: their number says
+  // nothing of how much is left.
+  it('fills the jar by the gifts it still pays for, whatever number of coins they are in', () => {
+    const jar = (totalMojos: bigint, coins: number) => status({ fee: 200_000_000, totalMojos, coins });
+    expect(giftsLeft(jar(10n ** 12n, 1))).toBe(4_999n);
+    expect(jarLevel(jar(10n ** 12n, 1))).toBeCloseTo(1, 3);
+    expect(jarLevel(jar(3n * 10n ** 12n, 1))).toBe(1);
+    expect(jarLevel(jar(10n ** 11n, 1))).toBeCloseTo(0.1, 3);
+    expect(jarLevel(jar(10n ** 11n, 16))).toBe(jarLevel(jar(10n ** 11n, 1)));
+    // The last gift, and no gift.
+    expect(giftsLeft(jar(200_000_001n, 1))).toBe(1n);
+    expect(giftsLeft(jar(200_000_000n, 1))).toBe(0n);
+    expect(jarLevel(jar(0n, 0))).toBe(0);
     expect(jarLevel(null)).toBe(0);
+  });
+
+  it('fills the jar of a node older than the fee by its gift slots, not its mojos', () => {
     expect(jarLevel(status({ coins: 0, totalMojos: 0n }))).toBe(0);
     expect(jarLevel(status({ coins: 2 }))).toBeCloseTo(0.25);
     expect(jarLevel(status({ coins: 8 }))).toBe(1);
     expect(jarLevel(status({ coins: 50, totalMojos: 10n ** 12n }))).toBe(1);
+    // A status with a gift of nothing pays for no number of gifts.
+    expect(giftsLeft(status({ gift: 0 }))).toBe(0n);
   });
 
   it('says what is in the dish', () => {
@@ -157,8 +202,12 @@ describe('faucet dish: what it shows', () => {
     expect(dishLine(status({ ready: 0, nextReadyInBlocks: null }))).toBe('DISH EMPTY');
   });
 
-  it('formats mojos with TXCH from a billion up', () => {
+  it('formats mojos with TXCH from the size of a fee up', () => {
     expect(blocksToMinutes(32)).toBe(10);
+    expect([grouped(999), grouped(1000), grouped(12_499n), grouped(1_234_567n)]).toEqual(['999', '1,000', '12,499', '1,234,567']);
+    expect(formatMojos(99_999_999, 'TXCH')).toBe('99,999,999 mojos');
+    expect(formatMojos(100_000_000, 'TXCH')).toBe('100,000,000 mojos (0.0001 TXCH)');
+    expect(formatMojos(200_000_001n, 'TXCH')).toBe('200,000,001 mojos (0.0002 TXCH)');
     expect(formatMojos(1, 'TXCH')).toBe('1 mojo');
     expect(formatMojos(1005, 'TXCH')).toBe('1,005 mojos');
     expect(formatMojos(1_000_000_000, 'TXCH')).toBe('1,000,000,000 mojos (0.001 TXCH)');
@@ -215,13 +264,13 @@ describe.each([TESTNET11, MAINNET])('faucet dish on $name', (net) => {
     setFaucetReply(room, { op: 'status', ok: true, status: status({ net, snapshot: 1, walletSkipped: true }) });
     expect(latestFaucetStatus(room)?.walletMojos).toBeNull();
     // The Bank's read.
-    const read = status({ net, snapshot: 2, walletMojos: 5000n, walletSpendableMojos: 4000n, walletPartial: true });
+    const read = status({ net, snapshot: 2, walletMojos: 5000n, walletSpendableMojos: 4000n, walletGiveMojos: 3000n, walletPartial: true });
     setFaucetReply(room, { op: 'status', ok: true, status: read });
     // A dish poll after it: the jar is the poll's, the wallet the Bank's.
     setFaucetReply(room, { op: 'status', ok: true, status: status({ net, snapshot: 3, coins: 7, walletSkipped: true }) });
     const kept = latestFaucetStatus(room);
     expect([kept?.snapshot, kept?.coins, kept?.walletSkipped]).toEqual([3, 7, true]);
-    expect([kept?.walletMojos, kept?.walletSpendableMojos, kept?.walletPartial]).toEqual([5000n, 4000n, true]);
+    expect([kept?.walletMojos, kept?.walletSpendableMojos, kept?.walletGiveMojos, kept?.walletPartial]).toEqual([5000n, 4000n, 3000n, true]);
     // And a second one keeps them still.
     setFaucetReply(room, { op: 'status', ok: true, status: status({ net, snapshot: 4, walletSkipped: true }) });
     expect(latestFaucetStatus(room)?.walletMojos).toBe(5000n);
@@ -249,9 +298,9 @@ describe('faucet dish: a status that left the wallet unread', () => {
   });
 
   it('keeps figures only for such a status, and only when some are on file', () => {
-    const kept = { snapshot: 2, walletMojos: 12n, walletSpendableMojos: 10n, walletPartial: true };
+    const kept = { snapshot: 2, walletMojos: 12n, walletSpendableMojos: 10n, walletGiveMojos: 8n, walletPartial: true };
     const skipped = status({ walletSkipped: true, coins: 4 });
-    expect(keepWalletFigures(skipped, kept)).toEqual({ ...skipped, walletMojos: 12n, walletSpendableMojos: 10n, walletPartial: true });
+    expect(keepWalletFigures(skipped, kept)).toEqual({ ...skipped, walletMojos: 12n, walletSpendableMojos: 10n, walletGiveMojos: 8n, walletPartial: true });
     expect(keepWalletFigures(skipped, null)).toBe(skipped);
     expect(keepWalletFigures(skipped, undefined)).toBe(skipped);
     const read = status({ walletMojos: null });

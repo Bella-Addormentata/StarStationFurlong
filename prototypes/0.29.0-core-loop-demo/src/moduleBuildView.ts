@@ -468,6 +468,11 @@ class Arm {
     this.weld(welding && this.tip.distanceTo(torch) < 0.25);
   }
 
+  /** With nothing in hand it stands as it is, its arc out. */
+  rest(): void {
+    this.weld(false);
+  }
+
   private lay(m: THREE.Mesh, from: THREE.Vector3, to: THREE.Vector3, axis: THREE.Vector3, long?: number): void {
     const along = to.clone().sub(from);
     const length = along.length() || 1;
@@ -615,7 +620,11 @@ export class ModuleBuildView {
     this.arms.forEach((arm, i) => {
       const at = inHand.find((d) => d.k % this.hands === i);
       arm.group.visible = i < crew && (at !== undefined || arm.group.visible);
-      if (!arm.group.visible || !at) return;
+      if (!arm.group.visible) return;
+      if (!at) {
+        arm.rest();
+        return;
+      }
       const { foot, welding } = torchAt(at.part, at.done, torch);
       arm.reach(dt, foot.at, foot.up, torch, working && welding);
     });
