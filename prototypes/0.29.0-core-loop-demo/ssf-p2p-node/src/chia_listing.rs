@@ -516,6 +516,15 @@ mod tests {
         dir
     }
 
+    /// A view as the node sends it: with what the lobby dish pays, which a
+    /// build that reads no chain leaves out.
+    fn sent(mut view: serde_json::Value) -> serde_json::Value {
+        if DISH_FEE > 0 {
+            view["fee"] = DISH_FEE.into();
+        }
+        view
+    }
+
     #[test]
     fn the_switch_starts_off_where_coins_are_real_and_on_where_they_are_not() {
         // Stage 4 design §4.5 (6): off by default on mainnet; testnet11
@@ -592,10 +601,10 @@ mod tests {
         // `held` and `damaged` are sent only when true, `dish` and the fee in
         // every view, and an answer without them (an older node's) reads back
         // with each false, and no fee.
-        assert_eq!(serde_json::to_value(view_of(ChiaNet::Mainnet, &Saved::Unset, true)).unwrap(), serde_json::json!({ "on": false, "chosen": false, "dish": true, "fee": DISH_FEE }));
+        assert_eq!(serde_json::to_value(view_of(ChiaNet::Mainnet, &Saved::Unset, true)).unwrap(), sent(serde_json::json!({ "on": false, "chosen": false, "dish": true })));
         assert_eq!(
             serde_json::to_value(view_of(ChiaNet::Mainnet, &Saved::Damaged("x".into()), false)).unwrap(),
-            serde_json::json!({ "on": false, "chosen": false, "held": true, "damaged": true, "dish": true, "fee": DISH_FEE })
+            sent(serde_json::json!({ "on": false, "chosen": false, "held": true, "damaged": true, "dish": true }))
         );
         assert_eq!(
             serde_json::from_value::<ListingView>(serde_json::json!({ "on": true, "chosen": true })).unwrap(),
@@ -727,7 +736,7 @@ mod tests {
             };
             let on = switch.turn_with(true, 2, false, late);
             assert_eq!(on.status, "200 OK", "{net:?}: {}", on.body);
-            assert_eq!(on.body, serde_json::json!({ "ok": true, "listing": { "on": true, "chosen": true, "dish": true, "fee": DISH_FEE } }));
+            assert_eq!(on.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": true, "chosen": true, "dish": true })) }));
             assert!(switch.on() && switch.listed().is_some(), "{net:?}: on now, as at the next start");
             assert!(ListMe::read(net, path.clone(), true).on(), "{net:?}: the next start reads on");
             let line = on.line.unwrap();
@@ -761,7 +770,7 @@ mod tests {
 
         let turned = main.turn(true, 100, false);
         assert_eq!(turned.status, "200 OK");
-        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": { "on": true, "chosen": true, "dish": true, "fee": DISH_FEE } }));
+        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": true, "chosen": true, "dish": true })) }));
         assert_eq!(turned.line.as_deref(), Some(turned_line(ChiaNet::Mainnet, true, false).as_str()));
         assert!(!turned.failed);
         assert!(main.on() && main.listed().is_some(), "on from this call");
@@ -771,7 +780,7 @@ mod tests {
         assert!(ListMe::read(ChiaNet::Mainnet, file(ChiaNet::Mainnet), true).on());
 
         let turned = test.turn(false, 200, false);
-        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": { "on": false, "chosen": true, "dish": true, "fee": DISH_FEE } }));
+        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": false, "chosen": true, "dish": true })) }));
         assert_eq!(turned.line.as_deref(), Some(turned_line(ChiaNet::Testnet11, false, false).as_str()));
         assert!(!test.on() && test.listed().is_none(), "off from this call");
         assert!(!ListMe::read(ChiaNet::Testnet11, file(ChiaNet::Testnet11), true).on(), "and at the next start");
@@ -820,7 +829,7 @@ mod tests {
             assert!(on.body["error"].as_str().unwrap().starts_with("LIST ME was not turned on: its switch could not be saved ("), "{}", on.body);
             assert!(on.failed && on.line.as_deref().unwrap().contains("so it was not turned on"));
             assert!(!switch.on() && switch.listed().is_none(), "{net:?}: not on");
-            assert_eq!(on.body["listing"], serde_json::json!({ "on": false, "chosen": false, "damaged": true, "dish": true, "fee": DISH_FEE }));
+            assert_eq!(on.body["listing"], sent(serde_json::json!({ "on": false, "chosen": false, "damaged": true, "dish": true })));
         }
         // An off over a switch that is on, whose save fails: off for the run.
         for net in ChiaNet::ALL {
@@ -840,7 +849,7 @@ mod tests {
             assert!(error.starts_with("LIST ME is off until your station node stops, but its switch could not be saved ("), "{error}");
             assert!(error.ends_with("at the node's next start it reads off"), "{error}: a folder reads as off");
             assert!(!switch.on() && switch.listed().is_none(), "{net:?}: off from this call all the same");
-            assert_eq!(off.body["listing"], serde_json::json!({ "on": false, "chosen": true, "dish": true, "fee": DISH_FEE }));
+            assert_eq!(off.body["listing"], sent(serde_json::json!({ "on": false, "chosen": true, "dish": true })));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -891,7 +900,7 @@ mod tests {
             assert_eq!(switch.on(), net.is_test(), "{net:?}: the switch is the file's and the default's");
             assert!(switch.view().held);
             let turned = switch.turn(true, 1, false);
-            assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": { "on": true, "chosen": true, "held": true, "dish": true, "fee": DISH_FEE } }));
+            assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": true, "chosen": true, "held": true, "dish": true })) }));
             assert_eq!(turned.line.as_deref(), Some(turned_line(net, true, true).as_str()));
             assert!(turned.line.unwrap().contains("SSF_CHIA_FINDABLE=0 in its environment still holds its listing off"));
             assert!(switch.listed().is_some(), "{net:?}: the knocks follow the switch");
