@@ -1296,7 +1296,8 @@ pub async fn claim_write_selftest(net: ChiaNet, wallet: chia_bls::SecretKey) -> 
     use crate::chia_burner::{BurnerRoot, MoneyKey};
     use crate::chia_resolve::{read_hint_items, spent_heights, HintCursor, WriteStanding};
 
-    anyhow::ensure!(net.is_test(), "the claim-and-write self-test runs on a test network only");
+    // PROBE BRANCH ONLY: in a `chia-mainnet` build on mainnet too (main.rs).
+    anyhow::ensure!(net.is_test() || cfg!(feature = "chia-mainnet"), "the claim-and-write self-test runs on a test network only");
     let client = crate::chia_chain::connect();
     let era = selftest_era(&client).await?;
     let hint = claim_write_test_hint(era);

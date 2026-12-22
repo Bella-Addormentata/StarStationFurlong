@@ -4685,6 +4685,55 @@ mod tests {
         assert!(err.to_string().contains("no full-node peer"), "{err}");
     }
 
+    /// PROBE BRANCH ONLY, never to merge: Chia mainnet as this node's chain lane
+    /// sees it, and the coins in the mainnet lobby dish, by the word of two full
+    /// nodes each time. It only reads. `SSF_MAINNET_LOOK` says what it waits
+    /// for: `reads` (three agreed answers) or `ready` (a coin that pays for a
+    /// write now).
+    #[tokio::test]
+    async fn live_look_at_the_mainnet_dish() {
+        use crate::chia_network::ChiaNet;
+        let Ok(wants) = std::env::var("SSF_MAINNET_LOOK") else { return };
+        let minutes: u64 = std::env::var("SSF_LIVE_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(5);
+        let store = std::env::temp_dir().join(format!("ssf-mainnet-{}.json", rand::random::<u64>()));
+        let lane = Arc::new(Lane::new(Network::of(ChiaNet::Mainnet), vec![], false, Some(store.clone())));
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let dish = crate::chia_faucet::FaucetParams::lobby(ChiaNet::Mainnet);
+        println!("LOOK the mainnet dish is {}", dish.address(ChiaNet::Mainnet));
+        let price = crate::chia_faucet::GIFT_MOJOS + crate::chia_faucet::FEE_MOJOS;
+        let t0 = Instant::now();
+        let (mut last, mut said, mut reads, mut done) = (String::new(), None::<Instant>, 0u32, false);
+        while !done && t0.elapsed() < Duration::from_secs(60 * minutes) {
+            let peak = money.peak_height().await;
+            let mut age = None;
+            if let (Ok(peak), Some(c)) = (&peak, lane.live_conns().await.first()) {
+                if let Ok(Ok(r)) = c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(peak.saturating_sub(15), *peak, false)).await {
+                    age = r.header_blocks.iter().filter_map(|b| b.foliage_transaction_block.as_ref().map(|f| f.timestamp)).max().map(|t| unix_now().saturating_sub(t));
+                }
+            }
+            let word = match money.coin_records_by_puzzle_hash(dish.puzzle_hash(), true, None).await {
+                Ok(found) => {
+                    reads += 1;
+                    let unspent: Vec<(u64, u32)> = found.records.iter().filter(|r| !r.spent).map(|r| (r.coin.amount, r.confirmed_block_index)).collect();
+                    let ready = peak.as_ref().is_ok_and(|peak| unspent.iter().any(|(amount, at)| *amount >= price && peak.saturating_sub(*at) >= crate::chia_faucet::GAP_BLOCKS));
+                    done = if wants == "ready" { ready } else { reads >= 3 && peak.is_ok() };
+                    format!("{} coins ever, unspent (mojos, height): {unspent:?}, one pays now: {ready}", found.records.len())
+                }
+                Err(e) => format!("no answer: {e}"),
+            };
+            if word != last || done || said.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+                println!("LOOK {:5.0}s peak {:?}, newest transaction block {age:?} s old, {} full nodes held; the dish: {word}", t0.elapsed().as_secs_f32(), peak.ok(), lane.live_conns().await.len());
+                (last, said) = (word, Some(Instant::now()));
+            }
+            if !done {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        }
+        let _ = std::fs::remove_file(&store);
+        println!("LOOK {}", if done { "DONE" } else { "NOT YET" });
+        assert!(done, "mainnet does not show {wants} yet");
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;

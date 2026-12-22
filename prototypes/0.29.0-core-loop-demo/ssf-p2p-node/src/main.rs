@@ -2614,6 +2614,26 @@ async fn node_main() -> Result<()> {
             }
         }
     }
+    // PROBE BRANCH ONLY, never to merge: ONE claim-and-write on Chia mainnet
+    // (SSF_MAINNET_ONE_WRITE=1 in a `chia-mainnet` build), out of coins the
+    // owner paid into the mainnet lobby dish for it, and started by the owner's
+    // own hand. The key is a throwaway one: made here, held in memory alone,
+    // never written down or printed. It holds nothing but the 1 mojo it writes
+    // with. Nothing else is written: no wallet is on, so no listing, no knock
+    // and no beacon.
+    #[cfg(all(feature = "chia-publish", feature = "chia-mainnet"))]
+    if !chia_net.is_test() && !chia_off && !chia_plan.wallet && std::env::var("SSF_MAINNET_ONE_WRITE").ok().as_deref() == Some("1") {
+        let mut seed = [0u8; 32];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut seed);
+        let throwaway = chia_bls::SecretKey::from_seed(&seed);
+        chia_publish::WALLET_LEASE.restore(&chia_net.path(chia_wallet_switch::LEASE_FILE), chia_publish::Payer::of(&throwaway));
+        println!("PROBE one paid write on {}, with a throwaway key", chia_net.name());
+        tokio::spawn(async move {
+            if let Err(e) = chia_publish::claim_write_selftest(chia_net, throwaway).await {
+                eprintln!("⛓️🧪 claim-write selftest FAIL: {e:#}");
+            }
+        });
+    }
     // ⛓️ ChiaHub lane: crypto self-test + one status line saying what this build
     // does with the chain (reads on by default — #231 D3; publishing behind
     // the SSF wallet in a chia-publish build). After the load, so publishing
