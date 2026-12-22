@@ -1,22 +1,12 @@
 name: "🧪 testnet11 fork check (probe branch, never to merge)"
 
-# Chia's test network testnet11 forked at height 5,086,000 (2026-12-11). This
-# asks real full nodes, from GitHub's machines, whether the repaired node of
-# this project can use them. It only READS: no wallet, no coin, no write to any
-# chain, no mainnet connection, and it never runs on a player's computer.
+# Waits until the new lobby dish on Chia's test network testnet11 holds coins,
+# asking two full nodes every 45 seconds from GitHub's machine. It only READS:
+# no wallet, no coin, no write to any chain, no mainnet connection, and it never
+# runs on a player's computer.
 #
 # It lives on the branch claude/testnet11-fork-check alone, is not meant to
 # reach main, and adds no host to any build.
-#
-#   earlier runs: 50916058210 (the node of main as it was), 50918516800 (what a
-#   full node tells a light wallet by itself), and one with the newer Chia
-#   libraries and the repaired hello.
-#   50972392625: the finished repair for half an hour, started from a saved list
-#   that names two full nodes nobody updated, and beside it the whole node, its
-#   wallet held off.
-#   this run: a few minutes of the chain client alone. How full the mempools and
-#   the newest blocks are, what those blocks' spends pay the farmers, and the
-#   new question for the first transaction block of a range.
 #
 # Addresses, long hex and long tokens are cut short in everything printed.
 
@@ -35,10 +25,10 @@ env:
   NODE_DIR: prototypes/0.29.0-core-loop-demo/ssf-p2p-node
 
 jobs:
-  lane:
-    name: The node's own chain client, reads only
+  dish:
+    name: Until the new dish holds coins, reads only
     runs-on: ubuntu-22.04
-    timeout-minutes: 75
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -48,45 +38,12 @@ jobs:
           key: fork-check
       - name: Build
         run: cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --manifest-path "$NODE_DIR/Cargo.toml"
-      - name: A few minutes on the real testnet11
+      - name: Watch the dish
         env:
-          SSF_LIVE_PROBE: "1"
-          SSF_LIVE_MINUTES: "4"
-          # The lobby dish of every version up to v0.56.0, as its source names it.
-          T11_OLD_DISH_PH: beff638c986f5ccf22f30373c7967c5255f27d51d549a1938f53554922a4395f
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "300"
         run: |
           set -o pipefail
           cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
-          cargo test --locked --features chia-publish --bin ssf-p2p-node --manifest-path "$NODE_DIR/Cargo.toml" live_lane_against_testnet11 -- --nocapture 2>&1 \
+          cargo test --locked --features chia-publish --bin ssf-p2p-node --manifest-path "$NODE_DIR/Cargo.toml" live_watch_of_the_new_dish -- --nocapture 2>&1 \
             | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done | cut_short | { grep --line-buffered -vE 'Compiling|warning|^\S+ *(\||=|-->|[0-9]+ \|)' || true; } | cut -c1-520
-
-  node:
-    name: The whole node, its wallet held off
-    if: ${{ false }}
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: '${{ env.NODE_DIR }} -> target'
-          key: fork-check-node
-      - name: Build
-        run: cargo build --locked --features chia-publish,torrent --manifest-path "$NODE_DIR/Cargo.toml"
-      - name: Fifteen minutes as a player's node, wallet held off
-        env:
-          SSF_CHIA_LANE: "0"
-        run: |
-          BIN="$PWD/$NODE_DIR/target/debug/ssf-p2p-node"
-          mkdir -p run && cd run
-          ( "$BIN" 2>&1 | while IFS= read -r l; do printf '%(%H:%M:%S)T %s\n' -1 "$l"; done ) > ../node.log &
-          sleep 900
-          pkill -x ssf-p2p-node || true
-          sleep 2
-      - name: Its chain lines, cut short
-        if: always()
-        run: |
-          cut_short() { sed -E 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
-          wc -l node.log
-          grep -iE 'chia|chain|full node|full-node|introducer|dht|knock|beacon|dish|era ' node.log | cut_short | cut -c1-420 | head -300

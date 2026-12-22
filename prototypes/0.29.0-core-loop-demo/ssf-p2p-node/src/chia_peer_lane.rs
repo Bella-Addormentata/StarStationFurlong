@@ -4928,6 +4928,53 @@ mod tests {
         assert!(good > 0 && held_bad == 0, "read by two nodes, never by a frozen one");
     }
 
+    /// PROBE BRANCH ONLY: waits until the new lobby dish holds a coin that pays
+    /// for a write, by the word of two full nodes each time. It only reads.
+    #[tokio::test]
+    async fn live_watch_of_the_new_dish() {
+        use crate::chia_network::ChiaNet;
+        if std::env::var("SSF_DISH_WATCH").is_err() {
+            return;
+        }
+        let minutes: u64 = std::env::var("SSF_LIVE_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(240);
+        let store = std::env::temp_dir().join(format!("ssf-dish-{}.json", rand::random::<u64>()));
+        let lane = Arc::new(Lane::new(Network::of(ChiaNet::Testnet11), vec![], false, Some(store.clone())));
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let dish = crate::chia_faucet::FaucetParams::lobby(ChiaNet::Testnet11).puzzle_hash();
+        let price = crate::chia_faucet::GIFT_MOJOS + crate::chia_faucet::FEE_MOJOS;
+        let t0 = Instant::now();
+        let (mut last, mut said, mut filled) = (String::new(), None::<Instant>, false);
+        while !filled && t0.elapsed() < Duration::from_secs(60 * minutes) {
+            let peak = money.peak_height().await;
+            // How old the newest transaction block is: a full node takes no write
+            // while that is over seven minutes.
+            let mut age = None;
+            if let (Ok(peak), Some(c)) = (&peak, lane.live_conns().await.first()) {
+                if let Ok(Ok(r)) = c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(peak.saturating_sub(15), *peak, false)).await {
+                    age = r.header_blocks.iter().filter_map(|b| b.foliage_transaction_block.as_ref().map(|f| f.timestamp)).max().map(|t| unix_now().saturating_sub(t));
+                }
+            }
+            let word = match money.coin_records_by_puzzle_hash(dish, true, None).await {
+                Ok(found) => {
+                    let unspent: Vec<(u64, u32)> = found.records.iter().filter(|r| !r.spent).map(|r| (r.coin.amount, r.confirmed_block_index)).collect();
+                    filled = unspent.iter().any(|(amount, _)| *amount >= price);
+                    format!("{} coins ever, unspent (mojos, height): {unspent:?}", found.records.len())
+                }
+                Err(e) => format!("no answer: {e}"),
+            };
+            if word != last || said.is_none_or(|at| at.elapsed() > Duration::from_secs(300)) {
+                println!("DISH {:6.0}s peak {:?}, newest transaction block {age:?} s old; the new dish: {word}", t0.elapsed().as_secs_f32(), peak.as_ref().ok());
+                (last, said) = (word, Some(Instant::now()));
+            }
+            if !filled {
+                tokio::time::sleep(Duration::from_secs(if t0.elapsed() < Duration::from_secs(60) { 5 } else { 45 })).await;
+            }
+        }
+        let _ = std::fs::remove_file(&store);
+        println!("DISH {}", if filled { "FILLED" } else { "still empty" });
+        assert!(filled, "the new dish holds nothing yet");
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;
