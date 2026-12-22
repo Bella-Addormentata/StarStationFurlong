@@ -3368,6 +3368,12 @@ async function joinRoomAtEpoch(
     void synced.then(() => {
       if (epoch !== sessionEpoch || yjsSync !== sync) return;
       roomPlanArrived(sync.doc);
+      // 🪑 Nobody has come to furnish this module yet (its maker will, as they
+      // first walk in): what stands in it on screen is from the room we left.
+      const listed = readAtlas()[boot.roomId];
+      if (listed?.dims && !listed.owner && !sync.doc.getMap("roomInfo").has("owner") && furnitureDocSize() === 0) {
+        world?.reconcileFurniture(new Map(), /* empty */ true);
+      }
       refreshWarmNeighbours();
       // 🪐 A one-room station held back until its state was here (roomKnown).
       publishPlanetSummary();

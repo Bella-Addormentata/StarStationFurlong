@@ -224,7 +224,7 @@ function shapeOf(p: Piece): THREE.BufferGeometry {
       const at = (i: number) => p.path![i].toArray() as [number, number, number];
       const n = p.path!.length / 2;
       const q = new Quads();
-      for (let k = 0; k + 1 < n; k++) q.quad(at(k), at(k + 1), at(n + k + 1), at(n + k), 'plate', [k / (n - 1), (k + 1) / (n - 1)]);
+      for (let k = 0; k + 1 < n; k++) q.quad(at(k), at(k + 1), at(n + k + 1), at(n + k), look === 0 ? 'plate' : 'tan0', [k / (n - 1), (k + 1) / (n - 1)]);
       return q.geometry();
     }
     case 'pipe':

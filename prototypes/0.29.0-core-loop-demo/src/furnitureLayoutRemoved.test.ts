@@ -202,6 +202,14 @@ describe("World's removal of a table", () => {
     expect(body.indexOf('// 2. Adds + moves.')).toBeLessThan(body.indexOf('const existing = FURNITURE.find((i) => i.id === id);'));
   });
 
+  it('leaves nothing standing in a module nobody has furnished, and the room come back to is drawn all the same', () => {
+    const start = world.indexOf('public reconcileFurniture(');
+    const body = world.slice(start, world.indexOf('\n  }\n', start));
+    expect(body).toContain('if (records.size === 0 && !empty) return;');
+    // (a room without furniture is no room that is not drawn yet)
+    expect(body).not.toContain('furnitureGroups.size');
+  });
+
   it("and its own edit's removal as this page's", () => {
     const start = world.indexOf('public removeFurnitureVisuals(');
     const body = world.slice(start, world.indexOf('\n  }\n', start));

@@ -60,7 +60,7 @@ describe('the door panel', () => {
 
   it('says before the start what a module takes, and for how long', () => {
     const none = words(buildNeedsHtml({ spare: noMaterials(), robots: [] }, DEFAULT_DIMS));
-    expect(none).toContain('The width is for good');
+    expect(none).toContain('The diameter is for good');
     expect(none).toContain('One robot takes 48 min, four take 12.');
     expect(none).toContain('No construction robot here yet');
     expect(none).toContain('🔩 0/24');

@@ -215,13 +215,26 @@ export function dockingRing(b: Barrel, end: HullEnd): Piece {
   };
 }
 
-/** The panels that close an end round its docking ring: one to each side of
- *  the octagon, in bands and stretches where the end is large. */
+/** The panels that close an end round its docking ring. */
 export function endPanels(b: Barrel, end: HullEnd): Piece[] {
+  return panelsRound(b, end, (RING_OUTER - 0.1) * ringScale(b), end.sign * (b.long - 0.04));
+}
+
+/** ↔️ What shuts the rest of a module while an end cap is off: insulation from
+ *  side to side with a hatch in the middle, just inside its open end. */
+export function bulkhead(b: Barrel, sign: 1 | -1): Piece[] {
+  const z = (sign > 0 ? b.to : b.from) - sign * 0.35;
+  return [
+    ...panelsRound(b, { sign, x: 0 }, 0.9, z, 1),
+    sheet('panel', V(0, AXIS_Y, z), V(0, 0, sign), [1.9, 0.12, 1.9], 0, V(1, 0, 0)),
+  ];
+}
+
+/** Panels across the barrel at `z`, from a circle out to the hull: one to each
+ *  side of the octagon, in bands and stretches where that is large. */
+function panelsRound(b: Barrel, end: HullEnd, ring: number, z: number, look = 0): Piece[] {
   const BAND = 2.6;
   const STRETCH = 5;
-  const z = end.sign * (b.long - 0.04);
-  const ring = (RING_OUTER - 0.1) * ringScale(b);
   return SIDES_UP.flatMap((i) => {
     const a0 = angleOf(b, end, i);
     let a1 = angleOf(b, end, (i + 1) % 8);
@@ -238,7 +251,7 @@ export function endPanels(b: Barrel, end: HullEnd): Piece[] {
         const edge = (t: number) => [0, 1, 2, 3, 4].map((n) => at((s + n / 4) / stretches, t));
         const [inner, outer] = [edge(t0), edge(t1)];
         return {
-          shape: 'cap', place: new THREE.Matrix4(), from: V(0, 0, end.sign), seam: true,
+          shape: 'cap', look, place: new THREE.Matrix4(), from: V(0, 0, end.sign), seam: true,
           path: [...inner, ...outer],
           welds: [inner[0], outer[0], outer[4], inner[4]],
         };

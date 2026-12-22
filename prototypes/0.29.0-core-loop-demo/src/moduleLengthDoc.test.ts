@@ -92,6 +92,12 @@ describe('a module made longer', () => {
     expect(startLengthJob('hub', 'y-', { cols: 2, rows: 4 })).toBeNull();
   });
 
+  it('is not called by an id nobody has seen, when it has no name of its own', () => {
+    harvestIntoAtlas({ roomId: 'hub', name: 'hub', doors: [] });
+    startLengthJob('hub', 'y+', LONG);
+    expect(lengthBuild()!.record.name).toBe('This module');
+  });
+
   it('holds the doors in the end cap that is off, and no other', () => {
     writeDoorPolicy('south', { construction: 'owner', passage: 'open', adapter: true, gate: 3 } as never);
     writeDoorPolicy('north', { construction: 'owner', passage: 'open', adapter: true, gate: 4 } as never);

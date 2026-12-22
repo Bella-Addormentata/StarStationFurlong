@@ -24,6 +24,9 @@ export const acrossOf = (d: RoomDims): number => Math.min(d.cols, d.rows);
 /** …and the module's length, never less than that. */
 export const lengthOf = (d: RoomDims): number => Math.max(d.cols, d.rows);
 
+/** How many metres longer the second is; less than none for shorter. */
+export const metresLonger = (from: RoomDims, to: RoomDims): number => (lengthOf(to) - lengthOf(from)) * TILE_SIZE;
+
 /** The walls at its two ends. A square one lies along z. */
 export const endWallsOf = (d: RoomDims): readonly DoorWall[] => cupolaEndWalls(d.cols, d.rows);
 

@@ -12,14 +12,13 @@
 
 import * as THREE from 'three';
 import { moduleHalves } from './doorMatch';
-import { TILE_SIZE } from './floorPlanDoc';
 import { boxCorners, type XZPoint } from './isoSurroundings';
 import type { LengthBuild } from './moduleBuild';
 import { SEAM_WORK, ringPieces } from './moduleBuildParts';
 import { ModuleBuildView, barrelIn, smooth, type Site } from './moduleBuildView';
 import { turnedDoor } from './moduleHullParts';
 import { atItsLongest } from './moduleLengthDoc';
-import { lengthOf } from './moduleSize';
+import { metresLonger } from './moduleSize';
 import { buildPlatedHull, type PlatedModule } from './platedHull';
 
 type Job = Pick<LengthBuild, 'dims' | 'end' | 'to'>;
@@ -29,9 +28,6 @@ export const CAP_CLEAR = 2.5;
 
 /** The steps of a change of length (moduleBuild.ts STEP_WORDS). */
 export const LENGTH_STEPS = 6;
-
-/** How many metres longer the module gets; less than none for shorter. */
-export const metresLonger = ({ dims, to }: Pick<Job, 'dims' | 'to'>): number => (lengthOf(to) - lengthOf(dims)) * TILE_SIZE;
 
 /**
  * How far out from the old end the cap is, `steps` steps into making a module
@@ -47,7 +43,7 @@ export function capOut(steps: number, metres: number): number {
 /** The rings that go in or come out, on the module at its longest. */
 export function lengthSite(job: Job, { cupolas, doors }: Pick<PlatedModule, 'cupolas' | 'doors'>): Site {
   const { barrel, turned } = barrelIn(moduleHalves(atItsLongest(job).dims), cupolas);
-  const metres = Math.abs(metresLonger(job));
+  const metres = Math.abs(metresLonger(job.dims, job.to));
   const sign = job.end[1] === '+' ? 1 : -1;
   const part = sign > 0 ? { ...barrel, from: barrel.to - metres } : { ...barrel, to: barrel.from + metres };
   return { turned, barrel: part, parts: ringPieces(part, sign, turned ? doors.map(turnedDoor) : doors) };
@@ -68,7 +64,7 @@ export class LengthView {
   /** `hull`: the module as it is, before any of this. `hung`: what goes with
    *  its end cap, each piece at its place in the room. */
   constructor(private readonly job: Job, hull: PlatedModule, hung: readonly THREE.Object3D[]) {
-    this.more = metresLonger(job);
+    this.more = metresLonger(job.dims, job.to);
     this.rings = new ModuleBuildView(lengthSite(job, hull));
     this.rings.place(atItsLongest(job));
     this.hull = buildPlatedHull({ ...hull, windows: undefined, off: { end: job.end, cap: true } });
@@ -136,7 +132,7 @@ function floorMark(job: Job): THREE.Mesh {
   const mesh = new THREE.Mesh(stripes, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }));
   mesh.name = 'lengthMark';
   mesh.raycast = () => {};
-  const end = (job.end[1] === '+' ? 1 : -1) * (long + metresLonger(job));
+  const end = (job.end[1] === '+' ? 1 : -1) * (long + metresLonger(job.dims, job.to));
   mesh.position.set(lying ? end : 0, 0.03, lying ? 0 : end);
   if (lying) mesh.rotation.y = Math.PI / 2;
   return mesh;

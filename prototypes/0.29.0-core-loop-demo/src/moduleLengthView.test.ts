@@ -9,7 +9,8 @@ import type { DoorWall } from './doorLayoutDoc';
 import type { RoomDims } from './floorPlanDoc';
 import { STEP_WORDS } from './moduleBuild';
 import { SEAM_WORK } from './moduleBuildParts';
-import { CAP_CLEAR, LENGTH_STEPS, LengthView, capOut, metresLonger } from './moduleLengthView';
+import { CAP_CLEAR, LENGTH_STEPS, LengthView, capOut } from './moduleLengthView';
+import { metresLonger } from './moduleSize';
 import { buildPlatedHull, type PlatedModule } from './platedHull';
 
 interface Case { dims: RoomDims; end: DoorWall; to: RoomDims }
@@ -59,7 +60,7 @@ describe('the end cap', () => {
 
   it('goes out from its own end, with what hangs on it', () => {
     for (const job of [...LONGER, ...SHORTER]) {
-      const more = metresLonger(job);
+      const more = metresLonger(job.dims, job.to);
       expect(drawn(job, 0).out).toBeCloseTo(0);
       expect(drawn(job, 3).out).toBeCloseTo(Math.max(0, more) + CAP_CLEAR);
       expect(drawn(job, LENGTH_STEPS).out).toBeCloseTo(more);
@@ -69,7 +70,7 @@ describe('the end cap', () => {
   it('leaves the module as it will be, once it is back on', () => {
     for (const job of [...LONGER, ...SHORTER]) {
       const { view } = drawn(job, LENGTH_STEPS);
-      const less = Math.max(0, -metresLonger(job));
+      const less = Math.max(0, -metresLonger(job.dims, job.to));
       const rest = buildPlatedHull(module(job.dims, { off: { end: job.end, cap: false, less } }));
       rest.group.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(rest.group);
@@ -105,7 +106,7 @@ describe('the work, as seen', () => {
 
   it('leaves the room whole from inside, with a line where a shorter one will end', () => {
     for (const job of SHORTER) {
-      const less = -metresLonger(job);
+      const less = -metresLonger(job.dims, job.to);
       for (const [steps, cap] of [[0, true], [3, true], [LENGTH_STEPS, false]] as const) {
         const { view, rings } = drawn(job, steps, true);
         expect(rings.visible).toBe(false);
@@ -129,7 +130,7 @@ describe('the work, as seen', () => {
       const along = drawn(job, 0).view.footprint.map(({ x, z }) => new THREE.Vector3(x, 0, z).dot(OUT[job.end]));
       const half = job.end[0] === 'x' ? job.dims.cols * 3 : job.dims.rows * 3;
       expect(Math.min(...along)).toBe(half);
-      expect(Math.max(...along)).toBe(half + Math.max(0, metresLonger(job)) + CAP_CLEAR);
+      expect(Math.max(...along)).toBe(half + Math.max(0, metresLonger(job.dims, job.to)) + CAP_CLEAR);
     }
   });
 

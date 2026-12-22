@@ -23,7 +23,7 @@ import {
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
 import { ROT_WALL, isExteriorItem } from './hull';
-import { lengthOf } from './moduleSize';
+import { lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
 import { movedBy, movedSpot } from './roomShift';
@@ -59,7 +59,7 @@ const along = (axis: 'x' | 'z', by: number): Spot => (axis === 'x' ? { x: by, z:
 /** Where the module's middle comes to, seen from where it is now. */
 export function newMiddle(from: RoomDims, end: DoorWall, to: RoomDims): Spot {
   const { axis, out } = facing(end);
-  return along(axis, (out * (lengthOf(to) - lengthOf(from)) * TILE_SIZE) / 2);
+  return along(axis, (out * metresLonger(from, to)) / 2);
 }
 
 /** A placed piece as the rules for furniture take it. */

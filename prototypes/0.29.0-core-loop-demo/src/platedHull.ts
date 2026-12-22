@@ -22,7 +22,7 @@ import { exteriorItemBoxes } from './hull';
 import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } from './hullSection';
 import { doorsBuilding } from './moduleBuildDoc';
 import { buildSteel, mergedPieces } from './moduleBuildView';
-import { OUT, barrelOf, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
+import { OUT, barrelOf, bulkhead, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
 import { clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell } from './octagonHull';
 import { MAX_ENTRIES, joinedDoorsOf, readAtlas, type AtlasPose } from './stationAtlas';
 import { collectWindowOpenings } from './windowLayout';
@@ -38,7 +38,7 @@ export interface PlatedModule {
   /** The floor plans of what is mounted on its walls (hull.ts). */
   mounted?: readonly Box[];
   /** ↔️ One of its end caps is off: only that cap is drawn, or all the rest,
-   *  `less` metres of the barrel by that end taken out as well. */
+   *  `less` metres of the barrel by that end taken out as well, and shut. */
   off?: { end: DoorWall } & ({ cap: true } | { cap: false; less: number });
 }
 
@@ -111,8 +111,9 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], off }:
   });
   const panes = cupolaPanes(plans).map(({ frame, glass }) => ({ frame: frame.applyMatrix4(toBarrel), glass: glass?.applyMatrix4(toBarrel) }));
   const clear = panes.flatMap(({ glass }) => glass ?? []);
-  const { steel, glass } = mergedPieces(finishedPieces({
-    barrel: barrelOf(profile.narrowHalf, profile.longHalf, walled),
+  const barrel = barrelOf(profile.narrowHalf, profile.longHalf, walled);
+  const { steel, glass } = mergedPieces([...(off && !off.cap ? bulkhead(barrel, open) : []), ...finishedPieces({
+    barrel,
     doors: (off?.cap ? doors.filter(({ wall }) => wall === off.end) : doors).map((door) => (turned ? turnedDoor(door) : door)),
     ends: ([-1, 1] as const).filter((sign) => drawn(sign) && !both.some((plan) => plan.sign === sign)),
     windows: openings,
@@ -120,7 +121,7 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], off }:
     taken: mounted.map((b) => new THREE.Box3(
       new THREE.Vector3(b.x0 - 0.3, -0.6, b.z0 - 0.3), new THREE.Vector3(b.x1 + 0.3, 4.4, b.z1 + 0.3),
     ).applyMatrix4(toBarrel)),
-  }), panes.map(({ frame }) => frame));
+  })], panes.map(({ frame }) => frame));
   return { steel, glow: glass, panes: clear.length > 0 ? mergeGeometries(clear, false) : null };
 }
 

@@ -19,7 +19,7 @@ import { chainBoxes } from './hull';
 import { jobIdOf, type LengthBuild } from './moduleBuild';
 import { doorsHeld, finishModuleBuild, startModuleBuild } from './moduleBuildDoc';
 import { inTheWay, itemOf, newMiddle, withLength, type RoomLayout } from './moduleLength';
-import { acrossOf, endWallsOf, lengthOf, lengthSteps, ringsBill } from './moduleSize';
+import { acrossOf, endWallsOf, lengthOf, lengthSteps, metresLonger, ringsBill } from './moduleSize';
 import { readRobotConfig, writeRobotConfig, type RobotConfig } from './robotDoc';
 import { boxesOverlap } from './roomFit';
 import { atlasLayout, moduleOnDoor, modulesOverlap, ownValue, readAtlas, type PlacedModule } from './stationAtlas';
@@ -91,7 +91,7 @@ function grownInto(roomId: string, job: Pick<LengthBuild, 'dims' | 'end' | 'to'>
   }
   // The new rings lie between the end as it is and as it will be.
   const [half, side] = [(lengthOf(job.dims) * TILE_SIZE) / 2, (acrossOf(job.dims) * TILE_SIZE) / 2];
-  const far = half + (lengthOf(job.to) - lengthOf(job.dims)) * TILE_SIZE;
+  const far = half + metresLonger(job.dims, job.to);
   const [near, last] = job.end[1] === '+' ? [half, far] : [-far, -half];
   const part = job.end[0] === 'x' ? { x0: near, x1: last, z0: -side, z1: side } : { x0: -side, x1: side, z0: near, z1: last };
   return chainBoxes(onCap).some((tube) => boxesOverlap(tube, part)) ? "one of this module's own tubes" : null;
@@ -123,10 +123,12 @@ export function startLengthJob(roomId: string, end: DoorWall, to: RoomDims): str
   if (refusal) return refusal;
   const dims = readRoomDims();
   const kind = lengthOf(to) > lengthOf(dims) ? 'longer' : 'shorter';
+  // A module nobody has named goes by its id.
+  const name = ownValue(readAtlas(), roomId)?.name;
   let started: string | null = null;
   transactDoorWrites(() => {
     started = startModuleBuild({
-      kind, roomId, name: ownValue(readAtlas(), roomId)?.name || 'This module', dims, end, to,
+      kind, roomId, name: name && name !== roomId ? name : 'This module', dims, end, to,
       steps: lengthSteps(dims, to), ...(kind === 'shorter' && { back: ringsBill(dims, to) }),
     });
     // Every door says itself which wall it is on: the ones at that end are

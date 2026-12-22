@@ -133,7 +133,6 @@ import { berthHeldByMove, berthStillThere, correctReleasePlace, detachLegacyBert
 import {
   DEFAULT_DIMS,
   ROOM_TILE_MIN,
-  TILE_SIZE,
   doorLateralLimitForWall,
   clearDoorSlide,
   roomHalfExtents,
@@ -153,7 +152,7 @@ import type { DisassemblyCandidate } from "./disassembly";
 import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from "./disassemblyDoc";
 import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } from "./moduleLengthDoc";
 import { LENGTH_SECTION_HTML, LengthSection, type LengthPick } from "./moduleLengthSection";
-import { acrossOf, buildSteps, lengthOf, newModuleDims } from "./moduleSize";
+import { acrossOf, buildSteps, lengthOf, metresLonger, newModuleDims } from "./moduleSize";
 import { onSizePress, paintSize, sizeControl } from "./sizeControl";
 import { poseFootprint, roomViewHeight } from "./isoSurroundings";
 import { keepMint, keptMint } from "./mintedModules";
@@ -734,7 +733,7 @@ export class DoorDockingPortSystem {
   /** ↔️ The rings this module would get at the end picked, in amber, or lose
    *  there, in red. */
   private lengthGhost({ dims, end, to }: LengthPick): THREE.Group {
-    const metres = (lengthOf(to) - lengthOf(dims)) * TILE_SIZE;
+    const metres = metresLonger(dims, to);
     const { halfX, halfZ } = moduleHalves(dims);
     const along = end[0] === "x" ? "x" : "z";
     const part = Math.abs(metres) / 2;

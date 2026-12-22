@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CupolaWall } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
+import { mergedPieces } from './moduleBuildView';
+import { barrelOf, bulkhead } from './moduleHullParts';
 import { buildOctagonShell, type HullWindows } from './octagonHull';
 import { atlasHulls, buildPlatedHull, type PlatedModule } from './platedHull';
 import { atlasLayout, harvestIntoAtlas } from './stationAtlas';
@@ -120,7 +122,15 @@ describe('the plated hull of a module', () => {
         const whole = { ...room, cupolas, doors, windows };
         for (const end of ends) {
           const [cap, rest] = [hull({ ...whole, off: { end, cap: true } }).group, hull({ ...whole, off: { end, cap: false, less: 0 } }).group];
-          expect(corners(cap) + corners(rest)).toBe(corners(hull(whole).group));
+          const shut = mergedPieces(bulkhead(barrelOf(Math.min(room.halfX, room.halfZ), Math.max(room.halfX, room.halfZ)), 1)).steel.getAttribute('position').count;
+          expect(corners(cap) + corners(rest)).toBe(corners(hull(whole).group) + shut);
+          // Nobody looks into the module through the end that is open.
+          const middle = OUT[end].clone().multiplyScalar(Math.max(room.halfX, room.halfZ) - 1).setY(2);
+          const deep = (point: THREE.Vector3) => firstAt(rest, point, OUT[end], 9).point.dot(OUT[end]);
+          for (const side of [-0.7, 0, 0.7]) {
+            const aside = new THREE.Vector3(OUT[end].z, 0, OUT[end].x).multiplyScalar(side * Math.min(room.halfX, room.halfZ));
+            expect(deep(middle.clone().add(aside))).toBeGreaterThan(Math.max(room.halfX, room.halfZ) - 2.6);
+          }
           // The cap is at its own end; the rest reaches to it, or less far.
           const outermost = (group: THREE.Group) => {
             const box = boxOf(group);

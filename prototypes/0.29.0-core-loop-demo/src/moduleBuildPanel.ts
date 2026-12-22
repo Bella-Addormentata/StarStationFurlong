@@ -87,7 +87,7 @@ export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): 
 /** Under START BUILDING: what a module of this size takes. */
 export function buildNeedsHtml(room: BuildRoom, dims: RoomDims): string {
   return `
-    <div>The width is for good: only taking the module apart changes it. Its length can change later, with an end cap off.</div>
+    <div>The diameter is for good: only taking the module apart changes it. Its length can change later, with an end cap off.</div>
     ${jobNeedsHtml(room, buildSteps(dims))}`;
 }
 
@@ -112,7 +112,7 @@ export function lengthText({ dims, to }: Pick<LengthBuild, 'dims' | 'to'>, end: 
 export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild, 'dims' | 'to'>, end: string, blocked: string | null): string {
   const more = lengthOf(to) - lengthOf(dims);
   if (more === 0) {
-    return `<div>The robots can take an end cap off, put ${metres(1)} of module in there or take it out, and close it again. The width is for good: only taking the whole module apart changes that.</div>`;
+    return `<div>The robots can take an end cap off, put ${metres(1)} of module in there or take it out, and close it again. The diameter is for good: only taking the whole module apart changes that.</div>`;
   }
   return `
     <div>The cap at ${esc(end)} comes off, ${metres(Math.abs(more))} of module ${more > 0 ? 'goes in' : 'comes out'} there, and the cap goes back on. What hangs on that end or stands against it goes along; the rest of the room stays as it is.</div>

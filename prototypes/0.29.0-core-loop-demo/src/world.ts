@@ -76,7 +76,8 @@ import {
 } from "./moduleBuild";
 import { doorsHeld, readRoomBuilds } from "./moduleBuildDoc";
 import { ModuleBuildView, moduleSite } from "./moduleBuildView";
-import { LENGTH_STEPS, LengthView, metresLonger } from "./moduleLengthView";
+import { LENGTH_STEPS, LengthView } from "./moduleLengthView";
+import { metresLonger } from "./moduleSize";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
@@ -610,6 +611,8 @@ export class World {
   }> = [];
   /** One group per furniture item, keyed by item id (selection/movement — E2+). */
   public furnitureGroups: Map<string, THREE.Group> = new Map();
+  /** The room's first furniture is drawn (a room may hold none later). */
+  private furnitureBuilt = false;
   /** Live wall-computer screens, keyed by item id (M1 — driven at ~1 Hz). */
   private wallScreens: Map<string, WallScreenHandle> = new Map();
   /** Accumulator for the 1 Hz wall-screen status redraw. */
@@ -1987,7 +1990,7 @@ export class World {
     this.refreshOutdoorFloor(); // 🏊 the hole its water needs
     if (this.wallFill) this.wallFill.position.x = 0.5 - halfX;
     this.scatterMotes();
-    if (this.furnitureGroups.size > 0) this.reconcileRobots(this.computeRobotPatrol());
+    if (this.furnitureBuilt) this.reconcileRobots(this.computeRobotPatrol());
     if (roomEdit.isEditModeActive()) {
       roomEdit.forceExit();
       roomEdit.enter(this);
@@ -2172,6 +2175,7 @@ export class World {
     for (const item of FURNITURE) {
       this.registerFurnitureGroup(item, false);
     }
+    this.furnitureBuilt = true;
 
     // In-world checkers mirror (#45): repaint every game table's board face
     // from the doc-synced `games` map, so spectators see the live game
@@ -3584,10 +3588,12 @@ export class World {
     }
   }
 
-  public reconcileFurniture(records: Map<string, FurnitureRecord>): void {
+  /** `empty`: no records means nothing stands here, in a module nobody has
+   *  come to furnish yet. */
+  public reconcileFurniture(records: Map<string, FurnitureRecord>, empty = false): void {
     this.followRoomShift();
-    if (records.size === 0) return; // unseeded — keep local defaults
-    if (this.furnitureGroups.size === 0) return; // platform not built yet
+    if (records.size === 0 && !empty) return; // unseeded — keep local defaults
+    if (!this.furnitureBuilt) return; // platform not built yet
 
     const changedIds = new Set<string>();
 
@@ -6715,6 +6721,7 @@ export class World {
     if (old) {
       old.view.dispose();
       for (const id of old.gear) this.showGear(id, true);
+      this.showInsides(old.doors, true);
       this.lengthSite = null;
     }
     if (!job || !hull || !key) return;
@@ -6732,12 +6739,22 @@ export class World {
     if (group) group.visible = shown;
   }
 
+  /** ↔️ From outside, everything in this module that its hull hides as a rule:
+   *  the lines on the floor and the dust over it, robots, visitors, and the
+   *  doors of the end that is off. */
+  private showInsides(doors: ReadonlySet<string>, shown: boolean): void {
+    for (const m of [this.platformGrid?.material as THREE.Material | undefined, this.particleMat]) if (m) m.visible = shown;
+    for (const bot of this.robots.values()) bot.group.visible = shown;
+    if (!shown) for (const { rig } of this.remotePlayers.values()) rig.masterGroup.visible = false; // shown again each frame
+    for (const [id, group] of this.dockingSystem?.getDoorGroups() ?? []) if (doors.has(id)) group.visible = shown;
+  }
+
   /** ↔️ What the station view leaves out of this module's own hull: the end
    *  cap, and how much of the barrel by it has to go too. */
   public endCapOff(): { end: DoorWall; less: number } | null {
     if (!this.lengthSite || !this.lengthJob) return null;
     const { record } = this.lengthJob;
-    return { end: record.end, less: Math.max(0, -metresLonger(record)) };
+    return { end: record.end, less: Math.max(0, -metresLonger(record.dims, record.to)) };
   }
 
   /**
@@ -6776,6 +6793,7 @@ export class World {
     const { view } = site;
     const inside = zoomLevel <= 2;
     for (const id of site.gear) this.showGear(id, this.hullEditView);
+    this.showInsides(site.doors, inside);
     const watched = !!this.dockingSystem?.openPaneDoor();
     const seen = this.showSite(site, watched, deltaTime, zoomLevel, revealing, cam, room);
     if (view.mark) view.mark.visible = inside && !this.isMorphing && !this.hullEditView;
@@ -6821,7 +6839,7 @@ export class World {
     const { halfX, halfZ } = roomHalfExtents();
     const sign = job.end[1] === "+" ? 1 : -1;
     const lying = job.end[0] === "x";
-    const out = sign * ((lying ? halfX : halfZ) + Math.min(0, metresLonger(job)) - World.PILOT_DOOR_STANDOFF);
+    const out = sign * ((lying ? halfX : halfZ) + Math.min(0, metresLonger(job.dims, job.to)) - World.PILOT_DOOR_STANDOFF);
     const want = lying ? { x: out, z: 0 } : { x: 0, z: out };
     const faceAngle = lying ? (sign * Math.PI) / 2 : sign > 0 ? 0 : Math.PI;
     return { ...(nearestWalkableCell(want.x, want.z, 3) ?? want), faceAngle };
