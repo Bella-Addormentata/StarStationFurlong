@@ -1059,15 +1059,31 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
     mountFace(host, next);
   };
 
+  /** To the next button of the station's gates, or the one before. */
+  const walkGates = (step: 1 | -1): void => {
+    const stops = [...(q<HTMLElement>('#sk-gates')?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])]
+      .filter((b) => b.offsetParent !== null);
+    const here = stops.indexOf(document.activeElement as HTMLElement);
+    const to = stops[here < 0 ? 0 : (here + step + stops.length) % stops.length];
+    to?.focus({ preventScroll: true });
+    to?.scrollIntoView({ block: 'nearest' });
+  };
+
   /** The faces' keys, since Tab is the SpacePhone's and the stick keeps the
    *  arrows: F opens FUEL & DOCKING, T the station's GATES, and K comes back
    *  to station keeping. From the ship face, T and K only while it offers the
-   *  way back. Never while typing, at the SpacePhone, or with a modifier held
-   *  (the browser's own shortcuts). */
+   *  way back. On GATES, which has no stick, ↑ and ↓ go from button to button.
+   *  Never while typing, at the SpacePhone, or with a modifier held (the
+   *  browser's own shortcuts). */
   const onKey = (e: KeyboardEvent): void => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (takesKeys(e.target as Element | null) || phoneOpen()) return;
     const key = e.key.toLowerCase();
+    if (face === 'gates' && (key === 'arrowdown' || key === 'arrowup')) {
+      e.preventDefault();
+      walkGates(key === 'arrowdown' ? 1 : -1);
+      return;
+    }
     const next: Face | null = key === 'f' ? 'ship' : key === 'k' ? 'keep' : key === 't' && deps.gates ? 'gates' : null;
     if (!next || next === face || (face === 'ship' && !back)) return;
     e.preventDefault();

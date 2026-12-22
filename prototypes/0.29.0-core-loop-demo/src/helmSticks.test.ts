@@ -304,6 +304,8 @@ class FakeElement {
   textContent = '';
   innerHTML = '';
   disabled = false;
+  /** Null: not shown. */
+  offsetParent: FakeElement | null = this;
   style: Record<string, string> = {};
   dataset: Record<string, string> = {};
   children: FakeElement[] = [];
@@ -340,9 +342,14 @@ class FakeElement {
     if (!el) this.found.set(sel, (el = new FakeElement(sel)));
     return el;
   }
+  /** Its buttons that can be pressed: all the helm asks for. */
+  querySelectorAll(): FakeElement[] {
+    return this.children.filter((c) => c.tag === 'button' && !c.disabled);
+  }
   focus(): void {
     focused = this;
   }
+  scrollIntoView(): void {}
   getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
     return { left: 0, top: 0, width: 0, height: 0 };
   }
@@ -741,6 +748,23 @@ describe('the helm dashboard\'s faces', () => {
     phoneOpen = true;
     press('k');
     expect(built[0].host).toBe(host);
+    ui.unmount();
+  });
+
+  it('↑ and ↓ go from button to button on GATES', () => {
+    const { pages, gates } = gatePages();
+    const ui = createStationHelmUI({ bolted: () => true, station: () => null, shipFace: shipFaces().shipFace, gates });
+    ui.mount(new FakeElement('host') as unknown as HTMLElement);
+    press('t');
+    focused = null; // the stick went with its panel
+    const [open, reserved, call, closed] = ['OPEN', 'RESERVED', 'CALL', 'CLOSED']
+      .map(() => (pages[0].host as FakeElement).appendChild(new FakeElement('button')));
+    reserved.disabled = true;
+    call.offsetParent = null;
+    for (const [key, at] of [['ArrowDown', open], ['ArrowDown', closed], ['ArrowDown', open], ['ArrowUp', closed]] as const) {
+      press(key);
+      expect(focused).toBe(at);
+    }
     ui.unmount();
   });
 
