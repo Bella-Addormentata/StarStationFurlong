@@ -3581,10 +3581,12 @@ export class DoorDockingPortSystem {
       return { ok: false, reason: "not-allowed", gateAccess: knownAccess.access };
     }
     // A module that has no gate to choose, or no doors yet, has said so
-    // itself; one that did not answer goes by the gates this atlas knows.
+    // itself; one that did not answer goes by the gates this atlas knows. So
+    // does a wall aimed at, whose door's id is only a guess.
     const portless = !far?.ok && far?.reason === "no-far-door";
     const unclaimed = !far?.ok && far?.reason === "unreachable" && far.unclaimed === true;
-    if (!answered && !portless && !unclaimed && !farDoor && !farWall && this.noGateFor(port.roomId, roomId)) {
+    const unnamed = !!aimed || (!farDoor && !farWall);
+    if (!answered && !portless && !unclaimed && unnamed && this.noGateFor(port.roomId, roomId)) {
       this.setDockOp(doorId, {
         note: `${name} could not be asked, and no gate it is known to have takes this ship.`,
         tone: "bad",
@@ -3616,13 +3618,16 @@ export class DoorDockingPortSystem {
     return far?.ok ? { ok: true, dockedAt } : { ok: true, dockedAt, oneSided: true };
   }
 
-  /** ⚓🚦 Does this client's atlas know the gates of `farRoomId`, and none of
-   *  them free and open to the ship whose room is `shipRoomId`? */
+  /** ⚓🚦 Does this client's atlas know the gates of `farRoomId`, and none that
+   *  takes the ship whose room is `shipRoomId`: free, or still this ship's
+   *  own, and open to it? */
   private noGateFor(farRoomId: string, shipRoomId: string): boolean {
     const entry = readAtlas()[farRoomId];
     const gates = Object.keys(entry?.gates ?? {});
-    return gates.length > 0 && gates.every((id) =>
-      !!entry.doors[id]?.targetRoomId || !gateAdmits(entry.gateAccess?.[id], shipRoomId, false));
+    return gates.length > 0 && !gates.some((id) => {
+      const by = entry.doors[id]?.targetRoomId;
+      return (!by || by === shipRoomId) && gateAdmits(entry.gateAccess?.[id], shipRoomId, false);
+    });
   }
 
   /**

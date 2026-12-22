@@ -109,11 +109,11 @@ export function applyFarDockRequest(
     ? doorAtPlace(doc, req.farPlace, req.farDoor)
     : req.farDoor ? undefined : gateForDock(doc, req, near, farRoomId, nowMs);
   if (gate === null) {
-    // A room that says where its doors stand has none at that wall (nor does
-    // one with more of them than are looked at). One with no doors yet gets its
-    // first as a player walks in (a one-sided dock).
-    const reason = req.farPlace && doorsIn(doc)?.length !== 0 ? 'gone' : 'no-far-door';
-    return { result: { ok: false, reason }, wrote: false };
+    // A room with no doors yet, or no port, gets its first as a player walks
+    // in (a one-sided dock). Not one whose doors stand elsewhere, nor one with
+    // more of them than are looked at: a gate may be among the rest.
+    const none = req.farPlace ? doorsIn(doc)?.length === 0 : gatesInUseIn(doc).complete;
+    return { result: { ok: false, reason: none ? 'no-far-door' : 'gone' }, wrote: false };
   }
   const farDoor = gate?.doorId ?? req.farDoor!;
   const named = gate ? { gate } : {};
@@ -176,8 +176,8 @@ export function applyFarDockRequest(
  * panel: docking.ts dockFirst). The one that still holds a dock of this very
  * port, if any does; else the lowest numbered one that takes the ship now.
  * With none, the one its refusal says the most of: a free gate BY PERMISSION,
- * which can be asked for, then a taken one, then any. Null when the room has
- * no dock port.
+ * which can be asked for, then a taken one, then any. Null when it sees no
+ * dock port (gatesInUseIn: whether that is every port the room has).
  */
 export function gateForDock(
   doc: Y.Doc,

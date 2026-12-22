@@ -487,6 +487,15 @@ describe('applyFarDockRequest — a DOCK that leaves its door to the room', () =
     expect(at('x-')).toEqual({ ok: false, reason: 'gone' });
   });
 
+  it('does not say that a room has no gate while a flood may hide one', () => {
+    // More keys than are looked at in both maps, and a CLOSED gate behind them.
+    const doc = new Y.Doc();
+    doc.transact(() => { for (let i = 0; i < 3_000; i++) for (const map of ['doorLayout', 'doorPolicy']) doc.getMap(map).set(`junk-${i}`, i); });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(roomWith({ 'd:a': { access: 'closed' } })));
+    expect(refused(doc)).toEqual({ ok: false, reason: 'gone' });
+    expect(refused(doc, { farDoor: 'd:a' })).toMatchObject({ ok: false, reason: 'not-allowed', gateAccess: 'closed' });
+  });
+
   it('takes no dock while the module itself is under way, by whichever door it is asked for', () => {
     // A flight's times count from this machine's clock.
     const now = Date.now();

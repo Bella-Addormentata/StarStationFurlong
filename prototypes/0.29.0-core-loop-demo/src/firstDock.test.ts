@@ -326,19 +326,37 @@ describe('a station that has no gate to say', () => {
     const gate = (over: object) => {
       list.atlas = { [STATION]: { roomId: STATION, name: 'Harbor', doors: { east: { wall: 'x+', lateral: 0 } }, gates: { east: 1 }, ...over } };
     };
-    for (const shut of [
-      { gateAccess: { east: { access: 'closed' } } },
-      { gateAccess: { east: { access: 'pass' } } },
-      { doors: { east: { wall: 'x+', lateral: 0, targetRoomId: 'module-other' } } },
-    ]) {
+    const held = (by: string) => ({ doors: { east: { wall: 'x+', lateral: 0, targetRoomId: by } } });
+    // Aimed at a wall, the id of the door there is only a guess.
+    const aimed = { ...TO, farDoor: 'x-', farWall: 'x-' as const };
+    for (const shut of [{ gateAccess: { east: { access: 'closed' } } }, { gateAccess: { east: { access: 'pass' } } }, held('module-other')]) {
       gate(shut);
-      expect(await first()).toEqual({ ok: false, reason: 'not-allowed' });
-      expect(note()).toBe('Harbor could not be asked, and no gate it is known to have takes this ship.');
-      expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+      for (const to of [TO, aimed]) {
+        expect(await first({ ask: true }, to)).toEqual({ ok: false, reason: 'not-allowed' });
+        expect(note()).toBe('Harbor could not be asked, and no gate it is known to have takes this ship.');
+        expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+      }
     }
-    gate({});
-    expect(await first()).toMatchObject(alone);
-    expect(note()).toBe('Docked to Harbor on this side — it could not be told now; walking through completes it.');
+    // A gate the list still has this very ship at takes it again.
+    for (const takes of [{}, held(SHIP)]) {
+      gate(takes);
+      for (const to of [TO, aimed]) {
+        expect(await first({ ask: true }, to)).toMatchObject(alone);
+        expect(note()).toBe('Docked to Harbor on this side — it could not be told now; walking through completes it.');
+        writeDoorTombstone('north', seedOf(STATION));
+      }
+    }
+  });
+
+  it('is not docked to when it holds more door records than are looked at: its gates may be among the rest', async () => {
+    const gates = Y.encodeStateAsUpdate(stationRoom({ east: { access: 'closed' } }));
+    station = new Y.Doc();
+    station.transact(() => { for (let i = 0; i < 3_000; i++) for (const map of ['doorLayout', 'doorPolicy']) station.getMap(map).set(`junk-${i}`, i); });
+    Y.applyUpdate(station, gates);
+    const before = both();
+    expect(await first()).toEqual({ ok: false, reason: 'gone' });
+    expect(both()).toBe(before);
+    expect(note()).toBe('No gate at Harbor takes this ship now — each is taken, reserved or closed.');
   });
 
   it('is not docked to where it would land on another module', async () => {
