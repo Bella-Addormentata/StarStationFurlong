@@ -276,7 +276,8 @@ describe('the backup in the game (main.ts)', () => {
   it('finds the way into a module of their own that the player came to by a link, too', () => {
     // A bare key on a new computer, then a link to the module: its pass is in
     // no list of this computer, but the page came by it, or the last start did.
-    expect(bodyOf('function homeNow(')).toContain('passFor: (roomId) => heldSeed(roomId) ?? cameBySeed(roomId),');
+    expect(bodyOf('function homeNow(')).toContain('passFor: wayInto,');
+    expect(bodyOf('function wayInto(')).toContain('return heldSeed(roomId) ?? cameBySeed(roomId);');
     const by = bodyOf('function cameBySeed(');
     expect(by).toContain('if (suppliedUrlPass?.roomId === roomId) return suppliedUrlPass.seed;');
     expect(by).toContain('decodeBootstrapSeed(last)?.roomId === roomId ? last : null;');
@@ -324,15 +325,25 @@ describe('the backup in the game (main.ts)', () => {
     const panel = bodyOf('if (device.kind === "cloneVat") {', '\n    }\n', read('./world.ts'));
     expect(panel).toMatch(/const roomId = World\.activeRoomId\(\);\s+const home = this\.playerHome\?\.\(roomId\) \?\? null;/);
     expect(panel).toMatch(/setPreferredSpawnVat\(roomId, on \? deviceId : null\);\s+home\?\.tankPicked\(on\);/);
-    const vat = bodyOf('  world.playerHome = (roomId) => ({', '\n  });\n');
+    const vat = bodyOf('  world.playerHome = (roomId) => {', '\n  };\n');
     expect(vat).toContain('activeBootstrap?.roomId === roomId && currentRoomDeedIsMine()');
     expect(vat).not.toContain('__ssfRoomId');
     // The home it names is the one the title and a backup lead to, picked or
     // not; a tank in a friend's module takes it from no module of their own.
     expect(vat).toContain('here: () => homeAtVat()?.roomId === roomId,');
     expect(vat).toContain('const home = homeAtVat();');
-    expect(vat).toContain('else if (mine || !homeAtVat()) makeThisHome(roomId);');
+    expect(vat).toContain('else if (mine || !homeAtVat()) makeThisHome(roomId, way);');
     expect(bodyOf('function homeAtVat(')).toContain('return picked && !isDismantled(picked.roomId) ? picked : homeNow();');
     expect(bodyOf('function makeThisHome(')).toContain('activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;');
+  });
+
+  it('is picked with the way into it, also once the next room has taken the place of the last one', () => {
+    // A friend's module that MY ROOMS has no pass to: the record of the last
+    // room is all there is, and a jump under the open panel replaces it.
+    const vat = bodyOf('  world.playerHome = (roomId) => {', '\n  };\n');
+    expect(vat).toMatch(/^.*\n(?:\s+\/\/.*\n)*\s+const way = wayInto\(roomId\);\n\s+return \{/);
+    expect(vat).toContain('set: () => makeThisHome(roomId, way),');
+    expect(vat.match(/wayInto|heldSeed|cameBySeed/g)).toHaveLength(1);
+    expect(bodyOf('function makeThisHome(')).toContain('saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: way });');
   });
 });

@@ -5104,12 +5104,17 @@ function cameBySeed(roomId: string): string | null {
   return last && decodeBootstrapSeed(last)?.roomId === roomId ? last : null;
 }
 
+/** The way into a room, as far as this computer has one. */
+function wayInto(roomId: string): string | null {
+  return heldSeed(roomId) ?? cameBySeed(roomId);
+}
+
 /** The player's home, or null when they have none this computer can reach. */
 function homeNow(): PlayerHome | null {
   return homeOf({
     pub: getIdentityPub(),
     deeds: deedsLedger(),
-    passFor: (roomId) => heldSeed(roomId) ?? cameBySeed(roomId),
+    passFor: wayInto,
     hostedHere: roomHostedHere,
     gone: isDismantled,
   });
@@ -5280,13 +5285,14 @@ function fileHomePass(): void {
   if (home?.pass && !roomHostedHere(home.roomId) && passSeed(home.roomId) === null) addPass(home.pass, home.name);
 }
 
-/** The module the player stands in, `roomId`, is their home from now on. */
-function makeThisHome(roomId: string): void {
+/** The module the player stands in, `roomId`, is their home from now on. `way`
+ *  is the way into it that this computer has, null for none. */
+function makeThisHome(roomId: string, way: string | null): void {
   const pub = getIdentityPub();
   // The room open now, unless the player is being taken to the next one.
   const live = activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;
   const name = givenName(roomId, String(live?.get("name") ?? ""));
-  saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: heldSeed(roomId) });
+  saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: way });
   // …and the pass as this computer would hand it out now, when it is made: the
   // player chose the room, whether its own state is here yet or not.
   void mintBootstrapLink().then(({ link, boot }) => {
@@ -13387,21 +13393,26 @@ async function init() {
   // the room the panel was opened in, which keeps the tank as well. A tank
   // picked in a module of their own makes that home, and so does the first tank
   // a player without a home picks anywhere.
-  world.playerHome = (roomId) => ({
-    here: () => homeAtVat()?.roomId === roomId,
-    picked: () => savedHome(getIdentityPub())?.roomId === roomId,
-    elsewhere: () => {
-      const home = homeAtVat();
-      return home && home.roomId !== roomId ? home.name || "another module" : null;
-    },
-    set: () => makeThisHome(roomId),
-    tankPicked: (on) => {
-      const pub = getIdentityPub();
-      const mine = activeBootstrap?.roomId === roomId && currentRoomDeedIsMine();
-      if (!on) forgetHome(pub, roomId);
-      else if (mine || !homeAtVat()) makeThisHome(roomId);
-    },
-  });
+  world.playerHome = (roomId) => {
+    // Taken down as the panel opens: it can be the record of the last room
+    // alone, and that is the next room's once a jump has joined it.
+    const way = wayInto(roomId);
+    return {
+      here: () => homeAtVat()?.roomId === roomId,
+      picked: () => savedHome(getIdentityPub())?.roomId === roomId,
+      elsewhere: () => {
+        const home = homeAtVat();
+        return home && home.roomId !== roomId ? home.name || "another module" : null;
+      },
+      set: () => makeThisHome(roomId, way),
+      tankPicked: (on) => {
+        const pub = getIdentityPub();
+        const mine = activeBootstrap?.roomId === roomId && currentRoomDeedIsMine();
+        if (!on) forgetHome(pub, roomId);
+        else if (mine || !homeAtVat()) makeThisHome(roomId, way);
+      },
+    };
+  };
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;
