@@ -22,7 +22,8 @@
  *    the wall + Σ(depths below) + d_N/2, along-wall centred on its parent.
  *  - CHAIN OCCUPANCY: docking.ts registers a folded-chain box provider so
  *    mounts can never be placed through a built vestibule (and the assembly
- *    UI warns the other way — see docking.ts).
+ *    UI warns the other way — see docking.ts). 🛢️ It registers the long fuel
+ *    tanks round the hull too (hullTankJob.ts).
  *
  * Stacking rules (owner request, kept deliberately strict for v1):
  *  - a child is CENTRED on its parent (straight-outward stacks, no 2-D
@@ -178,6 +179,17 @@ export const chainBoxes: ChainBoxes = (but) => {
     return []; // a throwing provider must never block placement outright
   }
 };
+
+/** 🛢️ Does a long fuel tank lie outside this wall, anywhere in the `half` metres
+ *  either way from `along`? */
+type TankCheck = (side: WallSide, along: number, half: number) => boolean;
+
+let tankCheck: TankCheck | null = null;
+
+/** docking.ts calls this once too. */
+export function setTankCheck(fn: TankCheck | null): void {
+  tankCheck = fn;
+}
 
 /** Footprint boxes of every hull-mounted item (docking's warning check). */
 export function exteriorItemBoxes(): Array<{ id: string; box: Box }> {
@@ -346,6 +358,8 @@ export function validateExteriorPlacement(
   for (const cb of chainBoxes()) {
     if (overlaps(cb)) return { ok: false, reason: 'a vestibule chain runs through this spot' };
   }
+  // 🛢️ …and the long fuel tanks.
+  if (tankCheck?.(side, along, halfW)) return { ok: false, reason: 'a long fuel tank is there' };
   return { ok: true };
 }
 

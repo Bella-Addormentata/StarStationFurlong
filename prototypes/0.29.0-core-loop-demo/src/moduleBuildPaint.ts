@@ -2,16 +2,19 @@
  * 🎨 The painted steel a module under construction is made of: one picture
  * with a patch for each kind of surface, after Dorkmo's four pictures
  * (2026-12-22): grey riveted steel with dark seams and rust, tan insulation,
- * copper pipes, floor grating. moduleBuildView.ts maps its pieces onto the
- * patches, so the whole site is one material.
+ * copper pipes, floor grating. Under them is the gold foil of the fuel tanks
+ * outside, after the three pictures of issue 500. moduleBuildView.ts and
+ * hullTankShapes.ts map their pieces onto the patches, so the whole site is
+ * one material.
  *
  * Painted once, the same on every client (its own seeded noise).
  */
 
 import * as THREE from 'three';
 
-/** The painted picture's side, pixels. */
-const SIZE = 1024;
+/** The painted picture's size, pixels. */
+const WIDE = 1024;
+const HIGH = 1536;
 
 /** A patch: left, top, width, height in pixels. */
 type Patch = readonly [number, number, number, number];
@@ -45,6 +48,18 @@ export const PATCHES = {
   hatch: [704, 832, 192, 192],
   screens: [896, 832, 128, 192],
   vent: [0, 896, 128, 128],
+  // The gold of the fuel tanks. Foil goes on round a tank from one patch to
+  // the next without a seam.
+  foil: [0, 1024, 512, 256],
+  foilSmooth: [512, 1024, 512, 256],
+  pleats: [0, 1280, 512, 256],
+  goldEnd: [512, 1280, 256, 256],
+  goldStrap: [768, 1280, 256, 64],
+  steelStrap: [768, 1344, 256, 64],
+  label: [768, 1408, 128, 64],
+  brass: [896, 1408, 64, 64],
+  brassBolt: [960, 1408, 64, 64],
+  fuelPipe: [768, 1472, 256, 32],
 } as const satisfies Record<string, Patch>;
 
 export type PatchName = keyof typeof PATCHES;
@@ -54,8 +69,8 @@ export type PatchName = keyof typeof PATCHES;
 export function onPatch(name: PatchName, u: number, v: number): [number, number] {
   const [x, y, w, h] = PATCHES[name];
   return [
-    (x + GUTTER / 2 + u * (w - GUTTER)) / SIZE,
-    1 - (y + GUTTER / 2 + (1 - v) * (h - GUTTER)) / SIZE,
+    (x + GUTTER / 2 + u * (w - GUTTER)) / WIDE,
+    1 - (y + GUTTER / 2 + (1 - v) * (h - GUTTER)) / HIGH,
   ];
 }
 
@@ -220,6 +235,7 @@ function paint(ctx: Ctx): void {
     }
   };
   tube(p.copper, '#6b3218', '#b9653a', '#e7996a', 2);
+  tube(p.fuelPipe, '#5e2c17', '#ad5f3a', '#e7a077', 0);
   tube(p.greyPipe, '#434d55', '#8d979e', '#c3cbcf', 2);
   tube(p.red, '#5d2412', '#a5502c', '#c9703f', 0);
   tube(p.black, '#14191e', '#39424a', '#59646d', 0);
@@ -382,6 +398,251 @@ function paint(ctx: Ctx): void {
   outline(ctx, p.vent, 6);
   ctx.fillStyle = INK;
   for (let k = 0; k < 4; k++) ctx.fillRect(p.vent[0] + 22, p.vent[1] + 24 + k * 22, 84, 10);
+
+  paintGold(ctx);
+}
+
+// ── Gold foil ────────────────────────────────────────────────────────────────
+
+const GOLD = '#c99538';
+const GOLD_LIGHT = '#e4b652';
+const GOLD_DARK = '#a8742c';
+const GOLD_DEEP = '#7a5022';
+const GOLD_SHINE = '#fbdf86';
+const GOLD_INK = '#36200d';
+
+type Point = readonly [number, number];
+
+function fillPolygon(ctx: Ctx, points: readonly Point[], color: string, alpha: number): void {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function line(ctx: Ctx, points: readonly Point[], color: string, width: number, alpha = 1): void {
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/** Paint a patch that goes on from its right edge at its left one: `draw`
+ *  hands out its shapes, and what reaches past an edge comes in at the other. */
+function goingRound(ctx: Ctx, [x, y, w, h]: Patch, shapes: ReadonlyArray<(ctx: Ctx) => void>): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  const round = w - GUTTER;
+  for (const shape of shapes) {
+    for (const turn of [-1, 0, 1]) {
+      ctx.save();
+      ctx.translate(x + turn * round, y);
+      shape(ctx);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+/** How one layer of crumpled foil lies: that many facets round the patch and
+ *  that many up it, one row slanting this way and the next that way by so many
+ *  of them, and how `strong` it shows. */
+interface Crumple {
+  round: number;
+  up: number;
+  slant: number;
+  strong: number;
+}
+
+/** Crumpled foil: the points of a lattice, each knocked out of its place and up
+ *  or down a little, and the facets between them light or dark as they face. */
+function crumpled([, , w, h]: Patch, { round, up, slant, strong }: Crumple, rnd: () => number): Array<(ctx: Ctx) => void> {
+  const [cw, ch] = [(w - GUTTER) / round, h / up];
+  const knocked = Array.from({ length: up + 1 }, () => Array.from({ length: round }, () => [(rnd() - 0.5) * 0.9, (rnd() - 0.5) * 0.9, rnd()]));
+  const point = (i: number, k: number) => {
+    const [x, y, z] = knocked[k][i % round];
+    return [(i + x + (k % 2) * slant) * cw, (k + y) * ch, z] as const;
+  };
+  const shapes: Array<(ctx: Ctx) => void> = [];
+  for (let k = 0; k < up; k++) {
+    for (let i = 0; i < round; i++) {
+      for (const [a, b, c] of [[point(i, k), point(i + 1, k), point(i, k + 1)], [point(i + 1, k), point(i + 1, k + 1), point(i, k + 1)]]) {
+        const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const area = ux * vy - uy * vx || 1;
+        // How steeply it rises towards the light, which comes over a corner.
+        const lit = ((uz * vy - vz * uy) * cw * 0.6 - (ux * vz - vx * uz) * ch * 0.8) / area;
+        const [color, alpha] = lit > 0.62 ? [GOLD_SHINE, 0.95] : lit > 0.2 ? [GOLD_LIGHT, 0.8] : lit < -0.8 ? [GOLD_DEEP, 0.6] : lit < -0.35 ? [GOLD_DARK, 0.7] : [GOLD, 0];
+        if (alpha > 0) shapes.push((ctx) => fillPolygon(ctx, [a, b, c].map(([x, y]): Point => [x, y]), color, alpha * strong));
+      }
+    }
+  }
+  return shapes;
+}
+
+/** Where the light catches a fold, or where one is in the dark: a bent streak
+ *  that starts and ends in a point, `thick` at its widest. */
+function streak([x, y]: Point, way: number, long: number, thick: number, color: string, alpha: number, rnd: () => number): (ctx: Ctx) => void {
+  const BENDS = 3 + Math.floor(rnd() * 2);
+  const spine: Point[] = [];
+  let [px, py] = [x - (Math.cos(way) * long) / 2, y - (Math.sin(way) * long) / 2];
+  const first = rnd() < 0.5 ? 1 : -1;
+  for (let i = 0; i <= BENDS; i++) {
+    spine.push([px, py]);
+    const turn = way + (i % 2 === 0 ? first : -first) * (0.25 + rnd() * 0.55);
+    const step = (long / BENDS) * (0.7 + rnd() * 0.6);
+    px += Math.cos(turn) * step;
+    py += Math.sin(turn) * step;
+  }
+  const beside = (side: number): Point[] => spine.map(([sx, sy], i) => {
+    const out = side * thick * Math.sin((Math.PI * i) / BENDS) * (0.2 + rnd() * 0.6);
+    return [sx - Math.sin(way) * out, sy + Math.cos(way) * out];
+  });
+  const points = [...beside(1), ...beside(-1).reverse()];
+  return (ctx) => fillPolygon(ctx, points, color, alpha);
+}
+
+const allOf = (color: string) => (ctx: Ctx) => {
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 512, 256);
+};
+
+function paintGold(ctx: Ctx): void {
+  const rnd = noise(500);
+  const p = PATCHES;
+
+  // Foil as it is wrapped round a fat tank, crumpled, and pulled tight round
+  // a thin one. The left and right of the patch go round the tank.
+  for (const patch of [p.foil, p.foilSmooth]) {
+    const [, , w, h] = patch;
+    const shapes = [
+      allOf(GOLD),
+      ...crumpled(patch, { round: 6, up: 3, slant: 0.5, strong: 0.5 }, rnd),
+    ];
+    // Folds run along the tank more than round it.
+    const fold = (count: number, long: number, thick: number, color: string, alpha: number) => {
+      for (let i = 0; i < count; i++) {
+        const way = Math.PI / 2 + (rnd() < 0.5 ? -1 : 1) * (0.25 + rnd() * 0.75);
+        shapes.push(streak([rnd() * w, h * (0.08 + rnd() * 0.84)], way, long * (0.6 + rnd() * 0.8), thick * (0.6 + rnd() * 0.8), color, alpha, rnd));
+      }
+    };
+    fold(16, 130, 34, GOLD_DARK, 0.6);
+    fold(9, 100, 20, GOLD_DEEP, 0.5);
+    fold(20, 130, 30, GOLD_LIGHT, 0.8);
+    fold(17, 110, 15, GOLD_SHINE, 0.95);
+    // The next length of foil begins at a pulled-in seam: two on a thin tank.
+    shapes.push((c) => {
+      for (const [from, to] of [[0, 26], [h, h - 26]]) {
+        const g = c.createLinearGradient(0, from, 0, to);
+        g.addColorStop(0, 'rgba(54,32,13,0.6)');
+        g.addColorStop(1, 'rgba(54,32,13,0)');
+        c.fillStyle = g;
+        c.fillRect(0, Math.min(from, to), w, 26);
+      }
+      c.fillStyle = GOLD_INK;
+      for (const y of patch === p.foil ? [0, h - 5] : [0, h - 5, 14, h - 17]) c.fillRect(0, y, w, patch === p.foil ? 5 : 3);
+    });
+    goingRound(ctx, patch, shapes);
+  }
+
+  // The end of a fat tank, from its last strap at the bottom to the flange at
+  // the top: the foil is gathered there, in pleats.
+  {
+    const [, , w, h] = p.pleats;
+    const shapes = [allOf(GOLD), ...crumpled(p.pleats, { round: 12, up: 3, slant: 0.2, strong: 0.7 }, rnd)];
+    const PLEATS = 11;
+    for (let i = 0; i < PLEATS; i++) {
+      const x = ((i + 0.2 + rnd() * 0.6) * w) / PLEATS;
+      const long = h * (0.35 + rnd() * 0.5);
+      const lean = (rnd() - 0.5) * 26;
+      const at = (t: number, off = 0): Point => [x + lean * t + off + Math.sin(t * 5 + i) * 3, long * t];
+      const down = [0, 0.25, 0.5, 0.75, 1];
+      const wide = 11 + rnd() * 12;
+      const side = (s: number): Point[] => [...down.map((t) => at(t)), ...[...down].reverse().map((t) => at(t, s * wide * Math.sin(Math.PI * (0.25 + 0.75 * t))))];
+      shapes.push((c) => {
+        fillPolygon(c, side(-1), GOLD_DEEP, 0.7);
+        fillPolygon(c, side(1), rnd() < 0.6 ? GOLD_SHINE : GOLD_LIGHT, 0.9);
+        line(c, down.map((t) => at(t)), GOLD_INK, 3, 0.85);
+      });
+    }
+    goingRound(ctx, p.pleats, shapes);
+  }
+
+  // The end of a thin one: smooth, riveted on, with a seam round it.
+  {
+    const [, , w, h] = p.goldEnd;
+    const shapes = [allOf(GOLD), ...crumpled(p.goldEnd, { round: 3, up: 5, slant: 0.6, strong: 0.5 }, rnd)];
+    shapes.push((c) => {
+      c.fillStyle = GOLD_INK;
+      c.fillRect(0, h * 0.52, w, 4);
+      c.fillRect(0, h * 0.52 + 10, w, 3);
+      for (let k = 0; k < 8; k++) {
+        c.beginPath();
+        c.arc(((k + 0.5) * w) / 8, h * 0.52 + 26, 4, 0, Math.PI * 2);
+        c.fill();
+      }
+    });
+    goingRound(ctx, p.goldEnd, shapes);
+  }
+
+  // Straps, with the light along them; a dark edge against the foil.
+  const strap = ([x, y, w, h]: Patch, dark: string, base: string, light: string) => {
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, dark);
+    g.addColorStop(0.2, base);
+    g.addColorStop(0.42, light);
+    g.addColorStop(0.6, base);
+    g.addColorStop(1, dark);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 9; i++) {
+      ctx.globalAlpha = 0.25 + rnd() * 0.25;
+      ctx.fillStyle = rnd() < 0.5 ? light : dark;
+      ctx.fillRect(x + rnd() * (w - 40), y + 8 + rnd() * (h - 22), 14 + rnd() * 26, 4 + rnd() * 6);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = INK;
+    ctx.fillRect(x, y, w, 7);
+    ctx.fillRect(x, y + h - 7, w, 7);
+  };
+  strap(p.goldStrap, '#5b4026', '#9c7848', '#e2c791');
+  strap(p.steelStrap, '#4b545c', STEEL, '#bcc5ca');
+  strap(p.label, '#4b545c', STEEL, '#bcc5ca');
+  {
+    const [x, y, w, h] = p.label;
+    ctx.fillStyle = '#8a4b2c';
+    ctx.font = `bold ${h * 0.44}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FUEL', x + w / 2, y + h / 2 + 1);
+  }
+
+  for (const patch of [p.brass, p.brassBolt]) {
+    const [x, y, w, h] = patch;
+    ctx.fillStyle = '#86683f';
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 10; i++) {
+      ctx.globalAlpha = 0.3 + rnd() * 0.3;
+      ctx.fillStyle = rnd() < 0.5 ? '#c3a366' : '#5b4226';
+      ctx.fillRect(x + rnd() * 40, y + rnd() * h, 10 + rnd() * 22, 3 + rnd() * 5);
+    }
+    ctx.globalAlpha = 1;
+  }
+  {
+    const [x, y, w, h] = p.brassBolt;
+    ctx.fillStyle = GOLD_INK;
+    ctx.fillRect(x, y, w, 5);
+    ctx.fillRect(x, y + h - 5, w, 5);
+    disc(ctx, x + w / 2, y + h / 2, 10, '#e2c78d', 4);
+  }
 }
 
 let picture: THREE.CanvasTexture | null = null;
@@ -391,8 +652,8 @@ let picture: THREE.CanvasTexture | null = null;
 export function buildPicture(): THREE.Texture | null {
   if (picture || typeof document === 'undefined') return picture;
   const cv = document.createElement('canvas');
-  cv.width = SIZE;
-  cv.height = SIZE;
+  cv.width = WIDE;
+  cv.height = HIGH;
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
   paint(ctx);

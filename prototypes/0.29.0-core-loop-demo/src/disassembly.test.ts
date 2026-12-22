@@ -14,14 +14,15 @@ import {
   withSharedAtlasOf, MAX_DISMANTLED, MAX_DOORS_PER_ENTRY, MAX_ENTRIES, type AtlasEntry,
 } from './stationAtlas';
 import { disassemblyCandidates, doorsJoinedTo, ownerIsMe, removalBlocker, type CandidateInput } from './disassembly';
-import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from './disassemblyDoc';
+import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined, takenApartFrom } from './disassemblyDoc';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone, type DoorRecord } from './doorsDoc';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { getPlayerId } from './identity';
 import { getIdentityPub } from './keypair';
 import { noMaterials, type DoorBuild } from './moduleBuild';
 import { bindModuleBuildDoc, builtModules, readRoomBuilds } from './moduleBuildDoc';
-import { apartSteps, moduleBill } from './moduleSize';
+import { newsOf, type BuildNews } from './moduleBuildNews';
+import { apartBill, apartSteps, moduleBill } from './moduleSize';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 
 const store = new Map<string, string>();
@@ -421,6 +422,41 @@ describe('taking a module apart', () => {
     vi.setSystemTime(T0 + 200 * MIN);
     expect(endTakingApart('room-a', job()!)).toBeNull();
     expect(readRoomBuilds().stock).toEqual(moduleBill(longer));
+  });
+
+  it('takes the fuel tanks on it off first, and gives back what they are built of by the end', () => {
+    const tank = { side: 'ridge', across: 3, long: 12, along: 0 } as const;
+    const garden = (over: object) => harvestIntoAtlas({
+      roomId: 'room-b', name: 'GARDEN', dims: GARDEN, doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }], owner: { id: getPlayerId() }, ...over,
+    });
+    garden({ tanks: [tank] });
+    expect(modulesToTakeApart('room-a')[0].tanks).toEqual([tank]);
+    startTakingApart('room-a', 'room-b');
+    expect(job()).toMatchObject({ steps: apartSteps(GARDEN, [tank]), back: apartBill(GARDEN, [tank]) });
+    // Someone in there had one more put on before word of it came.
+    const both = [tank, { ...tank, side: 'floor' as const }];
+    garden({ tanks: both });
+    vi.setSystemTime(T0 + 200 * MIN);
+    expect(endTakingApart('room-a', job()!)).toBeNull();
+    expect(readRoomBuilds().stock).toEqual(apartBill(GARDEN, both));
+  });
+
+  it('waits for what its own robots are at', () => {
+    const at = (kind: BuildNews['kind']) => {
+      harvestIntoAtlas({
+        roomId: 'room-b', name: 'GARDEN', doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }], owner: { id: getPlayerId() },
+        builds: [{ kind, roomId: 'room-b', name: 'x', steps: [1, 1, 1, 1], done: 0, reach: 4, crew: 1, asOf: Date.now() }],
+      });
+      return startTakingApart('room-a', 'room-b');
+    };
+    expect([at('longer'), at('tanks'), at('tanksOff')]).toEqual(['its end cap is off', 'fuel tanks are being built on it', 'its fuel tanks are being taken off']);
+  });
+
+  it('is told to whoever would change that module meanwhile', () => {
+    expect(takenApartFrom('room-b')).toBeNull();
+    startTakingApart('room-a', 'room-b');
+    harvestIntoAtlas({ roomId: 'room-a', name: 'HUB', doors: [], builds: readRoomBuilds().builds.map(newsOf) });
+    expect([takenApartFrom('room-b'), takenApartFrom('room-c')]).toEqual(['it is being taken apart from HUB', null]);
   });
 
   it('leaves the module on the station while something new holds it there', () => {

@@ -16,8 +16,8 @@ import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { doorDisplayName, type DoorWall } from './doorLayoutDoc';
 import {
-  CANCEL_WORDS, MATERIALS, atDoor, billOf, buildStatusText, busyWith, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
-  type BuildKind, type ModuleBuild,
+  CANCEL_WORDS, MATERIALS, atDoor, atEnd, billOf, buildStatusText, busyWith, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
+  type BuildKind, type ModuleBuild, type ModuleBuildRecord,
 } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
 import { readRoomBuilds, type RoomBuilds } from './moduleBuildDoc';
@@ -56,7 +56,8 @@ export interface BuildRow {
   kind: BuildKind;
   /** The module being built, or what is done to one that stands. */
   name: string;
-  /** Where it is: at this module's door or end, or at another module. */
+  /** Where it is: at this module's door or end, on its outside, or at another
+   *  module. */
   where: string;
   percent: number;
   /** Its steps in order; `now` is the one under way (past them all: done). */
@@ -84,6 +85,11 @@ export interface BuildNames {
   blocker(job: string): string | null;
 }
 
+function placeOf(job: ModuleBuildRecord, names: BuildNames): string {
+  if (atDoor(job)) return `AT ${names.door(job.doorId)}`;
+  return atEnd(job) ? `AT ${names.end(job.end).toUpperCase()}` : 'OUTSIDE THIS MODULE';
+}
+
 /** The jobs at this module's own doors, and on itself. */
 export function rowsHere(room: Pick<RoomBuilds, 'builds'>, names: BuildNames): BuildRow[] {
   const busy = busyWith(room.builds);
@@ -91,7 +97,7 @@ export function rowsHere(room: Pick<RoomBuilds, 'builds'>, names: BuildNames): B
     job: jobIdOf(b.record),
     kind: b.record.kind,
     name: nameOf(b.record),
-    where: `AT ${atDoor(b.record) ? names.door(b.record.doorId) : names.end(b.record.end).toUpperCase()}`,
+    where: placeOf(b.record, names),
     percent: percentDone(b),
     steps: b.record.steps.map((_, i) => stepName(b.record.kind, i)),
     now: b.progress.step,
@@ -117,10 +123,10 @@ export function rowsElsewhere(atlas: Record<string, AtlasEntry>, hereId: string,
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1))
     .flatMap((entry) => movedOn(entry.builds ?? [], now)
       .filter((n) => !isOver(n, entry))
-      .map((n) => {
+      .map((n, i) => {
         const { progress, percent, stalled, status } = readNews(n, entry.name, now);
         return {
-          job: `${n.kind}:${n.roomId}`, kind: n.kind, name: nameOf(n), where: `${n.kind === 'new' ? 'FROM' : 'AT'} ${entry.name.toUpperCase()}`, percent,
+          job: `${n.kind}:${n.roomId}:${i}`, kind: n.kind, name: nameOf(n), where: `${n.kind === 'new' ? 'FROM' : 'AT'} ${entry.name.toUpperCase()}`, percent,
           steps: n.steps.map((_, i) => stepName(n.kind, i)), now: progress.step, status, stalled, materials: [],
         };
       }));

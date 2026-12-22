@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { paintBuildRows, rowsElsewhere, rowsHere, stockOf, type BuildNames } from './crtBuildApp';
 import { DEFAULT_DIMS } from './floorPlanDoc';
+import type { HullTank } from './hullTank';
 import { noMaterials, progressAt, reachOf, type ModuleBuild } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
-import { apartSteps, buildSteps, lengthSteps, moduleBill } from './moduleSize';
+import { apartSteps, buildSteps, lengthSteps, moduleBill, tankSteps } from './moduleSize';
 import type { AtlasEntry } from './stationAtlas';
 
 const build = (roomId: string, name: string, doorId: string, over: Partial<ModuleBuild> = {}): ModuleBuild => ({
@@ -61,6 +62,28 @@ describe('BUILD on the computer desk', () => {
     expect(rows[1].materials).toHaveLength(4);
   });
 
+  it('lists the tanks going up outside this module, and at another one', () => {
+    const tanks: HullTank[] = [{ side: 'ridge', across: 3, long: 12, along: 0 }, { side: 'floor', across: 3, long: 12, along: 0 }];
+    const steps = tankSteps(tanks);
+    const outside: ModuleBuild = {
+      ...build('hub', 'Hub', ''), progress: progressAt(steps, 0), hours: 0, crew: [], state: 'materials',
+      record: { kind: 'tanks', roomId: 'hub', name: '2 fuel tanks', dims: DEFAULT_DIMS, tanks, steps, startedAt: 9 },
+      have: noMaterials(), reach: reachOf(steps, noMaterials()),
+    };
+    const [row] = rowsHere({ builds: [outside] }, names);
+    expect(row).toMatchObject({ job: 'hub#26@9', kind: 'tanks', name: 'BUILDING 2 fuel tanks', where: 'OUTSIDE THIS MODULE', percent: 0, stalled: true });
+    expect(row.materials).toHaveLength(4);
+    const told: BuildNews = { ...news('docks', '1 fuel tank', ''), kind: 'tanks', doorId: undefined, steps: [1, 4, 2, 0.5], done: 0, crew: 0 };
+    const elsewhere = rowsElsewhere({
+      hub: entry('hub', 'Hub', { n: 'docks' }), docks: entry('docks', 'Docks', { s: 'hub' }, [told, { ...told, kind: 'tanksOff' }, told]),
+    }, 'hub', 0);
+    expect(elsewhere.map((r) => `${r.name} ${r.where}`)).toEqual([
+      'BUILDING 1 fuel tank AT DOCKS', 'TAKING OFF 1 fuel tank AT DOCKS', 'BUILDING 1 fuel tank AT DOCKS',
+    ]);
+    // Two jobs of one kind there are two rows.
+    expect(new Set(elsewhere.map((r) => r.job)).size).toBe(3);
+  });
+
   it("lists the rest of the station's, wherever the desk stands, and no other station's", () => {
     const atlas = {
       hub: entry('hub', 'Hub', { n: 'docks', e: 'ship' }, [news('module-h', 'Bar', 'w')]),
@@ -68,7 +91,7 @@ describe('BUILD on the computer desk', () => {
       far: entry('far', 'Far', {}, [news('module-f', 'Farm', 'w')]),
     };
     // Pool is joined to its door by now, whatever that room last said of it.
-    expect(rowsElsewhere(atlas, 'hub', 0)).toEqual([expect.objectContaining({ job: 'new:module-x', where: 'FROM DOCKS', percent: 25, now: 1, materials: [] })]);
+    expect(rowsElsewhere(atlas, 'hub', 0)).toEqual([expect.objectContaining({ job: 'new:module-x:0', where: 'FROM DOCKS', percent: 25, now: 1, materials: [] })]);
     expect(rowsElsewhere(atlas, 'docks', 0).map((r) => r.name)).toEqual(['Bar']);
     expect(rowsElsewhere(atlas, 'elsewhere', 0)).toEqual([]);
   });

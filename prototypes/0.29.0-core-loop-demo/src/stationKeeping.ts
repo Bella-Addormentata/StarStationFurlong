@@ -238,7 +238,7 @@ export const ON_STATION_DEG = 1;
 
 /** The replay takes at most this many burns since the last level write
  *  settled the log, and the stick holds the next until one does: far more
- *  than a module's tanks pay for between two REFUELs (TANK_CAPACITY each). */
+ *  than are burned between two REFUELs. */
 export const MAX_LOG = 1_024;
 
 export type TrimDirection = 'raise' | 'lower' | 'ahead' | 'back';
@@ -315,7 +315,7 @@ export interface TrimBurn {
   at: number;
   /** Fuel it took from this module's tanks. */
   fuel: number;
-  /** What those tanks held when it fired (TANK_CAPACITY each): the fuel it
+  /** What those tanks could hold when it fired (shipTanks.ts): the fuel it
    *  could draw on (shipDoc.fuelCeiling). Left out (a burn from before), the
    *  level as written. */
   cap?: number;
@@ -707,7 +707,7 @@ export interface TrimContext {
   engines: number;
   /** Fuel aboard, already clamped to the tanks' capacity. */
   fuel: number;
-  /** What the tanks hold (TANK_CAPACITY each), stamped on the burn so the
+  /** What the tanks can hold (shipTanks.ts), stamped on the burn so the
    *  replay holds it to the fuel it could draw on. Left out, none. */
   capacity?: number;
   now: number;

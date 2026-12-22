@@ -41,8 +41,9 @@ import { readPhysicalDoors } from './doorsDoc';
 import { helmFlightFigures } from './helmRoute';
 import { ORBIT_TIME_SCALE, circularOrbit, toPlanetFrame, transferPointAt } from './orbits';
 import type { FramePoint, OrbitPoint } from './orbits';
-import { TANK_CAPACITY, clampFuelToCapacity, readFuelLevel, shipDocBound } from './shipDoc';
+import { clampFuelToCapacity, readFuelLevel, shipDocBound } from './shipDoc';
 import { resolveShipFlight } from './shipRoute';
+import { capacityOf, shipTanks } from './shipTanks';
 import { readAtlas } from './stationAtlas';
 import { flightCapable, followsFlightRecord } from './stationDirectory';
 import { helmTrim, readHelmFiring, readOrbitTrim, readSharedTrim, steersStation } from './stationKeeping';
@@ -287,8 +288,8 @@ function trafficOf(source: FarSource, here: OrbitPoint | null, now: number, with
 
 /** Everything the HUD shows apart from the screen marks. */
 function readFigures(source: FarSource | null, here: OrbitPoint | null, speedKms: number | null, noseBearing: number | null, now: number): GoggleHudData {
-  const tanks = countFunction('fuelTank');
-  const capacity = tanks * TANK_CAPACITY;
+  const tanks = shipTanks();
+  const capacity = capacityOf(tanks);
   const { mode, flight } = readMode(source, now);
   const planet = source?.mode === 'planet' ? planetById(source.planetId) : null;
   const data: GoggleHudData = {

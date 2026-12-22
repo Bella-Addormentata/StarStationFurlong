@@ -16,6 +16,7 @@ import { MAX_DOORS_PER_ENTRY, berthDoorIds, dimsBehind, ownValue, roomIdFromSeed
 import type { DoorPairing, DoorRecord } from './doorsDoc';
 import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
 import { isDockChain } from './adapter';
+import type { HullTank } from './hullTank';
 import { isDeedHolder, legacyOwnerMarker } from './roomOwner';
 
 const MAX_NAME = 64;
@@ -31,6 +32,8 @@ export interface DisassemblyCandidate {
   doorIds: string[];
   /** Its size; the standard one while nobody knows it. */
   dims: RoomDims;
+  /** The fuel tanks on its outside, as far as known: they come off with it. */
+  tanks: readonly HullTank[];
   /** Why it can't be taken apart now, or null. */
   blocked: string | null;
 }
@@ -146,8 +149,9 @@ export function removalBlocker(input: CandidateInput, roomId: string): string | 
   if (owner === undefined) return "its owner isn't known yet; step inside it once";
   const verified = owner !== null && !legacyOwnerMarker(owner.id);
   if (verified && !ownerIsMe(owner, input)) return `it belongs to ${owner.name || 'someone else'}`;
-  // The only work a module's own room does on that module itself.
-  if (entry.builds?.some((b) => b.roomId === roomId)) return 'its end cap is off';
+  // What its own robots are at on the module itself.
+  const own = entry.builds?.find((b) => b.roomId === roomId);
+  if (own) return own.kind === 'tanks' ? 'fuel tanks are being built on it' : own.kind === 'tanksOff' ? 'its fuel tanks are being taken off' : 'its end cap is off';
   // A door to it left out of a capped read would stay unsealed.
   if (input.doorsPartial) return "this room's doors can't all be read; it has too many door records";
   if (input.jobsPartial) return "this room's building records can't all be read; it has too many";
@@ -201,6 +205,7 @@ export function disassemblyCandidates(input: CandidateInput): DisassemblyCandida
       doorId,
       doorIds: doors.map((d) => d.doorId),
       dims: isRoomDims(dims) ? { cols: dims.cols, rows: dims.rows } : DEFAULT_DIMS,
+      tanks: entry?.tanks ?? [],
       blocked: removalBlocker(input, roomId),
     });
   }

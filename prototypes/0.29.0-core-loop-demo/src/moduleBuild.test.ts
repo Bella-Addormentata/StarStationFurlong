@@ -16,7 +16,7 @@ import {
   doorsHeldIn, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
-import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill } from './moduleSize';
+import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill, tankSteps, tanksOffSteps } from './moduleSize';
 import { bindRobotDoc, clearRobotConfig, releaseOrphanedDocks, writeRobotConfig } from './robotDoc';
 
 const store = new Map<string, string>();
@@ -48,11 +48,13 @@ const longer = (over: Partial<LengthBuild> = {}): LengthBuild => ({
 });
 const shorter = (over: Partial<LengthBuild> = {}): LengthBuild =>
   longer({ kind: 'shorter', dims: LONG, to: SIZE, steps: lengthSteps(LONG, SIZE), back: ringsBill(LONG, SIZE), ...over });
+const TANK = { across: 3, long: 12 };
 
 describe('what a job takes', () => {
   it('has a word for every step of every job', () => {
     const steps: Record<BuildKind, number> = {
       new: buildSteps().length, apart: apartSteps(SIZE).length, longer: lengthSteps(SIZE, LONG).length, shorter: lengthSteps(LONG, SIZE).length,
+      tanks: tankSteps([TANK]).length, tanksOff: tanksOffSteps([TANK]).length,
     };
     for (const kind of Object.keys(steps) as BuildKind[]) expect(STEP_WORDS[kind], kind).toHaveLength(steps[kind]);
   });
@@ -325,6 +327,23 @@ describe('a room building modules', () => {
     expect(first(7).progress).toMatchObject({ step: 3, part: 0.5 });
     skipBuildStep(undefined, at(7));
     expect(first(7).state).toBe('built');
+    // What v0.57.0 waved through it kept in the job itself.
+    cancelModuleBuild('module-a', at(8));
+    doc.getMap('moduleBuild').set('build:module-b', record({ ...casino, startedAt: at(8), waived: 12 }));
+    expect(read(8).builds.map((b) => b.progress.step)).toEqual([1]);
+    skipBuildStep(undefined, at(8));
+    expect(read(8).builds.map((b) => b.progress.step)).toEqual([2]);
+  });
+
+  it('leaves alone what goes with a job that it can not read, a newer one', () => {
+    const map = doc.getMap('moduleBuild');
+    map.set('build:home@5', { ...longer({ startedAt: 5 }), kind: 'wider' });
+    map.set('labor:["home","dock-1",5,1]', { roomId: 'home', dockId: 'dock-1', startedAt: 5, ms: 0, asOf: at(0), working: true });
+    map.set('waived:home@5', 3);
+    expect(tendModuleBuilds(at(1))).toBe(false);
+    map.delete('build:home@5');
+    expect(tendModuleBuilds(at(1))).toBe(true);
+    expect([...map.keys()]).toEqual([]);
   });
 
   it('merges what two players do at once', () => {

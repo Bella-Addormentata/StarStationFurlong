@@ -6,9 +6,10 @@
  * and without an engine or a tank the module is no ship. The route's ship port
  * stays too, its door and the docking port on it, in edit mode and at the
  * keypad (routePortTaken). And while the timetable flies the ship, its tanks
- * stay as they are (tanksLockedByRoute). The DEV menu's PLACE, which replaces
- * every piece in the room, waits for the route to stop
- * (templateSwapLockedByRoute). Pure; pinned by routeParts.test.ts.
+ * stay as they are (tanksLockedByRoute), those round its hull too
+ * (hullTanksRefusal). The DEV menu's PLACE, which replaces every piece in the
+ * room, waits for the route to stop (templateSwapLockedByRoute). Pure; pinned
+ * by routeParts.test.ts.
  */
 
 import { FURNITURE_DEFS } from './furniture';
@@ -71,7 +72,7 @@ export const TANKS_LOCK_REFUSAL = "the ship's route is flying on these tanks. Pa
  * timetable flies it (`timetableRules`: shipRoute.routeRulesFlightNow, a
  * route running, anchored and not paused; STOP pressed included)? The
  * timetable replays every home refill at the tanks' capacity NOW
- * (devices.shipFuelCapacity, tanks x TANK_CAPACITY), so a tank fitted or
+ * (devices.shipFuelCapacity, what they all hold), so a tank fitted or
  * taken off mid-run would rewrite fuel the ferry already carried, and could
  * end the route for fuel at a stop it has long left. Paused, they may change:
  * RESUME writes the level afresh (a `fuel` entry at its stay) and the
@@ -83,6 +84,24 @@ export function tanksLockedByRoute(
   timetableRules: boolean,
 ): boolean {
   return timetableRules && before.filter(isTank).length !== after.filter(isTank).length;
+}
+
+/**
+ * 🛢️ Why the robots can't put up tanks round the hull now, or take off those
+ * on the sides `off` (hullTankJob.ts), or null. As with the tanks in the room
+ * (`items`), none comes or goes while the timetable flies the ship, and while
+ * a route runs, a paused one included, one stays aboard. Where the room has
+ * none, that is the first of those round the hull (`there`, in the order of
+ * the sides): the same one in every game, so that two jobs ended at once never
+ * take the last.
+ */
+export function hullTanksRefusal<S>(
+  items: readonly FurnitureItem[], there: readonly S[], off: readonly S[], routeRuns: boolean, timetableRules: boolean,
+): string | null {
+  if (timetableRules) return TANKS_LOCK_REFUSAL;
+  if (!routeRuns || items.some(isTank) || !off.includes(there[0])) return null;
+  return there.length > 1 ? "the ship's route is running and keeps one of these tanks. Take off another one, or stop the route at the helm first"
+    : "the ship's route is running and this is its last fuel tank. Stop the route at the helm first";
 }
 
 /** 🏗️ Why the DEV menu's PLACE can't put a template in the room now. */
