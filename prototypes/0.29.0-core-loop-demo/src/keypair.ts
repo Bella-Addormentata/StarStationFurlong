@@ -16,6 +16,7 @@
  * See brainstorming/keyed-identity-contacts-plan.md (Slice 1).
  */
 import * as ed from '@noble/ed25519';
+import { hkdf } from '@noble/hashes/hkdf';
 import { sha512 } from '@noble/hashes/sha512';
 
 // Enable @noble's synchronous API (sign/verify/getPublicKey) by wiring the hash
@@ -96,6 +97,15 @@ export function fingerprintOf(pubB64: string): string {
 /** Sign bytes with our identity key → base64url signature. */
 export function signIdentity(bytes: Uint8Array): string {
   return b64urlEncode(ed.sign(bytes, getSeed()));
+}
+
+/**
+ * A secret of this player's own for one `purpose`: 32 bytes worked out from the
+ * identity key, so every computer they play on has the same. It gives away
+ * nothing of the key, nor of another purpose's secret.
+ */
+export function identitySecret(purpose: string): Uint8Array {
+  return hkdf(sha512, getSeed(), 'ssf-identity-secret:v1', purpose, 32);
 }
 
 /** Verify a base64url signature over bytes against a base64url public key.

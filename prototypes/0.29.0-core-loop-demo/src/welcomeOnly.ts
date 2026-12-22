@@ -9,8 +9,9 @@
  * too. Now an install is SEEKING the welcome room from its first start until
  * the room's shared state has reached this computer once:
  *
- *  - every start with no explicit link docks at the welcome room, a join and
- *    never a claim, and nothing falls back to the home module;
+ *  - every start with no explicit link, and no other room to go back to, docks
+ *    at the welcome room, a join and never a claim, and nothing falls back to
+ *    the home module;
  *  - a start that gets no answer stays docked, says so, and keeps asking: the
  *    room fills in by itself when a holder of it answers;
  *  - "still seeking" outlives the page (a saved mark), since the identity is
@@ -19,10 +20,14 @@
  * An explicit ?seed= link or Use-link still wins for that start: it is the
  * player's own choice of a room, and a join. The install that HOSTS the
  * welcome room (its home room IS the welcome room) and a build that ships no
- * welcome link are never seeking, and boot home as before. Once the welcome
- * room has been reached the install is a returning one: it resumes the room it
- * was last in, and its own module is made when it asks for one (a door
- * keypad's PROVISION NEW MODULE) or when a later start has nowhere to resume.
+ * welcome link are never seeking, and boot home as before.
+ *
+ * Every other start goes back to the room the player was last in (lastRoom.ts;
+ * owner, 2026-12-22), and a newcomer who followed a link has one too. A room
+ * that cannot be opened is tried again, and a player with no room to go back
+ * to seeks the welcome room again. So no start makes a module (owner, the same
+ * day: "New players should no longer be automatically given a new module of
+ * their own"): one is made when the player asks for it, at a door's keypad.
  *
  * This file is the rules, pure; main.ts applies them: `bootstrapNetworking`
  * picks the room, and every welcome-room session of a seeking install runs
@@ -77,6 +82,9 @@ export interface WelcomeFacts {
   firstRun: boolean;
   /** The saved mark ({@link welcomeMarked}). */
   marked: boolean;
+  /** There is no room to go back to, and no module of the player's own
+   *  (lastRoom.ts readLastRoom). */
+  nowhere: boolean;
   /** This page has seen the welcome room's shared state arrive. */
   reached: boolean;
 }
@@ -84,7 +92,7 @@ export interface WelcomeFacts {
 /** Whether this install is still on its way to the welcome room. */
 export function seekingWelcome(f: WelcomeFacts): boolean {
   if (!f.welcomeRoomId || f.welcomeRoomId === f.homeRoomId) return false;
-  return !f.reached && (f.firstRun || f.marked);
+  return !f.reached && (f.firstRun || f.marked || f.nowhere);
 }
 
 /**
@@ -99,42 +107,47 @@ export function welcomeStateHere(roomInfo: { has(key: string): boolean }): boole
 
 /** Where a boot goes.
  *  - `explicit`: the override the player gave (?seed=, Use-link), a join;
- *  - `homeward`: the player's home (playerHome.ts, #79), a join that waits
- *    for its state: a player just loaded from a backup, or START AT HOME;
+ *  - `bound`: a room the start takes the player to, a join that waits for its
+ *    state: their home (playerHome.ts, #79), when they were just loaded from
+ *    a backup or pressed START AT HOME, or the room they were last in on
+ *    another computer (lastRoomKeeper.ts);
  *  - `dock`: the welcome room, a join that waits for its state;
- *  - `resume`: the room this install was last in (a returning install);
- *  - `home`: this install's own module, claimed (a returning install with
- *    nowhere to resume, the welcome room's host, or a build with no welcome
- *    link). */
-export type BootRoute = 'explicit' | 'homeward' | 'dock' | 'resume' | 'home';
+ *  - `resume`: the room the player was last in here (lastRoom.ts), a join;
+ *  - `home`: this install's own module, claimed: the player was last there, or
+ *    this is the welcome room's host, or a build with no welcome link. */
+export type BootRoute = 'explicit' | 'bound' | 'dock' | 'resume' | 'home';
+
+export interface BootFacts {
+  /** This install is still on its way to the welcome room ({@link seekingWelcome}). */
+  seeking: boolean;
+  welcomeRoomId: string;
+  /** The pending override's room, or null when there is none. */
+  overrideRoomId: string | null;
+  /** The room the player was last in on this computer, or null for none. */
+  last: { roomId: string; /** It is this install's own module. */ own: boolean } | null;
+  /** The room this start takes the player to, or null. */
+  boundRoomId: string | null;
+}
 
 /**
- * The one rule for where a boot goes. `overrideRoomId` is the pending
- * override's room, or null when there is none; `hasLastRoom` says a resume
- * target is saved. While seeking, an override that IS the welcome room (the
- * docking's own, kept for Retry-node, or the welcome pass pasted by hand) is
- * the docking again, so it waits and is told apart from a link elsewhere; a
- * saved last room is not resumed, and nothing routes home.
+ * The one rule for where a boot goes. An override that IS the room the start
+ * was going to anyway (the start's own, kept for Retry-node, or a pass to that
+ * room) is the same start again, so it waits and tries again like the first
+ * one, and is told apart from a link elsewhere.
  *
- * `homewardRoomId` is the room of a player on their way home, else null. They
- * are no newcomer, so home comes before the welcome room, and an override that
- * IS the home (a pass to it, or this route's own) is the way home again.
+ * A player on their way home, or to where they were on another computer, is no
+ * newcomer, so that comes before the welcome room. While seeking, the welcome
+ * room is docked at and no resume: it has never answered yet. Any other room
+ * the player was last in comes before it.
  */
-export function bootRoute(
-  seeking: boolean,
-  overrideRoomId: string | null,
-  welcomeRoomId: string,
-  hasLastRoom: boolean,
-  homewardRoomId: string | null = null,
-): BootRoute {
-  if (homewardRoomId !== null) {
-    return overrideRoomId !== null && overrideRoomId !== homewardRoomId ? 'explicit' : 'homeward';
+export function bootRoute({ seeking, welcomeRoomId, overrideRoomId, last, boundRoomId }: BootFacts): BootRoute {
+  if (boundRoomId !== null) {
+    return overrideRoomId !== null && overrideRoomId !== boundRoomId ? 'explicit' : 'bound';
   }
-  if (seeking) {
-    return overrideRoomId !== null && overrideRoomId !== welcomeRoomId ? 'explicit' : 'dock';
-  }
-  if (overrideRoomId !== null) return 'explicit';
-  return hasLastRoom ? 'resume' : 'home';
+  const ahead = overrideRoomId ?? last?.roomId ?? welcomeRoomId;
+  if (seeking && ahead === welcomeRoomId) return 'dock';
+  if (last && !last.own && ahead === last.roomId) return 'resume';
+  return overrideRoomId !== null ? 'explicit' : 'home';
 }
 
 /** How long the first wait for the welcome room's state lasts before the game
@@ -155,6 +168,19 @@ export function welcomeSeekDelayMs(round: number): number {
   const n = Number.isFinite(round) ? Math.max(0, Math.floor(round)) : 0;
   // 2 ** 4 already passes the cap; the clamp keeps a huge round finite.
   return Math.min(WELCOME_SEEK_CAP_MS, WELCOME_FIRST_WAIT_MS * 2 ** Math.min(n, 4));
+}
+
+/** A start that finds this computer's own node silent looks again this soon,
+ *  for about its first minute: a node that starts with the game can take a
+ *  while on a slow computer, and the look goes no further than this one. */
+export const NODE_LOOK_MS = 4_000;
+export const NODE_LOOK_ROUNDS = 6;
+
+/** How long a start that could not begin waits before it is tried again:
+ *  `round` in a row have failed, and the node answers (`nodeUp`) or not. */
+export function startRetryDelayMs(round: number, nodeUp: boolean): number {
+  if (nodeUp) return welcomeSeekDelayMs(round);
+  return round < NODE_LOOK_ROUNDS ? NODE_LOOK_MS : welcomeSeekDelayMs(round - NODE_LOOK_ROUNDS);
 }
 
 /** What one welcome-room session of a seeking install needs for its seek

@@ -558,11 +558,12 @@ describe('the wiring', () => {
   it('plays only for a player who came through the fox chooser, and not when the browser asks for less motion', () => {
     const proceed = main.slice(main.indexOf('const proceed = () => {'), main.indexOf('/** Light ENTER, or keep it quiet'));
     expect(proceed).toMatch(/if \(chooser\) \{\s*arrivalChosen = true;/);
-    const fade = main.slice(main.indexOf('const maybeFade = () => {'), main.indexOf('// 🆕 #79 P1: on a first run, replace'));
+    const fade = main.slice(main.indexOf('const endPreEntry = () => {'), main.indexOf('// 🆕 #79 P1: on a first run, replace'));
+    expect(fade).toMatch(/^const endPreEntry = \(\) => \{\s*document\.body\.classList\.remove\("pre-entry"\);/);
     expect(fade).toContain('const playArrival = arrivalChosen && !prefersReducedMotion();');
-    expect(fade).toMatch(/if \(playArrival\) \{\s*startArrival\(\(\) => \{\s*document\.body\.classList\.remove\("pre-entry"\);\s*armPointer\(\);/);
+    expect(fade).toMatch(/if \(playArrival\) \{\s*startArrival\(\(\) => \{\s*endPreEntry\(\);\s*armPointer\(\);/);
     // Without it, the station is revealed from space as before.
-    expect(fade).toContain('if (!playArrival) document.body.classList.remove("pre-entry");');
+    expect(fade).toContain('if (!playArrival) endPreEntry();');
   });
 
   it('runs after the rig, which it holds off, and before the render, which draws the camera it set', () => {

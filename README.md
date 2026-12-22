@@ -59,8 +59,8 @@ so the whole station renders from space before the room has even synced. The
 file header explains how to point a build at a new station (GENERATE PASS in the
 new welcome room, paste the link, re-export the atlas from the devtools console).
 Keep the host node running: until an install has reached the welcome room once,
-every start docks there, and if nobody answers it stays docked in an empty copy
-of the room and keeps asking (the rules are in
+every start with no other room to go back to docks there, and if nobody answers
+it stays docked in an empty copy of the room and keeps asking (the rules are in
 [`welcomeOnly.ts`](prototypes/0.29.0-core-loop-demo/src/welcomeOnly.ts)). On a
 first start the title shows where that search stands, one line per step, and
 NEW PLAYER holds the reveal for the room: the station is revealed by itself when
@@ -78,6 +78,19 @@ been run on two real computers yet). The
 [External Infrastructure Register](docs/TDD/ExternalInfrastructureRegister.md)
 §2 lists it with the work that ends it. Once reached, the station stays one tap
 away in SpacePhone → ACCESS → DEFAULT STATION.
+
+### Every other start (back to the last room)
+
+A start takes the player back to the room they were last in
+([`lastRoom.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoom.ts)), and keeps
+trying while that room or the computer's own node does not answer. For a player
+who loaded their backup on several computers it is the room they were last in on
+any of them: each computer leaves a sealed note, on the Mainline DHT for about
+two hours and in the player's home for two months
+([`lastRoomNote.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoomNote.ts),
+[`lastRoomKeeper.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoomKeeper.ts)).
+No start makes a module: a player asks for one at a door's keypad, and one with
+neither a last room nor a module docks at the welcome room again.
 
 ---
 

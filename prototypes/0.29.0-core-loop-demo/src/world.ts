@@ -641,8 +641,8 @@ export class World {
    *  handed to the focused desk's terminal, which docks the phone in it. */
   private crtDesks: Map<string, CrtDeskHandle> = new Map();
   /** 🏠 main.ts installs the player's home as seen from a room, for the clone
-   *  vat's panel (#79). */
-  public playerHome: ((roomId: string) => CloneVatHome) | null = null;
+   *  vat's panel (#79); null where the room can't be one. */
+  public playerHome: ((roomId: string) => CloneVatHome | null) | null = null;
   /** ⛓️🥣 main.ts installs the node request path (NetworkProvider.requestFaucet)
    *  so the dish screen can ask for status / take / give. */
   public onFaucetRequest: ((op: FaucetOp, amount?: number) => FaucetRequestTicket) | null = null;

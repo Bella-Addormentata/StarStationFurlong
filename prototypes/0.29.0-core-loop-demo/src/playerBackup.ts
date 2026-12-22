@@ -6,7 +6,7 @@
  * a new computer knows none of their rooms, so they started at the welcome
  * room under a new name. The backup is the key with the rest behind it: the
  * name, the fox, and the way home (the home room's key and the computers that
- * keep the room).
+ * keep the room), or for a player with no home the way to where they were.
  *
  *     <key, 43 characters>.<its check, 4>.<the rest, base64url JSON>.<check, 8>
  *
@@ -44,12 +44,24 @@ export interface BackupHome {
   vat?: string;
 }
 
+/** The room the player was in when they made the backup. */
+export interface BackupLast {
+  /** When, in ms. */
+  at: number;
+  pass: HomePass;
+  /** The room's name; '' while it has none of its own. */
+  name: string;
+}
+
 /** What a backup carries beside the key. */
 export interface PlayerBackup {
   name?: string;
   look?: FoxLook;
   outfit?: string;
   home?: BackupHome;
+  /** Of a player without a home. One with a home finds a newer note there
+   *  (lastRoomKeeper.ts). */
+  last?: BackupLast;
 }
 
 /** A backup that was read: the key, and whose it is. `extras` is null for a
@@ -144,27 +156,28 @@ export function homeSeed(pass: HomePass): string {
 
 /** The backup's text. `key` is `exportRecoveryKey()`. */
 export function writeBackup(key: string, extras: PlayerBackup): string {
-  const { name, look, outfit, home } = extras;
+  const { name, look, outfit, home, last } = extras;
   const json = latin1Json({
     v: 1,
     ...(name ? { name } : {}),
     ...(look ? { look: lookToArray(look) } : {}),
     ...(outfit ? { outfit } : {}),
     ...(home ? { home: { name: home.name, ...(home.vat ? { vat: home.vat } : {}), pass: home.pass } } : {}),
+    ...(last ? { last: { at: last.at, name: last.name, pass: last.pass } } : {}),
   });
   const rest = toB64Url(new TextEncoder().encode(json));
   return `${key}.${keyCheck(key)}.${rest}.${check(key, rest)}`;
 }
 
-function readHome(raw: unknown): BackupHome | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const { name, vat, pass } = raw as Record<string, unknown>;
-  if (!pass || typeof pass !== 'object') return undefined;
-  const { roomId, roomKeyB64, memberHints } = pass as Record<string, unknown>;
+/** A pass and its room's name, as something written down has them; null for
+ *  what is none. */
+function readPass(raw: { name?: unknown; pass?: unknown }): { pass: HomePass; name: string } | null {
+  if (!raw.pass || typeof raw.pass !== 'object') return null;
+  const { roomId, roomKeyB64, memberHints } = raw.pass as Record<string, unknown>;
   const id = line(roomId, 128);
   const roomKey = line(roomKeyB64, 128);
-  if (!id || !roomKey) return undefined;
-  const clean = homePass({
+  if (!id || !roomKey) return null;
+  const pass = homePass({
     roomId: id,
     roomKeyB64: roomKey,
     wtUrl: '',
@@ -172,9 +185,22 @@ function readHome(raw: unknown): BackupHome | undefined {
     // collectMemberHints checks each one, its card's signature too.
     memberHints: Array.isArray(memberHints) ? memberHints : [],
   });
-  if (!clean) return undefined;
-  const tank = line(vat, 64);
-  return { pass: clean, name: line(name, 48) ?? '', ...(tank ? { vat: tank } : {}) };
+  return pass && { pass, name: line(raw.name, 48) ?? '' };
+}
+
+function readHome(raw: unknown): BackupHome | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const home = readPass(raw);
+  const tank = line((raw as { vat?: unknown }).vat, 64);
+  return home ? { ...home, ...(tank ? { vat: tank } : {}) } : undefined;
+}
+
+/** A room and when the player was in it, as something written down has them. */
+export function readLast(raw: unknown): BackupLast | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { at } = raw as { at?: unknown };
+  const way = readPass(raw);
+  return way && Number.isSafeInteger(at) && (at as number) > 0 ? { at: at as number, ...way } : undefined;
 }
 
 /** Read a pasted backup or recovery key. Changes and stores nothing. */
@@ -194,6 +220,7 @@ export function readBackup(text: string): BackupRead {
     const name = line(raw.name, 24);
     const outfit = line(raw.outfit, 64);
     const home = readHome(raw.home);
+    const last = readLast(raw.last);
     return {
       ok: true,
       key,
@@ -203,6 +230,7 @@ export function readBackup(text: string): BackupRead {
         ...(Array.isArray(raw.look) ? { look: lookFromArray(raw.look as number[]) } : {}),
         ...(outfit ? { outfit } : {}),
         ...(home ? { home } : {}),
+        ...(last ? { last } : {}),
       },
     };
   } catch {
@@ -224,8 +252,9 @@ export function backupProblem(why: 'key' | 'broken' | 'cut'): string {
  *  room a player with no home in it starts in; null where they stay. */
 export function backupInWords({ who, extras }: LoadedBackup, start: string | null): string {
   const player = extras?.name ? `This is ${extras.name}, 🔑 ${who.fingerprint}` : `This is player 🔑 ${who.fingerprint}`;
-  const home = extras?.home;
+  const { home, last } = extras ?? {};
   if (home) return `${player}. ${home.name ? `Home: ${home.name}.` : 'The way home is in it.'}`;
+  if (last) return `${player}. No home is in it, so you start where you were last${last.name ? `, at ${last.name}` : ''}.`;
   return start ? `${player}. No home is in it, so you start at ${start}.` : `${player}.`;
 }
 

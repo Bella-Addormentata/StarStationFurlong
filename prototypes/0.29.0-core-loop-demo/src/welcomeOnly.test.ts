@@ -13,6 +13,7 @@ import {
   recoverLostLink,
   seekWelcome,
   seekingWelcome,
+  startRetryDelayMs,
   welcomeArrivedLine,
   welcomeMarked,
   welcomeNodeLostLine,
@@ -25,7 +26,7 @@ import {
   welcomeStillWaitingLine,
   welcomeWaitingLine,
 } from './welcomeOnly';
-import type { MarkStore, PassCodec, WelcomeFacts, WelcomeSeekDeps } from './welcomeOnly';
+import type { BootFacts, MarkStore, PassCodec, WelcomeFacts, WelcomeSeekDeps } from './welcomeOnly';
 
 const WELCOME = 'home-aaaaaaaaaaaa';
 const HOME = 'home-bbbbbbbbbbbb';
@@ -59,6 +60,7 @@ const facts = (over: Partial<WelcomeFacts> = {}): WelcomeFacts => ({
   firstRun: false,
   marked: false,
   reached: false,
+  nowhere: false,
   ...over,
 });
 
@@ -75,14 +77,19 @@ describe('welcome only: who is still on the way to the welcome room', () => {
     expect(seekingWelcome(facts())).toBe(false);
   });
 
+  it('a returning player with no room to go back to and no module sets out again', () => {
+    expect(seekingWelcome(facts({ nowhere: true }))).toBe(true);
+    expect(seekingWelcome(facts({ nowhere: true, reached: true }))).toBe(false);
+  });
+
   it('ends with arrival, for the rest of the page too', () => {
     expect(seekingWelcome(facts({ firstRun: true, reached: true }))).toBe(false);
     expect(seekingWelcome(facts({ marked: true, reached: true }))).toBe(false);
   });
 
   it('never for the welcome room’s own host, or a build that ships no welcome link', () => {
-    expect(seekingWelcome(facts({ firstRun: true, marked: true, homeRoomId: WELCOME }))).toBe(false);
-    expect(seekingWelcome(facts({ firstRun: true, marked: true, welcomeRoomId: '' }))).toBe(false);
+    expect(seekingWelcome(facts({ firstRun: true, marked: true, nowhere: true, homeRoomId: WELCOME }))).toBe(false);
+    expect(seekingWelcome(facts({ firstRun: true, marked: true, nowhere: true, welcomeRoomId: '' }))).toBe(false);
   });
 });
 
@@ -141,48 +148,69 @@ describe('welcome only: the saved mark', () => {
 });
 
 describe('welcome only: where a boot goes', () => {
-  it('a seeking install docks at the welcome room: never home, never a resume', () => {
-    expect(bootRoute(true, null, WELCOME, false)).toBe('dock');
-    expect(bootRoute(true, null, WELCOME, true)).toBe('dock');
+  const OWN = { roomId: HOME, own: true };
+  const at = (roomId: string) => ({ roomId, own: false });
+  const route = (over: Partial<BootFacts> = {}) =>
+    bootRoute({ seeking: false, welcomeRoomId: WELCOME, overrideRoomId: null, last: null, boundRoomId: null, ...over });
+
+  it('a newcomer docks at the welcome room, and Retry-node docks there again', () => {
+    for (const last of [null, at(WELCOME)]) {
+      expect(route({ seeking: true, last })).toBe('dock');
+      expect(route({ seeking: true, last, overrideRoomId: WELCOME })).toBe('dock');
+    }
   });
 
-  it('a seeking install whose override is the welcome room is docking again (Retry-node)', () => {
-    expect(bootRoute(true, WELCOME, WELCOME, false)).toBe('dock');
-    expect(bootRoute(true, WELCOME, WELCOME, true)).toBe('dock');
+  it('every other start goes back to the room the player was last in', () => {
+    // A newcomer who came by a friend's link was last in the friend's room.
+    for (const seeking of [false, true]) {
+      expect(route({ seeking, last: at(OTHER) })).toBe('resume');
+      expect(route({ seeking, last: OWN })).toBe('home');
+    }
+    expect(route({ last: at(WELCOME) })).toBe('resume');
+  });
+
+  it('a start that could not open that room goes there again: Retry-node, and the retry by itself', () => {
+    expect(route({ last: at(OTHER), overrideRoomId: OTHER })).toBe('resume');
+    expect(route({ seeking: true, last: at(OTHER), overrideRoomId: OTHER })).toBe('resume');
   });
 
   it('an explicit link to another room wins for that start, seeking or not', () => {
-    expect(bootRoute(true, OTHER, WELCOME, true)).toBe('explicit');
-    expect(bootRoute(false, OTHER, WELCOME, true)).toBe('explicit');
+    for (const seeking of [false, true]) {
+      for (const last of [null, at('home-dddddddddddd'), OWN]) {
+        expect(route({ seeking, last, overrideRoomId: OTHER })).toBe('explicit');
+      }
+    }
     // A returning install that pastes the welcome pass joins it like any pass.
-    expect(bootRoute(false, WELCOME, WELCOME, false)).toBe('explicit');
-  });
-
-  it('a returning install resumes its last room, else boots its own module', () => {
-    expect(bootRoute(false, null, WELCOME, true)).toBe('resume');
-    expect(bootRoute(false, null, WELCOME, false)).toBe('home');
+    expect(route({ last: at(OTHER), overrideRoomId: WELCOME })).toBe('explicit');
+    // By a link or a door to their own module: joined, and never claimed anew.
+    expect(route({ last: OWN, overrideRoomId: HOME })).toBe('explicit');
   });
 
   it('a player on their way home goes there first, newcomer\'s mark or last room or not (#79)', () => {
-    const HOME = 'room-home';
+    const DEN = 'room-home';
     for (const seeking of [false, true]) {
-      for (const last of [false, true]) {
-        expect(bootRoute(seeking, null, WELCOME, last, HOME)).toBe('homeward');
+      for (const last of [null, at(OTHER), OWN]) {
+        const f = { seeking, last, boundRoomId: DEN };
+        expect(route(f)).toBe('bound');
         // Retry-node on the way: the override is the way home's own.
-        expect(bootRoute(seeking, HOME, WELCOME, last, HOME)).toBe('homeward');
+        expect(route({ ...f, overrideRoomId: DEN })).toBe('bound');
         // A link to another room is still followed.
-        expect(bootRoute(seeking, OTHER, WELCOME, last, HOME)).toBe('explicit');
+        expect(route({ ...f, overrideRoomId: OTHER })).toBe('explicit');
       }
     }
   });
 
-  it('no route is home while seeking, whatever else is set', () => {
-    for (const override of [null, WELCOME, OTHER]) {
-      for (const last of [false, true]) {
-        expect(bootRoute(true, override, WELCOME, last)).not.toBe('home');
-        expect(bootRoute(true, override, WELCOME, last)).not.toBe('resume');
+  it('opens a module of the player\'s own only where they were last there, or no build or host has a welcome room to go to', () => {
+    for (const seeking of [false, true]) {
+      for (const overrideRoomId of [null, WELCOME, OTHER]) {
+        for (const last of [null, at(WELCOME), at(OTHER)]) {
+          // Not seeking with no room to go back to: only that host and that build.
+          const alone = !seeking && last === null && overrideRoomId === null;
+          expect(route({ seeking, overrideRoomId, last }) === 'home').toBe(alone);
+        }
       }
     }
+    expect(route({ welcomeRoomId: '' })).toBe('home');
   });
 });
 
@@ -201,6 +229,14 @@ describe('welcome only: the pace of the asks', () => {
     }
     expect(welcomeSeekDelayMs(Number.POSITIVE_INFINITY)).toBe(WELCOME_FIRST_WAIT_MS);
     expect(welcomeSeekDelayMs(2.9)).toBe(120_000);
+  });
+
+  it('a start that finds no node looks again soon, for about a minute, then at the same pace', () => {
+    expect([0, 1, 5, 6, 7, 50].map((round) => startRetryDelayMs(round, false))).toEqual([
+      4_000, 4_000, 4_000, 30_000, 60_000, 300_000,
+    ]);
+    // A node that answers and did not take the join is not asked that often.
+    expect([0, 1, 2].map((round) => startRetryDelayMs(round, true))).toEqual([30_000, 60_000, 120_000]);
   });
 });
 
@@ -597,26 +633,26 @@ describe('main.ts: a room swap that ends with no room at all', () => {
   const start = main.indexOf('async function performRoomSwap(');
   const body = main.slice(start, main.indexOf('\n}\n', start));
 
-  it('arms the docking\'s retry for an install still on its way to the welcome room, before the swap reports its failure', () => {
+  it('arms the start\'s retry, before the swap reports its failure', () => {
     expect(start).toBeGreaterThan(0);
     // Both ways a swap ends roomless: the departure room could not be
     // rejoined, or there was none.
     expect(body.match(/stranded = true;/g)).toHaveLength(2);
-    const armed = body.indexOf('if (stranded && welcomeSeeking()) {');
+    const armed = body.indexOf('if (stranded) {');
     expect(armed).toBeGreaterThan(body.lastIndexOf('stranded = true;'));
     const report = body.indexOf('return stranded ? new StrandedOfflineError(failure.message) : failure;');
     expect(report).toBeGreaterThan(armed);
     const block = body.slice(armed, report);
     expect(block).toContain('scheduleWelcomeRetry();');
-    // The line names the welcome room only when that is where the retry goes.
-    expect(block).toMatch(/if \(docksAtWelcome && welcomeDockFailures === 0\) \{\s+logToPhoneSystem\(welcomeRetryLine\(DEFAULT_STATION\.name\)\);/);
+    // The line names the room the retry goes to.
+    expect(block).toContain('if (welcomeDockFailures === 0) logToPhoneSystem(welcomeRetryLine(wayName()));');
   });
 
   it('is looked at again by the retry only once the swap is over and no session is live', () => {
     const at = main.indexOf('function scheduleWelcomeRetry(failed = true): void {');
     expect(at).toBeGreaterThan(0);
     const retry = main.slice(at, main.indexOf('\n}\n', at));
-    expect(retry).toContain('if (!onTheWay() || yjsSync) return;');
+    expect(retry).toContain('if (yjsSync) return;');
     expect(retry).toMatch(/if \(transitInProgress\) \{\s+scheduleWelcomeRetry\(\);\s+return;/);
     expect(retry).toContain('void bootstrapNetworking();');
   });
