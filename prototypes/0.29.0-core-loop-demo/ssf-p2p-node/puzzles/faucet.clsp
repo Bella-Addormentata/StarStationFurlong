@@ -3,56 +3,73 @@
 ;
 ; Anyone may spend a faucet coin, but the ONLY spend this puzzle accepts:
 ;   * hands exactly GIFT mojos to the address the spender names,
-;   * returns everything else to this same puzzle hash, so the coin stays a
-;     faucet (or returns nothing when the gift empties it — no dust is left),
-;   * burns at most MAX_FEE mojos as the transaction fee — and the claimer, who
-;     is anyone, picks the fee, so a nonzero cap is a per-window burn allowance
-;     for a griefer. The lobby curries MAX_FEE = 0: a claim pays no fee at all
-;     (it waits for an uncongested mempool), and a claimer with zero coins
-;     still claims alone because the faucet coin is the spend's only input,
-;   * and is valid only GAP blocks after the coin was created
+;   * pays exactly FEE mojos to the farmer. No less: since Chia 2.7.6 farmers
+;     leave out a spend that pays under their minimum. No more: the claimer is
+;     anyone, so a fee they could choose is a fee they could burn. RESERVE_FEE
+;     keeps the rest of the bundle from taking the fee for itself,
+;   * returns the rest to this same puzzle hash, so the coin stays a faucet: as
+;     two coins when the rest is SPLIT mojos or more, as one when it is less.
+;     One payment to the dish so becomes many coins by itself, and as many
+;     players can claim at once. A rest too small to pay for another claim is
+;     not left behind as dust: the fee takes it too,
+;   * is valid only GAP blocks after the coin was created
 ;     (ASSERT_HEIGHT_RELATIVE): one gift per coin per GAP — the rate limit the
-;     chain enforces with nobody online.
+;     chain enforces with nobody online,
+;   * and runs out. It names a block, `start`, that the chain has passed, and is
+;     valid for WINDOW blocks from it. A claim that no farmer takes so leaves
+;     the full nodes' pools again, where it would otherwise hold the coin for as
+;     long as they run. The limit is never one of the coin's own age, which
+;     would lock the coin for good.
 ;
 ; Curried (fixed at creation, part of the puzzle hash / address):
 ;   ROOM_TAG  32 bytes, blake3-derived from the room key; unused by the logic,
 ;             it makes each room's faucet its own address.
 ;   GIFT      mojos per claim.
+;   FEE       mojos each claim pays the farmer. It covers the claim and the
+;             write the claimer puts in the same bundle.
 ;   GAP       blocks between claims of one coin.
-;   MAX_FEE   mojos a claim may burn as fee (0 for the lobby; a private room's
-;             dish may curry a small cap at its own risk, see above).
+;   WINDOW    blocks a claim is valid for.
+;   SPLIT     mojos: a rest of this much or more goes back as two coins.
 ; Solution (the claimer's):
 ;   my_puzzle_hash  this coin's puzzle hash (asserted, so it can be recreated)
-;   my_amount       this coin's amount (asserted)
+;   rest            this coin's amount less GIFT and FEE (asserted with them)
 ;   recipient_ph    32-byte puzzle hash receiving GIFT
-;   fee             mojos left unspent as the fee, 0 ≤ fee ≤ MAX_FEE
+;   start           the block the claim is valid from
 ;
-; Compiled with clvm_tools `run` (clvm_tools_rs 0.4.0); the hex and its tree
-; hash are pinned in src/chia_faucet.rs and checked by its tests.
-(mod (ROOM_TAG GIFT GAP MAX_FEE my_puzzle_hash my_amount recipient_ph fee)
+; Compiled with clvm_tools 0.4.10, in this folder:
+;   run faucet.clsp > faucet.clvm.txt
+;   opc "$(cat faucet.clvm.txt)" > faucet.clvm.hex
+; The hex and its tree hash are pinned in src/chia_faucet.rs and checked by its
+; tests.
+(mod (ROOM_TAG GIFT FEE GAP WINDOW SPLIT my_puzzle_hash rest recipient_ph start)
 
   (defconstant CREATE_COIN 51)
+  (defconstant RESERVE_FEE 52)
   (defconstant ASSERT_MY_PUZZLEHASH 72)
   (defconstant ASSERT_MY_AMOUNT 73)
   (defconstant ASSERT_HEIGHT_RELATIVE 82)
+  (defconstant ASSERT_HEIGHT_ABSOLUTE 83)
+  (defconstant ASSERT_BEFORE_HEIGHT_ABSOLUTE 87)
 
-  (defun-inline remainder () (- my_amount (+ GIFT fee)))
+  (defun-inline back (my_puzzle_hash amount) (list CREATE_COIN my_puzzle_hash amount))
 
-  (defun-inline base-conditions ()
-    (list
-      (list ASSERT_MY_PUZZLEHASH my_puzzle_hash)
-      (list ASSERT_MY_AMOUNT my_amount)
-      (list ASSERT_HEIGHT_RELATIVE GAP)
-      (list CREATE_COIN recipient_ph GIFT)))
+  ; Half of the rest, rounded down after a mojo is taken off: always less than
+  ; what it leaves, since one spend cannot create the same coin twice.
+  (defun-inline smaller-half (rest) (ash (- rest 1) -1))
 
-  (if (all
-        (not (> fee MAX_FEE))
-        (not (> 0 fee))
-        (not (> (+ GIFT fee) my_amount))
-        (= (strlen recipient_ph) 32)
-        ; the coin that stays behind must itself be claimable (≥ GIFT) or gone
-        (any (= (remainder) 0) (not (> GIFT (remainder)))))
-      (if (> (remainder) 0)
-          (c (list CREATE_COIN my_puzzle_hash (remainder)) (base-conditions))
-          (base-conditions))
-      (x "faucet: bad solution")))
+  (c (list ASSERT_MY_PUZZLEHASH my_puzzle_hash)
+  (c (list ASSERT_MY_AMOUNT (+ GIFT FEE rest))
+  (c (list ASSERT_HEIGHT_RELATIVE GAP)
+  (c (list ASSERT_HEIGHT_ABSOLUTE start)
+  (c (list ASSERT_BEFORE_HEIGHT_ABSOLUTE (+ start WINDOW))
+  (c (list CREATE_COIN recipient_ph GIFT)
+     (if (> (+ GIFT FEE) rest)
+       (if (> 0 rest)
+         (x)
+         (list (list RESERVE_FEE (+ FEE rest))))
+       (c (list RESERVE_FEE FEE)
+         (if (> SPLIT rest)
+           (list (back my_puzzle_hash rest))
+           (list (back my_puzzle_hash (smaller-half rest))
+                 (back my_puzzle_hash (- rest (smaller-half rest)))))))))))))
+)
