@@ -72,7 +72,7 @@ export const TANKS_LOCK_REFUSAL = "the ship's route is flying on these tanks. Pa
  * timetable flies it (`timetableRules`: shipRoute.routeRulesFlightNow, a
  * route running, anchored and not paused; STOP pressed included)? The
  * timetable replays every home refill at the tanks' capacity NOW
- * (devices.shipFuelCapacity, tanks x TANK_CAPACITY), so a tank fitted or
+ * (devices.shipFuelCapacity, what they all hold), so a tank fitted or
  * taken off mid-run would rewrite fuel the ferry already carried, and could
  * end the route for fuel at a stop it has long left. Paused, they may change:
  * RESUME writes the level afresh (a `fuel` entry at its stay) and the
