@@ -304,6 +304,8 @@ class FakeElement {
   textContent = '';
   innerHTML = '';
   disabled = false;
+  /** Null: not shown. */
+  offsetParent: FakeElement | null = this;
   style: Record<string, string> = {};
   dataset: Record<string, string> = {};
   children: FakeElement[] = [];
@@ -340,9 +342,14 @@ class FakeElement {
     if (!el) this.found.set(sel, (el = new FakeElement(sel)));
     return el;
   }
+  /** Its buttons that can be pressed: all the helm asks for. */
+  querySelectorAll(): FakeElement[] {
+    return this.children.filter((c) => c.tag === 'button' && !c.disabled);
+  }
   focus(): void {
     focused = this;
   }
+  scrollIntoView(): void {}
   getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
     return { left: 0, top: 0, width: 0, height: 0 };
   }
@@ -364,6 +371,17 @@ function shipFaces(): { built: Array<{ host: unknown; frames: number }>; shipFac
     };
   };
   return { built, shipFace };
+}
+
+/** Stand-in GATES pages: where each is mounted (null once unmounted) and how many frames it was given. */
+function gatePages(asking: () => number = () => 0) {
+  const pages: Array<{ host: unknown; frames: number }> = [];
+  const mount = (host: unknown) => {
+    const page = { host, frames: 0 };
+    pages.push(page);
+    return { unmount: () => { page.host = null; }, update: () => { page.frames++; }, lines: () => [] };
+  };
+  return { pages, gates: { mount, asking } };
 }
 
 /** The station keeping face on `host`, if it shows. */
@@ -733,6 +751,95 @@ describe('the helm dashboard\'s faces', () => {
     ui.unmount();
   });
 
+  it('↑ and ↓ go from button to button on GATES', () => {
+    const { pages, gates } = gatePages();
+    const ui = createStationHelmUI({ bolted: () => true, station: () => null, shipFace: shipFaces().shipFace, gates });
+    ui.mount(new FakeElement('host') as unknown as HTMLElement);
+    press('t');
+    focused = null; // the stick went with its panel
+    const [open, reserved, call, closed] = ['OPEN', 'RESERVED', 'CALL', 'CLOSED']
+      .map(() => (pages[0].host as FakeElement).appendChild(new FakeElement('button')));
+    reserved.disabled = true;
+    call.offsetParent = null;
+    for (const [key, at] of [['ArrowDown', open], ['ArrowDown', closed], ['ArrowDown', open], ['ArrowUp', closed]] as const) {
+      press(key);
+      expect(focused).toBe(at);
+    }
+    ui.unmount();
+  });
+
+  it('GATES opens from its tab or with T, and the other faces open from it', () => {
+    let steers = true;
+    let asking = 0;
+    const { built, shipFace } = shipFaces();
+    const { pages, gates } = gatePages(() => asking);
+    const ui = createStationHelmUI({ bolted: () => steers, station: () => null, shipFace, gates });
+    const host = new FakeElement('host');
+    const face = () => /data-sk-tab="(\w+)" aria-pressed="true"/.exec(keepFace(host)?.innerHTML ?? '')?.[1] ?? 'ship';
+    ui.mount(host as unknown as HTMLElement);
+    expect(face()).toBe('keep');
+    expect(keepFace(host)!.innerHTML).toMatch(/data-sk-tab="gates"[^>]*aria-keyshortcuts="T"[^>]*>GATES \[T\]</);
+
+    press('t');
+    expect(face()).toBe('gates');
+    expect(host.children).toHaveLength(1);
+    expect(pages).toHaveLength(1);
+    expect(pages[0].host).toBe(keepFace(host)!.querySelector('#sk-gates'));
+    for (let i = 0; i < 4; i++) ui.update(0.25);
+    expect(pages[0].frames).toBe(4);
+    press('T');
+    expect(pages).toHaveLength(1);
+
+    // F opens the ship face, and T comes straight back from it.
+    press('f');
+    expect(face()).toBe('ship');
+    expect(pages[0].host).toBeNull();
+    expect(built[0].host).toBe(host);
+    press('t');
+    expect(built[0].host).toBeNull();
+    expect(face()).toBe('gates');
+    press('k');
+    expect(face()).toBe('keep');
+    expect(pages[1].host).toBeNull();
+    expect(focused).toBe(keepFace(host)!.querySelector('#sk-well'));
+
+    // How many ships ask stands beside its name, on either face.
+    const says = () => keepFace(host)!.querySelector('#sk-asking').innerHTML.replace(/<[^>]+>/g, '');
+    expect(says()).toBe('');
+    asking = 2;
+    for (let i = 0; i < 2; i++) ui.update(0.25);
+    expect(says()).toBe('2');
+    keepFace(host)!.dispatch('click', tabClick('gates'));
+    expect(face()).toBe('gates');
+    expect(says()).toBe('2');
+    asking = 0;
+    for (let i = 0; i < 2; i++) ui.update(0.25);
+    expect(says()).toBe('');
+
+    // The module steers no station any more: its gates go with the rest.
+    steers = false;
+    for (let i = 0; i < 2; i++) ui.update(0.25);
+    expect(face()).toBe('ship');
+    expect(pages[2].host).toBeNull();
+    press('t');
+    expect(pages).toHaveLength(3);
+
+    ui.unmount();
+    expect(host.children).toHaveLength(0);
+    expect(windowKeys).toHaveLength(0);
+  });
+
+  it('a helm closed on its GATES page takes the page down', () => {
+    const { pages, gates } = gatePages();
+    const ui = createStationHelmUI({ bolted: () => true, station: () => null, shipFace: shipFaces().shipFace, gates });
+    const host = new FakeElement('host');
+    ui.mount(host as unknown as HTMLElement);
+    press('t');
+    ui.unmount();
+    expect(pages[0].host).toBeNull();
+    expect(host.children).toHaveLength(0);
+  });
+
   it('World opens every helm through the station helm, a ship\'s too', () => {
     const src = readFileSync(new URL('./world.ts', import.meta.url), 'utf8');
     const open = 'if (device.kind === "helm") {';
@@ -743,17 +850,19 @@ describe('the helm dashboard\'s faces', () => {
     // either face, its own console's pair); 📱 the ship face, where DEPART
     // and its FLIGHT PLAN live, with the phone cradle.
     expect(block).toContain('const ui = withFlightGoggles(');
-    expect(block).toContain('const panels = (face: () => DeviceUI) => createStationHelmUI({ bolted, station: () => currentStation(), shipFace: face });');
+    expect(block).toContain('const panels = (face: () => DeviceUI) => createStationHelmUI({ bolted, station: () => currentStation(), shipFace: face, gates });');
     expect(block).toContain('const shipFace = () => withHelmPhoneDock(helmFace(), deviceId);');
     // 🖥 With a flight computer on the console, those panels are its FLIGHT
     // app (the CRT has its own phone dock, so the bare helm face); without
     // one, the owner can install it.
-    expect(block).toContain('? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), docking: docking ?? null, reopen })');
+    expect(block).toContain('? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), docking: docking ?? null, ownsHere, reopen })');
     expect(block).toContain(': withCrtInstall(panels(shipFace), deviceId, reopen),');
     expect(block).toMatch(/,\n\s+deviceId,\n\s+\);/);
     expect(block).toContain('deviceFocus.beginFocus(this.player, device, ui);');
     // Its face follows the room's own doors, each read past the doors' read
     // cap, so a flood of records never hides a gangway (Copilot's review of #173).
     expect(block).toContain('const bolted = () => steersStation(currentRoomId(), readPhysicalDoors());');
+    // 🛂 Its gates are set by the door panels' own rule for who owns the module.
+    expect(block).toContain('const ownsHere = () => ds?.isRoomOwner() === true;');
   });
 });

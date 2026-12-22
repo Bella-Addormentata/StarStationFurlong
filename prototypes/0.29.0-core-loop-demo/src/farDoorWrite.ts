@@ -33,13 +33,17 @@ import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
 import { holderNodeTrust } from './roomHolders';
 import { readAllDoorsFrom, readDoorFrom, writeDoorRecordTo } from './doorsDoc';
-import { dockPortFlagIn, fitDockPortIn, gateAccessIn, gatesInUseIn, mayNumberNewPort } from './doorPolicy';
+import {
+  dockPortFlagIn, dockPortsIn, fitDockPortIn, gateAccessIn, gatesInUseIn, mayNumberNewPort, type DockPortAt,
+} from './doorPolicy';
 import { freeGateNumber, readAtlas, roomIdFromSeed, withSharedAtlasOf } from './stationAtlas';
-import { doorExistsIn } from './doorLayoutDoc';
+import { MIN_DOOR_GAP } from './doorLayout';
+import { doorExistsIn, doorPlaceIn, doorsIn, type DoorWall } from './doorLayoutDoc';
 import {
   farDockPatch, farUndockPatch, findFarDoor, holdsDockTo, type NearEnd,
 } from './dockRules';
 import type { FarDockRequest, FarDockResult } from './docking';
+import { moduleUnderWayIn } from './ferryDoc';
 import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
 
 // ── The decision (pure over a doc) ───────────────────────────────────────────
@@ -50,7 +54,8 @@ import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
  * was written (only a write needs an ack). `farRoomId` is the room the doc
  * is (by default, the one its address names), and `nowMs` the moment a DOCK
  * is judged at (an UNDOCK or a release goes by its own stamp, never later
- * than `nowMs`: releaseMoment).
+ * than `nowMs`: releaseMoment). A DOCK that leaves its door to the room is
+ * told which one the answer is about (`gate`: gateForDock, doorAtPlace).
  */
 export function applyFarDockRequest(
   doc: Y.Doc,
@@ -95,13 +100,32 @@ export function applyFarDockRequest(
   if (roomDocLockedByMove(doc, farRoomId, nowMs)) {
     return { result: { ok: false, reason: 'moving' }, wrote: false };
   }
+  // …nor one under way itself: it docks once it has arrived. (A ferry at its
+  // stop is not: its keeper there docks it.)
+  if (moduleUnderWayIn(doc, nowMs)) {
+    return { result: { ok: false, reason: 'moving', underWay: true }, wrote: false };
+  }
+  const gate = req.farPlace
+    ? doorAtPlace(doc, req.farPlace, req.farDoor)
+    : req.farDoor ? undefined : gateForDock(doc, req, near, farRoomId, nowMs);
+  if (gate === null) {
+    // A room with no port yet gets its first as a player walks in (a one-sided
+    // dock). Not one whose only port is the one that asks, nor one with more
+    // doors than are looked at, where a gate may be among the rest; nor, for a
+    // DOCK aimed at a wall, one whose doors stand elsewhere.
+    const none = gatesInUseIn(doc).complete && dockPortsIn(doc).length === 0
+      && (!req.farPlace || doorsIn(doc)?.length === 0);
+    return { result: { ok: false, reason: none ? 'no-far-door' : 'gone' }, wrote: false };
+  }
+  const farDoor = gate?.doorId ?? req.farDoor!;
+  const named = gate ? { gate } : {};
   // The requester's key is its own claim, as every door write is in the
   // dev phase (doorPolicy's enforcement posture): signed records are #67 D3.
   // 🛂 So is the ship's room, which a clearance names (dockAsks.ts).
-  const access = gateAccessIn(doc, req.farDoor, req.requesterPub, near.roomId, nowMs);
+  const access = gateAccessIn(doc, farDoor, req.requesterPub, near.roomId, nowMs);
   const patch = farDockPatch(
-    readDoorFrom(doc, req.farDoor),
-    farBerth(doc, req.farDoor),
+    readDoorFrom(doc, farDoor),
+    farBerth(doc, farDoor),
     near,
     req.dockedAt,
     req.replacesUndockedAt,
@@ -112,6 +136,7 @@ export function applyFarDockRequest(
       result: {
         ok: false,
         reason: patch.reason,
+        ...named,
         ...(patch.stamp !== undefined ? { stamp: patch.stamp } : {}),
         // 🚏⚓🚦 Which setting refused: a route's keeper tells a gate by
         // permission (this rider's key) from one shut to the ship. Additive;
@@ -128,7 +153,7 @@ export function applyFarDockRequest(
   // gates are not known (a flood hides some of its ports from the gate read,
   // or a port has no number yet), the port is fitted unnumbered
   // (mayNumberNewPort).
-  const newPort = !dockPortFlagIn(doc, req.farDoor);
+  const newPort = !dockPortFlagIn(doc, farDoor);
   const inUse = newPort ? gatesInUseIn(doc) : null;
   const free = inUse
     ? freeGateNumber(
@@ -138,14 +163,66 @@ export function applyFarDockRequest(
   if (newPort && free === null) {
     return { result: { ok: false, reason: 'no-gate' }, wrote: false };
   }
-  const gate = inUse && mayNumberNewPort(inUse) ? free : null;
+  const number = inUse && mayNumberNewPort(inUse) ? free : null;
   // One transaction: the berth's record and its port land together, so no
   // peer ever sees a dock on a door without its half.
   doc.transact(() => {
-    writeDoorRecordTo(doc, req.farDoor, patch.record);
-    if (newPort) fitDockPortIn(doc, req.farDoor, gate);
+    writeDoorRecordTo(doc, farDoor, patch.record);
+    if (newPort) fitDockPortIn(doc, farDoor, number);
   });
-  return { result: { ok: true, detail: 'written' }, wrote: true };
+  return { result: { ok: true, detail: 'written', ...named }, wrote: true };
+}
+
+/**
+ * ⚓ The gate a DOCK that names no door goes to (a first dock from a door
+ * panel: docking.ts dockFirst). The one that still holds a dock of this very
+ * port, if any does; else the lowest numbered one that takes the ship now.
+ * With none, the one its refusal says the most of: a free gate BY PERMISSION,
+ * which can be asked for, then a taken one, then any. Null when it sees no
+ * dock port but the one that asks (gatesInUseIn: whether it saw them all).
+ */
+export function gateForDock(
+  doc: Y.Doc,
+  req: Extract<FarDockRequest, { kind: 'dock' }>,
+  near: NearEnd,
+  farRoomId: string,
+  nowMs: number,
+): DockPortAt | null {
+  const rank = (doorId: string): number => {
+    const record = readDoorFrom(doc, doorId);
+    if (holdsDockTo(record, near)) return 0;
+    const access = gateAccessIn(doc, doorId, req.requesterPub, near.roomId, nowMs);
+    const patch = farDockPatch(record, farBerth(doc, doorId), near, req.dockedAt, req.replacesUndockedAt, access);
+    if (patch.action === 'write') return 1;
+    if (record?.paired) return 3;
+    return patch.reason === 'not-allowed' && access.access === 'pass' ? 2 : 4;
+  };
+  let best: { port: DockPortAt; rank: number } | null = null;
+  for (const port of dockPortsIn(doc)) {
+    // A module's port docks to another of its doors, never to itself.
+    if (farRoomId === near.roomId && port.doorId === near.doorId) continue;
+    const r = rank(port.doorId);
+    if (!best || r < best.rank) best = { port, rank: r };
+  }
+  return best?.port ?? null;
+}
+
+/**
+ * ⚓ The door a DOCK aimed at a wall is for: the one that stands there, and
+ * its port first when the wall holds more than one that close. The id it came
+ * with is a guess, and counts only in a room whose layout does not say where
+ * that door stands: it is taken to stand where the DOCK is aimed. Null when no
+ * door is there.
+ */
+function doorAtPlace(doc: Y.Doc, at: { wall: DoorWall; lateral: number }, guess?: string): DockPortAt | null {
+  const off = (d: { wall?: DoorWall; lateral?: number }): number =>
+    d.wall === at.wall ? Math.abs((d.lateral ?? 0) - at.lateral) : Infinity;
+  const nearest = (doors: DockPortAt[]): DockPortAt | null =>
+    doors.filter((d) => off(d) < MIN_DOOR_GAP).sort((a, b) => off(a) - off(b))[0] ?? null;
+  const ports = dockPortsIn(doc);
+  const there = nearest(ports) ?? nearest(doorsIn(doc) ?? []);
+  if (there || !guess || !doorExistsIn(doc, guess) || doorPlaceIn(doc, guess)) return there;
+  return { doorId: guess, ...ports.find((p) => p.doorId === guess), wall: at.wall, lateral: at.lateral };
 }
 
 /** The far room's id from its address ('' when it names none). */
@@ -183,7 +260,7 @@ function farBerth(doc: Y.Doc, farDoor: string): { exists: boolean; portFlag: boo
  */
 export function berthAfterSettle(
   doc: Y.Doc,
-  req: Extract<FarDockRequest, { kind: 'dock' }>,
+  req: Extract<FarDockRequest, { kind: 'dock' }> & { farDoor: string },
   near: NearEnd,
 ): FarDockResult | null {
   const record = readDoorFrom(doc, req.farDoor);
@@ -297,7 +374,18 @@ async function sameRoomWrite(
   if (!wrote || req.kind !== 'dock') return result;
   await new Promise((r) => setTimeout(r, SETTLE_MS));
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return result;
-  return berthAfterSettle(doc, req, near) ?? result;
+  const lost = berthAfterSettle(doc, atGate(req, result), near);
+  return lost ? ofGate(lost, result) : result;
+}
+
+/** A DOCK as it was written: at the door it named, or the one the room did. */
+function atGate(req: Extract<FarDockRequest, { kind: 'dock' }>, written: FarDockResult): typeof req & { farDoor: string } {
+  return { ...req, farDoor: written.gate?.doorId ?? req.farDoor ?? '' };
+}
+
+/** A later answer about the same DOCK, naming the gate the room chose. */
+function ofGate(later: FarDockResult, written: FarDockResult): FarDockResult {
+  return written.gate ? { ...later, gate: written.gate } : later;
 }
 
 /**
@@ -372,7 +460,7 @@ async function session(
   let provider: NetworkProvider | null = null;
   let sync: YjsSync | null = null;
   // Once a write is made, an `unreachable` may hide it: say so.
-  let written = false;
+  let written: FarDockResult | null = null;
   try {
     const boot = await d.resolve(imported);
     provider = new NetworkProvider();
@@ -432,11 +520,11 @@ async function session(
       near,
       boot.roomId,
       (since) => s.confirmOwnWrites(since, ACK_TIMEOUT_MS),
-      () => { written = true; },
+      (result) => { written = result; },
     );
   } catch (err) {
     console.warn('[farDoorWrite] far room session failed:', err);
-    return { ok: false, reason: 'unreachable', ...(written ? { unconfirmed: true } : {}) };
+    return written ? unconfirmed(written) : { ok: false, reason: 'unreachable' };
   } finally {
     // Hang up WITHOUT holding the result: it is decided, and a transport that
     // wedges on close must not keep the caller (or this room's queue) waiting.
@@ -454,8 +542,8 @@ async function session(
  * The far write over the far room's doc, once its state has arrived, and
  * what follows it (exported for its test): the node's acknowledgment
  * (`confirm`, given the state vector from before the write) and, for a DOCK,
- * the settle among rival claims (berthAfterSettle). `onWritten` hears that
- * the write was made, before either wait. 🚚 The moves the far room holds are
+ * the settle among rival claims (berthAfterSettle). `onWritten` hears the
+ * write that was made, before either wait. 🚚 The moves the far room holds are
  * learned as the write is decided, and again once those waits are over,
  * whatever they decided: a move booked there meanwhile (a tow, say) holds as
  * much as one booked before, and the caller judges what it does next by the
@@ -467,13 +555,13 @@ export async function writeAndSettle(
   near: NearEnd,
   farRoomId: string,
   confirm: (since: Uint8Array) => Promise<boolean>,
-  onWritten: () => void = () => {},
+  onWritten: (result: FarDockResult) => void = () => {},
 ): Promise<FarDockResult> {
   // Read-before-write: the decision sees the far room's real state, so the
   // write is causally AFTER the record it replaces and wins everywhere.
   const since = Y.encodeStateVector(doc);
   const { result, wrote } = applyFarDockRequest(doc, req, near, farRoomId);
-  if (wrote) onWritten();
+  if (wrote) onWritten(result);
   // 🚚 Learn the moves the far room holds, whatever it decided: one this
   // install had not heard of refused the request (the station list then
   // shows that station between planets too), or moved its station since
@@ -484,20 +572,20 @@ export async function writeAndSettle(
     try {
       if (!(await confirm(since))) {
         console.warn(`[farDoorWrite] ${farRoomId}: the node did not acknowledge the write`);
-        // Unacknowledged is not unwritten: the write may still land.
-        return { ok: false, reason: 'unreachable', unconfirmed: true };
+        return unconfirmed(result);
       }
       if (req.kind === 'dock') {
         // Concurrent claims on the same berth get a moment to arrive (they are
         // applied to this doc as they do); then only the claim the CRDT kept
         // has docked.
         await new Promise((r) => setTimeout(r, SETTLE_MS));
-        const lost = berthAfterSettle(doc, req, near);
+        const claim = atGate(req, result);
+        const lost = berthAfterSettle(doc, claim, near);
         if (lost) {
           console.warn(
-            `[farDoorWrite] ${farRoomId}: another claim on ${req.farDoor} won the berth (${lost.ok ? '' : lost.reason})`,
+            `[farDoorWrite] ${farRoomId}: another claim on ${claim.farDoor} won the berth (${lost.ok ? '' : lost.reason})`,
           );
-          return lost;
+          return ofGate(lost, result);
         }
       }
     } finally {
@@ -508,6 +596,11 @@ export async function writeAndSettle(
     `⚓ Far dock write → ${farRoomId}: ${req.kind} ${result.ok ? result.detail : result.reason}`,
   );
   return result;
+}
+
+/** A write nobody acknowledged: it was made, and may still land. */
+function unconfirmed(written: FarDockResult): FarDockResult {
+  return ofGate({ ok: false, reason: 'unreachable', unconfirmed: true }, written);
 }
 
 /** Wait for roomStateReady on a doc that is not the active one. Until it

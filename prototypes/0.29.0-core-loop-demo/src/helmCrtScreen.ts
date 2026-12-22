@@ -35,7 +35,7 @@ import {
 export const HELM_CRT_APPS: readonly (CrtRailApp & { label: string; blurb: string })[] = [
   { id: 'flight', icon: 'flight', title: 'FLIGHT', label: 'FLIGHT', blurb: 'The helm: the ship, fuel and docking, flight plans, the route and station keeping.' },
   { id: 'controls', icon: 'stick', title: 'FLIGHT CONTROLS', label: 'STICK', blurb: 'The cockpit: what the craft is doing, and its main controls.' },
-  { id: 'docking', icon: 'docking', title: 'DOCKING', label: 'DOCKING', blurb: 'A station\u2019s gates, live: dock, undock, pick a gate and ask for one.' },
+  { id: 'docking', icon: 'docking', title: 'DOCKING', label: 'DOCKING', blurb: 'Docking, live: dock, undock and ask for a gate, or run your own station\u2019s gates.' },
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', blurb: 'Your SpacePhone on the big screen: LOAD INTO HELM from its PLANS.' },
   { id: 'maps', icon: 'maps', title: 'MAPS', label: 'MAPS', blurb: 'The solar system and the known galaxy.' },
   { id: 'settings', icon: 'settings', title: 'SETTINGS', label: 'SETTINGS', blurb: 'This flight computer\u2019s options.', rail: false },

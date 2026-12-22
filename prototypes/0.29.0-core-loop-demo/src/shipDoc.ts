@@ -918,6 +918,16 @@ export function flightArrived(rec: FlightRecord, now: number): boolean {
   return rec.etaAt !== undefined && now >= rec.etaAt;
 }
 
+/** Is the module this doc is the room of under way, by its own flight record?
+ *  Not once its flight is over by the clock (flightArrived), whoever has yet to
+ *  write so; and a room that keeps no flight is not going anywhere. */
+export function underWayIn(doc: Y.Doc, now: number = Date.now()): boolean {
+  const raw = doc.getMap('ship').get('flight');
+  if (!isFlightRecord(raw)) return false;
+  const rec = sanitizeFlightRecord(raw);
+  return rec.status !== 'docked' && !flightArrived(rec, now);
+}
+
 // ── Pairing / berth gate against flight state (pure — testable without a doc) ─
 //
 // PR #134 audit MAJOR: the DEPART-time flight gate on the outbound INITIATE

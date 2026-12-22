@@ -516,6 +516,23 @@ export function doorExistsIn(doc: Y.Doc, id: string): boolean {
   return id in LEGACY_ID_WALL;
 }
 
+/** Most keys of a room's door set one look at it walks, junk included: far
+ *  more than a module has doors (doorPolicy.ts bounds its port scan alike). */
+const MAX_SCANNED_DOORS = 1024;
+
+/** The doors ANY room's own layout holds, each with its place where the room
+ *  says it (doorPlaceIn). A room from before layouts holds none. Null when it
+ *  holds more than one look walks. */
+export function doorsIn(doc: Y.Doc): Array<{ doorId: string; wall?: DoorWall; lateral?: number }> | null {
+  const doors: Array<{ doorId: string; wall?: DoorWall; lateral?: number }> = [];
+  let scanned = 0;
+  for (const [id, rec] of doc.getMap('doorLayout').entries()) {
+    if (++scanned > MAX_SCANNED_DOORS) return null;
+    if (isDoorLayoutRecord(rec) && rec.id === id) doors.push({ doorId: id, ...doorPlaceIn(doc, id) });
+  }
+  return doors;
+}
+
 /** Publish one door's membership (add / move — slice 5+). Owner-only in practice. */
 export function writeDoorLayout(rec: DoorLayoutRecord): void {
   if (!docAlive()) return;

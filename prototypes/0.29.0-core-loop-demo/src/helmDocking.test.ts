@@ -15,6 +15,7 @@ import {
   ACT_WORDS,
   GATE_WORDS,
   answerSays,
+  askedWords,
   dockPhase,
   freeScopePort,
   gateAct,
@@ -232,9 +233,12 @@ describe('what the pilot can do with a gate', () => {
     for (const status of ['taken', 'reserved', 'closed', 'no-pass', 'here'] as const) expect(acts(status), status).toEqual([null, null, 'unpick']);
   });
 
-  it('is nothing without a way there, and an ask needs the room on the line', () => {
+  it('is nothing without a way there, and an ask needs the room on the line, or there to be called', () => {
     expect(gateAct({ status: 'free', live: false, berth: null }, 'dock', false)).toBeNull();
     for (const status of ['ask', 'asked', 'refused'] as const) expect(acts(status, false), status).toEqual([null, null, null]);
+    expect(gateAct({ status: 'ask', live: false, berth }, 'dock', false, true)).toBe('ask');
+    expect(gateAct({ status: 'ask', live: false, berth }, 'look', false, true)).toBeNull();
+    expect(gateAct({ status: 'closed', live: false, berth }, 'dock', false, true)).toBeNull();
     for (const status of Object.keys(GATE_WORDS) as GateStatus[]) expect(gateAct({ status, live: true, berth }, 'look', true)).toBeNull();
   });
 
@@ -287,6 +291,14 @@ describe('where the ship is with its docking', () => {
       '- THE TANKS ARE EMPTY', '- 2 GANGWAYS HOLD IT: TAKE THEM DOWN AT THE DOOR',
     ]);
     expect(lines({ docks: 0 })[2]).toBe('+ NOTHING HOLDS IT');
+  });
+
+  it('reads what came of an ask', () => {
+    const says = (['asked', 'cleared', 'shut', 'unheard'] as const).map((asked) => askedWords(asked, 'GATE 2'));
+    expect(new Set(says).size).toBe(4);
+    for (const w of says) expect(w).toMatch(/^[A-Z0-9][A-Z0-9 .,:]*GATE 2|^GATE 2/);
+    expect(says[0]).toBe('ASKED FOR GATE 2. ITS OWNER HAS A DAY TO ANSWER: YOU HEAR IT ABOARD.');
+    expect(says[1]).toBe('THE SHIP MAY DOCK AT GATE 2.');
   });
 
   it('hears the station\'s answer by gate and name', () => {

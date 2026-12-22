@@ -955,10 +955,12 @@ export interface RouteKeeper {
  * a room the atlas joins to it (station structure; berth doors excluded), or
  * a room one of the station's gates is in (the directory's berth list — a
  * gate change into a room this game's atlas has not joined up yet). Each
- * stop's set is worked out once per predicate: make one per read.
+ * stop's set is worked out once per predicate: make one per read. `atlasAt`
+ * gives the atlas to go by around a room, where not this game's own.
  */
 export function sameStationReader(
   stationOf: (stop: RouteStop) => Pick<StationDestination, 'berth' | 'berths'> | null = directoryStationFor,
+  atlasAt?: (roomId: string) => ReturnType<typeof readAtlas>,
 ): (stop: RouteStop, roomId: string) => boolean {
   const rooms = new Map<string, Set<string>>();
   let atlas: ReturnType<typeof readAtlas> | null = null;
@@ -968,8 +970,8 @@ export function sameStationReader(
     const key = `${stop.stationId}|${stop.berth.roomId}`;
     let set = rooms.get(key);
     if (!set) {
-      atlas ??= readAtlas();
-      set = new Set(atlasComponent(atlas, stop.berth.roomId));
+      const around = atlasAt ? atlasAt(stop.berth.roomId) : (atlas ??= readAtlas());
+      set = new Set(atlasComponent(around, stop.berth.roomId));
       let st: Pick<StationDestination, 'berth' | 'berths'> | null = null;
       try {
         st = stationOf(stop);
