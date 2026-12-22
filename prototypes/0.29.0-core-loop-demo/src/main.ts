@@ -151,7 +151,7 @@ import {
   voteTallyView,
   windowsView,
 } from "./treasuryView";
-import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, settleCupolaConflicts, setRoomDeedCheck } from "./editMode";
+import { roomEdit, setRoomEditPermission, setEditWorldProvider, canEditRoom, holdsRoomDeed, settleCupolaConflicts, settleRoomPanels, setRoomDeedCheck } from "./editMode";
 // 🚀 #30 SH2 + SH3: the ship's own doc (fuel truth + flight state machine).
 // Rebinds at the T0 seam alongside furniture / doors / games — see the
 // bindShipDoc call below for the rebind rationale. flightArrived + findDest
@@ -3722,6 +3722,23 @@ async function joinRoomAtEpoch(
     subscribeWindowLayout(queueCupolaSettle);
     subscribeDoorLayout(queueCupolaSettle);
     queueCupolaSettle(); // …and a clash already in the docs on join
+    // 🖥️ The room's control panel moves by itself when something comes to
+    // block it, and on the way into a room where it is blocked. A moment
+    // after the last change, so a room set lands whole; the room's owner
+    // first, and others who may edit only if it is still blocked then.
+    let panelSettle = 0;
+    const queuePanelSettle = (wait = holdsRoomDeed() ? 800 : 2500) => {
+      window.clearTimeout(panelSettle);
+      panelSettle = window.setTimeout(() => {
+        const said = yjsSync && !roomStateArrivedNow() ? null : settleRoomPanels();
+        if (said === null) queuePanelSettle(500);
+        else if (said) showHint(said, 5000);
+      }, wait);
+    };
+    subscribeFurniture(() => queuePanelSettle());
+    subscribeDoorLayout(() => queuePanelSettle());
+    subscribeFloorPlan(() => queuePanelSettle());
+    queuePanelSettle();
     // 🧱 #66 S1: door placements re-derive every anchor live (both tabs see
     // the door slide), refresh an open keypad's POSITION row, and re-dress
     // the exterior (a slid door carries its vestibule and dock port along).

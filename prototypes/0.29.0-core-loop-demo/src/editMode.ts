@@ -85,7 +85,6 @@ import { roomViewHeight } from './isoSurroundings';
 import { SEATS, rebuildSeats } from './seats';
 import { rebuildStands } from './stands';
 import { DEVICES, rebuildDevices } from './devices';
-import { DOORS } from './doors';
 import {
   snapDoorLateral, wallAndLateralFromPoint, poseFromWall,
   DOOR_OPENING_WIDTH, DOOR_OPENING_HEIGHT, DOOR_POST_WIDTH, MIN_DOOR_GAP,
@@ -106,6 +105,7 @@ import {
   writeWindowLayout, deleteWindowLayout, readAllWindowLayout, WINDOW_DEFAULT,
 } from './windowLayoutDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
+import { floorFrom, wallStops, type Floor } from './panelSpot';
 import { writeWallpaper, readAllWallpaper } from './wallpaperLayoutDoc';
 import {
   AIR_HOCKEY_THEMES,
@@ -126,7 +126,7 @@ import type { Player } from './player';
 import { OUTLINE_MAT } from './voxelCharacter';
 import { showHint } from './hud';
 import { isDeviceFocusActive } from './deviceFocus';
-import { writeFurnitureItem, deleteFurnitureItem } from './furnitureDoc';
+import { writeFurnitureItem, deleteFurnitureItem, readAllFurniture } from './furnitureDoc';
 import { boardKindOf, forgetBoard } from './boardDoc';
 import { forgetChalkboard, isChalkboardKind } from './chalkDoc';
 import { addToRoomInventory, activeRoomId } from './roomInventory';
@@ -203,12 +203,19 @@ export interface PlacementContext {
   /** Connectivity flood-fill origin — the local player's position. */
   floodFrom: { x: number; z: number };
   /**
-   * Front points that are CURRENTLY reachable and must stay so (seat fronts,
-   * ALL door fronts, device fronts — pre-filtered by the caller against the
-   * pre-move grid, excluding the moved item's own fronts, which are rebaked
-   * after commit anyway).
+   * Front points that are CURRENTLY reachable and must stay so (seat and
+   * device fronts, and door fronts where the caller guards those —
+   * pre-filtered by the caller against the pre-move grid, excluding the moved
+   * item's own fronts, which are rebaked after commit anyway).
    */
   requiredReachable: ReadonlyArray<{ x: number; z: number }>;
+  /**
+   * 🖥️ The room's control panel makes way: the piece may stand where it
+   * blocks the panel, as long as the walls have another place for it
+   * (settleRoomPanels hangs it there after the drop). Left out, the panel is
+   * guarded like any other device.
+   */
+  panelMakesWay?: boolean;
 }
 
 export type PlacementVerdict = { ok: true } | { ok: false; reason: string };
@@ -221,7 +228,7 @@ export type PlacementVerdict = { ok: true } | { ok: false; reason: string };
  *     wall, ±5 in the default room); wall mounts are exempt, because their
  *     origin sits on the wall plane and check 1b owns their rules
  *  1c. 🧱 a footprint stays out of every doorway's opening band and off every
- *     hung wall panel (wallFixturesVerdict)
+ *     hung wall panel that doesn't make way for it (wallFixturesVerdict)
  *  1b. 🖥️ wall-mounted panels (the room terminal): the panel must clear the
  *     doorways and windows on its wall and must not be hung inside another
  *     item — see wallMountVerdict
@@ -243,6 +250,8 @@ export type PlacementVerdict = { ok: true } | { ok: false; reason: string };
  *     it can be seen but never used — and that means losing edit mode itself,
  *     the one surface that could undo the move. Floor-standing devices are NOT
  *     gated here; the note at the check says why.
+ *  7. 🖥️ a control panel the piece blocks (ctx.panelMakesWay) must have
+ *     another place to go.
  *
  * The candidate box derives from the def footprint (footprintAabb), NOT a
  * per-item footprintOverride — a moved item sheds its legacy world-space
@@ -359,7 +368,7 @@ export function validatePlacement(
   //     alone — the mirror of validateDoorPlacement check 2 and
   //     wallMountVerdict rule 1, which only guard the DOOR and PANEL paths.
   if (box) {
-    const wallVerdict = wallFixturesVerdict(item, box);
+    const wallVerdict = wallFixturesVerdict(item, box, ctx.panelMakesWay);
     if (!wallVerdict.ok) return wallVerdict;
   }
 
@@ -467,6 +476,24 @@ export function validatePlacement(
     }
   }
 
+  // 7. 🖥️ A control panel that makes way needs somewhere to go. Told by the
+  //    width of a player's body, not by the cells above, which count a gap
+  //    nobody fits through. The panel in hand is held to the same.
+  if (ctx.panelMakesWay) {
+    const after = [...FURNITURE.filter((o) => o.id !== item.id), { ...item, pos, rot, footprintOverride: undefined }];
+    const floor = floorFrom(scratch, ctx.floodFrom);
+    for (const panel of floor ? after.filter((o) => isRoomTerminalKind(o.kind)) : []) {
+      if (panelIsClear(panel, after, floor!)) continue;
+      if (panel.id === item.id) return { ok: false, reason: 'nobody could walk up to it there' };
+      if (panelSpot(panel, after, floor!)) continue;
+      // One that is blocked already doesn't hold up the piece that clears it.
+      const now = floorFrom(OBSTACLES, ctx.floodFrom);
+      if (now && panelIsClear(panel, FURNITURE, now)) {
+        return { ok: false, reason: "the room's control panel would have nowhere to go" };
+      }
+    }
+  }
+
   return { ok: true };
 }
 
@@ -557,12 +584,14 @@ function nudgeToWalkable(p: { x: number; z: number }): { x: number; z: number } 
  *     this check existed. Same clearance, and the same reasoning, as the door
  *     editor's "must be REACHABLE" rule (validateDoorPlacement check 2b).
  *
- * Pure — it only reads the registry and the layout docs.
+ * Pure — it only reads the registry and the layout docs. `furniture`: what
+ * stands in the room, where that isn't the registry as it is.
  */
 function wallMountVerdict(
   item: FurnitureItem,
   pos: { x: number; z: number },
   rot: Rot,
+  furniture: readonly FurnitureItem[] = FURNITURE,
 ): PlacementVerdict {
   const panel = wallMountBox(item.kind, pos, rot);
   if (!panel) return { ok: true };
@@ -617,7 +646,7 @@ function wallMountVerdict(
   //     only way back into EDIT ROOM, and the terminal could be re-hung
   //     inside a rose curtain (Copilot review, PR #169). Decorative mounts
   //     are held to it too; it comes before their exemption.
-  const hung = wallMountHungOver(item.kind, pos, rot, FURNITURE, item.id);
+  const hung = wallMountHungOver(item.kind, pos, rot, furniture, item.id);
   if (hung) return { ok: false, reason: `${hung.id} hangs there already` };
 
   // 🌹 A DECORATIVE wall mount (no device — the climbing rose) hangs above
@@ -634,7 +663,7 @@ function wallMountVerdict(
   //        the screen, and a fallback somewhere off to the side would face the
   //        avatar at a wall, not at the device.
   const front = deviceFrontFor(item.kind, pos, rot, null, () => true);
-  for (const other of FURNITURE) {
+  for (const other of furniture) {
     if (other.id === item.id) continue;
     const ob = itemAabb(other);
     if (!ob) continue;
@@ -654,8 +683,9 @@ function wallMountVerdict(
  * rule 3 for it: it hangs above and behind what stands on the floor, so either
  * may come first. Needed since footprints may reach the wall (validatePlacement
  * check 1); before that the 1 m placement box kept every footprint out of both.
+ * `panelMakesWay`: the room's control panel moves aside for it.
  */
-function wallFixturesVerdict(item: FurnitureItem, box: Box): PlacementVerdict {
+function wallFixturesVerdict(item: FurnitureItem, box: Box, panelMakesWay = false): PlacementVerdict {
   for (const door of currentDoorOpenings()) {
     if (boxesOverlap(box, doorOpeningAabb(door.wall, door.lateral))) {
       return { ok: false, reason: `in the way of ${doorDisplayName(door.id)}` };
@@ -663,12 +693,128 @@ function wallFixturesVerdict(item: FurnitureItem, box: Box): PlacementVerdict {
   }
   for (const other of FURNITURE) {
     if (other.id === item.id || !isWallMounted(other.kind) || !FURNITURE_DEFS[other.kind].device) continue;
+    if (panelMakesWay && isRoomTerminalKind(other.kind)) continue;
     const panel = wallMountBox(other.kind, other.pos, other.rot);
     if (panel && boxesOverlap(box, panel)) {
       return { ok: false, reason: `in front of ${other.id} on the wall` };
     }
   }
   return { ok: true };
+}
+
+// ── 🖥️ The room's control panel makes way ────────────────────────────────────
+//
+// Dorkmo 2026-12-22: furniture may block a door, but the room's control panel
+// moves by itself when something blocks it. It is the way into EDIT ROOM, so a
+// room keeps one its players can walk up to.
+
+/** The room's control panels. A room has one; a doc may hold more. */
+const roomPanels = (): FurnitureItem[] => FURNITURE.filter((o) => isRoomTerminalKind(o.kind));
+
+/** Can a panel be used where it hangs? Nothing stands in it or hangs over it,
+ *  no doorway takes its stretch of wall, and a player can walk up to it
+ *  (panelSpot.floorFrom). */
+function panelIsClear(
+  panel: FurnitureItem,
+  furniture: readonly FurnitureItem[],
+  floor: Floor,
+): boolean {
+  const slab = wallMountBox(panel.kind, panel.pos, panel.rot);
+  const front = deviceFrontFor(panel.kind, panel.pos, panel.rot, null, () => true);
+  if (!slab || !front || !floor.has(front)) return false;
+  if (wallMountHungOver(panel.kind, panel.pos, panel.rot, furniture, panel.id)) return false;
+  const wall = wallOfMountRot(panel.rot);
+  if (currentDoorOpenings().some((d) => d.wall === wall && boxesOverlap(slab, doorOpeningAabb(d.wall, d.lateral)))) return false;
+  return !furniture.some((o) => {
+    const box = o.id === panel.id ? null : itemAabb(o);
+    return !!box && boxesOverlap(slab, box);
+  });
+}
+
+/** The place nearest to where a panel hangs that it can move to: one it could
+ *  be hung at by hand, that a player can walk up to. Null when the walls have
+ *  none. */
+function panelSpot(
+  panel: FurnitureItem,
+  furniture: readonly FurnitureItem[],
+  floor: Floor,
+): { x: number; z: number; rot: Rot } | null {
+  const cupolas = roomCupolas();
+  const far = (s: { x: number; z: number }) => Math.hypot(s.x - panel.pos.x, s.z - panel.pos.z);
+  return wallStops(panel.kind).sort((a, b) => far(a) - far(b)).find((s) => {
+    const front = deviceFrontFor(panel.kind, s, s.rot, null, () => true);
+    return !!front && floor.has(front)
+      && cupolas.every((cupola) => cupolaClearsItem(cupola, panel.kind, s, s.rot, null))
+      && wallMountVerdict(panel, s, s.rot, furniture).ok;
+  }) ?? null;
+}
+
+/** Where a player is on the floor: at the front of the seat they sit in, or
+ *  else where they stand. */
+function floorSpotOf(player: Player): { x: number; z: number } {
+  const seatedId = player.getSeatedSeatId();
+  const seat = seatedId ? SEATS.find((s) => s.id === seatedId) : undefined;
+  const { x, z } = seat?.front ?? player.getPosition();
+  return { x, z };
+}
+
+const WALL_NAMES: Record<DoorWall, string> = { 'y-': 'north', 'y+': 'south', 'x-': 'west', 'x+': 'east' };
+
+/** The room as it was when its panels were last looked at, the panels left
+ *  out. Two players who may both edit, each in a part of the room the other
+ *  can't get to, would otherwise go on moving the panel to their own side. */
+let panelsLookedAt = '';
+
+/**
+ * 🖥️ Hang the room's control panel elsewhere when something blocks it: a
+ * piece put in front of it, a room set, a door, another player's change. Run
+ * after a drop (commitCarry), after any change to the furniture, the doors or
+ * the shape of the room, and on the way in. Only a player who may edit the
+ * room moves it, to the nearest place they can walk up to.
+ *
+ * Returns what to tell the player ('' when there is nothing to tell), or null
+ * when it is too early to say: a piece is in hand, the player isn't in the
+ * room yet, or the room on screen isn't yet what its doc holds.
+ */
+export function settleRoomPanels(): string | null {
+  const world = worldProvider?.();
+  if (!world || !canEditRoom().ok || !roomPanels().length) return '';
+  const records = readAllFurniture();
+  // An unseeded room has no layout of its own to write to.
+  if (records.size === 0) return '';
+  const shown = FURNITURE.every((o) => {
+    const rec = records.get(o.id);
+    return !!rec && rec.kind === o.kind && rec.x === o.pos.x && rec.z === o.pos.z && rec.rot === o.rot;
+  });
+  if (roomEdit.getCarriedId() || !world.isPlayerActive() || !shown || records.size !== FURNITURE.length) return null;
+  const player = world.getPlayer();
+  if (player.getActiveDoorId()) return null; // on the way through a door
+  const floor = floorFrom(OBSTACLES, floorSpotOf(player));
+  if (!floor) return null;
+
+  const room = JSON.stringify([
+    activeRoomId(), roomHalfExtents(), readCupolaWalls(), currentDoorOpenings(),
+    FURNITURE.filter((o) => !isRoomTerminalKind(o.kind)).map((o) => [o.id, o.pos, o.rot]),
+  ]);
+  if (room === panelsLookedAt) return '';
+  panelsLookedAt = room;
+
+  let said = '';
+  for (const panel of roomPanels()) {
+    if (panelIsClear(panel, FURNITURE, floor)) continue;
+    const spot = panelSpot(panel, FURNITURE, floor);
+    if (!spot) {
+      said = "The room's control panel is blocked, and no wall has room for it. Move something out of its way.";
+      continue;
+    }
+    const wall = wallOfMountRot(spot.rot);
+    said = wall === wallOfMountRot(panel.rot)
+      ? "The room's control panel moved along the wall, out of the way."
+      : `The room's control panel moved to the ${WALL_NAMES[wall]} wall, out of the way.`;
+    world.rehang(panel, spot, spot.rot);
+    writeFurnitureItem(panel);
+  }
+  return said;
 }
 
 // ── Door placement validity (#28 S6b — the door editor's add/tint gate) ───────
@@ -1123,6 +1269,9 @@ class RoomEditController {
     /** Currently-reachable fronts that must survive the move (fixed for the
      *  whole carry — the pre-move grid can't change while we hold the item). */
     requiredReachable: Array<{ x: number; z: number }>;
+    /** 🚪 The doors the player could walk to at pickup, to name the ones the
+     *  item blocks once it is put down. */
+    openDoors: string[];
     /** Flood origin captured at pickup — the per-frame fallback when the
      *  player's live cell is transiently blocked (mid stand-up slide). */
     floodOrigin: { x: number; z: number };
@@ -2163,6 +2312,7 @@ class RoomEditController {
       candidateRot: item.rot,
       valid: true,
       requiredReachable: this.collectRequiredReachable(itemId, floodOrigin),
+      openDoors: world.doorsInReach(),
       floodOrigin,
     };
     this.setHovered(null);
@@ -2326,7 +2476,13 @@ class RoomEditController {
     }
     this.syncRemoveButton(); // #53: selection persists → button returns
     this.setCanvasCursor('');
-    showHint('Placed.', 1400);
+    const open = world.doorsInReach();
+    const shut = c.openDoors.filter((id) => !open.includes(id)).map(doorDisplayName);
+    const told = [
+      shut.length ? `It blocks the way to ${shut.join(' and ')}.` : '',
+      settleRoomPanels() ?? '',
+    ].filter(Boolean);
+    showHint(['Placed.', ...told].join(' '), told.length ? 5000 : 1400);
 
     // 🖱️ A context-menu MOVE auto-entered edit mode — leave it again now the
     // drop landed (a wall-computer entry keeps the session open as before).
@@ -3413,6 +3569,7 @@ class RoomEditController {
       ],
       floodFrom,
       requiredReachable: c.requiredReachable,
+      panelMakesWay: true,
     });
   }
 
@@ -3440,24 +3597,15 @@ class RoomEditController {
    * worst possible direction — see collectRequiredReachable.
    */
   private localFloodOrigin(player: Player): { x: number; z: number } {
-    const seatedId = player.getSeatedSeatId();
-    if (seatedId) {
-      const seat = SEATS.find((s) => s.id === seatedId);
-      if (seat) return nudgeToWalkable({ x: seat.front.x, z: seat.front.z });
-    }
-    const pos = player.getPosition();
-    return nudgeToWalkable({ x: pos.x, z: pos.z });
+    return nudgeToWalkable(floorSpotOf(player));
   }
 
   /**
    * Snapshot the front points that are currently reachable from the flood
    * origin — the set a valid drop must preserve (plan §E3): every seat
-   * front, every door front (ALL four — review F3: pairing is dynamic, so a
-   * mid-carry pairing can enable a door whose front was just sealed; door
-   * hardware is fixed, protecting the lot costs nothing), and every device
-   * front (a deliberate small extension over the plan's seats+doors list:
-   * sealing the wall computer would lock the owner out of edit mode
-   * itself). The MOVED item's
+   * front and every device front. Not the doors': furniture may block a door
+   * (Dorkmo, 2026-12-22), and the drop says so. Nor the room's control
+   * panel's, which makes way (validatePlacement check 7). The MOVED item's
    * own fronts are excluded — they are rebaked at its new position after
    * commit. Fixed for the whole carry: the pre-move grid cannot change while
    * the item is held (its original obstacle never leaves OBSTACLES).
@@ -3477,11 +3625,8 @@ class RoomEditController {
       if (seat.id.startsWith(`${itemId}:`)) continue;
       if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
     }
-    for (const door of DOORS) {
-      if (isReachable(door.front)) pts.push({ x: door.front.x, z: door.front.z });
-    }
     for (const device of DEVICES) {
-      if (device.id === itemId) continue;
+      if (device.id === itemId || device.kind === 'roomTerminal') continue;
       if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
     }
     return pts;

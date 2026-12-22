@@ -125,6 +125,7 @@ import {
   nearestStand,
   nearestWalkableCell,
 } from "./pathfinding";
+import { doorwayOf, insideBlockedDoor } from "./panelSpot";
 import { subscribeFurniture, readAllFurniture, layoutKeeps, layoutRemoved, layoutRemovedHere } from "./furnitureDoc";
 import {
   subscribeDoors,
@@ -180,6 +181,7 @@ import {
 import type { ConnectorSegment, VestibuleDoorId } from "./adapter";
 import {
   findDevice,
+  DEVICES,
   rebuildDevices,
   createRoomTerminalUI,
   createMapTableUI,
@@ -3727,6 +3729,17 @@ export class World {
     }
   }
 
+  /** 🖥️ Hang a panel elsewhere on the room's walls (settleRoomPanels). It is
+   *  no obstacle, so what is used from it is all that moves along. */
+  public rehang(item: FurnitureItem, pos: { x: number; z: number }, rot: Rot): void {
+    this.evictAndDefocusForItem(item.id);
+    item.pos = { x: pos.x, z: pos.z };
+    item.rot = rot;
+    this.placeFurniture(item);
+    rebuildDevices();
+    this.player.onObstaclesChanged(item.id);
+  }
+
   /** ⛓️🥣 A faucet dish stands in this room (main.ts polls its status then). */
   public hasFaucetDish(): boolean {
     return this.faucetDishes.size > 0;
@@ -5328,6 +5341,14 @@ export class World {
     return nearestStand(front.x, front.z, 1.6);
   }
 
+  /** 🚪 The doors the local player can walk up to from where they are. */
+  public doorsInReach(): string[] {
+    return DOORS.filter((door) => {
+      const stand = World.standBefore(door);
+      return !!stand && this.playerCanReach(stand.x, stand.z);
+    }).map((door) => door.id);
+  }
+
   /** 🔧 Nobody goes into a module that is being taken apart, and is told so.
    *  Asked again on the way there: robots can begin on it meanwhile. */
   private refuseEntry(doorId: string): boolean {
@@ -6267,11 +6288,40 @@ export class World {
     // 🚪🔒 Sealed in the airlock: the join may have opened this door behind
     // the seal (a pairing landing). Shut it, so the walk-in opens it in view.
     if (this.airlock) this.dockingSystem?.snapDoorShut(arrival.id);
+    const hooks = this._makeArrivalHooks(arrival, false, bounce ? arrival.id : undefined);
+    // 🚪 A door that furniture blocks still lets people in: they step into the
+    // doorway, which is kept clear, and are put down from there.
+    const blocked = !bounce && insideBlockedDoor(arrival, World.controlPanel()) !== null;
     this.player.enterFromDoor(
-      arrival,
-      this._makeArrivalHooks(arrival, false, bounce ? arrival.id : undefined),
+      blocked ? { ...arrival, front: doorwayOf(arrival) } : arrival,
+      blocked ? { ...hooks, requestClose: () => { hooks.requestClose(); this.putInside(arrival); } } : hooks,
       true,
       this.arrivalWalkIn(arrival.id) ?? undefined,
+    );
+  }
+
+  /** The room's control panel, the way into EDIT ROOM. */
+  private static controlPanel(): DeviceTarget | undefined {
+    return DEVICES.find((d) => d.kind === "roomTerminal");
+  }
+
+  /** 🚪 Put the player who came in by a blocked door in front of the room's
+   *  control panel, facing it (panelSpot.insideBlockedDoor). */
+  private putInside(door: DoorTarget): void {
+    const panel = World.controlPanel();
+    const spot = insideBlockedDoor(door, panel);
+    if (!spot) return;
+    this.player.beamTo(spot.x, spot.z);
+    if (panel) {
+      const { x, z } = panel.front;
+      this.player.faceToward(x + Math.sin(panel.faceAngle), z + Math.cos(panel.faceAngle));
+      this.onFirstPersonArrival?.(panel.faceAngle);
+    }
+    showHint(
+      panel
+        ? "That door is blocked by furniture, so you came in at the room's control panel."
+        : "That door is blocked by furniture, so you came in where there is room.",
+      5000,
     );
   }
 
