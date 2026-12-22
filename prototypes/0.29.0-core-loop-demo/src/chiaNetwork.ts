@@ -29,8 +29,6 @@ export interface ChiaNetwork {
   readonly ticker: 'TXCH' | 'XCH';
   /** The name the texts use: "testnet11", "Chia mainnet". */
   readonly name: string;
-  /** Where the Phone Book is written, as the texts say it. */
-  readonly chain: string;
   /** Its coins, as the texts say them. */
   readonly coins: string;
   /** A test network: its coins are free and worth nothing. */
@@ -43,7 +41,6 @@ export const TESTNET11: ChiaNetwork = Object.freeze({
   prefix: 'txch',
   ticker: 'TXCH',
   name: 'testnet11',
-  chain: 'the test chain',
   coins: 'testnet coins',
   test: true,
 });
@@ -54,7 +51,6 @@ export const MAINNET: ChiaNetwork = Object.freeze({
   prefix: 'xch',
   ticker: 'XCH',
   name: 'Chia mainnet',
-  chain: 'Chia mainnet',
   coins: 'mainnet coins',
   test: false,
 });

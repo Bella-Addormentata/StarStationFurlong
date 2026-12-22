@@ -174,8 +174,13 @@ impl Listed {
 ///     their own that the lobby dish pays for (burner keys), so the SSF
 ///     wallet pays for no listing and no knock, and a coin in it lists
 ///     nothing. A node from before this field never says it, and one from
-///     before stage 4 PR 12 could be started to leave it out; on a test
-///     network the page then takes the wallet to pay, as it did there.
+///     before stage 4 PR 12 could be started to leave it out;
+///   - `fee`: what the lobby dish pays the farmers for each of those writes,
+///     in mojos. A node older than Chia's rules of December 2026 names none,
+///     whatever it says of `dish`: it paid them nothing, and no block takes
+///     such a write any more, so on a test network the page then says that
+///     the node can write nothing. Left out by a build that reads no chain,
+///     which writes nothing either.
 ///
 /// It says what the switch says, never whether anything was written: the
 /// listing's own readout is `chia_presence`, and with no SSF wallet on no
@@ -190,14 +195,28 @@ pub struct ListingView {
     pub damaged: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dish: bool,
+    #[serde(default, skip_serializing_if = "no_fee")]
+    pub fee: u64,
 }
+
+fn no_fee(fee: &u64) -> bool {
+    *fee == 0
+}
+
+/// 💸 What the lobby dish pays the farmers for each write the switch allows,
+/// in mojos, on every network.
+#[cfg(feature = "chia-read")]
+const DISH_FEE: u64 = crate::chia_faucet::FEE_MOJOS;
+#[cfg(not(feature = "chia-read"))]
+const DISH_FEE: u64 = 0;
 
 /// The view of the file as it reads now (`saved`) on `net`, with whether
 /// the environment leaves the listing on (`findable`: `SSF_CHIA_FINDABLE`
-/// is not `0`). The lobby dish pays for what the switch allows, on every
-/// network, so every view says `dish`.
+/// is not `0`). The lobby dish pays for what the switch allows, the
+/// farmers' fee included, on every network, so every view says `dish` and
+/// names the fee.
 pub fn view_of(net: ChiaNet, saved: &Saved, findable: bool) -> ListingView {
-    ListingView { on: saved.on(net), chosen: saved.chosen(), held: !findable, damaged: matches!(saved, Saved::Damaged(_)), dish: true }
+    ListingView { on: saved.on(net), chosen: saved.chosen(), held: !findable, damaged: matches!(saved, Saved::Damaged(_)), dish: true, fee: DISH_FEE }
 }
 
 /// What the page asks of the route: the turn, and for which network and
@@ -497,6 +516,15 @@ mod tests {
         dir
     }
 
+    /// A view as the node sends it: with what the lobby dish pays, which a
+    /// build that reads no chain leaves out.
+    fn sent(mut view: serde_json::Value) -> serde_json::Value {
+        if DISH_FEE > 0 {
+            view["fee"] = DISH_FEE.into();
+        }
+        view
+    }
+
     #[test]
     fn the_switch_starts_off_where_coins_are_real_and_on_where_they_are_not() {
         // Stage 4 design §4.5 (6): off by default on mainnet; testnet11
@@ -563,23 +591,30 @@ mod tests {
     fn the_view_says_what_the_switch_says_on_each_network() {
         for net in ChiaNet::ALL {
             let test = net.is_test();
-            assert_eq!(view_of(net, &Saved::Unset, true), ListingView { on: test, chosen: false, held: false, damaged: false, dish: true }, "{net:?}");
-            assert_eq!(view_of(net, &Saved::On, true), ListingView { on: true, chosen: true, held: false, damaged: false, dish: true }, "{net:?}");
-            assert_eq!(view_of(net, &Saved::Off, true), ListingView { on: false, chosen: true, held: false, damaged: false, dish: true }, "{net:?}");
-            assert_eq!(view_of(net, &Saved::Damaged("x".into()), true), ListingView { on: false, chosen: false, held: false, damaged: true, dish: true }, "{net:?}");
+            assert_eq!(view_of(net, &Saved::Unset, true), ListingView { on: test, chosen: false, held: false, damaged: false, dish: true, fee: DISH_FEE }, "{net:?}");
+            assert_eq!(view_of(net, &Saved::On, true), ListingView { on: true, chosen: true, held: false, damaged: false, dish: true, fee: DISH_FEE }, "{net:?}");
+            assert_eq!(view_of(net, &Saved::Off, true), ListingView { on: false, chosen: true, held: false, damaged: false, dish: true, fee: DISH_FEE }, "{net:?}");
+            assert_eq!(view_of(net, &Saved::Damaged("x".into()), true), ListingView { on: false, chosen: false, held: false, damaged: true, dish: true, fee: DISH_FEE }, "{net:?}");
             // SSF_CHIA_FINDABLE=0 does not turn the switch: it is said beside it.
-            assert_eq!(view_of(net, &Saved::On, false), ListingView { on: true, chosen: true, held: true, damaged: false, dish: true }, "{net:?}");
+            assert_eq!(view_of(net, &Saved::On, false), ListingView { on: true, chosen: true, held: true, damaged: false, dish: true, fee: DISH_FEE }, "{net:?}");
         }
-        // `held` and `damaged` are sent only when true, `dish` in every view, and
-        // an answer without them (an older node's) reads back with each false.
-        assert_eq!(serde_json::to_value(view_of(ChiaNet::Mainnet, &Saved::Unset, true)).unwrap(), serde_json::json!({ "on": false, "chosen": false, "dish": true }));
+        // `held` and `damaged` are sent only when true, `dish` and the fee in
+        // every view, and an answer without them (an older node's) reads back
+        // with each false, and no fee.
+        assert_eq!(serde_json::to_value(view_of(ChiaNet::Mainnet, &Saved::Unset, true)).unwrap(), sent(serde_json::json!({ "on": false, "chosen": false, "dish": true })));
         assert_eq!(
             serde_json::to_value(view_of(ChiaNet::Mainnet, &Saved::Damaged("x".into()), false)).unwrap(),
-            serde_json::json!({ "on": false, "chosen": false, "held": true, "damaged": true, "dish": true })
+            sent(serde_json::json!({ "on": false, "chosen": false, "held": true, "damaged": true, "dish": true }))
         );
         assert_eq!(
             serde_json::from_value::<ListingView>(serde_json::json!({ "on": true, "chosen": true })).unwrap(),
-            ListingView { on: true, chosen: true, held: false, damaged: false, dish: false }
+            ListingView { on: true, chosen: true, held: false, damaged: false, dish: false, fee: 0 }
+        );
+        // One from before Chia's rules of December 2026 says `dish` and names
+        // no fee, and that is how the page tells it.
+        assert_eq!(
+            serde_json::from_value::<ListingView>(serde_json::json!({ "on": true, "chosen": true, "dish": true })).unwrap(),
+            ListingView { on: true, chosen: true, held: false, damaged: false, dish: true, fee: 0 }
         );
     }
 
@@ -598,6 +633,8 @@ mod tests {
                 let path = dir.join(format!("{}-{findable}-{LISTING_FILE}", net.id()));
                 let switch = ListMe::read(net, path, findable);
                 assert!(switch.view().dish, "{net:?}");
+                #[cfg(feature = "chia-read")]
+                assert_eq!(switch.view().fee, crate::chia_faucet::FaucetParams::lobby(net).fee, "{net:?}: what a claim from its lobby dish pays");
                 assert_eq!(serde_json::to_value(switch.view()).unwrap()["dish"], serde_json::json!(true), "{net:?}: and the flag is sent");
                 let on = switch.turn(true, 1, false);
                 assert_eq!(on.body["listing"]["dish"], serde_json::json!(true), "{net:?}: turned on");
@@ -699,7 +736,7 @@ mod tests {
             };
             let on = switch.turn_with(true, 2, false, late);
             assert_eq!(on.status, "200 OK", "{net:?}: {}", on.body);
-            assert_eq!(on.body, serde_json::json!({ "ok": true, "listing": { "on": true, "chosen": true, "dish": true } }));
+            assert_eq!(on.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": true, "chosen": true, "dish": true })) }));
             assert!(switch.on() && switch.listed().is_some(), "{net:?}: on now, as at the next start");
             assert!(ListMe::read(net, path.clone(), true).on(), "{net:?}: the next start reads on");
             let line = on.line.unwrap();
@@ -733,7 +770,7 @@ mod tests {
 
         let turned = main.turn(true, 100, false);
         assert_eq!(turned.status, "200 OK");
-        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": { "on": true, "chosen": true, "dish": true } }));
+        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": true, "chosen": true, "dish": true })) }));
         assert_eq!(turned.line.as_deref(), Some(turned_line(ChiaNet::Mainnet, true, false).as_str()));
         assert!(!turned.failed);
         assert!(main.on() && main.listed().is_some(), "on from this call");
@@ -743,7 +780,7 @@ mod tests {
         assert!(ListMe::read(ChiaNet::Mainnet, file(ChiaNet::Mainnet), true).on());
 
         let turned = test.turn(false, 200, false);
-        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": { "on": false, "chosen": true, "dish": true } }));
+        assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": false, "chosen": true, "dish": true })) }));
         assert_eq!(turned.line.as_deref(), Some(turned_line(ChiaNet::Testnet11, false, false).as_str()));
         assert!(!test.on() && test.listed().is_none(), "off from this call");
         assert!(!ListMe::read(ChiaNet::Testnet11, file(ChiaNet::Testnet11), true).on(), "and at the next start");
@@ -786,13 +823,13 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             let switch = ListMe::read(net, path.clone(), true);
             assert!(!switch.on(), "{net:?}: a folder there counts as off");
-            assert_eq!(switch.view(), ListingView { on: false, chosen: false, held: false, damaged: true, dish: true });
+            assert_eq!(switch.view(), ListingView { on: false, chosen: false, held: false, damaged: true, dish: true, fee: DISH_FEE });
             let on = switch.turn(true, 1, false);
             assert_eq!(on.status, "409 Conflict");
             assert!(on.body["error"].as_str().unwrap().starts_with("LIST ME was not turned on: its switch could not be saved ("), "{}", on.body);
             assert!(on.failed && on.line.as_deref().unwrap().contains("so it was not turned on"));
             assert!(!switch.on() && switch.listed().is_none(), "{net:?}: not on");
-            assert_eq!(on.body["listing"], serde_json::json!({ "on": false, "chosen": false, "damaged": true, "dish": true }));
+            assert_eq!(on.body["listing"], sent(serde_json::json!({ "on": false, "chosen": false, "damaged": true, "dish": true })));
         }
         // An off over a switch that is on, whose save fails: off for the run.
         for net in ChiaNet::ALL {
@@ -812,7 +849,7 @@ mod tests {
             assert!(error.starts_with("LIST ME is off until your station node stops, but its switch could not be saved ("), "{error}");
             assert!(error.ends_with("at the node's next start it reads off"), "{error}: a folder reads as off");
             assert!(!switch.on() && switch.listed().is_none(), "{net:?}: off from this call all the same");
-            assert_eq!(off.body["listing"], serde_json::json!({ "on": false, "chosen": true, "dish": true }));
+            assert_eq!(off.body["listing"], sent(serde_json::json!({ "on": false, "chosen": true, "dish": true })));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -863,7 +900,7 @@ mod tests {
             assert_eq!(switch.on(), net.is_test(), "{net:?}: the switch is the file's and the default's");
             assert!(switch.view().held);
             let turned = switch.turn(true, 1, false);
-            assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": { "on": true, "chosen": true, "held": true, "dish": true } }));
+            assert_eq!(turned.body, serde_json::json!({ "ok": true, "listing": sent(serde_json::json!({ "on": true, "chosen": true, "held": true, "dish": true })) }));
             assert_eq!(turned.line.as_deref(), Some(turned_line(net, true, true).as_str()));
             assert!(turned.line.unwrap().contains("SSF_CHIA_FINDABLE=0 in its environment still holds its listing off"));
             assert!(switch.listed().is_some(), "{net:?}: the knocks follow the switch");
