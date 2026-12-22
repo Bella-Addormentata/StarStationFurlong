@@ -14,9 +14,8 @@
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { doorDisplayName } from './doorLayoutDoc';
-import { MATERIALS, billOf, buildStatusText, busyWith, percentDone, stepName, type ModuleBuild } from './moduleBuild';
+import { MATERIALS, billOf, buildStatusText, busyWith, percentDone, readNews, stepName, type ModuleBuild } from './moduleBuild';
 import { readRoomBuilds, type RoomBuilds } from './moduleBuildDoc';
-import { readNews } from './moduleBuildNews';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 import { atlasComponent, readAtlas, type AtlasEntry } from './stationAtlas';
 

@@ -25,6 +25,7 @@
 import type { DisassemblyJob, DisassemblyJobRecord, DisassemblyWork } from './disassembly';
 import { jobFromWork, laborMsFor, workedMs } from './disassembly';
 import type { DoorPairing } from './doorsDoc';
+import type { BuildNews } from './moduleBuildNews';
 
 // ── Building materials ───────────────────────────────────────────────────────
 
@@ -352,6 +353,26 @@ export function workText(n: number, hours: number, toEnd: boolean): string {
   const robots = `${n} robot${n === 1 ? '' : 's'} at work`;
   const min = minutes(hours, n);
   return toEnd ? `${robots}, about ${min} min to go.` : `${robots}. The materials last about ${min} min more.`;
+}
+
+/** Where a build at another module is by `now`, going by the news of it from
+ *  `room`, and a line on it. */
+export function readNews(n: BuildNews, room: string, now: number): { progress: BuildProgress; percent: number; stalled: boolean; status: string } {
+  const total = n.steps.reduce((t, h) => t + h, 0);
+  const reach = Math.min(total, n.reach);
+  const hours = Math.min(reach, n.done + (n.crew * Math.max(0, now - n.asOf)) / laborMsFor(1));
+  const progress = progressAt(n.steps.map((h) => ({ hours: h })), hours);
+  const built = progress.step >= n.steps.length;
+  const working = n.crew > 0 && hours < reach - NEAR_HOURS;
+  return {
+    progress,
+    percent: built ? 100 : Math.min(99, Math.floor(progress.whole * 100)),
+    stalled: !built && !working,
+    status: built ? `Built. It is joined to its door when someone who may build there is in ${room}.`
+      : working ? workText(n.crew, reach - hours, reach >= total - NEAR_HOURS)
+        : hours >= reach - NEAR_HOURS ? `Out of materials in ${room}.`
+          : 'No robot is on it now.',
+  };
 }
 
 /** What a construction robot last said: the build, where it stood, and what

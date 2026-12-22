@@ -1651,6 +1651,11 @@ export class DoorDockingPortSystem {
               return;
             }
             const farRid = roomIdFromSeed(state.connectedRoomAddress);
+            // 🏗️ A module being built here has no door yet to connect to.
+            if ([...doorsBuilding().values()].some((b) => b.roomId === farRid)) {
+              alert("That module is still being built. It joins the door it is built at by itself once it is done.");
+              return;
+            }
             const currentRid =
               (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? "";
             const taken = farRid
@@ -2883,11 +2888,11 @@ export class DoorDockingPortSystem {
   }
 
   /**
-   * 🏗️ Join a finished module to its door (World, twice a second while a
-   * player who may build here stands in the room). The connection and the
-   * end of the build are written together, and every game in the room, this
-   * one too, draws the module from that record. False when it can't be yet;
-   * buildBlocker has why.
+   * 🏗️ Join a finished module to its door: tried once a second in every game
+   * in the room (main.ts tendBuilds), and done by the first whose player may
+   * build here. The connection and the end of the build are written together,
+   * and every game in the room, this one too, draws the module from that
+   * record. False when it can't be yet; buildBlocker has why.
    */
   public joinBuiltModule({ roomId, doorId, pairing, name }: ModuleBuildRecord): boolean {
     const record = readDoor(doorId);

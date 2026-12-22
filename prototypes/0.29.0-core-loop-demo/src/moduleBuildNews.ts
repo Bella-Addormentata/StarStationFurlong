@@ -2,16 +2,18 @@
  * 📡 What the rest of the station hears of a module being built
  * (moduleBuild.ts): a few numbers its room keeps in the station atlas, from
  * which the BUILD app on a computer desk anywhere on the station works out
- * how far it is by now. A crew works at a steady pace until the work or its
- * materials run out, so the numbers change only when the crew or the
- * materials do, and hold with nobody in the room.
+ * how far it is by now (moduleBuild.ts readNews). A crew works at a steady
+ * pace until the work or its materials run out, so the numbers change only
+ * when the crew or the materials do, and hold with nobody in the room.
  *
  * Pure: pinned by moduleBuildNews.test.ts. The numbers are peer-written, like
  * all of the atlas: cleanNews lets through what makes sense.
+ *
+ * Types are all it imports. The atlas loads it, and the rules of labor load
+ * the list of stations, which loads the atlas.
  */
 
-import { laborMsFor } from './disassembly';
-import { NEAR_HOURS, progressAt, workText, type BuildProgress, type ModuleBuild } from './moduleBuild';
+import type { ModuleBuild } from './moduleBuild';
 
 export interface BuildNews {
   /** The new module's room id. */
@@ -61,24 +63,4 @@ export function cleanNews(v: unknown): BuildNews[] {
     const { roomId, name, doorId, done, reach, crew, asOf } = n as BuildNews;
     return [{ roomId, name, doorId, steps: [...n.steps], done, reach, crew, asOf }];
   });
-}
-
-/** Where a build is by `now`, going by the news of it from `room`, and a line
- *  on it. */
-export function readNews(n: BuildNews, room: string, now: number): { progress: BuildProgress; percent: number; stalled: boolean; status: string } {
-  const total = n.steps.reduce((t, h) => t + h, 0);
-  const reach = Math.min(total, n.reach);
-  const hours = Math.min(reach, n.done + (n.crew * Math.max(0, now - n.asOf)) / laborMsFor(1));
-  const progress = progressAt(n.steps.map((h) => ({ hours: h })), hours);
-  const built = progress.step >= n.steps.length;
-  const working = n.crew > 0 && hours < reach - NEAR_HOURS;
-  return {
-    progress,
-    percent: built ? 100 : Math.min(99, Math.floor(progress.whole * 100)),
-    stalled: !built && !working,
-    status: built ? `Built. It is joined to its door when someone who may build there is in ${room}.`
-      : working ? workText(n.crew, reach - hours, reach >= total - NEAR_HOURS)
-        : hours >= reach - NEAR_HOURS ? `Out of materials in ${room}.`
-          : 'No robot is on it now.',
-  };
 }

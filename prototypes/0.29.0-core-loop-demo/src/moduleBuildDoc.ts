@@ -289,8 +289,8 @@ function tendIn(map: Y.Map<unknown>, now: number): void {
   }
 }
 
-/** Do the records say what tendIn would write? Run twice a second by every
- *  game in the room, so it must cost nothing while the robots simply work. */
+/** Do the records say what tendIn would write? Every game in the room asks
+ *  once a second, so it must cost nothing while the robots simply work. */
 function needsTending(map: Y.Map<unknown>, now: number): boolean {
   const doc = map.doc;
   if (!doc) return false;
@@ -314,7 +314,7 @@ function needsTending(map: Y.Map<unknown>, now: number): boolean {
   return false;
 }
 
-/** Keep the robots on the right build (World, twice a second). True when
+/** Keep the robots on the right build (main.ts, once a second). True when
  *  something was written. */
 export function tendModuleBuilds(now = Date.now()): boolean {
   const map = ensureMap();

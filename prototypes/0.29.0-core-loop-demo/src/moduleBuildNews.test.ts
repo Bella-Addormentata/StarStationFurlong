@@ -1,8 +1,8 @@
 /** 📡 What the rest of the station hears of a build, against the build itself. */
 import { describe, expect, it } from 'vitest';
 import type { DisassemblyWork } from './disassembly';
-import { moduleBill, noMaterials, readBuild, standardSteps, type Materials, type ModuleBuildRecord } from './moduleBuild';
-import { cleanNews, newsOf, readNews } from './moduleBuildNews';
+import { moduleBill, noMaterials, readBuild, readNews, standardSteps, type Materials, type ModuleBuildRecord } from './moduleBuild';
+import { cleanNews, newsOf } from './moduleBuildNews';
 
 const T0 = 1_766_000_000_000;
 const at = (min: number) => T0 + min * 60_000;
