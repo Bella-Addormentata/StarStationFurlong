@@ -99,7 +99,8 @@ export type RememberedBerth = Omit<BerthMemoryRecord, 'roomId'> & { address: str
 
 let berthSeedFor: (roomId: string) => string | undefined = () => undefined;
 
-/** main.ts points this at the passes THIS client holds (its local atlas and
+/** main.ts points this at the passes THIS client holds (its own home's
+ *  address, its local atlas, its ACCESS passes and the modules it built, and
  *  the build's own pass for the default station). */
 export function setBerthSeedResolver(fn: ((roomId: string) => string | undefined) | null): void {
   berthSeedFor = fn ?? (() => undefined);
@@ -693,10 +694,15 @@ export function restingPlace(
  * planets); once the last of them lets go, where its station was then, when
  * that takes no move history (its UNDOCK recorded it, or the station has not
  * moved since). For a docked ship only, one in open orbit by its record
- * included: docked by hand there, it goes where its dock takes it. Returns
- * whether it wrote.
+ * included: docked by hand there, it goes where its dock takes it. `stations`
+ * is the list a dock reads (planetSummary.hostStationsFor). Returns whether
+ * it wrote.
  */
-export function keepRestPlace(roomId: string = currentRoomId(), now: number = Date.now()): boolean {
+export function keepRestPlace(
+  roomId: string = currentRoomId(),
+  now: number = Date.now(),
+  stations: StationRecord[] = listStations(undefined, undefined, now),
+): boolean {
   const rec = readFlightRecord();
   if (!roomId || rec.status !== 'docked') return false;
   const rest = readRestPlace();
@@ -704,7 +710,6 @@ export function keepRestPlace(roomId: string = currentRoomId(), now: number = Da
   // one still holding the ship, or the last to let go.
   const doors = readAllDoorsIfComplete();
   if (!doors) return false;
-  const stations = listStations(undefined, undefined, now);
   const hostId = dockedStationFor(roomId, doors.values(), readAtlas(), stations);
   const host = hostId ? stations.find((s) => s.id === hostId) : undefined;
   if (host) {

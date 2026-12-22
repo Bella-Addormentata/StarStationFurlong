@@ -17,6 +17,7 @@ import {
   cleanShipSummary,
   cleanStationSummary,
   foldOwnStation,
+  hostStationsFor,
   installKnownPlacesResolver,
   installTrimResolver,
   learnedRecord,
@@ -38,19 +39,22 @@ import {
   systemStationNames,
   unbindPlanetSummaryForTest,
 } from './planetSummary';
-import type { PlanetSummaryContext, ShipStatusInput, StationSummary } from './planetSummary';
+import type { PlanetSummaryContext, ShipStatusInput, ShipSummary, StationSummary } from './planetSummary';
 import { routeStayOffList } from './pilotRoute';
 import type { RouteFlightPlaces } from './pilotRoute';
 import { readSharedTrim } from './stationKeeping';
 import type { OrbitTrim } from './stationKeeping';
 import {
-  DEFAULT_PLANET_ID, MAX_ORBIT_SLOTS, knownSlotsAround, listStations, readStationRecords, registerStation, setKnownPlacesResolver,
-  setStationMoveResolver,
+  DEFAULT_PLANET_ID, MAX_ORBIT_SLOTS, dockedStationFor, knownSlotsAround, listStations, readStationRecords, registerStation, setKnownPlacesResolver,
+  setStationMoveResolver, stationRoomCause,
 } from './stations';
 import type { StationMove, StationRecord } from './stations';
 import { freeSlotAround, installStationMoveResolver, rejectionOf, rememberMove, rememberedMoveFor } from './stationMove';
-import { directoryFromStationRecords, localStationId, setStationDirectory } from './stationDirectory';
-import { bindShipDoc, readFlightRecord, writeFlightRecord } from './shipDoc';
+import { adriftAt, directoryFromStationRecords, localStationId, setStationDirectory } from './stationDirectory';
+import { bindShipDoc, hasShipRecord, readFlightRecord, readRestPlace, writeFlightRecord } from './shipDoc';
+import { keepRestPlace } from './shipArrival';
+import { bindDoorsDoc, buildDoorPairing, readPhysicalDoors, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
+import { dockChain } from './adapter';
 
 // Each "install" is its own localStorage.
 let store = new Map<string, string>();
@@ -101,6 +105,7 @@ beforeEach(() => {
 afterEach(() => {
   unbindPlanetSummaryForTest();
   setStationTrimResolver(null);
+  vi.useRealTimers();
 });
 
 describe('guards', () => {
@@ -1119,6 +1124,311 @@ describe('sharing through the room doc', () => {
       currentStation: () => standIn, currentRoom: () => 'room-ship', notShipRoom: () => 'room-ship',
     }));
     expect(doc.getMap('stationSummaries').has('room-ship')).toBe(true);
+  });
+
+  it('says nothing of a one-room station until its room\'s state is here', () => {
+    // A visitor's first look at a ship is an empty room: no engine, tank,
+    // helm or dock, so by itself it looks like a station of one room.
+    const doc = new Y.Doc();
+    const place = { id: 'station:module-1', name: 'MODULE 1', planetId: SOV, orbitSlot: 3, welcomeRoomId: 'module-1', derived: true as const };
+    let here: StationRecord = place;
+    let known = false;
+    bindPlanetSummaryDoc(doc, install(null, {
+      currentStation: () => here, currentRoom: () => 'module-1', notShipRoom: () => 'module-1', roomKnown: () => known,
+    }));
+    expect(doc.getMap('stationSummaries').has('module-1')).toBe(false);
+    expect(listStations().some((s) => s.id === 'shared:module-1')).toBe(false);
+    // What is known of other places goes out all the same: the station a
+    // dock into the room holds it at, say.
+    registerStation(record());
+    here = record();
+    publishPlanetSummary();
+    expect([...doc.getMap('stationSummaries').keys()]).toEqual(['room-hab']);
+    here = place;
+    known = true;
+    publishPlanetSummary();
+    expect(doc.getMap('stationSummaries').has('module-1')).toBe(true);
+    expect(listStations().some((s) => s.id === 'shared:module-1')).toBe(true);
+  });
+
+  it('takes a ship by its own record for no station, whatever a game once said', () => {
+    const guess = summary({ welcomeRoomId: 'module-ship', name: 'SHIP', orbitSlot: 3 });
+    const status: ShipStatusInput = { roomId: 'module-ship', name: 'SHIP', planetId: SOV, status: 'docked' };
+    const doc = new Y.Doc();
+    doc.getMap('stationSummaries').set('module-ship', guess);
+    let rested = false;
+    const aboard = install(null, {
+      currentStation: () => listStations().find((s) => s.welcomeRoomId === 'module-ship') ?? null,
+      currentRoom: () => 'module-ship', shipRoom: () => (rested ? 'module-ship' : null),
+      ship: () => (stationRoomCause('module-ship', []) ? null : status),
+      notShipRoom: () => (stationRoomCause('module-ship', []) ? 'module-ship' : null),
+    });
+    bindPlanetSummaryDoc(doc, aboard);
+    // Taken for a station, it stands as one.
+    expect(stationRoomCause('module-ship', [])).toBe('lone-station');
+    // Its rest record says otherwise: the guess is not listed, and goes.
+    rested = true;
+    expect(stationRoomCause('module-ship', [])).toBeNull();
+    publishPlanetSummary();
+    expect(doc.getMap('stationSummaries').has('module-ship')).toBe(false);
+    expect(readStore().stations['module-ship']).toBeUndefined();
+    expect(readStationRecords()).toEqual([]);
+    expect(shipsAroundPlanet(SOV).map((s) => s.name)).toEqual(['SHIP']);
+    // It goes from every other room its news reaches, where a game that
+    // does not know better says it again.
+    unbindPlanetSummaryForTest();
+    const home = new Y.Doc();
+    home.getMap('stationSummaries').set('module-ship', guess);
+    bindPlanetSummaryDoc(home, install(null));
+    expect(home.getMap('stationSummaries').has('module-ship')).toBe(false);
+    const peer = new Y.Doc();
+    sync(home, peer);
+    peer.getMap('stationSummaries').set('module-ship', guess);
+    sync(peer, home);
+    expect(readStore().stations['module-ship']).toBeUndefined();
+    expect(readStationRecords()).toEqual([]);
+    // One somebody saved as a station is a station, aboard it too.
+    peer.getMap('stationSummaries').set('module-ship', { ...guess, ownerId: 'my-yard' });
+    sync(peer, home);
+    publishPlanetSummary();
+    expect(home.getMap('stationSummaries').get('module-ship')).toMatchObject({ ownerId: 'my-yard' });
+    unbindPlanetSummaryForTest();
+    bindPlanetSummaryDoc(doc, aboard);
+    expect(stationRoomCause('module-ship', [])).toBe('lone-station');
+  });
+
+  it('keeps a ship with a part off no station anywhere, until she is bolted into one', () => {
+    const status: ShipStatusInput = { roomId: 'module-ship', name: 'SHIP', planetId: SOV, status: 'docked' };
+    const doc = new Y.Doc();
+    let fitted = true;
+    let bolted = false;
+    const news = () => doc.getMap('shipSummaries').get('module-ship') as ShipSummary;
+    const aboard = install(null, {
+      currentRoom: () => 'module-ship', shipRoom: () => (bolted ? null : 'module-ship'),
+      ship: () => (fitted && !bolted ? status : null),
+      notShipRoom: () => (fitted && !bolted ? null : 'module-ship'),
+    });
+    bindPlanetSummaryDoc(doc, aboard);
+    expect(news()).toMatchObject({ rested: true });
+    /** Does an install that hears of her here still take her for a station,
+     *  on the word of a game that once did? */
+    const isStationElsewhere = (): boolean => {
+      const keep = store;
+      store = new Map();
+      unbindPlanetSummaryForTest();
+      const there = new Y.Doc();
+      sync(doc, there);
+      there.getMap('stationSummaries').set('module-ship', summary({ welcomeRoomId: 'module-ship', name: 'SHIP', orbitSlot: 3 }));
+      bindPlanetSummaryDoc(there, install(null));
+      const listed = listStations().some((s) => s.id === 'shared:module-ship');
+      unbindPlanetSummaryForTest();
+      store = keep;
+      bindPlanetSummaryDoc(doc, aboard);
+      return listed;
+    };
+    expect(isStationElsewhere()).toBe(false);
+    // Her engine comes off: she leaves the maps, and is a ship all the same.
+    fitted = false;
+    publishPlanetSummary();
+    expect(news()).toMatchObject({ rested: true, retired: true });
+    expect(shipsAroundPlanet(SOV)).toEqual([]);
+    expect(isStationElsewhere()).toBe(false);
+    // Said once an hour while somebody is aboard, so the word never goes
+    // stale (SHIP_STALE_MS) for the places they walk on to.
+    const said = news().updatedAt;
+    vi.useFakeTimers({ now: said + SHIP_HEARTBEAT_MS - 1, toFake: ['Date'] });
+    publishPlanetSummary();
+    expect(news().updatedAt).toBe(said);
+    vi.setSystemTime(said + SHIP_STALE_MS + 1);
+    publishPlanetSummary();
+    expect(news()).toMatchObject({ rested: true, retired: true, updatedAt: said + SHIP_STALE_MS + 1 });
+    expect(isStationElsewhere()).toBe(false);
+    // A gangway bolts her into a station: she may be its welcome room.
+    bolted = true;
+    publishPlanetSummary();
+    expect(news()).toMatchObject({ retired: true });
+    expect(news()).not.toHaveProperty('rested');
+    expect(isStationElsewhere()).toBe(true);
+  });
+
+  it('withdraws no ship from a room whose state is not here yet', () => {
+    // A visitor's first look at a ship is an empty room, with no engine.
+    const doc = new Y.Doc();
+    const entry = { roomId: 'module-ship', name: 'SHIP', planetId: SOV, status: 'docked', rested: true, updatedAt: Date.now() - 1000 };
+    doc.getMap('shipSummaries').set('module-ship', entry);
+    let known = false;
+    bindPlanetSummaryDoc(doc, install(null, {
+      currentRoom: () => 'module-ship', notShipRoom: () => 'module-ship', shipRoom: () => null, roomKnown: () => known,
+    }));
+    expect(doc.getMap('shipSummaries').get('module-ship')).toEqual(entry);
+    known = true;
+    publishPlanetSummary();
+    expect(doc.getMap('shipSummaries').get('module-ship')).toMatchObject({ retired: true });
+  });
+
+  it('keeps a ship\'s word that she is one, whoever passed her news on', () => {
+    // An older game drops the word it does not know, and hands on the rest
+    // under the same stamp.
+    const now = Date.now();
+    const older = { roomId: 'module-ship', name: 'SHIP', planetId: SOV, status: 'docked', updatedAt: now - 1000 };
+    for (const [first, second] of [[older, { ...older, rested: true }], [{ ...older, rested: true }, older]]) {
+      store = new Map();
+      unbindPlanetSummaryForTest();
+      const doc = new Y.Doc();
+      doc.getMap('shipSummaries').set('module-ship', first);
+      bindPlanetSummaryDoc(doc, install(null));
+      const peer = new Y.Doc();
+      sync(doc, peer);
+      peer.getMap('shipSummaries').set('module-ship', second);
+      sync(peer, doc);
+      expect(readStore().ships['module-ship']).toMatchObject({ rested: true });
+      expect(doc.getMap('shipSummaries').get('module-ship')).toMatchObject({ rested: true });
+    }
+  });
+
+  it('keeps a ship with a part off no station, and a home one whatever it carries', () => {
+    // An engine taken off a ship around Aris, cast off: its room is no ready
+    // ship, and its own stand-in sits on the default planet.
+    const doc = new Y.Doc();
+    const now = Date.now();
+    doc.getMap('stationSummaries').set('room-x', summary({ welcomeRoomId: 'room-x', name: 'ARIS DEPOT', planetId: ARIS, orbitSlot: 3, updatedAt: now - 1000 }));
+    doc.getMap('shipSummaries').set('module-ship', { roomId: 'module-ship', name: 'FERRY', planetId: ARIS, status: 'docked', updatedAt: now - 1000 });
+    let room = 'module-ship';
+    let part = true;
+    const context = install(null, {
+      currentStation: () => ({ id: `station:${room}`, name: 'ROOM', planetId: SOV, orbitSlot: 0, welcomeRoomId: room, derived: true as const }),
+      currentRoom: () => room, notShipRoom: () => (part ? null : room), shipRoom: () => room,
+    });
+    bindPlanetSummaryDoc(doc, context);
+    part = false;
+    publishPlanetSummary();
+    expect(doc.getMap('stationSummaries').has('module-ship')).toBe(false);
+    expect(listStations().find((s) => s.id === 'shared:room-x')?.planetId).toBe(ARIS);
+    // A player's home is their station, even one that ran a ferry route.
+    room = 'home-1';
+    publishPlanetSummary();
+    expect(doc.getMap('stationSummaries').has('home-1')).toBe(true);
+    expect(stationRoomCause('home-1', [])).toBe('lone-station');
+  });
+
+  it('gives a record nobody saved up to a dock only for a room added at a door', () => {
+    const doc = new Y.Doc();
+    const hours = 3600 * 1000;
+    const at = Date.now() - 48 * hours;
+    const heard = (welcomeRoomId: string, orbitSlot: number, updatedAt: number, over: Partial<StationSummary> = {}) =>
+      doc.getMap('stationSummaries').set(welcomeRoomId, summary({ welcomeRoomId, name: welcomeRoomId, orbitSlot, updatedAt, ...over }));
+    heard('home-1', 1, at + 9 * hours);
+    heard('module-early', 2, at - 9 * hours);
+    heard('module-ship', 3, at);
+    // The yard it was built at, first seen by a game whose clock ran fast.
+    heard('module-yard', 4, at + 2 * hours);
+    heard('module-late', 5, at + 9 * hours);
+    heard('module-saved', 6, at + 9 * hours, { ownerId: 'my-yard' });
+    bindPlanetSummaryDoc(doc, install(null));
+    const stations = (room: string, addedAtADoor: boolean) => hostStationsFor(room, addedAtADoor)
+      .filter((s) => !s.derived).map((s) => s.welcomeRoomId.replace(/^(home|module)-/, '')).filter((r) => r.length < 10).sort();
+    const all = ['1', 'early', 'late', 'saved', 'ship', 'yard'];
+    // Added at a door, it gives way to a home, to a station somebody saved,
+    // and to any not first heard of long after it.
+    expect(stations('module-ship', true)).toEqual(['1', 'early', 'saved', 'yard']);
+    // A station made by JUMP is one, whatever holds it.
+    expect(stations('module-ship', false)).toEqual(all);
+    // So is a home, and one somebody saved.
+    expect(stations('home-1', true)).toEqual(all);
+    expect(stations('module-saved', true)).toEqual(all);
+    expect(stations('module-new', true)).toEqual(all);
+    // A module built at one long after it takes nothing from it.
+    expect(stations('module-early', true)).toEqual(['1', 'saved']);
+  });
+
+  describe('at a dock, once a game took a module for a station', () => {
+    const at = Date.now() - 60_000;
+    const seed = (roomId: string) => `ssf://room#room=${roomId}`;
+    /** Walk into `roomId`: a room of its own, where these places are all
+     *  known as stations nobody saved, by when each was first heard of. */
+    const enter = (roomId: string, heard: Record<string, number>): Y.Doc => {
+      const doc = new Y.Doc();
+      Object.entries(heard).forEach(([room, updatedAt], i) => {
+        doc.getMap('stationSummaries').set(room, summary({ welcomeRoomId: room, name: room, orbitSlot: i + 1, updatedAt }));
+      });
+      store.set('ssf-station-atlas', JSON.stringify(Object.fromEntries(Object.keys(heard).map((room) => [
+        room, { roomId: room, name: room, doors: {}, lastSeen: at },
+      ]))));
+      unbindPlanetSummaryForTest();
+      bindShipDoc(doc);
+      bindDoorsDoc(doc);
+      bindPlanetSummaryDoc(doc, install(null, {
+        currentStation: () => listStations().find((s) => s.welcomeRoomId === roomId) ?? null,
+        currentRoom: () => roomId, shipRoom: () => (hasShipRecord() ? roomId : null),
+        ship: () => (stationRoomCause(roomId, []) ? null : { roomId, name: roomId, planetId: SOV, status: 'docked' }),
+      }));
+      writeFlightRecord({ status: 'docked', locationId: 'furlong-station' });
+      return doc;
+    };
+    const dock = (roomId: string) => writeDoorPairing('east', seed(roomId), buildDoorPairing(seed(roomId), {
+      segments: dockChain(), farDoor: 'west', farWall: 'x-', transient: true, dockedAt: at + 2,
+    }));
+
+    it.each([
+      ['first', at],
+      ['later, by a clock that runs fast', at + 5 * 60_000],
+    ])('frees the ship, but not the station it was built at, heard of %s', (_when, yardAt) => {
+      const heard = { 'module-yard': yardAt, 'module-ship': at + 1 };
+      // In the station, its own ship at the gate: still a station.
+      enter('module-yard', heard);
+      dock('module-ship');
+      expect(keepRestPlace('module-yard', at + 3, hostStationsFor('module-yard', false))).toBe(false);
+      expect(stationRoomCause('module-yard', readPhysicalDoors().values())).toBe('lone-station');
+      // Aboard the ship: the station list alone would never free her.
+      const doc = enter('module-ship', heard);
+      dock('module-yard');
+      expect(stationRoomCause('module-ship', readPhysicalDoors().values())).toBe('lone-station');
+      expect(keepRestPlace('module-ship', at + 3)).toBe(false);
+      expect(keepRestPlace('module-ship', at + 3, hostStationsFor('module-ship', true))).toBe(true);
+      expect(readRestPlace()).toMatchObject({ docks: ['east'] });
+      publishPlanetSummary();
+      expect(stationRoomCause('module-ship', readPhysicalDoors().values())).toBeNull();
+      expect(dockedStationFor('module-ship', readPhysicalDoors().values())).toBe('shared:module-yard');
+      expect([...doc.getMap('stationSummaries').keys()]).toEqual(['module-yard']);
+      // …and she stays a ship once cast off.
+      writeDoorTombstone('east', seed('module-yard'), { farDoor: 'west', undockedAt: at + 4 });
+      expect(keepRestPlace('module-ship', at + 5, hostStationsFor('module-ship', true))).toBe(true);
+      publishPlanetSummary();
+      expect(stationRoomCause('module-ship', readPhysicalDoors().values())).toBeNull();
+      expect([...doc.getMap('stationSummaries').keys()]).toEqual(['module-yard']);
+    });
+
+    it('leaves a station made by JUMP its record while it is docked to a home', () => {
+      // Fitted with an engine, tank and helm, and saved by nobody.
+      const doc = enter('module-depot', { 'home-1': at, 'module-depot': at + 1 });
+      dock('home-1');
+      expect(keepRestPlace('module-depot', at + 3, hostStationsFor('module-depot', false))).toBe(false);
+      expect(readRestPlace()).toBeNull();
+      publishPlanetSummary();
+      expect(stationRoomCause('module-depot', readPhysicalDoors().values())).toBe('lone-station');
+      expect([...doc.getMap('stationSummaries').keys()]).toEqual(['home-1', 'module-depot']);
+    });
+  });
+
+  it('knows a ship left in open orbit, where nothing says she rests', () => {
+    // She flew to a station that had gone, so she waits where it was, and an
+    // old word that her room is a station reaches her there.
+    const guess = summary({ welcomeRoomId: 'module-ship', name: 'SHIP', orbitSlot: 3 });
+    const doc = new Y.Doc();
+    bindShipDoc(doc);
+    bindDoorsDoc(doc);
+    writeFlightRecord({ status: 'docked', locationId: adriftAt(ARIS, 4) });
+    expect(readRestPlace()).toBeNull();
+    doc.getMap('stationSummaries').set('module-ship', guess);
+    bindPlanetSummaryDoc(doc, install(null, {
+      currentStation: () => listStations().find((s) => s.welcomeRoomId === 'module-ship') ?? null,
+      currentRoom: () => 'module-ship', shipRoom: () => (hasShipRecord() ? 'module-ship' : null),
+      ship: () => (stationRoomCause('module-ship', []) ? null : { roomId: 'module-ship', name: 'SHIP', planetId: ARIS, status: 'docked' }),
+      notShipRoom: () => (stationRoomCause('module-ship', []) ? 'module-ship' : null),
+    }));
+    expect(stationRoomCause('module-ship', [])).toBeNull();
+    expect(doc.getMap('stationSummaries').has('module-ship')).toBe(false);
+    expect(doc.getMap('shipSummaries').get('module-ship')).toMatchObject({ planetId: ARIS, rested: true });
   });
 
   it('tells its own views about what it just published', () => {
