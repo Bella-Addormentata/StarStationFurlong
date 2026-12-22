@@ -3303,7 +3303,7 @@ async function joinRoomAtEpoch(
   // door anchors from the fresh doc immediately (joiners see slid doors).
   bindFloorPlan(sync.doc, readAtlas()[boot.roomId]?.dims);
   world?.reconcileDoorPlacements();
-  world?.reconcileCupola(); // 🔭 a warm doc may already carry a cupola
+  world?.reconcileRoomShape();
 
   // 🚪↔🛰️ #28 S4: the door-LAYOUT map (WHICH doors the room has) rides the doc,
   // separate from the pairing map + floor-plan position. Binding re-notifies →
@@ -3647,7 +3647,8 @@ async function joinRoomAtEpoch(
         world?.refreshFpNeighbourShells();
       }
       world?.reconcileDoorPlacements();
-      world?.reconcileCupola(); // 🔭 a cupola end wall set / cleared
+      world?.reconcileRoomShape(); // 📐 resized, or 🔭 a cupola set / cleared
+      multiScaleZoom?.roomResized();
       roomEdit.onFloorPlanChanged(); // …and an open edit session's 🔭 label
       world?.dockingSystem?.refreshPolicyUI();
       world?.dockingSystem?.refreshProvisionGhost(); // its room shell shows the cupola

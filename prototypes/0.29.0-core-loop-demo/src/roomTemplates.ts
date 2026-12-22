@@ -731,7 +731,8 @@ export function templateItemsFor(t: RoomTemplate): FurnitureItem[] {
     // and its map table stands at the north one — and an un-migrated room
     // must not lose them to a fallback.
     const lanes = doorSetIsAuthoritative() ? doorLanes(half.halfX, half.halfZ) : [];
-    const kept = deckClearOfDoors(cloneItems(t.items), lanes).filter((i) => fitsRoom(i, half) && !inDoorLane(i, lanes));
+    const kept = deckClearOfDoors(outToTheWalls(cloneItems(t.items), half), lanes)
+      .filter((i) => fitsRoom(i, half) && !inDoorLane(i, lanes));
     if (kept.some((i) => i.kind === "wall-computer")) return kept;
     return [terminalFor(t, half, buildObstacleList(kept)), ...kept];
   }
@@ -750,6 +751,25 @@ export function templateItemsFor(t: RoomTemplate): FurnitureItem[] {
   return [terminalFor(t, half, buildObstacleList(items)), ...items];
 }
 
+/** A copy of a manifest's item, moved. */
+function movedBy(item: FurnitureItem, dx: number, dz: number): FurnitureItem {
+  const moved: FurnitureItem = { ...item, pos: { x: +(item.pos.x + dx).toFixed(2), z: +(item.pos.z + dz).toFixed(2) } };
+  const box = authoredFootprint(moved.id, moved.pos.x, moved.pos.z, moved.rot);
+  if (box) moved.footprintOverride = box;
+  else delete moved.footprintOverride;
+  return moved;
+}
+
+/** 📐 A fixed manifest is drawn for a 12 m room. In a larger one, what is
+ *  nearer a wall than this many metres off the middle goes out with that wall,
+ *  what is in a corner with both, and the rest stays round the middle. */
+const BY_A_WALL = 3.6;
+function outToTheWalls(items: FurnitureItem[], { halfX, halfZ }: { halfX: number; halfZ: number }): FurnitureItem[] {
+  if (halfX <= 6 && halfZ <= 6) return items;
+  const out = (at: number, half: number) => (Math.abs(at) > BY_A_WALL ? Math.sign(at) * Math.max(0, half - 6) : 0);
+  return items.map((i) => movedBy(i, out(i.pos.x, halfX), out(i.pos.z, halfZ)));
+}
+
 /**
  * 🏊 #80: a pool deck is drawn with its water running up to the west wall,
  * and a new module's one door is usually in that wall: the pool stood in the
@@ -761,14 +781,7 @@ export function templateItemsFor(t: RoomTemplate): FurnitureItem[] {
 function deckClearOfDoors(items: FurnitureItem[], lanes: readonly Box[]): FurnitureItem[] {
   const pool = items.find((i) => isPoolKind(i.kind));
   if (!pool || !inDoorLane(pool, lanes)) return items;
-  return items.map((i) => {
-    if (i.kind === "skylight" || i.kind === "sun-lamp") return i;
-    const moved: FurnitureItem = { ...i, pos: { x: i.pos.x + POOL_DECK_SLIDE, z: i.pos.z } };
-    const box = authoredFootprint(moved.id, moved.pos.x, moved.pos.z, moved.rot);
-    if (box) moved.footprintOverride = box;
-    else delete moved.footprintOverride;
-    return moved;
-  });
+  return items.map((i) => (i.kind === "skylight" || i.kind === "sun-lamp" ? i : movedBy(i, POOL_DECK_SLIDE, 0)));
 }
 
 /** Is this item inside the walls of a room with these half-extents? Its

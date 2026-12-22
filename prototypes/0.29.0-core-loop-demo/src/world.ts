@@ -110,6 +110,7 @@ import {
   bridgeDeckY,
   floorCutOutlines,
   isFloorCutKind,
+  isRoomSizedKind,
   rotXZ,
   type Rot,
 } from "./furniture";
@@ -508,8 +509,10 @@ export class World {
   /** 🚪 #159: what the live hull's door apertures were cut from (see
    *  hullDoorSignature) — lets a refresh skip an identical rebuild. */
   private octagonHullDoorSig = "";
-  /** 🔭 cupolaSignature() when reconcileCupola last re-cut the room. */
-  private cupolaSig = "";
+  /** 📐 shapeSignature() when reconcileRoomShape last followed the room, and
+   *  the size the platform stands at. */
+  private shapeSig = "";
+  private builtHalf: RoomHalf = { halfX: 6, halfZ: 6 };
   /** 🚪 #159: the apertures may be stale — the docking system said a frame
    *  moved or vanished, or a door began to open or finished closing
    *  (onDoorApertureChange). Settled once per frame in update(), so a join
@@ -701,6 +704,8 @@ export class World {
   private particleGeo: THREE.BufferGeometry | null = null;
   private particlePositions: Float32Array | null = null;
   private particleMat: THREE.PointsMaterial | null = null;
+  /** The cool light along the -x wall. */
+  private wallFill: THREE.PointLight | null = null;
   // ── 💦 One-shot splash bursts (pool water entry) ──────────────────────────
   private splashes: Array<{
     points: THREE.Points;
@@ -936,8 +941,7 @@ export class World {
     // + shell derive from these. Default 2×2 room ⇒ {6,6} ⇒ 12×12, reproducing
     // every legacy literal below bit-for-bit.
     const { halfX, halfZ } = roomHalfExtents();
-    const platformW = 2 * halfX,
-      platformD = 2 * halfZ;
+    this.builtHalf = { halfX, halfZ };
 
     // Floor - warm light oak herringbone wood (solid, minus any pool holes)
     const floorGeometry = this.makeFloorGeometry();
@@ -1012,9 +1016,6 @@ export class World {
       const tex = new THREE.CanvasTexture(cv);
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
-      // Scale the repeat with the plane so plank size stays constant in world
-      // space (3.5 over 12 m for the default room; bigger rooms tile more).
-      tex.repeat.set((3.5 * platformW) / 12, (3.5 * platformD) / 12);
       // Point (nearest-neighbour) sampling — preserves sharp pixel edges when
       // the low-res framebuffer is scaled up by the pixelation pass.
       tex.minFilter = THREE.NearestFilter;
@@ -1035,6 +1036,7 @@ export class World {
     this.platformFloor = new THREE.Mesh(floorGeometry, floorMaterial);
     this.platformFloor.rotation.x = -Math.PI / 2;
     this.platformGroup.add(this.platformFloor);
+    this.applyFloorLook();
 
     // 🛑📐 #80: pool-hole cutter — exposed for testing + a demo hole under
     // `?octagon=1&hole=1` (the floor is solid otherwise). The pool furniture /
@@ -1062,13 +1064,11 @@ export class World {
     // ── Click-navigation plane ────────────────────────────────────────────────
     // Invisible horizontal plane covering the walkable floor used as the
     // raycast hit target for point-and-click navigation.
-    const clickGeo = new THREE.PlaneGeometry(platformW, platformD);
-    clickGeo.rotateX(-Math.PI / 2);
     const clickMat = new THREE.MeshBasicMaterial({
       visible: false,
       side: THREE.DoubleSide,
     });
-    this.clickPlane = new THREE.Mesh(clickGeo, clickMat);
+    this.clickPlane = new THREE.Mesh(this.makeClickGeometry(), clickMat);
     this.clickPlane.position.y = 0.005; // just above the floor
     this.clickPlane.userData = { isTile: true };
     this.platformGroup.add(this.clickPlane);
@@ -1883,37 +1883,87 @@ export class World {
     this.addOctagonHull();
   }
 
-  /** 🔭 What the cupola rendering depends on: the stored walls and the room
-   *  size it is resolved against. */
-  private cupolaSignature(): string {
+  /** 📐 The room's shape: its size, and the walls that are cupolas. */
+  private shapeSignature(): string {
     return JSON.stringify([roomHalfExtents(), readCupolaWalls()]);
   }
 
   /**
-   * 🔭 Follow the floorPlan `cupola` setting: a change (the owner set or
-   * cleared it, here or on another client) re-cuts the hull, the floor's
-   * corners and the walkable grid. Called on every floorPlan change, so it
-   * bails when the cupola signature is unchanged.
+   * 📐 Follow the room's shape: this module was made longer or shorter, a
+   * module of another size was walked into, or the owner set or cleared a
+   * 🔭 cupola (here or on another client). Called on every floorPlan change,
+   * so it bails when the shape is unchanged.
    */
-  public reconcileCupola(): void {
-    const sig = this.cupolaSignature();
-    if (sig === this.cupolaSig) return;
-    this.cupolaSig = sig;
-    rebakeWalkableGrid();
-    this.player.onWalkShapeChanged(); // out of a glass corner; replan the walk
-    if (this.platformFloor) {
-      const old = this.platformFloor.geometry;
-      this.platformFloor.geometry = this.makeFloorGeometry();
-      old.dispose();
+  public reconcileRoomShape(): void {
+    const sig = this.shapeSignature();
+    if (sig === this.shapeSig) return;
+    this.shapeSig = sig;
+    const { halfX, halfZ } = roomHalfExtents();
+    const resized = halfX !== this.builtHalf.halfX || halfZ !== this.builtHalf.halfZ;
+    this.builtHalf = { halfX, halfZ };
+    if (resized) {
+      // Water is cut to the room, and the way up to a seat or a device is
+      // measured on its floor.
+      for (const item of FURNITURE) {
+        if (!isRoomSizedKind(item.kind) || !this.removeFurnitureVisuals(item.id)) continue;
+        this.registerFurnitureGroup(item, /* reveal */ true);
+      }
+      this.rebakeRoom();
+    } else {
+      rebakeWalkableGrid();
     }
-    this.applyFloorLook(); // 🖼️ a floor covering tiles per metre: re-size it
-    // 🔭 …and the edit grid's lines, trimmed to the new floor.
-    if (this.platformGrid) {
-      const old = this.platformGrid.geometry;
-      this.platformGrid.geometry = this.makeGridGeometry();
-      old.dispose();
-    }
+    this.player.onWalkShapeChanged(); // back onto the floor; replan the walk
+    const refit = (mesh: THREE.Mesh | THREE.LineSegments | null, geo: () => THREE.BufferGeometry) => {
+      if (!mesh) return;
+      mesh.geometry.dispose();
+      mesh.geometry = geo();
+    };
+    refit(this.platformFloor, () => this.makeFloorGeometry());
+    this.applyFloorLook(); // 🖼️ a floor's covering tiles per metre
+    refit(this.platformGrid, () => this.makeGridGeometry());
     if (OCTAGON_HULL && this.octagonHull) this.addOctagonHull();
+    if (!resized) return;
+    refit(this.clickPlane, () => this.makeClickGeometry());
+    if (!OCTAGON_HULL && this.capsuleRoof) this.refitBoxShell();
+    this.refreshOutdoorFloor(); // 🏊 the hole its water needs
+    if (this.wallFill) this.wallFill.position.x = 0.5 - halfX;
+    this.scatterMotes();
+    if (this.furnitureGroups.size > 0) this.reconcileRobots(this.computeRobotPatrol());
+    if (roomEdit.isEditModeActive()) {
+      roomEdit.forceExit();
+      roomEdit.enter(this);
+    }
+  }
+
+  /** What is worked out from the furniture and the floor it stands on, in the
+   *  order each step needs the one before it. */
+  private rebakeRoom(): void {
+    rebuildObstacles();
+    rebakeWalkableGrid();
+    rebuildSeats();
+    rebuildStands();
+    rebuildDevices();
+    this.rebuildSkylightMeshList(); // 🪟 skylight panels follow the roof cutaway
+  }
+
+  /** The flat-box shell of `?octagon=0`, for a room of another size. */
+  private refitBoxShell(): void {
+    const shell = [...this.sideWalls, this.northWall, ...this.platformElements, this.capsuleRoof, ...this.capsuleOuterWalls];
+    for (const o of shell) {
+      if (!o) continue;
+      this.platformGroup.remove(o);
+      this.disposeObject3D(o);
+    }
+    this.sideWalls.length = this.platformElements.length = this.capsuleOuterWalls.length = 0;
+    this.addSideWalls();
+    this.addCapsuleOuterStructure();
+    this.revealShell(1);
+  }
+
+  /** The invisible floor that walk clicks land on. */
+  private makeClickGeometry(): THREE.BufferGeometry {
+    const { halfX, halfZ } = roomHalfExtents();
+    return new THREE.PlaneGeometry(2 * halfX, 2 * halfZ).rotateX(-Math.PI / 2);
   }
 
   /**
@@ -3145,7 +3195,7 @@ export class World {
    * wallpaper surface, issue 326) when there is one, else the floor the room's
    * theme gives it (themeFloor). Re-run when the theme changes
    * (applyRoomVisuals), when the coverings change (reconcileWallpaper) and when
-   * the room is resized (reconcileCupola), since a covering tiles per metre.
+   * the room is resized (reconcileRoomShape), since every floor tiles per metre.
    * Only the look changes: the floor's opacity (the morph fade) is left alone.
    */
   private applyFloorLook(): void {
@@ -3177,6 +3227,11 @@ export class World {
     } else {
       // Restore original lobby wood herringbone.
       [map, roughness, metalness] = [this.woodTex, 0.78, 0.0];
+    }
+    // A plank or a tile is as large in every room: so many repeats over 12 m.
+    if (!covering) {
+      const per12m = this.themeFloor === "carpet" ? 2.5 : 3.5;
+      map?.repeat.set((per12m * halfX) / 6, (per12m * halfZ) / 6);
     }
     mat.map = map;
     // No tint: every texture here carries its own palette (a covering's spec
@@ -3225,7 +3280,6 @@ export class World {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(2.5, 2.5);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -3366,7 +3420,6 @@ export class World {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3.5, 3.5);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -3414,7 +3467,6 @@ export class World {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3.5, 3.5); // same repeat as the wood texture
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -3569,12 +3621,7 @@ export class World {
 
     // Same order commitCarry/commitSpawn use: seats AND devices bake world-space
     // fronts/poses off the fresh walkable grid, then replan in-flight nav.
-    rebuildObstacles();
-    rebakeWalkableGrid();
-    rebuildSeats();
-    rebuildStands();
-    rebuildDevices();
-    this.rebuildSkylightMeshList(); // 🪟 skylight panels follow the roof cutaway
+    this.rebakeRoom();
     // 🤖 #77C: a placed/removed/moved charging-dock spawns/disposes/repositions
     // its robot. The patrol ROUTE is recomputed from the CURRENT furniture too,
     // so adding/removing a pool re-routes the robots without a re-entry (a pool
@@ -3935,16 +3982,15 @@ export class World {
     // octagon hull it floated free of any wall — a stray blue bar up in the
     // roof. Only its soft fill light remains, so the west side keeps its cool
     // wash with no visible fixture.
-    addLight(new THREE.PointLight(0x1155bb, 0, 14), -5.5, 3.8, 0, 0.55);
+    this.wallFill = new THREE.PointLight(0x1155bb, 0, 14);
+    addLight(this.wallFill, 0.5 - roomHalfExtents().halfX, 3.8, 0, 0.55);
 
     // ── FLOATING DUST MOTES ───────────────────────────────────────────────────
     const COUNT = 220;
     this.particlePositions = new Float32Array(COUNT * 3);
+    this.scatterMotes();
     const pCols = new Float32Array(COUNT * 3);
     for (let i = 0; i < COUNT; i++) {
-      this.particlePositions[i * 3] = (Math.random() - 0.5) * 10.5;
-      this.particlePositions[i * 3 + 1] = Math.random() * 3.8 + 0.1;
-      this.particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 10.5;
       const rc = Math.random();
       if (rc < 0.38) {
         pCols[i * 3] = 0.92;
@@ -3987,6 +4033,21 @@ export class World {
     );
 
     console.log("✅ Atmosphere effects built");
+  }
+
+  /** Dust mote `i` somewhere over the floor, `y` above it. */
+  private placeMote(i: number, y: number): void {
+    const { halfX, halfZ } = roomHalfExtents();
+    this.particlePositions!.set(
+      [(Math.random() - 0.5) * (2 * halfX - 1.5), y, (Math.random() - 0.5) * (2 * halfZ - 1.5)],
+      i * 3,
+    );
+  }
+
+  /** The dust motes, all over the room. */
+  private scatterMotes(): void {
+    if (!this.particlePositions) return;
+    for (let i = 0; i < this.particlePositions.length / 3; i++) this.placeMote(i, Math.random() * 3.8 + 0.1);
   }
 
   // ── 💦 Splash bursts — one-shot water-entry particles (Lido pool) ──────────
@@ -4068,6 +4129,17 @@ export class World {
   /**
    * Start morphing from planet to platform
    */
+  /** Fade in the flat-box walls and their coping, `t` of the way. */
+  private revealShell(t: number): void {
+    for (const element of this.platformElements) {
+      if (element instanceof THREE.Mesh) (element.material as THREE.MeshStandardMaterial).opacity = t * 0.6;
+    }
+    // Semi-transparent, for a glass feel.
+    for (const wall of [...this.sideWalls, this.northWall]) {
+      if (wall) (wall.material as THREE.MeshStandardMaterial).opacity = t * 0.35;
+    }
+  }
+
   public startMorph() {
     if (this.isMorphing) return;
     // Morph restart: instantly tear down any live device focus (ortho camera
@@ -4158,28 +4230,7 @@ export class World {
     // longer auto-shows during the morph; setEditMode() owns its visibility.
     // (It sat under the near-opaque wooden floor anyway.)
 
-    // Fade in all platform elements
-    this.platformElements.forEach((element) => {
-      if (element instanceof THREE.Mesh && element.material) {
-        const material = element.material as
-          | THREE.MeshStandardMaterial
-          | THREE.MeshBasicMaterial;
-        if ("opacity" in material) {
-          material.opacity = eased * 0.6;
-        }
-      } else if (element instanceof THREE.PointLight) {
-        element.intensity = eased * 0.5;
-      }
-    });
-
-    // Fade in side walls — semi-transparent glass feel
-    this.sideWalls.forEach((wall) => {
-      (wall.material as THREE.MeshStandardMaterial).opacity = eased * 0.35;
-    });
-    if (this.northWall) {
-      (this.northWall.material as THREE.MeshStandardMaterial).opacity =
-        eased * 0.35;
-    }
+    this.revealShell(eased);
 
     // Fade in furniture to its design opacity — materials declaring a
     // userData.baseOpacity (the map table's translucent holo disc/ring, M4)
@@ -4642,11 +4693,7 @@ export class World {
       const n = this.particlePositions.length / 3;
       for (let i = 0; i < n; i++) {
         this.particlePositions[i * 3 + 1] += deltaTime * 0.09;
-        if (this.particlePositions[i * 3 + 1] > 4.0) {
-          this.particlePositions[i * 3 + 1] = 0.05;
-          this.particlePositions[i * 3] = (Math.random() - 0.5) * 10.5;
-          this.particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 10.5;
-        }
+        if (this.particlePositions[i * 3 + 1] > 4.0) this.placeMote(i, 0.05);
       }
       (
         this.particleGeo.attributes.position as THREE.BufferAttribute
@@ -5842,6 +5889,13 @@ export class World {
         this.pairedVestibules.set(door.id, vestibule);
       }
 
+      // 📐 The wall it hangs on moves with the room's size.
+      const pose = physicalDoorPoseOrNull(door.id);
+      if (pose && activeDoorId !== door.id && this.transitVestibuleDoorId !== door.id) {
+        vestibule.position.set(pose.x, 0, pose.z);
+        vestibule.rotation.y = pose.outwardYaw;
+      }
+
       // 🛰️ Exterior view: chains STAY visible at level 3 (they are the station's
       // connective tissue from outside); levels 4+ (schematics) still hide them.
       vestibule.visible = zoomLevel < 4 && !this.isMorphing;
@@ -6302,15 +6356,26 @@ export class World {
     const hasPool = FURNITURE.some(
       (i) => isPoolKind(i.kind),
     );
-    if (hasPool) return POOL_PATROL;
     // 🎰 A room is a casino because it HOLDS casino tables — the content-driven
     // rule the whole PR asserts. Theme is visual only, so it must not pick the
     // route; the placed roulette/craps table does.
     const hasCasinoTable = FURNITURE.some(
       (i) => i.kind === "roulette-table" || i.kind === "craps-table",
     );
-    return hasCasinoTable ? CASINO_PATROL : LOBBY_PATROL;
+    return this.patrolFor(hasPool ? POOL_PATROL : hasCasinoTable ? CASINO_PATROL : LOBBY_PATROL);
   }
+
+  /** 📐 `route`, drawn for a 12 m room, over this room's floor. The same list
+   *  each time, so that reconcileRobots knows an unchanged route. */
+  private patrolFor(route: Array<[number, number]>): Array<[number, number]> {
+    const { halfX, halfZ } = roomHalfExtents();
+    const fitted = this.fittedPatrol;
+    if (fitted?.route === route && fitted.halfX === halfX && fitted.halfZ === halfZ) return fitted.over;
+    const over = route.map(([x, z]): [number, number] => [(x * halfX) / 6, (z * halfZ) / 6]);
+    this.fittedPatrol = { route, halfX, halfZ, over };
+    return over;
+  }
+  private fittedPatrol: (RoomHalf & Record<"route" | "over", Array<[number, number]>>) | null = null;
 
   private reconcileRobots(waiterPatrol: Array<[number, number]> | null): void {
     if (this.robotsPatrol !== waiterPatrol) {

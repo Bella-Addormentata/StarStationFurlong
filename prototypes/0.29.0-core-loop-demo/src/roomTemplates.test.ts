@@ -366,6 +366,48 @@ describe('a fixed manifest in a small room', () => {
   });
 });
 
+describe('a fixed manifest in a larger room', () => {
+  const lobby = ROOM_TEMPLATES.find((t) => t.id === 'lobby-1')!;
+  const at = (items: FurnitureItem[], id: string) => items.find((i) => i.id === id)!.pos;
+
+  it('puts what stands at a wall against the real one, keeps the middle, and loses nothing', () => {
+    writeRoomDims(2, 5); // 12 m wide, 30 m long: the ends are 9 m further out
+    const items = templateItemsFor(lobby);
+    expect(items.map((i) => i.id)).toEqual(lobby.items.map((i) => i.id));
+    expect(at(items, 'sofa-back')).toEqual({ x: 0, z: -1.5 });
+    expect(at(items, 'map-table')).toEqual({ x: 0, z: -14.3 });
+    expect(at(items, 'bunk-bed')).toEqual({ x: 4.9, z: -2.9 }); // at a side wall, which stands where it did
+    expect(at(items, 'clone-vat')).toEqual({ x: -5, z: -14 });
+    expect(at(items, 'wall-computer')).toEqual({ x: 1.8, z: 14.97 });
+  });
+
+  it('spreads into both directions of a 30 m square, with no piece standing in another', () => {
+    writeRoomDims(5, 5);
+    const items = templateItemsFor(lobby);
+    expect(at(items, 'clone-vat')).toEqual({ x: -14, z: -14 });
+    expect(at(items, 'bar-corner').x).toBeCloseTo(14.24, 6);
+    // Boxes that touched as drawn may touch still; none runs into a new one.
+    const clashes = (list: readonly FurnitureItem[]) =>
+      list.flatMap((a, i) => list.slice(i + 1).filter((b) => {
+        const [p, q] = [itemOccupancyBox(a), itemOccupancyBox(b)];
+        return p && q && overlaps(p, q);
+      }).map((b) => `${a.id} ${b.id}`));
+    const drawn = new Set(clashes(lobby.items));
+    expect(clashes(items).filter((c) => !drawn.has(c))).toEqual([]);
+  });
+
+  it('fits a long narrow room by both rules at once', () => {
+    writeRoomDims(1, 5);
+    const items = templateItemsFor(lobby);
+    for (const i of items) {
+      expect(Math.abs(i.pos.x)).toBeLessThanOrEqual(3);
+      expect(Math.abs(i.pos.z)).toBeLessThanOrEqual(15);
+    }
+    expect(at(items, 'map-table')).toEqual({ x: 0, z: -14.3 });
+    expect(items.some((i) => i.id === 'clone-vat')).toBe(false); // drawn past this room's side wall
+  });
+});
+
 describe('the dancer', () => {
   it('comes with the set: PLACE and + ADD each land a dock configured to dance', () => {
     expect(kinds(layout())).toContain('charging-dock');

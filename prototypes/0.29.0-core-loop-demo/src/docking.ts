@@ -148,7 +148,7 @@ import {
 // 🏗️ A new module is built at a door step by step, by the room's robots.
 import { CANCEL_WORDS, busyWith, jobIdOf, type DoorBuild } from "./moduleBuild";
 import { acrossOf, buildSteps, lengthOf, newModuleDims } from "./moduleSize";
-import { poseFootprint } from "./isoSurroundings";
+import { poseFootprint, roomViewHeight } from "./isoSurroundings";
 import { keepMint, keptMint } from "./mintedModules";
 import {
   buildSettled,
@@ -548,7 +548,7 @@ export class DoorDockingPortSystem {
    *  live camera slot, and a restore that re-read the slot would strand the
    *  ortho camera wide (and a later apply would compound the factor). */
   /** How far it pulls back, times the room view's own zoom (framePlacement). */
-  private placementZoom = 0.45;
+  private placementZoom = 1;
   private savedFraming: {
     camera: THREE.OrthographicCamera;
     zoom: number;
@@ -577,12 +577,12 @@ export class DoorDockingPortSystem {
       this.applyPlacementFraming();
   }
 
-  /** 🔭 Pull the room view back on a module standing at `at`: a notch wider
-   *  than hull-edit's 0.52 for the standard one, whose far corner stands 22 m
-   *  out and was clipped by that, and further for a larger one. */
+  /** 🔭 Pull the room view back on a module standing at `at`: to 31 m from top
+   *  to bottom for the standard one, whose far corner stands 22 m out, and
+   *  further for a larger one. */
   private framePlacement(at: PlacedModule): void {
     const reach = Math.max(...poseFootprint(at, moduleHalves(at.dims)).map((p) => Math.hypot(p.x, p.z)));
-    this.placementZoom = 0.45 * Math.min(1, 22 / reach);
+    this.placementZoom = Math.min(1, roomViewHeight(roomHalfExtents()) / (31 * Math.max(1, reach / 22)));
     this.applyPlacementFraming();
   }
 

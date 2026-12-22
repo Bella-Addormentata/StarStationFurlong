@@ -19,7 +19,7 @@
  *    anchor for kinds whose `attach.accepts` lists it — tank on wall, tank on
  *    tank, engine on the outermost tank. Pose composition is the vestibule
  *    chain's outward idiom applied to items: layer N's perpendicular offset =
- *    WALL_LINE + Σ(depths below) + d_N/2, along-wall centred on its parent.
+ *    the wall + Σ(depths below) + d_N/2, along-wall centred on its parent.
  *  - CHAIN OCCUPANCY: docking.ts registers a folded-chain box provider so
  *    mounts can never be placed through a built vestibule (and the assembly
  *    UI warns the other way — see docking.ts).
@@ -38,10 +38,8 @@
 
 import { FURNITURE, FURNITURE_DEFS, footprintAabb } from './furniture';
 import { MIN_DOOR_GAP } from './doorLayout';
+import { roomHalfExtents } from './floorPlanDoc';
 import type { FurnitureItem, FurnitureKind, Rot, Box } from './furniture';
-
-/** Structural wall plane (|x| or |z|) — matches world.addSideWalls / doors. */
-export const WALL_LINE = 6;
 
 /** Half-width of every door's reserved exterior lane: the door axis + its
  *  vestibule/docking envelope (posts/click box at |along| ≤ 1.0; paired
@@ -76,9 +74,16 @@ export const WALL_ROT: Record<WallSide, Rot> = { 'y+': 0, 'x+': 1, 'y-': 2, 'x-'
 /** The wall a rot claims (inverse of WALL_ROT). */
 export const ROT_WALL: Record<Rot, WallSide> = { 0: 'y+', 1: 'x+', 2: 'y-', 3: 'x-' };
 
-/** Is this world position outside the interior square? */
+/** How far out a wall stands, and how far it runs either way from its middle. */
+function wallOf(side: WallSide): { line: number; run: number } {
+  const { halfX, halfZ } = roomHalfExtents();
+  return side === 'y+' || side === 'y-' ? { line: halfZ, run: halfX } : { line: halfX, run: halfZ };
+}
+
+/** Is this world position outside the room's walls? */
 export function isExteriorPos(pos: { x: number; z: number }): boolean {
-  return Math.abs(pos.x) > WALL_LINE - 1e-6 || Math.abs(pos.z) > WALL_LINE - 1e-6;
+  const { halfX, halfZ } = roomHalfExtents();
+  return Math.abs(pos.x) > halfX - 1e-6 || Math.abs(pos.z) > halfZ - 1e-6;
 }
 
 /** Is this item hull-mounted right now? 'exterior-wall' kinds always are;
@@ -182,11 +187,11 @@ export function exteriorItemBoxes(): Array<{ id: string; box: Box }> {
   return out;
 }
 
-/** Outermost occupied perpendicular extent of one wall (WALL_LINE when bare).
+/** Outermost occupied perpendicular extent of one wall (the wall when bare).
  *  Chain solving / atlas spacing can consult this so deep stacks are not
  *  clipped by a neighbouring module's jetbridge. */
 export function effectiveWallExtent(side: WallSide): number {
-  let extent = WALL_LINE;
+  let extent = wallOf(side).line;
   for (const item of exteriorItems()) {
     if (ROT_WALL[item.rot] !== side) continue;
     extent = Math.max(extent, perpOf(side, item.pos) + fpOf(item.kind).d / 2);
@@ -234,18 +239,20 @@ export function stackPoseOn(kind: FurnitureKind, parent: FurnitureItem): Exterio
  */
 export function snapExteriorPos(kind: FurnitureKind, x: number, z: number): ExteriorPose {
   const fp = fpOf(kind);
-  const dN = Math.abs(z + WALL_LINE);
-  const dS = Math.abs(z - WALL_LINE);
-  const dW = Math.abs(x + WALL_LINE);
-  const dE = Math.abs(x - WALL_LINE);
+  const { halfX, halfZ } = roomHalfExtents();
+  const dN = Math.abs(z + halfZ);
+  const dS = Math.abs(z - halfZ);
+  const dW = Math.abs(x + halfX);
+  const dE = Math.abs(x - halfX);
   const min = Math.min(dN, dS, dW, dE);
   const side: WallSide = min === dE ? 'x+' : min === dW ? 'x-' : min === dS ? 'y+' : 'y-';
   const rot = WALL_ROT[side];
-  const halfW = fp.w / 2;
-  const out = WALL_LINE + fp.d / 2;
+  const { line, run } = wallOf(side);
+  const out = line + fp.d / 2;
   const snapAlong = (v: number) => {
     const s = Math.round(fp.w) % 2 === 1 ? Math.floor(v) + 0.5 : Math.round(v);
-    return Math.max(-(WALL_LINE - halfW), Math.min(WALL_LINE - halfW, s));
+    const most = run - fp.w / 2;
+    return Math.max(-most, Math.min(most, s));
   };
   const along = snapAlong(side === 'y+' || side === 'y-' ? x : z);
   const wallPose: ExteriorPose = { ...poseFrom(side, along, out), rot };
@@ -306,10 +313,11 @@ export function validateExteriorPlacement(
     }
   } else {
     // ── On the wall: exact lattice + span on the wall.
-    if (Math.abs(perp - (WALL_LINE + fp.d / 2)) > 1e-6) {
+    const { line, run } = wallOf(side);
+    if (Math.abs(perp - (line + fp.d / 2)) > 1e-6) {
       return { ok: false, reason: 'not on a wall mount line' };
     }
-    if (Math.abs(along) > WALL_LINE - halfW + 1e-6) {
+    if (Math.abs(along) > run - halfW + 1e-6) {
       return { ok: false, reason: 'off the end of the wall' };
     }
   }
@@ -359,10 +367,10 @@ export function findFreeExteriorSpot(
     seen.add(key);
     candidates.push({ ...pose, d: (pose.x - near.x) ** 2 + (pose.z - near.z) ** 2 });
   };
-  for (let t = -5.5; t <= 5.5; t += 0.5) {
-    for (const probe of [
-      { x: t, z: -7 }, { x: t, z: 7 }, { x: -7, z: t }, { x: 7, z: t },
-    ]) {
+  for (const side of Object.keys(WALL_ROT) as WallSide[]) {
+    const { line, run } = wallOf(side);
+    for (let t = 0.5 - run; t < run; t += 0.5) {
+      const probe = poseFrom(side, t, line + 1);
       push(snapExteriorPos(kind, probe.x, probe.z));
     }
   }

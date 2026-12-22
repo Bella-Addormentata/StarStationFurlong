@@ -81,6 +81,7 @@ import {
   cupolaPlan, cupolaEndWalls, cupolaWallSelections, cupolaWallsLabel, cupolaSideWallRun, cupolaCornerClearance,
   boxClearOfCupolaCorners, boxInCupolaTaper, cupolaStripRun, type CupolaPlan, type CupolaWall,
 } from './cupola';
+import { roomViewHeight } from './isoSurroundings';
 import { SEATS, rebuildSeats } from './seats';
 import { rebuildStands } from './stands';
 import { DEVICES, rebuildDevices } from './devices';
@@ -1518,7 +1519,8 @@ class RoomEditController {
     if (scope === 'hull') {
       this.hullScope = true;
       this.savedCameraZoom = camera.zoom;
-      camera.zoom *= 0.52; // frame the room + a hull margin on every side
+      const room = roomViewHeight(roomHalfExtents());
+      camera.zoom *= room / (room + 13); // frame the room + a hull margin on every side
       camera.updateProjectionMatrix();
       world.setHullEditView(true);
     }

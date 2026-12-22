@@ -6,9 +6,8 @@
  */
 
 import * as THREE from 'three';
-
-// Half-size of the world region shown by the orthographic frustum (world units)
-const VIEW_SIZE = 14;
+import { roomHalfExtents } from './floorPlanDoc';
+import { roomViewHeight } from './isoSurroundings';
 
 // Global renderer state (accessible from main.ts)
 declare global {
@@ -22,12 +21,17 @@ declare global {
 }
 
 /**
- * Compute orthographic frustum bounds for the current viewport aspect ratio.
+ * Set the room view's frustum: as high as the room asks for (roomViewHeight),
+ * and as wide as the window's shape makes that.
  */
-function orthoFrustum(aspect: number) {
-  const halfH = VIEW_SIZE / 2;
-  const halfW = halfH * aspect;
-  return { left: -halfW, right: halfW, top: halfH, bottom: -halfH };
+export function fitRoomView(camera: THREE.OrthographicCamera): void {
+  const halfH = roomViewHeight(roomHalfExtents()) / 2;
+  const halfW = halfH * (window.innerWidth / window.innerHeight);
+  camera.left = -halfW;
+  camera.right = halfW;
+  camera.top = halfH;
+  camera.bottom = -halfH;
+  camera.updateProjectionMatrix();
 }
 
 /**
@@ -50,13 +54,9 @@ export function initRenderer() {
   scene.fog = new THREE.FogExp2(0x0d3060, 0.015);
 
   // ── Orthographic (parallel-projection) camera ──────────────────────────────
-  // The frustum is symmetric around the world origin; VIEW_SIZE controls how
-  // many world-units are visible vertically.  Aspect ratio stretches it
-  // horizontally so nothing is distorted.
-  const aspect = window.innerWidth / window.innerHeight;
-  const f = orthoFrustum(aspect);
+  // The frustum is symmetric around the world origin.
   const camera = new THREE.OrthographicCamera(
-    f.left, f.right, f.top, f.bottom,
+    -1, 1, 1, -1, // fitRoomView
     0.1,   // near
     1000   // far
   );
@@ -68,7 +68,7 @@ export function initRenderer() {
   // the Y axis in 45° steps (elevation and radius stay locked).
   camera.position.set(22, 26, 22);
   camera.lookAt(0, 0, 0);
-  camera.updateProjectionMatrix();
+  fitRoomView(camera);
 
   // ── High-quality renderer ──────────────────────────────────────────────────
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -86,13 +86,7 @@ export function initRenderer() {
 
   // Handle window resize — update frustum bounds and renderer size.
   window.addEventListener('resize', () => {
-    const a = window.innerWidth / window.innerHeight;
-    const nf = orthoFrustum(a);
-    camera.left   = nf.left;
-    camera.right  = nf.right;
-    camera.top    = nf.top;
-    camera.bottom = nf.bottom;
-    camera.updateProjectionMatrix();
+    fitRoomView(camera);
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
