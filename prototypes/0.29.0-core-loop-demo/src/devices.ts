@@ -4730,6 +4730,12 @@ export const FAUCET_GIVE_AMOUNTS: ReadonlyArray<{ mojos: number; label: (ticker:
   { mojos: 1_000_000_000_000, label: (ticker) => `+1 ${ticker}` },
 ];
 
+/** 💸 What the screen says in place of the dish of a node older than the
+ *  farmers' fee (`FaucetStatus.fee`): why nothing comes out of it, and to
+ *  put nothing in. */
+export const olderDishText = (net: ChiaNetwork): string =>
+  `Your station node is older than Chia's newest rules, so its dish on ${net.name} is out of use: no mojo can be taken from it, and what is paid into it can never come out again. Put nothing in it. Update Star Station, which brings the new dish.`;
+
 /** While the screen is open, re-read the chain this often (reads are free). */
 const FAUCET_SCREEN_POLL_MS = 20_000;
 
@@ -4759,6 +4765,12 @@ const FAUCET_SCREEN_POLL_MS = 20_000;
  * nothing on the chain: the screen says so and why, and shows no jar
  * figures (the last status on file is from before), no TAKE, no slot and no
  * address. A TAKE or GIVE sent before the off still shows, since it may land.
+ *
+ * 💸 The dish of a node older than the farmers' fee (its status names none)
+ * is the one that paid them nothing: no block takes a claim from it any
+ * more, so what goes into it stays there for good. On a test network the
+ * screen says so and to update, and shows none of it: no jar figures, no
+ * TAKE, no GIVE, no address, no QR code and no COPY.
  */
 export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
   let panel: HTMLDivElement | null = null;
@@ -4864,6 +4876,21 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
       : pending === 'give'
         ? `GIVING… ${unanswered !== null ? unansweredLine('your gift') : 'your gift lands when the next block confirms it (about a minute)'}`
         : '';
+    // The screen while there is no dish to show: why, in place of all of it.
+    const notice = (title: string, id: string, why: string, sent = ''): string => `
+      <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid rgba(212,168,75,0.18); padding-bottom:8px;">
+        <span style="font-size:12px; font-weight:800; color:${CH_GOLD_BRIGHT}; letter-spacing:1px;">🥣 FAUCET DISH</span>
+        <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
+      </div>
+      <div style="font-size:11px; font-weight:800; color:${CH_GOLD_BRIGHT}; letter-spacing:1px;">${title}</div>
+      ${sent ? `<div style="font-size:9.5px; color:${CH_PINK};">${sent}</div>` : ''}
+      <div id="${id}" style="font-size:9.5px; color:${CH_GOLD}; line-height:1.5;">
+        ${escapeHtml(why)}
+      </div>
+      <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
+        SSF FAUCET DISH v2 · a keyless Chia coin per room${net ? ` · ${escapeHtml(net.name)}` : ''}
+      </div>
+    `;
     const off = laneOff();
     if (off) {
       // ⛓️ Chia is off: the node refuses every request, saying so, so its
@@ -4875,20 +4902,12 @@ export function createFaucetDishUI(deps: FaucetDishUIDeps): DeviceUI {
         : pending === 'give'
           ? 'GIVING… sent before Chia went off: your gift may still land on the chain, but the dish cannot see it while Chia is off.'
           : '';
-      panel.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid rgba(212,168,75,0.18); padding-bottom:8px;">
-        <span style="font-size:12px; font-weight:800; color:${CH_GOLD_BRIGHT}; letter-spacing:1px;">🥣 FAUCET DISH</span>
-        <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
-      </div>
-      <div style="font-size:11px; font-weight:800; color:${CH_GOLD_BRIGHT}; letter-spacing:1px;">CHIA IS OFF</div>
-      ${offPending ? `<div style="font-size:9.5px; color:${CH_PINK};">${offPending}</div>` : ''}
-      <div id="faucet-chia-off" style="font-size:9.5px; color:${CH_GOLD}; line-height:1.5;">
-        ${escapeHtml(`${chiaOffWhy(off)}, so the dish reads nothing from the chain, and takes and gives nothing.${back ? ` ${back}` : ''}`)}
-      </div>
-      <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
-        SSF FAUCET DISH v2 · a keyless Chia coin per room${net ? ` · ${escapeHtml(net.name)}` : ''}
-      </div>
-    `;
+      panel.innerHTML = notice('CHIA IS OFF', 'faucet-chia-off', `${chiaOffWhy(off)}, so the dish reads nothing from the chain, and takes and gives nothing.${back ? ` ${back}` : ''}`, offPending);
+      return;
+    }
+    if (st && slotOpen && st.fee <= 0) {
+      // 💸 A node older than the fee: its jar can only take, never give.
+      panel.innerHTML = notice('UPDATE STAR STATION', 'faucet-older-node', olderDishText(net));
       return;
     }
     panel.innerHTML = `

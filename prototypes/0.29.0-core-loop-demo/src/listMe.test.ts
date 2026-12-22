@@ -7,10 +7,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { olderThanFees } from './bankWallet';
 import { MAINNET, TESTNET11 } from './chiaNetwork';
 import {
   LIST_ME_BUTTON_ID, LIST_ME_HELD_NO_WALLET, LIST_ME_NO_WALLET, LIST_ME_NOT_CONFIRMED, LIST_ME_TIMEOUT_MS, LIST_ME_UNKNOWN_NETWORK, listMeChiaOffNote, listMeChiaOffOnNote,
-  listMeDamagedNote, listMeDefaultOffNote, listMeHeldNote, listMeOffNote, listMeOnNote, listMeRow, listMeStands, listMeTarget, listMeTurnOf, listMeWarning,
+  listMeDamagedNote, listMeDefaultOffNote, listMeHeldNote, listMeOffNote, listMeOlderNote, listMeOnNote, listMeRow, listMeStands, listMeTarget, listMeTurnOf, listMeWarning,
   turnListMe, type ListMeUi,
 } from './listMe';
 import type { ChiaLane, ChiaListing, ChiaWalletSwitch, LocalFingerprint } from './nodeFingerprint';
@@ -48,10 +49,11 @@ describe('listMeRow, with no switch to show', () => {
 
 describe.each([TESTNET11, MAINNET])('listMeRow on $name', (net) => {
   const fp = (chia_listing: ChiaListing, over: Partial<LocalFingerprint> = {}): LocalFingerprint => ({ ...BASE, chia_net: net, chia_listing, ...over });
-  const OFF_DEFAULT: ChiaListing = { on: false, chosen: false };
-  const OFF: ChiaListing = { on: false, chosen: true };
-  const ON: ChiaListing = { on: true, chosen: true };
-  const DAMAGED: ChiaListing = { on: false, chosen: false, damaged: true };
+  // The node says the lobby dish pays, fee and all, as every one does since that fee (nodeFingerprint.ts).
+  const OFF_DEFAULT: ChiaListing = { on: false, chosen: false, dish: true };
+  const OFF: ChiaListing = { on: false, chosen: true, dish: true };
+  const ON: ChiaListing = { on: true, chosen: true, dish: true };
+  const DAMAGED: ChiaListing = { on: false, chosen: false, damaged: true, dish: true };
 
   it('offers LIST ME where it is off, then CONFIRM with what a listing shows the world, then shows it listing', () => {
     const notes: [ChiaListing, string][] = [[OFF_DEFAULT, listMeDefaultOffNote(net)], [OFF, listMeOffNote(net)], [DAMAGED, listMeDamagedNote(net)]];
@@ -72,10 +74,28 @@ describe.each([TESTNET11, MAINNET])('listMeRow on $name', (net) => {
     expect(held.warning).toBe(listMeWarning(net, true));
     expect(held.warning).toContain("While SSF_CHIA_FINDABLE=0 in your node's environment holds its listing off, only the knocks are written. Tap CONFIRM.");
     expect(listMeWarning(net)).not.toContain('SSF_CHIA_FINDABLE');
-    // A node that says the lobby dish pays (every node since stage 4 PR 12): CONFIRM is over the warning that names that payer.
-    for (const held of [false, true]) {
-      const listing: ChiaListing = held ? { ...OFF, dish: true, held: true } : { ...OFF, dish: true };
-      expect(listMeRow(fp(listing), { ...IDLE, armed: true }).warning).toBe(listMeWarning(net, held, true));
+  });
+
+  // 💸 A node older than the fee of December 2026 does not say that the lobby dish pays one (nodeFingerprint.ts).
+  it(net.test ? 'offers no LIST ME from a node older than the fee, and says that nothing it writes lands' : 'is the same from a node older than the fee', () => {
+    const older = ({ dish: _, ...listing }: ChiaListing): ChiaListing => listing;
+    const wallets: Partial<LocalFingerprint>[] = [{}, { chia_wallet: { state: 'ready' } }, { chia_wallet: { state: 'on', stays: true } }];
+    for (const ui of [IDLE, { ...IDLE, armed: true }]) {
+      for (const over of wallets) {
+        for (const listing of [OFF_DEFAULT, OFF, DAMAGED, ON, { ...ON, held: true as const }]) {
+          const now = listMeRow(fp(listing, over), ui);
+          const said = listMeRow(fp(older(listing), over), ui);
+          if (!net.test) expect(said).toEqual(now);
+          // On, whoever pays and whatever else would hold it off: it says to update, and an off is still taken.
+          else if (listing.on) expect(said).toEqual({ note: listMeOlderNote(net), warning: null, error: null, button: UNLIST });
+          else expect(said).toEqual({ note: `${now.note} ${olderThanFees(net)}`, warning: null, error: null, button: null });
+        }
+      }
+    }
+    // Chia off on this computer is said first, as before.
+    for (const listing of [OFF, ON]) {
+      const chia_lane: ChiaLane = { off: true, source: 'setting', setting: 'off' };
+      expect(listMeRow(fp(older(listing), { chia_lane }), IDLE)).toEqual(listMeRow(fp(listing, { chia_lane }), IDLE));
     }
   });
 
@@ -85,7 +105,7 @@ describe.each([TESTNET11, MAINNET])('listMeRow on $name', (net) => {
     // Turning off only stops writes: nothing to confirm, whatever was armed.
     expect(listMeRow(fp(ON), { ...IDLE, armed: true })).toEqual(on);
     // The network's default on reads the same as the player's word.
-    expect(listMeRow(fp({ on: true, chosen: false }), IDLE)).toEqual(on);
+    expect(listMeRow(fp({ ...ON, chosen: false }), IDLE)).toEqual(on);
     expect(listMeRow(fp(ON), { ...IDLE, turning: 'off' })).toEqual({ ...on, button: UNLISTING });
     // No publisher runs without the SSF wallet on, whoever pays.
     const waits: [ChiaWalletSwitch, boolean][] = [[{ state: 'ready' }, true], [{ state: 'ready', seed: true }, true], [{ state: 'off' }, true], [{ state: 'on' }, false], [{ state: 'on', stays: true }, false]];
@@ -128,7 +148,7 @@ describe.each([TESTNET11, MAINNET])('listMeRow on $name', (net) => {
     }
   });
 
-  it('names the network, and the payer only where the SSF wallet never is one', () => {
+  it('names the network, and before CONFIRM who pays', () => {
     const texts = [
       listMeOnNote(net), listMeHeldNote(net), listMeHeldNote(net, true), listMeDefaultOffNote(net), listMeOffNote(net), listMeDamagedNote(net), listMeChiaOffOnNote(net),
       listMeChiaOffNote(net), listMeWarning(net), listMeWarning(net, true),
@@ -145,24 +165,18 @@ describe.each([TESTNET11, MAINNET])('listMeRow on $name', (net) => {
       expect(text).toContain('once an edition (about a week)');
       expect(text).toContain('a knock on a host it holds a card for and cannot reach');
     }
-    // On a test network the SSF wallet of an older node may be the payer, and the warning says what that shows.
-    expect(listMeWarning(net).includes('(on a test network your SSF wallet may pay for a write, which shows its address)')).toBe(net.test);
-    // A node that says the lobby dish pays: the warning names that payer on every network, and no wallet beside it.
+    // The warning names that payer on every network, and no wallet beside it.
     for (const held of [false, true]) {
-      const dish = listMeWarning(net, held, true);
-      expect(dish).toContain(' Each is written from a key of its own that the lobby dish pays for, ');
-      expect(dish.includes('never from your SSF wallet.')).toBe(!net.test);
-      expect(dish.includes('not from your SSF wallet.')).toBe(net.test);
-      expect(dish).not.toContain('may pay');
-      expect(dish).toContain('Anyone can see that some Star Station node wrote, and when; the Chia full nodes');
-      expect(dish.endsWith(' Tap CONFIRM.')).toBe(true);
+      const warning = listMeWarning(net, held);
+      expect(warning).toContain(' Each is written from a key of its own that the lobby dish pays for, ');
+      expect(warning.includes('never from your SSF wallet.')).toBe(!net.test);
+      expect(warning.includes('not from your SSF wallet.')).toBe(net.test);
+      expect(warning).not.toContain('may pay');
+      expect(warning).toContain('Anyone can see that some Star Station node wrote, and when; the Chia full nodes');
+      expect(warning.endsWith(' Tap CONFIRM.')).toBe(true);
     }
-    // Off a test network the lobby dish pays whether the node says so or not.
-    if (!net.test) expect(listMeWarning(net, false, true)).toBe(listMeWarning(net));
-    expect(listMeWarning(net)).toContain('Anyone can see that some Star Station node wrote, and when');
     expect(listMeWarning(net)).toContain('the Chia full nodes your node talks to see its IP address');
     expect(listMeWarning(net)).toContain('what is written stays on the chain');
-    expect(listMeWarning(net).endsWith(' Tap CONFIRM.')).toBe(true);
     // Turned off, nothing is withdrawn, and the note says how long readers still find a listing.
     expect(listMeOffNote(net)).toContain('What it wrote before stays on the chain; readers stop finding a listing once its edition and the next have passed.');
   });
@@ -186,11 +200,11 @@ describe('the LIST ME texts, whole', () => {
     expect(listMeOffNote(TESTNET11)).toBe(
       'LIST ME is off for testnet11: your station writes no Phone Book listing and no knock there. What it wrote before stays on the chain; readers stop finding a listing once its edition and the next have passed.',
     );
-    expect(listMeWarning(TESTNET11, false, true)).toBe(
+    expect(listMeWarning(TESTNET11)).toBe(
       'List this station in the Phone Book on testnet11? Your node then writes its listing there once an edition (about a week), and a knock on a host it holds a card for and cannot reach. Each is written from a key of its own that the lobby dish pays for, not from your SSF wallet. Only holders of your contact card, and a host your node knocks on, can read your addresses. Anyone can see that some Star Station node wrote, and when; the Chia full nodes your node talks to see its IP address; and what is written stays on the chain. Tap CONFIRM.',
     );
-    expect(listMeWarning(TESTNET11)).toBe(
-      'List this station in the Phone Book on testnet11? Your node then writes its listing there once an edition (about a week), and a knock on a host it holds a card for and cannot reach. Only holders of your contact card, and a host your node knocks on, can read your addresses. Anyone can see that some Star Station node wrote, and when (on a test network your SSF wallet may pay for a write, which shows its address); the Chia full nodes your node talks to see its IP address; and what is written stays on the chain. Tap CONFIRM.',
+    expect(listMeOlderNote(TESTNET11)).toBe(
+      "LIST ME is on for testnet11. Your station node is older than Chia's newest rules, so it can write nothing to testnet11, whatever its wallet holds: update Star Station to be listed in the Phone Book there.",
     );
     expect(listMeHeldNote(TESTNET11)).toBe("LIST ME is on for testnet11, but SSF_CHIA_FINDABLE=0 in your node's environment holds its listing off, and the switch here cannot change that. Its knocks are still written.");
     expect(listMeHeldNote(TESTNET11, true)).toBe(
@@ -205,13 +219,10 @@ describe('the LIST ME texts, whole', () => {
   });
 
   it('names no network it does not know, and promises no payer there', () => {
-    for (const text of [listMeOnNote(null), listMeDefaultOffNote(null), listMeWarning(null)]) {
+    for (const text of [listMeOnNote(null), listMeDefaultOffNote(null)]) {
       expect(text).toContain('the Chia network your node runs on');
       expect(text).not.toContain('lobby dish');
     }
-    // An unknown network may be a test one: the wallet may pay there. No payer is promised, whatever the node says.
-    expect(listMeWarning(null)).toContain('your SSF wallet may pay for a write');
-    expect(listMeWarning(null, false, true)).toBe(listMeWarning(null));
     // A LIST ME names its network to the node, and this page has no name
     // for that one: no on is offered there, armed or not. An off still is.
     const unknown: LocalFingerprint = { ...BASE, chia_net: null, chia_listing: { on: false, chosen: false } };

@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { BANK_LISTING_LINE, BANK_LISTING_LINE_TEST, ON_BY_ITSELF, UNKNOWN_NETWORK_TEXT, bankWalletView, chiaOffBankText, createInAppText, listsWhen, mintsOnlyInApp, olderNodeText, olderThanFees, receiveNote, registryChiaLine, turnSsfWallet, type BankWalletUi } from './bankWallet';
 import { chiaOffWhy } from './chiaLane';
 import { MAINNET, TESTNET11, addressOn, type ChiaNetwork } from './chiaNetwork';
-import type { ChiaLane, ChiaListing, ChiaWalletSwitch, LocalFingerprint } from './nodeFingerprint';
+import { listMeOlderNote, listMeRow } from './listMe';
+import { parseNodeFingerprint, type ChiaLane, type ChiaListing, type ChiaWalletSwitch, type LocalFingerprint } from './nodeFingerprint';
 
 const BASE: LocalFingerprint = { hex: '00'.repeat(32), base64: 'A'.repeat(43) + '=', port: 4443, chia_net: TESTNET11 };
 const ADDR = 'txch1' + 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'.repeat(2).slice(0, 58);
@@ -191,6 +192,34 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
     expect(bankWalletView(on({ state: 'on' }), IDLE).text).toContain(`did not read as a ${net.name} address`);
   });
 
+  // 💸 What the nodes of the releases send: from stage 4 PR 12 to v0.56.0
+  // every one says that the lobby dish pays, though it pays the farmers
+  // nothing. The fee beside it is what tells this version's node from those.
+  it('reads the fee off the wire, and tells the node of an older release to update though it says the lobby dish pays', () => {
+    const wire = (chia_listing: unknown): LocalFingerprint => {
+      const { chia_net: _, ...node } = on({ state: 'on', stays: true }, addr);
+      return parseNodeFingerprint({ ...node, chia_network: { id: net.id, genesis: net.genesis }, chia_listing })!;
+    };
+    const now = wire({ on: true, chosen: true, dish: true, fee: 200_000_000 });
+    const older = wire({ on: true, chosen: true, dish: true });
+    for (const fp of [now, older]) expect(fp).toMatchObject({ chia_net: net, chia_address: addr });
+    const said = (fp: LocalFingerprint): string[] => [
+      bankWalletView(fp, IDLE).listing ?? '',
+      listsWhen(net, fp.chia_listing),
+      receiveNote(net, fp.chia_listing?.dish === true).text,
+      listMeRow(fp, { armed: false, turning: null, error: null }).note ?? '',
+    ];
+    if (net.test) {
+      expect(said(now).join(' ')).not.toContain('older than');
+      expect(said(now)[0]).toBe(BANK_LISTING_LINE_TEST);
+      expect(said(older)).toEqual(['', olderThanFees(net), expect.stringContaining(olderThanFees(net)), listMeOlderNote(net)]);
+    } else {
+      // Off a test network the lobby dish pays whether the node says so or not.
+      expect(said(older)).toEqual(said(now));
+      expect(said(older)[0]).toBe(BANK_LISTING_LINE);
+    }
+  });
+
   it('shows the address of an on wallet with its own prefix', () => {
     expect(bankWalletView(on({ state: 'on', stays: true }, addr), IDLE)).toMatchObject({ showsAddress: true, button: { act: 'off' } });
   });
@@ -240,9 +269,9 @@ describe.each([TESTNET11, MAINNET])('bankWalletView on $name', (net) => {
     }
     const where = '⚙️ SETTINGS → 🌐 NETWORK';
     if (net.test) {
-      // 💸 A node that does not say the lobby dish pays wrote from its
-      // wallet, with no fee: no block takes that any more, so no coin is
-      // asked for and the player is told to update.
+      // 💸 A node that does not say the lobby dish pays, or names no fee
+      // with it, paid the farmers nothing: no block takes that any more, so
+      // no coin is asked for and the player is told to update.
       const older = "Your station node is older than Chia's newest rules, so it can write nothing to testnet11, whatever its wallet holds: update Star Station to be listed in the Phone Book there.";
       expect(olderThanFees(net)).toBe(older);
       expect(listsWhen(net, undefined)).toBe(older);

@@ -1578,7 +1578,10 @@ impl WalletLease {
     /// takes them: the peers would call such a spend live for ever, and its
     /// coin, and the key that paid for it, would wait on it as long. Its
     /// coins read as dropped ([`LeaseWord::Dropped`]), so a write it carried
-    /// is made again with a fee. One that is settling landed, and stays.
+    /// is made again with a fee, and a GIVE made after one that was let go
+    /// spends the same coins (`chia_faucet::pick_give_coins`): should a full
+    /// node still hold the old one, the chain can never take both. One that
+    /// is settling landed, and stays.
     fn load(&self, file: &LeaseFile, now: Instant) -> Result<(usize, usize), String> {
         if file.v != 1 {
             return Err(format!("version {} this node does not read (it writes version 1)", file.v));
@@ -2007,12 +2010,12 @@ impl WalletLease {
         // (which says nothing unless the listing ran to its end).
         let judged = if undated { None } else { judged_at };
         let judged_complete = if complete { judged } else { None };
-        // A spend past its end is dead by the chain's height alone
-        // ([`ran_out`]), whoever pays for it and whatever LIST ME says: the
-        // peers are not asked, since one that saw the bundle before may
-        // answer so whatever became of it.
+        // A spend the chain has closed at its end is dead by the chain's word
+        // alone ([`ran_out`]), whoever pays for it and whatever LIST ME says:
+        // its bundle does not go to the peers again, since one that saw it
+        // before may answer so whatever became of it.
         let mut in_mempool: HashMap<u64, Option<bool>> =
-            due.iter().filter(|d| ran_out(d, &spent_on_chain, judged)).map(|d| (d.spend, Some(false))).collect();
+            ran_out(client, &due, &spent_on_chain, judged).await.into_iter().map(|spend| (spend, Some(false))).collect();
         // One liveness question per other spend the chain still lists unspent
         // in full (see `mempool_probes`): its bundle goes to the peers again,
         // and their acks say whether it is live (in a mempool, or taken back)
@@ -2339,21 +2342,49 @@ impl std::fmt::Display for LeaseError {
 
 impl std::error::Error for LeaseError {}
 
-/// How far past its end a spend must be before the lease lets it go. A
-/// block can hold a bundle while the transaction block before it is below the
-/// bundle's end ([`crate::chia_resolve::bundle_ends`]), and a listing is
-/// judged at a height that is not always a transaction block's: one comes
-/// about every third block, and a gap of ten is all but unheard of.
+/// How deep the transaction block that closed a spend at its end must be
+/// before the lease lets the spend go ([`ran_out`]): a reorganisation that
+/// took the block away would open the spend again.
 pub const RUN_OUT_MARGIN: u32 = 10;
 
-/// Whether a due spend has run out: the chain still lists every input of it
-/// unspent, on a listing `judged` [`RUN_OUT_MARGIN`] blocks past the end its
-/// bundle names. No block can hold it any more, and every mempool has let it
-/// go, so its coins are free. A spend that names no end never runs out.
-fn ran_out(d: &DueSpend, spent_on_chain: &HashMap<Bytes32, bool>, judged: Option<u32>) -> bool {
-    let (Some(judged), Some(bundle)) = (judged, &d.bundle) else { return false };
-    let unspent = !d.coins.is_empty() && d.coins.iter().all(|c| spent_on_chain.get(&c.coin_id) == Some(&false));
-    unspent && crate::chia_resolve::bundle_ends(&bundle.coin_spends).is_some_and(|ends| judged >= ends.saturating_add(RUN_OUT_MARGIN))
+/// The due spends that have run out. A block can hold a bundle while the
+/// last transaction block below it is under the bundle's end
+/// ([`crate::chia_resolve::bundle_ends`]), and blocks that are none can
+/// follow one for a while, so the peak's height alone never says that a
+/// spend is over. What does is a transaction block at the end or past it,
+/// which the headers show ([`ChainAccess::transaction_block`]),
+/// [`RUN_OUT_MARGIN`] blocks under the height the listing was `judged` at,
+/// with every input of the spend unspent on that listing. Then no block can
+/// hold it any more, and every mempool has let it go, so its coins are free.
+/// A spend whose headers cannot be read waits for the next pass, and one
+/// that names no end never runs out.
+async fn ran_out(
+    client: &impl ChainAccess,
+    due: &[DueSpend],
+    spent_on_chain: &HashMap<Bytes32, bool>,
+    judged: Option<u32>,
+) -> Vec<u64> {
+    let Some(deep) = judged.and_then(|judged| judged.checked_sub(RUN_OUT_MARGIN)) else { return Vec::new() };
+    let mut past: Vec<(u32, u64)> = due
+        .iter()
+        .filter(|d| !d.coins.is_empty() && d.coins.iter().all(|c| spent_on_chain.get(&c.coin_id) == Some(&false)))
+        .filter_map(|d| Some((crate::chia_resolve::bundle_ends(&d.bundle.as_ref()?.coin_spends)?, d.spend)))
+        .filter(|(ends, _)| *ends <= deep)
+        .collect();
+    past.sort_unstable();
+    // The block that closed the latest end closed every earlier one too, so
+    // one question is enough as a rule.
+    while let Some((latest, _)) = past.last().copied() {
+        match client.transaction_block(latest, deep).await {
+            Ok(Some(_)) => break,
+            Ok(None) => past.retain(|(ends, _)| *ends < latest),
+            Err(e) => {
+                eprintln!("⛓️ wallet lease: whether spends past their end have run out {e}; they stay parked");
+                past.clear();
+            }
+        }
+    }
+    past.into_iter().map(|(_, spend)| spend).collect()
 }
 
 /// How many spends one reconciliation asks the peers about (one re-push
@@ -10971,20 +11002,22 @@ mod tests {
         assert!(lease.is_parked(&id));
     }
 
-    /// ⏳ A spend past the end its bundle names is let go by the chain's
-    /// height alone ([`ran_out`]): a listing judged [`RUN_OUT_MARGIN`] blocks
-    /// past it that still names every input unspent, read twice. No peer is
-    /// asked: one that saw the bundle before may answer that it has it,
-    /// whatever became of it. So it holds where the peers are never asked, a
-    /// spend of the SSF wallet's off a test network and one of LIST ME's with
-    /// LIST ME off, which would otherwise wait for ever.
+    /// ⏳ A spend is let go once the chain has closed it at the end its
+    /// bundle names ([`ran_out`]): a transaction block there or past it,
+    /// [`RUN_OUT_MARGIN`] blocks under a listing that still names every input
+    /// unspent, read twice. Its bundle goes to no peer again: one that saw it
+    /// before may answer that it has it, whatever became of it. So it holds
+    /// where a bundle never goes out again, a spend of the SSF wallet's off a
+    /// test network and one of LIST ME's with LIST ME off, which would
+    /// otherwise wait for ever.
     ///
-    /// Until then nothing is let go: a block below the margin, a listing with
-    /// no date, a second listing unread, or one that shows the input spent
-    /// after all, which keeps the spend settling. And a spend that names no
-    /// end never runs out.
+    /// Until then nothing is let go: a block below the margin, no transaction
+    /// block at the end or past it however far the chain is, one not yet deep
+    /// enough, headers no peer answers for, a listing with no date, a second
+    /// listing unread, or one that shows the input spent after all, which
+    /// keeps the spend settling. And a spend that names no end never runs out.
     #[tokio::test]
-    async fn a_spend_past_its_end_is_let_go_by_the_chains_height_alone() {
+    async fn a_spend_is_let_go_once_a_transaction_block_closed_it_at_its_end() {
         use crate::chia_chain::{testing::Scripted, CoinListing, CoinRecord};
         use crate::chia_network::ChiaNet;
         let dir = std::env::temp_dir().join(format!("ssf-lease-ran-out-{}-{}", std::process::id(), rand::random::<u64>()));
@@ -11014,6 +11047,9 @@ mod tests {
             lease
         };
         let asked = |chain: &Scripted| (chain.asked_names.lock().unwrap().len(), chain.sent.load(std::sync::atomic::Ordering::Relaxed));
+        let headers = |chain: &Scripted| chain.asked_headers.lock().unwrap().clone();
+        // A chain whose every block is a transaction block.
+        let every = || 1..=ENDS + 10 * ERA_BLOCKS;
 
         let out = Some(ENDS + RUN_OUT_MARGIN);
         for net in ChiaNet::ALL {
@@ -11022,15 +11058,27 @@ mod tests {
                 let what = format!("{net:?}, {payer:?}, {resend:?}");
                 // One block short of the margin: the peers are asked where
                 // they ever are, and the spend stays parked.
-                let chain = Scripted::new(vec![page(None, out.map(|h| h - 1))]).with_liveness(true);
+                let chain = Scripted::new(vec![page(None, out.map(|h| h - 1))]).with_liveness(true).with_transaction_blocks(every());
                 lease.reconcile_at(net, &chain, due).await;
                 let asks = usize::from(resend == Resend::Always && (net.is_test() || payer != money()));
-                assert_eq!(asked(&chain), (1, asks), "{what}: not run out yet");
+                assert_eq!((asked(&chain), headers(&chain)), ((1, asks), vec![]), "{what}: not run out yet, and no header read for it");
                 assert!(lease.is_parked(&id), "{what}: held");
+                // Past the margin with no transaction block at the end or
+                // past it (the last one a block under it, the next not deep
+                // enough), or none the peers would show: the next block of
+                // that kind may still take the spend.
+                let far = ENDS + 100;
+                let gap = Scripted::new(vec![page(None, Some(far))]).with_transaction_blocks([ENDS - 1, far - RUN_OUT_MARGIN + 1]);
+                let silent = Scripted::new(vec![page(None, Some(far))]);
+                for (why, chain) in [("a gap", gap.with_liveness(true)), ("unanswered", silent.with_liveness(true))] {
+                    lease.reconcile_at(net, &chain, due).await;
+                    assert_eq!((asked(&chain), headers(&chain)), ((1, asks), vec![(ENDS, far - RUN_OUT_MARGIN)]), "{what}, {why}: not run out");
+                    assert!(lease.is_parked(&id), "{what}, {why}: held");
+                }
                 // Run out: let go though every peer would call it live.
-                let chain = Scripted::new(vec![page(None, out), page(None, out)]).with_liveness(true);
+                let chain = Scripted::new(vec![page(None, out), page(None, out)]).with_liveness(true).with_transaction_blocks(every());
                 lease.reconcile_at(net, &chain, due).await;
-                assert_eq!(asked(&chain), (2, 0), "{what}: the chain read twice, no peer asked");
+                assert_eq!((asked(&chain), headers(&chain)), ((2, 0), vec![(ENDS, ENDS)]), "{what}: the chain read twice, no bundle sent");
                 assert!(!lease.is_taken(&id), "{what}: the coin is free");
                 assert_eq!(lease.lease_word(&id), LeaseWord::Dropped, "{what}: its write reads as never landed");
             }
@@ -11038,26 +11086,71 @@ mod tests {
 
         // Run out by the first listing, spent by the second: it landed.
         let lease = parked(&ending, burner(), Resend::Always);
-        lease.reconcile_at(T11, &Scripted::new(vec![page(None, out), page(Some(ENDS), out)]), due).await;
+        lease.reconcile_at(T11, &Scripted::new(vec![page(None, out), page(Some(ENDS), out)]).with_transaction_blocks(every()), due).await;
         assert!(lease.is_settling(&id) && !lease.is_parked(&id));
         assert_eq!(lease.lease_word(&id), LeaseWord::Spent);
         assert_eq!(lease.other_spends(money(), money().0, due).landed, Some(ENDS));
         // The second listing unread, or the first undated: nothing is let go.
         for (what, pages) in [("unread", vec![page(None, out)]), ("undated", vec![page(None, None), page(None, None)])] {
             let lease = parked(&ending, burner(), Resend::WhileListed);
-            lease.reconcile_at(T11, &Scripted::new(pages), due).await;
+            lease.reconcile_at(T11, &Scripted::new(pages).with_transaction_blocks(every()), due).await;
             assert!(lease.is_parked(&id), "{what}");
         }
         // No end: held as long as the peers are not asked, or call it live.
         let far = Some(ENDS + 10 * ERA_BLOCKS);
         for resend in [Resend::Always, Resend::WhileListed] {
             let lease = parked(&endless, burner(), resend);
-            let chain = Scripted::new(vec![page(None, far), page(None, far)]).with_liveness(true);
+            let chain = Scripted::new(vec![page(None, far), page(None, far)]).with_liveness(true).with_transaction_blocks(every());
             lease.reconcile_at(T11, &chain, due).await;
-            assert_eq!(asked(&chain), (1, usize::from(resend == Resend::Always)), "{resend:?}");
+            assert_eq!((asked(&chain), headers(&chain)), ((1, usize::from(resend == Resend::Always)), vec![]), "{resend:?}");
             assert!(lease.is_parked(&id), "{resend:?}: it never runs out");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Several spends past their ends: the block that closed the latest end
+    /// closed the earlier ones too, so one question settles them all. While
+    /// no transaction block has come at the latest end, the earlier ones are
+    /// asked about on their own, and only the spends a block closed go.
+    #[tokio::test]
+    async fn the_transaction_block_that_closed_the_latest_end_closes_the_earlier_ones() {
+        use crate::chia_chain::{testing::Scripted, CoinListing, CoinRecord};
+        let sk = SecretKey::from_seed(&[0x21; 32]);
+        let coins: Vec<Coin> = (0..3u8).map(|n| Coin::new(Bytes32::new([98 + n; 32]), our_puzzle_hash(&sk), PUBLISH_FEE + 1)).collect();
+        let ends = [1_056u32, 1_060, 1_064];
+        let bundles: Vec<SpendBundle> = coins
+            .iter()
+            .zip(ends)
+            .map(|(coin, end)| {
+                let pays = Conditions::new().create_coin(our_puzzle_hash(&sk), 1, chia_puzzle_types::Memos::None).reserve_fee(PUBLISH_FEE);
+                spend_under(&sk, *coin, pays.assert_before_height_absolute(end))
+            })
+            .collect();
+        let judged = 1_080;
+        let page = || CoinListing {
+            records: coins.iter().map(|coin| CoinRecord { coin: *coin, confirmed_block_index: 900, spent: false, spent_block_index: 0 }).collect(),
+            truncated: false,
+            next_cursor: None,
+            judged_at: Some(judged),
+        };
+        let deep = judged - RUN_OUT_MARGIN;
+        for (what, at, asked, gone) in [
+            ("one block past them all", 1_066, vec![(1_064, deep)], 3),
+            ("one between the first end and the second", 1_058, vec![(1_064, deep), (1_060, deep), (1_056, deep)], 1),
+            ("one below them all", 1_055, vec![(1_064, deep), (1_060, deep), (1_056, deep)], 0),
+        ] {
+            let lease = WalletLease::new();
+            let t0 = Instant::now();
+            for (coin, bundle) in coins.iter().zip(&bundles) {
+                lease.park_pushed_at([(coin.coin_id(), 900)], Some((bundle, burner())), Resend::Always, t0).unwrap();
+            }
+            let chain = Scripted::new(vec![page(), page()]).with_liveness(true).with_transaction_blocks([at]);
+            lease.reconcile_at(T11, &chain, t0 + RECONCILE_GRACE).await;
+            assert_eq!(*chain.asked_headers.lock().unwrap(), asked, "{what}");
+            let free = coins.iter().filter(|coin| !lease.is_taken(&coin.coin_id())).count();
+            assert_eq!(free, gone, "{what}: let go");
+            assert!(coins.iter().skip(gone).all(|coin| lease.is_parked(&coin.coin_id())), "{what}: the earliest ends first");
+        }
     }
 
     /// 💸 What a version up to v0.56.0 sent paid the farmers nothing, and

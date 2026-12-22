@@ -180,10 +180,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use chia_protocol::{
-    Bytes, Bytes32, CoinState, CoinStateFilters, RejectCoinState, RejectHeaderRequest, RejectPuzzleSolution, RejectPuzzleState,
-    RejectStateReason, RequestBlockHeader, RequestCoinState, RequestPeers, RequestPuzzleSolution, RequestPuzzleState,
-    RespondBlockHeader, RespondCoinState, RespondPeers, RespondPuzzleSolution, RespondPuzzleState, SendTransaction,
-    SpendBundle, TransactionAck,
+    Bytes, Bytes32, CoinState, CoinStateFilters, RejectBlockHeaders, RejectCoinState, RejectHeaderRequest, RejectPuzzleSolution,
+    RejectPuzzleState, RejectStateReason, RequestBlockHeader, RequestBlockHeaders, RequestCoinState, RequestPeers,
+    RequestPuzzleSolution, RequestPuzzleState, RespondBlockHeader, RespondBlockHeaders, RespondCoinState, RespondPeers,
+    RespondPuzzleSolution, RespondPuzzleState, SendTransaction, SpendBundle, TransactionAck,
 };
 use chia_consensus::conditions::{parse_args, Condition};
 use chia_consensus::consensus_constants::ConsensusConstants;
@@ -198,7 +198,8 @@ use rand::seq::SliceRandom;
 
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PuzzleAndSolution};
 use crate::chia_peer::{
-    canonical, group_of, Group, Network, Peak, PeerConn, Readers, Source, Sources, Unfit, CONNECT_TIMEOUT, PEAK_STALE, PEAK_WAIT,
+    canonical, group_of, Group, Network, Peak, PeerConn, Readers, Source, Sources, Unfit, CONNECT_TIMEOUT, HEADERS_AT_ONCE,
+    PEAK_STALE, PEAK_WAIT,
 };
 
 /// Known-good public peers, kept across runs (beside the node's other files).
@@ -339,6 +340,15 @@ pub const PEAK_GRACE: Duration = Duration::from_secs(1);
 /// after the wait finds the same height.
 pub const STILL_LIMIT: Duration = Duration::from_secs(3600);
 
+/// So many blocks in a row hold a transaction block, wherever they begin.
+/// A block is none only when its signage point came no later than the last
+/// transaction block's infusion: it is infused within that block's sub-slot
+/// or the next one, and a sub-slot holds 128 blocks at most (Chia's
+/// `MAX_SUB_SLOT_BLOCKS`). One comes about every third block, so the first
+/// few headers show it as a rule, and [`transaction_block_on`] asks for no
+/// more than this.
+pub const TRANSACTION_BLOCK_WITHIN: u32 = 256;
+
 /// What a call site needs of a verdict (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trust {
@@ -460,6 +470,9 @@ struct LaneState {
     /// ([`Unfit`]); forgotten once one can be. A request that finds nobody to
     /// ask names it.
     unfit: Option<Unfit>,
+    /// The same for the pins alone, until one can be read: an agreed read
+    /// waits for them whoever else can be read, so it names their reason.
+    pin_unfit: Option<Unfit>,
     store_loaded: bool,
     known: Vec<StoredPeer>,
     /// Tests only: judge discovered addresses as the node does, admitting
@@ -988,8 +1001,13 @@ impl Lane {
             return Ok(Some(set));
         }
         if !self.pins.is_empty() && trust == Trust::Agreed && !state.conns.iter().any(|c| c.source() == Source::Pin) {
+            // A pin that was reached and could not be read said why.
+            let why = match state.pin_unfit {
+                Some(unfit) => format!("cannot be read, the last one reached was refused because {unfit}"),
+                None => "are unreachable".to_string(),
+            };
             return Err(unanswered(format!(
-                "the pinned full node(s) {} are unreachable; money paths stay non-final until one answers",
+                "the pinned full node(s) {} {why}; money paths stay non-final until one answers",
                 self.pins.join(", ")
             )));
         }
@@ -1670,6 +1688,9 @@ impl Lane {
                         }
                     }
                     state.unfit = None;
+                    if cand.source() == Source::Pin {
+                        state.pin_unfit = None;
+                    }
                     if state.conns.len() < MAX_CONNS {
                         eprintln!("⛓️ chain peers: {} ({}) connected", cand.addr, cand.source().label());
                         state.conns.push(conn);
@@ -1681,6 +1702,9 @@ impl Lane {
                     eprintln!("⛓️ chain peers: {} ({}): {e:#}", cand.addr, cand.source().label());
                     if let Some(unfit) = e.downcast_ref::<Unfit>() {
                         state.unfit = Some(*unfit);
+                        if cand.source() == Source::Pin {
+                            state.pin_unfit = Some(*unfit);
+                        }
                     }
                     self.aside(state, cand, now + cool_for);
                 }
@@ -4219,6 +4243,30 @@ async fn spend_on(peer: Arc<PeerConn>, coin_id: Bytes32, height: u32) -> Result<
     Ok(answer.ok().map(|r| PuzzleAndSolution { puzzle_reveal: r.response.puzzle, solution: r.response.solution }))
 }
 
+/// The first transaction block one peer's headers show from height `from` to
+/// `to`, with its header hash, so two peers agree only on the same block.
+/// They are asked for by range, a few at a time, as the dial asks for the
+/// newest ones that carry a time (`check_tip` in `chia_peer.rs`).
+async fn transaction_block_on(peer: Arc<PeerConn>, from: u32, to: u32) -> Result<Option<(u32, Bytes32)>, ChainError> {
+    let to = to.min(from.saturating_add(TRANSACTION_BLOCK_WITHIN - 1));
+    let mut start = from;
+    while start <= to {
+        let end = to.min(start.saturating_add(HEADERS_AT_ONCE - 1));
+        let headers = peer
+            .request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(start, end, false))
+            .await
+            .map_err(ChainError::Unanswered)?
+            .map_err(|_| unanswered(format!("{} would not serve the headers from {start} to {end}", peer.addr())))?
+            .header_blocks;
+        if let Some((height, header)) = (start..=end).zip(&headers).find(|(_, header)| header.foliage_transaction_block.is_some()) {
+            return Ok(Some((height, header.header_hash())));
+        }
+        let Some(next) = end.checked_add(1) else { break };
+        start = next;
+    }
+    Ok(None)
+}
+
 impl ChainAccess for PeerLane {
     fn coin_records_by_hint(
         &self,
@@ -4290,6 +4338,13 @@ impl ChainAccess for PeerLane {
         async move { self.lane.peak(self.trust).await }
     }
 
+    fn transaction_block(&self, from: u32, to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send {
+        async move {
+            let found = self.lane.ask("transaction block", self.trust, move |peer| transaction_block_on(peer, from, to)).await?;
+            Ok(found.map(|(height, _)| height))
+        }
+    }
+
     fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
         async move { live_verdict(&self.lane.acks(bundle).await?) }
     }
@@ -4302,7 +4357,7 @@ impl ChainAccess for PeerLane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chia_peer::mock::{header_at, reply, spawn, spawn_as, spawn_on, Handler, MockNode};
+    use crate::chia_peer::mock::{header_at, headers_by_range, reply, spawn, spawn_as, spawn_on, Handler, MockNode};
     use crate::chia_peer::{tls_client_config, DIAL_TIMEOUT};
     use chia_protocol::{Coin, Message, NewPeakWallet, NodeType, Program, PuzzleSolutionResponse, TimestampedPeerInfo};
     use chia_traits::Streamable;
@@ -4500,6 +4555,43 @@ mod tests {
         let got = money.coin_records_by_names(vec![coin(4).coin_id()], true, None).await.unwrap();
         assert!(got.records.is_empty() && !got.truncated, "neither peer knows the coin: a complete, empty listing");
         assert_eq!(got.judged_at, Some(95), "dated by the lower peer's height");
+    }
+
+    /// The first transaction block of a range is the one both peers' headers
+    /// show there, asked for eight at a time from the start of the range and
+    /// no further than a stretch that surely holds one
+    /// ([`TRANSACTION_BLOCK_WITHIN`], two sub-slots' blocks by Chia's own
+    /// limit). Peers that show different ones are no verdict.
+    #[tokio::test]
+    async fn a_transaction_block_counts_when_both_peers_show_the_same_one() {
+        for consensus in [&*chia_sdk_types::TESTNET11_CONSTANTS, &*chia_sdk_types::MAINNET_CONSTANTS] {
+            assert_eq!(TRANSACTION_BLOCK_WITHIN, 2 * consensus.max_sub_slot_blocks);
+        }
+        let every = |nth: u32| -> Handler {
+            let headers = headers_by_range(2_000, move |height| (height % nth == 0).then_some(1));
+            let rest = node(vec![], (1, None), vec![]);
+            Arc::new(move |m: &Message| if m.msg_type == chia_protocol::ProtocolMessageTypes::RequestBlockHeaders { headers(m) } else { rest(m) })
+        };
+        let spawned = |nth: u32| spawn("mocknet", NodeType::FullNode, genesis(), Some(peak_at(2_000)), every(nth));
+        let asked = |node: &MockNode| node.seen.lock().unwrap().iter().filter(|t| **t == chia_protocol::ProtocolMessageTypes::RequestBlockHeaders).count();
+
+        let (a, b) = (spawned(300).await, spawned(300).await);
+        let lane_ab = lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None);
+        let money = PeerLane::new(lane_ab.clone(), Trust::Agreed);
+        assert_eq!(money.transaction_block(1_197, 2_000).await.unwrap(), Some(1_200), "in the first eight");
+        assert_eq!((asked(&a), asked(&b)), (1, 1));
+        assert_eq!(money.transaction_block(1_000, 2_000).await.unwrap(), Some(1_200), "in the twenty-sixth");
+        assert_eq!((asked(&a), asked(&b)), (27, 27));
+        assert_eq!(money.transaction_block(1_201, 1_499).await.unwrap(), None, "none before the next");
+        assert_eq!(money.transaction_block(1_501, 2_000).await.unwrap(), None, "none within the stretch looked at");
+        assert_eq!((asked(&a), asked(&b)), (91, 91), "two stretches of 256 blocks, eight at a time");
+        assert_eq!(money.transaction_block(5, 4).await.unwrap(), None, "no block to ask for");
+        assert_eq!((asked(&a), asked(&b)), (91, 91));
+
+        let (c, d) = (spawned(300).await, spawned(299).await);
+        let lane_cd = lane(vec![(c.addr, Source::Introducer), (d.addr, Source::Gossip)], vec![], false, None);
+        let err = PeerLane::new(lane_cd, Trust::Agreed).transaction_block(1_190, 2_000).await.unwrap_err();
+        assert!(matches!(&err, ChainError::Unanswered(e) if e.to_string().contains("disagree")), "{err}");
     }
 
     /// A loopback address no full node answers at: every connection is closed
@@ -6460,6 +6552,33 @@ mod tests {
         assert_eq!(lane.state.lock().await.unfit, None);
         let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
         assert!(err.to_string().contains("fewer than two agreeing"), "one that can be read is there: {err}");
+    }
+
+    /// A pin that hangs up on the hello was reached: an agreed read, which
+    /// waits for the pins, says why it cannot be read, also while a public
+    /// peer can be. Once a pin can be read, the reason is forgotten.
+    #[tokio::test]
+    async fn a_pin_that_cannot_be_read_is_named_with_its_reason() {
+        use crate::chia_peer::mock::{spawn_with, Manner};
+        let refusing = Manner { knows_fork: true, hangs_up: Some(crate::chia_peer::REFUSED_CODE) };
+        let old = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let public = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        for pin_only in [true, false] {
+            let lane = lane(vec![(public.addr, Source::Introducer)], vec![old.addr.to_string()], pin_only, None);
+            let carrier = PeerLane::new(lane.clone(), Trust::Carrier).peak_height().await;
+            assert_eq!(carrier.is_ok(), !pin_only, "beside the pin, the public peer can be read: {carrier:?}");
+            let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
+            assert!(matches!(err, ChainError::Unanswered(_)), "no verdict on anything, so a parked spend stays parked: {err}");
+            assert!(err.to_string().contains("the pinned full node(s)"), "pin only {pin_only}: {err}");
+            assert!(err.to_string().contains("this version of the game may be too old for the Chia network"), "pin only {pin_only}: {err}");
+            assert!(!err.to_string().contains("unreachable"), "pin only {pin_only}: {err}");
+        }
+
+        // Of two pins, dialled together, the second can be read.
+        let healthy = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        let both = lane(vec![], vec![old.addr.to_string(), healthy.addr.to_string()], true, None);
+        assert_eq!(PeerLane::new(both.clone(), Trust::Agreed).peak_height().await.unwrap(), 100);
+        assert_eq!(both.state.lock().await.pin_unfit, None);
     }
 
     #[tokio::test]

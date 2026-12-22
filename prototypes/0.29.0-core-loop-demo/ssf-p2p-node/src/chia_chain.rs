@@ -134,10 +134,11 @@ impl std::fmt::Display for ChainError {
 
 impl std::error::Error for ChainError {}
 
-/// What the node asks of the chain. Seven operations, one per thing a call
+/// What the node asks of the chain. Eight operations, one per thing a call
 /// site does. The write-side operations (`coin_records_by_names`,
-/// `spend_live`, `push_tx`) have callers only in a `chia-publish` build; the
-/// trait keeps one shape in both builds so an implementation is written once.
+/// `transaction_block`, `spend_live`, `push_tx`) have callers only in a
+/// `chia-publish` build; the trait keeps one shape in both builds so an
+/// implementation is written once.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))]
 pub trait ChainAccess: Send + Sync {
     /// Coins whose creating spend carried `hint` as a memo, confirmed at
@@ -180,6 +181,13 @@ pub trait ChainAccess: Send + Sync {
 
     /// The height of the chain's current peak.
     fn peak_height(&self) -> impl Future<Output = Result<u32, ChainError>> + Send;
+
+    /// The first transaction block from height `from` to height `to`, by the
+    /// headers there; `None` when no block of them is one. Only a transaction
+    /// block carries spends, and a height a spend must land before is
+    /// compared with the last of them below the block it would land in,
+    /// never with the peak.
+    fn transaction_block(&self, from: u32, to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send;
 
     /// Whether a spend pushed earlier is still live: `bundle` is handed to the
     /// mempool again (the wallet protocol has no mempool query; plan §14 (6)).
@@ -345,6 +353,10 @@ pub(crate) mod testing {
             async { Err(silence()) }
         }
 
+        fn transaction_block(&self, _from: u32, _to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send {
+            async { Err(silence()) }
+        }
+
         fn spend_live(&self, _bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
             async { Err(silence()) }
         }
@@ -386,7 +398,9 @@ pub(crate) mod testing {
     /// ([`Scripted::with_peak`]), and a coin's spend only when it was scripted
     /// ([`Scripted::with_spend`], [`Scripted::with_no_spend`]), whatever the
     /// height asked; each coin and height a spend was asked for is kept
-    /// (`asked_spends`), in order. Everything else is unanswered.
+    /// (`asked_spends`), in order. A transaction block is found only among
+    /// those given ([`Scripted::with_transaction_blocks`]), each range asked
+    /// kept (`asked_headers`). Everything else is unanswered.
     pub(crate) struct Scripted {
         pages: std::sync::Mutex<std::collections::VecDeque<CoinListing>>,
         pub(crate) asked_spent: std::sync::Mutex<Vec<bool>>,
@@ -396,6 +410,8 @@ pub(crate) mod testing {
         live: Option<bool>,
         spends: HashMap<Bytes32, Option<PuzzleAndSolution>>,
         pub(crate) asked_spends: std::sync::Mutex<Vec<(Bytes32, u32)>>,
+        transaction_blocks: Option<Vec<u32>>,
+        pub(crate) asked_headers: std::sync::Mutex<Vec<(u32, u32)>>,
     }
 
     impl Scripted {
@@ -409,7 +425,15 @@ pub(crate) mod testing {
                 live: None,
                 spends: HashMap::new(),
                 asked_spends: std::sync::Mutex::new(Vec::new()),
+                transaction_blocks: None,
+                asked_headers: std::sync::Mutex::new(Vec::new()),
             }
+        }
+
+        /// The same chain, whose transaction blocks are the ones at
+        /// `heights`, lowest first, and no others.
+        pub(crate) fn with_transaction_blocks(self, heights: impl IntoIterator<Item = u32>) -> Self {
+            Self { transaction_blocks: Some(heights.into_iter().collect()), ..self }
         }
 
         /// The same chain, answering `peak` as its peak height.
@@ -489,6 +513,12 @@ pub(crate) mod testing {
         fn peak_height(&self) -> impl Future<Output = Result<u32, ChainError>> + Send {
             let peak = self.peak.ok_or_else(silence);
             async move { peak }
+        }
+
+        fn transaction_block(&self, from: u32, to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send {
+            self.asked_headers.lock().unwrap().push((from, to));
+            let found = self.transaction_blocks.as_ref().map(|all| all.iter().copied().find(|h| (from..=to).contains(h))).ok_or_else(silence);
+            async move { found }
         }
 
         fn spend_live(&self, _bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
