@@ -106,11 +106,13 @@ export async function readOnDht(origin: string, now: number): Promise<OnDht> {
 /** Leave the list there, under this hour's keys. */
 export async function writeOnDht(origin: string, list: readonly MyModule[], now: number, versions: readonly number[]): Promise<void> {
   const parts = inParts(list.filter((m) => m.is === 'own' || now - m.at < PASSING_MS));
-  for (const [part, written] of parts.entries()) {
+  // All of them are sealed before the first goes out. That takes a moment each,
+  // and another player, with another key, may be on this computer by then.
+  const items = await Promise.all(parts.map(async (written, part) => {
     const place = onDht(hourOf(now), part);
-    const sealed = await LIST.seal(place, written, DHT_SEALED);
-    await writeDhtItem(origin, LIST.dhtItem(place, momentAfter(now, versions[part] ?? 0), sealed));
-  }
+    return LIST.dhtItem(place, momentAfter(now, versions[part] ?? 0), await LIST.seal(place, written, DHT_SEALED));
+  }));
+  for (const item of items) await writeDhtItem(origin, item);
 }
 
 // ── In the home ─────────────────────────────────────────────────────────────

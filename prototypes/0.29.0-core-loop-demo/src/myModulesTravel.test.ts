@@ -126,6 +126,19 @@ describe('the list on the DHT', () => {
     expect((await readOnDht('http://node', NOW)).modules).toEqual([]);
   });
 
+  it('stays the player\'s where another one takes over the computer between two parts', async () => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const answered = await node(url, init);
+      importRecoveryKey(key(2));
+      return answered;
+    });
+    await writeOnDht('http://node', many(9), NOW, []);
+    vi.stubGlobal('fetch', node);
+    expect((await readOnDht('http://node', NOW)).modules).toEqual([]);
+    importRecoveryKey(key(1));
+    expect((await readOnDht('http://node', NOW)).modules).toEqual(many(9));
+  });
+
   it('can be written over one of a computer whose clock runs fast', async () => {
     await writeOnDht('http://node', [module(1)], NOW, [NOW + DAY]);
     const { versions } = await readOnDht('http://node', NOW);
