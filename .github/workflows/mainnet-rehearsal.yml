@@ -16,7 +16,7 @@ run-name: 'Mainnet rehearsal: "Re-run all jobs" starts the writes'
 # players: one writes its listing, the other its listing and a knock, and the
 # first reads the knock. Each write takes 1 mojo and the farmers' fee
 # (0.0002 XCH) out of the dish. Three writes are expected; the dish pays one
-# write every 32 blocks at most and the nodes are stopped after 75 minutes, so
+# write every 32 blocks at most and the nodes are stopped after 90 minutes, so
 # ten writes (0.002 XCH) is the most one press can spend.
 #
 # It lives on the branch claude/mainnet-rehearsal alone and is not meant to

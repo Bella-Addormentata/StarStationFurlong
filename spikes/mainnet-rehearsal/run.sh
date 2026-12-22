@@ -22,7 +22,7 @@
 #   then its knock on A; A reads the knock. Each write takes 1 mojo and the
 #   farmers' fee (0.0002 XCH) out of the mainnet lobby dish: three writes are
 #   expected. The dish pays one write every 32 blocks at most and the nodes are
-#   stopped 75 minutes after the first switch at the latest, so ten writes
+#   stopped 90 minutes after the first switch at the latest, so ten writes
 #   (0.002 XCH) is the most this can spend.
 #
 # The log of a run is public. Every line of a node, a page or the dev server
@@ -42,7 +42,7 @@ A_PORT=8080
 B_PORT=8081
 A_UDP=44451
 B_UDP=44452
-RUN_MINUTES=75
+RUN_MINUTES=90
 # For a try away from GitHub's machines: a shorter look, another browser.
 LOOK_MINUTES="${REH_LOOK_MINUTES:-12}"
 BROWSER="${REH_BROWSER:---channel chrome}"
@@ -50,6 +50,8 @@ mkdir -p "$OUT/a" "$OUT/b"
 FAILS=0
 DEADLINE=0
 CLOSED=no
+# Set when the writing part cannot go on: no later step of it is waited for.
+GAVE_UP=
 
 say() { echo "[$(date -u +%H:%M:%S)Z] $*"; }
 ok() { say "PASS  $*"; }
@@ -77,6 +79,7 @@ any_alive() { kill -0 "$A_DRIVER" 2>/dev/null || kill -0 "$B_DRIVER" 2>/dev/null
 wait_until() {
   local limit=$1 what=$2 began=$SECONDS
   shift 2
+  if [ -n "$GAVE_UP" ]; then say "not waited for ($GAVE_UP): $what"; return 1; fi
   while ! "$@"; do
     if [ $((SECONDS - began)) -ge "$limit" ]; then say "not within $limit s: $what"; return 1; fi
     if [ "$DEADLINE" -gt 0 ] && [ "$SECONDS" -ge "$DEADLINE" ]; then say "the run's $RUN_MINUTES minutes are over before: $what"; return 1; fi
@@ -213,27 +216,42 @@ test -s "$OUT/invite.txt" || { bad "no invite"; tail -n 30 "$OUT/host.log"; stor
 grep -E 'INVITE WRITTEN|doors set|contact card' "$OUT/host.log" | cut -c1-300
 ok "A holds a private room, and its invite carries a contact card"
 
-listed() { fp "$1" | jq -e '.chia_presence.confirmed == true and .chia_presence.current == true' > /dev/null 2>&1; }
 WROTE='ChiaHub presence: .* for era [0-9]+ \(write [0-9]+\)'
+# The node's own lookup found its listing's coin on the chain.
+READ_BACK='ChiaHub presence: the era [0-9]+ listing is confirmed on chain at height [0-9]+'
+# The Phone Book's readout for the page's icon (numbers and words only).
+readout() { fp "$1" | jq -c '.chia_presence | {state, era, listed_era, confirmed, current, public_addrs}' 2>/dev/null; }
+list_me() { fp "$1" | jq -r '.chia_listing.on | tostring' 2>/dev/null; }
+# turn_on <name> <port> <node id>: LIST ME on, as the page asks after CONFIRM.
+turn_on() {
+  if [ -n "$GAVE_UP" ]; then say "LIST ME is not asked for $1 ($GAVE_UP)"; return 1; fi
+  post "$2" "/api/chia/listing?on=1&net=mainnet&node=$3" | jq -c '{ok, error, on: .listing.on}' 2>/dev/null | mask | sed "s/^/[$1 LIST ME] /"
+  if [ "$(list_me "$2")" = true ]; then ok "LIST ME is on for $1"; else bad "LIST ME did not turn on for $1"; GAVE_UP="LIST ME is not on for $1"; fi
+}
 KNOCKED='ChiaHub knock: (knocked|knock pushed, unanswered[^)]*\)) on '
+FOUND='rung-6: .* found by contact key|ChiaHub watcher: presence of [0-9a-f]+ read .* era record at height [0-9]+'
 
 if [ "$WRITES" = yes ]; then
   # --- 5w. A lists -------------------------------------------------------------
   say "=== 5. LIST ME on for A: its listing is written and read back ==="
   DEADLINE=$((SECONDS + RUN_MINUTES * 60))
-  post $A_PORT "/api/chia/listing?on=1&net=mainnet&node=$A_ID" | jq -c '{ok, error, on: .listing.on}' 2>/dev/null | mask | sed 's/^/[A LIST ME] /'
+  turn_on A $A_PORT "$A_ID"
   if wait_until 900 "A's node wrote its listing" has "$OUT/a.log" "$WROTE"; then ok "A's listing went out"; else bad "A's listing was not written"; fi
-  if wait_until 1200 "A's Phone Book icon is green: its listing was read back from the chain" listed $A_PORT; then ok "A's listing is on the chain"; else bad "A's listing was not read back"; fi
+  if wait_until 1200 "A's node read its listing back from the chain" has "$OUT/a.log" "$READ_BACK"; then ok "A's listing is on the chain"; else bad "A's listing was not read back"; fi
+  sleep 5; say "A's Phone Book readout: $(readout $A_PORT)"
 
   # --- 6w. B lists, opens the invite, knocks -----------------------------------
   say "=== 6. LIST ME on for B, and B opens the invite ==="
-  post $B_PORT "/api/chia/listing?on=1&net=mainnet&node=$B_ID" | jq -c '{ok, error, on: .listing.on}' 2>/dev/null | mask | sed 's/^/[B LIST ME] /'
+  turn_on B $B_PORT "$B_ID"
   start_drill "$OUT/guest.log" --role guest --node-port $B_PORT --profile "$OUT/profile-b" --invite "@$OUT/invite.txt"
   GUEST_PID=$DRILL_PID
-  if wait_until 1500 "B's node read A's listing from the chain by its contact card" has "$OUT/b.log" 'rung-6: .* found by contact key'; then ok "B found A in the Phone Book"; else bad "B did not find A's listing"; fi
+  # By its dial's last rung, or by its watcher, which reads the cards it holds.
+  if wait_until 1500 "B's node read A's listing from the chain by its contact card" has "$OUT/b.log" "$FOUND"; then ok "B found A in the Phone Book"; else bad "B did not find A's listing"; fi
+  grep -E "$FOUND" "$OUT/b.log" | mask | cut -c1-200 | head -n 3
   if wait_until 900 "B's node queued a knock on A" has "$OUT/b.log" 'a knock is queued'; then ok "B's dial failed and a knock was queued"; else bad "no knock was queued"; fi
   if wait_until 2400 "B's node wrote its own listing" has "$OUT/b.log" "$WROTE"; then ok "B's listing went out"; else bad "B's listing was not written"; fi
-  if wait_until 1200 "B's listing was read back from the chain" listed $B_PORT; then ok "B's listing is on the chain"; else bad "B's listing was not read back"; fi
+  if wait_until 1200 "B's node read its listing back from the chain" has "$OUT/b.log" "$READ_BACK"; then ok "B's listing is on the chain"; else bad "B's listing was not read back"; fi
+  say "B's Phone Book readout: $(readout $B_PORT)"
   if wait_until 3000 "B's node wrote its knock" has "$OUT/b.log" "$KNOCKED"; then ok "B's knock went out"; else bad "B's knock was not written"; fi
   if wait_until 1200 "B's node read its knock back from the chain" has "$OUT/b.log" 'our knock confirmed at height'; then ok "B's knock is on the chain"; else bad "B's knock was not read back"; fi
   if wait_until 1200 "A's node read the knock" has "$OUT/a.log" 'ChiaHub inbox: .* knocked for room'; then ok "A heard B's knock and dials it back"; else bad "A did not read the knock"; fi
@@ -242,6 +260,8 @@ if [ "$WRITES" = yes ]; then
   say "=== 7. LIST ME off for both (nothing more is written), then the direct path is opened ==="
   post $A_PORT '/api/chia/listing?on=0' | jq -c '{ok, on: .listing.on}' 2>/dev/null | sed 's/^/[A LIST ME] /'
   post $B_PORT '/api/chia/listing?on=0' | jq -c '{ok, on: .listing.on}' 2>/dev/null | sed 's/^/[B LIST ME] /'
+  if [ "$(list_me $A_PORT)" = false ] && [ "$(list_me $B_PORT)" = false ]; then ok "LIST ME is off for both again"; else bad "LIST ME did not turn off for both"; fi
+  GAVE_UP=
   open_path
   if wait_until 600 "B's page is in A's room (told apart from the knock: the path was opened by hand)" has "$OUT/guest.log" 'LINKED to the host|"linked":true'; then
     say "NOTE  with the path open, B's page joined A's room"

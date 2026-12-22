@@ -880,6 +880,8 @@ async fn live_rehearsal_review() {
                 ));
             }
         }
+        let own: Vec<&str> = node["addrs"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).collect();
+        println!("REVIEW {name}: its node knows {} address(es) of its own, {} of them public (what a listing of its would carry)", own.len(), own.iter().filter(|a| is_public(a)).count());
         println!(
             "REVIEW {name}: node {}, a wallet: {}, a contact key: {}, a listing in its files: {}, knocks sent in its files: {}",
             short(node_id.as_bytes().chunks(2).take(4).flat_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap_or("00"), 16).ok()).collect::<Vec<u8>>()),
