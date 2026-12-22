@@ -38,6 +38,8 @@ import {
   rememberBerthHere,
   releaseEveryDock,
   completeArrival,
+  dockAtGate,
+  pickedBerth,
   planArrivalDock,
   arrivalBerths,
   type ArrivalOutcome,
@@ -69,6 +71,7 @@ import {
   writeStationBerth,
   type FlightRecord,
 } from './shipDoc';
+import { readGatePick, writeGatePick } from './gatePick';
 import { ownNodeRecord } from './network/roomCap';
 import {
   adriftAt, adriftPlace, destinationsFrom, destinationsFromRecords, locationPlanet, planHop, setStationDirectory, DEFAULT_STATIONS,
@@ -1797,6 +1800,168 @@ describe('arrival gates', () => {
       const s = settled();
       completeArrival(docking, { gate: 2, onSettled: s.onSettled });
       expect(await s.promise).toMatchObject({ kind: 'docked', gate: 2 });
+    });
+
+    describe('🎯 with a gate the pilot picked', () => {
+      beforeEach(() => setBerthSeedResolver((room) => (room === 'high-gates' ? SEED_GATE_ROOM : undefined)));
+      afterEach(() => setBerthSeedResolver(null));
+      const pick = (n: number, doorId: string, roomId = 'high-gates') =>
+        writeGatePick({ station: 'high-orbit', roomId, doorId, gate: n, wall: 'x+', lateral: 1, at: Date.now() });
+
+      it('tries that gate first, once', async () => {
+        arriveAtGates([gate(1, 'east'), gate(2, 'west'), gate(3, 'north')]);
+        expect(pick(3, 'north')).toBe(true);
+        const docking = gatedDocking([]);
+        const s = settled();
+        expect(completeArrival(docking, { onSettled: s.onSettled })).toEqual({ kind: 'docking', stationName: 'High Orbit', gate: 3 });
+        expect(await s.promise).toEqual({ kind: 'docked', stationName: 'High Orbit', gate: 3 });
+        expect(docking.tried).toEqual(['north']);
+        // The next trip here starts with none picked.
+        expect(readGatePick('high-orbit')).toBeNull();
+      });
+
+      it('goes on to the station\'s others when it turns the ship away', async () => {
+        arriveAtGates([gate(1, 'east'), gate(2, 'west'), gate(3, 'north')]);
+        pick(3, 'north');
+        const docking = gatedDocking(['north', 'east']);
+        const s = settled();
+        completeArrival(docking, { onSettled: s.onSettled });
+        expect(await s.promise).toEqual({ kind: 'docked', stationName: 'High Orbit', gate: 2 });
+        expect(docking.tried).toEqual(['north', 'east', 'west']);
+      });
+
+      it('asks it whatever this game\'s list says of it, old as that may be', async () => {
+        for (const listed of [[], [{ ...gate(1, 'east'), access: 'closed' as const }], [gate(1, 'east', true), gate(2, 'west')]]) {
+          arriveAtGates(listed);
+          pick(1, 'east');
+          const docking = gatedDocking([]);
+          const s = settled();
+          completeArrival(docking, { onSettled: s.onSettled });
+          expect(await s.promise, JSON.stringify(listed)).toEqual({ kind: 'docked', stationName: 'High Orbit', gate: 1 });
+          expect(docking.tried).toEqual(['east']);
+        }
+      });
+
+      it('leaves a route\'s stop its own gate, and a gate it cannot reach out', async () => {
+        arriveAtGates([gate(1, 'east'), gate(2, 'west')]);
+        pick(2, 'west');
+        const route = gatedDocking([]);
+        let s = settled();
+        completeArrival(route, { gate: 1, onSettled: s.onSettled });
+        expect(await s.promise).toMatchObject({ kind: 'docked', gate: 1 });
+
+        arriveAtGates([gate(1, 'east'), gate(2, 'west')]);
+        expect(pick(9, 'south', 'room-without-a-pass')).toBe(true);
+        expect(pickedBerth('high-orbit', route.ports())).toBeNull();
+        const docking = gatedDocking([]);
+        s = settled();
+        completeArrival(docking, { onSettled: s.onSettled });
+        expect(await s.promise).toMatchObject({ kind: 'docked', gate: 1 });
+      });
+    });
+
+    describe('🎯 at the gate the pilot picks, from beside the station', () => {
+      /** At rest beside Furlong, undocked; the port last docked elsewhere. */
+      const beside = (locationId = 'furlong-station') => {
+        setStationDirectory({ stations: () => [{ ...DEFAULT_STATIONS[0], berths: [gate(1, 'east'), gate(2, 'west')] }, DEFAULT_STATIONS[1]] });
+        writeDoorTombstone('north', SEED_HIGH, { farDoor: 'south', farWall: 'y+', farLateral: 1, undockedAt: 2000 });
+        writeFlightRecord({ status: 'docked', locationId });
+        writeRestPlace({ at: placeOfStation('furlong-station'), since: 2000 });
+      };
+
+      it('docks there, and nowhere else', async () => {
+        beside();
+        const docking = gatedDocking([]);
+        const s = settled();
+        expect(dockAtGate(docking, 'furlong-station', gate(2, 'west'), { onSettled: s.onSettled }))
+          .toEqual({ kind: 'docking', stationName: 'Furlong Station', gate: 2 });
+        expect(await s.promise).toEqual({ kind: 'docked', stationName: 'Furlong Station', gate: 2 });
+        expect(docking.tried).toEqual(['west']);
+        const north = classifyDockPort(readDoor('north'));
+        expect(north.kind === 'docked' && [north.address, north.record.farDoor]).toEqual([SEED_GATE_ROOM, 'west']);
+        expect(readRestPlace()).toEqual({ at: placeOfStation('furlong-station'), since: expect.any(Number), docks: ['north'] });
+      });
+
+      it('turned away, stays beside the station with its last berth remembered', async () => {
+        beside();
+        const before = readDoor('north');
+        const docking = gatedDocking(['west']);
+        const s = settled();
+        dockAtGate(docking, 'furlong-station', gate(2, 'west'), { onSettled: s.onSettled });
+        expect(await s.promise).toEqual({ kind: 'none', stationName: 'Furlong Station', reason: 'berths-taken' });
+        expect(docking.tried).toEqual(['west']);
+        expect(readDoor('north')).toEqual(before);
+        expect(readRestPlace()).toEqual({ at: placeOfStation('furlong-station'), since: expect.any(Number) });
+        expect(shipPlaceId(readFlightRecord())).toBe('furlong-station');
+      });
+
+      it('turned away, leaves alone a port another pilot pointed at another gate meanwhile', async () => {
+        beside();
+        const base = gatedDocking(['west']);
+        const theirs = { farDoor: 'east', farWall: 'x+' as const, undockedAt: Date.now() + 5_000 };
+        const s = settled();
+        dockAtGate({
+          ...base,
+          dock: async (doorId: string) => {
+            writeDoorTombstone(doorId, SEED_GATE_ROOM, theirs);
+            return { ok: false, reason: 'changed' } as const;
+          },
+        }, 'furlong-station', gate(2, 'west'), { onSettled: s.onSettled });
+        expect(await s.promise).toMatchObject({ kind: 'none' });
+        const north = classifyDockPort(readDoor('north'));
+        expect(north.kind === 'undocked' && [north.address, north.memory]).toEqual([SEED_GATE_ROOM, theirs]);
+      });
+
+      it('turned away from a gate gone for good, remembers its last berth, unless the port is gone as well', async () => {
+        for (const ports of [undefined, () => []]) {
+          beside();
+          const before = readDoor('north');
+          const base = gatedDocking(['west']);
+          let asked = false;
+          const s = settled();
+          dockAtGate({
+            ...base,
+            ports: () => (asked && ports ? ports() : base.ports()),
+            // DOCK drops the memory of a berth that was removed.
+            dock: async (doorId: string) => {
+              asked = true;
+              writeDoorTombstone(doorId, SEED_GATE_ROOM);
+              return { ok: false, reason: 'gone' } as const;
+            },
+          }, 'furlong-station', gate(2, 'west'), { onSettled: s.onSettled });
+          expect(await s.promise).toMatchObject({ kind: 'none' });
+          if (ports) expect(classifyDockPort(readDoor('north')).kind).toBe('free');
+          else expect(readDoor('north')).toEqual(before);
+        }
+      });
+
+      it('is for a ship at rest there alone', () => {
+        const docking = gatedDocking([]);
+        beside('high-orbit');
+        writeRestPlace(null);
+        expect(dockAtGate(docking, 'furlong-station', gate(2, 'west'))).toBeNull();
+        expect(dockAtGate(docking, 'no-such-station', gate(2, 'west'))).toBeNull();
+        beside();
+        writeFlightRecord({ status: 'in-flight', locationId: 'furlong-station', destinationId: 'high-orbit', departedAt: 1, etaAt: 2 });
+        expect(dockAtGate(docking, 'furlong-station', gate(2, 'west'))).toBeNull();
+        expect(docking.tried).toEqual([]);
+      });
+
+      it('goes by where the ship rests, and docks no ship twice', async () => {
+        // Cast off from a dock made by hand: beside Furlong, which let it go,
+        // while its flight record still names the last station it flew to.
+        beside('high-orbit');
+        writeRestPlace({ at: placeOfStation('furlong-station'), since: 2000, from: 'furlong-station' });
+        const docking = gatedDocking([]);
+        const s = settled();
+        expect(shipPlaceId(readFlightRecord())).toBe('furlong-station');
+        dockAtGate(docking, 'furlong-station', gate(1, 'east'), { onSettled: s.onSettled });
+        expect(await s.promise).toMatchObject({ kind: 'docked', gate: 1 });
+        expect(readFlightRecord()).toEqual({ status: 'docked', locationId: 'furlong-station' });
+        expect(dockAtGate(docking, 'furlong-station', gate(2, 'west')))
+          .toEqual({ kind: 'none', stationName: 'Furlong Station', reason: 'already-docked' });
+        expect(docking.tried).toEqual(['east']);
+      });
     });
 
     it('reports the gate another commander docked the ship at meanwhile', async () => {

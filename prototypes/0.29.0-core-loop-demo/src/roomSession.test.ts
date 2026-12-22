@@ -2,8 +2,9 @@
  * 🚏🤖📡 A room session held open (roomSession.openRoomSession), over a
  * stand-in transport: what it reads from an address, when it hands a session
  * over (only once the room's real state has arrived), whose answer it waits
- * for, how it hangs up (once, both halves), what a confirm says, and the open
- * deadline (a late open is hung up, never handed over).
+ * for, how it hangs up (once, both halves), what a confirm says, that its
+ * holder hears of a lost link, and the open deadline (a late open is hung up,
+ * never handed over).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
@@ -16,6 +17,7 @@ const net = vi.hoisted(() => ({
   ready: (_sync: unknown, _ms: number, _hostedHere: boolean): Promise<boolean> => Promise.resolve(true),
   readyCalls: [] as Array<{ ms: number; hostedHere: boolean }>,
   confirm: (_since: Uint8Array, _ms: number): Promise<boolean> => Promise.resolve(true),
+  linkLost: new Promise<void>(() => {}),
 }));
 
 vi.mock('./network/NetworkProvider', () => ({
@@ -33,6 +35,9 @@ vi.mock('./network/NetworkProvider', () => ({
     onEnvelope(): void {}
     getBootRecord(): null {
       return null;
+    }
+    whenLinkLost(): Promise<void> {
+      return net.linkLost;
     }
     disconnect(): Promise<void> {
       this.disconnects++;
@@ -103,6 +108,7 @@ beforeEach(() => {
   net.connect = () => Promise.resolve();
   net.ready = () => Promise.resolve(true);
   net.confirm = () => Promise.resolve(true);
+  net.linkLost = new Promise<void>(() => {});
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -149,6 +155,22 @@ describe('opening a room session', () => {
     const s = await openRoomSession(deps(), 'x');
     net.confirm = () => Promise.reject(new Error('channel gone'));
     expect(await s!.confirm(new Uint8Array(), 1000)).toBe(false);
+  });
+
+  it("tells its holder when the link to this machine's node goes away", async () => {
+    let lose = (): void => {};
+    net.linkLost = new Promise<void>((r) => { lose = r; });
+    const s = await openRoomSession(deps(), 'x');
+    let told = false;
+    void s!.lost.then(() => { told = true; });
+    await Promise.resolve();
+    expect(told).toBe(false);
+    lose();
+    await s!.lost;
+    expect(told).toBe(true);
+    // It is the holder's to hang up.
+    expect(s!.closed).toBe(false);
+    expect(net.providers[0].disconnects).toBe(0);
   });
 
   it('waits for the live host of a room hosted elsewhere, and for a replica here', async () => {

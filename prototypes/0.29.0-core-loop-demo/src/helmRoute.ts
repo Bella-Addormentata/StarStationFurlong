@@ -15,9 +15,9 @@
  *   Stops come from the stations around the ship's planet that have a known
  *   berth door (routeStopCandidates): each gate the station lists and admits
  *   this ship (dockRules.gateAdmits: never a closed gate, never one reserved
- *   for another ship; a granted-captains gate is offered as "needs a granted
- *   rider aboard", A9.5), then the berth the ship remembers there, then the
- *   dock it is in now (A1). Each stop pins its gate or allows any open gate
+ *   for another ship; a gate by permission is offered as that, A9.5), then
+ *   the berth the ship remembers there, then the dock it is in now (A1).
+ *   Each stop pins its gate or allows any open gate
  *   (choice 9: gate change); has a minimum wait of 30 s to 10 min; and the
  *   editor shows each leg's flight time, window spacing and fuel, priced
  *   exactly as the timetable prices them (pilotRoute.stopPairWindow). A
@@ -259,9 +259,9 @@ export interface RouteGateChoice {
   /** The route's copy of it (never a pass). */
   berth: Omit<RouteBerth, 'anyGate'>;
   source: RouteGateSource;
-  /** 'reserved': reserved for THIS ship; 'pass': the station's granted
-   *  captains only, so a rider whose captain was granted there must be
-   *  aboard to dock (A9.5). Absent: open. */
+  /** 'reserved': reserved for THIS ship; 'pass': by permission, so a rider
+   *  whose captain was granted there must be aboard to dock (A9.5), or the
+   *  ship be cleared there (dockAsks.ts). Absent: open. */
   access?: 'reserved' | 'pass';
   /** The station's atlas shows a ship docked there now. */
   occupied?: boolean;
@@ -413,7 +413,7 @@ export function describeGateChoice(c: RouteGateChoice): string {
         : 'Berth door';
   const notes: string[] = [];
   if (c.access === 'reserved') notes.push('reserved for this ship');
-  if (c.access === 'pass') notes.push('needs a granted rider aboard');
+  if (c.access === 'pass') notes.push('by permission');
   if (c.occupied) notes.push('taken now');
   if (!c.held) notes.push('no pass');
   return notes.length ? `${name} · ${notes.join(' · ')}` : name;

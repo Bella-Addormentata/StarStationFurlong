@@ -748,7 +748,7 @@ describe('the helm dashboard\'s faces', () => {
     // 🖥 With a flight computer on the console, those panels are its FLIGHT
     // app (the CRT has its own phone dock, so the bare helm face); without
     // one, the owner can install it.
-    expect(block).toContain('? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), reopen })');
+    expect(block).toContain('? createHelmCrtUI({ itemId: deviceId, flight: () => panels(helmFace), docking: docking ?? null, reopen })');
     expect(block).toContain(': withCrtInstall(panels(shipFace), deviceId, reopen),');
     expect(block).toMatch(/,\n\s+deviceId,\n\s+\);/);
     expect(block).toContain('deviceFocus.beginFocus(this.player, device, ui);');

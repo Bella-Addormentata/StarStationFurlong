@@ -78,7 +78,7 @@ import {
 // 🛰️ #30 SH3: destinations are the other stations orbiting this planet.
 import {
   adriftPlace, destinationsFrom, flightCapable, followsFlightRecord, groundedBy, isKnownStation, localStationId, planHop,
-  stationHere, withStationSnapshot, type HopPlan,
+  stationHere, withStationSnapshot, type HopPlan, type StationDestination,
 } from './stationDirectory';
 import { atlasComponent, dismantledRoomIds, readAtlas as readStationAtlas, subscribeSharedAtlas } from './stationAtlas';
 import { StationPlanView } from './stationPlanView';
@@ -112,6 +112,7 @@ import {
   releaseEveryDock,
   rememberBerthHere,
   completeArrival,
+  pickedBerth,
   planArrivalDock,
   resolveRememberedBerth,
   shipLocationId,
@@ -2142,6 +2143,73 @@ export function robotCaptainOptions(): Array<{ dockId: string; label: string; el
   }));
 }
 
+/** Where the helm says this module is. A room that does not follow its flight
+ *  record (a station's own room, or one that cannot fly) is where its station
+ *  is, as the holotable and the room resolver place it; its record may be an
+ *  empty doc's default. */
+function helmPlaceId(flight: FlightRecord): string {
+  return (followsFlightRecord(flight.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
+    ?? shipLocationId(flight, hasLiveDock());
+}
+
+/** A place as the helm names it. A station that dropped out of the directory
+ *  is named as unlisted, never passed off as home (findDestination's
+ *  fallback). */
+function placeNamed(id: string): StationDestination {
+  if (isKnownStation(id)) return findDestination(id);
+  // Waiting in open orbit where a station left (shipArrival).
+  const adrift = adriftPlace(id);
+  return adrift
+    ? { ...findDestination(id), id, planetId: adrift.planetId, name: `open orbit around ${planetById(adrift.planetId).name}` }
+    : { ...findDestination(id), id, name: 'an unlisted station' };
+}
+
+/** ⚓ This module as the helm reads it: what the flight computer's DOCKING app
+ *  goes by (helmCrtDocking.ts), so the two never disagree about the ship. */
+export interface HelmShip {
+  flight: FlightRecord;
+  /** 🚏 A ferry route's timetable flies it, and its keeper docks it. */
+  onRoute: boolean;
+  /** Where it is (in flight: where it left), and whether that is a station
+   *  this game lists. */
+  place: { id: string; name: string; listed: boolean };
+  destination: { id: string; name: string } | null;
+  /** The player may fly it. */
+  commander: boolean;
+  /** A DEPART or an UNDOCK & FLY waits for its docks to let go, at this helm
+   *  or another aboard. */
+  castingOff: boolean;
+  /** A station's own room: it never departs (stationDirectory.groundedBy). */
+  grounded: boolean;
+  engines: number;
+  tanks: number;
+  fuel: number;
+  capacity: number;
+  /** Gangways that hold it. */
+  gangways: number;
+}
+
+export function readHelmShip(now = Date.now()): HelmShip {
+  const { flight, route } = resolveShipFlight(now);
+  const named = (id: string) => ({ id, name: placeNamed(id).name });
+  const at = helmPlaceId(flight);
+  const capacity = shipFuelCapacity();
+  return {
+    flight,
+    onRoute: route !== null,
+    place: { ...named(at), listed: isKnownStation(at) },
+    destination: flight.destinationId ? named(flight.destinationId) : null,
+    commander: helmIsCommander(),
+    castingOff: castingOffHere() || readCastOffHold(now) !== null,
+    grounded: groundedBy() !== null,
+    engines: countFunction('engine'),
+    tanks: countFunction('fuelTank'),
+    fuel: clampFuelToCapacity(readFuelLevel(capacity), capacity),
+    capacity,
+    gangways: enumerateChainedDoors().length,
+  };
+}
+
 /**
  * ⚓ #163: what the helm's DOCKING COMPUTER reads and does. world.ts wires it
  * to the room's docking system — the same DOCK / UNDOCK the door panel runs,
@@ -2306,7 +2374,7 @@ export function noteShipArrival(outcome: ArrivalOutcome | null): void {
   setArrivalNote({
     tone: 'warn',
     text: outcome.reason === 'berths-taken'
-      ? `Arrived at ${outcome.stationName} — every berth the ship tried refused it (taken, closed, out of reach, not open to this ship, or no rights or room at the port). Check the dock port's panel, dock from it when that clears, or ask the station's owner for a grant at a gate that admits only granted captains.`
+      ? `Arrived at ${outcome.stationName} — every berth the ship tried refused it (taken, closed, out of reach, not open to this ship, or no rights or room at the port). Check the dock port's panel, dock from it when that clears, or ask the station's owner for a gate that docks by permission (a flight computer's DOCKING app asks for you).`
       : outcome.reason === 'occupied'
       ? `Arrived at ${outcome.stationName} — every berth the ship tried is occupied (or not open to this ship). Dock from a door panel when one frees up.`
       : outcome.reason === 'unreachable'
@@ -2451,8 +2519,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       load = { ok: false, why: 'The ship is under way: load a flight plan once it has docked.' };
     } else {
       // Where the ship is, as the panel names it (render's `named`).
-      const hereId = (followsFlightRecord(f.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
-        ?? shipLocationId(f, hasLiveDock());
+      const hereId = helmPlaceId(f);
       const known = isKnownStation(hereId) ? findDestination(hereId) : null;
       const adrift = known ? null : adriftPlace(hereId);
       const here = known ?? {
@@ -2542,25 +2609,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
     const commander = helmIsCommander();
     const chained = enumerateChainedDoors();
-    // A station that dropped out of the directory is named as unlisted, never
-    // passed off as home (findDestination's fallback).
-    const named = (id: string) => {
-      if (isKnownStation(id)) return findDestination(id);
-      // Waiting in open orbit where a station left (shipArrival).
-      const adrift = adriftPlace(id);
-      return adrift
-        ? { ...findDestination(id), id, planetId: adrift.planetId, name: `open orbit around ${planetById(adrift.planetId).name}` }
-        : { ...findDestination(id), id, name: 'an unlisted station' };
-    };
-    // A room that does not follow its flight record (a station's own room,
-    // or one that cannot fly) is where its station is, as the holotable and
-    // the room resolver place it; its record may be an empty doc's default.
     const capable = flightCapable(isShipReady());
-    const location = named(
-      (followsFlightRecord(flight.status, capable) ? null : currentStation()?.id)
-        ?? shipLocationId(flight, hasLiveDock()),
-    );
-    const destination = flight.destinationId ? named(flight.destinationId) : null;
+    const location = placeNamed(helmPlaceId(flight));
+    const destination = flight.destinationId ? placeNamed(flight.destinationId) : null;
     const choices = destinationsFrom(location.id).filter((d) => !stationFliesFree(d.id, now));
     // 🚏 The ship's route: saved, running (a paused one included: routeRun),
     // and — while its timetable rules the flight — the next stop, which the
@@ -2787,7 +2838,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       const freeNoteNow = freeNote && now < freeNote.until ? freeNote.text : '';
       const freeLaunch = `
           <button id="helm-free-btn"${freeBlock ? ' disabled' : ''} style="width:100%; margin-top:10px; padding:8px; border-radius:6px; border:1px solid ${freeBlock ? 'rgba(212,168,75,0.25)' : '#81D4FA'}; background:${freeBlock ? 'rgba(80,80,80,0.15)' : 'rgba(129,212,250,0.14)'}; color:${freeBlock ? 'rgba(212,168,75,0.4)' : '#81D4FA'}; font-family:inherit; font-weight:800; cursor:${freeBlock ? 'not-allowed' : 'pointer'}; text-transform:uppercase;">${isStationOwnRoom() ? '🕹️ FLY THE STATION BY HAND' : '🕹️ UNDOCK &amp; FLY BY HAND'}</button>
-          <div${freeNoteNow ? ' data-helm-note' : ''} style="font-size:10px; color:${freeBlock || freeNoteNow ? '#FFB74D' : 'rgba(212,168,75,0.7)'}; margin-top:6px; line-height:1.4;">${esc(freeNoteNow || freeBlock || (isStationOwnRoom()
+          <div${freeNoteNow ? ' data-helm-note' : freeBlock ? ' data-helm-why="free"' : ''} style="font-size:10px; color:${freeBlock || freeNoteNow ? '#FFB74D' : 'rgba(212,168,75,0.7)'}; margin-top:6px; line-height:1.4;">${esc(freeNoteNow || freeBlock || (isStationOwnRoom()
             ? 'The station flies by itself with the keyboard or a joystick, its docks closed, until you PARK it in a new orbit.'
             : 'Cast off and fly with the keyboard or a joystick; AUTO-DOCK when you are close to a station.'))}</div>`;
       const warnCopy = towingNow
@@ -2838,7 +2889,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           <button id="helm-depart-btn"${btnEnabled ? '' : ' disabled'} style="width:100%; margin-top:8px; padding:8px; border-radius:6px; border:1px solid ${btnEnabled ? btnTone : 'rgba(212,168,75,0.25)'}; background:${btnEnabled ? (btnTone === '#00E676' ? 'rgba(0,230,118,0.18)' : 'rgba(255,183,77,0.16)') : 'rgba(80,80,80,0.15)'}; color:${btnEnabled ? btnTone : 'rgba(212,168,75,0.4)'}; font-family:inherit; font-weight:800; cursor:${btnEnabled ? 'pointer' : 'not-allowed'}; text-transform:uppercase;">${btnLabel}</button>
           ${windowNote}
           ${planNote ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">${esc(planNote)}</div>` : ''}
-          ${warnCopy ? `<div style="font-size:10px; color:#FFB74D; margin-top:6px; line-height:1.4;">${esc(warnCopy)}</div>` : ''}
+          ${warnCopy ? `<div data-helm-why="depart" style="font-size:10px; color:#FFB74D; margin-top:6px; line-height:1.4;">${esc(warnCopy)}</div>` : ''}
           ${castOffNote}
           ${freeLaunch}
         </div>`;
@@ -3771,7 +3822,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       else if (cand.orbitSlot !== s.orbitSlot || cand.planetId !== s.planetId
         || cand.orbit?.radiusKm !== s.orbit?.radiusKm || cand.orbit?.phase0 !== s.orbit?.phase0) warns.push('Its orbit changed since it was added: SAVE or START copies the new one.');
       if (!holdsPassFor(s.berth.roomId)) warns.push('You hold no pass for its berth room: another rider must dock the ferry there.');
-      if (ci >= 0 && choices[ci].access === 'pass') warns.push('A granted-captains gate: it docks only with a granted rider aboard, else the ferry uses another gate.');
+      if (ci >= 0 && choices[ci].access === 'pass') warns.push('That gate docks ships by permission: without it (a rider granted at its door, or a clearance for this ship) the ferry uses another gate.');
       const leg = draftLegAfter(d, i);
       const legLine = !leg ? ''
         : leg.window
@@ -4313,6 +4364,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       remembered: resolveRememberedBerth(readStationBerth(station.id), ports),
       ports,
       shipRoomId: currentRoomId(),
+      picked: pickedBerth(station.id, ports, now),
     });
     if (plan.kind === 'none' && plan.reason !== 'already-docked') {
       flashFree(plan.reason === 'no-port'

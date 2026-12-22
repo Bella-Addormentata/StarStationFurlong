@@ -27,13 +27,15 @@ import {
 /**
  * The flight computer's apps, in rail order. FLIGHT is the helm itself (the
  * panels that popped up over the room before); FLIGHT CONTROLS the cockpit
- * (helmCrtControls.ts); PHONE LINK and MAPS are the desk's. Off the rail:
+ * (helmCrtControls.ts); DOCKING the docking scope and the stations' gates
+ * (helmCrtDocking.ts); PHONE LINK and MAPS are the desk's. Off the rail:
  * SETTINGS, from the gear on the bar (the computer's own options, as at the
  * desk), and the LOGIN a PIN puts up.
  */
 export const HELM_CRT_APPS: readonly (CrtRailApp & { label: string; blurb: string })[] = [
   { id: 'flight', icon: 'flight', title: 'FLIGHT', label: 'FLIGHT', blurb: 'The helm: the ship, fuel and docking, flight plans, the route and station keeping.' },
   { id: 'controls', icon: 'stick', title: 'FLIGHT CONTROLS', label: 'STICK', blurb: 'The cockpit: what the craft is doing, and its main controls.' },
+  { id: 'docking', icon: 'docking', title: 'DOCKING', label: 'DOCKING', blurb: 'A station\u2019s gates, live: dock, undock, pick a gate and ask for one.' },
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', blurb: 'Your SpacePhone on the big screen: LOAD INTO HELM from its PLANS.' },
   { id: 'maps', icon: 'maps', title: 'MAPS', label: 'MAPS', blurb: 'The solar system and the known galaxy.' },
   { id: 'settings', icon: 'settings', title: 'SETTINGS', label: 'SETTINGS', blurb: 'This flight computer\u2019s options.', rail: false },
@@ -91,7 +93,7 @@ export function paintHelmCrtIdle(ctx: CrtScreenSurface, s: HelmCrtIdle, wallpape
   const y = 132;
   frame(ctx, 24, y, 208, 54, 'FLIGHT COMPUTER');
   drawPixelText(ctx, s.locked ? 'LOCKED: PIN NEEDED' : 'OPEN: NO PIN SET', 30, y + 14, s.locked ? AMBER.white : AMBER.hot);
-  drawPixelText(ctx, 'APPS: FLIGHT · STICK · PHONE', 30, y + 25, AMBER.mid);
+  drawPixelText(ctx, 'FLIGHT · STICK · DOCKING · PHONE', 30, y + 25, AMBER.mid);
   const end = drawPixelText(ctx, s.locked ? '▸ STEP UP AND LOG IN' : '▸ STEP UP TO FLY', 30, y + 38, AMBER.white);
   if (s.blink) {
     ctx.fillStyle = AMBER.white;

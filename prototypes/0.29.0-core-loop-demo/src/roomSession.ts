@@ -49,6 +49,10 @@ export interface RoomSession {
   /** Hang up (once; later calls do nothing). */
   close(): void;
   readonly closed: boolean;
+  /** Settles when the link to this machine's node goes away by itself (the
+   *  node restarted), never for a `close`: the replica then hears nothing
+   *  more, and it is the holder's to hang up and call again. */
+  readonly lost: Promise<void>;
 }
 
 /** How long the dial and the channel may each take. */
@@ -147,6 +151,7 @@ export function openRoomSession(deps: RoomSessionDeps, address: string): Promise
       get closed() {
         return closed;
       },
+      lost: p.whenLinkLost(),
     };
   };
 

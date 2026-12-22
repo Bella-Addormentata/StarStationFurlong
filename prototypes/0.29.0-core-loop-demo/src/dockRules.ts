@@ -370,14 +370,15 @@ export const FAR_DOCK_REFUSAL: Record<Extract<FarDock, { action: 'refuse' }>['re
   closed: 'That berth was closed — its dock port was removed.',
   superseded: 'A newer DOCK of this port already holds that berth.',
   'no-gate': 'That station has used every gate number — no new dock port can be fitted there.',
-  'not-allowed': 'That gate does not admit this ship — the station has closed it, reserved it for another ship, or opened it only to captains granted at its door.',
+  'not-allowed': 'That gate does not admit this ship — the station has closed it, reserved it for another ship, or docks ships there by permission, which this one does not have.',
 };
 
 /** ⚓🚦 Who the far gate admits (doorPolicy gateAccessIn): absent = open. */
 export interface FarGateAccess {
   access: 'open' | 'pass' | 'reserved' | 'closed';
   reservedFor?: string;
-  /** The docking captain holds the owner's grant at that door. */
+  /** The docking captain holds the owner's grant at that door, or the ship
+   *  is cleared to dock there (dockAsks.ts). */
   granted?: boolean;
 }
 
