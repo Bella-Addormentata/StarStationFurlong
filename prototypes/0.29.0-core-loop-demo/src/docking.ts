@@ -1579,7 +1579,7 @@ export class DoorDockingPortSystem {
              end shows exactly what the station gets. -->
         <div id="docking-provision-place" style="display:flex; align-items:center; gap:6px; margin-bottom:5px; font-size:10px;">
           <span style="color:rgba(212,168,75,0.6);">NEW MODULE DOOR:</span>
-          <button id="docking-place-rotate" type="button" title="Rotate the new module — which of its walls carries the door" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">⟳ WEST</button>
+          <button id="docking-place-rotate" type="button" title="Rotate the new module — which of its walls carries the door" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">⟳ 0°</button>
           <span style="flex:1;"></span>
           <button id="docking-place-left" type="button" title="Shift the door along its wall" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">◀</button>
           <span id="docking-place-lat" style="min-width:44px; text-align:center; color:rgba(212,168,75,0.7); font-size:9px;">CENTRE</span>
@@ -3357,11 +3357,15 @@ export class DoorDockingPortSystem {
     const module = held ? undefined : this.moduleToTakeApart(doorId);
     const mayBuild = this.canConstruct(doorId);
     const free = !held && readDoor(doorId)?.paired !== true;
+    const placing = mayBuild && free;
+    // A door that comes free with its panel open: nothing was painted yet of
+    // the place and the sizes of a new module there.
+    if (placing && document.getElementById("docking-provision-place")?.style.display === "none") this.paintPlacement?.(doorId);
     for (const id of ["docking-assembly", "docking-address", "docking-provision-template", "docking-request-btn"]) show(id, !held);
-    for (const id of ["docking-provision-place", "docking-provision-size"]) show(id, mayBuild && free, "flex");
-    show("docking-provision-btn", !held && !(mayBuild && free));
-    show("docking-build-start", mayBuild && free);
-    show("docking-build-needs", mayBuild && free, "flex");
+    for (const id of ["docking-provision-place", "docking-provision-size"]) show(id, placing, "flex");
+    show("docking-provision-btn", !held && !placing);
+    show("docking-build-start", placing);
+    show("docking-build-needs", placing, "flex");
     show("docking-build-box", !!build, "flex");
     show("docking-apart-box", !!module, "flex");
     this.ownLength.render(room, canEditRoom().ok && room.builds.every(isDoorBuild), paint);
@@ -3389,7 +3393,7 @@ export class DoorDockingPortSystem {
       const start = document.getElementById("docking-apart-start");
       show("docking-apart-start", !module.blocked);
       if (start) start.textContent = this.pressedOnce === module.roomId ? "PRESS AGAIN: IT CAN'T BE PUT BACK AFTERWARDS" : "🔧 TAKE APART";
-    } else if (mayBuild && free) {
+    } else if (placing) {
       paint("docking-build-needs", buildNeedsHtml(room, this.choiceFor(doorId).dims));
       const start = document.getElementById("docking-build-start") as HTMLButtonElement | null;
       if (start) {

@@ -185,6 +185,18 @@ describe('START BUILDING at a door', () => {
     expect(partsCount('flex')).toBe(1);
   });
 
+  it('tells of the next one\'s place and sizes as soon as it is called off, on the panel still open', async () => {
+    const parts = new Map<string, { style: Record<string, string>; dataset: Record<string, string> }>();
+    vi.stubGlobal('document', { getElementById: (id: string) => parts.get(id) ?? parts.set(id, { style: {}, dataset: {} }).get(id) });
+    const paint = docking['paintPlacement'] = vi.fn();
+    await press();
+    docking['renderBuild']('east');
+    expect([parts.get('docking-provision-size')!.style.display, paint.mock.calls]).toEqual(['none', []]);
+    docking['cancelBuild'](jobIdOf(readRoomBuilds().builds[0].record));
+    for (let i = 0; i < 2; i++) docking['renderBuild']('east');
+    expect([parts.get('docking-provision-size')!.style.display, paint.mock.calls]).toEqual(['flex', [['east']]]);
+  });
+
   it('gives them to whoever started it, however many call it off', async () => {
     await press();
     const doc = game.doc!;
