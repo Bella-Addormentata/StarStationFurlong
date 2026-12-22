@@ -196,3 +196,9 @@ export function backupInWords({ who, extras }: LoadedBackup, start: string | nul
   if (home) return `${player}. ${home.name ? `Home: ${home.name}.` : 'The way home is in it.'}`;
   return start ? `${player}. No home is in it, so you start at ${start}.` : `${player}.`;
 }
+
+/** The same question for a backup of the player who is here already. */
+export function ownBackupInWords(read: LoadedBackup): string {
+  const what = read.extras?.home ? 'your name, your fox and your home' : 'your name and your fox';
+  return `${backupInWords(read, null)} It is your own backup. Loading it sets ${what} on this computer to the ones in it.`;
+}

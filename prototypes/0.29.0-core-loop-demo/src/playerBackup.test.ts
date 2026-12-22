@@ -4,6 +4,8 @@
  * are always the key, and a text that lost a piece on its way is refused.
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import * as ed from '@noble/ed25519';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
@@ -15,7 +17,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { BACKUP_HOLDERS, backupInWords, backupProblem, homePass, homeSeed, readBackup, writeBackup } = await import('./playerBackup');
+const { BACKUP_HOLDERS, backupInWords, backupProblem, homePass, homeSeed, ownBackupInWords, readBackup, writeBackup } = await import('./playerBackup');
 const { exportRecoveryKey, getIdentityFingerprint, getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { cleanLook } = await import('./foxLook');
 const { contactCardSignBytes } = await import('./network/roomCap');
@@ -130,6 +132,20 @@ describe('what the boxes say of a pasted text', () => {
     expect(backupInWords(read(key), null)).toBe(`This is player ${mine}.`);
   });
 
+  it('is what loading it sets, for a backup of the player who is here already', () => {
+    const key = exportRecoveryKey();
+    const mine = `🔑 ${getIdentityFingerprint()}`;
+    const { home: _home, ...homeless } = full();
+    expect(ownBackupInWords(read(writeBackup(key, full())))).toBe(
+      `This is Robin, ${mine}. Home: Robin's Den. It is your own backup. ` +
+        'Loading it sets your name, your fox and your home on this computer to the ones in it.',
+    );
+    expect(ownBackupInWords(read(writeBackup(key, homeless)))).toBe(
+      `This is Robin, ${mine}. It is your own backup. ` +
+        'Loading it sets your name and your fox on this computer to the ones in it.',
+    );
+  });
+
   it('is what to paste instead, for one that lost a piece', () => {
     expect(backupProblem('cut')).toContain('first 43 characters');
     expect(backupProblem('key')).not.toContain('43');
@@ -185,5 +201,42 @@ describe('the way home in a backup', () => {
     }
     const odd = readBackup(writeBackup(seed(1), { name: '  A   very long name for a small fox  ', look: { fur: 99 } as never, home: { ...full().home, name: 5 as never, vat: {} as never } }));
     expect(odd).toEqual({ ok: true, key: seed(1), who: me(), extras: { name: 'A very long name for a s', look: cleanLook({}), home: { pass: full().home.pass, name: '' } } });
+  });
+});
+
+describe('the backup in the game (main.ts)', () => {
+  const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
+  const bodyOf = (from: string, to = '\n}\n'): string => {
+    const at = main.indexOf(from);
+    expect(at, from).toBeGreaterThan(0);
+    return main.slice(at, main.indexOf(to, at));
+  };
+
+  it('reads the player at one moment, the fox they never chose included, before it waits for the way home', () => {
+    const make = bodyOf('async function makeBackup(');
+    const waits = make.indexOf('await ');
+    for (const read of ['homeNow()', 'exportRecoveryKey()', 'getPlayerName()', 'loadSavedLook() ?? { ...DEFAULT_LOOK }', 'loadSavedOutfitId() ?? "default"']) {
+      expect(make.indexOf(read), read).toBeGreaterThan(0);
+      expect(make.indexOf(read), read).toBeLessThan(waits);
+    }
+  });
+
+  it('carries a pass to the home and to no other room, wherever the player walks while it is made', () => {
+    expect(bodyOf('async function homePassNow(')).toMatch(/await mintBootstrapLink\(\);\s+if \(boot\?\.roomId === home\.roomId\) fresh = boot;/);
+    // The pass kept on file for the next start, too.
+    expect(bodyOf('function keepHomeFresh(')).toContain('(minted.boot?.roomId === roomId && minted.link) || null;');
+  });
+
+  it('leaves nothing on of the fox who was here', () => {
+    const become = bodyOf('function becomePlayer(');
+    expect(become).toContain('saveLook(extras.look ?? { ...DEFAULT_LOOK });');
+    expect(become).toContain('saveOutfitId(extras.outfit && getOutfitById(extras.outfit) ? extras.outfit : "default");');
+  });
+
+  it('is loaded over an older one of the same player; only their bare key has nothing new in it', () => {
+    const box = bodyOf('  restoreBtn?.addEventListener("click", () => {', '\n  });\n');
+    expect(box).toMatch(/const own = read\.who\.pub === getIdentityPub\(\);\s+if \(own && !read\.extras\) \{[^}]*return;\s+\}/);
+    expect(box.match(/return;/g)).toHaveLength(3); // nothing pasted, not a backup, that bare key
+    expect(box).toContain('ownBackupInWords(read)');
   });
 });

@@ -489,6 +489,7 @@ import {
   backupProblem,
   homePass,
   homeSeed,
+  ownBackupInWords,
   readBackup,
   writeBackup,
   type HomePass,
@@ -1047,7 +1048,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       noteDial(firstRunDial, status.target, status.status);
       firstRunRepaint?.();
     }
-    if (env.room === homeward?.roomId) noteDial(homeDial, status.target, status.status);
+    if (homeward && env.room === homeward.roomId) noteDial(homeDial, status.target, status.status);
     if (status.status === "dialing") {
       setNetworkRow(
         "network-bridge-status",
@@ -2142,7 +2143,16 @@ async function bootstrapNetworking() {
       standDown();
       return;
     }
-    await leaveRoom();
+    const left = leaveRoom();
+    const leaveEpoch = sessionEpoch; // the leave's own, claimed in its first step
+    await left;
+    // 🏠 The room this boot failed in can take a moment to close, and the
+    // player may have pressed START AT HOME, or followed a pass, meanwhile:
+    // that start owns the session now, and what follows would undo it.
+    if (leaveEpoch !== sessionEpoch) {
+      standDown();
+      return;
+    }
     // 🛰️ Welcome only (welcomeOnly.ts): the docking itself could not start —
     // the player's own node did not take the join. (A welcome room that does
     // not answer is no failure: that session stays docked and keeps asking,
@@ -5181,7 +5191,10 @@ async function startAfresh(lastRoom?: string | null): Promise<void> {
   welcomeRetryTimer = null;
   welcomeDockFailures = 0;
   // From its first step on, a boot or a join under way stands down.
-  await leaveRoom();
+  const left = leaveRoom();
+  const epoch = sessionEpoch; // the leave's own, claimed in that step
+  // In the same step: closing the room can take a while, and whatever starts
+  // meanwhile (the other button, the retry above) goes by the new rules.
   pendingBootstrapOverride = null;
   // The room just left is not "our own room" (fetchDefaultBootstrap).
   activeBootstrap = null;
@@ -5193,6 +5206,9 @@ async function startAfresh(lastRoom?: string | null): Promise<void> {
       /* privacy mode */
     }
   }
+  await left;
+  // It did start, and the session is that start's.
+  if (epoch !== sessionEpoch) return;
   await bootstrapNetworking();
 }
 
@@ -5221,12 +5237,15 @@ function noteHomeReached(sync: YjsSync): boolean {
 }
 
 /** While the player is home: its name and the pass to it as they stand now, so
- *  the next start and the next backup find it. `link` is a newly minted one. */
-function keepHomeFresh(link: string | null = null): void {
+ *  the next start and the next backup find it. `minted` is a pass just made
+ *  (mintBootstrapLink), and one to another room is none: the player may have
+ *  walked on while it was made. */
+function keepHomeFresh(minted: { link?: string; boot?: RoomBootstrap } = {}): void {
   const roomId = activeBootstrap?.roomId;
   const roomInfo = yjsSync?.doc.getMap("roomInfo");
   if (!roomId || !roomInfo || !welcomeStateHere(roomInfo)) return;
-  refreshHome(getIdentityPub(), { roomId, name: givenName(roomId, String(roomInfo.get("name"))), pass: link });
+  const pass = (minted.boot?.roomId === roomId && minted.link) || null;
+  refreshHome(getIdentityPub(), { roomId, name: givenName(roomId, String(roomInfo.get("name"))), pass });
 }
 
 /** The home's pass goes into MY ROOMS too, once, where the room is not this
@@ -5236,16 +5255,12 @@ function fileHomePass(): void {
   if (home?.pass && !roomHostedHere(home.roomId) && passSeed(home.roomId) === null) addPass(home.pass);
 }
 
-/** The module the player stands in is their home from now on. */
-function makeThisHome(): void {
-  const roomId = activeBootstrap?.roomId;
-  if (!roomId) return;
+/** The module the player stands in, `roomId`, is their home from now on. */
+function makeThisHome(roomId: string): void {
   const name = givenName(roomId, String(yjsSync?.doc.getMap("roomInfo").get("name") ?? ""));
-  saveHome(getIdentityPub(), { roomId, name, pass: heldSeed(roomId) });
+  saveHome(getIdentityPub(), { roomId, name: name || knownRoomName(roomId), pass: heldSeed(roomId) });
   // …and the pass as this computer would hand it out now, when it is made.
-  void mintBootstrapLink().then(({ link }) => {
-    if (link && activeBootstrap?.roomId === roomId) keepHomeFresh(link);
-  });
+  void mintBootstrapLink().then(keepHomeFresh);
 }
 
 /** The way into the player's home for a backup: as this computer would hand
@@ -5255,8 +5270,11 @@ async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
   const held = home.pass ? decodeBootstrapInput(home.pass) : null;
   let fresh: RoomBootstrap | null = null;
   if (activeBootstrap?.roomId === home.roomId) {
-    fresh = (await mintBootstrapLink()).boot ?? null;
-  } else if (roomHostedHere(home.roomId)) {
+    // The player may walk on while it is made: it is then the other room's.
+    const { boot } = await mintBootstrapLink();
+    if (boot?.roomId === home.roomId) fresh = boot;
+  }
+  if (!fresh && roomHostedHere(home.roomId)) {
     const node = await fetchLocalFingerprint();
     const key = held?.roomKeyB64 ?? getOrCreateRoomKeyB64(home.roomId);
     if (node) fresh = ownNodeRecord(home.roomId, key, node, getLocalNodeHint(node));
@@ -5268,14 +5286,18 @@ async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
 /** 🔑 The player's backup (playerBackup.ts), and the home that is in it. */
 async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; carried: boolean }> {
   const home = homeNow();
-  const pass = home && (await homePassNow(home));
-  const look = loadSavedLook();
-  const outfit = loadSavedOutfitId();
   const vat = home && preferredSpawnVat(home.roomId);
-  const text = writeBackup(exportRecoveryKey(), {
+  const key = exportRecoveryKey();
+  // As others see the player now, chosen or not: the computer the backup is
+  // loaded on may have another player's fox on it.
+  const player = {
     name: getPlayerName(),
-    ...(look ? { look } : {}),
-    ...(outfit ? { outfit } : {}),
+    look: loadSavedLook() ?? { ...DEFAULT_LOOK },
+    outfit: loadSavedOutfitId() ?? "default",
+  };
+  const pass = home && (await homePassNow(home));
+  const text = writeBackup(key, {
+    ...player,
     ...(home && pass ? { home: { pass, name: home.name, ...(vat ? { vat } : {}) } } : {}),
   });
   return { text, home, carried: pass !== null };
@@ -5288,9 +5310,13 @@ function becomePlayer({ key, extras }: LoadedBackup): PlayerHome | null {
   // What this computer kept of the player who leaves stays theirs.
   if (deedsLedger().length > 0) stampDeeds(getIdentityPub());
   if (!importRecoveryKey(key)) return null;
-  if (extras?.name) setPlayerName(extras.name);
-  if (extras?.look) saveLook(extras.look);
-  if (extras?.outfit && getOutfitById(extras.outfit)) saveOutfitId(extras.outfit);
+  if (extras) {
+    if (extras.name) setPlayerName(extras.name);
+    // Nothing of the player who leaves stays on: what the backup lacks, or
+    // names from a newer game, is the plain fox.
+    saveLook(extras.look ?? { ...DEFAULT_LOOK });
+    saveOutfitId(extras.outfit && getOutfitById(extras.outfit) ? extras.outfit : "default");
+  }
   if (!extras?.home) return null;
   const { pass, name, vat } = extras.home;
   if (vat) setPreferredSpawnVat(pass.roomId, vat);
@@ -11993,7 +12019,7 @@ async function syncAccessPass(): Promise<void> {
   if (minted.link) {
     passOutput.value = minted.link;
     lastAutoPass = minted.link;
-    keepHomeFresh(minted.link);
+    keepHomeFresh(minted);
   } else {
     passOutput.value =
       minted.error ??
@@ -12221,18 +12247,22 @@ function setupContactsApp(): void {
       return;
     }
     if (restoreIn) restoreIn.value = "";
-    if (read.who.pub === getIdentityPub()) {
-      setContactsFeedback("That is your own backup. You are this player already.");
+    const own = read.who.pub === getIdentityPub();
+    if (own && !read.extras) {
+      setContactsFeedback("That is your own key. You are this player already.");
       return;
     }
     const text = document.getElementById("contacts-restore-text");
     if (text) {
-      text.textContent =
-        `${backupInWords(read, null)} Restoring it replaces you, ` +
-        `🔑 ${getIdentityFingerprint()}, on this computer. If you have not saved your ` +
-        `own backup, you can't come back.`;
+      // 🏠 A backup of one's own has news for a computer that only got the
+      // key so far, or an older backup: the way home, above all (#79).
+      text.textContent = own
+        ? ownBackupInWords(read)
+        : `${backupInWords(read, null)} Restoring it replaces you, ` +
+          `🔑 ${getIdentityFingerprint()}, on this computer. If you have not saved your ` +
+          `own backup, you can't come back.`;
     }
-    if (restoreYes) restoreYes.textContent = `Yes, become ${read.who.fingerprint}`;
+    if (restoreYes) restoreYes.textContent = own ? "Yes, load it" : `Yes, become ${read.who.fingerprint}`;
     setContactsFeedback("");
     showRestoreAsk(read);
     restoreNo?.focus();
@@ -12245,11 +12275,15 @@ function setupContactsApp(): void {
     const read = asked;
     showRestoreAsk(null);
     if (!read) return;
+    const own = read.who.pub === getIdentityPub();
     const home = becomePlayer(read);
     if (read.extras) {
       // 🏠 A whole backup starts the game afresh as that player: their name,
       // their fox, and the way home on the loading screen (#79).
-      setContactsFeedback(`You are 🔑 ${getIdentityFingerprint()} now. ${home ? "Taking you home…" : "Starting again…"}`);
+      setContactsFeedback(
+        `${own ? "Your backup is loaded." : `You are 🔑 ${getIdentityFingerprint()} now.`} ` +
+          (home ? "Taking you home…" : "Starting again…"),
+      );
       setTimeout(() => window.location.reload(), 700);
       return;
     }
@@ -13296,17 +13330,20 @@ async function init() {
   // 🏠 The clone vat's panel speaks of the player's home (#79). A tank picked
   // in a module of their own makes that home, and so does the first tank a
   // player without a home picks anywhere.
+  // The room is the one the panel keeps the tank for (World.activeRoomId): with
+  // the node off there is no session, and the player still stands in it.
+  const roomHere = (): string => (window as unknown as { __ssfRoomId: string }).__ssfRoomId;
   world.playerHome = {
-    here: () => savedHome(getIdentityPub())?.roomId === activeBootstrap?.roomId,
+    here: () => savedHome(getIdentityPub())?.roomId === roomHere(),
     elsewhere: () => {
       const home = savedHome(getIdentityPub());
-      return home && home.roomId !== activeBootstrap?.roomId ? home.name || "another module" : null;
+      return home && home.roomId !== roomHere() ? home.name || "another module" : null;
     },
-    set: makeThisHome,
+    set: () => makeThisHome(roomHere()),
     tankPicked: (on) => {
       const pub = getIdentityPub();
-      if (!on) forgetHome(pub, activeBootstrap?.roomId ?? "");
-      else if (!savedHome(pub) || currentRoomDeedIsMine()) makeThisHome();
+      if (!on) forgetHome(pub, roomHere());
+      else if (!savedHome(pub) || currentRoomDeedIsMine()) makeThisHome(roomHere());
     },
   };
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());

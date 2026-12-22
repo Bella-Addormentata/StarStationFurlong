@@ -149,6 +149,28 @@ describe('the screen in the game (main.ts)', () => {
     expect(setup.indexOf('\n  bootstrapNetworking();')).toBeGreaterThan(mounted);
   });
 
+  it('START AT HOME, then the other room: the first leave may end last, and undoes nothing of the second start', () => {
+    const afresh = between('async function startAfresh(', '\n}\n');
+    const leaves = afresh.indexOf('const left = leaveRoom();');
+    const waits = afresh.indexOf('await left;');
+    expect(leaves).toBeGreaterThan(0);
+    // The rules change in the leave's own first step…
+    for (const rule of ['const epoch = sessionEpoch;', 'pendingBootstrapOverride = null;', 'activeBootstrap = null;', '"ssf-last-room", lastRoom']) {
+      expect(afresh.indexOf(rule), rule).toBeGreaterThan(leaves);
+      expect(afresh.lastIndexOf(rule), rule).toBeLessThan(waits);
+    }
+    // …and all that comes after the wait is this start's own boot, if it is still the newest.
+    expect(afresh.slice(waits)).toMatch(/^await left;\s+(?:\/\/[^\n]*\s+)*if \(epoch !== sessionEpoch\) return;\s+await bootstrapNetworking\(\);\s*$/);
+  });
+
+  it('a boot that failed cleans up after itself only, when a start was chosen meanwhile', () => {
+    const boot = between('async function bootstrapNetworking() {', '\n}\n');
+    const cleanUp = boot.slice(boot.indexOf('const left = leaveRoom();'));
+    const asks = cleanUp.search(/await left;\s+(?:\/\/[^\n]*\s+)*if \(leaveEpoch !== sessionEpoch\) \{\s+standDown\(\);\s+return;\s+\}/);
+    expect(asks).toBeGreaterThan(0);
+    expect(cleanUp.indexOf('activeBootstrap = null;')).toBeGreaterThan(asks);
+  });
+
   it('never claims the room\'s defaults on the way home: it has its owner', () => {
     const boot = between('async function bootstrapNetworking() {', '\n}\n');
     expect(boot).toContain('if (route === "dock" || route === "homeward") {');
