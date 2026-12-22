@@ -25,8 +25,9 @@ import { installRouteFlight, resolveShipFlight, startShipRoute, writeShipRoute }
 import type { RouteStop } from './shipRoute';
 import { flightCapable, followsFlightRecord, setStationDirectory } from './stationDirectory';
 import type { StationDestination } from './stationDirectory';
+import { RING_RADIUS_KM, RING_TRAVEL_MS, ringPoint } from './silentRing';
 import {
-  DEFAULT_PLANET_ID, adriftAt, registerStation, removeStation, setRoomStationResolver, setStationRoomSource,
+  DEFAULT_PLANET_ID, adriftAt, registerStation, removeStation, ringAt, setRoomStationResolver, setStationRoomSource,
 } from './stations';
 
 // devices.ts (the far view reads isShipReady) hangs debug handles on window
@@ -134,6 +135,42 @@ describe('the far view aboard a ship', () => {
     expect(writeFlightRecord(flight())).toBe(true);
     expect(viewerFrom(NOW)).toBe('transfer');
     expect(viewerFrom(MIDWAY)).toBe('transfer');
+  });
+
+  it('🪨 sees the planet fall away on the way to the Silent Ring, and grow on the way home', () => {
+    const ring = ringAt(P);
+    const eta = NOW + RING_TRAVEL_MS;
+    const out: FlightRecord = {
+      status: 'in-flight', locationId: 'alpha', destinationId: ring, departedAt: NOW, etaAt: eta, castOffAt: NOW,
+      originAt: adriftAt(P, ALPHA.orbitSlot), destinationAt: ring,
+    };
+    expect(writeFlightRecord(out)).toBe(true);
+    expect(viewerFrom(NOW)).toBe('transfer');
+    expect(viewerAt(NOW, NOW)).toEqual(stationPointAt(ALPHA, NOW));
+    const radii = [0, 0.25, 0.5, 0.75, 1].map((p) => viewerAt(NOW, NOW + p * RING_TRAVEL_MS).radiusKm);
+    expect([...radii].sort((a, b) => a - b)).toEqual(radii);
+    // There: no orbit of its own to draw, and the same place from one second
+    // to the next (an orbit would have carried it on).
+    expect(writeFlightRecord({ ...out, status: 'redocking', locationId: ring })).toBe(true);
+    expect(viewerFrom(eta)).toBe('ring');
+    expect(writeFlightRecord({ status: 'docked', locationId: ring })).toBe(true);
+    // At rest the room resolver says so (main.ts's, by the ship's place).
+    setRoomStationResolver(() => readFlightRecord().locationId);
+    expect(viewerFrom(eta)).toBe('ring');
+    expect(viewerAt(eta, eta)).toEqual(ringPoint());
+    expect(viewerAt(eta, eta + 600_000)).toEqual(ringPoint());
+    const there = gatherForTest(eta);
+    expect(there.mode === 'planet' && there.viewerRingRadiusKm).toBeUndefined();
+    expect(there.mode === 'planet' && there.planetId).toBe(P);
+    // Home: it ends on beta's orbit, where beta is by then.
+    const home: FlightRecord = {
+      status: 'in-flight', locationId: ring, destinationId: 'beta', departedAt: eta, etaAt: eta + RING_TRAVEL_MS, castOffAt: eta,
+      originAt: ring, destinationAt: adriftAt(P, BETA.orbitSlot),
+    };
+    expect(writeFlightRecord(home)).toBe(true);
+    expect(viewerFrom(eta)).toBe('transfer');
+    expect(viewerAt(eta, eta).radiusKm).toBeCloseTo(RING_RADIUS_KM, 6);
+    expect(viewerAt(eta, home.etaAt!)).toEqual(stationPointAt(BETA, home.etaAt!));
   });
 
   it("keeps a course already drawn when a trim moves an end's orbit", () => {

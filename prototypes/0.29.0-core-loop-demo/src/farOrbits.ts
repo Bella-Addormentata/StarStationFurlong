@@ -46,9 +46,16 @@ import { moveTransitPointAt } from './stationMove';
  *  ~2,450, so every slot fits in a view framed on a 6,371 km planet. */
 export const ALTITUDE_KNEE_KM = 400;
 
+/** Past this altitude nothing orbits (the top slot is under 190,000 km), and
+ *  distances are true again: that is the way out to 🪨 the Silent Ring
+ *  (silentRing.ts), and the planet shrinks behind a ship flying there. */
+export const ALTITUDE_OPEN_KM = 200_000;
+
 /** An altitude above the surface, compressed (monotonic, 0 → 0). */
 export function compressAltitudeKm(altitudeKm: number): number {
-  return ALTITUDE_KNEE_KM * Math.log1p(Math.max(0, altitudeKm) / ALTITUDE_KNEE_KM);
+  const altitude = Math.max(0, altitudeKm);
+  return ALTITUDE_KNEE_KM * Math.log1p(Math.min(altitude, ALTITUDE_OPEN_KM) / ALTITUDE_KNEE_KM)
+    + Math.max(0, altitude - ALTITUDE_OPEN_KM);
 }
 
 /** An orbit radius from the planet's centre, with its altitude compressed. */

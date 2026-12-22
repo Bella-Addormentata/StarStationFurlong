@@ -121,6 +121,7 @@ import {
   type ShipDockingApi,
 } from './shipArrival';
 import type { DockAnswer } from './dockRules';
+import { RING_FUEL, RING_NAME, isRing } from './silentRing';
 // 🕹️ Free flight (issue 203): a person flies the ship by hand and docks with
 // AUTO-DOCK.
 import { parkCost, parkPose, readout as freeReadout } from './freeFlight';
@@ -2158,7 +2159,7 @@ function helmPlaceId(flight: FlightRecord): string {
  *  is named as unlisted, never passed off as home (findDestination's
  *  fallback). */
 function placeNamed(id: string): StationDestination {
-  if (isKnownStation(id)) return findDestination(id);
+  if (isKnownStation(id) || isRing(id)) return findDestination(id);
   // Waiting in open orbit where a station left (shipArrival).
   const adrift = adriftPlace(id);
   return adrift
@@ -2336,6 +2337,10 @@ export function arrivalNoteHere(): (outcome: ArrivalOutcome | null) => void {
 export function noteShipArrival(outcome: ArrivalOutcome | null): void {
   if (!outcome) return;
   const gate = (g: number | undefined) => (g !== undefined ? `gate ${g}` : 'the berth');
+  if (outcome.kind === 'ring') {
+    setArrivalNote({ text: `Arrived at ${RING_NAME}. The rocks are in reach of the ore cutter.`, tone: 'ok' });
+    return;
+  }
   if (outcome.kind === 'docking') {
     setArrivalNote({ text: `Arrived at ${outcome.stationName} — docking at ${gate(outcome.gate)}…`, tone: 'ok' });
     return;
@@ -2520,14 +2525,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     if (f.status !== 'docked') {
       load = { ok: false, why: 'The ship is under way: load a flight plan once it has docked.' };
     } else {
-      // Where the ship is, as the panel names it (render's `named`).
-      const hereId = helmPlaceId(f);
-      const known = isKnownStation(hereId) ? findDestination(hereId) : null;
-      const adrift = known ? null : adriftPlace(hereId);
-      const here = known ?? {
-        id: hereId,
-        name: adrift ? `open orbit around ${planetById(adrift.planetId).name}` : 'an unlisted station',
-      };
+      // Where the ship is, as the panel names it.
+      const here = placeNamed(helmPlaceId(f));
       const offered = destinationsFrom(here.id).filter((d) => !stationFliesFree(d.id, at)).map((d) => d.id);
       load = planForHelm(plan, { id: here.id, name: here.name }, offered, localStationId);
     }
@@ -2696,7 +2695,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           ? `ALL SYSTEMS FITTED — flying its route: the ROUTE panel below has its timetable.${docked.length ? '' : ' It docks at this stop\'s gate on its own.'}`
           : docked.length
             ? 'ALL SYSTEMS FITTED — this module is spaceworthy. DEPART undocks it and flies; UNDOCK below just lets it drift free.'
-            : 'ALL SYSTEMS FITTED — the module is free: nothing holds it. Pick a destination and DEPART, or DOCK back to a berth.';
+            : isRing(location.id)
+              ? 'ALL SYSTEMS FITTED — among the rocks. Dig at the ore cutter, then DEPART for home.'
+              : 'ALL SYSTEMS FITTED — the module is free: nothing holds it. Pick a destination and DEPART, or DOCK back to a berth.';
 
     // 🚏 The checklist's ROUTE line (§5).
     const routeStatus = routeStatusLine(savedRoute, routeRun, now);
@@ -2746,7 +2747,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">${
             hop.departAt - now > 1000
               ? `Next launch window in ${secs(hop.departAt - now)} — DEPART casts off now and burns at the window.`
-              : 'Launch window open now.'
+              : isRing(pickerDest?.id) ? `Rocks to dig with an ore cutter. Keep ${RING_FUEL} fuel for the flight back.`
+                : 'Launch window open now.'
           }${hop.windowEveryMs ? ` Windows every ${secs(hop.windowEveryMs)}.` : ''}</div>`
         : '';
       // Refusal copy — the button is the caller's ANSWER, so name the reason.
@@ -2835,6 +2837,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
                   // too (undockAndFly makes them first); then its own.
                   : isStationOwnRoom() ? stationFlyBlock(now)
                   : stationInTransit(listStationRecordsNow().find((st) => st.id === location.id) ?? {}, now) ? 'The station is between planets: fly by hand once it arrives.'
+                  : isRing(location.id) ? 'The rocks drift too close here to fly by hand: DEPART for a station first.'
                   : undockPoseFrom(location.id, now) === null ? 'This station is not on your station list, so there is nowhere to fly from.'
                     : '';
       const freeNoteNow = freeNote && now < freeNote.until ? freeNote.text : '';
@@ -2918,7 +2921,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         flightPanel = `
           <div style="margin-top:12px; padding:10px 12px; border:1px solid #00E676; border-radius:8px; background:rgba(0,230,118,0.10);">
             <div style="font-size:11px; color:#00E676; letter-spacing:0.5px;">✅ ARRIVED AT ${destName}</div>
-            <div style="font-size:10px; color:rgba(212,168,75,0.75); margin-top:6px;">Docking at the berth follows on the commander's next tick.</div>
+            <div style="font-size:10px; color:rgba(212,168,75,0.75); margin-top:6px;">${isRing(flight.destinationId) ? 'Easing in among the rocks.' : 'Docking at the berth follows on the commander\'s next tick.'}</div>
           </div>`;
       } else {
         flightPanel = `
