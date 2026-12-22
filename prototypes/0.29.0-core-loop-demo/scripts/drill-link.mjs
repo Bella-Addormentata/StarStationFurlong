@@ -146,9 +146,13 @@ await ctx.addInitScript({
       localStorage.setItem('ssf-player-name', ${JSON.stringify(name)});
     }
   } catch { /* storage refused */ }
-  // A host opens its own home room: without this a reused profile resumes
-  // the room it was last in (ssf-last-room), which need not be its own.
-  if (${JSON.stringify(role === 'host')}) { try { localStorage.removeItem('ssf-last-room'); } catch { /* storage refused */ } }
+  // A host opens its own module. Since 2026-12-22 no start makes one by
+  // itself: a first run docks at the default station's welcome room, and a
+  // later one goes back to the room the player was last in. The page's own
+  // mark for "last in this install's own module" (lastRoom.ts) is what sends
+  // a start there, so the host's start is given that mark: its room is then
+  // its own, claimed, and no other computer is dialed.
+  if (${JSON.stringify(role === 'host')}) { try { localStorage.setItem('ssf-last-room', 'own'); } catch { /* storage refused */ } }
   performance.setResourceTimingBufferSize(10000);
   window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 200);
   window.cancelAnimationFrame = (id) => clearTimeout(id);

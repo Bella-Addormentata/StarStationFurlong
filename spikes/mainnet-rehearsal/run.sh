@@ -59,7 +59,8 @@ mask() {
   sed -u -E \
     -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<v4>/g' \
     -e 's/([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}/<v6>/g' \
-    -e 's/[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{1,4})*::([0-9a-fA-F]{1,4}:)*[0-9a-fA-F]{0,4}/<v6>/g' \
+    -e 's/(^|[^0-9A-Za-z_:])([0-9a-fA-F]{1,4}:){1,6}:([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){0,5})?/\1<v6>/g' \
+    -e 's/(^|[^0-9A-Za-z_:])::[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){0,6}/\1<v6>/g' \
     -e 's/([0-9a-fA-F]{8})[0-9a-fA-F]{8,}/\1…/g' \
     -e 's/(t?xch1[a-z0-9]{6})[a-z0-9]{20,}/\1…/g' \
     -e 's/[A-Za-z0-9+\/_=-]{40,}/<long>/g'
@@ -180,7 +181,7 @@ done
 
 # --- 4. the pages -------------------------------------------------------------
 say "=== 4. The pages: A makes its room private and writes an invite ==="
-( cd "$APP" && exec npx vite --port 5173 --strictPort ) > "$OUT/vite.log" 2>&1 &
+( cd "$APP" && exec node node_modules/vite/bin/vite.js --port 5173 --strictPort ) > "$OUT/vite.log" 2>&1 &
 VITE_PID=$!
 wait_until 180 "the dev server answers" curl -sf -o /dev/null -m 5 http://localhost:5173/ || { bad "the dev server"; mask < "$OUT/vite.log" | tail -n 20; exit 1; }
 # start_drill <log> <the page script's arguments>: DRILL_PID is the page script itself.
@@ -192,7 +193,10 @@ start_drill() {
 }
 start_drill "$OUT/host.log" --role host --node-port $A_PORT --profile "$OUT/profile-a" --invite-out "$OUT/invite.txt"
 HOST_PID=$DRILL_PID
-wait_until 420 "A's page wrote an invite that carries its node's contact card" test -s "$OUT/invite.txt" || { bad "no invite"; tail -n 30 "$OUT/host.log"; story A "$OUT/a.log"; exit 1; }
+# The wait ends early when the page script has ended without an invite.
+invite_or_over() { test -s "$OUT/invite.txt" || ! kill -0 "$HOST_PID" 2>/dev/null; }
+wait_until 420 "A's page wrote an invite, or its script ended" invite_or_over
+test -s "$OUT/invite.txt" || { bad "no invite"; tail -n 30 "$OUT/host.log"; story A "$OUT/a.log"; exit 1; }
 grep -E 'INVITE WRITTEN|doors set|contact card' "$OUT/host.log" | cut -c1-300
 ok "A holds a private room, and its invite carries a contact card"
 
@@ -253,7 +257,7 @@ sleep 2
 for side in "A $OUT/a.log $OUT/a" "B $OUT/b.log $OUT/b"; do
   set -- $side
   wrote=$(count "$2" "$WROTE"); knocked=$(count "$2" "$KNOCKED")
-  files=$(cd "$3" && find . -maxdepth 2 -type f | sort | tr '\n' ' ')
+  files=$(cd "$3" && find . -maxdepth 2 -type f -not -path './rooms/*' -not -path './blob-cache/*' | sort | tr '\n' ' ')
   say "$1 wrote $wrote listing(s) and $knocked knock(s). Its files: $files"
   sent=$(jq '.sent | length' "$3/chia-mainnet/knocks.json" 2>/dev/null || echo 0)
   if [ "$WRITES" != yes ] && { [ "$wrote" != 0 ] || [ "$knocked" != 0 ] || [ "${sent:-0}" != 0 ] || [ -e "$3/chia-mainnet/publish_marks.json" ]; }; then
