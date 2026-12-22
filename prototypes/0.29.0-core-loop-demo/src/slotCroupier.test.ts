@@ -30,6 +30,7 @@ import {
   refundSlotWager,
   reserveSlotWager,
   settleSlotWager,
+  slotBankrollShortfall,
   SLOT_OPERATOR_KEY,
   writeSlotFundingConfig,
   writeSlotMachineState,
@@ -45,9 +46,10 @@ import {
   DEFAULT_PAYTABLE,
   hashSlotPaytable,
   initialSlotMachineState,
-  maxSlotPayout,
   randomSlotSeed,
+  SLOT_BETS,
   SLOT_SPIN_MS,
+  slotReserve,
 } from './games/slots';
 import type { SlotFundingConfig, SlotPayEntry } from './games/slots';
 import { getPlayerId } from './identity';
@@ -60,6 +62,7 @@ import {
   releaseSlotOperatorLease,
   setManualSlotMachineRunning,
   slotOperatorSession,
+  slotOperatorState,
   slotOperatorWatchCount,
   slotRoundsInHand,
   tickSlotMachineRoom,
@@ -75,7 +78,7 @@ const LEASE_MS = 8_000;
 const SETTLE_MS = 2_000;
 const BET = 5;
 /** What a round locks in escrow (the most a BET can win). */
-const RESERVE = Math.max(BET, maxSlotPayout(BET, DEFAULT_PAYTABLE));
+const RESERVE = slotReserve(BET, DEFAULT_PAYTABLE);
 /** This page's device: tabs on it share this prefix in their session ids. */
 const DEVICE = slotOperatorSession().split(':')[0];
 
@@ -480,6 +483,14 @@ describe('a doc holding part of an update', () => {
     await acceptsDone();
     expect(spinning(M1)).toBe(true);
     expect(readChips(PLAYER)).toBe(100 - BET);
+  });
+
+  it("doesn't tell who runs a machine until the rest comes", () => {
+    fund(M1);
+    const rest = partOfAnUpdate();
+    expect(slotOperatorState(M1)).toBe('unknown');
+    Y.applyUpdate(doc, rest);
+    expect(slotOperatorState(M1)).toBe('ready');
   });
 
   it('tears down no machine whose stake reads as gone there, and refunds the stake once the rest comes', async () => {
@@ -970,6 +981,164 @@ describe('a round once this session no longer holds the lease', () => {
     expect(readSlotMachineState(M1)).toEqual(refunded);
     expect(readChips(PLAYER)).toBe(100);
     expect(readChips(OPERATOR)).toBe(10_000);
+  });
+});
+
+// ── What a spin needs behind it (issue #343) ───────────────────────────────
+
+describe('the chips behind a stake', () => {
+  const owner: SlotFundingConfig = { mode: 'owner', ownerId: OPERATOR };
+
+  /** The operator with exactly `chips`. */
+  function ownerHolds(chips: number): void {
+    doc = new Y.Doc();
+    bindCasinoDoc(doc);
+    if (chips > 0) buyInChips(OPERATOR, chips);
+    buyInChips(PLAYER, 200);
+    fund(M1);
+  }
+
+  it("lets an owner play a machine on their own chips with no more than the stake", async () => {
+    ownerHolds(BET);
+    const seed = await requestSpin(M1, OPERATOR);
+    const ready = becomeOperator([M1]);
+    await acceptsDone();
+    expect(spinning(M1)).toBe(true);
+    expect(readChips(OPERATOR)).toBe(0); // the stake is in, and nothing else is locked
+    reveal(M1, seed, OPERATOR);
+    tickSlotMachineRoom([M1], false, at(ready + SLOT_SPIN_MS + 10));
+    await acceptsDone();
+    expect(readSlotMachineState(M1)).toMatchObject({ phase: 'settled', player: OPERATOR });
+    expect(readSlotMachineState(M1)!.failure).toBeUndefined();
+    expect(readChips(OPERATOR)).toBe(BET);
+    expect(hasSlotEscrow(M1)).toBe(false);
+  });
+
+  it("settles any prize of an owner's own without making or losing a chip", () => {
+    for (const payout of [0, BET, RESERVE]) {
+      ownerHolds(20);
+      expect(reserveSlotWager(M1, OPERATOR, BET, owner, RESERVE)).toBe('ok');
+      expect(readChips(OPERATOR)).toBe(20 - BET);
+      expect(settleSlotWager(M1, OPERATOR, owner, payout)).toBe(true);
+      expect(readChips(OPERATOR)).toBe(20);
+      expect(hasSlotEscrow(M1)).toBe(false);
+    }
+  });
+
+  it("hands an owner's stake back when their spin is called off", () => {
+    ownerHolds(20);
+    expect(reserveSlotWager(M1, OPERATOR, BET, owner, RESERVE)).toBe('ok');
+    expect(refundSlotWager(M1, OPERATOR, BET, owner)).toBe(true);
+    expect(readChips(OPERATOR)).toBe(20);
+  });
+
+  it('still locks the biggest prize for anyone else, and never pays past it', () => {
+    ownerHolds(RESERVE - BET);
+    expect(reserveSlotWager(M1, PLAYER, BET, owner, RESERVE)).toBe('ok');
+    expect(readChips(OPERATOR)).toBe(0);
+    expect(settleSlotWager(M1, PLAYER, owner, RESERVE + 1)).toBe(false);
+    expect(settleSlotWager(M1, PLAYER, owner, RESERVE)).toBe(true);
+    expect(readChips(PLAYER)).toBe(200 - BET + RESERVE);
+    expect(readChips(OPERATOR)).toBe(0);
+  });
+
+  it("locks the biggest prize for an owner too where the machine has a bank of its own", () => {
+    ownerHolds(1_000);
+    const machine: SlotFundingConfig = { mode: 'machine', ownerId: OPERATOR };
+    writeSlotFundingConfig(M1, machine);
+    expect(reserveSlotWager(M1, OPERATOR, BET, machine, RESERVE)).toBe('insufficient-bankroll');
+    expect(slotBankrollShortfall(M1, OPERATOR, BET, machine, RESERVE)).toBe(RESERVE - BET);
+    expect(depositSlotFunding(M1, OPERATOR, RESERVE - BET)).toBe(true);
+    expect(slotBankrollShortfall(M1, OPERATOR, BET, machine, RESERVE)).toBe(0);
+    expect(reserveSlotWager(M1, OPERATOR, BET, machine, RESERVE)).toBe('ok');
+  });
+
+  it('counts the chips a bank is short by the sum a spin goes by, for every bet button', () => {
+    for (const bet of SLOT_BETS) {
+      const reserve = slotReserve(bet, DEFAULT_PAYTABLE);
+      for (const held of [0, reserve - bet - 1, reserve - bet, reserve]) {
+        ownerHolds(held);
+        const short = slotBankrollShortfall(M1, PLAYER, bet, owner, reserve);
+        expect(short).toBe(Math.max(0, reserve - bet - held));
+        // Asked for nobody in particular, it is the same as for a guest.
+        expect(slotBankrollShortfall(M1, null, bet, owner, reserve)).toBe(short);
+        expect(reserveSlotWager(M1, PLAYER, bet, owner, reserve))
+          .toBe(short === 0 ? 'ok' : 'insufficient-bankroll');
+      }
+    }
+    ownerHolds(0);
+    expect(slotBankrollShortfall(M1, OPERATOR, 100, owner, slotReserve(100))).toBe(0); // their stake, not a cover
+  });
+
+  it('counts what an overdrawn bank owes too', () => {
+    ownerHolds(0);
+    creditChips(OPERATOR, 10);
+    // Two pages spent the same ten chips at once: the ledger adds both up.
+    doc.getMap('casinoChips').set('other-page', { p: OPERATOR, d: -40, b: 0, c: 0, at: 0 });
+    const short = slotBankrollShortfall(M1, PLAYER, BET, owner, RESERVE);
+    expect(readChips(OPERATOR)).toBe(0);
+    expect(short).toBe(RESERVE - BET + 30);
+    expect(reserveSlotWager(M1, PLAYER, BET, owner, RESERVE)).toBe('insufficient-bankroll');
+  });
+});
+
+// ── Whether anyone would answer a pull ─────────────────────────────────────
+
+describe('who would answer a pull', () => {
+  it('is this page, for a machine it runs or is about to run', () => {
+    fund(M1);
+    expect(slotOperatorState(M1)).toBe('ready');
+    becomeOperator([M1]);
+    expect(isSlotOperator()).toBe(true);
+    expect(slotOperatorState(M1)).toBe('ready');
+  });
+
+  it("is nobody where the bank's owner has no page here", () => {
+    expect(slotOperatorState(M1)).toBe('away'); // never set up
+    fund(M1, OTHER);
+    expect(slotOperatorState(M1)).toBe('away');
+    setSoleCroupierPredicate(() => false);
+    fund(M1);
+    expect(slotOperatorState(M1)).toBe('away'); // a venture room: nobody runs it by itself
+  });
+
+  it("is the bank's owner while their lease is being renewed, and nobody once it lapses", () => {
+    setSoleCroupierPredicate(() => false); // a guest's page
+    fund(M1, OTHER);
+    writeSlotOperatorLease(lease(T0 + LEASE_MS, 'other-device:tab', OTHER));
+    expect(slotOperatorState(M1, at(T0))).toBe('ready');
+    writeSlotOperatorLease(lease(T0 + 3_000 + LEASE_MS, 'other-device:tab', OTHER));
+    expect(slotOperatorState(M1, at(T0 + 3_000))).toBe('ready');
+    expect(slotOperatorState(M1, at(T0 + 3_000 + LEASE_MS - 1))).toBe('ready');
+    expect(slotOperatorState(M1, at(T0 + 3_000 + LEASE_MS))).toBe('away');
+    // Another owner's session at work here doesn't answer for this machine.
+    writeSlotOperatorLease(lease(T0 + 60_000, 'third-device:tab', PLAYER));
+    expect(slotOperatorState(M1, at(T0 + 20_000))).toBe('away');
+  });
+
+  it("is this page in a while, once another device's lease has run out", () => {
+    fund(M1);
+    writeSlotOperatorLease(lease(T0 + LEASE_MS));
+    expect(slotOperatorState(M1, at(T0))).toBe('ready'); // the owner's other device
+    const lapsed = T0 + LEASE_MS;
+    expect(slotOperatorState(M1, at(lapsed))).toBe('starting');
+    expect(slotOperatorState(M1, at(lapsed + OPERATOR_UNCLEAN_TAKEOVER_MS - 1))).toBe('starting');
+    expect(slotOperatorState(M1, at(lapsed + OPERATOR_UNCLEAN_TAKEOVER_MS))).toBe('ready');
+  });
+
+  it('is this page for a machine started by hand, and nobody for the ones that were not', () => {
+    setSoleCroupierPredicate(() => false);
+    fund(M1);
+    fund(M2);
+    expect(setManualSlotMachineRunning(M1, OPERATOR, true, at(T0))).toBe(true);
+    expect(slotOperatorState(M1)).toBe('ready');
+    expect(slotOperatorState(M2)).toBe('away');
+  });
+
+  it('is nobody in a room this page is leaving', () => {
+    fund(M1);
+    leaveSlotMachineRoom();
+    expect(slotOperatorState(M1)).toBe('away');
   });
 });
 

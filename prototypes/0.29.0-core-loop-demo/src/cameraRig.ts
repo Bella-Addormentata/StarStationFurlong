@@ -130,7 +130,11 @@ function normalizeAngle(a: number): number {
 
 /** 🧭 Accumulate a transit's rotation (radians) into the station frame. */
 export function addStationBias(delta: number): void {
-  stationBias = normalizeAngle(stationBias + delta);
+  const turned = stationBias + delta;
+  stationBias = normalizeAngle(turned);
+  // The eased bias wraps along with it, so the view turns by `delta`, not by
+  // the rest of the circle the other way.
+  currentBias += stationBias - turned;
 }
 
 /** 🧭 Zero the station frame — beam-ins and fresh joins have no transit

@@ -3,21 +3,22 @@
  *
  * Everything here runs in Node with zero DOM/THREE/Yjs (the air-hockey
  * engine tests' contract): the doc-state guard and transitions, the head
- * geometry and blocking, the ball physics (containment, dome, spin, bites),
+ * geometry and blocking, the ball physics (containment, slope, spin, bites),
  * the round schedule, and the kind-3 tick codec.
  */
 
 import { describe, expect, it } from 'vitest';
 import {
   IA_BALLS_PER_PLAYER, IA_BALL_MAX_SPEED, IA_BALL_R, IA_BASE_R, IA_HEAD_LEN,
-  IA_LAY_START_MS, IA_LIVE, IA_LUNGE, IA_MAX_BALLS, IA_MOUTH_R, IA_SEATS,
-  IA_SPIN_EVERY_MS, IA_SPIN_MS, IA_SWING_MAX, IA_TABLE_R,
-  ballFromTick, ballToTick, ballsUnderMouth, biteJawOpen, biteLungeExt,
+  IA_LAY_START_MS, IA_LIVE, IA_LOW_R, IA_LUNGE, IA_MAX_BALLS, IA_MOUTH_R, IA_SEATS,
+  IA_SPIN_EVERY_MS, IA_SPIN_MS, IA_SPIN_PEAK, IA_SWING_MAX, IA_TABLE_R,
+  ballFromTick, ballToTick, ballsUnderMouth, birdAngle, biteJawOpen, biteLungeExt,
   birdOf, claimSeat, claimedSeats, eggSpawn, headDir, headFromTick, headGap,
   headToTick, initialAlligatorsState, isAlligatorsState, isBallTick,
   isPractice, layTimeMs, mouthOf, nextRound, pivotOf, poseFromMouth,
   releaseSeat, resolveHeadPose, scores, setReady, spinAngle, spinRate,
-  startIfReady, startPractice, stepBalls, takeSeat, topSeats, withBites,
+  startIfReady, startPractice, stepBalls, surfaceDip, surfaceSlope, takeSeat,
+  topSeats, withBites,
   type AlligatorsState, type BallSim,
 } from './alligators';
 import {
@@ -298,17 +299,71 @@ describe('ball physics', () => {
     }
   });
 
-  it('rolls a ball off the dome\'s centre and lets it come to rest', () => {
-    const balls: BallSim[] = [{ x: 0.05, z: 0, vx: 0, vz: 0 }];
-    for (let f = 0; f < 60 * 20; f++) stepBalls(balls, [true], 1 / 60);
-    expect(Math.hypot(balls[0].x, balls[0].z)).toBeGreaterThan(0.5);
-    expect(Math.hypot(balls[0].vx, balls[0].vz)).toBeLessThan(0.2);
+  it('rolls a ball slowly down to the low ring, and lets it rest there', () => {
+    const at = (r: number, a: number): BallSim => ({ x: Math.cos(a) * r, z: Math.sin(a) * r, vx: 0, vz: 0 });
+    const starts = [
+      // At the rim between two base housings, where balls used to stay (#185).
+      ...Array.from({ length: IA_SEATS }, (_, i) => at(IA_TABLE_R - IA_BALL_R, birdAngle(i))),
+      at(0.05, 0),
+      at(0, 0), // the exact centre
+    ];
+    for (const start of starts) {
+      const balls = [{ ...start }];
+      let top = 0;
+      for (let f = 0; f < 60 * 15; f++) {
+        stepBalls(balls, [true], 1 / 60);
+        top = Math.max(top, Math.hypot(balls[0].vx, balls[0].vz));
+      }
+      expect(Math.hypot(balls[0].x, balls[0].z)).toBeCloseTo(IA_LOW_R, 2);
+      expect(Math.hypot(balls[0].vx, balls[0].vz)).toBeLessThan(0.01);
+      expect(top).toBeLessThan(0.25);
+    }
   });
 
-  it('nudges a ball resting on the exact centre off it', () => {
-    const balls: BallSim[] = [{ x: 0, z: 0, vx: 0, vz: 0 }];
-    for (let f = 0; f < 60 * 20; f++) stepBalls(balls, [true], 1 / 60);
-    expect(Math.hypot(balls[0].x, balls[0].z)).toBeGreaterThan(0.5);
+  /** Whether seat's head can bite the ball where it lies, lunging or not. */
+  const inReach = (seat: number, b: BallSim): boolean => [0, IA_LUNGE].some((ext) => {
+    const m = mouthOf(seat, { swing: poseFromMouth(seat, b.x, b.z).swing, ext });
+    return Math.hypot(b.x - m.x, b.z - m.z) <= IA_MOUTH_R;
+  });
+
+  /** A round of `count` balls from the start, `frame` called after each step. */
+  const playRound = (count: number, startedAt: number, seconds: number, frame: (balls: BallSim[], live: boolean[], t: number) => void): void => {
+    const balls = Array.from({ length: count }, (_, k) => eggSpawn(k, startedAt));
+    const live = Array.from({ length: count }, () => false);
+    let laid = 0;
+    for (let f = 0; f < seconds * 60; f++) {
+      const t = (f / 60) * 1000;
+      for (; laid < count && t >= layTimeMs(laid); laid++) live[laid] = true;
+      stepBalls(balls, live, 1 / 60, spinRate(t));
+      frame(balls, live, t);
+    }
+  };
+
+  it('leaves every ball of a full table where some head reaches it', () => {
+    const seats = Array.from({ length: IA_SEATS }, (_, i) => i);
+    let looked = 0;
+    playRound(IA_MAX_BALLS, 4711, 29.9, (balls, live, t) => {
+      // Just before the first, the second and the third spin.
+      if (t % IA_SPIN_EVERY_MS < 9850) return;
+      looked += 1;
+      expect(live.every(Boolean)).toBe(true);
+      for (const b of balls) expect(seats.some((seat) => inReach(seat, b)), `${b.x}, ${b.z}`).toBe(true);
+    });
+    expect(looked).toBeGreaterThan(0);
+  });
+
+  it('brings every ball to a lone player, spin by spin, so practice can end', () => {
+    for (const startedAt of [1, 22, 333, 4444, 55555]) {
+      let left = IA_BALLS_PER_PLAYER;
+      playRound(IA_BALLS_PER_PLAYER, startedAt, 90, (balls, live) => {
+        for (let k = 0; k < balls.length; k++) {
+          if (!live[k] || !inReach(0, balls[k])) continue;
+          live[k] = false; // eaten
+          left -= 1;
+        }
+      });
+      expect(left, `round ${startedAt}`).toBe(0);
+    }
   });
 
   it('drags balls round when the table spins', () => {
@@ -347,6 +402,19 @@ describe('ball physics', () => {
   });
 });
 
+describe('the playing surface', () => {
+  it('falls to the low ring from the rim and from the middle', () => {
+    expect(surfaceDip(IA_TABLE_R)).toBe(0);
+    for (let cm = 1; cm < IA_TABLE_R * 100; cm++) {
+      const r = cm / 100;
+      expect(surfaceDip(r)).toBeLessThanOrEqual(surfaceDip(IA_LOW_R));
+      expect(Math.sign(surfaceSlope(r))).toBe(Math.sign(r - IA_LOW_R));
+      // The slope the balls roll on is that of the surface as drawn.
+      expect((surfaceDip(r - 1e-5) - surfaceDip(r + 1e-5)) / 2e-5).toBeCloseTo(surfaceSlope(r), 4);
+    }
+  });
+});
+
 describe('round schedule', () => {
   it('lays eggs in waves from every bird in turn', () => {
     expect(layTimeMs(0)).toBe(IA_LAY_START_MS);
@@ -372,16 +440,17 @@ describe('round schedule', () => {
     }
   });
 
-  it('spins briefly every 10 s, alternating, and never winds up', () => {
+  it('spins briefly every 10 s, always onward', () => {
     expect(spinRate(5000)).toBe(0);
-    expect(spinRate(IA_SPIN_EVERY_MS + IA_SPIN_MS / 2)).toBeGreaterThan(0);
-    expect(spinRate(2 * IA_SPIN_EVERY_MS + IA_SPIN_MS / 2)).toBeLessThan(0);
-    expect(spinRate(IA_SPIN_EVERY_MS + IA_SPIN_MS + 1)).toBe(0);
+    for (const k of [1, 2, 3]) {
+      expect(spinRate(k * IA_SPIN_EVERY_MS + IA_SPIN_MS / 2)).toBeCloseTo(IA_SPIN_PEAK);
+      expect(spinRate(k * IA_SPIN_EVERY_MS + IA_SPIN_MS + 1)).toBe(0);
+    }
     expect(spinAngle(IA_SPIN_EVERY_MS - 1)).toBe(0);
     const afterOne = spinAngle(IA_SPIN_EVERY_MS + IA_SPIN_MS);
     expect(afterOne).toBeGreaterThan(0);
     expect(spinAngle(2 * IA_SPIN_EVERY_MS - 1)).toBeCloseTo(afterOne);
-    expect(spinAngle(2 * IA_SPIN_EVERY_MS + IA_SPIN_MS)).toBeCloseTo(0);
+    expect(spinAngle(2 * IA_SPIN_EVERY_MS + IA_SPIN_MS)).toBeCloseTo(2 * afterOne);
     // The angle is the integral of the rate.
     let integral = 0;
     for (let t = 0; t < 3 * IA_SPIN_EVERY_MS; t += 1) integral += spinRate(t + 0.5) / 1000;

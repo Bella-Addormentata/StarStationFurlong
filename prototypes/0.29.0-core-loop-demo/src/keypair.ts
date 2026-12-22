@@ -395,14 +395,33 @@ export function exportRecoveryKey(): string {
   return b64urlEncode(getSeed());
 }
 
+/** The seed in an exported recovery credential, or null if it isn't one. */
+function recoverySeed(recovery: string): Uint8Array | null {
+  try {
+    const seed = b64urlDecode(recovery.trim());
+    return seed.length === 32 ? seed : null;
+  } catch { return null; }
+}
+
+/**
+ * 🔑 Whose recovery credential this is (#79), to ask before taking it on: any
+ * 32 bytes are a valid one, so a wrong paste is simply another player. Changes
+ * and stores nothing. Null exactly when importRecoveryKey would refuse it.
+ */
+export function previewRecoveryKey(recovery: string): { pub: string; fingerprint: string } | null {
+  const seed = recoverySeed(recovery);
+  if (!seed) return null;
+  const pub = b64urlEncode(ed.getPublicKey(seed));
+  return { pub, fingerprint: fingerprintOf(pub) };
+}
+
 /**
  * Restore the identity from an exported recovery credential. Returns the new
  * public key (base64url) on success, or null if the input isn't a 32-byte seed.
  */
 export function importRecoveryKey(recovery: string): string | null {
-  let seed: Uint8Array;
-  try { seed = b64urlDecode(recovery.trim()); } catch { return null; }
-  if (seed.length !== 32) return null;
+  const seed = recoverySeed(recovery);
+  if (!seed) return null;
   cachedSeed = seed;
   cachedPub = null;
   try { localStorage.setItem(SEED_STORAGE_KEY, b64urlEncode(seed)); } catch { /* session-only */ }
