@@ -422,6 +422,45 @@ async fn a_bundle_past_its_end_leaves_the_mempool_and_its_name_stays_in_the_seen
     assert!(s.chain.unanswered().is_empty());
 }
 
+/// Blocks that are no transaction blocks carry nothing and close nothing:
+/// however many come, a bundle stays in the mempools and the next
+/// transaction block takes it though the bundle's end is far below, since an
+/// end is held against the last transaction block. The next bundle with an
+/// end below that block is past it. The lane finds the transaction blocks by
+/// the headers, one block at a time or many, and says when a range has none,
+/// or when a full node does not have the range.
+#[tokio::test]
+async fn an_end_is_held_against_the_last_transaction_block_and_never_the_peak() {
+    let s = setup().await;
+    let open = open_puzzle_hash();
+    let (lands, late) = (s.chain.fund(open, 1000, None), s.chain.fund(open, 1000, None));
+    let made = s.chain.farm().await;
+    let ends = made + 2;
+    let until = |coin: Coin| open_spend(coin, &[Cond::AssertBeforeHeightAbsolute(ends), Cond::CreateCoin(open, coin.amount, vec![])]);
+    let (first, second) = (until(lands), until(late));
+    assert_eq!(s.chain.farm().await, ends - 1);
+    s.money.push_tx(first.clone()).await.unwrap();
+
+    let gap = s.chain.farm_non_transaction(40).await;
+    assert_eq!((gap, s.chain.mempool()), (ends + 39, vec![first.name()]), "forty blocks on, it waits as it did");
+    assert_eq!(s.chain.record(lands.coin_id()).unwrap().2, None, "none of them carried it");
+    assert!(s.money.spend_live(first).await.expect("both nodes hold it"));
+    assert_eq!(s.money.transaction_block(ends, gap).await.unwrap(), None, "no transaction block among them");
+    assert_eq!(s.money.transaction_block(made, gap).await.unwrap(), Some(made));
+
+    let block = s.chain.farm().await;
+    assert_eq!(s.chain.record(lands.coin_id()).unwrap().2, Some(block), "the next one takes it, forty blocks past its end");
+    let why = refusal(s.money.push_tx(second).await);
+    assert!(why.contains("ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED"), "{why}");
+    for from in [ends, block - 9, block - 1, block] {
+        assert_eq!(s.money.transaction_block(from, block).await.unwrap(), Some(block), "from block {from}");
+    }
+    assert_eq!(s.money.transaction_block(block + 1, block).await.unwrap(), None, "no blocks at all");
+    let why = unanswered(s.money.transaction_block(block + 1, block + 1).await);
+    assert!(why.contains("would not serve the headers"), "{why}");
+    assert!(s.chain.unanswered().is_empty());
+}
+
 /// A node that takes no transaction, behind the chain or on a chain without
 /// a block for minutes, refuses each NO_TRANSACTIONS_WHILE_SYNCING, no final
 /// word, and still answers one its mempool holds SUCCESS.

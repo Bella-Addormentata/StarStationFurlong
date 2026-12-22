@@ -1048,6 +1048,10 @@ impl ChainAccess for Unacked<'_> {
         self.0.peak_height()
     }
 
+    fn transaction_block(&self, from: u32, to: u32) -> impl std::future::Future<Output = Result<Option<u32>, ChainError>> + Send {
+        self.0.transaction_block(from, to)
+    }
+
     fn spend_live(&self, bundle: SpendBundle) -> impl std::future::Future<Output = Result<bool, ChainError>> + Send {
         self.0.spend_live(bundle)
     }
@@ -2429,6 +2433,53 @@ async fn a_write_no_farmer_takes_runs_out_and_frees_its_dish_coin_and_its_key_an
     let landed = s.chain.farm().await;
     assert_eq!(s.judge_split(hint, second.coins, second.memo, second.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
     assert_eq!(s.sent(), HashSet::from([bundle.name(), again.name()]));
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// A write past its end by the chain's height, with no transaction block at
+/// the end or past it: the next one may still take it, so the lease holds it
+/// however many blocks come, and its key's next write waits (built from the
+/// dish coin the first may still spend, it would be a second write beside
+/// it). The write lands in that block, once. A second write is closed by a
+/// transaction block past its end that leaves it out, and is let go when that
+/// block is [`RUN_OUT_MARGIN`] deep, by blocks of either kind.
+#[tokio::test]
+async fn a_write_past_its_end_is_held_until_a_transaction_block_closes_it() {
+    let mut s = setup().await;
+    let (dish, _) = ready_dishes(&s, &[1, 1]).await;
+    let key = burner(37, 0);
+    let hint = Bytes32::new([0x37; 32]);
+    s.chain.set_farmers_ask(FULL_OF);
+    let first = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record in a gap".to_vec()), 1).await.unwrap();
+    let bundle = s.chain.received().last().cloned().expect("the write was sent");
+    let ends = bundle_ends(&bundle.coin_spends).expect("it runs out");
+    s.chain.farm_to(ends - 1).await;
+    s.chain.farm_non_transaction(4 * RUN_OUT_MARGIN).await;
+    let held = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record beside it".to_vec()), 2).await;
+    assert_eq!(waited(&held), Some(BurnerWait::Held), "thirty blocks past the margin: no transaction block has closed it");
+    assert!(s.lease.is_parked(&first.coins.parked));
+    assert_eq!(s.chain.mempool(), vec![bundle.name()], "and the mempools hold it");
+
+    s.chain.set_farmers_ask(FARMERS_ASK);
+    let landed = s.chain.farm().await;
+    assert!(landed > ends + RUN_OUT_MARGIN);
+    assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Confirmed { height: landed, seen_at: Some(landed) });
+    assert_eq!((s.gifts(0), s.sent()), (1, HashSet::from([bundle.name()])), "one write, one gift");
+
+    s.chain.set_farmers_ask(FULL_OF);
+    let second = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record left out".to_vec()), 3).await.unwrap();
+    assert_eq!(second.coins.parked, left_of(&dish, &[first.coins.parked]).coin_id());
+    let ends = bundle_ends(&s.chain.received().last().expect("sent").coin_spends).expect("it runs out");
+    s.chain.farm_to(ends - 1).await;
+    s.chain.farm_non_transaction(RUN_OUT_MARGIN).await;
+    let closed = s.chain.farm().await;
+    s.chain.farm_non_transaction(RUN_OUT_MARGIN - 1).await;
+    let held = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record beside it".to_vec()), 4).await;
+    assert_eq!(waited(&held), Some(BurnerWait::Held), "the block that closed it is one short of deep enough");
+    assert_eq!(s.chain.farm_non_transaction(1).await, closed + RUN_OUT_MARGIN);
+    let third = s.burner_write(&key, 0, hint, None, |_| Ok(b"the record, written again".to_vec()), 5).await.expect("closed for good: the key and the dish coin are free");
+    assert_eq!(third.coins.parked, second.coins.parked, "from the same dish coin");
+    assert_eq!(s.gifts(0), 2, "the gift that ran out was given back");
     assert!(s.chain.unanswered().is_empty());
 }
 

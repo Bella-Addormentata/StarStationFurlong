@@ -421,19 +421,24 @@ export interface ChiaListing {
   /** The switch's file is there but cannot be read, so it counts as off. */
   damaged?: true;
   /** The node writes what the switch allows from keys of their own that the
-   *  lobby dish pays for, so its SSF wallet pays for no listing and no knock
-   *  and a coin in it lists nothing. A node says so on every network since
-   *  stage 4 PR 12. One from before this field never says it, and one from
-   *  just before that PR could be started not to: on a test network the
-   *  wallet of such a node may be the payer. Off a test network the lobby
-   *  dish pays whether the node says so or not. */
+   *  lobby dish pays for, the farmers' fee included, so its SSF wallet pays
+   *  for no listing and no knock and a coin in it lists nothing.
+   *
+   *  💸 Kept only from a node that names that fee too (`fee`, in mojos). One
+   *  that says `dish` alone is older than Chia's rules of December 2026, as
+   *  one that says neither is: it pays the farmers nothing, whoever pays, and
+   *  no block takes such a write any more. So on a test network a node
+   *  without `dish` here can write nothing (`olderThanFees`, bankWallet.ts).
+   *  Off a test network the texts name the lobby dish whether the node says
+   *  so or not. */
   dish?: true;
 }
 
 /** The node's `chia_listing` in its own shape, or undefined when `on` or
  *  `chosen` is not a boolean (or it is not an object at all): a switch this
  *  page cannot read is no switch, and the page then offers none. `held`,
- *  `damaged` and `dish` are kept only as true. A switch that cannot be read never
+ *  `damaged` and `dish` are kept only as true, and `dish` only beside a fee
+ *  above 0. A switch that cannot be read never
  *  reads as on here, whatever else the answer says. Nothing else is
  *  copied. */
 export function parseChiaListing(v: unknown): ChiaListing | undefined {
@@ -444,7 +449,7 @@ export function parseChiaListing(v: unknown): ChiaListing | undefined {
   const listing: ChiaListing = { on: r.on && !damaged, chosen: r.chosen };
   if (r.held === true) listing.held = true;
   if (damaged) listing.damaged = true;
-  if (r.dish === true) listing.dish = true;
+  if (r.dish === true && typeof r.fee === 'number' && Number.isSafeInteger(r.fee) && r.fee > 0) listing.dish = true;
   return listing;
 }
 

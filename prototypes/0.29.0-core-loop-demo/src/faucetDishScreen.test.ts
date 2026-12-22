@@ -13,14 +13,15 @@
  *
  * 💸 Every fee is on the screen before a click: what the jar pays the farmers
  * for each gift, and what a GIVE pays them out of the wallet. A GIVE button
- * is on only while the wallet can pay the gift and its fee.
+ * is on only while the wallet can pay the gift and its fee. The dish of a
+ * node older than the fee is out of use, and the screen says so in its place.
  *
  * The screen draws into one panel's innerHTML, so a stand-in document whose
  * elements keep their markup is all it needs here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAINNET, TESTNET11, addressOn, networkOfId, type ChiaNetwork } from './chiaNetwork';
-import { FAUCET_GIVE_AMOUNTS, createFaucetDishUI } from './devices';
+import { FAUCET_GIVE_AMOUNTS, createFaucetDishUI, olderDishText } from './devices';
 import { clearFaucetRoom, markFaucetPending, openFaucetRoom, setFaucetReply, type FaucetStatus } from './faucetDish';
 import type { ChiaLane } from './nodeFingerprint';
 
@@ -111,9 +112,34 @@ describe.each([TESTNET11, MAINNET])('the faucet dish screen on $name', (net) => 
     expect(h).toContain(`FEE PER GIFT</span><span style="color:#d4a84b; text-align:right;">200,000,000 mojos (0.0002 ${net.ticker}) · the jar pays it to the farmers</span>`);
     expect(h).toContain('1 mojo · one per coin every 32 blocks');
     expect(screen({ ...status(net, address), partial: true }, net)).toContain('about 12,499+</span>');
-    // A node older than the fee names none, and its dish never paid one.
-    const older = screen({ ...status(net, address), fee: 0, giveFee: 0 }, net);
-    for (const gone of ['GIFTS LEFT', 'FEE PER GIFT', 'farmers', 'One payment is enough']) expect(older).not.toContain(gone);
+  });
+
+  // 💸 A node older than the fee names none, and no block takes a claim from
+  // its dish any more: what a player pays into it would be gone. Nothing of
+  // it shows where the dish took gifts, whatever the node says is possible
+  // and whatever the wallet holds. The node here says all of it is.
+  it(net.test ? 'shows an update notice, and no way to pay or take, for a node older than the fee' : 'offers nothing for a node older than the fee either', () => {
+    const older = { ...status(net, address), fee: 0, giveFee: 0 };
+    for (const st of [older, { ...older, coins: 0, ready: 0, totalMojos: 0n }, { ...older, walletSkipped: true }]) {
+      const h = screen(st, net);
+      for (const gone of ['faucet-take', 'faucet-give', 'faucet-address', 'faucet-copy', '<svg', '<button', BODY, 'pay into', 'IN THE SLOT', 'GIFTS LEFT', 'FEE PER GIFT', 'farmers', 'One payment is enough']) expect(h, gone).not.toContain(gone);
+      expect(h.includes('id="faucet-older-node"')).toBe(net.test);
+      expect(h.includes('UPDATE STAR STATION')).toBe(net.test);
+      if (net.test) {
+        expect(h).toContain("Your station node is older than Chia's newest rules, so its dish on testnet11 is out of use: no mojo can be taken from it, and what is paid into it can never come out again. Put nothing in it. Update Star Station, which brings the new dish.");
+        expect(h).toContain('· testnet11');
+        expect(h).not.toContain('THE JAR');
+      } else {
+        expect(h).toContain('On Chia mainnet the dish takes no gifts.');
+      }
+    }
+    expect(olderDishText(net)).not.toContain('—');
+    // No fingerprint read yet: the status's own network decides.
+    expect(screen(older).includes('id="faucet-older-node"')).toBe(net.test);
+    // Chia off on this computer is said first, as over every other status.
+    const off = screen(older, net, { off: true, source: 'setting', setting: 'off' });
+    expect(off).toContain('CHIA IS OFF');
+    expect(off).not.toContain('faucet-older-node');
   });
 
   // ⛓️ Off a test network the node leaves the wallet unread for the dish's

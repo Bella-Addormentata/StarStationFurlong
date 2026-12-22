@@ -44,8 +44,8 @@
 // says so (`listing`). On a test network the node does the same (stage 4
 // PR 12) and says so in its LIST ME readout (`dish`); the Bank then
 // promises no listing for a coin, and asks for one only to GIVE at the
-// faucet dish. 💸 A test-network node that does not say it is an older one,
-// which wrote from its wallet and paid the farmers nothing. No block takes
+// faucet dish. 💸 A test-network node that does not say it, or names no fee
+// with it, is an older one, which paid the farmers nothing. No block takes
 // such a write since Chia's December 2026 rules, so the Bank asks for no
 // coin and says to update (`olderThanFees`).
 
@@ -143,7 +143,8 @@ export function listsWhen(net: ChiaNetwork, listing: ChiaListing | undefined, wa
 }
 
 /** 💸 A test-network node that does not say the lobby dish pays for its
- *  writes: older than Chia's rules of December 2026, under which a write
+ *  writes and their fee (`ChiaListing.dish`): older than Chia's rules of
+ *  December 2026, under which a write
  *  that pays the farmers nothing reaches no block, whatever its wallet
  *  holds. */
 export const olderThanFees = (net: ChiaNetwork): string =>

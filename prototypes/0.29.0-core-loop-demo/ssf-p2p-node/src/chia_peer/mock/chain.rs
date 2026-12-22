@@ -49,6 +49,12 @@
 //!     caches are tried again), and a reorganisation on the slow path (a new
 //!     mempool, the seen cache emptied, the old items tried again on the new
 //!     chain);
+//!   - blocks that are no transaction blocks
+//!     ([`MockChain::farm_non_transaction`]), as two in three of a real
+//!     chain's are: they carry no spend and no time, the mempool takes no
+//!     notice of them (`new_peak` is only interested in transaction blocks),
+//!     and a height or a time a spend asserts is compared with the last
+//!     transaction block, never with the peak;
 //!   - a node that takes no transaction ([`MockChain::set_slow`]): it is
 //!     behind the chain, or its newest transaction block is over seven
 //!     minutes old, and `add_transaction` answers every bundle that is not in
@@ -68,8 +74,9 @@
 //! fast-forward singleton spends, eviction by fee (a full mempool here lets
 //! nothing go: it refuses what pays no more than a rate the test names,
 //! [`MockChain::set_full_of`]) and block cost
-//! limits (a block carries every bundle that fits the chain). Blocks are all
-//! transaction blocks, one every [`BLOCK_SECS`]. Also left out:
+//! limits (a block carries every bundle that fits the chain). Blocks are
+//! transaction blocks, one every [`BLOCK_SECS`], unless a test makes the
+//! other kind. Also left out:
 //!   - relay between nodes: a bundle is in the mempool of the nodes it was
 //!     sent to and no other, and a block takes from the mempools of the
 //!     nodes not held, so what only a held node took reaches no block (a
@@ -124,11 +131,11 @@ use chia_consensus::spendbundle_conditions::run_spendbundle;
 use chia_consensus::spendbundle_validation::{get_flags_for_height_and_constants, validate_clvm_and_signature};
 use chia_consensus::validation_error::{ErrorCode, ValidationErr};
 use chia_protocol::{
-    Bytes, Bytes32, Coin, CoinRecord, CoinSpend, CoinState, Handshake, HeaderBlock, Message, NewPeakWallet, NodeType, Program,
-    ProtocolMessageTypes, PuzzleSolutionResponse, RejectCoinState, RejectHeaderRequest, RejectPuzzleSolution, RejectPuzzleState,
-    RejectStateReason, RequestBlockHeader, RequestChildren, RequestCoinState, RequestPuzzleSolution, RequestPuzzleState,
-    RespondBlockHeader, RespondChildren, RespondCoinState, RespondPeers, RespondPuzzleSolution, RespondPuzzleState, SendTransaction,
-    SpendBundle, TransactionAck,
+    Bytes, Bytes32, Coin, CoinRecord, CoinSpend, CoinState, FoliageTransactionBlock, Handshake, HeaderBlock, Message, NewPeakWallet,
+    NodeType, Program, ProtocolMessageTypes, PuzzleSolutionResponse, RejectBlockHeaders, RejectCoinState, RejectHeaderRequest,
+    RejectPuzzleSolution, RejectPuzzleState, RejectStateReason, RequestBlockHeader, RequestBlockHeaders, RequestChildren,
+    RequestCoinState, RequestPuzzleSolution, RequestPuzzleState, RespondBlockHeader, RespondBlockHeaders, RespondChildren,
+    RespondCoinState, RespondPeers, RespondPuzzleSolution, RespondPuzzleState, SendTransaction, SpendBundle, TransactionAck,
 };
 use chia_traits::Streamable;
 use futures_util::{SinkExt, StreamExt};
@@ -305,6 +312,9 @@ struct Block {
     header_hash: Bytes32,
     /// The salt of the fork the block was built on ([`header_on`]).
     salt: Bytes32,
+    /// Whether it is a transaction block, as every block is but those of
+    /// [`MockChain::farm_non_transaction`].
+    transaction: bool,
     /// The coins the block spent, for the mempool's fast path.
     spent: Vec<Bytes32>,
     /// The (coin id, hint) rows of the coins it created, which each node
@@ -348,7 +358,8 @@ impl Chain {
     fn new(genesis: Bytes32) -> Self {
         // Block 0 is the one every mock node serves: on the genesis
         // challenge, unsalted, so the lane's network binding passes.
-        let first = Block { header_hash: header_on(0, genesis, zero()).header_hash(), salt: zero(), spent: vec![], hints: vec![] };
+        let first =
+            Block { header_hash: header_on(0, genesis, zero()).header_hash(), salt: zero(), transaction: true, spent: vec![], hints: vec![] };
         Self { genesis, blocks: vec![first], coins: HashMap::new() }
     }
 
@@ -356,14 +367,25 @@ impl Chain {
         (self.blocks.len() - 1) as u32
     }
 
+    /// The height of the last transaction block: what the mempool and the
+    /// next block hold every time lock against.
+    fn last_transaction_block(&self) -> u32 {
+        self.blocks.iter().rposition(|b| b.transaction).expect("block 0 is one") as u32
+    }
+
     fn hash(&self, height: u32) -> Option<Bytes32> {
         self.blocks.get(height as usize).map(|b| b.header_hash)
     }
 
+    /// A transaction block's header says so by its transaction foliage, its
+    /// time in it.
     fn header(&self, height: u32) -> Option<HeaderBlock> {
         let block = self.blocks.get(height as usize)?;
         let prev = if height == 0 { self.genesis } else { self.blocks[height as usize - 1].header_hash };
-        Some(header_on(height, prev, block.salt))
+        let mut header = header_on(height, prev, block.salt);
+        header.foliage_transaction_block =
+            block.transaction.then(|| FoliageTransactionBlock::new(prev, timestamp(height), zero(), zero(), zero(), zero()));
+        Some(header)
     }
 
     /// Whether a request's anchor is on this chain: no height and the
@@ -375,10 +397,10 @@ impl Chain {
         }
     }
 
-    fn push(&mut self, salt: Bytes32, spent: Vec<Bytes32>, hints: Vec<(Bytes32, Bytes)>) -> u32 {
+    fn push(&mut self, salt: Bytes32, transaction: bool, spent: Vec<Bytes32>, hints: Vec<(Bytes32, Bytes)>) -> u32 {
         let height = self.blocks.len() as u32;
         let prev = self.blocks[height as usize - 1].header_hash;
-        self.blocks.push(Block { header_hash: header_on(height, prev, salt).header_hash(), salt, spent, hints });
+        self.blocks.push(Block { header_hash: header_on(height, prev, salt).header_hash(), salt, transaction, spent, hints });
         height
     }
 
@@ -531,7 +553,8 @@ fn assert_height(records: &HashMap<Bytes32, CoinRecord>, conds: &OwnedSpendBundl
 /// `validate_spend_bundle`, in its order, for a bundle pre-validation
 /// passed, against `chain` and `pool` as one node sees them.
 fn judge(net: ChiaNet, chain: &Chain, pool: &Pool, bundle: SpendBundle, conds: OwnedSpendBundleConditions, arrival: u64) -> Judged {
-    let peak = chain.peak();
+    // The mempool's own peak is always a transaction block.
+    let peak = chain.last_transaction_block();
     let mut additions: HashMap<Bytes32, Coin> = HashMap::new();
     for spend in &conds.spends {
         for (puzzle_hash, amount, _) in &spend.create_coin {
@@ -609,7 +632,7 @@ fn readmit(net: ChiaNet, chain: &Chain, pool: &mut Pool, item: Item) -> bool {
 /// The end of `new_peak`: the pending bundles whose height has come and
 /// every conflicting one, tried again.
 fn retry_caches(net: ChiaNet, chain: &Chain, pool: &mut Pool) {
-    let peak = chain.peak();
+    let peak = chain.last_transaction_block();
     let (due, waiting): (Vec<Item>, Vec<Item>) = std::mem::take(&mut pool.pending).into_iter().partition(|item| item.assert_height <= peak);
     pool.pending = waiting;
     let conflicts = std::mem::take(&mut pool.conflicts);
@@ -623,7 +646,7 @@ fn retry_caches(net: ChiaNet, chain: &Chain, pool: &mut Pool) {
 /// the seen cache is not told of), every item spending a coin they spent
 /// leaves the mempool and the seen cache, then the caches are tried again.
 fn new_peak_fast(net: ChiaNet, chain: &Chain, pool: &mut Pool, spent: &HashSet<Bytes32>) {
-    let peak = chain.peak();
+    let peak = chain.last_transaction_block();
     pool.items.retain(|item| item.conds.before_height_absolute.is_none_or(|end| end > peak));
     let gone: Vec<Bytes32> = pool.items.iter().filter(|item| item.removals().any(|r| spent.contains(&r))).map(|item| item.name).collect();
     pool.items.retain(|item| !gone.contains(&item.name));
@@ -858,7 +881,8 @@ impl Model {
     /// Whether a bundle fits block `height` as built so far: each coin it
     /// spends is unspent on the chain (coins earlier bundles of the block
     /// created count) or one it creates itself, and its time locks pass
-    /// against the block before, a coin of this block timed at this block.
+    /// against the transaction block before, a coin of this block timed at
+    /// this block.
     fn fits(&self, bundle_conds: &OwnedSpendBundleConditions, height: u32) -> bool {
         let mut own: HashMap<Bytes32, Coin> = HashMap::new();
         for spend in &bundle_conds.spends {
@@ -876,7 +900,8 @@ impl Model {
             };
             records.insert(spend.coin_id, record);
         }
-        check_time_locks(&records, bundle_conds, height - 1, timestamp(height - 1), false).is_ok()
+        let before = self.chain.last_transaction_block();
+        check_time_locks(&records, bundle_conds, before, timestamp(before), false).is_ok()
     }
 
     /// Put one bundle in block `height`: what it creates first, then what it
@@ -939,7 +964,7 @@ impl Model {
                 self.apply(&item.bundle, &item.conds, height, &mut spent, &mut hints);
             }
         }
-        self.chain.push(self.salt, spent, hints)
+        self.chain.push(self.salt, true, spent, hints)
     }
 
     /// Tell every node not held of the main chain's peak, and return the
@@ -1091,6 +1116,17 @@ impl Model {
                 Some(match self.view(node).header(asked.height) {
                     Some(header) => reply(&RespondBlockHeader::new(header)),
                     None => reply(&RejectHeaderRequest::new(asked.height)),
+                })
+            }
+            ProtocolMessageTypes::RequestBlockHeaders => {
+                // `request_block_headers`: a range of at most 129 blocks,
+                // every one of which it has, or a rejection.
+                let asked = RequestBlockHeaders::from_bytes(&request.data).ok()?;
+                let (start, end) = (asked.start_height, asked.end_height);
+                let headers: Option<Vec<HeaderBlock>> = (start..=end).map(|height| self.view(node).header(height)).collect();
+                Some(match headers.filter(|_| end >= start && end - start <= 128) {
+                    Some(headers) => reply(&RespondBlockHeaders::new(start, end, headers)),
+                    None => reply(&RejectBlockHeaders::new(start, end)),
                 })
             }
             ProtocolMessageTypes::RequestPuzzleState => {
@@ -1570,6 +1606,26 @@ impl MockChain {
                     node.hints.extend(chain.hints_above(height - 1));
                     new_peak_fast(*net, chain, &mut node.pool, &spent);
                 }
+            }
+            let (generation, told) = model.announce(fork_point);
+            (generation, told, model.chain.peak())
+        };
+        self.barrier(&told, generation).await;
+        peak
+    }
+
+    /// `n` blocks that are no transaction blocks, announced once, at the
+    /// top: they carry nothing (what [`Self::fund`] and
+    /// [`Self::include_next`] gave waits for the next transaction block), and
+    /// every mempool stays as it was.
+    pub(crate) async fn farm_non_transaction(&self, n: u32) -> u32 {
+        assert!(n > 0, "farm at least one block");
+        let (generation, told, peak) = {
+            let mut model = self.lock();
+            let fork_point = model.chain.peak();
+            let salt = model.salt;
+            for _ in 0..n {
+                model.chain.push(salt, false, vec![], vec![]);
             }
             let (generation, told) = model.announce(fork_point);
             (generation, told, model.chain.peak())

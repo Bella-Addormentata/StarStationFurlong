@@ -985,24 +985,36 @@ pub fn give_reach(coins: &[Coin]) -> u128 {
 /// enabled from its total (#245 review), but never more than
 /// [`MAX_GIVE_INPUTS`] of them, and never one that does not cover its fee.
 /// `None` when those cannot cover it; otherwise the coins and the change.
+///
+/// The coins of a spend the lease let go come before all others, and every
+/// one of them is spent (`let_go`, #502 review). A full node may still hold
+/// that spend: a gift that spends all its coins, and pays more, takes its
+/// place there, and with even one of them in common the chain can never take
+/// both. Only when one gift cannot spend them all is it paid from the
+/// largest coins alone.
 #[cfg(feature = "chia-publish")]
-pub fn pick_give_coins(mut coins: Vec<Coin>, amount: u64) -> Option<(Vec<Coin>, u64)> {
+pub fn pick_give_coins(mut coins: Vec<Coin>, amount: u64, let_go: impl Fn(&Coin) -> bool) -> Option<(Vec<Coin>, u64)> {
     coins.retain(|c| gives(c) > 0);
     coins.sort_by_key(|c| std::cmp::Reverse(c.amount));
+    let (first, others): (Vec<Coin>, Vec<Coin>) = coins.iter().partition(|c| let_go(c));
+    covering(first.iter().chain(&others), amount, first.len()).or_else(|| covering(&coins, amount, 0))
+}
+
+/// The first of `coins`, `least` of them or more, that cover a gift of
+/// `amount` and their own fees, and the change; `None` when the first
+/// [`MAX_GIVE_INPUTS`] do not, or when the change is more than one coin can
+/// hold.
+#[cfg(feature = "chia-publish")]
+fn covering<'a>(coins: impl IntoIterator<Item = &'a Coin>, amount: u64, least: usize) -> Option<(Vec<Coin>, u64)> {
+    let amount = u128::from(amount);
     let mut chosen = Vec::new();
     // The running sum is `u128`: it may pass `u64::MAX` on the last coin taken.
-    // The change never does: before that coin the sum was below `amount`, so
-    // change < what that coin adds ≤ `u64::MAX`.
-    let amount = u128::from(amount);
     let mut sum: u128 = 0;
-    for coin in coins {
-        sum += u128::from(gives(&coin));
-        chosen.push(coin);
-        if sum >= amount {
-            return Some((chosen, (sum - amount) as u64));
-        }
-        if chosen.len() == MAX_GIVE_INPUTS {
-            break;
+    for coin in coins.into_iter().take(MAX_GIVE_INPUTS) {
+        sum += u128::from(gives(coin));
+        chosen.push(*coin);
+        if chosen.len() >= least && sum >= amount {
+            return u64::try_from(sum - amount).ok().map(|change| (chosen, change));
         }
     }
     None
@@ -1332,7 +1344,8 @@ async fn claim(ctx: &FaucetContext<'_>, _client: &impl ChainAccess, params: &Fau
 }
 
 /// GIVE: pay `amount` mojos from our wallet into the faucet address, from as
-/// many of our coins (largest first) as it takes, under the wallet spend lease.
+/// many of our coins as it takes (those of a spend the lease let go, then the
+/// largest: [`pick_give_coins`]), under the wallet spend lease.
 /// Each of those coins pays its fee to the farmer beside the gift
 /// ([`GIVE_FEE_PER_COIN`]). One payment is enough whatever its size: the
 /// dish's puzzle makes more coins of it as it is claimed from
@@ -1371,7 +1384,10 @@ async fn give(
     }
     let paying = wallet.spendable.iter().filter(|c| gives(c) > 0).count();
     let reach = give_reach(&wallet.spendable);
-    let Some((coins, change)) = pick_give_coins(wallet.spendable, amount) else {
+    // The coins of a gift this node let go are in this one too, so that the
+    // two can never both be paid.
+    let let_go = |c: &Coin| crate::chia_publish::WALLET_LEASE.lease_word(&c.coin_id()) == crate::chia_resolve::LeaseWord::Dropped;
+    let Some((coins, change)) = pick_give_coins(wallet.spendable, amount, let_go) else {
         return Err(if paying > MAX_GIVE_INPUTS {
             // MAX_GIVE_INPUTS coins do not cover it, whatever the balance is (round 21).
             anyhow!(
@@ -1886,6 +1902,8 @@ mod tests {
         const F: u64 = GIVE_FEE_PER_COIN;
         let ph = Bytes32::new([5u8; 32]);
         let coin = |n: u8, amount: u64| Coin::new(Bytes32::new([n; 32]), ph, amount);
+        // Nothing was let go: the largest coins pay.
+        let pick_give_coins = |coins: Vec<Coin>, amount: u64| super::pick_give_coins(coins, amount, |_| false);
         // Two coins cover a gift neither covers alone (the screen enables the
         // button from what they reach together), each less its own fee.
         let (chosen, change) = pick_give_coins(vec![coin(1, 600 + F), coin(2, 600 + F)], 1000).unwrap();
@@ -1919,6 +1937,41 @@ mod tests {
         assert!(pick_give_coins(split, MAX_GIVE_INPUTS as u64 + 1).is_none());
     }
 
+    /// 💸 The coins of a spend the lease let go are all in the next gift,
+    /// whatever their size and beside whatever else pays for it: a node that
+    /// still holds that spend takes the gift in its place, and the chain can
+    /// never take both. Only a gift that cannot spend them all is paid from
+    /// the largest coins, as with nothing let go.
+    #[cfg(feature = "chia-publish")]
+    #[test]
+    fn a_gift_spends_the_coins_of_a_spend_let_go_before_any_other() {
+        const F: u64 = GIVE_FEE_PER_COIN;
+        let ph = Bytes32::new([5u8; 32]);
+        let coin = |n: u8, amount: u64| Coin::new(Bytes32::new([n; 32]), ph, amount);
+        let pick = |coins: &[Coin], amount: u64, let_go: &[Coin]| {
+            super::pick_give_coins(coins.to_vec(), amount, |c| let_go.contains(c)).map(|(chosen, change)| (chosen.iter().map(|c| c.parent_coin_info[0]).collect::<Vec<u8>>(), change))
+        };
+        let (large, small, smaller) = (coin(1, 5000 + F), coin(2, 700 + F), coin(3, 10 + F));
+        let wallet = [large, small, smaller];
+        assert_eq!(pick(&wallet, 500, &[]), Some((vec![1], 4500)), "nothing let go: the largest");
+        assert_eq!(pick(&wallet, 500, &[small]), Some((vec![2], 200)), "the coin let go covers it alone");
+        assert_eq!(pick(&wallet, 500, &[smaller, small]), Some((vec![2, 3], 210)), "both, though one would do");
+        assert_eq!(pick(&wallet, 1000, &[smaller, small]), Some((vec![2, 3, 1], 4710)), "and the largest of the others for the rest");
+        assert_eq!(pick(&wallet, 5000 + 700 + 10 + 1, &[small]), None);
+        // One that does not cover its own fee is still never spent.
+        let dust = coin(4, F);
+        assert_eq!(pick(&[large, dust], 500, &[dust]), Some((vec![1], 4500)));
+        // More of them than one gift may spend, too little in the ones it may,
+        // or more change than a coin can hold: the largest coins pay, and the
+        // gift is never refused for it.
+        let many: Vec<Coin> = (10..10 + MAX_GIVE_INPUTS as u8 + 1).map(|n| coin(n, 1 + F)).collect();
+        assert_eq!(pick(&[&many[..], &[large]].concat(), 500, &many), Some((vec![1], 4500)));
+        let full = &many[..MAX_GIVE_INPUTS];
+        assert_eq!(pick(&[full, &[large]].concat(), 500, full), Some((vec![1], 4500)));
+        let (vast, vaster) = (coin(5, u64::MAX - 1), coin(6, u64::MAX));
+        assert_eq!(pick(&[vast, vaster], 500, &[vast, vaster]), Some((vec![6], u64::MAX - F - 500)));
+    }
+
     /// 💸 A gift pays the farmers whatever it is paid from: one coin or
     /// [`MAX_GIVE_INPUTS`], with change and without, each coin adds
     /// [`GIVE_FEE_PER_COIN`], and the whole comes to at least 6 mojos per
@@ -1940,7 +1993,7 @@ mod tests {
                 let each = amount / n + GIVE_FEE_PER_COIN;
                 let last = amount + change + n * GIVE_FEE_PER_COIN - each * (n - 1);
                 let coins: Vec<Coin> = (0..count).map(|i| Coin::new(Bytes32::new([i as u8; 32]), ours, if i + 1 == count { last } else { each })).collect();
-                let (chosen, left) = pick_give_coins(coins, amount).unwrap();
+                let (chosen, left) = pick_give_coins(coins, amount, |_| false).unwrap();
                 assert_eq!((chosen.len(), left), (count, change));
                 let spends = give_spends(&sk.public_key(), &chosen, dish, amount, left).unwrap();
                 let what = format!("{count} coins, change {change}");
