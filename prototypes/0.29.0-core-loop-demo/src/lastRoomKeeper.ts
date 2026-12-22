@@ -215,6 +215,8 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
   let moment = 0;
   /** The home has not been told of it yet. */
   let untold = false;
+  /** They may have been at another computer since the DHT was read last. */
+  let unread = false;
 
   /** The newest note of another computer, by its time. */
   const theirs = (): number => otherComputers(deps.pub())?.note?.at ?? 0;
@@ -230,9 +232,12 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     return here && here.pass.roomId === room ? { at: lastRoomAt(), from: deps.me(), ...here } : null;
   };
   /** The newest note goes to the DHT, and this computer's own to the home. */
-  const tell = async (readFirst: boolean): Promise<void> => {
+  const tell = async (): Promise<void> => {
     if (!otherComputers(deps.pub())) return;
-    if (readFirst) deps.heard(await deps.readDht());
+    if (unread) {
+      unread = false;
+      deps.heard(await deps.readDht());
+    }
     stayed();
     const mine = await own();
     const newest = newestNote([mine, otherComputers(deps.pub())?.note]);
@@ -241,9 +246,13 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     const left = await Promise.allSettled([newest && deps.writeDht(newest), atHome && deps.leaveAtHome(atHome)]);
     for (const one of left) if (one.status === 'rejected') console.warn('The note of the last room was not left:', one.reason);
   };
-  const tellSoon = (readFirst: boolean): void => {
+  const tellSoon = (): void => {
     clearTimeout(settling);
-    settling = setTimeout(() => void tell(readFirst), SETTLE_MS);
+    settling = setTimeout(() => void tell(), SETTLE_MS);
+  };
+  const round = (): void => {
+    unread = true;
+    void tell();
   };
   const stop = (): void => {
     clearTimeout(settling);
@@ -264,8 +273,8 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
         untold = true;
       }
       clearInterval(rounds);
-      rounds = setInterval(() => void tell(true), ROUND_MS);
-      tellSoon(false);
+      rounds = setInterval(round, ROUND_MS);
+      tellSoon();
     },
     used: () => {
       const away = deps.now() - lastUse > AWAY_MS;
@@ -278,7 +287,9 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
       // whatever that computer's clock says.
       const behind = known > lastRoomAt();
       if (behind) stayed();
-      if (away || behind) tellSoon(true);
+      if (!away && !behind) return;
+      unread = true;
+      tellSoon();
     },
     left: stayed,
     stop,

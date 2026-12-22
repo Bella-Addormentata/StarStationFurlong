@@ -327,6 +327,19 @@ describe('while the game runs', () => {
     expect(lastRoomAt()).toBe(NOW + 61 * MIN + 1);
   });
 
+  it('…also when they came back to walk straight on to the next room', async () => {
+    const { keeper, dht, run, enter } = setup();
+    enter('casino');
+    await run(6 * MIN);
+    dht.notes = [note(NOW + 61 * MIN, 'laptop', 'pool')];
+    keeper.used();
+    await run(1_000);
+    enter('garden');
+    await run(5_000);
+    keeper.used();
+    expect(await run(5_000)).toEqual(['DHT: desk in garden at 3660001', 'home: desk in garden at 3660001']);
+  });
+
   it('what they pressed before they went to the other computer does not stand above its note', async () => {
     const { keeper, dht, run, enter } = setup();
     enter('casino');
