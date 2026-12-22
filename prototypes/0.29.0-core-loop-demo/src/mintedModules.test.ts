@@ -1,0 +1,38 @@
+/** 🏗️ The modules minted here and not entered yet, kept over a reload. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { dropMint, keepMint, keptMint } from './mintedModules';
+
+const store = new Map<string, string>();
+(globalThis as { localStorage?: unknown }).localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => { store.set(k, v); },
+  removeItem: (k: string) => { store.delete(k); },
+};
+const KEY = 'ssf-minted-modules';
+
+beforeEach(() => store.clear());
+
+describe('a minted module', () => {
+  it('keeps what was picked for it until it is entered', () => {
+    const minted = { templateId: 'casino', birthWall: 'x-' as const, birthLateral: 1.5, birthDoorId: 'd:1', birthPort: true };
+    keepMint('module-a', minted);
+    keepMint('module-b', { templateId: 'empty' });
+    expect(keptMint('module-a')).toEqual(minted);
+    dropMint('module-a');
+    expect(keptMint('module-a')).toBeNull();
+    expect(keptMint('module-b')).toEqual({ templateId: 'empty' });
+  });
+
+  it('is not read from an entry that makes no sense', () => {
+    store.set(KEY, JSON.stringify([['module-a', { templateId: 7 }], ['module-b', { templateId: 'empty', birthWall: 'up' }], 'x', ['module-c', { templateId: 'empty' }]]));
+    expect(['module-a', 'module-b', 'module-c'].map((id) => keptMint(id) !== null)).toEqual([false, false, true]);
+    store.set(KEY, 'not json');
+    expect(keptMint('module-c')).toBeNull();
+  });
+
+  it('gives way when there are far too many, the oldest first', () => {
+    for (let i = 0; i < 70; i++) keepMint(`module-${i}`, { templateId: 'empty' });
+    expect(keptMint('module-0')).toBeNull();
+    expect(keptMint('module-69')).not.toBeNull();
+  });
+});

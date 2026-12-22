@@ -5806,6 +5806,7 @@ export class World {
     this.drainOrphanVestibules(); // 🚪 #91: retry deferred removed-door tubes
     const playerPos = this.player.getPosition();
     const activeDoorId = this.player.getActiveDoorId();
+    const watched = ds.openPaneDoor();
 
     for (const door of DOORS) {
       const state = ds.getDockingState(door.id);
@@ -5910,7 +5911,7 @@ export class World {
             room,
             cam,
           ),
-          revealing,
+          revealing: revealing || (!!build && watched === door.id),
           crossing,
           hovered: this.hoveredVestibuleDoorId === door.id,
           proximity: target,
@@ -6715,7 +6716,7 @@ export class World {
    * 🏗️ The modules going up outside, each frame: seen from the room, out of a
    * window and from outside the station. In the iso room view one that stands
    * between the camera and the room gives way like a finished neighbour,
-   * except while the panel of its door is open.
+   * except while the panel of its door is open (its tube does the same).
    */
   private updateBuildSites(deltaTime: number, zoomLevel: number, revealing: boolean, cam: CamDir, room: RoomHalf): void {
     if (this.buildSites.size === 0) return;

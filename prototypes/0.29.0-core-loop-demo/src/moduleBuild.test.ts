@@ -64,8 +64,6 @@ describe('what a module takes', () => {
     expect(progressAt(steps, 12)).toEqual({ step: 1, part: 0, whole: 0.25 });
     expect(progressAt(steps, 48)).toEqual({ step: 4, part: 0, whole: 1 });
     expect(progressAt(steps, 99).step).toBe(4);
-    // Steps waved through (DEV) take no labor at all.
-    expect(progressAt(steps.map((s) => ({ ...s, hours: 0 })), 0)).toEqual({ step: 4, part: 0, whole: 1 });
   });
 
   it('gives the oldest build what it needs first', () => {
@@ -250,9 +248,9 @@ describe('a room building modules', () => {
   it('has the DEV menu wave a step through, materials and all', () => {
     expect(skipBuildStep(undefined, at(0))).toBe(false);
     start();
-    for (const step of [1, 2, 3]) {
+    for (const [step, hours] of [[1, 12], [2, 20], [3, 36]]) {
       expect(skipBuildStep(undefined, at(1))).toBe(true);
-      expect(first(1).progress).toMatchObject({ step, part: 0 });
+      expect(first(1).progress).toEqual({ step, part: 0, whole: hours / 48 });
     }
     // Half way through a step, the half done stands and the rest is waived.
     robot('dock-1', 1);

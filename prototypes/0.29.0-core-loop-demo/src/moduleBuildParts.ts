@@ -25,10 +25,10 @@ import type { DoorWall } from './doorLayoutDoc';
 import { computeOctagonProfile } from './hullSection';
 
 export type PartShape =
-  // Many alike, drawn as instances of one box or rod.
-  | 'beam' | 'grate' | 'blanket' | 'plate' | 'pipe'
+  // Many alike, drawn as instances of one box.
+  | 'beam' | 'grate' | 'blanket' | 'plate'
   // One by one.
-  | 'port' | 'truss' | 'ring' | 'cap' | 'cable' | 'conduit' | 'porthole' | 'panel' | 'antenna' | 'sidedoor' | 'bellows';
+  | 'pipe' | 'port' | 'truss' | 'ring' | 'cap' | 'cable' | 'conduit' | 'porthole' | 'panel' | 'antenna' | 'sidedoor' | 'bellows';
 
 /** Where a welding arm stands: a point on a piece already in place, and the
  *  way up from it. */

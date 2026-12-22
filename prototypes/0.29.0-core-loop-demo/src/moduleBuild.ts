@@ -94,8 +94,7 @@ export function isMaterials(v: unknown): v is Materials {
  *  under way, and the materials a finished one used, stay what they were when
  *  a later version of the game tunes these numbers. */
 export interface BuildStepCost {
-  /** Labor hours: real minutes of one robot's work. None for a step the DEV
-   *  menu waved through. */
+  /** Labor hours: real minutes of one robot's work. */
   hours: number;
   needs: Materials;
 }
@@ -148,7 +147,7 @@ export function isBuildSteps(v: unknown): v is BuildStepCost[] {
   return Array.isArray(v) && v.length > 0 && v.length <= MAX_STEPS && v.every((s: unknown) => {
     if (typeof s !== 'object' || s === null) return false;
     const c = s as Partial<BuildStepCost>;
-    return typeof c.hours === 'number' && Number.isFinite(c.hours) && c.hours >= 0 && c.hours <= MAX_STEP_HOURS
+    return typeof c.hours === 'number' && c.hours > 0 && c.hours <= MAX_STEP_HOURS
       && isMaterials(c.needs);
   });
 }
@@ -169,6 +168,8 @@ export interface ModuleBuildRecord {
   pairing: DoorPairing;
   steps: BuildStepCost[];
   startedAt: number;
+  /** Labor hours the DEV menu waved through: as good as worked. */
+  waived?: number;
 }
 
 /** How far the materials at hand let a build get. */
@@ -219,11 +220,11 @@ export function byAge(a: ModuleBuildRecord, b: ModuleBuildRecord): number {
   return a.startedAt - b.startedAt || (a.roomId < b.roomId ? -1 : a.roomId > b.roomId ? 1 : 0);
 }
 
-/** A build's labor as a robot job, up to `hours` of it: the same shape the
- *  Disassemble job counts, so the two count a robot's work alike. */
+/** The robots' part of a build's first `hours` as a robot job: the same shape
+ *  the Disassemble job counts, so the two count a robot's work alike. */
 export function laborJob(b: ModuleBuildRecord, hours: number): DisassemblyJobRecord {
   return {
-    roomId: b.roomId, name: b.name, doorId: b.doorId, laborHours: hours,
+    roomId: b.roomId, name: b.name, doorId: b.doorId, laborHours: Math.max(0, hours - (b.waived ?? 0)),
     startedAt: b.startedAt, doneMs: 0, asOf: b.startedAt,
   };
 }
@@ -245,7 +246,7 @@ const NEAR_HOURS = 1e-6;
 export function progressAt(steps: readonly BuildStepCost[], hours: number): BuildProgress {
   const total = totalHours(steps);
   let left = Math.min(total, Math.max(0, hours));
-  const whole = total > 0 ? left / total : 1;
+  const whole = left / total;
   for (let i = 0; i < steps.length; i++) {
     if (left < steps[i].hours - NEAR_HOURS) return { step: i, part: left / steps[i].hours, whole };
     left -= steps[i].hours;
@@ -294,7 +295,7 @@ export function jobToReach(b: ModuleBuildRecord, reach: BuildReach, f: Pick<Buil
 export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
   const reach = reachOf(b.steps, f.have);
   const job = jobToReach(b, reach, f);
-  const hours = workedMs(job, f.now) / laborMsFor(1);
+  const hours = (b.waived ?? 0) + workedMs(job, f.now) / laborMsFor(1);
   const progress = progressAt(b.steps, hours);
   const canGoOn = hours < reach.hours - NEAR_HOURS;
   const crew = canGoOn ? job.crew : [];

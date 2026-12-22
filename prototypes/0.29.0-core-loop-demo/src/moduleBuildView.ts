@@ -521,13 +521,14 @@ export class ModuleBuildView {
   update(dt: number, at: number, robots: number, working: boolean): void {
     const last = this.counts.length;
     const goal = THREE.MathUtils.clamp(at, 0, last);
-    this.shown = this.shown < 0 || Math.abs(goal - this.shown) > 0.12
+    const fresh = this.shown < 0;
+    this.shown = fresh || Math.abs(goal - this.shown) > 0.12
       ? goal
       : this.shown + (goal - this.shown) * Math.min(1, dt * 2.5);
     // The holes in the picture stay holes, and nothing more, as World fades it.
     this.steel.alphaTest = Math.max(0.01, this.steel.opacity / 2);
     // A crew that stops leaves the pieces it was at as they are.
-    if (working) this.hands = THREE.MathUtils.clamp(robots, 1, MAX_ARMS);
+    if (working || fresh) this.hands = THREE.MathUtils.clamp(robots, 1, MAX_ARMS);
     const step = Math.min(last - 1, Math.floor(this.shown));
     const part = this.shown - step;
     const touched = new Set<THREE.InstancedMesh>();

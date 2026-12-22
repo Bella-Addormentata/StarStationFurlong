@@ -30,7 +30,7 @@ import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
 import { getPlayerId } from './identity';
 import {
   MAX_MATERIAL, addMaterialsTo, billOf, byAge, isBuildSteps, isMaterials, laborJob, noMaterials, reachOf, readBuild, shareOut,
-  type BuildStepCost, type Materials, type ModuleBuild, type ModuleBuildRecord,
+  totalHours, type BuildStepCost, type Materials, type ModuleBuild, type ModuleBuildRecord,
 } from './moduleBuild';
 import { configWorksOn, robotDockPlaced, robotsWorkingOn } from './robotDoc';
 
@@ -103,9 +103,11 @@ function asRecord(key: string, v: unknown): ModuleBuildRecord | null {
   if (typeof b.doorId !== 'string' || !isAcceptableDoorKey(b.doorId)) return null;
   if (typeof b.startedAt !== 'number' || !Number.isSafeInteger(b.startedAt) || b.startedAt < 0) return null;
   if (!isBuildSteps(b.steps)) return null;
+  if (b.waived !== undefined && !(typeof b.waived === 'number' && b.waived >= 0 && b.waived <= totalHours(b.steps))) return null;
   const pairing = sanitizeDoorRecord(b.pairing);
   if (!pairing?.paired || !pairing.connectedRoomAddress) return null;
-  return { roomId: b.roomId, name: b.name, doorId: b.doorId, pairing, steps: b.steps, startedAt: b.startedAt };
+  const { roomId, name, doorId, steps, startedAt, waived } = b;
+  return { roomId, name, doorId, pairing, steps, startedAt, ...(waived === undefined ? {} : { waived }) };
 }
 
 interface BuildIndex {
@@ -389,7 +391,7 @@ export function addMaterials(more: Materials, now = Date.now()): void {
 
 /** Start a build. Why it can't be, or null once it is under way. */
 export function startModuleBuild(
-  build: Omit<ModuleBuildRecord, 'startedAt' | 'steps'> & { steps: readonly BuildStepCost[] },
+  build: Omit<ModuleBuildRecord, 'startedAt' | 'steps' | 'waived'> & { steps: readonly BuildStepCost[] },
   now = Date.now(),
 ): string | null {
   let refusal: string | null = null;
@@ -425,11 +427,14 @@ export function finishModuleBuild(roomId: string, now = Date.now()): void {
 export function skipBuildStep(roomId?: string, now = Date.now()): boolean {
   const open = readRoomBuilds(now).builds.find((b) => b.state !== 'built' && (!roomId || b.record.roomId === roomId));
   if (!open) return false;
-  const { step, part } = open.progress;
+  const { step } = open.progress;
   if (open.reach.step === step) addMaterials(open.reach.short, now);
   change(now, (map, index) => {
     const b = index.builds.find((x) => x.roomId === open.record.roomId);
-    if (b) map.set(buildKey(b.roomId), { ...b, steps: b.steps.map((s, i) => (i === step ? { ...s, hours: s.hours * part } : s)) });
+    if (!b) return;
+    const total = totalHours(b.steps);
+    const left = totalHours(b.steps.slice(0, step + 1)) - open.hours;
+    map.set(buildKey(b.roomId), { ...b, waived: Math.min(total, (b.waived ?? 0) + Math.max(0, left)) });
   });
   return true;
 }
