@@ -1308,8 +1308,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let chatApp: CrtChatApp | null = null;
   /** VIDEO CHAT, while it is up. */
   let videoApp: CrtVideoApp | null = null;
-  /** GAMES, while it is up. */
+  /** BUILD, while it is up. */
   let buildApp: CrtBuildApp | null = null;
+  /** GAMES, while it is up. */
   let gamesApp: CrtGamesApp | null = null;
   /** SETTINGS, while it is up, and the bar's gear that opens it. */
   let settingsApp: CrtSettingsApp | null = null;
