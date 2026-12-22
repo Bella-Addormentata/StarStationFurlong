@@ -203,7 +203,7 @@ export class YjsSync {
   #seq = 1;
   /** Local-update sends in flight (signed + written) — see flush(). */
   #pending = new Set<Promise<void>>();
-  /** ⚓ #163 confirmOwnWrites waiters, fed every inbound SyncStep2. */
+  /** ⚓ #163 confirmOwnWrites waiters, fed every SyncStep2 a node sends. */
   #ackWaiters: Array<(update: Uint8Array) => void> = [];
   /** How far a reply has shown the node to hold what this doc wrote itself. */
   #ackedTo = 0;
@@ -299,7 +299,9 @@ export class YjsSync {
    * does (a SyncStep2 carries its whole delete set).
    * A reply that lacks something is asked for again: another player's frame
    * can reach this doc before the node has applied it, and what was written
-   * on top of it waits there until it has.
+   * on top of it waits there until it has. Only a node's reply counts:
+   * another player's game answers too, but Yjs puts what that game keeps
+   * back in this way into its reply as well.
    * False on timeout — and the deadline covers the flush as well: a transport
    * whose write never completes must not hold the caller (a far session, and
    * with it that room's queue) past `timeoutMs`. Additive: no other path
@@ -671,8 +673,9 @@ export class YjsSync {
         this.#serverSynced = true;
         this.#resolveServerSynced();
       }
-      // ⚓ #163: a SyncStep2 may be the reply confirmOwnWrites is waiting for.
-      if (subtype === 1 && this.#ackWaiters.length > 0) {
+      // ⚓ #163: a SyncStep2 may be the reply confirmOwnWrites is waiting for,
+      // if a node sent it: its frames name no author, and every game's do.
+      if (subtype === 1 && author === null && this.#ackWaiters.length > 0) {
         for (const waiter of [...this.#ackWaiters]) waiter(data);
       }
       // 🛰️ The readiness gate opens only on a frame from the LINKED HOST —

@@ -1257,15 +1257,15 @@ function diffOf(doc: Y.Doc, sv: Uint8Array): Uint8Array {
 /** A node holding `nodeDoc`: applies Updates (unless `dropUpdates`), answers
  *  every SyncStep1 with a SyncStep2 from its replica, in stream order. With
  *  `wedge.on`, every write from then on never completes (a stuck transport).
- *  With `browser`, it answers as another player's game does, which tells what
- *  it keeps back too. */
-function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: boolean }; browser?: boolean } = {}) {
+ *  With `player`, another player's game hears what the node does and answers
+ *  first, under its own key: Yjs tells what that game keeps back too. */
+function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: boolean }; player?: Y.Doc } = {}) {
   let toClient!: ReadableStreamDefaultController<Uint8Array>;
   const readable = new ReadableStream<Uint8Array>({ start: (c) => { toClient = c; } });
   let pending = new Uint8Array(0);
-  const reply = (subtype: number, data: Uint8Array) => {
+  const reply = (subtype: number, data: Uint8Array, author?: string) => {
     const payload = new Uint8Array([...varUint(0), ...varUint(subtype), ...varUint(data.length), ...data]);
-    const json = new TextEncoder().encode(JSON.stringify({ v: 1, room: 'r', kind: 'ysync', seq: 0, payload: b64(payload) }));
+    const json = new TextEncoder().encode(JSON.stringify({ v: 1, room: 'r', kind: 'ysync', seq: 0, author, payload: b64(payload) }));
     const frame = new Uint8Array(4 + json.length);
     new DataView(frame.buffer).setUint32(0, json.length, true);
     frame.set(json, 4);
@@ -1289,8 +1289,12 @@ function fakeNode(nodeDoc: Y.Doc, opts: { dropUpdates?: boolean; wedge?: { on: b
         const subtype = readVarUint(msg, at);
         const dlen = readVarUint(msg, at);
         const data = msg.subarray(at.i, at.i + dlen);
-        if (subtype === 0) reply(1, opts.browser ? Y.encodeStateAsUpdate(nodeDoc, data) : diffOf(nodeDoc, data));
-        else if (!opts.dropUpdates) Y.applyUpdate(nodeDoc, data);
+        if (subtype === 0) {
+          if (opts.player) reply(1, Y.encodeStateAsUpdate(opts.player, data), b64(new Uint8Array(32).fill(7)));
+          reply(1, diffOf(nodeDoc, data));
+        } else if (!opts.dropUpdates) {
+          for (const doc of [nodeDoc, opts.player]) if (doc) Y.applyUpdate(doc, data);
+        }
       }
     },
   });
@@ -1353,9 +1357,9 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
   });
 
   it('does not take a change that was lost for made, tried again or written on top of', async () => {
-    for (const browser of [false, true]) {
+    for (const player of [undefined, new Y.Doc()]) {
       const nodeDoc = stationDoc();
-      const node = { dropUpdates: true, browser };
+      const node = { dropUpdates: true, player };
       const sync = await connected(nodeDoc, node);
       const asks = sync.doc.getMap('dockAsks');
       let since = Y.encodeStateVector(sync.doc);
@@ -1393,24 +1397,31 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
     await sync.stop();
   });
 
-  it('asks again where the node was behind another player\'s change', async () => {
-    const nodeDoc = stationDoc();
-    const sync = await connected(nodeDoc);
+  it('asks again where the node was behind another player\'s change, whatever a game behind it too says', async () => {
     const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    await later(50); // its opening push has gone out
-    const peer = new Y.Doc();
-    peer.getMap('dockAsks').set('a', 'asked');
-    const theirs = Y.encodeStateAsUpdate(peer);
-    // Their ask is here before the node has it, and is taken back here.
-    Y.applyUpdate(sync.doc, theirs, 'server-origin');
-    const since = Y.encodeStateVector(sync.doc);
-    sync.doc.getMap('dockAsks').delete('a');
-    const sent = sync.confirmOwnWrites(since, 4000);
-    await later(100);
-    Y.applyUpdate(nodeDoc, theirs);
-    expect(await sent).toBe(true);
-    expect(nodeDoc.getMap('dockAsks').size).toBe(0);
-    await sync.stop();
+    for (const answer of [undefined, 'answered']) {
+      const nodeDoc = stationDoc();
+      const sync = await connected(nodeDoc, { player: new Y.Doc() });
+      await later(50); // its opening push has gone out
+      const peer = new Y.Doc();
+      peer.getMap('dockAsks').set('a', 'asked');
+      const theirs = Y.encodeStateAsUpdate(peer);
+      // Their ask is here before anyone else has it, and is taken back or
+      // written over here.
+      Y.applyUpdate(sync.doc, theirs, 'server-origin');
+      const since = Y.encodeStateVector(sync.doc);
+      const asks = sync.doc.getMap('dockAsks');
+      if (answer) asks.set('a', answer);
+      else asks.delete('a');
+      let known = false;
+      const sent = sync.confirmOwnWrites(since, 4000).then((ok) => (known = ok));
+      await later(100);
+      expect(known).toBe(false);
+      Y.applyUpdate(nodeDoc, theirs);
+      expect(await sent).toBe(true);
+      expect(nodeDoc.getMap('dockAsks').get('a')).toBe(answer);
+      await sync.stop();
+    }
   });
 
   it('answers at once where nothing had to be written, as long as the node does', async () => {

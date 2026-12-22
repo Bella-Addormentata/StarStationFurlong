@@ -123,8 +123,9 @@ export interface FerryTimetable {
 
 /**
  * The timetable a ferry flies by, as its own room has it at `now`. Null when
- * no route runs unpaused there, or when its doors are more than a look reads
- * (ferryDoorsIn).
+ * no route rules its flight there, and 'unread' when one runs but the ferry's
+ * doors are more than a look reads (ferryDoorsIn): it may be under way, or
+ * held by a dock among them.
  */
 export function ferryTimetableIn(o: {
   doc: Y.Doc;
@@ -134,11 +135,11 @@ export function ferryTimetableIn(o: {
   /** Its tanks' capacity, where that is read already (tankCapacityIn). */
   capacity?: number;
   cache?: RouteWalkCache;
-}): FerryTimetable | null {
+}): FerryTimetable | 'unread' | null {
   const { route, checkpoints } = routeIn(o.doc.getMap(SHIP_MAP), o.now);
   if (!isRouteRunning(route)) return null;
   const doors = ferryDoorsIn(o.doc);
-  if (!doors) return null;
+  if (!doors) return 'unread';
   const docks: FerryDock[] = [];
   for (const [doorId, rec] of doors) {
     if (rec.paired !== true || !rec.connectedRoomAddress) continue;
@@ -154,12 +155,14 @@ export function ferryTimetableIn(o: {
 }
 
 /** Is the module this doc is the room of under way? By its timetable while it
- *  flies by one, else by the flight stored there (shipDoc.underWayIn). */
+ *  flies by one, else by the flight stored there (shipDoc.underWayIn). A ferry
+ *  whose timetable can't be read may well be, so it counts as under way. */
 export function moduleUnderWayIn(
   doc: Y.Doc,
   now: number = Date.now(),
   sameStation: (stop: RouteStop, roomId: string) => boolean = sameStationReader(),
 ): boolean {
   const ferry = ferryTimetableIn({ doc, now, sameStation });
+  if (ferry === 'unread') return true;
   return ferry ? ferry.flight.status !== 'docked' : underWayIn(doc, now);
 }

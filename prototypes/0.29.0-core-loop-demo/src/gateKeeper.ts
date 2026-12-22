@@ -510,7 +510,7 @@ export function ferryLook(o: {
   cache?: RouteWalkCache;
 }): FerryLook | null {
   const read = ferryTimetableIn(o);
-  if (!read) return null;
+  if (!read || read === 'unread') return null;
   const { route, checkpoints, docks, flight: f } = read;
   const stop = route.stops[f.stopIndex];
   const next = route.stops[f.nextStopIndex];

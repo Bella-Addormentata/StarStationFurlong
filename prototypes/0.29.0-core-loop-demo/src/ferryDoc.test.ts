@@ -10,7 +10,7 @@ import { dockChain } from './adapter';
 import type { NearEnd } from './dockRules';
 import { buildDoorPairing } from './doorsDoc';
 import { applyFarDockRequest } from './farDoorWrite';
-import { ferryTimetableIn, moduleUnderWayIn } from './ferryDoc';
+import { ferryTimetableIn, MAX_FERRY_DOOR_KEYS, moduleUnderWayIn } from './ferryDoc';
 import { legWindowAfter, pauseCheckpoint, startCheckpoint } from './pilotRoute';
 import { underWayIn } from './shipDoc';
 import {
@@ -72,9 +72,21 @@ describe('is the module under way?', () => {
     }));
     dockTo('room-1');
     expect(moduleUnderWayIn(doc, held, sameStation)).toBe(false);
-    expect(ferryTimetableIn({ doc, now: held, sameStation })?.docks).toMatchObject([{ doorId: PORT, roomId: 'room-1' }]);
+    expect(ferryTimetableIn({ doc, now: held, sameStation })).toMatchObject({ docks: [{ doorId: PORT, roomId: 'room-1' }] });
     dockTo('elsewhere');
     expect(moduleUnderWayIn(doc, held, sameStation)).toBe(true);
+  });
+
+  it('a ferry may be, where its doors are more than a look reads', () => {
+    const flooded = ferry();
+    for (let i = 0; i <= MAX_FERRY_DOOR_KEYS; i++) flooded.getMap('doors').set(`junk-${i}`, { paired: 'maybe' });
+    for (const now of [...BETWEEN, ...AT_STOPS]) {
+      expect(ferryTimetableIn({ doc: flooded, now, sameStation })).toBe('unread');
+      expect(moduleUnderWayIn(flooded, now, sameStation)).toBe(true);
+    }
+    // No route, no timetable: the flight stored there is all there is.
+    flooded.getMap('ship').delete('route');
+    expect(moduleUnderWayIn(flooded, BETWEEN[0], sameStation)).toBe(false);
   });
 
   it('goes by the flight stored in the room where no route rules it', () => {
