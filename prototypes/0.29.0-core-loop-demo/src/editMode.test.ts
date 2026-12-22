@@ -1735,7 +1735,7 @@ ${unopened.join('\n')}`).toEqual([]);
     // back as homeless rather than as a leak — a quieter failure than it
     // sounds, because homeless is a list nobody expects to be non-empty.
     expect(functions.length, 'no module-scope functions found').toBeGreaterThan(15);
-    for (const n of ['canEditRoom', 'settleCupolaConflicts', 'isEditModeActive']) {
+    for (const n of ['canEditRoom', 'settleCupolaConflicts', 'settleRoomPanels', 'isEditModeActive']) {
       expect(functions.some((f) => f.name === n), `${n} not sliced`).toBe(true);
     }
 
@@ -2316,7 +2316,8 @@ ${unopened.join('\n')}`).toEqual([]);
     // another, and 16 of those 34 belong to no carver. Of the 23 writer
     // calls, exactly one sits innermost in a nested body — the carved
     // 'click' listener at :2017, which is a unit already — and the other
-    // twenty-two sit directly in a member or in settleCupolaConflicts. So
+    // twenty-two sit directly in a member or in settleCupolaConflicts (and
+    // now one in settleRoomPanels). So
     // this reports nothing today and is one callback away from reporting,
     // which is what a canary is.
     //
@@ -3261,9 +3262,10 @@ opened no unit on it, so everything it does is credited to this one's gate`);
         'writeWindowLayout'],
       './wallpaperLayoutDoc': ['readAllWallpaper', 'writeWallpaper'],
       './airHockeyThemeDoc': ['readAirHockeyTheme', 'writeAirHockeyTheme'],
-      './furnitureDoc': ['deleteFurnitureItem', 'writeFurnitureItem'],
+      // readAllFurniture copies the records out of the map.
+      './furnitureDoc': ['deleteFurnitureItem', 'readAllFurniture', 'writeFurnitureItem'],
       './roomInventory': ['activeRoomId', 'addToRoomInventory'],
-      './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'readCupolaWalls',
+      './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'insideRoomWalk', 'readCupolaWalls',
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
       './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],
@@ -3476,13 +3478,16 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // wall, and what editMode calls through one is pinned in WORLD_HOPS.
       removeFurnitureVisuals: true, // -> gamesDoc.clearTable, croupier.closeTable
       dockingSystem: false, // public field (world.ts:379); its methods are below
+      doorsInReach: false, // plans walks to the doors
       furnitureGroups: false, // public Map field (world.ts:425)
       getClickPlane: false, // returns this.clickPlane (world.ts:4353)
       getPlayer: false, // returns this.player (world.ts:4349)
       getRemotePlayerPositions: false, // reads remotePlayers rig positions (:4333)
       getWindowGroups: false, // returns this.windowGroups (:1345)
+      isPlayerActive: false, // reads the player's and the view's state
       refreshOutdoorFloor: false, // rebuilds floor-cut geometry (:2770)
       refreshRobots: false, // local reconcile + a robotDoc READ (:5162)
+      rehang: false, // moves a panel on screen; settleRoomPanels writes it
       setEditMode: false, // toggles the platform grid (:6183)
       setHullEditView: false, // toggles wall visibility (:2077)
       windowClearsDoors: false, // a margin test over the door layout
@@ -3628,7 +3633,7 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       .toBeLessThan(body.search(/\bwriteCupolaWalls\s*\(/));
   });
 
-  it('gates the conflict settler, the one room-doc write outside the class', () => {
+  it('gates the conflict settler, a room-doc write outside the class', () => {
     // settleCupolaConflicts clears a cupola when two players' edits merged
     // into a floor plan that cannot hold both. It runs on every floor-plan
     // change and once on join, from main.ts — so it is an entry point, and
@@ -3645,6 +3650,20 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       .toBeGreaterThanOrEqual(0);
     expect(gate, 'settleCupolaConflicts writes the floor plan with no owner check')
       .toBeGreaterThanOrEqual(0);
+    expect(gate, 'the owner check must come before the write, not after').toBeLessThan(write);
+  });
+
+  it('gates the control panel that moves by itself, the other one', () => {
+    // settleRoomPanels hangs the room's control panel elsewhere when something
+    // blocks it. main.ts runs it after every change to the room and on the way
+    // in, in every player's game, so this gate is all that keeps a visitor's
+    // game from writing the room's furniture.
+    const f = functions.find((x) => x.name === 'settleRoomPanels');
+    expect(f, 'settleRoomPanels not found').toBeDefined();
+    const gate = f!.gateBody.search(boundedCall('canEditRoom()'));
+    const write = f!.body.search(/\bwriteFurnitureItem\s*\(/);
+    expect(write, 'settleRoomPanels no longer writes').toBeGreaterThanOrEqual(0);
+    expect(gate, 'settleRoomPanels writes the furniture with no owner check').toBeGreaterThanOrEqual(0);
     expect(gate, 'the owner check must come before the write, not after').toBeLessThan(write);
   });
 
