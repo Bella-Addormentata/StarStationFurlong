@@ -460,6 +460,9 @@ struct LaneState {
     /// ([`Unfit`]); forgotten once one can be. A request that finds nobody to
     /// ask names it.
     unfit: Option<Unfit>,
+    /// The same for the pins alone, until one can be read: an agreed read
+    /// waits for them whoever else can be read, so it names their reason.
+    pin_unfit: Option<Unfit>,
     store_loaded: bool,
     known: Vec<StoredPeer>,
     /// Tests only: judge discovered addresses as the node does, admitting
@@ -988,8 +991,13 @@ impl Lane {
             return Ok(Some(set));
         }
         if !self.pins.is_empty() && trust == Trust::Agreed && !state.conns.iter().any(|c| c.source() == Source::Pin) {
+            // A pin that was reached and could not be read said why.
+            let why = match state.pin_unfit {
+                Some(unfit) => format!("cannot be read, the last one reached was refused because {unfit}"),
+                None => "are unreachable".to_string(),
+            };
             return Err(unanswered(format!(
-                "the pinned full node(s) {} are unreachable; money paths stay non-final until one answers",
+                "the pinned full node(s) {} {why}; money paths stay non-final until one answers",
                 self.pins.join(", ")
             )));
         }
@@ -1670,6 +1678,9 @@ impl Lane {
                         }
                     }
                     state.unfit = None;
+                    if cand.source() == Source::Pin {
+                        state.pin_unfit = None;
+                    }
                     if state.conns.len() < MAX_CONNS {
                         eprintln!("⛓️ chain peers: {} ({}) connected", cand.addr, cand.source().label());
                         state.conns.push(conn);
@@ -1681,6 +1692,9 @@ impl Lane {
                     eprintln!("⛓️ chain peers: {} ({}): {e:#}", cand.addr, cand.source().label());
                     if let Some(unfit) = e.downcast_ref::<Unfit>() {
                         state.unfit = Some(*unfit);
+                        if cand.source() == Source::Pin {
+                            state.pin_unfit = Some(*unfit);
+                        }
                     }
                     self.aside(state, cand, now + cool_for);
                 }
@@ -6269,6 +6283,33 @@ mod tests {
         assert_eq!(lane.state.lock().await.unfit, None);
         let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
         assert!(err.to_string().contains("fewer than two agreeing"), "one that can be read is there: {err}");
+    }
+
+    /// A pin that hangs up on the hello was reached: an agreed read, which
+    /// waits for the pins, says why it cannot be read, also while a public
+    /// peer can be. Once a pin can be read, the reason is forgotten.
+    #[tokio::test]
+    async fn a_pin_that_cannot_be_read_is_named_with_its_reason() {
+        use crate::chia_peer::mock::{spawn_with, Manner};
+        let refusing = Manner { knows_fork: true, hangs_up: Some(crate::chia_peer::REFUSED_CODE) };
+        let old = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let public = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        for pin_only in [true, false] {
+            let lane = lane(vec![(public.addr, Source::Introducer)], vec![old.addr.to_string()], pin_only, None);
+            let carrier = PeerLane::new(lane.clone(), Trust::Carrier).peak_height().await;
+            assert_eq!(carrier.is_ok(), !pin_only, "beside the pin, the public peer can be read: {carrier:?}");
+            let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
+            assert!(matches!(err, ChainError::Unanswered(_)), "no verdict on anything, so a parked spend stays parked: {err}");
+            assert!(err.to_string().contains("the pinned full node(s)"), "pin only {pin_only}: {err}");
+            assert!(err.to_string().contains("this version of the game may be too old for the Chia network"), "pin only {pin_only}: {err}");
+            assert!(!err.to_string().contains("unreachable"), "pin only {pin_only}: {err}");
+        }
+
+        // Of two pins, dialled together, the second can be read.
+        let healthy = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        let both = lane(vec![], vec![old.addr.to_string(), healthy.addr.to_string()], true, None);
+        assert_eq!(PeerLane::new(both.clone(), Trust::Agreed).peak_height().await.unwrap(), 100);
+        assert_eq!(both.state.lock().await.pin_unfit, None);
     }
 
     #[tokio::test]
