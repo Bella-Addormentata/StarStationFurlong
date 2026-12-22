@@ -327,6 +327,8 @@ import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
+import { bindModuleBuildDoc, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds } from "./moduleBuildDoc";
+import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
 import { chipDotsHtml } from "./chipDisplay";
 import {
   bindFurnitureDoc,
@@ -390,6 +392,7 @@ import { adriftPlace, directoryFromStationRecords, flightCapable, groundedBy, se
 import type { RoomTheme } from "./furniture";
 import {
   addToLedger,
+  removeFromLedger,
   ledgerHasRoom,
   moduleLedger,
   autoAcceptEnabled,
@@ -1144,33 +1147,17 @@ interface PendingFarDoorFix {
 const pendingFarDoorFixes = new Map<string, PendingFarDoorFix>();
 const MAX_PENDING_FAR_DOOR_FIXES = 32;
 /**
- * Room ids minted by THIS client THIS session via PROVISION NEW MODULE.
+ * Room ids minted by THIS client via PROVISION NEW MODULE or START BUILDING.
  * Transiting into one of them is a first-entry into a fresh room nobody
  * owns — pass claimRoomDefaults=true so the provisioner becomes the owner.
  * Every other transit is a JOIN into someone else's room (false).
  */
 const mintedRoomIds = new Set<string>();
-/** 🏗️ What was chosen at the door panel when a module was provisioned this
- *  session (roomId → provision record). Read once at the new room's first claim
- *  to seed its layout instead of the lobby default. Session-only for now — a
- *  reload between provisioning and first entry falls back to the empty/lobby
- *  seed (persisting the choice with the minted room is a follow-up). */
-interface MintedModule {
-  templateId: string;
-  /** 🛰️🚪 The wall the module's ONE door is born on — its way back to the room
-   *  it was added from. Absent for a module minted with no parent berth (the
-   *  dev menu, the standalone-station flow), which is born DOORLESS. */
-  birthWall?: DoorWall;
-  /** 🧭 …and where along that wall — the owner picked it in the provision
-   *  placement editor. 0 = centred (the old behaviour). */
-  birthLateral?: number;
-  /** The birth door's ID, minted at provision time so the near room's pairing
-   *  names the exact far door before anyone has walked through. */
-  birthDoorId?: string;
-  /** ⚓ #163: the module was provisioned through a staged DOCK — its birth door
-   *  is fitted with the mating half of the docking adapter at first claim. */
-  birthPort?: boolean;
-}
+/** 🏗️ What was chosen at the door panel when a module was provisioned
+ *  (roomId → provision record). Read once at the new room's first claim to
+ *  seed its layout instead of the lobby default. This session's; one minted
+ *  at a door before a reload comes back from mintedModules.ts as it is first
+ *  entered (performRoomSwap). */
 const mintedRoomTemplates = new Map<string, MintedModule>();
 
 /** Staged room-list (issue #60): the passes manager is restored+warmed once,
@@ -2568,6 +2555,21 @@ function tellOwnerOfAsks(): void {
   );
 }
 
+/** 🏗️ Keep the room's builds going, once a second in every game here: the
+ *  robots go where there is work, and a finished module is joined to its door
+ *  by a player who may build there. Never from a stale replica. */
+function tendBuilds(): void {
+  if (!roomStateArrivedNow()) return;
+  try {
+    tendModuleBuilds();
+    for (const build of readRoomBuilds().builds) {
+      if (build.state === "built") world?.dockingSystem?.joinBuiltModule(build.record);
+    }
+  } catch (err) {
+    console.warn("[build] tending the builds failed:", err);
+  }
+}
+
 /** The one-module station whose welcome room IS this room, straight from
  *  the list (not stationForRoom, which a ship room resolves through its dock). */
 function ownStationOf(roomId: string): string | null {
@@ -3131,6 +3133,8 @@ async function joinRoomAtEpoch(
 
   // 🤖 #77C: bind the shared robot map — per-dock routine config. Same T0 seam.
   bindRobotDoc(sync.doc);
+  // 🏗️ The modules being built here, after the robots that build them.
+  bindModuleBuildDoc(sync.doc);
 
   // 🚏📋 Bind the departures map (build notes A6): the ferries calling at
   // this room, as their riders' games published them, and each board's gate
@@ -3564,6 +3568,15 @@ async function joinRoomAtEpoch(
     // ⚓🚦 A port fitted, removed or renumbered changes the station's gates; a
     // rights request or grant changes none, so it harvests nothing.
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
+    // 🏗️ A module begun, called off or built, or its robots' work: an open
+    // door panel shows it, and the door's gate closes or opens (doorPolicy).
+    let builtAt = "";
+    subscribeModuleBuilds(() => {
+      world?.dockingSystem?.refreshPolicyUI();
+      const doors = [...doorsBuilding().keys()].join();
+      if (doors !== builtAt) harvestStationAtlas();
+      builtAt = doors;
+    });
     // 🤝 A holder's node record landed, moved or went: the pass's hints and
     // the ACCESS app's list (refreshPassHints repaints it).
     subscribeHolderNodes(refreshPassHints);
@@ -3854,6 +3867,7 @@ async function joinRoomAtEpoch(
       console.warn("[gate] keeper tick failed:", err);
     }
     tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
+    tendBuilds();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
     // route fields) at a departure or an arrival. Publish when what this
@@ -5072,8 +5086,14 @@ async function performRoomSwap(
       throw new Error("Unreadable room seed");
     }
     const target = await resolveBridgeBootstrap(imported);
-    // Rooms WE minted this session (PROVISION NEW MODULE) are first-entries
-    // into a fresh unowned room — claim the defaults; everything else joins.
+    // Rooms WE minted (PROVISION NEW MODULE, or one our robots built, maybe
+    // before a reload) are first-entries into a fresh unowned room — claim
+    // the defaults; everything else joins.
+    const kept = keptMint(target.roomId);
+    if (kept && !mintedRoomTemplates.has(target.roomId)) {
+      mintedRoomTemplates.set(target.roomId, kept);
+      mintedRoomIds.add(target.roomId);
+    }
     const claiming = mintedRoomIds.has(target.roomId);
     // 🚪🔒 Both doors shut around the player: the swap runs behind the seal,
     // with no fade. Anything else is covered by the curtain as before.
@@ -5117,7 +5137,10 @@ async function performRoomSwap(
     // defaults — from now on re-entering it is a plain join, so a rename
     // made in that room survives later visits (the pre-sync !has('owner')
     // claim guard always passes on an empty replica and would re-reset it).
-    if (claiming) mintedRoomIds.delete(target.roomId);
+    if (claiming) {
+      mintedRoomIds.delete(target.roomId);
+      dropMint(target.roomId);
+    }
     // Review fix F1: classify every future Retry-node reconnect as a JOIN —
     // bootstrapNetworking claims defaults only when this override is null,
     // and after a transit the current room is never a first-entry: foreign
@@ -5596,6 +5619,7 @@ async function transitTo(
     if (
       depRoomId &&
       !(needsPort && freeGate === null) &&
+      !doorIsBuilding(arrivalDoorId) && // 🏗️ its module's own connection comes
       mirrorMayWrite(existing, depRoomId, depDock, {
         portFlag: readDoorPolicy(arrivalDoorId).adapter === true,
       }) &&
@@ -5743,19 +5767,28 @@ function wireAdapterTransit(): void {
       : undefined;
     // 🏗️ Remember the chosen room template so this module is born from it on
     // first claim (see the claimRoomDefaults seed path).
-    mintedRoomTemplates.set(roomId, {
+    const born: MintedModule = {
       templateId,
       birthWall,
       birthLateral: placement?.lateral ?? 0,
       birthDoorId: placement?.doorId,
       birthPort: birthWall !== undefined && placement?.port === true,
-    });
+    };
+    mintedRoomTemplates.set(roomId, born);
+    if (birthWall) keepMint(roomId, born); // it may be days until it is built and entered
     // #62 P4: the ledger keeps every minted seed (building 9 rooms needs more
     // than a clipboard that holds one) and powers auto-accept.
     addToLedger(roomId, minted.link);
     return minted.link;
   };
   world.dockingSystem?.onProvisionModule(provisionModuleSeed);
+  // 🏗️ A build called off: its module is never entered.
+  world.dockingSystem?.onForgetModule((roomId) => {
+    mintedRoomIds.delete(roomId);
+    mintedRoomTemplates.delete(roomId);
+    dropMint(roomId);
+    removeFromLedger(roomId);
+  });
   // ⚓ #163: DOCK / UNDOCK tell the far room (farDoorWrite.ts) — its own
   // background session on the local node, like a pass prefetch.
   const farWriteDeps = {

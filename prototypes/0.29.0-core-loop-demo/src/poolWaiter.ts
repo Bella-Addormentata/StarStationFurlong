@@ -297,7 +297,9 @@ export class PoolWaiter {
   private pilotPost: { x: number; z: number; faceAngle: number } | null = null;
   /** 🔧 Disassemble routine (#192): where the robot works — inside the door
    *  to the module its job takes apart — or null for its charging dock. The
-   *  WORLD hands it over while the job is open (world.updateDisassembly). */
+   *  WORLD hands it over while the job is open (world.updateDisassembly).
+   *  🏗️ The Build routine's, inside the door a module is being built from,
+   *  comes the same way (world.updateModuleBuilds). */
   private workPost: { x: number; z: number; faceAngle: number } | null = null;
   private activity: "PATROL" | "DOCK" | "CROUPIER" = "PATROL";
   private idleTimer = 0;
@@ -715,8 +717,9 @@ export class PoolWaiter {
     }
 
     // 🔧 A 'disassemble' robot works at the door to the module its job takes
-    // apart, and otherwise waits on its dock. Never serves or croupiers.
-    if (this.routine === "disassemble") {
+    // apart, 🏗️ a 'build' one at the door a new module is being built from,
+    // and otherwise they wait on their docks. Never serve or croupier.
+    if (this.routine === "disassemble" || this.routine === "build") {
       this.tray.visible = false;
       this.updateWork(dt);
       return;
@@ -1412,16 +1415,16 @@ export class PoolWaiter {
     }
   }
 
-  /** 🔧 Point the Disassemble robot at its work spot (world pos + facing
-   *  the door), or null to send it back to its dock. Re-sent about twice a
-   *  second, like the captain's post. */
+  /** 🔧 Point the Disassemble (or 🏗️ Build) robot at its work spot (world pos
+   *  + facing the door), or null to send it back to its dock. Re-sent about
+   *  twice a second, like the captain's post. */
   public setWorkPost(post: { x: number; z: number; faceAngle: number } | null): void {
     this.workPost = post;
   }
 
-  /** 🔧 Walk to the work spot and take the module apart: face the door, the
-   *  left arm braced on the hatch, the right working a wrench in short
-   *  strokes. With no spot, wait on the dock, arms down. */
+  /** 🔧 Walk to the work spot and take the module apart (🏗️ or build one):
+   *  face the door, the left arm braced on the hatch, the right working a
+   *  wrench in short strokes. With no spot, wait on the dock, arms down. */
   private updateWork(dt: number): void {
     const post = this.workPost;
     if (!post || !this.walkTo(dt, post.x, post.z, 0.15)) {

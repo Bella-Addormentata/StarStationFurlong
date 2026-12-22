@@ -160,6 +160,12 @@ export function isDoorRecord(value: unknown): value is DoorRecord {
   return false;
 }
 
+/** 🏗️ A door record as every reader gets it, from anywhere a room doc keeps
+ *  one (a module being built holds its door's pairing-to-be). */
+export function sanitizeDoorRecord(value: unknown): DoorRecord | undefined {
+  return isDoorRecord(value) ? sanitizeDoorGeometry(value) : undefined;
+}
+
 /** #62 P2 geometry sanitizer: peer-written geometry is UNTRUSTED — every
  *  segment param is clamped to the parts catalog, an unknown segment kind or
  *  malformed list drops the WHOLE chain (⇒ legacy straight-gangway render,

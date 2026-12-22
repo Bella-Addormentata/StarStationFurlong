@@ -1600,7 +1600,7 @@ interface OrientedSquare { x: number; z: number; rotY: number }
  *  separation (touching faces do NOT count) so flush berths / shared edges read
  *  as clear. Exact at any rotation — no inflated-AABB false positives for the
  *  45° ring modules. */
-function squaresOverlap(a: OrientedSquare, b: OrientedSquare, half: number): boolean {
+export function squaresOverlap(a: OrientedSquare, b: OrientedSquare, half: number = MODULE_HALF): boolean {
   const cornersOf = (c: OrientedSquare): Array<{ x: number; z: number }> => {
     const co = Math.cos(c.rotY), si = Math.sin(c.rotY);
     const out: Array<{ x: number; z: number }> = [];

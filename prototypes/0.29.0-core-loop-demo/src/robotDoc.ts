@@ -29,7 +29,7 @@ import { placedFurnitureIn } from './furnitureDoc';
  *  reads a config with an unknown routine as unprogrammed (isRobotConfig
  *  rejects it), so its copy of the robot serves drinks: it degrades, and
  *  nothing it reads is corrupted. */
-export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'disassemble';
+export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'disassemble' | 'build';
 
 /** 🤖 #77C s4: one bounded step of an owner-authored routine (a chip list, NOT
  *  a DSL). The robot loops the list: walk to a spot, say a line, or pause. */
@@ -57,7 +57,7 @@ export interface RobotConfig {
   target?: string;
 }
 
-export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'disassemble'];
+export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'disassemble', 'build'];
 
 /** Human labels for the routine dropdown. */
 export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
@@ -69,6 +69,7 @@ export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
   dance: '🎉 Party dancer',
   pilot: '🚀 Ship pilot',
   disassemble: '🔧 Disassemble module',
+  build: '🏗️ Build modules',
 };
 
 let boundDoc: Y.Doc | null = null;
@@ -145,6 +146,32 @@ function isRobotConfig(value: unknown): value is RobotConfig {
   if (c.parked !== undefined && typeof c.parked !== 'boolean') return false;
   if (c.target !== undefined && (typeof c.target !== 'string' || c.target.length === 0 || c.target.length > 128)) return false;
   return true;
+}
+
+/** 🏗️ Does a stored config have its robot at work on `routine`: set to it,
+ *  and not stopped? */
+export function configWorksOn(value: unknown, routine: RobotRoutine): boolean {
+  return isRobotConfig(value) && value.routine === routine && value.parked !== true;
+}
+
+/** Is this charging dock placed in the doc's layout? Only then is there a
+ *  robot: a config can outlive its dock. */
+export function robotDockPlaced(doc: Y.Doc, dockId: string): boolean {
+  return placedFurnitureIn(doc, dockId)?.kind === 'charging-dock';
+}
+
+/** 🏗️ The placed docks whose robots are at work on `routine`, in any room's
+ *  doc. One walk, bounded like every read of this map (MAX_ROBOT_MAP_SCAN). */
+export function robotsWorkingOn(doc: Y.Doc, routine: RobotRoutine): Set<string> {
+  const out = new Set<string>();
+  let scanned = 0;
+  for (const [key, value] of doc.getMap('robot').entries()) {
+    if (++scanned > MAX_ROBOT_MAP_SCAN) break;
+    if (!key.startsWith('cfg:') || !configWorksOn(value, routine)) continue;
+    const dockId = key.slice(4);
+    if (robotDockPlaced(doc, dockId)) out.add(dockId);
+  }
+  return out;
 }
 
 /** The dock's configured routine, or null if never programmed (defaults apply). */
@@ -226,7 +253,7 @@ function indexJobs(map: Y.Map<unknown>): JobIndex {
   // adds no labor; what it did since its last record goes with it, so a
   // job is never ahead of its robots.
   const doc = map.doc;
-  const placed = (dockId: string) => doc !== null && placedFurnitureIn(doc, dockId)?.kind === 'charging-dock';
+  const placed = (dockId: string) => doc !== null && robotDockPlaced(doc, dockId);
   let scanned = 0;
   let partial = false;
   for (const [key, value] of map.entries()) {
@@ -424,12 +451,19 @@ function reconcileCrews(map: Y.Map<unknown>): void {
   });
 }
 
+/** 🔧🏗️ Is this a robot whose time is counted (a Disassemble or Build one)? Its
+ *  config goes with its dock, or the same dock put back later would count as
+ *  having worked all the while. */
+export function keepsHours(config: RobotConfig | null): boolean {
+  return config?.routine === 'disassemble' || config?.routine === 'build';
+}
+
 /**
  * 🔧 A charging dock taken out of the room's layout by a write that didn't
  * release its robot first (an older client's, or a peer's: this build's
  * REMOVE and templates release it): every client in the room sees the
- * removal and drops the dock's Disassemble config, so its robot leaves the
- * job for good. Its labor since its last record goes with it (the crew
+ * removal and drops the dock's Disassemble (or Build) config, so its robot
+ * leaves the job for good. Its labor since its last record goes with it (the crew
  * counts placed docks only), and the same dock put back later comes back
  * unprogrammed, instead of rejoining the crew as if it had worked all the
  * time it was gone. A dock moved, or kept by a write that replaces the
@@ -445,9 +479,9 @@ function releaseRemovedDocks(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): 
   event.changes.keys.forEach((change, dockId) => {
     if (change.action === 'add') return;
     if ((change.oldValue as { kind?: unknown } | null | undefined)?.kind !== 'charging-dock') return;
-    if (change.action === 'update' && placedFurnitureIn(doc, dockId)?.kind === 'charging-dock') return;
+    if (change.action === 'update' && robotDockPlaced(doc, dockId)) return;
     const config = map.get(`cfg:${dockId}`);
-    if (isRobotConfig(config) && config.routine === 'disassemble') gone.push(dockId);
+    if (isRobotConfig(config) && keepsHours(config)) gone.push(dockId);
   });
   if (gone.length === 0) return;
   const now = Date.now();
@@ -458,7 +492,7 @@ function releaseRemovedDocks(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): 
 
 /**
  * 🔧 The room's state has arrived (main.ts calls this once a visit, when it
- * has, however late): a Disassemble config whose dock is not in the layout
+ * has, however late): a Disassemble or Build config whose dock is not in the layout
  * lost its dock while no client of this build was there to see it go, so no
  * removal ever released it. Its robot leaves the job for good now,
  * uncredited (the crew never counted it without its dock), so the same dock
@@ -475,9 +509,9 @@ export function releaseOrphanedDocks(): void {
   if (!doc) return;
   const gone: Array<[string, RobotConfig]> = [];
   for (const [key, value] of map.entries()) {
-    if (!key.startsWith('cfg:') || !isRobotConfig(value) || value.routine !== 'disassemble') continue;
+    if (!key.startsWith('cfg:') || !isRobotConfig(value) || !keepsHours(value)) continue;
     const dockId = key.slice(4);
-    if (placedFurnitureIn(doc, dockId)?.kind !== 'charging-dock') gone.push([dockId, value]);
+    if (!robotDockPlaced(doc, dockId)) gone.push([dockId, value]);
   }
   if (gone.length === 0) return;
   doc.transact(() => {

@@ -159,6 +159,15 @@ export function addToLedger(roomId: string, seed: string): void {
   notify();
 }
 
+/** 🏗️ A module whose build was called off: it will never be. */
+export function removeFromLedger(roomId: string): void {
+  const entries = moduleLedger();
+  const left = entries.filter((e) => e.roomId !== roomId);
+  if (left.length === entries.length) return;
+  try { localStorage.setItem(LEDGER_KEY, JSON.stringify(left)); } catch { /* session-only */ }
+  notify();
+}
+
 export function ledgerHasRoom(roomId: string): boolean {
   return moduleLedger().some((e) => e.roomId === roomId);
 }

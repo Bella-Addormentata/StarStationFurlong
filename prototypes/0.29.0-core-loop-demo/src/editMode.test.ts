@@ -3265,7 +3265,11 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './roomInventory': ['activeRoomId', 'addToRoomInventory'],
       './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'readCupolaWalls',
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
-      './robotDoc': ['clearRobotConfig', 'readRobotConfig'],
+      // keepsHours looks at the config it is handed.
+      './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],
+      // doorIsBuilding walks the room's open builds; moduleBuildDoc's writers
+      // (startModuleBuild and the rest) are the door panel's and the World's.
+      './moduleBuildDoc': ['doorIsBuilding'],
       // boardKindOf is a pure lookup over a constant table; forgetBoard writes.
       './boardDoc': ['boardKindOf', 'forgetBoard'],
       // isChalkboardKind compares a kind name; forgetChalkboard writes.

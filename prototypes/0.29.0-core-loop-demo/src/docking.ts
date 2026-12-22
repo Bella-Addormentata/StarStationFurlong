@@ -109,6 +109,7 @@ import { ASK_ACT_ANSWER, ASK_ACT_WORDS, answerDockAsk, askRows, readDockAsks, ty
 import { getIdentityPub } from "./keypair";
 import { getPlayerName } from "./identity";
 import {
+  buildDoorPairing,
   writeDoorTombstone,
   writeDoorPairing,
   readDoor,
@@ -136,8 +137,19 @@ import {
 import { narrowAxisFor } from "./hullSection";
 import type { CupolaWall } from "./cupola";
 import {
-  readAtlas, atlasLayout, moduleOverlapAt, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates, steppedGateNumberHere,
+  readAtlas, atlasLayout, moduleOverlapAt, squaresOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates, steppedGateNumberHere,
 } from "./stationAtlas";
+// 🏗️ A new module is built at a door step by step, by the room's robots.
+import { busyWith, standardSteps, type ModuleBuildRecord } from "./moduleBuild";
+import {
+  cancelModuleBuild,
+  doorIsBuilding,
+  doorsBuilding,
+  finishModuleBuild,
+  readRoomBuilds,
+  startModuleBuild,
+} from "./moduleBuildDoc";
+import { buildBoxHtml, buildNeedsHtml } from "./moduleBuildPanel";
 
 /** Advance a scalar toward a target by at most maxStep, landing exactly. */
 function moveToward(current: number, target: number, maxStep: number): number {
@@ -152,6 +164,9 @@ function moveToward(current: number, target: number, maxStep: number): number {
 function isCardinalDoorId(id: string): id is DoorId {
   return id === "north" || id === "south" || id === "east" || id === "west";
 }
+
+/** 🏗️ Why nothing else connects here while a module is being built. */
+const DOOR_BUILDING = "A module is being built at this door. It is free again once that is done or called off.";
 
 export interface DockingState {
   doorId: string;
@@ -179,7 +194,7 @@ export interface DockingState {
   dockedAt?: number;
   /** ⚓ LOCAL only: the staged MATING half was paid for with an adapter part
    *  (+DOCK's second press), so clearing or a rejected pairing refunds it —
-   *  until a pairing lands or PROVISION NEW MODULE spends it on the module it
+   *  until a pairing lands or START BUILDING spends it on the module it
    *  mints. The port itself is a door fitting, paid and refunded on its own —
    *  never through the working chain, which would count it twice. */
   dockMatePaid?: boolean;
@@ -719,7 +734,7 @@ export class DoorDockingPortSystem {
    *  ⚓ #163: a door wearing a dock port with nothing staged still owns the
    *  space its sealed half sticks out into — a mount may not go through it. */
   private chainBoxesFor(doorId: string): Box[] {
-    const staged = this.doorState.get(doorId)?.segments ?? [];
+    const staged = this.doorState.get(doorId)?.segments ?? doorsBuilding().get(doorId)?.pairing.segments ?? [];
     const segs: ConnectorSegment[] =
       staged.length === 0 && readDoorPolicy(doorId).adapter
         ? [{ kind: "dock" }]
@@ -1296,6 +1311,14 @@ export class DoorDockingPortSystem {
              old transient DETACH was hard to find. Rendered by renderDockRow. -->
         <div id="docking-dock-row" style="display:none;"></div>
 
+        <!-- 🏗️ The module being built at this door: its steps, its materials
+             and CANCEL (renderBuild). CANCEL sits outside the part that is
+             painted again as the work goes on, so a click is never lost. -->
+        <div id="docking-build-box" style="display:none; border:1px solid rgba(212,168,75,0.35); border-radius:8px; padding:10px; background:rgba(212,168,75,0.05); flex-direction:column; gap:7px; font-size:10px;">
+          <div id="docking-build-state" style="display:flex; flex-direction:column; gap:7px;"></div>
+          <button id="docking-build-cancel" type="button" style="align-self:flex-start; border-radius:6px; border:1px solid #ff8a80; background:rgba(0,0,0,0.25); color:#ff8a80; font-size:9px; font-weight:800; padding:4px 10px; cursor:pointer;"></button>
+        </div>
+
         <!-- Lock config -->
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <span>LOCK STATE CONFIG:</span>
@@ -1341,7 +1364,7 @@ export class DoorDockingPortSystem {
         </div>
 
         <!-- Connection address -->
-        <div>
+        <div id="docking-address">
           <label style="display:block; margin-bottom:4px; color:rgba(212,168,75,0.6);">TARGET CONNECTED ROOM ADDRESS:</label>
           <input type="text" id="docking-addr-input" placeholder="Paste target seed link..." style="width:100%; border-radius:6px; border:1px solid rgba(212,168,75,0.18); background:rgba(0,0,0,0.3); color:#d4a84b; padding:6px 10px; font-size:11px; outline:none; font-family:monospace;">
           <!-- 🗺️ Known-modules picker (owner's 8th→1st finding): every module
@@ -1371,6 +1394,10 @@ export class DoorDockingPortSystem {
           <button id="docking-place-right" type="button" title="Shift the door along its wall" style="background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); border-radius:5px; color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;">▶</button>
         </div>
         <button id="docking-provision-btn" style="width:100%; border-radius:6px; border:1px solid #d4a84b; background:rgba(212,168,75,0.12); color:#f0c060; padding:8px; font-weight:bold; cursor:pointer; text-transform:uppercase;">➕ PROVISION NEW MODULE</button>
+        <!-- 🏗️ Whoever may build at this door has the room's robots build the
+             new module here instead (startBuild). -->
+        <button id="docking-build-start" type="button" style="display:none; width:100%; border-radius:6px; border:1px solid #d4a84b; background:rgba(212,168,75,0.2); color:#f0c060; padding:8px; font-weight:bold; cursor:pointer;">🏗️ START BUILDING</button>
+        <div id="docking-build-needs" style="display:none; flex-direction:column; gap:4px; margin-top:-6px; font-size:9.5px; line-height:1.4; color:rgba(212,168,75,0.7);"></div>
 
         <button id="docking-request-btn" style="width:100%; border-radius:6px; border:1px solid #1e88e5; background:rgba(30,136,229,0.15); color:#90caf9; padding:8px; font-weight:bold; cursor:pointer; text-transform:uppercase;">INITIATE PORT PLUG PAIRING</button>
 
@@ -1441,6 +1468,7 @@ export class DoorDockingPortSystem {
 
     // Provision a fresh module room on the local node (T1 of #30) and fill
     // the address input with its seed — the user then pairs to it normally.
+    // (Whoever may build at this door has it built there instead: startBuild.)
     const provisionBtn = document.getElementById(
       "docking-provision-btn",
     ) as HTMLButtonElement | null;
@@ -1475,39 +1503,11 @@ export class DoorDockingPortSystem {
           const birthDoorId = choice
             ? `d:${crypto.randomUUID().slice(0, 8)}`
             : undefined;
-          // ⚓ #163: a staged, PAID mating half makes the new module a ship (or
-          // station) docked by adapter — its birth door is born wearing that
-          // half. The half goes to exactly ONE module: it is spent here (no
-          // refund on unstaging, and a second provision from this door gets
-          // none for free). Reserved before the await, so a double click can't
-          // claim it twice; handed back if minting fails.
-          const parentState = parentDoorId
-            ? this.doorState.get(parentDoorId)
-            : undefined;
-          const mateForModule =
-            !!choice &&
-            !!parentState &&
-            isDockChain(parentState.segments) &&
-            parentState.dockMatePaid === true;
-          if (mateForModule) parentState!.dockMatePaid = false;
           const seed = await this.provisionModuleCallback(
             templateId,
             parentDoorId,
-            choice
-              ? { ...choice, doorId: birthDoorId, port: mateForModule }
-              : undefined,
+            choice ? { ...choice, doorId: birthDoorId } : undefined,
           );
-          if (!seed && mateForModule && parentState) {
-            // Not spent after all. Back on the door while it still stages an
-            // UNPAID mate (the one reserved); otherwise — unstaged meanwhile,
-            // or re-staged with a freshly paid half — back in stock, so a
-            // reserved half is never lost.
-            if (isDockChain(parentState.segments) && !parentState.dockMatePaid) {
-              parentState.dockMatePaid = true;
-            } else {
-              refundPart("adapter");
-            }
-          }
           // 🧭 The pairing this address is about to INITIATE already knows the
           // far side exactly — it is the door we just chose. Stash it so the
           // published record is fully described from birth, no walk-through
@@ -1535,6 +1535,21 @@ export class DoorDockingPortSystem {
       });
     }
 
+    // 🏗️ START BUILDING and CANCEL BUILD.
+    document.getElementById("docking-build-start")?.addEventListener("click", () => {
+      const doorId = this.openPaneDoor();
+      const template = document.getElementById("docking-provision-template") as HTMLSelectElement | null;
+      if (doorId) void this.startBuild(doorId, template?.value || "empty");
+    });
+    document.getElementById("docking-build-cancel")?.addEventListener("click", () => {
+      const doorId = this.openPaneDoor();
+      const build = doorId ? doorsBuilding().get(doorId) : undefined;
+      if (!doorId || !build) return;
+      if (this.cancelArmed === build.roomId) this.cancelBuild(build.roomId);
+      else this.cancelArmed = build.roomId;
+      this.renderBuild(doorId);
+    });
+
     // Initiate pairings
     if (requestBtn) {
       requestBtn.addEventListener("click", () => {
@@ -1557,6 +1572,10 @@ export class DoorDockingPortSystem {
           alert(
             `This module is ${initiateFlightGate.status.toUpperCase()} — new berths are refused until the flight completes and the ship redocks.`,
           );
+          return;
+        }
+        if (doorIsBuilding(activeDoorId)) {
+          alert(DOOR_BUILDING);
           return;
         }
 
@@ -1951,7 +1970,7 @@ export class DoorDockingPortSystem {
     // ⚓ #163 +DOCK — the docking-adapter vestibule option. First press fits
     // THIS door's round port (a door fitting: shared, survives any dock);
     // second press stages the MATING half the connection will bring to the far
-    // door — then PROVISION NEW MODULE for a new independent ship or station,
+    // door — then START BUILDING for a new independent ship or station,
     // or pick a target and INITIATE. dockRules.nextDockStep decides.
     document
       .getElementById("docking-add-dock")
@@ -2269,8 +2288,9 @@ export class DoorDockingPortSystem {
           // gate existed because this control drove the retired floorPlan
           // slide store; with the record the sole position, the free-door
           // keypad finally gets the nudge buttons too.
+          // (Nor one with a module being built on it.)
           const st2 = this.doorState.get(doorId);
-          if (st2?.pairedSuccessfully) return;
+          if (st2?.pairedSuccessfully || doorIsBuilding(doorId)) return;
           seedDoorLayoutDefaults(); // seed-first — same rule as every door edit
           const rec = readAllDoorLayout().get(doorId);
           if (!rec) return; // door vanished under the open pane
@@ -2384,15 +2404,17 @@ export class DoorDockingPortSystem {
 
     // 🚪 #18: POSITION nudges for EVERY door — the last cardinal-gated
     // control. The readout is the record's along-wall centre.
-    const positionRow = `<div style="${row}"><span>🧱 POSITION <span style="color:rgba(212,168,75,0.4);">· slide along wall${st?.pairedSuccessfully ? " — unpair first" : ""}</span></span>
+    const building = doorIsBuilding(doorId);
+    const fixed = st?.pairedSuccessfully === true || building;
+    const positionRow = `<div style="${row}"><span>🧱 POSITION <span style="color:rgba(212,168,75,0.4);">· slide along wall${st?.pairedSuccessfully ? " — unpair first" : building ? " — not while a module is being built here" : ""}</span></span>
           <span style="flex-shrink:0; display:flex; gap:4px; align-items:center;">
-            <button type="button" data-policy-action="slide-neg" ${st?.pairedSuccessfully ? "disabled" : ""} style="${pill}">◀</button>
+            <button type="button" data-policy-action="slide-neg" ${fixed ? "disabled" : ""} style="${pill}">◀</button>
             <span style="font-size:9px; color:rgba(212,168,75,0.6); min-width:34px; text-align:center;">${(() => {
               const recs = readAllDoorLayout();
               const l = (recs.size ? recs : defaultDoorLayoutRecords()).get(doorId)?.lateral ?? 0;
               return l === 0 ? "CENTRE" : `${l > 0 ? "+" : ""}${l.toFixed(1)}m`;
             })()}</span>
-            <button type="button" data-policy-action="slide-pos" ${st?.pairedSuccessfully ? "disabled" : ""} style="${pill}">▶</button>
+            <button type="button" data-policy-action="slide-pos" ${fixed ? "disabled" : ""} style="${pill}">▶</button>
           </span></div>`;
     // ⚓ #163: the docking adapter moved OUT of this collapsed section — it is a
     // vestibule now, fitted with +DOCK in the connection assembly (its chip ✕
@@ -2556,6 +2578,7 @@ export class DoorDockingPortSystem {
     // policy change (a port fitted from another client) can add or remove.
     this.renderAssemblyStrip(doorId);
     this.renderDockRow(doorId);
+    this.renderBuild(doorId);
   }
 
   /** #62 P4: paint the assembly strip from the door's working chain. */
@@ -2654,7 +2677,7 @@ export class DoorDockingPortSystem {
             ? dockChip("MATING HALF · far door", mayEdit ? "unstage-mate" : undefined, "The half this dock brings to the far door")
             : `<span style="font-size:9px; color:rgba(242,239,230,0.45);">${
                 mayEdit
-                  ? "+DOCK again adds the other half — then PROVISION NEW MODULE, or INITIATE to a module with a port"
+                  ? "+DOCK again adds the other half — then START BUILDING, or INITIATE to a module with a port"
                   : "a ship docks here with its own half — INITIATE below"
               }</span>`) +
         warnings +
@@ -2734,6 +2757,225 @@ export class DoorDockingPortSystem {
     if (this.provisionGhost) this.updateProvisionGhost(doorId);
   }
 
+  // ── 🏗️ Building a new module at a door (moduleBuild.ts) ─────────────────────
+
+  /** A START BUILDING is waiting for the node to mint its module. */
+  private startingBuild = false;
+  /** The build whose CANCEL was pressed once: the next press calls it off. */
+  private cancelArmed: string | null = null;
+  /** Why a finished module isn't joined to its door yet (joinBuiltModule),
+   *  by its room id. */
+  private joinBlockers = new Map<string, string>();
+  /** main.ts forgets a module it minted whose build was called off. */
+  private forgetModuleCallback: ((roomId: string) => void) | null = null;
+
+  public onForgetModule(cb: (roomId: string) => void): void {
+    this.forgetModuleCallback = cb;
+  }
+
+  /** The door whose panel is open, or null. */
+  private openPaneDoor(): string | null {
+    const pane = document.getElementById("docking-control-pane");
+    if (!pane || pane.style.display === "none") return null;
+    return (pane as unknown as { activeDoorId?: string }).activeDoorId ?? null;
+  }
+
+  /** What else stands where a module built at this door would, or null: a
+   *  module of the station, or another one this room is building. */
+  private buildClash(b: Pick<ModuleBuildRecord, "roomId" | "doorId"> & { pairing: Pick<ModuleBuildRecord["pairing"], "segments" | "farWall" | "farLateral"> }): string | null {
+    const at = (doorId: string, p: typeof b.pairing) =>
+      projectionPoseForDoor(doorId, p.segments, p.farWall ?? null, p.farLateral ?? 0);
+    const here = at(b.doorId, b.pairing);
+    const joined = moduleOverlapAt(this.roomNow(), here, { joining: b.roomId });
+    if (joined) return joined.name;
+    for (const other of doorsBuilding().values()) {
+      if (other.roomId !== b.roomId && squaresOverlap(here, at(other.doorId, other.pairing))) return `${other.name}, which is being built`;
+    }
+    return null;
+  }
+
+  /**
+   * 🏗️ START BUILDING: mint the new module, and have the room's robots build
+   * it at this door. The chain staged here goes with it (at a dock port, the
+   * other half of the adapter), and INITIATE's gates are checked first. What
+   * it can't start with goes back to the stock.
+   */
+  private async startBuild(doorId: string, templateId: string): Promise<void> {
+    const state = this.doorState.get(doorId);
+    if (!state || this.startingBuild) return;
+    const roomId = this.roomNow();
+    const port = this.doorHasPort(doorId);
+    const place = { ...this.choiceFor(doorId) };
+    const far = { farDoor: `d:${crypto.randomUUID().slice(0, 8)}`, farWall: place.wall, farLateral: place.lateral };
+    const segments = port ? dockChain() : state.segments;
+    const flight = pairingAllowedByFlight(readResolvedFlight());
+    const clash = this.buildClash({ roomId: "", doorId, pairing: { segments, ...far } });
+    const refusal = !this.provisionModuleCallback ? "Module provisioning is not available (no local node wiring)."
+      : !flight.ok ? `This module is ${flight.status.toUpperCase()} — nothing can be built on it until the flight is over.`
+        : !this.canConstruct(doorId) ? "No construction rights on this port — ask the owner (REQUEST BUILD RIGHTS below)."
+          : readDoor(doorId)?.paired ? "This door already has a vestibule — UNDOCK it before building here."
+            : doorIsBuilding(doorId) ? DOOR_BUILDING
+              : this.routePortLocked(doorId) ? `Can't build here — ${ROUTE_PORT_REFUSAL}.`
+                : initiateChainRefusal(port, state.segments)
+                  ?? (clash ? `Can't build here — the module would overlap ${clash}. Re-route the connector chain to a clear berth.` : null);
+    if (refusal) {
+      alert(refusal);
+      return;
+    }
+    if (port && !state.dockMatePaid && !consumePart("adapter")) {
+      alert("The new module needs the other half of this port's docking adapter, and you have no ADAPTER parts (DEV menu › PARTS).");
+      return;
+    }
+    const farYawDeg = state.farYawDeg;
+    this.untouchedPrefills.delete(doorId);
+    state.segments = undefined;
+    state.dockMatePaid = false;
+    this.removeProvisionGhost();
+    this.startingBuild = true;
+    this.renderBuild(doorId);
+    let seed: string | null = null;
+    try {
+      seed = await this.provisionModuleCallback!(templateId, doorId, { ...place, doorId: far.farDoor, port });
+    } catch (err) {
+      console.warn("[build] minting the module failed:", err);
+    }
+    this.startingBuild = false;
+    const minted = seed ? roomIdFromSeed(seed) : "";
+    const failed = !seed || !minted ? "Could not mint a module seed — is the local node running?"
+      : this.roomNow() !== roomId ? "You left the room before its module could be started."
+        : startModuleBuild({
+          roomId: minted,
+          name: ROOM_TEMPLATES.find((t) => t.id === templateId)?.name ?? "New module",
+          doorId,
+          pairing: buildDoorPairing(seed, { segments, ...far, farYawDeg, transient: port }),
+          steps: standardSteps(),
+        });
+    if (failed) {
+      if (minted) this.forgetModuleCallback?.(minted);
+      this.refundConnector(segments);
+      alert(failed);
+    }
+    this.refreshPolicyUI();
+  }
+
+  /** The parts of a build's connection, back in the stock: every gangway part,
+   *  or the new module's half of a docking adapter (this door keeps its own). */
+  private refundConnector(segments: ConnectorSegment[] | undefined): void {
+    if (isDockChain(segments)) refundPart("adapter");
+    else if (segments) refundForSegments(segments);
+  }
+
+  /** 🏗️ Call a build off (its door's panel, or the BUILD app): the materials
+   *  stay in the room, and the connection's parts go to whoever does it. */
+  public cancelBuild(roomId: string): void {
+    const build = [...doorsBuilding().values()].find((b) => b.roomId === roomId);
+    if (!build || !this.canConstruct(build.doorId)) return;
+    this.cancelArmed = null;
+    cancelModuleBuild(roomId);
+    this.refundConnector(build.pairing.segments);
+    this.forgetModuleCallback?.(roomId);
+  }
+
+  /**
+   * 🏗️ Join a finished module to its door (World, twice a second while a
+   * player who may build here stands in the room). The connection and the
+   * end of the build are written together, and every game in the room, this
+   * one too, draws the module from that record. False when it can't be yet;
+   * buildBlocker has why.
+   */
+  public joinBuiltModule({ roomId, doorId, pairing, name }: ModuleBuildRecord): boolean {
+    const record = readDoor(doorId);
+    const flight = pairingAllowedByFlight(readResolvedFlight());
+    const clash = this.doorObjects.has(doorId) ? this.buildClash({ roomId, doorId, pairing }) : null;
+    const blocker = !this.doorObjects.has(doorId) ? "its door is gone"
+      : record?.paired ? "the door is connected to another module"
+        : !flight.ok ? "this module is in flight"
+          : dockLockedByMove([this.roomNow(), roomId], Date.now()) ? "the station is moving between planets"
+            : clash ? `it would overlap ${clash}`
+              : !this.canConstruct(doorId) ? "that takes someone with building rights here"
+                : null;
+    if (blocker) {
+      this.joinBlockers.set(roomId, blocker);
+      return false;
+    }
+    this.joinBlockers.delete(roomId);
+    const port = classifyDockPort(record);
+    transactDoorWrites(() => {
+      writeDoorPairing(doorId, pairing.connectedRoomAddress, {
+        ...pairing,
+        // ⚓ A dock is stamped when it is made, after this port's last undock.
+        dockedAt: pairing.transient ? stampAfter(port.kind === "undocked" ? port.memory.undockedAt : undefined) : undefined,
+      });
+      finishModuleBuild(roomId);
+    });
+    console.log(`🏗️ ${name} is built and joined to ${doorId}.`);
+    return true;
+  }
+
+  /** Why a finished module isn't joined to its door yet, or null. */
+  public buildBlocker(roomId: string): string | null {
+    return this.joinBlockers.get(roomId) ?? null;
+  }
+
+  /** 🏗️ Twice a second (World): a door being built at holds no chain staged
+   *  here before another player began, and an open panel keeps up. */
+  public syncBuilds(): void {
+    for (const doorId of doorsBuilding().keys()) {
+      const state = this.doorState.get(doorId);
+      if (state?.segments && !state.pairedSuccessfully) {
+        this.untouchedPrefills.delete(doorId);
+        this.refundWorkingChain(state);
+        state.segments = undefined;
+      }
+      if (this.provisionGhost?.userData.doorId === doorId) this.removeProvisionGhost();
+    }
+    const open = this.openPaneDoor();
+    if (open) this.renderBuild(open);
+  }
+
+  /** 🏗️ The panel's building part. While a module is being built at the door
+   *  that is all there is to do there; at a free door, whoever may build gets
+   *  START BUILDING, and everyone else mints a room of their own as ever. */
+  private renderBuild(doorId: string): void {
+    const show = (id: string, on: boolean, as = "") => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = on ? as : "none";
+    };
+    /** Painted only when it says something new, so nothing under the pointer
+     *  is swapped out for the same thing. */
+    const paint = (id: string, html: string) => {
+      const el = document.getElementById(id);
+      if (el && el.dataset.painted !== html) {
+        el.dataset.painted = html;
+        el.innerHTML = html;
+      }
+    };
+    const room = readRoomBuilds();
+    const build = room.builds.find((b) => b.record.doorId === doorId);
+    const mayBuild = this.canConstruct(doorId);
+    const free = !build && readDoor(doorId)?.paired !== true;
+    for (const id of ["docking-assembly", "docking-address", "docking-provision-template", "docking-request-btn"]) show(id, !build);
+    show("docking-provision-place", mayBuild && free, "flex");
+    show("docking-provision-btn", !build && !(mayBuild && free));
+    show("docking-build-start", mayBuild && free);
+    show("docking-build-needs", mayBuild && free, "flex");
+    show("docking-build-box", !!build, "flex");
+    if (build) {
+      const { roomId } = build.record;
+      paint("docking-build-state", buildBoxHtml(build, { blocked: this.buildBlocker(roomId), busyWith: busyWith(room.builds) }));
+      show("docking-build-cancel", mayBuild);
+      const cancel = document.getElementById("docking-build-cancel");
+      if (cancel) cancel.textContent = this.cancelArmed === roomId ? "PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY" : "✖ CANCEL BUILD";
+    } else if (mayBuild && free) {
+      paint("docking-build-needs", buildNeedsHtml(room));
+      const start = document.getElementById("docking-build-start") as HTMLButtonElement | null;
+      if (start) {
+        start.disabled = this.startingBuild;
+        start.textContent = this.startingBuild ? "MINTING MODULE…" : "🏗️ START BUILDING";
+      }
+    }
+  }
+
   // ── ⚓ #163: dock ports, DOCK and UNDOCK ────────────────────────────────────
 
   /** Does this door wear a dock port? Its policy flag — or a live dock, which
@@ -2771,6 +3013,7 @@ export class DoorDockingPortSystem {
    */
   removeDockPort(doorId: string): string | null {
     if (this.routePortLocked(doorId)) return `Can't remove the port — ${ROUTE_PORT_REFUSAL}.`;
+    if (doorIsBuilding(doorId)) return DOOR_BUILDING;
     const port = classifyDockPort(readDoor(doorId));
     if (port.kind === "docked") return "Docked — UNDOCK before removing the port.";
     // A staged mating half has nothing to mate with any more.
@@ -3241,6 +3484,10 @@ export class DoorDockingPortSystem {
         tone: "bad",
       });
       return { ok: false, reason: "no-rights" };
+    }
+    if (doorIsBuilding(doorId)) {
+      this.setDockOp(doorId, { note: DOOR_BUILDING, tone: "bad" });
+      return { ok: false, reason: "no-port" };
     }
     const name = this.partnerLabel(port.roomId);
     const { farDoor, farWall, farLateral } = port.memory;
@@ -3726,20 +3973,7 @@ export class DoorDockingPortSystem {
     // nobody, including its own author after a rejoin. With that loop iterating
     // the map, a free-door pairing is as real as a cardinal one, and the
     // vestibule geometry never cared — it needs a pose, which every door has.
-    const assemblyEl = document.getElementById("docking-assembly");
-    const addrSection = addrInput.closest("div") as HTMLElement | null;
-    const provisionTemplate = document.getElementById(
-      "docking-provision-template",
-    ) as HTMLElement | null;
-    const provisionBtn = document.getElementById(
-      "docking-provision-btn",
-    ) as HTMLElement | null;
-    const requestBtn = document.getElementById(
-      "docking-request-btn",
-    ) as HTMLElement | null;
-    for (const el of [assemblyEl, addrSection, provisionTemplate, provisionBtn, requestBtn])
-      if (el) el.style.display = "";
-
+    // (renderBuild shows them, or the build that takes their place.)
     // Expose active door context inside the modal scope
     (pane as any).activeDoorId = doorId;
     pane.style.display = "flex";
@@ -3788,10 +4022,8 @@ export class DoorDockingPortSystem {
     // 🧭 NEW-MODULE placement editor: only meaningful while this berth could
     // still take a new module — hidden once paired (the real module replaced
     // the hypothesis) and for visitors without build rights.
-    const placeRow = document.getElementById("docking-provision-place");
     const mayProvision =
-      this.canConstruct(doorId) && !state.pairedSuccessfully;
-    if (placeRow) placeRow.style.display = mayProvision ? "flex" : "none";
+      this.canConstruct(doorId) && !state.pairedSuccessfully && !doorIsBuilding(doorId);
     if (mayProvision) this.paintPlacement?.(doorId);
     else this.removeProvisionGhost();
 
@@ -3803,8 +4035,7 @@ export class DoorDockingPortSystem {
       // findings): a guest merely inspecting a keypad must not consume parts or
       // arm a ghost on someone else's room.
       if (
-        this.canConstruct(doorId) &&
-        !state.pairedSuccessfully &&
+        mayProvision &&
         (!state.segments || state.segments.length === 0) &&
         // ⚓ A port door connects by docking — never prefill a gangway there.
         !this.doorHasPort(doorId)
@@ -3828,6 +4059,8 @@ export class DoorDockingPortSystem {
     }
     this.renderPolicySection(doorId); // #67 D1
     this.renderDockRow(doorId); // ⚓ #163
+    this.cancelArmed = null; // 🏗️ like ⏏, never armed by an earlier look
+    this.renderBuild(doorId);
   }
 
   /**
@@ -4258,6 +4491,10 @@ export class DoorDockingPortSystem {
       }
       if (dockLockedByMove([this.roomNow(), farRoom], Date.now())) {
         console.warn(`[docking] refused ACCEPTED pairing on ${doorId} — station in transit`);
+        return;
+      }
+      if (doorIsBuilding(doorId)) {
+        console.warn(`[docking] refused ACCEPTED pairing on ${doorId} — a module is being built there`);
         return;
       }
     }

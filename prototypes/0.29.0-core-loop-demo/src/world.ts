@@ -84,6 +84,8 @@ import {
   type DisassemblyJob,
   type JobAnnouncement,
 } from "./disassembly";
+import { buildAnnouncement, percentDone, type BuildAnnouncement, type ModuleBuild } from "./moduleBuild";
+import { doorsBuilding, readRoomBuilds } from "./moduleBuildDoc";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
@@ -483,6 +485,10 @@ export class World {
   /** 🔧 The job, and the last tenth of it, each Disassemble robot
    *  announced (local, like the captain's lines). */
   private disassemblySaid = new Map<string, JobAnnouncement>();
+  /** 🏗️ What the room is building, by door, as read twice a second, and what
+   *  its construction robots last said of it. */
+  private builds = new Map<string, ModuleBuild>();
+  private buildSaid: BuildAnnouncement | undefined;
   /** 🤖 #77B croupier: wall-clock ms of the last operator heartbeat write, and
    *  the last narration beat spoken per table (edge-detect one bubble per beat). */
   private croupierLastBeatAt = 0;
@@ -4511,6 +4517,7 @@ export class World {
       this.pilotTimer = World.PILOT_TICK_SECS;
       this.updateShipPilots();
       this.updateDisassembly();
+      this.updateModuleBuilds();
     }
     // 🤖↔🦊 Robots keep out of everyone's personal space — the local fox
     // (focused on a table too: its mesh is hidden but it still stands
@@ -5224,6 +5231,12 @@ export class World {
       return;
     }
 
+    const build = this.builds.get(door.id);
+    if (build) {
+      showHint(`${build.record.name} is still being built here (${percentDone(build)}%). This door opens once it is done.`);
+      return;
+    }
+
     // #67 D1: passage policy — an owner-restricted door refuses non-owners
     // before any walk choreography starts.
     if (!this.dockingSystem.canPass(door.id)) {
@@ -5529,7 +5542,7 @@ export class World {
       stub.userData.segmentsKey = this.portStubKey(doorId);
       return stub;
     }
-    const segments = this.dockingSystem?.getDockingState(doorId)?.segments;
+    const segments = (this.builds.get(doorId)?.record.pairing ?? this.dockingSystem?.getDockingState(doorId))?.segments;
     const group =
       segments && segments.length > 0
         ? buildConnectorChain(doorId, segments)
@@ -5781,14 +5794,17 @@ export class World {
       // #62 P4: an UNPAIRED door with an assembled chain renders it as a GHOST
       // (fixed light translucency) so the builder sees the connection curve
       // before pairing — the plan's live-preview affordance.
-      const ghost = !paired && (state?.segments?.length ?? 0) > 0;
+      // 🏗️ A door a module is being built at has its tube already, solid like
+      // a paired one's: the build's record holds the chain.
+      const build = paired ? undefined : this.builds.get(door.id);
+      const ghost = !paired && !build && (state?.segments?.length ?? 0) > 0;
       // ⚓ #163: an UNPAIRED door wearing a dock port shows its own half of the
       // adapter, hatch sealed — a real fitting, so it is solid like any
       // vestibule (same proximity fade), not a ghost.
-      const portStub = !paired && !ghost && readDoorPolicy(door.id).adapter;
+      const portStub = !paired && !build && !ghost && readDoorPolicy(door.id).adapter;
       let vestibule = this.pairedVestibules.get(door.id);
 
-      if (!paired && !ghost && !portStub) {
+      if (!paired && !build && !ghost && !portStub) {
         // Defer disposal while EITHER a transit or a plain walk-through is on
         // this door — mid-PEEK the avatar physically stands in the gangway,
         // and an unpair must not pop the tube out around them (review L1;
@@ -5809,7 +5825,7 @@ export class World {
       // the door sequence ends picks the rebuild up).
       const wantKey = portStub
         ? this.portStubKey(door.id)
-        : JSON.stringify(state?.segments ?? null);
+        : JSON.stringify((build?.record.pairing ?? state)?.segments ?? null);
       if (
         vestibule &&
         vestibule.userData.segmentsKey !== wantKey &&
@@ -5958,6 +5974,7 @@ export class World {
   ): DoorTarget | null {
     const depWall = departureWall ?? this.wallOfDoor(departureDoorId);
     const records = readAllDoors();
+    const building = doorsBuilding(); // 🏗️ spoken for by the module being built there
     const doors: ArrivalDoor[] = DOORS.map((d) => {
       const pose = physicalDoorPoseOrNull(d.id);
       const rec = records.get(d.id);
@@ -5968,7 +5985,7 @@ export class World {
         lateral: pose ? (pose.tangent === "x" ? pose.x : pose.z) : 0,
         enabled: d.enabled,
         cardinal: isCardinalDoorId(d.id),
-        pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : null,
+        pairedTo: paired ? roomIdFromSeed(paired.connectedRoomAddress) : building.get(d.id)?.roomId ?? null,
         pairedFarDoor: paired?.farDoor,
         pairedFarWall: paired?.farWall,
         pairedFarLateral: paired?.farLateral,
@@ -6606,6 +6623,41 @@ export class World {
     return true;
   }
 
+  /**
+   * 🏗️ The construction robots and what they build (moduleBuild.ts), twice a
+   * second. A robot at work stands inside the door its build starts from,
+   * side by side with its crew, and runs a welding arm outside; the others
+   * wait on their docks. One of them says which step begins, and what has run
+   * out. After updateDisassembly, which clears the work spot of every robot
+   * that is not on a job of its own. Local to this game, like all the robots'
+   * walking: main.ts keeps the records.
+   */
+  private updateModuleBuilds(): void {
+    const { builds, robots } = readRoomBuilds();
+    const before = this.builds;
+    this.builds = new Map(builds.map((b) => [b.record.doorId, b]));
+    this.dockingSystem?.syncBuilds();
+    for (const [key, bot] of this.robots) {
+      if (readRobotConfig(key)?.routine !== "build") continue;
+      const build = builds.find((b) => b.crew.includes(key));
+      bot.setWorkPost(build ? this.workPost(build.record.doorId, build.crew.indexOf(key)) : null);
+    }
+    const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
+    const speaker = on?.crew[0] ?? robots[0];
+    const say = (text: string): boolean => {
+      const p = this.robots.get(speaker)?.getPosition();
+      return !!p && this.robotSay(`robotsay:${speaker}`, text, p.x, p.z);
+    };
+    const line = on ? buildAnnouncement(on, this.buildSaid) : null;
+    if (line && say(line.text)) this.buildSaid = line.said;
+    for (const [doorId, { record }] of before) {
+      const joined = this.dockingSystem?.getDockingState(doorId);
+      if (!this.builds.has(doorId) && joined?.pairedSuccessfully && joined.connectedRoomAddress === record.pairing.connectedRoomAddress) {
+        say(`✅ ${record.name} is built. Its door is open.`);
+      }
+    }
+  }
+
   /** 🔧 Where the `slot`th robot of a job stands: inside the job's door like
    *  the captain's berth post, then side by side along the wall. */
   private workPost(doorId: string, slot: number): { x: number; z: number; faceAngle: number } | null {
@@ -6867,6 +6919,7 @@ export class World {
       routineOf(k) !== "dance" && // 🎉 a dancer is on the floor, never at a table
       routineOf(k) !== "pilot" && // 🚀 a ship pilot keeps to the helm and the berth door
       routineOf(k) !== "disassemble" && // 🔧 a robot taking a module apart stays on the job
+      routineOf(k) !== "build" && // 🏗️ and so does one building a module
       (!hasDedicated || routineOf(k) === "croupier");
     const operatorPost = (
       tableId: string,

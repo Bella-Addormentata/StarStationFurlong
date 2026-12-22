@@ -26,6 +26,7 @@
 import * as Y from 'yjs';
 import { LEGACY_ID_WALL, doorExistsIn, hasDoorLayout, doorPlaceIn, isDoorLayoutRecord, type DoorWall } from './doorLayoutDoc';
 import { clearedIn } from './dockAsks';
+import { doorsBuildingIn } from './moduleBuildDoc';
 
 export type PassageMode = 'public' | 'owner';
 export type ConstructionMode = 'owner' | 'request' | 'public';
@@ -231,6 +232,10 @@ function accessRecord(p: DoorPolicyRecord): GateAccessRecord | null {
   return { access: p.gateAccess, ...(p.reservedFor ? { reservedFor: p.reservedFor } : {}) };
 }
 
+/** 🏗️ A door a module is being built at takes no ship until that module is
+ *  done, whatever its setting says: to every ship it is a closed gate. */
+const BUILDING: GateAccessRecord = { access: 'closed' };
+
 /** Most ports a gate read lists: more than a station has gate numbers. */
 const MAX_PORTS = 256;
 /** Most keys of each peer-written map a port scan looks at, junk included:
@@ -297,8 +302,9 @@ function scanPorts(doc: Y.Doc, policies: Y.Map<unknown>): { ports: Array<[string
 export function readGateAccess(): Record<string, GateAccessRecord> {
   const out: Record<string, GateAccessRecord> = {};
   if (!docAlive()) return out;
+  const building = doorsBuildingIn(boundDoc!);
   for (const [doorId, p] of portsIn(boundDoc!, policyMap!)) {
-    const a = accessRecord(p);
+    const a = building.has(doorId) ? BUILDING : accessRecord(p);
     if (a) out[doorId] = a;
   }
   return out;
@@ -312,6 +318,7 @@ export function gateAccessIn(
   doc: Y.Doc, doorId: string, pub?: string, ship?: string, now: number = Date.now(),
 ): { access: GateAccess; reservedFor?: string; granted: boolean } {
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return { access: 'open', granted: false };
+  if (doorsBuildingIn(doc).has(doorId)) return { ...BUILDING, granted: false };
   const a: { access: GateAccess; reservedFor?: string } =
     accessRecord(sanitizePolicy(doc.getMap('doorPolicy').get(doorId))) ?? { access: 'open' };
   const granted = (!!pub && isGrantFor(doc.getMap('doorGrants').get(reqKey(doorId, pub)), doorId, pub))
@@ -364,12 +371,13 @@ export function readDockGatesIfComplete(): { gates: Record<string, number>; gate
   if (!docAlive()) return null;
   const { ports, complete } = scanPorts(boundDoc!, policyMap!);
   if (!complete) return null;
+  const building = doorsBuildingIn(boundDoc!);
   const gates: Record<string, number> = {};
   const gateAccess: Record<string, GateAccessRecord> = {};
   for (const [doorId, p] of ports) {
     if (p.gate === undefined) return null;
     gates[doorId] = p.gate;
-    const a = accessRecord(p);
+    const a = building.has(doorId) ? BUILDING : accessRecord(p);
     if (a) gateAccess[doorId] = a;
   }
   return { gates, gateAccess };
@@ -464,10 +472,12 @@ export const MAX_AUTO_FERRY_LAYOUT_KEYS = 256;
 export function readAutoFerryGates(): Array<{ doorId: string; policy: DoorPolicyRecord }> | null {
   if (!docAlive()) return [];
   const doc = boundDoc!;
+  const building = doorsBuildingIn(doc);
   const out: Array<{ doorId: string; policy: DoorPolicyRecord }> = [];
   const take = (doorId: string): void => {
     const policy = sanitizePolicy(policyMap!.get(doorId));
-    if (policy.adapter && policy.autoFerry === true) out.push({ doorId, policy });
+    if (!policy.adapter || policy.autoFerry !== true) return;
+    out.push({ doorId, policy: building.has(doorId) ? { ...policy, gateAccess: BUILDING.access } : policy });
   };
   let scanned = 0;
   let any = false;

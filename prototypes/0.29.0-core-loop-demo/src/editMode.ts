@@ -133,7 +133,8 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 // 🚏 …and so do a helm, engine and fuel tank, the same ones in every game.
 import { readShipRoute, routeRulesFlightNow } from './shipRoute';
 import { isRouteRunning } from './pilotRoute';
-import { clearRobotConfig, readRobotConfig } from './robotDoc';
+import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
+import { doorIsBuilding } from './moduleBuildDoc';
 import { keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
@@ -2647,11 +2648,11 @@ class RoomEditController {
     // tank out also removes everything mounted outboard of it — each layer
     // goes to the room inventory like the item itself, no floating orphans.
     const cascade = mountDescendantsOf(itemId);
-    // 🔧 A robot taking a module apart leaves the job's crew with its dock,
-    // released while the dock is still in the layout (the crew counts placed
-    // docks only), so the job keeps the work done so far.
+    // 🔧🏗️ A robot taking a module apart, or building one, leaves the job's
+    // crew with its dock, released while the dock is still in the layout (the
+    // crew counts placed docks only), so the job keeps the work done so far.
     for (const d of [item, ...cascade]) {
-      if (d.kind === 'charging-dock' && readRobotConfig(d.id)?.routine === 'disassemble') clearRobotConfig(d.id);
+      if (d.kind === 'charging-dock' && keepsHours(readRobotConfig(d.id))) clearRobotConfig(d.id);
     }
     for (const child of cascade) {
       if (this.hoveredId === child.id) this.setHovered(null);
@@ -2742,6 +2743,11 @@ class RoomEditController {
     }
     if (world.dockingSystem?.isDoorPaired(doorId)) {
       showHint('Unpair this door first (open its keypad), then remove it.', 2800);
+      return;
+    }
+    // 🏗️ A module being built hangs off its door as a joined one does.
+    if (doorIsBuilding(doorId)) {
+      showHint('A module is being built at this door. Cancel the build first (open its keypad).', 3200);
       return;
     }
     // 🚪 Removing the LAST door used to be refused outright, because an empty
@@ -2946,6 +2952,10 @@ class RoomEditController {
     if (!world || this.carrying || this.doorDrag) return;
     if (world.dockingSystem?.isDoorPaired(doorId)) {
       showHint('Unpair this door first (open its keypad), then move it.', 2800);
+      return;
+    }
+    if (doorIsBuilding(doorId)) {
+      showHint('A module is being built at this door, so it stays where it is until the module is done.', 3200);
       return;
     }
     const group = world.dockingSystem?.getDoorGroups().get(doorId);
