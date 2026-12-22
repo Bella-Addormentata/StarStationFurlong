@@ -328,7 +328,7 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import {
-  bindModuleBuildDoc, builtModules, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
+  bindModuleBuildDoc, doorIsBuilding, doorsBuilding, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
@@ -2568,15 +2568,14 @@ function tellOwnerOfAsks(): void {
 }
 
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
- *  robots go where there is work, a finished module is joined to its door by
- *  a player who may build there, and whoever started one that was called off
- *  gets its parts back. Never from a stale replica. */
+ *  robots go where there is work, what they are done with is joined to the
+ *  station or comes off it by a player who may, and whoever started a build
+ *  that was called off gets its parts back. Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     tendModuleBuilds();
-    for (const build of builtModules()) if (build.kind === "new") world?.dockingSystem?.joinBuiltModule(build);
-    world?.dockingSystem?.settleCalledOff();
+    world?.dockingSystem?.endBuilds();
   } catch (err) {
     console.warn("[build] tending the builds failed:", err);
   }
@@ -3386,7 +3385,7 @@ async function joinRoomAtEpoch(
     harvestStationAtlas();
     // 🚪🔥 This room's neighbours, warmed for the next crossing.
     refreshWarmNeighbours();
-    // 🔧 A Disassemble robot whose dock left the layout before we came: only
+    // 🏗️ A construction robot whose dock left the layout before we came: only
     // once the room's state is here is its absence known. After a gate
     // timeout that is whenever the state lands, still this visit.
     onRoomStateReady(sync, () => {
@@ -6035,7 +6034,7 @@ function resolveOwnerLabel(owner: string): string {
  *  🔒 #142 — RAW DEED HOLDER ONLY, via `currentRoomDeedIsMine()`:
  *    · the deed hand-over          · the sole-croupier election
  *    · the room ACCESS MODE
- *    · 🔧 #192 taking a module apart (a Disassemble job's pick and its end:
+ *    · 🔧 #192 taking a module apart (the start of the job and its end:
  *      a module off the station can't be put back) — setRoomDeedCheck
  *    · the arcade cabinet's EJECT, and sitting down over a held P1 seat
  *      (#193 — setArcadeEjectPredicate; the panel paints from it). The
@@ -13132,8 +13131,8 @@ async function init() {
   // own table lease in it (croupier tablesAwake).
   setRoomStateArrivedCheck(() => !yjsSync || roomStateArrivedNow());
 
-  // 🔧 #192: the same one deed holder takes a module apart (its Disassemble
-  // job's pick and its end), since a module off the station can't be put back.
+  // 🔧 #192: the same one deed holder has a module taken apart (the start of
+  // the job and its end), since one off the station can't be put back.
   setRoomDeedCheck(() => {
     if (roomLeavesUnderWay > 0) return false; // leaving: see the edit gate above
     if (!yjsSync) return true;

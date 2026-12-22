@@ -12,10 +12,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
-import { assignDisassembly, bindRobotDoc, readDisassemblyJob, readRobotConfig } from './robotDoc';
+import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
 import { bindDoorLayoutDoc, seedDoorLayoutEmpty, doorSetIsMarkedEmpty } from './doorLayoutDoc';
 import { bindFurnitureDoc, subscribeFurniture, readAllFurniture, peerIdTag, writeFurnitureItem } from './furnitureDoc';
 import { bindBoardDoc } from './boardDoc';
+import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
+import { apartSteps, moduleBill } from './moduleSize';
 import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, reconcileConcurrentAdds, type PlacementSpec } from './roomTemplates';
 import { FURNITURE, buildObstacleList, roomDoorPoints, itemOccupancyBox, wallMountHungOver, poolWaterContains, poolBasinAt, type Box, type FurnitureItem } from './furniture';
 
@@ -429,48 +431,48 @@ describe('the dancer', () => {
 });
 
 describe('a layout replacing the room', () => {
-  it('takes a dropped dock\'s robot off the module it was taking apart, its work kept', () => {
-    const MIN = 60_000;
+  const MIN = 60_000;
+  /** A room with these docks, their robots taking GARDEN apart, ten minutes
+   *  into it as the set of furniture is changed. */
+  const changedAfterTen = (...docks: string[]) => {
     const doc = new Y.Doc();
-    bindRobotDoc(doc);
     bindFurnitureDoc(doc);
-    for (const id of ['d1', 'd2']) writeFurnitureItem({ id, kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    const garden = { roomId: 'room-b', name: 'GARDEN', doorId: 'east', laborHours: 24 };
-    assignDisassembly('d1', garden, 0);
-    assignDisassembly('d2', garden, 0);
+    bindRobotDoc(doc);
+    bindModuleBuildDoc(doc);
     vi.useFakeTimers();
-    vi.setSystemTime(10 * MIN);
+    vi.setSystemTime(100 * MIN);
     try {
+      for (const id of docks) {
+        writeFurnitureItem({ id, kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+        writeRobotConfig(id, { routine: 'build' });
+      }
+      const dims = { cols: 3, rows: 5 };
+      startModuleBuild({
+        kind: 'apart', roomId: 'room-b', name: 'GARDEN', dims, doorId: 'east', steps: apartSteps(dims), back: moduleBill(dims),
+        pairing: { paired: true, connectedRoomAddress: 'ssf://room#room=room-b' },
+      });
+      vi.setSystemTime(110 * MIN);
       applyRoomTemplate('party-2');
+      vi.setSystemTime(500 * MIN);
+      return readRoomBuilds().builds[0];
     } finally {
       vi.useRealTimers();
     }
-    // Both robots worked ten minutes before their docks went: twenty
-    // labor-minutes kept, and nobody on the job any more.
-    expect(readDisassemblyJob('room-b')).toMatchObject({ doneMs: 20 * MIN, asOf: 10 * MIN, crew: [] });
+  };
+
+  it('takes a dropped dock\'s robot off the job it was on, its work kept', () => {
+    // Both robots worked ten minutes before their docks went, and nobody is
+    // on the job any more.
+    expect(changedAfterTen('d1', 'd2')).toMatchObject({ hours: 20, crew: [], state: 'robots' });
     expect(readRobotConfig('d1')).toBeNull();
     expect(readRobotConfig('d2')).toBeNull();
   });
 
   it('takes a dock\'s robot off the job when the layout gives its id to a piece of another kind, its work kept', () => {
-    const MIN = 60_000;
-    const doc = new Y.Doc();
-    bindRobotDoc(doc);
-    bindFurnitureDoc(doc);
     // The set's terminal takes the id this dock has.
     const id = templateItemsFor(party).find((i) => i.kind === 'wall-computer')!.id;
-    writeFurnitureItem({ id, kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    assignDisassembly(id, { roomId: 'room-b', name: 'GARDEN', doorId: 'east', laborHours: 24 }, 0);
-    vi.useFakeTimers();
-    vi.setSystemTime(10 * MIN);
-    try {
-      applyRoomTemplate('party-2');
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(changedAfterTen(id)).toMatchObject({ hours: 10, crew: [] });
     expect(readAllFurniture().get(id)?.kind).toBe('wall-computer');
-    // It worked ten minutes before its dock went, and that work is kept.
-    expect(readDisassemblyJob('room-b')).toMatchObject({ doneMs: 10 * MIN, asOf: 10 * MIN, crew: [] });
     expect(readRobotConfig(id)).toBeNull();
   });
 });

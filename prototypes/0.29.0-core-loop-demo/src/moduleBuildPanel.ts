@@ -9,13 +9,14 @@
  * Pure: pinned by moduleBuildPanel.test.ts.
  */
 
+import type { DisassemblyCandidate } from './disassembly';
 import type { RoomDims } from './floorPlanDoc';
 import { laborMsFor } from './labor';
 import {
   MATERIALS, billOf, buildStatusText, busyWith, jobTitle, materialList, percentDone, stepName, totalHours,
   type BuildStepCost, type Materials, type ModuleBuild,
 } from './moduleBuild';
-import { buildSteps } from './moduleSize';
+import { apartSteps, buildSteps, moduleBill, sizeText } from './moduleSize';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -67,6 +68,8 @@ interface BuildRoom {
   robots: readonly string[];
 }
 
+type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'blocked'>;
+
 /** What a job of `steps` takes, and what of it the room has. */
 export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): string {
   const n = room.robots.length;
@@ -87,10 +90,32 @@ export function buildNeedsHtml(room: BuildRoom, dims: RoomDims): string {
     ${jobNeedsHtml(room, buildSteps(dims))}`;
 }
 
-/** A construction robot's console: each module its room is building, and
+/** With TAKE APART: what that takes and gives back, or what stands in its way. */
+export function apartNeedsHtml(room: BuildRoom, m: Joined): string {
+  return `
+    <div><b style="color:#f0c060;">🔧 ${esc(m.name)}</b>, ${sizeText(m.dims)}</div>
+    ${m.blocked ? `<div style="color:${SHORT};">It can't be taken apart now: ${esc(m.blocked)}.</div>` : `
+    <div>The robots can take it apart. Its ${materialList(moduleBill(m.dims))} come back to this room, and what is inside goes with it.</div>
+    ${jobNeedsHtml(room, apartSteps(m.dims))}`}`;
+}
+
+const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;
+
+/** The same on a construction robot's console: each module joined here that
+ *  nothing is being done to, with a TAKE APART of its own (`data-take-apart`).
+ *  `pressed` is the one whose button was pressed once. */
+export function takeApartHtml({ builds, robots }: Pick<BuildRoom, 'robots'> & { builds: readonly ModuleBuild[] }, modules: ReadonlyArray<Joined & { roomId: string }>, pressed: string | null): string {
+  return modules.filter((m) => !builds.some((b) => b.record.roomId === m.roomId)).map((m) => {
+    const sure = pressed === m.roomId;
+    const min = minutesFor(apartSteps(m.dims), Math.max(1, robots.length));
+    const button = `<button data-take-apart="${esc(m.roomId)}" type="button" style="flex-shrink:0; border-radius:6px; border:1px solid #ff8a80; background:rgba(255,138,128,${sure ? 0.25 : 0.08}); color:#ff8a80; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${sure ? 'PRESS AGAIN' : 'TAKE APART'}</button>`;
+    return row(`${line(`🔧 ${esc(m.name)}, ${sizeText(m.dims)}${m.blocked ? `: can't be taken apart now, ${esc(m.blocked)}.` : `, about ${min} min to take apart.${sure ? " It can't be put back afterwards, and what is inside goes with it." : ''}`}`, '#d4a84b')}${m.blocked ? '' : button}`);
+  }).join('');
+}
+
+/** A construction robot's console: each module its room is at work on, and
  *  which of them this robot is on. */
 export function robotBuildHtml(builds: readonly ModuleBuild[], dockId: string, parked: boolean): string {
-  const line = (text: string, color = '#2fe6a0') => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;
   if (builds.length === 0) {
     return line("🏗️ Nothing to build here now. Start a module at a free door's computer: this robot joins in by itself, and more robots finish sooner.");
   }

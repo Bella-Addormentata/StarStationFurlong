@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import type { CupolaWall } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
 import { MAX_ARMS, modulePieces } from './moduleBuildParts';
 import { ModuleBuildView } from './moduleBuildView';
@@ -46,8 +47,8 @@ describe('a module being built, as drawn', () => {
   });
 
   it('stands at any size where the finished module will, along x as well', () => {
-    const boxOf = (halfX: number, halfZ: number, at: { x: number; z: number; rotY: number }) => {
-      const view = new ModuleBuildView({ halfX, halfZ }, { wall: 'y-', lateral: 0 });
+    const boxOf = (halfX: number, halfZ: number, at: { x: number; z: number; rotY: number }, ...cupolas: CupolaWall[]) => {
+      const view = new ModuleBuildView({ halfX, halfZ }, { wall: 'y-', lateral: 0 }, cupolas);
       view.place(at);
       view.update(0.1, 3, 1, false); // plates on, the fit-out still to come
       view.group.updateMatrixWorld(true);
@@ -68,6 +69,9 @@ describe('a module being built, as drawn', () => {
     expect(boxOf(6, 9, { x: 0, z: 20, rotY: 0 })).toEqual({ x: [-6, 6], z: [11, 29] });
     expect(boxOf(9, 6, { x: 0, z: 20, rotY: 0 })).toEqual({ x: [-9, 9], z: [14, 26] });
     expect(boxOf(6, 9, { x: 20, z: 0, rotY: Math.PI / 2 })).toEqual({ x: [11, 29], z: [-6, 6] });
+    // Up to the glass of a cupola, whichever way it lies.
+    expect(boxOf(6, 9, { x: 0, z: 20, rotY: 0 }, 'y-').z).toEqual([13, 29]);
+    expect(boxOf(9, 6, { x: 0, z: 20, rotY: 0 }, 'x+').x).toEqual([-9, 7]);
   });
 
   it('has an arm for each robot at work, none once it is built', () => {

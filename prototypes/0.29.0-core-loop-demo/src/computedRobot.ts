@@ -517,7 +517,7 @@ function levelOf(m: LiveMemory, v: TableView | null, someoneThere: boolean, now:
 }
 
 /** Routines that never work a table (World's croupier test). */
-const NEVER_AT_A_TABLE: ReadonlySet<RobotRoutine> = new Set(['idle', 'custom', 'coach', 'dance', 'pilot', 'disassemble', 'build']);
+const NEVER_AT_A_TABLE: ReadonlySet<RobotRoutine> = new Set(['idle', 'custom', 'coach', 'dance', 'pilot', 'build']);
 
 /** Whether a robot of `routine` may work a table, when the room has a
  *  dedicated croupier (`dedicated`) or not: World's owner-run test as a

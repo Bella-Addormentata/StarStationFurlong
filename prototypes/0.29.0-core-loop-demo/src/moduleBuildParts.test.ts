@@ -75,6 +75,17 @@ describe('the pieces of a module', () => {
     expect(ring(4)).toBeCloseTo(2.2);
   });
 
+  it('have none at an end a cupola has, once one was put there', () => {
+    const open = barrelOf(6, 9, [-9, 5]);
+    for (const wall of ['y-', 'x+'] as const) {
+      const pieces = piecesOf(wall, 0, open);
+      expect(pieces.filter((p) => !p.jig && middle(p).z > open.to).map((p) => p.shape)).toEqual([]);
+      const count = (shape: string) => pieces.filter((p) => p.shape === shape).length;
+      expect([count('ring'), count('bellows')]).toEqual([1, wall === 'y-' ? 0 : 1]);
+      expect(new Set(pieces.map((p) => p.step)).size).toBe(4);
+    }
+  });
+
   it('leave an arm somewhere to stand for every weld', () => {
     for (const b of [STANDARD, ...SIZES]) {
       for (const p of piecesOf('x-', 0, b)) {

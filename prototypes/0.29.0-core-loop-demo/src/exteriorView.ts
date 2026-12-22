@@ -73,6 +73,7 @@ type WorldRef = {
     ) => boolean;
   } | null;
   getPairedVestibuleGroups?: () => Map<string, THREE.Group>;
+  modulesOpenedUp?: () => ReadonlySet<string>;
 };
 const worldRef = (): WorldRef =>
   (window as unknown as { world?: WorldRef }).world ?? {};
@@ -767,6 +768,11 @@ export function refreshExteriorView(): void {
 export function tickExterior(_dt: number): void {
   if (!active) return;
   bubbleReposition?.();
+  // 🔧 World draws what is left of a module coming apart.
+  const openedUp = worldRef().modulesOpenedUp?.();
+  for (const mod of group?.children ?? []) {
+    if (mod.userData.isAtlasModule) mod.visible = !openedUp?.has(mod.userData.roomId as string);
+  }
 }
 
 export function setExteriorActive(on: boolean): void {

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_DIMS } from './floorPlanDoc';
 import { noMaterials, progressAt, reachOf, type DoorBuild, type Materials, type ModuleBuild } from './moduleBuild';
-import { buildBoxHtml, buildNeedsHtml, jobNeedsHtml, robotBuildHtml } from './moduleBuildPanel';
+import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml, jobNeedsHtml, robotBuildHtml, takeApartHtml } from './moduleBuildPanel';
 import { apartSteps, buildSteps, moduleBill } from './moduleSize';
 
 const mats = (m: Partial<Materials>): Materials => ({ ...noMaterials(), ...m });
@@ -76,6 +76,18 @@ describe('the door panel', () => {
     expect(text).toContain('One robot takes 24 min, four take 6.');
     expect(text).not.toMatch(/🔩|before all the materials/u);
   });
+
+  it('says of the module joined there what taking it apart gives back, or why it stays', () => {
+    const room = { spare: noMaterials(), robots: ['a', 'b'] };
+    const garden = { name: 'Garden <3', dims: DEFAULT_DIMS, blocked: null };
+    const text = words(apartNeedsHtml(room, garden));
+    expect(text).toContain('🔧 Garden &lt;3\n, 12 m across, 12 m long');
+    expect(text).toContain('Its 24 steel beams, 32 hull plates, 8 insulation blankets and 16 copper pipes come back to this room, and what is inside goes with it.');
+    expect(text).toContain('One robot takes 24 min, four take 6.');
+    const stays = words(apartNeedsHtml(room, { ...garden, blocked: 'it belongs to Sam' }));
+    expect(stays).toContain("It can't be taken apart now: it belongs to Sam.");
+    expect(stays).not.toContain('come back to this room');
+  });
 });
 
 describe("a construction robot's console", () => {
@@ -87,5 +99,21 @@ describe("a construction robot's console", () => {
     expect(words(robotBuildHtml([build(24)], 'dock-9', false))).not.toContain('this robot is on it');
     expect(words(robotBuildHtml([build(24)], 'dock-9', true))).toContain('This robot is parked');
     expect(words(robotBuildHtml([], 'dock-1', false))).toContain('Nothing to build here now.');
+  });
+
+  it('offers the modules joined here to be taken apart, and asks once more', () => {
+    const lab = { roomId: 'lab"1', name: 'Lab', dims: { cols: 2, rows: 3 }, blocked: null };
+    const room = { builds: [build(24)], robots: ['a', 'b'] };
+    const offer = takeApartHtml(room, [lab, { ...lab, roomId: 'pool', name: 'Pool', blocked: 'it belongs to Sam' }], null);
+    expect(words(offer)).toBe([
+      '🔧 Lab, 12 m across, 18 m long, about 17 min to take apart.', 'TAKE APART',
+      "🔧 Pool, 12 m across, 18 m long: can't be taken apart now, it belongs to Sam.",
+    ].join('\n'));
+    expect(offer).toContain('data-take-apart="lab&quot;1"');
+    const sure = words(takeApartHtml(room, [lab], lab.roomId));
+    expect(sure).toContain("It can't be put back afterwards, and what is inside goes with it.");
+    expect(sure).toContain('PRESS AGAIN');
+    // One the robots are on already has its own line above.
+    expect(takeApartHtml(room, [{ ...lab, roomId: 'module-a' }], null)).toBe('');
   });
 });

@@ -1,8 +1,9 @@
 /**
  * 🏗️ A module under construction, as it hangs on the door it is built from:
  * the pieces of moduleBuildParts.ts, put up one after another as the robots
- * work, with a welding arm outside for each robot at it (up to MAX_ARMS). The
- * look is Dorkmo's four pictures (2026-12-22), painted by moduleBuildPaint.ts.
+ * work, with a welding arm outside for each robot at it (up to MAX_ARMS). One
+ * taken apart comes down the other way round. The look is Dorkmo's four
+ * pictures (2026-12-22), painted by moduleBuildPaint.ts.
  *
  * World places the group at the end of the door's tube, says how far the
  * build is, and fades the whole like any module beside the room. Pieces that
@@ -11,6 +12,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
 import type { RoomHalf } from './isoSurroundings';
 import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
 import { AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type HullDoor, type PartShape, type Piece } from './moduleHullParts';
@@ -531,14 +533,16 @@ export class ModuleBuildView {
   /** Its barrel lies along the module, which may lie along x. */
   private readonly turn: number;
 
-  /** A module of this half-size, hanging on its door `birth`. */
-  constructor({ halfX, halfZ }: RoomHalf, birth: HullDoor) {
+  /** A module of this half-size, hanging on its door `birth`. One that is
+   *  taken apart may have had a cupola since. */
+  constructor({ halfX, halfZ }: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = []) {
     this.group.name = 'moduleBuild';
     this.steel = buildSteel();
     this.steel.alphaTest = 0.5; // the floor's grating
     const turned = halfX > halfZ;
     this.turn = turned ? Math.PI / 2 : 0;
-    const barrel = turned ? barrelOf(halfZ, halfX) : barrelOf(halfX, halfZ);
+    const [wide, long] = turned ? [halfZ, halfX] : [halfX, halfZ];
+    const barrel = barrelOf(wide, long, cupolaStripRun(cupolaPlans({ halfX, halfZ }, cupolas), long));
     const parts = modulePieces(barrel, turned ? turnedDoor(birth) : birth);
     // All of it, with the room its bellows and antennas take: what the camera
     // must see to draw any of it.

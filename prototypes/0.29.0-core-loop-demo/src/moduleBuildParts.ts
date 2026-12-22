@@ -132,12 +132,13 @@ function stretch(b: Barrel): { frame: Piece[]; slack: Piece[]; floor: Piece[]; g
 }
 
 /** Every piece of a module hanging on the door at `birth`, in building
- *  order. */
+ *  order. One with a cupola has none of its own at that end. */
 export function modulePieces(b: Barrel, birth: HullDoor): BuildPart[] {
   const door = doorway(b, birth);
   const onEnd = door.inward.z !== 0;
-  /** The end the work starts from, and the other one. */
-  const [near, far] = (door.inward.z < 0 ? [1, -1] as const : [-1, 1] as const).map((sign) => endOf(b, sign, [birth]));
+  /** The end the work starts from, and the walled ones, that one first. */
+  const near = endOf(b, door.inward.z < 0 ? 1 : -1, [birth]);
+  const ends = [near, endOf(b, near.sign === 1 ? -1 : 1, [birth])].filter(({ sign }) => (sign < 0 ? b.from === -b.long : b.to === b.long));
   /** How far into the module a point is, from its door: what is off to the
    *  side of a door in a long wall is further, so the frame grows from there. */
   const depth = (p: THREE.Vector3) => {
@@ -169,7 +170,7 @@ export function modulePieces(b: Barrel, birth: HullDoor): BuildPart[] {
   const frame = [portAt(b, birth), ...(onEnd ? [dockingRing(b, near)] : []), ...jig, ...inwards(parts.frame), ...parts.slack];
 
   // ── 2. RINGS AND FLOOR ──
-  const rings = [near, far].flatMap((end) => [
+  const rings = ends.flatMap((end) => [
     ...(onEnd && end === near ? [] : [dockingRing(b, end)]),
     ...spokes(end),
   ]);
@@ -177,7 +178,7 @@ export function modulePieces(b: Barrel, birth: HullDoor): BuildPart[] {
 
   // ── 3. HULL AND WIRING ──
   const cells = hullCells(b);
-  const hull = [...inwards(parts.pipes), ...inwards(parts.wires), ...plated(cells.filter((c) => c.end === 0))];
+  const hull = [...inwards(parts.pipes), ...inwards(parts.wires), ...plated(cells.filter((c) => !ends.some((end) => end.sign === c.end)))];
 
   // ── 4. FIT-OUT ──
   const closed = (end: HullEnd) => [
@@ -185,8 +186,8 @@ export function modulePieces(b: Barrel, birth: HullDoor): BuildPart[] {
     ...(onEnd && end === near ? [ringPlate(b, end)] : []),
     ...endPanels(b, end),
   ];
-  const bellows = (onEnd ? [far] : [near, far]).map((end) => bellowsAt(b, end));
-  const fitOut = [...closed(near), ...closed(far), ...hullFittings(b, [birth]), ...bellows];
+  const bellows = ends.filter((end) => !(onEnd && end === near)).map((end) => bellowsAt(b, end));
+  const fitOut = [...ends.flatMap(closed), ...hullFittings(b, [birth]), ...bellows];
 
   return withFeet([frame, floor, hull, fitOut]);
 }

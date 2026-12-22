@@ -39,7 +39,7 @@ import {
   defaultDoorLayoutRecords,
   doorSetIsAuthoritative,
 } from "./doorLayoutDoc";
-import { validateDoorPlacement } from "./editMode";
+import { holdsRoomDeed, validateDoorPlacement } from "./editMode";
 import { ROOM_TEMPLATES } from "./roomTemplates";
 import { getCameraYaw } from "./cameraRig";
 import {
@@ -147,14 +147,18 @@ import {
   readAtlas, atlasLayout, dimsBehind, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
   steppedGateNumberHere, type PlacedModule,
 } from "./stationAtlas";
-// 🏗️ A new module is built at a door step by step, by the room's robots.
-import { CANCEL_WORDS, busyWith, jobIdOf, type DoorBuild } from "./moduleBuild";
+// 🏗️ A new module is built at a door step by step, by the room's robots, and
+// 🔧 taken apart there again.
+import { CANCEL_WORDS, busyWith, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
+import type { DisassemblyCandidate } from "./disassembly";
+import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined } from "./disassemblyDoc";
 import { acrossOf, buildSteps, lengthOf, newModuleDims } from "./moduleSize";
 import { poseFootprint, roomViewHeight } from "./isoSurroundings";
 import { keepMint, keptMint } from "./mintedModules";
 import {
   buildSettled,
   buildsOff,
+  builtModules,
   cancelModuleBuild,
   doorIsBuilding,
   doorsBuilding,
@@ -162,7 +166,7 @@ import {
   readRoomBuilds,
   startModuleBuild,
 } from "./moduleBuildDoc";
-import { buildBoxHtml, buildNeedsHtml } from "./moduleBuildPanel";
+import { apartNeedsHtml, buildBoxHtml, buildNeedsHtml } from "./moduleBuildPanel";
 
 /** Advance a scalar toward a target by at most maxStep, landing exactly. */
 function moveToward(current: number, target: number, maxStep: number): number {
@@ -1391,6 +1395,13 @@ export class DoorDockingPortSystem {
           <button id="docking-build-cancel" type="button" style="align-self:flex-start; border-radius:6px; border:1px solid #ff8a80; background:rgba(0,0,0,0.25); color:#ff8a80; font-size:9px; font-weight:800; padding:4px 10px; cursor:pointer;"></button>
         </div>
 
+        <!-- 🔧 The module joined at this door, for the room's owner to have
+             taken apart. -->
+        <div id="docking-apart-box" style="display:none; border:1px solid rgba(212,168,75,0.18); border-radius:8px; padding:10px; flex-direction:column; gap:7px; font-size:9.5px; line-height:1.4; color:rgba(212,168,75,0.7);">
+          <div id="docking-apart-state" style="display:flex; flex-direction:column; gap:4px;"></div>
+          <button id="docking-apart-start" type="button" style="align-self:flex-start; border-radius:6px; border:1px solid #ff8a80; background:rgba(0,0,0,0.25); color:#ff8a80; font-size:9px; font-weight:800; padding:4px 10px; cursor:pointer;"></button>
+        </div>
+
         <!-- Lock config -->
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <span>LOCK STATE CONFIG:</span>
@@ -1614,7 +1625,7 @@ export class DoorDockingPortSystem {
       });
     }
 
-    // 🏗️ START BUILDING and CANCEL BUILD.
+    // 🏗️ START BUILDING, calling a job off, and 🔧 TAKE APART.
     document.getElementById("docking-build-start")?.addEventListener("click", () => {
       const doorId = this.openPaneDoor();
       const template = document.getElementById("docking-provision-template") as HTMLSelectElement | null;
@@ -1622,11 +1633,21 @@ export class DoorDockingPortSystem {
     });
     document.getElementById("docking-build-cancel")?.addEventListener("click", () => {
       const doorId = this.openPaneDoor();
-      const build = doorId ? doorsBuilding().get(doorId) : undefined;
+      const build = doorId ? this.jobAt(doorId) : undefined;
       if (!doorId || !build) return;
       const job = jobIdOf(build);
-      if (this.cancelArmed === job) this.cancelBuild(job);
-      else this.cancelArmed = job;
+      if (this.pressedOnce === job) this.cancelBuild(job);
+      else this.pressedOnce = job;
+      this.renderBuild(doorId);
+    });
+    document.getElementById("docking-apart-start")?.addEventListener("click", () => {
+      const doorId = this.openPaneDoor();
+      const module = doorId ? this.moduleToTakeApart(doorId) : undefined;
+      if (!doorId || !module) return;
+      if (this.pressedOnce === module.roomId) {
+        const refusal = this.takeApart(module.roomId, doorId);
+        if (refusal) alert(`${module.name} can't be taken apart: ${refusal}.`);
+      } else this.pressedOnce = module.roomId;
       this.renderBuild(doorId);
     });
 
@@ -2441,7 +2462,7 @@ export class DoorDockingPortSystem {
           // The module's room doc survives on the node — re-dock its address
           // to get it back.
           const stu = this.doorState.get(doorId);
-          if (!stu?.pairedSuccessfully || stu.transient) return;
+          if (!stu?.pairedSuccessfully || stu.transient || this.comingApart(doorId)) return;
           if (this.undockArmed.get(doorId) === stu.connectedRoomAddress) {
             this.undockArmed.delete(doorId);
             // ⏏ #91: TOMBSTONE, not delete — the far room's mirror record still
@@ -2483,7 +2504,8 @@ export class DoorDockingPortSystem {
     // ⚓ #163: only a LEGACY berth (a transient gangway from before docks were
     // round) — a dock has its own DOCK row with UNDOCK at the top of the pane.
     const st = this.doorState.get(doorId);
-    const berth = !!st?.pairedSuccessfully && !!st.transient && !isDockChain(st.segments);
+    const apart = this.comingApart(doorId) !== null; // 🔧 its module stays until that is over
+    const berth = !!st?.pairedSuccessfully && !!st.transient && !isDockChain(st.segments) && !apart;
     const held = berth && this.heldByMove(doorId);
     // 🚚 A DETACH asking the berth's far room, or what it answered.
     const op = berth ? this.dockOp(doorId) : undefined;
@@ -2514,7 +2536,7 @@ export class DoorDockingPortSystem {
     }
     const undockArmed = this.undockArmed.has(doorId);
     const undockRow =
-      st?.pairedSuccessfully && !st.transient
+      st?.pairedSuccessfully && !st.transient && !apart
         ? `<div style="${row}"><span style="color:${undockArmed ? "#ff8a80" : "rgba(212,168,75,0.7)"};">${
             undockArmed
               ? "⚠ REALLY UNDOCK? Module detaches from the station (its data survives — re-dock the address to restore)"
@@ -2867,12 +2889,13 @@ export class DoorDockingPortSystem {
     if (this.provisionGhost) this.updateProvisionGhost(doorId);
   }
 
-  // ── 🏗️ Building a new module at a door (moduleBuild.ts) ─────────────────────
+  // ── 🏗️ The robots' work at a door (moduleBuild.ts) ──────────────────────────
 
   /** A START BUILDING is waiting for the node to mint its module. */
   private startingBuild = false;
-  /** The job whose CANCEL was pressed once: the next press calls it off. */
-  private cancelArmed: string | null = null;
+  /** The job whose CANCEL was pressed once, or the module whose TAKE APART
+   *  was: the next press does it. */
+  private pressedOnce: string | null = null;
   /** Why what a finished job was for can't happen yet, by job id. */
   private endBlockers = new Map<string, string>();
   /** main.ts forgets a module it minted whose build could not be started. */
@@ -2999,7 +3022,7 @@ export class DoorDockingPortSystem {
    *  a new module (settleCalledOff). */
   public cancelBuild(job: string): void {
     if (!this.mayCancelBuild(job)) return;
-    this.cancelArmed = null;
+    this.pressedOnce = null;
     cancelModuleBuild(job);
     this.settleCalledOff();
   }
@@ -3022,15 +3045,35 @@ export class DoorDockingPortSystem {
   }
 
   /**
-   * 🏗️ Join a finished module to its door: tried once a second in every game
-   * in the room (main.ts tendBuilds), and done by the first whose player may
-   * build here. The connection and the end of the build are written together,
-   * and every game in the room, this one too, draws the module from that
-   * record. False when it can't be yet; buildBlocker has why.
+   * 🏗️ What the robots are done with comes about: tried once a second in every
+   * game in the room (main.ts tendBuilds), and done by the first whose player
+   * may. It is written together with the end of the job, and every game in
+   * the room, this one too, draws the station from that.
    */
-  public joinBuiltModule(build: DoorBuild): boolean {
+  public endBuilds(): void {
+    for (const job of doorsBuilding().values()) {
+      if (job.kind === "apart" && !stillJoined(job)) cancelModuleBuild(jobIdOf(job));
+    }
+    for (const job of builtModules()) {
+      const blocker = this.endBuild(job);
+      if (blocker) this.endBlockers.set(jobIdOf(job), blocker);
+      else this.endBlockers.delete(jobIdOf(job));
+    }
+    this.settleCalledOff();
+  }
+
+  /** Why what a finished job was for can't happen yet, or null once it has. */
+  private endBuild(job: ModuleBuildRecord): string | null {
+    switch (job.kind) {
+      case "new": return this.joinBuiltModule(job);
+      case "apart": return this.takeOffBlocker(job.roomId) ?? endTakingApart(this.roomNow(), job);
+      default: return null;
+    }
+  }
+
+  /** 🏗️ Join a finished module to its door. */
+  private joinBuiltModule(build: DoorBuild): string | null {
     const { roomId, doorId, pairing, name } = build;
-    const job = jobIdOf(build);
     const record = readDoor(doorId);
     const flight = pairingAllowedByFlight(readResolvedFlight());
     const clash = this.doorObjects.has(doorId) ? this.buildClash(build) : null;
@@ -3041,11 +3084,7 @@ export class DoorDockingPortSystem {
             : clash ? `it would overlap ${clash}`
               : !this.canConstruct(doorId) ? "that takes someone with building rights here"
                 : null;
-    if (blocker) {
-      this.endBlockers.set(job, blocker);
-      return false;
-    }
-    this.endBlockers.delete(job);
+    if (blocker) return blocker;
     const port = classifyDockPort(record);
     transactDoorWrites(() => {
       writeDoorPairing(doorId, pairing.connectedRoomAddress, {
@@ -3053,15 +3092,62 @@ export class DoorDockingPortSystem {
         // ⚓ A dock is stamped when it is made, after this port's last undock.
         dockedAt: pairing.transient ? stampAfter(port.kind === "undocked" ? port.memory.undockedAt : undefined) : undefined,
       });
-      finishModuleBuild(job);
+      finishModuleBuild(jobIdOf(build));
     });
     console.log(`🏗️ ${name} is built and joined to ${doorId}.`);
-    return true;
+    return null;
   }
 
   /** Why what a finished job was for can't happen yet, or null. */
   public buildBlocker(job: string): string | null {
     return this.endBlockers.get(job) ?? null;
+  }
+
+  // ── 🔧 Taking a module apart (disassembly.ts) ──────────────────────────────
+
+  /** Why no module may be let go of now, whichever it is. Only the deed
+   *  holder decides over one, never every shareholder of a venture: a module
+   *  off the station can't be put back. */
+  private takeOffBlocker(roomId: string): string | null {
+    if (!holdsRoomDeed()) return "that takes this room's owner";
+    return dockLockedByMove([this.roomNow(), roomId], Date.now()) ? "the station is moving between planets" : null;
+  }
+
+  /** 🔧 The modules joined to this room, for its robots to take apart: none
+   *  for anyone but its owner. */
+  public modulesToTakeApart(): DisassemblyCandidate[] {
+    return holdsRoomDeed() ? modulesToTakeApart(this.roomNow()) : [];
+  }
+
+  private moduleToTakeApart(doorId: string): DisassemblyCandidate | undefined {
+    return this.modulesToTakeApart().find((m) => m.doorIds.includes(doorId));
+  }
+
+  /** 🔧 Put this room's robots to taking a module apart, at `doorId` or
+   *  whichever door leads to it. Why it can't be, or null once they are. */
+  public takeApart(roomId: string, doorId?: string): string | null {
+    this.pressedOnce = null;
+    const refusal = this.takeOffBlocker(roomId) ?? startTakingApart(this.roomNow(), roomId, doorId);
+    this.refreshPolicyUI();
+    return refusal;
+  }
+
+  /** The job at a door, or the one taking the module behind it apart from
+   *  another of this room's doors to it. */
+  private jobAt(doorId: string): DoorBuild | undefined {
+    const jobs = doorsBuilding();
+    const here = jobs.get(doorId);
+    if (here || jobs.size === 0) return here;
+    const record = readDoor(doorId);
+    const behind = record?.paired ? roomIdFromSeed(record.connectedRoomAddress) : "";
+    return [...jobs.values()].find((b) => b.kind === "apart" && b.roomId === behind);
+  }
+
+  /** 🔧 The module behind this door by name, while it is being taken apart:
+   *  nobody walks into it any more. */
+  public comingApart(doorId: string): string | null {
+    const job = this.jobAt(doorId);
+    return job?.kind === "apart" ? job.name : null;
   }
 
   /** 🏗️ Twice a second (World): a door being built at holds no chain staged
@@ -3080,9 +3166,10 @@ export class DoorDockingPortSystem {
     if (open) this.renderBuild(open);
   }
 
-  /** 🏗️ The panel's building part. While a module is being built at the door
-   *  that is all there is to do there; at a free door, whoever may build gets
-   *  START BUILDING, and everyone else mints a room of their own as ever. */
+  /** 🏗️ The panel's building part. While the robots work at the door that is
+   *  all there is to do there; at a free door, whoever may build gets START
+   *  BUILDING, and everyone else mints a room of their own as ever; at one a
+   *  module is joined to, the room's owner gets TAKE APART. */
   private renderBuild(doorId: string): void {
     const show = (id: string, on: boolean, as = "") => {
       const el = document.getElementById(id);
@@ -3098,8 +3185,9 @@ export class DoorDockingPortSystem {
       }
     };
     const room = readRoomBuilds();
-    const record = doorsBuilding().get(doorId);
+    const record = this.jobAt(doorId);
     const build = record && room.builds.find((b) => jobIdOf(b.record) === jobIdOf(record));
+    const module = build ? undefined : this.moduleToTakeApart(doorId);
     const mayBuild = this.canConstruct(doorId);
     const free = !build && readDoor(doorId)?.paired !== true;
     for (const id of ["docking-assembly", "docking-address", "docking-provision-template", "docking-request-btn"]) show(id, !build);
@@ -3108,16 +3196,22 @@ export class DoorDockingPortSystem {
     show("docking-build-start", mayBuild && free);
     show("docking-build-needs", mayBuild && free, "flex");
     show("docking-build-box", !!build, "flex");
-    // 🔭 The view stays pulled back on the module going up, as it was on the
-    // placement ghost.
-    if (record) this.framePlacement(moduleOnDoor(doorId, record.pairing, record.dims));
+    show("docking-apart-box", !!module, "flex");
+    // 🔭 The view stays pulled back on the module they work on, as it was on
+    // the placement ghost.
+    if (record) this.framePlacement(moduleOnDoor(record.doorId, record.pairing, record.dims));
     else if (!this.provisionGhost) this.restorePlacementFraming();
     if (record && build) {
       const job = jobIdOf(record);
       paint("docking-build-state", buildBoxHtml(build, { blocked: this.buildBlocker(job), busyWith: busyWith(room.builds) }));
       show("docking-build-cancel", mayBuild);
       const cancel = document.getElementById("docking-build-cancel");
-      if (cancel) cancel.textContent = this.cancelArmed === job ? CANCEL_WORDS[record.kind].sure : `✖ ${CANCEL_WORDS[record.kind].press}`;
+      if (cancel) cancel.textContent = this.pressedOnce === job ? CANCEL_WORDS[record.kind].sure : `✖ ${CANCEL_WORDS[record.kind].press}`;
+    } else if (module) {
+      paint("docking-apart-state", apartNeedsHtml(room, module));
+      const start = document.getElementById("docking-apart-start");
+      show("docking-apart-start", !module.blocked);
+      if (start) start.textContent = this.pressedOnce === module.roomId ? "PRESS AGAIN: IT CAN'T BE PUT BACK AFTERWARDS" : "🔧 TAKE APART";
     } else if (mayBuild && free) {
       paint("docking-build-needs", buildNeedsHtml(room, this.choiceFor(doorId).dims));
       const start = document.getElementById("docking-build-start") as HTMLButtonElement | null;
@@ -3453,6 +3547,11 @@ export class DoorDockingPortSystem {
     const roomId = this.roomNow();
     const port = classifyDockPort(readDoor(doorId));
     if (port.kind !== "docked") return false;
+    const apart = this.comingApart(doorId);
+    if (apart) {
+      this.setDockOp(doorId, { note: `${apart} is being taken apart. Call that off to undock it.`, tone: "bad" });
+      return false;
+    }
     // 🚚 A tug under way holds its station by this dock, and a station
     // between planets carries every ship docked to it: neither end lets go
     // until it arrives.
@@ -4147,7 +4246,7 @@ export class DoorDockingPortSystem {
     let action = "";
     if (port.kind === "docked") {
       status = `⚓ DOCKED → <b>${esc(this.partnerLabel(port.roomId))}</b>`;
-      if (may) action = btn("undock", "⏏ UNDOCK", "#ff8a80");
+      if (may && !this.comingApart(doorId)) action = btn("undock", "⏏ UNDOCK", "#ff8a80");
     } else if (port.kind === "undocked") {
       status = `⚓ UNDOCKED · last berth <b>${esc(this.partnerLabel(port.roomId))}</b>`;
       if (may) action = btn("dock", "⚓ DOCK", "#00e676");
@@ -4361,7 +4460,7 @@ export class DoorDockingPortSystem {
     }
     this.renderPolicySection(doorId); // #67 D1
     this.renderDockRow(doorId); // ⚓ #163
-    this.cancelArmed = null; // 🏗️ like ⏏, never armed by an earlier look
+    this.pressedOnce = null; // 🏗️ like ⏏, never armed by an earlier look
     this.renderBuild(doorId);
   }
 
@@ -5389,7 +5488,8 @@ export class DoorDockingPortSystem {
     // gate (walkthroughs + FP auto-doors) — an IN-only door refuses guest
     // departures (travelers may only come IN through it). OUT-only arrivals
     // are the turnstile's job (world.completeAdapterArrival). Owners pass
-    // both ways, always.
+    // both ways, always: but nobody into a module that is coming apart.
+    if (this.comingApart(doorId)) return false;
     if (this.isRoomOwner()) return true;
     const p = readDoorPolicy(doorId);
     return p.passage === "public" && p.oneWay !== "in";

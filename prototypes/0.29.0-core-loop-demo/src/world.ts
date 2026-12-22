@@ -67,23 +67,9 @@ import {
 import type { TablePull } from "./computedRobot";
 import { spawnFixedBubble } from "./chatBubbles";
 import { speakRobotLine } from "./robotVoice";
-import {
-  finishDisassemblyJob, raiseDisassemblyLabor, readDisassemblyJobs, readDisassemblyJobsIfComplete, readRobotConfig, subscribeRobot,
-} from "./robotDoc";
+import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
-import {
-  disassemblyCandidates,
-  doorsJoinedTo,
-  jobAnnouncement,
-  jobDueAt,
-  jobFraction,
-  laborHoursFor,
-  removalBlocker,
-  type CandidateInput,
-  type DisassemblyCandidate,
-  type DisassemblyJob,
-  type JobAnnouncement,
-} from "./disassembly";
+import { stillJoined } from "./disassemblyDoc";
 import { buildAnnouncement, isDoorBuild, percentDone, type BuildAnnouncement, type DoorBuild, type ModuleBuild } from "./moduleBuild";
 import { doorsBuilding, readRoomBuilds } from "./moduleBuildDoc";
 import { ModuleBuildView } from "./moduleBuildView";
@@ -138,19 +124,16 @@ import { subscribeFurniture, readAllFurniture, layoutKeeps, layoutRemoved, layou
 import {
   subscribeDoors,
   readAllDoors,
-  readAllDoorsIfComplete,
   writeDoorPairing,
   readPhysicalDoors,
   deleteDoorPairing,
   reapOrphanPairings,
-  transactDoorWrites,
-  writeDoorTombstone,
   type DoorRecord,
 } from "./doorsDoc";
 import { roomHalfExtents, roomWalkBounds, roomCupolas, readCupolaWalls } from "./floorPlanDoc";
 import { cupolaFloorOutline, floorGridLines } from "./cupola";
 import { reposeDoorTargets } from "./doors";
-import { roomIdFromSeed, atlasLayout, moduleOnDoor, readAtlas, dismantleInAtlas, isDismantled, sharedRoomsNaming, tubeAnchor } from "./stationAtlas";
+import { roomIdFromSeed, atlasLayout, moduleOnDoor, readAtlas, isDismantled, tubeAnchor } from "./stationAtlas";
 // 🛰️ A helm bolted into a station flies the STATION (station keeping).
 import { steersStation } from "./stationKeeping";
 import { createStationHelmUI } from "./stationHelm";
@@ -297,7 +280,7 @@ import { cashierGearCard, createCashierUI } from "./cashierSession";
 import type { CashierScreenHandle } from "./cashierScreen";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
-import { roomEdit, canEditRoom, holdsRoomDeed } from "./editMode";
+import { roomEdit, canEditRoom } from "./editMode";
 import { showHint } from "./hud";
 // 🎉 Party props: the focused panels and the doc the moment lives in.
 import {
@@ -472,13 +455,12 @@ export class World {
    *  countdown (s) to the next reading of the timetable. */
   private pilotSpeech = new Map<string, PilotSpeech>();
   private pilotTimer = 0;
-  /** 🔧 The job, and the last tenth of it, each Disassemble robot
-   *  announced (local, like the captain's lines). */
-  private disassemblySaid = new Map<string, JobAnnouncement>();
-  /** 🏗️ What the room is building, by door, as last read (refreshBuilds); how
-   *  many construction robots it has; and each build's drawing at the end of
-   *  its door's tube. */
+  /** 🏗️ What the robots are at here, by door, as last read (refreshBuilds);
+   *  🔧 the modules of those that have begun to come apart; how many
+   *  construction robots the room has; and the drawing of each module worked
+   *  on, at the end of its door's tube. */
   private builds = new Map<string, ModuleBuild<DoorBuild>>();
+  private openedUp: ReadonlySet<string> = new Set();
   private buildRobots = 0;
   private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; footprint: XZPoint[]; opacity: number }>();
   /** What those robots last said, and the builds they last knew of. */
@@ -1637,6 +1619,11 @@ export class World {
         continue;
       }
       if (!ud.isFpNeighbour || !ud.roomId) continue;
+      if (this.openedUp.has(ud.roomId)) {
+        // 🔧 Its drawing shows what is left of it (updateBuildSites).
+        if (child.visible) World.setShellOpacity(child, 0);
+        continue;
+      }
       let target: number;
       if (!iso) target = 1;
       else if (ud.hops !== 1 || !ud.footprint) target = 0;
@@ -4555,7 +4542,6 @@ export class World {
     if (this.pilotTimer <= 0) {
       this.pilotTimer = World.PILOT_TICK_SECS;
       this.updateShipPilots();
-      this.updateDisassembly();
       this.updateModuleBuilds();
     }
     // 🤖↔🦊 Robots keep out of everyone's personal space — the local fox
@@ -5268,8 +5254,13 @@ export class World {
     }
 
     const build = this.builds.get(door.id);
-    if (build) {
+    if (build?.record.kind === "new") {
       showHint(`${build.record.name} is still being built here (${percentDone(build)}%). This door opens once it is done.`);
+      return;
+    }
+    const apart = this.dockingSystem.comingApart(door.id);
+    if (apart) {
+      showHint(`${apart} is being taken apart: nobody goes in there now.`);
       return;
     }
 
@@ -5578,23 +5569,33 @@ export class World {
       stub.userData.segmentsKey = this.portStubKey(doorId);
       return stub;
     }
-    const state = this.dockingSystem?.getDockingState(doorId);
-    const build = state?.pairedSuccessfully ? undefined : this.builds.get(doorId);
-    const segments = (build?.record.pairing ?? state)?.segments;
+    const { segments, shut } = this.tubeAt(doorId);
     const group =
       segments && segments.length > 0
         ? buildConnectorChain(doorId, segments)
         : buildVestibule(doorId);
-    group.userData.segmentsKey = World.tubeKey(segments, !!build);
-    // 🏗️ Shut at the far end while there is no module behind it.
-    if (build) group.add(buildConnectorEndCap(segments, "far"));
+    group.userData.segmentsKey = World.tubeKey(segments, shut);
+    if (shut) group.add(buildConnectorEndCap(segments, "far"));
     return group;
   }
 
-  /** A tube's rebuild key: its segments, and whether the module at its end is
-   *  still being built (its far end is shut then). */
-  private static tubeKey(segments: readonly ConnectorSegment[] | null | undefined, building: boolean): string {
-    return `${building ? "🏗️" : ""}${JSON.stringify(segments ?? null)}`;
+  /** 🏗️ The tube at a door: a module being built there has it already, by the
+   *  build's record. It is shut at the far end while there is nothing to walk
+   *  into: a module still going up, 🔧 or one that has begun to come apart. */
+  private tubeAt(doorId: string): { segments: ConnectorSegment[] | undefined; shut: boolean; building: boolean } {
+    const state = this.dockingSystem?.getDockingState(doorId);
+    if (state?.pairedSuccessfully) {
+      const shut = this.openedUp.size > 0 && this.openedUp.has(roomIdFromSeed(state.connectedRoomAddress));
+      return { segments: state.segments, shut, building: false };
+    }
+    const build = this.builds.get(doorId);
+    const building = build?.record.kind === "new";
+    return { segments: (building ? build!.record.pairing : state)?.segments, shut: building, building };
+  }
+
+  /** A tube's rebuild key: its segments, and whether its far end is shut. */
+  private static tubeKey(segments: readonly ConnectorSegment[] | null | undefined, shut: boolean): string {
+    return `${shut ? "🏗️" : ""}${JSON.stringify(segments ?? null)}`;
   }
 
   /** ⚓ #163: rebuild key for a lone port stub — never equal to a chain's
@@ -5843,15 +5844,15 @@ export class World {
       // before pairing — the plan's live-preview affordance.
       // 🏗️ A door a module is being built at has its tube already, solid like
       // a paired one's: the build's record holds the chain.
-      const build = paired ? undefined : this.builds.get(door.id);
-      const ghost = !paired && !build && (state?.segments?.length ?? 0) > 0;
+      const { segments, shut, building } = this.tubeAt(door.id);
+      const ghost = !paired && !building && (state?.segments?.length ?? 0) > 0;
       // ⚓ #163: an UNPAIRED door wearing a dock port shows its own half of the
       // adapter, hatch sealed — a real fitting, so it is solid like any
       // vestibule (same proximity fade), not a ghost.
-      const portStub = !paired && !build && !ghost && readDoorPolicy(door.id).adapter;
+      const portStub = !paired && !building && !ghost && readDoorPolicy(door.id).adapter;
       let vestibule = this.pairedVestibules.get(door.id);
 
-      if (!paired && !build && !ghost && !portStub) {
+      if (!paired && !building && !ghost && !portStub) {
         // Defer disposal while EITHER a transit or a plain walk-through is on
         // this door — mid-PEEK the avatar physically stands in the gangway,
         // and an unpair must not pop the tube out around them (review L1;
@@ -5872,7 +5873,7 @@ export class World {
       // the door sequence ends picks the rebuild up).
       const wantKey = portStub
         ? this.portStubKey(door.id)
-        : World.tubeKey((build?.record.pairing ?? state)?.segments, !!build);
+        : World.tubeKey(segments, shut);
       if (
         vestibule &&
         vestibule.userData.segmentsKey !== wantKey &&
@@ -5948,7 +5949,7 @@ export class World {
             room,
             cam,
           ),
-          revealing: revealing || (!!build && watched === door.id),
+          revealing: revealing || (shut && watched === door.id),
           crossing,
           hovered: this.hoveredVestibuleDoorId === door.id,
           proximity: target,
@@ -6383,7 +6384,6 @@ export class World {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
       this.pilotSpeech.clear(); // 🚀 fresh robots, fresh announcements
-      this.disassemblySaid.clear();
       this.robotsPatrol = waiterPatrol;
       // 🔇 Fresh room: hold every robot line for the first second (owner
       // request — no greeting barked mid-load/entry; the class opens its
@@ -6544,167 +6544,21 @@ export class World {
     return { x: cell.x, z: cell.z, faceAngle: Math.atan2(dx - cell.x, dz - cell.z) };
   }
 
-  /** 🔧 How far apart robots on the same job stand at its door. */
+  /** 🏗️ How far apart robots on the same job stand at its door. */
   private static readonly WORK_SPACING = 0.9;
 
-  /** 🔧 What every disassembly check reads, as of now (disassembly.ts). */
-  private disassemblyInput(): CandidateInput {
-    // The room's doors read whole, or a capped read flagged as partial: a
-    // door to the module it left out would stay unsealed (removalBlocker
-    // holds the job).
-    const whole = readAllDoorsIfComplete();
-    return {
-      atlas: readAtlas(),
-      hereRoomId: World.activeRoomId(),
-      doors: whole ?? readAllDoors(),
-      ...(whole ? {} : { doorsPartial: true }),
-      ...(readDisassemblyJobsIfComplete() ? {} : { jobsPartial: true }),
-      playerId: getPlayerId(),
-      identityPub: getIdentityPub(),
-      welcomeRoomId: currentStation()?.welcomeRoomId ?? null,
-      // What this room's visitors published of the rooms naming a module,
-      // past the ones the atlas keeps.
-      namedBy: (roomId) => sharedRoomsNaming(roomId),
-    };
-  }
-
-  /** 🔧 The modules this room's robots could take apart (the dock console). */
-  public disassemblyCandidates(): DisassemblyCandidate[] {
-    return disassemblyCandidates(this.disassemblyInput());
-  }
-
   /**
-   * 🔧 The Disassemble robots (#192, disassembly.ts). A job whose labor has
-   * run out ends here, on the deed holder's client while they are in the
-   * room (their two tabs would write the same thing): the room's doors to
-   * the module are sealed as UNDOCK seals them, the job is marked done, and
-   * the module leaves the atlas for every map. A blocker found then (the
-   * module was joined to another meanwhile) holds it at 100% until it
-   * clears. Each robot on an open job works at that job's door, side by
-   * side with its crew, saying how far along it is, until the labor is done;
-   * then, and for any other Disassemble robot, it waits on its dock. The
-   * job's door is the one it was opened at while that still joins the
-   * module, else another door of this room that does (the first was
-   * undocked since); while none does, its robots wait on their docks, and
-   * the job ends detached when its labor is due. Run twice a second.
-   */
-  private updateDisassembly(): void {
-    const now = Date.now();
-    let jobs = readDisassemblyJobs();
-    if (jobs.length === 0) {
-      for (const [key, bot] of this.robots) {
-        if (readRobotConfig(key)?.routine === "disassemble") bot.setWorkPost(null);
-      }
-      this.disassemblySaid.clear();
-      return;
-    }
-    // Only the deed holder's client, standing in the room, ends a job: a
-    // module off the station can't be put back, so it is the deed's, not
-    // every venture shareholder's (main.ts's authority split), and the deed
-    // holder is who sets robots to a module. Their copy of the doors and the
-    // atlas is the room as it is. (The job record is peer-written, like all
-    // of the room doc: this decides what this client does, roomOwner.ts.)
-    if (this.hadActivePlayer && holdsRoomDeed()) {
-      let ended = false;
-      for (const job of jobs) {
-        const due = jobDueAt(job);
-        if (due !== null && due <= now) ended = this.finishDisassembly(job, due) || ended;
-      }
-      if (ended) jobs = readDisassemblyJobs();
-    }
-    let doorsNow: Pick<CandidateInput, "doors" | "hereRoomId"> | null = null;
-    const workDoors = new Map<string, string | null>();
-    const workDoor = (job: DisassemblyJob): string | null => {
-      if (!workDoors.has(job.roomId)) {
-        doorsNow ??= { doors: readAllDoors(), hereRoomId: World.activeRoomId() };
-        const joined = doorsJoinedTo(doorsNow, job.roomId);
-        workDoors.set(job.roomId, (joined.find((d) => d.doorId === job.doorId) ?? joined[0])?.doorId ?? null);
-      }
-      return workDoors.get(job.roomId) ?? null;
-    };
-    for (const [key, bot] of this.robots) {
-      const cfg = readRobotConfig(key);
-      if (cfg?.routine !== "disassemble") {
-        bot.setWorkPost(null);
-        this.disassemblySaid.delete(key);
-        continue;
-      }
-      const job = cfg.target ? jobs.find((j) => j.roomId === cfg.target) : undefined;
-      const slot = job ? job.crew.indexOf(key) : -1;
-      if (!job || job.finishedAt !== undefined || slot < 0) {
-        bot.setWorkPost(null);
-        this.disassemblySaid.delete(key);
-        continue;
-      }
-      // In the crew: it works at the job's door while labor is left, then
-      // waits on its dock until the module comes off (a blocker, or the
-      // deed holder away), having said it is done.
-      const fraction = jobFraction(job, now);
-      const door = fraction < 1 ? workDoor(job) : null;
-      bot.setWorkPost(door ? this.workPost(door, slot) : null);
-      // A line on starting on the job and at each tenth of it, once
-      // delivered (a robot set to another module starts over there).
-      const line = jobAnnouncement(job, fraction, this.disassemblySaid.get(key));
-      if (!line) continue;
-      const p = bot.getPosition();
-      if (this.robotSay(`robotsay:${key}`, line.text, p.x, p.z)) this.disassemblySaid.set(key, line.said);
-    }
-  }
-
-  /** 🔧 End a job whose labor ran out at `due`. True when the job changed. */
-  private finishDisassembly(job: DisassemblyJob, due: number): boolean {
-    const input = this.disassemblyInput();
-    // Nothing is decided on a capped read of the doors, not even that none
-    // joins the module now, nor of the robot records: the job holds until
-    // they read whole.
-    if (input.doorsPartial || input.jobsPartial) return false;
-    const joined = doorsJoinedTo(input, job.roomId);
-    if (joined.length === 0) {
-      // Disconnected some other way first: nothing here to take off. (Or it
-      // already came off, and a write that crossed the end reopened the job.)
-      finishDisassemblyJob(job.roomId, due, isDismantled(job.roomId) ? "removed" : "detached");
-      return true;
-    }
-    // The labor is worked out here, from the module's size, not taken from
-    // the record: a job costed below it (the module grew, or the record was
-    // written short) is raised to it and carries on.
-    const labor = laborHoursFor(input.atlas[job.roomId]?.dims);
-    if (job.laborHours < labor) {
-      raiseDisassemblyLabor(job.roomId, labor);
-      return true;
-    }
-    if (removalBlocker(input, job.roomId)) return false;
-    // One transaction of the room doc: the doors sealed, the job done and the
-    // module's tombstone in the shared atlas land together (dismantleInAtlas
-    // publishes it there, and writes our own atlas in the same step), so no
-    // reload or visitor ever finds the job ended and the module still mapped.
-    transactDoorWrites(() => {
-      for (const d of joined) writeDoorTombstone(d.doorId, d.address);
-      finishDisassemblyJob(job.roomId, due, "removed");
-      dismantleInAtlas(job.roomId, due);
-    });
-    const speaker = job.crew.map((k) => this.robots.get(k)).find((b) => b);
-    if (speaker) {
-      const p = speaker.getPosition();
-      this.robotSay(`robotsay:${job.crew[0]}`, `✅ ${job.name} is off the station.`, p.x, p.z);
-    }
-    return true;
-  }
-
-  /**
-   * 🏗️ The construction robots and what they build (moduleBuild.ts), twice a
-   * second. A robot at work stands inside the door its build starts from,
-   * side by side with its crew, and runs a welding arm outside; the others
-   * wait on their docks. One of them says which step begins, and what has run
-   * out. After updateDisassembly, which clears the work spot of every robot
-   * that is not on a job of its own. Local to this game, like all the robots'
-   * walking: main.ts keeps the records.
+   * 🏗️ The construction robots and what they are at (moduleBuild.ts), twice a
+   * second. A robot at work stands inside the door of its module, side by
+   * side with its crew, and runs a welding arm outside; the others wait on
+   * their docks. One of them says which step begins, what has run out, and
+   * what is done. Local to this game, like all the robots' walking: main.ts
+   * keeps the records.
    */
   private updateModuleBuilds(): void {
     const { builds, robots } = this.refreshBuilds();
     this.dockingSystem?.syncBuilds();
     for (const [key, bot] of this.robots) {
-      if (readRobotConfig(key)?.routine !== "build") continue;
       const build = builds.find((b) => b.crew.includes(key));
       bot.setWorkPost(build && isDoorBuild(build) ? this.workPost(build.record.doorId, build.crew.indexOf(key)) : null);
     }
@@ -6717,30 +6571,41 @@ export class World {
     const line = on ? buildAnnouncement(on, this.buildSaid) : null;
     if (line && say(line.text)) this.buildSaid = line.said;
     for (const [doorId, { record }] of this.buildsKnown) {
+      if (this.builds.has(doorId)) continue;
       const joined = this.dockingSystem?.getDockingState(doorId);
-      if (!this.builds.has(doorId) && joined?.pairedSuccessfully && joined.connectedRoomAddress === record.pairing.connectedRoomAddress) {
+      if (record.kind === "apart") {
+        if (isDismantled(record.roomId)) say(`✅ ${record.name} is off the station. What it was built of is in this room.`);
+      } else if (joined?.pairedSuccessfully && joined.connectedRoomAddress === record.pairing.connectedRoomAddress) {
         say(`✅ ${record.name} is built. Its door is open.`);
       }
     }
     this.buildsKnown = this.builds;
   }
 
-  /** 🏗️ Read what the room is building, and put up or take down the drawings
-   *  of it: twice a second, and at once when a record changes (main.ts). */
+  /** 🏗️ Read what the robots are at, and put up or take down the drawings of
+   *  it: twice a second, and at once when a record changes (main.ts). */
   public refreshBuilds(): ReturnType<typeof readRoomBuilds> {
     const room = readRoomBuilds();
-    this.builds = new Map(room.builds.filter(isDoorBuild).map((b) => [b.record.doorId, b]));
+    // 🔧 A module let go of meanwhile is whole again (docking.ts endBuilds
+    // drops its job), and one nobody has begun on is drawn like any other.
+    const atDoors = room.builds.filter(isDoorBuild).filter(({ record }) => record.kind === "new" || stillJoined(record));
+    this.builds = new Map(atDoors.map((b) => [b.record.doorId, b]));
+    this.openedUp = new Set(atDoors.flatMap(({ record, progress }) => (record.kind === "apart" && progress.whole > 0 ? [record.roomId] : [])));
     this.buildRobots = room.robots.length;
-    for (const [doorId, { record: { roomId, dims, pairing } }] of this.builds) {
+    const drawn = new Set<string>();
+    for (const [doorId, { record: { kind, roomId, dims, pairing } }] of this.builds) {
       if (!physicalDoorPoseOrNull(doorId)) continue; // its door is not laid out (yet)
+      if (kind === "apart" && !this.openedUp.has(roomId)) continue;
+      drawn.add(doorId);
       const birth = { wall: pairing.farWall ?? "y-", lateral: pairing.farLateral ?? 0 };
-      const at = moduleOnDoor(doorId, { ...pairing, farWall: birth.wall }, dims);
-      const key = JSON.stringify([roomId, birth, at]);
+      const at = moduleOnDoor(doorId, pairing, dims);
+      const cupolas = kind === "apart" ? readAtlas()[roomId]?.cupola ?? [] : [];
+      const key = JSON.stringify([roomId, birth, at, cupolas]);
       const old = this.buildSites.get(doorId);
       if (old?.key === key) continue;
       old?.view.dispose();
       const half = moduleHalves(dims);
-      const view = new ModuleBuildView(half, birth);
+      const view = new ModuleBuildView(half, birth, cupolas);
       view.place(at);
       World.noteBaseOpacity(view.group);
       this.platformGroup.add(view.group);
@@ -6749,11 +6614,11 @@ export class World {
         key,
         roomId,
         footprint: poseFootprint(at, half),
-        opacity: old?.opacity ?? 0,
+        opacity: old?.opacity ?? this.shellOpacity.get(roomId) ?? 0,
       });
     }
     for (const [doorId, site] of this.buildSites) {
-      if (this.builds.has(doorId) && physicalDoorPoseOrNull(doorId)) continue;
+      if (drawn.has(doorId)) continue;
       // Joined to its door, it is a neighbour from now on, and as solid.
       this.shellOpacity.set(site.roomId, site.opacity);
       site.view.dispose();
@@ -6763,8 +6628,8 @@ export class World {
   }
 
   /**
-   * 🏗️ The modules going up outside, each frame: seen from the room, out of a
-   * window and from outside the station. In the iso room view one that stands
+   * 🏗️ The modules going up or coming down outside, each frame: seen from the
+   * room, out of a window and from outside the station. In the iso room view one that stands
    * between the camera and the room gives way like a finished neighbour,
    * except while the panel of its door is open (its tube does the same).
    */
@@ -6795,11 +6660,18 @@ export class World {
       const { step, part, whole } = build.progress;
       const working = build.state === "working";
       // The drawing has four steps; a build of a later game may have others.
-      site.view.update(deltaTime, build.record.steps.length === 4 ? step + part : whole * 4, working ? build.crew.length : idle, working);
+      const done = build.record.steps.length === 4 ? step + part : whole * 4;
+      site.view.update(deltaTime, build.record.kind === "apart" ? 4 - done : done, working ? build.crew.length : idle, working);
     }
   }
 
-  /** 🔧 Where the `slot`th robot of a job stands: inside the job's door like
+  /** 🔧 The modules drawn coming apart here, which the station view then
+   *  leaves out (exteriorView.ts). */
+  public modulesOpenedUp(): ReadonlySet<string> {
+    return this.openedUp;
+  }
+
+  /** 🏗️ Where the `slot`th robot of a job stands: inside the job's door like
    *  the captain's berth post, then side by side along the wall. */
   private workPost(doorId: string, slot: number): { x: number; z: number; faceAngle: number } | null {
     const base = this.pilotDoorPost(doorId);
@@ -7059,8 +6931,7 @@ export class World {
       routineOf(k) !== "coach" && // a coach runs its class, never a table
       routineOf(k) !== "dance" && // 🎉 a dancer is on the floor, never at a table
       routineOf(k) !== "pilot" && // 🚀 a ship pilot keeps to the helm and the berth door
-      routineOf(k) !== "disassemble" && // 🔧 a robot taking a module apart stays on the job
-      routineOf(k) !== "build" && // 🏗️ and so does one building a module
+      routineOf(k) !== "build" && // 🏗️ a construction robot stays on the job
       (!hasDedicated || routineOf(k) === "croupier");
     const operatorPost = (
       tableId: string,
@@ -7477,7 +7348,7 @@ export class World {
         },
         playerId: () => getPlayerId(),
         identityPub: () => getIdentityPub(),
-        disassemblyCandidates: () => this.disassemblyCandidates(),
+        modulesToTakeApart: () => this.dockingSystem?.modulesToTakeApart() ?? [],
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
@@ -7809,8 +7680,8 @@ export class World {
       const ui = createRobotDockUI({
         itemId: deviceId,
         canEdit: () => canEditRoom().ok,
-        holdsDeed: () => holdsRoomDeed(),
-        disassemblyCandidates: () => this.disassemblyCandidates(),
+        modulesToTakeApart: () => this.dockingSystem?.modulesToTakeApart() ?? [],
+        takeApart: (roomId) => this.dockingSystem?.takeApart(roomId) ?? null,
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

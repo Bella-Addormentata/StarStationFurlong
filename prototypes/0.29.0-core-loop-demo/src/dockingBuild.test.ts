@@ -4,6 +4,9 @@
  * gone by the answer. Then nothing is started: the connection's parts come
  * back, and the module is forgotten. The parts come back as well when the
  * build is off later, to the player who started it and no other.
+ *
+ * 🔧 TAKE APART there: for the room's owner alone, with nobody walking in and
+ * no undocking until the module is off the station or left whole.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,12 +36,17 @@ import { setDoorRecords } from './doorLayout';
 import { defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
+import { setRoomDeedCheck } from './editMode';
 import { DEFAULT_DIMS } from './floorPlanDoc';
+import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { getPlayerId } from './identity';
 import { dropMint, keepMint, keptMint } from './mintedModules';
-import { bindModuleBuildDoc, finishModuleBuild, readRoomBuilds, startModuleBuild, tendModuleBuilds, type NewBuild } from './moduleBuildDoc';
-import type { DoorBuild } from './moduleBuild';
-import { buildSteps } from './moduleSize';
+import { jobIdOf } from './moduleBuild';
+import { bindModuleBuildDoc, finishModuleBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds, type NewBuild } from './moduleBuildDoc';
+import { buildSteps, moduleBill } from './moduleSize';
+import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, defaultFlight, writeFlightRecord } from './shipDoc';
+import { harvestIntoAtlas, readAtlas } from './stationAtlas';
 import { partsCount } from './stationParts';
 
 const seed = (room: string) => `ssf://room#room=${room}`;
@@ -47,6 +55,11 @@ const casino = (doorId: string): NewBuild => ({
   kind: 'new', roomId: 'module-b', name: 'Casino', dims: DEFAULT_DIMS, doorId, steps: buildSteps(),
   pairing: { paired: true, connectedRoomAddress: seed('module-b'), farWall: doorId === 'north' ? 'y+' : 'x-' },
 });
+
+/** The oldest job's labor waved through, step by step. */
+const skipToTheEnd = () => {
+  while (skipBuildStep()) { /* on to the next */ }
+};
 
 describe('START BUILDING at a door', () => {
   let docking: DoorDockingPortSystem;
@@ -107,7 +120,8 @@ describe('START BUILDING at a door', () => {
     expect(record).toMatchObject({ kind: 'new', dims, steps: buildSteps(dims), pairing: { farDims: dims } });
     // Joined to the door, the module is known by that size until someone has
     // been inside.
-    docking.joinBuiltModule(record as DoorBuild);
+    skipToTheEnd();
+    docking.endBuilds();
     expect(readDoor('east')).toMatchObject({ paired: true, farDims: dims });
   });
 
@@ -203,5 +217,114 @@ describe('START BUILDING at a door', () => {
     docking.settleCalledOff();
     expect(doc.getMap('moduleBuild').has('used:module-a')).toBe(true);
     expect([keptMint('module-a'), partsCount('flex')]).toEqual([{ templateId: 'grand-lobby', birthWall: expect.any(String) }, 1]);
+  });
+});
+
+describe('TAKE APART at a door', () => {
+  const T0 = 1_766_000_000_000;
+  const MIN = 60_000;
+  let docking: DoorDockingPortSystem;
+  let owner: boolean;
+  const doorsNow = () => ['east', 'north'].map((d) => readDoor(d)?.paired);
+  const percent = () => readRoomBuilds().builds.map((b) => [b.record.kind, b.progress.whole]);
+  const inAnHour = () => vi.setSystemTime(T0 + 60 * MIN);
+
+  /** The hub with GARDEN at its east door, and one construction robot. */
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    const doc = game.doc = new Y.Doc();
+    for (const bind of [bindShipDoc, bindDoorsDoc, bindDoorPolicy, bindFurnitureDoc, bindRobotDoc, bindModuleBuildDoc]) bind(doc);
+    game.store.clear();
+    game.window.__ssfRoomId = 'hub';
+    owner = true;
+    setRoomDeedCheck(() => owner);
+    writeFurnitureItem({ id: 'd1', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    writeRobotConfig('d1', { routine: 'build' });
+    writeDoorPairing('east', seed('garden'), { farDoor: 'west' });
+    harvestIntoAtlas({
+      roomId: 'garden', name: 'GARDEN', dims: DEFAULT_DIMS, doors: [{ doorId: 'west', targetSeed: seed('hub'), transient: false }],
+      owner: { id: getPlayerId() },
+    });
+    docking = new DoorDockingPortSystem(new THREE.Group());
+    docking.syncDoorGroups(defaultDoorLayoutRecords());
+    docking.onOwnerCheck(() => true);
+    return () => {
+      vi.useRealTimers();
+      setRoomDeedCheck(() => true);
+      setDoorRecords(new Map());
+    };
+  });
+
+  it('keeps everyone out of the module, and its door joined, until it is off the station', () => {
+    expect(docking.canPass('east')).toBe(true);
+    expect(docking.modulesToTakeApart().map((m) => m.name)).toEqual(['GARDEN']);
+    expect(docking.takeApart('garden', 'east')).toBeNull();
+    expect([docking.comingApart('east'), docking.canPass('east'), docking.canPass('north')]).toEqual(['GARDEN', false, true]);
+    vi.setSystemTime(T0 + 6 * MIN);
+    docking.endBuilds();
+    expect(percent()).toEqual([['apart', 0.25]]);
+    inAnHour();
+    docking.endBuilds();
+    expect([doorsNow(), readRoomBuilds()]).toEqual([[false, undefined], expect.objectContaining({ builds: [], stock: moduleBill() })]);
+    expect(readAtlas().garden).toBeUndefined();
+    expect([docking.comingApart('east'), docking.modulesToTakeApart()]).toEqual([null, []]);
+  });
+
+  it('is at every door that leads there', () => {
+    writeDoorPairing('north', seed('garden'));
+    docking.takeApart('garden', 'north');
+    expect(['east', 'north'].map((d) => docking.canPass(d))).toEqual([false, false]);
+    inAnHour();
+    docking.endBuilds();
+    expect(doorsNow()).toEqual([false, false]);
+  });
+
+  it("is the room's owner's alone, at the start and at the end", () => {
+    owner = false;
+    expect(docking.modulesToTakeApart()).toEqual([]);
+    expect(docking.takeApart('garden')).toMatch(/takes this room's owner/);
+    expect(percent()).toEqual([]);
+    owner = true;
+    docking.takeApart('garden');
+    owner = false;
+    inAnHour();
+    docking.endBuilds();
+    const [{ record }] = readRoomBuilds().builds;
+    expect([doorsNow()[0], docking.buildBlocker(jobIdOf(record))]).toEqual([true, "that takes this room's owner"]);
+    owner = true;
+    docking.endBuilds();
+    expect(doorsNow()[0]).toBe(false);
+  });
+
+  it('can be called off, and leaves the module as it was', () => {
+    docking.takeApart('garden');
+    vi.setSystemTime(T0 + 20 * MIN);
+    docking.cancelBuild(jobIdOf(readRoomBuilds().builds[0].record));
+    inAnHour();
+    docking.endBuilds();
+    expect([percent(), doorsNow()[0], docking.canPass('east')]).toEqual([[], true, true]);
+    expect(readAtlas().garden?.name).toBe('GARDEN');
+  });
+
+  it('is over when the module is gone from the door by then', () => {
+    docking.takeApart('garden');
+    // Undocked in a game that knows nothing of the job.
+    writeDoorTombstone('east', seed('garden'));
+    docking.endBuilds();
+    expect(percent()).toEqual([]);
+    inAnHour();
+    docking.endBuilds();
+    expect(readAtlas().garden?.name).toBe('GARDEN');
+  });
+
+  it('holds a docked ship at its berth, and starts on one no more once it left', async () => {
+    writeDoorPairing('east', seed('garden'), { segments: [{ kind: 'dock' }, { kind: 'dock' }] as never, transient: true, dockedAt: T0 });
+    expect(docking.takeApart('garden')).toBeNull();
+    expect(await docking.undockPort('east')).toBe(false);
+    expect(classifyDockPort(readDoor('east')).kind).toBe('docked');
+    docking.cancelBuild(jobIdOf(readRoomBuilds().builds[0].record));
+    writeDoorTombstone('east', seed('garden'));
+    expect(docking.takeApart('garden')).toBe('it is not joined to this room any more');
   });
 });
