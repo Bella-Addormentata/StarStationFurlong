@@ -24,7 +24,7 @@ Repo root for prototype paths: `prototypes/0.29.0-core-loop-demo/src/`. Line num
 
 ### 1.2 The invariants (say them every time)
 
-- **Rooms stay cardinal; the connector takes the turn.** `DoorId` stays the 4-value union (~160 references untouched); no room ever grows a non-cardinal door. The art agrees.
+- **Rooms stay cardinal; the connector takes the turn.** `DoorId` stays the 4-value union (~160 references untouched); no room ever grows a non-cardinal door. The art agrees. **Superseded by [#102](https://github.com/Bella-Addormentata/StarStationFurlong/issues/102):** a room is still built square to its own axes, but it is no longer seen that way. The outside view always drew a neighbour turned by the bend, and walking there now turns the room view by the same angle. Doors have free ids too.
 - **Store part identity and poses; never store derived geometry.** Solver outputs (θ1, θ2, solved lengths) are recomputed deterministically on every client. Stored geometry goes stale the moment anything moves.
 - **Wire changes are additive-only.** The two legacy `DoorRecord` fields are always written, never renamed; new state that is station-global goes in the station doc, not room docs.
 - **Validate on read, every client, deterministically.** Shape guards, feasibility check, overlap check — identical inputs reject identically on every client. Infeasible geometry fault-renders (red vestibule light, transit blocked); it never crashes and never diverges between clients.

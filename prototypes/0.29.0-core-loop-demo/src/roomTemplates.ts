@@ -28,7 +28,7 @@
 import type { Box, FurnitureItem, FurnitureKind, RoomTheme, Rot } from "./furniture";
 import {
   DEFAULT_LOBBY_FURNITURE, OUTDOOR_FURNITURE, CASINO_FURNITURE, FURNITURE, buildObstacleList, wallMountHalfWidth,
-  seaCorner, roomDoorPoints, itemOccupancyBox, itemAabb,
+  seaCorner, roomDoorPoints, itemOccupancyBox, itemAabb, isPoolKind, authoredFootprint, POOL_DECK_SLIDE,
 } from "./furniture";
 import { replaceAllFurniture, readAllFurniture, addFurniture, deleteFurnitureItems, peerIdTag } from "./furnitureDoc";
 import { clearRobotConfig, readRobotConfig, writeRobotConfig, type RobotRoutine } from "./robotDoc";
@@ -731,7 +731,7 @@ export function templateItemsFor(t: RoomTemplate): FurnitureItem[] {
     // and its map table stands at the north one — and an un-migrated room
     // must not lose them to a fallback.
     const lanes = doorSetIsAuthoritative() ? doorLanes(half.halfX, half.halfZ) : [];
-    const kept = cloneItems(t.items).filter((i) => fitsRoom(i, half) && !inDoorLane(i, lanes));
+    const kept = deckClearOfDoors(cloneItems(t.items), lanes).filter((i) => fitsRoom(i, half) && !inDoorLane(i, lanes));
     if (kept.some((i) => i.kind === "wall-computer")) return kept;
     return [terminalFor(t, half, buildObstacleList(kept)), ...kept];
   }
@@ -748,6 +748,27 @@ export function templateItemsFor(t: RoomTemplate): FurnitureItem[] {
   // a doorless 2×2 room's south wall can be sea and loungers end to end.
   const items = t.layout(half);
   return [terminalFor(t, half, buildObstacleList(items)), ...items];
+}
+
+/**
+ * 🏊 #80: a pool deck is drawn with its water running up to the west wall,
+ * and a new module's one door is usually in that wall: the pool stood in the
+ * door's lane and was left out, a pool room with no pool. There the whole
+ * deck, the pool and what stands around it, goes POOL_DECK_SLIDE further
+ * east, which leaves a walkway from that door round the water. What hangs
+ * from the ceiling stays.
+ */
+function deckClearOfDoors(items: FurnitureItem[], lanes: readonly Box[]): FurnitureItem[] {
+  const pool = items.find((i) => isPoolKind(i.kind));
+  if (!pool || !inDoorLane(pool, lanes)) return items;
+  return items.map((i) => {
+    if (i.kind === "skylight" || i.kind === "sun-lamp") return i;
+    const moved: FurnitureItem = { ...i, pos: { x: i.pos.x + POOL_DECK_SLIDE, z: i.pos.z } };
+    const box = authoredFootprint(moved.id, moved.pos.x, moved.pos.z, moved.rot);
+    if (box) moved.footprintOverride = box;
+    else delete moved.footprintOverride;
+    return moved;
+  });
 }
 
 /** Is this item inside the walls of a room with these half-extents? Its

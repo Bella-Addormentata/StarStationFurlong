@@ -7359,10 +7359,65 @@ export type SlotReserveResult =
   | 'insufficient-bankroll'
   | 'shared-funding-unavailable';
 
+/** What stands behind a player's stake on a machine: its bankroll, the chips
+ *  there once the stake is in, and how many of them a spin locks. Everyone
+ *  else's spin locks the biggest prize it could win. An owner at a machine
+ *  that plays with their own chips is paid out of the rack the prize goes
+ *  back into, so no prize of theirs can go unpaid and only the stake is
+ *  locked: they need no jackpot's worth of chips to try their own machine
+ *  (issue #343). */
+interface SlotBacking {
+  fundingKey: string;
+  sameAccount: boolean;
+  fundingBalance: number;
+  afterStake: number;
+  locks: number;
+  /** Chips the bankroll is overdrawn by (0: it isn't). */
+  overdraft: number;
+}
+
+function slotBacking(
+  machineId: string,
+  playerId: string | null,
+  bet: number,
+  config: SlotFundingConfig,
+  maximumPayout: number,
+): SlotBacking {
+  const fundingKey = slotFundingBalanceKey(machineId, config);
+  const sameAccount = playerId !== null && fundingKey === `bal:${playerId}`;
+  const fundingBalance = readAccount(ensureMap(), fundingKey);
+  const total = ledgerTotal(fundingKey.startsWith('bal:') ? fundingKey.slice(4) : fundingKey);
+  return {
+    fundingKey,
+    sameAccount,
+    fundingBalance,
+    afterStake: sameAccount ? fundingBalance : fundingBalance + bet,
+    locks: sameAccount ? bet : maximumPayout,
+    overdraft: total < 0n ? clampSafe(-total) : 0,
+  };
+}
+
+/** How many more chips a machine's bankroll needs before it covers this stake
+ *  (0: it does now), by the sum reserveSlotWager goes by. An owner playing
+ *  with their own chips needs no cover, only the stake itself. `playerId` null
+ *  asks for anyone else. */
+export function slotBankrollShortfall(
+  machineId: string,
+  playerId: string | null,
+  bet: number,
+  config: SlotFundingConfig,
+  maximumPayout: number,
+): number {
+  const { sameAccount, afterStake, locks, overdraft } =
+    slotBacking(machineId, playerId, bet, config, maximumPayout);
+  return sameAccount ? 0 : Math.max(0, locks - afterStake + overdraft);
+}
+
 /**
- * Debit the stake, add it to the selected bankroll, and lock the round's
- * maximum payout in a per-machine escrow. Shared bankrolls additionally require
- * the room-wide lease so reservations and settlements cannot lose CRDT updates.
+ * Debit the stake, add it to the selected bankroll, and lock what the round
+ * could pay out (slotBacking) in a per-machine escrow. Shared bankrolls
+ * additionally require the room-wide lease so reservations and settlements
+ * cannot lose CRDT updates.
  */
 export function reserveSlotWager(
   machineId: string,
@@ -7378,28 +7433,23 @@ export function reserveSlotWager(
     return 'insufficient-bankroll';
   }
   const map = ensureMap();
-  const playerKey = `bal:${playerId}`;
-  const fundingKey = slotFundingBalanceKey(machineId, config);
   const escrowKey = `slot-escrow:${machineId}`;
   const playerBalance = spendableChips(playerId);
   if (playerBalance < bet) return 'insufficient-player-funds';
   if (safeCount(map, escrowKey) > 0) return 'insufficient-bankroll';
+  const { fundingKey, sameAccount, fundingBalance, afterStake, locks, overdraft } =
+    slotBacking(machineId, playerId, bet, config, maximumPayout);
   // A bankroll in overdraft (two withdrawals of the same chips at once) takes
   // no spin until it is refilled, whatever the paytable.
-  const fundingAccount = fundingKey.startsWith('bal:') ? fundingKey.slice(4) : fundingKey;
-  if (ledgerTotal(fundingAccount) < 0n) return 'insufficient-bankroll';
-
-  const sameAccount = playerKey === fundingKey;
-  const fundingBalance = readAccount(map, fundingKey);
-  const afterStake = sameAccount ? fundingBalance : fundingBalance + bet;
-  if (!Number.isSafeInteger(afterStake) || afterStake < maximumPayout) {
+  if (overdraft > 0) return 'insufficient-bankroll';
+  if (!Number.isSafeInteger(afterStake) || afterStake < locks) {
     return 'insufficient-bankroll';
   }
 
   boundDoc!.transact(() => {
     if (!sameAccount) addChips(playerId, -bet);
-    writeAccount(map, fundingKey, fundingBalance, afterStake - maximumPayout);
-    map.set(escrowKey, maximumPayout);
+    writeAccount(map, fundingKey, fundingBalance, afterStake - locks);
+    map.set(escrowKey, locks);
   });
   return 'ok';
 }
@@ -7407,7 +7457,9 @@ export function reserveSlotWager(
 /**
  * Pay a settled result from escrow and return the unused reserve to the
  * selected bankroll. Returns false for shared funding or if peer-written state
- * exceeds the reserve.
+ * exceeds the reserve. An owner's prize at a machine that plays with their own
+ * chips stays in their rack, whatever its size: only the stake was locked
+ * (slotBacking), and it goes back.
  */
 export function settleSlotWager(
   machineId: string,
@@ -7424,14 +7476,13 @@ export function settleSlotWager(
   const escrowKey = `slot-escrow:${machineId}`;
   if (!map.has(escrowKey)) return false;
   const escrow = safeCount(map, escrowKey);
-  if (payout > escrow) return false;
   const fundingKey = slotFundingBalanceKey(machineId, config);
   const playerKey = `bal:${playerId}`;
+  const sameAccount = fundingKey === playerKey;
+  if (!sameAccount && payout > escrow) return false;
   const fundingBalance = readAccount(map, fundingKey);
   const playerBalance = readChips(playerId);
-  const returned = escrow - payout;
-  const sameAccount = fundingKey === playerKey;
-  const nextFunding = fundingBalance + returned + (sameAccount ? payout : 0);
+  const nextFunding = fundingBalance + escrow - (sameAccount ? 0 : payout);
   const nextPlayer = playerBalance + payout;
   if (!Number.isSafeInteger(nextFunding)
     || (!sameAccount && !Number.isSafeInteger(nextPlayer))) return false;

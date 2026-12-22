@@ -19,7 +19,7 @@
 
 import * as THREE from 'three';
 import { isExteriorOrbitView, setExteriorActive, setExteriorOrbitView } from './exteriorView';
-import { isDeviceFocusActive } from './deviceFocus';
+import { deviceFocusOwnsCamera, isDeviceFocusActive } from './deviceFocus';
 import { rotateIsoOffset } from './cameraRig';
 import { STAND_EYE_OFFSET } from './player';
 import { isFormFieldTarget } from './typingFocus';
@@ -47,6 +47,15 @@ function eyeOffset(): number {
 const ISO_BASE_L2 = new THREE.Vector3(22, 26, 22);
 const ISO_BASE_L3 = new THREE.Vector3(34, 38, 34);
 const ISO_BASE_L4 = new THREE.Vector3(48, 54, 48);
+
+/** 👁️ #328: a first-person view: where the eye is, which way it looks (the
+ *  mouse-look's angles) and how wide. */
+export interface FirstPersonView {
+  eye: THREE.Vector3;
+  yaw: number;
+  pitch: number;
+  fov: number;
+}
 
 export interface ZoomScaleDef {
   level: number;
@@ -130,6 +139,8 @@ const PLANET_VIEW_NAME = 'PLANET ORBIT VIEW';
 // 🪐 Mouse-Look / Free Look states for First Person Level 1
 let yaw = 0;   // Left-Right rotation (radians)
 let pitch = 0; // Up-Down rotation (radians)
+/** How far up or down the player can look, so the view cannot flip over. */
+const MAX_PITCH = Math.PI * 0.45;
 let initializedMouseLookOffset = false;
 let perspectiveCamera: THREE.PerspectiveCamera | null = null;
 /** 🔍 The free-look camera's field of view, before any wheel or pinch zoom. */
@@ -331,8 +342,7 @@ export class MultiScaleZoomView {
       pitch -= e.movementY * sensitivity;
 
       // Constrain vertical look so the player cannot flip upside down
-      const maxPitch = Math.PI * 0.45;
-      pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
+      pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
     });
 
     // #49 click model, unlock half: a click WHILE LOCKED frees the cursor for
@@ -455,18 +465,62 @@ export class MultiScaleZoomView {
 
   /**
    * 🚪🔒 Ease the first-person look toward `heading` over `dt` seconds, so a
-   * scripted walk through a tube turns the view round its bends. Does
-   * nothing outside first person.
+   * scripted walk through a tube turns the view round its bends. `ease` is
+   * the turn's time constant in seconds. Does nothing outside first person.
    */
-  public steerFirstPersonHeading(heading: number, dt: number): void {
+  public steerFirstPersonHeading(heading: number, dt: number, ease = 0.25): void {
     if (this.currentLevel !== 1 || !Number.isFinite(heading) || !(dt > 0)) return;
     const d = Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw));
-    yaw += d * (1 - Math.exp(-dt / 0.25));
+    yaw += d * (1 - Math.exp(-dt / ease));
   }
 
   /** 🚪🔒 The first-person look's heading; null outside first person. */
   public getFirstPersonHeading(): number | null {
     return this.currentLevel === 1 ? yaw : null;
+  }
+
+  /**
+   * 👁️ #328: lend first person's picture to a device focus (deviceFocus.ts):
+   * the view it eases in from, as the camera has it now. The level stays 1,
+   * so the room keeps its look from the inside; tick() leaves the camera
+   * alone until resumeFirstPerson. The pointer is freed for the device. Null
+   * outside first person.
+   */
+  public lendFirstPerson(): FirstPersonView | null {
+    if (this.currentLevel !== 1 || !perspectiveCamera) return null;
+    // Still flying in from the room view: the device takes it from there.
+    isTransitioningFirstPerson = false;
+    const player = (window as any).world?.getPlayer?.();
+    if (player?.mesh) player.mesh.visible = false;
+    turnKeysHeld.clear();
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    fpUnlockClickPendingAt = 0;
+    const ahead = perspectiveCamera.getWorldDirection(new THREE.Vector3());
+    return {
+      eye: perspectiveCamera.position.clone(),
+      yaw: Math.atan2(ahead.x, ahead.z),
+      pitch: Math.asin(Math.max(-1, Math.min(1, ahead.y))),
+      fov: perspectiveCamera.fov,
+    };
+  }
+
+  /** 👁️ #328: where first person will be when a device gives it back: the
+   *  player's eye as they stand or sit, and the zoom they had. Null outside
+   *  first person. */
+  public firstPersonRest(): { eye: THREE.Vector3; fov: number } | null {
+    if (this.currentLevel !== 1) return null;
+    const at = (window as any).world?.getPlayer?.()?.getPosition?.();
+    if (!at) return null;
+    return { eye: new THREE.Vector3(at.x, at.y + eyeOffset(), at.z), fov: firstPersonFov.targetFov() };
+  }
+
+  /** 👁️ #328: the device is done with the picture: first person again, looking
+   *  along `heading` and `tilt` (as it did before, when left out). */
+  public resumeFirstPerson(heading = yaw, tilt = pitch): void {
+    if (this.currentLevel !== 1) return;
+    yaw = heading;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, tilt));
+    this.updateViewContext();
   }
 
   /** Return from level 1 to the orthographic room view, then run `onReady`. */
@@ -996,7 +1050,7 @@ export class MultiScaleZoomView {
         }
       }
       this.updateViewContext();
-    } else if (this.currentLevel === 1) {
+    } else if (this.currentLevel === 1 && !deviceFocusOwnsCamera()) {
       // Force continuous rendering updates in first person so mouse look remains fluid
       this.updateViewContext();
     }
@@ -1007,8 +1061,11 @@ export class MultiScaleZoomView {
       if (blinkProgress >= 1.0) {
         isBlinking = false;
         blinkProgress = 0.0;
-      } else if (blinkProgress >= 0.5 && pendingZoomOutAction && cameraModeLocked()) {
-        pendingZoomOutAction = false; // 🚪🔒 sealed in the airlock: stay first person
+      } else if (blinkProgress >= 0.5 && pendingZoomOutAction && (cameraModeLocked() || isDeviceFocusActive())) {
+        // 🚪🔒 Sealed in the airlock, or arrived at a device since the key was
+        // pressed (#328): stay first person.
+        pendingZoomOutAction = false;
+        this.roomViewCallbacks.length = 0;
       } else if (blinkProgress >= 0.5 && pendingZoomOutAction) {
         // At mid-blink (eyes fully closed), execute the actual camera swap zoom out instantly!
         pendingZoomOutAction = false;

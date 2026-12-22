@@ -22,7 +22,9 @@ function fakeCanvas() {
 vi.stubGlobal('document', { createElement: fakeCanvas });
 vi.stubGlobal('window', { location: { search: '' } });
 const { buildItemGroup, FURNITURE_DEFS } = await import('./furniture');
-const { IA_LUNGE, IA_MAX_BALLS, IA_SEATS, IA_SWING_MAX, IA_TABLE_R, seatAngle } = await import('./games/alligators');
+const {
+  IA_BALL_R, IA_LOW_R, IA_LUNGE, IA_MAX_BALLS, IA_SEATS, IA_SURFACE_Y, IA_SWING_MAX, IA_TABLE_R, seatAngle, surfaceDip,
+} = await import('./games/alligators');
 type Handle = import('./devices').AlligatorsVisualHandle;
 
 function buildTable(): { group: THREE.Group; handle: Handle } {
@@ -91,6 +93,28 @@ describe('the alligators table as built', () => {
         && obj.position.x === 0.5 && obj.position.z === 0.5) shown += 1;
     });
     expect(shown).toBe(IA_MAX_BALLS);
+  });
+
+  it('sinks the felt into the funnel the balls roll in, and lays them on it', () => {
+    const { group, handle } = buildTable();
+    group.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster();
+    const meshes: THREE.Mesh[] = [];
+    group.traverse((obj) => { if (obj instanceof THREE.Mesh && obj.visible) meshes.push(obj); });
+    for (const r of [0, 0.2, IA_LOW_R, 0.7, 0.95]) {
+      // Between two heads, clear of their base housings.
+      const x = Math.cos(seatAngle(0) + Math.PI / IA_SEATS) * r;
+      const z = Math.sin(seatAngle(0) + Math.PI / IA_SEATS) * r;
+      const y = IA_SURFACE_Y - surfaceDip(r);
+      ray.set(new THREE.Vector3(x, 1.2, z), new THREE.Vector3(0, -1, 0));
+      expect(ray.intersectObjects(meshes, false)[0].point.y, `felt at ${r}`).toBeCloseTo(y, 2);
+      handle.setBall(0, x, z, true);
+      const ball = new THREE.Vector3();
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.visible && !meshes.includes(obj)) ball.copy(obj.position);
+      });
+      expect(ball.y - IA_BALL_R, `ball at ${r}`).toBeCloseTo(y, 6);
+    }
   });
 
   it('turns the felt the way the engine drags the balls', () => {

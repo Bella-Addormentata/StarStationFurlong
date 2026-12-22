@@ -16,11 +16,11 @@
  *     write (by the operator, the one page that runs the balls).
  *
  *  2. THE PHYSICS (stepBalls) and HEAD GEOMETRY — fixed-substep 2D circle sim
- *     in the table's LOCAL frame (x/z, centre at the origin). Balls roll on a
- *     gently domed round table, bounce off the rim, each other and the heads'
- *     base housings, and get dragged round when the table spins. Heads swing
- *     about a pivot on the rim, lunge forward along their swing, and block
- *     each other (resolveHeadPose).
+ *     in the table's LOCAL frame (x/z, centre at the origin). Balls roll down
+ *     a shallow funnel to a low ring round its raised middle, bounce off the
+ *     rim, each other and the heads' base housings, and get dragged round
+ *     when the table spins. Heads swing about a pivot on the rim, lunge
+ *     forward along their swing, and block each other (resolveHeadPose).
  *
  *  3. THE TICK CODEC — head and ball datagrams reuse the 13-byte MovementTick
  *     wire format as lane kind 3 (network/protocol.ts), with flags bit 5
@@ -36,7 +36,8 @@ import { TICK_KIND_ALLIGATORS, packTickKind } from '../network/protocol';
 // Footprint is 3×3 m; a round playfield of radius 1 m inside a rim, eight
 // head pivots on the rim, a bird on a counter display between each pair.
 
-/** Playing-surface height above the floor (m) — air hockey's height. */
+/** Playing-surface height above the floor at the rim (m) — air hockey's
+ *  height. Further in it lies surfaceDip lower. */
 export const IA_SURFACE_Y = 0.8;
 /** Playfield radius inside the rim (m). */
 export const IA_TABLE_R = 1.0;
@@ -76,13 +77,20 @@ const HEAD_NECK = 0.16;
 export const IA_BALL_MAX_SPEED = 3.0;
 /** Exponential speed-decay rate (s⁻¹) — balls roll, they don't float. */
 const FRICTION_RATE = 0.9;
-/** Outward acceleration per metre from the centre (s⁻²): the table is a
- *  shallow dome, so no ball can park at the dead centre, out of every reach. */
-const DOME_K = 0.45;
-/** A ball this still, this near the centre, is nudged off it (m, m/s). */
-const CENTRE_EPS = 1e-3;
-/** …to this offset (m), from which the dome carries it out in seconds. */
-const CENTRE_NUDGE = 0.01;
+/** The playing surface is a slight funnel, so no ball stays at the rim between
+ *  two base housings (#185). It ends in a low ring this far from the centre
+ *  (m), not at the centre itself, which no mouth reaches: a round could never
+ *  end there. A plain bite just reaches the ring, a lunge well past it. */
+export const IA_LOW_R = 0.45;
+/** Slope down to the low ring from the rim, and from the raised middle (rise
+ *  over run). */
+const SLOPE_FROM_RIM = 0.07;
+const SLOPE_FROM_MIDDLE = 0.05;
+/** The slope eases out over this far either side of the low ring (m). */
+const LOW_EASE = 0.1;
+/** Downhill acceleration on a slope of 1 (m/s²): well under gravity's, the
+ *  balls roll in slowly. */
+const ROLL_PULL = 2.9;
 /** Rim / base-housing bounce energy retention. */
 const WALL_RESTITUTION = 0.75;
 /** Ball-on-ball bounce. */
@@ -98,7 +106,9 @@ const MAX_SUBSTEPS = 45;
 export const IA_SPIN_EVERY_MS = 10000;
 /** How long one spin lasts (ms). */
 export const IA_SPIN_MS = 1500;
-/** Peak spin rate (rad/s); successive spins alternate direction. */
+/** Peak spin rate (rad/s). Every spin goes the same way: one that went back
+ *  the way the last one came would bring the balls back too, and those out of
+ *  a lone player's reach would stay out of it. */
 export const IA_SPIN_PEAK = 2.4;
 /** First egg is laid this long after the round starts (ms). */
 export const IA_LAY_START_MS = 1500;
@@ -618,26 +628,42 @@ export function eggSpawn(k: number, startedAt: number): BallSim {
 }
 
 /** Table spin rate (rad/s) `t` ms into the round: a brief sine-shaped spin
- *  every IA_SPIN_EVERY_MS (not at the start), alternating direction. */
+ *  every IA_SPIN_EVERY_MS (not at the start). */
 export function spinRate(t: number): number {
   if (t < IA_SPIN_EVERY_MS) return 0;
-  const k = Math.floor(t / IA_SPIN_EVERY_MS);
-  const u = (t - k * IA_SPIN_EVERY_MS) / IA_SPIN_MS;
-  if (u >= 1) return 0;
-  return (k % 2 === 1 ? 1 : -1) * IA_SPIN_PEAK * Math.sin(Math.PI * u);
+  const u = (t % IA_SPIN_EVERY_MS) / IA_SPIN_MS;
+  return u < 1 ? IA_SPIN_PEAK * Math.sin(Math.PI * u) : 0;
 }
 
 /** The table top's turn (rad) `t` ms into the round — the integral of
- *  spinRate. Alternate spins cancel, so it never winds up. */
+ *  spinRate. */
 export function spinAngle(t: number): number {
   if (t < IA_SPIN_EVERY_MS) return 0;
-  const k = Math.floor(t / IA_SPIN_EVERY_MS);
   const full = IA_SPIN_PEAK * (IA_SPIN_MS / 1000) * (2 / Math.PI);
-  // Completed spins 1..k-1 alternate +,−,+…: an odd count leaves one +full.
-  const done = (k - 1) % 2 === 1 ? full : 0;
-  const u = Math.min(1, (t - k * IA_SPIN_EVERY_MS) / IA_SPIN_MS);
-  const part = IA_SPIN_PEAK * (IA_SPIN_MS / 1000 / Math.PI) * (1 - Math.cos(Math.PI * u));
-  return done + (k % 2 === 1 ? 1 : -1) * part;
+  const done = Math.floor(t / IA_SPIN_EVERY_MS) - 1; // spins before this one
+  const u = Math.min(1, (t % IA_SPIN_EVERY_MS) / IA_SPIN_MS);
+  return full * (done + (1 - Math.cos(Math.PI * u)) / 2);
+}
+
+// ── The playing surface (shared with the furniture builder) ──────────────────
+
+/** Its slope `r` metres from the centre, rise per metre outward: downhill is
+ *  inward where it is positive. */
+export function surfaceSlope(r: number): number {
+  const u = Math.max(-1, Math.min(1, (r - IA_LOW_R) / LOW_EASE));
+  return u * (u > 0 ? SLOPE_FROM_RIM : SLOPE_FROM_MIDDLE);
+}
+
+/** Its height `r` metres from the centre, above the low ring (m). */
+function surfaceRise(r: number): number {
+  const d = Math.abs(r - IA_LOW_R);
+  return (r > IA_LOW_R ? SLOPE_FROM_RIM : SLOPE_FROM_MIDDLE)
+    * (d < LOW_EASE ? (d * d) / (2 * LOW_EASE) : d - LOW_EASE / 2);
+}
+
+/** How far below its edge at the rim it lies, `r` metres from the centre (m). */
+export function surfaceDip(r: number): number {
+  return surfaceRise(IA_TABLE_R) - surfaceRise(r);
 }
 
 // ── Physics (operator-only; LOCAL table frame) ───────────────────────────────
@@ -699,16 +725,12 @@ export function stepBalls(
     for (let k = 0; k < balls.length; k++) {
       if (!live[k]) continue;
       const b = balls[k];
-      // The dome's push is zero at the exact centre, out of every mouth's
-      // reach: a ball resting there would never leave and the round could
-      // not end. Nudge it off, always the same way, so every page agrees.
-      if (Math.abs(b.x) < CENTRE_EPS && Math.abs(b.z) < CENTRE_EPS
-        && Math.abs(b.vx) < CENTRE_EPS && Math.abs(b.vz) < CENTRE_EPS) {
-        b.x = CENTRE_NUDGE;
-      }
-      // Dome: outward push proportional to the distance from the centre.
-      let ax = DOME_K * b.x;
-      let az = DOME_K * b.z;
+      // Downhill to the low ring. From the exact centre every way is down:
+      // take +x, or a ball could rest there, out of every mouth's reach.
+      const from = Math.hypot(b.x, b.z);
+      const pull = -ROLL_PULL * surfaceSlope(from);
+      let ax = pull * (from > 0 ? b.x / from : 1);
+      let az = pull * (from > 0 ? b.z / from : 0);
       if (omega !== 0) {
         // Surface velocity ω × r — the felt drags the ball toward it.
         ax += SPIN_GRIP * (-omega * b.z - b.vx);

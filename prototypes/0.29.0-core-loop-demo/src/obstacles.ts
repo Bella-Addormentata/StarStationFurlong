@@ -35,6 +35,31 @@ export function playerFitsAt(x: number, z: number, boxes: readonly Box[] = OBSTA
   );
 }
 
+/** 🧍 Where a player heading for (x, z) is let stand: right there, or pushed
+ *  out of each box they would be in, the short way (player.ts). */
+export function resolveObstacles(x: number, z: number): { x: number; z: number } {
+  let rx = x,
+    rz = z;
+  for (const b of OBSTACLES) {
+    const ex0 = b.x0 - PLAYER_R,
+      ex1 = b.x1 + PLAYER_R;
+    const ez0 = b.z0 - PLAYER_R,
+      ez1 = b.z1 + PLAYER_R;
+    if (rx > ex0 && rx < ex1 && rz > ez0 && rz < ez1) {
+      const dL = rx - ex0,
+        dR = ex1 - rx,
+        dT = rz - ez0,
+        dB = ez1 - rz;
+      const m = Math.min(dL, dR, dT, dB);
+      if (m === dL) rx = ex0;
+      else if (m === dR) rx = ex1;
+      else if (m === dT) rz = ez0;
+      else rz = ez1;
+    }
+  }
+  return { x: rx, z: rz };
+}
+
 /** Re-derive OBSTACLES from the furniture registry, mutating in place. */
 export function rebuildObstacles(): void {
   OBSTACLES.length = 0;

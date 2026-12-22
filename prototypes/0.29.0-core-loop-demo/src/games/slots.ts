@@ -84,6 +84,8 @@ export const MAX_SLOT_MULTIPLIER = 1_000_000;
 export const MAX_SLOT_PAYOUT = MAX_SLOT_STAKE * MAX_SLOT_MULTIPLIER;
 export const SLOT_SPIN_MS = 1_600;
 export const SLOT_REQUEST_TTL_MS = 60_000;
+/** The stakes a machine's four bet buttons offer, lowest first. */
+export const SLOT_BETS = [1, 5, 25, 100] as const;
 
 /** Resolve an unbiased reel stop (0–21) to its symbol. */
 export function seedToSymbol(stop: number): SlotSymbol {
@@ -424,6 +426,16 @@ export function maxSlotPayout(
     maxMultiplier = Math.max(maxMultiplier, entry.multiplier);
   }
   return stake * maxMultiplier;
+}
+
+/** Chips a bankroll has to have behind a stake, the stake included, before a
+ *  spin starts: this table's biggest prize, and never less than the stake
+ *  itself, which a called-off spin hands back. */
+export function slotReserve(
+  stake: number,
+  paytable: readonly SlotPayEntry[] = DEFAULT_PAYTABLE,
+): number {
+  return Math.max(stake, maxSlotPayout(stake, paytable));
 }
 
 async function sha256Bytes(message: string): Promise<Uint8Array> {

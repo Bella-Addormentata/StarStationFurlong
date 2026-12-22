@@ -7,9 +7,10 @@
  *  - front      : the walkable stand-point at the front of the seat (outside
  *                 the inflated collision AABBs, so A* + collision can reach it).
  *                 Computed: the template's preferred front offset is used
- *                 exactly when its grid cell is walkable, otherwise the
- *                 nearest walkable cell around the footprint is substituted
- *                 (generalises the hand-tuned front-sofa side approaches).
+ *                 exactly when a walk can end there (walkCanEndAt), otherwise
+ *                 the nearest walkable cell around the footprint is
+ *                 substituted (generalises the hand-tuned front-sofa side
+ *                 approaches).
  *  - sit        : where the avatar's root rests while seated (inside the
  *                 furniture footprint — reached by a scripted slide that
  *                 bypasses collision)
@@ -23,7 +24,7 @@
  */
 
 import { FURNITURE, buildSeatList, hotTubBridgeLanding, isBridgeClick, islandHotTub } from './furniture';
-import { GRID_SIZE, walkable, worldToCol, worldToRow } from './pathfinding';
+import { walkCanEndAt } from './pathfinding';
 
 export interface Seat {
   id: string;
@@ -52,11 +53,7 @@ export const SEATS: Seat[] = [];
 /** Re-derive SEATS from the furniture registry + current walkable grid. */
 export function rebuildSeats(): void {
   SEATS.length = 0;
-  SEATS.push(...buildSeatList(FURNITURE, (x, z) => {
-    const row = worldToRow(z);
-    const col = worldToCol(x);
-    return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && walkable[row][col];
-  }));
+  SEATS.push(...buildSeatList(FURNITURE, walkCanEndAt));
 }
 
 rebuildSeats();
@@ -106,4 +103,36 @@ export function findSeatAt(x: number, z: number): Seat | null {
     if (seat.swim && inBox(seat)) return seat;
   }
   return null;
+}
+
+/** How far past its floor boxes a seat's own body reaches: a sofa's back, a
+ *  tub's rim, the rails of a bunk (metres). */
+const SEAT_REACH = 0.3;
+
+/**
+ * 👁️ #328: the spot to take on a piece that was clicked at `p`, a point on
+ * the piece itself (first person): the nearest, its height counted, so each
+ * berth of a bunk answers for itself. Null for a piece with none, and for a
+ * part of it that is not for sitting: a pool's deck round its loungers is
+ * floor. The water and the dive board are left to their own clicks, read off
+ * the floor and the tower.
+ */
+export function seatNearest(itemId: string, p: { x: number; y: number; z: number }): Seat | null {
+  let best: Seat | null = null;
+  let bestDist = Infinity;
+  let onSeats = false;
+  for (const seat of SEATS) {
+    if (seat.swim || seat.dive || !seat.id.startsWith(`${itemId}:`)) continue;
+    const b = seat.clickBox;
+    if (
+      p.x >= b.x0 - SEAT_REACH && p.x <= b.x1 + SEAT_REACH &&
+      p.z >= b.z0 - SEAT_REACH && p.z <= b.z1 + SEAT_REACH
+    ) onSeats = true;
+    const d = Math.hypot(seat.sit.x - p.x, seat.sitY - p.y, seat.sit.z - p.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = seat;
+    }
+  }
+  return onSeats ? best : null;
 }
