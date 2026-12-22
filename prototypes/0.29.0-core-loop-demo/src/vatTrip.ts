@@ -15,6 +15,10 @@
  * The rules and the words are here, pure; main.ts has the trip (backToMyVat).
  */
 
+/** How long a home may take to answer, from the press: setting up the line to
+ *  it has no limit of its own, and once it stands MY ROOMS waits 25 s. */
+export const VAT_LOOK_MS = 30_000;
+
 export interface VatTripFacts {
   /** The player's home by its name, '' while it has none; null: no home yet. */
   home: { name: string } | null;

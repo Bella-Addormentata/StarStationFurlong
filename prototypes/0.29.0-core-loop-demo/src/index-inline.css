@@ -786,6 +786,7 @@
       /* Home screen app-launcher grid */
       #phone-home-screen.active {
         padding: 18px 14px;
+        outline: none; /* it takes the focus for ↑/↓; its buttons show theirs */
       }
 
       #phone-app-grid {

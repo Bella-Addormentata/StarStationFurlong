@@ -342,10 +342,12 @@ describe('main.ts and index.html wire the FAIR ONLY switch', () => {
 
   it('drops an armed CONFIRM when the phone goes', () => {
     expect(body('function disarmFairOnly(): void {')).toContain('if (fairOnlyArmed === null) return;\n  fairOnlyArmed = null;\n  renderFairOnlyRow();');
-    const auto = main.indexOf('// Auto-enter driver:');
-    const away = main.slice(auto, main.indexOf('void enterRoomFromPass(seed);', auto));
+    const put = main.indexOf('const putPhoneAway = (): void => {');
+    const away = main.slice(put, main.indexOf('\n  };', put));
     expect(away.indexOf('disarmFairOnly();')).toBeGreaterThan(0);
     expect(away.indexOf('disarmFairOnly();')).toBeLessThan(away.indexOf('container?.classList.remove("active");'));
+    const auto = main.indexOf('// Auto-enter driver:');
+    expect(main.slice(auto, main.indexOf('void enterRoomFromPass(seed', auto))).toContain('putPhoneAway();');
     const toggle = main.indexOf('const togglePhone = (): void => {');
     expect(main.slice(toggle, main.indexOf('releasePhoneOpener();', toggle))).toContain('disarmFairOnly();');
   });
