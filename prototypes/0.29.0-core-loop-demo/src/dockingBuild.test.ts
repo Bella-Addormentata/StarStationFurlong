@@ -28,10 +28,11 @@ const game = vi.hoisted(() => {
 import * as THREE from 'three';
 import * as Y from 'yjs';
 import { DoorDockingPortSystem } from './docking';
+import { classifyDockPort } from './dockRules';
 import { setDoorRecords } from './doorLayout';
 import { defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
-import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
+import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
 import { standardSteps } from './moduleBuild';
 import { dropMint, keepMint } from './mintedModules';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild, tendModuleBuilds } from './moduleBuildDoc';
@@ -105,6 +106,19 @@ describe('START BUILDING at a door', () => {
     expect(said).toEqual([expect.stringMatching(why)]);
     expect(readRoomBuilds().builds.map((b) => b.record.name)).toEqual(['Casino']);
     expect([partsCount('flex'), forgotten]).toEqual([1, ['module-a']]);
+  });
+
+  it("keeps the door from a ship's DOCK that was waiting for its berth", async () => {
+    writeDoorPolicy('east', { passage: 'public', construction: 'owner', adapter: true });
+    writeDoorTombstone('east', seed('ship'), { farDoor: 'south', farWall: 'y+', undockedAt: 1000 });
+    const asked: string[] = [];
+    docking.onFarDockWrite(async (req) => {
+      asked.push(req.kind);
+      if (req.kind === 'dock') startModuleBuild({ roomId: 'module-b', name: 'Casino', doorId: 'east', pairing: { paired: true, connectedRoomAddress: seed('module-b') }, steps: standardSteps() });
+      return { ok: true, detail: 'written' };
+    });
+    expect((await docking.redockPortAnswer('east')).ok).toBe(false);
+    expect([classifyDockPort(readDoor('east')).kind, asked]).toEqual(['undocked', ['dock', 'undock']]);
   });
 
   it('has the parts back once it is called off', async () => {

@@ -3,9 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { dropMint, keepMint, keptMint } from './mintedModules';
 
 const store = new Map<string, string>();
+let full = false;
 (globalThis as { localStorage?: unknown }).localStorage = {
   getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => { store.set(k, v); },
+  setItem: (k: string, v: string) => {
+    if (full) throw new Error('QuotaExceededError');
+    store.set(k, v);
+  },
   removeItem: (k: string) => { store.delete(k); },
 };
 const KEY = 'ssf-minted-modules';
@@ -28,6 +32,18 @@ describe('a minted module', () => {
     expect(['module-a', 'module-b', 'module-c'].map((id) => keptMint(id) !== null)).toEqual([false, false, true]);
     store.set(KEY, 'not json');
     expect(keptMint('module-c')).toBeNull();
+  });
+
+  it('is remembered for the session when storage is full', () => {
+    keepMint('module-a', { templateId: 'empty' });
+    full = true;
+    keepMint('module-b', { templateId: 'casino' });
+    expect([keptMint('module-a'), keptMint('module-b')]).toEqual([{ templateId: 'empty' }, { templateId: 'casino' }]);
+    dropMint('module-a');
+    expect(keptMint('module-a')).toBeNull();
+    full = false;
+    keepMint('module-c', { templateId: 'empty' });
+    expect(store.get(KEY)).toBe(JSON.stringify([['module-b', { templateId: 'casino' }], ['module-c', { templateId: 'empty' }]]));
   });
 
   it('gives way when there are far too many, the oldest first', () => {

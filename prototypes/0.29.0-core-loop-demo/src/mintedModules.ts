@@ -51,20 +51,28 @@ function isMinted(v: unknown): v is MintedModule {
     && (m.parts === undefined || Array.isArray(m.parts));
 }
 
+/** What storage would not take (it is full, or off), for this session. */
+let unsaved: Map<string, MintedModule> | null = null;
+
 function load(): Map<string, MintedModule> {
+  if (unsaved) return unsaved;
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
     if (!Array.isArray(raw)) return new Map();
     return new Map(raw.filter((e): e is [string, MintedModule] => Array.isArray(e) && typeof e[0] === 'string' && isMinted(e[1])));
   } catch {
-    return new Map(); // privacy mode or a corrupt entry: this session's own memory is all there is
+    return new Map(); // privacy mode or a corrupt entry
   }
 }
 
 function save(mints: Map<string, MintedModule>): void {
+  const kept = [...mints].slice(-MAX_KEPT);
   try {
-    localStorage.setItem(KEY, JSON.stringify([...mints].slice(-MAX_KEPT)));
-  } catch { /* session-only */ }
+    localStorage.setItem(KEY, JSON.stringify(kept));
+    unsaved = null;
+  } catch {
+    unsaved = new Map(kept);
+  }
 }
 
 export function keepMint(roomId: string, minted: MintedModule): void {
