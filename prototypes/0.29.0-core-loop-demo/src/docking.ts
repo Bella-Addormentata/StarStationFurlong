@@ -2799,11 +2799,27 @@ export class DoorDockingPortSystem {
     return null;
   }
 
+  /** Why no module can be built at this door over this connection, or null.
+   *  `port`: the connection is a dock, for a door that wears a port. */
+  private buildRefusal(doorId: string, port: boolean, pairing: Parameters<DoorDockingPortSystem["buildClash"]>[0]["pairing"]): string | null {
+    if (!this.doorObjects.has(doorId)) return "Can't build here — this door is gone.";
+    const flight = pairingAllowedByFlight(readResolvedFlight());
+    if (!flight.ok) return `This module is ${flight.status.toUpperCase()} — nothing can be built on it until the flight is over.`;
+    if (!this.canConstruct(doorId)) return "No construction rights on this port — ask the owner (REQUEST BUILD RIGHTS below).";
+    if (readDoor(doorId)?.paired) return "This door already has a vestibule — UNDOCK it before building here.";
+    if (doorIsBuilding(doorId)) return DOOR_BUILDING;
+    if (this.doorHasPort(doorId) !== port) return `Can't build here — this door's docking port was ${port ? "taken off" : "fitted"} just now.`;
+    if (this.routePortLocked(doorId)) return `Can't build here — ${ROUTE_PORT_REFUSAL}.`;
+    const clash = this.buildClash({ roomId: "", doorId, pairing });
+    return clash && `Can't build here — the module would overlap ${clash}. Re-route the connector chain to a clear berth.`;
+  }
+
   /**
    * 🏗️ START BUILDING: mint the new module, and have the room's robots build
    * it at this door. The chain staged here goes with it (at a dock port, the
-   * other half of the adapter), and INITIATE's gates are checked first. What
-   * it can't start with goes back to the stock.
+   * other half of the adapter), and INITIATE's gates are checked first, and
+   * again once the node has minted it: the door can be joined, moved or gone
+   * by then. What it can't start with goes back to the stock.
    */
   private async startBuild(doorId: string, templateId: string): Promise<void> {
     const state = this.doorState.get(doorId);
@@ -2813,16 +2829,8 @@ export class DoorDockingPortSystem {
     const place = { ...this.choiceFor(doorId) };
     const far = { farDoor: `d:${crypto.randomUUID().slice(0, 8)}`, farWall: place.wall, farLateral: place.lateral };
     const segments = port ? dockChain() : state.segments;
-    const flight = pairingAllowedByFlight(readResolvedFlight());
-    const clash = this.buildClash({ roomId: "", doorId, pairing: { segments, ...far } });
     const refusal = !this.provisionModuleCallback ? "Module provisioning is not available (no local node wiring)."
-      : !flight.ok ? `This module is ${flight.status.toUpperCase()} — nothing can be built on it until the flight is over.`
-        : !this.canConstruct(doorId) ? "No construction rights on this port — ask the owner (REQUEST BUILD RIGHTS below)."
-          : readDoor(doorId)?.paired ? "This door already has a vestibule — UNDOCK it before building here."
-            : doorIsBuilding(doorId) ? DOOR_BUILDING
-              : this.routePortLocked(doorId) ? `Can't build here — ${ROUTE_PORT_REFUSAL}.`
-                : initiateChainRefusal(port, state.segments)
-                  ?? (clash ? `Can't build here — the module would overlap ${clash}. Re-route the connector chain to a clear berth.` : null);
+      : this.buildRefusal(doorId, port, { segments, ...far }) ?? initiateChainRefusal(port, state.segments);
     if (refusal) {
       alert(refusal);
       return;
@@ -2848,7 +2856,7 @@ export class DoorDockingPortSystem {
     const minted = seed ? roomIdFromSeed(seed) : "";
     const failed = !seed || !minted ? "Could not mint a module seed — is the local node running?"
       : this.roomNow() !== roomId ? "You left the room before its module could be started."
-        : startModuleBuild({
+        : this.buildRefusal(doorId, port, { segments, ...far }) ?? startModuleBuild({
           roomId: minted,
           name: ROOM_TEMPLATES.find((t) => t.id === templateId)?.name ?? "New module",
           doorId,
