@@ -40,6 +40,7 @@ import {
   writeDoorRecordTo,
   type DoorRecord,
 } from './doorsDoc';
+import { putTankIn } from './exteriorDoc';
 import { MAX_DOOR_ADDRESS_LEN, MAX_FERRY_DOOR_KEYS, MAX_FURNITURE_SCANNED, tankCapacityIn } from './ferryDoc';
 import {
   GATE_CAST_OFF_DEFER_MS,
@@ -69,6 +70,7 @@ import {
   type GateView,
 } from './gateKeeper';
 import type { GateAccess } from './doorPolicy';
+import { noMaterials } from './moduleBuild';
 import { ROOM_SESSION_OPEN_MS } from './roomSession';
 import { GUARD_BAND_MS, legWindowAfter, pauseCheckpoint, skipCheckpoint, startCheckpoint } from './pilotRoute';
 import { CAST_OFF_LATE_MS, KEEPER_RETRY_MS, keeperStep, type KeeperPassDeps, type KeeperStep } from './routeKeeper';
@@ -569,6 +571,11 @@ describe("the ferry's own view, and what the gate does with its keeper's step", 
     furniture.set('bent', { kind: 'fuel-tank', x: 0, z: 2, rot: 5, movable: true });
     furniture.set('odd', { kind: 'fuel-tank', x: 'far', z: 2, rot: 0, movable: true });
     expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY);
+    // 🛢️ And those round its hull, by their size; again not a bent one.
+    const outside = { across: 3, long: 12, along: 0, took: noMaterials(), job: 'ferry@1' };
+    putTankIn(doc, { ...outside, side: 'ridge' });
+    putTankIn(doc, { ...outside, side: 'floor', across: 100 });
+    expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400);
   });
 
   // Copilot (PR 204): that map is any peer's to write, and each session

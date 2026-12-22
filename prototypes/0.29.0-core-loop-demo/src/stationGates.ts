@@ -18,7 +18,7 @@ import { dockPortsIn, gateAccessIn, writeGateAccessIn, type GateAccess } from '.
 import { readDoorFrom } from './doorsDoc';
 import type { GateRoom } from './gateLink';
 import { byGate, gateKey, gateLabel, gateRooms, listedGates, roomOf, type StationGates } from './helmDocking';
-import type { BuildKind, ModuleBuildRecord } from './moduleBuild';
+import type { HoldingBuild } from './moduleBuild';
 import { doorsHeldIn } from './moduleBuildDoc';
 
 /** A module on a gate's other side. */
@@ -48,7 +48,7 @@ export interface StationGateRow {
   /** 🏗️ The module that robots build there, or take apart, or whose end cap
    *  with the gate in it they took off. The gate is closed to every ship
    *  meanwhile, whatever it is set to. */
-  building?: Pick<ModuleBuildRecord, 'kind' | 'name'>;
+  building?: Pick<HoldingBuild, 'kind' | 'name'>;
   access: GateAccess;
   /** With `reserved`: the one ship that may dock here. */
   reservedFor?: GatePartner;
@@ -251,7 +251,7 @@ const ACCESS_WORDS: Record<GateAccess, string> = {
 };
 
 /** What the robots are at there. */
-const WORK_WORDS: Record<BuildKind, { now: (module: string) => string; line: string }> = {
+const WORK_WORDS: Record<HoldingBuild['kind'], { now: (module: string) => string; line: string }> = {
   new: { now: (m) => `${m} is being built here`, line: 'MODULE BEING BUILT' },
   apart: { now: (m) => `${m} is being taken apart here`, line: 'MODULE COMING APART' },
   longer: { now: () => 'Its end cap is off', line: 'END CAP OFF' },

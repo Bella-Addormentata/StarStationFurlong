@@ -63,7 +63,7 @@ const figures = (over: Partial<GoggleHudData> = {}): GoggleHudData => ({
   periodS: 7020,
   fuel: 140,
   capacity: 300,
-  tanks: 3,
+  tanks: [100, 100, 100],
   engines: 2,
   trim: { dRadiusKm: 1.25, dPhaseDeg: -0.4 },
   burn: 'RAISE',
@@ -89,11 +89,13 @@ const track = (over: Partial<FlightTrack> = {}): FlightTrack => ({
 
 describe('the flight displays', () => {
   it('fills the tanks in order', () => {
-    expect(tankShares(150, 3, 100)).toEqual([1, 0.5, 0]);
-    expect(tankShares(400, 3, 100)).toEqual([1, 1, 1]);
-    expect(tankShares(-5, 2, 100)).toEqual([0, 0]);
-    expect(tankShares(Number.NaN, 2, 100)).toEqual([0, 0]);
-    expect(tankShares(50, 0, 100)).toEqual([]);
+    expect(tankShares(150, [100, 100, 100])).toEqual([1, 0.5, 0]);
+    expect(tankShares(400, [100, 100, 100])).toEqual([1, 1, 1]);
+    expect(tankShares(-5, [100, 100])).toEqual([0, 0]);
+    expect(tankShares(Number.NaN, [100, 100])).toEqual([0, 0]);
+    expect(tankShares(50, [])).toEqual([]);
+    // 🛢️ One round the hull takes as much as it holds.
+    expect(tankShares(1300, [100, 2400, 2400])).toEqual([1, 0.5, 0]);
   });
 
   it("the radar's range holds the three nearest, with a little room", () => {
@@ -142,7 +144,7 @@ describe('the flight displays', () => {
 
   it('paints inside the picture, with figures, with none, and with no tanks', () => {
     const now = Date.UTC(2026, 11, 21, 2, 0, 0);
-    for (const d of [figures(), figures({ fuel: 5, burn: null, free: null, flight: null, plan: null, note: null, trim: null }), figures({ tanks: 9, fuel: 450, capacity: 900 }), figures({ tanks: 0, fuel: 0, capacity: 0 }), null]) {
+    for (const d of [figures(), figures({ fuel: 5, burn: null, free: null, flight: null, plan: null, note: null, trim: null }), figures({ tanks: Array(9).fill(100), fuel: 450, capacity: 900 }), figures({ tanks: Array(8).fill(24_000), fuel: 190_000, capacity: 192_000 }), figures({ tanks: [], fuel: 0, capacity: 0 }), null]) {
       for (const t of [now, now + 500]) {
         const fuel = recorder();
         paintFuelDisplay(fuel.surface, RECT, d, t);

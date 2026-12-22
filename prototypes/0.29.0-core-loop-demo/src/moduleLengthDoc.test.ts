@@ -14,6 +14,7 @@ import {
 } from './floorPlanDoc';
 import { bindFurnitureDoc, placedFurnitureIn, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
+import type { HullTank } from './hullTank';
 import { addMaterialsTo, eachKind, noMaterials, type LengthBuild } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild } from './moduleBuildDoc';
 import { atItsLongest, changedModule, endLengthJob, endName, lengthBlocker, likelyEnd, startLengthJob, stillThatSize } from './moduleLengthDoc';
@@ -355,6 +356,20 @@ describe('what refuses it from outside', () => {
     harvestIntoAtlas({ roomId: 'b', name: 'B', dims: DEFAULT_DIMS, doors: [joined('north', 'y-', 'a', 'y+'), joined('west', 'x-', 'pool', 'x+')] });
     harvestIntoAtlas({ roomId: 'pool', name: 'POOL', dims: DEFAULT_DIMS, doors: [joined('east', 'x+', 'b', 'x-')] });
     expect(lengthBlocker('hub', 'y+', LONG)).toBe('it would grow into POOL');
+    expect(lengthBlocker('hub', 'y-', LONG)).toBeNull();
+  });
+
+  it('a fuel tank on the module beside it', () => {
+    harvestIntoAtlas({
+      roomId: 'hub', name: 'HUB',
+      doors: [{ doorId: 'east', targetSeed: seed('garden'), transient: false, segments: [], wall: 'x+', lateral: 0, farWall: 'x-', farLateral: -12 }],
+    });
+    const garden = (tanks: HullTank[]) => harvestIntoAtlas({ roomId: 'garden', name: 'GARDEN', dims: { cols: 2, rows: 5 }, doors: [], tanks });
+    garden([]);
+    expect(lengthBlocker('hub', 'y+', LONG)).toBeNull();
+    // Along the side it has towards the hub, past where that ends now.
+    garden([{ side: 'wall-neg', across: 4.5, long: 12, along: 3 }]);
+    expect(lengthBlocker('hub', 'y+', LONG)).toBe('it would grow into a fuel tank on GARDEN');
     expect(lengthBlocker('hub', 'y-', LONG)).toBeNull();
   });
 

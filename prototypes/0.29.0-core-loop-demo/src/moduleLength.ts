@@ -23,6 +23,7 @@ import {
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
 import { ROT_WALL, isExteriorItem } from './hull';
+import { tankCount, tankInRun, type HullTank } from './hullTank';
 import { endWallsOf, lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
@@ -37,6 +38,8 @@ export interface RoomLayout {
   furniture: ReadonlyMap<string, FurnitureRecord>;
   doors: ReadonlyMap<string, DoorLayoutRecord>;
   windows: ReadonlyMap<string, WindowLayoutRecord>;
+  /** The fuel tanks outside, those being put there too. */
+  tanks: readonly HullTank[];
   cupolas: readonly CupolaWall[];
   /** The robots' routines, by charging dock: a script walks to places. */
   robots: ReadonlyMap<string, RobotConfig>;
@@ -111,6 +114,7 @@ export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): Chang
       // A door on an end wall goes with its wall, and stays where it is on it.
       doors: mapped(room.doors, (d) => movedDoor(d, shift)),
       windows: mapped(room.windows, (w) => movedWindow(w, shift)),
+      tanks: room.tanks.map((t) => movedWindow(t, shift)),
       robots: mapped(room.robots, (r) => (!r.script ? r : {
         ...r, script: movedScript(r.script, shift).map((step) => (step.kind === 'goto' ? { ...step, ...onFloor(step) } : step)),
       })),
@@ -143,11 +147,18 @@ export function inTheWay(room: RoomLayout, end: DoorWall, to: RoomDims, doorName
   if (water) return `${water[0]} is cut to the size of this room: take it out first`;
   const { room: next, withCap } = withLength(room, end, to);
   if (lengthOf(to) < lengthOf(room.dims)) {
+    const run = straightRun(next);
+    const tanks = next.tanks.filter((t) => !tankInRun(t, run)).length;
+    if (tanks > 0) return `${tanks === 1 ? 'a fuel tank' : tankCount(tanks)} outside ${tanks === 1 ? 'reaches' : 'reach'} into the part that would go: take ${tanks === 1 ? 'it' : 'them'} off first`;
     const gone = inPartThatGoes(room, next, withCap, end, doorName);
     if (gone.length > 0) return `${listed(gone)} ${gone.length === 1 ? 'is' : 'are'} in the part that would go: move ${gone.length === 1 ? 'it' : 'them'} first`;
   }
   return atNewPlace(room, next, withCap, end, doorName);
 }
+
+/** The stretch of a module with straight sides, which its cupolas leave it. */
+const straightRun = ({ dims, cupolas }: Pick<RoomLayout, 'dims' | 'cupolas'>): [number, number] =>
+  cupolaStripRun(cupolaPlans(moduleHalves(dims), cupolas), (lengthOf(dims) * TILE_SIZE) / 2);
 
 /** What stays, and would stand past the new end or in its cupola's glass. */
 function inPartThatGoes(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<string>, end: DoorWall, doorName: (id: string) => string): string[] {
@@ -165,7 +176,7 @@ function inPartThatGoes(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet
   }).map(([id]) => id);
   const doors = [...next.doors].filter(([, { wall, lateral }]) => wall[0] !== end[0]
     && (Math.abs(lateral) > doorLateralLimitForWall(wall, half) + 1e-6 || (!!glass && !doorClearOfCupola(glass, wall, lateral)))).map(([id]) => doorName(id));
-  const run = cupolaStripRun(all, last);
+  const run = straightRun(next);
   const windows = [...next.windows.values()].filter((w) => !windowInRun(w, run)).length;
   return [...doors, ...(windows > 0 ? [windows === 1 ? 'a window' : `${windows} windows`] : []), ...pieces];
 }

@@ -36,6 +36,11 @@ export interface Foot {
   up: THREE.Vector3;
 }
 
+/** How far off the hull an arm stands and welds on the module the room itself
+ *  is in. Its foot and its torch reach a little deeper (moduleBuildView.ts), and
+ *  must not come through the room's walls, which are in the hull's plane. */
+export const OFF_WALL = 0.15;
+
 export interface BuildPart extends Piece {
   /** The step it goes up in, from 0, and in which part of that (all of it if
    *  it doesn't say). */
@@ -211,7 +216,7 @@ export const SEAM_WORK = 0.7;
 export function ringPieces(b: Barrel, sign: 1 | -1, doors: readonly HullDoor[]): BuildPart[] {
   const [old, end] = sign > 0 ? [b.from, b.to] : [b.to, b.from];
   /** An arm stands on the hull this far short of the seam, one to a side. */
-  const footing = (seam: number): Foot[] => SIDES_UP.map((side) => ({ at: onSide(b, side, 0, seam - sign * 1.4), up: OUT[side].clone() }));
+  const footing = (seam: number): Foot[] => SIDES_UP.map((side) => ({ at: onSide(b, side, 0, seam - sign * 1.4, OFF_WALL), up: OUT[side].clone() }));
   const seam = (step: number, z: number, during: readonly [number, number]): BuildPart[] => SIDES_UP.map((side, i) => ({
     shape: 'seam', place: new THREE.Matrix4(), from: OUT[side].clone(), seam: true, look: 0, step, during,
     welds: [corner(b, side, 0, z), corner(b, (side + 1) % 8, 0, z)], feet: [footing(z)[i]],

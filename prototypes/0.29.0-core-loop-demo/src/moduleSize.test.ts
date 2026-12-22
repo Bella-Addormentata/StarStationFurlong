@@ -1,13 +1,16 @@
 /**
  * 📐 A module's size: what can be picked and changed, and what each size
- * takes to build, to take apart, or to make longer or shorter.
+ * takes to build, to take apart, or to make longer or shorter; and what the
+ * fuel tanks on its outside take.
  */
 import { describe, expect, it } from 'vitest';
 import { cupolaEndWalls } from './cupola';
 import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
-import { addMaterialsTo, billOf, eachKind, isBuildSteps, noMaterials, totalHours } from './moduleBuild';
+import { TANK_ACROSS } from './hullTank';
+import { addMaterialsTo, billOf, eachKind, isBuildSteps, materialList, noMaterials, totalHours } from './moduleBuild';
 import {
-  acrossOf, apartSteps, buildSteps, endWallsOf, lengthOf, lengthSteps, lengthened, moduleBill, newModuleDims, ringsBill, sizeText,
+  acrossOf, apartBill, apartSteps, buildSteps, dealtOut, endWallsOf, lengthOf, lengthSteps, lengthened, moduleBill, newModuleDims, ringsBill, sizeText,
+  tankSteps, tanksBill, tanksOffSteps,
 } from './moduleSize';
 
 /** Every size a new module can have. */
@@ -111,5 +114,56 @@ describe('what a size takes', () => {
     const [short, long] = [{ cols: 2, rows: 2 }, { cols: 2, rows: 5 }];
     expect(ringsBill(long, short)).toEqual(billOf(lengthSteps(short, long)));
     expect(eachKind((k) => moduleBill(long)[k] - moduleBill(short)[k])).toEqual(ringsBill(short, long));
+  });
+});
+
+describe('what fuel tanks take', () => {
+  const EVERY = TANK_ACROSS.flatMap((across) => [6, 8, 12, 18, 30].map((long) => ({ across, long })));
+
+  it('builds one in four steps, each with materials of its own', () => {
+    const steps = tankSteps([{ across: 3, long: 12 }]);
+    expect(steps.map(({ needs }) => materialList(needs))).toEqual(['4 steel beams', '7 hull plates', '2 insulation blankets', '2 copper pipes']);
+    expect(totalHours(steps)).toBeCloseTo(7.5);
+    for (const size of EVERY) expect(isBuildSteps(tankSteps([size])), JSON.stringify(size)).toBe(true);
+  });
+
+  it('takes more the bigger it is, whichever way it grows, and never as much as a module', () => {
+    const work = (across: number, long: number) => totalHours(tankSteps([{ across, long }]));
+    for (const { across, long } of EVERY) {
+      if (long < 30) expect(work(across, long + 2)).toBeGreaterThanOrEqual(work(across, long));
+      const next = TANK_ACROSS[TANK_ACROSS.indexOf(across) + 1];
+      if (next) expect(work(next, long)).toBeGreaterThan(work(across, long));
+      expect(work(across, long)).toBeLessThan(hours({ cols: 2, rows: Math.max(2, Math.ceil(long / 6)) }));
+    }
+  });
+
+  it('adds up over several, and takes them off in half the time for nothing', () => {
+    const sizes = [{ across: 3, long: 12 }, { across: 3, long: 12 }, { across: 6, long: 8 }];
+    expect(tanksBill(sizes)).toEqual(sizes.map((s) => tanksBill([s])).reduce(addMaterialsTo));
+    expect(billOf(tankSteps(sizes))).toEqual(tanksBill(sizes));
+    const off = tanksOffSteps(sizes);
+    expect(isBuildSteps(off)).toBe(true);
+    expect(totalHours(off)).toBeCloseTo(totalHours(tankSteps(sizes)) / 2);
+    expect(billOf(off)).toEqual(noMaterials());
+    expect(tanksBill([])).toEqual(noMaterials());
+  });
+
+  it('comes back with the module they are on, for the work of taking them off', () => {
+    const sizes = [{ across: 3, long: 12 }, { across: 6, long: 12 }];
+    const [plain, fuelled] = [apartSteps(DEFAULT_DIMS), apartSteps(DEFAULT_DIMS, sizes)];
+    expect(isBuildSteps(fuelled)).toBe(true);
+    expect(fuelled.slice(1)).toEqual(plain.slice(1));
+    expect(totalHours(fuelled) - totalHours(plain)).toBeCloseTo(totalHours(tanksOffSteps(sizes)));
+    expect(apartBill(DEFAULT_DIMS, sizes)).toEqual(addMaterialsTo(moduleBill(), tanksBill(sizes)));
+    expect(apartBill(DEFAULT_DIMS)).toEqual(moduleBill());
+    // As many of them, and as fat, as the largest module there is can have.
+    expect(isBuildSteps(apartSteps({ cols: 5, rows: 5 }, Array(8).fill({ across: 6, long: 30 })))).toBe(true);
+  });
+
+  it('deals out what a job took among its tanks, to the last plate', () => {
+    const all = { beam: 13, plate: 7, insulation: 3, copper: 0 };
+    const shares = dealtOut(all, 4);
+    expect(shares.reduce(addMaterialsTo)).toEqual(all);
+    expect(shares.map((s) => s.beam)).toEqual([4, 3, 3, 3]);
   });
 });

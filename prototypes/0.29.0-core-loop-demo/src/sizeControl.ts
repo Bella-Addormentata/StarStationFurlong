@@ -1,12 +1,13 @@
 /**
- * 📐 One of a module's sizes on a door's panel, ◀ 12 m ▶: the diameter and
- * the length of a new module, and the length of the room's own.
+ * 📐 A size on a door's panel, ◀ 12 m ▶: the diameter and the length of a new
+ * module, the length of the room's own, and how thick and how long the fuel
+ * tanks on its outside are to be.
  */
 
 import { ROOM_TILE_MAX, TILE_SIZE } from './floorPlanDoc';
 
-/** `own`: this module's length. */
-export type SizeWay = 'across' | 'long' | 'own';
+/** `own`: this module's length. `thick`, `tank`: a fuel tank's two sizes. */
+export type SizeWay = 'across' | 'long' | 'own' | 'thick' | 'tank';
 
 export function sizeControl(way: SizeWay, label: string, title: string): string {
   const button = (end: 'less' | 'more', sign: string) =>
@@ -17,11 +18,16 @@ export function sizeControl(way: SizeWay, label: string, title: string): string 
           ${button('more', '▶')}`;
 }
 
-/** Show a size, and which way it can still go. */
+/** Show a module's size, and which way it can still go. */
 export function paintSize(way: SizeWay, tiles: number, least: number, most = ROOM_TILE_MAX): void {
+  paintMetres(way, tiles * TILE_SIZE, least * TILE_SIZE, most * TILE_SIZE);
+}
+
+/** The same for a size in metres. */
+export function paintMetres(way: SizeWay, metres: number, least: number, most: number): void {
   const text = document.getElementById(`docking-size-${way}`);
-  if (text) text.textContent = `${tiles * TILE_SIZE} m`;
-  for (const [end, off] of [['less', tiles <= least], ['more', tiles >= most]] as const) {
+  if (text) text.textContent = `${metres} m`;
+  for (const [end, off] of [['less', metres <= least], ['more', metres >= most]] as const) {
     const b = document.getElementById(`docking-size-${way}-${end}`) as HTMLButtonElement | null;
     if (!b) continue;
     b.disabled = off;
@@ -29,7 +35,7 @@ export function paintSize(way: SizeWay, tiles: number, least: number, most = ROO
   }
 }
 
-/** Hear of a press: one tile less, or one more. */
+/** Hear of a press: one step less, or one more. */
 export function onSizePress(way: SizeWay, press: (by: 1 | -1) => void): void {
   for (const [end, by] of [['less', -1], ['more', 1]] as const) {
     document.getElementById(`docking-size-${way}-${end}`)?.addEventListener('click', () => press(by));

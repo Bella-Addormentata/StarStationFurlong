@@ -20,8 +20,11 @@ import { roomCupolas, roomHalfExtents } from './floorPlanDoc';
 import { buildItemGroup, type Box, type FurnitureItem } from './furniture';
 import { exteriorItemBoxes } from './hull';
 import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } from './hullSection';
-import { doorsBuilding } from './moduleBuildDoc';
-import { buildSteel, mergedPieces } from './moduleBuildView';
+import type { HullTank } from './hullTank';
+import { tanksStanding } from './hullTankJob';
+import { onBarrel, tankBox, tankPieces } from './hullTankParts';
+import { doorsBuilding, tankBuilds, tanksInHand } from './moduleBuildDoc';
+import { barrelIn, buildSteel, mergedPieces } from './moduleBuildView';
 import { OUT, barrelOf, bulkhead, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
 import { clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell } from './octagonHull';
 import { MAX_ENTRIES, joinedDoorsOf, readAtlas, type AtlasPose } from './stationAtlas';
@@ -37,6 +40,11 @@ export interface PlatedModule {
   windows?: HullWindows;
   /** The floor plans of what is mounted on its walls (hull.ts). */
   mounted?: readonly Box[];
+  /** The fuel tanks on its outside… */
+  tanks?: readonly HullTank[];
+  /** …and those its robots have in hand: World draws them, and the hull only
+   *  leaves them their room. */
+  inHand?: readonly HullTank[];
   /** ↔️ One of its end caps is off: only that cap is drawn, or all the rest,
    *  `less` metres of the barrel by that end taken out as well, and shut. */
   off?: { end: DoorWall } & ({ cap: true } | { cap: false; less: number });
@@ -56,6 +64,8 @@ export function ownModule(): PlatedModule {
     }),
     windows: collectWindowOpenings(),
     mounted: exteriorItemBoxes().map(({ box }) => box),
+    tanks: tanksStanding(),
+    inHand: tankBuilds().flatMap(({ record }) => tanksInHand(record)),
   };
 }
 
@@ -75,6 +85,26 @@ export function mountedGroup(item: FurnitureItem): THREE.Group {
   return group;
 }
 
+/** 🛢️ One of a module's fuel tanks by itself, where it lies: the room it is on
+ *  draws no hull (world.ts). */
+export function tankAlone(half: { halfX: number; halfZ: number }, cupolas: readonly CupolaWall[], tank: HullTank): { group: THREE.Group; dispose(): void } {
+  const { barrel, turned } = barrelIn(half, cupolas);
+  const mesh = new THREE.Mesh(mergedPieces(tankPieces(barrel, onBarrel(turned ? 'z' : 'x', tank))).steel, buildSteel());
+  mesh.raycast = () => {};
+  const group = new THREE.Group();
+  group.name = 'hullTank';
+  if (turned) group.rotation.y = Math.PI / 2;
+  group.add(mesh);
+  return {
+    group,
+    dispose: () => {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      group.removeFromParent();
+    },
+  };
+}
+
 /** Painted steel, what shines on it, and a cupola's clear panes. */
 interface Drawing {
   steel: THREE.BufferGeometry;
@@ -82,7 +112,7 @@ interface Drawing {
   panes: THREE.BufferGeometry | null;
 }
 
-function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], off }: PlatedModule): Drawing {
+function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], tanks = [], inHand = [], off }: PlatedModule): Drawing {
   const profile = computeOctagonProfile({ halfX, halfZ });
   const turned = profile.narrowAxis === 'z';
   const toBarrel = new THREE.Matrix4().makeRotationY(turned ? -Math.PI / 2 : 0);
@@ -112,15 +142,20 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], off }:
   const panes = cupolaPanes(plans).map(({ frame, glass }) => ({ frame: frame.applyMatrix4(toBarrel), glass: glass?.applyMatrix4(toBarrel) }));
   const clear = panes.flatMap(({ glass }) => glass ?? []);
   const barrel = barrelOf(profile.narrowHalf, profile.longHalf, walled);
-  const { steel, glass } = mergedPieces([...(off && !off.cap ? bulkhead(barrel, open) : []), ...finishedPieces({
+  const lying = (of: readonly HullTank[]) => of.map((tank) => onBarrel(profile.narrowAxis, tank));
+  const fuel = lying(tanks);
+  const { steel, glass } = mergedPieces([...(off && !off.cap ? bulkhead(barrel, open) : []), ...(off?.cap ? [] : fuel.flatMap((tank) => tankPieces(barrel, tank))), ...finishedPieces({
     barrel,
     doors: (off?.cap ? doors.filter(({ wall }) => wall === off.end) : doors).map((door) => (turned ? turnedDoor(door) : door)),
     ends: ([-1, 1] as const).filter((sign) => drawn(sign) && !both.some((plan) => plan.sign === sign)),
     windows: openings,
     // Equipment stands on a wall, and out from it a little is in its way too.
-    taken: mounted.map((b) => new THREE.Box3(
-      new THREE.Vector3(b.x0 - 0.3, -0.6, b.z0 - 0.3), new THREE.Vector3(b.x1 + 0.3, 4.4, b.z1 + 0.3),
-    ).applyMatrix4(toBarrel)),
+    taken: [
+      ...mounted.map((b) => new THREE.Box3(
+        new THREE.Vector3(b.x0 - 0.3, -0.6, b.z0 - 0.3), new THREE.Vector3(b.x1 + 0.3, 4.4, b.z1 + 0.3),
+      ).applyMatrix4(toBarrel)),
+      ...[...fuel, ...lying(inHand)].map((tank) => tankBox(barrel, tank)),
+    ],
   })], panes.map(({ frame }) => frame));
   return { steel, glow: glass, panes: clear.length > 0 ? mergeGeometries(clear, false) : null };
 }
@@ -132,7 +167,7 @@ const KEPT = MAX_ENTRIES + 16;
 const drawings = new Map<string, Drawing>();
 
 function drawingOf(m: PlatedModule): Drawing {
-  const key = JSON.stringify([m.halfX, m.halfZ, m.cupolas, m.doors, m.windows, m.mounted, m.off]);
+  const key = JSON.stringify([m.halfX, m.halfZ, m.cupolas, m.doors, m.windows, m.mounted, m.tanks, m.inHand, m.off]);
   const drawing = drawings.get(key) ?? draw(m);
   drawings.delete(key); // to the end of the line
   drawings.set(key, drawing);
@@ -179,7 +214,7 @@ export function buildPlatedHull(m: PlatedModule): OctagonShell {
  *  time. */
 export function atlasHulls(): (pose: AtlasPose) => OctagonShell {
   const atlas = readAtlas();
-  return ({ roomId, dims = { cols: 2, rows: 2 }, cupola = [] }) => buildPlatedHull({
-    halfX: dims.cols * 3, halfZ: dims.rows * 3, cupolas: cupola, doors: joinedDoorsOf(atlas, roomId),
+  return ({ roomId, dims = { cols: 2, rows: 2 }, cupola = [], tanks }) => buildPlatedHull({
+    halfX: dims.cols * 3, halfZ: dims.rows * 3, cupolas: cupola, doors: joinedDoorsOf(atlas, roomId), tanks,
   });
 }

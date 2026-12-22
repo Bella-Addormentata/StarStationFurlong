@@ -103,16 +103,15 @@ function signed(n: number, digits = 0): string {
 
 // ── FUEL ─────────────────────────────────────────────────────────────────────
 
-/** How full each tank is, 0..1, filled in order (the first tank first). */
-export function tankShares(fuel: number, tanks: number, perTank: number): number[] {
-  const out: number[] = [];
+/** How full each tank is, 0..1, filled in order (the first tank first).
+ *  `tanks`: what each holds. */
+export function tankShares(fuel: number, tanks: readonly number[]): number[] {
   let left = Math.max(0, Number.isFinite(fuel) ? fuel : 0);
-  for (let i = 0; i < Math.max(0, Math.floor(tanks)); i++) {
-    const take = Math.min(perTank, left);
-    out.push(perTank > 0 ? take / perTank : 0);
+  return tanks.map((holds) => {
+    const take = Math.min(holds, left);
     left -= take;
-  }
-  return out;
+    return holds > 0 ? take / holds : 0;
+  });
 }
 
 /** The most tanks FUEL draws one by one; past that it says how many more. */
@@ -129,14 +128,13 @@ export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHud
   text(ctx, 'FUEL', x, y, AMBER.white);
   const craft = d.craft.toUpperCase();
   text(ctx, craft, rect.x + rect.w - 4 - Math.min(pixelTextWidth(craft), 150), y, AMBER.mid, 150);
-  if (!(d.capacity > 0) || d.tanks <= 0) {
+  if (!(d.capacity > 0)) {
     // The figures are this module's, as its own helm reads them.
     say(ctx, rect, ['NO FUEL TANKS', 'IN THIS MODULE']);
     return;
   }
   const g = fuelGauge(d.fuel, d.capacity);
-  const perTank = d.capacity / d.tanks;
-  const shares = tankShares(d.fuel, Math.min(d.tanks, TANKS_SHOWN), perTank);
+  const shares = tankShares(d.fuel, d.tanks.slice(0, TANKS_SHOWN));
   // The tanks: upright gauges, ticked every quarter.
   const tw = 14;
   const gap = 6;
@@ -152,15 +150,15 @@ export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHud
     for (let q = 1; q < 4; q++) ctx.fillRect(tx + 2, ty + Math.round((th * q) / 4), tw - 4, 1);
     text(ctx, `T${i + 1}`, tx + 1, ty + th + 2, AMBER.mid);
   });
-  if (d.tanks > TANKS_SHOWN) text(ctx, `+${d.tanks - TANKS_SHOWN}`, x + 2 + TANKS_SHOWN * (tw + gap), ty + th - 8, AMBER.mid);
+  if (d.tanks.length > TANKS_SHOWN) text(ctx, `+${d.tanks.length - TANKS_SHOWN}`, x + 2 + TANKS_SHOWN * (tw + gap), ty + th - 8, AMBER.mid);
   // The figures, right of the tanks.
-  const fx = x + 2 + Math.min(d.tanks, TANKS_SHOWN) * (tw + gap) + 10;
+  const fx = x + 2 + shares.length * (tw + gap) + 10;
   const fw = rect.x + rect.w - 4 - fx;
   text(ctx, 'RESERVE', fx, ty, AMBER.mid, fw);
   const pct = `${Math.round(g.share * 100)}%`;
   drawPixelText(ctx, pct, fx, ty + 12, g.low ? AMBER.white : AMBER.hot, fw >= pixelTextWidth(pct, 3) ? 3 : 2);
   text(ctx, `${Math.round(Math.max(0, d.fuel))} / ${Math.round(d.capacity)}`, fx, ty + 46, AMBER.white, fw);
-  text(ctx, `TANKS ${d.tanks}`, fx, ty + 62, AMBER.mid, fw);
+  text(ctx, `TANKS ${d.tanks.length}`, fx, ty + 62, AMBER.mid, fw);
   text(ctx, `ENGINES ${d.engines}`, fx, ty + 74, AMBER.mid, fw);
   if (d.burn && lit(now)) text(ctx, `BURN ${d.burn.toUpperCase()}`, fx, ty + 86, AMBER.white, fw);
   // The whole reserve along the foot, and the warning.
