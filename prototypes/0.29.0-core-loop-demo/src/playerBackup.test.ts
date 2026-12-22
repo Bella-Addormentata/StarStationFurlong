@@ -1,0 +1,163 @@
+/**
+ * 🔑🏠 A player's backup (#79): the recovery key with the name, the fox and
+ * the way home behind it. A key alone still reads, the first 43 characters
+ * are always the key, and a text that lost a piece on its way is refused.
+ */
+
+import * as ed from '@noble/ed25519';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RoomBootstrap } from './network/protocol';
+
+const stored = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => stored.get(k) ?? null,
+  setItem: (k: string, v: string) => void stored.set(k, v),
+  removeItem: (k: string) => void stored.delete(k),
+});
+
+const { BACKUP_HOLDERS, homePass, homeSeed, readBackup, writeBackup } = await import('./playerBackup');
+const { exportRecoveryKey, getIdentityPub, importRecoveryKey } = await import('./keypair');
+const { cleanLook } = await import('./foxLook');
+const { contactCardSignBytes } = await import('./network/roomCap');
+
+const seed = (fill: number): string => Buffer.alloc(32, fill).toString('base64url');
+const nodeId = (n: number): string => n.toString(16).padStart(64, '0');
+
+/** A pass as a computer mints it: its own address, and `holders` computers. */
+function boot(holders = 1): RoomBootstrap {
+  return {
+    v: 2,
+    roomId: 'home-8286bf3718e1',
+    roomKeyB64: seed(9),
+    wtUrl: 'https://127.0.0.1:4443',
+    certHashesB64: ['Y2VydA=='],
+    memberHints: Array.from({ length: holders }, (_, i) => ({
+      irohNodeId: nodeId(i + 1),
+      irohRelayUrls: ['https://relay-1.example/', 'https://relay-2.example/', 'https://relay-3.example/'],
+      irohDirectAddrs: ['192.168.1.4:44442', '10.0.0.4:44442', '198.51.100.7:44442', '[2001:db8::1]:44442', '203.0.113.9:1'],
+    })),
+    issuedAt: 1_766_000_000_000,
+  };
+}
+
+const look = cleanLook({ fur: 2, eyes: 1 });
+const full = () => ({ name: 'Robin', look, outfit: 'cowboy', home: { pass: homePass(boot())!, name: "Robin's Den", vat: 'vat-1' } });
+
+beforeEach(() => { importRecoveryKey(seed(1)); });
+
+describe('a backup of a player', () => {
+  it('brings back the key, the name, the fox and the way home', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    expect(readBackup(text)).toEqual({ ok: true, key: exportRecoveryKey(), extras: full() });
+  });
+
+  it('is one line a chat or a password manager keeps whole, the recovery key first', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    expect(text).toMatch(/^[\w-]{43}\.[\w-]+\.[\w-]{8}$/);
+    expect(text.slice(0, 43)).toBe(exportRecoveryKey());
+    expect(text.length).toBeLessThan(1_200);
+    expect(writeBackup(exportRecoveryKey(), { ...full(), home: { ...full().home, pass: homePass(boot(40))! } }).length).toBeLessThan(4_000);
+  });
+
+  it('reads through line breaks and the characters a chat slips in', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    const wrapped = `\n  ${text.match(/.{1,64}/g)!.join('\r\n')}\u200b \n`;
+    expect(readBackup(wrapped)).toEqual(readBackup(text));
+  });
+
+  it('keeps names in any script', () => {
+    const extras = { name: 'Zoë 🦊 雪', home: { pass: homePass(boot())!, name: 'Łódź – 北' } };
+    const read = readBackup(writeBackup(exportRecoveryKey(), extras));
+    expect(read).toEqual({ ok: true, key: exportRecoveryKey(), extras });
+  });
+
+  it('is a plain recovery key where only the first 43 characters are left, or it was saved before backups', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    expect(readBackup(text.slice(0, 43))).toEqual({ ok: true, key: exportRecoveryKey(), extras: null });
+    expect(readBackup(`${exportRecoveryKey()}\n`)).toEqual({ ok: true, key: exportRecoveryKey(), extras: null });
+  });
+
+  it('refuses a text that was cut short, at any length past the key', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    for (let n = 44; n < text.length; n++) expect(readBackup(text.slice(0, n)), String(n)).toEqual({ ok: false, why: 'cut' });
+    expect(readBackup(`${text}.more`)).toEqual({ ok: false, why: 'cut' });
+  });
+
+  it('refuses a mistyped character, in the key too: any 32 bytes are some other player', () => {
+    const text = writeBackup(exportRecoveryKey(), full());
+    for (const at of [0, 20, 60, text.length - 1]) {
+      const typo = text.slice(0, at) + (text[at] === 'x' ? 'y' : 'x') + text.slice(at + 1);
+      expect(readBackup(typo), String(at)).toEqual({ ok: false, why: 'cut' });
+    }
+  });
+
+  it('is no backup without a key in front', () => {
+    for (const bad of ['', '   ', 'hello', 'hello.there.friend', seed(1).slice(1), 'x'.repeat(40_000)]) {
+      expect(readBackup(bad), bad.slice(0, 20)).toEqual({ ok: false, why: 'key' });
+    }
+  });
+
+  it('is only read: the player who is asked stays who they are', () => {
+    const other = writeBackup(seed(2), full());
+    const before = { pub: getIdentityPub(), stored: [...stored] };
+    expect(readBackup(other).ok).toBe(true);
+    expect(getIdentityPub()).toBe(before.pub);
+    expect([...stored]).toEqual(before.stored);
+  });
+
+  it('is refused whole by a game from before backups, which looks for a bare key', () => {
+    expect(importRecoveryKey(writeBackup(seed(2), full()))).toBeNull();
+  });
+});
+
+describe('the way home in a backup', () => {
+  it('leaves behind what only the computer that wrote it can use', () => {
+    const pass = homePass(boot())!;
+    expect(Object.keys(pass).sort()).toEqual(['memberHints', 'roomId', 'roomKeyB64', 'v']);
+    expect(JSON.stringify(pass)).not.toContain('127.0.0.1');
+  });
+
+  it('names a handful of computers that keep the room, the pass\'s own first', () => {
+    const hints = homePass(boot(20))!.memberHints!;
+    expect(hints).toHaveLength(BACKUP_HOLDERS);
+    expect(hints[0].irohNodeId).toBe(nodeId(1));
+    expect(hints[0].irohRelayUrls).toHaveLength(2);
+    expect(hints[0].irohDirectAddrs).toHaveLength(4);
+  });
+
+  it('carries the first computer\'s contact card alone, and only a card that computer signed', () => {
+    const signed = (sk: Uint8Array) => {
+      const id = ed.etc.bytesToHex(ed.getPublicKey(sk));
+      const card = { nodeId: id, ck: 'Y2s=', kxPk: 'ab', issuedAt: 100 };
+      return { irohNodeId: id, nodeCard: { ...card, sig: ed.etc.bytesToHex(ed.sign(contactCardSignBytes(card), sk)) } };
+    };
+    const [a, b] = [signed(new Uint8Array(32).fill(3)), signed(new Uint8Array(32).fill(4))];
+    const pass = homePass({ ...boot(), memberHints: [a, b] })!;
+    expect(pass.memberHints).toEqual([a, { irohNodeId: b.irohNodeId }]);
+    const home = { pass, name: '' };
+    expect(readBackup(writeBackup(seed(1), { home }))).toMatchObject({ extras: { home } });
+    const forged = { ...a, nodeCard: { ...a.nodeCard, ck: 'Zm9yZ2Vk' } };
+    const read = readBackup(writeBackup(seed(1), { home: { ...home, pass: { ...pass, memberHints: [forged] } } }));
+    expect(read).toMatchObject({ extras: { home: { pass: { memberHints: [{ irohNodeId: a.irohNodeId }] } } } });
+    expect(JSON.stringify(read)).not.toContain('Zm9yZ2Vk');
+  });
+
+  it('is never made from a pass with no room key: the key would be invented and open another room', () => {
+    expect(homePass({ ...boot(), roomKeyB64: undefined })).toBeNull();
+    expect(homePass({ ...boot(), roomId: '' })).toBeNull();
+  });
+
+  it('comes out as the seed every pass box reads', () => {
+    const pass = homePass(boot(2))!;
+    expect(JSON.parse(atob(homeSeed(pass)))).toEqual(pass);
+  });
+
+  it('is dropped, and the player kept, when the values in it are not what they should be', () => {
+    const withHome = (home: unknown) => readBackup(writeBackup(seed(1), { name: 'Robin', home: home as never }));
+    for (const bad of [{ pass: null }, { pass: { roomId: 7, roomKeyB64: seed(9) } }, { pass: { roomId: 'home-1' } }]) {
+      expect(withHome({ name: 'x', ...bad })).toEqual({ ok: true, key: seed(1), extras: { name: 'Robin' } });
+    }
+    const odd = readBackup(writeBackup(seed(1), { name: '  A   very long name for a small fox  ', look: { fur: 99 } as never, home: { ...full().home, name: 5 as never, vat: {} as never } }));
+    expect(odd).toEqual({ ok: true, key: seed(1), extras: { name: 'A very long name for a s', look: cleanLook({}), home: { pass: full().home.pass, name: '' } } });
+  });
+});

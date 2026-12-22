@@ -1,0 +1,172 @@
+/**
+ * 🔑🏠 A player's backup (#79): the one text the phone's CONTACTS ▸ Backup
+ * copies and the title's LOAD FROM BACKUP reads.
+ *
+ * The recovery key brings back who a player is (keypair.ts) and nothing else:
+ * a new computer knows none of their rooms, so they started at the welcome
+ * room under a new name. The backup is the key with the rest behind it: the
+ * name, the fox, and the way home (the home room's key and the computers that
+ * keep the room).
+ *
+ *     <key, 43 characters>.<the rest, base64url JSON>.<check, 8 characters>
+ *
+ *  - The first 43 characters alone are the recovery key, as before. A key
+ *    saved before backups existed still reads, and a game from before them
+ *    refuses the longer text and changes nothing.
+ *  - The check covers the key and the rest. A text that was cut short or
+ *    mistyped is refused, and not loaded as somebody else: any 32 bytes are
+ *    some player's key.
+ *  - Whoever holds the text is the player, exactly as with the key. The pass
+ *    in it opens one room of theirs.
+ *
+ * Text in, values out: nothing here stores, dials or reads a clock. What it
+ * reads was pasted by hand, so every value is checked before it is returned.
+ */
+import { sha512 } from '@noble/hashes/sha512';
+import { lookFromArray, lookToArray, type FoxLook } from './foxLook';
+import { previewRecoveryKey } from './keypair';
+import type { RoomBootstrap, RoomMemberHint } from './network/protocol';
+import { collectMemberHints, latin1Json, mergeMemberHints } from './network/roomCap';
+
+/** The way into a room, without what only the computer that wrote it can use
+ *  (its own node's address and certificate): any computer reads it as a pass
+ *  and goes through its own node. */
+export type HomePass = Pick<RoomBootstrap, 'roomId' | 'memberHints'> & { v: 2; roomKeyB64: string };
+
+export interface BackupHome {
+  pass: HomePass;
+  /** The room's name; '' while it has none of its own. */
+  name: string;
+  /** The tank the player wakes up in, when they picked one there. */
+  vat?: string;
+}
+
+/** What a backup carries beside the key. */
+export interface PlayerBackup {
+  name?: string;
+  look?: FoxLook;
+  outfit?: string;
+  home?: BackupHome;
+}
+
+export type BackupRead =
+  /** `extras` is null for a recovery key alone. */
+  | { ok: true; key: string; extras: PlayerBackup | null }
+  /** `key`: this is no backup and no key. `cut`: it starts like a backup, but
+   *  part of it is missing or mistyped. */
+  | { ok: false; why: 'key' | 'cut' };
+
+/** How many computers that keep the home ride in a backup. Each adds about
+ *  300 characters; any one of them that is on is enough. */
+export const BACKUP_HOLDERS = 6;
+const MAX_RELAYS = 2;
+const MAX_ADDRESSES = 4;
+/** Longer than any backup this file writes: a paste past it is not one. */
+const MAX_TEXT = 32_768;
+
+/** What mail programs, chats and line wraps put into a long text. */
+const STRAY = /[\s\u200b-\u200d\u2060\ufeff]+/g;
+
+function toB64Url(bytes: Uint8Array): string {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function check(key: string, rest: string): string {
+  return toB64Url(sha512(new TextEncoder().encode(`ssf-backup:v1\n${key}\n${rest}`)).slice(0, 6));
+}
+
+/** One short line of text, or undefined. */
+function line(raw: unknown, max: number): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const text = raw.replace(/\s+/g, ' ').trim().slice(0, max);
+  return text || undefined;
+}
+
+/** A room's pass cut down to what brings a new computer in: the key, and the
+ *  computers that keep the room, the pass's own first. The first one's contact
+ *  card rides along (a node behind a changed address is found by it); the
+ *  others' would double the text. Null for a pass with no room key: this
+ *  computer would have to invent one, and that opens another room. */
+export function homePass(boot: RoomBootstrap): HomePass | null {
+  if (!boot.roomId || !boot.roomKeyB64) return null;
+  const hints = mergeMemberHints(collectMemberHints(boot))
+    .slice(0, BACKUP_HOLDERS)
+    .map((hint, i): RoomMemberHint => ({
+      irohNodeId: hint.irohNodeId,
+      ...(hint.irohRelayUrls ? { irohRelayUrls: hint.irohRelayUrls.slice(0, MAX_RELAYS) } : {}),
+      ...(hint.irohDirectAddrs ? { irohDirectAddrs: hint.irohDirectAddrs.slice(0, MAX_ADDRESSES) } : {}),
+      ...(i === 0 && hint.nodeCard ? { nodeCard: hint.nodeCard } : {}),
+    }));
+  return { v: 2, roomId: boot.roomId, roomKeyB64: boot.roomKeyB64, ...(hints.length ? { memberHints: hints } : {}) };
+}
+
+/** A pass out of a backup as the seed every pass box of the game reads. */
+export function homeSeed(pass: HomePass): string {
+  return btoa(latin1Json(pass));
+}
+
+/** The backup's text. `key` is `exportRecoveryKey()`. */
+export function writeBackup(key: string, extras: PlayerBackup): string {
+  const { name, look, outfit, home } = extras;
+  const json = latin1Json({
+    v: 1,
+    ...(name ? { name } : {}),
+    ...(look ? { look: lookToArray(look) } : {}),
+    ...(outfit ? { outfit } : {}),
+    ...(home ? { home: { name: home.name, ...(home.vat ? { vat: home.vat } : {}), pass: home.pass } } : {}),
+  });
+  const rest = toB64Url(new TextEncoder().encode(json));
+  return `${key}.${rest}.${check(key, rest)}`;
+}
+
+function readHome(raw: unknown): BackupHome | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { name, vat, pass } = raw as Record<string, unknown>;
+  if (!pass || typeof pass !== 'object') return undefined;
+  const { roomId, roomKeyB64, memberHints } = pass as Record<string, unknown>;
+  const id = line(roomId, 128);
+  const roomKey = line(roomKeyB64, 128);
+  if (!id || !roomKey) return undefined;
+  const clean = homePass({
+    roomId: id,
+    roomKeyB64: roomKey,
+    wtUrl: '',
+    certHashesB64: [],
+    // collectMemberHints checks each one, its card's signature too.
+    memberHints: Array.isArray(memberHints) ? memberHints : [],
+  });
+  if (!clean) return undefined;
+  const tank = line(vat, 64);
+  return { pass: clean, name: line(name, 48) ?? '', ...(tank ? { vat: tank } : {}) };
+}
+
+/** Read a pasted backup or recovery key. Changes and stores nothing. */
+export function readBackup(text: string): BackupRead {
+  const clean = text.replace(STRAY, '');
+  if (!clean || clean.length > MAX_TEXT) return { ok: false, why: 'key' };
+  const [key, rest, tag, ...more] = clean.split('.');
+  if (!previewRecoveryKey(key)) return { ok: false, why: 'key' };
+  if (rest === undefined) return { ok: true, key, extras: null };
+  if (more.length > 0 || !tag || tag !== check(key, rest)) return { ok: false, why: 'cut' };
+  try {
+    const bytes = Uint8Array.from(atob(rest.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const raw = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+    const name = line(raw.name, 24);
+    const outfit = line(raw.outfit, 64);
+    const home = readHome(raw.home);
+    return {
+      ok: true,
+      key,
+      extras: {
+        ...(name ? { name } : {}),
+        ...(Array.isArray(raw.look) ? { look: lookFromArray(raw.look as number[]) } : {}),
+        ...(outfit ? { outfit } : {}),
+        ...(home ? { home } : {}),
+      },
+    };
+  } catch {
+    return { ok: false, why: 'cut' };
+  }
+}

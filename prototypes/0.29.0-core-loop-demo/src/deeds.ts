@@ -26,6 +26,10 @@ export interface DeedEntry {
    *  office's deed, so personal hand-over is refused there. */
   isOffice?: boolean;
   lastSeen: number;
+  /** 🏠 Whose deed it is: the owner's public key (#79). Absent on an entry
+   *  from before it was kept, which is the player's who is on this computer
+   *  (stampDeeds). */
+  pub?: string;
 }
 
 const DEEDS_KEY = 'ssf-deeds-ledger';
@@ -57,4 +61,11 @@ export function removeDeed(roomId: string): void {
   const all = deedsLedger();
   const rest = all.filter((e) => e.roomId !== roomId);
   if (rest.length !== all.length) writeDeeds(rest);
+}
+
+/** 🏠 This computer is about to become another player (#79): the deeds that
+ *  name nobody yet are the one's who leaves. */
+export function stampDeeds(pub: string): void {
+  const all = deedsLedger();
+  if (all.some((e) => e.pub === undefined)) writeDeeds(all.map((e) => (e.pub === undefined ? { ...e, pub } : e)));
 }
