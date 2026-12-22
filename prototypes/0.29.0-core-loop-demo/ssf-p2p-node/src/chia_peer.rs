@@ -12,12 +12,16 @@
 //!     certificate is not verified either; peer TLS carries no trust here,
 //!     which plan §14 (4) states outright.
 //!   - the Chia handshake as a wallet (`NodeType::Wallet`, protocol 0.0.37,
-//!     the mempool-update capability), refusing anything but a full node that
-//!     names the configured network;
+//!     [`CAPABILITIES`]), refusing anything but a full node that names the
+//!     configured network;
 //!   - the NETWORK BINDING of plan §14 (4): block header 0 is requested and
 //!     its previous-header hash compared with the configured genesis
 //!     challenge, so a peer on another chain is refused whatever its handshake
 //!     said (the `network_id` string is advisory);
+//!   - the check that the full node has not been left behind by the network
+//!     ([`PeerConn::check_tip`]): one that never took Chia's second hard fork,
+//!     or whose newest block is a day old, answers as readily as a living one
+//!     and shows a chain that ended. It is refused ([`Unfit`]);
 //!   - request/response routing by message id with one timeout per request,
 //!     and the peer's unsolicited `NewPeakWallet` kept as its latest peak;
 //!   - a client-side rate gate under the full node's per-message limits, so
@@ -38,8 +42,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use chia_protocol::{
-    Bytes32, ChiaProtocolMessage, Handshake, Message, NewPeakWallet, NodeType, ProtocolMessageTypes,
-    RejectHeaderRequest, RequestBlockHeader, RespondBlockHeader,
+    Bytes32, ChiaProtocolMessage, Handshake, Message, NewPeakWallet, NodeType, ProtocolMessageTypes, RejectBlockHeaders,
+    RejectHeaderRequest, RequestBlockHeader, RequestBlockHeaders, RespondBlockHeader, RespondBlockHeaders,
 };
 use chia_traits::Streamable;
 use crate::chia_network::ChiaNet;
@@ -64,6 +68,28 @@ type Stream = SplitStream<Socket>;
 /// The wallet protocol version this node speaks (the one `chia-protocol` 0.54
 /// encodes; a Chia release that moves it means a chia-crate bump, plan §14).
 pub const PROTOCOL_VERSION: &str = "0.0.37";
+/// The capability by which a peer says that it knows Chia's second hard fork
+/// (Chia 3.0; `HARD_FORK_2` in Chia's `shared_protocol.py`). From the fork's
+/// height on ([`ChiaNet::hard_fork2`]) a full node hangs up on every peer
+/// whose hello does not name it, a wallet's too, right after its own hello.
+/// Every full node of version 3.0 names it, and none of an earlier version.
+pub const HARD_FORK_2: u16 = 6;
+/// What this node names in its hello, by the numbers of Chia's
+/// `shared_protocol.py`, each as supported: the base protocol (1), header
+/// blocks by range (2), the second set of rate limits (3), under which
+/// [`rate_limit`] stays, and the second hard fork ([`HARD_FORK_2`]). It is
+/// one list on every network and in every build, so a hello tells no two
+/// players apart; a network that has not forked takes it as it is.
+///
+/// Three are left out: waiting transactions (5), which a full node would
+/// then announce and nothing here reads; 4, which Chia has retired; and the
+/// third set of rate limits (7), which obliges a message this node does not
+/// send.
+pub const CAPABILITIES: [u16; 4] = [1, 2, 3, HARD_FORK_2];
+/// The websocket close code of a full node that will not speak with this
+/// node (aiohttp's `PROTOCOL_ERROR`): during the hello it means the hello was
+/// refused. One with no free place closes with a plain 1000 instead.
+pub const REFUSED_CODE: u16 = 1002;
 /// One bound for the TLS handshake, the websocket upgrade and the Chia
 /// handshake, each.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -90,6 +116,15 @@ pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// first asked whether the chain has moved past it, so a stalled or half-open
 /// connection cannot report an old height as the current one.
 pub const PEAK_STALE: Duration = Duration::from_secs(600);
+/// How old the newest block of a full node on one of Chia's networks may be,
+/// by this computer's clock ([`Network::stale_after`]). A day: a chain never
+/// rests that long, a full node still catching up or stopped at an old height
+/// is past it, and a clock set to the wrong time zone is not.
+pub const STALE_AFTER: Duration = Duration::from_secs(24 * 3600);
+/// Headers asked for at once to find the newest block that carries a time.
+/// About one block in three does (a transaction block), so eight hold one 97
+/// times in a hundred, and a second eight is asked for when they do not.
+pub const HEADERS_AT_ONCE: u32 = 8;
 
 /// The chain the node binds to: its handshake name, its genesis challenge (the
 /// §14 (4) binding), the full nodes' default port, the DNS introducers that
@@ -106,6 +141,14 @@ pub struct Network {
     /// run it by, the CLVM flags at its height and the block's cost limit
     /// (`chia_peer_lane::hints_made`).
     pub consensus: &'static chia_consensus::consensus_constants::ConsensusConstants,
+    /// The height of Chia's second hard fork on this network, where it has
+    /// one ([`ChiaNet::hard_fork2`]). A full node that has reached it without
+    /// knowing it is refused ([`PeerConn::check_tip`]).
+    pub hard_fork2: Option<u32>,
+    /// How old a full node's newest block may be ([`STALE_AFTER`]), or `None`
+    /// where blocks are read whatever their age: the tests' chains, whose
+    /// blocks are made up.
+    pub stale_after: Option<Duration>,
 }
 
 impl Network {
@@ -123,6 +166,8 @@ impl Network {
                 port: 58444,
                 introducers: vec!["dns-introducer-testnet11.chia.net".to_string()],
                 consensus: net.constants(),
+                hard_fork2: net.hard_fork2(),
+                stale_after: Some(STALE_AFTER),
             },
             ChiaNet::Mainnet => Self {
                 id: "mainnet".to_string(),
@@ -130,6 +175,8 @@ impl Network {
                 port: 8444,
                 introducers: vec!["dns-introducer.chia.net".to_string()],
                 consensus: net.constants(),
+                hard_fork2: net.hard_fork2(),
+                stale_after: Some(STALE_AFTER),
             },
         }
     }
@@ -371,6 +418,73 @@ pub struct Peak {
     pub header_hash: Bytes32,
 }
 
+/// When a peer last spoke of its peak ([`PeerConn::peak_age`]), and when the
+/// peak last moved to another height ([`PeerConn::still_for`]). A peer asked
+/// whether its peak is current may prove it again and again, which makes
+/// `told` fresh; `moved` stays where it is until a block comes. Both run on
+/// the monotonic clock, so a wrong or changed computer clock says nothing
+/// here.
+#[derive(Debug, Default)]
+struct PeakClock {
+    told: Option<Instant>,
+    moved: Option<Instant>,
+}
+
+/// Why a full node that took the connection cannot be read, where that says
+/// something of this version of the game or of this computer as well as of
+/// the one full node: the error of a dial refused for it, found by
+/// downcasting. The lane's last word names it when no full node is left
+/// (`chia_peer_lane`), so a game too old for its network says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// It hung up on this node's hello ([`REFUSED_CODE`]), as every updated
+    /// full node does on a game that does not know the network's latest fork.
+    HelloRefused,
+    /// Its hello does not name the network's second hard fork, which it has
+    /// reached (or it announces no height at all): it was never updated and
+    /// stands still there.
+    BeforeFork { fork: u32 },
+    /// Its newest block is this old by this computer's clock, past
+    /// [`Network::stale_after`].
+    Stale { age: Duration },
+}
+
+impl std::fmt::Display for Unfit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unfit::HelloRefused => {
+                f.write_str("it refused this node's hello: this version of the game may be too old for the Chia network")
+            }
+            Unfit::BeforeFork { fork } => write!(f, "it was never updated for the network's fork at height {fork}, so it stands still there"),
+            Unfit::Stale { age } => write!(
+                f,
+                "its newest block is {} old by this computer's clock: it stands still, or the clock is wrong, or this version of the game is too old for the Chia network",
+                hours_or_days(*age)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Unfit {}
+
+/// An age in whole days, or in hours below two days.
+fn hours_or_days(age: Duration) -> String {
+    let hours = age.as_secs() / 3600;
+    if hours < 48 {
+        format!("{hours} hours")
+    } else {
+        format!("{} days", hours / 24)
+    }
+}
+
+/// Is a full node whose newest timed block says `newest` (unix seconds) too
+/// old to be read at `now`? A block dated ahead of the clock is not: the
+/// clock is behind, which proves nothing against the full node.
+fn stale(newest: u64, now: u64, stale_after: Duration) -> Option<Unfit> {
+    let age = Duration::from_secs(now.saturating_sub(newest));
+    (age > stale_after).then_some(Unfit::Stale { age })
+}
+
 /// The TLS client configuration every peer connection uses: a fresh
 /// Chia-CA-signed certificate for this process, rustls on `ring`, and NO
 /// verification of the full node's certificate (Chia full nodes present
@@ -473,11 +587,16 @@ pub struct PeerConn {
     pending: Arc<Mutex<Pending>>,
     next_id: AtomicU16,
     peak: watch::Receiver<Option<Peak>>,
-    /// When the latest peak was announced (or last proved current).
-    peak_at: Arc<Mutex<Option<Instant>>>,
+    /// When the latest peak was announced (or last proved current), and when
+    /// it last moved.
+    peak_clock: Arc<Mutex<PeakClock>>,
     #[cfg(test)]
     peak_stale_for_test: AtomicBool,
     alive: Arc<AtomicBool>,
+    /// The code of the websocket close the peer ended the connection with,
+    /// if it sent one ([`REFUSED_CODE`]). Set before the connection reads
+    /// dead, so whoever finds it dead can ask.
+    closed_with: Arc<Mutex<Option<u16>>>,
     gate: Mutex<RateGate>,
     reader: JoinHandle<()>,
     /// Ends (its sender, held by the reader task, dropped) once the reader
@@ -605,14 +724,16 @@ impl PeerConn {
         let (handshake_tx, handshake_rx) = oneshot::channel();
         let pending = Arc::new(Mutex::new(Pending { waiting: HashMap::new(), handshake: Some(handshake_tx) }));
         let alive = Arc::new(AtomicBool::new(true));
-        let peak_at = Arc::new(Mutex::new(None));
+        let peak_clock = Arc::new(Mutex::new(PeakClock::default()));
+        let closed_with = Arc::new(Mutex::new(None));
         let (done_tx, reader_done) = watch::channel(());
         // Nothing awaits from here to the connection's construction: once the
         // reader runs, the connection that stops it exists, and a lane that
         // counts its readers has counted it since before it was spawned.
         let half = ReaderHalf { stream, _done: done_tx, _counted: readers.map(Readers::count) };
         let closed = readers.map(|readers| readers.closed.clone());
-        let reader = tokio::spawn(read_loop(half, closed, pending.clone(), peak_tx, peak_at.clone(), alive.clone()));
+        let reader =
+            tokio::spawn(read_loop(half, closed, pending.clone(), peak_tx, peak_clock.clone(), closed_with.clone(), alive.clone()));
         let conn = Arc::new(Self {
             addr,
             sources: Mutex::new(sources),
@@ -622,10 +743,11 @@ impl PeerConn {
             pending,
             next_id: AtomicU16::new(1),
             peak: peak_rx,
-            peak_at,
+            peak_clock,
             #[cfg(test)]
             peak_stale_for_test: AtomicBool::new(false),
             alive,
+            closed_with,
             gate: Mutex::new(RateGate::new()),
             reader,
             reader_done,
@@ -634,16 +756,30 @@ impl PeerConn {
         Ok((conn, handshake_rx))
     }
 
-    /// The Chia handshake, and the network binding of plan §14 (4), on a
-    /// connection [`Self::open`] just opened.
+    /// The hello and the checks of a connection [`Self::open`] just opened
+    /// ([`Self::greet`]). A full node that hangs up on them with
+    /// [`REFUSED_CODE`] has refused this node's hello, whichever check it
+    /// left unanswered: Chia's full nodes say hello first and only then hang
+    /// up on a peer that does not know their fork.
     async fn bind(&self, net: &Network, handshake_rx: oneshot::Receiver<Handshake>) -> Result<()> {
+        let greeted = self.greet(net, handshake_rx).await;
+        if greeted.is_err() && *self.closed_with.lock().unwrap() == Some(REFUSED_CODE) {
+            return Err(Unfit::HelloRefused.into());
+        }
+        greeted
+    }
+
+    /// The Chia handshake, then the network binding of plan §14 (4)
+    /// ([`Self::check_chain`]) and the check that the full node was not left
+    /// behind ([`Self::check_tip`]), the two at once.
+    async fn greet(&self, net: &Network, handshake_rx: oneshot::Receiver<Handshake>) -> Result<()> {
         self.send(Handshake::new(
             net.id.clone(),
             PROTOCOL_VERSION.to_string(),
             "0.0.0".to_string(),
             0,
             NodeType::Wallet,
-            vec![(1, "1".to_string()), (2, "1".to_string()), (3, "1".to_string())],
+            CAPABILITIES.iter().map(|capability| (*capability, "1".to_string())).collect(),
         ))
         .await
         .context("sending the handshake")?;
@@ -657,7 +793,13 @@ impl PeerConn {
         if handshake.network_id != net.id {
             bail!("peer is on network {:?}, not {}", handshake.network_id, net.id);
         }
-        // §14 (4): the chain itself, not the handshake string, says which network this is.
+        tokio::try_join!(self.check_chain(net), self.check_tip(net, &handshake))?;
+        Ok(())
+    }
+
+    /// §14 (4): the chain itself, not the handshake string, says which
+    /// network this is.
+    async fn check_chain(&self, net: &Network) -> Result<()> {
         let header = self
             .request_fallible::<RespondBlockHeader, RejectHeaderRequest, _>(RequestBlockHeader::new(0))
             .await
@@ -678,6 +820,70 @@ impl PeerConn {
             Err(_) => bail!("peer would not serve block header 0"),
         }
         Ok(())
+    }
+
+    /// Does the full node follow the network as it is today? One left behind
+    /// answers every question as readily as a living one, about a chain that
+    /// ended, and two of them agree with each other. Two things tell, each
+    /// asked only where `net` has it:
+    ///
+    /// - The network has a second hard fork ([`Network::hard_fork2`]) and the
+    ///   hello does not name it ([`HARD_FORK_2`]). Such a full node follows
+    ///   the chain up to the fork and no further, so it is
+    ///   [`Unfit::BeforeFork`] once its peak has reached the fork, or when it
+    ///   announces none. Below the fork it is as good as any other.
+    /// - Its newest block is older than [`Network::stale_after`] by this
+    ///   computer's clock ([`Unfit::Stale`]). That finds one stopped by
+    ///   anything else as well: a fork this version of the game has not heard
+    ///   of, or a full node still catching up. It costs one request. A full
+    ///   node that gives no time is taken as it is.
+    ///
+    /// The peak is the one every full node announces right after its hello.
+    async fn check_tip(&self, net: &Network, hello: &Handshake) -> Result<()> {
+        let named = hello.capabilities.iter().any(|(capability, on)| *capability == HARD_FORK_2 && on == "1");
+        let unnamed = net.hard_fork2.filter(|_| !named);
+        if unnamed.is_none() && net.stale_after.is_none() {
+            return Ok(());
+        }
+        let peak = self.wait_peak(PEAK_WAIT).await;
+        if !self.alive() {
+            bail!("connection closed before the full node announced its height");
+        }
+        if let Some(fork) = unnamed {
+            if peak.is_none_or(|peak| peak.height >= fork) {
+                return Err(Unfit::BeforeFork { fork }.into());
+            }
+        }
+        if let (Some(stale_after), Some(peak)) = (net.stale_after, peak) {
+            let newest = self.newest_time(peak.height).await;
+            if let Some(unfit) = newest.and_then(|newest| stale(newest, unix_now(), stale_after)) {
+                return Err(unfit.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// The time the newest timed block up to `peak` gives (unix seconds), by
+    /// the peer's own headers, asked for by range as Chia's wallet does. Only
+    /// a transaction block carries a time, so up to twice
+    /// [`HEADERS_AT_ONCE`] are looked at. `None` when none of them does, or
+    /// when the peer does not serve them.
+    async fn newest_time(&self, peak: u32) -> Option<u64> {
+        let mut end = peak;
+        for _ in 0..2 {
+            let start = end.saturating_sub(HEADERS_AT_ONCE - 1);
+            let answer = self
+                .request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(start, end, false))
+                .await
+                .ok()?
+                .ok()?;
+            let newest = answer.header_blocks.iter().filter_map(|b| b.foliage_transaction_block.as_ref().map(|f| f.timestamp)).max();
+            if newest.is_some() || start == 0 {
+                return newest;
+            }
+            end = start - 1;
+        }
+        None
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -785,13 +991,19 @@ impl PeerConn {
         if self.peak_stale_for_test.load(Ordering::Relaxed) {
             return Some(PEAK_STALE + Duration::from_secs(1));
         }
-        self.peak_at.lock().unwrap().map(|at| at.elapsed())
+        self.peak_clock.lock().unwrap().told.map(|at| at.elapsed())
+    }
+
+    /// How long the peer's peak has stood at one height, however often it
+    /// proved that height current; `None` before the first announcement.
+    pub fn still_for(&self) -> Option<Duration> {
+        self.peak_clock.lock().unwrap().moved.map(|at| at.elapsed())
     }
 
     /// The peer just proved the chain has not moved past its announced peak:
     /// count the announcement as fresh again.
     pub fn touch_peak(&self) {
-        *self.peak_at.lock().unwrap() = Some(Instant::now());
+        self.peak_clock.lock().unwrap().told = Some(Instant::now());
         #[cfg(test)]
         self.peak_stale_for_test.store(false, Ordering::Relaxed);
     }
@@ -805,7 +1017,13 @@ impl PeerConn {
     /// Make the announced peak read as made `by` ago (tests).
     #[cfg(test)]
     pub(crate) fn backdate_peak(&self, by: Duration) {
-        *self.peak_at.lock().unwrap() = Some(Instant::now().checked_sub(by).unwrap_or_else(Instant::now));
+        self.peak_clock.lock().unwrap().told = Some(Instant::now().checked_sub(by).unwrap_or_else(Instant::now));
+    }
+
+    /// Make the peak read as standing at its height since `by` ago (tests).
+    #[cfg(test)]
+    pub(crate) fn backdate_move(&self, by: Duration) {
+        self.peak_clock.lock().unwrap().moved = Some(Instant::now().checked_sub(by).unwrap_or_else(Instant::now));
     }
 
     /// Hold the sink, as a write stuck on a peer that stopped reading does:
@@ -1069,13 +1287,16 @@ async fn close_signal(closed: Option<watch::Receiver<bool>>) {
 /// dropped. When the socket ends, or `closed` comes (its lane's close
 /// signal, [`close_signal`]), every waiting request learns it and the
 /// connection reads dead: the signal ends the loop as the stream's end does,
-/// whoever holds the connection, and before a frame ready beside it.
+/// whoever holds the connection, and before a frame ready beside it. The code
+/// of the peer's websocket close, if it sent one, is kept in `closed_with`
+/// first.
 async fn read_loop<S>(
     mut half: ReaderHalf<S>,
     closed: Option<watch::Receiver<bool>>,
     pending: Arc<Mutex<Pending>>,
     peak: watch::Sender<Option<Peak>>,
-    peak_at: Arc<Mutex<Option<Instant>>>,
+    peak_clock: Arc<Mutex<PeakClock>>,
+    closed_with: Arc<Mutex<Option<u16>>>,
     alive: Arc<AtomicBool>,
 ) where
     S: futures_util::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
@@ -1114,14 +1335,25 @@ async fn read_loop<S>(
                     }
                     ProtocolMessageTypes::NewPeakWallet => {
                         if let Ok(announced) = NewPeakWallet::from_bytes(&message.data) {
-                            *peak_at.lock().unwrap() = Some(Instant::now());
+                            let now = Instant::now();
+                            let moved = peak.borrow().is_none_or(|last| last.height != announced.height);
+                            {
+                                let mut clock = peak_clock.lock().unwrap();
+                                clock.told = Some(now);
+                                if moved {
+                                    clock.moved = Some(now);
+                                }
+                            }
                             peak.send_replace(Some(Peak { height: announced.height, header_hash: announced.header_hash }));
                         }
                     }
                     _ => {}
                 }
             }
-            WsMessage::Close(_) => break,
+            WsMessage::Close(frame) => {
+                *closed_with.lock().unwrap() = frame.map(|frame| frame.code.into());
+                break;
+            }
             // Pings are answered by the websocket layer; text frames are not Chia protocol.
             _ => {}
         }
@@ -1130,6 +1362,11 @@ async fn read_loop<S>(
     let mut pending = pending.lock().unwrap();
     pending.waiting.clear();
     pending.handshake = None;
+}
+
+/// The time now, in unix seconds, by this computer's clock.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// The window the full node counts requests over.
@@ -1197,7 +1434,7 @@ impl RateGate {
 pub(crate) mod mock {
     use super::*;
     use chia_protocol::{
-        Bytes, Bytes100, ClassgroupElement, Foliage, FoliageBlockData, HeaderBlock, PoolTarget, ProofOfSpace,
+        Bytes, Bytes100, ClassgroupElement, Foliage, FoliageBlockData, FoliageTransactionBlock, HeaderBlock, PoolTarget, ProofOfSpace,
         RewardChainBlock, VDFInfo, VDFProof,
     };
 
@@ -1217,7 +1454,26 @@ pub(crate) mod mock {
         pub peak: Arc<Mutex<Option<Peak>>>,
         /// Every request type received, in order, across connections.
         pub seen: Arc<Mutex<Vec<ProtocolMessageTypes>>>,
+        /// Every hello received, in order (a [`spawn`]ed node's alone).
+        pub hellos: Arc<Mutex<Vec<Handshake>>>,
         task: JoinHandle<()>,
+    }
+
+    /// How a mock full node takes a hello ([`spawn_with`]).
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Manner {
+        /// Its own hello names the second hard fork, as every full node's
+        /// does since Chia 3.0. One that does not is an older version.
+        pub knows_fork: bool,
+        /// It answers with its own hello and then hangs up with this code,
+        /// as a full node does on a peer it will not speak with.
+        pub hangs_up: Option<u16>,
+    }
+
+    impl Default for Manner {
+        fn default() -> Self {
+            Manner { knows_fork: true, hangs_up: None }
+        }
     }
 
     impl Drop for MockNode {
@@ -1275,6 +1531,32 @@ pub(crate) mod mock {
         HeaderBlock::new(vec![], reward, None, proof.clone(), None, proof, None, foliage, None, Bytes::new(vec![]), None)
     }
 
+    /// A handler that serves headers by range, up to its peak at `peak`, as a
+    /// full node does: the block at each height carries the time `time` gives
+    /// it, or none, as a block that is no transaction block does. Everything
+    /// else goes unanswered.
+    pub(crate) fn headers_by_range(peak: u32, time: impl Fn(u32) -> Option<u64> + Send + Sync + 'static) -> Handler {
+        Arc::new(move |m| {
+            if m.msg_type != ProtocolMessageTypes::RequestBlockHeaders {
+                return vec![];
+            }
+            let asked = RequestBlockHeaders::from_bytes(&m.data).unwrap();
+            assert!(!asked.return_filter, "nothing here reads the filters");
+            if asked.end_height > peak || asked.start_height > asked.end_height {
+                return vec![reply(&RejectBlockHeaders::new(asked.start_height, asked.end_height))];
+            }
+            let zero = Bytes32::new([0u8; 32]);
+            let headers = (asked.start_height..=asked.end_height)
+                .map(|height| {
+                    let mut header = header_at(height, zero);
+                    header.foliage_transaction_block = time(height).map(|t| FoliageTransactionBlock::new(zero, t, zero, zero, zero, zero));
+                    header
+                })
+                .collect();
+            vec![reply(&RespondBlockHeaders::new(asked.start_height, asked.end_height, headers))]
+        })
+    }
+
     /// The handler's replies stamped with the request's id, except an
     /// announcement (`NewPeakWallet`) a handler slips in, which stays
     /// unsolicited so the client files it as the peer's new peak.
@@ -1318,6 +1600,12 @@ pub(crate) mod mock {
         spawn_as(bind, Arc::new(chia_ssl::ChiaCertificate::generate().unwrap()), network_id, node_type, genesis_prev, peak, handler).await
     }
 
+    /// A full node of `net` that takes a hello in `manner`.
+    pub(crate) async fn spawn_with(net: &Network, manner: Manner, peak: Option<Peak>, handler: Handler) -> MockNode {
+        let cert = Arc::new(chia_ssl::ChiaCertificate::generate().unwrap());
+        spawn_full("127.0.0.1:0".parse().unwrap(), cert, &net.id, NodeType::FullNode, manner, net.genesis, peak, handler).await
+    }
+
     /// [`spawn_on`] presenting a given certificate: a second address of a node
     /// already running ([`MockNode::cert`]), as a dual-stack full node shows
     /// one certificate at both its addresses.
@@ -1330,13 +1618,28 @@ pub(crate) mod mock {
         peak: Option<Peak>,
         handler: Handler,
     ) -> MockNode {
+        spawn_full(bind, cert, network_id, node_type, Manner::default(), genesis_prev, peak, handler).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn spawn_full(
+        bind: SocketAddr,
+        cert: Arc<chia_ssl::ChiaCertificate>,
+        network_id: &str,
+        node_type: NodeType,
+        manner: Manner,
+        genesis_prev: Bytes32,
+        peak: Option<Peak>,
+        handler: Handler,
+    ) -> MockNode {
         let listener = tokio::net::TcpListener::bind(bind).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let acceptor = acceptor(&cert);
         let peak = Arc::new(Mutex::new(peak));
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let hellos = Arc::new(Mutex::new(Vec::new()));
         let network_id = network_id.to_string();
-        let (peak_shared, seen_shared) = (peak.clone(), seen.clone());
+        let (peak_shared, seen_shared, hellos_shared) = (peak.clone(), seen.clone(), hellos.clone());
         let task = tokio::spawn(async move {
             loop {
                 let Ok((tcp, _)) = listener.accept().await else { break };
@@ -1345,6 +1648,7 @@ pub(crate) mod mock {
                 let handler = handler.clone();
                 let peak = peak_shared.clone();
                 let seen = seen_shared.clone();
+                let hellos = hellos_shared.clone();
                 tokio::spawn(async move {
                     let Ok(tls) = acceptor.accept(tcp).await else { return };
                     let Ok(mut ws) = tokio_tungstenite::accept_async(tls).await else { return };
@@ -1352,18 +1656,20 @@ pub(crate) mod mock {
                         let WsMessage::Binary(bytes) = frame else { continue };
                         let Ok(message) = Message::from_bytes(&bytes) else { continue };
                         seen.lock().unwrap().push(message.msg_type);
+                        let greeting = message.msg_type == ProtocolMessageTypes::Handshake;
                         let replies: Vec<Message> = match message.msg_type {
                             ProtocolMessageTypes::Handshake => {
+                                hellos.lock().unwrap().push(Handshake::from_bytes(&message.data).unwrap());
                                 let mut out = vec![reply(&Handshake::new(
                                     network_id.clone(),
                                     PROTOCOL_VERSION.to_string(),
                                     "mock".to_string(),
                                     0,
                                     node_type,
-                                    vec![],
+                                    full_node_capabilities(manner.knows_fork),
                                 ))];
                                 let announced = *peak.lock().unwrap();
-                                if let Some(p) = announced {
+                                if let Some(p) = announced.filter(|_| manner.hangs_up.is_none()) {
                                     out.push(reply(&NewPeakWallet::new(p.header_hash, p.height, 0, 0)));
                                 }
                                 out
@@ -1385,11 +1691,23 @@ pub(crate) mod mock {
                                 return;
                             }
                         }
+                        if let Some(code) = manner.hangs_up.filter(|_| greeting) {
+                            use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+                            let _ = ws.close(Some(CloseFrame { code: code.into(), reason: "".into() })).await;
+                        }
                     }
                 });
             }
         });
-        MockNode { addr, cert, peak, seen, task }
+        MockNode { addr, cert, peak, seen, hellos, task }
+    }
+
+    /// What a full node names in its hello: Chia 3.0's own list
+    /// (`shared_protocol.py`, `_capabilities`), or an older version's, which
+    /// ends before the second hard fork.
+    pub(crate) fn full_node_capabilities(knows_fork: bool) -> Vec<(u16, String)> {
+        let named: &[u16] = if knows_fork { &[1, 2, 3, HARD_FORK_2] } else { &[1, 2, 3] };
+        named.iter().map(|capability| (*capability, "1".to_string())).collect()
     }
 
     /// The TLS server a full node runs: `cert` presented, a client
@@ -1436,13 +1754,13 @@ pub(crate) mod mock {
                 });
             }
         });
-        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen, task }
+        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen, hellos: Arc::default(), task }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::mock::{header_at, reply, spawn, Handler};
+    use super::mock::{full_node_capabilities, header_at, headers_by_range, reply, spawn, spawn_with, Handler, Manner};
     use super::*;
     use chia_protocol::{CoinState, RequestPuzzleState, RespondPuzzleState};
 
@@ -1451,7 +1769,15 @@ mod tests {
     }
 
     fn net() -> Network {
-        Network { id: "mocknet".to_string(), genesis: genesis(), port: 0, introducers: vec![], consensus: &chia_sdk_types::TESTNET11_CONSTANTS }
+        Network {
+            id: "mocknet".to_string(),
+            genesis: genesis(),
+            port: 0,
+            introducers: vec![],
+            consensus: &chia_sdk_types::TESTNET11_CONSTANTS,
+            hard_fork2: None,
+            stale_after: None,
+        }
     }
 
     fn silent() -> Handler {
@@ -1536,9 +1862,149 @@ mod tests {
     }
 
     /// A mock full node on one of the two real networks: its handshake id
-    /// and its block 0, as a real full node of that network would answer.
+    /// and its block 0, a peak past the network's forks and a newest block of
+    /// a minute ago, as a real full node of that network would answer.
     async fn full_node_of(net: &Network) -> mock::MockNode {
-        spawn(&net.id, NodeType::FullNode, net.genesis, None, silent()).await
+        let height = net.hard_fork2.unwrap_or(0) + 40_000;
+        let fresh = unix_now() - 60;
+        spawn_with(net, Manner::default(), Some(peak_of(height)), headers_by_range(height, move |_| Some(fresh))).await
+    }
+
+    fn peak_of(height: u32) -> Peak {
+        Peak { height, header_hash: header_at(height, genesis()).header_hash() }
+    }
+
+    /// Why the dial of `node` was refused, as [`Unfit`]; `None` when it was
+    /// not, or was refused for something of its own.
+    async fn unfit(node: &mock::MockNode, net: &Network) -> Option<Unfit> {
+        PeerConn::connect(node.addr, Source::Introducer, net, tls()).await.err().and_then(|e| e.downcast_ref::<Unfit>().copied())
+    }
+
+    /// The hello is one list, the same on both networks: Chia's own of
+    /// version 3.0, the second hard fork named, and neither the capability
+    /// that obliges a message this node does not send (7) nor the one that
+    /// has waiting transactions announced to it, which nothing reads (5).
+    #[tokio::test]
+    async fn the_hello_names_the_second_hard_fork_on_every_network() {
+        assert_eq!(CAPABILITIES, [1, 2, 3, 6]);
+        for net in [Network::testnet11(), Network::mainnet()] {
+            let node = full_node_of(&net).await;
+            PeerConn::connect(node.addr, Source::Introducer, &net, tls()).await.unwrap();
+            let hellos = node.hellos.lock().unwrap().clone();
+            assert_eq!(hellos.len(), 1);
+            assert_eq!(hellos[0].capabilities, full_node_capabilities(true), "{}: Chia 3.0's own list", net.id);
+            assert_eq!((hellos[0].node_type, hellos[0].network_id.as_str()), (NodeType::Wallet, net.id.as_str()));
+            assert_eq!(
+                (hellos[0].protocol_version.as_str(), hellos[0].software_version.as_str(), hellos[0].server_port),
+                (PROTOCOL_VERSION, "0.0.0", 0),
+                "and it says nothing of this node"
+            );
+        }
+    }
+
+    /// A full node that never took the network's second hard fork stands
+    /// still just past it and answers as readily as a living one, so it is
+    /// refused once its peak has reached the fork. Below the fork the chain
+    /// is still the one every full node follows, so it is read; and on a
+    /// network that has no such fork nothing is asked of it.
+    #[tokio::test]
+    async fn a_full_node_that_never_took_the_fork_is_refused_once_it_stands_at_it() {
+        let old = Manner { knows_fork: false, hangs_up: None };
+        let forked = Network { hard_fork2: Some(100), ..net() };
+        for (height, refused) in [(99, false), (100, true), (103, true)] {
+            let node = spawn_with(&forked, old, Some(peak_of(height)), silent()).await;
+            assert_eq!(unfit(&node, &forked).await, refused.then_some(Unfit::BeforeFork { fork: 100 }), "an old full node at height {height}");
+        }
+        let node = spawn_with(&forked, old, Some(peak_of(103)), silent()).await;
+        assert!(PeerConn::connect(node.addr, Source::Introducer, &net(), tls()).await.is_ok(), "a network with no such fork");
+        let updated = spawn_with(&forked, Manner::default(), Some(peak_of(103)), silent()).await;
+        assert!(PeerConn::connect(updated.addr, Source::Introducer, &forked, tls()).await.is_ok(), "one that knows the fork is read past it");
+        assert_eq!(
+            Unfit::BeforeFork { fork: 5_086_000 }.to_string(),
+            "it was never updated for the network's fork at height 5086000, so it stands still there"
+        );
+    }
+
+    /// testnet11 as it is today: a full node of version 2.7 stands at
+    /// 5,086,003, the last height it could follow.
+    #[tokio::test]
+    async fn a_full_node_stuck_at_testnet11s_fork_is_refused() {
+        let net = Network::testnet11();
+        let node = spawn_with(&net, Manner { knows_fork: false, hangs_up: None }, Some(peak_of(5_086_003)), silent()).await;
+        assert_eq!(unfit(&node, &net).await, Some(Unfit::BeforeFork { fork: 5_086_000 }));
+    }
+
+    /// A full node past the network's fork says hello and hangs up with
+    /// [`REFUSED_CODE`] on a peer whose hello does not name the fork. That is
+    /// told as what it is, this node's own hello refused; one with no free
+    /// place says hello and closes plainly, and says nothing of us.
+    #[tokio::test]
+    async fn a_refused_hello_is_told_from_a_full_node_with_no_place() {
+        for (code, refused) in [(REFUSED_CODE, true), (1000, false)] {
+            for net in [net(), Network { hard_fork2: Some(100), stale_after: Some(STALE_AFTER), ..net() }] {
+                let node = spawn_with(&net, Manner { knows_fork: true, hangs_up: Some(code) }, Some(peak_of(103)), silent()).await;
+                let err = PeerConn::connect(node.addr, Source::Introducer, &net, tls()).await.err().expect("hung up on");
+                assert_eq!(err.downcast_ref::<Unfit>().copied(), refused.then_some(Unfit::HelloRefused), "code {code}: {err:#}");
+            }
+        }
+        assert_eq!(Unfit::HelloRefused.to_string(), "it refused this node's hello: this version of the game may be too old for the Chia network");
+    }
+
+    /// A full node whose newest block is over a day old by this computer's
+    /// clock is not read: it stands still, whatever stopped it. Only a
+    /// transaction block carries a time, so the newest of the last blocks
+    /// that has one is judged, a second handful asked for when the first has
+    /// none. A block dated ahead of the clock proves nothing against the full
+    /// node, and neither does one that gives no time or serves no headers.
+    #[tokio::test]
+    async fn a_full_node_whose_newest_block_is_over_a_day_old_is_refused() {
+        const HOUR: u64 = 3600;
+        let net = Network { stale_after: Some(STALE_AFTER), ..net() };
+        let now = unix_now();
+        let connect = async |handler: Handler, peak: u32| {
+            let node = spawn_with(&net, Manner::default(), Some(peak_of(peak)), handler).await;
+            let refused = unfit(&node, &net).await;
+            let asked = node.seen.lock().unwrap().iter().filter(|t| **t == ProtocolMessageTypes::RequestBlockHeaders).count();
+            (refused, asked)
+        };
+        // The newest timed block is at height 97 of 100; the one before it is far older.
+        let at = |newest: u64| headers_by_range(100, move |h| [(97, newest), (94, now - 90 * 24 * HOUR)].into_iter().find(|(t, _)| *t == h).map(|(_, t)| t));
+        assert_eq!(connect(at(now - 60), 100).await, (None, 1), "a living one, asked once");
+        assert_eq!(connect(at(now - 23 * HOUR), 100).await, (None, 1), "a clock some time zones ahead is no reason");
+        assert_eq!(connect(at(now + 5 * HOUR), 100).await, (None, 1), "nor is one behind");
+        let (refused, _) = connect(at(now - 30 * HOUR), 100).await;
+        assert!(matches!(refused, Some(Unfit::Stale { age }) if age.as_secs() / HOUR == 30), "{refused:?}");
+        // No time in the last eight blocks: the eight below them are asked for.
+        let deep = headers_by_range(100, move |h| (h == 90).then_some(now - 11 * 24 * HOUR));
+        let (refused, asked) = connect(deep, 100).await;
+        assert!(matches!(refused, Some(Unfit::Stale { age }) if age.as_secs() / (24 * HOUR) == 11), "{refused:?}");
+        assert_eq!(asked, 2);
+        // None in the sixteen either, a chain shorter than that, and headers not served.
+        assert_eq!(connect(headers_by_range(100, |_| None), 100).await, (None, 2));
+        assert_eq!(connect(headers_by_range(5, |_| None), 5).await, (None, 1), "nothing is asked for below block 0");
+        assert_eq!(connect(headers_by_range(50, |_| Some(0)), 100).await, (None, 1), "a refusal says nothing");
+        // A network that sets no limit asks nothing.
+        let node = spawn_with(&net, Manner::default(), Some(peak_of(100)), at(0)).await;
+        let any_age = Network { stale_after: None, ..net.clone() };
+        assert!(PeerConn::connect(node.addr, Source::Introducer, &any_age, tls()).await.is_ok());
+        assert!(!node.seen.lock().unwrap().contains(&ProtocolMessageTypes::RequestBlockHeaders));
+    }
+
+    /// The age limit is a day and the same on both networks, and the words
+    /// name the three things that can be wrong.
+    #[test]
+    fn the_age_limit_is_a_day_and_says_what_can_be_wrong() {
+        for net in [Network::testnet11(), Network::mainnet()] {
+            assert_eq!(net.stale_after, Some(Duration::from_secs(86_400)), "{}", net.id);
+        }
+        assert_eq!(stale(1_000, 1_000 + 86_400, STALE_AFTER), None, "a day to the second is still read");
+        assert_eq!(stale(1_000, 1_001 + 86_400, STALE_AFTER), Some(Unfit::Stale { age: Duration::from_secs(86_401) }));
+        assert_eq!(stale(u64::MAX, 0, STALE_AFTER), None);
+        assert_eq!(
+            Unfit::Stale { age: Duration::from_secs(11 * 86_400 + 5) }.to_string(),
+            "its newest block is 11 days old by this computer's clock: it stands still, or the clock is wrong, or this version of the game is too old for the Chia network"
+        );
+        assert_eq!((hours_or_days(Duration::from_secs(47 * 3600)).as_str(), hours_or_days(Duration::from_secs(48 * 3600)).as_str()), ("47 hours", "2 days"));
     }
 
     /// A testnet11 full node is refused by a lane bound to mainnet, and a
@@ -1730,7 +2196,7 @@ mod tests {
             let pending = Arc::new(Mutex::new(Pending { waiting: HashMap::from([(1, asked_tx)]), handshake: None }));
             let alive = Arc::new(AtomicBool::new(true));
             let half = ReaderHalf { stream: probe, _done: done_tx, _counted: Some(readers.count()) };
-            let reader = read_loop(half, Some(readers.closed.clone()), pending, peak_tx, Arc::new(Mutex::new(None)), alive.clone());
+            let reader = read_loop(half, Some(readers.closed.clone()), pending, peak_tx, Arc::default(), Arc::default(), alive.clone());
             assert_eq!(readers.running(), 1, "{how:?}: counted from before the reader runs");
             match how {
                 How::NeverPolled => drop(reader),

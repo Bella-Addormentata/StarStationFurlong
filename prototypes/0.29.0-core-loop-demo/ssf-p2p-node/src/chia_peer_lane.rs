@@ -138,11 +138,18 @@
 //!     addresses admits a newcomer of a source and network group it lacks,
 //!     in place of one it holds twice over.
 //!   - Every connection passes the header‑0 genesis binding before it counts
-//!     (`chia_peer.rs`, §14 (4)); a peak announced more than
+//!     (`chia_peer.rs`, §14 (4)), and so does the check that the full node
+//!     was not left behind by the network, as one is that never took Chia's
+//!     second hard fork (`PeerConn::check_tip`): two of those agree with each
+//!     other on a chain that ended, and would let a living one go for
+//!     standing alone ahead of them. A peak announced more than
 //!     [`crate::chia_peer::PEAK_STALE`] ago is checked against the chain
 //!     before it is reported, more than [`PEAK_FRESH_AGREED`] ago for an
-//!     agreed read, the publisher's era clock. The peers that answer, a
-//!     carrier's one or an agreed pair, are remembered in the store.
+//!     agreed read, the publisher's era clock; and a connection whose peak
+//!     has not moved for [`STILL_LIMIT`] is let go, whatever it proves, so
+//!     one the network leaves behind while it is connected is dialled again
+//!     and checked. The peers that answer, a carrier's one or an agreed pair,
+//!     are remembered in the store.
 //!   - The pool lock is held for choosing and bookkeeping alone; dials,
 //!     introducer lookups and gossip requests run with it released, one
 //!     requester at a time, so a presence read with a live peer is answered
@@ -188,7 +195,9 @@ use futures_util::future::join_all;
 use rand::seq::SliceRandom;
 
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PuzzleAndSolution};
-use crate::chia_peer::{canonical, group_of, Group, Network, Peak, PeerConn, Readers, Source, Sources, CONNECT_TIMEOUT, PEAK_STALE, PEAK_WAIT};
+use crate::chia_peer::{
+    canonical, group_of, Group, Network, Peak, PeerConn, Readers, Source, Sources, Unfit, CONNECT_TIMEOUT, PEAK_STALE, PEAK_WAIT,
+};
 
 /// Known-good public peers, kept across runs (beside the node's other files).
 pub const STORE_FILE: &str = "chia_peers.json";
@@ -318,6 +327,15 @@ pub const PEAK_FRESH_AGREED: Duration = Duration::from_secs(30);
 /// during the check, and the peer's announcement of it arrives before, or a
 /// moment after, its answer (#271 review, round 23).
 pub const PEAK_GRACE: Duration = Duration::from_secs(1);
+/// How long a connection's peak may stand at one height before the
+/// connection is let go ([`Lane::prove_current`]). A block comes every 19
+/// seconds or so, and an hour without one has a cause: the full node was left
+/// behind (by a fork it does not know, or cut off from its own peers), or the
+/// whole chain rests. In the first case another full node takes the place,
+/// and the old one is refused at its next dial once its newest block is a day
+/// old (`chia_peer::STALE_AFTER`). In the second nothing is lost: the dial
+/// after the wait finds the same height.
+pub const STILL_LIMIT: Duration = Duration::from_secs(3600);
 
 /// What a call site needs of a verdict (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +453,11 @@ struct LaneState {
     /// Why the last agreed choice found no pair in step, when it found pairs
     /// at all ([`Lane::choose_in_step`]): the request's final error says so.
     out_of_step: Option<String>,
+    /// Why the last full node that took a connection could not be read, when
+    /// it says something of this version of the game or of this computer too
+    /// ([`Unfit`]); forgotten once one can be. A request that finds nobody to
+    /// ask names it.
+    unfit: Option<Unfit>,
     store_loaded: bool,
     known: Vec<StoredPeer>,
     /// Tests only: judge discovered addresses as the node does, admitting
@@ -886,6 +909,12 @@ impl Lane {
         let state = self.state.lock().await;
         self.refuse_if_closed()?;
         let connected = state.conns.len();
+        // Nobody to ask, and the last full node reached said why: a game too
+        // old for its network, or a computer whose clock is wrong, is told
+        // so instead of hearing that nobody is there.
+        if let Some(unfit) = state.unfit.filter(|_| connected == 0) {
+            return Err(unanswered(format!("no full-node peer can be read; the last one reached was refused because {unfit}")));
+        }
         Err(unanswered(match (trust, state.out_of_step.as_deref()) {
             (Trust::Carrier, _) => "no full-node peer reachable".to_string(),
             (Trust::Agreed, Some(why)) => format!("no two full-node peers in step: {why}"),
@@ -1638,6 +1667,7 @@ impl Lane {
                             continue;
                         }
                     }
+                    state.unfit = None;
                     if state.conns.len() < MAX_CONNS {
                         eprintln!("⛓️ chain peers: {} ({}) connected", cand.addr, cand.source().label());
                         state.conns.push(conn);
@@ -1647,6 +1677,9 @@ impl Lane {
                 }
                 Err(e) => {
                     eprintln!("⛓️ chain peers: {} ({}): {e:#}", cand.addr, cand.source().label());
+                    if let Some(unfit) = e.downcast_ref::<Unfit>() {
+                        state.unfit = Some(*unfit);
+                    }
                     self.aside(state, cand, now + cool_for);
                 }
             }
@@ -2027,8 +2060,12 @@ impl Lane {
     /// stopped relaying peaks (stalled, or half-open), so it is let go and the
     /// request is non-final until a live peer answers. A peak at the top of
     /// the `u32` range has no block above it to ask for: the announcement is
-    /// not credible, and the connection is let go the same. Returns the peak
-    /// to judge by: the one given, or the newer one.
+    /// not credible, and the connection is let go the same. Nor does a peak
+    /// that has stood at one height for [`STILL_LIMIT`] count any more,
+    /// though no block stands above it: a full node the network left behind
+    /// proves its peak for ever, so the connection is let go and dialled
+    /// again after [`RETRY_AFTER`], where the dial's own checks judge it.
+    /// Returns the peak to judge by: the one given, or the newer one.
     async fn prove_current(&self, peer: &Arc<PeerConn>, peak: Peak) -> Result<Peak, ChainError> {
         let Some(above) = peak.height.checked_add(1) else {
             self.drop_conn(peer).await;
@@ -2041,6 +2078,11 @@ impl Lane {
         let answer = peer.request_fallible::<RespondBlockHeader, RejectHeaderRequest, _>(RequestBlockHeader::new(above)).await;
         match answer {
             Ok(Err(_)) => {
+                if let Some(still) = peer.still_for().filter(|still| *still > STILL_LIMIT) {
+                    let why = format!("no block above height {} for {} minutes", peak.height, still.as_secs() / 60);
+                    self.let_go(&mut *self.state.lock().await, peer, RETRY_AFTER, &why);
+                    return Err(unanswered(format!("{}: {why}; the connection is let go", peer.addr())));
+                }
                 peer.touch_peak();
                 Ok(peak)
             }
@@ -4249,7 +4291,15 @@ mod tests {
     }
 
     fn net() -> Network {
-        Network { id: "mocknet".to_string(), genesis: genesis(), port: 0, introducers: vec![], consensus: &chia_sdk_types::TESTNET11_CONSTANTS }
+        Network {
+            id: "mocknet".to_string(),
+            genesis: genesis(),
+            port: 0,
+            introducers: vec![],
+            consensus: &chia_sdk_types::TESTNET11_CONSTANTS,
+            hard_fork2: None,
+            stale_after: None,
+        }
     }
 
     static TLS: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| tls_client_config().unwrap());
@@ -6121,6 +6171,45 @@ mod tests {
         let conns = lane_q.live_conns().await;
         assert_eq!(conns.len(), 1);
         assert!(conns[0].peak_age().is_some_and(|age| age < PEAK_STALE), "the announcement counts as fresh again");
+
+        // An hour at one height is no quiet chain any more: whatever the peer
+        // proves, the connection is let go, for the dial that follows to judge.
+        conns[0].backdate_move(STILL_LIMIT - Duration::from_secs(60));
+        conns[0].mark_peak_stale();
+        assert_eq!(carrier_q.peak_height().await.unwrap(), 100, "just under the hour it still counts");
+        conns[0].backdate_move(STILL_LIMIT + Duration::from_secs(60));
+        assert_eq!(carrier_q.peak_height().await.unwrap(), 100, "a fresh announcement is not asked about");
+        conns[0].mark_peak_stale();
+        let err = carrier_q.peak_height().await.unwrap_err();
+        assert!(err.to_string().contains("no block above height 100 for 61 minutes"), "{err}");
+        assert_eq!(lane_q.live_count().await, 0, "let go");
+        let state = lane_q.state.lock().await;
+        assert!(state.cooling.get(&quiet.addr).is_some_and(|until| *until > Instant::now() + RETRY_AFTER / 2), "and left alone for a while");
+        assert!(state.candidates.iter().any(|c| c.addr == quiet.addr), "but dialled again after it");
+    }
+
+    /// Every full node reached refuses this node's hello, as they do on a
+    /// game that does not know their fork: the request's error says that,
+    /// not that nobody is there. Once a full node can be read, the reason is
+    /// forgotten.
+    #[tokio::test]
+    async fn a_game_too_old_for_the_network_is_told_so() {
+        use crate::chia_peer::mock::{spawn_with, Manner};
+        let refusing = Manner { knows_fork: true, hangs_up: Some(crate::chia_peer::REFUSED_CODE) };
+        let a = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let b = spawn_with(&net(), refusing, Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let lane = lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None);
+        for trust in [Trust::Carrier, Trust::Agreed] {
+            let err = PeerLane::new(lane.clone(), trust).peak_height().await.unwrap_err();
+            assert!(matches!(err, ChainError::Unanswered(_)), "no verdict on anything, so a parked spend stays parked: {err}");
+            assert!(err.to_string().contains("this version of the game may be too old for the Chia network"), "{trust:?}: {err}");
+        }
+        let healthy = full_node(vec![], (1, None), Some(peak_at(100))).await;
+        push_candidates(&mut *lane.state.lock().await, vec![Candidate::new(healthy.addr, Source::Gossip)]);
+        assert_eq!(PeerLane::new(lane.clone(), Trust::Carrier).peak_height().await.unwrap(), 100);
+        assert_eq!(lane.state.lock().await.unfit, None);
+        let err = PeerLane::new(lane.clone(), Trust::Agreed).peak_height().await.unwrap_err();
+        assert!(err.to_string().contains("fewer than two agreeing"), "one that can be read is there: {err}");
     }
 
     #[tokio::test]

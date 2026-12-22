@@ -126,7 +126,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
-use super::{acceptor, header_on, reply, MockNode};
+use super::{acceptor, full_node_capabilities, header_on, reply, MockNode};
 use crate::chia_network::ChiaNet;
 use crate::chia_peer::{tls_client_config, Network, Source, PROTOCOL_VERSION};
 use crate::chia_peer_lane::Lane;
@@ -1231,7 +1231,8 @@ impl Shared {
     fn handshake(&self, announced: &mut watch::Receiver<Announcement>) -> Vec<WsMessage> {
         let model = self.model.lock().unwrap();
         let now = *announced.borrow_and_update();
-        let handshake = Handshake::new(model.network.id.clone(), PROTOCOL_VERSION.to_string(), "mock".to_string(), 0, NodeType::FullNode, vec![]);
+        let capabilities = full_node_capabilities(true);
+        let handshake = Handshake::new(model.network.id.clone(), PROTOCOL_VERSION.to_string(), "mock".to_string(), 0, NodeType::FullNode, capabilities);
         let mut out = vec![binary(&reply(&handshake))];
         out.extend(now.frames(now.height));
         out
@@ -1367,9 +1368,11 @@ pub(crate) struct MockChain(Arc<Shared>);
 pub(crate) struct Saved(Chain);
 
 impl MockChain {
-    /// Block 0 alone, on `net`'s genesis challenge.
+    /// Block 0 alone, on `net`'s genesis challenge. The chain's blocks are
+    /// dated from [`BASE_TIMESTAMP`] on, years ago, so a lane on it reads
+    /// them whatever their age ([`Network::stale_after`]).
     pub(crate) fn new(net: ChiaNet) -> Self {
-        let network = Network { introducers: vec![], ..Network::of(net) };
+        let network = Network { introducers: vec![], stale_after: None, ..Network::of(net) };
         let chain = Chain::new(network.genesis);
         let announced = Announcement { generation: 0, height: 0, header_hash: chain.hash(0).expect("block 0"), fork_point: 0 };
         let model = Model {
@@ -1454,7 +1457,7 @@ impl MockChain {
                 tokio::spawn(serve(shared.clone(), index, node_requests.clone(), acceptor.clone(), tcp, announced, conn));
             }
         });
-        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen: requests, task }
+        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen: requests, hellos: Arc::default(), task }
     }
 
     /// Two nodes on this chain: what an agreed lane needs.
