@@ -1314,18 +1314,18 @@ function refreshPartsRows(): void {
   `;
 }
 
-/** 🏗️ Rebuild the BUILDING rows: the room's materials (what no build has set
- *  aside), its construction robots, and the step under way. */
+/** 🏗️ Rebuild the BUILDING rows: the room's materials (what a build has set
+ *  aside too), its construction robots, and the step under way. */
 function refreshBuildRows(): void {
   const host = panel?.querySelector<HTMLElement>('#dev-build-rows');
   if (!host) return;
-  const { builds, spare, robots } = readRoomBuilds();
+  const { builds, stock, robots } = readRoomBuilds();
   const open = builds.find((b) => b.state !== 'built');
   const count = (n: number) => `<span style="color:rgba(255,179,0,0.5);">× ${n}</span>`;
   const row = (label: string, button: string) => `<div style="${ROW_STYLE}"><span>${label}</span>${button}</div>`;
   host.innerHTML = [
     ...MATERIALS.map((m) => row(
-      `${m.icon} ${m.many.toUpperCase()} ${count(spare[m.kind])}`,
+      `${m.icon} ${m.many.toUpperCase()} ${count(stock[m.kind])}`,
       `<button type="button" data-dev-action="add-material" data-kind="${m.kind}" style="${BTN_STYLE}">+${MATERIAL_BUNDLE}</button>`,
     )),
     row(

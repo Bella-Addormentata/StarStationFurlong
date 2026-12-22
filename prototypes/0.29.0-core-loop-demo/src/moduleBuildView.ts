@@ -548,6 +548,7 @@ export class ModuleBuildView {
     const crew = goal >= last ? 0 : Math.min(this.hands, robots);
     while (this.arms.length < crew) {
       const arm = new Arm(this.steel, this.arms.length);
+      arm.group.visible = false; // until there is a first piece to stand on
       arm.group.traverse((o) => { o.raycast = () => {}; });
       this.arms.push(arm);
       this.group.add(arm.group);

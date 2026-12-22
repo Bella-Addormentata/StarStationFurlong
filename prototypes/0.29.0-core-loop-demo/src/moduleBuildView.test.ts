@@ -43,6 +43,9 @@ describe('a module being built, as drawn', () => {
 
   it('has an arm for each robot at work, none once it is built', () => {
     const view = new ModuleBuildView('x-', 0);
+    // Waiting for the first beams: nothing out there for an arm to stand on.
+    view.update(0.1, 0, 3, false);
+    expect(armsAt(view)).toBe(0);
     view.update(0.1, 1.5, 3, true);
     expect(armsAt(view)).toBe(3);
     view.update(0.1, 1.5, 9, true);
