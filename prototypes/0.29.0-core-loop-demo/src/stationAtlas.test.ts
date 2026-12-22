@@ -752,6 +752,33 @@ describe('🏗️ what a module is building travels with the atlas', () => {
     expect(readAtlas()['module-a'].builds).toEqual([news]);
   });
 
+  it.each([
+    ['is not brought back by an older copy that its doors let in', [], []],
+    ['is learned from such a copy where we know nothing of it', undefined, [news]],
+  ])('%s', (_, builds, after) => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', builds, doors: [door] });
+    const doors = { n: { targetRoomId: 'module-nbr' }, s: { targetRoomId: 'module-gone' } };
+    doc.getMap('atlas').set('module-a', copy({ builds: [news], doors }, -5000));
+    bind('module-self');
+    expect(Object.keys(readAtlas()['module-a'].doors)).toEqual(['n', 's']);
+    expect(readAtlas()['module-a'].builds).toEqual(after);
+  });
+
+  it('is not published over a newer word of it, whatever doors ours adds', () => {
+    bind('module-self');
+    doc.getMap('atlas').set('module-a', copy({ builds: [] }, 0));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 5000);
+    harvestIntoAtlas({
+      roomId: 'module-a', name: 'A', builds: [news], doors: [door, { doorId: 's', targetSeed: 'ssf://room#room=module-gone' }],
+    });
+    clock.mockRestore();
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-a') as { doors: object; builds: unknown };
+    expect(Object.keys(published.doors)).toEqual(['n', 's']);
+    expect(published.builds).toEqual([]);
+  });
+
   it('is cleaned of what a peer made up, and refused when it is no short list', () => {
     doc.getMap('atlas').set('module-a', copy({ builds: [news, { ...news, crew: -1 }, 'x'] }, 0));
     doc.getMap('atlas').set('module-b', { ...copy({ builds: { length: 1 } }, 0), roomId: 'module-b' });
