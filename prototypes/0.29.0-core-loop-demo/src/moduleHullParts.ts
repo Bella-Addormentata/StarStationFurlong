@@ -235,11 +235,18 @@ export function endPanels(b: Barrel, end: HullEnd): Piece[] {
   });
 }
 
+/** Closes a docking ring behind the collar in it. */
+export function ringPlate(b: Barrel, end: HullEnd): Piece {
+  const size = 2 * RING_INNER * ringScale(b) + 0.2;
+  return sheet('plate', V(end.x, AXIS_Y, end.sign * (b.long - 0.4)), V(0, 0, end.sign), [size, PLATE, size], 0, V(1, 0, 0));
+}
+
+/** The bellows on a docking ring no door is in, and the shut hatch behind. */
 export function bellowsAt(b: Barrel, end: HullEnd): Piece {
   const k = ringScale(b);
   return {
     shape: 'bellows', seam: true, from: V(0, 0, end.sign),
-    place: lay(V(0, AXIS_Y, end.sign * b.long), V(1, 0, 0), V(0, 0, end.sign), [k, 1, k]),
+    place: lay(V(end.x, AXIS_Y, end.sign * b.long), V(1, 0, 0), V(0, 0, end.sign), [k, 1, k]),
     welds: Array.from({ length: 9 }, (_, i) => rim(end, (i * Math.PI) / 4, RING_INNER * k, end.sign * (b.long + 0.1))),
   };
 }
@@ -380,7 +387,10 @@ export function finishedPieces({ barrel: b, doors, ends, windows, taken }: Finis
       const box = boundsOf(p);
       return box.min.z > b.from + 0.2 && box.max.z < b.to - 0.2 && free(p);
     }),
-    ...at.map((end) => bellowsAt(b, { ...end, x: 0 })).filter(free),
+    ...at.map((end) => {
+      const bellows = bellowsAt(b, end);
+      return !doors.some((d) => END[d.wall] === end.sign) && free(bellows) ? bellows : ringPlate(b, end);
+    }),
     ...windows,
   ];
 }

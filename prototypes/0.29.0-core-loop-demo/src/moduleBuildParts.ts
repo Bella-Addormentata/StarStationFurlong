@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import type { DoorWall } from './doorLayoutDoc';
 import {
   AXIS_Y, OUT, PLATE, RING_OUTER, SIDES_UP, STANDARD, V, angleOf, bellowsAt, corner as cornerOf, dockingRing, doorway, endOf, endPanels,
-  hullCells, hullFittings, lay, portAt, rim, run, sheet, type HullCell, type HullEnd, type Piece,
+  hullCells, hullFittings, lay, portAt, rim, ringPlate, run, sheet, type HullCell, type HullEnd, type Piece,
 } from './moduleHullParts';
 
 /** Where a welding arm stands: a point on a piece already in place, and the
@@ -152,7 +152,11 @@ export function modulePieces(wall: DoorWall, lateral: number): BuildPart[] {
   const hull = [...inwards(pipes), ...inwards(wires), ...plated(cells.filter((c) => c.end === 0))];
 
   // ── 4. FIT-OUT ──
-  const closed = (end: HullEnd) => [...plated(cells.filter((c) => c.end === end.sign)), ...endPanels(STANDARD, end)];
+  const closed = (end: HullEnd) => [
+    ...plated(cells.filter((c) => c.end === end.sign)),
+    ...(onEnd && end === near ? [ringPlate(STANDARD, end)] : []),
+    ...endPanels(STANDARD, end),
+  ];
   const bellows = (onEnd ? [far] : [near, far]).map((end) => bellowsAt(STANDARD, end));
   const fitOut = [...closed(near), ...closed(far), ...hullFittings(STANDARD, [birth]), ...bellows];
 

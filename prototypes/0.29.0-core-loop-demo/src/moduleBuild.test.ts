@@ -12,7 +12,7 @@ import {
 } from './moduleBuild';
 import {
   MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, builtModules, cancelModuleBuild, doorIsBuilding, doorsBuildingIn,
-  finishModuleBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
+  finishModuleBuild, modulesBuiltHere, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
 import { bindRobotDoc, clearRobotConfig, releaseOrphanedDocks, writeRobotConfig } from './robotDoc';
@@ -260,8 +260,10 @@ describe('a room building modules', () => {
     // The same module again starts from nothing.
     start({}, 6);
     expect(first(7).progress.part).toBeCloseTo(1 / 12);
+    expect([...modulesBuiltHere()]).toEqual([]);
     finishModuleBuild('module-a', at(60));
     expect(read(60)).toMatchObject({ builds: [], stock: mats({ beam: 5 }) });
+    expect([...modulesBuiltHere()]).toEqual(['module-a']);
     // Ended twice (two games at once) takes them once.
     finishModuleBuild('module-a', at(61));
     expect(read(61).stock).toEqual(mats({ beam: 5 }));

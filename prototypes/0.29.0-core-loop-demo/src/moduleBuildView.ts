@@ -270,13 +270,14 @@ function shapeOf(p: Piece): THREE.BufferGeometry {
         tube(bentPath([[-0.7, 0.1, size.z / 2 - 0.1], [-0.7, 0.55, size.z / 2 + 0.1], [0.7, 0.55, size.z / 2 + 0.1], [0.7, 0.1, size.z / 2 - 0.1]].map((v) => new THREE.Vector3(...v)), 0.12), 0.06, 'greyPipe', 24, 6),
       ]);
     case 'window': {
-      // A frame round the pane (glowOf).
+      // A frame round the glass (glowOf), and bars across a long one.
       const RAIL = 0.14;
-      const rails: Array<[Vec, Vec]> = [-1, 1].flatMap((s): Array<[Vec, Vec]> => [
-        [[size.x, size.y, RAIL], [0, 0, (s * (size.z - RAIL)) / 2]],
-        [[RAIL, size.y, size.z - 2 * RAIL], [(s * (size.x - RAIL)) / 2, 0, 0]],
+      const panes = Math.max(1, Math.round(size.x / 1.5));
+      return joined([
+        ...[-1, 1].map((s) => box([size.x, size.y, RAIL], [0, 0, (s * (size.z - RAIL)) / 2], steel)),
+        ...Array.from({ length: panes + 1 }, (_, i) =>
+          box([RAIL, size.y, size.z - 2 * RAIL], [(size.x - RAIL) * (i / panes - 0.5), 0, 0], steel)),
       ]);
-      return joined(rails.map(([rail, at]) => box(rail, at, steel)));
     }
     case 'bellows': {
       const ribs: Range[] = [];
@@ -301,17 +302,27 @@ function shapeOf(p: Piece): THREE.BufferGeometry {
 /** Portholes, blue in the slopes and warm in the roof, windows, and the lamp
  *  on the hatch behind the bellows. */
 const GLASS = [0x7cc8de, 0xd9a860];
+const PANE = 0x4d8ea8;
 const LAMP = 0xffd489;
 
 /** What shines on a piece, in its place's frame at its true size. */
-function glowOf(p: Piece): { glass: THREE.BufferGeometry; color: number } | null {
+function glowOf(p: Piece): Array<{ glass: THREE.BufferGeometry; color: number }> {
   const size = sizeOf(p);
   const flat = (g: THREE.BufferGeometry, high: number) => g.rotateX(-Math.PI / 2).translate(0, high, 0);
   switch (p.shape) {
-    case 'porthole': return { glass: flat(new THREE.CircleGeometry(size.x * 0.35, 18), 0.04), color: GLASS[p.look ?? 0] };
-    case 'window': return { glass: flat(new THREE.PlaneGeometry(size.x - 0.1, size.z - 0.1), 0.04), color: GLASS[0] };
-    case 'bellows': return { glass: flat(new THREE.CircleGeometry(0.42 * size.x, 18), 0.57), color: LAMP };
-    default: return null;
+    case 'porthole': return [{ glass: flat(new THREE.CircleGeometry(size.x * 0.35, 18), 0.04), color: GLASS[p.look ?? 0] }];
+    case 'window': {
+      // Light falls across the glass at a slant.
+      const [w, h] = [size.x - 0.1, size.z - 0.1];
+      const slant = new THREE.PlaneGeometry(0.25 * Math.min(w, h), h);
+      slant.applyMatrix4(new THREE.Matrix4().makeShear(0, 0, (0.4 * Math.min(w, h)) / h, 0, 0, 0));
+      return [
+        { glass: flat(new THREE.PlaneGeometry(w, h), 0.04), color: PANE },
+        { glass: flat(slant, 0.05), color: GLASS[0] },
+      ];
+    }
+    case 'bellows': return [{ glass: flat(new THREE.CircleGeometry(0.42 * size.x, 18), 0.57), color: LAMP }];
+    default: return [];
   }
 }
 
@@ -329,15 +340,13 @@ export function mergedPieces(pieces: readonly Piece[], plain: readonly THREE.Buf
     ...pieces.map((p) => shapeOf(p).applyMatrix4(UNIT[p.shape] ? p.place : spotOf(p))),
     ...plain.map((g) => paintFlat(g.toNonIndexed(), 'steel')),
   ]);
-  const lit = pieces.flatMap((p) => {
-    const glow = glowOf(p);
-    if (!glow) return [];
-    const g = glow.glass.applyMatrix4(spotOf(p)).toNonIndexed();
-    glow.glass.dispose();
-    const { r, g: green, b } = new THREE.Color(glow.color);
+  const lit = pieces.flatMap((p) => glowOf(p).map(({ glass, color }) => {
+    const g = glass.applyMatrix4(spotOf(p)).toNonIndexed();
+    glass.dispose();
+    const { r, g: green, b } = new THREE.Color(color);
     g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.getAttribute('position').count }, () => [r, green, b]).flat(), 3));
-    return [g];
-  });
+    return g;
+  }));
   return { steel, glass: lit.length > 0 ? joined(lit) : null };
 }
 
@@ -555,8 +564,7 @@ export class ModuleBuildView {
   private single(part: BuildPart): THREE.Object3D {
     const mesh = new THREE.Mesh(shapeOf(part), this.steel);
     mesh.matrixAutoUpdate = false;
-    const glow = glowOf(part);
-    if (glow) mesh.add(new THREE.Mesh(glow.glass, new THREE.MeshBasicMaterial({ color: glow.color, fog: false, side: THREE.DoubleSide })));
+    for (const { glass, color } of glowOf(part)) mesh.add(new THREE.Mesh(glass, new THREE.MeshBasicMaterial({ color, fog: false, side: THREE.DoubleSide })));
     return mesh;
   }
 

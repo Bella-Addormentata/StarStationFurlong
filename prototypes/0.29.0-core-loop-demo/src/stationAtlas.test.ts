@@ -9,8 +9,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
-  atlasComponent, atlasLayout, atlasPoses, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, moduleOverlapAt, pushAtlasToDoc,
-  readAtlas, roomIdFromSeed, seedAtlasDefaults,
+  atlasComponent, atlasLayout, atlasPoses, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOverlapAt,
+  platedRooms, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults,
 } from './stationAtlas';
 import type { BundledAtlasEntry } from './stationAtlas';
 
@@ -760,6 +760,74 @@ describe('🏗️ what a module is building travels with the atlas', () => {
     expect(readAtlas()['module-a'].builds).toEqual([news]);
     expect(readAtlas()['module-b']).toBeUndefined();
     expect(readAtlas()['module-c']).toBeUndefined();
+  });
+});
+
+describe('🏗️ which modules robots built travels with the atlas', () => {
+  const door = { doorId: 'east', targetSeed: 'ssf://room#room=module-new', wall: 'x+' as const, lateral: 1, farDoor: 'd:1', farWall: 'x-' as const, farLateral: 0, transient: false };
+  const back = { doorId: 'd:1', targetSeed: 'ssf://room#room=home', wall: 'x-' as const, lateral: 0, farDoor: 'east', farWall: 'x+' as const, farLateral: 1, transient: false };
+  /** The home's copy as a client from before this would write it. */
+  const older = (ahead: number, over: object = {}) => ({
+    roomId: 'home', name: 'HOME', doors: { east: { targetRoomId: 'module-new', targetSeed: '', wall: 'x+', lateral: 1 } }, updatedAt: Date.now() + ahead, ...over,
+  });
+
+  it('is said by the door it was built at, then by the module itself, for good', () => {
+    bind('home');
+    harvestIntoAtlas({ roomId: 'home', name: 'HOME', doors: [{ ...door, plated: true }, { ...door, doorId: 'west', targetSeed: 'ssf://room#room=module-old', plated: false }] });
+    expect([...platedRooms(readAtlas())]).toEqual(['module-new']);
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('home');
+
+    // Someone who was never at that door learns it, and walks in.
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('home', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-new', isPassagePublic: () => false });
+    expect([...platedRooms(readAtlas())]).toEqual(['module-new']);
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', doors: [back] });
+    expect(readAtlas()['module-new'].plated).toBe(true);
+    expect(readAtlas()['home'].plated).toBeUndefined();
+    pushAtlasToDoc();
+    expect((peer.getMap('atlas').get('module-new') as { plated?: unknown }).plated).toBe(true);
+
+    // It leaves for another station: neither the door nor its room says so any more.
+    harvestIntoAtlas({ roomId: 'home', name: 'HOME', doors: [] });
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', doors: [] });
+    expect([...platedRooms(readAtlas())]).toEqual(['module-new']);
+  });
+
+  it("outlasts an older client's silence, and is told to a copy that lacks it", () => {
+    harvestIntoAtlas({ roomId: 'home', name: 'HOME', doors: [{ ...door, plated: true }] });
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', doors: [back] });
+    const copy = { roomId: 'module-new', name: 'NEW', doors: { 'd:1': { targetRoomId: 'home', targetSeed: '' } }, updatedAt: Date.now() + 1000 };
+    doc.getMap('atlas').set('home', older(1000));
+    doc.getMap('atlas').set('module-new', copy);
+    bind('module-other');
+    expect(readAtlas()['home'].doors.east.plated).toBe(true);
+    expect(readAtlas()['module-new'].plated).toBe(true);
+    expect((doc.getMap('atlas').get('module-new') as { plated?: unknown }).plated).toBe(true);
+    // A door that leads elsewhere by now was not built there.
+    doc.getMap('atlas').set('home', older(3000, { doors: { east: { targetRoomId: 'module-bought', targetSeed: '' } } }));
+    expect(readAtlas()['home'].doors.east.plated).toBeUndefined();
+    expect([...platedRooms(readAtlas())]).toEqual(['module-new']);
+  });
+
+  it('is nothing but true, and learnt from a copy no newer than ours', () => {
+    doc.getMap('atlas').set('module-a', { ...shared('module-a', Date.now() - 1000), plated: 'yes' });
+    bind('module-self');
+    expect(readAtlas()['module-a'].plated).toBeUndefined();
+    doc.getMap('atlas').set('module-a', { ...shared('module-a', readAtlas()['module-a'].lastSeen), plated: true });
+    expect(readAtlas()['module-a'].plated).toBe(true);
+  });
+
+  it('knows the doors of a module nobody has been in from the rooms beside it', () => {
+    harvestIntoAtlas({ roomId: 'home', name: 'HOME', doors: [door] });
+    expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: 0 }]);
+    expect(joinedDoorsOf(readAtlas(), 'home')).toEqual([{ wall: 'x+', lateral: 1 }]);
+    // Its own word and its neighbour's are one door.
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', doors: [back] });
+    expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: 0 }]);
+    expect(joinedDoorsOf(readAtlas(), 'nowhere')).toEqual([]);
   });
 });
 
