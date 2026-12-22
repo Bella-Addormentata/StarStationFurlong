@@ -5,7 +5,7 @@
 //! [`resolve_presence_by_ck`]). The inbox and beacon kinds of P6b will only
 //! change the hint and the opener again ([`read_hint_with`]).
 //!
-//! Flow (source-verified chia-sdk 0.34 API):
+//! Flow (the chia-sdk calls checked against the crates' own source):
 //!   hint -> get_coin_records_by_hint (spent coins INCLUDED — every publish
 //!   spends the previous record coin; pages followed via `next_cursor`) ->
 //!   get_puzzle_and_solution on the PARENT coin -> run_puzzle -> the create_coin
@@ -23,6 +23,10 @@
 //!     cursor, and the height only moves once a listing ended fully examined.
 //!   * Parent fetches are capped per poll ([`MAX_PARENT_FETCHES_PER_POLL`]); a
 //!     flooded hint costs a bounded number of calls, not a scan of 50,000 ids.
+//!   * A coin whose parent's spend does not run here is SKIPPED, never an
+//!     error: anyone may file a coin under a public hint, made by a puzzle this
+//!     node's library does not know (Chia's second hard fork added operators),
+//!     and one such coin must not hide the records beside it.
 //!   * Records are RANKED by their signed `issued_at`, never by block height:
 //!     the publisher signs the time, the block only proves "after". Replayed old
 //!     ciphertexts therefore never outrank a fresh record.
@@ -315,6 +319,7 @@ pub async fn read_hint_items<T: Send>(
 
     let mut out = Vec::new();
     let mut fetched = 0usize;
+    let mut unreadable = 0usize;
     let mut capped = false;
     for rec in coins {
         let coin_id: [u8; 32] = rec.coin.coin_id().to_bytes();
@@ -346,13 +351,27 @@ pub async fn read_hint_items<T: Send>(
                 }
             };
         cursor.mark_seen(coin_id);
-        let ciphertext = match extract_ciphertext(&parent_spend, hint)? {
-            Some(ct) => ct,
-            None => continue,
+        // A spend that does not run here is no record of ours, whose puzzles
+        // every node runs: a stranger's coin, examined and passed over like one
+        // with nothing to open. As an error it would end the read of the whole
+        // hint at every beat, and the records beside it would never be found.
+        let ciphertext = match extract_ciphertext(&parent_spend, hint) {
+            Ok(Some(ct)) => ct,
+            Ok(None) => continue,
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         if let Some(item) = opener(&ciphertext, rec.coin.parent_coin_info, rec.confirmed_block_index) {
             out.push(FoundItem { item, coin_id: Bytes32::new(coin_id), confirmed_height: rec.confirmed_block_index, hint });
         }
+    }
+    if unreadable > 0 {
+        eprintln!(
+            "⛓️ ChiaHub resolve: {unreadable} coin(s) under hint {} skipped: the spend that made them does not run here",
+            hex::encode(&hint.to_bytes()[..8])
+        );
     }
     cursor.backlog = capped;
     if capped {
@@ -1729,6 +1748,15 @@ mod tests {
             self.filed.entry(hint).or_default().push(record);
         }
 
+        /// File a coin under `hint` whose parent's spend does not run: it
+        /// raises, as one that calls an operator this node does not know may.
+        fn file_unreadable(&mut self, hint: Bytes32, parent: [u8; 32], height: u32) {
+            self.file(hint, vec![], parent, height);
+            let raises = PuzzleAndSolution { puzzle_reveal: chia_protocol::Program::from(vec![0xff, 0x08, 0x80]), solution: chia_protocol::Program::from(vec![0x80]) };
+            assert!(extract_ciphertext(&raises, hint).is_err());
+            self.spends.insert(Bytes32::new(parent), raises);
+        }
+
         /// The hints listed since the last call, in the order asked.
         fn asked(&self) -> Vec<[u8; 32]> {
             std::mem::take(&mut *self.asked.lock().unwrap())
@@ -1861,6 +1889,54 @@ mod tests {
             let beacons = read_beacons(net, &chain, peak, now).await.unwrap();
             assert_eq!(beacons.iter().map(|f| f.item.node_id).collect::<Vec<_>>(), vec![sk.public()], "{net:?}: the beacon");
         }
+    }
+
+    /// Anyone may file a coin under a hint they can see, and the chain knows
+    /// puzzles this node does not. One coin whose parent's spend does not run
+    /// here is passed over by every reader: the listing, the knock and the
+    /// beacon beside it are read all the same, the bad coin counts as
+    /// examined, so no later beat fetches it again, and nothing is left to
+    /// read. As an error it ended the read of its hint at every beat.
+    #[tokio::test]
+    async fn a_coin_whose_spend_does_not_run_hides_no_record_beside_it() {
+        use crate::chia_lane::{AddrEntry, BeaconV2, KnockV2, PresenceV2, ERA_BLOCKS, KIND_KNOCK, KIND_PRESENCE};
+        let net = ChiaNet::Testnet11;
+        let (ck, kx_secret, room_key) = ([21u8; 32], [22u8; 32], [23u8; 32]);
+        let kx_public = curve25519_dalek::MontgomeryPoint::mul_base_clamped(kx_secret).to_bytes();
+        let lane = chia_lane::derive_lane_token(&room_key);
+        let (now, era) = (1_791_700_000u64, 12u64);
+        let (height, peak) = (12 * ERA_BLOCKS + 10, 12 * ERA_BLOCKS + 50);
+        let sk = iroh::SecretKey::generate();
+        let hints = [chia_lane::derive_ck_hint(net, &ck, era), chia_lane::derive_inbox_hint(net, &ck, &lane, era), chia_lane::derive_beacon_hint(net, era)];
+
+        let mut chain = MemoChain::default();
+        // One newer than the record under each hint and one older, so one is
+        // met first and one last whichever way a reader goes.
+        for (i, hint) in (0u8..).zip(hints) {
+            chain.file_unreadable(Bytes32::new(hint), [0x60 + i; 32], height + 5);
+            chain.file_unreadable(Bytes32::new(hint), [0x70 + i; 32], height - 5);
+        }
+        let addrs = vec![AddrEntry { addr: "198.51.100.7:4444".parse().unwrap(), flags: 1 }];
+        let listing = PresenceV2 { era, node_id: sk.public(), kx_pk: [1u8; 32], issued_at: now - 60, expires_at: now + 3600, addrs };
+        let sealed = chia_lane::seal_v2(net, &ck, KIND_PRESENCE, era, &chia_lane::encode_presence_v2(&listing, &sk).unwrap()).unwrap();
+        chain.file(Bytes32::new(hints[0]), sealed, [0x30; 32], height);
+        let knock = KnockV2 { era, from: sk.public(), ck_from: None, issued_at: now - 60, expires_at: now + 3600, rooms: vec![chia_lane::room_lane_id("r")], reply: vec![] };
+        let input = [0x40; 32];
+        let sealed = chia_lane::seal_to_kx(net, &kx_public, KIND_KNOCK, era, &input, &lane, &chia_lane::encode_knock_v2(&knock, &sk).unwrap()).unwrap();
+        chain.file(Bytes32::new(hints[1]), sealed, input, height);
+        let beacon = BeaconV2 { era, node_id: sk.public(), issued_at: now - 60, expires_at: now + 3600 };
+        chain.file(Bytes32::new(hints[2]), chia_lane::encode_beacon_v2(&beacon, &sk).unwrap().to_vec(), [0x50; 32], height);
+
+        let mut cursors = std::collections::HashMap::new();
+        let listings = read_ck(net, &chain, &ck, peak, now, &mut cursors).await.unwrap();
+        assert_eq!(listings.iter().map(|f| f.record.node_id.clone()).collect::<Vec<_>>(), vec![sk.public().to_string()], "the listing");
+        let knocks = read_inbox(net, &chain, &kx_secret, &ck, &room_key, "r", peak, now, &mut cursors).await.unwrap();
+        assert_eq!(knocks.iter().map(|f| f.item.from).collect::<Vec<_>>(), vec![sk.public()], "the knock");
+        for hint in &hints[..2] {
+            assert_eq!((cursors[hint].last_height, cursors[hint].has_more()), (height + 5, false), "the hint is read to its end, the bad coins with it");
+        }
+        let beacons = read_beacons(net, &chain, peak, now).await.unwrap();
+        assert_eq!(beacons.iter().map(|f| f.item.node_id).collect::<Vec<_>>(), vec![sk.public()], "the beacon");
     }
 
     /// Stage 4 design §3.5 from writer to reader: what the presence, knock

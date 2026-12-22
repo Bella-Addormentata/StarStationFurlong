@@ -126,7 +126,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
-use super::{acceptor, header_on, reply, MockNode};
+use super::{acceptor, full_node_capabilities, header_on, reply, MockNode};
 use crate::chia_network::ChiaNet;
 use crate::chia_peer::{tls_client_config, Network, Source, PROTOCOL_VERSION};
 use crate::chia_peer_lane::Lane;
@@ -485,13 +485,16 @@ enum Judged {
 
 /// `pre_validate_spendbundle`: the CLVM run, the puzzle hashes, the
 /// conditions and the aggregate signature, with a transaction's cost cap
-/// (half a block's) and the flags of the node's peak in mempool mode.
+/// (half a block's) and the flags of the node's peak in mempool mode. The
+/// library's own time limit is left out ([`Duration::MAX`]): a node too busy
+/// to validate in time is staged ([`MockChain::set_busy`]), never a slow
+/// test machine.
 fn pre_validate(net: ChiaNet, peak: u32, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, ErrorCode> {
     let constants = net.constants();
     let flags = get_flags_for_height_and_constants(peak, constants) | MEMPOOL_MODE;
-    validate_clvm_and_signature(bundle, constants.max_block_cost_clvm / 2, constants, flags)
+    validate_clvm_and_signature(bundle, constants.max_block_cost_clvm / 2, constants, flags, Duration::MAX)
         .map(|(conds, _)| conds)
-        .map_err(|ValidationErr(_, code)| code)
+        .map_err(|e: ValidationErr| e.error_code())
 }
 
 /// `compute_assert_height`: the height from which every height lock passes.
@@ -549,7 +552,7 @@ fn judge(net: ChiaNet, chain: &Chain, pool: &Pool, bundle: SpendBundle, conds: O
         return Judged::Failed(ErrorCode::WrongPuzzleHash);
     }
     let name = bundle.name();
-    let locks = check_time_locks(&records, &conds, peak, timestamp(peak));
+    let locks = check_time_locks(&records, &conds, peak, timestamp(peak), false).map_err(|e| e.error_code());
     let item = Item { assert_height: assert_height(&records, &conds), bundle, name, conds, arrival };
     match locks {
         Err(code @ (ErrorCode::AssertHeightAbsoluteFailed | ErrorCode::AssertHeightRelativeFailed)) => Judged::Pending(code, item),
@@ -837,7 +840,7 @@ impl Model {
             };
             records.insert(spend.coin_id, record);
         }
-        check_time_locks(&records, bundle_conds, height - 1, timestamp(height - 1)).is_ok()
+        check_time_locks(&records, bundle_conds, height - 1, timestamp(height - 1), false).is_ok()
     }
 
     /// Put one bundle in block `height`: what it creates first, then what it
@@ -1228,7 +1231,8 @@ impl Shared {
     fn handshake(&self, announced: &mut watch::Receiver<Announcement>) -> Vec<WsMessage> {
         let model = self.model.lock().unwrap();
         let now = *announced.borrow_and_update();
-        let handshake = Handshake::new(model.network.id.clone(), PROTOCOL_VERSION.to_string(), "mock".to_string(), 0, NodeType::FullNode, vec![]);
+        let capabilities = full_node_capabilities(true);
+        let handshake = Handshake::new(model.network.id.clone(), PROTOCOL_VERSION.to_string(), "mock".to_string(), 0, NodeType::FullNode, capabilities);
         let mut out = vec![binary(&reply(&handshake))];
         out.extend(now.frames(now.height));
         out
@@ -1364,9 +1368,11 @@ pub(crate) struct MockChain(Arc<Shared>);
 pub(crate) struct Saved(Chain);
 
 impl MockChain {
-    /// Block 0 alone, on `net`'s genesis challenge.
+    /// Block 0 alone, on `net`'s genesis challenge. The chain's blocks are
+    /// dated from [`BASE_TIMESTAMP`] on, years ago, so a lane on it reads
+    /// them whatever their age ([`Network::stale_after`]).
     pub(crate) fn new(net: ChiaNet) -> Self {
-        let network = Network { introducers: vec![], ..Network::of(net) };
+        let network = Network { introducers: vec![], stale_after: None, ..Network::of(net) };
         let chain = Chain::new(network.genesis);
         let announced = Announcement { generation: 0, height: 0, header_hash: chain.hash(0).expect("block 0"), fork_point: 0 };
         let model = Model {
@@ -1451,7 +1457,7 @@ impl MockChain {
                 tokio::spawn(serve(shared.clone(), index, node_requests.clone(), acceptor.clone(), tcp, announced, conn));
             }
         });
-        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen: requests, task }
+        MockNode { addr, cert, peak: Arc::new(Mutex::new(None)), seen: requests, hellos: Arc::default(), task }
     }
 
     /// Two nodes on this chain: what an agreed lane needs.
@@ -1950,7 +1956,7 @@ impl MockChain {
         let constants = model.net.constants();
         let flags = get_flags_for_height_and_constants(model.chain.peak(), constants) | MEMPOOL_MODE;
         let mut a = clvmr::Allocator::new();
-        let (conds, _) = run_spendbundle(&mut a, bundle, constants.max_block_cost_clvm / 2, flags, constants).expect("a bundle that runs");
+        let (conds, _) = run_spendbundle(&mut a, bundle, constants.max_block_cost_clvm / 2, flags, constants, None).expect("a bundle that runs");
         u64::try_from(conds.removal_amount - conds.addition_amount).expect("a fee in range")
     }
 

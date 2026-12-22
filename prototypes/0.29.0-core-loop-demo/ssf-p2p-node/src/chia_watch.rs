@@ -118,11 +118,18 @@ impl BeatSchedule {
     /// A read is due the first time a key is seen and whenever the peak has
     /// crossed into a new beat since the key's last read. A connected room's
     /// beats are `CONNECTED_BEAT_MULTIPLIER` times longer. Records the read.
+    ///
+    /// A peak a little below the last one is a neighbour that lags, and waits
+    /// for its turn. One more than a whole beat below it says the last one was
+    /// wrong (the height is one full node's word): reading on from there
+    /// again is due at once, where waiting for the chain to reach a height it
+    /// never had would end this key's reads until the game is restarted.
     pub fn due(&mut self, key: &str, peak_height: u32, connected: bool) -> bool {
         let stride = self.beat_blocks * if connected { CONNECTED_BEAT_MULTIPLIER } else { 1 };
         let due = match self.last_read.get(key) {
             None => true,
-            Some(&last) => peak_height > last && peak_height / stride != last / stride,
+            Some(&last) if peak_height > last => peak_height / stride != last / stride,
+            Some(&last) => last - peak_height > stride,
         };
         if due {
             self.last_read.insert(key.to_string(), peak_height);
@@ -1488,7 +1495,28 @@ mod tests {
         assert!(!s.due("r", 1_023, false));
         assert!(s.due("r", 1_024, false), "peak crossed 32·32 = 1024");
         assert!(!s.due("r", 1_024, false), "already read at this beat");
-        assert!(!s.due("r", 1_000, false), "a peak that went backwards never triggers");
+        assert!(!s.due("r", 1_000, false), "a peak a little way back is a neighbour that lags");
+    }
+
+    /// The height is one full node's word. One that names a height far past
+    /// the chain's must not end the reads for good: the next honest height,
+    /// more than a beat below it, is read at and counted from again. A
+    /// connected room's beat is longer, and so is the way back it allows.
+    #[test]
+    fn a_height_the_chain_never_had_does_not_stop_the_reads() {
+        for (connected, beat) in [(false, 32), (true, 32 * CONNECTED_BEAT_MULTIPLIER)] {
+            let mut s = BeatSchedule::new(32);
+            assert!(s.due("r", 5_130_000, connected));
+            assert!(s.due("r", u32::MAX, connected), "a full node's wild word is read at");
+            assert!(s.due("r", 5_130_001, connected), "and so is the next honest height");
+            assert_eq!(s.last_read_of("r"), Some(5_130_001), "the count goes on from there");
+            assert!(!s.due("r", 5_130_001, connected));
+            assert!(!s.due("r", 5_130_001 - beat, connected), "a whole beat behind still lags");
+            assert!(s.due("r", 5_130_001 - beat - 1, connected), "more than one does not");
+        }
+        let mut s = BeatSchedule::new(32);
+        assert!(s.due("r", 10, false));
+        assert!(!s.due("r", 0, false), "no height at all is no reason near genesis");
     }
 
     #[test]

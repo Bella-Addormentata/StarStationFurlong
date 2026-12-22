@@ -14,7 +14,8 @@
 //!     row 12).
 //!
 //! The mojo returns to the key that paid (spend-to-self at fee 0), so nothing
-//! leaves. Every SDK call is the source-verified 0.34 API (audit surfaces B/C/D).
+//! leaves. Every SDK call was checked against the crates' own source (audit
+//! surfaces B/C/D).
 //! Behind the `chia-publish` feature; runtime-gated by the SSF wallet switch at the
 //! caller (chia_wallet_switch.rs: the Bank's TURN ON, or `SSF_CHIA_LANE=1`).
 //!
