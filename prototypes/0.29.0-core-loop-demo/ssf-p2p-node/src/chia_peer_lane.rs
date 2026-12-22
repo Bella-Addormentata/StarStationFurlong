@@ -4976,6 +4976,100 @@ mod tests {
         assert!(filled, "the new dish holds nothing yet");
     }
 
+    /// PROBE BRANCH ONLY: has the faucet that filled the old lobby dish paid
+    /// anybody since the fork? The change of a payment is followed forward, coin
+    /// by coin. It only reads, and it says counts and heights alone.
+    #[tokio::test]
+    async fn live_has_the_faucet_paid_since_the_fork() {
+        use crate::chia_network::ChiaNet;
+        use chia_protocol::{CoinState, RequestChildren, RespondChildren};
+        if std::env::var("SSF_FAUCET_TRACE").is_err() {
+            return;
+        }
+        const FORK: u32 = 5_086_000;
+        let store = std::env::temp_dir().join(format!("ssf-trace-{}.json", rand::random::<u64>()));
+        let lane = Arc::new(Lane::new(Network::of(ChiaNet::Testnet11), vec![], false, Some(store.clone())));
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let old_dish = Bytes32::new(hex::decode(std::env::var("T11_OLD_DISH_PH").unwrap()).unwrap().try_into().unwrap());
+        let t0 = Instant::now();
+        let found = loop {
+            match money.coin_records_by_puzzle_hash(old_dish, true, None).await {
+                Ok(found) => break found,
+                Err(e) if t0.elapsed() > Duration::from_secs(400) => panic!("{e}"),
+                Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
+            }
+        };
+        let own: HashSet<Bytes32> = found.records.iter().map(|r| r.coin.coin_id()).collect();
+        let fillings: Vec<_> = found.records.iter().filter(|r| !own.contains(&r.coin.parent_coin_info)).collect();
+        println!("TRACE the old dish was filled {} times, at heights {:?}; the peak is {:?}", fillings.len(), fillings.iter().map(|r| r.confirmed_block_index).collect::<Vec<_>>(), money.peak_height().await.ok());
+        let children = |coin: Bytes32| {
+            let lane = lane.clone();
+            async move {
+                for _ in 0..3 {
+                    for c in &lane.live_conns().await {
+                        if let Ok(r) = c.request::<RespondChildren, _>(RequestChildren::new(coin)).await {
+                            if !r.coin_states.is_empty() {
+                                return Some(r.coin_states);
+                            }
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                None
+            }
+        };
+        let mut told: HashSet<Bytes32> = HashSet::new();
+        for (n, filling) in fillings.iter().enumerate() {
+            let mut start = filling.coin.parent_coin_info;
+            // A person's wallet may stand between the faucet and the dish, so the
+            // payment is also followed back, a few coins at most.
+            for back in 0..5 {
+                if !told.insert(start) {
+                    println!("TRACE filling {}: the same payer as before", n + 1);
+                    break;
+                }
+                let (mut coin, mut steps, mut since, mut last, mut holds) = (start, 0u32, 0u32, None::<u32>, 0u64);
+                let mut paid: Vec<u64> = Vec::new();
+                let end = loop {
+                    let Some(made): Option<Vec<CoinState>> = children(coin).await else { break "no answer" };
+                    steps += 1;
+                    let at = made.iter().filter_map(|c| c.created_height).max();
+                    last = at.or(last);
+                    since += u32::from(at.is_some_and(|h| h > FORK));
+                    let Some(next) = made.iter().filter(|c| c.coin.puzzle_hash != old_dish).max_by_key(|c| c.coin.amount) else { break "it kept nothing" };
+                    paid.extend(made.iter().filter(|c| c.coin != next.coin).map(|c| c.coin.amount));
+                    holds = next.coin.amount;
+                    if next.spent_height.is_none() {
+                        break "its change is unspent since";
+                    }
+                    if steps >= 6000 || t0.elapsed() > Duration::from_secs(1500) {
+                        break "not followed further";
+                    }
+                    coin = next.coin.coin_id();
+                };
+                if steps >= 50 {
+                    let mut lately: Vec<u64> = paid.iter().rev().take(60).copied().collect();
+                    lately.sort_unstable();
+                    let rule = lately.get(lately.len() / 2).copied().unwrap_or(0);
+                    println!(
+                        "TRACE filling {}: a faucet {back} coins back: {steps} payments followed, {since} of them since the fork, the last at height {last:?} ({end}); it pays {:.4} TXCH as a rule and this coin holds {:.0} TXCH",
+                        n + 1,
+                        rule as f64 / 1e12,
+                        holds as f64 / 1e12
+                    );
+                    break;
+                }
+                println!("TRACE filling {}: {back} coins back stands a small wallet, no faucet", n + 1);
+                match money.coin_records_by_names(vec![start], true, None).await.ok().and_then(|f| f.records.first().map(|r| r.coin.parent_coin_info)) {
+                    Some(parent) => start = parent,
+                    None => break,
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&store);
+        println!("TRACE done after {:.0} s", t0.elapsed().as_secs_f32());
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;
