@@ -163,9 +163,11 @@ export function setActivePassRoom(roomId: string | null): void {
 /**
  * Add a pass to the list (dedup by roomId) and begin warming it. Returns the
  * decoded roomId, or an error string. Does NOT enter the room — the caller
- * renders the list; the user enters a room once it reads READY.
+ * renders the list; the user enters a room once it reads READY. `name` is what
+ * the room is called where that is known already: a new entry shows it until
+ * the room itself answers, in place of the room's id.
  */
-export function addPass(seed: string): { ok: true; roomId: string } | { ok: false; error: string } {
+export function addPass(seed: string, name = ''): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
   const boot = deps.decode(seed.trim());
   if (!boot) return { ok: false, error: 'Invalid pass — paste a room link or seed.' };
@@ -179,7 +181,7 @@ export function addPass(seed: string): { ok: true; roomId: string } | { ok: fals
     notify();
     return { ok: true, roomId };
   }
-  const pass: RoomPass = { seed: seed.trim(), roomId, name: roomId, addedAt: Date.now() };
+  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || roomId, addedAt: Date.now() };
   passes.push(pass);
   persist();
   startPrefetch(pass);
@@ -194,9 +196,21 @@ export function removePass(roomId: string): void {
   notify();
 }
 
+/** The saved pass to a room. The list is loaded once the node is up
+ *  (initRoomPasses); before that it is read from storage, since the loading
+ *  screen asks (#79). */
+function savedPass(roomId: string): RoomPass | undefined {
+  return (deps ? passes : load()).find((p) => p.roomId === roomId);
+}
+
 /** The stored seed for a room (for entering / dev-jump via performRoomSwap). */
 export function passSeed(roomId: string): string | null {
-  return passes.find((p) => p.roomId === roomId)?.seed ?? null;
+  return savedPass(roomId)?.seed ?? null;
+}
+
+/** The name a saved pass's room was last seen with (its id until then). */
+export function passName(roomId: string): string | null {
+  return savedPass(roomId)?.name ?? null;
 }
 
 /**

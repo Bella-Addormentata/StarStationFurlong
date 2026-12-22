@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
-import { addPass, initRoomPasses, passState, removePass } from './roomPasses';
+import { addPass, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
 class FakeBiStream {
   written: Uint8Array[] = [];
@@ -80,6 +80,32 @@ afterEach(() => {
   delete g.WebTransport;
   if (!hadWindow) delete g.window;
   transports.length = 0;
+});
+
+describe('a saved pass before the list is loaded', () => {
+  // Comes first in this file: initRoomPasses loads the list for good.
+  it('is read from storage for the loading screen, which names the room ahead (#79)', () => {
+    const saved = [{ seed: 'ssf://room?seed=den', roomId: 'room-den', name: "Robin's Den", addedAt: 1 }];
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(saved), setItem: () => {} });
+    expect(passSeed('room-den')).toBe('ssf://room?seed=den');
+    expect(passName('room-den')).toBe("Robin's Den");
+    expect(passSeed('room-other')).toBeNull();
+    expect(passName('room-other')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('a room added to the list', () => {
+  it('goes by the name it was added with until it answers, and by its id without one (#79)', () => {
+    initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
+    const seed = (roomId: string) => btoa(JSON.stringify({ v: 2, roomId, wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5' }));
+    addPass(seed('room-den'), "Robin's Den");
+    addPass(seed('room-other'));
+    expect(passName('room-den')).toBe("Robin's Den");
+    expect(passName('room-other')).toBe('room-other');
+    removePass('room-den');
+    removePass('room-other');
+  });
 });
 
 describe('USE PASS prefetch (#231 P6b)', () => {

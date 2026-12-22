@@ -163,6 +163,19 @@ describe('welcome only: where a boot goes', () => {
     expect(bootRoute(false, null, WELCOME, false)).toBe('home');
   });
 
+  it('a player on their way home goes there first, newcomer\'s mark or last room or not (#79)', () => {
+    const HOME = 'room-home';
+    for (const seeking of [false, true]) {
+      for (const last of [false, true]) {
+        expect(bootRoute(seeking, null, WELCOME, last, HOME)).toBe('homeward');
+        // Retry-node on the way: the override is the way home's own.
+        expect(bootRoute(seeking, HOME, WELCOME, last, HOME)).toBe('homeward');
+        // A link to another room is still followed.
+        expect(bootRoute(seeking, OTHER, WELCOME, last, HOME)).toBe('explicit');
+      }
+    }
+  });
+
   it('no route is home while seeking, whatever else is set', () => {
     for (const override of [null, WELCOME, OTHER]) {
       for (const last of [false, true]) {
@@ -603,7 +616,7 @@ describe('main.ts: a room swap that ends with no room at all', () => {
     const at = main.indexOf('function scheduleWelcomeRetry(failed = true): void {');
     expect(at).toBeGreaterThan(0);
     const retry = main.slice(at, main.indexOf('\n}\n', at));
-    expect(retry).toContain('if (!welcomeSeeking() || yjsSync) return;');
+    expect(retry).toContain('if (!onTheWay() || yjsSync) return;');
     expect(retry).toMatch(/if \(transitInProgress\) \{\s+scheduleWelcomeRetry\(\);\s+return;/);
     expect(retry).toContain('void bootstrapNetworking();');
   });

@@ -99,12 +99,14 @@ export function welcomeStateHere(roomInfo: { has(key: string): boolean }): boole
 
 /** Where a boot goes.
  *  - `explicit`: the override the player gave (?seed=, Use-link), a join;
+ *  - `homeward`: the player's home (playerHome.ts, #79), a join that waits
+ *    for its state: a player just loaded from a backup, or START AT HOME;
  *  - `dock`: the welcome room, a join that waits for its state;
  *  - `resume`: the room this install was last in (a returning install);
  *  - `home`: this install's own module, claimed (a returning install with
  *    nowhere to resume, the welcome room's host, or a build with no welcome
  *    link). */
-export type BootRoute = 'explicit' | 'dock' | 'resume' | 'home';
+export type BootRoute = 'explicit' | 'homeward' | 'dock' | 'resume' | 'home';
 
 /**
  * The one rule for where a boot goes. `overrideRoomId` is the pending
@@ -113,13 +115,21 @@ export type BootRoute = 'explicit' | 'dock' | 'resume' | 'home';
  * docking's own, kept for Retry-node, or the welcome pass pasted by hand) is
  * the docking again, so it waits and is told apart from a link elsewhere; a
  * saved last room is not resumed, and nothing routes home.
+ *
+ * `homewardRoomId` is the room of a player on their way home, else null. They
+ * are no newcomer, so home comes before the welcome room, and an override that
+ * IS the home (a pass to it, or this route's own) is the way home again.
  */
 export function bootRoute(
   seeking: boolean,
   overrideRoomId: string | null,
   welcomeRoomId: string,
   hasLastRoom: boolean,
+  homewardRoomId: string | null = null,
 ): BootRoute {
+  if (homewardRoomId !== null) {
+    return overrideRoomId !== null && overrideRoomId !== homewardRoomId ? 'explicit' : 'homeward';
+  }
   if (seeking) {
     return overrideRoomId !== null && overrideRoomId !== welcomeRoomId ? 'explicit' : 'dock';
   }

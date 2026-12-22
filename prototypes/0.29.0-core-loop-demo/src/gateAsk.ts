@@ -13,6 +13,7 @@ import { gateAccessIn } from './doorPolicy';
 import type { GateLink, GateRoom } from './gateLink';
 import { getPlayerId, getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
+import { ownerPubIn } from './roomHolders';
 import { isRoomOwner } from './roomOwner';
 import { ownValue, readAtlas, type AtlasEntry } from './stationAtlas';
 
@@ -49,7 +50,11 @@ export function moduleName(roomId: string, atlas: Readonly<Record<string, AtlasE
  *  venture's shareholders are known only for the room they stand in. */
 export function ownsRoomIn(doc: Y.Doc | null): boolean {
   const owner = doc?.getMap('roomInfo').get('owner');
-  return typeof owner === 'string' && isRoomOwner(owner, { playerId: getPlayerId(), isVentureShareholder: false });
+  return !!doc && typeof owner === 'string' && isRoomOwner(owner, {
+    playerId: getPlayerId(),
+    isVentureShareholder: false,
+    ownerHasMyKey: () => ownerPubIn(doc) === getIdentityPub(),
+  });
 }
 
 /** Ask for a gate for this ship, in the gate's own room, by what the gate

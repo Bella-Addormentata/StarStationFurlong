@@ -4674,6 +4674,21 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
 
 // ── 🧬 Clone-vat panel — pick where your clone decants (owner request) ───────
 
+/** 🏠 The player's home, as the panel speaks of it (main.ts; playerHome.ts). */
+export interface CloneVatHome {
+  /** It is this module, picked or not. */
+  here: () => boolean;
+  /** They picked this module. Until they pick one, home is the module of
+   *  theirs they visited last. */
+  picked: () => boolean;
+  /** The name of the one that is elsewhere, or null without one. */
+  elsewhere: () => string | null;
+  /** This module is their home from now on. */
+  set: () => void;
+  /** A tank of this module was picked, or forgotten: the home may follow. */
+  tankPicked: (on: boolean) => void;
+}
+
 export interface CloneVatUIDeps {
   /** Is THIS vat my saved spawn point in this room? */
   isMySpawn: () => boolean;
@@ -4681,12 +4696,15 @@ export interface CloneVatUIDeps {
   isEffectiveSpawn: () => boolean;
   /** Save / clear this vat as my spawn point. */
   setMySpawn: (on: boolean) => void;
+  home: CloneVatHome | null;
 }
 
 /**
  * The clone vat's focused panel: one clear choice — make this tank the place
  * YOUR clone wakes up in this module. Local preference (each visitor picks
  * their own tank); arrivals with no pick decant from the room's first vat.
+ * 🏠 The pick also makes a module the player's home (#79), which the loading
+ * screen and a backup lead to; another module can be made that here.
  */
 export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
   let panel: HTMLDivElement | null = null;
@@ -4700,26 +4718,45 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
       : effective
         ? 'This is the module\'s <b>first tank</b> — clones with no saved pick (you included) wake up here.'
         : 'Your clone currently wakes up elsewhere in this module.';
+    const atHome = deps.home?.here() ?? false;
+    const picked = deps.home?.picked() ?? false;
+    const homeName = deps.home?.elsewhere() ?? null;
+    const home = atHome
+      ? picked
+        ? '🏠 This module is your <b>home</b>: START AT HOME on the loading screen brings you here.'
+        : '🏠 You have not picked a <b>home</b> yet. Until you do, START AT HOME on the loading screen brings you here, to the module of yours you visited last.'
+      : homeName !== null
+        ? `🏠 Your home is <b>${escapeHtml(homeName)}</b>.`
+        : '';
+    const button = (id: string, label: string, forget: boolean): string => `
+        <button type="button" id="${id}" style="display:inline-block; margin:0 6px 6px 0; padding:6px 12px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer; ${forget
+          ? 'background:rgba(255,23,68,0.10); border:1px solid rgba(255,23,68,0.35); color:#ff8a80;'
+          : 'background:rgba(0,230,118,0.10); border:1px solid rgba(0,230,118,0.35); color:#69f0ae;'}">
+          ${label}
+        </button>`;
     panel.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid rgba(212,168,75,0.18); padding-bottom:8px;">
         <span style="font-size:12px; font-weight:800; color:#F0C060; letter-spacing:1px;">🧬 CLONE VAT</span>
         <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
       </div>
-      <div style="font-size:11px; line-height:1.6; margin-top:10px;">${status}</div>
-      <div style="margin-top:12px;">
-        <button type="button" id="vat-spawn-toggle" style="display:inline-block; padding:6px 12px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer; ${mine
-          ? 'background:rgba(255,23,68,0.10); border:1px solid rgba(255,23,68,0.35); color:#ff8a80;'
-          : 'background:rgba(0,230,118,0.10); border:1px solid rgba(0,230,118,0.35); color:#69f0ae;'}">
-          ${mine ? '✗ FORGET THIS TANK' : '⭐ WAKE UP HERE'}
-        </button>
+      <div style="font-size:11px; line-height:1.6; margin-top:10px;">${status}</div>${home && `
+      <div style="font-size:11px; line-height:1.6; margin-top:6px;">${home}</div>`}
+      <div style="margin-top:12px;">${mine && deps.home && !picked ? button('vat-home-set', '🏠 MAKE THIS MY HOME', false) : ''}${
+        button('vat-spawn-toggle', mine ? '✗ FORGET THIS TANK' : '⭐ WAKE UP HERE', mine)}
       </div>
-      <div style="font-size:10px; color:rgba(212,168,75,0.65); line-height:1.6; margin-top:10px;">
-        Your pick is saved on this device, per module.${mine || effective
+      <div style="font-size:10px; color:rgba(212,168,75,0.65); line-height:1.6; margin-top:4px;">
+        Your pick is saved on this device, per module.${atHome
+          ? ' To wake up here on another computer too, copy a backup: SpacePhone, CONTACTS, Backup.'
+          : ''}${mine || effective
           ? ' Visitors arriving with a room pass decant from a tank too — this is where new clones step out.'
           : ''}
       </div>`;
     panel.querySelector('#vat-spawn-toggle')?.addEventListener('click', () => {
       deps.setMySpawn(!deps.isMySpawn());
+      render();
+    });
+    panel.querySelector('#vat-home-set')?.addEventListener('click', () => {
+      deps.home?.set();
       render();
     });
   };

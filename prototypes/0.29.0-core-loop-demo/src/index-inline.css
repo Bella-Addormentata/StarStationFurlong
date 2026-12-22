@@ -1292,7 +1292,8 @@
         flex: 0 0 auto;
       }
 
-      #access-room-name {
+      #access-room-name,
+      #contacts-my-name {
         color: #90caf9;
         font-weight: 700;
         white-space: nowrap;
@@ -1300,7 +1301,8 @@
         text-overflow: ellipsis;
       }
 
-      #access-room-id {
+      #access-room-id,
+      #contacts-my-fp {
         flex: 0 1 auto;
         font-size: 9px;
         color: rgba(224, 226, 238, 0.35);
@@ -1423,7 +1425,7 @@
         color: rgba(224, 226, 238, 0.6);
         cursor: pointer;
       }
-      #contacts-discoverable-row input { flex: 0 0 auto; }
+      #contacts-discoverable-row input { flex: 0 0 auto; width: auto; }
 
       /* 💬 Direct-message overlay */
       #dm-overlay {

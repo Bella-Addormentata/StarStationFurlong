@@ -128,3 +128,12 @@ it("knows the captain's own rooms by their owner", () => {
   expect(ownsRoomIn(new Y.Doc())).toBe(false);
   expect(ownsRoomIn(null)).toBe(false);
 });
+
+it("knows them on a new computer too, where the captain has another id under the same key", () => {
+  const doc = room('pass');
+  doc.getMap('players').set('player-bo', { name: 'Bo', keyB64: 'pub-bo' });
+  expect(ownsRoomIn(doc)).toBe(false);
+  doc.getMap('players').set('player-bo', { name: 'Ada', keyB64: 'pub-ada' });
+  expect(ownsRoomIn(doc)).toBe(true);
+  expect(leaveAsk(doc, 'east', SHIP, NOW)).toBe('cleared');
+});
