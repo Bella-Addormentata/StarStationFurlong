@@ -54,6 +54,7 @@ import { formatRouteSpan, helmFlightFigures } from './helmRoute';
 import { getPlayerId, getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { drawPixelText, fitPixelText, PIXEL_ADVANCE } from './pixelFont';
+import { ownerPubIn } from './roomHolders';
 import { isRoomOwner } from './roomOwner';
 import { berthPassFor, dockAtGate, type ArrivalOutcome, type ShipDockingApi } from './shipArrival';
 import { shipDocHandle } from './shipDoc';
@@ -487,8 +488,13 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
 
   /** Does this player own the module a gate is in? Read from its live copy. */
   const ownsRoomOf = (roomId: string): boolean => {
-    const owner = docOf(roomId)?.getMap('roomInfo').get('owner');
-    return typeof owner === 'string' && isRoomOwner(owner, { playerId: getPlayerId(), isVentureShareholder: false });
+    const doc = docOf(roomId);
+    const owner = doc?.getMap('roomInfo').get('owner');
+    return doc !== null && typeof owner === 'string' && isRoomOwner(owner, {
+      playerId: getPlayerId(),
+      isVentureShareholder: false,
+      ownerHasMyKey: () => ownerPubIn(doc) === getIdentityPub(),
+    });
   };
 
   const showGates = (r: Reading): void => {
