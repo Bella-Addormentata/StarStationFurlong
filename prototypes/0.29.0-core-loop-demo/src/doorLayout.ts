@@ -106,14 +106,15 @@ export const MIN_DOOR_GAP = 4.0;
  * CENTRE, and (optionally, for the legacy e/w quirk) a distinct lateral for the
  * stand/through points, derive the full pose from the current room half-extents.
  * For every clean door `standLateral === centreLateral`. This is now THE pose
- * generator for every door in the room, cardinal or free.
+ * generator for every door in the room, cardinal or free. `half`: another
+ * module's half-extents, for a door of that one.
  */
 export function poseFromWall(
   wall: DoorWall,
   centreLateral: number,
   standLateral: number = centreLateral,
+  { halfX, halfZ }: { halfX: number; halfZ: number } = roomHalfExtents(),
 ): PhysicalDoorPose {
-  const { halfX, halfZ } = roomHalfExtents();
   switch (wall) {
     case "y-": // plan −Y = engine −Z (the old north)
       return {

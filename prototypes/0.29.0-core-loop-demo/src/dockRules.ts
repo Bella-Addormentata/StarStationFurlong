@@ -94,7 +94,7 @@ export function nextDockStep(s: {
   if (isDockChain(staged)) {
     return {
       kind: 'refuse',
-      reason: 'Both halves are staged — PROVISION NEW MODULE, or pick a target and INITIATE.',
+      reason: 'Both halves are staged — START BUILDING, or pick a target and INITIATE.',
     };
   }
   return { kind: 'stage-mate' };

@@ -30,14 +30,16 @@
 
 import * as Y from 'yjs';
 import type { DoorId } from './doors';
-import type { ConnectorSegment } from './adapter';
-import { ROOM_TILE_MIN, ROOM_TILE_MAX } from './floorPlanDoc';
+import type { ConnectorSegment, TubeAnchor } from './adapter';
+import { isRoomDims, readRoomDims, type RoomDims } from './floorPlanDoc';
 import type { DoorWall } from './doorLayoutDoc';
 import { normalizeWall } from './doorLayoutDoc';
 import { isAcceptableDoorKey } from './doorsDoc';
 import { isDockChain, projectionPoseForDoor, projectionPoseFromWall } from './adapter';
-import { halfAlongWall } from './doorMatch';
+import { halfAlongWall, moduleHalves } from './doorMatch';
+import { poseFootprint } from './isoSurroundings';
 import { CUPOLA_WALLS, type CupolaWall } from './cupola';
+import { cleanNews, type BuildNews } from './moduleBuildNews';
 import { seedWithoutCards } from './network/roomCap';
 
 export interface AtlasDoor {
@@ -53,6 +55,9 @@ export interface AtlasDoor {
   farWall?: DoorWall;
   /** The far door's along-wall centre — shifts the far module sideways. */
   farLateral?: number;
+  /** 🏗️ The far module's size as robots built it (doorsDoc `farDims`), for as
+   *  long as nobody has been inside to say (dimsBehind). */
+  farDims?: RoomDims;
   farYawDeg?: 0 | 45;
   /** 🧭 This door's OWN physical pose, harvested live by a client standing in
    *  the room that owns it. What lets everyone ELSE compose the station graph
@@ -87,6 +92,9 @@ export interface AtlasEntry {
    *  known to have none; absent: not known (an older client's gossip, or a
    *  room never harvested), drawn plain. */
   cupola?: CupolaWall[];
+  /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
+   *  BUILD app elsewhere on the station. Empty: none; absent: not known. */
+  builds?: BuildNews[];
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -563,9 +571,11 @@ export function harvestIntoAtlas(entry: {
   dims?: { cols: number; rows: number };
   /** 🔭 The room's cupola end walls; absent when unread (what we knew stands). */
   cupola?: readonly CupolaWall[];
+  /** 🏗️ The modules being built here; absent when unread, likewise. */
+  builds?: readonly BuildNews[];
   doors: Array<{
     doorId: string; targetSeed: string; segments?: ConnectorSegment[];
-    farDoor?: string; farWall?: DoorWall; farLateral?: number; farYawDeg?: 0 | 45;
+    farDoor?: string; farWall?: DoorWall; farLateral?: number; farDims?: RoomDims; farYawDeg?: 0 | 45;
     wall?: DoorWall; lateral?: number; transient?: boolean;
   }>;
   /** ⚓🚦 The room's dock ports by door id → gate number (doorPolicy).
@@ -603,6 +613,7 @@ export function harvestIntoAtlas(entry: {
       farDoor: d.farDoor,
       farWall: d.farWall,
       farLateral: d.farLateral,
+      ...(d.farDims && { farDims: d.farDims }),
       farYawDeg: d.farYawDeg,
       wall: d.wall,
       lateral: d.lateral,
@@ -639,6 +650,7 @@ export function harvestIntoAtlas(entry: {
     seed: entry.seed ?? prior?.seed,
     dims: entry.dims ?? prior?.dims,
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
+    ...buildsSpread(entry.builds ?? prior?.builds),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -663,6 +675,7 @@ export function harvestIntoAtlas(entry: {
       roomId: d.targetRoomId,
       name: 'Module',
       seed: d.targetSeed,
+      ...(d.farDims && { dims: d.farDims }),
       doors: {},
       lastSeen: Date.now(),
       // NO local stamp. These targets come from the room doc's doors map, which
@@ -946,14 +959,19 @@ function cleanGateAccess(v: Record<string, unknown>, gates: Record<string, numbe
   return out;
 }
 
+/** Is a doc copy of a room stamped `updatedAt` a later word on it than our
+ *  entry `prior`? Any is, where ours is missing or bundled. */
+function docIsLater(prior: AtlasEntry | undefined, updatedAt: number): boolean {
+  return !prior || prior.bundled === true || updatedAt > prior.lastSeen;
+}
+
 /** ⚓🚦 Whether a doc copy of a room stamped `updatedAt` decides its gates
  *  over our entry `prior` (pullSharedAtlas, withSharedAtlasOf): when ours is
  *  missing, bundled, older, or never heard of gates. A copy no newer than ours
  *  replaces nothing we know of them, our word that they are not known
  *  included. */
 function docDecidesGates(prior: AtlasEntry | undefined, updatedAt: number): boolean {
-  return !prior || prior.bundled === true || updatedAt > prior.lastSeen
-    || (prior.gates === undefined && !prior.gatesUnknown);
+  return docIsLater(prior, updatedAt) || (prior?.gates === undefined && !prior?.gatesUnknown);
 }
 
 /** One gate of a station: a dock port, its room and its number. */
@@ -1473,6 +1491,79 @@ export function ownValue<T>(record: Readonly<Record<string, T>> | undefined, key
   return record !== undefined && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
+/** 🧭 Where a connection from `ownerId` ends: the far module's wall (null when
+ *  nobody knows it), how far along that wall, and how far that module reaches
+ *  behind it (undefined while its size is not known). */
+export interface FarEnd {
+  farWall: DoorWall | null;
+  farLateral: number;
+  farHalf: number | undefined;
+}
+
+/** 🧭 The door a record of `ownerId`'s leads to, as the room there has it. */
+function farDoorListed(
+  atlas: Readonly<Record<string, AtlasEntry>>,
+  ownerId: string,
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor'>,
+): AtlasDoor | undefined {
+  // 🔗 farDoor inference (owner's octagon-render fix, 2026-07-19): a
+  // record written by a manual INITIATE (far-door dropdown left empty)
+  // carries NO farDoor — the pose then falls back to rotY = heading,
+  // which inverts that arm's curvature in a ring walk (observed live:
+  // seven 18.6 m hops and one 78 m chasm, the scattered-boxes render).
+  // But the FAR room's own record pointing back at us NAMES the door —
+  // infer it from the graph before composing the hop.
+  const doors = ownValue(atlas, door.targetRoomId)?.doors ?? {};
+  const id = door.farDoor ?? Object.entries(doors).find(([, r]) => r?.targetRoomId === ownerId)?.[0];
+  return id ? ownValue(doors, id) : undefined;
+}
+
+/** 🧭 The same, if it leads back and the room there says where it is. That is
+ *  the word that counts: `ownerId`'s record keeps a copy from when it was
+ *  written, and a module made longer or shorter since has the door elsewhere
+ *  along its wall. */
+export function farDoorBack(
+  atlas: Readonly<Record<string, AtlasEntry>>,
+  ownerId: string,
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor'>,
+): (AtlasDoor & { wall: DoorWall }) | undefined {
+  const known = farDoorListed(atlas, ownerId, door);
+  return known?.wall && known.targetRoomId === ownerId ? { ...known, wall: known.wall } : undefined;
+}
+
+/**
+ * 🧭 The far end of a door of `ownerId`'s: by the word of the room there, else
+ * by the record, never guessed from the far door's id.
+ */
+export function farEndOf(
+  atlas: Readonly<Record<string, AtlasEntry>>,
+  ownerId: string,
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDoor' | 'farWall' | 'farLateral' | 'farDims'>,
+): FarEnd {
+  const known = farDoorListed(atlas, ownerId, door);
+  const own = farDoorBack(atlas, ownerId, door);
+  const farWall = own?.wall ?? door.farWall ?? known?.wall ?? null;
+  // An id listed on ANOTHER wall is a guess (docking.ts farDoorTakenBy), not
+  // this door: its place along its own wall says nothing here.
+  const listed = known?.wall === farWall ? known?.lateral : undefined;
+  return {
+    farWall,
+    farLateral: own ? own.lateral ?? 0 : door.farLateral ?? listed ?? 0,
+    // 🛑📐 The tube meets the module's TRUE face, so its centre sits this far
+    // beyond the tube's end (review, round 8).
+    farHalf: farWall ? halfAlongWall(dimsBehind(atlas, door), farWall) : undefined,
+  };
+}
+
+/** 🛑📐 The size of the module a door leads to: what is known of the module
+ *  itself, or else what it was built as. */
+export function dimsBehind(
+  atlas: Readonly<Record<string, AtlasEntry>>,
+  door: Pick<AtlasDoor, 'targetRoomId' | 'farDims'>,
+): RoomDims | undefined {
+  return ownValue(atlas, door.targetRoomId)?.dims ?? door.farDims;
+}
+
 /** 🧭 One hop's pose: the module behind `ownerId`'s door `doorId`, centre and
  *  heading in `ownerId`'s own frame. `liveRoomId`'s doors pose from the live
  *  snapshot; every other room's from its harvested wall + lateral. */
@@ -1483,36 +1574,26 @@ function hopLocal(
   door: AtlasDoor,
   liveRoomId: string,
 ): { x: number; z: number; rotY: number } {
-  // 🔗 farDoor inference (owner's octagon-render fix, 2026-07-19): a
-  // record written by a manual INITIATE (far-door dropdown left empty)
-  // carries NO farDoor — the pose then falls back to rotY = heading,
-  // which inverts that arm's curvature in a ring walk (observed live:
-  // seven 18.6 m hops and one 78 m chasm, the scattered-boxes render).
-  // But the FAR room's own record pointing back at us NAMES the door —
-  // infer it from the graph before composing the hop.
-  const far = ownValue(atlas, door.targetRoomId);
-  const farDoorId = door.farDoor
-    ?? (Object.entries(far?.doors ?? {})
-      .find(([, r]) => (r as AtlasDoor | undefined)?.targetRoomId === ownerId)?.[0]);
-  // 🧭 The far door's WALL, never guessed from its id: the pairing record's
-  // farWall, else the far room's own gossiped door geometry, else unknown
-  // (⇒ the hop faces the arrival heading — no invented rotation).
-  const farRecord = farDoorId ? ownValue(far?.doors, farDoorId) : undefined;
-  const farWall = door.farWall ?? farRecord?.wall ?? null;
-  const farLateral = door.farLateral ?? farRecord?.lateral ?? 0;
+  // An unknown far wall (⇒ the hop faces the arrival heading) invents no
+  // rotation.
+  const { farWall, farLateral, farHalf } = farEndOf(atlas, ownerId, door);
   // The hop's pose in the FROM room's local frame → compose into world.
   // The CURRENT room's own doors use the LIVE pose (slide included); a
-  // NEIGHBOUR room's door poses from its harvested wall+lateral — this
-  // client's snapshot knows nothing about it. Old gossip without geometry
-  // falls back to the live-pose path, which is the pre-redo behaviour.
-  // 🛑📐 The far module's half-extent along its door's wall normal when its
-  // size is known: the chain meets its TRUE face, so its centre sits that
-  // far beyond the chain's end (review, round 8). Unknown ⇒ the adapter's
-  // uniform default, as before.
-  const farHalf = farWall ? halfAlongWall(far?.dims, farWall) : undefined;
+  // NEIGHBOUR room's door poses from its harvested wall+lateral, on a module
+  // of its own size — this client's snapshot knows nothing about it. Old
+  // gossip without geometry falls back to the live-pose path, which is the
+  // pre-redo behaviour.
   return ownerId !== liveRoomId && door.wall !== undefined
-    ? projectionPoseFromWall(door.wall, door.lateral ?? 0, door.segments, farWall, farLateral, farHalf)
+    ? projectionPoseFromWall(
+      door.wall, door.lateral ?? 0, door.segments, farWall, farLateral, farHalf, moduleHalves(ownValue(atlas, ownerId)?.dims),
+    )
     : projectionPoseForDoor(doorId, door.segments, farWall, farLateral, farHalf);
+}
+
+/** 🧭 Where the tube of a module's door starts, for drawing it from another
+ *  room: undefined when the atlas has no wall for the door. */
+export function tubeAnchor(entry: Pick<AtlasEntry, 'dims'>, door: Pick<AtlasDoor, 'wall' | 'lateral'>): TubeAnchor | undefined {
+  return door.wall !== undefined ? { wall: door.wall, lateral: door.lateral ?? 0, half: moduleHalves(entry.dims) } : undefined;
 }
 
 export function atlasPoses(
@@ -1564,7 +1645,7 @@ export function atlasPoses(
           roomId: door.targetRoomId,
           name: target?.name ?? 'Module',
           seed: target?.seed ?? door.targetSeed,
-          dims: target?.dims,
+          dims: dimsBehind(atlas, door),
           ...cupolaSpread(target?.cupola),
           x: wx,
           z: wz,
@@ -1615,38 +1696,52 @@ export function atlasPoses(
 // footprint against the composed atlas poses. It keys off PORTS / atlas
 // geometry (the same poses the exterior renders) — free doors never enter it.
 
-/** A module's rendered footprint half-extent. Matches the exterior view's
- *  uniform 11.8 box (exteriorView.ts) and adapter ROOM_HALF (5.9), so the
- *  overlap test agrees with what-you-see-is-what's-docked. Rectangular/resized
- *  modules render — and here test — at this uniform size; per-module true dims
- *  would need the atlas to gossip room size (a refinement for the S6 BLOCK). */
-const MODULE_HALF = 5.9;
+/** 🧭 Where a module of this size stands at the end of a connection from one
+ *  of this room's doors. */
+export function moduleOnDoor(
+  doorId: string,
+  c: { segments?: ConnectorSegment[]; farWall?: DoorWall | null; farLateral?: number },
+  dims?: { cols: number; rows: number },
+): PlacedModule {
+  const farWall = c.farWall ?? null;
+  const pose = projectionPoseForDoor(doorId, c.segments, farWall, c.farLateral ?? 0, farWall ? halfAlongWall(dims, farWall) : undefined);
+  return { ...pose, dims };
+}
+
+/** Two modules whose footprints share less than this along an edge stand side
+ *  by side: a standard module counts as the uniform 11.8 box. */
+const MODULE_SLACK = 0.1;
 
 /** How close a candidate centre must be to an existing module centre to count
  *  as CONNECTING to that berth rather than colliding with a different module —
  *  mirrors detectChainContact's 4.5 m match radius (docking.ts). */
 const MODULE_CONNECT_DIST = 4.5;
 
-interface OrientedSquare { x: number; z: number; rotY: number }
+/** A module on the ground: its middle, its turn, and its size in tiles
+ *  (absent: not known, so the default 2×2). */
+export interface PlacedModule {
+  x: number;
+  z: number;
+  rotY: number;
+  dims?: { cols: number; rows: number };
+}
 
-/** Separating-Axis overlap of two equal-size rotated squares. Strict
- *  separation (touching faces do NOT count) so flush berths / shared edges read
- *  as clear. Exact at any rotation — no inflated-AABB false positives for the
- *  45° ring modules. */
-function squaresOverlap(a: OrientedSquare, b: OrientedSquare, half: number): boolean {
-  const cornersOf = (c: OrientedSquare): Array<{ x: number; z: number }> => {
-    const co = Math.cos(c.rotY), si = Math.sin(c.rotY);
-    const out: Array<{ x: number; z: number }> = [];
-    for (const [sx, sz] of [[-half, -half], [half, -half], [half, half], [-half, half]] as const) {
-      out.push({ x: c.x + sx * co - sz * si, z: c.z + sx * si + sz * co });
-    }
-    return out;
-  };
-  const A = cornersOf(a), B = cornersOf(b);
+function footprintOf(m: PlacedModule): Array<{ x: number; z: number }> {
+  const { halfX, halfZ } = moduleHalves(m.dims);
+  return poseFootprint(m, { halfX: halfX - MODULE_SLACK, halfZ: halfZ - MODULE_SLACK });
+}
+
+/** Separating-Axis overlap of two modules' floors. Strict separation
+ *  (touching faces do NOT count) so flush berths / shared edges read as
+ *  clear. Exact at any size and rotation — no inflated-AABB false positives
+ *  for the 45° ring modules. */
+export function modulesOverlap(a: PlacedModule, b: PlacedModule): boolean {
+  const A = footprintOf(a), B = footprintOf(b);
   const axes = [a.rotY, a.rotY + Math.PI / 2, b.rotY, b.rotY + Math.PI / 2];
   const EPS = 1e-3; // flush contact separates cleanly despite fp noise
   for (const ang of axes) {
-    const ax = Math.cos(ang), az = Math.sin(ang);
+    // Along a module's own x or z (rotation.y: x → (cos, −sin)).
+    const ax = Math.cos(ang), az = -Math.sin(ang);
     let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
     for (const p of A) { const d = p.x * ax + p.z * az; if (d < aMin) aMin = d; if (d > aMax) aMax = d; }
     for (const p of B) { const d = p.x * ax + p.z * az; if (d < bMin) bMin = d; if (d > bMax) bMax = d; }
@@ -1670,15 +1765,14 @@ function squaresOverlap(a: OrientedSquare, b: OrientedSquare, half: number): boo
  */
 export function moduleOverlapAt(
   currentRoomId: string,
-  candidate: { x: number; z: number; rotY: number },
-  opts?: { connectDist?: number; maxHops?: number; moduleHalf?: number; joining?: string },
+  candidate: PlacedModule,
+  opts?: { connectDist?: number; maxHops?: number; joining?: string },
 ): { roomId: string; name: string } | null {
   if (!currentRoomId) return null;
   const connectDist = opts?.connectDist ?? MODULE_CONNECT_DIST;
-  const half = opts?.moduleHalf ?? MODULE_HALF;
   const atlas = readAtlas();
-  const modules: Array<{ roomId: string; name: string; x: number; z: number; rotY: number }> = [
-    { roomId: currentRoomId, name: atlas[currentRoomId]?.name ?? 'this module', x: 0, z: 0, rotY: 0 },
+  const modules: Array<PlacedModule & { roomId: string; name: string }> = [
+    { roomId: currentRoomId, name: atlas[currentRoomId]?.name ?? 'this module', x: 0, z: 0, rotY: 0, dims: readRoomDims() },
     ...atlasLayout(currentRoomId, opts?.maxHops ?? 8),
   ];
   const joining = opts?.joining;
@@ -1686,7 +1780,7 @@ export function moduleOverlapAt(
     const isCurrent = mod.roomId === currentRoomId;
     if (joining !== undefined ? mod.roomId === joining
       : !isCurrent && Math.hypot(mod.x - candidate.x, mod.z - candidate.z) <= connectDist) continue;
-    if (squaresOverlap(candidate, mod, half)) return { roomId: mod.roomId, name: mod.name };
+    if (modulesOverlap(candidate, mod)) return { roomId: mod.roomId, name: mod.name };
   }
   return null;
 }
@@ -1705,6 +1799,7 @@ interface SharedAtlasEntry {
     farDoor?: string;
     farWall?: DoorWall;
     farLateral?: number;
+    farDims?: RoomDims;
     farYawDeg?: 0 | 45;
     /** 🧭 This door's own physical pose — see AtlasDoor. */
     wall?: DoorWall;
@@ -1722,6 +1817,8 @@ interface SharedAtlasEntry {
    *  the module's outside. Sent whenever known, empty included, so a newer
    *  copy can say a cupola came off. */
   cupola?: CupolaWall[];
+  /** 🏗️ The modules being built at its doors (AtlasEntry.builds). */
+  builds?: BuildNews[];
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -1786,9 +1883,11 @@ function isSharedAtlasEntry(value: unknown): value is SharedAtlasEntry {
     // room editor enforces, so a hostile or buggy entry degrades to "we don't
     // know this module's size" (the renderer's existing fallback) instead of
     // asking Three.js for a 10-billion-tile hull.
-    && (e.dims === undefined || isSaneDims(e.dims))
+    && (e.dims === undefined || isRoomDims(e.dims))
     // 🔭 Cupola walls feed the renderers too: a short list of wall names.
     && (e.cupola === undefined || isPlainCupola(e.cupola))
+    // 🏗️ A short list; cleanNews reads its items.
+    && (e.builds === undefined || (Array.isArray(e.builds) && e.builds.length <= MAX_DOORS_PER_ENTRY))
     // ⚓🚦 Gates ride as plain door-keyed maps, bounded like `doors`, so an
     // oversized peer value never becomes `known` (and never gets stringified).
     && (e.gates === undefined || isPlainGates(e.gates))
@@ -1827,15 +1926,6 @@ function ownKeysExceed(obj: object, limit: number): boolean {
   return false;
 }
 
-export function isSaneDims(d: unknown): d is { cols: number; rows: number } {
-  if (typeof d !== 'object' || d === null) return false;
-  const v = d as { cols?: unknown; rows?: unknown };
-  const ok = (n: unknown) =>
-    typeof n === 'number' && Number.isInteger(n)
-    && n >= ROOM_TILE_MIN && n <= ROOM_TILE_MAX;
-  return ok(v.cols) && ok(v.rows);
-}
-
 /** 🔭 A gossiped cupola list: none, one wall, or the two ends of one axis
  *  (x-/x+ or y-/y+), the only pair a module can have. */
 function isPlainCupola(v: unknown): v is CupolaWall[] {
@@ -1854,6 +1944,29 @@ function cleanCupola(walls: readonly CupolaWall[]): CupolaWall[] {
 /** `{ cupola }` when the cupola walls are known (empty included), else nothing. */
 function cupolaSpread(cupola: readonly CupolaWall[] | undefined): { cupola?: CupolaWall[] } {
   return cupola !== undefined ? { cupola: [...cupola] } : {};
+}
+
+/** `{ builds }` when what is being built there is known (nothing included),
+ *  as much of it as makes sense; else nothing. */
+function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: BuildNews[] } {
+  return builds !== undefined ? { builds: cleanNews(builds) } : {};
+}
+
+/** 🚪 Where tubes and docks meet a module's hull: its own paired doors, and
+ *  the walls its neighbours' records end at (all there is to go by before
+ *  anyone has been inside). */
+export function joinedDoorsOf(atlas: Readonly<Record<string, AtlasEntry>>, roomId: string): Array<{ wall: DoorWall; lateral: number }> {
+  const at = new Map<string, { wall: DoorWall; lateral: number }>();
+  const add = (wall: DoorWall | undefined, lateral = 0) => {
+    if (wall) at.set(`${wall} ${lateral.toFixed(1)}`, { wall, lateral });
+  };
+  for (const door of Object.values(ownValue(atlas, roomId)?.doors ?? {})) if (door) add(door.wall, door.lateral);
+  for (const [id, entry] of Object.entries(atlas)) {
+    for (const door of Object.values(entry.doors ?? {})) {
+      if (door?.targetRoomId === roomId && !farDoorBack(atlas, id, door)) add(door.farWall, door.farLateral);
+    }
+  }
+  return [...at.values()];
 }
 
 /**
@@ -1994,6 +2107,7 @@ function pullSharedAtlas(): void {
         farLateral: Number.isFinite(door.farLateral) && Math.abs(door.farLateral as number) <= 32
           ? (door.farLateral as number)
           : prior?.doors[d]?.farLateral,
+        ...(isRoomDims(door.farDims) && { farDims: door.farDims }),
         farYawDeg: door.farYawDeg,
         wall: okWall(door.wall) ?? prior?.doors[d]?.wall,
         // Bounded like dims and farLateral (F7): |lateral| ≤ 32 covers the
@@ -2036,6 +2150,11 @@ function pullSharedAtlas(): void {
       dims: value.dims ?? prior?.dims,
       // 🔭 Silence (an older client) keeps what we knew, like dims.
       ...cupolaSpread(value.cupola !== undefined ? cleanCupola(value.cupola) : prior?.cupola),
+      // 🏗️ …and of what is being built, the later word stands, as with gates:
+      // an older copy its doors let in here brings no ended build back.
+      ...(value.dismantledAt === undefined
+        ? buildsSpread(docIsLater(prior, value.updatedAt) ? value.builds ?? prior?.builds : prior?.builds ?? value.builds)
+        : {}),
       doors,
       ...(listed ? { gates: listed } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
       // Access rides with the gates it belongs to: a publisher that sent
@@ -2183,6 +2302,7 @@ export function pushAtlasToDoc(): void {
           farDoor: door.farDoor,
           farWall: door.farWall,
           farLateral: door.farLateral,
+          ...(door.farDims && { farDims: door.farDims }),
           farYawDeg: door.farYawDeg,
           wall: door.wall,
           lateral: door.lateral,
@@ -2208,6 +2328,9 @@ export function pushAtlasToDoc(): void {
         ...(!onlyGates && entry.dims ? { dims: entry.dims } : {}),
         // 🔭 Cupolas travel with the size, so every atlas map draws them.
         ...cupolaSpread(onlyGates ? known!.cupola : entry.cupola),
+        // 🏗️ What is being built there, for the station's other computers: the
+        // doc's own word of it where that is as new as ours.
+        ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),

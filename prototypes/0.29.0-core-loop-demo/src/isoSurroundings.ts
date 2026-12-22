@@ -11,6 +11,8 @@
  *  - Entering a room shows everything solid for a moment (while the swap and
  *    the walk-in run, and a little after), then the near side fades away.
  *
+ * And how much of the world that view shows (roomViewHeight).
+ *
  * Pure: world.ts feeds it boxes and the camera's direction; the tests pin it.
  */
 
@@ -30,6 +32,14 @@ export interface RoomHalf {
 export interface CamDir {
   x: number;
   z: number;
+}
+
+/** 📐 How much of the world the room view shows, in metres from the top of the
+ *  screen to its bottom. A room larger than the standard one is drawn smaller,
+ *  so that it fits as that one does whichever side it is seen from; a smaller
+ *  one is seen from no closer. */
+export function roomViewHeight({ halfX, halfZ }: RoomHalf): number {
+  return 14 * Math.max(1, Math.hypot(halfX, halfZ) / Math.hypot(6, 6));
 }
 
 /** How solid a near tube shows while the pointer rests on it. */

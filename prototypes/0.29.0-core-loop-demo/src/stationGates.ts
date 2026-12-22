@@ -18,6 +18,8 @@ import { dockPortsIn, gateAccessIn, writeGateAccessIn, type GateAccess } from '.
 import { readDoorFrom } from './doorsDoc';
 import type { GateRoom } from './gateLink';
 import { byGate, gateKey, gateLabel, gateRooms, listedGates, roomOf, type StationGates } from './helmDocking';
+import type { BuildKind, ModuleBuildRecord } from './moduleBuild';
+import { doorsHeldIn } from './moduleBuildDoc';
 
 /** A module on a gate's other side. */
 export interface GatePartner {
@@ -43,6 +45,10 @@ export interface StationGateRow {
   /** What is on the gate's other side, and whether by a gangway: a door
    *  joined by one keeps its dock port, and nothing docks there. */
   joined: (GatePartner & { gangway: boolean }) | null;
+  /** 🏗️ The module that robots build there, or take apart, or whose end cap
+   *  with the gate in it they took off. The gate is closed to every ship
+   *  meanwhile, whatever it is set to. */
+  building?: Pick<ModuleBuildRecord, 'kind' | 'name'>;
   access: GateAccess;
   /** With `reserved`: the one ship that may dock here. */
   reservedFor?: GatePartner;
@@ -89,9 +95,11 @@ export function stationGateRows(o: StationGateReads): StationGateRow[] {
     if (!roomId || !doc) continue;
     live.add(roomId);
     const owner = o.owns(roomId, doc);
+    const held = doorsHeldIn(doc);
     for (const port of dockPortsIn(doc)) {
       const rec = readDoorFrom(doc, port.doorId);
       const gate = gateAccessIn(doc, port.doorId);
+      const build = held.get(port.doorId);
       // A ship this game never met is listed by its room id: the name it asked
       // with says more.
       const partner = (id: string): GatePartner => {
@@ -110,6 +118,7 @@ export function stationGateRows(o: StationGateReads): StationGateRow[] {
         live: true,
         reachable: true,
         joined: rec?.paired ? { ...partner(joinedTo), gangway: !isDockChain(rec.segments) } : null,
+        ...(build ? { building: { kind: build.kind, name: build.name } } : {}),
         access: gate.access,
         ...(gate.reservedFor ? { reservedFor: partner(gate.reservedFor) } : {}),
         asks: gate.access === 'pass' ? askRows(readAsksIn(doc, o.now, port.doorId), o.now) : [],
@@ -241,8 +250,17 @@ const ACCESS_WORDS: Record<GateAccess, string> = {
   closed: 'Closed',
 };
 
+/** What the robots are at there. */
+const WORK_WORDS: Record<BuildKind, { now: (module: string) => string; line: string }> = {
+  new: { now: (m) => `${m} is being built here`, line: 'MODULE BEING BUILT' },
+  apart: { now: (m) => `${m} is being taken apart here`, line: 'MODULE COMING APART' },
+  longer: { now: () => 'Its end cap is off', line: 'END CAP OFF' },
+  shorter: { now: () => 'Its end cap is off', line: 'END CAP OFF' },
+};
+
 /** Who is at the gate, and who may dock there where no buttons say so. */
-export function gateNow(row: Pick<StationGateRow, 'joined' | 'access' | 'reservedFor' | 'rights'>): string {
+export function gateNow(row: Pick<StationGateRow, 'joined' | 'building' | 'access' | 'reservedFor' | 'rights'>): string {
+  if (row.building) return WORK_WORDS[row.building.kind].now(row.building.name || 'A module');
   const at = !row.joined ? 'Free'
     : row.joined.gangway ? `Joined to ${row.joined.name || 'another module'} by a gangway`
       : `${row.joined.name || 'A ship'} is docked`;
@@ -268,6 +286,7 @@ export function gateLines(rows: readonly StationGateRow[]): string[] {
   return rows.map((g) => {
     const waiting = asking(g);
     const says = waiting > 0 ? `${waiting} ASKING TO DOCK`
+      : g.building ? WORK_WORDS[g.building.kind].line
       : g.joined ? (g.joined.gangway ? 'GANGWAY' : `${(g.joined.name || 'A SHIP').toUpperCase()} DOCKED`)
         : ACCESS_WORDS[g.access].toUpperCase();
     return `${gateLabel(g)} ${says}`;

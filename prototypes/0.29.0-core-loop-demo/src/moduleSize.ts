@@ -1,0 +1,123 @@
+/**
+ * 📐 A module's size, and what it takes to build it, take it apart, or make it
+ * longer or shorter.
+ *
+ * Dorkmo's ask (2026-12-22): the size is picked as a build starts and then
+ * "somewhat baked in like a cake". The octagon's diameter is permanent; only
+ * taking the whole module apart changes that. The length can still change,
+ * one 6 m ring at a time, once an end cap has been taken off.
+ *
+ * So a module is two end caps and a ring for every tile of its length, and
+ * everything is costed by those: one more ring costs what the same module
+ * would have taken more from the start.
+ *
+ * Pure. Pinned by moduleSize.test.ts.
+ */
+
+import { cupolaEndWalls } from './cupola';
+import type { DoorWall } from './doorLayoutDoc';
+import { DEFAULT_DIMS, ROOM_TILE_MAX, ROOM_TILE_MIN, TILE_SIZE, type RoomDims } from './floorPlanDoc';
+import { addMaterialsTo, eachKind, noMaterials, type BuildStepCost, type Materials } from './moduleBuild';
+
+/** The octagon stands across the narrower side: its diameter in tiles… */
+export const acrossOf = (d: RoomDims): number => Math.min(d.cols, d.rows);
+/** …and the module's length, never less than that. */
+export const lengthOf = (d: RoomDims): number => Math.max(d.cols, d.rows);
+
+/** How many metres longer the second is; less than none for shorter. */
+export const metresLonger = (from: RoomDims, to: RoomDims): number => (lengthOf(to) - lengthOf(from)) * TILE_SIZE;
+
+/** The walls at its two ends. A square one lies along z. */
+export const endWallsOf = (d: RoomDims): readonly DoorWall[] => cupolaEndWalls(d.cols, d.rows);
+
+/** A new module of this diameter and length, both in tiles, as near as there
+ *  is one: every new module lies along z. */
+export function newModuleDims(across: number, length: number): RoomDims {
+  const cols = Math.min(ROOM_TILE_MAX, Math.max(ROOM_TILE_MIN, Math.round(across)));
+  return { cols, rows: Math.min(ROOM_TILE_MAX, Math.max(cols, Math.round(length))) };
+}
+
+/** The same module `rings` longer (or shorter, under 0), or null when there is
+ *  no such size: an octagon no longer than it is wide would lie the other way
+ *  round, so one that lies along x keeps a ring more than that. */
+export function lengthened(d: RoomDims, rings: number): RoomDims | null {
+  const alongX = d.cols > d.rows;
+  const length = lengthOf(d) + rings;
+  if (rings === 0 || !Number.isInteger(rings) || length > ROOM_TILE_MAX || length < acrossOf(d) + (alongX ? 1 : 0)) return null;
+  return alongX ? { cols: length, rows: d.rows } : { cols: d.cols, rows: length };
+}
+
+/** "12 m across, 18 m long". */
+export function sizeText(d: RoomDims): string {
+  return `${acrossOf(d) * TILE_SIZE} m across, ${lengthOf(d) * TILE_SIZE} m long`;
+}
+
+// ── What it takes ────────────────────────────────────────────────────────────
+
+const cost = (hours: number, needs: Partial<Materials>): BuildStepCost => ({ hours, needs: { ...noMaterials(), ...needs } });
+
+/** One ring and one end cap of the standard module, 12 m across, over the four
+ *  building steps (moduleBuild.ts). */
+const RING: readonly BuildStepCost[] = [
+  cost(6, { beam: 8 }), cost(2, { beam: 2, plate: 3 }), cost(8, { plate: 8, insulation: 4, copper: 4 }), cost(3, { plate: 1, copper: 3 }),
+];
+const CAP: readonly BuildStepCost[] = [
+  cost(0, {}), cost(2, { beam: 2, plate: 1 }), cost(0, {}), cost(3, { plate: 3, copper: 1 }),
+];
+
+/** `k` of a part, in whole materials and half hours, none of them lost. */
+const scaled = (part: readonly BuildStepCost[], k: number): BuildStepCost[] => part.map(({ hours, needs }) => ({
+  hours: hours === 0 ? 0 : Math.max(0.5, Math.round(hours * k * 2) / 2),
+  needs: eachKind((m) => (needs[m] === 0 ? 0 : Math.max(1, Math.round(needs[m] * k)))),
+}));
+
+/** A ring grows with the way round it and its floor, a cap with its area. */
+const ringOf = (across: number) => scaled(RING, (across + 1) / 3);
+const capOf = (across: number) => scaled(CAP, (across * across) / 4);
+
+const times = (part: readonly BuildStepCost[], n: number): BuildStepCost[] =>
+  part.map(({ hours, needs }) => ({ hours: hours * n, needs: eachKind((m) => needs[m] * n) }));
+
+const hoursOf = (part: readonly BuildStepCost[]): number => part.reduce((t, s) => t + s.hours, 0);
+
+/** Undoing work goes twice as fast as doing it. */
+const UNDOING = 0.5;
+
+/** The same steps the other way round, undone: they need nothing. */
+const undone = (part: readonly BuildStepCost[]): BuildStepCost[] =>
+  part.map(({ hours }) => cost(hours * UNDOING, {})).reverse();
+
+/** The four steps of building a module of this size. The standard one, two
+ *  tiles by two, takes 48 labor hours. */
+export function buildSteps(d: RoomDims = DEFAULT_DIMS): BuildStepCost[] {
+  const rings = times(ringOf(acrossOf(d)), lengthOf(d));
+  const caps = times(capOf(acrossOf(d)), 2);
+  return rings.map((s, i) => ({ hours: s.hours + caps[i].hours, needs: addMaterialsTo(s.needs, caps[i].needs) }));
+}
+
+/** Taking it apart: the same steps undone, last first. */
+export function apartSteps(d: RoomDims): BuildStepCost[] {
+  return undone(buildSteps(d));
+}
+
+/** Another length: one end cap off, rings put in or taken out, and the cap on
+ *  again. */
+export function lengthSteps(from: RoomDims, to: RoomDims): BuildStepCost[] {
+  const more = lengthOf(to) - lengthOf(from);
+  const rings = times(ringOf(acrossOf(from)), Math.abs(more));
+  const cap = hoursOf(capOf(acrossOf(from)));
+  return [cost(cap * UNDOING, {}), ...(more > 0 ? rings : undone(rings)), cost(cap, {})];
+}
+
+const billOf = (part: readonly BuildStepCost[]): Materials => part.reduce((t, s) => addMaterialsTo(t, s.needs), noMaterials());
+
+/** All it takes to build a module of this size, and all it gives back when it
+ *  is taken apart. */
+export function moduleBill(d: RoomDims = DEFAULT_DIMS): Materials {
+  return billOf(buildSteps(d));
+}
+
+/** What is left over when it is made shorter. */
+export function ringsBill(from: RoomDims, to: RoomDims): Materials {
+  return billOf(times(ringOf(acrossOf(from)), Math.abs(lengthOf(to) - lengthOf(from))));
+}

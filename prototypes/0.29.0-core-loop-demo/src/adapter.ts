@@ -32,6 +32,14 @@ import type { DoorWall } from "./doorLayoutDoc";
 export type VestibuleDoorId = string;
 export type VestibuleLightState = "idle" | "cycling" | "fault";
 
+/** 🧭 Where a tube starts when that is a door of ANOTHER module: its wall, how
+ *  far along it, and that module's half-extents (absent: this room's). */
+export interface TubeAnchor {
+  wall: DoorWall;
+  lateral: number;
+  half?: { halfX: number; halfZ: number };
+}
+
 // ── Palette (matches the lobby's gunmetal / dark-fabric / cyan / amber read)
 const COL_FRAME = 0x2a3444; // gunmetal ring + portal frames
 const COL_FABRIC = 0x1c2630; // dark concertina fabric panels
@@ -62,7 +70,7 @@ export function buildVestibule(
   // its ID would hit the fallback (north wall) while atlasLayout places the
   // module itself from harvested geometry — the tube would visibly detach
   // from the module it connects. Same wall+lateral currency as the atlas.
-  at?: { wall: DoorWall; lateral: number },
+  at?: TubeAnchor,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "dockingVestibule";
@@ -210,7 +218,7 @@ export function buildVestibule(
   //    #66 S1: a slid door carries its vestibule anchor along the wall.
   {
     const p = at
-      ? poseFromWall(at.wall, at.lateral, at.lateral)
+      ? poseFromWall(at.wall, at.lateral, at.lateral, at.half)
       : physicalDoorPose(doorId);
     group.position.set(p.x, 0, p.z);
     group.rotation.y = p.outwardYaw;
@@ -918,7 +926,7 @@ export function buildDockHalf(opts: {
 function buildDockTunnel(
   doorId: VestibuleDoorId,
   segments: ConnectorSegment[],
-  at?: { wall: DoorWall; lateral: number },
+  at?: TubeAnchor,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "dockingVestibule"; // world.ts treats docks exactly like vestibules
@@ -945,7 +953,7 @@ function buildDockTunnel(
     z += DOCK_HALF_LEN;
   }
   const pose = at
-    ? poseFromWall(at.wall, at.lateral, at.lateral)
+    ? poseFromWall(at.wall, at.lateral, at.lateral, at.half)
     : physicalDoorPose(doorId);
   group.position.set(pose.x, 0, pose.z);
   group.rotation.y = pose.outwardYaw;
@@ -955,7 +963,7 @@ function buildDockTunnel(
 /** ⚓ An UNDOCKED port: this door's half alone, hatch sealed. */
 export function buildDockPortStub(
   doorId: VestibuleDoorId,
-  at?: { wall: DoorWall; lateral: number },
+  at?: TubeAnchor,
 ): THREE.Group {
   const stub = buildDockTunnel(doorId, [{ kind: "dock" }], at);
   stub.userData.isDockPortStub = true;
@@ -1278,10 +1286,11 @@ export function turnAcrossConnector(
 // ── #62 P3: far-room projection pose ─────────────────────────────────────────
 
 /** Room half-width (11.8 / 2) — the projection box's centre sits this far past
- *  the chain exit along the arrival heading (+ the exit-portal margin). */
+ *  the chain exit along the arrival heading (+ the exit-portal margin), when
+ *  the far module's size is not known. */
 export const ROOM_HALF = 5.9;
-/** Legacy fixed projection offset (room centre → adjoining module centre). */
-const LEGACY_PROJECTION_OFFSET = 15.2;
+/** The way across a plain gangway, from door face to door face. */
+const GANGWAY = 3.2;
 
 /** Outward-normal yaw of each door in ROOM-LOCAL frame (matches the
  *  buildVestibule placement switch: south faces +Z = yaw 0). */
@@ -1295,17 +1304,17 @@ const LEGACY_PROJECTION_OFFSET = 15.2;
  * hardcoded cardinal 15.2 offset with this; S-slices reuse it for map views).
  *
  * With `segments`: fold the chain from the door face, place the box centre
- * ROOM_HALF past the exit along the final heading; the box's rotation comes
+ * `farHalf` past the exit along the final heading; the box's rotation comes
  * from `farDoor` (the far room is oriented so that door faces BACK along the
  * arrival heading) or defaults to the heading itself. Without segments: the
- * legacy fixed cardinal pose, bit-identical to the pre-#62 behavior.
+ * plain gangway straight out from the door.
  */
 export function projectionPoseForDoor(
   doorId: VestibuleDoorId,
   segments?: ConnectorSegment[],
   farWall?: DoorWall | null,
   farLateral = 0,
-  farHalf = ROOM_HALF,
+  farHalf?: number,
 ): { x: number; z: number; rotY: number } {
   const p = physicalDoorPose(doorId);
   return projectionPoseFromWall(
@@ -1339,15 +1348,16 @@ export function projectionPoseFromWall(
   segments?: ConnectorSegment[],
   farWall?: DoorWall | null,
   farLateral = 0,
-  // 🛑📐 The FAR module's half-extent along its door's wall normal: the chain
-  // meets that module's face, so its centre sits this far beyond the chain's
-  // end. Defaults to the uniform box the exterior fell back to for modules of
-  // unknown size; a known-size neighbour (atlas dims) passes its true half,
-  // or a 5×5 module would be drawn 9 m closer than the tube that reaches it
-  // (review, round 8). The straight-gangway pose keeps its legacy offset.
-  farHalf = ROOM_HALF,
+  // 🛑📐 The FAR module's half-extent along its door's wall normal: the tube
+  // meets that module's face, so its centre sits this far beyond the tube's
+  // end. Unknown: the uniform box the exterior falls back to; a known-size
+  // neighbour (atlas dims) passes its true half, or a 5×5 module would be
+  // drawn 9 m closer than the tube that reaches it (review, round 8).
+  farHalf?: number,
+  /** The NEAR module's half-extents, when it isn't the room we are in. */
+  nearHalf?: { halfX: number; halfZ: number },
 ): { x: number; z: number; rotY: number } {
-  const doorPose = poseFromWall(nearWall, nearLateral, nearLateral);
+  const doorPose = poseFromWall(nearWall, nearLateral, nearLateral, nearHalf);
   const dYaw = doorPose.outwardYaw;
   const dPos = doorPose;
   if (!segments || segments.length === 0) {
@@ -1355,7 +1365,7 @@ export function projectionPoseFromWall(
     // the opposite-wall case. A known far wall orients it honestly now, and
     // exactly reproduces the old pose when the far wall IS opposite (rotY
     // computes to 0 there), so classic renders are bit-identical.
-    const distance = LEGACY_PROJECTION_OFFSET - 6;
+    const distance = GANGWAY + (farHalf ?? 6);
     const centre = {
       x: dPos.x + Math.sin(dYaw) * distance,
       z: dPos.z + Math.cos(dYaw) * distance,
@@ -1372,9 +1382,10 @@ export function projectionPoseFromWall(
   const xr = dPos.x + exit.x * Math.cos(dYaw) + exit.z * Math.sin(dYaw);
   const zr = dPos.z - exit.x * Math.sin(dYaw) + exit.z * Math.cos(dYaw);
   const heading = dYaw + exit.yawRad; // world heading at the chain exit
+  const reach = farHalf ?? ROOM_HALF;
   const centre = {
-    x: xr + Math.sin(heading) * farHalf,
-    z: zr + Math.cos(heading) * farHalf,
+    x: xr + Math.sin(heading) * reach,
+    z: zr + Math.cos(heading) * reach,
   };
   // Far room rotation: its far door faces BACK along the arrival heading.
   const rotY = farWall
@@ -1423,7 +1434,7 @@ function shiftByFarLateral(
 export function buildConnectorChain(
   doorId: VestibuleDoorId,
   segments: ConnectorSegment[],
-  at?: { wall: DoorWall; lateral: number }, // see buildVestibule
+  at?: TubeAnchor, // see buildVestibule
 ): THREE.Group {
   // ⚓ #163: a dock is a round tunnel, not a gangway between portal frames —
   // and because every renderer (room view, the exterior's neighbour links, the
@@ -1480,7 +1491,7 @@ export function buildConnectorChain(
 
   // Same wall-face placement as buildVestibule (or the atlas anchor override).
   const pose = at
-    ? poseFromWall(at.wall, at.lateral, at.lateral)
+    ? poseFromWall(at.wall, at.lateral, at.lateral, at.half)
     : physicalDoorPose(doorId);
   group.position.set(pose.x, 0, pose.z);
   group.rotation.y = pose.outwardYaw;

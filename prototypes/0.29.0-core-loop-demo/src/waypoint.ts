@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import type { RoomShift } from './roomShift';
 
 export class WaypointReticle {
   private mesh: THREE.Mesh;
@@ -42,6 +43,12 @@ export class WaypointReticle {
     this.mesh.scale.set(s, 1, s);
     // Rotate slowly for a subtle spin
     this.mesh.rotation.y = this.elapsed * 1.2;
+  }
+
+  /** 📐 The room's measure moved (World.followRoomShift): so does the marker. */
+  shiftBy(by: RoomShift): void {
+    this.mesh.position.x += by.x;
+    this.mesh.position.z += by.z;
   }
 
   /** Remove the reticle from the scene and dispose GPU resources. */

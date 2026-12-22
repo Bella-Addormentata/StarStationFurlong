@@ -304,6 +304,29 @@ describe('aimed at a wall (the panel\'s CONNECT to a module its chain touches)',
   });
 });
 
+describe('at a door picked by name (the panel\'s FAR list)', () => {
+  it.each([
+    ['in the middle of its wall', { cols: 2, rows: 2 }, 0],
+    ['to one side of it', { cols: 2, rows: 2 }, 3],
+    ['of a longer module', { cols: 5, rows: 2 }, 0],
+    ['to one side, of a wider module', { cols: 2, rows: 5 }, -4],
+  ])('is checked where the station plan will draw the module: a door %s', async (_what, dims, lateral) => {
+    station = stationRoom({ east: {}, west: {} });
+    station.getMap('doorLayout').set('west', { id: 'west', wall: 'x-', lateral, placed: true });
+    const harbor = { roomId: STATION, name: 'Harbor', dims, doors: { west: { targetRoomId: '', wall: 'x-', lateral } } };
+    list.atlas = { [STATION]: harbor };
+    expect(await first({ ask: true }, { ...TO, farDoor: 'west' })).toMatchObject({ ok: true });
+
+    const { atlasPoses } = await vi.importActual<typeof import('./stationAtlas')>('./stationAtlas');
+    const ship = { roomId: SHIP, name: 'Ship', doors: { north: { ...readDoor('north'), targetRoomId: STATION } } };
+    const drawn = atlasPoses({ [STATION]: harbor, [SHIP]: ship } as never, SHIP, { liveRoomId: SHIP }).find((p) => p.roomId === STATION)!;
+    const checked = list.checked[0] as typeof drawn;
+    expect(checked.x).toBeCloseTo(drawn.x);
+    expect(checked.z).toBeCloseTo(drawn.z);
+    expect(Math.cos(checked.rotY - drawn.rotY)).toBeCloseTo(1);
+  });
+});
+
 describe('a station that has no gate to say', () => {
   const says = (answer: FarDockResult) => docking.onFarDockWrite(async (req) => { asked.push(req); return answer; });
   const alone = { ok: true, oneSided: true };

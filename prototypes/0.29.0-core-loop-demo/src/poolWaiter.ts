@@ -295,9 +295,9 @@ export class PoolWaiter {
    *  timetable (shipPilot.pilotPost) and pushes it here; the walk itself is
    *  local to this game, like every robot's. */
   private pilotPost: { x: number; z: number; faceAngle: number } | null = null;
-  /** 🔧 Disassemble routine (#192): where the robot works — inside the door
-   *  to the module its job takes apart — or null for its charging dock. The
-   *  WORLD hands it over while the job is open (world.updateDisassembly). */
+  /** 🏗️ Construction routine: where the robot works — inside the door to the
+   *  module it builds or takes apart — or null for its charging dock. The
+   *  WORLD hands it over while there is work (world.updateModuleBuilds). */
   private workPost: { x: number; z: number; faceAngle: number } | null = null;
   private activity: "PATROL" | "DOCK" | "CROUPIER" = "PATROL";
   private idleTimer = 0;
@@ -714,9 +714,10 @@ export class PoolWaiter {
       return;
     }
 
-    // 🔧 A 'disassemble' robot works at the door to the module its job takes
-    // apart, and otherwise waits on its dock. Never serves or croupiers.
-    if (this.routine === "disassemble") {
+    // 🏗️ A 'build' robot works at the door to the module it is building or
+    // taking apart, and otherwise waits on its dock. Never serves or
+    // croupiers.
+    if (this.routine === "build") {
       this.tray.visible = false;
       this.updateWork(dt);
       return;
@@ -1412,16 +1413,16 @@ export class PoolWaiter {
     }
   }
 
-  /** 🔧 Point the Disassemble robot at its work spot (world pos + facing
-   *  the door), or null to send it back to its dock. Re-sent about twice a
+  /** 🏗️ Point the construction robot at its work spot (world pos + facing the
+   *  door), or null to send it back to its dock. Re-sent about twice a
    *  second, like the captain's post. */
   public setWorkPost(post: { x: number; z: number; faceAngle: number } | null): void {
     this.workPost = post;
   }
 
-  /** 🔧 Walk to the work spot and take the module apart: face the door, the
-   *  left arm braced on the hatch, the right working a wrench in short
-   *  strokes. With no spot, wait on the dock, arms down. */
+  /** 🏗️ Walk to the work spot and work on the module behind the door: face
+   *  it, the left arm braced on the hatch, the right working a wrench in
+   *  short strokes. With no spot, wait on the dock, arms down. */
   private updateWork(dt: number): void {
     const post = this.workPost;
     if (!post || !this.walkTo(dt, post.x, post.z, 0.15)) {

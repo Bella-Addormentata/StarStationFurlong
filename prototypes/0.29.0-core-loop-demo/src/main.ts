@@ -327,6 +327,11 @@ import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
+import {
+  bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
+} from "./moduleBuildDoc";
+import { newsOf, type BuildNews } from "./moduleBuildNews";
+import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
 import { chipDotsHtml } from "./chipDisplay";
 import {
   bindFurnitureDoc,
@@ -358,7 +363,7 @@ import {
 } from "./doorsDoc";
 // ⚓ #163: the two-part docking adapter — dock facts for the transit mirror,
 // and the far room's end of every DOCK / UNDOCK.
-import { dockChain, isDockChain, projectionPoseFromWall } from "./adapter";
+import { dockChain, isDockChain, projectionPoseFromWall, type ConnectorSegment } from "./adapter";
 import { halfAlongWall } from "./doorMatch";
 import { gateAdmits, mirrorMayWrite } from "./dockRules";
 import { initFarDoorWrite, writeFarDock } from "./farDoorWrite";
@@ -390,6 +395,7 @@ import { adriftPlace, directoryFromStationRecords, flightCapable, groundedBy, se
 import type { RoomTheme } from "./furniture";
 import {
   addToLedger,
+  removeFromLedger,
   ledgerHasRoom,
   moduleLedger,
   autoAcceptEnabled,
@@ -417,7 +423,7 @@ import { createGateLink, installGateLink } from "./gateLink";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, subscribeExterior } from "./exteriorDoc";
 import {
-  bindFloorPlan, subscribeFloorPlan, readRoomDims, endCupolaWalls, roomHalfExtents,
+  bindFloorPlan, roomPlanArrived, subscribeFloorPlan, readRoomDims, writeRoomDims, endCupolaWalls, lateralBefore, roomHalfExtents, type RoomDims,
 } from "./floorPlanDoc";
 import { physicalDoorPoseOrNull } from "./doorLayout";
 import {
@@ -1147,33 +1153,17 @@ interface PendingFarDoorFix {
 const pendingFarDoorFixes = new Map<string, PendingFarDoorFix>();
 const MAX_PENDING_FAR_DOOR_FIXES = 32;
 /**
- * Room ids minted by THIS client THIS session via PROVISION NEW MODULE.
+ * Room ids minted by THIS client via PROVISION NEW MODULE or START BUILDING.
  * Transiting into one of them is a first-entry into a fresh room nobody
  * owns — pass claimRoomDefaults=true so the provisioner becomes the owner.
  * Every other transit is a JOIN into someone else's room (false).
  */
 const mintedRoomIds = new Set<string>();
-/** 🏗️ What was chosen at the door panel when a module was provisioned this
- *  session (roomId → provision record). Read once at the new room's first claim
- *  to seed its layout instead of the lobby default. Session-only for now — a
- *  reload between provisioning and first entry falls back to the empty/lobby
- *  seed (persisting the choice with the minted room is a follow-up). */
-interface MintedModule {
-  templateId: string;
-  /** 🛰️🚪 The wall the module's ONE door is born on — its way back to the room
-   *  it was added from. Absent for a module minted with no parent berth (the
-   *  dev menu, the standalone-station flow), which is born DOORLESS. */
-  birthWall?: DoorWall;
-  /** 🧭 …and where along that wall — the owner picked it in the provision
-   *  placement editor. 0 = centred (the old behaviour). */
-  birthLateral?: number;
-  /** The birth door's ID, minted at provision time so the near room's pairing
-   *  names the exact far door before anyone has walked through. */
-  birthDoorId?: string;
-  /** ⚓ #163: the module was provisioned through a staged DOCK — its birth door
-   *  is fitted with the mating half of the docking adapter at first claim. */
-  birthPort?: boolean;
-}
+/** 🏗️ What was chosen at the door panel when a module was provisioned
+ *  (roomId → provision record). Read once at the new room's first claim to
+ *  seed its layout instead of the lobby default. This session's; one minted
+ *  at a door before a reload comes back from mintedModules.ts as it is first
+ *  entered (performRoomSwap). */
 const mintedRoomTemplates = new Map<string, MintedModule>();
 
 /** Staged room-list (issue #60): the passes manager is restored+warmed once,
@@ -2507,7 +2497,8 @@ const gateKeeper = createGateKeeper({
       ferry.farLateral ?? 0,
       ferry.farWall ? halfAlongWall(readAtlas()[ferry.roomId]?.dims, ferry.farWall) : undefined,
     );
-    return moduleOverlapAt(activeBootstrap?.roomId ?? "", at, { joining: ferry.roomId })?.name ?? null;
+    const candidate = { ...at, dims: readAtlas()[ferry.roomId]?.dims };
+    return moduleOverlapAt(activeBootstrap?.roomId ?? "", candidate, { joining: ferry.roomId })?.name ?? null;
   },
   writeDoor: (doorId, rec) => {
     if (yjsSync) writeDoorRecordTo(yjsSync.doc, doorId, rec);
@@ -2574,6 +2565,27 @@ function tellOwnerOfAsks(): void {
       : `${ask.shipName} asks to dock at ${gate !== undefined ? `gate ${gate}` : "a gate here"}. Answer at its door panel, or under GATES at the station's helm.`,
     8000,
   );
+}
+
+/** 🏗️ Keep the room's builds going, once a second in every game here: the
+ *  robots go where there is work, what they are done with is joined to the
+ *  station or comes off it by a player who may, and whoever started a build
+ *  that was called off gets its parts back. Never from a stale replica. */
+function tendBuilds(): void {
+  if (!roomStateArrivedNow()) return;
+  try {
+    tendModuleBuilds();
+    world?.dockingSystem?.endBuilds();
+  } catch (err) {
+    console.warn("[build] tending the builds failed:", err);
+  }
+}
+
+/** 📡 What the station hears of the builds here, or undefined when their
+ *  records can't all be read. */
+function buildNewsHere(): BuildNews[] | undefined {
+  const { builds, partial } = readRoomBuilds();
+  return partial ? undefined : builds.map(newsOf);
 }
 
 /** The one-module station whose welcome room IS this room, straight from
@@ -3139,6 +3151,8 @@ async function joinRoomAtEpoch(
 
   // 🤖 #77C: bind the shared robot map — per-dock routine config. Same T0 seam.
   bindRobotDoc(sync.doc);
+  // 🏗️ The modules being built here, after the robots that build them.
+  bindModuleBuildDoc(sync.doc);
 
   // 🚏📋 Bind the departures map (build notes A6): the ferries calling at
   // this room, as their riders' games published them, and each board's gate
@@ -3294,9 +3308,9 @@ async function joinRoomAtEpoch(
 
   // 🧱 #66 S1: the floor plan (door placements) rides the doc; re-derive the
   // door anchors from the fresh doc immediately (joiners see slid doors).
-  bindFloorPlan(sync.doc);
+  bindFloorPlan(sync.doc, readAtlas()[boot.roomId]?.dims);
   world?.reconcileDoorPlacements();
-  world?.reconcileCupola(); // 🔭 a warm doc may already carry a cupola
+  world?.reconcileRoomShape();
 
   // 🚪↔🛰️ #28 S4: the door-LAYOUT map (WHICH doors the room has) rides the doc,
   // separate from the pairing map + floor-plan position. Binding re-notifies →
@@ -3353,6 +3367,13 @@ async function joinRoomAtEpoch(
   for (const synced of [sync.whenServerSynced, sync.whenLinkedSynced]) {
     void synced.then(() => {
       if (epoch !== sessionEpoch || yjsSync !== sync) return;
+      roomPlanArrived(sync.doc);
+      // 🪑 Nobody has come to furnish this module yet (its maker will, as they
+      // first walk in): what stands in it on screen is from the room we left.
+      const listed = readAtlas()[boot.roomId];
+      if (listed?.dims && !listed.owner && !sync.doc.getMap("roomInfo").has("owner") && furnitureDocSize() === 0) {
+        world?.reconcileFurniture(new Map(), /* empty */ true);
+      }
       refreshWarmNeighbours();
       // 🪐 A one-room station held back until its state was here (roomKnown).
       publishPlanetSummary();
@@ -3370,7 +3391,7 @@ async function joinRoomAtEpoch(
     harvestStationAtlas();
     // 🚪🔥 This room's neighbours, warmed for the next crossing.
     refreshWarmNeighbours();
-    // 🔧 A Disassemble robot whose dock left the layout before we came: only
+    // 🏗️ A construction robot whose dock left the layout before we came: only
     // once the room's state is here is its absence known. After a gate
     // timeout that is whenever the state lands, still this visit.
     onRoomStateReady(sync, () => {
@@ -3572,6 +3593,24 @@ async function joinRoomAtEpoch(
     // ⚓🚦 A port fitted, removed or renumbered changes the station's gates; a
     // rights request or grant changes none, so it harvests nothing.
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
+    // 🏗️ The modules being built here: World draws them, the rest of the
+    // station hears of them, and as one is begun, called off or joined, its
+    // door's gate closes or opens (doorPolicy.ts).
+    let builtAt = "";
+    let newsTold = "";
+    subscribeModuleBuilds(() => {
+      world?.refreshBuilds();
+      const news = JSON.stringify(buildNewsHere());
+      if (news !== newsTold) {
+        newsTold = news;
+        harvestStationAtlas();
+      }
+      const doors = [...doorsHeld().keys()].join();
+      if (doors === builtAt) return;
+      builtAt = doors;
+      world?.dockingSystem?.refreshPolicyUI();
+      refreshExteriorView(); // its frame takes them in
+    });
     // 🤝 A holder's node record landed, moved or went: the pass's hints and
     // the ACCESS app's list (refreshPassHints repaints it).
     subscribeHolderNodes(refreshPassHints);
@@ -3611,6 +3650,7 @@ async function joinRoomAtEpoch(
     // the exterior (a slid door carries its vestibule and dock port along).
     subscribeFloorPlan(() => {
       queueCupolaSettle();
+      world?.reconcileDoorPlacements(); // first: the rest reads where the doors are
       // 🔭 A resize or a cupola set / cleared changes what the atlas maps
       // draw of this module (issue 219): harvest it then, not on every door
       // slide the floor plan also carries.
@@ -3620,8 +3660,8 @@ async function joinRoomAtEpoch(
         harvestStationAtlas();
         world?.refreshFpNeighbourShells();
       }
-      world?.reconcileDoorPlacements();
-      world?.reconcileCupola(); // 🔭 a cupola end wall set / cleared
+      world?.reconcileRoomShape(); // 📐 resized, or 🔭 a cupola set / cleared
+      multiScaleZoom?.roomResized();
       roomEdit.onFloorPlanChanged(); // …and an open edit session's 🔭 label
       world?.dockingSystem?.refreshPolicyUI();
       world?.dockingSystem?.refreshProvisionGhost(); // its room shell shows the cupola
@@ -3862,6 +3902,7 @@ async function joinRoomAtEpoch(
       console.warn("[gate] keeper tick failed:", err);
     }
     tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
+    tendBuilds();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
     // route fields) at a departure or an arrival. Publish when what this
@@ -4025,6 +4066,9 @@ async function joinRoomAtEpoch(
     // client minted this session cannot clobber remote state, which is the same
     // argument that licenses the owner/name write above.
     const mintedHere = mintedRoomTemplates.get(boot.roomId);
+    // 📐 …and in the size it was built in: its door's place, its furniture and
+    // the walk in all go by it.
+    if (mintedHere?.dims) writeRoomDims(mintedHere.dims.cols, mintedHere.dims.rows);
     // 🛰️ A room minted with NO berth is a fresh standalone station: it is
     // connected to nothing, so it starts with NO doors and its owner places
     // the first one. Claiming that explicitly is what stops the reconcile
@@ -5080,8 +5124,14 @@ async function performRoomSwap(
       throw new Error("Unreadable room seed");
     }
     const target = await resolveBridgeBootstrap(imported);
-    // Rooms WE minted this session (PROVISION NEW MODULE) are first-entries
-    // into a fresh unowned room — claim the defaults; everything else joins.
+    // Rooms WE minted (PROVISION NEW MODULE, or one our robots built, maybe
+    // before a reload) are first-entries into a fresh unowned room — claim
+    // the defaults; everything else joins.
+    const kept = keptMint(target.roomId);
+    if (kept && !mintedRoomTemplates.has(target.roomId)) {
+      mintedRoomTemplates.set(target.roomId, kept);
+      mintedRoomIds.add(target.roomId);
+    }
     const claiming = mintedRoomIds.has(target.roomId);
     // 🚪🔒 Both doors shut around the player: the swap runs behind the seal,
     // with no fade. Anything else is covered by the curtain as before.
@@ -5125,7 +5175,10 @@ async function performRoomSwap(
     // defaults — from now on re-entering it is a plain join, so a rename
     // made in that room survives later visits (the pre-sync !has('owner')
     // claim guard always passes on an empty replica and would re-reset it).
-    if (claiming) mintedRoomIds.delete(target.roomId);
+    if (claiming) {
+      mintedRoomIds.delete(target.roomId);
+      dropMint(target.roomId);
+    }
     // Review fix F1: classify every future Retry-node reconnect as a JOIN —
     // bootstrapNetworking claims defaults only when this override is null,
     // and after a transit the current room is never a first-entry: foreign
@@ -5319,6 +5372,9 @@ async function transitTo(
   const depLateral = depPose
     ? depPose.tangent === "x" ? depPose.x : depPose.z
     : undefined;
+  const depPlace = depWall && depLateral !== undefined
+    ? { lateral: depLateral, was: lateralBefore(depWall, depLateral) }
+    : undefined;
   const depGeometry = depState?.segments?.length
     ? {
         segments: depState.segments,
@@ -5407,7 +5463,7 @@ async function transitTo(
         depWall,
         depFarWall,
         depFarLateral,
-        depLateral,
+        depPlace,
         depGeometry?.segments,
       ),
     fail: () => world.failAdapterTransit(departureDoorId),
@@ -5439,7 +5495,7 @@ async function transitTo(
     depWall,
     depFarWall,
     depFarLateral,
-    depLateral,
+    depPlace,
     arrivalInfo,
   )?.id;
   if (!arrivalDoorId) return;
@@ -5609,6 +5665,7 @@ async function transitTo(
     if (
       depRoomId &&
       !(needsPort && freeGate === null) &&
+      !doorHeldBy(arrivalDoorId) && // 🏗️ its module's own connection comes
       mirrorMayWrite(existing, depRoomId, depDock, {
         portFlag: readDoorPolicy(arrivalDoorId).adapter === true,
       }) &&
@@ -5725,8 +5782,10 @@ function wireAdapterTransit(): void {
     placement?: {
       wall: DoorWall;
       lateral: number;
+      dims?: RoomDims;
       doorId?: string;
       port?: boolean;
+      parts?: ConnectorSegment[];
     },
   ): Promise<string | null> => {
     const bytes = new Uint8Array(3);
@@ -5739,10 +5798,10 @@ function wireAdapterTransit(): void {
     mintedRoomIds.add(roomId);
     // 🛰️🚪 A module added from a BERTH is born with exactly ONE door — its way
     // back to this room — centred on a wall that carries the octagon
-    // cross-section. For a square room those are west and east
-    // (hullSection.narrowAxisFor returns 'x', so the barrel's flat END CAPS are
-    // north/south); the module's hull is built from its OWN half-extents, so
-    // that holds whichever wall of ours it was added from. `west` is the pick:
+    // cross-section. A new module is never wider than it is long, so those are
+    // west and east (hullSection.narrowAxisFor returns 'x': the barrel's flat
+    // END CAPS are north/south); the module's hull is built from its OWN
+    // half-extents, so that holds whichever wall of ours it was added from. `west` is the pick:
     // it is an octagon wall and it maps to the same physical wall under every
     // door layout. Which room it LEADS BACK to is the pairing's job, not the
     // compass — so a fixed wall is right for all four parent berths.
@@ -5756,19 +5815,30 @@ function wireAdapterTransit(): void {
       : undefined;
     // 🏗️ Remember the chosen room template so this module is born from it on
     // first claim (see the claimRoomDefaults seed path).
-    mintedRoomTemplates.set(roomId, {
+    const born: MintedModule = {
       templateId,
       birthWall,
       birthLateral: placement?.lateral ?? 0,
+      dims: placement?.dims,
       birthDoorId: placement?.doorId,
       birthPort: birthWall !== undefined && placement?.port === true,
-    });
+      parts: placement?.parts,
+    };
+    mintedRoomTemplates.set(roomId, born);
+    if (birthWall) keepMint(roomId, born); // it may be days until it is built and entered
     // #62 P4: the ledger keeps every minted seed (building 9 rooms needs more
     // than a clipboard that holds one) and powers auto-accept.
     addToLedger(roomId, minted.link);
     return minted.link;
   };
   world.dockingSystem?.onProvisionModule(provisionModuleSeed);
+  // 🏗️ A build that could not be started: its module is never entered.
+  world.dockingSystem?.onForgetModule((roomId) => {
+    mintedRoomIds.delete(roomId);
+    mintedRoomTemplates.delete(roomId);
+    dropMint(roomId);
+    removeFromLedger(roomId);
+  });
   // ⚓ #163: DOCK / UNDOCK tell the far room (farDoorWrite.ts) — its own
   // background session on the local node, like a pass prefetch.
   const farWriteDeps = {
@@ -5973,7 +6043,7 @@ function resolveOwnerLabel(owner: string): string {
  *  🔒 #142 — RAW DEED HOLDER ONLY, via `currentRoomDeedIsMine()`:
  *    · the deed hand-over          · the sole-croupier election
  *    · the room ACCESS MODE
- *    · 🔧 #192 taking a module apart (a Disassemble job's pick and its end:
+ *    · 🔧 #192 taking a module apart (the start of the job and its end:
  *      a module off the station can't be put back) — setRoomDeedCheck
  *    · the arcade cabinet's EJECT, and sitting down over a held P1 seat
  *      (#193 — setArcadeEjectPredicate; the panel paints from it). The
@@ -6196,6 +6266,7 @@ function harvestStationAtlas(): void {
         farDoor: r.farDoor,
         farWall: r.farWall,
         farLateral: r.farLateral,
+        farDims: r.farDims,
         farYawDeg: r.farYawDeg,
         // ⚓ A visiting ship's berth: drawn from space, never station structure.
         // This room's own live record is the truth, and doorsDoc keeps the
@@ -6257,7 +6328,7 @@ function harvestStationAtlas(): void {
   const ownerName = typeof ownerEntry?.name === "string" && ownerEntry.name ? ownerEntry.name : undefined;
   const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;
   harvestIntoAtlas({
-    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), doors,
+    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), builds: buildNewsHere(), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner
@@ -13069,8 +13140,8 @@ async function init() {
   // own table lease in it (croupier tablesAwake).
   setRoomStateArrivedCheck(() => !yjsSync || roomStateArrivedNow());
 
-  // 🔧 #192: the same one deed holder takes a module apart (its Disassemble
-  // job's pick and its end), since a module off the station can't be put back.
+  // 🔧 #192: the same one deed holder has a module taken apart (the start of
+  // the job and its end), since one off the station can't be put back.
   setRoomDeedCheck(() => {
     if (roomLeavesUnderWay > 0) return false; // leaving: see the edit gate above
     if (!yjsSync) return true;

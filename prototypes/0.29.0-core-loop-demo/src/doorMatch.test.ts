@@ -250,6 +250,24 @@ describe('chooseArrivalDoor — the traveler comes in through the right door', (
     })).toMatchObject({ id: 'd:m', tier: 'back' });
   });
 
+  it('a door moved along its wall by its module made longer or shorter is still the one', () => {
+    const open = door('d:n', 'x-', null, 9);
+    const from = { departureDoorId: 'd:mine', departureWall: 'x+', fromRoomId: 'room-a', farWall: 'x-' } as const;
+    // This module is 12 m longer now: its door is at -6, and room A still has it at 0.
+    const moved = door('d:m', 'x-', 'room-a', -6);
+    expect(chooseArrivalDoor([moved, open], { ...from, farDoor: 'd:m', farLateral: 0 })).toMatchObject({ id: 'd:m', tier: 'back' });
+    // Room A never learned its name, but this room knows where it was.
+    const guessed = { ...from, farDoor: 'west', farLateral: 0 };
+    expect(chooseArrivalDoor([{ ...moved, was: 0 }, open], guessed)).toMatchObject({ id: 'd:m', tier: 'back' });
+    expect(chooseArrivalDoor([moved, open], guessed)?.id).toBe('d:n');
+    // The other way round: it is the module we left that is longer.
+    const back: ArrivalDoor = { ...door('d:m', 'x-', 'room-a'), pairedFarWall: 'x+', pairedFarLateral: 0 };
+    const left = { ...from, farDoor: 'd:m', farLateral: 0, departureLateral: -6 };
+    expect(chooseArrivalDoor([{ ...back, pairedFarDoor: 'd:mine' }, open], left)).toMatchObject({ id: 'd:m', tier: 'back' });
+    expect(chooseArrivalDoor([{ ...back, pairedFarDoor: 'east' }, open], { ...left, departureWas: 0 })).toMatchObject({ id: 'd:m', tier: 'back' });
+    expect(chooseArrivalDoor([{ ...back, pairedFarDoor: 'east' }, open], left)?.id).toBe('d:n');
+  });
+
   it('two back records and a THIRD link arriving: a free door on the record\'s wall, not an occupied back door', () => {
     const doors = [door('west', 'x-', 'room-a'), door('east', 'x+', 'room-a'), door('d:three', 'y+', null)];
     const third = chooseArrivalDoor(doors, {

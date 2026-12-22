@@ -14,8 +14,10 @@
  */
 
 import * as Y from 'yjs';
+import { placeNow, withMeasure } from './floorPlanDoc';
 import { SURFACES } from './hullSection';
 import type { HullSurface } from './hullSection';
+import { movedWindow } from './roomShift';
 
 /** Which octagon SURFACE a window sits on — any of the 8 barrel strips (walls,
  *  roof eaves, ridge, basement chamfers, basement floor). Stored as the surface
@@ -106,7 +108,7 @@ export function readAllWindowLayout(): Map<string, WindowLayoutRecord> {
   const out = new Map<string, WindowLayoutRecord>();
   if (!docAlive()) return out;
   for (const [id, value] of windowLayoutMap!.entries()) {
-    if (isWindowLayoutRecord(value) && value.id === id) out.set(id, value);
+    if (isWindowLayoutRecord(value) && value.id === id) out.set(id, placeNow(boundDoc!, value, movedWindow));
   }
   return out;
 }
@@ -120,7 +122,7 @@ export function windowLayoutDocSize(): number {
 export function writeWindowLayout(rec: WindowLayoutRecord): void {
   if (!docAlive()) return;
   boundDoc!.transact(() => {
-    windowLayoutMap!.set(rec.id, rec);
+    windowLayoutMap!.set(rec.id, withMeasure(boundDoc!, rec));
   });
 }
 

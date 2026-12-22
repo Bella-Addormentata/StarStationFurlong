@@ -10,6 +10,7 @@ import { answerAskIn, askForGate, type AskAct } from './dockAsks';
 import { applyFarDockRequest } from './farDoorWrite';
 import { gateAccessIn, writeGateAccessIn, type GateAccess } from './doorPolicy';
 import { buildDoorPairing } from './doorsDoc';
+import { apartSteps, buildSteps, moduleBill } from './moduleSize';
 import {
   accessChoices,
   changeGateIn,
@@ -275,6 +276,30 @@ describe('what a gate says', () => {
     expect(rows.map((r) => gateNow({ ...r, rights: 'not-yours' }))).toEqual([
       'Heron is docked · Open to any ship', 'Free · By permission', 'Free · Closed', 'A ship is docked · Open to any ship', 'Free · Reserved for Heron',
     ]);
+  });
+
+  it('says so where robots build a module, or take one apart, and is a gate again after', () => {
+    const hub = gateRoom({ east: { gate: 1, access: 'pass' } });
+    asks(hub, 'east', 'module-kite', 'Kite');
+    const builds = hub.getMap('moduleBuild');
+    const dims = { cols: 2, rows: 2 };
+    const lab = {
+      roomId: 'module-lab', name: 'Lab', dims, doorId: 'east', startedAt: 1,
+      pairing: { paired: true, connectedRoomAddress: seed('module-lab') },
+    };
+    const now = () => stationGateRows(reads({ docOf: only({ hub }) }));
+    builds.set('build:module-lab', { ...lab, kind: 'new', steps: buildSteps(dims) });
+    expect(now()).toMatchObject([{ building: { kind: 'new', name: 'Lab' }, access: 'closed', asks: [] }]);
+    expect(now().map(gateNow)).toEqual(['Lab is being built here']);
+    expect(gateLines(now())).toEqual(['GATE 1 MODULE BEING BUILT']);
+    builds.delete('build:module-lab');
+    builds.set('build:module-lab@1', { ...lab, kind: 'apart', steps: apartSteps(dims), back: moduleBill(dims) });
+    expect(now()).toMatchObject([{ building: { kind: 'apart', name: 'Lab' }, access: 'closed', asks: [] }]);
+    expect(now().map(gateNow)).toEqual(['Lab is being taken apart here']);
+    expect(gateLines(now())).toEqual(['GATE 1 MODULE COMING APART']);
+    builds.delete('build:module-lab@1');
+    expect(now()).toMatchObject([{ access: 'pass', asks: [{ ask: { shipName: 'Kite' } }] }]);
+    expect(now()[0]).not.toHaveProperty('building');
   });
 
   it('adds up in a line, and shows on the tube one line a gate', () => {

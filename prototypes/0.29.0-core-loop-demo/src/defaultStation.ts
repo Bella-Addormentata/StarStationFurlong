@@ -50,7 +50,8 @@
 
 import { normalizeWall } from './doorLayoutDoc';
 import type { ConnectorSegment } from './adapter';
-import { MAX_DOORS_PER_ENTRY, MAX_ENTRIES, atlasComponent, berthDoorIds, isSaneDims, roomIdFromSeed } from './stationAtlas';
+import { isRoomDims } from './floorPlanDoc';
+import { MAX_DOORS_PER_ENTRY, MAX_ENTRIES, atlasComponent, berthDoorIds, roomIdFromSeed } from './stationAtlas';
 import type { AtlasEntry, BundledAtlasEntry } from './stationAtlas';
 import bundledAtlasJson from './defaultStation.atlas.json';
 
@@ -95,7 +96,7 @@ function parseEntry(rid: string, value: unknown): BundledAtlasEntry | null {
   const e = value as Record<string, unknown>;
   if (!rid || e.roomId !== rid || typeof e.name !== 'string' || !e.name) return null;
   const dims = e.dims;
-  if (dims !== undefined && !isSaneDims(dims)) return null;
+  if (dims !== undefined && !isRoomDims(dims)) return null;
   if (typeof e.doors !== 'object' || e.doors === null) return null;
   const doors: BundledAtlasEntry['doors'] = {};
   let kept = 0;

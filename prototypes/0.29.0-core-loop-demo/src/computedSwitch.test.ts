@@ -1881,7 +1881,7 @@ describe("World's frame (world.ts updateCroupier)", () => {
       '      routineOf(k) !== "coach" && // a coach runs its class, never a table',
       '      routineOf(k) !== "dance" && // 🎉 a dancer is on the floor, never at a table',
       '      routineOf(k) !== "pilot" && // 🚀 a ship pilot keeps to the helm and the berth door',
-      '      routineOf(k) !== "disassemble" && // 🔧 a robot taking a module apart stays on the job',
+      '      routineOf(k) !== "build" && // 🏗️ a construction robot stays on the job',
       '      (!hasDedicated || routineOf(k) === "croupier");',
     ].join('\n'));
     expect(body).toContain('const hasDedicated = [...this.robots.keys()].some(\n      (k) => routineOf(k) === "croupier",\n    );');

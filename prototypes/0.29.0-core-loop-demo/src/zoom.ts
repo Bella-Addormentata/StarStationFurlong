@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { isExteriorOrbitView, setExteriorActive, setExteriorOrbitView } from './exteriorView';
 import { deviceFocusOwnsCamera, isDeviceFocusActive } from './deviceFocus';
 import { rotateIsoOffset } from './cameraRig';
+import { fitRoomView } from './renderer';
 import { STAND_EYE_OFFSET } from './player';
 import { isFormFieldTarget } from './typingFocus';
 import { FovZoom } from './firstPersonZoom';
@@ -705,6 +706,12 @@ export class MultiScaleZoomView {
     this.updateViewContext();
   }
 
+  /** 📐 The room is another size now: fit the room view to it. The other levels
+   *  frame it as they are left. */
+  public roomResized(): void {
+    if (this.currentLevel === 2 && orthographicCamera) fitRoomView(orthographicCamera);
+  }
+
   /** Last level the indicator toasted for — updateViewContext runs EVERY FRAME
    *  in first person, so the toast must fire on actual level CHANGES only. */
   private lastIndicatorLevel = 2; // matches the boot default → no toast at boot
@@ -895,8 +902,6 @@ export class MultiScaleZoomView {
         // Restore locked cinematic isometric elevated three-quarter room view, or handle external capsules view context (Level 3/4)
         if (orthographicCamera) {
           const aspect = window.innerWidth / window.innerHeight;
-          const halfH_L2 = 14 / 2; // VIEW_SIZE = 14
-          const halfW_L2 = halfH_L2 * aspect;
 
           if (this.currentLevel === 3) {
             // Elevated further back (Level 3 - Outside capsules view)
@@ -930,13 +935,9 @@ export class MultiScaleZoomView {
             orthographicCamera.bottom = -halfH_L5;
           } else {
             // Standard close Room View (Level 2)
-            // Fix squished projection: dynamically calculate left/right/top/bottom respecting the aspect ratio instead of hardcoding static squares!
             rotateIsoOffset(ISO_BASE_L2, orthographicCamera.position);
             orthographicCamera.lookAt(0, 0, 0);
-            orthographicCamera.left = -halfW_L2;
-            orthographicCamera.right = halfW_L2;
-            orthographicCamera.top = halfH_L2;
-            orthographicCamera.bottom = -halfH_L2;
+            fitRoomView(orthographicCamera);
           }
         }
       }

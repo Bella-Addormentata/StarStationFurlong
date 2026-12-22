@@ -647,7 +647,7 @@ describe('when a robot comes (built views)', () => {
 });
 
 describe('which robot works a table', () => {
-  const ROUTINES = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'disassemble'] as const;
+  const ROUTINES = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'build'] as const;
   /** world.ts updateCroupier's owner-run robot test, copied (routineOf
    *  given): a players' table's test must match it. */
   const todays = (routine: string, hasDedicated: boolean): boolean =>
@@ -656,7 +656,7 @@ describe('which robot works a table', () => {
     routine !== 'coach' &&
     routine !== 'dance' &&
     routine !== 'pilot' &&
-    routine !== 'disassemble' &&
+    routine !== 'build' &&
     (!hasDedicated || routine === 'croupier');
 
   it('allows the routines World allows, with and without a dedicated croupier', () => {

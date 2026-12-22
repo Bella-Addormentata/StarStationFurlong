@@ -9,10 +9,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
-  atlasComponent, atlasLayout, atlasPoses, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, moduleOverlapAt, pushAtlasToDoc,
-  readAtlas, roomIdFromSeed, seedAtlasDefaults,
+  atlasComponent, atlasLayout, atlasPoses, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOnDoor, moduleOverlapAt,
+  modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults,
 } from './stationAtlas';
 import type { BundledAtlasEntry } from './stationAtlas';
+import type { BuildNews } from './moduleBuildNews';
 
 /** vitest runs in node here, so the atlas's localStorage needs a shim. */
 const store = new Map<string, string>();
@@ -181,6 +182,78 @@ describe('a module placed at a pose', () => {
     // This module's own hull still clashes.
     expect(moduleOverlapAt('module-self', { x: 0, z: 0, rotY: 0 }, { joining: 'module-nbr' }))
       .toEqual({ roomId: 'module-self', name: 'SELF' });
+  });
+});
+
+describe('📐 modules of any size', () => {
+  const seed = (room: string) => `ssf://room#room=${room}`;
+  const poseOf = (roomId: string) => {
+    const p = atlasLayout('module-self').find((m) => m.roomId === roomId)!;
+    const turn = Math.round((p.rotY * 180) / Math.PI);
+    return { x: p.x, z: p.z, turn: ((turn % 360) + 360) % 360, dims: p.dims };
+  };
+  const LARGE = { cols: 5, rows: 5 };
+  const LONG = { cols: 3, rows: 5 };
+
+  it('stand a gangway apart from wall to wall, each at its own size', () => {
+    harvestIntoAtlas({ roomId: 'module-self', name: 'SELF', doors: [{ doorId: 'north', targetSeed: seed('module-b'), wall: 'y-', lateral: 0, farWall: 'y+' }] });
+    harvestIntoAtlas({
+      roomId: 'module-b', name: 'B', dims: LONG,
+      doors: [
+        { doorId: 's', targetSeed: seed('module-self'), wall: 'y+', lateral: 0, farWall: 'y-' },
+        { doorId: 'n', targetSeed: seed('module-c'), wall: 'y-', lateral: 0, farWall: 'x+', farLateral: 2 },
+      ],
+    });
+    harvestIntoAtlas({ roomId: 'module-c', name: 'C', dims: LARGE, doors: [{ doorId: 'e', targetSeed: seed('module-b'), wall: 'x+', lateral: 2, farWall: 'y-' }] });
+    // Half of SELF, the way across, half of B.
+    expect(poseOf('module-b')).toEqual({ x: expect.closeTo(0), z: expect.closeTo(-(6 + 3.2 + 15)), turn: 0, dims: LONG });
+    // C's x+ wall faces back, and its door is 2 m off that wall's middle.
+    expect(poseOf('module-c')).toEqual({ x: expect.closeTo(2), z: expect.closeTo(-(6 + 3.2 + 30 + 3.2 + 15)), turn: 270, dims: LARGE });
+  });
+
+  it('are as robots built them until someone has been inside', () => {
+    harvestIntoAtlas({
+      roomId: 'module-self', name: 'SELF',
+      doors: [{ doorId: 'north', targetSeed: seed('module-b'), wall: 'y-', lateral: 0, farWall: 'y+', farDims: LONG }],
+    });
+    expect(poseOf('module-b')).toMatchObject({ z: expect.closeTo(-24.2), dims: LONG });
+    // Made shorter since: the room's own word counts.
+    harvestIntoAtlas({ roomId: 'module-b', name: 'B', dims: { cols: 3, rows: 4 }, doors: [{ doorId: 's', targetSeed: seed('module-self'), wall: 'y+', lateral: 0 }] });
+    expect(poseOf('module-b')).toMatchObject({ z: expect.closeTo(-21.2), dims: { cols: 3, rows: 4 } });
+  });
+
+  it('reach other players at that size, and never at one that is none', () => {
+    bind('module-self');
+    harvestIntoAtlas({
+      roomId: 'module-self', name: 'SELF',
+      doors: [{ doorId: 'north', targetSeed: seed('module-b'), wall: 'y-', lateral: 0, farWall: 'y+', farDims: LONG }],
+    });
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-self') as { doors: Record<string, object> };
+    const elsewhere = (value: unknown) => {
+      store.clear();
+      const peer = new Y.Doc();
+      peer.getMap('atlas').set('module-self', value);
+      bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+      return atlasPoses(readAtlas(), 'module-self').find((p) => p.roomId === 'module-b')?.dims;
+    };
+    expect(elsewhere(published)).toEqual(LONG);
+    expect(elsewhere({ ...published, doors: { north: { ...published.doors.north, farDims: { cols: 1e9, rows: 1 } } } })).toBeUndefined();
+  });
+
+  it('are in the way of a new one by their true size', () => {
+    harvestIntoAtlas({ roomId: 'module-self', name: 'SELF', doors: [{ doorId: 'north', targetSeed: seed('module-b'), wall: 'y-', lateral: 0, farWall: 'y+', farDims: LARGE }] });
+    // At the east door: 12 m across fits beside a 30 m wide neighbour to the
+    // north, 30 m long does not.
+    const at = (rows: number) => moduleOnDoor('east', { farWall: 'x-', farLateral: 0 }, { cols: 2, rows });
+    expect(moduleOverlapAt('module-self', at(2))).toBeNull();
+    expect(moduleOverlapAt('module-self', at(5))).toEqual({ roomId: 'module-b', name: 'Module' });
+    expect(modulesOverlap(at(2), at(2))).toBe(true);
+    // Side by side, wall on wall, is no overlap; a metre in is, however it is turned.
+    const [a, b] = [{ x: 0, z: 0, rotY: 0, dims: LONG }, { x: 24, z: 0, rotY: Math.PI / 2, dims: LONG }];
+    expect(modulesOverlap(a, b)).toBe(false);
+    expect(modulesOverlap(a, { ...b, x: 23 })).toBe(true);
+    expect(modulesOverlap(a, { x: 18, z: 0, rotY: 0, dims: LONG })).toBe(false);
   });
 });
 
@@ -719,6 +792,92 @@ describe('🔭 cupola walls travel with the atlas (issue 219)', () => {
     expect(readAtlas()['module-a'].cupola).toEqual(['y+']);
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', cupola: [], doors: [] });
     expect(readAtlas()['module-a'].cupola).toEqual([]);
+  });
+});
+
+describe('🏗️ what a module is building travels with the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  const news: BuildNews = { kind: 'new', roomId: 'module-new', name: 'Lab', doorId: 'e', steps: [12, 8], done: 3, reach: 20, crew: 2, asOf: 1000 };
+  const copy = (over: object, ahead: number) => ({
+    roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + ahead, ...over,
+  });
+
+  it('is harvested, published and read elsewhere, until a newer copy says it is over', () => {
+    bind('module-a');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', builds: [news], doors: [door] });
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-a');
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('module-a', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+    // An older client in that room says nothing of it.
+    peer.getMap('atlas').set('module-a', copy({}, 1000));
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+    peer.getMap('atlas').set('module-a', copy({ builds: [] }, 2000));
+    expect(readAtlas()['module-a'].builds).toEqual([]);
+  });
+
+  it('is kept by a harvest that could not read it', () => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', builds: [news], doors: [door] });
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [door] });
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+  });
+
+  it.each([
+    ['is not brought back by an older copy that its doors let in', [], []],
+    ['is learned from such a copy where we know nothing of it', undefined, [news]],
+  ])('%s', (_, builds, after) => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', builds, doors: [door] });
+    const doors = { n: { targetRoomId: 'module-nbr' }, s: { targetRoomId: 'module-gone' } };
+    doc.getMap('atlas').set('module-a', copy({ builds: [news], doors }, -5000));
+    bind('module-self');
+    expect(Object.keys(readAtlas()['module-a'].doors)).toEqual(['n', 's']);
+    expect(readAtlas()['module-a'].builds).toEqual(after);
+  });
+
+  it('is not published over a newer word of it, whatever doors ours adds', () => {
+    bind('module-self');
+    doc.getMap('atlas').set('module-a', copy({ builds: [] }, 0));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 5000);
+    harvestIntoAtlas({
+      roomId: 'module-a', name: 'A', builds: [news], doors: [door, { doorId: 's', targetSeed: 'ssf://room#room=module-gone' }],
+    });
+    clock.mockRestore();
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-a') as { doors: object; builds: unknown };
+    expect(Object.keys(published.doors)).toEqual(['n', 's']);
+    expect(published.builds).toEqual([]);
+  });
+
+  it('is cleaned of what a peer made up, and refused when it is no short list', () => {
+    doc.getMap('atlas').set('module-a', copy({ builds: [news, { ...news, crew: -1 }, 'x'] }, 0));
+    doc.getMap('atlas').set('module-b', { ...copy({ builds: { length: 1 } }, 0), roomId: 'module-b' });
+    doc.getMap('atlas').set('module-c', { ...copy({ builds: Array.from({ length: 1000 }, () => news) }, 0), roomId: 'module-c' });
+    bind('module-self');
+    expect(readAtlas()['module-a'].builds).toEqual([news]);
+    expect(readAtlas()['module-b']).toBeUndefined();
+    expect(readAtlas()['module-c']).toBeUndefined();
+  });
+});
+
+describe('🚪 where tubes meet a module', () => {
+  const door = { doorId: 'east', targetSeed: 'ssf://room#room=module-new', wall: 'x+' as const, lateral: 1, farDoor: 'd:1', farWall: 'x-' as const, farLateral: 0, transient: false };
+  const back = { doorId: 'd:1', targetSeed: 'ssf://room#room=home', wall: 'x-' as const, lateral: 0, farDoor: 'east', farWall: 'x+' as const, farLateral: 1, transient: false };
+
+  it('knows the doors of a module nobody has been in from the rooms beside it', () => {
+    harvestIntoAtlas({ roomId: 'home', name: 'HOME', doors: [door] });
+    expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: 0 }]);
+    expect(joinedDoorsOf(readAtlas(), 'home')).toEqual([{ wall: 'x+', lateral: 1 }]);
+    // Its own word and its neighbour's are one door.
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', doors: [back] });
+    expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: 0 }]);
+    expect(joinedDoorsOf(readAtlas(), 'nowhere')).toEqual([]);
+    // Made longer since: its door is elsewhere along the wall, and still one.
+    harvestIntoAtlas({ roomId: 'module-new', name: 'NEW', dims: { cols: 2, rows: 3 }, doors: [{ ...back, lateral: -3 }] });
+    expect(joinedDoorsOf(readAtlas(), 'module-new')).toEqual([{ wall: 'x-', lateral: -3 }]);
   });
 });
 

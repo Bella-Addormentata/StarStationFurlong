@@ -17,9 +17,9 @@
  * beam takes you in, where its own door panels do the editing (editAccess),
  * so the table reaches no room the ACCESS app couldn't. A module whose door
  * back no walk-through has paired yet waits for that first walk. 🔧 Taking
- * a module apart is a robot job set at a charging dock (disassembly.ts): the
- * plan shows each job's progress, and a module joined to your room says what
- * it would take.
+ * a module apart is the construction robots' work, begun at its door's own
+ * panel (disassembly.ts): the plan shows how far along each one is, and a
+ * module joined to your room says what it would take.
  *
  * All text from the atlas and the summaries is peer-written: it reaches the
  * page through textContent only.
@@ -33,8 +33,11 @@ import { editAccess, moduleCupolaGlass, moduleOutline, planModuleAt, stationPlan
 import { cupolaWallsLabel } from './cupola';
 import { TILE_SIZE } from './floorPlanDoc';
 import { legacyOwnerMarker } from './roomOwner';
-import type { DisassemblyCandidate, DisassemblyJob } from './disassembly';
-import { jobFraction, jobStatusText, ownerIsMe } from './disassembly';
+import type { DisassemblyCandidate } from './disassembly';
+import { ownerIsMe } from './disassembly';
+import { buildStatusText, percentDone, type ModuleBuild } from './moduleBuild';
+import { minutesFor } from './moduleBuildPanel';
+import { apartSteps } from './moduleSize';
 import { statusFromWire } from './departuresBoard';
 
 export interface StationPlanDeps {
@@ -64,9 +67,9 @@ export interface StationPlanDeps {
   beamTo?: (roomId: string) => void;
   /** Leave the plan for the solar plot. */
   onBack: () => void;
-  /** 🔧 The room you stand in: its disassembly jobs, and the modules joined
-   *  to it that its robots could take apart. */
-  disassembly?: () => { jobs: DisassemblyJob[]; candidates: DisassemblyCandidate[] };
+  /** 🔧 The room you stand in: what its robots are at, and the modules joined
+   *  to it that they could take apart. */
+  disassembly?: () => { builds: ModuleBuild[]; candidates: DisassemblyCandidate[] };
 }
 
 const GOLD = '#d4a84b';
@@ -147,8 +150,9 @@ export class StationPlanView {
   private station: StationRecord | null = null;
   private plan: StationPlan | null = null;
   private visiting: VisitingShip[] = [];
-  /** 🔧 Open jobs by module, and what this room's robots could take apart. */
-  private jobs = new Map<string, DisassemblyJob>();
+  /** 🔧 The modules coming apart by room id, and what this room's robots
+   *  could take apart. */
+  private jobs = new Map<string, ModuleBuild>();
   private candidates: DisassemblyCandidate[] = [];
   private selected: string | null = null;
   /** Plan → canvas: scale and the canvas point of the plan origin. */
@@ -249,9 +253,9 @@ export class StationPlanView {
     const here = this.deps.currentRoomId();
     this.plan = stationPlan(this.deps.atlas(), station.welcomeRoomId, here);
     this.visiting = visitingShips(this.plan, this.deps.ships(), station.welcomeRoomId, this.deps.dismantled?.());
-    const dis = this.deps.disassembly?.() ?? { jobs: [], candidates: [] };
-    this.jobs = new Map(dis.jobs.filter((j) => j.finishedAt === undefined).map((j) => [j.roomId, j]));
-    this.candidates = dis.candidates;
+    const { builds, candidates } = this.deps.disassembly?.() ?? { builds: [], candidates: [] };
+    this.jobs = new Map(builds.filter((b) => b.record.kind === 'apart').map((b) => [b.record.roomId, b]));
+    this.candidates = candidates;
     if (this.selected && !this.findModule(this.selected)) this.selected = null;
     this.render();
   }
@@ -452,7 +456,7 @@ export class StationPlanView {
       if (job) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ff8a50';
-        ctx.fillText(`🔧 ${Math.floor(jobFraction(job, Date.now()) * 100)}%`, c.x, c.y + (m.here ? 32 : 18));
+        ctx.fillText(`🔧 ${percentDone(job)}%`, c.x, c.y + (m.here ? 32 : 18));
       }
     }
     for (const j of joins) {
@@ -565,13 +569,17 @@ export class StationPlanView {
     const job = this.jobs.get(m.roomId);
     const candidate = this.candidates.find((c) => c.roomId === m.roomId);
     if (job) {
-      card.append(heading('Being taken apart'), row(jobStatusText(job, Date.now(), candidate?.blocked ?? null), '#ff8a50'));
+      card.append(
+        heading('Being taken apart'),
+        row(`${percentDone(job)}% done. ${buildStatusText(job, { blocked: candidate?.blocked })}`, '#ff8a50'),
+      );
     } else if (candidate) {
+      const min = minutesFor(apartSteps(candidate.dims), 1);
       card.append(
         heading('Take apart'),
-        candidate.blocked
-          ? row(`${candidate.laborHours} labor hours, but not now: ${candidate.blocked}.`, DIM)
-          : row(`${candidate.laborHours} labor hours. Set a robot to it at a charging dock in your room: 🔧 Disassemble module.`, DIM),
+        row(candidate.blocked
+          ? `${min} min for one construction robot, but not now: ${candidate.blocked}.`
+          : `${min} min for one construction robot. TAKE APART is on the panel of its door in your room.`, DIM),
       );
     }
   }
@@ -603,7 +611,7 @@ export class StationPlanView {
       const selected = m.roomId === this.selected;
       const btn = el('button', `margin-top:4px; width:100%; text-align:left; border-radius:6px; border:1px solid ${selected ? GOLD_BRIGHT : 'rgba(212,168,75,0.25)'}; background:rgba(212,168,75,${selected ? '0.16' : '0.05'}); color:${m.kind === 'ship' ? SHIP : m.here ? CYAN : GOLD}; padding:5px 8px; cursor:pointer; font-size:10px; font-family:inherit;`,
         `${m.kind === 'ship' ? '🚀' : '▣'} ${m.name}${m.here ? ' (you are here)' : ''}${
-          this.jobs.has(m.roomId) ? ` · being taken apart, ${Math.floor(jobFraction(this.jobs.get(m.roomId)!, Date.now()) * 100)}%` : ''}`);
+          this.jobs.has(m.roomId) ? ` · being taken apart, ${percentDone(this.jobs.get(m.roomId)!)}%` : ''}`);
       btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
       btn.dataset.roomId = m.roomId;
       btn.addEventListener('click', () => {

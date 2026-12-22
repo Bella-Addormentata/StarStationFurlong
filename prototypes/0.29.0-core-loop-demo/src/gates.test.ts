@@ -20,6 +20,7 @@ import {
   readAutoFerryGates,
   readGateAccess,
   readDockGates,
+  dockGatesIfCompleteIn,
   readDockGatesIfComplete,
   readGatesInUse,
   readUnnumberedPorts,
@@ -51,6 +52,8 @@ import { destinationsFromRecords, setBerthPoseLookup } from './stationDirectory'
 import { farDockPatch, farGateAdmitted } from './dockRules';
 import { arrivalBerths, planArrivalDock } from './shipArrival';
 import { askForGate } from './dockAsks';
+import { DEFAULT_DIMS } from './floorPlanDoc';
+import { buildSteps } from './moduleSize';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -132,6 +135,31 @@ describe('the gate on a dock port', () => {
     writeDoorPolicy('north', { ...readDoorPolicy('north'), adapter: false });
     writeDoorPolicy('north', { ...readDoorPolicy('north'), adapter: true });
     expect(readDoorPolicy('north').gate).toBeUndefined();
+  });
+
+  it('is closed to ships while a module is being built at its door', () => {
+    const doc = new Y.Doc();
+    bindDoorPolicy(doc);
+    writeDoorPolicy('north', { passage: 'public', construction: 'owner', adapter: true, gate: 1, autoFerry: true });
+    writeDoorPolicy('east', { passage: 'public', construction: 'owner', adapter: true, gate: 2, autoFerry: true });
+    const builds = doc.getMap('moduleBuild');
+    builds.set('build:module-a', {
+      kind: 'new', roomId: 'module-a', name: 'Lab', dims: DEFAULT_DIMS, doorId: 'north', steps: buildSteps(), startedAt: 1,
+      pairing: { paired: true, connectedRoomAddress: seed('module-a') },
+    });
+    // It keeps its number: the gate is only shut, on the boards and to a DOCK.
+    expect(readDockGatesIfComplete()).toEqual({ gates: { north: 1, east: 2 }, gateAccess: { north: { access: 'closed' } } });
+    expect(readGateAccess()).toEqual({ north: { access: 'closed' } });
+    expect(gateAccessIn(doc, 'north')).toEqual({ access: 'closed', granted: false });
+    expect(gateAccessIn(doc, 'east')).toEqual({ access: 'open', granted: false });
+    expect(readAutoFerryGates()!.map((g) => [g.doorId, g.policy.gateAccess])).toEqual([['east', undefined], ['north', 'closed']]);
+    // Another module's gates go by the work in that module, not here.
+    const other = new Y.Doc();
+    other.getMap('doorPolicy').set('north', { ...readDoorPolicy('north') });
+    expect(dockGatesIfCompleteIn(other)).toEqual({ gates: { north: 1 }, gateAccess: {} });
+    expect(dockGatesIfCompleteIn(doc)).toEqual(readDockGatesIfComplete());
+    builds.delete('build:module-a');
+    expect(readGateAccess()).toEqual({});
   });
 
   it('lets the owner turn on AUTO-DOCK FERRIES, kept only on a port of a door the room has', () => {
