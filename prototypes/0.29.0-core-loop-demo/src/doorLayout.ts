@@ -42,7 +42,7 @@ export function isCardinalDoorId(id: string): id is PhysicalDoorId {
 // opening) is retired with #91: stand === centre for every door. The
 // stand-vs-centre SEAM in poseFromWall is kept — synced data and future
 // asymmetric openings still speak through it.
-const FRONT_INSET = 1.5;
+export const FRONT_INSET = 1.5;
 const THROUGH_OUTSET = 1.0;
 const HALF_PI = Math.PI / 2;
 
