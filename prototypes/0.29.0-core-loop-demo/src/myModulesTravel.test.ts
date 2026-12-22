@@ -151,61 +151,73 @@ describe('the list on the DHT', () => {
 
 describe('the list in the home', () => {
   const lists = (doc: Y.Doc) => doc.getMap<{ day: number; sealed: string }>(HOME_LISTS_MAP);
+  const read = async (doc: Y.Doc, roomId = 'den'): Promise<unknown[]> => (await readInHome(doc, roomId)).modules;
+  /** As a computer does that has read what is there. */
+  const leave = async (doc: Y.Doc, n: number, now = NOW): Promise<void> =>
+    leaveInHome(doc, 'den', many(n), now, (await readInHome(doc, 'den')).sealed);
 
   it('is there whole, and shows a visitor its day and its rough length', async () => {
     const doc = new Y.Doc();
-    await leaveInHome(doc, 'den', many(60), NOW);
-    expect(await readInHome(doc, 'den')).toEqual(many(60));
+    await leave(doc, 60);
+    expect(await read(doc)).toEqual(many(60));
     const [[tag, raw]] = [...lists(doc).entries()];
     expect(Object.keys(raw).sort()).toEqual(['day', 'sealed']);
     expect(raw.day).toBe(20_800);
     expect(atob(raw.sealed).length % 1024).toBe(0);
     expect(tag).toMatch(/^[0-9a-f]{16}$/);
-    await leaveInHome(doc, 'den', many(1), NOW);
+    await leave(doc, 1);
     expect(atob(lists(doc).get(tag)!.sealed)).toHaveLength(1024);
   });
 
   it('opens for nobody else, nor from another room', async () => {
     const doc = new Y.Doc();
-    await leaveInHome(doc, 'den', many(3), NOW);
-    expect(await readInHome(doc, 'shed')).toEqual([]);
+    await leave(doc, 3);
+    expect(await read(doc, 'shed')).toEqual([]);
     importRecoveryKey(key(2));
-    expect(await readInHome(doc, 'den')).toEqual([]);
+    expect(await read(doc)).toEqual([]);
     // They have a list of their own there, beside it.
-    await leaveInHome(doc, 'den', many(1), NOW);
+    await leave(doc, 1);
     expect(lists(doc).size).toBe(2);
     importRecoveryKey(key(1));
-    expect(await readInHome(doc, 'den')).toHaveLength(3);
+    expect(await read(doc)).toHaveLength(3);
   });
 
   it('is written again only when it changed, or once a month', async () => {
     const doc = new Y.Doc();
     let writes = 0;
     doc.on('update', () => { writes++; });
-    const leave = async (n: number, now: number): Promise<number> => {
-      await leaveInHome(doc, 'den', many(n), now);
+    const after = async (n: number, now: number): Promise<number> => {
+      await leave(doc, n, now);
       return writes;
     };
-    expect([await leave(3, NOW), await leave(3, NOW + 29 * DAY), await leave(4, NOW + 29 * DAY), await leave(4, NOW + 58 * DAY), await leave(4, NOW + 59 * DAY)])
+    expect([await after(3, NOW), await after(3, NOW + 29 * DAY), await after(4, NOW + 29 * DAY), await after(4, NOW + 58 * DAY), await after(4, NOW + 59 * DAY)])
       .toEqual([1, 1, 2, 2, 3]);
+  });
+
+  it('is not written over what came in after it was read', async () => {
+    const doc = new Y.Doc();
+    const { sealed } = await readInHome(doc, 'den'); // nothing yet
+    await leave(doc, 3); // another computer of the player's
+    await leaveInHome(doc, 'den', many(1), NOW, sealed);
+    expect(await read(doc)).toHaveLength(3);
   });
 
   it('makes room for itself among those of others, by the one renewed longest ago', async () => {
     const doc = new Y.Doc();
     for (let i = 0; i < 64; i++) lists(doc).set(`other-${i}`, { day: 100 + ((i * 7) % 64), sealed: 'x' });
     lists(doc).set('junk', 7 as never);
-    await leaveInHome(doc, 'den', many(1), NOW);
+    await leave(doc, 1);
     expect(lists(doc).size).toBe(64);
     expect([lists(doc).has('junk'), lists(doc).has('other-0'), lists(doc).has('other-1')]).toEqual([false, false, true]);
   });
 
   it('reads nothing from what makes no sense', async () => {
     const doc = new Y.Doc();
-    await leaveInHome(doc, 'den', many(1), NOW);
+    await leave(doc, 1);
     const [tag] = lists(doc).keys();
     for (const raw of [undefined, 7, { day: 1 }, { day: 1, sealed: '*' }, { day: 1, sealed: 'AAAA' }]) {
       lists(doc).set(tag, raw as never);
-      expect(await readInHome(doc, 'den')).toEqual([]);
+      expect(await read(doc)).toEqual([]);
     }
   });
 });

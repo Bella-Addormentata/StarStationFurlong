@@ -4,7 +4,7 @@
  * (lastRoomNote.ts), and sealed like it, so that nobody else can read it.
  *
  *  - On the DHT, which keeps it for about two hours after a game last wrote it.
- *    Four or five modules fit in one item there, so a longer list is cut in
+ *    Three to five modules fit in one item there, so a longer list is cut in
  *    parts, the latest word first.
  *  - In the player's home, the whole of it, for as long as a computer that
  *    keeps a copy of that room is on: another one of theirs, or a friend's.
@@ -29,7 +29,7 @@ const text = new TextEncoder();
 
 // ── On the DHT ──────────────────────────────────────────────────────────────
 
-/** Parts a list is cut in at most: some 35 modules. */
+/** Parts a list is cut in at most: some 30 modules. */
 const PARTS_MAX = 8;
 /** What is gone, and what was going to be built, is spoken of there for this
  *  long. The home has it for longer. */
@@ -127,15 +127,19 @@ const RENEW_DAYS = 30;
 
 const atHome = (roomId: string): string => `home:${roomId}`;
 
-/** What lies in the home `doc` for the player. */
-export async function readInHome(doc: Y.Doc, roomId: string): Promise<MyModule[]> {
-  const kept = roomNote(doc.getMap(HOME_LISTS_MAP).get(LIST.tag('player')));
-  const raw = kept && ((await LIST.open(atHome(roomId), kept.sealed)) as { v?: unknown; m?: unknown } | null);
-  return raw?.v === 1 && Array.isArray(raw.m) ? raw.m.map(readModule).filter((m) => m !== null) : [];
+/** What lies in the home `doc` for the player: their modules, and how they are
+ *  written there. */
+export async function readInHome(doc: Y.Doc, roomId: string): Promise<{ modules: MyModule[]; sealed?: string }> {
+  const sealed = roomNote(doc.getMap(HOME_LISTS_MAP).get(LIST.tag('player')))?.sealed;
+  const raw = (sealed ? await LIST.open(atHome(roomId), sealed) : null) as { v?: unknown; m?: unknown } | null;
+  const modules = raw?.v === 1 && Array.isArray(raw.m) ? raw.m.map(readModule).filter((m) => m !== null) : [];
+  return { modules, sealed };
 }
 
-/** Leave the list in the home `doc`, where it is not what lies there already. */
-export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number): Promise<void> {
+/** Leave the list in the home `doc`, where it is not what lies there already.
+ *  `read` is what it was read from: a word of another computer that came in
+ *  since is not written over, and is taken in first, next time. */
+export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number, read?: string): Promise<void> {
   const own = LIST.tag('player');
   const written = text.encode(JSON.stringify({ v: 1, m: list }));
   const length = Math.ceil((written.length + SEAL_ADDS) / LENGTH_STEP) * LENGTH_STEP;
@@ -143,6 +147,7 @@ export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyM
   const lists = doc.getMap<unknown>(HOME_LISTS_MAP);
   const day = dayOf(now);
   const there = roomNote(lists.get(own));
+  if (there?.sealed !== read) return;
   if (there?.sealed === sealed && day - there.day < RENEW_DAYS) return;
   doc.transact(() => {
     const others = [...lists.entries()].filter(([key]) => key !== own).map(([key, raw]) => ({ key, day: roomNote(raw)?.day ?? 0 }));
@@ -212,8 +217,9 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
       watched.add(doc);
       doc.getMap(HOME_LISTS_MAP).observe((_event, { local }) => { if (!local) soon(); });
     }
-    const list = takeIn(pub, await readInHome(doc, roomId));
-    if (list) await leaveInHome(doc, roomId, list, deps.now());
+    const { modules, sealed } = await readInHome(doc, roomId);
+    const list = takeIn(pub, modules);
+    if (list) await leaveInHome(doc, roomId, list, deps.now(), sealed);
   };
   const exchange = async (): Promise<void> => {
     if (!deps.hasOthers()) return;
