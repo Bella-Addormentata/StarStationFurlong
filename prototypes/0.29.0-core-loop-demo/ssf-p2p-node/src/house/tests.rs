@@ -1657,6 +1657,45 @@ fn a_second_house_joins_no_round_the_first_holds() {
     assert_eq!(str_of(&joins[0].1, "k"), Some(b_house.public()));
 }
 
+/// Both of the owner's computers were on, so the second house joined each round before the first's reveal of the one
+/// before told it that the round was held. The first goes off: the round the second joined is its own now. Then the
+/// second goes off too: it lifts that round's commitment in its one tick, not a join of a round long decided, or the
+/// next spin would wait for a house that is gone and be called off.
+#[test]
+fn a_second_house_that_stops_lifts_the_round_it_holds_not_one_the_first_decided() {
+    let mut room = Room::new("two-stop", true);
+    let mut b_house = second_house(&room);
+    let (alice, bob) = (who("alice"), who("bob"));
+    let (mut parent, _, _) = room.closed_on_the_join(&alice, &bob);
+    for r in 1..=3 {
+        if r > 1 {
+            let (a, b) = (room.slip(&alice, r), room.slip(&bob, r));
+            parent = room.close(&alice, r, &parent, &[("alice", &a), ("bob", &b)], Some(&room.commit(r)));
+        }
+        // (The seeds are not in: the second sees the close, and no reveal.
+        // Its first tick in the room says it is here, the next joins.)
+        tick_both(&mut room, &mut b_house, 200);
+        tick_both(&mut room, &mut b_house, 200);
+        room.reveal(&alice, r);
+        room.reveal(&bob, r);
+        tick_both(&mut room, &mut b_house, 200);
+        assert_eq!(room.records(&format!("h:{r}:")).len(), 1, "the first decides round {r}");
+        assert_eq!(room.records(&format!("o:{}:", r + 1)).len(), 1, "the second joined the round after it early");
+    }
+    // The first goes off.
+    room.house.begin_step_down();
+    room.tick(200);
+    let down = |room: &Room, r: i64| room.records(&format!("h:{r}:")).into_iter().map(|(_, h)| h).filter(|h| strs(h, "x").is_empty()).collect::<Vec<_>>();
+    assert_eq!(str_of(&down(&room, 4)[0], "k"), Some(room.house.public()));
+    // Then the second, with one tick to say so.
+    b_house.begin_step_down();
+    b_house.tick(ROOM, &room.doc, room.now + 200, 1_700_000_000_000 + room.now + 200);
+    let lifted = down(&room, 4);
+    let own = lifted.iter().find(|h| str_of(h, "k") == Some(b_house.public())).expect("the round it holds");
+    assert_eq!(hb::house_commit(&ctx(), 4, str_of(own, "s").unwrap()), b_house.commit(&ctx(), 4));
+    assert!((1..4).all(|r| down(&room, r).is_empty()), "no word on the rounds the first decided");
+}
+
 #[test]
 fn of_two_houses_joining_a_round_only_the_one_the_pages_name_reveals() {
     let mut room = Room::new("two-joins", true);

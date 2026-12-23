@@ -1,7 +1,8 @@
 /**
  * 🎲 The 3D craps table's chips (#226): however many chips are on the felt,
  * every one renders — a full chip pool grows rather than dropping chips; and
- * the two dice are solid, never sinking into each other.
+ * the two dice are solid, never sinking into each other. And the felt's
+ * print, which turns for a player at the far rail.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -145,6 +146,103 @@ describe('the Fair / Friendly plaque', () => {
     const dz = Math.max(0, Math.abs(rp.z - ROULETTE_WHEEL.z) - h / 2);
     expect(Math.hypot(dx, dz)).toBeGreaterThan(ROULETTE_WHEEL.r + 0.03);
   });
+});
+
+describe('the print on the felt', () => {
+  interface Caption { text: string; x: number; y: number; angle: number }
+
+  /** A canvas that writes down each caption painted on it since its last
+   *  coat of felt: where its middle is, and which way up it reads. */
+  function writingCanvas() {
+    const captions: Caption[] = [];
+    let at = { x: 0, y: 0, angle: 0 };
+    const kept: (typeof at)[] = [];
+    const on = (x: number, y: number) => ({
+      x: at.x + x * Math.cos(at.angle) - y * Math.sin(at.angle),
+      y: at.y + x * Math.sin(at.angle) + y * Math.cos(at.angle),
+    });
+    const ops: Record<PropertyKey, unknown> = {
+      save: () => { kept.push(at); },
+      restore: () => { at = kept.pop() ?? at; },
+      translate: (x: number, y: number) => { at = { ...at, ...on(x, y) }; },
+      rotate: (by: number) => { at = { ...at, angle: at.angle + by }; },
+      fillRect: (x: number, y: number) => { if (x === 0 && y === 0 && kept.length === 0) captions.length = 0; },
+      fillText: (text: string, x: number, y: number) => { captions.push({ text, ...on(x, y), angle: at.angle }); },
+    };
+    const ctx = new Proxy(ops, { get: (target, key) => (key in target ? target[key] : () => undefined) });
+    return { width: 0, height: 0, getContext: () => ctx, captions };
+  }
+
+  let canvases: ReturnType<typeof writingCanvas>[] = [];
+  beforeEach(() => {
+    canvases = [];
+    vi.stubGlobal('document', { createElement: () => {
+      const cv = writingCanvas();
+      canvases.push(cv);
+      return cv;
+    } });
+    vi.stubGlobal('window', {});
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  for (const [kind, some, of] of [['roulette-table', ['0', '17', '36'], 'the wheel table'], ['craps-table', ['PASS LINE', '★ STARSTATION CRAPS ★'], 'the craps table']] as const) {
+    it(`${of}: turned for the far rail, each caption and the plaque read the other way up where they were, and turn back`, async () => {
+      const { FAIR_PLAQUE_SIZE } = await import('./casinoTable3d');
+      const { CRAPS_LAYOUT, ROULETTE_LAYOUT } = await import('./games/casinoLayout');
+      const layout = kind === 'craps-table' ? CRAPS_LAYOUT : ROULETTE_LAYOUT;
+      const group = buildItemGroup({ id: `${kind}-print`, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
+      let handle: CasinoTableVisualHandle | null = null;
+      let plaque: THREE.Object3D | null = null;
+      group.traverse((o) => {
+        if (o.userData.casinoTable) handle = o.userData.casinoTable as CasinoTableVisualHandle;
+        const geo = (o as THREE.Mesh).geometry as THREE.PlaneGeometry | undefined;
+        if (geo?.type === 'PlaneGeometry' && geo.parameters.width === FAIR_PLAQUE_SIZE.w && geo.parameters.height === FAIR_PLAQUE_SIZE.h) plaque = o;
+      });
+      const h = handle as unknown as CasinoTableVisualHandle;
+      const lying = plaque as unknown as THREE.Object3D;
+      expect(lying).not.toBeNull();
+      const felt = [...canvases].sort((x, y) => y.captions.length - x.captions.length)[0];
+      const asPrinted = [...felt.captions];
+      for (const text of some) expect(asPrinted.map((c) => c.text)).toContain(text);
+      /** The way the plaque's words run. */
+      const along = (): THREE.Vector3 => {
+        group.updateMatrixWorld(true);
+        return new THREE.Vector3(1, 0, 0).applyQuaternion(lying.getWorldQuaternion(new THREE.Quaternion())).round();
+      };
+      const plaqueAlong = along();
+      const plaqueAt = lying.position.clone();
+
+      h.setPrintTurned(true);
+      const turned = [...felt.captions];
+      expect(turned.map((c) => c.text)).toEqual(asPrinted.map((c) => c.text));
+      // Each line has gone half round the middle of its own box (the table's
+      // name, printed first at craps, round its own).
+      const { x0, x1, z0, z1 } = layout.felt;
+      const boxes = layout.regions.flatMap((rg) => [rg.label, rg.sub].filter(Boolean).map(() => rg.rects.map((r) => ({
+        left: ((x1 - r.x1) / (x1 - x0)) * felt.width, right: ((x1 - r.x0) / (x1 - x0)) * felt.width,
+        top: ((z1 - r.z1) / (z1 - z0)) * felt.height, bottom: ((z1 - r.z0) / (z1 - z0)) * felt.height,
+      }))));
+      const first = asPrinted.length - boxes.length;
+      expect(first).toBe(kind === 'craps-table' ? 1 : 0);
+      for (const [i, c] of turned.entries()) {
+        expect(Math.cos(c.angle - asPrinted[i].angle), c.text).toBeCloseTo(-1, 6);
+        const mid = { x: (c.x + asPrinted[i].x) / 2, y: (c.y + asPrinted[i].y) / 2 };
+        if (i < first) expect(mid).toEqual({ x: c.x, y: c.y });
+        else expect(boxes[i - first].some((b) => mid.x > b.left && mid.x < b.right && mid.y > b.top && mid.y < b.bottom), c.text).toBe(true);
+      }
+      expect(along().dot(plaqueAlong)).toBe(-1);
+      expect(lying.position).toEqual(plaqueAt);
+
+      // A box lit or chosen repaints the felt: it stays turned.
+      h.setHighlight(new Set(['none-such']));
+      h.setFocusRegion('none-such');
+      expect(felt.captions.map((c) => c.angle)).toEqual(turned.map((c) => c.angle));
+
+      h.setPrintTurned(false);
+      expect(felt.captions).toEqual(asPrinted);
+      expect(along().dot(plaqueAlong)).toBe(1);
+    });
+  }
 });
 
 describe('the craps dice', () => {

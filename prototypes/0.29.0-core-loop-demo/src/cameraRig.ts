@@ -65,6 +65,11 @@ const LEVEL_OFFSETS: Record<number, THREE.Vector3> = {
  */
 const ROT_Z = 4600;
 
+/** Where the buttons end, in px from the window's top (24, three rows of 27,
+ *  two gaps of 4). They lie over a focused device's panels (deviceFocus.ts,
+ *  4500), so a panel in the same corner starts below this. */
+export const VIEW_BUTTONS_BOTTOM_PX = 113;
+
 // ── State ─────────────────────────────────────────────────────────────────────
 
 interface RigGuards {

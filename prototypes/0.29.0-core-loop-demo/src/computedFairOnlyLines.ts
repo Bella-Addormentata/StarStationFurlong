@@ -151,10 +151,10 @@ export function fairOnlyOffNotice(r: FairOnlyOffResult, game: Game): string | nu
 }
 
 /** Where the keyboard's focus goes when the card is drawn again and the
- *  control it was on may be gone: the same control while it is there, else
- *  the one that took its place. A question opened puts it on CANCEL, never on
- *  CONFIRM (a second Enter must not confirm); a question answered or
- *  cancelled puts it back on the row's own press. Null: nowhere. */
+ *  control it was on may be gone or dimmed: the same control while it can be
+ *  pressed, else the one that took its place. A question opened puts it on
+ *  CANCEL, never on CONFIRM (a second Enter must not confirm); a question
+ *  answered or cancelled puts it back on the row's own press. Null: nowhere. */
 const FOCUS_NEXT: Readonly<Record<string, readonly string[]>> = {
   'fair-only-on': ['fair-only-cancel'],
   'fair-only-cancel': ['fair-only-on'],
@@ -162,6 +162,9 @@ const FOCUS_NEXT: Readonly<Record<string, readonly string[]>> = {
   'computed-on': ['computed-cancel'],
   'computed-cancel': ['computed-on'],
   'computed-confirm': ['computed-off', 'computed-on'],
+  // (The last step of the bet times dims the press that took it.)
+  'bet-time-less': ['bet-time-more'],
+  'bet-time-more': ['bet-time-less'],
 };
 export function cardFocusAfter(act: string, has: (act: string) => boolean): string | null {
   return [act, ...(FOCUS_NEXT[act] ?? [])].find(has) ?? null;
