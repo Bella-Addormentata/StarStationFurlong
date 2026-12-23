@@ -694,6 +694,7 @@ import {
   setActivePassRoom,
   removePass,
   passName,
+  namePass,
   passDoc,
   passRoomInfo,
   passSeed,
@@ -5796,8 +5797,8 @@ function forgetMinted(roomId: string): void {
 }
 
 /** The way into a module of the list goes into MY ROOMS when it becomes theirs:
- *  a pass the player removes there stays removed. One that is there learns of
- *  the computers that keep the module since. */
+ *  a pass the player removes there stays removed. One that is there learns what
+ *  the module is called now, and of the computers that keep it since. */
 function fileModule(module: MyModule, first: boolean): boolean {
   const pass = listedPass(module);
   if (!pass) return false;
@@ -5806,6 +5807,7 @@ function fileModule(module: MyModule, first: boolean): boolean {
     if (first) fileInMyRooms({ roomId: module.roomId, name: module.name, pass: homeSeed(pass) });
     return true;
   }
+  namePass(module.roomId, module.name);
   const more = withPassRoutes(held, { ...pass, wtUrl: "", certHashesB64: [] });
   if (collectMemberHints(more).length > collectMemberHints(held).length) addPass(encodeBootstrapSeed(more));
   return true;
@@ -6759,8 +6761,8 @@ function wireAdapterTransit(): void {
     removeFromLedger(roomId);
     giveUpModule(roomId);
   });
-  // 🔧 One that came apart goes off the list as it is noticed (listWhatIsHere).
-  world.dockingSystem?.onTakenApart(() => moduleExchange.soon());
+  // 🔧 One that came apart, whether the list on this computer had it or not.
+  world.dockingSystem?.onTakenApart((roomId) => giveUpModule(roomId));
   // ⚓ #163: DOCK / UNDOCK tell the far room (farDoorWrite.ts) — its own
   // background session on the local node, like a pass prefetch.
   const farWriteDeps = {

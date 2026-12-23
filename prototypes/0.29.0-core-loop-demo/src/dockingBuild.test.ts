@@ -310,7 +310,7 @@ describe('TAKE APART at a door', () => {
     inAnHour();
     docking.endBuilds();
     docking.endBuilds();
-    expect(takenApart).toHaveBeenCalledTimes(1);
+    expect(takenApart.mock.calls).toEqual([['garden']]);
     expect([doorsNow(), readRoomBuilds()]).toEqual([[false, undefined], expect.objectContaining({ builds: [], stock: moduleBill() })]);
     expect(readAtlas().garden).toBeUndefined();
     expect([docking.comingApart('east'), docking.modulesToTakeApart()]).toEqual([null, []]);

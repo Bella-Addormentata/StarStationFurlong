@@ -3028,9 +3028,9 @@ export class DoorDockingPortSystem {
   }
 
   /** main.ts takes a module that came apart here off the player's list. */
-  private takenApartCallback: (() => void) | null = null;
+  private takenApartCallback: ((roomId: string) => void) | null = null;
 
-  public onTakenApart(cb: () => void): void {
+  public onTakenApart(cb: (roomId: string) => void): void {
     this.takenApartCallback = cb;
   }
 
@@ -3199,7 +3199,7 @@ export class DoorDockingPortSystem {
       if (blocker) this.endBlockers.set(jobIdOf(job), blocker);
       else {
         this.endBlockers.delete(jobIdOf(job));
-        if (job.kind === "apart") this.takenApartCallback?.();
+        if (job.kind === "apart") this.takenApartCallback?.(job.roomId);
       }
     }
     this.settleCalledOff();

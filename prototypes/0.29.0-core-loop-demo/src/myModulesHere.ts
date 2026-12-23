@@ -15,17 +15,25 @@ import { withPassRoutes } from './network/roomCap';
 import { ownerWrite } from './ownerWrites';
 import { homeSeed, type HomePass } from './playerBackup';
 import { givenName } from './playerHome';
-import { dismantledHere, dismantledRoomIds } from './stationAtlas';
+import { dismantledHereIds, dismantledRoomIds } from './stationAtlas';
 import { moduleLedger, removeFromLedger } from './stationParts';
+
+/** The player's deeds as this computer keeps them, also of a module that was
+ *  taken apart. */
+function deedsKept(): DeedEntry[] {
+  const all = deedsLedger();
+  if (all.length === 0) return all; // asking who they are would mint a newcomer's key
+  const pub = getIdentityPub();
+  return all.filter((d) => (d.pub ?? pub) === pub);
+}
 
 /** The deeds of the player who is on this computer now. A module that was taken
  *  apart has none. */
 export function myDeeds(): DeedEntry[] {
-  const all = deedsLedger();
-  if (all.length === 0) return all; // asking who they are would mint a newcomer's key
-  const pub = getIdentityPub();
+  const kept = deedsKept();
+  if (kept.length === 0) return kept;
   const gone = dismantledRoomIds();
-  return all.filter((d) => (d.pub ?? pub) === pub && !gone.has(d.roomId));
+  return kept.filter((d) => !gone.has(d.roomId));
 }
 
 // ── What this computer knows, for the list ──────────────────────────────────
@@ -58,14 +66,18 @@ export function nodesHere(known: readonly string[], self: string | undefined, ot
 }
 
 /** What this computer knows of the player's modules by itself goes on their
- *  list: the ones it knew before it had one, and what its robots took apart. */
+ *  list: the ones it knew before it had one, and what its robots took apart,
+ *  before that too. */
 export function listWhatIsHere(way: (roomId: string) => ModuleWay, now: number): void {
   const pub = getIdentityPub();
-  for (const { roomId } of myModules(pub, now)) if (dismantledHere(roomId)) giveUp(roomId, now);
+  const mints = keptMints();
+  const apart = dismantledHereIds();
+  const theirs = [...myModules(pub, now), ...deedsKept(), ...mints.map(([roomId]) => ({ roomId }))];
+  for (const { roomId } of theirs) if (apart.has(roomId)) giveUp(roomId, now);
   const mintedAt = new Map(moduleLedger().map((e) => [e.roomId, e.mintedAt]));
   const known = [
     ...myDeeds().map((d) => ({ ...moduleOf(d), at: d.lastSeen })),
-    ...keptMints().map(([roomId, minted]) => ({ ...moduleBuilding(roomId, minted), at: mintedAt.get(roomId) ?? 0 })),
+    ...mints.map(([roomId, minted]) => ({ ...moduleBuilding(roomId, minted), at: mintedAt.get(roomId) ?? 0 })),
   ];
   addModules(pub, known.map((m) => ({ ...m, ...way(m.roomId) })), now);
 }

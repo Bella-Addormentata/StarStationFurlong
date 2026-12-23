@@ -109,6 +109,47 @@ describe('what a computer knows goes on the list', () => {
     expect([myDeeds(), myModule(getIdentityPub(), 'den', NOW)?.is]).toEqual([[], 'gone']);
   });
 
+  it('…also what came apart before there was a list for it to be on', () => {
+    at = 'laptop';
+    upsertDeed(deedOf('den'));
+    at = 'desktop';
+    upsertDeed(deedOf('den'));
+    upsertDeed(deedOf('booth', { pub: 'another-key' })); // of a player who was on this computer before
+    keepMint('ship', { ...pick, pub: getIdentityPub() });
+    for (const roomId of ['den', 'booth', 'ship', 'kiosk']) dismantleInAtlas(roomId, NOW);
+    expect(over('desktop', 'laptop')).toEqual([]);
+    expect(myDeeds()).toEqual([]);
+    expect(myModules(getIdentityPub(), NOW).map((m) => [m.roomId, m.is])).toEqual([['den', 'gone'], ['ship', 'gone']]);
+    at = 'desktop';
+    expect(deedsLedger().map((d) => d.roomId)).toEqual(['booth']);
+  });
+
+  it('…but nothing by what others say was taken apart', () => {
+    for (const roomId of ['den', 'shed']) upsertDeed(deedOf(roomId));
+    sayOfModule(getIdentityPub(), own('den'), NOW);
+    const said = (roomId: string) => [roomId, { roomId, name: 'Module', doors: {}, dismantledAt: NOW, lastSeen: NOW, localSeenAt: NOW }];
+    here().set('ssf-station-atlas', JSON.stringify(Object.fromEntries(['den', 'shed'].map(said))));
+    listWhatIsHere(way, NOW);
+    expect(myModules(getIdentityPub(), NOW).map((m) => [m.roomId, m.is])).toEqual([['den', 'own']]);
+    expect([myDeeds(), deedsLedger().length]).toEqual([[], 2]); // it shows none, and keeps them
+  });
+
+  it('…with one look at the station, however many modules there are', () => {
+    const looks = (): number => {
+      const read = vi.spyOn(localStorage, 'getItem');
+      listWhatIsHere(way, NOW);
+      const times = read.mock.calls.filter(([k]) => k === 'ssf-station-atlas').length;
+      read.mockRestore();
+      return times;
+    };
+    upsertDeed(deedOf('den'));
+    listWhatIsHere(way, NOW);
+    const one = looks();
+    for (let i = 0; i < 30; i++) upsertDeed(deedOf(`den-${i}`));
+    listWhatIsHere(way, NOW);
+    expect([myModules(getIdentityPub(), NOW).length, one > 0, looks()]).toEqual([31, true, one]);
+  });
+
   it('…for good, also where it went to somebody else before', () => {
     giveUp('den', NOW, '2.a1.2');
     dismantleInAtlas('den', NOW);
@@ -420,11 +461,13 @@ describe('the modules in the game (main.ts)', () => {
 
   it('says a module is theirs no longer only by what was done here, never because this computer does not have it', () => {
     // The room names another owner; a hand-over from afar; a build that never
-    // began. What the robots took apart is listWhatIsHere's.
-    expect(main.match(/\bgiveUpModule\(/g)).toHaveLength(4); // …and the function
+    // began; what the robots took apart.
+    expect(main.match(/\bgiveUpModule\(/g)).toHaveLength(5); // …and the function
     expect(main.match(/\bgiveUp\(/g)).toHaveLength(1);
     expect(bodyOf('world.dockingSystem?.onForgetModule((roomId) => {', '});')).toContain('giveUpModule(roomId);');
-    expect(main).toContain('world.dockingSystem?.onTakenApart(() => moduleExchange.soon());'); // …at once
+    // …the moment it is off the station, by a computer that had not heard of it too.
+    expect(main).toContain('world.dockingSystem?.onTakenApart((roomId) => giveUpModule(roomId));');
+    expect(bodyOf('function giveUpModule(')).toContain('if (giveUp(roomId, Date.now(), by)) moduleExchange.soon();');
     expect(bodyOf('const moduleExchange = createModuleExchange({', '\n});\n')).toContain('notice: () => listWhatIsHere(moduleWay, Date.now()),');
   });
 
@@ -476,6 +519,9 @@ describe('the modules in the game (main.ts)', () => {
     expect(list.indexOf('const before = myModule(')).toBeLessThan(list.indexOf('sayOfModule('));
     expect(list).toContain('if (now && becameTheirs(now, before)) fileModule(now, true);');
     expect(bodyOf('function fileInMyRooms(')).toContain('!roomHostedHere(roomId) && passSeed(roomId) === null');
+    // A pass that is there goes by the module's new name.
+    const file = bodyOf('function fileModule(');
+    expect(file.indexOf('namePass(module.roomId, module.name);')).toBeGreaterThan(file.indexOf('if (!held) {'));
   });
 
   it('puts a module on the list as its robots begin, with what was picked for it and the way in', () => {
