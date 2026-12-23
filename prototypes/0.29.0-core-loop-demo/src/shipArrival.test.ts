@@ -4,7 +4,7 @@
 // near-side writes as docking.ts's UNDOCK / DOCK.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listStations, planetById, registerStation, setStationMoveResolver, setStationRoomSource } from './stations';
+import { listStations, planetById, registerStation, ringAt, setStationMoveResolver, setStationRoomSource } from './stations';
 import {
   MOVE_SCAN_MAX, bindStationMoveDoc, cancelTowLeftBehind, installStationMoveResolver, readStationMove, rejectionOf, writeStationMove,
   type StationMove,
@@ -518,7 +518,7 @@ describe('a round trip', () => {
     expect(adriftPlace(adriftAt('planet-sovereign', 15))).not.toBeNull();
     expect(adriftPlace(adriftAt('planet-sovereign', 16))).toBeNull();
     expect(locationPlanet(at)).toBe('planet-sovereign');
-    expect(destinationsFrom(at).map((d) => d.id)).toEqual(['furlong-station']);
+    expect(destinationsFrom(at).map((d) => d.id)).toEqual(['furlong-station', ringAt('planet-sovereign')]);
     expect(planHop(at, 'furlong-station', now)).not.toBeNull();
     // A pin of where the move arrived stands for the move: still no dock.
     const pin = { ...move, fromPlanetId: 'planet-aris', fromSlot: 0, departAt: move.arriveAt, arriveAt: move.arriveAt + 1, settles: move };

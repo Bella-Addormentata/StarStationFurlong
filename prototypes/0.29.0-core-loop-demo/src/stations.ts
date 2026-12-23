@@ -1529,12 +1529,28 @@ export function isStationRoom(
  *  from any orbit. */
 export const ADRIFT_PREFIX = 'adrift:';
 
+/** 🪨 The Silent Ring (silentRing.ts), as the planet part of an adrift id
+ *  spells it: `adrift:belt-ring/<planetId>:0`, the Ring as reached from that
+ *  planet. An adrift place on purpose, not an id of a new kind: a game from
+ *  before the Ring reads one as open orbit around the default planet (it
+ *  knows no planet by that name), so it still lands a ship sent there, and
+ *  can still fly it on. */
+const RING_PART = 'belt-ring/';
+
 /** An open-orbit place: a planet's slot, on the station's own orbit there
  *  when it flew one. */
 export interface AdriftPlace {
   planetId: string;
   orbitSlot: number;
   orbit?: StationOrbit;
+  /** 🪨 The Silent Ring, not an orbit: `planetId` is the planet the ship came
+   *  from and flies back to, and the slot says nothing. */
+  ring?: true;
+}
+
+/** 🪨 The Silent Ring as a ship from this planet reaches it, as a location id. */
+export function ringAt(planetId: string): string {
+  return `${ADRIFT_PREFIX}${RING_PART}${planetById(planetId).id}:0`;
 }
 
 export function adriftAt(planetId: string, orbitSlot: number, orbit?: StationOrbit | null): string {
@@ -1560,6 +1576,10 @@ export function adriftPlace(id: string): AdriftPlace | null {
   const planetId = rest.slice(0, cut);
   const orbitSlot = Number(rest.slice(cut + 1));
   if (cut <= 0 || !Number.isInteger(orbitSlot) || orbitSlot < 0 || orbitSlot >= MAX_ORBIT_SLOTS) return null;
+  // 🪨 The Silent Ring, whatever slot or orbit an id names there.
+  if (planetId.startsWith(RING_PART)) {
+    return { planetId: planetById(planetId.slice(RING_PART.length)).id, orbitSlot: 0, ring: true };
+  }
   // The planet as every other reader names it (an unknown one reads as the
   // default planet, as in listStations), so destinations around it match.
   const planet = planetById(planetId);

@@ -8,6 +8,10 @@ import * as THREE from "three";
 import "./style.css";
 import { updateDebugHUD, showHint } from "./hud";
 import { renderWithFarPass, setFarEyeDistance, setFarPassSkyOnly } from "./farOrbitView";
+import { cutterShot } from "./cutterView";
+import { tickRingField } from "./ringField";
+import { bindOreDoc } from "./oreDoc";
+import { settleMade } from "./workshopSession";
 import type { World } from "./world";
 import type { DoorId } from "./doors";
 import type { InputManager } from "./input";
@@ -177,6 +181,7 @@ import {
   noteShipArrival,
   setDepartureBoardSource,
   setHelmOwnerCheck,
+  shipFlightHere,
   shipFuelCapacity,
 } from "./devices";
 import {
@@ -2680,10 +2685,12 @@ function tellOwnerOfAsks(): void {
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
- *  that was called off gets its parts back. Never from a stale replica. */
+ *  that was called off gets its parts back. 🏭 What was made here of this
+ *  player's ore is in the stock. Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
+    settleMade();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
   } catch (err) {
@@ -3256,7 +3263,7 @@ async function joinRoomAtEpoch(
   // 🤖 #77C: bind the shared robot map — per-dock routine config. Same T0 seam.
   bindRobotDoc(sync.doc);
   // 🏗️ The modules being built here, after the robots that build them.
-  bindModuleBuildDoc(sync.doc);
+  bindModuleBuildDoc(sync.doc, boot.roomId);
 
   // 🚏📋 Bind the departures map (build notes A6): the ferries calling at
   // this room, as their riders' games published them, and each board's gate
@@ -3348,6 +3355,8 @@ async function joinRoomAtEpoch(
   // room-station resolver (set below) places a free-flying ship by its
   // flight record.
   bindShipDoc(sync.doc);
+  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today.
+  bindOreDoc(sync.doc);
   clearShipArrivalNote(); // the last ship's arrival is not this room's
   bindStationKeepingDoc(sync.doc);
   bindStationMoveDoc(sync.doc);
@@ -15127,6 +15136,9 @@ function animate() {
     world.update(deltaTime, inputManager);
   }
 
+  // 🪨 The Silent Ring's rocks, while this ship is there or close to it.
+  tickRingField(scene, shipFlightHere);
+
   // (M4/M-dep: the solar map's tick moved into the map-table DeviceUI —
   // devices.ts createMapTableUI drives it only while the table is open.)
 
@@ -15319,7 +15331,10 @@ function animate() {
   const airlock = world.getAirlockScene();
   // 🎬 The arrival may change the camera this frame: draw the live one.
   const drawCamera = arrivalThisFrame ? window.gameRenderer.camera : camera;
+  // 🔦 At the ore cutter the picture is its drone's, out among the rocks.
+  const cutter = cutterShot();
   if (airlock) renderer.render(airlock, drawCamera);
+  else if (cutter) cutter.draw(renderer, scene);
   else renderWithFarPass(renderer, scene, drawCamera);
   // 📷 #319: a shot reads the frame just drawn, before the browser shows it
   // (the drawing buffer isn't kept).

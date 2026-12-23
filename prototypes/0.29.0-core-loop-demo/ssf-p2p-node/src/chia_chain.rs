@@ -152,11 +152,17 @@ pub trait ChainAccess: Send + Sync {
         cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send;
 
-    /// Coins at `puzzle_hash`, spent ones included when `include_spent`,
-    /// continuing an earlier listing at `cursor`.
+    /// Coins at `puzzle_hash` that hold `min_amount` mojos or more (0 lists
+    /// every coin), spent ones included when `include_spent`, continuing an
+    /// earlier listing at `cursor`. The source leaves the smaller coins out
+    /// before it counts a page. Anybody can pay coins to an address, so a
+    /// caller that has no use for a coin under some size names that size
+    /// here, and coins it could never use do not fill the pages its listing
+    /// follows (`chia_faucet::dish_unspent`).
     fn coin_records_by_puzzle_hash(
         &self,
         puzzle_hash: Bytes32,
+        min_amount: u64,
         include_spent: bool,
         cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send;
@@ -326,6 +332,7 @@ pub(crate) mod testing {
         fn coin_records_by_puzzle_hash(
             &self,
             _puzzle_hash: Bytes32,
+            _min_amount: u64,
             _include_spent: bool,
             _cursor: Option<String>,
         ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
@@ -404,6 +411,10 @@ pub(crate) mod testing {
     pub(crate) struct Scripted {
         pages: std::sync::Mutex<std::collections::VecDeque<CoinListing>>,
         pub(crate) asked_spent: std::sync::Mutex<Vec<bool>>,
+        /// The smallest amount each listing by puzzle hash asked for. The
+        /// pages are the script's own whatever was asked: a test that wants
+        /// the small coins left out scripts pages without them.
+        pub(crate) asked_min: std::sync::Mutex<Vec<u64>>,
         pub(crate) asked_names: std::sync::Mutex<Vec<Vec<Bytes32>>>,
         pub(crate) sent: std::sync::atomic::AtomicUsize,
         peak: Option<u32>,
@@ -419,6 +430,7 @@ pub(crate) mod testing {
             Self {
                 pages: std::sync::Mutex::new(pages.into()),
                 asked_spent: std::sync::Mutex::new(Vec::new()),
+                asked_min: std::sync::Mutex::new(Vec::new()),
                 asked_names: std::sync::Mutex::new(Vec::new()),
                 sent: std::sync::atomic::AtomicUsize::new(0),
                 peak: None,
@@ -482,9 +494,11 @@ pub(crate) mod testing {
         fn coin_records_by_puzzle_hash(
             &self,
             _puzzle_hash: Bytes32,
+            min_amount: u64,
             include_spent: bool,
             _cursor: Option<String>,
         ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
+            self.asked_min.lock().unwrap().push(min_amount);
             let page = self.page(include_spent);
             async move { page }
         }

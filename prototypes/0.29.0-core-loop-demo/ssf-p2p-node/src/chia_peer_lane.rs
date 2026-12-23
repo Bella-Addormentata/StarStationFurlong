@@ -4009,11 +4009,19 @@ async fn settle_names(lane: &Lane, answers: Vec<(Arc<PeerConn>, Page)>, include_
 /// decides how far to follow; no second budget hides beneath it. The page
 /// comes back raw, spent coins included: [`settle_pages`] judges the peers'
 /// pages together and filters afterwards.
+///
+/// `min_amount` is the smallest coin the caller has a use for, 0 for every
+/// coin. The peer is asked to leave the smaller ones out, which a full node
+/// does before it counts its page (chia-blockchain's
+/// `batch_coin_states_by_puzzle_hashes`), so they take no room on it. A peer
+/// that sends one all the same has it dropped here, so every peer's page
+/// holds the same coins and the caller is handed none it asked not to see.
 async fn listing_on(
     peer: Arc<PeerConn>,
     net: Network,
     keys: Vec<Bytes32>,
     hinted: bool,
+    min_amount: u64,
     min_height: Option<u32>,
     cursor: Option<String>,
 ) -> Result<Page, ChainError> {
@@ -4040,7 +4048,7 @@ async fn listing_on(
     // height, and a peer ahead of it would otherwise hide a coin spent in the
     // gap that the other peer still lists. The caller's choice is applied by
     // [`settle_pages`].
-    let filters = CoinStateFilters::new(true, true, hinted, 0);
+    let filters = CoinStateFilters::new(true, true, hinted, min_amount);
     let mut attempts = 0;
     let page = loop {
         let before = peer.peak_now();
@@ -4079,7 +4087,8 @@ async fn listing_on(
             }
         }
         match page {
-            Ok(page) => {
+            Ok(mut page) => {
+                page.coin_states.retain(|state| state.coin.amount >= min_amount);
                 // The peer's announced peak must stand still across the
                 // request, header and height alike, finished page or not. A
                 // page cut at the item limit says nothing about how far the
@@ -4281,7 +4290,7 @@ impl ChainAccess for PeerLane {
             lane.ask_by(
                 "coins by hint",
                 self.trust,
-                move |peer| listing_on(peer, net.clone(), vec![hint], true, start_height, cursor.clone()),
+                move |peer| listing_on(peer, net.clone(), vec![hint], true, 0, start_height, cursor.clone()),
                 move |answers| settle_listing(lane, answers, include_spent, start_height, Some(hint)),
             )
             .await
@@ -4291,6 +4300,7 @@ impl ChainAccess for PeerLane {
     fn coin_records_by_puzzle_hash(
         &self,
         puzzle_hash: Bytes32,
+        min_amount: u64,
         include_spent: bool,
         cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
@@ -4300,7 +4310,7 @@ impl ChainAccess for PeerLane {
             lane.ask_by(
                 "coins by puzzle hash",
                 self.trust,
-                move |peer| listing_on(peer, net.clone(), vec![puzzle_hash], false, None, cursor.clone()),
+                move |peer| listing_on(peer, net.clone(), vec![puzzle_hash], false, min_amount, None, cursor.clone()),
                 move |answers| settle_listing(lane, answers, include_spent, None, None),
             )
             .await
@@ -4647,7 +4657,7 @@ mod tests {
         );
         assert!(!got.truncated && got.next_cursor.is_none());
         // Spent ones out when not asked for.
-        let unspent = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, None).await.unwrap();
+        let unspent = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, None).await.unwrap();
         assert_eq!(unspent.records.iter().map(|r| r.coin.amount).collect::<Vec<_>>(), vec![1, 3]);
         let by_id = money.coin_records_by_names(vec![coin(2).coin_id()], true, None).await.unwrap();
         assert_eq!(by_id.records.len(), 1);
@@ -5513,7 +5523,7 @@ mod tests {
         let b = spawn("mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), reorgable()).await;
         let lane = lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None);
         let money = PeerLane::new(lane.clone(), Trust::Agreed);
-        let first = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, None).await.unwrap();
+        let first = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, None).await.unwrap();
         assert_eq!(first.records.iter().map(|r| r.coin.amount).collect::<Vec<_>>(), vec![1], "coin 4's spend lies past the cut");
         assert!(first.truncated);
         let cursor = first.next_cursor.clone().unwrap();
@@ -5523,10 +5533,10 @@ mod tests {
             "the cursor names the boundary and the height the page was judged at"
         );
         reorged.store(true, std::sync::atomic::Ordering::SeqCst);
-        let err = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, Some(cursor)).await.unwrap_err();
+        let err = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, Some(cursor)).await.unwrap_err();
         assert!(matches!(err, ChainError::Refused(_)) && err.to_string().contains("reorganised"), "{err}");
         assert_eq!(lane.live_count().await, 2, "a reorg is nobody's fault");
-        let again = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, None).await.unwrap();
+        let again = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, None).await.unwrap();
         let mut amounts: Vec<u64> = again.records.iter().map(|r| r.coin.amount).collect();
         amounts.sort_unstable();
         assert_eq!(amounts, vec![1, 4], "started over, coin 4 is back, unspent");
@@ -5616,12 +5626,12 @@ mod tests {
         let b = spawn("mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), flipping()).await;
         let lane = lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None);
         let money = PeerLane::new(lane.clone(), Trust::Agreed);
-        let first = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, None).await.unwrap();
+        let first = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, None).await.unwrap();
         assert!(first.truncated);
-        let err = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, first.next_cursor).await.unwrap_err();
+        let err = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, first.next_cursor).await.unwrap_err();
         assert!(matches!(err, ChainError::Refused(_)) && err.to_string().contains("reorganised"), "{err}");
         assert_eq!(lane.live_count().await, 2);
-        let again = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), false, None).await.unwrap();
+        let again = money.coin_records_by_puzzle_hash(Bytes32::new([9u8; 32]), 0, false, None).await.unwrap();
         let mut amounts: Vec<u64> = again.records.iter().map(|r| r.coin.amount).collect();
         amounts.sort_unstable();
         assert_eq!(amounts, vec![1, 4], "started over, coin 4 is back, unspent");
@@ -7706,7 +7716,7 @@ mod tests {
         let id = Bytes32::new([9u8; 32]);
         vec![
             ("coins by hint", chain.coin_records_by_hint(id, None, true, None).await.err()),
-            ("coins by puzzle hash", chain.coin_records_by_puzzle_hash(id, true, None).await.err()),
+            ("coins by puzzle hash", chain.coin_records_by_puzzle_hash(id, 0, true, None).await.err()),
             ("coins by id", chain.coin_records_by_names(vec![id], true, None).await.err()),
             ("puzzle and solution", chain.puzzle_and_solution(id, 7).await.err()),
             ("peak", chain.peak_height().await.err()),
@@ -7995,7 +8005,7 @@ mod tests {
                 let task = tokio::spawn(async move {
                     match what {
                         "coins by hint" => chain.coin_records_by_hint(id, None, true, None).await.err(),
-                        "coins by puzzle hash" => chain.coin_records_by_puzzle_hash(id, true, None).await.err(),
+                        "coins by puzzle hash" => chain.coin_records_by_puzzle_hash(id, 0, true, None).await.err(),
                         "coins by id" => chain.coin_records_by_names(vec![id], true, None).await.err(),
                         "puzzle and solution" => chain.puzzle_and_solution(id, 7).await.err(),
                         "peak" => chain.peak_height().await.err(),

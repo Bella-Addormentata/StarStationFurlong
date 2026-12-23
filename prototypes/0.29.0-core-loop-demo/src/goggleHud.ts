@@ -22,6 +22,7 @@ export type GoggleMode =
   | 'station'        // a station's helm: the station keeps its orbit
   | 'docked'         // a ship docked at a station
   | 'orbit'          // a ship resting in open orbit
+  | 'ring'           // a ship among the rocks of the Silent Ring
   | 'free'           // flown by hand (free flight)
   | 'transfer'       // on a transfer between stations
   | 'redocking'      // arrived, docking
@@ -54,6 +55,7 @@ export function modeFor(
   if (source.mode === 'sun') return 'interplanetary';
   if (source.viewerFrom === 'free') return 'free';
   if (source.viewerFrom === 'transfer') return 'transfer';
+  if (source.viewerFrom === 'ring') return 'ring';
   if (rec?.status === 'redocking' && follows) return 'redocking';
   if (source.viewerFrom === 'adrift') return 'orbit';
   return steers ? 'station' : 'docked';
@@ -131,6 +133,7 @@ const MODE_LABELS: Record<GoggleMode, string> = {
   station: 'STATION KEEPING',
   docked: 'DOCKED',
   orbit: 'OPEN ORBIT',
+  ring: 'THE SILENT RING',
   free: 'FREE FLIGHT',
   transfer: 'TRANSFER',
   redocking: 'DOCKING',

@@ -30,9 +30,9 @@
 //! run under the wallet spend lease (`chia_publish::WALLET_LEASE`): GIVE so it
 //! never picks a coin another spend is consuming, CLAIM so the courtesy check,
 //! the coin pick and the push are one critical section and a gift still
-//! landing counts as a coin in the wallet. testnet11 by default; on mainnet
-//! only for development until P8 (every gift and donation links addresses on
-//! a public chain). On mainnet the node never GIVEs: a gift would send real
+//! landing counts as a coin in the wallet. On mainnet, the release builds'
+//! network (chia_network.rs), a gift or a donation links addresses on a
+//! public chain for good. There the node never GIVEs: a gift would send real
 //! XCH into a jar nobody holds a key for ([`MAINNET_NO_GIVE`]). Nor does it
 //! TAKE there (stage 4 design §4.5): a mojo into the SSF wallet marks it as a
 //! player's ([`MAINNET_NO_TAKE`]), and nobody claims from a room's own dish,
@@ -644,12 +644,19 @@ pub async fn unspent_at(client: &impl ChainAccess, puzzle_hash: Bytes32) -> Resu
 /// the spent records as well, from that same listing
 /// (`chia_publish::claim_write`, stage 4 design §4.1, the knock row).
 pub(crate) async fn records_at(client: &impl ChainAccess, puzzle_hash: Bytes32) -> Result<(Vec<CoinRecord>, bool)> {
+    records_from(client, puzzle_hash, 0).await
+}
+
+/// [`records_at`] of the coins that hold `min_amount` mojos or more: 0 for
+/// every coin, as a wallet's or a burner's listing asks (a burner's coins
+/// are 1 mojo each), and the dish's price for a dish ([`dish_unspent`]).
+async fn records_from(client: &impl ChainAccess, puzzle_hash: Bytes32, min_amount: u64) -> Result<(Vec<CoinRecord>, bool)> {
     let mut gathered = PagedRecords::default();
     let mut cursor: Option<String> = None;
     let mut pages = 0usize;
     let partial = loop {
         let listing = client
-            .coin_records_by_puzzle_hash(puzzle_hash, true, cursor.take())
+            .coin_records_by_puzzle_hash(puzzle_hash, min_amount, true, cursor.take())
             .await
             .map_err(CoinLookupFailed)?;
         pages += 1;
@@ -666,6 +673,24 @@ pub(crate) async fn records_at(client: &impl ChainAccess, puzzle_hash: Bytes32) 
         }
     };
     Ok((gathered.into_records(), partial))
+}
+
+/// The unspent coins of the dish `params` that can pay for a claim: those
+/// that hold its price ([`FaucetParams::price`]) or more. This is every
+/// listing of a dish. The address is public and anybody can pay to it, and
+/// a coin under the price can never be claimed, so it would stay there for
+/// good: enough of them, at a mojo each, and a listing that asked for every
+/// coin would end at its page budget ([`MAX_FAUCET_PAGES`]) before it came
+/// to a coin that pays, and no write would find one. So the chain is asked
+/// for coins of the price or more: a full node leaves the others out before
+/// it counts a page (`ChainAccess::coin_records_by_puzzle_hash`), and one
+/// that a chain lists all the same is dropped here. A page the chain did
+/// not give fails the listing as [`CoinLookupFailed`].
+pub async fn dish_unspent(client: &impl ChainAccess, params: &FaucetParams) -> Result<Unspent> {
+    let (records, partial) = records_from(client, params.puzzle_hash(), params.price()).await?;
+    let mut unspent = Unspent::of(&records, partial);
+    unspent.coins.retain(|coin| coin.claimable(params));
+    Ok(unspent)
 }
 
 // ── The browser lane: `faucet` envelopes ────────────────────────────────────
@@ -832,7 +857,7 @@ async fn status_under_turn(ctx: &FaucetContext<'_>, client: &impl ChainAccess, p
     let peak = crate::chia_resolve::peak_height(client)
         .await
         .ok_or_else(|| anyhow!("chain peak unavailable (peers unreachable?)"))?;
-    let listing = unspent_at(client, params.puzzle_hash()).await?;
+    let listing = dish_unspent(client, params).await?;
     let mut st = summarize(ctx.net, params, peak, &listing.coins, listing.partial);
     #[cfg(feature = "chia-publish")]
     {
@@ -1230,7 +1255,7 @@ pub async fn claim_to<R: rand::Rng + ?Sized>(
         return Err(ClaimToError::Refused(why).into());
     }
     let peak = crate::chia_resolve::peak_height(client).await.ok_or(ClaimToError::PeakUnavailable)?;
-    let coins = unspent_at(client, params.puzzle_hash()).await?.coins;
+    let coins = dish_unspent(client, &params).await?.coins;
     let picked = pick_ready_coin(&coins, &params, peak, taken, rng).ok_or(ClaimToError::NoCoinReady)?;
     dish_claim(&params, picked.clone(), recipient, claim_start(peak))
 }
@@ -1280,8 +1305,7 @@ async fn claim(ctx: &FaucetContext<'_>, client: &impl ChainAccess, params: &Fauc
     let peak = crate::chia_resolve::peak_height(client)
         .await
         .ok_or_else(|| anyhow!("chain peak unavailable (peers unreachable?)"))?;
-    let faucet_ph = params.puzzle_hash();
-    let coins = unspent_at(client, faucet_ph).await?.coins;
+    let coins = dish_unspent(client, params).await?.coins;
     let taken = |id: &Bytes32| crate::chia_publish::WALLET_LEASE.is_taken(id);
     let Some(target) = pick_ready_coin(&coins, params, peak, taken, &mut rand::rngs::OsRng) else {
         return Err(anyhow!("no mojo in the dish right now; it refills on the block clock"));
@@ -1683,6 +1707,50 @@ mod tests {
             assert_eq!(*by_unspent.asked_spent.lock().unwrap(), vec![true; asked], "{what}: the pages read, spent coins asked for");
             assert_eq!(*by_records.asked_spent.lock().unwrap(), vec![true; asked], "{what}: the same pages");
         }
+    }
+
+    /// A dish is listed from its price up ([`dish_unspent`]): every page is
+    /// asked for coins of the price or more, and a smaller coin that a chain
+    /// lists all the same is no coin of the dish's. An address that is no
+    /// dish (a wallet's, or a burner's, whose coins are 1 mojo each) is
+    /// listed whole, from 0.
+    #[tokio::test]
+    async fn a_dish_is_listed_from_its_price_up_and_any_other_address_whole() {
+        use crate::chia_chain::testing::Scripted;
+        use crate::chia_chain::{CoinListing, CoinRecord};
+        let params = FaucetParams::lobby(T11);
+        let (ph, price) = (params.puzzle_hash(), params.price());
+        assert_eq!(price, GIFT_MOJOS + FEE_MOJOS);
+        let coin = |seed: u8, amount: u64| Coin::new(Bytes32::new([seed; 32]), ph, amount);
+        let rec = |c: Coin| CoinRecord { coin: c, confirmed_block_index: 80, spent: false, spent_block_index: 0 };
+        let pages = || {
+            vec![
+                CoinListing {
+                    records: vec![rec(coin(1, 1)), rec(coin(2, price - 1)), rec(coin(3, price))],
+                    truncated: true,
+                    next_cursor: Some("page-2".into()),
+                    judged_at: None,
+                },
+                CoinListing { records: vec![rec(coin(4, 5 * price)), rec(coin(5, 1))], truncated: false, next_cursor: None, judged_at: None },
+            ]
+        };
+
+        let chain = Scripted::new(pages());
+        let dish = dish_unspent(&chain, &params).await.unwrap();
+        let mut amounts: Vec<u64> = dish.coins.iter().map(|c| c.coin.amount).collect();
+        amounts.sort_unstable();
+        assert_eq!(amounts, vec![price, 5 * price], "the coins that pay for a claim, and no other");
+        assert!(!dish.partial);
+        assert_eq!(*chain.asked_min.lock().unwrap(), vec![price, price], "each page asked from the price up");
+        assert_eq!(*chain.asked_spent.lock().unwrap(), vec![true, true], "spent coins asked for, as in every listing");
+
+        let chain = Scripted::new(pages());
+        let whole = unspent_at(&chain, ph).await.unwrap();
+        assert_eq!(whole.coins.len(), 5, "an address listed whole holds every coin");
+        assert_eq!(*chain.asked_min.lock().unwrap(), vec![0, 0], "and asks from 0");
+        let chain = Scripted::new(pages());
+        assert_eq!(records_at(&chain, ph).await.unwrap().0.len(), 5);
+        assert_eq!(*chain.asked_min.lock().unwrap(), vec![0, 0], "as the records' listing does");
     }
 
     /// The mod hash of the puzzle that pays a fee, and the hex beside its
