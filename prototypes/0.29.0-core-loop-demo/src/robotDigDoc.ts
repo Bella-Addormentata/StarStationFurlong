@@ -41,9 +41,9 @@ import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, me
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotsWorkingOn } from './robotDoc';
 
-/** Most books read as one, the latest: the others are once those are written down
- *  as one (tendRobotDig). */
-const MAX_BOOKS = 16;
+/** With more books than this they are written down as one, so that there never are
+ *  many to read. */
+const MANY_BOOKS = 16;
 /** How far ahead of this game's clock a book may be. A ship on its way to the
  *  rocks is a minute or two from them; the rest is for a clock that is wrong,
  *  even about the day. */
@@ -101,10 +101,8 @@ export function subscribeRobotDig(listener: () => void): () => void {
 interface Records {
   /** All the books as one, if there are any. */
   book: DigBook | null;
-  /** The keys of those that are in it. */
+  /** The keys of those. */
   read: string[];
-  /** There are more books than are read at once. */
-  more: boolean;
   world: DigWorld;
 }
 
@@ -130,13 +128,8 @@ function readRecords(map: Y.Map<unknown>, now: number): Records {
     byHand: (day) => readDug(day, [{ seams: seamsOfDay(day) }]),
   };
   // The earliest first, and those of one moment in the same order everywhere.
-  const latest = books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1)).slice(-MAX_BOOKS);
-  return {
-    book: mergeBooks(latest.map(({ book }) => book), world),
-    read: latest.map(({ key }) => key),
-    more: books.length > latest.length,
-    world,
-  };
+  books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1));
+  return { book: mergeBooks(books.map(({ book }) => book), world), read: books.map(({ key }) => key), world };
 }
 
 /** All that one pack ever took out of a hopper, and the keys that have it. */
@@ -279,13 +272,10 @@ export function tookFrom(hopper: string, pack: string): OreCount {
 export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
   const doc = map.doc!;
-  const { book: was, read, more, world } = readRecords(map, now);
-  // What the others say is read next time, and till then no robot is taken for a
-  // new one. As of now: more may be at work by these than one book can have.
-  if (more) return putBook(map, digOn(was!, now, world).book, read);
+  const { book: was, read, world } = readRecords(map, now);
   const crew = crewOf(doc);
   const taken = owed(map, was);
-  if (taken.length === 0 && !bookIsOld(was, crew, stay, now)) return;
+  if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, crew, stay, now)) return;
   doc.transact(() => {
     for (const { key, all, instead } of taken) write(map, key, all, instead);
     putBook(map, bookAt(was, now, {
@@ -307,11 +297,7 @@ function write(map: Y.Map<unknown>, mine: string, value: DigBook | OreCount, ins
 
 /** Write the book in place of all those that it was read from. */
 function putBook(map: Y.Map<unknown>, book: DigBook, read: readonly string[]): void {
-  let mine = `book:${map.doc!.clientID}`;
-  // With more of them than are read at once, the one this game wrote before may
-  // be yet to be read.
-  while (map.has(mine) && !read.includes(mine)) mine += '+';
-  write(map, mine, book, read);
+  write(map, `book:${map.doc!.clientID}`, book, read);
 }
 
 /** DEV menu: an hour goes by for the robots that dig, or what is left of the

@@ -623,37 +623,28 @@ describe('games aboard that lost touch', () => {
     }
   });
 
-  it.each(['are at work', 'were all stopped'])('are read sixteen at a time, the latest first, and none is forgotten, though the robots %s', (how) => {
+  it.each(['are at work', 'were all stopped'])('are all read, however many there are, and then written down as one, though the robots %s', (how) => {
     // The first of twenty to write is the one that then hears of all the others.
-    // Half of them have two robots, so more were set to digging than ever dig.
     const docs = [ship, ...Array.from({ length: 19 }, () => clone(ship))];
-    const all = [...docs.map((_, i) => `d${i}`), ...docs.slice(10).map((_, i) => `e${10 + i}`)];
-    const minutes = all.map((id) => 20 - Number(id.slice(1)));
     docs.forEach((doc, i) => {
-      at(NOON + i * MIN);
+      at(NOON + i * 20_000);
       sit(doc === ship ? 'ann' : 'ben', doc);
-      const mine = all.filter((id) => id.slice(1) === `${i}`);
-      for (const id of mine) dock(doc, id, { ore: id.startsWith('d') ? 'iron' : 'silica' });
+      dock(doc, `d${i}`, { ore: 'iron' });
       tendRobotDig(HERE);
-      if (how === 'are at work') return;
-      at(NOON + 20 * MIN + i);
-      for (const id of mine) writeRobotConfig(id, { routine: 'dance' });
+      at(NOON + 8 * MIN);
+      if (how === 'were all stopped') writeRobotConfig(`d${i}`, { routine: 'dance' });
       tendRobotDig(HERE);
     });
     for (const doc of docs.slice(1)) meet(ship, doc);
-    // More came out of the first one's hopper than it had dug: that is not forgotten.
-    map().set('took:1:cat:s1:d0', { iron: 30, silica: 0 });
-    at(NOON + 20 * MIN + 20);
     sit('ann', ship);
-    const dug = () => all.map((id) => oreTotal(diggerAt(id)?.robot.got ?? noOre()));
-    expect(dug()).toEqual(minutes.map((units, i) => (i < 4 ? 0 : units)));
-    // Written down as one at the next look, they make room for the rest, its own
-    // from before among them.
-    tendRobotDig(HERE);
+    const dug = () => docs.map((_, i) => diggerAt(`d${i}`)?.robot.got.iron);
+    const minutes = docs.map((_, i) => Math.floor(8 - i / 3));
     expect(dug()).toEqual(minutes);
-    writeRobotConfig('d1', { routine: how === 'are at work' ? 'dance' : 'dig' });
-    tendRobotDig(HERE);
-    expect([keys('book').length, dug()]).toEqual([1, minutes]);
+    // By its next look the ship has left, and one of them was told to stop.
+    at(NOON + 60 * MIN);
+    writeRobotConfig('d0', { routine: 'dance' });
+    tendRobotDig({ until: NOON + 8 * MIN });
+    expect([keys('book').length, dug(), diggerAt('d0')!.doing]).toEqual([1, minutes, 'idle']);
   });
 
   it('have what both players took out of a hopper made up for, though its dock was gone for a day', async () => {
