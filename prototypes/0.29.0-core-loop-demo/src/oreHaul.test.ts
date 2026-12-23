@@ -58,13 +58,14 @@ describe('a unit cut loose', () => {
   it.each([
     ['has stepped back', (at: { here: boolean }) => { at.here = false; }],
     ['is in another room', () => bindOreDoc(new Y.Doc())],
+    ['has left the room and is in none yet', (_: unknown, ship: Y.Doc) => ship.destroy()],
   ])('stays where it is when the player %s by the time the pack is free', async (_, leave) => {
     const ship = new Y.Doc();
     bindOreDoc(ship);
     const cut = loose(0);
     const at = { here: true };
     const coming = bringIn(cut, seam, DAY, () => at.here);
-    leave(at);
+    leave(at, ship);
     letGo();
     expect(await coming).toBe('left');
     expect([readPack().iron, dug(), ship.getMap('oreDig').size, isLoose(cut)]).toEqual([0, 0, 0, true]);

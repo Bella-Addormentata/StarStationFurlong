@@ -72,9 +72,10 @@ export function bindOreDoc(doc: Y.Doc): void {
   notify();
 }
 
-/** Which visit this is: another one in every room, and each time in the same. */
+/** Which visit this is: another one in every room, and each time in the same;
+ *  '' once the player has left it. */
 export function digVisit(): string {
-  return visit;
+  return docAlive() ? visit : '';
 }
 
 /** Bound map, lazily falling back to a page-local doc (offline). */

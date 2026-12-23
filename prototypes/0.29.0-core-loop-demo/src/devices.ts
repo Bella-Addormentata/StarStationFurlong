@@ -2155,6 +2155,15 @@ function helmPlaceId(flight: FlightRecord): string {
     ?? shipLocationId(flight, hasLiveDock());
 }
 
+/** 🪨 The ship's flight as the Silent Ring's rocks follow it (ringField.ts).
+ *  One resting there by its record may have docked at a station by hand since,
+ *  which writes no flight: its docks say where it is (shipLocationId). */
+export function shipFlightHere(): FlightRecord {
+  const flight = readResolvedFlight();
+  return flight.status === 'docked' && isRing(flight.locationId)
+    ? { ...flight, locationId: shipLocationId(flight, hasLiveDock()) } : flight;
+}
+
 /** A place as the helm names it. A station that dropped out of the directory
  *  is named as unlisted, never passed off as home (findDestination's
  *  fallback). */

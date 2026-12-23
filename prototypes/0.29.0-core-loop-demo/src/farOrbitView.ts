@@ -235,12 +235,18 @@ interface RingLeg {
   at: (ms: number) => OrbitPoint;
 }
 
+/** The ring leg of the ship the viewer is aboard, as first drawn: fixed from
+ *  then on, and named by the room and not the ends, like a transfer's course
+ *  (flightPlan). */
+let ringCourse: { flight: string; leg: RingLeg } | null = null;
+
 /** `rec`'s flight as a ring leg, or null when neither end is the Ring. Its
  *  other end is a station's orbit: where the ship left it, or where the
  *  station will be when the ship is due (`place` finds it; the planet's
- *  lowest slot stands in for one this install can't place). */
+ *  lowest slot stands in for one this install can't place yet). */
 function ringLegOf(
   rec: Pick<FlightRecord, 'locationId' | 'destinationId' | 'originAt' | 'destinationAt'>,
+  roomId: string,
   departedAt: number,
   etaAt: number,
   place: (id: string, keptAt: string | undefined) => Place | undefined,
@@ -248,13 +254,17 @@ function ringLegOf(
   const homeward = isRing(rec.locationId);
   const from = ringPlanet(homeward ? rec.locationId : rec.destinationId);
   if (from === null) return null;
-  const end = (homeward ? place(rec.destinationId ?? '', rec.destinationAt) : place(rec.locationId, rec.originAt))
-    ?? { planetId: from, orbitSlot: 0 };
+  const flight = JSON.stringify([roomId, departedAt, etaAt]);
+  if (ringCourse?.flight === flight) return ringCourse.leg;
+  const placed = homeward ? place(rec.destinationId ?? '', rec.destinationAt) : place(rec.locationId, rec.originAt);
+  const end = placed ?? { planetId: from, orbitSlot: 0 };
   const orbit = stationPointAt(end, homeward ? etaAt : departedAt);
-  return {
+  const leg: RingLeg = {
     planetId: planetById(end.planetId).id,
     at: (ms) => ringLegPoint(orbit, (ms - departedAt) / (etaAt - departedAt), homeward),
   };
+  if (placed) ringCourse = { flight, leg };
+  return leg;
 }
 
 /** A flight's transfer rebuilt from its record, fixed once seen
@@ -380,6 +390,7 @@ export function readFarSource(now = Date.now()): FarSource {
 /** Test seam: forget every flight already drawn. */
 export function forgetFlightsForTest(): void {
   frozenPlans.clear();
+  ringCourse = null;
 }
 
 function readSource(now: number): Source {
@@ -416,7 +427,7 @@ function readSource(now: number): Source {
     if (rec.status === 'in-flight' && rec.destinationId && rec.departedAt !== undefined && rec.etaAt !== undefined) {
       const leftAt = rec.castOffAt ?? rec.departedAt;
       const to = rec.destinationId;
-      ringLeg = ringLegOf(rec, rec.departedAt, rec.etaAt, (id, keptAt) =>
+      ringLeg = ringLegOf(rec, roomId, rec.departedAt, rec.etaAt, (id, keptAt) =>
         castOffPlace(id, keptAt, all, leftAt, now) ?? placeOf(id, all, leftAt, now));
       // 🚚 The timetable's legs fly the route's own copy of each stop, which
       // a stop's station may have left for another planet: those are its

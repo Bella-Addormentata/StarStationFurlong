@@ -106,12 +106,15 @@ describe('a press at the workshop', () => {
     expect(stock()).toEqual([0, 0, 0, 0]);
   });
 
-  it('is off when the player is in another room by the time the pack is free', async () => {
+  it.each([
+    ['is in another room', () => bindModuleBuildDoc(new Y.Doc(), 'annex')],
+    ['has left the room and is in none yet', (home: Y.Doc) => home.destroy()],
+  ])('is off when the player %s by the time the pack is free', async (_, leave) => {
     const home = new Y.Doc();
     bindModuleBuildDoc(home, 'home');
     hold();
     const press = pressWorkshop('beam:all');
-    bindModuleBuildDoc(new Y.Doc(), 'annex');
+    leave(home);
     letGo();
     expect(await press).toBeNull();
     expect(stock()).toEqual([0, 0, 0, 0]);

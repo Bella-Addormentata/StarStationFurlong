@@ -181,6 +181,7 @@ import {
   noteShipArrival,
   setDepartureBoardSource,
   setHelmOwnerCheck,
+  shipFlightHere,
   shipFuelCapacity,
 } from "./devices";
 import {
@@ -15131,7 +15132,7 @@ function animate() {
   }
 
   // 🪨 The Silent Ring's rocks, while this ship is there or close to it.
-  tickRingField(scene, readResolvedFlight);
+  tickRingField(scene, shipFlightHere);
 
   // (M4/M-dep: the solar map's tick moved into the map-table DeviceUI —
   // devices.ts createMapTableUI drives it only while the table is open.)

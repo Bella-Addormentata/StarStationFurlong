@@ -186,6 +186,28 @@ describe('the far view aboard a ship', () => {
     expect(viewerAt(NOW + 1_000, ETA_AT).radiusKm).toBeCloseTo(trimmedKm, 6);
   });
 
+  it.each([['out to', 'alpha'], ['home from', 'beta']])("🪨 keeps the course %s the Silent Ring when a trim moves %s's orbit", (way, id) => {
+    const eta = NOW + RING_TRAVEL_MS;
+    const ends = way === 'out to' ? { locationId: id, destinationId: ringAt(P) } : { locationId: ringAt(P), destinationId: id };
+    expect(writeFlightRecord({ status: 'in-flight', ...ends, departedAt: NOW, etaAt: eta, castOffAt: NOW })).toBe(true);
+    const course = (now: number) => [0, 0.3, 0.6, 1].map((p) => viewerAt(now, NOW + p * RING_TRAVEL_MS));
+    const drawn = course(NOW);
+    setStationTrimResolver((s, slot) => (s.id === id ? { radiusKm: slot.radiusKm * 1.02, phase0: slot.phase0 } : null));
+    expect(course(NOW + 1_000)).toEqual(drawn);
+    // A flight first seen now is planned through the trim.
+    forgetFlightsForTest();
+    expect(course(NOW + 1_000)).not.toEqual(drawn);
+  });
+
+  it('🪨 places the Ring course by a station heard of after the ship left', () => {
+    const eta = NOW + RING_TRAVEL_MS;
+    expect(writeFlightRecord({ status: 'in-flight', locationId: 'gamma', destinationId: ringAt(P), departedAt: NOW, etaAt: eta })).toBe(true);
+    const GAMMA = { id: 'gamma', planetId: P, orbitSlot: 5 };
+    expect(viewerAt(NOW, NOW)).toEqual(stationPointAt({ planetId: P, orbitSlot: 0 }, NOW));
+    registerStation({ ...GAMMA, name: 'GAMMA', welcomeRoomId: 'room-gamma' });
+    expect(viewerAt(NOW, NOW)).toEqual(stationPointAt(GAMMA, NOW));
+  });
+
   it('keeps a course already drawn once an end can no longer be placed', () => {
     expect(writeFlightRecord(flight())).toBe(true);
     const drawn = viewerAt(NOW, MIDWAY);
