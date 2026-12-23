@@ -748,9 +748,10 @@ pub struct MemberEntry {
     pub last_seen: std::time::Instant,
     pub tier: u8,
     pub in_mesh: bool,
-    /// 🤝 No page has asked the peer for the room's state since it is linked:
-    /// one of the next such questions goes to it, whether it has a place in
-    /// the neighbor set or not. It may have what the neighbors lack.
+    /// 🤝 No page has asked the peer for the room's state since it is linked,
+    /// or since it was to be asked again ([`ask_one_again`]): one of the next
+    /// such questions goes to it, whether it has a place in the neighbor set
+    /// or not. It may have what the neighbors lack.
     pub to_ask: bool,
     /// 🤝 This computer has asked the peer for what it lacks by itself
     /// ([`MemberEntry::due`]).
@@ -858,7 +859,7 @@ impl MemberEntry {
     /// already, whoever comes.
     fn due(&mut self, we_have: bool, may_ask: bool) -> Option<Due> {
         let up = self.since.elapsed();
-        let may_ask = may_ask && !self.settled;
+        let may_ask = may_ask && !self.settled && !self.is_to_answer();
         let give_after = if we_have { GIVE_AFTER } else { GIVE_ANYWAY };
         let due = match self.copy() {
             // As long as the room is not here, one that a page has asked sends
@@ -6198,6 +6199,7 @@ mod page_frame_tests {
             let member = room.remote_peers.get_mut(&peer).expect("linked");
             (member.due(we_have, true), member.has_ours)
         };
+        let answers = |room: &mut Room| room.remote_peers.get_mut(&peer).expect("linked").answered = true;
 
         // One that has the room is asked, after a second.
         up_for(&mut room, std::time::Duration::ZERO);
@@ -6211,14 +6213,18 @@ mod page_frame_tests {
         assert_eq!(due(&mut room, true), (Some(Due::Question), false));
         says(&mut room, Some(true), true);
         assert_eq!(due(&mut room, true), (None, false), "and once");
-        // It has dropped this computer as silent and hears it again.
+        // It has dropped this computer as silent and hears it again. It is asked
+        // then, but not as long as an answer may still come.
         says(&mut room, Some(true), false);
+        assert_eq!(due(&mut room, true), (None, false));
+        answers(&mut room);
         assert_eq!(due(&mut room, true), (Some(Due::Question), false));
 
         // As long as the room is not here, what a page asked for is enough.
         up_for(&mut room, ASK_AFTER);
         says(&mut room, Some(true), false);
         assert_eq!(page_frame_targets(&mut room, &[], Some(Step::Question), true, false).len(), 1);
+        answers(&mut room);
         assert_eq!((due(&mut room, false), due(&mut room, true)), ((None, false), (Some(Due::Question), false)));
         // Not where that one has answered without having it.
         up_for(&mut room, ASK_AFTER);
@@ -6234,8 +6240,10 @@ mod page_frame_tests {
         up_for(&mut room, ASK_AFTER);
         says(&mut room, Some(false), false);
         page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
+        answers(&mut room);
         assert_eq!((due(&mut room, false), due(&mut room, false)), ((Some(Due::Question), false), (None, false)));
         // And if it is a room after all, it is asked again when it has it.
+        answers(&mut room);
         says(&mut room, Some(true), true);
         assert_eq!((due(&mut room, false), due(&mut room, true)), ((None, false), (Some(Due::Question), false)));
 
@@ -6293,12 +6301,20 @@ mod page_frame_tests {
     async fn the_neighbors_are_asked_again_in_turn() {
         let dialer = loopback().await;
         let (_other, conn) = linked(&dialer).await;
-        let mut room = Room { is_here: true, ..an_empty_room() };
-        // Three that have the room, one that has not, and an older version.
-        for (peer, copy) in computers(5).into_iter().zip([Some(true), Some(true), Some(true), Some(false), None]) {
-            link_peer(&dialer.id(), &mut room, peer, silent(&conn, TIER_ROOM));
-            hear_links(&dialer.id(), &mut room, peer, Links { n: 1, heard: true, copy, ..Links::default() });
-        }
+        let ids = computers(6);
+        // Three that have the room, one that is only on the way between others,
+        // one that has not got it, and an older version, which says nothing.
+        let a_room = |is_here: bool| {
+            let mut room = Room { is_here, ..an_empty_room() };
+            for (n, peer) in ids.iter().enumerate() {
+                link_peer(&dialer.id(), &mut room, *peer, silent(&conn, TIER_ROOM));
+                let copy = [Some(true), Some(true), Some(true), None, Some(false), None][n];
+                if n != 5 {
+                    hear_links(&dialer.id(), &mut room, *peer, Links { n: 1, heard: true, copy, ..Links::default() });
+                }
+            }
+            room
+        };
         // Who is asked in one turn and the next, and answers.
         let asks = |room: &mut Room| {
             [(); 2].map(|()| {
@@ -6315,21 +6331,43 @@ mod page_frame_tests {
         };
         let ago = |time: std::time::Duration| std::time::Instant::now().checked_sub(time).expect("this machine is up for longer");
         let many = |asked: [Vec<PublicKey>; 2]| asked.map(|asked| asked.len());
-        assert_eq!((many(asks(&mut room)), many(asks(&mut room))), ([2, 2], [0, 0]), "all but the one that has not got it");
+        let mut room = a_room(true);
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[2, 2], [1, 0]], "all but the one that has not got it");
         room.links_changed = Some(ago(LINKS_STAND));
-        assert_eq!((many(asks(&mut room)), many(asks(&mut room))), ([1, 0], [0, 0]));
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[1, 0], [0, 0]]);
 
-        let mut asked = std::collections::HashSet::new();
-        for _ in 0..3 {
-            // The links have just changed: that does not hold it up, nor is it
-            // forgotten.
-            room.links_changed = Some(std::time::Instant::now());
-            room.asked_one = ago(ASK_ONE_EVERY);
-            let now = asks(&mut room);
-            assert_eq!(now.each_ref().map(Vec::len), [1, 0]);
-            asked.extend(now.into_iter().flatten());
-        }
-        assert_eq!((asked.len(), room.links_changed.is_some()), (3, true));
+        // Who is asked in the next `turns`, one in each, by their number. A
+        // page here has asked them all before, and the links have just changed:
+        // that does not hold it up, nor is it forgotten.
+        let in_turn = |room: &mut Room, turns: usize| {
+            let mut asked = Vec::new();
+            for _ in 0..turns {
+                room.remote_peers.values_mut().for_each(|member| member.to_ask = false);
+                room.links_changed = Some(std::time::Instant::now());
+                room.asked_one = ago(ASK_ONE_EVERY);
+                let now = asks(room);
+                assert_eq!((now.each_ref().map(Vec::len), room.links_changed.is_some()), ([1, 0], true));
+                asked.extend(now.iter().flatten().filter_map(|id| ids.iter().position(|one| one == id)));
+            }
+            asked.sort_unstable();
+            asked
+        };
+        assert_eq!(in_turn(&mut room, 8), [0, 0, 1, 1, 2, 2, 3, 3]);
+        // An older version is asked where there is nobody else. One whose
+        // answer is still to come is asked after that.
+        ids[..4].iter().for_each(|one| drop(room.remote_peers.remove(one)));
+        assert_eq!(in_turn(&mut room, 2), [5, 5]);
+        room.remote_peers.get_mut(&ids[5]).expect("linked").ask();
+        ask_one_again(&mut room);
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[1, 1], [0, 0]], "the one it was asked before, and then this one");
+
+        // As long as the room is not here, those that have it are asked, and
+        // where there are none, everybody.
+        let mut room = a_room(false);
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[2, 2], [2, 0]]);
+        assert_eq!(in_turn(&mut room, 6), [0, 0, 1, 1, 2, 2]);
+        ids[..3].iter().for_each(|one| drop(room.remote_peers.remove(one)));
+        assert_eq!(in_turn(&mut room, 6), [3, 3, 4, 4, 5, 5]);
     }
 
     /// A room of `count` computers where each has linked with those that were
@@ -7575,15 +7613,21 @@ fn due_now(room: &mut Room) -> Vec<(iroh::endpoint::Connection, Due)> {
 }
 
 /// One of the room's neighbors is asked for what this computer lacks, at the
-/// next turn: of those that have the room, if it is here, the one that was
-/// asked longest ago.
+/// next turn: the one that was asked longest ago.
+///
+/// As long as the room is not here, those that say they have it come first.
+/// Once it is, one that says it has not got it is left out, and an older
+/// version comes last: it hands the question on to everybody, and each of them
+/// answers.
 fn ask_one_again(room: &mut Room) {
-    let copy = room.copy();
+    let is_here = room.is_here;
     room.asked_one = std::time::Instant::now();
     room.links_changed.take_if(|at| at.elapsed() >= LINKS_STAND);
-    let neighbors = room.remote_peers.values_mut().filter(|member| member.in_mesh && member.copy() == copy);
-    if let Some(member) = neighbors.min_by_key(|member| member.asked) {
-        member.settled = false;
+    let comes_last = |member: &MemberEntry| if is_here { member.says.is_none() } else { member.copy() != Some(true) };
+    let has_nothing = |member: &MemberEntry| is_here && member.copy() == Some(false);
+    let neighbors = room.remote_peers.values_mut().filter(|member| member.in_mesh && !has_nothing(member));
+    if let Some(member) = neighbors.min_by_key(|member| (comes_last(member), member.asked)) {
+        (member.settled, member.to_ask) = (false, true);
     }
 }
 

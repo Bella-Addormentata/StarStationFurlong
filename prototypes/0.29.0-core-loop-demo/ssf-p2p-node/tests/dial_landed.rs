@@ -1656,7 +1656,7 @@ fn a_node_asks_for_what_it_lacks_by_itself() {
         let mut old = Behind::dial(&node, &fp.node_id).await;
         let mut new = Behind::dial(&node, &fp.node_id).await;
         has.says_it_has(Some(&[]), Some(true)).await;
-        old.says(Some(&[])).await;
+        old.says(None).await;
         new.says_it_has(Some(&[]), Some(false)).await;
         // The old one hands on what a page elsewhere asks. That page lacks what
         // it says, and nothing is known of what the old one lacks itself.
@@ -1736,6 +1736,10 @@ fn one_that_asks_too_early_has_the_room_as_soon_as_it_is_there() {
         there.syncs(there.key.public(), true, all_of_it()).await;
         let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut there.heard, &mut page.heard], 3).await;
         assert_eq!(heard, ["", "", "a node answers a player; a node asks", "a page asks"], "{}", tail(&dir.log()));
+        // No answer comes, so some ten seconds later it is asked again: it is
+        // the one that has the room.
+        let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut there.heard], 1).await;
+        assert_eq!(heard, ["", "", "a node asks"], "{}", tail(&dir.log()));
         // The first one has the room now. It is asked again, by the node, and
         // what it answers goes on to the late one alone.
         first.says_it_has(Some(&[]), Some(true)).await;
