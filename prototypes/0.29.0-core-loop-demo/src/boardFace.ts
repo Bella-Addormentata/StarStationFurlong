@@ -9,6 +9,9 @@
  * anywhere; the glow stays until they walk up to the board and look). A note
  * with a photo pins up as a Polaroid: the shot itself once the viewer's node
  * holds it (boardPhotos.ts), else a frame that says why it isn't there yet.
+ * A Polaroid fills the 2 × 2 block of a board's slots that a new photo is
+ * pinned in (boardDoc.freeSpot), so the shot reads from across the room
+ * (Dorkmo 2026-12-23: "make the cork board images bigger").
  *
  * Pure apart from the 2D context it is handed, and free of three.js, so a
  * test can paint it onto a fake canvas.
@@ -45,9 +48,18 @@ export const NOTE_FILL: Readonly<Record<BoardColour, string>> = {
   white: '#F4F1E8',
 };
 
-const NOTE = 68; // a paper note's side
-const POLAROID_W = 64;
-const POLAROID_H = 76;
+/** A paper note's side. It was 68, with 8.5 px words; a little bigger since
+ *  the words are bigger (Dorkmo 2026-12-23: "Maybe the font needs to be
+ *  bigger also"). */
+const NOTE = 72;
+/** A Polaroid's size: a 2 × 2 block of slots (176 × 192) with room round it
+ *  for the hand-pinned jitter. It was 64 × 76 at first, as small as a paper
+ *  note, and the shot was hard to make out. */
+export const POLAROID_W = 132;
+export const POLAROID_H = 156;
+/** The white border round the shot; the band under it holds the caption. */
+const POLAROID_EDGE = 7;
+const POLAROID_SHOT_H = 108;
 /** The case's brass header strip. */
 const FELT_HEADER = 30;
 const INK = '#2A2418';
@@ -186,13 +198,38 @@ function drawCover(c: CanvasRenderingContext2D, img: CanvasImageSource & { width
   c.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, y, w, h);
 }
 
-function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLook, pictureOf?: PictureOf): void {
+/** The most a note is turned (noteTilt). */
+const MAX_TILT = 0.08;
+
+/** Where a note at (x, y) is drawn on a board of this look: its centre, kept
+ *  so the whole note is on the board, and how far it reaches round that
+ *  centre turned as far as a note turns. boardDoc.freeSpot keeps a new note
+ *  out of the boxes of those shown. */
+export function noteBox(x: number, y: number, photo: boolean, look: BoardLook): { cx: number; cy: number; hw: number; hh: number } {
   const area = noteArea(look);
+  const w = photo ? POLAROID_W : NOTE;
+  const h = photo ? POLAROID_H : NOTE;
+  const cos = Math.cos(MAX_TILT);
+  const sin = Math.sin(MAX_TILT);
+  const hw = (w / 2) * cos + (h / 2) * sin;
+  const hh = (h / 2) * cos + (w / 2) * sin;
+  // Kept in by its turned corners too: a Polaroid's reach further out than
+  // the margins a paper note is kept in by.
+  const side = Math.max(w / 2 + 4, hw + 1);
+  const top = Math.max(h / 2 + 6, hh + 1);
+  const bottom = Math.max(h / 2 + 4, hh + 1);
+  return {
+    cx: Math.min(BOARD_FACE_W - side, Math.max(side, x * BOARD_FACE_W)),
+    cy: Math.min(area.top + area.h - bottom, Math.max(area.top + top, area.top + y * area.h)),
+    hw,
+    hh,
+  };
+}
+
+function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLook, pictureOf?: PictureOf): void {
   const w = n.photo ? POLAROID_W : NOTE;
   const h = n.photo ? POLAROID_H : NOTE;
-  // Keep the whole note on the board.
-  const cx = Math.min(BOARD_FACE_W - w / 2 - 4, Math.max(w / 2 + 4, n.x * BOARD_FACE_W));
-  const cy = Math.min(area.top + area.h - h / 2 - 4, Math.max(area.top + h / 2 + 6, area.top + n.y * area.h));
+  const { cx, cy } = noteBox(n.x, n.y, !!n.photo, look);
   c.save();
   c.translate(cx, cy);
   c.rotate(noteTilt(n.id));
@@ -205,10 +242,10 @@ function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLoo
     c.fillRect(-w / 2, -h / 2, w, h);
     // The picture: the shot once this viewer's page holds it, else a dark
     // frame with a lens ring and why it isn't there yet.
-    const px = -w / 2 + 5;
-    const py = -h / 2 + 5;
-    const pw = w - 10;
-    const ph = w - 14;
+    const px = -w / 2 + POLAROID_EDGE;
+    const py = -h / 2 + POLAROID_EDGE;
+    const pw = w - 2 * POLAROID_EDGE;
+    const ph = POLAROID_SHOT_H;
     const pic = n.attach && n.photoLook === 'ready' ? pictureOf?.(n.attach.hash) ?? null : null;
     c.fillStyle = '#3A4A5C';
     c.fillRect(px, py, pw, ph);
@@ -218,40 +255,42 @@ function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLoo
       c.strokeStyle = 'rgba(220,230,240,0.35)';
       c.lineWidth = 1.5;
       c.beginPath();
-      c.arc(0, py + ph / 2, 9, 0, Math.PI * 2);
+      c.arc(0, py + ph / 2, 22, 0, Math.PI * 2);
       c.stroke();
       const lines = n.photoLook && n.photoLook !== 'ready' ? PHOTO_LOOK_LINES[n.photoLook] : null;
       if (lines) {
-        c.font = 'bold 6px sans-serif';
+        c.font = 'bold 12px sans-serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';
         c.fillStyle = 'rgba(230,236,244,0.9)';
-        c.fillText(lines[0], 0, py + ph / 2 - 4);
-        c.fillText(lines[1], 0, py + ph / 2 + 4);
+        c.fillText(lines[0], 0, py + ph / 2 - 8);
+        c.fillText(lines[1], 0, py + ph / 2 + 8);
       }
     }
-    c.font = '7px sans-serif';
+    c.font = '13px sans-serif';
     c.textAlign = 'center';
-    c.textBaseline = 'alphabetic';
+    c.textBaseline = 'middle';
     c.fillStyle = INK;
-    // The shot's own caption, else the note's words, else who pinned it.
+    // The shot's own caption, else the note's words, else who pinned it, in
+    // two lines at most, in the middle of the band under the shot.
     const line = n.attach?.caption || n.text.trim() || `— ${n.authorName}`;
-    const caption = wrapNoteText((s) => c.measureText(s).width, line, w - 8, 1)[0] ?? '';
-    c.fillText(caption, 0, h / 2 - 6);
+    const caption = wrapNoteText((s) => c.measureText(s).width, line, pw, 2);
+    const band = (py + ph + h / 2) / 2;
+    caption.forEach((t, i) => c.fillText(t, 0, band + (i - (caption.length - 1) / 2) * 15));
   } else {
     c.fillStyle = NOTE_FILL[n.colour] ?? NOTE_FILL.yellow;
     c.fillRect(-w / 2, -h / 2, w, h);
     // A darker band where the sticky strip would be.
     c.fillStyle = 'rgba(0,0,0,0.06)';
     c.fillRect(-w / 2, -h / 2, w, 10);
-    c.font = '8.5px sans-serif';
+    c.font = '10.5px sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'alphabetic';
     c.fillStyle = INK;
     // Four lines: a fifth would run into the author's name.
     const lines = wrapNoteText((s) => c.measureText(s).width, n.text, w - 10, 4);
-    lines.forEach((line, i) => c.fillText(line, -w / 2 + 5, -h / 2 + 20 + i * 9.5));
-    c.font = 'italic 7px sans-serif';
+    lines.forEach((line, i) => c.fillText(line, -w / 2 + 5, -h / 2 + 21 + i * 11.5));
+    c.font = 'italic 8.5px sans-serif';
     c.fillStyle = 'rgba(42,36,24,0.7)';
     const by = wrapNoteText((s) => c.measureText(s).width, `— ${n.authorName}`, w - 10, 1)[0] ?? '';
     c.fillText(by, -w / 2 + 5, h / 2 - 5);

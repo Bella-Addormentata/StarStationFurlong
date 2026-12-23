@@ -58,6 +58,7 @@ import {
   MAX_BOARDS_PER_ROOM,
 } from './boardDoc';
 import type { BoardDeps, BoardNote, BoardPhoto, NoteSigner } from './boardDoc';
+import { noteBox } from './boardFace';
 
 ed.etc.sha512Sync = (...m: Uint8Array[]) => sha512(ed.etc.concatBytes(...m));
 
@@ -264,6 +265,131 @@ describe('placing and cleaning', () => {
     const next = freeSpot([spot], () => 0.5);
     expect(next.x).toBeCloseTo(3 / 12);
     expect(next.y).toBeCloseTo(1 / 8);
+  });
+
+  it('gives a photo the 2 × 2 block of slots its Polaroid fills, and keeps paper notes off it', () => {
+    const mid = () => 0.5;
+    // The first photo takes the top-left block, round the corner of four slots.
+    const first = freeSpot([], mid, true);
+    expect(first).toEqual({ x: 1 / 6, y: 1 / 4 });
+    // A paper note goes to the first slot the photo leaves free.
+    const paper = freeSpot([{ ...first, photo: true }], mid);
+    expect(paper.x).toBeCloseTo(5 / 12);
+    expect(paper.y).toBeCloseTo(1 / 8);
+    // The next photo skips blocks either note covers.
+    const second = freeSpot([{ ...first, photo: true }, paper], mid, true);
+    expect(second.x).toBeCloseTo(4 / 6);
+    expect(second.y).toBeCloseTo(1 / 4);
+    // Six photos tile the board, three blocks across and two down.
+    const six: { x: number; y: number; photo: boolean }[] = [];
+    for (let i = 0; i < 6; i++) six.push({ ...freeSpot(six, mid, true), photo: true });
+    expect(six.map((p) => [p.x * 6, p.y * 4].map((v) => Math.round(v * 10) / 10))).toEqual([[1, 1], [3, 1], [5, 1], [1, 3], [3, 3], [5, 3]]);
+    // Hand-pinned jitter stays inside the block.
+    for (const r of [0, 0.999]) {
+      const p = freeSpot([], () => r, true);
+      expect(Math.abs(p.x - 1 / 6)).toBeLessThan(0.5 / 12);
+      expect(Math.abs(p.y - 1 / 4)).toBeLessThan(0.5 / 8);
+    }
+  });
+
+  it('keeps a new note off an old photo, drawn bigger than the slot it was pinned in', () => {
+    // A photo pinned before photos took a block sits on a slot's centre, and
+    // boardFace draws it big and keeps it on the board.
+    const old = { x: 1 / 12, y: 1 / 8, photo: true };
+    const paper = freeSpot([old], () => 0.5);
+    expect(paper.x).toBeCloseTo(5 / 12);
+    expect(paper.y).toBeCloseTo(1 / 8);
+    for (const look of ['cork', 'felt'] as const) {
+      const a = noteBox(old.x, old.y, true, look);
+      const b = noteBox(paper.x, paper.y, false, look);
+      expect(Math.abs(a.cx - b.cx)).toBeGreaterThanOrEqual(a.hw + b.hw);
+    }
+  });
+
+  it('never jitters a note over one it was placed clear of', () => {
+    // One photo anywhere along the top; the new note, jittered every way,
+    // still lies clear of it (Copilot on #517: a photo at x 0.225).
+    for (const look of ['cork', 'felt'] as const) {
+      for (const photo of [true, false]) {
+        for (let x = 0.05; x < 0.95; x += 0.005) {
+          for (const r of [0, 0.999]) {
+            const shown = { x, y: 0.125, photo: true };
+            const spot = freeSpot([shown], () => r, photo, look);
+            const a = noteBox(shown.x, shown.y, true, look);
+            const b = noteBox(spot.x, spot.y, photo, look);
+            const apart = Math.abs(a.cx - b.cx) >= a.hw + b.hw - 1e-9 || Math.abs(a.cy - b.cy) >= a.hh + b.hh - 1e-9;
+            expect(apart, `${look} ${photo ? 'photo' : 'paper'} by a photo at ${x.toFixed(3)}, rand ${r}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('fills all 24 slots with paper notes, none over another, however they are jittered', () => {
+    const runs: Array<(i: number) => number> = [() => 0, () => 0.999, (i) => (i % 2 ? 0 : 0.999), (i) => (i % 4 < 2 ? 0.999 : 0)];
+    for (const look of ['cork', 'felt'] as const) {
+      for (const run of runs) {
+        let calls = 0;
+        const rand = () => run(calls++);
+        const notes: { x: number; y: number }[] = [];
+        for (let i = 0; i < 24; i++) notes.push(freeSpot(notes, rand, false, look));
+        const slots = new Set(notes.map((n) => `${Math.floor(n.x * 6)},${Math.floor(n.y * 4)}`));
+        expect(slots.size, `${look}: one note in every slot`).toBe(24);
+        const boxes = notes.map((n) => noteBox(n.x, n.y, false, look));
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const apart = Math.abs(a.cx - b.cx) >= a.hw + b.hw || Math.abs(a.cy - b.cy) >= a.hh + b.hh;
+            expect(apart, `${look} notes ${i} and ${j}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('never lets two photos overlap, however they are jittered, on cork or felt', () => {
+    // Every photo jittered as far as it goes, towards its neighbours or away.
+    const runs: Array<(i: number) => number> = [() => 0, () => 0.999, (i) => (i < 6 ? 0.999 : 0), (i) => (i % 4 < 2 ? 0.999 : 0), (i) => (i % 2 ? 0 : 0.999)];
+    for (const look of ['cork', 'felt'] as const) {
+      for (const run of runs) {
+        let calls = 0;
+        const rand = () => run(calls++);
+        const six: { x: number; y: number; photo: boolean }[] = [];
+        for (let i = 0; i < 6; i++) six.push({ ...freeSpot(six, rand, true, look), photo: true });
+        const boxes = six.map((p) => noteBox(p.x, p.y, true, look));
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const apart = Math.abs(a.cx - b.cx) >= a.hw + b.hw || Math.abs(a.cy - b.cy) >= a.hh + b.hh;
+            expect(apart, `${look} photos ${i} and ${j}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('pins a photo where it covers the least when no place is free', () => {
+    const mid = () => 0.5;
+    // A paper note in every other column of every row leaves no place free.
+    const papers = [0, 2, 4].flatMap((c) => [0, 1, 2, 3].map((r) => ({ x: (c + 0.5) / 6, y: (r + 0.5) / 4 })));
+    const spot = freeSpot(papers, mid, true);
+    expect(spot.x).toBeCloseTo(3 / 12);
+    expect(spot.y).toBeCloseTo(3 / 8);
+    // Less than at any block or slot: a slot between two columns, off the
+    // top row, where the board's edge would push it further over them.
+    const covered = (x: number, y: number) => {
+      const b = noteBox(x, y, true, 'cork');
+      return papers.reduce((sum, p) => {
+        const s = noteBox(p.x, p.y, false, 'cork');
+        const w = Math.max(0, Math.min(b.cx + b.hw, s.cx + s.hw) - Math.max(b.cx - b.hw, s.cx - s.hw));
+        const h = Math.max(0, Math.min(b.cy + b.hh, s.cy + s.hh) - Math.max(b.cy - b.hh, s.cy - s.hh));
+        return sum + w * h;
+      }, 0);
+    };
+    const here = covered(spot.x, spot.y);
+    for (let c = 0; c < 12; c++) for (let r = 0; r < 8; r++) expect(here).toBeLessThanOrEqual(covered((c + 0.5) / 12, (r + 0.5) / 8) + 1e-9);
   });
 
   it('cleans posted text', () => {

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { BoardFaceNote, BoardScreen } from './boardDoc';
-import { PHOTO_LOOK_LINES, paintBoardFace } from './boardFace';
+import { BOARD_FACE_H, BOARD_FACE_W, POLAROID_H, POLAROID_W, PHOTO_LOOK_LINES, noteBox, paintBoardFace } from './boardFace';
 
 /** A 2D context that records what was drawn and written. */
 function recorder() {
@@ -54,6 +54,43 @@ describe('📷 a Polaroid on the board’s face', () => {
     expect(sx).toBeGreaterThan(0);
     expect(sw).toBeLessThan(512);
     expect(texts).toContain('Our view');
+  });
+
+  it('keeps a note on the board, turned corners and all, wherever it was pinned', () => {
+    for (const look of ['cork', 'felt'] as const) {
+      for (const photo of [true, false]) {
+        for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1], [1 / 12, 1 / 8], [11 / 12, 7 / 8]]) {
+          const b = noteBox(x, y, photo, look);
+          const where = `${look} ${photo ? 'photo' : 'paper'} at ${x}, ${y}`;
+          expect(b.cx - b.hw, where).toBeGreaterThanOrEqual(0);
+          expect(b.cx + b.hw, where).toBeLessThanOrEqual(BOARD_FACE_W);
+          expect(b.cy - b.hh, where).toBeGreaterThanOrEqual(look === 'felt' ? 30 : 0);
+          expect(b.cy + b.hh, where).toBeLessThanOrEqual(BOARD_FACE_H);
+        }
+      }
+    }
+  });
+
+  it('draws the shot big: a 2 × 2 block of the board’s slots, not a paper note’s size (Dorkmo 12-23)', () => {
+    const { ctx, drawn } = recorder();
+    const img = { width: 512, height: 384 } as unknown as CanvasImageSource & { width: number; height: number };
+    paintBoardFace(ctx, screen([photoNote({ photoLook: 'ready' })]), 'cork', () => ({ img }));
+    const [, , , , , , , dw, dh] = drawn[0] as number[];
+    // At least twice a paper note's width (68), and inside the block it's pinned in.
+    expect(dw).toBeGreaterThanOrEqual(2 * 58);
+    expect(dh).toBeGreaterThanOrEqual(100);
+    expect(POLAROID_W).toBeLessThan((2 * BOARD_FACE_W) / 6);
+    expect(POLAROID_H).toBeLessThan((2 * BOARD_FACE_H) / 4);
+  });
+
+  it('captions in up to two lines under the shot', () => {
+    const { ctx, texts } = recorder();
+    const long = 'The whole crew after the first docking at the far station';
+    paintBoardFace(ctx, screen([photoNote({ photoLook: 'loading', attach: { ...photoNote().attach!, caption: long } })]), 'cork', () => null);
+    const lines = texts.filter((t) => !(PHOTO_LOOK_LINES.loading as readonly string[]).includes(t));
+    expect(lines).toHaveLength(2);
+    expect(lines[0].startsWith('The whole crew')).toBe(true);
+    expect(lines[1].endsWith('…')).toBe(true);
   });
 
   it('says why the shot isn’t there, in each case', () => {
