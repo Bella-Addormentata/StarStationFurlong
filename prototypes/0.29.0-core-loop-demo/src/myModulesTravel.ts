@@ -159,8 +159,8 @@ export const HOME_LISTS_MAP = 'playerModules';
 /** So many of the player's own are read at a time, and the others once these are
  *  one. Each of their computers leaves one at most. */
 const OWN_MAX = 16;
-/** A home takes no more of them than this; the one that was renewed longest ago
- *  makes room. */
+/** A home takes no more of other players' than this; the one that was renewed
+ *  longest ago makes room. */
 const LISTS_MAX = 64;
 /** Who looks at the room's doc sees the length of a list by this measure only. */
 const LENGTH_STEP = 1024;
@@ -168,46 +168,59 @@ const RENEW_DAYS = 30;
 
 const atHome = (roomId: string): string => `home:${roomId}`;
 
-/** What lies in the home `doc` for the player: their modules, and the names of the
- *  lists they are from. Whoever has a pass to the home can leave anything there,
- *  so what may be a list is opened one after the other, and never without end. */
-export async function readInHome(doc: Y.Doc, roomId: string): Promise<{ modules: MyModule[]; names: string[] }> {
+export interface InHome {
+  modules: MyModule[];
+  /** What the player's list takes the place of. */
+  names: string[];
+  /** Nothing else lies there under their name. */
+  whole: boolean;
+}
+
+/** What lies in the home `doc` for the player. Whoever has a pass to the home can
+ *  leave anything there, so what may be a list is opened one after the other, and
+ *  never without end. What does not open is none, though it has the player's name:
+ *  it goes with the ones that were read, or it could keep the others from ever
+ *  being found. */
+export async function readInHome(doc: Y.Doc, roomId: string): Promise<InHome> {
   const player = LIST.tag('player');
   const own = [...doc.getMap<unknown>(HOME_LISTS_MAP).entries()].filter(([name]) => name.startsWith(player));
-  const read: { modules: MyModule[]; names: string[] } = { modules: [], names: [] };
+  const read: InHome = { modules: [], names: [], whole: own.length <= OWN_MAX };
   for (const [name, raw] of own.slice(0, OWN_MAX)) {
-    const { v, m } = ((await LIST.open(atHome(roomId), roomNote(raw)?.sealed ?? '')) ?? {}) as Record<string, unknown>;
-    if (v !== 1 || !Array.isArray(m)) continue;
-    read.modules.push(...m.map(readModule).filter((one) => one !== null));
+    if (LIST.tag('player') !== player) break; // none of these opens for another one, who is on this computer by now
+    const said = await LIST.open(atHome(roomId), roomNote(raw)?.sealed ?? '');
+    const { v, m } = (said ?? {}) as Record<string, unknown>;
+    if (said !== null && (v !== 1 || !Array.isArray(m))) continue; // a newer game's
+    if (Array.isArray(m)) read.modules.push(...m.map(readModule).filter((one) => one !== null));
     read.names.push(name);
   }
   return read;
 }
 
-/** Leave the list in the home `doc`, in place of the ones that were read there, by
- *  their `names`. One that came in since has another name, and stays to be read.
- *  Nothing is written where the list lies there already, nor once another player
- *  is on this computer: they would take the lists away and leave one that nobody
- *  finds. */
-export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number, names: readonly string[]): Promise<void> {
+/** Leave the list in the home `doc`, in place of what was read there, by its
+ *  `names`. One that came in since has another name, and stays to be read, like
+ *  any that there was no time for. Nothing is written where the list lies there
+ *  already, nor once another player is on this computer: they would take the lists
+ *  away and leave one that nobody finds. True where it was written. */
+export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number, names: readonly string[]): Promise<boolean> {
   const written = text.encode(JSON.stringify({ v: 1, m: list }));
   const length = Math.ceil((written.length + SEAL_ADDS) / LENGTH_STEP) * LENGTH_STEP;
   const player = LIST.tag('player');
   const sealed = b64(await LIST.seal(atHome(roomId), written, length));
-  if (LIST.tag('player') !== player) return;
-  if (sealed.length > LONGEST) return; // none of their computers would open it
+  if (LIST.tag('player') !== player) return false;
+  if (sealed.length > LONGEST) return false; // none of their computers would open it
   const own = `${player}${LIST.tag(sealed)}`;
   const lists = doc.getMap<unknown>(HOME_LISTS_MAP);
   const day = dayOf(now);
   const there = roomNote(lists.get(own));
-  if (there?.sealed === sealed && day - there.day < RENEW_DAYS && names.every((name) => name === own)) return;
+  if (there?.sealed === sealed && day - there.day < RENEW_DAYS && names.every((name) => name === own)) return false;
   doc.transact(() => {
     for (const name of names) lists.delete(name);
-    const others = [...lists.entries()].map(([name, raw]) => ({ name, day: roomNote(raw)?.day ?? 0 }));
-    others.sort((a, b) => b.day - a.day);
-    for (const { name } of others.slice(LISTS_MAX - 1)) lists.delete(name);
+    const others = [...lists.entries()].filter(([name]) => !name.startsWith(player));
+    const byDay = others.map(([name, raw]) => ({ name, day: roomNote(raw)?.day ?? 0 })).sort((a, b) => b.day - a.day);
+    for (const { name } of byDay.slice(LISTS_MAX - 1)) lists.delete(name);
     lists.set(own, { day, sealed } satisfies RoomNote);
   });
+  return true;
 }
 
 // ── While the game runs ─────────────────────────────────────────────────────
@@ -290,9 +303,10 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
       watched.add(doc);
       doc.getMap(HOME_LISTS_MAP).observe((_event, { local }) => { if (!local) soon(); });
     }
-    const { modules, names } = await readInHome(doc, roomId);
+    const { modules, names, whole } = await readInHome(doc, roomId);
     const list = takeIn(pub, modules);
-    if (list) await leaveInHome(doc, roomId, list, deps.now(), names);
+    const written = list && (await leaveInHome(doc, roomId, list, deps.now(), names));
+    if (written && !whole) again = true; // the rest of them
   };
   const exchange = async (): Promise<void> => {
     if (!deps.hasOthers()) return;

@@ -9315,8 +9315,8 @@ function currentRoomDeedIsMine(): boolean {
  *  observers (the owner value lands async with the sync).
  *  🏘️ Where another computer of the player's says otherwise (myModules.ts), the
  *  copy of the room on this one may be from before: then it decides nothing,
- *  until the rest of it comes. `doneHere`: the player did it in this room. */
-function syncDeedsLedgerFromCurrentRoom(doneHere = false): void {
+ *  until the rest of it comes. */
+function syncDeedsLedgerFromCurrentRoom(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !yjsSync) return;
   keepHomeFresh(); // 🏠 the same observers bring a new name of the player's home
@@ -9327,9 +9327,9 @@ function syncDeedsLedgerFromCurrentRoom(doneHere = false): void {
   if (typeof ownerVal !== "string" || !ownerVal) return;
   const mine = currentRoomDeedIsMine();
   const listed = myModule(getIdentityPub(), roomId, Date.now());
-  const current = doneHere || copyIsCurrent(yjsSync.doc, listed);
+  const current = copyIsCurrent(yjsSync.doc, listed);
   if (!current && mine !== (listed?.is !== "gone")) return;
-  const by = current ? ownerWrite(yjsSync.doc, listed) : listed?.by;
+  const by = current ? ownerWrite(yjsSync.doc) : listed?.by;
   if (!mine) {
     // One that is off the list already goes by this write from now on: another
     // computer may have it as theirs from a change of owner in between.
@@ -9563,7 +9563,7 @@ async function executeCopresentSettle(nonce: string): Promise<void> {
         logToPhoneSystem(
           `🤝 Handed ${offer.asset.roomName || "the module"} to ${owner.name}.`,
         );
-        syncDeedsLedgerFromCurrentRoom(true);
+        syncDeedsLedgerFromCurrentRoom();
       }
       return;
     }
@@ -9581,7 +9581,7 @@ async function executeCopresentSettle(nonce: string): Promise<void> {
     let by: string | undefined;
     const result = await withBackgroundRoom(seed, (doc) => {
       const settled = settleDeedInDoc(doc, offer, owner);
-      by = ownerWrite(doc, myModule(getIdentityPub(), moduleId, Date.now()));
+      by = ownerWrite(doc);
       return settled;
     });
     if (!result) {
@@ -9770,7 +9770,7 @@ function renderVenturesApp(): void {
         } else if (executeDeedHandover(toId)) {
           deedHandoverArmed = "";
           deedDetailRoomId = "";
-          syncDeedsLedgerFromCurrentRoom(true); // drops the deed we just handed over
+          syncDeedsLedgerFromCurrentRoom(); // drops the deed we just handed over
         } else {
           deedHandoverArmed = "";
           const note = document.getElementById("deed-transfer-note");
@@ -9966,7 +9966,7 @@ function renderVenturesApp(): void {
                 : "🖋 The deed is yours — recorded at the module."
               : "🖋 Shares recorded in the register — the stake is yours.";
           offerAcceptAs = "";
-          syncDeedsLedgerFromCurrentRoom(true);
+          syncDeedsLedgerFromCurrentRoom();
           syncVentureLedgerFromCurrentRoom();
           logToPhoneSystem(offerRedeemNote);
         } else {

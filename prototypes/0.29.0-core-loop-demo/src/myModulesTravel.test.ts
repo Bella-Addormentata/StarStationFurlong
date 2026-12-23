@@ -43,6 +43,7 @@ const allSealed = async (): Promise<void> => {
 const { importRecoveryKey } = await import('./keypair');
 const { myModules, sayGone, sayOfModule } = await import('./myModules');
 const { HOME_LISTS_MAP, createModuleExchange, inParts, leaveInHome, readInHome, readOnDht, writeOnDht } = await import('./myModulesTravel');
+const { noteKind } = await import('./sealedNotes');
 type MyModule = import('./myModules').MyModule;
 
 const ME = 'my-key';
@@ -53,7 +54,7 @@ const key = (fill: number): string => Buffer.alloc(32, fill).toString('base64url
 const nodeId = (n: number): string => n.toString(16).padStart(64, 'a');
 const module = (n: number, over: Partial<MyModule> = {}): MyModule => ({
   roomId: `module-${n.toString(16).padStart(6, '0')}`, at: NOW - n, is: 'own', name: `Greenhouse number ${n}`,
-  key: Buffer.alloc(32, n).toString('base64'), nodes: [nodeId(1), nodeId(2)], by: '1.1y5vgf3.0', ...over,
+  key: Buffer.alloc(32, n).toString('base64'), nodes: [nodeId(1), nodeId(2)], by: '00001y5vgf3', ...over,
 });
 const many = (n: number): MyModule[] => Array.from({ length: n }, (_, i) => module(i));
 
@@ -295,7 +296,7 @@ describe('the list in the home', () => {
   const lists = (doc: Y.Doc) => doc.getMap<{ day: number; sealed: string }>(HOME_LISTS_MAP);
   const read = async (doc: Y.Doc, roomId = 'den'): Promise<unknown[]> => (await readInHome(doc, roomId)).modules;
   /** As a computer does that has read what is there. */
-  const leave = async (doc: Y.Doc, n: number, now = NOW): Promise<void> =>
+  const leave = async (doc: Y.Doc, n: number, now = NOW): Promise<boolean> =>
     leaveInHome(doc, 'den', many(n), now, (await readInHome(doc, 'den')).names);
 
   it('is there whole, and shows a visitor its day and its rough length', async () => {
@@ -365,6 +366,30 @@ describe('the list in the home', () => {
     for (const doc of docs) expect([lists(doc).size, await read(doc)]).toEqual([1, many(5)]);
   });
 
+  /** What is there under the player's name and opens for nobody. A guest can leave
+   *  that: the name is there to be seen. */
+  const leaveJunk = async (doc: Y.Doc, n: number): Promise<void> => {
+    const probe = new Y.Doc();
+    await leave(probe, 1);
+    const [name] = lists(probe).keys();
+    for (let i = 0; i < n; i++) lists(doc).set(`${name.slice(0, 16)}${i}`, { day: 99_999, sealed: i === 0 ? 'A'.repeat(1_000_004) : 'AAAA' });
+  };
+
+  it('is found in the end behind any number of things that only have the player\'s name, and those go', async () => {
+    const doc = new Y.Doc();
+    await leaveJunk(doc, 100);
+    await leaveInHome(doc, 'den', many(3), NOW, []); // the laptop's, which is off by now
+    let modules = many(1).slice(1);
+    let turns = 0;
+    for (let whole = false; !whole; turns++) {
+      const read = await readInHome(doc, 'den');
+      modules = [...modules, ...read.modules];
+      whole = read.whole;
+      expect(await leaveInHome(doc, 'den', modules, NOW, read.names)).toBe(true);
+    }
+    expect([turns, modules, lists(doc).size]).toEqual([7, many(3), 1]);
+  });
+
   it('makes room for itself among those of others, by the one renewed longest ago', async () => {
     const doc = new Y.Doc();
     for (let i = 0; i < 64; i++) lists(doc).set(`other-${i}`, { day: 100 + ((i * 7) % 64), sealed: 'x' });
@@ -401,6 +426,14 @@ describe('the list in the home', () => {
     expect(await read(doc)).toEqual([]);
     importRecoveryKey(key(1));
     expect([[...lists(doc).keys()], await read(doc)]).toEqual([names, many(3)]);
+  });
+
+  it('is not taken for junk where another player loads their backup while it is read', async () => {
+    const doc = new Y.Doc();
+    for (const n of [1, 2, 3]) await leaveInHome(doc, 'den', many(n), NOW, []);
+    const reading = readInHome(doc, 'den');
+    importRecoveryKey(key(2));
+    expect(await reading).toMatchObject({ modules: many(1), names: [[...lists(doc).keys()][0]] });
   });
 
   it('is not left where none of their computers would open it, for its length', async () => {
@@ -499,6 +532,31 @@ describe('computers of one player', () => {
     desktop.exchange.soon();
     expect(await desktop.play()).toEqual(['ship own']);
     expect(requests).toEqual([]);
+  });
+
+  it('go on until they have seen all that lies in the home, and no longer', async () => {
+    const home = new Y.Doc();
+    const lists = home.getMap<unknown>(HOME_LISTS_MAP);
+    const laptop = computer('laptop', { dht: false, home });
+    laptop.say('den');
+    await laptop.play();
+    const [[name, list]] = [...lists.entries()];
+    lists.clear();
+    // Lists of a newer game, which stay, and junk that a guest left before the laptop's.
+    const newer = noteKind('my-modules', 'ssf-my-modules:v1', 1_000_000);
+    const sealed = Buffer.from(await newer.seal('home:den', new TextEncoder().encode('{"v":2}'), 1024)).toString('base64');
+    for (let i = 0; i < 60; i++) lists.set(`${name.slice(0, 16)}${i}`, { day: 99_999, sealed: i < 3 ? sealed : 'AAAA' });
+    lists.set(name, list);
+    const desktop = computer('desktop', { dht: false, home });
+    desktop.say('ship');
+    expect([await desktop.play(), desktop.said()]).toEqual([['den own'], ['den own', 'ship own']]);
+    expect(lists.size).toBe(3 + 1);
+    // More of those than are read at a time, and nothing left to do about it.
+    for (let i = 0; i < 20; i++) lists.set(`${name.slice(0, 16)}n${i}`, { day: 99_999, sealed });
+    const before = desktop.calls.home;
+    desktop.say('attic');
+    await desktop.play();
+    expect(desktop.calls.home - before).toBeLessThanOrEqual(2);
   });
 
   it('come to one list when both wrote in the home at once, and then leave it alone', async () => {

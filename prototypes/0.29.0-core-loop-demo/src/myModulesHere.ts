@@ -9,7 +9,7 @@ import * as Y from 'yjs';
 import { deedsLedger, learnDeed, removeDeed, type DeedEntry } from './deeds';
 import { getIdentityPub, hasStoredIdentity } from './keypair';
 import { keepMint, keptMint, keptMints, type MintedModule } from './mintedModules';
-import { NODES_MAX, addModules, myModule, myModules, sayGone, type ModuleNews, type MyModule } from './myModules';
+import { NODES_MAX, addModules, myModule, myModules, ownerChange, sayGone, type ModuleNews, type MyModule } from './myModules';
 import type { RoomBootstrap } from './network/protocol';
 import { withPassRoutes } from './network/roomCap';
 import { homeSeed, type HomePass } from './playerBackup';
@@ -81,30 +81,39 @@ export function giveUp(roomId: string, now: number, by?: string): boolean {
 
 // ── Which knows better: the list, or the copy of a room on this computer ────
 
-/** The write that made the owner of the room `doc` who it is, for the list: how
- *  many there were with it, the number of its writer, and which of theirs it was.
- *  Yjs keeps the place of each one before, and every copy of the room comes to
- *  have them all: the copy with more of them has seen more. What the list says so
- *  far, `listed`, is known here too, so another write than the one it goes by
- *  counts for more, also in a copy that lacks some of those before it. */
-export function ownerWrite(doc: Y.Doc, listed: MyModule | null): string | undefined {
+/** A writer's number, of up to 53 bits (firstVisit.ts), in so many characters. */
+const WRITER = 11;
+/** Of more changes of owner than this in one room, the first are only counted. */
+const WRITERS_MAX = 32;
+
+/** The write that made the owner of the room `doc` who it is, by the name that the
+ *  list has for it: the numbers of the writers of all the ones it was made on top
+ *  of, the first one first, and its own. Every copy that has the write has those,
+ *  so each names it alike, and where copies come together the name that sorts last
+ *  is the one of the write that counts there. That is Yjs's own order: a write
+ *  counts over the one it was made on top of, and of two made apart from each other
+ *  the one by the higher number does, with all that was made on top of it. */
+export function ownerWrite(doc: Y.Doc): string | undefined {
   const last = (doc.getMap('roomInfo') as unknown as { _map?: Map<string, Y.Item> })._map?.get('owner');
-  if (!last) return undefined;
+  const writers: string[] = []; // the last one first
   let writes = 0;
-  for (let item: Y.Item | null = last; item; item = item.left) writes += item.length;
-  const write = `.${last.id.client.toString(36)}.${last.id.clock.toString(36)}`;
-  const known = parseInt(listed?.by ?? '', 36) || 0;
-  return `${Math.max(writes, listed?.by?.endsWith(write) ? known : known + 1).toString(36)}${write}`;
+  for (let id = last?.lastId ?? null; id; ) {
+    const { id: first, origin } = Y.getItem(doc.store, id); // it can be several in a row by one writer
+    writes += id.clock - first.clock + 1;
+    while (writers.length < Math.min(writes, WRITERS_MAX)) writers.push(first.client.toString(36).padStart(WRITER, '0'));
+    id = origin;
+  }
+  // This one sorts after every writer's number.
+  if (writes > WRITERS_MAX) writers.push(`z${(writes - WRITERS_MAX).toString(36).padStart(WRITER - 1, '0')}`);
+  return writers.reverse().join('') || undefined;
 }
 
-/** Does the copy `doc` of a room have what the list's word on it goes by? Another
- *  computer of the player's may have been there since this copy was made, and the
- *  computers that keep the room can all have been off then, like this one: that
- *  they agree says nothing. */
+/** Does the copy `doc` of a room know as much of whose it is as the list does?
+ *  Another computer of the player's may have been there since this copy was made,
+ *  and the computers that keep the room can all have been off then, like this one:
+ *  that they agree says nothing. */
 export function copyIsCurrent(doc: Y.Doc, listed: MyModule | null): boolean {
-  if (!listed?.by) return listed?.is !== 'gone'; // no copy says that it was taken apart
-  const [, writer, nth] = listed.by.split('.').map((n) => parseInt(n, 36));
-  return (Y.decodeStateVector(Y.encodeStateVector(doc)).get(writer) ?? 0) > nth;
+  return !listed || ownerChange(listed) <= (ownerWrite(doc) ?? '');
 }
 
 /** Is a room theirs by the list, where the copy `doc` of it is from before it

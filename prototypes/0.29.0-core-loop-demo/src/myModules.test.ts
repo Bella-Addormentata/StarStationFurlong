@@ -22,8 +22,10 @@ const DAY = 24 * 3_600_000;
 const NOW = 20_800 * DAY;
 const own = (roomId: string, at: number, over: Partial<MyModule> = {}): MyModule => ({ roomId, at, is: 'own', name: roomId.toUpperCase(), ...over });
 const gone = (roomId: string, at: number, by?: string): MyModule => ({ roomId, at, is: 'gone', name: '', ...(by ? { by } : {}) });
+/** A write of a room's owner as the list names it (myModulesHere.ts ownerWrite). */
+const write = (...writers: string[]): string => writers.map((writer) => writer.padStart(11, '0')).join('');
 /** The owner of a room: them, then Kim, then them again. */
-const [mine, kims, back] = ['1.a.0', '2.b.0', '3.a.1'];
+const [mine, kims, back] = [write('a'), write('a', 'b'), write('a', 'b', 'a')];
 const names = (now = NOW): string[] => myModules(ME, now).map((m) => `${m.roomId} ${m.is} ${m.at - NOW}`);
 
 beforeEach(() => stored.clear());
@@ -105,7 +107,7 @@ describe('two computers', () => {
     return list;
   };
 
-  it('go by the one that has seen more of whose it is, and no clock has a say in that', () => {
+  it('go by the later change of whose it is, and no clock has a say in that', () => {
     const [den, late] = [own('den', NOW, { by: back, key: 'k', nodes: ['a'] }), NOW + 60_000];
     // Given back to them where the one computer was, while the other has only
     // heard that it went to Kim. It says so later, or its clock is fast.
@@ -115,22 +117,20 @@ describe('two computers', () => {
     const went = gone('den', NOW, kims);
     expect(agreed(went, own('den', late, { by: mine, name: 'Lair' }))).toEqual([went]);
     expect(agreed(went, own('den', late))).toEqual([went]);
-    // The tenth change of owner is after the ninth, and the 36th after the 35th.
-    for (const [nth, next] of [['9', 'a'], ['z', '10']]) {
-      expect(agreed(gone('den', NOW, `${next}.a.0`), own('den', late, { by: `${nth}.b.0` }))).toEqual([gone('den', NOW, `${next}.a.0`)]);
-    }
+    // Of two changes that did not hear of each other the room keeps the one by the
+    // higher writer, whatever came on top of either.
+    const [lost, stays] = [write('a', 'b', 'a', 'd'), write('a', 'c')];
+    expect(agreed(gone('den', NOW, stays), own('den', late, { by: lost }))).toEqual([gone('den', NOW, stays)]);
+    expect(agreed(own('den', NOW, { by: stays }), gone('den', late, lost))).toEqual([own('den', NOW, { by: stays })]);
     // One that was taken apart is gone for good.
     expect(agreed(den, gone('den', NOW - DAY))).toEqual([gone('den', NOW - DAY)]);
   });
 
-  it('that have seen the same of it go by the later word, but for one that could not tell yet whether it is theirs', () => {
+  it('that go by the same change count by the later word, but for one that could not tell yet whether it is theirs', () => {
     const den = own('den', NOW, { by: mine });
     expect(agreed(den, { ...den, at: NOW + 5, name: 'Lair' })).toEqual([{ ...den, at: NOW + 5, name: 'Lair' }]);
     expect(agreed(den, gone('den', NOW + 5, mine))).toEqual([den]);
     expect(sayGone(ME, 'den', NOW + 5, mine)).toBe(false);
-    // Two changes of owner that did not hear of each other: it is theirs until
-    // somebody has been in the room and knows.
-    for (const by of ['2.a.5', '2.c.0']) expect(agreed(own('den', NOW, { by }), gone('den', NOW + 5, kims))).toEqual([own('den', NOW, { by })]);
     // Somebody was in it already.
     const built = own('shed', NOW);
     expect(agreed(built, { ...built, at: NOW + 5, is: 'building' })).toEqual([built]);
@@ -150,12 +150,13 @@ describe('two computers', () => {
   it('tell news of whose a module is from other news of it', () => {
     addModules(ME, [own('den', NOW, { by: mine })], NOW);
     const news = (said: MyModule): boolean[] => hearOfModules(ME, [said], NOW).map(changedHands);
+    const next = write('a', 'b', 'a', 'c');
     expect(news(own('shed', NOW))).toEqual([true]);
     expect(news(own('den', NOW + 1, { by: mine, name: 'Lair', nodes: ['a'] }))).toEqual([false]);
     expect(news(gone('den', NOW + 2, kims))).toEqual([true]);
     expect(news(own('den', NOW + 3, { by: back, name: 'Lair', nodes: ['a'] }))).toEqual([true]);
-    expect(news(own('den', NOW + 4, { by: '4.a.2', name: 'Lair', nodes: ['a'] }))).toEqual([true]);
-    expect(news(own('den', NOW + 5, { by: '4.a.2', name: 'Attic' }))).toEqual([false]);
+    expect(news(own('den', NOW + 4, { by: next, name: 'Lair', nodes: ['a'] }))).toEqual([true]);
+    expect(news(own('den', NOW + 5, { by: next, name: 'Attic' }))).toEqual([false]);
   });
 
   it('do not bring back what was given away, until it is said to be theirs again', () => {
@@ -175,11 +176,12 @@ describe('two computers', () => {
     sayGone(ME, 'den', NOW, kims);
     // It came back to them on the other computer, which this one has not heard of,
     // and went to Max from there: this one is in the room and sees that.
-    expect(sayGone(ME, 'den', NOW + 5, '4.b.1')).toBe(true);
+    const maxs = write('a', 'b', 'a', 'b');
+    expect(sayGone(ME, 'den', NOW + 5, maxs)).toBe(true);
     expect(hearOfModules(ME, [own('den', NOW + 9, { by: back })], NOW)).toEqual([]);
-    expect(myModules(ME, NOW)).toEqual([gone('den', NOW + 5, '4.b.1')]);
+    expect(myModules(ME, NOW)).toEqual([gone('den', NOW + 5, maxs)]);
     // Neither the same again nor less, and one that was taken apart is gone for good.
-    expect(['4.b.1', kims, undefined, undefined, '5.a.2'].map((by) => sayGone(ME, 'den', NOW + 6, by))).toEqual([false, false, true, false, false]);
+    expect([maxs, kims, undefined, undefined, `${maxs}${mine}`].map((by) => sayGone(ME, 'den', NOW + 6, by))).toEqual([false, false, true, false, false]);
     expect(myModules(ME, NOW)).toEqual([gone('den', NOW + 6)]);
   });
 
@@ -213,7 +215,7 @@ describe('two computers', () => {
     const random = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
     for (let round = 0; round < 200; round++) {
       const word = (): MyModule => {
-        const [roomId, at, by] = [`m${random(4)}`, NOW + random(4), [mine, kims, '2.c.0', undefined][random(4)]];
+        const [roomId, at, by] = [`m${random(4)}`, NOW + random(4), [mine, kims, write('a', 'c'), undefined][random(4)]];
         const is = (['own', 'own', 'building', 'gone'] as const)[random(4)];
         return is === 'gone' ? gone(roomId, at, by) : readModule(own(roomId, at, { is, name: `n${random(3)}`, by }))!;
       };

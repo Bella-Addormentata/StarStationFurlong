@@ -228,7 +228,7 @@ describe('the copy of a room, and what another computer said of it since', () =>
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
     return copy;
   };
-  const said = (doc: Y.Doc, is: MyModule['is'], listed: MyModule | null = null) => own('den', { is, by: ownerWrite(doc, listed) });
+  const said = (doc: Y.Doc, is: MyModule['is']) => own('den', { is, by: ownerWrite(doc) });
 
   it('does not count until it has the hand-over that word goes by', () => {
     const desktop = new Y.Doc();
@@ -276,13 +276,12 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect(copyIsCurrent(laptop, said(desktop, 'own'))).toBe(false);
     Y.applyUpdate(laptop, Y.encodeStateAsUpdate(desktop));
     expect(copyIsCurrent(laptop, said(desktop, 'own'))).toBe(true);
-    // The same write as the list goes by, now that more was seen.
-    expect(ownerWrite(laptop, said(desktop, 'own'))).toBe(`2${ownerWrite(desktop, null)?.slice(1)}`);
+    expect(ownerWrite(laptop)).toBe(ownerWrite(desktop)); // which has not heard of the other visit
     Y.applyUpdate(desktop, Y.encodeStateAsUpdate(laptop));
-    expect(ownerWrite(laptop, null)).toBe(ownerWrite(desktop, null));
+    expect(ownerWrite(laptop)).toBe(ownerWrite(desktop));
   });
 
-  it('counts the changes of owner alike, whichever way a copy got them', () => {
+  it('names a change of owner alike, whichever way it got there', () => {
     const room = new Y.Doc();
     const [atOnce, step, late] = [copyOf(room), copyOf(room), copyOf(room)];
     const guests = [room, copyOf(room)];
@@ -300,8 +299,50 @@ describe('the copy of a room, and what another computer said of it since', () =>
     Y.applyUpdate(atOnce, Y.encodeStateAsUpdate(room));
     Y.applyUpdate(late, Y.mergeUpdates([...updates].reverse()));
     const copies = [...guests, atOnce, step, late, copyOf(copyOf(late))];
-    expect(new Set(copies.map((copy) => ownerWrite(copy, null)))).toEqual(new Set([ownerWrite(room, null)]));
-    expect(ownerWrite(room, null)).toMatch(/^6\.[0-9a-z]+\.[0-9a-z]+$/);
+    const [one, other] = guests.map((doc) => doc.clientID.toString(36).padStart(11, '0'));
+    expect(new Set(copies.map(ownerWrite))).toEqual(new Set([[one, one, one, other, one, one].join('')]));
+  });
+
+  it('goes by the order that the room itself has, whoever heard of what', () => {
+    let seed = 7;
+    const random = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const any = <T>(of: readonly T[]): T => of[Math.floor(random() * of.length)];
+    const together = (copies: readonly Y.Doc[]): Y.Doc => {
+      const room = new Y.Doc();
+      for (const copy of copies) Y.applyUpdate(room, Y.encodeStateAsUpdate(copy));
+      return room;
+    };
+    let apart = 0;
+    for (let round = 0; round < 80; round++) {
+      const copies = Array.from({ length: 4 }, () => new Y.Doc());
+      for (const doc of copies) doc.clientID = Math.floor(random() * 2 ** (random() < 0.3 ? 53 : 32)); // one like a first visit's too
+      for (let step = 0; step < 20; step++) {
+        const [one, another] = [any(copies), any(copies)];
+        if (random() < 0.4) setOwner(one, `${step}`);
+        else Y.applyUpdate(one, Y.encodeStateAsUpdate(another));
+      }
+      // Whichever copies meet, the later name is that of the owner who stays.
+      for (const some of [copies.slice(0, 2), copies.slice(1, 4), copies]) {
+        const [stays, ...others] = [...some].sort((a, b) => ((ownerWrite(a) ?? '') < (ownerWrite(b) ?? '') ? 1 : -1));
+        const room = together(some);
+        expect([ownerWrite(room), room.getMap('roomInfo').get('owner')]).toEqual([ownerWrite(stays), stays.getMap('roomInfo').get('owner')]);
+        apart += others.filter((copy) => ownerWrite(copy) && !ownerWrite(stays)!.startsWith(ownerWrite(copy)!)).length;
+      }
+    }
+    expect(apart).toBeGreaterThan(50);
+  });
+
+  it('keeps to that order in a room whose owner somebody changes without end', () => {
+    const room = new Y.Doc();
+    let before = '';
+    for (let i = 0; i < 200; i++) {
+      room.clientID = 1 + ((i * 7) % 5);
+      setOwner(room, `${i}`);
+      const name = ownerWrite(room)!;
+      expect(name > before && name.length <= 33 * 11, `${i}`).toBe(true);
+      before = name;
+    }
+    expect(ownerWrite(copyOf(room))).toBe(before);
   });
 
   it('has the last word where a module came back on a computer that never had it', () => {
@@ -312,7 +353,7 @@ describe('the copy of a room, and what another computer said of it since', () =>
     const went = { ...said(room, 'gone'), at: NOW + 3_600_000 };
     setOwner(room, 'me');
     at = 'laptop';
-    expect(sayOfModule(getIdentityPub(), said(copyOf(room), 'own', null), NOW)).toBe(true);
+    expect(sayOfModule(getIdentityPub(), said(copyOf(room), 'own'), NOW)).toBe(true);
     const back = myModules(getIdentityPub(), NOW);
     expect(hearOfModules(getIdentityPub(), [went], NOW)).toEqual([]);
     at = 'desktop';
@@ -321,34 +362,59 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect(myModules(getIdentityPub(), NOW)).toEqual(back);
   });
 
-  it('counts for more than the list says once the player did something there, also in one from before', () => {
+  it('has the hand-over that was made in it count as the room will have it, also where it is from before', () => {
+    for (const [here, there] of [[5, 9], [9, 5]]) {
+      computers.clear();
+      importRecoveryKey(key(1));
+      const laptop = new Y.Doc();
+      setOwner(laptop, 'me');
+      const desktop = copyOf(laptop);
+      [laptop.clientID, desktop.clientID] = [here, there];
+      for (const who of ['kim', 'me']) setOwner(desktop, who); // there and back
+      const listed = said(desktop, 'own');
+      hearOfModules(getIdentityPub(), [listed], NOW);
+      setOwner(laptop, 'max');
+      const stays = here > there;
+      expect([copyIsCurrent(laptop, listed), giveUp('den', NOW, ownerWrite(laptop))]).toEqual([stays, stays]);
+      Y.applyUpdate(laptop, Y.encodeStateAsUpdate(desktop));
+      const word = myModule(getIdentityPub(), 'den', NOW);
+      expect([laptop.getMap('roomInfo').get('owner'), word]).toMatchObject(stays ? ['max', { is: 'gone', by: ownerWrite(laptop) }] : ['me', { is: 'own', by: ownerWrite(laptop) }]);
+    }
+  });
+
+  it('is enough for a computer that knows nothing else of the module to hand it over', () => {
     const laptop = new Y.Doc();
     setOwner(laptop, 'me');
     const desktop = copyOf(laptop);
-    for (const who of ['kim', 'me']) setOwner(desktop, who); // there and back
-    const listed = said(desktop, 'own');
-    hearOfModules(getIdentityPub(), [listed], NOW);
-    setOwner(laptop, 'max'); // the third change of owner here, and the second on this copy
-    const by = ownerWrite(laptop, listed);
-    expect([listed.by?.[0], by?.[0], ownerWrite(laptop, null)?.[0]]).toEqual(['3', '4', '2']);
-    expect(giveUp('den', NOW, by)).toBe(true);
-    const gone = myModule(getIdentityPub(), 'den', NOW);
-    // The two copies meet, and each owner may be the one that stays: that is the
-    // word then, and it is said once.
-    Y.applyUpdate(laptop, Y.encodeStateAsUpdate(desktop));
-    expect(copyIsCurrent(laptop, gone)).toBe(true);
-    const stays = ownerWrite(laptop, gone);
-    expect(stays).toBe(laptop.getMap('roomInfo').get('owner') === 'max' ? by : `5${ownerWrite(desktop, null)?.slice(1)}`);
-    expect(ownerWrite(laptop, own('den', { by: stays }))).toBe(stays);
+    [laptop.clientID, desktop.clientID] = [5, 9];
+    setOwner(laptop, 'max');
+    for (const who of ['kim', 'me']) setOwner(desktop, who);
+    // Two changes of owner that did not hear of each other came together, and it is
+    // theirs. The desktop knew one of them, then both, and says so on the list.
+    at = 'desktop';
+    for (const room of [copyOf(desktop), laptop]) {
+      Y.applyUpdate(room, Y.encodeStateAsUpdate(desktop));
+      sayOfModule(getIdentityPub(), said(room, 'own'), NOW);
+    }
+    const tablet = copyOf(laptop);
+    setOwner(tablet, 'kim');
+    at = 'tablet';
+    importRecoveryKey(key(1));
+    expect(giveUp('den', NOW, ownerWrite(tablet))).toBe(true);
+    expect(over('desktop', 'tablet')).toEqual([]);
+    expect(over('tablet', 'desktop')).toEqual([]);
+    for (const computer of ['desktop', 'tablet']) {
+      at = computer;
+      expect(myModule(getIdentityPub(), 'den', NOW)).toMatchObject({ is: 'gone', by: ownerWrite(tablet) });
+    }
   });
 
   it('counts where nobody looked in the room, but for one that was taken apart', () => {
     const doc = new Y.Doc();
-    expect(ownerWrite(doc, null)).toBeUndefined();
+    expect(ownerWrite(doc)).toBeUndefined();
     setOwner(doc, 'me');
     expect(copyIsCurrent(doc, null)).toBe(true);
     expect((['own', 'building', 'gone'] as const).map((is) => copyIsCurrent(doc, own('den', { is })))).toEqual([true, true, false]);
-    expect(copyIsCurrent(doc, own('den', { is: 'gone', by: 'nonsense' }))).toBe(false);
   });
 
   it('stays from before, whatever else this computer says of the module', () => {
@@ -361,24 +427,26 @@ describe('the copy of a room, and what another computer said of it since', () =>
     hearOfModules(getIdentityPub(), [said(desktop, 'own')], NOW);
     expect(sayOfModule(getIdentityPub(), own('den', { nodes: [nodeId(2), nodeId(1)] }), NOW + 5)).toBe(true);
     const listed = myModule(getIdentityPub(), 'den', NOW);
-    expect(listed).toMatchObject({ nodes: [nodeId(2), nodeId(1)], by: ownerWrite(desktop, null) });
+    expect(listed).toMatchObject({ nodes: [nodeId(2), nodeId(1)], by: ownerWrite(desktop) });
     expect([copyIsCurrent(laptop, listed), theirsByList(laptop, listed)]).toEqual([false, true]);
   });
 
+  const [mine, kims] = ['0000000000a', '0000000000a0000000000b'];
+
   it('leaves the deed where the list has it as theirs by the same write: that copy can\'t tell whose key the owner has', () => {
     upsertDeed(deedOf('den'));
-    hearOfModules(getIdentityPub(), [own('den', { by: '2.a1.2' })], NOW);
-    expect([giveUp('den', NOW + 5, '2.a1.2'), myDeeds().map((d) => d.roomId)]).toEqual([false, ['den']]);
-    expect([giveUp('den', NOW + 5, '3.b1.0'), myDeeds()]).toEqual([true, []]);
+    hearOfModules(getIdentityPub(), [own('den', { by: mine })], NOW);
+    expect([giveUp('den', NOW + 5, mine), myDeeds().map((d) => d.roomId)]).toEqual([false, ['den']]);
+    expect([giveUp('den', NOW + 5, kims), myDeeds()]).toEqual([true, []]);
     // One that came back on file by itself goes again, with no news in that.
     upsertDeed(deedOf('den'));
-    expect([giveUp('den', NOW + 9, '3.b1.0'), myDeeds()]).toEqual([false, []]);
+    expect([giveUp('den', NOW + 9, kims), myDeeds()]).toEqual([false, []]);
   });
 
   it('is told by an entry on either way out of the player\'s hands', () => {
     upsertDeed(deedOf('den'));
-    giveUp('den', NOW, '2.a1.2');
-    expect(myModule(getIdentityPub(), 'den', NOW)).toEqual({ roomId: 'den', at: NOW, is: 'gone', name: '', by: '2.a1.2' });
+    giveUp('den', NOW, mine);
+    expect(myModule(getIdentityPub(), 'den', NOW)).toEqual({ roomId: 'den', at: NOW, is: 'gone', name: '', by: mine });
     giveUp('shed', NOW);
     expect(myModule(getIdentityPub(), 'shed', NOW)).toEqual({ roomId: 'shed', at: NOW, is: 'gone', name: '' });
   });
@@ -424,26 +492,21 @@ describe('the modules in the game (main.ts)', () => {
 
   it('lets a copy of the room that may be from before another computer\'s word decide nothing', () => {
     const sync = bodyOf('function syncDeedsLedgerFromCurrentRoom(');
-    expect(sync).toContain('(doneHere = false)');
-    expect(sync).toContain('const current = doneHere || copyIsCurrent(yjsSync.doc, listed);');
+    expect(sync).toContain('const current = copyIsCurrent(yjsSync.doc, listed);');
     const waits = sync.indexOf('if (!current && mine !== (listed?.is !== "gone")) return;');
     expect(waits).toBeGreaterThan(0);
     // Its own word names the write it goes by, and an older copy the one the list has.
-    expect(sync).toContain('const by = current ? ownerWrite(yjsSync.doc, listed) : listed?.by;');
+    expect(sync).toContain('const by = current ? ownerWrite(yjsSync.doc) : listed?.by;');
     // One that is off the list already is asked too: it may have changed hands since.
     expect(sync).toContain('if (listed || myDeeds().some((d) => d.roomId === roomId)) giveUpModule(roomId, by);');
     expect(sync).toContain('giveUpModule(roomId, by);');
     expect(sync).toContain('listModule({ ...moduleOf(deed), ...way, by });');
     // A hand-over from afar.
-    expect(main).toMatch(/by = ownerWrite\(doc, myModule\(getIdentityPub\(\), moduleId, Date\.now\(\)\)\);[^]{0,900}giveUpModule\(moduleId, by\);/);
+    expect(main).toMatch(/by = ownerWrite\(doc\);[^]{0,900}giveUpModule\(moduleId, by\);/);
     // The room the player is in is asked at once when word of it comes.
     expect(main).toContain('if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();');
     expect(sync.indexOf('giveUpModule(')).toBeGreaterThan(waits);
     expect(sync.indexOf('upsertDeed(')).toBeGreaterThan(waits);
-    // What the player did in the room just now is no copy from before.
-    expect(main.match(/syncDeedsLedgerFromCurrentRoom\(true\)/g)).toHaveLength(3);
-    // No observer hands its event over as `doneHere`.
-    expect(main).not.toMatch(/\(syncDeedsLedgerFromCurrentRoom\)|, syncDeedsLedgerFromCurrentRoom[,)]/);
   });
 
   it('is asked first once the passes are there: one that is theirs goes into MY ROOMS by it', () => {

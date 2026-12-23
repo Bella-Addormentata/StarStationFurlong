@@ -10,12 +10,12 @@
  * one computer to the next is in myModulesTravel.ts.
  *
  * Of two entries on one module, whichever computers they are from, the one that
- * has seen more changes of the room's owner counts, and of two that have seen the
- * same, the later one. So no clock has a say in whose a module is, a new name from
- * a computer that has not heard of a hand-over does not undo it, and copies that
- * each missed what another one heard come out the same again, in any order. A
- * module that is no longer theirs stays on the list as gone, or an older copy
- * would bring it back.
+ * goes by the later change of the room's owner counts, in the order that the room
+ * itself has them (myModulesHere.ts ownerWrite), and of two that go by the same
+ * one the later entry. So no clock has a say in whose a module is, a new name from
+ * a computer that has not heard of a hand-over does not undo it, and the list says
+ * what the room does once all its copies have come together. A module that is no
+ * longer theirs stays on the list as gone, or an older copy would bring it back.
  *
  * What an entry from a newer game says beside this is kept in it as it is: the
  * signed deed of a module, or the NFT that stands for it, can be added without
@@ -36,9 +36,9 @@ export interface MyModule {
   /** The way in: the room's key, and the ids of the computers that keep it. */
   key?: string;
   nodes?: string[];
-  /** Which write of the room's owner this goes by, and how many there were until
-   *  then (myModulesHere.ts ownerWrite). Absent where nobody looked in the room
-   *  for it: the module was taken apart, or known here before there was a list. */
+  /** The write of the room's owner that this goes by (myModulesHere.ts
+   *  ownerWrite). Absent where nobody looked in the room for it: the module was
+   *  taken apart, or known here before there was a list. */
   by?: string;
   /** The venture it is assigned to (deeds.ts). */
   venture?: { id: string; name: string; office?: boolean };
@@ -72,19 +72,20 @@ export function readModule(raw: unknown): MyModule | null {
   };
 }
 
-/** How many changes of the room's owner an entry has seen. One that was taken
- *  apart is gone for good, and what nobody looked up in the room counts least. */
-const changesSeen = ({ is, by }: MyModule): number => (by ? parseInt(by, 36) || 0 : is === 'gone' ? Infinity : 0);
+/** The change of the room's owner that an entry goes by, as a word that sorts
+ *  after those of all the ones before. A module that was taken apart is gone for
+ *  good, and what nobody looked up in the room counts least. */
+export const ownerChange = ({ is, by }: MyModule): string => by ?? (is === 'gone' ? '~' : '');
 
 /** All that it says, whenever that was. */
 const saying = ({ at: _at, ...said }: MyModule): string => JSON.stringify(said);
 
 /** Which of two entries on one module counts; `a` where they are the same. Where
- *  both have seen as many changes, `own` counts over `gone`, for a copy of the room
- *  can lack the key of the owner it names, and both over `building`: somebody was
- *  in the module by then. */
+ *  both go by the same change, `own` counts over `gone`, for a copy of the room can
+ *  lack the key of the owner it names, and both over `building`: somebody was in
+ *  the module by then. */
 function better(a: MyModule, b: MyModule): MyModule {
-  const [ofA, ofB] = [a, b].map((m) => [changesSeen(m), m.is, m.at, saying(m)]);
+  const [ofA, ofB] = [a, b].map((m) => [ownerChange(m), m.is, m.at, saying(m)]);
   const i = ofA.findIndex((of, nth) => of !== ofB[nth]);
   return i < 0 || ofA[i] > ofB[i] ? a : b;
 }
