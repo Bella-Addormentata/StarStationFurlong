@@ -41,7 +41,7 @@ function part(name: string, ...meshes: THREE.Mesh[]): THREE.Group {
   return group;
 }
 
-/** The colour of each lump that `ore` comes to: of either kind as many as there
+/** The colour of each lump that `ore` comes to: of every kind as many as there
  *  is of it, mixed. */
 export function heap(ore: OreCount): number[] {
   const total = oreTotal(ore);

@@ -10,7 +10,7 @@
  * Pure: no DOM, no docs.
  */
 
-export type OreKind = 'iron' | 'silica';
+export type OreKind = 'iron' | 'silica' | 'copper';
 
 /** A count of each ore. */
 export type OreCount = Record<OreKind, number>;
@@ -26,6 +26,7 @@ export interface OreInfo {
 export const ORES: readonly OreInfo[] = [
   { kind: 'iron', name: 'iron ore', color: 0xff7a2e, css: '#ff9a52' },
   { kind: 'silica', name: 'silica', color: 0x9fe8ff, css: '#aeeaff' },
+  { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6' },
 ];
 
 export function oreInfo(kind: OreKind): OreInfo {
@@ -33,7 +34,12 @@ export function oreInfo(kind: OreKind): OreInfo {
 }
 
 export function noOre(): OreCount {
-  return { iron: 0, silica: 0 };
+  return { iron: 0, silica: 0, copper: 0 };
+}
+
+/** A count of just these. */
+export function oreOf(some: Partial<OreCount>): OreCount {
+  return { ...noOre(), ...some };
 }
 
 /** One count out of whatever `of` says for each kind. */
@@ -70,9 +76,10 @@ export function oreTotal(ore: OreCount): number {
   return Object.values(ore).reduce((sum, n) => sum + n, 0);
 }
 
-/** "12 iron ore and 3 silica"; '' for none at all. */
+/** "12 iron ore, 5 silica and 3 copper ore"; '' for none at all. */
 export function oreList(ore: OreCount): string {
-  return ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`).join(' and ');
+  const parts = ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`);
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
 /** Most of one ore a count may say. */

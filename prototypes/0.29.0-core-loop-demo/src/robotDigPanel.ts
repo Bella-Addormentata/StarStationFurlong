@@ -72,7 +72,7 @@ export function digConsoleHtml(c: DigConsole): string {
     : room > 0 ? line(`🎒 Your pack holds ${packed} of ${PACK_LIMIT}.`, GOLD)
       : line('🎒 Your pack is full. Make something of its ore at a workshop first.', WAITS);
   const goesAfter = c.mines
-    ? row(line('Digs', GOLD) + `<span style="display:flex; gap:6px;">${
+    ? row(line('Digs', GOLD) + `<span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;">${
       button('data-dig-ore=""', 'ANY ORE', !c.ore, c.owner)}${
       ORES.map(({ kind, name }) => button(`data-dig-ore="${kind}"`, name.toUpperCase(), c.ore === kind, c.owner)).join('')}</span>`)
     : '';

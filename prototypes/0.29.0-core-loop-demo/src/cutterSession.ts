@@ -90,7 +90,7 @@ const STYLE = `
 #cutter-ui.on { cursor:crosshair; }
 #cutter-ui .dark { position:absolute; inset:0; background:#000; opacity:0; pointer-events:none; transition:opacity .45s ease-out; }
 #cutter-ui .strip { position:absolute; top:14px; left:50%; transform:translateX(-50%); display:none; align-items:center; gap:10px;
-  max-width:calc(100vw - 24px); box-sizing:border-box; padding:6px 8px; border-radius:12px;
+  width:max-content; max-width:calc(100vw - 24px); box-sizing:border-box; padding:6px 8px; border-radius:12px;
   background:rgba(6,9,14,.72); border:1px solid rgba(255,180,84,.28); }
 #cutter-ui.out .strip, #cutter-ui.out .foot { display:flex; }
 #cutter-ui .name { min-width:min(250px,42vw); text-align:center; font-size:12px; letter-spacing:1px; }
@@ -98,7 +98,7 @@ const STYLE = `
 #cutter-ui button { font:700 12px 'SF Mono','Monaco','Consolas',monospace; letter-spacing:1px; color:${INK.bright}; cursor:pointer;
   background:rgba(255,180,84,.12); border:1px solid rgba(255,180,84,.45); border-radius:8px; padding:9px 12px; }
 #cutter-ui button:hover, #cutter-ui button:focus-visible { background:rgba(255,180,84,.3); outline:none; }
-#cutter-ui .say { position:absolute; top:84px; left:50%; transform:translateX(-50%); max-width:min(560px,calc(100vw - 32px)); text-align:center;
+#cutter-ui .say { position:absolute; top:84px; left:50%; transform:translateX(-50%); width:max-content; max-width:min(560px,calc(100vw - 32px)); text-align:center;
   font-size:13px; line-height:1.45; color:${INK.bright}; text-shadow:0 1px 6px #000,0 0 2px #000; }
 /* Bottom left: the SpacePhone has the right. */
 #cutter-ui .foot { position:absolute; bottom:20px; left:20px; display:none; flex-direction:column; gap:10px;
@@ -175,7 +175,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     if (!view) return;
     const { rock } = view.rock;
     const left = leftIn(rock, dug());
-    const text = `${rock.name.toUpperCase()}|${oreList(left) ? `${oreList(left)} left` : 'dug out'} · rock ${view.rockIndex + 1} of ${view.field.models.length}`;
+    const text = `${rock.name.toUpperCase()} · ${view.rockIndex + 1} OF ${view.field.models.length}|${oreList(left) ? `${oreList(left)} left` : 'dug out'}`;
     if (parts.name.dataset.is === text) return;
     parts.name.dataset.is = text;
     const [name, rest] = text.split('|');

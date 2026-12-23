@@ -11,7 +11,7 @@
  */
 
 import * as THREE from 'three';
-import { oreInfo } from './ore';
+import { ORES, noOre, oreInfo } from './ore';
 import type { OreKind } from './ore';
 import { CRYSTALS, STRETCH_POINTS, courseAt, crystalsOf, dot, surfaceAt, tumbleAt } from './ringRocks';
 import type { OreSeam, RingRock, V3 } from './ringRocks';
@@ -29,10 +29,23 @@ const STAIN_M = 0.8;
 const ROUGH_M = 0.12;
 const ASKEW = 0.34;
 
-/** A rock's body: brown where iron is, blue-grey where silica is. */
-const BODY: Record<OreKind, THREE.Color> = { iron: new THREE.Color(0x7d6455), silica: new THREE.Color(0x6f7c8c) };
-/** A cold crystal: rusty iron ore, clear silica. */
-const COLD: Record<OreKind, THREE.Color> = { iron: new THREE.Color(0xa8481c), silica: new THREE.Color(0x8fd4f0) };
+/** How each ore looks: the rock that is mostly of it, its crystals while they
+ *  are cold, and what those are like. */
+interface OreLook {
+  rock: THREE.Color;
+  cold: THREE.Color;
+  glow: number;
+  roughness: number;
+  metalness: number;
+}
+const LOOKS: Record<OreKind, OreLook> = {
+  // Brown rock with rusty chunks in it.
+  iron: { rock: new THREE.Color(0x7d6455), cold: new THREE.Color(0xa8481c), glow: 0.3, roughness: 0.45, metalness: 0.35 },
+  // Blue-grey, with clear spikes.
+  silica: { rock: new THREE.Color(0x6f7c8c), cold: new THREE.Color(0x8fd4f0), glow: 0.38, roughness: 0.18, metalness: 0.05 },
+  // Mossy, with green cubes.
+  copper: { rock: new THREE.Color(0x5c7564), cold: new THREE.Color(0x1f9a64), glow: 0.34, roughness: 0.3, metalness: 0.3 },
+};
 const CHARRED = new THREE.Color(0x120d0b);
 /** A crystal's colour as it heats: its own, then orange, yellow and white. */
 const HOT: readonly THREE.Color[] = [new THREE.Color(3.2, 0.85, 0.15), new THREE.Color(4.2, 2.4, 0.6), new THREE.Color(5, 4.6, 3.8)];
@@ -64,15 +77,16 @@ function nearestSeam(rock: RingRock, dir: V3): { cos: number; ore: OreKind } {
 
 /** What a rock is mostly made of. */
 export function mainOre(rock: Pick<RingRock, 'seams'>): OreKind {
-  const units = (ore: OreKind): number => rock.seams.reduce((n, s) => n + (s.ore === ore ? s.units : 0), 0);
-  return units('iron') >= units('silica') ? 'iron' : 'silica';
+  const units = noOre();
+  for (const s of rock.seams) units[s.ore] += s.units;
+  return ORES.map(({ kind }) => kind).reduce((most, kind) => (units[kind] > units[most] ? kind : most));
 }
 
 function buildBody(rock: RingRock): THREE.Mesh {
   const geometry = new THREE.IcosahedronGeometry(1, DETAIL);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
   const color = new Float32Array(pos.count * 3);
-  const base = BODY[mainOre(rock)];
+  const base = LOOKS[mainOre(rock)].rock;
   const stainAt = Math.cos(STAIN_M / rock.radius);
   // Every corner is shared by several facets: worked out once.
   const corners = new Map<string, { at: THREE.Vector3; tint: THREE.Color }>();
@@ -172,9 +186,11 @@ function buildStrip(rock: RingRock, seam: OreSeam): { mesh: THREE.Mesh; paint(go
 /** Three stones to a crystal: a large one and two beside it. */
 const STONES = 3;
 
-/** How a crystal's stones are shaped: chunks of iron ore, spikes of silica. */
+/** How a crystal's stones are shaped: chunks of iron ore, cubes of copper ore,
+ *  spikes of silica. */
 function stoneGeometry(ore: OreKind): THREE.BufferGeometry {
   if (ore === 'iron') return new THREE.DodecahedronGeometry(0.5, 0);
+  if (ore === 'copper') return new THREE.BoxGeometry(0.78, 0.78, 0.78);
   const spike = new THREE.CylinderGeometry(0.3, 0.42, 0.8, 6, 1);
   const tip = new THREE.ConeGeometry(0.3, 0.45, 6, 1);
   tip.translate(0, 0.62, 0);
@@ -196,9 +212,9 @@ function stoneMatrix(rock: RingRock, seam: OreSeam, at: V3, crystal: number, sto
   const aside = stone === 0 ? s(2) * 0.09 : 0.14 + s(2) * 0.2;
   const dir = up.clone().addScaledVector(side, aside / rock.radius).normalize();
   const size = stone === 0 ? 0.2 + 0.2 * s(3) * s(7) : 0.08 + 0.13 * s(3);
-  const scale = seam.ore === 'iron'
-    ? new THREE.Vector3(size, size * (0.75 + 0.4 * s(4)), size)
-    : new THREE.Vector3(size * 0.72, size * (1.25 + 0.6 * s(4)), size * 0.72);
+  const scale = seam.ore === 'silica'
+    ? new THREE.Vector3(size * 0.72, size * (1.25 + 0.6 * s(4)), size * 0.72)
+    : new THREE.Vector3(size, size * (0.75 + 0.4 * s(4)), size);
   // Leaning out a little, each its own way.
   const lean = dir.clone().addScaledVector(side, stone === 0 ? 0.25 * s(5) : 0.45 + 0.3 * s(5)).normalize();
   const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), lean)
@@ -210,9 +226,9 @@ const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /** A lit stone whose own glow takes its colour too, so it can run white hot. */
 function stoneMaterial(ore: OreKind): THREE.MeshStandardMaterial {
+  const { glow, roughness, metalness } = LOOKS[ore];
   const material = new THREE.MeshStandardMaterial({
-    color: 0xffffff, emissive: 0xffffff, emissiveIntensity: ore === 'iron' ? 0.3 : 0.38,
-    roughness: ore === 'iron' ? 0.45 : 0.18, metalness: ore === 'iron' ? 0.35 : 0.05, flatShading: true, fog: false,
+    color: 0xffffff, emissive: 0xffffff, emissiveIntensity: glow, roughness, metalness, flatShading: true, fog: false,
   });
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -226,7 +242,7 @@ function stoneMaterial(ore: OreKind): THREE.MeshStandardMaterial {
 
 /** `heat` from 0 (cold) to 1 (cut through). */
 export function heatColor(ore: OreKind, heat: number, out = new THREE.Color()): THREE.Color {
-  out.copy(COLD[ore]);
+  out.copy(LOOKS[ore].cold);
   if (heat <= 0) return out;
   const t = Math.min(1, heat) * HOT.length;
   const i = Math.min(HOT.length - 1, Math.floor(t));
@@ -266,7 +282,7 @@ export function buildRock(rock: RingRock): RockModel {
   // One set of stones for each ore, with where each seam's begin in it.
   const stones = new Map<OreKind, THREE.InstancedMesh>();
   const first: number[] = [];
-  for (const ore of ['iron', 'silica'] as const) {
+  for (const { kind: ore } of ORES) {
     const seams = rock.seams.filter((s) => s.ore === ore);
     const count = seams.reduce((n, s) => n + s.units, 0) * CRYSTALS * STONES;
     if (count === 0) continue;
@@ -276,7 +292,7 @@ export function buildRock(rock: RingRock): RockModel {
     stones.set(ore, mesh);
     group.add(mesh);
   }
-  const next: Record<OreKind, number> = { iron: 0, silica: 0 };
+  const next = noOre();
   const strips = rock.seams.map((seam) => {
     first.push(next[seam.ore]);
     next[seam.ore] += seam.units * CRYSTALS * STONES;
