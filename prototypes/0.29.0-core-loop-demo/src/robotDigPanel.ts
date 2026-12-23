@@ -7,12 +7,14 @@
  * Pure: pinned by robotDigPanel.test.ts.
  */
 
+import { siteWords, whereToDig } from './digSites';
 import { line, row } from './moduleBuildPanel';
 import { ORES, oreInfo, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
 import type { Doing } from './robotDig';
+import type { DigSite } from './stations';
 
 export interface DigConsole {
   /** Set to mining; or not, with ore left in its hopper from when it was. */
@@ -23,6 +25,8 @@ export interface DigConsole {
   doing: Doing;
   /** What it digs just now, and off which rock. */
   at?: { ore: OreKind; rock: string };
+  /** Among whose rocks the ship is, or on its way there. */
+  site?: DigSite;
   hopper: OreCount;
   /** Till the hopper is full, ms, if it will be. */
   fullIn?: number;
@@ -41,14 +45,22 @@ function about(ms: number): string {
   return min < 100 ? `${min} min` : `${Math.round(min / 60)} h`;
 }
 
-function doingLine({ parked, doing, ore, at }: DigConsole): string {
+/** The one ore a robot goes after, if there is none of it where the ship is. */
+const elsewhere = (ore: OreKind | undefined, site: DigSite | undefined): OreKind | undefined => (
+  ore && site && oreInfo(ore).site !== site ? ore : undefined
+);
+
+function doingLine({ parked, doing, ore, at, site }: DigConsole): string {
   if (parked) return line('⏸ This robot is parked: ▶ START puts it back to work.', STOPPED);
   switch (doing) {
     case 'digging': return line(`⛏️ Digging ${at ? `${oreInfo(at.ore).name} off ${at.rock}` : 'ore'}, a unit a minute. It goes on while you are away.`);
     case 'full': return line('⛏️ Its hopper is full. Take the ore, and it can dig on.', WAITS);
-    case 'bare': return line(`⛏️ ${ore ? `There is no more ${oreInfo(ore).name} to dig today` : 'Every rock is dug out for today'}. New rocks drift in at midnight UTC.`, WAITS);
-    case 'coming': return line('⛏️ It starts to dig as the ship reaches the Silent Ring.');
-    case 'away': return line('⛏️ It digs at the Silent Ring. Set course there at the helm: it starts by itself.', WAITS);
+    case 'bare': {
+      if (elsewhere(ore, site)) return line(`⛏️ There is no ${oreInfo(ore!).name} ${siteWords(site!)}. It is dug ${whereToDig(ore)}.`, WAITS);
+      return line(`⛏️ ${ore ? `There is no more ${oreInfo(ore).name} to dig today` : 'Every rock is dug out for today'}. There are new ones at midnight UTC.`, WAITS);
+    }
+    case 'coming': return line('⛏️ It starts to dig as soon as the ship is there.');
+    case 'away': return line(`⛏️ It digs ${whereToDig(ore)}. Set course at the helm: it starts by itself.`, WAITS);
     case 'idle': return line(`⛏️ ${MAX_DIGGERS} robots dig from this ship already, and there is no room among the rocks for more.`, WAITS);
   }
 }
@@ -72,7 +84,7 @@ export function digConsoleHtml(c: DigConsole): string {
     : room > 0 ? line(`🎒 Your pack holds ${packed} of ${PACK_LIMIT}.`, GOLD)
       : line('🎒 Your pack is full. Make something of its ore at a workshop first.', WAITS);
   const goesAfter = c.mines
-    ? row(line('Digs', GOLD) + `<span style="display:flex; gap:6px;">${
+    ? row(line('Digs', GOLD) + `<span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;">${
       button('data-dig-ore=""', 'ANY ORE', !c.ore, c.owner)}${
       ORES.map(({ kind, name }) => button(`data-dig-ore="${kind}"`, name.toUpperCase(), c.ore === kind, c.owner)).join('')}</span>`)
     : '';
@@ -86,11 +98,13 @@ export function digConsoleHtml(c: DigConsole): string {
 
 /** What a robot says as it goes from one thing to another, or null for nothing.
  *  `was` is undefined on coming aboard: then it is how things stand. */
-export function minerLine(was: Doing | undefined, doing: Doing): string | null {
+export function minerLine(was: Doing | undefined, doing: Doing, ore?: OreKind, site?: DigSite): string | null {
   switch (doing) {
     case 'digging': return was === 'full' ? 'Thanks! Back to the rocks.' : 'My drone is out. A unit of ore a minute.';
     case 'full': return 'My hopper is full. Come and take the ore!';
-    case 'bare': return 'No more ore for me here today. New rocks drift in at midnight UTC.';
+    case 'bare': return elsewhere(ore, site)
+      ? `No ${oreInfo(ore!).name} for me here. It is dug ${whereToDig(ore)}.`
+      : 'No more ore for me here today. There are new rocks at midnight UTC.';
     default: return null;
   }
 }

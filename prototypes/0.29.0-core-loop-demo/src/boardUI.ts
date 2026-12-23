@@ -88,6 +88,10 @@ const CLEAR_CONFIRM_MS = 4_000;
 const AGE_REFRESH_S = 30;
 /** How often an open panel looks whether a photo moved along. */
 const PHOTO_REFRESH_S = 1;
+/** The panel's width, and its width while a photo shows big: a shot is
+ *  512 px wide at most, so the wide panel shows it about as taken. */
+const PANEL_WIDTH = 'min(380px, calc(100vw - 32px))';
+const PANEL_WIDTH_BIG = 'min(600px, calc(100vw - 32px))';
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago", else the date. */
 export function noteAge(ts: number, now: number): string {
@@ -120,26 +124,27 @@ function waitsWhy(size: number, hash: string): string {
   }
 }
 
-/** A note's photo in the panel: the picture (bigger at a press), or where it
- *  is and the FETCH press, then its caption and who took it when. */
+/** A note's photo in the panel: the picture across the note's whole width
+ *  (a press widens the panel to show it bigger still), or where it is and the
+ *  FETCH press, then its caption and who took it when. */
 function photoHtml(n: ShownNote, me: string, big: boolean): string {
   const a = n.attach!;
   const look = photoLook(a);
   const pic = look === 'ready' ? photoPicture(a.hash) : null;
   const when = new Date(a.takenAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const caption = `<div style="font-size:9.5px; color:${DIM}; margin-top:4px;">📷 ${a.caption ? `${escapeHtml(a.caption)} · ` : ''}taken ${escapeHtml(when)} by ${authorLabel(n, me)}</div>`;
+  const caption = `<div style="font-size:12px; color:${DIM}; margin-top:4px;">📷 ${a.caption ? `${escapeHtml(a.caption)} · ` : ''}taken ${escapeHtml(when)} by ${authorLabel(n, me)}</div>`;
   if (pic) {
-    return `<button data-act="zoom" data-id="${escapeHtml(n.id)}" aria-label="${big ? 'Show the photo small' : 'Show the photo big'}" style="
-        display:block; padding:0; margin-top:6px; border:0; background:none; cursor:${big ? 'zoom-out' : 'zoom-in'};">
+    return `<button data-act="zoom" data-id="${escapeHtml(n.id)}" aria-pressed="${big ? 'true' : 'false'}" aria-label="${big ? 'Show the photo smaller' : 'Show the photo bigger'}" style="
+        display:block; width:100%; padding:0; margin-top:6px; border:0; background:none; cursor:${big ? 'zoom-out' : 'zoom-in'};">
         <img src="${escapeHtml(pic.url)}" alt="${escapeHtml(a.caption || 'A photo')}" style="
-          display:block; width:${big ? '100%' : '132px'}; max-width:100%; box-sizing:border-box; background:#FBFAF6;
-          border:4px solid #FBFAF6; border-bottom-width:14px; border-radius:2px; box-shadow:0 3px 10px rgba(0,0,0,0.6);">
+          display:block; width:100%; box-sizing:border-box; background:#FBFAF6;
+          border:6px solid #FBFAF6; border-bottom-width:20px; border-radius:2px; box-shadow:0 3px 10px rgba(0,0,0,0.6);">
       </button>${caption}`;
   }
   const size = formatBytes(a.size);
   const fetchBtn = `<button data-act="fetch" data-id="${escapeHtml(n.id)}" data-hash="${escapeHtml(a.hash)}" style="
       margin-top:6px; padding:4px 9px; background:rgba(47,230,160,0.1); border:1px solid #2fe6a0; border-radius:6px;
-      color:#2fe6a0; font-family:inherit; font-size:9.5px; font-weight:800; letter-spacing:0.5px; cursor:pointer;">📦 FETCH ${escapeHtml(size)}</button>`;
+      color:#2fe6a0; font-family:inherit; font-size:12px; font-weight:800; letter-spacing:0.5px; cursor:pointer;">📦 FETCH ${escapeHtml(size)}</button>`;
   const trouble = photoTrouble(a);
   const says = look === 'loading'
     ? 'Photo loading…'
@@ -149,14 +154,14 @@ function photoHtml(n: ShownNote, me: string, big: boolean): string {
         ? `The sharer’s node isn’t reachable from here${trouble ? ` (${escapeHtml(trouble)})` : ''}. It comes once a node that has it is in the room.`
         : `${escapeHtml(waitsWhy(a.size, a.hash))} Your node takes it from the sharer’s node or another in this room that has it.`;
   const press = look === 'fetch' || look === 'unreachable' ? fetchBtn : '';
-  return `<div style="margin-top:6px; padding:8px; border:1px dashed rgba(212,168,75,0.3); border-radius:6px; font-size:9.5px; line-height:1.45; color:${DIM};">
+  return `<div style="margin-top:6px; padding:8px; border:1px dashed rgba(212,168,75,0.3); border-radius:6px; font-size:12px; line-height:1.45; color:${DIM};">
       ${says}${press ? `<div>${press}</div>` : ''}
     </div>${caption}`;
 }
 
 const smallBtn = (act: string, label: string, extra = '', tone = GOLD): string => `<button data-act="${act}" ${extra} style="
     padding:3px 7px; background:rgba(212,168,75,0.06); border:1px solid ${tone}55; border-radius:5px;
-    color:${tone}; font-family:inherit; font-size:9px; font-weight:800; letter-spacing:0.5px; cursor:pointer;">${label}</button>`;
+    color:${tone}; font-family:inherit; font-size:11px; font-weight:800; letter-spacing:0.5px; cursor:pointer;">${label}</button>`;
 
 /** 📌 By keyboard (#330 review): Tab is the phone's toggle, not a tab stop
  *  (main.ts), so the panel carries the terminal pane's traversal (devices.ts):
@@ -237,7 +242,7 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
       const why = !open && !owner
         ? 'The owner’s key hasn’t arrived yet, so notices can’t be checked.'
         : open ? 'Nothing pinned yet.' : 'No notices.';
-      return `<span style="font-size:10px; color:${DIM};">${why}</span>`;
+      return `<span style="font-size:12.5px; color:${DIM};">${why}</span>`;
     }
     return notes.map((n) => {
       const isNew = n.author !== me && fresh.has(n.id);
@@ -252,10 +257,10 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
           border-left:4px solid ${NOTE_FILL[n.colour]}; background:rgba(255,255,255,0.03);
           border-radius:6px; padding:8px 10px;
           ${isNew ? 'box-shadow:0 0 0 1px rgba(255,236,140,0.55), 0 0 14px rgba(255,236,140,0.25);' : ''}">
-        ${n.text.trim() ? `<div style="font-size:11px; line-height:1.45; color:#E8E2D0; white-space:pre-wrap; word-break:break-word;">${escapeHtml(n.text)}</div>` : ''}
+        ${n.text.trim() ? `<div style="font-size:14px; line-height:1.45; color:#E8E2D0; white-space:pre-wrap; word-break:break-word;">${escapeHtml(n.text)}</div>` : ''}
         ${photo}
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:6px;">
-          <span style="font-size:9px; color:${DIM};">
+          <span style="font-size:11px; color:${DIM};">
             ${isNew ? `<span style="color:#FFE88C; font-weight:800;">NEW</span> · ` : ''}${authorLabel(n, me)}${owner && n.author === owner ? ` · <span style="color:${GOLD_BRIGHT};">OWNER</span>` : ''} · ${noteAge(n.ts, now)}
           </span>
           <span style="display:flex; gap:4px;">${buttons}</span>
@@ -277,7 +282,7 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
     const rows = [...byAuthor].map(([pub, name]) =>
       `<span style="display:inline-flex; gap:4px; align-items:center; margin-right:8px;">${escapeHtml(getContact(pub)?.name ?? name)} ${smallBtn('show', 'SHOW', `data-pub="${escapeHtml(pub)}"`, DIM)}</span>`,
     ).join('');
-    return `<div style="font-size:9.5px; color:${DIM}; line-height:1.9;">Hidden on your screen: ${rows}</div>`;
+    return `<div style="font-size:12px; color:${DIM}; line-height:1.9;">Hidden on your screen: ${rows}</div>`;
   };
 
   const render = (): void => {
@@ -288,6 +293,9 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
     const held = active instanceof HTMLElement && active !== panel && panel.contains(active) ? stopKey(active) : null;
     const notes = panel.querySelector<HTMLElement>('[data-notes]');
     if (notes) notes.innerHTML = notesHtml();
+    // 📷 Wide while a photo shows big (one taken down meanwhile shows no
+    // longer, and the panel goes back).
+    panel.style.width = panel.querySelector('[data-act="zoom"][aria-pressed="true"]') ? PANEL_WIDTH_BIG : PANEL_WIDTH;
     const hidden = panel.querySelector<HTMLElement>('[data-hidden]');
     if (hidden) hidden.innerHTML = hiddenHtml();
     // The post box: shown when this player may post (the deed can land
@@ -331,7 +339,7 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
     if (row) {
       row.innerHTML = chosen
         ? `<img src="${escapeHtml(thumbOf(chosen))}" alt="" style="width:36px; height:36px; object-fit:cover; border:2px solid #FBFAF6; border-radius:2px;">
-           <span style="font-size:9px; color:${DIM};">${escapeHtml(chosen.caption || shotLabel(chosen))}</span>
+           <span style="font-size:11px; color:${DIM};">${escapeHtml(chosen.caption || shotLabel(chosen))}</span>
            ${smallBtn('unpick', '✕', 'aria-label="Take the photo off this note"', DIM)}`
         : '';
     }
@@ -345,7 +353,7 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
       return;
     }
     picker.innerHTML = roll.length === 0
-      ? `<span style="font-size:9.5px; color:${DIM};">Your film roll is empty. Open 📷 CAMERA on your SpacePhone to take a shot.</span>`
+      ? `<span style="font-size:12px; color:${DIM};">Your film roll is empty. Open 📷 CAMERA on your SpacePhone to take a shot.</span>`
       : roll.map((shot) => `<button data-act="pick-shot" data-shot="${escapeHtml(shot.id)}" data-id="${escapeHtml(shot.id)}" title="${escapeHtml(shot.caption || shotLabel(shot))}" aria-label="Pin ${escapeHtml(shot.caption || shotLabel(shot))}" style="
           padding:0; border:2px solid ${chosen?.id === shot.id ? GOLD_BRIGHT : '#FBFAF6'}; border-radius:2px; background:#FBFAF6; cursor:pointer;">
           <img src="${escapeHtml(thumbOf(shot))}" alt="" style="display:block; width:52px; height:52px; object-fit:cover;"></button>`).join('');
@@ -389,6 +397,17 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
     render();
   };
 
+  /** Scroll the panel so that the photo of note `id` is `at` px from the
+   *  window's top again, now and as pictures still loading are laid out. */
+  const keepPhotoAt = (id: string, at: number): void => {
+    const settle = (): void => {
+      const el = panel && [...panel.querySelectorAll<HTMLElement>('[data-act="zoom"]')].find((x) => x.dataset.id === id);
+      if (panel && el) panel.scrollTop += el.getBoundingClientRect().top - at;
+    };
+    settle();
+    for (const img of panel?.querySelectorAll('img') ?? []) if (!img.complete) img.addEventListener('load', settle, { once: true });
+  };
+
   const openRoll = async (): Promise<void> => {
     const shots = await listShots();
     if (!panel || !here()) return;
@@ -422,9 +441,15 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
       case 'post':
         void post();
         return;
-      case 'zoom':
+      case 'zoom': {
         zoomed = zoomed === btn.dataset.id ? null : btn.dataset.id ?? null;
-        break;
+        // The panel widens or narrows, and every photo above this one grows
+        // or shrinks with it: keep the pressed one where it was on screen.
+        const at = btn.getBoundingClientRect().top;
+        render();
+        keepPhotoAt(btn.dataset.id ?? '', at);
+        return;
+      }
       case 'fetch': {
         // The press is for the photo the button showed: a note filed under
         // the same id carries the same signed photo, but the hash is checked
@@ -470,10 +495,10 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
 
   const shell = (): string => `
     <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid rgba(212,168,75,0.18); padding-bottom:8px;">
-      <span style="font-size:12px; font-weight:800; color:${GOLD_BRIGHT}; letter-spacing:1px;">${open ? '📌 CORKBOARD' : '🔒 NOTICE CASE'}</span>
-      <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / CLICK AWAY TO STEP BACK</span>
+      <span style="font-size:15px; font-weight:800; color:${GOLD_BRIGHT}; letter-spacing:1px;">${open ? '📌 CORKBOARD' : '🔒 NOTICE CASE'}</span>
+      <span style="font-size:11px; color:rgba(212,168,75,0.5);">ESC / CLICK AWAY TO STEP BACK</span>
     </div>
-    <div style="font-size:9.5px; line-height:1.45; color:${DIM};">
+    <div style="font-size:12px; line-height:1.45; color:${DIM};">
       ${open
         ? `Anyone in this room can pin a note, with a photo from their CAMERA if they like. Each note is signed with its writer’s key. You can have ${MAX_NOTES_PER_AUTHOR} notes here; a new one replaces your oldest.`
         : 'Official notices from the room’s owner, behind locked glass. Each one is signed with the owner’s key.'}
@@ -485,10 +510,10 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
         <textarea data-text maxlength="${MAX_NOTE_TEXT}" rows="3" placeholder="${open ? 'Write a note…' : 'Write a notice…'}" style="
           width:100%; box-sizing:border-box; resize:vertical; background:rgba(255,255,255,0.04);
           border:1px solid rgba(212,168,75,0.3); border-radius:6px; color:#E8E2D0;
-          font-family:inherit; font-size:11px; padding:7px;"></textarea>
+          font-family:inherit; font-size:14px; padding:7px;"></textarea>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
           <span style="display:flex; gap:5px;">${swatches}</span>
-          <span data-count style="font-size:9px; color:${DIM};">0/${MAX_NOTE_TEXT}</span>
+          <span data-count style="font-size:11px; color:${DIM};">0/${MAX_NOTE_TEXT}</span>
         </div>
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
           ${smallBtn('pick', '📷 ADD A PHOTO')}
@@ -496,19 +521,19 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
         </div>
         <div data-picker style="display:none; flex-wrap:wrap; gap:5px; max-height:132px; overflow-y:auto;"></div>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-          <span data-status style="font-size:9.5px; color:${GOLD};"></span>
+          <span data-status style="font-size:12px; color:${GOLD};"></span>
           <button data-act="post" style="
             padding:7px 14px; background:rgba(47,230,160,0.12); border:1px solid #2fe6a0; border-radius:7px;
-            color:#2fe6a0; font-family:inherit; font-size:10px; font-weight:800; letter-spacing:0.5px; cursor:pointer;">${open ? 'PIN IT' : 'POST NOTICE'}</button>
+            color:#2fe6a0; font-family:inherit; font-size:12.5px; font-weight:800; letter-spacing:0.5px; cursor:pointer;">${open ? 'PIN IT' : 'POST NOTICE'}</button>
         </div>
       </div>
-      <div data-refusal style="display:none; font-size:9.5px; color:${DIM};">
+      <div data-refusal style="display:none; font-size:12px; color:${DIM};">
         ${open ? 'This board isn’t loaded yet.' : 'Only the room owner can post in the notice case.'}
       </div>
     </div>
     <div data-tools style="display:none; justify-content:flex-end;"></div>
-    <div data-auto style="font-size:9px; line-height:1.8; color:${DIM};"></div>
-    <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
+    <div data-auto style="font-size:11px; line-height:1.8; color:${DIM};"></div>
+    <div style="font-size:11px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
       SSF BOARD v1 · notes live in this room and travel with it
     </div>
   `;
@@ -519,7 +544,7 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
       panel.id = 'device-board-pane';
       panel.style.cssText = `
         position: absolute; top: 50%; right: max(16px, 4vw); transform: translateY(-50%);
-        width: min(380px, calc(100vw - 32px)); max-height: 88vh; overflow-y: auto;
+        width: ${PANEL_WIDTH}; max-height: 88vh; overflow-y: auto;
         background: rgba(4, 8, 22, 0.94); border: 1px solid rgba(212, 168, 75, 0.28);
         border-radius: 12px; box-shadow: 0 12px 64px rgba(0,0,0,0.9);
         padding: 18px; display: flex; flex-direction: column; gap: 12px;

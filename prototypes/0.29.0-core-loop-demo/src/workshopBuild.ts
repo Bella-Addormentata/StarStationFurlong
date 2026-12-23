@@ -22,8 +22,9 @@ export interface WorkshopHandle {
 
 /** The top of the machine, where things come out, m. */
 const DECK_Y = 1.065;
-/** How far back they wait, m. */
+/** How far back they wait, and how much room there is for that, m. */
 const IN_THE_BOX = 0.165;
+const BOX_DEEP = 0.14;
 /** From the furnace to the tray, s. */
 const WORK_S = 2.2;
 const EMBER = new THREE.Color(0x7a2a0a);
@@ -47,6 +48,33 @@ function rollShape(length: number, height: number): THREE.BufferGeometry {
   return mergeGeometries([along(r * 0.94, length, 0), along(r, length * 0.06, -length * 0.28), along(r, length * 0.06, length * 0.28)]);
 }
 
+/** A length of pipe along x, open right through, with a collar at either end,
+ *  standing on y = 0. */
+function pipeShape(length: number, height: number): THREE.BufferGeometry {
+  const r = height / 2;
+  const [hole, wall, collar] = [r * 0.5, r * 0.72, length * 0.12];
+  const outline = [[hole, 0], [r, 0], [r, collar], [wall, collar], [wall, length - collar], [r, length - collar], [r, length], [hole, length], [hole, 0]];
+  // Every corner twice, for a hard edge.
+  const points = outline.flatMap(([x, y]) => [new THREE.Vector2(x, y), new THREE.Vector2(x, y)]);
+  return new THREE.LatheGeometry(points, 18).rotateZ(Math.PI / 2).translate(length / 2, r, 0);
+}
+
+/** A hull plate lying flat, its rim raised and a bolt in every corner, standing
+ *  on y = 0. */
+function plateShape(length: number, height: number): THREE.BufferGeometry {
+  const [deep, thick] = [length * 0.72, height * 0.4];
+  const rim = height * 0.24;
+  const bar = (long: number, wide: number, x: number, z: number) => new THREE.BoxGeometry(long, rim, wide).translate(x, thick + rim / 2, z);
+  const bolts = [-1, 1].flatMap((x) => [-1, 1].map((z) => (
+    new THREE.CylinderGeometry(height * 0.2, height * 0.24, height * 0.3, 8).translate(x * length * 0.36, thick + height * 0.15, z * deep * 0.33)
+  )));
+  return mergeGeometries([
+    new THREE.BoxGeometry(length, thick, deep).translate(0, thick / 2, 0),
+    ...[-1, 1].flatMap((side) => [bar(length, rim, 0, side * (deep - rim) / 2), bar(rim, deep, side * (length - rim) / 2, 0)]),
+    ...bolts,
+  ]);
+}
+
 /** How far 0 to 1 a stretch of the work from `from` to `to` has come. */
 const part = (t: number, from: number, to: number): number => THREE.MathUtils.smoothstep(t, from, to);
 
@@ -55,9 +83,11 @@ export function buildWorkshop(ctx: BuildCtx): void {
   const steel = (): THREE.MeshStandardMaterial => m(0x4a5568, 0.55, 0.5);
   const dark = (): THREE.MeshStandardMaterial => m(0x1f2733, 0.65, 0.4);
   const amber = (): THREE.MeshStandardMaterial => m(0xd4a84b, 0.45, 0.45);
-  const looks: Partial<Record<MaterialKind, { shape: (length: number, height: number) => THREE.BufferGeometry; skin: () => THREE.MeshStandardMaterial }>> = {
+  const looks: Record<MaterialKind, { shape: (length: number, height: number) => THREE.BufferGeometry; skin: () => THREE.MeshStandardMaterial }> = {
     beam: { shape: beamShape, skin: () => m(0x8b97a3, 0.4, 0.75) },
     insulation: { shape: rollShape, skin: () => m(0xd9c38f, 0.35, 0.35) },
+    copper: { shape: pipeShape, skin: () => m(0xc9744a, 0.3, 0.7) },
+    plate: { shape: plateShape, skin: () => m(0xd3dae0, 0.35, 0.6) },
   };
   place(new THREE.BoxGeometry(1.9, 0.1, 0.86), dark(), 0, 0.05, 0);
 
@@ -68,7 +98,8 @@ export function buildWorkshop(ctx: BuildCtx): void {
   (funnel.material as THREE.Material).side = THREE.DoubleSide;
   const heap: Array<[number, number, number, number, number]> = [
     [0.74, 0.98, -0.06, 0.12, 0xa8481c], [0.55, 0.97, 0.0, 0.11, 0xa8481c], [0.65, 1.0, 0.13, 0.13, 0x8a3c1a], [0.79, 0.96, 0.12, 0.09, 0xa8481c],
-    [0.62, 1.05, 0.02, 0.09, 0x8fd4f0], [0.5, 0.99, 0.14, 0.08, 0x8fd4f0],
+    [0.62, 1.05, 0.02, 0.09, 0x8fd4f0], [0.5, 0.99, 0.14, 0.08, 0x8fd4f0], [0.74, 1.05, 0.07, 0.08, 0x1f9a64], [0.56, 1.03, -0.09, 0.07, 0x1f9a64],
+    [0.66, 1.09, -0.02, 0.07, 0x8f6be0], [0.6, 1.06, 0.13, 0.08, 0x8f6be0],
   ];
   for (const [x, y, z, r, color] of heap) {
     const stone = place(new THREE.DodecahedronGeometry(r, 0), m(color, 0.5, 0.25), x, y, z, x * 9);
@@ -96,26 +127,42 @@ export function buildWorkshop(ctx: BuildCtx): void {
   placeScreen(ctx, 0.7, 0, 1.53, 0.044, 0.12).paint(paintWorkshopIdle);
   for (const x of [-0.36, 0.36]) place(new THREE.BoxGeometry(0.1, 0.16, 0.18), steel(), x, DECK_Y + 0.08, 0.16);
 
-  // The tray, a beam and a blanket on it.
+  // The tray, with a beam, a blanket and some pipes on it, and plates against
+  // its front.
   place(new THREE.BoxGeometry(0.54, 0.62, 0.62), steel(), -0.64, 0.41, 0.04);
   place(new THREE.BoxGeometry(0.58, 0.04, 0.68), dark(), -0.64, 0.74, 0.04);
-  place(beamShape(0.56, 0.14), looks.beam!.skin(), -0.5, 0.76, 0.04, Math.PI / 2);
-  place(rollShape(0.5, 0.2), looks.insulation!.skin(), -0.76, 0.76, 0.04, Math.PI / 2);
+  place(beamShape(0.56, 0.14), looks.beam.skin(), -0.43, 0.76, 0.04, Math.PI / 2);
+  place(rollShape(0.5, 0.2), looks.insulation.skin(), -0.81, 0.76, 0.04, Math.PI / 2);
+  for (const [x, y] of [[-0.655, 0.76], [-0.56, 0.76], [-0.608, 0.842]]) place(pipeShape(0.54, 0.09), looks.copper.skin(), x, y, 0.04, Math.PI / 2);
+  for (const [i, z] of [-0.31, -0.35].entries()) {
+    const plate = place(plateShape(0.46, 0.05), looks.plate.skin(), -0.64 + i * 0.05, 0.27, z);
+    plate.rotation.x = -Math.PI / 2 + 0.12;
+  }
 
   // What comes out: one of each kind, waiting in the box behind the pane
-  // (world.ts shows every part of an item that stands in the room).
-  const products = new Map<MaterialKind, THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>>();
+  // (world.ts shows every part of an item that stands in the room). A plate is
+  // wider than the box is deep: it waits there pressed together, and spreads as
+  // it is rolled out.
+  interface Product {
+    mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    pressed: number;
+  }
+  const products = new Map<MaterialKind, Product>();
   for (const [kind, { shape, skin }] of Object.entries(looks)) {
-    const mesh = place(shape(0.42, 0.09), skin(), 0, DECK_Y, IN_THE_BOX) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    const mesh = place(shape(0.42, 0.09), skin(), 0, DECK_Y, IN_THE_BOX) as Product['mesh'];
     mesh.material.emissive.copy(HOT);
     mesh.material.emissiveIntensity = 0;
-    products.set(kind as MaterialKind, mesh);
+    const { z: deep } = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
+    const pressed = Math.min(1, BOX_DEEP / deep);
+    mesh.scale.z = pressed;
+    products.set(kind as MaterialKind, { mesh, pressed });
   }
 
   let left = 0;
-  let out: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  let out: Product | null = null;
   const putBack = (): void => {
-    out?.position.set(0, DECK_Y, IN_THE_BOX);
+    out?.mesh.position.set(0, DECK_Y, IN_THE_BOX);
+    out?.mesh.scale.setZ(out.pressed);
     out = null;
   };
   const anim: PropAnimHandle = {
@@ -127,8 +174,11 @@ export function buildWorkshop(ctx: BuildCtx): void {
         (pane.material as THREE.MeshBasicMaterial).color.copy(EMBER).lerp(FLARE, part(t, 0, 0.08) * (1 - part(t, 0.25, 0.6)));
       }
       if (!out) return;
-      out.material.emissiveIntensity = 1.5 * (1 - part(t, 0.3, 0.68));
-      out.position.set(-0.56 * part(t, 0.74, 1), DECK_Y - 0.2 * part(t, 0.88, 1), IN_THE_BOX - 0.3 * part(t, 0.05, 0.32));
+      const { mesh, pressed } = out;
+      const rolled = part(t, 0.05, 0.32);
+      mesh.material.emissiveIntensity = 1.5 * (1 - part(t, 0.3, 0.68));
+      mesh.position.set(-0.56 * part(t, 0.74, 1), DECK_Y - 0.2 * part(t, 0.88, 1), IN_THE_BOX - 0.3 * rolled);
+      mesh.scale.z = pressed + (1 - pressed) * rolled;
       if (left === 0) putBack();
     },
   };

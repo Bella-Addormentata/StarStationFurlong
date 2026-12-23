@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
 import { machineScreenOf } from './machineScreen';
+import { RECIPES } from './workshop';
 import { buildWorkshop, workshopHandleOf } from './workshopBuild';
 
 beforeAll(() => {
@@ -46,11 +47,11 @@ describe("the workshop's machine", () => {
     expect(machineScreenOf(group)).not.toBeNull();
   });
 
-  it('brings a hot beam or blanket out onto the deck, and has it cool and gone at the end', () => {
+  it('brings whatever is made out onto the deck, hot, and has it cool and gone at the end', () => {
     const { group, anim } = build();
     const rest = group.children.map((o) => o.position.clone());
     const handle = workshopHandleOf(group)!;
-    const shapes = (['beam', 'insulation'] as const).map((kind) => {
+    const shapes = RECIPES.map(({ makes: kind }) => {
       handle.work(kind);
       anim.update(0.7);
       const [out, ...others] = moved(group, rest);
@@ -59,11 +60,16 @@ describe("the workshop's machine", () => {
       expect((out.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(1);
       anim.update(0.9);
       expect((out.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0);
+      expect(out.scale.z).toBe(1);
       anim.update(1);
       expect(moved(group, rest)).toEqual([]);
+      // Nothing shows of it in the slot, nor behind the machine.
+      const { min, max } = new THREE.Box3().setFromObject(out, true);
+      expect(min.z).toBeGreaterThan(0.085);
+      expect(max.z).toBeLessThan(0.28);
       return out;
     });
-    expect(shapes[0]).not.toBe(shapes[1]);
+    expect(new Set(shapes).size).toBe(RECIPES.length);
   });
 
   it('puts one away when the next comes out before it is done', () => {

@@ -1,9 +1,9 @@
 /**
- * 🔦 What the ore cutter's drone sees: a rock of the Silent Ring close up,
- * the beam on its seam, sparks, and the ship it came from beyond
+ * 🔦 What the ore cutter's drone sees: a rock close up, the beam on its seam,
+ * sparks, and the ship it came from beyond, in open space or on the moon
  * (cutterSession.ts flies it and does the digging).
  *
- * The rocks are the field's own (ringField.ts), borrowed into a scene of this
+ * The rocks are the field's own (digField.ts), borrowed into a scene of this
  * view's for as long as it is up: same rocks, same turn, same dug seams, same
  * drones of the others at work, under a harder light. The drone keeps station
  * over the rock's turning ground, so the seam holds still in the picture and
@@ -15,16 +15,16 @@
 import * as THREE from 'three';
 import { buildBeam, spotMap } from './cutterDrone';
 import { renderSky } from './farOrbitView';
-import { exteriorItems } from './hull';
 import { oreInfo } from './ore';
 import type { OreKind } from './ore';
 import { HEATED } from './oreDig';
-import { buildPlatedHull, mountedGroup, ownModule } from './platedHull';
-import type { RingField } from './ringField';
-import { CRYSTALS, courseAt, crystalsOf } from './ringRocks';
-import type { V3 } from './ringRocks';
-import { heatColor, onRock } from './ringRocks3d';
-import type { RockModel } from './ringRocks3d';
+import { ownHull } from './platedHull';
+import type { DigField } from './digField';
+import { CRYSTALS, courseAt, crystalsOf } from './oreRocks';
+import type { V3 } from './oreRocks';
+import { heatColor, onRock } from './oreRocks3d';
+import type { RockModel } from './oreRocks3d';
+import { SUN } from './moonLight';
 
 const FOV = 50;
 /** How high the drone hangs over the ground, m. */
@@ -32,12 +32,17 @@ const ALTITUDE = { least: 5.5, start: 9, most: 17 };
 /** Flying from rock to rock, s, and how wide of the straight line, m. */
 const FLIGHT_S = 1.5;
 const DETOUR_M = 13;
+/** On the moon it keeps off the ground, and off the very top of a rock, where
+ *  it would spin: how high its direction from the rock's centre may be. */
+const LOWEST = 0.2;
+const HIGHEST = 0.97;
 /** The beam leaves the drone low on its right, in the camera's frame. */
 const NOZZLE_AT = new THREE.Vector3(0.62, -0.62, -0.9);
 /** Its picture swings round after the seam once the cut is this far out of the
  *  middle, m over the ground. */
 const SLACK_M = 2.4;
 
+const UPRIGHT: Readonly<THREE.Vector3> = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3();
 const Q = new THREE.Quaternion();
 const vec = (v: V3): THREE.Vector3 => new THREE.Vector3(v.x, v.y, v.z);
@@ -120,11 +125,12 @@ export class CutterView {
   private readonly beam = buildBeam();
   private readonly sparks = new Sparks();
   private readonly chunkShapes: Record<OreKind, THREE.BufferGeometry> = {
-    iron: new THREE.DodecahedronGeometry(0.16, 0), silica: new THREE.OctahedronGeometry(0.15, 0),
+    iron: new THREE.DodecahedronGeometry(0.16, 0), silica: new THREE.OctahedronGeometry(0.15, 0), copper: new THREE.BoxGeometry(0.22, 0.22, 0.22),
+    anorthite: new THREE.CylinderGeometry(0.17, 0.17, 0.1, 6),
   };
   private chunks: Chunk[] = [];
   private marks: Mark[] = [];
-  private readonly ship: { group: THREE.Group; dispose(): void };
+  private readonly ship = ownHull();
   private at = 0;
   /** Over which ground the drone hangs, which way is up in its picture, and
    *  how high it is (wanted, and now). */
@@ -142,21 +148,14 @@ export class CutterView {
   private readonly eye = new THREE.Vector3();
   private readonly look = new THREE.Quaternion();
 
-  constructor(readonly field: RingField) {
+  constructor(readonly field: DigField) {
     const sun = new THREE.DirectionalLight(0xffeed8, 4.4);
-    sun.position.set(0.8, 0.5, 0.35); // where the sky is brightest (renderer.ts)
+    sun.position.copy(SUN);
+    // The moon is bright by itself.
+    if (field.site === 'moon') this.headlight.intensity /= 3;
     this.scene.add(sun, new THREE.HemisphereLight(0x8fb0e4, 0x3a2c22, 1.1), this.headlight);
     this.fx.add(this.beam.group, this.sparks.points, this.glare);
     this.beam.group.visible = false;
-    const shell = buildPlatedHull(ownModule());
-    const mounted = exteriorItems().map(mountedGroup);
-    this.ship = {
-      group: new THREE.Group().add(shell.group, ...mounted),
-      dispose: () => {
-        shell.dispose();
-        for (const item of mounted) disposeAll(item);
-      },
-    };
     this.scene.add(this.ship.group);
     // It sets out from beside the ship.
     const first = X.copy(field.models[0].group.position).normalize().multiplyScalar(10).add(new THREE.Vector3(0, 6, 0));
@@ -193,13 +192,26 @@ export class CutterView {
 
   /** Glide round this rock to hang over `dir`. */
   glideTo(dir: V3): void {
-    this.goal = vec(dir).normalize();
+    this.goal = this.inReach(vec(dir).normalize());
+  }
+
+  /** The nearest direction to one that it can hang in. */
+  private inReach(dir: THREE.Vector3): THREE.Vector3 {
+    if (this.field.site !== 'moon') return dir;
+    const y = THREE.MathUtils.clamp(dir.y, LOWEST, HIGHEST);
+    if (y === dir.y) return dir;
+    const flat = Math.hypot(dir.x, dir.z);
+    const k = Math.sqrt(1 - y * y) / Math.max(1e-6, flat);
+    return flat < 1e-6 ? dir.set(Math.sqrt(1 - y * y), y, 0) : dir.set(dir.x * k, y, dir.z * k);
   }
 
   /** Swing round the rock: right and up, in radians. */
   turn(right: number, up: number): void {
     this.goal = null;
-    this.over.applyAxisAngle(this.up, right).normalize();
+    if (this.field.site === 'moon') {
+      // Round the upright, and as far along the ground as anywhere else.
+      this.over.applyAxisAngle(UPRIGHT, right / Math.hypot(this.over.x, this.over.z)).normalize();
+    } else this.over.applyAxisAngle(this.up, right).normalize();
     this.level();
     const side = X.crossVectors(this.up, this.over).normalize().clone();
     this.over.applyAxisAngle(side, -up).normalize();
@@ -218,8 +230,11 @@ export class CutterView {
     this.wanted = Math.min(ALTITUDE.most, Math.max(ALTITUDE.least, this.wanted * by));
   }
 
-  /** Keep `up` square to where it hangs. */
+  /** Keep `up` square to where it hangs. On the moon that is up from the
+   *  ground. */
   private level(): void {
+    this.inReach(this.over);
+    if (this.field.site === 'moon') this.up.copy(UPRIGHT);
     this.up.addScaledVector(this.over, -this.up.dot(this.over));
     if (this.up.lengthSq() < 1e-4) this.up.set(this.over.y, this.over.z, this.over.x).cross(this.over);
     this.up.normalize();
@@ -444,15 +459,6 @@ export class CutterView {
     this.ship.dispose();
     this.scene.clear();
   }
-}
-
-function disposeAll(group: THREE.Object3D): void {
-  group.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.geometry.dispose();
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
-  });
 }
 
 let live: CutterView | null = null;

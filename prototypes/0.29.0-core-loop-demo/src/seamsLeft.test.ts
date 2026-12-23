@@ -1,12 +1,13 @@
 // seamsLeft.ts tests: what is left of the rocks, and which seam a drone goes to.
 
 import { describe, expect, it } from 'vitest';
-import { rocksOfDay } from './ringRocks';
-import type { OreSeam } from './ringRocks';
+import { eachOre, noOre } from './ore';
+import { rocksOfDay } from './oreRocks';
+import type { OreSeam } from './oreRocks';
 import { leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
-const DAY = 20810;
-const rocks = rocksOfDay(DAY);
+const DAY = 20_820;
+const rocks = rocksOfDay(DAY, 'ring');
 /** What is dug when every seam of these rocks but the ones named is gone. */
 const allGoneBut = (...ids: string[]): Map<string, number> => new Map(rocks.flatMap((r) => r.seams).filter((s) => !ids.includes(s.id)).map((s) => [s.id, s.units]));
 const sum = (seams: readonly OreSeam[], ore: string): number => seams.filter((s) => s.ore === ore).reduce((n, s) => n + s.units, 0);
@@ -14,10 +15,10 @@ const sum = (seams: readonly OreSeam[], ore: string): number => seams.filter((s)
 describe('where the drone goes', () => {
   it('counts what is left in a rock by kind', () => {
     const [rock] = rocks;
-    expect(leftIn(rock, new Map())).toEqual({ iron: sum(rock.seams, 'iron'), silica: sum(rock.seams, 'silica') });
+    expect(leftIn(rock, new Map())).toEqual(eachOre((kind) => sum(rock.seams, kind)));
     const s = rock.seams[0];
     expect(leftIn(rock, new Map([[s.id, 2]]))[s.ore]).toBe(sum(rock.seams, s.ore) - 2);
-    expect(leftIn(rock, allGoneBut())).toEqual({ iron: 0, silica: 0 });
+    expect(leftIn(rock, allGoneBut())).toEqual(noOre());
   });
 
   it('starts at the first rock with ore, at its longest seam', () => {

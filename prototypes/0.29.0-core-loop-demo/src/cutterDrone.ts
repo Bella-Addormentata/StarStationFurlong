@@ -3,7 +3,7 @@
  * someone aboard uses the ore cutter (oreCutterBuild.ts is the console,
  * cutterView.ts the view from the drone).
  *
- * The other players' drones are drawn among the rocks by ringField.ts, each
+ * The other players' drones are drawn among the rocks by digField.ts, each
  * hanging over the seam it cuts, and the mining robots' (robotDig.ts), which
  * are trimmed in teal. Pure Three.js.
  */

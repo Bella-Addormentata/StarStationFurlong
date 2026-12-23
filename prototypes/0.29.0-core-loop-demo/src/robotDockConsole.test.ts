@@ -8,14 +8,14 @@ import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { createRobotDockUI, tendMiners, watchMiners } from './devices';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
-import { oreTotal } from './ore';
+import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
 import { bindRobotDigDoc, diggerAt, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, writeFlightRecord } from './shipDoc';
 import { DEFAULT_STATIONS, setStationDirectory } from './stationDirectory';
-import { ringAt } from './stations';
+import { siteAt } from './stations';
 
 const NOON = 20_810 * 86_400_000 + 43_200_000;
 
@@ -109,7 +109,7 @@ function atRingTenMinutes() {
   expect(oreTotal(got)).toBe(10);
   return { ship, got };
 }
-const RING = ringAt('planet-sovereign');
+const RING = siteAt('ring', 'planet-sovereign');
 const HOME = DEFAULT_STATIONS[0].id;
 const flightHome = () => ({ status: 'in-flight', locationId: RING, destinationId: HOME, departedAt: Date.now(), etaAt: Date.now() + 90_000 }) as const;
 
@@ -161,16 +161,16 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
   expect(work.innerHTML).toBe('');
   writeRobotConfig('d1', { routine: 'dig' });
-  tendRobotDig({});
+  tendRobotDig({ site: 'ring' });
   expect(work.innerHTML).toContain('a unit a minute');
   pressIn({ digOre: 'iron' });
   expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron' });
-  tendRobotDig({}); // the console's own word is that this ship is at a station
+  tendRobotDig({ site: 'ring' }); // the console's own word is that this ship is at a station
   vi.setSystemTime(NOON + 12 * 60_000);
   press.park();
   expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron', parked: true });
   vi.setSystemTime(NOON + 60 * 60_000);
-  expect(diggerAt('d1')).toMatchObject({ doing: 'idle', ore: { iron: 12, silica: 0 } });
+  expect(diggerAt('d1')).toMatchObject({ doing: 'idle', ore: oreOf({ iron: 12 }) });
 
   // Set to something else, it still has the ore.
   press.routine();

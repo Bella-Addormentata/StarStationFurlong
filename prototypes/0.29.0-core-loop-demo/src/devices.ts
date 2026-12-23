@@ -121,7 +121,7 @@ import {
   type ShipDockingApi,
 } from './shipArrival';
 import type { DockAnswer } from './dockRules';
-import { RING_FUEL, RING_NAME, isRing, ringStay } from './silentRing';
+import { SITES, digSite, digStay } from './digSites';
 // 🕹️ Free flight (issue 203): a person flies the ship by hand and docks with
 // AUTO-DOCK.
 import { parkCost, parkPose, readout as freeReadout } from './freeFlight';
@@ -241,11 +241,11 @@ import { readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { robotBuildHtml, takeApartHtml } from './moduleBuildPanel';
 import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 // ⛏️ What a mining robot digs, and the ore out of its hopper.
-import { noOre, oreTotal } from './ore';
+import { noOre, oreTotal, oresAt } from './ore';
 import type { OreKind } from './ore';
 import { emptyHopper } from './oreHaul';
 import { readPack, subscribePack } from './orePack';
-import { ringDay, rockNameOf, seamsOfDay } from './ringRocks';
+import { rockDay, seamOn } from './oreRocks';
 import type { ShipStay } from './robotDig';
 import { diggerAt, hopperFullAt, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
 import { digConsoleHtml } from './robotDigPanel';
@@ -2164,31 +2164,31 @@ function helmPlaceId(flight: FlightRecord): string {
     ?? shipLocationId(flight, hasLiveDock());
 }
 
-/** 🪨 The ship's flight as the Silent Ring's rocks follow it (ringField.ts).
- *  One resting there by its record may have docked at a station by hand since,
+/** ⛏️ The ship's flight as the rocks with ore follow it (digField.ts). One
+ *  resting among them by its record may have docked at a station by hand since,
  *  which writes no flight: its docks say where it is (shipLocationId). */
 export function shipFlightHere(): FlightRecord {
   const flight = readResolvedFlight();
-  return flight.status === 'docked' && isRing(flight.locationId)
+  return flight.status === 'docked' && digSite(flight.locationId)
     ? { ...flight, locationId: shipLocationId(flight, hasLiveDock()) } : flight;
 }
 
 /** ⛏️ The ship's time among those rocks, for the robots that dig there
- *  (robotDigDoc.ts). Undefined where only another player's game can tell: it
+ *  (robotDigDoc.ts). `unsure` where only another player's game can tell: it
  *  rests there by its record, and yet has a live dock, with nothing this game
  *  lists, which may be a friend's ship or a station far away. Two games that see
  *  that differently would take turns to correct each other for good. */
-export function ringStayHere(): ShipStay {
+export function digStayHere(): ShipStay {
   const flight = shipFlightHere();
-  const unsure = flight.status === 'docked' && isRing(flight.locationId) && hasLiveDock();
-  return unsure ? undefined : ringStay(flight);
+  const stay = digStay(flight);
+  return stay && flight.status === 'docked' && hasLiveDock() ? { ...stay, unsure: true } : stay;
 }
 
 /** ⛏️ Keep the records of the ship's mining robots: once a second, as a player
  *  leaves (main.ts), and as watchMiners says. Never on a copy of the room from
  *  before. */
 export function tendMiners(): void {
-  if (roomStateHere()) tendRobotDig(ringStayHere());
+  if (roomStateHere()) tendRobotDig(digStayHere());
 }
 
 /** ⛏️ And do it in the very moment that this game tells a robot something else,
@@ -2201,11 +2201,18 @@ export function watchMiners(): () => void {
   return () => { for (const off of offs) off(); };
 }
 
+/** ⛏️ What a pilot goes there for, and what to keep in the tank, where there is
+ *  ore to dig; '' for any other place. */
+function siteNote(id: string | undefined): string {
+  const site = digSite(id);
+  return site ? `There is ${oresAt(site)} to dig there with an ore cutter. Keep ${SITES[site].fuel} fuel for the flight back.` : '';
+}
+
 /** A place as the helm names it. A station that dropped out of the directory
  *  is named as unlisted, never passed off as home (findDestination's
  *  fallback). */
 function placeNamed(id: string): StationDestination {
-  if (isKnownStation(id) || isRing(id)) return findDestination(id);
+  if (isKnownStation(id) || digSite(id)) return findDestination(id);
   // Waiting in open orbit where a station left (shipArrival).
   const adrift = adriftPlace(id);
   return adrift
@@ -2383,8 +2390,9 @@ export function arrivalNoteHere(): (outcome: ArrivalOutcome | null) => void {
 export function noteShipArrival(outcome: ArrivalOutcome | null): void {
   if (!outcome) return;
   const gate = (g: number | undefined) => (g !== undefined ? `gate ${g}` : 'the berth');
-  if (outcome.kind === 'ring') {
-    setArrivalNote({ text: `Arrived at ${RING_NAME}. The rocks are in reach of the ore cutter.`, tone: 'ok' });
+  if (outcome.kind === 'rocks') {
+    const landed = digSite(outcome.at) === 'moon' ? 'Landed on' : 'Arrived at';
+    setArrivalNote({ text: `${landed} ${placeNamed(outcome.at).name}. The rocks are in reach of the ore cutter.`, tone: 'ok' });
     return;
   }
   if (outcome.kind === 'docking') {
@@ -2741,7 +2749,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           ? `ALL SYSTEMS FITTED — flying its route: the ROUTE panel below has its timetable.${docked.length ? '' : ' It docks at this stop\'s gate on its own.'}`
           : docked.length
             ? 'ALL SYSTEMS FITTED — this module is spaceworthy. DEPART undocks it and flies; UNDOCK below just lets it drift free.'
-            : isRing(location.id)
+            : digSite(location.id)
               ? 'ALL SYSTEMS FITTED — among the rocks. Dig at the ore cutter, then DEPART for home.'
               : 'ALL SYSTEMS FITTED — the module is free: nothing holds it. Pick a destination and DEPART, or DOCK back to a berth.';
 
@@ -2793,8 +2801,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">${
             hop.departAt - now > 1000
               ? `Next launch window in ${secs(hop.departAt - now)} — DEPART casts off now and burns at the window.`
-              : isRing(pickerDest?.id) ? `Rocks to dig with an ore cutter. Keep ${RING_FUEL} fuel for the flight back.`
-                : 'Launch window open now.'
+              : siteNote(pickerDest?.id) || 'Launch window open now.'
           }${hop.windowEveryMs ? ` Windows every ${secs(hop.windowEveryMs)}.` : ''}</div>`
         : '';
       // Refusal copy — the button is the caller's ANSWER, so name the reason.
@@ -2883,7 +2890,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
                   // too (undockAndFly makes them first); then its own.
                   : isStationOwnRoom() ? stationFlyBlock(now)
                   : stationInTransit(listStationRecordsNow().find((st) => st.id === location.id) ?? {}, now) ? 'The station is between planets: fly by hand once it arrives.'
-                  : isRing(location.id) ? 'The rocks drift too close here to fly by hand: DEPART for a station first.'
+                  : digSite(location.id) ? `${digSite(location.id) === 'moon' ? 'The ship has landed here, and does not take off' : 'The rocks drift too close here to fly'} by hand: DEPART for a station first.`
                   : undockPoseFrom(location.id, now) === null ? 'This station is not on your station list, so there is nowhere to fly from.'
                     : '';
       const freeNoteNow = freeNote && now < freeNote.until ? freeNote.text : '';
@@ -2967,7 +2974,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         flightPanel = `
           <div style="margin-top:12px; padding:10px 12px; border:1px solid #00E676; border-radius:8px; background:rgba(0,230,118,0.10);">
             <div style="font-size:11px; color:#00E676; letter-spacing:0.5px;">✅ ARRIVED AT ${destName}</div>
-            <div style="font-size:10px; color:rgba(212,168,75,0.75); margin-top:6px;">${isRing(flight.destinationId) ? 'Easing in among the rocks.' : 'Docking at the berth follows on the commander\'s next tick.'}</div>
+            <div style="font-size:10px; color:rgba(212,168,75,0.75); margin-top:6px;">${digSite(flight.destinationId) ? 'Easing in among the rocks.' : 'Docking at the berth follows on the commander\'s next tick.'}</div>
           </div>`;
       } else {
         flightPanel = `
@@ -5272,12 +5279,10 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     const digger = diggerAt(deps.itemId, now);
     const hopper = digger?.ore ?? noOre();
     if (!mines && oreTotal(hopper) === 0) return '';
-    const day = ringDay(now);
-    const seam = digger?.doing === 'digging' ? seamsOfDay(day).find((s) => s.id === digger.robot.at) : undefined;
     const fullAt = hopperFullAt(deps.itemId, now);
     return workTitle('MINING') + digConsoleHtml({
-      mines, parked: cfg?.parked === true, ore: cfg?.ore, doing: digger?.doing ?? 'idle', hopper, pack: readPack(), owner: deps.canEdit(),
-      at: seam && { ore: seam.ore, rock: rockNameOf(day, seam.id) }, fullIn: fullAt === undefined ? undefined : fullAt - now,
+      mines, parked: cfg?.parked === true, ore: cfg?.ore, doing: digger?.doing ?? 'idle', site: digger?.site, hopper, pack: readPack(), owner: deps.canEdit(),
+      at: digger?.doing === 'digging' ? seamOn(rockDay(now), digger.robot.at!) : undefined, fullIn: fullAt === undefined ? undefined : fullAt - now,
     });
   };
   const workHtml = (): string => {
@@ -5314,7 +5319,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   };
   const takeOre = async (kind: OreKind): Promise<void> => {
     const here = roomStateHere();
-    const units = here ? await emptyHopper(deps.itemId, kind, deps.canEdit, ringStayHere) : 0;
+    const units = here ? await emptyHopper(deps.itemId, kind, deps.canEdit, digStayHere) : 0;
     flash = !here ? 'This room is still coming in: try again in a moment'
       : units === null ? 'Your pack cannot be saved in this browser, so the ore stays in the hopper' : null;
     render();

@@ -2,16 +2,18 @@
 
 import { describe, expect, it } from 'vitest';
 import { SCREEN_H, SCREEN_W } from './machineScreen';
+import { noOre, oreOf } from './ore';
 import { workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
 
-const pack = { iron: 7, silica: 3 };
+const pack = oreOf({ iron: 7, silica: 3, copper: 5 });
 
 describe("the workshop's screen", () => {
   it('offers one of each, or all the pack makes', () => {
     expect(workshopButtons(pack).map((b) => [b.act, b.label, b.makes])).toEqual([
       ['beam:one', 'MAKE 1', 1], ['beam:all', 'MAKE 3', 3], ['insulation:one', 'MAKE 1', 1], ['insulation:all', 'MAKE 1', 1],
+      ['copper:one', 'MAKE 1', 1], ['copper:all', 'MAKE 2', 2], ['plate:one', 'MAKE 1', 0], ['plate:all', 'MAKE ALL', 0],
     ]);
-    expect(workshopButtons({ iron: 1, silica: 0 }).every((b) => b.makes === 0)).toBe(true);
+    expect(workshopButtons(oreOf({ iron: 1 })).every((b) => b.makes === 0)).toBe(true);
   });
 
   it('has its buttons on the screen, none over another, each found where it is', () => {
@@ -34,12 +36,20 @@ describe("the workshop's screen", () => {
     expect(workshopNav(buttons, null, 'down')).toBe('beam:one');
     expect(workshopNav(buttons, 'beam:one', 'right')).toBe('beam:all');
     expect(workshopNav(buttons, 'beam:all', 'down')).toBe('insulation:all');
+    expect(workshopNav(buttons, 'insulation:all', 'down')).toBe('copper:all');
+    // Past the plates, which the pack has no ore for.
+    expect(workshopNav(buttons, 'copper:all', 'down')).toBe('copper:all');
     expect(workshopNav(buttons, 'insulation:all', 'left')).toBe('insulation:one');
     expect(workshopNav(buttons, 'insulation:one', 'up')).toBe('beam:one');
     expect(workshopNav(buttons, 'beam:one', 'up')).toBe('beam:one');
-    const noBeams = workshopButtons({ iron: 1, silica: 9 });
+    // Past what there is no ore for.
+    const noBlankets = workshopButtons(oreOf({ iron: 2, copper: 2 }));
+    expect(workshopNav(noBlankets, 'beam:all', 'down')).toBe('copper:all');
+    expect(workshopNav(noBlankets, 'copper:one', 'up')).toBe('beam:one');
+    const noBeams = workshopButtons(oreOf({ iron: 1, silica: 9 }));
     expect(workshopNav(noBeams, null, 'right')).toBe('insulation:one');
     expect(workshopNav(noBeams, 'insulation:one', 'up')).toBe('insulation:one');
-    expect(workshopNav(workshopButtons({ iron: 0, silica: 0 }), null, 'right')).toBeNull();
+    expect(workshopNav(workshopButtons(oreOf({ iron: 2, anorthite: 3 })), 'beam:one', 'down')).toBe('plate:one');
+    expect(workshopNav(workshopButtons(noOre()), null, 'right')).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * 🎒 The ore pack: what one player carries home from the Silent Ring.
+ * 🎒 The ore pack: what one player carries home from the rocks (digSites.ts).
  *
  * It is the player's own and goes wherever they go, so it is kept with this
  * browser (localStorage) and never in a room: another player can no more empty
@@ -18,7 +18,7 @@
 
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES, asOreCount, eachOre, mostOre, noOre, oreTotal } from './ore';
+import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 
 /** Units of ore a pack holds. */
@@ -69,22 +69,24 @@ function heard(e: StorageEvent): void {
 function read(): Pack {
   const ore = noOre();
   try {
-    const stored = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Record<string, unknown> | null;
+    const { id, made: from, took: out, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
-    for (const { kind } of ORES) {
-      const n = stored?.[kind];
+    // An ore that only a later version knows stays in too: it would be lost as
+    // this one writes.
+    for (const kind of Object.keys({ ...ore, ...asOreCount(held) }) as OreKind[]) {
+      const n = held[kind];
       if (typeof n !== 'number' || !Number.isFinite(n)) continue;
       ore[kind] = Math.min(room, Math.max(0, Math.floor(n)));
       room -= ore[kind];
     }
     // What was made, or taken, is counted under the name it was by, or not at all.
-    if (typeof stored?.id === 'string' && /^\w{1,16}$/.test(stored.id)) {
-      const made = Object.entries((stored.made ?? {}) as object).filter((m): m is [string, Materials] => isMaterials(m[1]));
-      const took = Object.entries((stored.took ?? {}) as object).flatMap(([hopper, all]): Array<[string, OreCount]> => {
+    if (typeof id === 'string' && /^\w{1,16}$/.test(id)) {
+      const made = Object.entries((from ?? {}) as object).filter((m): m is [string, Materials] => isMaterials(m[1]));
+      const took = Object.entries((out ?? {}) as object).flatMap(([hopper, all]): Array<[string, OreCount]> => {
         const count = asOreCount(all);
         return count ? [[hopper, count]] : [];
       });
-      return { ore, id: stored.id, made: new Map(made), took: new Map(took) };
+      return { ore, id, made: new Map(made), took: new Map(took) };
     }
   } catch {
     /* no storage, or not ours: an empty pack */
@@ -160,10 +162,10 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
   const pack = read();
   if (packRoom(pack.ore) < oreTotal(ore)) return null;
   const before = mostOre(known(pack.id), pack.took.get(hopper) ?? noOre());
-  const all = { ...before, ...eachOre((k) => before[k] + ore[k]) };
+  const all = moreOre(before, ore);
   // The one it took from last is the last on the list.
   const took = [...pack.took].filter(([name]) => name !== hopper).slice(1 - MAX_HOPPERS);
-  return write({ ...pack, ore: eachOre((k) => pack.ore[k] + ore[k]), took: new Map([...took, [hopper, all]]) }) ? all : null;
+  return write({ ...pack, ore: moreOre(pack.ore, ore), took: new Map([...took, [hopper, all]]) }) ? all : null;
 }
 
 /** Take ore out, all of it or none, and note what it became and for which room
@@ -172,8 +174,7 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
 export function spendOre(takes: OreCount, makes: Materials, roomId: string): boolean {
   const pack = read();
   if (ORES.some(({ kind }) => pack.ore[kind] < takes[kind])) return false;
-  const ore = eachOre((k) => pack.ore[k] - takes[k]);
   const made = new Map(pack.made);
   if (roomId) made.set(roomId, addMaterialsTo(made.get(roomId) ?? noMaterials(), makes));
-  return write({ ...pack, ore, made });
+  return write({ ...pack, ore: lessOre(pack.ore, takes), made });
 }

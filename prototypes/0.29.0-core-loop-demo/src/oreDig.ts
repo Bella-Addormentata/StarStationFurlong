@@ -1,7 +1,7 @@
 /**
  * 🔦 Cutting ore by hand: how a beam works its way along a seam.
  *
- * A unit of ore hangs on the five crystals along its stretch (ringRocks.ts).
+ * A unit of ore hangs on the five crystals along its stretch (oreRocks.ts).
  * The beam heats the crystals near where it points; with all five of a unit
  * cut through, the unit comes loose. A seam is dug from its start, and the
  * beam also warms the unit behind the front one, so a steady hand can sweep on
@@ -16,7 +16,7 @@
  * Pure: no DOM, no Three, no docs. Pinned by oreDig.test.ts.
  */
 
-import { CRYSTALS } from './ringRocks';
+import { CRYSTALS } from './oreRocks';
 
 /** Units a minute with nothing lost. */
 export const TOP_RATE = 4;

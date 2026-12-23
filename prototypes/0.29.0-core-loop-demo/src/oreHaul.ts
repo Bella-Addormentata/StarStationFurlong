@@ -6,13 +6,13 @@
  */
 
 import { roomStateHere } from './croupier';
-import { eachOre } from './ore';
+import { oreOf } from './ore';
 import type { OreKind } from './ore';
 import { takeLoose } from './oreDig';
 import type { Cut } from './oreDig';
 import { clearDug, digUnit, digVisit } from './oreDoc';
 import { packRoom, stowFrom, stowOre, withPack } from './orePack';
-import type { OreSeam } from './ringRocks';
+import type { OreSeam } from './oreRocks';
 import type { ShipStay } from './robotDig';
 import { diggerAt, digsSince, tendRobotDig, tookFrom } from './robotDigDoc';
 
@@ -39,7 +39,7 @@ export function bringIn(cut: Cut, seam: Pick<OreSeam, 'id' | 'ore'>, day: number
 /** Take one ore out of a robot's hopper, as much of it as is in there and fits:
  *  how many units that was, or null when the pack cannot be saved. Asked when it
  *  is this tab's turn at the pack: `may` the player empty it (still), and where
- *  is the ship (devices.ts ringStayHere)? */
+ *  is the ship (devices.ts digStayHere)? */
 export function emptyHopper(dock: string, kind: OreKind, may: () => boolean, where: () => ShipStay): Promise<number | null> {
   const visit = digVisit();
   return withPack((): number | null => {
@@ -51,7 +51,7 @@ export function emptyHopper(dock: string, kind: OreKind, may: () => boolean, whe
     const units = Math.min(digger?.ore[kind] ?? 0, packRoom());
     if (!digger || units < 1) return 0;
     const { hopper } = digger;
-    if (!stowFrom(hopper, eachOre((k) => (k === kind ? units : 0)), (pack) => tookFrom(hopper, pack))) return null;
+    if (!stowFrom(hopper, oreOf({ [kind]: units }), (pack) => tookFrom(hopper, pack))) return null;
     tendRobotDig(stay, now);
     return units;
   });

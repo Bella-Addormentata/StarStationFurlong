@@ -48,7 +48,7 @@ export const ALTITUDE_KNEE_KM = 400;
 
 /** Past this altitude nothing orbits (the top slot is under 190,000 km), and
  *  distances are true again: that is the way out to 🪨 the Silent Ring
- *  (silentRing.ts), and the planet shrinks behind a ship flying there. */
+ *  (digSites.ts), and the planet shrinks behind a ship flying there. */
 export const ALTITUDE_OPEN_KM = 200_000;
 
 /** An altitude above the surface, compressed (monotonic, 0 → 0). */

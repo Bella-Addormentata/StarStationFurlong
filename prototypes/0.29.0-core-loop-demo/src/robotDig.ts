@@ -1,6 +1,6 @@
 /**
  * 🤖 The digging robots' clock: what the robots aboard a ship have dug of the
- * Silent Ring's rocks by any moment.
+ * rocks at the Silent Ring or on the moon (digSites.ts) by any moment.
  *
  * A robot brings in a unit of ore a minute for as long as the ship is among the
  * rocks, whether anybody is aboard or not, and puts it in its own hopper. It
@@ -23,8 +23,9 @@
 
 import { ORES, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { RING_DAY_MS, ringDay, seamsOfDay } from './ringRocks';
-import type { RingStay } from './silentRing';
+import { ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
+import type { DigStay } from './digSites';
+import type { DigSite } from './stations';
 
 /** How long a robot takes over a unit of ore, ms. */
 export const UNIT_MS = 60_000;
@@ -66,6 +67,8 @@ export interface DigBook {
   /** When the ship left the rocks: null while it is among them, or on its way
    *  there. */
   left: number | null;
+  /** Whose rocks those are, while it is: the Silent Ring's unless it says. */
+  site?: DigSite;
   /** By their charging docks. */
   robots: Record<string, Digger>;
 }
@@ -74,8 +77,14 @@ export interface DigBook {
 export interface DigWorld {
   /** All the ore that ever came out of the hopper of a dock's robot. */
   taken(dock: string): OreCount;
-  /** Units cut by hand of each seam of a day's rocks. */
-  byHand(day: number): ReadonlyMap<string, number>;
+  /** Units cut by hand of each seam of a day's rocks at a site. */
+  byHand(day: number, site: DigSite): ReadonlyMap<string, number>;
+}
+
+/** Among whose rocks a book has the ship, or on its way there: null for
+ *  anywhere else. */
+export function siteOf({ left, site }: Pick<DigBook, 'left' | 'site'>): DigSite | null {
+  return left === null ? site ?? 'ring' : null;
 }
 
 /** The book brought up to a later moment. */
@@ -127,13 +136,14 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
   type Robot = (typeof all)[number];
   let dug: Record<string, number> = {};
   for (const { n } of all) for (const [seam, units] of Object.entries(n)) dug[seam] = (dug[seam] ?? 0) + units;
-  if (book.left !== null) return { book, next: Infinity, filled, dug };
+  const site = siteOf(book);
+  if (!site) return { book, next: Infinity, filled, dug };
   const robots = all.filter((r) => r.works);
   const digs = (r: Robot): boolean => oreTotal(inHopper(r)) < HOPPER_LIMIT;
 
   let at = book.at;
-  const rocksOf = (day: number) => ({ day, seams: new Map(seamsOfDay(day).map((s) => [s.id, s])), byHand: world.byHand(day) });
-  let rocks = rocksOf(ringDay(at));
+  const rocksOf = (day: number) => ({ day, seams: new Map(seamsOfDay(day, site).map((s) => [s.id, s])), byHand: world.byHand(day, site) });
+  let rocks = rocksOf(rockDay(at));
   /** Another day's rocks are up: no robot has been at them yet. */
   const dawn = (day: number): void => {
     rocks = rocksOf(day);
@@ -163,7 +173,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
     for (const r of robots) if (!digs(r)) r.at = undefined;
     for (const r of robots) if (digs(r) && !hasOre(r, r.at)) r.at = choose(r);
     const busy = robots.filter((r) => r.at !== undefined);
-    const midnight = (rocks.day + 1) * RING_DAY_MS;
+    const midnight = (rocks.day + 1) * ROCK_DAY_MS;
     const next = Math.min(midnight, ...busy.map((r) => at + UNIT_MS - r.part));
     if (at >= until) {
       const now = all.map(({ dock, ...r }): [string, Digger] => [dock, r]);
@@ -188,10 +198,10 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
       for (const r of robots) r.at = undefined;
       dawn(rocks.day + 1);
     }
-    if (at < until && (!robots.some(digs) || rocks.day - ringDay(book.at) > MAX_DAYS)) {
+    if (at < until && (!robots.some(digs) || rocks.day - rockDay(book.at) > MAX_DAYS)) {
       // Every hopper is full, however many days go by.
       at = until;
-      if (ringDay(at) !== rocks.day) dawn(ringDay(at));
+      if (rockDay(at) !== rocks.day) dawn(rockDay(at));
     }
   }
 }
@@ -199,7 +209,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
 /** The book as of another moment, with nothing dug in between. What a robot took
  *  of the rocks counts for as long as those are up. */
 export function movedTo(book: DigBook, at: number): DigBook {
-  if (ringDay(book.at) === ringDay(at)) return { ...book, at };
+  if (rockDay(book.at) === rockDay(at)) return { ...book, at };
   const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, n: {} }]);
   return { ...book, at, robots: Object.fromEntries(robots) };
 }
@@ -208,13 +218,19 @@ export function movedTo(book: DigBook, at: number): DigBook {
  *  it is after, if any. */
 export type DigCrew = ReadonlyMap<string, OreKind | undefined>;
 
-/** The ship as this game sees it: among the rocks or on its way (silentRing.ts
- *  ringStay), or null for anywhere else. Undefined when it came to rest among
- *  the rocks and may have left them since, which another game may know, and this
- *  one doesn't: then what the book says stands. */
-export type ShipStay = RingStay | null | undefined;
+/** The ship as this game sees it: among the rocks or on its way (digSites.ts
+ *  digStay), or null for anywhere else. `unsure` when it came to rest among the
+ *  rocks and may have left them since, which another game may know, and this one
+ *  doesn't: then what the book says stands. */
+export type ShipStay = (DigStay & { unsure?: boolean }) | null;
 
-const isHere = (stay: RingStay | null): boolean => stay !== null && stay.until === undefined;
+/** Among whose rocks the ship is by all that is known, or on its way there. */
+function siteNow(book: DigBook | null, stay: ShipStay): DigSite | null {
+  if (!stay || stay.until !== undefined) return null;
+  // With no robot at work, nobody wrote down where the ship went since.
+  const minded = book !== null && Object.values(book.robots).some((r) => r.works);
+  return stay.unsure && minded ? siteOf(book) : stay.site;
+}
 
 /** Is there something to write down: a robot that joined, left, or goes for
  *  another ore; a ship come to the rocks, or gone from them; or a new day's
@@ -224,8 +240,8 @@ export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, n
   const digging = Object.entries(book.robots).filter(([, r]) => r.works);
   if (digging.length !== crew.size || digging.some(([dock, r]) => !crew.has(dock) || crew.get(dock) !== r.ore)) return true;
   if (crew.size === 0) return false;
-  const here = book.left === null;
-  return (stay !== undefined && here !== isHere(stay)) || (here && ringDay(book.at) < ringDay(now));
+  const site = siteOf(book);
+  return site !== siteNow(book, stay) || (site !== null && rockDay(book.at) < rockDay(now));
 }
 
 /**
@@ -240,14 +256,15 @@ export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, n
 export function bookAt(
   book: DigBook | null, now: number, { crew, stay, world, name }: { crew: DigCrew; stay: ShipStay; world: DigWorld; name(): string },
 ): DigBook {
-  // With no robot at work, nobody wrote down where the ship went since.
-  const minded = book !== null && Object.values(book.robots).some((r) => r.works);
-  const here = stay === undefined ? !minded || book.left === null : isHere(stay);
-  let was = book && digOn(book, Math.min(now, stay?.until ?? now), world).book;
+  const here = siteNow(book, stay);
+  const lands = here !== null && book !== null && siteOf(book) !== here;
+  // Dug on until now, or until the ship left those rocks: that was before it
+  // landed among others, if it did.
+  let was = book && digOn(book, Math.min(now, stay?.until ?? (lands ? stay?.from : undefined) ?? now), world).book;
   const left = here ? null : was?.left ?? stay?.until ?? now;
   // It landed with nobody aboard to write that down: those the book has at work
   // have dug since then.
-  if (was && here && was.left !== null) was = digOn({ ...movedTo(was, Math.max(was.at, stay?.from ?? now)), left }, now, world).book;
+  if (was && lands) was = digOn({ ...movedTo(was, Math.max(was.at, stay?.from ?? now)), left, site: here }, now, world).book;
   // On its way there, all of them start as it lands.
   const at = Math.max(was?.at ?? 0, now, stay?.from ?? 0);
   was = was && emptied(movedTo(was, at), world.taken);
@@ -256,13 +273,13 @@ export function bookAt(
     // have come out of it before.
     const { got, out, n, part, ore: before, at: seam } = (was && robotOf(was, dock))
       ?? { got: world.taken(dock), out: world.taken(dock), n: {}, part: 0 };
-    const stays = here && ore === before && seam !== undefined;
+    const stays = here !== null && ore === before && seam !== undefined;
     return [dock, { got, out, n, part, works: true, ...(ore && { ore }), ...(stays && { at: seam }) }];
   });
   for (const [dock, { got, out, n, part }] of Object.entries(was?.robots ?? {})) {
     if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false }]);
   }
-  return { v: 1, ships: was?.ships ?? [name()], at, left, robots: Object.fromEntries(robots) };
+  return { v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), robots: Object.fromEntries(robots) };
 }
 
 /** A book with all that had come out of the hoppers by then in it. */
@@ -293,6 +310,13 @@ function asDigger(value: unknown): Digger | null {
   return robot;
 }
 
+/** A book as the room's record has it. A game from before the moon knows no
+ *  place but the Silent Ring: to that one, a ship on the moon has left the
+ *  rocks, and it leaves the robots be. */
+export function digBookRecord(book: DigBook): DigBook {
+  return book.site ? { ...book, left: book.at } : book;
+}
+
 /** A book out of a room's record, or null for anything else. It has every
  *  hopper in it, however many docks have come and gone: one left out would be
  *  its ore lost. No more robots are at work in it than ever are, and its times
@@ -309,7 +333,9 @@ export function asDigBook(value: unknown): DigBook | null {
     const robot = asDigger(r);
     return robot ? [[dock, { ...robot, works: robot.works && ++working <= MAX_DIGGERS }]] : [];
   });
-  return { v: 1, ships, at: Math.floor(b.at), left: b.left && Math.floor(b.left), robots: Object.fromEntries(robots) };
+  const moon = b.site === 'moon';
+  const left = moon ? null : b.left && Math.floor(b.left);
+  return { v: 1, ships, at: Math.floor(b.at), left, ...(moon && { site: 'moon' as const }), robots: Object.fromEntries(robots) };
 }
 
 /**
