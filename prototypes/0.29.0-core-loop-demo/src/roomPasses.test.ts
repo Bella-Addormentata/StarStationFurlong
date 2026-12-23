@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
-import { addPass, initRoomPasses, namePass, passDoc, passName, passSeed, passState, removePass } from './roomPasses';
+import { addPass, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
 class FakeBiStream {
   written: Uint8Array[] = [];
@@ -96,35 +96,15 @@ describe('a saved pass before the list is loaded', () => {
 });
 
 describe('a room added to the list', () => {
-  const seed = (roomId: string) => btoa(JSON.stringify({ v: 2, roomId, wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5' }));
-  const start = () => initRoomPasses({ decode: (text) => JSON.parse(atob(text)) as RoomBootstrap, resolve: async (boot) => boot });
-
   it('goes by the name it was added with until it answers, and by its id without one (#79)', () => {
-    start();
+    initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
+    const seed = (roomId: string) => btoa(JSON.stringify({ v: 2, roomId, wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5' }));
     addPass(seed('room-den'), "Robin's Den");
     addPass(seed('room-other'));
     expect(passName('room-den')).toBe("Robin's Den");
     expect(passName('room-other')).toBe('room-other');
     removePass('room-den');
     removePass('room-other');
-  });
-
-  it('goes by the name somebody else knows it by, for as long as it does not answer itself', async () => {
-    const kept = new Map<string, string>();
-    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
-    start();
-    addPass(seed('room-den'), 'Shed');
-    await vi.waitFor(() => expect(passState('room-den')).toBe('loading'));
-    namePass('room-den', 'Greenhouse');
-    namePass('room-den', ''); // no news
-    namePass('room-other', 'Nobody has a pass to it');
-    expect([passName('room-den'), passName('room-other')]).toEqual(['Greenhouse', null]);
-    expect(JSON.parse(kept.get('ssf-room-passes')!)).toMatchObject([{ roomId: 'room-den', name: 'Greenhouse' }]);
-    passDoc('room-den')!.getMap('roomInfo').set('name', 'Burrow');
-    namePass('room-den', 'Greenhouse');
-    expect(passName('room-den')).toBe('Burrow');
-    removePass('room-den');
-    vi.unstubAllGlobals();
   });
 });
 

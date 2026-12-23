@@ -13,6 +13,7 @@ import { getIdentityPub } from './keypair';
 import { jobIdOf, type DoorBuild } from './moduleBuild';
 import { finishModuleBuild, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartBill, apartSteps } from './moduleSize';
+import { keptDeed } from './roomDeedDoc';
 import { dismantleInAtlas, farEndOf, readAtlas, roomIdFromSeed, sharedRoomsNaming } from './stationAtlas';
 import { currentStation } from './stations';
 
@@ -29,6 +30,7 @@ function inputAt(hereRoomId: string): CandidateInput {
     jobsPartial: readRoomBuilds().partial,
     playerId: getPlayerId(),
     identityPub: getIdentityPub(),
+    deedOf: keptDeed,
     welcomeRoomId: currentStation()?.welcomeRoomId ?? null,
     // What this room's visitors published of the rooms naming a module, past
     // the ones the atlas keeps.

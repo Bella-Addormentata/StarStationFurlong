@@ -209,7 +209,7 @@ export function mountStationGates(host: HTMLElement, deps: StationGatesDeps, loo
           const door = atlas[roomId]?.doors[doorId];
           return door?.targetRoomId ? { roomId: door.targetRoomId, gangway: !isBerthDoor(door) } : null;
         },
-        owns: (roomId, doc) => (roomId === here ? deps.ownsHere() : ownsRoomIn(doc)),
+        owns: (roomId, doc) => (roomId === here ? deps.ownsHere() : ownsRoomIn(doc, roomId)),
         now: Date.now(),
       }),
     };

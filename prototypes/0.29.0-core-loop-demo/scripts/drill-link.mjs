@@ -146,9 +146,10 @@ await ctx.addInitScript({
       localStorage.setItem('ssf-player-name', ${JSON.stringify(name)});
     }
   } catch { /* storage refused */ }
-  // A host opens its own home room: without this a reused profile resumes
-  // the room it was last in (ssf-last-room), which need not be its own.
-  if (${JSON.stringify(role === 'host')}) { try { localStorage.removeItem('ssf-last-room'); } catch { /* storage refused */ } }
+  // A host opens its own home room: 'own' is that one (lastRoom.ts). A reused
+  // profile resumes the room it was last in otherwise, and a new one docks at
+  // the default station (#503).
+  if (${JSON.stringify(role === 'host')}) { try { localStorage.setItem('ssf-last-room', 'own'); } catch { /* storage refused */ } }
   performance.setResourceTimingBufferSize(10000);
   window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 200);
   window.cancelAnimationFrame = (id) => clearTimeout(id);

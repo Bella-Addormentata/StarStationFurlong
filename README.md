@@ -153,6 +153,25 @@ What it does not promise: a holder's copy may be old, and nothing yet proves a
 copy is complete or unaltered. Copies merge, so an old one is brought up to
 date by the first fresher holder that answers.
 
+## Whose a room is
+
+A room has a deed: a few lines in its own data, each signed with a player's key
+([`roomDeed.ts`](prototypes/0.29.0-core-loop-demo/src/roomDeed.ts)). The id of a
+new room is worked out from its maker's key, so nobody else can sign its first
+line. A hand-over adds a line signed by the owner, and an offer that is taken
+one signed by the taker, with the owner's signed offer in it. Whoever is in a
+room can still write over its data, so every game remembers the deeds it has
+seen, goes by them, and puts back what somebody took out
+([`roomDeedDoc.ts`](prototypes/0.29.0-core-loop-demo/src/roomDeedDoc.ts)).
+
+There is no server and no blockchain in this, and that is its limit: an owner
+who gives one room to two players has signed both, and each game stays with the
+one it saw first. A room from before there were deeds gets its first line from
+its owner's game at their next visit. Nothing in such a room's id says whose it
+is, so there, too, a game stays with the deed it saw first. The deed says whose
+a room is. It does not keep a changed game from altering what is in a room that
+it has a pass to.
+
 ---
 
 ## Cutting a release
