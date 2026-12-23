@@ -9,7 +9,7 @@ import { verifyIdentityStrict } from './keypair';
 import { offerSignBytes, type TransferOffer } from './offerBytes';
 import {
   deedLineId, firstDeedLine, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, plainRoomName, readDeed, roomSalt, signDeedLine, toRemember,
-  type Deed, type DeedDraft, type DeedLine,
+  type Deed, type DeedDraft, type DeedLine, type DeedMemory,
 } from './roomDeed';
 
 const b64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64url');
@@ -189,7 +189,7 @@ describe('an offer that somebody takes', () => {
   it('is refused once its owner took the offer back, and any other one is not', () => {
     const ends = next([first()], ann, { k: 'ends', to: ann.pub, nonce: 'n1' }, NOW + 1);
     const deed = read([first(), ends])!;
-    expect(deed).toMatchObject({ owner: ann.pub, since: 0, ended: new Set(['n1']) });
+    expect(deed).toMatchObject({ owner: ann.pub, since: 0, ended: new Map([['n1', NOW + 1]]) });
     expect(read([first(), ends, take(ben, offer(ann))], [first(), ends])?.owner).toBe(ann.pub);
     // One that Cat took on a copy of the room without that line.
     const other = take(cat, offer(ann, { nonce: 'n2' }));
@@ -250,20 +250,21 @@ describe('what a game remembers of a deed', () => {
   it('is all of it while there is room, then without the first ends of offers, then without the first hand-overs', () => {
     expect(deed.lines).toEqual(lines);
     const from = { owner: ann.pub, head: deedLineId(made), since: 0 };
+    const takenBack = [['n1', NOW + 2], ['n2', NOW + 3], ['n3', NOW + 4]];
     for (const [kept, rest] of [
       [lines, {}],
-      [[made, gave, ...ends], { ended: ['n1'] }],
-      [[made, gave], { ended: ['n1', 'n2', 'n3'] }],
-      [[gave], { from, ended: ['n1', 'n2', 'n3'] }],
+      [[made, gave, ...ends], { takenBack: takenBack.slice(0, 1) }],
+      [[made, gave], { takenBack }],
+      [[gave], { from, takenBack }],
     ] as const) {
       const memory = toRemember(deed, undefined, size(kept));
-      expect(memory).toEqual({ lines: kept, since: NOW, ...rest });
+      expect(memory).toEqual({ lines: kept, over: NOW, ...rest });
       if (kept !== lines) expect(toRemember(deed, undefined, size(kept) - 1)).not.toEqual(memory);
       // It says the same, with nothing in the room or all of it, and bit by bit comes to the same.
       for (const raw of [[], lines]) {
         const on = readDeed(MADE, raw, { known: memory })!;
-        expect(on).toMatchObject({ owner: ben.pub, head: deed.head, since: NOW, ended: deed.ended });
-        expect(toRemember(on, memory.from, size([gave]))).toEqual({ lines: [gave], from, ended: ['n1', 'n2', 'n3'], since: NOW });
+        expect(on).toMatchObject({ owner: ben.pub, head: deed.head, since: NOW, over: NOW, ended: deed.ended });
+        expect(toRemember(on, memory.from, size([gave]))).toEqual({ lines: [gave], from, over: NOW, takenBack });
       }
     }
   });
@@ -276,39 +277,9 @@ describe('what a game remembers of a deed', () => {
     expect(after(made, next([made], ann, { k: 'gave', to: cat.pub }, NOW + 60))?.owner).toBe(ben.pub);
     // What Ben took back is over with the room.
     const cats = after(took('n4'))!;
-    expect(cats).toMatchObject({ owner: cat.pub, lines: [gave, took('n4')], ended: new Set() });
-    expect(toRemember(cats, known.from, size(cats.lines))).toEqual({ lines: cats.lines, from: known.from, since: NOW + 50 });
-    expect(toRemember(cats, known.from, size([took('n4')]))).toEqual({ lines: [took('n4')], from: { owner: ben.pub, head: deed.head, since: NOW }, since: NOW + 50 });
-  });
-
-  it('is two hundred offers that are over, and where there are more, the time that all from before are', () => {
-    const many = Array.from({ length: 199 }, (_, i) => `old${i}`);
-    const long = { ...deed, ended: new Set([...many, ...deed.ended]) };
-    const [, n2, n3] = lines.slice(2);
-    expect(toRemember(long, undefined, size([made, gave, n2, n3]))).toEqual({ lines: [made, gave, n2, n3], ended: [...many, 'n1'], since: NOW });
-    const known = toRemember(long, undefined, size([made, gave, n3]));
-    expect(known).toEqual({ lines: [made, gave, n3], since: n2.at });
-    const takes = (nonce: string, issuedAt: number) => cat.line(nextDeedLine(read([made, gave])!, {
-      k: 'took', to: cat.pub, offer: offer(ben, { issuedAt, nonce }),
-    }, NOW + 50));
-    for (const [nonce, issuedAt, holds] of [['old0', NOW + 1, false], ['n1', NOW + 1, false], ['x', n2.at!, false], ['n3', n2.at! + 1, false], ['x', n2.at! + 1, true]] as const) {
-      expect(readDeed(MADE, [made, gave, takes(nonce, issuedAt)], { known })?.owner).toBe(holds ? cat.pub : ben.pub);
-    }
-    // It stays that way, and what Ben writes next comes after it.
-    const on = readDeed(MADE, lines, { known })!;
-    expect(toRemember(on, undefined, size(lines))).toEqual(known);
-    expect(nextDeedLine(on, { k: 'gave', to: cat.pub }, NOW).at).toBe(n2.at! + 1);
-    // The next owner begins anew.
-    const cats = readDeed(MADE, [takes('x', NOW + 9)], { known })!;
-    expect(toRemember(cats, undefined, size(cats.lines))).toEqual({ lines: cats.lines, since: NOW + 50 });
-  });
-
-  it('dates none of it later than a next line can be', () => {
-    const last = ben.line({ ...nextDeedLine(read([made, gave])!, { k: 'ends', to: ben.pub, nonce: 'n1' }, NOW), at: Number.MAX_SAFE_INTEGER });
-    const ended = new Set(Array.from({ length: 201 }, (_, i) => `old${i}`));
-    const known = toRemember({ ...deed, lines: [made, gave, last], ended }, undefined, size([made, gave]));
-    const given = next([made, gave], ben, { k: 'gave', to: cat.pub }, readDeed(MADE, [], { known })!.since + 1);
-    expect(readDeed(MADE, [given], { known })?.owner).toBe(cat.pub);
+    expect(cats).toMatchObject({ owner: cat.pub, lines: [gave, took('n4')], ended: new Map() });
+    expect(toRemember(cats, known.from, size(cats.lines))).toEqual({ lines: cats.lines, from: known.from, over: NOW + 50 });
+    expect(toRemember(cats, known.from, size([took('n4')]))).toEqual({ lines: [took('n4')], from: { owner: ben.pub, head: deed.head, since: NOW }, over: NOW + 50 });
   });
 
   it('begins with the owner by whose offer the room went on, where that one signed no first line', () => {
@@ -317,10 +288,62 @@ describe('what a game remembers of a deed', () => {
     const bens = ben.line(nextDeedLine(offeredDeed(OLD, by), { k: 'took', to: ben.pub, offer: by }, NOW + 5));
     const old = read([bens], [], ben.pub, OLD)!;
     expect(old.lines).toEqual([unsigned, bens]);
-    expect(toRemember(old, undefined, size(old.lines))).toEqual({ lines: [bens], since: NOW + 5 });
+    expect(toRemember(old, undefined, size(old.lines))).toEqual({ lines: [bens], over: NOW + 5 });
     const known = toRemember(old, undefined, size([bens]));
-    expect(known).toEqual({ lines: [bens], from: { owner: ann.pub, head: deedLineId(unsigned), since: 0 }, since: NOW + 5 });
+    expect(known).toEqual({ lines: [bens], from: { owner: ann.pub, head: deedLineId(unsigned), since: 0 }, over: NOW + 5 });
     expect(readDeed(OLD, [], { known })?.owner).toBe(ben.pub);
+  });
+});
+
+describe('more offers taken back than a game remembers', () => {
+  const made = first();
+  const gave = next([made], ann, { k: 'gave', to: ben.pub });
+  /** Ben took back an offer at each of these times. */
+  const back = (times: readonly number[]): DeedLine[] => times.map((at, i) => (
+    { v: 1, k: 'ends', room: MADE, to: ben.pub, prev: deedLineId(gave), at, nonce: `x${i}`, sig: 'A'.repeat(86) }
+  ));
+  const numbers = (some: readonly DeedLine[]) => some.map(({ nonce, at }) => [nonce, at]);
+  /** What a game remembers that finds these in the room. */
+  const remembers = (raw: readonly DeedLine[], known?: DeedMemory): DeedMemory =>
+    toRemember(readDeed(MADE, [made, gave, ...raw], { known, verify: () => true })!, undefined, JSON.stringify([made, gave]).length);
+  const backs = back(Array.from({ length: 203 }, (_, i) => NOW + 10 + i));
+  const known = remembers(backs);
+
+  it('are the last two hundred, and a time until which all are over', () => {
+    expect(remembers(backs.slice(0, 200))).toEqual({ lines: [made, gave], over: NOW, takenBack: numbers(backs.slice(0, 200)) });
+    expect(known).toEqual({ lines: [made, gave], over: NOW + 12, takenBack: numbers(backs.slice(3)) });
+  });
+
+  it('are the same ones whatever is left of them in the room, and in whichever order they came in', () => {
+    const late: DeedLine = { ...backs[0], nonce: 'late', at: NOW + 5 };
+    for (const raw of [[], backs, backs.slice(0, 3), [late]]) expect(remembers(raw, known)).toEqual(known);
+    let bits: DeedMemory | undefined;
+    for (const some of [backs.slice(100), backs.slice(0, 50), backs.slice(50, 100)]) bits = remembers(some, bits);
+    expect(bits).toEqual(known);
+    // Also where all of them have the same time.
+    const atOnce = back(Array.from({ length: 203 }, () => NOW + 10));
+    const once = remembers(atOnce);
+    expect(once).toMatchObject({ over: NOW + 10, takenBack: { length: 200 } });
+    expect(remembers(atOnce, once)).toEqual(once);
+  });
+
+  it('are over all the same, and so is any other one made until then, but none made later', () => {
+    for (const [nonce, issuedAt, holds] of [['x0', NOW + 1, false], ['y', NOW + 12, false], ['y', NOW + 13, true], ['x50', NOW + 13, false]] as const) {
+      const took = cat.line(nextDeedLine(read([made, gave])!, { k: 'took', to: cat.pub, offer: offer(ben, { nonce, issuedAt }) }, NOW + 300));
+      const deed = readDeed(MADE, [took], { known })!;
+      expect(deed.owner).toBe(holds ? cat.pub : ben.pub);
+      // The next owner begins anew.
+      if (holds) expect(toRemember(deed, undefined, 10_000)).toEqual({ lines: [made, gave, took], over: NOW + 300 });
+    }
+  });
+
+  it('don’t keep the room from being given on, also at a time before that', () => {
+    const given = next([made, gave], ben, { k: 'gave', to: cat.pub }, NOW + 5);
+    for (const at of [NOW + 10, Number.MAX_SAFE_INTEGER]) {
+      const over = remembers(back(Array.from({ length: 201 }, () => at)));
+      expect(over.over).toBe(at);
+      expect(readDeed(MADE, [given], { known: over })).toMatchObject({ owner: cat.pub, since: NOW + 5, over: NOW + 5 });
+    }
   });
 });
 

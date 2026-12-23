@@ -217,7 +217,7 @@ function writeMark(nonce: string, mark: OfferMark): void {
  *  every write. (UI gates to the maker; dev-phase LWW as everywhere.) */
 export function revokeOffer(offer: TransferOffer, myName: string): boolean {
   if (!docAlive()) return false;
-  if (offer.asset.kind === 'deed') endDeedOffer(boundDoc!, offer.asset.roomId, offer.nonce); // 🔏 no game takes it after that
+  if (offer.asset.kind === 'deed') endDeedOffer(boundDoc!, offer.asset.roomId, offer); // 🔏 no game takes it after that
   writeMark(offer.nonce, {
     status: 'revoked', byPub: getIdentityPub(), byName: myName,
     at: Date.now(), exp: offer.expiresAt, kind: offer.asset.kind,
@@ -259,7 +259,8 @@ function deedMoved(doc: Y.Doc, o: TransferOffer): string | null {
   const roomId = o.asset.kind === 'deed' ? o.asset.roomId : '';
   const deed = deedIn(doc, roomId);
   if (deed?.ended.has(o.nonce)) return 'The maker revoked this offer.';
-  return ownerKeyIn(doc, roomId) === o.makerPub && o.issuedAt > (deed?.since ?? 0) ? null : 'The deed has changed hands since this offer was made.';
+  if (ownerKeyIn(doc, roomId) !== o.makerPub || o.issuedAt <= (deed?.since ?? 0)) return 'The deed has changed hands since this offer was made.';
+  return o.issuedAt <= (deed?.over ?? 0) ? 'The maker revoked this offer.' : null;
 }
 
 /** What became of an offer, as the doc of its room has it. The marks are not
@@ -299,7 +300,7 @@ export function standByOffers(roomId: string): void {
     const moved = deedMoved(boundDoc!, offer) !== null;
     if (Date.now() >= offer.expiresAt) {
       if (Date.now() < offer.expiresAt + MARK_GC_GRACE_MS) continue;
-      if (!moved) endDeedOffer(boundDoc!, roomId, offer.nonce);
+      if (!moved) endDeedOffer(boundDoc!, roomId, offer);
       dropOfferMade(offer.nonce);
       continue;
     }

@@ -27,7 +27,7 @@ export const DEED_MAP = 'deed';
 
 // ── What this game remembers ────────────────────────────────────────────────
 
-const KEY = 'ssf-room-deeds'; // [{ room, lines, from, ended, since, id }, …], seen last at the end
+const KEY = 'ssf-room-deeds'; // [{ room, lines, from, over, takenBack, id }, …], seen last at the end
 
 /** Past it the ones seen longest ago go, but for the player's own. */
 const ROOMS_MAX = 200;
@@ -201,16 +201,19 @@ export function takeDeed(doc: Y.Doc, roomId: string, offer: TransferOffer): void
   if (deed?.owner === offer.makerPub) write(doc, roomId, nextDeedLine(deed, { k: 'took', to: getIdentityPub(), offer }, Date.now()));
 }
 
-/** An offer the player made of their room stands no longer. */
-export function endDeedOffer(doc: Y.Doc, roomId: string, nonce: string, roomKeyB64?: string): void {
+/** An offer the player made of their room stands no longer. That is never dated
+ *  before the offer, also where the clock was set back in between: a game goes by the
+ *  time alone once it forgets the number (toRemember). */
+export function endDeedOffer(doc: Y.Doc, roomId: string, { nonce, issuedAt }: TransferOffer, roomKeyB64?: string): void {
   const deed = beginDeed(doc, roomId, roomKeyB64);
-  if (deed?.owner === getIdentityPub()) write(doc, roomId, nextDeedLine(deed, { k: 'ends', to: deed.owner, nonce }, Date.now()));
+  if (deed?.owner === getIdentityPub()) write(doc, roomId, nextDeedLine(deed, { k: 'ends', to: deed.owner, nonce }, Math.max(Date.now(), issuedAt)));
 }
 
 /** When an offer of the player's room is made, for one made now: after the room
- *  came to them, though the clock of who gave it to them may be ahead. */
+ *  came to them, though the clock of who gave it to them may be ahead, and after
+ *  the ones that are over. */
 export function deedOfferTime(roomId: string, now: number): number {
-  return Math.max(now, (keptOf(roomId)?.since ?? 0) + 1);
+  return Math.max(now, (keptDeed(roomId)?.over ?? 0) + 1);
 }
 
 // ── Putting it right ────────────────────────────────────────────────────────
