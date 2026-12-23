@@ -30,9 +30,9 @@
 //! run under the wallet spend lease (`chia_publish::WALLET_LEASE`): GIVE so it
 //! never picks a coin another spend is consuming, CLAIM so the courtesy check,
 //! the coin pick and the push are one critical section and a gift still
-//! landing counts as a coin in the wallet. testnet11 by default; on mainnet
-//! only for development until P8 (every gift and donation links addresses on
-//! a public chain). On mainnet the node never GIVEs: a gift would send real
+//! landing counts as a coin in the wallet. On mainnet, the release builds'
+//! network (chia_network.rs), a gift or a donation links addresses on a
+//! public chain for good. There the node never GIVEs: a gift would send real
 //! XCH into a jar nobody holds a key for ([`MAINNET_NO_GIVE`]). Nor does it
 //! TAKE there (stage 4 design §4.5): a mojo into the SSF wallet marks it as a
 //! player's ([`MAINNET_NO_TAKE`]), and nobody claims from a room's own dish,

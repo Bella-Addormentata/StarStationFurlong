@@ -7,10 +7,11 @@ license = "WTFPL"
 description = "StarStation Furlong - Tauri Client & Node Host"
 
 [features]
-# Development only, until stage 5 of the mainnet transition: the app's network
-# is Chia mainnet. It sets SSF_CHIA_NETWORK=mainnet on the node it spawns (a
-# node built with its own `chia-mainnet`), and the node's hello must say
-# mainnet. Release builds leave it out.
+# The app's network is Chia mainnet. It sets SSF_CHIA_NETWORK=mainnet on the
+# node it spawns (a node built with its own `chia-mainnet`, or that node
+# stops), and the node's hello must say mainnet. Release builds name it since
+# stage 5 of the mainnet transition (release.yml); a build without it is a
+# developer's, on testnet11.
 chia-mainnet = []
 
 [dependencies]

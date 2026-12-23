@@ -13,14 +13,16 @@ name: "✅ PR Checks"
 #      INVISIBLE to a default check, so a PR could break them without anyone
 #      noticing until the tag-time release build (#87's near-miss: a review fix to
 #      the gated module shipped without ever having been compiled).
-#   5. `cargo test --features chia-publish,torrent` — the release build's feature
-#      set, with the TV's torrent lane (torrent_lane.rs + the forked librqbit
-#      crates under vendor/) — and a Windows `cargo check` of the same, since the
-#      torrent feature brings C code (aws-lc-sys) that only the release would
-#      otherwise compile on Windows. Beside it, ⛓️ the dev-only `chia-mainnet`
-#      feature: its tests run with SSF_CHIA_NETWORK=mainnet set, which proves
-#      no test reads the network from the environment, and the release set
-#      is checked with it added.
+#   5. `cargo test --features chia-publish,torrent,house-fold,chia-mainnet` — the
+#      release build's feature set, with the TV's torrent lane (torrent_lane.rs
+#      + the forked librqbit crates under vendor/) — and a Windows `cargo check`
+#      of the same, since the torrent feature brings C code (aws-lc-sys) that
+#      only the release would otherwise compile on Windows. ⛓️ `chia-mainnet`
+#      is in that set since stage 5 of the mainnet transition: the node players
+#      get runs on Chia mainnet when nothing names a network. Beside it, the
+#      same feature with SSF_CHIA_NETWORK=testnet11 set, which proves no test
+#      reads the network from the environment or from the build's default,
+#      and a check of the set without mainnet, a developer's own build.
 #   6. 🏦 The SSF wallet's own tests (`chia_wallet*`, `chia_at_rest`) on Windows and macOS, and a
 #      macOS `cargo check` of the release set: the wallet's identity file is
 #      written with hard links, directory syncs and owner-only modes that differ
@@ -29,9 +31,11 @@ name: "✅ PR Checks"
 #      macOS path would first compile in the tag-time release.
 #   7. 🖥️ `cargo test` on the desktop shell (src-tauri) on Linux, with the
 #      WebKit/GTK libraries the release's Linux build installs: the sidecar
-#      spawn's own test (it must clear SSF_CHIA_NETWORK), and the backup
-#      window's channel, scheme and caller tests, with and without the
-#      development-only `chia-mainnet` feature.
+#      spawn's own test (the app names its own network to the node, whatever
+#      SSF_CHIA_NETWORK the app itself was started with), and the backup
+#      window's channel, scheme and caller tests, without the `chia-mainnet`
+#      feature (a developer's build, on testnet11) and with it (the release),
+#      and the release's network guard in the app's build script.
 
 on:
   pull_request:
@@ -110,21 +114,22 @@ jobs:
       # the pin; there the page's in-game off closes its connections, and a
       # third start reads the switch's file and builds the lane closed. It
       # takes about four minutes, so it runs once, in the set players get
-      # (house-fold included, since 6b-1c-iii), and not in the chia-publish
-      # or mainnet steps.
-      - name: 🧪 cargo test --features chia-publish,torrent,house-fold (the release set)
-        run: cargo test --features chia-publish,torrent,house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
+      # (house-fold included, since 6b-1c-iii, and chia-mainnet, since stage 5
+      # of the mainnet transition), and not in the chia-publish or testnet11
+      # steps. Its nodes are started on testnet11 by name, where an SSF
+      # wallet makes itself, which the control run's proof needs; one more
+      # start, with no network named, shows the release's node on mainnet.
+      - name: 🧪 cargo test --features chia-publish,torrent,house-fold,chia-mainnet (the release set)
+        run: cargo test --features chia-publish,torrent,house-fold,chia-mainnet --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
 
-      # ⛓️ Chia mainnet, a development build only (release.yml never names the
-      # feature): it compiles and passes, and with the variable set here every
-      # test still passes, so none reads the network from the environment.
-      - name: 🧪 SSF_CHIA_NETWORK=mainnet cargo test --features chia-publish,chia-mainnet
+      # ⛓️ A mainnet build taken to the test network: with the variable set
+      # here every test still passes, as every test passes above with none
+      # set, so no test reads the network from the environment or from the
+      # build's default.
+      - name: 🧪 SSF_CHIA_NETWORK=testnet11 cargo test --features chia-publish,chia-mainnet
         env:
-          SSF_CHIA_NETWORK: mainnet
+          SSF_CHIA_NETWORK: testnet11
         run: cargo test --features chia-publish,chia-mainnet --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
-
-      - name: 🔎 cargo check --features chia-publish,torrent,chia-mainnet
-        run: cargo check --features chia-publish,torrent,chia-mainnet --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
 
       # 🧮 The node's copy of the pages' fold: their TypeScript run in QuickJS
       # (rquickjs, a C dependency) behind a feature the release names since
@@ -139,6 +144,8 @@ jobs:
       - name: 🧪 cargo test --features house-fold (the QuickJS fold, its worker process and the shadow)
         run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins fold_view
 
+      # The release's lanes without mainnet: what a developer builds to run
+      # them on testnet11.
       - name: 🔎 cargo check --features chia-publish,torrent,house-fold
         run: cargo check --features chia-publish,torrent,house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
 
@@ -157,9 +164,9 @@ jobs:
         with:
           workspaces: '${{ env.RELEASE_FRONTEND }}/ssf-p2p-node -> target'
 
-      - name: 🔎 cargo check --features chia-publish,torrent,house-fold
+      - name: 🔎 cargo check --features chia-publish,torrent,house-fold,chia-mainnet
         shell: bash
-        run: cargo check --features chia-publish,torrent,house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
+        run: cargo check --features chia-publish,torrent,house-fold,chia-mainnet --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
 
       # 🏦 The SSF wallet's tests on NTFS and the Windows API (the filters
       # match chia_wallet::, chia_wallet_switch:: and chia_at_rest::, whose
@@ -199,8 +206,8 @@ jobs:
         with:
           workspaces: '${{ env.RELEASE_FRONTEND }}/ssf-p2p-node -> target'
 
-      - name: 🔎 cargo check --features chia-publish,torrent,house-fold --tests
-        run: cargo check --features chia-publish,torrent,house-fold --tests --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
+      - name: 🔎 cargo check --features chia-publish,torrent,house-fold,chia-mainnet --tests
+        run: cargo check --features chia-publish,torrent,house-fold,chia-mainnet --tests --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml
 
       # 🧮 The fold's child process on macOS (the release's .dmg carries the
       # node): the pipes, the kill and the reaper, the real `--fold-worker`
@@ -255,7 +262,36 @@ jobs:
       - name: 🧪 cargo test (src-tauri)
         run: cargo test --manifest-path ${{ env.RELEASE_FRONTEND }}/src-tauri/Cargo.toml
 
-      # The development-only mainnet build of the app (its network constant,
-      # the node's SSF_CHIA_NETWORK=mainnet); release builds leave it out.
+      # The mainnet build of the app (its network constant, the node's
+      # SSF_CHIA_NETWORK=mainnet): what release.yml builds since stage 5 of
+      # the mainnet transition.
       - name: 🧪 cargo test --features chia-mainnet (src-tauri)
         run: cargo test --features chia-mainnet --manifest-path ${{ env.RELEASE_FRONTEND }}/src-tauri/Cargo.toml
+
+      # ⛓️ The release's own guard (src-tauri/build.rs): with SSF_RELEASE_NET
+      # set, as release.yml sets it, the app builds only for that network. A
+      # mainnet release whose feature was lost stops in the build script, and
+      # with the feature it builds and says in one warning line that the
+      # network was checked.
+      - name: 🔎 SSF_RELEASE_NET=mainnet builds the app only with chia-mainnet
+        shell: bash
+        env:
+          SSF_RELEASE_NET: mainnet
+        run: |
+          manifest="$RELEASE_FRONTEND/src-tauri/Cargo.toml"
+          if out=$(cargo check --manifest-path "$manifest" 2>&1); then
+            echo "$out" | tail -n 20
+            echo "::error::an app without chia-mainnet built under SSF_RELEASE_NET=mainnet"
+            exit 1
+          fi
+          echo "$out" | tail -n 20
+          case "$out" in
+            *"SSF_RELEASE_NET=mainnet, but this app is being built for testnet11"*) ;;
+            *) echo "::error::the build stopped, but not at the release's network guard"; exit 1 ;;
+          esac
+          out=$(cargo check --features chia-mainnet --manifest-path "$manifest" 2>&1) || { echo "$out" | tail -n 40; exit 1; }
+          echo "$out" | tail -n 20
+          case "$out" in
+            *"this app is built for Chia mainnet, as SSF_RELEASE_NET asks"*) ;;
+            *) echo "::error::the mainnet app built, but its build script did not say that the release's network was checked"; exit 1 ;;
+          esac

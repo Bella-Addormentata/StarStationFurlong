@@ -54,8 +54,9 @@
 //! the node id the same log carries, which is the link stage 4 closes on
 //! chain, so the notice says to keep the log private ([`audit_of`]). The
 //! switch changes nothing else: no write, no file, no screen and nothing
-//! sent to a peer. It reads the same on every network, since the review
-//! runs on testnet11 first and then on mainnet dev builds.
+//! sent to a peer. It reads the same on every network, since a review reads
+//! a node's own writes wherever that node runs: on testnet11, or on mainnet,
+//! the network of the release builds.
 
 use std::ffi::OsStr;
 

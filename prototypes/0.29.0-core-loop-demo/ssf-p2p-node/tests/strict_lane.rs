@@ -18,16 +18,26 @@
 //! the closed lane's startup line and the lane's own unit tests stand for
 //! the strict run's three ticks.
 //!
-//! The runs are one test, one after the other: the node binds fixed ports
-//! (HTTP on 127.0.0.1:8080 or 8081, WebTransport on UDP 4443), so two nodes
-//! cannot run at once.
+//! The release's own network (stage 5 of the mainnet transition): those
+//! three runs name testnet11, where an SSF wallet makes itself, which is
+//! what the control run's proof stands on. A fourth run, in a build with
+//! `chia-mainnet` (the release set is one), names no network: the node says
+//! it runs on Chia mainnet by default, keeps its Chia files in mainnet's own
+//! folder, and makes no wallet though `SSF_CHIA_LANE=1` holds the wallet on,
+//! since off a test network a wallet is made only in the desktop app.
+//!
+//! The three switch runs are one test, one after the other, and the release
+//! run is a second test that waits its turn ([`one_node`]): the node binds
+//! fixed ports (HTTP on 127.0.0.1:8080 or 8081, WebTransport on UDP 4443),
+//! so two nodes cannot run at once.
 //!
 //! The runs take about four minutes together, so this file runs once per CI
-//! run, in the release feature set (`chia-publish,torrent`, what release.yml
-//! builds and players get), which the cfg below names. The chia-publish,
-//! mainnet and house-fold steps build without `torrent` and leave it out. The
-//! Windows and macOS steps that build the release set run the wallet's tests
-//! alone, by name, so they build this file and do not run it.
+//! run, in the release feature set (`chia-publish,torrent,house-fold,chia-mainnet`,
+//! what release.yml builds and players get), of which the cfg below names
+//! the two this file needs. The chia-publish, testnet11 and house-fold steps
+//! build without `torrent` and leave it out. The Windows and macOS steps
+//! that build the release set run the wallet's tests alone, by name, so they
+//! build this file and do not run it.
 //!
 //! The node is pointed at nothing but the listener: the pin alone
 //! (`SSF_CHIA_PIN_ONLY=1`, so no introducer and no public peer), no Mainline
@@ -36,7 +46,8 @@
 //! the endpoint binds, it asks the local network's gateway for a mapping
 //! (UPnP, NAT-PMP or PCP), and that never reaches the listener. The test's
 //! own `SSF_*` variables are not passed on, so a developer's or CI's
-//! `SSF_CHIA_NETWORK`, or any other, cannot change what is tested.
+//! `SSF_CHIA_NETWORK`, or any other, cannot change what is tested: each run
+//! names its network itself, or names none on purpose.
 #![cfg(all(feature = "chia-publish", feature = "torrent"))]
 
 use std::fs::File;
@@ -45,7 +56,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -120,6 +131,26 @@ const CHIA_FILES: &[&str] = &[
 
 /// Mainnet's own folder of state files (`MAINNET_DIR`, src/chia_network.rs).
 const MAINNET_DIR: &str = "chia-mainnet";
+
+/// The variable that names the node's network (`NET_ENV`,
+/// src/chia_network.rs), and the test network's id.
+const NET_ENV: &str = "SSF_CHIA_NETWORK";
+const TESTNET11: &str = "testnet11";
+
+/// What a node says first when nothing names a network and its build has
+/// mainnet (`network_line`, src/chia_network.rs), and why its startup load
+/// makes no wallet there (`MINT_NEEDS_APP`, src/chia_wallet.rs).
+#[cfg(feature = "chia-mainnet")]
+const MAINNET_BY_DEFAULT: &str = "⛓️ Chia network: mainnet (the default). Real XCH.";
+#[cfg(feature = "chia-mainnet")]
+const MINT_NEEDS_APP: &str = "On Chia mainnet a new SSF wallet is made only in the desktop app, which can show its 24 words.";
+
+/// How long the release run waits for its HTTP server at most, and how long
+/// it goes on after that: the wallet's load is long over by then.
+#[cfg(feature = "chia-mainnet")]
+const RELEASE_BOUND: Duration = Duration::from_secs(60);
+#[cfg(feature = "chia-mainnet")]
+const RELEASE_AFTER: Duration = Duration::from_secs(5);
 
 /// The in-game switch's file (`LANE_FILE`, src/chia_strict.rs).
 const LANE_FILE: &str = "chia_lane_off.json";
@@ -304,11 +335,18 @@ struct Node {
 }
 
 impl Node {
+    /// Start the node on testnet11, by name: the network of the strict, the
+    /// control and the setting runs, in every build.
+    fn start(scratch: &Scratch, pin: SocketAddr, strict: bool) -> Self {
+        Self::start_on(scratch, pin, strict, Some(TESTNET11))
+    }
+
     /// Start the node in `scratch`'s directory, `pin` its one full node, with
-    /// `SSF_NO_CHIA_LANE=1` when `strict`. The test's own `SSF_*` variables
+    /// `SSF_NO_CHIA_LANE=1` when `strict`, on the network `net` names, or
+    /// with none named: its build's own. The test's own `SSF_*` variables
     /// are removed first; the rest of its environment (PATH, HOME, TMPDIR and
     /// the like) is passed on.
-    fn start(scratch: &Scratch, pin: SocketAddr, strict: bool) -> Self {
+    fn start_on(scratch: &Scratch, pin: SocketAddr, strict: bool, net: Option<&str>) -> Self {
         let log = File::create(scratch.log()).expect("the node's log");
         let mut command = Command::new(BIN);
         command
@@ -331,6 +369,9 @@ impl Node {
             .env("SSF_IROH_PORT", "0");
         if strict {
             command.env("SSF_NO_CHIA_LANE", "1");
+        }
+        if let Some(net) = net {
+            command.env(NET_ENV, net);
         }
         let child = command.spawn().expect("the node starts");
         Self { child: Some(child), started: Instant::now() }
@@ -424,12 +465,23 @@ fn tail(log: &Path) -> String {
 /// for Chia, and writes no Chia file; without it the same node dials the pin
 /// within two ticks. The page's in-game off then closes those connections
 /// before it answers, and the file it saves holds Chia off at the next
-/// start, until the page turns it back on.
+/// start, until the page turns it back on. Those runs are on testnet11, by
+/// name.
 #[test]
 fn the_strict_switch_keeps_the_pin_undialled_and_the_control_dials_it() {
+    let _turn = one_node();
     strict_run();
     let scratch = control_run();
     setting_run(scratch);
+}
+
+/// One node at a time, for the tests of this file: the node binds fixed
+/// ports, so each test holds this for as long as its nodes run. A test that
+/// failed while it held it leaves no node behind ([`Node`] is killed once
+/// dropped), so the next one goes on.
+fn one_node() -> MutexGuard<'static, ()> {
+    static ONE_NODE: Mutex<()> = Mutex::new(());
+    ONE_NODE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// `SSF_NO_CHIA_LANE=1`: for three watcher ticks no connection reaches the
@@ -584,4 +636,85 @@ fn setting_run(scratch: Scratch) {
     node.stop();
     println!("setting: {} connection(s) to the pin in {}s", pin.accepted(), ran.as_secs());
     assert_eq!(pin.accepted(), 0, "setting: the pin was dialled");
+}
+
+/// ⛓️ The release's own network (stage 5 of the mainnet transition): the
+/// same binary in a directory of its own with no network named, a pin, and
+/// the wallet held on by `SSF_CHIA_LANE=1` (the directory's remembered
+/// switch is testnet11's file, which a mainnet node never reads). A build
+/// with `chia-mainnet`, which the release set is, runs on Chia mainnet: it
+/// says so first, makes mainnet's own folder owner-only and makes no wallet
+/// in it, since off a test network one is made only in the desktop app's
+/// window, and it says that too. No Chia file is written at the data root,
+/// where testnet11's live, and the fingerprint names mainnet and its
+/// genesis as the default. (The wallet's at-rest line is said here as in
+/// the control run: the node says it when the wallet's switch is on, before
+/// the load that then makes nothing.)
+#[cfg(feature = "chia-mainnet")]
+#[test]
+fn with_no_network_named_a_mainnet_build_runs_on_mainnet_and_makes_no_wallet_by_itself() {
+    let _turn = one_node();
+    let scratch = Scratch::new("release");
+    let pin = Pin::start();
+    let mut node = Node::start_on(&scratch, pin.addr, false, None);
+    let mut up: Option<Duration> = None;
+    let ran = node.run_until(&scratch, "release", RELEASE_BOUND + RELEASE_AFTER, |elapsed| {
+        if !log_of(&scratch).contains(HTTP_LINE) {
+            return false;
+        }
+        elapsed >= *up.get_or_insert(elapsed) + RELEASE_AFTER
+    });
+    let log = log_of(&scratch);
+    let port = http_port(&log).unwrap_or_else(|| panic!("release: no HTTP port within {ran:?}. The log ends:\n{}", tail(&scratch.log())));
+    let network = chia_network_of(port);
+    node.stop();
+    let cwd = scratch.cwd();
+    let inside: Vec<String> = match std::fs::read_dir(cwd.join(MAINNET_DIR)) {
+        Ok(entries) => {
+            let mut names: Vec<String> = entries.map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        }
+        Err(e) => panic!("release: no {MAINNET_DIR}/ in the node's directory ({e}). The log ends:\n{}", tail(&scratch.log())),
+    };
+    println!(
+        "release: {} connection(s) to the pin in {}s; the node's directory holds {:?}, and {MAINNET_DIR}/ holds {inside:?}",
+        pin.accepted(),
+        ran.as_secs(),
+        scratch.names()
+    );
+    assert_eq!(log.lines().next(), Some(MAINNET_BY_DEFAULT), "release: the node's first line");
+    assert!(log.contains(MINT_NEEDS_APP), "release: the node does not say why it made no wallet. The log ends:\n{}", tail(&scratch.log()));
+    for line in [WINS, LANE_OFF] {
+        assert!(!log.contains(line), "release: the log has {line:?}");
+    }
+    assert_eq!(
+        network,
+        r#""chia_network":{"id":"mainnet","genesis":"ccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb","source":"default"}"#,
+        "release: the fingerprint"
+    );
+    for file in CHIA_FILES {
+        assert!(!cwd.join(file).exists(), "release: {file} was written at the data root, where testnet11's files live");
+        assert!(!cwd.join(MAINNET_DIR).join(file).exists(), "release: {MAINNET_DIR}/{file} was written, though nobody asked for a wallet or a listing");
+    }
+    let names = scratch.names();
+    let others: Vec<&String> = names.iter().filter(|name| name.starts_with("chia") && *name != SWITCH_FILE && *name != MAINNET_DIR).collect();
+    assert!(others.is_empty(), "release: Chia files at the data root beside the switch and {MAINNET_DIR}/: {others:?}");
+    assert_eq!(std::fs::read(cwd.join(SWITCH_FILE)).expect("the switch is still there"), SWITCH, "release: testnet11's switch is left as it was");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(cwd.join(MAINNET_DIR)).expect("mainnet's folder").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "release: {MAINNET_DIR}/ is not owner-only");
+    }
+}
+
+/// The fingerprint's `chia_network` object, as text, and nothing else of it.
+#[cfg(feature = "chia-mainnet")]
+fn chia_network_of(port: u16) -> String {
+    let (status, body) = ask(port, "GET", "/api/fingerprint");
+    assert_eq!(status, 200, "the fingerprint");
+    let Some(at) = body.find("\"chia_network\":") else { return "none".to_string() };
+    let rest = &body[at..];
+    rest[..rest.find('}').map(|end| end + 1).unwrap_or(rest.len())].to_string()
 }

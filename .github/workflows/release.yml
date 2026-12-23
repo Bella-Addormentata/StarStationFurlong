@@ -422,7 +422,24 @@ jobs:
           # checkpoints, counting agreements and mismatches in
           # /api/fingerprint. It writes nothing to any doc. SSF_HOUSE_FOLD=0
           # turns it off.
-          cargo build --release --features chia-publish,torrent,house-fold --manifest-path "$RELEASE_FRONTEND/ssf-p2p-node/Cargo.toml"
+          # ⛓️ And Chia mainnet (`chia-mainnet`, stage 5 of the mainnet
+          # transition): a node built with it runs on mainnet when nothing
+          # names a network (chia_network.rs). The app below is built with
+          # its own `chia-mainnet`, so it starts this node on mainnet and
+          # takes only a mainnet hello for its backup window.
+          cargo build --release --features chia-publish,torrent,house-fold,chia-mainnet --manifest-path "$RELEASE_FRONTEND/ssf-p2p-node/Cargo.toml"
+          # A network the node does not know stops it at once, before it
+          # opens a file or binds a socket, with one line that names this
+          # build's own default (chia_network.rs, `net_of`): mainnet, or no
+          # release.
+          node="$RELEASE_FRONTEND/ssf-p2p-node/target/release/ssf-p2p-node"
+          [ -f "$node.exe" ] && node="$node.exe"
+          said=$(SSF_CHIA_NETWORK=which "$node" 2>&1 || true)
+          echo "$said"
+          case "$said" in
+            *"or leave it unset for mainnet."*) ;;
+            *) echo "::error::the bundled node does not run on Chia mainnet by default"; exit 1 ;;
+          esac
           triple=$(rustc -vV | sed -n 's/^host: //p')
           mkdir -p "$RELEASE_FRONTEND/src-tauri/binaries"
           if [ -f "$RELEASE_FRONTEND/ssf-p2p-node/target/release/ssf-p2p-node.exe" ]; then
@@ -456,10 +473,18 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # ⛓️ The app's build script stops the build unless the app is built
+          # for this network (src-tauri/build.rs): the feature below reaches
+          # cargo through the bundler's command line, and a flag lost on the
+          # way must fail the release, not ship an app on the test network.
+          SSF_RELEASE_NET: mainnet
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           projectPath: ${{ env.RELEASE_FRONTEND }}
-          args: --config release-frontend.json ${{ matrix.args }}
+          # ⛓️ `chia-mainnet` is the app's own feature of that name
+          # (src-tauri/Cargo.toml): its network is Chia mainnet, as the
+          # bundled node's is.
+          args: --features chia-mainnet --config release-frontend.json ${{ matrix.args }}
 
   # ── Stage 2b: build the sovereign P2P node and attach it to the same draft ─
   # The node is ALSO bundled inside every installer via bundle.externalBin
@@ -490,7 +515,7 @@ jobs:
         with:
           workspaces: '${{ env.RELEASE_FRONTEND }}/ssf-p2p-node -> target'
 
-      - name: 🛰️ Build sovereign P2P node (release — one binary, chia-read + chia-publish + torrent)
+      - name: 🛰️ Build sovereign P2P node (release — one binary, chia-read + chia-publish + torrent, on Chia mainnet)
         shell: bash
         run: |
           NODE="$RELEASE_FRONTEND/ssf-p2p-node"
@@ -500,7 +525,17 @@ jobs:
           # MSVC, so the Windows-GNU iroh-relay cdylib export-ordinal wall does NOT
           # apply here and no special linker flag is needed (that flag is a
           # local-GNU-only workaround).
-          cargo build --release --features chia-publish,torrent,house-fold --manifest-path "$NODE/Cargo.toml"
+          # ⛓️ The same feature set as the bundled node's, `chia-mainnet`
+          # included: this node runs on Chia mainnet when nothing names a
+          # network, and SSF_CHIA_NETWORK=testnet11 takes it to the test
+          # network.
+          cargo build --release --features chia-publish,torrent,house-fold,chia-mainnet --manifest-path "$NODE/Cargo.toml"
+          said=$(SSF_CHIA_NETWORK=which "$NODE/target/release/ssf-p2p-node.exe" 2>&1 || true)
+          echo "$said"
+          case "$said" in
+            *"or leave it unset for mainnet."*) ;;
+            *) echo "::error::the standalone node does not run on Chia mainnet by default"; exit 1 ;;
+          esac
           cp "$NODE/target/release/ssf-p2p-node.exe" ssf-p2p-node.exe
           ls -la ssf-p2p-node*.exe
 

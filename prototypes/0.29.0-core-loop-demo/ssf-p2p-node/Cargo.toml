@@ -200,14 +200,17 @@ chia-publish = [
     "dep:bip39", "dep:windows-sys",
     "dep:security-framework", "dep:security-framework-sys", "dep:core-foundation",
 ]
-# ⛓️ Chia mainnet for development builds only (stage 2 of the mainnet
-# transition): lets `SSF_CHIA_NETWORK=mainnet` select it (chia_network.rs).
-# It changes nothing else: all the mainnet code is in every chia-read build.
-# Release builds leave it out (release.yml builds chia-publish,torrent), so
-# they refuse mainnet and stop. A mainnet node holds an SSF wallet of real
-# XCH: only the desktop app's window shows its 24 words, and a new one is
-# made only while that app's channel is live (chia_wallet_switch::may_mint);
-# one already on disk loads without it.
+# ⛓️ Chia mainnet (stage 2 of the mainnet transition made it a setting,
+# stage 5 the release's network): a build with this feature runs on mainnet
+# when nothing names a network, and `SSF_CHIA_NETWORK=testnet11` takes it to
+# the test network (chia_network.rs). A build without it, a plain
+# `cargo build`, runs on testnet11 and refuses mainnet. It changes nothing
+# else: all the mainnet code is in every chia-read build. Release builds
+# name it (release.yml builds chia-publish,torrent,house-fold,chia-mainnet).
+# A mainnet node holds an SSF wallet of real XCH: only the desktop app's
+# window shows its 24 words, and a new one is made only while that app's
+# channel is live (chia_wallet_switch::may_mint); one already on disk loads
+# without it.
 chia-mainnet = ["chia-read"]
 # Back-compat alias: `--features chia-lane` keeps meaning "the whole lane".
 chia-lane = ["chia-publish"]

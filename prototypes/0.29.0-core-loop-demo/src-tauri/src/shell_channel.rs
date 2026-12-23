@@ -77,36 +77,37 @@ pub const TESTNET11: Net = Net {
     name: "testnet11",
 };
 
+#[cfg_attr(not(feature = "chia-mainnet"), allow(dead_code))]
 pub const MAINNET: Net = Net {
     id: "mainnet",
     genesis: "ccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb",
     name: "Chia mainnet",
 };
 
-/// The app's network, fixed when it is built: testnet11, or Chia mainnet in
-/// a development build with the `chia-mainnet` feature. The node's hello
-/// must name the same network, or the backup window stays off.
+/// The app's network, fixed when it is built: Chia mainnet with the
+/// `chia-mainnet` feature, which the release builds name, and testnet11
+/// without it, a developer's build. The node's hello must name the same
+/// network, or the backup window stays off.
 #[cfg(not(feature = "chia-mainnet"))]
 pub const SHELL_NET: Net = TESTNET11;
 #[cfg(feature = "chia-mainnet")]
 pub const SHELL_NET: Net = MAINNET;
 
-/// The command that starts the node at `program`, for every spawn. It
-/// removes `SSF_CHIA_NETWORK`, `SSF_SHELL_CHANNEL` and `SSF_WT_PORT` from the
-/// child's environment, so a variable in the player's environment can never
-/// move the bundled node to another chain, turn its channel on, or move it
-/// off the page port the app looks for a running node on. A `chia-mainnet`
-/// build then sets the network to mainnet (the node must be a `chia-mainnet`
-/// build too, or it exits and the hello fails). Only [`attach`] sets the
-/// channel's variable.
+/// The command that starts the node at `program`, for every spawn. It sets
+/// `SSF_CHIA_NETWORK` to the app's own network ([`SHELL_NET`]) and removes
+/// `SSF_SHELL_CHANNEL` and `SSF_WT_PORT` from the child's environment, so a
+/// variable in the player's environment can never move the bundled node to
+/// another chain, turn its channel on, or move it off the page port the app
+/// looks for a running node on. The network is named in every build, so the
+/// node's own default never decides it: a node whose build has a different
+/// default runs on the app's network, and one whose build does not have
+/// that network (mainnet, without `chia-mainnet`) exits and the hello
+/// fails. Only [`attach`] sets the channel's variable.
 pub fn node_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
-    cmd.env_remove(NETWORK_ENV);
+    cmd.env(NETWORK_ENV, SHELL_NET.id);
     cmd.env_remove(CHANNEL_ENV);
     cmd.env_remove(WT_PORT_ENV);
-    if cfg!(feature = "chia-mainnet") {
-        cmd.env(NETWORK_ENV, MAINNET.id);
-    }
     cmd
 }
 
@@ -815,8 +816,7 @@ mod tests {
         attach(&mut cmd);
         let envs: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
         assert_eq!(envs.get(std::ffi::OsStr::new(CHANNEL_ENV)), Some(&Some(std::ffi::OsStr::new("1"))));
-        let net = if cfg!(feature = "chia-mainnet") { Some(std::ffi::OsStr::new("mainnet")) } else { None };
-        assert_eq!(envs.get(std::ffi::OsStr::new(NETWORK_ENV)), Some(&net));
+        assert_eq!(envs.get(std::ffi::OsStr::new(NETWORK_ENV)), Some(&Some(std::ffi::OsStr::new(SHELL_NET.id))), "still the app's network");
         assert_eq!(envs.get(std::ffi::OsStr::new(WT_PORT_ENV)), Some(&None), "still removed");
         assert_eq!(envs.len(), 3);
     }
