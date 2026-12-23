@@ -92,6 +92,9 @@ export function buildMinerGear(): MinerGear {
     lumps.setMatrixAt(i, new THREE.Matrix4().compose(place, new THREE.Quaternion().setFromEuler(new THREE.Euler(i, i * 2.1, i * 0.7)), new THREE.Vector3(1, 0.9, 1)));
     lumps.setColorAt(i, new THREE.Color(ORES[0].color));
   }
+  // As far as a full hopper goes, however little is in it as it is first drawn:
+  // that is worked out once, and what is outside the picture by it isn't drawn.
+  lumps.computeBoundingSphere();
   const hopper = part('minerHopper', cage, new THREE.Mesh(boxes(straps), dark), lumps);
   hopper.position.copy(AT);
 

@@ -263,9 +263,11 @@ export function bookAt(
   return { v: 1, ship: was?.ship ?? name(), at, left, robots: Object.fromEntries(robots) };
 }
 
-/** A book with all that had come out of the hoppers by then in it. */
+/** A book with all that had come out of the hoppers by then in it. That is never
+ *  less than it says itself: where one player took ore in two tabs at once, the
+ *  room may have the word of the one that knew less. */
 export function emptied(book: DigBook, taken: DigWorld['taken']): DigBook {
-  const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, out: taken(dock) }]);
+  const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, out: mostOre(r.out, taken(dock)) }]);
   return { ...book, robots: Object.fromEntries(robots) };
 }
 

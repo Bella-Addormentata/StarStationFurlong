@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { heap } from './minerGear';
+import { buildMinerGear, heap } from './minerGear';
 import { noOre, oreInfo } from './ore';
 import { CASINO_PATROL, PoolWaiter } from './poolWaiter';
 
@@ -21,6 +21,18 @@ describe('the ore in a hopper', () => {
       expect([of(colors, IRON), of(colors, SILICA)]).toEqual([irons, silicas]);
     }
     expect(heap({ iron: 60, silica: 0 })).toHaveLength(12); // more than fits
+  });
+
+  it('is drawn to the very edge of the picture, though there was none as it was first drawn', () => {
+    const { hopper, fill } = buildMinerGear();
+    const lumps = hopper.children.find((o) => o instanceof THREE.InstancedMesh)!;
+    const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.PerspectiveCamera(60, 1, 0.1, 100).projectionMatrix);
+    hopper.position.set(5 * Math.tan(Math.PI / 6) - 0.1, 0, -5); // just inside of it
+    hopper.updateMatrixWorld(true);
+    fill(noOre());
+    view.intersectsObject(lumps);
+    fill({ iron: 50, silica: 0 });
+    expect(view.intersectsObject(lumps)).toBe(true);
   });
 });
 

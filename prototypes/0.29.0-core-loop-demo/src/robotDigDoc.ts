@@ -4,10 +4,10 @@
  *
  * It is in the ship's own room doc:
  *
- *   `book:<game>`         → the book, as that game last wrote it
- *   `took:<pack>:<dock>`  → all the ore one player's pack ever took out of the
- *                           hopper of that dock's robot; the pack has the count
- *                           too (orePack.ts)
+ *   `book:<game>`                → the book, as that game last wrote it
+ *   `took:<pack>:<ship>:<dock>`  → all the ore one player's pack ever took out
+ *                                  of the hopper of that dock's robot; the pack
+ *                                  has the count too (orePack.ts)
  *
  * Nothing is written while the robots simply dig. A game aboard writes the
  * book when a robot joins them or stops, when the ship reaches the rocks or
@@ -19,7 +19,9 @@
  * other there are several, and every game reads the same out of them all
  * (robotDig.ts mergeBooks). What was taken out of a hopper stays, also when its
  * dock is long gone: the same one may come back, and a game that has not heard
- * that it went may still have ore in it.
+ * that it went may still have ore in it. The ship is the name that the book has
+ * for it. Two games that each began a book have one each: then the same pack has
+ * a count for either, and both are out of the one hopper.
  *
  * Which robots dig is in the `robot` map (robotDoc.ts), as their routine.
  * Rebinds per join from main.ts, like oreDoc.
@@ -119,7 +121,7 @@ function readRecords(map: Y.Map<unknown>, now: number): Records {
 function takenIn(map: Y.Map<unknown>): DigWorld['taken'] {
   const taken = new Map<string, OreCount>();
   for (const [key, value] of map.entries()) {
-    const dock = /^took:\w{1,16}:(.*)$/s.exec(key)?.[1];
+    const dock = /^took:\w{1,16}:\w{1,16}:(.*)$/s.exec(key)?.[1];
     const ore = dock === undefined ? null : asOreCount(value);
     if (!ore) continue;
     taken.set(dock!, moreOre(taken.get(dock!) ?? noOre(), ore));
@@ -206,24 +208,27 @@ function crewOf(doc: Y.Doc): DigCrew {
 
 /** What this player's pack took out of the hoppers and the room has no word of
  *  yet, by key: that is written once the pack is (oreHaul.ts emptyHopper), or by
- *  the next visit, should this one be cut off in between. */
+ *  the next visit, should this one be cut off in between. Also where the room
+ *  has the word of another of the player's tabs, from before. */
 function owed(map: Y.Map<unknown>, book: DigBook | null): Array<[string, OreCount]> {
   if (!book) return [];
   const { pack, took } = tookAll();
-  return Object.keys(book.robots).flatMap((dock): Array<[string, OreCount]> => {
-    const known = tookBy(map, dock, pack);
-    const all = mostOre(known, took.get(hopperOf(book, dock)) ?? noOre());
-    return ORES.some(({ kind }) => all[kind] > known[kind]) ? [[tookKey(dock, pack), all]] : [];
+  const here = new Set(Object.keys(book.robots).map((dock) => hopperOf(book, dock)));
+  return [...took].flatMap(([hopper, count]): Array<[string, OreCount]> => {
+    const key = tookKey(hopper, pack);
+    if (!here.has(hopper) && !map.has(key)) return []; // another ship's
+    const known = tookBy(map, hopper, pack);
+    const all = mostOre(known, count);
+    return ORES.some(({ kind }) => all[kind] > known[kind]) ? [[key, all]] : [];
   });
 }
 
-const tookKey = (dock: string, pack: string): string => `took:${pack}:${dock}`;
-const tookBy = (map: Y.Map<unknown>, dock: string, pack: string): OreCount => asOreCount(map.get(tookKey(dock, pack))) ?? noOre();
+const tookKey = (hopper: string, pack: string): string => `took:${pack}:${hopper}`;
+const tookBy = (map: Y.Map<unknown>, hopper: string, pack: string): OreCount => asOreCount(map.get(tookKey(hopper, pack))) ?? noOre();
 
-/** The room's word for all that one pack ever took out of the hopper of a dock's
- *  robot. */
-export function tookFrom(dock: string, pack: string): OreCount {
-  return tookBy(ensureMap(), dock, pack);
+/** The room's word for all that one pack ever took out of a hopper. */
+export function tookFrom(hopper: string, pack: string): OreCount {
+  return tookBy(ensureMap(), hopper, pack);
 }
 
 /**
