@@ -5602,8 +5602,9 @@ function fileHomePass(): void {
   if (home) fileInMyRooms(home);
 }
 
+/** The game puts it there, not the player. */
 function fileInMyRooms({ roomId, name, pass }: PlayerHome): void {
-  if (pass && !roomHostedHere(roomId) && passSeed(roomId) === null) addPass(pass, name);
+  if (pass && !roomHostedHere(roomId) && passSeed(roomId) === null) addPass(pass, name, { byItself: true });
 }
 
 /** The module the player stands in, `roomId`, is their home from now on. `way`
@@ -5853,7 +5854,7 @@ function fileListed(room: Pick<MyModule, "roomId" | "name" | "key" | "nodes">, f
     return true;
   }
   const more = withPassRoutes(held, { ...pass, wtUrl: "", certHashesB64: [] });
-  if (collectMemberHints(more).length > collectMemberHints(held).length) addPass(encodeBootstrapSeed(more));
+  if (collectMemberHints(more).length > collectMemberHints(held).length) addPass(encodeBootstrapSeed(more), "", { byItself: true });
   return true;
 }
 

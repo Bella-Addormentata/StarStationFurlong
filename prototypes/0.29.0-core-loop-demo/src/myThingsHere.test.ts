@@ -86,7 +86,7 @@ const deps: HereDeps = {
     if (!way) return;
     const ways = [...(held?.memberHints ?? []), ...(way.memberHints ?? [])];
     const all = ways.filter(({ irohNodeId }, i) => ways.findIndex((w) => w.irohNodeId === irohNodeId) === i);
-    if (!held || all.length > held.memberHints!.length) addPass(homeSeed({ ...way, memberHints: all }), room.name);
+    if (!held || all.length > held.memberHints!.length) addPass(homeSeed({ ...way, memberHints: all }), room.name, { byItself: true });
   },
   said: () => void said++,
   now: () => now,
@@ -256,6 +256,25 @@ describe('what the player does at one computer', () => {
     addPass(pass('greenhouse', 5), 'Greenhouse');
     expect(over('laptop', 'desktop').rooms).toEqual(['Greenhouse']);
     expect(rooms()).toEqual(['greenhouse']);
+  });
+
+  it('counts for more than what the game files by itself: a key thrown out stays out', () => {
+    // Thrown out while they were in the room. They go on from there at a computer
+    // that was not on before, and its game files the way into the room they are in.
+    removePass('greenhouse');
+    computers.delete('desktop');
+    open('desktop');
+    now += 60_000;
+    vi.setSystemTime(now);
+    addPass(pass('greenhouse', 4), 'Greenhouse', { byItself: true });
+    addPass(pass('greenhouse', 5), '', { byItself: true });
+    addPass(pass('cellar'), 'Cellar', { byItself: true });
+    expect([rooms(), said]).toEqual([['cellar', 'greenhouse'], 1]);
+    // One that they said nothing of goes along like any other.
+    expect(over('desktop', 'laptop').rooms).toEqual(['Cellar']);
+    expect(rooms()).toEqual(['cellar']);
+    over('laptop', 'desktop');
+    expect(rooms()).toEqual(['cellar']);
   });
 
   it('is said once: what came from the other computer is not their word again', () => {
@@ -428,6 +447,7 @@ describe('the game', () => {
   it('files a room of the list as one of the player\'s own, and tells the list of every change', () => {
     const wired = bodyOf('const thingsHere: HereDeps = {', '\nfollowChanges(thingsHere);');
     expect(wired).toContain('file: (room) => void fileListed(room, true),');
+    expect(bodyOf('function fileListed(')).toContain('addPass(encodeBootstrapSeed(more), "", { byItself: true });');
     expect(wired).toContain('said: () => thingsExchange.soon(),');
     expect(wired).toContain('isWelcome: (roomId) => roomId === DEFAULT_STATION.welcomeRoomId,');
     expect(main.match(/\nfollowChanges\(thingsHere\);\n/g)).toHaveLength(1);

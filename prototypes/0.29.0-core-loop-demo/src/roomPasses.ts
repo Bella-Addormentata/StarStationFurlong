@@ -49,6 +49,7 @@ export interface RoomPass {
   seed: string;
   roomId: string;
   name: string;
+  /** When the player put it here; 0 where the game did, by itself. */
   addedAt: number;
 }
 
@@ -178,8 +179,14 @@ export function setActivePassRoom(roomId: string | null): void {
  * renders the list; the user enters a room once it reads READY. `name` is what
  * the room is called where that is known already: a new entry shows it until
  * the room itself answers, in place of what a room without a name is called.
+ * `byItself`: the game files it, not the player. That is no word of theirs, so
+ * where they threw the key out on another computer, it stays out.
  */
-export function addPass(seed: string, name = ''): { ok: true; roomId: string } | { ok: false; error: string } {
+export function addPass(
+  seed: string,
+  name = '',
+  { byItself = false } = {},
+): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
   const boot = deps.decode(seed.trim());
   if (!boot) return { ok: false, error: 'Invalid pass — paste a room link or seed.' };
@@ -191,15 +198,15 @@ export function addPass(seed: string, name = ''): { ok: true; roomId: string } |
     persist();
     if (roomId !== activeRoomId) startPrefetch(existing);
     notify();
-    tell(roomId, existing);
+    if (!byItself) tell(roomId, existing);
     return { ok: true, roomId };
   }
-  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: Date.now() };
+  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: byItself ? 0 : Date.now() };
   passes.push(pass);
   persist();
   startPrefetch(pass);
   notify();
-  tell(roomId, pass);
+  if (!byItself) tell(roomId, pass);
   return { ok: true, roomId };
 }
 

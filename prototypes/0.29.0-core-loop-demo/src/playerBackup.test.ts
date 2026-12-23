@@ -325,7 +325,7 @@ describe('the backup in the game (main.ts)', () => {
 
   it('puts the home in MY ROOMS under its name, which the room itself cannot say before it answers', () => {
     expect(bodyOf('function fileHomePass(')).toContain('fileInMyRooms(home);');
-    expect(bodyOf('function fileInMyRooms(')).toContain('passSeed(roomId) === null) addPass(pass, name);');
+    expect(bodyOf('function fileInMyRooms(')).toContain('passSeed(roomId) === null) addPass(pass, name, { byItself: true });');
   });
 
   it('goes by what the player did on this computer only where it is the same player', () => {
