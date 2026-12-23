@@ -2,8 +2,9 @@
  * 🧍🧍 A computer that more than one player plays on. What it keeps of their
  * modules goes by their keys (deeds.ts, mintedModules.ts). The rest of what is
  * theirs is kept for each of them apart: the contacts, the passes in MY ROOMS, the
- * offers they made, the lists that go to their other computers (playerList.ts),
- * and what the rooms know them as here, which their chips lie under (identity.ts).
+ * offers they made, that they have other computers (lastRoomKeeper.ts), the lists
+ * that go to these (playerList.ts), and what the rooms know them as here, which
+ * their chips lie under (identity.ts).
  * Those of the player who was here first are in storage as they always were, and
  * those of another one beside them, under that one's key. So nothing has to be
  * moved when a backup is loaded, and a window that is still open with the player
@@ -77,4 +78,15 @@ export function takesOver(next: string, leaves: string | null, newcomer: boolean
   } catch {
     /* privacy mode, or full */
   }
+}
+
+/** In another window, what the player of this one had here went along with the
+ *  `next` one. This window would go on under an id that is not theirs any more. */
+export function onGoneAlong(startAgain: () => void): void {
+  window.addEventListener('storage', ({ key, oldValue, newValue: next }) => {
+    const here = playerHere();
+    if (key !== OWNER || next === null || next === here || (oldValue ?? here) !== here) return;
+    over = true;
+    startAgain();
+  });
 }

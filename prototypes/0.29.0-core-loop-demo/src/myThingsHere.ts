@@ -115,6 +115,8 @@ function bringContact(pub: string, { name, friend = false, card, nodes, at }: Th
     contact.cardIssuedAt = card.sig ? card.issuedAt : undefined;
     contact.cardSig = card.sig;
     contact.cardName = card.sig ? card.name : undefined;
+  } else if (!card && nodes && !held?.hints) {
+    contact.hints = { irohNodeId: nodes[0] }; // an older game took their card in and did not keep it
   }
   if (JSON.stringify(contact) !== JSON.stringify(held)) putContact(contact);
   return !held;

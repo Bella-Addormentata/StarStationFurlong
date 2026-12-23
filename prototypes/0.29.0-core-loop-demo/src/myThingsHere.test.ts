@@ -369,6 +369,39 @@ describe('a contact', () => {
     expect(reconstructCard(getContact(KIM)!)).not.toBeNull();
   });
 
+  it('that an older game kept without their card can be called from the other computer too', () => {
+    const met = { pub: KIM, name: 'Kim', friend: true, addedAt: 1 };
+    here().set('ssf-contacts', JSON.stringify([{ ...met, hints: hints(2) }]));
+    over('desktop', 'laptop');
+    expect(getContact(KIM)).toMatchObject({ friend: true, hints: { irohNodeId: nodeId(2) } });
+    // One who knows a way to them keeps it: nothing says which is the later one.
+    here().set('ssf-contacts', JSON.stringify([{ ...met, hints: hints(7) }]));
+    now += DAY;
+    open('desktop');
+    setFriend(KIM, false);
+    over('desktop', 'laptop');
+    expect(getContact(KIM)).toMatchObject({ friend: false, hints: hints(7) });
+    // A newer card counts, though it has no way to them any more.
+    addContactFromCard(cardOf(2, 'Kim'));
+    open('desktop');
+    here().set('ssf-contacts', JSON.stringify([met]));
+    over('laptop', 'desktop');
+    expect(getContact(KIM)?.hints).toEqual(hints(2));
+  });
+
+  it('has their newest card back with the next look, where an older one was pasted', () => {
+    const older = cardOf(2, 'Kim');
+    vi.setSystemTime(NOW + DAY);
+    now += DAY;
+    const newer = cardOf(2, 'Kim', 7);
+    open('desktop');
+    addContactFromCard(newer);
+    addContactFromCard(older);
+    listThingsHere(deps);
+    expect(getContact(KIM)?.hints).toEqual(hints(7));
+    expect(reconstructCard(getContact(KIM)!)).not.toBeNull();
+  });
+
   it('that was met in a room has no card, and loses none by that', () => {
     addContactFromCard(cardOf(2, 'Kim'));
     over('desktop', 'laptop');

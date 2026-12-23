@@ -497,7 +497,7 @@ import { createListExchange } from "./listTravel";
 import { MODULES, arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
 import { THINGS, myComputers } from "./myThings";
 import { followChanges, learnThings, listThingsHere, thingsArrivedLine, type HereDeps } from "./myThingsHere";
-import { nameOwner, takenOver, takesOver } from "./playersHere";
+import { nameOwner, onGoneAlong, takenOver, takesOver } from "./playersHere";
 import { createChipsFollow } from "./chipsFollow";
 import {
   becameTheirs,
@@ -14277,6 +14277,10 @@ async function init() {
 
   console.log("🚀 StarStation Furlong - Initializing...");
   nameOwner(); // 🧍🧍 whose the things on this computer are
+  onGoneAlong(() => {
+    lastRoomKeeper.stop(); // where this one was last says nothing of the next one
+    window.location.reload();
+  });
 
   const [rendererModule, worldModule, inputModule] = await Promise.all([
     import("./renderer"),

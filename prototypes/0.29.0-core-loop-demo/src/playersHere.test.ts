@@ -18,6 +18,9 @@ vi.stubGlobal('localStorage', {
   },
   removeItem: (k: string) => void stored.delete(k),
 });
+/** What every open window hears of a change that another one made in storage. */
+const windows: ((event: { key: string; oldValue: string | null; newValue: string | null }) => void)[] = [];
+vi.stubGlobal('window', { addEventListener: (kind: string, hear: (typeof windows)[number]) => void (kind === 'storage' && windows.push(hear)) });
 // No room answers here.
 vi.mock('./network/NetworkProvider', () => ({
   NetworkProvider: class {
@@ -35,21 +38,31 @@ const decode = (seed: string): RoomBootstrap => JSON.parse(atob(seed)) as RoomBo
 /** The game as it starts, in a window of its own: one from before stays open. */
 async function start() {
   vi.resetModules();
-  const [players, contacts, passes, offers, things, { getPlayerId }, { getIdentityPub: me, exportRecoveryKey, hasStoredIdentity, importRecoveryKey }] = await Promise.all([
-    import('./playersHere'), import('./contacts'), import('./roomPasses'), import('./offers'), import('./myThings'), import('./identity'), import('./keypair'),
+  const [players, contacts, passes, offers, things, keeper, { getPlayerId }, { getIdentityPub: me, exportRecoveryKey, hasStoredIdentity, importRecoveryKey }] = await Promise.all([
+    import('./playersHere'), import('./contacts'), import('./roomPasses'), import('./offers'), import('./myThings'), import('./lastRoomKeeper'), import('./identity'), import('./keypair'),
   ]);
   players.nameOwner();
+  let startsAgain = false;
+  players.onGoneAlong(() => { startsAgain = true; });
+  const hears = windows.at(-1)!;
   const open = (): void => {
     contacts.initContacts({ myName: () => 'Me', myHints: () => null });
     passes.initRoomPasses({ decode, resolve: async (boot) => boot });
   };
   return {
-    contacts, open, getPlayerId, me, exportRecoveryKey, takenOver: players.takenOver,
+    contacts, open, getPlayerId, me, exportRecoveryKey, takenOver: players.takenOver, hears, startsAgain: () => startsAgain,
+    /** They copied their backup, or loaded it here. */
+    hasOthers: () => keeper.otherComputers(me()) !== null,
+    copies: () => keeper.expectOthers(me(), { copied: NOW }),
     /** What a restore does (main.ts becomePlayer). */
     load(recoveryKey: string, over: { newcomer?: true } = {}): void {
       const leaves = hasStoredIdentity() ? me() : null;
+      const before = stored.get('ssf-things-of') ?? null;
       importRecoveryKey(recoveryKey);
       players.takesOver(me(), leaves, over.newcomer ?? false);
+      keeper.expectOthers(me(), { heard: NOW });
+      const after = stored.get('ssf-things-of') ?? null;
+      if (after !== before) for (const hear of windows) if (hear !== hears) hear({ key: 'ssf-things-of', oldValue: before, newValue: after });
     },
     /** The player gets to know somebody, their room and so on. */
     meets(who: string): void {
@@ -75,6 +88,7 @@ const next = async (): Promise<Awaited<ReturnType<typeof start>>> => {
 const all = (...who: string[]): string[][] => [who, who, who, who];
 
 beforeEach(() => {
+  windows.length = 0;
   stored.clear();
   full = false;
 });
@@ -241,6 +255,40 @@ describe('what is on this computer', () => {
     expect([owner.has()[0], (await next()).has()[0]]).toEqual([['Ann'], ['Ann']]);
   });
 
+  it('is not a newcomer\'s any more in their other window, where it went along: that one starts again too', async () => {
+    for (const named of [false, true]) {
+      stored.clear();
+      windows.length = 0;
+      (await start()).me();
+      if (!named) stored.delete('ssf-things-of');
+      const [one, other] = [await start(), await start()];
+      if (!named) stored.delete('ssf-things-of'); // storage was full
+      one.load(KIM, { newcomer: true });
+      expect([one.startsAgain(), other.startsAgain(), other.takenOver()]).toEqual([false, true, true]);
+    }
+    // One whose player's things went nowhere goes on: Kim's, where somebody else's went along.
+    const [one, other] = [await next(), await next()];
+    one.load(ROBIN);
+    const robin = await next();
+    stored.set('ssf-things-of', robin.me());
+    robin.load(SAM, { newcomer: true });
+    for (const [key, newValue] of [['ssf-room-passes', '[]'], ['ssf-things-of', null], ['ssf-things-of', other.me()]] as const) other.hears({ key, oldValue: other.me(), newValue });
+    expect(other.startsAgain()).toBe(false);
+  });
+
+  it('is not a newcomer\'s where they copied their backup, whoever loaded theirs since', async () => {
+    const first = await next();
+    first.me();
+    first.copies();
+    const [one, other] = [await next(), await next()];
+    expect(other.hasOthers()).toBe(true);
+    one.load(KIM);
+    expect([one.hasOthers(), other.hasOthers()]).toEqual([true, true]);
+    const kim = await next();
+    kim.load(other.exportRecoveryKey());
+    expect((await next()).hasOthers()).toBe(true);
+  });
+
   it('is not the next one\'s in the moment before the game starts again', async () => {
     (await start()).load(KIM);
     const game = await next();
@@ -286,7 +334,8 @@ describe('the game', () => {
     const steps = ['const leaves = hasStoredIdentity() ? getIdentityPub() : null;', 'const newcomer = leaves !== null && !otherComputers(leaves) && myDeeds().length === 0;', 'importRecoveryKey(key)', 'takesOver(who.pub, leaves, newcomer);', 'expectOthers(who.pub'].map((step) => become.indexOf(step));
     expect(steps[0]).toBeGreaterThan(0);
     expect(steps).toEqual([...steps].sort((a, b) => a - b));
-    expect(bodyOf('async function init() {')).toMatch(/\n {2}nameOwner\(\);/);
+    // (A page that closes writes down when its player was last in the room.)
+    expect(bodyOf('async function init() {')).toMatch(/\n {2}nameOwner\(\);[^\n]*\n {2}onGoneAlong\(\(\) => \{\n {4}lastRoomKeeper\.stop\(\);[^\n]*\n {4}window\.location\.reload\(\);/);
   });
 
   it('writes no entry in a room with the id of the one who leaves and the key of the next', () => {
