@@ -397,6 +397,17 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
     render();
   };
 
+  /** Scroll the panel so that the photo of note `id` is `at` px from the
+   *  window's top again, now and as pictures still loading are laid out. */
+  const keepPhotoAt = (id: string, at: number): void => {
+    const settle = (): void => {
+      const el = panel && [...panel.querySelectorAll<HTMLElement>('[data-act="zoom"]')].find((x) => x.dataset.id === id);
+      if (panel && el) panel.scrollTop += el.getBoundingClientRect().top - at;
+    };
+    settle();
+    for (const img of panel?.querySelectorAll('img') ?? []) if (!img.complete) img.addEventListener('load', settle, { once: true });
+  };
+
   const openRoll = async (): Promise<void> => {
     const shots = await listShots();
     if (!panel || !here()) return;
@@ -430,9 +441,15 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
       case 'post':
         void post();
         return;
-      case 'zoom':
+      case 'zoom': {
         zoomed = zoomed === btn.dataset.id ? null : btn.dataset.id ?? null;
-        break;
+        // The panel widens or narrows, and every photo above this one grows
+        // or shrinks with it: keep the pressed one where it was on screen.
+        const at = btn.getBoundingClientRect().top;
+        render();
+        keepPhotoAt(btn.dataset.id ?? '', at);
+        return;
+      }
       case 'fetch': {
         // The press is for the photo the button showed: a note filed under
         // the same id carries the same signed photo, but the hash is checked
