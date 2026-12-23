@@ -306,7 +306,9 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
     const { modules, names, whole } = await readInHome(doc, roomId);
     const list = takeIn(pub, modules);
     const written = list && (await leaveInHome(doc, roomId, list, deps.now(), names));
-    if (written && !whole) again = true; // the rest of them
+    // The rest of them, or once more: the player may have left their home while the
+    // list was being sealed, and that copy of its data with it.
+    if (written && (!whole || (await deps.home())?.doc !== doc)) again = true;
   };
   const exchange = async (): Promise<void> => {
     if (!deps.hasOthers()) return;

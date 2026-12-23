@@ -534,6 +534,17 @@ describe('computers of one player', () => {
     expect(requests).toEqual([]);
   });
 
+  it('leave it once more where the player left their home while it was being sealed', async () => {
+    const [left, now] = [new Y.Doc(), new Y.Doc()];
+    const laptop = computer('laptop', { dht: false, home: left });
+    left.getMap(HOME_LISTS_MAP).observe(() => { laptop.state.home = now; }); // too late for that one
+    laptop.say('den');
+    await laptop.play();
+    expect((await readInHome(now, 'den')).modules.map((m) => m.roomId)).toEqual(['den']);
+    // Two rounds, each of which asks for the home before and after, and then no more.
+    expect(laptop.calls).toEqual({ home: 4, notice: 2 });
+  });
+
   it('go on until they have seen all that lies in the home, and no longer', async () => {
     const home = new Y.Doc();
     const lists = home.getMap<unknown>(HOME_LISTS_MAP);
