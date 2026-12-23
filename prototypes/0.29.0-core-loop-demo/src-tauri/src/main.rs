@@ -396,17 +396,20 @@ fn main() {
 mod tests {
     use super::*;
 
-    /// Both sidecar spawns go through `node_command`, which removes
-    /// SSF_CHIA_NETWORK, SSF_SHELL_CHANNEL and SSF_WT_PORT from the child's
-    /// environment (a removed variable shows in `get_envs` as `None`); a
-    /// `chia-mainnet` build then sets the network to mainnet. SSF_WT_PORT is
+    /// Both sidecar spawns go through `node_command`, which sets
+    /// SSF_CHIA_NETWORK to the app's own network (mainnet in a
+    /// `chia-mainnet` build, which the release is, and testnet11 in a
+    /// developer's) and removes SSF_SHELL_CHANNEL and SSF_WT_PORT from the
+    /// child's environment (a removed variable shows in `get_envs` as
+    /// `None`), so neither the player's environment nor the node's own
+    /// default decides the bundled node's chain. SSF_WT_PORT is
     /// the standalone node's setting: a sidecar on another page port would
     /// leave UDP 4443 free, and the next launch would take that for "no node
     /// runs". Nothing is spawned and nothing is read from this process's
     /// environment.
     #[test]
     fn the_sidecar_never_inherits_the_chia_network_the_shell_channel_or_the_page_port() {
-        let net = if cfg!(feature = "chia-mainnet") { Some(std::ffi::OsStr::new("mainnet")) } else { None };
+        let net = Some(std::ffi::OsStr::new(if cfg!(feature = "chia-mainnet") { "mainnet" } else { "testnet11" }));
         for program in [std::ffi::OsStr::new("ssf-p2p-node"), std::ffi::OsStr::new("/opt/ssf/ssf-p2p-node")] {
             let cmd = node_command(program);
             assert_eq!(cmd.get_program(), program);
@@ -419,7 +422,7 @@ mod tests {
                     (std::ffi::OsStr::new("SSF_SHELL_CHANNEL"), None),
                     (std::ffi::OsStr::new("SSF_WT_PORT"), None),
                 ],
-                "all three removed (mainnet set back under chia-mainnet), and nothing else changed"
+                "the network set to the app's own, the other two removed, and nothing else changed"
             );
         }
     }

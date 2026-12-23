@@ -186,7 +186,7 @@ impl Network {
     }
 
     /// Chia mainnet: real XCH. Selected only in a `chia-mainnet` build
-    /// (chia_network.rs).
+    /// (chia_network.rs), which the release builds are.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn mainnet() -> Self {
         Self::of(ChiaNet::Mainnet)
