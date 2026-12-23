@@ -1,8 +1,9 @@
 /**
  * ⛏️ What a mining robot's console says (robotDig.ts): what the robot is at,
- * the ore in its hopper with a button to take it, and which ore it goes after.
- * The markup only: the buttons are wired in devices.ts. And what the robot
- * itself says aboard (world.ts).
+ * the ore in its hopper with a button to take it, how much of what the ship can
+ * carry is aboard, and which ore it goes after. The markup only: the buttons are
+ * wired in devices.ts. And what the robot itself says aboard (world.ts), and the
+ * helm about all of them.
  *
  * Pure: pinned by robotDigPanel.test.ts.
  */
@@ -13,7 +14,7 @@ import { ORES, oreInfo, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
-import type { Doing } from './robotDig';
+import type { Doing, ShipLoad } from './robotDig';
 import type { DigSite } from './stations';
 
 export interface DigConsole {
@@ -30,6 +31,9 @@ export interface DigConsole {
   hopper: OreCount;
   /** Till the hopper is full, ms, if it will be. */
   fullIn?: number;
+  ship: ShipLoad;
+  /** Till the ship has all it can carry, if it will. */
+  ladenIn?: number;
   pack: OreCount;
   /** May this player program the robot and empty its hopper? */
   owner: boolean;
@@ -39,10 +43,23 @@ const WAITS = '#ffb300';
 const STOPPED = '#ff8a50';
 const GOLD = '#d4a84b';
 
-/** "27 min", "9 h". */
-function about(ms: number): string {
+/** ", full in about 27 min", or 9 h; '' for not at all. */
+function fullIn(ms: number | undefined): string {
+  if (ms === undefined) return '';
   const min = Math.max(1, Math.round(ms / 60_000));
-  return min < 100 ? `${min} min` : `${Math.round(min / 60)} h`;
+  return `, full in about ${min < 100 ? `${min} min` : `${Math.round(min / 60)} h`}`;
+}
+
+/** "62 of 100 units of ore". */
+const loadText = ({ units, limit }: ShipLoad): string => `${units} of ${limit} units of ore`;
+
+/** What the helm says of a ship's mining robots; '' for one that has none, and no
+ *  ore in a hopper. */
+export function helmLoadHtml(load: ShipLoad): string {
+  const { robots, units, limit } = load;
+  if (robots === 0 && units === 0) return '';
+  const crew = robots === 0 ? '' : robots === 1 ? '1 robot · ' : `${robots} robots · `;
+  return `<span style="color:${units < limit ? 'inherit' : WAITS};">${crew}${loadText(load)}${units < limit ? '' : ', full'}</span>`;
 }
 
 /** The one ore a robot goes after, if there is none of it where the ship is. */
@@ -55,6 +72,7 @@ function doingLine({ parked, doing, ore, at, site }: DigConsole): string {
   switch (doing) {
     case 'digging': return line(`⛏️ Digging ${at ? `${oreInfo(at.ore).name} off ${at.rock}` : 'ore'}, a unit a minute. It goes on while you are away.`);
     case 'full': return line('⛏️ Its hopper is full. Take the ore, and it can dig on.', WAITS);
+    case 'laden': return line('⛏️ The ship can carry no more. Take ore out of its robots\' hoppers, and they can dig on. A bigger ship carries more.', WAITS);
     case 'bare': {
       if (elsewhere(ore, site)) return line(`⛏️ There is no ${oreInfo(ore!).name} ${siteWords(site!)}. It is dug ${whereToDig(ore)}.`, WAITS);
       return line(`⛏️ ${ore ? `There is no more ${oreInfo(ore).name} to dig today` : 'Every rock is dug out for today'}. There are new ones at midnight UTC.`, WAITS);
@@ -91,8 +109,10 @@ export function digConsoleHtml(c: DigConsole): string {
   return [
     c.mines ? doingLine(c) : line('⛏️ It has ore in its hopper from when it was mining.', WAITS),
     bar,
-    line(`Hopper: ${held} of ${HOPPER_LIMIT}${c.fullIn === undefined ? '' : `, full in about ${about(c.fullIn)}`}.`, GOLD),
-    ...ores, pack, goesAfter,
+    line(`Hopper: ${held} of ${HOPPER_LIMIT}${fullIn(c.fullIn)}.`, GOLD),
+    ...ores, pack,
+    c.mines ? line(`Ship: ${loadText(c.ship)} in all its hoppers${fullIn(c.ladenIn)}.`, c.ship.units < c.ship.limit ? GOLD : WAITS) : '',
+    goesAfter,
   ].join('');
 }
 
@@ -100,8 +120,9 @@ export function digConsoleHtml(c: DigConsole): string {
  *  `was` is undefined on coming aboard: then it is how things stand. */
 export function minerLine(was: Doing | undefined, doing: Doing, ore?: OreKind, site?: DigSite): string | null {
   switch (doing) {
-    case 'digging': return was === 'full' ? 'Thanks! Back to the rocks.' : 'My drone is out. A unit of ore a minute.';
+    case 'digging': return was === 'full' || was === 'laden' ? 'Thanks! Back to the rocks.' : 'My drone is out. A unit of ore a minute.';
     case 'full': return 'My hopper is full. Come and take the ore!';
+    case 'laden': return `The ship can carry no more ore. ${site ? "Let's fly home!" : 'Come and take some!'}`;
     case 'bare': return elsewhere(ore, site)
       ? `No ${oreInfo(ore!).name} for me here. It is dug ${whereToDig(ore)}.`
       : 'No more ore for me here today. There are new rocks at midnight UTC.';

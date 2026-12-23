@@ -14,6 +14,9 @@ import {
   bindDoorsDoc, buildDoorPairing, buildDoorTombstone, readDoor, writeDoorPairing, writeDoorRecordTo,
   type DoorRecord,
 } from './doorsDoc';
+import { bindOreDoc } from './oreDoc';
+import { bindRobotDigDoc, tendRobotDig } from './robotDigDoc';
+import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 import { CAST_OFF_HOLD_MS, bindShipDoc, readCastOffHold, readFlightRecord, writeFlightRecord, writeFuelLevel } from './shipDoc';
 import { installRouteFlight, readRouteCheckpoints, type RouteStop } from './shipRoute';
 import { startRouteFromHelm } from './helmRoute';
@@ -201,6 +204,26 @@ describe('one render of the helm', () => {
     // Read afresh on the next render, never kept from the last.
     renderHelm();
     expect(reads).toBe(2);
+  });
+});
+
+describe("a ship's mining robots", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('are on its helm, with the ore they have of what it can carry, as that comes in', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: 20_810.5 * 86_400_000 });
+    for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(doc);
+    expect(renderHelm()).not.toContain('MINING');
+    doc.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+    writeRobotConfig('d1', { routine: 'dig' });
+    tendRobotDig({ site: 'ring' });
+    withHelm((p) => {
+      expect(p.innerHTML).toContain('1 robot · 0 of 100 units of ore');
+      const drawn = { innerHTML: '' };
+      Object.assign(p, { querySelector: (sel: string) => (sel === '[data-helm-mining]' ? drawn : null) });
+      vi.advanceTimersByTime(3 * 60_000);
+      expect(drawn.innerHTML).toContain('1 robot · 3 of 100 units of ore');
+    });
   });
 });
 

@@ -1,16 +1,17 @@
 /** ⛏️ What a mining robot's console shows, and what the robot says. */
 import { describe, expect, it } from 'vitest';
 import { noOre, oreOf } from './ore';
-import { digConsoleHtml, minerLine } from './robotDigPanel';
+import { digConsoleHtml, helmLoadHtml, minerLine } from './robotDigPanel';
 import type { DigConsole } from './robotDigPanel';
 
 const MIN = 60_000;
 const show = (over: Partial<DigConsole> = {}): string => digConsoleHtml({
   mines: true, parked: false, doing: 'digging', at: { ore: 'silica', rock: 'Goose Egg' }, hopper: oreOf({ iron: 14, silica: 9 }), fullIn: 27 * MIN,
-  pack: oreOf({ silica: 12 }), owner: true, ...over,
+  ship: { robots: 2, units: 38, limit: 100 }, pack: oreOf({ silica: 12 }), owner: true, ...over,
 });
 /** The words alone, one line to an element. */
-const words = (over?: Partial<DigConsole>) => show(over).replace(/<[^>]*>/g, '\n').replace(/\s*\n\s*/g, '\n').trim();
+const wordsOf = (html: string) => html.replace(/<[^>]*>/g, '\n').replace(/\s*\n\s*/g, '\n').trim();
+const words = (over?: Partial<DigConsole>) => wordsOf(show(over));
 const buttons = (over?: Partial<DigConsole>) => [...show(over).matchAll(/<button (data-[\w-]+="\w*")[^>]*?( disabled)? style[^>]*>([^<]*)/g)]
   .map(([, data, off, text]) => `${data}${off ? ' off' : ''} ${text}`);
 
@@ -21,6 +22,7 @@ describe("a mining robot's console", () => {
       'Hopper: 23 of 50, full in about 27 min.',
       '◆ 14 iron ore', 'TAKE 14', '◆ 9 silica', 'TAKE 9',
       '🎒 Your pack holds 12 of 50.',
+      'Ship: 38 of 100 units of ore in all its hoppers.',
       'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE',
     ].join('\n'));
     expect(show()).toContain('width:46%');
@@ -40,6 +42,7 @@ describe("a mining robot's console", () => {
 
   it.each([
     ['full', {}, 'Its hopper is full'],
+    ['laden', {}, 'The ship can carry no more. Take ore out of its robots\' hoppers, and they can dig on. A bigger ship carries more.'],
     ['bare', { site: 'ring' }, 'Every rock is dug out for today. There are new ones at midnight UTC.'],
     ['bare', { site: 'ring', ore: 'silica' }, 'There is no more silica to dig today. There are new ones at midnight UTC.'],
     ['bare', { site: 'moon', ore: 'anorthite' }, 'There is no more anorthite to dig today. There are new ones at midnight UTC.'],
@@ -67,9 +70,16 @@ describe("a mining robot's console", () => {
     ]);
   });
 
+  it('says when the ship has all it can carry, if that comes before the hopper is full', () => {
+    const over: Partial<DigConsole> = { fullIn: undefined, ladenIn: 13 * MIN, ship: { robots: 4, units: 87, limit: 100 } };
+    expect(words(over)).toContain('Hopper: 23 of 50.');
+    expect(words(over)).toContain('Ship: 87 of 100 units of ore in all its hoppers, full in about 13 min.');
+  });
+
   it('gives out what is left in the hopper of a robot that does something else now', () => {
     const over: Partial<DigConsole> = { mines: false, doing: 'idle', fullIn: undefined };
     expect(words(over)).toContain('It has ore in its hopper from when it was mining.');
+    expect(words(over)).not.toContain('Ship:');
     expect(buttons(over)).toEqual(['data-take-ore="iron" TAKE 14', 'data-take-ore="silica" TAKE 9']);
   });
 
@@ -85,10 +95,23 @@ describe('a mining robot aboard', () => {
   it('says so when it starts, is full or finds nothing more, and thanks whoever emptied it', () => {
     expect(minerLine('coming', 'digging')).toBe('My drone is out. A unit of ore a minute.');
     expect(minerLine('digging', 'full')).toBe('My hopper is full. Come and take the ore!');
-    expect(minerLine('full', 'digging')).toBe('Thanks! Back to the rocks.');
+    expect(minerLine('digging', 'laden', undefined, 'ring')).toBe("The ship can carry no more ore. Let's fly home!");
+    expect(minerLine(undefined, 'laden')).toBe('The ship can carry no more ore. Come and take some!');
+    for (const was of ['full', 'laden'] as const) expect(minerLine(was, 'digging')).toBe('Thanks! Back to the rocks.');
     expect(minerLine('digging', 'bare')).toContain('midnight UTC');
     expect(minerLine('coming', 'bare', 'iron', 'moon')).toBe('No iron ore for me here. It is dug at the Silent Ring.');
     expect(minerLine('digging', 'bare', 'anorthite', 'moon')).toContain('midnight UTC');
     for (const doing of ['away', 'coming', 'idle'] as const) expect(minerLine('digging', doing)).toBeNull();
+  });
+});
+
+describe('the helm', () => {
+  it('says how much of what the ship can carry its mining robots have, if there are any', () => {
+    const text = (robots: number, units: number) => wordsOf(helmLoadHtml({ robots, units, limit: 100 }));
+    expect([text(4, 62), text(1, 0), text(0, 30), text(0, 0)])
+      .toEqual(['4 robots · 62 of 100 units of ore', '1 robot · 0 of 100 units of ore', '30 of 100 units of ore', '']);
+    expect(text(3, 100)).toBe('3 robots · 100 of 100 units of ore, full');
+    // More than it can carry: from before it was made shorter.
+    expect(text(3, 130)).toBe('3 robots · 130 of 100 units of ore, full');
   });
 });

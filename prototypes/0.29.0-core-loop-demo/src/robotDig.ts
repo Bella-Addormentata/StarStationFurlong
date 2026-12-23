@@ -4,19 +4,21 @@
  *
  * A robot brings in a unit of ore a minute for as long as the ship is among the
  * rocks, whether anybody is aboard or not, and puts it in its own hopper. It
- * stops when the hopper is full, and when the rocks hold no more of its ore,
- * until the next day's arrive.
+ * stops when the hopper is full, when all the hoppers together have as much in
+ * them as the ship can carry, and when the rocks hold no more of its ore, until
+ * the next day's arrive.
  *
  * Nothing is written while they dig. The ship keeps a book (robotDigDoc.ts):
  * what had gone into each robot's hopper and come out of it by some moment, the
- * seam it was at, and what it had taken of that day's rocks. Where they are by
- * now is worked out from there (digOn), and comes out the same in every game,
- * however often the book was brought up to date in between.
+ * seam it had its last unit from, and what it had taken of that day's rocks.
+ * Where they are by now is worked out from there (digOn), and comes out the same
+ * in every game, however often the book was brought up to date in between.
  *
  * What the players cut by hand is known by its amount, not by when, so it
- * counts as gone all along. Hence a robot never chooses a seam by how much is
- * left in it, only by whether there is any: a unit cut by hand now can't have
- * sent it elsewhere an hour ago.
+ * counts as gone all along. A unit cut by hand now must not change what the
+ * robots did an hour ago. So the seam that a robot's unit is from is settled as
+ * the unit comes in, by what had come in before it, and never by how much is
+ * left in a seam, only by whether there is any.
  *
  * Pure: no DOM, no docs. Pinned by robotDig.test.ts.
  */
@@ -31,6 +33,9 @@ import type { DigSite } from './stations';
 export const UNIT_MS = 60_000;
 /** Units of ore a hopper holds. */
 export const HOPPER_LIMIT = 50;
+/** Units of ore that a ship can carry for each tile of its floor, 6 × 6 m: 100 in
+ *  all for one of 12 × 12 m, which is two hoppers full. */
+const LOAD_PER_TILE = 25;
 /** Most robots that dig from one ship. */
 export const MAX_DIGGERS = 16;
 /** Most days gone through to work out what they dug. Sixteen robots after the
@@ -50,9 +55,13 @@ export interface Digger {
   part: number;
   /** Set to digging and not stopped. */
   works: boolean;
+  /** Its dock isn't aboard any more, and nor is what is in its hopper, till the
+   *  dock is back. */
+  gone?: boolean;
   /** The one ore it digs; any, without. */
   ore?: OreKind;
-  /** The seam it is at, by id. */
+  /** The seam its last unit was from, by id, unless it has stopped since: the
+   *  next one is from there too, while there is any left. */
   at?: string;
 }
 
@@ -69,6 +78,9 @@ export interface DigBook {
   left: number | null;
   /** Whose rocks those are, while it is: the Silent Ring's unless it says. */
   site?: DigSite;
+  /** Tiles of floor that the ship has: what it can carry goes by them. None in a
+   *  book from before there was a limit to that. */
+  tiles?: number;
   /** By their charging docks. */
   robots: Record<string, Digger>;
 }
@@ -94,6 +106,11 @@ export interface DigRun {
   next: number;
   /** When each hopper filled up, of those that did on the way. */
   filled: ReadonlyMap<string, number>;
+  /** And when the ship had all it can carry, if it came to that. */
+  laden?: number;
+  /** The robots that dig, by their docks, each with the seam it is at: where its
+   *  next unit will be from, as things are. */
+  digging: ReadonlyMap<string, string>;
   /** Units all of them took of each seam of that day's rocks. */
   dug: Readonly<Record<string, number>>;
 }
@@ -104,6 +121,26 @@ export function inHopper({ got, out }: Pick<Digger, 'got' | 'out'>): OreCount {
   return lessOre(got, out);
 }
 
+/** Units of ore that a ship with so many tiles of floor can carry, in all its
+ *  robots' hoppers together. What the players have in their packs is their own,
+ *  and comes on top. */
+export function loadLimit(tiles: number | undefined): number {
+  return tiles === undefined ? Infinity : tiles * LOAD_PER_TILE;
+}
+
+/** Units in all the hoppers aboard. */
+export function loadOf({ robots }: Pick<DigBook, 'robots'>): number {
+  return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), 0);
+}
+
+/** What a ship has in its hoppers, of what it can carry there. */
+export interface ShipLoad {
+  /** Robots set to digging. */
+  robots: number;
+  units: number;
+  limit: number;
+}
+
 /** The robot of a dock, if the book has it. What a dock is called comes from the
  *  room's record, so it may be `constructor`, which every object answers to. */
 export function robotOf(book: DigBook, dock: string): Digger | undefined {
@@ -111,18 +148,20 @@ export function robotOf(book: DigBook, dock: string): Digger | undefined {
 }
 
 /** What a robot is at: its ship is 'away' from the rocks or 'coming' there, its
- *  hopper is 'full', the rocks are 'bare' of its ore until the next ones come,
- *  or it does not dig at all ('idle'). */
-export type Doing = 'digging' | 'full' | 'bare' | 'coming' | 'away' | 'idle';
+ *  hopper is 'full', or the ship is 'laden' with all it can carry, the rocks are
+ *  'bare' of its ore until the next ones come, or it does not dig at all
+ *  ('idle'). */
+export type Doing = 'digging' | 'full' | 'laden' | 'bare' | 'coming' | 'away' | 'idle';
 
-/** What the robot of a dock is at, by a book that says how things are now. */
-export function doingOf(book: DigBook, dock: string, now: number): Doing {
+/** What the robot of a dock is at, by the book as of now. */
+export function doingOf({ book, digging }: Pick<DigRun, 'book' | 'digging'>, dock: string, now: number): Doing {
   const robot = robotOf(book, dock);
   if (!robot?.works) return 'idle';
   if (oreTotal(inHopper(robot)) >= HOPPER_LIMIT) return 'full';
+  if (loadOf(book) >= loadLimit(book.tiles)) return 'laden';
   if (book.left !== null) return 'away';
   if (book.at > now) return 'coming';
-  return robot.at === undefined ? 'bare' : 'digging';
+  return digging.has(dock) ? 'digging' : 'bare';
 }
 
 const byId = ([a]: [string, unknown], [b]: [string, unknown]): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -137,9 +176,13 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
   let dug: Record<string, number> = {};
   for (const { n } of all) for (const [seam, units] of Object.entries(n)) dug[seam] = (dug[seam] ?? 0) + units;
   const site = siteOf(book);
-  if (!site) return { book, next: Infinity, filled, dug };
+  if (!site) return { book, next: Infinity, filled, digging: new Map(), dug };
   const robots = all.filter((r) => r.works);
-  const digs = (r: Robot): boolean => oreTotal(inHopper(r)) < HOPPER_LIMIT;
+  const limit = loadLimit(book.tiles);
+  let load = loadOf(book);
+  let laden: number | undefined;
+  const isFull = (r: Robot): boolean => oreTotal(inHopper(r)) >= HOPPER_LIMIT;
+  const digs = (r: Robot): boolean => load < limit && !isFull(r);
 
   let at = book.at;
   const rocksOf = (day: number) => ({ day, seams: new Map(seamsOfDay(day, site).map((s) => [s.id, s])), byHand: world.byHand(day, site) });
@@ -148,16 +191,21 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
   const dawn = (day: number): void => {
     rocks = rocksOf(day);
     dug = {};
-    for (const r of all) r.n = {};
+    for (const r of all) {
+      r.n = {};
+      r.at = undefined;
+    }
   };
   /** Is there ore for a robot in a seam? */
   const hasOre = (r: Robot, id: string | undefined): boolean => {
     const s = rocks.seams.get(id ?? '');
     return s !== undefined && (!r.ore || s.ore === r.ore) && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
   };
-  /** The next seam for a robot: where the fewest others are, then on the rock
-   *  it is at, then the one that was longest as the day began. */
-  const choose = (r: Robot): string | undefined => {
+  /** The seam for a robot's next unit: the same as before, while there is any
+   *  left in it, or else where the fewest others are, then on the same rock, then
+   *  the one that was longest as the day began. */
+  const seamFor = (r: Robot): string | undefined => {
+    if (hasOre(r, r.at)) return r.at;
     let best: string | undefined;
     let least = Infinity;
     for (const s of rocks.seams.values()) {
@@ -171,35 +219,40 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
 
   for (;;) {
     for (const r of robots) if (!digs(r)) r.at = undefined;
-    for (const r of robots) if (digs(r) && !hasOre(r, r.at)) r.at = choose(r);
-    const busy = robots.filter((r) => r.at !== undefined);
+    const busy = robots.filter((r) => digs(r) && [...rocks.seams.keys()].some((id) => hasOre(r, id)));
     const midnight = (rocks.day + 1) * ROCK_DAY_MS;
     const next = Math.min(midnight, ...busy.map((r) => at + UNIT_MS - r.part));
     if (at >= until) {
       const now = all.map(({ dock, ...r }): [string, Digger] => [dock, r]);
-      return { book: { ...book, at, robots: Object.fromEntries(now) }, next, filled, dug };
+      // Whose unit comes in first settles first where that is from.
+      const digging = new Map<string, string>();
+      for (const r of [...busy].sort((a, b) => b.part - a.part)) digging.set(r.dock, (r.at = seamFor(r))!);
+      return { book: { ...book, at, robots: Object.fromEntries(now) }, next, filled, laden, digging, dug };
     }
     const to = Math.min(until, next);
     for (const r of busy) r.part += to - at;
     at = to;
     for (const r of busy) {
-      if (r.part < UNIT_MS) continue;
-      // Another robot may have had the last of that seam just now. With none
-      // left in any, the first of the next day's is this one's.
-      if (!hasOre(r, r.at)) r.at = choose(r);
-      const seam = rocks.seams.get(r.at ?? '');
+      // What another brought in just now may be all that the ship can carry:
+      // then this one's is the first to come in once there is room.
+      if (r.part < UNIT_MS || !digs(r)) continue;
+      // Another robot may have had the last of the ore just now: then the first
+      // of the next day's is this one's.
+      const seam = rocks.seams.get(seamFor(r) ?? '');
       if (!seam) continue;
+      r.at = seam.id;
       for (const n of [r.n, dug]) n[seam.id] = (n[seam.id] ?? 0) + 1;
+      const held = oreTotal(inHopper(r));
       r.got[seam.ore] += 1;
       r.part = 0;
-      if (!digs(r)) filled.set(r.dock, at);
+      // Nothing is added by one that makes up for what two players took.
+      load += oreTotal(inHopper(r)) - held;
+      if (isFull(r)) filled.set(r.dock, at);
+      if (load >= limit) laden = at;
     }
-    if (at === midnight) {
-      for (const r of robots) r.at = undefined;
-      dawn(rocks.day + 1);
-    }
+    if (at === midnight) dawn(rocks.day + 1);
     if (at < until && (!robots.some(digs) || rocks.day - rockDay(book.at) > MAX_DAYS)) {
-      // Every hopper is full, however many days go by.
+      // Every hopper is full, or the ship is, however many days go by.
       at = until;
       if (rockDay(at) !== rocks.day) dawn(rockDay(at));
     }
@@ -224,6 +277,16 @@ export type DigCrew = ReadonlyMap<string, OreKind | undefined>;
  *  doesn't: then what the book says stands. */
 export type ShipStay = (DigStay & { unsure?: boolean }) | null;
 
+/** What the ship's records say of it, as a game writes its book. */
+export interface ShipNow {
+  crew: DigCrew;
+  stay: ShipStay;
+  /** Tiles of floor it has. */
+  tiles: number;
+  /** Is there a charging dock by that name aboard? */
+  hasDock(dock: string): boolean;
+}
+
 /** Among whose rocks the ship is by all that is known, or on its way there. */
 function siteNow(book: DigBook | null, stay: ShipStay): DigSite | null {
   if (!stay || stay.until !== undefined) return null;
@@ -233,15 +296,17 @@ function siteNow(book: DigBook | null, stay: ShipStay): DigSite | null {
 }
 
 /** Is there something to write down: a robot that joined, left, or goes for
- *  another ore; a ship come to the rocks, or gone from them; or a new day's
- *  rocks? */
-export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, now: number): boolean {
+ *  another ore; a dock that went or came back; a ship come to the rocks, or gone
+ *  from them, or of another size; or a new day's rocks? */
+export function bookIsOld(book: DigBook | null, { crew, stay, tiles, hasDock }: ShipNow, now: number): boolean {
   if (!book) return crew.size > 0;
-  const digging = Object.entries(book.robots).filter(([, r]) => r.works);
+  const robots = Object.entries(book.robots);
+  if (robots.some(([dock, r]) => !!r.gone === hasDock(dock))) return true;
+  const digging = robots.filter(([, r]) => r.works);
   if (digging.length !== crew.size || digging.some(([dock, r]) => !crew.has(dock) || crew.get(dock) !== r.ore)) return true;
   if (crew.size === 0) return false;
   const site = siteOf(book);
-  return site !== siteNow(book, stay) || (site !== null && rockDay(book.at) < rockDay(now));
+  return site !== siteNow(book, stay) || book.tiles !== tiles || (site !== null && rockDay(book.at) < rockDay(now));
 }
 
 /**
@@ -254,7 +319,7 @@ export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, n
  * `name` is one for a ship that has none yet.
  */
 export function bookAt(
-  book: DigBook | null, now: number, { crew, stay, world, name }: { crew: DigCrew; stay: ShipStay; world: DigWorld; name(): string },
+  book: DigBook | null, now: number, { crew, stay, tiles, hasDock, world, name }: ShipNow & { world: DigWorld; name(): string },
 ): DigBook {
   const here = siteNow(book, stay);
   const lands = here !== null && book !== null && siteOf(book) !== here;
@@ -277,9 +342,9 @@ export function bookAt(
     return [dock, { got, out, n, part, works: true, ...(ore && { ore }), ...(stays && { at: seam }) }];
   });
   for (const [dock, { got, out, n, part }] of Object.entries(was?.robots ?? {})) {
-    if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false }]);
+    if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false, ...(!hasDock(dock) && { gone: true }) }]);
   }
-  return { v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), robots: Object.fromEntries(robots) };
+  return { v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), tiles, robots: Object.fromEntries(robots) };
 }
 
 /** A book with all that had come out of the hoppers by then in it. */
@@ -305,14 +370,17 @@ function asDigger(value: unknown): Digger | null {
   if (typeof r.part !== 'number' || !(r.part >= 0 && r.part <= UNIT_MS)) return null;
   const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits(units));
   const robot: Digger = { got, out: asOreCount(r.out) ?? noOre(), n: Object.fromEntries(n), part: Math.floor(r.part), works: r.works };
+  if (r.gone === true) robot.gone = true;
   if (ORES.some((o) => o.kind === r.ore)) robot.ore = r.ore;
   if (typeof r.at === 'string' && SEAM.test(r.at)) robot.at = r.at;
   return robot;
 }
 
-/** A book as the room's record has it. A game from before the moon knows no
- *  place but the Silent Ring: to that one, a ship on the moon has left the
- *  rocks, and it leaves the robots be. */
+/** A book as the room's record has it. A game that has these robots but not the
+ *  moon knows no place but the Silent Ring: to that one, a ship on the moon has
+ *  left the rocks, and it has nothing to write of its own accord. If somebody
+ *  changes a robot there, it writes a book of its own, and what was dug since
+ *  this one is lost. None was ever released. */
 export function digBookRecord(book: DigBook): DigBook {
   return book.site ? { ...book, left: book.at } : book;
 }
@@ -335,7 +403,10 @@ export function asDigBook(value: unknown): DigBook | null {
   });
   const moon = b.site === 'moon';
   const left = moon ? null : b.left && Math.floor(b.left);
-  return { v: 1, ships, at: Math.floor(b.at), left, ...(moon && { site: 'moon' as const }), robots: Object.fromEntries(robots) };
+  return {
+    v: 1, ships, at: Math.floor(b.at), left, ...(moon && { site: 'moon' as const }), ...(isUnits(b.tiles) && { tiles: b.tiles }),
+    robots: Object.fromEntries(robots),
+  };
 }
 
 /**

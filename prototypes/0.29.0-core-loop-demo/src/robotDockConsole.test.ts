@@ -163,6 +163,8 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   writeRobotConfig('d1', { routine: 'dig' });
   tendRobotDig({ site: 'ring' });
   expect(work.innerHTML).toContain('a unit a minute');
+  expect(work.innerHTML).toContain('Hopper: 0 of 50, full in about 50 min.');
+  expect(work.innerHTML).toContain('Ship: 0 of 100 units of ore in all its hoppers.');
   pressIn({ digOre: 'iron' });
   expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron' });
   tendRobotDig({ site: 'ring' }); // the console's own word is that this ship is at a station
