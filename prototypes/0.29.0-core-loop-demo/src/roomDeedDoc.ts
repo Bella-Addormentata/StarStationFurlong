@@ -18,7 +18,7 @@ import { getIdentityPub, hasStoredIdentity, signIdentity, verifyIdentityStrict }
 import type { TransferOffer } from './offerBytes';
 import { legacyOwnerMarker } from './roomOwner';
 import {
-  LATEST, deedLineId, firstDeedLine, isDeedKey, isMadeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, signDeedLine, toRemember,
+  deedLineId, firstDeedLine, isDeedKey, isMadeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, signDeedLine, toRemember,
   type Deed, type DeedDraft, type DeedLine, type DeedMemory,
 } from './roomDeed';
 
@@ -27,7 +27,7 @@ export const DEED_MAP = 'deed';
 
 // ── What this game remembers ────────────────────────────────────────────────
 
-const KEY = 'ssf-room-deeds'; // [{ room, lines, from, ended, id }, …], seen last at the end
+const KEY = 'ssf-room-deeds'; // [{ room, lines, from, ended, since, id }, …], seen last at the end
 
 /** Past it the ones seen longest ago go, but for the player's own. */
 const ROOMS_MAX = 200;
@@ -43,6 +43,12 @@ interface Remembered extends DeedMemory {
 
 /** What storage would not take (it is full, or off), for this session. */
 let unsaved: Remembered[] | null = null;
+
+/** How often any of it changed, also by the game in another window. */
+let changes = 0;
+globalThis.window?.addEventListener?.('storage', ({ key }) => {
+  if (key === KEY || key === null) changes += 1;
+});
 
 function remembered(): Remembered[] {
   if (unsaved) return unsaved;
@@ -69,6 +75,7 @@ function remember(seen: Remembered): void {
   } catch {
     unsaved = all;
   }
+  changes += 1;
 }
 
 // ── Whose a room is ─────────────────────────────────────────────────────────
@@ -102,16 +109,17 @@ function verifyOnce(pub: string, bytes: Uint8Array, sig: string): boolean {
   return ok;
 }
 
-/** The deed of each doc as it was read last, and out of what. Not told by an
- *  observer: the casino asks before those of the map have had their turn. */
-const reads = new WeakMap<Y.Doc, { roomId: string; plain?: string; lines: unknown[]; deed: Deed | null }>();
+/** The deed of each doc as it was read last, and out of what: another doc of the
+ *  room can have told this game more of it since. Not told by an observer: the
+ *  casino asks before those of the map have had their turn. */
+const reads = new WeakMap<Y.Doc, { roomId: string; plain?: string; lines: unknown[]; changes: number; deed: Deed | null }>();
 
 /** The deed of the room this doc is of; null where it has none. */
 export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
   const lines = [...doc.getMap<unknown>(DEED_MAP).values()];
   const plain = plainOwnerKey(doc);
   const last = reads.get(doc);
-  if (last?.roomId === roomId && last.plain === plain
+  if (last?.roomId === roomId && last.plain === plain && last.changes === changes
     && last.lines.length === lines.length && lines.every((line, i) => Object.is(line, last.lines[i]))) return last.deed;
   const known = keptOf(roomId);
   const deed = believed(readDeed(roomId, lines, { known, plain, verify: verifyOnce }), known, plain);
@@ -120,7 +128,7 @@ export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
     const seen: Remembered = { room: roomId, ...toRemember(deed, known?.from, DEED_MAX), id };
     if (JSON.stringify(seen) !== JSON.stringify(known)) remember(seen);
   }
-  reads.set(doc, { roomId, plain, lines, deed });
+  reads.set(doc, { roomId, plain, lines, changes, deed });
   return deed;
 }
 
@@ -138,11 +146,16 @@ function believed(deed: Deed | null, known: Remembered | undefined, plain: strin
   return deed.owner === plain || (deed.owner === null && deed.lines.some((line) => line.to === plain)) ? deed : null;
 }
 
+/** The docs that had an owner on their plain line. One that has none any more is
+ *  not empty yet: somebody took it out. */
+const filled = new WeakSet<Y.Doc>();
+
 /** The key that has the room by its deed. Null: nobody that this game can tell.
  *  Undefined: the plain line decides, as before there were deeds, and also while
- *  the doc has none: then it is empty yet. */
+ *  the doc is empty yet. */
 export function deedOwnerIn(doc: Y.Doc, roomId: string): string | null | undefined {
-  if (!doc.getMap('roomInfo').has('owner')) return undefined;
+  if (doc.getMap('roomInfo').has('owner')) filled.add(doc);
+  else if (!filled.has(doc)) return undefined;
   const deed = deedIn(doc, roomId);
   if (deed) return deed.owner;
   return isMadeRoomId(roomId) ? null : undefined;
@@ -197,8 +210,7 @@ export function endDeedOffer(doc: Y.Doc, roomId: string, nonce: string, roomKeyB
 /** When an offer of the player's room is made, for one made now: after the room
  *  came to them, though the clock of who gave it to them may be ahead. */
 export function deedOfferTime(roomId: string, now: number): number {
-  const lines = keptOf(roomId)?.lines ?? [];
-  return Math.max(now, ...lines.map((line) => Math.min(line.at ?? 0, LATEST) + 1));
+  return Math.max(now, (keptOf(roomId)?.since ?? 0) + 1);
 }
 
 // ── Putting it right ────────────────────────────────────────────────────────

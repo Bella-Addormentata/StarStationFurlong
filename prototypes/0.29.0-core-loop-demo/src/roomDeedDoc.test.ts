@@ -17,6 +17,10 @@ vi.stubGlobal('localStorage', {
   },
   removeItem: (k: string) => void storage.delete(k),
 });
+const heard: ((e: { key: string | null }) => void)[] = [];
+vi.stubGlobal('window', { addEventListener: (type: string, fn: (typeof heard)[number]) => { if (type === 'storage') heard.push(fn); } });
+/** The game in another window of this computer wrote something under `key`. */
+const otherWindow = (key: string | null): void => { for (const fn of heard) fn({ key }); };
 
 const { getIdentityPub, hasStoredIdentity, importRecoveryKey, previewRecoveryKey, signIdentity } = await import('./keypair');
 const {
@@ -153,6 +157,46 @@ describe('whose a room is', () => {
 
   it('is not known yet while the room’s own data is on its way', () => {
     expect(deedOwnerIn(new Y.Doc(), MADE)).toBeUndefined();
+  });
+
+  it('is said by the deed all the same once somebody takes the plain line out', () => {
+    const doc = room();
+    const seen: unknown[] = [deedOwnerIn(doc, MADE)];
+    doc.on('beforeObserverCalls', () => { seen.push(deedOwnerIn(doc, MADE)); }); // the casino counts here
+    doc.getMap('roomInfo').delete('owner');
+    deedToMend(doc, MADE)!();
+    expect(seen).toEqual([ann.pub, ann.pub, ann.pub]);
+    expect(doc.getMap('roomInfo').get('owner')).toBe(ann.id);
+    // In a room from before deeds there is nothing else that says it.
+    const old = room(false);
+    expect(deedOwnerIn(old, OLD)).toBeUndefined();
+    old.getMap('roomInfo').delete('owner');
+    expect(deedOwnerIn(old, OLD)).toBeUndefined();
+  });
+
+  it('is the same in all copies of the room on this computer, as soon as one of them has it', () => {
+    const doc = room();
+    const copies = [1, 2, 3].map(() => seenBy(cat, doc));
+    ann.plays();
+    giveDeed(doc, MADE, ben.pub);
+    cat.plays();
+    sync(doc, copies[0]);
+    expect(copies.map((copy) => ownerKeyIn(copy, MADE))).toEqual([ben.pub, ben.pub, ben.pub]);
+  });
+
+  it('is the same in the game in another window', () => {
+    const doc = room();
+    const cats = seenBy(cat, doc);
+    const before = storage.get('ssf-room-deeds')!;
+    ann.plays();
+    giveDeed(doc, MADE, ben.pub);
+    seenBy(cat, doc);
+    const after = storage.get('ssf-room-deeds')!;
+    for (const [kept, key, owner] of [[before, 'ssf-room-deeds', ann], [after, 'ssf-room-deeds', ben], ['[]', null, ann]] as const) {
+      storage.set('ssf-room-deeds', kept);
+      otherWindow(key);
+      expect(ownerKeyIn(cats, MADE)).toBe(owner.pub);
+    }
   });
 
   it('is not said by a deed that somebody signs for a room from before them', () => {
@@ -647,6 +691,8 @@ describe('offers', () => {
     }
     const kept = (kind: string) => offersMade().filter(({ offer }) => offer.asset.kind === kind).map(({ offer }) => offer.nonce);
     expect(kept('deed')).toEqual(deeds);
+    expect(kept('shares')).toEqual(shares.slice(0, 32));
+    offerOf(ann, MADE);
     expect(kept('shares')).toEqual(shares.slice(0, 32));
   });
 

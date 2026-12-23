@@ -289,7 +289,8 @@ export function setDeedRedeemed(fn: ((o: TransferOffer) => void) | null): void {
  *
  *  A changed game can still take one that ran out, by saying that it was earlier.
  *  So a month later the offer is ended for good. Not at once: somebody may have
- *  taken it in time, and their computer has not met this one since. */
+ *  taken it in time, and their computer has not met this one since. The player's
+ *  other computers don't know of the offer, and leave it as it is. */
 export function standByOffers(roomId: string): void {
   if (!docAlive()) return;
   for (const { offer } of offersMade()) {
@@ -513,10 +514,10 @@ export function offersMade(): MadeOfferEntry[] {
 
 export function recordOfferMade(offer: TransferOffer): void {
   try {
-    let others = 0;
+    let others = offer.asset.kind === 'deed' ? 0 : 1;
     const rest = offersMade().filter(({ offer: o }) => o.nonce !== offer.nonce
       && (o.asset.kind === 'deed' // however many: each until it is ended (standByOffers)
-        || (o.expiresAt > Date.now() && ++others < MAX_MADE)));
+        || (o.expiresAt > Date.now() && ++others <= MAX_MADE)));
     localStorage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
   } catch { /* session-only */ }
 }

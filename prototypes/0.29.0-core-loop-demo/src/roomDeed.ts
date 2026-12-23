@@ -72,7 +72,8 @@ export interface Deed {
   lines: DeedLine[];
   /** The line its owner has it by: what the next ones name. */
   head: string;
-  /** When the room came to its owner; 0 where the deed begins with them. */
+  /** When the room came to its owner; 0 where the deed begins with them. Offers from
+   *  before it are over ({@link DeedMemory}). */
   since: number;
   /** The offers they took back since. */
   ended: ReadonlySet<string>;
@@ -90,6 +91,9 @@ export interface DeedMemory {
   from?: DeedStart;
   /** The offers its owner took back, where no line among those says so. */
   ended?: string[];
+  /** All offers from before this are over: when the room came to its owner, or
+   *  later where they took back too many to remember each. */
+  since?: number;
 }
 
 type Verify = (pub: string, bytes: Uint8Array, sig: string) => boolean;
@@ -276,9 +280,11 @@ export function readDeed(
   /** Lines that differ in their signature alone come one after the other. */
   const oneEach = (deeds: Deed[]): Deed[] => deeds.filter(({ head }, i) => head !== deeds[i - 1]?.head);
 
-  /** What `deed` may have come to next, the earliest first, or that it ended there. */
-  const waysOn = (deed: Deed): { at: number; deed: Deed; ended: boolean }[] => {
-    const ended = new Map((deed.head === knownHead ? known.ended ?? [] : []).map((nonce) => [nonce, { at: deed.since, sure: true }]));
+  /** What the deed `soFar` may have come to next, the earliest first, or that it ended there. */
+  const waysOn = (soFar: Deed): { at: number; deed: Deed; ended: boolean }[] => {
+    const { since = 0, ended: over = [] }: Partial<DeedMemory> = soFar.head === knownHead ? known : {};
+    const deed = { ...soFar, since: Math.max(soFar.since, since) };
+    const ended = new Map(over.map((nonce) => [nonce, { at: deed.since, sure: true }]));
     let here: Deed = { ...deed, ended: new Set(ended.keys()) };
     const next: Deed[] = [];
     for (const [id, line] of after.get(deed.head) ?? []) {
@@ -312,7 +318,8 @@ export function readDeed(
 }
 
 /** How many of the offers that an owner took back a game remembers beside the lines
- *  that say so. */
+ *  that say so. Once there are more, all offers from before the last of them are
+ *  over for it. */
 const ENDED_MAX = 200;
 
 /** What to remember of `deed`: its signed lines, as many as go into `max` characters.
@@ -322,13 +329,20 @@ export function toRemember(deed: Deed, from: DeedStart | undefined, max: number)
   const lines = [...deed.lines];
   const size = (line: DeedLine): number => JSON.stringify(line).length + 1;
   let start = from;
+  let last = deed.since;
   for (let left = lines.reduce((sum, line) => sum + size(line), 0); left > max; ) {
     const end = lines.findIndex((line) => line.k === 'ends');
     const [line] = lines.splice(Math.max(end, 0), 1);
     left -= size(line);
-    if (end < 0) start = { owner: line.to, head: deedLineId(line), since: Math.min(line.at ?? 0, LATEST) };
+    const at = Math.min(line.at ?? 0, LATEST);
+    if (end < 0) start = { owner: line.to, head: deedLineId(line), since: at };
+    else last = at;
   }
   const said = new Set(lines.map((line) => line.nonce));
-  const ended = [...deed.ended].filter((nonce) => !said.has(nonce)).slice(-ENDED_MAX);
-  return { lines: lines.filter((line) => line.sig !== ''), from: start, ...(ended.length > 0 && { ended }) };
+  const ended = [...deed.ended].filter((nonce) => !said.has(nonce));
+  return {
+    lines: lines.filter((line) => line.sig !== ''),
+    from: start,
+    ...(ended.length > ENDED_MAX ? { since: last } : { since: deed.since, ...(ended.length > 0 && { ended }) }),
+  };
 }
