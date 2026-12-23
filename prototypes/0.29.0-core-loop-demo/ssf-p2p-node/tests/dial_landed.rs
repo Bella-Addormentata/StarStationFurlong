@@ -1615,10 +1615,12 @@ fn what_is_said_of_a_room_goes_to_those_it_is_news_to() {
         b.says_it_has(Some(&[]), Some(true)).await;
         c.says_it_has(Some(&[]), Some(true)).await;
         assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 2).await, ["", "a node asks", "a node asks"]);
-        // What is news in an answer goes to the one of them that has asked,
+        // What is news in an answer goes to the one of them that has asked, and
+        // to the new one, which lacks the room,
         a.syncs(at_a, false, SyncMessage::SyncStep2(a_thing("a rug"))).await;
         let answers = "a node answers a rug";
-        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 2).await, ["", "", answers, answers]);
+        let heard = all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut d.heard, &mut page.heard], 3).await;
+        assert_eq!(heard, ["", "", answers, answers, answers]);
         // and the other has it with the rest, when it asks.
         let the_answer = "a node answers a chair, a holder, a lamp, a rug, a table, the room";
         b.syncs(at_b, false, all_of_it()).await;
@@ -1626,8 +1628,8 @@ fn what_is_said_of_a_room_goes_to_those_it_is_news_to() {
         // An older version hands on what a page elsewhere asks. That page gets
         // to know this computer by its page's answer.
         let elsewhere = iroh::SecretKey::from_bytes(&[7; 32]).public();
-        a.syncs(elsewhere, true, all_of_it()).await;
-        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 2).await, [the_answer, "", "", "a page asks"]);
+        d.syncs(elsewhere, true, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut d.heard, &mut b.heard, &mut c.heard, &mut page.heard], 2).await, [the_answer, "", "", "a page asks"]);
         node.must_run(&dir);
     });
 }
@@ -1813,24 +1815,27 @@ fn a_question_goes_on_to_those_whose_answer_does() {
         }
 
         // Somebody opens the room there. What that page answers does, and the
-        // question ends here again.
+        // question ends here again. So it is for one that is handed on for a
+        // computer further away.
         let mut page = Page::open("another page", &fp).await;
         page.hand_cap(&[0x62; 32], false).await;
-        for (player, does) in [([0; 32], true), (*at_waits.as_bytes(), false)] {
-            waits.syncs(at_waits, true, all_of_it()).await;
-            let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 2).await;
-            assert_eq!(heard, [the_answer, "", "", "a page asks"], "{}", tail(&dir.log()));
-            page.player = player;
-            page.send(nothing()).await;
-            let answers = if does { "a page answers nothing" } else { "" };
-            assert_eq!(all_that_they_hear([&mut waits.heard], usize::from(does)).await, [answers], "{}", tail(&dir.log()));
+        for asks in [at_waits, iroh::SecretKey::from_bytes(&[7; 32]).public()] {
+            for (player, does) in [([0; 32], true), (*at_waits.as_bytes(), false)] {
+                waits.syncs(asks, true, all_of_it()).await;
+                let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 2).await;
+                assert_eq!(heard, [the_answer, "", "", "a page asks"], "{}", tail(&dir.log()));
+                page.player = player;
+                page.send(nothing()).await;
+                let answers = if does { "a page answers nothing" } else { "" };
+                assert_eq!(all_that_they_hear([&mut waits.heard], usize::from(does)).await, [answers], "{}", tail(&dir.log()));
+            }
+            // The player's own page has answered: the next one goes on.
+            waits.syncs(asks, true, all_of_it()).await;
+            let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 4).await;
+            assert_eq!(heard, [the_answer, "a page asks", "a page asks", "a page asks"], "{}", tail(&dir.log()));
+            plays.syncs(at_plays, true, nothing()).await;
+            assert_eq!(all_that_they_hear([&mut waits.heard, &mut page.heard], 2).await, ["a page answers nothing"; 2], "{}", tail(&dir.log()));
         }
-        // The player's own page has answered: the next one goes on.
-        waits.syncs(at_waits, true, all_of_it()).await;
-        let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 4).await;
-        assert_eq!(heard, [the_answer, "a page asks", "a page asks", "a page asks"], "{}", tail(&dir.log()));
-        plays.syncs(at_plays, true, nothing()).await;
-        assert_eq!(all_that_they_hear([&mut waits.heard], 1).await, ["a page answers nothing"], "{}", tail(&dir.log()));
         node.must_run(&dir);
     });
 }

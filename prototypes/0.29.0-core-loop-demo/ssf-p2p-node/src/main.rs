@@ -759,8 +759,8 @@ pub struct MemberEntry {
     /// whether it has answered since.
     asked: Option<std::time::Instant>,
     answered: bool,
-    /// When a page at the other end asked for the room's state, the first of
-    /// the questions that are of one asking ([`PAGE_ASKS_AGAIN`]).
+    /// When a page at the other end, or beyond it, asked for the room's state,
+    /// the first of the questions that are of one asking ([`PAGE_ASKS_AGAIN`]).
     page_asked: Option<std::time::Instant>,
     /// The key of a player there whose page waits for an answer of another
     /// player's page, or of a computer that is on the room's record
@@ -815,8 +815,8 @@ impl MemberEntry {
         Links { n: TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed), with, heard: self.says.is_some(), copy }
     }
 
-    /// A page at the other end asks for the room's state. Has it asked before,
-    /// and waits still ([`PAGE_ASKS_AGAIN`])?
+    /// A page at the other end, or beyond it, asks for the room's state. Has it
+    /// asked before, and waits still ([`PAGE_ASKS_AGAIN`])?
     fn page_asks(&mut self) -> bool {
         let since = self.page_asked.map(|asked| asked.elapsed());
         if since.is_none_or(|since| since >= PAGE_ASKS_AGAIN.end) {
@@ -5715,7 +5715,8 @@ fn sync_frame(hub: &SharedHub, room_id: &str, seq: u32, step: Step, bytes: &[u8]
 ///
 /// One that asks again may be linked with no computer that will do. So where no
 /// page is here that could answer, or none did that will do since it last
-/// asked, its question goes on until it gets to one.
+/// asked, its question goes on until it gets to one: past the next computer as
+/// well, if that will not do either.
 async fn ask_the_pages(hub: &SharedHub, room_id: &str, from: &PublicKey, question: &SsfEnvelope) -> bool {
     let by_page = !question.author.is_empty();
     let handed_on = question.iroh_node_id.as_ref().is_some_and(|origin| *origin != from.to_string());
@@ -5726,7 +5727,7 @@ async fn ask_the_pages(hub: &SharedHub, room_id: &str, from: &PublicKey, questio
         let Some(member) = room.remote_peers.get_mut(from) else { return false };
         // From here on it is handed what does not come with the answer.
         member.has_ours |= is_here && !handed_on;
-        by_page && !handed_on && member.page_asks()
+        by_page && member.page_asks()
     };
     if !by_page {
         return false;
