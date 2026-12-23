@@ -1,5 +1,6 @@
 //! ⛓️ The Chia network this node runs on (stage 2 of the mainnet transition
-//! plan: the network becomes a setting, testnet11 by default).
+//! plan: the network becomes a setting; stage 5: the release builds run on
+//! mainnet).
 //!
 //! One value, [`ChiaNet`], decides what used to be hard-coded to testnet11:
 //! the address prefix, the AGG_SIG constants a spend is signed with, the
@@ -10,12 +11,15 @@
 //! ([`selected`]). Unset or empty means [`DEFAULT_NET`], and testnet11 keeps
 //! every file name, address, signature and text it had before.
 //!
-//! Mainnet can be selected only in a build with the `chia-mainnet` feature,
-//! a development build: [`net_of`] refuses it otherwise, and release builds
-//! leave the feature out. A value the build does not accept stops the node
-//! at startup ([`startup`]), so a typo never moves it to another chain. All
-//! the mainnet code compiles and is tested in every build anyway, through the
-//! pure forms that take the network as an argument, so no test reads the
+//! Mainnet is in a build with the `chia-mainnet` feature, and is that
+//! build's default ([`default_net`]): the release builds name the feature
+//! (release.yml), so the game players get runs on mainnet, and
+//! `SSF_CHIA_NETWORK=testnet11` still takes such a node to the test network.
+//! A build without the feature, a plain `cargo build`, runs on testnet11 and
+//! refuses mainnet ([`net_of`]). A value the build does not accept stops the
+//! node at startup ([`startup`]), so a typo never moves it to another chain.
+//! All the mainnet code compiles and is tested in every build anyway, through
+//! the pure forms that take the network as an argument, so no test reads the
 //! environment.
 //!
 //! Always compiled: the words rules (chia_wallet_switch.rs) take the
@@ -31,16 +35,30 @@ use serde::{Deserialize, Serialize};
 /// The environment variable that names the network.
 pub const NET_ENV: &str = "SSF_CHIA_NETWORK";
 
-/// The network a node runs on when `SSF_CHIA_NETWORK` is unset or empty.
-pub const DEFAULT_NET: ChiaNet = ChiaNet::Testnet11;
+/// The network a node runs on when `SSF_CHIA_NETWORK` is unset or empty:
+/// this build's ([`default_net`]).
+pub const DEFAULT_NET: ChiaNet = default_net(MAINNET_BUILT);
+
+/// The default network of a build with mainnet, or of one without: Chia
+/// mainnet where the build has it, testnet11 where it has not. A build is
+/// given mainnet on purpose (the release builds are, since stage 5 of the
+/// mainnet transition), so having it is what makes it the default, and a
+/// plain `cargo build` on a developer's machine stays on the test network.
+pub const fn default_net(mainnet_built: bool) -> ChiaNet {
+    if mainnet_built {
+        ChiaNet::Mainnet
+    } else {
+        ChiaNet::Testnet11
+    }
+}
 
 /// The folder under the node's data root that holds mainnet's own state
 /// files. testnet11's stay at the root, where they always were.
 pub const MAINNET_DIR: &str = "chia-mainnet";
 
-/// Whether this build may select mainnet: only with the `chia-mainnet`
-/// feature, which release builds leave out. [`net_of`] takes it as an
-/// argument, so its tests cover both answers in every build.
+/// Whether this build has mainnet: only with the `chia-mainnet` feature,
+/// which the release builds name. [`net_of`] and [`default_net`] take it as
+/// an argument, so their tests cover both answers in every build.
 const MAINNET_BUILT: bool = cfg!(feature = "chia-mainnet");
 
 /// The exit code of a node stopped by a refused `SSF_CHIA_NETWORK`.
@@ -50,9 +68,10 @@ pub const EXIT_REFUSED: i32 = 2;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum ChiaNet {
-    /// Chia's test network: free coins (TXCH), the default.
+    /// Chia's test network: free coins (TXCH), the default of a build
+    /// without mainnet.
     Testnet11,
-    /// Chia's main network: real XCH.
+    /// Chia's main network: real XCH, the default of a build with it.
     Mainnet,
 }
 
@@ -218,11 +237,11 @@ impl NetworkView {
 /// chose in the game (`remembered`; nothing chooses one yet, so the node
 /// always passes none) and whether this build has mainnet.
 ///
-/// Unset or empty leaves it to `remembered`, then [`DEFAULT_NET`]. Otherwise
-/// the value must be exactly `testnet11` or `mainnet`: lowercase, untrimmed,
-/// no aliases. Anything else is an error, never a fallback, since a typo
-/// must not move the node to another chain. Mainnet is refused while the
-/// build has none.
+/// Unset or empty leaves it to `remembered`, then the build's default
+/// ([`default_net`]). Otherwise the value must be exactly `testnet11` or
+/// `mainnet`: lowercase, untrimmed, no aliases. Anything else is an error,
+/// never a fallback, since a typo must not move the node to another chain.
+/// Mainnet is refused while the build has none.
 pub fn net_of(
     raw: Option<&OsStr>,
     remembered: Option<ChiaNet>,
@@ -233,15 +252,16 @@ pub fn net_of(
         Some(v) if !v.is_empty() => {
             let net = ChiaNet::ALL.into_iter().find(|n| v == OsStr::new(n.id())).ok_or_else(|| {
                 format!(
-                    "{NET_ENV}={} is not a network this node knows. Use testnet11 or mainnet, or leave it unset for testnet11.",
-                    v.to_string_lossy()
+                    "{NET_ENV}={} is not a network this node knows. Use testnet11 or mainnet, or leave it unset for {}.",
+                    v.to_string_lossy(),
+                    default_net(mainnet_built).id()
                 )
             })?;
             (net, NetSource::Env)
         }
         // The in-game choice has no source of its own yet: the PR that adds
         // it adds one.
-        _ => (remembered.unwrap_or(DEFAULT_NET), NetSource::Default),
+        _ => (remembered.unwrap_or(default_net(mainnet_built)), NetSource::Default),
     };
     if net == ChiaNet::Mainnet && !mainnet_built {
         return Err(unbuilt());
@@ -330,7 +350,9 @@ mod tests {
     /// test runs over both networks through the pure forms.
     #[test]
     fn each_network_is_pinned() {
-        assert_eq!(DEFAULT_NET, ChiaNet::Testnet11, "testnet11 is the default until stage 5");
+        assert_eq!(default_net(false), ChiaNet::Testnet11, "a build without mainnet runs on the test network");
+        assert_eq!(default_net(true), ChiaNet::Mainnet, "a build with mainnet runs on it (stage 5: the release builds)");
+        assert_eq!(DEFAULT_NET, default_net(MAINNET_BUILT), "this build's default is its own");
         let t = ChiaNet::Testnet11;
         assert_eq!((t.id(), t.name(), t.prefix(), t.ticker(), t.is_test(), t.port()), ("testnet11", "testnet11", "txch", "TXCH", true, 58444));
         let m = ChiaNet::Mainnet;
@@ -382,16 +404,16 @@ mod tests {
     #[test]
     fn the_network_is_exactly_one_of_two_names_or_the_default() {
         let of = |raw: Option<&str>, built: bool| net_of(raw.map(OsStr::new), None, built);
-        for built in [false, true] {
-            assert_eq!(of(None, built), Ok((ChiaNet::Testnet11, NetSource::Default)));
-            assert_eq!(of(Some(""), built), Ok((ChiaNet::Testnet11, NetSource::Default)), "empty is unset");
-            assert_eq!(of(Some("testnet11"), built), Ok((ChiaNet::Testnet11, NetSource::Env)));
+        for (built, default) in [(false, ChiaNet::Testnet11), (true, ChiaNet::Mainnet)] {
+            assert_eq!(of(None, built), Ok((default, NetSource::Default)), "unset is the build's default");
+            assert_eq!(of(Some(""), built), Ok((default, NetSource::Default)), "empty is unset");
+            assert_eq!(of(Some("testnet11"), built), Ok((ChiaNet::Testnet11, NetSource::Env)), "the test network can be named in every build");
             for bad in ["Mainnet", " mainnet", "mainnet ", "testnet", "TESTNET11", "testnet10", "xch", "main", "1"] {
                 let err = of(Some(bad), built).unwrap_err();
                 assert_eq!(
                     err,
-                    format!("SSF_CHIA_NETWORK={bad} is not a network this node knows. Use testnet11 or mainnet, or leave it unset for testnet11."),
-                    "no aliases, no trimming"
+                    format!("SSF_CHIA_NETWORK={bad} is not a network this node knows. Use testnet11 or mainnet, or leave it unset for {}.", default.id()),
+                    "no aliases, no trimming, and the line names the build's own default"
                 );
             }
         }
@@ -401,9 +423,11 @@ mod tests {
             Err("This build has no mainnet. Build it with --features chia-mainnet.".to_string()),
             "a build without the feature cannot select mainnet"
         );
-        // The in-game choice, which nothing makes yet: the environment wins,
-        // and mainnet still needs the build.
+        // The in-game choice, which nothing makes yet: it wins over the
+        // build's default, the environment wins over it, and mainnet still
+        // needs the build.
         assert_eq!(net_of(None, Some(ChiaNet::Mainnet), true), Ok((ChiaNet::Mainnet, NetSource::Default)));
+        assert_eq!(net_of(None, Some(ChiaNet::Testnet11), true), Ok((ChiaNet::Testnet11, NetSource::Default)), "a remembered test network holds in a mainnet build");
         assert!(net_of(None, Some(ChiaNet::Mainnet), false).is_err());
         assert_eq!(net_of(Some(OsStr::new("testnet11")), Some(ChiaNet::Mainnet), false), Ok((ChiaNet::Testnet11, NetSource::Env)));
     }
@@ -415,17 +439,18 @@ mod tests {
         assert!(net_of(Some(OsStr::from_bytes(b"main\xffnet")), None, true).is_err());
     }
 
-    /// What this build accepts: mainnet only with the `chia-mainnet`
-    /// feature. The table above covers both answers in every build; these
-    /// two pin what `selected` passes.
+    /// What this build accepts and runs on: mainnet only with the
+    /// `chia-mainnet` feature, and then by default. The table above covers
+    /// both answers in every build; these two pin what `selected` passes.
     #[cfg(feature = "chia-mainnet")]
     #[test]
-    fn a_mainnet_build_selects_mainnet_by_its_exact_name() {
+    fn a_mainnet_build_runs_on_mainnet_and_can_be_taken_to_the_test_network() {
         let of = |raw: &str| net_of(Some(OsStr::new(raw)), None, MAINNET_BUILT);
         const { assert!(MAINNET_BUILT) };
+        const { assert!(matches!(DEFAULT_NET, ChiaNet::Mainnet), "the release builds name this feature, and their node runs on mainnet") };
+        assert_eq!(net_of(None, None, MAINNET_BUILT), Ok((ChiaNet::Mainnet, NetSource::Default)), "unset is mainnet");
         assert_eq!(of("mainnet"), Ok((ChiaNet::Mainnet, NetSource::Env)));
-        assert_eq!(of("testnet11"), Ok((ChiaNet::Testnet11, NetSource::Env)));
-        assert_eq!(net_of(None, None, MAINNET_BUILT), Ok((ChiaNet::Testnet11, NetSource::Default)), "the default stays testnet11");
+        assert_eq!(of("testnet11"), Ok((ChiaNet::Testnet11, NetSource::Env)), "the test network is still there, by name");
         for bad in ["Mainnet", " mainnet", "testnet", "xch"] {
             assert!(of(bad).unwrap_err().contains("is not a network this node knows"), "{bad}");
         }
@@ -433,8 +458,10 @@ mod tests {
 
     #[cfg(not(feature = "chia-mainnet"))]
     #[test]
-    fn a_build_without_the_feature_refuses_mainnet() {
-        const { assert!(!MAINNET_BUILT, "release builds (chia-publish,torrent) and default builds have no mainnet") };
+    fn a_build_without_the_feature_runs_on_the_test_network_and_refuses_mainnet() {
+        const { assert!(!MAINNET_BUILT, "a build that does not name the feature has no mainnet") };
+        const { assert!(matches!(DEFAULT_NET, ChiaNet::Testnet11), "and runs on the test network") };
+        assert_eq!(net_of(None, None, MAINNET_BUILT), Ok((ChiaNet::Testnet11, NetSource::Default)), "unset is testnet11");
         assert_eq!(
             net_of(Some(OsStr::new("mainnet")), None, MAINNET_BUILT),
             Err("This build has no mainnet. Build it with --features chia-mainnet.".to_string())
@@ -447,6 +474,11 @@ mod tests {
         let line = startup(&net_of(Some(OsStr::new("mainnet")), None, false)).unwrap_err();
         assert_eq!(line, "⛓️ Chia network: This build has no mainnet. Build it with --features chia-mainnet.");
         let line = startup(&net_of(Some(OsStr::new("Mainnet")), None, true)).unwrap_err();
+        assert_eq!(
+            line,
+            "⛓️ Chia network: SSF_CHIA_NETWORK=Mainnet is not a network this node knows. Use testnet11 or mainnet, or leave it unset for mainnet."
+        );
+        let line = startup(&net_of(Some(OsStr::new("Mainnet")), None, false)).unwrap_err();
         assert_eq!(
             line,
             "⛓️ Chia network: SSF_CHIA_NETWORK=Mainnet is not a network this node knows. Use testnet11 or mainnet, or leave it unset for testnet11."
