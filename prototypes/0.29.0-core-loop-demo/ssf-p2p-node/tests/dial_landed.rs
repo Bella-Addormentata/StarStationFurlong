@@ -505,6 +505,8 @@ struct Page {
     /// The clock of the page's computer when it was opened, in milliseconds: a
     /// cap is numbered by it, as the game's page does.
     clock: u64,
+    /// The key of its player.
+    player: [u8; 32],
 }
 
 impl Page {
@@ -530,7 +532,7 @@ impl Page {
                 tokio::spawn(read_stream(recv, false, tx.clone()));
             }
         });
-        Self { who, _endpoint: endpoint, connection, own, heard, passed: Vec::new(), seq: 0, clock: unix_ms() }
+        Self { who, _endpoint: endpoint, connection, own, heard, passed: Vec::new(), seq: 0, clock: unix_ms(), player: [0; 32] }
     }
 
     /// Ask the room for its state (SyncStep1) on the page's own stream, with
@@ -612,7 +614,7 @@ impl Page {
             "room": ROOM,
             "kind": "ysync",
             "seq": self.seq,
-            "author": BASE64_STANDARD.encode([0u8; 32]),
+            "author": BASE64_STANDARD.encode(self.player),
             "payload": BASE64_STANDARD.encode(Message::Sync(message).encode_v1()),
         });
         self.own.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the frame was not written: {e}", self.who));
@@ -1749,7 +1751,9 @@ fn one_that_asks_too_early_has_the_room_as_soon_as_it_is_there() {
 /// record as one that holds it, and has no page open. So the player's page
 /// does not take what that one answers for the room, and asks again. Then its
 /// question goes on, and it gets the first answer that does: one of a page, or
-/// of a computer on the record.
+/// of a computer on the record. So it does where a page is open there after
+/// all, but the same player's, who has two computers: the game does not go by
+/// what that one says.
 #[cfg(feature = "chia-read")]
 #[test]
 fn a_question_goes_on_to_those_whose_answer_does() {
@@ -1807,6 +1811,26 @@ fn a_question_goes_on_to_those_whose_answer_does() {
             listed.syncs(at_listed, false, nothing()).await;
             assert_eq!(all_that_they_hear([&mut waits.heard, &mut plays.heard], 0).await, ["", ""], "{}", tail(&dir.log()));
         }
+
+        // Somebody opens the room there. What that page answers does, and the
+        // question ends here again.
+        let mut page = Page::open("another page", &fp).await;
+        page.hand_cap(&[0x62; 32], false).await;
+        for (player, does) in [([0; 32], true), (*at_waits.as_bytes(), false)] {
+            waits.syncs(at_waits, true, all_of_it()).await;
+            let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 2).await;
+            assert_eq!(heard, [the_answer, "", "", "a page asks"], "{}", tail(&dir.log()));
+            page.player = player;
+            page.send(nothing()).await;
+            let answers = if does { "a page answers nothing" } else { "" };
+            assert_eq!(all_that_they_hear([&mut waits.heard], usize::from(does)).await, [answers], "{}", tail(&dir.log()));
+        }
+        // The player's own page has answered: the next one goes on.
+        waits.syncs(at_waits, true, all_of_it()).await;
+        let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 4).await;
+        assert_eq!(heard, [the_answer, "a page asks", "a page asks", "a page asks"], "{}", tail(&dir.log()));
+        plays.syncs(at_plays, true, nothing()).await;
+        assert_eq!(all_that_they_hear([&mut waits.heard], 1).await, ["a page answers nothing"], "{}", tail(&dir.log()));
         node.must_run(&dir);
     });
 }

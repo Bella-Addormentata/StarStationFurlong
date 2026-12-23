@@ -679,6 +679,9 @@ const MEET_MOST: usize = 64;
 const ASK_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 /// One that has not said by then that it asks by itself is given the room.
 const GIVE_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
+/// And by then it is given what there is, if the room has not come here. In a
+/// chat or a call it never does, and what is said there is all there is.
+const GIVE_ANYWAY: std::time::Duration = std::time::Duration::from_secs(10);
 /// So many computers of a room are asked at a time for what this one lacks of
 /// it, the next ones when they have answered. Each sends all that is lacking,
 /// and to somebody who comes into the room that is the whole of it.
@@ -689,6 +692,8 @@ const ANSWERS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 const NEW_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 /// Once the links of a room have stood for so long, one is asked again.
 const LINKS_STAND: std::time::Duration = std::time::Duration::from_secs(10);
+/// And one more every so often, whatever the links do.
+const ASK_ONE_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 /// A page that has asked for the room asks again within this time as long as
 /// it waits, but not sooner than every two seconds. A question that comes
 /// after less than the first of the two is of the same asking: a page asks at
@@ -757,9 +762,10 @@ pub struct MemberEntry {
     /// When a page at the other end asked for the room's state, the first of
     /// the questions that are of one asking ([`PAGE_ASKS_AGAIN`]).
     page_asked: Option<std::time::Instant>,
-    /// That page waits for an answer of another page, or of a computer that is
-    /// on the room's record ([`ask_the_pages`]).
-    waits: bool,
+    /// The key of a player there whose page waits for an answer of another
+    /// player's page, or of a computer that is on the room's record
+    /// ([`ask_the_pages`]).
+    waits: Option<Vec<u8>>,
     /// The peer asked for the room when it was here, or was given it. What
     /// other computers answer this one is handed on to it from then on
     /// ([`hand_on_to`]): before, it gets that with the rest.
@@ -788,7 +794,7 @@ impl MemberEntry {
             asked: None,
             answered: false,
             page_asked: None,
-            waits: false,
+            waits: None,
             has_ours: false,
             says: None,
             told: None,
@@ -817,6 +823,14 @@ impl MemberEntry {
             self.page_asked = Some(std::time::Instant::now());
         }
         since.is_some_and(|since| PAGE_ASKS_AGAIN.contains(&since))
+    }
+
+    /// An answer that will do is here, made by `player`'s page (nobody's: by a
+    /// computer that is on the room's record). Does a page at the other end
+    /// wait for it? Then it does so no longer. A page does not go by what its
+    /// own player's page at another computer says.
+    fn waits_for(&mut self, player: &[u8]) -> bool {
+        self.waits.take_if(|waits| waits != player).is_some()
     }
 
     /// Does the peer say that it has the room ([`Links::copy`])?
@@ -856,6 +870,7 @@ impl MemberEntry {
             // given the room unless a page there has asked for it.
             None if may_ask && up >= GIVE_AFTER && self.to_ask => Due::Question,
             None if up >= GIVE_AFTER && we_have && !self.has_ours => Due::Room,
+            None if up >= GIVE_ANYWAY && !self.has_ours && self.page_asked.is_none() => Due::Room,
             _ => return None,
         };
         match due {
@@ -937,6 +952,10 @@ pub struct Room {
     pub served: bool,
     /// The room itself has come into `doc` ([`the_room_is_in`]).
     pub is_here: bool,
+    /// When its links last changed, until a neighbor is asked again because of
+    /// that, and when one last was ([`ask_one_again`]).
+    links_changed: Option<std::time::Instant>,
+    asked_one: std::time::Instant,
 }
 
 impl Room {
@@ -950,12 +969,19 @@ impl Room {
             retained: RetainStore::new(),
             served: false,
             is_here: false,
+            links_changed: None,
+            asked_one: std::time::Instant::now(),
         }
     }
 
     /// Has this computer the room, as it says it to others ([`Links::copy`])?
     fn copy(&self) -> Option<bool> {
         self.served.then_some(self.is_here)
+    }
+
+    /// Is one of the neighbors to be asked again now ([`ask_one_again`])?
+    fn asks_one_again(&self) -> bool {
+        self.links_changed.is_some_and(|at| at.elapsed() >= LINKS_STAND) || self.asked_one.elapsed() >= ASK_ONE_EVERY
     }
 
     /// How many more may be asked now for what this computer lacks
@@ -3791,7 +3817,7 @@ async fn handle_wt_connection_inner(
                         // At N ≤ D_HIGH every peer is in_mesh.
                         let peers: Vec<iroh::endpoint::Connection> = {
                             let mut rooms = hub_clone.rooms.lock().unwrap();
-                            rooms.get_mut(room_id).map(|room| page_frame_targets(room, step, news, answered)).unwrap_or_default()
+                            rooms.get_mut(room_id).map(|room| page_frame_targets(room, &envelope.author, step, news, answered)).unwrap_or_default()
                         };
                         let local_direct_hints = {
                             let fp = hub_clone.fingerprint.lock().unwrap();
@@ -5363,7 +5389,7 @@ fn handle_iroh_connection(
                         let does = step == Some(Step::Answer) && does_one_that_waits(&hub_clone, room_id, &envelope).await;
                         let relay_targets = {
                             let mut rooms = hub_clone.rooms.lock().unwrap();
-                            rooms.get_mut(room_id).map(|room| hand_on_to(room, &remote_id, &origin_id_str, step, news, does)).unwrap_or_default()
+                            rooms.get_mut(room_id).map(|room| hand_on_to(room, &remote_id, &origin_id_str, &envelope.author, step, news, does)).unwrap_or_default()
                         };
                         if !relay_targets.is_empty() {
                             let frame = serde_json::to_vec(&envelope).unwrap();
@@ -5679,8 +5705,9 @@ fn sync_frame(hub: &SharedHub, room_id: &str, seq: u32, step: Step, bytes: &[u8]
 /// one that asks gets to know this computer by a page's answer, and dials it
 /// ([`meet`]).
 ///
-/// With no page here that could answer, one that asks again may be linked with
-/// no computer that will do. Then its question goes on until it gets to one.
+/// One that asks again may be linked with no computer that will do. So where no
+/// page is here that could answer, or none did that will do since it last
+/// asked, its question goes on until it gets to one.
 async fn ask_the_pages(hub: &SharedHub, room_id: &str, from: &PublicKey, question: &SsfEnvelope) -> bool {
     let by_page = !question.author.is_empty();
     let handed_on = question.iroh_node_id.as_ref().is_some_and(|origin| *origin != from.to_string());
@@ -5700,23 +5727,21 @@ async fn ask_the_pages(hub: &SharedHub, room_id: &str, from: &PublicKey, questio
     if holds && !again && !handed_on {
         return false;
     }
-    let a_page_is_here = {
+    let (a_page_is_here, waited) = {
         let mut rooms = hub.rooms.lock().unwrap();
         let Some(room) = rooms.get_mut(room_id) else { return false };
-        if let Some(member) = room.remote_peers.get_mut(from) {
-            member.waits = true;
-        }
-        !room.local_connections.is_empty()
+        let waited = room.remote_peers.get_mut(from).and_then(|member| member.waits.replace(question.author.clone()));
+        (!room.local_connections.is_empty(), waited.is_some())
     };
     send_to_pages(hub, room_id, question, None);
-    !a_page_is_here && (again || !holds && handed_on)
+    if a_page_is_here { again && waited } else { again || !holds && handed_on }
 }
 
 /// Does a page elsewhere wait for an answer that came here by way of another
 /// computer, and will this one do? It does if a page made it, or a computer
 /// that is on the room's record ([`ask_the_pages`]).
 async fn does_one_that_waits(hub: &SharedHub, room_id: &str, answer: &SsfEnvelope) -> bool {
-    if !hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| room.remote_peers.values().any(|member| member.waits)) {
+    if !hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| room.remote_peers.values().any(|member| member.waits.is_some())) {
         return false;
     }
     match proved_by(answer) {
@@ -5911,7 +5936,7 @@ mod page_frame_tests {
         // To how many of the named ones a page's question or a change goes,
         // and to how many times the late one. Who is asked answers.
         let goes_to = |room: &mut Room, question: bool| {
-            let targets = page_frame_targets(room, Some(if question { Step::Question } else { Step::Change }), true, false);
+            let targets = page_frame_targets(room, &[], Some(if question { Step::Question } else { Step::Change }), true, false);
             room.remote_peers.values_mut().for_each(|member| member.asked = None);
             [&named, &late].map(|link| targets.iter().filter(|to| to.remote_id() == link.remote_id()).count())
         };
@@ -5954,13 +5979,13 @@ mod page_frame_tests {
                 link_peer(&dialer.id(), room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
             }
         };
-        let page_asks = |room: &mut Room| page_frame_targets(room, Some(Step::Question), true, false).len();
+        let page_asks = |room: &mut Room| page_frame_targets(room, &[], Some(Step::Question), true, false).len();
         // So many of those that were asked answer, without having the room: the
         // last of them, for the first would be asked twice if one was.
         let answer = |room: &mut Room, many: usize| {
             let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
             for one in &asked[asked.len() - many..] {
-                hand_on_to(room, one, &one.to_string(), Some(Step::Answer), false, false);
+                hand_on_to(room, one, &one.to_string(), &[], Some(Step::Answer), false, false);
             }
         };
         let later = |room: &mut Room, by: std::time::Duration| {
@@ -6019,10 +6044,10 @@ mod page_frame_tests {
                 link_peer(&dialer.id(), &mut room, peer, if are_new { new } else { silent(&conn, TIER_ROOM) });
             }
             let mut asks = || {
-                page_frame_targets(&mut room, Some(Step::Question), true, false);
+                page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
                 let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
                 for one in asked.iter().filter(|_| they_answer) {
-                    hand_on_to(&mut room, one, &one.to_string(), Some(Step::Answer), false, false);
+                    hand_on_to(&mut room, one, &one.to_string(), &[], Some(Step::Answer), false, false);
                 }
                 for member in room.remote_peers.values_mut().filter(|_| !they_answer) {
                     member.asked = member.asked.and_then(|at| at.checked_sub(ANSWERS_WITHIN));
@@ -6049,7 +6074,7 @@ mod page_frame_tests {
             link_peer(&dialer.id(), &mut room, peer, member);
         }
         let mut asks = |answered| {
-            let asked = page_frame_targets(&mut room, Some(Step::Question), true, answered).len();
+            let asked = page_frame_targets(&mut room, &[], Some(Step::Question), true, answered).len();
             let silent = room.remote_peers.values().filter(|member| member.is_to_answer() && member.says.is_none()).count();
             room.remote_peers.values_mut().for_each(|member| member.asked = None);
             (asked, silent)
@@ -6085,12 +6110,13 @@ mod page_frame_tests {
         };
 
         use Step::{Answer, Change};
+        // The players of the pages at `c` and `d` that wait for an answer.
+        let players = [b"c", b"d"];
         let mut from_a_page = |step, news| {
-            // A page at `c` waits for an answer, and one at `d`.
-            for id in &ids[2..] {
-                room.remote_peers.get_mut(id).expect("linked").waits = true;
+            for (id, player) in ids[2..].iter().zip(players) {
+                room.remote_peers.get_mut(id).expect("linked").waits = Some(player.to_vec());
             }
-            [(); 2].map(|()| named(page_frame_targets(&mut room, step, news, false)))
+            [(); 2].map(|()| named(page_frame_targets(&mut room, b"a page here", step, news, false)))
         };
         assert_eq!(from_a_page(Some(Change), true), ["abc", "abc"]);
         assert_eq!(from_a_page(Some(Change), false), ["", ""]);
@@ -6100,7 +6126,7 @@ mod page_frame_tests {
         assert_eq!(from_a_page(None, true), ["abc", "abc"]);
 
         // From `a`, which made it itself or has it from `c`.
-        let from_a = |room: &mut Room, origin: usize, step, news, does| named(hand_on_to(room, &ids[0], &ids[origin].to_string(), step, news, does));
+        let from_a = |room: &mut Room, origin: usize, step, news, does| named(hand_on_to(room, &ids[0], &ids[origin].to_string(), &[], step, news, does));
         for (step, news, origin, to) in [
             (Some(Change), true, 0, "bc"),
             (Some(Change), true, 2, "b"),
@@ -6111,9 +6137,12 @@ mod page_frame_tests {
         ] {
             assert_eq!(from_a(&mut room, origin, step, news, false), to, "{step:?}, news: {news}, made by {origin}");
         }
-        // The pages at `c` and `d` wait still, for an answer that does. And
-        // when `c` has nothing of the room, it is handed what others answer.
-        assert_eq!([(); 2].map(|()| from_a(&mut room, 0, Some(Answer), false, true)), ["cd", ""]);
+        // The pages at `c` and `d` wait still, for an answer that does. One of
+        // their own player's page does not, whether it is here or elsewhere.
+        assert_eq!(named(page_frame_targets(&mut room, players[0], Some(Answer), false, false)), "d");
+        assert_eq!(named(hand_on_to(&mut room, &ids[0], &ids[0].to_string(), players[0], Some(Answer), false, true)), "");
+        assert_eq!([(); 2].map(|()| from_a(&mut room, 0, Some(Answer), false, true)), ["c", ""]);
+        // And when `c` has nothing of the room, it is handed what others answer.
         room.remote_peers.get_mut(&ids[2]).expect("linked").says = Some(Links { copy: Some(false), ..Links::default() });
         assert_eq!([true, false].map(|news| from_a(&mut room, 0, Some(Answer), news, false)), ["bc", ""]);
         // A computer that no page has been to the room on tells nobody what it
@@ -6180,13 +6209,13 @@ mod page_frame_tests {
         // As long as the room is not here, what a page asked for is enough.
         up_for(&mut room, ASK_AFTER);
         says(&mut room, Some(true), false);
-        assert_eq!(page_frame_targets(&mut room, Some(Step::Question), true, false).len(), 1);
+        assert_eq!(page_frame_targets(&mut room, &[], Some(Step::Question), true, false).len(), 1);
         assert_eq!((due(&mut room, false), due(&mut room, true)), ((None, false), (Some(Due::Question), false)));
         // Not where that one has answered without having it.
         up_for(&mut room, ASK_AFTER);
         says(&mut room, Some(true), false);
-        page_frame_targets(&mut room, Some(Step::Question), true, false);
-        hand_on_to(&mut room, &peer, &peer.to_string(), Some(Step::Answer), false, false);
+        page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
+        hand_on_to(&mut room, &peer, &peer.to_string(), &[], Some(Step::Answer), false, false);
         assert_eq!(due(&mut room, false), (Some(Due::Question), false));
         up_for(&mut room, ASK_AFTER);
         says(&mut room, Some(true), false);
@@ -6195,7 +6224,7 @@ mod page_frame_tests {
         // In a chat none of the two ever has more than what is said there.
         up_for(&mut room, ASK_AFTER);
         says(&mut room, Some(false), false);
-        page_frame_targets(&mut room, Some(Step::Question), true, false);
+        page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
         assert_eq!((due(&mut room, false), due(&mut room, false)), ((Some(Due::Question), false), (None, false)));
         // And if it is a room after all, it is asked again when it has it.
         says(&mut room, Some(true), true);
@@ -6215,15 +6244,81 @@ mod page_frame_tests {
         up_for(&mut room, GIVE_AFTER);
         room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
         assert_eq!([true, true].map(|we_have| due(&mut room, we_have)), [(Some(Due::Question), true), (None, true)]);
+        // In a chat, where the room never is here, it is given what there is.
+        // Not where a page there has asked for that.
+        for its_page_asked in [false, true] {
+            up_for(&mut room, GIVE_ANYWAY);
+            let member = room.remote_peers.get_mut(&peer).expect("linked");
+            member.to_ask = false;
+            if its_page_asked {
+                member.page_asks();
+            }
+            let dues = [(); 2].map(|()| due(&mut room, false).0);
+            assert_eq!(dues, [(!its_page_asked).then_some(Due::Room), None], "its page asked: {its_page_asked}");
+        }
+        up_for(&mut room, GIVE_AFTER);
+        room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
         // One that a page has now opened the room on asks by itself from then on.
         says(&mut room, Some(false), true);
         assert_eq!(due(&mut room, true), (None, true));
         says(&mut room, Some(true), true);
         assert_eq!((due(&mut room, true), due(&mut room, true)), ((Some(Due::Question), true), (None, true)));
 
-        // What it was given counts for a second connection to it as well.
-        link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
-        assert_eq!(due(&mut room, true), (None, true));
+        // What it was given counts for a second connection to it as well, but
+        // not for one that comes a while later: it may be there anew.
+        for (up, has_ours) in [(std::time::Duration::ZERO, true), (NEW_FOR, false)] {
+            up_for(&mut room, up);
+            room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
+            link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
+            assert_eq!(due(&mut room, true), (None, has_ours));
+        }
+    }
+
+    /// 🤝 A computer may miss something while the links change, and so may
+    /// others. So it asks one of its neighbors again once they have stood for a
+    /// while, and from then on one after the other every few minutes: sooner or
+    /// later it asks one that has it.
+    #[tokio::test]
+    async fn the_neighbors_are_asked_again_in_turn() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let mut room = Room { is_here: true, ..an_empty_room() };
+        // Three that have the room, one that has not, and an older version.
+        for (peer, copy) in computers(5).into_iter().zip([Some(true), Some(true), Some(true), Some(false), None]) {
+            link_peer(&dialer.id(), &mut room, peer, silent(&conn, TIER_ROOM));
+            hear_links(&dialer.id(), &mut room, peer, Links { n: 1, heard: true, copy, ..Links::default() });
+        }
+        // Who is asked in one turn and the next, and answers.
+        let asks = |room: &mut Room| {
+            [(); 2].map(|()| {
+                if room.asks_one_again() {
+                    ask_one_again(room);
+                }
+                due_now(room);
+                let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
+                for one in &asked {
+                    hand_on_to(room, one, &one.to_string(), &[], Some(Step::Answer), false, false);
+                }
+                asked
+            })
+        };
+        let ago = |time: std::time::Duration| std::time::Instant::now().checked_sub(time).expect("this machine is up for longer");
+        let many = |asked: [Vec<PublicKey>; 2]| asked.map(|asked| asked.len());
+        assert_eq!((many(asks(&mut room)), many(asks(&mut room))), ([2, 2], [0, 0]), "all but the one that has not got it");
+        room.links_changed = Some(ago(LINKS_STAND));
+        assert_eq!((many(asks(&mut room)), many(asks(&mut room))), ([1, 0], [0, 0]));
+
+        let mut asked = std::collections::HashSet::new();
+        for _ in 0..3 {
+            // The links have just changed: that does not hold it up, nor is it
+            // forgotten.
+            room.links_changed = Some(std::time::Instant::now());
+            room.asked_one = ago(ASK_ONE_EVERY);
+            let now = asks(&mut room);
+            assert_eq!(now.each_ref().map(Vec::len), [1, 0]);
+            asked.extend(now.into_iter().flatten());
+        }
+        assert_eq!((asked.len(), room.links_changed.is_some()), (3, true));
     }
 
     /// A room of `count` computers where each has linked with those that were
@@ -7330,14 +7425,16 @@ fn needs(peer: &PublicKey, member: &MemberEntry, me: &PublicKey, linked: &std::c
 /// the neighbors are chosen with it among them.
 fn link_peer(me: &PublicKey, room: &mut Room, peer: PublicKey, mut entry: MemberEntry) {
     // A second connection to a computer that is linked, as where each of the
-    // two dials the other: it stays a neighbor, is trusted as far as before,
-    // and has what it was given.
-    if let Some(before) = room.remote_peers.get(&peer) {
+    // two dials the other: it stays a neighbor, and is trusted as far as
+    // before. It has what it was given, if it was linked only just now. After a
+    // while it may be there anew instead, its first connection long dead, and
+    // have missed what was sent on that.
+    if let Some(before) = room.remote_peers.get_mut(&peer) {
         entry.in_mesh = before.in_mesh;
         entry.tier = entry.tier.max(before.tier);
         (entry.asked, entry.answered) = (before.asked, before.answered);
-        entry.waits = before.waits;
-        entry.has_ours = before.has_ours;
+        entry.waits = before.waits.take();
+        entry.has_ours = before.has_ours && before.since.elapsed() < NEW_FOR;
     }
     room.remote_peers.insert(peer, entry);
     room.candidates.remove(&peer);
@@ -7419,10 +7516,12 @@ fn name_the_room(hub: &SharedHub, conn: &iroh::endpoint::Connection, room_id: &s
 /// Each computer chooses its neighbors anew when the links change, for itself.
 /// What is said in that moment may go past one of them, with every other
 /// computer taking it for somebody else's neighbor. So once the links have
-/// stood for a while, each asks one neighbor again.
+/// stood for a while, each asks one neighbor again, and from then on one after
+/// the other every few minutes ([`Room::asks_one_again`]): whatever a computer
+/// has missed, it does not lack it for good.
 async fn tell_links_loop(hub: SharedHub) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
-    let mut changed: HashMap<String, std::time::Instant> = HashMap::new();
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
         let (mut news, mut dues) = (Vec::new(), Vec::new());
@@ -7431,9 +7530,9 @@ async fn tell_links_loop(hub: SharedHub) {
             let untold: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.told != now).map(|(peer, _)| *peer).collect();
             let (with, _) = now.unwrap_or_default();
             if !untold.is_empty() {
-                changed.insert(room_id.clone(), std::time::Instant::now());
-            } else if changed.get(room_id).is_some_and(|at| at.elapsed() >= LINKS_STAND) {
-                changed.remove(room_id);
+                room.links_changed = Some(std::time::Instant::now());
+            }
+            if room.asks_one_again() {
                 ask_one_again(room);
             }
             for peer in untold {
@@ -7465,12 +7564,14 @@ fn due_now(room: &mut Room) -> Vec<(iroh::endpoint::Connection, Due)> {
 }
 
 /// One of the room's neighbors is asked for what this computer lacks, at the
-/// next turn: one that has the room, if it is here.
+/// next turn: of those that have the room, if it is here, the one that was
+/// asked longest ago.
 fn ask_one_again(room: &mut Room) {
-    use rand::seq::IteratorRandom;
     let copy = room.copy();
+    room.asked_one = std::time::Instant::now();
+    room.links_changed.take_if(|at| at.elapsed() >= LINKS_STAND);
     let neighbors = room.remote_peers.values_mut().filter(|member| member.in_mesh && member.copy() == copy);
-    if let Some(member) = neighbors.choose(&mut rand::thread_rng()) {
+    if let Some(member) = neighbors.min_by_key(|member| member.asked) {
         member.settled = false;
     }
 }
@@ -7513,14 +7614,14 @@ async fn settle(hub: SharedHub, conn: iroh::endpoint::Connection, room_id: Strin
 ///   minute, whatever it has of it (src/main.ts `backfillTick`). Then only
 ///   links that do not say what they have are asked, once, for the node does
 ///   not ask those by itself;
-/// - **an answer** goes to the computers whose pages wait for one, once
-///   ([`ask_the_pages`]);
+/// - **an answer** goes to the computers where another player's page than the
+///   one that made it (`by`) waits for one, once ([`ask_the_pages`]);
 /// - **a change** goes to the neighbors if it is news. A page sends all that
 ///   it has of the room with each question, and that is hardly ever news.
 ///
 /// An answer that is news goes to the neighbors too, and so does anything
 /// that is no sync frame.
-fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered: bool) -> Vec<iroh::endpoint::Connection> {
+fn page_frame_targets(room: &mut Room, by: &[u8], step: Option<Step>, news: bool, answered: bool) -> Vec<iroh::endpoint::Connection> {
     let new = |member: &MemberEntry| member.to_ask && member.since.elapsed() < NEW_FOR;
     let one_is_new = room.remote_peers.values().any(new);
     let mut may_ask = room.may_ask();
@@ -7535,7 +7636,7 @@ fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered:
             Some(Step::Question) if answered => member.to_ask && member.copy().is_none() && may_ask > 0 && !member.is_to_answer(),
             Some(Step::Question) if one_is_new && !new(member) => false,
             Some(Step::Question) => (member.in_mesh || member.to_ask) && (all || may_ask > 0 && !member.is_to_answer()),
-            Some(Step::Answer) => news && member.in_mesh || member.waits,
+            Some(Step::Answer) => member.waits_for(by) || news && member.in_mesh,
             Some(Step::Change) => news && member.in_mesh,
             None => member.in_mesh,
         };
@@ -7547,14 +7648,14 @@ fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered:
             member.ask();
             may_ask = may_ask.saturating_sub(1);
         }
-        member.waits &= step != Some(Step::Answer);
         targets.push(member.conn.clone());
     }
     targets
 }
 
 /// Whom a frame is handed on to that came `from` one computer of the room and
-/// was made by `origin`: the neighbors but those two. A frame with something
+/// was made at `origin`, `by` a player's page there if it has an author: the
+/// neighbors but those two. A frame with something
 /// of the room's state in it only if it brought `news` to this computer's
 /// copy. If it did not, they have it: they were handed it when it was news,
 /// or got it with the answer to their question.
@@ -7567,7 +7668,7 @@ fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered:
 ///
 /// A computer that no page has been to the room on is only on the way between
 /// others. It asks and answers nobody, and hands everything on.
-fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, step: Option<Step>, news: bool, does: bool) -> Vec<iroh::endpoint::Connection> {
+fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, by: &[u8], step: Option<Step>, news: bool, does: bool) -> Vec<iroh::endpoint::Connection> {
     let all = !room.served || matches!(step, None | Some(Step::Question));
     if let Some(member) = room.remote_peers.get_mut(from).filter(|_| step == Some(Step::Answer)) {
         member.answered = true;
@@ -7581,7 +7682,7 @@ fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, step: Option<Step
             continue;
         }
         let lacks_it = step == Some(Step::Change) || member.has_ours || member.copy() == Some(false);
-        let waited = does && std::mem::take(&mut member.waits);
+        let waited = does && member.waits_for(by);
         if member.in_mesh && (all || news && lacks_it) || waited {
             targets.push(member.conn.clone());
         }
