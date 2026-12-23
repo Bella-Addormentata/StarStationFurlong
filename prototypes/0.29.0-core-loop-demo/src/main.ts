@@ -5822,7 +5822,7 @@ const moduleExchange = createModuleExchange({
     return doc && { roomId: home.roomId, doc };
   },
   learned: (news) => {
-    const arrived = learnModules(news, { forgetMinted, file: fileModule });
+    const arrived = learnModules(news, { forgetMinted, file: fileModule, unfile: removePass });
     if (arrived.length > 0) logToPhoneSystem(arrivedLine(arrived));
     // The room the player is in may know better whose it is.
     if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();
@@ -6760,7 +6760,10 @@ function wireAdapterTransit(): void {
     giveUpModule(roomId);
   });
   // 🔧 One that came apart, whether the list on this computer had it or not.
-  world.dockingSystem?.onTakenApart((roomId) => giveUpModule(roomId));
+  world.dockingSystem?.onTakenApart((roomId) => {
+    giveUpModule(roomId);
+    removePass(roomId); // …made on another computer of theirs, it had one
+  });
   // ⚓ #163: DOCK / UNDOCK tell the far room (farDoorWrite.ts) — its own
   // background session on the local node, like a pass prefetch.
   const farWriteDeps = {

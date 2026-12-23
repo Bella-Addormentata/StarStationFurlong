@@ -144,21 +144,24 @@ export interface LearnDeps {
   /** The way into the module goes into MY ROOMS; `first`: it became theirs
    *  just now ({@link becameTheirs}). False where there is no way in. */
   file(module: MyModule, first: boolean): boolean;
+  /** There is no module any more: the way into it goes out of the rooms. */
+  unfile(roomId: string): void;
 }
 
 /** What another computer of the player's said first comes about here as well.
  *  Returns the names of the modules this one did not know. */
-export function learnModules(news: readonly ModuleNews[], { forgetMinted, file }: LearnDeps): string[] {
+export function learnModules(news: readonly ModuleNews[], { forgetMinted, file, unfile }: LearnDeps): string[] {
   const pub = getIdentityPub();
   const arrived: string[] = [];
   for (const { now: module, before } of news) {
-    const { roomId, is, name, venture, pick } = module;
+    const { roomId, is, name, venture, pick, by } = module;
     const minted = keptMint(roomId);
     if (is === 'building') {
       if (pick && !minted) keepMint(roomId, { ...pick, pub, elsewhere: true });
     } else if (is === 'gone') {
       removeDeed(roomId);
       forgetMinted(roomId);
+      if (!by) unfile(roomId); // taken apart: one that somebody else has now can still be visited
     } else if (is === 'own') {
       if (minted) {
         // They walked into it over there first: what is in it is on that
