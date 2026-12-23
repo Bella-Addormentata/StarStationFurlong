@@ -18,6 +18,8 @@
  *  - `done:<roomId>`   the same for this room's own length, all its changes in
  *    one account;
  *  - `stock:<player>`  the materials one player ever put in;
+ *  - `stock:pack:<id>` everything made here of the ore in one player's pack,
+ *    which has the count of it (orePack.ts);
  *  - `labor:[site, dockId, startedAt, game]`  one robot's labor on one job
  *    (its site: moduleBuild.ts siteOf), as that game last settled it (putLabor;
  *    labor.ts has the record). `tank-labor:` for that on fuel tanks (laborKeys).
@@ -47,7 +49,7 @@ import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, atDoor, atEnd, billOf, byAge, eachKind, inHandOf, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials,
+  MAX_MATERIAL, addMaterialsTo, anyMaterials, atDoor, atEnd, billOf, byAge, eachKind, inHandOf, isBuildSteps, isDoorBuild, isLengthBuild, isMaterials,
   isTankBuild, jobIdOf, laborJob, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, type DoorBuild, type HoldingBuild,
   type LengthBuild, type Materials, type ModuleBuild, type ModuleBuildRecord, type TankBuild, type TanksOff, type TanksUp,
 } from './moduleBuild';
@@ -83,6 +85,8 @@ const laborKeys = (site: string, dockId: string) =>
 
 let boundDoc: Y.Doc | null = null;
 let buildMap: Y.Map<unknown> | null = null;
+/** The room all this is of. */
+let boundRoom = '';
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -99,8 +103,9 @@ function docAlive(): boolean {
   return boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
 }
 
-export function bindModuleBuildDoc(doc: Y.Doc): void {
+export function bindModuleBuildDoc(doc: Y.Doc, roomId = ''): void {
   boundDoc = doc;
+  boundRoom = roomId;
   const map = doc.getMap('moduleBuild');
   buildMap = map;
   map.observe(() => notify());
@@ -117,6 +122,12 @@ export function bindModuleBuildDoc(doc: Y.Doc): void {
 function ensureMap(): Y.Map<unknown> {
   if (!docAlive() || !buildMap) bindModuleBuildDoc(new Y.Doc());
   return buildMap!;
+}
+
+/** The room whose builds and materials these are, by id: '' in no room, where
+ *  they are only this page's own. */
+export function buildRoomId(): string {
+  return docAlive() ? boundRoom : '';
 }
 
 export function subscribeModuleBuilds(listener: () => void): () => void {
@@ -592,6 +603,18 @@ export function addMaterials(more: Materials, now = Date.now()): void {
     for (const k of Object.keys(next) as Array<keyof Materials>) next[k] = Math.min(MAX_MATERIAL, next[k]);
     map.set(key, next);
   });
+}
+
+/** Note everything made here of one pack's ore, as the pack has it: written
+ *  when the room has it down as less. Only the browser with that pack writes
+ *  this, and always the whole count. So when two of its tabs write at once, or
+ *  one does on an older copy of the room, the next look puts it right. */
+export function noteMade(pack: string, all: Materials, now = Date.now()): void {
+  const key = `stock:pack:${pack}`;
+  const there = ensureMap().get(key);
+  const is = isMaterials(there) ? there : noMaterials();
+  const more = eachKind((k) => Math.max(0, all[k] - is[k]));
+  if (anyMaterials(more)) change(now, (map) => map.set(key, addMaterialsTo(is, more)));
 }
 
 /** A job to be started: its record, but for when. */

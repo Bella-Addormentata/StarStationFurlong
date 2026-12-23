@@ -61,6 +61,7 @@ import { drawPixelText, fitPixelText, PIXEL_ADVANCE } from './pixelFont';
 import { paintLinesApp } from './helmCrtScreen';
 import { berthPassFor, dockAtGate, type ArrivalOutcome, type ShipDockingApi } from './shipArrival';
 import { readAtlas } from './stationAtlas';
+import { isRing } from './silentRing';
 import { findStation, isKnownStation, withStationSnapshot } from './stationDirectory';
 import { mountStationGates, type StationGatesView } from './stationGatesUI';
 import { currentRoomId } from './stations';
@@ -593,7 +594,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       case 'station': return view(['', 'STATION', '', '']);
       case 'docked': return view([here ? gateLabel(here) : '', 'DOCKED', own, '']);
       case 'beside': return view(['STANDING OFF', 'NOT DOCKED', own, '']);
-      case 'adrift': return view(['OPEN ORBIT', 'NO STATION', own, '']);
+      case 'adrift': return view([isRing(r.ship.place.id) ? 'SILENT RING' : 'OPEN ORBIT', 'NO STATION', own, '']);
       case 'hold': return view([`BURN ${span(r.figures.wait)}`, 'HOLD', own, '']);
       case 'fly': return view([span(r.figures.remaining), `${r.figures.pct}%`, own, ''], drift);
       case 'leaving': return view(['CASTING OFF', 'UNDOCKING', own, '']);

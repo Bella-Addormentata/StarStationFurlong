@@ -51,6 +51,7 @@ import {
   type FlightRecord,
   type RestPlace,
 } from './shipDoc';
+import { isRing } from './silentRing';
 import { adriftAt, adriftPlace, isKnownStation, stationHere, type StationBerth, type StationDestination } from './stationDirectory';
 
 /** The slice of a dock port the planner reads (docking.ts DockPortView). */
@@ -433,7 +434,7 @@ export function shipPlaceId(
  *  planets)? */
 function isAt(station: StationRecord | null | undefined, placeId: string, now: number): station is StationRecord {
   const place = adriftPlace(placeId);
-  return !!station && !!place && !stationInTransit(station, now)
+  return !!station && !!place && !place.ring && !stationInTransit(station, now)
     && planetById(station.planetId).id === place.planetId && station.orbitSlot === place.orbitSlot
     && sameBaseOrbit(station, place);
 }
@@ -1020,6 +1021,8 @@ export type ArrivalOutcome =
    *  🚏 `gateChange`: a route's ferry docked at another gate than its stop's
    *  own (choice 9, announced as a gate change). */
   | { kind: 'docked'; stationName: string; gate?: number; gateChange?: boolean; routeStay?: RouteNoteStay }
+  /** 🪨 Among the rocks of the Silent Ring, which has no berth to dock at. */
+  | { kind: 'ring' }
   | {
       kind: 'none';
       /** ⚓🚦 With no-berth: the station's gates are all shut to this ship
@@ -1106,6 +1109,13 @@ export function completeArrival(
     restBeside(locationId, now, []);
     return outcome;
   };
+  // 🪨 The Silent Ring: nothing to dock with, so no better-informed commander
+  // to wait for.
+  if (isRing(rec.locationId)) {
+    writeFlightRecord({ status: 'docked', locationId: rec.locationId });
+    restBeside(rec.locationId, now, []);
+    return { kind: 'ring' };
+  }
   // A destination that left the directory mid-flight is NOT home: arrive
   // there undocked rather than docking at findDestination's fallback.
   // It waits in open orbit where the station was at cast-off, when the

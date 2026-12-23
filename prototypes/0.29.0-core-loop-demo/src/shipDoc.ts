@@ -88,6 +88,7 @@ import {
   portableStationId,
   type StationDestination,
 } from './stationDirectory';
+import { isRing } from './silentRing';
 
 // ── Constants (plan §5) ──────────────────────────────────────────────────────
 
@@ -857,7 +858,8 @@ export interface DepartContext {
   ownerAuthorized: boolean;
   /** Where the ship is now. When given, the destination must be ANOTHER
    *  station orbiting the same planet (ships fly between one planet's
-   *  stations; interplanetary travel is not a v1 hop). */
+   *  stations; interplanetary travel is not a v1 hop), or 🪨 the Silent Ring
+   *  as reached from that planet. */
   locationId?: string;
   /** The planned hop (stationDirectory.planHop). When given, its fuel cost
    *  replaces the destination's flat one, and null means no transfer exists
@@ -875,7 +877,8 @@ export function canDepart(ctx: DepartContext): DepartRefusal {
   if (!ctx.flightCapable) return { ok: false, reason: 'not-flight-capable' };
   if (ctx.routeRunning === true) return { ok: false, reason: 'route-running' };
   if (ctx.currentStatus !== 'docked') return { ok: false, reason: 'not-docked' };
-  if (!isKnownStation(ctx.destinationId)) return { ok: false, reason: 'unknown-destination' };
+  // 🪨 The Silent Ring is no station, but a ship can go there.
+  if (!isKnownStation(ctx.destinationId) && !isRing(ctx.destinationId)) return { ok: false, reason: 'unknown-destination' };
   const dest = findStation(ctx.destinationId);
   if (ctx.locationId !== undefined) {
     if (ctx.locationId === dest.id) return { ok: false, reason: 'already-here' };

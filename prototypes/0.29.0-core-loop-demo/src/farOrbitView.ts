@@ -52,6 +52,8 @@ import { isPinMove, moveTransitPointAt, stationPointWithMoveAt } from './station
 import { isShipReady } from './devices';
 import { readPhysicalDoors } from './doorsDoc';
 import { shipDocBound } from './shipDoc';
+import type { FlightRecord } from './shipDoc';
+import { isRing, ringLegPoint, ringPlanet, ringPoint } from './silentRing';
 // 🕹️ Ships flown by hand (issue 203): this one's pose, and others' coasted on.
 import type { FreePose } from './freeFlight';
 import { remoteFreeShips, resolvedFreePose, stationFlyingFree } from './freeFlightPilot';
@@ -65,7 +67,7 @@ import { flightCapable, followsFlightRecord, groundedBy } from './stationDirecto
 import { MAX_ENTRIES, atlasComponents, atlasLayout, readAtlas } from './stationAtlas';
 import {
   adriftAt, adriftPlace, altitudeChangesSince, orbitChangeBase, currentRoomId, currentStation, dockedStationFor, latestMoveOf, listStations, planetById,
-  planetForRoom, roomAdriftPlace, stationInTransit,
+  planetForRoom, ringAt, roomAdriftPlace, stationInTransit,
 } from './stations';
 import type { StationMove, StationRecord } from './stations';
 
@@ -136,9 +138,9 @@ type Source =
        *  room, else the room stood in): the flight goggles draw it too. */
       ownRoot: string;
       /** 🥽 What placed the viewer: a ship's transfer, its free flight, open
-       *  orbit (adrift), or a station (its own, or the planet's slot-0 stand-in
-       *  offline). The flight goggles name the flight mode by it, so they say
-       *  what this view shows. */
+       *  orbit (adrift), 🪨 the Silent Ring, or a station (its own, or the
+       *  planet's slot-0 stand-in offline). The flight goggles name the flight
+       *  mode by it, so they say what this view shows. */
       viewerFrom: ViewerFrom;
       key: string;
       /** See stationYaw. */
@@ -150,7 +152,7 @@ type Source =
 export type FarSource = Source;
 
 /** 🥽 See Source.viewerFrom. */
-export type ViewerFrom = 'transfer' | 'free' | 'adrift' | 'station';
+export type ViewerFrom = 'transfer' | 'free' | 'adrift' | 'ring' | 'station';
 
 /** The far frame is the station's (its welcome room's): the iso scene is
  *  drawn in the current room's, which atlasLayout anchors at zero yaw, so a
@@ -162,8 +164,9 @@ function stationYaw(welcomeRoomId: string | undefined, roomId: string | undefine
 }
 
 /** Where a flight record's location is: a station, or open orbit (174's
- *  adrift:<planet>:<slot>, where a ship waits once its station has left). */
-type Place = Pick<StationRecord, 'id' | 'planetId' | 'orbitSlot' | 'orbit'>;
+ *  adrift:<planet>:<slot>, where a ship waits once its station has left), or
+ *  🪨 the Silent Ring (`ring`: no orbit round the planet it names). */
+type Place = Pick<StationRecord, 'id' | 'planetId' | 'orbitSlot' | 'orbit'> & { ring?: true };
 
 /** A flight's end as it was when the ship left (`leftAt`): a station that
  *  has moved to another planet since then is still at its old slot for the
@@ -201,7 +204,7 @@ function placeOf(id: string | undefined, all: readonly StationRecord[], leftAt?:
     return station;
   }
   const adrift = adriftPlace(id);
-  return adrift ? { id, planetId: planetById(adrift.planetId).id, orbitSlot: adrift.orbitSlot, ...(adrift.orbit ? { orbit: adrift.orbit } : {}) } : undefined;
+  return adrift ? { id, ...adrift } : undefined;
 }
 
 /** A flight's end where it orbited at cast-off (the record's originAt or
@@ -223,6 +226,45 @@ function castOffPlace(
   const then = placeOf(id, all, leftAt, now);
   return then?.orbit && planetById(then.planetId).id === place.planetId && then.orbitSlot === place.orbitSlot
     ? { ...place, orbit: then.orbit } : place;
+}
+
+/** 🪨 A flight to or from the Silent Ring: the planet it leaves or returns to,
+ *  and where the ship is at a time (silentRing.ringLegPoint). */
+interface RingLeg {
+  planetId: string;
+  at: (ms: number) => OrbitPoint;
+}
+
+/** The ring leg of the ship the viewer is aboard, as first drawn: fixed from
+ *  then on, and named by the room and not the ends, like a transfer's course
+ *  (flightPlan). */
+let ringCourse: { flight: string; leg: RingLeg } | null = null;
+
+/** `rec`'s flight as a ring leg, or null when neither end is the Ring. Its
+ *  other end is a station's orbit: where the ship left it, or where the
+ *  station will be when the ship is due (`place` finds it; the planet's
+ *  lowest slot stands in for one this install can't place yet). */
+function ringLegOf(
+  rec: Pick<FlightRecord, 'locationId' | 'destinationId' | 'originAt' | 'destinationAt'>,
+  roomId: string,
+  departedAt: number,
+  etaAt: number,
+  place: (id: string, keptAt: string | undefined) => Place | undefined,
+): RingLeg | null {
+  const homeward = isRing(rec.locationId);
+  const from = ringPlanet(homeward ? rec.locationId : rec.destinationId);
+  if (from === null) return null;
+  const flight = JSON.stringify([roomId, departedAt, etaAt]);
+  if (ringCourse?.flight === flight) return ringCourse.leg;
+  const placed = homeward ? place(rec.destinationId ?? '', rec.destinationAt) : place(rec.locationId, rec.originAt);
+  const end = placed ?? { planetId: from, orbitSlot: 0 };
+  const orbit = stationPointAt(end, homeward ? etaAt : departedAt);
+  const leg: RingLeg = {
+    planetId: planetById(end.planetId).id,
+    at: (ms) => ringLegPoint(orbit, (ms - departedAt) / (etaAt - departedAt), homeward),
+  };
+  if (placed) ringCourse = { flight, leg };
+  return leg;
 }
 
 /** A flight's transfer rebuilt from its record, fixed once seen
@@ -348,6 +390,7 @@ export function readFarSource(now = Date.now()): FarSource {
 /** Test seam: forget every flight already drawn. */
 export function forgetFlightsForTest(): void {
   frozenPlans.clear();
+  ringCourse = null;
 }
 
 function readSource(now: number): Source {
@@ -363,6 +406,9 @@ function readSource(now: number): Source {
   // while the room may fly, and a flight under way whatever fitting comes off
   // mid-trip).
   let aboard: TransferPlan | null = null;
+  // 🪨 Aboard a ship on its way to the Silent Ring, or home from it: no
+  // transfer between two orbits, but a course of its own (silentRing.ts).
+  let ringLeg: RingLeg | null = null;
   // Aboard a ship in open orbit (waiting where its destination station left,
   // or resting there): see the planet from that orbit, not from the ship's
   // own one-room station.
@@ -381,6 +427,8 @@ function readSource(now: number): Source {
     if (rec.status === 'in-flight' && rec.destinationId && rec.departedAt !== undefined && rec.etaAt !== undefined) {
       const leftAt = rec.castOffAt ?? rec.departedAt;
       const to = rec.destinationId;
+      ringLeg = ringLegOf(rec, roomId, rec.departedAt, rec.etaAt, (id, keptAt) =>
+        castOffPlace(id, keptAt, all, leftAt, now) ?? placeOf(id, all, leftAt, now));
       // 🚚 The timetable's legs fly the route's own copy of each stop, which
       // a stop's station may have left for another planet: those are its
       // ends, untrimmed as the timetable planned them. An ordinary flight's
@@ -388,7 +436,7 @@ function readSource(now: number): Source {
       // Named by the room, not the ends: readFlightRecord reads both end ids
       // through this install's aliases each time (a learned station listed,
       // then dropped), and the same flight must keep the course it was drawn on.
-      aboard = flightPlan(['own', roomId], rec.departedAt, rec.etaAt, routeLegEnds(places), () => [
+      aboard = ringLeg ? null : flightPlan(['own', roomId], rec.departedAt, rec.etaAt, routeLegEnds(places), () => [
         castOffPlace(rec.locationId, rec.originAt, all, leftAt, now) ?? placeOf(rec.locationId, all, leftAt, now),
         castOffPlace(to, rec.destinationAt, all, leftAt, now) ?? placeOf(to, all, leftAt, now),
       ]);
@@ -400,7 +448,7 @@ function readSource(now: number): Source {
     // A docked record's location can still name open orbit after a dock by
     // hand from there: its live dock, or where it rests, says where it is
     // (the room resolver, below).
-    if (!aboard && !free && rec.status !== 'docked' && adriftPlace(rec.locationId)) adrift = placeOf(rec.locationId, all) ?? null;
+    if (!aboard && !ringLeg && !free && rec.status !== 'docked' && adriftPlace(rec.locationId)) adrift = placeOf(rec.locationId, all) ?? null;
     // 🚚 A timetable stay with no live dock carrying the ship along with a
     // station: it waits on the route's copy of the stop, where its leg in
     // ended and its next leg leaves from, untrimmed as they are, whether or
@@ -440,15 +488,15 @@ function readSource(now: number): Source {
   // Anywhere else the room resolver puts this room in open orbit (main.ts's,
   // through shipArrival.shipPlaceId): a ship resting there after letting go of
   // its dock, say. Its own one-room stand-in is no place to see it from.
-  if (!aboard && !adrift && !free) {
+  if (!aboard && !ringLeg && !adrift && !free) {
     const open = roomAdriftPlace(roomId);
-    if (open) adrift = { id: adriftAt(open.planetId, open.orbitSlot, open.orbit), ...open };
+    if (open) adrift = { id: open.ring ? ringAt(open.planetId) : adriftAt(open.planetId, open.orbitSlot, open.orbit), ...open };
   }
 
   // Not in a known station (offline, or before the first join): stand in
   // for the planet's slot-0 station, so it is not drawn as a neighbour on
   // top of the viewer.
-  const me = aboard || adrift || free
+  const me = aboard || ringLeg || adrift || free
     ? null
     : currentStation() ??
       all.find((s) => planetById(s.planetId).id === planetForRoom(roomId, atlas).id && s.orbitSlot === 0 && !reallyMoving(s, now)) ??
@@ -478,6 +526,8 @@ function readSource(now: number): Source {
 
   const planetId = aboard
     ? aboard.from.planet.id
+    : ringLeg
+      ? ringLeg.planetId
     : free
       ? planetById(free.planetId).id
     : adrift
@@ -490,6 +540,8 @@ function readSource(now: number): Source {
   if (aboard) {
     const plan = aboard;
     viewer = (ms) => transferPointAt(plan, ms);
+  } else if (ringLeg) {
+    viewer = ringLeg.at;
   } else if (free) {
     // The pose is read again each frame: the stick moves it between gathers.
     let last: OrbitPoint = { radiusKm: free.radiusKm, angle: free.angle };
@@ -498,6 +550,8 @@ function readSource(now: number): Source {
       if (p) last = { radiusKm: p.radiusKm, angle: p.angle };
       return last;
     };
+  } else if (adrift?.ring) {
+    viewer = ringPoint;
   } else if (adrift) {
     const place = adrift;
     viewer = (ms) => stationPointAt(place, ms);
@@ -595,7 +649,7 @@ function readSource(now: number): Source {
       s.plan.from.radiusKm.toFixed(3), s.plan.from.phase0, s.plan.to.radiusKm.toFixed(3), s.plan.to.phase0,
     ] : [s.id, s.name, 'free']),
   ]);
-  const viewerFrom: ViewerFrom = aboard ? 'transfer' : free ? 'free' : adrift ? 'adrift' : 'station';
+  const viewerFrom: ViewerFrom = aboard || ringLeg ? 'transfer' : free ? 'free' : adrift?.ring ? 'ring' : adrift ? 'adrift' : 'station';
   return { mode: 'planet', planetId, viewer, viewerRingRadiusKm, stations, ships, own, ownRoot, viewerFrom, key, yaw };
 }
 
@@ -1037,6 +1091,26 @@ export function refreshFarPass(): void {
   oldPlanets = null;
 }
 
+/** The main scene's sky alone, as `camera` sees it (clears with the scene
+ *  background as usual). A room shows its nebula only on a deck, so the sky is
+ *  shown for this pass. */
+export function renderSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  const sky = scene.children.filter((o) => SKY_NAMES.has(o.name));
+  const shown = sky.map((o) => o.visible);
+  const cameraLayers = camera.layers.mask;
+  try {
+    for (const o of sky) {
+      o.layers.enable(SKY_LAYER);
+      o.visible = true;
+    }
+    camera.layers.set(SKY_LAYER);
+    renderer.render(scene, camera);
+  } finally {
+    sky.forEach((o, i) => { o.visible = shown[i]; });
+    camera.layers.mask = cameraLayers;
+  }
+}
+
 /** The frame's render: one plain render; sky → station in the station view;
  *  sky → far scene in the planet view. */
 export function renderWithFarPass(
@@ -1055,19 +1129,13 @@ export function renderWithFarPass(
   const hiddenShown = hidden.map((o) => o.visible);
   for (const o of hidden) o.visible = false;
   const sky = scene.children.filter((o) => SKY_NAMES.has(o.name));
-  for (const o of sky) o.layers.enable(SKY_LAYER);
   const shown = sky.map((o) => o.visible);
   const background = scene.background;
-  const cameraLayers = camera.layers.mask;
   const autoClear = renderer.autoClear;
   try {
     if (orbit && !skyOnly) update(renderer, camera);
-    // 1. The sky alone (clears with the scene background as usual). A room
-    //    shows its nebula only on a deck, so the sky is shown for this pass.
-    for (const o of sky) o.visible = true;
-    camera.layers.set(SKY_LAYER);
-    renderer.render(scene, camera);
-    camera.layers.mask = cameraLayers;
+    // 1. The sky alone.
+    renderSky(renderer, scene, camera);
     renderer.autoClear = false;
     // 🎬 The arrival's sky shot: nothing in front of the sky.
     if (skyOnly) return;
@@ -1089,7 +1157,6 @@ export function renderWithFarPass(
     scene.background = background;
     sky.forEach((o, i) => { o.visible = shown[i]; });
     hidden.forEach((o, i) => { o.visible = hiddenShown[i]; });
-    camera.layers.mask = cameraLayers;
     renderer.autoClear = autoClear;
   }
 }

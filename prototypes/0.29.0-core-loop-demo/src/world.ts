@@ -290,6 +290,10 @@ import {
 import { closeGearCard, toggleGearCard } from "./settingsGear";
 import { cashierGearCard, createCashierUI } from "./cashierSession";
 import type { CashierScreenHandle } from "./cashierScreen";
+import { createOreCutterUI } from "./cutterSession";
+import { machineScreenOf } from "./machineScreen";
+import { workshopHandleOf } from "./workshopBuild";
+import { createWorkshopUI } from "./workshopSession";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
 import { roomEdit, canEditRoom } from "./editMode";
@@ -7922,6 +7926,26 @@ export class World {
         itemId: deviceId,
         isHouse: () => canEditRoom().ok,
         screen: this.cashierScreen(deviceId),
+      }));
+      return;
+    }
+
+    if (device.kind === "oreCutter") {
+      // 🔦 At the Silent Ring the picture becomes its drone's.
+      deviceFocus.beginFocus(this.player, device, createOreCutterUI({
+        itemId: deviceId,
+        screen: machineScreenOf(this.furnitureGroups.get(deviceId)),
+      }));
+      return;
+    }
+
+    if (device.kind === "workshop") {
+      // 🏭 Worked on its own screen, like the cashier.
+      const group = this.furnitureGroups.get(deviceId);
+      deviceFocus.beginFocus(this.player, device, createWorkshopUI({
+        itemId: deviceId,
+        screen: machineScreenOf(group),
+        machine: workshopHandleOf(group),
       }));
       return;
     }
