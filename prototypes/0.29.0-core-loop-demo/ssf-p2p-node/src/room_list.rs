@@ -36,8 +36,10 @@
 //!   ([`Copy::counts`]). Then it lists itself, and the next newcomer may pick
 //!   it.
 //! - **A computer with the room open and few links** ([`crate::D_LOW`]) dials
-//!   two listed ones it has no link with whenever it renews its entry, so that
-//!   a room with no centre does not stay in two parts.
+//!   two listed ones it has no link with whenever it renews its entry, and of
+//!   the others about two in a room do, one each ([`wanted`]). So a room with
+//!   no centre does not stay in two parts: the members of a group find each
+//!   other by what they pass on, and one link to another group makes them one.
 //!
 //! What a random pick does for the load: a simulation of 30 newcomers an hour
 //! (45 minutes each, a third of the router pairs closed) has a typical
@@ -130,6 +132,9 @@ const DIALS_AT_ONCE: usize = 8;
 const TRIED_FOR: Duration = Duration::from_secs(5 * 60);
 /// Listed computers a member with few links dials at each renewal.
 const PICKS_BRIDGE: usize = 2;
+/// Of the members with links enough, about this many in a room dial one listed
+/// computer they have no link with in each [`RENEW`].
+const PROBES: f64 = 2.0;
 /// How long a page waits for its room before its computer lists itself as
 /// waiting: most have the room by then, and are listed as holding it.
 const WAITING_AFTER: Duration = Duration::from_secs(20);
@@ -149,6 +154,9 @@ const WRITES_AT_ONCE: usize = 4;
 const FILED_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 /// And this far ahead of the reader's clock at most (`MAX_FUTURE_SKEW_MS`).
 const FILED_AHEAD: Duration = Duration::from_secs(10 * 60);
+/// A game goes by this many of the records at most, the owner's first and
+/// then the most recent (`MAX_HOLDERS`).
+const FILED_MOST: usize = 64;
 
 /// One computer on a room's list, or the mark of one that was taken off it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -384,17 +392,25 @@ impl SharedNote for RoomNote<'_> {
     }
 
     /// One newest version, with this computer's entry in it as written now, or
-    /// its mark and no entry. Another computer whose clock runs behind may
-    /// have shortened the entry ([`joined`]); one shorter by more than that is
-    /// an old one, read back because the write landed nowhere.
-    fn settled(&self, versions: &[Version<Listed>], _now: u64) -> bool {
+    /// its mark; and in no version a mark or an entry of its that counts over
+    /// that ([`standing`]). Another computer whose clock runs behind may have
+    /// shortened the entry ([`joined`]); one shorter by more than that is an
+    /// old one, read back because the write landed nowhere.
+    fn settled(&self, versions: &[Version<Listed>], now: u64) -> bool {
+        let mark = off_name(&self.room_key, &self.me);
+        let last = |node: [u8; 32]| {
+            let written = versions.iter().flat_map(|(_, entries)| entries);
+            written.filter(|entry| entry.node == node && entry.stands(now)).map(|entry| entry.until).max()
+        };
         shared_note::newest(versions).is_some_and(|newest| {
             let found = |node: [u8; 32]| newest.iter().find(|entry| entry.node == node);
-            match (self.mine(), found(self.me)) {
-                (Some(mine), Some(found)) => {
-                    (found.here, found.holds) == (mine.here, mine.holds) && found.until + TURN.as_secs() >= mine.until
+            match (self.mine(), found(self.me), found(mark)) {
+                (Some(mine), Some(found), None) => {
+                    (found.here, found.holds) == (mine.here, mine.holds)
+                        && found.until + TURN.as_secs() >= mine.until
+                        && last(mark).is_none_or(|until| until < found.until)
                 }
-                (None, None) => found(off_name(&self.room_key, &self.me)).is_some(),
+                (None, None, Some(found)) => last(self.me).is_none_or(|until| until <= found.until),
                 _ => false,
             }
         })
@@ -484,8 +500,11 @@ impl Copy {
 /// Read [`Copy`] of `doc` at the unix second `now`, for the computer whose
 /// node id is `me` and which is linked with `links`.
 ///
-/// The signature on a record is left to the page: whoever can put a false
-/// record into the doc can as well file a true one of a computer of theirs.
+/// The records that count are those a game goes by (src/roomHolders.ts
+/// `candidates`): the fresh ones, the owner's first and then the most recent,
+/// [`FILED_MOST`] at most. The signature on a record is left to the page:
+/// whoever can put a false record into the doc can as well file a true one of
+/// a computer of theirs.
 fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
     use yrs::{Any, Map, Out, ReadTxn, Transact};
     let txn = doc.transact();
@@ -494,21 +513,28 @@ fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
     });
     let mut copy = Copy { state, ..Copy::default() };
     let Some(filed) = txn.get_map("coHostNodes") else { return copy };
-    for (_, record) in filed.iter(&txn) {
+    let owner = crate::board_bundles::owner_pub(&txn);
+    let mut records = Vec::new();
+    for (key, record) in filed.iter(&txn) {
         let Out::Any(Any::Map(record)) = record else { continue };
         let Some(Any::String(node)) = record.get("node") else { continue };
-        let at = match record.get("at") {
-            Some(Any::Number(at)) if *at > 0.0 => (*at / 1000.0) as u64,
-            Some(Any::BigInt(at)) if *at > 0 => (*at / 1000) as u64,
+        let at_ms = match record.get("at") {
+            Some(Any::Number(at)) if *at > 0.0 => *at as u64,
+            Some(Any::BigInt(at)) if *at > 0 => *at as u64,
             _ => continue,
         };
-        if at > now + FILED_AHEAD.as_secs() || now >= at + FILED_FOR.as_secs() {
-            continue;
+        let at = at_ms / 1000;
+        if at <= now + FILED_AHEAD.as_secs() && now < at + FILED_FOR.as_secs() {
+            // In the order a game ranks them.
+            records.push((owner.as_deref() != Some(key), std::cmp::Reverse(at_ms), key, node.clone()));
         }
-        if **node == *me {
-            copy.filed_at = copy.filed_at.max(Some(at));
+    }
+    records.sort();
+    for (_, std::cmp::Reverse(at_ms), _, node) in records.into_iter().take(FILED_MOST) {
+        if *node == *me {
+            copy.filed_at = copy.filed_at.max(Some(at_ms / 1000));
         }
-        copy.from_holder |= links.iter().any(|link| **node == **link);
+        copy.from_holder |= links.iter().any(|link| *node == **link);
     }
     copy
 }
@@ -894,6 +920,24 @@ fn note_done(hub: &SharedHub, endpoint: &IrohEndpoint, turns: &mut HashMap<Strin
     dial_some(hub, endpoint, turn, &room, &found.unwrap_or_default());
 }
 
+/// How many computers on a room's list to dial now, for a room with `links`
+/// here, which `open` of those on the list have open, this one among them.
+///
+/// One that is `seeking` its way in dials some after every read of the list,
+/// more after the first (`again` is false) than after the next ones. One that
+/// is in dials two at each renewal while its links are few. With links enough
+/// it dials one by chance, [`PROBES`] of the room's computers together:
+/// everyone in a group of five has links enough, and two such groups would
+/// stay apart until somebody new came.
+fn wanted(seeking: bool, again: bool, links: usize, open: usize, rng: &mut impl Rng) -> usize {
+    match (seeking, again) {
+        (true, false) => PICKS_FIRST,
+        (true, true) => PICKS_NEXT,
+        (false, _) if links < crate::D_LOW => PICKS_BRIDGE,
+        (false, _) => usize::from(rng.gen_bool((PROBES / open.max(1) as f64).min(1.0))),
+    }
+}
+
 /// Dial some of the computers `found` on the list of `room`, where it wants a
 /// way in or another link.
 fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &str, found: &[Listed]) {
@@ -909,16 +953,12 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
     }
     let mut dialing = hub.dialing.lock().unwrap();
     let running = turn.tried.keys().filter(|node| dialing.contains(*node)).count();
-    let seeking = turn.seeking.is_some();
-    let want = match (seeking, turn.tried.is_empty()) {
-        (true, true) => PICKS_FIRST,
-        (true, false) => PICKS_NEXT,
-        (false, _) if linked.len() < crate::D_LOW => PICKS_BRIDGE,
-        _ => 0,
-    }
-    .min(DIALS_AT_ONCE.saturating_sub(running));
+    let (seeking, again) = (turn.seeking.is_some(), !turn.tried.is_empty());
+    let open = found.iter().filter(|entry| entry.here).count();
+    let mut rng = rand::thread_rng();
+    let want = wanted(seeking, again, linked.len(), open, &mut rng).min(DIALS_AT_ONCE.saturating_sub(running));
     let skip = |node: &PublicKey| *node == me || linked.contains(node) || dialing.contains(node) || turn.tried.contains_key(node);
-    let picked = picks(found, want, !seeking, skip, &mut rand::thread_rng());
+    let picked = picks(found, want, !seeking, skip, &mut rng);
     if picked.is_empty() {
         return;
     }
@@ -933,10 +973,13 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
 /// Dial `node` for `room`, by its id alone: its addresses come from the DHT,
 /// and it is knocked on there. The caller made the claim (`hub.dialing`).
 /// Where nothing answers the dial ends: the list has others, so nothing of
-/// Chia is read or written for one of them.
+/// Chia is read or written for one of them. The room's list introduced it, as
+/// the room's gossip does others, and the link ranks with theirs: where this
+/// computer passes things on to as many as it does at most
+/// ([`crate::D_HIGH`]), a link to another group finds its place all the same.
 async fn dial(hub: SharedHub, endpoint: IrohEndpoint, room: String, node: PublicKey) {
     let relays = hub.configured_relays.clone();
-    crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_UNVETTED, None, true).await;
+    crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_INTRODUCED, None, true).await;
     crate::release_dial(&hub, node);
 }
 
@@ -944,6 +987,7 @@ async fn dial(hub: SharedHub, endpoint: IrohEndpoint, room: String, node: Public
 mod tests {
     use super::*;
     use iroh::SecretKey;
+    use rand::SeedableRng;
 
     const NOW: u64 = 1_800_000_000;
     const STAND: u64 = STANDS.as_secs();
@@ -1108,6 +1152,31 @@ mod tests {
         assert_eq!(back.standing(&versions, NOW), list);
     }
 
+    /// Switched off, on and off again, a computer has an old mark, an entry
+    /// that counts over it and then a new mark. One that writes late, from
+    /// what it read before, can make the old mark the newest once more.
+    #[test]
+    fn an_older_mark_does_not_stand_for_a_newer_one_nor_an_older_entry_for_a_newer_one() {
+        let (on, off) = (switched(true), switched(false));
+        let (leaves, stays) = (note(1, None, &off), note(1, Some(holder(1, 0)), &on));
+        let late = [(5, vec![mark(1, 300), holder(2, 0)]), (4, vec![holder(1, 200), holder(2, 90)])];
+        assert_eq!(computers(leaves.standing(&late, NOW)).len(), 2, "its entry counts over the old mark");
+        assert!(!leaves.settled(&late, NOW));
+        let again = leaves.merged(&late, NOW).expect("it is not off yet");
+        assert_eq!(again, [holder(2, 0), mark(1, 0)]);
+        let done = [(6, again), late[0].clone(), late[1].clone()];
+        assert!(leaves.settled(&done, NOW));
+        assert_eq!(computers(leaves.standing(&done, NOW)), [holder(2, 0)]);
+        assert_eq!(leaves.merged(&done, NOW), None);
+
+        // The same the other way round, for one that is on.
+        let late = [(5, vec![holder(1, 200)]), (4, vec![mark(1, 100)])];
+        assert!(computers(stays.standing(&late, NOW)).is_empty() && !stays.settled(&late, NOW));
+        let again = [(6, stays.merged(&late, NOW).expect("there is room")), late[0].clone(), late[1].clone()];
+        assert!(stays.settled(&again, NOW));
+        assert_eq!(computers(stays.standing(&again, NOW)), [holder(1, 0)]);
+    }
+
     /// The switch goes off while an entry is being written: after the list
     /// was read, or before it is looked at again.
     #[test]
@@ -1215,6 +1284,41 @@ mod tests {
         assert!(sent.values().all(|n| *n < 80), "{sent:?}");
     }
 
+    /// Ten computers have a room open, in two groups of five. Everyone is
+    /// linked with the four others of their group, which is links enough, and
+    /// nobody new comes.
+    #[test]
+    fn two_groups_whose_members_all_have_links_enough_find_each_other_on_the_list() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        let room: Vec<Listed> = (0..10).map(|n| written(n, 0, true, true)).collect();
+        let ids: Vec<PublicKey> = (0..10).map(|n| PublicKey::from_bytes(&node(n)).expect("a node id")).collect();
+        // The computers that dial another one when all ten renew their entry.
+        let mut dials = |groups: &[&[PublicKey]]| {
+            let members = groups.iter().flat_map(|group| group.iter().map(move |_| group));
+            members
+                .filter(|group| {
+                    let want = wanted(false, false, group.len() - 1, room.len(), &mut rng);
+                    !picks(&room, want, true, |node| group.contains(node), &mut rng).is_empty()
+                })
+                .count()
+        };
+        let rounds: Vec<usize> = (0..200).map(|_| (1..=20).find(|_| dials(&[&ids[..5], &ids[5..]]) > 0).expect("a link between them")).collect();
+        assert!(rounds.iter().filter(|round| **round == 1).count() > 150, "most at the first renewal: {rounds:?}");
+        // One group in which everyone is linked with everyone: nobody is
+        // dialed. And in a large room about two are, not two for each member.
+        assert_eq!((0..200).map(|_| dials(&[&ids])).sum::<usize>(), 0);
+        let mut large = || (0..25).filter(|_| wanted(false, false, 6, 25, &mut rng) == 1).count();
+        let each: Vec<usize> = (0..200).map(|_| large()).collect();
+        assert!((300..500).contains(&each.iter().sum::<usize>()), "{each:?}");
+
+        // With few links two at every renewal, and on the way in more.
+        let mut rng = rand::thread_rng();
+        assert_eq!([wanted(false, true, 0, 25, &mut rng), wanted(false, false, crate::D_LOW - 1, 25, &mut rng)], [PICKS_BRIDGE; 2]);
+        assert_eq!([wanted(true, false, 0, 25, &mut rng), wanted(true, true, 1, 25, &mut rng)], [PICKS_FIRST, PICKS_NEXT]);
+        // A list that says nobody has it open is an old one.
+        assert_eq!(wanted(false, false, 9, 0, &mut rng), 1);
+    }
+
     #[test]
     fn a_computer_holds_a_room_whose_state_and_its_own_record_are_in_the_doc() {
         use yrs::{Any, Map, Transact};
@@ -1266,9 +1370,26 @@ mod tests {
         let counts = |links: &[&String]| copy_of(&doc, &me, &links.iter().map(|link| link.to_string()).collect::<Vec<_>>(), NOW).counts();
         file("old", &old, FILED_FOR);
         assert!(!counts(&[]) && !counts(&[&old]), "the record is past its time");
-        file("other", &other, Duration::from_secs(60));
+        file("other", &other, Duration::from_secs(3600));
         assert!(!counts(&[&old]), "the other one is in the room's doc, and not linked");
         assert!(counts(&[&old, &other]) && counts(&[&other]));
+        // A page goes by so many records and no more, the most recent ones.
+        let visitors: Vec<String> = (0..FILED_MOST as u8).map(|n| format!("visitor {n}")).collect();
+        for (n, visitor) in visitors.iter().enumerate() {
+            file(visitor, &id(100 + n as u8), Duration::from_secs(n as u64));
+        }
+        assert!(!counts(&[&old, &other]) && counts(&[&id(100)]), "the other one was there before all of them");
+        // The owner's comes first, however long ago they were there.
+        doc.get_or_insert_map("players").insert(
+            &mut doc.transact_mut(),
+            "somebody",
+            Any::from(HashMap::from([("keyB64".to_string(), Any::from("other"))])),
+        );
+        assert!(counts(&[&other]) && !counts(&[&old]));
+        assert!(!counts(&[&id(100 + FILED_MOST as u8 - 1)]), "and takes the place of the last one");
+        for visitor in &visitors {
+            filed.remove(&mut doc.transact_mut(), visitor);
+        }
         // Its page took the copy and filed a record of its own.
         file("me", &me, Duration::ZERO);
         assert!(counts(&[&old]));

@@ -358,7 +358,7 @@ pub fn board_from_doc(doc: &yrs::Doc, room_id: &str, now_ms: u64) -> BoardConten
 /// The room owner's identity key as its tabs read it (main.ts
 /// roomOwnerInfo): `roomInfo.owner` names a player, whose `players` entry
 /// holds the key. None for the legacy marker, which names no player.
-fn owner_pub(txn: &impl yrs::ReadTxn) -> Option<String> {
+pub(crate) fn owner_pub(txn: &impl yrs::ReadTxn) -> Option<String> {
     use yrs::{Any, Map, Out};
     let owner = match txn.get_map("roomInfo")?.get(txn, "owner")? {
         Out::Any(Any::String(s)) => s.to_string(),
