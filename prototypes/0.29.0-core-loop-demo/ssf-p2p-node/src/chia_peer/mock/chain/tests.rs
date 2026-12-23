@@ -144,9 +144,9 @@ async fn two_nodes_on_one_chain_agree_on_every_answer_the_lane_asks_for() {
     let ids: HashSet<Bytes32> = listed.records.iter().map(|r| r.coin.coin_id()).collect();
     assert_eq!(ids, HashSet::from([a.coin_id(), child.coin_id()]), "the funded coin and the child are both hinted");
     assert_eq!(listed.judged_at, Some(h));
-    let at_open = s.money.coin_records_by_puzzle_hash(open, true, None).await.unwrap();
+    let at_open = s.money.coin_records_by_puzzle_hash(open, 0, true, None).await.unwrap();
     assert_eq!(at_open.records.len(), 3, "the spent coin, the untouched one and the child");
-    let unspent = s.money.coin_records_by_puzzle_hash(open, false, None).await.unwrap();
+    let unspent = s.money.coin_records_by_puzzle_hash(open, 0, false, None).await.unwrap();
     assert!(unspent.records.iter().all(|r| !r.spent) && unspent.records.len() == 2);
     let named = s.money.coin_records_by_names(vec![a.coin_id(), other.coin_id(), hint(3)], true, None).await.unwrap();
     assert_eq!(named.records.len(), 2, "the unknown id is left out");
@@ -288,7 +288,7 @@ async fn a_coin_created_and_spent_in_one_block_is_found_by_id_by_puzzle_hash_by_
     let named = s.money.coin_records_by_names(vec![b.coin_id()], true, None).await.unwrap();
     assert_eq!(named.records.len(), 1);
     assert_eq!((named.records[0].confirmed_block_index, named.records[0].spent_block_index), (h, h));
-    let at_open = s.money.coin_records_by_puzzle_hash(open, true, None).await.unwrap();
+    let at_open = s.money.coin_records_by_puzzle_hash(open, 0, true, None).await.unwrap();
     let ids: HashSet<Bytes32> = at_open.records.iter().map(|r| r.coin.coin_id()).collect();
     assert_eq!(ids, HashSet::from([a.coin_id(), b.coin_id(), c.coin_id()]));
     let hinted = s.money.coin_records_by_hint(hint(4), None, true, None).await.unwrap();
@@ -787,11 +787,11 @@ async fn a_listing_longer_than_a_page_is_cut_at_a_block_and_continued_by_its_cur
     coins.extend([s.chain.fund(open, 3, None), s.chain.fund(open, 4, None), s.chain.fund(open, 5, None)]);
     s.chain.farm().await;
 
-    let first = s.money.coin_records_by_puzzle_hash(open, true, None).await.unwrap();
+    let first = s.money.coin_records_by_puzzle_hash(open, 0, true, None).await.unwrap();
     assert!(first.truncated);
     assert_eq!(first.records.len(), 2, "block 1 whole; block 2 would not fit beside it");
     assert!(first.records.iter().all(|r| r.confirmed_block_index == 1));
-    let rest = s.money.coin_records_by_puzzle_hash(open, true, first.next_cursor.clone()).await.unwrap();
+    let rest = s.money.coin_records_by_puzzle_hash(open, 0, true, first.next_cursor.clone()).await.unwrap();
     assert!(!rest.truncated);
     assert_eq!(rest.records.len(), 3);
     let mut all: Vec<Coin> = first.records.iter().chain(&rest.records).map(|r| r.coin).collect();
@@ -817,9 +817,9 @@ async fn a_block_holding_more_coins_than_a_page_gives_a_page_that_makes_no_progr
         s.chain.fund(open, amount, None);
     }
     s.chain.farm().await;
-    let first = s.money.coin_records_by_puzzle_hash(open, true, None).await.unwrap();
+    let first = s.money.coin_records_by_puzzle_hash(open, 0, true, None).await.unwrap();
     assert!(first.truncated && first.records.is_empty(), "{first:?}");
-    let next = s.money.coin_records_by_puzzle_hash(open, true, first.next_cursor.clone()).await.unwrap();
+    let next = s.money.coin_records_by_puzzle_hash(open, 0, true, first.next_cursor.clone()).await.unwrap();
     assert!(next.truncated && next.records.is_empty(), "{next:?}");
     assert_eq!(next.next_cursor, first.next_cursor, "the cursor stands still");
     assert!(s.chain.unanswered().is_empty());
@@ -908,7 +908,7 @@ async fn a_closed_lane_dials_neither_node_and_neither_sees_a_request() {
     for lane in [off, s.lane.clone()] {
         let money = PeerLane::new(lane, Trust::Agreed);
         assert!(refusal(money.coin_records_by_hint(hint(1), None, true, None).await).contains(OFF_WORDS));
-        assert!(refusal(money.coin_records_by_puzzle_hash(open_puzzle_hash(), true, None).await).contains(OFF_WORDS));
+        assert!(refusal(money.coin_records_by_puzzle_hash(open_puzzle_hash(), 0, true, None).await).contains(OFF_WORDS));
         assert!(refusal(money.coin_records_by_names(vec![coin.coin_id()], true, None).await).contains(OFF_WORDS));
         assert!(refusal(money.puzzle_and_solution(coin.coin_id(), 1).await).contains(OFF_WORDS));
         assert!(refusal(money.peak_height().await).contains(OFF_WORDS));
@@ -1547,7 +1547,7 @@ async fn a_puzzle_hash_listing_one_node_leaves_a_coin_out_of_is_a_disagreement_a
     s.chain.hide_on(&s.b, coin.coin_id());
     let before = by_id_and_spends(&s);
 
-    let why = unanswered(s.money.coin_records_by_puzzle_hash(open, true, None).await);
+    let why = unanswered(s.money.coin_records_by_puzzle_hash(open, 0, true, None).await);
     assert!(why.contains("disagree"), "{why}");
     assert_eq!(by_id_and_spends(&s), before, "nothing asked by id or for a spend");
     assert_eq!(s.lane.live_count().await, 0, "both peers were let go");

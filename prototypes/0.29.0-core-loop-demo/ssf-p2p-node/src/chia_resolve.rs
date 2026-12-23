@@ -1677,6 +1677,7 @@ mod tests {
         fn coin_records_by_puzzle_hash(
             &self,
             _puzzle_hash: Bytes32,
+            _min_amount: u64,
             _include_spent: bool,
             _cursor: Option<String>,
         ) -> impl std::future::Future<Output = Result<crate::chia_chain::CoinListing, crate::chia_chain::ChainError>> + Send {
@@ -1817,6 +1818,7 @@ mod tests {
         fn coin_records_by_puzzle_hash(
             &self,
             _puzzle_hash: Bytes32,
+            _min_amount: u64,
             _include_spent: bool,
             _cursor: Option<String>,
         ) -> impl std::future::Future<Output = Result<crate::chia_chain::CoinListing, crate::chia_chain::ChainError>> + Send {
