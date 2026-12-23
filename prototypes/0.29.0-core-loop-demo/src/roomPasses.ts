@@ -197,16 +197,6 @@ export function removePass(roomId: string): void {
   notify();
 }
 
-/** What the room of a saved pass is called by now, from somebody who knows
- *  before the room answers here. Once it has, it knows best. */
-export function namePass(roomId: string, name: string): void {
-  const pass = passes.find((p) => p.roomId === roomId);
-  if (!pass || !name || pass.name === name || passDoc(roomId)?.getMap('roomInfo').has('name')) return;
-  pass.name = name;
-  persist();
-  notify();
-}
-
 /** The saved pass to a room. The list is loaded once the node is up
  *  (initRoomPasses); before that it is read from storage, since the loading
  *  screen asks (#79). */

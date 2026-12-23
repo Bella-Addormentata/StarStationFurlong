@@ -694,7 +694,6 @@ import {
   setActivePassRoom,
   removePass,
   passName,
-  namePass,
   passDoc,
   passRoomInfo,
   passSeed,
@@ -5797,8 +5796,8 @@ function forgetMinted(roomId: string): void {
 }
 
 /** The way into a module of the list goes into MY ROOMS when it becomes theirs:
- *  a pass the player removes there stays removed. One that is there learns what
- *  the module is called now, and of the computers that keep it since. */
+ *  a pass the player removes there stays removed. One that is there learns of
+ *  the computers that keep the module since. */
 function fileModule(module: MyModule, first: boolean): boolean {
   const pass = listedPass(module);
   if (!pass) return false;
@@ -5807,7 +5806,6 @@ function fileModule(module: MyModule, first: boolean): boolean {
     if (first) fileInMyRooms({ roomId: module.roomId, name: module.name, pass: homeSeed(pass) });
     return true;
   }
-  namePass(module.roomId, module.name);
   const more = withPassRoutes(held, { ...pass, wtUrl: "", certHashesB64: [] });
   if (collectMemberHints(more).length > collectMemberHints(held).length) addPass(encodeBootstrapSeed(more));
   return true;
@@ -13787,9 +13785,14 @@ function renderPassesList(): void {
   if (!container) return;
 
   const passes = listPasses();
+  // A module of the player's goes by its deed here, as in VENTURES: that has
+  // the name they gave it last, on whichever computer (myModules.ts). The copy
+  // of the module that this one keeps can be from before.
+  const deeds = myDeeds();
+  const called = new Map(deeds.map((d) => [d.roomId, givenName(d.roomId, d.name)]));
   const entries: RoomEntry[] = passes.map((p) => ({
     roomId: p.roomId,
-    name: liveRoomName(p.roomId, p.name || p.roomId),
+    name: liveRoomName(p.roomId, called.get(p.roomId) || p.name || p.roomId),
     seed: p.seed,
     state: passState(p.roomId),
     removable: true,
@@ -13810,7 +13813,6 @@ function renderPassesList(): void {
   }
   // 🏘️ …and the player's modules that this computer's own node has. No pass
   // leads to those: they were made here.
-  const deeds = myDeeds();
   for (const { roomId, name } of deeds) {
     if (!roomHostedHere(roomId) || entries.some((e) => e.roomId === roomId)) continue;
     const seed = heldSeed(roomId) ?? ownHomeSeed();

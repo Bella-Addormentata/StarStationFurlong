@@ -519,9 +519,10 @@ describe('the modules in the game (main.ts)', () => {
     expect(list.indexOf('const before = myModule(')).toBeLessThan(list.indexOf('sayOfModule('));
     expect(list).toContain('if (now && becameTheirs(now, before)) fileModule(now, true);');
     expect(bodyOf('function fileInMyRooms(')).toContain('!roomHostedHere(roomId) && passSeed(roomId) === null');
-    // A pass that is there goes by the module's new name.
-    const file = bodyOf('function fileModule(');
-    expect(file.indexOf('namePass(module.roomId, module.name);')).toBeGreaterThan(file.indexOf('if (!held) {'));
+    // It goes by its deed there, whatever an older copy of it on this computer says.
+    const rooms = bodyOf('function renderPassesList(');
+    expect(rooms).toContain('const called = new Map(deeds.map((d) => [d.roomId, givenName(d.roomId, d.name)]));');
+    expect(rooms).toContain('name: liveRoomName(p.roomId, called.get(p.roomId) || p.name || p.roomId),');
   });
 
   it('puts a module on the list as its robots begin, with what was picked for it and the way in', () => {
