@@ -80,9 +80,19 @@
 //! dialed node did not learn what the connection was for, and the link was
 //! dropped as silent and dialed again, over and over (2026-12-23).
 //!
+//! A seventh test holds that a newcomer's page is told of a computer on the
+//! room's list also where that one dialed the newcomer first: no dial of its
+//! own node reports it, and the page asks it for the room.
+//!
+//! An eighth test holds that a computer looks at the room's list also when
+//! its player has the switch "List my computer" off, and is linked and has
+//! the room. There, two friends who are not on the list have a third player
+//! find them, who cannot see them there: one of them dials that one.
+//!
 //! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
-//! no Mainline DHT (the fourth and the fifth test's nodes join one made of
-//! eight nodes in the test itself), no mDNS, no public-address echo and no
+//! no Mainline DHT (the nodes of the tests of the list, the fourth, the fifth,
+//! the seventh and the eighth, join one made of eight nodes in the test
+//! itself), no mDNS, no public-address echo and no
 //! relay, and the dial's one address is loopback. iroh's port mapper stays on,
 //! since no `SSF_*` variable turns it off: when the endpoint binds, it asks
 //! the local network's gateway for a mapping (UPnP, NAT-PMP or PCP). The
@@ -91,11 +101,12 @@
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
 //! file at a time, and this file's tests run one after the other
-//! (`ONE_AT_A_TIME`). All but the third and the sixth take about half a
-//! minute each, the first most of it in the wait of (3), the second in the
-//! waits between a dial's eight attempts, the fourth in the second looks a
-//! node takes at what it wrote into the list and the fifth in the wait for
-//! the next look at it, so they run once per CI run, in the default feature
+//! (`ONE_AT_A_TIME`). The third and the sixth take a few seconds, the last two
+//! a quarter of a minute each, in the second look a node takes at what it
+//! wrote into the list, and the others about half a minute: the first most of
+//! it in the wait of (3), the second in the waits between a dial's eight
+//! attempts, the fourth in such second looks and the fifth in the wait for the
+//! next look at the list. So they run once per CI run, in the default feature
 //! set, which the cfg below names: what they guard is the same code in every
 //! feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
@@ -1175,4 +1186,133 @@ fn a_dialed_link_is_the_rooms_before_a_page_says_a_word() {
     });
     holder.must_run(&holder_dir);
     newcomer.must_run(&newcomer_dir);
+}
+
+/// `connected` for the computer `node_id`, on a stream the node opened.
+fn is_connected(heard: &Heard, node_id: &str) -> bool {
+    !heard.own && heard.dial_status().is_some_and(|(status, target)| status == "connected" && target == node_id)
+}
+
+/// 🤝 A computer on the room's list dials the newcomer's before that one has
+/// read the list. It is linked then, so the list's reader does not dial it,
+/// and no dial reports to the newcomer's page: it is told all the same
+/// (`report_unasked` in src/main.rs), and asks that computer for the room.
+#[test]
+fn a_newcomer_is_told_of_a_listed_computer_that_dialed_first() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let room_key = [0x5c; 32];
+    let (holder_dir, newcomer_dir) = (Scratch::new("holder"), Scratch::new("newcomer"));
+    let failure = |what: &str| -> String {
+        format!("{what}\n── the newcomer's node, last lines ──\n{}\n── the holder's node, last lines ──\n{}", tail(&newcomer_dir.log()), tail(&holder_dir.log()))
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+        let mut holder = Node::start_on(&holder_dir, "the holder's node", way_in);
+        let holder_fp = fingerprint(holder.http_port(&holder_dir), "the holder's node");
+        let mut holder_page = bring_the_room("the holder's page", &holder_fp, &room_key, Duration::ZERO).await;
+        let mut newcomer = Node::start_on(&newcomer_dir, "the newcomer's node", way_in);
+        let newcomer_fp = fingerprint(newcomer.http_port(&newcomer_dir), "the newcomer's node");
+        holder.says(&holder_dir, ON_THE_LIST, LIST_BOUND);
+
+        // The newcomer's page asks with nobody linked, and then only when it
+        // is told of a link, as the game's page does after its first 30 s. Its
+        // node has no key of the room yet, so it reads no list.
+        let mut newcomer_page = Page::open("the newcomer's page", &newcomer_fp).await;
+        newcomer_page.ask(None).await;
+        assert!(
+            newcomer_page.hear(LINK_BOUND, |h| h.own && h.sync_subtype() == Some(1)).await.is_some(),
+            "{}",
+            failure("the newcomer's node did not answer its own page's question")
+        );
+        // The holder's node dials it, and is one of the room's there as soon as
+        // a movement of the newcomer's page gets to the holder's.
+        holder_page.ask(Some((&newcomer_fp.node_id, format!("127.0.0.1:{}", newcomer.iroh_port)))).await;
+        assert!(
+            holder_page.hear(DIAL_BOUND, |h| is_connected(h, &newcomer_fp.node_id)).await.is_some(),
+            "{}",
+            failure(&format!("the holder's dial did not land within {DIAL_BOUND:?}"))
+        );
+        let since = Instant::now();
+        for step in 0u16.. {
+            assert!(since.elapsed() < LINK_BOUND, "{}", failure(&format!("no movement of the newcomer's page reached the holder's within {LINK_BOUND:?}")));
+            let [high, low] = step.to_be_bytes();
+            let tick = [7, high, low, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+            newcomer_page.tick(&tick);
+            if holder_page.hear_datagram(POLL).await.is_some_and(|heard| heard[8..] == tick) {
+                break;
+            }
+        }
+
+        // Now the newcomer's node can read the list, which names the holder.
+        newcomer_page.hand_cap(&room_key, false).await;
+        assert!(
+            newcomer_page.hear(WAY_IN_BOUND, |h| is_connected(h, &holder_fp.node_id)).await.is_some(),
+            "{}",
+            failure(&format!("the newcomer's page heard no `connected` for the holder within {WAY_IN_BOUND:?}. It heard:\n{}", newcomer_page.passed()))
+        );
+        assert!(!newcomer_dir.text().contains(SECURED), "{}", failure("the newcomer's node dialed the holder, which was linked"));
+        newcomer_page.ask(None).await;
+        assert!(
+            newcomer_page.hear(LINK_BOUND, |h| room_name_in(h).as_deref() == Some(NAME)).await.is_some(),
+            "{}",
+            failure(&format!("the room's state did not reach the newcomer's page within {LINK_BOUND:?}. It heard:\n{}", newcomer_page.passed()))
+        );
+        holder.must_run(&holder_dir);
+        newcomer.must_run(&newcomer_dir);
+    });
+}
+
+/// 🤝 Two friends' computers have a room, are linked with each other, and are
+/// not on its list: the switch is off. Whoever is on it cannot find them there,
+/// so they read the list for the room's others themselves, though they have a
+/// link and the room (`Turn::looks` in src/room_list.rs says how often).
+#[test]
+fn computers_that_are_not_listed_find_those_that_are() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let room_key = [0x5d; 32];
+    let (friend_dir, unlisted_dir, listed_dir) = (Scratch::new("friend"), Scratch::new("unlisted"), Scratch::new("listed"));
+    let failure = |what: &str| -> String {
+        format!("{what}\n── the unlisted computer's node, last lines ──\n{}\n── the listed one's, last lines ──\n{}", tail(&unlisted_dir.log()), tail(&listed_dir.log()))
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+        // The friend's computer has no page, so it starts after the two that
+        // do: they need the HTTP API, which has ports for two.
+        let friend_id = fingerprint(Node::start_on(&friend_dir, "the friend's node", way_in).http_port(&friend_dir), "the friend's node").node_id;
+        let mut listed = Node::start_on(&listed_dir, "the listed computer's node", way_in);
+        let listed_fp = fingerprint(listed.http_port(&listed_dir), "the listed computer's node");
+        let _listed_page = bring_the_room("the listed computer's page", &listed_fp, &room_key, Duration::ZERO).await;
+        let mut unlisted = Node::start_on(&unlisted_dir, "the unlisted computer's node", way_in);
+        let unlisted_fp = fingerprint(unlisted.http_port(&unlisted_dir), "the unlisted computer's node");
+        let mut friend = Node::start_on(&friend_dir, "the friend's node", way_in);
+        friend.says(&friend_dir, LISTENING, START_BOUND);
+        listed.says(&listed_dir, ON_THE_LIST, LIST_BOUND);
+
+        // It has the room and its friend before its node can read the list.
+        let mut page = Page::open("the unlisted computer's page", &unlisted_fp).await;
+        page.ask(Some((&friend_id, format!("127.0.0.1:{}", friend.iroh_port)))).await;
+        page.write(state_of_a_room_called(NAME)).await;
+        page.write(holder_record(&unlisted_fp.node_id, Duration::ZERO)).await;
+        assert!(
+            page.hear(DIAL_BOUND, |h| is_connected(h, &friend_id)).await.is_some(),
+            "{}",
+            failure(&format!("the dial to the friend's computer did not land within {DIAL_BOUND:?}"))
+        );
+        page.hand_cap(&room_key, false).await;
+        assert!(
+            page.hear(WAY_IN_BOUND, |h| is_connected(h, &listed_fp.node_id)).await.is_some(),
+            "{}",
+            failure(&format!("the two groups were not linked within {WAY_IN_BOUND:?}"))
+        );
+        assert!(!unlisted_dir.text().contains(ON_THE_LIST), "{}", failure("the switch is off, and the computer listed itself"));
+        for (node, scratch) in [(&mut friend, &friend_dir), (&mut unlisted, &unlisted_dir), (&mut listed, &listed_dir)] {
+            node.must_run(scratch);
+        }
+    });
 }

@@ -162,12 +162,12 @@ any record of this same computer filed under another identity that played on it
 (before Contacts → Restore identity, for instance). A record of another computer
 where the same identity plays is left to that computer's own switch. A record
 not refreshed for 30 days stops counting by itself (it is cleared later, as
-above). Off, the computer still reads the lists to find its own way in, and
-still keeps and hands on its copies; other players' games just no longer count a
-copy that came from it alone as the whole room. Your own game still does: it
-keeps a note on this computer of the rooms it has loaded (which room, on which
-node; never sent to anyone), so a room your computer holds still opens for you
-with nobody else online, listed or not.
+above). Off, the computer still reads the lists, to find its own way in and the
+others in a room you have open, and still keeps and hands on its copies; other
+players' games just no longer count a copy that came from it alone as the whole
+room. Your own game still does: it keeps a note on this computer of the rooms it
+has loaded (which room, on which node; never sent to anyone), so a room your
+computer holds still opens for you with nobody else online, listed or not.
 
 What it does not promise: a holder's copy may be old, and nothing yet proves a
 copy is complete or unaltered. Copies merge, so an old one is brought up to
