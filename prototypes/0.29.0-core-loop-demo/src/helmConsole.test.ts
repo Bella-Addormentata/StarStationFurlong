@@ -210,19 +210,27 @@ describe('one render of the helm', () => {
 describe("a ship's mining robots", () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('are on its helm, with the ore they have of what it can carry, as that comes in', () => {
+  it('are on its helm, with the ore they have of what it can carry, as they come and go and that comes in', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: 20_810.5 * 86_400_000 });
     for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(doc);
-    expect(renderHelm()).not.toContain('MINING');
     doc.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
-    writeRobotConfig('d1', { routine: 'dig' });
-    tendRobotDig({ site: 'ring' });
+    const set = (routine: 'dig' | 'idle'): void => {
+      writeRobotConfig('d1', { routine });
+      tendRobotDig({ site: 'ring' });
+    };
     withHelm((p) => {
+      const row = { innerHTML: '' };
+      Object.assign(p, { querySelector: (sel: string) => (sel === '[data-helm-mining]' && p.innerHTML.includes('data-helm-mining') ? row : null) });
+      expect(p.innerHTML).not.toContain('MINING');
+      set('dig');
+      vi.advanceTimersByTime(1000);
       expect(p.innerHTML).toContain('1 robot · 0 of 100 units of ore');
-      const drawn = { innerHTML: '' };
-      Object.assign(p, { querySelector: (sel: string) => (sel === '[data-helm-mining]' ? drawn : null) });
+      set('idle');
+      vi.advanceTimersByTime(1000);
+      expect(p.innerHTML).not.toContain('MINING');
+      set('dig');
       vi.advanceTimersByTime(3 * 60_000);
-      expect(drawn.innerHTML).toContain('1 robot · 3 of 100 units of ore');
+      expect(row.innerHTML).toContain('1 robot · 3 of 100 units of ore');
     });
   });
 });

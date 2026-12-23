@@ -150,7 +150,7 @@ import type { AirHockeyThemeSpec } from './airHockeyTheme';
 import { SolarSystemMap } from './map';
 import type { DoorDockingPortSystem, DockingState, DockPortView } from './docking';
 // ⚓ #163: the helm's docking computer draws the ship atlas in room metres.
-import { roomHalfExtents, roomCupolas } from './floorPlanDoc';
+import { roomHalfExtents, roomCupolas, subscribeFloorPlan } from './floorPlanDoc';
 import { moduleCupolaGlass, moduleOutline } from './stationPlan';
 import {
   readAllDoorLayout, doorOrdinals, doorDisplayName, defaultDoorLayoutRecords,
@@ -2192,12 +2192,12 @@ export function tendMiners(): void {
 }
 
 /** ⛏️ And do it in the very moment that this game tells a robot something else,
- *  takes its dock away, sends the ship off or docks it: a second later there may
- *  be nobody aboard to do it, and the robots would seem to have dug all the
- *  while. */
+ *  takes its dock away, sends the ship off or docks it, or makes it longer or
+ *  shorter: a second later there may be nobody aboard to do it, and the robots
+ *  would seem to have gone on as before all the while. */
 export function watchMiners(): () => void {
   const now = (mine: boolean): void => { if (mine) tendMiners(); };
-  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now)];
+  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now), subscribeFloorPlan(now)];
   return () => { for (const off of offs) off(); };
 }
 
@@ -4691,10 +4691,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         wasHeld = held;
         if (changed) render();
         else if (f.status === 'in-flight' && !writeFlightFigures(f, now)) render();
-        // ⛏️ What the mining robots have, by the clock.
+        // ⛏️ What the mining robots have, by the clock. The row comes and goes
+        // with them.
         const mining = panel?.querySelector<HTMLElement>('[data-helm-mining]');
-        const load = mining ? helmLoadHtml(shipLoad(now)) : '';
-        if (mining && mining.innerHTML !== load) mining.innerHTML = load;
+        const load = helmLoadHtml(shipLoad(now));
+        if (!mining !== !load) render();
+        else if (mining && mining.innerHTML !== load) mining.innerHTML = load;
       }, HELM_TICK_MS);
       // The first draw and the flight and route it shows (what the tick
       // compares against) share one read of the station list.

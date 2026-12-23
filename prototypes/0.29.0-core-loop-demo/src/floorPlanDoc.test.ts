@@ -64,6 +64,17 @@ describe("a room's size", () => {
     expect(readRoomDims()).toEqual(DEFAULT_DIMS);
   });
 
+  it('is told of with whose doing it was', () => {
+    const [mine, theirs] = [new Y.Doc(), new Y.Doc()];
+    bindFloorPlan(mine);
+    const told: boolean[] = [];
+    off = subscribeFloorPlan((own) => { told.push(own); });
+    writeRoomDims(2, 3);
+    theirs.getMap('floorPlan').set('dims', LONG);
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs));
+    expect(told).toEqual([true, false]);
+  });
+
   it('takes no size from the list that is none', () => {
     bindFloorPlan(new Y.Doc(), { cols: 40, rows: 2 });
     expect(readRoomDims()).toEqual(DEFAULT_DIMS);
