@@ -32,6 +32,9 @@
  *                                        stickman's when it throws for them)
  *   cfg:bettime:<tableId>     → BetTime  how long a roulette table's bets stay
  *                                        open (owner-set, readBetTime)
+ *   nums:<tableId>            → KeptNumbers  a roulette wheel's last numbers,
+ *                                        for the screen in the table alone
+ *                                        (any page's, rouletteNumbers.ts)
  *   cfg:computed:<tableId>    → { v: 1, inc } the table is a computed one,
  *                                        on incarnation `inc` (`c` + 24 hex);
  *                                        anything else there reads as none
@@ -240,6 +243,8 @@ import {
 import type { DelegationRec, FairSettingRec, RoomKind } from './computedHouse';
 import { deedOwnerIn } from './roomDeedDoc';
 import { legacyOwnerMarker } from './roomOwner';
+import { asKeptNumbers } from './rouletteNumbers';
+import type { KeptNumbers } from './rouletteNumbers';
 import { getPlayerId } from './identity';
 import { fastStrictCheck, fastStrictChecksOn, getIdentityPub, verifyIdentityStrict } from './keypair';
 import { forgetRoomHeard, noteRoomHeard } from './roomHearing';
@@ -1432,6 +1437,8 @@ export function clearTableKeys(
       map.delete(`cfg:fairness:${tableId}`);
       map.delete(`cfg:ownerrun:${tableId}`);
       map.delete(`cfg:bettime:${tableId}`);
+      // 🖥 (And the wheel's last numbers: a table that stays goes on with them.)
+      map.delete(`nums:${tableId}`);
     }
     // 🧮 And a computed table's incarnation is over (marked as a removed
     // one is, so a switch written at the same moment stays ended): its
@@ -7001,6 +7008,19 @@ export function writeBetTime(tableId: string, seconds: number, keep?: BetTime['k
   const map = ensureMap();
   boundDoc!.transact(() => {
     map.set(`cfg:bettime:${tableId}`, { s: seconds, ...(keep ? { keep } : {}) } satisfies BetTime);
+  });
+}
+
+/** 🖥 The last numbers the room keeps of roulette table `tableId`'s wheel, for
+ *  the screen in the table (rouletteNumbers.ts); null for none, or junk. */
+export function readWheelNumbers(tableId: string): KeptNumbers | null {
+  return asKeptNumbers(ensureMap().get(`nums:${tableId}`));
+}
+
+export function writeWheelNumbers(tableId: string, numbers: KeptNumbers): void {
+  const map = ensureMap();
+  boundDoc!.transact(() => {
+    map.set(`nums:${tableId}`, numbers);
   });
 }
 

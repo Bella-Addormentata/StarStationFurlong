@@ -8,7 +8,8 @@
  *    record, bets, seats and the last dice throw from the casino map and lays
  *    them onto the table — every chip on the felt in front of its owner, the
  *    dice (resting at the shooter, flying, landing on the settled faces), the
- *    ON/OFF pucks, the roulette wheel and ball, the winning boxes lit, and
+ *    ON/OFF pucks, the roulette wheel and ball, the winning boxes lit, the
+ *    wheel's last numbers on the screen in its table (showNumbers), and
  *    once a craps roll's dice are down, the losing chips swept into the
  *    house in front of the stickman and the winners paid out of it onto
  *    their rails (crapsSettleShow). There is no separate game surface:
@@ -50,12 +51,12 @@
 import * as THREE from 'three';
 import { VIEW_BUTTONS_BOTTOM_PX } from './cameraRig';
 import {
-  casinoDocEpoch, casinoWhole, clearMySeat, computedCheckpointBroken, computedGaveUp, computedIncEnded, computedSettled, computedThrowSeenAt,
-  computedIncOf, isComputedFor, readAllBets,
+  casinoDocEpoch, casinoWhole, clearMySeat, computedCheckpointBroken, computedFoldOf, computedGaveUp, computedIncEnded, computedSettled,
+  computedThrowSeenAt, computedIncOf, isComputedFor, readAllBets,
   readAllCrapsBets, readChips, readSeedRecord, readCrapsBackendPref, readCrapsFairnessPref, readCrapsTableState,
-  readDiceThrow, readMyBets, readMyCrapsBets, readSeat, readSeats, readTableState,
+  readDiceThrow, readMyBets, readMyCrapsBets, readSeat, readSeats, readTableBook, readTableState, readWheelNumbers,
   subscribeCasino, tableIncOf, writeCrapsBackendPref, writeCrapsFairnessPref,
-  writeDiceThrow, writeMyBets, writeMyCrapsBets, writeMySeat, writeTableState,
+  writeDiceThrow, writeMyBets, writeMyCrapsBets, writeMySeat, writeTableState, writeWheelNumbers,
 } from './casinoDoc';
 import type { DiceThrow, TableSeat } from './casinoDoc';
 import { railStacks, RAIL_PITCH, TAKE_DOWN_R } from './casinoTable3d';
@@ -109,6 +110,8 @@ import { escapeHtml } from './htmlEscape';
 import { showHint } from './hud';
 import type { RouletteBet, RouletteTableState } from './games/roulette';
 import { getPlayerId } from './identity';
+import { listLacks, numbersOf, numbersSeen, numbersTurn } from './rouletteNumbers';
+import type { KeptNumbers, WheelRounds } from './rouletteNumbers';
 
 // ── Tunables ─────────────────────────────────────────────────────────────────
 
@@ -284,8 +287,10 @@ interface TableRuntime {
   thrownSeed: number | null;
   /** Craps: the settled round whose faces were handed to the dice. */
   landedRound: number;
-  /** Roulette: the settled round whose spin was started. */
+  /** Roulette: the settled round whose spin was started last. */
   spunRound: number;
+  /** 🖥 …and the screen in its table. */
+  screen: NumberScreen;
   /** 🎡 What the spin whose ball rolls pays me (payRolling), as its result
    *  last showed: on a slow page the next round can open before the ball
    *  lies, and I may step back from the table and up to it meanwhile. */
@@ -346,6 +351,22 @@ interface TableRuntime {
   dirty: boolean;
 }
 
+/** 🖥 The screen of a wheel's last numbers, as this page last worked it out
+ *  (showNumbers). */
+interface NumberScreen {
+  /** What from: the room's list, and this page's own rounds (`key`, `src`). */
+  kept: KeptNumbers | null;
+  key: string;
+  src: unknown;
+  /** The numbers on it, newest first. */
+  numbers: readonly number[];
+  /** The room's list with what it lacked of them, and when this page's turn
+   *  to write that comes… */
+  owed: { list: KeptNumbers; text: string; at: number } | null;
+  /** …and the last one it wrote. */
+  wrote: string;
+}
+
 const runtimes = new Map<string, TableRuntime>();
 let unsubscribeDoc: (() => void) | null = null;
 
@@ -353,7 +374,8 @@ function runtime(tableId: string): TableRuntime {
   let rt = runtimes.get(tableId);
   if (!rt || rt.epoch !== casinoDocEpoch()) {
     rt = {
-      epoch: casinoDocEpoch(), primed: false, thrownSeed: null, landedRound: 0, spunRound: 0, rollingPay: 0, computed: null, counted: false,
+      epoch: casinoDocEpoch(), primed: false, thrownSeed: null, landedRound: 0, spunRound: 0,
+      screen: { kept: null, key: '', src: null, numbers: [], owed: null, wrote: '' }, rollingPay: 0, computed: null, counted: false,
       spun: new Map(), flight: null, landed: new Map(), openShow: null, reopened: null, played: new Map(), decidedTo: 0, paid: new Set(),
       inPlay: false, railCap: null, railSeen: 0, resultOn: 0, ownerInc: null,
       dirty: true,
@@ -1171,7 +1193,10 @@ function driveRoulette(id: string, h: CasinoTableVisualHandle, rt: TableRuntime,
     h.reset();
     if (s?.phase === 'settled' && s.result !== null) rt.spunRound = s.round;
   }
-  if (!s) return;
+  if (!s) {
+    showNumbers(id, h, rt, me, '', null, () => null);
+    return;
+  }
   if (s.phase === 'settled' && s.result !== null && rt.spunRound !== s.round) {
     rt.spunRound = s.round;
     h.wheelSpin(s.result, s.round * 7919 + 13);
@@ -1186,6 +1211,58 @@ function driveRoulette(id: string, h: CasinoTableVisualHandle, rt: TableRuntime,
       rt.dirty = false;
       layRouletteFelt(id, h, me, readAllBets(id, s.round), s.phase === 'settled' ? s.result : null);
     }
+  }
+  // 🖥 (The table's state tells of its newest round alone, and only until the
+  // next one opens; its book has the last one settled after that too.)
+  const inc = tableIncOf(id, s);
+  const last = readTableBook(id, inc)?.st;
+  const upTo = lastFallen(s, rt, animating);
+  showNumbers(id, h, rt, me, `${inc}|${upTo}|${s.round}|${s.phase}|${s.result}`, last, () => {
+    const known = new Map<number, number>();
+    for (const x of [last, s]) if (x?.kind === 'roulette' && x.phase === 'settled' && x.result !== null) known.set(x.round, x.result);
+    return { inc, known, from: s.round - 1, upTo };
+  });
+}
+
+/** 🖥 The last round of a roulette table whose number may show on this page:
+ *  not the open one's, nor one whose ball still rolls here (`rolling`). */
+function lastFallen(s: RouletteTableState, rt: TableRuntime, rolling: boolean): number {
+  return Math.min(s.phase === 'settled' ? s.round : s.round - 1, rolling ? rt.spunRound - 1 : Infinity);
+}
+
+/** 🖥 Put the wheel's last numbers on the screen in table `id`: those the room
+ *  keeps, with this page's own rounds laid over them (rouletteNumbers.ts).
+ *  What the room's list lacks of them this page adds when its turn comes, if
+ *  no other page has by then. It writes each list once only, so two pages
+ *  that read a round differently don't write over each other for ever.
+ *  `rounds` is what this page can tell of the wheel itself (null: nothing
+ *  yet, so the room's list shows as it is), and is asked only when that list,
+ *  `key` or `src` has changed. */
+function showNumbers(
+  id: string, h: CasinoTableVisualHandle, rt: TableRuntime, me: string, key: string, src: unknown, rounds: () => WheelRounds | null,
+): void {
+  const sc = rt.screen;
+  const kept = readWheelNumbers(id);
+  // (Not off a doc holding part of an update, where a list rewritten reads
+  // as gone: what the screen shows stays until the rest comes.)
+  if ((kept !== sc.kept || key !== sc.key || src !== sc.src) && casinoWhole(id)) {
+    const w = rounds();
+    // (What this page still owes the list stands in it: a trim can take the
+    // rounds it was read from meanwhile.)
+    const seen = w && numbersSeen(sc.owed && kept === sc.kept ? sc.owed.list : kept, w);
+    sc.numbers = numbersOf(seen ?? kept);
+    const text = w && seen && listLacks(kept, w, seen) ? JSON.stringify(seen) : '';
+    if (text === '' || text === sc.wrote) sc.owed = null;
+    else if (text !== sc.owed?.text) sc.owed = { list: seen!, text, at: Date.now() + numbersTurn(me, w!.inc, seen!.n[0][0]) };
+    sc.kept = kept;
+    sc.key = key;
+    sc.src = src;
+  }
+  h.setNumbers(sc.numbers);
+  if (sc.owed && Date.now() >= sc.owed.at && casinoWhole(id) && tablesAwake()) {
+    sc.wrote = sc.owed.text;
+    writeWheelNumbers(id, sc.owed.list);
+    sc.owed = null;
   }
 }
 
@@ -1239,7 +1316,10 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
     rt.dirty = true;
     h.reset();
   }
-  if (!s) return;
+  if (!s) {
+    showNumbers(id, h, rt, me, '', null, () => null);
+    return;
+  }
   seeComputed(id, s.inc, s.spinKey);
   const k = spinKeyParts(s.spinKey);
   if (!rt.counted) {
@@ -1251,6 +1331,7 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
     rt.spun.delete(k.round);
     rt.spun.set(k.round, k.pocket);
     if (rt.spun.size > SHOWN_ROUNDS) rt.spun.delete(rt.spun.keys().next().value as number);
+    rt.spunRound = k.round;
     h.wheelSpin(k.pocket, k.round * 7919 + 13);
   }
   const animating = h.wheelSpinning();
@@ -1268,6 +1349,17 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
       layRouletteFelt(id, h, me, bets, s.phase === 'settled' ? s.result : null);
     }
   }
+  // 🖥 (The rounds in the table's session, and the one its checkpoint kept
+  // while this page shows it. The rest is the room's list's to tell.)
+  const res = rt.counted ? computedFoldOf(id) : null;
+  const upTo = lastFallen(s, rt, animating);
+  showNumbers(id, h, rt, me, `${s.inc}|${upTo}|${s.spinKey}`, res, () => {
+    if (!res) return null;
+    const known = new Map<number, number>();
+    for (const r of res.rounds) if (r.pocket !== null) known.set(r.r, r.pocket);
+    if (k) known.set(k.round, k.pocket);
+    return { inc: s.inc, known, from: res.base.u, upTo };
+  });
 }
 
 /** 🎡 Is the result table `id` shows now one whose spin its wheel has yet to
@@ -2248,7 +2340,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     + 'Delete takes back the chips you put there this round, or your odds there. '
     + 'C takes all your bets down, as the round button by your rail does. 0 puts your hand back. '
     + `${game === 'craps' ? 'R throws the dice when they are yours. ' : ''}`
-    + 'I reads the table. S opens the table card. Escape steps away.';
+    + `I reads the table${game === 'roulette' ? ", with the wheel's last numbers" : ''}. S opens the table card. Escape steps away.`;
 
   const handLine = (): string => (hand.length
     ? `Holding ${sumOf(hand)} in ${hand.length} chip${hand.length === 1 ? '' : 's'}.`
@@ -2379,7 +2471,9 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       announce('Your chips are back in your rail.');
     } else if ((k === 'r' || k === 'R') && game === 'craps') keyThrow();
     else if (k === 'i' || k === 'I') {
-      announce(`${status().line}. You have ${readChips(me) - payRolling()} chips. ${handLine()}`);
+      const last = game === 'roulette' ? runtimes.get(itemId)?.screen.numbers ?? [] : [];
+      announce(`${status().line}. You have ${readChips(me) - payRolling()} chips. ${handLine()}${
+        last.length > 0 ? ` The last numbers, newest first: ${last.join(', ')}.` : ''}`);
     } else if (k === 's' || k === 'S' || (k === 'Escape' && card)) {
       // (A click on the gear leaves the keys with the table: Esc closes the
       // card first there too.)
@@ -3457,9 +3551,8 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
   return {
     mount(host: HTMLElement): void {
       syncWindow();
-      // (At the +z rail, whose player looks toward −z, the print turns to be
-      // read from there.)
-      h?.setPrintTurned(toward !== null && toward.z > 0);
+      // (The print and the number screen turn to be read from where I stand.)
+      h?.turnTo(toward);
       capture = document.createElement('div');
       capture.id = 'casino-table-capture';
       capture.style.cssText = 'position:absolute; inset:0; pointer-events:auto; touch-action:none; outline:none;';
@@ -3535,7 +3628,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       h?.setTakeDown(null, false);
       takeDownShown = '';
       h?.setFocusRegion(null);
-      h?.setPrintTurned(false);
+      h?.turnTo(null);
       focusIdx = -1;
       card?.remove();
       card = null;
