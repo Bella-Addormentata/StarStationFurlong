@@ -121,14 +121,14 @@ const DOOR_IDS = ['north', 'south', 'east', 'west'] as const;
 
 let boundDoc: Y.Doc | null = null;
 let doorsMap: Y.Map<unknown> | null = null;
-const listeners = new Set<() => void>();
+const listeners = new Set<(mine: boolean) => void>();
 
-function notify(): void {
+function notify(mine = false): void {
   // Copy: a listener may unsubscribe mid-notify. Isolate: this runs inside the
   // Yjs observe callback — one throwing reconcile must not kill the others.
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(mine);
     } catch (err) {
       console.error('[doors] listener threw during doc notify:', err);
     }
@@ -138,11 +138,12 @@ function notify(): void {
 export function bindDoorsDoc(doc: Y.Doc): void {
   boundDoc = doc;
   doorsMap = doc.getMap('doors');
-  doorsMap.observe(() => notify());
+  doorsMap.observe((event) => notify(event.transaction.local));
   notify(); // reconcile from the fresh doc (mirror of bindFurnitureDoc)
 }
 
-export function subscribeDoors(listener: () => void): () => void {
+/** Told of every change, and whether this game wrote it (`mine`). */
+export function subscribeDoors(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

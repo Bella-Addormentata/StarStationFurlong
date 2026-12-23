@@ -252,8 +252,12 @@ describe('the ship', () => {
     const book = write(null, NOW, crewOf('a'));
     const on = write(book, NOW + 5 * MIN, crewOf('a', 'b'), 'unsure');
     expect([on.left, got(on, 'a')]).toEqual([null, 5]);
-    expect(write(write(book, NOW, crewOf('a'), null), NOW + 5 * MIN, crewOf('a', 'b'), 'unsure').left).toBe(NOW);
-    expect(write(null, NOW, crewOf('a'), 'unsure').left).toBe(NOW);
+    const home = write(book, NOW, crewOf('a'), null);
+    expect(write(home, NOW + 5 * MIN, crewOf('a', 'b'), 'unsure').left).toBe(NOW);
+    // With no robot at work, nobody wrote down that it came back.
+    expect(write(null, NOW, crewOf('a'), 'unsure').left).toBeNull();
+    const again = write(write(home, NOW + 10 * MIN, crewOf(), null), NOW + 60 * MIN, crewOf('a'), 'unsure');
+    expect([again.left, got(again, 'a'), got(digOn(again, NOW + 65 * MIN, alone).book, 'a')]).toEqual([null, 0, 5]);
   });
 });
 
@@ -279,7 +283,7 @@ describe('the crew', () => {
 
   it('is forgotten with its dock, once its hopper is empty and the rocks it was at are gone', () => {
     const book = takes(write(null, NOW, ironOf('a', 'b')), NOW + 5 * MIN, new Map(), { a: 5 });
-    const later = (at: number, standing: boolean) => write(book, at, new Map(), {}, alone, () => standing);
+    const later = (at: number, standing: boolean) => write(book, at, new Map(), {}, taken({ a: 5 }), () => standing);
     // What it took is still gone from the rocks.
     expect(Object.keys(later(NOW + 6 * MIN, false).robots)).toEqual(['a', 'b']);
     expect(total(dug(later(NOW + 6 * MIN, false)))).toBe(10);
@@ -288,10 +292,11 @@ describe('the crew', () => {
   });
 
   it('is not forgotten while more came out of its hopper than went in', () => {
-    const { a, b, c } = takes(write(null, NOW, ironOf('a', 'b', 'c')), NOW + 5 * MIN, new Map(), { a: 5, b: 8 }).robots;
+    const book = write(write(null, NOW, ironOf('a', 'b', 'c')), NOW + 5 * MIN, new Map());
     // As much silica came out of the last one's as there is iron in it.
-    const book = { ...write(null, NOW, new Map()), robots: { a, b, c: { ...c, out: { iron: 0, silica: 5 } } } };
-    expect(Object.keys(write(book, NOW + RING_DAY_MS, new Map(), {}, alone, () => false).robots)).toEqual(['b', 'c']);
+    const out: Record<string, OreCount> = { a: { iron: 5, silica: 0 }, b: { iron: 8, silica: 0 }, c: { iron: 0, silica: 5 } };
+    const world: DigWorld = { ...alone, taken: (dock) => out[dock] };
+    expect(Object.keys(write(book, NOW + RING_DAY_MS, new Map(), {}, world, () => false).robots)).toEqual(['b', 'c']);
   });
 
   it('starts with an empty hopper, whatever came out of that before', () => {
@@ -348,19 +353,19 @@ describe('what others wrote', () => {
     const { a, b } = book.robots;
     const read = asDigBook({
       ...book,
-      ships: ['ship1', 7, 'no spaces', ...Array.from({ length: 1000 }, (_, i) => `s${i}`)],
+      ships: ['ship1', 7, 'no spaces', 'ship2'],
       robots: {
         a, b, c: { ...a, part: 1e9 }, d: { ...a, works: 'yes' }, e: 7, f: { ...a, got: 5 },
         g: { ...a, ore: 'gold', at: 'home', out: 'all', n: { ...a.n, '3:x': 4, '9:9': -1, '1:1': 'lots' } }, h: { ...a, n: null },
       },
     })!;
-    expect([Object.keys(read.robots), read.ships]).toEqual([['a', 'b', 'g', 'h'], ['ship1', ...Array.from({ length: 13 }, (_, i) => `s${i}`)]]);
+    expect([Object.keys(read.robots), read.ships]).toEqual([['a', 'b', 'g', 'h'], ['ship1', 'ship2']]);
     const { ore: _, at: __, ...rest } = a;
     expect([read.robots.g, read.robots.h.n]).toEqual([{ ...rest, out: noOre() }, {}]);
   });
 
   it('keeps an ore it does not know in the hopper, for the game that does', () => {
-    const later = asOreCount({ iron: 3, copper: 9, silica: -2, 'no way': 4 })!;
+    const later = asOreCount({ iron: 3, copper: 9, silica: -2, 'no way': 4, constructor: 5 })!;
     expect(later).toEqual({ iron: 3, silica: 0, copper: 9 });
     const withIt = (copper: number, out = {}): DigBook => ({ ...book, robots: { a: { ...book.robots.a, got: { ...later, copper } as OreCount, out: { ...noOre(), ...out } } } });
     expect(digOn(withIt(9), NOW + 7 * MIN, alone).book.robots.a.got).toMatchObject({ iron: 5, copper: 9 });
@@ -490,7 +495,7 @@ describe('what games wrote that had not heard of each other', () => {
     const home = write(start, NOW + 25 * MIN, ironOf('a'), { until: NOW + 20 * MIN });
     const later = write(home, NOW + 90 * MIN, ironOf('a', 'b'), null, taken({ a: 20 }));
     const still = write(start, NOW + 70 * MIN, ironOf('a', 'c'));
-    const both = write(merged([later, still], { a: 20 }), NOW + 95 * MIN, ironOf('a', 'b', 'c'), { from: NOW });
+    const both = write(merged([later, still], { a: 20 }), NOW + 95 * MIN, ironOf('a', 'b', 'c'), { from: NOW }, taken({ a: 20 }));
     expect([inHopper(both.robots.a).iron, got(both, 'b')]).toEqual([HOPPER_LIMIT - 20 + 5, 5]);
   });
 

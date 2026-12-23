@@ -209,8 +209,9 @@ export function movedTo(book: DigBook, at: number): DigBook {
 export type DigCrew = ReadonlyMap<string, OreKind | undefined>;
 
 /** The ship as this game sees it: among the rocks or on its way (silentRing.ts
- *  ringStay), or null for anywhere else. Undefined when this game can't tell,
- *  though another may: then what the book says of it stands. */
+ *  ringStay), or null for anywhere else. Undefined when it came to rest among
+ *  the rocks and may have left them since, which another game may know, and this
+ *  one doesn't: then what the book says stands. */
 export type ShipStay = RingStay | null | undefined;
 
 const isHere = (stay: RingStay | null): boolean => stay !== null && stay.until === undefined;
@@ -241,7 +242,9 @@ export function bookAt(
     crew: DigCrew; stay: ShipStay; world: DigWorld; standing(dock: string): boolean; name(): string;
   },
 ): DigBook {
-  const here = stay === undefined ? book !== null && book.left === null : isHere(stay);
+  // With no robot at work, nobody wrote down where the ship went since.
+  const minded = book !== null && Object.values(book.robots).some((r) => r.works);
+  const here = stay === undefined ? !minded || book.left === null : isHere(stay);
   let was = book && digOn(book, Math.min(now, stay?.until ?? now), world).book;
   const left = here ? null : was?.left ?? stay?.until ?? now;
   // It landed with nobody aboard to write that down: those the book has at work
@@ -266,11 +269,9 @@ export function bookAt(
   return { v: 1, ships: was?.ships ?? [name()], at, left, robots: Object.fromEntries(robots) };
 }
 
-/** A book with all that had come out of the hoppers by then in it. That is never
- *  less than it says itself: where one player took ore in two tabs at once, the
- *  room may have the word of the one that knew less. */
+/** A book with all that had come out of the hoppers by then in it. */
 function emptied(book: DigBook, taken: DigWorld['taken']): DigBook {
-  const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, out: mostOre(r.out, taken(dock)) }]);
+  const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, out: taken(dock) }]);
   return { ...book, robots: Object.fromEntries(robots) };
 }
 
@@ -278,8 +279,6 @@ function emptied(book: DigBook, taken: DigWorld['taken']): DigBook {
 
 /** Most seams read for one robot. */
 const MAX_SEAMS = 128;
-/** Most names read for one ship. */
-const MAX_NAMES = 16;
 const NAME = /^\w{1,16}$/;
 const SEAM = /^\d{1,2}:\d{1,2}$/;
 
@@ -305,7 +304,7 @@ function asDigger(value: unknown): Digger | null {
 export function asDigBook(value: unknown): DigBook | null {
   const b = value as Partial<DigBook> | null | undefined;
   if (!b || typeof b !== 'object' || b.v !== 1 || !Array.isArray(b.ships)) return null;
-  const ships = b.ships.slice(0, MAX_NAMES).filter((name) => typeof name === 'string' && NAME.test(name));
+  const ships = b.ships.filter((name) => typeof name === 'string' && NAME.test(name));
   if (ships.length === 0) return null;
   if (!isTime(b.at) || (b.left !== null && !isTime(b.left))) return null;
   if (!b.robots || typeof b.robots !== 'object') return null;

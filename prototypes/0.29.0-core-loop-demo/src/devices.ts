@@ -2176,20 +2176,29 @@ export function shipFlightHere(): FlightRecord {
 /** ⛏️ The ship's time among those rocks, for the robots that dig there
  *  (robotDigDoc.ts). Undefined where only another player's game can tell: it
  *  rests there by its record, and yet has a live dock, with nothing this game
- *  lists. Two games that see that differently would take turns to correct each
- *  other for good. */
+ *  lists, which may be a friend's ship or a station far away. Two games that see
+ *  that differently would take turns to correct each other for good. */
 export function ringStayHere(): ShipStay {
   const flight = shipFlightHere();
   const unsure = flight.status === 'docked' && isRing(flight.locationId) && hasLiveDock();
   return unsure ? undefined : ringStay(flight);
 }
 
-/** ⛏️ Keep the records of the ship's mining robots: once a second, and at once
- *  when this game tells a robot something else or takes its dock away, as a
- *  moment later there may be nobody aboard to do it (main.ts). Never on a copy
- *  of the room from before. */
+/** ⛏️ Keep the records of the ship's mining robots: once a second, as a player
+ *  leaves (main.ts), and as watchMiners says. Never on a copy of the room from
+ *  before. */
 export function tendMiners(): void {
   if (roomStateHere()) tendRobotDig(ringStayHere());
+}
+
+/** ⛏️ And do it in the very moment that this game tells a robot something else,
+ *  takes its dock away, sends the ship off or docks it: a second later there may
+ *  be nobody aboard to do it, and the robots would seem to have dug all the
+ *  while. */
+export function watchMiners(): () => void {
+  const now = (mine: boolean): void => { if (mine) tendMiners(); };
+  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now)];
+  return () => { for (const off of offs) off(); };
 }
 
 /** A place as the helm names it. A station that dropped out of the directory

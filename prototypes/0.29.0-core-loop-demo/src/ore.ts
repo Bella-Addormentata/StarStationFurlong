@@ -80,10 +80,11 @@ const MAX_COUNT = 1_000_000;
 
 /** A count of ore out of a record: whole numbers, none for a kind it leaves
  *  out, and null for anything else. A kind this version doesn't know stays in
- *  it, so that a later one's ore isn't lost when this one writes. */
+ *  it, so that a later one's ore isn't lost when this one writes; not what every
+ *  object has anyway (`constructor`). */
 export function asOreCount(value: unknown): OreCount | null {
   if (typeof value !== 'object' || value === null) return null;
   const counts = Object.entries(value).slice(0, 16)
-    .filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_COUNT);
+    .filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_COUNT);
   return { ...noOre(), ...Object.fromEntries(counts) };
 }
