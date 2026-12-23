@@ -422,6 +422,34 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     await vi.waitFor(() => expect(warming.opened[0].closed).toBe(true)); // one frame, then FIN
     await prefetch.disconnect();
   });
+
+  it('carries the "List my computer" switch, as it stands at each send, and a prefetch never speaks for it', async () => {
+    const wt = new FakeTransport();
+    wt.acceptHandshake();
+    queueTransports(wt);
+    const provider = new NetworkProvider();
+    let on = true;
+    provider.setPublicRoomProbe(() => false);
+    provider.setListedProbe(() => on);
+    await provider.connect(PASS);
+    await vi.waitFor(() => expect(caps(wt)).toHaveLength(1));
+    on = false; // the player taps the switch
+    await provider.refreshRoomCap();
+    expect(caps(wt).map((cap) => cap.listed)).toEqual([true, false]);
+    expect(caps(wt)[1].seq).toBeGreaterThan(caps(wt)[0].seq as number);
+    await provider.disconnect();
+
+    const warming = new FakeTransport();
+    warming.acceptHandshake();
+    queueTransports(warming);
+    const prefetch = new NetworkProvider();
+    prefetch.markPassPrefetch();
+    prefetch.setListedProbe(() => true);
+    await prefetch.connect(PASS);
+    await vi.waitFor(() => expect(caps(warming)).toHaveLength(1));
+    expect(caps(warming)[0]).not.toHaveProperty('listed');
+    await prefetch.disconnect();
+  });
 });
 
 describe('NetworkProvider — the faucet request stream', () => {

@@ -27,6 +27,11 @@
  * findable. One switch, on by default, lets a player keep their computer off
  * the list (`listsThisComputer`).
  *
+ * These records are read inside the room. A visitor who is not in yet finds
+ * the computers that are online now on the room's list on the Mainline DHT,
+ * which the node writes (ssf-p2p-node/src/room_list.rs): a computer whose own
+ * record here is fresh is on it, and the same switch keeps it off.
+ *
  * Who can read it: everyone who holds the room's key. For a public room (the
  * welcome room's key ships in every build) that is anyone, so such a room
  * names the nodes of its most recent visitors, and a node publishes its
@@ -345,7 +350,9 @@ export function staleHolderKeys(
 // ── The switch ───────────────────────────────────────────────────────────────
 
 /** localStorage key of the one switch: '0' keeps this computer off every
- *  room's list. Absent means on. */
+ *  room's list, the one in the room's doc and the one on the DHT, which the
+ *  node hears of with each room's cap (NetworkProvider `setListedProbe`).
+ *  Absent means on. */
 export const LIST_COMPUTER_KEY = 'ssf-list-my-computer';
 
 /** The slice of Storage the switch needs (a test passes its own). */

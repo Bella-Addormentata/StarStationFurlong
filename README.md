@@ -118,10 +118,19 @@ The project is structured according to game development industry standards to ma
 
 ## Who serves a room
 
-No machine is picked to host a room. Every computer that has loaded a room keeps
-a copy on its own disk and hands it to visitors, so a room still loads while its
-owner's computer is off, as long as one computer that holds it can be reached
+No machine is picked to host a room, the welcome room included. Every computer
+that has loaded a room keeps a copy on its own disk and hands it to visitors, so
+a room still loads while its owner's computer is off, as long as one computer
+that holds it can be reached
 ([`roomHolders.ts`](prototypes/0.29.0-core-loop-demo/src/roomHolders.ts)).
+
+A visitor finds one of them without being told of any. Each room has a list, on
+the Mainline DHT, of the computers that hold it and are online now, and each of
+these writes itself into it every ten minutes
+([`room_list.rs`](prototypes/0.29.0-core-loop-demo/ssf-p2p-node/src/room_list.rs)).
+A visitor's computer reads the list and dials a few of those on it, picked at
+random, so the visitors are shared out among all who are online. Once it has the
+room it is on the list too.
 
 What that puts on record: once a room has finished loading through the
 computer's own node, the game files that node in the room (the node's id and
@@ -130,29 +139,40 @@ the room can read it. For a public room such as the welcome room, whose key
 ships in every build, that is anyone: the room lists the computers of its most
 recent visitors, and a node's id is enough to look up its network addresses,
 because a node publishes them under its id by default (the Mainline DHT;
-`SSF_NO_DHT=1` turns that off). Games count 64 records at most, each for up to
-30 days after its last visit, and passes minted in the room name the owner's
-computer and the seven most recent others. Those are limits on what games use,
-not on what is kept: a record stays in the room's shared state, readable to
-whoever has the room's key, until a game that files its own record clears it
-(records more than 60 days old and the ones past the freshest 64, sixteen at a
-filing). In a room where nobody files any more, old records stay. Only the
-owner's record carries direct network addresses itself.
+`SSF_NO_DHT=1` turns that off, and the lists above with it). Games count 64
+records at most, each for up to 30 days after its last visit, and passes minted
+in the room name the owner's computer and the seven most recent others. Those
+are limits on what games use, not on what is kept: a record stays in the room's
+shared state, readable to whoever has the room's key, until a game that files
+its own record clears it (records more than 60 days old and the ones past the
+freshest 64, sixteen at a filing). In a room where nobody files any more, old
+records stay. Only the owner's record carries direct network addresses itself.
 
-One switch keeps a computer off every room's list: SpacePhone → ACCESS → ROOM
+The list on the DHT says which of those computers are online now, by node id.
+Only someone who has the room's key can find it or read it: in a private room
+its members, in the welcome room anyone who has the game. Whoever can read it
+can write in it too, made-up computers included. Such an entry leads nowhere,
+since a computer proves its id when it is dialed, but enough of them can crowd
+the others out: the list has 25 places, and where more computers are online they
+take turns. An entry is gone twenty minutes after its computer went off.
+
+One switch keeps a computer off both, in every room: SpacePhone → ACCESS → ROOM
 HOLDERS → *List my computer in the rooms it holds*. It is on by default.
-Switching it off takes the record down at once in the room you are in, and in
-any other room at your next visit there, together with any record of this same
-computer filed under another identity that played on it (before Contacts →
-Restore identity, for instance). A record of another computer where the same
-identity plays is left to that computer's own switch. A record not refreshed
-for 30 days stops counting by itself (it is cleared later, as above). Off, the
-computer still keeps and hands on its
-copies; other players' games just no longer count a copy that came from it
-alone as the whole room. Your own game still does: it keeps a note on this
-computer of the rooms it has loaded (which room, on which node; never sent to
-anyone), so a room your computer holds still opens for you with nobody else
-online, listed or not.
+Switching it off takes the computer off every room's list on the DHT, within
+seconds, or a minute or two where it holds many rooms. It leaves a mark in its
+place for twenty minutes, so that an older copy of a list cannot bring it back;
+the mark does not name the computer. Its record in a room goes at once in the
+room you are in, and in any other room at your next visit there, together with
+any record of this same computer filed under another identity that played on it
+(before Contacts → Restore identity, for instance). A record of another computer
+where the same identity plays is left to that computer's own switch. A record
+not refreshed for 30 days stops counting by itself (it is cleared later, as
+above). Off, the computer still reads the lists, to find its own way in and the
+others in a room you have open, and still keeps and hands on its copies; other
+players' games just no longer count a copy that came from it alone as the whole
+room. Your own game still does: it keeps a note on this computer of the rooms it
+has loaded (which room, on which node; never sent to anyone), so a room your
+computer holds still opens for you with nobody else online, listed or not.
 
 What it does not promise: a holder's copy may be old, and nothing yet proves a
 copy is complete or unaltered. Copies merge, so an old one is brought up to
