@@ -156,8 +156,11 @@ const filled = new WeakSet<Y.Doc>();
  *  Undefined: the plain line decides, as before there were deeds, and also while
  *  the doc is empty yet. */
 export function deedOwnerIn(doc: Y.Doc, roomId: string): string | null | undefined {
+  const lines = doc.getMap(DEED_MAP);
+  if (doc.getMap('roomInfo').has('owner')) filled.add(doc);
+  else if (!filled.has(doc) && lines.size === 0) return undefined;
   const deed = deedIn(doc, roomId);
-  if (doc.getMap('roomInfo').has('owner') || (deed && doc.getMap(DEED_MAP).has(deed.head))) filled.add(doc);
+  if (deed && lines.has(deed.head)) filled.add(doc);
   if (!filled.has(doc)) return undefined;
   if (deed) return deed.owner;
   return isMadeRoomId(roomId) ? null : undefined;
