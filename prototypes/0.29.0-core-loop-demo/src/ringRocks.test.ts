@@ -103,18 +103,27 @@ describe("the day's rocks", () => {
     expect(iron / silica).toBeLessThan(2.3);
   });
 
-  it("have copper ore from Christmas 2026 on: the scarcest, but more than a module's pipes take, and most of it in one rock", () => {
+  it("have copper ore from Christmas 2026 on: the scarcest, but no day for ten years has less than a module's pipes take", () => {
     expect(ringDay(Date.UTC(2026, 11, 25))).toBe(LAST_BEFORE_COPPER + 1);
     for (let day = LAST_BEFORE_COPPER - 30; day <= LAST_BEFORE_COPPER; day++) expect(yieldOf(day, 'copper')).toBe(0);
+    const pipes = 2 * moduleBill().copper;
+    const days = 3653;
     let copper = 0;
+    for (let day = LAST_BEFORE_COPPER + 1; day <= LAST_BEFORE_COPPER + days; day++) {
+      const units = yieldOf(day, 'copper');
+      expect(units).toBeGreaterThanOrEqual(pipes);
+      expect(units).toBeLessThan(yieldOf(day, 'silica'));
+      copper += units;
+    }
+    expect(copper / days).toBeGreaterThan(1.2 * pipes);
+    expect(copper / days).toBeLessThan(1.6 * pipes);
+  });
+
+  it("have most of a day's copper in one rock", () => {
     for (let day = LAST_BEFORE_COPPER + 1; day <= LAST_BEFORE_COPPER + 100; day++) {
-      expect(yieldOf(day, 'copper')).toBeLessThan(yieldOf(day, 'silica'));
-      copper += yieldOf(day, 'copper');
       const rocks = seamsOfDay(day).filter((s) => s.ore === 'copper').map((s) => s.id.split(':')[0]);
       expect([...new Set(rocks)].map((rock) => rocks.filter((r) => r === rock).length).sort()).toEqual([1, 1, 3]);
     }
-    expect(copper / 100).toBeGreaterThan(1.2 * 2 * moduleBill().copper);
-    expect(copper / 100).toBeLessThan(1.6 * 2 * moduleBill().copper);
   });
 });
 
