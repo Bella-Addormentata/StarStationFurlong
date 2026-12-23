@@ -45,11 +45,14 @@ export interface PlanetRecord {
   radiusKm: number;
   /** Gravitational parameter GM, km³/s² — sets every orbit's period. */
   mu: number;
+  /** 🌙 What its moon is called, if it has one that ships land on
+   *  (digSites.ts). */
+  moon?: string;
 }
 
 export const PLANETS: readonly PlanetRecord[] = [
   // Earth-sized terra world: a 400 km orbit takes ~92 orbital minutes.
-  { id: 'planet-sovereign', name: 'SOVEREIGN II', color: 0x2a5a8f, emissive: 0x0c2038, atmosphere: 0x7fb8ff, radiusKm: 6371, mu: 398600.4418 },
+  { id: 'planet-sovereign', name: 'SOVEREIGN II', color: 0x2a5a8f, emissive: 0x0c2038, atmosphere: 0x7fb8ff, radiusKm: 6371, mu: 398600.4418, moon: 'Half Crown' },
   // Smaller, dense lava world.
   { id: 'planet-aris', name: 'ARIS PRIME', color: 0x8a3a1c, emissive: 0x3a0e04, atmosphere: 0xff9a66, radiusKm: 4800, mu: 250000 },
 ];
@@ -1529,13 +1532,17 @@ export function isStationRoom(
  *  from any orbit. */
 export const ADRIFT_PREFIX = 'adrift:';
 
-/** 🪨 The Silent Ring (digSites.ts), as the planet part of an adrift id
- *  spells it: `adrift:belt-ring/<planetId>:0`, the Ring as reached from that
- *  planet. An adrift place on purpose, not an id of a new kind: a game from
- *  before the Ring reads one as open orbit around the default planet (it
- *  knows no planet by that name), so it still lands a ship sent there, and
- *  can still fly it on. */
-const RING_PART = 'belt-ring/';
+/** ⛏️ Somewhere a ship goes to dig ore (digSites.ts): 🪨 the Silent Ring, or
+ *  🌙 the moon of a planet that has one. */
+export type DigSite = 'ring' | 'moon';
+
+/** Each of them as the planet part of an adrift id spells it:
+ *  `adrift:belt-ring/<planetId>:0` is the Ring as reached from that planet, and
+ *  `adrift:moon/<planetId>:0` that planet's moon. Adrift places on purpose, not
+ *  ids of a new kind: a game from before one reads it as open orbit around the
+ *  default planet (it knows no planet by that name), so it still lands a ship
+ *  sent there, and can still fly it on. */
+const SITE_PARTS: Record<DigSite, string> = { ring: 'belt-ring/', moon: 'moon/' };
 
 /** An open-orbit place: a planet's slot, on the station's own orbit there
  *  when it flew one. */
@@ -1543,14 +1550,21 @@ export interface AdriftPlace {
   planetId: string;
   orbitSlot: number;
   orbit?: StationOrbit;
-  /** 🪨 The Silent Ring, not an orbit: `planetId` is the planet the ship came
+  /** ⛏️ Somewhere to dig, not an orbit: `planetId` is the planet the ship came
    *  from and flies back to, and the slot says nothing. */
-  ring?: true;
+  site?: DigSite;
 }
 
-/** 🪨 The Silent Ring as a ship from this planet reaches it, as a location id. */
-export function ringAt(planetId: string): string {
-  return `${ADRIFT_PREFIX}${RING_PART}${planetById(planetId).id}:0`;
+/** The planet that a site named with this one is reached from: a moon is only
+ *  where there is one. */
+function sitePlanet(site: DigSite, planetId: string): string {
+  const planet = planetById(planetId);
+  return site === 'moon' && !planet.moon ? DEFAULT_PLANET_ID : planet.id;
+}
+
+/** ⛏️ A site as a ship from this planet reaches it, as a location id. */
+export function siteAt(site: DigSite, planetId: string): string {
+  return `${ADRIFT_PREFIX}${SITE_PARTS[site]}${sitePlanet(site, planetId)}:0`;
 }
 
 export function adriftAt(planetId: string, orbitSlot: number, orbit?: StationOrbit | null): string {
@@ -1576,9 +1590,9 @@ export function adriftPlace(id: string): AdriftPlace | null {
   const planetId = rest.slice(0, cut);
   const orbitSlot = Number(rest.slice(cut + 1));
   if (cut <= 0 || !Number.isInteger(orbitSlot) || orbitSlot < 0 || orbitSlot >= MAX_ORBIT_SLOTS) return null;
-  // 🪨 The Silent Ring, whatever slot or orbit an id names there.
-  if (planetId.startsWith(RING_PART)) {
-    return { planetId: planetById(planetId.slice(RING_PART.length)).id, orbitSlot: 0, ring: true };
+  // ⛏️ The Silent Ring or a moon, whatever slot or orbit an id names there.
+  for (const [site, part] of Object.entries(SITE_PARTS) as Array<[DigSite, string]>) {
+    if (planetId.startsWith(part)) return { planetId: sitePlanet(site, planetId.slice(part.length)), orbitSlot: 0, site };
   }
   // The planet as every other reader names it (an unknown one reads as the
   // default planet, as in listStations), so destinations around it match.

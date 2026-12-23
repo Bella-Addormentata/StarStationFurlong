@@ -53,7 +53,7 @@ import { isShipReady } from './devices';
 import { readPhysicalDoors } from './doorsDoc';
 import { shipDocBound } from './shipDoc';
 import type { FlightRecord } from './shipDoc';
-import { isRing, ringLegPoint, ringPlanet, ringPoint } from './digSites';
+import { digSite, siteLegPoint, sitePoint } from './digSites';
 // 🕹️ Ships flown by hand (issue 203): this one's pose, and others' coasted on.
 import type { FreePose } from './freeFlight';
 import { remoteFreeShips, resolvedFreePose, stationFlyingFree } from './freeFlightPilot';
@@ -67,9 +67,9 @@ import { flightCapable, followsFlightRecord, groundedBy } from './stationDirecto
 import { MAX_ENTRIES, atlasComponents, atlasLayout, readAtlas } from './stationAtlas';
 import {
   adriftAt, adriftPlace, altitudeChangesSince, orbitChangeBase, currentRoomId, currentStation, dockedStationFor, latestMoveOf, listStations, planetById,
-  planetForRoom, ringAt, roomAdriftPlace, stationInTransit,
+  planetForRoom, roomAdriftPlace, siteAt, stationInTransit,
 } from './stations';
-import type { StationMove, StationRecord } from './stations';
+import type { DigSite, StationMove, StationRecord } from './stations';
 
 /** The main scene's sky objects also live on this layer, so pass 1 can draw
  *  them alone (tagged on first use). */
@@ -152,7 +152,7 @@ type Source =
 export type FarSource = Source;
 
 /** 🥽 See Source.viewerFrom. */
-export type ViewerFrom = 'transfer' | 'free' | 'adrift' | 'ring' | 'station';
+export type ViewerFrom = 'transfer' | 'free' | 'adrift' | DigSite | 'station';
 
 /** The far frame is the station's (its welcome room's): the iso scene is
  *  drawn in the current room's, which atlasLayout anchors at zero yaw, so a
@@ -165,8 +165,8 @@ function stationYaw(welcomeRoomId: string | undefined, roomId: string | undefine
 
 /** Where a flight record's location is: a station, or open orbit (174's
  *  adrift:<planet>:<slot>, where a ship waits once its station has left), or
- *  🪨 the Silent Ring (`ring`: no orbit round the planet it names). */
-type Place = Pick<StationRecord, 'id' | 'planetId' | 'orbitSlot' | 'orbit'> & { ring?: true };
+ *  ⛏️ somewhere to dig (`site`: no orbit round the planet it names). */
+type Place = Pick<StationRecord, 'id' | 'planetId' | 'orbitSlot' | 'orbit'> & { site?: DigSite };
 
 /** A flight's end as it was when the ship left (`leftAt`): a station that
  *  has moved to another planet since then is still at its old slot for the
@@ -228,42 +228,42 @@ function castOffPlace(
     ? { ...place, orbit: then.orbit } : place;
 }
 
-/** 🪨 A flight to or from the Silent Ring: the planet it leaves or returns to,
- *  and where the ship is at a time (digSites.ringLegPoint). */
-interface RingLeg {
+/** ⛏️ A flight to or from the Silent Ring or a moon: the planet it leaves or
+ *  returns to, and where the ship is at a time (digSites.siteLegPoint). */
+interface SiteLeg {
   planetId: string;
   at: (ms: number) => OrbitPoint;
 }
 
-/** The ring leg of the ship the viewer is aboard, as first drawn: fixed from
- *  then on, and named by the room and not the ends, like a transfer's course
+/** That leg of the ship the viewer is aboard, as first drawn: fixed from then
+ *  on, and named by the room and not the ends, like a transfer's course
  *  (flightPlan). */
-let ringCourse: { flight: string; leg: RingLeg } | null = null;
+let siteCourse: { flight: string; leg: SiteLeg } | null = null;
 
-/** `rec`'s flight as a ring leg, or null when neither end is the Ring. Its
- *  other end is a station's orbit: where the ship left it, or where the
- *  station will be when the ship is due (`place` finds it; the planet's
- *  lowest slot stands in for one this install can't place yet). */
-function ringLegOf(
+/** `rec`'s flight as such a leg, or null when neither end is a site. Its other
+ *  end is a station's orbit: where the ship left it, or where the station will
+ *  be when the ship is due (`place` finds it; the planet's lowest slot stands
+ *  in for one this install can't place yet). */
+function siteLegOf(
   rec: Pick<FlightRecord, 'locationId' | 'destinationId' | 'originAt' | 'destinationAt'>,
   roomId: string,
   departedAt: number,
   etaAt: number,
   place: (id: string, keptAt: string | undefined) => Place | undefined,
-): RingLeg | null {
-  const homeward = isRing(rec.locationId);
-  const from = ringPlanet(homeward ? rec.locationId : rec.destinationId);
-  if (from === null) return null;
+): SiteLeg | null {
+  const homeward = digSite(rec.locationId) !== null;
+  const { site, planetId: from } = adriftPlace((homeward ? rec.locationId : rec.destinationId) ?? '') ?? {};
+  if (!site || !from) return null;
   const flight = JSON.stringify([roomId, departedAt, etaAt]);
-  if (ringCourse?.flight === flight) return ringCourse.leg;
+  if (siteCourse?.flight === flight) return siteCourse.leg;
   const placed = homeward ? place(rec.destinationId ?? '', rec.destinationAt) : place(rec.locationId, rec.originAt);
   const end = placed ?? { planetId: from, orbitSlot: 0 };
   const orbit = stationPointAt(end, homeward ? etaAt : departedAt);
-  const leg: RingLeg = {
+  const leg: SiteLeg = {
     planetId: planetById(end.planetId).id,
-    at: (ms) => ringLegPoint(orbit, (ms - departedAt) / (etaAt - departedAt), homeward),
+    at: (ms) => siteLegPoint(site, orbit, (ms - departedAt) / (etaAt - departedAt), homeward),
   };
-  if (placed) ringCourse = { flight, leg };
+  if (placed) siteCourse = { flight, leg };
   return leg;
 }
 
@@ -390,7 +390,7 @@ export function readFarSource(now = Date.now()): FarSource {
 /** Test seam: forget every flight already drawn. */
 export function forgetFlightsForTest(): void {
   frozenPlans.clear();
-  ringCourse = null;
+  siteCourse = null;
 }
 
 function readSource(now: number): Source {
@@ -406,9 +406,9 @@ function readSource(now: number): Source {
   // while the room may fly, and a flight under way whatever fitting comes off
   // mid-trip).
   let aboard: TransferPlan | null = null;
-  // 🪨 Aboard a ship on its way to the Silent Ring, or home from it: no
-  // transfer between two orbits, but a course of its own (digSites.ts).
-  let ringLeg: RingLeg | null = null;
+  // ⛏️ Aboard a ship on its way to the Silent Ring or a moon, or home from it:
+  // no transfer between two orbits, but a course of its own (digSites.ts).
+  let siteLeg: SiteLeg | null = null;
   // Aboard a ship in open orbit (waiting where its destination station left,
   // or resting there): see the planet from that orbit, not from the ship's
   // own one-room station.
@@ -427,7 +427,7 @@ function readSource(now: number): Source {
     if (rec.status === 'in-flight' && rec.destinationId && rec.departedAt !== undefined && rec.etaAt !== undefined) {
       const leftAt = rec.castOffAt ?? rec.departedAt;
       const to = rec.destinationId;
-      ringLeg = ringLegOf(rec, roomId, rec.departedAt, rec.etaAt, (id, keptAt) =>
+      siteLeg = siteLegOf(rec, roomId, rec.departedAt, rec.etaAt, (id, keptAt) =>
         castOffPlace(id, keptAt, all, leftAt, now) ?? placeOf(id, all, leftAt, now));
       // 🚚 The timetable's legs fly the route's own copy of each stop, which
       // a stop's station may have left for another planet: those are its
@@ -436,7 +436,7 @@ function readSource(now: number): Source {
       // Named by the room, not the ends: readFlightRecord reads both end ids
       // through this install's aliases each time (a learned station listed,
       // then dropped), and the same flight must keep the course it was drawn on.
-      aboard = ringLeg ? null : flightPlan(['own', roomId], rec.departedAt, rec.etaAt, routeLegEnds(places), () => [
+      aboard = siteLeg ? null : flightPlan(['own', roomId], rec.departedAt, rec.etaAt, routeLegEnds(places), () => [
         castOffPlace(rec.locationId, rec.originAt, all, leftAt, now) ?? placeOf(rec.locationId, all, leftAt, now),
         castOffPlace(to, rec.destinationAt, all, leftAt, now) ?? placeOf(to, all, leftAt, now),
       ]);
@@ -448,7 +448,7 @@ function readSource(now: number): Source {
     // A docked record's location can still name open orbit after a dock by
     // hand from there: its live dock, or where it rests, says where it is
     // (the room resolver, below).
-    if (!aboard && !ringLeg && !free && rec.status !== 'docked' && adriftPlace(rec.locationId)) adrift = placeOf(rec.locationId, all) ?? null;
+    if (!aboard && !siteLeg && !free && rec.status !== 'docked' && adriftPlace(rec.locationId)) adrift = placeOf(rec.locationId, all) ?? null;
     // 🚚 A timetable stay with no live dock carrying the ship along with a
     // station: it waits on the route's copy of the stop, where its leg in
     // ended and its next leg leaves from, untrimmed as they are, whether or
@@ -488,15 +488,15 @@ function readSource(now: number): Source {
   // Anywhere else the room resolver puts this room in open orbit (main.ts's,
   // through shipArrival.shipPlaceId): a ship resting there after letting go of
   // its dock, say. Its own one-room stand-in is no place to see it from.
-  if (!aboard && !ringLeg && !adrift && !free) {
+  if (!aboard && !siteLeg && !adrift && !free) {
     const open = roomAdriftPlace(roomId);
-    if (open) adrift = { id: open.ring ? ringAt(open.planetId) : adriftAt(open.planetId, open.orbitSlot, open.orbit), ...open };
+    if (open) adrift = { id: open.site ? siteAt(open.site, open.planetId) : adriftAt(open.planetId, open.orbitSlot, open.orbit), ...open };
   }
 
   // Not in a known station (offline, or before the first join): stand in
   // for the planet's slot-0 station, so it is not drawn as a neighbour on
   // top of the viewer.
-  const me = aboard || ringLeg || adrift || free
+  const me = aboard || siteLeg || adrift || free
     ? null
     : currentStation() ??
       all.find((s) => planetById(s.planetId).id === planetForRoom(roomId, atlas).id && s.orbitSlot === 0 && !reallyMoving(s, now)) ??
@@ -526,8 +526,8 @@ function readSource(now: number): Source {
 
   const planetId = aboard
     ? aboard.from.planet.id
-    : ringLeg
-      ? ringLeg.planetId
+    : siteLeg
+      ? siteLeg.planetId
     : free
       ? planetById(free.planetId).id
     : adrift
@@ -540,8 +540,8 @@ function readSource(now: number): Source {
   if (aboard) {
     const plan = aboard;
     viewer = (ms) => transferPointAt(plan, ms);
-  } else if (ringLeg) {
-    viewer = ringLeg.at;
+  } else if (siteLeg) {
+    viewer = siteLeg.at;
   } else if (free) {
     // The pose is read again each frame: the stick moves it between gathers.
     let last: OrbitPoint = { radiusKm: free.radiusKm, angle: free.angle };
@@ -550,8 +550,9 @@ function readSource(now: number): Source {
       if (p) last = { radiusKm: p.radiusKm, angle: p.angle };
       return last;
     };
-  } else if (adrift?.ring) {
-    viewer = ringPoint;
+  } else if (adrift?.site) {
+    const { site } = adrift;
+    viewer = () => sitePoint(site);
   } else if (adrift) {
     const place = adrift;
     viewer = (ms) => stationPointAt(place, ms);
@@ -649,7 +650,7 @@ function readSource(now: number): Source {
       s.plan.from.radiusKm.toFixed(3), s.plan.from.phase0, s.plan.to.radiusKm.toFixed(3), s.plan.to.phase0,
     ] : [s.id, s.name, 'free']),
   ]);
-  const viewerFrom: ViewerFrom = aboard || ringLeg ? 'transfer' : free ? 'free' : adrift?.ring ? 'ring' : adrift ? 'adrift' : 'station';
+  const viewerFrom: ViewerFrom = aboard || siteLeg ? 'transfer' : free ? 'free' : adrift ? adrift.site ?? 'adrift' : 'station';
   return { mode: 'planet', planetId, viewer, viewerRingRadiusKm, stations, ships, own, ownRoot, viewerFrom, key, yaw };
 }
 

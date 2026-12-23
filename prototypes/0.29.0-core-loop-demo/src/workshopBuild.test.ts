@@ -60,8 +60,13 @@ describe("the workshop's machine", () => {
       expect((out.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(1);
       anim.update(0.9);
       expect((out.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0);
+      expect(out.scale.z).toBe(1);
       anim.update(1);
       expect(moved(group, rest)).toEqual([]);
+      // Nothing shows of it in the slot, nor behind the machine.
+      const { min, max } = new THREE.Box3().setFromObject(out, true);
+      expect(min.z).toBeGreaterThan(0.085);
+      expect(max.z).toBeLessThan(0.28);
       return out;
     });
     expect(new Set(shapes).size).toBe(RECIPES.length);

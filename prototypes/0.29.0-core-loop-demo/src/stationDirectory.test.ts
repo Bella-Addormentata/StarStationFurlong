@@ -31,10 +31,11 @@ import {
 } from './stationDirectory';
 import { planTransfer } from './orbits';
 import { isFlightRecord } from './shipDoc';
-import { ringAt, type StationMove } from './stations';
+import { siteAt, type StationMove } from './stations';
 
 /** 🪨 The Silent Ring, always offered last (digSites.test.ts). */
-const RING = ringAt('planet-sovereign');
+/** Where a ship at a station around SOVEREIGN II can go and dig. */
+const ROCKS = [siteAt('moon', 'planet-sovereign'), siteAt('ring', 'planet-sovereign')];
 
 afterEach(() => { setStationDirectory(null); setStationRoomCheck(null); });
 
@@ -55,9 +56,14 @@ describe('the static table', () => {
     expect(isKnownStation('high-orbit')).toBe(true);
   });
 
+  it('offers the moon and the Silent Ring from SOVEREIGN II, and the Ring alone from a planet with no moon', () => {
+    setStationDirectory({ stations: () => [station('a', 'planet-aris')] });
+    expect(destinationsFrom('a').map((s) => s.id)).toEqual([siteAt('ring', 'planet-aris')]);
+  });
+
   it('offers every other station around the same planet', () => {
-    expect(destinationsFrom('furlong-station').map((s) => s.id)).toEqual(['high-orbit', 'l4-anchorage', RING]);
-    expect(destinationsFrom('high-orbit').map((s) => s.id)).toEqual(['furlong-station', 'l4-anchorage', RING]);
+    expect(destinationsFrom('furlong-station').map((s) => s.id)).toEqual(['high-orbit', 'l4-anchorage', ...ROCKS]);
+    expect(destinationsFrom('high-orbit').map((s) => s.id)).toEqual(['furlong-station', 'l4-anchorage', ...ROCKS]);
   });
 });
 
@@ -66,8 +72,8 @@ describe('a swapped-in directory', () => {
     setStationDirectory({
       stations: () => [station('a', 'p1'), station('b', 'p1'), station('c', 'p2')],
     });
-    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['b', RING]);
-    expect(destinationsFrom('c').map((s) => s.id)).toEqual([RING]);
+    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['b', ...ROCKS]);
+    expect(destinationsFrom('c').map((s) => s.id)).toEqual(ROCKS);
   });
 
   it('never offers the station the ship belongs to right now', () => {
@@ -76,7 +82,7 @@ describe('a swapped-in directory', () => {
       here: () => 'ship',
     });
     expect(stationHere()).toBe('ship');
-    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['b', RING]);
+    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['b', ...ROCKS]);
   });
 
   it("never offers the ship's own one-module station", () => {
@@ -85,7 +91,7 @@ describe('a swapped-in directory', () => {
       here: () => 'a',
       own: () => 'ship',
     });
-    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['b', RING]);
+    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['b', ...ROCKS]);
   });
 
   it('never offers a station any live dock leads into, the second one too', () => {
@@ -96,7 +102,7 @@ describe('a swapped-in directory', () => {
       here: () => 'a',
       docked: () => ['a', 'b'],
     });
-    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['c', RING]);
+    expect(destinationsFrom('a').map((s) => s.id)).toEqual(['c', ...ROCKS]);
     const dir = directoryFromStationRecords(() => [], () => undefined, () => 'a', () => null, undefined, undefined, () => ['a', 'b']);
     expect(dir.docked?.()).toEqual(['a', 'b']);
   });
@@ -152,7 +158,7 @@ describe('the station record as destinations', () => {
 
   it('works as the live directory', () => {
     setStationDirectory(directoryFromStationRecords(() => records, (rid) => seeds[rid], () => 'furlong-station'));
-    expect(destinationsFrom('furlong-station').map((s) => s.id)).toEqual(['station:mod-2', 'far', 'odd', RING]);
+    expect(destinationsFrom('furlong-station').map((s) => s.id)).toEqual(['station:mod-2', 'far', 'odd', ...ROCKS]);
     expect(findStation('station:mod-2').berth?.address).toBe('seed-mod');
   });
 });

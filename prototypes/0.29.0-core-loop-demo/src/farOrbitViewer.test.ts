@@ -25,9 +25,9 @@ import { installRouteFlight, resolveShipFlight, startShipRoute, writeShipRoute }
 import type { RouteStop } from './shipRoute';
 import { flightCapable, followsFlightRecord, setStationDirectory } from './stationDirectory';
 import type { StationDestination } from './stationDirectory';
-import { RING_RADIUS_KM, RING_TRAVEL_MS, ringPoint } from './digSites';
+import { SITES, sitePoint } from './digSites';
 import {
-  DEFAULT_PLANET_ID, adriftAt, registerStation, removeStation, ringAt, setRoomStationResolver, setStationRoomSource,
+  DEFAULT_PLANET_ID, adriftAt, registerStation, removeStation, setRoomStationResolver, setStationRoomSource, siteAt,
 } from './stations';
 
 // devices.ts (the far view reads isShipReady) hangs debug handles on window
@@ -64,6 +64,8 @@ const MIDWAY = (DEPARTED_AT + ETA_AT) / 2;
 
 /** DEPART's record for alpha → beta, as devices.departureFlight writes it
  *  (minus the cast-off places unless given: a build from before them). */
+const RING = siteAt('ring', P);
+const { travelMs, radiusKm: ringKm } = SITES.ring;
 const flight = (extra: Partial<FlightRecord> = {}): FlightRecord => ({
   status: 'in-flight', locationId: 'alpha', destinationId: 'beta',
   departedAt: DEPARTED_AT, etaAt: ETA_AT, castOffAt: NOW, ...extra,
@@ -138,38 +140,37 @@ describe('the far view aboard a ship', () => {
   });
 
   it('🪨 sees the planet fall away on the way to the Silent Ring, and grow on the way home', () => {
-    const ring = ringAt(P);
-    const eta = NOW + RING_TRAVEL_MS;
+    const eta = NOW + travelMs;
     const out: FlightRecord = {
-      status: 'in-flight', locationId: 'alpha', destinationId: ring, departedAt: NOW, etaAt: eta, castOffAt: NOW,
-      originAt: adriftAt(P, ALPHA.orbitSlot), destinationAt: ring,
+      status: 'in-flight', locationId: 'alpha', destinationId: RING, departedAt: NOW, etaAt: eta, castOffAt: NOW,
+      originAt: adriftAt(P, ALPHA.orbitSlot), destinationAt: RING,
     };
     expect(writeFlightRecord(out)).toBe(true);
     expect(viewerFrom(NOW)).toBe('transfer');
     expect(viewerAt(NOW, NOW)).toEqual(stationPointAt(ALPHA, NOW));
-    const radii = [0, 0.25, 0.5, 0.75, 1].map((p) => viewerAt(NOW, NOW + p * RING_TRAVEL_MS).radiusKm);
+    const radii = [0, 0.25, 0.5, 0.75, 1].map((p) => viewerAt(NOW, NOW + p * travelMs).radiusKm);
     expect([...radii].sort((a, b) => a - b)).toEqual(radii);
     // There: no orbit of its own to draw, and the same place from one second
     // to the next (an orbit would have carried it on).
-    expect(writeFlightRecord({ ...out, status: 'redocking', locationId: ring })).toBe(true);
+    expect(writeFlightRecord({ ...out, status: 'redocking', locationId: RING })).toBe(true);
     expect(viewerFrom(eta)).toBe('ring');
-    expect(writeFlightRecord({ status: 'docked', locationId: ring })).toBe(true);
+    expect(writeFlightRecord({ status: 'docked', locationId: RING })).toBe(true);
     // At rest the room resolver says so (main.ts's, by the ship's place).
     setRoomStationResolver(() => readFlightRecord().locationId);
     expect(viewerFrom(eta)).toBe('ring');
-    expect(viewerAt(eta, eta)).toEqual(ringPoint());
-    expect(viewerAt(eta, eta + 600_000)).toEqual(ringPoint());
+    expect(viewerAt(eta, eta)).toEqual(sitePoint('ring'));
+    expect(viewerAt(eta, eta + 600_000)).toEqual(sitePoint('ring'));
     const there = gatherForTest(eta);
     expect(there.mode === 'planet' && there.viewerRingRadiusKm).toBeUndefined();
     expect(there.mode === 'planet' && there.planetId).toBe(P);
     // Home: it ends on beta's orbit, where beta is by then.
     const home: FlightRecord = {
-      status: 'in-flight', locationId: ring, destinationId: 'beta', departedAt: eta, etaAt: eta + RING_TRAVEL_MS, castOffAt: eta,
-      originAt: ring, destinationAt: adriftAt(P, BETA.orbitSlot),
+      status: 'in-flight', locationId: RING, destinationId: 'beta', departedAt: eta, etaAt: eta + travelMs, castOffAt: eta,
+      originAt: RING, destinationAt: adriftAt(P, BETA.orbitSlot),
     };
     expect(writeFlightRecord(home)).toBe(true);
     expect(viewerFrom(eta)).toBe('transfer');
-    expect(viewerAt(eta, eta).radiusKm).toBeCloseTo(RING_RADIUS_KM, 6);
+    expect(viewerAt(eta, eta).radiusKm).toBeCloseTo(ringKm, 6);
     expect(viewerAt(eta, home.etaAt!)).toEqual(stationPointAt(BETA, home.etaAt!));
   });
 
@@ -187,10 +188,10 @@ describe('the far view aboard a ship', () => {
   });
 
   it.each([['out to', 'alpha'], ['home from', 'beta']])("🪨 keeps the course %s the Silent Ring when a trim moves %s's orbit", (way, id) => {
-    const eta = NOW + RING_TRAVEL_MS;
-    const ends = way === 'out to' ? { locationId: id, destinationId: ringAt(P) } : { locationId: ringAt(P), destinationId: id };
+    const eta = NOW + travelMs;
+    const ends = way === 'out to' ? { locationId: id, destinationId: RING } : { locationId: RING, destinationId: id };
     expect(writeFlightRecord({ status: 'in-flight', ...ends, departedAt: NOW, etaAt: eta, castOffAt: NOW })).toBe(true);
-    const course = (now: number) => [0, 0.3, 0.6, 1].map((p) => viewerAt(now, NOW + p * RING_TRAVEL_MS));
+    const course = (now: number) => [0, 0.3, 0.6, 1].map((p) => viewerAt(now, NOW + p * travelMs));
     const drawn = course(NOW);
     setStationTrimResolver((s, slot) => (s.id === id ? { radiusKm: slot.radiusKm * 1.02, phase0: slot.phase0 } : null));
     expect(course(NOW + 1_000)).toEqual(drawn);
@@ -200,8 +201,8 @@ describe('the far view aboard a ship', () => {
   });
 
   it('🪨 places the Ring course by a station heard of after the ship left', () => {
-    const eta = NOW + RING_TRAVEL_MS;
-    expect(writeFlightRecord({ status: 'in-flight', locationId: 'gamma', destinationId: ringAt(P), departedAt: NOW, etaAt: eta })).toBe(true);
+    const eta = NOW + travelMs;
+    expect(writeFlightRecord({ status: 'in-flight', locationId: 'gamma', destinationId: RING, departedAt: NOW, etaAt: eta })).toBe(true);
     const GAMMA = { id: 'gamma', planetId: P, orbitSlot: 5 };
     expect(viewerAt(NOW, NOW)).toEqual(stationPointAt({ planetId: P, orbitSlot: 0 }, NOW));
     registerStation({ ...GAMMA, name: 'GAMMA', welcomeRoomId: 'room-gamma' });

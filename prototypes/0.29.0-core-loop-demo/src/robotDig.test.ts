@@ -6,26 +6,30 @@ import { describe, expect, it } from 'vitest';
 import { ORES, asOreCount, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { ROCK_DAY_MS, seamsOfDay } from './oreRocks';
-import { HOPPER_LIMIT, MAX_DIGGERS, UNIT_MS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks } from './robotDig';
+import { HOPPER_LIMIT, MAX_DIGGERS, UNIT_MS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, mergeBooks, siteOf } from './robotDig';
 import type { DigBook, DigCrew, DigWorld, ShipStay } from './robotDig';
 
 const DAY = 20_820;
 /** Noon, so that a while passes before new rocks come. */
 const NOW = DAY * ROCK_DAY_MS + ROCK_DAY_MS / 2;
 const MIN = 60_000;
-const seams = seamsOfDay(DAY);
+const seams = seamsOfDay(DAY, 'ring');
 const oreIn = (day: number, ore?: OreKind): number =>
-  seamsOfDay(day).filter((s) => !ore || s.ore === ore).reduce((n, s) => n + s.units, 0);
+  seamsOfDay(day, 'ring').filter((s) => !ore || s.ore === ore).reduce((n, s) => n + s.units, 0);
 
 /** Nothing cut by hand, nothing taken out. */
 const alone: DigWorld = { taken: noOre, byHand: () => new Map() };
 const crewOf = (...docks: string[]): DigCrew => new Map(docks.map((d) => [d, undefined]));
 /** Those that dig iron. */
 const ironOf = (...docks: string[]): DigCrew => new Map(docks.map((d) => [d, 'iron']));
-/** At the rocks unless told otherwise; 'unsure' for a game that can't tell. */
-const write = (
-  book: DigBook | null, now: number, crew: DigCrew, stay: NonNullable<ShipStay> | null | 'unsure' = {}, world = alone,
-): DigBook => bookAt(book, now, { crew, stay: stay === 'unsure' ? undefined : stay, world, name: () => 'ship1' });
+/** Where a test has the ship: at the Silent Ring, unless it says the moon. */
+type Where = Partial<NonNullable<ShipStay>> | null;
+const stayOf = (where: Where): ShipStay => where && { site: 'ring', ...where };
+const write = (book: DigBook | null, now: number, crew: DigCrew, where: Where = {}, world = alone): DigBook =>
+  bookAt(book, now, { crew, stay: stayOf(where), world, name: () => 'ship1' });
+const isOld = (book: DigBook | null, crew: DigCrew, where: Where, now: number): boolean => bookIsOld(book, crew, stayOf(where), now);
+/** For a game that can't tell whether the ship is there still. */
+const UNSURE: Where = { unsure: true };
 /** So much iron has come out of the hoppers by now. */
 const taken = (by: Record<string, number>): DigWorld => ({ ...alone, taken: (dock) => oreOf({ iron: by[dock] ?? 0 }) });
 /** The book as it is written when a hopper is emptied. */
@@ -140,7 +144,7 @@ describe('a robot among the rocks', () => {
   it('finds what the players cut gone, on each of the days since the book', () => {
     // They leave a unit of silica on the first day, two on the next, and so on.
     const byHand = (day: number) => {
-      const [first, ...others] = seamsOfDay(day).filter((s) => s.ore === 'silica');
+      const [first, ...others] = seamsOfDay(day, 'ring').filter((s) => s.ore === 'silica');
       return new Map([[first.id, first.units - (day - DAY + 1)], ...others.map((s): [string, number] => [s.id, s.units])]);
     };
     const book = write(null, NOW, new Map([['a', 'silica'], ['b', 'silica']]));
@@ -203,21 +207,21 @@ describe('the book', () => {
   it('is old when a robot joins, leaves or changes its ore, the ship comes or goes, or new rocks are up', () => {
     const crew = crewOf('a', 'b');
     const book = write(null, NOW, crew);
-    expect(bookIsOld(null, new Map(), {}, NOW)).toBe(false);
-    expect(bookIsOld(null, crew, null, NOW)).toBe(true);
-    expect(bookIsOld(book, crew, {}, NOW + 60 * MIN)).toBe(false);
-    expect(bookIsOld(book, crewOf('a'), {}, NOW)).toBe(true);
-    expect(bookIsOld(book, crewOf('a', 'c'), {}, NOW)).toBe(true);
-    expect(bookIsOld(book, new Map([['a', undefined], ['b', 'iron']]), {}, NOW)).toBe(true);
-    expect(bookIsOld(book, crew, null, NOW)).toBe(true);
-    expect(bookIsOld(book, crew, { until: NOW }, NOW)).toBe(true);
-    expect(bookIsOld(book, crew, {}, NOW + 13 * 60 * MIN)).toBe(true);
+    expect(isOld(null, new Map(), {}, NOW)).toBe(false);
+    expect(isOld(null, crew, null, NOW)).toBe(true);
+    expect(isOld(book, crew, {}, NOW + 60 * MIN)).toBe(false);
+    expect(isOld(book, crewOf('a'), {}, NOW)).toBe(true);
+    expect(isOld(book, crewOf('a', 'c'), {}, NOW)).toBe(true);
+    expect(isOld(book, new Map([['a', undefined], ['b', 'iron']]), {}, NOW)).toBe(true);
+    expect(isOld(book, crew, null, NOW)).toBe(true);
+    expect(isOld(book, crew, { until: NOW }, NOW)).toBe(true);
+    expect(isOld(book, crew, {}, NOW + 13 * 60 * MIN)).toBe(true);
     // Not told whether the ship is there, and with nobody digging: let it be.
-    expect(bookIsOld(book, crew, undefined, NOW)).toBe(false);
+    expect(isOld(book, crew, UNSURE, NOW)).toBe(false);
     const idle = write(book, NOW, new Map());
-    expect(bookIsOld(idle, new Map(), null, NOW + 13 * 60 * MIN)).toBe(false);
+    expect(isOld(idle, new Map(), null, NOW + 13 * 60 * MIN)).toBe(false);
     // Nor is a new day of note to a ship that is somewhere else.
-    expect(bookIsOld(write(book, NOW, crew, null), crew, null, NOW + 13 * 60 * MIN)).toBe(false);
+    expect(isOld(write(book, NOW, crew, null), crew, null, NOW + 13 * 60 * MIN)).toBe(false);
   });
 });
 
@@ -270,14 +274,80 @@ describe('the ship', () => {
 
   it('is where the book says for a game that cannot tell', () => {
     const book = write(null, NOW, crewOf('a'));
-    const on = write(book, NOW + 5 * MIN, crewOf('a', 'b'), 'unsure');
+    const on = write(book, NOW + 5 * MIN, crewOf('a', 'b'), UNSURE);
     expect([on.left, got(on, 'a')]).toEqual([null, 5]);
     const home = write(book, NOW, crewOf('a'), null);
-    expect(write(home, NOW + 5 * MIN, crewOf('a', 'b'), 'unsure').left).toBe(NOW);
+    expect(write(home, NOW + 5 * MIN, crewOf('a', 'b'), UNSURE).left).toBe(NOW);
     // With no robot at work, nobody wrote down that it came back.
-    expect(write(null, NOW, crewOf('a'), 'unsure').left).toBeNull();
-    const again = write(write(home, NOW + 10 * MIN, crewOf(), null), NOW + 60 * MIN, crewOf('a'), 'unsure');
+    expect(write(null, NOW, crewOf('a'), UNSURE).left).toBeNull();
+    const again = write(write(home, NOW + 10 * MIN, crewOf(), null), NOW + 60 * MIN, crewOf('a'), UNSURE);
     expect([again.left, got(again, 'a'), got(digOn(again, NOW + 65 * MIN, alone).book, 'a')]).toEqual([null, 0, 5]);
+  });
+});
+
+describe('a ship on the moon', () => {
+  const MOON: Where = { site: 'moon' };
+  const seamsThere = seamsOfDay(DAY, 'moon');
+
+  it('has its robots at the rocks there, by the same clock', () => {
+    const book = write(null, NOW, crewOf('a'), MOON);
+    expect([siteOf(book), siteOf(write(null, NOW, crewOf('a'))), siteOf(write(null, NOW, crewOf('a'), null))]).toEqual(['moon', 'ring', null]);
+    const { robots, left } = digOn(book, NOW + 7.5 * MIN, alone).book;
+    expect([left, robots.a.got, robots.a.part]).toEqual([null, oreOf({ anorthite: 7 }), MIN / 2]);
+    expect(seamsThere.map((s) => s.id)).toContain(robots.a.at);
+    const all = digOn(write(null, NOW, crewOf(...'abcdefgh'), MOON), NOW + 120 * MIN, alone);
+    expect(total(all.dug)).toBe(seamsThere.reduce((n, s) => n + s.units, 0));
+    // Other rocks come at midnight, as at the Ring.
+    expect(all.next).toBe((DAY + 1) * ROCK_DAY_MS);
+    expect(total(digOn(all.book, all.next + 10.5 * MIN, alone).dug)).toBeGreaterThanOrEqual(80);
+  });
+
+  it('has nothing for one that is after an ore of the Ring, till it is there', () => {
+    const book = write(null, NOW, ironOf('a'), MOON);
+    expect(doingOf(digOn(book, NOW + 20 * MIN, alone).book, 'a', NOW + 20 * MIN)).toBe('bare');
+    const lands = NOW + 30 * MIN;
+    const there = write(book, NOW + 25 * MIN, ironOf('a'), { from: lands });
+    expect([siteOf(there), doingOf(there, 'a', NOW + 25 * MIN), got(digOn(there, lands + 5 * MIN, alone).book, 'a')]).toEqual(['ring', 'coming', 5]);
+  });
+
+  it('may have come straight from the Ring, for all that was written down', () => {
+    const book = write(null, NOW, crewOf('a'));
+    expect([isOld(book, crewOf('a'), MOON, NOW), isOld(write(null, NOW, crewOf('a'), MOON), crewOf('a'), MOON, NOW)]).toEqual([true, false]);
+    const { a } = write(book, NOW + 30 * MIN, crewOf('a'), { site: 'moon', from: NOW + 10 * MIN }).robots;
+    expect([oreTotal(a.got), a.got.anorthite]).toEqual([30, 20]);
+    // It took of the rocks at both, which are up till midnight.
+    expect(total(a.n)).toBe(30);
+    expect(Object.keys(a.n).some((id) => seams.some((s) => s.id === id))).toBe(true);
+  });
+
+  it('finds gone there what the players cut there', () => {
+    const [last, ...others] = seamsThere;
+    const world: DigWorld = { ...alone, byHand: (_, site) => new Map(site === 'moon' ? [[last.id, last.units - 3], ...others.map((s): [string, number] => [s.id, s.units])] : []) };
+    const held = [MOON, {}].map((where) => got(digOn(write(null, NOW, crewOf('a'), where, world), NOW + 20 * MIN, world).book, 'a'));
+    expect(held).toEqual([3, 20]);
+  });
+
+  it('has left the rocks for a game from before the moon, which has nothing to write then', () => {
+    const book = digOn(write(null, NOW, crewOf('a'), MOON), NOW + 5 * MIN, alone).book;
+    const record = JSON.parse(JSON.stringify(digBookRecord(book)));
+    expect(asDigBook(record)).toEqual(book);
+    const { site: _, ...known } = record;
+    const old = asDigBook(known)!;
+    expect(old).toEqual({ ...known, left: book.at });
+    expect([doingOf(old, 'a', NOW + 9 * MIN), isOld(old, crewOf('a'), null, NOW + 9 * MIN)]).toEqual(['away', false]);
+    // At the Ring the record is the book.
+    const ring = write(null, NOW, crewOf('a'));
+    expect(digBookRecord(ring)).toBe(ring);
+    expect(asDigBook({ ...ring, site: 'mars' })).toEqual(ring);
+  });
+
+  it('is there by the later of two books, with what was dug at the Ring by the other', () => {
+    const ring = write(null, NOW, crewOf('a', 'b'));
+    const moon = write(ring, NOW + 30 * MIN, crewOf('a'), { site: 'moon', from: NOW + 20 * MIN });
+    const both = mergeBooks([ring, moon], alone)!;
+    expect([siteOf(both), both.robots.a, both.robots.b.works, got(both, 'b')]).toEqual(['moon', moon.robots.a, false, 30]);
+    const back = mergeBooks([moon, write(moon, NOW + 60 * MIN, crewOf('a'))], alone)!;
+    expect([siteOf(back), back.site, got(back, 'a')]).toEqual(['ring', undefined, HOPPER_LIMIT]);
   });
 });
 

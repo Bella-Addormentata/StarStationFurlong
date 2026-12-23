@@ -11,7 +11,7 @@ import { rocksOfDay } from './oreRocks';
 
 const DAY = 20_810;
 const NOW = DAY * 86_400_000 + 1000;
-const rocks = rocksOfDay(DAY);
+const rocks = rocksOfDay(DAY, 'ring');
 const [seam, other] = rocks[0].seams;
 
 let doc: Y.Doc;
@@ -65,7 +65,7 @@ describe('what is dug', () => {
 
   it('starts over each day, and is cleared away by the day', () => {
     digUnit(DAY, seam.id, NOW);
-    expect(readDug(DAY + 1, rocksOfDay(DAY + 1)).size).toBe(0);
+    expect(readDug(DAY + 1, rocksOfDay(DAY + 1, 'ring')).size).toBe(0);
     for (const day of [DAY + 1, DAY + 2]) digUnit(day, '0:0', NOW);
     doc.getMap('oreDig').set('soon', 1);
     clearDug(DAY + 1);

@@ -51,7 +51,7 @@
 
 ## ⛏️ Feature 2: Minable Resources
 
-> **Built so far ([#511](https://github.com/Bella-Addormentata/StarStationFurlong/pull/511)):** one place to dig, the Silent Ring, with iron ore and silica, and copper ore from the 25th of December 2026 on. It differs from the plan below. The day's rocks are worked out from the UTC date and never stored, only what was taken of them is; new rocks every day take the place of regeneration; and ore is cut by a drone, from a console aboard the ship.
+> **Built so far ([#511](https://github.com/Bella-Addormentata/StarStationFurlong/pull/511)):** two places to dig. The Silent Ring has iron ore and silica, and copper ore from the 25th of December 2026 on; SOVEREIGN II's moon, Half Crown, has anorthite. A workshop makes of them all that a module is built of. It differs from the plan below. The day's rocks are worked out from the UTC date and never stored, only what was taken of them is; new rocks every day take the place of regeneration; and ore is cut by a drone, from a console aboard the ship.
 
 ### Asteroid Field Design
 

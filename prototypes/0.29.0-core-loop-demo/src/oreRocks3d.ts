@@ -1,5 +1,5 @@
 /**
- * 🪨 The Silent Ring's rocks, drawn (oreRocks.ts says what they are).
+ * 🪨 The rocks with ore in them, drawn (oreRocks.ts says what they are).
  *
  * One rock is three things in one group: its body, faceted and stained where a
  * seam runs through it; the seams, a glowing strip each; and the crystals that
@@ -11,6 +11,7 @@
  */
 
 import * as THREE from 'three';
+import { sunlit, sunlitMaterial, withOwnGlow } from './moonLight';
 import { ORES, noOre, oreInfo } from './ore';
 import type { OreKind } from './ore';
 import { CRYSTALS, STRETCH_POINTS, courseAt, crystalsOf, dot, surfaceAt, tumbleAt } from './oreRocks';
@@ -45,6 +46,8 @@ const LOOKS: Record<OreKind, OreLook> = {
   silica: { rock: new THREE.Color(0x6f7c8c), cold: new THREE.Color(0x8fd4f0), glow: 0.38, roughness: 0.18, metalness: 0.05 },
   // Mossy, with green cubes.
   copper: { rock: new THREE.Color(0x5c7564), cold: new THREE.Color(0x1f9a64), glow: 0.34, roughness: 0.3, metalness: 0.3 },
+  // Pale as chalk, with violet tablets.
+  anorthite: { rock: new THREE.Color(0xaea9a0), cold: new THREE.Color(0x8f6be0), glow: 0.36, roughness: 0.22, metalness: 0.05 },
 };
 const CHARRED = new THREE.Color(0x120d0b);
 /** A crystal's colour as it heats: its own, then orange, yellow and white. */
@@ -111,6 +114,10 @@ function buildBody(rock: OreRock): THREE.Mesh {
     corners.set(key, made);
     return made;
   };
+  // One that lies still has the sun on the same side of it all day.
+  const still = rock.turnS === Infinity;
+  const turn = new THREE.Quaternion().setFromAxisAngle(vec(rock.axis), rock.phase);
+  const facing = new THREE.Triangle();
   for (let i = 0; i < pos.count; i += 3) {
     // One shade a facet: the mean of its corners, and a little of its own.
     const shade = new THREE.Color(0, 0, 0);
@@ -120,6 +127,7 @@ function buildBody(rock: OreRock): THREE.Mesh {
       shade.add(tint);
     }
     shade.multiplyScalar((0.9 + 0.2 * speck(i, rock.index, 3)) / 3);
+    if (still) sunlit(shade, facing.setFromAttributeAndIndices(pos, i, i + 1, i + 2).getNormal(new THREE.Vector3()).applyQuaternion(turn));
     for (let k = i; k < i + 3; k++) shade.toArray(color, k * 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
@@ -128,7 +136,7 @@ function buildBody(rock: OreRock): THREE.Mesh {
   geometry.computeBoundingSphere();
   const mesh = new THREE.Mesh(
     geometry,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.05, flatShading: true, fog: false }),
+    still ? sunlitMaterial() : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.05, flatShading: true, fog: false }),
   );
   mesh.name = 'oreRockBody';
   return mesh;
@@ -187,10 +195,11 @@ function buildStrip(rock: OreRock, seam: OreSeam): { mesh: THREE.Mesh; paint(gon
 const STONES = 3;
 
 /** How a crystal's stones are shaped: chunks of iron ore, cubes of copper ore,
- *  spikes of silica. */
+ *  tablets of anorthite on their edges, spikes of silica. */
 function stoneGeometry(ore: OreKind): THREE.BufferGeometry {
   if (ore === 'iron') return new THREE.DodecahedronGeometry(0.5, 0);
   if (ore === 'copper') return new THREE.BoxGeometry(0.78, 0.78, 0.78);
+  if (ore === 'anorthite') return new THREE.CylinderGeometry(0.58, 0.58, 0.34, 6).rotateX(Math.PI / 2);
   const spike = new THREE.CylinderGeometry(0.3, 0.42, 0.8, 6, 1);
   const tip = new THREE.ConeGeometry(0.3, 0.45, 6, 1);
   tip.translate(0, 0.62, 0);
@@ -227,17 +236,9 @@ const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
 /** A lit stone whose own glow takes its colour too, so it can run white hot. */
 function stoneMaterial(ore: OreKind): THREE.MeshStandardMaterial {
   const { glow, roughness, metalness } = LOOKS[ore];
-  const material = new THREE.MeshStandardMaterial({
+  return withOwnGlow(new THREE.MeshStandardMaterial({
     color: 0xffffff, emissive: 0xffffff, emissiveIntensity: glow, roughness, metalness, flatShading: true, fog: false,
-  });
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n\ttotalEmissiveRadiance *= vColor;\n#endif',
-    );
-  };
-  material.customProgramCacheKey = () => 'ore-stone';
-  return material;
+  }));
 }
 
 /** `heat` from 0 (cold) to 1 (cut through). */
@@ -262,9 +263,8 @@ export interface RockModel {
   readonly group: THREE.Group;
   /** The body alone, for a ray (the cutter's aim). */
   readonly body: THREE.Mesh;
-  /** Stand it where it is at `now`, `spread` times as far from the ship as
-   *  oreRocks.ts has it: farther for a large ship, and on the way there. */
-  pose(now: number, spread: number): void;
+  /** Stand it at a place, turned as it is at `now`. */
+  pose(now: number, at: V3): void;
   /** Leave out the first `gone` units of a seam. */
   setGone(seam: number, gone: number): void;
   /** Glow: how hot each crystal of a unit is (0 to 1), or null for cold. */
@@ -347,8 +347,8 @@ export function buildRock(rock: OreRock): RockModel {
     rock,
     group,
     body,
-    pose(now, spread) {
-      group.position.set(rock.at.x * spread, rock.at.y * spread, rock.at.z * spread);
+    pose(now, at) {
+      group.position.set(at.x, at.y, at.z);
       group.quaternion.setFromAxisAngle(axis, tumbleAt(rock, now));
     },
     setGone,

@@ -3395,8 +3395,7 @@ async function joinRoomAtEpoch(
   // room-station resolver (set below) places a free-flying ship by its
   // flight record.
   bindShipDoc(sync.doc);
-  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today, and its
-  // robots.
+  // ⛏️ …and what its crew has dug of the day's rocks, and its robots.
   bindOreDoc(sync.doc);
   bindRobotDigDoc(sync.doc);
   clearShipArrivalNote(); // the last ship's arrival is not this room's
@@ -15509,7 +15508,7 @@ function animate() {
     world.update(deltaTime, inputManager);
   }
 
-  // 🪨 The Silent Ring's rocks, while this ship is there or close to it.
+  // 🪨 The rocks with ore in them, while this ship is among them or close.
   tickDigField(scene, shipFlightHere);
 
   // (M4/M-dep: the solar map's tick moved into the map-table DeviceUI —

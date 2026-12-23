@@ -1,5 +1,5 @@
 /**
- * 🎒 The ore pack: what one player carries home from the Silent Ring.
+ * 🎒 The ore pack: what one player carries home from the rocks (digSites.ts).
  *
  * It is the player's own and goes wherever they go, so it is kept with this
  * browser (localStorage) and never in a room: another player can no more empty

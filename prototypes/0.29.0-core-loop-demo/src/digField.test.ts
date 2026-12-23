@@ -1,26 +1,29 @@
-// digField.ts tests: the rocks stand around a ship at the Ring and nowhere
-// else, with what is dug and who is digging.
+// digField.ts tests: the rocks stand around a ship at the Ring, on the ground
+// under one on the moon, and nowhere else, with what is dug and who is digging.
 
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { ON_TTL_MS, bindOreDoc } from './oreDoc';
-import { ringAhead, digField, tickDigField } from './digField';
+import { digField, siteAhead, tickDigField } from './digField';
+import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { rockDay } from './oreRocks';
 import { bindRobotDigDoc, robotsDigging, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
-import { APPROACH_MS, RING_TRAVEL_MS } from './digSites';
+import { APPROACH_MS, SITES } from './digSites';
 import type { FlightRecord } from './shipDoc';
-import { ringAt } from './stations';
+import { siteAt } from './stations';
 
 vi.mock('./exteriorView', () => ({ frameDigField: () => {} }));
 vi.mock('./identity', () => ({ getPlayerId: () => 'me' }));
 
-const RING = ringAt('planet-sovereign');
-/** Noon of a day at the Ring. */
+const [RING, MOON] = (['ring', 'moon'] as const).map((site) => siteAt(site, 'planet-sovereign'));
+const { travelMs } = SITES.ring;
+/** Noon of some day. */
 const NOON = 20810 * 86_400_000 + 43_200_000;
 const HOME: FlightRecord = { status: 'docked', locationId: 'furlong-station' };
 const THERE: FlightRecord = { status: 'docked', locationId: RING };
+const LANDED: FlightRecord = { status: 'docked', locationId: MOON };
 
 let scene: THREE.Scene;
 let planet: THREE.Object3D;
@@ -40,7 +43,7 @@ beforeEach(() => {
   planet.name = 'ambientPlanet';
   scene.add(planet);
   doc = new Y.Doc();
-  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(doc);
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc, bindFloorPlan]) bind(doc);
 });
 afterEach(() => frames(HOME));
 
@@ -55,13 +58,13 @@ describe('the rocks around a ship', () => {
   it('are there at the Ring, a rock a frame, and nowhere else', () => {
     frames(HOME);
     expect(digField()).toBeNull();
-    expect(ringAhead()).toBe(false);
+    expect(siteAhead()).toBeNull();
     frames(THERE, 3);
     expect(digField()!.models).toHaveLength(3);
     expect(digField()!.settled).toBe(false);
     frames(THERE, 3);
-    expect(digField()).toMatchObject({ settled: true, day: rockDay(now) });
-    expect(ringAhead()).toBe(true);
+    expect(digField()).toMatchObject({ settled: true, day: rockDay(now), site: 'ring' });
+    expect(siteAhead()).toBe('ring');
     expect(planet.scale.x).toBeLessThan(0.01);
     frames(HOME);
     expect(digField()).toBeNull();
@@ -70,10 +73,10 @@ describe('the rocks around a ship', () => {
   });
 
   it('close in as it arrives, and draw off as it leaves', () => {
-    const out: FlightRecord = { status: 'in-flight', locationId: 'furlong-station', destinationId: RING, departedAt: now, etaAt: now + RING_TRAVEL_MS };
+    const out: FlightRecord = { status: 'in-flight', locationId: 'furlong-station', destinationId: RING, departedAt: now, etaAt: now + travelMs };
     frames(out);
     expect(digField()).toBeNull();
-    expect(ringAhead()).toBe(true);
+    expect(siteAhead()).toBe('ring');
     now = out.etaAt! - APPROACH_MS / 2;
     frames(out, 10, 0);
     expect(digField()!.settled).toBe(false);
@@ -84,9 +87,9 @@ describe('the rocks around a ship', () => {
     const there = nearest();
     expect(coming).toBeGreaterThan(2 * there);
 
-    const home: FlightRecord = { ...out, locationId: RING, destinationId: 'furlong-station', departedAt: now, etaAt: now + RING_TRAVEL_MS };
+    const home: FlightRecord = { ...out, locationId: RING, destinationId: 'furlong-station', departedAt: now, etaAt: now + travelMs };
     frames(home, 10, APPROACH_MS / 2);
-    expect(ringAhead()).toBe(false);
+    expect(siteAhead()).toBeNull();
     expect(digField()!.settled).toBe(false);
     expect(nearest()).toBeGreaterThan(2 * there);
     frames(home, 10, APPROACH_MS);
@@ -106,6 +109,79 @@ describe('the rocks around a ship', () => {
     frames(THERE, 10, 9000);
     expect(digField()!.settled).toBe(true);
     now = NOON;
+  });
+
+  it('stand on the ground on the moon, with the ship on its legs over it and the planet in the sky', () => {
+    const named = (name: string) => scene.getObjectByName(name);
+    frames(LANDED);
+    expect(siteAhead()).toBe('moon');
+    expect(digField()).toMatchObject({ site: 'moon', settled: true });
+    scene.updateMatrixWorld(true);
+    const sight = new THREE.Raycaster();
+    /** How high the ground is at a place. */
+    const groundAt = (x: number, z: number): number => {
+      sight.set(new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0));
+      return sight.intersectObject(named('moonDust')!)[0].point.y;
+    };
+    // The feet are on the ground, a good way under the floor.
+    const feet = new THREE.Box3().setFromObject(named('landingLegs')!);
+    expect(feet.min.y).toBeLessThan(-3);
+    expect(feet.min.y).toBeCloseTo(groundAt(0, 0), 1);
+    // Every rock is sunk in it all the way round, but not up to its middle.
+    for (const { rock, group, body } of digField()!.models) {
+      const { min } = new THREE.Box3().setFromObject(body);
+      for (let turn = 0; turn < 2 * Math.PI; turn += Math.PI / 4) {
+        const y = groundAt(group.position.x + rock.radius * Math.cos(turn), group.position.z + rock.radius * Math.sin(turn));
+        expect(y).toBeGreaterThan(min.y);
+        expect(y).toBeLessThan(group.position.y + 1.5);
+      }
+    }
+    expect(named('planetInSky')!.position.length()).toBeGreaterThan(200);
+    frames(HOME);
+    expect([digField(), scene.children]).toEqual([null, [planet]]);
+  });
+
+  it('are on a small moon far below as the ship comes down, which grows until it stands on it', () => {
+    const { travelMs: ms } = SITES.moon;
+    const out: FlightRecord = { status: 'in-flight', locationId: 'furlong-station', destinationId: MOON, departedAt: now, etaAt: now + ms };
+    const seen = [0.9, 0.5, 0.2, 0].map((left) => {
+      now = out.etaAt! - left * APPROACH_MS;
+      frames(out, 10, 0);
+      scene.updateMatrixWorld(true);
+      const ball = new THREE.Box3().setFromObject(scene.getObjectByName('moonGround')!);
+      return { wide: ball.max.x - ball.min.x, top: ball.max.y, legs: scene.getObjectByName('landingLegs')!.visible, settled: digField()!.settled };
+    });
+    expect(seen.map((s) => s.wide)).toEqual(seen.map((s) => s.wide).sort((a, b) => a - b));
+    expect(seen[0].wide).toBeLessThan(100);
+    expect(seen[3].wide).toBeGreaterThan(2900);
+    expect(seen.map((s) => s.top)).toEqual(seen.map((s) => s.top).sort((a, b) => a - b));
+    expect(seen.map((s) => [s.legs, s.settled])).toEqual([[false, false], [false, false], [true, false], [true, true]]);
+  });
+
+  it('come up out of the ground of the moon after midnight UTC, and the ground stays', () => {
+    frames(LANDED);
+    const ground = scene.getObjectByName('moonGround');
+    const { day } = digField()!;
+    const there = digField()!.models.map((m) => m.group.position.y);
+    now = (day + 1) * 86_400_000;
+    frames(LANDED, 10, 0);
+    expect(digField()).toMatchObject({ day: day + 1, settled: false });
+    expect(Math.max(...digField()!.models.map((m) => m.group.position.y))).toBeLessThan(Math.min(...there) - 5);
+    frames(LANDED, 10, 9000);
+    expect(digField()!.settled).toBe(true);
+    expect(scene.getObjectByName('moonGround')).toBe(ground);
+    now = NOON;
+  });
+
+  it('have other ground under them once the hull has grown', () => {
+    frames(LANDED);
+    const ground = scene.getObjectByName('moonGround');
+    frames(LANDED);
+    expect(scene.getObjectByName('moonGround')).toBe(ground);
+    writeRoomDims(2, 4);
+    frames(LANDED);
+    expect(scene.getObjectByName('moonGround')).not.toBe(ground);
+    expect(ground!.parent).toBeNull();
   });
 
   it('show what anyone aboard dug, as it is dug', () => {
@@ -150,7 +226,7 @@ describe('the rocks around a ship', () => {
       doc.getMap('furniture').set(id, { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
       writeRobotConfig(id, { routine: 'dig' });
     }
-    tendRobotDig({}, now);
+    tendRobotDig({ site: 'ring' }, now);
     frames(THERE, 1);
     const seams = [...robotsDigging(now).values()];
     const rockOf = (seam: string) => models[Number(seam.split(':')[0])].group;

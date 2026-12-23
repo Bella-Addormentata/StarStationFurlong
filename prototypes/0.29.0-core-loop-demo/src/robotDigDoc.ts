@@ -37,9 +37,12 @@ import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
 import { ROCK_DAY_MS, nextRocksAt, rockDay, seamsOfDay } from './oreRocks';
-import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf } from './robotDig';
+import {
+  MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf, siteOf,
+} from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotsWorkingOn } from './robotDoc';
+import type { DigSite } from './stations';
 
 /** With more books than this they are written down as one, so that there never are
  *  many to read. */
@@ -125,7 +128,7 @@ function readRecords(map: Y.Map<unknown>, now: number): Records {
   const books = booksIn(map).map(({ key, book }) => ({ key, book: inTime(key, book, now) }));
   const world: DigWorld = {
     taken: takenIn(map),
-    byHand: (day) => readDug(day, [{ seams: seamsOfDay(day) }]),
+    byHand: (day, site) => readDug(day, [{ seams: seamsOfDay(day, site) }]),
   };
   // The earliest first, and those of one moment in the same order everywhere.
   books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1));
@@ -200,13 +203,17 @@ export interface DiggerView {
   ore: OreCount;
   /** What the players' packs know that hopper by. */
   hopper: string;
+  /** Among whose rocks the ship is, or on its way there. */
+  site?: DigSite;
 }
 
 /** The robot of a charging dock, or null for one that never dug. */
 export function diggerAt(dock: string, now = Date.now()): DiggerView | null {
   const book = digNow(now)?.book;
   const robot = book && robotOf(book, dock);
-  return robot ? { robot, doing: doingOf(book, dock, now), ore: inHopper(robot), hopper: hopperOf(book, dock) } : null;
+  return robot
+    ? { robot, doing: doingOf(book, dock, now), ore: inHopper(robot), hopper: hopperOf(book, dock), site: siteOf(book) ?? undefined }
+    : null;
 }
 
 /** What the players' packs know a hopper by. */
@@ -297,7 +304,7 @@ function write(map: Y.Map<unknown>, mine: string, value: DigBook | OreCount, ins
 
 /** Write the book in place of all those that it was read from. */
 function putBook(map: Y.Map<unknown>, book: DigBook, read: readonly string[]): void {
-  write(map, `book:${map.doc!.clientID}`, book, read);
+  write(map, `book:${map.doc!.clientID}`, digBookRecord(book), read);
 }
 
 /** DEV menu: an hour goes by for the robots that dig, or what is left of the

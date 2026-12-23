@@ -1,5 +1,5 @@
 /**
- * 🧭 What is left of the Ring's rocks, and where a cutter's drone goes next
+ * 🧭 What is left of a day's rocks, and where a cutter's drone goes next
  * (cutterSession.ts flies it).
  *
  * Pure: no DOM, no Three, no docs. Pinned by seamsLeft.test.ts.

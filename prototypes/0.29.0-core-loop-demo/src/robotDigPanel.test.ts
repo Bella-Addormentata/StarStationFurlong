@@ -21,12 +21,13 @@ describe("a mining robot's console", () => {
       'Hopper: 23 of 50, full in about 27 min.',
       '◆ 14 iron ore', 'TAKE 14', '◆ 9 silica', 'TAKE 9',
       '🎒 Your pack holds 12 of 50.',
-      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE',
+      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE',
     ].join('\n'));
     expect(show()).toContain('width:46%');
     expect(buttons()).toEqual([
       'data-take-ore="iron" TAKE 14', 'data-take-ore="silica" TAKE 9',
       'data-dig-ore="" ANY ORE', 'data-dig-ore="iron" IRON ORE', 'data-dig-ore="silica" SILICA', 'data-dig-ore="copper" COPPER ORE',
+      'data-dig-ore="anorthite" ANORTHITE',
     ]);
   });
 
@@ -39,10 +40,14 @@ describe("a mining robot's console", () => {
 
   it.each([
     ['full', {}, 'Its hopper is full'],
-    ['bare', {}, 'Every rock is dug out for today. New rocks drift in at midnight UTC.'],
-    ['bare', { ore: 'silica' }, 'There is no more silica to dig today. New rocks drift in at midnight UTC.'],
-    ['coming', {}, 'as the ship reaches the Silent Ring'],
-    ['away', {}, 'Set course there at the helm'],
+    ['bare', { site: 'ring' }, 'Every rock is dug out for today. There are new ones at midnight UTC.'],
+    ['bare', { site: 'ring', ore: 'silica' }, 'There is no more silica to dig today. There are new ones at midnight UTC.'],
+    ['bare', { site: 'moon', ore: 'anorthite' }, 'There is no more anorthite to dig today. There are new ones at midnight UTC.'],
+    ['bare', { site: 'moon', ore: 'silica' }, 'There is no silica on Half Crown. It is dug at the Silent Ring.'],
+    ['bare', { site: 'ring', ore: 'anorthite' }, 'There is no anorthite at the Silent Ring. It is dug on Half Crown.'],
+    ['coming', { site: 'moon' }, 'as soon as the ship is there'],
+    ['away', {}, 'It digs at the Silent Ring and on Half Crown. Set course at the helm'],
+    ['away', { ore: 'anorthite' }, 'It digs on Half Crown. Set course at the helm'],
     ['idle', {}, '16 robots dig from this ship already'],
     ['digging', { parked: true }, 'This robot is parked'],
   ] as const)('says why it does not dig: %s %o', (doing, over, why) => {
@@ -58,6 +63,7 @@ describe("a mining robot's console", () => {
     expect(text).not.toContain('Your pack');
     expect(buttons({ owner: false })).toEqual([
       'data-dig-ore="" off ANY ORE', 'data-dig-ore="iron" off IRON ORE', 'data-dig-ore="silica" off SILICA', 'data-dig-ore="copper" off COPPER ORE',
+      'data-dig-ore="anorthite" off ANORTHITE',
     ]);
   });
 
@@ -81,6 +87,8 @@ describe('a mining robot aboard', () => {
     expect(minerLine('digging', 'full')).toBe('My hopper is full. Come and take the ore!');
     expect(minerLine('full', 'digging')).toBe('Thanks! Back to the rocks.');
     expect(minerLine('digging', 'bare')).toContain('midnight UTC');
+    expect(minerLine('coming', 'bare', 'iron', 'moon')).toBe('No iron ore for me here. It is dug at the Silent Ring.');
+    expect(minerLine('digging', 'bare', 'anorthite', 'moon')).toContain('midnight UTC');
     for (const doing of ['away', 'coming', 'idle'] as const) expect(minerLine('digging', doing)).toBeNull();
   });
 });

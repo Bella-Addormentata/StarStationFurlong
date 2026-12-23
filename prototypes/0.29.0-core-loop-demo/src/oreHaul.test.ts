@@ -14,7 +14,7 @@ import { readPack } from './orePack';
 import { CRYSTALS, rocksOfDay } from './oreRocks';
 
 const DAY = 20_820;
-const rocks = rocksOfDay(DAY);
+const rocks = rocksOfDay(DAY, 'ring');
 const seam = rocks[0].seams.find((s) => s.ore === 'iron')!;
 const store = new Map<string, string>();
 let full = false;
