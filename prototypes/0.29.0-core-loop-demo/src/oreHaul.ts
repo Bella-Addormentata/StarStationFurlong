@@ -10,11 +10,11 @@ import { eachOre } from './ore';
 import type { OreKind } from './ore';
 import { takeLoose } from './oreDig';
 import type { Cut } from './oreDig';
-import { digUnit, digVisit } from './oreDoc';
+import { clearDug, digUnit, digVisit } from './oreDoc';
 import { packRoom, stowFrom, stowOre, withPack } from './orePack';
 import type { OreSeam } from './ringRocks';
 import type { ShipStay } from './robotDig';
-import { diggerAt, tendRobotDig, tookFrom } from './robotDigDoc';
+import { diggerAt, digsSince, tendRobotDig, tookFrom } from './robotDigDoc';
 
 /** What came of it: the unit, by its number in the seam, and whether it was a
  *  clean cut; or nothing at all, as the pack would not take it ('refused': it
@@ -29,6 +29,9 @@ export function bringIn(cut: Cut, seam: Pick<OreSeam, 'id' | 'ore'>, day: number
     if (digVisit() !== visit || !here()) return 'left';
     if (!stowOre(seam.ore)) return 'refused';
     digUnit(day, seam.id);
+    // What was cut before yesterday is done with, unless the robots' digging is
+    // yet to be worked out around it. A copy of the room from before can't tell.
+    if (roomStateHere()) clearDug(Math.min(day - 1, digsSince()));
     return { unit: cut.gone, clean: takeLoose(cut) };
   });
 }

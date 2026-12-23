@@ -9,12 +9,14 @@ const me = vi.hoisted(() => ({ id: 'ann' }));
 vi.mock('./identity', () => ({ getPlayerId: () => me.id }));
 
 import { setRoomStateArrivedCheck } from './croupier';
-import { noOre, oreTotal } from './ore';
+import { ORES, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { bindOreDoc, digUnit, readDug } from './oreDoc';
-import { emptyHopper } from './oreHaul';
+import { newCut } from './oreDig';
+import { bindOreDoc, cuttingAt, digUnit, readDug } from './oreDoc';
+import { bringIn, emptyHopper } from './oreHaul';
 import { readPack, stowOre } from './orePack';
-import { RING_DAY_MS, seamsOfDay } from './ringRocks';
+import { CRYSTALS, RING_DAY_MS, ringDay, seamsOfDay } from './ringRocks';
+import type { SeamOre } from './ringRocks';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
 import type { DigBook, ShipStay } from './robotDig';
 import {
@@ -298,6 +300,39 @@ describe('the ship', () => {
     expect([held('a'), held('b')]).toEqual([HOPPER_LIMIT, HOPPER_LIMIT]);
   });
 
+  it('is dug from as before when somebody is back days later, and at the cutter before all else', async () => {
+    const docks = Array.from({ length: MAX_DIGGERS }, (_, i) => `s${i}`);
+    for (const id of docks) dock(ship, id, { ore: 'silica' });
+    tendRobotDig(HERE);
+    for (const s of seamsOfDay(DAY)) if (s.ore === 'silica') for (let i = 0; i < s.units; i++) digUnit(DAY, s.id);
+    at(NOON + 3 * RING_DAY_MS);
+    // Three more days' silica is not enough to fill them all.
+    const all = () => docks.reduce((sum, id) => sum + held(id), 0);
+    const found = all();
+    expect(found).toBeLessThan(MAX_DIGGERS * HOPPER_LIMIT - 100);
+    const cut = async (days: number): Promise<void> => {
+      const loose = Object.assign(newCut(0), { spent: CRYSTALS });
+      loose.heat.fill(1, 0, CRYSTALS);
+      const iron = seamsOfDay(DAY + days).find((s) => s.ore === 'iron')!;
+      expect(await bringIn(loose, iron, DAY + days, () => true)).toMatchObject({ unit: 0 });
+    };
+    const kept = () => [...ship.getMap('oreDig').keys()].map((key) => Number(key.slice(1, key.indexOf(':'))) - DAY);
+    cuttingAt(DAY + 3, '0:0');
+    expect(all()).toBe(found);
+    await cut(3);
+    expect([all(), kept()]).toEqual([found, [0, 3]]);
+    // Once they are written down as of today, that day is done with.
+    tendRobotDig(HERE);
+    await cut(3);
+    expect([all(), kept()]).toEqual([found, [3]]);
+    // And so is any with none of them at work.
+    for (const id of docks) writeRobotConfig(id, { routine: 'idle' });
+    tendRobotDig(HERE);
+    at(NOON + 6 * RING_DAY_MS);
+    await cut(6);
+    expect(kept()).toEqual([6]);
+  });
+
   it('is left alone by a game that cannot tell where it is', () => {
     dock(ship, 'a');
     tendRobotDig(HERE);
@@ -318,6 +353,70 @@ function draws(seed: number): () => number {
     return (s >>> 8) / 0x1_00_0000;
   };
 }
+
+describe('days on end', () => {
+  it.each(Array.from({ length: 12 }, (_, i) => i + 1))('leave the robots with what they have dug by then, whatever is done aboard and by whom (%i)', async (seed) => {
+    const draw = draws(seed);
+    const pick = <T>(list: readonly T[]): T => list[Math.floor(draw() * list.length)];
+    const docks = Array.from({ length: MAX_DIGGERS }, (_, i) => `d${i}`);
+    // After one ore alone, it takes them days to fill their hoppers.
+    const ore = pick(['iron', 'silica'] as const);
+    for (const id of docks) if (draw() < 0.8) dock(ship, id, { ore });
+    tendRobotDig(HERE);
+    const games = ['ann', 'ben'].map((who, i) => ({ who, doc: i === 0 ? ship : clone(ship) }));
+    let stay: ShipStay = HERE;
+    let now = DAY * RING_DAY_MS;
+    /** Units cut by hand, by day and seam. */
+    const cut = new Map<string, number>();
+    /** All that each robot ever dug, and what it took of today's rocks. */
+    const dug = () => docks.map((id) => diggerAt(id)?.robot).map((r) => r && [r.got, ringDay(digNow()!.book.at) === ringDay(now) ? r.n : {}]);
+    for (let step = 0; step < 25; step++) {
+      const how = draw();
+      at(now += how < 0.5 ? draw() * 15 * MIN : how < 0.7 ? draw() * 12 * 60 * MIN : draw() * 4 * RING_DAY_MS);
+      const { who, doc } = pick(games);
+      sit(who, doc);
+      const before = dug();
+      const day = ringDay(now);
+      const seams = seamsOfDay(day);
+      const isLeft = ({ id, units }: SeamOre): boolean => units > (readDug(day, [{ seams }], robotsDug(day)).get(id) ?? 0);
+      const [id, what] = [pick(docks), draw()];
+      if (what < 0.5) {
+        const wanted = seams.filter((s) => s.ore === ore || draw() < 0.2);
+        for (let i = Math.floor(draw() * 40); i >= 0 && stay; i--) {
+          const seam = pick(wanted);
+          if (!isLeft(seam)) continue;
+          const loose = Object.assign(newCut(0), { spent: CRYSTALS });
+          loose.heat.fill(1, 0, CRYSTALS);
+          await bringIn(loose, seam, day, () => true);
+          useUp();
+          cut.set(`${day} ${seam.id}`, (cut.get(`${day} ${seam.id}`) ?? 0) + 1);
+        }
+      } else if (what < 0.65) dock(doc, id, { parked: draw() < 0.2, ...(draw() < 0.8 && { ore }) });
+      else if (what < 0.9) {
+        for (const each of docks) {
+          await emptyHopper(each, draw() < 0.8 ? ore : 'iron', () => true, () => stay);
+          useUp();
+        }
+      } else stay = stay ? null : HERE;
+      if (what >= 0.5 || draw() < 0.3) tendRobotDig(stay);
+      for (let i = 0; i < 2; i++) meet(games[0].doc, games[1].doc);
+      for (const game of games) {
+        sit(game.who, game.doc);
+        const after = dug();
+        expect(after).toEqual(after.map((r, i) => r && (before[i] ?? [noOre(), {}])));
+      }
+      for (const { id: seam, units } of seams) expect((robotsDug(day)[seam] ?? 0) + (cut.get(`${day} ${seam}`) ?? 0)).toBeLessThanOrEqual(units);
+    }
+    // Neither did they dig what the players cut.
+    for (const { kind } of ORES) {
+      let there = 0;
+      for (let day = DAY; day <= ringDay(now); day++) {
+        for (const s of seamsOfDay(day)) if (s.ore === kind) there += s.units - (cut.get(`${day} ${s.id}`) ?? 0);
+      }
+      expect(docks.reduce((sum, d) => sum + (diggerAt(d)?.robot.got[kind] ?? 0), 0)).toBeLessThanOrEqual(there);
+    }
+  });
+});
 
 describe('games aboard that lost touch', () => {
   it('come to the same robots, whichever wrote last', () => {

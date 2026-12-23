@@ -128,6 +128,17 @@ describe('a robot among the rocks', () => {
     expect([got(after.book, 'a'), total(after.dug), after.book.robots.b.n]).toEqual([20, 10, {}]);
   });
 
+  it('finds what the players cut gone, on each of the days since the book', () => {
+    // They leave a unit of silica on the first day, two on the next, and so on.
+    const byHand = (day: number) => {
+      const [first, ...others] = seamsOfDay(day).filter((s) => s.ore === 'silica');
+      return new Map([[first.id, first.units - (day - DAY + 1)], ...others.map((s): [string, number] => [s.id, s.units])]);
+    };
+    const book = write(null, NOW, new Map([['a', 'silica'], ['b', 'silica']]));
+    const held = [0.4, 1, 2, 3].map((days) => digOn(book, NOW + days * RING_DAY_MS, { byHand }).book);
+    expect(held.map((b) => got(b, 'a') + got(b, 'b'))).toEqual([1, 3, 6, 10]);
+  });
+
   it('is worked out at once, however long ago the book is from, and whatever is said to be owed', () => {
     const book = { ...write(null, NOW, crewOf(...'abcdefghijklmnop')), at: 0 };
     const started = performance.now();

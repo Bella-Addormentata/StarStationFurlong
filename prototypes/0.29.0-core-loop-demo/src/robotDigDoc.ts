@@ -105,12 +105,23 @@ interface Records {
   world: DigWorld;
 }
 
-function readRecords(map: Y.Map<unknown>, now: number): Records {
-  const books: Array<{ key: string; book: DigBook }> = [];
-  for (const [key, value] of map.entries()) {
+/** What each game wrote, by its key. */
+function booksIn(map: Y.Map<unknown>): Array<{ key: string; book: DigBook }> {
+  return [...map.entries()].flatMap(([key, value]) => {
     const book = key.startsWith('book:') ? asDigBook(value) : null;
-    if (book) books.push({ key, book: inTime(key, book, now) });
-  }
+    return book ? [{ key, book }] : [];
+  });
+}
+
+/** The day from which the robots' digging is worked out, so that what the players
+ *  cut by hand since is still needed for it: Infinity with none at work. */
+export function digsSince(): number {
+  const atWork = booksIn(ensureMap()).filter(({ book }) => Object.values(book.robots).some((r) => r.works));
+  return Math.min(...atWork.map(({ book }) => ringDay(book.at)));
+}
+
+function readRecords(map: Y.Map<unknown>, now: number): Records {
+  const books = booksIn(map).map(({ key, book }) => ({ key, book: inTime(key, book, now) }));
   const world: DigWorld = {
     taken: takenIn(map),
     byHand: (day) => readDug(day, [{ seams: seamsOfDay(day) }]),

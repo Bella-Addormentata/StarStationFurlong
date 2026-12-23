@@ -16,7 +16,8 @@
  * themselves dig.
  *
  * `on` is the seam that player's cutter is at, as of `at`, so the others see
- * its beam. A day that is over is cleared away by the next write.
+ * its beam. A day that is over is cleared away by a cut on a later one, once
+ * the robots' records don't go by it any more (oreHaul.ts bringIn).
  *
  * Rebinds per join from main.ts, like shipDoc.
  */
@@ -153,17 +154,18 @@ export function othersCutting(day: number, now = Date.now()): Map<string, string
   return out;
 }
 
-/** Change this visit's record of a day, and clear away the days before the
- *  last one. */
+/** Change this visit's record of a day. */
 function writeMine(day: number, now: number, change: (mine: DigRecord) => DigRecord): void {
   const map = ensureMap();
+  const key = keyOf(day);
+  map.set(key, change(recordOf(map.get(key)) ?? { v: 1, at: now, n: {} }));
+}
+
+/** Clear away what was cut on the days before one. */
+export function clearDug(before: number): void {
+  const map = ensureMap();
   boundDoc!.transact(() => {
-    const key = keyOf(day);
-    map.set(key, change(recordOf(map.get(key)) ?? { v: 1, at: now, n: {} }));
-    for (const old of [...map.keys()].slice(0, MAX_SCAN)) {
-      const parts = keyParts(old);
-      if (parts && parts.day < day - 1) map.delete(old);
-    }
+    for (const key of [...map.keys()].slice(0, MAX_SCAN)) if ((keyParts(key)?.day ?? before) < before) map.delete(key);
   });
 }
 
