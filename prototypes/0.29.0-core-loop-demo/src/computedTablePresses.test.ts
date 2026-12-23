@@ -21,14 +21,14 @@ import { seedTable } from './computedFold';
 import type { FoldCtx, SlipRec } from './computedFold';
 import { beatKey, delegationKey, HOUSE_HEARD_MS, houseSign, roomSignBytes } from './computedHouse';
 import {
-  clockOf, deleteIn, keysIn, loadPage, PAGE_CTX as CTX, PAGE_TABLE as TABLE, putIn, switchOn, trimByHand,
+  clockOf, CRAPS_INC, CRAPS_TABLE, deleteIn, keysIn, loadPage, PAGE_CTX as CTX, PAGE_TABLE as TABLE, putIn, switchOn, trimByHand,
 } from './computedPageKit';
 import type { Page } from './computedPageKit';
 import { FAIR_ONLY_RV, faironlyInc, NO_CLOSE, sealCk, sealFin } from './computedFairOnly';
 import { delegation, hex, house as FO_HOUSE, NAME as FO_NAME, owner as FO_OWNER, rootOf, trimOf } from './computedFairOnlyKit';
 import { nextSid3 } from './computedFold';
 import { beatOf, crapsBet, PAGE_ROOM, rigRoll, run, standAt } from './computedPageKit';
-import { black, ComputedKit, red, testHouse, testIdentity } from './computedTestKit';
+import { black, ComputedKit, red, straight, testHouse, testIdentity } from './computedTestKit';
 import type { Built, TestIdentity } from './computedTestKit';
 
 // ── A minimal DOM ────────────────────────────────────────────────────────────
@@ -59,6 +59,7 @@ class FakeEl {
     this.parentElement = null;
   }
   focus(): void {}
+  hasPointerCapture(): boolean { return false; }
   contains(): boolean { return false; }
   closest(): FakeEl | null { return null; }
   querySelector(sel: string): FakeEl {
@@ -512,6 +513,90 @@ describe("a computed table's ⚙ card", () => {
     t.unmount();
     a.table.setComputedTablesEnabledForTests(null);
   });
+
+  /** The bet-time row on a card: the seconds it names, and its presses. */
+  const timeRow = (card: string): { secs: string | undefined; less: string; more: string } => {
+    const press = (act: string): string => {
+      const b = card.match(new RegExp(`<button data-act="${act}"[^>]*>`))?.[0];
+      return !b ? 'none' : / disabled /.test(b) ? 'dimmed' : 'live';
+    };
+    return { secs: card.match(/>([0-9]+) SECONDS</)?.[1], less: press('bet-time-less'), more: press('bet-time-more') };
+  };
+
+  it('the owner sets how long its bets stay open, step by step; a player reads it there and sets nothing', () => {
+    switchOn(a);
+    at(a, T0);
+    const owner = atTable(a, { house: true });
+    expect(owner.card()).toContain('BETS STAY OPEN');
+    expect(timeRow(owner.card())).toEqual({ secs: '18', less: 'live', more: 'live' });
+    owner.press('bet-time-more');
+    expect(a.casino.readBetTime(TABLE)).toBe(20);
+    expect(owner.flash()).toBe('BETS STAY OPEN 20 SECONDS');
+    expect(timeRow(owner.card()).secs).toBe('20');
+    for (let i = 0; i < 9; i++) owner.press('bet-time-more');
+    expect(a.casino.readBetTime(TABLE)).toBe(45);
+    expect(timeRow(owner.card())).toEqual({ secs: '45', less: 'live', more: 'dimmed' });
+    for (let i = 0; i < 12; i++) owner.press('bet-time-less');
+    expect(a.casino.readBetTime(TABLE)).toBe(10);
+    expect(timeRow(owner.card())).toEqual({ secs: '10', less: 'dimmed', more: 'live' });
+    owner.unmount();
+    const player = atTable(a, { house: false });
+    expect(player.card()).toContain('BETS STAY OPEN');
+    expect(timeRow(player.card())).toEqual({ secs: '10', less: 'none', more: 'none' });
+    player.press('bet-time-more');
+    expect(a.casino.readBetTime(TABLE)).toBe(10);
+    player.unmount();
+  });
+
+  it('a time set while bets are open says it is the next round\'s, and the felt\'s count goes on as it was', () => {
+    switchOn(a);
+    at(a, T0);
+    const t = atTable(a, { house: true });
+    t.bet('1');
+    expect(t.status()).toContain('PLACE YOUR BETS · 18s');
+    at(a, T0 + 3_000);
+    t.press('bet-time-less');
+    expect(t.flash()).toBe('BETS STAY OPEN 15 SECONDS · FROM THE NEXT ROUND ON');
+    // Every page is told what this round keeps, one that comes in later too.
+    const { inc, round } = a.table.readComputedRoulette(TABLE)!;
+    const times = (): number[] => [a.croupier.betWindowMs(TABLE), a.croupier.betWindowMs(TABLE, { inc, r: round })];
+    expect(times()).toEqual([15_000, 18_000]);
+    t.press('bet-time-less');
+    expect(times()).toEqual([12_000, 18_000]);
+    t.press('bet-time-more');
+    expect(times()).toEqual([15_000, 18_000]);
+    t.update();
+    expect(t.status()).toContain('PLACE YOUR BETS · 15s'); // 3 of its 18 gone
+    at(a, T0 + 6_000);
+    t.update();
+    expect(t.status()).toContain('PLACE YOUR BETS · 12s');
+    t.unmount();
+  });
+
+  it('the seconds on an open card follow a time set on another page', () => {
+    switchOn(a);
+    at(a, T0);
+    const t = atTable(a, { house: false });
+    expect(timeRow(t.card()).secs).toBe('18');
+    a.casino.writeBetTime(TABLE, 35);
+    expect(timeRow(t.card()).secs).toBe('35');
+    t.unmount();
+  });
+
+  it('there is no such row at craps, nor at a wheel spun by hand', () => {
+    switchOn(a, CRAPS_TABLE, CRAPS_INC);
+    at(a, T0);
+    const craps = atTable(a, { house: true, t: CRAPS_TABLE, game: 'craps' });
+    expect(craps.card()).toContain('BETS CLOSE ON THE TIMER');
+    expect(craps.card()).not.toContain('BETS STAY OPEN');
+    craps.press('bet-time-more');
+    expect(a.casino.readBetTime(CRAPS_TABLE)).toBeNull();
+    craps.unmount();
+    const byHand = atTable(a, { house: true, t: 'roulette-legacy' });
+    expect(byHand.card()).toContain('data-act="spin"');
+    expect(byHand.card()).not.toContain('BETS STAY OPEN');
+    byHand.unmount();
+  });
 });
 
 describe('the plaque', () => {
@@ -918,6 +1003,164 @@ describe("the robot at a computed table, in World's frame order", () => {
   });
 });
 
+describe('a result while the ball still rolls', () => {
+  // (On a page of a few frames a second the ball rolls on when the next round is open, and I may have stepped back and up again by then.)
+  for (const [on, rollMs] of [['a page that keeps up', 5_000], ['a slow page, past the end of the show', 14_000]] as const) it(`on ${on}, is told by neither the status line nor my rail, from the seed that decides it until the ball lies`, () => {
+    switchOn(a);
+    at(a, T0);
+    if (!a.furniture.FURNITURE.some((i) => i.id === TABLE)) {
+      a.furniture.FURNITURE.push({ id: TABLE, kind: 'roulette-table', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    }
+    // A wheel that spins that long from when the felt starts it, and my rail at it.
+    let stopsAt = -Infinity;
+    let rail = 0;
+    const h = new Proxy(fakeTable().h as unknown as Record<PropertyKey, unknown>, {
+      get: (target, key) => {
+        if (key === 'wheelSpinning') return () => Date.now() < stopsAt;
+        if (key === 'wheelSpin') return () => { stopsAt = Date.now() + rollMs; };
+        if (key === 'setRailStacks') return (st: readonly { denom: number; count: number }[]) => { rail = st.reduce((n, x) => n + x.denom * x.count, 0); };
+        return target[key as never];
+      },
+    }) as unknown as CasinoTableVisualHandle;
+    const sit = () => {
+      const ui = a.session.createCasinoTableUI({ itemId: TABLE, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
+      const host = new FakeEl();
+      ui.mount(host as unknown as HTMLElement);
+      return { ui, host };
+    };
+    let { ui, host } = sit();
+    const status = (): string => host.children[1].querySelector('[data-status]').textContent;
+    const told = (): string => {
+      host.children[0].fire('keydown', { key: 'i', preventDefault() {}, stopPropagation() {} });
+      return host.children[1].querySelector('[data-live]').textContent;
+    };
+    // Whatever comes up pays me something; my own seed is the last one in.
+    clockOf(a, T0);
+    expect(a.table.writeComputedSlip(TABLE, [red(10), black(10), straight(0, 1)], T0)).toBe('ok');
+    expect(rail).toBe(1_000 - 21);
+    const D = () => foldOf(a).rounds[0]?.decided;
+    let rolled = 0;
+    let steppedBack = false;
+    const lies = (): boolean => stopsAt > 0 && Date.now() >= stopsAt;
+    for (let T = T0; T <= T0 + 42_000 && !lies(); T += 100) {
+      at(a, T);
+      // World's frame: the felt, then this page's duties, then the focused table.
+      a.session.casinoTablesFrame(0.1, new Map([[TABLE, h]]));
+      if (lies()) break;
+      a.table.tickComputedTables([TABLE], T);
+      if (a.table.readComputedRoulette(TABLE)?.round === 2 && !steppedBack) {
+        steppedBack = true;
+        ui.unmount();
+        ({ ui, host } = sit());
+      }
+      if (D() === 'reveals') {
+        // (Before the table's own update too: a change of the records draws the bar at once.)
+        for (const look of [() => {}, () => ui.update(0.1)]) {
+          look();
+          rolled += 1;
+          expect(status(), `at ${T - T0} ms`).toBe('🎡 NO MORE BETS — THE BALL IS ROLLING…');
+          expect(rail, `at ${T - T0} ms`).toBe(1_000 - 21);
+          expect(told()).toContain('You have 979 chips');
+          expect(a.session.tableInMotion(TABLE, h)).toBe(true);
+        }
+      } else ui.update(0.1);
+    }
+    expect(rolled).toBeGreaterThan(rollMs / 50 - 10);
+    expect(steppedBack).toBe(rollMs > 9_000);
+    ui.update(0.1);
+    expect(a.session.tableInMotion(TABLE, h)).toBe(false);
+    const won = a.casino.readChips(a.pid);
+    expect(won).toBeGreaterThan(979);
+    expect(status()).toMatch(rollMs < 9_000 ? /^● \d+ (RED|BLACK|GREEN) — YOU WIN$/ : /ROUND 2 — PLACE YOUR BETS/);
+    expect(rail).toBe(won);
+    expect(told()).toContain(`You have ${won} chips`);
+    ui.unmount();
+  });
+});
+
+describe('a finger on the felt', () => {
+  const RED = { x: 0.1, z: -0.2 };
+  /** My seat at the table with a 25 in my hand, and what a pointer there is on (`on`). */
+  async function seated() {
+    switchOn(a);
+    at(a, T0);
+    const { PerspectiveCamera } = await import('three');
+    vi.spyOn(a.focus.deviceFocus, 'getCamera').mockReturnValue(new PerspectiveCamera());
+    const steppedBack = vi.spyOn(a.focus.deviceFocus, 'release').mockImplementation(() => {});
+    const { ROULETTE_LAYOUT } = await import('./games/casinoLayout');
+    const box = ROULETTE_LAYOUT.regions.find((r) => r.bet.type === 'red')!.rects[0];
+    Object.assign(RED, { x: (box.x0 + box.x1) / 2, z: (box.z0 + box.z1) / 2 });
+    const it = { on: { kind: 'felt', p: RED } as import('./casinoTable3d').TablePick | null };
+    const h = new Proxy(fakeTable().h as unknown as Record<PropertyKey, unknown>, {
+      get: (target, key) => (key === 'pick' ? () => it.on : target[key as never]),
+    }) as unknown as CasinoTableVisualHandle;
+    const ui = a.session.createCasinoTableUI({ itemId: TABLE, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
+    const host = new FakeEl();
+    ui.mount(host as unknown as HTMLElement);
+    host.children[0].fire('keydown', { key: '3', preventDefault() {}, stopPropagation() {} });
+    const pointer = (what: 'down' | 'up' | 'cancel', pointerId: number, o: Record<string, unknown> = {}): void =>
+      host.children[0].fire(`pointer${what}`, { pointerId, pointerType: 'touch', button: 0, clientX: 500, clientY: 400, stopPropagation() {}, preventDefault() {}, ...o });
+    return { it, pointer, steppedBack, cards: () => host.children.length - 2 };
+  }
+  const bets = () => myFelt(a).map((b) => `${b.type}:${b.amount}`);
+
+  it('bets as it lifts, where the mouse bets as its button goes down', async () => {
+    const { pointer } = await seated();
+    pointer('down', 1);
+    pointer('up', 9, { pointerType: 'mouse' }); // a button let go, not the finger
+    expect(bets()).toEqual([]);
+    pointer('up', 1, { clientX: 506, clientY: 393 });
+    expect(bets()).toEqual(['red:25']);
+    pointer('up', 1); // its tap is done
+    expect(bets()).toEqual(['red:25']);
+    pointer('down', 2, { pointerType: 'mouse' });
+    expect(bets()).toEqual(['red:25', 'red:25']);
+    pointer('up', 2, { pointerType: 'mouse' });
+    expect(bets()).toHaveLength(2);
+  });
+
+  it('does nothing as the first of two that zoom the view: no bet, no step back, no card', async () => {
+    const { it: over, pointer, steppedBack, cards } = await seated();
+    for (const on of [{ kind: 'felt', p: RED }, null, { kind: 'settings' }] as const) {
+      over.on = on;
+      pointer('down', 1);
+      pointer('down', 2, { clientX: 620 });
+      pointer('up', 2, { clientX: 620 });
+      pointer('up', 1);
+      expect(bets()).toEqual([]);
+      expect(steppedBack).not.toHaveBeenCalled();
+      expect(cards()).toBe(0);
+    }
+    // The next one alone taps again.
+    pointer('down', 3);
+    pointer('up', 3);
+    expect(cards()).toBe(1);
+  });
+
+  it('beside the table steps back from it as it lifts', async () => {
+    const { it: over, pointer, steppedBack } = await seated();
+    over.on = null;
+    pointer('down', 1);
+    expect(steppedBack).not.toHaveBeenCalled();
+    pointer('up', 1);
+    expect(steppedBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing once it has wandered off, been taken by the browser, or lifts over the rail', async () => {
+    const { it: over, pointer, steppedBack } = await seated();
+    pointer('down', 1);
+    pointer('up', 1, { clientX: 540 });
+    pointer('down', 2);
+    pointer('cancel', 2);
+    pointer('up', 2);
+    pointer('down', 3);
+    over.on = { kind: 'rail', p: { x: 0, z: 0.6 } };
+    pointer('up', 3);
+    expect(bets()).toEqual([]);
+    expect(steppedBack).not.toHaveBeenCalled();
+  });
+});
+
 describe('the wheel at a computed table', () => {
   it('spins once per spin key: not for a result showing as the page walks up, again for a rewrite', () => {
     switchOn(a);
@@ -1058,6 +1301,31 @@ describe('the wheel at a computed table', () => {
     expect(wheel.spins).toHaveLength(4);
     t.unmount();
   });
+});
+
+describe("the felt's print", () => {
+  for (const game of ['roulette', 'craps'] as const) {
+    it(`${game}: turns for a player at the far (+z) rail for as long as they are at the table, and for nobody else`, () => {
+      const stands = a.furniture.FURNITURE_DEFS[game === 'craps' ? 'craps-table' : 'roulette-table'].stands!;
+      const { h } = fakeTable();
+      let turned = false;
+      const table = new Proxy(h, {
+        get: (at, key) => (key === 'setPrintTurned' ? (on: boolean) => { turned = on; } : Reflect.get(at, key)),
+      });
+      const seen: Record<string, boolean[]> = { near: [], far: [], end: [] };
+      for (const stand of [...stands.keys(), null]) {
+        const ui = a.session.createCasinoTableUI({ itemId: TABLE, game, isHouse: () => false, stand, visual: table });
+        ui.mount(new FakeEl() as unknown as HTMLElement);
+        const z = stand === null ? 0 : stands[stand].stand.z;
+        seen[Math.abs(z) <= table.halfZ ? 'end' : z > 0 ? 'far' : 'near'].push(turned);
+        ui.unmount();
+        expect(turned).toBe(false);
+      }
+      expect(new Set(seen.far)).toEqual(new Set([true]));
+      expect(new Set([...seen.near, ...seen.end])).toEqual(new Set([false]));
+      expect(seen.near.length).toBeGreaterThan(0);
+    });
+  }
 });
 
 describe('a felt at a computed table, refused', () => {

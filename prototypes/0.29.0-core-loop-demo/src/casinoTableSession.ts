@@ -48,6 +48,7 @@
  */
 
 import * as THREE from 'three';
+import { VIEW_BUTTONS_BOTTOM_PX } from './cameraRig';
 import {
   casinoDocEpoch, casinoWhole, clearMySeat, computedCheckpointBroken, computedGaveUp, computedIncEnded, computedSettled, computedThrowSeenAt,
   computedIncOf, isComputedFor, readAllBets,
@@ -61,8 +62,8 @@ import { railStacks, RAIL_PITCH, TAKE_DOWN_R } from './casinoTable3d';
 import type { CasinoTableVisualHandle, FeltStack, RailSpec, RailStack } from './casinoTable3d';
 import { CHIP_DENOMS, railChipCounts } from './chipDisplay';
 import {
-  closeBetting, isCroupierLive, openBetting, RECONNECTING_NOTICE, rollAndSettle, ROULETTE_PAGE_ID, spinSeenAt,
-  SPIN_TAKEOVER_MS, tablesAwake,
+  betWindowMs, closeBetting, croupierAway, isCroupierLive, nextBetTime, openBetting, RECONNECTING_NOTICE, rollAndSettle,
+  ROULETTE_PAGE_ID, setBetTime, spinSeenAt, SPIN_TAKEOVER_MS, tablesAwake,
 } from './croupier';
 import {
   computedCheckpointView, computedCrapsClose, computedDecidedTo, computedFairOnlyView, computedFlungFor, computedMine, computedOldBuildDriving, computedContested, computedRollChange,
@@ -175,6 +176,9 @@ const SEAT_BEAT_MS = 5_000;
 /** Rail pickup: first repeat while you hold over one stack, then faster. */
 const PICKUP_REPEAT_MS = 420;
 const PICKUP_REPEAT_MIN_MS = 140;
+/** A finger that lifts within this many pixels of where it came down tapped
+ *  there. */
+const TAP_SLOP_PX = 15;
 /** A fling slower than this (m/s across the felt) just drops the dice. */
 const FLING_MIN_SPEED = 0.7;
 /** …and this fast or more is a full-power throw. */
@@ -282,6 +286,10 @@ interface TableRuntime {
   landedRound: number;
   /** Roulette: the settled round whose spin was started. */
   spunRound: number;
+  /** 🎡 What the spin whose ball rolls pays me (payRolling), as its result
+   *  last showed: on a slow page the next round can open before the ball
+   *  lies, and I may step back from the table and up to it meanwhile. */
+  rollingPay: number;
   /** 🧮 A computed table: the incarnation the runtime was primed on (null
    *  while the table is owner-run); whether it has seen the table counted
    *  and checked yet (`counted`: what showed by then showed before it
@@ -345,7 +353,7 @@ function runtime(tableId: string): TableRuntime {
   let rt = runtimes.get(tableId);
   if (!rt || rt.epoch !== casinoDocEpoch()) {
     rt = {
-      epoch: casinoDocEpoch(), primed: false, thrownSeed: null, landedRound: 0, spunRound: 0, computed: null, counted: false,
+      epoch: casinoDocEpoch(), primed: false, thrownSeed: null, landedRound: 0, spunRound: 0, rollingPay: 0, computed: null, counted: false,
       spun: new Map(), flight: null, landed: new Map(), openShow: null, reopened: null, played: new Map(), decidedTo: 0, paid: new Set(),
       inPlay: false, railCap: null, railSeen: 0, resultOn: 0, ownerInc: null,
       dirty: true,
@@ -1169,7 +1177,10 @@ function driveRoulette(id: string, h: CasinoTableVisualHandle, rt: TableRuntime,
     h.wheelSpin(s.result, s.round * 7919 + 13);
   }
   const animating = h.wheelSpinning();
-  if (!animating) {
+  if (animating) {
+    if (s.phase === 'settled') rt.rollingPay = s.payouts?.[me] ?? 0;
+  } else {
+    rt.rollingPay = 0;
     h.wheelRest(s.phase === 'settled' ? s.result : null);
     if (rt.dirty) {
       rt.dirty = false;
@@ -1243,7 +1254,10 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
     h.wheelSpin(k.pocket, k.round * 7919 + 13);
   }
   const animating = h.wheelSpinning();
-  if (!animating) {
+  if (animating) {
+    if (s.phase === 'settled') rt.rollingPay = s.payouts?.[me] ?? 0;
+  } else {
+    rt.rollingPay = 0;
     h.wheelRest(s.phase === 'settled' ? s.result : null);
     if (rt.dirty) {
       rt.dirty = false;
@@ -1254,6 +1268,28 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
       layRouletteFelt(id, h, me, bets, s.phase === 'settled' ? s.result : null);
     }
   }
+}
+
+/** 🎡 Is the result table `id` shows now one whose spin its wheel has yet to
+ *  start on this page? The next frame starts it (driveRoulette). */
+function spinDue(id: string): boolean {
+  const rt = runtimes.get(id);
+  if (!rt?.primed || rt.epoch !== casinoDocEpoch()) return false;
+  if (isComputedFor(id, 'roulette')) {
+    const s = rt.counted ? readComputedRoulette(id) : null;
+    const k = s && s.inc === rt.computed ? spinKeyParts(s.spinKey) : null;
+    return k !== null && rt.spun.get(k.round) !== k.pocket;
+  }
+  const s = readTableState(id);
+  return rt.computed === null && s?.phase === 'settled' && s.result !== null && rt.spunRound !== s.round;
+}
+
+/** 🎡🎲 Is table `id`'s result still on its way on this page (its drawn
+ *  table `h`): the ball rolling, or just about to, or the dice not at rest?
+ *  Nothing tells it before: not the status line, the winner's rail or the
+ *  robot. */
+export function tableInMotion(id: string, h: CasinoTableVisualHandle): boolean {
+  return h.game === 'craps' ? h.diceState() === 'flying' || h.diceState() === 'settling' : h.wheelSpinning() || spinDue(id);
 }
 
 /**
@@ -1462,6 +1498,9 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
    *  change, and going quiet is no change at all, so the frame redraws the
    *  card when it differs. */
   let houseDrawn = '';
+  /** Whether the card was drawn with the table's owner away (ownerAway: time
+   *  alone makes it so, no change of the room's). */
+  let awayDrawn = false;
   /** Tell the player what the table did that no status line says: a round
    *  it showed rewritten, and a switch-off handing their felt back. On a
    *  whole doc only (one holding part of an update can read the switch as
@@ -1641,16 +1680,18 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     if (!wrote) say(casinoWhole(itemId) ? 'THE TABLE IS FULL — WAIT FOR A PLACE' : RECONNECTING_NOTICE);
     return wrote;
   };
-  const animating = (): boolean => {
-    if (!h) return false;
-    return game === 'craps' ? h.diceState() === 'flying' || h.diceState() === 'settling' : h.wheelSpinning();
-  };
+  const animating = (): boolean => h !== null && tableInMotion(itemId, h);
+  /** 🤖 The owner of this owner-run table has left it: its round waits for
+   *  them, however long its bets' time has run out. */
+  const ownerAway = (): boolean => !computed() && croupierAway(itemId);
   /** Betting is closed once the phase leaves 'betting' OR the auto-croupier's
-   *  deadline has passed (no chip lands after "no more bets"). */
+   *  deadline has passed (no chip lands after "no more bets"). With the owner
+   *  away no close is coming: chips may still come and go, so nobody's stay
+   *  locked on a felt nobody plays. */
   const bettingOpen = (): boolean => {
     if (phase() !== 'betting' || animating()) return false;
     const d = deadline();
-    return d == null || Date.now() < d;
+    return d == null || Date.now() < d || ownerAway();
   };
   const myThrowPending = (): boolean => {
     if (game !== 'craps') return false;
@@ -1696,9 +1737,19 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
 
   // ── Rail + hand ───────────────────────────────────────────────────────────
 
+  /** 🎡 What the spin on screen paid me, while its ball still rolls: mine
+   *  already, but on my rail it would tell the result before the wheel does. */
+  const payRolling = (): number => {
+    const s = game === 'roulette' && animating() ? rouletteState() : null;
+    if (!s) return 0;
+    return s.phase === 'settled' ? s.payouts?.[me] ?? 0 : runtimes.get(itemId)?.rollingPay ?? 0;
+  };
+  let payHeldBack = 0;
+
   const refreshRail = (): void => {
     if (!h) return;
-    const balance = readChips(me);
+    payHeldBack = payRolling();
+    const balance = readChips(me) - payHeldBack;
     if (hand.length > 0 && sumOf(hand) > balance) {
       // Can't cover the same stake again: drop the hand rather than quietly
       // betting a different amount on the next click.
@@ -2072,6 +2123,10 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
    *  zooms the view (firstPersonZoom.ts), never a bet, a pickup or a throw. */
   const touches = new Set<number>();
   const pinching = (): boolean => touches.size >= 2;
+  /** …so what a finger is on is pressed as it lifts, there: by then it is
+   *  known to be no pinch's first. (Chips off the rail and the dice go with a
+   *  finger held down, from the start.) */
+  let tap: PointerEvent | null = null;
 
   const onDown = (e: PointerEvent): void => {
     e.stopPropagation();
@@ -2092,6 +2147,30 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     }
     if (e.button !== 0) return;
     const hit = h.pick(ray, myThrowPending());
+    if (hit?.kind === 'dice') {
+      const p = h.projectToFelt(ray);
+      if (!p) return;
+      held = [{ t: performance.now(), p }];
+      localHold.add(itemId);
+      h.diceHold(p);
+      capture?.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (hit?.kind === 'rail') {
+      const i = stackAt(hit.p);
+      if (i < 0) return;
+      pickup = { stack: i, nextAt: performance.now() + PICKUP_REPEAT_MS, interval: PICKUP_REPEAT_MS };
+      takeFromStack(i);
+      capture?.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.pointerType === 'touch') tap = e;
+    else press(hit);
+  };
+
+  /** A click, or a finger's tap, on what it hit: a button, chips or a box on
+   *  the felt. */
+  const press = (hit: ReturnType<CasinoTableVisualHandle['pick']>): void => {
     if (!hit) {
       deviceFocus.release(); // click away steps back, like every device
       return;
@@ -2104,23 +2183,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       takeDownAll();
       return;
     }
-    if (hit.kind === 'dice') {
-      const p = h.projectToFelt(ray);
-      if (!p) return;
-      held = [{ t: performance.now(), p }];
-      localHold.add(itemId);
-      h.diceHold(p);
-      capture?.setPointerCapture(e.pointerId);
-      return;
-    }
-    if (hit.kind === 'rail') {
-      const i = stackAt(hit.p);
-      if (i < 0) return;
-      pickup = { stack: i, nextAt: performance.now() + PICKUP_REPEAT_MS, interval: PICKUP_REPEAT_MS };
-      takeFromStack(i);
-      capture?.setPointerCapture(e.pointerId);
-      return;
-    }
+    if (hit.kind !== 'felt') return;
     if (hitSettings(layout, hit.p)) {
       toggleCard();
       return;
@@ -2128,7 +2191,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     // A click on your own stack takes this round's chips back from the box
     // that stack stands in (a tall stack can hide felt several boxes away);
     // anywhere else in a box, the hand bets.
-    const stackAtPt = h.onMyStack(ray, hit.p);
+    const stackAtPt = h!.onMyStack(ray, hit.p);
     const stackRg = stackAtPt ? hitRegion(layout, stackAtPt) : null;
     if (stackRg && takeBack(stackRg)) return;
     const hitRg = hitRegion(layout, hit.p);
@@ -2149,6 +2212,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
 
   /** Put down what's held without acting on it: no throw, no more pickup. */
   function dropGesture(): void {
+    tap = null;
     if (pickup) {
       pickup = null;
       refreshRail();
@@ -2168,6 +2232,11 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       refreshRail();
     }
     if (held) throwDice();
+    const down = tap;
+    if (down?.pointerId !== e.pointerId) return;
+    tap = null;
+    // (A finger that wandered off is no tap.)
+    if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <= TAP_SLOP_PX && h && aim(e)) press(h.pick(ray, myThrowPending()));
   };
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
@@ -2310,8 +2379,10 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       announce('Your chips are back in your rail.');
     } else if ((k === 'r' || k === 'R') && game === 'craps') keyThrow();
     else if (k === 'i' || k === 'I') {
-      announce(`${status().line}. You have ${readChips(me)} chips. ${handLine()}`);
-    } else if (k === 's' || k === 'S') {
+      announce(`${status().line}. You have ${readChips(me) - payRolling()} chips. ${handLine()}`);
+    } else if (k === 's' || k === 'S' || (k === 'Escape' && card)) {
+      // (A click on the gear leaves the keys with the table: Esc closes the
+      // card first there too.)
       toggleCard();
     } else if (k === '?' || k === 'h' || k === 'H') announce(KEY_HELP);
     else handled = false;
@@ -2322,7 +2393,24 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
 
   // ── Status bar ────────────────────────────────────────────────────────────
 
+  /** The status line. 🤖 At an owner-run table whose owner has left it, it
+   *  says what the table waits for, and that your chips needn't. (Not to a
+   *  shared room's other members, who can spin the wheel themselves.) */
   const status = (): { line: string; color: string } => {
+    if (deps.isHouse() || animating() || !ownerAway()) return tableStatus();
+    if (phase() === 'settled') {
+      const st = tableStatus();
+      return { ...st, line: `${st.line} · THE OWNER IS AWAY` };
+    }
+    const back = bettingOpen() && splitTakeDown(game, myBets(), crapsState()?.point ?? null).back.length > 0;
+    return {
+      line: `${game === 'craps' ? '🎲 THE OWNER IS AWAY — NO ROLL' : '🎡 THE OWNER IS AWAY — NO SPIN'} UNTIL THEY ARE BACK${
+        back ? ' · YOU CAN TAKE YOUR CHIPS BACK' : ''}`,
+      color: GOLD_BRIGHT,
+    };
+  };
+
+  const tableStatus = (): { line: string; color: string } => {
     const remain = (): string => {
       const d = deadline();
       return d != null ? ` · ${Math.max(0, Math.ceil((d - Date.now()) / 1000))}s` : '';
@@ -2601,8 +2689,8 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
        <div>DOZENS and COLUMNS — 2:1</div>
        <div>RED / BLACK · ODD / EVEN · 1–18 / 19–36 — 1:1 (zero loses them)</div>`;
 
-  const btn = (id: string, label: string, enabled: boolean): string =>
-    `<button data-act="${id}" ${enabled ? '' : 'disabled'} style="padding:6px 10px;background:rgba(212,168,75,${enabled ? 0.12 : 0.04});border:1px solid rgba(212,168,75,${enabled ? 0.5 : 0.18});border-radius:6px;color:${enabled ? GOLD_BRIGHT : DIM};font:inherit;font-size:10px;font-weight:800;letter-spacing:1.2px;cursor:${enabled ? 'pointer' : 'not-allowed'};">${label}</button>`;
+  const btn = (id: string, label: string, enabled: boolean, name = ''): string =>
+    `<button data-act="${id}" ${name ? `aria-label="${name}" ` : ''}${enabled ? '' : 'disabled'} style="padding:6px 10px;background:rgba(212,168,75,${enabled ? 0.12 : 0.04});border:1px solid rgba(212,168,75,${enabled ? 0.5 : 0.18});border-radius:6px;color:${enabled ? GOLD_BRIGHT : DIM};font:inherit;font-size:10px;font-weight:800;letter-spacing:1.2px;cursor:${enabled ? 'pointer' : 'not-allowed'};">${label}</button>`;
 
   /** The card's line for the last settled result's fairness check (async the
    *  first time; cached per checked content). null when there is nothing to check. */
@@ -2927,10 +3015,35 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     return rows;
   };
 
+  /** 🎡 The ⚙ card's bet-time row at a roulette table that closes its bets on
+   *  a timer (issue #77): how long they stay open after the first chip, with
+   *  − and + for the owner. */
+  const betTimeRows = (house: boolean): string[] => {
+    if (game !== 'roulette') return [];
+    const time = `<span style="font-size:10px;color:${GOLD_BRIGHT};">${betWindowMs(itemId) / 1000} SECONDS</span>`;
+    return [`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <span style="font-size:9px;color:${DIM};letter-spacing:1.2px;">BETS STAY OPEN</span>
+      ${house ? `<span style="display:flex;align-items:center;gap:8px;">${
+        btn('bet-time-less', '−', nextBetTime(itemId, false) !== null, 'Bets stay open shorter')}${time}${
+        btn('bet-time-more', '+', nextBetTime(itemId, true) !== null, 'Bets stay open longer')}</span>` : time}</div>`];
+  };
+
+  /** 🎡 − or + on that row: the time one step on, for this table's next window
+   *  (a round whose bets are open keeps the time it began with). */
+  const pressBetTime = (longer: boolean): void => {
+    const next = game === 'roulette' ? nextBetTime(itemId, longer) : null;
+    if (next === null) return;
+    const s = rouletteState();
+    const open = s?.phase === 'betting' && s.phaseDeadline != null ? { inc: tableIncOf(itemId, s), r: s.round } : null;
+    setBetTime(itemId, next, open);
+    say(`BETS STAY OPEN ${next} SECONDS${open ? ' · FROM THE NEXT ROUND ON' : ''}`);
+  };
+
   const renderCard = (): void => {
     if (!card) return;
     const house = deps.isHouse();
     const live = isCroupierLive(itemId);
+    awayDrawn = ownerAway();
     const p = phase();
     const comp = computed();
     const rows: string[] = [];
@@ -2965,6 +3078,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       // take the switch away, which every page puts back. Its way back is
       // the end of the game, the holder's press among the house rows.)
       if (!fairOnlyViewFor(itemId, game)) rows.push(...switchRows(house));
+      rows.push(...betTimeRows(house));
       const seeds = badge.fair ? "THE BETTORS' SEEDS AND THE HOUSE'S ARE IN" : "THE BETTORS' SEEDS ARE IN";
       rows.push(`<div style="font-size:9.5px;color:${DIM};">${game === 'craps'
         ? `BETS CLOSE ON THE TIMER · THE ROLL IS DECIDED ONCE ${seeds} · STAY UNTIL THE DICE LAND`
@@ -2992,6 +3106,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     if (lastLine) rows.push(`<div style="font-size:9px;color:${lastLine.color};">${lastLine.text}</div>`);
     if (live) {
       rows.push(`<div style="font-size:9.5px;color:${GOLD};">🤖 THE ROBOT ${game === 'craps' ? 'STICKMAN' : 'CROUPIER'} RUNS THIS TABLE ON A TIMER</div>`);
+      rows.push(...betTimeRows(house));
     } else if (house) {
       rows.push(`<div style="display:flex;gap:8px;justify-content:flex-end;">${
         game === 'craps'
@@ -2999,7 +3114,9 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
           : (p === 'settled' ? btn('next', 'NEW ROUND', !animating()) : btn('spin', '🎡 SPIN', !animating()))
       }</div>`);
     } else {
-      rows.push(`<div style="font-size:9.5px;color:${DIM};">THE HOUSE ${game === 'craps' ? 'THROWS' : 'SPINS'} WHEN THE BETS ARE DOWN</div>`);
+      rows.push(`<div style="font-size:9.5px;color:${DIM};">${awayDrawn
+        ? 'THE OWNER IS AWAY · THE TABLE WAITS UNTIL THEY ARE BACK'
+        : `THE HOUSE ${game === 'craps' ? 'THROWS' : 'SPINS'} WHEN THE BETS ARE DOWN`}</div>`);
     }
     // 🔀 The house's switch to a computed table (the dev flag only; the way
     // back shows on a computed table without it).
@@ -3022,7 +3139,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     // (A press that replaced its own control hands the focus to the one that
     // took its place: cardFocusAfter.)
     const drawn = card;
-    const next = focusedAct ? cardFocusAfter(focusedAct, (a) => drawn.querySelector(`[data-act="${a}"]`) !== null) : null;
+    const next = focusedAct ? cardFocusAfter(focusedAct, (a) => drawn.querySelector(`[data-act="${a}"]:not([disabled])`) !== null) : null;
     if (next) card.querySelector<HTMLElement>(`[data-act="${next}"]`)?.focus();
   };
 
@@ -3065,7 +3182,13 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       renderCard();
       return;
     }
-    // 🧮 Nothing to set or press on a computed table (none of it is shown):
+    // 🎡 The bet time, whoever runs the rounds.
+    if (act === 'bet-time-less' || act === 'bet-time-more') {
+      pressBetTime(act === 'bet-time-more');
+      renderCard();
+      return;
+    }
+    // 🧮 Nothing else to set or press on a computed table (none of it is shown):
     // nobody runs its rounds. (SPIN says so itself: spinByHand; ROLL too,
     // pressManualRoll.)
     if (computed() && (act === 'fairness' || act === 'next' || act === 'backend')) {
@@ -3282,13 +3405,17 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     if (!host) return;
     card = document.createElement('div');
     card.id = 'casino-table-settings';
+    card.tabIndex = -1; // a click on its text keeps the keys in it
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-label', `${game === 'craps' ? 'Craps' : 'Roulette'} table card`);
+    // Below the view buttons, which lie over it (its ✕ was under them once,
+    // and a press there stepped back from the table).
+    const top = VIEW_BUTTONS_BOTTOM_PX + 8;
     card.style.cssText = `
-      position:absolute; top:76px; right:24px; width:340px; max-height:80vh; overflow-y:auto;
+      position:absolute; top:${top}px; right:24px; width:340px; max-height:min(80vh, calc(100vh - ${top + 16}px)); overflow-y:auto;
       background:rgba(4,8,22,0.94); border:1px solid rgba(212,168,75,0.3); border-radius:10px;
       box-shadow:0 10px 48px rgba(0,0,0,0.85); padding:14px; display:flex; flex-direction:column; gap:10px;
-      font-family:'SF Mono','Monaco','Consolas',monospace; color:${GOLD}; pointer-events:auto; box-sizing:border-box;`;
+      font-family:'SF Mono','Monaco','Consolas',monospace; color:${GOLD}; pointer-events:auto; box-sizing:border-box; outline:none;`;
     card.addEventListener('click', onCardClick);
     card.addEventListener('keydown', (e) => {
       // Esc closes the card back to the table, not the whole table.
@@ -3324,6 +3451,9 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
   return {
     mount(host: HTMLElement): void {
       syncWindow();
+      // (At the +z rail, whose player looks toward −z, the print turns to be
+      // read from there.)
+      h?.setPrintTurned(toward !== null && toward.z > 0);
       capture = document.createElement('div');
       capture.id = 'casino-table-capture';
       capture.style.cssText = 'position:absolute; inset:0; pointer-events:auto; touch-action:none; outline:none;';
@@ -3399,6 +3529,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       h?.setTakeDown(null, false);
       takeDownShown = '';
       h?.setFocusRegion(null);
+      h?.setPrintTurned(false);
       focusIdx = -1;
       card?.remove();
       card = null;
@@ -3410,7 +3541,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
     update(): void {
       syncEpoch();
       dropStaleHold();
-      if (game === 'craps' && crapsRailCap(itemId, readChips(me)) !== railCapShown) refreshRail();
+      if (game === 'craps' ? crapsRailCap(itemId, readChips(me)) !== railCapShown : payRolling() !== payHeldBack) refreshRail();
       // Holding over one stack keeps picking chips off it, a little faster each time.
       if (pickup && pickup.stack >= 0 && performance.now() >= pickup.nextAt) {
         takeFromStack(pickup.stack);
@@ -3421,7 +3552,7 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
       syncTakeDown();
       renderBar();
       if (card) {
-        if (houseKey(fairOnlyRows()) !== houseDrawn) renderCard();
+        if (houseKey(fairOnlyRows()) !== houseDrawn || ownerAway() !== awayDrawn) renderCard();
       }
     },
   };

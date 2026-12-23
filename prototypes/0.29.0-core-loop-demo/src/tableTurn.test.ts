@@ -205,11 +205,60 @@ describe('two pages of the deed holder', () => {
     expect(a.casino.readTableOperatorLease()!.beat).toBeGreaterThan(beat);
   });
 
-  it('a lease an earlier deed holder\'s page left is taken at once', () => {
+  it('a lease an earlier deed holder\'s page left is taken once it has sat still for a lapse', () => {
     a.casino.writeTableOperatorLease({ page: 'old-page', player: EARLIER_OWNER, beat: 9 });
-    expect(turn(a, 0)).toBe(false);
+    const { TABLE_LEASE_LAPSE_MS, TABLE_LEASE_SETTLE_MS } = a.croupier;
+    for (let t = 0; t < TABLE_LEASE_LAPSE_MS; t += 100) expect(turn(a, t)).toBe(false);
+    expect(a.casino.readTableOperatorLease()?.page).toBe('old-page');
+    expect(turn(a, TABLE_LEASE_LAPSE_MS)).toBe(false);
     expect(a.casino.readTableOperatorLease()?.page).toBe(a.croupier.ROULETTE_PAGE_ID);
-    expect(turn(a, 1_500)).toBe(true);
+    expect(turn(a, TABLE_LEASE_LAPSE_MS + TABLE_LEASE_SETTLE_MS)).toBe(true);
+  });
+});
+
+describe('the deed holder on two computers at once, each a player id of its own in the room', () => {
+  /** The owner's id on their other computer. */
+  const OWNER_THERE = 'owner-Alice-laptop';
+  const here = (now: number): boolean => a.croupier.takeTableTurn(now, OWNER);
+  const there = (now: number): boolean => b.croupier.takeTableTurn(now, OWNER_THERE);
+
+  it('one of them drives, and goes on driving, whichever came first', () => {
+    here(0);
+    sync(a.doc, b.doc);
+    let drives = 0;
+    for (let t = 100; t <= 60_000; t += 100) {
+      if (here(t)) drives += 1;
+      expect(there(t)).toBe(false);
+      sync(a.doc, b.doc);
+    }
+    expect(drives).toBe((60_000 - a.croupier.TABLE_LEASE_SETTLE_MS) / 100 + 1);
+    expect(b.casino.readTableOperatorLease()).toMatchObject({ page: a.croupier.ROULETTE_PAGE_ID, player: OWNER });
+  });
+
+  it('claiming at the same moment, exactly one drives', () => {
+    here(0);
+    there(0);
+    sync(a.doc, b.doc);
+    const drivers = new Set<string>();
+    for (let t = 100; t <= 30_000; t += 100) {
+      const now = [here(t) && 'here', there(t) && 'there'].filter(Boolean);
+      expect(now.length).toBeLessThanOrEqual(1);
+      if (t >= 1_500) expect(now).toHaveLength(1);
+      for (const d of now) drivers.add(d as string);
+      if (t % 500 === 0) sync(a.doc, b.doc);
+    }
+    expect(drivers.size).toBe(1);
+  });
+
+  it('and the other takes over once the one that drove is switched off', () => {
+    here(0);
+    sync(a.doc, b.doc);
+    there(0);
+    expect(here(1_600)).toBe(true);
+    const { TABLE_LEASE_LAPSE_MS, TABLE_LEASE_SETTLE_MS } = b.croupier;
+    let firstDrive = -1;
+    for (let t = 100; t <= 20_000 && firstDrive < 0; t += 100) if (there(t)) firstDrive = t;
+    expect(firstDrive).toBe(TABLE_LEASE_LAPSE_MS + TABLE_LEASE_SETTLE_MS);
   });
 });
 

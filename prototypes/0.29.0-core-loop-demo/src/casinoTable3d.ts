@@ -162,6 +162,10 @@ export interface CasinoTableVisualHandle {
   wheelSpinning(): boolean;
   /** Keyboard play's selected box, ringed on the felt (null: none). */
   setFocusRegion(id: string | null): void;
+  /** Turn the captions half round in their boxes, for a local player at the
+   *  +z rail, to whom the print would read upside down. Local, as your rail
+   *  is: everyone sees the felt their own way up. */
+  setPrintTurned(turned: boolean): void;
   /** Where a felt point appears on screen, in normalised device coords
    *  (x right, y up, both −1..1), or null when the table isn't placed. */
   toScreen(p: FeltPoint, camera: THREE.Camera): { x: number; y: number } | null;
@@ -230,13 +234,14 @@ const FELT_PX_PER_M = 760;
 interface FeltCanvas {
   cv: HTMLCanvasElement;
   mat: THREE.MeshBasicMaterial;
-  repaint(highlight: ReadonlySet<string>, focus?: string | null): void;
+  repaint(highlight: ReadonlySet<string>, focus?: string | null, turned?: boolean): void;
 }
 
 /** Canvas px for a felt point. The texture is NOT flipped, so canvas-up is +z
  *  (the far rail as seen from the −z side); canvas-left is +x, which is the
  *  left hand of a player on the −z rail facing +z. Captions so read the right
- *  way round, not mirrored, for the players on the −z rail. */
+ *  way round, not mirrored, for the players on the −z rail (`turned`: for
+ *  one on the +z rail, setPrintTurned). */
 function feltToPx(f: FeltRect, W: number, H: number, x: number, z: number): [number, number] {
   return [((f.x1 - x) / (f.x1 - f.x0)) * W, ((f.z1 - z) / (f.z1 - f.z0)) * H];
 }
@@ -250,7 +255,7 @@ function rectToPx(f: FeltRect, W: number, H: number, r: FeltRect): { x: number; 
 
 function paintRegion<B>(
   c: CanvasRenderingContext2D, f: FeltRect, W: number, H: number,
-  rg: FeltRegion<B>, lit: boolean, focused = false,
+  rg: FeltRegion<B>, lit: boolean, focused = false, turned = false,
 ): void {
   const k = FELT_PX_PER_M;
   for (const r of rg.frame ? [rg.frame] : rg.rects) {
@@ -292,7 +297,7 @@ function paintRegion<B>(
   const [cx, cy] = feltToPx(f, W, H, (main.x0 + main.x1) / 2, (main.z0 + main.z1) / 2);
   c.save();
   c.translate(cx, cy);
-  if (rg.textRot) c.rotate(-rg.textRot);
+  c.rotate((turned ? Math.PI : 0) - (rg.textRot ?? 0));
   if (rg.diamond) {
     const w = (main.x1 - main.x0) * k * 0.32;
     const h = (main.z1 - main.z0) * k * 0.36;
@@ -328,7 +333,7 @@ function paintRegion<B>(
 
 function makeFeltCanvas<B>(
   layout: FeltLayout<B>,
-  decorate: (c: CanvasRenderingContext2D, px: (x: number, z: number) => [number, number]) => void,
+  decorate: (c: CanvasRenderingContext2D, px: (x: number, z: number) => [number, number], turned: boolean) => void,
 ): FeltCanvas {
   const f = layout.felt;
   const W = Math.round((f.x1 - f.x0) * FELT_PX_PER_M);
@@ -343,7 +348,7 @@ function makeFeltCanvas<B>(
     mat.map.repeat.x = -1;
     mat.map.offset.x = 1;
   }
-  const repaint = (highlight: ReadonlySet<string>, focus: string | null = null): void => {
+  const repaint = (highlight: ReadonlySet<string>, focus: string | null = null, turned = false): void => {
     const c = cv.getContext('2d');
     if (!c) return;
     const px = (x: number, z: number) => feltToPx(f, W, H, x, z);
@@ -351,8 +356,8 @@ function makeFeltCanvas<B>(
     c.fillRect(0, 0, W, H);
     c.fillStyle = FELT_LIGHT;
     c.fillRect(10, 10, W - 20, H - 20);
-    decorate(c, px);
-    for (const rg of layout.regions) paintRegion(c, f, W, H, rg, highlight.has(rg.id), rg.id === focus);
+    decorate(c, px, turned);
+    for (const rg of layout.regions) paintRegion(c, f, W, H, rg, highlight.has(rg.id), rg.id === focus, turned);
     // The ⚙️ table-settings ring printed under the raised button.
     const b = layout.settings;
     const [bx, by] = px(b.x, b.z);
@@ -368,19 +373,22 @@ function makeFeltCanvas<B>(
   return { cv, mat, repaint };
 }
 
-function crapsDecor(c: CanvasRenderingContext2D, px: (x: number, z: number) => [number, number]): void {
+function crapsDecor(c: CanvasRenderingContext2D, px: (x: number, z: number) => [number, number], turned: boolean): void {
   // The centre proposition box outline and the table name in the dice area.
   const [x0, y0] = px(-0.345, 0.305);
   const [x1, y1] = px(0.345, -0.215);
   c.lineWidth = 4;
   c.strokeStyle = LINE;
   c.strokeRect(x0, y0, x1 - x0, y1 - y0);
-  const [tx, ty] = px(0, -0.32);
+  c.save();
+  c.translate(...px(0, -0.32));
+  if (turned) c.rotate(Math.PI);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.font = '900 34px "Trebuchet MS", sans-serif';
   c.fillStyle = 'rgba(244, 236, 214, 0.35)';
-  c.fillText('★ STARSTATION CRAPS ★', tx, ty);
+  c.fillText('★ STARSTATION CRAPS ★', 0, 0);
+  c.restore();
 }
 
 function rouletteDecor(c: CanvasRenderingContext2D, px: (x: number, z: number) => [number, number]): void {
@@ -1183,8 +1191,11 @@ export function fairPlaqueCentre(b: { x: number; z: number; r: number }, at: 'ri
 export const FAIR_PLAQUE_SIZE = { w: PLAQUE_W, h: PLAQUE_H };
 
 /** A small brass-edged plaque lying on the felt by the ⚙️, reading the same
- *  way as the gear (for the players on the −z rail). */
-function buildFairPlaque(ctx: PiecesCtx, b: { x: number; z: number; r: number }, at: 'right' | 'front'): { set(fair: boolean): void } {
+ *  way as the gear (for the players on the −z rail; turned, for one on the
+ *  +z rail). */
+function buildFairPlaque(
+  ctx: PiecesCtx, b: { x: number; z: number; r: number }, at: 'right' | 'front',
+): { set(fair: boolean): void; turn(turned: boolean): void } {
   const fairMat = solidCanvas(plaqueCanvas(true));
   const friendlyMat = solidCanvas(plaqueCanvas(false));
   const geo = new THREE.PlaneGeometry(PLAQUE_W, PLAQUE_H);
@@ -1205,6 +1216,9 @@ function buildFairPlaque(ctx: PiecesCtx, b: { x: number; z: number; r: number },
       if (fair === shown) return;
       shown = fair;
       mesh.material = fair ? fairMat : friendlyMat;
+    },
+    turn(turned) {
+      mesh.rotation.y = turned ? Math.PI : 0;
     },
   };
 }
@@ -1377,7 +1391,7 @@ interface Common {
   pools: ChipPools;
   railHit: THREE.Mesh;
   settings: { mesh: THREE.Mesh; setHot(hot: boolean): void };
-  plaque: { set(fair: boolean): void };
+  plaque: { set(fair: boolean): void; turn(turned: boolean): void };
   takeDown: ReturnType<typeof buildTakeDownButton>;
 }
 
@@ -1609,6 +1623,7 @@ class TableHandle implements CasinoTableVisualHandle {
   private highlightKey = '';
   private highlightIds: ReadonlySet<string> = new Set();
   private focusId: string | null = null;
+  private printTurned = false;
   private readonly plane = new THREE.Plane();
   private readonly v = new THREE.Vector3();
 
@@ -1709,13 +1724,24 @@ class TableHandle implements CasinoTableVisualHandle {
     if (key === this.highlightKey) return;
     this.highlightKey = key;
     this.highlightIds = ids;
-    this.c.felt.repaint(ids, this.focusId);
+    this.repaintFelt();
   }
 
   setFocusRegion(id: string | null): void {
     if (id === this.focusId) return;
     this.focusId = id;
-    this.c.felt.repaint(this.highlightIds, id);
+    this.repaintFelt();
+  }
+
+  setPrintTurned(turned: boolean): void {
+    if (turned === this.printTurned) return;
+    this.printTurned = turned;
+    this.c.plaque.turn(turned);
+    this.repaintFelt();
+  }
+
+  private repaintFelt(): void {
+    this.c.felt.repaint(this.highlightIds, this.focusId, this.printTurned);
   }
 
   toScreen(p: FeltPoint, camera: THREE.Camera): { x: number; y: number } | null {

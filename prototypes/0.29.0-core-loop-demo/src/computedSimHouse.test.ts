@@ -500,6 +500,35 @@ describe('the simulations\' house, as house.rs', () => {
     expect(room.entries('o:2:').map(([, v]) => v.k)).toEqual([other.pub]);
   });
 
+  it('a second house that stops lifts the round it holds, not one the first decided', () => {
+    const room = new TwinRoom();
+    const other = room.secondHouse();
+    room.start();
+    let parent = kit.sidAfter(null);
+    for (let r = 1; r <= 3; r++) {
+      const [a, b] = [kit.slip(alice, r, [red(5)]), kit.slip(bob, r, [red(5)])];
+      const c = kit.close(alice, r, parent, [a, b], kit.houseCommit(H, r));
+      room.put(a, b, c);
+      parent = c.hash;
+      // (The seeds are not in: the second sees the close, and no reveal.)
+      room.tick(200);
+      room.tick(200);
+      room.put(kit.reveal(r, 'alice'), kit.reveal(r, 'bob'));
+      room.tick(200);
+      expect(room.recs(`h:${r}:`).map((v) => v.k), `the first decides round ${r}`).toEqual([H.pub]);
+      expect(room.recs(`o:${r + 1}:`).map((v) => v.k), 'the second joined the round after it early').toEqual([other.pub]);
+    }
+    const down = (r: number): Record<string, unknown>[] => room.recs(`h:${r}:`).filter((v) => (v.x as string[]).length === 0);
+    // The first goes off, then the second, with one tick to say so.
+    room.house.steppingDown = true;
+    room.tick(200);
+    expect(down(4).map((v) => v.k)).toEqual([H.pub]);
+    other.steppingDown = true;
+    room.tickOne(other, 200);
+    expect(down(4).map((v) => v.k).sort()).toEqual([H.pub, other.pub].sort());
+    for (let r = 1; r <= 3; r++) expect(down(r), `a word on round ${r}`).toEqual([]);
+  });
+
   it('of two houses joining a round, only the one the pages name reveals', () => {
     const room = new TwinRoom();
     room.secondHouse();

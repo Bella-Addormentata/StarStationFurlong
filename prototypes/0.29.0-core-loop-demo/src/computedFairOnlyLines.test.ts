@@ -218,6 +218,10 @@ describe('where the focus goes when a press replaced its own control (cardFocusA
     expect(cardFocusAfter('computed-confirm', on('computed-off'))).toBe('computed-off');
     expect(cardFocusAfter('fair-only-off', on('house-fair'))).toBeNull();
     expect(cardFocusAfter('close', on())).toBeNull();
+    // The bet time's − and +: at the end of the steps the one that got there is dimmed.
+    expect(cardFocusAfter('bet-time-more', on('bet-time-less', 'bet-time-more'))).toBe('bet-time-more');
+    expect(cardFocusAfter('bet-time-more', on('bet-time-less'))).toBe('bet-time-less');
+    expect(cardFocusAfter('bet-time-less', on('bet-time-more'))).toBe('bet-time-more');
   });
 });
 
