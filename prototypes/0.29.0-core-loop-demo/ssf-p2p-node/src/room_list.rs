@@ -99,6 +99,9 @@ const RENEW: Duration = Duration::from_secs(10 * 60);
 /// How long an entry on a full list has its place at least, before it gives
 /// way to a computer that is not on it.
 const TURN: Duration = Duration::from_secs(5 * 60);
+/// How long a mark stands at most: as long as an entry can on the last of the
+/// lists its computer is taken off ([`hours_to_leave`]).
+const MARK_STANDS: Duration = Duration::from_secs(3 * BUCKET_SECS + STANDS.as_secs());
 
 /// The layout: this byte, the count, then per entry the node id (32 bytes),
 /// the unix second it stands until (4, big-endian) and the flags.
@@ -179,9 +182,12 @@ pub(crate) struct Listed {
 
 impl Listed {
     /// Does it stand at `now`? Not once its time is up, nor when it claims
-    /// more than twice [`STANDS`] ahead, which no clock near ours writes.
+    /// more than twice [`STANDS`] ahead, which no clock near ours writes. A
+    /// mark may claim more, where it covers an entry from a clock that was far
+    /// ahead ([`RoomNote::merged`]).
     fn stands(&self, now: u64) -> bool {
-        self.until > now && self.until <= now + 2 * STANDS.as_secs()
+        let most = if self.off { MARK_STANDS } else { 2 * STANDS };
+        self.until > now && self.until <= now + most.as_secs()
     }
 
     /// Has it had its place for [`TURN`] at `now`?
@@ -303,6 +309,14 @@ fn standing(room_key: &[u8; 32], entries: impl IntoIterator<Item = Listed>, now:
     out.into_iter().map(|(_, entry)| entry).collect()
 }
 
+/// The last moment to which an entry of `node`, or the mark `node`, stands in
+/// any of `versions`. One from a clock that was far ahead counts too: it does
+/// not stand yet, but will.
+fn last_until(versions: &[Version<Listed>], node: &[u8; 32], now: u64) -> Option<u64> {
+    let written = versions.iter().flat_map(|(_, entries)| entries).filter(|entry| entry.node == *node);
+    written.map(|entry| entry.until).filter(|until| *until > now && *until <= now + MARK_STANDS.as_secs()).max()
+}
+
 /// The computers among `entries`, without the marks of those taken off.
 fn computers(entries: Vec<Listed>) -> Vec<Listed> {
     entries.into_iter().filter(|entry| !entry.off).collect()
@@ -390,24 +404,24 @@ impl SharedNote for RoomNote<'_> {
     }
 
     /// Switched off, a computer leaves the list as it is where no version
-    /// has an entry of its, or the newest has its mark already. One it wrote
-    /// while its clock was far ahead counts too: it does not stand yet, but
-    /// will. Where others' marks have every place, it goes on trying until
-    /// one of them ends, or the last entry of its own does.
+    /// has an entry of its, or the newest has its mark already. Where others'
+    /// marks have every place, it goes on trying until one of them ends, or
+    /// the last entry of its own does.
     fn merged(&self, versions: &[Version<Listed>], now: u64) -> Result<Option<Vec<Listed>>, String> {
         let mark = off_name(&self.room_key, &self.me);
-        let listed = || versions.iter().flat_map(|(_, entries)| entries).any(|entry| entry.node == self.me && entry.until > now);
+        let listed = last_until(versions, &self.me, now);
         let mine = match self.mine() {
             Some(mine) => mine,
-            None if self.settled(versions, now) || !listed() => return Ok(None),
+            None if self.settled(versions, now) || listed.is_none() => return Ok(None),
             None => Listed { node: mark, until: now + STANDS.as_secs(), here: false, holds: false, off: true },
         };
-        let (own, others): (Vec<Listed>, Vec<Listed>) =
-            self.standing(versions, now).into_iter().partition(|entry| entry.node == self.me || entry.node == mark);
         // It counts over what this computer wrote before, also where its
-        // clock was put back since.
-        let until = own.iter().map(|entry| entry.until + 1).fold(mine.until, u64::max);
-        let list = joined(others, Listed { until, ..mine }, now);
+        // clock was put back since, as far as it stands itself with that.
+        let most = if mine.off { MARK_STANDS } else { 2 * STANDS };
+        let before = listed.max(last_until(versions, &mark, now)).map_or(0, |until| until + 1);
+        let until = mine.until.max(before.min(now + most.as_secs()));
+        let others = self.standing(versions, now).into_iter().filter(|entry| entry.node != self.me && entry.node != mark);
+        let list = joined(others.collect(), Listed { until, ..mine }, now);
         if mine.off && list.is_none() {
             return Err("it is full of the marks of computers that were taken off".to_string());
         }
@@ -421,19 +435,15 @@ impl SharedNote for RoomNote<'_> {
     /// old one, read back because the write landed nowhere.
     fn settled(&self, versions: &[Version<Listed>], now: u64) -> bool {
         let mark = off_name(&self.room_key, &self.me);
-        let last = |node: [u8; 32]| {
-            let written = versions.iter().flat_map(|(_, entries)| entries);
-            written.filter(|entry| entry.node == node && entry.stands(now)).map(|entry| entry.until).max()
-        };
         shared_note::newest(versions).is_some_and(|newest| {
             let found = |node: [u8; 32]| newest.iter().find(|entry| entry.node == node);
             match (self.mine(), found(self.me), found(mark)) {
                 (Some(mine), Some(found), None) => {
                     (found.here, found.holds) == (mine.here, mine.holds)
                         && found.until + TURN.as_secs() >= mine.until
-                        && last(mark).is_none_or(|until| until < found.until)
+                        && last_until(versions, &mark, now).is_none_or(|until| until < found.until)
                 }
-                (None, None, Some(found)) => last(self.me).is_none_or(|until| until <= found.until),
+                (None, None, Some(found)) => last_until(versions, &self.me, now).is_none_or(|until| until <= found.until),
                 _ => false,
             }
         })
@@ -1243,6 +1253,27 @@ mod tests {
         assert_eq!(left, [Listed { until: ahead.until + 1, ..mark(1, 0) }]);
         assert!(both([ahead, left[0]], ahead.until).iter().all(|entry| entry.off));
         assert!(both([ahead, left[0]], ahead.until + 1).is_empty());
+        // So does one of an entry that does not stand yet, since its clock was
+        // an hour ahead, or as far as the lists it is taken off go: an older
+        // version may have it still when it does.
+        for hours in [1, 3] {
+            let ahead = Listed { until: NOW + STAND + hours * BUCKET_SECS - 1, ..holder(1, 0) };
+            let versions = [(1, vec![ahead, holder(2, 0)])];
+            assert_eq!(standing(&ROOM, versions[0].1.clone(), NOW), [holder(2, 0)]);
+            let leaves = note(1, None, &off);
+            let left = leaves.merged(&versions, NOW).unwrap().expect("it is on the list");
+            assert_eq!(left, [holder(2, 0), Listed { until: ahead.until + 1, ..mark(1, 0) }]);
+            let versions = [(2, left.clone()), versions[0].clone()];
+            assert!(leaves.settled(&versions, NOW) && both([ahead, left[1]], ahead.until - 1).iter().all(|entry| entry.off));
+            // A mark that ends before it does is not enough.
+            assert!(!leaves.settled(&[(2, vec![mark(1, 0)]), versions[1].clone()], NOW));
+            // Whoever writes the list next keeps the mark on it.
+            let next = note(2, Some(holder(2, 0)), &on).merged(&versions, NOW).unwrap().expect("there is room");
+            assert!(next.contains(&left[1]));
+            // Switched on again, the computer is on the newest list at once.
+            let back = note(1, Some(holder(1, 0)), &on).merged(&versions, NOW).unwrap().expect("there is room");
+            assert_eq!(computers(standing(&ROOM, back, NOW)).len(), 2);
+        }
 
         // Switched on again, the computer's next entry counts over it at once.
         let versions = [(1, vec![holder(1, 60)]), (2, vec![mark(1, 0)])];
@@ -1798,7 +1829,7 @@ mod tests {
             assert_eq!(lines().await, [ahead]);
             assert_eq!(write_list(&first, &on, &room, node(1), None, written_at - back).await.map(nodes), Ok(vec![]));
             let left = lines().await;
-            assert!(left.len() == 1 && left[0].off, "{back} s: {left:?}");
+            assert!(left.len() == 1 && left[0].off && left[0].until > ahead.until, "{back} s: {left:?}");
         }
     }
 
