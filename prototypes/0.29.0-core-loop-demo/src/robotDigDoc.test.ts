@@ -66,7 +66,7 @@ const take = (id: string, ore: OreKind, may = () => true) => emptyHopper(id, ore
 /** The player makes something of all the ore they have. */
 function useUp(): void {
   const pack = JSON.parse(stores.get(me.id)?.get('ssf-ore-pack') ?? '{}');
-  stores.set(me.id, new Map([['ssf-ore-pack', JSON.stringify({ ...pack, iron: 0, silica: 0 })]]));
+  stores.set(me.id, new Map([['ssf-ore-pack', JSON.stringify({ ...pack, ...noOre() })]]));
 }
 const inside = (id: string): OreCount | undefined => diggerAt(id)?.ore;
 const held = (id: string): number => oreTotal(inside(id) ?? noOre());
@@ -390,7 +390,7 @@ describe('days on end', () => {
           if (!isLeft(seam)) continue;
           const loose = Object.assign(newCut(0), { spent: CRYSTALS });
           loose.heat.fill(1, 0, CRYSTALS);
-          await bringIn(loose, seam, day, () => true);
+          expect(await bringIn(loose, seam, day, () => true)).toMatchObject({ unit: 0 });
           useUp();
           cut.set(`${day} ${seam.id}`, (cut.get(`${day} ${seam.id}`) ?? 0) + 1);
         }
