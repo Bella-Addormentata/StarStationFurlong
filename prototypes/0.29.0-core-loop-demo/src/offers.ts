@@ -20,6 +20,7 @@
  */
 import * as Y from 'yjs';
 import { getIdentityPub, signIdentity, verifyIdentity } from './keypair';
+import { storageOf } from './playersHere';
 import { offerSignBytes } from './offerBytes';
 import { deedIn, deedOfferTime, endDeedOffer, giveDeed, ownerKeyIn, takeDeed } from './roomDeedDoc';
 import type { OfferAsset, TransferOffer } from './offerBytes';
@@ -290,8 +291,9 @@ export function setDeedRedeemed(fn: ((o: TransferOffer) => void) | null): void {
  *
  *  A changed game can still take one that ran out, by saying that it was earlier.
  *  So a month later the offer is ended for good. Not at once: somebody may have
- *  taken it in time, and their computer has not met this one since. The player's
- *  other computers don't know of the offer, and leave it as it is. */
+ *  taken it in time, and their computer has not met this one since. Whichever of
+ *  the player's computers they are in the room on does this: each of them knows
+ *  all their offers (myThings.ts). */
 export function standByOffers(roomId: string): void {
   if (!docAlive()) return;
   for (const { offer } of offersMade()) {
@@ -502,13 +504,21 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
 // ── Personal "offers I made" ledger (for the ✗ REVOKE list) ─────────────────
 
 const MADE_KEY = 'ssf-offers-made';
+const storage = storageOf();
 const MAX_MADE = 32;
 
 export interface MadeOfferEntry { offer: TransferOffer; encoded: string }
 
+/** Who tells the player's other computers of an offer made here (myThingsHere.ts).
+ *  Null: it was taken back, or is over for good. */
+let tell: (nonce: string, offer: TransferOffer | null) => void = () => {};
+export function onOfferChange(teller: typeof tell): void {
+  tell = teller;
+}
+
 export function offersMade(): MadeOfferEntry[] {
   try {
-    const arr = JSON.parse(localStorage.getItem(MADE_KEY) ?? '[]');
+    const arr = JSON.parse(storage.getItem(MADE_KEY) ?? '[]');
     return Array.isArray(arr) ? arr.filter((e) => typeof e?.offer?.nonce === 'string') : [];
   } catch { return []; }
 }
@@ -519,12 +529,14 @@ export function recordOfferMade(offer: TransferOffer): void {
     const rest = offersMade().filter(({ offer: o }) => o.nonce !== offer.nonce
       && (o.asset.kind === 'deed' // however many: each until it is ended (standByOffers)
         || (o.expiresAt > Date.now() && ++others <= MAX_MADE)));
-    localStorage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
+    storage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
   } catch { /* session-only */ }
+  tell(offer.nonce, offer);
 }
 
 export function dropOfferMade(nonce: string): void {
   try {
-    localStorage.setItem(MADE_KEY, JSON.stringify(offersMade().filter((e) => e.offer.nonce !== nonce)));
+    storage.setItem(MADE_KEY, JSON.stringify(offersMade().filter((e) => e.offer.nonce !== nonce)));
   } catch { /* ignore */ }
+  tell(nonce, null);
 }

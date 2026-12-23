@@ -15,7 +15,7 @@ vi.stubGlobal('localStorage', {
 });
 
 const {
-  DHT_WAIT_MS, HOME_WAIT_MS, NODE_WAIT_MS, ROUND_MS, createHomeLine, createLastRoomKeeper, expectOthers, hearNote, lookForLastRoom, otherComputers,
+  DHT_WAIT_MS, HOME_WAIT_MS, NODE_WAIT_MS, ROUND_MS, createHomeLine, createLastRoomKeeper, expectOthers, hearNote, hearNotes, lookForLastRoom, otherComputers,
   readDhtNotes, waitsForOthers, writeDhtNote,
 } = await import('./lastRoomKeeper');
 const { lastRoomAt, putLastRoomAt } = await import('./lastRoom');
@@ -73,6 +73,16 @@ describe('what this computer knows of the others', () => {
     hearNote(ME, note(NOW - 5, 'laptop', 'pool'));
     hearNote(ME, note(NOW - 9, 'desk', 'garden'));
     expect(otherComputers(ME)).toEqual({ copied: 0, heard: NOW - 5, note: note(NOW - 5, 'laptop', 'pool') });
+  });
+
+  it('takes a note of this one for no news, unless another player was here since', () => {
+    putLastRoomAt(NOW);
+    hearNotes(ME, 'desk', [note(NOW, 'desk')]);
+    expect(otherComputers(ME)).toBeNull();
+    // Their own backup is loaded again, over the other player's game.
+    putLastRoomAt(0);
+    hearNotes(ME, 'desk', [note(NOW - 9, 'laptop', 'pool'), note(NOW, 'desk')]);
+    expect(otherComputers(ME)!.note).toEqual(note(NOW, 'desk'));
   });
 
   it('does not wait for one that was not heard of for a month', () => {
@@ -269,7 +279,7 @@ describe('while the game runs', () => {
       readDht: async () => {
         dht.reads++;
         if (dht.ms) await wait(dht.ms);
-        for (const n of dht.notes) if (n.from !== 'desk') hearNote(ME, n);
+        hearNotes(ME, 'desk', dht.notes);
       },
       writeDht: async (n) => void log.push(`DHT: ${said(n)}`),
       placeAtHome: async (n) => {

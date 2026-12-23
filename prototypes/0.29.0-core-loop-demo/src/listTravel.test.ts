@@ -1,7 +1,7 @@
 /**
- * 🏘️✉️ The list of the player's modules on its way: what one computer leaves on
- * the DHT and in the home, the others take in, and nobody else can read. No
- * list is written over by a computer that has not seen it.
+ * 📋✉️ A list of the player's on its way, by the one of their modules: what one
+ * computer leaves on the DHT and in the home, the others take in, and nobody else
+ * can read. No list is written over by a computer that has not seen it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -41,8 +41,8 @@ const allSealed = async (): Promise<void> => {
 };
 
 const { importRecoveryKey } = await import('./keypair');
-const { myModules, sayGone, sayOfModule } = await import('./myModules');
-const { HOME_LISTS_MAP, createModuleExchange, inParts, leaveInHome, readInHome, readOnDht, writeOnDht } = await import('./myModulesTravel');
+const { MODULES, myModules, sayGone, sayOfModule } = await import('./myModules');
+const { createListExchange, inParts, leaveInHome, readInHome, readOnDht, writeOnDht } = await import('./listTravel');
 const { noteKind } = await import('./sealedNotes');
 type MyModule = import('./myModules').MyModule;
 
@@ -96,47 +96,47 @@ beforeEach(() => {
 
 describe('the list on the DHT', () => {
   const HERE = 'http://node';
-  const read = (now = NOW) => readOnDht(HERE, now);
+  const read = (now = NOW) => readOnDht(MODULES, HERE, now);
 
   it('lies there in items of one length, the latest word first, and is read back whole', async () => {
-    expect(await writeOnDht(HERE, many(30), NOW, [])).toBe('stored');
+    expect(await writeOnDht(MODULES, HERE, many(30), NOW, [])).toBe('stored');
     expect(items.size).toBeGreaterThan(5);
     expect(items.size).toBeLessThanOrEqual(8);
     expect(new Set([...items.values()].map((item) => atob(item.v).length))).toEqual(new Set([992]));
-    expect(await read()).toEqual({ modules: many(30), versions: [NOW], whole: true });
+    expect(await read()).toEqual({ entries: many(30), versions: [NOW], whole: true });
     // …and as one of the hour before: nothing is there for this one yet.
-    expect(await read(NOW + HOUR)).toEqual({ modules: many(30), versions: [], whole: true });
+    expect(await read(NOW + HOUR)).toEqual({ entries: many(30), versions: [], whole: true });
   });
 
   it('takes one item for the few modules most players have', () => {
-    expect(inParts(many(4)).others).toEqual([]);
-    expect(inParts(many(200)).others).toHaveLength(7);
-    expect(inParts(many(4)).first.length).toBeLessThanOrEqual(964);
+    expect(inParts(MODULES, many(4)).others).toEqual([]);
+    expect(inParts(MODULES, many(200)).others).toHaveLength(15);
+    expect(inParts(MODULES, many(4)).first.length).toBeLessThanOrEqual(964);
   });
 
   it('goes on without what no item can hold, and what has been gone for a month', async () => {
     const long = module(1, { name: 'x'.repeat(1000) });
     const old = { roomId: 'old', at: NOW - 31 * DAY, is: 'gone', name: '' } as MyModule;
     const lately = { ...old, roomId: 'lately', at: NOW - 29 * DAY };
-    await writeOnDht(HERE, [module(0), long, module(2), lately, old], NOW, []);
-    expect((await read()).modules).toEqual([module(0), module(2), lately]);
+    await writeOnDht(MODULES, HERE, [module(0), long, module(2), lately, old], NOW, []);
+    expect((await read()).entries).toEqual([module(0), module(2), lately]);
   });
 
   it('is the player\'s alone', async () => {
-    await writeOnDht(HERE, many(9), NOW, []);
+    await writeOnDht(MODULES, HERE, many(9), NOW, []);
     const mine = [...items.keys()];
     importRecoveryKey(key(2));
-    await writeOnDht(HERE, many(9), NOW, []);
+    await writeOnDht(MODULES, HERE, many(9), NOW, []);
     expect(new Set([...items.keys()]).size).toBe(2 * mine.length); // under keys of their own
     items.clear();
     for (const k of requests.splice(0)) expect(k).toMatch(/^write/);
     importRecoveryKey(key(1));
-    await writeOnDht(HERE, many(9), NOW, []);
+    await writeOnDht(MODULES, HERE, many(9), NOW, []);
     // Another player who knew where to look has a value that opens for nobody else.
     const [first] = items.values();
     importRecoveryKey(key(2));
     vi.stubGlobal('fetch', async () => ({ json: async () => ({ ok: true, done: true, notes: [first] }) }));
-    expect((await read()).modules).toEqual([]);
+    expect((await read()).entries).toEqual([]);
   });
 
   it('stays the player\'s where another one takes over the computer between two parts', async () => {
@@ -145,45 +145,45 @@ describe('the list on the DHT', () => {
       importRecoveryKey(key(2));
       return answered;
     });
-    await writeOnDht(HERE, many(9), NOW, []);
+    await writeOnDht(MODULES, HERE, many(9), NOW, []);
     vi.stubGlobal('fetch', node);
-    expect((await read()).modules).toEqual([]);
+    expect((await read()).entries).toEqual([]);
     importRecoveryKey(key(1));
-    expect((await read()).modules).toEqual(many(9));
+    expect((await read()).entries).toEqual(many(9));
   });
 
   it('goes nowhere near another player\'s, where they take over while it is sealed', async () => {
-    const leaving = writeOnDht(HERE, many(9), NOW, []);
+    const leaving = writeOnDht(MODULES, HERE, many(9), NOW, []);
     importRecoveryKey(key(2));
     await leaving;
     expect((await read()).versions).toEqual([]);
     importRecoveryKey(key(1));
-    expect((await read()).modules).toEqual(many(9));
+    expect((await read()).entries).toEqual(many(9));
   });
 
   it('can be written over one of a computer whose clock runs fast', async () => {
-    await writeOnDht(HERE, [module(1)], NOW + DAY, []);
+    await writeOnDht(MODULES, HERE, [module(1)], NOW + DAY, []);
     const ahead = items.values().next().value!;
     items.clear();
-    await writeOnDht(HERE, [module(1)], NOW, []);
+    await writeOnDht(MODULES, HERE, [module(1)], NOW, []);
     const [k] = items.keys();
     items.set(k, { ...items.get(k)!, seq: ahead.seq });
     const { versions } = await read();
     expect(versions).toEqual([NOW + DAY]);
-    expect(await writeOnDht(HERE, [module(1), module(2)], NOW, versions!)).toBe('stored');
-    expect(await read()).toMatchObject({ modules: [module(1), module(2)], versions: [NOW + DAY + 1] });
+    expect(await writeOnDht(MODULES, HERE, [module(1), module(2)], NOW, versions!)).toBe('stored');
+    expect(await read()).toMatchObject({ entries: [module(1), module(2)], versions: [NOW + DAY + 1] });
   });
 
   it('is not written over by a computer that has not seen it', async () => {
-    await writeOnDht(HERE, [module(1)], NOW, []);
-    expect(await writeOnDht(HERE, [module(2)], NOW + 5, [])).toBe('refused');
-    expect(await writeOnDht(HERE, [module(2)], NOW + 5, [NOW - 5])).toBe('refused');
-    expect((await read()).modules).toEqual([module(1)]);
-    expect(await writeOnDht(HERE, [module(2)], NOW + 5, [NOW])).toBe('stored');
+    await writeOnDht(MODULES, HERE, [module(1)], NOW, []);
+    expect(await writeOnDht(MODULES, HERE, [module(2)], NOW + 5, [])).toBe('refused');
+    expect(await writeOnDht(MODULES, HERE, [module(2)], NOW + 5, [NOW - 5])).toBe('refused');
+    expect((await read()).entries).toEqual([module(1)]);
+    expect(await writeOnDht(MODULES, HERE, [module(2)], NOW + 5, [NOW])).toBe('stored');
   });
 
   it('is read as one computer left it, while another writes a longer or a shorter one', async () => {
-    await writeOnDht(HERE, many(20), NOW, []);
+    await writeOnDht(MODULES, HERE, many(20), NOW, []);
     const lists = [many(3), many(30).slice(10), many(30)];
     for (const next of lists) {
       const before = await read();
@@ -193,31 +193,63 @@ describe('the list on the DHT', () => {
         // The first part of this hour is with the reader, and the others are not yet.
         if (url.endsWith([...items.keys()].find((k) => items.get(k)!.seq === before.versions![0])!) && written++ === 0) {
           vi.stubGlobal('fetch', node);
-          expect(await writeOnDht(HERE, next, NOW, before.versions!)).toBe('stored');
+          expect(await writeOnDht(MODULES, HERE, next, NOW, before.versions!)).toBe('stored');
         }
         return answered;
       });
       expect(await read()).toEqual(before);
       expect(written).toBe(1);
-      expect((await read()).modules).toEqual(next);
+      expect((await read()).entries).toEqual(next);
     }
   });
 
+  it('is asked for once where it lies there from two hours', async () => {
+    await writeOnDht(MODULES, HERE, many(30), NOW, []);
+    await writeOnDht(MODULES, HERE, many(30), NOW + HOUR, []);
+    const rooms = async (now: number): Promise<number> => new Set((await read(now)).entries.map((m) => m.roomId)).size;
+    const { others } = inParts(MODULES, many(30));
+    expect(others.length).toBeGreaterThan(4);
+    requests = [];
+    expect([await rooms(NOW + HOUR), requests.length]).toEqual([30, 3 + others.length]);
+    // …and the one of the hour before beside it, where it says something else.
+    await writeOnDht(MODULES, HERE, many(50).slice(20), NOW + HOUR, [NOW + HOUR]);
+    expect(await rooms(NOW + HOUR)).toBe(50);
+  });
+
+  it('leaves room for other requests to the node', async () => {
+    let [now, most] = [0, 0];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      most = Math.max(most, ++now);
+      await new Promise(setImmediate);
+      return node(url, init).finally(() => { now--; });
+    });
+    await writeOnDht(MODULES, HERE, many(40), NOW, []);
+    expect([now, most]).toEqual([0, 4]);
+    most = 0;
+    expect(await Promise.all([read(), read(NOW + HOUR)])).toHaveLength(2);
+    expect([now, most]).toEqual([0, 4]);
+    // One that goes wrong lets the next one through too.
+    answer = () => 'silent';
+    await Promise.allSettled([read(), writeOnDht(MODULES, HERE, many(40), NOW, []), writeOnDht(MODULES, HERE, many(1), NOW, [])]);
+    answer = () => 'whole';
+    expect((await read()).entries).toEqual(many(40));
+  });
+
   it('stands until all parts of the next one are there', async () => {
-    await writeOnDht(HERE, many(3), NOW, []);
+    await writeOnDht(MODULES, HERE, many(3), NOW, []);
     const [first] = items.keys();
     let parts = 0;
     answer = (k) => (k !== first && ++parts === 2 ? 'cut' : 'whole');
-    expect(await writeOnDht(HERE, many(20), NOW, [NOW])).toBe('lost');
+    expect(await writeOnDht(MODULES, HERE, many(20), NOW, [NOW])).toBe('lost');
     answer = () => 'whole';
-    expect(await read()).toEqual({ modules: many(3), versions: [NOW], whole: true });
+    expect(await read()).toEqual({ entries: many(3), versions: [NOW], whole: true });
   });
 
   it('has no versions to write over where a part of it did not come in', async () => {
-    await writeOnDht(HERE, many(20), NOW - HOUR, []);
-    const earlier = [...items.keys()].at(-1)!; // the first part goes out last
-    await writeOnDht(HERE, many(20), NOW, []);
-    const [first, another] = [[...items.keys()].at(-1)!, [...items.keys()].at(-2)!];
+    await writeOnDht(MODULES, HERE, many(20), NOW - HOUR, []);
+    const [same, earlier] = [...items.keys()].slice(-2); // the first part goes out last
+    await writeOnDht(MODULES, HERE, many(20), NOW, []);
+    const [another, first] = [...items.keys()].slice(-2);
     for (const how of ['silent', 'cut', 'part'] as const) {
       answer = (k) => (k === first ? how : 'whole');
       expect(await read()).toMatchObject({ versions: null, whole: false });
@@ -226,20 +258,44 @@ describe('the list on the DHT', () => {
       expect(await read()).toMatchObject({ versions: [NOW], whole: false });
     }
     for (const how of ['silent', 'cut'] as const) {
-      answer = (k) => (k === another ? how : 'whole');
+      answer = (k) => (k === another || k === same ? how : 'whole');
       const there = await read();
       expect(there).toMatchObject({ versions: null, whole: false });
-      expect(there.modules.length).toBeGreaterThan(30);
+      expect(new Set(there.entries.map((m) => m.roomId)).size).toBeGreaterThan(15);
     }
     // There is only one of a further part: it is enough that it came in.
-    answer = (k) => (k === another ? 'part' : 'whole');
+    answer = (k) => (k === another || k === same ? 'part' : 'whole');
     expect(await read()).toMatchObject({ versions: [NOW], whole: true });
+  });
+
+  it('has a part that is gone under one hour from the other, whichever is read first', async () => {
+    const hours: string[][] = [];
+    for (const now of [NOW - HOUR, NOW]) {
+      await writeOnDht(MODULES, HERE, many(20), now, []);
+      hours.push([...items.keys()].slice(-2));
+    }
+    const { others } = inParts(MODULES, many(20));
+    for (const [part] of hours) {
+      const kept = items.get(part)!;
+      items.delete(part);
+      for (const [, late] of hours) {
+        vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+          if (url.endsWith(late)) await new Promise((go) => setTimeout(go, 20));
+          return node(url, init);
+        });
+        requests = [];
+        const { entries, versions, whole } = await read();
+        expect([new Set(entries.map((m) => m.roomId)).size, versions, whole]).toEqual([20, [NOW], true]);
+        expect(requests.length).toBeLessThanOrEqual(3 + others.length + 1);
+      }
+      items.set(part, kept);
+    }
   });
 
   describe('where its nodes hold different versions', () => {
     /** The first part of each list, as a computer wrote it that had read nothing. */
     const written = async (list: MyModule[], now: number): Promise<DhtNote> => {
-      await writeOnDht(HERE, list, now, []);
+      await writeOnDht(MODULES, HERE, list, now, []);
       const [k, item] = [...items].at(-1)!;
       items.delete(k);
       return item;
@@ -264,11 +320,11 @@ describe('the list on the DHT', () => {
       const [mine, theirs] = [await written(many(9), NOW), await written(many(18).slice(9), NOW + 5)];
       const held = [mine, mine, theirs, undefined, theirs];
       five(held);
-      const { modules, versions, whole } = await read();
-      expect([new Set(modules), versions, whole]).toEqual([new Set(many(18)), [NOW, NOW + 5], true]);
-      expect(await writeOnDht(HERE, many(18), NOW, versions!)).toBe('stored');
+      const { entries, versions, whole } = await read();
+      expect([new Set(entries), versions, whole]).toEqual([new Set(many(18)), [NOW, NOW + 5], true]);
+      expect(await writeOnDht(MODULES, HERE, many(18), NOW, versions!)).toBe('stored');
       expect(seqs(held)).toEqual(Array(5).fill(NOW + 6));
-      expect(await read()).toEqual({ modules: many(18), versions: [NOW + 6], whole: true });
+      expect(await read()).toEqual({ entries: many(18), versions: [NOW + 6], whole: true });
     });
 
     it('leaves alone one that came in since, and finds that out where most nodes hold it', async () => {
@@ -276,7 +332,7 @@ describe('the list on the DHT', () => {
       for (const [held, outcome] of [[[first, second, late, second, second], 'stored'], [[first, late, late, second, late], 'refused']] as const) {
         const after: DhtNote[] = [...held];
         five(after);
-        expect(await writeOnDht(HERE, [module(1), module(2)], NOW + 9, [NOW, NOW + 5])).toBe(outcome);
+        expect(await writeOnDht(MODULES, HERE, [module(1), module(2)], NOW + 9, [NOW, NOW + 5])).toBe(outcome);
         expect(seqs(after)).toEqual(held.map((item) => (item === late ? NOW + 7 : NOW + 9)));
       }
     });
@@ -285,7 +341,7 @@ describe('the list on the DHT', () => {
       for (const [answers, outcome] of [[[504], 'lost'], [[409, 504], 'refused']] as const) {
         const slow = vi.fn(async () => ({ status: answers[slow.mock.calls.length - 1] }));
         vi.stubGlobal('fetch', slow);
-        expect(await writeOnDht(HERE, [module(1)], NOW, [NOW - 5, NOW - 9, NOW - 12])).toBe(outcome);
+        expect(await writeOnDht(MODULES, HERE, [module(1)], NOW, [NOW - 5, NOW - 9, NOW - 12])).toBe(outcome);
         expect(slow).toHaveBeenCalledTimes(answers.length);
       }
     });
@@ -293,11 +349,11 @@ describe('the list on the DHT', () => {
 });
 
 describe('the list in the home', () => {
-  const lists = (doc: Y.Doc) => doc.getMap<{ day: number; sealed: string }>(HOME_LISTS_MAP);
-  const read = async (doc: Y.Doc, roomId = 'den'): Promise<unknown[]> => (await readInHome(doc, roomId)).modules;
+  const lists = (doc: Y.Doc) => doc.getMap<{ day: number; sealed: string }>(MODULES.homeMap);
+  const read = async (doc: Y.Doc, roomId = 'den'): Promise<unknown[]> => (await readInHome(MODULES, doc, roomId)).entries;
   /** As a computer does that has read what is there. */
   const leave = async (doc: Y.Doc, n: number, now = NOW): Promise<boolean> =>
-    leaveInHome(doc, 'den', many(n), now, (await readInHome(doc, 'den')).names);
+    leaveInHome(MODULES, doc, 'den', many(n), now, (await readInHome(MODULES, doc, 'den')).names);
 
   it('is there whole, and shows a visitor its day and its rough length', async () => {
     const doc = new Y.Doc();
@@ -340,9 +396,9 @@ describe('the list in the home', () => {
   it('leaves alone what came in after it was read, and what it cannot read', async () => {
     const doc = new Y.Doc();
     await leave(doc, 1);
-    const { names } = await readInHome(doc, 'den');
+    const { names } = await readInHome(MODULES, doc, 'den');
     await leave(doc, 3); // another computer of the player's
-    await leaveInHome(doc, 'den', many(9).slice(8), NOW, names);
+    await leaveInHome(MODULES, doc, 'den', many(9).slice(8), NOW, names);
     expect(new Set(await read(doc))).toEqual(new Set([...many(3), module(8)]));
     lists(doc).set('of a newer game', { day: 20_800, sealed: 'AAAA' });
     await leave(doc, 9);
@@ -378,14 +434,14 @@ describe('the list in the home', () => {
   it('is found in the end behind any number of things that only have the player\'s name, and those go', async () => {
     const doc = new Y.Doc();
     await leaveJunk(doc, 100);
-    await leaveInHome(doc, 'den', many(3), NOW, []); // the laptop's, which is off by now
+    await leaveInHome(MODULES, doc, 'den', many(3), NOW, []); // the laptop's, which is off by now
     let modules = many(1).slice(1);
     let turns = 0;
     for (let whole = false; !whole; turns++) {
-      const read = await readInHome(doc, 'den');
-      modules = [...modules, ...read.modules];
+      const read = await readInHome(MODULES, doc, 'den');
+      modules = [...modules, ...read.entries];
       whole = read.whole;
-      expect(await leaveInHome(doc, 'den', modules, NOW, read.names)).toBe(true);
+      expect(await leaveInHome(MODULES, doc, 'den', modules, NOW, read.names)).toBe(true);
     }
     expect([turns, modules, lists(doc).size]).toEqual([7, many(3), 1]);
   });
@@ -419,8 +475,8 @@ describe('the list in the home', () => {
   it('stays as it lies there where another player loads their backup while the next one is being sealed', async () => {
     const doc = new Y.Doc();
     await leave(doc, 3);
-    const { names } = await readInHome(doc, 'den');
-    const leaving = leaveInHome(doc, 'den', many(4), NOW, names);
+    const { names } = await readInHome(MODULES, doc, 'den');
+    const leaving = leaveInHome(MODULES, doc, 'den', many(4), NOW, names);
     importRecoveryKey(key(2));
     await leaving;
     expect(await read(doc)).toEqual([]);
@@ -430,18 +486,18 @@ describe('the list in the home', () => {
 
   it('is not taken for junk where another player loads their backup while it is read', async () => {
     const doc = new Y.Doc();
-    for (const n of [1, 2, 3]) await leaveInHome(doc, 'den', many(n), NOW, []);
-    const reading = readInHome(doc, 'den');
+    for (const n of [1, 2, 3]) await leaveInHome(MODULES, doc, 'den', many(n), NOW, []);
+    const reading = readInHome(MODULES, doc, 'den');
     importRecoveryKey(key(2));
-    expect(await reading).toMatchObject({ modules: many(1), names: [[...lists(doc).keys()][0]] });
+    expect(await reading).toMatchObject({ entries: many(1), names: [[...lists(doc).keys()][0]] });
   });
 
   it('is not left where none of their computers would open it, for its length', async () => {
     const doc = new Y.Doc();
     const [long, longer] = [700_000, 760_000].map((length) => [module(1, { name: 'x'.repeat(length) })]);
-    await leaveInHome(doc, 'den', longer, NOW, []);
+    await leaveInHome(MODULES, doc, 'den', longer, NOW, []);
     expect(lists(doc).size).toBe(0);
-    await leaveInHome(doc, 'den', long, NOW, []);
+    await leaveInHome(MODULES, doc, 'den', long, NOW, []);
     expect(await read(doc)).toEqual(long);
   });
 
@@ -468,7 +524,7 @@ describe('computers of one player', () => {
     const learned: string[] = [];
     const calls = { home: 0, notice: 0 };
     const state = { pub: ME, home };
-    const exchange = createModuleExchange({
+    const exchange = createListExchange(MODULES, {
       pub: () => {
         at = name;
         return state.pub;
@@ -537,10 +593,10 @@ describe('computers of one player', () => {
   it('leave it once more where the player left their home while it was being sealed', async () => {
     const [left, now] = [new Y.Doc(), new Y.Doc()];
     const laptop = computer('laptop', { dht: false, home: left });
-    left.getMap(HOME_LISTS_MAP).observe(() => { laptop.state.home = now; }); // too late for that one
+    left.getMap(MODULES.homeMap).observe(() => { laptop.state.home = now; }); // too late for that one
     laptop.say('den');
     await laptop.play();
-    expect((await readInHome(now, 'den')).modules.map((m) => m.roomId)).toEqual(['den']);
+    expect((await readInHome(MODULES, now, 'den')).entries.map((m) => m.roomId)).toEqual(['den']);
     // Two rounds, each of which asks for the home before and after, and then no more.
     expect(laptop.calls).toEqual({ home: 4, notice: 2 });
   });
@@ -584,7 +640,7 @@ describe('computers of one player', () => {
 
   it('go on until they have seen all that lies in the home, and no longer', async () => {
     const home = new Y.Doc();
-    const lists = home.getMap<unknown>(HOME_LISTS_MAP);
+    const lists = home.getMap<unknown>(MODULES.homeMap);
     const laptop = computer('laptop', { dht: false, home });
     laptop.say('den');
     await laptop.play();
@@ -636,7 +692,7 @@ describe('computers of one player', () => {
     expect(settled).toBeLessThan(4);
     for (const one of [desktop, laptop]) await one.play();
     expect(updates).toBe(settled);
-    expect(mine.getMap(HOME_LISTS_MAP).size).toBe(1);
+    expect(mine.getMap(MODULES.homeMap).size).toBe(1);
   });
 
   it('write nothing over a list they could not read', async () => {
@@ -677,8 +733,8 @@ describe('computers of one player', () => {
     const all = ['laptop', 'desktop', 'travel'].map((name) => computer(name));
     for (const one of all) one.say(`of-${all.indexOf(one)}`);
     await all[0].play(); // …the others play on beside it
-    const { modules, versions } = await readOnDht('http://node', Date.now());
-    expect(modules.map((m) => m.roomId).sort()).toEqual(['of-0', 'of-1', 'of-2']);
+    const { entries, versions } = await readOnDht(MODULES, 'http://node', Date.now());
+    expect(entries.map((m) => m.roomId).sort()).toEqual(['of-0', 'of-1', 'of-2']);
     expect(versions).toHaveLength(1);
     for (const one of all) one.exchange.soon();
     await all[0].play();
@@ -698,7 +754,7 @@ describe('computers of one player', () => {
       expect(tried).toBe(status === 409 ? 3 : 1);
       refusing = false;
       await desktop.play();
-      expect((await readOnDht('http://node', Date.now())).modules.map((m) => m.roomId)).toContain(`module-${status}`);
+      expect((await readOnDht(MODULES, 'http://node', Date.now())).entries.map((m) => m.roomId)).toContain(`module-${status}`);
     }
   });
 
@@ -714,7 +770,7 @@ describe('computers of one player', () => {
     expect(items.size).toBe(2);
     answer = () => 'whole';
     expect(await laptop.play()).toEqual(['den own']);
-    expect((await readOnDht('http://node', Date.now() + 2 * HOUR)).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
+    expect((await readOnDht(MODULES, 'http://node', Date.now() + 2 * HOUR)).entries.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
   });
 
   it('ask a DHT that does not answer less and less often, and then no more', async () => {
@@ -748,7 +804,7 @@ describe('computers of one player', () => {
     vi.stubGlobal('fetch', node);
     for (const reject of waiting) reject(new Error('no answer'));
     await desktop.play();
-    expect((await readOnDht('http://node', Date.now())).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
+    expect((await readOnDht(MODULES, 'http://node', Date.now())).entries.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
   });
 
   it('pass on by one way what came by the other', async () => {
@@ -757,14 +813,14 @@ describe('computers of one player', () => {
     await desktop.play();
     const home = new Y.Doc();
     const laptop = computer('laptop', { home });
-    const written = new Promise<void>((resolve) => home.getMap(HOME_LISTS_MAP).observe(() => resolve()));
+    const written = new Promise<void>((resolve) => home.getMap(MODULES.homeMap).observe(() => resolve()));
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       await written; // the home is done by the time the DHT answers
       return node(url, init);
     });
     laptop.say('ship');
     expect(await laptop.play()).toEqual(['den own']);
-    expect((await readInHome(home, 'den')).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
+    expect((await readInHome(MODULES, home, 'den')).entries.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
   });
 
   it('are asked for nothing when there is only one, and once a page otherwise', async () => {
@@ -801,7 +857,7 @@ describe('computers of one player', () => {
     release();
     await desktop.play();
     expect(desktop.calls.home).toBe(2);
-    expect((await readOnDht('http://node', Date.now())).modules.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
+    expect((await readOnDht(MODULES, 'http://node', Date.now())).entries.map((m) => m.roomId).sort()).toEqual(['den', 'ship']);
   });
 
   it('stop where another player takes over the computer meanwhile', async () => {

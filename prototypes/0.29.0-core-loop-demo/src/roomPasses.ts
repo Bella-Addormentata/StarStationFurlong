@@ -29,6 +29,8 @@
  * The list is LOCAL (per-install, localStorage) — it is your set of keys, not
  * shared room truth. The raw seed is stored so a reload can re-warm every room
  * with full reachability (memberHints live only in the seed / active session).
+ * What the player adds and removes goes on to their own other computers, sealed
+ * (myThings.ts).
  */
 
 import type * as Y from 'yjs';
@@ -36,6 +38,7 @@ import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
+import { storageOf } from './playersHere';
 import { plainRoomName } from './roomDeed';
 import { deedOwnerIn, ownerKeyIn } from './roomDeedDoc';
 
@@ -47,6 +50,7 @@ export interface RoomPass {
   seed: string;
   roomId: string;
   name: string;
+  /** When the player put it here; 0 where the game did, by itself. */
   addedAt: number;
 }
 
@@ -74,6 +78,7 @@ const BACKFILL_RESYNC_MS = 2_000; // re-issue SyncStep1 at most this often while
 
 let deps: RoomPassDeps | null = null;
 let passes: RoomPass[] = [];
+const storage = storageOf();
 const prefetches = new Map<string, Prefetch>();
 const listeners = new Set<() => void>();
 let activeRoomId: string | null = null;
@@ -82,7 +87,7 @@ let activeRoomId: string | null = null;
 
 function load(): RoomPass[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -97,7 +102,7 @@ function load(): RoomPass[] {
 
 function persist(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(passes));
+    storage.setItem(STORAGE_KEY, JSON.stringify(passes));
   } catch {
     /* storage full / disabled — the list degrades to session-only */
   }
@@ -111,6 +116,13 @@ function notify(): void {
       console.error('[passes] listener threw:', e);
     }
   }
+}
+
+/** Who tells the player's other computers which rooms the player adds here, or
+ *  finds another way into (myThingsHere.ts). Null: they removed the pass. */
+let tell: (roomId: string, pass: RoomPass | null) => void = () => {};
+export function onPassChange(teller: typeof tell): void {
+  tell = teller;
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -169,8 +181,14 @@ export function setActivePassRoom(roomId: string | null): void {
  * renders the list; the user enters a room once it reads READY. `name` is what
  * the room is called where that is known already: a new entry shows it until
  * the room itself answers, in place of what a room without a name is called.
+ * `byItself`: the game files it, not the player. That is no word of theirs, so
+ * where they threw the key out on another computer, it stays out.
  */
-export function addPass(seed: string, name = ''): { ok: true; roomId: string } | { ok: false; error: string } {
+export function addPass(
+  seed: string,
+  name = '',
+  { byItself = false } = {},
+): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
   const boot = deps.decode(seed.trim());
   if (!boot) return { ok: false, error: 'Invalid pass — paste a room link or seed.' };
@@ -182,13 +200,15 @@ export function addPass(seed: string, name = ''): { ok: true; roomId: string } |
     persist();
     if (roomId !== activeRoomId) startPrefetch(existing);
     notify();
+    if (!byItself) tell(roomId, existing);
     return { ok: true, roomId };
   }
-  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: Date.now() };
+  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: byItself ? 0 : Date.now() };
   passes.push(pass);
   persist();
   startPrefetch(pass);
   notify();
+  if (!byItself) tell(roomId, pass);
   return { ok: true, roomId };
 }
 
@@ -197,6 +217,7 @@ export function removePass(roomId: string): void {
   passes = passes.filter((p) => p.roomId !== roomId);
   persist();
   notify();
+  tell(roomId, null);
 }
 
 /** The saved pass to a room. The list is loaded once the node is up

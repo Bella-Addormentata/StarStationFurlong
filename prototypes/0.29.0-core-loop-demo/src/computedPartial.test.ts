@@ -443,6 +443,7 @@ describe('signatures not checked yet', () => {
     expect(x.casino.readChips(AMY.pid)).toBe(100);
     expect(x.casino.spendChips(AMY.pid, 1)).toBe(false);
     expect(x.casino.cashOutChips(AMY.pid, 100)).toBe(0);
+    expect(x.casino.bringChipsOver([BOB.pid], AMY.pid)).toBeNull();
     const slices: unknown[] = [];
     const spy = (tr: Y.Transaction): void => { slices.push(tr.origin); };
     x.doc.on('afterTransaction', spy);

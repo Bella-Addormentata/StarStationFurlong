@@ -7,7 +7,7 @@
  * (deeds.ts), so each knew only the ones they had been in there. This list has
  * them all: what a module is called, the way in, the venture it belongs to,
  * and for one nobody has been in yet, what was picked for it. How it gets from
- * one computer to the next is in myModulesTravel.ts.
+ * one computer to the next is in listTravel.ts.
  *
  * Of two entries on one module, whichever computers they are from, the one that
  * goes by the later change of the room's owner counts, in the order that the room
@@ -21,22 +21,21 @@
  * signed deed of a module, or the NFT that stands for it, can be added without
  * an older game on the player's other computer losing it.
  */
+import { PASSING_MS, listNotes, type Travelling } from './listTravel';
 import { isPick, type ModulePick } from './mintedModules';
 import { compareWrites } from './ownerWrites';
+import { NODES_MAX, playerList, saying, type Entry, type News } from './playerList';
 import { momentAfter } from './sealedNotes';
 
-export interface MyModule {
+export interface MyModule extends Entry {
   roomId: string;
-  /** When this was said, in ms ({@link momentAfter}). */
-  at: number;
   /** `own`: it is theirs. `building`: robots are at it, or nobody has been in
    *  it yet. `gone`: it is theirs no longer. */
   is: 'own' | 'building' | 'gone';
   /** What it is called; '' for one without a name of its own. */
   name: string;
-  /** The way in: the room's key, and the ids of the computers that keep it. */
+  /** The way in: the room's key, beside the ids of the computers that keep it. */
   key?: string;
-  nodes?: string[];
   /** The write of the room's owner that this goes by (ownerWrites.ts). Absent
    *  where nobody looked in the room for it: the module was taken apart, or known
    *  here before there was a list. */
@@ -47,9 +46,6 @@ export interface MyModule {
    *  furnishes it, on whichever computer that is. */
   pick?: ModulePick;
 }
-
-/** The computers a way in names at most. */
-export const NODES_MAX = 4;
 
 const isVenture = (v: unknown): v is NonNullable<MyModule['venture']> =>
   typeof (v as { id?: unknown } | null)?.id === 'string' && typeof (v as { name?: unknown }).name === 'string';
@@ -81,9 +77,6 @@ export function compareOwners(a: Pick<MyModule, 'is' | 'by'>, b: Pick<MyModule, 
   return apartA - apartB || compareWrites(a.by ?? '', b.by ?? '');
 }
 
-/** All that it says, whenever that was. */
-const saying = ({ at: _at, ...said }: MyModule): string => JSON.stringify(said);
-
 /** Which of two entries on one module counts; `a` where they are the same. Where
  *  both go by the same change, `own` counts over `gone`, for a copy of the room can
  *  lack the key of the owner it names, and both over `building`: somebody was in
@@ -98,62 +91,30 @@ function better(a: MyModule, b: MyModule): MyModule {
 
 // ── Kept on this computer ───────────────────────────────────────────────────
 
-const KEY = 'ssf-my-modules';
-
-/** Far more than anyone has; past it the ones spoken of longest ago go. */
-const MODULES_MAX = 200;
 /** A computer that was off for longer than this may bring back a module that
  *  was given away meanwhile, until the player is in it again. */
 const GONE_MS = 180 * 24 * 3_600_000;
 
-/** One that is gone is spoken of for this long only. */
-const tells = (m: MyModule, now: number): boolean => m.is !== 'gone' || now - m.at < GONE_MS;
-
-/** The list as every computer orders and trims it: the latest word first. */
-function trimmed(list: readonly MyModule[], now: number): MyModule[] {
-  return list
-    .filter((m) => tells(m, now))
-    .sort((a, b) => b.at - a.at || (a.roomId < b.roomId ? -1 : 1))
-    .slice(0, MODULES_MAX);
-}
-
-/** What storage would not take (it is full, or off), for this session. */
-let unsaved: { pub: string; list: MyModule[] } | null = null;
+const list = playerList<MyModule>({
+  key: 'ssf-my-modules',
+  max: 200,
+  on: (m) => m.roomId,
+  read: readModule,
+  better,
+  // One that is gone is spoken of for this long only.
+  tells: (m, now) => m.is !== 'gone' || now - m.at < GONE_MS,
+});
 
 /** The list of the player `pub` as this computer has it, the latest word first. */
-export function myModules(pub: string, now: number): MyModule[] {
-  if (unsaved) return unsaved.pub === pub ? trimmed(unsaved.list, now) : [];
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as { pub?: unknown; list?: unknown } | null;
-    if (raw?.pub !== pub || !Array.isArray(raw.list)) return [];
-    return trimmed(raw.list.map(readModule).filter((m) => m !== null), now);
-  } catch {
-    return [];
-  }
-}
-
-function write(pub: string, list: readonly MyModule[], now: number): void {
-  const kept = { pub, list: trimmed(list, now) };
-  try {
-    localStorage.setItem(KEY, JSON.stringify({ v: 1, ...kept }));
-    unsaved = null;
-  } catch {
-    unsaved = kept;
-  }
-}
-
+export const myModules = list.all;
 /** What the list says of one module, or null. */
-export function myModule(pub: string, roomId: string, now: number): MyModule | null {
-  return myModules(pub, now).find((m) => m.roomId === roomId) ?? null;
-}
-
-/** `next` stands on the list from now on, in place of `known`. False where that
- *  says the same already, or counts over it. */
-function say(pub: string, next: MyModule, known: MyModule | null, now: number): boolean {
-  if (known && (saying(next) === saying(known) || better(known, next) === known)) return false;
-  write(pub, [...myModules(pub, now).filter((m) => m.roomId !== next.roomId), next], now);
-  return true;
-}
+export const myModule = list.one;
+/** Modules this computer knew of before they were on the list, each as of the
+ *  time it did. */
+export const addModules = list.add;
+/** What another computer's list says comes into this one, or what several of them
+ *  say, with a module more than once. Returns what is new by it. */
+export const hearOfModules = list.hear;
 
 /** From now on this is so. A way in that `said` does not name stays as the list
  *  has it, and so does the write it goes by. True when the list said something
@@ -162,49 +123,24 @@ export function sayOfModule(pub: string, said: Omit<MyModule, 'at'>, now: number
   const known = myModule(pub, said.roomId, now);
   const { key = known?.key, nodes = known?.nodes, by = known?.by } = said;
   const next = readModule({ ...known, ...said, at: momentAfter(now, known?.at ?? 0), key, nodes, by });
-  return next !== null && say(pub, next, known, now);
+  return next !== null && list.say(pub, next, now);
 }
 
 /** It is theirs no longer, by the write `by` of its owner. Nothing else the list
  *  said of it stays. One that is gone already may go by a later write now: another
  *  computer can have had it back in between. */
 export function sayGone(pub: string, roomId: string, now: number, by?: string): boolean {
-  const known = myModule(pub, roomId, now);
-  return say(pub, { roomId, at: momentAfter(now, known?.at ?? 0), is: 'gone', name: '', ...(by ? { by } : {}) }, known, now);
-}
-
-/** Modules this computer knew of before they were on the list, each as of the
- *  time it did. */
-export function addModules(pub: string, known: readonly MyModule[], now: number): void {
-  const list = myModules(pub, now);
-  const fresh = known.filter(({ roomId }) => !list.some((m) => m.roomId === roomId));
-  if (fresh.length > 0) write(pub, [...list, ...fresh], now);
+  const at = momentAfter(now, myModule(pub, roomId, now)?.at ?? 0);
+  return list.say(pub, { roomId, at, is: 'gone', name: '', ...(by ? { by } : {}) }, now);
 }
 
 /** Something of a module that another computer said first. */
-export interface ModuleNews {
-  now: MyModule;
-  /** What this computer's list said of it. */
-  before: MyModule | null;
-}
+export type ModuleNews = News<MyModule>;
 
 /** Does it say anything new of whose the module is? What it says beside that may
  *  be from before: two computers in one module that don't reach each other would
  *  go on taking its name back from one another. */
 export const changedHands = ({ now, before }: ModuleNews): boolean => now.is !== before?.is || now.by !== before?.by;
-
-/** What another computer's list says comes into this one, or what several of them
- *  say, with a module more than once. Returns what is new by it. */
-export function hearOfModules(pub: string, said: readonly MyModule[], now: number): ModuleNews[] {
-  const had = new Map(myModules(pub, now).map((m) => [m.roomId, m]));
-  const have = new Map(had);
-  for (const m of said) if (tells(m, now)) have.set(m.roomId, better(have.get(m.roomId) ?? m, m));
-  const list = trimmed([...have.values()], now);
-  const news = list.map((m) => ({ now: m, before: had.get(m.roomId) ?? null })).filter((one) => one.now !== one.before);
-  if (news.length === 0) return [];
-  write(pub, list, now);
-  return news.filter((one) => !one.before || saying(one.now) !== saying(one.before));
-}
 
 /** The later word on a module counts, and it can be from a computer that had not
  *  heard who else keeps it: a new name, given there while the player was in the
@@ -227,6 +163,16 @@ export function sayWaysAgain(pub: string, news: readonly ModuleNews[], now: numb
   if (again.length > 0) hearOfModules(pub, again, now);
   return whole;
 }
+
+/** The list on its way to the player's other computers. */
+export const MODULES: Travelling<MyModule> = {
+  notes: listNotes('my-modules'),
+  homeMap: 'playerModules',
+  read: readModule,
+  all: myModules,
+  hear: (pub, said, now) => sayWaysAgain(pub, hearOfModules(pub, said, now), now),
+  forDht: (modules, now) => modules.filter((m) => m.is === 'own' || now - m.at < PASSING_MS),
+};
 
 /** For the phone: modules this computer did not know came over. */
 export function arrivedLine(names: readonly string[]): string {
