@@ -24,8 +24,8 @@ const crewOf = (...docks: string[]): DigCrew => new Map(docks.map((d) => [d, und
 const ironOf = (...docks: string[]): DigCrew => new Map(docks.map((d) => [d, 'iron']));
 /** At the rocks unless told otherwise; 'unsure' for a game that can't tell. */
 const write = (
-  book: DigBook | null, now: number, crew: DigCrew, stay: NonNullable<ShipStay> | null | 'unsure' = {}, world = alone, standing = () => true,
-): DigBook => bookAt(book, now, { crew, stay: stay === 'unsure' ? undefined : stay, world, standing, name: () => 'ship1' });
+  book: DigBook | null, now: number, crew: DigCrew, stay: NonNullable<ShipStay> | null | 'unsure' = {}, world = alone,
+): DigBook => bookAt(book, now, { crew, stay: stay === 'unsure' ? undefined : stay, world, name: () => 'ship1' });
 /** So much iron has come out of the hoppers by now. */
 const taken = (by: Record<string, number>): DigWorld => ({ ...alone, taken: (dock) => ({ iron: by[dock] ?? 0, silica: 0 }) });
 /** The book as it is written when a hopper is emptied. */
@@ -292,22 +292,15 @@ describe('the crew', () => {
     expect(digOn(other, NOW + 3 * MIN, alone).book.robots.a.got).toEqual({ iron: 1, silica: 2 });
   });
 
-  it('is forgotten with its dock, once its hopper is empty and the rocks it was at are gone', () => {
-    const book = takes(write(null, NOW, ironOf('a', 'b')), NOW + 5 * MIN, new Map(), { a: 5 });
-    const later = (at: number, standing: boolean) => write(book, at, new Map(), {}, taken({ a: 5 }), () => standing);
+  it('is not forgotten when it stops, though its hopper is empty and the rocks it was at are gone', () => {
+    const book = takes(write(null, NOW, ironOf('a')), NOW + 5 * MIN, new Map(), { a: 5 });
     // What it took is still gone from the rocks.
-    expect(Object.keys(later(NOW + 6 * MIN, false).robots)).toEqual(['a', 'b']);
-    expect(total(dug(later(NOW + 6 * MIN, false)))).toBe(10);
-    expect(Object.keys(later(NOW + RING_DAY_MS, false).robots)).toEqual(['b']);
-    expect(Object.keys(later(NOW + RING_DAY_MS, true).robots)).toEqual(['a', 'b']);
-  });
-
-  it('is not forgotten while more came out of its hopper than went in', () => {
-    const book = write(write(null, NOW, ironOf('a', 'b', 'c')), NOW + 5 * MIN, new Map());
-    // As much silica came out of the last one's as there is iron in it.
-    const out: Record<string, OreCount> = { a: { iron: 5, silica: 0 }, b: { iron: 8, silica: 0 }, c: { iron: 0, silica: 5 } };
-    const world: DigWorld = { ...alone, taken: (dock) => out[dock] };
-    expect(Object.keys(write(book, NOW + RING_DAY_MS, new Map(), {}, world, () => false).robots)).toEqual(['b', 'c']);
+    expect(total(dug(write(book, NOW + 6 * MIN, new Map(), {}, taken({ a: 5 }))))).toBe(5);
+    const next = write(book, NOW + RING_DAY_MS, new Map(), {}, taken({ a: 5 }));
+    expect([dug(next), next.robots]).toEqual([{}, { a: { ...book.robots.a, n: {} } }]);
+    // Somebody whose game had lost touch took the same five: they are owed yet.
+    const on = write(next, NOW + RING_DAY_MS, ironOf('a'), {}, taken({ a: 10 }));
+    expect(inHopper(digOn(on, NOW + RING_DAY_MS + 7 * MIN, alone).book.robots.a)).toEqual({ iron: 2, silica: 0 });
   });
 
   it('starts with an empty hopper, whatever came out of that before', () => {

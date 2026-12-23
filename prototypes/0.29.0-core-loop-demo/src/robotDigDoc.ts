@@ -20,12 +20,12 @@
  * for. Where games wrote without having heard of each other there are several,
  * and every game reads the same out of them all: one book (robotDig.ts
  * mergeBooks), and the highest count for each pack, which a player may have open
- * in two tabs. What was taken out of a hopper stays, also when its dock is long
- * gone: the same one may come back, and a game that has not heard that it went
- * may still have ore in it. The ship is the name that the book has for it. Two
- * games that each began a book have one each, and one made of the two keeps
- * both: then the same pack may have a count for either, and all of that came out
- * of the one hopper.
+ * in two tabs. A robot stays in the book, and what was taken out of its hopper
+ * in the map, also when its dock is long gone: the same one may come back, and a
+ * game that has not heard that it went may still have ore in it, or empty it
+ * once more. The ship is the name that the book has for it. Two games that each
+ * began a book have one each, and one made of the two keeps both: then the same
+ * pack may have a count for either, and all of that came out of the one hopper.
  *
  * Which robots dig is in the `robot` map (robotDoc.ts), as their routine.
  * Rebinds per join from main.ts, like oreDoc.
@@ -39,9 +39,10 @@ import { tookAll } from './orePack';
 import { RING_DAY_MS, nextRocksAt, ringDay, seamsOfDay } from './ringRocks';
 import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
-import { readRobotConfig, robotDockPlaced, robotsWorkingOn } from './robotDoc';
+import { readRobotConfig, robotsWorkingOn } from './robotDoc';
 
-/** Most books read as one, the latest; any others wait until those are. */
+/** Most books read as one, the latest: the others are once those are written down
+ *  as one (tendRobotDig). */
 const MAX_BOOKS = 16;
 /** How far ahead of this game's clock a book may be. A ship on its way to the
  *  rocks is a minute or two from them; the rest is for a clock that is wrong,
@@ -102,6 +103,8 @@ interface Records {
   book: DigBook | null;
   /** The keys of those that are in it. */
   read: string[];
+  /** There are more books than are read at once. */
+  more: boolean;
   world: DigWorld;
 }
 
@@ -128,7 +131,12 @@ function readRecords(map: Y.Map<unknown>, now: number): Records {
   };
   // The earliest first, and those of one moment in the same order everywhere.
   const latest = books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1)).slice(-MAX_BOOKS);
-  return { book: mergeBooks(latest.map(({ book }) => book), world), read: latest.map(({ key }) => key), world };
+  return {
+    book: mergeBooks(latest.map(({ book }) => book), world),
+    read: latest.map(({ key }) => key),
+    more: books.length > latest.length,
+    world,
+  };
 }
 
 /** All that one pack ever took out of a hopper, and the keys that have it. */
@@ -271,16 +279,18 @@ export function tookFrom(hopper: string, pack: string): OreCount {
 export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
   const doc = map.doc!;
-  const { book: was, read, world } = readRecords(map, now);
+  const { book: was, read, more, world } = readRecords(map, now);
+  // What the others say is read next time, and till then no robot is taken for a
+  // new one. As of now: more may be at work by these than one book can have.
+  if (more) return putBook(map, digOn(was!, now, world).book, read);
   const crew = crewOf(doc);
-  const more = owed(map, was);
-  if (more.length === 0 && !bookIsOld(was, crew, stay, now)) return;
+  const taken = owed(map, was);
+  if (taken.length === 0 && !bookIsOld(was, crew, stay, now)) return;
   doc.transact(() => {
-    for (const { key, all, instead } of more) write(map, key, all, instead);
+    for (const { key, all, instead } of taken) write(map, key, all, instead);
     putBook(map, bookAt(was, now, {
       crew, stay,
       world: { ...world, taken: takenIn(map) },
-      standing: (dock) => robotDockPlaced(doc, dock),
       name: () => `s${Math.random().toString(36).slice(2, 10)}`,
     }), read);
   });

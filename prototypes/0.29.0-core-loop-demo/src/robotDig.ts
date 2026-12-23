@@ -232,15 +232,13 @@ export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, n
  * The book as it is to be written at `now`: what was dug by then, or by the
  * time the ship left the rocks, with the hoppers as the book has them, and from
  * there on the crew and the ship as they are, with all out of the hoppers that
- * the world says was taken. `standing` says whether a charging dock is still in
- * the room: a robot that stopped stays in the book as long as it is, as long as
- * there is ore in its hopper or more to make up for, and till the day is over if
- * it dug. `name` is one for a ship that has none yet.
+ * the world says was taken. A robot that stopped stays in the book, also when
+ * its dock is gone and its hopper empty: the dock may come back, and a game that
+ * lost touch may have emptied that hopper too, which is to be made up for then.
+ * `name` is one for a ship that has none yet.
  */
 export function bookAt(
-  book: DigBook | null, now: number, { crew, stay, world, standing, name }: {
-    crew: DigCrew; stay: ShipStay; world: DigWorld; standing(dock: string): boolean; name(): string;
-  },
+  book: DigBook | null, now: number, { crew, stay, world, name }: { crew: DigCrew; stay: ShipStay; world: DigWorld; name(): string },
 ): DigBook {
   // With no robot at work, nobody wrote down where the ship went since.
   const minded = book !== null && Object.values(book.robots).some((r) => r.works);
@@ -262,9 +260,7 @@ export function bookAt(
     return [dock, { got, out, n, part, works: true, ...(ore && { ore }), ...(stays && { at: seam }) }];
   });
   for (const [dock, { got, out, n, part }] of Object.entries(was?.robots ?? {})) {
-    const even = oreTotal(lessOre(got, out)) + oreTotal(lessOre(out, got)) === 0;
-    const kept = standing(dock) || !even || Object.keys(n).length > 0;
-    if (!crew.has(dock) && kept) robots.push([dock, { got, out, n, part, works: false }]);
+    if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false }]);
   }
   return { v: 1, ships: was?.ships ?? [name()], at, left, robots: Object.fromEntries(robots) };
 }

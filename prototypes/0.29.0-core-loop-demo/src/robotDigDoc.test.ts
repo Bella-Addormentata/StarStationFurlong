@@ -18,7 +18,7 @@ import { readPack, stowOre } from './orePack';
 import { CRYSTALS, RING_DAY_MS, ringDay, seamsOfDay } from './ringRocks';
 import type { SeamOre } from './ringRocks';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
-import type { DigBook, ShipStay } from './robotDig';
+import type { DigBook, Digger, ShipStay } from './robotDig';
 import {
   bindRobotDigDoc, digNow, diggerAt, hopperFullAt, robotsDigging, robotsDug, skipDigHour, subscribeRobotDig, tendRobotDig,
 } from './robotDigDoc';
@@ -70,6 +70,9 @@ function useUp(): void {
 }
 const inside = (id: string): OreCount | undefined => diggerAt(id)?.ore;
 const held = (id: string): number => oreTotal(inside(id) ?? noOre());
+/** What a robot took of today's rocks: a book from before may have those of its
+ *  own day. */
+const ofToday = ({ n }: Digger): Record<string, number> => (ringDay(digNow()!.book.at) === ringDay(Date.now()) ? n : {});
 /** Units gone from the day's rocks by robots. */
 const gone = (): number => Object.values(robotsDug(DAY)).reduce((a, b) => a + b, 0);
 
@@ -369,7 +372,7 @@ describe('days on end', () => {
     /** Units cut by hand, by day and seam. */
     const cut = new Map<string, number>();
     /** All that each robot ever dug, and what it took of today's rocks. */
-    const dug = () => docks.map((id) => diggerAt(id)?.robot).map((r) => r && [r.got, ringDay(digNow()!.book.at) === ringDay(now) ? r.n : {}]);
+    const dug = () => docks.map((id) => diggerAt(id)?.robot).map((r) => r && [r.got, ofToday(r)]);
     for (let step = 0; step < 25; step++) {
       const how = draw();
       at(now += how < 0.5 ? draw() * 15 * MIN : how < 0.7 ? draw() * 12 * 60 * MIN : draw() * 4 * RING_DAY_MS);
@@ -545,8 +548,11 @@ describe('games aboard that lost touch', () => {
       }
       at(now += ms);
     };
-    // All on one day, so that everything dug is gone from the same rocks.
+    // Most of them are all on one day, so that everything dug is gone from the
+    // same rocks; every third goes on for days.
+    const forDays = seed % 3 === 0;
     for (let round = 0; round < 14; round++) {
+      if (forDays && draw() < 0.4) wait(Math.floor(draw() * 1.5 * RING_DAY_MS));
       for (let i = Math.floor(draw() * 9); i >= 0; i--) {
         wait(Math.floor(draw() * 11 * MIN));
         const game = games[Math.floor(draw() * 3)];
@@ -582,19 +588,19 @@ describe('games aboard that lost touch', () => {
       talk();
       const seen = met.map(({ who, doc }) => (sit(who, doc), digNow()));
       for (const run of seen) expect(run).toEqual(seen[0]);
+      for (const game of met) for (const [id, units] of game.got) expect(dugBy(id)).toBeGreaterThanOrEqual(units);
       for (const [id, { got, n, part }] of Object.entries(seen[0]?.book.robots ?? {})) {
         expect(held(id)).toBeLessThanOrEqual(HOPPER_LIMIT);
-        for (const game of met) expect(oreTotal(got)).toBeGreaterThanOrEqual(game.got.get(id) ?? 0);
         // A book is ahead by as much as a flight there takes.
         expect(oreTotal(got) * MIN + part).toBeLessThanOrEqual((most.get(id) ?? 0) + FLIGHT_MS);
         // What went into the hopper came off the rocks.
-        for (const ore of ['iron', 'silica'] as const) {
+        for (const ore of forDays ? [] : (['iron', 'silica'] as const)) {
           expect(seamsOfDay(DAY).filter((s) => s.ore === ore).reduce((sum, s) => sum + (n[s.id] ?? 0), 0)).toBe(got[ore]);
         }
       }
       // Written down as one it is still the same, but for what the player's other
-      // tab took, and a robot that never dug and has lost its dock.
-      const kept = () => docks.map((id) => diggerAt(id)?.robot).map((r) => (r && oreTotal(r.got) > 0 ? [r.got, r.out, r.n, r.part] : null));
+      // tab took.
+      const kept = () => docks.map((id) => diggerAt(id)?.robot).map((r) => r && [r.got, r.out, ofToday(r), r.part]);
       tendRobotDig(undefined);
       const before = kept();
       dock(met[met.length - 1].doc, `f${round}`);
@@ -612,33 +618,67 @@ describe('games aboard that lost touch', () => {
       expect(wrote).not.toHaveBeenCalled();
       for (const game of met) {
         game.doc.off('update', wrote);
-        Object.assign(game, { book: map(game.doc).get(`book:${game.doc.clientID}`), got: new Map() });
+        Object.assign(game, { book: map(game.doc).get(`book:${game.doc.clientID}`), got: new Map(docks.map((id) => [id, dugBy(id)])) });
       }
     }
   });
 
-  it('are read sixteen at a time, the latest first, and none is forgotten', () => {
+  it.each(['are at work', 'were all stopped'])('are read sixteen at a time, the latest first, and none is forgotten, though the robots %s', (how) => {
     // The first of twenty to write is the one that then hears of all the others.
+    // Half of them have two robots, so more were set to digging than ever dig.
     const docs = [ship, ...Array.from({ length: 19 }, () => clone(ship))];
+    const all = [...docs.map((_, i) => `d${i}`), ...docs.slice(10).map((_, i) => `e${10 + i}`)];
+    const minutes = all.map((id) => 20 - Number(id.slice(1)));
     docs.forEach((doc, i) => {
       at(NOON + i * MIN);
       sit(doc === ship ? 'ann' : 'ben', doc);
-      dock(doc, `d${i}`, { ore: 'iron' });
+      const mine = all.filter((id) => id.slice(1) === `${i}`);
+      for (const id of mine) dock(doc, id, { ore: id.startsWith('d') ? 'iron' : 'silica' });
+      tendRobotDig(HERE);
+      if (how === 'are at work') return;
+      at(NOON + 20 * MIN + i);
+      for (const id of mine) writeRobotConfig(id, { routine: 'dance' });
       tendRobotDig(HERE);
     });
     for (const doc of docs.slice(1)) meet(ship, doc);
-    at(NOON + 20 * MIN);
+    // More came out of the first one's hopper than it had dug: that is not forgotten.
+    map().set('took:1:cat:s1:d0', { iron: 30, silica: 0 });
+    at(NOON + 20 * MIN + 20);
     sit('ann', ship);
-    const all = docs.map((_, i) => `d${i}`);
-    expect(all.filter((id) => diggerAt(id))).toEqual(all.slice(4));
-    // Written down as one, they make room for the rest, its own from before
-    // among them.
+    const dug = () => all.map((id) => oreTotal(diggerAt(id)?.robot.got ?? noOre()));
+    expect(dug()).toEqual(minutes.map((units, i) => (i < 4 ? 0 : units)));
+    // Written down as one at the next look, they make room for the rest, its own
+    // from before among them.
     tendRobotDig(HERE);
-    expect(all.map((id) => diggerAt(id)?.robot.got.iron)).toEqual(all.map((_, i) => 20 - i));
-    writeRobotConfig('d1', { routine: 'dance' });
+    expect(dug()).toEqual(minutes);
+    writeRobotConfig('d1', { routine: how === 'are at work' ? 'dance' : 'dig' });
     tendRobotDig(HERE);
-    expect(keys('book')).toHaveLength(1);
-    expect(all.map((id) => diggerAt(id)?.robot.got.iron)).toEqual(all.map((_, i) => 20 - i));
+    expect([keys('book').length, dug()]).toEqual([1, minutes]);
+  });
+
+  it('have what both players took out of a hopper made up for, though its dock was gone for a day', async () => {
+    for (const id of 'ab') dock(ship, id, { ore: 'iron' });
+    tendRobotDig(HERE);
+    const games = [['ann', ship], ['ben', clone(ship)]] as const;
+    at(NOON + 60 * MIN);
+    for (const [who, doc] of games) {
+      sit(who, doc);
+      expect(await take('a', 'iron')).toBe(HOPPER_LIMIT);
+      doc.getMap('furniture').delete('a');
+      tendRobotDig(HERE);
+    }
+    // For all that each of them knows, it is done with.
+    at(NOON + RING_DAY_MS);
+    for (const [who, doc] of games) {
+      sit(who, doc);
+      tendRobotDig(HERE);
+    }
+    meet(ship, games[1][1]);
+    sit('ann', ship);
+    dock(ship, 'a', { ore: 'iron' });
+    tendRobotDig(HERE);
+    at(NOON + RING_DAY_MS + 60 * MIN);
+    expect(held('a')).toBe(10);
   });
 
   it('go on from a book whose clock was days ahead, and leave it alone until there is more to say', async () => {
@@ -931,14 +971,13 @@ describe('a hopper', () => {
     ship.getMap('furniture').set('a', placed);
     expect(await take('a', 'iron')).toBe(10);
     ship.getMap('furniture').delete('a');
-    // Empty and gone: it is on record for what it took of the rocks, and no longer than they are there.
+    // Empty and gone, it is still on record, like what it took of the rocks.
     dock(ship, 'b');
     tendRobotDig(HERE);
     expect([diggerAt('a')!.doing, held('a'), gone()]).toEqual(['idle', 0, 10]);
+    // Back another day, it goes on with nothing in it.
     at(NOON + RING_DAY_MS);
     tendRobotDig(HERE);
-    expect(Object.keys((map().get(`book:${ship.clientID}`) as DigBook).robots)).toEqual(['b']);
-    // Back another day, it starts with nothing in it.
     dock(ship, 'a', { ore: 'iron' });
     tendRobotDig(HERE);
     at(NOON + RING_DAY_MS + 3 * MIN);
@@ -984,7 +1023,6 @@ describe('a hopper', () => {
     tendRobotDig(HERE);
     at(NOON + RING_DAY_MS);
     tendRobotDig(HERE);
-    expect(diggerAt('a')).toBeNull();
     at(NOON + RING_DAY_MS + 5 * MIN);
     sit('ben', other);
     dock(other, 'c');
