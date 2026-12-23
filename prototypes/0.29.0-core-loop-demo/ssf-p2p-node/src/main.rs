@@ -694,9 +694,7 @@ pub struct MemberEntry {
     /// 🤝 This computer dialed the peer because the room's list names it
     /// (room_list.rs), and no page has asked it yet: the next question of a
     /// page for the room's state goes to it, whether it has a place in the
-    /// neighbor set or not. It may have what the neighbors lack, and until a
-    /// frame names the room to it, it does not know what the connection is
-    /// for and says nothing on it.
+    /// neighbor set or not. It may have what the neighbors lack.
     pub to_ask: bool,
     pub hints: PeerHints,
     /// #231 P6a: our contact card went out on this connection (once per
@@ -3950,11 +3948,12 @@ async fn dial_peer_with_retry(
 /// being dialed after the dial had given up (the first-run title's "Dialing 1
 /// computer…").
 ///
-/// `connected`: a page asks the room for its
-/// state when it hears `connected` (it sends SyncStep1 again), and that
-/// question is also what tells the dialed node which room the new connection
-/// is for: until a frame names the room, the dialed node says nothing on it,
-/// and this node drops it as silent after three missed heartbeats.
+/// `connected`: a page asks the room for its state when it hears `connected`
+/// (it sends SyncStep1 again). Before this node named the room itself
+/// ([`name_the_room`]), that question was also what told the dialed node which
+/// room the new connection is for: until a frame does, the dialed node says
+/// nothing on it, and this node drops it as silent after three missed
+/// heartbeats.
 ///
 /// The pages hear dial statuses on the streams the NODE opens toward them.
 /// On the stream a page opened itself, the one its envelope came in on, the
@@ -4338,6 +4337,7 @@ async fn dial_peer_inner(
                         link_peer(&iroh_ep.id(), room, target_pub_key, entry);
                     }
                 }
+                name_the_room(&hub, &iroh_conn, &room_id);
                 // The connection is read from before the pages are told: what
                 // the peer answers to a page's question must find its reader,
                 // however long the report below waits on a page's stream.
@@ -4754,6 +4754,7 @@ pub(crate) async fn hold_dial(
                         link_peer(&iroh_ep.id(), room, target_pub_key, MemberEntry::new(iroh_conn.clone(), dial_tier, hints));
                     }
                 }
+                name_the_room(&hub, &iroh_conn, &room_id);
                 // Read from first, reported second, as in `dial_peer_inner`.
                 let hub_out = hub.clone();
                 let iroh_out = iroh_ep.clone();
@@ -5670,6 +5671,10 @@ mod page_frame_tests {
         // One that the room's gossip named waits for a place, as before.
         link(&mut room, from_the_list, &listed, TIER_INTRODUCED, false);
         assert_eq!(goes_to(&mut room, true), [D_HIGH, 0]);
+        // One from the list that dials this computer too, before a page asked.
+        link(&mut room, from_the_list, &listed, TIER_INTRODUCED, true);
+        link(&mut room, from_the_list, &listed, TIER_UNVETTED, false);
+        assert_eq!((goes_to(&mut room, true), goes_to(&mut room, true)), ([D_HIGH, 1], [D_HIGH, 0]));
     }
 
     /// A room of `count` computers where each has linked with all that were
@@ -5758,11 +5763,13 @@ mod page_frame_tests {
                 assert!(neighbors(&room).difference(&before).all(|new| circle.contains(new)));
             }
         }
-        // Nor does it lose its place to a second connection of its own.
+        // Nor does it lose its place where it dials this computer too: a
+        // connection that comes in says nothing of trust.
         let before = neighbors(&room);
         for peer in &before {
-            link(&mut room, peer, TIER_ROOM);
+            link(&mut room, peer, TIER_UNVETTED);
             assert_eq!(neighbors(&room), before);
+            assert_eq!(room.remote_peers[peer].tier, TIER_ROOM);
         }
     }
 
@@ -6464,11 +6471,31 @@ fn on_the_circle(me: &PublicKey, room: &Room) -> [PublicKey; D_CIRCLE] {
 /// `peer` is one of the room's peers now, on the connection of `entry`, and
 /// the neighbors are chosen with it among them.
 fn link_peer(me: &PublicKey, room: &mut Room, peer: PublicKey, mut entry: MemberEntry) {
-    // A second connection to a neighbor: it is one still.
-    entry.in_mesh = room.remote_peers.get(&peer).is_some_and(|before| before.in_mesh);
+    // A second connection to a computer that is linked, as where each of the
+    // two dials the other: it stays a neighbor, is trusted as far as before,
+    // and is still owed the question it was owed.
+    if let Some(before) = room.remote_peers.get(&peer) {
+        entry.in_mesh = before.in_mesh;
+        entry.tier = entry.tier.max(before.tier);
+        entry.to_ask |= before.to_ask;
+    }
     room.remote_peers.insert(peer, entry);
     room.candidates.remove(&peer);
     choose_neighbors(me, room);
+}
+
+/// The first frame on a connection this computer dialed, sent as soon as the
+/// dial has landed: it says which room the connection is for, and no more (a
+/// `mesh-join` that names nobody). The computer at the other end knows the
+/// room, and this one in it, from a frame alone. Over a link that gets no place
+/// in the neighbor set no other frame may ever go: that computer would send no
+/// heartbeat on it, be dropped as silent, and be dialed again at its next word
+/// in the room, over and over, with every page asking the whole room for its
+/// state each time.
+fn name_the_room(hub: &SharedHub, conn: &iroh::endpoint::Connection, room_id: &str) {
+    let (hub, conn, room_id) = (hub.clone(), conn.clone(), room_id.to_string());
+    let nobody = serde_json::to_vec(&RosterPayload::default()).unwrap_or_default();
+    tokio::spawn(async move { send_control(&hub, &conn, &room_id, "mesh-join", 0, nobody).await });
 }
 
 /// Whom a frame of one of the room's pages goes to: the neighbors, and with a

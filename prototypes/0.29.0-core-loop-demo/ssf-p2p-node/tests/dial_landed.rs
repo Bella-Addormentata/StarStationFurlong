@@ -4,18 +4,19 @@
 //! WebTransport client that reads and asks as the game's page does: one on
 //! the holder, two on the newcomer from the start, and a third that comes late.
 //!
-//! What it guards: a page's question (a sync frame, SyncStep1) is what tells
-//! a dialed node which room a new connection is for. Until a frame names the
-//! room the dialed node says nothing on it, and the dialing node drops it as
-//! silent after three missed heartbeats. The game's page asks when its node
-//! tells it a dial landed (`connected`), and it hears that only on a stream
-//! the NODE opens toward it: on the stream the page opened itself, the one
-//! its envelope went out on, it reads sync frames and nothing else. A node
-//! that wrote `connected` on the page's own stream alone was never heard, so
-//! a dial that landed after the page had stopped asking by itself (it asks
-//! every 2 s for its first 30 s in a room) connected the two nodes and never
-//! linked the room: a dial opened by a DHT knock between two home routers
-//! landed after 46 s and was dropped as silent 16 s later (2026-11-14).
+//! What it guards: the game's page asks the room for its state (a sync
+//! frame, SyncStep1) when its node tells it a dial landed (`connected`), and
+//! it hears that only on a stream the NODE opens toward it: on the stream the
+//! page opened itself, the one its envelope went out on, it reads sync frames
+//! and nothing else. A node that wrote `connected` on the page's own stream
+//! alone was never heard, so a dial that landed after the page had stopped
+//! asking by itself (it asks every 2 s for its first 30 s in a room)
+//! connected the two nodes and never linked the room: until a frame names the
+//! room to the dialed node it says nothing on the connection, the page's
+//! question was the first frame, and the dialing node drops a connection as
+//! silent after three missed heartbeats. A dial opened by a DHT knock between
+//! two home routers landed after 46 s and was dropped as silent 16 s later
+//! (2026-11-14).
 //!
 //! The newcomer's first page asks once, which starts the dial, and then
 //! only when it hears `connected` on a stream its node opened, which is the
@@ -73,23 +74,30 @@
 //! room. There, such a computer alone is online at first, and when one comes
 //! that was in the room lately, the newcomer is linked with it too.
 //!
+//! A sixth test holds that a dialing node names the room itself, before a
+//! page of it says a word. A room can have more links than a node has
+//! neighbors, and over one that is none no frame of a page ever goes: the
+//! dialed node did not learn what the connection was for, and the link was
+//! dropped as silent and dialed again, over and over (2026-12-23).
+//!
 //! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
-//! no Mainline DHT (the last two tests' nodes join one made of eight nodes in
-//! the test itself), no mDNS, no public-address echo and no relay, and the
-//! dial's one address is loopback. iroh's port mapper stays on, since no
-//! `SSF_*` variable turns it off: when the endpoint binds, it asks the local
-//! network's gateway for a mapping (UPnP, NAT-PMP or PCP). The test's own
-//! `SSF_*` variables are not passed on to the nodes.
+//! no Mainline DHT (the fourth and the fifth test's nodes join one made of
+//! eight nodes in the test itself), no mDNS, no public-address echo and no
+//! relay, and the dial's one address is loopback. iroh's port mapper stays on,
+//! since no `SSF_*` variable turns it off: when the endpoint binds, it asks
+//! the local network's gateway for a mapping (UPnP, NAT-PMP or PCP). The
+//! test's own `SSF_*` variables are not passed on to the nodes.
 //!
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
 //! file at a time, and this file's tests run one after the other
-//! (`ONE_AT_A_TIME`). All but the third take about half a minute each, the
-//! first most of it in the wait of (3), the second in the waits between a
-//! dial's eight attempts, the fourth in the second looks a node takes at what
-//! it wrote into the list and the fifth in the wait for the next look at it,
-//! so they run once per CI run, in the default feature set, which the cfg
-//! below names: what they guard is the same code in every feature set.
+//! (`ONE_AT_A_TIME`). All but the third and the sixth take about half a
+//! minute each, the first most of it in the wait of (3), the second in the
+//! waits between a dial's eight attempts, the fourth in the second looks a
+//! node takes at what it wrote into the list and the fifth in the wait for
+//! the next look at it, so they run once per CI run, in the default feature
+//! set, which the cfg below names: what they guard is the same code in every
+//! feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
 
 use std::collections::HashMap;
@@ -1111,4 +1119,60 @@ fn a_newcomer_with_an_outdated_copy_goes_on_to_one_that_counts() {
             node.must_run(scratch);
         }
     });
+}
+
+/// 🤝 A dialing node says which room its connection is for as soon as the dial
+/// has landed (`name_the_room` in src/main.rs), and waits for no page's word:
+/// the dialed node has it among the room's from then on, and hands its own
+/// page's movement on to it.
+#[test]
+fn a_dialed_link_is_the_rooms_before_a_page_says_a_word() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (holder_dir, newcomer_dir) = (Scratch::new("holder"), Scratch::new("newcomer"));
+    let mut holder = Node::start(&holder_dir, "the holder");
+    let holder_fp = fingerprint(holder.http_port(&holder_dir), "the holder");
+    let mut newcomer = Node::start(&newcomer_dir, "the newcomer");
+    let newcomer_fp = fingerprint(newcomer.http_port(&newcomer_dir), "the newcomer");
+    let failure = |what: &str| -> String {
+        format!("{what}\n── the newcomer's node, last lines ──\n{}\n── the holder's node, last lines ──\n{}", tail(&newcomer_dir.log()), tail(&holder_dir.log()))
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut holder_page = Page::open("the holder's page", &holder_fp).await;
+        holder_page.ask(None).await;
+        assert!(
+            holder_page.hear(LINK_BOUND, |h| h.own && h.sync_subtype() == Some(1)).await.is_some(),
+            "{}",
+            failure("the holder's node did not answer its own page's question")
+        );
+        // The newcomer's page names the holder, with no link its question
+        // could go over yet, and says nothing more.
+        let mut newcomer_page = Page::open("the newcomer's page", &newcomer_fp).await;
+        newcomer_page.ask(Some((&holder_fp.node_id, format!("127.0.0.1:{}", holder.iroh_port)))).await;
+        let connected = |h: &Heard| h.dial_status().is_some_and(|(status, target)| status == "connected" && target == holder_fp.node_id);
+        assert!(
+            newcomer_page.hear(DIAL_BOUND, connected).await.is_some(),
+            "{}",
+            failure(&format!("the newcomer's page heard no `connected` for the holder within {DIAL_BOUND:?}. It heard:\n{}", newcomer_page.passed()))
+        );
+        // The holder's player walks, each tick another one: a node hands the
+        // same one on only once.
+        let since = Instant::now();
+        for step in 0u16.. {
+            assert!(
+                since.elapsed() < LINK_BOUND,
+                "{}",
+                failure(&format!("the dial landed, no page said more, and no tick of the holder's page reached the newcomer's within {LINK_BOUND:?}: the holder's node did not learn which room the connection is for"))
+            );
+            let [high, low] = step.to_be_bytes();
+            let tick = [7, high, low, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+            holder_page.tick(&tick);
+            if newcomer_page.hear_datagram(POLL).await.is_some_and(|heard| heard[8..] == tick) {
+                break;
+            }
+        }
+    });
+    holder.must_run(&holder_dir);
+    newcomer.must_run(&newcomer_dir);
 }
