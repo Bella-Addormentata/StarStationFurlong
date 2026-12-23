@@ -1021,10 +1021,11 @@ impl ChainAccess for Unacked<'_> {
     fn coin_records_by_puzzle_hash(
         &self,
         puzzle_hash: Bytes32,
+        min_amount: u64,
         include_spent: bool,
         cursor: Option<String>,
     ) -> impl std::future::Future<Output = Result<crate::chia_chain::CoinListing, ChainError>> + Send {
-        self.0.coin_records_by_puzzle_hash(puzzle_hash, include_spent, cursor)
+        self.0.coin_records_by_puzzle_hash(puzzle_hash, min_amount, include_spent, cursor)
     }
 
     fn coin_records_by_names(
@@ -3032,7 +3033,7 @@ async fn a_stray_at_a_burner_keeps_no_dead_gift_counted_once_a_redirected_claim_
     s.chain.include_next(claim(&s, &lobby(), f, peer));
     let redirected = s.chain.farm().await;
     assert_eq!(s.chain.children(f.coin_id()), vec![Coin::new(f.coin_id(), peer, 1)], "F's claim went to the peer");
-    let listed = s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap();
+    let listed = s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), 0, true, None).await.unwrap();
     let mut at_burner: Vec<(Coin, bool)> = listed.records.iter().map(|r| (r.coin, r.spent)).collect();
     at_burner.sort_by_key(|(coin, _)| coin.coin_id());
     assert_eq!(at_burner, strays.iter().map(|stray| (*stray, false)).collect::<Vec<_>>(), "the burner's whole listing: the two strays");
@@ -3095,7 +3096,7 @@ async fn strays_past_one_page_at_a_burner_keep_no_dead_gift_counted() {
     assert!(!s.lease.holds_for(payer) && !s.lease.holds_spend_at(key.puzzle_hash()), "the lease let the bundle go");
 
     s.chain.set_page_limit(2);
-    let page = s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap();
+    let page = s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), 0, true, None).await.unwrap();
     assert!(page.truncated && page.next_cursor.is_some(), "the burner's first page is cut short, with a cursor");
     assert!(page.records.iter().all(|r| r.coin.amount != GIFT_MOJOS), "and holds strays only");
     let second = s.burner_write(&key, 0, hint, None, |_| Ok(b"a record from F2".to_vec()), 2).await.unwrap();
@@ -4544,6 +4545,46 @@ async fn a_listing_of_the_keys_coins_cut_short_is_neither_compared_nor_adopted_a
     assert!(s.chain.unanswered().is_empty());
 }
 
+/// Anybody can pay a mojo to the lobby dish's address, and a coin under the
+/// dish's price can never be claimed, so it stays there for good. With more
+/// of them than the page budget follows, a listing of every coin at the
+/// address is cut short before it comes to a coin that pays. The dish's own
+/// listing asks the full nodes for coins of the price or more, and they
+/// leave the others out before they count a page: it is whole, it holds the
+/// one coin that pays, and a write claims that coin.
+#[tokio::test]
+async fn dust_at_the_lobbys_address_neither_cuts_the_dishs_listing_short_nor_hides_the_coin_that_pays() {
+    let mut s = setup().await;
+    let at = lobby().puzzle_hash();
+    // Two coin states a page: a block of its own for each stray, a mojo or
+    // one mojo short of the price, and more pages of them than a listing
+    // follows.
+    for n in 0..2 * MAX_FAUCET_PAGES + 2 {
+        s.chain.fund(at, if n % 2 == 0 { 1 } else { PRICE - 1 }, None);
+        s.chain.farm().await;
+    }
+    // Then the one coin that pays, past every page of them.
+    let (dish, _) = ready_dish(&s, 2).await;
+    s.chain.set_page_limit(2);
+
+    let every = crate::chia_faucet::unspent_at(&s.money, at).await.unwrap();
+    assert!(every.partial, "a listing of every coin there ends in the strays");
+    assert_eq!(every.coins.len(), 2 * MAX_FAUCET_PAGES, "one page budget of them");
+    assert!(every.coins.iter().all(|c| c.coin != dish && c.coin.amount < PRICE), "the coin that pays not among them");
+
+    let listed = crate::chia_faucet::dish_unspent(&s.money, &lobby()).await.unwrap();
+    assert!(!listed.partial, "the dish's own listing is whole");
+    assert_eq!(listed.coins.iter().map(|c| c.coin).collect::<Vec<_>>(), vec![dish], "and holds the coin that pays, alone");
+
+    let (w, node) = (wallet(150), iroh::SecretKey::generate());
+    let (_, write) = s.listing(&w, &node, 0, &entries(), unix_now(), 1).await.expect("a write finds the coin that pays");
+    assert_eq!(write.coins.parked, dish.coin_id(), "and claims it");
+    s.chain.farm().await;
+    assert_eq!(s.chain.record(dish.coin_id()).and_then(|(_, _, spent)| spent), Some(s.chain.peak()), "the claim landed");
+    assert_eq!(s.gifts(0), 1);
+    assert!(s.chain.unanswered().is_empty());
+}
+
 /// Stage 4 design §3.2, §4.1's knock row and §5.2: a
 /// knock goes out from its own burner key K(h), the knock key of the
 /// wallet's root for the host's inbox hint and node id, though the SSF
@@ -5334,7 +5375,7 @@ async fn a_reorg_that_gives_a_knocks_dish_coin_to_a_stranger_has_it_written_agai
     let stranger = Bytes32::new([0x90; 32]);
     s.chain.reorg_including(1, vec![claim(&s, &lobby(), f1, stranger)]).await;
     assert_eq!(s.chain.record(f1.coin_id()).unwrap().2, Some(landed), "F1 spent at the same height, by the stranger's claim");
-    assert!(s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap().records.is_empty(), "K(h) has no record");
+    assert!(s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), 0, true, None).await.unwrap().records.is_empty(), "K(h) has no record");
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Pending, "the lease still holds the bundle");
     let waiting = s.knock(90, &node, &req, 0, || Ok(None), 2).await.map(|(_, write)| write);
     assert_eq!(waited(&waiting), Some(BurnerWait::Settling), "a wait, not already knocked");
@@ -6439,7 +6480,7 @@ async fn a_reorg_that_gives_a_first_beacons_dish_coin_to_a_stranger_has_it_writt
     let stranger = Bytes32::new([0x92; 32]);
     s.chain.reorg_including(1, vec![claim(&s, &lobby(), f1, stranger)]).await;
     assert_eq!(s.chain.record(f1.coin_id()).unwrap().2, Some(landed), "F1 spent at the same height, by the stranger's claim");
-    assert!(s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), true, None).await.unwrap().records.is_empty(), "B has no record");
+    assert!(s.money.coin_records_by_puzzle_hash(key.puzzle_hash(), 0, true, None).await.unwrap().records.is_empty(), "B has no record");
     assert_eq!(s.judge_split(hint, first.coins, first.memo, first.spend).await, WriteStanding::Pending, "the lease still holds the bundle");
     let waiting = s.beacon(131, &node, 0, now, 2).await.map(|(_, write)| write);
     assert_eq!(waited(&waiting), Some(BurnerWait::Settling));
