@@ -817,8 +817,8 @@ impl SharedNote for V6Note<'_> {
         note_entries(versions, now)
     }
 
-    fn merged(&self, versions: &[(i64, Vec<V6Entry>)], now: u64) -> Option<Vec<V6Entry>> {
-        Some(merge_v6_note(&self.standing(versions, now), self.mine, now))
+    fn merged(&self, versions: &[(i64, Vec<V6Entry>)], now: u64) -> Result<Option<Vec<V6Entry>>, String> {
+        Ok(Some(merge_v6_note(&self.standing(versions, now), self.mine, now)))
     }
 
     fn settled(&self, versions: &[(i64, Vec<V6Entry>)], now: u64) -> bool {

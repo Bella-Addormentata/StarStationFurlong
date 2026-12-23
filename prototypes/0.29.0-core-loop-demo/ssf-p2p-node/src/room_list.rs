@@ -28,13 +28,13 @@
 //!   that was written longest ago gives way once it has had its turn
 //!   ([`joined`]).
 //! - **A computer whose page has the room open and has no way in** reads the
-//!   list and dials a few at random ([`picks`]): those with the room open
-//!   first, then the others that hold it, then those that are waiting for it
-//!   as well. Each is dialed by its node id, with the DHT knock
-//!   (dht_knock.rs), as any member of the room is. It goes on, with others,
-//!   until it is linked and has a copy its page takes for the room
-//!   ([`Copy::counts`]). Then it lists itself, and the next newcomer may pick
-//!   it.
+//!   list and dials a few at random ([`Turn::pick`]): those with the room open
+//!   first, at the next read the others that hold it, and so on in turns, and
+//!   nobody again before everybody was dialed once. Each is dialed by its node
+//!   id, with the DHT knock (dht_knock.rs), as any member of the room is. It
+//!   goes on, with others, until it is linked and has a copy its page takes
+//!   for the room ([`Copy::counts`]). Then it lists itself, and the next
+//!   newcomer may pick it.
 //! - **A computer with the room open and few links** ([`crate::D_LOW`]) dials
 //!   two listed ones it has no link with whenever it renews its entry, and of
 //!   the others about two in a room do, one each ([`wanted`]). So a room with
@@ -69,7 +69,7 @@
 //! a computer that opens toward nobody is no way in for most.
 #![cfg(feature = "chia-read")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -128,8 +128,11 @@ const PICKS_NEXT: usize = 2;
 /// Dials toward listed computers that run at once for one room, at most.
 const DIALS_AT_ONCE: usize = 8;
 /// A computer that was dialed is not picked again for this long, a little
-/// more than such a dial lasts.
+/// more than such a dial lasts,
 const TRIED_FOR: Duration = Duration::from_secs(5 * 60);
+/// and for this long it comes after those that were not dialed yet: more than
+/// it takes to dial everybody on a full list where nobody answers.
+const TRIED_KEPT: Duration = Duration::from_secs(60 * 60);
 /// Listed computers a member with few links dials at each renewal.
 const PICKS_BRIDGE: usize = 2;
 /// Of the members with links enough, about this many in a room dial one listed
@@ -304,8 +307,9 @@ fn computers(entries: Vec<Listed>) -> Vec<Listed> {
 /// written longest ago, once it has had its place for [`TURN`], and a holder
 /// never to one that is waiting. So in a room with more computers online than
 /// the list has places they take turns, and the list is written at most
-/// [`LIST_MAX`] times in [`TURN`] however many there are. A mark keeps its
-/// place until its time is up, and gets one at once.
+/// [`LIST_MAX`] times in [`TURN`] however many there are. A mark gets a place
+/// at once and keeps it until its time is up. It gives way to nobody, not to
+/// another mark either: its computer does not look at the list again.
 ///
 /// An entry may not stand longer from now than one written now: one from a
 /// clock that runs ahead ages from here on like the others, instead of
@@ -319,12 +323,14 @@ pub(crate) fn joined(mut others: Vec<Listed>, mine: Listed, now: u64) -> Option<
     // marks go last.
     others.sort_by_key(|entry| (!entry.off, !entry.holds, std::cmp::Reverse(entry.until)));
     // Two versions taken together can hold more than one list does.
+    if others.get(LIST_MAX - 1).is_some_and(|entry| entry.off) {
+        return None;
+    }
     others.truncate(LIST_MAX);
     if others.len() == LIST_MAX {
         let last = others.last().expect("a full list");
         let gives_way = match (mine.holds, last.holds) {
             _ if mine.off => true,
-            _ if last.off => false,
             (true, false) => true,
             (false, true) => false,
             _ => last.had_its_turn(now),
@@ -374,13 +380,15 @@ impl SharedNote for RoomNote<'_> {
     }
 
     /// Switched off, a computer leaves the list as it is where no version
-    /// has an entry of its, or the newest has its mark already.
-    fn merged(&self, versions: &[Version<Listed>], now: u64) -> Option<Vec<Listed>> {
+    /// has an entry of its, or the newest has its mark already. Where others'
+    /// marks have every place, it goes on trying until one of them ends, or
+    /// the last entry of its own does.
+    fn merged(&self, versions: &[Version<Listed>], now: u64) -> Result<Option<Vec<Listed>>, String> {
         let mark = off_name(&self.room_key, &self.me);
         let listed = || versions.iter().flat_map(|(_, entries)| entries).any(|entry| entry.node == self.me && entry.stands(now));
         let mine = match self.mine() {
             Some(mine) => mine,
-            None if self.settled(versions, now) || !listed() => return None,
+            None if self.settled(versions, now) || !listed() => return Ok(None),
             None => Listed { node: mark, until: now + STANDS.as_secs(), here: false, holds: false, off: true },
         };
         let (own, others): (Vec<Listed>, Vec<Listed>) =
@@ -388,7 +396,11 @@ impl SharedNote for RoomNote<'_> {
         // It counts over what this computer wrote before, also where its
         // clock was put back since.
         let until = own.iter().map(|entry| entry.until + 1).fold(mine.until, u64::max);
-        joined(others, Listed { until, ..mine }, now)
+        let list = joined(others, Listed { until, ..mine }, now);
+        if mine.off && list.is_none() {
+            return Err("it is full of the marks of computers that were taken off".to_string());
+        }
+        Ok(list)
     }
 
     /// One newest version, with this computer's entry in it as written now, or
@@ -414,6 +426,13 @@ impl SharedNote for RoomNote<'_> {
                 _ => false,
             }
         })
+    }
+
+    /// An entry is written again at its renewal. A mark is written once: this
+    /// computer goes on until it has read it back, or has read that it has no
+    /// entry on the list.
+    fn counts_unread(&self) -> bool {
+        self.mine().is_some()
     }
 }
 
@@ -451,19 +470,53 @@ async fn write_list(
     Ok(left.swap_remove(0))
 }
 
+/// Whom a computer looks for on a room's list.
+#[derive(Clone, Copy, Debug)]
+enum Whom {
+    /// A newcomer: those that hold the room and have it open, then the others
+    /// that hold it, then those that are waiting for it.
+    OpenFirst,
+    /// The same newcomer at every other read, so that a room with many open
+    /// games it cannot reach does not keep it from the others: those that
+    /// hold the room without having it open, then the rest.
+    OthersFirst,
+    /// A member that wants another link: those that have the room open alone.
+    OpenOnly,
+}
+
+impl Whom {
+    /// The place of `entry` in that order, the lowest first; `None` for one
+    /// that is not looked for.
+    fn place(self, entry: &Listed) -> Option<u8> {
+        match (self, entry.holds, entry.here) {
+            (Whom::OpenOnly, _, false) => None,
+            (Whom::OpenFirst | Whom::OpenOnly, true, true) | (Whom::OthersFirst, true, false) => Some(0),
+            (_, true, _) => Some(1),
+            (_, false, _) => Some(2),
+        }
+    }
+}
+
 /// Up to `want` of the computers `found` on a list to dial, none that `skip`
-/// names: first those that hold the room and have it open, then the others
-/// that hold it, then those that are waiting for it, at random among equals.
-/// With `here_only`, those that have it open alone.
-pub(crate) fn picks(found: &[Listed], want: usize, here_only: bool, skip: impl Fn(&PublicKey) -> bool, rng: &mut impl Rng) -> Vec<PublicKey> {
-    let mut able: Vec<(&Listed, PublicKey)> = found
+/// names: those that were not `dialed` yet before the others, of which the
+/// one dialed longest ago comes first; among them in the order of `whom`, and
+/// at random among equals.
+fn picks(
+    found: &[Listed],
+    want: usize,
+    whom: Whom,
+    skip: impl Fn(&PublicKey) -> bool,
+    dialed: impl Fn(&PublicKey) -> Option<Instant>,
+    rng: &mut impl Rng,
+) -> Vec<PublicKey> {
+    let mut able: Vec<((Option<Instant>, u8), PublicKey)> = found
         .iter()
-        .filter(|entry| entry.here || !here_only)
-        .filter_map(|entry| Some((entry, PublicKey::from_bytes(&entry.node).ok()?)))
+        .filter_map(|entry| Some((whom.place(entry)?, PublicKey::from_bytes(&entry.node).ok()?)))
         .filter(|(_, node)| !skip(node))
+        .map(|(place, node)| ((dialed(&node), place), node))
         .collect();
     able.shuffle(rng);
-    able.sort_by_key(|(entry, _)| (!entry.holds, !entry.here));
+    able.sort_by_key(|(order, _)| *order);
     able.into_iter().take(want).map(|(_, node)| node).collect()
 }
 
@@ -622,9 +675,10 @@ struct Turn {
     /// Whether it had a place on the list then: a full one has none until it
     /// is this computer's turn.
     on_it: bool,
-    /// An entry of this computer may stand on a list of the room: one written
-    /// since the node's start, or before it, and not taken off since.
-    may_stand: bool,
+    /// Until then an entry of this computer may stand on a list of the room:
+    /// one written since the node's start, or before it, and not taken off
+    /// since.
+    may_stand_until: Instant,
     /// A write is under way.
     writing: bool,
     /// The last write failed, and the next one waits until then.
@@ -634,7 +688,11 @@ struct Turn {
     next_look: Instant,
     /// A read is under way.
     looking: bool,
-    /// The computers dialed from the list, and when.
+    /// How often it dialed some from the list since its page began to wait.
+    batches: usize,
+    /// The computers dialed from the list, and when last. One it was linked
+    /// with since is dropped: it can be reached, and is worth another dial
+    /// before the rest.
     tried: HashMap<PublicKey, Instant>,
     /// The room's copy here, and whether it was linked with any other
     /// computer, at the last look.
@@ -648,12 +706,13 @@ impl Turn {
             next_write: now + FIRST_WITHIN.mul_f64(rand::thread_rng().gen()),
             written: None,
             on_it: false,
-            may_stand: true,
+            may_stand_until: now + STANDS,
             writing: false,
             rests_until: None,
             seeking: None,
             next_look: now,
             looking: false,
+            batches: 0,
             tried: HashMap::new(),
             copy: Copy::default(),
             linked: false,
@@ -706,8 +765,12 @@ impl Turn {
         self.writing = false;
         // An entry that failed may have been written all the same, and one
         // that found this hour's list full may have one before it on the last
-        // hour's: they end when they are taken off.
-        self.may_stand = wrote.is_some() || (self.may_stand && on_it.is_none());
+        // hour's: they stand until they are taken off, or their time is up.
+        match (wrote, on_it) {
+            (Some(_), _) => self.may_stand_until = now + STANDS,
+            (None, Some(_)) => self.may_stand_until = now,
+            (None, None) => {}
+        }
         let Some(on_it) = on_it else {
             self.rests_until = Some(now + RETRY);
             return;
@@ -733,6 +796,39 @@ impl Turn {
     /// that failed.
     fn may_write(&self, now: Instant) -> bool {
         !self.writing && self.rests_until.is_none_or(|until| now >= until)
+    }
+
+    /// Whom to dial at `now` of the computers `found` on the room's list, for
+    /// the computer `me`, whose page has the room open, which is `linked`
+    /// with these in it and is `dialing` those already. Noted as dialed.
+    fn pick(
+        &mut self,
+        me: PublicKey,
+        found: &[Listed],
+        linked: &[PublicKey],
+        dialing: &HashSet<PublicKey>,
+        now: Instant,
+        rng: &mut impl Rng,
+    ) -> Vec<PublicKey> {
+        self.tried.retain(|node, at| now < *at + TRIED_KEPT && !linked.contains(node));
+        let whom = match self.seeking {
+            None => Whom::OpenOnly,
+            Some(_) if self.batches % 2 == 0 => Whom::OpenFirst,
+            Some(_) => Whom::OthersFirst,
+        };
+        let open = found.iter().filter(|entry| entry.here).count();
+        let running = self.tried.keys().filter(|node| dialing.contains(*node)).count();
+        let want = wanted(self.seeking.is_some(), self.batches > 0, linked.len(), open, rng).min(DIALS_AT_ONCE.saturating_sub(running));
+        let dialed = |node: &PublicKey| self.tried.get(node).copied();
+        let skip = |node: &PublicKey| {
+            *node == me || linked.contains(node) || dialing.contains(node) || dialed(node).is_some_and(|at| now < at + TRIED_FOR)
+        };
+        let picked = picks(found, want, whom, skip, dialed, rng);
+        if self.seeking.is_some() && !picked.is_empty() {
+            self.batches += 1;
+        }
+        self.tried.extend(picked.iter().map(|node| (*node, now)));
+        picked
     }
 }
 
@@ -844,6 +940,7 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
         } else if turn.seeking.is_none() {
             turn.seeking = Some(now);
             turn.next_look = now;
+            turn.batches = 0;
         }
         if turn.seeking.is_some() && now >= turn.next_look && !turn.looking {
             turn.looking = true;
@@ -854,7 +951,7 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
         // This computer's entry; with the switch off, off every list it may
         // stand on, at once.
         let due = if on && place < MAX_ROOMS { turn.due(room.here, turn.copy.holds(), now) } else { None };
-        let leaves = !on && turn.may_stand && turn.may_write(now);
+        let leaves = !on && now < turn.may_stand_until && turn.may_write(now);
         if due.is_some() || leaves {
             turn.writing = true;
             let (hub, dht, writes) = (hub.clone(), dht.clone(), writes.clone());
@@ -941,9 +1038,6 @@ fn wanted(seeking: bool, again: bool, links: usize, open: usize, rng: &mut impl 
 /// Dial some of the computers `found` on the list of `room`, where it wants a
 /// way in or another link.
 fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &str, found: &[Listed]) {
-    let now = Instant::now();
-    let me = endpoint.id();
-    turn.tried.retain(|_, at| now < *at + TRIED_FOR);
     let (linked, here): (Vec<PublicKey>, bool) = match hub.rooms.lock().unwrap().get(room) {
         Some(room) => (room.remote_peers.keys().copied().collect(), !room.local_connections.is_empty()),
         None => return,
@@ -952,19 +1046,12 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
         return;
     }
     let mut dialing = hub.dialing.lock().unwrap();
-    let running = turn.tried.keys().filter(|node| dialing.contains(*node)).count();
-    let (seeking, again) = (turn.seeking.is_some(), !turn.tried.is_empty());
-    let open = found.iter().filter(|entry| entry.here).count();
-    let mut rng = rand::thread_rng();
-    let want = wanted(seeking, again, linked.len(), open, &mut rng).min(DIALS_AT_ONCE.saturating_sub(running));
-    let skip = |node: &PublicKey| *node == me || linked.contains(node) || dialing.contains(node) || turn.tried.contains_key(node);
-    let picked = picks(found, want, !seeking, skip, &mut rng);
+    let picked = turn.pick(endpoint.id(), found, &linked, &dialing, Instant::now(), &mut rand::thread_rng());
     if picked.is_empty() {
         return;
     }
     println!("🤝 Room list: room {room}: {} computer(s) on the list; dialing {}", found.len(), picked.len());
     for node in picked {
-        turn.tried.insert(node, now);
         dialing.insert(node);
         tokio::spawn(dial(hub.clone(), endpoint.clone(), room.to_string(), node));
     }
@@ -1096,7 +1183,7 @@ mod tests {
         // The first computer is switched off: a mark in its entry's place,
         // which does not name it.
         let leaves = note(1, None, &off);
-        let left = leaves.merged(&[older.clone()], NOW).expect("it is on the list");
+        let left = leaves.merged(&[older.clone()], NOW).unwrap().expect("it is on the list");
         assert_eq!(left, [holder(2, 30), mark(1, 0)]);
         assert!(left.iter().all(|entry| entry.node != node(1)));
         let newest = (2, left);
@@ -1106,9 +1193,9 @@ mod tests {
         // second computer renews its entry from both, and a third comes in.
         for versions in [[older.clone(), newest.clone()], [newest.clone(), older.clone()]] {
             assert_eq!(computers(leaves.standing(&versions, NOW)), [holder(2, 30)]);
-            assert_eq!(leaves.merged(&versions, NOW), None, "it is off already");
+            assert_eq!(leaves.merged(&versions, NOW).unwrap(), None, "it is off already");
             for n in [2, 3] {
-                let list = note(n, Some(holder(n, 0)), &on).merged(&versions, NOW).expect("there is room");
+                let list = note(n, Some(holder(n, 0)), &on).merged(&versions, NOW).unwrap().expect("there is room");
                 assert!(list.contains(&mark(1, 0)) && list.contains(&holder(n, 0)) && list.iter().all(|entry| entry.node != node(1)));
             }
         }
@@ -1117,10 +1204,10 @@ mod tests {
         // writes its mark again.
         let back = [newest, (3, older.1)];
         assert_eq!(computers(leaves.standing(&back, NOW)), [holder(2, 30)]);
-        let again = leaves.merged(&back, NOW).expect("its entry is in the newest version");
+        let again = leaves.merged(&back, NOW).unwrap().expect("its entry is in the newest version");
         assert!(leaves.settled(&[(4, again.clone())], NOW) && again.iter().all(|entry| entry.node != node(1)));
         // One that is not on the list leaves it as it is.
-        assert_eq!(note(9, None, &off).merged(&back, NOW), None);
+        assert_eq!(note(9, None, &off).merged(&back, NOW).unwrap(), None);
     }
 
     #[test]
@@ -1137,7 +1224,7 @@ mod tests {
         // It stands as long as what it covers, also where that is from a
         // clock that was put back since, and no longer.
         let ahead = Listed { until: NOW + STAND + 900, ..holder(1, 0) };
-        let left = note(1, None, &off).merged(&[(1, vec![ahead])], NOW).expect("it is on the list");
+        let left = note(1, None, &off).merged(&[(1, vec![ahead])], NOW).unwrap().expect("it is on the list");
         assert_eq!(left, [Listed { until: ahead.until + 1, ..mark(1, 0) }]);
         assert!(both([ahead, left[0]], ahead.until).iter().all(|entry| entry.off));
         assert!(both([ahead, left[0]], ahead.until + 1).is_empty());
@@ -1145,7 +1232,7 @@ mod tests {
         // Switched on again, the computer's next entry counts over it at once.
         let versions = [(1, vec![holder(1, 60)]), (2, vec![mark(1, 0)])];
         let back = note(1, Some(holder(1, 0)), &on);
-        let list = back.merged(&versions, NOW).expect("there is room");
+        let list = back.merged(&versions, NOW).unwrap().expect("there is room");
         assert_eq!((list.len(), list[0].node), (1, node(1)));
         let versions = [versions[0].clone(), versions[1].clone(), (3, list.clone())];
         assert!(back.settled(&versions, NOW));
@@ -1162,19 +1249,61 @@ mod tests {
         let late = [(5, vec![mark(1, 300), holder(2, 0)]), (4, vec![holder(1, 200), holder(2, 90)])];
         assert_eq!(computers(leaves.standing(&late, NOW)).len(), 2, "its entry counts over the old mark");
         assert!(!leaves.settled(&late, NOW));
-        let again = leaves.merged(&late, NOW).expect("it is not off yet");
+        let again = leaves.merged(&late, NOW).unwrap().expect("it is not off yet");
         assert_eq!(again, [holder(2, 0), mark(1, 0)]);
         let done = [(6, again), late[0].clone(), late[1].clone()];
         assert!(leaves.settled(&done, NOW));
         assert_eq!(computers(leaves.standing(&done, NOW)), [holder(2, 0)]);
-        assert_eq!(leaves.merged(&done, NOW), None);
+        assert_eq!(leaves.merged(&done, NOW).unwrap(), None);
 
         // The same the other way round, for one that is on.
         let late = [(5, vec![holder(1, 200)]), (4, vec![mark(1, 100)])];
         assert!(computers(stays.standing(&late, NOW)).is_empty() && !stays.settled(&late, NOW));
-        let again = [(6, stays.merged(&late, NOW).expect("there is room")), late[0].clone(), late[1].clone()];
+        let again = [(6, stays.merged(&late, NOW).unwrap().expect("there is room")), late[0].clone(), late[1].clone()];
         assert!(stays.settled(&again, NOW));
         assert_eq!(computers(stays.standing(&again, NOW)), [holder(1, 0)]);
+    }
+
+    /// As many computers as the list has places were switched off, and now one
+    /// more is, whose entry an older version still has.
+    #[test]
+    fn a_mark_takes_no_other_ones_place_and_one_that_finds_none_is_written_later() {
+        let (on, off) = (switched(true), switched(false));
+        let marks: Vec<Listed> = (0..LIST_MAX as u16).map(|n| mark(n, 10 * u64::from(n + 1))).collect();
+        let leaves = note(99, None, &off);
+        let full = [(5, marks.clone()), (4, vec![holder(99, 0)])];
+        assert_eq!(computers(leaves.standing(&full, NOW)), [holder(99, 0)]);
+        assert!(leaves.merged(&full, NOW).is_err(), "it goes on trying");
+        // Its mark in an older version alone does not do: the next writer may
+        // not see it.
+        assert!(leaves.merged(&[(5, marks.clone()), (4, vec![mark(99, 0)]), (3, vec![holder(99, 60)])], NOW).is_err());
+        // Until the first of the others ends,
+        let later = marks[LIST_MAX - 1].until;
+        let list = leaves.merged(&full, later).unwrap().expect("there is a place");
+        assert_eq!((list.len(), &list[..LIST_MAX - 1]), (LIST_MAX, &marks[..LIST_MAX - 1]));
+        assert!(leaves.settled(&[(6, list.clone()), full[0].clone(), full[1].clone()], later));
+        assert!(computers(leaves.standing(&[(6, list), full[0].clone(), full[1].clone()], later)).is_empty());
+        // or its own entry does.
+        assert_eq!(leaves.merged(&[(5, marks.clone()), (4, vec![holder(99, 300)])], NOW + STAND - 300).unwrap(), None);
+        // Nobody drops a mark, where two versions together have more of them
+        // than one list holds.
+        let more = [(5, marks), (4, vec![mark(30, 0)])];
+        assert_eq!(note(31, Some(holder(31, 0)), &on).merged(&more, NOW).unwrap(), None);
+    }
+
+    /// A read that did not get to its end finds no entry of a computer that
+    /// is switched off: it may be on the list all the same.
+    #[test]
+    fn a_computer_is_off_the_list_once_a_whole_read_or_its_mark_says_so() {
+        let (on, off) = (switched(true), switched(false));
+        let (without, marked) = ([(1, vec![holder(2, 0)])], [(1, vec![holder(2, 0), mark(1, 0)])]);
+        let leaves = note(1, None, &off);
+        assert!(shared_note::to_write(&leaves, &without, false, NOW).is_err());
+        assert_eq!(shared_note::to_write(&leaves, &without, true, NOW).unwrap(), None);
+        assert_eq!(shared_note::to_write(&leaves, &marked, false, NOW).unwrap(), None);
+        // An entry that finds no place waits for its turn, whatever was read.
+        let full = [(1, (10..10 + LIST_MAX as u16).map(|n| holder(n, 0)).collect())];
+        assert_eq!(shared_note::to_write(&note(1, Some(holder(1, 0)), &on), &full, false, NOW).unwrap(), None);
     }
 
     /// The switch goes off while an entry is being written: after the list
@@ -1184,12 +1313,12 @@ mod tests {
         let switch = switched(true);
         let renews = note(1, Some(holder(1, 0)), &switch);
         let (without, with) = ([(1, vec![holder(2, 30)])], [(1, vec![holder(1, 60), holder(2, 30)])]);
-        assert!(renews.merged(&without, NOW).expect("there is room").contains(&holder(1, 0)));
+        assert!(renews.merged(&without, NOW).unwrap().expect("there is room").contains(&holder(1, 0)));
         assert!(renews.settled(&with, NOW));
         switch.state.lock().unwrap().0 = false;
-        assert_eq!(renews.merged(&without, NOW), None);
+        assert_eq!(renews.merged(&without, NOW).unwrap(), None);
         assert!(!renews.settled(&with, NOW));
-        assert_eq!(renews.merged(&with, NOW), Some(vec![holder(2, 30), mark(1, 0)]));
+        assert_eq!(renews.merged(&with, NOW).unwrap(), Some(vec![holder(2, 30), mark(1, 0)]));
     }
 
     #[test]
@@ -1258,30 +1387,84 @@ mod tests {
             written(4, 0, true, true),
             Listed { node: no_id, ..written(5, 0, true, true) },
         ];
+        let mut four = vec![key(1), key(2), key(3), key(4)];
+        four.sort();
         for _ in 0..20 {
-            let mut all = picks(&found, 9, false, |_| false, &mut rng);
+            let mut all = picks(&found, 9, Whom::OpenFirst, |_| false, |_| None, &mut rng);
             assert_eq!((all[0], all[3]), (key(4), key(1)), "open and held first, waiting last");
             all.sort();
-            let mut four = vec![key(1), key(2), key(3), key(4)];
-            four.sort();
+            assert_eq!(all, four);
+            let mut all = picks(&found, 9, Whom::OthersFirst, |_| false, |_| None, &mut rng);
+            assert_eq!((all[2], all[3]), (key(4), key(1)), "the holders whose player is elsewhere first");
+            all.sort();
             assert_eq!(all, four);
         }
-        assert_eq!(picks(&found, 1, false, |node| *node == key(4) || *node == key(2), &mut rng), [key(3)]);
+        assert_eq!(picks(&found, 1, Whom::OpenFirst, |node| *node == key(4) || *node == key(2), |_| None, &mut rng), [key(3)]);
+        // Those that were dialed come after all that were not, the one dialed
+        // last at the end.
+        let (now, last) = (Instant::now(), [key(3), key(4)]);
+        let dialed = |node: &PublicKey| last.iter().position(|dialed| dialed == node).map(|n| now + Duration::from_secs(n as u64));
+        assert_eq!(picks(&found, 9, Whom::OpenFirst, |_| false, dialed, &mut rng), [key(2), key(1), key(3), key(4)]);
         // A member that wants another link: those that have the room open alone.
-        assert_eq!(picks(&found, 9, true, |_| false, &mut rng), [key(4), key(1)]);
-        assert!(picks(&found, 0, false, |_| false, &mut rng).is_empty());
+        assert_eq!(picks(&found, 9, Whom::OpenOnly, |_| false, |_| None, &mut rng), [key(4), key(1)]);
+        assert!(picks(&found, 0, Whom::OpenFirst, |_| false, |_| None, &mut rng).is_empty());
         // Twenty in the room, three picks: over 200 newcomers everyone gets
         // some, and nobody gets all.
         let room: Vec<Listed> = (0..20).map(|n| written(n, 0, true, true)).collect();
         let mut sent: HashMap<PublicKey, usize> = HashMap::new();
         for _ in 0..200 {
-            for node in picks(&room, PICKS_FIRST, false, |_| false, &mut rng) {
+            for node in picks(&room, PICKS_FIRST, Whom::OpenFirst, |_| false, |_| None, &mut rng) {
                 *sent.entry(node).or_default() += 1;
             }
         }
         assert_eq!(sent.values().sum::<usize>(), 600);
         assert_eq!(sent.len(), 20);
         assert!(sent.values().all(|n| *n < 80), "{sent:?}");
+    }
+
+    /// A full list of games in the room that do not answer this newcomer, and
+    /// one computer among them that would, whose player is elsewhere.
+    #[test]
+    fn games_that_do_not_answer_keep_a_newcomer_from_nobody_else_on_the_list() {
+        /// How long a dial that nobody answers goes on.
+        const UNANSWERED: Duration = Duration::from_secs(270);
+        let key = |n: u16| PublicKey::from_bytes(&node(n)).expect("a node id");
+        let found: Vec<Listed> = (0..LIST_MAX as u16).map(|n| written(n, 0, n != 0, true)).collect();
+        for _ in 0..20 {
+            let start = Instant::now();
+            let mut turn = Turn { seeking: Some(start), ..Turn::new(start) };
+            let mut dials: Vec<(PublicKey, u64)> = Vec::new();
+            // Its looks at the list for an hour (`look_again`).
+            for secs in (0..300).step_by(30).chain((300..3600).step_by(60)) {
+                let now = start + Duration::from_secs(secs);
+                let dialing: HashSet<PublicKey> =
+                    dials.iter().filter(|(_, at)| now < start + Duration::from_secs(*at) + UNANSWERED).map(|(node, _)| *node).collect();
+                let picked = turn.pick(key(99), &found, &[], &dialing, now, &mut rand::thread_rng());
+                assert!(dialing.len() + picked.len() <= DIALS_AT_ONCE);
+                dials.extend(picked.into_iter().map(|node| (node, secs)));
+            }
+            assert_eq!(dials.iter().find(|(node, _)| *node == key(0)), Some(&(key(0), 30)), "it is dialed after the second look");
+            // Nobody is dialed again before everybody was once.
+            assert_eq!(dials[..LIST_MAX].iter().map(|(node, _)| node).collect::<HashSet<_>>().len(), LIST_MAX);
+            assert!(dials.len() >= 2 * LIST_MAX && dials[LIST_MAX - 1].1 <= 20 * 60, "{dials:?}");
+        }
+    }
+
+    #[test]
+    fn a_computer_that_was_reached_does_not_come_after_those_never_dialed() {
+        let key = |n: u16| PublicKey::from_bytes(&node(n)).expect("a node id");
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let (mut turn, mut rng) = (Turn { seeking: Some(start), ..Turn::new(start) }, rand::thread_rng());
+        let mut pick = |found: &[Listed], linked: &[PublicKey], secs: u64| turn.pick(key(99), found, linked, &HashSet::new(), at(secs), &mut rng);
+        let (first, second) = (written(1, 0, true, true), written(2, 0, true, true));
+        assert_eq!(pick(&[first], &[], 0), [key(1)]);
+        assert!(pick(&[first], &[], 30).is_empty(), "it was dialed just now");
+        // Linked, then not any more, with one beside it that is only waiting.
+        assert!(pick(&[first], &[key(1)], 60).is_empty());
+        assert_eq!(pick(&[written(3, 0, true, false), first], &[], 90), [key(1), key(3)]);
+        // One that never answered comes after the rest.
+        assert_eq!(pick(&[first, second], &[], 9 * 60), [key(2), key(1)]);
     }
 
     /// Ten computers have a room open, in two groups of five. Everyone is
@@ -1298,7 +1481,7 @@ mod tests {
             members
                 .filter(|group| {
                     let want = wanted(false, false, group.len() - 1, room.len(), &mut rng);
-                    !picks(&room, want, true, |node| group.contains(node), &mut rng).is_empty()
+                    !picks(&room, want, Whom::OpenOnly, |node| group.contains(node), |_| None, &mut rng).is_empty()
                 })
                 .count()
         };
@@ -1437,27 +1620,28 @@ mod tests {
         let start = Instant::now();
         let at = |secs: u64| start + Duration::from_secs(secs);
         let mut turn = Turn::new(start);
-        assert!(turn.may_stand, "one written before the node's start may stand");
+        assert_eq!(turn.may_stand_until, at(1200), "one written before the node's start may stand");
         turn.writing = true;
         turn.note_write(Some((true, true)), None, at(100));
-        assert!(turn.may_stand && turn.written.is_none(), "it may have been written all the same");
+        assert_eq!((turn.may_stand_until, turn.written), (at(1300), None), "it may have been written all the same");
         assert_eq!(turn.due(true, true, at(159)), None, "it rests, though the entry would say more than what stands");
         assert_eq!(turn.due(true, true, at(160)), Some((true, true)));
         turn.writing = true;
         turn.note_write(Some((true, true)), Some(true), at(170));
-        assert!(turn.may_write(at(170)) && turn.may_stand);
+        assert!(turn.may_write(at(170)) && turn.may_stand_until == at(1370));
         assert!(turn.next_write >= at(170 + 540) && turn.next_write <= at(170 + 660), "ten minutes on, give or take one");
         // This hour's list is full and has no place for it: the entry of ten
         // minutes ago may still stand on the list of the hour before.
         turn.note_write(Some((true, true)), Some(false), at(800));
-        assert_eq!((turn.may_stand, turn.says()), (true, "the list is full; this computer waits for its turn"));
-        // The switch: a take-off that failed is tried again.
+        assert_eq!((turn.may_stand_until, turn.says()), (at(2000), "the list is full; this computer waits for its turn"));
+        // The switch: a take-off that failed is tried again, for as long as
+        // the last entry stands.
         turn.note_write(None, None, at(850));
-        assert!(turn.may_stand && !turn.may_write(at(909)) && turn.may_write(at(910)));
+        assert!(turn.may_stand_until == at(2000) && !turn.may_write(at(909)) && turn.may_write(at(910)));
         // Taken off, it stands nowhere, and is written again when the switch
         // is on.
         turn.note_write(None, Some(false), at(920));
-        assert_eq!((turn.may_stand, turn.written, turn.says()), (false, None, "this computer is off the list"));
+        assert_eq!((turn.may_stand_until, turn.written, turn.says()), (at(920), None, "this computer is off the list"));
         assert_eq!(turn.due(false, true, at(920)), Some((false, true)));
     }
 
@@ -1580,6 +1764,49 @@ mod tests {
         assert_eq!(nodes(read_list(&newcomer, &room, vec![hour - 1]).await), [node(1)]);
         assert_eq!(write_list(&first, &on, &room, node(1), None, hour * BUCKET_SECS + 60).await.map(nodes), Ok(vec![]));
         assert!(read_list(&newcomer, &room, vec![hour - 1]).await.is_empty());
+    }
+
+    /// A room's list on which every read finds `there`, whatever was written:
+    /// other computers go on writing what they read before.
+    struct Crossed<'a> {
+        note: RoomNote<'a>,
+        there: Vec<Listed>,
+    }
+
+    impl SharedNote for Crossed<'_> {
+        type Entry = Listed;
+        fn open(&self, _: &[u8]) -> Option<Vec<Listed>> {
+            Some(self.there.clone())
+        }
+        fn seal(&self, entries: &[Listed]) -> Vec<u8> {
+            self.note.seal(entries)
+        }
+        fn standing(&self, versions: &[Version<Listed>], now: u64) -> Vec<Listed> {
+            self.note.standing(versions, now)
+        }
+        fn merged(&self, versions: &[Version<Listed>], now: u64) -> Result<Option<Vec<Listed>>, String> {
+            self.note.merged(versions, now)
+        }
+        fn settled(&self, versions: &[Version<Listed>], now: u64) -> bool {
+            self.note.settled(versions, now)
+        }
+        fn counts_unread(&self) -> bool {
+            self.note.counts_unread()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mark_counts_once_it_was_read_back_and_an_entry_is_written_again_anyway() {
+        let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
+        let dht = client(&testnet).await;
+        let (on, off) = (switched(true), switched(false));
+        let mine = Listed { until: crate::chia_resolve::unix_now() + STAND, ..holder(1, 0) };
+        let writes = |note, there| {
+            let dht = &dht;
+            async move { shared_note::leave(dht, &list_signer(&ROOM, 1), &Crossed { note, there }, READ_WAIT).await }
+        };
+        assert_eq!(writes(note(1, Some(mine), &on), vec![]).await, Ok(vec![mine]));
+        assert!(writes(note(1, None, &off), vec![mine]).await.is_err());
     }
 
     /// A few lists are written at a time and the others wait. The player

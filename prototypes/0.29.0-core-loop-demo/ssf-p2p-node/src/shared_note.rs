@@ -63,10 +63,27 @@ pub(crate) trait SharedNote {
     /// The entries of `versions`, taken together, that stand at `now`.
     fn standing(&self, versions: &[Version<Self::Entry>], now: u64) -> Vec<Self::Entry>;
     /// What this computer writes where `versions` are there, or `None` where
-    /// it leaves the note as it is.
-    fn merged(&self, versions: &[Version<Self::Entry>], now: u64) -> Option<Vec<Self::Entry>>;
+    /// it leaves the note as it is; an error where what it has to write finds
+    /// no place in it.
+    fn merged(&self, versions: &[Version<Self::Entry>], now: u64) -> Result<Option<Vec<Self::Entry>>, String>;
     /// Is the note as this computer wants to leave it?
     fn settled(&self, versions: &[Version<Self::Entry>], now: u64) -> bool;
+    /// Does what this computer leaves count where no read could tell whether
+    /// it is there? It does where it is written again before long in any case.
+    fn counts_unread(&self) -> bool {
+        true
+    }
+}
+
+/// What this computer writes after a read that found `versions`, or `None`
+/// where the note is as it wants it. Where the read was not `complete`, what
+/// it did not find may be in the rest.
+pub(crate) fn to_write<N: SharedNote>(note: &N, versions: &[Version<N::Entry>], complete: bool, now: u64) -> Result<Option<Vec<N::Entry>>, String> {
+    let entries = note.merged(versions, now)?;
+    if entries.is_none() && !complete && !note.counts_unread() && !note.settled(versions, now) {
+        return Err("the note could not be read to its end in time".to_string());
+    }
+    Ok(entries)
 }
 
 /// Leave this computer's part in the note that `signer` signs: read the note
@@ -87,6 +104,8 @@ pub(crate) trait SharedNote {
 /// - the read after the write must find the note settled
 ///   ([`SharedNote::settled`]). Otherwise the write was crossed, counts for
 ///   nothing, and is made again. Three crossed writes in a row are a failure.
+///   Where no read could tell, it is up to the note
+///   ([`SharedNote::counts_unread`]).
 pub(crate) async fn leave<N: SharedNote>(dht: &Dht, signer: &SigningKey, note: &N, read_within: Duration) -> Result<Vec<N::Entry>, String> {
     let public = signer.verifying_key().to_bytes();
     // Our last write, until the read after it says it was crossed.
@@ -96,19 +115,19 @@ pub(crate) async fn leave<N: SharedNote>(dht: &Dht, signer: &SigningKey, note: &
         let versions: Vec<Version<N::Entry>> =
             read.items.iter().filter_map(|item| note.open(item.value()).map(|entries| (item.seq(), entries))).collect();
         let now = crate::chia_resolve::unix_now();
-        if let Some(entries) = written.take() {
-            if note.settled(&versions, now) {
-                return Ok(note.standing(&versions, now));
+        if written.is_some() && note.settled(&versions, now) {
+            return Ok(note.standing(&versions, now));
+        }
+        if read.items.is_empty() && !read.complete {
+            // Of a write before it, it says nothing either way.
+            if written.is_some() {
+                break;
             }
-            // A read that saw nothing in time says nothing either way.
-            if read.items.is_empty() && !read.complete {
-                return Ok(entries);
-            }
-        } else if read.items.is_empty() && !read.complete {
             return Err(format!("the note could not be read within {} s", read_within.as_secs()));
         }
+        written = None;
         let cas = read.items.iter().map(MutableItem::seq).max();
-        let Some(entries) = note.merged(&versions, now) else {
+        let Some(entries) = to_write(note, &versions, read.complete, now)? else {
             return Ok(note.standing(&versions, now));
         };
         let item = MutableItem::new(signer, &note.seal(&entries), note_seq(cas), None);
@@ -121,8 +140,12 @@ pub(crate) async fn leave<N: SharedNote>(dht: &Dht, signer: &SigningKey, note: &
             Err(e) => return Err(e.to_string()),
         }
     }
-    // The last write was not read back yet: nothing says it was crossed.
-    written.ok_or_else(|| "other computers' writes crossed every write of the note".to_string())
+    match written {
+        // The last write was not read back: nothing says it was crossed.
+        Some(entries) if note.counts_unread() => Ok(entries),
+        Some(_) => Err("the last write of the note could not be read back".to_string()),
+        None => Err("other computers' writes crossed every write of the note".to_string()),
+    }
 }
 
 /// The version number of a write after a read whose newest version was `cas`:
