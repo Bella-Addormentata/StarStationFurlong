@@ -683,22 +683,43 @@ export function planDownTrim(entries: Iterable<[string, unknown]>, itemId: strin
   return trimmable;
 }
 
-/** A free spot for a new note on the face: the first of 24 slots (6 × 4)
- *  whose centre no shown note sits near, else a slot by count. A little jitter
- *  so the board looks pinned by hand. Pure: `rand` is in [0, 1). */
-export function freeSpot(shown: readonly { x: number; y: number }[], rand: () => number): { x: number; y: number } {
+/** A free spot for a new note on the face, which is 24 slots (6 × 4). A
+ *  paper note takes one slot; a photo takes the 2 × 2 block round its centre,
+ *  as big as boardFace draws its Polaroid. The first slot (for a photo, the
+ *  first block) that no shown note covers; a photo with no block free takes a
+ *  free slot like a paper note, and with none free either, a slot by count.
+ *  A little jitter so the board looks pinned by hand. Pure: `rand` is in
+ *  [0, 1). */
+export function freeSpot(
+  shown: readonly { x: number; y: number; photo?: boolean }[],
+  rand: () => number,
+  photo = false,
+): { x: number; y: number } {
   const COLS = 6;
   const ROWS = 4;
   const slots: Array<{ x: number; y: number }> = [];
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) slots.push({ x: (c + 0.5) / COLS, y: (r + 0.5) / ROWS });
+  // A paper note covers its own slot, a photo the four round its centre (a
+  // photo pinned before photos took a block covers the slots it lies over).
   const taken = (s: { x: number; y: number }) =>
-    shown.some((n) => Math.abs(n.x - s.x) < 0.5 / COLS && Math.abs(n.y - s.y) < 0.5 / ROWS);
-  const slot = slots.find((s) => !taken(s)) ?? slots[shown.length % slots.length];
+    shown.some((n) => {
+      const reach = n.photo ? 1 : 0.5;
+      return Math.abs(n.x - s.x) < reach / COLS && Math.abs(n.y - s.y) < reach / ROWS;
+    });
   const jitter = (span: number) => (rand() - 0.5) * span;
-  return {
-    x: Math.min(1, Math.max(0, slot.x + jitter(0.3 / COLS))),
-    y: Math.min(1, Math.max(0, slot.y + jitter(0.3 / ROWS))),
-  };
+  const at = (spot: { x: number; y: number }) => ({
+    x: Math.min(1, Math.max(0, spot.x + jitter(0.3 / COLS))),
+    y: Math.min(1, Math.max(0, spot.y + jitter(0.3 / ROWS))),
+  });
+  if (photo) {
+    for (let r = 1; r < ROWS; r++) {
+      for (let c = 1; c < COLS; c++) {
+        const corners = [-0.5, 0.5].flatMap((dy) => [-0.5, 0.5].map((dx) => ({ x: (c + dx) / COLS, y: (r + dy) / ROWS })));
+        if (!corners.some(taken)) return at({ x: c / COLS, y: r / ROWS });
+      }
+    }
+  }
+  return at(slots.find((s) => !taken(s)) ?? slots[shown.length % slots.length]);
 }
 
 // ── The bound store ──────────────────────────────────────────────────────────
@@ -918,7 +939,7 @@ export function postNote(
   if (text.length > MAX_NOTE_TEXT) return { ok: false, why: `A note holds up to ${MAX_NOTE_TEXT} characters.` };
   if (!(BOARD_COLOURS as readonly string[]).includes(input.colour)) return { ok: false, why: 'Pick a colour.' };
   const before = readBoard(itemId, kind);
-  const spot = freeSpot(before.shown, rand);
+  const spot = freeSpot(before.shown.map((n) => ({ x: n.x, y: n.y, photo: !!n.attach })), rand, !!photo);
   // Never at or before the owner's last CLEAR, which a clock a little
   // behind theirs would otherwise put the new note under (nor before one a
   // search hasn't judged yet: it may be the CLEAR). A CLEAR stamped further

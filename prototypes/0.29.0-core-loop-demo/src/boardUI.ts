@@ -88,6 +88,10 @@ const CLEAR_CONFIRM_MS = 4_000;
 const AGE_REFRESH_S = 30;
 /** How often an open panel looks whether a photo moved along. */
 const PHOTO_REFRESH_S = 1;
+/** The panel's width, and its width while a photo shows big: a shot is
+ *  512 px wide at most, so the wide panel shows it about as taken. */
+const PANEL_WIDTH = 'min(380px, calc(100vw - 32px))';
+const PANEL_WIDTH_BIG = 'min(600px, calc(100vw - 32px))';
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago", else the date. */
 export function noteAge(ts: number, now: number): string {
@@ -120,8 +124,9 @@ function waitsWhy(size: number, hash: string): string {
   }
 }
 
-/** A note's photo in the panel: the picture (bigger at a press), or where it
- *  is and the FETCH press, then its caption and who took it when. */
+/** A note's photo in the panel: the picture across the note's whole width
+ *  (a press widens the panel to show it bigger still), or where it is and the
+ *  FETCH press, then its caption and who took it when. */
 function photoHtml(n: ShownNote, me: string, big: boolean): string {
   const a = n.attach!;
   const look = photoLook(a);
@@ -129,11 +134,11 @@ function photoHtml(n: ShownNote, me: string, big: boolean): string {
   const when = new Date(a.takenAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const caption = `<div style="font-size:9.5px; color:${DIM}; margin-top:4px;">📷 ${a.caption ? `${escapeHtml(a.caption)} · ` : ''}taken ${escapeHtml(when)} by ${authorLabel(n, me)}</div>`;
   if (pic) {
-    return `<button data-act="zoom" data-id="${escapeHtml(n.id)}" aria-label="${big ? 'Show the photo small' : 'Show the photo big'}" style="
-        display:block; padding:0; margin-top:6px; border:0; background:none; cursor:${big ? 'zoom-out' : 'zoom-in'};">
+    return `<button data-act="zoom" data-id="${escapeHtml(n.id)}" aria-pressed="${big ? 'true' : 'false'}" aria-label="${big ? 'Show the photo smaller' : 'Show the photo bigger'}" style="
+        display:block; width:100%; padding:0; margin-top:6px; border:0; background:none; cursor:${big ? 'zoom-out' : 'zoom-in'};">
         <img src="${escapeHtml(pic.url)}" alt="${escapeHtml(a.caption || 'A photo')}" style="
-          display:block; width:${big ? '100%' : '132px'}; max-width:100%; box-sizing:border-box; background:#FBFAF6;
-          border:4px solid #FBFAF6; border-bottom-width:14px; border-radius:2px; box-shadow:0 3px 10px rgba(0,0,0,0.6);">
+          display:block; width:100%; box-sizing:border-box; background:#FBFAF6;
+          border:6px solid #FBFAF6; border-bottom-width:20px; border-radius:2px; box-shadow:0 3px 10px rgba(0,0,0,0.6);">
       </button>${caption}`;
   }
   const size = formatBytes(a.size);
@@ -288,6 +293,9 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
     const held = active instanceof HTMLElement && active !== panel && panel.contains(active) ? stopKey(active) : null;
     const notes = panel.querySelector<HTMLElement>('[data-notes]');
     if (notes) notes.innerHTML = notesHtml();
+    // 📷 Wide while a photo shows big (one taken down meanwhile shows no
+    // longer, and the panel goes back).
+    panel.style.width = panel.querySelector('[data-act="zoom"][aria-pressed="true"]') ? PANEL_WIDTH_BIG : PANEL_WIDTH;
     const hidden = panel.querySelector<HTMLElement>('[data-hidden]');
     if (hidden) hidden.innerHTML = hiddenHtml();
     // The post box: shown when this player may post (the deed can land
@@ -519,7 +527,7 @@ export function createBoardUI(deps: BoardUIDeps): DeviceUI {
       panel.id = 'device-board-pane';
       panel.style.cssText = `
         position: absolute; top: 50%; right: max(16px, 4vw); transform: translateY(-50%);
-        width: min(380px, calc(100vw - 32px)); max-height: 88vh; overflow-y: auto;
+        width: ${PANEL_WIDTH}; max-height: 88vh; overflow-y: auto;
         background: rgba(4, 8, 22, 0.94); border: 1px solid rgba(212, 168, 75, 0.28);
         border-radius: 12px; box-shadow: 0 12px 64px rgba(0,0,0,0.9);
         padding: 18px; display: flex; flex-direction: column; gap: 12px;

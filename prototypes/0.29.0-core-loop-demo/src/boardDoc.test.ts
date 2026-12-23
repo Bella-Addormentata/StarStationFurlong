@@ -266,6 +266,40 @@ describe('placing and cleaning', () => {
     expect(next.y).toBeCloseTo(1 / 8);
   });
 
+  it('gives a photo the 2 × 2 block of slots its Polaroid fills, and keeps paper notes off it', () => {
+    const mid = () => 0.5;
+    // The first photo takes the top-left block, round the corner of four slots.
+    const first = freeSpot([], mid, true);
+    expect(first).toEqual({ x: 1 / 6, y: 1 / 4 });
+    // A paper note goes to the first slot the photo leaves free.
+    const paper = freeSpot([{ ...first, photo: true }], mid);
+    expect(paper.x).toBeCloseTo(5 / 12);
+    expect(paper.y).toBeCloseTo(1 / 8);
+    // The next photo skips blocks either note covers.
+    const second = freeSpot([{ ...first, photo: true }, paper], mid, true);
+    expect(second.x).toBeCloseTo(4 / 6);
+    expect(second.y).toBeCloseTo(1 / 4);
+    // Six photos tile the board, three blocks across and two down.
+    const six: { x: number; y: number; photo: boolean }[] = [];
+    for (let i = 0; i < 6; i++) six.push({ ...freeSpot(six, mid, true), photo: true });
+    expect(six.map((p) => [p.x * 6, p.y * 4].map((v) => Math.round(v * 10) / 10))).toEqual([[1, 1], [3, 1], [5, 1], [1, 3], [3, 3], [5, 3]]);
+    // Hand-pinned jitter stays inside the block.
+    for (const r of [0, 0.999]) {
+      const p = freeSpot([], () => r, true);
+      expect(Math.abs(p.x - 1 / 6)).toBeLessThan(0.5 / 12);
+      expect(Math.abs(p.y - 1 / 4)).toBeLessThan(0.5 / 8);
+    }
+  });
+
+  it('pins a photo in a free slot when no block is free', () => {
+    const mid = () => 0.5;
+    // A paper note in every other column of every row leaves no 2 × 2 block.
+    const papers = [0, 2, 4].flatMap((c) => [0, 1, 2, 3].map((r) => ({ x: (c + 0.5) / 6, y: (r + 0.5) / 4 })));
+    const spot = freeSpot(papers, mid, true);
+    expect(spot.x).toBeCloseTo(3 / 12);
+    expect(spot.y).toBeCloseTo(1 / 8);
+  });
+
   it('cleans posted text', () => {
     expect(cleanNoteText('  hi\r\nthere\u0007  ')).toBe('hi\nthere');
   });

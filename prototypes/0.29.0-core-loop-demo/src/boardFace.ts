@@ -9,6 +9,9 @@
  * anywhere; the glow stays until they walk up to the board and look). A note
  * with a photo pins up as a Polaroid: the shot itself once the viewer's node
  * holds it (boardPhotos.ts), else a frame that says why it isn't there yet.
+ * A Polaroid fills the 2 × 2 block of a board's slots that a new photo is
+ * pinned in (boardDoc.freeSpot), so the shot reads from across the room
+ * (Dorkmo 2026-12-23: "make the cork board images bigger").
  *
  * Pure apart from the 2D context it is handed, and free of three.js, so a
  * test can paint it onto a fake canvas.
@@ -46,8 +49,14 @@ export const NOTE_FILL: Readonly<Record<BoardColour, string>> = {
 };
 
 const NOTE = 68; // a paper note's side
-const POLAROID_W = 64;
-const POLAROID_H = 76;
+/** A Polaroid's size: a 2 × 2 block of slots (176 × 192) with room round it
+ *  for the hand-pinned jitter. It was 64 × 76 at first, as small as a paper
+ *  note, and the shot was hard to make out. */
+export const POLAROID_W = 132;
+export const POLAROID_H = 156;
+/** The white border round the shot; the band under it holds the caption. */
+const POLAROID_EDGE = 7;
+const POLAROID_SHOT_H = 108;
 /** The case's brass header strip. */
 const FELT_HEADER = 30;
 const INK = '#2A2418';
@@ -205,10 +214,10 @@ function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLoo
     c.fillRect(-w / 2, -h / 2, w, h);
     // The picture: the shot once this viewer's page holds it, else a dark
     // frame with a lens ring and why it isn't there yet.
-    const px = -w / 2 + 5;
-    const py = -h / 2 + 5;
-    const pw = w - 10;
-    const ph = w - 14;
+    const px = -w / 2 + POLAROID_EDGE;
+    const py = -h / 2 + POLAROID_EDGE;
+    const pw = w - 2 * POLAROID_EDGE;
+    const ph = POLAROID_SHOT_H;
     const pic = n.attach && n.photoLook === 'ready' ? pictureOf?.(n.attach.hash) ?? null : null;
     c.fillStyle = '#3A4A5C';
     c.fillRect(px, py, pw, ph);
@@ -218,26 +227,28 @@ function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLoo
       c.strokeStyle = 'rgba(220,230,240,0.35)';
       c.lineWidth = 1.5;
       c.beginPath();
-      c.arc(0, py + ph / 2, 9, 0, Math.PI * 2);
+      c.arc(0, py + ph / 2, 22, 0, Math.PI * 2);
       c.stroke();
       const lines = n.photoLook && n.photoLook !== 'ready' ? PHOTO_LOOK_LINES[n.photoLook] : null;
       if (lines) {
-        c.font = 'bold 6px sans-serif';
+        c.font = 'bold 10px sans-serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';
         c.fillStyle = 'rgba(230,236,244,0.9)';
-        c.fillText(lines[0], 0, py + ph / 2 - 4);
-        c.fillText(lines[1], 0, py + ph / 2 + 4);
+        c.fillText(lines[0], 0, py + ph / 2 - 7);
+        c.fillText(lines[1], 0, py + ph / 2 + 7);
       }
     }
-    c.font = '7px sans-serif';
+    c.font = '10.5px sans-serif';
     c.textAlign = 'center';
-    c.textBaseline = 'alphabetic';
+    c.textBaseline = 'middle';
     c.fillStyle = INK;
-    // The shot's own caption, else the note's words, else who pinned it.
+    // The shot's own caption, else the note's words, else who pinned it, in
+    // two lines at most, in the middle of the band under the shot.
     const line = n.attach?.caption || n.text.trim() || `— ${n.authorName}`;
-    const caption = wrapNoteText((s) => c.measureText(s).width, line, w - 8, 1)[0] ?? '';
-    c.fillText(caption, 0, h / 2 - 6);
+    const caption = wrapNoteText((s) => c.measureText(s).width, line, pw, 2);
+    const band = (py + ph + h / 2) / 2;
+    caption.forEach((t, i) => c.fillText(t, 0, band + (i - (caption.length - 1) / 2) * 12.5));
   } else {
     c.fillStyle = NOTE_FILL[n.colour] ?? NOTE_FILL.yellow;
     c.fillRect(-w / 2, -h / 2, w, h);
