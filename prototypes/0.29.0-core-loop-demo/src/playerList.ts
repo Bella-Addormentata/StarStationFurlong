@@ -48,8 +48,8 @@ export interface PlayerList<E extends Entry> {
   all(pub: string, now: number): E[];
   /** What it says of one thing, or null. */
   one(pub: string, on: string, now: number): E | null;
-  /** This stands on the list from now on. False where that says the same
-   *  already, or counts over it. */
+  /** This is so from now on. False where the list says no more by it than it did
+   *  already. */
   say(pub: string, next: E, now: number): boolean;
   /** What this computer knew of before it was on the list, each as of the time
    *  it did. */
@@ -99,8 +99,9 @@ export function playerList<E extends Entry>({ key, max, on, read, better, tells 
     say(pub, next, now) {
       const list = all(pub, now);
       const known = list.find((entry) => on(entry) === on(next));
-      if (known && (saying(next) === saying(known) || better(known, next) === known)) return false;
-      write(pub, [...list.filter((entry) => entry !== known), next], now);
+      const counts = known ? better(known, next) : next;
+      if (known && saying(counts) === saying(known)) return false;
+      write(pub, [...list.filter((entry) => entry !== known), counts], now);
       return true;
     },
     add(pub, known, now) {

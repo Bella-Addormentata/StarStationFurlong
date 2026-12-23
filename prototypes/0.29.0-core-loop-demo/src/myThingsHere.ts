@@ -192,14 +192,14 @@ export function followChanges(deps: HereDeps): void {
 
 /** For the phone; '' when nothing came over. */
 export function thingsArrivedLine({ contacts, rooms, offers }: Arrived): string {
-  const told = (names: readonly string[], one: string, many: string): string[] => {
-    if (names.length < 2) return names.map((name) => `${one} ${name}`.trim());
+  const told = (names: readonly string[], one: (name: string) => string, many: string): string[] => {
+    if (names.length < 2) return names.map(one);
     const known = names.filter((name) => name);
     return [`${names.length} ${many}${known.length === names.length && names.length <= 4 ? ` (${known.join(', ')})` : ''}`];
   };
   const came = [
-    ...told(contacts, 'your contact', 'contacts'),
-    ...told(rooms, 'the way into', 'rooms'),
+    ...told(contacts, (name) => (name ? `your contact ${name}` : 'a contact'), 'contacts'),
+    ...told(rooms, (name) => `the way into ${name || 'a room'}`, 'rooms'),
     ...(offers > 0 ? [offers === 1 ? 'an offer you made' : `${offers} offers you made`] : []),
   ];
   if (came.length === 0) return '';

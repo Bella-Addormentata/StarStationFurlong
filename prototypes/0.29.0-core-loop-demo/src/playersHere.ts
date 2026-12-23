@@ -7,9 +7,8 @@
  * who is on this computer. Where another one loads a backup, they are put away
  * under the key of the one who leaves, until that one is back.
  *
- * Nobody comes back as a player who never copied a backup, so what they had here
- * goes to the one who takes over. That is how a new computer begins: with a
- * newcomer, until the player loads their backup on it.
+ * A new computer begins with a newcomer, until the player loads their backup on
+ * it. Whom they met by then, and what they won, is theirs from then on.
  *
  * All of it is read once and kept in memory while the game runs. So the change
  * itself waits for the next start, which comes right after a backup is loaded.
@@ -31,23 +30,28 @@ export function thingsAreOf(pub: string): boolean {
   }
 }
 
-/** The player `next` takes over from the one who `leaves`, null for nobody yet.
- *  `comesBack`: there is a backup to come back with. */
-export function takesOver(next: string, leaves: string | null, comesBack: boolean): void {
-  // What is here can still be of one who left before them.
-  if (leaves && !thingsAreOf(leaves)) return;
-  try {
-    localStorage.setItem(OWNER, leaves && comesBack ? leaves : next);
-  } catch {
-    /* privacy mode */
-  }
+function copy(from: string, to: string): void {
+  const kept = localStorage.getItem(from);
+  if (kept !== null) localStorage.setItem(to, kept);
 }
 
 function move(from: string, to: string): void {
-  const kept = localStorage.getItem(from);
-  if (kept === null) return;
-  localStorage.setItem(to, kept);
+  copy(from, to);
   localStorage.removeItem(from);
+}
+
+/** The player `next` takes over from the one who `leaves`, null for nobody yet.
+ *  `newcomer`: nothing says that the one who leaves could be back. */
+export function takesOver(next: string, leaves: string | null, newcomer: boolean): void {
+  // What is here can still be of one who left before them.
+  if (leaves && !thingsAreOf(leaves)) return;
+  try {
+    localStorage.setItem(OWNER, leaves && !newcomer ? leaves : next);
+    // (Older games copied a backup and kept no word of it.)
+    if (leaves && newcomer) for (const key of THINGS) copy(key, putAway(key, leaves));
+  } catch {
+    /* privacy mode, or full */
+  }
 }
 
 /** At the start, before any of it is read: what is here is the player's own, and

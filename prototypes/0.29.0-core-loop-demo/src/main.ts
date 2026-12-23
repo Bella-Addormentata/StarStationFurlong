@@ -5950,14 +5950,14 @@ function becomePlayer({ key, who, extras }: LoadedBackup): PlayerHome | null {
   if (keptMints().length > 0) stampMints(getIdentityPub());
   const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;
   const leaves = hasStoredIdentity() ? getIdentityPub() : null;
-  const comesBack = leaves !== null && otherComputers(leaves) !== null;
+  const newcomer = leaves !== null && !otherComputers(leaves) && myDeeds().length === 0;
   if (!importRecoveryKey(key)) return null;
   if (another) {
     // …and where that player was last says nothing of the one who comes, also
     // when this page closes.
     lastRoomKeeper.stop();
     putLastRoomAt(0);
-    takesOver(who.pub, leaves, comesBack);
+    takesOver(who.pub, leaves, newcomer);
     thingsExchange.stop();
     moduleExchange.stop();
     mintedRoomIds.clear();

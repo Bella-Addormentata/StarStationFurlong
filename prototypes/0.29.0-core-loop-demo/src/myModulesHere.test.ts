@@ -480,7 +480,7 @@ describe('the modules in the game (main.ts)', () => {
     const apart = bodyOf('world.dockingSystem?.onTakenApart((roomId) => {', '});');
     expect(apart).toContain('giveUpModule(roomId);');
     expect(apart).toContain('removePass(roomId);');
-    expect(main).toContain('learnModules(news, { forgetMinted, file: fileModule, unfile: removePass });');
+    expect(main).toContain('learnModules(news, { forgetMinted, file: fileListed, unfile: removePass });');
     expect(bodyOf('function giveUpModule(')).toContain('if (giveUp(roomId, Date.now(), by)) moduleExchange.soon();');
     expect(bodyOf('const moduleExchange = createListExchange(MODULES, {', '\n});\n')).toContain('notice: () => listWhatIsHere(moduleWay, Date.now()),');
   });
@@ -546,7 +546,7 @@ describe('the modules in the game (main.ts)', () => {
     // leads to it yet, and the node that made it is another one's.
     const list = bodyOf('function listModule(');
     expect(list.indexOf('const before = myModule(')).toBeLessThan(list.indexOf('sayOfModule('));
-    expect(list).toContain('if (now && becameTheirs(now, before)) fileModule(now, true);');
+    expect(list).toContain('if (now && becameTheirs(now, before)) fileListed(now, true);');
     expect(bodyOf('function fileInMyRooms(')).toContain('!roomHostedHere(roomId) && passSeed(roomId) === null');
     // It goes by its deed there, whatever an older copy of it on this computer says.
     const rooms = bodyOf('function renderPassesList(');

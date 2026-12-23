@@ -84,7 +84,7 @@ function better(a: Thing, b: Thing): Thing {
   const [ofA, ofB] = [a, b].map(({ card: _card, ...word }) => saying(word));
   const [later, earlier] = b.at > a.at || (b.at === a.at && ofB > ofA) ? [b, a] : [a, b];
   if (later.gone || !newerCard(later.card, earlier.card)) return later;
-  return { ...later, card: earlier.card, nodes: earlier.nodes };
+  return readThing({ ...later, card: earlier.card, nodes: earlier.nodes })!; // in the order that every list has it
 }
 
 // ── Kept on this computer ───────────────────────────────────────────────────

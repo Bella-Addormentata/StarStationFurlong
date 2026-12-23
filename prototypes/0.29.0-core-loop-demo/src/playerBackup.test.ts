@@ -338,9 +338,15 @@ describe('the backup in the game (main.ts)', () => {
     // Nor are the modules theirs that the one who leaves was going to furnish.
     expect(become.indexOf('stampMints(getIdentityPub())')).toBeLessThan(become.indexOf('importRecoveryKey(key)'));
     expect(become).toMatch(/moduleExchange\.stop\(\);\s+mintedRoomIds\.clear\(\);\s+mintedRoomTemplates\.clear\(\);\s+\}/);
-    // A bare key loads nothing anew: whoever it is stands in this room now.
-    const box = bodyOf('  restoreYes?.addEventListener("click", () => {', '\n  });\n');
-    expect(box.slice(box.indexOf('updateLocalPlayerEntry();'))).toMatch(/^updateLocalPlayerEntry\(\);\s+(?:\/\/[^\n]*\s+)*noteEntered\(\);/);
+  });
+
+  it('starts the game afresh, a key alone too: contacts, rooms and what is open are still the other player\'s', () => {
+    for (const [from, to] of [['  restoreYes?.addEventListener("click", () => {', '\n  });\n'], ['        yes.addEventListener("click", (ev) => {', '\n        });\n']]) {
+      const box = bodyOf(from, to);
+      expect(box).toMatch(/const home = becomePlayer\((?:read|asked)\);/);
+      expect(box.slice(box.indexOf('becomePlayer('))).not.toMatch(/\b(?:if|return)\b/);
+      expect(box).toContain('setTimeout(() => window.location.reload(), 700);');
+    }
   });
 
   it('is loaded over an older one of the same player; only their bare key has nothing new in it', () => {
