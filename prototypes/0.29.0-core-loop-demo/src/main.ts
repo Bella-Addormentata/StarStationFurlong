@@ -9329,9 +9329,11 @@ function syncDeedsLedgerFromCurrentRoom(doneHere = false): void {
   const listed = myModule(getIdentityPub(), roomId, Date.now());
   const current = doneHere || copyIsCurrent(yjsSync.doc, listed);
   if (!current && mine !== (listed?.is !== "gone")) return;
-  const by = current ? ownerWrite(yjsSync.doc, listed) : undefined;
+  const by = current ? ownerWrite(yjsSync.doc, listed) : listed?.by;
   if (!mine) {
-    if ((listed && listed.is !== "gone") || myDeeds().some((d) => d.roomId === roomId)) giveUpModule(roomId, by);
+    // One that is off the list already goes by this write from now on: another
+    // computer may have it as theirs from a change of owner in between.
+    if (listed || myDeeds().some((d) => d.roomId === roomId)) giveUpModule(roomId, by);
     return;
   }
   const name =

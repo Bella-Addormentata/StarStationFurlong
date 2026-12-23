@@ -60,7 +60,7 @@ export function nodesHere(known: readonly string[], self: string | undefined, ot
  *  list: the ones it knew before it had one, and what its robots took apart. */
 export function listWhatIsHere(way: (roomId: string) => ModuleWay, now: number): void {
   const pub = getIdentityPub();
-  for (const { roomId, is } of myModules(pub, now)) if (is !== 'gone' && dismantledHere(roomId)) giveUp(roomId, now);
+  for (const { roomId } of myModules(pub, now)) if (dismantledHere(roomId)) giveUp(roomId, now);
   const mintedAt = new Map(moduleLedger().map((e) => [e.roomId, e.mintedAt]));
   const known = [
     ...myDeeds().map((d) => ({ ...moduleOf(d), at: d.lastSeen })),
@@ -70,10 +70,13 @@ export function listWhatIsHere(way: (roomId: string) => ModuleWay, now: number):
 }
 
 /** A module is the player's no longer: it was taken apart, or it has another
- *  owner by the write `by`. True when their other computers have not heard of it. */
+ *  owner by the write `by`. Where the list knows better, its deed stays. True when
+ *  their other computers have not heard of it. */
 export function giveUp(roomId: string, now: number, by?: string): boolean {
-  removeDeed(roomId);
-  return sayGone(getIdentityPub(), roomId, now, by);
+  const pub = getIdentityPub();
+  const news = sayGone(pub, roomId, now, by);
+  if (myModule(pub, roomId, now)?.is === 'gone') removeDeed(roomId);
+  return news;
 }
 
 // ── Which knows better: the list, or the copy of a room on this computer ────

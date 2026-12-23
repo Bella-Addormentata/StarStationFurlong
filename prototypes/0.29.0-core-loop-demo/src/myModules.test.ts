@@ -171,6 +171,18 @@ describe('two computers', () => {
     expect(sayOfModule(ME, own('shed', 0, { by: back }), NOW + 20)).toBe(false);
   });
 
+  it('know the last change of owner of one that is gone, so that no earlier one brings it back', () => {
+    sayGone(ME, 'den', NOW, kims);
+    // It came back to them on the other computer, which this one has not heard of,
+    // and went to Max from there: this one is in the room and sees that.
+    expect(sayGone(ME, 'den', NOW + 5, '4.b.1')).toBe(true);
+    expect(hearOfModules(ME, [own('den', NOW + 9, { by: back })], NOW)).toEqual([]);
+    expect(myModules(ME, NOW)).toEqual([gone('den', NOW + 5, '4.b.1')]);
+    // Neither the same again nor less, and one that was taken apart is gone for good.
+    expect(['4.b.1', kims, undefined, undefined, '5.a.2'].map((by) => sayGone(ME, 'den', NOW + 6, by))).toEqual([false, false, true, false, false]);
+    expect(myModules(ME, NOW)).toEqual([gone('den', NOW + 6)]);
+  });
+
   it('forget one that is gone after half a year, and do not hand each other the old word for ever', () => {
     sayGone(ME, 'den', NOW);
     expect(names(NOW + 179 * DAY)).toEqual(['den gone 0']);

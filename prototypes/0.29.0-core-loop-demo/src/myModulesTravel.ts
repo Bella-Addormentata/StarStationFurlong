@@ -186,13 +186,17 @@ export async function readInHome(doc: Y.Doc, roomId: string): Promise<{ modules:
 
 /** Leave the list in the home `doc`, in place of the ones that were read there, by
  *  their `names`. One that came in since has another name, and stays to be read.
- *  Nothing is written where the list lies there already. */
+ *  Nothing is written where the list lies there already, nor once another player
+ *  is on this computer: they would take the lists away and leave one that nobody
+ *  finds. */
 export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyModule[], now: number, names: readonly string[]): Promise<void> {
   const written = text.encode(JSON.stringify({ v: 1, m: list }));
   const length = Math.ceil((written.length + SEAL_ADDS) / LENGTH_STEP) * LENGTH_STEP;
+  const player = LIST.tag('player');
   const sealed = b64(await LIST.seal(atHome(roomId), written, length));
+  if (LIST.tag('player') !== player) return;
   if (sealed.length > LONGEST) return; // none of their computers would open it
-  const own = `${LIST.tag('player')}${LIST.tag(sealed)}`;
+  const own = `${player}${LIST.tag(sealed)}`;
   const lists = doc.getMap<unknown>(HOME_LISTS_MAP);
   const day = dayOf(now);
   const there = roomNote(lists.get(own));

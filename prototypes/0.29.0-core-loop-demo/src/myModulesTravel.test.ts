@@ -391,6 +391,18 @@ describe('the list in the home', () => {
     expect(await tries()).toBe(15);
   });
 
+  it('stays as it lies there where another player loads their backup while the next one is being sealed', async () => {
+    const doc = new Y.Doc();
+    await leave(doc, 3);
+    const { names } = await readInHome(doc, 'den');
+    const leaving = leaveInHome(doc, 'den', many(4), NOW, names);
+    importRecoveryKey(key(2));
+    await leaving;
+    expect(await read(doc)).toEqual([]);
+    importRecoveryKey(key(1));
+    expect([[...lists(doc).keys()], await read(doc)]).toEqual([names, many(3)]);
+  });
+
   it('is not left where none of their computers would open it, for its length', async () => {
     const doc = new Y.Doc();
     const [long, longer] = [700_000, 760_000].map((length) => [module(1, { name: 'x'.repeat(length) })]);

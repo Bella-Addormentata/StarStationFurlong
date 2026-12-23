@@ -51,8 +51,10 @@ export interface MintedModule extends ModulePick {
 
 const KEY = 'ssf-minted-modules'; // [[roomId, MintedModule], …], oldest first
 
-/** Far more than anyone has under way; past it the oldest go. */
-const MAX_KEPT = 64;
+/** The whole lists of two players (myModules.ts MODULES_MAX), like the deeds: what
+ *  was picked for one that did not fit would not be learned again. Past it the
+ *  oldest go. */
+const MAX_KEPT = 400;
 
 const WALLS: readonly DoorWall[] = ['x-', 'x+', 'y-', 'y+'];
 

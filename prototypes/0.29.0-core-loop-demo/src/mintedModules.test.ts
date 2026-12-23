@@ -63,8 +63,8 @@ describe('a minted module', () => {
   });
 
   it('gives way when there are far too many, the oldest first', () => {
-    for (let i = 0; i < 70; i++) keepMint(`module-${i}`, { templateId: 'empty' });
+    for (let i = 0; i < 401; i++) keepMint(`module-${i}`, { templateId: 'empty' });
     expect(keptMint('module-0')).toBeNull();
-    expect(keptMint('module-69')).not.toBeNull();
+    for (const kept of ['module-1', 'module-400']) expect(keptMint(kept)).not.toBeNull();
   });
 });

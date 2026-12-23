@@ -143,8 +143,10 @@ export function roomNote(raw: unknown): RoomNote | null {
 
 // ── The two requests to this computer's node (dht_note.rs) ──────────────────
 
-/** Longer than the node itself waits for the DHT. */
+/** Longer than the node itself waits for the DHT to answer… */
 const READ_MS = 20_000;
+/** …and to store an item. */
+const WRITE_MS = 90_000;
 
 export interface DhtRead {
   /** The versions of an item that came in. */
@@ -177,6 +179,6 @@ export type DhtWrite = 'stored' | 'refused' | 'lost';
  *  the one of that version, or where there is none (BEP 44 `cas`). */
 export async function writeDhtItem(origin: string, item: DhtNote, over?: number): Promise<DhtWrite> {
   const body = JSON.stringify({ ...item, cas: over });
-  const { status } = await fetch(`${origin}/api/dht/note`, { method: 'POST', body, redirect: 'error' });
+  const { status } = await fetch(`${origin}/api/dht/note`, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(WRITE_MS) });
   return status === 200 ? 'stored' : status === 409 ? 'refused' : 'lost';
 }

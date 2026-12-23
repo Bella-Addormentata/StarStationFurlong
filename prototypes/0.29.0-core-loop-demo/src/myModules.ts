@@ -159,10 +159,10 @@ export function sayOfModule(pub: string, said: Omit<MyModule, 'at'>, now: number
 }
 
 /** It is theirs no longer, by the write `by` of its owner. Nothing else the list
- *  said of it stays. */
+ *  said of it stays. One that is gone already may go by a later write now: another
+ *  computer can have had it back in between. */
 export function sayGone(pub: string, roomId: string, now: number, by?: string): boolean {
   const known = myModule(pub, roomId, now);
-  if (known?.is === 'gone') return false;
   return say(pub, { roomId, at: momentAfter(now, known?.at ?? 0), is: 'gone', name: '', ...(by ? { by } : {}) }, known, now);
 }
 

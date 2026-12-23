@@ -23,7 +23,7 @@ vi.stubGlobal('localStorage', {
 
 const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
-const { dropMint, keepMint, keptMint } = await import('./mintedModules');
+const { dropMint, keepMint, keptMint, keptMints } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
 const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, theirsByList, withListedRoutes } =
   await import('./myModulesHere');
@@ -108,6 +108,16 @@ describe('what a computer knows goes on the list', () => {
     expect([myDeeds(), myModule(getIdentityPub(), 'den', NOW)?.is]).toEqual([[], 'gone']);
   });
 
+  it('…for good, also where it went to somebody else before', () => {
+    giveUp('den', NOW, '2.a1.2');
+    dismantleInAtlas('den', NOW);
+    const [once, again] = [1, 2].map(() => {
+      listWhatIsHere(way, NOW);
+      return myModule(getIdentityPub(), 'den', NOW);
+    });
+    expect([once, again]).toEqual([{ roomId: 'den', at: NOW + 1, is: 'gone', name: '' }, once]);
+  });
+
   it('names a computer first when it is new, and leaves the order alone from then on', () => {
     expect(nodesHere(['a', 'b'], 'c', ['d'])).toEqual(['c', 'a', 'b', 'd']);
     expect(nodesHere(['c', 'a', 'b'], 'b', ['a', 'd', 'e'])).toEqual(['c', 'a', 'b', 'd']); // four at most
@@ -183,6 +193,15 @@ describe('what another computer said comes about here', () => {
     sayOfModule(getIdentityPub(), { ...moduleOf(deedOf('ship')), ...way('ship') }, NOW + 9);
     expect(over('laptop', 'desktop')).toEqual([]);
     expect([keptMint('ship'), moduleLedger(), myDeeds().map((d) => d.roomId)]).toEqual([null, [], ['ship']]);
+  });
+
+  it('as many modules under construction as a list takes keep what was picked for them', () => {
+    keepMint('ship', { ...pick, pub: getIdentityPub() });
+    at = 'laptop';
+    for (let i = 0; i < 199; i++) keepMint(`module-${i}`, { ...pick, pub: getIdentityPub() });
+    over('laptop', 'desktop');
+    expect(keptMints()).toHaveLength(200);
+    expect(keptMint('ship')).toEqual({ ...pick, pub: getIdentityPub() });
   });
 
   it('a build that could not be started is forgotten everywhere', () => {
@@ -346,6 +365,16 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect([copyIsCurrent(laptop, listed), theirsByList(laptop, listed)]).toEqual([false, true]);
   });
 
+  it('leaves the deed where the list has it as theirs by the same write: that copy can\'t tell whose key the owner has', () => {
+    upsertDeed(deedOf('den'));
+    hearOfModules(getIdentityPub(), [own('den', { by: '2.a1.2' })], NOW);
+    expect([giveUp('den', NOW + 5, '2.a1.2'), myDeeds().map((d) => d.roomId)]).toEqual([false, ['den']]);
+    expect([giveUp('den', NOW + 5, '3.b1.0'), myDeeds()]).toEqual([true, []]);
+    // One that came back on file by itself goes again, with no news in that.
+    upsertDeed(deedOf('den'));
+    expect([giveUp('den', NOW + 9, '3.b1.0'), myDeeds()]).toEqual([false, []]);
+  });
+
   it('is told by an entry on either way out of the player\'s hands', () => {
     upsertDeed(deedOf('den'));
     giveUp('den', NOW, '2.a1.2');
@@ -399,8 +428,10 @@ describe('the modules in the game (main.ts)', () => {
     expect(sync).toContain('const current = doneHere || copyIsCurrent(yjsSync.doc, listed);');
     const waits = sync.indexOf('if (!current && mine !== (listed?.is !== "gone")) return;');
     expect(waits).toBeGreaterThan(0);
-    // Its own word names the write it goes by, and an older copy names none.
-    expect(sync).toContain('const by = current ? ownerWrite(yjsSync.doc, listed) : undefined;');
+    // Its own word names the write it goes by, and an older copy the one the list has.
+    expect(sync).toContain('const by = current ? ownerWrite(yjsSync.doc, listed) : listed?.by;');
+    // One that is off the list already is asked too: it may have changed hands since.
+    expect(sync).toContain('if (listed || myDeeds().some((d) => d.roomId === roomId)) giveUpModule(roomId, by);');
     expect(sync).toContain('giveUpModule(roomId, by);');
     expect(sync).toContain('listModule({ ...moduleOf(deed), ...way, by });');
     // A hand-over from afar.
