@@ -59,6 +59,7 @@ class FakeEl {
     this.parentElement = null;
   }
   focus(): void {}
+  hasPointerCapture(): boolean { return false; }
   contains(): boolean { return false; }
   closest(): FakeEl | null { return null; }
   querySelector(sel: string): FakeEl {
@@ -1003,7 +1004,7 @@ describe("the robot at a computed table, in World's frame order", () => {
 });
 
 describe('a result while the ball still rolls', () => {
-  // (On a page of a few frames a second the ball rolls on when the next round is open.)
+  // (On a page of a few frames a second the ball rolls on when the next round is open, and I may have stepped back and up again by then.)
   for (const [on, rollMs] of [['a page that keeps up', 5_000], ['a slow page, past the end of the show', 14_000]] as const) it(`on ${on}, is told by neither the status line nor my rail, from the seed that decides it until the ball lies`, () => {
     switchOn(a);
     at(a, T0);
@@ -1021,14 +1022,17 @@ describe('a result while the ball still rolls', () => {
         return target[key as never];
       },
     }) as unknown as CasinoTableVisualHandle;
-    const ui = a.session.createCasinoTableUI({ itemId: TABLE, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
-    const host = new FakeEl();
-    ui.mount(host as unknown as HTMLElement);
-    const [capture, bar] = host.children;
-    const status = (): string => bar.querySelector('[data-status]').textContent;
+    const sit = () => {
+      const ui = a.session.createCasinoTableUI({ itemId: TABLE, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
+      const host = new FakeEl();
+      ui.mount(host as unknown as HTMLElement);
+      return { ui, host };
+    };
+    let { ui, host } = sit();
+    const status = (): string => host.children[1].querySelector('[data-status]').textContent;
     const told = (): string => {
-      capture.fire('keydown', { key: 'i', preventDefault() {}, stopPropagation() {} });
-      return bar.querySelector('[data-live]').textContent;
+      host.children[0].fire('keydown', { key: 'i', preventDefault() {}, stopPropagation() {} });
+      return host.children[1].querySelector('[data-live]').textContent;
     };
     // Whatever comes up pays me something; my own seed is the last one in.
     clockOf(a, T0);
@@ -1036,6 +1040,7 @@ describe('a result while the ball still rolls', () => {
     expect(rail).toBe(1_000 - 21);
     const D = () => foldOf(a).rounds[0]?.decided;
     let rolled = 0;
+    let steppedBack = false;
     const lies = (): boolean => stopsAt > 0 && Date.now() >= stopsAt;
     for (let T = T0; T <= T0 + 42_000 && !lies(); T += 100) {
       at(a, T);
@@ -1043,6 +1048,11 @@ describe('a result while the ball still rolls', () => {
       a.session.casinoTablesFrame(0.1, new Map([[TABLE, h]]));
       if (lies()) break;
       a.table.tickComputedTables([TABLE], T);
+      if (a.table.readComputedRoulette(TABLE)?.round === 2 && !steppedBack) {
+        steppedBack = true;
+        ui.unmount();
+        ({ ui, host } = sit());
+      }
       if (D() === 'reveals') {
         // (Before the table's own update too: a change of the records draws the bar at once.)
         for (const look of [() => {}, () => ui.update(0.1)]) {
@@ -1056,6 +1066,7 @@ describe('a result while the ball still rolls', () => {
       } else ui.update(0.1);
     }
     expect(rolled).toBeGreaterThan(rollMs / 50 - 10);
+    expect(steppedBack).toBe(rollMs > 9_000);
     ui.update(0.1);
     expect(a.session.tableInMotion(TABLE, h)).toBe(false);
     const won = a.casino.readChips(a.pid);
@@ -1064,6 +1075,89 @@ describe('a result while the ball still rolls', () => {
     expect(rail).toBe(won);
     expect(told()).toContain(`You have ${won} chips`);
     ui.unmount();
+  });
+});
+
+describe('a finger on the felt', () => {
+  const RED = { x: 0.1, z: -0.2 };
+  /** My seat at the table with a 25 in my hand, and what a pointer there is on (`on`). */
+  async function seated() {
+    switchOn(a);
+    at(a, T0);
+    const { PerspectiveCamera } = await import('three');
+    vi.spyOn(a.focus.deviceFocus, 'getCamera').mockReturnValue(new PerspectiveCamera());
+    const steppedBack = vi.spyOn(a.focus.deviceFocus, 'release').mockImplementation(() => {});
+    const { ROULETTE_LAYOUT } = await import('./games/casinoLayout');
+    const box = ROULETTE_LAYOUT.regions.find((r) => r.bet.type === 'red')!.rects[0];
+    Object.assign(RED, { x: (box.x0 + box.x1) / 2, z: (box.z0 + box.z1) / 2 });
+    const it = { on: { kind: 'felt', p: RED } as import('./casinoTable3d').TablePick | null };
+    const h = new Proxy(fakeTable().h as unknown as Record<PropertyKey, unknown>, {
+      get: (target, key) => (key === 'pick' ? () => it.on : target[key as never]),
+    }) as unknown as CasinoTableVisualHandle;
+    const ui = a.session.createCasinoTableUI({ itemId: TABLE, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
+    const host = new FakeEl();
+    ui.mount(host as unknown as HTMLElement);
+    host.children[0].fire('keydown', { key: '3', preventDefault() {}, stopPropagation() {} });
+    const pointer = (what: 'down' | 'up' | 'cancel', pointerId: number, o: Record<string, unknown> = {}): void =>
+      host.children[0].fire(`pointer${what}`, { pointerId, pointerType: 'touch', button: 0, clientX: 500, clientY: 400, stopPropagation() {}, preventDefault() {}, ...o });
+    return { it, pointer, steppedBack, cards: () => host.children.length - 2 };
+  }
+  const bets = () => myFelt(a).map((b) => `${b.type}:${b.amount}`);
+
+  it('bets as it lifts, where the mouse bets as its button goes down', async () => {
+    const { pointer } = await seated();
+    pointer('down', 1);
+    pointer('up', 9, { pointerType: 'mouse' }); // a button let go, not the finger
+    expect(bets()).toEqual([]);
+    pointer('up', 1, { clientX: 506, clientY: 393 });
+    expect(bets()).toEqual(['red:25']);
+    pointer('up', 1); // its tap is done
+    expect(bets()).toEqual(['red:25']);
+    pointer('down', 2, { pointerType: 'mouse' });
+    expect(bets()).toEqual(['red:25', 'red:25']);
+    pointer('up', 2, { pointerType: 'mouse' });
+    expect(bets()).toHaveLength(2);
+  });
+
+  it('does nothing as the first of two that zoom the view: no bet, no step back, no card', async () => {
+    const { it: over, pointer, steppedBack, cards } = await seated();
+    for (const on of [{ kind: 'felt', p: RED }, null, { kind: 'settings' }] as const) {
+      over.on = on;
+      pointer('down', 1);
+      pointer('down', 2, { clientX: 620 });
+      pointer('up', 2, { clientX: 620 });
+      pointer('up', 1);
+      expect(bets()).toEqual([]);
+      expect(steppedBack).not.toHaveBeenCalled();
+      expect(cards()).toBe(0);
+    }
+    // The next one alone taps again.
+    pointer('down', 3);
+    pointer('up', 3);
+    expect(cards()).toBe(1);
+  });
+
+  it('beside the table steps back from it as it lifts', async () => {
+    const { it: over, pointer, steppedBack } = await seated();
+    over.on = null;
+    pointer('down', 1);
+    expect(steppedBack).not.toHaveBeenCalled();
+    pointer('up', 1);
+    expect(steppedBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing once it has wandered off, been taken by the browser, or lifts over the rail', async () => {
+    const { it: over, pointer, steppedBack } = await seated();
+    pointer('down', 1);
+    pointer('up', 1, { clientX: 540 });
+    pointer('down', 2);
+    pointer('cancel', 2);
+    pointer('up', 2);
+    pointer('down', 3);
+    over.on = { kind: 'rail', p: { x: 0, z: 0.6 } };
+    pointer('up', 3);
+    expect(bets()).toEqual([]);
+    expect(steppedBack).not.toHaveBeenCalled();
   });
 });
 

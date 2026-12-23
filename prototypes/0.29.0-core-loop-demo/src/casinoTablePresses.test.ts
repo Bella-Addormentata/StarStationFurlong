@@ -102,6 +102,7 @@ const {
 const { openCrapsBetting } = await import('./crapsCroupier');
 const { tickFairSeeds } = await import('./fairTableSeeds');
 const { casinoTablesFrame, createCasinoTableUI, tableInMotion } = await import('./casinoTableSession');
+const { VIEW_BUTTONS_BOTTOM_PX } = await import('./cameraRig');
 const { FURNITURE } = await import('./furniture');
 const { getPlayerId } = await import('./identity');
 
@@ -469,6 +470,45 @@ describe("presses while the table's own state is in the part of an update still 
   });
 });
 
+describe("a table's gear card", () => {
+  /** The focused table on this page, and its card while it is open. */
+  function mounted(game: 'roulette' | 'craps') {
+    const ui = createCasinoTableUI({ itemId: `${game}-card`, game, isHouse: () => true, stand: null, visual: null });
+    const host = new FakeEl();
+    ui.mount(host as unknown as HTMLElement);
+    const [capture, bar] = host.children;
+    return { capture, card: () => host.children.find((c) => c !== capture && c !== bar), unmount: () => ui.unmount() };
+  }
+
+  for (const game of ['roulette', 'craps'] as const) {
+    it(`${game}: Esc closes it first, whether it or the table has the keys, and only then steps back`, () => {
+      const { capture, card, unmount } = mounted(game);
+      /** Whether a key on `el` goes on to the window, where Esc steps back (deviceFocus.ts). */
+      const goesOn = (el: FakeEl, key: string): boolean => {
+        const stopPropagation = vi.fn();
+        el.fire('keydown', { key, preventDefault() {}, stopPropagation });
+        return stopPropagation.mock.calls.length === 0;
+      };
+      for (const hasKeys of [() => capture, () => card()!]) {
+        goesOn(capture, 's');
+        expect(card()).toBeDefined();
+        expect(goesOn(hasKeys(), 'Escape')).toBe(false);
+        expect(card()).toBeUndefined();
+      }
+      expect(goesOn(capture, 'Escape')).toBe(true);
+      expect(card()).toBeUndefined();
+      unmount();
+    });
+  }
+
+  it('hangs below the view buttons, which lie over it (its ✕ was under them)', () => {
+    const { capture, card, unmount } = mounted('roulette');
+    capture.fire('keydown', { key: 's', preventDefault() {}, stopPropagation() {} });
+    expect(Number(/top:(\d+)px/.exec(card()!.style.cssText)?.[1])).toBeGreaterThan(VIEW_BUTTONS_BOTTOM_PX);
+    unmount();
+  });
+});
+
 describe("a table the owner's robot runs, from a guest's page", () => {
   const me = getPlayerId();
 
@@ -636,7 +676,7 @@ describe("a table the owner's robot runs, from a guest's page", () => {
     guest.unmount();
   });
 
-  // (On a page of a few frames a second the ball rolls on when the next round is open.)
+  // (On a page of a few frames a second the ball rolls on when the next round is open, and I may have stepped back and up again by then.)
   for (const [on, rollMs] of [['a page that keeps up', 5_000], ['a slow page, past the end of the show', 14_000]] as const) it(`on ${on}, a win is told by neither the status line nor my rail until the ball lies, and the robot can tell that it still rolls`, async () => {
     setSoleCroupierPredicate(() => true);
     const t = `roulette-owner-roll-${rollMs}`;
@@ -661,12 +701,17 @@ describe("a table the owner's robot runs, from a guest's page", () => {
         return () => undefined;
       },
     }) as unknown as import('./casinoTable3d').CasinoTableVisualHandle;
-    const ui = createCasinoTableUI({ itemId: t, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
-    const host = new FakeEl();
-    ui.mount(host as unknown as HTMLElement);
+    const sit = () => {
+      const ui = createCasinoTableUI({ itemId: t, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
+      const host = new FakeEl();
+      ui.mount(host as unknown as HTMLElement);
+      return { ui, host };
+    };
+    let { ui, host } = sit();
     const status = (): string => host.children[1].querySelector('[data-status]').textContent;
     expect(rail).toBe(balance);
     let rolled = 0;
+    let steppedBack = false;
     const lies = (): boolean => stopsAt > 0 && Date.now() >= stopsAt;
     for (let i = 0; i < 400 && !lies(); i++) {
       casinoTablesFrame(0.1, new Map([[t, h]]));
@@ -674,6 +719,11 @@ describe("a table the owner's robot runs, from a guest's page", () => {
       tickAutoCroupier(t);
       for (let k = 0; k < 5; k++) await Promise.resolve();
       const s = readTableState(t);
+      if (s?.round === 2 && !steppedBack) {
+        steppedBack = true;
+        ui.unmount();
+        ({ ui, host } = sit());
+      }
       if (s?.phase === 'settled' || s?.round === 2) {
         for (const look of [() => {}, () => ui.update(0.1)]) {
           look();
@@ -686,6 +736,7 @@ describe("a table the owner's robot runs, from a guest's page", () => {
       await run(100);
     }
     expect(rolled).toBeGreaterThan(rollMs / 50 - 10);
+    expect(steppedBack).toBe(rollMs > 9_000);
     casinoTablesFrame(0.1, new Map([[t, h]]));
     ui.update(0.1);
     expect(tableInMotion(t, h)).toBe(false);

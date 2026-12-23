@@ -205,8 +205,8 @@ describe('at a players\' table', () => {
     });
   }
 
-  it('a window that ran out with every chip taken down starts again with the time as it is by then', async () => {
-    const [a] = await openRoom(['A'], T0);
+  it('a window that ran out with every chip taken down starts again with the round\'s own time, on a page that comes in then too', async () => {
+    const [a, b] = await openRoom(['A', 'B'], T0);
     a.casino.writeBetTime(TABLE, 10);
     a.table.writeComputedSlip(TABLE, [red(10)], T0);
     expect(viewOf(a, T0)!.phaseDeadline).toBe(T0 + 10_000);
@@ -215,7 +215,15 @@ describe('at a players\' table', () => {
     expect(viewOf(a, clockOf(a, T0 + 5_000))!.phaseDeadline).toBe(T0 + 10_000);
     expect(viewOf(a, clockOf(a, T0 + 10_000))!.phaseDeadline).toBeUndefined();
     a.table.writeComputedSlip(TABLE, [red(10)], clockOf(a, T0 + 12_000));
-    expect(viewOf(a, clockOf(a, T0 + 12_000))!.phaseDeadline).toBe(T0 + 37_000);
+    expect(viewOf(a, clockOf(a, T0 + 12_000))!.phaseDeadline).toBe(T0 + 22_000);
+    sync(T0 + 13_000, a, b);
+    expect(viewOf(b, clockOf(b, T0 + 13_000))!.phaseDeadline).toBe(T0 + 23_000);
+    // Set while no window runs, the new time goes for the round that waits.
+    a.table.writeComputedSlip(TABLE, [], clockOf(a, T0 + 15_000));
+    expect(viewOf(a, clockOf(a, T0 + 22_000))!.phaseDeadline).toBeUndefined();
+    a.croupier.setBetTime(TABLE, 25, null);
+    a.table.writeComputedSlip(TABLE, [red(10)], clockOf(a, T0 + 30_000));
+    expect(viewOf(a, clockOf(a, T0 + 30_000))).toMatchObject({ round: 1, phaseDeadline: T0 + 55_000 });
   });
 
   it('is not a craps table\'s: its window stays as it was', async () => {

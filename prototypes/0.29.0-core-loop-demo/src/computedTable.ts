@@ -1904,17 +1904,14 @@ function windowStart(st: TableState, sc: Scan, o: number, showEnd: number, now: 
  * (`showEnd`), so a late rewrite of the round before, shown again, gives
  * every player a full window after it. A re-arm clears what was kept
  * (build), and so does a wake. It is open for the round's own bet time
- * (croupier setBetTime), on a page that comes in while it runs too; one that
- * is armed again, for the owner's as it is by then.
+ * (croupier setBetTime): on a page that comes in while it runs too, and when
+ * it is armed again.
  */
 function windowOf(st: TableState, sc: Scan, o: number, showEnd: number, now: number): number | null {
   const w = st.window;
   if (w && w.r === o) return Math.max(w.at, showEnd);
   const at = windowStart(st, sc, o, showEnd, now);
-  if (at !== null) {
-    const again = st.rearm?.r === o;
-    st.window = { r: o, at, ms: st.game === 'craps' ? CRAPS_BET_WINDOW_MS : betWindowMs(st.t, again ? undefined : { inc: st.inc, r: o }) };
-  }
+  if (at !== null) st.window = { r: o, at, ms: st.game === 'craps' ? CRAPS_BET_WINDOW_MS : betWindowMs(st.t, { inc: st.inc, r: o }) };
   return at;
 }
 
