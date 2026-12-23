@@ -126,6 +126,7 @@ export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
   if (deed) {
     const id = plain !== undefined && deed.owner === plain ? String(doc.getMap('roomInfo').get('owner')) : known?.id ?? '';
     const seen: Remembered = { room: roomId, ...toRemember(deed, known?.from, DEED_MAX), id };
+    deed.over = seen.over ?? deed.over; // the offers it forgets just now are over from now on
     if (JSON.stringify(seen) !== JSON.stringify(known)) remember(seen);
   }
   reads.set(doc, { roomId, plain, lines, changes, deed });
@@ -146,17 +147,21 @@ function believed(deed: Deed | null, known: Remembered | undefined, plain: strin
   return deed.owner === plain || (deed.owner === null && deed.lines.some((line) => line.to === plain)) ? deed : null;
 }
 
-/** The docs that had an owner on their plain line. One that has none any more is
- *  not empty yet: somebody took it out. */
+/** The docs whose data has come in: they had an owner on their plain line, or have
+ *  the line that the owner has the room by. Where the plain line is missing then,
+ *  somebody took it out. */
 const filled = new WeakSet<Y.Doc>();
 
 /** The key that has the room by its deed. Null: nobody that this game can tell.
  *  Undefined: the plain line decides, as before there were deeds, and also while
  *  the doc is empty yet. */
 export function deedOwnerIn(doc: Y.Doc, roomId: string): string | null | undefined {
+  const lines = doc.getMap(DEED_MAP);
   if (doc.getMap('roomInfo').has('owner')) filled.add(doc);
-  else if (!filled.has(doc)) return undefined;
+  else if (!filled.has(doc) && lines.size === 0) return undefined;
   const deed = deedIn(doc, roomId);
+  if (deed && lines.has(deed.head)) filled.add(doc);
+  if (!filled.has(doc)) return undefined;
   if (deed) return deed.owner;
   return isMadeRoomId(roomId) ? null : undefined;
 }

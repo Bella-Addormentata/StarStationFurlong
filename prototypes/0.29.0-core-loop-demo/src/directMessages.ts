@@ -192,9 +192,3 @@ export async function closeDm(peerPub: string): Promise<void> {
   try { await s.sync.stop(); } catch { /* doc may be gone */ }
   try { await s.provider.disconnect(); } catch { /* transport may be gone */ }
 }
-
-/** Tear down ALL live DM sessions — e.g. on an identity switch, whose rooms are
- *  derived from the OLD pubkey pair and would otherwise sign/verify-mismatch. */
-export async function closeAllDms(): Promise<void> {
-  await Promise.all([...sessions.keys()].map((p) => closeDm(p)));
-}

@@ -66,7 +66,7 @@ struct Put {
     note: WireNote,
     /// Only in place of this version, or where there is none (BEP 44 `cas`): of
     /// two computers of the player's that change the same list at the same time,
-    /// the second one then reads it again first (src/myModulesTravel.ts).
+    /// the second one then reads it again first (src/listTravel.ts).
     cas: Option<i64>,
 }
 

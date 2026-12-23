@@ -24,6 +24,7 @@
 import type * as Y from 'yjs';
 import { lastRoomAt, putLastRoomAt } from './lastRoom';
 import { newestNote, noteKey, openFromDht, readNote, sealForDht, type LastRoomNote } from './lastRoomNote';
+import { storageOf } from './playersHere';
 import type { RoomSession } from './roomSession';
 import { hourOf, hoursToRead, momentAfter, readDhtItems, writeDhtItem } from './sealedNotes';
 
@@ -43,7 +44,7 @@ export interface OtherComputers {
 /** Null for a player who plays on this computer alone, as far as it knows. */
 export function otherComputers(pub: string): OtherComputers | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Record<string, unknown> | null;
+    const raw = JSON.parse(storageOf(pub).getItem(KEY) ?? 'null') as Record<string, unknown> | null;
     if (raw?.pub !== pub) return null;
     const { copied, heard, note } = raw;
     return { copied: typeof copied === 'number' ? copied : 0, heard: typeof heard === 'number' ? heard : 0, note: readNote(note) };
@@ -54,7 +55,7 @@ export function otherComputers(pub: string): OtherComputers | null {
 
 function put(pub: string, others: OtherComputers): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ v: 1, pub, ...others }));
+    storageOf(pub).setItem(KEY, JSON.stringify({ v: 1, pub, ...others }));
   } catch {
     /* privacy mode: each computer goes by itself */
   }
@@ -75,6 +76,13 @@ export function expectOthers(pub: string, since: { copied: number } | { heard: n
 export function hearNote(pub: string, note: LastRoomNote): void {
   const known = otherComputers(pub) ?? NONE;
   put(pub, { ...known, heard: Math.max(known.heard, note.at), note: newestNote([known.note, note]) });
+}
+
+/** Notes of the player's came in. Those of this computer, `me` in its rooms, come
+ *  back too, and say nothing new. But where another player's game came between
+ *  (playersHere.ts), it doesn't know any more when this one was last here. */
+export function hearNotes(pub: string, me: string, notes: readonly LastRoomNote[]): void {
+  for (const note of notes) if (note.from !== me || note.at > lastRoomAt()) hearNote(pub, note);
 }
 
 /** A computer that was not heard of for this long is not waited for, nor one

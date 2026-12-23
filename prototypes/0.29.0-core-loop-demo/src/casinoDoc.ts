@@ -245,7 +245,7 @@ import { forgetRoomHeard, noteRoomHeard } from './roomHearing';
 let boundDoc: Y.Doc | null = null;
 let casinoMap: Y.Map<unknown> | null = null;
 let bindingEpoch = 0;
-const listeners = new Set<() => void>();
+const listeners = new Set<(changed?: ReadonlySet<string>) => void>();
 const keyListeners = new Map<string, Set<() => void>>();
 
 function notify(changedKeys?: ReadonlySet<string>): void {
@@ -254,7 +254,7 @@ function notify(changedKeys?: ReadonlySet<string>): void {
   // or Yjs's transaction cleanup.
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(changedKeys);
     } catch (err) {
       console.error('[casino] listener threw during doc notify:', err);
     }
@@ -334,7 +334,8 @@ function ensureMap(): Y.Map<unknown> {
   return casinoMap!;
 }
 
-export function subscribeCasino(listener: () => void): () => void {
+/** `changed`: what of it did, by its keys in the map. Without it, anything. */
+export function subscribeCasino(listener: (changed?: ReadonlySet<string>) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -818,6 +819,32 @@ export function spendChips(playerId: string, amount: number): boolean {
 export function creditChips(playerId: string, amount: number): void {
   if (!Number.isSafeInteger(amount) || amount <= 0) return;
   addChips(playerId, amount);
+}
+
+/** 🖥️ The player goes on playing at this computer (chipsFollow.ts): the chips
+ *  that the room has for them at their other ones, `from`, are theirs as `to` from
+ *  now on, and the slot machines whose bankroll was theirs there go by this
+ *  computer too. What lies on a felt stays the stake of the computer that put it
+ *  down, and comes over once it is settled. So does a debt: two computers that did
+ *  not hear of each other can have spent the same chips. Returns how many came
+ *  over, or null while the doc can't tell (spendableChips): ask again then. */
+export function bringChipsOver(from: readonly string[], to: string): number | null {
+  const map = ensureMap();
+  if (!casinoWhole() || !computedSettled()) return null;
+  const machines = [...map.entries()].filter((entry): entry is [string, SlotFundingConfig] =>
+    entry[0].startsWith('slot-funding:') && isSlotFundingConfig(entry[1]) && from.includes(entry[1].ownerId));
+  // (Past the safe range, for which it takes a forged count, the rest comes the
+  // next time.)
+  const chips = from.map((account) => ({ account, n: clampSafe(ledgerTotal(account) - heldStake(account)) })).filter(({ n }) => n !== 0);
+  if (machines.length === 0 && chips.length === 0) return 0;
+  boundDoc!.transact(() => {
+    for (const { account, n } of chips) {
+      addChips(account, -n);
+      addChips(to, n);
+    }
+    for (const [key, config] of machines) map.set(key, { ...config, ownerId: to } satisfies SlotFundingConfig);
+  });
+  return chips.reduce((sum, { n }) => sum + n, 0);
 }
 
 // ── 📒 The table's book (see THE TABLE'S BOOK above) ────────────────────────

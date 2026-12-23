@@ -1,7 +1,8 @@
 /**
  * 🔏 Notes that only the player's own computers can open, and the way they lie
- * on the DHT. What they say is in lastRoomNote.ts (where the player was last)
- * and myModules.ts (the modules that are theirs).
+ * on the DHT. What they say is in lastRoomNote.ts (where the player was last),
+ * myModules.ts (the modules that are theirs) and myThings.ts (their contacts,
+ * keys and offers).
  *
  * What seals a note is worked out from the player's own key (keypair.ts
  * identitySecret), so each computer they play on has it and nobody else does.
