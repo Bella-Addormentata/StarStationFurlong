@@ -217,7 +217,7 @@ function writeMark(nonce: string, mark: OfferMark): void {
  *  every write. (UI gates to the maker; dev-phase LWW as everywhere.) */
 export function revokeOffer(offer: TransferOffer, myName: string): boolean {
   if (!docAlive()) return false;
-  if (offer.asset.kind === 'deed') endDeedOffer(boundDoc!, offer.asset.roomId, offer.nonce); // 🔏 no game takes it after that
+  if (offer.asset.kind === 'deed') endDeedOffer(boundDoc!, offer.asset.roomId, offer); // 🔏 no game takes it after that
   writeMark(offer.nonce, {
     status: 'revoked', byPub: getIdentityPub(), byName: myName,
     at: Date.now(), exp: offer.expiresAt, kind: offer.asset.kind,
@@ -259,7 +259,8 @@ function deedMoved(doc: Y.Doc, o: TransferOffer): string | null {
   const roomId = o.asset.kind === 'deed' ? o.asset.roomId : '';
   const deed = deedIn(doc, roomId);
   if (deed?.ended.has(o.nonce)) return 'The maker revoked this offer.';
-  return ownerKeyIn(doc, roomId) === o.makerPub && o.issuedAt > (deed?.since ?? 0) ? null : 'The deed has changed hands since this offer was made.';
+  if (ownerKeyIn(doc, roomId) !== o.makerPub || o.issuedAt <= (deed?.since ?? 0)) return 'The deed has changed hands since this offer was made.';
+  return o.issuedAt <= (deed?.over ?? 0) ? 'The maker revoked this offer.' : null;
 }
 
 /** What became of an offer, as the doc of its room has it. The marks are not
@@ -289,7 +290,8 @@ export function setDeedRedeemed(fn: ((o: TransferOffer) => void) | null): void {
  *
  *  A changed game can still take one that ran out, by saying that it was earlier.
  *  So a month later the offer is ended for good. Not at once: somebody may have
- *  taken it in time, and their computer has not met this one since. */
+ *  taken it in time, and their computer has not met this one since. The player's
+ *  other computers don't know of the offer, and leave it as it is. */
 export function standByOffers(roomId: string): void {
   if (!docAlive()) return;
   for (const { offer } of offersMade()) {
@@ -298,7 +300,7 @@ export function standByOffers(roomId: string): void {
     const moved = deedMoved(boundDoc!, offer) !== null;
     if (Date.now() >= offer.expiresAt) {
       if (Date.now() < offer.expiresAt + MARK_GC_GRACE_MS) continue;
-      if (!moved) endDeedOffer(boundDoc!, roomId, offer.nonce);
+      if (!moved) endDeedOffer(boundDoc!, roomId, offer);
       dropOfferMade(offer.nonce);
       continue;
     }
@@ -513,10 +515,10 @@ export function offersMade(): MadeOfferEntry[] {
 
 export function recordOfferMade(offer: TransferOffer): void {
   try {
-    let others = 0;
+    let others = offer.asset.kind === 'deed' ? 0 : 1;
     const rest = offersMade().filter(({ offer: o }) => o.nonce !== offer.nonce
       && (o.asset.kind === 'deed' // however many: each until it is ended (standByOffers)
-        || (o.expiresAt > Date.now() && ++others < MAX_MADE)));
+        || (o.expiresAt > Date.now() && ++others <= MAX_MADE)));
     localStorage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
   } catch { /* session-only */ }
 }

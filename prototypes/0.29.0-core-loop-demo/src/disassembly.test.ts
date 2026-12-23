@@ -174,7 +174,7 @@ describe('what a room can take apart', () => {
     const doors = hub();
     const blocked = (owner: string | null | undefined, roomId = 'room-b') => removalBlocker(input(doors, {
       identityPub: 'my-key',
-      deedOf: (id) => (id !== roomId || owner === undefined ? null : { owner, lines: [], head: '', since: 0, ended: new Set() }),
+      deedOf: (id) => (id !== roomId || owner === undefined ? null : { owner, lines: [], head: '', since: 0, over: 0, ended: new Map() }),
     }), roomId);
     expect(blocked(undefined)).toBeNull(); // from before deeds
     expect(blocked('my-key')).toBeNull();

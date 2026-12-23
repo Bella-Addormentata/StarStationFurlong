@@ -74,8 +74,11 @@ export interface Deed {
   head: string;
   /** When the room came to its owner; 0 where the deed begins with them. */
   since: number;
-  /** The offers they took back since. */
-  ended: ReadonlySet<string>;
+  /** All offers made until then are over. It is `since`, or later where the owner
+   *  took back more of them than a game remembers ({@link toRemember}). */
+  over: number;
+  /** The offers they took back since, and when. */
+  ended: ReadonlyMap<string, number>;
 }
 
 /** What the first lines of a deed came to. */
@@ -88,8 +91,10 @@ export interface DeedMemory {
   lines: DeedLine[];
   /** What the lines before those came to. */
   from?: DeedStart;
-  /** The offers its owner took back, where no line among those says so. */
-  ended?: string[];
+  /** The offers its owner took back, and when, where no line among those says so. */
+  takenBack?: [nonce: string, at: number][];
+  /** {@link Deed.over} */
+  over?: number;
 }
 
 type Verify = (pub: string, bytes: Uint8Array, sig: string) => boolean;
@@ -187,7 +192,7 @@ const oldFirstLine = (room: string, owner: string): DeedDraft => ({ v: 1, k: 'ol
  *  the offer stands for it, and theirs is the same line when it comes. */
 export function offeredDeed(roomId: string, { makerPub }: TransferOffer): Deed {
   const first = oldFirstLine(roomId, makerPub);
-  return { owner: makerPub, lines: [{ ...first, sig: '' }], head: deedLineId(first), since: 0, ended: new Set() };
+  return { owner: makerPub, lines: [{ ...first, sig: '' }], head: deedLineId(first), since: 0, over: 0, ended: new Map() };
 }
 
 /** The next line of `deed`. Its time is never before the room came to its owner,
@@ -206,12 +211,12 @@ export function nextDeedLine(
  *  made out to a venture is for any of its shareholders. Who they are is not
  *  written in here, so as far as the deed goes it is for whoever holds it. Whether
  *  it had run out goes by the clock of who took it: nobody else was there. */
-function offerHolds({ room, to, at, offer }: DeedLine, { owner, since }: Deed, verify: Verify): boolean {
+function offerHolds({ room, to, at, offer }: DeedLine, { owner, over }: Deed, verify: Verify): boolean {
   if (offer?.v !== 1 || offer.kind !== 'transfer-offer' || offer.price !== 0 || !isNonce(offer.nonce)) return false;
   if (offer.asset?.kind !== 'deed' || offer.asset.roomId !== room || offer.makerPub !== owner) return false;
   if (to === owner || (offer.toPub !== undefined && offer.toPub !== to)) return false;
   if (!Number.isSafeInteger(offer.issuedAt) || !Number.isSafeInteger(offer.expiresAt)) return false;
-  if (offer.issuedAt <= since || at! <= offer.issuedAt || at! >= offer.expiresAt) return false;
+  if (offer.issuedAt <= over || at! <= offer.issuedAt || at! >= offer.expiresAt) return false;
   const { sig, ...unsigned } = offer;
   return verify(offer.makerPub, offerSignBytes(unsigned), sig);
 }
@@ -220,7 +225,7 @@ function offerHolds({ room, to, at, offer }: DeedLine, { owner, since }: Deed, v
 function begun(id: string, line: DeedLine, verify: Verify): Deed | null {
   const fits = line.k === 'made' ? typeof line.salt === 'string' && madeRoomId(line.to, line.salt) === line.room : line.k === 'old' && !isMadeRoomId(line.room);
   if (!fits || (line.sig !== '' && !verify(line.to, lineBytes(line), line.sig))) return null;
-  return { owner: line.to, lines: [line], head: id, since: 0, ended: new Set() };
+  return { owner: line.to, lines: [line], head: id, since: 0, over: 0, ended: new Map() };
 }
 
 /** The deed once `line` stands on it; null where that does not hold. */
@@ -230,8 +235,9 @@ function withLine(deed: Deed, id: string, line: DeedLine, verify: Verify): Deed 
   if (line.k === 'ends' && !isNonce(line.nonce)) return null;
   if (!verify(line.k === 'took' ? line.to : deed.owner, lineBytes(line), line.sig)) return null;
   const lines = [...deed.lines, line];
-  if (line.k === 'ends') return { ...deed, lines, ended: new Set([...deed.ended, line.nonce!]) };
-  return { owner: line.k === 'gave' || line.k === 'took' ? line.to : null, lines, head: id, since: Math.min(line.at, LATEST), ended: new Set() };
+  if (line.k === 'ends') return { ...deed, lines, ended: new Map(deed.ended).set(line.nonce!, line.at) };
+  const since = Math.min(line.at, LATEST);
+  return { owner: line.k === 'gave' || line.k === 'took' ? line.to : null, lines, head: id, since, over: since, ended: new Map() };
 }
 
 /**
@@ -276,10 +282,12 @@ export function readDeed(
   /** Lines that differ in their signature alone come one after the other. */
   const oneEach = (deeds: Deed[]): Deed[] => deeds.filter(({ head }, i) => head !== deeds[i - 1]?.head);
 
-  /** What `deed` may have come to next, the earliest first, or that it ended there. */
-  const waysOn = (deed: Deed): { at: number; deed: Deed; ended: boolean }[] => {
-    const ended = new Map((deed.head === knownHead ? known.ended ?? [] : []).map((nonce) => [nonce, { at: deed.since, sure: true }]));
-    let here: Deed = { ...deed, ended: new Set(ended.keys()) };
+  /** What the deed `soFar` may have come to next, the earliest first, or that it ended there. */
+  const waysOn = (soFar: Deed): { at: number; deed: Deed; ended: boolean }[] => {
+    const { over = 0, takenBack: back = [] }: Partial<DeedMemory> = soFar.head === knownHead ? known : {};
+    const deed = { ...soFar, over: Math.max(soFar.over, over) };
+    const ended = new Map(back.map(([nonce, at]) => [nonce, { at, sure: true }]));
+    let here: Deed = { ...deed, ended: new Map(back) };
     const next: Deed[] = [];
     for (const [id, line] of after.get(deed.head) ?? []) {
       const on = withLine(line.k === 'ends' ? here : deed, id, line, verify);
@@ -299,7 +307,7 @@ export function readDeed(
     return ways.sort((a, b) => a.at - b.at);
   };
   const first = known.from
-    ? [{ ...known.from, lines: [], ended: new Set<string>() }]
+    ? [{ ...known.from, over: known.from.since, lines: [], ended: new Map<string, number>() }]
     : oneEach((after.get(undefined) ?? []).map(([id, line]) => begun(id, line, verify)).filter((deed) => deed !== null));
   const sure = first.find((deed) => remembered.has(deed.head));
   const left = (sure ? [sure] : first).map((deed) => ({ deed, ended: false })).reverse(); // the next one is the last
@@ -313,11 +321,13 @@ export function readDeed(
 
 /** How many of the offers that an owner took back a game remembers beside the lines
  *  that say so. */
-const ENDED_MAX = 200;
+const BACK_MAX = 200;
 
 /** What to remember of `deed`: its signed lines, as many as go into `max` characters.
  *  Of a longer one the oldest ends of offers go first, then the oldest hand-overs.
- *  `from`: what came before its lines. */
+ *  Of the ends that went, the numbers of the latest ones stay ({@link BACK_MAX}). For
+ *  the others there is only a time until which all offers are over: an end is never
+ *  dated before its offer. `from`: what came before its lines. */
 export function toRemember(deed: Deed, from: DeedStart | undefined, max: number): DeedMemory {
   const lines = [...deed.lines];
   const size = (line: DeedLine): number => JSON.stringify(line).length + 1;
@@ -329,6 +339,12 @@ export function toRemember(deed: Deed, from: DeedStart | undefined, max: number)
     if (end < 0) start = { owner: line.to, head: deedLineId(line), since: Math.min(line.at ?? 0, LATEST) };
   }
   const said = new Set(lines.map((line) => line.nonce));
-  const ended = [...deed.ended].filter((nonce) => !said.has(nonce)).slice(-ENDED_MAX);
-  return { lines: lines.filter((line) => line.sig !== ''), from: start, ...(ended.length > 0 && { ended }) };
+  const back = [...deed.ended].filter(([nonce]) => !said.has(nonce)).sort(([a, x], [b, y]) => x - y || (a < b ? -1 : 1));
+  const [last] = back.splice(0, Math.max(0, back.length - BACK_MAX)).slice(-1);
+  return {
+    lines: lines.filter((line) => line.sig !== ''),
+    from: start,
+    over: Math.max(deed.over, last?.[1] ?? 0),
+    ...(back.length > 0 && { takenBack: back }),
+  };
 }
