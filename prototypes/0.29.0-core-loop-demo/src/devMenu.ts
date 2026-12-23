@@ -105,6 +105,7 @@ import {
 } from './moduleBuild';
 import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds, type RoomBuilds } from './moduleBuildDoc';
 import { moduleBill } from './moduleSize';
+import { whereToDig } from './digSites';
 import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
 import { writeRobotConfig } from './robotDoc';
 import { showHint } from './hud';
@@ -136,7 +137,7 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'notice-case': '🔒 NOTICE CASE (WALL, OWNER POSTS)',
   'chalkboard': '🖍 CHALKBOARD (WALL)',
   'computer-desk': '🖥 RETRO COMPUTER DESK',
-  'ore-cutter': '🔦 ORE CUTTER (SHIP, FOR THE SILENT RING)',
+  'ore-cutter': '🔦 ORE CUTTER (SHIP, FOR ROCKS WITH ORE)',
   'workshop': '🏭 WORKSHOP (ORE INTO BUILDING MATERIALS)',
   'air-hockey-table': '🏒 AIR HOCKEY TABLE',
   'alligators-table': '🐊 INSATIABLE ALLIGATORS',
@@ -654,7 +655,7 @@ function addMiningRobot(): void {
   const dockId = spawnFurniture('charging-dock');
   if (!dockId) return;
   writeRobotConfig(dockId, { routine: 'dig' });
-  showHint('DEV: ⛏️ a mining robot came aboard. It digs for as long as the ship is at the Silent Ring.');
+  showHint('DEV: ⛏️ a mining robot came aboard. It digs while the ship is where there is ore.');
 }
 
 function skipHourOfDigging(): void {
@@ -1390,7 +1391,7 @@ function refreshDigRows(): void {
       `<button type="button" data-dev-action="add-mining-robot" title="A robot dock set to Mining" style="${BTN_STYLE}">+1</button>`,
     ),
     rowOf(
-      robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : '<span style="color:rgba(255,179,0,0.4);">none is digging: they do at the Silent Ring</span>',
+      robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : `<span style="color:rgba(255,179,0,0.4);">none is digging: they do ${whereToDig()}</span>`,
       robotsDigging().size > 0 ? `<button type="button" data-dev-action="skip-dig-hour" style="${BTN_STYLE}">SKIP</button>` : '',
     ),
   ].join('');

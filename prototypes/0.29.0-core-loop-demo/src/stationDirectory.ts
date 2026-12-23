@@ -20,8 +20,8 @@ import type { DoorWall } from './doorLayoutDoc';
 import { isAcceptableDoorKey } from './doorsDoc';
 import type { FlightStatus } from './shipDoc';
 import { planTransfer } from './orbits';
-import { isRing, ringDestination, ringHop } from './silentRing';
-import { ADRIFT_PREFIX, adriftPlace, latestMoveOf, ringAt, stationInTransit } from './stations';
+import { digSite, siteDestination, siteHop, sitesFrom } from './digSites';
+import { ADRIFT_PREFIX, adriftPlace, latestMoveOf, stationInTransit } from './stations';
 import type { StationMove, StationOrbit, StationRoomCause } from './stations';
 
 /** Where an arriving ship docks at a station: one dock port of one room. */
@@ -177,12 +177,12 @@ export function portableStationId(id: string): string {
   return out ?? id;
 }
 
-/** Look a station up; unknown ids resolve to home (plan §2, item 4). 🪨 The
- *  Silent Ring is no station (isKnownStation), but it is somewhere a ship can
- *  go, so it answers for itself. */
+/** Look a station up; unknown ids resolve to home (plan §2, item 4). ⛏️ The
+ *  Silent Ring and a planet's moon are no stations (isKnownStation), but ships
+ *  can go there, so they answer for themselves. */
 export function findStation(id: string): StationDestination {
   const list = listStations();
-  return list.find((s) => s.id === id) ?? ringDestination(id) ?? list[0];
+  return list.find((s) => s.id === id) ?? siteDestination(id) ?? list[0];
 }
 
 // Adrift places live in stations.ts (planetForRoom reads them too).
@@ -207,12 +207,15 @@ export function isKnownStation(id: string): boolean {
 export function planHop(fromId: string, toId: string, nowMs: number): HopPlan | null {
   // Both ends must be listed: findStation would quietly read an unknown
   // origin as home.
-  if (fromId === toId || !(isKnownStation(fromId) || adriftPlace(fromId)) || !(isKnownStation(toId) || isRing(toId))) return null;
+  const [from, to] = [digSite(fromId), digSite(toId)];
+  if (fromId === toId || !(isKnownStation(fromId) || adriftPlace(fromId)) || !(isKnownStation(toId) || to)) return null;
   let hop: HopPlan | null;
-  if (isRing(fromId) || isRing(toId)) {
-    // 🪨 To or from the Silent Ring: no orbit there to wait for.
-    if (locationPlanet(fromId) !== locationPlanet(toId)) return null;
-    hop = wholeMs(ringHop(nowMs));
+  const site = to ?? from;
+  if (site) {
+    // ⛏️ To or from the Silent Ring or a moon: no orbit there to wait for. Not
+    // from one of them to the other.
+    if ((from && to) || locationPlanet(fromId) !== locationPlanet(toId)) return null;
+    hop = wholeMs(siteHop(site, nowMs));
   } else if (directory.plan) {
     const plan = directory.plan(fromId, toId, nowMs);
     if (!plan || !(plan.arriveAt > plan.departAt) || !Number.isFinite(plan.fuelCost)) return null;
@@ -314,11 +317,10 @@ export function stationHere(): string | null {
 
 /** Where a ship at `fromId` may fly: every OTHER station orbiting the same
  *  planet (and never one its room belongs to right now, nor any its live
- *  docks lead into), then 🪨 the Silent Ring, unless it is there. */
+ *  docks lead into), then ⛏️ where there is ore to dig, unless it is there. */
 export function destinationsFrom(fromId: string): StationDestination[] {
   const adrift = adriftPlace(fromId);
   const from = adrift ? { id: fromId, planetId: adrift.planetId } : findStation(fromId);
-  const ring = adrift?.ring ? null : ringDestination(ringAt(from.planetId));
   const here = stationHere();
   const own = directory.own?.() ?? null;
   const docked = new Set(directory.docked?.() ?? []);
@@ -328,7 +330,7 @@ export function destinationsFrom(fromId: string): StationDestination[] {
     (s) => s.planetId === from.planetId && s.id !== from.id && s.id !== here && s.id !== own && !docked.has(s.id)
       && !stationInTransit(s, now),
   );
-  return ring ? [...stations, ring] : stations;
+  return adrift?.site ? stations : [...stations, ...sitesFrom(from.planetId)];
 }
 
 // ── The station record as a directory (stations.ts) ──────────────────────────

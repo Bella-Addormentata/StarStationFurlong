@@ -31,9 +31,9 @@ import { movedScript } from './roomShift';
  *  🏗️ 'build': the room's construction robots. They work on whatever module is
  *  being built, taken apart or made longer or shorter here (moduleBuildDoc.ts),
  *  so the config names none.
- *  ⛏️ 'dig': the ship's mining robots, which dig the Silent Ring's rocks for as
- *  long as the ship is there (robotDigDoc.ts). An older client's copy of one
- *  serves drinks. */
+ *  ⛏️ 'dig': the ship's mining robots, which dig for as long as the ship is
+ *  among rocks with ore (robotDigDoc.ts). An older client's copy of one serves
+ *  drinks. */
 export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'build' | 'dig';
 
 /** 🤖 #77C s4: one bounded step of an owner-authored routine (a chip list, NOT

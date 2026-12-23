@@ -4,7 +4,7 @@
  *
  * It makes building materials out of the ore in a player's own pack and puts
  * them with the room's (moduleBuildDoc.ts), where the construction robots take
- * them from. Hull plates need ore nobody can dig yet.
+ * them from: all four kinds that a module is built of.
  *
  * Pure: no DOM, no docs. Pinned by workshop.test.ts.
  */
@@ -24,6 +24,7 @@ export const RECIPES: readonly Recipe[] = [
   { makes: 'beam', needs: oreOf({ iron: 2 }) },
   { makes: 'insulation', needs: oreOf({ silica: 3 }) },
   { makes: 'copper', needs: oreOf({ copper: 2 }) },
+  { makes: 'plate', needs: oreOf({ anorthite: 3 }) },
 ];
 
 /** How many of a recipe this ore makes. */

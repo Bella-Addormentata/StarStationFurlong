@@ -1,7 +1,7 @@
 /**
  * 🔦 The ore cutter's console: a steel desk with two grips, its screen, and
- * the cutter's drone parked behind the glass of its bay. Aboard a ship at the
- * Silent Ring it sends the drone out to the rocks (cutterSession.ts); anywhere
+ * the cutter's drone parked behind the glass of its bay. Aboard a ship among
+ * rocks with ore it sends the drone out to them (cutterSession.ts); anywhere
  * else its screen says where to go.
  *
  * Local frame (rot 0): the player stands at −z, like at every machine.

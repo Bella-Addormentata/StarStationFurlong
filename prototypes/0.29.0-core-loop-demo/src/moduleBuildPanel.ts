@@ -9,6 +9,7 @@
  * Pure: pinned by moduleBuildPanel.test.ts.
  */
 
+import { whereToDig } from './digSites';
 import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
 import { SIDE_NAMES, listed, tankCount, tankHolds, tankSizeText, type TankSize } from './hullTank';
@@ -83,7 +84,7 @@ export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): 
   return `
     <div>One robot takes ${minutesFor(steps, 1)} min, four take ${minutesFor(steps, 4)}. ${crew}</div>
     ${materials && `<div style="display:flex; flex-wrap:wrap; gap:4px 10px;">${materials}</div>
-    <div>You can start before all the materials are here: the robots stop where they run out.</div>`}`;
+    <div>You can start before all the materials are here: the robots stop where they run out. A workshop makes them out of ore, which ships dig ${whereToDig()}.</div>`}`;
 }
 
 /** Under START BUILDING: what a module of this size takes. */
