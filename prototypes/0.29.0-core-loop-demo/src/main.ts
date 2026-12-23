@@ -560,6 +560,7 @@ import {
   createLastRoomKeeper,
   expectOthers,
   hearNote,
+  hearNotes,
   lookForLastRoom,
   otherComputers,
   readDhtNotes,
@@ -5660,12 +5661,6 @@ function wayTo({ name, pass }: LastRoomNote): Bound {
   return { roomId, name: name || knownRoomName(roomId), pass: homeSeed(both ?? pass), why: "last" };
 }
 
-/** What came in from the player's computers. This one's own notes come back
- *  too, and say nothing new. */
-function hearNotes(notes: readonly LastRoomNote[]): void {
-  for (const note of notes) if (note.from !== getPlayerId()) hearNote(getIdentityPub(), note);
-}
-
 /** Settles once this computer's node answers (refreshLocalFingerprint). */
 async function nodeAnswers(): Promise<void> {
   while (!localNodeLive) await new Promise((resolve) => setTimeout(resolve, 250));
@@ -5674,7 +5669,7 @@ async function nodeAnswers(): Promise<void> {
 async function dhtNotesNow(heard: () => void = () => {}): Promise<LastRoomNote[]> {
   if (!localNodeLive) return [];
   return readDhtNotes(localNodeOrigin, Date.now(), (notes) => {
-    hearNotes(notes);
+    hearNotes(getIdentityPub(), getPlayerId(), notes);
     heard();
   });
 }
@@ -5691,7 +5686,7 @@ async function askHome(heard: () => void): Promise<boolean> {
   const doc = home && (await homeLine(home.roomId));
   if (!doc) return false;
   const read = async (): Promise<void> => {
-    hearNotes(await readAtHome(doc, home.roomId));
+    hearNotes(getIdentityPub(), getPlayerId(), await readAtHome(doc, home.roomId));
     heard();
   };
   doc.getMap(HOME_NOTES_MAP).observe(() => void read());

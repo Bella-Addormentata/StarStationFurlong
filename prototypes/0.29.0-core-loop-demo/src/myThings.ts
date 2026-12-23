@@ -81,8 +81,7 @@ function newerCard(a: CardOnList | undefined, b: CardOnList | undefined): boolea
  *  newer than the other's by itself: whichever of the player's computers was given
  *  the newer one, it counts, with the way to them that is in it. */
 function better(a: Thing, b: Thing): Thing {
-  const [ofA, ofB] = [a, b].map(({ card: _card, ...word }) => saying(word));
-  const [later, earlier] = b.at > a.at || (b.at === a.at && ofB > ofA) ? [b, a] : [a, b];
+  const [later, earlier] = b.at > a.at || (b.at === a.at && saying(b) > saying(a)) ? [b, a] : [a, b];
   if (later.gone || !newerCard(later.card, earlier.card)) return later;
   return readThing({ ...later, card: earlier.card, nodes: earlier.nodes })!; // in the order that every list has it
 }

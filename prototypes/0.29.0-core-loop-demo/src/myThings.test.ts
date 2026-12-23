@@ -91,6 +91,7 @@ describe('two computers', () => {
       return myThings(ME, NOW);
     });
     expect(JSON.stringify(list)).toBe(JSON.stringify(theOther)); // the home has it by its very letters
+    for (const said of words) expect(hearOfThings(ME, [said], NOW)).toEqual([]); // or they would go on telling each other
     return list;
   };
 

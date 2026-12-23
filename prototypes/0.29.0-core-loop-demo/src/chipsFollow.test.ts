@@ -18,10 +18,14 @@ async function computer(me: string, doc = new Y.Doc()) {
   const casino = await import('./casinoDoc');
   const croupier = await import('./croupier');
   const { createChipsFollow } = await import('./chipsFollow');
-  const state = { others: [DESKTOP, LAPTOP].filter((id) => id !== me), room: 'live' as 'live' | 'copy' | null, now: 0 };
+  const state = { others: [DESKTOP, LAPTOP].filter((id) => id !== me), room: 'live' as 'live' | 'copy' | null, asked: 0, now: 0 };
   const came: number[] = [];
   const follow = createChipsFollow({
-    me: () => me, others: () => state.others, room: () => state.room, came: (chips) => came.push(chips), now: () => state.now,
+    me: () => me,
+    others: () => state.others,
+    room: () => { state.asked++; return state.room; },
+    came: (chips) => came.push(chips),
+    now: () => state.now,
   });
   casino.bindCasinoDoc(doc);
   follow.look();
@@ -65,6 +69,19 @@ describe('the player\'s chips', () => {
     expect(laptop.has()).toEqual([500, 0]);
   });
 
+  it('are looked for no more until the room counts others for them', () => {
+    laptop.follow.used();
+    expect(laptop.state.asked).toBe(1);
+    laptop.follow.used();
+    laptop.casino.buyInChips(LAPTOP, 5);
+    laptop.follow.used();
+    expect(laptop.state.asked).toBe(1);
+    desktop.casino.buyInChips(DESKTOP, 5);
+    meet(desktop, laptop);
+    laptop.follow.used();
+    expect([laptop.state.asked, laptop.came]).toEqual([2, [5]]);
+  });
+
   it('wait until the player is in a room, and count again in the next one', () => {
     desktop.casino.buyInChips(DESKTOP, 500);
     meet(desktop, laptop);
@@ -95,23 +112,28 @@ describe('the player\'s chips', () => {
     expect(laptop.came).toEqual([500]);
   });
 
-  it('come from a copy of the room only when it has been open for a while and nobody else answers', () => {
-    desktop.casino.buyInChips(DESKTOP, 500);
-    meet(desktop, laptop);
-    laptop.state.room = 'copy';
-    for (const now of [0, 9_000, 14_999]) {
+  it('come from a copy of the room once nothing came in for a while, and nobody else answers', () => {
+    const at = (now: number): number[] => {
       laptop.state.now = now;
       laptop.follow.used();
-    }
-    expect(laptop.came).toEqual([]);
-    laptop.state.now = 15_000;
-    laptop.follow.used();
-    expect(laptop.came).toEqual([500]);
+      return laptop.came;
+    };
+    desktop.casino.buyInChips(DESKTOP, 500);
+    laptop.state.room = 'copy';
+    laptop.state.now = 1_000;
+    laptop.follow.look();
+    expect([at(5_000), laptop.has()]).toEqual([[], [0, 0]]);
+    meet(desktop, laptop);
+    expect(at(12_999)).toEqual([]);
+    expect(at(13_000)).toEqual([500]);
     // The next room is another matter.
-    laptop.casino.bindCasinoDoc(new Y.Doc());
-    laptop.casino.creditChips(DESKTOP, 7);
-    laptop.follow.used();
-    expect(laptop.came).toEqual([500]);
+    const next = new Y.Doc();
+    desktop.casino.bindCasinoDoc(next);
+    desktop.casino.creditChips(DESKTOP, 7);
+    laptop.state.now = 60_000;
+    laptop.casino.bindCasinoDoc(next);
+    expect(at(67_999)).toEqual([500]);
+    expect(at(68_000)).toEqual([500, 7]);
   });
 
   it('leave those on a felt there until the round is over', () => {
@@ -170,6 +192,16 @@ describe('the player\'s chips', () => {
     Y.applyUpdate(laptop.doc, parts[0]);
     laptop.follow.used();
     expect(laptop.came).toEqual([523]);
+    // The same where the part that is missing is of somebody else's chips.
+    desktop.casino.creditChips(DESKTOP, 9);
+    desktop.casino.buyInChips(KIM, 1);
+    desktop.casino.buyInChips(KIM, 2);
+    for (const i of [2, 4]) Y.applyUpdate(laptop.doc, parts[i]);
+    laptop.follow.used();
+    Y.applyUpdate(laptop.doc, parts[3]);
+    expect(laptop.came).toEqual([523]);
+    laptop.follow.used();
+    expect(laptop.came).toEqual([523, 9]);
   });
 });
 
@@ -179,6 +211,7 @@ describe('the game', () => {
 
   it('looks for chips in every room the player comes into, and moves them with a key or a click', () => {
     expect(bodyOf('async function listRoomHere(', '\n}\n')).toContain('\n  chipsFollow.look();');
+    expect(bodyOf('const thingsExchange = createListExchange(THINGS, {', '\n});\n')).toContain('\n    chipsFollow.look();');
     expect(bodyOf('const chipsFollow = createChipsFollow({', '\n});\n')).toContain('room: () => (!inRoomNow() ? null : roomStateArrivedNow() ? "live" : "copy"),');
     expect(main).toMatch(/for \(const kind of \["keydown", "pointerdown"\]\) \{\s+window\.addEventListener\(kind, chipsFollow\.used, \{ capture: true, passive: true \}\);/);
   });

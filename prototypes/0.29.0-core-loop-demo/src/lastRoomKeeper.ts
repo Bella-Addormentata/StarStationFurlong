@@ -77,6 +77,13 @@ export function hearNote(pub: string, note: LastRoomNote): void {
   put(pub, { ...known, heard: Math.max(known.heard, note.at), note: newestNote([known.note, note]) });
 }
 
+/** Notes of the player's came in. Those of this computer, `me` in its rooms, come
+ *  back too, and say nothing new. But where another player's game came between
+ *  (playersHere.ts), it doesn't know any more when this one was last here. */
+export function hearNotes(pub: string, me: string, notes: readonly LastRoomNote[]): void {
+  for (const note of notes) if (note.from !== me || note.at > lastRoomAt()) hearNote(pub, note);
+}
+
 /** A computer that was not heard of for this long is not waited for, nor one
  *  that was not heard of at all this long after the backup was copied. */
 const WAIT_FOR_MS = 30 * 24 * 3_600_000;

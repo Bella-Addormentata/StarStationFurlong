@@ -12,10 +12,10 @@
  */
 import { bringChipsOver, subscribeCasinoKey } from './casinoDoc';
 
-/** In a room that nobody else has answered for, the copy of it on this computer
- *  may be from before the player's last bets at another one. It counts after this
- *  long, for there may be nobody. */
-const ALONE_MS = 15_000;
+/** The copy of a room on this computer may be from before the player's last bets at
+ *  another one. Where nobody who keeps the room answers for it, it counts once
+ *  nothing came in for this long. */
+const QUIET_MS = 8_000;
 
 export interface ChipsFollowDeps {
   /** What a room knows this computer as… */
@@ -38,15 +38,15 @@ export interface ChipsFollow {
 }
 
 export function createChipsFollow({ me, others, room, came, now }: ChipsFollowDeps): ChipsFollow {
-  /** There may be chips to bring. */
-  let due = true;
-  /** Since when there is only a copy to go by. */
-  let alone: number | null = null;
+  /** There may be chips to bring… */
+  let due = false;
+  /** …since then. */
+  let since = 0;
   const watched = new Set<string>();
   /** The counts changed, or they are another room's now. */
   const changed = (): void => {
     due = true;
-    alone = null;
+    since = now();
   };
   return {
     look() {
@@ -60,8 +60,7 @@ export function createChipsFollow({ me, others, room, came, now }: ChipsFollowDe
     used() {
       if (!due) return;
       const where = room();
-      if (where === null) return;
-      if (where === 'copy' && now() - (alone ??= now()) < ALONE_MS) return;
+      if (where === null || (where === 'copy' && now() - since < QUIET_MS)) return;
       const chips = bringChipsOver(others(), me());
       if (chips === null) return;
       due = false;

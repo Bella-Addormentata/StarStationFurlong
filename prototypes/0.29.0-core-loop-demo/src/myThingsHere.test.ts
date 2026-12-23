@@ -78,9 +78,15 @@ let said = 0;
 const deps: HereDeps = {
   decode,
   isWelcome: (roomId) => roomId === 'welcome',
+  // As main.ts fileListed does: a pass that is here learns of the computers that
+  // keep the room since.
   file: (room) => {
     const way = listedPass(room);
-    if (way && passSeed(room.roomId) === null) addPass(homeSeed(way), room.name);
+    const held = decode(passSeed(room.roomId) ?? '');
+    if (!way) return;
+    const ways = [...(held?.memberHints ?? []), ...(way.memberHints ?? [])];
+    const all = ways.filter(({ irohNodeId }, i) => ways.findIndex((w) => w.irohNodeId === irohNodeId) === i);
+    if (!held || all.length > held.memberHints!.length) addPass(homeSeed({ ...way, memberHints: all }), room.name);
   },
   said: () => void said++,
   now: () => now,
@@ -147,6 +153,7 @@ describe('what a computer had before there was a list', () => {
     addContactFromCard(card);
     setFriend(KIM, true);
     here().delete('ssf-my-things');
+    vi.setSystemTime(NOW + DAY);
     now += DAY;
     open('laptop');
     addContactFromCard(card);
@@ -189,6 +196,23 @@ describe('what a computer had before there was a list', () => {
     expect(JSON.stringify(list).length).toBeLessThan(1_000);
     expect(list.filter((t) => t.thing.startsWith('room'))).toEqual([]);
   });
+
+  it('is on it with no name where nobody gave the room one', () => {
+    addPass(pass('module-0123456789'));
+    expect(passName('module-0123456789')).not.toBe('');
+    expect(myThing(getIdentityPub(), 'room:module-0123456789', now)?.name).toBe('');
+  });
+
+  it('is left as it is, with nothing written, where the list says the same', () => {
+    addContactFromCard(cardOf(2, 'Kim'));
+    open('desktop');
+    addPass(pass('greenhouse', 4), 'Greenhouse');
+    recordOfferMade(makeOffer({ kind: 'deed', roomId: 'den', roomName: 'The Den' }, 'Me', { toPub: KIM }));
+    listThingsHere(deps);
+    const written = vi.spyOn(here(), 'set');
+    listThingsHere(deps);
+    expect(written).not.toHaveBeenCalled();
+  });
 });
 
 describe('what the player does at one computer', () => {
@@ -211,6 +235,12 @@ describe('what the player does at one computer', () => {
     removePass('greenhouse');
     dropOfferMade(offersMade()[0].offer.nonce);
     expect(said).toBe(4);
+    recordOfferMade(makeOffer({ kind: 'deed', roomId: 'den', roomName: 'The Den' }, 'Me', {}));
+    expect(said).toBe(5);
+    expect(over('desktop', 'laptop').offers).toBe(1);
+    dropOfferMade(offersMade()[0].offer.nonce);
+    open('desktop');
+    dropOfferMade(offersMade()[0].offer.nonce);
     expect(over('desktop', 'laptop')).toEqual({ contacts: [], rooms: [], offers: 0 });
     expect([names(), rooms(), offersMade()]).toEqual([[], [], []]);
   });
@@ -234,6 +264,24 @@ describe('what the player does at one computer', () => {
     expect(said).toBe(0);
     listThingsHere(deps);
     expect([said, JSON.stringify(myThings(getIdentityPub(), now))]).toEqual([0, before]);
+    // Nor is another way into a room, beside the one that is here.
+    addPass(pass('greenhouse', 5));
+    expect(said).toBe(1);
+    over('desktop', 'laptop');
+    expect(decode(passSeed('greenhouse')!)!.memberHints!.map((h) => h.irohNodeId)).toEqual([nodeId(4), nodeId(5)]);
+    expect([said, myThing(getIdentityPub(), 'room:greenhouse', now)]).toEqual([1, expect.objectContaining({ at: now, nodes: [nodeId(5)] })]);
+  });
+
+  it('comes about with the next look where the game was closed right after it came in', () => {
+    open('desktop');
+    removeContact(KIM);
+    addPass(pass('cellar'), 'Cellar');
+    const list = myThings(getIdentityPub(), now);
+    open('laptop');
+    hearOfThings(getIdentityPub(), list, now);
+    expect([names(), rooms()]).toEqual([['Kim'], ['greenhouse']]);
+    listThingsHere(deps);
+    expect([names(), rooms()]).toEqual([[], ['cellar', 'greenhouse']]);
   });
 
   it('takes nothing away that a list only lacks', () => {
@@ -252,6 +300,9 @@ describe('what the player does at one computer', () => {
 
   it('keeps a room that becomes theirs in step where it was a friend\'s before', () => {
     sayOfModule(getIdentityPub(), { roomId: 'greenhouse', is: 'own', name: 'Greenhouse', key: 'k' }, now);
+    // Thrown out there, before they heard that it is theirs.
+    learnThings([{ now: { thing: 'room:greenhouse', at: now, gone: true }, before: null }], deps);
+    expect(rooms()).toEqual(['greenhouse']);
     removePass('greenhouse');
     expect(myThing(getIdentityPub(), 'room:greenhouse', now)?.gone).toBe(true);
     // One of theirs that was nobody else's is left to the list of their modules.
@@ -277,6 +328,20 @@ describe('a contact', () => {
     expect(listContacts()).toHaveLength(1);
   });
 
+  it('has the newest card there is here, though that is too long for the list', () => {
+    addContactFromCard(cardOf(2, 'Kim'));
+    vi.setSystemTime(NOW + DAY);
+    now += DAY;
+    const long = { ...hints(2), irohDirectAddrs: Array<string>(60).fill('192.168.1.20:44442') };
+    const newer = as(key(2), () => { initContacts({ myName: () => 'Kim', myHints: () => long }); return encodeMyCard(); });
+    open('desktop');
+    addContactFromCard(newer);
+    expect(getContact(KIM)?.hints).toEqual(long);
+    expect(myThing(getIdentityPub(), `contact:${KIM}`, now)?.card?.hints).toEqual(hints(2));
+    listThingsHere(deps);
+    expect(getContact(KIM)?.hints).toEqual(long);
+  });
+
   it('has the way to them from the DHT, and the whole card with the list of the home', () => {
     addContactFromCard(cardOf(2, 'Kim'));
     setFriend(KIM, true);
@@ -298,6 +363,14 @@ describe('a contact', () => {
     addContactFromRoomEntry(KIM, 'Kimberly', signed, { friend: true });
     over('laptop', 'desktop');
     expect(getContact(KIM)).toMatchObject({ name: 'Kimberly', friend: true, hints: hints(2) });
+  });
+});
+
+describe('a key', () => {
+  it('that can\'t be read is not one that came over', () => {
+    const cellar = { thing: 'room:cellar', at: now, name: 'Cellar' };
+    expect(learnThings([{ now: cellar, before: null }], deps).rooms).toEqual([]);
+    expect(learnThings([{ now: { ...cellar, key: 'k' }, before: null }], deps).rooms).toEqual(['Cellar']);
   });
 });
 
