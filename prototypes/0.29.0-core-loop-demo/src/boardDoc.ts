@@ -693,7 +693,8 @@ export function planDownTrim(entries: Iterable<[string, unknown]>, itemId: strin
  *  with no such place, the one where it covers the least of them. A little
  *  jitter so the board looks pinned by hand; a Polaroid less, so that two
  *  side by side never overlap, also on the notice case's felt, which is
- *  lower than the cork. Pure: `rand` is in [0, 1). */
+ *  lower than the cork; never so far that it lays the note over more than
+ *  its spot does. Pure: `rand` is in [0, 1). */
 export function freeSpot(
   shown: readonly { x: number; y: number; photo?: boolean }[],
   rand: () => number,
@@ -721,12 +722,16 @@ export function freeSpot(
     if (area < least - 1e-6) [best, least] = [spot, area];
     if (area < 1e-6) break;
   }
-  // In slots: a paper note up to 0.15 off its spot, a photo 0.05.
+  // In slots: a paper note up to 0.15 off its spot, a photo 0.05; half
+  // that, or none, where the jitter would lay it over more than its spot.
   const jitter = photo ? 0.1 : 0.3;
-  return {
-    x: Math.min(1, Math.max(0, best.x + (rand() - 0.5) * (jitter / COLS))),
-    y: Math.min(1, Math.max(0, best.y + (rand() - 0.5) * (jitter / ROWS))),
-  };
+  const dx = (rand() - 0.5) * (jitter / COLS);
+  const dy = (rand() - 0.5) * (jitter / ROWS);
+  for (const part of [1, 0.5]) {
+    const spot = { x: Math.min(1, Math.max(0, best.x + dx * part)), y: Math.min(1, Math.max(0, best.y + dy * part)) };
+    if (covers(spot) < least + 1e-6) return spot;
+  }
+  return best;
 }
 
 // ── The bound store ──────────────────────────────────────────────────────────

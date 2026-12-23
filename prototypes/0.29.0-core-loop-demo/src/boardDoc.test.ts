@@ -306,6 +306,25 @@ describe('placing and cleaning', () => {
     }
   });
 
+  it('never jitters a note over one it was placed clear of', () => {
+    // One photo anywhere along the top; the new note, jittered every way,
+    // still lies clear of it (Copilot on #517: a photo at x 0.225).
+    for (const look of ['cork', 'felt'] as const) {
+      for (const photo of [true, false]) {
+        for (let x = 0.05; x < 0.95; x += 0.005) {
+          for (const r of [0, 0.999]) {
+            const shown = { x, y: 0.125, photo: true };
+            const spot = freeSpot([shown], () => r, photo, look);
+            const a = noteBox(shown.x, shown.y, true, look);
+            const b = noteBox(spot.x, spot.y, photo, look);
+            const apart = Math.abs(a.cx - b.cx) >= a.hw + b.hw - 1e-9 || Math.abs(a.cy - b.cy) >= a.hh + b.hh - 1e-9;
+            expect(apart, `${look} ${photo ? 'photo' : 'paper'} by a photo at ${x.toFixed(3)}, rand ${r}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
   it('never lets two photos overlap, however they are jittered, on cork or felt', () => {
     // Every photo jittered as far as it goes, towards its neighbours or away.
     const runs: Array<(i: number) => number> = [() => 0, () => 0.999, (i) => (i < 6 ? 0.999 : 0), (i) => (i % 4 < 2 ? 0.999 : 0), (i) => (i % 2 ? 0 : 0.999)];
