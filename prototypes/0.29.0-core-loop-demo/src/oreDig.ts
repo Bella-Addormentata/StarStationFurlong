@@ -8,10 +8,10 @@
  * from one to the next.
  *
  * What skill earns is speed, up to a top rate no hand can beat: the beam puts
- * out so much heat a second and no more. Pointing beside the seam loses some
- * of it, and heat on a crystal already cut through is lost too, so the way to
- * go fast is to move along just behind the glow. It never earns more ore: a
- * seam holds what it holds.
+ * out so much heat a second and no more, and it does all it can while it points
+ * right at a crystal that is not cut yet. Off to the side, or lagging behind on
+ * the ones already cut, some of it is lost. So the way to go fast is to move
+ * along with the glow. It never earns more ore: a seam holds what it holds.
  *
  * Pure: no DOM, no Three, no docs. Pinned by oreDig.test.ts.
  */
@@ -55,7 +55,8 @@ export function newCut(gone: number): Cut {
 /** The beam on for `dt` seconds. `off` is how far each crystal in `heat` is
  *  from where it points, m; Infinity for one that is not there. */
 export function heatBy(cut: Cut, dt: number, off: readonly number[]): void {
-  const near = off.map((d) => Math.min(1, Math.max(0, (NONE_M - d) / (NONE_M - FULL_M))));
+  // How well it points at each crystal that is not cut through yet.
+  const near = off.map((d, i) => (cut.heat[i] >= 1 ? 0 : Math.min(1, Math.max(0, (NONE_M - d) / (NONE_M - FULL_M)))));
   const aim = Math.max(...near);
   const out = POWER * dt;
   cut.spent += out;

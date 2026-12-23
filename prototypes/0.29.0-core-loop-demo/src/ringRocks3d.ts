@@ -246,9 +246,9 @@ export interface RockModel {
   readonly group: THREE.Group;
   /** The body alone, for a ray (the cutter's aim). */
   readonly body: THREE.Mesh;
-  /** Stand it where it is at `now`; `spread` for a ship larger than the
-   *  standard one, `away` to slide the whole field off (ringField.ts). */
-  pose(now: number, spread: number, away: THREE.Vector3): void;
+  /** Stand it where it is at `now`, `spread` times as far from the ship as
+   *  ringRocks.ts has it: farther for a large ship, and on the way there. */
+  pose(now: number, spread: number): void;
   /** Leave out the first `gone` units of a seam. */
   setGone(seam: number, gone: number): void;
   /** Glow: how hot each crystal of a unit is (0 to 1), or null for cold. */
@@ -331,8 +331,8 @@ export function buildRock(rock: RingRock): RockModel {
     rock,
     group,
     body,
-    pose(now, spread, away) {
-      group.position.set(rock.at.x * spread, rock.at.y * spread, rock.at.z * spread).add(away);
+    pose(now, spread) {
+      group.position.set(rock.at.x * spread, rock.at.y * spread, rock.at.z * spread);
       group.quaternion.setFromAxisAngle(axis, tumbleAt(rock, now));
     },
     setGone,

@@ -21,7 +21,7 @@
 import type { HopPlan, StationDestination } from './stationDirectory';
 import type { FlightRecord } from './shipDoc';
 import type { OrbitPoint } from './orbits';
-import { adriftPlace, planetById } from './stations';
+import { adriftPlace } from './stations';
 
 /** As the helm, the arrival note and the solar map name it. */
 export const RING_NAME = 'The Silent Ring';
@@ -107,14 +107,10 @@ export const RING_APPROACH_MS = 12_000;
  * where none can be seen, and between the two at either end of a flight.
  */
 export function ringNearness(rec: Pick<FlightRecord, 'status' | 'locationId' | 'destinationId' | 'departedAt' | 'etaAt'>, now: number): number {
-  if (rec.status === 'docked' || rec.status === 'redocking') return isRing(rec.locationId) ? 1 : 0;
-  if (rec.status !== 'in-flight' || rec.departedAt === undefined || rec.etaAt === undefined) return 0;
+  if (rec.status === 'free-flight') return 0;
+  if (rec.status !== 'in-flight') return isRing(rec.locationId) ? 1 : 0;
+  if (rec.departedAt === undefined || rec.etaAt === undefined) return 0;
   if (isRing(rec.destinationId)) return eased(1 - (rec.etaAt - now) / RING_APPROACH_MS);
   if (isRing(rec.locationId)) return eased(1 - (now - rec.departedAt) / RING_APPROACH_MS);
   return 0;
-}
-
-/** The planet named, for the helm's lines about going home. */
-export function ringHomeName(id: string): string {
-  return planetById(ringPlanet(id) ?? undefined).name;
 }

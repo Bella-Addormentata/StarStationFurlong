@@ -1080,6 +1080,26 @@ export function refreshFarPass(): void {
   oldPlanets = null;
 }
 
+/** The main scene's sky alone, as `camera` sees it (clears with the scene
+ *  background as usual). A room shows its nebula only on a deck, so the sky is
+ *  shown for this pass. */
+export function renderSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  const sky = scene.children.filter((o) => SKY_NAMES.has(o.name));
+  const shown = sky.map((o) => o.visible);
+  const cameraLayers = camera.layers.mask;
+  try {
+    for (const o of sky) {
+      o.layers.enable(SKY_LAYER);
+      o.visible = true;
+    }
+    camera.layers.set(SKY_LAYER);
+    renderer.render(scene, camera);
+  } finally {
+    sky.forEach((o, i) => { o.visible = shown[i]; });
+    camera.layers.mask = cameraLayers;
+  }
+}
+
 /** The frame's render: one plain render; sky → station in the station view;
  *  sky → far scene in the planet view. */
 export function renderWithFarPass(
@@ -1098,19 +1118,13 @@ export function renderWithFarPass(
   const hiddenShown = hidden.map((o) => o.visible);
   for (const o of hidden) o.visible = false;
   const sky = scene.children.filter((o) => SKY_NAMES.has(o.name));
-  for (const o of sky) o.layers.enable(SKY_LAYER);
   const shown = sky.map((o) => o.visible);
   const background = scene.background;
-  const cameraLayers = camera.layers.mask;
   const autoClear = renderer.autoClear;
   try {
     if (orbit && !skyOnly) update(renderer, camera);
-    // 1. The sky alone (clears with the scene background as usual). A room
-    //    shows its nebula only on a deck, so the sky is shown for this pass.
-    for (const o of sky) o.visible = true;
-    camera.layers.set(SKY_LAYER);
-    renderer.render(scene, camera);
-    camera.layers.mask = cameraLayers;
+    // 1. The sky alone.
+    renderSky(renderer, scene, camera);
     renderer.autoClear = false;
     // 🎬 The arrival's sky shot: nothing in front of the sky.
     if (skyOnly) return;
@@ -1132,7 +1146,6 @@ export function renderWithFarPass(
     scene.background = background;
     sky.forEach((o, i) => { o.visible = shown[i]; });
     hidden.forEach((o, i) => { o.visible = hiddenShown[i]; });
-    camera.layers.mask = cameraLayers;
     renderer.autoClear = autoClear;
   }
 }

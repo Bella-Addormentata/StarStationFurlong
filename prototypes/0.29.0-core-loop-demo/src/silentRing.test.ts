@@ -220,6 +220,7 @@ describe('seen from outside', () => {
     expect(ringNearness(out, out.etaAt + 60_000)).toBe(1);
     expect(ringNearness({ status: 'redocking', locationId: RING }, NOW)).toBe(1);
     expect(ringNearness({ status: 'docked', locationId: RING }, NOW)).toBe(1);
+    expect(ringNearness({ status: 'undocking', locationId: RING, destinationId: 'high-orbit' }, NOW)).toBe(1);
     const home = { ...out, locationId: RING, destinationId: 'high-orbit' };
     expect(ringNearness(home, NOW)).toBe(1);
     expect(ringNearness(home, NOW + RING_APPROACH_MS)).toBe(0);

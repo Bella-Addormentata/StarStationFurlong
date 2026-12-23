@@ -8,6 +8,9 @@ import * as THREE from "three";
 import "./style.css";
 import { updateDebugHUD, showHint } from "./hud";
 import { renderWithFarPass, setFarEyeDistance, setFarPassSkyOnly } from "./farOrbitView";
+import { cutterShot } from "./cutterView";
+import { tickRingField } from "./ringField";
+import { bindOreDoc } from "./oreDoc";
 import type { World } from "./world";
 import type { DoorId } from "./doors";
 import type { InputManager } from "./input";
@@ -3347,6 +3350,8 @@ async function joinRoomAtEpoch(
   // room-station resolver (set below) places a free-flying ship by its
   // flight record.
   bindShipDoc(sync.doc);
+  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today.
+  bindOreDoc(sync.doc);
   clearShipArrivalNote(); // the last ship's arrival is not this room's
   bindStationKeepingDoc(sync.doc);
   bindStationMoveDoc(sync.doc);
@@ -15122,6 +15127,9 @@ function animate() {
     world.update(deltaTime, inputManager);
   }
 
+  // 🪨 The Silent Ring's rocks, while this ship is there or close to it.
+  tickRingField(scene, readResolvedFlight);
+
   // (M4/M-dep: the solar map's tick moved into the map-table DeviceUI —
   // devices.ts createMapTableUI drives it only while the table is open.)
 
@@ -15314,7 +15322,10 @@ function animate() {
   const airlock = world.getAirlockScene();
   // 🎬 The arrival may change the camera this frame: draw the live one.
   const drawCamera = arrivalThisFrame ? window.gameRenderer.camera : camera;
+  // 🔦 At the ore cutter the picture is its drone's, out among the rocks.
+  const cutter = cutterShot();
   if (airlock) renderer.render(airlock, drawCamera);
+  else if (cutter) cutter.draw(renderer, scene);
   else renderWithFarPass(renderer, scene, drawCamera);
   // 📷 #319: a shot reads the frame just drawn, before the browser shows it
   // (the drawing buffer isn't kept).

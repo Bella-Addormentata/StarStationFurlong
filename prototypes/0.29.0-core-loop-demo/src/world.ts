@@ -290,6 +290,8 @@ import {
 import { closeGearCard, toggleGearCard } from "./settingsGear";
 import { cashierGearCard, createCashierUI } from "./cashierSession";
 import type { CashierScreenHandle } from "./cashierScreen";
+import { createOreCutterUI } from "./cutterSession";
+import { machineScreenOf } from "./machineScreen";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
 import { roomEdit, canEditRoom } from "./editMode";
@@ -7922,6 +7924,15 @@ export class World {
         itemId: deviceId,
         isHouse: () => canEditRoom().ok,
         screen: this.cashierScreen(deviceId),
+      }));
+      return;
+    }
+
+    if (device.kind === "oreCutter") {
+      // 🔦 At the Silent Ring the picture becomes its drone's.
+      deviceFocus.beginFocus(this.player, device, createOreCutterUI({
+        itemId: deviceId,
+        screen: machineScreenOf(this.furnitureGroups.get(deviceId)),
       }));
       return;
     }

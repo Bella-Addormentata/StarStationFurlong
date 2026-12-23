@@ -26,23 +26,30 @@ function dig(seconds: number, aim: (cut: Cut, t: number) => { along: number; bes
   return { units: cut.gone, clean };
 }
 
-/** Just past the last crystal cut through, where a good hand keeps the beam. */
+/** On the first crystal not cut yet, where a good hand keeps the beam. */
 const follow = (cut: Cut) => {
   const first = cut.heat.findIndex((h) => h < 1);
-  return { along: ((first < 0 ? HEATED : first) + 0.9) * GAP };
+  return { along: ((first < 0 ? HEATED : first) + 0.5) * GAP };
 };
+/** At an even pace along each unit in turn, as many seconds to each. */
+const sweep = (seconds: number) => (_cut: Cut, t: number) => ({ along: ((t % seconds) / seconds) * STRETCH_M });
 
 describe('the beam', () => {
   it('cuts a unit loose in about fifteen seconds in a good hand, and never faster than the top rate', () => {
     const minute = dig(60, follow);
     expect(minute.units).toBeLessThanOrEqual(TOP_RATE);
-    expect(dig(600, follow).units).toBeGreaterThan(10 * TOP_RATE * 0.75);
+    expect(dig(600, follow).units).toBeGreaterThanOrEqual(10 * TOP_RATE - 1);
     for (const along of [0.2, 0.5, 0.7, 1.1]) expect(dig(600, () => ({ along })).units).toBeLessThanOrEqual(10 * TOP_RATE);
+  });
+
+  it('is nearly as good in a hand that just sweeps along the crystals', () => {
+    for (const seconds of [6, 10, 15]) expect(dig(600, sweep(seconds)).units).toBeGreaterThan(10 * TOP_RATE * 0.65);
   });
 
   it('is slower held still, or beside the seam, and does nothing well off it', () => {
     const best = dig(300, follow).units;
     expect(dig(300, () => ({ along: STRETCH_M / 2 })).units).toBeLessThan(best * 0.75);
+    expect(dig(300, () => ({ along: 0.2 })).units).toBeLessThan(best * 0.5);
     expect(dig(300, (cut) => ({ ...follow(cut), beside: 0.5 })).units).toBeLessThan(best * 0.75);
     expect(dig(300, (cut) => ({ ...follow(cut), beside: 0.8 })).units).toBe(0);
   });

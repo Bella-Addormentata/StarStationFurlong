@@ -122,6 +122,7 @@ import type { BoardKind, BoardScreen } from "./boardDoc";
 import { BOARD_FACE_H, BOARD_FACE_SCALE, BOARD_FACE_W, boardFaceKey, paintBoardFace } from "./boardFace";
 import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from "./chalkboardBuild";
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
+import { buildOreCutter } from "./oreCutterBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -204,6 +205,7 @@ export type FurnitureKind =
   | "engine-block"
   | "helm-console"
   | "cashier-atm"
+  | "ore-cutter"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -5336,6 +5338,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     // nothing: the bells stay outermost (clear exhaust, always).
     mount: "exterior-wall",
     attach: { accepts: ["wall", "tankFace"] },
+  },
+  // 🔦 The ore cutter: a ship's console for digging at the Silent Ring
+  // (cutterSession.ts). Useful aboard a ship; it says so anywhere else.
+  "ore-cutter": {
+    kind: "ore-cutter",
+    build: buildOreCutter,
+    footprint: { w: 1, d: 1 },
+    functions: ["oreCutter"],
+    device: {
+      kind: "oreCutter",
+      front: { x: 0, z: -1.0 },
+      faceAngle: 0,
+      eye: { x: 0, y: 1.5, z: -0.95 },
+      anchor: { x: 0, y: 1.28, z: 0.09 },
+    },
   },
   // 🖼️ #80 S6: the old freestanding brick-wall / window-wall SEGMENTS retired —
   // the octagon hull is the wall now, re-skinnable via the wallpaper editor

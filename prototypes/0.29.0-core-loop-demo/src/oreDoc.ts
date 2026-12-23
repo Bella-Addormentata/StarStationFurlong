@@ -27,7 +27,7 @@ import type { RingRock } from './ringRocks';
 const MAX_SCAN = 512;
 const MAX_ID = 128;
 /** A cutter is at its seam this long after its game last said so. */
-const ON_TTL_MS = 25_000;
+export const ON_TTL_MS = 25_000;
 /** While a player cuts, their game says so again at least this often. */
 export const ON_BEAT_MS = 10_000;
 
