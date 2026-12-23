@@ -26,7 +26,7 @@
  */
 
 import * as Y from 'yjs';
-import { ORES, asOreCount, eachOre, mostOre, noOre } from './ore';
+import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
 import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
@@ -122,8 +122,7 @@ function takenIn(map: Y.Map<unknown>): DigWorld['taken'] {
     const dock = /^took:\w{1,16}:(.*)$/s.exec(key)?.[1];
     const ore = dock === undefined ? null : asOreCount(value);
     if (!ore) continue;
-    const others = taken.get(dock!) ?? noOre();
-    taken.set(dock!, eachOre((k) => others[k] + ore[k]));
+    taken.set(dock!, moreOre(taken.get(dock!) ?? noOre(), ore));
   }
   return (dock) => taken.get(dock) ?? noOre();
 }

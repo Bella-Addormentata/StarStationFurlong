@@ -716,6 +716,19 @@ describe('a hopper', () => {
     expect(held('a')).toBe(3);
   });
 
+  it('has out of it what a later version took of an ore that this one does not know', () => {
+    const got = { iron: 0, silica: 0, copper: 8 };
+    const [key] = keys('book');
+    const book = map().get(key) as DigBook;
+    map().set(key, { ...book, robots: { a: { ...book.robots.a, got } } });
+    map().set('took:later:a', { copper: 3 });
+    map().set('took:another:a', { copper: 4 });
+    expect(inside('a')).toMatchObject({ copper: 1 });
+    dock(ship, 'b');
+    tendRobotDig(HERE);
+    expect((map().get(`book:${ship.clientID}`) as DigBook).robots.a).toMatchObject({ got: { copper: 8 }, out: { copper: 7 } });
+  });
+
   it('is not another ship\'s, though its dock goes by the same name', async () => {
     at(NOON + 60 * MIN);
     expect(await take('a', 'iron')).toBe(HOPPER_LIMIT);

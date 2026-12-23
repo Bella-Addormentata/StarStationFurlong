@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { asOreCount, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { RING_DAY_MS, seamsOfDay } from './ringRocks';
-import { HOPPER_LIMIT, MAX_DIGGERS, UNIT_MS, asDigBook, bookAt, bookIsOld, digOn, emptied, inHopper, mergeBooks } from './robotDig';
+import { HOPPER_LIMIT, MAX_DIGGERS, UNIT_MS, asDigBook, bookAt, bookIsOld, digOn, doingOf, emptied, inHopper, mergeBooks } from './robotDig';
 import type { DigBook, DigCrew, DigWorld, ShipStay } from './robotDig';
 
 const DAY = 20_810;
@@ -354,8 +354,14 @@ describe('what others wrote', () => {
   it('keeps an ore it does not know in the hopper, for the game that does', () => {
     const later = asOreCount({ iron: 3, copper: 9, silica: -2, 'no way': 4 })!;
     expect(later).toEqual({ iron: 3, silica: 0, copper: 9 });
-    const with9: DigBook = { ...book, robots: { a: { ...book.robots.a, got: later } } };
-    expect(digOn(with9, NOW + 7 * MIN, alone).book.robots.a.got).toMatchObject({ copper: 9 });
+    const withIt = (copper: number, out = {}): DigBook => ({ ...book, robots: { a: { ...book.robots.a, got: { ...later, copper } as OreCount, out: { ...noOre(), ...out } } } });
+    expect(digOn(withIt(9), NOW + 7 * MIN, alone).book.robots.a.got).toMatchObject({ iron: 5, copper: 9 });
+    // It takes up room like any other, till it is out.
+    expect(doingOf(withIt(47), 'a', NOW + 5 * MIN)).toBe('full');
+    expect(got(digOn(withIt(47), NOW + 30 * MIN, alone).book, 'a')).toBe(HOPPER_LIMIT);
+    expect(doingOf(withIt(47, { copper: 40 }), 'a', NOW + 5 * MIN)).toBe('digging');
+    // The game that has more of it knows better.
+    expect(mergeBooks([withIt(9), withIt(5)], alone)!.robots.a.got).toMatchObject({ copper: 9 });
   });
 });
 

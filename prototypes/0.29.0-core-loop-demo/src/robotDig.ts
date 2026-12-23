@@ -21,7 +21,7 @@
  * Pure: no DOM, no docs. Pinned by robotDig.test.ts.
  */
 
-import { ORES, asOreCount, eachOre, mostOre, noOre, oreTotal } from './ore';
+import { ORES, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { RING_DAY_MS, ringDay, seamsOfDay } from './ringRocks';
 import type { RingStay } from './silentRing';
@@ -91,7 +91,7 @@ export interface DigRun {
 /** What is in a hopper. Two players who empty it at the same moment both have
  *  the ore, and it is made up for by what comes in next. */
 export function inHopper({ got, out }: Pick<Digger, 'got' | 'out'>): OreCount {
-  return eachOre((k) => Math.max(0, got[k] - out[k]));
+  return lessOre(got, out);
 }
 
 /** The robot of a dock, if the book has it. What a dock is called comes from the
