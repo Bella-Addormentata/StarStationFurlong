@@ -63,7 +63,7 @@ export function buildMinerGear(): MinerGear {
 
   const dome = new THREE.SphereGeometry(0.2, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.95, 1.06);
   const brim = new THREE.CylinderGeometry(0.235, 0.245, 0.022, 20).translate(0, 0.005, 0.025);
-  const ridge = new THREE.BoxGeometry(0.05, 0.03, 0.34).translate(0, 0.19, 0);
+  const ridge = new THREE.TorusGeometry(0.2, 0.024, 6, 14, Math.PI).rotateY(Math.PI / 2).scale(1, 0.95, 1.06);
   const lamp = new THREE.CylinderGeometry(0.036, 0.042, 0.05, 12).rotateX(Math.PI / 2).translate(0, 0.1, 0.205);
   const hat = [new THREE.Mesh(mergeGeometries([dome, brim, ridge]), yellow), new THREE.Mesh(lamp, shine(0xfff2c4))];
   for (const mesh of hat) mesh.position.set(0, 1.99, -0.01);

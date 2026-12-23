@@ -2723,9 +2723,8 @@ class RoomEditController {
       return;
     }
     // ⛏️ Nor can a dock whose robot has ore in its hopper: that would go with it.
-    const ore = oreTotal(diggerAt(itemId)?.ore ?? noOre());
-    if (ore > 0) {
-      showHint(`CAN'T REMOVE — this robot has ${ore} ore in its hopper. Take it out at the dock's console first.`, 3200);
+    if (oreTotal(diggerAt(itemId)?.ore ?? noOre()) > 0) {
+      showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);
       return;
     }
     let routeRuns = false;

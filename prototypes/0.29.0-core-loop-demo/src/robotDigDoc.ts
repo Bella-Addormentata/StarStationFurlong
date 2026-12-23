@@ -26,7 +26,7 @@ import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
 import { RING_DAY_MS, nextRocksAt, ringDay, seamsOfDay } from './ringRocks';
-import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper } from './robotDig';
+import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, robotOf } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotDockPlaced, robotsWorkingOn } from './robotDoc';
 
@@ -147,7 +147,7 @@ export interface DiggerView {
 /** The robot of a charging dock, or null for one that never dug. */
 export function diggerAt(dock: string, now = Date.now()): DiggerView | null {
   const { run, world } = look(now);
-  const robot = run?.book.robots[dock];
+  const robot = run && robotOf(run.book, dock);
   if (!robot) return null;
   const taken = world.taken(robot.hopper);
   return { robot, doing: doingOf(run.book, dock, taken, now), ore: inHopper(robot, taken) };

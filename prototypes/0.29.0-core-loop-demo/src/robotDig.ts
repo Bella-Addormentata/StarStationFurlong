@@ -85,6 +85,12 @@ export function inHopper(robot: Pick<Digger, 'got'>, taken: OreCount): OreCount 
   return eachOre((k) => Math.max(0, robot.got[k] - taken[k]));
 }
 
+/** The robot of a dock, if the book has it. What a dock is called comes from the
+ *  room's record, so it may be `constructor`, which every object answers to. */
+export function robotOf(book: DigBook, dock: string): Digger | undefined {
+  return Object.prototype.hasOwnProperty.call(book.robots, dock) ? book.robots[dock] : undefined;
+}
+
 /** What a robot is at: its ship is 'away' from the rocks or 'coming' there, its
  *  hopper is 'full', the rocks are 'bare' of its ore until the next ones come,
  *  or it does not dig at all ('idle'). */
@@ -92,7 +98,7 @@ export type Doing = 'digging' | 'full' | 'bare' | 'coming' | 'away' | 'idle';
 
 /** What the robot of a dock is at, by a book that says how things are now. */
 export function doingOf(book: DigBook, dock: string, taken: OreCount, now: number): Doing {
-  const robot = book.robots[dock];
+  const robot = robotOf(book, dock);
   if (!robot?.works) return 'idle';
   if (oreTotal(inHopper(robot, taken)) >= HOPPER_LIMIT) return 'full';
   if (!book.here) return 'away';
@@ -219,7 +225,7 @@ export function bookAt(
   // and one that landed with nobody aboard has dug since then.
   const at = Math.max(was?.at ?? 0, here && !was?.here ? stay?.from ?? now : now);
   const robots: Array<[string, Digger]> = [...crew].map(([dock, ore]) => {
-    const { hopper, got, part, ore: before, at: seam } = was?.robots[dock] ?? { hopper: hopperName(), got: noOre(), part: 0 };
+    const { hopper, got, part, ore: before, at: seam } = (was && robotOf(was, dock)) ?? { hopper: hopperName(), got: noOre(), part: 0 };
     const stays = here && ore === before && seam !== undefined;
     return [dock, { hopper, got, part, works: true, ...(ore && { ore }), ...(stays && { at: seam }) }];
   });

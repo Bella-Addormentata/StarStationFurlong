@@ -110,6 +110,17 @@ describe('the robots of a ship', () => {
     expect(Object.keys(digNow()!.book.robots)).toHaveLength(MAX_DIGGERS);
   });
 
+  it('dig whatever their dock is called', () => {
+    for (const id of ['constructor', 'toString']) {
+      expect(diggerAt(id)).toBeNull();
+      dock(ship, id);
+    }
+    tendRobotDig(HERE);
+    expect([diggerAt('constructor')?.doing, diggerAt('valueOf')]).toEqual(['digging', null]);
+    at(NOON + 5 * MIN);
+    expect([held('constructor'), held('toString')]).toEqual([5, 5]);
+  });
+
   it('dig the ore they are told to, from when they are told', () => {
     dock(ship, 'a', { ore: 'iron' });
     tendRobotDig(HERE);
