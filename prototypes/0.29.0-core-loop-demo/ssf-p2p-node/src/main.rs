@@ -6196,12 +6196,14 @@ mod page_frame_tests {
         rooms
     }
 
-    /// Everybody in `rooms` tells those it is linked with whom it is linked
-    /// with.
-    fn all_say_so(rooms: &mut [(PublicKey, Room)]) {
+    /// Everybody in `rooms` but the `older` ones tells those it is linked with
+    /// whom it is linked with.
+    fn all_say_so(rooms: &mut [(PublicKey, Room)], older: impl Fn(usize) -> bool) {
         let said: Vec<(PublicKey, PublicKey, Links)> = rooms
             .iter_mut()
-            .flat_map(|(id, room)| {
+            .enumerate()
+            .filter(|(n, _)| !older(*n))
+            .flat_map(|(_, (id, room))| {
                 let (id, with) = (*id, links_of(room));
                 room.remote_peers.iter_mut().map(move |(to, member)| (id, *to, member.tell(with.clone(), None))).collect::<Vec<_>>()
             })
@@ -6256,7 +6258,7 @@ mod page_frame_tests {
                 let mut rooms = a_room_of(count, &conn, |_, _| true, trust);
                 for they_say_so in [false, true] {
                     if they_say_so {
-                        all_say_so(&mut rooms);
+                        all_say_so(&mut rooms, |_| false);
                     }
                     let many = rooms.iter().map(|(_, room)| neighbors(room).len());
                     assert!(many.clone().all(|n| n == D_HIGH.min(count - 1)), "{count} computers: {:?}", many.collect::<Vec<_>>());
@@ -6285,11 +6287,31 @@ mod page_frame_tests {
             for trust in [&(|_, _| TIER_UNVETTED) as &dyn Fn(usize, usize) -> u8, &|a, b| (a.abs_diff(b) % 3) as u8] {
                 let mut rooms = a_room_of(count, &conn, can, trust);
                 assert_ne!(left_out(&rooms), [], "of {count} computers that do not say with whom they are linked");
-                all_say_so(&mut rooms);
+                all_say_so(&mut rooms, |_| false);
                 assert_eq!(left_out(&rooms), [], "of {count} computers");
                 let many: Vec<usize> = rooms.iter().map(|(_, room)| neighbors(room).len()).collect();
                 assert!(many.iter().all(|n| *n <= most), "{count} computers: {many:?}");
             }
+        }
+    }
+
+    /// 🤝 An older version hands on to the first eight that came, whoever else
+    /// needs it. What one with this version says gets to all others that have
+    /// it, even where the older ones hand on nothing.
+    #[tokio::test]
+    async fn what_one_says_gets_past_older_versions() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let older: [fn(usize) -> bool; 3] = [|n| n % 2 == 1, |n| n < 10, |n| n % 9 > 0];
+        for (count, older) in [12, 20, 40].into_iter().flat_map(|count| older.map(|older| (count, older))) {
+            let mut rooms = a_room_of(count, &conn, |_, _| true, |_, _| TIER_UNVETTED);
+            all_say_so(&mut rooms, older);
+            for (_, (_, room)) in rooms.iter_mut().enumerate().filter(|(n, _)| older(*n)) {
+                room.remote_peers.values_mut().for_each(|member| member.in_mesh = false);
+            }
+            let mut out = left_out(&rooms);
+            out.retain(|(speaker, listener)| !older(*speaker) && !older(*listener));
+            assert_eq!(out, [], "of {count} computers");
         }
     }
 
@@ -6308,6 +6330,7 @@ mod page_frame_tests {
         let mut room = an_empty_room();
         for peer in &peers {
             link_peer(&me, &mut room, *peer, silent(&conn, TIER_ROOM));
+            hear_links(&me, &mut room, *peer, Links { n: 1, with: all.clone(), heard: true, copy: None });
         }
         let hears = |room: &mut Room, n, with: &[u64], heard| {
             hear_links(&me, room, late_one, Links { n, with: with.to_vec(), heard, copy: None });
@@ -7193,7 +7216,10 @@ fn choose_neighbors(me: &PublicKey, room: &mut Room) {
     let mut chosen: Vec<PublicKey> = room.remote_peers.keys().copied().collect();
     if chosen.len() > D_HIGH {
         let mut first: std::collections::HashSet<PublicKey> = on_the_circle(me, room).into();
-        let linked: std::collections::HashSet<u64> = chosen.iter().map(place).collect();
+        // An older version, which does not say with whom it is linked, does not
+        // choose like this either: it is nobody's better way.
+        let linked: std::collections::HashSet<u64> =
+            room.remote_peers.iter().filter(|(_, member)| member.says.is_some()).map(|(peer, _)| place(peer)).collect();
         first.extend(room.remote_peers.iter().filter(|(peer, member)| needs(peer, member, me, &linked)).map(|(peer, _)| *peer));
         chosen.sort_by_key(|peer| {
             let member = &room.remote_peers[peer];
@@ -7231,9 +7257,9 @@ fn place(node: &PublicKey) -> u64 {
 }
 
 /// Has `peer` no better way to hear what is said in the room than from this
-/// computer, `me`, which is `linked` with these? It has one where a computer
-/// that both are linked with stands nearer to each of them on the circle than
-/// they stand to each other.
+/// computer, `me`? It has one where a computer that both are `linked` with,
+/// and that goes by this rule too, stands nearer to each of them on the circle
+/// than they stand to each other.
 ///
 /// Not everybody can be linked with everybody: many a router lets nobody in,
 /// and those behind one have only the computers they can reach. Whatever links
