@@ -111,7 +111,7 @@ describe('the rocks around a ship', () => {
     const { day, models } = ringField()!;
     const seam = models[1].rock.seams[2];
     const shown = vi.spyOn(models[1], 'setGone');
-    doc.getMap('oreDig').set(`d${day}:ben`, { v: 1, at: now, n: { [seam.id]: 2 } });
+    doc.getMap('oreDig').set(`d${day}:ben:1`, { v: 1, at: now, n: { [seam.id]: 2 } });
     // The cutter reads it before the next frame.
     expect(ringField()!.dug().get(seam.id)).toBe(2);
     frames(THERE, 1);
@@ -121,7 +121,7 @@ describe('the rocks around a ship', () => {
   it('have a drone at the seam another player cuts, for as long as they do, and none for this player', () => {
     frames(THERE);
     const { day, models } = ringField()!;
-    const cut = (player: string, on?: string) => doc.getMap('oreDig').set(`d${day}:${player}`, { v: 1, at: now, ...(on ? { on } : {}), n: {} });
+    const cut = (player: string, on?: string) => doc.getMap('oreDig').set(`d${day}:${player}:1`, { v: 1, at: now, ...(on ? { on } : {}), n: {} });
     cut('me', '0:0');
     cut('ben', '3:1');
     frames(THERE, 1);

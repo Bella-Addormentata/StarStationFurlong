@@ -4,6 +4,10 @@
  * (moduleBuildDoc.ts), for its robots to build with. Made for somebody else's
  * room, they are a gift: nothing is paid for them, and nothing comes back.
  *
+ * The pack keeps the count of what was made for which room, and the room's
+ * record follows it. So nothing made is ever lost, however a press ends: with
+ * two tabs at it at once, on an older copy of the room, or cut short.
+ *
  * It is worked on the machine's own screen, like the cashier: click it, or the
  * arrow keys and Enter; a click off the screen or Esc steps back.
  */
@@ -16,9 +20,9 @@ import { INK } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
 import { materialList } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
-import { addMaterials, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
+import { addMaterials, buildRoomId, noteMade, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { oreList } from './ore';
-import { readPack, subscribePack, takeOre } from './orePack';
+import { madeFor, readPack, spendOre, subscribePack, withPack } from './orePack';
 import { RECIPES, batch, canMake } from './workshop';
 import type { WorkshopHandle } from './workshopBuild';
 import { paintWorkshop, paintWorkshopIdle, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
@@ -39,15 +43,27 @@ const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left
 export async function pressWorkshop(act: WorkshopAct): Promise<{ made: MaterialKind | null; line: string } | null> {
   const [kind, much] = act.split(':');
   const recipe = RECIPES.find((r) => r.makes === kind);
-  const most = recipe ? canMake(recipe, readPack()) : 0;
-  if (!recipe || most < 1) return null;
-  // The player's stock is counted up from what the room has of theirs. On an
-  // older copy of the room that would write over what they made since.
+  if (!recipe || canMake(recipe, readPack()) < 1) return null;
   if (!roomStateHere()) return { made: null, line: 'THIS ROOM IS STILL COMING IN' };
-  const { takes, makes } = batch(recipe, much === 'all' ? most : 1);
-  if (!(await takeOre(takes))) return { made: null, line: 'YOUR PACK DID NOT OPEN. TRY AGAIN' };
-  addMaterials(makes);
-  return { made: recipe.makes, line: `+${materialList(makes)}`.toUpperCase() };
+  const roomId = buildRoomId();
+  return withPack(() => {
+    // Another tab may have spent the ore first, or the player have left.
+    const most = canMake(recipe, readPack());
+    if (most < 1 || buildRoomId() !== roomId) return null;
+    const { takes, makes } = batch(recipe, much === 'all' ? most : 1);
+    if (!spendOre(takes, makes, roomId)) return { made: null, line: 'YOUR PACK CANNOT BE SAVED HERE' };
+    if (roomId) settleMade();
+    else addMaterials(makes);
+    return { made: recipe.makes, line: `+${materialList(makes)}`.toUpperCase() };
+  });
+}
+
+/** What was made for this room of the ore in the player's pack is in the
+ *  room's stock: right after a press, and looked at once a second (main.ts
+ *  tendBuilds). Never on a copy of the room from before. */
+export function settleMade(): void {
+  const made = madeFor(buildRoomId());
+  if (made && roomStateHere()) noteMade(made.pack, made.all);
 }
 
 export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {

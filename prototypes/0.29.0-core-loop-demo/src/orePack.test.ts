@@ -1,11 +1,15 @@
-// orePack.ts tests: the limit, all or nothing, and whatever a browser stored.
+// orePack.ts tests: its limit, taking all or nothing, what was made of its ore,
+// and what storage may hold.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PACK_LIMIT, packRoom, readPack, stowOre, subscribePack, takeOre } from './orePack';
+import { noMaterials } from './moduleBuild';
+import type { Materials } from './moduleBuild';
+import { PACK_LIMIT, madeFor, packRoom, readPack, spendOre, stowOre, subscribePack, withPack } from './orePack';
 
-const KEY = 'ssf-ore-pack';
 const store = new Map<string, string>();
 let full = false;
+const KEY = 'ssf-ore-pack';
+const beams = (beam: number): Materials => ({ ...noMaterials(), beam });
 
 beforeEach(() => {
   store.clear();
@@ -21,68 +25,110 @@ beforeEach(() => {
 });
 
 describe('the ore pack', () => {
-  it('starts empty and takes units up to its limit, any mix', async () => {
+  it('starts empty and takes units up to its limit, any mix', () => {
     expect(readPack()).toEqual({ iron: 0, silica: 0 });
-    for (let i = 0; i < PACK_LIMIT; i++) expect(await stowOre(i % 3 === 0 ? 'silica' : 'iron')).toBe(true);
+    for (let i = 0; i < PACK_LIMIT; i++) expect(stowOre(i % 3 === 0 ? 'silica' : 'iron')).toBe(true);
     expect(packRoom()).toBe(0);
-    expect(await stowOre('iron')).toBe(false);
+    expect(stowOre('iron')).toBe(false);
     expect(readPack()).toEqual({ iron: 33, silica: 17 });
   });
 
-  it('gives out all that is asked for or nothing', async () => {
+  it('gives out all that is asked for or nothing', () => {
     store.set(KEY, JSON.stringify({ iron: 5, silica: 2 }));
-    expect(await takeOre({ iron: 4, silica: 3 })).toBe(false);
+    expect(spendOre({ iron: 4, silica: 3 }, beams(2), 'home')).toBe(false);
     expect(readPack()).toEqual({ iron: 5, silica: 2 });
-    expect(await takeOre({ iron: 4, silica: 2 })).toBe(true);
+    expect(madeFor('home')).toBeNull();
+    expect(spendOre({ iron: 4, silica: 2 }, beams(2), 'home')).toBe(true);
     expect(readPack()).toEqual({ iron: 1, silica: 0 });
   });
 
-  it('waits for its turn among the tabs, and goes by what the pack holds then', async () => {
+  it('keeps count of what was made of its ore, by room, under one name', () => {
+    store.set(KEY, JSON.stringify({ iron: 20, silica: 0 }));
+    spendOre({ iron: 4, silica: 0 }, beams(2), 'home');
+    spendOre({ iron: 2, silica: 0 }, beams(1), 'annex');
+    stowOre('silica');
+    spendOre({ iron: 6, silica: 0 }, beams(3), 'home');
+    spendOre({ iron: 2, silica: 0 }, beams(1), ''); // for no room that lasts
+    const home = madeFor('home')!;
+    expect(home).toEqual({ pack: expect.stringMatching(/^\w{1,16}$/), all: beams(5) });
+    expect(madeFor('annex')).toEqual({ pack: home.pack, all: beams(1) });
+    expect(madeFor('')).toBeNull();
+    expect(madeFor('elsewhere')).toBeNull();
+    expect(madeFor('__proto__')).toBeNull();
+    expect(readPack()).toEqual({ iron: 6, silica: 1 });
+  });
+
+  it('reads whatever is stored as whole units that fit', () => {
+    const read = (stored: string) => {
+      store.set(KEY, stored);
+      return readPack();
+    };
+    expect(read('{"iron":7.9,"silica":-3}')).toEqual({ iron: 7, silica: 0 });
+    expect(read('{"iron":1e9,"silica":4}')).toEqual({ iron: PACK_LIMIT, silica: 0 });
+    expect(read('{"iron":"lots"}')).toEqual({ iron: 0, silica: 0 });
+    expect(read('not json')).toEqual({ iron: 0, silica: 0 });
+    expect(read('null')).toEqual({ iron: 0, silica: 0 });
+  });
+
+  it('counts nothing as made that is no count, or that has no name to it', () => {
+    const made = { home: beams(3), annex: { beam: -1 }, barn: 'lots' };
+    store.set(KEY, JSON.stringify({ iron: 1, silica: 0, id: 'a1', made }));
+    expect(madeFor('home')).toEqual({ pack: 'a1', all: beams(3) });
+    expect([madeFor('annex'), madeFor('barn')]).toEqual([null, null]);
+    for (const id of [undefined, 7, '', 'a:b']) {
+      store.set(KEY, JSON.stringify({ iron: 1, silica: 0, id, made }));
+      expect(madeFor('home')).toBeNull();
+      expect(readPack()).toEqual({ iron: 1, silica: 0 });
+    }
+  });
+
+  it('says so when a change cannot be kept', () => {
+    store.set(KEY, JSON.stringify({ iron: 4, silica: 0 }));
+    full = true;
+    expect(stowOre('iron')).toBe(false);
+    expect(spendOre({ iron: 4, silica: 0 }, beams(2), 'home')).toBe(false);
+  });
+
+  it('tells its listeners of a change, and no longer once they are gone', () => {
+    const heard = vi.fn();
+    const stop = subscribePack(heard);
+    stowOre('silica');
+    expect(heard).toHaveBeenCalledTimes(1);
+    spendOre({ iron: 1, silica: 0 }, beams(1), 'home'); // refused: nothing changed
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+    stowOre('silica');
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('several tabs at the pack', () => {
+  it('take turns, and each finds what the one before it left', async () => {
     store.set(KEY, JSON.stringify({ iron: 4, silica: 0 }));
     // One lock for all the tabs: each request runs once those before it are done.
     let last: Promise<unknown> = Promise.resolve();
     const request = vi.fn((_name: string, run: () => unknown) => (last = last.then(run)));
     vi.stubGlobal('navigator', { locks: { request } });
     // Another tab had asked first, and spends most of it.
-    request(KEY, () => store.set(KEY, JSON.stringify({ iron: 1, silica: 0 })));
-    const [took, stowed] = [takeOre({ iron: 4, silica: 0 }), stowOre('silica')];
+    void request(KEY, () => store.set(KEY, JSON.stringify({ iron: 1, silica: 0 })));
+    const spent = withPack(() => spendOre({ iron: 4, silica: 0 }, beams(2), 'home'));
+    const stowed = withPack(() => stowOre('silica'));
     expect(readPack()).toEqual({ iron: 4, silica: 0 }); // not its turn yet
-    expect(await took).toBe(false);
-    expect(await stowed).toBe(true);
+    expect([await spent, await stowed]).toEqual([false, true]);
     expect(readPack()).toEqual({ iron: 1, silica: 1 });
     expect(new Set(request.mock.calls.map(([name]) => name))).toEqual(new Set([KEY]));
   });
 
-  it('still works on a page that may not ask for the lock', async () => {
+  it('is no matter where a page may not ask for the lock', async () => {
     vi.stubGlobal('navigator', { locks: { request: () => Promise.reject(new Error('SecurityError')) } });
-    expect(await stowOre('iron')).toBe(true);
+    expect(await withPack(() => stowOre('iron'))).toBe(true);
     expect(readPack()).toEqual({ iron: 1, silica: 0 });
   });
 
-  it('reads what is stored as whole units within the limit', () => {
-    for (const [stored, iron, silica] of [
-      ['{"iron":1e9,"silica":1e9}', PACK_LIMIT, 0], ['{"iron":-4,"silica":3.9}', 0, 3], ['{"iron":"7","silica":null}', 0, 0],
-      ['[1,2]', 0, 0], ['null', 0, 0], ['not json', 0, 0], ['{"iron":30,"silica":30}', 30, 20],
-    ] as const) {
-      store.set(KEY, stored);
-      expect(readPack()).toEqual({ iron, silica });
-    }
-  });
-
-  it('says so when a unit cannot be kept', async () => {
-    full = true;
-    expect(await stowOre('iron')).toBe(false);
-  });
-
-  it('tells its listeners of a change, and no longer once they are gone', async () => {
-    const heard = vi.fn();
-    const stop = subscribePack(heard);
-    await stowOre('silica');
-    expect(heard).toHaveBeenCalledTimes(1);
-    await takeOre({ iron: 1, silica: 0 }); // refused: nothing changed
-    expect(heard).toHaveBeenCalledTimes(1);
-    stop();
-    await stowOre('silica');
-    expect(heard).toHaveBeenCalledTimes(1);
+  it('never does a thing twice because it went wrong', async () => {
+    vi.stubGlobal('navigator', { locks: { request: async (_name: string, run: () => unknown) => run() } });
+    const what = vi.fn(() => { throw new Error('no'); });
+    await expect(withPack(what)).rejects.toThrow('no');
+    expect(what).toHaveBeenCalledTimes(1);
   });
 });

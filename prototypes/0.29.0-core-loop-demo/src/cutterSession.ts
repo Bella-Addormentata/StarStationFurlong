@@ -25,12 +25,13 @@ import type { DeviceUI } from './devices';
 import { INK, SCREEN_H, SCREEN_W, paintFrame, paintPack } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
 import { ORES, oreInfo, oreList, oreTotal } from './ore';
-import { catchUp, coolBy, heatBy, isLoose, newCut, takeLoose } from './oreDig';
+import { catchUp, coolBy, heatBy, isLoose, newCut } from './oreDig';
 import type { Cut } from './oreDig';
-import { ON_BEAT_MS, cuttingAt, digUnit, othersCutting } from './oreDoc';
+import { ON_BEAT_MS, cuttingAt, othersCutting } from './oreDoc';
 import type { Dug } from './oreDoc';
+import { bringIn } from './oreHaul';
 import { paintCutterIdle } from './oreCutterBuild';
-import { PACK_LIMIT, packRoom, readPack, stowOre, subscribePack } from './orePack';
+import { PACK_LIMIT, packRoom, readPack, subscribePack } from './orePack';
 import { ringAhead, ringField } from './ringField';
 import { CRYSTALS, courseAt } from './ringRocks';
 import type { OreSeam } from './ringRocks';
@@ -141,7 +142,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
   /** The one that got the beam's heat this frame. */
   let heated: Cut | null = null;
   /** A unit is on its way into the pack. */
-  let taking = false;
+  let hauling = false;
   let toldOn: { id: string; at: number } | null = null;
   let offSince = 0;
 
@@ -298,27 +299,22 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     view!.strike(spot, s.ore, biting);
     sound?.beam(Math.max(...cut.heat.slice(0, CRYSTALS).filter((h) => h < 1), 0.05));
     tellOthers(s.id, now);
-    if (isLoose(cut) && !taking) void take(seam, s, cut);
+    if (isLoose(cut) && !hauling) void haul(seam, s, cut);
   };
 
-  const take = async (index: number, s: OreSeam, cut: Cut): Promise<void> => {
+  const haul = async (index: number, s: OreSeam, cut: Cut): Promise<void> => {
     const from = view!;
     const model = from.rock;
-    taking = true;
-    const kept = await stowOre(s.ore);
-    taking = false;
-    if (!kept) {
-      if (view !== from) return;
+    hauling = true;
+    const got = await bringIn(cut, s, from.field.day, () => view === from).finally(() => { hauling = false; });
+    if (got === 'left' || view !== from) return;
+    if (got === 'refused') {
       letGo();
       say(packRoom() < 1 ? packFull() : 'Your pack cannot be saved in this browser, so the ore stays on the rock.');
       return;
     }
-    const now = Date.now();
-    digUnit(from.field.day, s.id, now);
-    if (view !== from) return;
-    toldOn = { id: s.id, at: now };
-    const unit = cut.gone;
-    const clean = takeLoose(cut);
+    const { unit, clean } = got;
+    toldOn = { id: s.id, at: Date.now() };
     model.setHeat(index, unit, null);
     if (from.rock === model) from.burst(index, unit, clean);
     sound?.crack(clean);

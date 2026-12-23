@@ -62,8 +62,9 @@ export interface RingField {
   dug(): Dug;
 }
 
-let field: (RingField & { models: RockModel[]; settled: boolean; since: number; drones: Map<string, Drone> }) | null = null;
-let dug: Dug | null = null;
+/** The field, and what is only this file's business: when it began to close in,
+ *  the drones, and what is dug as last read. */
+let field: (RingField & { models: RockModel[]; settled: boolean; since: number; drones: Map<string, Drone>; read: Dug | null }) | null = null;
 let unsubscribe: (() => void) | null = null;
 let lastDrones = 0;
 let planets: THREE.Object3D[] = [];
@@ -79,12 +80,14 @@ function raise(scene: THREE.Scene, day: number, since: number): void {
   const group = new THREE.Group();
   group.name = 'ringField';
   scene.add(group);
-  field = { group, day, models: [], settled: false, since, drones: new Map(), dug: () => (dug ??= readDug(day, rocksOf(day))) };
+  field = {
+    group, day, models: [], settled: false, since, drones: new Map(), read: null,
+    dug() { return (this.read ??= readDug(day, rocksOf(day))); },
+  };
   unsubscribe ??= subscribeDig(() => {
-    dug = null;
+    if (field) field.read = null;
     lastDrones = 0;
   });
-  dug = null;
   lastDrones = 0;
 }
 
