@@ -3033,6 +3033,12 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
   const pressBetTime = (longer: boolean): void => {
     const next = game === 'roulette' ? nextBetTime(itemId, longer) : null;
     if (next === null) return;
+    // (As NEXT: off a doc that may not show the round whose bets are open,
+    // that round would not keep its time.)
+    if (!tablesAwake() || !casinoWhole(itemId) || !computedSettled(itemId)) {
+      say(RECONNECTING_NOTICE);
+      return;
+    }
     const s = rouletteState();
     const open = s?.phase === 'betting' && s.phaseDeadline != null ? { inc: tableIncOf(itemId, s), r: s.round } : null;
     setBetTime(itemId, next, open);

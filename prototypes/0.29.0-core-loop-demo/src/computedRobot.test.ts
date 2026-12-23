@@ -483,6 +483,26 @@ describe('each call once (built views, frame by frame)', () => {
   });
 });
 
+describe("a result call at a table the owner's robot runs", () => {
+  it('waits while the ball rolls, at most 8 seconds, each round and each table for itself', () => {
+    const t0 = 5_000_000;
+    const waits = (t: string, beat: string, at: number, moving = true): boolean => robot.ownerResultWaits(t, beat, moving, t0 + at);
+    expect(waits('a', '1:settle', 0, false)).toBe(false);
+    expect(waits('a', '2:settle', 0)).toBe(true);
+    expect(waits('a', '2:settle', robot.RESULT_HOLD_MAX_MS - 1)).toBe(true);
+    expect(waits('b', '2:settle', robot.RESULT_HOLD_MAX_MS - 1)).toBe(true);
+    expect(waits('a', '2:settle', robot.RESULT_HOLD_MAX_MS)).toBe(false);
+    expect(waits('b', '2:settle', robot.RESULT_HOLD_MAX_MS)).toBe(true);
+    // The next round's, whose ball lies sooner; and a clock gone back.
+    expect(waits('a', '3:settle', 20_000)).toBe(true);
+    expect(waits('a', '3:settle', 25_000, false)).toBe(false);
+    expect(waits('a', '3:settle', 29_000)).toBe(true);
+    expect(waits('a', '3:settle', 6_000)).toBe(true);
+    expect(waits('a', '3:settle', 13_999)).toBe(true);
+    expect(waits('a', '3:settle', 14_000)).toBe(false);
+  });
+});
+
 describe('when a robot comes (built views)', () => {
   const live = robot.newLiveMemory;
   const W = T + 18_000;

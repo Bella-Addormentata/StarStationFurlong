@@ -58,6 +58,21 @@ import type { RobotRoutine } from './robotDoc';
 
 /** The longest a result call waits for this page's wheel or dice to stop. */
 export const RESULT_HOLD_MAX_MS = 8_000;
+/** The result call each owner-run table waits with, and since when. */
+const ownerHolds = new Map<string, { beat: string; at: number }>();
+/** 🤖 Whether owner-run table `t`'s result call `beat` still waits this frame:
+ *  while the wheel or dice move here (`moving`), and as long as a players'
+ *  table's call at most. On a page too slow for its own ball the round would
+ *  be over before the ball lies, and its result never called. */
+export function ownerResultWaits(t: string, beat: string, moving: boolean, now = Date.now()): boolean {
+  if (!moving) {
+    ownerHolds.delete(t);
+    return false;
+  }
+  let hold = ownerHolds.get(t);
+  if (hold?.beat !== beat || now < hold.at) ownerHolds.set(t, (hold = { beat, at: now }));
+  return now - hold.at < RESULT_HOLD_MAX_MS;
+}
 /** Rounds whose result call a page remembers per table (the felt's own
  *  memory of what it spun or threw keeps as many). */
 export const CALLED_ROUNDS = 64;

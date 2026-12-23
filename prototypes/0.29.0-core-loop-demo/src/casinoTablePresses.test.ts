@@ -442,6 +442,35 @@ describe("presses while the table's own state is in the part of an update still 
     });
   }
 
+  it("the house's + on the bet time says RECONNECTING, and the round that is open keeps its time", () => {
+    const t = 'roulette-parked-time';
+    writeCrapsFairnessPref(t, 'rng');
+    openBetting(t, 1);
+    writeMyBets(t, BOB, 1, red);
+    writeTableState(t, { ...readTableState(t)!, phaseDeadline: T0 + 18_000 });
+    noteTablesRunning(Date.now());
+    const ui = createCasinoTableUI({ itemId: t, game: 'roulette', isHouse: () => true, stand: null, visual: null });
+    const host = new FakeEl();
+    ui.mount(host as unknown as HTMLElement);
+    const [capture, bar] = host.children;
+    capture.fire('keydown', { key: 's', preventDefault() {}, stopPropagation() {} });
+    const card = host.children.find((c) => c !== capture && c !== bar)!;
+    const more = (): string => {
+      card.fire('click', { target: { closest: () => ({ dataset: { act: 'bet-time-more' } }) }, preventDefault() {}, stopPropagation() {} });
+      return bar.querySelector('[data-live]').textContent;
+    };
+    const rest = tableStateParked(t);
+    expect(casinoWhole(t)).toBe(false);
+    expect(readTableState(t)).toBeNull();
+    expect(more()).toContain(RECONNECTING_NOTICE);
+    expect(betWindowMs(t)).toBe(18_000);
+    Y.applyUpdate(doc, rest);
+    expect(more()).toContain('BETS STAY OPEN 20 SECONDS · FROM THE NEXT ROUND ON');
+    expect(betWindowMs(t)).toBe(20_000);
+    expect(betWindowMs(t, { inc: tableIncOf(t, readTableState(t)!), r: 1 })).toBe(18_000);
+    ui.unmount();
+  });
+
   it("the house's NEXT on a settled table says RECONNECTING", async () => {
     const t = 'roulette-parked-next';
     writeCrapsFairnessPref(t, 'rng');
