@@ -872,6 +872,7 @@ function roomIsPublicSpaceNow(roomId: string): boolean {
  *  (#272 review round 3) — see `roomPosture`. */
 const roomPostureNow = roomPostureProbe(postureSources);
 networkProvider.setPublicRoomProbe(roomPostureNow);
+networkProvider.setListedProbe(() => listsMyComputer());
 subscribeDoorPolicy(() => {
   void networkProvider.refreshRoomCap();
   refreshWarmNeighbours(); // 🚪🔥 a door made public or private
@@ -10404,6 +10405,7 @@ function renderRoomHoldersSection(): void {
       // Storage that took the word is the word; where it is closed, this page keeps it.
       listComputerHere = listsThisComputer(holderSwitchStore()) === on ? null : on;
       refileHolderNode(); // files, or takes down, this computer's record now
+      void networkProvider.refreshRoomCap(); // 📋 and the node's entry in every room's list
       holderHintMemo = null;
       renderRoomHoldersSection();
     });
@@ -10419,9 +10421,12 @@ function renderRoomHoldersSection(): void {
   // By the node a record names, not by the key that filed it: one identity
   // can play on two computers, and the other one's record is not this one's.
   const mine = holders.some(holderIsThisComputer);
+  // The room's list on the DHT (ssf-p2p-node/src/room_list.rs) is open to
+  // whoever has the room's key, and the welcome room's ships in the game.
+  const whoSees = roomId && roomId === DEFAULT_STATION.welcomeRoomId ? "anyone who has the game" : "whoever has a pass to this room";
 
   const header = `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.6);">🤝 ROOM HOLDERS <span style="font-weight:400; color:rgba(212,168,75,0.4);">· who serves this room</span></div>
-    <div style="font-size:8.5px; color:rgba(212,168,75,0.4); margin-top:2px;">Every computer that has loaded this room keeps a copy and hands it to visitors, so the room still loads while the owner's computer is off. Nobody is picked. Passes name the owner's computer and the ${MAX_HOLDER_HINTS - 1} most recent others.</div>`;
+    <div style="font-size:8.5px; color:rgba(212,168,75,0.4); margin-top:2px;">Every computer that has loaded this room keeps a copy and hands it to visitors, so the room still loads while the owner's computer is off. Nobody is picked. Passes name the owner's computer and the ${MAX_HOLDER_HINTS - 1} most recent others, and ${whoSees} can see which of these computers are online now. The switch below keeps yours off.</div>`;
 
   const shown = holders.slice(0, MAX_HOLDER_HINTS);
   const rows = shown

@@ -14,7 +14,8 @@
 //!   store the announcer's address as they saw it (BEP 5), so a knocker can
 //!   only ever name its own.
 //! - **The holder** (`run_holder`) looks its own knock points up every
-//!   [`POLL_PERIOD`], for every room it is in and holds the key of. The DHT
+//!   [`POLL_PERIOD`], for the rooms it is in and holds the key of; where they
+//!   are many, most of them in turns ([`round_rooms`]). The DHT
 //!   hands back addresses and ports, never a node id. For each new one it runs
 //!   an **opening hold**: a dial under a made-up node id to that address every
 //!   [`OPENING_PERIOD`] for [`OPENING_WINDOW`] ([`opening_dial`]). Such a dial
@@ -88,13 +89,12 @@ use std::time::{Duration, Instant};
 
 use iroh::{Endpoint as IrohEndpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
 use n0_future::StreamExt;
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use n0_mainline::{Dht, Id, MutableItem, SigningKey};
 #[cfg(test)]
 use n0_mainline::DhtBuilder;
 
 use crate::dht_note::{read_versions, NoteRead};
+use crate::shared_note::{self, SharedNote};
 use crate::SharedHub;
 
 /// A knock point lives for one hour of the clock: the knocker announces at the
@@ -124,8 +124,14 @@ pub(crate) const POLL_PERIOD: Duration = Duration::from_secs(30);
 /// a slow point holds no other up, and the rounds keep their rhythm.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// At most this many rooms are looked up per round, SSF-WELCOME first.
+/// At most this many rooms are looked up per round. With more than that the
+/// rooms take turns ([`round_rooms`]).
 pub(crate) const MAX_ROOMS: usize = 4;
+/// Of those, at most this many are looked up every round: SSF-WELCOME and the
+/// room the player is in. Whoever knocks for one of the others keeps dialing
+/// for four and a half minutes, nine rounds, so with this many places left a
+/// round each of eighteen others is still seen in time.
+const ROOMS_EVERY_ROUND: usize = 2;
 
 /// One opening dial every this long, for this long: the chain hold's rhythm
 /// (`chia_watch::HOLD_PERIOD` / `HOLD_WINDOW`). A router keeps the opening a
@@ -219,13 +225,6 @@ const V6_NOTE_VERSION: u8 = 1;
 const V6_ENTRY_LEN: usize = 16 + 2 + 8;
 /// Bound into the seal, so a note opens as nothing else.
 const V6_NOTE_AAD: &[u8] = b"StarStationFurlong DHT knock IPv6 note v1";
-/// How long after writing the note a knocker reads it again, to see that a
-/// knocker who wrote at the same moment from an older read did not drop its
-/// entries; if one did, it writes them back at once.
-#[cfg(not(test))]
-const V6_NOTE_RECHECK: Duration = Duration::from_secs(10);
-#[cfg(test)]
-const V6_NOTE_RECHECK: Duration = Duration::from_millis(500);
 /// How long a knock waits on its note at most: a read, a write and the read
 /// that checks it, once more if another knocker's write crossed it.
 const V6_NOTE_WAIT: Duration = Duration::from_secs(90);
@@ -381,7 +380,7 @@ pub(crate) fn v6_note_key(room_key: &[u8; 32], holder: &PublicKey, bucket: u64) 
     *hasher.finalize().as_bytes()
 }
 
-/// `entries` sealed with `key`: a fresh 24-byte nonce, then XChaCha20-Poly1305.
+/// `entries` sealed with `key` ([`shared_note::seal`]).
 pub(crate) fn seal_v6_note(key: &[u8; 32], entries: &[V6Entry]) -> Vec<u8> {
     let entries = &entries[..entries.len().min(V6_NOTE_MAX)];
     let mut plain = Vec::with_capacity(2 + entries.len() * V6_ENTRY_LEN);
@@ -392,26 +391,13 @@ pub(crate) fn seal_v6_note(key: &[u8; 32], entries: &[V6Entry]) -> Vec<u8> {
         plain.extend_from_slice(&entry.addr.port().to_be_bytes());
         plain.extend_from_slice(&entry.until.to_be_bytes());
     }
-    let mut nonce = [0u8; 24];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
-    let sealed = XChaCha20Poly1305::new(key.into())
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: V6_NOTE_AAD })
-        .expect("sealing a short note cannot fail");
-    let mut out = Vec::with_capacity(24 + sealed.len());
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&sealed);
-    out
+    shared_note::seal(key, V6_NOTE_AAD, &plain)
 }
 
 /// The entries of a note sealed with `key`, or `None` for one this key does
 /// not open or whose layout is not this version's to the byte.
 pub(crate) fn open_v6_note(key: &[u8; 32], sealed: &[u8]) -> Option<Vec<V6Entry>> {
-    if sealed.len() < 24 {
-        return None;
-    }
-    let plain = XChaCha20Poly1305::new(key.into())
-        .decrypt(XNonce::from_slice(&sealed[..24]), Payload { msg: &sealed[24..], aad: V6_NOTE_AAD })
-        .ok()?;
+    let plain = shared_note::open(key, V6_NOTE_AAD, sealed)?;
     let (&version, rest) = plain.split_first()?;
     let (&count, rest) = rest.split_first()?;
     let count = count as usize;
@@ -792,27 +778,10 @@ impl KnockDht {
     }
 
     /// Leave `mine`, this computer's public IPv6 addresses, in the note for
-    /// `holder` in the room of `room_key` during the hour `bucket`: read the
-    /// note (waiting `read_within` at most), keep what other knockers left
-    /// that still stands, write it back newer, and read it again
-    /// [`V6_NOTE_RECHECK`] later. The number of entries the note holds on
-    /// success.
-    ///
-    /// A note is one item that every knocker at this holder writes whole, and
-    /// a DHT node keeps the last write it was handed. So:
-    /// - a read that did not get to its end and found nothing writes nothing:
-    ///   the note may be there unread, and writing over it would drop the
-    ///   other knockers' entries. The next knock tries again.
-    /// - what is written is merged from every version the read saw, so two
-    ///   versions that nodes hold side by side (two knockers who wrote at
-    ///   once) become one again; and the write names the newest version read
-    ///   (`cas`): where another knocker wrote in between, the DHT's nodes turn
-    ///   it down, and the knocker reads again and writes once more.
-    /// - the read after the write must find the note settled: one newest
-    ///   version, with all of ours in it ([`note_settled`]). Otherwise our
-    ///   write was crossed, counts for nothing, and the knocker writes again.
-    ///   Three crossed writes in a row are a failure, and the next knock
-    ///   tries again.
+    /// `holder` in the room of `room_key` during the hour `bucket`, beside
+    /// what other knockers left that still stands ([`shared_note::leave`],
+    /// each read waiting `read_within` at most). The number of entries the
+    /// note holds on success; after a failure the next knock tries again.
     async fn leave_v6_note(
         &self,
         room_key: &[u8; 32],
@@ -821,44 +790,39 @@ impl KnockDht {
         mine: &[SocketAddrV6],
         read_within: Duration,
     ) -> Result<usize, String> {
-        let signer = v6_note_signer(room_key, holder, bucket);
-        let key = v6_note_key(room_key, holder, bucket);
-        let public = signer.verifying_key().to_bytes();
-        // Our last write, until the read after it says it was crossed.
-        let mut written: Option<usize> = None;
-        for _ in 0..3 {
-            let read = self.read_note(&public, read_within).await.ok_or("the DHT client stopped")?;
-            let versions = opened_versions(&key, &read.items);
-            let now = crate::chia_resolve::unix_now();
-            if let Some(entries) = written {
-                if note_settled(&versions, mine, now) {
-                    return Ok(note_entries(&versions, now).len());
-                }
-                // A read that saw nothing in time says nothing either way.
-                if read.items.is_empty() && !read.complete {
-                    return Ok(entries);
-                }
-                written = None;
-            } else if read.items.is_empty() && !read.complete {
-                return Err(format!("the note could not be read within {} s; the next knock writes it", read_within.as_secs()));
-            }
-            let cas = read.items.iter().map(MutableItem::seq).max();
-            let entries = merge_v6_note(&note_entries(&versions, now), mine, now);
-            let item = MutableItem::new(&signer, &seal_v6_note(&key, &entries), note_seq(cas), None);
-            match self.dht.put_mutable(item, cas).await {
-                Ok(_) => {
-                    written = Some(entries.len());
-                    tokio::time::sleep(V6_NOTE_RECHECK).await;
-                }
-                Err(n0_mainline::errors::PutMutableError::Concurrency(_)) => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        match written {
-            // The last write was not read back yet: nothing says it was crossed.
-            Some(entries) => Ok(entries),
-            None => Err("other knocks crossed every write of the note; the next knock writes it".to_string()),
-        }
+        let note = V6Note { key: v6_note_key(room_key, holder, bucket), mine };
+        shared_note::leave(&self.dht, &v6_note_signer(room_key, holder, bucket), &note, read_within).await.map(|entries| entries.len())
+    }
+}
+
+/// The IPv6 note at one holder in one room and hour, as the knocker with the
+/// addresses `mine` leaves it.
+struct V6Note<'a> {
+    key: [u8; 32],
+    mine: &'a [SocketAddrV6],
+}
+
+impl SharedNote for V6Note<'_> {
+    type Entry = V6Entry;
+
+    fn open(&self, value: &[u8]) -> Option<Vec<V6Entry>> {
+        open_v6_note(&self.key, value)
+    }
+
+    fn seal(&self, entries: &[V6Entry]) -> Vec<u8> {
+        seal_v6_note(&self.key, entries)
+    }
+
+    fn standing(&self, versions: &[(i64, Vec<V6Entry>)], now: u64) -> Vec<V6Entry> {
+        note_entries(versions, now)
+    }
+
+    fn merged(&self, standing: Vec<V6Entry>, now: u64) -> Option<Vec<V6Entry>> {
+        Some(merge_v6_note(&standing, self.mine, now))
+    }
+
+    fn settled(&self, versions: &[(i64, Vec<V6Entry>)], now: u64) -> bool {
+        note_settled(versions, self.mine, now)
     }
 }
 
@@ -891,21 +855,8 @@ pub(crate) fn note_entries(versions: &[(i64, Vec<V6Entry>)], now: u64) -> Vec<V6
 /// whose time is up is no entry: the newest version may be an old one from an
 /// earlier knock this hour, read back because our write landed nowhere.
 pub(crate) fn note_settled(versions: &[(i64, Vec<V6Entry>)], mine: &[SocketAddrV6], now: u64) -> bool {
-    let Some(top) = versions.iter().map(|(seq, _)| *seq).max() else { return false };
-    let newest: Vec<&Vec<V6Entry>> = versions.iter().filter(|(seq, _)| *seq == top).map(|(_, entries)| entries).collect();
-    newest.windows(2).all(|pair| pair[0] == pair[1])
-        && mine.iter().all(|addr| newest[0].iter().any(|entry| entry.addr == *addr && v6_entry_stands(entry, now)))
-}
-
-/// The version number of a write after a read whose newest version was `cas`:
-/// above it, and above the clock in microseconds with a random part below the
-/// millisecond, so two knockers who write at once (both after the same read,
-/// or both after none) all but never pick one number. Where they do, the
-/// read after the write sees two versions under it ([`note_settled`]).
-pub(crate) fn note_seq(cas: Option<i64>) -> i64 {
-    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64);
-    let clock = millis.saturating_mul(1000).saturating_add(rand::Rng::gen_range(&mut rand::thread_rng(), 0..1000));
-    cas.map_or(0, |seq| seq.saturating_add(1)).max(clock)
+    shared_note::newest(versions)
+        .is_some_and(|newest| mine.iter().all(|addr| newest.iter().any(|entry| entry.addr == *addr && v6_entry_stands(entry, now))))
 }
 
 /// Every address `answers` hands over before `deadline`, and all of them when
@@ -1001,23 +952,45 @@ fn linked_addrs(hub: &SharedHub) -> HashSet<SocketAddr> {
     links.iter().flat_map(direct_paths_of).collect()
 }
 
-/// The rooms the holder looks its knock points up for: the rooms this node is
-/// in whose key it holds, SSF-WELCOME first, [`MAX_ROOMS`] at most.
-fn rooms_to_poll(hub: &SharedHub) -> Vec<(String, [u8; 32])> {
-    let live: Vec<String> = hub.rooms.lock().unwrap().keys().cloned().collect();
-    let caps = hub.chia_rooms.lock().unwrap();
-    let mut rooms: Vec<(String, [u8; 32])> =
-        live.into_iter().filter_map(|id| caps.get(&id).map(|cap| (id, cap.room_key))).collect();
-    drop(caps);
-    order_rooms(&mut rooms, crate::chia_rooms::is_bundled_room_key);
-    rooms
+/// A room of this node whose key it holds.
+pub(crate) struct KeyedRoom {
+    pub(crate) id: String,
+    pub(crate) key: [u8; 32],
+    /// When the player came into it last, by the page's clock (the number of
+    /// its last cap), where a page has it open; 0 where none has. The game
+    /// keeps every room there is a pass to open in the background, so the one
+    /// the player is in is the one with the highest number, not the open one.
+    pub(crate) entered: u64,
 }
 
-/// SSF-WELCOME (the bundled key) first, then by room id so a round is the same
-/// rooms as the last, [`MAX_ROOMS`] at most.
-pub(crate) fn order_rooms(rooms: &mut Vec<(String, [u8; 32])>, is_welcome: impl Fn(&[u8; 32]) -> bool) {
-    rooms.sort_by(|a, b| is_welcome(&b.1).cmp(&is_welcome(&a.1)).then_with(|| a.0.cmp(&b.0)));
-    rooms.truncate(MAX_ROOMS);
+/// The rooms the holder looks its knock points up for in its `round`th round:
+/// of the rooms this node is in whose key it holds, those [`round_rooms`]
+/// names.
+fn rooms_to_poll(hub: &SharedHub, round: usize) -> Vec<(String, [u8; 32])> {
+    let live: Vec<(String, bool)> =
+        hub.rooms.lock().unwrap().iter().map(|(id, room)| (id.clone(), !room.local_connections.is_empty())).collect();
+    let caps = hub.chia_rooms.lock().unwrap();
+    let rooms = live
+        .into_iter()
+        .filter_map(|(id, open)| caps.get(&id).map(|cap| KeyedRoom { id, key: cap.room_key, entered: if open { cap.seq } else { 0 } }))
+        .collect();
+    drop(caps);
+    round_rooms(rooms, round, crate::chia_rooms::is_bundled_room_key)
+}
+
+/// The rooms of one round, [`MAX_ROOMS`] at most: SSF-WELCOME (the bundled
+/// key) and then the rooms the player came into last, [`ROOMS_EVERY_ROUND`] of
+/// them, in every round; the rest, by room id, take the places that are left
+/// in turns. A computer is a way in to every room it holds, not to the first
+/// few alone.
+pub(crate) fn round_rooms(mut rooms: Vec<KeyedRoom>, round: usize, is_welcome: impl Fn(&[u8; 32]) -> bool) -> Vec<(String, [u8; 32])> {
+    rooms.sort_by_key(|room| (!is_welcome(&room.key), std::cmp::Reverse(room.entered)));
+    let always = rooms.iter().take_while(|room| room.entered > 0 || is_welcome(&room.key)).count().min(ROOMS_EVERY_ROUND);
+    let mut rest = rooms.split_off(always);
+    rest.sort_by(|a, b| a.id.cmp(&b.id));
+    let places = (MAX_ROOMS - always).min(rest.len());
+    let turns = (0..places).map(|place| &rest[(round.wrapping_mul(places) + place) % rest.len()]);
+    rooms.iter().chain(turns).map(|room| (room.id.clone(), room.key)).collect()
 }
 
 /// The points one round looks up: for each room, this node's knock point of
@@ -1071,9 +1044,9 @@ pub(crate) async fn run_holder(hub: SharedHub, endpoint: IrohEndpoint) {
     // round that ran over is not made up for by rounds in a burst.
     let mut rounds = tokio::time::interval(POLL_PERIOD);
     rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
+    for round in 0.. {
         rounds.tick().await;
-        let rooms = rooms_to_poll(&hub);
+        let rooms = rooms_to_poll(&hub, round);
         let unix_secs = crate::chia_resolve::unix_now();
         let points = if knock.ways.ipv4() { round_points(&rooms, &me, unix_secs) } else { Vec::new() };
         // The IPv6 notes are read only by a holder that has a public IPv6
@@ -1416,6 +1389,7 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared_note::note_seq;
 
     fn key(byte: u8) -> PublicKey {
         SecretKey::from_bytes(&[byte; 32]).public()
@@ -1705,8 +1679,8 @@ mod tests {
     #[test]
     fn a_round_looks_up_each_room_at_each_hour_and_eight_points_at_most() {
         let me = key(1);
-        let mut rooms: Vec<(String, [u8; 32])> = (0..6u8).map(|i| (format!("room-{i}"), [i; 32])).collect();
-        order_rooms(&mut rooms, |_| false);
+        let rooms = (0..6u8).map(|i| KeyedRoom { id: format!("room-{i}"), key: [i; 32], entered: 0 }).collect();
+        let rooms = round_rooms(rooms, 0, |_| false);
         // Mid-hour: one point per room.
         let mid = 10 * BUCKET_SECS + BUCKET_SECS / 2;
         let points = round_points(&rooms, &me, mid);
@@ -1722,15 +1696,38 @@ mod tests {
         assert!(round_points(&[], &me, mid).is_empty());
     }
 
+    /// The rooms of round `round` for a computer in the rooms `ids`, of which
+    /// pages have those of `entered` open, the one the player came into last
+    /// at the end; "w" is the welcome room.
+    fn rooms_of_round(ids: &str, entered: &str, round: usize) -> String {
+        let key = |id: char| if id == 'w' { [9u8; 32] } else { [1u8; 32] };
+        let rooms = ids
+            .chars()
+            .map(|id| KeyedRoom { id: id.to_string(), key: key(id), entered: entered.find(id).map_or(0, |at| at as u64 + 1) })
+            .collect();
+        round_rooms(rooms, round, |k| *k == [9u8; 32]).into_iter().map(|(id, _)| id).collect()
+    }
+
     #[test]
-    fn the_welcome_room_is_looked_up_first_and_four_rooms_at_most() {
-        let welcome = [9u8; 32];
-        let mut rooms: Vec<(String, [u8; 32])> =
-            ["e", "c", "w", "a", "d", "b"].iter().map(|id| (id.to_string(), if *id == "w" { welcome } else { [1u8; 32] })).collect();
-        order_rooms(&mut rooms, |k| *k == welcome);
-        let ids: Vec<&str> = rooms.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(ids, vec!["w", "a", "b", "c"]);
-        assert_eq!(rooms.len(), MAX_ROOMS);
+    fn the_welcome_room_and_the_one_the_player_is_in_are_looked_up_every_round_and_the_others_in_turns() {
+        // As many as a round takes, or fewer: all of them, every round.
+        assert_eq!(rooms_of_round("cwab", "", 0), "wabc");
+        assert_eq!(rooms_of_round("cwab", "c", 7), "wcab");
+        assert_eq!(rooms_of_round("", "", 3), "");
+        // More: the welcome room and the player's, and two others at a time.
+        let rounds: Vec<String> = (0..4).map(|round| rooms_of_round("ecwadb", "d", round)).collect();
+        assert_eq!(rounds, ["wdab", "wdce", "wdab", "wdce"]);
+        let odd: Vec<String> = (0..3).map(|round| rooms_of_round("wabcde", "", round)).collect();
+        assert_eq!(odd, ["wabc", "wdea", "wbcd"]);
+        // However many are open in the background, the one the player is in
+        // is looked up every round, and the others get their turns.
+        assert_eq!(rooms_of_round("wabcdefg", "adbc", 0), "wcab");
+        assert_eq!(rooms_of_round("wabcdefg", "adbc", 1), "wcde");
+        // Every room is looked up within the nine rounds a dial lasts.
+        let many = "wabcdefghijklmnopqrs";
+        let seen: HashSet<char> = (100..109).flat_map(|round| rooms_of_round(many, "s", round).chars().collect::<Vec<_>>()).collect();
+        assert_eq!(seen.len(), many.len());
+        assert!((0..50).all(|round| rooms_of_round(many, "s", round).len() == MAX_ROOMS));
     }
 
     #[test]

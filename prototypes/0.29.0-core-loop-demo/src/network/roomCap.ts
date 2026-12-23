@@ -59,6 +59,11 @@ export interface RoomCapPayload {
    *  hands out no card of ours. The node never lets it
    *  replace a cap the primary session sent. */
   prefetch?: boolean;
+  /** 📋 The one switch "List my computer in the rooms it holds" (roomHolders.ts)
+   *  for the node, which writes the lists a newcomer finds a room by
+   *  (`room_list.rs`). It is about the computer, not this room. Left out by a
+   *  session that cannot say; the node lists nothing until a page has said on. */
+  listed?: boolean;
 }
 
 /** Cards one cap carries at most (a room's roster, not an address book). */

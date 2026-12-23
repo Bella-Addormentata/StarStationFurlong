@@ -81,6 +81,9 @@ export class NetworkProvider implements NetworkProviderPort {
   #boot: RoomBootstrap | null = null;
   /** N8 probe: is this room public space? Installed by main.ts. */
   #publicRoomProbe: ((roomId: string) => boolean | undefined) | null = null;
+  /** 📋 Whether the player lists this computer in the rooms it holds; every cap
+   *  carries it to the node. Installed by main.ts. */
+  #listedProbe: (() => boolean) | null = null;
   /** #272 review round 9: this provider warms a room the player holds a pass
    *  to (roomPasses.ts), with no posture probe: its cap says so, carries the
    *  pass's cards and arms nothing. */
@@ -315,6 +318,7 @@ export class NetworkProvider implements NetworkProviderPort {
       const boot = this.#boot;
       const memberCards = boot?.roomId === roomId ? memberCardsOf(boot.memberHints) : [];
       const payload = buildRoomCapPayload(roomKeyB64, publicRoom, this.#capSeq, readShareCard(roomId), memberCards, prefetch);
+      if (this.#listedProbe && !prefetch) payload.listed = this.#listedProbe();
       const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
       // A few KB at most (member cards); chunked so the spread never trips an
       // argument limit. Node decodes with BASE64_STANDARD, which btoa produces.
@@ -345,6 +349,13 @@ export class NetworkProvider implements NetworkProviderPort {
    *  card out under a key the browser has not vouched for. */
   setPublicRoomProbe(probe: (roomId: string) => boolean | undefined): void {
     this.#publicRoomProbe = probe;
+  }
+
+  /** 📋 Who says whether this computer is listed in the rooms it holds: the one
+   *  switch in ACCESS. Its handler calls `refreshRoomCap`, so a tap reaches the
+   *  node at once. */
+  setListedProbe(probe: () => boolean): void {
+    this.#listedProbe = probe;
   }
 
   /** #272 review round 9: this provider is a pass prefetch's (roomPasses.ts).

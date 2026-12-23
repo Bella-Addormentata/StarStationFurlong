@@ -98,6 +98,13 @@ mod dht_knock;
 // 📝 The page's note on the Mainline DHT, for the player's other computers:
 // where they were last (dht_note.rs).
 mod dht_note;
+// 🗒️ A note on the DHT that several computers write together (shared_note.rs),
+// and the one that names a room's computers that are online, so that no
+// computer has to be its host (room_list.rs).
+#[cfg(feature = "chia-read")]
+mod shared_note;
+#[cfg(feature = "chia-read")]
+mod room_list;
 // 📌 This computer's public IPv4 as the Mainline DHT's nodes see it (BEP 42
 // votes), in place of the IP-echo websites the node asked before.
 mod public_v4;
@@ -829,6 +836,10 @@ pub struct HubState {
     /// could not start: no knock is then sent and none is looked for.
     #[cfg(feature = "chia-read")]
     pub dht_knock: Option<dht_knock::KnockDht>,
+    /// 🤝 The player's switch "List my computer in the rooms it holds", for
+    /// the rooms' lists on the DHT (room_list.rs).
+    #[cfg(feature = "chia-read")]
+    pub room_list: room_list::ListSwitch,
     /// #231 P6a: serializes contact-card sends with room-posture changes. The
     /// maintenance loop holds it from reading a room's posture through ONE
     /// send (bounded by `CARD_SEND_TIMEOUT`), card by card; the local browser's
@@ -2833,6 +2844,8 @@ async fn node_main() -> Result<()> {
         #[cfg(feature = "chia-read")]
         dht_knock,
         #[cfg(feature = "chia-read")]
+        room_list: room_list::ListSwitch::read(std::path::PathBuf::from(room_list::SWITCH_FILE)),
+        #[cfg(feature = "chia-read")]
         card_gate: tokio::sync::Mutex::new(()),
         #[cfg(feature = "chia-read")]
         chia_peak: Mutex::new(chia_resolve::ChainPeak::default()),
@@ -3067,9 +3080,12 @@ async fn node_main() -> Result<()> {
 
     // 🚪 The DHT knock's holder side: look this node's knock points up and
     // open toward whoever knocked (dht_knock.rs).
+    // 🤝 And the rooms' lists: this computer listed in the rooms it holds,
+    // and the way into a room through any other that is (room_list.rs).
     #[cfg(feature = "chia-read")]
     if hub.dht_knock.is_some() {
         tokio::spawn(dht_knock::run_holder(hub.clone(), iroh_endpoint.clone()));
+        tokio::spawn(room_list::run(hub.clone(), iroh_endpoint.clone()));
     }
 
     // Start background Iroh Inbound connection acceptance loop
@@ -3331,6 +3347,12 @@ async fn handle_wt_connection_inner(
                                     // its tabs handed what others sealed, now.
                                     if accepted.is_some() {
                                         board_bundles::nudge();
+                                        // 🤝 And the room's list can be read, and
+                                        // the switch for it heard.
+                                        if let Some((on, seq)) = chia_rooms::cap_lists_computer(&envelope.payload) {
+                                            hub_clone.room_list.heard(on, seq);
+                                        }
+                                        room_list::nudge();
                                     }
                                     // #231 P6b: the cards the room's pass carries for its
                                     // members, filed like a card handed over a live
@@ -3907,6 +3929,7 @@ async fn dial_peer_with_retry(
         direct_hints,
         dial_tier,
         send,
+        false,
     )
     .await;
     release_dial(&hub, target_pub_key);
@@ -4208,6 +4231,10 @@ mod no_knock_reason_tests {
 /// symptom 4), report dialing/connected/failed to the browser, rebuild the
 /// EndpointAddr from the hints each attempt, and re-check remote_peers before
 /// every attempt so a peer another path already linked is left alone.
+/// `from_list`: the target is one of those on the room's list (room_list.rs).
+/// Nobody answering, such a dial ends without asking the chain (rung 6): the
+/// list has others. And the room's pages hear that one began or gave up only
+/// while the room has no way in.
 async fn dial_peer_inner(
     hub: SharedHub,
     iroh_ep: IrohEndpoint,
@@ -4218,8 +4245,12 @@ async fn dial_peer_inner(
     direct_hints: Vec<String>,
     dial_tier: u8,
     send: Option<std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>>,
+    from_list: bool,
 ) {
-    report_dial_status(&hub, &send, &room_id, &target_str, "dialing", None).await;
+    let has_a_link = || hub.rooms.lock().unwrap().get(&room_id).is_some_and(|room| !room.remote_peers.is_empty());
+    if !(from_list && has_a_link()) {
+        report_dial_status(&hub, &send, &room_id, &target_str, "dialing", None).await;
+    }
     // 🚪 While this dial runs, a knock through the DHT (dht_knock.rs): a
     // target behind a router that answers nobody sees it and opens toward us,
     // and one of the attempts below then lands. Nothing is sent for a target
@@ -4344,6 +4375,13 @@ async fn dial_peer_inner(
                 }
             }
         }
+    }
+
+    if from_list {
+        if !has_a_link() {
+            report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&format!("no route after {MAX_DIAL_ATTEMPTS} attempts"))).await;
+        }
+        return;
     }
 
     // [ChiaHub rung-6 fall-through] (Slice 5b, hold window since #231 P1). The
