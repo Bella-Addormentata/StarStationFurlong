@@ -14,7 +14,7 @@ vi.stubGlobal('localStorage', {
   },
 });
 
-const { addModules, arrivedLine, changedHands, hearOfModules, myModule, myModules, readModule, sayGone, sayOfModule } = await import('./myModules');
+const { addModules, arrivedLine, changedHands, hearOfModules, myModule, myModules, readModule, sayGone, sayOfModule, sayWaysAgain } = await import('./myModules');
 type MyModule = import('./myModules').MyModule;
 
 const ME = 'my-key';
@@ -135,6 +135,30 @@ describe('two computers', () => {
     const built = own('shed', NOW);
     expect(agreed(built, { ...built, at: NOW + 5, is: 'building' })).toEqual([built]);
     expect(sayOfModule(ME, own('shed', 0, { is: 'building' }), NOW + 5)).toBe(false);
+  });
+
+  it('say the ways in again that a later word left out, right after it', () => {
+    const den = own('den', NOW, { by: mine, key: 'k', nodes: ['b', 'a'] });
+    /** What stands on the list of one that had `had` and heard `word`. */
+    const after = (word: Partial<MyModule>, had = den): MyModule => {
+      stored.clear();
+      hearOfModules(ME, [had, gone('shed', NOW)], NOW);
+      sayWaysAgain(ME, hearOfModules(ME, [{ ...den, at: NOW + DAY * 365, ...word }], NOW), NOW);
+      expect(myModule(ME, 'shed', NOW)).not.toBeNull(); // whatever the other's clock says
+      return myModule(ME, 'den', NOW)!;
+    };
+    const [late, name] = [NOW + DAY * 365, 'Lair'];
+    // It was given a new name where nobody had heard of `b`, or how to get in.
+    expect(after({ name, nodes: ['a'] })).toEqual({ ...den, name, at: late + 1, nodes: ['a', 'b'] });
+    for (const had of [den, { ...den, nodes: undefined }]) {
+      expect(after({ name, key: undefined, nodes: undefined }, had)).toEqual({ ...had, name, at: late + 1 });
+    }
+    expect(after({ name, nodes: ['c', 'd', 'e'] }).nodes).toEqual(['c', 'd', 'e', 'b']); // four at most
+    // With nothing left out it stays as it is, and so does one by another key, one
+    // that is gone, and one that this game has no word for.
+    for (const word of [{ nodes: ['a', 'b'] }, { nodes: ['c', 'd', 'e', 'f'] }, { key: 'another', nodes: ['c'] }, { is: 'gone' as const }, { is: 'sold' as never }]) {
+      expect(after({ nodes: ['c'], ...word, by: back }).at).toBe(late);
+    }
   });
 
   it('do not undo a hand-over that they have not heard of', () => {

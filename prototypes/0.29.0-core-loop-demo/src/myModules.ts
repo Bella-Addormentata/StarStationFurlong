@@ -206,6 +206,21 @@ export function hearOfModules(pub: string, said: readonly MyModule[], now: numbe
   return news.filter((one) => !one.before || saying(one.now) !== saying(one.before));
 }
 
+/** The later word on a module counts, and it can be from a computer that had not
+ *  heard who else keeps it: a new name, given there while the player was in the
+ *  module here. The ways in that this computer knew are said again then, as part of
+ *  that word and right after it, so that a later one still stands over both. */
+export function sayWaysAgain(pub: string, news: readonly ModuleNews[], now: number): void {
+  const again = news.map(({ now: heard, before }) => {
+    const theirs = heard.is === 'own' || heard.is === 'building';
+    if (!theirs || !before?.key || (heard.key ?? before.key) !== before.key) return null;
+    const nodes = [...new Set([...(heard.nodes ?? []), ...(before.nodes ?? [])])].slice(0, NODES_MAX);
+    if (heard.key && nodes.length === (heard.nodes ?? []).length) return null;
+    return readModule({ ...heard, at: heard.at + 1, key: before.key, nodes });
+  }).filter((m) => m !== null);
+  if (again.length > 0) hearOfModules(pub, again, now);
+}
+
 /** For the phone: modules this computer did not know came over. */
 export function arrivedLine(names: readonly string[]): string {
   const named = names.filter((name) => name);

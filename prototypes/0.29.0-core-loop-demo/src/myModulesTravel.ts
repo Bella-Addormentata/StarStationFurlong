@@ -18,7 +18,7 @@
  * `otherComputers`).
  */
 import type * as Y from 'yjs';
-import { hearOfModules, myModules, readModule, type ModuleNews, type MyModule } from './myModules';
+import { hearOfModules, myModules, readModule, sayWaysAgain, type ModuleNews, type MyModule } from './myModules';
 import {
   DHT_SEALED, SEAL_ADDS, b64, dayOf, hourOf, hoursToRead, momentAfter, noteKind, readDhtItems, roomNote, writeDhtItem,
   type DhtWrite, type RoomNote,
@@ -275,6 +275,7 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
     if (deps.pub() !== pub) return null;
     const news = hearOfModules(pub, modules, deps.now());
     if (news.length > 0) {
+      sayWaysAgain(pub, news, deps.now());
       deps.learned(news);
       again = true; // the other way may have had its turn by now
     }

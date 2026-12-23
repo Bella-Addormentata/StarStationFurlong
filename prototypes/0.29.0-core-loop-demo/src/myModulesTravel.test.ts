@@ -545,6 +545,32 @@ describe('computers of one player', () => {
     expect(laptop.calls).toEqual({ home: 4, notice: 2 });
   });
 
+  it('keep the ways in by both, where one had the player in a module while the other gave it a new name', async () => {
+    const home = new Y.Doc();
+    const [desktop, laptop, tablet] = ['desktop', 'laptop', 'tablet'].map((name) => computer(name, { dht: false, home }));
+    const den = { roomId: 'den', is: 'own' as const, name: 'Den', key: 'k', nodes: ['desktop'] };
+    const says = async (name: string, one: typeof desktop, said = {}): Promise<void> => {
+      at = name;
+      sayOfModule(ME, { ...den, ...said }, Date.now());
+      one.exchange.soon();
+      await one.play();
+    };
+    await says('desktop', desktop);
+    await says('laptop', laptop);
+    // The laptop is off again before anybody hears of it.
+    at = 'laptop';
+    sayOfModule(ME, { ...den, nodes: ['laptop', 'desktop'] }, Date.now());
+    await says('desktop', desktop, { name: 'Lair' });
+    laptop.exchange.soon();
+    await laptop.play();
+    for (const [name, one] of [['tablet', tablet], ['desktop', desktop]] as const) {
+      one.exchange.soon();
+      await one.play();
+      at = name;
+      expect(myModules(ME, Date.now())).toMatchObject([{ name: 'Lair', nodes: ['desktop', 'laptop'] }]);
+    }
+  });
+
   it('go on until they have seen all that lies in the home, and no longer', async () => {
     const home = new Y.Doc();
     const lists = home.getMap<unknown>(HOME_LISTS_MAP);
