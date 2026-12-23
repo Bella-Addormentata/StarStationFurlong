@@ -7,6 +7,8 @@ import * as Y from 'yjs';
 import { ON_TTL_MS, bindOreDoc } from './oreDoc';
 import { ringAhead, ringField, tickRingField } from './ringField';
 import { ringDay } from './ringRocks';
+import { bindRobotDigDoc, robotsDigging, tendRobotDig } from './robotDigDoc';
+import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 import { RING_APPROACH_MS, RING_TRAVEL_MS } from './silentRing';
 import type { FlightRecord } from './shipDoc';
 import { ringAt } from './stations';
@@ -38,7 +40,7 @@ beforeEach(() => {
   planet.name = 'ambientPlanet';
   scene.add(planet);
   doc = new Y.Doc();
-  bindOreDoc(doc);
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(doc);
 });
 afterEach(() => frames(HOME));
 
@@ -137,6 +139,32 @@ describe('the rocks around a ship', () => {
     frames(THERE, 1);
     expect(drones()).toHaveLength(1);
     cut('ben');
+    frames(THERE, 1);
+    expect(drones()).toEqual([]);
+  });
+
+  it('show what the robots dig as the minutes go by, each with a drone of its own', () => {
+    frames(THERE);
+    const { models } = ringField()!;
+    for (const id of ['a', 'b']) {
+      doc.getMap('furniture').set(id, { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+      writeRobotConfig(id, { routine: 'dig' });
+    }
+    tendRobotDig({}, now);
+    frames(THERE, 1);
+    const seams = [...robotsDigging(now).values()];
+    const rockOf = (seam: string) => models[Number(seam.split(':')[0])].group;
+    expect(new Set(seams).size).toBe(2);
+    expect(drones().map((d) => d.parent).sort()).toEqual(seams.map(rockOf).sort());
+    expect(ringField()!.dug().size).toBe(0);
+    frames(THERE, 1, 3 * 60_000);
+    expect(ringField()!.dug()).toEqual(new Map(seams.map((s) => [s, 3])));
+    // Each goes on to another seam once its own is dug out.
+    frames(THERE, 1, 13 * 60_000);
+    const after = [...robotsDigging(now).values()];
+    expect(after.some((s) => seams.includes(s))).toBe(false);
+    expect(drones().map((d) => d.parent).sort()).toEqual(after.map(rockOf).sort());
+    tendRobotDig(null, now);
     frames(THERE, 1);
     expect(drones()).toEqual([]);
   });

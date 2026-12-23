@@ -1,7 +1,7 @@
 /**
- * 🤖 The robots' records in the room doc: a construction robot's goes with its
- * dock, however the dock went, as its hours are counted (labor.ts), and what
- * an older game stored is still read.
+ * 🤖 The robots' records in the room doc: a construction or mining robot's goes
+ * with its dock, however the dock went, as its hours are counted (labor.ts,
+ * robotDig.ts), and what an older or later game stored is still read.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFurnitureDoc, deleteFurnitureItem, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { bindRobotDoc, configWorksOn, readRobotConfig, releaseOrphanedDocks, robotsWorkingOn, writeRobotConfig } from './robotDoc';
+import {
+  bindRobotDoc, configWorksOn, readRobotConfig, releaseOrphanedDocks, robotsWorkingOn, subscribeRobot, writeRobotConfig,
+} from './robotDoc';
 
 const dock = (id: string, over: object = {}) => ({ id, kind: 'charging-dock' as const, pos: { x: 0, z: 0 }, rot: 0 as const, movable: true, ...over });
 const BUILDS = { routine: 'build' } as const;
@@ -45,6 +47,17 @@ describe('what a robot is set to', () => {
     }
   });
 
+  it('keeps the ore a mining robot is after, and takes one it does not know for any', () => {
+    const map = roomWith('d1').getMap('robot');
+    writeRobotConfig('d1', { routine: 'dig', ore: 'silica', parked: true });
+    expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'silica', parked: true });
+    for (const ore of ['unobtainium', 7, null]) {
+      map.set('cfg:d1', { routine: 'dig', ore });
+      expect(readRobotConfig('d1')).toEqual({ routine: 'dig' });
+      expect(configWorksOn(map.get('cfg:d1'), 'dig')).toBe(true);
+    }
+  });
+
   it('counts the robots at work whose docks stand in the room, in one bounded walk', () => {
     const doc = roomWith('d1', 'd2', 'd3');
     writeRobotConfig('d2', { routine: 'build', parked: true });
@@ -69,6 +82,23 @@ describe('what a robot is set to', () => {
   });
 });
 
+it('says of each change whether it was made in this game', () => {
+  const doc = roomWith('d1');
+  const heard: boolean[] = [];
+  const off = subscribeRobot((mine) => heard.push(mine));
+  writeRobotConfig('d1', { routine: 'dance' });
+  expect(heard).toEqual([true]);
+  // Another game set the robot to mining and took its dock away: this one lets go of it.
+  const other = copyOf(doc);
+  other.getMap('robot').set('cfg:d1', { routine: 'dig' });
+  other.getMap('furniture').delete('d1');
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(other));
+  expect(heard).toEqual([true, false, true]);
+  bindRobotDoc(new Y.Doc());
+  expect(heard).toEqual([true, false, true, false]);
+  off();
+});
+
 describe('a construction robot whose dock is gone', () => {
   let doc: Y.Doc;
   beforeEach(() => { doc = roomWith('d1', 'd2'); });
@@ -86,6 +116,12 @@ describe('a construction robot whose dock is gone', () => {
     expect(older.getMap('robot').has('cfg:d2')).toBe(false);
     writeFurnitureItem(dock('d2'));
     expect(readRobotConfig('d2')).toBeNull();
+  });
+
+  it('is let go the same if it dug', () => {
+    writeRobotConfig('d1', { routine: 'dig' });
+    deleteFurnitureItem('d1');
+    expect(readRobotConfig('d1')).toBeNull();
   });
 
   it('keeps any other routine for the dock to come back to', () => {

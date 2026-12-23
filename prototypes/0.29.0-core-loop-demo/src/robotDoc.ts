@@ -16,6 +16,8 @@
 import * as Y from 'yjs';
 import { placeNow, withMeasure } from './floorPlanDoc';
 import { placedFurnitureIn } from './furnitureDoc';
+import { ORES } from './ore';
+import type { OreKind } from './ore';
 import { movedScript } from './roomShift';
 
 /** 🚀 'pilot' (robot pilot routes, design §2a): the Ship pilot routine. It holds
@@ -28,8 +30,11 @@ import { movedScript } from './roomShift';
  *  nothing it reads is corrupted.
  *  🏗️ 'build': the room's construction robots. They work on whatever module is
  *  being built, taken apart or made longer or shorter here (moduleBuildDoc.ts),
- *  so the config names none. */
-export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'build';
+ *  so the config names none.
+ *  ⛏️ 'dig': the ship's mining robots, which dig the Silent Ring's rocks for as
+ *  long as the ship is there (robotDigDoc.ts). An older client's copy of one
+ *  serves drinks. */
+export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'build' | 'dig';
 
 /** 🤖 #77C s4: one bounded step of an owner-authored routine (a chip list, NOT
  *  a DSL). The robot loops the list: walk to a spot, say a line, or pause. */
@@ -49,9 +54,12 @@ export interface RobotConfig {
    *  stands on it, OFF, overriding the routine. START (parked false/absent)
    *  resumes the routine. Independent of `routine` so it survives a routine edit. */
   parked?: boolean;
+  /** ⛏️ The one ore a mining robot is after; any, without. Also independent of
+   *  `routine`. */
+  ore?: OreKind;
 }
 
-export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'build'];
+export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'build', 'dig'];
 
 /** Human labels for the routine dropdown. */
 export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
@@ -63,16 +71,17 @@ export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
   dance: '🎉 Party dancer',
   pilot: '🚀 Ship pilot',
   build: '🏗️ Construction',
+  dig: '⛏️ Mining',
 };
 
 let boundDoc: Y.Doc | null = null;
 let robotMap: Y.Map<unknown> | null = null;
-const listeners = new Set<() => void>();
+const listeners = new Set<(mine: boolean) => void>();
 
-function notify(): void {
+function notify(mine: boolean): void {
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(mine);
     } catch (err) {
       console.error('[robot] listener threw during doc notify:', err);
     }
@@ -90,11 +99,11 @@ export function bindRobotDoc(doc: Y.Doc): void {
   boundDoc = doc;
   const map = doc.getMap('robot');
   robotMap = map;
-  map.observe(() => notify());
+  map.observe((event) => notify(event.transaction.local));
   // 🏗️ A charging dock taken out of the layout ends its construction robot's
   // work for good (releaseRemovedDocks).
   doc.getMap('furniture').observe((event) => releaseRemovedDocks(map, event));
-  notify();
+  notify(false);
 }
 
 /** Bound map, lazily falling back to a page-local doc (offline). */
@@ -103,7 +112,8 @@ function ensureMap(): Y.Map<unknown> {
   return robotMap!;
 }
 
-export function subscribeRobot(listener: () => void): () => void {
+/** Told of every change, and whether it is this game's own (`mine`). */
+export function subscribeRobot(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -119,11 +129,15 @@ export function isRobotStep(value: unknown): value is RobotStep {
 }
 
 /** A stored config, or null for anything else (peer writes). Taking a module
- *  apart was once a routine of its own; the construction robots do it now. */
+ *  apart was once a routine of its own; the construction robots do it now. An
+ *  ore this version doesn't know is any. */
 function asRobotConfig(value: unknown): RobotConfig | null {
   const c = value as (Omit<RobotConfig, 'routine'> & { routine?: unknown }) | null | undefined;
   const config = c?.routine === 'disassemble' ? { script: c.script, parked: c.parked, routine: 'build' } : value;
-  return isRobotConfig(config) ? config : null;
+  if (!isRobotConfig(config)) return null;
+  if (config.ore === undefined || ORES.some((o) => o.kind === config.ore)) return config;
+  const { ore: _, ...rest } = config;
+  return rest;
 }
 
 function isRobotConfig(value: unknown): value is RobotConfig {
@@ -142,7 +156,7 @@ function isRobotConfig(value: unknown): value is RobotConfig {
   return c.parked === undefined || typeof c.parked === 'boolean';
 }
 
-/** 🏗️ Does a stored config have its robot at work on `routine`: set to it,
+/** 🏗️⛏️ Does a stored config have its robot at work on `routine`: set to it,
  *  and not stopped? */
 export function configWorksOn(value: unknown, routine: RobotRoutine): boolean {
   const config = asRobotConfig(value);
@@ -192,26 +206,26 @@ export function clearRobotConfig(dockId: string): void {
   ensureMap().delete(`cfg:${dockId}`);
 }
 
-// ── 🏗️ A construction robot and its dock ─────────────────────────────────────
+// ── 🏗️⛏️ A construction or mining robot and its dock ──────────────────────────
 
-/** Is this a robot whose time is counted (labor.ts)? Its config goes with its
- *  dock, or the same dock put back later would count as having worked all the
- *  while. */
+/** Is this a robot whose time is counted (labor.ts, robotDig.ts)? Its config
+ *  goes with its dock, or the same dock put back later would count as having
+ *  worked all the while. */
 export function keepsHours(config: RobotConfig | null): boolean {
-  return config?.routine === 'build';
+  return config?.routine === 'build' || config?.routine === 'dig';
 }
 
 /**
  * A charging dock taken out of the room's layout by a write that didn't
  * release its robot first (an older client's, or a peer's: this build's
  * REMOVE and templates release it): every client in the room sees the
- * removal and drops a construction robot's config, so it leaves the crew for
- * good. Its labor since its last record goes with it (the crew counts placed
- * docks only, moduleBuildDoc.ts), and the same dock put back later comes back
- * unprogrammed, instead of rejoining the crew as if it had worked all the
- * time it was gone. A dock moved, or kept by a write that replaces the
- * layout, never left: it stays on the job. A removal no client of this
- * build saw is caught when one next comes into the room
+ * removal and drops a construction or mining robot's config, so it leaves the
+ * crew for good. Its labor since its last record goes with it (the crews
+ * count placed docks only, moduleBuildDoc.ts and robotDigDoc.ts), and the
+ * same dock put back later comes back unprogrammed, instead of rejoining the
+ * crew as if it had worked all the time it was gone. A dock moved, or kept by
+ * a write that replaces the layout, never left: it stays on the job. A removal
+ * no client of this build saw is caught when one next comes into the room
  * (releaseOrphanedDocks). (A removal and a return made while no client of
  * this build was in the room leave the config as it was.)
  */
@@ -230,14 +244,14 @@ function releaseRemovedDocks(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): 
 
 /**
  * The room's state has arrived (main.ts calls this once a visit, when it
- * has, however late): a construction robot's config whose dock is not in the
- * layout lost its dock while no client of this build was there to see it go,
- * so no removal ever released it. Its robot leaves the crew for good now, so
- * the same dock put back later starts unprogrammed, as after a removal seen
- * (releaseRemovedDocks), instead of its old record crediting all the time
- * it was gone. Unlike robotsWorkingOn, this walks the whole map: a config
- * behind a peer's junk would otherwise never be released. It runs once a
- * visit, so the walk is its whole cost.
+ * has, however late): the config of a construction or mining robot whose dock
+ * is not in the layout lost its dock while no client of this build was there
+ * to see it go, so no removal ever released it. Its robot leaves the crew for
+ * good now, so the same dock put back later starts unprogrammed, as after a
+ * removal seen (releaseRemovedDocks), instead of its old record crediting all
+ * the time it was gone. Unlike robotsWorkingOn, this walks the whole map: a
+ * config behind a peer's junk would otherwise never be released. It runs once
+ * a visit, so the walk is its whole cost.
  */
 export function releaseOrphanedDocks(): void {
   const map = ensureMap();

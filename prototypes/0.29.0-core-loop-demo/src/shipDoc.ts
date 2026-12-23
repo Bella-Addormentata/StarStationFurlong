@@ -171,7 +171,7 @@ export interface FuelRecord {
 
 let boundDoc: Y.Doc | null = null;
 let shipMap: Y.Map<unknown> | null = null;
-const listeners = new Set<() => void>();
+const listeners = new Set<(mine: boolean) => void>();
 /** Counts changes to the ship doc and the draw meters (shipVersion). */
 let version = 0;
 
@@ -182,14 +182,14 @@ export function shipVersion(): number {
   return version;
 }
 
-function notify(): void {
+function notify(mine = false): void {
   version += 1;
   // Copy: a listener may unsubscribe mid-notify. Isolate: one throwing reconcile
   // must not kill the others or Yjs's transaction cleanup (same guard as
   // gamesDoc / furnitureDoc / doorsDoc).
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(mine);
     } catch (err) {
       console.error('[ship] listener threw during doc notify:', err);
     }
@@ -199,11 +199,12 @@ function notify(): void {
 export function bindShipDoc(doc: Y.Doc): void {
   boundDoc = doc;
   shipMap = doc.getMap('ship');
-  shipMap.observe(() => notify());
+  shipMap.observe((event) => notify(event.transaction.local));
   notify(); // reconcile from the FRESH doc (mirror of bindFurnitureDoc)
 }
 
-export function subscribeShip(listener: () => void): () => void {
+/** Told of every change, and whether this game wrote it (`mine`). */
+export function subscribeShip(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

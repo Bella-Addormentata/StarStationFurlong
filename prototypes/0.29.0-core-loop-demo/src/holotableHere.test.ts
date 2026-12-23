@@ -3,7 +3,8 @@
 // helm come off mid-trip: main.ts's room-station resolver keeps following
 // the flight then (followsFlightRecord), so the room's own station would
 // name where the flight left or is bound. 🪨 And where the rocks of the
-// Silent Ring have the ship (shipFlightHere) once it docks by hand.
+// Silent Ring have the ship (shipFlightHere) once it docks by hand, and the
+// robots that dig there (ringStayHere).
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -21,9 +22,10 @@ import { DEFAULT_PLANET_ID, dockedStationFor, registerStation, ringAt, setRoomSt
 vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
 let holotableStation: typeof import('./devices').holotableStation;
 let isShipReady: typeof import('./devices').isShipReady;
+let ringStayHere: typeof import('./devices').ringStayHere;
 let shipFlightHere: typeof import('./devices').shipFlightHere;
 beforeAll(async () => {
-  ({ holotableStation, isShipReady, shipFlightHere } = await import('./devices'));
+  ({ holotableStation, isShipReady, ringStayHere, shipFlightHere } = await import('./devices'));
 });
 
 let store = new Map<string, string>();
@@ -127,6 +129,24 @@ describe('a ship among the rocks of the Silent Ring', () => {
     expect(keepRestPlace('room-ship', T0)).toBe(true);
     writeDoorTombstone('north', BETA_ROOM, { undockedAt: T0 + 1000 });
     expect(shipFlightHere()).toEqual({ status: 'docked', locationId: 'beta' });
+  });
+
+  it('is there for its robots as far as this game can tell', () => {
+    expect(ringStayHere()).toBeNull();
+    const out = { status: 'in-flight' as const, locationId: 'beta', destinationId: RING, departedAt: T0, etaAt: T0 + 90_000 };
+    expect(writeFlightRecord(out)).toBe(true);
+    expect(ringStayHere()).toEqual({ from: T0 + 90_000 });
+    expect(writeFlightRecord({ ...out, status: 'redocking', locationId: RING })).toBe(true);
+    expect(writeFlightRecord({ status: 'docked', locationId: RING })).toBe(true);
+    expect(ringStayHere()).toEqual({});
+    // Docked by hand at a station that only the other players' games list.
+    const ELSEWHERE = 'ssf://room#room=room-gamma';
+    writeDoorPairing('north', ELSEWHERE, buildDoorPairing(ELSEWHERE, { segments: dockChain(), transient: true, dockedAt: T0 }));
+    expect(ringStayHere()).toBeUndefined();
+    writeDoorTombstone('north', ELSEWHERE, { undockedAt: T0 + 1000 });
+    expect(ringStayHere()).toEqual({});
+    writeDoorPairing('north', BETA_ROOM, buildDoorPairing(BETA_ROOM, { segments: dockChain(), transient: true, dockedAt: T0 + 2000 }));
+    expect(ringStayHere()).toBeNull();
   });
 
   it('is on its way there and back as its flight says', () => {

@@ -7,9 +7,10 @@
  * and the way to more is home to a workshop (workshop.ts).
  *
  * It also remembers everything ever made of its ore, by the room that was made
- * for. That is written together with the ore it took, so the one is never kept
- * without the other, and the room's own record follows it (workshopSession.ts
- * settleMade).
+ * for, and all the ore that came out of each robot's hopper. That is written
+ * together with the ore it took, so the one is never kept without the other,
+ * and the room's own records follow it (workshopSession.ts settleMade,
+ * robotDigDoc.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -17,11 +18,15 @@
 
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES, noOre, oreTotal } from './ore';
+import { ORES, asOreCount, eachOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 
 /** Units of ore a pack holds. */
 export const PACK_LIMIT = 50;
+/** Most hoppers it keeps count of, the last it took from: those of 64 ships with
+ *  as many robots as dig from one. There has to be an end to them, as nobody can
+ *  tell which it will never see again. */
+const MAX_HOPPERS = 1024;
 
 const KEY = 'ssf-ore-pack';
 
@@ -31,6 +36,8 @@ interface Pack {
   id: string;
   /** Everything ever made of its ore, by room. */
   made: ReadonlyMap<string, Materials>;
+  /** All the ore it ever took out of a robot's hopper, by hopper. */
+  took: ReadonlyMap<string, OreCount>;
 }
 
 const listeners = new Set<() => void>();
@@ -70,20 +77,24 @@ function read(): Pack {
       ore[kind] = Math.min(room, Math.max(0, Math.floor(n)));
       room -= ore[kind];
     }
-    // What was made is counted under the name it was made by, or not at all.
+    // What was made, or taken, is counted under the name it was by, or not at all.
     if (typeof stored?.id === 'string' && /^\w{1,16}$/.test(stored.id)) {
       const made = Object.entries((stored.made ?? {}) as object).filter((m): m is [string, Materials] => isMaterials(m[1]));
-      return { ore, id: stored.id, made: new Map(made) };
+      const took = Object.entries((stored.took ?? {}) as object).flatMap(([hopper, all]): Array<[string, OreCount]> => {
+        const count = asOreCount(all);
+        return count ? [[hopper, count]] : [];
+      });
+      return { ore, id: stored.id, made: new Map(made), took: new Map(took) };
     }
   } catch {
     /* no storage, or not ours: an empty pack */
   }
-  return { ore, id: Math.random().toString(36).slice(2, 10), made: new Map() };
+  return { ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map() };
 }
 
-function write({ ore, id, made }: Pack): boolean {
+function write({ ore, id, made, took }: Pack): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...ore, id, made: Object.fromEntries(made) }));
+    localStorage.setItem(KEY, JSON.stringify({ ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took) }));
   } catch {
     return false;
   }
@@ -106,6 +117,13 @@ export function madeFor(roomId: string): { pack: string; all: Materials } | null
   const { id, made } = read();
   const all = made.get(roomId);
   return all ? { pack: id, all } : null;
+}
+
+/** All it ever took out of the robots' hoppers, by hopper, with the pack's own
+ *  name. */
+export function tookAll(): { pack: string; took: ReadonlyMap<string, OreCount> } {
+  const { id, took } = read();
+  return { pack: id, took };
 }
 
 /** Do `what` once no other tab of this browser is at the pack. It runs from
@@ -134,13 +152,27 @@ export function stowOre(kind: OreKind): boolean {
   return write({ ...pack, ore: { ...pack.ore, [kind]: pack.ore[kind] + 1 } });
 }
 
+/** Put in the ore out of a robot's hopper, all of it or none, inside withPack.
+ *  All it ever took out of that one by now, or null when it doesn't fit or
+ *  cannot be kept. `known` is the room's word for what that was before: a pack
+ *  written by an older version has lost its own. */
+export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) => OreCount): OreCount | null {
+  const pack = read();
+  if (packRoom(pack.ore) < oreTotal(ore)) return null;
+  const before = mostOre(known(pack.id), pack.took.get(hopper) ?? noOre());
+  const all = { ...before, ...eachOre((k) => before[k] + ore[k]) };
+  // The one it took from last is the last on the list.
+  const took = [...pack.took].filter(([name]) => name !== hopper).slice(1 - MAX_HOPPERS);
+  return write({ ...pack, ore: eachOre((k) => pack.ore[k] + ore[k]), took: new Map([...took, [hopper, all]]) }) ? all : null;
+}
+
 /** Take ore out, all of it or none, and note what it became and for which room
  *  ('' for none that lasts), inside withPack. False when it does not hold that
  *  much, or the change cannot be kept. */
 export function spendOre(takes: OreCount, makes: Materials, roomId: string): boolean {
   const pack = read();
   if (ORES.some(({ kind }) => pack.ore[kind] < takes[kind])) return false;
-  const ore = { iron: pack.ore.iron - takes.iron, silica: pack.ore.silica - takes.silica };
+  const ore = eachOre((k) => pack.ore[k] - takes[k]);
   const made = new Map(pack.made);
   if (roomId) made.set(roomId, addMaterialsTo(made.get(roomId) ?? noMaterials(), makes));
   return write({ ...pack, ore, made });
