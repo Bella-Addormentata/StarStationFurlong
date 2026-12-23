@@ -495,12 +495,12 @@ import {
   moduleOf,
   myDeeds,
   nodesHere,
-  ownerWrite,
   theirsByList,
   withListedRoutes,
   type ModuleWay,
 } from "./myModulesHere";
 import { createModuleExchange } from "./myModulesTravel";
+import { ownerWrite } from "./ownerWrites";
 import {
   doneGoingHome,
   forgetHome,

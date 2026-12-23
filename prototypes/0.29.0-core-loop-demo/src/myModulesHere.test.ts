@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { asWriter, firstVisitWriter } from './firstVisit';
+import { ownerWrite } from './ownerWrites';
 
 /** What each computer keeps; `at` is the one that is played on now. */
 const computers = new Map<string, Map<string, string>>();
@@ -25,7 +26,7 @@ const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { dropMint, keepMint, keptMint, keptMints } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
-const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, ownerWrite, theirsByList, withListedRoutes } =
+const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, theirsByList, withListedRoutes } =
   await import('./myModulesHere');
 const { collectMemberHints } = await import('./network/roomCap');
 const { dismantleInAtlas } = await import('./stationAtlas');
@@ -281,70 +282,6 @@ describe('the copy of a room, and what another computer said of it since', () =>
     expect(ownerWrite(laptop)).toBe(ownerWrite(desktop));
   });
 
-  it('names a change of owner alike, whichever way it got there', () => {
-    const room = new Y.Doc();
-    const [atOnce, step, late] = [copyOf(room), copyOf(room), copyOf(room)];
-    const guests = [room, copyOf(room)];
-    const updates: Uint8Array[] = [];
-    // Several by one computer in a row, some with other things in between, and by
-    // another one.
-    for (const [by, who] of [[0, 'me'], [0, 'kim'], [0, 'max'], [1, 'me'], [0, 'kim'], [0, 'me']] as const) {
-      const doc = guests[by];
-      if (updates.length > 3) doc.getMap('roomInfo').set('name', `of ${who}`);
-      setOwner(doc, who);
-      const update = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(guests[1 - by]));
-      updates.push(update);
-      for (const copy of [guests[1 - by], step]) Y.applyUpdate(copy, update);
-    }
-    Y.applyUpdate(atOnce, Y.encodeStateAsUpdate(room));
-    Y.applyUpdate(late, Y.mergeUpdates([...updates].reverse()));
-    const copies = [...guests, atOnce, step, late, copyOf(copyOf(late))];
-    const [one, other] = guests.map((doc) => doc.clientID.toString(36).padStart(11, '0'));
-    expect(new Set(copies.map(ownerWrite))).toEqual(new Set([[one, one, one, other, one, one].join('')]));
-  });
-
-  it('goes by the order that the room itself has, whoever heard of what', () => {
-    let seed = 7;
-    const random = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    const any = <T>(of: readonly T[]): T => of[Math.floor(random() * of.length)];
-    const together = (copies: readonly Y.Doc[]): Y.Doc => {
-      const room = new Y.Doc();
-      for (const copy of copies) Y.applyUpdate(room, Y.encodeStateAsUpdate(copy));
-      return room;
-    };
-    let apart = 0;
-    for (let round = 0; round < 80; round++) {
-      const copies = Array.from({ length: 4 }, () => new Y.Doc());
-      for (const doc of copies) doc.clientID = Math.floor(random() * 2 ** (random() < 0.3 ? 53 : 32)); // one like a first visit's too
-      for (let step = 0; step < 20; step++) {
-        const [one, another] = [any(copies), any(copies)];
-        if (random() < 0.4) setOwner(one, `${step}`);
-        else Y.applyUpdate(one, Y.encodeStateAsUpdate(another));
-      }
-      // Whichever copies meet, the later name is that of the owner who stays.
-      for (const some of [copies.slice(0, 2), copies.slice(1, 4), copies]) {
-        const [stays, ...others] = [...some].sort((a, b) => ((ownerWrite(a) ?? '') < (ownerWrite(b) ?? '') ? 1 : -1));
-        const room = together(some);
-        expect([ownerWrite(room), room.getMap('roomInfo').get('owner')]).toEqual([ownerWrite(stays), stays.getMap('roomInfo').get('owner')]);
-        apart += others.filter((copy) => ownerWrite(copy) && !ownerWrite(stays)!.startsWith(ownerWrite(copy)!)).length;
-      }
-    }
-    expect(apart).toBeGreaterThan(50);
-  });
-
-  it('keeps to that order in a room whose owner somebody changes without end', () => {
-    const room = new Y.Doc();
-    let before = '';
-    for (let i = 0; i < 200; i++) {
-      room.clientID = 1 + ((i * 7) % 5);
-      setOwner(room, `${i}`);
-      const name = ownerWrite(room)!;
-      expect(name > before && name.length <= 33 * 11, `${i}`).toBe(true);
-      before = name;
-    }
-    expect(ownerWrite(copyOf(room))).toBe(before);
-  });
-
   it('has the last word where a module came back on a computer that never had it', () => {
     const room = new Y.Doc();
     setOwner(room, 'me');
@@ -363,10 +300,11 @@ describe('the copy of a room, and what another computer said of it since', () =>
   });
 
   it('has the hand-over that was made in it count as the room will have it, also where it is from before', () => {
-    for (const [here, there] of [[5, 9], [9, 5]]) {
+    for (const [here, there, before] of [[5, 9, 0], [9, 5, 0], [5, 9, 40], [9, 5, 40]]) {
       computers.clear();
       importRecoveryKey(key(1));
       const laptop = new Y.Doc();
+      for (let i = 0; i < before; i++) setOwner(laptop, `${i}`);
       setOwner(laptop, 'me');
       const desktop = copyOf(laptop);
       [laptop.clientID, desktop.clientID] = [here, there];

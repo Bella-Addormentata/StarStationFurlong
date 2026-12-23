@@ -22,7 +22,7 @@ const DAY = 24 * 3_600_000;
 const NOW = 20_800 * DAY;
 const own = (roomId: string, at: number, over: Partial<MyModule> = {}): MyModule => ({ roomId, at, is: 'own', name: roomId.toUpperCase(), ...over });
 const gone = (roomId: string, at: number, by?: string): MyModule => ({ roomId, at, is: 'gone', name: '', ...(by ? { by } : {}) });
-/** A write of a room's owner as the list names it (myModulesHere.ts ownerWrite). */
+/** A write of a room's owner as the list names it (ownerWrites.ts). */
 const write = (...writers: string[]): string => writers.map((writer) => writer.padStart(11, '0')).join('');
 /** The owner of a room: them, then Kim, then them again. */
 const [mine, kims, back] = [write('a'), write('a', 'b'), write('a', 'b', 'a')];
