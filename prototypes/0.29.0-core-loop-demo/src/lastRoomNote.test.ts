@@ -200,6 +200,20 @@ describe('in the home', () => {
     expect(await readAtHome(doc, HOME)).toEqual([]);
   });
 
+  it('opens nothing longer than a note, whatever others leave under its name', async () => {
+    const doc = new Y.Doc();
+    await leaveAtHome(doc, HOME, note(), NOW);
+    const [[tag, kept]] = left(doc);
+    const { sealed, day } = kept as { sealed: string; day: number };
+    const opens = vi.spyOn(crypto.subtle, 'decrypt');
+    doc.getMap<unknown>(HOME_NOTES_MAP).set(tag, { day, sealed: 'A'.repeat(sealed.length + 4) });
+    expect(await readAtHome(doc, HOME)).toEqual([]);
+    expect(opens).not.toHaveBeenCalled();
+    doc.getMap<unknown>(HOME_NOTES_MAP).set(tag, { day, sealed });
+    expect(await readAtHome(doc, HOME)).toEqual([note()]);
+    opens.mockRestore();
+  });
+
   it('leaves the other players\' where they are', async () => {
     const doc = new Y.Doc();
     await leaveAtHome(doc, HOME, note(), NOW);

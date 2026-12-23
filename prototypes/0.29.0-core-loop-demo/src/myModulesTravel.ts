@@ -24,7 +24,10 @@ import {
   type DhtWrite, type RoomNote,
 } from './sealedNotes';
 
-const LIST = noteKind('my-modules', 'ssf-my-modules:v1');
+/** A list can have 200 modules (myModules.ts), of far less than 3 KB each. In
+ *  characters, sealed. */
+const LONGEST = 1_000_000;
+const LIST = noteKind('my-modules', 'ssf-my-modules:v1', LONGEST);
 const text = new TextEncoder();
 
 // ── On the DHT ──────────────────────────────────────────────────────────────
@@ -149,9 +152,13 @@ export async function writeOnDht(origin: string, list: readonly MyModule[], now:
 // ── In the home ─────────────────────────────────────────────────────────────
 
 /** The room-doc map of the player's home that the list lies in, under a name that
- *  comes from what it says. So there is one of each player whose home it is, or
- *  more where their computers wrote before they saw each other's. */
+ *  comes from whose it is and from what it says. So there is one of each player
+ *  whose home it is, or more where their computers wrote before they saw each
+ *  other's. */
 export const HOME_LISTS_MAP = 'playerModules';
+/** So many of the player's own are read at a time, and the others once these are
+ *  one. Each of their computers leaves one at most. */
+const OWN_MAX = 16;
 /** A home takes no more of them than this; the one that was renewed longest ago
  *  makes room. */
 const LISTS_MAX = 64;
@@ -162,14 +169,19 @@ const RENEW_DAYS = 30;
 const atHome = (roomId: string): string => `home:${roomId}`;
 
 /** What lies in the home `doc` for the player: their modules, and the names of the
- *  lists they are from. */
+ *  lists they are from. Whoever has a pass to the home can leave anything there,
+ *  so what may be a list is opened one after the other, and never without end. */
 export async function readInHome(doc: Y.Doc, roomId: string): Promise<{ modules: MyModule[]; names: string[] }> {
-  const lists = [...doc.getMap<unknown>(HOME_LISTS_MAP).entries()].map(async ([name, raw]) => {
+  const player = LIST.tag('player');
+  const own = [...doc.getMap<unknown>(HOME_LISTS_MAP).entries()].filter(([name]) => name.startsWith(player));
+  const read: { modules: MyModule[]; names: string[] } = { modules: [], names: [] };
+  for (const [name, raw] of own.slice(0, OWN_MAX)) {
     const { v, m } = ((await LIST.open(atHome(roomId), roomNote(raw)?.sealed ?? '')) ?? {}) as Record<string, unknown>;
-    return v === 1 && Array.isArray(m) ? { name, modules: m.map(readModule).filter((one) => one !== null) } : null;
-  });
-  const own = (await Promise.all(lists)).filter((list) => list !== null);
-  return { modules: own.flatMap(({ modules }) => modules), names: own.map(({ name }) => name) };
+    if (v !== 1 || !Array.isArray(m)) continue;
+    read.modules.push(...m.map(readModule).filter((one) => one !== null));
+    read.names.push(name);
+  }
+  return read;
 }
 
 /** Leave the list in the home `doc`, in place of the ones that were read there, by
@@ -179,7 +191,8 @@ export async function leaveInHome(doc: Y.Doc, roomId: string, list: readonly MyM
   const written = text.encode(JSON.stringify({ v: 1, m: list }));
   const length = Math.ceil((written.length + SEAL_ADDS) / LENGTH_STEP) * LENGTH_STEP;
   const sealed = b64(await LIST.seal(atHome(roomId), written, length));
-  const own = LIST.tag(sealed);
+  if (sealed.length > LONGEST) return; // none of their computers would open it
+  const own = `${LIST.tag('player')}${LIST.tag(sealed)}`;
   const lists = doc.getMap<unknown>(HOME_LISTS_MAP);
   const day = dayOf(now);
   const there = roomNote(lists.get(own));

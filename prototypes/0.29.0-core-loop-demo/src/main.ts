@@ -3583,11 +3583,6 @@ async function joinRoomAtEpoch(
     });
   }
 
-  // 🏠 #68 real estate: this room joins (or leaves) the personal deeds ledger
-  // that powers the VENTURES app's REAL ESTATE section. Also re-run from the
-  // roomInfo observer below — the owner value lands async with the sync.
-  syncDeedsLedgerFromCurrentRoom();
-
   // Staged room-list (issue #60): restore + background-warm the saved passes
   // once (the node is up here), and tell the manager which room is active so
   // its pass reads CURRENT and the room we LEFT re-warms in the list.
@@ -4180,6 +4175,12 @@ async function joinRoomAtEpoch(
     );
   }, 1_000);
   setActivePassRoom(boot.roomId);
+  // 🏠 #68 real estate: this room joins (or leaves) the personal deeds ledger
+  // that powers the VENTURES app's REAL ESTATE section. Also re-run from the
+  // roomInfo observer below — the owner value lands async with the sync. Like
+  // the pass below, once the pass manager is up: one that joins goes into MY
+  // ROOMS too.
+  syncDeedsLedgerFromCurrentRoom();
   // 🛰️ Welcome only (welcomeOnly.ts): for an install still on its way here,
   // this room's own state landing IS the arrival, and until it lands the
   // session keeps asking — by whichever path the join came (the docking at a
@@ -9326,9 +9327,9 @@ function syncDeedsLedgerFromCurrentRoom(doneHere = false): void {
   if (typeof ownerVal !== "string" || !ownerVal) return;
   const mine = currentRoomDeedIsMine();
   const listed = myModule(getIdentityPub(), roomId, Date.now());
-  const by = ownerWrite(yjsSync.doc);
   const current = doneHere || copyIsCurrent(yjsSync.doc, listed);
   if (!current && mine !== (listed?.is !== "gone")) return;
+  const by = current ? ownerWrite(yjsSync.doc, listed) : undefined;
   if (!mine) {
     if ((listed && listed.is !== "gone") || myDeeds().some((d) => d.roomId === roomId)) giveUpModule(roomId, by);
     return;
@@ -9348,7 +9349,7 @@ function syncDeedsLedgerFromCurrentRoom(doneHere = false): void {
   };
   upsertDeed(deed);
   const way = listed?.key ? {} : moduleWay(roomId);
-  listModule({ ...moduleOf(deed), ...way, ...(current ? { by } : {}) });
+  listModule({ ...moduleOf(deed), ...way, by });
 }
 
 /** Rewrite `roomInfo.owner` to the recipient — the deed hand-over. Gated to
@@ -9578,7 +9579,7 @@ async function executeCopresentSettle(nonce: string): Promise<void> {
     let by: string | undefined;
     const result = await withBackgroundRoom(seed, (doc) => {
       const settled = settleDeedInDoc(doc, offer, owner);
-      by = ownerWrite(doc);
+      by = ownerWrite(doc, myModule(getIdentityPub(), moduleId, Date.now()));
       return settled;
     });
     if (!result) {

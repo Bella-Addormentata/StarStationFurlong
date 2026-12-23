@@ -501,6 +501,19 @@ describe('while the game runs', () => {
     expect(new Set((await run(10_000)).map((said) => said.split(' at ')[0]))).toEqual(new Set(['DHT: desk in garden', 'home: desk in garden']));
   });
 
+  it('…nor one they are back in, before they have stayed there for a moment', async () => {
+    const { dht, run, enter } = setup();
+    dht.ms = 4_000;
+    enter('casino');
+    await run(ROUND_MS + 1_000); // a round began, and the DHT has three seconds to go
+    enter('pool');
+    await run(1_000);
+    enter('casino');
+    expect(await run(2_900)).toEqual([]);
+    const at = ROUND_MS + 2_000;
+    expect(new Set(await run(10_000))).toEqual(new Set([`DHT: desk in casino at ${at}`, `home: desk in casino at ${at}`]));
+  });
+
   it('…nor one they walk into while the way into the room before is worked out', async () => {
     const { room, run, enter } = setup();
     room.ms = 4_000;
@@ -529,6 +542,17 @@ describe('while the game runs', () => {
     enter('casino');
     expect(lastRoomAt()).toBe(Date.now());
     expect(await run(10_000)).toHaveLength(2);
+  });
+
+  it('…with nothing left for the one before of what the DHT brings only then', async () => {
+    const { keeper, dht, run, enter } = setup();
+    enter('casino');
+    await run(ROUND_MS - 1_000);
+    dht.ms = 4_000;
+    dht.notes = [note(5, 'laptop', 'pool')];
+    await run(2_000); // the DHT is being asked
+    keeper.stop();
+    expect(await run(10_000)).toEqual([]);
   });
 
   it('…also when the home of the one who left answers only then', async () => {

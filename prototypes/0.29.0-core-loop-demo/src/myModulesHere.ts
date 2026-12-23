@@ -78,30 +78,35 @@ export function giveUp(roomId: string, now: number, by?: string): boolean {
 
 // ── Which knows better: the list, or the copy of a room on this computer ────
 
-/** The write that made the owner of the room `doc` who it is: the number of its
- *  writer, and which of theirs it was. */
-export function ownerWrite(doc: Y.Doc): string | undefined {
-  const items = (doc.getMap('roomInfo') as unknown as { _map?: Map<string, { id: Y.ID }> })._map;
-  const id = items?.get('owner')?.id;
-  return id && `${id.client.toString(36)}.${id.clock.toString(36)}`;
+/** The write that made the owner of the room `doc` who it is, for the list: how
+ *  many there were with it, the number of its writer, and which of theirs it was.
+ *  Yjs keeps the place of each one before, and every copy of the room comes to
+ *  have them all: the copy with more of them has seen more. What the list says so
+ *  far, `listed`, is known here too, so another write than the one it goes by
+ *  counts for more, also in a copy that lacks some of those before it. */
+export function ownerWrite(doc: Y.Doc, listed: MyModule | null): string | undefined {
+  const last = (doc.getMap('roomInfo') as unknown as { _map?: Map<string, Y.Item> })._map?.get('owner');
+  if (!last) return undefined;
+  let writes = 0;
+  for (let item: Y.Item | null = last; item; item = item.left) writes += item.length;
+  const write = `.${last.id.client.toString(36)}.${last.id.clock.toString(36)}`;
+  const known = parseInt(listed?.by ?? '', 36) || 0;
+  return `${Math.max(writes, listed?.by?.endsWith(write) ? known : known + 1).toString(36)}${write}`;
 }
 
 /** Does the copy `doc` of a room have what the list's word on it goes by? Another
  *  computer of the player's may have been there since this copy was made, and the
  *  computers that keep the room can all have been off then, like this one: that
  *  they agree says nothing. */
-export function copyIsCurrent(doc: Y.Doc, listed: ReturnType<typeof myModule>): boolean {
-  if (!listed) return true;
-  // No copy says that it was taken apart. Where that was done on this computer,
-  // the player is in it again.
-  if (!listed.by) return listed.is !== 'gone' || !listed.elsewhere;
-  const [writer, nth] = listed.by.split('.').map((n) => parseInt(n, 36));
+export function copyIsCurrent(doc: Y.Doc, listed: MyModule | null): boolean {
+  if (!listed?.by) return listed?.is !== 'gone'; // no copy says that it was taken apart
+  const [, writer, nth] = listed.by.split('.').map((n) => parseInt(n, 36));
   return (Y.decodeStateVector(Y.encodeStateVector(doc)).get(writer) ?? 0) > nth;
 }
 
 /** Is a room theirs by the list, where the copy `doc` of it is from before it
  *  came to them, or went, on another computer? Undefined where the copy knows. */
-export function theirsByList(doc: Y.Doc, listed: ReturnType<typeof myModule>): boolean | undefined {
+export function theirsByList(doc: Y.Doc, listed: MyModule | null): boolean | undefined {
   return copyIsCurrent(doc, listed) ? undefined : listed?.is !== 'gone';
 }
 

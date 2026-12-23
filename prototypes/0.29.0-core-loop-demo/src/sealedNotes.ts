@@ -31,6 +31,8 @@ export interface DhtNote {
 /** A sealed value's length on the DHT, always the same: one of its nodes may
  *  refuse a value over 996 bytes. */
 export const DHT_SEALED = 992;
+/** …and in base64. */
+const DHT_TEXT = 4 * Math.ceil(DHT_SEALED / 3);
 const IV = 12;
 /** What a seal adds to a text: the IV and AES-GCM's own 16 bytes. */
 export const SEAL_ADDS = IV + 16;
@@ -83,8 +85,9 @@ export interface NoteKind {
 }
 
 /** `name` keeps its secrets apart from every other kind's, `about` is what its
- *  seals say they are. */
-export function noteKind(name: string, about: string): NoteKind {
+ *  seals say they are. A sealed text over `longest` characters is none of them:
+ *  whoever is in a room can leave one of any length there. */
+export function noteKind(name: string, about: string, longest = DHT_TEXT): NoteKind {
   const additionalData = bs(text.encode(about));
   const sealKey = (place: string): Uint8Array => identitySecret(`${name}:seal:${place}`);
   /** The DHT finds an item by the key it is signed with. */
@@ -102,6 +105,7 @@ export function noteKind(name: string, about: string): NoteKind {
       return ed.etc.concatBytes(iv, await cipher('encrypt', place, iv, plain));
     },
     async open(place, sealed) {
+      if (sealed.length > longest) return null;
       try {
         const value = Uint8Array.from(atob(sealed), (c) => c.charCodeAt(0));
         const plain = await cipher('decrypt', place, value.subarray(0, IV), value.subarray(IV));

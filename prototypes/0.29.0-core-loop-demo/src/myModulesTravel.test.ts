@@ -23,12 +23,15 @@ vi.stubGlobal('localStorage', {
 /** Seals that are being made or opened: that takes its own time, whatever a
  *  test's clock says. */
 let sealing = 0;
+/** How often one was tried to be opened. */
+let tried = 0;
 const { subtle } = crypto;
 vi.stubGlobal('crypto', {
   getRandomValues: crypto.getRandomValues.bind(crypto),
   subtle: new Proxy(subtle, {
     get: (_, name: 'encrypt') => (...given: Parameters<SubtleCrypto['encrypt']>) => {
       sealing++;
+      if (String(name) === 'decrypt') tried++;
       return subtle[name](...given).finally(() => { sealing--; });
     },
   }),
@@ -50,7 +53,7 @@ const key = (fill: number): string => Buffer.alloc(32, fill).toString('base64url
 const nodeId = (n: number): string => n.toString(16).padStart(64, 'a');
 const module = (n: number, over: Partial<MyModule> = {}): MyModule => ({
   roomId: `module-${n.toString(16).padStart(6, '0')}`, at: NOW - n, is: 'own', name: `Greenhouse number ${n}`,
-  key: Buffer.alloc(32, n).toString('base64'), nodes: [nodeId(1), nodeId(2)], by: '1y5vgf3.0', ...over,
+  key: Buffer.alloc(32, n).toString('base64'), nodes: [nodeId(1), nodeId(2)], by: '1.1y5vgf3.0', ...over,
 });
 const many = (n: number): MyModule[] => Array.from({ length: n }, (_, i) => module(i));
 
@@ -303,7 +306,7 @@ describe('the list in the home', () => {
     expect(Object.keys(raw).sort()).toEqual(['day', 'sealed']);
     expect(raw.day).toBe(20_800);
     expect(atob(raw.sealed).length % 1024).toBe(0);
-    expect(name).toMatch(/^[0-9a-f]{16}$/);
+    expect(name).toMatch(/^[0-9a-f]{32}$/);
     await leave(doc, 1);
     expect([...lists(doc).values()].map(({ sealed }) => atob(sealed).length)).toEqual([1024]);
   });
@@ -369,6 +372,32 @@ describe('the list in the home', () => {
     await leave(doc, 1);
     expect(lists(doc).size).toBe(64);
     expect([lists(doc).has('junk'), lists(doc).has('other-0'), lists(doc).has('other-1')]).toEqual([false, false, true]);
+  });
+
+  it('is looked for under the player\'s names alone, and never without end, whatever others leave there', async () => {
+    const doc = new Y.Doc();
+    await leave(doc, 3);
+    const [[own, { sealed }]] = [...lists(doc).entries()];
+    const day = 20_800;
+    const tries = async (): Promise<number> => {
+      const before = tried;
+      expect(await read(doc)).toEqual(expect.arrayContaining(many(3)));
+      return tried - before;
+    };
+    for (let i = 0; i < 300; i++) lists(doc).set(`other-${i}`, { day, sealed });
+    expect(await tries()).toBe(1);
+    // They can see the player's name there, and use it.
+    for (let i = 0; i < 40; i++) lists(doc).set(`${own.slice(0, 16)}${i}`, { day, sealed: i === 0 ? 'A'.repeat(1_000_004) : sealed });
+    expect(await tries()).toBe(15);
+  });
+
+  it('is not left where none of their computers would open it, for its length', async () => {
+    const doc = new Y.Doc();
+    const [long, longer] = [700_000, 760_000].map((length) => [module(1, { name: 'x'.repeat(length) })]);
+    await leaveInHome(doc, 'den', longer, NOW, []);
+    expect(lists(doc).size).toBe(0);
+    await leaveInHome(doc, 'den', long, NOW, []);
+    expect(await read(doc)).toEqual(long);
   });
 
   it('reads nothing from what makes no sense', async () => {
