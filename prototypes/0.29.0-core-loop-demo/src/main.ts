@@ -359,6 +359,7 @@ import {
   readDoor,
   readPhysicalDoors,
   doorsNeverWritten,
+  hangBirthDoor,
   subscribeDoors,
   transactDoorWrites,
 } from "./doorsDoc";
@@ -1310,6 +1311,10 @@ const mintedRoomIds = new Set<string>();
  *  at a door before a reload comes back from mintedModules.ts as it is first
  *  entered (performRoomSwap). */
 const mintedRoomTemplates = new Map<string, MintedModule>();
+/** 🏗️ The first visit to the room that was joined last, by what was picked for it
+ *  (joinRoomAtEpoch): for one the player is in already. False where that is
+ *  another room by now, or has an owner. */
+let visitAsMaker: (pick: MintedModule) => Promise<boolean> = async () => false;
 
 /** Staged room-list (issue #60): the passes manager is restored+warmed once,
  *  after the first join confirms the node is up. */
@@ -3509,6 +3514,8 @@ async function joinRoomAtEpoch(
       refileHolderNode();
       refreshPassHints();
       void networkProvider.refreshRoomCap();
+      // 🏗️ What was picked for a module may be on file before its state is here.
+      void furnishAroundPlayer();
     });
   }
   void awaitInitialRoomState(SYNC_GATE_MS).then(() => {
@@ -4231,8 +4238,8 @@ async function joinRoomAtEpoch(
   // 🥇 The first visit to a module is written under a number of its own: the
   // player may have made one on another computer before (firstVisit.ts). What was
   // picked for it is read here, once: word of that visit takes it off file.
-  const mintedHere = mintedRoomTemplates.get(boot.roomId);
-  const firstVisit = mintedHere ? firstVisitWriter(Date.now()) : null;
+  let mintedHere = mintedRoomTemplates.get(boot.roomId);
+  let firstVisit = mintedHere ? firstVisitWriter(Date.now()) : null;
   const asOwner = (write: () => void): void => {
     if (firstVisit === null) write();
     else asWriter(sync.doc, firstVisit, write);
@@ -4268,11 +4275,15 @@ async function joinRoomAtEpoch(
       seedDoorLayoutEmpty();
     }
     if (mintedHere?.birthWall && doorLayoutDocSize() === 0) {
-      seedDoorLayoutSingle(
+      hangBirthDoor(
         mintedHere.birthWall,
         mintedHere.birthLateral ?? 0,
         mintedHere.birthDoorId,
       );
+      // 🔗 The door that leads here from the other side names this one already.
+      for (const [key, fix] of [...pendingFarDoorFixes]) {
+        if (fix.targetRoomId === boot.roomId) pendingFarDoorFixes.delete(key);
+      }
       // ⚓ #163: docked into being — the birth door wears the other half of
       // the adapter from its first moment (the staged mating half), so the
       // new ship or station can UNDOCK and fly free. The layout record is
@@ -4305,7 +4316,7 @@ async function joinRoomAtEpoch(
   // resurrected peer-removed / reverted peer-moved items (review). So wait for
   // whenServerSynced, then seed ONLY if the room is genuinely empty AND we own
   // it — an already-edited room comes back non-empty and is left untouched.
-  if (claimRoomDefaults) {
+  const furnish = (): Promise<void> => {
     const seedEpoch = epoch;
     // 🏗️ If this room was provisioned from a template at the door panel this
     // session, remember which one — it seeds instead of the lobby default.
@@ -4400,8 +4411,17 @@ async function joinRoomAtEpoch(
       // had). Connections are made by the owner at a door's terminal now,
       // exactly like every other connection in the station.
     };
-    void sync.whenServerSynced.then(() => asOwner(seedDefaults));
-  }
+    return sync.whenServerSynced.then(() => asOwner(seedDefaults));
+  };
+  if (claimRoomDefaults) void furnish();
+  visitAsMaker = async (pick) => {
+    if (yjsSync !== sync || roomMap.has("owner")) return false;
+    mintedHere = pick;
+    firstVisit = firstVisitWriter(Date.now());
+    asOwner(claimDefaults);
+    await furnish();
+    return true;
+  };
 
   // 🧬 #165 one-time: the clone vat grew to a 2×2 tank centred on the NW
   // corner square. An unmoved default vat (and the corner cherry tree it
@@ -5684,6 +5704,7 @@ const inRoomNow = (): boolean =>
   yjsSync !== null && roomIsHere(yjsSync) && !document.body.classList.contains("pre-entry");
 
 function noteEntered(): void {
+  void furnishAroundPlayer();
   if (!yjsSync || !inRoomNow()) return;
   lastRoomKeeper.entered(yjsSync.roomId);
   sayOfElsewhere();
@@ -5792,6 +5813,7 @@ const moduleExchange = createModuleExchange({
     if (arrived.length > 0) logToPhoneSystem(arrivedLine(arrived));
     // The room the player is in may know better whose it is.
     if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();
+    void furnishAroundPlayer();
     renderPassesList();
     renderVenturesApp();
   },
@@ -6022,6 +6044,8 @@ async function performRoomSwap(
     // actually wait — a minted/own room already has owner+name written, and a
     // same-node transit's replica is already populated, so both resolve at once.
     await awaitInitialRoomState(SYNC_GATE_MS);
+    // 🏘️ What was picked for it may have come in from another computer meanwhile.
+    await furnishHere();
     // Any repair the arrival walk-in depends on (birth-door healing) runs
     // BEFORE the avatar is staged, so completeAdapterArrival finds the door.
     choreography.beforeArrive?.();
@@ -6103,6 +6127,45 @@ function holdTransit(): () => void {
     transitInProgress = false;
     ended();
   };
+}
+
+/** 🏗️🏘️ What was picked for the module the player is in, while nobody has furnished
+ *  it: they came in before the word of it from their other computer did. */
+function pickedForHere(): MintedModule | null {
+  if (!yjsSync?.serverSynced || yjsSync.doc.getMap("roomInfo").has("owner")) return null;
+  return keptMint(yjsSync.roomId);
+}
+
+/** …and now that is made up for, as on a first visit. */
+async function furnishHere(): Promise<boolean> {
+  const pick = pickedForHere();
+  const roomId = yjsSync?.roomId;
+  if (!pick || !roomId || !(await visitAsMaker(pick))) return false;
+  forgetMinted(roomId);
+  return true;
+}
+
+/** The same with the player in it. It gets its size, its door and its furniture
+ *  now, so the curtain falls, and they stand up in it anew. */
+async function furnishAroundPlayer(): Promise<void> {
+  if (!pickedForHere() || document.body.classList.contains("pre-entry")) return;
+  // On their way through a door they walk on first, and may be elsewhere then.
+  while (transitInProgress || world.getPlayer().isInAdapterTransit()) await new Promise((next) => setTimeout(next, 250));
+  if (!pickedForHere()) return;
+  const endTransit = holdTransit();
+  let furnished = false;
+  try {
+    await transitFadeTo(true);
+    furnished = await furnishHere();
+    if (furnished) {
+      world.wakeAtVat();
+      showHint("This is the module your robots built. What you picked for it has come over from your other computer.", 6000);
+    }
+  } finally {
+    await transitFadeTo(false);
+    endTransit();
+  }
+  if (furnished) noteEntered(); // theirs from now on
 }
 
 /** Resolves once no room swap is under way; at once when none is. */

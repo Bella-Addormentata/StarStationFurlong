@@ -487,10 +487,40 @@ describe('the modules in the game (main.ts)', () => {
 
   it('writes the first visit to a module as one, and any other room under the page\'s own number', () => {
     const join = bodyOf('async function joinRoomAtEpoch(');
-    expect(join).toContain('const firstVisit = mintedHere ? firstVisitWriter(Date.now()) : null;');
+    expect(join).toContain('let firstVisit = mintedHere ? firstVisitWriter(Date.now()) : null;');
     expect(join).toMatch(/if \(firstVisit === null\) write\(\);\s+else asWriter\(sync\.doc, firstVisit, write\);/);
     expect(join).toContain('if (claimRoomDefaults && !roomMap.has("owner")) asOwner(claimDefaults);');
-    expect(join).toContain('void sync.whenServerSynced.then(() => asOwner(seedDefaults));');
+    expect(join).toContain('return sync.whenServerSynced.then(() => asOwner(seedDefaults));');
+    expect(join).toContain('if (claimRoomDefaults) void furnish();');
+  });
+
+  it('makes the first visit up where the list came in after the player did', () => {
+    // Behind the curtain, before the walk in goes by the module's doors.
+    const swap = bodyOf('async function performRoomSwap(');
+    const opened = swap.indexOf('await awaitInitialRoomState(SYNC_GATE_MS);');
+    expect(swap.slice(opened)).toMatch(/^[^\n]+\n(?:\s+\/\/[^\n]*\n)*\s+await furnishHere\(\);/);
+    expect(swap.indexOf('choreography.beforeArrive?.();')).toBeGreaterThan(opened);
+    // In the module already: as the list comes in, and at a start straight into it.
+    expect(bodyOf('const moduleExchange = createModuleExchange({', '\n});\n')).toMatch(/learnModules\(news, [^]*void furnishAroundPlayer\(\);/);
+    expect(bodyOf('function noteEntered(')).toMatch(/\{\s+void furnishAroundPlayer\(\);/); // whatever the room lacks
+    // …and where this computer's own node was slow to answer.
+    expect(bodyOf('for (const synced of [sync.whenServerSynced, sync.whenLinkedSynced]) {', '\n  }\n')).toContain('void furnishAroundPlayer();');
+    const around = bodyOf('async function furnishAroundPlayer(');
+    const steps = ['if (!pickedForHere() || ', 'while (transitInProgress || ', 'if (!pickedForHere()) return;', 'holdTransit()', 'transitFadeTo(true)', 'await furnishHere()', 'world.wakeAtVat()', 'transitFadeTo(false)', 'if (furnished) noteEntered();'].map((step) => around.indexOf(step));
+    expect(steps[0]).toBeGreaterThan(0);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  });
+
+  it('makes it up once, in that room, and where nobody owns it', () => {
+    const join = bodyOf('async function joinRoomAtEpoch(');
+    const late = join.slice(join.indexOf('visitAsMaker = async (pick) => {'));
+    expect(late).toMatch(/^[^\n]+\n\s+if \(yjsSync !== sync \|\| roomMap\.has\("owner"\)\) return false;\s+mintedHere = pick;\s+firstVisit = firstVisitWriter\(Date\.now\(\)\);\s+asOwner\(claimDefaults\);\s+await furnish\(\);\s+return true;/);
+    const picked = bodyOf('function pickedForHere(');
+    expect(picked).toContain('if (!yjsSync?.serverSynced || yjsSync.doc.getMap("roomInfo").has("owner")) return null;');
+    expect(picked).toContain('return keptMint(yjsSync.roomId);');
+    expect(bodyOf('async function furnishHere(')).toMatch(/!\(await visitAsMaker\(pick\)\)\) return false;\s+forgetMinted\(roomId\);/);
+    // The way in from the other side keeps the name of the module's own door.
+    expect(join).toMatch(/hangBirthDoor\([^]*?if \(fix\.targetRoomId === boot\.roomId\) pendingFarDoorFixes\.delete\(key\);/);
   });
 
   it('furnishes a new module once, on whichever computer it is entered first', () => {
@@ -498,7 +528,7 @@ describe('the modules in the game (main.ts)', () => {
     // What was picked for it is read as the join begins: word of a first visit on
     // another computer takes it off file, maybe before the furniture is due.
     expect(join.match(/mintedRoomTemplates\.get\(boot\.roomId\)/g)).toHaveLength(1);
-    expect(join.indexOf('const mintedHere = mintedRoomTemplates.get(boot.roomId);')).toBeLessThan(join.indexOf('const claimDefaults = '));
+    expect(join.indexOf('let mintedHere = mintedRoomTemplates.get(boot.roomId);')).toBeLessThan(join.indexOf('const claimDefaults = '));
     // One that somebody has been in gets nothing more, and no lobby on top.
     const visited = join.indexOf('if (mintedHere && (!ownsRoom || furnitureDocSize() > 0)) return;');
     expect(visited).toBeGreaterThan(join.indexOf('seedDoorLayoutEmpty();\n        else seedDoorLayoutDefaults();'));

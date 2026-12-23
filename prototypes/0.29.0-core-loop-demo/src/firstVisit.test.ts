@@ -43,6 +43,15 @@ describe('two first visits to one module', () => {
     expect(met(desktop, laptop)).toEqual({ owner: 'desktop', name: 'Greenhouse', sofa: { x: 4 } });
   });
 
+  it('keep the earlier one also where the later is made up for by somebody who was in there before', () => {
+    // The laptop's player walked in first of all. Their list came in once the other visit was made.
+    const laptop = new Y.Doc();
+    laptop.getMap('roomInfo').set('seen', 'laptop');
+    asWriter(laptop, firstVisitWriter(T0 + HOUR), () => laptop.getMap('roomInfo').set('owner', 'laptop'));
+    expect(met(visited(T0, 'desktop'), laptop)).toMatchObject({ owner: 'desktop', seen: 'laptop' });
+    expect(met(visited(T0 + 2 * HOUR, 'desktop'), laptop)).toMatchObject({ owner: 'laptop', name: 'module-abc123' });
+  });
+
   it('add up where each changed something else', () => {
     const desktop = visited(T0, 'desktop');
     const laptop = visited(T0 + HOUR, 'laptop');
