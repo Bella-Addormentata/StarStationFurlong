@@ -179,11 +179,11 @@ import {
   findDevice,
   isShipReady,
   noteShipArrival,
-  ringStayHere,
   setDepartureBoardSource,
   setHelmOwnerCheck,
   shipFlightHere,
   shipFuelCapacity,
+  tendMiners,
 } from "./devices";
 import {
   berthPassFor, completeArrival, dockedToStation, keepRestPlace, releasePlaceOf, restAtRouteEnd, setBerthSeedResolver,
@@ -331,8 +331,8 @@ import { ARCADE_CABINET_KINDS, FURNITURE } from "./furniture";
 import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
-import { bindRobotDigDoc, tendRobotDig } from "./robotDigDoc";
-import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
+import { bindRobotDigDoc } from "./robotDigDoc";
+import { bindRobotDoc, releaseOrphanedDocks, subscribeRobot } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
 import {
   bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tankBuilds, tendModuleBuilds,
@@ -2722,7 +2722,7 @@ function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     settleMade();
-    tendRobotDig(ringStayHere());
+    tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
   } catch (err) {
@@ -14436,6 +14436,9 @@ async function init() {
   // visit: it may be the room cache's copy from before this page left, its
   // own table lease in it (croupier tablesAwake).
   setRoomStateArrivedCheck(() => !yjsSync || roomStateArrivedNow());
+  // ⛏️ A mining robot told something else by this game, or gone with its dock,
+  // has dug till now.
+  subscribeRobot((mine) => { if (mine) tendMiners(); });
 
   // 🔧 #192: the same one deed holder has a module taken apart (the start of
   // the job and its end), since one off the station can't be put back.

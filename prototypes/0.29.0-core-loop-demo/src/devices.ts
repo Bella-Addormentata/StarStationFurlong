@@ -2184,6 +2184,14 @@ export function ringStayHere(): ShipStay {
   return unsure ? undefined : ringStay(flight);
 }
 
+/** ⛏️ Keep the records of the ship's mining robots: once a second, and at once
+ *  when this game tells a robot something else or takes its dock away, as a
+ *  moment later there may be nobody aboard to do it (main.ts). Never on a copy
+ *  of the room from before. */
+export function tendMiners(): void {
+  if (roomStateHere()) tendRobotDig(ringStayHere());
+}
+
 /** A place as the helm names it. A station that dropped out of the directory
  *  is named as unlisted, never passed off as home (findDestination's
  *  fallback). */
@@ -5288,13 +5296,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   /** Asked again at each press: the right to program this robot may have gone
    *  since the screen was drawn. */
   const write = (config: RobotConfig): void => {
-    if (!deps.canEdit()) {
-      render();
-      return;
-    }
-    writeRobotConfig(deps.itemId, config);
-    // ⛏️ A mining robot's time counts from now, or up to now.
-    if (roomStateHere()) tendRobotDig(ringStayHere());
+    if (deps.canEdit()) writeRobotConfig(deps.itemId, config);
+    else render();
   };
   const digFor = (ore: OreKind | ''): void => {
     const { ore: _, ...config } = readRobotConfig(deps.itemId) ?? { routine: 'dig' as const };

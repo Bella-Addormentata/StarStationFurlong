@@ -4,9 +4,10 @@
  *
  * It is in the ship's own room doc:
  *
- *   `book:<game>`           → the book, as that game last wrote it
- *   `took:<hopper>:<pack>`  → all the ore one player's pack ever took out of
- *                             that hopper; the pack has the count (orePack.ts)
+ *   `book:<game>`         → the book, as that game last wrote it
+ *   `took:<pack>:<dock>`  → all the ore one player's pack ever took out of the
+ *                           hopper of that dock's robot; the pack has the count
+ *                           too (orePack.ts)
  *
  * Nothing is written while the robots simply dig. A game aboard writes the
  * book when a robot joins them or stops, when the ship reaches the rocks or
@@ -17,8 +18,8 @@
  * away the books it has read. Where games wrote without having heard of each
  * other there are several, and every game reads the same out of them all
  * (robotDig.ts mergeBooks). What was taken out of a hopper stays, also when its
- * dock is long gone: a game that has not heard of that yet may still bring the
- * hopper back.
+ * dock is long gone: the same one may come back, and a game that has not heard
+ * that it went may still have ore in it.
  *
  * Which robots dig is in the `robot` map (robotDoc.ts), as their routine.
  * Rebinds per join from main.ts, like oreDoc.
@@ -30,7 +31,7 @@ import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
 import { RING_DAY_MS, nextRocksAt, ringDay, seamsOfDay } from './ringRocks';
-import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks, robotOf } from './robotDig';
+import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, emptied, inHopper, mergeBooks, movedTo, robotOf } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotDockPlaced, robotsWorkingOn } from './robotDoc';
 
@@ -100,23 +101,31 @@ interface Records {
 
 function readRecords(map: Y.Map<unknown>, now: number): Records {
   const books: Array<{ key: string; book: DigBook }> = [];
-  const taken = new Map<string, OreCount>();
   for (const [key, value] of map.entries()) {
     const book = key.startsWith('book:') ? asDigBook(value) : null;
     if (book) books.push({ key, book: inTime(key, book, now) });
-    const hopper = /^took:(\w{1,16}):\w{1,16}$/.exec(key)?.[1];
-    const ore = hopper && asOreCount(value);
-    if (!ore) continue;
-    const others = taken.get(hopper) ?? noOre();
-    taken.set(hopper, eachOre((k) => others[k] + ore[k]));
   }
   const world: DigWorld = {
-    taken: (hopper) => taken.get(hopper) ?? noOre(),
+    taken: takenIn(map),
     byHand: (day) => readDug(day, [{ seams: seamsOfDay(day) }]),
   };
-  // The latest first, and those of one moment in the same order everywhere.
-  const latest = books.sort((a, b) => b.book.at - a.book.at || (a.key < b.key ? -1 : 1)).slice(0, MAX_BOOKS);
+  // The earliest first, and those of one moment in the same order everywhere.
+  const latest = books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1)).slice(-MAX_BOOKS);
   return { book: mergeBooks(latest.map(({ book }) => book), world), read: latest.map(({ key }) => key), world };
+}
+
+/** All the ore that ever came out of the hopper of a dock's robot, whoever took
+ *  it. */
+function takenIn(map: Y.Map<unknown>): DigWorld['taken'] {
+  const taken = new Map<string, OreCount>();
+  for (const [key, value] of map.entries()) {
+    const dock = /^took:\w{1,16}:(.*)$/s.exec(key)?.[1];
+    const ore = dock === undefined ? null : asOreCount(value);
+    if (!ore) continue;
+    const others = taken.get(dock!) ?? noOre();
+    taken.set(dock!, eachOre((k) => others[k] + ore[k]));
+  }
+  return (dock) => taken.get(dock) ?? noOre();
 }
 
 /** A book from a clock that is days ahead counts from when this game first saw
@@ -128,7 +137,7 @@ function inTime(key: string, book: DigBook, now: number): DigBook {
   const which = `${key} ${book.at}`;
   const at = Math.min(ahead.get(which) ?? now, now);
   ahead.set(which, at);
-  return { ...book, at, n: {} };
+  return movedTo(book, at);
 }
 
 function look(now: number): NonNullable<typeof seen> {
@@ -147,8 +156,8 @@ const NONE: Readonly<Record<string, number>> = {};
 /** Units the robots took of each seam of a day's rocks by now: the same object
  *  for as long as it says the same. */
 export function robotsDug(day: number, now = Date.now()): Readonly<Record<string, number>> {
-  const book = digNow(now)?.book;
-  return book && ringDay(book.at) === day ? book.n : NONE;
+  const run = digNow(now);
+  return run && ringDay(run.book.at) === day ? run.dug : NONE;
 }
 
 /** A robot that digs, or did, as of now. */
@@ -157,16 +166,18 @@ export interface DiggerView {
   doing: Doing;
   /** What is in its hopper. */
   ore: OreCount;
+  /** What the players' packs know that hopper by. */
+  hopper: string;
 }
 
 /** The robot of a charging dock, or null for one that never dug. */
 export function diggerAt(dock: string, now = Date.now()): DiggerView | null {
-  const { run, world } = look(now);
-  const robot = run && robotOf(run.book, dock);
-  if (!robot) return null;
-  const taken = world.taken(robot.hopper);
-  return { robot, doing: doingOf(run.book, dock, taken, now), ore: inHopper(robot, taken) };
+  const book = digNow(now)?.book;
+  const robot = book && robotOf(book, dock);
+  return robot ? { robot, doing: doingOf(book, dock, now), ore: inHopper(robot), hopper: hopperOf(book, dock) } : null;
 }
+
+const hopperOf = (book: DigBook, dock: string): string => `${book.ship}:${dock}`;
 
 /** The seam that each robot is at as of now, by its dock: those that dig. */
 export function robotsDigging(now = Date.now()): Map<string, string> {
@@ -198,28 +209,30 @@ function crewOf(doc: Y.Doc): DigCrew {
  *  yet, by key: that is written once the pack is (oreHaul.ts emptyHopper), or by
  *  the next visit, should this one be cut off in between. */
 function owed(map: Y.Map<unknown>, book: DigBook | null): Array<[string, OreCount]> {
+  if (!book) return [];
   const { pack, took } = tookAll();
-  return Object.values(book?.robots ?? {}).flatMap(({ hopper }): Array<[string, OreCount]> => {
-    const known = tookBy(map, hopper, pack);
-    const all = mostOre(known, took.get(hopper) ?? noOre());
-    return ORES.some(({ kind }) => all[kind] > known[kind]) ? [[tookKey(hopper, pack), all]] : [];
+  return Object.keys(book.robots).flatMap((dock): Array<[string, OreCount]> => {
+    const known = tookBy(map, dock, pack);
+    const all = mostOre(known, took.get(hopperOf(book, dock)) ?? noOre());
+    return ORES.some(({ kind }) => all[kind] > known[kind]) ? [[tookKey(dock, pack), all]] : [];
   });
 }
 
-const tookKey = (hopper: string, pack: string): string => `took:${hopper}:${pack}`;
-const tookBy = (map: Y.Map<unknown>, hopper: string, pack: string): OreCount => asOreCount(map.get(tookKey(hopper, pack))) ?? noOre();
+const tookKey = (dock: string, pack: string): string => `took:${pack}:${dock}`;
+const tookBy = (map: Y.Map<unknown>, dock: string, pack: string): OreCount => asOreCount(map.get(tookKey(dock, pack))) ?? noOre();
 
-/** The room's word for all that one pack ever took out of a hopper. */
-export function tookFrom(hopper: string, pack: string): OreCount {
-  return tookBy(ensureMap(), hopper, pack);
+/** The room's word for all that one pack ever took out of the hopper of a dock's
+ *  robot. */
+export function tookFrom(dock: string, pack: string): OreCount {
+  return tookBy(ensureMap(), dock, pack);
 }
 
 /**
  * Keep the records: the book, if something has changed about the robots, the
  * ship or the rocks since it was written, and what this player took out of the
  * hoppers. `stay` is where the ship is (devices.ts ringStayHere). Once a second
- * from main.ts tendBuilds, and at once after a robot is told what to do or its
- * hopper is emptied; never on a copy of the room from before.
+ * and as a robot is told what to do (devices.ts tendMiners), and as a hopper is
+ * emptied; never on a copy of the room from before.
  */
 export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
@@ -228,22 +241,25 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const crew = crewOf(doc);
   const more = owed(map, was);
   if (more.length === 0 && !bookIsOld(was, crew, stay, now)) return;
-  // The robots dug till now with the hoppers as they were, so the book comes
-  // first, whatever was taken out since.
+  // The robots dug till now with the hoppers as they were, and from now on with
+  // what was taken out of them gone.
   const book = bookAt(was, now, {
     crew, stay, world,
     standing: (dock) => robotDockPlaced(doc, dock),
-    hopperName: () => `h${Math.random().toString(36).slice(2, 10)}`,
+    name: () => `s${Math.random().toString(36).slice(2, 10)}`,
   });
   doc.transact(() => {
-    putBook(map, book, read);
     for (const [key, all] of more) map.set(key, all);
+    putBook(map, emptied(book, takenIn(map)), read);
   });
 }
 
 /** Write the book in place of all those that it was read from. */
 function putBook(map: Y.Map<unknown>, book: DigBook, read: readonly string[]): void {
-  const mine = `book:${map.doc!.clientID}`;
+  let mine = `book:${map.doc!.clientID}`;
+  // With more of them than are read at once, the one this game wrote before may
+  // be yet to be read.
+  while (map.has(mine) && !read.includes(mine)) mine += '+';
   map.doc!.transact(() => {
     for (const key of read) if (key !== mine) map.delete(key);
     map.set(mine, book);

@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFurnitureDoc, deleteFurnitureItem, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { bindRobotDoc, configWorksOn, readRobotConfig, releaseOrphanedDocks, robotsWorkingOn, writeRobotConfig } from './robotDoc';
+import {
+  bindRobotDoc, configWorksOn, readRobotConfig, releaseOrphanedDocks, robotsWorkingOn, subscribeRobot, writeRobotConfig,
+} from './robotDoc';
 
 const dock = (id: string, over: object = {}) => ({ id, kind: 'charging-dock' as const, pos: { x: 0, z: 0 }, rot: 0 as const, movable: true, ...over });
 const BUILDS = { routine: 'build' } as const;
@@ -78,6 +80,23 @@ describe('what a robot is set to', () => {
     expect(robotsWorkingOn(doc, 'build')).toEqual(new Set(['d1']));
     expect([entries.mock.calls.length, walked]).toEqual([1, 1025]);
   });
+});
+
+it('says of each change whether it was made in this game', () => {
+  const doc = roomWith('d1');
+  const heard: boolean[] = [];
+  const off = subscribeRobot((mine) => heard.push(mine));
+  writeRobotConfig('d1', { routine: 'dance' });
+  expect(heard).toEqual([true]);
+  // Another game set the robot to mining and took its dock away: this one lets go of it.
+  const other = copyOf(doc);
+  other.getMap('robot').set('cfg:d1', { routine: 'dig' });
+  other.getMap('furniture').delete('d1');
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(other));
+  expect(heard).toEqual([true, false, true]);
+  bindRobotDoc(new Y.Doc());
+  expect(heard).toEqual([true, false, true, false]);
+  off();
 });
 
 describe('a construction robot whose dock is gone', () => {

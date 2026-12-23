@@ -47,8 +47,7 @@ export function emptyHopper(dock: string, kind: OreKind, may: () => boolean, whe
     const digger = diggerAt(dock, now);
     const units = Math.min(digger?.ore[kind] ?? 0, packRoom());
     if (!digger || units < 1) return 0;
-    const { hopper } = digger.robot;
-    if (!stowFrom(hopper, eachOre((k) => (k === kind ? units : 0)), (pack) => tookFrom(hopper, pack))) return null;
+    if (!stowFrom(digger.hopper, eachOre((k) => (k === kind ? units : 0)), (pack) => tookFrom(dock, pack))) return null;
     tendRobotDig(stay, now);
     return units;
   });

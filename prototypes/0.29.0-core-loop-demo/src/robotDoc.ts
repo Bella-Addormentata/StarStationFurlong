@@ -76,12 +76,12 @@ export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
 
 let boundDoc: Y.Doc | null = null;
 let robotMap: Y.Map<unknown> | null = null;
-const listeners = new Set<() => void>();
+const listeners = new Set<(mine: boolean) => void>();
 
-function notify(): void {
+function notify(mine: boolean): void {
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(mine);
     } catch (err) {
       console.error('[robot] listener threw during doc notify:', err);
     }
@@ -99,11 +99,11 @@ export function bindRobotDoc(doc: Y.Doc): void {
   boundDoc = doc;
   const map = doc.getMap('robot');
   robotMap = map;
-  map.observe(() => notify());
+  map.observe((event) => notify(event.transaction.local));
   // 🏗️ A charging dock taken out of the layout ends its construction robot's
   // work for good (releaseRemovedDocks).
   doc.getMap('furniture').observe((event) => releaseRemovedDocks(map, event));
-  notify();
+  notify(false);
 }
 
 /** Bound map, lazily falling back to a page-local doc (offline). */
@@ -112,7 +112,8 @@ function ensureMap(): Y.Map<unknown> {
   return robotMap!;
 }
 
-export function subscribeRobot(listener: () => void): () => void {
+/** Told of every change, and whether it is this game's own (`mine`). */
+export function subscribeRobot(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

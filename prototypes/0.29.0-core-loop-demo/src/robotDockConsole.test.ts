@@ -6,11 +6,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
-import { createRobotDockUI } from './devices';
+import { createRobotDockUI, tendMiners } from './devices';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
 import { bindRobotDigDoc, diggerAt, tendRobotDig } from './robotDigDoc';
-import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
+import { bindRobotDoc, readRobotConfig, subscribeRobot, writeRobotConfig } from './robotDoc';
 
 /** As much of an element as the console asks for, and what it hears. */
 let press: Record<string, () => void>;
@@ -71,6 +71,20 @@ it('leaves all else a robot is set to as it is while its script is edited', () =
   ui.unmount();
 });
 
+it('has a mining robot written down where its ship is, once the room is all here', () => {
+  const ship = new Y.Doc();
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(ship);
+  const off = subscribeRobot((mine) => { if (mine) tendMiners(); }); // main.ts
+  ship.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+  setRoomStateArrivedCheck(() => false);
+  writeRobotConfig('d1', { routine: 'dig' });
+  expect(diggerAt('d1')).toBeNull();
+  setRoomStateArrivedCheck(() => true);
+  tendMiners();
+  expect(diggerAt('d1')?.doing).toBe('away'); // the ship is at a station
+  off();
+});
+
 it('starts and stops a mining robot at once, and gives its ore to the owner alone', async () => {
   const NOON = 20_810 * 86_400_000 + 43_200_000;
   vi.useFakeTimers({ toFake: ['Date'], now: NOON });
@@ -85,6 +99,7 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   });
   const ship = new Y.Doc();
   for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(ship);
+  const off = subscribeRobot((mine) => { if (mine) tendMiners(); }); // main.ts
   ship.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
   let may = true;
   const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => may });
@@ -126,4 +141,5 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   pressIn({ digOre: '' });
   expect(readRobotConfig('d1')).toEqual({ routine: 'idle', parked: true });
   ui.unmount();
+  off();
 });
