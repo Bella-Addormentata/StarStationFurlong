@@ -167,6 +167,20 @@ describe('whose a room is', () => {
     deedToMend(doc, MADE)!();
     expect(seen).toEqual([ann.pub, ann.pub, ann.pub]);
     expect(doc.getMap('roomInfo').get('owner')).toBe(ann.id);
+    // Nor with all of the deed.
+    doc.transact(() => {
+      doc.getMap(DEED_MAP).clear();
+      doc.getMap('roomInfo').delete('owner');
+    });
+    expect(deedOwnerIn(doc, MADE)).toBe(ann.pub);
+    deedToMend(doc, MADE)!();
+    // Also for whoever comes in just then, and in a copy that is empty yet it says nothing.
+    doc.getMap('roomInfo').delete('owner');
+    for (const who of [ben, ann]) {
+      const copy = seenBy(who, doc);
+      expect(deedOwnerIn(copy, MADE)).toBe(ann.pub);
+      expect(deedOwnerIn(new Y.Doc(), MADE)).toBeUndefined();
+    }
     // In a room from before deeds there is nothing else that says it.
     const old = room(false);
     expect(deedOwnerIn(old, OLD)).toBeUndefined();
@@ -638,6 +652,18 @@ describe('offers', () => {
     vi.setSystemTime(NOW + 1_000);
     expect(redeem(doc, ben, second, MADE)).toEqual({ ok: true });
     expect(ownerKeyIn(doc, MADE)).toBe(ben.pub);
+  });
+
+  it('older than one that a game forgets are dead for it from then on', () => {
+    const doc = room();
+    const offer = offerOf(ann, MADE);
+    seenBy(ben, doc);
+    const [memory] = JSON.parse(storage.get('ssf-room-deeds')!);
+    const takenBack = Array.from({ length: 201 }, (_, i) => [`x${i}`, NOW + i]);
+    storage.set('ssf-room-deeds', JSON.stringify([{ ...memory, takenBack }]));
+    vi.setSystemTime(NOW + 1_000);
+    expect(redeem(copyOf(doc), ben, offer, MADE)).toEqual({ ok: false, error: 'The maker revoked this offer.' });
+    expect(keptDeed(MADE)).toMatchObject({ over: NOW, ended: { size: 200 } });
   });
 
   it('are dead once the room changed hands, though it came back', () => {
