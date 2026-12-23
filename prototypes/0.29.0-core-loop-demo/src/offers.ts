@@ -249,7 +249,7 @@ function checkCommon(o: TransferOffer, myPub: string): string | null {
   if (o.price !== 0) return 'Priced offers arrive with the Registry — only gifts settle today.';
   if (o.toPub && o.toPub !== myPub) return 'This offer is made out to someone else.';
   if (o.makerPub === myPub) return 'This is your own offer — revoke it instead.';
-  const mark = nonceMark(o.nonce);
+  const mark = offerMark(o);
   if (mark) return mark.status === 'redeemed' ? 'Already redeemed.' : 'The maker revoked this offer.';
   return null;
 }
@@ -262,6 +262,16 @@ function deedMoved(doc: Y.Doc, o: TransferOffer): string | null {
   return ownerKeyIn(doc, roomId) === o.makerPub && o.issuedAt > (deed?.since ?? 0) ? null : 'The deed has changed hands since this offer was made.';
 }
 
+/** What became of an offer, as the doc of its room has it. The marks are not
+ *  signed: that somebody took a deed counts only once the deed says so. Until then
+ *  they did it with a game from before signed deeds, or only wrote that they did,
+ *  and whoever the offer is for can still take it. */
+export function offerMark(o: TransferOffer, doc = docAlive() ? boundDoc : null): OfferMark | null {
+  const mark = doc && readMark(doc.getMap('offers').get(o.nonce));
+  if (!doc || mark?.status !== 'redeemed' || o.asset.kind !== 'deed' || !deedIn(doc, o.asset.roomId)) return mark;
+  return deedMoved(doc, o) ? mark : null;
+}
+
 /** 🔒 What the casino does as a deed is redeemed on this page, inside the
  *  redemption's transaction (computedTable registers adoptFairOnlyGames: the
  *  maker's FAIR ONLY games move to the redeemer's key with the deed, design
@@ -271,10 +281,11 @@ export function setDeedRedeemed(fn: ((o: TransferOffer) => void) | null): void {
   deedRedeemed = fn;
 }
 
-/** 🔏 The player's own games stand by their offers. One that somebody took with
- *  a game from before signed deeds left a mark here and no line on the deed, so
- *  the room still counts as the player's: their signature gives it now. Not once
- *  the offer has run out: anybody can write a mark, and any time on it.
+/** 🔏 The player's own games stand by their offers. Where the one that an offer
+ *  names took it with a game from before signed deeds, there is a mark here and no
+ *  line on the deed, so the room still counts as the player's: their signature
+ *  gives it now. Anybody can write a mark, with any name and any time on it. So
+ *  not once the offer has run out, and not where it is open to anyone.
  *
  *  A changed game can still take one that ran out, by saying that it was earlier.
  *  So a month later the offer is ended for good. Not at once: somebody may have
@@ -292,9 +303,9 @@ export function standByOffers(roomId: string): void {
       continue;
     }
     const mark = nonceMark(offer.nonce);
-    if (moved || mark?.status !== 'redeemed' || (offer.toPub ?? mark.byPub) !== mark.byPub) continue;
+    if (moved || mark?.status !== 'redeemed' || mark.byPub !== offer.toPub) continue;
     boundDoc!.transact(() => {
-      giveDeed(boundDoc!, roomId, mark.byPub);
+      if (!giveDeed(boundDoc!, roomId, mark.byPub)) return;
       // The plain owner as well, as with every hand-over: the list of the player's
       // modules goes by the last change of that (ownerWrites.ts).
       const room = boundDoc!.getMap('roomInfo');
@@ -442,7 +453,7 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
 
   // Already settled/revoked in the module's own record?
   const offers = doc.getMap('offers');
-  const prior = readMark(offers.get(o.nonce));
+  const prior = offerMark(o, doc);
   if (prior) return { ok: false, error: prior.status === 'redeemed' ? 'Already redeemed.' : 'The maker revoked this offer.' };
 
   // Office guard (lightweight read of the module's venture record).
@@ -502,10 +513,11 @@ export function offersMade(): MadeOfferEntry[] {
 
 export function recordOfferMade(offer: TransferOffer): void {
   try {
-    const rest = offersMade().filter((e) =>
-      e.offer.nonce !== offer.nonce && (e.offer.expiresAt > Date.now() || e.offer.asset.kind === 'deed')); // those until they are ended: standByOffers
-    localStorage.setItem(MADE_KEY, JSON.stringify(
-      [{ offer, encoded: encodeOffer(offer) }, ...rest].slice(0, MAX_MADE)));
+    let others = 0;
+    const rest = offersMade().filter(({ offer: o }) => o.nonce !== offer.nonce
+      && (o.asset.kind === 'deed' // however many: each until it is ended (standByOffers)
+        || (o.expiresAt > Date.now() && ++others < MAX_MADE)));
+    localStorage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
   } catch { /* session-only */ }
 }
 

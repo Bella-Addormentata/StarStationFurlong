@@ -17,6 +17,7 @@ import type { DoorPairing, DoorRecord } from './doorsDoc';
 import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
 import { isDockChain } from './adapter';
 import type { HullTank } from './hullTank';
+import { isMadeRoomId, type Deed } from './roomDeed';
 import { isDeedHolder, legacyOwnerMarker } from './roomOwner';
 
 const MAX_NAME = 64;
@@ -59,6 +60,9 @@ export interface CandidateInput {
   /** The local identity key (keypair getIdentityPub), which still names an
    *  owner back on a fresh player id (ownerIsMe). */
   identityPub?: string;
+  /** 🔏 A module's signed deed as this game remembers it (roomDeedDoc
+   *  keptDeed), null for one it has not seen. Absent: it has seen none. */
+  deedOf?: (roomId: string) => Deed | null;
   /** The station's welcome room: its front door, never taken apart. */
   welcomeRoomId?: string | null;
   /** The rooms whose records in this room doc's shared atlas name a module
@@ -129,6 +133,10 @@ export function ownerIsMe(owner: AtlasOwner, me: { playerId: string; identityPub
  *    One whose owner the atlas never learned waits for someone to step
  *    inside: having minted it is no proof it is still ours, as its deed may
  *    have changed hands since;
+ *  - its signed deed, as this game remembers it (deedOf), must bear that out:
+ *    the atlas's owner is what anybody in the station wrote there, or the one
+ *    from before a line this game can't read. A module that was made with a deed
+ *    waits for someone to step inside and read it;
  *  - it must hang only off this room: a module still joined to another, or
  *    with a ship docked at it, would leave that one cut off. That is read
  *    from its own record and every record naming it, in the atlas and in
@@ -149,6 +157,10 @@ export function removalBlocker(input: CandidateInput, roomId: string): string | 
   if (owner === undefined) return "its owner isn't known yet; step inside it once";
   const verified = owner !== null && !legacyOwnerMarker(owner.id);
   if (verified && !ownerIsMe(owner, input)) return `it belongs to ${owner.name || 'someone else'}`;
+  const deed = input.deedOf?.(roomId) ?? null;
+  if (!deed && isMadeRoomId(roomId)) return "its deed isn't known here yet; step inside it once";
+  if (deed?.owner === null) return 'a newer version of the game wrote in its deed whose it is';
+  if (deed && deed.owner !== input.identityPub) return 'it belongs to someone else';
   // What its own robots are at on the module itself.
   const own = entry.builds?.find((b) => b.roomId === roomId);
   if (own) return own.kind === 'tanks' ? 'fuel tanks are being built on it' : own.kind === 'tanksOff' ? 'its fuel tanks are being taken off' : 'its end cap is off';

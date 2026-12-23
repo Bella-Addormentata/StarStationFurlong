@@ -18,8 +18,8 @@ import { getIdentityPub, hasStoredIdentity, signIdentity, verifyIdentityStrict }
 import type { TransferOffer } from './offerBytes';
 import { legacyOwnerMarker } from './roomOwner';
 import {
-  LATEST, deedLineId, firstDeedLine, isDeedKey, isMadeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, signDeedLine,
-  type Deed, type DeedDraft, type DeedLine,
+  LATEST, deedLineId, firstDeedLine, isDeedKey, isMadeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, signDeedLine, toRemember,
+  type Deed, type DeedDraft, type DeedLine, type DeedMemory,
 } from './roomDeed';
 
 /** Lines by their id. */
@@ -27,18 +27,16 @@ export const DEED_MAP = 'deed';
 
 // ── What this game remembers ────────────────────────────────────────────────
 
-const KEY = 'ssf-room-deeds'; // [{ room, lines, id }, …], seen last at the end
+const KEY = 'ssf-room-deeds'; // [{ room, lines, from, ended, id }, …], seen last at the end
 
 /** Past it the ones seen longest ago go, but for the player's own. */
 const ROOMS_MAX = 200;
-/** A deed that is longer than this, some forty changes of hands, is not kept: the
- *  owners of one room could fill the storage of all who visit it. */
+/** As many letters of the lines of one deed, for some forty changes of hands: else
+ *  the owners of one room could fill the storage of all who visit it. */
 const DEED_MAX = 16_000;
 
-interface Remembered {
+interface Remembered extends DeedMemory {
   room: string;
-  /** Signed ones only. */
-  lines: DeedLine[];
   /** The player id its owner had here. */
   id: string;
 }
@@ -59,7 +57,6 @@ function remembered(): Remembered[] {
 const keptOf = (roomId: string): Remembered | undefined => remembered().find((r) => r.room === roomId);
 
 function remember(seen: Remembered): void {
-  if (JSON.stringify(seen.lines).length > DEED_MAX) return;
   const all = [...remembered().filter((r) => r.room !== seen.room), seen];
   const me = hasStoredIdentity() ? getIdentityPub() : ''; // asking a newcomer who they are would mint their key
   for (let i = 0; all.length > ROOMS_MAX && i < all.length; ) {
@@ -105,35 +102,32 @@ function verifyOnce(pub: string, bytes: Uint8Array, sig: string): boolean {
   return ok;
 }
 
-/** The deed of each doc as it was read last, and how often its lines changed. */
-interface LastRead {
-  changes: number;
-  at?: number;
-  roomId?: string;
-  plain?: string;
-  deed: Deed | null;
-}
-const reads = new WeakMap<Y.Doc, LastRead>();
+/** The deed of each doc as it was read last, and out of what. Not told by an
+ *  observer: the casino asks before those of the map have had their turn. */
+const reads = new WeakMap<Y.Doc, { roomId: string; plain?: string; lines: unknown[]; deed: Deed | null }>();
 
 /** The deed of the room this doc is of; null where it has none. */
 export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
-  const lines = doc.getMap<unknown>(DEED_MAP);
-  const last: LastRead = reads.get(doc) ?? { changes: 0, deed: null };
-  if (!reads.has(doc)) {
-    reads.set(doc, last);
-    lines.observe(() => { last.changes += 1; });
-  }
+  const lines = [...doc.getMap<unknown>(DEED_MAP).values()];
   const plain = plainOwnerKey(doc);
-  if (last.at === last.changes && last.roomId === roomId && last.plain === plain) return last.deed;
+  const last = reads.get(doc);
+  if (last?.roomId === roomId && last.plain === plain
+    && last.lines.length === lines.length && lines.every((line, i) => Object.is(line, last.lines[i]))) return last.deed;
   const known = keptOf(roomId);
-  const deed = believed(readDeed(roomId, lines.values(), { known: known?.lines, plain, verify: verifyOnce }), known, plain);
+  const deed = believed(readDeed(roomId, lines, { known, plain, verify: verifyOnce }), known, plain);
   if (deed) {
-    const signed = deed.lines.filter((line) => line.sig !== '');
     const id = plain !== undefined && deed.owner === plain ? String(doc.getMap('roomInfo').get('owner')) : known?.id ?? '';
-    if (id !== known?.id || JSON.stringify(signed) !== JSON.stringify(known.lines)) remember({ room: roomId, lines: signed, id });
+    const seen: Remembered = { room: roomId, ...toRemember(deed, known?.from, DEED_MAX), id };
+    if (JSON.stringify(seen) !== JSON.stringify(known)) remember(seen);
   }
-  Object.assign(last, { at: last.changes, roomId, plain, deed });
+  reads.set(doc, { roomId, plain, lines, deed });
   return deed;
+}
+
+/** The deed of a room the player is not in, as this game remembers it. */
+export function keptDeed(roomId: string): Deed | null {
+  const known = keptOf(roomId);
+  return known ? readDeed(roomId, [], { known, verify: verifyOnce }) : null;
 }
 
 /** Anybody could sign a first line for a room from before deeds. So where this
@@ -166,8 +160,6 @@ export function ownerKeyIn(doc: Y.Doc, roomId: string): string | undefined {
 function write(doc: Y.Doc, roomId: string, draft: DeedDraft): Deed | null {
   const line = signDeedLine(draft, signIdentity);
   doc.getMap(DEED_MAP).set(deedLineId(line), line);
-  const last = reads.get(doc);
-  if (last) last.changes += 1; // inside a transaction the observer comes too late
   return deedIn(doc, roomId);
 }
 
@@ -182,12 +174,12 @@ export function beginDeed(doc: Y.Doc, roomId: string, roomKeyB64?: string): Deed
   return write(doc, roomId, first);
 }
 
-/** The player gives their room to `to`. */
-export function giveDeed(doc: Y.Doc, roomId: string, to: string, roomKeyB64?: string): void {
+/** The player gives their room to `to`. Is it theirs by its deed now? */
+export function giveDeed(doc: Y.Doc, roomId: string, to: string, roomKeyB64?: string): boolean {
   const me = getIdentityPub();
-  if (to === me || !isDeedKey(to)) return;
+  if (to === me || !isDeedKey(to)) return false;
   const deed = beginDeed(doc, roomId, roomKeyB64);
-  if (deed?.owner === me) write(doc, roomId, nextDeedLine(deed, { k: 'gave', to }, Date.now()));
+  return deed?.owner === me && write(doc, roomId, nextDeedLine(deed, { k: 'gave', to }, Date.now()))?.owner === to;
 }
 
 /** The player takes the owner's offer of a room. */

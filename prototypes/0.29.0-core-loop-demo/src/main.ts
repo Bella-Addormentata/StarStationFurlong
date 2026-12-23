@@ -735,7 +735,7 @@ import {
   redeemDeedOffer,
   redeemShareOffer,
   revokeOffer,
-  nonceMark,
+  offerMark,
   listOfferMarks,
   offersMade,
   recordOfferMade,
@@ -9842,7 +9842,7 @@ function offersOutRows(
   if (!rows.length) return "";
   const items = rows
     .map(({ offer }) => {
-      const mark = atAsset ? nonceMark(offer.nonce) : null;
+      const mark = atAsset ? offerMark(offer) : null;
       const status = mark
         ? mark.status === "redeemed"
           ? `✓ redeemed by ${esc(mark.byName || "a clone")}`
@@ -10529,7 +10529,7 @@ function renderVenturesApp(): void {
         : settleHere
           ? "✓ you are standing at the office"
           : `travel to <b>${esc(pending.asset.ventureName)}</b>'s office to redeem`;
-    const mark = settleHere ? nonceMark(pending.nonce) : null;
+    const mark = settleHere ? offerMark(pending) : null;
     const dead =
       pending.expiresAt <= Date.now()
         ? "This offer has expired."

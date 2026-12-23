@@ -20,10 +20,12 @@ vi.stubGlobal('localStorage', {
 
 const { getIdentityPub, hasStoredIdentity, importRecoveryKey, previewRecoveryKey, signIdentity } = await import('./keypair');
 const {
-  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, ownerKeyIn, plainOwnerKey, takeDeed,
+  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, ownerKeyIn, plainOwnerKey, takeDeed,
 } = await import('./roomDeedDoc');
 const { deedLineId, firstDeedLine, madeRoomId, nextDeedLine, roomSalt, signDeedLine } = await import('./roomDeed');
-const { bindOffers, makeOffer, nonceMark, offersMade, recordOfferMade, redeemDeedOffer, revokeOffer, settleDeedInDoc, standByOffers } = await import('./offers');
+const {
+  bindOffers, makeOffer, nonceMark, offerMark, offersMade, recordOfferMade, redeemDeedOffer, revokeOffer, settleDeedInDoc, standByOffers,
+} = await import('./offers');
 const { sayGone, sayOfModule } = await import('./myModules');
 const { ownerWrite } = await import('./ownerWrites');
 
@@ -135,6 +137,20 @@ describe('whose a room is', () => {
     expect(ownerKeyIn(cats, MADE)).toBeUndefined();
   });
 
+  it('is known as soon as a line of the deed comes in, whoever asks first', () => {
+    const doc = room();
+    doc.getMap(DEED_MAP).set('x', 'junk');
+    const seen: unknown[] = [ownerKeyIn(doc, MADE)];
+    const there = copyOf(doc);
+    there.transact(() => {
+      there.getMap(DEED_MAP).delete('x'); // as many as before
+      giveDeed(there, MADE, ben.pub);
+    });
+    doc.on('beforeObserverCalls', () => { seen.push(ownerKeyIn(doc, MADE)); }); // the casino counts here
+    sync(there, doc);
+    expect(seen).toEqual([ann.pub, ben.pub]);
+  });
+
   it('is not known yet while the room’s own data is on its way', () => {
     expect(deedOwnerIn(new Y.Doc(), MADE)).toBeUndefined();
   });
@@ -153,6 +169,9 @@ describe('whose a room is', () => {
       const theirs = seenBy(who, doc, OLD);
       expect(deedOwnerIn(theirs, OLD)).toBeUndefined();
       expect(ownerKeyIn(theirs, OLD)).toBe(ann.pub);
+      // It counts once the room was given to him with a game from before deeds.
+      setOwner(theirs, ben.id);
+      expect(deedOwnerIn(theirs, OLD)).toBe(ben.pub);
     }
   });
 });
@@ -355,11 +374,9 @@ describe('a hand-over', () => {
 
   it('is none to oneself, to what is no key, or by somebody else', () => {
     const doc = room();
-    giveDeed(doc, MADE, ann.pub);
-    giveDeed(doc, MADE, '');
-    giveDeed(doc, MADE, 'somebody');
+    for (const to of [ann.pub, '', 'somebody']) expect(giveDeed(doc, MADE, to)).toBe(false);
     ben.plays();
-    giveDeed(doc, MADE, ben.pub.replace(/^./, 'x'));
+    expect(giveDeed(doc, MADE, ben.pub.replace(/^./, 'x'))).toBe(false);
     takeDeed(doc, MADE, makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ben', {}));
     endDeedOffer(doc, MADE, 'n1');
     expect(doc.getMap(DEED_MAP).size).toBe(1);
@@ -367,7 +384,7 @@ describe('a hand-over', () => {
 });
 
 describe('what a game remembers', () => {
-  const kept = (): { room: string; lines: unknown[]; id: string }[] => JSON.parse(storage.get('ssf-room-deeds') ?? '[]') as never;
+  const kept = (): { room: string; lines: unknown[]; from?: unknown; id: string }[] => JSON.parse(storage.get('ssf-room-deeds') ?? '[]') as never;
 
   it('is the deeds of two hundred rooms, and all of the player’s own', () => {
     ann.plays();
@@ -387,15 +404,57 @@ describe('what a game remembers', () => {
     expect(ownerKeyIn(own, MADE)).toBe(ann.pub);
   });
 
-  it('leaves out a deed that two owners wrote full', () => {
+  it('is not all of a deed that two owners wrote full, but whose the room is', () => {
     const doc = room();
-    for (let i = 0; i < 80; i++) {
-      const [who, to] = i % 2 ? [ben, ann] : [ann, ben];
-      who.plays();
-      giveDeed(doc, MADE, to.pub);
-    }
-    expect(ownerKeyIn(seenBy(cat, doc), MADE)).toBe(ann.pub);
-    expect(kept()).toEqual([]);
+    const goesBackAndForth = (times: number): void => {
+      for (let i = 0; i < times; i++) {
+        const [who, to] = ownerKeyIn(doc, MADE) === ann.pub ? [ann, ben] : [ben, ann];
+        who.plays();
+        expect(giveDeed(doc, MADE, to.pub)).toBe(true);
+      }
+    };
+    goesBackAndForth(20);
+    seenBy(cat, doc);
+    expect(kept()).toMatchObject([{ lines: { length: 21 } }]);
+    expect(kept()[0].from).toBeUndefined();
+    goesBackAndForth(61);
+    seenBy(ben, doc);
+    const offer = makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ben', {});
+    vi.setSystemTime(NOW + 1_000);
+    const before = copyOf(doc);
+    endDeedOffer(doc, MADE, offer.nonce);
+
+    // Cat has been there. Then somebody takes the last lines out, the way to Ben and
+    // the end of his offer with them, and puts in that Ann took the offer.
+    const cats = seenBy(cat, doc);
+    expect(JSON.stringify(kept()[0].lines).length).toBeGreaterThan(15_000);
+    expect(JSON.stringify(kept()[0]).length).toBeLessThan(17_000);
+    annsLaptop.plays();
+    takeDeed(before, MADE, offer);
+    expect(ownerKeyIn(before, MADE)).toBe(ann.pub);
+    cat.plays();
+    sync(before, cats);
+    const { head, lines } = deedIn(cats, MADE)!;
+    for (const id of [head, deedLineId(lines.at(-1)!)]) cats.getMap(DEED_MAP).delete(id);
+    expect(ownerKeyIn(cats, MADE)).toBe(ben.pub);
+    deedToMend(cats, MADE)!();
+    expect(ownerKeyIn(copyOf(cats), MADE)).toBe(ben.pub);
+    expect(cats.getMap(DEED_MAP).has(head)).toBe(true);
+    // Or all of them.
+    takeover(cats);
+    setOwner(cats, ann.id);
+    expect(ownerKeyIn(cats, MADE)).toBe(ben.pub);
+    expect(keptDeed(MADE)).toMatchObject({ owner: ben.pub, ended: new Set([offer.nonce]) });
+  });
+
+  it('is there for a room they are not in', () => {
+    const doc = room();
+    expect(keptDeed(MADE)?.owner).toBe(ann.pub);
+    giveDeed(doc, MADE, ben.pub);
+    expect(keptDeed(MADE)?.owner).toBe(ben.pub);
+    expect(keptDeed(OLD)).toBeNull();
+    cat.plays();
+    expect(keptDeed(MADE)).toBeNull();
   });
 
   it('holds for this session where the storage takes nothing', () => {
@@ -576,11 +635,29 @@ describe('offers', () => {
     expect(offersMade().map((made) => made.offer.nonce)).toEqual([next.nonce, offer.nonce]);
   });
 
+  it('stay on that list however many there are, where of those of shares the last ones do', () => {
+    ann.plays();
+    const share = () => makeOffer({ kind: 'shares', ventureId: 'v1', ventureName: 'Ore Inc', officeRoomId: OLD, count: 2 }, 'ann', {});
+    const [shares, deeds] = [[] as string[], [] as string[]];
+    for (let i = 0; i < 40; i++) {
+      deeds.unshift(offerOf(ann, MADE).nonce);
+      const offer = share();
+      recordOfferMade(offer);
+      shares.unshift(offer.nonce);
+    }
+    const kept = (kind: string) => offersMade().filter(({ offer }) => offer.asset.kind === kind).map(({ offer }) => offer.nonce);
+    expect(kept('deed')).toEqual(deeds);
+    expect(kept('shares')).toEqual(shares.slice(0, 32));
+  });
+
   describe('taken by an older game, which signs nothing', () => {
+    const mark = (doc: Y.Doc, byPub: string, nonce: string, status = 'redeemed') => {
+      doc.getMap('offers').set(nonce, { status, byPub, byName: 'somebody', at: Date.now(), exp: NOW + 7 * DAY, kind: 'deed' });
+    };
     /** What such a game writes. */
     const oldGameTakes = (doc: Y.Doc, who: Player, nonce: string) => doc.transact(() => {
       setOwner(doc, who.id);
-      doc.getMap('offers').set(nonce, { status: 'redeemed', byPub: who.pub, byName: who.name, at: Date.now(), exp: NOW + 7 * DAY, kind: 'deed' });
+      mark(doc, who.pub, nonce);
     });
 
     it('are signed by the maker’s game, once it is there', () => {
@@ -618,7 +695,7 @@ describe('offers', () => {
 
     it('are not once the offer has run out, whenever the mark says it was', () => {
       const doc = room();
-      const offer = offerOf(ann, MADE);
+      const offer = offerOf(ann, MADE, ben);
       vi.setSystemTime(NOW + 1_000);
       oldGameTakes(doc, ben, offer.nonce);
       vi.setSystemTime(offer.expiresAt);
@@ -641,6 +718,67 @@ describe('offers', () => {
         expect(ownerKeyIn(doc, MADE)).toBe(ann.pub);
       }
       expect(nonceMark(offer.nonce)?.status).toBe('redeemed');
+    });
+
+    it('are not where the offer was open to anyone: whoever has it can still take it', () => {
+      const doc = room();
+      const offer = offerOf(ann, MADE);
+      vi.setSystemTime(NOW + 1_000);
+      oldGameTakes(doc, ben, offer.nonce);
+      mark(doc, cat.pub, offer.nonce); // she saw its number there
+      bindOffers(doc);
+      standByOffers(MADE);
+      expect(ownerKeyIn(doc, MADE)).toBe(ann.pub);
+      expect(offerMark(offer)).toBeNull();
+      expect(redeem(doc, ben, offer, MADE)).toEqual({ ok: true });
+      expect(ownerKeyIn(doc, MADE)).toBe(ben.pub);
+      expect(offerMark(offer)?.byPub).toBe(ben.pub);
+      expect(redeem(doc, cat, offer, MADE)).toEqual({ ok: false, error: 'Already redeemed.' });
+    });
+
+    it('can be settled by their maker all the same, and stay dead where the mark says that the maker took them back', () => {
+      const doc = room();
+      const [offer, back] = [offerOf(ann, MADE), offerOf(ann, MADE)];
+      vi.setSystemTime(NOW + 1_000);
+      oldGameTakes(doc, ben, offer.nonce);
+      mark(doc, ann.pub, back.nonce, 'revoked');
+      bindOffers(doc);
+      expect(offerMark(back)?.status).toBe('revoked');
+      expect(redeem(doc, ben, back, MADE)).toEqual({ ok: false, error: 'The maker revoked this offer.' });
+      const to = { playerId: ben.id, name: 'ben', keyB64: ben.pub };
+      ann.plays();
+      expect(settleDeedInDoc(doc, back, to)).toEqual({ ok: false, error: 'The maker revoked this offer.' });
+      expect(settleDeedInDoc(doc, offer, to)).toEqual({ ok: true });
+      expect(settleDeedInDoc(doc, offer, to)).toEqual({ ok: false, error: 'Already redeemed.' });
+      expect(ownerKeyIn(doc, MADE)).toBe(ben.pub);
+    });
+
+    it('go by the mark alone in a room without a deed', () => {
+      const doc = room(false);
+      const offer = offerOf(ann, OLD);
+      vi.setSystemTime(NOW + 1_000);
+      mark(doc, ben.pub, offer.nonce);
+      expect(redeem(doc, ben, offer, OLD)).toEqual({ ok: false, error: 'Already redeemed.' });
+    });
+
+    it('change nothing where a mark names their maker, or no key', () => {
+      for (const key of [ann.pub, 'no key', '']) {
+        const doc = room();
+        ann.plays();
+        const offer = makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ann', { toPub: key });
+        const open = offerOf(ann, MADE);
+        recordOfferMade(offer);
+        vi.setSystemTime(NOW + 1_000);
+        for (const { nonce } of [offer, open]) mark(doc, key, nonce);
+        bindOffers(doc);
+        let writes = 0;
+        doc.on('update', () => {
+          if (++writes > 20) throw new Error('writes again and again');
+          standByOffers(MADE); // as the game does whenever the room's owner is written
+        });
+        standByOffers(MADE);
+        expect([writes, ownerKeyIn(doc, MADE)]).toEqual([0, ann.pub]);
+      }
     });
   });
 });

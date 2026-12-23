@@ -24,6 +24,8 @@ import { bindModuleBuildDoc, builtModules, readRoomBuilds } from './moduleBuildD
 import { newsOf, type BuildNews } from './moduleBuildNews';
 import { apartBill, apartSteps, moduleBill } from './moduleSize';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
+import { madeRoomId } from './roomDeed';
+import { beginDeed, giveDeed } from './roomDeedDoc';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -166,6 +168,28 @@ describe('what a room can take apart', () => {
     expect(ownerIsMe({ id: 'p-me' }, { playerId: 'p-me' })).toBe(true);
     expect(ownerIsMe({ id: 'p-old' }, { playerId: 'p-me', identityPub: '' })).toBe(false);
     expect(ownerIsMe({ id: 'Local-Clone', key: KEY }, { playerId: 'p-me', identityPub: KEY })).toBe(false);
+  });
+
+  it('takes apart no module whose signed deed says that it is another’s, or can’t be read', () => {
+    const doors = hub();
+    const blocked = (owner: string | null | undefined, roomId = 'room-b') => removalBlocker(input(doors, {
+      identityPub: 'my-key',
+      deedOf: (id) => (id !== roomId || owner === undefined ? null : { owner, lines: [], head: '', since: 0, ended: new Set() }),
+    }), roomId);
+    expect(blocked(undefined)).toBeNull(); // from before deeds
+    expect(blocked('my-key')).toBeNull();
+    expect(blocked('their-key')).toBe('it belongs to someone else');
+    expect(blocked(null)).toBe('a newer version of the game wrote in its deed whose it is');
+    // Whoever the station says it is.
+    expect(blocked('my-key', 'room-c')).toBe('it belongs to Sam');
+    // One that was made with a deed, as long as nobody here has seen that.
+    const made = madeRoomId('my-key', 'salt');
+    for (const owner of [{ id: 'p-me' }, null]) {
+      harvestIntoAtlas({ roomId: made, name: 'ATTIC', doors: [{ doorId: 'east', targetSeed: seed('room-a'), transient: false }], owner });
+      expect(blocked(undefined, made)).toBe("its deed isn't known here yet; step inside it once");
+      expect(blocked('my-key', made)).toBeNull();
+      expect(blocked('their-key', made)).toBe('it belongs to someone else');
+    }
   });
 
   it('reads a neighbour named like an Object property as a module it knows nothing of', () => {
@@ -378,6 +402,18 @@ describe('taking a module apart', () => {
     writeDoorPairing('d:2', seed('room-b'));
     expect(startTakingApart('room-a', 'room-b', 'east')).toBeNull();
     expect(job()?.doorId).toBe('east');
+  });
+
+  it('starts on none that this player gave away, though the station has not heard of it', () => {
+    const garden = new Y.Doc();
+    garden.getMap('players').set(getPlayerId(), { keyB64: getIdentityPub() });
+    garden.getMap('roomInfo').set('owner', getPlayerId());
+    beginDeed(garden, 'room-b');
+    expect(modulesToTakeApart('room-a')[0].blocked).toBeNull();
+    giveDeed(garden, 'room-b', 'k'.repeat(43));
+    expect(modulesToTakeApart('room-a')[0].blocked).toBe('it belongs to someone else');
+    expect(startTakingApart('room-a', 'room-b')).toBe('it belongs to someone else');
+    expect(readRoomBuilds().builds).toEqual([]);
   });
 
   it('starts on none that can not come off, or is not there', () => {

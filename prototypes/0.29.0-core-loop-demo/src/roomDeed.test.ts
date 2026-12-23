@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { verifyIdentityStrict } from './keypair';
 import { offerSignBytes, type TransferOffer } from './offerBytes';
 import {
-  deedLineId, firstDeedLine, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, plainRoomName, readDeed, roomSalt, signDeedLine,
+  deedLineId, firstDeedLine, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, plainRoomName, readDeed, roomSalt, signDeedLine, toRemember,
   type Deed, type DeedDraft, type DeedLine,
 } from './roomDeed';
 
@@ -32,8 +32,8 @@ const MADE = madeRoomId(ann.pub, roomSalt(ROOM_KEY));
 const OLD = 'module-a1b2c3';
 
 const first = (room = MADE, who = ann): DeedLine => who.line(firstDeedLine(room, who.pub, ROOM_KEY));
-const read = (lines: readonly unknown[], known?: readonly DeedLine[], plain?: string, room = MADE): Deed | null =>
-  readDeed(room, lines, { known, plain });
+const read = (lines: readonly unknown[], known: readonly DeedLine[] = [], plain?: string, room = MADE): Deed | null =>
+  readDeed(room, lines, { known: { lines: [...known] }, plain });
 /** The line after `lines`, as `who` writes it. */
 const next = (lines: readonly DeedLine[], who: Player, line: Pick<DeedDraft, 'k' | 'to' | 'offer' | 'nonce'>, now = NOW, room = MADE): DeedLine =>
   who.line(nextDeedLine(read(lines, lines, undefined, room)!, line, now));
@@ -199,6 +199,13 @@ describe('an offer that somebody takes', () => {
     expect(read([first(), bens, take(ben, offer(ann))], [first()])?.owner).toBe(ben.pub);
   });
 
+  it('has a number that is not too long to remember', () => {
+    for (const [nonce, holds] of [['n'.repeat(64), true], ['n'.repeat(65), false]] as const) {
+      expect(read([first(), take(ben, offer(ann, { nonce }))])?.owner).toBe(holds ? ben.pub : ann.pub);
+      expect(read([first(), next([first()], ann, { k: 'ends', to: ann.pub, nonce }, NOW + 1)])?.ended.has(nonce)).toBe(holds);
+    }
+  });
+
   it('taken by one and taken back by the other at a time is as each game heard of it first', () => {
     const took = take(ben, offer(ann), NOW + 5);
     const [before, after] = [NOW + 2, NOW + 8].map((at) => next([first()], ann, { k: 'ends', to: ann.pub, nonce: 'n1' }, at));
@@ -225,6 +232,70 @@ describe('a room given to two', () => {
   it('is by the plain line for a game that heard of neither, then the earlier one’s', () => {
     expect(read([first(), cats, bens], [], cat.pub)?.owner).toBe(cat.pub);
     expect(read([first(), cats, bens], [], 'somebody')?.owner).toBe(ben.pub);
+  });
+});
+
+describe('what a game remembers of a deed', () => {
+  const lines = [first()];
+  lines.push(next(lines, ann, { k: 'gave', to: ben.pub }));
+  for (const nonce of ['n1', 'n2', 'n3']) lines.push(next(lines, ben, { k: 'ends', to: ben.pub, nonce }, NOW + lines.length));
+  const [made, gave, , ...ends] = lines;
+  const deed = read(lines)!;
+  const size = (some: readonly DeedLine[]): number => some.reduce((sum, line) => sum + JSON.stringify(line).length + 1, 0);
+  /** Cat takes an offer of Ben's. */
+  const took = (nonce: string) => cat.line(nextDeedLine(read([made, gave])!, {
+    k: 'took', to: cat.pub, offer: offer(ben, { issuedAt: NOW + 1, nonce }),
+  }, NOW + 50));
+
+  it('is all of it while there is room, then without the first ends of offers, then without the first hand-overs', () => {
+    expect(deed.lines).toEqual(lines);
+    const from = { owner: ann.pub, head: deedLineId(made), since: 0 };
+    for (const [kept, rest] of [
+      [lines, {}],
+      [[made, gave, ...ends], { ended: ['n1'] }],
+      [[made, gave], { ended: ['n1', 'n2', 'n3'] }],
+      [[gave], { from, ended: ['n1', 'n2', 'n3'] }],
+    ] as const) {
+      const memory = toRemember(deed, undefined, size(kept));
+      expect(memory).toEqual({ lines: kept, ...rest });
+      if (kept !== lines) expect(toRemember(deed, undefined, size(kept) - 1)).not.toEqual(memory);
+      // It says the same, with nothing in the room or all of it, and bit by bit comes to the same.
+      for (const raw of [[], lines]) {
+        const on = readDeed(MADE, raw, { known: memory })!;
+        expect(on).toMatchObject({ owner: ben.pub, head: deed.head, since: NOW, ended: deed.ended });
+        expect(toRemember(on, memory.from, size([gave]))).toEqual({ lines: [gave], from, ended: ['n1', 'n2', 'n3'] });
+      }
+    }
+  });
+
+  it('says whose the room is, and which offers are dead, whatever somebody took out or put in', () => {
+    const known = toRemember(deed, undefined, size([gave]));
+    const after = (...raw: DeedLine[]) => readDeed(MADE, raw, { known });
+    for (const nonce of ['n1', 'n2', 'n3']) expect(after(made, gave, took(nonce))?.owner).toBe(ben.pub);
+    // Who had it before can't give it away again.
+    expect(after(made, next([made], ann, { k: 'gave', to: cat.pub }, NOW + 60))?.owner).toBe(ben.pub);
+    // What Ben took back is over with the room.
+    const cats = after(took('n4'))!;
+    expect(cats).toMatchObject({ owner: cat.pub, lines: [gave, took('n4')], ended: new Set() });
+    expect(toRemember(cats, known.from, size(cats.lines))).toEqual({ lines: cats.lines, from: known.from });
+    expect(toRemember(cats, known.from, size([took('n4')]))).toEqual({ lines: [took('n4')], from: { owner: ben.pub, head: deed.head, since: NOW } });
+  });
+
+  it('is no more than two hundred offers that are over', () => {
+    const many = Array.from({ length: 201 }, (_, i) => `old${i}`);
+    expect(toRemember({ ...deed, ended: new Set([...many, 'n1', 'n2', 'n3']) }, undefined, size(lines))).toEqual({ lines, ended: many.slice(1) });
+  });
+
+  it('begins with the owner by whose offer the room went on, where that one signed no first line', () => {
+    const by = offer(ann, {}, OLD);
+    const [unsigned] = offeredDeed(OLD, by).lines;
+    const bens = ben.line(nextDeedLine(offeredDeed(OLD, by), { k: 'took', to: ben.pub, offer: by }, NOW + 5));
+    const old = read([bens], [], ben.pub, OLD)!;
+    expect(old.lines).toEqual([unsigned, bens]);
+    expect(toRemember(old, undefined, size(old.lines))).toEqual({ lines: [bens] });
+    const known = toRemember(old, undefined, size([bens]));
+    expect(known).toEqual({ lines: [bens], from: { owner: ann.pub, head: deedLineId(unsigned), since: 0 } });
+    expect(readDeed(OLD, [], { known })?.owner).toBe(ben.pub);
   });
 });
 
