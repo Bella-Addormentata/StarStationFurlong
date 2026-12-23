@@ -17,6 +17,10 @@ vi.stubGlobal('localStorage', {
   },
   removeItem: (k: string) => void storage.delete(k),
 });
+const heard: ((e: { key: string | null }) => void)[] = [];
+vi.stubGlobal('window', { addEventListener: (type: string, fn: (typeof heard)[number]) => { if (type === 'storage') heard.push(fn); } });
+/** The game in another window of this computer wrote something under `key`. */
+const otherWindow = (key: string | null): void => { for (const fn of heard) fn({ key }); };
 
 const { getIdentityPub, hasStoredIdentity, importRecoveryKey, previewRecoveryKey, signIdentity } = await import('./keypair');
 const {
@@ -153,6 +157,46 @@ describe('whose a room is', () => {
 
   it('is not known yet while the room’s own data is on its way', () => {
     expect(deedOwnerIn(new Y.Doc(), MADE)).toBeUndefined();
+  });
+
+  it('is said by the deed all the same once somebody takes the plain line out', () => {
+    const doc = room();
+    const seen: unknown[] = [deedOwnerIn(doc, MADE)];
+    doc.on('beforeObserverCalls', () => { seen.push(deedOwnerIn(doc, MADE)); }); // the casino counts here
+    doc.getMap('roomInfo').delete('owner');
+    deedToMend(doc, MADE)!();
+    expect(seen).toEqual([ann.pub, ann.pub, ann.pub]);
+    expect(doc.getMap('roomInfo').get('owner')).toBe(ann.id);
+    // In a room from before deeds there is nothing else that says it.
+    const old = room(false);
+    expect(deedOwnerIn(old, OLD)).toBeUndefined();
+    old.getMap('roomInfo').delete('owner');
+    expect(deedOwnerIn(old, OLD)).toBeUndefined();
+  });
+
+  it('is the same in all copies of the room on this computer, as soon as one of them has it', () => {
+    const doc = room();
+    const copies = [1, 2, 3].map(() => seenBy(cat, doc));
+    ann.plays();
+    giveDeed(doc, MADE, ben.pub);
+    cat.plays();
+    sync(doc, copies[0]);
+    expect(copies.map((copy) => ownerKeyIn(copy, MADE))).toEqual([ben.pub, ben.pub, ben.pub]);
+  });
+
+  it('is the same in the game in another window', () => {
+    const doc = room();
+    const cats = seenBy(cat, doc);
+    const before = storage.get('ssf-room-deeds')!;
+    ann.plays();
+    giveDeed(doc, MADE, ben.pub);
+    seenBy(cat, doc);
+    const after = storage.get('ssf-room-deeds')!;
+    for (const [kept, key, owner] of [[before, 'ssf-room-deeds', ann], [after, 'ssf-room-deeds', ben], ['[]', null, ann]] as const) {
+      storage.set('ssf-room-deeds', kept);
+      otherWindow(key);
+      expect(ownerKeyIn(cats, MADE)).toBe(owner.pub);
+    }
   });
 
   it('is not said by a deed that somebody signs for a room from before them', () => {
@@ -377,14 +421,15 @@ describe('a hand-over', () => {
     for (const to of [ann.pub, '', 'somebody']) expect(giveDeed(doc, MADE, to)).toBe(false);
     ben.plays();
     expect(giveDeed(doc, MADE, ben.pub.replace(/^./, 'x'))).toBe(false);
-    takeDeed(doc, MADE, makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ben', {}));
-    endDeedOffer(doc, MADE, 'n1');
+    const offer = makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ben', {});
+    takeDeed(doc, MADE, offer);
+    endDeedOffer(doc, MADE, offer);
     expect(doc.getMap(DEED_MAP).size).toBe(1);
   });
 });
 
 describe('what a game remembers', () => {
-  const kept = (): { room: string; lines: unknown[]; from?: unknown; id: string }[] => JSON.parse(storage.get('ssf-room-deeds') ?? '[]') as never;
+  const kept = (): { room: string; lines: unknown[]; from?: unknown; over: number; id: string }[] => JSON.parse(storage.get('ssf-room-deeds') ?? '[]') as never;
 
   it('is the deeds of two hundred rooms, and all of the player’s own', () => {
     ann.plays();
@@ -422,7 +467,7 @@ describe('what a game remembers', () => {
     const offer = makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ben', {});
     vi.setSystemTime(NOW + 1_000);
     const before = copyOf(doc);
-    endDeedOffer(doc, MADE, offer.nonce);
+    endDeedOffer(doc, MADE, offer);
 
     // Cat has been there. Then somebody takes the last lines out, the way to Ben and
     // the end of his offer with them, and puts in that Ann took the offer.
@@ -444,7 +489,7 @@ describe('what a game remembers', () => {
     takeover(cats);
     setOwner(cats, ann.id);
     expect(ownerKeyIn(cats, MADE)).toBe(ben.pub);
-    expect(keptDeed(MADE)).toMatchObject({ owner: ben.pub, ended: new Set([offer.nonce]) });
+    expect(keptDeed(MADE)).toMatchObject({ owner: ben.pub, ended: new Map([[offer.nonce, NOW + 1_000]]) });
   });
 
   it('is there for a room they are not in', () => {
@@ -495,6 +540,12 @@ describe('what a game remembers', () => {
     seenBy(ben, doc);
     expect(deedOfferTime(MADE, NOW)).toBe(NOW + DAY + 1);
     expect(makeOffer({ kind: 'deed', roomId: MADE, roomName: 'Den' }, 'Ben', {})).toMatchObject({ issuedAt: NOW + DAY + 1, expiresAt: NOW + 8 * DAY + 1 });
+    // The hand-over alone says it, and all offers may be over until a later time.
+    const [{ over: _, ...lines }] = kept();
+    for (const [memory, time] of [[lines, NOW + DAY], [{ ...lines, over: NOW + 2 * DAY }, NOW + 2 * DAY]] as const) {
+      storage.set('ssf-room-deeds', JSON.stringify([memory]));
+      expect(deedOfferTime(MADE, NOW)).toBe(time + 1);
+    }
   });
 
   it('is one that an offer can be made and taken at, also where the room was given at the end of time', () => {
@@ -564,6 +615,31 @@ describe('offers', () => {
     expect(redeem(doc, ben, second, MADE)).toEqual({ ok: true });
   });
 
+  it('taken back are dead by their time alone, where a game no longer knows their numbers', () => {
+    const doc = room();
+    const offer = offerOf(ann, MADE);
+    bindOffers(doc);
+    vi.setSystemTime(NOW - DAY); // Ann's clock was set back
+    revokeOffer(offer, 'Ann');
+    const [, over] = [...deedIn(doc, MADE)!.ended][0];
+    // The end of the offer is out of the room, and out of what these two remember.
+    const [first] = deedIn(doc, MADE)!.lines;
+    doc.getMap('offers').clear();
+    doc.getMap(DEED_MAP).forEach((_line, id) => { if (id !== deedLineId(first)) doc.getMap(DEED_MAP).delete(id); });
+    for (const who of [ann, ben]) {
+      who.plays();
+      storage.set('ssf-room-deeds', JSON.stringify([{ room: MADE, lines: [first], over, id: ann.id }]));
+    }
+    vi.setSystemTime(NOW + 1_000);
+    expect(redeem(doc, ben, offer, MADE)).toEqual({ ok: false, error: 'The maker revoked this offer.' });
+    // The next one she makes is good.
+    vi.setSystemTime(NOW - DAY);
+    const second = offerOf(ann, MADE);
+    vi.setSystemTime(NOW + 1_000);
+    expect(redeem(doc, ben, second, MADE)).toEqual({ ok: true });
+    expect(ownerKeyIn(doc, MADE)).toBe(ben.pub);
+  });
+
   it('are dead once the room changed hands, though it came back', () => {
     const doc = room();
     const offer = offerOf(ann, MADE);
@@ -621,7 +697,7 @@ describe('offers', () => {
 
     for (const now of [month, month + 1]) expect(comesBy(now)).toEqual([other.nonce]);
     expect(doc.getMap(DEED_MAP).size).toBe(lines + 1);
-    expect(deedIn(doc, MADE)).toMatchObject({ owner: ann.pub, ended: new Set([offer.nonce]) });
+    expect(deedIn(doc, MADE)).toMatchObject({ owner: ann.pub, ended: new Map([[offer.nonce, month]]) });
     expect(late()).toBe(ann.pub);
   });
 
@@ -647,6 +723,8 @@ describe('offers', () => {
     }
     const kept = (kind: string) => offersMade().filter(({ offer }) => offer.asset.kind === kind).map(({ offer }) => offer.nonce);
     expect(kept('deed')).toEqual(deeds);
+    expect(kept('shares')).toEqual(shares.slice(0, 32));
+    offerOf(ann, MADE);
     expect(kept('shares')).toEqual(shares.slice(0, 32));
   });
 
