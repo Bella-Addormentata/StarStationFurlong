@@ -766,9 +766,9 @@ pub struct MemberEntry {
     /// player's page, or of a computer that is on the room's record
     /// ([`ask_the_pages`]).
     waits: Option<Vec<u8>>,
-    /// The peer asked for the room when it was here, or was given it. What
-    /// other computers answer this one is handed on to it from then on
-    /// ([`hand_on_to`]): before, it gets that with the rest.
+    /// The peer asked for the room when it was here, or was given what there is
+    /// of it. What other computers answer this one is handed on to it from then
+    /// on ([`hand_on_to`]): before, it gets that with the rest.
     has_ours: bool,
     /// 🤝 Whom the peer is linked with in the room and what it has of it, as
     /// it last said ([`Links`]), and what this computer last told it of both.
@@ -859,6 +859,7 @@ impl MemberEntry {
     fn due(&mut self, we_have: bool, may_ask: bool) -> Option<Due> {
         let up = self.since.elapsed();
         let may_ask = may_ask && !self.settled;
+        let give_after = if we_have { GIVE_AFTER } else { GIVE_ANYWAY };
         let due = match self.copy() {
             // As long as the room is not here, one that a page has asked sends
             // all of it already. One that has not got it either is asked too:
@@ -869,8 +870,7 @@ impl MemberEntry {
             // the room on. It is asked unless a page here has done that, and
             // given the room unless a page there has asked for it.
             None if may_ask && up >= GIVE_AFTER && self.to_ask => Due::Question,
-            None if up >= GIVE_AFTER && we_have && !self.has_ours => Due::Room,
-            None if up >= GIVE_ANYWAY && !self.has_ours && self.page_asked.is_none() => Due::Room,
+            None if up >= give_after && !self.has_ours => Due::Room,
             _ => return None,
         };
         match due {
@@ -977,6 +977,14 @@ impl Room {
     /// Has this computer the room, as it says it to others ([`Links::copy`])?
     fn copy(&self) -> Option<bool> {
         self.served.then_some(self.is_here)
+    }
+
+    /// The room is in `doc` ([`the_room_is_in`]). What anybody was given of it
+    /// before ([`GIVE_ANYWAY`]) was not the room yet.
+    fn comes_in(&mut self) {
+        if !std::mem::replace(&mut self.is_here, true) {
+            self.remote_peers.values_mut().for_each(|member| member.has_ours = false);
+        }
     }
 
     /// Is one of the neighbors to be asked again now ([`ask_one_again`])?
@@ -5573,8 +5581,8 @@ async fn room_diff(rooms: &Mutex<HashMap<String, Room>>, room_id: &str, sv: Stat
 async fn apply_to_room(rooms: &Mutex<HashMap<String, Room>>, room_id: &str, update: Update) -> Option<Result<bool, yrs::error::UpdateError>> {
     let doc = room_doc(rooms, room_id, false)?;
     let (merged, is_here) = off_runtime(move || (merged(&doc, update), the_room_is_in(&doc.transact()))).await?;
-    if let Some(room) = rooms.lock().unwrap().get_mut(room_id) {
-        room.is_here |= is_here;
+    if let Some(room) = rooms.lock().unwrap().get_mut(room_id).filter(|_| is_here) {
+        room.comes_in();
     }
     Some(merged)
 }
@@ -6244,18 +6252,20 @@ mod page_frame_tests {
         up_for(&mut room, GIVE_AFTER);
         room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
         assert_eq!([true, true].map(|we_have| due(&mut room, we_have)), [(Some(Due::Question), true), (None, true)]);
-        // In a chat, where the room never is here, it is given what there is.
-        // Not where a page there has asked for that.
-        for its_page_asked in [false, true] {
-            up_for(&mut room, GIVE_ANYWAY);
-            let member = room.remote_peers.get_mut(&peer).expect("linked");
-            member.to_ask = false;
-            if its_page_asked {
-                member.page_asks();
-            }
-            let dues = [(); 2].map(|()| due(&mut room, false).0);
-            assert_eq!(dues, [(!its_page_asked).then_some(Due::Room), None], "its page asked: {its_page_asked}");
-        }
+        // In a chat, where the room never is here, it is given what there is,
+        // whether a page there has asked or not: what others answer later is
+        // handed on to it from then on.
+        up_for(&mut room, GIVE_ANYWAY);
+        let member = room.remote_peers.get_mut(&peer).expect("linked");
+        member.to_ask = false;
+        member.page_asks();
+        assert_eq!([(); 2].map(|()| due(&mut room, false)), [(Some(Due::Room), true), (None, true)]);
+        // And if it is a room after all, it is given that when it is here.
+        let dues = [(); 2].map(|()| {
+            room.comes_in();
+            due(&mut room, true)
+        });
+        assert_eq!(dues, [(Some(Due::Room), true), (None, true)]);
         up_for(&mut room, GIVE_AFTER);
         room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
         // One that a page has now opened the room on asks by itself from then on.
@@ -7655,10 +7665,10 @@ fn page_frame_targets(room: &mut Room, by: &[u8], step: Option<Step>, news: bool
 
 /// Whom a frame is handed on to that came `from` one computer of the room and
 /// was made at `origin`, `by` a player's page there if it has an author: the
-/// neighbors but those two. A frame with something
-/// of the room's state in it only if it brought `news` to this computer's
-/// copy. If it did not, they have it: they were handed it when it was news,
-/// or got it with the answer to their question.
+/// neighbors but those two. A frame with something of the room's state in it
+/// only if it brought `news` to this computer's copy. If it did not, they have
+/// it: they were handed it when it was news, or got it with the answer to
+/// their question.
 ///
 /// What is in an answer was said some time ago, so of those that have the room
 /// one that has not asked for it here yet need not be handed it either
