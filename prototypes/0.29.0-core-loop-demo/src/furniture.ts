@@ -123,6 +123,7 @@ import { BOARD_FACE_H, BOARD_FACE_SCALE, BOARD_FACE_W, boardFaceKey, paintBoardF
 import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from "./chalkboardBuild";
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
 import { buildOreCutter } from "./oreCutterBuild";
+import { buildWorkshop } from "./workshopBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -206,6 +207,7 @@ export type FurnitureKind =
   | "helm-console"
   | "cashier-atm"
   | "ore-cutter"
+  | "workshop"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -5352,6 +5354,20 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0, y: 1.5, z: -0.95 },
       anchor: { x: 0, y: 1.28, z: 0.09 },
+    },
+  },
+  // 🏭 The workshop: ore into building materials (workshopSession.ts).
+  "workshop": {
+    kind: "workshop",
+    build: buildWorkshop,
+    footprint: { w: 2, d: 1 },
+    functions: ["workshop"],
+    device: {
+      kind: "workshop",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      eye: { x: 0, y: 1.66, z: -1.12 },
+      anchor: { x: 0, y: 1.38, z: 0 },
     },
   },
   // 🖼️ #80 S6: the old freestanding brick-wall / window-wall SEGMENTS retired —
