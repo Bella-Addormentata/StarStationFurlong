@@ -22,8 +22,9 @@ const NOW = 20_800 * DAY;
 const nodeId = (n: number): string => n.toString(16).padStart(64, 'a');
 const KIM = thingId('contact', 'K'.repeat(43));
 /** A card as one is: with the ways to the computer, and signed. */
-const card = (issuedAt: number, n: number) => ({
+const card = (issuedAt: number, n: number, name = 'Kim') => ({
   issuedAt,
+  name,
   sig: 'S'.repeat(86),
   hints: { irohNodeId: nodeId(n), irohRelayUrls: ['https://euw1-1.relay.iroh.network./'], irohDirectAddrs: ['192.168.1.20:44442', '[2001:db8::1]:44442'] },
   discoverable: true,
@@ -119,7 +120,7 @@ describe('two computers', () => {
   it('keep the whole of a card where the DHT had only when it was made', () => {
     const whole = contact(NOW, { card: card(5, 1) });
     const [onDht] = THINGS.forDht([whole], NOW);
-    expect(onDht).toEqual({ ...whole, card: { issuedAt: 5 } });
+    expect(onDht).toEqual({ ...whole, card: { issuedAt: 5, name: 'Kim' } });
     expect(agreed(whole, onDht)).toEqual([whole]);
     expect(hearOfThings(ME, [whole, onDht], NOW)).toEqual([]);
     expect(agreed(whole, { ...onDht, at: NOW + 5, name: 'Kimberly' })).toEqual([{ ...whole, at: NOW + 5, name: 'Kimberly' }]);
@@ -135,7 +136,8 @@ describe('two computers', () => {
       const [thing, at] = [thingId((['contact', 'room', 'offer'] as const)[random(3)], `${random(2)}`), NOW + random(5)];
       if (random(4) === 0) return gone(thing, at);
       const n = random(4);
-      const whole = readThing({ thing, at, name: `n${random(3)}`, friend: random(2) === 0, ...(n > 0 ? { nodes: [nodeId(n)], card: card(n, n) } : {}) })!;
+      const name = n > 0 && random(2) === 0 ? {} : { name: `n${random(3)}` }; // or as their card says
+      const whole = readThing({ thing, at, ...name, friend: random(2) === 0, ...(n > 0 ? { nodes: [nodeId(n)], card: card(n, n, `n${n}`) } : {}) })!;
       return random(3) === 0 ? THINGS.forDht([whole], NOW)[0] : whole;
     };
     for (let round = 0; round < 300; round++) {

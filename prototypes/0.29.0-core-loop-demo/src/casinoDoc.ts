@@ -245,7 +245,7 @@ import { forgetRoomHeard, noteRoomHeard } from './roomHearing';
 let boundDoc: Y.Doc | null = null;
 let casinoMap: Y.Map<unknown> | null = null;
 let bindingEpoch = 0;
-const listeners = new Set<() => void>();
+const listeners = new Set<(changed?: ReadonlySet<string>) => void>();
 const keyListeners = new Map<string, Set<() => void>>();
 
 function notify(changedKeys?: ReadonlySet<string>): void {
@@ -254,7 +254,7 @@ function notify(changedKeys?: ReadonlySet<string>): void {
   // or Yjs's transaction cleanup.
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(changedKeys);
     } catch (err) {
       console.error('[casino] listener threw during doc notify:', err);
     }
@@ -334,7 +334,8 @@ function ensureMap(): Y.Map<unknown> {
   return casinoMap!;
 }
 
-export function subscribeCasino(listener: () => void): () => void {
+/** `changed`: what of it did, by its keys in the map. Without it, anything. */
+export function subscribeCasino(listener: (changed?: ReadonlySet<string>) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

@@ -38,6 +38,7 @@ import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
+import { storageOf } from './playersHere';
 import { plainRoomName } from './roomDeed';
 import { deedOwnerIn, ownerKeyIn } from './roomDeedDoc';
 
@@ -77,6 +78,7 @@ const BACKFILL_RESYNC_MS = 2_000; // re-issue SyncStep1 at most this often while
 
 let deps: RoomPassDeps | null = null;
 let passes: RoomPass[] = [];
+const storage = storageOf();
 const prefetches = new Map<string, Prefetch>();
 const listeners = new Set<() => void>();
 let activeRoomId: string | null = null;
@@ -85,7 +87,7 @@ let activeRoomId: string | null = null;
 
 function load(): RoomPass[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -100,7 +102,7 @@ function load(): RoomPass[] {
 
 function persist(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(passes));
+    storage.setItem(STORAGE_KEY, JSON.stringify(passes));
   } catch {
     /* storage full / disabled — the list degrades to session-only */
   }

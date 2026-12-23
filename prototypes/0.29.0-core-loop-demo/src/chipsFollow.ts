@@ -10,7 +10,7 @@
  * That takes a key or a click each time: two computers left on in one room would go
  * on taking the chips from each other.
  */
-import { bringChipsOver, subscribeCasinoKey } from './casinoDoc';
+import { bringChipsOver, subscribeCasino } from './casinoDoc';
 
 /** The copy of a room on this computer may be from before the player's last bets at
  *  another one. Where nobody who keeps the room answers for it, it counts once
@@ -42,20 +42,21 @@ export function createChipsFollow({ me, others, room, came, now }: ChipsFollowDe
   let due = false;
   /** …since then. */
   let since = 0;
-  const watched = new Set<string>();
-  /** The counts changed, or they are another room's now. */
+  /** The counts of what they have at their other computers. */
+  const counts = new Set<string>();
   const changed = (): void => {
     due = true;
     since = now();
   };
+  // Another room, or one of the counts; or a slot machine that they run may be run
+  // from another computer of theirs now, which takes no chips to change hands.
+  subscribeCasino((keys) => {
+    if (!keys || [...keys].some((key) => counts.has(key) || key.startsWith('slot-funding:'))) changed();
+  });
   return {
     look() {
       changed();
-      for (const id of others()) {
-        if (watched.has(id)) continue;
-        watched.add(id);
-        subscribeCasinoKey(`bal:${id}`, changed);
-      }
+      for (const id of others()) counts.add(`bal:${id}`);
     },
     used() {
       if (!due) return;

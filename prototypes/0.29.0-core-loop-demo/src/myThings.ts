@@ -26,9 +26,14 @@ import { momentAfter } from './sealedNotes';
 export type Kind = 'contact' | 'room' | 'offer' | 'computer';
 export const thingId = (kind: Kind, id: string): string => `${kind}:${id}`;
 
-/** A contact's own card, beside the name and the key (contacts.ts). */
+/** A name on the list is no longer than this, but for one in a whole card. */
+export const NAME_MAX = 60;
+
+/** A contact's own card, beside the key (contacts.ts). */
 export interface CardOnList {
   issuedAt: number;
+  /** What they say in it that they are called. */
+  name?: string;
   /** Not on the DHT, where there is no room for the rest of it: there `nodes`
    *  has the way to them. */
   sig?: string;
@@ -40,7 +45,8 @@ export interface Thing extends Entry {
   thing: string;
   /** The player did away with it. */
   gone?: true;
-  /** What a contact is called, or a room: '' for one without a name of its own. */
+  /** What a room is called: '' for one without a name of its own. Or a contact,
+   *  where their card does not say so. */
   name?: string;
   friend?: boolean;
   card?: CardOnList;
@@ -149,7 +155,7 @@ export const THINGS: Travelling<Thing> = {
   forDht: (things, now) => {
     const told = things
       .filter((t) => !t.gone || now - t.at < PASSING_MS)
-      .map((t) => (t.card ? { ...t, card: { issuedAt: t.card.issuedAt } } : t));
+      .map((t) => (t.card ? { ...t, card: { issuedAt: t.card.issuedAt, name: t.card.name?.slice(0, NAME_MAX) } } : t));
     const isComputer = ({ thing }: Thing): boolean => thing.startsWith(COMPUTER);
     return [...told.filter(isComputer), ...told.filter((t) => !isComputer(t))];
   },

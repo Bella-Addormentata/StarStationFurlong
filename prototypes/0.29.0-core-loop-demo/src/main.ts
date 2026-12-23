@@ -497,7 +497,7 @@ import { createListExchange } from "./listTravel";
 import { MODULES, arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
 import { THINGS, myComputers } from "./myThings";
 import { followChanges, learnThings, listThingsHere, thingsArrivedLine, type HereDeps } from "./myThingsHere";
-import { settlePlayer, takesOver, thingsAreOf } from "./playersHere";
+import { nameOwner, takenOver, takesOver } from "./playersHere";
 import { createChipsFollow } from "./chipsFollow";
 import {
   becameTheirs,
@@ -5899,11 +5899,13 @@ followChanges(thingsHere);
 const thingsExchange = createListExchange(THINGS, {
   ...listWays,
   // Not before what is here was read from storage, nor while it is somebody else's.
-  hasOthers: () => roomPassesInited && thingsAreOf(getIdentityPub()) && otherComputers(getIdentityPub()) !== null,
+  hasOthers: () => roomPassesInited && !takenOver() && otherComputers(getIdentityPub()) !== null,
   notice: () => listThingsHere(thingsHere),
   learned: (news) => {
     const arrived = thingsArrivedLine(learnThings(news, thingsHere));
     if (arrived) logToPhoneSystem(arrived);
+    // An offer among them can be one on this room that ran out long ago.
+    if (activeBootstrap && roomStateArrivedNow()) standByOffers(activeBootstrap.roomId);
     chipsFollow.look();
     renderVenturesApp();
   },
@@ -5913,7 +5915,8 @@ const thingsExchange = createListExchange(THINGS, {
 const chipsFollow = createChipsFollow({
   me: getPlayerId,
   others: () => myComputers(getIdentityPub(), Date.now()).filter((id) => id !== getPlayerId()),
-  room: () => (!inRoomNow() ? null : roomStateArrivedNow() ? "live" : "copy"),
+  // (The id is still that of the player who leaves then, and the list is not.)
+  room: () => (!inRoomNow() || takenOver() ? null : roomStateArrivedNow() ? "live" : "copy"),
   came: (chips) => logToPhoneSystem(`🎰 ${chips.toLocaleString()} chips came over from your other computer.`),
   now: Date.now,
 });
@@ -6994,7 +6997,8 @@ let onPhoneCall = false;
 
 function updateLocalPlayerEntry(): void {
   const sync = yjsSync;
-  if (!sync) return;
+  // (The id is still that of the player who leaves then, and the key is not.)
+  if (!sync || takenOver()) return;
   const players = sync.doc.getMap("players");
   const id = getPlayerId();
   const prev = players.get(id) as Partial<PlayerEntry> | undefined;
@@ -14267,7 +14271,7 @@ async function init() {
   }
 
   console.log("🚀 StarStation Furlong - Initializing...");
-  settlePlayer(); // 🧍🧍 before anything of the player's is read
+  nameOwner(); // 🧍🧍 whose the things on this computer are
 
   const [rendererModule, worldModule, inputModule] = await Promise.all([
     import("./renderer"),

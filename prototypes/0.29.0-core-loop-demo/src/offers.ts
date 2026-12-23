@@ -20,6 +20,7 @@
  */
 import * as Y from 'yjs';
 import { getIdentityPub, signIdentity, verifyIdentity } from './keypair';
+import { storageOf } from './playersHere';
 import { offerSignBytes } from './offerBytes';
 import { deedIn, deedOfferTime, endDeedOffer, giveDeed, ownerKeyIn, takeDeed } from './roomDeedDoc';
 import type { OfferAsset, TransferOffer } from './offerBytes';
@@ -503,6 +504,7 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
 // ── Personal "offers I made" ledger (for the ✗ REVOKE list) ─────────────────
 
 const MADE_KEY = 'ssf-offers-made';
+const storage = storageOf();
 const MAX_MADE = 32;
 
 export interface MadeOfferEntry { offer: TransferOffer; encoded: string }
@@ -516,7 +518,7 @@ export function onOfferChange(teller: typeof tell): void {
 
 export function offersMade(): MadeOfferEntry[] {
   try {
-    const arr = JSON.parse(localStorage.getItem(MADE_KEY) ?? '[]');
+    const arr = JSON.parse(storage.getItem(MADE_KEY) ?? '[]');
     return Array.isArray(arr) ? arr.filter((e) => typeof e?.offer?.nonce === 'string') : [];
   } catch { return []; }
 }
@@ -527,14 +529,14 @@ export function recordOfferMade(offer: TransferOffer): void {
     const rest = offersMade().filter(({ offer: o }) => o.nonce !== offer.nonce
       && (o.asset.kind === 'deed' // however many: each until it is ended (standByOffers)
         || (o.expiresAt > Date.now() && ++others <= MAX_MADE)));
-    localStorage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
+    storage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
   } catch { /* session-only */ }
   tell(offer.nonce, offer);
 }
 
 export function dropOfferMade(nonce: string): void {
   try {
-    localStorage.setItem(MADE_KEY, JSON.stringify(offersMade().filter((e) => e.offer.nonce !== nonce)));
+    storage.setItem(MADE_KEY, JSON.stringify(offersMade().filter((e) => e.offer.nonce !== nonce)));
   } catch { /* ignore */ }
   tell(nonce, null);
 }

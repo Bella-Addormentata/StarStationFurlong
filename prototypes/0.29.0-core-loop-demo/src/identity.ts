@@ -13,9 +13,8 @@
  * any id or name. Signed identity / key custody is deferred (v006 §10.3).
  */
 
-import { settlePlayer } from './playersHere';
+import { PLAYER_ID, storageOf } from './playersHere';
 
-const ID_STORAGE_KEY = 'ssf-player-id';
 const NAME_STORAGE_KEY = 'ssf-player-name';
 const DEFAULT_ROOM_STORAGE_KEY = 'ssf-default-room-id';
 const STATION_OWNER_STORAGE_KEY = 'ssf-station-owner-id';
@@ -56,9 +55,9 @@ function mintPlayerUuid(): string {
  *  one player plays on an install, each has their own (playersHere.ts). */
 export function getPlayerId(): string {
   if (cachedPlayerId) return cachedPlayerId;
-  settlePlayer(); // some modules ask as they are loaded, before anything else runs
+  const storage = storageOf();
   try {
-    const existing = localStorage.getItem(ID_STORAGE_KEY);
+    const existing = storage.getItem(PLAYER_ID);
     if (existing) {
       cachedPlayerId = existing;
       return existing;
@@ -67,7 +66,7 @@ export function getPlayerId(): string {
   const minted = mintPlayerUuid();
   cachedPlayerId = minted;
   try {
-    localStorage.setItem(ID_STORAGE_KEY, minted);
+    storage.setItem(PLAYER_ID, minted);
   } catch { /* session-scoped id is the best we can do */ }
   return minted;
 }

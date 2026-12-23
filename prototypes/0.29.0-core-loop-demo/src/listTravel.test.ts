@@ -247,9 +247,9 @@ describe('the list on the DHT', () => {
 
   it('has no versions to write over where a part of it did not come in', async () => {
     await writeOnDht(MODULES, HERE, many(20), NOW - HOUR, []);
-    const earlier = [...items.keys()].at(-1)!; // the first part goes out last
+    const [same, earlier] = [...items.keys()].slice(-2); // the first part goes out last
     await writeOnDht(MODULES, HERE, many(20), NOW, []);
-    const [first, another] = [[...items.keys()].at(-1)!, [...items.keys()].at(-2)!];
+    const [another, first] = [...items.keys()].slice(-2);
     for (const how of ['silent', 'cut', 'part'] as const) {
       answer = (k) => (k === first ? how : 'whole');
       expect(await read()).toMatchObject({ versions: null, whole: false });
@@ -258,14 +258,38 @@ describe('the list on the DHT', () => {
       expect(await read()).toMatchObject({ versions: [NOW], whole: false });
     }
     for (const how of ['silent', 'cut'] as const) {
-      answer = (k) => (k === another ? how : 'whole');
+      answer = (k) => (k === another || k === same ? how : 'whole');
       const there = await read();
       expect(there).toMatchObject({ versions: null, whole: false });
-      expect(there.entries.length).toBeGreaterThan(30);
+      expect(new Set(there.entries.map((m) => m.roomId)).size).toBeGreaterThan(15);
     }
     // There is only one of a further part: it is enough that it came in.
-    answer = (k) => (k === another ? 'part' : 'whole');
+    answer = (k) => (k === another || k === same ? 'part' : 'whole');
     expect(await read()).toMatchObject({ versions: [NOW], whole: true });
+  });
+
+  it('has a part that is gone under one hour from the other, whichever is read first', async () => {
+    const hours: string[][] = [];
+    for (const now of [NOW - HOUR, NOW]) {
+      await writeOnDht(MODULES, HERE, many(20), now, []);
+      hours.push([...items.keys()].slice(-2));
+    }
+    const { others } = inParts(MODULES, many(20));
+    for (const [part] of hours) {
+      const kept = items.get(part)!;
+      items.delete(part);
+      for (const [, late] of hours) {
+        vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+          if (url.endsWith(late)) await new Promise((go) => setTimeout(go, 20));
+          return node(url, init);
+        });
+        requests = [];
+        const { entries, versions, whole } = await read();
+        expect([new Set(entries.map((m) => m.roomId)).size, versions, whole]).toEqual([20, [NOW], true]);
+        expect(requests.length).toBeLessThanOrEqual(3 + others.length + 1);
+      }
+      items.set(part, kept);
+    }
   });
 
   describe('where its nodes hold different versions', () => {

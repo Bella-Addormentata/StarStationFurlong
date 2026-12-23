@@ -9,6 +9,7 @@
  * not depend on the order they are heard in, all of the player's computers come
  * to the same list.
  */
+import { storageOf } from './playersHere';
 
 export interface Entry {
   /** When this was said, in ms (sealedNotes.ts `momentAfter`). */
@@ -76,7 +77,7 @@ export function playerList<E extends Entry>({ key, max, on, read, better, tells 
   const all = (pub: string, now: number): E[] => {
     if (unsaved) return unsaved.pub === pub ? trimmed(unsaved.list, now) : [];
     try {
-      const raw = JSON.parse(localStorage.getItem(key) ?? 'null') as { pub?: unknown; list?: unknown } | null;
+      const raw = JSON.parse(storageOf(pub).getItem(key) ?? 'null') as { pub?: unknown; list?: unknown } | null;
       if (raw?.pub !== pub || !Array.isArray(raw.list)) return [];
       return trimmed(raw.list.map(read).filter((entry) => entry !== null), now);
     } catch {
@@ -86,7 +87,7 @@ export function playerList<E extends Entry>({ key, max, on, read, better, tells 
   const write = (pub: string, list: readonly E[], now: number): void => {
     const kept = { pub, list: trimmed(list, now) };
     try {
-      localStorage.setItem(key, JSON.stringify({ v: 1, ...kept }));
+      storageOf(pub).setItem(key, JSON.stringify({ v: 1, ...kept }));
       unsaved = null;
     } catch {
       unsaved = kept;

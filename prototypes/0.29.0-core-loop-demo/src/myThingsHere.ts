@@ -8,14 +8,14 @@ import { getContact, listContacts, onContactChange, putContact, removeContact, t
 import { getPlayerId } from './identity';
 import { getIdentityPub } from './keypair';
 import { myModule, type MyModule } from './myModules';
-import { addThings, myThing, myThings, sayThing, sayThingGone, thingId, type Kind, type Thing, type ThingNews } from './myThings';
+import { NAME_MAX, addThings, myThing, myThings, sayThing, sayThingGone, thingId, type Kind, type Thing, type ThingNews } from './myThings';
 import type { RoomBootstrap } from './network/protocol';
 import { collectMemberHints } from './network/roomCap';
 import type { TransferOffer } from './offerBytes';
 import { dropOfferMade, offersMade, onOfferChange, recordOfferMade, verifyOffer } from './offers';
 import { givenName } from './playerHome';
 import { NODES_MAX } from './playerList';
-import { thingsAreOf } from './playersHere';
+import { takenOver } from './playersHere';
 import { listPasses, onPassChange, passSeed, removePass, type RoomPass } from './roomPasses';
 
 export interface HereDeps {
@@ -38,17 +38,20 @@ type Said = Omit<Thing, 'at'>;
  *  longer than this stays here: as many as the list takes still go into the home
  *  together (listTravel.ts). */
 const SAID_MAX = 1_200;
-const NAME_MAX = 60;
 const fits = (said: Said): boolean => JSON.stringify(said).length <= SAID_MAX;
 
-function contactSaid({ pub, name, friend, hints, discoverable, cardIssuedAt, cardSig }: Contact): Said {
+function contactSaid({ pub, name, friend, hints, discoverable, cardIssuedAt, cardSig, cardName = name }: Contact): Said {
   const known: Said = { thing: thingId('contact', pub), name: name.slice(0, NAME_MAX), friend };
   const node = (hints as { irohNodeId?: unknown } | null | undefined)?.irohNodeId;
   const whole: Said = {
     ...known,
     ...(typeof node === 'string' ? { nodes: [node] } : {}),
     ...(cardIssuedAt !== undefined && cardSig !== undefined
-      ? { card: { issuedAt: cardIssuedAt, sig: cardSig, hints, discoverable: discoverable === true } }
+      ? {
+          // …unless they went by another name in a room since.
+          name: name === cardName ? undefined : known.name,
+          card: { issuedAt: cardIssuedAt, name: cardName, sig: cardSig, hints, discoverable: discoverable === true },
+        }
       : {}),
   };
   return fits(whole) ? whole : known;
@@ -102,15 +105,16 @@ export interface Arrived {
   offers: number;
 }
 
-function bringContact(pub: string, { name = '', friend = false, card, nodes, at }: Thing): boolean {
+function bringContact(pub: string, { name, friend = false, card, nodes, at }: Thing): boolean {
   const held = getContact(pub);
-  const contact: Contact = { ...(held ?? { addedAt: at }), pub, name, friend };
+  const contact: Contact = { ...(held ?? { addedAt: at }), pub, name: name ?? card?.name ?? '', friend };
   if (card && card.issuedAt > (held?.cardIssuedAt ?? 0)) {
     // Without the rest of it there is still the way to them.
     contact.hints = card.sig ? card.hints : nodes && { irohNodeId: nodes[0] };
     contact.discoverable = card.discoverable;
     contact.cardIssuedAt = card.sig ? card.issuedAt : undefined;
     contact.cardSig = card.sig;
+    contact.cardName = card.sig ? card.name : undefined;
   }
   if (JSON.stringify(contact) !== JSON.stringify(held)) putContact(contact);
   return !held;
@@ -139,7 +143,7 @@ function bringAbout(things: readonly Thing[], deps: HereDeps): Arrived {
       const kind = thing.thing.slice(0, cut) as Kind;
       if (kind === 'contact') {
         if (!gone) {
-          if (bringContact(id, thing)) arrived.contacts.push(name);
+          if (bringContact(id, thing)) arrived.contacts.push(getContact(id)!.name);
         } else if (getContact(id)) removeContact(id);
       } else if (kind === 'room' && !toldElsewhere(id, deps)) {
         const isHere = passSeed(id) !== null;
@@ -175,8 +179,8 @@ export const learnThings = (news: readonly ThingNews[], deps: HereDeps): Arrived
 /** From now on, what the player changes here is their word on it. */
 export function followChanges(deps: HereDeps): void {
   const say = (thing: string, said: Said | null): void => {
+    if (bringing || takenOver()) return;
     const pub = getIdentityPub();
-    if (bringing || !thingsAreOf(pub)) return;
     if (said ? sayThing(pub, said, deps.now()) : sayThingGone(pub, thing, deps.now())) deps.said();
   };
   onContactChange((pub, contact) => say(thingId('contact', pub), contact && contactSaid(contact)));

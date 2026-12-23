@@ -172,11 +172,16 @@ describe('the player\'s chips', () => {
     desktop.casino.writeSlotFundingConfig('slot-2', { mode: 'machine', ownerId: DESKTOP });
     desktop.casino.writeSlotFundingConfig('slot-3', { mode: 'owner', ownerId: KIM });
     meet(desktop, laptop);
+    desktop.follow.used();
     laptop.follow.used(); // with no chips at all
     expect(['slot-1', 'slot-2', 'slot-3'].map(laptop.casino.readSlotFundingConfig)).toEqual([
       { mode: 'owner', ownerId: LAPTOP }, { mode: 'machine', ownerId: LAPTOP }, { mode: 'owner', ownerId: KIM },
     ]);
-    expect(laptop.came).toEqual([]);
+    // …and back again, with the first click there after that.
+    meet(desktop, laptop);
+    desktop.follow.used();
+    expect(['slot-1', 'slot-2', 'slot-3'].map((id) => desktop.casino.readSlotFundingConfig(id)?.ownerId)).toEqual([DESKTOP, DESKTOP, KIM]);
+    expect([laptop.came, desktop.came]).toEqual([[], []]);
   });
 
   it('wait for the whole of an update that came in part', () => {
@@ -212,7 +217,7 @@ describe('the game', () => {
   it('looks for chips in every room the player comes into, and moves them with a key or a click', () => {
     expect(bodyOf('async function listRoomHere(', '\n}\n')).toContain('\n  chipsFollow.look();');
     expect(bodyOf('const thingsExchange = createListExchange(THINGS, {', '\n});\n')).toContain('\n    chipsFollow.look();');
-    expect(bodyOf('const chipsFollow = createChipsFollow({', '\n});\n')).toContain('room: () => (!inRoomNow() ? null : roomStateArrivedNow() ? "live" : "copy"),');
+    expect(bodyOf('const chipsFollow = createChipsFollow({', '\n});\n')).toContain('room: () => (!inRoomNow() || takenOver() ? null : roomStateArrivedNow() ? "live" : "copy"),');
     expect(main).toMatch(/for \(const kind of \["keydown", "pointerdown"\]\) \{\s+window\.addEventListener\(kind, chipsFollow\.used, \{ capture: true, passive: true \}\);/);
   });
 });

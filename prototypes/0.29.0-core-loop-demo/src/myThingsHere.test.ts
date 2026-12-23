@@ -39,7 +39,6 @@ const { followChanges, learnThings, listThingsHere, thingsArrivedLine } = await 
 const { offerSignBytes } = await import('./offerBytes');
 const { dropOfferMade, makeOffer, offersMade, recordOfferMade } = await import('./offers');
 const { homeSeed } = await import('./playerBackup');
-const { takesOver } = await import('./playersHere');
 const { addPass, initRoomPasses, listPasses, passName, passSeed, removePass } = await import('./roomPasses');
 type Arrived = import('./myThingsHere').Arrived;
 type HereDeps = import('./myThingsHere').HereDeps;
@@ -289,6 +288,10 @@ describe('what the player does at one computer', () => {
     over('desktop', 'laptop');
     expect(decode(passSeed('greenhouse')!)!.memberHints!.map((h) => h.irohNodeId)).toEqual([nodeId(4), nodeId(5)]);
     expect([said, myThing(getIdentityPub(), 'room:greenhouse', now)]).toEqual([1, expect.objectContaining({ at: now, nodes: [nodeId(5)] })]);
+    // Nor is what a newer game says there with more than this one knows of.
+    const more = readThing({ thing: `contact:${KIM}`, at: now, gone: true, why: 'moved' })!;
+    learnThings(hearOfThings(getIdentityPub(), [more], now), deps);
+    expect([names(), said, myThing(getIdentityPub(), more.thing, now)]).toEqual([[], 1, more]);
   });
 
   it('comes about with the next look where the game was closed right after it came in', () => {
@@ -307,14 +310,6 @@ describe('what the player does at one computer', () => {
     here().delete('ssf-my-things');
     over('laptop', 'desktop', () => []);
     expect([names(), rooms(), offersMade()]).toEqual([['Kim'], ['greenhouse'], [expect.anything()]]);
-  });
-
-  it('is not said of another player\'s things, between their change and the next start', () => {
-    takesOver(ROBIN, getIdentityPub(), false);
-    importRecoveryKey(key(3));
-    removeContact(KIM);
-    expect(said).toBe(0);
-    expect(myThings(getIdentityPub(), now)).toEqual([]);
   });
 
   it('keeps a room that becomes theirs in step where it was a friend\'s before', () => {
@@ -380,8 +375,51 @@ describe('a contact', () => {
     now += DAY;
     const signed = as(key(2), () => signNameCert('Kimberly'));
     addContactFromRoomEntry(KIM, 'Kimberly', signed, { friend: true });
+    for (const [from, to] of [['laptop', 'desktop'], ['desktop', 'laptop']]) {
+      over(from, to);
+      expect(getContact(KIM)).toMatchObject({ name: 'Kimberly', friend: true, hints: hints(2) });
+      // They can still be introduced, by the name that they signed.
+      expect(reconstructCard(getContact(KIM)!)?.name).toBe('Kim');
+    }
+    computers.delete('desktop');
     over('laptop', 'desktop');
-    expect(getContact(KIM)).toMatchObject({ name: 'Kimberly', friend: true, hints: hints(2) });
+    expect([getContact(KIM)!.name, reconstructCard(getContact(KIM)!)?.name]).toEqual(['Kimberly', 'Kim']);
+    // One that an older game kept has only the one name.
+    const { cardName: _, ...before } = { ...getContact(KIM)!, name: 'Kim' };
+    here().set('ssf-contacts', JSON.stringify([before]));
+    open('laptop');
+    expect(reconstructCard(getContact(KIM)!)?.name).toBe('Kim');
+    addContactFromRoomEntry(KIM, 'Kimberly', signed);
+    expect([getContact(KIM)!.name, reconstructCard(getContact(KIM)!)?.name]).toEqual(['Kimberly', 'Kim']);
+  });
+
+  it('goes by the name in their newest card, though the player said something else of them since', () => {
+    addContactFromCard(cardOf(2, 'Kim'));
+    over('desktop', 'laptop');
+    vi.setSystemTime(NOW + DAY);
+    const newer = cardOf(2, 'Kimberly', 7);
+    open('laptop');
+    now += DAY;
+    addContactFromCard(newer);
+    open('desktop');
+    now += DAY;
+    setFriend(KIM, true);
+    for (const [from, to] of [['laptop', 'desktop'], ['desktop', 'laptop']]) {
+      over(from, to);
+      expect(names()).toEqual(['Kimberly ★']);
+      expect(reconstructCard(getContact(KIM)!)).toMatchObject({ name: 'Kimberly', hints: hints(7) });
+    }
+    // On the DHT, too, which has only so much of a name.
+    computers.delete('laptop');
+    overDht('desktop', 'laptop');
+    expect(names()).toEqual(['Kimberly ★']);
+    const long = cardOf(2, 'K'.repeat(100));
+    open('desktop');
+    addContactFromCard(long);
+    expect(overDht('desktop', 'laptop').contacts).toEqual([]);
+    expect(names()).toEqual([`${'K'.repeat(60)} ★`]);
+    over('desktop', 'laptop');
+    expect(reconstructCard(getContact(KIM)!)?.name).toBe('K'.repeat(100));
   });
 });
 
@@ -430,11 +468,17 @@ describe('the game', () => {
   const exchange = bodyOf('const thingsExchange = createListExchange(THINGS, {', '\n});\n');
 
   it('says what is here only once it was read from storage, and of the player who is here', () => {
-    expect(exchange).toContain('hasOthers: () => roomPassesInited && thingsAreOf(getIdentityPub()) && otherComputers(getIdentityPub()) !== null,');
+    expect(exchange).toContain('hasOthers: () => roomPassesInited && !takenOver() && otherComputers(getIdentityPub()) !== null,');
     expect(exchange).toContain('notice: () => listThingsHere(thingsHere),');
     const join = bodyOf('async function joinRoomAtEpoch(');
     expect(join.indexOf('roomPassesInited = true;')).toBeGreaterThan(0);
     expect(join).toMatch(/roomPassesInited = true;\s+initRoomPasses\(\{[^]*?\}\);\s+(?:\/\/[^\n]*\s+)*initContacts\(\{/);
+  });
+
+  it('ends an offer of the module they are in that came over long after it ran out', () => {
+    const steps = ['learnThings(news, thingsHere)', 'if (activeBootstrap && roomStateArrivedNow()) standByOffers(activeBootstrap.roomId);'].map((step) => exchange.indexOf(step));
+    expect(steps[0]).toBeGreaterThan(0);
+    expect(steps[1]).toBeGreaterThan(steps[0]);
   });
 
   it('goes the ways of the modules\' list, at the same times', () => {

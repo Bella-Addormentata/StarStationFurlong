@@ -122,11 +122,16 @@ export function inParts<E extends Entry>({ notes }: Travelling<E>, entries: read
   return { first: writePart(parts[0], { parts: 1 + others.length, name }), others, name };
 }
 
-/** What lies there under the keys of one hour, and the versions of it. */
-type OfHour<E> = Pick<OnDht<E>, 'entries' | 'versions'>;
+/** The first parts that lie there under the keys of one hour, and their versions:
+ *  null where there may be more of them. */
+interface OfHour<E> {
+  firsts: Part<E>[];
+  versions: number[] | null;
+}
 /** The further parts that were asked for, by the name they have in common. */
 type Asked<E> = Map<string, Promise<(Part<E> | null)[]>>;
 
+/** Everything there of one hour. The further parts of it are in `asked` then. */
 async function readHour<E extends Entry>(list: Travelling<E>, origin: string, hour: number, asked: Asked<E>): Promise<OfHour<E>> {
   const { notes } = list;
   const place = onDht(hour);
@@ -136,16 +141,15 @@ async function readHour<E extends Entry>(list: Travelling<E>, origin: string, ho
     const [item] = (await inTurn(() => readDhtItems(origin, notes.dhtKey(there)))).items;
     return item ? readPart(list, await notes.open(there, item.v)) : null;
   };
-  const others = (await Promise.all(firsts.map(({ parts, name }) => {
-    // The same name, the same parts, whichever hour they lie under.
-    const known = asked.get(name) ?? Promise.all(Array.from({ length: parts - 1 }, (_, i) => readFurther(further(hour, name, i + 1))));
-    asked.set(name, known);
-    return known;
-  }))).flat();
-  return {
-    entries: [...firsts, ...others].flatMap((part) => part?.entries ?? []),
-    versions: whole && others.every((part) => part !== null) ? items.map(({ seq }) => seq) : null,
-  };
+  await Promise.all(firsts.map(({ parts, name }) => {
+    // The same name, the same parts, whichever hour they lie under. One that is
+    // gone, or did not come in, under the keys of another hour can lie under these.
+    const known = asked.get(name) ?? Promise.resolve(Array.from({ length: parts - 1 }, () => null));
+    const read = known.then((found) => Promise.all(found.map((part, i) => part ?? readFurther(further(hour, name, i + 1)))));
+    asked.set(name, read);
+    return read;
+  }));
+  return { firsts, versions: whole ? items.map(({ seq }) => seq) : null };
 }
 
 export interface OnDht<E> {
@@ -163,10 +167,14 @@ export async function readOnDht<E extends Entry>(list: Travelling<E>, origin: st
   const hours = hoursToRead(now);
   const asked: Asked<E> = new Map();
   const read = await Promise.all(hours.map((hour) => readHour(list, origin, hour, asked)));
+  const others = new Map(await Promise.all([...asked].map(async ([name, parts]) => [name, await parts] as const)));
+  const whole = ({ firsts, versions }: OfHour<E>): boolean =>
+    versions !== null && firsts.every(({ name }) => others.get(name)!.every((part) => part !== null));
+  const thisHour = read[hours.indexOf(hourOf(now))];
   return {
-    entries: read.flatMap(({ entries }) => entries),
-    versions: read[hours.indexOf(hourOf(now))].versions,
-    whole: read.every(({ versions }) => versions !== null),
+    entries: [...read.flatMap(({ firsts }) => firsts), ...[...others.values()].flat()].flatMap((part) => part?.entries ?? []),
+    versions: whole(thisHour) ? thisHour.versions : null,
+    whole: read.every(whole),
   };
 }
 
