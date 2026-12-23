@@ -23,6 +23,8 @@ import {
 } from "./pathfinding";
 import { backOffStep, occupied, segmentFree, steerStep, type XZ } from "./robotSpace";
 import type { WorkoutPose } from "./voxelCharacter";
+import { buildMinerGear, type MinerGear } from "./minerGear";
+import { oreTotal, type OreCount } from "./ore";
 import type { RobotRoutine, RobotStep } from "./robotDoc";
 import { FURNITURE, type FurnitureItem } from "./furniture";
 import { readSpeaker } from "./partyDoc";
@@ -299,6 +301,12 @@ export class PoolWaiter {
    *  module it builds or takes apart — or null for its charging dock. The
    *  WORLD hands it over while there is work (world.updateModuleBuilds). */
   private workPost: { x: number; z: number; faceAngle: number } | null = null;
+  /** ⛏️ Mining routine: what the robot wears for it, from when it first does
+   *  (the hat goes where its headband is), and whether its drone is out among
+   *  the rocks. */
+  private gear: MinerGear | null = null;
+  private headband!: THREE.Mesh;
+  private droneOut = false;
   private activity: "PATROL" | "DOCK" | "CROUPIER" = "PATROL";
   private idleTimer = 0;
   /** 🤖 #77C s3: owner-programmed routine (the dock's console writes it, synced).
@@ -611,7 +619,7 @@ export class PoolWaiter {
       cup.rotation.z = Math.PI / 2;
     }
     this.box(this.body, 0.022, 0.05, 0.03, SKIN, 0, 1.905, 0.15); // nose
-    this.box(this.body, 0.35, 0.03, 0.03, PLATE, 0, 2.07, 0.12); // headband
+    this.headband = this.box(this.body, 0.35, 0.03, 0.03, PLATE, 0, 2.07, 0.12);
     this.box(this.body, 0.07, 0.024, 0.02, LIPS, 0, 1.86, 0.145); // lips
 
     // Tray held out front, with four cocktails.
@@ -720,6 +728,14 @@ export class PoolWaiter {
     if (this.routine === "build") {
       this.tray.visible = false;
       this.updateWork(dt);
+      return;
+    }
+
+    // ⛏️ A 'dig' robot stands on its dock and steers its drone from there.
+    // Never serves or croupiers.
+    if (this.routine === "dig") {
+      this.tray.visible = false;
+      this.updateDig(dt);
       return;
     }
 
@@ -1447,6 +1463,40 @@ export class PoolWaiter {
     this.body.position.y = 0.012 * Math.abs(stroke);
   }
 
+  /** ⛏️ Whether the robot's drone is out among the rocks, and the ore in its
+   *  hopper (world.updateMiners, twice a second). A robot that has gone over to
+   *  something else still carries what it has. */
+  public setMining(droneOut: boolean, ore: OreCount): void {
+    const mines = this.routine === "dig";
+    const carries = oreTotal(ore) > 0;
+    if (!this.gear) {
+      if (!mines && !carries) return;
+      this.gear = buildMinerGear();
+      this.body.add(this.gear.clothes, this.gear.hopper, this.gear.control);
+    }
+    const { clothes, hopper, control } = this.gear;
+    clothes.visible = mines;
+    this.headband.visible = !mines;
+    hopper.visible = mines || carries;
+    control.visible &&= droneOut;
+    this.gear.fill(ore);
+    this.droneOut = droneOut;
+  }
+
+  /** ⛏️ On the dock, the control box in both hands, swaying with the drone;
+   *  with none out, wait there like any other. */
+  private updateDig(dt: number): void {
+    this.activity = "DOCK";
+    let there = true;
+    if (this.dockTarget) there = this.updateDock(dt);
+    else this.idlePose();
+    const steers = there && this.droneOut;
+    if (this.gear) this.gear.control.visible = steers;
+    this.body.rotation.z = steers ? 0.03 * Math.sin(this.time * 0.9) : 0;
+    this.armL.rotation.x = steers ? 0.05 * Math.sin(this.time * 4.3) : 0;
+    this.armR.rotation.x = steers ? 0.05 * Math.sin(this.time * 3.1) : 0;
+  }
+
   /** 🎰 Walk to the wheel-head, then stand it: face the wheel with a small
    *  "dealing" idle bob. */
   private updateCroupierPost(dt: number): void {
@@ -1759,17 +1809,16 @@ export class PoolWaiter {
 
   /** 🔌 Walk to the dock, then hold a charge pose (legs still, slow recharge
    *  bob, facing the dock). Yields the moment a fox comes near (handled in
-   *  update, which flips activity back to PATROL). */
-  private updateDock(dt: number): void {
+   *  update, which flips activity back to PATROL). Is it there? */
+  private updateDock(dt: number): boolean {
     const dock = this.dockTarget;
-    if (!dock) return;
-    if (this.walkTo(dt, dock.x, dock.z, 0.12)) {
-      // Charging: face the dock, legs settle, a slow recharge bob.
-      this.turnToward(dock.faceAngle, dt);
-      this.legL.rotation.x = 0;
-      this.legR.rotation.x = 0;
-      this.body.position.y = Math.sin(this.time * 1.6) * 0.012;
-    }
+    if (!dock || !this.walkTo(dt, dock.x, dock.z, 0.12)) return false;
+    // Charging: face the dock, legs settle, a slow recharge bob.
+    this.turnToward(dock.faceAngle, dt);
+    this.legL.rotation.x = 0;
+    this.legR.rotation.x = 0;
+    this.body.position.y = Math.sin(this.time * 1.6) * 0.012;
+    return true;
   }
 
   private updatePatrol(dt: number): void {
@@ -1990,6 +2039,7 @@ export class PoolWaiter {
         obj.geometry.dispose();
         (obj.material as THREE.Material).dispose();
       }
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
     });
   }
 }

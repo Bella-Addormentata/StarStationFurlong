@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { moduleBill } from './moduleSize';
 import {
   CRYSTALS, RING_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRocksAt, ringDay,
-  rocksOfDay, stretchOf, surfaceAt, tumbleAt,
+  rockNameOf, rocksOfDay, seamsOfDay, stretchOf, surfaceAt, tumbleAt,
 } from './ringRocks';
 
 const DAYS = [0, 1, 20_809, 20_810, 20_811, 25_000];
@@ -17,6 +17,15 @@ describe("the day's rocks", () => {
     for (const day of DAYS) expect(rocksOfDay(day)).toEqual(rocksOfDay(day));
     const amounts = (day: number) => rocksOfDay(day).map((r) => r.seams.map((s) => `${s.ore}${s.units}`).join());
     expect(amounts(20_810)).not.toEqual(amounts(20_811));
+  });
+
+  it('are told of without their shapes, with the same ore in them', () => {
+    for (const day of DAYS) {
+      const rocks = rocksOfDay(day);
+      expect(seamsOfDay(day)).toEqual(rocks.flatMap((r) => r.seams).map(({ id, ore, units }) => ({ id, ore, units })));
+      for (const r of rocks) for (const s of r.seams) expect(rockNameOf(day, s.id)).toBe(r.name);
+      expect(rockNameOf(day, '9:9')).toBe('');
+    }
   });
 
   it('are pinned: every version of the game has to find the same ones', () => {

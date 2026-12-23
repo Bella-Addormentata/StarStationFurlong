@@ -34,7 +34,8 @@ function materialsHtml(have: Materials, need: Materials): string {
   }).join(' ');
 }
 
-const row = (body: string): string =>
+/** Things side by side, the first and the last at the edges. */
+export const row = (body: string): string =>
   `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">${body}</div>`;
 
 function stepRow(b: ModuleBuild, i: number): string {
@@ -160,7 +161,8 @@ export function tanksOffHtml(room: BuildRoom, tanks: readonly TankSize[], blocke
     ${jobNeedsHtml(room, tanksOffSteps(tanks))}`}`;
 }
 
-const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;
+/** A line of text on a robot's console. */
+export const line = (text: string, color = '#2fe6a0'): string => `<div style="font-size:9.5px; line-height:1.45; color:${color};">${text}</div>`;
 
 /** The same on a construction robot's console: each module joined here that
  *  nothing is being done to, with a TAKE APART of its own (`data-take-apart`).

@@ -10,9 +10,10 @@
  *
  *   `d<day>:<player>:<visit>` → { v: 1, at, on?, n: { '<rock>:<seam>': units } }
  *
- * What is left of a seam is what it held less what all of them took. Two who
- * finish its last unit at the same moment both keep it: one unit too many now
- * and then, and nobody loses what they saw themselves dig.
+ * What is left of a seam is what it held less what all of them took, and the
+ * robots (robotDigDoc.ts). Two who finish its last unit at the same moment both
+ * keep it: one unit too many now and then, and nobody loses what they saw
+ * themselves dig.
  *
  * `on` is the seam that player's cutter is at, as of `at`, so the others see
  * its beam. A day that is over is cleared away by the next write.
@@ -22,7 +23,7 @@
 
 import * as Y from 'yjs';
 import { getPlayerId } from './identity';
-import type { RingRock } from './ringRocks';
+import type { SeamOre } from './ringRocks';
 
 /** Most entries one read walks, junk included: many more than the visits a
  *  ship will ever have in a day. */
@@ -127,12 +128,13 @@ function recordsOf(day: number): Array<{ player: string; record: DigRecord }> {
   return out;
 }
 
-/** How much of the day's rocks is gone, all players together. */
-export function readDug(day: number, rocks: readonly RingRock[]): Dug {
+/** How much of the day's rocks is gone: what all the players cut, and what the
+ *  robots took of each seam (robotDigDoc.ts robotsDug). */
+export function readDug(day: number, rocks: ReadonlyArray<{ seams: readonly SeamOre[] }>, byRobots: Readonly<Record<string, number>> = {}): Dug {
   const out = new Map<string, number>();
   const records = recordsOf(day);
   for (const seam of rocks.flatMap((r) => r.seams)) {
-    const taken = records.reduce((sum, { record }) => sum + (record.n[seam.id] ?? 0), 0);
+    const taken = records.reduce((sum, { record }) => sum + (record.n[seam.id] ?? 0), byRobots[seam.id] ?? 0);
     if (taken > 0) out.set(seam.id, Math.min(seam.units, taken));
   }
   return out;

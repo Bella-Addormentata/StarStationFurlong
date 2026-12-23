@@ -179,6 +179,7 @@ import {
   findDevice,
   isShipReady,
   noteShipArrival,
+  ringStayHere,
   setDepartureBoardSource,
   setHelmOwnerCheck,
   shipFlightHere,
@@ -330,6 +331,7 @@ import { ARCADE_CABINET_KINDS, FURNITURE } from "./furniture";
 import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
+import { bindRobotDigDoc, tendRobotDig } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
 import {
@@ -2713,11 +2715,13 @@ function tellOwnerOfAsks(): void {
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
  *  that was called off gets its parts back. 🏭 What was made here of this
- *  player's ore is in the stock. Never from a stale replica. */
+ *  player's ore is in the stock, ⛏️ and the ship's robots dig for as long as it
+ *  is among the rocks. Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     settleMade();
+    tendRobotDig(ringStayHere());
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
   } catch (err) {
@@ -3385,8 +3389,10 @@ async function joinRoomAtEpoch(
   // room-station resolver (set below) places a free-flying ship by its
   // flight record.
   bindShipDoc(sync.doc);
-  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today.
+  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today, and its
+  // robots.
   bindOreDoc(sync.doc);
+  bindRobotDigDoc(sync.doc);
   clearShipArrivalNote(); // the last ship's arrival is not this room's
   bindStationKeepingDoc(sync.doc);
   bindStationMoveDoc(sync.doc);

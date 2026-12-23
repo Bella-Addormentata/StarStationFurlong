@@ -3269,6 +3269,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
       './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],
+      // diggerAt works out what is in a mining robot's hopper by now.
+      './robotDigDoc': ['diggerAt'],
       // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
       './moduleBuildDoc': ['doorHeldBy'],

@@ -1,14 +1,20 @@
 /**
- * 🧺 A unit of ore that is cut loose comes in: into the player's pack
- * (orePack.ts) and off the rock (oreDoc.ts), both in one step, so that the two
- * always agree. The cutter (cutterSession.ts) shows it.
+ * 🧺 Ore comes in: into the player's pack (orePack.ts) and off the rock it was
+ * cut from (oreDoc.ts), or out of the robot's hopper it was in (robotDigDoc.ts),
+ * both in one step, so that the two always agree. The cutter
+ * (cutterSession.ts) and the robot's console (devices.ts) show it.
  */
 
+import { roomStateHere } from './croupier';
+import { eachOre } from './ore';
+import type { OreKind } from './ore';
 import { takeLoose } from './oreDig';
 import type { Cut } from './oreDig';
 import { digUnit, digVisit } from './oreDoc';
-import { stowOre, withPack } from './orePack';
+import { packRoom, stowFrom, stowOre, withPack } from './orePack';
 import type { OreSeam } from './ringRocks';
+import type { ShipStay } from './robotDig';
+import { diggerAt, tendRobotDig, tookFrom } from './robotDigDoc';
 
 /** What came of it: the unit, by its number in the seam, and whether it was a
  *  clean cut; or nothing at all, as the pack would not take it ('refused': it
@@ -24,5 +30,24 @@ export function bringIn(cut: Cut, seam: Pick<OreSeam, 'id' | 'ore'>, day: number
     if (!stowOre(seam.ore)) return 'refused';
     digUnit(day, seam.id);
     return { unit: cut.gone, clean: takeLoose(cut) };
+  });
+}
+
+/** Take one ore out of a robot's hopper, as much of it as is in there and fits:
+ *  how many units that was, or null when the pack cannot be saved. `stay` is
+ *  where the ship is (devices.ts ringStayHere). */
+export function emptyHopper(dock: string, kind: OreKind, stay: ShipStay): Promise<number | null> {
+  const visit = digVisit();
+  return withPack((): number | null => {
+    if (digVisit() !== visit || !roomStateHere()) return 0;
+    const now = Date.now();
+    tendRobotDig(stay, now);
+    const digger = diggerAt(dock, now);
+    const units = Math.min(digger?.ore[kind] ?? 0, packRoom());
+    if (!digger || units < 1) return 0;
+    const { hopper } = digger.robot;
+    if (!stowFrom(hopper, eachOre((k) => (k === kind ? units : 0)), (pack) => tookFrom(hopper, pack))) return null;
+    tendRobotDig(stay, now);
+    return units;
   });
 }

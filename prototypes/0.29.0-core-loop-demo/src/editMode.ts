@@ -136,6 +136,8 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 import { readShipRoute, routeRulesFlightNow } from './shipRoute';
 import { isRouteRunning } from './pilotRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
+import { noOre, oreTotal } from './ore';
+import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
 import { readHullTanks } from './exteriorDoc';
@@ -2718,6 +2720,12 @@ class RoomEditController {
     const captainDock = readRouteCaptainDockId();
     if (captainDock && (itemId === captainDock || mountDescendantsOf(itemId).some((c) => c.id === captainDock))) {
       showHint(`CAN'T REMOVE — ${CAPTAIN_LOCK_REFUSAL}.`, 2800);
+      return;
+    }
+    // ⛏️ Nor can a dock whose robot has ore in its hopper: that would go with it.
+    const ore = oreTotal(diggerAt(itemId)?.ore ?? noOre());
+    if (ore > 0) {
+      showHint(`CAN'T REMOVE — this robot has ${ore} ore in its hopper. Take it out at the dock's console first.`, 3200);
       return;
     }
     let routeRuns = false;

@@ -58,6 +58,24 @@ export function ringHop(nowMs: number): HopPlan {
   return { departAt, arriveAt: departAt + RING_TRAVEL_MS, fuelCost: RING_FUEL };
 }
 
+/** A ship's time among the rocks, as its flight tells it. */
+export interface RingStay {
+  /** Since when, or from when if it is still on its way there. Left out where
+   *  the record doesn't say. */
+  from?: number;
+  /** Till when, once it has left. */
+  until?: number;
+}
+
+/** The stay of a ship that is at the Ring, on its way there, or on its way
+ *  back; null for one anywhere else. */
+export function ringStay(rec: Pick<FlightRecord, 'status' | 'locationId' | 'destinationId' | 'departedAt' | 'etaAt'>): RingStay | null {
+  if (rec.status === 'free-flight') return null;
+  const flying = rec.status === 'in-flight';
+  if (isRing(flying ? rec.destinationId : rec.locationId)) return rec.etaAt === undefined ? {} : { from: rec.etaAt };
+  return isRing(rec.locationId) ? { until: rec.departedAt ?? 0 } : null;
+}
+
 // ── Where it is, seen from outside ───────────────────────────────────────────
 
 /** How far out the Ring lies from the planet a ship reached it from, km from

@@ -67,6 +67,10 @@ import {
 import type { TablePull } from "./computedRobot";
 import { spawnFixedBubble } from "./chatBubbles";
 import { speakRobotLine } from "./robotVoice";
+import { noOre } from "./ore";
+import type { Doing } from "./robotDig";
+import { diggerAt } from "./robotDigDoc";
+import { minerLine } from "./robotDigPanel";
 import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
@@ -515,6 +519,8 @@ export class World {
   private tanksKnown = new Map<string, TankBuild>();
   /** What those robots last said, and the builds they last knew of. */
   private buildSaid: BuildAnnouncement | undefined;
+  /** ⛏️ What each mining robot was at when it last said so, by its dock. */
+  private readonly minersSaid = new Map<string, Doing>();
   private buildsKnown = new Map<string, ModuleBuild<DoorBuild>>();
   /** 🤖 #77B croupier: wall-clock ms of the last operator heartbeat write, and
    *  the last narration beat spoken per table (edge-detect one bubble per beat). */
@@ -4664,6 +4670,7 @@ export class World {
       this.pilotTimer = World.PILOT_TICK_SECS;
       this.updateShipPilots();
       this.updateModuleBuilds();
+      this.updateMiners();
     }
     // 🤖↔🦊 Robots keep out of everyone's personal space — the local fox
     // (focused on a table too: its mesh is hidden but it still stands
@@ -6565,6 +6572,7 @@ export class World {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
       this.pilotSpeech.clear(); // 🚀 fresh robots, fresh announcements
+      this.minersSaid.clear();
       this.robotsPatrol = waiterPatrol;
       // 🔇 Fresh room: hold every robot line for the first second (owner
       // request — no greeting barked mid-load/entry; the class opens its
@@ -6780,6 +6788,27 @@ export class World {
       const { cols, rows } = readRoomDims();
       const done = changed.roomId === World.activeRoomId() && changed.to.cols === cols && changed.to.rows === rows;
       if (!done || !speaker || say(`✅ ${changed.name} is ${Math.max(cols, rows) * TILE_SIZE} m long now.`)) this.lengthKnown = null;
+    }
+  }
+
+  /** ⛏️ The mining robots (robotDigDoc.ts), twice a second: whose drone is out
+   *  among the rocks, and what is in each hopper. They say what they are at as
+   *  that changes, one at a time, and only once what several come to together.
+   *  Local to this game. */
+  private updateMiners(): void {
+    let told: string | null = null;
+    for (const [key, bot] of this.robots) {
+      const digger = diggerAt(key);
+      bot.setMining(digger?.doing === "digging", digger?.ore ?? noOre());
+      const was = this.minersSaid.get(key);
+      if (!digger || digger.doing === was) continue;
+      const line = minerLine(was, digger.doing);
+      if (line && line !== told) {
+        const p = bot.getPosition();
+        if (told || !this.robotSay(`robotsay:${key}`, line, p.x, p.z)) continue; // the next time round
+        told = line;
+      }
+      this.minersSaid.set(key, digger.doing);
     }
   }
 
@@ -7304,6 +7333,7 @@ export class World {
       routineOf(k) !== "dance" && // 🎉 a dancer is on the floor, never at a table
       routineOf(k) !== "pilot" && // 🚀 a ship pilot keeps to the helm and the berth door
       routineOf(k) !== "build" && // 🏗️ a construction robot stays on the job
+      routineOf(k) !== "dig" && // ⛏️ and so does a mining one
       (!hasDedicated || routineOf(k) === "croupier");
     const operatorPost = (
       tableId: string,
