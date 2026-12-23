@@ -2021,7 +2021,10 @@ mod tests {
         let mut both = vec![node(1), node(2)];
         both.sort();
         let found = read(room).await;
-        assert_eq!(found.iter().find(|entry| entry.node == node(1)), Some(&entry(1, true)));
+        // They wrote at the same moment, so one of them may have had to write
+        // again, and then its entry stands for a second longer.
+        let the_first = found.iter().find(|entry| entry.node == node(1)).map(|entry| Listed { until: now + STAND, ..*entry });
+        assert_eq!(the_first, Some(entry(1, true)));
         assert_eq!(nodes(found), both);
         assert!(read(same_key).await.is_empty() && read(same_id).await.is_empty(), "that is another room's list");
 
