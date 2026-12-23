@@ -144,6 +144,10 @@ struct RoomCapPayload {
     /// [`ChiaRoomCap::prefetch`].
     #[serde(default)]
     prefetch: bool,
+    /// The player's switch "List my computer in the rooms it holds"
+    /// ([`cap_lists_computer`]). Absent from a page that predates it.
+    #[serde(default)]
+    listed: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -215,6 +219,16 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
         pass_private: parsed.pass_private && !parsed.member_cards.is_empty(),
         prefetch: parsed.prefetch,
     })
+}
+
+/// What a `cap` payload says of the player's switch "List my computer in the
+/// rooms it holds", with the cap's sequence number (room_list.rs
+/// `ListSwitch`). It is one switch for the computer: a cap is how the page
+/// speaks to its node, whichever room it is for. `None` where the page did not
+/// say, and for a pass prefetch, which speaks for no switch.
+pub fn cap_lists_computer(payload: &[u8]) -> Option<(bool, u64)> {
+    let parsed: RoomCapPayload = serde_json::from_slice(payload).ok()?;
+    parsed.listed.filter(|_| !parsed.prefetch).map(|on| (on, parsed.seq))
 }
 
 /// #231 P6b: file the member cards a `cap` payload carries into the address
@@ -658,6 +672,20 @@ mod tests {
         assert!(!rooms.lock().unwrap()["r1"].share_card);
         ingest_room_cap(&rooms, "r1", b"garbage", |_, _| {});
         assert!(!rooms.lock().unwrap()["r1"].share_card, "malformed cap leaves the stored one alone");
+    }
+
+    /// The page's one switch for its computer comes with any room's cap. A
+    /// page that does not say it, and a pass prefetch, change nothing.
+    #[test]
+    fn a_cap_says_whether_the_computer_is_listed_in_the_rooms_it_holds() {
+        let key = [6u8; 32];
+        assert_eq!(cap_lists_computer(&payload(key, ",\"listed\":true,\"seq\":7")), Some((true, 7)));
+        assert_eq!(cap_lists_computer(&payload(key, ",\"listed\":false")), Some((false, 0)));
+        assert_eq!(cap_lists_computer(&payload(key, ",\"seq\":7")), None);
+        assert_eq!(cap_lists_computer(&payload(key, ",\"listed\":true,\"prefetch\":true")), None);
+        assert_eq!(cap_lists_computer(b"garbage"), None);
+        // It is no part of the room's own cap.
+        assert_eq!(parse_room_cap(&payload(key, ",\"listed\":false")), parse_room_cap(&payload(key, "")));
     }
 
     #[test]

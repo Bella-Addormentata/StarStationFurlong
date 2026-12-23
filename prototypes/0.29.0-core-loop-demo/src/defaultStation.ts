@@ -27,9 +27,12 @@
  * OWN local node, and the node bridges to the pass's iroh member hints
  * (main.ts resolveBridgeBootstrap). An empty link ships without a default
  * station — first runs boot home, as before, and nothing is seeded whatever
- * the atlas file holds. The node this pass names is what a new install's
- * first room depends on while it is the only holder a build knows: keep it
- * running (docs/TDD/ExternalInfrastructureRegister.md §2).
+ * the atlas file holds. The node this pass names is one way in and not the
+ * only one: a new install's node also reads the welcome room's list and dials
+ * any computer on it (ssf-p2p-node/src/room_list.rs), so its first room is
+ * there while anyone who has been in it is online. The pass is to name no node
+ * at all once that has worked in a release: no computer is this room's host
+ * (owner, 2026-12-23; docs/TDD/ExternalInfrastructureRegister.md §2).
  *
  * defaultStation.atlas.json beside this file is the station's LAYOUT —
  * geometry, names and the connection graph, never seeds — exported from a
