@@ -29,6 +29,8 @@
  * The list is LOCAL (per-install, localStorage) — it is your set of keys, not
  * shared room truth. The raw seed is stored so a reload can re-warm every room
  * with full reachability (memberHints live only in the seed / active session).
+ * What the player adds and removes goes on to their own other computers, sealed
+ * (myThings.ts).
  */
 
 import type * as Y from 'yjs';
@@ -113,6 +115,13 @@ function notify(): void {
   }
 }
 
+/** Who tells the player's other computers which rooms the player adds here, or
+ *  finds another way into (myThingsHere.ts). Null: they removed the pass. */
+let tell: (roomId: string, pass: RoomPass | null) => void = () => {};
+export function onPassChange(teller: typeof tell): void {
+  tell = teller;
+}
+
 // ── Public API ───────────────────────────────────────────────────────────────
 
 /** Wire the bootstrap helpers + restore the saved list, then start warming
@@ -182,6 +191,7 @@ export function addPass(seed: string, name = ''): { ok: true; roomId: string } |
     persist();
     if (roomId !== activeRoomId) startPrefetch(existing);
     notify();
+    tell(roomId, existing);
     return { ok: true, roomId };
   }
   const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: Date.now() };
@@ -189,6 +199,7 @@ export function addPass(seed: string, name = ''): { ok: true; roomId: string } |
   persist();
   startPrefetch(pass);
   notify();
+  tell(roomId, pass);
   return { ok: true, roomId };
 }
 
@@ -197,6 +208,7 @@ export function removePass(roomId: string): void {
   passes = passes.filter((p) => p.roomId !== roomId);
   persist();
   notify();
+  tell(roomId, null);
 }
 
 /** The saved pass to a room. The list is loaded once the node is up

@@ -16,7 +16,8 @@
  * so a later DM / mesh link can dial them.
  *
  * This list is LOCAL (per-install, localStorage) — your address book, not
- * shared truth. No server, no directory, no third-party infra.
+ * shared truth. No server, no directory, no third-party infra. What the player
+ * changes in it goes on to their own other computers, sealed (myThings.ts).
  */
 
 import { getIdentityPub, signIdentity, verifyIdentity, verifyNameCert, fingerprintOf } from './keypair';
@@ -110,6 +111,13 @@ function notify(): void {
   for (const l of [...listeners]) {
     try { l(); } catch (e) { console.error('[contacts] listener threw:', e); }
   }
+}
+
+/** Who tells the player's other computers what the player changes here
+ *  (myThingsHere.ts): the contact as it is now, or null for one they removed. */
+let tell: (pub: string, contact: Contact | null) => void = () => {};
+export function onContactChange(teller: typeof tell): void {
+  tell = teller;
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -223,6 +231,7 @@ export function addContactFromCard(input: string): { ok: true; pub: string; name
   }
   persist();
   notify();
+  tell(card.pub, getContact(card.pub)!);
   return { ok: true, pub: card.pub, name: card.name, isSelf: false };
 }
 
@@ -259,6 +268,7 @@ export function addContactFromRoomEntry(
   }
   persist();
   notify();
+  tell(pub, getContact(pub)!);
   return { ok: true, pub };
 }
 
@@ -267,11 +277,21 @@ export function addContactFromRoomEntry(
  *  DM you once they've added you back and you're both reachable. */
 export function setFriend(pub: string, friend: boolean): void {
   const c = contacts.find((x) => x.pub === pub);
-  if (c && c.friend !== friend) { c.friend = friend; persist(); notify(); }
+  if (c && c.friend !== friend) { c.friend = friend; persist(); notify(); tell(pub, c); }
+}
+
+/** A contact as the player has it on another computer of theirs, in place of
+ *  what is here. */
+export function putContact(contact: Contact): void {
+  const at = contacts.findIndex((c) => c.pub === contact.pub);
+  contacts.splice(at < 0 ? contacts.length : at, 1, contact);
+  persist();
+  notify();
 }
 
 export function removeContact(pub: string): void {
   contacts = contacts.filter((c) => c.pub !== pub);
   persist();
   notify();
+  tell(pub, null);
 }

@@ -490,7 +490,12 @@ import {
 import { isDeedKey, isMadeRoomId, madeRoomId, plainRoomName, roomSalt } from "./roomDeed";
 import { DEED_MAP, beginDeed, deedIn, deedMender, deedOwnerIn, giveDeed, ownerKeyIn, plainOwnerKey } from "./roomDeedDoc";
 import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
-import { arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
+import { createListExchange } from "./listTravel";
+import { MODULES, arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
+import { THINGS, myComputers } from "./myThings";
+import { followChanges, learnThings, listThingsHere, thingsArrivedLine, type HereDeps } from "./myThingsHere";
+import { settlePlayer, takesOver, thingsAreOf } from "./playersHere";
+import { createChipsFollow } from "./chipsFollow";
 import {
   becameTheirs,
   copyIsCurrent,
@@ -507,7 +512,6 @@ import {
   withListedRoutes,
   type ModuleWay,
 } from "./myModulesHere";
-import { createModuleExchange } from "./myModulesTravel";
 import { ownerWrite } from "./ownerWrites";
 import {
   doneGoingHome,
@@ -762,7 +766,6 @@ import {
   sendMessage,
   readMessages,
   closeDm,
-  closeAllDms,
   dmRoomIdFor,
   dmRoomKeyFor,
   type DmSession,
@@ -788,7 +791,6 @@ import { setFoxEditorHost } from "./foxEditor";
 import { isVideoWindowUp } from "./crtVideoApp";
 import {
   bindChatListingsDoc,
-  closeAllChatRooms,
   initChatRooms,
   isBlocked,
   listBlocked,
@@ -5727,6 +5729,7 @@ const lastRoomKeeper = createLastRoomKeeper({
   here: roomHere,
   readDht: () => {
     moduleExchange.soon(); // 🏘️ what they changed of their modules there, too
+    thingsExchange.soon(); // 👥 …and of all the rest
     return dhtNotesNow();
   },
   writeDht: async (note) => {
@@ -5804,6 +5807,8 @@ async function listRoomHere(): Promise<void> {
     listModule({ ...moduleOf(deed), key: here.pass.roomKeyB64, nodes: nodesHere(known, localFingerprint?.iroh_node_id, others) });
   }
   moduleExchange.once();
+  thingsExchange.once();
+  chipsFollow.look();
 }
 
 function listModule(module: Omit<MyModule, "at">): void {
@@ -5812,7 +5817,7 @@ function listModule(module: Omit<MyModule, "at">): void {
   if (!sayOfModule(pub, module, Date.now())) return;
   moduleExchange.soon();
   const now = myModule(pub, module.roomId, Date.now());
-  if (now && becameTheirs(now, before)) fileModule(now, true);
+  if (now && becameTheirs(now, before)) fileListed(now, true);
 }
 
 /** A module of the player's is theirs no longer; `by`, where its room says so. */
@@ -5827,15 +5832,15 @@ function forgetMinted(roomId: string): void {
   dropMint(roomId);
 }
 
-/** The way into a module of the list goes into MY ROOMS when it becomes theirs:
- *  a pass the player removes there stays removed. One that is there learns of
- *  the computers that keep the module since. */
-function fileModule(module: MyModule, first: boolean): boolean {
-  const pass = listedPass(module);
+/** The way into a room of a list goes into MY ROOMS; into a module when it becomes
+ *  theirs (`first`): a pass the player removes there stays removed. One that is
+ *  there learns of the computers that keep the room since. */
+function fileListed(room: Pick<MyModule, "roomId" | "name" | "key" | "nodes">, first: boolean): boolean {
+  const pass = listedPass(room);
   if (!pass) return false;
-  const held = decodeBootstrapInput(passSeed(module.roomId) ?? "");
+  const held = decodeBootstrapInput(passSeed(room.roomId) ?? "");
   if (!held) {
-    if (first) fileInMyRooms({ roomId: module.roomId, name: module.name, pass: homeSeed(pass) });
+    if (first) fileInMyRooms({ roomId: room.roomId, name: room.name, pass: homeSeed(pass) });
     return true;
   }
   const more = withPassRoutes(held, { ...pass, wtUrl: "", certHashesB64: [] });
@@ -5843,18 +5848,24 @@ function fileModule(module: MyModule, first: boolean): boolean {
   return true;
 }
 
-const moduleExchange = createModuleExchange({
+/** Both of the ways a list of the player's takes. */
+const listWays = {
   pub: getIdentityPub,
-  hasOthers: () => otherComputers(getIdentityPub()) !== null,
-  notice: () => listWhatIsHere(moduleWay, Date.now()),
   node: () => (localNodeLive ? localNodeOrigin : null),
   home: async () => {
     const home = homeNow();
     const doc = home && (await homeLine(home.roomId));
     return doc && { roomId: home.roomId, doc };
   },
+  now: Date.now,
+};
+
+const moduleExchange = createListExchange(MODULES, {
+  ...listWays,
+  hasOthers: () => otherComputers(getIdentityPub()) !== null,
+  notice: () => listWhatIsHere(moduleWay, Date.now()),
   learned: (news) => {
-    const arrived = learnModules(news, { forgetMinted, file: fileModule, unfile: removePass });
+    const arrived = learnModules(news, { forgetMinted, file: fileListed, unfile: removePass });
     if (arrived.length > 0) logToPhoneSystem(arrivedLine(arrived));
     // The room the player is in may know better whose it is.
     if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();
@@ -5862,8 +5873,43 @@ const moduleExchange = createModuleExchange({
     renderPassesList();
     renderVenturesApp();
   },
+});
+
+// ── 👥 …and their contacts, keys to friends' rooms and open offers (myThings.ts) ──
+
+const thingsHere: HereDeps = {
+  decode: decodeBootstrapInput,
+  isWelcome: (roomId) => roomId === DEFAULT_STATION.welcomeRoomId,
+  file: (room) => void fileListed(room, true),
+  said: () => thingsExchange.soon(),
+  now: Date.now,
+};
+followChanges(thingsHere);
+
+const thingsExchange = createListExchange(THINGS, {
+  ...listWays,
+  // Not before what is here was read from storage, nor while it is somebody else's.
+  hasOthers: () => roomPassesInited && thingsAreOf(getIdentityPub()) && otherComputers(getIdentityPub()) !== null,
+  notice: () => listThingsHere(thingsHere),
+  learned: (news) => {
+    const arrived = thingsArrivedLine(learnThings(news, thingsHere));
+    if (arrived) logToPhoneSystem(arrived);
+    chipsFollow.look();
+    renderVenturesApp();
+  },
+});
+
+/** 🎰 …and their chips, with the next key or click. */
+const chipsFollow = createChipsFollow({
+  me: getPlayerId,
+  others: () => myComputers(getIdentityPub(), Date.now()).filter((id) => id !== getPlayerId()),
+  room: () => (!inRoomNow() ? null : roomStateArrivedNow() ? "live" : "copy"),
+  came: (chips) => logToPhoneSystem(`🎰 ${chips.toLocaleString()} chips came over from your other computer.`),
   now: Date.now,
 });
+for (const kind of ["keydown", "pointerdown"]) {
+  window.addEventListener(kind, chipsFollow.used, { capture: true, passive: true });
+}
 
 /** 🔑 The player's backup (playerBackup.ts), and the home that is in it.
  *  `carried`: the way there is in it, or with no home the way to where they
@@ -5903,12 +5949,16 @@ function becomePlayer({ key, who, extras }: LoadedBackup): PlayerHome | null {
   if (deedsLedger().length > 0) stampDeeds(getIdentityPub());
   if (keptMints().length > 0) stampMints(getIdentityPub());
   const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;
+  const leaves = hasStoredIdentity() ? getIdentityPub() : null;
+  const comesBack = leaves !== null && otherComputers(leaves) !== null;
   if (!importRecoveryKey(key)) return null;
   if (another) {
     // …and where that player was last says nothing of the one who comes, also
     // when this page closes.
     lastRoomKeeper.stop();
     putLastRoomAt(0);
+    takesOver(who.pub, leaves, comesBack);
+    thingsExchange.stop();
     moduleExchange.stop();
     mintedRoomIds.clear();
     mintedRoomTemplates.clear();
@@ -12930,18 +12980,6 @@ function refreshAccessRoomRow(): void {
 
 // ── 👥 Contacts app (keyed identity §8) ──────────────────────────────────────
 
-/** Repaint the phone identity row (name + key fingerprint). Module-level so
- *  actions outside setupSpacePhoneOverlay (identity restore) can refresh it. */
-function refreshIdentityKeyRow(): void {
-  const nameEl = document.getElementById("phone-player-name");
-  if (nameEl) nameEl.textContent = getPlayerName();
-  const keyEl = document.getElementById("phone-identity-key");
-  if (keyEl) {
-    keyEl.textContent = `🔑 ${getIdentityFingerprint()}`;
-    keyEl.title = `Cryptographic identity (keyed-identity): ${getIdentityPub()}`;
-  }
-}
-
 let contactsAppInited = false;
 
 function setContactsFeedback(msg: string): void {
@@ -13098,34 +13136,15 @@ function setupContactsApp(): void {
     if (!read) return;
     const own = read.who.pub === getIdentityPub();
     const home = becomePlayer(read);
-    if (read.extras) {
-      // 🏠 A whole backup starts the game afresh as that player: their name,
-      // their fox, and the way home on the loading screen (#79).
-      setContactsFeedback(
-        `${own ? "Your backup is loaded." : `You are 🔑 ${getIdentityFingerprint()} now.`} ` +
-          (home ? "Taking you home…" : "Starting again…"),
-      );
-      setTimeout(() => window.location.reload(), 700);
-      return;
-    }
-    // The old identity's DM rooms are derived from the OLD pubkey pair and would
-    // sign/verify-mismatch under the new key — tear them down (review LOW).
-    closeDmOverlay();
-    void closeAllDms();
-    // Chat room records are signed by the old key too.
-    void closeAllChatRooms();
-    // 📞 So are call records, and the inbox is the old key's.
-    {
-      const calls = getCalls();
-      void calls?.stop().then(() => calls.start());
-    }
-    // Re-assert the restored identity into the current room's player entry.
-    updateLocalPlayerEntry();
-    // 🧭 …and they are in this room from now on.
-    noteEntered();
-    refreshIdentityKeyRow();
-    refreshContactsApp();
-    setContactsFeedback("Identity restored. Your key fingerprint updated.");
+    // 🏠 The game starts afresh as that player: with a whole backup their name,
+    // their fox, and the way home on the loading screen (#79). With a key alone
+    // too: whatever is open goes by the key of the one who leaves, and so do the
+    // contacts and rooms on the phone (playersHere.ts).
+    setContactsFeedback(
+      `${own ? "Your backup is loaded." : `You are 🔑 ${getIdentityFingerprint()} now.`} ` +
+        (home ? "Taking you home…" : "Starting again…"),
+    );
+    setTimeout(() => window.location.reload(), 700);
   });
 
   // Delegated list actions (call, friend toggle, DM, remove) for both lists.
@@ -14238,6 +14257,7 @@ async function init() {
   }
 
   console.log("🚀 StarStation Furlong - Initializing...");
+  settlePlayer(); // 🧍🧍 before anything of the player's is read
 
   const [rendererModule, worldModule, inputModule] = await Promise.all([
     import("./renderer"),

@@ -9,12 +9,13 @@ import * as Y from 'yjs';
 import { deedsLedger, learnDeed, removeDeed, type DeedEntry } from './deeds';
 import { getIdentityPub, hasStoredIdentity } from './keypair';
 import { keepMint, keptMint, keptMints, type MintedModule } from './mintedModules';
-import { NODES_MAX, addModules, compareOwners, myModule, myModules, sayGone, type ModuleNews, type MyModule } from './myModules';
+import { addModules, compareOwners, myModule, myModules, sayGone, type ModuleNews, type MyModule } from './myModules';
 import type { RoomBootstrap } from './network/protocol';
 import { withPassRoutes } from './network/roomCap';
 import { ownerWrite } from './ownerWrites';
 import { homeSeed, type HomePass } from './playerBackup';
 import { givenName } from './playerHome';
+import { NODES_MAX } from './playerList';
 import { dismantledHereIds, dismantledRoomIds } from './stationAtlas';
 import { moduleLedger, removeFromLedger } from './stationParts';
 
@@ -115,8 +116,8 @@ export function becameTheirs(module: MyModule, before: MyModule | null): boolean
   return module.is === 'own' && module.key !== undefined && (before?.is !== 'own' || before.key === undefined);
 }
 
-/** The way into a module of the list, as a pass. */
-export function listedPass({ roomId, key, nodes = [] }: MyModule): HomePass | null {
+/** The way into a room of a list, as a pass. */
+export function listedPass({ roomId, key, nodes = [] }: Pick<MyModule, 'roomId' | 'key' | 'nodes'>): HomePass | null {
   return key ? { v: 2, roomId, roomKeyB64: key, memberHints: nodes.map((irohNodeId) => ({ irohNodeId })) } : null;
 }
 

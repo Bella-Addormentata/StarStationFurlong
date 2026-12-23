@@ -13,6 +13,8 @@
  * any id or name. Signed identity / key custody is deferred (v006 §10.3).
  */
 
+import { settlePlayer } from './playersHere';
+
 const ID_STORAGE_KEY = 'ssf-player-id';
 const NAME_STORAGE_KEY = 'ssf-player-name';
 const DEFAULT_ROOM_STORAGE_KEY = 'ssf-default-room-id';
@@ -50,9 +52,11 @@ function mintPlayerUuid(): string {
   });
 }
 
-/** Per-install player id (UUID). Minted + persisted on first call. */
+/** Per-install player id (UUID). Minted + persisted on first call. Where more than
+ *  one player plays on an install, each has their own (playersHere.ts). */
 export function getPlayerId(): string {
   if (cachedPlayerId) return cachedPlayerId;
+  settlePlayer(); // some modules ask as they are loaded, before anything else runs
   try {
     const existing = localStorage.getItem(ID_STORAGE_KEY);
     if (existing) {

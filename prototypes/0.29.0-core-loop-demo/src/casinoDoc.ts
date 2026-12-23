@@ -820,6 +820,32 @@ export function creditChips(playerId: string, amount: number): void {
   addChips(playerId, amount);
 }
 
+/** 🖥️ The player goes on playing at this computer (chipsFollow.ts): the chips
+ *  that the room has for them at their other ones, `from`, are theirs as `to` from
+ *  now on, and the slot machines whose bankroll was theirs there go by this
+ *  computer too. What lies on a felt stays the stake of the computer that put it
+ *  down, and comes over once it is settled. So does a debt: two computers that did
+ *  not hear of each other can have spent the same chips. Returns how many came
+ *  over, or null while the doc can't tell (spendableChips): ask again then. */
+export function bringChipsOver(from: readonly string[], to: string): number | null {
+  const map = ensureMap();
+  if (!casinoWhole() || !computedSettled()) return null;
+  const machines = [...map.entries()].filter((entry): entry is [string, SlotFundingConfig] =>
+    entry[0].startsWith('slot-funding:') && isSlotFundingConfig(entry[1]) && from.includes(entry[1].ownerId));
+  // (Past the safe range, for which it takes a forged count, the rest comes the
+  // next time.)
+  const chips = from.map((account) => ({ account, n: clampSafe(ledgerTotal(account) - heldStake(account)) })).filter(({ n }) => n !== 0);
+  if (machines.length === 0 && chips.length === 0) return 0;
+  boundDoc!.transact(() => {
+    for (const { account, n } of chips) {
+      addChips(account, -n);
+      addChips(to, n);
+    }
+    for (const [key, config] of machines) map.set(key, { ...config, ownerId: to } satisfies SlotFundingConfig);
+  });
+  return chips.reduce((sum, { n }) => sum + n, 0);
+}
+
 // ── 📒 The table's book (see THE TABLE'S BOOK above) ────────────────────────
 
 /** What a table has paid one bettor in all, on one incarnation of it. */

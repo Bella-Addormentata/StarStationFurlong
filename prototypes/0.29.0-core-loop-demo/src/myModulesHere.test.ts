@@ -482,7 +482,7 @@ describe('the modules in the game (main.ts)', () => {
     expect(apart).toContain('removePass(roomId);');
     expect(main).toContain('learnModules(news, { forgetMinted, file: fileModule, unfile: removePass });');
     expect(bodyOf('function giveUpModule(')).toContain('if (giveUp(roomId, Date.now(), by)) moduleExchange.soon();');
-    expect(bodyOf('const moduleExchange = createModuleExchange({', '\n});\n')).toContain('notice: () => listWhatIsHere(moduleWay, Date.now()),');
+    expect(bodyOf('const moduleExchange = createListExchange(MODULES, {', '\n});\n')).toContain('notice: () => listWhatIsHere(moduleWay, Date.now()),');
   });
 
   it('lets a copy of the room that may be from before another computer\'s word decide nothing', () => {
@@ -593,7 +593,7 @@ describe('the modules in the game (main.ts)', () => {
     expect(swap.slice(opened)).toMatch(/^[^\n]+\n(?:\s+\/\/[^\n]*\n)*\s+await furnishHere\(\);/);
     expect(swap.indexOf('choreography.beforeArrive?.();')).toBeGreaterThan(opened);
     // In the module already: as the list comes in, and at a start straight into it.
-    expect(bodyOf('const moduleExchange = createModuleExchange({', '\n});\n')).toMatch(/learnModules\(news, [^]*void furnishAroundPlayer\(\);/);
+    expect(bodyOf('const moduleExchange = createListExchange(MODULES, {', '\n});\n')).toMatch(/learnModules\(news, [^]*void furnishAroundPlayer\(\);/);
     expect(bodyOf('function noteEntered(')).toMatch(/\{\s+void furnishAroundPlayer\(\);/); // whatever the room lacks
     // …and where this computer's own node was slow to answer.
     expect(bodyOf('for (const synced of [sync.whenServerSynced, sync.whenLinkedSynced]) {', '\n  }\n')).toContain('void furnishAroundPlayer();');

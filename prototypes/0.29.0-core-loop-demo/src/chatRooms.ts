@@ -781,11 +781,6 @@ export async function closeSession(id: string): Promise<void> {
   tell();
 }
 
-/** Close every room (an identity switch: records are signed by the key). */
-export async function closeAllChatRooms(): Promise<void> {
-  await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
-}
-
 function rulesOf(r: JoinedRoom): RoomRules {
   return roomRules({ lobby: r.lobby, public: r.public, creator: r.creator });
 }
@@ -1170,7 +1165,7 @@ export function moduleUnreadCount(): number {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 export async function resetChatRoomsForTest(): Promise<void> {
-  await closeAllChatRooms();
+  await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
   memory = null;
   blockedMemory = null;
   lasting = true;

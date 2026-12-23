@@ -290,8 +290,9 @@ export function setDeedRedeemed(fn: ((o: TransferOffer) => void) | null): void {
  *
  *  A changed game can still take one that ran out, by saying that it was earlier.
  *  So a month later the offer is ended for good. Not at once: somebody may have
- *  taken it in time, and their computer has not met this one since. The player's
- *  other computers don't know of the offer, and leave it as it is. */
+ *  taken it in time, and their computer has not met this one since. Whichever of
+ *  the player's computers they are in the room on does this: each of them knows
+ *  all their offers (myThings.ts). */
 export function standByOffers(roomId: string): void {
   if (!docAlive()) return;
   for (const { offer } of offersMade()) {
@@ -506,6 +507,13 @@ const MAX_MADE = 32;
 
 export interface MadeOfferEntry { offer: TransferOffer; encoded: string }
 
+/** Who tells the player's other computers of an offer made here (myThingsHere.ts).
+ *  Null: it was taken back, or is over for good. */
+let tell: (nonce: string, offer: TransferOffer | null) => void = () => {};
+export function onOfferChange(teller: typeof tell): void {
+  tell = teller;
+}
+
 export function offersMade(): MadeOfferEntry[] {
   try {
     const arr = JSON.parse(localStorage.getItem(MADE_KEY) ?? '[]');
@@ -521,10 +529,12 @@ export function recordOfferMade(offer: TransferOffer): void {
         || (o.expiresAt > Date.now() && ++others <= MAX_MADE)));
     localStorage.setItem(MADE_KEY, JSON.stringify([{ offer, encoded: encodeOffer(offer) }, ...rest]));
   } catch { /* session-only */ }
+  tell(offer.nonce, offer);
 }
 
 export function dropOfferMade(nonce: string): void {
   try {
     localStorage.setItem(MADE_KEY, JSON.stringify(offersMade().filter((e) => e.offer.nonce !== nonce)));
   } catch { /* ignore */ }
+  tell(nonce, null);
 }
