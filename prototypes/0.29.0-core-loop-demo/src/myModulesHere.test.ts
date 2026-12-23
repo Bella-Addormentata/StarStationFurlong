@@ -45,12 +45,12 @@ const deedOf = (roomId: string, over = {}) => ({ roomId, name: 'The Den', lastSe
 
 /** One exchange, as the computers of the player's have it: the list of one is
  *  heard of on another, which does what it says. */
-const over = (from: string, to: string, file = (_module: MyModule, _first: boolean): boolean => true): string[] => {
+const over = (from: string, to: string, file = (_module: MyModule, _first: boolean): boolean => true, unfile = (_roomId: string): void => {}): string[] => {
   at = from;
   listWhatIsHere(way, NOW);
   const list = myModules(getIdentityPub(), NOW);
   at = to;
-  return learnModules(hearOfModules(getIdentityPub(), list, NOW), { forgetMinted: dropMint, file });
+  return learnModules(hearOfModules(getIdentityPub(), list, NOW), { forgetMinted: dropMint, file, unfile });
 };
 
 beforeEach(() => {
@@ -222,6 +222,17 @@ describe('what another computer said comes about here', () => {
     expect(myDeeds()).toEqual([]);
   });
 
+  it('no way leads into one that was taken apart, while one that was given away can still be visited', () => {
+    for (const roomId of ['den', 'shed']) upsertDeed(deedOf(roomId));
+    over('desktop', 'laptop');
+    at = 'desktop';
+    dismantleInAtlas('den', NOW);
+    giveUp('shed', NOW + 5, '2.a1.2');
+    const unfiled: string[] = [];
+    over('desktop', 'laptop', undefined, (roomId) => void unfiled.push(roomId));
+    expect([myDeeds(), unfiled]).toEqual([[], ['den']]);
+  });
+
   it('a module under construction can be furnished by whichever computer they walk into it on', () => {
     keepMint('ship', { ...pick, parts: [], pub: getIdentityPub() });
     addToLedger('ship', 'seed');
@@ -258,7 +269,7 @@ describe('what another computer said comes about here', () => {
 
   it('leaves alone what a newer game says of a module in a word of its own', () => {
     hearOfModules(getIdentityPub(), [own('den')], NOW);
-    expect(learnModules([{ now: own('den', { is: 'lent' as 'own' }), before: null }], { forgetMinted: dropMint, file: () => true })).toEqual([]);
+    expect(learnModules([{ now: own('den', { is: 'lent' as 'own' }), before: null }], { forgetMinted: dropMint, file: () => true, unfile: () => {} })).toEqual([]);
     expect(myDeeds()).toEqual([]);
   });
 });
@@ -466,7 +477,10 @@ describe('the modules in the game (main.ts)', () => {
     expect(main.match(/\bgiveUp\(/g)).toHaveLength(1);
     expect(bodyOf('world.dockingSystem?.onForgetModule((roomId) => {', '});')).toContain('giveUpModule(roomId);');
     // …the moment it is off the station, by a computer that had not heard of it too.
-    expect(main).toContain('world.dockingSystem?.onTakenApart((roomId) => giveUpModule(roomId));');
+    const apart = bodyOf('world.dockingSystem?.onTakenApart((roomId) => {', '});');
+    expect(apart).toContain('giveUpModule(roomId);');
+    expect(apart).toContain('removePass(roomId);');
+    expect(main).toContain('learnModules(news, { forgetMinted, file: fileModule, unfile: removePass });');
     expect(bodyOf('function giveUpModule(')).toContain('if (giveUp(roomId, Date.now(), by)) moduleExchange.soon();');
     expect(bodyOf('const moduleExchange = createModuleExchange({', '\n});\n')).toContain('notice: () => listWhatIsHere(moduleWay, Date.now()),');
   });
@@ -488,6 +502,21 @@ describe('the modules in the game (main.ts)', () => {
     expect(main).toContain('if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();');
     expect(sync.indexOf('giveUpModule(')).toBeGreaterThan(waits);
     expect(sync.indexOf('upsertDeed(')).toBeGreaterThan(waits);
+  });
+
+  it('takes no module off where its deed can\'t be read: nobody that this game can tell is not somebody else', () => {
+    // A newer game wrote on in the deed, or somebody took it out of the room.
+    const sync = bodyOf('function syncDeedsLedgerFromCurrentRoom(');
+    const untold = sync.indexOf('if (deedOwnerHere() === null) {');
+    expect(untold).toBeGreaterThan(0);
+    expect(sync.slice(untold, sync.indexOf('\n  }\n', untold))).toMatch(
+      /if \(current && listed\?\.is !== "gone" && roomStateArrivedNow\(\)\) beginDeed\(yjsSync\.doc, roomId, activeBootstrap\?\.roomKeyB64\);\s+return;$/,
+    );
+    for (const decides of ['if (!current && mine', 'giveUpModule(', 'upsertDeed(']) expect(sync.indexOf(decides)).toBeGreaterThan(untold);
+    const files = bodyOf('function categorizeRoom(');
+    const byList = files.indexOf('if (signed && !ownerPub) return mine.has(roomId) ? "mine" : "visited";');
+    expect(byList).toBeGreaterThan(0);
+    expect(files.indexOf('const isMine = ')).toBeGreaterThan(byList);
   });
 
   it('is asked first once the passes are there: one that is theirs goes into MY ROOMS by it', () => {
@@ -519,9 +548,10 @@ describe('the modules in the game (main.ts)', () => {
     expect(list.indexOf('const before = myModule(')).toBeLessThan(list.indexOf('sayOfModule('));
     expect(list).toContain('if (now && becameTheirs(now, before)) fileModule(now, true);');
     expect(bodyOf('function fileInMyRooms(')).toContain('!roomHostedHere(roomId) && passSeed(roomId) === null');
-    // A pass that is there goes by the module's new name.
-    const file = bodyOf('function fileModule(');
-    expect(file.indexOf('namePass(module.roomId, module.name);')).toBeGreaterThan(file.indexOf('if (!held) {'));
+    // It goes by its deed there, whatever an older copy of it on this computer says.
+    const rooms = bodyOf('function renderPassesList(');
+    expect(rooms).toContain('const called = new Map(deeds.map((d) => [d.roomId, givenName(d.roomId, d.name)]));');
+    expect(rooms).toContain('name: liveRoomName(p.roomId, called.get(p.roomId) || p.name || p.roomId),');
   });
 
   it('puts a module on the list as its robots begin, with what was picked for it and the way in', () => {

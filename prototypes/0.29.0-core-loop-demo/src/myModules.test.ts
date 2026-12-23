@@ -143,8 +143,9 @@ describe('two computers', () => {
     const after = (word: Partial<MyModule>, had = den): MyModule => {
       stored.clear();
       hearOfModules(ME, [had, gone('shed', NOW)], NOW);
-      sayWaysAgain(ME, hearOfModules(ME, [{ ...den, at: NOW + DAY * 365, ...word }], NOW), NOW);
+      const news = sayWaysAgain(ME, hearOfModules(ME, [{ ...den, at: NOW + DAY * 365, ...word }], NOW), NOW);
       expect(myModule(ME, 'shed', NOW)).not.toBeNull(); // whatever the other's clock says
+      expect(news).toEqual([{ now: myModule(ME, 'den', NOW), before: had }]); // …and it is what comes about here
       return myModule(ME, 'den', NOW)!;
     };
     const [late, name] = [NOW + DAY * 365, 'Lair'];

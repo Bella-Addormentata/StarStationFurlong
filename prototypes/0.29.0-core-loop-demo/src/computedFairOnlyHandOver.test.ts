@@ -435,13 +435,16 @@ describe('an offer moves a game once', () => {
     expect(xfsOf(a, inc)).toHaveLength(2);
     // A round under A's house again (so a transfer written now would be at another round than the first, a record of its own).
     const T2 = houseRound(pages, kit, 1, T + 3 * STEP).at;
-    // The deed is B's again by a plain rewrite; the offer A once made out to B is in the doc still,
+    // A hands B the deed again, without an offer; the one A once made out to B is in the doc still,
     // and B's page is a fresh load (it remembers nothing of what it wrote).
     expect(doOf(b, first.nonce)).toBeDefined();
     const b2 = await loadPage('B', 9, { reloadOf: b });
     clockOf(b2, T2);
     sync(T2, a, b2);
-    b2.doc.transact(() => b2.doc.getMap('roomInfo').set('owner', b2.pid));
+    a.doc.transact(() => {
+      expect(a.deeds.giveDeed(a.doc, PAGE_ROOM, b2.pub)).toBe(true);
+      a.doc.getMap('roomInfo').set('owner', b2.pid);
+    });
     sync(T2, a, b2);
     run([a, b2], T2 + STEP, T2 + 4_000);
     expect(b2.casino.deedHeldBy(b2.pub)).toBe(true);

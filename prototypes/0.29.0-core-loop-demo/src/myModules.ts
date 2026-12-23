@@ -209,16 +209,23 @@ export function hearOfModules(pub: string, said: readonly MyModule[], now: numbe
 /** The later word on a module counts, and it can be from a computer that had not
  *  heard who else keeps it: a new name, given there while the player was in the
  *  module here. The ways in that this computer knew are said again then, as part of
- *  that word and right after it, so that a later one still stands over both. */
-export function sayWaysAgain(pub: string, news: readonly ModuleNews[], now: number): void {
-  const again = news.map(({ now: heard, before }) => {
+ *  that word and right after it, so that a later one still stands over both.
+ *  Returns the news with them. */
+export function sayWaysAgain(pub: string, news: readonly ModuleNews[], now: number): ModuleNews[] {
+  const again: MyModule[] = [];
+  const whole = news.map((one) => {
+    const { now: heard, before } = one;
     const theirs = heard.is === 'own' || heard.is === 'building';
-    if (!theirs || !before?.key || (heard.key ?? before.key) !== before.key) return null;
+    if (!theirs || !before?.key || (heard.key ?? before.key) !== before.key) return one;
     const nodes = [...new Set([...(heard.nodes ?? []), ...(before.nodes ?? [])])].slice(0, NODES_MAX);
-    if (heard.key && nodes.length === (heard.nodes ?? []).length) return null;
-    return readModule({ ...heard, at: heard.at + 1, key: before.key, nodes });
-  }).filter((m) => m !== null);
+    if (heard.key && nodes.length === (heard.nodes ?? []).length) return one;
+    const said = readModule({ ...heard, at: heard.at + 1, key: before.key, nodes });
+    if (!said) return one;
+    again.push(said);
+    return { now: said, before };
+  });
   if (again.length > 0) hearOfModules(pub, again, now);
+  return whole;
 }
 
 /** For the phone: modules this computer did not know came over. */

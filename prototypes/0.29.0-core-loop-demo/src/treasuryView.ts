@@ -835,11 +835,10 @@ export function missingProposalNote(status: ProposalDetailAbsence): string {
  *            owner.
  *
  * ISSUE #138 (room modules as Chia NFT deeds) — WHERE IT PLUGS IN. This type
- * is the seam. Today gamesDoc.readRoomOwnerKey() derives it from the
- * peer-writable roomInfo.owner → players[owner].keyB64 chain, which is exactly
- * as strong as the room's ownership model is today (main.ts's roomOwnerInfo
- * and currentRoomDeedIsMine read the same chain; so does the unmerged #67
- * door-policy PR). Under chia-authority-architecture.md the owner's
+ * is the seam. Today gamesDoc.readRoomOwnerKey() takes it from the room's
+ * signed deed (roomDeed.ts), or in a room without one from the peer-writable
+ * roomInfo.owner → players[owner].keyB64 chain, as main.ts's roomOwnerInfo
+ * and currentRoomDeedIsMine do. Under chia-authority-architecture.md the owner's
  * node publishes a signed authority head — {launcher_id, seq,
  * owner_ed25519_pubkey, cohost_ed25519_pubkeys[], ...} — anchored to the
  * room's NFT1 deed, and its Phase 2 has peers derive the owner from the
@@ -862,7 +861,9 @@ export type RoomOwnerKey =
        * WHERE the key came from, because the badge's last sentence depends on
        * it and must never say more than the reader did.
        *  'room-doc'        players[roomInfo.owner].keyB64 — two unauthenticated
-       *                    map writes name the owner. The only source today.
+       *                    map writes name the owner: a room from before deeds.
+       *  'deed'            the room's signed deed (roomDeed.ts): the owner's own
+       *                    signature, or that of who had the room before them.
        *  'head-verified'   an issue-#138 authority head this device's node
        *                    verified against the chain-anchored deed. Only
        *                    this source may ever say "confirmed against the
@@ -872,7 +873,7 @@ export type RoomOwnerKey =
        *                    Phase 2 fallback, which is room-doc trust again
        *                    and must be worded as such.
        */
-      source: 'room-doc' | 'head-verified' | 'head-unverified';
+      source: 'room-doc' | 'deed' | 'head-verified' | 'head-unverified';
     }
   | { status: 'unknown' }
   | { status: 'legacy' };
@@ -1267,15 +1268,16 @@ export function roomFundingView(
     trust: {
       ...trustTag('signed'),
       label: 'OWNER-SIGNED',
-      // The last clause is chosen by the owner key's PROVENANCE. Naming the
-      // owner in the room document is itself an unauthenticated write, so
-      // until a verified deed head supplies the key this badge says "as its
-      // records name them" and nothing stronger — a peer without chain access
-      // under issue #138's Phase 2 falls back to exactly that trust level and
-      // must read the same words.
+      // The last clause is chosen by the owner key's PROVENANCE. In a room
+      // without a signed deed, naming the owner is itself an unauthenticated
+      // write, so there this badge says "as its records name them" and nothing
+      // stronger — a peer without chain access under issue #138's Phase 2 falls
+      // back to exactly that trust level and must read the same words.
       detail:
         ownerKey.status === 'known' && ownerKey.source === 'head-verified'
           ? 'Signed by this room’s owner, confirmed against the room’s deed by your own node, and that signature was checked here — which shows the owner bound the room, not that the company agreed to fund it.'
+          : ownerKey.status === 'known' && ownerKey.source === 'deed'
+          ? 'Signed by this room’s owner, whose name on the room’s deed is signed too, and both signatures were checked here — which shows the owner bound the room, not that the company agreed to fund it.'
           : 'Signed by this room’s owner as its records currently name them — a name anyone in the room can write, not yet checked against a deed — and that signature was checked here, which shows the owner bound the room, not that the company agreed to fund it.',
     },
     // Always "record", never "Company funding" on its own — including when no

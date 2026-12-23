@@ -480,7 +480,7 @@ describe('computers of one player', () => {
         calls.home++;
         return state.home && { roomId: 'den', doc: state.home };
       },
-      learned: (news) => learned.push(...news.map((one) => `${one.now.roomId} ${one.now.is}`)),
+      learned: (news) => learned.push(...news.map(({ now: { roomId, is, key } }) => `${roomId} ${is}${key ? ` by ${key}` : ''}`)),
       now: Date.now,
     });
     /** Play on it until nothing more happens. */
@@ -569,6 +569,17 @@ describe('computers of one player', () => {
       at = name;
       expect(myModules(ME, Date.now())).toMatchObject([{ name: 'Lair', nodes: ['desktop', 'laptop'] }]);
     }
+  });
+
+  it('hear of a module with the way in that they had, where the word of it names none', async () => {
+    const home = new Y.Doc();
+    const [desktop, laptop] = ['desktop', 'laptop'].map((name) => computer(name, { dht: false, home }));
+    laptop.say('den'); // walked into there first
+    await laptop.play();
+    at = 'desktop';
+    sayOfModule(ME, { roomId: 'den', is: 'building', name: '', key: 'k' }, NOW);
+    desktop.exchange.soon();
+    expect(await desktop.play()).toEqual(['den own by k']);
   });
 
   it('go on until they have seen all that lies in the home, and no longer', async () => {

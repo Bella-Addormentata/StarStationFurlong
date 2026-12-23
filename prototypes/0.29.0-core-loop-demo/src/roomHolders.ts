@@ -58,6 +58,7 @@
 
 import * as Y from 'yjs';
 import { getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
+import { ownerKeyIn } from './roomDeedDoc';
 import type { RoomMemberHint } from './network/protocol';
 
 /** The room-doc map of holder records (its wire name predates this file). */
@@ -179,16 +180,6 @@ export function roomStateIn(doc: Y.Doc): boolean {
   return typeof owner === 'string' && owner.length > 0 && info.has('name');
 }
 
-/** The room owner's identity key as a doc names it (main.ts roomOwnerInfo):
- *  `roomInfo.owner` names a player whose `players` entry holds the key.
- *  Never for the legacy marker, which names no player. */
-export function ownerPubIn(doc: Y.Doc): string | undefined {
-  const owner = doc.getMap('roomInfo').get('owner');
-  if (typeof owner !== 'string' || owner.length === 0 || owner === 'Local-Clone') return undefined;
-  const entry = doc.getMap('players').get(owner) as { keyB64?: unknown } | undefined;
-  return typeof entry?.keyB64 === 'string' && entry.keyB64.length > 0 ? entry.keyB64 : undefined;
-}
-
 /** One listed holder: the key that filed it and the record it signed. */
 export interface Holder {
   pub: string;
@@ -253,7 +244,7 @@ export function readHolderHints(entries: Iterable<[string, unknown]>, ctx: Holde
  *  least recent. Reads the doc it is given, not the bound store: a warm
  *  neighbour's or a far door's session asks too. */
 export function holderNodesIn(doc: Y.Doc, roomId: string, now = Date.now()): Set<string> {
-  const holders = readHolders(doc.getMap(HOLDER_NODES_MAP).entries(), { roomId, now, ownerPub: ownerPubIn(doc), verify: cachedVerify });
+  const holders = readHolders(doc.getMap(HOLDER_NODES_MAP).entries(), { roomId, now, ownerPub: ownerKeyIn(doc, roomId), verify: cachedVerify });
   return new Set(holders.map((h) => h.record.node));
 }
 
@@ -296,7 +287,7 @@ export function holderNodeOk(
   if (localNode === null || node !== localNode) return false;
   if (roomHeldBy(held, roomId) === node) return true;
   if (me.length === 0) return false;
-  if (ownerPubIn(doc) === me) return true;
+  if (ownerKeyIn(doc, roomId) === me) return true;
   const mine = holderNodeFromWire(doc.getMap(HOLDER_NODES_MAP).get(me));
   return !!mine && mine.node === node && cachedVerify(me, holderNodeSignBytes(roomId, me, mine), mine.sig);
 }

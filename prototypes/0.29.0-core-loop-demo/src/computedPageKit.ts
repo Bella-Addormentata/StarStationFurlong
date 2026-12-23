@@ -42,6 +42,8 @@ export interface Page {
   table: typeof import('./computedTable');
   /** Its transfer offers (offers), bound to its doc. */
   offers: typeof import('./offers');
+  /** The signed deeds as this page knows them (roomDeedDoc). */
+  deeds: typeof import('./roomDeedDoc');
   fair: typeof import('./fairTableSeeds');
   fold: typeof import('./computedFold');
   keypair: typeof import('./keypair');
@@ -100,6 +102,7 @@ export async function loadPage(
   const croupier = await import('./croupier');
   const table = await import('./computedTable');
   const offers = await import('./offers');
+  const deeds = await import('./roomDeedDoc');
   const fair = await import('./fairTableSeeds');
   const fold = await import('./computedFold');
   const keypair = await import('./keypair');
@@ -114,7 +117,7 @@ export async function loadPage(
   offers.bindOffers(doc);
   const pub = keypair.getIdentityPub();
   doc.transact(() => doc.getMap('players').set(pid, { keyB64: pub, name: pid }));
-  return { name, pid, pub, skew: opts.skew ?? 0, doc, casino, croupier, table, offers, fair, fold, keypair, stands, robot, seeds };
+  return { name, pid, pub, skew: opts.skew ?? 0, doc, casino, croupier, table, offers, deeds, fair, fold, keypair, stands, robot, seeds };
 }
 
 /** Pages for `names` (Yjs clients 1, 2, …, clocks `skews` ahead of the
