@@ -85,8 +85,21 @@ export const CRYSTALS = 5;
 
 /** The day's rocks by what is in them. A module takes twice as much iron ore
  *  as silica (moduleSize.ts: 24 beams of 2 to 8 blankets of 3), and so does
- *  the day's yield, give or take. */
+ *  the day's yield, give or take. The copper for its 16 pipes is scarcer, and
+ *  most of a day's is in one rock. */
 const MAKES: ReadonlyArray<readonly OreKind[]> = [
+  ['iron', 'iron', 'iron', 'iron', 'silica'],
+  ['iron', 'iron', 'iron', 'iron', 'silica'],
+  ['iron', 'iron', 'iron', 'silica', 'silica'],
+  ['iron', 'iron', 'iron', 'silica', 'copper'],
+  ['iron', 'silica', 'silica', 'silica', 'copper'],
+  ['copper', 'copper', 'copper', 'iron', 'silica'],
+];
+/** And before the 25th of December 2026, with no copper yet. A day that is over
+ *  is worked out again, for what robots dug on it (robotDig.ts), so what it held
+ *  must never change: new rocks begin on a day that has yet to come. */
+const COPPER_DAY = 20_812;
+const MAKES_BEFORE: typeof MAKES = [
   ['iron', 'iron', 'iron', 'iron', 'silica'],
   ['iron', 'iron', 'iron', 'iron', 'silica'],
   ['iron', 'iron', 'iron', 'iron', 'silica'],
@@ -170,7 +183,7 @@ export type SeamOre = Pick<OreSeam, 'id' | 'ore' | 'units'>;
  *  a stream of their own. */
 function contentsOf(day: number): Array<{ name: string; seams: SeamOre[] }> {
   const amounts = lots(seedOf(day, 0));
-  const makes = shuffled(MAKES, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
+  const makes = shuffled(day < COPPER_DAY ? MAKES_BEFORE : MAKES, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
     id: `${rock}:${seam}`, ore, units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1),
   })));
   const names = shuffled(NAMES, amounts);

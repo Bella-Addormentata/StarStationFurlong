@@ -1,8 +1,8 @@
 /**
- * 🏭 What the workshop's own screen shows: the ore in the player's pack, one
- * row to each thing it makes, and what the room has of them. The layout, the
- * hit test and the painters; workshopSession.ts drives it while a player is at
- * the machine, on their own game only.
+ * 🏭 What the workshop's own screen shows: the ore in the player's pack, and
+ * one row to each thing it makes, with how many of them the room has. The
+ * layout, the hit test and the painters; workshopSession.ts drives it while a
+ * player is at the machine, on their own game only.
  */
 
 import { INK, SCREEN_W, paintFrame, paintPack } from './machineScreen';
@@ -40,9 +40,9 @@ export interface WorkshopView {
 }
 
 const PAD = 20;
-const ROW_Y = 128;
-const ROW_H = 84;
-const BUTTON_H = 50;
+const ROW_Y = 112;
+const ROW_H = 72;
+const BUTTON_H = 48;
 const ONE_W = 92;
 const ALL_W = 112;
 
@@ -101,7 +101,7 @@ export function paintWorkshopIdle(c2d: CanvasRenderingContext2D): void {
   c2d.fillStyle = INK.dim;
   c2d.font = '20px monospace';
   for (const [i, recipe] of RECIPES.entries()) {
-    c2d.fillText(`${takesText(recipe)}: 1 ${materialInfo(recipe.makes).one}`, SCREEN_W / 2, 226 + i * 30);
+    c2d.fillText(`${takesText(recipe)}: 1 ${materialInfo(recipe.makes).one}`, SCREEN_W / 2, 218 + i * 30);
   }
   c2d.fillStyle = INK.amber;
   c2d.font = '22px monospace';
@@ -110,11 +110,11 @@ export function paintWorkshopIdle(c2d: CanvasRenderingContext2D): void {
 
 export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView): void {
   paintFrame(c2d, 'WORKSHOP', `YOUR PACK ${oreTotal(view.pack)} / ${PACK_LIMIT}`);
-  paintPack(c2d, ORES.map((o) => ({ n: view.pack[o.kind], css: o.css })), PACK_LIMIT, PAD, 62, SCREEN_W - 2 * PAD, 20);
+  paintPack(c2d, ORES.map((o) => ({ n: view.pack[o.kind], css: o.css })), PACK_LIMIT, PAD, 58, SCREEN_W - 2 * PAD, 18);
   c2d.textAlign = 'left';
-  c2d.font = '17px monospace';
+  c2d.font = '16px monospace';
   c2d.fillStyle = INK.dim;
-  c2d.fillText(oreList(view.pack) || 'No ore. It is dug at The Silent Ring.', PAD, 102);
+  c2d.fillText(oreList(view.pack) || 'No ore. It is dug at The Silent Ring.', PAD, 94);
   for (const [i, recipe] of RECIPES.entries()) {
     const y = ROW_Y + i * ROW_H;
     c2d.fillStyle = INK.panel;
@@ -122,10 +122,13 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
     c2d.textAlign = 'left';
     c2d.fillStyle = INK.bright;
     c2d.font = 'bold 18px monospace';
-    c2d.fillText(materialInfo(recipe.makes).one.toUpperCase(), PAD + 4, y + 32);
+    c2d.fillText(materialInfo(recipe.makes).one.toUpperCase(), PAD + 4, y + 26);
+    c2d.font = '15px monospace';
     c2d.fillStyle = INK.dim;
-    c2d.font = '16px monospace';
-    c2d.fillText(takesText(recipe), PAD + 4, y + 57);
+    c2d.fillText(takesText(recipe), PAD + 4, y + 49);
+    c2d.textAlign = 'right';
+    c2d.fillStyle = INK.amber;
+    c2d.fillText(`room has ${view.stock[recipe.makes]}`, SCREEN_W - PAD - ALL_W - 20 - ONE_W, y + 49);
   }
   for (const b of workshopButtons(view.pack)) {
     const live = b.makes > 0;
@@ -143,13 +146,5 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
   c2d.textAlign = 'center';
   c2d.fillStyle = view.flash ? INK.good : INK.dim;
   c2d.font = view.flash ? 'bold 18px monospace' : '16px monospace';
-  const has = RECIPES.map((r) => {
-    const n = view.stock[r.makes];
-    const info = materialInfo(r.makes);
-    return `${n} ${n === 1 ? info.one : info.many}`;
-  }).join(', ');
-  c2d.fillText(view.flash ?? 'THIS ROOM HAS', SCREEN_W / 2, 318);
-  c2d.fillStyle = INK.amber;
-  c2d.font = '16px monospace';
-  c2d.fillText(has, SCREEN_W / 2, 346);
+  c2d.fillText(view.flash ?? 'CONSTRUCTION ROBOTS BUILD WITH THESE', SCREEN_W / 2, 350);
 }

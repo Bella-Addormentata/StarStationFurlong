@@ -5,7 +5,8 @@
  * Pure: no DOM, no Three, no docs. Pinned by seamsLeft.test.ts.
  */
 
-import type { OreKind } from './ore';
+import { noOre } from './ore';
+import type { OreCount } from './ore';
 import type { Dug } from './oreDoc';
 import { courseAt, dot } from './ringRocks';
 import type { OreSeam, RingRock } from './ringRocks';
@@ -13,8 +14,8 @@ import type { OreSeam, RingRock } from './ringRocks';
 type Rock = Pick<RingRock, 'seams'>;
 
 /** Ore left in a rock, by kind. */
-export function leftIn(rock: Rock, dug: Dug): Record<OreKind, number> {
-  const left = { iron: 0, silica: 0 };
+export function leftIn(rock: Rock, dug: Dug): OreCount {
+  const left = noOre();
   for (const seam of rock.seams) left[seam.ore] += seam.units - (dug.get(seam.id) ?? 0);
   return left;
 }

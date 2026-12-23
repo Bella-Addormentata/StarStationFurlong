@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
 import { machineScreenOf } from './machineScreen';
+import { RECIPES } from './workshop';
 import { buildWorkshop, workshopHandleOf } from './workshopBuild';
 
 beforeAll(() => {
@@ -46,11 +47,11 @@ describe("the workshop's machine", () => {
     expect(machineScreenOf(group)).not.toBeNull();
   });
 
-  it('brings a hot beam or blanket out onto the deck, and has it cool and gone at the end', () => {
+  it('brings whatever is made out onto the deck, hot, and has it cool and gone at the end', () => {
     const { group, anim } = build();
     const rest = group.children.map((o) => o.position.clone());
     const handle = workshopHandleOf(group)!;
-    const shapes = (['beam', 'insulation'] as const).map((kind) => {
+    const shapes = RECIPES.map(({ makes: kind }) => {
       handle.work(kind);
       anim.update(0.7);
       const [out, ...others] = moved(group, rest);
@@ -63,7 +64,7 @@ describe("the workshop's machine", () => {
       expect(moved(group, rest)).toEqual([]);
       return out;
     });
-    expect(shapes[0]).not.toBe(shapes[1]);
+    expect(new Set(shapes).size).toBe(RECIPES.length);
   });
 
   it('puts one away when the next comes out before it is done', () => {
