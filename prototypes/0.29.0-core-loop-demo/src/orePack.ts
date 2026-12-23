@@ -23,8 +23,10 @@ import type { OreCount, OreKind } from './ore';
 
 /** Units of ore a pack holds. */
 export const PACK_LIMIT = 50;
-/** Most hoppers it keeps count of, the last it took from. */
-const MAX_HOPPERS = 64;
+/** Most hoppers it keeps count of, the last it took from: those of 64 ships with
+ *  as many robots as dig from one. There has to be an end to them, as nobody can
+ *  tell which it will never see again. */
+const MAX_HOPPERS = 1024;
 
 const KEY = 'ssf-ore-pack';
 

@@ -57,9 +57,10 @@ export interface Digger {
 
 export interface DigBook {
   v: 1;
-  /** What the players' packs know this ship by (orePack.ts): another ship may
-   *  have docks of the same names. */
-  ship: string;
+  /** What the players' packs know this ship by (orePack.ts), as another may have
+   *  docks of the same names. The first is in use; there are more where games
+   *  that had lost touch each gave it one. */
+  ships: string[];
   /** As of when. */
   at: number;
   /** When the ship left the rocks: null while it is among them, or on its way
@@ -228,11 +229,12 @@ export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, n
 
 /**
  * The book as it is to be written at `now`: what was dug by then, or by the
- * time the ship left the rocks, with the crew and the ship as they are from
- * there on. `standing` says whether a charging dock is still in the room: a
- * robot that stopped stays in the book as long as it is, as long as there is
- * ore in its hopper, and till the day is over if it dug. `name` is one for a
- * ship that has none yet.
+ * time the ship left the rocks, with the hoppers as the book has them, and from
+ * there on the crew and the ship as they are, with all out of the hoppers that
+ * the world says was taken. `standing` says whether a charging dock is still in
+ * the room: a robot that stopped stays in the book as long as it is, as long as
+ * there is ore in its hopper or more to make up for, and till the day is over if
+ * it dug. `name` is one for a ship that has none yet.
  */
 export function bookAt(
   book: DigBook | null, now: number, { crew, stay, world, standing, name }: {
@@ -247,7 +249,7 @@ export function bookAt(
   if (was && here && was.left !== null) was = digOn({ ...movedTo(was, Math.max(was.at, stay?.from ?? now)), left }, now, world).book;
   // On its way there, all of them start as it lands.
   const at = Math.max(was?.at ?? 0, now, stay?.from ?? 0);
-  was = was && movedTo(was, at);
+  was = was && emptied(movedTo(was, at), world.taken);
   const robots = [...crew].map(([dock, ore]): [string, Digger] => {
     // One the book doesn't have starts with an empty hopper, though ore may
     // have come out of it before.
@@ -257,16 +259,17 @@ export function bookAt(
     return [dock, { got, out, n, part, works: true, ...(ore && { ore }), ...(stays && { at: seam }) }];
   });
   for (const [dock, { got, out, n, part }] of Object.entries(was?.robots ?? {})) {
-    const kept = standing(dock) || oreTotal(inHopper({ got, out })) > 0 || Object.keys(n).length > 0;
+    const even = oreTotal(lessOre(got, out)) + oreTotal(lessOre(out, got)) === 0;
+    const kept = standing(dock) || !even || Object.keys(n).length > 0;
     if (!crew.has(dock) && kept) robots.push([dock, { got, out, n, part, works: false }]);
   }
-  return { v: 1, ship: was?.ship ?? name(), at, left, robots: Object.fromEntries(robots) };
+  return { v: 1, ships: was?.ships ?? [name()], at, left, robots: Object.fromEntries(robots) };
 }
 
 /** A book with all that had come out of the hoppers by then in it. That is never
  *  less than it says itself: where one player took ore in two tabs at once, the
  *  room may have the word of the one that knew less. */
-export function emptied(book: DigBook, taken: DigWorld['taken']): DigBook {
+function emptied(book: DigBook, taken: DigWorld['taken']): DigBook {
   const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, out: mostOre(r.out, taken(dock)) }]);
   return { ...book, robots: Object.fromEntries(robots) };
 }
@@ -275,6 +278,8 @@ export function emptied(book: DigBook, taken: DigWorld['taken']): DigBook {
 
 /** Most seams read for one robot. */
 const MAX_SEAMS = 128;
+/** Most names read for one ship. */
+const MAX_NAMES = 16;
 const NAME = /^\w{1,16}$/;
 const SEAM = /^\d{1,2}:\d{1,2}$/;
 
@@ -299,7 +304,9 @@ function asDigger(value: unknown): Digger | null {
  *  are whole, so that the parts of a minute add up to one. */
 export function asDigBook(value: unknown): DigBook | null {
   const b = value as Partial<DigBook> | null | undefined;
-  if (!b || typeof b !== 'object' || b.v !== 1 || typeof b.ship !== 'string' || !NAME.test(b.ship)) return null;
+  if (!b || typeof b !== 'object' || b.v !== 1 || !Array.isArray(b.ships)) return null;
+  const ships = b.ships.slice(0, MAX_NAMES).filter((name) => typeof name === 'string' && NAME.test(name));
+  if (ships.length === 0) return null;
   if (!isTime(b.at) || (b.left !== null && !isTime(b.left))) return null;
   if (!b.robots || typeof b.robots !== 'object') return null;
   let working = 0;
@@ -307,7 +314,7 @@ export function asDigBook(value: unknown): DigBook | null {
     const robot = asDigger(r);
     return robot ? [[dock, { ...robot, works: robot.works && ++working <= MAX_DIGGERS }]] : [];
   });
-  return { v: 1, ship: b.ship, at: Math.floor(b.at), left: b.left && Math.floor(b.left), robots: Object.fromEntries(robots) };
+  return { v: 1, ships, at: Math.floor(b.at), left: b.left && Math.floor(b.left), robots: Object.fromEntries(robots) };
 }
 
 /**
@@ -337,7 +344,7 @@ export function mergeBooks([first, ...later]: readonly DigBook[], world: DigWorl
       const { got, n, part } = further(robot, known) ? robot : known;
       robots.set(dock, { ...known, got, out: mostOre(known.out, robot.out), n, part });
     }
-    return { ...next, robots: Object.fromEntries(robots) };
+    return { ...next, ships: [...new Set([...next.ships, ...before.ships])], robots: Object.fromEntries(robots) };
   }, first);
   return emptied(all, world.taken);
 }

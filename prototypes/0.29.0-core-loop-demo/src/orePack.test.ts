@@ -107,11 +107,12 @@ describe('the ore pack', () => {
     expect(stowFrom('h1', { iron: 5, silica: 0 }, asked)).toEqual({ iron: 50, silica: 5 });
   });
 
-  it('remembers the hoppers it took from last, and no end of them', () => {
-    store.set(KEY, JSON.stringify({ iron: 0, silica: 0, id: 'a1' }));
-    for (let i = 0; i < 100; i++) stowFrom(`h${i}`, noOre(), noOre);
+  it('remembers the hoppers it took from last, of all the ships anyone has, and no end of them', () => {
+    const before = Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [`h${i}`, { iron: i, silica: 0 }]));
+    store.set(KEY, JSON.stringify({ iron: 0, silica: 0, id: 'a1', took: before }));
+    for (const hopper of ['h0', 'new']) stowFrom(hopper, { iron: 1, silica: 0 }, noOre);
     const { took } = tookAll();
-    expect([took.size, took.has('h99'), took.has('h0')]).toEqual([64, true, false]);
+    expect([took.size, took.get('h0')?.iron, took.has('h1'), took.get('h2')?.iron, took.get('new')?.iron]).toEqual([1024, 1, false, 2, 1]);
   });
 
   it('says so when a change cannot be kept', () => {
