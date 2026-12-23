@@ -8,7 +8,7 @@ import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { createRobotDockUI, tendMiners, watchMiners } from './devices';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
-import { oreTotal } from './ore';
+import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
 import { bindRobotDigDoc, diggerAt, tendRobotDig } from './robotDigDoc';
@@ -170,7 +170,7 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   press.park();
   expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron', parked: true });
   vi.setSystemTime(NOON + 60 * 60_000);
-  expect(diggerAt('d1')).toMatchObject({ doing: 'idle', ore: { iron: 12, silica: 0 } });
+  expect(diggerAt('d1')).toMatchObject({ doing: 'idle', ore: oreOf({ iron: 12 }) });
 
   // Set to something else, it still has the ore.
   press.routine();

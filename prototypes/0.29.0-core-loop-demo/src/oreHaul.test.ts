@@ -13,7 +13,7 @@ import { bringIn } from './oreHaul';
 import { readPack } from './orePack';
 import { CRYSTALS, rocksOfDay } from './ringRocks';
 
-const DAY = 20_810;
+const DAY = 20_820;
 const rocks = rocksOfDay(DAY);
 const seam = rocks[0].seams.find((s) => s.ore === 'iron')!;
 const store = new Map<string, string>();

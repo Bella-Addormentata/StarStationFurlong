@@ -8,9 +8,10 @@ import {
   rockNameOf, rocksOfDay, seamsOfDay, stretchOf, surfaceAt, tumbleAt,
 } from './ringRocks';
 
-const DAYS = [0, 1, 20_809, 20_810, 20_811, 25_000];
-const yieldOf = (day: number, ore: string): number =>
-  rocksOfDay(day).flatMap((r) => r.seams).filter((s) => s.ore === ore).reduce((n, s) => n + s.units, 0);
+/** The 24th of December 2026. */
+const LAST_BEFORE_COPPER = 20_811;
+const DAYS = [0, 1, 20_810, LAST_BEFORE_COPPER, LAST_BEFORE_COPPER + 1, 25_000];
+const yieldOf = (day: number, ore: string): number => seamsOfDay(day).filter((s) => s.ore === ore).reduce((n, s) => n + s.units, 0);
 
 describe("the day's rocks", () => {
   it('are the same however often they are asked for, and new the next day', () => {
@@ -31,56 +32,35 @@ describe("the day's rocks", () => {
   it('are pinned: every version of the game has to find the same ones', () => {
     // Changing how the lots are drawn changes the rocks for whoever updates
     // first: two friends aboard one ship would see two different fields.
-    expect(rocksOfDay(20_810).map((r) => [r.name, ...r.seams.map((s) => `${s.ore} ${s.units}`)])).toMatchInlineSnapshot(`
+    const inThem = (day: number): string[] => rocksOfDay(day).map((r) => `${r.name}: ${r.seams.map((s) => `${s.ore} ${s.units}`).join(', ')}`);
+    expect(inThem(20_810)).toMatchInlineSnapshot(`
       [
-        [
-          "Sad Turtle",
-          "iron 11",
-          "silica 9",
-          "iron 12",
-          "iron 9",
-          "iron 10",
-        ],
-        [
-          "Goose Egg",
-          "silica 11",
-          "silica 11",
-          "silica 10",
-          "silica 10",
-          "iron 12",
-        ],
-        [
-          "Sleepy Whale",
-          "iron 12",
-          "silica 8",
-          "iron 12",
-          "iron 12",
-          "silica 6",
-        ],
-        [
-          "Snoring Bear",
-          "silica 6",
-          "iron 10",
-          "iron 7",
-          "silica 11",
-          "iron 11",
-        ],
-        [
-          "Grumpy Uncle",
-          "silica 10",
-          "iron 7",
-          "iron 6",
-          "iron 7",
-          "iron 7",
-        ],
-        [
-          "Stale Loaf",
-          "iron 11",
-          "iron 6",
-          "iron 7",
-          "iron 6",
-          "silica 11",
-        ],
+        "Sad Turtle: iron 11, silica 9, iron 12, iron 9, iron 10",
+        "Goose Egg: silica 11, silica 11, silica 10, silica 10, iron 12",
+        "Sleepy Whale: iron 12, silica 8, iron 12, iron 12, silica 6",
+        "Snoring Bear: silica 6, iron 10, iron 7, silica 11, iron 11",
+        "Grumpy Uncle: silica 10, iron 7, iron 6, iron 7, iron 7",
+        "Stale Loaf: iron 11, iron 6, iron 7, iron 6, silica 11",
+      ]
+    `);
+    expect(inThem(LAST_BEFORE_COPPER)).toMatchInlineSnapshot(`
+      [
+        "Tin Mitten: iron 9, silica 12, iron 7, iron 8, iron 12",
+        "The Anvil: iron 9, iron 10, iron 6, silica 8, iron 8",
+        "The Dumpling: silica 7, silica 12, silica 6, silica 9, iron 10",
+        "Sad Turtle: silica 11, silica 6, iron 10, iron 12, iron 10",
+        "Big Potato: iron 10, iron 12, silica 10, iron 11, silica 6",
+        "The Pillow: iron 11, iron 12, iron 11, iron 12, silica 11",
+      ]
+    `);
+    expect(inThem(LAST_BEFORE_COPPER + 1)).toMatchInlineSnapshot(`
+      [
+        "Wonky Donut: silica 9, iron 6, iron 12, iron 11, iron 12",
+        "Old Mule: silica 12, iron 12, iron 12, iron 7, iron 10",
+        "Cold Shoulder: copper 10, copper 12, iron 12, copper 11, silica 12",
+        "Rusty Kettle: iron 10, iron 9, iron 7, silica 8, silica 7",
+        "Big Potato: iron 6, silica 10, silica 6, copper 8, silica 11",
+        "Bent Spoon: iron 8, copper 11, silica 11, iron 7, iron 7",
       ]
     `);
   });
@@ -111,18 +91,30 @@ describe("the day's rocks", () => {
 
   it("hold more than a module's beams and blankets take, about twice as much iron ore as silica", () => {
     const bill = moduleBill();
-    const needs = { iron: 2 * bill.beam, silica: 3 * bill.insulation };
-    let iron = 0;
-    let silica = 0;
-    for (let day = 20_800; day < 20_860; day++) {
+    let [iron, silica] = [0, 0];
+    for (let day = 20_780; day < 20_860; day++) {
       const [i, s] = [yieldOf(day, 'iron'), yieldOf(day, 'silica')];
-      expect(i).toBeGreaterThan(needs.iron);
-      expect(s).toBeGreaterThan(needs.silica);
+      expect(i).toBeGreaterThan(2 * bill.beam);
+      expect(s).toBeGreaterThan(3 * bill.insulation);
       iron += i;
       silica += s;
     }
     expect(iron / silica).toBeGreaterThan(1.5);
     expect(iron / silica).toBeLessThan(2.3);
+  });
+
+  it("have copper ore from Christmas 2026 on: the scarcest, but more than a module's pipes take, and most of it in one rock", () => {
+    expect(ringDay(Date.UTC(2026, 11, 25))).toBe(LAST_BEFORE_COPPER + 1);
+    for (let day = LAST_BEFORE_COPPER - 30; day <= LAST_BEFORE_COPPER; day++) expect(yieldOf(day, 'copper')).toBe(0);
+    let copper = 0;
+    for (let day = LAST_BEFORE_COPPER + 1; day <= LAST_BEFORE_COPPER + 100; day++) {
+      expect(yieldOf(day, 'copper')).toBeLessThan(yieldOf(day, 'silica'));
+      copper += yieldOf(day, 'copper');
+      const rocks = seamsOfDay(day).filter((s) => s.ore === 'copper').map((s) => s.id.split(':')[0]);
+      expect([...new Set(rocks)].map((rock) => rocks.filter((r) => r === rock).length).sort()).toEqual([1, 1, 3]);
+    }
+    expect(copper / 100).toBeGreaterThan(1.2 * 2 * moduleBill().copper);
+    expect(copper / 100).toBeLessThan(1.6 * 2 * moduleBill().copper);
   });
 });
 

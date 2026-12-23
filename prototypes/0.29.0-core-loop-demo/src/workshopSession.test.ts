@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { ROOM_STATE_WAIT_MS, roomStateIn, setRoomStateArrivedCheck } from './croupier';
 import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
+import { oreOf } from './ore';
+import type { OreCount } from './ore';
 import { readPack } from './orePack';
 import { pressWorkshop, settleMade } from './workshopSession';
 
@@ -38,7 +40,7 @@ beforeEach(() => {
   bindModuleBuildDoc(new Y.Doc(), 'home');
 });
 
-const carry = (ore: { iron: number; silica: number }) => store.set('ssf-ore-pack', JSON.stringify(ore));
+const carry = (ore: Partial<OreCount>) => store.set('ssf-ore-pack', JSON.stringify(ore));
 const stock = () => {
   const { beam, insulation, plate, copper } = readRoomBuilds().stock;
   return [beam, insulation, plate, copper];
@@ -56,11 +58,18 @@ const meet = (a: Y.Doc, b: Y.Doc) => {
 describe('a press at the workshop', () => {
   it('makes one, or all the pack has ore for, and leaves the rest of the ore', async () => {
     expect(await pressWorkshop('beam:one')).toEqual({ made: 'beam', line: '+1 STEEL BEAM' });
-    expect(readPack()).toEqual({ iron: 5, silica: 4 });
+    expect(readPack()).toEqual(oreOf({ iron: 5, silica: 4 }));
     expect(await pressWorkshop('beam:all')).toEqual({ made: 'beam', line: '+2 STEEL BEAMS' });
     expect(await pressWorkshop('insulation:all')).toEqual({ made: 'insulation', line: '+1 INSULATION BLANKET' });
-    expect(readPack()).toEqual({ iron: 1, silica: 1 });
+    expect(readPack()).toEqual(oreOf({ iron: 1, silica: 1 }));
     expect(stock()).toEqual([3, 1, 0, 0]);
+  });
+
+  it('makes pipes of copper ore', async () => {
+    carry({ iron: 1, silica: 0, copper: 33 });
+    expect(await pressWorkshop('copper:all')).toEqual({ made: 'copper', line: '+16 COPPER PIPES' });
+    expect(readPack()).toEqual(oreOf({ iron: 1, copper: 1 }));
+    expect(stock()).toEqual([0, 0, 0, 16]);
   });
 
   it('adds to what there was before', async () => {
@@ -72,7 +81,7 @@ describe('a press at the workshop', () => {
   it('never spends the same ore twice, however fast the presses come', async () => {
     const both = await Promise.all([pressWorkshop('beam:all'), pressWorkshop('beam:all')]);
     expect(both.map((done) => done?.made ?? null)).toEqual(['beam', null]);
-    expect(readPack()).toEqual({ iron: 1, silica: 4 });
+    expect(readPack()).toEqual(oreOf({ iron: 1, silica: 4 }));
     expect(stock()).toEqual([3, 0, 0, 0]);
   });
 
@@ -81,7 +90,7 @@ describe('a press at the workshop', () => {
     expect(await pressWorkshop('beam:one')).toBeNull();
     expect(await pressWorkshop('insulation:all')).toBeNull();
     expect(stock()).toEqual([0, 0, 0, 0]);
-    expect(readPack()).toEqual({ iron: 1, silica: 2 });
+    expect(readPack()).toEqual(oreOf({ iron: 1, silica: 2 }));
   });
 
   it("waits for the room's own state, however long that takes, and takes no ore meanwhile", async () => {
@@ -94,7 +103,7 @@ describe('a press at the workshop', () => {
     vi.setSystemTime(Date.now() + ROOM_STATE_WAIT_MS);
     expect(roomStateIn()).toBe(true);
     expect(await pressWorkshop('beam:all')).toMatchObject({ made: null });
-    expect(readPack()).toEqual({ iron: 7, silica: 4 });
+    expect(readPack()).toEqual(oreOf({ iron: 7, silica: 4 }));
     expect(stock()).toEqual([0, 0, 0, 0]);
     here = true;
     expect(await pressWorkshop('beam:all')).toMatchObject({ made: 'beam' });
@@ -119,7 +128,7 @@ describe('a press at the workshop', () => {
     expect(await press).toBeNull();
     expect(stock()).toEqual([0, 0, 0, 0]);
     expect(home.getMap('moduleBuild').size).toBe(0);
-    expect(readPack()).toEqual({ iron: 7, silica: 4 });
+    expect(readPack()).toEqual(oreOf({ iron: 7, silica: 4 }));
   });
 
   it('works in no room at all, for as long as the page is open', async () => {
