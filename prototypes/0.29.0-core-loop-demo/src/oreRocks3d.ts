@@ -1,10 +1,10 @@
 /**
- * 🪨 The Silent Ring's rocks, drawn (ringRocks.ts says what they are).
+ * 🪨 The Silent Ring's rocks, drawn (oreRocks.ts says what they are).
  *
  * One rock is three things in one group: its body, faceted and stained where a
  * seam runs through it; the seams, a glowing strip each; and the crystals that
  * stand along them, which is what the cutter goes for. The group turns with
- * the rock, so a direction in it is a direction in ringRocks.ts.
+ * the rock, so a direction in it is a direction in oreRocks.ts.
  *
  * Built from the same numbers in every game, and changed only by what was dug
  * and what is being heated. Pure Three.js: no doc, DOM or renderer here.
@@ -13,8 +13,8 @@
 import * as THREE from 'three';
 import { ORES, noOre, oreInfo } from './ore';
 import type { OreKind } from './ore';
-import { CRYSTALS, STRETCH_POINTS, courseAt, crystalsOf, dot, surfaceAt, tumbleAt } from './ringRocks';
-import type { OreSeam, RingRock, V3 } from './ringRocks';
+import { CRYSTALS, STRETCH_POINTS, courseAt, crystalsOf, dot, surfaceAt, tumbleAt } from './oreRocks';
+import type { OreSeam, OreRock, V3 } from './oreRocks';
 
 /** How finely a rock's body is cut: small enough that a strip laid over it
  *  never sinks in by more than its own height. */
@@ -60,7 +60,7 @@ const vec = (v: V3): THREE.Vector3 => new THREE.Vector3(v.x, v.y, v.z);
 
 /** The nearest a direction comes to any seam, as the cosine of the angle, and
  *  the ore there. */
-function nearestSeam(rock: RingRock, dir: V3): { cos: number; ore: OreKind } {
+function nearestSeam(rock: OreRock, dir: V3): { cos: number; ore: OreKind } {
   let cos = -1;
   let ore: OreKind = rock.seams[0].ore;
   for (const seam of rock.seams) {
@@ -76,13 +76,13 @@ function nearestSeam(rock: RingRock, dir: V3): { cos: number; ore: OreKind } {
 }
 
 /** What a rock is mostly made of. */
-export function mainOre(rock: Pick<RingRock, 'seams'>): OreKind {
+export function mainOre(rock: Pick<OreRock, 'seams'>): OreKind {
   const units = noOre();
   for (const s of rock.seams) units[s.ore] += s.units;
   return ORES.map(({ kind }) => kind).reduce((most, kind) => (units[kind] > units[most] ? kind : most));
 }
 
-function buildBody(rock: RingRock): THREE.Mesh {
+function buildBody(rock: OreRock): THREE.Mesh {
   const geometry = new THREE.IcosahedronGeometry(1, DETAIL);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
   const color = new Float32Array(pos.count * 3);
@@ -130,12 +130,12 @@ function buildBody(rock: RingRock): THREE.Mesh {
     geometry,
     new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.05, flatShading: true, fog: false }),
   );
-  mesh.name = 'ringRockBody';
+  mesh.name = 'oreRockBody';
   return mesh;
 }
 
 /** One seam's strip: two corners to each course point, laid on the rock. */
-function buildStrip(rock: RingRock, seam: OreSeam): { mesh: THREE.Mesh; paint(gone: number): void } {
+function buildStrip(rock: OreRock, seam: OreSeam): { mesh: THREE.Mesh; paint(gone: number): void } {
   const steps = seam.units * STRETCH_POINTS * 2;
   const position = new Float32Array((steps + 1) * 2 * 3);
   const color = new Float32Array((steps + 1) * 2 * 3);
@@ -165,7 +165,7 @@ function buildStrip(rock: RingRock, seam: OreSeam): { mesh: THREE.Mesh; paint(go
       vertexColors: true, fog: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
     }),
   );
-  mesh.name = 'ringSeam';
+  mesh.name = 'oreSeam';
   const live = new THREE.Color(oreInfo(seam.ore).color);
   const paint = (gone: number): void => {
     const shade = new THREE.Color();
@@ -204,7 +204,7 @@ function stoneGeometry(ore: OreKind): THREE.BufferGeometry {
 }
 
 /** Where a stone stands, turned and sized, on the rock. */
-function stoneMatrix(rock: RingRock, seam: OreSeam, at: V3, crystal: number, stone: number): THREE.Matrix4 {
+function stoneMatrix(rock: OreRock, seam: OreSeam, at: V3, crystal: number, stone: number): THREE.Matrix4 {
   const s = (n: number): number => speck(crystal * 3 + stone, seam.units * 13 + rock.index, n);
   const up = vec(at);
   const side = new THREE.Vector3().crossVectors(up, Math.abs(up.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize();
@@ -236,7 +236,7 @@ function stoneMaterial(ore: OreKind): THREE.MeshStandardMaterial {
       '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n\ttotalEmissiveRadiance *= vColor;\n#endif',
     );
   };
-  material.customProgramCacheKey = () => 'ring-stone';
+  material.customProgramCacheKey = () => 'ore-stone';
   return material;
 }
 
@@ -251,19 +251,19 @@ export function heatColor(ore: OreKind, heat: number, out = new THREE.Color()): 
 }
 
 /** Where on a rock something is: the end of a direction, on its surface. */
-export function onRock(rock: RingRock, dir: V3, lift = 0): THREE.Vector3 {
+export function onRock(rock: OreRock, dir: V3, lift = 0): THREE.Vector3 {
   return vec(dir).multiplyScalar(surfaceAt(rock, dir) + lift);
 }
 
 /** One rock, ready for a scene. */
 export interface RockModel {
-  readonly rock: RingRock;
-  /** Turns and moves with the rock: directions in it are ringRocks.ts's. */
+  readonly rock: OreRock;
+  /** Turns and moves with the rock: directions in it are oreRocks.ts's. */
   readonly group: THREE.Group;
   /** The body alone, for a ray (the cutter's aim). */
   readonly body: THREE.Mesh;
   /** Stand it where it is at `now`, `spread` times as far from the ship as
-   *  ringRocks.ts has it: farther for a large ship, and on the way there. */
+   *  oreRocks.ts has it: farther for a large ship, and on the way there. */
   pose(now: number, spread: number): void;
   /** Leave out the first `gone` units of a seam. */
   setGone(seam: number, gone: number): void;
@@ -272,9 +272,9 @@ export interface RockModel {
   dispose(): void;
 }
 
-export function buildRock(rock: RingRock): RockModel {
+export function buildRock(rock: OreRock): RockModel {
   const group = new THREE.Group();
-  group.name = `ringRock-${rock.index}`;
+  group.name = `oreRock-${rock.index}`;
   const body = buildBody(rock);
   group.add(body);
   const axis = vec(rock.axis);
@@ -287,7 +287,7 @@ export function buildRock(rock: RingRock): RockModel {
     const count = seams.reduce((n, s) => n + s.units, 0) * CRYSTALS * STONES;
     if (count === 0) continue;
     const mesh = new THREE.InstancedMesh(stoneGeometry(ore), stoneMaterial(ore), count);
-    mesh.name = 'ringStones';
+    mesh.name = 'oreStones';
     mesh.frustumCulled = false;
     stones.set(ore, mesh);
     group.add(mesh);

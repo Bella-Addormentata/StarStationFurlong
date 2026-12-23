@@ -61,7 +61,7 @@ import { drawPixelText, fitPixelText, PIXEL_ADVANCE } from './pixelFont';
 import { paintLinesApp } from './helmCrtScreen';
 import { berthPassFor, dockAtGate, type ArrivalOutcome, type ShipDockingApi } from './shipArrival';
 import { readAtlas } from './stationAtlas';
-import { isRing } from './silentRing';
+import { isRing } from './digSites';
 import { findStation, isKnownStation, withStationSnapshot } from './stationDirectory';
 import { mountStationGates, type StationGatesView } from './stationGatesUI';
 import { currentRoomId } from './stations';

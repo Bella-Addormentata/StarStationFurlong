@@ -5,13 +5,13 @@
 import { describe, expect, it } from 'vitest';
 import { ORES, asOreCount, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { RING_DAY_MS, seamsOfDay } from './ringRocks';
+import { ROCK_DAY_MS, seamsOfDay } from './oreRocks';
 import { HOPPER_LIMIT, MAX_DIGGERS, UNIT_MS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks } from './robotDig';
 import type { DigBook, DigCrew, DigWorld, ShipStay } from './robotDig';
 
 const DAY = 20_820;
 /** Noon, so that a while passes before new rocks come. */
-const NOW = DAY * RING_DAY_MS + RING_DAY_MS / 2;
+const NOW = DAY * ROCK_DAY_MS + ROCK_DAY_MS / 2;
 const MIN = 60_000;
 const seams = seamsOfDay(DAY);
 const oreIn = (day: number, ore?: OreKind): number =>
@@ -108,13 +108,13 @@ describe('a robot among the rocks', () => {
     const day = oreIn(DAY, 'silica');
     expect(day).toBeLessThan(five.length * HOPPER_LIMIT);
     const evening = digOn(book, NOW + 11 * 60 * MIN, alone);
-    expect([held(evening.book), total(evening.dug), evening.next]).toEqual([day, day, (DAY + 1) * RING_DAY_MS]);
+    expect([held(evening.book), total(evening.dug), evening.next]).toEqual([day, day, (DAY + 1) * ROCK_DAY_MS]);
     // Those who were left with a unit all but loose have it at midnight.
-    const night = digOn(book, (DAY + 1) * RING_DAY_MS + 3 * MIN, alone);
+    const night = digOn(book, (DAY + 1) * ROCK_DAY_MS + 3 * MIN, alone);
     expect(total(night.dug)).toBeGreaterThanOrEqual(3 * five.length);
     expect(total(night.dug)).toBeLessThanOrEqual(4 * five.length);
     expect(held(night.book)).toBe(day + total(night.dug));
-    expect(held(digOn(book, NOW + 3 * RING_DAY_MS, alone).book)).toBe(five.length * HOPPER_LIMIT);
+    expect(held(digOn(book, NOW + 3 * ROCK_DAY_MS, alone).book)).toBe(five.length * HOPPER_LIMIT);
   });
 
   it('waits for the first day that has its ore', () => {
@@ -126,12 +126,12 @@ describe('a robot among the rocks', () => {
   });
 
   it('goes on with the new rocks at midnight', () => {
-    const start = (DAY + 1) * RING_DAY_MS - 10.5 * MIN;
+    const start = (DAY + 1) * ROCK_DAY_MS - 10.5 * MIN;
     // One that has stopped by then took of the old ones too.
     const book = write(write(null, start - 5 * MIN, crewOf('b')), start, crewOf('a'));
     const before = digOn(book, start + 10 * MIN, alone);
     expect([total(before.dug), total(before.book.robots.b.n)]).toEqual([15, 5]);
-    const midnight = digOn(book, (DAY + 1) * RING_DAY_MS, alone);
+    const midnight = digOn(book, (DAY + 1) * ROCK_DAY_MS, alone);
     expect([got(midnight.book, 'a'), midnight.dug, midnight.book.robots.a.part]).toEqual([10, {}, MIN / 2]);
     const after = digOn(book, start + 20 * MIN, alone);
     expect([got(after.book, 'a'), total(after.dug), after.book.robots.b.n]).toEqual([20, 10, {}]);
@@ -144,7 +144,7 @@ describe('a robot among the rocks', () => {
       return new Map([[first.id, first.units - (day - DAY + 1)], ...others.map((s): [string, number] => [s.id, s.units])]);
     };
     const book = write(null, NOW, new Map([['a', 'silica'], ['b', 'silica']]));
-    const held = [0.4, 1, 2, 3].map((days) => digOn(book, NOW + days * RING_DAY_MS, { byHand }).book);
+    const held = [0.4, 1, 2, 3].map((days) => digOn(book, NOW + days * ROCK_DAY_MS, { byHand }).book);
     expect(held.map((b) => got(b, 'a') + got(b, 'b'))).toEqual([1, 3, 6, 10]);
   });
 
@@ -167,7 +167,7 @@ describe('the book', () => {
     const crew: DigCrew = new Map(Array.from({ length: 1 + Math.floor(draw() * 7) }, (__, k) =>
       [`dock-${k}`, ([undefined, 'iron', 'silica'] as const)[Math.floor(draw() * 3)]]));
     const byHand = new Map(seams.map((s) => [s.id, Math.floor(draw() * draw() * (s.units + 1))]));
-    const start = (DAY + 1) * RING_DAY_MS - Math.floor(draw() * 90 * MIN);
+    const start = (DAY + 1) * ROCK_DAY_MS - Math.floor(draw() * 90 * MIN);
     return { i, draw, crew, world: { taken: noOre, byHand: (day: number) => (day === DAY ? byHand : new Map()) }, start };
   });
 
@@ -185,7 +185,7 @@ describe('the book', () => {
   it.each(cases)('keeps what was dug when more is cut by hand ($i)', ({ draw, crew, world, start }) => {
     const book = write(null, start, crew, {}, world);
     let byHand = new Map(world.byHand(DAY));
-    for (let at = start + 1; at < (DAY + 1) * RING_DAY_MS; at += 3 * MIN) {
+    for (let at = start + 1; at < (DAY + 1) * ROCK_DAY_MS; at += 3 * MIN) {
       const now = { ...world, byHand: () => byHand };
       const before = digOn(book, at, now);
       const more = new Map(byHand);
@@ -257,9 +257,9 @@ describe('the ship', () => {
     expect([total(dug(home)), dug(back), got(back, 'a')]).toEqual([10, dug(home), 10]);
     expect(total(dug(back, NOW + 65 * MIN))).toBe(15);
     // Another day: other rocks, also when the ship is still away by then.
-    const next = write(home, NOW + RING_DAY_MS, crewOf('a'));
+    const next = write(home, NOW + ROCK_DAY_MS, crewOf('a'));
     expect([dug(next), got(next, 'a')]).toEqual([{}, 10]);
-    expect(dug(write(home, NOW + RING_DAY_MS, crewOf('a'), null))).toEqual({});
+    expect(dug(write(home, NOW + ROCK_DAY_MS, crewOf('a'), null))).toEqual({});
   });
 
   it('is not taken back in time by a game whose clock is behind', () => {
@@ -305,11 +305,11 @@ describe('the crew', () => {
     const book = takes(write(null, NOW, ironOf('a')), NOW + 5 * MIN, new Map(), { a: 5 });
     // What it took is still gone from the rocks.
     expect(total(dug(write(book, NOW + 6 * MIN, new Map(), {}, taken({ a: 5 }))))).toBe(5);
-    const next = write(book, NOW + RING_DAY_MS, new Map(), {}, taken({ a: 5 }));
+    const next = write(book, NOW + ROCK_DAY_MS, new Map(), {}, taken({ a: 5 }));
     expect([dug(next), next.robots]).toEqual([{}, { a: { ...book.robots.a, n: {} } }]);
     // Somebody whose game had lost touch took the same five: they are owed yet.
-    const on = write(next, NOW + RING_DAY_MS, ironOf('a'), {}, taken({ a: 10 }));
-    expect(inHopper(digOn(on, NOW + RING_DAY_MS + 7 * MIN, alone).book.robots.a)).toEqual(oreOf({ iron: 2 }));
+    const on = write(next, NOW + ROCK_DAY_MS, ironOf('a'), {}, taken({ a: 10 }));
+    expect(inHopper(digOn(on, NOW + ROCK_DAY_MS + 7 * MIN, alone).book.robots.a)).toEqual(oreOf({ iron: 2 }));
   });
 
   it('starts with an empty hopper, whatever came out of that before', () => {
@@ -497,7 +497,7 @@ describe('what games wrote that had not heard of each other', () => {
   it('is of its day', () => {
     // Of another day's rocks nothing is gone yet, however much more the other dug of the last ones.
     const home = write(start, NOW + 25 * MIN, ironOf('a'), { until: NOW + 20 * MIN });
-    const next = write(home, NOW + RING_DAY_MS, ironOf('a'));
+    const next = write(home, NOW + ROCK_DAY_MS, ironOf('a'));
     const more = write(start, NOW + 40 * MIN, ironOf('a'), { until: NOW + 30 * MIN });
     const both = merged([next, more]);
     expect([got(both, 'a'), dug(both)]).toEqual([30, {}]);

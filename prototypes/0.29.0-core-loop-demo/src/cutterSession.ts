@@ -32,10 +32,10 @@ import type { Dug } from './oreDoc';
 import { bringIn } from './oreHaul';
 import { paintCutterIdle } from './oreCutterBuild';
 import { PACK_LIMIT, packRoom, readPack, subscribePack } from './orePack';
-import { ringAhead, ringField } from './ringField';
-import { CRYSTALS, courseAt } from './ringRocks';
-import type { OreSeam } from './ringRocks';
-import type { RockModel } from './ringRocks3d';
+import { ringAhead, digField } from './digField';
+import { CRYSTALS, courseAt } from './oreRocks';
+import type { OreSeam } from './oreRocks';
+import type { RockModel } from './oreRocks3d';
 import { robotsDigging } from './robotDigDoc';
 import { isLeft, leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
@@ -352,7 +352,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
   // ── The drone out, and home ────────────────────────────────────────────────
 
   const launch = (): void => {
-    const field = ringField()!;
+    const field = digField()!;
     view = new CutterView(field);
     setCutterShot(view);
     root!.classList.add('out');
@@ -531,7 +531,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
 
     update(dt) {
       if (!root) return;
-      const field = ringField();
+      const field = digField();
       if (view && (field !== view.field || !field.settled)) {
         const dayTurned = field && field.day !== view.field.day;
         recall();

@@ -25,7 +25,7 @@ import { installRouteFlight, resolveShipFlight, startShipRoute, writeShipRoute }
 import type { RouteStop } from './shipRoute';
 import { flightCapable, followsFlightRecord, setStationDirectory } from './stationDirectory';
 import type { StationDestination } from './stationDirectory';
-import { RING_RADIUS_KM, RING_TRAVEL_MS, ringPoint } from './silentRing';
+import { RING_RADIUS_KM, RING_TRAVEL_MS, ringPoint } from './digSites';
 import {
   DEFAULT_PLANET_ID, adriftAt, registerStation, removeStation, ringAt, setRoomStationResolver, setStationRoomSource,
 } from './stations';

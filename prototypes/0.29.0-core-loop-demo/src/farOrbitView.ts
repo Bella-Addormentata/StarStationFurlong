@@ -53,7 +53,7 @@ import { isShipReady } from './devices';
 import { readPhysicalDoors } from './doorsDoc';
 import { shipDocBound } from './shipDoc';
 import type { FlightRecord } from './shipDoc';
-import { isRing, ringLegPoint, ringPlanet, ringPoint } from './silentRing';
+import { isRing, ringLegPoint, ringPlanet, ringPoint } from './digSites';
 // 🕹️ Ships flown by hand (issue 203): this one's pose, and others' coasted on.
 import type { FreePose } from './freeFlight';
 import { remoteFreeShips, resolvedFreePose, stationFlyingFree } from './freeFlightPilot';
@@ -229,7 +229,7 @@ function castOffPlace(
 }
 
 /** 🪨 A flight to or from the Silent Ring: the planet it leaves or returns to,
- *  and where the ship is at a time (silentRing.ringLegPoint). */
+ *  and where the ship is at a time (digSites.ringLegPoint). */
 interface RingLeg {
   planetId: string;
   at: (ms: number) => OrbitPoint;
@@ -407,7 +407,7 @@ function readSource(now: number): Source {
   // mid-trip).
   let aboard: TransferPlan | null = null;
   // 🪨 Aboard a ship on its way to the Silent Ring, or home from it: no
-  // transfer between two orbits, but a course of its own (silentRing.ts).
+  // transfer between two orbits, but a course of its own (digSites.ts).
   let ringLeg: RingLeg | null = null;
   // Aboard a ship in open orbit (waiting where its destination station left,
   // or resting there): see the planet from that orbit, not from the ship's

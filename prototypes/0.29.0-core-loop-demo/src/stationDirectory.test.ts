@@ -33,7 +33,7 @@ import { planTransfer } from './orbits';
 import { isFlightRecord } from './shipDoc';
 import { ringAt, type StationMove } from './stations';
 
-/** 🪨 The Silent Ring, always offered last (silentRing.test.ts). */
+/** 🪨 The Silent Ring, always offered last (digSites.test.ts). */
 const RING = ringAt('planet-sovereign');
 
 afterEach(() => { setStationDirectory(null); setStationRoomCheck(null); });

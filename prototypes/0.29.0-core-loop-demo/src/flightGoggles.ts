@@ -46,7 +46,7 @@ import { resolveShipFlight } from './shipRoute';
 import { capacityOf, shipTanks } from './shipTanks';
 import { readAtlas } from './stationAtlas';
 import { findStation, flightCapable, followsFlightRecord } from './stationDirectory';
-import { isRing } from './silentRing';
+import { isRing } from './digSites';
 import { helmTrim, readHelmFiring, readOrbitTrim, readSharedTrim, steersStation } from './stationKeeping';
 import { isMoveActive, stationPointWithMoveAt } from './stationMove';
 import { stationPlan } from './stationPlan';

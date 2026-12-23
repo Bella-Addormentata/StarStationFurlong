@@ -15,7 +15,7 @@
  * point far out from that planet, past every orbit a station can fly: the
  * planet shrinks behind a ship on its way there, and grows on the way home.
  *
- * Pure: no DOM, no Three, no bound doc. Pinned by silentRing.test.ts.
+ * Pure: no DOM, no Three, no bound doc. Pinned by digSites.test.ts.
  */
 
 import type { HopPlan, StationDestination } from './stationDirectory';
@@ -59,7 +59,7 @@ export function ringHop(nowMs: number): HopPlan {
 }
 
 /** A ship's time among the rocks, as its flight tells it. */
-export interface RingStay {
+export interface DigStay {
   /** Since when, or from when if it is still on its way there. Left out where
    *  the record doesn't say. */
   from?: number;
@@ -69,7 +69,7 @@ export interface RingStay {
 
 /** The stay of a ship that is at the Ring, on its way there, or on its way
  *  back; null for one anywhere else. */
-export function ringStay(rec: Pick<FlightRecord, 'status' | 'locationId' | 'destinationId' | 'departedAt' | 'etaAt'>): RingStay | null {
+export function digStay(rec: Pick<FlightRecord, 'status' | 'locationId' | 'destinationId' | 'departedAt' | 'etaAt'>): DigStay | null {
   if (rec.status === 'free-flight') return null;
   const flying = rec.status === 'in-flight';
   if (isRing(flying ? rec.destinationId : rec.locationId)) return rec.etaAt === undefined ? {} : { from: rec.etaAt };
@@ -118,17 +118,17 @@ export function ringLegPoint(orbit: OrbitPoint, progress: number, homeward: bool
 
 /** How long the rocks take to slide into view as a ship arrives, and out of it
  *  as one leaves, ms. */
-export const RING_APPROACH_MS = 12_000;
+export const APPROACH_MS = 12_000;
 
 /**
  * How close the rocks are to the ship `rec` flies: 1 while it is there, 0
  * where none can be seen, and between the two at either end of a flight.
  */
-export function ringNearness(rec: Pick<FlightRecord, 'status' | 'locationId' | 'destinationId' | 'departedAt' | 'etaAt'>, now: number): number {
+export function rocksNear(rec: Pick<FlightRecord, 'status' | 'locationId' | 'destinationId' | 'departedAt' | 'etaAt'>, now: number): number {
   if (rec.status === 'free-flight') return 0;
   if (rec.status !== 'in-flight') return isRing(rec.locationId) ? 1 : 0;
   if (rec.departedAt === undefined || rec.etaAt === undefined) return 0;
-  if (isRing(rec.destinationId)) return eased(1 - (rec.etaAt - now) / RING_APPROACH_MS);
-  if (isRing(rec.locationId)) return eased(1 - (now - rec.departedAt) / RING_APPROACH_MS);
+  if (isRing(rec.destinationId)) return eased(1 - (rec.etaAt - now) / APPROACH_MS);
+  if (isRing(rec.locationId)) return eased(1 - (now - rec.departedAt) / APPROACH_MS);
   return 0;
 }

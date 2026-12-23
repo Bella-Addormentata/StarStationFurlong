@@ -1,5 +1,5 @@
 /**
- * ⛏️ Ore — what players dig out of the Silent Ring's rocks (ringRocks.ts),
+ * ⛏️ Ore — what players dig out of the Silent Ring's rocks (oreRocks.ts),
  * carry in their pack (orePack.ts) and make building materials from
  * (workshop.ts).
  *

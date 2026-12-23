@@ -15,7 +15,7 @@
  * shape, so no two machines can ever disagree on it. The shapes use sines,
  * which may differ in a last decimal nobody can see.
  *
- * Pure: no DOM, no Three, no docs. Pinned by ringRocks.test.ts.
+ * Pure: no DOM, no Three, no docs. Pinned by oreRocks.test.ts.
  */
 
 import type { OreKind } from './ore';
@@ -38,7 +38,7 @@ export interface OreSeam {
   course: V3[];
 }
 
-export interface RingRock {
+export interface OreRock {
   /** Its number, from 0: the first half of its seams' ids. */
   index: number;
   /** What players call it. */
@@ -61,15 +61,15 @@ export interface RingRock {
 }
 
 /** A day is a UTC day: the same one everywhere. */
-export const RING_DAY_MS = 86_400_000;
+export const ROCK_DAY_MS = 86_400_000;
 
-export function ringDay(now: number): number {
-  return Math.floor(now / RING_DAY_MS);
+export function rockDay(now: number): number {
+  return Math.floor(now / ROCK_DAY_MS);
 }
 
 /** When the rocks after `now`'s arrive. */
 export function nextRocksAt(now: number): number {
-  return (ringDay(now) + 1) * RING_DAY_MS;
+  return (rockDay(now) + 1) * ROCK_DAY_MS;
 }
 
 /** A seam holds this many units, least and most. */
@@ -202,11 +202,11 @@ export function rockNameOf(day: number, seam: string): string {
 
 /** The day's rocks. The same ones for everyone, however often they are asked
  *  for; the caller keeps them (working them out takes a few milliseconds). */
-export function rocksOfDay(day: number): RingRock[] {
+export function rocksOfDay(day: number): OreRock[] {
   return contentsOf(day).map(({ name, seams }, index) => rockOf(day, index, name, seams));
 }
 
-function rockOf(day: number, index: number, name: string, seams: readonly SeamOre[]): RingRock {
+function rockOf(day: number, index: number, name: string, seams: readonly SeamOre[]): OreRock {
   const lot = lots(seedOf(day, index + 1));
   const between = (lo: number, hi: number): number => lo + (hi - lo) * (lot() / 0x1_0000_0000);
   const anyway = (): V3 => {
@@ -220,7 +220,7 @@ function rockOf(day: number, index: number, name: string, seams: readonly SeamOr
   // turned: none can come between the room and the camera looking down on it.
   const bearing = ((index + between(-0.12, 0.12)) / ROCKS_A_DAY) * 2 * Math.PI;
   const away = between(36, 48);
-  const rock: RingRock = {
+  const rock: OreRock = {
     index,
     name,
     radius: between(5.6, 8),
@@ -274,7 +274,7 @@ function wander(start: V3, units: number, radius: number, between: (lo: number, 
 }
 
 /** How near `course` comes to the seams the rock has already, m. */
-function gapM(course: readonly V3[], rock: RingRock): number {
+function gapM(course: readonly V3[], rock: OreRock): number {
   let most = -1;
   for (const seam of rock.seams) {
     for (const a of seam.course) for (const b of course) most = Math.max(most, dot(a, b));
@@ -284,7 +284,7 @@ function gapM(course: readonly V3[], rock: RingRock): number {
 
 /** The surface's distance from the rock's centre along the unit direction
  *  `dir` (in the rock's own frame, before its tumble), m. */
-export function surfaceAt(rock: Pick<RingRock, 'radius' | 'stretch' | 'lumps' | 'craters'>, dir: V3): number {
+export function surfaceAt(rock: Pick<OreRock, 'radius' | 'stretch' | 'lumps' | 'craters'>, dir: V3): number {
   const { x, y, z } = rock.stretch;
   let swell = 1;
   for (const lump of rock.lumps) swell += lump.height * Math.exp((dot(dir, lump.at) - 1) * lump.sharp);
@@ -297,7 +297,7 @@ export function surfaceAt(rock: Pick<RingRock, 'radius' | 'stretch' | 'lumps' | 
 }
 
 /** How far the rock has turned about its axis at `now`, radians. */
-export function tumbleAt(rock: Pick<RingRock, 'turnS' | 'phase'>, now: number): number {
+export function tumbleAt(rock: Pick<OreRock, 'turnS' | 'phase'>, now: number): number {
   return rock.phase + ((now / 1000 / rock.turnS) % 1) * 2 * Math.PI;
 }
 

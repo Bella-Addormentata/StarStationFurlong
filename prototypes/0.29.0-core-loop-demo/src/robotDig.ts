@@ -23,8 +23,8 @@
 
 import { ORES, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { RING_DAY_MS, ringDay, seamsOfDay } from './ringRocks';
-import type { RingStay } from './silentRing';
+import { ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
+import type { DigStay } from './digSites';
 
 /** How long a robot takes over a unit of ore, ms. */
 export const UNIT_MS = 60_000;
@@ -133,7 +133,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
 
   let at = book.at;
   const rocksOf = (day: number) => ({ day, seams: new Map(seamsOfDay(day).map((s) => [s.id, s])), byHand: world.byHand(day) });
-  let rocks = rocksOf(ringDay(at));
+  let rocks = rocksOf(rockDay(at));
   /** Another day's rocks are up: no robot has been at them yet. */
   const dawn = (day: number): void => {
     rocks = rocksOf(day);
@@ -163,7 +163,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
     for (const r of robots) if (!digs(r)) r.at = undefined;
     for (const r of robots) if (digs(r) && !hasOre(r, r.at)) r.at = choose(r);
     const busy = robots.filter((r) => r.at !== undefined);
-    const midnight = (rocks.day + 1) * RING_DAY_MS;
+    const midnight = (rocks.day + 1) * ROCK_DAY_MS;
     const next = Math.min(midnight, ...busy.map((r) => at + UNIT_MS - r.part));
     if (at >= until) {
       const now = all.map(({ dock, ...r }): [string, Digger] => [dock, r]);
@@ -188,10 +188,10 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
       for (const r of robots) r.at = undefined;
       dawn(rocks.day + 1);
     }
-    if (at < until && (!robots.some(digs) || rocks.day - ringDay(book.at) > MAX_DAYS)) {
+    if (at < until && (!robots.some(digs) || rocks.day - rockDay(book.at) > MAX_DAYS)) {
       // Every hopper is full, however many days go by.
       at = until;
-      if (ringDay(at) !== rocks.day) dawn(ringDay(at));
+      if (rockDay(at) !== rocks.day) dawn(rockDay(at));
     }
   }
 }
@@ -199,7 +199,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
 /** The book as of another moment, with nothing dug in between. What a robot took
  *  of the rocks counts for as long as those are up. */
 export function movedTo(book: DigBook, at: number): DigBook {
-  if (ringDay(book.at) === ringDay(at)) return { ...book, at };
+  if (rockDay(book.at) === rockDay(at)) return { ...book, at };
   const robots = Object.entries(book.robots).map(([dock, r]): [string, Digger] => [dock, { ...r, n: {} }]);
   return { ...book, at, robots: Object.fromEntries(robots) };
 }
@@ -208,13 +208,13 @@ export function movedTo(book: DigBook, at: number): DigBook {
  *  it is after, if any. */
 export type DigCrew = ReadonlyMap<string, OreKind | undefined>;
 
-/** The ship as this game sees it: among the rocks or on its way (silentRing.ts
- *  ringStay), or null for anywhere else. Undefined when it came to rest among
+/** The ship as this game sees it: among the rocks or on its way (digSites.ts
+ *  digStay), or null for anywhere else. Undefined when it came to rest among
  *  the rocks and may have left them since, which another game may know, and this
  *  one doesn't: then what the book says stands. */
-export type ShipStay = RingStay | null | undefined;
+export type ShipStay = DigStay | null | undefined;
 
-const isHere = (stay: RingStay | null): boolean => stay !== null && stay.until === undefined;
+const isHere = (stay: DigStay | null): boolean => stay !== null && stay.until === undefined;
 
 /** Is there something to write down: a robot that joined, left, or goes for
  *  another ore; a ship come to the rocks, or gone from them; or a new day's
@@ -225,7 +225,7 @@ export function bookIsOld(book: DigBook | null, crew: DigCrew, stay: ShipStay, n
   if (digging.length !== crew.size || digging.some(([dock, r]) => !crew.has(dock) || crew.get(dock) !== r.ore)) return true;
   if (crew.size === 0) return false;
   const here = book.left === null;
-  return (stay !== undefined && here !== isHere(stay)) || (here && ringDay(book.at) < ringDay(now));
+  return (stay !== undefined && here !== isHere(stay)) || (here && rockDay(book.at) < rockDay(now));
 }
 
 /**

@@ -3,7 +3,7 @@
  * the beam on its seam, sparks, and the ship it came from beyond
  * (cutterSession.ts flies it and does the digging).
  *
- * The rocks are the field's own (ringField.ts), borrowed into a scene of this
+ * The rocks are the field's own (digField.ts), borrowed into a scene of this
  * view's for as long as it is up: same rocks, same turn, same dug seams, same
  * drones of the others at work, under a harder light. The drone keeps station
  * over the rock's turning ground, so the seam holds still in the picture and
@@ -20,11 +20,11 @@ import { oreInfo } from './ore';
 import type { OreKind } from './ore';
 import { HEATED } from './oreDig';
 import { buildPlatedHull, mountedGroup, ownModule } from './platedHull';
-import type { RingField } from './ringField';
-import { CRYSTALS, courseAt, crystalsOf } from './ringRocks';
-import type { V3 } from './ringRocks';
-import { heatColor, onRock } from './ringRocks3d';
-import type { RockModel } from './ringRocks3d';
+import type { DigField } from './digField';
+import { CRYSTALS, courseAt, crystalsOf } from './oreRocks';
+import type { V3 } from './oreRocks';
+import { heatColor, onRock } from './oreRocks3d';
+import type { RockModel } from './oreRocks3d';
 
 const FOV = 50;
 /** How high the drone hangs over the ground, m. */
@@ -142,7 +142,7 @@ export class CutterView {
   private readonly eye = new THREE.Vector3();
   private readonly look = new THREE.Quaternion();
 
-  constructor(readonly field: RingField) {
+  constructor(readonly field: DigField) {
     const sun = new THREE.DirectionalLight(0xffeed8, 4.4);
     sun.position.set(0.8, 0.5, 0.35); // where the sky is brightest (renderer.ts)
     this.scene.add(sun, new THREE.HemisphereLight(0x8fb0e4, 0x3a2c22, 1.1), this.headlight);

@@ -1,7 +1,7 @@
 /**
  * 🪨 The Silent Ring around this ship: the day's six rocks standing in the
  * scene while the ship is there, closing in as it arrives and drawing off as
- * it leaves (silentRing.ringNearness).
+ * it leaves (digSites.rocksNear).
  *
  * One field, drawn wherever it is looked at from: the view outside the ship,
  * a window, and the ore cutter's own view, which borrows it for its scene
@@ -13,19 +13,19 @@
  */
 
 import * as THREE from 'three';
-import { frameRingField } from './exteriorView';
+import { frameDigField } from './exteriorView';
 import { roomHalfExtents } from './floorPlanDoc';
 import { roomViewHeight } from './isoSurroundings';
 import { buildBeam, buildCutterDrone, NOZZLE } from './cutterDrone';
 import type { CutterBeam } from './cutterDrone';
 import { othersCutting, readDug, subscribeDig } from './oreDoc';
 import type { Dug } from './oreDoc';
-import { courseAt, ringDay, rocksOfDay } from './ringRocks';
-import { buildRock, onRock } from './ringRocks3d';
-import type { RockModel } from './ringRocks3d';
+import { courseAt, rockDay, rocksOfDay } from './oreRocks';
+import { buildRock, onRock } from './oreRocks3d';
+import type { RockModel } from './oreRocks3d';
 import { robotsDigging, robotsDug } from './robotDigDoc';
 import type { FlightRecord } from './shipDoc';
-import { isRing, ringNearness } from './silentRing';
+import { isRing, rocksNear } from './digSites';
 
 /** The planets world.ts hangs outside a room's windows, and over a deck. */
 const PLANETS = ['ambientPlanet', 'ambientPlanetGlow', 'deckPlanet'];
@@ -51,7 +51,7 @@ interface Drone {
   seam: number;
 }
 
-export interface RingField {
+export interface DigField {
   /** In whichever scene is drawing it now. */
   readonly group: THREE.Group;
   readonly day: number;
@@ -65,7 +65,7 @@ export interface RingField {
 
 /** The field, and what is only this file's business: when it began to close in,
  *  the drones, and what is dug as last read, the robots' part of it apart. */
-let field: (RingField & {
+let field: (DigField & {
   models: RockModel[]; settled: boolean; since: number; drones: Map<string, Drone>; read: Dug | null; byRobots: ReturnType<typeof robotsDug>;
 }) | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -74,14 +74,14 @@ let planets: THREE.Object3D[] = [];
 let planetScale = 1;
 
 /** The rocks here, or null where there are none (yet). */
-export function ringField(): RingField | null {
+export function digField(): DigField | null {
   return field;
 }
 
 /** The day's rocks go up: at once, or (`since`) closing in from then. */
 function raise(scene: THREE.Scene, day: number, since: number): void {
   const group = new THREE.Group();
-  group.name = 'ringField';
+  group.name = 'digField';
   scene.add(group);
   field = {
     group, day, models: [], settled: false, since, drones: new Map(), read: null, byRobots: {},
@@ -191,19 +191,19 @@ export function ringAhead(): boolean {
 }
 
 /** Every frame, from main.ts: where the ship is decides if there are rocks. */
-export function tickRingField(scene: THREE.Scene, readFlight: () => FlightRecord, now = Date.now()): void {
+export function tickDigField(scene: THREE.Scene, readFlight: () => FlightRecord, now = Date.now()): void {
   if (!flight || Math.abs(now - flightReadAt) >= FLIGHT_MS) {
     flight = readFlight();
     flightReadAt = now;
   }
-  const near = ringNearness(flight, now);
+  const near = rocksNear(flight, now);
   sizePlanets(scene, 1 - near);
-  frameRingField(near);
+  frameDigField(near);
   if (near <= 0) {
     clear();
     return;
   }
-  const day = ringDay(now);
+  const day = rockDay(now);
   const dayTurned = field !== null && field.day !== day;
   if (dayTurned) clear();
   if (!field) raise(scene, day, dayTurned ? now : 0);

@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { eachOre, noOre } from './ore';
-import { rocksOfDay } from './ringRocks';
-import type { OreSeam } from './ringRocks';
+import { rocksOfDay } from './oreRocks';
+import type { OreSeam } from './oreRocks';
 import { leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
 const DAY = 20_820;

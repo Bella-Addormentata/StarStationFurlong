@@ -9,7 +9,7 @@ import "./style.css";
 import { updateDebugHUD, showHint } from "./hud";
 import { renderWithFarPass, setFarEyeDistance, setFarPassSkyOnly } from "./farOrbitView";
 import { cutterShot } from "./cutterView";
-import { tickRingField } from "./ringField";
+import { tickDigField } from "./digField";
 import { bindOreDoc } from "./oreDoc";
 import { settleMade } from "./workshopSession";
 import type { World } from "./world";
@@ -15510,7 +15510,7 @@ function animate() {
   }
 
   // 🪨 The Silent Ring's rocks, while this ship is there or close to it.
-  tickRingField(scene, shipFlightHere);
+  tickDigField(scene, shipFlightHere);
 
   // (M4/M-dep: the solar map's tick moved into the map-table DeviceUI —
   // devices.ts createMapTableUI drives it only while the table is open.)

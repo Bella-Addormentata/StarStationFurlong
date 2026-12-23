@@ -121,7 +121,7 @@ import {
   type ShipDockingApi,
 } from './shipArrival';
 import type { DockAnswer } from './dockRules';
-import { RING_FUEL, RING_NAME, isRing, ringStay } from './silentRing';
+import { RING_FUEL, RING_NAME, isRing, digStay } from './digSites';
 // 🕹️ Free flight (issue 203): a person flies the ship by hand and docks with
 // AUTO-DOCK.
 import { parkCost, parkPose, readout as freeReadout } from './freeFlight';
@@ -245,7 +245,7 @@ import { noOre, oreTotal } from './ore';
 import type { OreKind } from './ore';
 import { emptyHopper } from './oreHaul';
 import { readPack, subscribePack } from './orePack';
-import { ringDay, rockNameOf, seamsOfDay } from './ringRocks';
+import { rockDay, rockNameOf, seamsOfDay } from './oreRocks';
 import type { ShipStay } from './robotDig';
 import { diggerAt, hopperFullAt, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
 import { digConsoleHtml } from './robotDigPanel';
@@ -2164,7 +2164,7 @@ function helmPlaceId(flight: FlightRecord): string {
     ?? shipLocationId(flight, hasLiveDock());
 }
 
-/** 🪨 The ship's flight as the Silent Ring's rocks follow it (ringField.ts).
+/** 🪨 The ship's flight as the Silent Ring's rocks follow it (digField.ts).
  *  One resting there by its record may have docked at a station by hand since,
  *  which writes no flight: its docks say where it is (shipLocationId). */
 export function shipFlightHere(): FlightRecord {
@@ -2178,17 +2178,17 @@ export function shipFlightHere(): FlightRecord {
  *  rests there by its record, and yet has a live dock, with nothing this game
  *  lists, which may be a friend's ship or a station far away. Two games that see
  *  that differently would take turns to correct each other for good. */
-export function ringStayHere(): ShipStay {
+export function digStayHere(): ShipStay {
   const flight = shipFlightHere();
   const unsure = flight.status === 'docked' && isRing(flight.locationId) && hasLiveDock();
-  return unsure ? undefined : ringStay(flight);
+  return unsure ? undefined : digStay(flight);
 }
 
 /** ⛏️ Keep the records of the ship's mining robots: once a second, as a player
  *  leaves (main.ts), and as watchMiners says. Never on a copy of the room from
  *  before. */
 export function tendMiners(): void {
-  if (roomStateHere()) tendRobotDig(ringStayHere());
+  if (roomStateHere()) tendRobotDig(digStayHere());
 }
 
 /** ⛏️ And do it in the very moment that this game tells a robot something else,
@@ -5272,7 +5272,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     const digger = diggerAt(deps.itemId, now);
     const hopper = digger?.ore ?? noOre();
     if (!mines && oreTotal(hopper) === 0) return '';
-    const day = ringDay(now);
+    const day = rockDay(now);
     const seam = digger?.doing === 'digging' ? seamsOfDay(day).find((s) => s.id === digger.robot.at) : undefined;
     const fullAt = hopperFullAt(deps.itemId, now);
     return workTitle('MINING') + digConsoleHtml({
@@ -5314,7 +5314,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   };
   const takeOre = async (kind: OreKind): Promise<void> => {
     const here = roomStateHere();
-    const units = here ? await emptyHopper(deps.itemId, kind, deps.canEdit, ringStayHere) : 0;
+    const units = here ? await emptyHopper(deps.itemId, kind, deps.canEdit, digStayHere) : 0;
     flash = !here ? 'This room is still coming in: try again in a moment'
       : units === null ? 'Your pack cannot be saved in this browser, so the ore stays in the hopper' : null;
     render();

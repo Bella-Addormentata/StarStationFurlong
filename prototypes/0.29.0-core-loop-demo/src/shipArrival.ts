@@ -51,7 +51,7 @@ import {
   type FlightRecord,
   type RestPlace,
 } from './shipDoc';
-import { isRing } from './silentRing';
+import { isRing } from './digSites';
 import { adriftAt, adriftPlace, isKnownStation, stationHere, type StationBerth, type StationDestination } from './stationDirectory';
 
 /** The slice of a dock port the planner reads (docking.ts DockPortView). */

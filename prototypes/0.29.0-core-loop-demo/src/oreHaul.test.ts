@@ -11,7 +11,7 @@ import type { Cut } from './oreDig';
 import { bindOreDoc, readDug } from './oreDoc';
 import { bringIn } from './oreHaul';
 import { readPack } from './orePack';
-import { CRYSTALS, rocksOfDay } from './ringRocks';
+import { CRYSTALS, rocksOfDay } from './oreRocks';
 
 const DAY = 20_820;
 const rocks = rocksOfDay(DAY);

@@ -1,12 +1,12 @@
-// ringRocks.ts tests: every game works out the same rocks from the day alone,
+// oreRocks.ts tests: every game works out the same rocks from the day alone,
 // what a day holds, and rocks a ship can sit among.
 
 import { describe, expect, it } from 'vitest';
 import { moduleBill } from './moduleSize';
 import {
-  CRYSTALS, RING_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRocksAt, ringDay,
+  CRYSTALS, ROCK_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRocksAt, rockDay,
   rockNameOf, rocksOfDay, seamsOfDay, stretchOf, surfaceAt, tumbleAt,
-} from './ringRocks';
+} from './oreRocks';
 
 /** The 24th of December 2026. */
 const LAST_BEFORE_COPPER = 20_811;
@@ -67,10 +67,10 @@ describe("the day's rocks", () => {
 
   it('begin at midnight UTC', () => {
     const noon = Date.UTC(2026, 11, 22, 12);
-    expect(ringDay(noon)).toBe(noon / RING_DAY_MS - 0.5);
+    expect(rockDay(noon)).toBe(noon / ROCK_DAY_MS - 0.5);
     expect(nextRocksAt(noon)).toBe(Date.UTC(2026, 11, 23));
-    expect(ringDay(nextRocksAt(noon))).toBe(ringDay(noon) + 1);
-    expect(ringDay(nextRocksAt(noon) - 1)).toBe(ringDay(noon));
+    expect(rockDay(nextRocksAt(noon))).toBe(rockDay(noon) + 1);
+    expect(rockDay(nextRocksAt(noon) - 1)).toBe(rockDay(noon));
   });
 
   it('hold five seams each, of whole units, under ids of their own', () => {
@@ -104,7 +104,7 @@ describe("the day's rocks", () => {
   });
 
   it("have copper ore from Christmas 2026 on: the scarcest, but no day for ten years has less than a module's pipes take", () => {
-    expect(ringDay(Date.UTC(2026, 11, 25))).toBe(LAST_BEFORE_COPPER + 1);
+    expect(rockDay(Date.UTC(2026, 11, 25))).toBe(LAST_BEFORE_COPPER + 1);
     for (let day = LAST_BEFORE_COPPER - 30; day <= LAST_BEFORE_COPPER; day++) expect(yieldOf(day, 'copper')).toBe(0);
     const pipes = 2 * moduleBill().copper;
     const days = 3653;

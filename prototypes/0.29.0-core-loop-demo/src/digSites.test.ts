@@ -1,4 +1,4 @@
-// silentRing.ts tests: the Silent Ring as a place a ship flies to and home
+// digSites.ts tests: the Silent Ring as a place a ship flies to and home
 // from, through the ship's own doc; what a game from before the Ring makes of
 // one there; and where it lies seen from outside.
 
@@ -13,9 +13,9 @@ import {
   type DepartContext,
 } from './shipDoc';
 import {
-  RING_APPROACH_MS, RING_FUEL, RING_NAME, RING_RADIUS_KM, RING_TRAVEL_MS, isRing, ringDestination, ringLegPoint, ringNearness,
-  ringPlanet, ringPoint, ringStay,
-} from './silentRing';
+  APPROACH_MS, RING_FUEL, RING_NAME, RING_RADIUS_KM, RING_TRAVEL_MS, isRing, ringDestination, ringLegPoint, rocksNear,
+  ringPlanet, ringPoint, digStay,
+} from './digSites';
 import {
   DEFAULT_STATIONS, destinationsFrom, findStation, isKnownStation, localStationId, locationPlanet, planHop, setStationDirectory,
   type StationDestination,
@@ -214,33 +214,33 @@ describe('seen from outside', () => {
 
   it('brings the rocks into view as a ship arrives, and lets them go as it leaves', () => {
     const out = { status: 'in-flight' as const, locationId: 'high-orbit', destinationId: RING, departedAt: NOW, etaAt: NOW + RING_TRAVEL_MS };
-    expect(ringNearness(out, NOW)).toBe(0);
-    expect(ringNearness(out, out.etaAt - RING_APPROACH_MS)).toBe(0);
-    expect(ringNearness(out, out.etaAt - RING_APPROACH_MS / 2)).toBeCloseTo(0.5, 6);
-    expect(ringNearness(out, out.etaAt + 60_000)).toBe(1);
-    expect(ringNearness({ status: 'redocking', locationId: RING }, NOW)).toBe(1);
-    expect(ringNearness({ status: 'docked', locationId: RING }, NOW)).toBe(1);
-    expect(ringNearness({ status: 'undocking', locationId: RING, destinationId: 'high-orbit' }, NOW)).toBe(1);
+    expect(rocksNear(out, NOW)).toBe(0);
+    expect(rocksNear(out, out.etaAt - APPROACH_MS)).toBe(0);
+    expect(rocksNear(out, out.etaAt - APPROACH_MS / 2)).toBeCloseTo(0.5, 6);
+    expect(rocksNear(out, out.etaAt + 60_000)).toBe(1);
+    expect(rocksNear({ status: 'redocking', locationId: RING }, NOW)).toBe(1);
+    expect(rocksNear({ status: 'docked', locationId: RING }, NOW)).toBe(1);
+    expect(rocksNear({ status: 'undocking', locationId: RING, destinationId: 'high-orbit' }, NOW)).toBe(1);
     const home = { ...out, locationId: RING, destinationId: 'high-orbit' };
-    expect(ringNearness(home, NOW)).toBe(1);
-    expect(ringNearness(home, NOW + RING_APPROACH_MS)).toBe(0);
+    expect(rocksNear(home, NOW)).toBe(1);
+    expect(rocksNear(home, NOW + APPROACH_MS)).toBe(0);
     for (const rec of [
       { status: 'docked' as const, locationId: 'high-orbit' }, { status: 'free-flight' as const, locationId: RING },
       { ...out, destinationId: 'furlong-station' },
-    ]) expect(ringNearness(rec, NOW)).toBe(0);
+    ]) expect(rocksNear(rec, NOW)).toBe(0);
   });
 
   it('says from when to when a ship is there, as far as its flight tells', () => {
     const times = { departedAt: NOW, etaAt: NOW + RING_TRAVEL_MS };
     const out = { status: 'in-flight' as const, locationId: 'high-orbit', destinationId: RING, ...times };
-    expect(ringStay(out)).toEqual({ from: out.etaAt });
-    expect(ringStay({ status: 'redocking', locationId: RING, ...times })).toEqual({ from: out.etaAt });
-    expect(ringStay({ status: 'docked', locationId: RING })).toEqual({});
-    expect(ringStay({ status: 'undocking', locationId: RING, destinationId: 'high-orbit' })).toEqual({});
-    expect(ringStay({ ...out, locationId: RING, destinationId: 'high-orbit' })).toEqual({ until: NOW });
+    expect(digStay(out)).toEqual({ from: out.etaAt });
+    expect(digStay({ status: 'redocking', locationId: RING, ...times })).toEqual({ from: out.etaAt });
+    expect(digStay({ status: 'docked', locationId: RING })).toEqual({});
+    expect(digStay({ status: 'undocking', locationId: RING, destinationId: 'high-orbit' })).toEqual({});
+    expect(digStay({ ...out, locationId: RING, destinationId: 'high-orbit' })).toEqual({ until: NOW });
     for (const rec of [
       { status: 'docked' as const, locationId: 'high-orbit' }, { status: 'free-flight' as const, locationId: RING },
       { ...out, destinationId: 'furlong-station' }, { status: 'redocking' as const, locationId: 'furlong-station', ...times },
-    ]) expect(ringStay(rec)).toBeNull();
+    ]) expect(digStay(rec)).toBeNull();
   });
 });

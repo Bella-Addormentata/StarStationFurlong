@@ -88,7 +88,7 @@ import {
   portableStationId,
   type StationDestination,
 } from './stationDirectory';
-import { isRing } from './silentRing';
+import { isRing } from './digSites';
 
 // ── Constants (plan §5) ──────────────────────────────────────────────────────
 

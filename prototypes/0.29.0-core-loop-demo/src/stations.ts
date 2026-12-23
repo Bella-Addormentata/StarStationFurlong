@@ -1529,7 +1529,7 @@ export function isStationRoom(
  *  from any orbit. */
 export const ADRIFT_PREFIX = 'adrift:';
 
-/** 🪨 The Silent Ring (silentRing.ts), as the planet part of an adrift id
+/** 🪨 The Silent Ring (digSites.ts), as the planet part of an adrift id
  *  spells it: `adrift:belt-ring/<planetId>:0`, the Ring as reached from that
  *  planet. An adrift place on purpose, not an id of a new kind: a game from
  *  before the Ring reads one as open orbit around the default planet (it

@@ -36,7 +36,7 @@ import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
 import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
-import { RING_DAY_MS, nextRocksAt, ringDay, seamsOfDay } from './ringRocks';
+import { ROCK_DAY_MS, nextRocksAt, rockDay, seamsOfDay } from './oreRocks';
 import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotsWorkingOn } from './robotDoc';
@@ -47,7 +47,7 @@ const MANY_BOOKS = 16;
 /** How far ahead of this game's clock a book may be. A ship on its way to the
  *  rocks is a minute or two from them; the rest is for a clock that is wrong,
  *  even about the day. */
-const MAX_AHEAD_MS = 2 * RING_DAY_MS;
+const MAX_AHEAD_MS = 2 * ROCK_DAY_MS;
 
 let boundDoc: Y.Doc | null = null;
 let digMap: Y.Map<unknown> | null = null;
@@ -118,7 +118,7 @@ function booksIn(map: Y.Map<unknown>): Array<{ key: string; book: DigBook }> {
  *  cut by hand since is still needed for it: Infinity with none at work. */
 export function digsSince(): number {
   const atWork = booksIn(ensureMap()).filter(({ book }) => Object.values(book.robots).some((r) => r.works));
-  return Math.min(...atWork.map(({ book }) => ringDay(book.at)));
+  return Math.min(...atWork.map(({ book }) => rockDay(book.at)));
 }
 
 function readRecords(map: Y.Map<unknown>, now: number): Records {
@@ -189,7 +189,7 @@ const NONE: Readonly<Record<string, number>> = {};
  *  for as long as it says the same. */
 export function robotsDug(day: number, now = Date.now()): Readonly<Record<string, number>> {
   const run = digNow(now);
-  return run && ringDay(run.book.at) === day ? run.dug : NONE;
+  return run && rockDay(run.book.at) === day ? run.dug : NONE;
 }
 
 /** A robot that digs, or did, as of now. */
@@ -226,7 +226,7 @@ export function robotsDigging(now = Date.now()): Map<string, string> {
  *  one that is, or that won't be for days. */
 export function hopperFullAt(dock: string, now = Date.now()): number | undefined {
   const { run, world } = look(now);
-  return run ? digOn(run.book, now + 2 * RING_DAY_MS, world).filled.get(dock) : undefined;
+  return run ? digOn(run.book, now + 2 * ROCK_DAY_MS, world).filled.get(dock) : undefined;
 }
 
 // ── Writing ──────────────────────────────────────────────────────────────────
@@ -265,7 +265,7 @@ export function tookFrom(hopper: string, pack: string): OreCount {
 /**
  * Keep the records: the book, if something has changed about the robots, the
  * ship or the rocks since it was written, and what this player took out of the
- * hoppers. `stay` is where the ship is (devices.ts ringStayHere). Once a second,
+ * hoppers. `stay` is where the ship is (devices.ts digStayHere). Once a second,
  * as something changes that this goes by (devices.ts watchMiners), and as a
  * hopper is emptied; never on a copy of the room from before.
  */

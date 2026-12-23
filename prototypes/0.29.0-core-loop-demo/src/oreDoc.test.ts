@@ -7,7 +7,7 @@ let player = 'ann';
 vi.mock('./identity', () => ({ getPlayerId: () => player }));
 
 import { bindOreDoc, clearDug, cuttingAt, digUnit, othersCutting, readDug, subscribeDig } from './oreDoc';
-import { rocksOfDay } from './ringRocks';
+import { rocksOfDay } from './oreRocks';
 
 const DAY = 20_810;
 const NOW = DAY * 86_400_000 + 1000;

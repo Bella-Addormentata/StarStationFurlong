@@ -20,7 +20,7 @@ import type { DoorWall } from './doorLayoutDoc';
 import { isAcceptableDoorKey } from './doorsDoc';
 import type { FlightStatus } from './shipDoc';
 import { planTransfer } from './orbits';
-import { isRing, ringDestination, ringHop } from './silentRing';
+import { isRing, ringDestination, ringHop } from './digSites';
 import { ADRIFT_PREFIX, adriftPlace, latestMoveOf, ringAt, stationInTransit } from './stations';
 import type { StationMove, StationOrbit, StationRoomCause } from './stations';
 
