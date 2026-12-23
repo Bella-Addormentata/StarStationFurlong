@@ -494,6 +494,22 @@ describe('the modules in the game (main.ts)', () => {
     expect(join).toContain('if (claimRoomDefaults) void furnish();');
   });
 
+  it('asks whether it is a first visit once the join waits for nothing more', () => {
+    // Word of the first visit on another computer may come in on the way to the
+    // door, and while the node is asked: the module gets no lobby on top then.
+    const swap = bodyOf('async function performRoomSwap(');
+    expect(swap).toContain('await joinRoom(target, /* claimRoomDefaults */ () => mintedRoomIds.has(target.roomId));');
+    expect(swap).toContain('if (mintedRoomIds.delete(target.roomId)) dropMint(target.roomId);');
+    expect(bodyOf('function forgetMinted(')).toContain('mintedRoomIds.delete(roomId);');
+    const join = bodyOf('async function joinRoomAtEpoch(');
+    const asked = join.indexOf('\n  const claimRoomDefaults = claimsDefaults();');
+    expect(asked).toBeGreaterThan(0);
+    const waits = /\n {2}(?:[^\s/][^\n]*)?\bawait /; // in the join itself, not in what it leaves running
+    expect(join.slice(0, asked)).toMatch(waits);
+    expect(join.slice(asked)).not.toMatch(waits);
+    expect(join.match(/claimsDefaults\(\)/g)).toHaveLength(1);
+  });
+
   it('makes the first visit up where the list came in after the player did', () => {
     // Behind the curtain, before the walk in goes by the module's doors.
     const swap = bodyOf('async function performRoomSwap(');

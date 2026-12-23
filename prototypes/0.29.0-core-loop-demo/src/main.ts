@@ -1306,7 +1306,7 @@ const MAX_PENDING_FAR_DOOR_FIXES = 32;
 /**
  * Room ids minted by THIS client via PROVISION NEW MODULE or START BUILDING.
  * Transiting into one of them is a first-entry into a fresh room nobody
- * owns — pass claimRoomDefaults=true so the provisioner becomes the owner.
+ * owns — it claims the room's defaults, so the provisioner becomes the owner.
  * Every other transit is a JOIN into someone else's room (false).
  */
 const mintedRoomIds = new Set<string>();
@@ -2188,7 +2188,7 @@ async function bootstrapNetworking() {
       return;
     }
     joining = true;
-    await joinRoom(boot, /* claimRoomDefaults */ route === "home");
+    await joinRoom(boot, /* claimRoomDefaults */ () => route === "home");
 
     // 🛰️ The join above only proves the LOCAL node answered. The station is
     // reached when the room's own state lands over the bridge (roomInfo
@@ -2283,13 +2283,13 @@ async function bootstrapNetworking() {
  */
 async function joinRoom(
   boot: RoomBootstrap,
-  claimRoomDefaults: boolean,
+  claimsDefaults: () => boolean,
 ): Promise<void> {
   // Claim a fresh session epoch (see the sessionEpoch declaration): only the
   // newest join/leave owns the shared provider + module state.
   const epoch = ++sessionEpoch;
   try {
-    await joinRoomAtEpoch(boot, epoch, claimRoomDefaults);
+    await joinRoomAtEpoch(boot, epoch, claimsDefaults);
   } catch (err) {
     if (epoch !== sessionEpoch) {
       // Superseded mid-join: the newer session's leaveRoom yanked our
@@ -2305,8 +2305,9 @@ async function joinRoom(
 
 /** Body of joinRoom, bound to the epoch it claimed. After every await it
  *  re-checks the epoch and unwinds whatever it created if superseded.
- *  `claimRoomDefaults`: true only on the own-room default-bootstrap path —
- *  gates the roomInfo owner/name default writes (see below). */
+ *  `claimsDefaults`: true only on the own-room default-bootstrap path and on
+ *  the first visit to a module minted here (mintedRoomIds) — gates the
+ *  roomInfo owner/name default writes (see below). */
 /**
  * 🛰️ #30 SH3: the station a ship's room belongs to right now, from its LIVE
  * docks — the room a dock leads into — never from the atlas alone: atlas
@@ -2953,7 +2954,7 @@ let planetSummaryBeat = 0;
 async function joinRoomAtEpoch(
   boot: RoomBootstrap,
   epoch: number,
-  claimRoomDefaults: boolean,
+  claimsDefaults: () => boolean,
 ): Promise<void> {
   // 2. Connect Network link over WebTransport raw certhash (Task 3.2)
   seenPeers.clear();
@@ -3170,6 +3171,9 @@ async function joinRoomAtEpoch(
   }
   // No awaits below this line — the epoch can no longer go stale mid-bind,
   // so every observer/handler below attaches to the CURRENT session's doc.
+  // 🏘️ Nor can this: word that the player furnished the module on another
+  // computer may have come in while the join waited (forgetMinted).
+  const claimRoomDefaults = claimsDefaults();
 
   // 🚪🔥 A warm session (open, dialling, or already hung up) may have linked
   // this node to the room's host, and the node keeps that peer and does not
@@ -5993,7 +5997,6 @@ async function performRoomSwap(
       mintedRoomTemplates.set(target.roomId, kept);
       mintedRoomIds.add(target.roomId);
     }
-    const claiming = mintedRoomIds.has(target.roomId);
     // 🚪🔒 Both doors shut around the player: the swap runs behind the seal,
     // with no fade. Anything else is covered by the curtain as before.
     sealed = (await choreography.seal?.().catch(() => false)) === true;
@@ -6006,7 +6009,7 @@ async function performRoomSwap(
     const swapPromise = (async () => {
       await leaveRoom();
       leftOriginalRoom = true;
-      await joinRoom(target, /* claimRoomDefaults */ claiming);
+      await joinRoom(target, /* claimRoomDefaults */ () => mintedRoomIds.has(target.roomId));
     })();
     // Detached-rejection guard: if the watchdog wins the race, the late swap
     // rejection must not surface as an unhandled-rejection console error.
@@ -6036,10 +6039,7 @@ async function performRoomSwap(
     // defaults — from now on re-entering it is a plain join, so a rename
     // made in that room survives later visits (the pre-sync !has('owner')
     // claim guard always passes on an empty replica and would re-reset it).
-    if (claiming) {
-      mintedRoomIds.delete(target.roomId);
-      dropMint(target.roomId);
-    }
+    if (mintedRoomIds.delete(target.roomId)) dropMint(target.roomId);
     // Review fix F1: classify every future Retry-node reconnect as a JOIN —
     // bootstrapNetworking claims defaults only when this override is null,
     // and after a transit the current room is never a first-entry: foreign
@@ -6082,7 +6082,7 @@ async function performRoomSwap(
       await leaveRoom();
       if (originalBoot) {
         try {
-          await joinRoom(originalBoot, /* claimRoomDefaults */ false);
+          await joinRoom(originalBoot, /* claimRoomDefaults */ () => false);
         } catch (rejoinErr) {
           console.warn(
             "Could not rejoin the departure room after a failed transit:",
