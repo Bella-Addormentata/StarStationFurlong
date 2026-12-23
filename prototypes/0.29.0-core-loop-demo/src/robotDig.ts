@@ -33,6 +33,10 @@ export const UNIT_MS = 60_000;
 export const HOPPER_LIMIT = 50;
 /** Most robots that dig from one ship. */
 export const MAX_DIGGERS = 16;
+/** Most days gone through to work out what they dug. Sixteen robots after the
+ *  scarcer ore have their hoppers full in a week or so; one that would take
+ *  longer than this has a record that makes no sense. */
+const MAX_DAYS = 60;
 
 /** One robot, as the book has it. */
 export interface Digger {
@@ -52,7 +56,7 @@ export interface Digger {
 
 export interface DigBook {
   v: 1;
-  /** As of when. */
+  /** As of when. While the ship is away it stays as of when it left. */
   at: number;
   /** Has the ship been among the rocks since? */
   here: boolean;
@@ -114,9 +118,10 @@ const rockOf = (seam: string | undefined): string | undefined => seam?.split(':'
 export function digOn(book: DigBook, until: number, world: DigWorld): DigRun {
   const filled = new Map<string, number>();
   if (!book.here) return { book, next: Infinity, filled };
-  const robots = Object.entries(book.robots).sort(byId).map(([dock, r]) => ({ ...r, dock, got: { ...r.got }, taken: world.taken(r.hopper) }));
+  const robots = Object.entries(book.robots).filter(([, r]) => r.works).sort(byId)
+    .map(([dock, r]) => ({ ...r, dock, got: { ...r.got }, taken: world.taken(r.hopper) }));
   type Robot = (typeof robots)[number];
-  const digs = (r: Robot): boolean => r.works && oreTotal(inHopper(r, r.taken)) < HOPPER_LIMIT;
+  const digs = (r: Robot): boolean => oreTotal(inHopper(r, r.taken)) < HOPPER_LIMIT;
 
   let at = book.at;
   let day = 0;
@@ -130,9 +135,10 @@ export function digOn(book: DigBook, until: number, world: DigWorld): DigRun {
     byHand = world.byHand(d);
   };
   dawn(ringDay(at), { ...book.n });
-  const hasOre = (id: string | undefined): boolean => {
+  /** Is there ore for a robot in a seam? */
+  const hasOre = (r: Robot, id: string | undefined): boolean => {
     const s = seams.get(id ?? '');
-    return s !== undefined && s.units > (byHand.get(s.id) ?? 0) + (n[s.id] ?? 0);
+    return s !== undefined && (!r.ore || s.ore === r.ore) && s.units > (byHand.get(s.id) ?? 0) + (n[s.id] ?? 0);
   };
   /** The next seam for a robot: where the fewest others are, then on the rock
    *  it is at, then the one that was longest as the day began. */
@@ -140,7 +146,7 @@ export function digOn(book: DigBook, until: number, world: DigWorld): DigRun {
     let best: string | undefined;
     let least = Infinity;
     for (const s of seams.values()) {
-      if (!hasOre(s.id) || (r.ore && s.ore !== r.ore)) continue;
+      if (!hasOre(r, s.id)) continue;
       const others = robots.filter((o) => o !== r && o.at === s.id).length;
       const cost = others * 1000 + (rockOf(s.id) === rockOf(r.at) ? 0 : 100) - s.units;
       if (cost < least) [best, least] = [s.id, cost];
@@ -150,13 +156,13 @@ export function digOn(book: DigBook, until: number, world: DigWorld): DigRun {
 
   for (;;) {
     for (const r of robots) if (!digs(r)) r.at = undefined;
-    for (const r of robots) if (digs(r) && !hasOre(r.at)) r.at = choose(r);
+    for (const r of robots) if (digs(r) && !hasOre(r, r.at)) r.at = choose(r);
     const busy = robots.filter((r) => r.at !== undefined);
     const midnight = (day + 1) * RING_DAY_MS;
     const next = Math.min(midnight, ...busy.map((r) => at + UNIT_MS - r.part));
     if (at >= until) {
       const now = robots.map(({ dock, taken: _, ...r }): [string, Digger] => [dock, r]);
-      return { book: { ...book, at, n, robots: Object.fromEntries(now) }, next, filled };
+      return { book: { ...book, at, n, robots: { ...book.robots, ...Object.fromEntries(now) } }, next, filled };
     }
     const to = Math.min(until, next);
     for (const r of busy) r.part += to - at;
@@ -165,7 +171,7 @@ export function digOn(book: DigBook, until: number, world: DigWorld): DigRun {
       if (r.part < UNIT_MS) continue;
       // Another robot may have had the last of that seam just now. With none
       // left in any, the first of the next day's is this one's.
-      if (!hasOre(r.at)) r.at = choose(r);
+      if (!hasOre(r, r.at)) r.at = choose(r);
       const seam = seams.get(r.at ?? '');
       if (!seam) continue;
       n[seam.id] = (n[seam.id] ?? 0) + 1;
@@ -177,7 +183,7 @@ export function digOn(book: DigBook, until: number, world: DigWorld): DigRun {
       for (const r of robots) r.at = undefined;
       dawn(day + 1, {});
     }
-    if (!robots.some(digs) && at < until) {
+    if (at < until && (!robots.some(digs) || day - ringDay(book.at) > MAX_DAYS)) {
       // Every hopper is full, however many days go by.
       at = until;
       if (ringDay(at) !== day) dawn(ringDay(at), {});
@@ -223,7 +229,7 @@ export function bookAt(
   const was = book && digOn(book, Math.min(now, stay?.until ?? now), world).book;
   // A ship on its way there digs from when it lands, which is still to come,
   // and one that landed with nobody aboard has dug since then.
-  const at = Math.max(was?.at ?? 0, here && !was?.here ? stay?.from ?? now : now);
+  const at = here ? Math.max(was?.at ?? 0, was?.here ? now : stay?.from ?? now) : was?.at ?? now;
   const robots: Array<[string, Digger]> = [...crew].map(([dock, ore]) => {
     const { hopper, got, part, ore: before, at: seam } = (was && robotOf(was, dock)) ?? { hopper: hopperName(), got: noOre(), part: 0 };
     const stays = here && ore === before && seam !== undefined;
@@ -238,12 +244,8 @@ export function bookAt(
 
 // ── What others wrote ────────────────────────────────────────────────────────
 
-/** Most robots, and seams, read out of one book: those that dig come first. */
-const MAX_READ = 128;
-/** How far ahead of this game's clock a book may be. A ship on its way to the
- *  rocks is a minute or two from them; the rest is for a clock that is wrong,
- *  even about the day. */
-const MAX_AHEAD_MS = 2 * RING_DAY_MS;
+/** Most seams read out of one book. */
+const MAX_SEAMS = 128;
 const NAME = /^\w{1,16}$/;
 const SEAM = /^\d{1,2}:\d{1,2}$/;
 
@@ -254,25 +256,61 @@ function asDigger(value: unknown): Digger | null {
   const got = asOreCount(r?.got);
   if (!r || !got || typeof r.hopper !== 'string' || !NAME.test(r.hopper) || typeof r.works !== 'boolean') return null;
   if (typeof r.part !== 'number' || !(r.part >= 0 && r.part <= UNIT_MS)) return null;
-  const out: Digger = { hopper: r.hopper, got, part: r.part, works: r.works };
+  const out: Digger = { hopper: r.hopper, got, part: Math.floor(r.part), works: r.works };
   if (ORES.some((o) => o.kind === r.ore)) out.ore = r.ore;
   if (typeof r.at === 'string' && SEAM.test(r.at)) out.at = r.at;
   return out;
 }
 
-/** A book out of a room's record, or null for anything else. One from a clock
- *  that is days ahead counts from now, so that the robots don't wait that long
- *  and what is in their hoppers stays there. */
-export function asDigBook(value: unknown, now: number): DigBook | null {
+/** A book out of a room's record, or null for anything else. It has every
+ *  hopper in it, however many docks have come and gone: one left out would be
+ *  its ore lost. No more robots are at work in it than ever are, and its times
+ *  are whole, so that the parts of a minute add up to one. */
+export function asDigBook(value: unknown): DigBook | null {
   const b = value as Partial<DigBook> | null | undefined;
   if (!b || typeof b !== 'object' || b.v !== 1 || typeof b.here !== 'boolean') return null;
   if (typeof b.at !== 'number' || !(b.at >= 0)) return null;
   if (!b.n || typeof b.n !== 'object' || !b.robots || typeof b.robots !== 'object') return null;
-  const at = b.at > now + MAX_AHEAD_MS ? now : b.at;
-  const n = ringDay(at) === ringDay(b.at) ? Object.entries(b.n).slice(0, MAX_READ).filter(([seam, units]) => SEAM.test(seam) && isUnits(units)) : [];
-  const robots = Object.entries(b.robots).slice(0, MAX_READ).flatMap(([dock, r]): Array<[string, Digger]> => {
+  const n = Object.entries(b.n).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits(units));
+  let working = 0;
+  const robots = Object.entries(b.robots).flatMap(([dock, r]): Array<[string, Digger]> => {
     const robot = asDigger(r);
-    return robot ? [[dock, robot]] : [];
+    return robot ? [[dock, { ...robot, works: robot.works && ++working <= MAX_DIGGERS }]] : [];
   });
-  return { v: 1, at, here: b.here, n: Object.fromEntries(n), robots: Object.fromEntries(robots) };
+  return { v: 1, at: Math.floor(b.at), here: b.here, n: Object.fromEntries(n), robots: Object.fromEntries(robots) };
+}
+
+/**
+ * What several games wrote, as one book, as of the latest of theirs: null for
+ * none. A game that writes clears away the books it has read (robotDigDoc.ts),
+ * so there are several only where games wrote without having heard of each
+ * other, a moment apart or days.
+ *
+ * Each robot goes on with the fuller hopper of those it has in them by then: one
+ * that only one of the games knew of is not forgotten, and nor is the ore that
+ * came into a hopper which another game took to be full, or gone.
+ */
+export function mergeBooks([last, ...others]: readonly DigBook[], world: DigWorld): DigBook | null {
+  if (!last) return null;
+  /** What is in its hopper, all that ever was, and the unit under way. */
+  const has = ({ hopper, got, part }: Digger): number[] => [oreTotal(inHopper({ got }, world.taken(hopper))), oreTotal(got), part];
+  const n = new Map(Object.entries(last.n));
+  const robots = new Map(Object.entries(last.robots));
+  for (const other of others) {
+    const then = digOn(other, last.at, world).book;
+    if (ringDay(then.at) === ringDay(last.at)) {
+      for (const [seam, units] of Object.entries(then.n)) n.set(seam, Math.max(units, n.get(seam) ?? 0));
+    }
+    for (const [dock, robot] of Object.entries(then.robots)) {
+      const known = robots.get(dock);
+      if (known) {
+        const [a, b] = [has(robot), has(known)];
+        const i = a.findIndex((units, k) => units !== b[k]);
+        if (i < 0 || a[i] < b[i]) continue;
+      }
+      const { hopper, got, part } = robot;
+      robots.set(dock, { ...(known ?? robot), hopper, got, part });
+    }
+  }
+  return { ...last, n: Object.fromEntries(n), robots: Object.fromEntries(robots) };
 }

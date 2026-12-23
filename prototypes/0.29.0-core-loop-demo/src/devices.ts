@@ -5302,12 +5302,12 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   };
   const takeOre = async (kind: OreKind): Promise<void> => {
     const here = roomStateHere();
-    const units = here && deps.canEdit() ? await emptyHopper(deps.itemId, kind, ringStayHere()) : 0;
+    const units = here ? await emptyHopper(deps.itemId, kind, deps.canEdit, ringStayHere) : 0;
     flash = !here ? 'This room is still coming in: try again in a moment'
       : units === null ? 'Your pack cannot be saved in this browser, so the ore stays in the hopper' : null;
     render();
   };
-  const writeScript = (routine: RobotRoutine, script: RobotStep[]): void => write({ routine, script });
+  const writeScript = (routine: RobotRoutine, script: RobotStep[]): void => write({ ...readRobotConfig(deps.itemId), routine, script });
   const curScript = (): RobotStep[] => readRobotConfig(deps.itemId)?.script ?? [];
 
   const render = (): void => {

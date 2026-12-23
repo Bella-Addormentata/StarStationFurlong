@@ -61,6 +61,16 @@ it('leaves the robot as it is once the right to program it is gone', () => {
   ui.unmount();
 });
 
+it('leaves all else a robot is set to as it is while its script is edited', () => {
+  writeRobotConfig('d1', { routine: 'custom', ore: 'iron', parked: true });
+  const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => true });
+  ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
+  press.add();
+  const { script, ...rest } = readRobotConfig('d1')!;
+  expect([script?.length, rest]).toEqual([1, { routine: 'custom', ore: 'iron', parked: true }]);
+  ui.unmount();
+});
+
 it('starts and stops a mining robot at once, and gives its ore to the owner alone', async () => {
   const NOON = 20_810 * 86_400_000 + 43_200_000;
   vi.useFakeTimers({ toFake: ['Date'], now: NOON });

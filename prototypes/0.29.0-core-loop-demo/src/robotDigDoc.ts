@@ -11,10 +11,14 @@
  * Nothing is written while the robots simply dig. A game aboard writes the
  * book when a robot joins them or stops, when the ship reaches the rocks or
  * leaves them, when a new day's rocks are up, and when a hopper is emptied.
- * With nobody aboard, whoever comes next works out what was dug meanwhile. Each
- * game (every time a page joins the room) has a key of its own, and clears away
- * the books it has read, so when two write at once the one that is further on
- * counts, in every game.
+ * With nobody aboard, whoever comes next works out what was dug meanwhile.
+ *
+ * Each game (every time a page joins the room) has a key of its own, and clears
+ * away the books it has read. Where games wrote without having heard of each
+ * other there are several, and every game reads the same out of them all
+ * (robotDig.ts mergeBooks). What was taken out of a hopper stays, also when its
+ * dock is long gone: a game that has not heard of that yet may still bring the
+ * hopper back.
  *
  * Which robots dig is in the `robot` map (robotDoc.ts), as their routine.
  * Rebinds per join from main.ts, like oreDoc.
@@ -26,18 +30,23 @@ import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
 import { RING_DAY_MS, nextRocksAt, ringDay, seamsOfDay } from './ringRocks';
-import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, robotOf } from './robotDig';
+import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks, robotOf } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotDockPlaced, robotsWorkingOn } from './robotDoc';
 
-/** Most entries one read walks, junk included: many more than a ship has
- *  robots and players. */
-const MAX_SCAN = 1024;
+/** Most books read as one, the latest; any others wait until those are. */
+const MAX_BOOKS = 16;
+/** How far ahead of this game's clock a book may be. A ship on its way to the
+ *  rocks is a minute or two from them; the rest is for a clock that is wrong,
+ *  even about the day. */
+const MAX_AHEAD_MS = 2 * RING_DAY_MS;
 
 let boundDoc: Y.Doc | null = null;
 let digMap: Y.Map<unknown> | null = null;
 /** The robots as last worked out, and from when to when that stands. */
 let seen: { run: DigRun | null; world: DigWorld; from: number } | null = null;
+/** The books that are too far ahead, and when this game first saw each. */
+const ahead = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 function changed(): void {
@@ -58,6 +67,7 @@ function docAlive(): boolean {
 export function bindRobotDigDoc(doc: Y.Doc): void {
   boundDoc = doc;
   digMap = doc.getMap('oreRobots');
+  ahead.clear();
   digMap.observe(changed);
   // What a player cuts, the robots don't find there any more.
   doc.getMap('oreDig').observe(changed);
@@ -79,47 +89,52 @@ export function subscribeRobotDig(listener: () => void): () => void {
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
-/** What the map says: the book, and what came out of the hoppers. */
+/** What the map says. */
 interface Records {
+  /** All the books as one, if there are any. */
   book: DigBook | null;
-  took: Array<{ key: string; hopper: string; ore: OreCount }>;
+  /** The keys of those that are in it. */
+  read: string[];
+  world: DigWorld;
 }
 
 function readRecords(map: Y.Map<unknown>, now: number): Records {
-  const out: Records = { book: null, took: [] };
-  let bookKey = '';
-  let scanned = 0;
+  const books: Array<{ key: string; book: DigBook }> = [];
+  const taken = new Map<string, OreCount>();
   for (const [key, value] of map.entries()) {
-    if (++scanned > MAX_SCAN) break;
-    if (key.startsWith('book:')) {
-      const book = asDigBook(value, now);
-      if (!book || (out.book && (book.at - out.book.at || (key > bookKey ? 1 : -1)) < 0)) continue;
-      out.book = book;
-      bookKey = key;
-      continue;
-    }
+    const book = key.startsWith('book:') ? asDigBook(value) : null;
+    if (book) books.push({ key, book: inTime(key, book, now) });
     const hopper = /^took:(\w{1,16}):\w{1,16}$/.exec(key)?.[1];
     const ore = hopper && asOreCount(value);
-    if (ore) out.took.push({ key, hopper, ore });
+    if (!ore) continue;
+    const others = taken.get(hopper) ?? noOre();
+    taken.set(hopper, eachOre((k) => others[k] + ore[k]));
   }
-  return out;
-}
-
-function worldOf({ took }: Records): DigWorld {
-  return {
-    taken: (hopper) => {
-      const outOfIt = took.filter((t) => t.hopper === hopper);
-      return eachOre((k) => outOfIt.reduce((sum, t) => sum + t.ore[k], 0));
-    },
+  const world: DigWorld = {
+    taken: (hopper) => taken.get(hopper) ?? noOre(),
     byHand: (day) => readDug(day, [{ seams: seamsOfDay(day) }]),
   };
+  // The latest first, and those of one moment in the same order everywhere.
+  const latest = books.sort((a, b) => b.book.at - a.book.at || (a.key < b.key ? -1 : 1)).slice(0, MAX_BOOKS);
+  return { book: mergeBooks(latest.map(({ book }) => book), world), read: latest.map(({ key }) => key), world };
+}
+
+/** A book from a clock that is days ahead counts from when this game first saw
+ *  it, or its robots would not dig till then. That is not written down for its
+ *  own sake, or two games whose clocks are days apart would take turns at it
+ *  for good; the next word on the robots puts it right. */
+function inTime(key: string, book: DigBook, now: number): DigBook {
+  if (book.at <= now + MAX_AHEAD_MS) return book;
+  const which = `${key} ${book.at}`;
+  const at = Math.min(ahead.get(which) ?? now, now);
+  ahead.set(which, at);
+  return { ...book, at, n: {} };
 }
 
 function look(now: number): NonNullable<typeof seen> {
   if (seen && now >= seen.from && now < (seen.run?.next ?? Infinity)) return seen;
-  const records = readRecords(ensureMap(), now);
-  const world = worldOf(records);
-  return (seen = { run: records.book && digOn(records.book, now, world), world, from: now });
+  const { book, world } = readRecords(ensureMap(), now);
+  return (seen = { run: book && digOn(book, now, world), world, from: now });
 }
 
 /** The robots as of now, or null on a ship where none ever dug. */
@@ -172,9 +187,10 @@ export function hopperFullAt(dock: string, now = Date.now()): number | undefined
 
 // ── Writing ──────────────────────────────────────────────────────────────────
 
-/** The robots here that are set to digging, by dock. */
+/** The robots here that are set to digging, by dock. (One called `__proto__`
+ *  can't be kept in a book.) */
 function crewOf(doc: Y.Doc): DigCrew {
-  const docks = [...robotsWorkingOn(doc, 'dig')].sort().slice(0, MAX_DIGGERS);
+  const docks = [...robotsWorkingOn(doc, 'dig')].filter((dock) => dock !== '__proto__').sort().slice(0, MAX_DIGGERS);
   return new Map(docks.map((dock) => [dock, readRobotConfig(dock)?.ore]));
 }
 
@@ -208,31 +224,28 @@ export function tookFrom(hopper: string, pack: string): OreCount {
 export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
   const doc = map.doc!;
-  const records = readRecords(map, now);
+  const { book: was, read, world } = readRecords(map, now);
   const crew = crewOf(doc);
-  const more = owed(map, records.book);
-  if (more.length === 0 && !bookIsOld(records.book, crew, stay, now)) return;
+  const more = owed(map, was);
+  if (more.length === 0 && !bookIsOld(was, crew, stay, now)) return;
   // The robots dug till now with the hoppers as they were, so the book comes
   // first, whatever was taken out since.
-  const book = bookAt(records.book, now, {
-    crew, stay, world: worldOf(records),
+  const book = bookAt(was, now, {
+    crew, stay, world,
     standing: (dock) => robotDockPlaced(doc, dock),
     hopperName: () => `h${Math.random().toString(36).slice(2, 10)}`,
   });
   doc.transact(() => {
-    putBook(map, book, records);
+    putBook(map, book, read);
     for (const [key, all] of more) map.set(key, all);
   });
 }
 
-/** Write the book in place of all those that were read, and clear away what was
- *  taken out of hoppers that are no longer in it. */
-function putBook(map: Y.Map<unknown>, book: DigBook, { took }: Records): void {
-  const hoppers = new Set(Object.values(book.robots).map((r) => r.hopper));
+/** Write the book in place of all those that it was read from. */
+function putBook(map: Y.Map<unknown>, book: DigBook, read: readonly string[]): void {
   const mine = `book:${map.doc!.clientID}`;
   map.doc!.transact(() => {
-    for (const key of [...map.keys()]) if (key.startsWith('book:') && key !== mine) map.delete(key);
-    for (const { key, hopper } of took) if (!hoppers.has(hopper)) map.delete(key);
+    for (const key of read) if (key !== mine) map.delete(key);
     map.set(mine, book);
   });
 }
@@ -242,8 +255,8 @@ function putBook(map: Y.Map<unknown>, book: DigBook, { took }: Records): void {
 export function skipDigHour(now = Date.now()): boolean {
   if (robotsDigging(now).size === 0) return false;
   const map = ensureMap();
-  const records = readRecords(map, now);
+  const { book, read, world } = readRecords(map, now);
   const then = Math.min(now + 3_600_000, nextRocksAt(now) - 1);
-  putBook(map, { ...digOn(records.book!, then, worldOf(records)).book, at: now }, records);
+  putBook(map, { ...digOn(book!, then, world).book, at: now }, read);
   return true;
 }

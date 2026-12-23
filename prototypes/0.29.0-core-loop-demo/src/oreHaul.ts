@@ -34,13 +34,15 @@ export function bringIn(cut: Cut, seam: Pick<OreSeam, 'id' | 'ore'>, day: number
 }
 
 /** Take one ore out of a robot's hopper, as much of it as is in there and fits:
- *  how many units that was, or null when the pack cannot be saved. `stay` is
- *  where the ship is (devices.ts ringStayHere). */
-export function emptyHopper(dock: string, kind: OreKind, stay: ShipStay): Promise<number | null> {
+ *  how many units that was, or null when the pack cannot be saved. Asked when it
+ *  is this tab's turn at the pack: `may` the player empty it (still), and where
+ *  is the ship (devices.ts ringStayHere)? */
+export function emptyHopper(dock: string, kind: OreKind, may: () => boolean, where: () => ShipStay): Promise<number | null> {
   const visit = digVisit();
   return withPack((): number | null => {
-    if (digVisit() !== visit || !roomStateHere()) return 0;
+    if (digVisit() !== visit || !roomStateHere() || !may()) return 0;
     const now = Date.now();
+    const stay = where();
     tendRobotDig(stay, now);
     const digger = diggerAt(dock, now);
     const units = Math.min(digger?.ore[kind] ?? 0, packRoom());
