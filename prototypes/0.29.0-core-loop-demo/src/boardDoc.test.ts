@@ -58,6 +58,7 @@ import {
   MAX_BOARDS_PER_ROOM,
 } from './boardDoc';
 import type { BoardDeps, BoardNote, BoardPhoto, NoteSigner } from './boardDoc';
+import { noteBox } from './boardFace';
 
 ed.etc.sha512Sync = (...m: Uint8Array[]) => sha512(ed.etc.concatBytes(...m));
 
@@ -291,13 +292,62 @@ describe('placing and cleaning', () => {
     }
   });
 
-  it('pins a photo in a free slot when no block is free', () => {
+  it('keeps a new note off an old photo, drawn bigger than the slot it was pinned in', () => {
+    // A photo pinned before photos took a block sits on a slot's centre, and
+    // boardFace draws it big and keeps it on the board.
+    const old = { x: 1 / 12, y: 1 / 8, photo: true };
+    const paper = freeSpot([old], () => 0.5);
+    expect(paper.x).toBeCloseTo(5 / 12);
+    expect(paper.y).toBeCloseTo(1 / 8);
+    for (const look of ['cork', 'felt'] as const) {
+      const a = noteBox(old.x, old.y, true, look);
+      const b = noteBox(paper.x, paper.y, false, look);
+      expect(Math.abs(a.cx - b.cx)).toBeGreaterThanOrEqual(a.hw + b.hw);
+    }
+  });
+
+  it('never lets two photos overlap, however they are jittered, on cork or felt', () => {
+    // Every photo jittered as far as it goes, towards its neighbours or away.
+    const runs: Array<(i: number) => number> = [() => 0, () => 0.999, (i) => (i < 6 ? 0.999 : 0), (i) => (i % 4 < 2 ? 0.999 : 0), (i) => (i % 2 ? 0 : 0.999)];
+    for (const look of ['cork', 'felt'] as const) {
+      for (const run of runs) {
+        let calls = 0;
+        const rand = () => run(calls++);
+        const six: { x: number; y: number; photo: boolean }[] = [];
+        for (let i = 0; i < 6; i++) six.push({ ...freeSpot(six, rand, true, look), photo: true });
+        const boxes = six.map((p) => noteBox(p.x, p.y, true, look));
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const apart = Math.abs(a.cx - b.cx) >= a.hw + b.hw || Math.abs(a.cy - b.cy) >= a.hh + b.hh;
+            expect(apart, `${look} photos ${i} and ${j}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('pins a photo where it covers the least when no place is free', () => {
     const mid = () => 0.5;
-    // A paper note in every other column of every row leaves no 2 × 2 block.
+    // A paper note in every other column of every row leaves no place free.
     const papers = [0, 2, 4].flatMap((c) => [0, 1, 2, 3].map((r) => ({ x: (c + 0.5) / 6, y: (r + 0.5) / 4 })));
     const spot = freeSpot(papers, mid, true);
     expect(spot.x).toBeCloseTo(3 / 12);
-    expect(spot.y).toBeCloseTo(1 / 8);
+    expect(spot.y).toBeCloseTo(3 / 8);
+    // Less than at any block or slot: a slot between two columns, off the
+    // top row, where the board's edge would push it further over them.
+    const covered = (x: number, y: number) => {
+      const b = noteBox(x, y, true, 'cork');
+      return papers.reduce((sum, p) => {
+        const s = noteBox(p.x, p.y, false, 'cork');
+        const w = Math.max(0, Math.min(b.cx + b.hw, s.cx + s.hw) - Math.max(b.cx - b.hw, s.cx - s.hw));
+        const h = Math.max(0, Math.min(b.cy + b.hh, s.cy + s.hh) - Math.max(b.cy - b.hh, s.cy - s.hh));
+        return sum + w * h;
+      }, 0);
+    };
+    const here = covered(spot.x, spot.y);
+    for (let c = 0; c < 12; c++) for (let r = 0; r < 8; r++) expect(here).toBeLessThanOrEqual(covered((c + 0.5) / 12, (r + 0.5) / 8) + 1e-9);
   });
 
   it('cleans posted text', () => {

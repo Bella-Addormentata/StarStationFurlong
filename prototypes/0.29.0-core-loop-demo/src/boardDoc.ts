@@ -85,6 +85,7 @@ import * as Y from 'yjs';
 import { sha512 } from '@noble/hashes/sha512';
 import { bytesToHex } from '@noble/hashes/utils';
 import { getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
+import { noteBox, type BoardLook } from './boardFace';
 
 // ── Shapes and limits ────────────────────────────────────────────────────────
 
@@ -684,42 +685,48 @@ export function planDownTrim(entries: Iterable<[string, unknown]>, itemId: strin
 }
 
 /** A free spot for a new note on the face, which is 24 slots (6 × 4). A
- *  paper note takes one slot; a photo takes the 2 × 2 block round its centre,
+ *  paper note takes a slot; a photo takes the 2 × 2 block round its centre,
  *  as big as boardFace draws its Polaroid. The first slot (for a photo, the
- *  first block) that no shown note covers; a photo with no block free takes a
- *  free slot like a paper note, and with none free either, a slot by count.
- *  A little jitter so the board looks pinned by hand. Pure: `rand` is in
- *  [0, 1). */
+ *  first block, then the first slot) where the note, drawn there, lies over
+ *  none of those shown, each where and as big as boardFace draws it (so also
+ *  an old photo, drawn bigger than the slot it was pinned in). On a board
+ *  with no such place, the one where it covers the least of them. A little
+ *  jitter so the board looks pinned by hand; a Polaroid less, so that two
+ *  side by side never overlap, also on the notice case's felt, which is
+ *  lower than the cork. Pure: `rand` is in [0, 1). */
 export function freeSpot(
   shown: readonly { x: number; y: number; photo?: boolean }[],
   rand: () => number,
   photo = false,
+  look: BoardLook = 'cork',
 ): { x: number; y: number } {
   const COLS = 6;
   const ROWS = 4;
-  const slots: Array<{ x: number; y: number }> = [];
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) slots.push({ x: (c + 0.5) / COLS, y: (r + 0.5) / ROWS });
-  // A paper note covers its own slot, a photo the four round its centre (a
-  // photo pinned before photos took a block covers the slots it lies over).
-  const taken = (s: { x: number; y: number }) =>
-    shown.some((n) => {
-      const reach = n.photo ? 1 : 0.5;
-      return Math.abs(n.x - s.x) < reach / COLS && Math.abs(n.y - s.y) < reach / ROWS;
-    });
-  const jitter = (span: number) => (rand() - 0.5) * span;
-  const at = (spot: { x: number; y: number }) => ({
-    x: Math.min(1, Math.max(0, spot.x + jitter(0.3 / COLS))),
-    y: Math.min(1, Math.max(0, spot.y + jitter(0.3 / ROWS))),
-  });
-  if (photo) {
-    for (let r = 1; r < ROWS; r++) {
-      for (let c = 1; c < COLS; c++) {
-        const corners = [-0.5, 0.5].flatMap((dy) => [-0.5, 0.5].map((dx) => ({ x: (c + dx) / COLS, y: (r + dy) / ROWS })));
-        if (!corners.some(taken)) return at({ x: c / COLS, y: r / ROWS });
-      }
-    }
+  const boxes = shown.map((n) => noteBox(n.x, n.y, !!n.photo, look));
+  const span = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+  const covers = (spot: { x: number; y: number }) => {
+    const b = noteBox(spot.x, spot.y, photo, look);
+    let area = 0;
+    for (const s of boxes) area += span(b.cx - b.hw, b.cx + b.hw, s.cx - s.hw, s.cx + s.hw) * span(b.cy - b.hh, b.cy + b.hh, s.cy - s.hh, s.cy + s.hh);
+    return area;
+  };
+  const spots: Array<{ x: number; y: number }> = [];
+  if (photo) for (let r = 1; r < ROWS; r++) for (let c = 1; c < COLS; c++) spots.push({ x: c / COLS, y: r / ROWS });
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) spots.push({ x: (c + 0.5) / COLS, y: (r + 0.5) / ROWS });
+  let best = spots[0];
+  let least = Infinity;
+  for (const spot of spots) {
+    const area = covers(spot);
+    // (Less by more than rounding: of two that cover as much, the first.)
+    if (area < least - 1e-6) [best, least] = [spot, area];
+    if (area < 1e-6) break;
   }
-  return at(slots.find((s) => !taken(s)) ?? slots[shown.length % slots.length]);
+  // In slots: a paper note up to 0.15 off its spot, a photo 0.05.
+  const jitter = photo ? 0.1 : 0.3;
+  return {
+    x: Math.min(1, Math.max(0, best.x + (rand() - 0.5) * (jitter / COLS))),
+    y: Math.min(1, Math.max(0, best.y + (rand() - 0.5) * (jitter / ROWS))),
+  };
 }
 
 // ── The bound store ──────────────────────────────────────────────────────────
@@ -939,7 +946,7 @@ export function postNote(
   if (text.length > MAX_NOTE_TEXT) return { ok: false, why: `A note holds up to ${MAX_NOTE_TEXT} characters.` };
   if (!(BOARD_COLOURS as readonly string[]).includes(input.colour)) return { ok: false, why: 'Pick a colour.' };
   const before = readBoard(itemId, kind);
-  const spot = freeSpot(before.shown.map((n) => ({ x: n.x, y: n.y, photo: !!n.attach })), rand, !!photo);
+  const spot = freeSpot(before.shown.map((n) => ({ x: n.x, y: n.y, photo: !!n.attach })), rand, !!photo, kind === 'owner' ? 'felt' : 'cork');
   // Never at or before the owner's last CLEAR, which a clock a little
   // behind theirs would otherwise put the new note under (nor before one a
   // search hasn't judged yet: it may be the CLEAR). A CLEAR stamped further

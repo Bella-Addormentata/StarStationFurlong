@@ -195,13 +195,31 @@ function drawCover(c: CanvasRenderingContext2D, img: CanvasImageSource & { width
   c.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, y, w, h);
 }
 
-function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLook, pictureOf?: PictureOf): void {
+/** The most a note is turned (noteTilt). */
+const MAX_TILT = 0.08;
+
+/** Where a note at (x, y) is drawn on a board of this look: its centre, kept
+ *  so the whole note is on the board, and how far it reaches round that
+ *  centre turned as far as a note turns. boardDoc.freeSpot keeps a new note
+ *  out of the boxes of those shown. */
+export function noteBox(x: number, y: number, photo: boolean, look: BoardLook): { cx: number; cy: number; hw: number; hh: number } {
   const area = noteArea(look);
+  const w = photo ? POLAROID_W : NOTE;
+  const h = photo ? POLAROID_H : NOTE;
+  const cos = Math.cos(MAX_TILT);
+  const sin = Math.sin(MAX_TILT);
+  return {
+    cx: Math.min(BOARD_FACE_W - w / 2 - 4, Math.max(w / 2 + 4, x * BOARD_FACE_W)),
+    cy: Math.min(area.top + area.h - h / 2 - 4, Math.max(area.top + h / 2 + 6, area.top + y * area.h)),
+    hw: (w / 2) * cos + (h / 2) * sin,
+    hh: (h / 2) * cos + (w / 2) * sin,
+  };
+}
+
+function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLook, pictureOf?: PictureOf): void {
   const w = n.photo ? POLAROID_W : NOTE;
   const h = n.photo ? POLAROID_H : NOTE;
-  // Keep the whole note on the board.
-  const cx = Math.min(BOARD_FACE_W - w / 2 - 4, Math.max(w / 2 + 4, n.x * BOARD_FACE_W));
-  const cy = Math.min(area.top + area.h - h / 2 - 4, Math.max(area.top + h / 2 + 6, area.top + n.y * area.h));
+  const { cx, cy } = noteBox(n.x, n.y, !!n.photo, look);
   c.save();
   c.translate(cx, cy);
   c.rotate(noteTilt(n.id));
