@@ -67,8 +67,14 @@
 //! visitor's node stops, and the next newcomer gets in through the one who
 //! was the newcomer before.
 //!
+//! A fifth test holds that a newcomer does not stop at an outdated copy. A
+//! pass can name a computer whose player was last in the room over a month
+//! ago: the newcomer is let in, but their page does not take that copy for the
+//! room. There, such a computer alone is online at first, and when one comes
+//! that was in the room lately, the newcomer is linked with it too.
+//!
 //! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
-//! no Mainline DHT (the fourth test's nodes join one made of eight nodes in
+//! no Mainline DHT (the last two tests' nodes join one made of eight nodes in
 //! the test itself), no mDNS, no public-address echo and no relay, and the
 //! dial's one address is loopback. iroh's port mapper stays on, since no
 //! `SSF_*` variable turns it off: when the endpoint binds, it asks the local
@@ -78,12 +84,12 @@
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
 //! file at a time, and this file's tests run one after the other
-//! (`ONE_AT_A_TIME`). Three take about half a minute each, the first most of
-//! it in the wait of (3), the second in the waits between a dial's eight
-//! attempts and the fourth in the second looks a node takes at what it wrote
-//! into the list, so they run once per CI run, in the
-//! default feature set, which the cfg below names: what they guard is the
-//! same code in every feature set.
+//! (`ONE_AT_A_TIME`). All but the third take about half a minute each, the
+//! first most of it in the wait of (3), the second in the waits between a
+//! dial's eight attempts, the fourth in the second looks a node takes at what
+//! it wrote into the list and the fifth in the wait for the next look at it,
+//! so they run once per CI run, in the default feature set, which the cfg
+//! below names: what they guard is the same code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
 
 use std::collections::HashMap;
@@ -115,6 +121,9 @@ const PAGE: &str = "http://localhost:5173";
 const SECURED: &str = "Iroh connection secured to peer node";
 const INBOUND: &str = "Inbound P2P Swarm handshake from peer";
 const PRUNE: &str = "PRUNE peer";
+
+/// The node's line once other computers can dial it.
+const LISTENING: &str = "Unified Iroh Swarm listener online";
 
 /// The room both pages are in. No key and no pass: the nodes know nothing
 /// of it but its name, as on a first visit before the door documents synced.
@@ -930,10 +939,11 @@ fn state_of_a_room_called(name: &str) -> Vec<u8> {
 }
 
 /// The record by which the computer whose node is `node_id` is a holder of the
-/// room (src/roomHolders.ts): its page files it once the room's state is in.
-fn holder_record(node_id: &str) -> Vec<u8> {
+/// room (src/roomHolders.ts), filed `ago`: its page files it once the room's
+/// state is in.
+fn holder_record(node_id: &str, ago: Duration) -> Vec<u8> {
     use yrs::{Any, Map, Transact};
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).expect("a clock past 1970").as_millis() as f64;
+    let at = (SystemTime::now() - ago).duration_since(UNIX_EPOCH).expect("a clock past 1970").as_millis() as f64;
     let record = HashMap::from([("node".to_string(), Any::from(node_id)), ("at".to_string(), Any::from(at))]);
     let doc = yrs::Doc::new();
     let filed = doc.get_or_insert_map("coHostNodes");
@@ -952,35 +962,50 @@ fn room_name_in(heard: &Heard) -> Option<String> {
     Some(name.to_string(&txn))
 }
 
+/// The name of the room in the tests of its list, and what a node says once
+/// it has written that list.
+const NAME: &str = "A ROOM WITH NO HOST";
+const ON_THE_LIST: &str = "this computer is on the list, with the room open";
+const OFF_THE_LIST: &str = "this computer is off the list";
+
+/// A page that has the room's state, and the room's key, brings them to its
+/// node and files the node's computer as a holder, `ago`.
+async fn bring_the_room(who: &'static str, node: &Fingerprint, room_key: &[u8; 32], ago: Duration) -> Page {
+    let mut page = Page::open(who, node).await;
+    page.ask(None).await;
+    page.hand_cap(room_key, true).await;
+    page.write(state_of_a_room_called(NAME)).await;
+    page.write(holder_record(&node.node_id, ago)).await;
+    page
+}
+
+/// A page that has the room's key comes to the room, and has its state once
+/// its node is linked with `through`. Its pass names the computer `toward`, or
+/// nobody.
+async fn come_in(who: &'static str, node: &Fingerprint, room_key: &[u8; 32], toward: Option<(&str, String)>, through: &str) -> Result<Page, String> {
+    let mut page = Page::open(who, node).await;
+    page.ask(toward).await;
+    page.hand_cap(room_key, true).await;
+    let connected = |h: &Heard| !h.own && h.dial_status().is_some_and(|(status, target)| status == "connected" && target == through);
+    if page.hear(WAY_IN_BOUND, connected).await.is_none() {
+        return Err(format!("{who} heard no `connected` for {} within {WAY_IN_BOUND:?}. It heard:\n{}", short(through), page.passed()));
+    }
+    // Told, it asks again, as the game's page does.
+    page.ask(None).await;
+    if page.hear(LINK_BOUND, |h| room_name_in(h).as_deref() == Some(NAME)).await.is_none() {
+        return Err(format!("the room's state did not reach {who} within {LINK_BOUND:?} of the link. It heard:\n{}", page.passed()));
+    }
+    Ok(page)
+}
+
 /// 🤝 No computer hosts a room (src/room_list.rs): a newcomer who has the
 /// room's key and names nobody gets in through any computer that is online
 /// and was in the room before, and is the way in for the next one.
 #[test]
 fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
-    const NAME: &str = "A ROOM WITH NO HOST";
-    const ON_THE_LIST: &str = "this computer is on the list, with the room open";
-    const OFF_THE_LIST: &str = "this computer is off the list";
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let room_key = [0x5a; 32];
     let (first_dir, second_dir, third_dir) = (Scratch::new("first"), Scratch::new("second"), Scratch::new("third"));
-
-    /// A page that has the room's key and names nobody comes to the room, and
-    /// has its state once its node is linked with `through`.
-    async fn come_in(who: &'static str, node: &Fingerprint, room_key: &[u8; 32], through: &str) -> Result<Page, String> {
-        let mut page = Page::open(who, node).await;
-        page.ask(None).await;
-        page.hand_cap(room_key, true).await;
-        let connected = |h: &Heard| !h.own && h.dial_status().is_some_and(|(status, target)| status == "connected" && target == through);
-        if page.hear(WAY_IN_BOUND, connected).await.is_none() {
-            return Err(format!("{who} heard no `connected` for {} within {WAY_IN_BOUND:?}. It heard:\n{}", short(through), page.passed()));
-        }
-        // Told, it asks again, as the game's page does.
-        page.ask(None).await;
-        if page.hear(LINK_BOUND, |h| room_name_in(h).as_deref() == Some(NAME)).await.is_none() {
-            return Err(format!("the room's state did not reach {who} within {LINK_BOUND:?} of the link. It heard:\n{}", page.passed()));
-        }
-        Ok(page)
-    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
     runtime.block_on(async {
@@ -991,11 +1016,7 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
         // computer as a holder. The player leaves; the computer stays on.
         let mut first = Node::start_on(&first_dir, "the first visitor's node", way_in);
         let first_fp = fingerprint(first.http_port(&first_dir), "the first visitor's node");
-        let mut first_page = Page::open("the first visitor's page", &first_fp).await;
-        first_page.ask(None).await;
-        first_page.hand_cap(&room_key, true).await;
-        first_page.write(state_of_a_room_called(NAME)).await;
-        first_page.write(holder_record(&first_fp.node_id)).await;
+        let first_page = bring_the_room("the first visitor's page", &first_fp, &room_key, Duration::ZERO).await;
         first.says(&first_dir, ON_THE_LIST, LIST_BOUND);
         first_page.leave();
 
@@ -1003,10 +1024,10 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
         // itself from then on.
         let mut second = Node::start_on(&second_dir, "the second visitor's node", way_in);
         let second_fp = fingerprint(second.http_port(&second_dir), "the second visitor's node");
-        let mut second_page = come_in("the second visitor's page", &second_fp, &room_key, &first_fp.node_id).await.unwrap_or_else(|what| {
+        let mut second_page = come_in("the second visitor's page", &second_fp, &room_key, None, &first_fp.node_id).await.unwrap_or_else(|what| {
             panic!("{what}\n── the second visitor's node, last lines ──\n{}\n── the first's, last lines ──\n{}", tail(&second_dir.log()), tail(&first_dir.log()))
         });
-        second_page.write(holder_record(&second_fp.node_id)).await;
+        second_page.write(holder_record(&second_fp.node_id, Duration::ZERO)).await;
         second.says(&second_dir, ON_THE_LIST, LIST_BOUND);
 
         // The first visitor's computer goes off. The third comes in through
@@ -1015,7 +1036,7 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
         drop(first);
         let mut third = Node::start_on(&third_dir, "the third visitor's node", way_in);
         let third_fp = fingerprint(third.http_port(&third_dir), "the third visitor's node");
-        let _third_page = come_in("the third visitor's page", &third_fp, &room_key, &second_fp.node_id).await.unwrap_or_else(|what| {
+        let _third_page = come_in("the third visitor's page", &third_fp, &room_key, None, &second_fp.node_id).await.unwrap_or_else(|what| {
             panic!("{what}\n── the third visitor's node, last lines ──\n{}\n── the second's, last lines ──\n{}", tail(&third_dir.log()), tail(&second_dir.log()))
         });
 
@@ -1024,5 +1045,70 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
         second_page.hand_cap(&room_key, false).await;
         second.says(&second_dir, OFF_THE_LIST, LIST_BOUND);
         third.must_run(&third_dir);
+    });
+}
+
+/// 🤝 A newcomer who was let in by an outdated copy goes on looking for one
+/// that their page takes for the room (`Copy::counts` in src/room_list.rs),
+/// and is linked with the computer that has it once that is online.
+#[test]
+fn a_newcomer_with_an_outdated_copy_goes_on_to_one_that_counts() {
+    const OVER_A_MONTH: Duration = Duration::from_secs(31 * 24 * 3600);
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let room_key = [0x5b; 32];
+    let (old_dir, newcomer_dir, late_dir) = (Scratch::new("old"), Scratch::new("newcomer"), Scratch::new("late"));
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+
+        // The computer the pass names keeps the room on its disk
+        // (`rooms/` in src/main.rs), and its player has not been in the room
+        // for over a month. It has no page, so it starts after the two that
+        // do: they need the HTTP API, which has ports for two.
+        let old_id = fingerprint(Node::start_on(&old_dir, "the named computer's node", way_in).http_port(&old_dir), "the named computer's node").node_id;
+        let kept = {
+            use yrs::{Transact, Update};
+            let doc = yrs::Doc::new();
+            for part in [state_of_a_room_called(NAME), holder_record(&old_id, OVER_A_MONTH)] {
+                doc.transact_mut().apply_update(Update::decode_v1(&part).expect("an update")).expect("it goes in");
+            }
+            whole(&doc)
+        };
+        let rooms = old_dir.cwd().join("rooms");
+        std::fs::create_dir_all(&rooms).expect("the folder of its rooms");
+        std::fs::write(rooms.join(format!("{}.bin", hex::encode(ROOM))), kept).expect("the room on its disk");
+        let mut newcomer = Node::start_on(&newcomer_dir, "the newcomer's node", way_in);
+        let newcomer_fp = fingerprint(newcomer.http_port(&newcomer_dir), "the newcomer's node");
+        let mut late = Node::start_on(&late_dir, "the later computer's node", way_in);
+        let late_fp = fingerprint(late.http_port(&late_dir), "the later computer's node");
+        let mut old = Node::start_on(&old_dir, "the named computer's node", way_in);
+        old.says(&old_dir, LISTENING, START_BOUND);
+
+        // It lets the newcomer in, with nobody else in the room.
+        let named = Some((old_id.as_str(), format!("127.0.0.1:{}", old.iroh_port)));
+        let _newcomer_page = come_in("the newcomer's page", &newcomer_fp, &room_key, named, &old_id).await.unwrap_or_else(|what| {
+            panic!("{what}\n── the newcomer's node, last lines ──\n{}\n── the named computer's, last lines ──\n{}", tail(&newcomer_dir.log()), tail(&old_dir.log()))
+        });
+
+        // One that was in the room today comes to it. Either finds the other
+        // on the room's list, and the one that is dialed says by whom.
+        let _late_page = bring_the_room("the later computer's page", &late_fp, &room_key, Duration::ZERO).await;
+        late.says(&late_dir, ON_THE_LIST, LIST_BOUND);
+        let since = Instant::now();
+        let dialed = |by: &Fingerprint, scratch: &Scratch| scratch.text().contains(&format!("{INBOUND}: {}", by.node_id));
+        while !dialed(&newcomer_fp, &late_dir) && !dialed(&late_fp, &newcomer_dir) {
+            assert!(
+                since.elapsed() < WAY_IN_BOUND,
+                "the newcomer was not linked with the computer that was in the room today within {WAY_IN_BOUND:?}: it stopped at the outdated copy.\n── the newcomer's node, last lines ──\n{}\n── the later computer's, last lines ──\n{}",
+                tail(&newcomer_dir.log()),
+                tail(&late_dir.log())
+            );
+            tokio::time::sleep(POLL).await;
+        }
+        for (node, scratch) in [(&mut old, &old_dir), (&mut newcomer, &newcomer_dir), (&mut late, &late_dir)] {
+            node.must_run(scratch);
+        }
     });
 }

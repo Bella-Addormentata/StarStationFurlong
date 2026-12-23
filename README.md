@@ -150,18 +150,21 @@ take turns. An entry is gone twenty minutes after its computer went off.
 
 One switch keeps a computer off both, in every room: SpacePhone → ACCESS → ROOM
 HOLDERS → *List my computer in the rooms it holds*. It is on by default.
-Switching it off takes the computer off every room's list on the DHT at once.
-Its record in a room goes at once in the room you are in, and in any other room
-at your next visit there, together with any record of this same computer filed
-under another identity that played on it (before Contacts → Restore identity,
-for instance). A record of another computer where the same identity plays is
-left to that computer's own switch. A record not refreshed for 30 days stops
-counting by itself (it is cleared later, as above). Off, the computer still
-reads the lists to find its own way in, and still keeps and hands on its copies;
-other players' games just no longer count a copy that came from it alone as the
-whole room. Your own game still does: it keeps a note on this computer of the
-rooms it has loaded (which room, on which node; never sent to anyone), so a room
-your computer holds still opens for you with nobody else online, listed or not.
+Switching it off takes the computer off every room's list on the DHT, within
+seconds, or a minute or two where it holds many rooms. It leaves a mark in its
+place for twenty minutes, so that an older copy of a list cannot bring it back;
+the mark does not name the computer. Its record in a room goes at once in the
+room you are in, and in any other room at your next visit there, together with
+any record of this same computer filed under another identity that played on it
+(before Contacts → Restore identity, for instance). A record of another computer
+where the same identity plays is left to that computer's own switch. A record
+not refreshed for 30 days stops counting by itself (it is cleared later, as
+above). Off, the computer still reads the lists to find its own way in, and
+still keeps and hands on its copies; other players' games just no longer count a
+copy that came from it alone as the whole room. Your own game still does: it
+keeps a note on this computer of the rooms it has loaded (which room, on which
+node; never sent to anyone), so a room your computer holds still opens for you
+with nobody else online, listed or not.
 
 What it does not promise: a holder's copy may be old, and nothing yet proves a
 copy is complete or unaltered. Copies merge, so an old one is brought up to

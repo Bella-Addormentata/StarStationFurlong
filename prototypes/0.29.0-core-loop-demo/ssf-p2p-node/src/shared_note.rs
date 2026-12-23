@@ -62,9 +62,9 @@ pub(crate) trait SharedNote {
     fn seal(&self, entries: &[Self::Entry]) -> Vec<u8>;
     /// The entries of `versions`, taken together, that stand at `now`.
     fn standing(&self, versions: &[Version<Self::Entry>], now: u64) -> Vec<Self::Entry>;
-    /// What this computer writes where `standing` is there, or `None` where
+    /// What this computer writes where `versions` are there, or `None` where
     /// it leaves the note as it is.
-    fn merged(&self, standing: Vec<Self::Entry>, now: u64) -> Option<Vec<Self::Entry>>;
+    fn merged(&self, versions: &[Version<Self::Entry>], now: u64) -> Option<Vec<Self::Entry>>;
     /// Is the note as this computer wants to leave it?
     fn settled(&self, versions: &[Version<Self::Entry>], now: u64) -> bool;
 }
@@ -108,7 +108,7 @@ pub(crate) async fn leave<N: SharedNote>(dht: &Dht, signer: &SigningKey, note: &
             return Err(format!("the note could not be read within {} s", read_within.as_secs()));
         }
         let cas = read.items.iter().map(MutableItem::seq).max();
-        let Some(entries) = note.merged(note.standing(&versions, now), now) else {
+        let Some(entries) = note.merged(&versions, now) else {
             return Ok(note.standing(&versions, now));
         };
         let item = MutableItem::new(signer, &note.seal(&entries), note_seq(cas), None);

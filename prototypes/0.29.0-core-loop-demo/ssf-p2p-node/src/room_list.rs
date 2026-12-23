@@ -32,8 +32,9 @@
 //!   first, then the others that hold it, then those that are waiting for it
 //!   as well. Each is dialed by its node id, with the DHT knock
 //!   (dht_knock.rs), as any member of the room is. It goes on, with others,
-//!   until it is linked and has the room's state. Once it does, it lists
-//!   itself, and the next newcomer may pick it.
+//!   until it is linked and has a copy its page takes for the room
+//!   ([`Copy::counts`]). Then it lists itself, and the next newcomer may pick
+//!   it.
 //! - **A computer with the room open and few links** ([`crate::D_LOW`]) dials
 //!   two listed ones it has no link with whenever it renews its entry, so that
 //!   a room with no centre does not stay in two parts.
@@ -49,11 +50,18 @@
 //! node id (a node publishes its addresses under it, unless `SSF_NO_DHT=1`).
 //! The DHT's nodes see an item they cannot read, and the address that wrote
 //! it. Entries are not signed one by one: whoever has the room's key can write
-//! any node id into the list, or fill it with made-up ones. An entry is only a
-//! route, though: iroh connects by key, so nobody can answer for another
-//! computer, and what a room's state is worth is settled as for any member
-//! (roomHolders.ts). The one switch "List my computer in the rooms it holds"
-//! keeps a computer off every list ([`ListSwitch`]); it still reads them.
+//! any node id into the list, take one off until its computer writes itself in
+//! again, or fill the list with made-up ones. An entry is only a route, though:
+//! iroh connects by key, so nobody can answer for another computer, and what a
+//! room's state is worth is settled as for any member (roomHolders.ts).
+//!
+//! The one switch "List my computer in the rooms it holds" keeps a computer
+//! off every list ([`ListSwitch`]); it still reads them. Switched off, it
+//! leaves a **mark** in its entry's place ([`Listed::off`]). The DHT's nodes
+//! can hold an older version of a list beside the newest, and a list is read
+//! and written from all of them together: with nothing in its place, the entry
+//! would come back out of an older one. The mark stands longer than any entry
+//! before it, and does not name the computer ([`off_name`]).
 //!
 //! Off with the DHT (`SSF_NO_DHT=1`) and with the knock (`SSF_DHT_KNOCK=0`):
 //! a computer that opens toward nobody is no way in for most.
@@ -96,6 +104,7 @@ const LIST_VERSION: u8 = 1;
 const ENTRY_LEN: usize = 32 + 4 + 1;
 const FLAG_HERE: u8 = 1;
 const FLAG_HOLDS: u8 = 2;
+const FLAG_OFF: u8 = 4;
 /// Bound into the seal, so a list opens as nothing else.
 const LIST_AAD: &[u8] = b"StarStationFurlong DHT room list v1";
 const _: () = assert!(shared_note::SEAL_LEN + 2 + LIST_MAX * ENTRY_LEN <= MAX_VALUE);
@@ -136,12 +145,15 @@ const MAX_ROOMS: usize = 32;
 const WRITES_AT_ONCE: usize = 4;
 /// A holder's record in the room's doc counts this long after its last visit
 /// (src/roomHolders.ts `MAX_AGE_MS`): past it a newcomer's game does not take
-/// this computer's copy for the room, so it is no holder to list.
+/// that computer's copy for the room, so it is no holder to list.
 const FILED_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
+/// And this far ahead of the reader's clock at most (`MAX_FUTURE_SKEW_MS`).
+const FILED_AHEAD: Duration = Duration::from_secs(10 * 60);
 
-/// One computer on a room's list.
+/// One computer on a room's list, or the mark of one that was taken off it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Listed {
+    /// Its node id; in a mark, its [`off_name`].
     pub(crate) node: [u8; 32],
     /// The unix second it stands until, by the clock of who wrote it.
     pub(crate) until: u64,
@@ -149,6 +161,9 @@ pub(crate) struct Listed {
     pub(crate) here: bool,
     /// It holds the room's state. One that does not is waiting for it.
     pub(crate) holds: bool,
+    /// This is a mark: the computer was taken off the list, and no entry it
+    /// wrote before counts ([`standing`]).
+    pub(crate) off: bool,
 }
 
 impl Listed {
@@ -177,6 +192,15 @@ fn derived(context: &str, room_key: &[u8; 32], hour: u64) -> [u8; 32] {
 /// to someone without the room's key.
 pub(crate) fn list_signer(room_key: &[u8; 32], hour: u64) -> SigningKey {
     SigningKey::from_bytes(&derived("StarStationFurlong 2026-12-23 DHT room list signer v1", room_key, hour))
+}
+
+/// What a mark has in the node id's place: someone who knows the id can tell
+/// whose mark it is, and to anyone else it says nothing.
+fn off_name(room_key: &[u8; 32], node: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("StarStationFurlong 2026-12-23 DHT room list off v1");
+    hasher.update(room_key);
+    hasher.update(node);
+    *hasher.finalize().as_bytes()
 }
 
 /// The key the same list is sealed with.
@@ -213,7 +237,7 @@ pub(crate) fn seal_list(key: &[u8; 32], entries: &[Listed]) -> Vec<u8> {
     for entry in entries {
         plain.extend_from_slice(&entry.node);
         plain.extend_from_slice(&u32::try_from(entry.until).unwrap_or(u32::MAX).to_be_bytes());
-        plain.push(if entry.here { FLAG_HERE } else { 0 } | if entry.holds { FLAG_HOLDS } else { 0 });
+        plain.push(u8::from(entry.here) * FLAG_HERE | u8::from(entry.holds) * FLAG_HOLDS | u8::from(entry.off) * FLAG_OFF);
     }
     shared_note::seal(key, LIST_AAD, &plain)
 }
@@ -234,49 +258,65 @@ pub(crate) fn open_list(key: &[u8; 32], value: &[u8]) -> Option<Vec<Listed>> {
                 until: u32::from_be_bytes(chunk[32..36].try_into().expect("4 bytes")).into(),
                 here: chunk[36] & FLAG_HERE != 0,
                 holds: chunk[36] & FLAG_HOLDS != 0,
+                off: chunk[36] & FLAG_OFF != 0,
             })
             .collect(),
     )
 }
 
-/// The entries that stand at `now` among all of `entries`, one per computer:
-/// the one that stands longest, which is the one it wrote last.
-fn standing(entries: impl IntoIterator<Item = Listed>, now: u64) -> Vec<Listed> {
-    let mut out: Vec<Listed> = Vec::new();
+/// What stands at `now` among all of `entries`, from every version of the
+/// lists of the room of `room_key` that was read: one for each computer, the
+/// one that stands longest, which is the one it wrote last. Where that is the
+/// mark that it was taken off, its earlier entries are gone with it, in
+/// whatever older version they still are.
+fn standing(room_key: &[u8; 32], entries: impl IntoIterator<Item = Listed>, now: u64) -> Vec<Listed> {
+    let mut out: Vec<([u8; 32], Listed)> = Vec::new();
     for entry in entries.into_iter().filter(|entry| entry.stands(now)) {
-        match out.iter_mut().find(|kept| kept.node == entry.node) {
-            Some(kept) if kept.until < entry.until => *kept = entry,
+        let whose = if entry.off { entry.node } else { off_name(room_key, &entry.node) };
+        match out.iter_mut().find(|(kept, _)| *kept == whose) {
+            Some((_, kept)) if (kept.until, kept.off) < (entry.until, entry.off) => *kept = entry,
             Some(_) => {}
-            None => out.push(entry),
+            None => out.push((whose, entry)),
         }
     }
-    out
+    out.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// The computers among `entries`, without the marks of those taken off.
+fn computers(entries: Vec<Listed>) -> Vec<Listed> {
+    entries.into_iter().filter(|entry| !entry.off).collect()
 }
 
 /// The list with `mine` on it, where `others` are the other computers that
-/// stand on it; `None` where the list is full and it is nobody's turn to go.
+/// stand on it, and the marks of those taken off; `None` where the list is
+/// full and it is nobody's turn to go.
 ///
 /// Who gives way on a full list: a computer that is only waiting for the
 /// room, to one that holds it, at once; otherwise the one whose entry was
 /// written longest ago, once it has had its place for [`TURN`], and a holder
 /// never to one that is waiting. So in a room with more computers online than
 /// the list has places they take turns, and the list is written at most
-/// [`LIST_MAX`] times in [`TURN`] however many there are.
+/// [`LIST_MAX`] times in [`TURN`] however many there are. A mark keeps its
+/// place until its time is up, and gets one at once.
 ///
 /// An entry may not stand longer from now than one written now: one from a
 /// clock that runs ahead ages from here on like the others, instead of
-/// keeping its place past its turn.
+/// keeping its place past its turn. A mark stands as long as it was written
+/// to: shortened, it could end before an entry it covers.
 pub(crate) fn joined(mut others: Vec<Listed>, mine: Listed, now: u64) -> Option<Vec<Listed>> {
-    for entry in &mut others {
+    for entry in others.iter_mut().filter(|entry| !entry.off) {
         entry.until = entry.until.min(now + STANDS.as_secs());
     }
-    // Those that go first at the end: the waiting ones, then the oldest.
-    others.sort_by_key(|entry| (!entry.holds, std::cmp::Reverse(entry.until)));
+    // Those that go first at the end: the waiting ones, then the oldest. The
+    // marks go last.
+    others.sort_by_key(|entry| (!entry.off, !entry.holds, std::cmp::Reverse(entry.until)));
     // Two versions taken together can hold more than one list does.
     others.truncate(LIST_MAX);
     if others.len() == LIST_MAX {
         let last = others.last().expect("a full list");
         let gives_way = match (mine.holds, last.holds) {
+            _ if mine.off => true,
+            _ if last.off => false,
             (true, false) => true,
             (false, true) => false,
             _ => last.had_its_turn(now),
@@ -290,50 +330,71 @@ pub(crate) fn joined(mut others: Vec<Listed>, mine: Listed, now: u64) -> Option<
     Some(others)
 }
 
-/// A room's list as this computer leaves it: with its entry, or without one
-/// when its player switched it off.
-struct RoomNote {
-    key: [u8; 32],
+/// A room's list as this computer leaves it: with its entry, or with a mark
+/// in the entry's place when its player switched it off.
+struct RoomNote<'a> {
+    room_key: [u8; 32],
+    /// What this hour's list is sealed with.
+    seal: [u8; 32],
     me: [u8; 32],
-    mine: Option<Listed>,
+    /// The entry to write; `None` takes this computer off.
+    entry: Option<Listed>,
+    switch: &'a ListSwitch,
 }
 
-impl SharedNote for RoomNote {
+impl RoomNote<'_> {
+    /// The entry to write, by the switch as it is now: a list is read for a
+    /// while before it is written, and it may be written more than once.
+    fn mine(&self) -> Option<Listed> {
+        self.entry.filter(|_| self.switch.on())
+    }
+}
+
+impl SharedNote for RoomNote<'_> {
     type Entry = Listed;
 
     fn open(&self, value: &[u8]) -> Option<Vec<Listed>> {
-        open_list(&self.key, value)
+        open_list(&self.seal, value)
     }
 
     fn seal(&self, entries: &[Listed]) -> Vec<u8> {
-        seal_list(&self.key, entries)
+        seal_list(&self.seal, entries)
     }
 
     fn standing(&self, versions: &[Version<Listed>], now: u64) -> Vec<Listed> {
-        standing(versions.iter().flat_map(|(_, entries)| entries.iter().copied()), now)
+        standing(&self.room_key, versions.iter().flat_map(|(_, entries)| entries.iter().copied()), now)
     }
 
-    fn merged(&self, standing: Vec<Listed>, now: u64) -> Option<Vec<Listed>> {
-        let on_it = standing.iter().any(|entry| entry.node == self.me);
-        let others = standing.into_iter().filter(|entry| entry.node != self.me).collect();
-        match self.mine {
-            Some(mine) => joined(others, mine, now),
-            None => on_it.then_some(others),
-        }
+    /// Switched off, a computer leaves the list as it is where no version
+    /// has an entry of its, or the newest has its mark already.
+    fn merged(&self, versions: &[Version<Listed>], now: u64) -> Option<Vec<Listed>> {
+        let mark = off_name(&self.room_key, &self.me);
+        let listed = || versions.iter().flat_map(|(_, entries)| entries).any(|entry| entry.node == self.me && entry.stands(now));
+        let mine = match self.mine() {
+            Some(mine) => mine,
+            None if self.settled(versions, now) || !listed() => return None,
+            None => Listed { node: mark, until: now + STANDS.as_secs(), here: false, holds: false, off: true },
+        };
+        let (own, others): (Vec<Listed>, Vec<Listed>) =
+            self.standing(versions, now).into_iter().partition(|entry| entry.node == self.me || entry.node == mark);
+        // It counts over what this computer wrote before, also where its
+        // clock was put back since.
+        let until = own.iter().map(|entry| entry.until + 1).fold(mine.until, u64::max);
+        joined(others, Listed { until, ..mine }, now)
     }
 
-    /// One newest version, with this computer's entry in it as written now.
-    /// Another computer whose clock runs behind may have shortened it
-    /// ([`joined`]); an entry shorter by more than that is an old one, read
-    /// back because the write landed nowhere.
+    /// One newest version, with this computer's entry in it as written now, or
+    /// its mark and no entry. Another computer whose clock runs behind may
+    /// have shortened the entry ([`joined`]); one shorter by more than that is
+    /// an old one, read back because the write landed nowhere.
     fn settled(&self, versions: &[Version<Listed>], _now: u64) -> bool {
         shared_note::newest(versions).is_some_and(|newest| {
-            let found = newest.iter().find(|entry| entry.node == self.me);
-            match (self.mine, found) {
+            let found = |node: [u8; 32]| newest.iter().find(|entry| entry.node == node);
+            match (self.mine(), found(self.me)) {
                 (Some(mine), Some(found)) => {
                     (found.here, found.holds) == (mine.here, mine.holds) && found.until + TURN.as_secs() >= mine.until
                 }
-                (None, None) => true,
+                (None, None) => found(off_name(&self.room_key, &self.me)).is_some(),
                 _ => false,
             }
         })
@@ -350,23 +411,28 @@ async fn read_list(dht: &Dht, room_key: &[u8; 32], hours: Vec<u64>) -> Vec<Liste
         read.into_iter().flat_map(|read| read.items).filter_map(move |item| open_list(&key, item.value())).flatten().collect::<Vec<_>>()
     });
     let found = n0_future::join_all(reads).await;
-    standing(found.into_iter().flatten(), crate::chia_resolve::unix_now())
+    computers(standing(room_key, found.into_iter().flatten(), crate::chia_resolve::unix_now()))
 }
 
-/// Write `mine` into the list of the room of `room_key` for the hour of `now`;
-/// or, with none, take this computer off every list of the room it may stand
-/// on then. The computers that stand on that hour's list since.
-async fn write_list(dht: &Dht, room_key: &[u8; 32], me: [u8; 32], mine: Option<Listed>, now: u64) -> Result<Vec<Listed>, String> {
+/// Write `entry` into the list of the room of `room_key` for the hour of
+/// `now`, unless the switch is off by then; or, with none, take this computer
+/// off every list of the room it may stand on. The computers that stand on
+/// that hour's list since.
+async fn write_list(
+    dht: &Dht,
+    switch: &ListSwitch,
+    room_key: &[u8; 32],
+    me: [u8; 32],
+    entry: Option<Listed>,
+    now: u64,
+) -> Result<Vec<Listed>, String> {
     let leave = |hour| async move {
-        let note = RoomNote { key: list_seal(room_key, hour), me, mine };
-        shared_note::leave(dht, &list_signer(room_key, hour), &note, READ_WAIT).await
+        let note = RoomNote { room_key: *room_key, seal: list_seal(room_key, hour), me, entry, switch };
+        shared_note::leave(dht, &list_signer(room_key, hour), &note, READ_WAIT).await.map(computers)
     };
-    if mine.is_none() {
-        for hour in hours_standing(now).into_iter().skip(1) {
-            leave(hour).await?;
-        }
-    }
-    leave(bucket_of(now)).await
+    let hours = if entry.is_some() { vec![bucket_of(now)] } else { hours_standing(now) };
+    let mut left = n0_future::join_all(hours.into_iter().map(leave)).await.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(left.swap_remove(0))
 }
 
 /// Up to `want` of the computers `found` on a list to dial, none that `skip`
@@ -391,40 +457,60 @@ struct Copy {
     /// The room's own state is in it: an owner and a name on record
     /// (src/roomHolders.ts `roomStateIn`).
     state: bool,
-    /// When the record that names this computer as a holder was filed last,
-    /// unix seconds (`coHostNodes`, the same file).
+    /// When the record that names this computer as a holder was filed, unix
+    /// seconds (`coHostNodes`, the same file); `None` without one that counts.
     filed_at: Option<u64>,
+    /// A record that counts names a computer this one is linked with.
+    from_holder: bool,
 }
 
 impl Copy {
     /// Does this computer hold the room, as a newcomer's game counts it?
-    fn holds(&self, now: u64) -> bool {
-        self.state && self.filed_at.is_some_and(|at| now < at + FILED_FOR.as_secs())
+    fn holds(&self) -> bool {
+        self.state && self.filed_at.is_some()
+    }
+
+    /// Does the page here take this copy for the room, once it is linked? It
+    /// does when it has it from a computer whose record counts
+    /// (src/roomHolders.ts `holderNodeOk`), and then files a record of its
+    /// own. A copy that came only from a computer whose player was last in the
+    /// room over a month ago lets the player in, but the page goes on waiting
+    /// for one that counts, and so this computer goes on looking for it.
+    fn counts(&self) -> bool {
+        self.state && (self.filed_at.is_some() || self.from_holder)
     }
 }
 
-/// Read [`Copy`] of `doc` for the computer whose node id is `me`.
-fn copy_of(doc: &yrs::Doc, me: &str) -> Copy {
+/// Read [`Copy`] of `doc` at the unix second `now`, for the computer whose
+/// node id is `me` and which is linked with `links`.
+///
+/// The signature on a record is left to the page: whoever can put a false
+/// record into the doc can as well file a true one of a computer of theirs.
+fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
     use yrs::{Any, Map, Out, ReadTxn, Transact};
     let txn = doc.transact();
     let state = txn.get_map("roomInfo").is_some_and(|info| {
         matches!(info.get(&txn, "owner"), Some(Out::Any(Any::String(owner))) if !owner.is_empty()) && info.get(&txn, "name").is_some()
     });
-    let filed_at = txn.get_map("coHostNodes").and_then(|filed| {
-        filed
-            .iter(&txn)
-            .filter_map(|(_, record)| {
-                let Out::Any(Any::Map(record)) = record else { return None };
-                matches!(record.get("node"), Some(Any::String(node)) if **node == *me).then_some(())?;
-                match record.get("at") {
-                    Some(Any::Number(at)) if *at > 0.0 => Some((*at / 1000.0) as u64),
-                    Some(Any::BigInt(at)) => u64::try_from(*at / 1000).ok(),
-                    _ => None,
-                }
-            })
-            .max()
-    });
-    Copy { state, filed_at }
+    let mut copy = Copy { state, ..Copy::default() };
+    let Some(filed) = txn.get_map("coHostNodes") else { return copy };
+    for (_, record) in filed.iter(&txn) {
+        let Out::Any(Any::Map(record)) = record else { continue };
+        let Some(Any::String(node)) = record.get("node") else { continue };
+        let at = match record.get("at") {
+            Some(Any::Number(at)) if *at > 0.0 => (*at / 1000.0) as u64,
+            Some(Any::BigInt(at)) if *at > 0 => (*at / 1000) as u64,
+            _ => continue,
+        };
+        if at > now + FILED_AHEAD.as_secs() || now >= at + FILED_FOR.as_secs() {
+            continue;
+        }
+        if **node == *me {
+            copy.filed_at = copy.filed_at.max(Some(at));
+        }
+        copy.from_holder |= links.iter().any(|link| **node == **link);
+    }
+    copy
 }
 
 // ── The switch ───────────────────────────────────────────────────────────────
@@ -510,8 +596,8 @@ struct Turn {
     /// Whether it had a place on the list then: a full one has none until it
     /// is this computer's turn.
     on_it: bool,
-    /// An entry of this computer may stand on the list: one written since the
-    /// node's start, or before it.
+    /// An entry of this computer may stand on a list of the room: one written
+    /// since the node's start, or before it, and not taken off since.
     may_stand: bool,
     /// A write is under way.
     writing: bool,
@@ -524,7 +610,10 @@ struct Turn {
     looking: bool,
     /// The computers dialed from the list, and when.
     tried: HashMap<PublicKey, Instant>,
+    /// The room's copy here, and whether it was linked with any other
+    /// computer, at the last look.
     copy: Copy,
+    linked: bool,
 }
 
 impl Turn {
@@ -541,6 +630,7 @@ impl Turn {
             looking: false,
             tried: HashMap::new(),
             copy: Copy::default(),
+            linked: false,
         }
     }
 
@@ -564,16 +654,19 @@ impl Turn {
     /// How long after a read of the list at `now` a page with still no way in
     /// has it read again; `others`: another computer stood on it.
     ///
-    /// A computer that `holds` the room need not look for long. Alone on the
+    /// A computer that holds the room need not look for long. Alone on the
     /// list, it looks once more, for one that came at the same moment: whoever
     /// comes later finds it there. A game with passes to twenty rooms nobody
-    /// is in would otherwise read twenty lists every half minute.
-    fn look_again(&self, others: bool, holds: bool, now: Instant) -> Duration {
+    /// is in would otherwise read twenty lists every half minute. One that is
+    /// linked and has a copy, if not one that counts, looks as rarely after
+    /// the first minutes: its player is in the room.
+    fn look_again(&self, others: bool, now: Instant) -> Duration {
         let waited = now.saturating_duration_since(self.seeking.unwrap_or(now));
+        let holds = self.copy.holds();
         let soon_for = if holds && !others { LOOK_SOON } else { LOOK_SOON_FOR };
         if waited < soon_for {
             LOOK_SOON
-        } else if holds {
+        } else if holds || (self.linked && self.copy.state) {
             RENEW
         } else {
             LOOK_LATER
@@ -585,15 +678,18 @@ impl Turn {
     /// the list since, or `None` when the write failed.
     fn note_write(&mut self, wrote: Option<(bool, bool)>, on_it: Option<bool>, now: Instant) {
         self.writing = false;
+        // An entry that failed may have been written all the same, and one
+        // that found this hour's list full may have one before it on the last
+        // hour's: they end when they are taken off.
+        self.may_stand = wrote.is_some() || (self.may_stand && on_it.is_none());
         let Some(on_it) = on_it else {
-            // Some of it may have been written all the same.
-            self.may_stand |= wrote.is_some();
             self.rests_until = Some(now + RETRY);
             return;
         };
         self.rests_until = None;
-        self.next_write = now + RENEW.mul_f64(rand::thread_rng().gen_range(0.9..1.1));
-        (self.written, self.on_it, self.may_stand) = (wrote, on_it, on_it);
+        // Taken off, it is written again as soon as the switch is on.
+        self.next_write = if wrote.is_some() { now + RENEW.mul_f64(rand::thread_rng().gen_range(0.9..1.1)) } else { now };
+        (self.written, self.on_it) = (wrote, on_it);
     }
 
     /// This computer's entry as it was last written, in words.
@@ -620,7 +716,7 @@ struct Held {
     key: [u8; 32],
     /// A page has it open.
     here: bool,
-    links: usize,
+    links: Vec<PublicKey>,
     doc: yrs::Doc,
 }
 
@@ -636,7 +732,7 @@ fn held_rooms(hub: &SharedHub) -> Vec<Held> {
                 id: id.clone(),
                 key: *keys.get(id)?,
                 here: !room.local_connections.is_empty(),
-                links: room.remote_peers.len(),
+                links: room.remote_peers.keys().copied().collect(),
                 doc: room.doc.clone(),
             })
         })
@@ -706,17 +802,18 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
     });
     for (place, room) in rooms.into_iter().enumerate() {
         let now = Instant::now();
+        let unix_now = crate::chia_resolve::unix_now();
         let turn = turns.entry(room.id.clone()).or_insert_with(|| Turn::new(now));
         // A room nobody has open is looked into only when its entry is due.
-        if room.here || now >= turn.next_write {
-            let (doc, me) = (room.doc, me.to_string());
-            turn.copy = crate::off_runtime(move || copy_of(&doc, &me)).await.unwrap_or_default();
+        if room.here || (on && now >= turn.next_write) {
+            let (doc, me, links) = (room.doc, me.to_string(), room.links.iter().map(PublicKey::to_string).collect::<Vec<_>>());
+            turn.copy = crate::off_runtime(move || copy_of(&doc, &me, &links, unix_now)).await.unwrap_or_default();
         }
-        let unix_now = crate::chia_resolve::unix_now();
-        let holds = turn.copy.holds(unix_now);
+        turn.linked = !room.links.is_empty();
 
-        // The way in.
-        if !room.here || (room.links > 0 && turn.copy.state) {
+        // The way in: a page has the room once it is linked and its copy
+        // counts.
+        if !room.here || (turn.linked && turn.copy.counts()) {
             turn.seeking = None;
         } else if turn.seeking.is_none() {
             turn.seeking = Some(now);
@@ -730,20 +827,43 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
 
         // This computer's entry; with the switch off, off every list it may
         // stand on, at once.
-        let due = if on && place < MAX_ROOMS { turn.due(room.here, holds, now) } else { None };
+        let due = if on && place < MAX_ROOMS { turn.due(room.here, turn.copy.holds(), now) } else { None };
         let leaves = !on && turn.may_stand && turn.may_write(now);
         if due.is_some() || leaves {
             turn.writing = true;
-            let (dht, writes) = (dht.clone(), writes.clone());
+            let (hub, dht, writes) = (hub.clone(), dht.clone(), writes.clone());
             tasks.spawn(async move {
-                let _turn = writes.acquire_owned().await;
-                let now = crate::chia_resolve::unix_now();
-                let mine = due.map(|(here, holds)| Listed { node: *me.as_bytes(), until: now + STANDS.as_secs(), here, holds });
-                let found = write_list(&dht, &room.key, *me.as_bytes(), mine, now).await;
-                Done { room: room.id, did: Did::Wrote(due), found }
+                let (wrote, found) = write_in_turn(&dht, &writes, &hub.room_list, &room.key, *me.as_bytes(), due).await;
+                Done { room: room.id, did: Did::Wrote(wrote), found }
             });
+        } else if on && !room.here && now >= turn.next_write && turn.may_write(now) {
+            // Nothing to say of this room: it is looked into again later.
+            turn.next_write = now + RENEW;
         }
     }
+}
+
+/// Write this computer's entry, as the two flags `due`, into the list of the
+/// room of `room_key`, or take it off where none is due, once it is this
+/// write's turn: [`WRITES_AT_ONCE`] run at a time. What it set out to say of
+/// this computer, and who stands on the list since.
+///
+/// A computer with many rooms waits a while for the last of them. Where the
+/// switch went off meanwhile, an entry that was due is not written any more,
+/// and the computer is taken off instead.
+async fn write_in_turn(
+    dht: &Dht,
+    writes: &Semaphore,
+    switch: &ListSwitch,
+    room_key: &[u8; 32],
+    me: [u8; 32],
+    due: Option<(bool, bool)>,
+) -> (Option<(bool, bool)>, Result<Vec<Listed>, String>) {
+    let _turn = writes.acquire().await;
+    let says = due.filter(|_| switch.on());
+    let now = crate::chia_resolve::unix_now();
+    let entry = says.map(|(here, holds)| Listed { node: me, until: now + STANDS.as_secs(), here, holds, off: false });
+    (says, write_list(dht, switch, room_key, me, entry, now).await)
 }
 
 /// A read or a write ended: note it for its room, then dial some of the
@@ -754,10 +874,9 @@ fn note_done(hub: &SharedHub, endpoint: &IrohEndpoint, turns: &mut HashMap<Strin
     let (me, now) = (*endpoint.id().as_bytes(), Instant::now());
     match did {
         Did::Looked => {
-            let holds = turn.copy.holds(crate::chia_resolve::unix_now());
             let others = found.as_ref().is_ok_and(|found| found.iter().any(|entry| entry.node != me));
             turn.looking = false;
-            turn.next_look = now + turn.look_again(others, holds, now);
+            turn.next_look = now + turn.look_again(others, now);
         }
         Did::Wrote(wrote) => {
             let (said, failed) = (turn.says(), turn.rests_until.is_some());
@@ -837,17 +956,31 @@ mod tests {
 
     /// The entry of computer `n`, written `ago` seconds before [`NOW`].
     fn written(n: u16, ago: u64, here: bool, holds: bool) -> Listed {
-        Listed { node: node(n), until: NOW + STAND - ago, here, holds }
+        Listed { node: node(n), until: NOW + STAND - ago, here, holds, off: false }
     }
 
     fn holder(n: u16, ago: u64) -> Listed {
         written(n, ago, false, true)
     }
 
+    /// The player's switch, kept in no file.
+    fn switched(on: bool) -> ListSwitch {
+        ListSwitch { path: PathBuf::new(), state: Mutex::new((on, 0)) }
+    }
+
+    /// The room of the tests that need one, and the mark that computer `n`
+    /// was taken off its list, written `ago` seconds before [`NOW`].
+    const ROOM: [u8; 32] = [21; 32];
+    fn mark(n: u16, ago: u64) -> Listed {
+        Listed { node: off_name(&ROOM, &node(n)), until: NOW + STAND - ago, here: false, holds: false, off: true }
+    }
+
     #[test]
     fn a_list_opens_with_its_own_key_only_and_holds_what_was_sealed() {
         let key = list_seal(&[1u8; 32], 500_000);
-        let entries: Vec<Listed> = (0..LIST_MAX as u16).map(|n| written(n, n.into(), n % 2 == 0, n % 3 == 0)).collect();
+        let entries: Vec<Listed> = (0..LIST_MAX as u16)
+            .map(|n| if n == 7 { mark(n, 7) } else { written(n, n.into(), n % 2 == 0, n % 3 == 0) })
+            .collect();
         let sealed = seal_list(&key, &entries);
         assert!(sealed.len() <= MAX_VALUE, "a full list is {} bytes", sealed.len());
         assert_eq!(open_list(&key, &sealed), Some(entries));
@@ -900,8 +1033,94 @@ mod tests {
         }
         assert!(!Listed { until: NOW + 2 * STAND + 1, ..holder(1, 0) }.stands(NOW), "no clock near ours writes that");
         // Of a computer's entries in several versions the last written counts.
-        let twice = standing([written(1, 600, false, true), written(1, 5, true, true), holder(2, 30), holder(3, STAND)], NOW);
+        let twice = standing(&ROOM, [written(1, 600, false, true), written(1, 5, true, true), holder(2, 30), holder(3, STAND)], NOW);
         assert_eq!(twice, [written(1, 5, true, true), holder(2, 30)]);
+    }
+
+    /// What computer `n` leaves on the list of [`ROOM`], with the switch as it
+    /// is on `switch`: `entry`, or with none it is taken off.
+    fn note(n: u16, entry: Option<Listed>, switch: &ListSwitch) -> RoomNote<'_> {
+        RoomNote { room_key: ROOM, seal: [0; 32], me: node(n), entry, switch }
+    }
+
+    /// The DHT's nodes can hold an older version of a list, with an entry
+    /// that was taken off since, beside the newest one.
+    #[test]
+    fn a_computer_that_was_taken_off_does_not_come_back_out_of_an_older_version() {
+        let (on, off) = (switched(true), switched(false));
+        let older = (1, vec![holder(1, 60), holder(2, 30)]);
+        // The first computer is switched off: a mark in its entry's place,
+        // which does not name it.
+        let leaves = note(1, None, &off);
+        let left = leaves.merged(&[older.clone()], NOW).expect("it is on the list");
+        assert_eq!(left, [holder(2, 30), mark(1, 0)]);
+        assert!(left.iter().all(|entry| entry.node != node(1)));
+        let newest = (2, left);
+        assert!(leaves.settled(&[older.clone(), newest.clone()], NOW) && !leaves.settled(&[older.clone()], NOW));
+
+        // Read together, in either order, the two versions leave it off; the
+        // second computer renews its entry from both, and a third comes in.
+        for versions in [[older.clone(), newest.clone()], [newest.clone(), older.clone()]] {
+            assert_eq!(computers(leaves.standing(&versions, NOW)), [holder(2, 30)]);
+            assert_eq!(leaves.merged(&versions, NOW), None, "it is off already");
+            for n in [2, 3] {
+                let list = note(n, Some(holder(n, 0)), &on).merged(&versions, NOW).expect("there is room");
+                assert!(list.contains(&mark(1, 0)) && list.contains(&holder(n, 0)) && list.iter().all(|entry| entry.node != node(1)));
+            }
+        }
+        // So they do where one that had read the older version alone wrote it
+        // back as the newest. The first computer, where it is still at it,
+        // writes its mark again.
+        let back = [newest, (3, older.1)];
+        assert_eq!(computers(leaves.standing(&back, NOW)), [holder(2, 30)]);
+        let again = leaves.merged(&back, NOW).expect("its entry is in the newest version");
+        assert!(leaves.settled(&[(4, again.clone())], NOW) && again.iter().all(|entry| entry.node != node(1)));
+        // One that is not on the list leaves it as it is.
+        assert_eq!(note(9, None, &off).merged(&back, NOW), None);
+    }
+
+    #[test]
+    fn a_mark_covers_what_its_own_computer_wrote_before_it_and_nothing_else() {
+        let (on, off) = (switched(true), switched(false));
+        let both = |entries: [Listed; 2], now: u64| standing(&ROOM, entries, now);
+        assert_eq!(both([holder(1, 9), mark(1, 8)], NOW), [mark(1, 8)]);
+        // Written in the same second, the mark is the one that counts.
+        assert_eq!(both([mark(1, 9), holder(1, 9)], NOW), [mark(1, 9)]);
+        // Another computer's entry, and one of the same computer in another
+        // room, stand beside it.
+        assert_eq!(both([mark(1, 0), holder(2, 9)], NOW).len(), 2);
+        assert_eq!(standing(&[22; 32], [mark(1, 0), holder(1, 9)], NOW).len(), 2);
+        // It stands as long as what it covers, also where that is from a
+        // clock that was put back since, and no longer.
+        let ahead = Listed { until: NOW + STAND + 900, ..holder(1, 0) };
+        let left = note(1, None, &off).merged(&[(1, vec![ahead])], NOW).expect("it is on the list");
+        assert_eq!(left, [Listed { until: ahead.until + 1, ..mark(1, 0) }]);
+        assert!(both([ahead, left[0]], ahead.until).iter().all(|entry| entry.off));
+        assert!(both([ahead, left[0]], ahead.until + 1).is_empty());
+
+        // Switched on again, the computer's next entry counts over it at once.
+        let versions = [(1, vec![holder(1, 60)]), (2, vec![mark(1, 0)])];
+        let back = note(1, Some(holder(1, 0)), &on);
+        let list = back.merged(&versions, NOW).expect("there is room");
+        assert_eq!((list.len(), list[0].node), (1, node(1)));
+        let versions = [versions[0].clone(), versions[1].clone(), (3, list.clone())];
+        assert!(back.settled(&versions, NOW));
+        assert_eq!(back.standing(&versions, NOW), list);
+    }
+
+    /// The switch goes off while an entry is being written: after the list
+    /// was read, or before it is looked at again.
+    #[test]
+    fn an_entry_under_way_when_the_switch_goes_off_is_not_written() {
+        let switch = switched(true);
+        let renews = note(1, Some(holder(1, 0)), &switch);
+        let (without, with) = ([(1, vec![holder(2, 30)])], [(1, vec![holder(1, 60), holder(2, 30)])]);
+        assert!(renews.merged(&without, NOW).expect("there is room").contains(&holder(1, 0)));
+        assert!(renews.settled(&with, NOW));
+        switch.state.lock().unwrap().0 = false;
+        assert_eq!(renews.merged(&without, NOW), None);
+        assert!(!renews.settled(&with, NOW));
+        assert_eq!(renews.merged(&with, NOW), Some(vec![holder(2, 30), mark(1, 0)]));
     }
 
     #[test]
@@ -929,7 +1148,7 @@ mod tests {
 
         // One that is only waiting for the room gives way to a holder at
         // once, and never takes a holder's place.
-        let mut waiting = fresh;
+        let mut waiting = fresh.clone();
         waiting[5] = written(5, 1, true, false);
         let list = joined(waiting.clone(), mine, NOW).expect("the waiting one gives way");
         assert!(!list.iter().any(|entry| entry.node == node(5)) && list.contains(&mine));
@@ -937,10 +1156,21 @@ mod tests {
         assert_eq!(joined(old, written(99, 0, true, false), NOW), None);
         assert_eq!(joined(waiting, written(99, 0, true, false), NOW), None, "nor a waiting one's that has not had its turn");
 
+        // A mark gets a place at once and keeps it, and a computer that is not
+        // on the list yet goes without where there are only marks.
+        let list = joined(fresh.clone(), mark(99, 0), NOW).expect("a mark has its place");
+        assert_eq!((list.len(), list[LIST_MAX - 1]), (LIST_MAX, mark(99, 0)));
+        let mut marked: Vec<Listed> = (0..LIST_MAX as u16).map(|n| holder(n, turn)).collect();
+        marked[4] = mark(4, STAND - 1);
+        assert!(joined(marked, mine, NOW).expect("one gives way").contains(&mark(4, STAND - 1)));
+        assert_eq!(joined((0..LIST_MAX as u16).map(|n| mark(n, turn)).collect(), mine, NOW), None);
+
         // An entry from a clock that runs ahead is brought back to now, so it
-        // ages from here on; and two versions together may be over the limit.
+        // ages from here on, and a mark is not; and two versions together may
+        // be over the limit.
         let ahead = Listed { until: NOW + 2 * STAND, ..holder(1, 0) };
-        assert_eq!(joined(vec![ahead], mine, NOW), Some(vec![holder(1, 0), mine]));
+        let mark_ahead = Listed { until: NOW + 2 * STAND, ..mark(2, 0) };
+        assert_eq!(joined(vec![ahead, mark_ahead], mine, NOW), Some(vec![mark_ahead, holder(1, 0), mine]));
         let many: Vec<Listed> = (0..2 * LIST_MAX as u16).map(|n| holder(n, turn + u64::from(n))).collect();
         let list = joined(many, mine, NOW).expect("the oldest give way");
         assert_eq!(list.len(), LIST_MAX);
@@ -990,26 +1220,61 @@ mod tests {
         use yrs::{Any, Map, Transact};
         let me = SecretKey::from_bytes(&[3u8; 32]).public().to_string();
         let doc = yrs::Doc::new();
-        assert_eq!(copy_of(&doc, &me), Copy::default(), "a room that was only registered");
+        let copy = || copy_of(&doc, &me, &[], NOW);
+        assert_eq!(copy(), Copy::default(), "a room that was only registered");
         let info = doc.get_or_insert_map("roomInfo");
         let filed = doc.get_or_insert_map("coHostNodes");
         info.insert(&mut doc.transact_mut(), "owner", "somebody");
-        assert!(!copy_of(&doc, &me).state, "an owner and no name yet");
+        assert!(!copy().state, "an owner and no name yet");
         info.insert(&mut doc.transact_mut(), "name", "SSF-WELCOME");
-        assert_eq!(copy_of(&doc, &me), Copy { state: true, filed_at: None });
-        assert!(!copy_of(&doc, &me).holds(NOW), "no record names it: its copy counts for nobody");
+        assert_eq!(copy(), Copy { state: true, ..Copy::default() });
+        assert!(!copy().holds(), "no record names it: its copy counts for nobody");
         // Records as the page files them, `at` in milliseconds: another
-        // computer's, then this one's under two identities.
+        // computer's, then this one's under two identities, and one from a
+        // clock a day ahead, which counts for nobody.
         let record = |node: &str, at: f64| Any::from(HashMap::from([("node".to_string(), Any::from(node)), ("at".to_string(), Any::from(at))]));
         filed.insert(&mut doc.transact_mut(), "a", record(&"0".repeat(64), NOW as f64 * 1000.0));
         filed.insert(&mut doc.transact_mut(), "junk", "not a record");
-        assert_eq!(copy_of(&doc, &me).filed_at, None);
+        filed.insert(&mut doc.transact_mut(), "ahead", record(&me, (NOW + 86_400) as f64 * 1000.0));
+        assert_eq!(copy().filed_at, None);
         filed.insert(&mut doc.transact_mut(), "b", record(&me, (NOW - 500) as f64 * 1000.0));
         filed.insert(&mut doc.transact_mut(), "c", record(&me, (NOW - 900) as f64 * 1000.0));
-        let copy = copy_of(&doc, &me);
-        assert_eq!(copy, Copy { state: true, filed_at: Some(NOW - 500) });
-        assert!(copy.holds(NOW) && copy.holds(NOW - 500 + FILED_FOR.as_secs() - 1));
-        assert!(!copy.holds(NOW - 500 + FILED_FOR.as_secs()), "thirty days after the last visit it is no holder");
+        assert_eq!(copy(), Copy { state: true, filed_at: Some(NOW - 500), from_holder: false });
+        assert!(copy().holds() && copy_of(&doc, &me, &[], NOW - 500 + FILED_FOR.as_secs() - 1).holds());
+        filed.remove(&mut doc.transact_mut(), "ahead");
+        assert!(!copy_of(&doc, &me, &[], NOW - 500 + FILED_FOR.as_secs()).holds(), "thirty days after the last visit it is no holder");
+    }
+
+    /// A pass can name a computer whose player was last in the room over a
+    /// month ago: linked with that one alone, a newcomer's page has a copy
+    /// that does not count, and its computer goes on looking.
+    #[test]
+    fn a_copy_counts_once_it_can_have_come_from_a_computer_whose_record_does() {
+        use yrs::{Any, Map, Transact};
+        let id = |n: u8| SecretKey::from_bytes(&[n; 32]).public().to_string();
+        let (me, old, other) = (id(3), id(4), id(5));
+        let doc = yrs::Doc::new();
+        let info = doc.get_or_insert_map("roomInfo");
+        let filed = doc.get_or_insert_map("coHostNodes");
+        info.insert(&mut doc.transact_mut(), "owner", "somebody");
+        info.insert(&mut doc.transact_mut(), "name", "SSF-WELCOME");
+        let file = |key: &str, node: &str, ago: Duration| {
+            let at = (NOW - ago.as_secs()) as f64 * 1000.0;
+            let record = Any::from(HashMap::from([("node".to_string(), Any::from(node)), ("at".to_string(), Any::from(at))]));
+            filed.insert(&mut doc.transact_mut(), key, record);
+        };
+        let counts = |links: &[&String]| copy_of(&doc, &me, &links.iter().map(|link| link.to_string()).collect::<Vec<_>>(), NOW).counts();
+        file("old", &old, FILED_FOR);
+        assert!(!counts(&[]) && !counts(&[&old]), "the record is past its time");
+        file("other", &other, Duration::from_secs(60));
+        assert!(!counts(&[&old]), "the other one is in the room's doc, and not linked");
+        assert!(counts(&[&old, &other]) && counts(&[&other]));
+        // Its page took the copy and filed a record of its own.
+        file("me", &me, Duration::ZERO);
+        assert!(counts(&[&old]));
+        // With no state there is nothing to count.
+        info.remove(&mut doc.transact_mut(), "name");
+        assert!(!counts(&[&other]));
     }
 
     #[test]
@@ -1061,26 +1326,27 @@ mod tests {
         turn.note_write(Some((true, true)), Some(true), at(170));
         assert!(turn.may_write(at(170)) && turn.may_stand);
         assert!(turn.next_write >= at(170 + 540) && turn.next_write <= at(170 + 660), "ten minutes on, give or take one");
-        // A full list has no place for it: nothing of it stands there.
+        // This hour's list is full and has no place for it: the entry of ten
+        // minutes ago may still stand on the list of the hour before.
         turn.note_write(Some((true, true)), Some(false), at(800));
-        assert_eq!((turn.may_stand, turn.says()), (false, "the list is full; this computer waits for its turn"));
-        // The switch: taken off, it stands nowhere, and is not written again.
-        turn.note_write(None, Some(false), at(900));
+        assert_eq!((turn.may_stand, turn.says()), (true, "the list is full; this computer waits for its turn"));
+        // The switch: a take-off that failed is tried again.
+        turn.note_write(None, None, at(850));
+        assert!(turn.may_stand && !turn.may_write(at(909)) && turn.may_write(at(910)));
+        // Taken off, it stands nowhere, and is written again when the switch
+        // is on.
+        turn.note_write(None, Some(false), at(920));
         assert_eq!((turn.may_stand, turn.written, turn.says()), (false, None, "this computer is off the list"));
-        // A take-off that failed is tried again too.
-        turn.may_stand = true;
-        turn.note_write(None, None, at(1000));
-        assert!(turn.may_stand && !turn.may_write(at(1059)) && turn.may_write(at(1060)));
+        assert_eq!(turn.due(false, true, at(920)), Some((false, true)));
     }
 
     #[test]
     fn a_page_with_no_way_in_has_the_list_read_often_and_then_less_so() {
         let start = Instant::now();
-        let mut turn = Turn::new(start);
-        turn.seeking = Some(start);
         // `others`: another computer stands on the list; `holds`: this one
         // holds the room.
-        let wait = |others: bool, holds: bool, secs: u64| turn.look_again(others, holds, start + Duration::from_secs(secs));
+        let turn = |holds: bool| Turn { seeking: Some(start), copy: Copy { state: holds, filed_at: holds.then_some(NOW), from_holder: false }, ..Turn::new(start) };
+        let wait = |others: bool, holds: bool, secs: u64| turn(holds).look_again(others, start + Duration::from_secs(secs));
         // A newcomer: every half minute, and after five every minute.
         assert_eq!([wait(false, false, 0), wait(false, false, 299), wait(true, false, 299)], [LOOK_SOON; 3]);
         assert_eq!([wait(false, false, 300), wait(true, false, 300)], [LOOK_LATER; 2]);
@@ -1088,6 +1354,15 @@ mod tests {
         // others there to dial it goes on for five minutes.
         assert_eq!([wait(false, true, 0), wait(false, true, 30)], [LOOK_SOON, RENEW]);
         assert_eq!([wait(true, true, 30), wait(true, true, 299), wait(true, true, 300)], [LOOK_SOON, LOOK_SOON, RENEW]);
+        // One that is linked and has a copy that does not count goes on for
+        // five minutes too, alone or not.
+        let mut old = Turn { copy: Copy { state: true, ..Copy::default() }, ..turn(false) };
+        let mut wait = |linked: bool, others: bool, secs: u64| {
+            old.linked = linked;
+            old.look_again(others, start + Duration::from_secs(secs))
+        };
+        assert_eq!([wait(true, false, 30), wait(true, false, 299), wait(true, false, 300)], [LOOK_SOON, LOOK_SOON, RENEW]);
+        assert_eq!([wait(true, true, 300), wait(false, false, 300)], [RENEW, LOOK_LATER]);
     }
 
     #[test]
@@ -1114,6 +1389,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A client on the DHT `testnet`, which is this process's own.
+    async fn client(testnet: &n0_mainline::Testnet) -> Dht {
+        let mut builder = n0_mainline::DhtBuilder::default();
+        builder.bootstrap(&testnet.bootstrap);
+        let dht = builder.build().expect("a DHT client");
+        assert!(matches!(dht.bootstrapped().await, Ok(true)));
+        dht
+    }
+
     /// Three computers on a DHT of this process's own: two that hold a room
     /// write its list at the same moment, and a newcomer with the room's key
     /// reads both. Whoever has another key finds nothing. The one that is
@@ -1121,15 +1405,8 @@ mod tests {
     #[tokio::test]
     async fn whoever_holds_a_room_is_found_by_its_key_with_nobody_named() {
         let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
-        let client = || {
-            let mut builder = n0_mainline::DhtBuilder::default();
-            builder.bootstrap(&testnet.bootstrap);
-            builder.build().expect("a DHT client")
-        };
-        let (first, second, newcomer) = (client(), client(), client());
-        for dht in [&first, &second, &newcomer] {
-            assert!(matches!(dht.bootstrapped().await, Ok(true)));
-        }
+        let (first, second, newcomer) = tokio::join!(client(&testnet), client(&testnet), client(&testnet));
+        let on = switched(true);
         let room = [21u8; 32];
         let now = crate::chia_resolve::unix_now();
         let read = |room: [u8; 32]| {
@@ -1143,10 +1420,10 @@ mod tests {
         };
         assert!(read(room).await.is_empty(), "nobody yet");
 
-        let entry = |n: u16, here: bool| Listed { node: node(n), until: now + STAND, here, holds: true };
+        let entry = |n: u16, here: bool| Listed { node: node(n), until: now + STAND, here, holds: true, off: false };
         let (a, b) = tokio::join!(
-            write_list(&first, &room, node(1), Some(entry(1, true)), now),
-            write_list(&second, &room, node(2), Some(entry(2, false)), now)
+            write_list(&first, &on, &room, node(1), Some(entry(1, true)), now),
+            write_list(&second, &on, &room, node(2), Some(entry(2, false)), now)
         );
         assert!(nodes(a.expect("the first writes")).contains(&node(1)) && nodes(b.expect("the second writes")).contains(&node(2)));
         let mut both = vec![node(1), node(2)];
@@ -1157,19 +1434,64 @@ mod tests {
         assert!(read([22u8; 32]).await.is_empty(), "another room's key opens nothing");
 
         // The first renews: still both.
-        assert_eq!(write_list(&first, &room, node(1), Some(entry(1, false)), now).await.map(nodes), Ok(both.clone()));
+        assert_eq!(write_list(&first, &on, &room, node(1), Some(entry(1, false)), now).await.map(nodes), Ok(both.clone()));
         assert_eq!(nodes(read(room).await), both);
         // And is switched off: only the second is left. Said twice, it is off.
-        assert_eq!(write_list(&first, &room, node(1), None, now).await.map(nodes), Ok(vec![node(2)]));
+        assert_eq!(write_list(&first, &on, &room, node(1), None, now).await.map(nodes), Ok(vec![node(2)]));
         assert_eq!(nodes(read(room).await), [node(2)]);
-        assert_eq!(write_list(&first, &room, node(1), None, now).await.map(nodes), Ok(vec![node(2)]));
+        assert_eq!(write_list(&first, &on, &room, node(1), None, now).await.map(nodes), Ok(vec![node(2)]));
+        // The second renews: the mark that the first was taken off is still
+        // there, and no node id of its.
+        assert_eq!(write_list(&second, &on, &room, node(2), Some(entry(2, true)), now).await.map(nodes), Ok(vec![node(2)]));
+        let public = list_signer(&room, bucket_of(now)).verifying_key().to_bytes();
+        let stored = read_versions(&newcomer, &public, READ_WAIT).await.expect("the DHT answers").items;
+        let newest = stored.first().and_then(|item| open_list(&list_seal(&room, bucket_of(now)), item.value())).expect("the list");
+        assert!(newest.iter().any(|line| line.off && line.node == off_name(&room, &node(1))), "{newest:?}");
+        assert!(newest.iter().all(|line| line.node != node(1)));
+        // Switched on again, the first is on the list again.
+        assert_eq!(write_list(&first, &on, &room, node(1), Some(entry(1, true)), now).await.map(nodes), Ok(both.clone()));
+        assert_eq!(nodes(read(room).await), both);
 
         // Switched off early in an hour, it goes off the list of the hour
         // before too, where its last entry stands.
         let (hour, room) = (bucket_of(now) + 10, [23u8; 32]);
-        assert_eq!(write_list(&first, &room, node(1), Some(entry(1, true)), hour * BUCKET_SECS - 60).await.map(nodes), Ok(vec![node(1)]));
+        assert_eq!(write_list(&first, &on, &room, node(1), Some(entry(1, true)), hour * BUCKET_SECS - 60).await.map(nodes), Ok(vec![node(1)]));
         assert_eq!(nodes(read_list(&newcomer, &room, vec![hour - 1]).await), [node(1)]);
-        assert_eq!(write_list(&first, &room, node(1), None, hour * BUCKET_SECS + 60).await.map(nodes), Ok(vec![]));
+        assert_eq!(write_list(&first, &on, &room, node(1), None, hour * BUCKET_SECS + 60).await.map(nodes), Ok(vec![]));
         assert!(read_list(&newcomer, &room, vec![hour - 1]).await.is_empty());
+    }
+
+    /// A few lists are written at a time and the others wait. The player
+    /// switches the list off meanwhile: a write that had its entry ready
+    /// takes the computer off instead, or writes nothing where it is not on
+    /// the list.
+    #[tokio::test]
+    async fn an_entry_that_waited_its_turn_is_not_written_once_the_switch_is_off() {
+        let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
+        let dht = client(&testnet).await;
+        let (switch, writes) = (switched(true), Semaphore::new(1));
+        let (was_on, new_to, says) = ([31u8; 32], [32u8; 32], Some((true, true)));
+        let on_list = |room: [u8; 32]| {
+            let dht = &dht;
+            async move { read_list(dht, &room, hours_to_read(crate::chia_resolve::unix_now())).await.len() }
+        };
+        let (wrote, found) = write_in_turn(&dht, &writes, &switch, &was_on, node(1), says).await;
+        assert_eq!((wrote, found.map(|found| found.len())), (says, Ok(1)));
+        assert_eq!((on_list(was_on).await, on_list(new_to).await), (1, 0));
+
+        let other_rooms = writes.acquire().await.unwrap();
+        let (one, two, ()) = tokio::join!(
+            write_in_turn(&dht, &writes, &switch, &was_on, node(1), says),
+            write_in_turn(&dht, &writes, &switch, &new_to, node(1), says),
+            async {
+                // Both have their entry ready when it is switched off.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                switch.state.lock().unwrap().0 = false;
+                drop(other_rooms);
+            }
+        );
+        assert_eq!([one.0, two.0], [None, None]);
+        assert!(one.1.is_ok() && two.1.is_ok());
+        assert_eq!((on_list(was_on).await, on_list(new_to).await), (0, 0));
     }
 }
