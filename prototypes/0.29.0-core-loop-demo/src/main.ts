@@ -183,6 +183,8 @@ import {
   setHelmOwnerCheck,
   shipFlightHere,
   shipFuelCapacity,
+  tendMiners,
+  watchMiners,
 } from "./devices";
 import {
   berthPassFor, completeArrival, dockedToStation, keepRestPlace, releasePlaceOf, restAtRouteEnd, setBerthSeedResolver,
@@ -330,6 +332,7 @@ import { ARCADE_CABINET_KINDS, FURNITURE } from "./furniture";
 import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
+import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
 import {
@@ -2714,11 +2717,13 @@ function tellOwnerOfAsks(): void {
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
  *  that was called off gets its parts back. 🏭 What was made here of this
- *  player's ore is in the stock. Never from a stale replica. */
+ *  player's ore is in the stock, ⛏️ and the ship's robots dig for as long as it
+ *  is among the rocks. Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     settleMade();
+    tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
   } catch (err) {
@@ -3386,8 +3391,10 @@ async function joinRoomAtEpoch(
   // room-station resolver (set below) places a free-flying ship by its
   // flight record.
   bindShipDoc(sync.doc);
-  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today.
+  // ⛏️ …and what its crew has dug of the Silent Ring's rocks today, and its
+  // robots.
   bindOreDoc(sync.doc);
+  bindRobotDigDoc(sync.doc);
   clearShipArrivalNote(); // the last ship's arrival is not this room's
   bindStationKeepingDoc(sync.doc);
   bindStationMoveDoc(sync.doc);
@@ -4865,6 +4872,13 @@ async function leaveRoom(): Promise<void> {
 }
 
 async function leaveRoomNow(closed: () => void): Promise<void> {
+  // ⛏️ A last look at the ship's mining robots: another player may have sent it
+  // off or docked it since the watch below last ticked.
+  try {
+    if (yjsSync) tendMiners();
+  } catch (err) {
+    console.warn("[robots] what they dug till now is not written down:", err);
+  }
   if (shipFlightWatch !== null) {
     window.clearInterval(shipFlightWatch);
     shipFlightWatch = null;
@@ -14430,6 +14444,9 @@ async function init() {
   // visit: it may be the room cache's copy from before this page left, its
   // own table lease in it (croupier tablesAwake).
   setRoomStateArrivedCheck(() => !yjsSync || roomStateArrivedNow());
+  // ⛏️ What this game does with the ship or its mining robots is in their
+  // records at once.
+  watchMiners();
 
   // 🔧 #192: the same one deed holder has a module taken apart (the start of
   // the job and its end), since one off the station can't be put back.

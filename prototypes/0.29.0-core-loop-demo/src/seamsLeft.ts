@@ -24,7 +24,7 @@ export function isLeft(seam: OreSeam, dug: Dug): boolean {
   return (dug.get(seam.id) ?? 0) < seam.units;
 }
 
-/** Where to go first: to the seam nearest a friend's at work, on the same
+/** Where to go first: to the seam nearest that of someone at work, on the same
  *  rock, or else to the first rock with ore left, and its longest seam. */
 export function whereToStart(rocks: readonly Rock[], dug: Dug, friends: Iterable<string>): { rock: number; seam: number } {
   for (const id of friends) {

@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 let player = 'ann';
 vi.mock('./identity', () => ({ getPlayerId: () => player }));
 
-import { bindOreDoc, cuttingAt, digUnit, othersCutting, readDug, subscribeDig } from './oreDoc';
+import { bindOreDoc, clearDug, cuttingAt, digUnit, othersCutting, readDug, subscribeDig } from './oreDoc';
 import { rocksOfDay } from './ringRocks';
 
 const DAY = 20_810;
@@ -63,14 +63,13 @@ describe('what is dug', () => {
     expect(readDug(DAY, rocks).get(seam.id)).toBe(seam.units);
   });
 
-  it('starts over each day, and clears away the days before the last', () => {
+  it('starts over each day, and is cleared away by the day', () => {
     digUnit(DAY, seam.id, NOW);
     expect(readDug(DAY + 1, rocksOfDay(DAY + 1)).size).toBe(0);
-    const keys = () => [...doc.getMap('oreDig').keys()].map((key) => key.slice(0, key.lastIndexOf(':')));
-    digUnit(DAY + 1, '0:0', NOW);
-    expect(keys()).toEqual([`d${DAY}:ann`, `d${DAY + 1}:ann`]);
-    digUnit(DAY + 2, '0:0', NOW);
-    expect(keys()).toEqual([`d${DAY + 1}:ann`, `d${DAY + 2}:ann`]);
+    for (const day of [DAY + 1, DAY + 2]) digUnit(day, '0:0', NOW);
+    doc.getMap('oreDig').set('soon', 1);
+    clearDug(DAY + 1);
+    expect([...doc.getMap('oreDig').keys()].map((key) => key.split(':')[0])).toEqual([`d${DAY + 1}`, `d${DAY + 2}`, 'soon']);
   });
 
   it('reads nothing into what is no dig record', () => {

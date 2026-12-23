@@ -36,11 +36,55 @@ export function noOre(): OreCount {
   return { iron: 0, silica: 0 };
 }
 
+/** One count out of whatever `of` says for each kind. */
+export function eachOre(of: (kind: OreKind) => number): OreCount {
+  const out = noOre();
+  for (const { kind } of ORES) out[kind] = of(kind);
+  return out;
+}
+
+/** Two counts made one, kind by kind, those this version doesn't know too. */
+function joined(a: OreCount, b: OreCount, join: (a: number, b: number) => number): OreCount {
+  const out = { ...a };
+  for (const [kind, n] of Object.entries(b) as Array<[OreKind, number]>) out[kind] = join(out[kind] ?? 0, n);
+  return out;
+}
+
+/** The higher of two counts for each kind. */
+export function mostOre(a: OreCount, b: OreCount): OreCount {
+  return joined(a, b, Math.max);
+}
+
+/** Two counts together. */
+export function moreOre(a: OreCount, b: OreCount): OreCount {
+  return joined(a, b, (n, more) => n + more);
+}
+
+/** What one count has over another: none of a kind the other has more of. */
+export function lessOre(a: OreCount, b: OreCount): OreCount {
+  return joined(a, b, (n, less) => Math.max(0, n - less));
+}
+
+/** Units in all, whatever the kind. */
 export function oreTotal(ore: OreCount): number {
-  return ORES.reduce((sum, o) => sum + ore[o.kind], 0);
+  return Object.values(ore).reduce((sum, n) => sum + n, 0);
 }
 
 /** "12 iron ore and 3 silica"; '' for none at all. */
 export function oreList(ore: OreCount): string {
   return ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`).join(' and ');
+}
+
+/** Most of one ore a count may say. */
+const MAX_COUNT = 1_000_000;
+
+/** A count of ore out of a record: whole numbers, none for a kind it leaves
+ *  out, and null for anything else. A kind this version doesn't know stays in
+ *  it, so that a later one's ore isn't lost when this one writes; not what every
+ *  object has anyway (`constructor`). */
+export function asOreCount(value: unknown): OreCount | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const counts = Object.entries(value).slice(0, 16)
+    .filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_COUNT);
+  return { ...noOre(), ...Object.fromEntries(counts) };
 }

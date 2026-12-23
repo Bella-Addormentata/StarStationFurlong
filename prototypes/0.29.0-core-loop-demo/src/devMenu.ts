@@ -35,6 +35,8 @@
  *  - BUILDING  : building materials for this room, construction robots (a
  *                charging dock whose robot builds modules), and a way to
  *                finish the building step under way (moduleBuildDoc.ts).
+ *  - MINING    : mining robots for the ship, and an hour going by for them
+ *                (robotDigDoc.ts).
  *  - VESTIBULE : toggle the PR-A adapter vestibule preview outside the east
  *                door (cosmetic — same as the ?vestibule=east flag).
  *
@@ -74,7 +76,7 @@ import {
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
 import { SEATS, rebuildSeats } from './seats';
 import { rebuildStands } from './stands';
-import { DEVICES, rebuildDevices } from './devices';
+import { DEVICES, isShipReady, rebuildDevices } from './devices';
 import { registerFurnitureHandles } from './furnitureHandles';
 import type { FurnitureHandleSinks } from './furnitureHandles';
 // 🏒 #115: a DEV-spawned air-hockey table must register with the session layer
@@ -103,6 +105,7 @@ import {
 } from './moduleBuild';
 import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds, type RoomBuilds } from './moduleBuildDoc';
 import { moduleBill } from './moduleSize';
+import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
 import { writeRobotConfig } from './robotDoc';
 import { showHint } from './hud';
 import type { World } from './world';
@@ -642,6 +645,24 @@ function finishBuildStep(): void {
     : 'DEV: the construction robots have nothing to do in this room.');
 }
 
+/** ⛏️ A charging dock whose robot digs ore, aboard a ship. */
+function addMiningRobot(): void {
+  if (!isShipReady()) {
+    showHint('DEV: mining robots work from a ship: board one first.');
+    return;
+  }
+  const dockId = spawnFurniture('charging-dock');
+  if (!dockId) return;
+  writeRobotConfig(dockId, { routine: 'dig' });
+  showHint('DEV: ⛏️ a mining robot came aboard. It digs for as long as the ship is at the Silent Ring.');
+}
+
+function skipHourOfDigging(): void {
+  showHint(skipDigHour()
+    ? 'DEV: ⏩ the mining robots dug for an hour.'
+    : 'DEV: no robot is digging from here just now.');
+}
+
 /**
  * DEV rescue: restore the room's wall computer — the edit-mode entry point —
  * at its canonical south-wall flush mount (roomTemplates.ts). One per room and
@@ -1074,6 +1095,7 @@ function buildPanel(): HTMLDivElement {
       ${sectionHtml('CLONE', 'respawn at the vat (🧬)', [cloneRow])}
       ${sectionHtml('MODULES', null, [moduleRow, stationRow])}
       ${sectionHtml('BUILDING', 'new modules, in this room', ['<div id="dev-build-rows"></div>'])}
+      ${sectionHtml('MINING', 'ore, from this ship', ['<div id="dev-dig-rows"></div>'])}
       ${sectionHtml('PARTS', 'station construction (#62)', ['<div id="dev-parts-rows"></div>'])}
       ${sectionHtml('VESTIBULE', null, [vestibuleRow])}
       ${sectionHtml('NAVIGATION', 'lost? beam straight home', [`
@@ -1205,6 +1227,8 @@ function buildPanel(): HTMLDivElement {
       case 'add-material': addBuildingMaterials(btn.dataset.kind as MaterialKind | undefined); break;
       case 'add-build-robot': addConstructionRobot(); break;
       case 'skip-build-step': finishBuildStep(); break;
+      case 'add-mining-robot': addMiningRobot(); break;
+      case 'skip-dig-hour': skipHourOfDigging(); break;
       // ── #62 P4 PARTS actions ──
       case 'add-flex': addParts('flex', 4); refreshPartsRows(); break;
       case 'add-ext': addParts('ext', 2); refreshPartsRows(); break;
@@ -1324,6 +1348,9 @@ function refreshPartsRows(): void {
   `;
 }
 
+const countOf = (n: number): string => `<span style="color:rgba(255,179,0,0.5);">× ${n}</span>`;
+const rowOf = (label: string, button: string): string => `<div style="${ROW_STYLE}"><span>${label}</span>${button}</div>`;
+
 /** 🏗️ Rebuild the BUILDING rows: the room's materials (what a build has set
  *  aside too), its construction robots, and the step under way. */
 function refreshBuildRows(): void {
@@ -1332,24 +1359,40 @@ function refreshBuildRows(): void {
   const { builds, stock, robots } = readRoomBuilds();
   const open = builds.find((b) => b.state !== 'built');
   const short = stillShort({ builds, stock });
-  const count = (n: number) => `<span style="color:rgba(255,179,0,0.5);">× ${n}</span>`;
-  const row = (label: string, button: string) => `<div style="${ROW_STYLE}"><span>${label}</span>${button}</div>`;
   host.innerHTML = [
-    ...MATERIALS.map((m) => row(
-      `${m.icon} ${m.many.toUpperCase()} ${count(stock[m.kind])}`,
+    ...MATERIALS.map((m) => rowOf(
+      `${m.icon} ${m.many.toUpperCase()} ${countOf(stock[m.kind])}`,
       `<button type="button" data-dev-action="add-material" data-kind="${m.kind}" style="${BTN_STYLE}">+${MATERIAL_BUNDLE}</button>`,
     )),
-    row(
+    rowOf(
       short ? '📦 ALL THE BUILDS HERE STILL NEED' : '📦 ALL FOR ONE MODULE, 12 × 12 M',
       `<button type="button" data-dev-action="add-material" title="${materialList(short ?? moduleBill())}" style="${BTN_STYLE}">+1 SET</button>`,
     ),
-    row(
-      `🤖 CONSTRUCTION ROBOT ${count(robots.length)}`,
+    rowOf(
+      `🤖 CONSTRUCTION ROBOT ${countOf(robots.length)}`,
       `<button type="button" data-dev-action="add-build-robot" title="A robot dock set to Construction" style="${BTN_STYLE}">+1</button>`,
     ),
     open
-      ? row(`⏩ FINISH ${stepName(open.record.kind, open.progress.step)}`, `<button type="button" data-dev-action="skip-build-step" style="${BTN_STYLE}">FINISH</button>`)
-      : row('<span style="color:rgba(255,179,0,0.4);">nothing being built: a free door\'s computer › START BUILDING</span>', ''),
+      ? rowOf(`⏩ FINISH ${stepName(open.record.kind, open.progress.step)}`, `<button type="button" data-dev-action="skip-build-step" style="${BTN_STYLE}">FINISH</button>`)
+      : rowOf('<span style="color:rgba(255,179,0,0.4);">nothing being built: a free door\'s computer › START BUILDING</span>', ''),
+  ].join('');
+}
+
+/** ⛏️ Rebuild the MINING rows: the robots that dig from this ship, and an hour
+ *  going by for them. */
+function refreshDigRows(): void {
+  const host = panel?.querySelector<HTMLElement>('#dev-dig-rows');
+  if (!host) return;
+  const robots = Object.values(digNow()?.book.robots ?? {}).filter((r) => r.works);
+  host.innerHTML = [
+    rowOf(
+      `⛏️ MINING ROBOT ${countOf(robots.length)}`,
+      `<button type="button" data-dev-action="add-mining-robot" title="A robot dock set to Mining" style="${BTN_STYLE}">+1</button>`,
+    ),
+    rowOf(
+      robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : '<span style="color:rgba(255,179,0,0.4);">none is digging: they do at the Silent Ring</span>',
+      robotsDigging().size > 0 ? `<button type="button" data-dev-action="skip-dig-hour" style="${BTN_STYLE}">SKIP</button>` : '',
+    ),
   ].join('');
 }
 
@@ -1359,6 +1402,7 @@ function refreshDynamicRows(): void {
   refreshInventoryRows();
   refreshPartsRows();
   refreshBuildRows();
+  refreshDigRows();
   const moduleBtn = panel.querySelector<HTMLButtonElement>('#dev-module-btn');
   const moduleNote = panel.querySelector<HTMLElement>('#dev-module-note');
   if (moduleBtn && moduleNote) {
@@ -1408,6 +1452,7 @@ export function initDevMenu(getWorldRef: GetWorld): void {
   // when provisioning from the docking pane; counts change as chips consume).
   subscribeStationParts(() => { if (isOpen()) refreshPartsRows(); });
   subscribeModuleBuilds(() => { if (isOpen()) refreshBuildRows(); });
+  subscribeRobotDig(() => { if (isOpen()) refreshDigRows(); });
 
   // North-door unlock survives reloads — re-assert the live flag at init.
   if (northDoorUnlocked()) {

@@ -1,27 +1,45 @@
 /**
  * 🤖 The robot dock's console (devices.ts createRobotDockUI): each press asks
  * again for the right to program the robot, which may have gone since the
- * screen was drawn.
+ * screen was drawn. ⛏️ And a mining robot's: the ore out of its hopper.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { createRobotDockUI } from './devices';
+import { setRoomStateArrivedCheck } from './croupier';
+import { createRobotDockUI, tendMiners, watchMiners } from './devices';
+import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
+import { oreTotal } from './ore';
+import { bindOreDoc } from './oreDoc';
+import { readPack } from './orePack';
+import { bindRobotDigDoc, diggerAt, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
+import { bindShipDoc, writeFlightRecord } from './shipDoc';
+import { DEFAULT_STATIONS, setStationDirectory } from './stationDirectory';
+import { ringAt } from './stations';
+
+const NOON = 20_810 * 86_400_000 + 43_200_000;
 
 /** As much of an element as the console asks for, and what it hears. */
 let press: Record<string, () => void>;
 let panel: { innerHTML: string };
+/** The part of it that is redrawn on its own, and a press in there. */
+let work: { innerHTML: string };
+let pressIn: (dataset: Record<string, string>) => void;
 
 beforeEach(() => {
-  bindRobotDoc(new Y.Doc());
+  for (const bind of [bindRobotDoc, bindShipDoc, bindDoorsDoc]) bind(new Y.Doc());
   press = {};
   const button = (name: string, value = '1') => ({
     dataset: { [name]: value },
     addEventListener: (_: string, heard: () => void) => { press[name] = heard; },
   });
+  work = { innerHTML: '', style: {} } as typeof work;
   const drawn = {
-    innerHTML: '', style: {}, addEventListener: () => {}, remove: () => {},
-    querySelector: (what: string) => (what === '[data-park]' ? button('park') : null),
+    innerHTML: '', style: {}, remove: () => {},
+    addEventListener: (_: string, heard: (e: unknown) => void) => {
+      pressIn = (dataset) => heard({ stopPropagation: () => {}, target: { closest: () => ({ dataset }) } });
+    },
+    querySelector: (what: string) => (what === '[data-park]' ? button('park') : what === '[data-work]' ? work : null),
     querySelectorAll: (what: string) =>
       what === '[data-routine]' ? [button('routine', 'idle')] : what === '[data-add]' ? [button('add', 'say')] : [],
   };
@@ -29,6 +47,8 @@ beforeEach(() => {
   vi.stubGlobal('document', { createElement: () => drawn });
 });
 afterEach(() => {
+  setStationDirectory(null);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -47,4 +67,134 @@ it('leaves the robot as it is once the right to program it is gone', () => {
   expect(readRobotConfig('d1')).toEqual(parked);
   expect(panel.innerHTML).toContain('Only the room owner can program this robot');
   ui.unmount();
+});
+
+it('leaves all else a robot is set to as it is while its script is edited', () => {
+  writeRobotConfig('d1', { routine: 'custom', ore: 'iron', parked: true });
+  const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => true });
+  ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
+  press.add();
+  const { script, ...rest } = readRobotConfig('d1')!;
+  expect([script?.length, rest]).toEqual([1, { routine: 'custom', ore: 'iron', parked: true }]);
+  ui.unmount();
+});
+
+it('has a mining robot written down where its ship is, once the room is all here', () => {
+  const ship = new Y.Doc();
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(ship);
+  const off = watchMiners();
+  ship.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+  setRoomStateArrivedCheck(() => false);
+  writeRobotConfig('d1', { routine: 'dig' });
+  expect(diggerAt('d1')).toBeNull();
+  setRoomStateArrivedCheck(() => true);
+  tendMiners();
+  expect(diggerAt('d1')?.doing).toBe('away'); // the ship is at a station
+  off();
+});
+
+/** A ship that has lain at the Silent Ring for ten minutes with a robot digging,
+ *  and what it dug. */
+function atRingTenMinutes() {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOON });
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+  const ship = new Y.Doc();
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc, bindShipDoc, bindDoorsDoc]) bind(ship);
+  writeFlightRecord({ status: 'docked', locationId: RING });
+  ship.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+  writeRobotConfig('d1', { routine: 'dig' });
+  tendMiners();
+  vi.setSystemTime(NOON + 10 * 60_000);
+  const { got } = diggerAt('d1')!.robot;
+  expect(oreTotal(got)).toBe(10);
+  return { ship, got };
+}
+const RING = ringAt('planet-sovereign');
+const HOME = DEFAULT_STATIONS[0].id;
+const flightHome = () => ({ status: 'in-flight', locationId: RING, destinationId: HOME, departedAt: Date.now(), etaAt: Date.now() + 90_000 }) as const;
+
+it.each(['flies home', 'is docked by hand'])('has its mining robots written down in the moment the ship %s, though the player leaves right after', (how) => {
+  const { got } = atRingTenMinutes();
+  const off = watchMiners();
+  if (how === 'flies home') writeFlightRecord(flightHome());
+  else {
+    setStationDirectory({ stations: () => DEFAULT_STATIONS, here: () => HOME });
+    writeDoorPairing('north', '#room=station', { transient: true });
+  }
+  off();
+  vi.setSystemTime(NOON + 60 * 60_000);
+  expect(diggerAt('d1')).toMatchObject({ doing: 'away', robot: { got } });
+});
+
+it('leaves a flight home to the game that began it, for a second', () => {
+  const { ship, got } = atRingTenMinutes();
+  const theirs = new Y.Doc();
+  Y.applyUpdate(theirs, Y.encodeStateAsUpdate(ship));
+  theirs.getMap('ship').set('flight', flightHome());
+  const written = ship.getMap('oreRobots').toJSON();
+  const off = watchMiners();
+  Y.applyUpdate(ship, Y.encodeStateAsUpdate(theirs));
+  expect(ship.getMap('oreRobots').toJSON()).toEqual(written);
+  off();
+  tendMiners(); // the watch, as an older game writes none
+  vi.setSystemTime(NOON + 60 * 60_000);
+  expect(diggerAt('d1')).toMatchObject({ doing: 'away', robot: { got } });
+});
+
+it('starts and stops a mining robot at once, and gives its ore to the owner alone', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOON });
+  const store = new Map<string, string>();
+  let full = false;
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (full) throw new Error('quota');
+      store.set(k, v);
+    },
+  });
+  const ship = new Y.Doc();
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc]) bind(ship);
+  const off = watchMiners();
+  ship.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+  let may = true;
+  const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => may });
+  ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
+  expect(work.innerHTML).toBe('');
+  writeRobotConfig('d1', { routine: 'dig' });
+  tendRobotDig({});
+  expect(work.innerHTML).toContain('a unit a minute');
+  pressIn({ digOre: 'iron' });
+  expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron' });
+  tendRobotDig({}); // the console's own word is that this ship is at a station
+  vi.setSystemTime(NOON + 12 * 60_000);
+  press.park();
+  expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron', parked: true });
+  vi.setSystemTime(NOON + 60 * 60_000);
+  expect(diggerAt('d1')).toMatchObject({ doing: 'idle', ore: { iron: 12, silica: 0 } });
+
+  // Set to something else, it still has the ore.
+  press.routine();
+  expect(work.innerHTML).toContain('It has ore in its hopper from when it was mining.');
+  may = false;
+  pressIn({ takeOre: 'iron' });
+  pressIn({ digOre: '' });
+  await Promise.resolve();
+  expect([readPack().iron, readRobotConfig('d1')?.ore]).toEqual([0, 'iron']);
+  may = true;
+  setRoomStateArrivedCheck(() => false);
+  pressIn({ takeOre: 'iron' });
+  await vi.waitFor(() => expect(panel.innerHTML).toContain('This room is still coming in'));
+  setRoomStateArrivedCheck(() => true);
+  full = true;
+  pressIn({ takeOre: 'iron' });
+  await vi.waitFor(() => expect(panel.innerHTML).toContain('so the ore stays in the hopper'));
+  expect(diggerAt('d1')?.ore.iron).toBe(12);
+  full = false;
+  pressIn({ takeOre: 'iron' });
+  await vi.waitFor(() => expect(readPack().iron).toBe(12));
+  expect(work.innerHTML).toBe('');
+  pressIn({ digOre: '' });
+  expect(readRobotConfig('d1')).toEqual({ routine: 'idle', parked: true });
+  ui.unmount();
+  off();
 });

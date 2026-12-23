@@ -6,7 +6,7 @@
  * One field, drawn wherever it is looked at from: the view outside the ship,
  * a window, and the ore cutter's own view, which borrows it for its scene
  * (cutterView.ts). It shows what is dug by now, and the drones of the others
- * who are digging (oreDoc.ts).
+ * who are digging (oreDoc.ts), robots too (robotDigDoc.ts).
  *
  * The planet the ship left hangs in the rooms' windows (world.ts); it shrinks
  * to nothing as the rocks close in.
@@ -23,6 +23,7 @@ import type { Dug } from './oreDoc';
 import { courseAt, ringDay, rocksOfDay } from './ringRocks';
 import { buildRock, onRock } from './ringRocks3d';
 import type { RockModel } from './ringRocks3d';
+import { robotsDigging, robotsDug } from './robotDigDoc';
 import type { FlightRecord } from './shipDoc';
 import { isRing, ringNearness } from './silentRing';
 
@@ -42,7 +43,7 @@ const FLIGHT_MS = 250;
 const HOVER_M = 5.2;
 const ASIDE = 0.95;
 
-/** Another player's drone at work. */
+/** Another player's drone at work, or a robot's. */
 interface Drone {
   group: THREE.Group;
   beam: CutterBeam;
@@ -63,8 +64,10 @@ export interface RingField {
 }
 
 /** The field, and what is only this file's business: when it began to close in,
- *  the drones, and what is dug as last read. */
-let field: (RingField & { models: RockModel[]; settled: boolean; since: number; drones: Map<string, Drone>; read: Dug | null }) | null = null;
+ *  the drones, and what is dug as last read, the robots' part of it apart. */
+let field: (RingField & {
+  models: RockModel[]; settled: boolean; since: number; drones: Map<string, Drone>; read: Dug | null; byRobots: ReturnType<typeof robotsDug>;
+}) | null = null;
 let unsubscribe: (() => void) | null = null;
 let lastDrones = 0;
 let planets: THREE.Object3D[] = [];
@@ -81,8 +84,8 @@ function raise(scene: THREE.Scene, day: number, since: number): void {
   group.name = 'ringField';
   scene.add(group);
   field = {
-    group, day, models: [], settled: false, since, drones: new Map(), read: null,
-    dug() { return (this.read ??= readDug(day, rocksOf(day))); },
+    group, day, models: [], settled: false, since, drones: new Map(), read: null, byRobots: {},
+    dug() { return (this.read ??= readDug(day, rocksOf(day), this.byRobots)); },
   };
   unsubscribe ??= subscribeDig(() => {
     if (field) field.read = null;
@@ -108,35 +111,32 @@ function rocksOf(day: number): ReturnType<typeof rocksOfDay> {
   return worked.rocks;
 }
 
-function sendHome(player: string): void {
-  const drone = field?.drones.get(player);
+function sendHome(who: string): void {
+  const drone = field?.drones.get(who);
   if (!drone) return;
-  field!.drones.delete(player);
+  field!.drones.delete(who);
   drone.beam.dispose();
   drone.group.removeFromParent();
-  drone.group.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.geometry.dispose();
-    (mesh.material as THREE.Material).dispose();
-  });
 }
 
-/** Everyone else's drones, each at the rock its player cuts. */
+const ROBOT = 'robot:';
+
+/** Everyone else's drones and the robots', each at the rock it cuts. */
 function callDrones(now: number): void {
   const at = othersCutting(field!.day, now);
-  for (const [player, drone] of [...field!.drones]) {
-    if (at.get(player) !== drone.rock.rock.seams[drone.seam].id) sendHome(player);
+  for (const [dock, id] of robotsDigging(now)) at.set(ROBOT + dock, id);
+  for (const [who, drone] of [...field!.drones]) {
+    if (at.get(who) !== drone.rock.rock.seams[drone.seam].id) sendHome(who);
   }
-  for (const [player, id] of at) {
-    if (field!.drones.has(player)) continue;
+  for (const [who, id] of at) {
+    if (field!.drones.has(who)) continue;
     const rock = field!.models.find((m) => m.rock.seams.some((s) => s.id === id));
     if (!rock) continue;
     const seam = rock.rock.seams.findIndex((s) => s.id === id);
-    const drone: Drone = { group: buildCutterDrone(), beam: buildBeam(), rock, seam };
+    const drone: Drone = { group: buildCutterDrone(who.startsWith(ROBOT)), beam: buildBeam(), rock, seam };
     drone.beam.setOre(rock.rock.seams[seam].ore);
     rock.group.add(drone.group, drone.beam.group);
-    field!.drones.set(player, drone);
+    field!.drones.set(who, drone);
   }
 }
 
@@ -220,6 +220,14 @@ export function tickRingField(scene: THREE.Scene, readFlight: () => FlightRecord
   here.settled = close === 1 && here.models.length === rocks.length;
   const spread = (roomViewHeight(roomHalfExtents()) / 14) * (1 + (FAR - 1) * (1 - close));
   for (const model of here.models) model.pose(now, spread);
+  // The robots dig by the clock: nobody says so when a unit comes in, or when
+  // one goes on to another seam.
+  const byRobots = robotsDug(day, now);
+  if (byRobots !== here.byRobots) {
+    here.byRobots = byRobots;
+    here.read = null;
+    lastDrones = 0;
+  }
   const gone = here.dug();
   for (const { rock, setGone } of here.models) for (const [i, seam] of rock.seams.entries()) setGone(i, gone.get(seam.id) ?? 0);
   if (Math.abs(now - lastDrones) >= DRONES_MS) {

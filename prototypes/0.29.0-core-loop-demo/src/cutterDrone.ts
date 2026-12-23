@@ -4,42 +4,58 @@
  * cutterView.ts the view from the drone).
  *
  * The other players' drones are drawn among the rocks by ringField.ts, each
- * hanging over the seam it cuts. Pure Three.js.
+ * hanging over the seam it cuts, and the mining robots' (robotDig.ts), which
+ * are trimmed in teal. Pure Three.js.
  */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { oreInfo } from './ore';
 import type { OreKind } from './ore';
 
 /** Where the beam leaves the drone, in its own frame (it looks along −Z). */
 export const NOZZLE = new THREE.Vector3(0, -0.16, -0.62);
 
-/** The drone: a squat body, four thrusters on arms, a lens and the nozzle. */
-export function buildCutterDrone(): THREE.Group {
+const HULL = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.45, fog: false });
+const LIGHTS = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+/** By its trim: what the light falls on, and what shines by itself. */
+const shapes = new Map<number, [hull: THREE.BufferGeometry, lights: THREE.BufferGeometry]>();
+
+/** A squat body, four thrusters on arms, a lens and the nozzle. */
+function droneShape(trim: number): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const [white, dark] = [0xd9dee6, 0x2a313c];
+  const at = (geometry: THREE.BufferGeometry, color: number, x: number, y: number, z: number): THREE.BufferGeometry => {
+    const { r, g, b } = new THREE.Color(color);
+    const colors = Array.from({ length: geometry.getAttribute('position').count }, () => [r, g, b]).flat();
+    return geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)).translate(x, y, z);
+  };
+  const lens = new THREE.CylinderGeometry(0.12, 0.12, 0.08, 14).rotateX(Math.PI / 2);
+  const nozzle = new THREE.CylinderGeometry(0.05, 0.09, 0.28, 10).rotateX(-Math.PI / 2);
+  const corners = [-1, 1].flatMap((x) => [-1, 1].map((z) => [x, z]));
+  return [
+    mergeGeometries([
+      at(new THREE.BoxGeometry(0.62, 0.36, 0.8), white, 0, 0, 0),
+      at(new THREE.BoxGeometry(0.66, 0.08, 0.5), trim, 0, 0, 0.05),
+      ...corners.map(([x, z]) => at(new THREE.BoxGeometry(0.34, 0.07, 0.07), dark, x * 0.42, 0.1, z * 0.3)),
+      ...corners.map(([x, z]) => at(new THREE.CylinderGeometry(0.13, 0.17, 0.2, 10), dark, x * 0.62, 0.1, z * 0.3)),
+      at(nozzle, dark, NOZZLE.x, NOZZLE.y, NOZZLE.z + 0.14),
+    ]),
+    mergeGeometries([
+      ...corners.map(([x, z]) => at(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 10), 0x8fd0ff, x * 0.62, -0.01, z * 0.3)),
+      at(lens, 0x9fe8ff, 0, 0.05, -0.43),
+    ]),
+  ];
+}
+
+/** A player's drone, or a robot's. All of a kind share one shape, which stays:
+ *  there is nothing to dispose of. */
+export function buildCutterDrone(robot = false): THREE.Group {
+  const trim = robot ? 0x2fd6c3 : 0xd4a84b;
+  if (!shapes.has(trim)) shapes.set(trim, droneShape(trim));
+  const [hull, lights] = shapes.get(trim)!;
   const g = new THREE.Group();
   g.name = 'cutterDrone';
-  const white = new THREE.MeshStandardMaterial({ color: 0xd9dee6, roughness: 0.45, metalness: 0.35, fog: false });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2a313c, roughness: 0.55, metalness: 0.6, fog: false });
-  const amber = new THREE.MeshStandardMaterial({ color: 0xd4a84b, roughness: 0.4, metalness: 0.5, fog: false });
-  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x, y, z);
-    g.add(mesh);
-    return mesh;
-  };
-  add(new THREE.BoxGeometry(0.62, 0.36, 0.8), white, 0, 0, 0);
-  add(new THREE.BoxGeometry(0.66, 0.08, 0.5), amber, 0, 0, 0.05);
-  for (const x of [-1, 1]) {
-    for (const z of [-1, 1]) {
-      add(new THREE.BoxGeometry(0.34, 0.07, 0.07), dark, x * 0.42, 0.1, z * 0.3);
-      add(new THREE.CylinderGeometry(0.13, 0.17, 0.2, 10), dark, x * 0.62, 0.1, z * 0.3);
-      add(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 10), new THREE.MeshBasicMaterial({ color: 0x8fd0ff, fog: false }), x * 0.62, -0.01, z * 0.3);
-    }
-  }
-  const lens = add(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 14), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, fog: false }), 0, 0.05, -0.43);
-  lens.rotation.x = Math.PI / 2;
-  const nozzle = add(new THREE.CylinderGeometry(0.05, 0.09, 0.28, 10), dark, NOZZLE.x, NOZZLE.y, NOZZLE.z + 0.14);
-  nozzle.rotation.x = -Math.PI / 2;
+  g.add(new THREE.Mesh(hull, HULL), new THREE.Mesh(lights, LIGHTS));
   return g;
 }
 

@@ -163,19 +163,37 @@ function toward(a: V3, b: V3, angle: number): V3 {
 /** How close two seams of one rock may come, m. */
 const SEAM_GAP_M = 2;
 
+/** A seam as far as its ore goes. */
+export type SeamOre = Pick<OreSeam, 'id' | 'ore' | 'units'>;
+
+/** What is in the day's rocks and what they are called: the amounts first, from
+ *  a stream of their own. */
+function contentsOf(day: number): Array<{ name: string; seams: SeamOre[] }> {
+  const amounts = lots(seedOf(day, 0));
+  const makes = shuffled(MAKES, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
+    id: `${rock}:${seam}`, ore, units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1),
+  })));
+  const names = shuffled(NAMES, amounts);
+  return makes.map((seams, rock) => ({ name: names[rock], seams }));
+}
+
+/** The day's seams without their rocks' shapes, which are most of the work. */
+export function seamsOfDay(day: number): SeamOre[] {
+  return contentsOf(day).flatMap(({ seams }) => seams);
+}
+
+/** What the rock of a day's seam is called. */
+export function rockNameOf(day: number, seam: string): string {
+  return contentsOf(day)[Number(seam.split(':')[0])]?.name ?? '';
+}
+
 /** The day's rocks. The same ones for everyone, however often they are asked
  *  for; the caller keeps them (working them out takes a few milliseconds). */
 export function rocksOfDay(day: number): RingRock[] {
-  // The amounts first, from a stream of their own.
-  const amounts = lots(seedOf(day, 0));
-  const makes = shuffled(MAKES, amounts).map((ores) => shuffled(ores, amounts).map((ore) => ({
-    ore, units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1),
-  })));
-  const names = shuffled(NAMES, amounts);
-  return makes.map((seams, index) => rockOf(day, index, names[index], seams));
+  return contentsOf(day).map(({ name, seams }, index) => rockOf(day, index, name, seams));
 }
 
-function rockOf(day: number, index: number, name: string, seams: Array<Pick<OreSeam, 'ore' | 'units'>>): RingRock {
+function rockOf(day: number, index: number, name: string, seams: readonly SeamOre[]): RingRock {
   const lot = lots(seedOf(day, index + 1));
   const between = (lo: number, hi: number): number => lo + (hi - lo) * (lot() / 0x1_0000_0000);
   const anyway = (): V3 => {
@@ -206,7 +224,7 @@ function rockOf(day: number, index: number, name: string, seams: Array<Pick<OreS
     seams: [],
   };
 
-  for (const [i, { ore, units }] of seams.entries()) {
+  for (const { id, ore, units } of seams) {
     // The first course that keeps clear of the seams before it, or else the
     // clearest of all those tried.
     let best: V3[] = [];
@@ -219,7 +237,7 @@ function rockOf(day: number, index: number, name: string, seams: Array<Pick<OreS
         bestGap = gap;
       }
     }
-    rock.seams.push({ id: `${index}:${i}`, ore, units, course: best });
+    rock.seams.push({ id, ore, units, course: best });
   }
   return rock;
 }

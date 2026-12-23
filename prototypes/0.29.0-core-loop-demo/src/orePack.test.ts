@@ -4,7 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { PACK_LIMIT, madeFor, packRoom, readPack, spendOre, stowOre, subscribePack, withPack } from './orePack';
+import { noOre } from './ore';
+import { PACK_LIMIT, madeFor, packRoom, readPack, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -80,6 +81,38 @@ describe('the ore pack', () => {
       expect(madeFor('home')).toBeNull();
       expect(readPack()).toEqual({ iron: 1, silica: 0 });
     }
+  });
+
+  it('takes in all of what comes out of a hopper or nothing, and keeps count of it', () => {
+    store.set(KEY, JSON.stringify({ iron: 20, silica: 0, id: 'a1' }));
+    const nothing = () => noOre();
+    expect(stowFrom('h1', { iron: 31, silica: 0 }, nothing)).toBeNull();
+    expect(tookAll()).toEqual({ pack: 'a1', took: new Map() });
+    expect(stowFrom('h1', { iron: 10, silica: 2 }, nothing)).toEqual({ iron: 10, silica: 2 });
+    expect(stowFrom('h2', { iron: 0, silica: 5 }, nothing)).toEqual({ iron: 0, silica: 5 });
+    expect(stowFrom('h1', { iron: 3, silica: 0 }, nothing)).toEqual({ iron: 13, silica: 2 });
+    expect(readPack()).toEqual({ iron: 33, silica: 7 });
+    expect(spendOre({ iron: 33, silica: 7 }, beams(1), 'home')).toBe(true);
+    expect([...tookAll().took.keys()]).toEqual(['h2', 'h1']); // the last one last
+    full = true;
+    expect(stowFrom('h1', { iron: 1, silica: 0 }, nothing)).toBeNull();
+    expect(readPack()).toEqual(noOre());
+  });
+
+  it("goes on from the room's word when that says more than its own", () => {
+    store.set(KEY, JSON.stringify({ iron: 0, silica: 0, id: 'a1' }));
+    const asked = vi.fn(() => ({ iron: 40, silica: 0 }));
+    expect(stowFrom('h1', { iron: 5, silica: 5 }, asked)).toEqual({ iron: 45, silica: 5 });
+    expect(asked).toHaveBeenCalledWith('a1');
+    expect(stowFrom('h1', { iron: 5, silica: 0 }, asked)).toEqual({ iron: 50, silica: 5 });
+  });
+
+  it('remembers the hoppers it took from last, of all the ships anyone has, and no end of them', () => {
+    const before = Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [`h${i}`, { iron: i, silica: 0 }]));
+    store.set(KEY, JSON.stringify({ iron: 0, silica: 0, id: 'a1', took: before }));
+    for (const hopper of ['h0', 'new']) stowFrom(hopper, { iron: 1, silica: 0 }, noOre);
+    const { took } = tookAll();
+    expect([took.size, took.get('h0')?.iron, took.has('h1'), took.get('h2')?.iron, took.get('new')?.iron]).toEqual([1024, 1, false, 2, 1]);
   });
 
   it('says so when a change cannot be kept', () => {

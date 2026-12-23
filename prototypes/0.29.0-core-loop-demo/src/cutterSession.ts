@@ -36,6 +36,7 @@ import { ringAhead, ringField } from './ringField';
 import { CRYSTALS, courseAt } from './ringRocks';
 import type { OreSeam } from './ringRocks';
 import type { RockModel } from './ringRocks3d';
+import { robotsDigging } from './robotDigDoc';
 import { isLeft, leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
 export interface CutterUIDeps {
@@ -361,7 +362,8 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
       parts.dark.style.transition = '';
       parts.dark.style.opacity = '0';
     });
-    const start = whereToStart(field.models.map((m) => m.rock), field.dug(), othersCutting(field.day).values());
+    const atWork = [...othersCutting(field.day).values(), ...robotsDigging().values()];
+    const start = whereToStart(field.models.map((m) => m.rock), field.dug(), atWork);
     overSeam = start.seam;
     goToRock(start.rock, start.seam);
     say(guide());

@@ -5,6 +5,7 @@ import * as Y from 'yjs';
 
 vi.mock('./identity', () => ({ getPlayerId: () => 'ann' }));
 
+import { setRoomStateArrivedCheck } from './croupier';
 import { catchUp, isLoose, newCut } from './oreDig';
 import type { Cut } from './oreDig';
 import { bindOreDoc, readDug } from './oreDoc';
@@ -69,6 +70,21 @@ describe('a unit cut loose', () => {
     letGo();
     expect(await coming).toBe('left');
     expect([readPack().iron, dug(), ship.getMap('oreDig').size, isLoose(cut)]).toEqual([0, 0, 0, true]);
+  });
+
+  it('clears away the days before yesterday, once the room is all here', async () => {
+    letGo();
+    const ship = new Y.Doc();
+    bindOreDoc(ship);
+    const cutOn = async (days: number): Promise<number[]> => {
+      await bringIn(loose(0), seam, DAY + days, () => true);
+      return [...ship.getMap('oreDig').keys()].map((key) => Number(key.slice(1, key.indexOf(':'))) - DAY);
+    };
+    expect([await cutOn(0), await cutOn(1)]).toEqual([[0], [0, 1]]);
+    setRoomStateArrivedCheck(() => false);
+    expect(await cutOn(2)).toEqual([0, 1, 2]);
+    setRoomStateArrivedCheck(() => true);
+    expect(await cutOn(2)).toEqual([1, 2]);
   });
 
   it('hangs there loose when the pack cannot take it', async () => {
