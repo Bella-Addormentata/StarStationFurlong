@@ -93,10 +93,10 @@ vi.stubGlobal('window', {
 
 const {
   bindCasinoDoc, buyInChips, casinoWhole, readBetTime, readChips, readCrapsTableState, readMyBets, readMyCrapsBets, readTableState,
-  writeCrapsFairnessPref, writeCrapsTableState, writeMyBets, writeMyCrapsBets, writeTableState,
+  tableIncOf, writeCrapsFairnessPref, writeCrapsTableState, writeMyBets, writeMyCrapsBets, writeTableState,
 } = await import('./casinoDoc');
 const {
-  beatCroupier, croupierAway, HEARTBEAT_STALE_MS, noteTablesRunning, openBetting, RECONNECTING_NOTICE, setSoleCroupierPredicate,
+  beatCroupier, betWindowMs, croupierAway, HEARTBEAT_STALE_MS, noteTablesRunning, openBetting, RECONNECTING_NOTICE, setSoleCroupierPredicate,
   TABLE_LEASE_LAPSE_MS, tickAutoCroupier,
 } = await import('./croupier');
 const { openCrapsBetting } = await import('./crapsCroupier');
@@ -623,6 +623,8 @@ describe("a table the owner's robot runs, from a guest's page", () => {
     expect(readTableState(t)?.phaseDeadline).toBe(Date.now() + 20_000);
     owner.press('bet-time-less');
     expect(owner.said()).toBe('BETS STAY OPEN 18 SECONDS · FROM THE NEXT ROUND ON');
+    // Every page is told what this round keeps, one that takes the table over too.
+    expect(betWindowMs(t, { inc: tableIncOf(t, readTableState(t)!), r: 1 })).toBe(20_000);
     tickAutoCroupier(t);
     expect(readTableState(t)?.phaseDeadline).toBe(Date.now() + 20_000);
     owner.unmount();
@@ -634,9 +636,10 @@ describe("a table the owner's robot runs, from a guest's page", () => {
     guest.unmount();
   });
 
-  it('a win is told by neither the status line nor my rail until the ball lies, and the robot can tell that it still rolls', async () => {
+  // (On a page of a few frames a second the ball rolls on when the next round is open.)
+  for (const [on, rollMs] of [['a page that keeps up', 5_000], ['a slow page, past the end of the show', 14_000]] as const) it(`on ${on}, a win is told by neither the status line nor my rail until the ball lies, and the robot can tell that it still rolls`, async () => {
     setSoleCroupierPredicate(() => true);
-    const t = 'roulette-owner-roll';
+    const t = `roulette-owner-roll-${rollMs}`;
     FURNITURE.push({ id: t, kind: 'roulette-table', pos: { x: 0, z: 0 }, rot: 0, movable: true });
     writeCrapsFairnessPref(t, 'rng');
     buyInChips(me, 100);
@@ -653,7 +656,7 @@ describe("a table the owner's robot runs, from a guest's page", () => {
         if (key === 'halfZ') return 0.44;
         if (key === 'toScreen') return () => null;
         if (key === 'wheelSpinning') return () => Date.now() < stopsAt;
-        if (key === 'wheelSpin') return () => { stopsAt = Date.now() + 5_000; };
+        if (key === 'wheelSpin') return () => { stopsAt = Date.now() + rollMs; };
         if (key === 'setRailStacks') return (st: readonly { denom: number; count: number }[]) => { rail = st.reduce((k, x) => k + x.denom * x.count, 0); };
         return () => undefined;
       },
@@ -670,7 +673,8 @@ describe("a table the owner's robot runs, from a guest's page", () => {
       if (lies()) break;
       tickAutoCroupier(t);
       for (let k = 0; k < 5; k++) await Promise.resolve();
-      if (readTableState(t)?.phase === 'settled') {
+      const s = readTableState(t);
+      if (s?.phase === 'settled' || s?.round === 2) {
         for (const look of [() => {}, () => ui.update(0.1)]) {
           look();
           rolled += 1;
@@ -681,17 +685,17 @@ describe("a table the owner's robot runs, from a guest's page", () => {
       } else ui.update(0.1);
       await run(100);
     }
-    expect(rolled).toBeGreaterThan(90);
+    expect(rolled).toBeGreaterThan(rollMs / 50 - 10);
     casinoTablesFrame(0.1, new Map([[t, h]]));
     ui.update(0.1);
     expect(tableInMotion(t, h)).toBe(false);
-    expect(status()).toMatch(/^● \d+ (RED|BLACK|GREEN) — YOU WIN$/);
+    expect(status()).toMatch(rollMs < 9_000 ? /^● \d+ (RED|BLACK|GREEN) — YOU WIN$/ : /ROUND 2 — PLACE YOUR BETS/);
     expect(readChips(me)).toBeGreaterThan(balance);
     expect(rail).toBe(readChips(me));
     ui.unmount();
     // Another room's table under the same id, its result showing as this page
     // comes in: found so, never spun here.
-    const there = { ...readTableState(t)!, round: 5 };
+    const there = { ...readTableState(t)!, phase: 'settled' as const, result: 7, round: 5 };
     bindCasinoDoc(new Y.Doc());
     writeTableState(t, there);
     expect(tableInMotion(t, h)).toBe(false);

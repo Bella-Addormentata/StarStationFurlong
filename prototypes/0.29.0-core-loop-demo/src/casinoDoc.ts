@@ -30,7 +30,7 @@
  *   seat:<tableId>:<playerId> → TableSeat (owner-written while at the table)
  *   throw:<tableId>           → DiceThrow (the shooter's fling, or the
  *                                        stickman's when it throws for them)
- *   cfg:bettime:<tableId>     → seconds  how long a roulette table's bets stay
+ *   cfg:bettime:<tableId>     → BetTime  how long a roulette table's bets stay
  *                                        open (owner-set, readBetTime)
  *   cfg:computed:<tableId>    → { v: 1, inc } the table is a computed one,
  *                                        on incarnation `inc` (`c` + 24 hex);
@@ -6958,10 +6958,9 @@ export function writeCrapsFairnessPref(tableId: string, mode: FairnessMode): voi
 // 🎡 A roulette table's BET TIME: how long its bets stay open once the first chip
 // is down, in whole seconds, as the module's owner set it on the ⚙ card (issue
 // #77). Synced so every page's timer agrees (croupier.ts betWindowMs), whoever
-// runs the rounds: the players' pages or the owner's robot. Plain number in the
-// casino map (`cfg:bettime:<tableId>`); a bad/absent value reads as none, the
-// table's usual time. No fold reads it, so it decides no result: a round is
-// closed by a bettor's page, late or early, as before.
+// runs the rounds: the players' pages or the owner's robot. A bad/absent value
+// reads as none, the table's usual time. No fold reads it, so it decides no
+// result: a round is closed by a bettor's page, late or early, as before.
 
 /** The shortest and the longest bet time a table takes, in seconds. The
  *  longest leaves a table that waits for its close well inside the minute
@@ -6970,15 +6969,37 @@ export function writeCrapsFairnessPref(tableId: string, mode: FairnessMode): voi
 export const BET_TIME_MIN = 10;
 export const BET_TIME_MAX = 45;
 
-export function readBetTime(tableId: string): number | null {
-  const v = ensureMap().get(`cfg:bettime:${tableId}`);
-  return Number.isInteger(v) && (v as number) >= BET_TIME_MIN && (v as number) <= BET_TIME_MAX ? (v as number) : null;
+/** Round `r` of a table's incarnation `inc` (tableIncOf; a computed table's
+ *  own). */
+export interface TableRound {
+  inc: string;
+  r: number;
 }
 
-export function writeBetTime(tableId: string, seconds: number): void {
+/** `cfg:bettime:<tableId>`: `s` seconds; and the round whose bets were open
+ *  as the owner set that, with the seconds it began with (`keep`). A page that
+ *  comes in while it runs, or takes the table over, has seen nothing of how
+ *  it began. */
+interface BetTime {
+  s: number;
+  keep?: TableRound & { s: number };
+}
+
+const isBetTime = (s: unknown): s is number =>
+  Number.isInteger(s) && (s as number) >= BET_TIME_MIN && (s as number) <= BET_TIME_MAX;
+
+/** The bet time set at a table, or the one `round` keeps; null for none. */
+export function readBetTime(tableId: string, round?: TableRound): number | null {
+  const v = ensureMap().get(`cfg:bettime:${tableId}`) as Partial<BetTime> | null | undefined;
+  const keep = v?.keep;
+  if (round && keep?.inc === round.inc && keep.r === round.r && isBetTime(keep.s)) return keep.s;
+  return isBetTime(v?.s) ? v.s : null;
+}
+
+export function writeBetTime(tableId: string, seconds: number, keep?: BetTime['keep']): void {
   const map = ensureMap();
   boundDoc!.transact(() => {
-    map.set(`cfg:bettime:${tableId}`, seconds);
+    map.set(`cfg:bettime:${tableId}`, { s: seconds, ...(keep ? { keep } : {}) } satisfies BetTime);
   });
 }
 

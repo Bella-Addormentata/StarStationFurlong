@@ -538,10 +538,9 @@ interface TableState {
   rearm: { r: number; at: number } | null;
   /** When round r's window started on this page (windowOf) and how long it
    *  stays open, both kept for the round: a version that left the session (a
-   *  trim) or one counted late doesn't move it, nor does a bet time the owner
-   *  sets while it runs. Gone with a re-arm, with every first-seen time, and
-   *  with a checkpoint, unless it is for the round after it and this page
-   *  never saw that round closed (noteResult). */
+   *  trim) or one counted late doesn't move it. Gone with a re-arm, with
+   *  every first-seen time, and with a checkpoint, unless it is for the round
+   *  after it and this page never saw that round closed (noteResult). */
   window: { r: number; at: number; ms: number } | null;
   /** At craps: this page's own fling for round r (noteComputedFling), when
    *  and with which seed; never from the throw record. A re-show of the
@@ -1904,13 +1903,18 @@ function windowStart(st: TableState, sc: Scan, o: number, showEnd: number, now: 
  * stamp doesn't move it; but never before the end of the show on screen
  * (`showEnd`), so a late rewrite of the round before, shown again, gives
  * every player a full window after it. A re-arm clears what was kept
- * (build), and so does a wake.
+ * (build), and so does a wake. It is open for the round's own bet time
+ * (croupier setBetTime), on a page that comes in while it runs too; one that
+ * is armed again, for the owner's as it is by then.
  */
 function windowOf(st: TableState, sc: Scan, o: number, showEnd: number, now: number): number | null {
   const w = st.window;
   if (w && w.r === o) return Math.max(w.at, showEnd);
   const at = windowStart(st, sc, o, showEnd, now);
-  if (at !== null) st.window = { r: o, at, ms: st.game === 'craps' ? CRAPS_BET_WINDOW_MS : betWindowMs(st.t) };
+  if (at !== null) {
+    const again = st.rearm?.r === o;
+    st.window = { r: o, at, ms: st.game === 'craps' ? CRAPS_BET_WINDOW_MS : betWindowMs(st.t, again ? undefined : { inc: st.inc, r: o }) };
+  }
   return at;
 }
 

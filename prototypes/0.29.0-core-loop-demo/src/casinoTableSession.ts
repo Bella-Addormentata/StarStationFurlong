@@ -53,7 +53,7 @@ import {
   computedIncOf, isComputedFor, readAllBets,
   readAllCrapsBets, readChips, readSeedRecord, readCrapsBackendPref, readCrapsFairnessPref, readCrapsTableState,
   readDiceThrow, readMyBets, readMyCrapsBets, readSeat, readSeats, readTableState,
-  subscribeCasino, tableIncOf, writeBetTime, writeCrapsBackendPref, writeCrapsFairnessPref,
+  subscribeCasino, tableIncOf, writeCrapsBackendPref, writeCrapsFairnessPref,
   writeDiceThrow, writeMyBets, writeMyCrapsBets, writeMySeat, writeTableState,
 } from './casinoDoc';
 import type { DiceThrow, TableSeat } from './casinoDoc';
@@ -62,7 +62,7 @@ import type { CasinoTableVisualHandle, FeltStack, RailSpec, RailStack } from './
 import { CHIP_DENOMS, railChipCounts } from './chipDisplay';
 import {
   betWindowMs, closeBetting, croupierAway, isCroupierLive, nextBetTime, openBetting, RECONNECTING_NOTICE, rollAndSettle,
-  ROULETTE_PAGE_ID, spinSeenAt, SPIN_TAKEOVER_MS, tablesAwake,
+  ROULETTE_PAGE_ID, setBetTime, spinSeenAt, SPIN_TAKEOVER_MS, tablesAwake,
 } from './croupier';
 import {
   computedCheckpointView, computedCrapsClose, computedDecidedTo, computedFairOnlyView, computedFlungFor, computedMine, computedOldBuildDriving, computedContested, computedRollChange,
@@ -1724,10 +1724,14 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
   // ── Rail + hand ───────────────────────────────────────────────────────────
 
   /** 🎡 What the spin on screen paid me, while its ball still rolls: mine
-   *  already, but on my rail it would tell the result before the wheel does. */
+   *  already, but on my rail it would tell the result before the wheel does.
+   *  (On a slow page the next round can open before the ball lies.) */
+  let paidRolling = 0;
   const payRolling = (): number => {
     const s = game === 'roulette' && animating() ? rouletteState() : null;
-    return s?.phase === 'settled' ? s.payouts?.[me] ?? 0 : 0;
+    if (!s) paidRolling = 0;
+    else if (s.phase === 'settled') paidRolling = s.payouts?.[me] ?? 0;
+    return paidRolling;
   };
   let payHeldBack = 0;
 
@@ -2994,13 +2998,14 @@ export function createCasinoTableUI(deps: CasinoTableUIDeps): DeviceUI {
   };
 
   /** 🎡 − or + on that row: the time one step on, for this table's next window
-   *  (a round whose bets are open keeps the time it started with). */
+   *  (a round whose bets are open keeps the time it began with). */
   const pressBetTime = (longer: boolean): void => {
     const next = game === 'roulette' ? nextBetTime(itemId, longer) : null;
     if (next === null) return;
-    writeBetTime(itemId, next);
-    const running = phase() === 'betting' && deadline() != null;
-    say(`BETS STAY OPEN ${next} SECONDS${running ? ' · FROM THE NEXT ROUND ON' : ''}`);
+    const s = rouletteState();
+    const open = s?.phase === 'betting' && s.phaseDeadline != null ? { inc: tableIncOf(itemId, s), r: s.round } : null;
+    setBetTime(itemId, next, open);
+    say(`BETS STAY OPEN ${next} SECONDS${open ? ' · FROM THE NEXT ROUND ON' : ''}`);
   };
 
   const renderCard = (): void => {

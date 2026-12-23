@@ -4,7 +4,8 @@
  * steps the ⚙ card takes (croupier nextBetTime), and the two timers that go
  * by it: every page's own at a players' table (computedTable windowOf), the
  * robot's at an owner-run one (croupier tickAutoCroupier). Either way a round
- * keeps the time its window started with. The card's presses are in
+ * keeps the time it began with, which the setting names (croupier setBetTime)
+ * for the pages that come in later. The card's presses are in
  * computedTablePresses.test.ts and casinoTablePresses.test.ts.
  *
  * Each page is its own load of the casino modules with its own Y.Doc
@@ -55,15 +56,40 @@ describe('the setting', () => {
   it('anything but whole seconds from 10 to 45 reads as none', async () => {
     const [a] = await openRoom(['A'], T0);
     const casino = a.doc.getMap('casino');
-    for (const junk of [0, 9, 46, 1e9, -20, 20.5, NaN, Infinity, '20', true, null, { s: 20 }, [20]]) {
-      a.doc.transact(() => casino.set(`cfg:bettime:${TABLE}`, junk));
-      expect(a.casino.readBetTime(TABLE), String(junk)).toBeNull();
-      expect(a.croupier.betWindowMs(TABLE), String(junk)).toBe(18_000);
+    const round = { inc: 'c1', r: 3 };
+    for (const junk of [0, 9, 46, 1e9, -20, 20.5, NaN, Infinity, '20', true, null, {}, [20]]) {
+      for (const v of [junk, { s: junk }, { s: junk, keep: { ...round, s: junk } }]) {
+        a.doc.transact(() => casino.set(`cfg:bettime:${TABLE}`, v));
+        expect(a.casino.readBetTime(TABLE, round), JSON.stringify(v)).toBeNull();
+        expect(a.croupier.betWindowMs(TABLE), JSON.stringify(v)).toBe(18_000);
+      }
+      for (const keep of [junk, { ...round, s: junk }, { ...round, r: junk, s: 30 }, { ...round, inc: junk, s: 30 }]) {
+        a.doc.transact(() => casino.set(`cfg:bettime:${TABLE}`, { s: 20, keep }));
+        expect(a.casino.readBetTime(TABLE, round), JSON.stringify(keep)).toBe(20);
+      }
     }
     for (const s of [10, 17, 45]) {
       a.casino.writeBetTime(TABLE, s);
       expect(a.croupier.betWindowMs(TABLE)).toBe(s * 1000);
     }
+  });
+
+  it('the round whose bets are open keeps the time it began with, however often the owner sets another', async () => {
+    const [a, b] = await openRoom(['A', 'B'], T0);
+    const open = { inc: 'c1', r: 3 };
+    /** Seconds: the setting, then what three rounds have. */
+    const secs = (p: Page): number[] =>
+      [undefined, open, { inc: 'c1', r: 4 }, { inc: 'c2', r: 3 }].map((round) => p.croupier.betWindowMs(TABLE, round) / 1000);
+    a.croupier.setBetTime(TABLE, 10, open);
+    expect(secs(a)).toEqual([10, 18, 10, 10]);
+    a.croupier.setBetTime(TABLE, 30, open);
+    sync(T0, a, b);
+    for (const p of [a, b]) expect(secs(p)).toEqual([30, 18, 30, 30]);
+    b.croupier.setBetTime(TABLE, 40, { inc: 'c1', r: 4 });
+    expect(secs(b)).toEqual([40, 40, 30, 40]);
+    // With no bets open, it is every round's from now on.
+    b.croupier.setBetTime(TABLE, 12, null);
+    expect(secs(b)).toEqual([12, 12, 12, 12]);
   });
 
   it('goes with a table taken out of the room, and stays with one that changes hands', async () => {
@@ -111,6 +137,12 @@ describe('the setting', () => {
   });
 });
 
+/** The round whose bets are open on page `p` at a players' table, as its card names it. */
+const openRound = (p: Page, now: number) => {
+  const v = viewOf(p, clockOf(p, now))!;
+  return { inc: v.inc, r: v.round };
+};
+
 describe('at a players\' table', () => {
   it('every page counts the owner\'s time from the first chip, and the bets close then', async () => {
     for (const secs of [10, 45]) {
@@ -135,7 +167,7 @@ describe('at a players\' table', () => {
       b.table.writeComputedSlip(TABLE, [black(20)], clockOf(b, T0));
       sync(T0, ...pages);
       run(pages, T0 + STEP, T0 + 5_000, { step: STEP });
-      a.casino.writeBetTime(TABLE, after);
+      a.croupier.setBetTime(TABLE, after, openRound(a, T0 + 5_000));
       sync(T0 + 5_000, ...pages);
       // (Another player's chip doesn't start it anew.)
       a.table.writeComputedSlip(TABLE, [red(10)], clockOf(a, T0 + 5_000));
@@ -151,13 +183,35 @@ describe('at a players\' table', () => {
     });
   }
 
+  for (const [what, before, after] of [['shorter', 45, 10], ['longer', 10, 45]] as const) {
+    it(`a player who comes in while bets are open, after the time was made ${what}, bets in a round of the time it began with`, async () => {
+      const pages = await openRoom(['A', 'B', 'C'], T0);
+      const [a, b, c] = pages;
+      a.casino.writeBetTime(TABLE, before);
+      sync(T0, a, b);
+      b.table.writeComputedSlip(TABLE, [black(20)], clockOf(b, T0));
+      sync(T0, a, b);
+      run([a, b], T0 + STEP, T0 + 5_000, { step: STEP });
+      a.croupier.setBetTime(TABLE, after, openRound(a, T0 + 5_000));
+      run([a, b], T0 + 5_000 + STEP, T0 + 8_000, { step: STEP });
+      sync(T0 + 8_000, ...pages);
+      expect(c.table.writeComputedSlip(TABLE, [red(10)], clockOf(c, T0 + 8_000))).toBe('ok');
+      sync(T0 + 8_000, ...pages);
+      // (Its own count starts as it comes in. The player who was there closes the round, after a turn left to the other.)
+      expect(viewOf(c, clockOf(c, T0 + 8_000))!.phaseDeadline).toBe(T0 + 8_000 + before * 1000);
+      const closedAt = run(pages, T0 + 8_000 + STEP, T0 + 70_000, { step: STEP, until: () => keysIn(a, 'c', 1).length > 0 });
+      expect(closedAt).toBeGreaterThanOrEqual(T0 + before * 1000);
+      expect(closedAt).toBeLessThanOrEqual(T0 + before * 1000 + a.table.STAGGER_MS + STEP);
+    });
+  }
+
   it('a window that ran out with every chip taken down starts again with the time as it is by then', async () => {
     const [a] = await openRoom(['A'], T0);
     a.casino.writeBetTime(TABLE, 10);
     a.table.writeComputedSlip(TABLE, [red(10)], T0);
     expect(viewOf(a, T0)!.phaseDeadline).toBe(T0 + 10_000);
     a.table.writeComputedSlip(TABLE, [], clockOf(a, T0 + 5_000));
-    a.casino.writeBetTime(TABLE, 25);
+    a.croupier.setBetTime(TABLE, 25, openRound(a, T0 + 5_000));
     expect(viewOf(a, clockOf(a, T0 + 5_000))!.phaseDeadline).toBe(T0 + 10_000);
     expect(viewOf(a, clockOf(a, T0 + 10_000))!.phaseDeadline).toBeUndefined();
     a.table.writeComputedSlip(TABLE, [red(10)], clockOf(a, T0 + 12_000));
@@ -189,6 +243,7 @@ describe('at an owner-run table, its robot driving', () => {
     a.casino.writeMyBets(T, 'player-Bob', round, [{ type: 'red', amount: 10 }]);
   };
   const stateOf = (a: Page) => a.casino.readTableState(T)!;
+  const roundOf = (a: Page) => ({ inc: a.casino.tableIncOf(T, stateOf(a)), r: stateOf(a).round });
   /** The robot's ticks from `from` until its state passes `until` (or `to`):
    *  the time of that tick. */
   async function tick(a: Page, from: number, to: number, until: () => boolean): Promise<number> {
@@ -216,7 +271,7 @@ describe('at an owner-run table, its robot driving', () => {
       a.casino.writeBetTime(T, before);
       bet(a, 1);
       await tick(a, T0, T0 + 3_000, () => a.croupier.betWindowMs(T) === before * 1000 && Date.now() === T0 + 3_000);
-      a.casino.writeBetTime(T, after);
+      a.croupier.setBetTime(T, after, roundOf(a));
       expect(await tick(a, T0 + 3_100, T0 + 60_000, () => stateOf(a).phase === 'closing')).toBe(T0 + before * 1000);
       const open = await tick(a, T0 + before * 1000, T0 + 90_000, () => stateOf(a).round === 2);
       bet(a, 2);
@@ -224,6 +279,24 @@ describe('at an owner-run table, its robot driving', () => {
       expect(stateOf(a)).toMatchObject({ phase: 'betting', round: 2, phaseDeadline: open + 100 + after * 1000 });
     });
   }
+
+  it('another page of the owner\'s that takes over leaves a round the time it began with, not a shorter one set since', async () => {
+    const [a, b] = await openRoom(['A', 'B'], T0);
+    a.croupier.noteTablesRunning(T0);
+    a.casino.writeCrapsFairnessPref(T, 'rng');
+    a.casino.writeBetTime(T, 40);
+    a.casino.buyInChips('player-Bob', 100);
+    a.croupier.openBetting(T, 1);
+    bet(a, 1);
+    a.croupier.tickAutoCroupier(T);
+    a.croupier.setBetTime(T, 10, roundOf(a));
+    sync(T0 + 5_000, a, b);
+    expect(await tick(b, T0 + 12_000, T0 + 60_000, () => stateOf(b).phase === 'closing')).toBe(T0 + 40_000);
+    const open = await tick(b, T0 + 40_100, T0 + 90_000, () => stateOf(b).round === 2);
+    bet(b, 2);
+    await tick(b, open + 100, open + 100, () => true);
+    expect(stateOf(b).phaseDeadline).toBe(open + 100 + 10_000);
+  });
 
   it('a page that takes over from one whose clock ran ahead gives the round the owner\'s time on its own', async () => {
     const [a, b] = await openRoom(['A', 'B'], T0);

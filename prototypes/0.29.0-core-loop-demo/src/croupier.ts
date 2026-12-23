@@ -68,6 +68,7 @@ import {
   tableOpening,
   tableWritable,
   transactCasino,
+  writeBetTime,
   writeComputedOff,
   writeCroupierBeat,
   writeSettledState,
@@ -75,7 +76,7 @@ import {
   writeTableState,
   whenCasinoWhole,
 } from './casinoDoc';
-import type { TableClosing, TableOperatorLease } from './casinoDoc';
+import type { TableClosing, TableOperatorLease, TableRound } from './casinoDoc';
 import type { GameName } from './computedFold';
 import { getPlayerId } from './identity';
 import { pocketColor, resolveRound } from './games/roulette';
@@ -96,11 +97,17 @@ export const BET_WINDOW_MS = 18_000;
 export const BET_TIMES: readonly number[] = [BET_TIME_MIN, 12, 15, BET_WINDOW_MS / 1000, 20, 25, 30, 35, 40, BET_TIME_MAX];
 
 /** 🎡 How long roulette table `tableId`'s bets stay open once the first chip
- *  lands, as its owner has it set now (issue #77). A round takes it as its
- *  window starts and keeps it, so a change goes for the rounds after it:
- *  nobody at the table loses time they were counting on. */
-export function betWindowMs(tableId: string): number {
-  return (readBetTime(tableId) ?? BET_WINDOW_MS / 1000) * 1000;
+ *  lands, as its owner has it set now (issue #77); or how long they do in
+ *  `round`, which may have begun with another time (setBetTime). */
+export function betWindowMs(tableId: string, round?: TableRound): number {
+  return (readBetTime(tableId, round) ?? BET_WINDOW_MS / 1000) * 1000;
+}
+
+/** 🎡 Set roulette table `tableId`'s bet time. The round whose bets are `open`
+ *  keeps the time it began with, on every page, so nobody at the table loses
+ *  time they were counting on: the new one goes for the rounds after it. */
+export function setBetTime(tableId: string, seconds: number, open: TableRound | null): void {
+  writeBetTime(tableId, seconds, open ? { ...open, s: betWindowMs(tableId, open) / 1000 } : undefined);
 }
 
 /** 🎡 The bet time one step longer or shorter than table `tableId`'s, for the
@@ -208,11 +215,13 @@ function noteLease(lease: TableOperatorLease | null, now: number): void {
   }
 }
 
-/** Nobody of this player's is driving: no lease, a lapsed one, or one an
- *  earlier deed holder's page left. */
-function leaseIsFree(lease: TableOperatorLease | null, now: number, playerId: string): boolean {
-  return !lease || lease.player !== playerId
-    || (leaseSeen !== null && now - leaseSeen.at >= TABLE_LEASE_LAPSE_MS);
+/** Nobody is driving: no lease, or one that has sat still for a lapse. Whose
+ *  it is doesn't matter: the owner's other computer is another player id in
+ *  the room, and taking its lease at once had the two of them take it from
+ *  each other for good, neither ever driving. (One an earlier deed holder's
+ *  page left lapses like any other.) */
+function leaseIsFree(lease: TableOperatorLease | null, now: number): boolean {
+  return !lease || (leaseSeen !== null && now - leaseSeen.at >= TABLE_LEASE_LAPSE_MS);
 }
 
 /** 🧮 Does a build before `min` drive this room's tables: a lease whose
@@ -372,7 +381,7 @@ export function takeTableTurn(
   if (lease?.page !== pageId) {
     // Nor a fresh claim on a doc holding part of an update at all: the
     // driver's renewal parked there reads as no lease.
-    if (!casinoWhole() || !leaseIsFree(lease, now, playerId)) return false;
+    if (!casinoWhole() || !leaseIsFree(lease, now)) return false;
     writeTableOperatorLease({ page: pageId, player: playerId, beat: 1, build: TABLE_BUILD });
     leaseClaimedAt = now;
     leaseRenewedAt = now;
@@ -706,11 +715,6 @@ export function dropBareSwitch(tableId: string, now: number): boolean {
   return true;
 }
 
-/** 🎡 The betting window this page armed last at each table (the incarnation
- *  and round it is of, and its length), so a bet time made shorter while it
- *  runs doesn't cut it (tickAutoCroupier). */
-const armedFor = new Map<string, { inc: string; round: number; ms: number }>();
-
 /**
  * One operator tick for one table. Idempotent per frame — only writes on a real
  * transition. The window ARMS on the first bet (so an empty table stays quiet),
@@ -748,12 +752,8 @@ export function tickAutoCroupier(tableId: string): void {
     }
     return;
   }
-  const betMs = betWindowMs(tableId);
-  // (The window this page armed runs out as it was armed, whatever the owner
-  // has set since.)
-  const armed = armedFor.get(tableId);
-  const armedMs = armed?.inc === tableIncOf(tableId, s) && armed.round === s.round ? armed.ms : 0;
-  const span = s.phase === 'betting' ? Math.max(betMs, armedMs) : s.phase === 'closing' ? CLOSING_MS : SHOW_MS;
+  const betMs = betWindowMs(tableId, { inc: tableIncOf(tableId, s), r: s.round });
+  const span = s.phase === 'betting' ? betMs : s.phase === 'closing' ? CLOSING_MS : SHOW_MS;
   const deadline = timerOnThisClock(s, span, now);
   if (deadline !== s.phaseDeadline) {
     writeTableState(tableId, { ...s, phaseDeadline: deadline });
@@ -763,7 +763,6 @@ export function tickAutoCroupier(tableId: string): void {
     if (s.phaseDeadline == null) {
       // Arm the clock the moment the first chip is on the felt.
       if (Object.keys(readAllBets(tableId, s.round)).length > 0) {
-        armedFor.set(tableId, { inc: tableIncOf(tableId, s), round: s.round, ms: betMs });
         writeTableState(tableId, { ...s, phaseDeadline: now + betMs });
       }
     } else if (now >= s.phaseDeadline) {

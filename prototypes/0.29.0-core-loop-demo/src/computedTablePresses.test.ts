@@ -556,6 +556,14 @@ describe("a computed table's ⚙ card", () => {
     at(a, T0 + 3_000);
     t.press('bet-time-less');
     expect(t.flash()).toBe('BETS STAY OPEN 15 SECONDS · FROM THE NEXT ROUND ON');
+    // Every page is told what this round keeps, one that comes in later too.
+    const { inc, round } = a.table.readComputedRoulette(TABLE)!;
+    const times = (): number[] => [a.croupier.betWindowMs(TABLE), a.croupier.betWindowMs(TABLE, { inc, r: round })];
+    expect(times()).toEqual([15_000, 18_000]);
+    t.press('bet-time-less');
+    expect(times()).toEqual([12_000, 18_000]);
+    t.press('bet-time-more');
+    expect(times()).toEqual([15_000, 18_000]);
     t.update();
     expect(t.status()).toContain('PLACE YOUR BETS · 15s'); // 3 of its 18 gone
     at(a, T0 + 6_000);
@@ -995,19 +1003,20 @@ describe("the robot at a computed table, in World's frame order", () => {
 });
 
 describe('a result while the ball still rolls', () => {
-  it('is told by neither the status line nor my rail, from the seed that decides it until the ball lies', () => {
+  // (On a page of a few frames a second the ball rolls on when the next round is open.)
+  for (const [on, rollMs] of [['a page that keeps up', 5_000], ['a slow page, past the end of the show', 14_000]] as const) it(`on ${on}, is told by neither the status line nor my rail, from the seed that decides it until the ball lies`, () => {
     switchOn(a);
     at(a, T0);
     if (!a.furniture.FURNITURE.some((i) => i.id === TABLE)) {
       a.furniture.FURNITURE.push({ id: TABLE, kind: 'roulette-table', pos: { x: 0, z: 0 }, rot: 0, movable: true });
     }
-    // A wheel that spins 5 s from when the felt starts it, and my rail at it.
+    // A wheel that spins that long from when the felt starts it, and my rail at it.
     let stopsAt = -Infinity;
     let rail = 0;
     const h = new Proxy(fakeTable().h as unknown as Record<PropertyKey, unknown>, {
       get: (target, key) => {
         if (key === 'wheelSpinning') return () => Date.now() < stopsAt;
-        if (key === 'wheelSpin') return () => { stopsAt = Date.now() + 5_000; };
+        if (key === 'wheelSpin') return () => { stopsAt = Date.now() + rollMs; };
         if (key === 'setRailStacks') return (st: readonly { denom: number; count: number }[]) => { rail = st.reduce((n, x) => n + x.denom * x.count, 0); };
         return target[key as never];
       },
@@ -1028,7 +1037,7 @@ describe('a result while the ball still rolls', () => {
     const D = () => foldOf(a).rounds[0]?.decided;
     let rolled = 0;
     const lies = (): boolean => stopsAt > 0 && Date.now() >= stopsAt;
-    for (let T = T0; T <= T0 + 32_000 && !lies(); T += 100) {
+    for (let T = T0; T <= T0 + 42_000 && !lies(); T += 100) {
       at(a, T);
       // World's frame: the felt, then this page's duties, then the focused table.
       a.session.casinoTablesFrame(0.1, new Map([[TABLE, h]]));
@@ -1046,12 +1055,12 @@ describe('a result while the ball still rolls', () => {
         }
       } else ui.update(0.1);
     }
-    expect(rolled).toBeGreaterThan(90);
+    expect(rolled).toBeGreaterThan(rollMs / 50 - 10);
     ui.update(0.1);
     expect(a.session.tableInMotion(TABLE, h)).toBe(false);
     const won = a.casino.readChips(a.pid);
     expect(won).toBeGreaterThan(979);
-    expect(status()).toMatch(/^● \d+ (RED|BLACK|GREEN) — YOU WIN$/);
+    expect(status()).toMatch(rollMs < 9_000 ? /^● \d+ (RED|BLACK|GREEN) — YOU WIN$/ : /ROUND 2 — PLACE YOUR BETS/);
     expect(rail).toBe(won);
     expect(told()).toContain(`You have ${won} chips`);
     ui.unmount();
