@@ -66,6 +66,8 @@ pub(crate) trait SharedNote {
     /// it leaves the note as it is; an error where what it has to write finds
     /// no place in it.
     fn merged(&self, versions: &[Version<Self::Entry>], now: u64) -> Result<Option<Vec<Self::Entry>>, String>;
+    /// `entries` go out now, as [`SharedNote::merged`] gave them.
+    fn writes(&self, _entries: &[Self::Entry]) {}
     /// Is the note as this computer wants to leave it?
     fn settled(&self, versions: &[Version<Self::Entry>], now: u64) -> bool;
     /// Does what this computer leaves count where no read could tell whether
@@ -130,6 +132,7 @@ pub(crate) async fn leave<N: SharedNote>(dht: &Dht, signer: &SigningKey, note: &
         let Some(entries) = to_write(note, &versions, read.complete, now)? else {
             return Ok(note.standing(&versions, now));
         };
+        note.writes(&entries);
         let item = MutableItem::new(signer, &note.seal(&entries), note_seq(cas), None);
         match dht.put_mutable(item, cas).await {
             Ok(_) => {

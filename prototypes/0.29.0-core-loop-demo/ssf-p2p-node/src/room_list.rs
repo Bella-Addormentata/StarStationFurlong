@@ -391,11 +391,27 @@ struct RoomNote<'a> {
     switch: &'a ListSwitch,
 }
 
+/// What this computer wrote into one list since the node's start. Whatever it
+/// writes there ends later than what it wrote before ([`RoomNote::merged`]), so
+/// that says which came first, whatever was done to the clock.
+#[derive(Clone, Copy)]
+struct Wrote {
+    /// Until when the last of it stands, an entry or a mark.
+    until: u64,
+    /// Where that is a mark: until when the first one does that it left there
+    /// after its last entry.
+    left: Option<u64>,
+}
+
 impl RoomNote<'_> {
     /// The entry to write, by the switch as it is now: a list is read for a
     /// while before it is written, and it may be written more than once.
     fn mine(&self) -> Option<Listed> {
         self.entry.filter(|_| self.switch.on())
+    }
+
+    fn wrote(&self) -> Option<Wrote> {
+        self.switch.wrote.lock().unwrap().get(&self.seal).copied()
     }
 }
 
@@ -426,9 +442,11 @@ impl SharedNote for RoomNote<'_> {
             None if self.settled(versions, now) || listed.is_none() => return Ok(None),
             None => Listed { node: mark, until: now + STANDS.as_secs(), here: false, holds: false, off: true },
         };
-        // It counts over what this computer wrote before, also where its
-        // clock was put back since, as far as it stands itself with that.
-        let before = listed.max(last_until(versions, &mark, now)).map_or(0, |until| until + 1);
+        // It counts over what this computer wrote before, read or not, also
+        // where its clock was put back since, as far as it stands itself with
+        // that.
+        let wrote = self.wrote().map(|wrote| wrote.until);
+        let before = listed.max(last_until(versions, &mark, now)).max(wrote).map_or(0, |until| until + 1);
         let until = mine.until.max(before.min(now + STANDS_MOST.as_secs()));
         let others = self.standing(versions, now).into_iter().filter(|entry| entry.node != self.me && entry.node != mark);
         let list = joined(others.collect(), Listed { until, ..mine }, now);
@@ -438,12 +456,23 @@ impl SharedNote for RoomNote<'_> {
         Ok(list)
     }
 
+    fn writes(&self, entries: &[Listed]) {
+        let mark = off_name(&self.lists_key, &self.me);
+        let Some(mine) = entries.iter().find(|entry| entry.node == self.me || entry.node == mark) else { return };
+        let mut wrote = self.switch.wrote.lock().unwrap();
+        let left = wrote.get(&self.seal).and_then(|before| before.left).unwrap_or(mine.until);
+        // Those of hours that are long over are forgotten.
+        wrote.retain(|_, before| before.until + STANDS_MOST.as_secs() > mine.until);
+        wrote.insert(self.seal, Wrote { until: mine.until, left: mine.off.then_some(left) });
+    }
+
     /// One newest version, with this computer's entry in it as written now, or
     /// its mark; and in no version a mark or an entry of its that counts over
     /// that ([`standing`]). An entry that ends sooner is an old one, read back
-    /// because the write landed nowhere. So is a mark that ends sooner than one
-    /// written since the switch went off: the computer was on the list again
-    /// after it, and may be in a version that was not read.
+    /// because the write landed nowhere. A mark has to be one that this
+    /// computer left after its last entry there ([`Wrote::left`]): after an
+    /// older one it was on the list again, and may be in a version that was not
+    /// read.
     fn settled(&self, versions: &[Version<Listed>], now: u64) -> bool {
         let mark = off_name(&self.lists_key, &self.me);
         shared_note::newest(versions).is_some_and(|newest| {
@@ -455,7 +484,7 @@ impl SharedNote for RoomNote<'_> {
                         && last_until(versions, &mark, now).is_none_or(|until| until < found.until)
                 }
                 (None, None, Some(found)) => {
-                    found.until >= self.switch.since(now) + STANDS.as_secs()
+                    self.wrote().and_then(|wrote| wrote.left).is_some_and(|left| found.until >= left)
                         && last_until(versions, &self.me, now).is_none_or(|until| until <= found.until)
                 }
                 _ => false,
@@ -666,12 +695,13 @@ pub(crate) struct PageCaps(AtomicU64);
 pub struct ListSwitch {
     path: PathBuf,
     state: Mutex<Switched>,
+    /// What this computer wrote into each list by it, under the key that seals
+    /// that list.
+    wrote: Mutex<HashMap<[u8; 32], Wrote>>,
 }
 
 struct Switched {
     on: bool,
-    /// Since when it is as it is, as far as this node knows.
-    since: Instant,
     /// What the file says, as far as that is known.
     kept: Option<bool>,
 }
@@ -688,19 +718,12 @@ impl ListSwitch {
             eprintln!("🤝 Room list: {} cannot be read ({e}); this computer is not listed until a page says so again", path.display());
         }
         let kept = kept.ok();
-        Self { path, state: Mutex::new(Switched { on: kept == Some(true), since: Instant::now(), kept }) }
+        Self { path, state: Mutex::new(Switched { on: kept == Some(true), kept }), wrote: Mutex::default() }
     }
 
     /// Is this computer listed in the rooms it holds?
     pub(crate) fn on(&self) -> bool {
         self.state.lock().unwrap().on
-    }
-
-    /// The unix second since when it is as it is, where it is `now`: by the
-    /// time that has passed, whatever was done to the clock. One more second
-    /// back, as both leave out what is less than one.
-    fn since(&self, now: u64) -> u64 {
-        now.saturating_sub(self.state.lock().unwrap().since.elapsed().as_secs() + 1)
     }
 
     /// `page` said the switch is `on`, with its cap number `seq`. A cap that
@@ -717,7 +740,6 @@ impl ListSwitch {
         }
         if state.on != on {
             println!("🤝 Room list: this computer is {}", if on { "listed in the rooms it holds" } else { "not listed in the rooms it holds" });
-            state.since = Instant::now();
         }
         state.on = on;
         if state.kept == Some(on) {
@@ -1210,7 +1232,7 @@ mod tests {
 
     /// The player's switch, kept in no file.
     fn switched(on: bool) -> ListSwitch {
-        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, since: Instant::now(), kept: Some(on) }) }
+        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, kept: Some(on) }), wrote: Mutex::default() }
     }
 
     /// The [`lists_key`] of the tests that need one, and the mark that computer
@@ -1288,7 +1310,7 @@ mod tests {
     /// What computer `n` leaves on the list of [`ROOM`], with the switch as it
     /// is on `switch`: `entry`, or with none it is taken off.
     fn note(n: u16, entry: Option<Listed>, switch: &ListSwitch) -> RoomNote<'_> {
-        RoomNote { lists_key: ROOM, seal: [0; 32], me: node(n), entry, switch }
+        RoomNote { lists_key: ROOM, seal: node(n), me: node(n), entry, switch }
     }
 
     /// The DHT's nodes can hold an older version of a list, with an entry
@@ -1303,6 +1325,7 @@ mod tests {
         let left = leaves.merged(&[older.clone()], NOW).unwrap().expect("it is on the list");
         assert_eq!(left, [holder(2, 30), mark(1, 0)]);
         assert!(left.iter().all(|entry| entry.node != node(1)));
+        leaves.writes(&left);
         let newest = (2, left);
         assert!(leaves.settled(&[older.clone(), newest.clone()], NOW) && !leaves.settled(&[older.clone()], NOW));
 
@@ -1353,10 +1376,12 @@ mod tests {
             let leaves = note(1, None, &off);
             let left = leaves.merged(&versions, NOW).unwrap().expect("it is on the list");
             assert_eq!(left, [holder(2, 0), Listed { until: ahead.until + 1, ..mark(1, 0) }]);
+            // A mark that ends before it does is not enough.
+            leaves.writes(&[mark(1, 0)]);
+            assert!(!leaves.settled(&[(2, vec![mark(1, 0)]), versions[0].clone()], NOW));
+            leaves.writes(&left);
             let versions = [(2, left.clone()), versions[0].clone()];
             assert!(leaves.settled(&versions, NOW) && both([ahead, left[1]], ahead.until - 1).iter().all(|entry| entry.off));
-            // A mark that ends before it does is not enough.
-            assert!(!leaves.settled(&[(2, vec![mark(1, 0)]), versions[1].clone()], NOW));
             // Whoever writes the list next keeps the mark on it.
             let next = note(2, Some(holder(2, 0)), &on).merged(&versions, NOW).unwrap().expect("there is room");
             assert!(next.contains(&left[1]));
@@ -1406,6 +1431,7 @@ mod tests {
         assert!(!leaves.settled(&late, NOW));
         let again = leaves.merged(&late, NOW).unwrap().expect("it is not off yet");
         assert_eq!(again, [holder(2, 0), mark(1, 0)]);
+        leaves.writes(&again);
         let done = [(6, again), late[0].clone(), late[1].clone()];
         assert!(leaves.settled(&done, NOW));
         assert_eq!(computers(leaves.standing(&done, NOW)), [holder(2, 0)]);
@@ -1439,6 +1465,7 @@ mod tests {
         let later = marks[LIST_MAX - 1].until;
         let list = leaves.merged(&full, later).unwrap().expect("there is a place");
         assert_eq!((list.len(), &list[..LIST_MAX - 1]), (LIST_MAX, &marks[..LIST_MAX - 1]));
+        leaves.writes(&list);
         assert!(leaves.settled(&[(6, list.clone()), full[0].clone(), full[1].clone()], later));
         assert!(computers(leaves.standing(&[(6, list), full[0].clone(), full[1].clone()], later)).is_empty());
         // or its own entry does.
@@ -1451,25 +1478,38 @@ mod tests {
 
     /// A read that did not get to its end finds no entry of a computer that
     /// is switched off: it may be on the list all the same. That is so also
-    /// where it finds a mark from before the computer was last on the list.
+    /// where it finds a mark, unless the computer knows that it left that one
+    /// after its last entry.
     #[test]
     fn a_computer_is_off_the_list_once_a_whole_read_or_its_mark_says_so() {
         let (on, off) = (switched(true), switched(false));
-        let (without, marked) = ([(1, vec![holder(2, 0)])], [(1, vec![holder(2, 0), mark(1, 0)])]);
         let leaves = note(1, None, &off);
-        assert!(shared_note::to_write(&leaves, &without, false, NOW).is_err());
-        assert_eq!(shared_note::to_write(&leaves, &without, true, NOW).unwrap(), None);
-        assert_eq!(shared_note::to_write(&leaves, &marked, false, NOW).unwrap(), None);
-        for ago in [60, STAND + 1] {
-            let before = [(1, vec![holder(2, 0), mark(1, ago)])];
-            assert!(shared_note::to_write(&leaves, &before, false, NOW).is_err(), "its mark is {ago} s old");
-            assert_eq!(shared_note::to_write(&leaves, &before, true, NOW).unwrap(), None);
+        let to_write = |versions: &[Version<Listed>], complete| shared_note::to_write(&leaves, versions, complete, NOW);
+        let (without, marked) = (vec![holder(2, 0)], vec![holder(2, 0), mark(1, 0)]);
+        for found in [&without, &marked] {
+            assert!(to_write(&[(1, found.clone())], false).is_err());
+            assert_eq!(to_write(&[(1, found.clone())], true).unwrap(), None);
         }
-        // A mark that it left since does, however long that took to be read.
-        off.state.lock().unwrap().since = Instant::now().checked_sub(Duration::from_secs(60)).expect("this machine is up for a minute");
-        let since = [(1, vec![holder(2, 0), mark(1, 60)])];
-        assert_eq!(shared_note::to_write(&leaves, &since, false, NOW).unwrap(), None);
-        assert!(shared_note::to_write(&leaves, &[(1, vec![mark(1, 62)])], false, NOW).is_err());
+        leaves.writes(&marked);
+        assert_eq!(to_write(&[(1, marked)], false).unwrap(), None);
+
+        // It left a mark, was on the list again a minute later, and is
+        // switched off after its clock was put back by an hour. Its entry may
+        // be in a version that was not read.
+        let old = Listed { until: NOW + BUCKET_SECS + STAND, ..mark(1, 0) };
+        let entry = Listed { until: old.until + 60, ..holder(1, 0) };
+        leaves.writes(&[old]);
+        assert_eq!(to_write(&[(1, vec![old])], false).unwrap(), None);
+        leaves.writes(&[entry]);
+        assert!(to_write(&[(1, vec![old])], false).is_err());
+        // Its next mark counts over that entry all the same. Read back, it says
+        // that the computer is off, also where that has written it once more.
+        let left = to_write(&[(1, vec![old]), (0, vec![holder(1, 60)])], false).unwrap().expect("it is on the list");
+        assert_eq!(left, [Listed { until: entry.until + 1, ..old }]);
+        leaves.writes(&left);
+        leaves.writes(&[Listed { until: left[0].until + 1, ..old }]);
+        assert!(to_write(&[(1, vec![old])], false).is_err());
+        assert_eq!(to_write(&[(2, left)], false).unwrap(), None);
         // An entry that finds no place waits for its turn, whatever was read.
         let full = [(1, (10..10 + LIST_MAX as u16).map(|n| holder(n, 0)).collect())];
         assert_eq!(shared_note::to_write(&note(1, Some(holder(1, 0)), &on), &full, false, NOW).unwrap(), None);
@@ -1892,15 +1932,6 @@ mod tests {
         switch.heard(&opened, false, 41);
         assert!(!switch.on());
         switch.heard(&page, true, 104);
-        // It is as it is since it was last switched, and not since a page last
-        // said so.
-        let a_minute = Duration::from_secs(60);
-        for (on, seconds) in [(true, 61), (false, 1)] {
-            switch.state.lock().unwrap().since = Instant::now().checked_sub(a_minute).expect("this machine is up for a minute");
-            switch.heard(&page, on, 105);
-            assert!((seconds..seconds + 5).contains(&(NOW - switch.since(NOW))), "switched {on}: {} s", NOW - switch.since(NOW));
-        }
-        switch.heard(&page, true, 106);
         std::fs::write(&path, b"{").unwrap();
         assert!(!read().on(), "a file that cannot be read is off");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1967,7 +1998,7 @@ mod tests {
     async fn whoever_holds_a_room_is_found_by_its_key_with_nobody_named() {
         let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
         let (first, second, newcomer) = tokio::join!(client(&testnet), client(&testnet), client(&testnet));
-        let on = switched(true);
+        let (on, on_the_second) = (switched(true), switched(true));
         let [room, same_key, same_id] = [("home-a", [21; 32]), ("home-b", [21; 32]), ("home-a", [22; 32])].map(|(id, key)| lists_key(id, &key));
         let now = crate::chia_resolve::unix_now();
         let read = |room: [u8; 32]| {
@@ -1984,7 +2015,7 @@ mod tests {
         let entry = |n: u16, here: bool| Listed { node: node(n), until: now + STAND, here, holds: true, off: false };
         let (a, b) = tokio::join!(
             write_list(&first, &on, &room, node(1), Some(entry(1, true)), now),
-            write_list(&second, &on, &room, node(2), Some(entry(2, false)), now)
+            write_list(&second, &on_the_second, &room, node(2), Some(entry(2, false)), now)
         );
         assert!(nodes(a.expect("the first writes")).contains(&node(1)) && nodes(b.expect("the second writes")).contains(&node(2)));
         let mut both = vec![node(1), node(2)];
@@ -1998,12 +2029,14 @@ mod tests {
         assert_eq!(write_list(&first, &on, &room, node(1), Some(entry(1, false)), now).await.map(nodes), Ok(both.clone()));
         assert_eq!(nodes(read(room).await), both);
         // And is switched off: only the second is left. Said twice, it is off.
+        let left_a_mark = || on.wrote.lock().unwrap().get(&list_seal(&room, bucket_of(now))).map(|wrote| wrote.left.is_some());
+        assert_eq!(left_a_mark(), Some(false));
         assert_eq!(write_list(&first, &on, &room, node(1), None, now).await.map(nodes), Ok(vec![node(2)]));
-        assert_eq!(nodes(read(room).await), [node(2)]);
+        assert_eq!((nodes(read(room).await), left_a_mark()), (vec![node(2)], Some(true)));
         assert_eq!(write_list(&first, &on, &room, node(1), None, now).await.map(nodes), Ok(vec![node(2)]));
         // The second renews: the mark that the first was taken off is still
         // there, and no node id of its.
-        assert_eq!(write_list(&second, &on, &room, node(2), Some(entry(2, true)), now).await.map(nodes), Ok(vec![node(2)]));
+        assert_eq!(write_list(&second, &on_the_second, &room, node(2), Some(entry(2, true)), now).await.map(nodes), Ok(vec![node(2)]));
         let public = list_signer(&room, bucket_of(now)).verifying_key().to_bytes();
         let stored = read_versions(&newcomer, &public, READ_WAIT).await.expect("the DHT answers").items;
         let newest = stored.first().and_then(|item| open_list(&list_seal(&room, bucket_of(now)), item.value())).expect("the list");
@@ -2011,7 +2044,7 @@ mod tests {
         assert!(newest.iter().all(|line| line.node != node(1)));
         // Switched on again, the first is on the list again.
         assert_eq!(write_list(&first, &on, &room, node(1), Some(entry(1, true)), now).await.map(nodes), Ok(both.clone()));
-        assert_eq!(nodes(read(room).await), both);
+        assert_eq!((nodes(read(room).await), left_a_mark()), (both, Some(false)));
 
         // Switched off early in an hour, it goes off the list of the hour
         // before too, where its last entry stands.
@@ -2064,6 +2097,9 @@ mod tests {
         fn merged(&self, versions: &[Version<Listed>], now: u64) -> Result<Option<Vec<Listed>>, String> {
             self.note.merged(versions, now)
         }
+        fn writes(&self, entries: &[Listed]) {
+            self.note.writes(entries);
+        }
         fn settled(&self, versions: &[Version<Listed>], now: u64) -> bool {
             self.note.settled(versions, now)
         }
@@ -2082,7 +2118,8 @@ mod tests {
             let dht = &dht;
             async move { shared_note::leave(dht, &list_signer(&ROOM, 1), &Crossed { note, there }, READ_WAIT).await }
         };
-        assert_eq!(writes(note(1, Some(mine), &on), vec![]).await, Ok(vec![mine]));
+        let left = writes(note(1, Some(mine), &on), vec![]).await.expect("its last write counts");
+        assert!(left.len() == 1 && left[0].node == mine.node && left[0].until >= mine.until);
         assert!(writes(note(1, None, &off), vec![mine]).await.is_err());
     }
 
