@@ -31,6 +31,8 @@ export interface DhtNote {
 /** A sealed value's length on the DHT, always the same: one of its nodes may
  *  refuse a value over 996 bytes. */
 export const DHT_SEALED = 992;
+/** …and in base64. */
+const DHT_TEXT = 4 * Math.ceil(DHT_SEALED / 3);
 const IV = 12;
 /** What a seal adds to a text: the IV and AES-GCM's own 16 bytes. */
 export const SEAL_ADDS = IV + 16;
@@ -75,15 +77,17 @@ export interface NoteKind {
   open(place: string, sealed: string): Promise<unknown>;
   /** The key it lies under on the DHT, in hex. */
   dhtKey(place: string): string;
-  /** The item that leaves `sealed` there. */
-  dhtItem(place: string, seq: number, sealed: Uint8Array): DhtNote;
+  /** The item that leaves `written` there, sealed. It is the player's who asks:
+   *  another one may be on this computer once it is done. */
+  dhtItem(place: string, seq: number, written: Uint8Array): Promise<DhtNote>;
   /** A name for `what` that only this player's computers can tell is theirs. */
   tag(what: string): string;
 }
 
 /** `name` keeps its secrets apart from every other kind's, `about` is what its
- *  seals say they are. */
-export function noteKind(name: string, about: string): NoteKind {
+ *  seals say they are. A sealed text over `longest` characters is none of them:
+ *  whoever is in a room can leave one of any length there. */
+export function noteKind(name: string, about: string, longest = DHT_TEXT): NoteKind {
   const additionalData = bs(text.encode(about));
   const sealKey = (place: string): Uint8Array => identitySecret(`${name}:seal:${place}`);
   /** The DHT finds an item by the key it is signed with. */
@@ -101,6 +105,7 @@ export function noteKind(name: string, about: string): NoteKind {
       return ed.etc.concatBytes(iv, await cipher('encrypt', place, iv, plain));
     },
     async open(place, sealed) {
+      if (sealed.length > longest) return null;
       try {
         const value = Uint8Array.from(atob(sealed), (c) => c.charCodeAt(0));
         const plain = await cipher('decrypt', place, value.subarray(0, IV), value.subarray(IV));
@@ -110,30 +115,70 @@ export function noteKind(name: string, about: string): NoteKind {
       }
     },
     dhtKey: (place) => hex(ed.getPublicKey(signKey(place))),
-    dhtItem(place, seq, sealed) {
+    async dhtItem(place, seq, written) {
+      const key = signKey(place);
+      const sealed = await this.seal(place, written, DHT_SEALED);
       const signed = ed.etc.concatBytes(text.encode(`3:seqi${seq}e1:v${sealed.length}:`), sealed); // BEP 44
-      return { k: this.dhtKey(place), seq, sig: hex(ed.sign(signed, signKey(place))), v: b64(sealed) };
+      return { k: hex(ed.getPublicKey(key)), seq, sig: hex(ed.sign(signed, key)), v: b64(sealed) };
     },
     tag: (what) => hex(identitySecret(`${name}:tag:${what}`).slice(0, 8)),
   };
 }
 
-// ── The two requests to this computer's node (dht_note.rs) ──────────────────
+// ── In a room's doc ─────────────────────────────────────────────────────────
 
-/** Longer than the node itself waits for the DHT. */
-const READ_MS = 20_000;
-
-/** Every version of the item under `key` that the DHT still holds. Throws when
- *  the node does not answer. */
-export async function readDhtItems(origin: string, key: string): Promise<DhtNote[]> {
-  const res = await fetch(`${origin}/api/dht/note?k=${key}`, { redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
-  const { notes } = (await res.json()) as { notes?: unknown };
-  if (!Array.isArray(notes)) return [];
-  return notes.map((item: Partial<DhtNote> | null) => ({
-    k: key, seq: Number(item?.seq) || 0, sig: String(item?.sig), v: String(item?.v),
-  }));
+/** A sealed note as a room keeps it. The day it was written is all that anybody
+ *  can read. */
+export interface RoomNote {
+  day: number;
+  sealed: string;
 }
 
-export async function writeDhtItem(origin: string, item: DhtNote): Promise<void> {
-  await fetch(`${origin}/api/dht/note`, { method: 'POST', body: JSON.stringify(item), redirect: 'error' });
+export const dayOf = (ms: number): number => Math.floor(ms / (24 * HOUR_MS));
+
+export function roomNote(raw: unknown): RoomNote | null {
+  const { day, sealed } = (raw ?? {}) as Partial<RoomNote>;
+  return typeof day === 'number' && typeof sealed === 'string' ? { day, sealed } : null;
+}
+
+// ── The two requests to this computer's node (dht_note.rs) ──────────────────
+
+/** Longer than the node itself waits for the DHT to answer… */
+const READ_MS = 20_000;
+/** …and to store an item. */
+const WRITE_MS = 90_000;
+
+export interface DhtRead {
+  /** The versions of an item that came in. */
+  items: DhtNote[];
+  /** The DHT answered to the end: it holds no others. */
+  whole: boolean;
+}
+
+/** The item under `key`. Nothing, and not the whole of it, where the node or the
+ *  DHT does not answer. */
+export async function readDhtItems(origin: string, key: string): Promise<DhtRead> {
+  try {
+    const res = await fetch(`${origin}/api/dht/note?k=${key}`, { redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
+    const { notes, done } = (await res.json()) as { notes?: unknown; done?: unknown };
+    const items = (Array.isArray(notes) ? notes : []).map((item: Partial<DhtNote> | null) => ({
+      k: key, seq: Number(item?.seq) || 0, sig: String(item?.sig), v: String(item?.v),
+    }));
+    return { items, whole: done === true };
+  } catch {
+    return { items: [], whole: false };
+  }
+}
+
+/** What became of an item that was to be left there. `refused`: the DHT's nodes
+ *  hold a later one, or another than it was to take the place of. `lost`: it did
+ *  not get there. */
+export type DhtWrite = 'stored' | 'refused' | 'lost';
+
+/** Leave an item there, in place of any earlier one; with `over`, only in place of
+ *  the one of that version, or where there is none (BEP 44 `cas`). */
+export async function writeDhtItem(origin: string, item: DhtNote, over?: number): Promise<DhtWrite> {
+  const body = JSON.stringify({ ...item, cas: over });
+  const { status } = await fetch(`${origin}/api/dht/note`, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(WRITE_MS) });
+  return status === 200 ? 'stored' : status === 409 ? 'refused' : 'lost';
 }

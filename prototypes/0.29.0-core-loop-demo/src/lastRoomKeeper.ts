@@ -99,7 +99,7 @@ export function waitsForOthers(pub: string, now: number): WaitsFor {
  *  that is newer. `heard` gets those of every hour, each as it comes in. */
 export async function readDhtNotes(origin: string, now: number, heard: (notes: readonly LastRoomNote[]) => void): Promise<LastRoomNote[]> {
   const ofHour = async (hour: number): Promise<LastRoomNote[]> => {
-    const items = await readDhtItems(origin, noteKey(hour)).catch(() => []);
+    const { items } = await readDhtItems(origin, noteKey(hour));
     const notes = (await Promise.all(items.map((item) => openFromDht(item, hour)))).filter((note) => note !== null);
     if (notes.length > 0) heard(notes);
     return notes;
@@ -207,6 +207,8 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
   let rounds: ReturnType<typeof setInterval> | undefined;
   /** The room the player is in; '' before they are in one. */
   let room = '';
+  /** How often that changed: back in the same room is another visit. */
+  let visits = 0;
   /** When they last used the game, by this computer's clock… */
   let lastUse = 0;
   /** …and the moment a note gives for it, after all notes known at the time
@@ -245,16 +247,16 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
   /** The newest note goes to the DHT, and this computer's own to the home. */
   const tell = async (): Promise<void> => {
     if (!otherComputers(deps.pub())) return;
+    const visit = visits;
     if (unread) {
-      const readIn = room;
       unread = false;
       await deps.readDht();
-      // They walked on meanwhile: the next room has its own turn, once they
-      // have stayed in it for a moment.
-      if (room !== readIn) return;
     }
     stayed();
     const mine = await own();
+    // They walked on meanwhile, or came back by now: that visit has its own turn,
+    // once they have stayed for a moment.
+    if (visits !== visit) return;
     const newest = newestNote([mine, otherComputers(deps.pub())?.note]);
     const left = await Promise.allSettled([newest && deps.writeDht(newest), mine && tellHome(mine)]);
     for (const one of left) if (one.status === 'rejected') console.warn('The note of the last room was not left:', one.reason);
@@ -271,6 +273,7 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
     clearTimeout(settling);
     clearInterval(rounds);
     room = '';
+    visits++;
     atHome = 0;
   };
   return {
@@ -279,6 +282,7 @@ export function createLastRoomKeeper(deps: KeeperDeps): LastRoomKeeper {
         stayed();
       } else {
         room = roomId;
+        visits++;
         lastUse = deps.now();
         // After the note of the room before it too, or this one could have the
         // same time, and the DHT keeps the first it got of two such.

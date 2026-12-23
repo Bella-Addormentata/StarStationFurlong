@@ -22,7 +22,7 @@ import {
   clampExtBays, clampFlexBendFine, clampFlexStretch, clampExtStretch, type ConnectorSegment,
 } from './adapter';
 import type { DoorWall } from './doorLayoutDoc';
-import { defaultDoorLayoutRecords, doorSetIsMarkedEmpty, normalizeWall, readAllDoorLayout } from './doorLayoutDoc';
+import { defaultDoorLayoutRecords, doorSetIsMarkedEmpty, normalizeWall, readAllDoorLayout, seedDoorLayoutSingle } from './doorLayoutDoc';
 import { isRoomDims, type RoomDims } from './floorPlanDoc';
 import { seedWithoutCards } from './network/roomCap';
 
@@ -497,6 +497,20 @@ export function writeDoorPairing(doorId: string, address: string, geometry?: Doo
   const record = buildDoorPairing(address, geometry);
   boundDoc!.transact(() => {
     doorsMap!.set(doorId, record);
+  });
+}
+
+/** 🚪 A module gets the one door it was built with. Somebody may have been in it
+ *  before its maker: without a door of its own a room is drawn with four, and the
+ *  way back stands at the one they came in by (main.ts transitTo's mirror). It
+ *  goes through the module's own door from now on. */
+export function hangBirthDoor(wall: DoorWall, lateral = 0, id: string = wall): void {
+  const [cameBy] = [...readAllDoors()].flatMap(([at, door]) => (door.paired ? [{ at, door }] : []));
+  transactDoorWrites(() => {
+    seedDoorLayoutSingle(wall, lateral, id);
+    if (!cameBy) return;
+    deleteDoorPairing(cameBy.at);
+    writeDoorPairing(id, cameBy.door.connectedRoomAddress, cameBy.door);
   });
 }
 

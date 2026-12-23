@@ -340,6 +340,6 @@ describe('the screen in the game (main.ts)', () => {
   it('never claims the room\'s defaults on the way home: it has its owner', () => {
     const boot = between('async function bootstrapNetworking() {', '\n}\n');
     expect(boot).toContain('if (route === "dock" || route === "bound" || route === "resume") {');
-    expect(boot).toContain('/* claimRoomDefaults */ route === "home");');
+    expect(boot).toContain('/* claimRoomDefaults */ () => route === "home");');
   });
 });

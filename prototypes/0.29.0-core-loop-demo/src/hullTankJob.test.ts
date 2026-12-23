@@ -3,7 +3,7 @@
  * in the way of a tank, how the jobs queue, where the materials are, and what
  * comes of two players at it before they hear of each other.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindDoorLayoutDoc, defaultDoorLayoutRecords, readAllDoorLayout, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { setDoorRecords } from './doorLayout';
@@ -89,6 +89,11 @@ function off(sides: HullSurface[]): void {
   expect(startTanksOff('hub', sides)).toBeNull();
   expect(endTankJob('hub', worked())).toBeNull();
 }
+
+// A job goes by the moment it began in, and all its hours take less than a
+// millisecond here: so no two moments are the same one.
+let moment = Date.now();
+vi.spyOn(Date, 'now').mockImplementation(() => ++moment);
 
 let doc: Y.Doc;
 beforeEach(() => {
@@ -221,7 +226,7 @@ describe('several jobs', () => {
     expect(startModuleBuild({
       kind: 'new', roomId: 'module-n', name: 'Casino', dims: DEFAULT_DIMS, doorId: 'south', steps: buildSteps(),
       pairing: { paired: true, connectedRoomAddress: seed('module-n'), farDoor: 'd:1', farWall: 'y-', farLateral: 0 },
-    })).toBeNull();
+    }, at(0))).toBeNull(); // the older one, however fast this goes
     expect(startTanks('hub', ['ridge'], FAT)).toBeNull();
     expect(readRoomBuilds().builds.map((b) => b.record.kind)).toEqual(['new', 'tanks']);
   });

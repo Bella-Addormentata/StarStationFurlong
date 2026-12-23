@@ -3027,6 +3027,13 @@ export class DoorDockingPortSystem {
     this.forgetModuleCallback = cb;
   }
 
+  /** main.ts takes a module that came apart here off the player's list. */
+  private takenApartCallback: ((roomId: string) => void) | null = null;
+
+  public onTakenApart(cb: (roomId: string) => void): void {
+    this.takenApartCallback = cb;
+  }
+
   private redrawGhost(): void {
     const doorId = this.openPaneDoor();
     if (doorId) this.updateProvisionGhost(doorId);
@@ -3168,7 +3175,7 @@ export class DoorDockingPortSystem {
   public settleCalledOff(): void {
     for (const roomId of buildsOff()) {
       const minted = keptMint(roomId);
-      if (!minted) continue; // another player's
+      if (!minted || minted.elsewhere) continue; // another player's, or another computer's of theirs
       this.refundConnector(minted.parts);
       keepMint(roomId, { ...minted, parts: undefined });
       buildSettled(roomId);
@@ -3190,7 +3197,10 @@ export class DoorDockingPortSystem {
     for (const job of builtModules()) {
       const blocker = this.endBuild(job);
       if (blocker) this.endBlockers.set(jobIdOf(job), blocker);
-      else this.endBlockers.delete(jobIdOf(job));
+      else {
+        this.endBlockers.delete(jobIdOf(job));
+        if (job.kind === "apart") this.takenApartCallback?.(job.roomId);
+      }
     }
     this.settleCalledOff();
   }

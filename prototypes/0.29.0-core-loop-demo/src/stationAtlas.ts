@@ -319,6 +319,13 @@ export function dismantledRoomIds(): Set<string> {
   return gone;
 }
 
+/** 🔧 …and the ones it took apart itself: no gossip says so. */
+export function dismantledHereIds(): Set<string> {
+  const gone = new Set<string>();
+  for (const e of Object.values(readStoredAtlas())) if (e?.dismantledHere === true) gone.add(e.roomId);
+  return gone;
+}
+
 /** 🔧 A room whose record names a module by one of its doors. */
 export interface NamingRoom {
   roomId: string;

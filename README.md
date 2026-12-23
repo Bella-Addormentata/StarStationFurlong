@@ -89,6 +89,9 @@ any of them: each computer leaves a sealed note, on the Mainline DHT for about
 two hours and in the player's home for two months
 ([`lastRoomNote.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoomNote.ts),
 [`lastRoomKeeper.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoomKeeper.ts)).
+The list of the player's modules goes from computer to computer the same way
+([`myModules.ts`](prototypes/0.29.0-core-loop-demo/src/myModules.ts),
+[`myModulesTravel.ts`](prototypes/0.29.0-core-loop-demo/src/myModulesTravel.ts)).
 No start makes a module: a player asks for one at a door's keypad, and one with
 neither a last room nor a module docks at the welcome room again.
 

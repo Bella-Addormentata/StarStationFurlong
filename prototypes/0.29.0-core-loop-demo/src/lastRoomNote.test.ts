@@ -95,6 +95,15 @@ describe('on the DHT', () => {
     expect(await openFromDht(item, HOURS)).toBeNull();
   });
 
+  it('stays the player\'s where another one takes over the computer while it is sealed', async () => {
+    const sealing = sealForDht(note(), HOURS);
+    importRecoveryKey(key(2));
+    const item = (await sealing)!;
+    expect(item.k).not.toBe(noteKey(HOURS));
+    importRecoveryKey(key(1));
+    expect(item).toEqual(await sealForDht(note(), HOURS));
+  });
+
   it('is what the node\'s own test takes, byte for byte (dht_note.rs)', async () => {
     importRecoveryKey(vector.key);
     expect(await sealForDht(vector.note as LastRoomNote, vector.hour)).toEqual(vector.item);
@@ -189,6 +198,20 @@ describe('in the home', () => {
     expect(await readAtHome(doc, 'home-2')).toEqual([]);
     importRecoveryKey(key(2));
     expect(await readAtHome(doc, HOME)).toEqual([]);
+  });
+
+  it('opens nothing longer than a note, whatever others leave under its name', async () => {
+    const doc = new Y.Doc();
+    await leaveAtHome(doc, HOME, note(), NOW);
+    const [[tag, kept]] = left(doc);
+    const { sealed, day } = kept as { sealed: string; day: number };
+    const opens = vi.spyOn(crypto.subtle, 'decrypt');
+    doc.getMap<unknown>(HOME_NOTES_MAP).set(tag, { day, sealed: 'A'.repeat(sealed.length + 4) });
+    expect(await readAtHome(doc, HOME)).toEqual([]);
+    expect(opens).not.toHaveBeenCalled();
+    doc.getMap<unknown>(HOME_NOTES_MAP).set(tag, { day, sealed });
+    expect(await readAtHome(doc, HOME)).toEqual([note()]);
+    opens.mockRestore();
   });
 
   it('leaves the other players\' where they are', async () => {
