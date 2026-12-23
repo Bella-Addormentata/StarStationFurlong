@@ -13,7 +13,8 @@
 //! `own_dht`): a page has no UDP.
 //!
 //! Two routes, for a page the HTTP API allows and for nobody else:
-//!  - `POST /api/dht/note` stores the signed item in its body;
+//!  - `POST /api/dht/note` stores the signed item in its body, or refuses to
+//!    where the page names a version ([`Put`]) and another one is there;
 //!  - `GET /api/dht/note?k=<key>` hands over every version the DHT has, for
 //!    the page to open and compare.
 //!
@@ -56,6 +57,17 @@ pub(crate) struct WireNote {
     sig: String,
     /// The sealed value, in base64.
     v: String,
+}
+
+/// What a page sends to have an item stored.
+#[derive(Debug, Deserialize)]
+struct Put {
+    #[serde(flatten)]
+    note: WireNote,
+    /// Only in place of this version, or where there is none (BEP 44 `cas`): of
+    /// two computers of the player's that change the same list at the same time,
+    /// the second one then reads it again first (src/myModulesTravel.ts).
+    cas: Option<i64>,
 }
 
 /// What BEP 44 signs of an item with no salt.
@@ -137,16 +149,16 @@ pub(crate) async fn read_versions(dht: &Dht, public: &[u8; 32], within: Duration
 }
 
 /// The status and the body that answer a page which asks to store `note`.
-async fn store(dht: &Dht, note: &WireNote) -> (&'static str, String) {
+async fn store(dht: &Dht, note: &WireNote, cas: Option<i64>) -> (&'static str, String) {
     let item = match note.item() {
         Ok(item) => item,
         Err(why) => return ("400 Bad Request", err_json(why)),
     };
-    match tokio::time::timeout(WRITE_WAIT, dht.put_mutable(item, None)).await {
+    match tokio::time::timeout(WRITE_WAIT, dht.put_mutable(item, cas)).await {
         Ok(Ok(_)) => ("200 OK", serde_json::json!({ "ok": true }).to_string()),
-        // Most of the DHT's nodes there hold a newer one: another computer of
-        // the player's wrote since.
-        Ok(Err(PutMutableError::Concurrency(_))) => ("409 Conflict", err_json("a newer note is there")),
+        // Most of the DHT's nodes there hold a newer one, or another than `cas`:
+        // another computer of the player's wrote since.
+        Ok(Err(PutMutableError::Concurrency(_))) => ("409 Conflict", err_json("another note is there")),
         Ok(Err(e)) => ("503 Service Unavailable", err_json(&e.to_string())),
         Err(_) => ("504 Gateway Timeout", err_json("the DHT has not answered yet")),
     }
@@ -189,7 +201,7 @@ pub(crate) async fn handle_http(
     let (status, body) = match head.method.as_str() {
         "GET" => fetch(&dht, head.query.get("k").map_or("", String::as_str)).await,
         "POST" => match read_body(socket, &head, body_start).await {
-            Some(note) => store(&dht, &note).await,
+            Some(put) => store(&dht, &put.note, put.cas).await,
             None => ("400 Bad Request", err_json("no note")),
         },
         _ => ("405 Method Not Allowed", err_json("GET or POST")),
@@ -197,7 +209,7 @@ pub(crate) async fn handle_http(
     reply(socket, status, cors, &body).await;
 }
 
-async fn read_body(socket: &mut tokio::net::TcpStream, head: &Head, body_start: &[u8]) -> Option<WireNote> {
+async fn read_body(socket: &mut tokio::net::TcpStream, head: &Head, body_start: &[u8]) -> Option<Put> {
     let len = head.headers.get("content-length")?.parse::<usize>().ok().filter(|len| *len <= MAX_BODY)?;
     let mut body = body_start[..body_start.len().min(len)].to_vec();
     let mut buf = [0u8; MAX_BODY];
@@ -247,6 +259,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_page_may_name_the_version_its_note_takes_the_place_of() {
+        let good = note(1, 5, b"sealed");
+        let mut body = serde_json::to_value(&good).expect("JSON");
+        let read = |body: &serde_json::Value| serde_json::from_str::<Put>(&body.to_string()).ok().map(|put| (put.note, put.cas));
+        assert_eq!(read(&body), Some((good.clone(), None)));
+        body["cas"] = 4.into();
+        assert_eq!(read(&body), Some((good, Some(4))));
+        body["cas"] = "4".into();
+        assert_eq!(read(&body), None);
+    }
+
     /// The page signs with its own library (src/lastRoomNote.ts): the item in
     /// the file both read is one this node takes and the DHT's nodes would.
     #[test]
@@ -275,12 +299,12 @@ mod tests {
         let first = note(3, 10, b"the first room");
         let (status, body) = fetch(&other, &first.k).await;
         assert_eq!((status, body.as_str()), ("200 OK", r#"{"done":true,"notes":[],"ok":true}"#));
-        assert_eq!(store(&one, &first).await.0, "200 OK");
+        assert_eq!(store(&one, &first, None).await.0, "200 OK");
         let second = note(3, 20, b"the second room");
-        assert_eq!(store(&other, &second).await.0, "200 OK");
+        assert_eq!(store(&other, &second, None).await.0, "200 OK");
 
         // The first computer, still on, writes its older note again.
-        assert_eq!(store(&one, &first).await.0, "409 Conflict");
+        assert_eq!(store(&one, &first, None).await.0, "409 Conflict");
         let (status, body) = fetch(&one, &first.k).await;
         assert_eq!(status, "200 OK");
         let read: serde_json::Value = serde_json::from_str(&body).expect("JSON");
@@ -288,6 +312,29 @@ mod tests {
         // Another key has none, and a bad one is no question.
         assert_eq!(fetch(&one, &note(4, 1, b"x").k).await.1, r#"{"done":true,"notes":[],"ok":true}"#);
         assert_eq!(fetch(&one, "nothing").await.0, "400 Bad Request");
-        assert_eq!(store(&one, &WireNote { seq: 30, ..second }).await.0, "400 Bad Request");
+        assert_eq!(store(&one, &WireNote { seq: 30, ..second }, None).await.0, "400 Bad Request");
+    }
+
+    #[tokio::test]
+    async fn of_two_computers_that_read_the_same_only_one_writes_over_it() {
+        let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
+        let client = || {
+            let mut builder = DhtBuilder::default();
+            builder.bootstrap(&testnet.bootstrap);
+            builder.build().expect("a DHT client")
+        };
+        let (one, other) = (client(), client());
+        assert_eq!(one.bootstrapped().await, Ok(true));
+        assert_eq!(other.bootstrapped().await, Ok(true));
+
+        // Both found nothing there, and then both found the first one's.
+        let mut seen = 0;
+        for seq in [10, 20] {
+            assert_eq!(store(&one, &note(3, seq, b"by the one"), Some(seen)).await.0, "200 OK");
+            assert_eq!(store(&other, &note(3, seq + 5, b"by the other"), Some(seen)).await.0, "409 Conflict");
+            let read = read_versions(&other, &from_hex(&note(3, 0, b"").k).expect("a key"), READ_WAIT).await.expect("an answer");
+            assert_eq!(read.items.iter().map(MutableItem::seq).collect::<Vec<_>>(), [seq]);
+            seen = seq;
+        }
     }
 }

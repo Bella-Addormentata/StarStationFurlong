@@ -218,6 +218,22 @@ describe('START BUILDING at a door', () => {
     expect([partsCount('flex'), doc.getMap('moduleBuild').has('off:module-a')]).toEqual([1, false]);
   });
 
+  it('leaves them to that computer of the player\'s which started the build', async () => {
+    await press();
+    const doc = game.doc!;
+    // Another computer of theirs calls it off. It knows what was picked, and
+    // had no parts for it (myModulesHere.ts).
+    const paid = game.store.get('ssf-minted-modules')!;
+    const { parts: _parts, ...pick } = keptMint('module-a')!;
+    keepMint('module-a', { ...pick, elsewhere: true });
+    docking.cancelBuild('module-a');
+    docking.settleCalledOff();
+    expect([partsCount('flex'), doc.getMap('moduleBuild').has('off:module-a')]).toEqual([0, true]);
+    game.store.set('ssf-minted-modules', paid);
+    docking.settleCalledOff();
+    expect([partsCount('flex'), doc.getMap('moduleBuild').has('off:module-a')]).toEqual([1, false]);
+  });
+
   it('gives them back when another player began at the door first', async () => {
     await press();
     // Theirs, a minute older, comes in now.
@@ -285,11 +301,16 @@ describe('TAKE APART at a door', () => {
     expect(docking.modulesToTakeApart().map((m) => m.name)).toEqual(['GARDEN']);
     expect(docking.takeApart('garden', 'east')).toBeNull();
     expect([docking.comingApart('east'), docking.canPass('east'), docking.canPass('north')]).toEqual(['GARDEN', false, true]);
+    const takenApart = vi.fn();
+    docking.onTakenApart(takenApart);
     vi.setSystemTime(T0 + 6 * MIN);
     docking.endBuilds();
     expect(percent()).toEqual([['apart', 0.25]]);
+    expect(takenApart).not.toHaveBeenCalled();
     inAnHour();
     docking.endBuilds();
+    docking.endBuilds();
+    expect(takenApart.mock.calls).toEqual([['garden']]);
     expect([doorsNow(), readRoomBuilds()]).toEqual([[false, undefined], expect.objectContaining({ builds: [], stock: moduleBill() })]);
     expect(readAtlas().garden).toBeUndefined();
     expect([docking.comingApart('east'), docking.modulesToTakeApart()]).toEqual([null, []]);

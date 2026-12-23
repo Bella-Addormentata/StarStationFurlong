@@ -336,7 +336,8 @@ import {
   bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tankBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
-import { dropMint, keepMint, keptMint, type MintedModule } from "./mintedModules";
+import { dropMint, keepMint, keptMint, keptMints, stampMints, type MintedModule } from "./mintedModules";
+import { asWriter, firstVisitWriter } from "./firstVisit";
 import { chipDotsHtml } from "./chipDisplay";
 import {
   bindFurnitureDoc,
@@ -363,6 +364,7 @@ import {
   readDoor,
   readPhysicalDoors,
   doorsNeverWritten,
+  hangBirthDoor,
   subscribeDoors,
   transactDoorWrites,
 } from "./doorsDoc";
@@ -485,7 +487,26 @@ import {
   legacyOwnerMarker,
   ownerGateRefusal as ownerGateRefusalText,
 } from "./roomOwner";
-import { deedsLedger, upsertDeed, removeDeed, stampDeeds } from "./deeds";
+import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
+import { arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
+import {
+  becameTheirs,
+  copyIsCurrent,
+  giveUp,
+  learnModules,
+  listWhatIsHere,
+  listedPass,
+  listedSeed,
+  moduleBuilding,
+  moduleOf,
+  myDeeds,
+  nodesHere,
+  theirsByList,
+  withListedRoutes,
+  type ModuleWay,
+} from "./myModulesHere";
+import { createModuleExchange } from "./myModulesTravel";
+import { ownerWrite } from "./ownerWrites";
 import {
   doneGoingHome,
   forgetHome,
@@ -673,6 +694,8 @@ import {
   setActivePassRoom,
   removePass,
   passName,
+  namePass,
+  passDoc,
   passRoomInfo,
   passSeed,
   type PassState,
@@ -1284,7 +1307,7 @@ const MAX_PENDING_FAR_DOOR_FIXES = 32;
 /**
  * Room ids minted by THIS client via PROVISION NEW MODULE or START BUILDING.
  * Transiting into one of them is a first-entry into a fresh room nobody
- * owns — pass claimRoomDefaults=true so the provisioner becomes the owner.
+ * owns — it claims the room's defaults, so the provisioner becomes the owner.
  * Every other transit is a JOIN into someone else's room (false).
  */
 const mintedRoomIds = new Set<string>();
@@ -1294,6 +1317,10 @@ const mintedRoomIds = new Set<string>();
  *  at a door before a reload comes back from mintedModules.ts as it is first
  *  entered (performRoomSwap). */
 const mintedRoomTemplates = new Map<string, MintedModule>();
+/** 🏗️ The first visit to the room that was joined last, by what was picked for it
+ *  (joinRoomAtEpoch): for one the player is in already. False where that is
+ *  another room by now, or has an owner. */
+let visitAsMaker: (pick: MintedModule) => Promise<boolean> = async () => false;
 
 /** Staged room-list (issue #60): the passes manager is restored+warmed once,
  *  after the first join confirms the node is up. */
@@ -2162,7 +2189,7 @@ async function bootstrapNetworking() {
       return;
     }
     joining = true;
-    await joinRoom(boot, /* claimRoomDefaults */ route === "home");
+    await joinRoom(boot, /* claimRoomDefaults */ () => route === "home");
 
     // 🛰️ The join above only proves the LOCAL node answered. The station is
     // reached when the room's own state lands over the bridge (roomInfo
@@ -2257,13 +2284,13 @@ async function bootstrapNetworking() {
  */
 async function joinRoom(
   boot: RoomBootstrap,
-  claimRoomDefaults: boolean,
+  claimsDefaults: () => boolean,
 ): Promise<void> {
   // Claim a fresh session epoch (see the sessionEpoch declaration): only the
   // newest join/leave owns the shared provider + module state.
   const epoch = ++sessionEpoch;
   try {
-    await joinRoomAtEpoch(boot, epoch, claimRoomDefaults);
+    await joinRoomAtEpoch(boot, epoch, claimsDefaults);
   } catch (err) {
     if (epoch !== sessionEpoch) {
       // Superseded mid-join: the newer session's leaveRoom yanked our
@@ -2279,8 +2306,9 @@ async function joinRoom(
 
 /** Body of joinRoom, bound to the epoch it claimed. After every await it
  *  re-checks the epoch and unwinds whatever it created if superseded.
- *  `claimRoomDefaults`: true only on the own-room default-bootstrap path —
- *  gates the roomInfo owner/name default writes (see below). */
+ *  `claimsDefaults`: true only on the own-room default-bootstrap path and on
+ *  the first visit to a module minted here (mintedRoomIds) — gates the
+ *  roomInfo owner/name default writes (see below). */
 /**
  * 🛰️ #30 SH3: the station a ship's room belongs to right now, from its LIVE
  * docks — the room a dock leads into — never from the atlas alone: atlas
@@ -2927,7 +2955,7 @@ let planetSummaryBeat = 0;
 async function joinRoomAtEpoch(
   boot: RoomBootstrap,
   epoch: number,
-  claimRoomDefaults: boolean,
+  claimsDefaults: () => boolean,
 ): Promise<void> {
   // 2. Connect Network link over WebTransport raw certhash (Task 3.2)
   seenPeers.clear();
@@ -3144,6 +3172,9 @@ async function joinRoomAtEpoch(
   }
   // No awaits below this line — the epoch can no longer go stale mid-bind,
   // so every observer/handler below attaches to the CURRENT session's doc.
+  // 🏘️ Nor can this: word that the player furnished the module on another
+  // computer may have come in while the join waited (forgetMinted).
+  const claimRoomDefaults = claimsDefaults();
 
   // 🚪🔥 A warm session (open, dialling, or already hung up) may have linked
   // this node to the room's host, and the node keeps that peer and does not
@@ -3497,6 +3528,8 @@ async function joinRoomAtEpoch(
       refileHolderNode();
       refreshPassHints();
       void networkProvider.refreshRoomCap();
+      // 🏗️ What was picked for a module may be on file before its state is here.
+      void furnishAroundPlayer();
     });
   }
   void awaitInitialRoomState(SYNC_GATE_MS).then(() => {
@@ -3570,11 +3603,6 @@ async function joinRoomAtEpoch(
       }
     });
   }
-
-  // 🏠 #68 real estate: this room joins (or leaves) the personal deeds ledger
-  // that powers the VENTURES app's REAL ESTATE section. Also re-run from the
-  // roomInfo observer below — the owner value lands async with the sync.
-  syncDeedsLedgerFromCurrentRoom();
 
   // Staged room-list (issue #60): restore + background-warm the saved passes
   // once (the node is up here), and tell the manager which room is active so
@@ -4168,6 +4196,12 @@ async function joinRoomAtEpoch(
     );
   }, 1_000);
   setActivePassRoom(boot.roomId);
+  // 🏠 #68 real estate: this room joins (or leaves) the personal deeds ledger
+  // that powers the VENTURES app's REAL ESTATE section. Also re-run from the
+  // roomInfo observer below — the owner value lands async with the sync. Like
+  // the pass below, once the pass manager is up: one that joins goes into MY
+  // ROOMS too.
+  syncDeedsLedgerFromCurrentRoom();
   // 🛰️ Welcome only (welcomeOnly.ts): for an install still on its way here,
   // this room's own state landing IS the arrival, and until it lands the
   // session keeps asking — by whichever path the join came (the docking at a
@@ -4214,7 +4248,17 @@ async function joinRoomAtEpoch(
   // gap (pre-existing, unchanged): the OWN-room claim itself still races the
   // initial sync, so an owner who renamed their room can see the name revert
   // on reload — fixing that needs a sync-complete signal from YjsSync.
-  if (claimRoomDefaults && !roomMap.has("owner")) {
+  //
+  // 🥇 The first visit to a module is written under a number of its own: the
+  // player may have made one on another computer before (firstVisit.ts). What was
+  // picked for it is read here, once: word of that visit takes it off file.
+  let mintedHere = mintedRoomTemplates.get(boot.roomId);
+  let firstVisit = mintedHere ? firstVisitWriter(Date.now()) : null;
+  const asOwner = (write: () => void): void => {
+    if (firstVisit === null) write();
+    else asWriter(sync.doc, firstVisit, write);
+  };
+  const claimDefaults = (): void => {
     sync.doc.transact(() => {
       // S2: the owner is a player ID (stable across reloads), not a display
       // name. Legacy rooms hold 'Local-Clone' here — a marker that records the
@@ -4234,7 +4278,6 @@ async function joinRoomAtEpoch(
     // possibly the very one the avatar is walking through. Claiming a room this
     // client minted this session cannot clobber remote state, which is the same
     // argument that licenses the owner/name write above.
-    const mintedHere = mintedRoomTemplates.get(boot.roomId);
     // 📐 …and in the size it was built in: its door's place, its furniture and
     // the walk in all go by it.
     if (mintedHere?.dims) writeRoomDims(mintedHere.dims.cols, mintedHere.dims.rows);
@@ -4246,11 +4289,15 @@ async function joinRoomAtEpoch(
       seedDoorLayoutEmpty();
     }
     if (mintedHere?.birthWall && doorLayoutDocSize() === 0) {
-      seedDoorLayoutSingle(
+      hangBirthDoor(
         mintedHere.birthWall,
         mintedHere.birthLateral ?? 0,
         mintedHere.birthDoorId,
       );
+      // 🔗 The door that leads here from the other side names this one already.
+      for (const [key, fix] of [...pendingFarDoorFixes]) {
+        if (fix.targetRoomId === boot.roomId) pendingFarDoorFixes.delete(key);
+      }
       // ⚓ #163: docked into being — the birth door wears the other half of
       // the adapter from its first moment (the staged mating half), so the
       // new ship or station can UNDOCK and fly free. The layout record is
@@ -4274,7 +4321,8 @@ async function joinRoomAtEpoch(
       // tells a ship from the station it was built at (hostStationsFor).
       roomMap.set("doorLayout", "legacy");
     }
-  }
+  };
+  if (claimRoomDefaults && !roomMap.has("owner")) asOwner(claimDefaults);
   // E4 furniture seed (issue #60): the owner publishes the initial layout so
   // joiners converge to it — but DEFERRED past the node's initial-state sync.
   // Seeding from the empty pre-sync replica (the same seam the owner/name claim
@@ -4282,12 +4330,12 @@ async function joinRoomAtEpoch(
   // resurrected peer-removed / reverted peer-moved items (review). So wait for
   // whenServerSynced, then seed ONLY if the room is genuinely empty AND we own
   // it — an already-edited room comes back non-empty and is left untouched.
-  if (claimRoomDefaults) {
+  const furnish = (): Promise<void> => {
     const seedEpoch = epoch;
     // 🏗️ If this room was provisioned from a template at the door panel this
     // session, remember which one — it seeds instead of the lobby default.
-    const provisionTemplateId = mintedRoomTemplates.get(boot.roomId)?.templateId;
-    void sync.whenServerSynced.then(() => {
+    const provisionTemplateId = mintedHere?.templateId;
+    const seedDefaults = (): void => {
       if (seedEpoch !== sessionEpoch) return; // superseded by a newer session
       const ownsRoom = roomMap.get("owner") === getPlayerId();
       // 🚪↔🛰️ #28 S4: publish the current cardinal door set so joiners converge
@@ -4310,11 +4358,13 @@ async function joinRoomAtEpoch(
       //   its empty map means "un-migrated; render the four defaults", NOT
       //   "no doors". MIGRATE it: write the visible default records so the set
       //   becomes authoritative WITHOUT reaping the pairings those doors carry.
-      const mintedHere = mintedRoomTemplates.get(boot.roomId);
       if (ownsRoom && doorLayoutDocSize() === 0) {
         if (mintedHere) seedDoorLayoutEmpty();
         else seedDoorLayoutDefaults(); // legacy: keep the visible four, marked authoritative
       }
+      // 🏘️ Somebody has been in the new module already, like the player on
+      // another computer: it is furnished, and the rest here is for old lobbies.
+      if (mintedHere && (!ownsRoom || furnitureDocSize() > 0)) return;
       // 🏗️ A module minted FROM A TEMPLATE is born with that template's
       // furniture — seed it and skip the lobby default + migration + the
       // outdoor-casino auto-pairing below (all lobby-specific).
@@ -4374,8 +4424,18 @@ async function joinRoomAtEpoch(
       // provisioned module carrying south→pool / east→casino links it never
       // had). Connections are made by the owner at a door's terminal now,
       // exactly like every other connection in the station.
-    });
-  }
+    };
+    return sync.whenServerSynced.then(() => asOwner(seedDefaults));
+  };
+  if (claimRoomDefaults) void furnish();
+  visitAsMaker = async (pick) => {
+    if (yjsSync !== sync || roomMap.has("owner")) return false;
+    mintedHere = pick;
+    firstVisit = firstVisitWriter(Date.now());
+    asOwner(claimDefaults);
+    await furnish();
+    return true;
+  };
 
   // 🧬 #165 one-time: the clone vat grew to a 2×2 tank centred on the NW
   // corner square. An unmoved default vat (and the corner cherry tree it
@@ -5282,7 +5342,7 @@ function cameBySeed(roomId: string): string | null {
 
 /** The way into a room, as far as this computer has one. */
 function wayInto(roomId: string): string | null {
-  return heldSeed(roomId) ?? cameBySeed(roomId);
+  return heldSeed(roomId) ?? cameBySeed(roomId) ?? listedSeed(roomId, Date.now());
 }
 
 /** The player's home, or null when they have none this computer can reach. */
@@ -5360,7 +5420,8 @@ function mountReturningTitle(open: () => void): TitleStart | null {
     name: to.name,
     isHome: to.roomId === home?.roomId,
     isAhead: to.roomId === ahead,
-    here: roomHostedHere(to.roomId),
+    // One that was built from here and first entered over there is not.
+    here: roomHostedHere(to.roomId) && !keptMint(to.roomId),
     instead: instead ? instead.name || "your home" : knownRoomName(ahead),
   });
   let told = false;
@@ -5633,7 +5694,10 @@ const lastRoomKeeper = createLastRoomKeeper({
   pub: getIdentityPub,
   me: getPlayerId,
   here: roomHere,
-  readDht: () => dhtNotesNow(),
+  readDht: () => {
+    moduleExchange.soon(); // 🏘️ what they changed of their modules there, too
+    return dhtNotesNow();
+  },
   writeDht: async (note) => {
     if (localNodeLive) await writeDhtNote(localNodeOrigin, note, Date.now());
   },
@@ -5654,9 +5718,11 @@ const inRoomNow = (): boolean =>
   yjsSync !== null && roomIsHere(yjsSync) && !document.body.classList.contains("pre-entry");
 
 function noteEntered(): void {
+  void furnishAroundPlayer();
   if (!yjsSync || !inRoomNow()) return;
   lastRoomKeeper.entered(yjsSync.roomId);
   sayOfElsewhere();
+  void listRoomHere();
 }
 
 /** For the phone, once the player is in a room: a room that opens draws the
@@ -5679,6 +5745,95 @@ function tellOfElsewhere(to: Bound, silent: boolean): void {
   wordOfElsewhere = `🧭 ${said}${kept}`;
   sayOfElsewhere();
 }
+
+// ── 🏘️ The player's modules, on all of their computers (myModules.ts) ────────
+
+/** The way into a module as this computer has it, for the list. */
+function moduleWay(roomId: string): ModuleWay {
+  const held = decodeBootstrapInput(heldSeed(roomId) ?? cameBySeed(roomId) ?? "");
+  const here = roomHostedHere(roomId) ? localFingerprint?.iroh_node_id : undefined;
+  const nodes = nodesHere([], here, collectMemberHints(held).map((h) => h.irohNodeId));
+  return {
+    key: held?.roomKeyB64 ?? (here ? getOrCreateRoomKeyB64(roomId) : undefined),
+    ...(nodes.length > 0 ? { nodes } : {}),
+  };
+}
+
+/** The player is in a room. If it is a module of theirs, the list has the way in
+ *  as it is now, by this computer too: it keeps a copy from now on. */
+async function listRoomHere(): Promise<void> {
+  const here = await roomHere();
+  const deed = here && myDeeds().find((d) => d.roomId === here.pass.roomId);
+  if (deed) {
+    // Theirs already, and no first visit from here: they made that one on
+    // another computer, and this start came straight into the module.
+    if (!mintedRoomIds.has(deed.roomId) && keptMint(deed.roomId)) forgetMinted(deed.roomId);
+    const known = myModule(getIdentityPub(), deed.roomId, Date.now())?.nodes ?? [];
+    const others = (here.pass.memberHints ?? []).map((h) => h.irohNodeId);
+    listModule({ ...moduleOf(deed), key: here.pass.roomKeyB64, nodes: nodesHere(known, localFingerprint?.iroh_node_id, others) });
+  }
+  moduleExchange.once();
+}
+
+function listModule(module: Omit<MyModule, "at">): void {
+  const pub = getIdentityPub();
+  const before = myModule(pub, module.roomId, Date.now());
+  if (!sayOfModule(pub, module, Date.now())) return;
+  moduleExchange.soon();
+  const now = myModule(pub, module.roomId, Date.now());
+  if (now && becameTheirs(now, before)) fileModule(now, true);
+}
+
+/** A module of the player's is theirs no longer; `by`, where its room says so. */
+function giveUpModule(roomId: string, by?: string): void {
+  if (giveUp(roomId, Date.now(), by)) moduleExchange.soon();
+}
+
+/** Nobody has to furnish the module any more, or it never came to be. */
+function forgetMinted(roomId: string): void {
+  mintedRoomIds.delete(roomId);
+  mintedRoomTemplates.delete(roomId);
+  dropMint(roomId);
+}
+
+/** The way into a module of the list goes into MY ROOMS when it becomes theirs:
+ *  a pass the player removes there stays removed. One that is there learns what
+ *  the module is called now, and of the computers that keep it since. */
+function fileModule(module: MyModule, first: boolean): boolean {
+  const pass = listedPass(module);
+  if (!pass) return false;
+  const held = decodeBootstrapInput(passSeed(module.roomId) ?? "");
+  if (!held) {
+    if (first) fileInMyRooms({ roomId: module.roomId, name: module.name, pass: homeSeed(pass) });
+    return true;
+  }
+  namePass(module.roomId, module.name);
+  const more = withPassRoutes(held, { ...pass, wtUrl: "", certHashesB64: [] });
+  if (collectMemberHints(more).length > collectMemberHints(held).length) addPass(encodeBootstrapSeed(more));
+  return true;
+}
+
+const moduleExchange = createModuleExchange({
+  pub: getIdentityPub,
+  hasOthers: () => otherComputers(getIdentityPub()) !== null,
+  notice: () => listWhatIsHere(moduleWay, Date.now()),
+  node: () => (localNodeLive ? localNodeOrigin : null),
+  home: async () => {
+    const home = homeNow();
+    const doc = home && (await homeLine(home.roomId));
+    return doc && { roomId: home.roomId, doc };
+  },
+  learned: (news) => {
+    const arrived = learnModules(news, { forgetMinted, file: fileModule });
+    if (arrived.length > 0) logToPhoneSystem(arrivedLine(arrived));
+    // The room the player is in may know better whose it is.
+    if (news.some((one) => one.now.roomId === activeBootstrap?.roomId && changedHands(one))) syncDeedsLedgerFromCurrentRoom();
+    void furnishAroundPlayer();
+    renderPassesList();
+    renderVenturesApp();
+  },
+  now: Date.now,
+});
 
 /** 🔑 The player's backup (playerBackup.ts), and the home that is in it.
  *  `carried`: the way there is in it, or with no home the way to where they
@@ -5716,6 +5871,7 @@ async function makeBackup(): Promise<{ text: string; home: PlayerHome | null; ca
 function becomePlayer({ key, who, extras }: LoadedBackup): PlayerHome | null {
   // What this computer kept of the player who leaves stays theirs.
   if (deedsLedger().length > 0) stampDeeds(getIdentityPub());
+  if (keptMints().length > 0) stampMints(getIdentityPub());
   const another = !hasStoredIdentity() || getIdentityPub() !== who.pub;
   if (!importRecoveryKey(key)) return null;
   if (another) {
@@ -5723,6 +5879,9 @@ function becomePlayer({ key, who, extras }: LoadedBackup): PlayerHome | null {
     // when this page closes.
     lastRoomKeeper.stop();
     putLastRoomAt(0);
+    moduleExchange.stop();
+    mintedRoomIds.clear();
+    mintedRoomTemplates.clear();
   }
   expectOthers(who.pub, { heard: Date.now() });
   if (extras) {
@@ -5831,7 +5990,7 @@ async function performRoomSwap(
     if (!imported) {
       throw new Error("Unreadable room seed");
     }
-    const target = await resolveBridgeBootstrap(imported);
+    const target = await resolveBridgeBootstrap(withListedRoutes(imported, Date.now()));
     // Rooms WE minted (PROVISION NEW MODULE, or one our robots built, maybe
     // before a reload) are first-entries into a fresh unowned room — claim
     // the defaults; everything else joins.
@@ -5840,7 +5999,6 @@ async function performRoomSwap(
       mintedRoomTemplates.set(target.roomId, kept);
       mintedRoomIds.add(target.roomId);
     }
-    const claiming = mintedRoomIds.has(target.roomId);
     // 🚪🔒 Both doors shut around the player: the swap runs behind the seal,
     // with no fade. Anything else is covered by the curtain as before.
     sealed = (await choreography.seal?.().catch(() => false)) === true;
@@ -5853,7 +6011,7 @@ async function performRoomSwap(
     const swapPromise = (async () => {
       await leaveRoom();
       leftOriginalRoom = true;
-      await joinRoom(target, /* claimRoomDefaults */ claiming);
+      await joinRoom(target, /* claimRoomDefaults */ () => mintedRoomIds.has(target.roomId));
     })();
     // Detached-rejection guard: if the watchdog wins the race, the late swap
     // rejection must not surface as an unhandled-rejection console error.
@@ -5883,10 +6041,7 @@ async function performRoomSwap(
     // defaults — from now on re-entering it is a plain join, so a rename
     // made in that room survives later visits (the pre-sync !has('owner')
     // claim guard always passes on an empty replica and would re-reset it).
-    if (claiming) {
-      mintedRoomIds.delete(target.roomId);
-      dropMint(target.roomId);
-    }
+    if (mintedRoomIds.delete(target.roomId)) dropMint(target.roomId);
     // Review fix F1: classify every future Retry-node reconnect as a JOIN —
     // bootstrapNetworking claims defaults only when this override is null,
     // and after a transit the current room is never a first-entry: foreign
@@ -5900,6 +6055,8 @@ async function performRoomSwap(
     // actually wait — a minted/own room already has owner+name written, and a
     // same-node transit's replica is already populated, so both resolve at once.
     await awaitInitialRoomState(SYNC_GATE_MS);
+    // 🏘️ What was picked for it may have come in from another computer meanwhile.
+    await furnishHere();
     // Any repair the arrival walk-in depends on (birth-door healing) runs
     // BEFORE the avatar is staged, so completeAdapterArrival finds the door.
     choreography.beforeArrive?.();
@@ -5927,7 +6084,7 @@ async function performRoomSwap(
       await leaveRoom();
       if (originalBoot) {
         try {
-          await joinRoom(originalBoot, /* claimRoomDefaults */ false);
+          await joinRoom(originalBoot, /* claimRoomDefaults */ () => false);
         } catch (rejoinErr) {
           console.warn(
             "Could not rejoin the departure room after a failed transit:",
@@ -5981,6 +6138,45 @@ function holdTransit(): () => void {
     transitInProgress = false;
     ended();
   };
+}
+
+/** 🏗️🏘️ What was picked for the module the player is in, while nobody has furnished
+ *  it: they came in before the word of it from their other computer did. */
+function pickedForHere(): MintedModule | null {
+  if (!yjsSync?.serverSynced || yjsSync.doc.getMap("roomInfo").has("owner")) return null;
+  return keptMint(yjsSync.roomId);
+}
+
+/** …and now that is made up for, as on a first visit. */
+async function furnishHere(): Promise<boolean> {
+  const pick = pickedForHere();
+  const roomId = yjsSync?.roomId;
+  if (!pick || !roomId || !(await visitAsMaker(pick))) return false;
+  forgetMinted(roomId);
+  return true;
+}
+
+/** The same with the player in it. It gets its size, its door and its furniture
+ *  now, so the curtain falls, and they stand up in it anew. */
+async function furnishAroundPlayer(): Promise<void> {
+  if (!pickedForHere() || document.body.classList.contains("pre-entry")) return;
+  // On their way through a door they walk on first, and may be elsewhere then.
+  while (transitInProgress || world.getPlayer().isInAdapterTransit()) await new Promise((next) => setTimeout(next, 250));
+  if (!pickedForHere()) return;
+  const endTransit = holdTransit();
+  let furnished = false;
+  try {
+    await transitFadeTo(true);
+    furnished = await furnishHere();
+    if (furnished) {
+      world.wakeAtVat();
+      showHint("This is the module your robots built. What you picked for it has come over from your other computer.", 6000);
+    }
+  } finally {
+    await transitFadeTo(false);
+    endTransit();
+  }
+  if (furnished) noteEntered(); // theirs from now on
 }
 
 /** Resolves once no room swap is under way; at once when none is. */
@@ -6545,22 +6741,28 @@ function wireAdapterTransit(): void {
       birthDoorId: placement?.doorId,
       birthPort: birthWall !== undefined && placement?.port === true,
       parts: placement?.parts,
+      pub: getIdentityPub(),
     };
     mintedRoomTemplates.set(roomId, born);
-    if (birthWall) keepMint(roomId, born); // it may be days until it is built and entered
     // #62 P4: the ledger keeps every minted seed (building 9 rooms needs more
     // than a clipboard that holds one) and powers auto-accept.
     addToLedger(roomId, minted.link);
+    if (birthWall) {
+      keepMint(roomId, born); // it may be days until it is built and entered
+      // 🏘️ …on whichever computer the player is at by then.
+      listModule({ ...moduleBuilding(roomId, born), ...moduleWay(roomId) });
+    }
     return minted.link;
   };
   world.dockingSystem?.onProvisionModule(provisionModuleSeed);
   // 🏗️ A build that could not be started: its module is never entered.
   world.dockingSystem?.onForgetModule((roomId) => {
-    mintedRoomIds.delete(roomId);
-    mintedRoomTemplates.delete(roomId);
-    dropMint(roomId);
+    forgetMinted(roomId);
     removeFromLedger(roomId);
+    giveUpModule(roomId);
   });
+  // 🔧 One that came apart, whether the list on this computer had it or not.
+  world.dockingSystem?.onTakenApart((roomId) => giveUpModule(roomId));
   // ⚓ #163: DOCK / UNDOCK tell the far room (farDoorWrite.ts) — its own
   // background session on the local node, like a pass prefetch.
   const farWriteDeps = {
@@ -7552,8 +7754,8 @@ function renderBankApp(): void {
     })()}
     ${header("PROPERTY")}
     ${
-      deedsLedger().length
-        ? deedsLedger()
+      myDeeds().length
+        ? myDeeds()
             .map(
               (
                 d,
@@ -9184,7 +9386,10 @@ function currentRoomDeedIsMine(): boolean {
 /** Visitation harvest (the atlas/venture-ledger pattern): the room we're IN
  *  upserts a deed when it names us personal owner, and drops out when it
  *  names someone else. Called at the T0 seam and from the roomInfo/players
- *  observers (the owner value lands async with the sync). */
+ *  observers (the owner value lands async with the sync).
+ *  🏘️ Where another computer of the player's says otherwise (myModules.ts), the
+ *  copy of the room on this one may be from before: then it decides nothing,
+ *  until the rest of it comes. */
 function syncDeedsLedgerFromCurrentRoom(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !yjsSync) return;
@@ -9194,15 +9399,22 @@ function syncDeedsLedgerFromCurrentRoom(): void {
     | undefined;
   // Owner not synced yet ⇒ decide NOTHING (never drop a deed on stale silence).
   if (typeof ownerVal !== "string" || !ownerVal) return;
-  if (!currentRoomDeedIsMine()) {
-    removeDeed(roomId);
+  const mine = currentRoomDeedIsMine();
+  const listed = myModule(getIdentityPub(), roomId, Date.now());
+  const current = copyIsCurrent(yjsSync.doc, listed);
+  if (!current && mine !== (listed?.is !== "gone")) return;
+  const by = current ? ownerWrite(yjsSync.doc) : listed?.by;
+  if (!mine) {
+    // One that is off the list already goes by this write from now on: another
+    // computer may have it as theirs from a change of owner in between.
+    if (listed || myDeeds().some((d) => d.roomId === roomId)) giveUpModule(roomId, by);
     return;
   }
   const name =
     (yjsSync.doc.getMap("roomInfo").get("name") as string | undefined) ||
     "Module";
   const v = ventureRecord();
-  upsertDeed({
+  const deed: DeedEntry = {
     roomId,
     name,
     ventureId: v?.id,
@@ -9210,7 +9422,10 @@ function syncDeedsLedgerFromCurrentRoom(): void {
     isOffice: v ? v.snapshotAt === undefined : undefined,
     lastSeen: Date.now(),
     pub: getIdentityPub(),
-  });
+  };
+  upsertDeed(deed);
+  const way = listed?.key ? {} : moduleWay(roomId);
+  listModule({ ...moduleOf(deed), ...way, by });
 }
 
 /** Rewrite `roomInfo.owner` to the recipient — the deed hand-over. Gated to
@@ -9437,9 +9652,12 @@ async function executeCopresentSettle(nonce: string): Promise<void> {
     logToPhoneSystem(
       `🤝 Settling ${offer.asset.roomName || "the module"} for ${owner.name}…`,
     );
-    const result = await withBackgroundRoom(seed, (doc) =>
-      settleDeedInDoc(doc, offer, owner),
-    );
+    let by: string | undefined;
+    const result = await withBackgroundRoom(seed, (doc) => {
+      const settled = settleDeedInDoc(doc, offer, owner);
+      by = ownerWrite(doc);
+      return settled;
+    });
     if (!result) {
       resolve(
         "refused",
@@ -9455,7 +9673,7 @@ async function executeCopresentSettle(nonce: string): Promise<void> {
       logToPhoneSystem(
         `🤝 Handed ${offer.asset.roomName || "the module"} to ${owner.name}.`,
       );
-      removeDeed(moduleId); // I no longer own it — drop it from my REAL ESTATE list
+      giveUpModule(moduleId, by); // I no longer own it — drop it from my REAL ESTATE list
     }
   } finally {
     // Release the latch so a genuine RE-ASK (new pending request for this nonce)
@@ -9704,7 +9922,7 @@ function renderVenturesApp(): void {
       } else if (action === "deed-offer-copy" || action === "deed-offer-save") {
         // 📤 Sign a deed transfer offer — creation is doc-free (works held-
         // from-afar too); validity proves itself at redemption.
-        const d = deedsLedger().find((e) => e.roomId === deedDetailRoomId);
+        const d = myDeeds().find((e) => e.roomId === deedDetailRoomId);
         const sel = document.getElementById(
           "deed-offer-to",
         ) as HTMLSelectElement | null;
@@ -9907,7 +10125,7 @@ function renderVenturesApp(): void {
 
   // ── 🏠 Deed detail screen (REAL ESTATE) ──
   const deedDetail = deedDetailRoomId
-    ? deedsLedger().find((e) => e.roomId === deedDetailRoomId)
+    ? myDeeds().find((e) => e.roomId === deedDetailRoomId)
     : undefined;
   if (deedDetailRoomId && !deedDetail) deedDetailRoomId = ""; // handed over / dropped — fall to the list
   if (deedDetail) {
@@ -9931,13 +10149,14 @@ function renderVenturesApp(): void {
       if (office) {
         transferBlock = `<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">This module is ${ventureName ? `the registered office of 🚀 ${esc(ventureName)}` : "a registered office"} — the Charter holds its deed. Bring in co-owners by transferring shares instead.</div>`;
       } else {
-        // Recipients: every KEYED players entry in this doc except me — they
-        // have been here, so their pub resolves on every owner surface.
+        // Recipients: every KEYED players entry in this doc except me, on my
+        // other computers too — they have been here, so their pub resolves on
+        // every owner surface.
         const options: string[] = [];
         let armedName = "";
         yjsSync?.doc.getMap("players").forEach((raw, id) => {
           const p = raw as Partial<PlayerEntry>;
-          if (id === getPlayerId() || typeof p.keyB64 !== "string" || !p.keyB64)
+          if (id === getPlayerId() || typeof p.keyB64 !== "string" || !p.keyB64 || p.keyB64 === myPub)
             return;
           const nm =
             typeof p.name === "string" && p.name ? p.name : "Unknown-Clone";
@@ -10168,7 +10387,7 @@ function renderVenturesApp(): void {
       : "";
 
   // ── 🏠 REAL ESTATE — every module you personally own (deeds ledger) ──
-  const deeds = [...deedsLedger()].sort(
+  const deeds = myDeeds().sort(
     (a, b) =>
       Number(b.roomId === currentRoomId) - Number(a.roomId === currentRoomId) ||
       b.lastSeen - a.lastSeen,
@@ -13451,11 +13670,14 @@ function roomOwnerInfo(roomId: string): {
 }
 
 /** Which list a room belongs in. Owner unknown (not synced) ⇒ 'unreached' so we
- *  never mis-file a room we haven't actually reached. `friendPubs` is passed in
- *  (computed once per render) rather than re-derived per room. */
-function categorizeRoom(roomId: string, friendPubs: Set<string>): RoomCategory {
+ *  never mis-file a room we haven't actually reached, but for a module we hold
+ *  the deed of (`mine`). `friendPubs` is passed in like it (computed once per
+ *  render) rather than re-derived per room.
+ *  🏘️ One that changed hands on another computer of theirs goes by the list of
+ *  their modules, where the copy of it here is from before (theirsByList). */
+function categorizeRoom(roomId: string, friendPubs: Set<string>, mine: Set<string>): RoomCategory {
   const { ownerId, ownerPub } = roomOwnerInfo(roomId);
-  if (!ownerId) return "unreached";
+  if (!ownerId) return mine.has(roomId) ? "mine" : "unreached";
   // 🔒 #141: the legacy 'Local-Clone' marker no longer files a room as MINE —
   // it filed every legacy room into every player's "mine" list at once. Those
   // rooms are 'visited', which is what they honestly are.
@@ -13465,9 +13687,13 @@ function categorizeRoom(roomId: string, friendPubs: Set<string>): RoomCategory {
   // marker as the key an attacker plants their own `keyB64` there and files
   // every legacy room as theirs. Same path as currentRoomDeedIsMine.
   if (legacyOwnerMarker(ownerId)) return "visited";
-  if (ownerId === getPlayerId() || (ownerPub && ownerPub === getIdentityPub())) {
-    return "mine";
+  const isMine = ownerId === getPlayerId() || (!!ownerPub && ownerPub === getIdentityPub());
+  if (isMine !== mine.has(roomId)) {
+    const doc = roomId === activeBootstrap?.roomId ? yjsSync?.doc : passDoc(roomId);
+    const listed = doc && theirsByList(doc, myModule(getIdentityPub(), roomId, Date.now()));
+    if (listed !== undefined) return listed ? "mine" : "visited";
   }
+  if (isMine) return "mine";
   if (ownerPub && friendPubs.has(ownerPub)) return "friend";
   return "visited";
 }
@@ -13582,6 +13808,14 @@ function renderPassesList(): void {
       removable: false,
     });
   }
+  // 🏘️ …and the player's modules that this computer's own node has. No pass
+  // leads to those: they were made here.
+  const deeds = myDeeds();
+  for (const { roomId, name } of deeds) {
+    if (!roomHostedHere(roomId) || entries.some((e) => e.roomId === roomId)) continue;
+    const seed = heldSeed(roomId) ?? ownHomeSeed();
+    if (seed) entries.push({ roomId, name, seed, state: "ready", removable: false });
+  }
 
   if (entries.length === 0) {
     container.innerHTML =
@@ -13590,6 +13824,7 @@ function renderPassesList(): void {
   }
 
   const friendPubs = new Set(listFriends().map((f) => f.pub));
+  const mine = new Set(deeds.map((d) => d.roomId));
   const buckets: Record<RoomCategory, RoomEntry[]> = {
     mine: [],
     friend: [],
@@ -13597,7 +13832,7 @@ function renderPassesList(): void {
     unreached: [],
   };
   for (const e of entries)
-    buckets[categorizeRoom(e.roomId, friendPubs)].push(e);
+    buckets[categorizeRoom(e.roomId, friendPubs, mine)].push(e);
 
   const sections: Array<[RoomCategory, string]> = [
     ["mine", "MY ROOMS"],

@@ -292,7 +292,7 @@ describe('the backup in the game (main.ts)', () => {
     // A bare key on a new computer, then a link to the module: its pass is in
     // no list of this computer, but the page came by it, or the last start did.
     expect(bodyOf('function homeNow(')).toContain('passFor: wayInto,');
-    expect(bodyOf('function wayInto(')).toContain('return heldSeed(roomId) ?? cameBySeed(roomId);');
+    expect(bodyOf('function wayInto(')).toContain('return heldSeed(roomId) ?? cameBySeed(roomId) ?? listedSeed(roomId, Date.now());');
     const by = bodyOf('function cameBySeed(');
     expect(by).toContain('if (suppliedUrlPass?.roomId === roomId) return suppliedUrlPass.seed;');
     expect(by).toContain('decodeBootstrapSeed(last)?.roomId === roomId ? last : null;');
@@ -334,7 +334,10 @@ describe('the backup in the game (main.ts)', () => {
     expect(asks).toBeGreaterThan(0);
     expect(become.indexOf('importRecoveryKey(key)')).toBeGreaterThan(asks);
     // The page is loaded anew after this, and must not write the time back as it closes.
-    expect(become).toMatch(/if \(another\) \{\s+(?:\/\/[^\n]*\s+)*lastRoomKeeper\.stop\(\);\s+putLastRoomAt\(0\);\s+\}/);
+    expect(become).toMatch(/if \(another\) \{\s+(?:\/\/[^\n]*\s+)*lastRoomKeeper\.stop\(\);\s+putLastRoomAt\(0\);/);
+    // Nor are the modules theirs that the one who leaves was going to furnish.
+    expect(become.indexOf('stampMints(getIdentityPub())')).toBeLessThan(become.indexOf('importRecoveryKey(key)'));
+    expect(become).toMatch(/moduleExchange\.stop\(\);\s+mintedRoomIds\.clear\(\);\s+mintedRoomTemplates\.clear\(\);\s+\}/);
     // A bare key loads nothing anew: whoever it is stands in this room now.
     const box = bodyOf('  restoreYes?.addEventListener("click", () => {', '\n  });\n');
     expect(box.slice(box.indexOf('updateLocalPlayerEntry();'))).toMatch(/^updateLocalPlayerEntry\(\);\s+(?:\/\/[^\n]*\s+)*noteEntered\(\);/);
