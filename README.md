@@ -89,9 +89,14 @@ any of them: each computer leaves a sealed note, on the Mainline DHT for about
 two hours and in the player's home for two months
 ([`lastRoomNote.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoomNote.ts),
 [`lastRoomKeeper.ts`](prototypes/0.29.0-core-loop-demo/src/lastRoomKeeper.ts)).
-The list of the player's modules goes from computer to computer the same way
-([`myModules.ts`](prototypes/0.29.0-core-loop-demo/src/myModules.ts),
-[`myModulesTravel.ts`](prototypes/0.29.0-core-loop-demo/src/myModulesTravel.ts)).
+Two lists go from computer to computer the same way
+([`listTravel.ts`](prototypes/0.29.0-core-loop-demo/src/listTravel.ts)): one of
+the player's modules
+([`myModules.ts`](prototypes/0.29.0-core-loop-demo/src/myModules.ts)), and one of
+their contacts, the keys to friends' rooms and the offers they made
+([`myThings.ts`](prototypes/0.29.0-core-loop-demo/src/myThings.ts)). The chips a
+room has for them come to the computer they play on, with the first key or click
+there ([`chipsFollow.ts`](prototypes/0.29.0-core-loop-demo/src/chipsFollow.ts)).
 No start makes a module: a player asks for one at a door's keypad, and one with
 neither a last room nor a module docks at the welcome room again.
 
