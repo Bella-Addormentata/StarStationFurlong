@@ -18,7 +18,7 @@ import { readDoorPolicy } from './doorPolicy';
 import { readDoor } from './doorsDoc';
 import { roomCupolas, roomHalfExtents } from './floorPlanDoc';
 import { buildItemGroup, type Box, type FurnitureItem } from './furniture';
-import { exteriorItemBoxes } from './hull';
+import { exteriorItemBoxes, exteriorItems } from './hull';
 import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } from './hullSection';
 import type { HullTank } from './hullTank';
 import { tanksStanding } from './hullTankJob';
@@ -83,6 +83,30 @@ export function mountedGroup(item: FurnitureItem): THREE.Group {
     }
   });
   return group;
+}
+
+/** This room's own module as it is seen from outside, with all that is mounted
+ *  on it. */
+export function ownHull(): { group: THREE.Group; dispose(): void } {
+  const shell = buildPlatedHull(ownModule());
+  const mounted = exteriorItems().map(mountedGroup);
+  return {
+    group: new THREE.Group().add(shell.group, ...mounted),
+    dispose() {
+      shell.dispose();
+      for (const item of mounted) disposeAll(item);
+    },
+  };
+}
+
+/** Let go of everything in a group that nothing else draws. */
+export function disposeAll(group: THREE.Object3D): void {
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry.dispose();
+    for (const m of [mesh.material].flat()) m.dispose();
+  });
 }
 
 /** 🛢️ One of a module's fuel tanks by itself, where it lies: the room it is on

@@ -2,12 +2,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { eachOre, noOre } from './ore';
-import { rocksOfDay } from './ringRocks';
-import type { OreSeam } from './ringRocks';
+import { rocksOfDay } from './oreRocks';
+import type { OreSeam } from './oreRocks';
 import { leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
 const DAY = 20_820;
-const rocks = rocksOfDay(DAY);
+const rocks = rocksOfDay(DAY, 'ring');
 /** What is dug when every seam of these rocks but the ones named is gone. */
 const allGoneBut = (...ids: string[]): Map<string, number> => new Map(rocks.flatMap((r) => r.seams).filter((s) => !ids.includes(s.id)).map((s) => [s.id, s.units]));
 const sum = (seams: readonly OreSeam[], ore: string): number => seams.filter((s) => s.ore === ore).reduce((n, s) => n + s.units, 0);

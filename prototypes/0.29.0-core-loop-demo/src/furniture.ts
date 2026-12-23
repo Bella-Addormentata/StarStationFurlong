@@ -5341,8 +5341,8 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     mount: "exterior-wall",
     attach: { accepts: ["wall", "tankFace"] },
   },
-  // 🔦 The ore cutter: a ship's console for digging at the Silent Ring
-  // (cutterSession.ts). Useful aboard a ship; it says so anywhere else.
+  // 🔦 The ore cutter: a ship's console for digging ore (cutterSession.ts).
+  // Useful aboard a ship; it says so anywhere else.
   "ore-cutter": {
     kind: "ore-cutter",
     build: buildOreCutter,

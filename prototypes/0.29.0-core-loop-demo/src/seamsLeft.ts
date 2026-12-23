@@ -1,5 +1,5 @@
 /**
- * 🧭 What is left of the Ring's rocks, and where a cutter's drone goes next
+ * 🧭 What is left of a day's rocks, and where a cutter's drone goes next
  * (cutterSession.ts flies it).
  *
  * Pure: no DOM, no Three, no docs. Pinned by seamsLeft.test.ts.
@@ -8,10 +8,10 @@
 import { noOre } from './ore';
 import type { OreCount } from './ore';
 import type { Dug } from './oreDoc';
-import { courseAt, dot } from './ringRocks';
-import type { OreSeam, RingRock } from './ringRocks';
+import { courseAt, dot } from './oreRocks';
+import type { OreSeam, OreRock } from './oreRocks';
 
-type Rock = Pick<RingRock, 'seams'>;
+type Rock = Pick<OreRock, 'seams'>;
 
 /** Ore left in a rock, by kind. */
 export function leftIn(rock: Rock, dug: Dug): OreCount {

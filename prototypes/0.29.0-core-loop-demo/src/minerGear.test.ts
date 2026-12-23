@@ -20,7 +20,7 @@ describe('the ore in a hopper', () => {
       const colors = heap(oreOf({ iron, silica }));
       expect([of(colors, IRON), of(colors, SILICA)]).toEqual([irons, silicas]);
     }
-    const three = heap({ iron: 25, silica: 15, copper: 10 });
+    const three = heap(oreOf({ iron: 25, silica: 15, copper: 10 }));
     expect([IRON, SILICA, COPPER].map((color) => of(three, color))).toEqual([6, 4, 2]);
     expect(heap(oreOf({ iron: 60 }))).toHaveLength(12); // more than fits
   });

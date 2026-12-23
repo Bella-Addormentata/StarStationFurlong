@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { HEATED, TOP_RATE, catchUp, coolBy, heatBy, isLoose, newCut, takeLoose } from './oreDig';
 import type { Cut } from './oreDig';
-import { CRYSTALS, STRETCH_M } from './ringRocks';
+import { CRYSTALS, STRETCH_M } from './oreRocks';
 
 const STEP = 1 / 30;
 const GAP = STRETCH_M / CRYSTALS;

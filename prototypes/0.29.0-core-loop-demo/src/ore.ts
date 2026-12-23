@@ -1,7 +1,7 @@
 /**
- * ⛏️ Ore — what players dig out of the Silent Ring's rocks (ringRocks.ts),
- * carry in their pack (orePack.ts) and make building materials from
- * (workshop.ts).
+ * ⛏️ Ore — what players dig out of the rocks of the Silent Ring and the moon
+ * (oreRocks.ts), carry in their pack (orePack.ts) and make building materials
+ * from (workshop.ts).
  *
  * Kept apart from the building materials themselves (moduleBuild.ts): those
  * are counted in a room's own records, whose reader refuses a kind it does not
@@ -10,7 +10,9 @@
  * Pure: no DOM, no docs.
  */
 
-export type OreKind = 'iron' | 'silica' | 'copper';
+import type { DigSite } from './stations';
+
+export type OreKind = 'iron' | 'silica' | 'copper' | 'anorthite';
 
 /** A count of each ore. */
 export type OreCount = Record<OreKind, number>;
@@ -21,12 +23,15 @@ export interface OreInfo {
   /** Its seams and crystals, and its name on a screen. */
   color: number;
   css: string;
+  /** Where it is dug. */
+  site: DigSite;
 }
 
 export const ORES: readonly OreInfo[] = [
-  { kind: 'iron', name: 'iron ore', color: 0xff7a2e, css: '#ff9a52' },
-  { kind: 'silica', name: 'silica', color: 0x9fe8ff, css: '#aeeaff' },
-  { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6' },
+  { kind: 'iron', name: 'iron ore', color: 0xff7a2e, css: '#ff9a52', site: 'ring' },
+  { kind: 'silica', name: 'silica', color: 0x9fe8ff, css: '#aeeaff', site: 'ring' },
+  { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6', site: 'ring' },
+  { kind: 'anorthite', name: 'anorthite', color: 0xb48cff, css: '#cdb4ff', site: 'moon' },
 ];
 
 export function oreInfo(kind: OreKind): OreInfo {
@@ -34,7 +39,7 @@ export function oreInfo(kind: OreKind): OreInfo {
 }
 
 export function noOre(): OreCount {
-  return { iron: 0, silica: 0, copper: 0 };
+  return { iron: 0, silica: 0, copper: 0, anorthite: 0 };
 }
 
 /** A count of just these. */
@@ -76,10 +81,19 @@ export function oreTotal(ore: OreCount): number {
   return Object.values(ore).reduce((sum, n) => sum + n, 0);
 }
 
+/** "a, b and c". */
+function listed(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
 /** "12 iron ore, 5 silica and 3 copper ore"; '' for none at all. */
 export function oreList(ore: OreCount): string {
-  const parts = ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`);
-  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  return listed(ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`));
+}
+
+/** What there is to dig at a site: "iron ore, silica and copper ore". */
+export function oresAt(site: DigSite): string {
+  return listed(ORES.filter((o) => o.site === site).map((o) => o.name));
 }
 
 /** Most of one ore a count may say. */

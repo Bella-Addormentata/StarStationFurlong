@@ -1,5 +1,5 @@
 /**
- * ⛏️ `oreDig` map binding — how much of the day's rocks (ringRocks.ts) is dug
+ * ⛏️ `oreDig` map binding — how much of the day's rocks (oreRocks.ts) is dug
  * here, by everyone aboard, and which seam each of them is at.
  *
  * It is in the ship's own room doc. The rocks themselves are never written:
@@ -24,7 +24,7 @@
 
 import * as Y from 'yjs';
 import { getPlayerId } from './identity';
-import type { SeamOre } from './ringRocks';
+import type { SeamOre } from './oreRocks';
 
 /** Most entries one read walks, junk included: many more than the visits a
  *  ship will ever have in a day. */

@@ -90,22 +90,24 @@ let roomIdGetter: () => string = () => "";
 let savedZoom: number | null = null;
 /** Farthest known-station module (world units) — drives camera framing. */
 let lastStationExtent = 0;
-/** 🪨 How near the Silent Ring's rocks are, 0 to 1 (ringField.ts), and how far
- *  out the frame reaches to hold them all. */
-let ringNear = 0;
-const RING_EXTENT = 27;
+/** 🪨 How near the rocks with ore are, 0 to 1 (digField.ts), and how far out
+ *  the frame reaches to hold them all. */
+let rocksAre = 0;
+const ROCKS_EXTENT = 27;
 
 /** Frame the WHOLE known station: the base pull-back covers the home module;
  *  a big atlas (the octagon!) pulls back further so edge modules stay well
  *  inside the frustum (clickable, not clipped). */
 function exteriorZoomFactor(): number {
-  const extent = Math.max(lastStationExtent, ringNear * RING_EXTENT);
+  const extent = Math.max(lastStationExtent, rocksAre * ROCKS_EXTENT);
   const needed = extent + 14; // farthest module + its own half + margin
   return Math.min(MODULE_ZOOM_FACTOR, MODULE_ZOOM_FACTOR * (16 / Math.max(16, needed)));
 }
 
 /** The base pull-back: the station view framed on the home module alone. */
 const MODULE_ZOOM_FACTOR = 0.42;
+/** From where on the room's camera sees anything, m (renderer.ts). */
+const CAMERA_NEAR = 0.1;
 
 /** 🎬 The station view's zoom framed on the module at the centre alone,
  *  before a big atlas pulls back further (the arrival closes in on it,
@@ -128,14 +130,16 @@ function applyExteriorZoom(): void {
     | undefined;
   if (camera && typeof camera.zoom === "number" && savedZoom !== null) {
     camera.zoom = savedZoom * exteriorZoomFactor();
+    // The rocks on this side, and the moon's ground, reach in under the camera.
+    camera.near = rocksAre > 0 ? -camera.far / 2 : CAMERA_NEAR;
     camera.updateProjectionMatrix?.();
   }
 }
 
 /** 🪨 Pull back to take in the rocks as they close in on the ship. */
-export function frameRingField(near: number): void {
-  if (near === ringNear) return;
-  ringNear = near;
+export function frameDigField(near: number): void {
+  if (near === rocksAre) return;
+  rocksAre = near;
   if (active) applyExteriorZoom();
 }
 
@@ -795,6 +799,7 @@ export function setExteriorActive(on: boolean): void {
     }
     if (camera && savedZoom !== null) {
       camera.zoom = savedZoom;
+      camera.near = CAMERA_NEAR;
       camera.updateProjectionMatrix?.();
       savedZoom = null;
     }

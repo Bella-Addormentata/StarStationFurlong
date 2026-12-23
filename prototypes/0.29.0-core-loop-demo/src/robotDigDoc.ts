@@ -36,10 +36,13 @@ import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
 import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
-import { RING_DAY_MS, nextRocksAt, ringDay, seamsOfDay } from './ringRocks';
-import { MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf } from './robotDig';
+import { ROCK_DAY_MS, nextRocksAt, rockDay, seamsOfDay } from './oreRocks';
+import {
+  MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf, siteOf,
+} from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
 import { readRobotConfig, robotsWorkingOn } from './robotDoc';
+import type { DigSite } from './stations';
 
 /** With more books than this they are written down as one, so that there never are
  *  many to read. */
@@ -47,7 +50,7 @@ const MANY_BOOKS = 16;
 /** How far ahead of this game's clock a book may be. A ship on its way to the
  *  rocks is a minute or two from them; the rest is for a clock that is wrong,
  *  even about the day. */
-const MAX_AHEAD_MS = 2 * RING_DAY_MS;
+const MAX_AHEAD_MS = 2 * ROCK_DAY_MS;
 
 let boundDoc: Y.Doc | null = null;
 let digMap: Y.Map<unknown> | null = null;
@@ -118,14 +121,14 @@ function booksIn(map: Y.Map<unknown>): Array<{ key: string; book: DigBook }> {
  *  cut by hand since is still needed for it: Infinity with none at work. */
 export function digsSince(): number {
   const atWork = booksIn(ensureMap()).filter(({ book }) => Object.values(book.robots).some((r) => r.works));
-  return Math.min(...atWork.map(({ book }) => ringDay(book.at)));
+  return Math.min(...atWork.map(({ book }) => rockDay(book.at)));
 }
 
 function readRecords(map: Y.Map<unknown>, now: number): Records {
   const books = booksIn(map).map(({ key, book }) => ({ key, book: inTime(key, book, now) }));
   const world: DigWorld = {
     taken: takenIn(map),
-    byHand: (day) => readDug(day, [{ seams: seamsOfDay(day) }]),
+    byHand: (day, site) => readDug(day, [{ seams: seamsOfDay(day, site) }]),
   };
   // The earliest first, and those of one moment in the same order everywhere.
   books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1));
@@ -189,7 +192,7 @@ const NONE: Readonly<Record<string, number>> = {};
  *  for as long as it says the same. */
 export function robotsDug(day: number, now = Date.now()): Readonly<Record<string, number>> {
   const run = digNow(now);
-  return run && ringDay(run.book.at) === day ? run.dug : NONE;
+  return run && rockDay(run.book.at) === day ? run.dug : NONE;
 }
 
 /** A robot that digs, or did, as of now. */
@@ -200,13 +203,17 @@ export interface DiggerView {
   ore: OreCount;
   /** What the players' packs know that hopper by. */
   hopper: string;
+  /** Among whose rocks the ship is, or on its way there. */
+  site?: DigSite;
 }
 
 /** The robot of a charging dock, or null for one that never dug. */
 export function diggerAt(dock: string, now = Date.now()): DiggerView | null {
   const book = digNow(now)?.book;
   const robot = book && robotOf(book, dock);
-  return robot ? { robot, doing: doingOf(book, dock, now), ore: inHopper(robot), hopper: hopperOf(book, dock) } : null;
+  return robot
+    ? { robot, doing: doingOf(book, dock, now), ore: inHopper(robot), hopper: hopperOf(book, dock), site: siteOf(book) ?? undefined }
+    : null;
 }
 
 /** What the players' packs know a hopper by. */
@@ -226,7 +233,7 @@ export function robotsDigging(now = Date.now()): Map<string, string> {
  *  one that is, or that won't be for days. */
 export function hopperFullAt(dock: string, now = Date.now()): number | undefined {
   const { run, world } = look(now);
-  return run ? digOn(run.book, now + 2 * RING_DAY_MS, world).filled.get(dock) : undefined;
+  return run ? digOn(run.book, now + 2 * ROCK_DAY_MS, world).filled.get(dock) : undefined;
 }
 
 // ── Writing ──────────────────────────────────────────────────────────────────
@@ -265,7 +272,7 @@ export function tookFrom(hopper: string, pack: string): OreCount {
 /**
  * Keep the records: the book, if something has changed about the robots, the
  * ship or the rocks since it was written, and what this player took out of the
- * hoppers. `stay` is where the ship is (devices.ts ringStayHere). Once a second,
+ * hoppers. `stay` is where the ship is (devices.ts digStayHere). Once a second,
  * as something changes that this goes by (devices.ts watchMiners), and as a
  * hopper is emptied; never on a copy of the room from before.
  */
@@ -297,7 +304,7 @@ function write(map: Y.Map<unknown>, mine: string, value: DigBook | OreCount, ins
 
 /** Write the book in place of all those that it was read from. */
 function putBook(map: Y.Map<unknown>, book: DigBook, read: readonly string[]): void {
-  write(map, `book:${map.doc!.clientID}`, book, read);
+  write(map, `book:${map.doc!.clientID}`, digBookRecord(book), read);
 }
 
 /** DEV menu: an hour goes by for the robots that dig, or what is left of the
