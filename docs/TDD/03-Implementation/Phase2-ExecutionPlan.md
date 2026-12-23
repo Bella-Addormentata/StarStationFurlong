@@ -51,6 +51,8 @@
 
 ## ⛏️ Feature 2: Minable Resources
 
+> **Built so far ([#511](https://github.com/Bella-Addormentata/StarStationFurlong/pull/511)):** one place to dig, the Silent Ring, with iron ore and silica. It differs from the plan below. The day's rocks are worked out from the UTC date and never stored, only what was taken of them is; new rocks every day take the place of regeneration; and ore is cut by a drone, from a console aboard the ship.
+
 ### Asteroid Field Design
 
 - Asteroid fields rendered as clusters of simple icosahedron geometries in Three.js
