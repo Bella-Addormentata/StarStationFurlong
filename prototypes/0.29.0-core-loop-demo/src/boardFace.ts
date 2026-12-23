@@ -48,7 +48,10 @@ export const NOTE_FILL: Readonly<Record<BoardColour, string>> = {
   white: '#F4F1E8',
 };
 
-const NOTE = 68; // a paper note's side
+/** A paper note's side. It was 68, with 8.5 px words; a little bigger since
+ *  the words are bigger (Dorkmo 2026-12-23: "Maybe the font needs to be
+ *  bigger also"). */
+const NOTE = 72;
 /** A Polaroid's size: a 2 × 2 block of slots (176 × 192) with room round it
  *  for the hand-pinned jitter. It was 64 × 76 at first, as small as a paper
  *  note, and the shot was hard to make out. */
@@ -208,11 +211,18 @@ export function noteBox(x: number, y: number, photo: boolean, look: BoardLook): 
   const h = photo ? POLAROID_H : NOTE;
   const cos = Math.cos(MAX_TILT);
   const sin = Math.sin(MAX_TILT);
+  const hw = (w / 2) * cos + (h / 2) * sin;
+  const hh = (h / 2) * cos + (w / 2) * sin;
+  // Kept in by its turned corners too: a Polaroid's reach further out than
+  // the margins a paper note is kept in by.
+  const side = Math.max(w / 2 + 4, hw + 1);
+  const top = Math.max(h / 2 + 6, hh + 1);
+  const bottom = Math.max(h / 2 + 4, hh + 1);
   return {
-    cx: Math.min(BOARD_FACE_W - w / 2 - 4, Math.max(w / 2 + 4, x * BOARD_FACE_W)),
-    cy: Math.min(area.top + area.h - h / 2 - 4, Math.max(area.top + h / 2 + 6, area.top + y * area.h)),
-    hw: (w / 2) * cos + (h / 2) * sin,
-    hh: (h / 2) * cos + (w / 2) * sin,
+    cx: Math.min(BOARD_FACE_W - side, Math.max(side, x * BOARD_FACE_W)),
+    cy: Math.min(area.top + area.h - bottom, Math.max(area.top + top, area.top + y * area.h)),
+    hw,
+    hh,
   };
 }
 
@@ -249,15 +259,15 @@ function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLoo
       c.stroke();
       const lines = n.photoLook && n.photoLook !== 'ready' ? PHOTO_LOOK_LINES[n.photoLook] : null;
       if (lines) {
-        c.font = 'bold 10px sans-serif';
+        c.font = 'bold 12px sans-serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';
         c.fillStyle = 'rgba(230,236,244,0.9)';
-        c.fillText(lines[0], 0, py + ph / 2 - 7);
-        c.fillText(lines[1], 0, py + ph / 2 + 7);
+        c.fillText(lines[0], 0, py + ph / 2 - 8);
+        c.fillText(lines[1], 0, py + ph / 2 + 8);
       }
     }
-    c.font = '10.5px sans-serif';
+    c.font = '13px sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillStyle = INK;
@@ -266,21 +276,21 @@ function paintNote(c: CanvasRenderingContext2D, n: BoardFaceNote, look: BoardLoo
     const line = n.attach?.caption || n.text.trim() || `— ${n.authorName}`;
     const caption = wrapNoteText((s) => c.measureText(s).width, line, pw, 2);
     const band = (py + ph + h / 2) / 2;
-    caption.forEach((t, i) => c.fillText(t, 0, band + (i - (caption.length - 1) / 2) * 12.5));
+    caption.forEach((t, i) => c.fillText(t, 0, band + (i - (caption.length - 1) / 2) * 15));
   } else {
     c.fillStyle = NOTE_FILL[n.colour] ?? NOTE_FILL.yellow;
     c.fillRect(-w / 2, -h / 2, w, h);
     // A darker band where the sticky strip would be.
     c.fillStyle = 'rgba(0,0,0,0.06)';
     c.fillRect(-w / 2, -h / 2, w, 10);
-    c.font = '8.5px sans-serif';
+    c.font = '10.5px sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'alphabetic';
     c.fillStyle = INK;
     // Four lines: a fifth would run into the author's name.
     const lines = wrapNoteText((s) => c.measureText(s).width, n.text, w - 10, 4);
-    lines.forEach((line, i) => c.fillText(line, -w / 2 + 5, -h / 2 + 20 + i * 9.5));
-    c.font = 'italic 7px sans-serif';
+    lines.forEach((line, i) => c.fillText(line, -w / 2 + 5, -h / 2 + 21 + i * 11.5));
+    c.font = 'italic 8.5px sans-serif';
     c.fillStyle = 'rgba(42,36,24,0.7)';
     const by = wrapNoteText((s) => c.measureText(s).width, `— ${n.authorName}`, w - 10, 1)[0] ?? '';
     c.fillText(by, -w / 2 + 5, h / 2 - 5);

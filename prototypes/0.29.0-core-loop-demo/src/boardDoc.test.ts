@@ -325,6 +325,29 @@ describe('placing and cleaning', () => {
     }
   });
 
+  it('fills all 24 slots with paper notes, none over another, however they are jittered', () => {
+    const runs: Array<(i: number) => number> = [() => 0, () => 0.999, (i) => (i % 2 ? 0 : 0.999), (i) => (i % 4 < 2 ? 0.999 : 0)];
+    for (const look of ['cork', 'felt'] as const) {
+      for (const run of runs) {
+        let calls = 0;
+        const rand = () => run(calls++);
+        const notes: { x: number; y: number }[] = [];
+        for (let i = 0; i < 24; i++) notes.push(freeSpot(notes, rand, false, look));
+        const slots = new Set(notes.map((n) => `${Math.floor(n.x * 6)},${Math.floor(n.y * 4)}`));
+        expect(slots.size, `${look}: one note in every slot`).toBe(24);
+        const boxes = notes.map((n) => noteBox(n.x, n.y, false, look));
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const apart = Math.abs(a.cx - b.cx) >= a.hw + b.hw || Math.abs(a.cy - b.cy) >= a.hh + b.hh;
+            expect(apart, `${look} notes ${i} and ${j}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
   it('never lets two photos overlap, however they are jittered, on cork or felt', () => {
     // Every photo jittered as far as it goes, towards its neighbours or away.
     const runs: Array<(i: number) => number> = [() => 0, () => 0.999, (i) => (i < 6 ? 0.999 : 0), (i) => (i % 4 < 2 ? 0.999 : 0), (i) => (i % 2 ? 0 : 0.999)];

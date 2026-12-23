@@ -691,7 +691,7 @@ export function planDownTrim(entries: Iterable<[string, unknown]>, itemId: strin
  *  none of those shown, each where and as big as boardFace draws it (so also
  *  an old photo, drawn bigger than the slot it was pinned in). On a board
  *  with no such place, the one where it covers the least of them. A little
- *  jitter so the board looks pinned by hand; a Polaroid less, so that two
+ *  jitter so the board looks pinned by hand, small enough that two notes
  *  side by side never overlap, also on the notice case's felt, which is
  *  lower than the cork; never so far that it lays the note over more than
  *  its spot does. Pure: `rand` is in [0, 1). */
@@ -722,11 +722,12 @@ export function freeSpot(
     if (area < least - 1e-6) [best, least] = [spot, area];
     if (area < 1e-6) break;
   }
-  // In slots: a paper note up to 0.15 off its spot, a photo 0.05; half
-  // that, or none, where the jitter would lay it over more than its spot.
-  const jitter = photo ? 0.1 : 0.3;
-  const dx = (rand() - 0.5) * (jitter / COLS);
-  const dy = (rand() - 0.5) * (jitter / ROWS);
+  // Up to 0.05 of a slot off its spot (a paper note was 0.15 when it was
+  // smaller); half that, or none, where the jitter would lay it over more
+  // than its spot.
+  const JITTER = 0.1;
+  const dx = (rand() - 0.5) * (JITTER / COLS);
+  const dy = (rand() - 0.5) * (JITTER / ROWS);
   for (const part of [1, 0.5]) {
     const spot = { x: Math.min(1, Math.max(0, best.x + dx * part)), y: Math.min(1, Math.max(0, best.y + dy * part)) };
     if (covers(spot) < least + 1e-6) return spot;
