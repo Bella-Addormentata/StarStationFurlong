@@ -2021,10 +2021,12 @@ mod tests {
         let mut both = vec![node(1), node(2)];
         both.sort();
         let found = read(room).await;
-        // They wrote at the same moment, so one of them may have had to write
-        // again, and then its entry stands for a second longer.
-        let the_first = found.iter().find(|entry| entry.node == node(1)).map(|entry| Listed { until: now + STAND, ..*entry });
-        assert_eq!(the_first, Some(entry(1, true)));
+        // Where the two writes crossed, the first is made again, and each
+        // try counts a second over the last (RoomNote::merged; shared_note::leave
+        // tries three times).
+        let of_the_first = *found.iter().find(|entry| entry.node == node(1)).expect("the first is on the list");
+        assert_eq!(Listed { until: now + STAND, ..of_the_first }, entry(1, true));
+        assert!((now + STAND..=now + STAND + 2).contains(&of_the_first.until), "{of_the_first:?}");
         assert_eq!(nodes(found), both);
         assert!(read(same_key).await.is_empty() && read(same_id).await.is_empty(), "that is another room's list");
 
