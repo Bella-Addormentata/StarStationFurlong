@@ -1631,9 +1631,10 @@ fn what_is_said_of_a_room_goes_to_those_it_is_news_to() {
 }
 
 /// 🤝 Two computers that are linked have the same of the room, whether a page
-/// asks or not: the node asks each one that says it has the room, and gives it
-/// to an older version, which would not ask. Once the links have stood for a
-/// while it asks one of them again, and when the game is loaded again too.
+/// asks or not: the node asks each one that says it has the room, and an older
+/// version, which it gives the room besides, since that one would not ask. Once
+/// the links have stood for a while it asks one of them again, and when the game
+/// is loaded again too.
 #[test]
 fn a_node_asks_for_what_it_lacks_by_itself() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1656,9 +1657,9 @@ fn a_node_asks_for_what_it_lacks_by_itself() {
         // The old one hands on what a page elsewhere asks. That page lacks what
         // it says, and nothing is known of what the old one lacks itself.
         old.syncs(iroh::SecretKey::from_bytes(&[7; 32]).public(), true, all_of_it()).await;
-        let heard = all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard, &mut page.heard], 4).await;
-        let twice = "a node answers a holder, the room; a node answers a holder, the room";
-        assert_eq!(heard, ["a node asks", twice, "", "a page asks"], "{}", tail(&dir.log()));
+        let heard = all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard, &mut page.heard], 5).await;
+        let both = "a node answers a holder, the room; a node answers a holder, the room; a node asks";
+        assert_eq!(heard, ["a node asks", both, "", "a page asks"], "{}", tail(&dir.log()));
 
         // What it is answered goes on to the one it gave the room to, and to the
         // one that does not have it yet.

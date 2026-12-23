@@ -747,12 +747,13 @@ pub struct MemberEntry {
     /// one of the next such questions goes to it, whether it has a place in
     /// the neighbor set or not. It may have what the neighbors lack.
     pub to_ask: bool,
-    /// 🤝 This computer has asked the peer for what it lacks, or given it the
-    /// room ([`MemberEntry::due`]).
+    /// 🤝 This computer has asked the peer for what it lacks by itself
+    /// ([`MemberEntry::due`]).
     settled: bool,
-    /// When a page here or this computer itself last asked the peer, as long
-    /// as it has not answered.
+    /// When a page here or this computer itself last asked the peer, and
+    /// whether it has answered since.
     asked: Option<std::time::Instant>,
+    answered: bool,
     /// When a page at the other end asked for the room's state, the first of
     /// the questions that are of one asking ([`PAGE_ASKS_AGAIN`]).
     page_asked: Option<std::time::Instant>,
@@ -785,6 +786,7 @@ impl MemberEntry {
             to_ask: true,
             settled: false,
             asked: None,
+            answered: false,
             page_asked: None,
             waits: false,
             has_ours: false,
@@ -822,9 +824,14 @@ impl MemberEntry {
         self.says.as_ref()?.copy
     }
 
+    /// The peer is asked now.
+    fn ask(&mut self) {
+        (self.asked, self.answered) = (Some(std::time::Instant::now()), false);
+    }
+
     /// Is an answer of the peer still to come?
     fn is_to_answer(&self) -> bool {
-        self.asked.is_some_and(|at| at.elapsed() < ANSWERS_WITHIN)
+        !self.answered && self.asked.is_some_and(|at| at.elapsed() < ANSWERS_WITHIN)
     }
 
     /// What this computer, which has the room or not (`we_have`) and `may_ask`
@@ -837,21 +844,25 @@ impl MemberEntry {
     /// already, whoever comes.
     fn due(&mut self, we_have: bool, may_ask: bool) -> Option<Due> {
         let up = self.since.elapsed();
+        let may_ask = may_ask && !self.settled;
         let due = match self.copy() {
-            _ if self.settled => return None,
             // As long as the room is not here, one that a page has asked sends
             // all of it already. One that has not got it either is asked too:
             // in a chat nobody ever has more than what is said there.
             Some(has) if may_ask && up >= ASK_AFTER && (has == we_have || has && self.to_ask) => Due::Question,
-            // One that asks nobody by itself never says what it lacks, unless
-            // a page there has asked: a version before v0.59.0, or a computer
-            // that no page has been to the room on.
+            // One that asks nobody by itself does not say what it has: a
+            // version before v0.59.0, or a computer that no page has been to
+            // the room on. It is asked unless a page here has done that, and
+            // given the room unless a page there has asked for it.
+            None if may_ask && up >= GIVE_AFTER && self.to_ask => Due::Question,
             None if up >= GIVE_AFTER && we_have && !self.has_ours => Due::Room,
             _ => return None,
         };
-        self.settled = true;
         match due {
-            Due::Question => self.asked = Some(std::time::Instant::now()),
+            Due::Question => {
+                self.ask();
+                self.settled = true;
+            }
             Due::Room => self.has_ours = true,
         }
         Some(due)
@@ -5938,10 +5949,11 @@ mod page_frame_tests {
     async fn a_room_is_asked_of_two_at_a_time() {
         let dialer = loopback().await;
         let (_other, conn) = linked(&dialer).await;
-        let mut room = an_empty_room();
-        for peer in computers(6) {
-            link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
-        }
+        let link_with = |room: &mut Room, count: usize| {
+            for peer in computers(count) {
+                link_peer(&dialer.id(), room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
+            }
+        };
         let page_asks = |room: &mut Room| page_frame_targets(room, Some(Step::Question), true, false).len();
         // So many of those that were asked answer, without having the room: the
         // last of them, for the first would be asked twice if one was.
@@ -5958,7 +5970,13 @@ mod page_frame_tests {
             }
         };
 
-        // A page asks at each link that comes up, and while it waits.
+        // A page asks at each link that comes up, and while it waits. The only
+        // one there is to ask is not asked twice either.
+        let mut room = an_empty_room();
+        link_with(&mut room, 1);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [1, 0]);
+        let mut room = an_empty_room();
+        link_with(&mut room, 6);
         assert_eq!([(); 2].map(|()| page_asks(&mut room)), [2, 0]);
         answer(&mut room, 1);
         assert_eq!([(); 2].map(|()| page_asks(&mut room)), [1, 0]);
@@ -5983,10 +6001,39 @@ mod page_frame_tests {
         }
         // One that is asked and is linked once more is still to answer.
         assert_eq!(page_asks(&mut room), 6);
-        for peer in computers(6) {
-            link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
-        }
+        link_with(&mut room, 6);
         assert_eq!(page_asks(&mut room), 0);
+    }
+
+    /// 🤝 A page that waits for the room asks them all in turn, whether those
+    /// it has asked do not answer or have nothing of it, and whether the links
+    /// are new or not: it may be the last one that has the room.
+    #[tokio::test]
+    async fn a_page_that_waits_asks_everybody_in_turn() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        for (they_answer, are_new) in [(false, false), (true, false), (true, true)] {
+            let mut room = an_empty_room();
+            for peer in computers(6) {
+                let new = MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default());
+                link_peer(&dialer.id(), &mut room, peer, if are_new { new } else { silent(&conn, TIER_ROOM) });
+            }
+            let mut asks = || {
+                page_frame_targets(&mut room, Some(Step::Question), true, false);
+                let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
+                for one in asked.iter().filter(|_| they_answer) {
+                    hand_on_to(&mut room, one, &one.to_string(), Some(Step::Answer), false, false);
+                }
+                for member in room.remote_peers.values_mut().filter(|_| !they_answer) {
+                    member.asked = member.asked.and_then(|at| at.checked_sub(ANSWERS_WITHIN));
+                }
+                asked
+            };
+            for round in 0..2 {
+                let asked: std::collections::HashSet<PublicKey> = (0..3).flat_map(|_| asks()).collect();
+                assert_eq!(asked.len(), 6, "round {round}, they answer: {they_answer}, the links are new: {are_new}");
+            }
+        }
     }
 
     /// 🤝 A page whose own computer has the room asks nobody else who says what
@@ -6154,16 +6201,20 @@ mod page_frame_tests {
         says(&mut room, Some(true), true);
         assert_eq!((due(&mut room, false), due(&mut room, true)), ((None, false), (Some(Due::Question), false)));
 
-        // An older version is given the room, once it is here.
+        // An older version is asked, and is given the room once it is here.
         up_for(&mut room, ASK_AFTER);
         assert_eq!(due(&mut room, true), (None, false));
         up_for(&mut room, GIVE_AFTER);
         says(&mut room, None, true);
-        assert_eq!((due(&mut room, false), due(&mut room, true), due(&mut room, true)), ((None, false), (Some(Due::Room), true), (None, true)));
-        // Not where a page there has asked for it, and has it by that.
+        let dues = [false, false, true, true].map(|we_have| due(&mut room, we_have));
+        assert_eq!(dues, [(Some(Due::Question), false), (None, false), (Some(Due::Room), true), (None, true)]);
+        // Not where a page has asked, here or there: by that they have it.
+        up_for(&mut room, GIVE_AFTER);
+        room.remote_peers.get_mut(&peer).expect("linked").to_ask = false;
+        assert_eq!([true, true].map(|we_have| due(&mut room, we_have)), [(Some(Due::Room), true), (None, true)]);
         up_for(&mut room, GIVE_AFTER);
         room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
-        assert_eq!(due(&mut room, true), (None, true));
+        assert_eq!([true, true].map(|we_have| due(&mut room, we_have)), [(Some(Due::Question), true), (None, true)]);
         // One that a page has now opened the room on asks by itself from then on.
         says(&mut room, Some(false), true);
         assert_eq!(due(&mut room, true), (None, true));
@@ -7284,7 +7335,7 @@ fn link_peer(me: &PublicKey, room: &mut Room, peer: PublicKey, mut entry: Member
     if let Some(before) = room.remote_peers.get(&peer) {
         entry.in_mesh = before.in_mesh;
         entry.tier = entry.tier.max(before.tier);
-        entry.asked = before.asked;
+        (entry.asked, entry.answered) = (before.asked, before.answered);
         entry.waits = before.waits;
         entry.has_ours = before.has_ours;
     }
@@ -7453,10 +7504,10 @@ async fn settle(hub: SharedHub, conn: iroh::endpoint::Connection, room_id: Strin
 ///   since they are linked ([`MemberEntry::to_ask`]). Where such a link has
 ///   only just come up, to those alone: a page asks when it hears of a link,
 ///   and the others were asked before. It goes to a few at a time
-///   ([`ASKED_AT_ONCE`]), and to all of them only once the room is here and
-///   everybody has answered who was asked: a page that asks then waits still
-///   for an answer that will do ([`ask_the_pages`]). The node itself asks those
-///   that are left out ([`MemberEntry::due`]).
+///   ([`ASKED_AT_ONCE`]), to each in turn, and to all of them only once the
+///   room is here and everybody has answered who was asked: a page that asks
+///   then waits still for an answer that will do ([`ask_the_pages`]). The node
+///   itself asks those that are left out ([`MemberEntry::due`]).
 ///   Where this node's own answer does (`answered`), the page needs no other:
 ///   one that comes back to a room asks for it every two seconds for half a
 ///   minute, whatever it has of it (src/main.ts `backfillTick`). Then only
@@ -7475,7 +7526,11 @@ fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered:
     let mut may_ask = room.may_ask();
     let all = room.is_here && !one_is_new && may_ask == ASKED_AT_ONCE;
     let mut targets = Vec::new();
-    for member in room.remote_peers.values_mut() {
+    // First come those that nobody here has asked yet, then the one that was
+    // asked longest ago: it may be the last of them that has the room.
+    let mut members: Vec<&mut MemberEntry> = room.remote_peers.values_mut().collect();
+    members.sort_by_key(|member| member.asked);
+    for member in members {
         let goes = match step {
             Some(Step::Question) if answered => member.to_ask && member.copy().is_none() && may_ask > 0 && !member.is_to_answer(),
             Some(Step::Question) if one_is_new && !new(member) => false,
@@ -7489,7 +7544,7 @@ fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered:
         }
         if step == Some(Step::Question) {
             member.to_ask = false;
-            member.asked = Some(std::time::Instant::now());
+            member.ask();
             may_ask = may_ask.saturating_sub(1);
         }
         member.waits &= step != Some(Step::Answer);
@@ -7515,7 +7570,7 @@ fn page_frame_targets(room: &mut Room, step: Option<Step>, news: bool, answered:
 fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, step: Option<Step>, news: bool, does: bool) -> Vec<iroh::endpoint::Connection> {
     let all = !room.served || matches!(step, None | Some(Step::Question));
     if let Some(member) = room.remote_peers.get_mut(from).filter(|_| step == Some(Step::Answer)) {
-        member.asked = None;
+        member.answered = true;
         // One that has answered without the room is asked again when it has it
         // ([`MemberEntry::due`]).
         member.to_ask |= !room.is_here;
