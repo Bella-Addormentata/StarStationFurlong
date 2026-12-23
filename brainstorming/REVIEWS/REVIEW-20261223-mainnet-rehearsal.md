@@ -64,7 +64,7 @@ The dials the knock set on both sides ran into the closed path, as they had to. 
 
 - **Anything that takes a second edition:** row 4's P(e) against P(e+1), and row 8 (the slot in an edition's first day). Both nodes were newcomers, which write at once.
 - **Row 10 and row 11:** no Sage on a node's 24 words, and no packet capture of a run with Chia off (`tests/strict_lane.rs` covers part of row 11 in CI).
-- **The beacon.** None was lit, so none was written or read. No beacon has been written on a real chain yet.
+- **The beacon.** None was lit, so none was written or read. No beacon's write has been held against a real chain yet.
 - **The desktop app itself.** The nodes were started as the app starts them, but no app window ran: CREATE, the backup window with the 24 words, and LIST ME's CONFIRM in the SpacePhone are still owed by hand on Windows, macOS and Linux.
 - **A link made by the knock.** The path stayed closed until LIST ME was off, so the two dials the knock sets had nothing to meet on.
 - **More than two nodes, a router, a busy dish:** one runner, one dish coin, nobody else writing.
