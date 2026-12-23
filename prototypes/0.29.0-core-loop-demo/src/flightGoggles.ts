@@ -45,7 +45,8 @@ import { clampFuelToCapacity, readFuelLevel, shipDocBound } from './shipDoc';
 import { resolveShipFlight } from './shipRoute';
 import { capacityOf, shipTanks } from './shipTanks';
 import { readAtlas } from './stationAtlas';
-import { flightCapable, followsFlightRecord } from './stationDirectory';
+import { findStation, flightCapable, followsFlightRecord } from './stationDirectory';
+import { isRing } from './silentRing';
 import { helmTrim, readHelmFiring, readOrbitTrim, readSharedTrim, steersStation } from './stationKeeping';
 import { isMoveActive, stationPointWithMoveAt } from './stationMove';
 import { stationPlan } from './stationPlan';
@@ -299,7 +300,8 @@ function readFigures(source: FarSource | null, here: OrbitPoint | null, speedKms
     altitudeKm: planet && here ? here.radiusKm - planet.radiusKm : null,
     speedKms,
     headingDeg: noseBearing,
-    periodS: planet && here ? circularOrbit(planet, here.radiusKm, 0).periodS : null,
+    // 🪨 The Silent Ring is no orbit round the planet it is reached from.
+    periodS: planet && here && mode !== 'ring' ? circularOrbit(planet, here.radiusKm, 0).periodS : null,
     fuel: clampFuelToCapacity(readFuelLevel(capacity), capacity),
     capacity,
     tanks,
@@ -341,7 +343,8 @@ function readFigures(source: FarSource | null, here: OrbitPoint | null, speedKms
   const loaded = helmLoadedPlan();
   if (loaded && mode === 'docked') data.plan = { title: planTitle(loaded.plan), to: loaded.destName };
   if (mode === 'transfer' && flight) {
-    const to = listStations().find((s) => s.id === flight.destinationId)?.name ?? flight.destinationId ?? '—';
+    const dest = flight.destinationId;
+    const to = dest && isRing(dest) ? findStation(dest).name : listStations().find((s) => s.id === dest)?.name ?? dest ?? '—';
     data.flight = { to, ...helmFlightFigures(flight, now) };
   }
   if (mode === 'interplanetary' && source?.mode === 'sun') {

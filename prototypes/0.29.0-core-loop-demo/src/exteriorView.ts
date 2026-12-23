@@ -90,12 +90,17 @@ let roomIdGetter: () => string = () => "";
 let savedZoom: number | null = null;
 /** Farthest known-station module (world units) — drives camera framing. */
 let lastStationExtent = 0;
+/** 🪨 How near the Silent Ring's rocks are, 0 to 1 (ringField.ts), and how far
+ *  out the frame reaches to hold them all. */
+let ringNear = 0;
+const RING_EXTENT = 27;
 
 /** Frame the WHOLE known station: the base pull-back covers the home module;
  *  a big atlas (the octagon!) pulls back further so edge modules stay well
  *  inside the frustum (clickable, not clipped). */
 function exteriorZoomFactor(): number {
-  const needed = lastStationExtent + 14; // farthest module + its own half + margin
+  const extent = Math.max(lastStationExtent, ringNear * RING_EXTENT);
+  const needed = extent + 14; // farthest module + its own half + margin
   return Math.min(MODULE_ZOOM_FACTOR, MODULE_ZOOM_FACTOR * (16 / Math.max(16, needed)));
 }
 
@@ -125,6 +130,13 @@ function applyExteriorZoom(): void {
     camera.zoom = savedZoom * exteriorZoomFactor();
     camera.updateProjectionMatrix?.();
   }
+}
+
+/** 🪨 Pull back to take in the rocks as they close in on the ship. */
+export function frameRingField(near: number): void {
+  if (near === ringNear) return;
+  ringNear = near;
+  if (active) applyExteriorZoom();
 }
 
 export function setExteriorRoomId(cb: () => string): void {

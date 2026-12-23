@@ -129,9 +129,10 @@ describe('renderWithFarPass', () => {
     skyOnly.set(SKY_LAYER);
     expect(t.log).toEqual([
       { scene: 'main', mask: skyOnly.mask, skyVisible: [true, true], planetVisible: false, background: t.background, autoClear: true },
-      // The far scene, over the sky's colour but not its depth.
+      // The far scene, over the sky's colour but not its depth. The main
+      // scene's sky is not in it, and is back as the room had it.
       'clearDepth',
-      { scene: 'far', mask: t.cameraMask, skyVisible: [true, true], planetVisible: false, background: t.background, autoClear: false },
+      { scene: 'far', mask: t.cameraMask, skyVisible: [false, false], planetVisible: false, background: t.background, autoClear: false },
     ]);
   });
 

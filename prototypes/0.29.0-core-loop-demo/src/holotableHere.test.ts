@@ -2,22 +2,28 @@
 // ship. A flight under way is at no station, even should engine, tank or
 // helm come off mid-trip: main.ts's room-station resolver keeps following
 // the flight then (followsFlightRecord), so the room's own station would
-// name where the flight left or is bound.
+// name where the flight left or is bound. 🪨 And where the rocks of the
+// Silent Ring have the ship (shipFlightHere) once it docks by hand.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { dockChain } from './adapter';
+import { bindDoorLayoutDoc } from './doorLayoutDoc';
+import { bindDoorsDoc, buildDoorPairing, readPhysicalDoors, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
 import { FURNITURE } from './furniture';
 import type { FurnitureItem } from './furniture';
+import { keepRestPlace, shipPlaceId } from './shipArrival';
 import { bindShipDoc, readFlightRecord, writeFlightRecord } from './shipDoc';
-import { flightCapable, followsFlightRecord, setStationRoomCheck } from './stationDirectory';
-import { DEFAULT_PLANET_ID, registerStation, setRoomStationResolver, setStationRoomSource } from './stations';
+import { flightCapable, followsFlightRecord, setStationDirectory, setStationRoomCheck } from './stationDirectory';
+import { DEFAULT_PLANET_ID, dockedStationFor, registerStation, ringAt, setRoomStationResolver, setStationRoomSource } from './stations';
 
 // devices.ts hangs debug handles on window as it loads.
 vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
 let holotableStation: typeof import('./devices').holotableStation;
 let isShipReady: typeof import('./devices').isShipReady;
+let shipFlightHere: typeof import('./devices').shipFlightHere;
 beforeAll(async () => {
-  ({ holotableStation, isShipReady } = await import('./devices'));
+  ({ holotableStation, isShipReady, shipFlightHere } = await import('./devices'));
 });
 
 let store = new Map<string, string>();
@@ -90,5 +96,44 @@ describe('the holotable\'s "you are here" for a ship', () => {
     setStationRoomCheck(() => 'welcome-room');
     lose('engine-block');
     expect(holotableStation()).toBeNull();
+  });
+});
+
+describe('a ship among the rocks of the Silent Ring', () => {
+  const RING = ringAt(DEFAULT_PLANET_ID);
+  const BETA_ROOM = 'ssf://room#room=room-beta';
+  const docked = () => dockedStationFor('room-ship', readPhysicalDoors().values());
+  beforeEach(() => {
+    const doc = new Y.Doc();
+    bindShipDoc(doc);
+    bindDoorsDoc(doc);
+    bindDoorLayoutDoc(doc); // unseeded: the four default doors
+    // As main.ts places the room: its docks first, then its flight record.
+    setRoomStationResolver(() => docked() ?? shipPlaceId(readFlightRecord()));
+    setStationDirectory({
+      stations: () => ['alpha', 'beta'].map((id) => ({ id, name: id, planetId: DEFAULT_PLANET_ID, fuelCost: 0, travelMs: 60_000 })),
+      here: docked,
+    });
+  });
+  afterEach(() => setStationDirectory(null));
+
+  it('has left them once it docks at a station by hand, though that writes no flight', () => {
+    expect(writeFlightRecord({ status: 'docked', locationId: RING })).toBe(true);
+    expect(shipFlightHere()).toEqual({ status: 'docked', locationId: RING });
+    writeDoorPairing('north', BETA_ROOM, buildDoorPairing(BETA_ROOM, { segments: dockChain(), transient: true, dockedAt: T0 }));
+    expect(readFlightRecord().locationId).toBe(RING);
+    expect(shipFlightHere()).toEqual({ status: 'docked', locationId: 'beta' });
+    // Nor is it back among them when that dock lets go.
+    expect(keepRestPlace('room-ship', T0)).toBe(true);
+    writeDoorTombstone('north', BETA_ROOM, { undockedAt: T0 + 1000 });
+    expect(shipFlightHere()).toEqual({ status: 'docked', locationId: 'beta' });
+  });
+
+  it('is on its way there and back as its flight says', () => {
+    const out = { status: 'in-flight' as const, locationId: 'beta', destinationId: RING, departedAt: T0, etaAt: T0 + 90_000 };
+    expect(writeFlightRecord(out)).toBe(true);
+    expect(shipFlightHere()).toMatchObject(out);
+    expect(writeFlightRecord({ ...out, status: 'redocking', locationId: RING })).toBe(true);
+    expect(shipFlightHere()).toMatchObject({ status: 'redocking', locationId: RING });
   });
 });
