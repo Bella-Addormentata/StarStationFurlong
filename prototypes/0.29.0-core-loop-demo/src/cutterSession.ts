@@ -459,7 +459,8 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     } else if (key === ' ') {
       byKeys = true;
       sound ??= createCutterSound();
-      keys.add(key);
+      // Held down it repeats: a beam that went off by itself stays off.
+      if (!e.repeat) keys.add(key);
     } else if (key === 'q' || key === 'e') {
       if (!e.repeat) stepRock(key === 'q' ? -1 : 1);
     } else if (key === 'n') {
