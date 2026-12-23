@@ -18,7 +18,7 @@ import { deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
 import { INK } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
-import { materialList } from './moduleBuild';
+import { materialList, noMaterials } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
 import { addMaterials, buildRoomId, noteMade, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { oreList } from './ore';
@@ -88,7 +88,7 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     const text = [
       flash ? `${flash}.` : '',
       `Your pack: ${oreList(pack) || 'no ore'}.`,
-      button ? `Selected: make ${button.makes} ${button.act.split(':')[0] === 'beam' ? 'steel beams' : 'insulation blankets'}.` : '',
+      button ? `Selected: make ${materialList({ ...noMaterials(), [button.act.split(':')[0]]: button.makes })}.` : '',
     ].filter(Boolean).join(' ');
     if (live.textContent !== text) live.textContent = text;
   };

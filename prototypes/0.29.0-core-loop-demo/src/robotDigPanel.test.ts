@@ -1,13 +1,13 @@
 /** ⛏️ What a mining robot's console shows, and what the robot says. */
 import { describe, expect, it } from 'vitest';
-import { noOre } from './ore';
+import { noOre, oreOf } from './ore';
 import { digConsoleHtml, minerLine } from './robotDigPanel';
 import type { DigConsole } from './robotDigPanel';
 
 const MIN = 60_000;
 const show = (over: Partial<DigConsole> = {}): string => digConsoleHtml({
-  mines: true, parked: false, doing: 'digging', at: { ore: 'silica', rock: 'Goose Egg' }, hopper: { iron: 14, silica: 9 }, fullIn: 27 * MIN,
-  pack: { iron: 0, silica: 12 }, owner: true, ...over,
+  mines: true, parked: false, doing: 'digging', at: { ore: 'silica', rock: 'Goose Egg' }, hopper: oreOf({ iron: 14, silica: 9 }), fullIn: 27 * MIN,
+  pack: oreOf({ silica: 12 }), owner: true, ...over,
 });
 /** The words alone, one line to an element. */
 const words = (over?: Partial<DigConsole>) => show(over).replace(/<[^>]*>/g, '\n').replace(/\s*\n\s*/g, '\n').trim();
@@ -21,18 +21,18 @@ describe("a mining robot's console", () => {
       'Hopper: 23 of 50, full in about 27 min.',
       '◆ 14 iron ore', 'TAKE 14', '◆ 9 silica', 'TAKE 9',
       '🎒 Your pack holds 12 of 50.',
-      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA',
+      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE',
     ].join('\n'));
     expect(show()).toContain('width:46%');
     expect(buttons()).toEqual([
       'data-take-ore="iron" TAKE 14', 'data-take-ore="silica" TAKE 9',
-      'data-dig-ore="" ANY ORE', 'data-dig-ore="iron" IRON ORE', 'data-dig-ore="silica" SILICA',
+      'data-dig-ore="" ANY ORE', 'data-dig-ore="iron" IRON ORE', 'data-dig-ore="silica" SILICA', 'data-dig-ore="copper" COPPER ORE',
     ]);
   });
 
   it('gives out no more than fits, and nothing into a full pack', () => {
-    expect(buttons({ pack: { iron: 40, silica: 0 } }).slice(0, 2)).toEqual(['data-take-ore="iron" TAKE 10', 'data-take-ore="silica" TAKE 9']);
-    const full = { pack: { iron: 40, silica: 10 } };
+    expect(buttons({ pack: oreOf({ iron: 40 }) }).slice(0, 2)).toEqual(['data-take-ore="iron" TAKE 10', 'data-take-ore="silica" TAKE 9']);
+    const full = { pack: oreOf({ iron: 40, silica: 10 }) };
     expect(buttons(full).filter((b) => b.includes('take'))).toEqual([]);
     expect(words(full)).toContain('Your pack is full. Make something of its ore at a workshop first.');
   });
@@ -56,7 +56,9 @@ describe("a mining robot's console", () => {
     const text = words({ owner: false });
     expect(text).toContain('◆ 14 iron ore');
     expect(text).not.toContain('Your pack');
-    expect(buttons({ owner: false })).toEqual(['data-dig-ore="" off ANY ORE', 'data-dig-ore="iron" off IRON ORE', 'data-dig-ore="silica" off SILICA']);
+    expect(buttons({ owner: false })).toEqual([
+      'data-dig-ore="" off ANY ORE', 'data-dig-ore="iron" off IRON ORE', 'data-dig-ore="silica" off SILICA', 'data-dig-ore="copper" off COPPER ORE',
+    ]);
   });
 
   it('gives out what is left in the hopper of a robot that does something else now', () => {

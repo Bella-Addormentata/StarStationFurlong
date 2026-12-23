@@ -47,6 +47,17 @@ function rollShape(length: number, height: number): THREE.BufferGeometry {
   return mergeGeometries([along(r * 0.94, length, 0), along(r, length * 0.06, -length * 0.28), along(r, length * 0.06, length * 0.28)]);
 }
 
+/** A length of pipe along x, open right through, with a collar at either end,
+ *  standing on y = 0. */
+function pipeShape(length: number, height: number): THREE.BufferGeometry {
+  const r = height / 2;
+  const [hole, wall, collar] = [r * 0.5, r * 0.72, length * 0.12];
+  const outline = [[hole, 0], [r, 0], [r, collar], [wall, collar], [wall, length - collar], [r, length - collar], [r, length], [hole, length], [hole, 0]];
+  // Every corner twice, for a hard edge.
+  const points = outline.flatMap(([x, y]) => [new THREE.Vector2(x, y), new THREE.Vector2(x, y)]);
+  return new THREE.LatheGeometry(points, 18).rotateZ(Math.PI / 2).translate(length / 2, r, 0);
+}
+
 /** How far 0 to 1 a stretch of the work from `from` to `to` has come. */
 const part = (t: number, from: number, to: number): number => THREE.MathUtils.smoothstep(t, from, to);
 
@@ -58,6 +69,7 @@ export function buildWorkshop(ctx: BuildCtx): void {
   const looks: Partial<Record<MaterialKind, { shape: (length: number, height: number) => THREE.BufferGeometry; skin: () => THREE.MeshStandardMaterial }>> = {
     beam: { shape: beamShape, skin: () => m(0x8b97a3, 0.4, 0.75) },
     insulation: { shape: rollShape, skin: () => m(0xd9c38f, 0.35, 0.35) },
+    copper: { shape: pipeShape, skin: () => m(0xc9744a, 0.3, 0.7) },
   };
   place(new THREE.BoxGeometry(1.9, 0.1, 0.86), dark(), 0, 0.05, 0);
 
@@ -68,7 +80,7 @@ export function buildWorkshop(ctx: BuildCtx): void {
   (funnel.material as THREE.Material).side = THREE.DoubleSide;
   const heap: Array<[number, number, number, number, number]> = [
     [0.74, 0.98, -0.06, 0.12, 0xa8481c], [0.55, 0.97, 0.0, 0.11, 0xa8481c], [0.65, 1.0, 0.13, 0.13, 0x8a3c1a], [0.79, 0.96, 0.12, 0.09, 0xa8481c],
-    [0.62, 1.05, 0.02, 0.09, 0x8fd4f0], [0.5, 0.99, 0.14, 0.08, 0x8fd4f0],
+    [0.62, 1.05, 0.02, 0.09, 0x8fd4f0], [0.5, 0.99, 0.14, 0.08, 0x8fd4f0], [0.74, 1.05, 0.07, 0.08, 0x1f9a64], [0.56, 1.03, -0.09, 0.07, 0x1f9a64],
   ];
   for (const [x, y, z, r, color] of heap) {
     const stone = place(new THREE.DodecahedronGeometry(r, 0), m(color, 0.5, 0.25), x, y, z, x * 9);
@@ -96,11 +108,12 @@ export function buildWorkshop(ctx: BuildCtx): void {
   placeScreen(ctx, 0.7, 0, 1.53, 0.044, 0.12).paint(paintWorkshopIdle);
   for (const x of [-0.36, 0.36]) place(new THREE.BoxGeometry(0.1, 0.16, 0.18), steel(), x, DECK_Y + 0.08, 0.16);
 
-  // The tray, a beam and a blanket on it.
+  // The tray, with a beam, a blanket and some pipes on it.
   place(new THREE.BoxGeometry(0.54, 0.62, 0.62), steel(), -0.64, 0.41, 0.04);
   place(new THREE.BoxGeometry(0.58, 0.04, 0.68), dark(), -0.64, 0.74, 0.04);
-  place(beamShape(0.56, 0.14), looks.beam!.skin(), -0.5, 0.76, 0.04, Math.PI / 2);
-  place(rollShape(0.5, 0.2), looks.insulation!.skin(), -0.76, 0.76, 0.04, Math.PI / 2);
+  place(beamShape(0.56, 0.14), looks.beam!.skin(), -0.43, 0.76, 0.04, Math.PI / 2);
+  place(rollShape(0.5, 0.2), looks.insulation!.skin(), -0.81, 0.76, 0.04, Math.PI / 2);
+  for (const [x, y] of [[-0.655, 0.76], [-0.56, 0.76], [-0.608, 0.842]]) place(pipeShape(0.54, 0.09), looks.copper!.skin(), x, y, 0.04, Math.PI / 2);
 
   // What comes out: one of each kind, waiting in the box behind the pane
   // (world.ts shows every part of an item that stands in the room).

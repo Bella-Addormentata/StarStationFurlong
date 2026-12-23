@@ -1,6 +1,6 @@
 /**
  * 🪨 The Silent Ring — the asteroid belt as somewhere a ship can go (the first
- * dig: iron ore and silica, cut by hand).
+ * dig: iron ore, silica and copper ore, cut by hand).
  *
  * The Ring is a PLACE, not a station: nothing to dock with, nobody's room, no
  * record anyone has to keep. A ship there is "docked" by its flight record,
