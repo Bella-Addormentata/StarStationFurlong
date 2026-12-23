@@ -210,7 +210,6 @@ export function tickRingField(scene: THREE.Scene, readFlight: () => FlightRecord
     const model = buildRock(rocks[here.models.length]);
     here.models.push(model);
     here.group.add(model.group);
-    dug = null;
     lastDrones = 0;
   }
   const t = Math.min(1, Math.max(0, (now - here.since) / NEW_DAY_MS));
@@ -218,9 +217,8 @@ export function tickRingField(scene: THREE.Scene, readFlight: () => FlightRecord
   here.settled = close === 1 && here.models.length === rocks.length;
   const spread = (roomViewHeight(roomHalfExtents()) / 14) * (1 + (FAR - 1) * (1 - close));
   for (const model of here.models) model.pose(now, spread);
-  if (dug === null) {
-    for (const { rock, setGone } of here.models) for (const [i, seam] of rock.seams.entries()) setGone(i, here.dug().get(seam.id) ?? 0);
-  }
+  const gone = here.dug();
+  for (const { rock, setGone } of here.models) for (const [i, seam] of rock.seams.entries()) setGone(i, gone.get(seam.id) ?? 0);
   if (Math.abs(now - lastDrones) >= DRONES_MS) {
     lastDrones = now;
     callDrones(now);

@@ -249,6 +249,12 @@ export function roomStateIn(now = Date.now()): boolean {
   if (now < roomSince) roomSince = now;
   return roomStateArrived() || now - roomSince >= ROOM_STATE_WAIT_MS;
 }
+
+/** Has the room's state come in this visit, however long that takes? For what
+ *  is never to be written on the copy from before (🏭 workshopSession.ts). */
+export function roomStateHere(): boolean {
+  return roomStateArrived();
+}
 /** A clock gone back by less than this (a time sync's correction) is no
  *  sleep: what this page waits on moves back with it (noteTablesRunning). */
 export const TABLE_CLOCK_SLACK_MS = 1_000;

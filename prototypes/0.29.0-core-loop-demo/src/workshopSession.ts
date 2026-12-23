@@ -9,7 +9,7 @@
  */
 
 import * as THREE from 'three';
-import { roomStateIn } from './croupier';
+import { roomStateHere } from './croupier';
 import { deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
 import { INK } from './machineScreen';
@@ -36,15 +36,16 @@ const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left
 /** Press a button: ore out of the pack, materials into the room. What it says
  *  for it, or null when there was nothing to make. `made` is null when nothing
  *  changed. */
-export function pressWorkshop(act: WorkshopAct): { made: MaterialKind | null; line: string } | null {
+export async function pressWorkshop(act: WorkshopAct): Promise<{ made: MaterialKind | null; line: string } | null> {
   const [kind, much] = act.split(':');
   const recipe = RECIPES.find((r) => r.makes === kind);
   const most = recipe ? canMake(recipe, readPack()) : 0;
   if (!recipe || most < 1) return null;
-  // The room's stock is counted up from what is there: not before it is.
-  if (!roomStateIn()) return { made: null, line: 'THIS ROOM IS STILL COMING IN' };
+  // The player's stock is counted up from what the room has of theirs. On an
+  // older copy of the room that would write over what they made since.
+  if (!roomStateHere()) return { made: null, line: 'THIS ROOM IS STILL COMING IN' };
   const { takes, makes } = batch(recipe, much === 'all' ? most : 1);
-  if (!takeOre(takes)) return { made: null, line: 'YOUR PACK COULD NOT BE OPENED' };
+  if (!(await takeOre(takes))) return { made: null, line: 'YOUR PACK DID NOT OPEN. TRY AGAIN' };
   addMaterials(makes);
   return { made: recipe.makes, line: `+${materialList(makes)}`.toUpperCase() };
 }
@@ -86,12 +87,12 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     return at ? workshopButtonAt(workshopButtons(readPack()), at.x, at.y) : undefined;
   };
 
-  const press = (act: WorkshopAct): void => {
-    const done = pressWorkshop(act);
-    if (!done) return;
+  const press = async (act: WorkshopAct): Promise<void> => {
+    const done = await pressWorkshop(act);
+    if (done?.made) deps.machine?.work(done.made);
+    if (!done || !capture) return; // nothing to make, or the player has stepped back
     flash = done.line;
     flashLeft = FLASH_S;
-    if (done.made) deps.machine?.work(done.made);
     // The last of the ore: leave the keyboard on a button that still works.
     const left = workshopButtons(readPack()).filter((b) => b.makes > 0);
     if (focus && !left.some((b) => b.act === focus)) focus = left[0]?.act ?? null;
@@ -110,7 +111,7 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     e.stopPropagation();
     const button = under(e);
     if (button === undefined) deviceFocus.release(); // off the screen: step back, as at every device
-    else if (button && button.makes > 0) press(button.act);
+    else if (button && button.makes > 0) void press(button.act);
   };
   // In the capture phase, so the arrows drive the screen, not the walk; Esc,
   // WASD and Tab pass through.
@@ -121,7 +122,7 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     if (target !== capture && target !== document.body && target !== null) return;
     if (NAV[e.key]) focus = workshopNav(workshopButtons(readPack()), focus, NAV[e.key]);
     else if ((e.key === 'Enter' || e.key === ' ') && focus) {
-      if (!e.repeat) press(focus);
+      if (!e.repeat) void press(focus);
     } else return;
     e.preventDefault();
     e.stopImmediatePropagation();

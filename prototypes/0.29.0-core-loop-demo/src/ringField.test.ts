@@ -112,8 +112,9 @@ describe('the rocks around a ship', () => {
     const seam = models[1].rock.seams[2];
     const shown = vi.spyOn(models[1], 'setGone');
     doc.getMap('oreDig').set(`d${day}:ben`, { v: 1, at: now, n: { [seam.id]: 2 } });
-    frames(THERE, 1);
+    // The cutter reads it before the next frame.
     expect(ringField()!.dug().get(seam.id)).toBe(2);
+    frames(THERE, 1);
     expect(shown).toHaveBeenCalledWith(2, 2);
   });
 

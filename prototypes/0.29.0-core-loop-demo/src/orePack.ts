@@ -6,8 +6,9 @@
  * it than see it. It holds PACK_LIMIT units of ore, any mix; then it is full,
  * and the way to more is home to a workshop (workshop.ts).
  *
- * Read afresh before each change, so two tabs of the same player add up.
- * Whatever is stored is read as whole units within the limit.
+ * Each change is read, checked and written under a lock that all of this
+ * browser's tabs share, so two of them never spend the same ore. Whatever is
+ * stored is read as whole units within the limit.
  */
 
 import { ORES, noOre, oreTotal } from './ore';
@@ -71,21 +72,36 @@ function write(pack: OreCount): boolean {
   return true;
 }
 
+/** Make one change to the pack, with no other tab's in between: `to` says what
+ *  it is to hold, or null for no change. False when nothing was changed, or it
+ *  cannot be kept. */
+async function change(to: (pack: OreCount) => OreCount | null): Promise<boolean> {
+  const make = (): boolean => {
+    const next = to(readPack());
+    return next !== null && write(next);
+  };
+  // Not there in every browser, nor on a page that isn't secure.
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks as LockManager | undefined;
+  if (!locks) return make();
+  try {
+    return await locks.request(KEY, make);
+  } catch {
+    return make(); // a page that may not ask for one
+  }
+}
+
 /** How many more units fit. */
 export function packRoom(pack: OreCount = readPack()): number {
   return PACK_LIMIT - oreTotal(pack);
 }
 
 /** Put a unit of ore in. False when it is full (or cannot be kept). */
-export function stowOre(kind: OreKind): boolean {
-  const pack = readPack();
-  if (packRoom(pack) < 1) return false;
-  return write({ ...pack, [kind]: pack[kind] + 1 });
+export function stowOre(kind: OreKind): Promise<boolean> {
+  return change((pack) => (packRoom(pack) < 1 ? null : { ...pack, [kind]: pack[kind] + 1 }));
 }
 
 /** Take ore out, all of it or none. False when it does not hold that much. */
-export function takeOre(ore: OreCount): boolean {
-  const pack = readPack();
-  if (ORES.some(({ kind }) => pack[kind] < ore[kind])) return false;
-  return write({ iron: pack.iron - ore.iron, silica: pack.silica - ore.silica });
+export function takeOre(ore: OreCount): Promise<boolean> {
+  return change((pack) => (ORES.some(({ kind }) => pack[kind] < ore[kind])
+    ? null : { iron: pack.iron - ore.iron, silica: pack.silica - ore.silica }));
 }

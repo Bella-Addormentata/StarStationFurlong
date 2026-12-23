@@ -34,6 +34,7 @@ import { PACK_LIMIT, packRoom, readPack, stowOre, subscribePack } from './orePac
 import { ringAhead, ringField } from './ringField';
 import { CRYSTALS, courseAt } from './ringRocks';
 import type { OreSeam } from './ringRocks';
+import type { RockModel } from './ringRocks3d';
 import { isLeft, leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
 export interface CutterUIDeps {
@@ -136,7 +137,11 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
   // and every seam's own cut.
   let seam: number | null = null;
   let overSeam: number | null = null;
-  const cuts = new Map<string, Cut>();
+  const cuts = new Map<string, { cut: Cut; model: RockModel; index: number }>();
+  /** The one that got the beam's heat this frame. */
+  let heated: Cut | null = null;
+  /** A unit is on its way into the pack. */
+  let taking = false;
   let toldOn: { id: string; at: number } | null = null;
   let offSince = 0;
 
@@ -145,17 +150,21 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     parts.live.textContent = text;
     sayUntil = now + SAY_MS;
   };
+  const packFull = (): string => `Your pack is full: ${oreList(readPack())}. Take it home to a workshop.`;
   const guide = (): string => (byKeys
     ? 'WASD to swing round, Space to cut at the middle. Follow the crystals.'
     : 'Hold on a ringed seam and follow the crystals. Drag anywhere else to swing round.');
 
   const dug = (): Dug => view!.field.dug();
   const goneOf = (s: OreSeam): number => dug().get(s.id) ?? 0;
-  const cutOf = (s: OreSeam): Cut => {
-    let cut = cuts.get(s.id);
-    if (!cut) cuts.set(s.id, (cut = newCut(goneOf(s))));
-    catchUp(cut, goneOf(s));
-    return cut;
+  /** The cut of a seam of the rock the drone is at. */
+  const cutOf = (index: number): Cut => {
+    const model = view!.rock;
+    const s = model.rock.seams[index];
+    let is = cuts.get(s.id);
+    if (!is) cuts.set(s.id, (is = { cut: newCut(goneOf(s)), model, index }));
+    catchUp(is.cut, goneOf(s));
+    return is.cut;
   };
 
   // ── What the strips say ────────────────────────────────────────────────────
@@ -253,6 +262,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
   };
 
   const dig = (dt: number, now: number): void => {
+    heated = null;
     const aim = view!.flying ? null : aimPoint();
     const spot = aim && view!.groundAt(aim.x, aim.y);
     if (spot) {
@@ -275,34 +285,43 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
       letGo();
       pointers.clear();
       sound?.refuse();
-      say(`Your pack is full: ${oreList(readPack())}. Take it home to a workshop.`);
+      say(packFull());
       return;
     }
     overSeam = seam;
-    const cut = cutOf(s);
+    const cut = cutOf(seam);
     const off = view!.crystals(seam, cut.gone).map((at) => (at ? spot.distanceTo(at) : Infinity));
     const before = cut.lost;
     heatBy(cut, dt, off);
+    heated = cut;
     const biting = cut.lost - before < dt * 0.3;
     view!.strike(spot, s.ore, biting);
     sound?.beam(Math.max(...cut.heat.slice(0, CRYSTALS).filter((h) => h < 1), 0.05));
     tellOthers(s.id, now);
-    if (isLoose(cut)) take(seam, s, cut, now);
+    if (isLoose(cut) && !taking) void take(seam, s, cut);
   };
 
-  const take = (index: number, s: OreSeam, cut: Cut, now: number): void => {
-    if (!stowOre(s.ore)) {
-      say('Your pack cannot be saved in this browser, so the ore stays on the rock.');
+  const take = async (index: number, s: OreSeam, cut: Cut): Promise<void> => {
+    const from = view!;
+    const model = from.rock;
+    taking = true;
+    const kept = await stowOre(s.ore);
+    taking = false;
+    if (!kept) {
+      if (view !== from) return;
       letGo();
+      say(packRoom() < 1 ? packFull() : 'Your pack cannot be saved in this browser, so the ore stays on the rock.');
       return;
     }
+    const now = Date.now();
+    digUnit(from.field.day, s.id, now);
+    if (view !== from) return;
+    toldOn = { id: s.id, at: now };
     const unit = cut.gone;
     const clean = takeLoose(cut);
-    view!.burst(index, unit, clean);
+    model.setHeat(index, unit, null);
+    if (from.rock === model) from.burst(index, unit, clean);
     sound?.crack(clean);
-    digUnit(view!.field.day, s.id, now);
-    toldOn = { id: s.id, at: now };
-    view!.rock.setHeat(index, unit, null);
     say(`${clean ? 'Clean cut! ' : ''}+1 ${oreInfo(s.ore).name}. Pack ${oreTotal(readPack())} of ${PACK_LIMIT}.`);
     showRock();
   };
@@ -320,22 +339,17 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     view!.glideTo(front(rock.seams[next]));
   };
 
-  /** Show how hot everything is, and let what is not under the beam cool. */
+  /** Show how hot everything is, and let all cool that the beam is not on, on
+   *  the other rocks too. */
   const showHeat = (dt: number): void => {
-    const model = view!.rock;
-    for (const [i, s] of model.rock.seams.entries()) {
-      const cut = cuts.get(s.id);
-      if (cut) {
-        catchUp(cut, goneOf(s));
-        const warm = cut.heat.some((h) => h > 0);
-        if (warm && i !== seam) coolBy(cut, dt);
-        if (warm) {
-          model.setHeat(i, cut.gone, cut.heat.slice(0, CRYSTALS));
-          model.setHeat(i, cut.gone + 1, cut.heat.slice(CRYSTALS));
-        }
-      }
-      view!.mark(i, goneOf(s), cut?.heat ?? null, i === seam);
+    for (const { cut, model, index } of cuts.values()) {
+      catchUp(cut, goneOf(model.rock.seams[index]));
+      if (!cut.heat.some((h) => h > 0)) continue;
+      if (cut !== heated) coolBy(cut, dt);
+      model.setHeat(index, cut.gone, cut.heat.slice(0, CRYSTALS));
+      model.setHeat(index, cut.gone + 1, cut.heat.slice(CRYSTALS));
     }
+    for (const [i, s] of view!.rock.rock.seams.entries()) view!.mark(i, goneOf(s), cuts.get(s.id)?.cut.heat ?? null, i === seam);
   };
 
   // ── The drone out, and home ────────────────────────────────────────────────
@@ -362,13 +376,9 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     if (!view) return;
     tellOthers(null, Date.now());
     letGo();
-    for (const model of view.field.models) {
-      for (const [i, s] of model.rock.seams.entries()) {
-        const cut = cuts.get(s.id);
-        if (!cut) continue;
-        model.setHeat(i, cut.gone, null);
-        model.setHeat(i, cut.gone + 1, null);
-      }
+    for (const { cut, model, index } of cuts.values()) {
+      model.setHeat(index, cut.gone, null);
+      model.setHeat(index, cut.gone + 1, null);
     }
     cuts.clear();
     if (cutterShot() === view) setCutterShot(null);
