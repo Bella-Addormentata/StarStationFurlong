@@ -1063,7 +1063,6 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
         let mut second_page = come_in("the second visitor's page", &second_fp, &room_key, None, &first_fp.node_id).await.unwrap_or_else(|what| {
             panic!("{what}\n── the second visitor's node, last lines ──\n{}\n── the first's, last lines ──\n{}", tail(&second_dir.log()), tail(&first_dir.log()))
         });
-        let said_on = Instant::now();
         second_page.write(holder_record(&second_fp.node_id, Duration::ZERO)).await;
         second.says(&second_dir, ON_THE_LIST, LIST_BOUND);
 
@@ -1077,15 +1076,22 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
             panic!("{what}\n── the third visitor's node, last lines ──\n{}\n── the second's, last lines ──\n{}", tail(&third_dir.log()), tail(&second_dir.log()))
         });
 
-        // The second player switches "List my computer" off, on a page that was
-        // opened since the computer's clock was put back by an hour: it leaves
-        // the list at once. (A lower number that comes within ten seconds of
-        // the last cap may be one that was overtaken on its way: `STRAGGLES`
-        // in src/room_list.rs.)
-        tokio::time::sleep(Duration::from_secs(11).saturating_sub(said_on.elapsed())).await;
+        // The second player's page says once more that the computer is listed.
+        // Its clock is put back by an hour, the page is loaded again, and the
+        // player switches "List my computer" off: it leaves the list at once.
+        second_page.hand_cap(&room_key, true).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        second_page.leave();
+        let mut second_page = Page::open("the second visitor's page, loaded again", &second_fp).await;
         second_page.clock -= 3_600_000;
         second_page.hand_cap(&room_key, false).await;
+        // What the page said before that lands only now, and changes nothing.
+        second_page.clock -= 1_000;
+        second_page.hand_cap(&room_key, true).await;
         second.says(&second_dir, OFF_THE_LIST, LIST_BOUND);
+        let log = second_dir.text();
+        let last = log.lines().rfind(|line| line.contains("in the rooms it holds"));
+        assert!(last.is_some_and(|line| line.contains("not listed")), "the switch went on again: {last:?}");
         third.must_run(&third_dir);
     });
 }

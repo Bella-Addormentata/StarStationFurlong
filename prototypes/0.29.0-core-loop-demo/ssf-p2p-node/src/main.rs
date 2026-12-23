@@ -3217,6 +3217,8 @@ async fn handle_wt_connection_inner(
     iroh_ep: IrohEndpoint,
 ) -> Result<()> {
     let remote_addr = connection.remote_address();
+    #[cfg(feature = "chia-read")]
+    let page_caps = Arc::new(room_list::PageCaps::default());
     let chosen_room: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     // 0.23.0 tick identity (issue #22): every movement tick this tab originates
     // is tagged with an 8-byte lane id (node id ‖ tab addr) so receiving
@@ -3301,6 +3303,8 @@ async fn handle_wt_connection_inner(
                 let connection_clone = connection.clone();
                 let chosen_room_inner = chosen_room.clone();
                 let iroh_clone = iroh_ep.clone();
+                #[cfg(feature = "chia-read")]
+                let page_caps_inner = page_caps.clone();
 
                 tokio::spawn(async move {
                     // P1.2 (issue #60): the peer dial runs in its own retrying task
@@ -3392,7 +3396,7 @@ async fn handle_wt_connection_inner(
                                     // computer: it is heard also where the room keeps
                                     // the cap it has.
                                     if let Some((on, seq)) = chia_rooms::cap_lists_computer(&envelope.payload) {
-                                        hub_clone.room_list.heard(on, seq);
+                                        hub_clone.room_list.heard(&page_caps_inner, on, seq);
                                         room_list::nudge();
                                     }
                                     // 📌 A room key arrived: its board can be sealed and

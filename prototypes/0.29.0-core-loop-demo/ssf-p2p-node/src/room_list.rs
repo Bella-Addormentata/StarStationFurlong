@@ -74,6 +74,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -649,12 +650,14 @@ struct SwitchFile {
     on: bool,
 }
 
-/// A page's caps ride streams of their own, so one that left earlier can land
-/// later, within this of the one that overtook it. The page numbers them by
-/// its clock (src/network/roomCap.ts `nextCapSeq`): a lower number that comes
-/// after that is from a page that was opened since the computer's clock was
-/// put back.
-const STRAGGLES: Duration = Duration::from_secs(10);
+/// The highest number among the caps one page has handed over: one for each
+/// page that is connected. Caps ride streams of their own, so one that left
+/// earlier can land later, and the page numbers them as they leave
+/// (src/network/roomCap.ts `nextCapSeq`). It does so by the computer's clock,
+/// which may be put back before the next page is opened: the numbers of two
+/// pages say nothing about which of them spoke last.
+#[derive(Default)]
+pub(crate) struct PageCaps(AtomicU64);
 
 /// The switch as the node knows it. The page has it and says it with every
 /// room's cap (chia_rooms.rs). Until a page has said so once, and with a file
@@ -669,8 +672,6 @@ struct Switched {
     on: bool,
     /// Since when it is as it is, as far as this node knows.
     since: Instant,
-    /// The cap it came with ([`ListSwitch::heard`]): its number, and when.
-    cap: Option<(u64, Instant)>,
     /// What the file says, as far as that is known.
     kept: Option<bool>,
 }
@@ -687,7 +688,7 @@ impl ListSwitch {
             eprintln!("🤝 Room list: {} cannot be read ({e}); this computer is not listed until a page says so again", path.display());
         }
         let kept = kept.ok();
-        Self { path, state: Mutex::new(Switched { on: kept == Some(true), since: Instant::now(), cap: None, kept }) }
+        Self { path, state: Mutex::new(Switched { on: kept == Some(true), since: Instant::now(), kept }) }
     }
 
     /// Is this computer listed in the rooms it holds?
@@ -702,28 +703,23 @@ impl ListSwitch {
         now.saturating_sub(self.state.lock().unwrap().since.elapsed().as_secs() + 1)
     }
 
-    /// The page said the switch is `on`, with its cap number `seq`. A cap that
-    /// left before the last one that was heard changes nothing
-    /// ([`STRAGGLES`]).
+    /// `page` said the switch is `on`, with its cap number `seq`. A cap that
+    /// left before one this page was heard with changes nothing.
     ///
     /// A node that starts before its page goes by the file, so what could not
     /// be kept is tried again with the next cap, also where that says the
     /// same. An off takes the file away: a full disk does not keep it from
     /// that.
-    pub(crate) fn heard(&self, on: bool, seq: u64) {
-        self.heard_at(on, seq, Instant::now());
-    }
-
-    fn heard_at(&self, on: bool, seq: u64, now: Instant) {
+    pub(crate) fn heard(&self, page: &PageCaps, on: bool, seq: u64) {
         let mut state = self.state.lock().unwrap();
-        if state.cap.is_some_and(|(last, at)| seq < last && now.saturating_duration_since(at) < STRAGGLES) {
+        if seq < page.0.fetch_max(seq, Ordering::Relaxed) {
             return;
         }
         if state.on != on {
             println!("🤝 Room list: this computer is {}", if on { "listed in the rooms it holds" } else { "not listed in the rooms it holds" });
-            state.since = now;
+            state.since = Instant::now();
         }
-        (state.on, state.cap) = (on, Some((seq, now)));
+        state.on = on;
         if state.kept == Some(on) {
             return;
         }
@@ -1214,7 +1210,7 @@ mod tests {
 
     /// The player's switch, kept in no file.
     fn switched(on: bool) -> ListSwitch {
-        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, since: Instant::now(), cap: None, kept: Some(on) }) }
+        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, since: Instant::now(), kept: Some(on) }) }
     }
 
     /// The [`lists_key`] of the tests that need one, and the mark that computer
@@ -1873,34 +1869,38 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(SWITCH_FILE);
         let read = || ListSwitch::read(path.clone());
+        let page = PageCaps::default();
         let switch = read();
         assert!(!switch.on(), "no page has said anything yet");
-        switch.heard(true, 100);
+        switch.heard(&page, true, 100);
         assert!(switch.on() && read().on(), "kept for the next start");
-        switch.heard(false, 102);
-        switch.heard(true, 101);
+        switch.heard(&page, false, 102);
+        switch.heard(&page, true, 101);
         assert!(!switch.on() && !read().on(), "a cap that left earlier and lands later is not the last word");
-        switch.heard(true, 102);
+        switch.heard(&page, true, 102);
         assert!(switch.on(), "a page that sends no numbers is heard");
-        // The computer's clock is put back, and the page opened anew.
-        let before = Instant::now();
-        let since = before + STRAGGLES;
-        switch.heard_at(true, 1_000, before);
-        switch.heard_at(false, 400, since);
-        assert!(!switch.on() && !read().on(), "its lower numbers count");
-        switch.heard_at(true, 399, since);
-        assert!(!switch.on(), "and stand in an order of their own");
-        switch.heard_at(true, 401, since);
+        // The computer's clock is put back, and another page is opened: its
+        // lower numbers count, and have an order of their own.
+        let opened = PageCaps::default();
+        switch.heard(&opened, false, 40);
+        assert!(!switch.on() && !read().on());
+        switch.heard(&opened, true, 39);
+        assert!(!switch.on());
+        // The first page may be open still. Whoever speaks last is heard.
+        switch.heard(&page, true, 103);
         assert!(switch.on());
+        switch.heard(&opened, false, 41);
+        assert!(!switch.on());
+        switch.heard(&page, true, 104);
         // It is as it is since it was last switched, and not since a page last
         // said so.
         let a_minute = Duration::from_secs(60);
         for (on, seconds) in [(true, 61), (false, 1)] {
             switch.state.lock().unwrap().since = Instant::now().checked_sub(a_minute).expect("this machine is up for a minute");
-            switch.heard_at(on, 402, Instant::now());
+            switch.heard(&page, on, 105);
             assert!((seconds..seconds + 5).contains(&(NOW - switch.since(NOW))), "switched {on}: {} s", NOW - switch.since(NOW));
         }
-        switch.heard(true, 403);
+        switch.heard(&page, true, 106);
         std::fs::write(&path, b"{").unwrap();
         assert!(!read().on(), "a file that cannot be read is off");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1913,12 +1913,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ssf-room-list-{}", rand::random::<u64>()));
         let path = dir.join(SWITCH_FILE);
         let read = || ListSwitch::read(path.clone());
+        let page = PageCaps::default();
         // Switched on, where its folder is not there yet.
         let switch = read();
-        switch.heard(true, 1);
+        switch.heard(&page, true, 1);
         assert!(switch.on() && !read().on());
         std::fs::create_dir_all(&dir).unwrap();
-        switch.heard(true, 2);
+        switch.heard(&page, true, 2);
         assert!(read().on(), "kept with the next word");
 
         // Switched off, where the file cannot be taken away: a folder stands
@@ -1926,24 +1927,24 @@ mod tests {
         let kept = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        switch.heard(false, 3);
+        switch.heard(&page, false, 3);
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, kept).unwrap();
         assert!(!switch.on() && read().on(), "the next start would list it again");
-        switch.heard(false, 4);
+        switch.heard(&page, false, 4);
         assert!(!read().on(), "off with the next word");
 
         // An off where the file could not be read at the start, and one after
         // an on that failed with its file in place.
         std::fs::write(&path, b"{").unwrap();
-        read().heard(false, 1);
+        read().heard(&page, false, 5);
         assert!(!path.exists());
         let switch = read();
         std::fs::create_dir(&path).unwrap();
-        switch.heard(true, 1);
+        switch.heard(&page, true, 6);
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, br#"{"on":true}"#).unwrap();
-        switch.heard(false, 2);
+        switch.heard(&page, false, 7);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
