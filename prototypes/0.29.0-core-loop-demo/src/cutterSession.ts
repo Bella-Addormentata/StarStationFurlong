@@ -1,12 +1,12 @@
 /**
  * 🔦 At the ore cutter (oreCutterBuild.ts): what the player does there.
  *
- * With the ship among the Silent Ring's rocks, the console's drone flies out
- * and the picture is its own (cutterView.ts). A ring marks where each seam is
- * to be cut next. Hold the pointer on it and move along the glowing crystals:
- * with the five of a unit cut through, it comes loose and flies into the ore
- * pack (orePack.ts), and the ship's record says it is gone (oreDoc.ts), for
- * everybody aboard. How a beam cuts is oreDig.ts's.
+ * With the ship among the rocks that have ore in them (digSites.ts), the
+ * console's drone flies out and the picture is its own (cutterView.ts). A ring
+ * marks where each seam is to be cut next. Hold the pointer on it and move
+ * along the glowing crystals: with the five of a unit cut through, it comes
+ * loose and flies into the ore pack (orePack.ts), and the ship's record says it
+ * is gone (oreDoc.ts), for everybody aboard. How a beam cuts is oreDig.ts's.
  *
  * Drag anywhere else to swing round the rock, wheel or pinch to go nearer,
  * the arrows on the strip (or Q and E) for another rock. WASD and the arrow
@@ -32,10 +32,11 @@ import type { Dug } from './oreDoc';
 import { bringIn } from './oreHaul';
 import { paintCutterIdle } from './oreCutterBuild';
 import { PACK_LIMIT, packRoom, readPack, subscribePack } from './orePack';
-import { ringAhead, ringField } from './ringField';
-import { CRYSTALS, courseAt } from './ringRocks';
-import type { OreSeam } from './ringRocks';
-import type { RockModel } from './ringRocks3d';
+import { digField, siteAhead } from './digField';
+import { siteWords } from './digSites';
+import { CRYSTALS, courseAt } from './oreRocks';
+import type { OreSeam } from './oreRocks';
+import type { RockModel } from './oreRocks3d';
 import { robotsDigging } from './robotDigDoc';
 import { isLeft, leftIn, nearestSeam, richest, whereToStart } from './seamsLeft';
 
@@ -65,11 +66,11 @@ function paintNoRocks(c2d: CanvasRenderingContext2D, coming: boolean): void {
   c2d.textAlign = 'center';
   c2d.fillStyle = INK.bright;
   c2d.font = 'bold 27px monospace';
-  c2d.fillText(coming ? 'ROCKS COMING IN' : 'THE ROCKS ARE AT', SCREEN_W / 2, 100);
-  if (!coming) c2d.fillText('THE SILENT RING', SCREEN_W / 2, 134);
+  const big = coming ? ['ROCKS COMING IN'] : ['THERE IS ORE', `${siteWords('ring')} and`.toUpperCase(), siteWords('moon').toUpperCase()];
+  for (const [i, text] of big.entries()) c2d.fillText(text, SCREEN_W / 2, (coming ? 118 : 88) + i * 34);
   c2d.fillStyle = INK.dim;
   c2d.font = '19px monospace';
-  c2d.fillText(coming ? 'The drone flies when they are in reach.' : 'Pick it at the helm and DEPART.', SCREEN_W / 2, 180);
+  c2d.fillText(coming ? 'The drone flies when they are in reach.' : 'Pick one at the helm and DEPART.', SCREEN_W / 2, coming ? 164 : 196);
   c2d.textAlign = 'left';
   c2d.font = 'bold 18px monospace';
   c2d.fillStyle = INK.amber;
@@ -79,7 +80,7 @@ function paintNoRocks(c2d: CanvasRenderingContext2D, coming: boolean): void {
   paintPack(c2d, ORES.map((o) => ({ n: pack[o.kind], css: o.css })), PACK_LIMIT, 40, 262, SCREEN_W - 80, 26);
   c2d.textAlign = 'center';
   c2d.fillStyle = INK.dim;
-  c2d.font = '18px monospace';
+  c2d.font = '15px monospace';
   c2d.fillText(oreList(pack) || 'empty', SCREEN_W / 2, SCREEN_H - 52);
 }
 
@@ -216,7 +217,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     }
     const other = rocks.findIndex((m) => m.rock.seams.some((s) => isLeft(s, dug())));
     if (other >= 0) goToRock(other);
-    else say('Every rock is dug out for today. New ones drift in at midnight UTC.');
+    else say('Every rock here is dug out for today. There are new ones at midnight UTC.');
   };
 
   // ── The beam ───────────────────────────────────────────────────────────────
@@ -352,7 +353,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
   // ── The drone out, and home ────────────────────────────────────────────────
 
   const launch = (): void => {
-    const field = ringField()!;
+    const field = digField()!;
     view = new CutterView(field);
     setCutterShot(view);
     root!.classList.add('out');
@@ -531,17 +532,17 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
 
     update(dt) {
       if (!root) return;
-      const field = ringField();
+      const field = digField();
       if (view && (field !== view.field || !field.settled)) {
         const dayTurned = field && field.day !== view.field.day;
         recall();
-        say(dayTurned
-          ? 'A new day at the Ring: those rocks drift on, and new ones are coming in.'
-          : 'The ship is leaving the rocks, and the drone is back in its bay.');
+        say(!dayTurned ? 'The ship is leaving the rocks, and the drone is back in its bay.'
+          : field.site === 'moon' ? 'A new day on the moon: new rocks are coming up out of the ground.'
+            : 'A new day at the Ring: those rocks drift on, and new ones are coming in.');
       }
       if (!view && field?.settled) launch();
       if (!view) {
-        const coming = ringAhead();
+        const coming = siteAhead() !== null;
         const key = `${coming}`;
         if (shown !== key) {
           shown = key;

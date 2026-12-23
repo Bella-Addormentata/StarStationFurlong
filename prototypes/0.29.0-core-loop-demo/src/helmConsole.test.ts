@@ -184,8 +184,8 @@ describe('the helm, on doors the room does not have', () => {
 
 describe('one render of the helm', () => {
   it('reads the station list once, however many hops it plans', () => {
-    // A full planet: sixteen stations, so fifteen hops to plan, and one to the
-    // Silent Ring.
+    // A full planet: sixteen stations, so fifteen hops to plan, and one each to
+    // the moon and the Silent Ring.
     const records = Array.from({ length: 16 }, (_, i) => ({
       id: `st-${i}`, name: `ST ${i}`, planetId: 'planet-sovereign', orbitSlot: i, welcomeRoomId: `room-${i}`,
     }));
@@ -194,7 +194,8 @@ describe('one render of the helm', () => {
     const html = renderHelm();
     expect(reads).toBe(1);
     // …and still shows every hop it planned.
-    expect(html.match(/<option /g)).toHaveLength(16);
+    expect(html.match(/<option /g)).toHaveLength(17);
+    expect(html).toContain('Half Crown — 20 fuel · 60s flight');
     expect(html).toContain('The Silent Ring — 35 fuel · 90s flight');
     expect(html).not.toContain('no transfer from here');
     // Read afresh on the next render, never kept from the last.

@@ -7,6 +7,7 @@
  * long-distance travel system (v006 §8.2 / Phase 2 Feature 1 & 2).
  */
 
+import { siteName } from './digSites';
 import { DEFAULT_STATION_ID, currentStation, listStations, planetById } from './stations';
 import type { StationRecord } from './stations';
 import { angleAt, baseOrbit, realMsFor, slotPosition, stationOrbit } from './orbits';
@@ -234,7 +235,7 @@ export function solarPlotBodies(stations: StationRecord[] = listStations()): Map
       orbitSpeed: 0,
       angle: 1.2,
       angleAt: sovereignAngle,
-      description: `Carbon-silica rich terra planet holding Furlong System main station. ${yearReadout('planet-sovereign')}`,
+      description: `Carbon-silica rich terra planet holding Furlong System main station. Its moon, ${siteName('moon')}, has anorthite for hull plates. ${yearReadout('planet-sovereign')}`,
       resources: [{ type: 'Silica', yield: 1200 }],
     },
     ...stationBodies(stations),

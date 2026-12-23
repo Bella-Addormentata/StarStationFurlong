@@ -5,6 +5,7 @@
  * player is at the machine, on their own game only.
  */
 
+import { whereToDig } from './digSites';
 import { INK, SCREEN_W, paintFrame, paintPack } from './machineScreen';
 import { MATERIALS } from './moduleBuild';
 import type { MaterialInfo, MaterialKind, Materials } from './moduleBuild';
@@ -40,9 +41,9 @@ export interface WorkshopView {
 }
 
 const PAD = 20;
-const ROW_Y = 112;
-const ROW_H = 72;
-const BUTTON_H = 48;
+const ROW_Y = 102;
+const ROW_H = 58;
+const BUTTON_H = 44;
 const ONE_W = 92;
 const ALL_W = 112;
 
@@ -96,12 +97,12 @@ export function paintWorkshopIdle(c2d: CanvasRenderingContext2D): void {
   c2d.textAlign = 'center';
   c2d.fillStyle = INK.bright;
   c2d.font = 'bold 30px monospace';
-  c2d.fillText('ORE IN', SCREEN_W / 2, 118);
-  c2d.fillText('BUILDING MATERIALS OUT', SCREEN_W / 2, 164);
+  c2d.fillText('ORE IN', SCREEN_W / 2, 100);
+  c2d.fillText('BUILDING MATERIALS OUT', SCREEN_W / 2, 142);
   c2d.fillStyle = INK.dim;
   c2d.font = '20px monospace';
   for (const [i, recipe] of RECIPES.entries()) {
-    c2d.fillText(`${takesText(recipe)}: 1 ${materialInfo(recipe.makes).one}`, SCREEN_W / 2, 218 + i * 30);
+    c2d.fillText(`${takesText(recipe)}: 1 ${materialInfo(recipe.makes).one}`, SCREEN_W / 2, 190 + i * 29);
   }
   c2d.fillStyle = INK.amber;
   c2d.font = '22px monospace';
@@ -112,23 +113,23 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
   paintFrame(c2d, 'WORKSHOP', `YOUR PACK ${oreTotal(view.pack)} / ${PACK_LIMIT}`);
   paintPack(c2d, ORES.map((o) => ({ n: view.pack[o.kind], css: o.css })), PACK_LIMIT, PAD, 58, SCREEN_W - 2 * PAD, 18);
   c2d.textAlign = 'left';
-  c2d.font = '16px monospace';
+  c2d.font = '14px monospace';
   c2d.fillStyle = INK.dim;
-  c2d.fillText(oreList(view.pack) || 'No ore. It is dug at The Silent Ring.', PAD, 94);
+  c2d.fillText(oreList(view.pack) || `No ore. It is dug ${whereToDig()}.`, PAD, 92);
   for (const [i, recipe] of RECIPES.entries()) {
     const y = ROW_Y + i * ROW_H;
     c2d.fillStyle = INK.panel;
-    c2d.fillRect(PAD - 8, y + 4, SCREEN_W - 2 * PAD + 16, ROW_H - 8);
+    c2d.fillRect(PAD - 8, y + 3, SCREEN_W - 2 * PAD + 16, ROW_H - 6);
     c2d.textAlign = 'left';
     c2d.fillStyle = INK.bright;
     c2d.font = 'bold 18px monospace';
-    c2d.fillText(materialInfo(recipe.makes).one.toUpperCase(), PAD + 4, y + 26);
+    c2d.fillText(materialInfo(recipe.makes).one.toUpperCase(), PAD + 4, y + 21);
     c2d.font = '15px monospace';
     c2d.fillStyle = INK.dim;
-    c2d.fillText(takesText(recipe), PAD + 4, y + 49);
+    c2d.fillText(takesText(recipe), PAD + 4, y + 41);
     c2d.textAlign = 'right';
     c2d.fillStyle = INK.amber;
-    c2d.fillText(`room has ${view.stock[recipe.makes]}`, SCREEN_W - PAD - ALL_W - 20 - ONE_W, y + 49);
+    c2d.fillText(`room has ${view.stock[recipe.makes]}`, SCREEN_W - PAD - ALL_W - 20 - ONE_W, y + 41);
   }
   for (const b of workshopButtons(view.pack)) {
     const live = b.makes > 0;
@@ -146,5 +147,5 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
   c2d.textAlign = 'center';
   c2d.fillStyle = view.flash ? INK.good : INK.dim;
   c2d.font = view.flash ? 'bold 18px monospace' : '16px monospace';
-  c2d.fillText(view.flash ?? 'CONSTRUCTION ROBOTS BUILD WITH THESE', SCREEN_W / 2, 350);
+  c2d.fillText(view.flash ?? 'CONSTRUCTION ROBOTS BUILD WITH THESE', SCREEN_W / 2, 352);
 }

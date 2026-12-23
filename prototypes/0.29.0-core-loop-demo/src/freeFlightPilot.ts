@@ -139,10 +139,10 @@ export function recoverFreeDock(
   // took off while the ship came in (shipArrival.completeArrival), so the
   // dock never happened and the ship flies on from its mark. Any other
   // place is another install's name for the station: not ours to judge
-  // (this game's own answer settled somewhere else is). 🪨 Nor the Silent
-  // Ring: a ship there has flown since.
+  // (this game's own answer settled somewhere else is). ⛏️ Nor the Silent
+  // Ring or a moon: a ship there has flown since.
   const adrift = adriftPlace(rec.locationId);
-  const settledAdrift = adrift !== null && !adrift.ring;
+  const settledAdrift = adrift !== null && !adrift.site;
   if (!settledAdrift && rec.locationId !== localStationId(raw.stationId)) { if (answered) { dockPending = null; clear(); } return false; }
   if (answered) {
     dockPending = null;
@@ -360,8 +360,8 @@ export function undockPoseFrom(locationId: string, now = Date.now()): FreePose |
     });
   }
   const adrift = adriftPlace(locationId);
-  // 🪨 Nor from the Silent Ring, which is no orbit round a planet.
-  if (!adrift || adrift.ring) return null;
+  // ⛏️ Nor from the Silent Ring or a moon, which are no orbits round a planet.
+  if (!adrift || adrift.site) return null;
   const planetId = planetById(adrift.planetId).id;
   // 🎚️ On the place's own orbit, when it names one.
   const orbit = baseOrbit({ planetId, orbitSlot: adrift.orbitSlot, ...(adrift.orbit ? { orbit: adrift.orbit } : {}) });

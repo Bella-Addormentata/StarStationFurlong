@@ -88,7 +88,7 @@ import {
   portableStationId,
   type StationDestination,
 } from './stationDirectory';
-import { isRing } from './silentRing';
+import { digSite } from './digSites';
 
 // ── Constants (plan §5) ──────────────────────────────────────────────────────
 
@@ -878,8 +878,8 @@ export function canDepart(ctx: DepartContext): DepartRefusal {
   if (!ctx.flightCapable) return { ok: false, reason: 'not-flight-capable' };
   if (ctx.routeRunning === true) return { ok: false, reason: 'route-running' };
   if (ctx.currentStatus !== 'docked') return { ok: false, reason: 'not-docked' };
-  // 🪨 The Silent Ring is no station, but a ship can go there.
-  if (!isKnownStation(ctx.destinationId) && !isRing(ctx.destinationId)) return { ok: false, reason: 'unknown-destination' };
+  // ⛏️ Where there is ore to dig is no station, but a ship can go there.
+  if (!isKnownStation(ctx.destinationId) && !digSite(ctx.destinationId)) return { ok: false, reason: 'unknown-destination' };
   const dest = findStation(ctx.destinationId);
   if (ctx.locationId !== undefined) {
     if (ctx.locationId === dest.id) return { ok: false, reason: 'already-here' };

@@ -4,7 +4,7 @@
 // the flight then (followsFlightRecord), so the room's own station would
 // name where the flight left or is bound. 🪨 And where the rocks of the
 // Silent Ring have the ship (shipFlightHere) once it docks by hand, and the
-// robots that dig there (ringStayHere).
+// robots that dig there (digStayHere).
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -16,16 +16,16 @@ import type { FurnitureItem } from './furniture';
 import { keepRestPlace, shipPlaceId } from './shipArrival';
 import { bindShipDoc, readFlightRecord, writeFlightRecord } from './shipDoc';
 import { flightCapable, followsFlightRecord, setStationDirectory, setStationRoomCheck } from './stationDirectory';
-import { DEFAULT_PLANET_ID, dockedStationFor, registerStation, ringAt, setRoomStationResolver, setStationRoomSource } from './stations';
+import { DEFAULT_PLANET_ID, dockedStationFor, registerStation, setRoomStationResolver, setStationRoomSource, siteAt } from './stations';
 
 // devices.ts hangs debug handles on window as it loads.
 vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
 let holotableStation: typeof import('./devices').holotableStation;
 let isShipReady: typeof import('./devices').isShipReady;
-let ringStayHere: typeof import('./devices').ringStayHere;
+let digStayHere: typeof import('./devices').digStayHere;
 let shipFlightHere: typeof import('./devices').shipFlightHere;
 beforeAll(async () => {
-  ({ holotableStation, isShipReady, ringStayHere, shipFlightHere } = await import('./devices'));
+  ({ holotableStation, isShipReady, digStayHere, shipFlightHere } = await import('./devices'));
 });
 
 let store = new Map<string, string>();
@@ -101,8 +101,8 @@ describe('the holotable\'s "you are here" for a ship', () => {
   });
 });
 
-describe('a ship among the rocks of the Silent Ring', () => {
-  const RING = ringAt(DEFAULT_PLANET_ID);
+describe('a ship among the rocks', () => {
+  const [RING, MOON] = (['ring', 'moon'] as const).map((site) => siteAt(site, DEFAULT_PLANET_ID));
   const BETA_ROOM = 'ssf://room#room=room-beta';
   const docked = () => dockedStationFor('room-ship', readPhysicalDoors().values());
   beforeEach(() => {
@@ -132,21 +132,21 @@ describe('a ship among the rocks of the Silent Ring', () => {
   });
 
   it('is there for its robots as far as this game can tell', () => {
-    expect(ringStayHere()).toBeNull();
+    expect(digStayHere()).toBeNull();
     const out = { status: 'in-flight' as const, locationId: 'beta', destinationId: RING, departedAt: T0, etaAt: T0 + 90_000 };
     expect(writeFlightRecord(out)).toBe(true);
-    expect(ringStayHere()).toEqual({ from: T0 + 90_000 });
+    expect(digStayHere()).toEqual({ site: 'ring', from: T0 + 90_000 });
     expect(writeFlightRecord({ ...out, status: 'redocking', locationId: RING })).toBe(true);
     expect(writeFlightRecord({ status: 'docked', locationId: RING })).toBe(true);
-    expect(ringStayHere()).toEqual({});
+    expect(digStayHere()).toEqual({ site: 'ring' });
     // Docked by hand at a station that only the other players' games list.
     const ELSEWHERE = 'ssf://room#room=room-gamma';
     writeDoorPairing('north', ELSEWHERE, buildDoorPairing(ELSEWHERE, { segments: dockChain(), transient: true, dockedAt: T0 }));
-    expect(ringStayHere()).toBeUndefined();
+    expect(digStayHere()).toEqual({ site: 'ring', unsure: true });
     writeDoorTombstone('north', ELSEWHERE, { undockedAt: T0 + 1000 });
-    expect(ringStayHere()).toEqual({});
+    expect(digStayHere()).toEqual({ site: 'ring' });
     writeDoorPairing('north', BETA_ROOM, buildDoorPairing(BETA_ROOM, { segments: dockChain(), transient: true, dockedAt: T0 + 2000 }));
-    expect(ringStayHere()).toBeNull();
+    expect(digStayHere()).toBeNull();
   });
 
   it('is on its way there and back as its flight says', () => {
@@ -155,5 +155,17 @@ describe('a ship among the rocks of the Silent Ring', () => {
     expect(shipFlightHere()).toMatchObject(out);
     expect(writeFlightRecord({ ...out, status: 'redocking', locationId: RING })).toBe(true);
     expect(shipFlightHere()).toMatchObject({ status: 'redocking', locationId: RING });
+  });
+
+  it.each([['the Silent Ring', RING, 'ring'], ['the moon', MOON, 'moon']])('is there for its robots from when it lands to when it leaves: %s', (_, there, site) => {
+    const times = { departedAt: T0, etaAt: T0 + 60_000 };
+    expect(writeFlightRecord({ status: 'in-flight', locationId: 'beta', destinationId: there, ...times })).toBe(true);
+    expect(digStayHere()).toEqual({ site, from: T0 + 60_000 });
+    expect(writeFlightRecord({ status: 'redocking', locationId: there, ...times })).toBe(true);
+    expect(digStayHere()).toEqual({ site, from: T0 + 60_000 });
+    expect(writeFlightRecord({ status: 'docked', locationId: there })).toBe(true);
+    expect(digStayHere()).toEqual({ site });
+    expect(writeFlightRecord({ status: 'in-flight', locationId: there, destinationId: 'beta', ...times })).toBe(true);
+    expect(digStayHere()).toEqual({ site, until: T0 });
   });
 });

@@ -6802,7 +6802,7 @@ export class World {
       bot.setMining(digger?.doing === "digging", digger?.ore ?? noOre());
       const was = this.minersSaid.get(key);
       if (!digger || digger.doing === was) continue;
-      const line = minerLine(was, digger.doing);
+      const line = minerLine(was, digger.doing, digger.robot.ore, digger.site);
       if (line && line !== told) {
         const p = bot.getPosition();
         if (told || !this.robotSay(`robotsay:${key}`, line, p.x, p.z)) continue; // the next time round
@@ -7961,7 +7961,7 @@ export class World {
     }
 
     if (device.kind === "oreCutter") {
-      // 🔦 At the Silent Ring the picture becomes its drone's.
+      // 🔦 Among rocks with ore the picture becomes its drone's.
       deviceFocus.beginFocus(this.player, device, createOreCutterUI({
         itemId: deviceId,
         screen: machineScreenOf(this.furnitureGroups.get(deviceId)),
