@@ -1,0 +1,62 @@
+/** 🚪 The rooms the player has just asked for: waited for for half an hour, and no others. */
+import { describe, expect, it } from 'vitest';
+import { RoomAsks, WAITED_FOR_MS, playerAskedFor, playerWaitsFor } from './roomAsked';
+
+describe('the rooms the player has just asked for', () => {
+  it('are waited for for half an hour from the ask, each by its own', () => {
+    let now = 1_000_000;
+    const asks = new RoomAsks(() => now);
+    expect(asks.waitsFor('far-room')).toBe(false); // never asked for
+    asks.ask('far-room');
+    expect(asks.waitsFor('far-room')).toBe(true);
+    expect(asks.waitsFor('other-room')).toBe(false);
+    now += 10 * 60_000;
+    asks.ask('other-room');
+    now += WAITED_FOR_MS - 10 * 60_000 - 1;
+    expect([asks.waitsFor('far-room'), asks.waitsFor('other-room')]).toEqual([true, true]);
+    now += 1; // half an hour after the first ask, to the millisecond
+    expect([asks.waitsFor('far-room'), asks.waitsFor('other-room')]).toEqual([false, true]);
+    now += 10 * 60_000;
+    expect(asks.waitsFor('other-room')).toBe(false);
+    // A later ask for a third room brings neither of them back.
+    asks.ask('third-room');
+    expect([asks.waitsFor('far-room'), asks.waitsFor('other-room'), asks.waitsFor('third-room')]).toEqual([false, false, true]);
+  });
+
+  it('count from the later ask when a room is asked for again', () => {
+    let now = 0;
+    const asks = new RoomAsks(() => now);
+    asks.ask('far-room');
+    now = WAITED_FOR_MS - 1;
+    asks.ask('far-room'); // the pass pasted again
+    now = WAITED_FOR_MS + 60_000;
+    expect(asks.waitsFor('far-room')).toBe(true);
+    now = 2 * WAITED_FOR_MS - 1;
+    expect(asks.waitsFor('far-room')).toBe(false);
+  });
+
+  it('are not waited for on a clock that was set back since the ask', () => {
+    let now = 5_000_000;
+    const asks = new RoomAsks(() => now);
+    asks.ask('far-room');
+    now = 4_000_000;
+    expect(asks.waitsFor('far-room')).toBe(false);
+    // And it is forgotten: the clock coming back does not bring the ask back.
+    now = 5_000_001;
+    expect(asks.waitsFor('far-room')).toBe(false);
+    // Forgotten too by an ask for another room while the clock stood back;
+    // that one counts from the clock it was asked on.
+    asks.ask('far-room');
+    now = 4_000_000;
+    asks.ask('other-room');
+    now = 5_000_002;
+    expect([asks.waitsFor('far-room'), asks.waitsFor('other-room')]).toEqual([false, true]);
+  });
+
+  it("are kept for the page by one list, which a room the game warms by itself is not on", () => {
+    expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+    playerAskedFor('pasted-by-the-player');
+    expect(playerWaitsFor('pasted-by-the-player')).toBe(true);
+    expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+  });
+});

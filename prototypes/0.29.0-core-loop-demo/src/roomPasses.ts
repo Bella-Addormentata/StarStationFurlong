@@ -39,6 +39,7 @@ import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
 import { storageOf } from './playersHere';
+import { playerWaitsFor } from './roomAsked';
 import { plainRoomName } from './roomDeed';
 import { deedOwnerIn, ownerKeyIn } from './roomDeedDoc';
 
@@ -296,6 +297,11 @@ function startPrefetch(pass: RoomPass): void {
   // only once the room is READY, and with every live route to the host
   // failing that takes the knock the cards allow. No posture, nothing armed.
   provider.markPassPrefetch();
+  // 🚪 And whether the player waits for this room: a pass they have just
+  // pasted is warmed here, and its cap tells the node so (roomAsked.ts). A
+  // pass the game warms by itself, at start or after a room change, says
+  // nothing, unless the player asked for that room in the last half hour.
+  provider.setAwaitedProbe(playerWaitsFor);
   const pf: Prefetch = { provider, sync: null, state: 'connecting', epoch };
   prefetches.set(pass.roomId, pf);
   notify();

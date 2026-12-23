@@ -571,6 +571,7 @@ import {
   writeDhtNote,
 } from "./lastRoomKeeper";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
+import { playerAskedFor, playerWaitsFor } from "./roomAsked";
 import { RoomWait } from "./roomWait";
 import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
@@ -909,6 +910,9 @@ function roomIsPublicSpaceNow(roomId: string): boolean {
 const roomPostureNow = roomPostureProbe(postureSources);
 networkProvider.setPublicRoomProbe(roomPostureNow);
 networkProvider.setListedProbe(() => listsMyComputer());
+// 🚪 A room the player has just asked for: its cap tells the node that they
+// wait, so a knock for it is not held behind the node's other Chia writes.
+networkProvider.setAwaitedProbe(playerWaitsFor);
 subscribeDoorPolicy(() => {
   void networkProvider.refreshRoomCap();
   refreshWarmNeighbours(); // 🚪🔥 a door made public or private
@@ -12736,6 +12740,9 @@ function setupNetworkDetailsPanel() {
       // bootstrapNetworking awaits `urlSeedImport` to dial the bridged form.
       pendingBootstrapOverride = imported;
       suppliedUrlPass = { roomId: imported.roomId, seed: urlSeed };
+      // 🚪 An invite link is an ask for its room: the player is taken
+      // straight in, and waits there for whoever answers.
+      playerAskedFor(imported.roomId);
       urlSeedImport = resolveBridgeBootstrap(imported)
         .then((resolved) => {
           // Another room was chosen while this one was looked up.
@@ -13589,7 +13596,7 @@ function gossipIntroductions(session: DmSession): void {
  *  streamlined "join now" flow), or the home the phone looks for (🧬
  *  backToMyVat). Cleared on enter, on OFFLINE timeout, or when the user makes
  *  a manual choice (ENTER/JUMP another room). */
-const roomWait = new RoomWait();
+const roomWait = new RoomWait(playerAskedFor);
 
 /** Enter a room from its pass — the ACCESS beam, now fast because a READY
  *  room is already warm on the node (no minutes-long re-dial). Also the DEV
@@ -13894,6 +13901,9 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
     jump.setAttribute("aria-label", `DEV jump to ${e.name} now`);
     jump.addEventListener("click", () => {
       roomWait.clear();
+      // 🚪 A jump into a room that has not answered is an ask for it, like
+      // the paste that put it on this list.
+      playerAskedFor(e.roomId);
       void enterRoomFromPass(e.seed);
     });
     actions.append(jump);

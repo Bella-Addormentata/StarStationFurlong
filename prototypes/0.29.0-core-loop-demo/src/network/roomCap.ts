@@ -64,6 +64,17 @@ export interface RoomCapPayload {
    *  (`room_list.rs`). It is about the computer, not this room. Left out by a
    *  session that cannot say; the node lists nothing until a page has said on. */
   listed?: boolean;
+  /** 🚪 The player waits for this room: they have just pasted its pass, jumped
+   *  into it, opened its link or sent the SpacePhone looking for it
+   *  (roomAsked.ts). It is a
+   *  word about the moment, not about the room, so the node keeps it beside
+   *  the cap and not in it. For half an hour from the cap that says it, and
+   *  while the node is linked to nobody in the room, a knock through Chia for
+   *  this room is written ahead of the node's other Chia writes (`chia_knock.rs`
+   *  KnockAsks). A pass prefetch says it too: that is the session such a
+   *  player waits on. Left out where nobody waits, as in every cap of a room
+   *  the game keeps warm by itself. */
+  awaited?: boolean;
 }
 
 /** Cards one cap carries at most (a room's roster, not an address book). */

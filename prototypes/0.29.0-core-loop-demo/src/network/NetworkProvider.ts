@@ -84,6 +84,9 @@ export class NetworkProvider implements NetworkProviderPort {
   /** 📋 Whether the player lists this computer in the rooms it holds; every cap
    *  carries it to the node. Installed by main.ts. */
   #listedProbe: (() => boolean) | null = null;
+  /** 🚪 Whether the player waits for a room (roomAsked.ts); a cap for that
+   *  room says so to the node. Installed by main.ts and by a pass prefetch. */
+  #awaitedProbe: ((roomId: string) => boolean) | null = null;
   /** #272 review round 9: this provider warms a room the player holds a pass
    *  to (roomPasses.ts), with no posture probe: its cap says so, carries the
    *  pass's cards and arms nothing. */
@@ -319,6 +322,9 @@ export class NetworkProvider implements NetworkProviderPort {
       const memberCards = boot?.roomId === roomId ? memberCardsOf(boot.memberHints) : [];
       const payload = buildRoomCapPayload(roomKeyB64, publicRoom, this.#capSeq, readShareCard(roomId), memberCards, prefetch);
       if (this.#listedProbe && !prefetch) payload.listed = this.#listedProbe();
+      // 🚪 The player waits for this room: said at each send while they do,
+      // by a pass prefetch too, and left out otherwise.
+      if (this.#awaitedProbe?.(roomId)) payload.awaited = true;
       const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
       // A few KB at most (member cards); chunked so the spread never trips an
       // argument limit. Node decodes with BASE64_STANDARD, which btoa produces.
@@ -356,6 +362,13 @@ export class NetworkProvider implements NetworkProviderPort {
    *  node at once. */
   setListedProbe(probe: () => boolean): void {
     this.#listedProbe = probe;
+  }
+
+  /** 🚪 Who says whether the player waits for a room: they have just asked
+   *  for it (roomAsked.ts). Asked at each cap, so a cap sent again once the
+   *  half hour is over no longer says it. */
+  setAwaitedProbe(probe: (roomId: string) => boolean): void {
+    this.#awaitedProbe = probe;
   }
 
   /** #272 review round 9: this provider is a pass prefetch's (roomPasses.ts).
