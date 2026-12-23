@@ -548,7 +548,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       e.act.hidden = what === null;
       if (what) {
         e.act.dataset.act = what;
-        setText(e.act, `▸ ${what === 'ask' && ownsRoomIn(docOf(g.roomId)) ? 'CLEAR THIS SHIP' : ACT_WORDS[what]}`);
+        setText(e.act, `▸ ${what === 'ask' && ownsRoomIn(docOf(g.roomId), g.roomId) ? 'CLEAR THIS SHIP' : ACT_WORDS[what]}`);
         e.act.disabled = what === 'dock' && !r.ports.some((p) => p.canOperate && !p.busy && p.state.kind !== 'docked');
       }
     });

@@ -15,7 +15,7 @@ const ME = 'player-me';
 const THEM = 'player-them';
 
 /** The ordinary case: a real player, holding no shares anywhere. */
-const plain = { playerId: ME, isVentureShareholder: false, ownerHasMyKey: () => false };
+const plain = { playerId: ME, identityPub: 'key-me', isVentureShareholder: false, ownerHasMyKey: () => false };
 /** Same player, holding shares in the venture registered in THIS room. */
 const shareholder = { ...plain, isVentureShareholder: true };
 
@@ -96,6 +96,37 @@ describe('isRoomOwner: the same player on another computer (#79)', () => {
   it('is asked by the game with the key this room knows the owner by', () => {
     const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'main.ts'), 'utf8');
     expect(main).toContain('ownerHasMyKey: (id) => playerKey(id) === getIdentityPub(),');
+  });
+});
+
+describe('🔏 a room with a signed deed', () => {
+  const owners = [ME, THEM, 'Local-Clone', ''];
+
+  it('is whose key the deed names, whatever somebody wrote over its owner', () => {
+    for (const owner of owners) {
+      expect(isRoomOwner(owner, { ...plain, deedOwner: 'key-me' })).toBe(true);
+      expect(isRoomOwner(owner, { ...plain, deedOwner: 'key-them', ownerHasMyKey: () => true })).toBe(false);
+      expect(isDeedHolder(owner, { ...plain, deedOwner: 'key-me', ownerKeyB64: () => 'key-them' })).toBe(true);
+      expect(isDeedHolder(owner, { ...plain, deedOwner: 'key-them', ownerKeyB64: () => 'key-me' })).toBe(false);
+    }
+  });
+
+  it("is still open to its venture's shareholders, but for what the deed alone allows", () => {
+    expect(isRoomOwner(THEM, { ...shareholder, deedOwner: 'key-them' })).toBe(true);
+    expect(isDeedHolder(THEM, { ...shareholder, deedOwner: 'key-them', ownerKeyB64: () => undefined })).toBe(false);
+  });
+
+  it("is nobody's where this game can't tell whose it is", () => {
+    for (const owner of owners) {
+      expect(isRoomOwner(owner, { ...shareholder, deedOwner: null, ownerHasMyKey: () => true })).toBe(false);
+      expect(isDeedHolder(owner, { ...plain, deedOwner: null, ownerKeyB64: () => 'key-me' })).toBe(false);
+    }
+  });
+
+  it('says why nobody can change it, then', () => {
+    const say = (unread: 'newer' | 'missing') => ownerGateRefusal(ME, 'edit', (o) => o, unread);
+    expect(say('newer')).toMatch(/Update yours to edit it/);
+    expect(say('missing')).toMatch(/has not come in yet, so no one can edit it/);
   });
 });
 
@@ -210,6 +241,35 @@ describe('#142 — destructive surfaces gate on the deed (source scan)', () => {
     // selector straight back to shareholders.
     expect(body).not.toContain('isLocalPlayerRoomOwner');
     expect(body).not.toContain('isLocalOwnerOfCurrentRoom');
+  });
+
+  it('a deed is handed to the key that CONFIRM showed, or to nobody', () => {
+    // The key comes from the peer-written `players` map, where somebody can put
+    // another one between the two clicks. A signed hand-over can't be undone.
+    const body = bodyOf('executeDeedHandover');
+    expect(body).toContain('if (deedRecipientKey(toPlayerId) !== to) return false;');
+    expect(body).toContain('giveDeed(doc, roomId, to, ');
+    expect(main).toContain('executeDeedHandover(to, shown)');
+    expect(main).toMatch(/if \(id === to && key === shown\)\s+armed = `Hand this module to \$\{nm\} \(key \$\{contactFingerprint\(key\)\}\)\?/);
+    // Nobody is on the list whose key no deed could be given to.
+    expect(bodyOf('deedRecipientKey')).toContain('isDeedKey(key) ? key : undefined');
+    expect(bodyOf('renderVenturesApp')).toContain('if (id === getPlayerId() || !key || key === myPub) return;');
+  });
+
+  it('a deed that can\'t be read is not called one that is still to be signed, nor the module the player\'s alone', () => {
+    expect(bodyOf('renderVenturesApp')).toMatch(/: signedBy === null\s+\? ownerGateRefusal\("", "change"\)\s+: "The deed in this module is not signed yet\./);
+    expect(bodyOf('renderVenturesApp')).toContain(': here && signedBy === null ? "" : "Held outright — sole personal owner."');
+    for (const unread of ['newer', 'missing'] as const) expect(ownerGateRefusal('', 'change', () => 'nobody', unread)).toMatch(/change it/);
+  });
+
+  it('…and to the player who was picked: the list picks nobody by itself, and a repaint keeps the pick', () => {
+    // A room's changes repaint the page, also between the pick and the click.
+    const body = bodyOf('renderVenturesApp');
+    expect(body).toContain('<option value="">Choose who gets it</option>${options.join("")}</select>');
+    expect(body).toContain('<option value="${esc(id)}"${id === to ? " selected" : ""}>');
+    expect(body).toContain('const { to, key: shown } = deedHandover;');
+    // Another pick is not what CONFIRM asked about.
+    expect(body).toMatch(/if \(sel\?\.id === "deed-transfer-to"\) \{\s+const \{ key, note \} = deedHandover;\s+deedHandover = \{ to: sel\.value \};/);
   });
 
   it('the TV has no spare remote to register: any SpacePhone\'s press controls the set (#258)', () => {

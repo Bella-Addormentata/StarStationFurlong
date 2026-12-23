@@ -12,6 +12,7 @@
  * another player does not send them to this one's home.
  */
 import type { DeedEntry } from './deeds';
+import { plainRoomName } from './roomDeed';
 import { preferredSpawnVat } from './spawnPoint';
 
 const KEY = 'ssf-home';
@@ -63,9 +64,9 @@ function write(saved: SavedHome): void {
 }
 
 /** A room's name, or '' where it is only the room's id (a room is born with
- *  its id for a name). */
+ *  its id for a name, or the beginning of it). */
 export function givenName(roomId: string, name: string | null | undefined): string {
-  return name && name !== roomId ? name : '';
+  return name && name !== roomId && name !== plainRoomName(roomId) ? name : '';
 }
 
 /** The home this player chose, by a tank or with a backup. */

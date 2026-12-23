@@ -273,9 +273,8 @@ export function createModuleExchange(deps: ExchangeDeps): ModuleExchange {
    *  player is on this computer. */
   const takeIn = (pub: string, modules: readonly MyModule[]): MyModule[] | null => {
     if (deps.pub() !== pub) return null;
-    const news = hearOfModules(pub, modules, deps.now());
+    const news = sayWaysAgain(pub, hearOfModules(pub, modules, deps.now()), deps.now());
     if (news.length > 0) {
-      sayWaysAgain(pub, news, deps.now());
       deps.learned(news);
       again = true; // the other way may have had its turn by now
     }

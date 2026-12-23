@@ -24,6 +24,8 @@ import { bindModuleBuildDoc, builtModules, readRoomBuilds } from './moduleBuildD
 import { newsOf, type BuildNews } from './moduleBuildNews';
 import { apartBill, apartSteps, moduleBill } from './moduleSize';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
+import { madeRoomId } from './roomDeed';
+import { beginDeed, giveDeed } from './roomDeedDoc';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -166,6 +168,28 @@ describe('what a room can take apart', () => {
     expect(ownerIsMe({ id: 'p-me' }, { playerId: 'p-me' })).toBe(true);
     expect(ownerIsMe({ id: 'p-old' }, { playerId: 'p-me', identityPub: '' })).toBe(false);
     expect(ownerIsMe({ id: 'Local-Clone', key: KEY }, { playerId: 'p-me', identityPub: KEY })).toBe(false);
+  });
+
+  it('takes apart no module whose signed deed says that it is another’s, or can’t be read', () => {
+    const doors = hub();
+    const blocked = (owner: string | null | undefined, roomId = 'room-b') => removalBlocker(input(doors, {
+      identityPub: 'my-key',
+      deedOf: (id) => (id !== roomId || owner === undefined ? null : { owner, lines: [], head: '', since: 0, ended: new Set() }),
+    }), roomId);
+    expect(blocked(undefined)).toBeNull(); // from before deeds
+    expect(blocked('my-key')).toBeNull();
+    expect(blocked('their-key')).toBe('it belongs to someone else');
+    expect(blocked(null)).toBe('a newer version of the game wrote in its deed whose it is');
+    // Whoever the station says it is.
+    expect(blocked('my-key', 'room-c')).toBe('it belongs to Sam');
+    // One that was made with a deed, as long as nobody here has seen that.
+    const made = madeRoomId('my-key', 'salt');
+    for (const owner of [{ id: 'p-me' }, null]) {
+      harvestIntoAtlas({ roomId: made, name: 'ATTIC', doors: [{ doorId: 'east', targetSeed: seed('room-a'), transient: false }], owner });
+      expect(blocked(undefined, made)).toBe("its deed isn't known here yet; step inside it once");
+      expect(blocked('my-key', made)).toBeNull();
+      expect(blocked('their-key', made)).toBe('it belongs to someone else');
+    }
   });
 
   it('reads a neighbour named like an Object property as a module it knows nothing of', () => {
@@ -378,6 +402,18 @@ describe('taking a module apart', () => {
     writeDoorPairing('d:2', seed('room-b'));
     expect(startTakingApart('room-a', 'room-b', 'east')).toBeNull();
     expect(job()?.doorId).toBe('east');
+  });
+
+  it('starts on none that this player gave away, though the station has not heard of it', () => {
+    const garden = new Y.Doc();
+    garden.getMap('players').set(getPlayerId(), { keyB64: getIdentityPub() });
+    garden.getMap('roomInfo').set('owner', getPlayerId());
+    beginDeed(garden, 'room-b');
+    expect(modulesToTakeApart('room-a')[0].blocked).toBeNull();
+    giveDeed(garden, 'room-b', 'k'.repeat(43));
+    expect(modulesToTakeApart('room-a')[0].blocked).toBe('it belongs to someone else');
+    expect(startTakingApart('room-a', 'room-b')).toBe('it belongs to someone else');
+    expect(readRoomBuilds().builds).toEqual([]);
   });
 
   it('starts on none that can not come off, or is not there', () => {
@@ -1159,15 +1195,18 @@ const between = (text: string, from: string, to: string): string => {
 describe('whose a module is (source scan)', () => {
   it("reads an owner id the atlas can't carry as no owner, never keeping a former one", () => {
     const harvest = between(source('main.ts'), 'const ownerValue: unknown = sync.doc.getMap("roomInfo").get("owner");', 'pushAtlasToDoc();');
-    expect(harvest).toContain('owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null,');
+    expect(harvest).toContain('...(overwritten ? {} : { owner: ownerId ? cleanAtlasOwner({ id: ownerId, name: ownerName, key: ownerKey }) ?? null : null }),');
+    // Left as it was only while the line that names the owner is not what the
+    // room's signed deed says.
+    expect(harvest).toContain('const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;');
   });
 
   it('knows your modules by your identity key, as the deed check does', () => {
     // Harvested with the owner's key from the players map, never the legacy
-    // marker's (ownerId is empty for it, so nothing is looked up).
+    // marker's (plainOwnerKey looks nothing up for it; roomDeedDoc.test.ts).
     const harvest = between(source('main.ts'), 'const ownerValue: unknown = sync.doc.getMap("roomInfo").get("owner");', 'pushAtlasToDoc();');
     expect(harvest).toContain('const ownerId = legacyOwnerMarker(rawOwner) ? "" : rawOwner;');
-    expect(harvest).toContain('const ownerKey = typeof ownerEntry?.keyB64 === "string" && ownerEntry.keyB64 ? ownerEntry.keyB64 : undefined;');
+    expect(harvest).toContain('const ownerKey = plainOwnerKey(sync.doc);');
     // Matched on the plan card too.
     expect(source('world.ts')).toContain('identityPub: () => getIdentityPub(),');
     expect(source('devices.ts')).toContain("identityPub: () => stationPlanDeps.identityPub?.() ?? '',");

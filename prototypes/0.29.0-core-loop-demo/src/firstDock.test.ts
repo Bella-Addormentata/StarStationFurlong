@@ -122,7 +122,7 @@ beforeEach(() => {
     meanwhile(req);
     return answer;
   });
-  docking.onGateAsk(async ({ roomId, doorId, ship }) => (roomId === STATION ? leaveAsk(station, doorId, ship) : 'unheard'));
+  docking.onGateAsk(async ({ roomId, doorId, ship }) => (roomId === STATION ? leaveAsk(station, STATION, doorId, ship) : 'unheard'));
 });
 
 describe('with no door named, the station names the gate', () => {

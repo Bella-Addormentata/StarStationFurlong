@@ -12,6 +12,8 @@
 | 4 | Swap it in without changing gameplay? | **Yes, additively.** The four-phase path (§5 of the architecture doc) keeps unanchored rooms behaving exactly as today and needs no grant-schema change. Conditions in §4 below. | Sequenced by ROADMAP.md:162 after the core economy; TODO.md:62 already carries the custody item. |
 | 5 | Ownership of items *within* the room? | **Not designed anywhere yet.** §5 proposes: furniture is an appurtenance of the deed (no per-item chain object); portable, fungible and rare items each sit at a different tier. | Fixtures and chips are room-doc records with no owner field; trunk contents and removed furniture are per-install local storage. No record anywhere carries a per-item owner. |
 
+> **2026-12-22, [#513](https://github.com/Bella-Addormentata/StarStationFurlong/pull/513):** a room now has a deed signed by its owners' keys (`roomDeed.ts`), and the id of a new room is worked out from its maker's key. That is where an NFT comes in: the owner signs a line of a new kind that names the launcher id, so nobody can put an NFT of their own in its place. §1 below is the game from before that.
+
 ## 1. What ships today (code truth, main @ dc46460)
 
 **Module ownership is one Yjs string.**

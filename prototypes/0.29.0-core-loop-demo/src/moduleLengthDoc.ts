@@ -19,6 +19,7 @@ import { jobIdOf, type LengthBuild } from './moduleBuild';
 import { doorsHeld, finishModuleBuild, startModuleBuild } from './moduleBuildDoc';
 import { inTheWay, itemOf, newMiddle, withLength, type RoomLayout } from './moduleLength';
 import { acrossOf, endWallsOf, lengthOf, lengthSteps, metresLonger, ringsBill } from './moduleSize';
+import { givenName } from './playerHome';
 import { readRobotConfig, writeRobotConfig, type RobotConfig } from './robotDoc';
 import { boxesOverlap } from './roomFit';
 import { atlasLayout, moduleOnDoor, modulesOverlap, ownValue, readAtlas, type PlacedModule } from './stationAtlas';
@@ -122,12 +123,11 @@ export function startLengthJob(roomId: string, end: DoorWall, to: RoomDims): str
   if (refusal) return refusal;
   const dims = readRoomDims();
   const kind = lengthOf(to) > lengthOf(dims) ? 'longer' : 'shorter';
-  // A module nobody has named goes by its id.
-  const name = ownValue(readAtlas(), roomId)?.name;
+  const name = givenName(roomId, ownValue(readAtlas(), roomId)?.name);
   let started: string | null = null;
   transactDoorWrites(() => {
     started = startModuleBuild({
-      kind, roomId, name: name && name !== roomId ? name : 'This module', dims, end, to,
+      kind, roomId, name: name || 'This module', dims, end, to,
       steps: lengthSteps(dims, to), ...(kind === 'shorter' && { back: ringsBill(dims, to) }),
     });
     // Every door says itself which wall it is on: the ones at that end are
