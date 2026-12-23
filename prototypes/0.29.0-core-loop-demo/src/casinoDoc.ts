@@ -1527,7 +1527,8 @@ export const HOUSE_ONLY_MIN_BUILD = 4;
 export interface TableOperatorLease {
   /** the driving page (croupier.ts ROULETTE_PAGE_ID) */
   page: string;
-  /** its player, the deed holder when it claimed */
+  /** its player, the deed holder when it claimed (this build goes by the page
+   *  alone, but an earlier one reads a lease without a player as none) */
   player: string;
   /** bumped on each renewal, so other pages see it is alive */
   beat: number;
