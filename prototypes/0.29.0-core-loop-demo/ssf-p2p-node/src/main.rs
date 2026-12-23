@@ -648,13 +648,18 @@ pub enum ChiaPresenceState {
 /// Graft (dial more of the computers it knows) when the live neighbor set
 /// drops below this.
 pub const D_LOW: usize = 4;
-/// A room's neighbors at most, the ones that what this computer hears is
-/// handed on to ([`choose_neighbors`]). In a room of up to nine computers
-/// that is everybody.
+/// A room's neighbors, the ones that what this computer hears is handed on to
+/// ([`choose_neighbors`]): so many, and more only where others have no better
+/// way to hear it. In a room of up to nine computers that is everybody.
 pub const D_HIGH: usize = 8;
 /// So many of them are chosen by where their node ids stand on a circle, the
 /// others by trust.
 pub const D_CIRCLE: usize = 4;
+/// A new link is a neighbor until the computer at its other end has said whom
+/// it is linked with, for so long at most: versions before v0.59.0 never do.
+const SAYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+/// So many links of another computer are kept in mind.
+const LINKS_HEARD: usize = 1_024;
 /// M5.2: initial TTL of a tick and of a call's sound frame (down-counted per
 /// hop). Each node hands a frame on once, by its dedup cache ([`TICKS_SEEN`]),
 /// so the TTL ends no flood as long as that cache does its work: it only has to
@@ -707,6 +712,11 @@ pub struct MemberEntry {
     /// the next such question goes to it, whether it has a place in the
     /// neighbor set or not. It may have what the neighbors lack.
     pub to_ask: bool,
+    /// 🤝 Whom the peer is linked with in the room, as it last said
+    /// ([`Links`]), and whom this computer last told it that it is itself.
+    says: Option<Links>,
+    told: Option<Vec<u64>>,
+    since: std::time::Instant,
     pub hints: PeerHints,
     /// #231 P6a: our contact card went out on this connection (once per
     /// connection and room; the maintenance loop sends it in private rooms).
@@ -722,10 +732,22 @@ impl MemberEntry {
             tier,
             in_mesh: false,
             to_ask: true,
+            says: None,
+            told: None,
+            since: std::time::Instant::now(),
             hints,
             #[cfg(feature = "chia-read")]
             card_sent: false,
         }
+    }
+}
+
+impl MemberEntry {
+    /// What to tell the peer: this computer is linked `with` these.
+    fn tell(&mut self, with: Vec<u64>) -> Links {
+        static TOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.told = Some(with.clone());
+        Links { n: TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed), with, heard: self.says.is_some() }
     }
 }
 
@@ -3058,6 +3080,7 @@ async fn node_main() -> Result<()> {
     tokio::spawn(async move {
         mesh_maintenance_loop(hub_heartbeat, iroh_heartbeat).await;
     });
+    tokio::spawn(tell_links_loop(hub.clone()));
 
     // 🏠 The house's loop (house.rs), and its step-down on a stop signal
     // (house_stop_on_signal): the tables it runs go on Friendly with no void.
@@ -3365,15 +3388,18 @@ async fn handle_wt_connection_inner(
                                         &envelope.payload,
                                         chia_rooms::persist_room_cap,
                                     );
+                                    // 🤝 The switch for the rooms' lists is about this
+                                    // computer: it is heard also where the room keeps
+                                    // the cap it has.
+                                    if let Some((on, seq)) = chia_rooms::cap_lists_computer(&envelope.payload) {
+                                        hub_clone.room_list.heard(on, seq);
+                                        room_list::nudge();
+                                    }
                                     // 📌 A room key arrived: its board can be sealed and
-                                    // its tabs handed what others sealed, now.
+                                    // its tabs handed what others sealed, now. 🤝 And the
+                                    // room's list can be read.
                                     if accepted.is_some() {
                                         board_bundles::nudge();
-                                        // 🤝 And the room's list can be read, and
-                                        // the switch for it heard.
-                                        if let Some((on, seq)) = chia_rooms::cap_lists_computer(&envelope.payload) {
-                                            hub_clone.room_list.heard(on, seq);
-                                        }
                                         room_list::nudge();
                                     }
                                     // #231 P6b: the cards the room's pass carries for its
@@ -4008,16 +4034,16 @@ async fn report_dial_status(
     }
 }
 
-/// 🤝 The computers `listed` are on the room's list and hold it. Where one of
-/// them is linked and no page has asked it yet, as where it dialed this
+/// 🤝 The computers `holders` may have the room that a page waits for. Where
+/// one of them is linked and no page has asked it yet, as where it dialed this
 /// computer first, the pages are told as after a dial that landed: they ask
 /// for the room then, and the question goes to every one that is owed it
 /// ([`page_frame_targets`]).
-async fn report_unasked(hub: &SharedHub, room_id: &str, listed: &[PublicKey]) {
+async fn report_unasked(hub: &SharedHub, room_id: &str, holders: &[PublicKey]) {
     let unasked = {
         let rooms = hub.rooms.lock().unwrap();
         let owed = |peer: &&PublicKey| rooms.get(room_id).and_then(|room| room.remote_peers.get(*peer)).is_some_and(|member| member.to_ask);
-        listed.iter().find(owed).copied()
+        holders.iter().find(owed).copied()
     };
     if let Some(peer) = unasked {
         report_dial_status(hub, &None, room_id, &peer.to_string(), "connected", Some("already linked")).await;
@@ -5270,8 +5296,7 @@ fn handle_iroh_connection(
                                         // M5.3: eager-forward only to the bounded NEIGHBOR set
                                         // (in_mesh), never the sender or the origin. At N ≤
                                         // D_HIGH every peer is in_mesh (unchanged); above it,
-                                        // only D_HIGH neighbors carry eager copies
-                                        // (`choose_neighbors`).
+                                        // only those of `choose_neighbors` carry eager copies.
                                         .filter(|(peer_id, m)| {
                                             m.in_mesh
                                                 && **peer_id != remote_id
@@ -5662,6 +5687,14 @@ mod page_frame_tests {
         (0..count).map(|n| SecretKey::from_bytes(&[n as u8 + 1; 32]).public()).collect()
     }
 
+    /// A link, trusted by `tier`, to a computer that does not say with whom it
+    /// is linked, as those with an older version do not.
+    fn silent(conn: &iroh::endpoint::Connection, tier: u8) -> MemberEntry {
+        let mut entry = MemberEntry::new(conn.clone(), tier, PeerHints::default());
+        entry.since = entry.since.checked_sub(SAYS_WITHIN).expect("this machine is up for ten seconds");
+        entry
+    }
+
     /// 🤝 Eight computers a pass names have every place among the neighbors,
     /// each with a copy that does not count, and one more has a good one: the
     /// pages' next question reaches it too, whoever of the two dialed.
@@ -5676,9 +5709,7 @@ mod page_frame_tests {
         peers.sort();
         let me = peers.remove(0);
         let late_one = peers.remove(D_HIGH / 2);
-        let link = |room: &mut Room, peer, conn: &iroh::endpoint::Connection, tier| {
-            link_peer(&me, room, peer, MemberEntry::new(conn.clone(), tier, PeerHints::default()));
-        };
+        let link = |room: &mut Room, peer, conn, tier| link_peer(&me, room, peer, silent(conn, tier));
         // To how many of the named ones a page's frame goes, and to how many
         // times the late one.
         let goes_to = |room: &mut Room, question: bool| {
@@ -5707,28 +5738,52 @@ mod page_frame_tests {
         }
     }
 
-    /// A room of `count` computers where each has linked with all that were
-    /// there before it. `trust(a, b)`: how far `a` trusts `b`.
-    fn a_room_of(count: usize, conn: &iroh::endpoint::Connection, trust: impl Fn(usize, usize) -> u8) -> Vec<(PublicKey, Room)> {
+    /// A room of `count` computers where each has linked with those that were
+    /// there before it, as far as `can` says that the later one can with the
+    /// earlier. `trust(a, b)`: how far `a` trusts `b`.
+    fn a_room_of(
+        count: usize,
+        conn: &iroh::endpoint::Connection,
+        can: impl Fn(usize, usize) -> bool,
+        trust: impl Fn(usize, usize) -> u8,
+    ) -> Vec<(PublicKey, Room)> {
         let ids = computers(count);
         let mut rooms: Vec<(PublicKey, Room)> = ids.iter().map(|id| (*id, an_empty_room())).collect();
         for later in 0..count {
-            for earlier in 0..later {
+            for earlier in (0..later).filter(|earlier| can(later, *earlier)) {
                 for (a, b) in [(later, earlier), (earlier, later)] {
-                    let entry = MemberEntry::new(conn.clone(), trust(a, b), PeerHints::default());
-                    link_peer(&ids[a], &mut rooms[a].1, ids[b], entry);
+                    link_peer(&ids[a], &mut rooms[a].1, ids[b], silent(conn, trust(a, b)));
                 }
             }
         }
         rooms
     }
 
+    /// Everybody in `rooms` tells those it is linked with whom it is linked
+    /// with.
+    fn all_say_so(rooms: &mut [(PublicKey, Room)]) {
+        let said: Vec<(PublicKey, PublicKey, Links)> = rooms
+            .iter_mut()
+            .flat_map(|(id, room)| {
+                let (id, with) = (*id, links_of(room));
+                room.remote_peers.iter_mut().map(move |(to, member)| (id, *to, member.tell(with.clone()))).collect::<Vec<_>>()
+            })
+            .collect();
+        for (from, to, links) in said {
+            let (me, room) = rooms.iter_mut().find(|(id, _)| *id == to).expect("a computer of the room");
+            hear_links(me, room, from, links);
+        }
+    }
+
+    fn neighbors(room: &Room) -> std::collections::HashSet<PublicKey> {
+        room.remote_peers.iter().filter(|(_, member)| member.in_mesh).map(|(id, _)| *id).collect()
+    }
+
     /// The computers that do not get what the one that says something first
     /// hands on, each to its neighbors, within as many hops as a movement has.
     fn left_out(rooms: &[(PublicKey, Room)]) -> Vec<(usize, usize)> {
         let at: HashMap<PublicKey, usize> = rooms.iter().enumerate().map(|(n, (id, _))| (*id, n)).collect();
-        let hands_to: Vec<Vec<usize>> =
-            rooms.iter().map(|(_, room)| room.remote_peers.iter().filter(|(_, m)| m.in_mesh).map(|(id, _)| at[id]).collect()).collect();
+        let hands_to: Vec<Vec<usize>> = rooms.iter().map(|(_, room)| neighbors(room).iter().map(|id| at[id]).collect()).collect();
         let mut out = Vec::new();
         for speaker in 0..rooms.len() {
             let mut reached = vec![false; rooms.len()];
@@ -5742,9 +5797,9 @@ mod page_frame_tests {
         out
     }
 
-    /// 🤝 A room has no center that hands everything on, and each computer
-    /// hands on to eight at most: whatever the passes name and whoever knows
-    /// whom, what one says still gets to all.
+    /// 🤝 A room has no center that hands everything on, and where all are
+    /// linked with all each computer hands on to eight at most: whatever the
+    /// passes name and whoever knows whom, what one says still gets to all.
     #[tokio::test]
     async fn what_one_says_gets_to_everybody_in_a_room_of_any_size() {
         let dialer = loopback().await;
@@ -5760,11 +5815,90 @@ mod page_frame_tests {
             // Two groups with passes of their own that found each other
             // through the room's list.
             let two_groups = |a: usize, b: usize| if a % 2 == b % 2 { TIER_ROOM } else { TIER_INTRODUCED };
-            for rooms in [a_room_of(count, &conn, a_pass_to_eight), a_room_of(count, &conn, two_groups), a_room_of(count, &conn, |_, _| TIER_UNVETTED)] {
-                let neighbors = rooms.iter().map(|(_, room)| room.remote_peers.values().filter(|m| m.in_mesh).count());
-                assert!(neighbors.clone().all(|n| n == D_HIGH.min(count - 1)), "{count} computers: {:?}", neighbors.collect::<Vec<_>>());
-                assert_eq!(left_out(&rooms), [], "of {count} computers");
+            for trust in [&a_pass_to_eight as &dyn Fn(usize, usize) -> u8, &two_groups, &|_, _| TIER_UNVETTED] {
+                let mut rooms = a_room_of(count, &conn, |_, _| true, trust);
+                for they_say_so in [false, true] {
+                    if they_say_so {
+                        all_say_so(&mut rooms);
+                    }
+                    let many = rooms.iter().map(|(_, room)| neighbors(room).len());
+                    assert!(many.clone().all(|n| n == D_HIGH.min(count - 1)), "{count} computers: {:?}", many.collect::<Vec<_>>());
+                    assert_eq!(left_out(&rooms), [], "of {count} computers");
+                }
             }
+        }
+    }
+
+    /// 🤝 Many a router lets nobody in, so not everybody can be linked with
+    /// everybody. What one says gets to all that are joined by any links, and
+    /// no more is handed on than that takes.
+    #[tokio::test]
+    async fn what_one_says_gets_to_those_whose_router_lets_nobody_in() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        // Who can link: with one that can be reached all others can, with
+        // three, or only with some of the ten there are; and two groups that
+        // have one link between them.
+        let reachable = |many: usize| move |_: usize, b: usize| b < many;
+        let some = |a: usize, b: usize| b < 10 && (a < 10 || (a * 7 + b * 3) % 5 < 2);
+        let one_between = |a: usize, b: usize| a / 10 == b / 10 || (a, b) == (15, 6);
+        let cases: [(usize, &dyn Fn(usize, usize) -> bool, usize); 4] =
+            [(13, &reachable(1), 12), (20, &reachable(3), 19), (40, &some, 20), (20, &one_between, 9)];
+        for (count, can, most) in cases {
+            for trust in [&(|_, _| TIER_UNVETTED) as &dyn Fn(usize, usize) -> u8, &|a, b| (a.abs_diff(b) % 3) as u8] {
+                let mut rooms = a_room_of(count, &conn, can, trust);
+                assert_ne!(left_out(&rooms), [], "of {count} computers that do not say with whom they are linked");
+                all_say_so(&mut rooms);
+                assert_eq!(left_out(&rooms), [], "of {count} computers");
+                let many: Vec<usize> = rooms.iter().map(|(_, room)| neighbors(room).len()).collect();
+                assert!(many.iter().all(|n| *n <= most), "{count} computers: {many:?}");
+            }
+        }
+    }
+
+    /// A new link is a neighbor until the computer at its other end has said
+    /// that it has a better way, and again once it has none.
+    #[tokio::test]
+    async fn a_link_has_no_place_where_a_better_way_is_known() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let mut peers = computers(D_HIGH + 2);
+        peers.sort();
+        let all: Vec<u64> = peers.iter().map(place).collect();
+        // This computer and the late one stand across the circle.
+        let me = peers.remove(0);
+        let late_one = peers.remove(D_HIGH / 2);
+        let mut room = an_empty_room();
+        for peer in &peers {
+            link_peer(&me, &mut room, *peer, silent(&conn, TIER_ROOM));
+        }
+        let hears = |room: &mut Room, n, with: &[u64], heard| {
+            hear_links(&me, room, late_one, Links { n, with: with.to_vec(), heard });
+            neighbors(room).contains(&late_one)
+        };
+        link_peer(&me, &mut room, late_one, MemberEntry::new(conn.clone(), TIER_UNVETTED, PeerHints::default()));
+        assert_eq!(neighbors(&room).len(), D_HIGH + 1, "it has not said anything yet");
+        assert!(!hears(&mut room, 5, &all, true));
+        assert_eq!(neighbors(&room).len(), D_HIGH);
+        // It has nobody else, or nobody that this computer is linked with.
+        assert!(hears(&mut room, 6, &[place(&me)], true));
+        assert!(!hears(&mut room, 7, &all, true));
+        assert!(hears(&mut room, 8, &[place(&me), 1, 2, 3], true));
+        assert_eq!(neighbors(&room).len(), D_HIGH + 1);
+        // What it said before that, and what lands late, changes nothing.
+        assert!(hears(&mut room, 7, &all, true));
+        assert_eq!(room.remote_peers[&late_one].says.as_ref().map(|says| says.n), Some(8));
+
+        // It is told once with whom this computer is linked, and again when it
+        // does not know.
+        let with = links_of(&room);
+        assert!(with.len() == D_HIGH + 1 && with.contains(&place(&late_one)) && !with.contains(&place(&me)));
+        let first = room.remote_peers.get_mut(&late_one).expect("linked").tell(with.clone());
+        let next = room.remote_peers.get_mut(&late_one).expect("linked").tell(with.clone());
+        assert!(first.n < next.n && first.heard && next.with == with);
+        for (n, heard, told) in [(9, true, Some(&with)), (10, false, None)] {
+            hears(&mut room, n, &all, heard);
+            assert_eq!(room.remote_peers[&late_one].told.as_ref(), told);
         }
     }
 
@@ -5784,7 +5918,7 @@ mod page_frame_tests {
                     let mut room = an_empty_room();
                     for b in (0..count).filter(|b| *b != a) {
                         let tier = if trusts(a, b) { TIER_ROOM } else { TIER_UNVETTED };
-                        room.remote_peers.insert(ids[b], MemberEntry::new(conn.clone(), tier, PeerHints::default()));
+                        room.remote_peers.insert(ids[b], silent(&conn, tier));
                     }
                     choose_neighbors(&ids[a], &mut room);
                     (ids[a], room)
@@ -5817,8 +5951,7 @@ mod page_frame_tests {
         let (_other, conn) = linked(&dialer).await;
         let mut peers = computers(41);
         let me = peers.remove(0);
-        let link = |room: &mut Room, peer: &PublicKey, tier| link_peer(&me, room, *peer, MemberEntry::new(conn.clone(), tier, PeerHints::default()));
-        let neighbors = |room: &Room| -> std::collections::HashSet<PublicKey> { room.remote_peers.iter().filter(|(_, m)| m.in_mesh).map(|(id, _)| *id).collect() };
+        let link = |room: &mut Room, peer: &PublicKey, tier| link_peer(&me, room, *peer, silent(&conn, tier));
 
         let mut room = an_empty_room();
         let (trusted, others) = peers.split_at(D_HIGH - D_CIRCLE);
@@ -6450,6 +6583,22 @@ struct RosterMember {
 #[derive(Serialize, Deserialize, Default)]
 struct RosterPayload {
     members: Vec<RosterMember>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    links: Option<Links>,
+}
+
+/// 🤝 In a `mesh-join`: the [`place`]s of the computers its sender is linked
+/// with in the room.
+#[derive(Serialize, Deserialize, Default)]
+struct Links {
+    /// Each frame rides a stream of its own, so they are numbered: the one
+    /// with the highest number was sent last.
+    n: u64,
+    with: Vec<u64>,
+    /// The sender knows whom the computer it tells this is linked with. If
+    /// not, that one says so again: a peer that was dropped as silent and is
+    /// heard once more starts anew.
+    heard: bool,
 }
 /// `ihave` / `iwant` payload: hex-encoded `MsgId`s.
 #[derive(Serialize, Deserialize, Default)]
@@ -6501,9 +6650,10 @@ fn mesh_debug_enabled() -> bool {
 
 /// M5.3: choose the room's neighbors anew among all it is linked with, on the
 /// computer `me`. Up to [`D_HIGH`] of them are all neighbors. Of more,
-/// [`D_CIRCLE`] are chosen by where their node ids stand ([`on_the_circle`]).
-/// The others are those trusted most ([`MemberEntry::tier`]), the ones that
-/// are neighbors already first.
+/// [`D_CIRCLE`] are chosen by where their node ids stand ([`on_the_circle`]),
+/// and as many as there are that have no better way ([`needs`]). Besides them
+/// go those trusted most ([`MemberEntry::tier`]), the ones that are neighbors
+/// already first.
 ///
 /// By trust alone some are left out. Where everybody's pass names the same
 /// eight computers, those eight have each other for neighbors, and whoever
@@ -6512,12 +6662,14 @@ fn mesh_debug_enabled() -> bool {
 fn choose_neighbors(me: &PublicKey, room: &mut Room) {
     let mut chosen: Vec<PublicKey> = room.remote_peers.keys().copied().collect();
     if chosen.len() > D_HIGH {
-        let circle = on_the_circle(me, room);
+        let mut first: std::collections::HashSet<PublicKey> = on_the_circle(me, room).into();
+        let linked: std::collections::HashSet<u64> = chosen.iter().map(place).collect();
+        first.extend(room.remote_peers.iter().filter(|(peer, member)| needs(peer, member, me, &linked)).map(|(peer, _)| *peer));
         chosen.sort_by_key(|peer| {
             let member = &room.remote_peers[peer];
-            (!circle.contains(peer), std::cmp::Reverse(member.tier), !member.in_mesh, *peer)
+            (!first.contains(peer), std::cmp::Reverse(member.tier), !member.in_mesh, *peer)
         });
-        chosen.truncate(D_HIGH);
+        chosen.truncate(first.len() + D_HIGH - D_CIRCLE);
     }
     for (peer, member) in &mut room.remote_peers {
         member.in_mesh = chosen.contains(peer);
@@ -6543,6 +6695,30 @@ fn on_the_circle(me: &PublicKey, room: &Room) -> [PublicKey; D_CIRCLE] {
     [1, stretch, round - stretch, round - 1].map(|steps| from_here[steps - 1])
 }
 
+/// Where a node id stands on the circle, and what [`Links`] name it by.
+fn place(node: &PublicKey) -> u64 {
+    u64::from_be_bytes(node.as_bytes()[..8].try_into().expect("eight bytes"))
+}
+
+/// Has `peer` no better way to hear what is said in the room than from this
+/// computer, `me`, which is `linked` with these? It has one where a computer
+/// that both are linked with stands nearer to each of them on the circle than
+/// they stand to each other.
+///
+/// Not everybody can be linked with everybody: many a router lets nobody in,
+/// and those behind one have only the computers they can reach. Whatever links
+/// there are, what one says gets to all who are joined by any of them. For of
+/// the links that join two parts of the room, the one between the two that
+/// stand nearest to each other is always kept, by both. In a room where all
+/// are linked with all, only the next ones on the circle need each other.
+fn needs(peer: &PublicKey, member: &MemberEntry, me: &PublicKey, linked: &std::collections::HashSet<u64>) -> bool {
+    let Some(says) = &member.says else { return member.since.elapsed() < SAYS_WITHIN };
+    let apart = |a: u64, b: u64| a.wrapping_sub(b).min(b.wrapping_sub(a));
+    let (peer, me) = (place(peer), place(me));
+    let nearer = |other: &u64| apart(*other, peer).max(apart(*other, me)) < apart(peer, me);
+    !says.with.iter().any(|other| nearer(other) && linked.contains(other))
+}
+
 /// `peer` is one of the room's peers now, on the connection of `entry`, and
 /// the neighbors are chosen with it among them.
 fn link_peer(me: &PublicKey, room: &mut Room, peer: PublicKey, mut entry: MemberEntry) {
@@ -6557,18 +6733,67 @@ fn link_peer(me: &PublicKey, room: &mut Room, peer: PublicKey, mut entry: Member
     choose_neighbors(me, room);
 }
 
+/// With whom `room` is linked, in the order of their [`place`]s.
+fn links_of(room: &Room) -> Vec<u64> {
+    let mut with: Vec<u64> = room.remote_peers.keys().map(place).collect();
+    with.sort_unstable();
+    with
+}
+
+/// `peer` said with whom it is linked: the neighbors are chosen by that.
+fn hear_links(me: &PublicKey, room: &mut Room, peer: PublicKey, mut links: Links) {
+    let Some(member) = room.remote_peers.get_mut(&peer) else { return };
+    if !links.heard {
+        member.told = None;
+    }
+    if member.says.as_ref().is_none_or(|before| before.n < links.n) {
+        links.with.truncate(LINKS_HEARD);
+        member.says = Some(links);
+        choose_neighbors(me, room);
+    }
+}
+
+/// Say on `conn` which room it is for, and with whom this computer is linked
+/// there: a `mesh-join` that hands out no address.
+fn say_links(hub: &SharedHub, conn: iroh::endpoint::Connection, room_id: &str, links: Links) {
+    let (hub, room_id) = (hub.clone(), room_id.to_string());
+    let payload = serde_json::to_vec(&RosterPayload { links: Some(links), ..Default::default() }).unwrap_or_default();
+    tokio::spawn(async move { send_control(&hub, &conn, &room_id, "mesh-join", 0, payload).await });
+}
+
 /// The first frame on a connection this computer dialed, sent as soon as the
-/// dial has landed: it says which room the connection is for, and no more (a
-/// `mesh-join` that names nobody). The computer at the other end knows the
-/// room, and this one in it, from a frame alone. Over a link that gets no place
-/// in the neighbor set no other frame may ever go: that computer would send no
-/// heartbeat on it, be dropped as silent, and be dialed again at its next word
-/// in the room, over and over, with every page asking the whole room for its
-/// state each time.
+/// dial has landed ([`say_links`]). The computer at the other end knows the
+/// room, and this one in it, from a frame alone. Until there is one it sends
+/// no heartbeat, and over a link that gets no place in the neighbor set none
+/// may go for long: that computer would be dropped as silent and be dialed
+/// again at its next word in the room, over and over, with every page asking
+/// the whole room for its state each time.
 fn name_the_room(hub: &SharedHub, conn: &iroh::endpoint::Connection, room_id: &str) {
-    let (hub, conn, room_id) = (hub.clone(), conn.clone(), room_id.to_string());
-    let nobody = serde_json::to_vec(&RosterPayload::default()).unwrap_or_default();
-    tokio::spawn(async move { send_control(&hub, &conn, &room_id, "mesh-join", 0, nobody).await });
+    let links = hub.rooms.lock().unwrap().get_mut(room_id).and_then(|room| {
+        let with = links_of(room);
+        room.remote_peers.get_mut(&conn.remote_id()).map(|member| member.tell(with))
+    });
+    say_links(hub, conn.clone(), room_id, links.unwrap_or_default());
+}
+
+/// Where the links of a room have changed, every peer in it is told, so that
+/// each knows whether it is needed ([`needs`]). A second at the most passes
+/// first: a computer that comes into a room makes many links at once.
+async fn tell_links_loop(hub: SharedHub) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        ticker.tick().await;
+        let mut news = Vec::new();
+        for (room_id, room) in hub.rooms.lock().unwrap().iter_mut() {
+            let with = links_of(room);
+            for member in room.remote_peers.values_mut().filter(|member| member.told.as_ref() != Some(&with)) {
+                news.push((member.conn.clone(), room_id.clone(), member.tell(with.clone())));
+            }
+        }
+        for (conn, room_id, links) in news {
+            say_links(&hub, conn, &room_id, links);
+        }
+    }
 }
 
 /// Whom a frame of one of the room's pages goes to: the neighbors, and with a
@@ -6666,6 +6891,11 @@ async fn dispatch_control(hub: &SharedHub, room_id: &str, remote_id: PublicKey, 
             if let Ok(p) = serde_json::from_slice::<RosterPayload>(&env.payload) {
                 let mut rooms = hub.rooms.lock().unwrap();
                 if let Some(room) = rooms.get_mut(room_id) {
+                    // Whom a computer is linked with it says itself, like a
+                    // graft or a prune.
+                    if let Some(links) = p.links.filter(|_| env.author.as_slice() == remote_id.as_bytes()) {
+                        hear_links(&hub.secret_key.public(), room, remote_id, links);
+                    }
                     for m in p.members {
                         if let Ok(k) = m.pubkey.parse::<PublicKey>() {
                             if k != hub.secret_key.public() && !room.remote_peers.contains_key(&k) {

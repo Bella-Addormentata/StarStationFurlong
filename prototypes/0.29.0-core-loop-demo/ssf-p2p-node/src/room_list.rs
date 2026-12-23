@@ -440,7 +440,9 @@ impl SharedNote for RoomNote<'_> {
     /// One newest version, with this computer's entry in it as written now, or
     /// its mark; and in no version a mark or an entry of its that counts over
     /// that ([`standing`]). An entry that ends sooner is an old one, read back
-    /// because the write landed nowhere.
+    /// because the write landed nowhere. So is a mark that ends sooner than one
+    /// written since the switch went off: the computer was on the list again
+    /// after it, and may be in a version that was not read.
     fn settled(&self, versions: &[Version<Listed>], now: u64) -> bool {
         let mark = off_name(&self.lists_key, &self.me);
         shared_note::newest(versions).is_some_and(|newest| {
@@ -451,7 +453,10 @@ impl SharedNote for RoomNote<'_> {
                         && found.until >= mine.until
                         && last_until(versions, &mark, now).is_none_or(|until| until < found.until)
                 }
-                (None, None, Some(found)) => last_until(versions, &self.me, now).is_none_or(|until| until <= found.until),
+                (None, None, Some(found)) => {
+                    found.until >= self.switch.since(now) + STANDS.as_secs()
+                        && last_until(versions, &self.me, now).is_none_or(|until| until <= found.until)
+                }
                 _ => false,
             }
         })
@@ -644,6 +649,13 @@ struct SwitchFile {
     on: bool,
 }
 
+/// A page's caps ride streams of their own, so one that left earlier can land
+/// later, within this of the one that overtook it. The page numbers them by
+/// its clock (src/network/roomCap.ts `nextCapSeq`): a lower number that comes
+/// after that is from a page that was opened since the computer's clock was
+/// put back.
+const STRAGGLES: Duration = Duration::from_secs(10);
+
 /// The switch as the node knows it. The page has it and says it with every
 /// room's cap (chia_rooms.rs). Until a page has said so once, and with a file
 /// that cannot be read, it is off: a player who switched it off on a page
@@ -655,8 +667,10 @@ pub struct ListSwitch {
 
 struct Switched {
     on: bool,
-    /// The number of the cap it came with ([`ListSwitch::heard`]).
-    seq: u64,
+    /// Since when it is as it is, as far as this node knows.
+    since: Instant,
+    /// The cap it came with ([`ListSwitch::heard`]): its number, and when.
+    cap: Option<(u64, Instant)>,
     /// What the file says, as far as that is known.
     kept: Option<bool>,
 }
@@ -673,7 +687,7 @@ impl ListSwitch {
             eprintln!("🤝 Room list: {} cannot be read ({e}); this computer is not listed until a page says so again", path.display());
         }
         let kept = kept.ok();
-        Self { path, state: Mutex::new(Switched { on: kept == Some(true), seq: 0, kept }) }
+        Self { path, state: Mutex::new(Switched { on: kept == Some(true), since: Instant::now(), cap: None, kept }) }
     }
 
     /// Is this computer listed in the rooms it holds?
@@ -681,23 +695,35 @@ impl ListSwitch {
         self.state.lock().unwrap().on
     }
 
-    /// The page said the switch is `on`, with its cap number `seq`. Caps ride
-    /// streams of their own and may land out of order: one older than the
-    /// last that was heard changes nothing.
+    /// The unix second since when it is as it is, where it is `now`: by the
+    /// time that has passed, whatever was done to the clock. One more second
+    /// back, as both leave out what is less than one.
+    fn since(&self, now: u64) -> u64 {
+        now.saturating_sub(self.state.lock().unwrap().since.elapsed().as_secs() + 1)
+    }
+
+    /// The page said the switch is `on`, with its cap number `seq`. A cap that
+    /// left before the last one that was heard changes nothing
+    /// ([`STRAGGLES`]).
     ///
     /// A node that starts before its page goes by the file, so what could not
     /// be kept is tried again with the next cap, also where that says the
     /// same. An off takes the file away: a full disk does not keep it from
     /// that.
     pub(crate) fn heard(&self, on: bool, seq: u64) {
+        self.heard_at(on, seq, Instant::now());
+    }
+
+    fn heard_at(&self, on: bool, seq: u64, now: Instant) {
         let mut state = self.state.lock().unwrap();
-        if seq < state.seq {
+        if state.cap.is_some_and(|(last, at)| seq < last && now.saturating_duration_since(at) < STRAGGLES) {
             return;
         }
         if state.on != on {
             println!("🤝 Room list: this computer is {}", if on { "listed in the rooms it holds" } else { "not listed in the rooms it holds" });
+            state.since = now;
         }
-        (state.on, state.seq) = (on, seq);
+        (state.on, state.cap) = (on, Some((seq, now)));
         if state.kept == Some(on) {
             return;
         }
@@ -741,8 +767,10 @@ struct Turn {
     writing: bool,
     /// The last write failed, and the next one waits until then.
     rests_until: Option<Instant>,
-    /// Since when a page has had the room open with no way in.
+    /// Since when a page has had the room open with no way in, and whether one
+    /// that has it open had its way in at the last look.
     seeking: Option<Instant>,
+    way_in: bool,
     next_look: Instant,
     /// A read is under way.
     looking: bool,
@@ -768,6 +796,7 @@ impl Turn {
             writing: false,
             rests_until: None,
             seeking: None,
+            way_in: false,
             next_look: now,
             looking: false,
             batches: 0,
@@ -997,15 +1026,23 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
         let unix_now = crate::chia_resolve::unix_now();
         let turn = turns.entry(room.id.clone()).or_insert_with(|| Turn::new(now));
         // A room nobody has open is looked into only when its entry is due.
+        let links = room.links;
         if room.here || (on && now >= turn.next_write) {
-            let (doc, me, links) = (room.doc, me.to_string(), room.links.iter().map(PublicKey::to_string).collect::<Vec<_>>());
+            let (doc, me, links) = (room.doc, me.to_string(), links.iter().map(PublicKey::to_string).collect::<Vec<_>>());
             turn.copy = crate::off_runtime(move || copy_of(&doc, &me, &links, unix_now)).await.unwrap_or_default();
         }
-        turn.linked = !room.links.is_empty();
+        turn.linked = !links.is_empty();
 
         // The way in: a page has the room once it is linked and its copy
-        // counts.
-        if !room.here || (turn.linked && turn.copy.counts()) {
+        // counts. It may have had that copy from before, and wait for the word
+        // of a computer that dialed this one.
+        let way_in = room.here && turn.linked && turn.copy.counts();
+        if way_in && !turn.way_in {
+            let (hub, room) = (hub.clone(), room.id.clone());
+            tokio::spawn(async move { crate::report_unasked(&hub, &room, &links).await });
+        }
+        turn.way_in = way_in;
+        if !room.here || way_in {
             turn.seeking = None;
         } else if turn.seeking.is_none() {
             turn.seeking = Some(now);
@@ -1177,7 +1214,7 @@ mod tests {
 
     /// The player's switch, kept in no file.
     fn switched(on: bool) -> ListSwitch {
-        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, seq: 0, kept: Some(on) }) }
+        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, since: Instant::now(), cap: None, kept: Some(on) }) }
     }
 
     /// The [`lists_key`] of the tests that need one, and the mark that computer
@@ -1417,7 +1454,8 @@ mod tests {
     }
 
     /// A read that did not get to its end finds no entry of a computer that
-    /// is switched off: it may be on the list all the same.
+    /// is switched off: it may be on the list all the same. That is so also
+    /// where it finds a mark from before the computer was last on the list.
     #[test]
     fn a_computer_is_off_the_list_once_a_whole_read_or_its_mark_says_so() {
         let (on, off) = (switched(true), switched(false));
@@ -1426,6 +1464,16 @@ mod tests {
         assert!(shared_note::to_write(&leaves, &without, false, NOW).is_err());
         assert_eq!(shared_note::to_write(&leaves, &without, true, NOW).unwrap(), None);
         assert_eq!(shared_note::to_write(&leaves, &marked, false, NOW).unwrap(), None);
+        for ago in [60, STAND + 1] {
+            let before = [(1, vec![holder(2, 0), mark(1, ago)])];
+            assert!(shared_note::to_write(&leaves, &before, false, NOW).is_err(), "its mark is {ago} s old");
+            assert_eq!(shared_note::to_write(&leaves, &before, true, NOW).unwrap(), None);
+        }
+        // A mark that it left since does, however long that took to be read.
+        off.state.lock().unwrap().since = Instant::now().checked_sub(Duration::from_secs(60)).expect("this machine is up for a minute");
+        let since = [(1, vec![holder(2, 0), mark(1, 60)])];
+        assert_eq!(shared_note::to_write(&leaves, &since, false, NOW).unwrap(), None);
+        assert!(shared_note::to_write(&leaves, &[(1, vec![mark(1, 62)])], false, NOW).is_err());
         // An entry that finds no place waits for its turn, whatever was read.
         let full = [(1, (10..10 + LIST_MAX as u16).map(|n| holder(n, 0)).collect())];
         assert_eq!(shared_note::to_write(&note(1, Some(holder(1, 0)), &on), &full, false, NOW).unwrap(), None);
@@ -1834,6 +1882,25 @@ mod tests {
         assert!(!switch.on() && !read().on(), "a cap that left earlier and lands later is not the last word");
         switch.heard(true, 102);
         assert!(switch.on(), "a page that sends no numbers is heard");
+        // The computer's clock is put back, and the page opened anew.
+        let before = Instant::now();
+        let since = before + STRAGGLES;
+        switch.heard_at(true, 1_000, before);
+        switch.heard_at(false, 400, since);
+        assert!(!switch.on() && !read().on(), "its lower numbers count");
+        switch.heard_at(true, 399, since);
+        assert!(!switch.on(), "and stand in an order of their own");
+        switch.heard_at(true, 401, since);
+        assert!(switch.on());
+        // It is as it is since it was last switched, and not since a page last
+        // said so.
+        let a_minute = Duration::from_secs(60);
+        for (on, seconds) in [(true, 61), (false, 1)] {
+            switch.state.lock().unwrap().since = Instant::now().checked_sub(a_minute).expect("this machine is up for a minute");
+            switch.heard_at(on, 402, Instant::now());
+            assert!((seconds..seconds + 5).contains(&(NOW - switch.since(NOW))), "switched {on}: {} s", NOW - switch.since(NOW));
+        }
+        switch.heard(true, 403);
         std::fs::write(&path, b"{").unwrap();
         assert!(!read().on(), "a file that cannot be read is off");
         let _ = std::fs::remove_dir_all(&dir);

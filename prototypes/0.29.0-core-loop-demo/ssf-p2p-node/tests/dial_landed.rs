@@ -80,36 +80,44 @@
 //! dialed node did not learn what the connection was for, and the link was
 //! dropped as silent and dialed again, over and over (2026-12-23).
 //!
-//! A seventh test holds that a newcomer's page is told of a computer on the
-//! room's list also where that one dialed the newcomer first: no dial of its
-//! own node reports it, and the page asks it for the room.
+//! A seventh test holds that a node hands on to everybody who can hear a room
+//! from it alone, however many they are: many a router lets nobody in, and all
+//! that the players behind one can reach may be one computer.
 //!
-//! An eighth test holds that a computer looks at the room's list also when
+//! An eighth and a ninth test hold that a newcomer's page is told of a
+//! computer on the room's list also where that one dialed the newcomer first:
+//! no dial of its own node reports it, and the page asks it for the room. In
+//! the ninth the newcomer's node has the room from before.
+//!
+//! A tenth test holds that a computer looks at the room's list also when
 //! its player has the switch "List my computer" off, and is linked and has
 //! the room. There, two friends who are not on the list have a third player
 //! find them, who cannot see them there: one of them dials that one.
 //!
 //! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
-//! no Mainline DHT (the nodes of the tests of the list, the fourth, the fifth,
-//! the seventh and the eighth, join one made of eight nodes in the test
-//! itself), no mDNS, no public-address echo and no
-//! relay, and the dial's one address is loopback. iroh's port mapper stays on,
-//! since no `SSF_*` variable turns it off: when the endpoint binds, it asks
-//! the local network's gateway for a mapping (UPnP, NAT-PMP or PCP). The
-//! test's own `SSF_*` variables are not passed on to the nodes.
+//! no Mainline DHT (the nodes of the tests of the list, the fourth, the fifth
+//! and the last three, join one made of eight nodes in the test itself), no
+//! mDNS, no public-address echo and no relay, and the dial's one address is
+//! loopback. iroh's port mapper stays on, since no `SSF_*` variable turns it
+//! off: when the endpoint binds, it asks the local network's gateway for a
+//! mapping (UPnP, NAT-PMP or PCP). The test's own `SSF_*` variables are not
+//! passed on to the nodes.
 //!
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
 //! file at a time, and this file's tests run one after the other
-//! (`ONE_AT_A_TIME`). The third and the sixth take a few seconds, the last two
-//! a quarter of a minute each, in the second look a node takes at what it
-//! wrote into the list, and the others about half a minute: the first most of
-//! it in the wait of (3), the second in the waits between a dial's eight
-//! attempts, the fourth in such second looks and the fifth in the wait for the
-//! next look at the list. So they run once per CI run, in the default feature
-//! set, which the cfg below names: what they guard is the same code in every
-//! feature set.
+//! (`ONE_AT_A_TIME`). The third, the sixth and the seventh take a few seconds,
+//! the last three a quarter of a minute each, in the second look a node takes
+//! at what it wrote into the list, and the others about half a minute: the
+//! first most of it in the wait of (3), the second in the waits between a
+//! dial's eight attempts, the fourth in such second looks and the fifth in the
+//! wait for the next look at the list. So they run once per CI run, in the
+//! default feature set, which the cfg below names: what they guard is the same
+//! code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
+// A node without this has no list (src/room_list.rs), and the tests of it are
+// left out.
+#![cfg_attr(not(feature = "chia-read"), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -467,6 +475,11 @@ async fn read_stream(mut recv: wtransport::RecvStream, own: bool, heard: mpsc::U
     }
 }
 
+/// The clock as a page reads it: unix milliseconds.
+fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).expect("a clock past 1970").as_millis() as u64
+}
+
 /// A stand-in for the game's page: a WebTransport session to this computer's
 /// node, one stream of its own that its questions go out on, and a reader on
 /// that stream and on every stream the node opens.
@@ -479,6 +492,9 @@ struct Page {
     /// What was heard and passed over while waiting for something else.
     passed: Vec<Heard>,
     seq: u32,
+    /// The clock of the page's computer when it was opened, in milliseconds: a
+    /// cap is numbered by it, as the game's page does.
+    clock: u64,
 }
 
 impl Page {
@@ -504,7 +520,7 @@ impl Page {
                 tokio::spawn(read_stream(recv, false, tx.clone()));
             }
         });
-        Self { who, _endpoint: endpoint, connection, own, heard, passed: Vec::new(), seq: 0 }
+        Self { who, _endpoint: endpoint, connection, own, heard, passed: Vec::new(), seq: 0, clock: unix_ms() }
     }
 
     /// Ask the room for its state (SyncStep1) on the page's own stream, with
@@ -563,7 +579,7 @@ impl Page {
         let cap = json!({
             "roomKeyB64": BASE64_STANDARD.encode(room_key),
             "publicRoom": true,
-            "seq": self.seq,
+            "seq": self.clock + u64::from(self.seq),
             "shareCard": true,
             "listed": listed,
         });
@@ -962,7 +978,7 @@ fn state_of_a_room_called(name: &str) -> Vec<u8> {
 /// state is in.
 fn holder_record(node_id: &str, ago: Duration) -> Vec<u8> {
     use yrs::{Any, Map, Transact};
-    let at = (SystemTime::now() - ago).duration_since(UNIX_EPOCH).expect("a clock past 1970").as_millis() as f64;
+    let at = (unix_ms() - ago.as_millis() as u64) as f64;
     let record = HashMap::from([("node".to_string(), Any::from(node_id)), ("at".to_string(), Any::from(at))]);
     let doc = yrs::Doc::new();
     let filed = doc.get_or_insert_map("coHostNodes");
@@ -1020,6 +1036,7 @@ async fn come_in(who: &'static str, node: &Fingerprint, room_key: &[u8; 32], tow
 /// 🤝 No computer hosts a room (src/room_list.rs): a newcomer who has the
 /// room's key and names nobody gets in through any computer that is online
 /// and was in the room before, and is the way in for the next one.
+#[cfg(feature = "chia-read")]
 #[test]
 fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1046,6 +1063,7 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
         let mut second_page = come_in("the second visitor's page", &second_fp, &room_key, None, &first_fp.node_id).await.unwrap_or_else(|what| {
             panic!("{what}\n── the second visitor's node, last lines ──\n{}\n── the first's, last lines ──\n{}", tail(&second_dir.log()), tail(&first_dir.log()))
         });
+        let said_on = Instant::now();
         second_page.write(holder_record(&second_fp.node_id, Duration::ZERO)).await;
         second.says(&second_dir, ON_THE_LIST, LIST_BOUND);
 
@@ -1059,8 +1077,13 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
             panic!("{what}\n── the third visitor's node, last lines ──\n{}\n── the second's, last lines ──\n{}", tail(&third_dir.log()), tail(&second_dir.log()))
         });
 
-        // The second player switches "List my computer" off: it leaves the
-        // list at once.
+        // The second player switches "List my computer" off, on a page that was
+        // opened since the computer's clock was put back by an hour: it leaves
+        // the list at once. (A lower number that comes within ten seconds of
+        // the last cap may be one that was overtaken on its way: `STRAGGLES`
+        // in src/room_list.rs.)
+        tokio::time::sleep(Duration::from_secs(11).saturating_sub(said_on.elapsed())).await;
+        second_page.clock -= 3_600_000;
         second_page.hand_cap(&room_key, false).await;
         second.says(&second_dir, OFF_THE_LIST, LIST_BOUND);
         third.must_run(&third_dir);
@@ -1070,6 +1093,7 @@ fn a_newcomer_gets_in_through_whoever_was_in_the_room_before() {
 /// 🤝 A newcomer who was let in by an outdated copy goes on looking for one
 /// that their page takes for the room (`Copy::counts` in src/room_list.rs),
 /// and is linked with the computer that has it once that is online.
+#[cfg(feature = "chia-read")]
 #[test]
 fn a_newcomer_with_an_outdated_copy_goes_on_to_one_that_counts() {
     const OVER_A_MONTH: Duration = Duration::from_secs(31 * 24 * 3600);
@@ -1188,6 +1212,146 @@ fn a_dialed_link_is_the_rooms_before_a_page_says_a_word() {
     newcomer.must_run(&newcomer_dir);
 }
 
+/// A player's computer behind a router that lets nobody in, as far as the
+/// network goes: it has dialed the one node it can reach.
+struct Behind {
+    key: iroh::SecretKey,
+    _endpoint: iroh::Endpoint,
+    link: iroh::endpoint::Connection,
+    said: u64,
+}
+
+impl Behind {
+    async fn dial(node: &Node, node_id: &str) -> Self {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.expect("an endpoint");
+        let at = iroh::EndpointAddr::new(node_id.parse().expect("a node id")).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], node.iroh_port)));
+        let link = endpoint.connect(at, b"ssf").await.expect("the dial lands");
+        Self { key: endpoint.secret_key().clone(), _endpoint: endpoint, link, said: 0 }
+    }
+
+    fn place(&self) -> u64 {
+        place(&self.key.public())
+    }
+
+    /// Say which room the link is for, and with whom this computer is linked
+    /// there (`say_links` in src/main.rs), which older versions do not.
+    async fn says(&mut self, with: Option<&[u64]>) {
+        self.said += 1;
+        let payload = match with {
+            Some(with) => json!({ "members": [], "links": { "n": self.said, "with": with, "heard": true } }),
+            None => json!({ "members": [] }),
+        };
+        let payload = serde_json::to_vec(&payload).expect("a payload");
+        let signed = blake3::hash(&[format!("ssf-env:v1\n1\n{ROOM}\nmesh-join\n0\n").as_bytes(), &payload].concat());
+        let envelope = json!({
+            "v": 1,
+            "room": ROOM,
+            "kind": "mesh-join",
+            "seq": 0,
+            "author": BASE64_STANDARD.encode(self.key.public().as_bytes()),
+            "payload": BASE64_STANDARD.encode(&payload),
+            "sig": BASE64_STANDARD.encode(self.key.sign(signed.as_bytes()).to_bytes()),
+        });
+        let (mut send, _recv) = self.link.open_bi().await.expect("a stream");
+        send.write_all(&framed(&envelope)).await.expect("the frame is sent");
+        send.finish().expect("the stream ends");
+    }
+
+    /// Is this computer told within `bound` that the node is linked with the
+    /// one at `place`?
+    async fn is_told_of(&self, place: u64, bound: Duration) -> bool {
+        let told = async {
+            loop {
+                let (_send, mut recv) = self.link.accept_bi().await.expect("the link stays up");
+                let frame = recv.read_to_end(1 << 20).await.expect("a whole frame");
+                let envelope = serde_json::from_slice(&frame[4..]).expect("an envelope");
+                let heard = Heard { own: false, envelope };
+                let said: Value = serde_json::from_slice(&heard.payload()).unwrap_or_default();
+                if heard.kind() == "mesh-join" && said["links"]["with"].as_array().is_some_and(|with| with.contains(&json!(place))) {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(bound, told).await.is_ok()
+    }
+
+    /// Does the movement `tick` get to this computer?
+    async fn hears(&self, tick: &[u8]) -> bool {
+        let heard = async { while !self.link.read_datagram().await.expect("the link stays up").ends_with(tick) {} };
+        tokio::time::timeout(Duration::from_millis(500), heard).await.is_ok()
+    }
+}
+
+/// Where a computer stands on the circle of a room's (`place` in src/main.rs).
+fn place(node: &iroh::PublicKey) -> u64 {
+    u64::from_be_bytes(node.as_bytes()[..8].try_into().expect("eight bytes"))
+}
+
+/// 🤝 Ten players are in a room behind routers that let nobody in, and all that
+/// they can reach is one computer. It hands on what one of them does to all
+/// the others. Where they are linked with each other too, it leaves the most
+/// of that to them: eight is the most it hands on to (`choose_neighbors` in
+/// src/main.rs).
+#[test]
+fn a_computer_hands_on_to_everybody_who_has_nobody_else() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("reachable");
+    let mut node = Node::start(&dir, "the reachable computer's node");
+    let node_id = fingerprint(node.http_port(&dir), "the reachable computer's node").node_id;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut others = Vec::new();
+        for _ in 0..10 {
+            others.push(Behind::dial(&node, &node_id).await);
+        }
+        let the_node = place(&node_id.parse().expect("a node id"));
+        let all: Vec<u64> = others.iter().map(Behind::place).chain([the_node]).collect();
+        let mut step = 0u16;
+        // How many hear what the first one does, once `enough` do, within
+        // `bound`: each movement is another one, as it is handed on only once.
+        let mut hear_it = async |others: &[Behind], bound: Duration, enough: &dyn Fn(usize) -> bool| {
+            let since = Instant::now();
+            loop {
+                step += 1;
+                let [high, low] = step.to_be_bytes();
+                let tick = [7, high, low, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+                others[0].link.send_datagram([&[15, 1, 2, 3, 4, 5, 6, 7, 8], &tick[..]].concat().into()).expect("a datagram");
+                let heard = n0_future::join_all(others[1..].iter().map(|other| other.hears(&tick))).await;
+                let many = heard.into_iter().filter(|heard| *heard).count();
+                if enough(many) || since.elapsed() > bound {
+                    return many;
+                }
+            }
+        };
+
+        // As long as a link is new, and nothing is known of who is at its end.
+        for other in &mut others {
+            other.says(None).await;
+        }
+        assert_eq!(hear_it(&others, LINK_BOUND, &|many| many == 9).await, 9, "{}", tail(&dir.log()));
+        // They are all linked with each other,
+        for other in &mut others {
+            other.says(Some(&all)).await;
+        }
+        let many = hear_it(&others, Duration::from_secs(5), &|many| many <= 8).await;
+        assert!(many <= 8, "{many} of 9 hear it from the node\n{}", tail(&dir.log()));
+        // and then they have the node alone.
+        for other in &mut others {
+            other.says(Some(&[the_node])).await;
+        }
+        assert_eq!(hear_it(&others, LINK_BOUND, &|many| many == 9).await, 9, "{}", tail(&dir.log()));
+
+        // The node says with whom it is linked itself, to one that comes and
+        // to those that were there.
+        let mut late = Behind::dial(&node, &node_id).await;
+        late.says(None).await;
+        assert!(late.is_told_of(others[0].place(), LINK_BOUND).await, "{}", tail(&dir.log()));
+        assert!(others[0].is_told_of(late.place(), LINK_BOUND).await, "{}", tail(&dir.log()));
+        node.must_run(&dir);
+    });
+}
+
 /// `connected` for the computer `node_id`, on a stream the node opened.
 fn is_connected(heard: &Heard, node_id: &str) -> bool {
     !heard.own && heard.dial_status().is_some_and(|(status, target)| status == "connected" && target == node_id)
@@ -1197,10 +1361,24 @@ fn is_connected(heard: &Heard, node_id: &str) -> bool {
 /// read the list. It is linked then, so the list's reader does not dial it,
 /// and no dial reports to the newcomer's page: it is told all the same
 /// (`report_unasked` in src/main.rs), and asks that computer for the room.
+#[cfg(feature = "chia-read")]
 #[test]
 fn a_newcomer_is_told_of_a_listed_computer_that_dialed_first() {
+    told_of_one_that_dialed_first([0x5c; 32], false);
+}
+
+/// 🤝 The same where the newcomer's computer has the room from before, with a
+/// record that names the other one as a holder. Linked with that one it looks
+/// for no way in, and does not read the list for a while. Its page waits for
+/// the other one's word all the same.
+#[cfg(feature = "chia-read")]
+#[test]
+fn a_page_that_has_its_copy_is_told_of_a_holder_that_dialed_first() {
+    told_of_one_that_dialed_first([0x5e; 32], true);
+}
+
+fn told_of_one_that_dialed_first(room_key: [u8; 32], has_a_copy: bool) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let room_key = [0x5c; 32];
     let (holder_dir, newcomer_dir) = (Scratch::new("holder"), Scratch::new("newcomer"));
     let failure = |what: &str| -> String {
         format!("{what}\n── the newcomer's node, last lines ──\n{}\n── the holder's node, last lines ──\n{}", tail(&newcomer_dir.log()), tail(&holder_dir.log()))
@@ -1227,6 +1405,10 @@ fn a_newcomer_is_told_of_a_listed_computer_that_dialed_first() {
             "{}",
             failure("the newcomer's node did not answer its own page's question")
         );
+        if has_a_copy {
+            newcomer_page.write(state_of_a_room_called(NAME)).await;
+            newcomer_page.write(holder_record(&holder_fp.node_id, Duration::ZERO)).await;
+        }
         // The holder's node dials it, and is one of the room's there as soon as
         // a movement of the newcomer's page gets to the holder's.
         holder_page.ask(Some((&newcomer_fp.node_id, format!("127.0.0.1:{}", newcomer.iroh_port)))).await;
@@ -1246,7 +1428,8 @@ fn a_newcomer_is_told_of_a_listed_computer_that_dialed_first() {
             }
         }
 
-        // Now the newcomer's node can read the list, which names the holder.
+        // Now the newcomer's node has the room's key, and the list names the
+        // holder.
         newcomer_page.hand_cap(&room_key, false).await;
         assert!(
             newcomer_page.hear(WAY_IN_BOUND, |h| is_connected(h, &holder_fp.node_id)).await.is_some(),
@@ -1254,9 +1437,11 @@ fn a_newcomer_is_told_of_a_listed_computer_that_dialed_first() {
             failure(&format!("the newcomer's page heard no `connected` for the holder within {WAY_IN_BOUND:?}. It heard:\n{}", newcomer_page.passed()))
         );
         assert!(!newcomer_dir.text().contains(SECURED), "{}", failure("the newcomer's node dialed the holder, which was linked"));
+        // Its question goes to the holder's node, which answers by itself.
         newcomer_page.ask(None).await;
+        let the_holders = |h: &Heard| !h.own && h.from_node() == holder_fp.node_id && room_name_in(h).as_deref() == Some(NAME);
         assert!(
-            newcomer_page.hear(LINK_BOUND, |h| room_name_in(h).as_deref() == Some(NAME)).await.is_some(),
+            newcomer_page.hear(LINK_BOUND, the_holders).await.is_some(),
             "{}",
             failure(&format!("the room's state did not reach the newcomer's page within {LINK_BOUND:?}. It heard:\n{}", newcomer_page.passed()))
         );
@@ -1269,6 +1454,7 @@ fn a_newcomer_is_told_of_a_listed_computer_that_dialed_first() {
 /// not on its list: the switch is off. Whoever is on it cannot find them there,
 /// so they read the list for the room's others themselves, though they have a
 /// link and the room (`Turn::looks` in src/room_list.rs says how often).
+#[cfg(feature = "chia-read")]
 #[test]
 fn computers_that_are_not_listed_find_those_that_are() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
