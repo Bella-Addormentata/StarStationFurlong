@@ -81,17 +81,17 @@ let listedDims: RoomDims | null = null;
 let planArrived = false;
 /** How far the room's measure had moved when this page last looked (takeRoomShift). */
 let shiftSeen: RoomShift = { x: 0, z: 0 };
-const listeners = new Set<() => void>();
+const listeners = new Set<(mine: boolean) => void>();
 
-function notify(): void {
+function notify(mine: boolean): void {
   for (const l of [...listeners]) {
-    try { l(); } catch (e) { console.error('[floorPlan] listener threw:', e); }
+    try { l(mine); } catch (e) { console.error('[floorPlan] listener threw:', e); }
   }
 }
 
-function planChanged(): void {
+function planChanged(mine = false): void {
   recomputeRoomHalf();
-  notify();
+  notify(mine);
 }
 
 /** `listed`: the size the station list has for the room. It stands while the
@@ -103,7 +103,7 @@ export function bindFloorPlan(doc: Y.Doc, listed?: RoomDims): void {
   planArrived = false;
   listedDims = isRoomDims(listed) ? { cols: listed.cols, rows: listed.rows } : null;
   shiftSeen = readMoved();
-  planMap.observe(planChanged);
+  planMap.observe((event) => planChanged(event.transaction.local));
   if (listedDims) doc.getMap('roomInfo').observe((event) => { if (event.keysChanged.has('owner')) planChanged(); });
   planChanged();
 }
@@ -117,7 +117,8 @@ export function roomPlanArrived(doc: Y.Doc): void {
   if (listedDims) planChanged();
 }
 
-export function subscribeFloorPlan(listener: () => void): () => void {
+/** Told of every change, and whether this game wrote it (`mine`). */
+export function subscribeFloorPlan(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

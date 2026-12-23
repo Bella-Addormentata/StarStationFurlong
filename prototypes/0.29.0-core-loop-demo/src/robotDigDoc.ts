@@ -12,7 +12,8 @@
  *
  * Nothing is written while the robots simply dig. A game aboard writes the
  * book when a robot joins them or stops, when the ship reaches the rocks or
- * leaves them, when a new day's rocks are up, and when a hopper is emptied.
+ * leaves them, when it is made longer or shorter, when a new day's rocks are up,
+ * and when a hopper is emptied.
  * With nobody aboard, whoever comes next works out what was dug meanwhile.
  *
  * Each game (every time a page joins the room) has keys of its own, and clears
@@ -27,21 +28,23 @@
  * began a book have one each, and one made of the two keeps both: then the same
  * pack may have a count for either, and all of that came out of the one hopper.
  *
- * Which robots dig is in the `robot` map (robotDoc.ts), as their routine.
- * Rebinds per join from main.ts, like oreDoc.
+ * Which robots dig is in the `robot` map (robotDoc.ts), as their routine, and
+ * how big the ship is in `floorPlan` (floorPlanDoc.ts). Rebinds per join from
+ * main.ts, like oreDoc.
  */
 
 import * as Y from 'yjs';
+import { DEFAULT_DIMS, isRoomDims } from './floorPlanDoc';
 import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
 import type { OreCount } from './ore';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
 import { ROCK_DAY_MS, nextRocksAt, rockDay, seamsOfDay } from './oreRocks';
 import {
-  MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, mergeBooks, movedTo, robotOf, siteOf,
+  MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, loadLimit, loadOf, mergeBooks, movedTo, robotOf, siteOf,
 } from './robotDig';
-import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipStay } from './robotDig';
-import { readRobotConfig, robotsWorkingOn } from './robotDoc';
+import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipLoad, ShipNow, ShipStay } from './robotDig';
+import { readRobotConfig, robotDockPlaced, robotsWorkingOn } from './robotDoc';
 import type { DigSite } from './stations';
 
 /** With more books than this they are written down as one, so that there never are
@@ -199,6 +202,8 @@ export function robotsDug(day: number, now = Date.now()): Readonly<Record<string
 export interface DiggerView {
   robot: Digger;
   doing: Doing;
+  /** The seam it is at, if it digs. */
+  seam?: string;
   /** What is in its hopper. */
   ore: OreCount;
   /** What the players' packs know that hopper by. */
@@ -209,31 +214,45 @@ export interface DiggerView {
 
 /** The robot of a charging dock, or null for one that never dug. */
 export function diggerAt(dock: string, now = Date.now()): DiggerView | null {
-  const book = digNow(now)?.book;
-  const robot = book && robotOf(book, dock);
-  return robot
-    ? { robot, doing: doingOf(book, dock, now), ore: inHopper(robot), hopper: hopperOf(book, dock), site: siteOf(book) ?? undefined }
-    : null;
+  const run = digNow(now);
+  const robot = run && robotOf(run.book, dock);
+  if (!robot) return null;
+  const { book, digging } = run;
+  const doing = doingOf(run, dock, now);
+  return {
+    robot, doing, seam: doing === 'digging' ? digging.get(dock) : undefined,
+    ore: inHopper(robot), hopper: hopperOf(book, dock), site: siteOf(book) ?? undefined,
+  };
 }
 
 /** What the players' packs know a hopper by. */
 const hopperOf = (book: DigBook, dock: string): string => `${book.ships[0]}:${dock}`;
 
 /** The seam that each robot is at as of now, by its dock: those that dig. */
-export function robotsDigging(now = Date.now()): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const dock of Object.keys(digNow(now)?.book.robots ?? {})) {
-    const { robot, doing } = diggerAt(dock, now)!;
-    if (doing === 'digging') out.set(dock, robot.at!);
-  }
-  return out;
+export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
+  const run = digNow(now);
+  // Those on their way there have yet to start.
+  return run && run.book.at <= now ? run.digging : new Map();
 }
 
-/** When a robot's hopper will be full, if all goes on as it is: undefined for
- *  one that is, or that won't be for days. */
-export function hopperFullAt(dock: string, now = Date.now()): number | undefined {
+/** What the ship has in its hoppers as of now. */
+export function shipLoad(now = Date.now()): ShipLoad {
+  const book = digNow(now)?.book;
+  return {
+    robots: Object.values(book?.robots ?? {}).filter((r) => r.works).length,
+    units: book ? loadOf(book) : 0,
+    limit: loadLimit(tilesOf(ensureMap().doc!)),
+  };
+}
+
+/** When a robot's hopper will be full, and when the ship will have all it can
+ *  carry, if all goes on as it is: undefined for what is so already, or won't be
+ *  for days. */
+export function fullAt(dock: string, now = Date.now()): { hopper?: number; ship?: number } {
   const { run, world } = look(now);
-  return run ? digOn(run.book, now + 2 * ROCK_DAY_MS, world).filled.get(dock) : undefined;
+  if (!run) return {};
+  const { filled, laden } = digOn(run.book, now + 2 * ROCK_DAY_MS, world);
+  return { hopper: filled.get(dock), ship: laden };
 }
 
 // ── Writing ──────────────────────────────────────────────────────────────────
@@ -243,6 +262,15 @@ export function hopperFullAt(dock: string, now = Date.now()): number | undefined
 function crewOf(doc: Y.Doc): DigCrew {
   const docks = [...robotsWorkingOn(doc, 'dig')].filter((dock) => dock !== '__proto__').sort().slice(0, MAX_DIGGERS);
   return new Map(docks.map((dock) => [dock, readRobotConfig(dock)?.ore]));
+}
+
+/** Tiles of floor that the ship says it has: not what a player's list of rooms
+ *  says while it doesn't (floorPlanDoc.ts readRoomDims), as every game aboard has
+ *  to come to the same. */
+function tilesOf(doc: Y.Doc): number {
+  const dims = doc.getMap('floorPlan').get('dims');
+  const { cols, rows } = isRoomDims(dims) ? dims : DEFAULT_DIMS;
+  return cols * rows;
 }
 
 /** What this player's pack took out of the hoppers and the room has no word of
@@ -280,13 +308,13 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
   const doc = map.doc!;
   const { book: was, read, world } = readRecords(map, now);
-  const crew = crewOf(doc);
+  const ship: ShipNow = { crew: crewOf(doc), stay, tiles: tilesOf(doc), hasDock: (dock) => robotDockPlaced(doc, dock) };
   const taken = owed(map, was);
-  if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, crew, stay, now)) return;
+  if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return;
   doc.transact(() => {
     for (const { key, all, instead } of taken) write(map, key, all, instead);
     putBook(map, bookAt(was, now, {
-      crew, stay,
+      ...ship,
       world: { ...world, taken: takenIn(map) },
       name: () => `s${Math.random().toString(36).slice(2, 10)}`,
     }), read);

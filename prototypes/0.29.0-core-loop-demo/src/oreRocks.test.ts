@@ -186,24 +186,27 @@ describe('a rock', () => {
   });
 
   it('has seams that wind over it in even steps and keep apart', () => {
+    // One look at the farthest off of each seam, not one at each point: they
+    // are so many that the looks alone took seconds.
+    const farthest = (offs: number[]): number => offs.reduce((most, off) => Math.max(most, Math.abs(off)), 0);
     for (const rock of rocks) {
       for (const seam of rock.seams) {
-        for (const [i, p] of seam.course.entries()) {
-          expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(1, 9);
-          if (i > 0) expect(Math.acos(Math.min(1, dot(p, seam.course[i - 1]))) * rock.radius).toBeCloseTo(STRETCH_M / STRETCH_POINTS, 4);
-        }
+        expect(farthest(seam.course.map((p) => Math.hypot(p.x, p.y, p.z) - 1))).toBeCloseTo(0, 9);
+        const steps = seam.course.slice(1).map((p, i) => Math.acos(Math.min(1, dot(p, seam.course[i]))) * rock.radius);
+        expect(farthest(steps.map((step) => step - STRETCH_M / STRETCH_POINTS))).toBeCloseTo(0, 4);
         const [first, second] = [stretchOf(seam, 0), stretchOf(seam, 1)];
         expect(first).toHaveLength(STRETCH_POINTS + 1);
         expect(second[0]).toBe(first[STRETCH_POINTS]);
         expect(stretchOf(seam, seam.units - 1).at(-1)).toBe(seam.course.at(-1));
       }
-      let nearest = Infinity;
+      // The nearer two points on a ball are, the greater their product.
+      let nearest = -1;
       for (const [i, a] of rock.seams.entries()) {
         for (const b of rock.seams.slice(i + 1)) {
-          for (const p of a.course) for (const q of b.course) nearest = Math.min(nearest, Math.acos(Math.min(1, dot(p, q))) * rock.radius);
+          for (const p of a.course) for (const q of b.course) nearest = Math.max(nearest, dot(p, q));
         }
       }
-      expect(nearest).toBeGreaterThan(0.9);
+      expect(Math.acos(Math.min(1, nearest)) * rock.radius).toBeGreaterThan(0.9);
     }
   });
 

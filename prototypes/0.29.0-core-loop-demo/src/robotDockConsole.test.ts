@@ -8,10 +8,11 @@ import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { createRobotDockUI, tendMiners, watchMiners } from './devices';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
+import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
-import { bindRobotDigDoc, diggerAt, tendRobotDig } from './robotDigDoc';
+import { bindRobotDigDoc, diggerAt, shipLoad, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, writeFlightRecord } from './shipDoc';
 import { DEFAULT_STATIONS, setStationDirectory } from './stationDirectory';
@@ -99,7 +100,7 @@ function atRingTenMinutes() {
   vi.useFakeTimers({ toFake: ['Date'], now: NOON });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
   const ship = new Y.Doc();
-  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc, bindShipDoc, bindDoorsDoc]) bind(ship);
+  for (const bind of [bindRobotDoc, bindOreDoc, bindRobotDigDoc, bindShipDoc, bindDoorsDoc, bindFloorPlan]) bind(ship);
   writeFlightRecord({ status: 'docked', locationId: RING });
   ship.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
   writeRobotConfig('d1', { routine: 'dig' });
@@ -124,6 +125,16 @@ it.each(['flies home', 'is docked by hand'])('has its mining robots written down
   off();
   vi.setSystemTime(NOON + 60 * 60_000);
   expect(diggerAt('d1')).toMatchObject({ doing: 'away', robot: { got } });
+});
+
+it('has its mining robots go by the ship\'s new size from the moment that is changed, though the player leaves right after', () => {
+  atRingTenMinutes();
+  const off = watchMiners();
+  writeRoomDims(1, 1);
+  off();
+  vi.setSystemTime(NOON + 60 * 60_000);
+  expect(diggerAt('d1')?.doing).toBe('laden');
+  expect(shipLoad()).toEqual({ robots: 1, units: 25, limit: 25 });
 });
 
 it('leaves a flight home to the game that began it, for a second', () => {
@@ -163,6 +174,8 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   writeRobotConfig('d1', { routine: 'dig' });
   tendRobotDig({ site: 'ring' });
   expect(work.innerHTML).toContain('a unit a minute');
+  expect(work.innerHTML).toContain('Hopper: 0 of 50, full in about 50 min.');
+  expect(work.innerHTML).toContain('Ship: 0 of 100 units of ore in all its hoppers.');
   pressIn({ digOre: 'iron' });
   expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron' });
   tendRobotDig({ site: 'ring' }); // the console's own word is that this ship is at a station
