@@ -688,6 +688,13 @@ pub struct MemberEntry {
     pub last_seen: std::time::Instant,
     pub tier: u8,
     pub in_mesh: bool,
+    /// 🤝 This computer dialed the peer because the room's list names it
+    /// (room_list.rs), and no page has asked it yet: the next question of a
+    /// page for the room's state goes to it, whether it has a place in the
+    /// neighbor set or not. It may have what the neighbors lack, and until a
+    /// frame names the room to it, it does not know what the connection is
+    /// for and says nothing on it.
+    pub to_ask: bool,
     pub hints: PeerHints,
     /// #231 P6a: our contact card went out on this connection (once per
     /// connection and room; the maintenance loop sends it in private rooms).
@@ -702,6 +709,7 @@ impl MemberEntry {
             last_seen: std::time::Instant::now(),
             tier,
             in_mesh,
+            to_ask: false,
             hints,
             #[cfg(feature = "chia-read")]
             card_sent: false,
@@ -3577,18 +3585,11 @@ async fn handle_wt_connection_inner(
                         // the bounded NEIGHBOR set (M5.3 in_mesh) — was ALL remote_peers.
                         // At N ≤ D_HIGH every peer is in_mesh, so small rooms are unchanged.
                         let room_id = room_id_inner.as_ref().unwrap();
+                        // A question for the room's state also goes to whoever is owed one.
+                        let question = envelope.kind == "ysync" && is_ysync_question(&envelope.payload);
                         let peers: Vec<iroh::endpoint::Connection> = {
-                            let rooms = hub_clone.rooms.lock().unwrap();
-                            rooms
-                                .get(room_id)
-                                .map(|r| {
-                                    r.remote_peers
-                                        .values()
-                                        .filter(|m| m.in_mesh)
-                                        .map(|m| m.conn.clone())
-                                        .collect()
-                                })
-                                .unwrap_or_default()
+                            let mut rooms = hub_clone.rooms.lock().unwrap();
+                            rooms.get_mut(room_id).map(|room| page_frame_targets(room, question)).unwrap_or_default()
                         };
                         let local_direct_hints = {
                             let fp = hub_clone.fingerprint.lock().unwrap();
@@ -4329,20 +4330,8 @@ async fn dial_peer_inner(
                 {
                     let mut rooms = hub.rooms.lock().unwrap();
                     if let Some(room) = rooms.get_mut(&room_id) {
-                        let in_mesh = mesh_has_room_for(room, dial_tier);
-                        room.remote_peers.insert(
-                            target_pub_key,
-                            MemberEntry::new(
-                                iroh_conn.clone(),
-                                dial_tier,
-                                in_mesh,
-                                PeerHints {
-                                    relay_urls: relay_hints.clone(),
-                                    direct_addrs: direct_hints.clone(),
-                                },
-                            ),
-                        );
-                        room.candidates.remove(&target_pub_key);
+                        let hints = PeerHints { relay_urls: relay_hints.clone(), direct_addrs: direct_hints.clone() };
+                        link_dialed(room, target_pub_key, iroh_conn.clone(), dial_tier, hints, from_list);
                     }
                 }
                 // The connection is read from before the pages are told: what
@@ -5625,6 +5614,80 @@ mod ingest_wiring_tests {
 }
 
 #[cfg(test)]
+mod page_frame_tests {
+    use super::*;
+
+    /// An endpoint on loopback that takes what is dialed to it, and a link to
+    /// it from `dialer`.
+    async fn linked(dialer: &IrohEndpoint) -> (IrohEndpoint, iroh::endpoint::Connection) {
+        let dialed = loopback().await;
+        let at = *dialed.bound_sockets().iter().find(|at| at.is_ipv4()).expect("an IPv4 socket");
+        let accepting = tokio::spawn({
+            let dialed = dialed.clone();
+            async move { dialed.accept().await.expect("a dial").accept().expect("accepted").await.expect("a handshake") }
+        });
+        let conn = dialer.connect(EndpointAddr::new(dialed.id()).with_ip_addr(at), b"ssf").await.expect("the dial lands");
+        accepting.await.expect("the accepting task");
+        (dialed, conn)
+    }
+
+    async fn loopback() -> IrohEndpoint {
+        let builder = IrohEndpoint::builder(Minimal).alpns(vec![b"ssf".to_vec()]);
+        builder.bind_addr("127.0.0.1:0").expect("a loopback address").bind().await.expect("an endpoint on loopback")
+    }
+
+    /// 🤝 Eight computers a pass names have every place among the neighbors,
+    /// each with a copy that does not count, and one from the room's list has
+    /// a good one (room_list.rs): the pages' next question reaches it too.
+    #[tokio::test]
+    async fn a_computer_from_the_rooms_list_is_asked_once_where_the_neighbor_set_is_full() {
+        let me = loopback().await;
+        let ((_named, named), (_listed, listed)) = tokio::join!(linked(&me), linked(&me));
+        let mut room = Room {
+            doc: Doc::new(),
+            local_connections: HashMap::new(),
+            remote_peers: HashMap::new(),
+            candidates: HashMap::new(),
+            retained: RetainStore::new(),
+            served: true,
+        };
+        let peer = |n: usize| SecretKey::from_bytes(&[n as u8 + 1; 32]).public();
+        // To how many of the named ones a page's frame goes, and to how many
+        // of the listed.
+        let goes_to = |room: &mut Room, question: bool| {
+            let targets = page_frame_targets(room, question);
+            [&named, &listed].map(|link| targets.iter().filter(|to| to.remote_id() == link.remote_id()).count())
+        };
+        link_dialed(&mut room, peer(0), listed.clone(), TIER_INTRODUCED, PeerHints::default(), true);
+        assert_eq!(goes_to(&mut room, true), [0, 1], "a neighbor, where there is a place");
+        assert_eq!((goes_to(&mut room, true), goes_to(&mut room, false)), ([0, 1], [0, 1]), "and it stays one");
+        // One that gave its place up again before a page asked.
+        link_dialed(&mut room, peer(0), listed.clone(), TIER_INTRODUCED, PeerHints::default(), true);
+        room.remote_peers.get_mut(&peer(0)).expect("linked").in_mesh = false;
+        assert_eq!((goes_to(&mut room, true), goes_to(&mut room, true)), ([0, 1], [0, 0]));
+        room.remote_peers.clear();
+
+        for n in 0..D_HIGH {
+            link_dialed(&mut room, peer(n), named.clone(), TIER_ROOM, PeerHints::default(), false);
+        }
+        link_dialed(&mut room, peer(D_HIGH), listed.clone(), TIER_INTRODUCED, PeerHints::default(), true);
+        assert_eq!(goes_to(&mut room, false), [D_HIGH, 0], "a change goes to the neighbors alone");
+        assert_eq!(goes_to(&mut room, true), [D_HIGH, 1], "the question to the listed one too");
+        assert_eq!(goes_to(&mut room, true), [D_HIGH, 0], "and once");
+        // One that the room's gossip named waits for a place, as before.
+        link_dialed(&mut room, peer(D_HIGH), listed.clone(), TIER_INTRODUCED, PeerHints::default(), false);
+        assert_eq!(goes_to(&mut room, true), [D_HIGH, 0]);
+    }
+
+    #[test]
+    fn a_question_is_a_sync_frame_of_the_first_step() {
+        assert!(is_ysync_question(&[0, 0, 1, 0]));
+        // An answer, an update, another kind of frame, and less than one.
+        assert!([&[0u8, 1, 1, 0][..], &[0, 2, 1, 0], &[1, 0], &[0], &[]].iter().all(|payload| !is_ysync_question(payload)));
+    }
+}
+
+#[cfg(test)]
 mod room_lock_tests {
     use super::*;
     use std::time::{Duration, Instant};
@@ -6284,6 +6347,29 @@ fn mesh_has_room_for(room: &Room, tier: u8) -> bool {
         .min()
         .map(|weakest| tier > weakest)
         .unwrap_or(true)
+}
+
+/// A dial of `peer` landed: it is one of the room's peers now, and one of its
+/// neighbors where there is a place. `from_list`: the room's list named it
+/// ([`MemberEntry::to_ask`]).
+fn link_dialed(room: &mut Room, peer: PublicKey, conn: iroh::endpoint::Connection, tier: u8, hints: PeerHints, from_list: bool) {
+    let in_mesh = mesh_has_room_for(room, tier);
+    room.remote_peers.insert(peer, MemberEntry { to_ask: from_list, ..MemberEntry::new(conn, tier, in_mesh, hints) });
+    room.candidates.remove(&peer);
+}
+
+/// Whom a frame of one of the room's pages goes to: the neighbors, and with a
+/// `question` for the room's state also those that are owed one, which they
+/// are no longer then ([`MemberEntry::to_ask`]).
+fn page_frame_targets(room: &mut Room, question: bool) -> Vec<iroh::endpoint::Connection> {
+    let mut targets = Vec::new();
+    for member in room.remote_peers.values_mut() {
+        let owed = question && std::mem::take(&mut member.to_ask);
+        if member.in_mesh || owed {
+            targets.push(member.conn.clone());
+        }
+    }
+    targets
 }
 
 fn msg_id_hex(id: &MsgId) -> String {
@@ -7131,6 +7217,11 @@ fn is_ysync_state_frame(payload: &[u8]) -> bool {
         }
     }
     false
+}
+
+/// True when a ysync payload asks for the room's state (SyncStep1).
+fn is_ysync_question(payload: &[u8]) -> bool {
+    matches!(read_var_uint(payload, 0), Ok((0, at)) if matches!(read_var_uint(payload, at), Ok((0, _))))
 }
 
 async fn handle_ysync_message<W: AsyncWriteExt + Unpin>(

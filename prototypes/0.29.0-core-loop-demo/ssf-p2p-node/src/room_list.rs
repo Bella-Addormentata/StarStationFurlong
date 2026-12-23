@@ -239,6 +239,16 @@ pub(crate) fn hours_to_read(now: u64) -> Vec<u64> {
     out
 }
 
+/// The hours whose lists a computer is taken off at `now`: those of
+/// [`hours_standing`], and the next two, where it may have written itself in
+/// before its clock was put back. What it wrote into a later one the DHT has
+/// dropped by about the time that list is read (after two hours, BEP 44).
+fn hours_to_leave(now: u64) -> Vec<u64> {
+    let mut out = hours_standing(now);
+    out.extend([bucket_of(now) + 1, bucket_of(now) + 2]);
+    out
+}
+
 /// `entries` as the item's value.
 pub(crate) fn seal_list(key: &[u8; 32], entries: &[Listed]) -> Vec<u8> {
     let entries = &entries[..entries.len().min(LIST_MAX)];
@@ -380,12 +390,13 @@ impl SharedNote for RoomNote<'_> {
     }
 
     /// Switched off, a computer leaves the list as it is where no version
-    /// has an entry of its, or the newest has its mark already. Where others'
-    /// marks have every place, it goes on trying until one of them ends, or
-    /// the last entry of its own does.
+    /// has an entry of its, or the newest has its mark already. One it wrote
+    /// while its clock was far ahead counts too: it does not stand yet, but
+    /// will. Where others' marks have every place, it goes on trying until
+    /// one of them ends, or the last entry of its own does.
     fn merged(&self, versions: &[Version<Listed>], now: u64) -> Result<Option<Vec<Listed>>, String> {
         let mark = off_name(&self.room_key, &self.me);
-        let listed = || versions.iter().flat_map(|(_, entries)| entries).any(|entry| entry.node == self.me && entry.stands(now));
+        let listed = || versions.iter().flat_map(|(_, entries)| entries).any(|entry| entry.node == self.me && entry.until > now);
         let mine = match self.mine() {
             Some(mine) => mine,
             None if self.settled(versions, now) || !listed() => return Ok(None),
@@ -465,7 +476,7 @@ async fn write_list(
         let note = RoomNote { room_key: *room_key, seal: list_seal(room_key, hour), me, entry, switch };
         shared_note::leave(dht, &list_signer(room_key, hour), &note, READ_WAIT).await.map(computers)
     };
-    let hours = if entry.is_some() { vec![bucket_of(now)] } else { hours_standing(now) };
+    let hours = if entry.is_some() { vec![bucket_of(now)] } else { hours_to_leave(now) };
     let mut left = n0_future::join_all(hours.into_iter().map(leave)).await.into_iter().collect::<Result<Vec<_>, _>>()?;
     Ok(left.swap_remove(0))
 }
@@ -1061,9 +1072,10 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
 /// and it is knocked on there. The caller made the claim (`hub.dialing`).
 /// Where nothing answers the dial ends: the list has others, so nothing of
 /// Chia is read or written for one of them. The room's list introduced it, as
-/// the room's gossip does others, and the link ranks with theirs: where this
+/// the room's gossip does others, and the link ranks with theirs. Where this
 /// computer passes things on to as many as it does at most
-/// ([`crate::D_HIGH`]), a link to another group finds its place all the same.
+/// ([`crate::D_HIGH`]) and none of them ranks lower, it is asked for the
+/// room's state all the same ([`crate::MemberEntry::to_ask`]).
 async fn dial(hub: SharedHub, endpoint: IrohEndpoint, room: String, node: PublicKey) {
     let relays = hub.configured_relays.clone();
     crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_INTRODUCED, None, true).await;
@@ -1148,6 +1160,9 @@ mod tests {
         // An entry of this computer's own may stand on the first two alone.
         assert_eq!(hours_standing(500_000 * BUCKET_SECS + 19 * 60), [500_000, 499_999]);
         assert_eq!(hours_standing(500_000 * BUCKET_SECS + 50 * 60), [500_000]);
+        // Where its clock was put back since, it stands on a later one.
+        assert_eq!(hours_to_leave(500_000 * BUCKET_SECS + 19 * 60), [500_000, 499_999, 500_001, 500_002]);
+        assert_eq!(hours_to_leave(500_000 * BUCKET_SECS + 58 * 60), [500_000, 500_001, 500_002]);
     }
 
     /// A computer renews every eleven minutes at the latest, so a reader
@@ -1764,6 +1779,27 @@ mod tests {
         assert_eq!(nodes(read_list(&newcomer, &room, vec![hour - 1]).await), [node(1)]);
         assert_eq!(write_list(&first, &on, &room, node(1), None, hour * BUCKET_SECS + 60).await.map(nodes), Ok(vec![]));
         assert!(read_list(&newcomer, &room, vec![hour - 1]).await.is_empty());
+
+        // Its clock was put back since it wrote itself in, by four minutes
+        // over the full hour, or by a whole one, whose entry does not stand
+        // yet: it goes off the later list as well.
+        for (room, back) in [([24u8; 32], 240), ([25u8; 32], 3600)] {
+            let ahead = Listed { until: now + STAND + back, ..entry(1, true) };
+            let written_at = hour * BUCKET_SECS + 120;
+            write_list(&first, &on, &room, node(1), Some(ahead), written_at).await.expect("it is written");
+            let lines = || {
+                let newcomer = &newcomer;
+                async move {
+                    let public = list_signer(&room, hour).verifying_key().to_bytes();
+                    let stored = read_versions(newcomer, &public, READ_WAIT).await.expect("the DHT answers").items;
+                    stored.first().and_then(|item| open_list(&list_seal(&room, hour), item.value())).expect("the list")
+                }
+            };
+            assert_eq!(lines().await, [ahead]);
+            assert_eq!(write_list(&first, &on, &room, node(1), None, written_at - back).await.map(nodes), Ok(vec![]));
+            let left = lines().await;
+            assert!(left.len() == 1 && left[0].off, "{back} s: {left:?}");
+        }
     }
 
     /// A room's list on which every read finds `there`, whatever was written:
