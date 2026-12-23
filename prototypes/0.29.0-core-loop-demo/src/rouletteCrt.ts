@@ -55,10 +55,13 @@ export const NUMBERS_ON_CRT = SIDE.tiles.length;
 
 const GLASS = '#05070A';
 const INK = '#FFF8E8';
+/** Each colour's tile: `edge` round the newest, `rim` round the others. (A
+ *  red tile's rim is darker than the tile: seen small, a light one runs
+ *  together with the red tile beside it.) */
 const TILE = {
-  red: { fill: '#C9302C', edge: '#FF7A66' },
-  black: { fill: '#14171D', edge: '#8B93A3' },
-  green: { fill: '#17803F', edge: '#5FE08F' },
+  red: { fill: '#C9302C', edge: '#FF7A66', rim: '#6B1512' },
+  black: { fill: '#14171D', edge: '#8B93A3', rim: '#8B93A3' },
+  green: { fill: '#17803F', edge: '#5FE08F', rim: '#0B4A23' },
 } as const;
 
 /** How much wider and taller each stroke is than its font pixels. */
@@ -117,7 +120,7 @@ export function paintNumberCrt(tube: PixelSurface, numbers: readonly number[], e
     const t = tiles[i];
     const look = TILE[pocketColor(n)];
     const line = i === 0 ? 2 : 1;
-    c.fillStyle = look.edge;
+    c.fillStyle = i === 0 ? look.edge : look.rim;
     c.fillRect(t.x + 1, t.y + 1, t.w - 2, t.h - 2);
     c.fillStyle = look.fill;
     c.fillRect(t.x + 1 + line, t.y + 1 + line, t.w - 2 - line * 2, t.h - 2 - line * 2);

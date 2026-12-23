@@ -95,6 +95,9 @@ describe.each(VIEWS)('the picture from $from of the table', (view) => {
     // (One more has no place: it is left off.)
     const at = painted(new Array(NUMBERS_KEPT + 1).fill(36));
     for (const t of view.tiles) expect(at(t.x + 4, t.y + 4)).toBe(RED);
+    // Red beside red: a darker line keeps the small ones apart.
+    const light = (hex: string) => [1, 3, 5].reduce((sum, i) => sum + parseInt(hex.slice(i, i + 2), 16), 0);
+    for (const t of view.tiles.slice(1)) for (const x of [t.x, t.x + 1]) expect(light(at(x, t.y + 4))).toBeLessThan(light(RED) * 0.6);
     if (!view.end) expect([view.tiles.length, NUMBERS_ON_CRT]).toEqual([NUMBERS_KEPT, NUMBERS_KEPT]);
   });
 
