@@ -12,6 +12,10 @@
  *    settles once the rest comes.
  * And a bettor's ↶ take-down on such a doc: refused, and said so, not told
  * TAKEN DOWN with the bets still riding.
+ * 🤖 A table the owner's robot runs, seen from a guest's page: how long its
+ * bets stay open is the owner's to set there too (issue #77); with the owner
+ * gone the round waits for them, the page says so, and the guest's chips come
+ * back off the felt though the bets' time has run out.
  *
  * The UI needs a DOM: this file stubs just enough of one (createElement,
  * listeners, querySelector) to mount the focused table, press its keys and
@@ -88,15 +92,17 @@ vi.stubGlobal('window', {
 });
 
 const {
-  bindCasinoDoc, buyInChips, casinoWhole, readChips, readMyBets, readMyCrapsBets, readTableState,
-  writeCrapsFairnessPref, writeMyBets, writeMyCrapsBets,
+  bindCasinoDoc, buyInChips, casinoWhole, readBetTime, readChips, readCrapsTableState, readMyBets, readMyCrapsBets, readTableState,
+  writeCrapsFairnessPref, writeCrapsTableState, writeMyBets, writeMyCrapsBets, writeTableState,
 } = await import('./casinoDoc');
 const {
-  noteTablesRunning, openBetting, RECONNECTING_NOTICE, setSoleCroupierPredicate, TABLE_LEASE_LAPSE_MS,
+  beatCroupier, croupierAway, HEARTBEAT_STALE_MS, noteTablesRunning, openBetting, RECONNECTING_NOTICE, setSoleCroupierPredicate,
+  TABLE_LEASE_LAPSE_MS, tickAutoCroupier,
 } = await import('./croupier');
 const { openCrapsBetting } = await import('./crapsCroupier');
 const { tickFairSeeds } = await import('./fairTableSeeds');
-const { createCasinoTableUI } = await import('./casinoTableSession');
+const { casinoTablesFrame, createCasinoTableUI, tableInMotion } = await import('./casinoTableSession');
+const { FURNITURE } = await import('./furniture');
 const { getPlayerId } = await import('./identity');
 
 const T0 = 2_000_000_000;
@@ -460,5 +466,236 @@ describe("presses while the table's own state is in the part of an update still 
     ui.unmount();
     Y.applyUpdate(doc, rest);
     expect(said).toContain(RECONNECTING_NOTICE);
+  });
+});
+
+describe("a table the owner's robot runs, from a guest's page", () => {
+  const me = getPlayerId();
+
+  /** Table t open, my 10 on it, its bets closing at T0 + 18 s, the owner's
+   *  page beating (its writes are this spec's). */
+  function opened(game: 'roulette' | 'craps', t: string): void {
+    buyInChips(me, 100);
+    writeCrapsFairnessPref(t, 'rng');
+    if (game === 'roulette') {
+      openBetting(t, 1);
+      writeMyBets(t, me, 1, red);
+      writeTableState(t, { ...readTableState(t)!, phaseDeadline: T0 + 18_000 });
+    } else {
+      openCrapsBetting(t, 1, null);
+      writeMyCrapsBets(t, me, [{ type: 'field', amount: 10 }]);
+      writeCrapsTableState(t, { ...readCrapsTableState(t)!, phaseDeadline: T0 + 18_000 });
+    }
+    beatCroupier(t);
+  }
+
+  /** The focused table on this page. */
+  function seated(game: 'roulette' | 'craps', t: string, house = false) {
+    const ui = createCasinoTableUI({ itemId: t, game, isHouse: () => house, stand: null, visual: null });
+    const host = new FakeEl();
+    ui.mount(host as unknown as HTMLElement);
+    const [capture, bar] = host.children;
+    const key = (k: string): void => capture.fire('keydown', { key: k, preventDefault() {}, stopPropagation() {} });
+    const cardEl = (): FakeEl | undefined => host.children.find((c) => c !== capture && c !== bar);
+    const card = (): FakeEl => {
+      if (!cardEl()) key('s');
+      return cardEl()!;
+    };
+    return {
+      key,
+      /** World's frames for `ms`; the owner's page beats every 3 s if `owner`. */
+      frames: async (ms: number, owner: boolean): Promise<void> => {
+        for (let left = ms; left > 0; left -= 100) {
+          await run(100);
+          if (owner && left % 3_000 === 0) beatCroupier(t);
+          ui.update(0.1);
+        }
+      },
+      status: () => bar.querySelector('[data-status]').textContent,
+      said: () => bar.querySelector('[data-live]').textContent.replace(/\u200b/g, ''),
+      card: () => card().innerHTML,
+      press: (act: string): void => card().fire('click', {
+        target: { closest: () => ({ dataset: { act } }) }, preventDefault() {}, stopPropagation() {},
+      }),
+      unmount: () => ui.unmount(),
+    };
+  }
+
+  for (const game of ['roulette', 'craps'] as const) {
+    it(`${game}: with the owner gone the line says the round waits for them, and my chips come back though the bets' time is up`, async () => {
+      const t = `${game}-owner-away`;
+      opened(game, t);
+      const g = seated(game, t);
+      await g.frames(6_000, true);
+      expect(g.status()).toContain('PLACE YOUR BETS · 12s');
+      expect(g.card()).toContain(`🤖 THE ROBOT ${game === 'craps' ? 'STICKMAN' : 'CROUPIER'} RUNS THIS TABLE ON A TIMER`);
+      expect(g.card().includes('BETS STAY OPEN')).toBe(game === 'roulette');
+      // The owner's computer goes off; for nine seconds nobody can tell.
+      beatCroupier(t);
+      await g.frames(HEARTBEAT_STALE_MS - 1_000, false);
+      expect(g.status()).toContain('PLACE YOUR BETS');
+      await g.frames(6_000, false); // past the end of the bets' time
+      const no = game === 'craps' ? '🎲 THE OWNER IS AWAY — NO ROLL' : '🎡 THE OWNER IS AWAY — NO SPIN';
+      expect(g.status()).toBe(`${no} UNTIL THEY ARE BACK · YOU CAN TAKE YOUR CHIPS BACK`);
+      expect(g.card()).toContain('THE OWNER IS AWAY · THE TABLE WAITS UNTIL THEY ARE BACK'); // (the open card, drawn again by the frame)
+      expect(readChips(me)).toBe(90);
+      g.key('c');
+      expect(g.said()).toMatch(/^TAKEN DOWN — 10 BACK TO YOUR RAIL/);
+      expect(readChips(me)).toBe(100);
+      await g.frames(100, false);
+      expect(g.status()).toBe(`${no} UNTIL THEY ARE BACK`);
+      // …and with the owner back it is the bets' time again.
+      beatCroupier(t);
+      await g.frames(100, false);
+      expect(g.status()).not.toContain('AWAY');
+      expect(g.card()).not.toContain('OWNER IS AWAY');
+      g.unmount();
+    });
+  }
+
+  it('with the owner there, chips stay down once the bets\' time is up', async () => {
+    const t = 'roulette-owner-here';
+    opened('roulette', t);
+    const g = seated('roulette', t);
+    await g.frames(21_000, true); // the owner's page is late with its close
+    g.key('c');
+    expect(g.said()).toBe('NO MORE BETS — THOSE CHIPS STAY');
+    expect(readChips(me)).toBe(90);
+    g.unmount();
+  });
+
+  it('a wheel nobody\'s robot ever ran is not one its owner left', async () => {
+    const t = 'roulette-by-hand';
+    writeCrapsFairnessPref(t, 'rng');
+    openBetting(t, 1);
+    const g = seated('roulette', t);
+    await g.frames(2 * HEARTBEAT_STALE_MS, false);
+    expect(g.status()).toContain('ROUND 1 — PLACE YOUR BETS');
+    expect(g.card()).toContain('THE HOUSE SPINS WHEN THE BETS ARE DOWN');
+    g.unmount();
+  });
+
+  it('is judged by this page\'s clock: an owner\'s clock an hour ahead or behind changes nothing', async () => {
+    for (const off of [HOUR, -HOUR]) {
+      const t = `roulette-other-clock-${off}`;
+      const beat = (): void => { doc.getMap('casino').set(`croupier:${t}`, Date.now() + off); };
+      beat();
+      const watch = async (ms: number, owner: boolean): Promise<boolean> => {
+        for (let left = ms; left > 0; left -= 100) {
+          await run(100);
+          if (owner && left % 3_000 === 0) beat();
+          croupierAway(t);
+        }
+        return croupierAway(t);
+      };
+      expect(await watch(2 * HEARTBEAT_STALE_MS, true)).toBe(false);
+      expect(await watch(2 * HEARTBEAT_STALE_MS, false)).toBe(true);
+    }
+  });
+
+  it('a page back from a sleep watches the owner anew before it says so', async () => {
+    const t = 'roulette-page-slept';
+    opened('roulette', t);
+    const g = seated('roulette', t);
+    await g.frames(3_000, true);
+    vi.setSystemTime(Date.now() + 600_000); // nothing ran, and nothing came in, for ten minutes
+    await g.frames(HEARTBEAT_STALE_MS - 1_000, false);
+    expect(g.status()).not.toContain('AWAY');
+    await g.frames(12_000, false);
+    expect(g.status()).toContain('AWAY');
+    g.unmount();
+  });
+
+  it('the owner sets there too how long bets stay open, and the robot counts it from the next window on', async () => {
+    setSoleCroupierPredicate(() => true); // this page is the owner's: its robot drives
+    const t = 'roulette-owner-sets';
+    writeCrapsFairnessPref(t, 'rng');
+    noteTablesRunning(Date.now());
+    tickAutoCroupier(t); // the table opened…
+    beatCroupier(t); // …and the robot at it
+    const owner = seated('roulette', t, true);
+    expect(owner.card()).toContain('18 SECONDS');
+    owner.press('bet-time-more');
+    expect(owner.said()).toBe('BETS STAY OPEN 20 SECONDS');
+    expect(readBetTime(t)).toBe(20);
+    writeMyBets(t, BOB, 1, red);
+    tickAutoCroupier(t);
+    expect(readTableState(t)?.phaseDeadline).toBe(Date.now() + 20_000);
+    owner.press('bet-time-less');
+    expect(owner.said()).toBe('BETS STAY OPEN 18 SECONDS · FROM THE NEXT ROUND ON');
+    tickAutoCroupier(t);
+    expect(readTableState(t)?.phaseDeadline).toBe(Date.now() + 20_000);
+    owner.unmount();
+    const guest = seated('roulette', t);
+    expect(guest.card()).toContain('18 SECONDS');
+    expect(guest.card()).not.toContain('data-act="bet-time');
+    guest.press('bet-time-more');
+    expect(readBetTime(t)).toBe(18);
+    guest.unmount();
+  });
+
+  it('a win is told by neither the status line nor my rail until the ball lies, and the robot can tell that it still rolls', async () => {
+    setSoleCroupierPredicate(() => true);
+    const t = 'roulette-owner-roll';
+    FURNITURE.push({ id: t, kind: 'roulette-table', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    writeCrapsFairnessPref(t, 'rng');
+    buyInChips(me, 100);
+    openBetting(t, 1);
+    // Whatever comes up pays me something.
+    writeMyBets(t, me, 1, [{ type: 'red', amount: 10 }, { type: 'black', amount: 10 }, { type: 'straight', pick: 0, amount: 1 }]);
+    const balance = readChips(me);
+    let stopsAt = -Infinity;
+    let rail = -1;
+    const h = new Proxy({} as Record<PropertyKey, unknown>, {
+      get: (_t, key) => {
+        if (key === 'game') return 'roulette';
+        if (key === 'halfX') return 0.94;
+        if (key === 'halfZ') return 0.44;
+        if (key === 'toScreen') return () => null;
+        if (key === 'wheelSpinning') return () => Date.now() < stopsAt;
+        if (key === 'wheelSpin') return () => { stopsAt = Date.now() + 5_000; };
+        if (key === 'setRailStacks') return (st: readonly { denom: number; count: number }[]) => { rail = st.reduce((k, x) => k + x.denom * x.count, 0); };
+        return () => undefined;
+      },
+    }) as unknown as import('./casinoTable3d').CasinoTableVisualHandle;
+    const ui = createCasinoTableUI({ itemId: t, game: 'roulette', isHouse: () => false, stand: 0, visual: h });
+    const host = new FakeEl();
+    ui.mount(host as unknown as HTMLElement);
+    const status = (): string => host.children[1].querySelector('[data-status]').textContent;
+    expect(rail).toBe(balance);
+    let rolled = 0;
+    const lies = (): boolean => stopsAt > 0 && Date.now() >= stopsAt;
+    for (let i = 0; i < 400 && !lies(); i++) {
+      casinoTablesFrame(0.1, new Map([[t, h]]));
+      if (lies()) break;
+      tickAutoCroupier(t);
+      for (let k = 0; k < 5; k++) await Promise.resolve();
+      if (readTableState(t)?.phase === 'settled') {
+        for (const look of [() => {}, () => ui.update(0.1)]) {
+          look();
+          rolled += 1;
+          expect(status()).toBe('🎡 NO MORE BETS — THE BALL IS ROLLING…');
+          expect(rail).toBe(balance);
+          expect(tableInMotion(t, h)).toBe(true);
+        }
+      } else ui.update(0.1);
+      await run(100);
+    }
+    expect(rolled).toBeGreaterThan(90);
+    casinoTablesFrame(0.1, new Map([[t, h]]));
+    ui.update(0.1);
+    expect(tableInMotion(t, h)).toBe(false);
+    expect(status()).toMatch(/^● \d+ (RED|BLACK|GREEN) — YOU WIN$/);
+    expect(readChips(me)).toBeGreaterThan(balance);
+    expect(rail).toBe(readChips(me));
+    ui.unmount();
+    // Another room's table under the same id, its result showing as this page
+    // comes in: found so, never spun here.
+    const there = { ...readTableState(t)!, round: 5 };
+    bindCasinoDoc(new Y.Doc());
+    writeTableState(t, there);
+    expect(tableInMotion(t, h)).toBe(false);
+    casinoTablesFrame(0.1, new Map([[t, h]]));
+    expect(tableInMotion(t, h)).toBe(false);
   });
 });

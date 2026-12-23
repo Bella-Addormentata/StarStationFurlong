@@ -3583,9 +3583,12 @@ impl House {
         let done = revealed_now.map_or(done, |r| r.max(done));
 
         if friendly || stepping {
-            // Step down: the outstanding commitment (the lowest round past
-            // the last revealed that has one), unless a close names it (then
-            // its reveal, above, carries none on).
+            // Step down: the outstanding commitment, unless a close names it
+            // (then its reveal, above, carries none on). It is the highest
+            // round's that has one: with two of the owner's houses on, this
+            // one may have joined rounds below it that the other decided.
+            // Lifting one of those says nothing, and a stop has one tick to
+            // lift the one that stands.
             if revealed_now.is_some() {
                 return;
             }
@@ -3599,10 +3602,7 @@ impl House {
             }
             // (🔒 At a game, from past its base, whose rounds a checkpoint may run far ahead of this house's.)
             let from = if fo { (done + 1).max(read.base_u + 1) } else { done + 1 };
-            let Some(r) = (from..=read.next_round().max(from)).find(|r| carried(*r, self) || joined(*r, self)) else { return };
-            if !mine(r) {
-                return;
-            }
+            let Some(r) = (from..=read.next_round().max(from)).rev().find(|r| mine(*r) && (carried(*r, self) || joined(*r, self))) else { return };
             let commit = self.commit(ctx, r);
             if read.closes_at(r).any(|c| c.h.as_deref() == Some(commit.as_str())) {
                 return;

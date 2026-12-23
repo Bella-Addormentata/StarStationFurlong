@@ -1167,7 +1167,9 @@ export class SimHouse {
     if (revealedNow !== null) done = Math.max(done, revealedNow);
 
     if (friendly || this.steppingDown) {
-      // Step down: the outstanding commitment, unless a close names it.
+      // Step down: the outstanding commitment, unless a close names it: the
+      // highest round's that has one (house.rs table_duties: below it are
+      // only joins of rounds another of the owner's houses decided).
       if (revealedNow !== null) return;
       // 🔒 Not at its node's stop at a FAIR ONLY game with no end order (house.rs table_duties): no table carries on
       // Friendly there, and a lifted commitment could never be made again, so the game would wait for an END FAIR
@@ -1175,13 +1177,13 @@ export class SimHouse {
       // pages hear it (the round on this commitment voids).
       if (game && !friendly) return;
       let r: number | null = null;
-      for (let at = done + 1; at <= Math.max(nextRound(), done + 1); at++) {
-        if (carried(at) || joined(at)) {
+      for (let at = Math.max(nextRound(), done + 1); at > done; at--) {
+        if (mine(at) && (carried(at) || joined(at))) {
           r = at;
           break;
         }
       }
-      if (r === null || !mine(r)) return;
+      if (r === null) return;
       const commit = this.commit(ctx, r);
       if (closesAt(r).some((c) => c.h === commit)) return;
       const rec = this.signed('hreveal', ctx, { r, s: this.seed(ctx, r), x: [], n: [], k: this.pub });

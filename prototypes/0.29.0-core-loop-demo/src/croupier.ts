@@ -39,6 +39,8 @@
  */
 
 import {
+  BET_TIME_MAX,
+  BET_TIME_MIN,
   casinoDocEpoch,
   casinoWhole,
   clearTableKeys,
@@ -51,6 +53,7 @@ import {
   isComputedTable,
   putTableBack,
   readAllBets,
+  readBetTime,
   readCroupierBeat,
   readEmptiedLists,
   readFeltStakes,
@@ -86,8 +89,27 @@ import {
 } from './fairTableSeeds';
 
 /** Betting window once the first chip lands (the clock arms on a real bet, so a
- *  quiet table never spins nothing). */
+ *  quiet table never spins nothing), at a table whose owner set no other
+ *  (betWindowMs). */
 export const BET_WINDOW_MS = 18_000;
+/** 🎡 The bet times the ⚙ card steps through (seconds; casinoDoc readBetTime). */
+export const BET_TIMES: readonly number[] = [BET_TIME_MIN, 12, 15, BET_WINDOW_MS / 1000, 20, 25, 30, 35, 40, BET_TIME_MAX];
+
+/** 🎡 How long roulette table `tableId`'s bets stay open once the first chip
+ *  lands, as its owner has it set now (issue #77). A round takes it as its
+ *  window starts and keeps it, so a change goes for the rounds after it:
+ *  nobody at the table loses time they were counting on. */
+export function betWindowMs(tableId: string): number {
+  return (readBetTime(tableId) ?? BET_WINDOW_MS / 1000) * 1000;
+}
+
+/** 🎡 The bet time one step longer or shorter than table `tableId`'s, for the
+ *  ⚙ card's + and −; null past the last. */
+export function nextBetTime(tableId: string, longer: boolean): number | null {
+  const now = betWindowMs(tableId) / 1000;
+  const next = longer ? BET_TIMES.find((t) => t > now) : [...BET_TIMES].reverse().find((t) => t < now);
+  return next ?? null;
+}
 /** "No more bets" beat before the wheel resolves. */
 export const CLOSING_MS = 3_000;
 /** How long the settled result + payouts stay up before the next round opens
@@ -110,7 +132,7 @@ export const SPIN_TAKEOVER_MS = 15_000;
 /** Operator heartbeat cadence — how often the driver refreshes `croupier:<id>`. */
 export const HEARTBEAT_MS = 3_000;
 /** A beat older than this ⇒ the operator is gone; fall back to manual controls. */
-const HEARTBEAT_STALE_MS = 9_000;
+export const HEARTBEAT_STALE_MS = 9_000;
 
 // ── Operator election seam (mirrors editMode.canEditRoom) ────────────────────
 
@@ -684,6 +706,11 @@ export function dropBareSwitch(tableId: string, now: number): boolean {
   return true;
 }
 
+/** 🎡 The betting window this page armed last at each table (the incarnation
+ *  and round it is of, and its length), so a bet time made shorter while it
+ *  runs doesn't cut it (tickAutoCroupier). */
+const armedFor = new Map<string, { inc: string; round: number; ms: number }>();
+
 /**
  * One operator tick for one table. Idempotent per frame — only writes on a real
  * transition. The window ARMS on the first bet (so an empty table stays quiet),
@@ -721,7 +748,12 @@ export function tickAutoCroupier(tableId: string): void {
     }
     return;
   }
-  const span = s.phase === 'betting' ? BET_WINDOW_MS : s.phase === 'closing' ? CLOSING_MS : SHOW_MS;
+  const betMs = betWindowMs(tableId);
+  // (The window this page armed runs out as it was armed, whatever the owner
+  // has set since.)
+  const armed = armedFor.get(tableId);
+  const armedMs = armed?.inc === tableIncOf(tableId, s) && armed.round === s.round ? armed.ms : 0;
+  const span = s.phase === 'betting' ? Math.max(betMs, armedMs) : s.phase === 'closing' ? CLOSING_MS : SHOW_MS;
   const deadline = timerOnThisClock(s, span, now);
   if (deadline !== s.phaseDeadline) {
     writeTableState(tableId, { ...s, phaseDeadline: deadline });
@@ -731,7 +763,8 @@ export function tickAutoCroupier(tableId: string): void {
     if (s.phaseDeadline == null) {
       // Arm the clock the moment the first chip is on the felt.
       if (Object.keys(readAllBets(tableId, s.round)).length > 0) {
-        writeTableState(tableId, { ...s, phaseDeadline: now + BET_WINDOW_MS });
+        armedFor.set(tableId, { inc: tableIncOf(tableId, s), round: s.round, ms: betMs });
+        writeTableState(tableId, { ...s, phaseDeadline: now + betMs });
       }
     } else if (now >= s.phaseDeadline) {
       closeBetting(tableId, s, CLOSING_MS);
@@ -845,6 +878,33 @@ export function beatCroupier(tableId: string): void {
 export function isCroupierLive(tableId: string): boolean {
   const beat = readCroupierBeat(tableId);
   return beat != null && Date.now() - beat < HEARTBEAT_STALE_MS;
+}
+
+/** When this page last saw each owner-run table's heartbeat change (in which
+ *  doc, and since which wake), by this page's clock. */
+const beatSeen = new Map<string, { epoch: number; wake: number; beat: number; at: number }>();
+
+/**
+ * 🤖 Has the owner of an owner-run table left it: is its heartbeat one this
+ * page hasn't seen change for HEARTBEAT_STALE_MS? Nobody else's page drives
+ * it, so its round stands as it is until they are back: no window closes and
+ * nothing settles. Watched on this page's own clock (isCroupierLive compares
+ * two devices' clocks, which is close enough for where the robot stands, not
+ * for telling a player that the table waits). No at a computed table, which
+ * waits for nobody, at one no robot has run (a shared room's, spun by hand),
+ * and while this page catches up after a sleep or a join.
+ */
+export function croupierAway(tableId: string, now = Date.now()): boolean {
+  const beat = readCroupierBeat(tableId);
+  if (beat === null || isComputedTable(tableId)) return false;
+  const epoch = casinoDocEpoch();
+  const wake = tablesWakeCount();
+  const seen = beatSeen.get(tableId);
+  if (!seen || seen.epoch !== epoch || seen.wake !== wake || seen.beat !== beat || seen.at > now) {
+    beatSeen.set(tableId, { epoch, wake, beat, at: now });
+    return false;
+  }
+  return now - seen.at >= HEARTBEAT_STALE_MS && tablesAwake(now);
 }
 
 // ── Narration ─────────────────────────────────────────────────────────────────

@@ -33,7 +33,8 @@
  * still "closing" until every page could have seen the late seeds (the grace
  * and a second more); a decided round is "settled" for SHOW_MS from when this
  * page saw it decided; then "betting" on the next round, whose window arms on
- * the first chip seen and runs BET_WINDOW_MS from then (or from the end of
+ * the first chip seen and runs the owner's bet time (croupier betWindowMs,
+ * BET_WINDOW_MS at a table with none set) from then (or from the end of
  * the show, if later). A window that runs out with nothing on the felt
  * (every chip taken down) arms again on the next chip.
  *
@@ -258,7 +259,7 @@ import type { CkRec, DeedOffer, FinRec, XferRec } from './computedFairOnly';
 import { HOUSE_HEARD_MS, roomSignBytes } from './computedHouse';
 import type { DelegationRec } from './computedHouse';
 import {
-  BET_WINDOW_MS, canRunCroupier, CRAPS_BET_WINDOW_MS, CRAPS_SHOOTER_MS, CRAPS_SHOW_MS, leaseIsOldBuild, refundAndClear, roomStateIn, setLocalClosing,
+  BET_WINDOW_MS, betWindowMs, canRunCroupier, CRAPS_BET_WINDOW_MS, CRAPS_SHOOTER_MS, CRAPS_SHOW_MS, leaseIsOldBuild, refundAndClear, roomStateIn, setLocalClosing,
   SHOW_MS,
   TABLE_CLOCK_SLACK_MS, TABLE_LEASE_LAPSE_MS, tablesAwake, tablesWakeCount,
 } from './croupier';
@@ -535,12 +536,13 @@ interface TableState {
   /** A window that ran out with nothing on the felt arms again only on a
    *  chip seen from `at` on. */
   rearm: { r: number; at: number } | null;
-  /** When round r's window started on this page (windowOf), kept for the
-   *  round: a version that left the session (a trim) or one counted late
-   *  doesn't move it. Gone with a re-arm, with every first-seen time, and
+  /** When round r's window started on this page (windowOf) and how long it
+   *  stays open, both kept for the round: a version that left the session (a
+   *  trim) or one counted late doesn't move it, nor does a bet time the owner
+   *  sets while it runs. Gone with a re-arm, with every first-seen time, and
    *  with a checkpoint, unless it is for the round after it and this page
    *  never saw that round closed (noteResult). */
-  window: { r: number; at: number } | null;
+  window: { r: number; at: number; ms: number } | null;
   /** At craps: this page's own fling for round r (noteComputedFling), when
    *  and with which seed; never from the throw record. A re-show of the
    *  roll before forgets one made before it (buildCraps); a checkpoint, any
@@ -1908,7 +1910,7 @@ function windowOf(st: TableState, sc: Scan, o: number, showEnd: number, now: num
   const w = st.window;
   if (w && w.r === o) return Math.max(w.at, showEnd);
   const at = windowStart(st, sc, o, showEnd, now);
-  if (at !== null) st.window = { r: o, at };
+  if (at !== null) st.window = { r: o, at, ms: st.game === 'craps' ? CRAPS_BET_WINDOW_MS : betWindowMs(st.t) };
   return at;
 }
 
@@ -1970,13 +1972,13 @@ function build(st: TableState, res: FoldResult, now: number): ViewEntry {
     let start = windowOf(st, sc, round, showEnd, now);
     // Run out with every chip taken down: arm again on the next one, as an
     // owner-run table opens a fresh round after an empty one.
-    if (start !== null && now >= start + BET_WINDOW_MS && ![...res.felts.values()].some((s) => s.rec.b.length > 0)) {
+    if (start !== null && now >= start + st.window!.ms && ![...res.felts.values()].some((s) => s.rec.b.length > 0)) {
       st.rearm = { r: round, at: now };
       st.window = null;
       start = windowOf(st, sc, round, showEnd, now);
     }
     if (start !== null) {
-      deadline = start + BET_WINDOW_MS;
+      deadline = start + st.window!.ms;
       if (now < deadline) validUntil = deadline;
     }
   }
@@ -2185,7 +2187,7 @@ function buildCraps(
     // W: the end of betting; then the wait; `stall`, once every ordinary
     // close turn has passed.
     const timesOf = (start: number): { W: number; stall: number } => {
-      const W = start + CRAPS_BET_WINDOW_MS;
+      const W = start + st.window!.ms;
       return { W, stall: (waits ? W + CRAPS_SHOOTER_MS : W) + (n + 1) * STAGGER_MS };
     };
     let start = windowOf(st, sc, round, showEnd, now);
@@ -3527,7 +3529,7 @@ function noteSeedOut(st: TableState, now: number): void {
 
 /**
  * 4. Close the open round's betting, in this page's turn among the players
- * with chips on it (dutyRank), BET_WINDOW_MS after the window started.
+ * with chips on it (dutyRank), the table's bet time after the window started.
  * Stands down for a close of the round already in (valid, or still being
  * checked), or a close this page's key already signed on this parent and
  * naming what it would name now (in the doc, so a reload knows: signedIn); and

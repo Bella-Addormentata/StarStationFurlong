@@ -119,6 +119,7 @@ import {
   casinoTablesFrame,
   createCasinoTableUI,
   forgetCasinoTable,
+  tableInMotion,
 } from "./casinoTableSession";
 import type { CasinoTableVisualHandle } from "./casinoTable3d";
 import { mirrorSegments, northDoorUnlocked } from "./stationParts";
@@ -7417,6 +7418,10 @@ export class World {
         beat = s ? croupierBeatLine(s) : null;
       }
       if (!beat || this.croupierNarrated.get(t.id) === beat.key) continue;
+      // A result is called once the ball lies or the dice rest here, as at a
+      // players' table.
+      const drawn = this.casinoTableVisuals.get(t.id);
+      if (beat.key.endsWith(":settle") && drawn && tableInMotion(t.id, drawn)) continue;
       const head = standsForItem(t.id).find((x) => x.role != null);
       if (!head) continue;
       // 🔇 Record the beat only once it is actually delivered — a beat first

@@ -30,6 +30,8 @@
  *   seat:<tableId>:<playerId> → TableSeat (owner-written while at the table)
  *   throw:<tableId>           → DiceThrow (the shooter's fling, or the
  *                                        stickman's when it throws for them)
+ *   cfg:bettime:<tableId>     → seconds  how long a roulette table's bets stay
+ *                                        open (owner-set, readBetTime)
  *   cfg:computed:<tableId>    → { v: 1, inc } the table is a computed one,
  *                                        on incarnation `inc` (`c` + 24 hex);
  *                                        anything else there reads as none
@@ -1421,14 +1423,15 @@ export function clearTableKeys(
     map.delete(`table:${tableId}`);
     map.delete(`croupier:${tableId}`);
     // 🎲 The per-table config keys ride the same map — a removed table must
-    // not leave orphaned settings behind (roulette writes only the
-    // fairness one). 🔀 A table that stays keeps them: switched to computed
+    // not leave orphaned settings behind (roulette writes the fairness one
+    // and the bet time). 🔀 A table that stays keeps them: switched to computed
     // (which hides them), its owner-run table comes back on the house's
     // WHEEL or DICE FAIRNESS and SETTLEMENT, not on the defaults.
     if (!opts.keepConfig) {
       map.delete(`cfg:backend:${tableId}`);
       map.delete(`cfg:fairness:${tableId}`);
       map.delete(`cfg:ownerrun:${tableId}`);
+      map.delete(`cfg:bettime:${tableId}`);
     }
     // 🧮 And a computed table's incarnation is over (marked as a removed
     // one is, so a switch written at the same moment stays ended): its
@@ -6949,6 +6952,33 @@ export function writeCrapsFairnessPref(tableId: string, mode: FairnessMode): voi
   const map = ensureMap();
   boundDoc!.transact(() => {
     map.set(`cfg:fairness:${tableId}`, mode);
+  });
+}
+
+// 🎡 A roulette table's BET TIME: how long its bets stay open once the first chip
+// is down, in whole seconds, as the module's owner set it on the ⚙ card (issue
+// #77). Synced so every page's timer agrees (croupier.ts betWindowMs), whoever
+// runs the rounds: the players' pages or the owner's robot. Plain number in the
+// casino map (`cfg:bettime:<tableId>`); a bad/absent value reads as none, the
+// table's usual time. No fold reads it, so it decides no result: a round is
+// closed by a bettor's page, late or early, as before.
+
+/** The shortest and the longest bet time a table takes, in seconds. The
+ *  longest leaves a table that waits for its close well inside the minute
+ *  without a record after which its session is trimmed (computedTable
+ *  IDLE_MS, the house's HOUSE_IDLE_MS). */
+export const BET_TIME_MIN = 10;
+export const BET_TIME_MAX = 45;
+
+export function readBetTime(tableId: string): number | null {
+  const v = ensureMap().get(`cfg:bettime:${tableId}`);
+  return Number.isInteger(v) && (v as number) >= BET_TIME_MIN && (v as number) <= BET_TIME_MAX ? (v as number) : null;
+}
+
+export function writeBetTime(tableId: string, seconds: number): void {
+  const map = ensureMap();
+  boundDoc!.transact(() => {
+    map.set(`cfg:bettime:${tableId}`, seconds);
   });
 }
 
