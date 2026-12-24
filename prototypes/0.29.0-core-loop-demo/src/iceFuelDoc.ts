@@ -5,8 +5,8 @@
  *   `pack:<pack>` → all the fuel ever made here of ice out of that player's pack
  *
  * It is a meter of the tanks that adds (shipDoc.ts FuelDrawMeter): the level is
- * never written for it. So ice from two players at once both counts, and so does
- * ice beside a DEPART from another game.
+ * never written to put it in. So ice from two players at once both counts, and so
+ * does ice beside a DEPART from another game.
  *
  * It counts the fuel and not the ice, so that a version that makes more or less
  * of the ice changes nothing about what is in the tanks. A player's own pack
@@ -17,11 +17,9 @@
  */
 
 import type * as Y from 'yjs';
-import { setFuelDrawMeter, settleFuelDraws } from './shipDoc';
+import { FUEL_METER_MAX, setFuelDrawMeter } from './shipDoc';
 
 const METER = 'ice';
-/** Most entries one read walks, junk included. */
-const MAX_SCAN = 4096;
 /** Nobody ever brings as much. */
 const MAX_FUEL = 1e9;
 
@@ -51,16 +49,18 @@ export function bindIceFuelDoc(doc: Y.Doc): void {
   });
 }
 
-/** All the fuel ever made of ice here. */
+/** All the fuel ever made of ice here. Every entry is walked: these maps are in
+ *  another order in another game, so a walk that left off somewhere would leave
+ *  out somebody else's ice there. */
 export function iceFuelMade(): number {
   if (!docAlive()) return 0;
   if (made !== null) return made;
   made = 0;
-  let seen = 0;
   for (const [key, fuel] of boundDoc!.getMap('iceFuel').entries()) {
-    if (++seen > MAX_SCAN) break;
     if (key.startsWith('pack:') && isFuel(fuel)) made += fuel;
   }
+  // (More than a meter reads would count as none.)
+  made = Math.min(made, FUEL_METER_MAX);
   return made;
 }
 
@@ -71,12 +71,7 @@ export function iceFuelOf(pack: string): number {
 }
 
 /** Note all the fuel ever made here of the ice out of one pack, as the pack has
- *  it, into tanks of `capacity`: written when the module has it down as less. */
-export function noteIceFuel(pack: string, fuel: number, capacity: number): void {
-  if (!docAlive() || fuel <= iceFuelOf(pack)) return;
-  const doc = boundDoc!;
-  doc.transact(() => {
-    settleFuelDraws(capacity);
-    doc.getMap('iceFuel').set(`pack:${pack}`, fuel);
-  });
+ *  it: written when the module has it down as less. */
+export function noteIceFuel(pack: string, fuel: number): void {
+  if (docAlive() && fuel > iceFuelOf(pack)) boundDoc!.getMap('iceFuel').set(`pack:${pack}`, fuel);
 }

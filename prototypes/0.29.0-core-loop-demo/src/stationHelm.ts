@@ -493,7 +493,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       moveFlash = { text: describeMoveRefusal(plan.refusal, plan.quote, c.fuel), until: c.now + FLASH_MS * 2 };
     } else {
       moveFlash = null;
-      writeStationMove(plan.move);
+      writeStationMove(plan.move, c.capacity);
     }
     refresh();
   };
@@ -610,7 +610,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
           text: describeAltitudeRefusal(plan.refusal, plan.quote, c.fuel, station, plan.near ?? null),
           until: c.now + FLASH_MS * 2,
         };
-      } else if (writeStationMove(plan.move)) {
+      } else if (writeStationMove(plan.move, c.capacity)) {
         altFlash = null;
         altEdited = false;
       } else {

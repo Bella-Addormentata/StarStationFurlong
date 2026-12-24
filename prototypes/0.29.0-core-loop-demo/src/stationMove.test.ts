@@ -16,7 +16,8 @@ import {
 } from './planetSummary';
 import { AU_KM, planPlanetTransfer, planetSunPointAt } from './solarOrbits';
 import { FUEL_PER_KMS, planRecordHop } from './stationDirectory';
-import { FUEL_METER_MAX, bindShipDoc, fuelDrawDeficit, readFuelLevel, writeFuelLevel } from './shipDoc';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { FUEL_METER_MAX, bindShipDoc, fuelDrawDeficit, readFuelLevel, setFuelDrawMeter, writeFuelLevel } from './shipDoc';
 import { TRIM_FUEL, bindStationKeepingDoc, planTrim, readOrbitTrim, writeTrimBurn } from './stationKeeping';
 import {
   TUG_ACCEL_KMS2,
@@ -863,6 +864,30 @@ describe('the record in the room doc and on this install', () => {
     writeStationMove(move);
     expect(readMoveFuelDrawn()).toBe(move.fuel);
     expect(readFuelLevel()).toBe(9_000 - move.fuel);
+  });
+
+  it('🧊⛽ a move that fuel made of ice pays for takes back no trim that was paid for before it', () => {
+    const doc = new Y.Doc();
+    bindShipDoc(doc);
+    bindStationKeepingDoc(doc);
+    bindStationMoveDoc(doc);
+    bindIceFuelDoc(doc);
+    writeFuelLevel(TRIM_FUEL, 10_000);
+    const trim = planTrim({
+      bolted: true, station: ctx().station, trim: null, commander: true, engines: 1, fuel: TRIM_FUEL, capacity: 10_000, now: NOW,
+    }, 'raise');
+    if (!trim.ok) throw new Error(trim.refusal);
+    writeTrimBurn(trim.burn);
+    const flown = readOrbitTrim();
+    noteIceFuel('ann', 5_000);
+    const move = { ...moveTo(), fuelDrawn: moveTo().fuel };
+    writeStationMove(move, 10_000);
+    // The same goes for a game from before the ice, which has no such meter.
+    for (const forget of [() => undefined, () => setFuelDrawMeter('ice', null)]) {
+      forget();
+      expect(readOrbitTrim()).toEqual(flown);
+      expect(readFuelLevel(10_000)).toBe(5_000 - move.fuel);
+    }
   });
 
   it('a trim burn and a move started at once from two tabs both pay, whichever tab Yjs favours', () => {

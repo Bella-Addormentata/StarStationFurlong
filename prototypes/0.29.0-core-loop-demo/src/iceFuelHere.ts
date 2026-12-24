@@ -10,6 +10,7 @@ import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
 import { fuelFor, readPack, spendIce, withPack } from './orePack';
 import { readFuelLevel } from './shipDoc';
+import { takeIceFuelOnRoute } from './shipRoute';
 import { capacityOf, shipTanks } from './shipTanks';
 
 /** What is in this module's tanks, and what they hold. */
@@ -21,7 +22,7 @@ export function tanksHere(): { fuel: number; capacity: number } {
 /** What this player's pack brought here is in the module's record. */
 function noteBrought(): void {
   const brought = fuelFor(buildRoomId());
-  if (brought) noteIceFuel(brought.pack, brought.all, tanksHere().capacity);
+  if (brought) noteIceFuel(brought.pack, brought.all);
 }
 
 /** Make fuel of the ice in the player's pack, as much as there is and there is
@@ -38,13 +39,17 @@ export async function fuelFromIce(): Promise<number | 'coming' | 'unsaved'> {
     if (units < 1) return 0;
     const brought = spendIce(units, roomId, iceFuelOf, FUEL_PER_ICE);
     if (!brought) return 'unsaved';
-    noteIceFuel(brought.pack, brought.all, capacity);
+    noteIceFuel(brought.pack, brought.all);
     return units;
   });
 }
 
-/** The module's record has what was brought: looked at once a second (main.ts
- *  tendBuilds), like the water (waterHere.ts settleWater). */
+/** The module's record has what was brought, 🚏 and so has the timetable of a
+ *  ferry on its route: looked at once a second (main.ts tendBuilds), like the
+ *  water (waterHere.ts settleWater). In everybody's game, as anybody aboard may
+ *  put ice in, and a ferry may be out of fuel with nobody at its helm. */
 export function settleIceFuel(): void {
-  if (roomStateHere()) noteBrought();
+  if (!roomStateHere()) return;
+  noteBrought();
+  takeIceFuelOnRoute(tanksHere().capacity);
 }

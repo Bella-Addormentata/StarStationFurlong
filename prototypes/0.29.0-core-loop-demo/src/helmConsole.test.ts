@@ -281,7 +281,7 @@ describe('🧊⛽ REFUEL at the helm, and ice at the Silent Ring from a day on',
     expect(renderHelm()).toContain(`🧊 REFUEL is free up to 100. ${more}`);
     expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'REFUEL IS FREE UP TO 100 (off)', 100]);
     expect(renderHelm()).toContain(`🧊 ${more}`); // (the button says the rest)
-    noteIceFuel('ann', 500, CAP);
+    noteIceFuel('ann', 500);
     expect(withHelm(button)).toBe('TANKS FULL (off)');
     expect(renderHelm()).not.toContain('ELECTROLYSIS');
   });
@@ -298,7 +298,7 @@ describe('🧊⛽ REFUEL at the helm, and ice at the Silent Ring from a day on',
     withHelm((p) => {
       p.click('#helm-refuel-btn');
       expect(button(p)).toBe('CONFIRM REFUEL');
-      noteIceFuel('ann', 240, CAP);
+      noteIceFuel('ann', 240);
       expect(button(p)).toBe('REFUEL IS FREE UP TO 100 (off)');
     });
     expect(refuel()).toEqual([...Array(3).fill('REFUEL IS FREE UP TO 100 (off)'), 270]);

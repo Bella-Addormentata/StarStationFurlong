@@ -2748,57 +2748,65 @@ describe('🧊⛽ fuel made of ice (iceFuelDoc.ts) beside the trims', () => {
     return doc;
   };
   const stored = (doc: Y.Doc) => doc.getMap('ship').get('fuel');
+  /** One burn out of tanks for 100, as the helm fires it. */
+  const fire = (dir: TrimDirection, now: number): TrimBurn => {
+    const plan = planTrim(ctx({
+      trim: readOrbitTrim(), fuel: readFuelLevel(100), capacity: 100, now, firing: readBurnFiring(now, STATION),
+    }), dir);
+    if (!plan.ok) throw new Error(`refused: ${plan.refusal}`);
+    expect(writeTrimBurn(plan.burn)).toBe(true);
+    return plan.burn;
+  };
   afterEach(() => setFuelDrawMeter('ice', null));
 
-  it('pays for the burns that come after it', () => {
-    bind(new Y.Doc());
+  it('pays for the burns that come after it, out of the level', () => {
+    const doc = bind(new Y.Doc());
     writeFuelLevel(TRIM_FUEL, 100);
-    press('raise', T0);
-    expect(() => press('raise', T0 + BURN_MS)).toThrow('refused: no-fuel');
-    noteIceFuel('ann', 20, 100);
-    press('raise', T0 + BURN_MS);
-    expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 2 * TRIM_STEP_KM });
-    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([2 * TRIM_FUEL, 20 - TRIM_FUEL]);
-  });
-
-  it('never brings back a burn that was dropped for want of it', () => {
-    for (const [first, second] of [[900, 100], [100, 900]]) {
-      const [a, b] = [first, second].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
-      bind(a);
-      writeFuelLevel(TRIM_FUEL, 100);
-      Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-      const fired = press('raise', T0);
-      bind(b);
-      press('ahead', T0 + 40);
-      sync(a, b);
-      noteIceFuel('ben', 20, 100);
-      sync(a, b);
-      for (const doc of [a, b]) {
-        bind(doc);
-        expect(orbitOf(readOrbitTrim())).toEqual(applyBurn(null, fired));
-        expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([TRIM_FUEL, 20]);
-      }
+    const first = fire('raise', T0);
+    expect(() => fire('raise', T0 + BURN_MS)).toThrow('refused: no-fuel');
+    const before = stored(doc);
+    noteIceFuel('ann', 20);
+    expect(stored(doc)).toBe(before);
+    fire('raise', T0 + BURN_MS);
+    expect(stored(doc)).toMatchObject({ level: 20, meters: { ice: 20, [SK]: TRIM_FUEL }, settled: { [SK]: { burns: [keyOf(doc, first)] } } });
+    expect([readAddedFuel(), readFuelLevel(100)]).toEqual([0, 20 - TRIM_FUEL]);
+    // From then on the level has it, and a burn writes nothing but itself.
+    const folded = stored(doc);
+    fire('raise', T0 + 2 * BURN_MS);
+    expect(stored(doc)).toBe(folded);
+    // A game from before this has no such meter: it flies the same orbit.
+    for (const forget of [() => undefined, () => setFuelDrawMeter('ice', null)]) {
+      forget();
+      expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 3 * TRIM_STEP_KM });
+      expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([3 * TRIM_FUEL, 20 - 2 * TRIM_FUEL]);
     }
   });
 
-  it('writes the level only where a burn was dropped', () => {
-    const doc = bind(new Y.Doc());
+  it.each([[900, 100], [100, 900]])('never brings back a burn that was dropped for want of it, whoever puts it in (clients %i, %i)', (first, second) => {
+    const [a, b] = [first, second].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
+    bind(a);
     writeFuelLevel(TRIM_FUEL, 100);
-    const fired = press('raise', T0);
-    const before = stored(doc);
-    noteIceFuel('ann', 20, 100);
-    expect(stored(doc)).toBe(before);
-    // A peer burns, and flies off with all of the fuel at the same moment.
-    const dropped = burnAt(T0 + BURN_MS, 'ahead');
-    doc.getMap('stationKeeping').set('burn:peer:1', dropped);
-    doc.getMap('ship').set('fuel', { level: 0, meters: { ice: 20, [SK]: TRIM_FUEL }, meter: TRIM_FUEL });
-    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([TRIM_FUEL, 0]);
-    noteIceFuel('ann', 40, 100);
-    expect(stored(doc)).toMatchObject({ level: 0, settled: { [SK]: { burns: [keyOf(doc, fired), 'burn:peer:1'] } } });
-    expect([readAddedFuel(), readFuelLevel(100)]).toEqual([20, 20]);
-    const settled = stored(doc);
-    noteIceFuel('ann', 60, 100);
-    expect(stored(doc)).toBe(settled);
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const fired = fire('raise', T0);
+    bind(b);
+    fire('ahead', T0 + 40);
+    // `a` hears of both, and drops the later one. `b` hears nothing, and there
+    // somebody puts ice in.
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    noteIceFuel('ben', 20);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    const only = applyBurn(null, fired)!;
+    bind(a);
+    expect(orbitOf(readOrbitTrim())).toEqual(only);
+    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([TRIM_FUEL, 20]);
+    // Nor does the next burn, which the ice pays for.
+    const next = fire('raise', T0 + 2 * BURN_MS);
+    sync(a, b);
+    for (const doc of [a, b]) {
+      bind(doc);
+      expect(orbitOf(readOrbitTrim())).toEqual(applyBurn(only, next));
+      expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([2 * TRIM_FUEL, 20 - TRIM_FUEL]);
+    }
   });
 });
 

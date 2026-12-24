@@ -87,9 +87,11 @@ import {
 } from './shipRoute';
 import type { RouteCheckpoint, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
 import type { RouteFlightPlace } from './pilotRoute';
+import { setRoomStateArrivedCheck } from './croupier';
+import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { settleIceFuel } from './iceFuelHere';
 import { tanksLockedByRoute, templateSwapLockedByRoute } from './routeParts';
-import type { FurnitureItem } from './furniture';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -1160,7 +1162,7 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
       const { cost, on } = ferry({ homeRefuel });
       clock = on[0].arrive + 20 * SEC;
       otherDraws(2);
-      noteIceFuel('ann', 200, BIG);
+      noteIceFuel('ann', 200);
       const level = 70 - cost - 2 + 200;
       expect(readFuelLevel(BIG)).toBe(level);
       expect(readRouteFlight(clock)!.fuel).toBe(70 - cost);
@@ -1176,7 +1178,7 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
     it('put in on the way, it waits for the next stop', () => {
       const { cost, on } = ferry();
       clock = on[0].depart + SEC;
-      noteIceFuel('ann', 200, BIG);
+      noteIceFuel('ann', 200);
       expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
       expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([270 - cost, 70 - cost]);
       clock = on[0].arrive + SEC;
@@ -1189,18 +1191,36 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
       clock = on[1].arrive + 20 * SEC;
       const left = 70 - 2 * cost;
       expect(readRouteFlight(clock)).toMatchObject({ status: 'docked', ended: 'fuel', fuel: left });
-      noteIceFuel('ann', 200, BIG);
+      noteIceFuel('ann', 200);
       expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
       expect(readRouteFlight(clock)).toMatchObject({ status: 'docked', ended: null, fuel: left + 200 });
       clock = on[2].depart + SEC;
       expect(readRouteFlight(clock)).toMatchObject({ status: 'in-flight', fuel: left + 200 - cost });
     });
 
+    it('gets one going with nobody at its helm: any rider\'s game sees to it, once it has the room\'s state', () => {
+      const { cost, on } = ferry();
+      clock = on[1].arrive + 20 * SEC;
+      noteIceFuel('ann', 200);
+      const aboard = FURNITURE.splice(0, FURNITURE.length, ...Array.from({ length: BIG / 100 }, (_, i): FurnitureItem => (
+        { id: `tank-${i}`, kind: 'fuel-tank', pos: { x: 0, z: 0 }, rot: 0, movable: true })));
+      try {
+        setRoomStateArrivedCheck(() => false);
+        settleIceFuel();
+        expect(readRouteFlight(clock)).toMatchObject({ ended: 'fuel' });
+        setRoomStateArrivedCheck(() => true);
+        settleIceFuel();
+        expect(readRouteFlight(clock)).toMatchObject({ status: 'docked', ended: null, fuel: 270 - 2 * cost });
+      } finally {
+        FURNITURE.splice(0, FURNITURE.length, ...aboard);
+      }
+    });
+
     it('is still there when the route ends', () => {
       const { cost, on } = ferry();
       clock = on[0].arrive + 20 * SEC;
       expect(stopShipRoute(clock)).toBe(true);
-      noteIceFuel('ann', 200, BIG);
+      noteIceFuel('ann', 200);
       expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
       clock = on[1].arrive + SEC;
       expect(settleRouteFlight({ now: clock })).toBe('finish');
@@ -1220,7 +1240,7 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
     });
 
     it('with no route nothing is written for it', () => {
-      noteIceFuel('ann', 200, BIG);
+      noteIceFuel('ann', 200);
       const updates = countUpdates(doc);
       expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
       expect(updates.n).toBe(0);

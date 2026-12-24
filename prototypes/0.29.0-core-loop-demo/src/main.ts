@@ -212,7 +212,6 @@ import {
   resolveShipFlight,
   routeRulesFlightNow,
   settleRouteFlight,
-  takeIceFuelOnRoute,
 } from "./shipRoute";
 import { isRouteRunning, liveDockFrom, type LiveDockAt, type RouteWalkCache } from "./pilotRoute";
 // 🚏📋 Departures boards (build notes A6, A9 item 7): each stop's berth room
@@ -4653,7 +4652,6 @@ async function joinRoomAtEpoch(
         // refuse one while the timetable flies the ship, so only from a game
         // that had not yet seen the route): the home refill's ceiling follows.
         raiseRouteFuelCeiling(shipFuelCapacity());
-        takeIceFuelOnRoute(shipFuelCapacity()); // 🧊⛽ what was made of ice, too
         // 🚚 Handed back to its stored record at its end stop, the ship rests
         // there, docked or not, as an arrival's settle records it: a rest
         // kept from an earlier stop never outlives the route. With no dock,

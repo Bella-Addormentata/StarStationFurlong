@@ -4272,7 +4272,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       }, 5_050);
     } else if (readResolvedFlight(now).status === 'docked') {
       towFlash = null;
-      writeStationMove(plan.move);
+      writeStationMove(plan.move, capacity);
     }
     render();
   };

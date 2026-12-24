@@ -1411,8 +1411,8 @@ export function refuelShipRoute(capacity: number, now?: number, to = capacity): 
  * 🧊⛽ Fuel made of ice while a route flies the ship (iceFuelDoc.ts). The gauge
  * has it at once, but the timetable goes by the level its own entries give, so
  * it gets one that says what the gauge reads: at the stop the ship is docked
- * at, or else at the next. The helm-gated game calls it (main.ts's watch).
- * Returns whether it wrote.
+ * at, or else at the next. Every rider's game calls it (iceFuelHere.ts
+ * settleIceFuel), as anybody aboard may put ice in. Returns whether it wrote.
  */
 export function takeIceFuelOnRoute(capacity: number, now?: number): boolean {
   return readAddedFuel() > 0 && refuelShipRoute(capacity, now, readFuelLevel(capacity));

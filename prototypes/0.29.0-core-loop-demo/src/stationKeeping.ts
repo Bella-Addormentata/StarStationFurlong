@@ -112,7 +112,7 @@ import * as Y from 'yjs';
 import type { DoorRecord } from './doorsDoc';
 import { ORBIT_EPOCH_MS, ORBIT_TIME_SCALE, baseOrbit, circularOrbit, isUsableOrbit, orbitalSeconds, wrapAngle } from './orbits';
 import type { CircularOrbit } from './orbits';
-import { FUEL_METER_MAX, fuelCeiling, readFuelSettlement, setFuelDrawMeter, shipVersion, subscribeShip } from './shipDoc';
+import { FUEL_METER_MAX, foldAddedFuel, fuelCeiling, readFuelSettlement, setFuelDrawMeter, shipVersion, subscribeShip } from './shipDoc';
 import { berthDoorIds, isBerthDoor, readAtlas, roomIdFromSeed } from './stationAtlas';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import { MAX_ORBIT_SLOTS, isStationRoom, orbitAfterMove, planetById } from './stations';
@@ -1120,8 +1120,6 @@ interface RoomReplay {
   settledKeys: string[];
   /** Burns in the log the settlement does not cover yet. */
   pending: number;
-  /** Did the fuel not cover one of those the replay took? */
-  dropped: boolean;
   /** The latest place among them (placeOf) and along the trims the replay
    *  leaves (OrbitTrim.place), or -Infinity: a burn written now replays
    *  after it (TrimBurn.order). */
@@ -1132,7 +1130,7 @@ interface RoomReplay {
 }
 
 const NO_REPLAY: RoomReplay = {
-  trim: null, trims: [], fuelDrawn: 0, fired: [], covered: new Set(), settledKeys: [], pending: 0, dropped: false,
+  trim: null, trims: [], fuelDrawn: 0, fired: [], covered: new Set(), settledKeys: [], pending: 0,
   place: Number.NEGATIVE_INFINITY, settle: () => undefined,
 };
 
@@ -1186,12 +1184,7 @@ export function bindStationKeepingDoc(doc: Y.Doc): void {
   // The fuel record settles the log, and the level and the other draws
   // decide which of the burns since it the level covers.
   unhearShip = subscribeShip(() => announce(false));
-  setFuelDrawMeter(METER, {
-    read: readFuelDrawn,
-    subscribe: subscribeStationKeeping,
-    settle: settleLog,
-    dropped: () => docAlive() && replayRoom().dropped,
-  });
+  setFuelDrawMeter(METER, { read: readFuelDrawn, subscribe: subscribeStationKeeping, settle: settleLog });
   heard = null;
   announce(true);
 }
@@ -1327,7 +1320,6 @@ function replayLog(ceiling: BurnCeiling): RoomReplay {
     covered,
     settledKeys,
     pending: waiting,
-    dropped: run.fired.length < taken.length,
     place: Math.max(
       inOrder.length ? placeOf(inOrder[inOrder.length - 1].burn) : Number.NEGATIVE_INFINITY,
       ...run.trims.map(trimPlace),
@@ -1497,7 +1489,8 @@ export function isBurnLogFull(): boolean {
  * burns to the same trim. The burn's fuel rides the same entry, so peers
  * never see one without the other, and the meter it adds to only grows. The
  * burn never writes the fuel level itself, so a REFUEL or DEPART fired at
- * the same moment keeps its cost too (see shipDoc.setFuelDrawMeter). The
+ * the same moment keeps its cost too (see shipDoc.setFuelDrawMeter); only
+ * what was made of ice since goes into the level first, to pay for it. The
  * same write clears the entries the last level write settled. The burn
  * replays after every burn the log holds as it is written, and every burn
  * along the trim it carries (TrimBurn.order, OrbitTrim.place), so the trim
@@ -1522,6 +1515,7 @@ export function writeTrimBurn(burn: TrimBurn): boolean {
   const seen = Math.max(place, trimPlace(clean.from ?? null));
   if (seen >= placeOf(clean)) clean.order = Math.min(MAX_ORDER, seen + 1);
   boundDoc!.transact(() => {
+    if (clean.cap !== undefined) foldAddedFuel(clean.cap);
     for (const settledKey of settledKeys) keepMap!.delete(settledKey);
     keepMap!.set(key, clean);
   });
