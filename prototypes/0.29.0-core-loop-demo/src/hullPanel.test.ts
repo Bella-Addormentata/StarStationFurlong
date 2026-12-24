@@ -10,7 +10,7 @@ import {
   type HullFitting, type HullPlan, type HullSpan,
 } from './hullFitting';
 import {
-  FLAT_HIGH, PANEL_LONG_MAX, PANEL_WIDE, WING_SIDES, cellsOn, cellsText, cleanPanels, isHullPanel, isPanelSize, panelCount, panelReach, panelSizeText,
+  FLAT_HIGH, PANEL_LONG_MAX, PANEL_WIDE, WING_SIDES, cellArea, cellsOn, cellsText, cleanPanels, isHullPanel, isPanelSize, panelCount, panelReach, panelSizeText,
   panelSlabs, sheetsOf, widestOn, type HullPanel, type PanelSize,
 } from './hullPanel';
 import { SURFACES, computeOctagonProfile, middleOfSide, type HullSurface } from './hullSection';
@@ -72,6 +72,8 @@ describe('the sizes there are', () => {
     // A wing's gaps are no cells.
     expect(cellsOn(wing('ridge'))).toBeGreaterThan(0.7 * 12 * 18);
     expect(cellsOn(wing('ridge'))).toBeLessThan(12 * 18);
+    expect(cellArea([])).toBe(0);
+    expect(cellArea([flat('ridge'), wing('floor'), flat('wall-pos')])).toBe(2 * 36 + cellsOn(wing('floor')));
     expect(cellsText([wing('ridge', 12, 30), ...Array(23).fill(flat('ridge'))])).toMatch(/^1,\d{3} m² of solar cells$/);
     expect([panelCount([flat('ridge')]), panelCount([wing('ridge'), wing('floor')]), panelCount([wing('ridge'), flat('floor')]), panelCount([])])
       .toEqual(['1 solar panel', '2 solar wings', '2 solar panels', '0 solar panels']);

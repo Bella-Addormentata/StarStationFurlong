@@ -127,6 +127,9 @@ export function cellsOn({ kind, wide, long }: PanelSize): number {
   return Math.round(across * long);
 }
 
+/** The square metres of cells on all of these. */
+export const cellArea = (panels: readonly PanelSize[]): number => panels.reduce((sum, panel) => sum + cellsOn(panel), 0);
+
 /** The stands under a flat panel, in a row along the module. */
 export const standsUnder = ({ long }: Pick<PanelSize, 'long'>): number => Math.max(2, Math.round(long / 3));
 
@@ -188,5 +191,4 @@ export function panelCount(panels: ReadonlyArray<Pick<PanelSize, 'kind'>>): stri
 }
 
 /** "166 m² of solar cells". */
-export const cellsText = (panels: readonly PanelSize[]): string =>
-  `${panels.reduce((sum, panel) => sum + cellsOn(panel), 0).toLocaleString('en-US')} m² of solar cells`;
+export const cellsText = (panels: readonly PanelSize[]): string => `${cellArea(panels).toLocaleString('en-US')} m² of solar cells`;

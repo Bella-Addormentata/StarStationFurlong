@@ -13,7 +13,7 @@ import { bindFloorPlan, roomPlanArrived, writeRoomDims } from './floorPlanDoc';
 import { FURNITURE } from './furniture';
 import { bindFurnitureDoc } from './furnitureDoc';
 import { setChainBoxProvider } from './hull';
-import { endHullJob, startTanks } from './hullJob';
+import { endHullJob, startPanels, startTanks } from './hullJob';
 import { PANEL_SECTION_HTML, PanelSection } from './hullPanelSection';
 import { SURFACES, type HullSurface } from './hullSection';
 import { TANK_SECTION_HTML } from './hullTankSection';
@@ -142,6 +142,19 @@ describe('SOLAR PANELS OUTSIDE', () => {
     paint();
     tap('roof-pos');
     expect(words('panels-side')).toMatch(/Upper right: DOOR \d is in the wall next to it, .*: 3 m wide is the most\. A door can be moved/);
+  });
+
+  it('shows the module larger where no wing has to be in the picture', () => {
+    const hull = () => Math.max(...[...part('panels-hull').attributes.get('points')!.matchAll(/(-?[\d.]+),/g)].map(([, x]) => Number(x)));
+    const flat = hull();
+    press('panels-wing');
+    const wings = hull();
+    expect(flat).toBeGreaterThan(1.15 * wings);
+    press('panels-flat');
+    expect(hull()).toBe(flat);
+    expect(startPanels('hub', ['ridge'], { kind: 'wing', wide: 6, long: 6 })).toBeNull();
+    paint();
+    expect(hull()).toBe(wings);
   });
 
   it('draws them in the picture, a wing as far as that goes, and lets go of all when it closes', () => {

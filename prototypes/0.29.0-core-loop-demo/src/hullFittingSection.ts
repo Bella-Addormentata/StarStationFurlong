@@ -144,7 +144,7 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
    *  that is not there yet. */
   protected abstract tell(one: HullFitting, short: boolean): string;
   /** How far round the hull the picture reaches, in metres. */
-  protected abstract reach(profile: OctagonProfile): number;
+  protected abstract reach(plan: HullPlan, size: S): number;
 
   private readonly isMine = (f: HullFitting): boolean => isPanel(f) === (this.ware === 'panel');
 
@@ -289,9 +289,10 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
     return sides;
   }
 
-  private draw({ profile, taken }: HullPlan, sides: readonly Side[]): void {
+  private draw(plan: HullPlan, sides: readonly Side[]): void {
+    const { profile, taken } = plan;
     const middle = DEFAULT_WALL_HEIGHT / 2;
-    const reach = this.reach(profile);
+    const reach = this.reach(plan, this.read!.size);
     const metre = Math.min((WIDE - 4) / (profile.narrowHalf + reach), (HIGH - 4) / (profile.ridgeY - middle + reach));
     const at = ({ a, y }: SectionPoint): Spot => [a * metre, (middle - y) * metre];
     dress(this.id('hull'), { points: points(profile.outline.map(at)) });
