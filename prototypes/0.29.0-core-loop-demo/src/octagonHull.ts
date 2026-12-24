@@ -13,8 +13,9 @@
  *   • `buildOctagonHull`  — the INTERIOR barrel (zoom ≤ 2). A one-way cutaway
  *     (see `updateFacing`): in the iso view the near hull we look through is
  *     fully hidden, the far vertical walls show their INSIDE surface, the roof
- *     is gone, and the basement is a solid hull below; in first person you're
- *     inside so everything (incl. the roof) is visible.
+ *     is gone, and the basement is a solid hull below, with the hull's plates
+ *     over it (platedHull.ts buildUnderside); in first person you're inside so
+ *     everything (incl. the roof) is visible.
  *   • `buildOctagonShell` — the EXTERIOR barrel (zoom ≥ 3), a plain solid hull.
  *
  * Faces are built from explicit corner vertices (a tiny BufferGeometry per
@@ -262,8 +263,8 @@ export function buildOctagonHull(
     const normal = verticalFaceNormal(narrowAxis, cap);
     // 🖼️ issue 326: one covering dresses the octagon end above the floor —
     // the wall band and the roof gable, the way brick runs up a real gable
-    // end. The basement gable stays bare hull like the rest of the basement:
-    // the iso view always shows it, from OUTSIDE, under the near end.
+    // end. The basement gable stays bare hull: it is seen through the floor
+    // only, and from OUTSIDE the iso view shows the plates over it.
     const wp = resolveWallpaper(wallpapers[cap] ?? 'plain');
     // Cap-local UVs in METRES (u = narrow-axis `a`, v = height), the same scale
     // as the strips' and the notched band's ShapeGeometry (whose UVs are its

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import type { CupolaWall } from './cupola';
+import { cupolaPlans, type CupolaWall } from './cupola';
 import { bindDoorLayoutDoc, markDoorSetAuthoritative, type DoorWall } from './doorLayoutDoc';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
 import { bindExteriorDoc, putOnHull } from './exteriorDoc';
@@ -20,8 +20,8 @@ import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { mergedPieces } from './moduleBuildView';
 import { barrelOf, bulkhead } from './moduleHullParts';
-import { buildOctagonShell, type HullWindows } from './octagonHull';
-import { atlasHulls, buildPlatedHull, ownModule, fittingAlone, type PlatedModule } from './platedHull';
+import { buildOctagonHull, buildOctagonShell, cupolaPieces, type HullWindows } from './octagonHull';
+import { atlasHulls, buildPlatedHull, buildUnderside, ownModule, fittingAlone, type PlatedModule } from './platedHull';
 import { atlasLayout, harvestIntoAtlas } from './stationAtlas';
 
 const store = new Map<string, string>();
@@ -331,5 +331,177 @@ describe('the hulls of the other modules', () => {
     group.updateMatrixWorld(true);
     const collar = firstAt(group, new THREE.Vector3(-6, 3.7, 1.9), OUT['x-']);
     expect(collar.point.x).toBeCloseTo(-6.1);
+  });
+});
+
+describe("the plates under a room's floor", () => {
+  const long = { halfX: 6, halfZ: 24 };
+  const kinds: Array<Partial<PlatedModule>> = [
+    ...ROOMS, { halfX: 3, halfZ: 3 }, long, { cupolas: ['y+'] }, { halfX: 12, halfZ: 6, cupolas: ['x+', 'x-'] },
+    { doors: [{ wall: 'y+', lateral: 1.5 }] }, { halfX: 12, halfZ: 6, doors: [{ wall: 'x-', lateral: -2 }, { wall: 'y+', lateral: 3 }] },
+  ];
+  const module = (m: Partial<PlatedModule>): PlatedModule => ({ halfX: 6, halfZ: 6, cupolas: [], doors: [], ...m });
+  /** The room's own shell as the room view shows it, and the plates over it
+   *  (no click may ever land on those, so copies of them are aimed at). */
+  function under(of: Partial<PlatedModule>) {
+    const m = module(of);
+    const shell = buildOctagonHull(m, m.windows, {}, [], m.cupolas);
+    shell.updateFacing(1, 0, false);
+    const plates = buildUnderside(m);
+    const both = new THREE.Group().add(shell.group);
+    const laid = new THREE.Group();
+    laid.rotation.copy(plates.group.rotation);
+    for (const { geometry, material } of plates.group.children as THREE.Mesh[]) laid.add(new THREE.Mesh(geometry, material));
+    both.add(laid);
+    both.updateMatrixWorld(true);
+    return { m, both, laid, plates, profile: computeOctagonProfile(m) };
+  }
+  const isPlate = (hit: THREE.Intersection | undefined, laid: THREE.Group) => hit?.object.parent === laid;
+
+  it("are all that is seen of it from outside, on every side of it", () => {
+    for (const kind of kinds) {
+      const { m, both, laid, profile } = under(kind);
+      const { narrowHalf: a, basementHalf: b, basementDepth: deep, longHalf, narrowAxis } = profile;
+      const out = (na: number, y: number, z: number) => { const { x, y: up, z: on } = sectionToWorld(narrowAxis, na, y, z); return new THREE.Vector3(x, up, on); };
+      const ends = ([1, -1] as const).filter((sign) => !m.cupolas.includes(`${narrowAxis === 'x' ? 'y' : 'x'}${sign > 0 ? '+' : '-'}`));
+      let aimed = 0;
+      const aim = (at: THREE.Vector3, way: THREE.Vector3) => {
+        const hit = firstAt(both, at, way.normalize());
+        aimed++;
+        expect(isPlate(hit, laid), `${JSON.stringify(kind)} at ${at.toArray().map((n) => n.toFixed(2))}`).toBe(true);
+      };
+      for (let i = 1; i < 12; i++) {
+        const down = (i / 12) * deep;
+        // The ends, straight on and the way the room view looks at them…
+        for (const sign of ends) {
+          for (let k = -8; k <= 8; k++) {
+            const across = (k / 8.5) * (a - down);
+            for (const way of [out(0, 0, sign), out(0.542, 0.64, sign * 0.542)]) aim(out(across, -down, sign * longHalf), way);
+          }
+        }
+        // …and what lies along the module, short of a cupola's glass.
+        const free = longHalf - (m.cupolas.length ? 2.6 : 0.05);
+        for (let k = -9; k <= 9; k++) {
+          const z = (k / 9) * free;
+          for (const side of [1, -1]) aim(out(side * (a - down), -down, z), out(side, -1, 0));
+          aim(out(b * (i / 6 - 1), -deep, z), out(0, -1, 0));
+        }
+      }
+      expect(aimed).toBeGreaterThan(500);
+    }
+  });
+
+  it("are nowhere further in than the room's own shell, nor above its floor", () => {
+    for (const kind of kinds) {
+      const { m, laid, profile } = under({ ...kind, windows: { 'basement-pos': [{ along: 0, across: 1.6, w: 1.6, h: 1.2, r: 0.2 }], floor: [{ along: 1, across: 1.5, w: 1, h: 1, r: 0.5 }] } });
+      const { basementDepth, longHalf, narrowHalf, narrowAxis } = profile;
+      const at = new THREE.Vector3();
+      for (const { geometry, matrixWorld } of laid.children as THREE.Mesh[]) {
+        const all = geometry.getAttribute('position');
+        for (let i = 0; i < all.count; i++) {
+          at.fromBufferAttribute(all, i).applyMatrix4(matrixWorld);
+          const [across, along] = narrowAxis === 'x' ? [at.x, at.z] : [at.z, at.x];
+          expect(at.y).toBeLessThan(1e-6);
+          if (m.cupolas.length) continue; // (it tapers to those)
+          const off = Math.max(Math.abs(along) - longHalf, -at.y - basementDepth, (Math.abs(across) - at.y - narrowHalf) * Math.SQRT1_2);
+          expect(off, at.toArray().join()).toBeGreaterThan(-0.001);
+          expect(off).toBeLessThan(0.4);
+        }
+      }
+    }
+  });
+
+  it('have the frames of a cupola there, and leave its glass clear', () => {
+    for (const room of ROOMS) {
+      for (const wall of room.halfX > room.halfZ ? (['x+', 'x-'] as const) : (['y+', 'y-'] as const)) {
+        const { both, laid } = under({ ...room, cupolas: [wall] });
+        const panes = cupolaPieces(cupolaPlans(room, [wall])[0]).filter(({ region }) => region === 'basement');
+        expect(panes).toHaveLength(4);
+        for (const { corners } of panes) {
+          const at = corners.map(({ x, y, z }) => new THREE.Vector3(x, y, z));
+          const middle = at.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(at.length);
+          const way = new THREE.Plane().setFromCoplanarPoints(at[0], at[1], at[2]).normal;
+          if (way.dot(middle) < 0) way.negate();
+          expect(firstAt(both, middle, way).object.name).toBe('cupola-glass');
+          at.forEach((p, i) => {
+            const edge = p.clone().lerp(at[(i + 1) % at.length], 0.5);
+            edge.addScaledVector(middle.clone().sub(edge).normalize(), 0.06);
+            expect(isPlate(firstAt(both, edge, way), laid), `${wall} ${edge.toArray()}`).toBe(true);
+          });
+        }
+      }
+    }
+  });
+
+  it("have the lower part of the docking ring where the whole hull has it, and nothing of a door's bellows", () => {
+    for (const room of ROOMS) {
+      const lies = room.halfX > room.halfZ;
+      const wall = lies ? 'x+' : 'y+';
+      const end = Math.max(room.halfX, room.halfZ);
+      for (const lateral of [undefined, 1.5, -2]) {
+        const { laid } = under({ ...room, doors: lateral === undefined ? [] : [{ wall, lateral }] });
+        /** How far out of the end the plates stand, half a metre under the floor. */
+        const off = (along: number) => {
+          const at = lies ? new THREE.Vector3(end, -0.5, along) : new THREE.Vector3(along, -0.5, end);
+          return firstAt(laid, at, OUT[wall]).point.sub(at).dot(OUT[wall]);
+        };
+        // The ring's lip is 2.6 to 2.84 m round a point 2 m over the floor.
+        const lip = Math.sqrt(2.72 ** 2 - 2.5 ** 2);
+        const at = lateral ?? 0;
+        for (const side of [1, -1]) {
+          expect(off(at + side * lip), `${lateral}`).toBeGreaterThan(0.2);
+          expect(off(at + side * (lip + 1.2)), `${lateral}`).toBeCloseTo(0.03, 2);
+        }
+        expect(off(at)).toBeLessThan(0.03);
+        expect(boxOf(laid).max.dot(OUT[wall])).toBeLessThan(end + 0.4);
+      }
+    }
+  });
+
+  it('leave the end bare whose cap the robots have off, and the rest as it was', () => {
+    /** Does a plate stand right there? The far end can be seen through a bare one. */
+    const plate = (laid: THREE.Group, at: THREE.Vector3, way: THREE.Vector3) => firstAt(laid, at, way)?.distance < 5.05;
+    for (const room of ROOMS) {
+      const [plus, minus] = room.halfX > room.halfZ ? (['x+', 'x-'] as const) : (['y+', 'y-'] as const);
+      const end = Math.max(room.halfX, room.halfZ);
+      for (const [open, other] of [[plus, minus], [minus, plus]] as const) {
+        for (const cupolas of [[], [open]]) {
+          const { laid } = under({ ...room, cupolas, off: { end: open, cap: false, less: 3 } });
+          for (const [wall, there] of [[open, false], [other, true]] as const) {
+            const at = OUT[wall].clone().multiplyScalar(end - 0.01).setY(-1.8);
+            expect(plate(laid, at, OUT[wall]), `${wall} of ${open}`).toBe(there);
+          }
+          // No frame of a cupola there either.
+          const { x, z } = boxOf(laid).getSize(new THREE.Vector3());
+          expect(open[0] === 'x' ? x : z).toBeLessThan(2 * end + (cupolas.length ? -1 : 0.35));
+          // It is as long as the room still.
+          const by = OUT[open].clone().multiplyScalar(end - 2.8).setY(-2.99);
+          expect(plate(laid, by, new THREE.Vector3(0, -1, 0))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('have the windows there, as the whole hull has them', () => {
+    for (const room of ROOMS) {
+      const windows: HullWindows = { 'basement-pos': [{ along: 3, across: 1.6, w: 1.6, h: 1.4, r: 0.2 }], 'wall-pos': [{ along: 0, across: 2, w: 2, h: 1, r: 0.2 }] };
+      const { laid } = under({ ...room, windows });
+      expect(laid.children).toHaveLength(2);
+      const pane = boxOf(laid.children[1]).getCenter(new THREE.Vector3());
+      const whole = boxOf(mesh(hull({ ...room, windows: { 'basement-pos': windows['basement-pos'] } }).group, 'plated-hull-glow'));
+      expect(whole.containsPoint(pane)).toBe(true);
+      expect(under({ ...room, windows: { 'wall-pos': windows['wall-pos'] } }).laid.children).toHaveLength(1);
+    }
+  });
+
+  it('take no click, and go when they are let go of', () => {
+    const { group, dispose } = buildUnderside(module({}));
+    new THREE.Group().add(group);
+    group.updateMatrixWorld(true);
+    expect(firstAt(group, new THREE.Vector3(0, -2, 6), OUT['y+'])).toBeUndefined();
+    let gone = 0;
+    for (const { geometry } of group.children as THREE.Mesh[]) geometry.addEventListener('dispose', () => { gone++; });
+    dispose();
+    expect([gone, group.parent]).toEqual([1, null]);
   });
 });

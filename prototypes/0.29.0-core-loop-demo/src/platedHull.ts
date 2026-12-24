@@ -19,14 +19,18 @@ import { readDoor } from './doorsDoc';
 import { roomCupolas, roomHalfExtents } from './floorPlanDoc';
 import { buildItemGroup, type Box, type FurnitureItem } from './furniture';
 import { exteriorItemBoxes, exteriorItems } from './hull';
-import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge } from './hullSection';
+import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge, type OctagonProfile } from './hullSection';
 import { fittingsOf, type HullFitting } from './hullFitting';
 import { fittingBox, fittingPieces } from './hullFittingParts';
 import { fittingsStanding } from './hullJob';
 import { doorsBuilding, hullBuilds, inHand } from './moduleBuildDoc';
-import { barrelIn, buildSteel, mergedPieces } from './moduleBuildView';
-import { OUT, barrelOf, bulkhead, finishedPieces, sheet, turnedDoor, type HullDoor, type Piece } from './moduleHullParts';
+import { RING_PROFILE, barrelIn, buildSteel, mergedPieces } from './moduleBuildView';
+import {
+  AXIS_Y, OUT, PLATE, barrelOf, bulkhead, corner, dockingRing, endOf, endPanels, finishedPieces, hullCells, lining, ringPlate, ringScale, sheet, turnedDoor,
+  type Barrel, type HullDoor, type Piece,
+} from './moduleHullParts';
 import { clampedOpenings, cupolaPanes, newGlassMaterial, type HullWindows, type OctagonShell } from './octagonHull';
+import { cutOff, joined } from './paintedGeometry';
 import { MAX_ENTRIES, joinedDoorsOf, readAtlas, type AtlasPose } from './stationAtlas';
 import { collectWindowOpenings } from './windowLayout';
 
@@ -136,22 +140,12 @@ interface Drawing {
   panes: THREE.BufferGeometry | null;
 }
 
-function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], outside = [], inHand = [], off }: PlatedModule): Drawing {
-  const profile = computeOctagonProfile({ halfX, halfZ });
+/** A module's windows, in its barrel's frame: those on the stretch of it that
+ *  is `walled`. */
+function windowPieces(profile: OctagonProfile, windows: HullWindows, walled: readonly [number, number]): Piece[] {
   const turned = profile.narrowAxis === 'z';
-  const toBarrel = new THREE.Matrix4().makeRotationY(turned ? -Math.PI / 2 : 0);
-  const both = cupolaPlans({ halfX, halfZ }, cupolas);
-  /** Which end is off; one counted along the module is that way in its barrel. */
-  const open = off?.end[1] === '+' ? 1 : -1;
-  const drawn = (sign: number) => !off || off.cap === (sign === open);
-  const plans = both.filter(({ sign }) => drawn(sign));
-  let walled: readonly [number, number] = cupolaStripRun(both, profile.longHalf);
-  if (off) {
-    const [from, to] = walled;
-    const less = off.cap ? to - from : off.less;
-    walled = (open > 0) === off.cap ? [from + less, to] : [from, to - less];
-  }
-  const openings = off?.cap ? [] : SURFACE_BY_EDGE.flatMap((surface, i): Piece[] => {
+  const toBarrel = barrelFrame(turned);
+  return SURFACE_BY_EDGE.flatMap((surface, i) => {
     const strip = surfaceEdge(profile, surface);
     const out = OUT[turned ? (12 - i) % 8 : i];
     return clampedOpenings(windows[surface], strip, ...walled).map((o) => {
@@ -163,6 +157,27 @@ function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], outsid
         : sheet('window', at, out, [o.w + 0.28, 0.16, o.h + 0.28]);
     });
   });
+}
+
+/** From a module's own frame into its barrel's, which lies along z. */
+const barrelFrame = (turned: boolean): THREE.Matrix4 => new THREE.Matrix4().makeRotationY(turned ? -Math.PI / 2 : 0);
+
+function draw({ halfX, halfZ, cupolas, doors, windows = {}, mounted = [], outside = [], inHand = [], off }: PlatedModule): Drawing {
+  const profile = computeOctagonProfile({ halfX, halfZ });
+  const turned = profile.narrowAxis === 'z';
+  const toBarrel = barrelFrame(turned);
+  const both = cupolaPlans({ halfX, halfZ }, cupolas);
+  /** Which end is off; one counted along the module is that way in its barrel. */
+  const open = off?.end[1] === '+' ? 1 : -1;
+  const drawn = (sign: number) => !off || off.cap === (sign === open);
+  const plans = both.filter(({ sign }) => drawn(sign));
+  let walled: readonly [number, number] = cupolaStripRun(both, profile.longHalf);
+  if (off) {
+    const [from, to] = walled;
+    const less = off.cap ? to - from : off.less;
+    walled = (open > 0) === off.cap ? [from + less, to] : [from, to - less];
+  }
+  const openings = off?.cap ? [] : windowPieces(profile, windows, walled);
   const panes = cupolaPanes(plans).map(({ frame, glass }) => ({ frame: frame.applyMatrix4(toBarrel), glass: glass?.applyMatrix4(toBarrel) }));
   const clear = panes.flatMap(({ glass }) => glass ?? []);
   const barrel = barrelOf(profile.narrowHalf, profile.longHalf, walled);
@@ -228,6 +243,70 @@ export function buildPlatedHull(m: PlatedModule): OctagonShell {
     dispose: () => {
       for (const mesh of group.children as THREE.Mesh[]) (mesh.material as THREE.Material).dispose();
       group.clear();
+    },
+  };
+}
+
+// ── Under the floor ──────────────────────────────────────────────────────────
+
+/** How far the plates stand off the room's own shell there. */
+const OFF = 0.03;
+
+/** 🛰️ What there is of a module's hull under its floor, for the room view: that
+ *  takes the near walls away, and looks at this part from outside. It is laid
+ *  over the room's own shell (octagonHull.ts), which is what can be seen of it
+ *  from inside, through a pool and the floor itself: so none of it is any
+ *  further in. The bellows of an end without a door would stick out from under
+ *  the floor cut in half, and are left out. An end whose cap is `off` is bare;
+ *  what a module getting shorter is to lose is still the room, seen from here. */
+export function buildUnderside({ halfX, halfZ, cupolas, doors, windows = {}, off }: PlatedModule): OctagonShell {
+  const { barrel, turned } = barrelIn({ halfX, halfZ }, cupolas);
+  const profile = computeOctagonProfile({ halfX, halfZ });
+  const plans = cupolaPlans({ halfX, halfZ }, cupolas);
+  const capped = (sign: number) => !off || sign !== (off.end[1] === '+' ? 1 : -1);
+  /** The barrel `by` metres wider all round, and `more` longer at each end. */
+  const larger = (by: number, more = 0): Barrel => ({
+    ...barrel, long: barrel.long + more, outline: barrel.outline.map((_, i) => { const { x: a, y } = corner(barrel, i, -by, 0); return { a, y }; }),
+  });
+  /** Only the outermost of a plate. */
+  const thin = (p: Piece): Piece => ({ ...p, place: p.place.clone().multiply(new THREE.Matrix4().makeScale(1, 0.1, 1).setPosition(0, 0.45, 0)) });
+  /** …and a window's frame, which goes a little way in, all of it outside. */
+  const outside = (p: Piece): Piece => ({ ...p, place: p.place.clone().premultiply(new THREE.Matrix4().makeTranslation(p.from.clone().multiplyScalar(0.06))) });
+  const ends = ([-1, 1] as const).filter((sign) => capped(sign) && !plans.some((plan) => plan.sign === sign))
+    .map((sign) => endOf(barrel, sign, doors.map((door) => (turned ? turnedDoor(door) : door))));
+  // A cupola's frames, let out the same way: the floor stays where it is.
+  const frames = cupolaPanes(plans.filter(({ sign }) => capped(sign))).map(({ frame }) => frame.applyMatrix4(barrelFrame(turned))
+    .scale(1 + OFF / barrel.wide, 1 + OFF / profile.basementDepth, 1 + OFF / barrel.long));
+  const { steel, glass } = mergedPieces([
+    ...lining(larger(PLATE + 0.04)),
+    ...hullCells(larger(OFF)).map(({ plate }) => thin(plate)),
+    ...ends.flatMap((end) => [...endPanels(larger(OFF, 0.04 + OFF), end), thin(ringPlate(larger(0, 0.36 + OFF / 2), end))]),
+    ...windowPieces(profile, windows, [barrel.from, barrel.to]).filter(({ from }) => from.y < -0.1).map(outside),
+  ], frames);
+  const rings = ends.map((end) => {
+    const ring = dockingRing(larger(0, 0.11 + OFF), end);
+    // It is hollow, and shut where the floor cuts it, on both sides.
+    const middle = new THREE.Vector3().setFromMatrixPosition(ring.place);
+    /** How far from its middle a circle round it meets the floor. */
+    const aside = (r: number) => Math.sqrt(Math.max(0, (r * ringScale(barrel)) ** 2 - AXIS_Y ** 2));
+    const lids = [-1, 1].map((side) => {
+      const cut = new THREE.Shape(RING_PROFILE.map(([r, high]) => new THREE.Vector2(side * aside(r), end.sign * high)));
+      return new THREE.ShapeGeometry(cut).rotateX(Math.PI / 2).translate(middle.x, -0.001, middle.z);
+    });
+    return cutOff(mergedPieces([ring], lids).steel, new THREE.Plane(new THREE.Vector3(0, 0, end.sign), -barrel.long));
+  });
+  const floor = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+  const group = new THREE.Group();
+  group.name = 'hullUnderside';
+  if (turned) group.rotation.y = Math.PI / 2;
+  group.add(new THREE.Mesh(cutOff(joined([steel, ...rings]), floor), buildSteel()));
+  if (glass) group.add(new THREE.Mesh(glass, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false })));
+  for (const mesh of group.children) mesh.raycast = () => {};
+  return {
+    group,
+    dispose() {
+      disposeAll(group);
+      group.removeFromParent();
     },
   };
 }
