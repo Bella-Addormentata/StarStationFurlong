@@ -116,6 +116,8 @@ import {
 import { insideRoomWalk, roomHalfExtents, roomWalkBounds } from "./floorPlanDoc";
 import { isLocalPlayerInRoom, localPlayerXZ } from "./localPresence";
 import { createSpeakerVoice, isSpeakerPlaying } from "./partyAudio";
+import { LOW_POWER, POWER_RED } from "./powerPanel";
+import { lowPower } from "./powerState";
 // 📺 #186: the TV screen draws the view World derives from the room record.
 import type { TvScreenView } from "./tvDoc";
 import type { BoardKind, BoardScreen } from "./boardDoc";
@@ -1995,6 +1997,27 @@ const buildWallComputer = (ctx: BuildCtx) => {
     c2d.fillStyle = "#4A5560";
     c2d.font = "12px monospace";
     c2d.fillText("FUEL — NO SENSOR", 14, 120);
+    // ⚡ The station's power, and the one warning there is of too little: big
+    // and red, to be read across the room (Dorkmo 2026-12-24).
+    if (status.power?.low) {
+      c2d.fillStyle = "#2A0508";
+      c2d.fillRect(10, 95, 236, 76);
+      c2d.strokeStyle = POWER_RED;
+      c2d.lineWidth = 3;
+      c2d.strokeRect(11.5, 96.5, 233, 73);
+      c2d.lineWidth = 1;
+      c2d.fillStyle = POWER_RED;
+      c2d.textAlign = "center";
+      c2d.font = "bold 38px monospace";
+      c2d.fillText(LOW_POWER, 128, 136, 220);
+      c2d.font = "bold 13px monospace";
+      c2d.fillText(status.power.text, 128, 157, 220);
+      c2d.textAlign = "left";
+    } else if (status.power) {
+      c2d.fillStyle = "#8FA3B8";
+      c2d.fillText("POWER", 14, 142);
+      c2d.fillText(status.power.text, 14, 158, 130);
+    }
     c2d.fillStyle = "#33404E";
     c2d.font = "10px monospace";
     c2d.fillText("SSF ROOM TERMINAL v1", 14, 178);
@@ -8496,6 +8519,8 @@ function buildSlotMachine({
     pullLever(): void {
       leverPullElapsed = 0;
     },
+    busy: () => leverPullElapsed >= 0 || spinningRequest !== null
+      || (landingRequest !== null && landingElapsed < reelLandingSeconds[2]),
     update(deltaTime: number): void {
       const state = readSlotMachineState(itemId);
       const elapsed = Math.max(0, deltaTime);
@@ -9288,6 +9313,7 @@ function buildCoinPusher({ itemId, m, place: addPlace, addLight: addPointLight, 
       fxLeft[hole] = DROP_FX_S;
       paintHoles();
     },
+    busy: () => replays.length > 0,
     dispose(): void {
       // The chip meshes come out of the cabinet first, so the removal's
       // traversal doesn't free their geometry and materials a second time.
@@ -11599,7 +11625,8 @@ function buildPartySpeaker(ctx: BuildCtx) {
       const p = localPlayerXZ();
       const distance = me ? Math.hypot(me.pos.x - p.x, me.pos.z - p.z) : 0;
       const sp = readSpeaker(itemId);
-      voice.update(dt, { on: sp.on, inRoom: isLocalPlayerInRoom(), distance, track: sp.track });
+      // ⚡ Without power it is as silent as with nobody there.
+      voice.update(dt, { on: sp.on, inRoom: isLocalPlayerInRoom() && !lowPower(), distance, track: sp.track });
     },
   };
   carrier.userData.propAnim = anim;

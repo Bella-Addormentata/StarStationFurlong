@@ -347,6 +347,8 @@ interface TableRuntime {
   railSeen: number;
   resultOn: number;
   ownerInc: string | null;
+  /** Are there chips on the felt, as last laid? */
+  chipsDown: boolean;
   /** Doc changed since the felt was last laid out. */
   dirty: boolean;
 }
@@ -390,7 +392,7 @@ function runtime(tableId: string): TableRuntime {
       screen: { kept: null, key: '', src: null, numbers: [], all: [], owed: null, wrote: '', times: 0 }, rollingPay: 0, computed: null, counted: false,
       spun: new Map(), flight: null, landed: new Map(), openShow: null, reopened: null, played: new Map(), decidedTo: 0, paid: new Set(),
       inPlay: false, railCap: null, railSeen: 0, resultOn: 0, ownerInc: null,
-      dirty: true,
+      chipsDown: false, dirty: true,
     };
     runtimes.set(tableId, rt);
   }
@@ -895,6 +897,7 @@ function layCrapsFelt(
     if (moves.lost.length + moves.back.length + moves.paid.length > 0) h.settleChips(moves);
   }
   h.setFeltChips(stacks);
+  rt.chipsDown = stacks.length > 0;
   h.setHighlight(s.phase === 'settled' && s.dice ? crapsWinners(s.dice[0], s.dice[1], pointWasOn(s)) : NO_HIGHLIGHT);
   if (whole && s.phase !== 'settled' && s.round > rt.decidedTo) {
     rt.played.delete(s.round);
@@ -1221,7 +1224,7 @@ function driveRoulette(id: string, h: CasinoTableVisualHandle, rt: TableRuntime,
     h.wheelRest(s.phase === 'settled' ? s.result : null);
     if (rt.dirty) {
       rt.dirty = false;
-      layRouletteFelt(id, h, me, readAllBets(id, s.round), s.phase === 'settled' ? s.result : null);
+      layRouletteFelt(id, h, rt, me, readAllBets(id, s.round), s.phase === 'settled' ? s.result : null);
     }
   }
   // 🖥 (The table's state tells of its newest round alone, and only until the
@@ -1285,7 +1288,7 @@ function showNumbers(
 /** Every bettor's chips on a roulette felt, and the winning boxes lit
  *  (`result`: the settled pocket, null for none). */
 function layRouletteFelt(
-  id: string, h: CasinoTableVisualHandle, me: string, bets: Record<string, RouletteBet[]>, result: number | null,
+  id: string, h: CasinoTableVisualHandle, rt: TableRuntime, me: string, bets: Record<string, RouletteBet[]>, result: number | null,
 ): void {
   const seats = readSeats(id);
   const anchors = seatAnchors('roulette-table', seats);
@@ -1293,7 +1296,7 @@ function layRouletteFelt(
   const colors = rouletteChipColors(seats);
   // Roulette players set their own chips, often in the same box, so each
   // plays chips of their stand's own colour rather than a dealer's spot.
-  h.setFeltChips(layoutStacks(
+  const stacks = layoutStacks(
     bets,
     anchors,
     (b: RouletteBet) => {
@@ -1302,7 +1305,9 @@ function layRouletteFelt(
     },
     me,
     (pid) => colors.get(pid),
-  ));
+  );
+  h.setFeltChips(stacks);
+  rt.chipsDown = stacks.length > 0;
   // Your rail and hand are your colour chips, the colour your bets show.
   h.setOwnChipColor(colors.get(me) ?? null);
   h.setHighlight(result !== null ? rouletteWinners(result) : NO_HIGHLIGHT);
@@ -1362,7 +1367,7 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
       const mine = readMyComputedBets(id, me, s.round);
       if (mine.length > 0) bets[me] = mine;
       else delete bets[me];
-      layRouletteFelt(id, h, me, bets, s.phase === 'settled' ? s.result : null);
+      layRouletteFelt(id, h, rt, me, bets, s.phase === 'settled' ? s.result : null);
     }
   }
   // 🖥 (The rounds in the table's session, and the one its checkpoint kept
@@ -1398,6 +1403,18 @@ function spinDue(id: string): boolean {
  *  robot. */
 export function tableInMotion(id: string, h: CasinoTableVisualHandle): boolean {
   return h.game === 'craps' ? h.diceState() === 'flying' || h.diceState() === 'settling' : h.wheelSpinning() || spinDue(id);
+}
+
+/** ⚡ Is a round on at table `id` (its drawn table `h`), so that it ends before
+ *  the table goes off for want of power: chips down for it, betting closed,
+ *  its result on its way here, or its chips on theirs? */
+export function tableRoundOn(id: string, h: CasinoTableVisualHandle): boolean {
+  if (tableInMotion(id, h) || h.payingMe()) return true;
+  const s = h.game === 'craps'
+    ? isComputedFor(id, 'craps') ? readComputedCraps(id) : readCrapsTableState(id)
+    : isComputedFor(id, 'roulette') ? readComputedRoulette(id) : readTableState(id);
+  if (!s || s.phase === 'settled') return false;
+  return s.phase === 'closing' || runtimes.get(id)?.chipsDown === true;
 }
 
 /**

@@ -1,0 +1,191 @@
+/**
+ * ⚡ Power: what a module uses and what it makes.
+ *
+ * Dorkmo's ask (2026-12-24): "a new system for power usage and generation. A
+ * module might have a starting base need for lights and life support. Then
+ * machinery and games etc would each add to the usage total. Modules should
+ * share across vestibules to other parts of a station or ship. A dock should
+ * allow for shore power connections."
+ *
+ * The numbers are here, in whole watts. Every module needs light and air by its
+ * size, and comes with a power cell that makes more than that; what stands in it
+ * adds to what it uses, and solar panels outside (hullPanel.ts) to what it
+ * makes. How a station's modules share, and what goes over a dock, is in
+ * stationPower.ts; powerHere.ts reads the room the player is in.
+ *
+ * Pure, and of the game's other files it takes types only: the station's atlas
+ * loads it for the news a module gives of itself. Pinned by power.test.ts.
+ */
+
+import type { RoomDims } from './floorPlanDoc';
+import type { FurnitureKind } from './furniture';
+
+/** What a module needs for each of its 6 by 6 m tiles before anything stands in
+ *  it. */
+export const LIGHTS_W = 500;
+export const AIR_W = 1000;
+
+/** What a module's own power cell makes for each tile: enough for a room with
+ *  the usual things in it, not for one packed with machines. */
+export const CELL_W = 4000;
+
+/** What a square metre of solar cells makes, day and night side of an orbit
+ *  taken together. */
+export const SOLAR_W = 200;
+
+/** What each thing uses, all the time it stands there. A new kind of furniture
+ *  has to say, even if it is nothing. */
+export const POWER_USE: Record<FurnitureKind, number> = {
+  // Lights.
+  'lamp-table': 100, 'casino-orb-lamp': 100, 'pendant-lamp': 100, 'paper-lantern': 100, 'skylight': 200,
+  'neon-ring': 300, 'chandelier': 500, 'sun-lamp': 1000, 'pergola-roof': 100, 'casino-gold-wall': 200, 'notice-case': 100,
+  // Warmth, food and drink.
+  'fireplace-wall': 1000, 'bar-corner': 500, 'tiki-back-bar': 300, 'cooler': 100,
+  // Screens and computers.
+  'wall-computer': 200, 'computer-desk': 400, 'departures-board': 300, 'map-table': 500, 'smart-tv': 300, 'tv-stand': 300,
+  'cashier-atm': 300, 'helm-console': 1000, 'faucet-dish': 800,
+  // Games.
+  'slot-machine': 300, 'coin-pusher': 400, 'arcade-cabinet': 300, 'arcade-cabinet-2p': 400, 'arcade-cabinet-wide': 800,
+  'air-hockey-table': 1000, 'alligators-table': 300, 'roulette-table': 500, 'craps-table': 500,
+  // Parties.
+  'party-speaker': 500, 'dance-floor': 1500,
+  // Pumps and heaters.
+  'lazy-pool': 2000, 'classic-pool': 2000, 'infinity-pool': 2000, 'hot-tub': 3000, 'classic-hot-tub': 3000,
+  'beach-river': 1000, 'beach-sea': 2000,
+  // Machinery.
+  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
+  // These take none.
+  'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
+  'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
+  'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0,
+  'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
+  'birthday-banner': 0, 'party-standing-table': 0, 'palm-tree': 0, 'parasol': 0, 'sun-lounger': 0, 'surfboard': 0,
+  'beach-towel': 0, 'beach-ball': 0, 'beach-crate': 0, 'tiki-torch': 0, 'tiki-bar-counter': 0, 'tiki-bar-stool': 0,
+  'pergola-post': 0, 'plank-bridge': 0, 'tiki-parasol': 0, 'beach-raft': 0, 'jungle-plant': 0, 'climbing-rose': 0,
+};
+
+// ── What goes on without it ──────────────────────────────────────────────────
+
+/** Dorkmo (2026-12-24), of a station short of power: "Dim the lights and
+ *  machines etc stop working." These burn low… */
+const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
+  'lamp-table', 'casino-orb-lamp', 'pendant-lamp', 'paper-lantern', 'skylight', 'neon-ring', 'chandelier', 'sun-lamp',
+  'pergola-roof', 'casino-gold-wall', 'notice-case', 'fireplace-wall',
+]);
+
+/** …and these go on, so nobody is stuck in the dark: the computer that says
+ *  what is wrong and lets the owner take things out, the robots that put solar
+ *  panels up, the tank a player comes back in, a ship's helm, and the cashier
+ *  who holds the players' chips. */
+const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
+  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm',
+]);
+
+/** What becomes of a thing while there is too little power. */
+export function whenShort(kind: FurnitureKind): 'on' | 'dim' | 'off' {
+  if (!POWER_USE[kind] || KEPT_ON.has(kind)) return 'on';
+  return LIGHTS.has(kind) ? 'dim' : 'off';
+}
+
+// ── Names ────────────────────────────────────────────────────────────────────
+
+/** The kinds whose id doesn't read as what they are. */
+const NAMES: Partial<Record<FurnitureKind, string>> = {
+  'lamp-table': 'table lamp', 'casino-orb-lamp': 'orb lamp', 'casino-gold-wall': 'gold wall', 'fireplace-wall': 'fireplace',
+  'bar-corner': 'bar', 'tiki-back-bar': 'tiki bar', 'pergola-roof': 'pergola lanterns', 'cashier-atm': 'cashier',
+  'smart-tv': 'TV', 'tv-stand': 'TV', 'helm-console': 'helm', 'arcade-cabinet-2p': 'arcade cabinet for 2',
+  'arcade-cabinet-wide': 'arcade cabinet for 4', 'charging-dock': 'robot dock', 'classic-pool': 'pool', 'lazy-pool': 'pool',
+  'classic-hot-tub': 'hot tub',
+};
+
+export const powerName = (kind: FurnitureKind): string => NAMES[kind] ?? kind.replace(/-/g, ' ');
+
+/** One line of what a module uses or makes. */
+export interface PowerLine {
+  name: string;
+  count: number;
+  watts: number;
+}
+
+export interface ModulePower {
+  uses: PowerLine[];
+  makes: PowerLine[];
+  use: number;
+  make: number;
+}
+
+const total = (lines: readonly PowerLine[]): number => lines.reduce((sum, { watts }) => sum + watts, 0);
+
+/** What a module of this size uses and makes, with these things in it and so
+ *  many square metres of solar cells outside. */
+export function modulePower({ cols, rows }: RoomDims, kinds: readonly FurnitureKind[], solar: number): ModulePower {
+  const tiles = cols * rows;
+  const things = new Map<string, PowerLine>();
+  for (const kind of kinds) {
+    const watts = POWER_USE[kind];
+    // (A kind only a newer game knows is worth nothing here.)
+    if (typeof watts !== 'number' || watts === 0) continue;
+    const name = powerName(kind);
+    const line = things.get(name) ?? { name, count: 0, watts: 0 };
+    things.set(name, { name, count: line.count + 1, watts: line.watts + watts });
+  }
+  const uses = [
+    { name: 'air', count: 1, watts: tiles * AIR_W },
+    { name: 'lights', count: 1, watts: tiles * LIGHTS_W },
+    ...[...things.values()].sort((a, b) => b.watts - a.watts || a.name.localeCompare(b.name)),
+  ];
+  const makes = [
+    { name: 'power cell', count: 1, watts: tiles * CELL_W },
+    ...(solar > 0 ? [{ name: 'solar panels', count: 1, watts: Math.round(solar * SOLAR_W) }] : []),
+  ];
+  return { uses, makes, use: total(uses), make: total(makes) };
+}
+
+// ── What a module tells of itself ────────────────────────────────────────────
+
+/** What the rest of the station, and the ships docked at it, hear of a module's
+ *  power: its room keeps this in the station atlas (stationAtlas.ts). */
+export interface PowerNews {
+  use: number;
+  make: number;
+  /** The dock ports (door ids) with their shore power switched off. */
+  shoreOff?: string[];
+  /** When a game inside the module found it so, in ms: of two words on a
+   *  module's power the later one counts, whichever way it came round. */
+  at?: number;
+}
+
+/** The later of two words on one module's power, `a` where neither is. */
+export const laterPower = (a: PowerNews | undefined, b: PowerNews | undefined): PowerNews | undefined =>
+  (a && (!b || (b.at ?? 0) <= (a.at ?? 0)) ? a : b);
+
+/** The most one module can use or make: more than any there is. */
+const MAX_W = 10_000_000;
+const MAX_PORTS = 64;
+const MAX_DOOR_ID = 128;
+
+const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_W;
+
+/** A module's news as read off the wire, or undefined if it makes no sense. */
+export function cleanPower(v: unknown): PowerNews | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const { use, make, shoreOff, at } = v as Partial<PowerNews>;
+  if (!isWatts(use) || !isWatts(make)) return undefined;
+  const off = Array.isArray(shoreOff)
+    ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
+    : [];
+  return {
+    use, make,
+    ...(off.length > 0 && { shoreOff: off }),
+    ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
+  };
+}
+
+// ── Words ────────────────────────────────────────────────────────────────────
+
+/** "12.5 kW", "0.3 kW", "33 kW". */
+export const kw = (watts: number): string =>
+  `${(Math.round(watts / 100) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 })} kW`;
+
+/** "4 × slot machine"; "helm" for one. */
+export const lineName = ({ name, count }: Pick<PowerLine, 'name' | 'count'>): string => (count > 1 ? `${count} × ${name}` : name);

@@ -64,6 +64,10 @@ export interface DoorPolicyRecord {
    *  and casts it off at its departure, with nobody aboard (gateKeeper.ts).
    *  Absent = off. Only meaningful while `adapter` is true. */
   autoFerry?: boolean;
+  /** ⚡ The owner switched this dock's shore power off: nothing goes over it
+   *  to a ship or comes from one (stationPower.ts). Absent = on. Only
+   *  meaningful while `adapter` is true. */
+  shoreOff?: boolean;
 }
 
 /** ⚓🚦 open: any ship · pass: by permission, that is captains the owner
@@ -205,6 +209,7 @@ function sanitizePolicy(value: unknown): DoorPolicyRecord {
     ...(raw?.adapter === true && isGateNumber(raw?.gate) ? { gate: raw.gate } : {}),
     ...(raw?.adapter === true ? cleanAccess(raw) : {}),
     ...(raw?.adapter === true && raw?.autoFerry === true ? { autoFerry: true } : {}),
+    ...(raw?.adapter === true && raw?.shoreOff === true ? { shoreOff: true } : {}),
   };
 }
 
@@ -218,6 +223,7 @@ function policyShape(policy: DoorPolicyRecord): DoorPolicyRecord {
     ...(policy.adapter === true && isGateNumber(policy.gate) ? { gate: policy.gate } : {}),
     ...(policy.adapter === true ? cleanAccess(policy) : {}),
     ...(policy.adapter === true && policy.autoFerry === true ? { autoFerry: true } : {}),
+    ...(policy.adapter === true && policy.shoreOff === true ? { shoreOff: true } : {}),
   };
 }
 
@@ -408,6 +414,27 @@ export function dockGatesIfCompleteIn(
     if (a) gateAccess[doorId] = a;
   }
   return { gates, gateAccess };
+}
+
+/** ⚡ One dock port of this room and its shore power. */
+export interface ShorePort {
+  doorId: string;
+  gate?: number;
+  off: boolean;
+}
+
+/** ⚡ Every dock port of this room with its shore power, in gate order. */
+export function readShorePorts(): ShorePort[] {
+  if (!docAlive()) return [];
+  return portsIn(boundDoc!, policyMap!)
+    .map(([doorId, { gate, shoreOff }]) => ({ doorId, ...(gate !== undefined && { gate }), off: shoreOff === true }))
+    .sort((a, b) => (a.gate ?? MAX_GATE + 1) - (b.gate ?? MAX_GATE + 1) || (a.doorId < b.doorId ? -1 : 1));
+}
+
+/** ⚡ Switch a dock's shore power. Owner only: the caller checks. */
+export function writeShorePower(doorId: string, on: boolean): void {
+  const { shoreOff: _s, ...rest } = readDoorPolicy(doorId);
+  if (rest.adapter) writeDoorPolicy(doorId, on ? rest : { ...rest, shoreOff: true });
 }
 
 /** ⚓🚦 This room's ports that carry no gate number yet (fitted before gates

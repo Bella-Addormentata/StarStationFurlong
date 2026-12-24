@@ -66,3 +66,31 @@ it('shows a result from the seated player\'s left to their right', () => {
     .map((drum) => drum.symbol);
   expect(shown).toEqual(result);
 });
+
+it('is busy from the pull until its last reel has landed', () => {
+  const group = buildItemGroup({ id: MACHINE, kind: 'slot-machine', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  let handle!: SlotMachineVisualHandle;
+  group.traverse((o) => { if (o.userData.slotMachineVisual) handle = o.userData.slotMachineVisual as SlotMachineVisualHandle; });
+  /** How long it goes on by itself from here, in seconds. */
+  const goesOn = (): number => {
+    let s = 0;
+    for (; handle.busy() && s < 60; s += 1 / 60) handle.update(1 / 60);
+    return s;
+  };
+  handle.update(1 / 60);
+  expect(handle.busy()).toBe(false);
+  handle.pullLever();
+  expect(handle.busy()).toBe(true);
+  expect(goesOn()).toBeCloseTo(0.7, 1);
+
+  const spin = { ...initialSlotMachineState(), round: 2, player: 'player-Bob', bet: 1, requestId: 'req-1', acceptedAt: Date.now() };
+  writeSlotMachineState(MACHINE, { ...spin, phase: 'spinning' });
+  handle.update(1 / 60);
+  expect(goesOn()).toBeGreaterThan(59);
+  writeSlotMachineState(MACHINE, { ...spin, phase: 'settled', seeds: [0, 2, 20], result: ['cherry', 'lemon', 'seven'], credited: 1 });
+  handle.update(1 / 60);
+  expect(handle.busy()).toBe(true);
+  const landing = goesOn();
+  expect(landing).toBeGreaterThan(0.3);
+  expect(landing).toBeLessThan(10);
+});
