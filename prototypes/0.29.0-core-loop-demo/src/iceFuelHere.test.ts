@@ -48,7 +48,7 @@ beforeEach(() => {
 it('all the ice there is becomes fuel, and the rest of the pack stays', async () => {
   carry(4);
   expect(await fuelFromIce()).toBe(4);
-  expect(tanksHere()).toEqual({ fuel: 180, capacity: 300 });
+  expect(tanksHere()).toEqual({ fuel: 180, capacity: 300, propellants: [] });
   expect(readPack()).toEqual(oreOf({ iron: 3 }));
   expect(await fuelFromIce()).toBe(0);
   // None of it melted into the module's water.

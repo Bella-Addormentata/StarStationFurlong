@@ -861,6 +861,15 @@ describe.each([
   });
 });
 
+it('⚗️ a tank is told of as what it is for', () => {
+  bind('module-self');
+  const three = [{ ...tank('ridge'), kind: 'hydrogen' as const }, { ...tank('floor'), kind: 'oxygen' as const }, tank('wall-neg')];
+  harvestIntoAtlas({ roomId: 'module-self', name: 'SELF', tanks: three, doors: [{ doorId: 'n', targetSeed: 'ssf://room#room=module-nbr', wall: 'y-', lateral: 0 }] });
+  pushAtlasToDoc();
+  expect(doc.getMap('atlas').get('module-self')).toMatchObject({ tanks: three });
+  expect(atlasPoses(readAtlas(), 'module-self')[0].tanks).toEqual(three);
+});
+
 it("☀️ a v0.58.0 game's copy, which has the tanks and not the panels, does not take those away", () => {
   const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
   harvestIntoAtlas({ roomId: 'module-a', name: 'A', tanks: [tank('floor')], panels: [panel('ridge')], doors: [door] });

@@ -31,7 +31,8 @@ import { FURNITURE, FURNITURE_DEFS, buildDeviceList, itemAabb } from './furnitur
 // (an engine landing while someone reads the status flips the row live).
 import { subscribeFurniture as subscribeFurnitureForHelm } from './furnitureDoc';
 import { subscribeExterior } from './exteriorDoc';
-import { capacityOf, shipTanks, tanksBySize } from './shipTanks';
+import { capacityOf, type PropellantGauge } from './propellants';
+import { propellantGauges, shipTanks, tanksBySize } from './shipTanks';
 // 🚀 #30 SH2 + SH3: fuel level + flight state come from the ship doc; the
 // helm is the primary read/write surface for both. Owner-gated at the caller;
 // shape-guarded on read (a hostile peer could write any junk).
@@ -308,14 +309,38 @@ function fuelGauge(fuel: number, capacity: number): { text: string; pct: number;
   };
 }
 
-/** 🕹️ Redraw the FUEL gauge in place (flying free, the stick draws fuel
+/** The gauge for fuel, and ⚗️ a slimmer one each for hydrogen and oxygen where a
+ *  tank is for one of them alone. */
+function fuelGaugesHtml(fuel: number, capacity: number, propellants: readonly PropellantGauge[]): string {
+  const bar = (id: string, level: number, holds: number, [letters, gap, high]: readonly [number, number, number]): string => {
+    const { text, pct, color } = fuelGauge(level, holds);
+    return `<div style="display:flex; justify-content:space-between; align-items:baseline; font-size:${letters}px;">
+          <span style="color:rgba(212,168,75,0.75);">${id.toUpperCase()}</span>
+          <span data-helm-fuel="${id}-text" style="color:${color}; font-weight:700;">${text}</span>
+        </div>
+        <div style="margin-top:${gap}px; height:${high}px; background:rgba(0,0,0,0.5); border-radius:5px; overflow:hidden; border:1px solid rgba(212,168,75,0.15);">
+          <div data-helm-fuel="${id}-bar" style="width:${pct}%; height:100%; background:${color}; transition:width 0.25s linear;"></div>
+        </div>`;
+  };
+  const both = bar('fuel', fuel, capacity, [11, 6, 10]);
+  if (propellants.length === 0) return both;
+  return `${both}
+        <div style="margin-top:7px; padding-left:12px; display:flex; flex-direction:column; gap:5px;">
+          ${propellants.map(({ one, level, holds }) => `<div>${bar(one, level, holds, [10, 3, 5])}</div>`).join('')}
+          <div style="font-size:10px; color:rgba(212,168,75,0.7); line-height:1.4;">⚗️ An engine burns as much of one as of the other.</div>
+        </div>`;
+}
+
+/** 🕹️ Redraw the fuel gauges in place (flying free, the stick draws fuel
  *  every write, and a whole redraw would drop clicks mid-flight). */
-function writeFuelGauge(panel: HTMLElement, fuel: number, capacity: number): void {
-  const g = fuelGauge(fuel, capacity);
-  const text = panel.querySelector<HTMLElement>('[data-helm-fuel="text"]');
-  if (text) { if (text.textContent !== g.text) text.textContent = g.text; text.style.color = g.color; }
-  const bar = panel.querySelector<HTMLElement>('[data-helm-fuel="bar"]');
-  if (bar) { bar.style.width = `${g.pct}%`; bar.style.background = g.color; }
+function writeFuelGauges(panel: HTMLElement, fuel: number, capacity: number, propellants: readonly PropellantGauge[]): void {
+  for (const [id, level, holds] of [['fuel', fuel, capacity] as const, ...propellants.map((p) => [p.one, p.level, p.holds] as const)]) {
+    const g = fuelGauge(level, holds);
+    const text = panel.querySelector<HTMLElement>(`[data-helm-fuel="${id}-text"]`);
+    if (text) { if (text.textContent !== g.text) text.textContent = g.text; text.style.color = g.color; }
+    const bar = panel.querySelector<HTMLElement>(`[data-helm-fuel="${id}-bar"]`);
+    if (bar) { bar.style.width = `${g.pct}%`; bar.style.background = g.color; }
+  }
 }
 
 /** 🕹️ Is this station's own module flying by hand ("Fly and park")? Docking
@@ -2151,7 +2176,8 @@ function countFunction(fnTag: string): number {
  *  render the ship-ness affordance without duplicating the tag lookup. */
 export function isShipReady(): boolean {
   return countFunction('engine') >= 1
-      && shipTanks().length >= 1
+      // (⚗️ A tank for hydrogen alone holds no fuel.)
+      && shipFuelCapacity() > 0
       && countFunction('helm') >= 1;
 }
 
@@ -2282,7 +2308,6 @@ export interface HelmShip {
   /** A station's own room: it never departs (stationDirectory.groundedBy). */
   grounded: boolean;
   engines: number;
-  tanks: number;
   fuel: number;
   capacity: number;
   /** Gangways that hold it. */
@@ -2303,7 +2328,6 @@ export function readHelmShip(now = Date.now()): HelmShip {
     castingOff: castingOffHere() || readCastOffHold(now) !== null,
     grounded: groundedBy() !== null,
     engines: countFunction('engine'),
-    tanks: shipTanks().length,
     fuel: clampFuelToCapacity(readFuelLevel(capacity), capacity),
     capacity,
     gangways: enumerateChainedDoors().length,
@@ -2756,10 +2780,10 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       ? '<span style="color:#00E676;">✔</span>'
       : '<span style="color:#FF8A80;">✗</span>';
     const row = (label: string, value: string) => `
-      <div style="display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid rgba(212,168,75,0.10); font-size:11px;">
-        <span style="color:rgba(212,168,75,0.75);">${label}</span><span>${value}</span>
+      <div style="display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid rgba(212,168,75,0.10); font-size:11px; text-align:right;">
+        <span style="flex:none; color:rgba(212,168,75,0.75);">${label}</span><span>${value}</span>
       </div>`;
-    const ready = engines >= 1 && tanks.length >= 1;
+    const ready = engines >= 1 && capacity > 0;
     const ports = docking?.ports() ?? [];
     if (!ports.some((p) => p.doorId === selected)) {
       selected = (ports.find((p) => p.state.kind === 'docked') ?? ports[0])?.doorId ?? null;
@@ -2805,7 +2829,6 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const routeRow = `<span style="text-align:right; color:${routeStatus.tone === 'ok' ? '#00E676' : routeStatus.tone === 'warn' ? '#FFB74D' : 'rgba(212,168,75,0.55)'};">${esc(routeStatus.text)}</span>`;
 
     // ── Fuel gauge: level / capacity, filled bar, refuel button ────────────
-    const { text: capFmt, pct: barPct, color: barColor } = fuelGauge(fuel, capacity);
     // 🚏 On a running route REFUEL sets the level at the stay the ship is
     // docked at; in flight it waits for the next stop (routeRefuelStay).
     const refuelWaits = routeFlight !== null && routeFlight.status !== 'docked';
@@ -3074,7 +3097,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       ${row('LOCATION', esc(flight.status === 'in-flight' ? `leaving ${location.name}`
         : flight.status === 'free-flight' ? `flying free, undocked from ${location.name}` : location.name))}
       ${row('ENGINES', `${check(engines >= 1)} ${engines} mounted`)}
-      ${row('FUEL TANKS', `${check(tanks.length >= 1)} ${tanks.length > 0 ? tanksBySize(tanks) : 'none — install a fuel tank'}`)}
+      ${row('FUEL TANKS', `${check(capacity > 0)} ${tanks.length > 0 ? tanksBySize(tanks) : 'none — install a fuel tank'}`)}
       ${row('HELM', `${check(helms >= 1)} ${helms} online`)}
       ${row('DOCKING', dockingRow)}
       ${row('CHAINED', chained.length === 0
@@ -3084,13 +3107,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       ${row('ROUTE', routeRow)}
       ${row('PROVISIONS', '— <span style="color:rgba(212,168,75,0.45);">galley update coming</span>')}
       <div style="margin-top:10px;">
-        <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:11px;">
-          <span style="color:rgba(212,168,75,0.75);">FUEL</span>
-          <span data-helm-fuel="text" style="color:${barColor}; font-weight:700;">${capFmt}</span>
-        </div>
-        <div style="margin-top:6px; height:10px; background:rgba(0,0,0,0.5); border-radius:5px; overflow:hidden; border:1px solid rgba(212,168,75,0.15);">
-          <div data-helm-fuel="bar" style="width:${barPct}%; height:100%; background:${barColor}; transition:width 0.25s linear;"></div>
-        </div>
+        ${fuelGaugesHtml(fuel, capacity, propellantGauges(tanks))}
         <button id="helm-refuel-btn"${refuelDisabled ? ' disabled' : ''} style="width:100%; margin-top:8px; padding:6px; border-radius:6px; border:1px solid ${refuelDisabled ? 'rgba(212,168,75,0.2)' : (refuelArmed ? '#FF8A80' : '#F0C060')}; background:${refuelDisabled ? 'rgba(80,80,80,0.12)' : (refuelArmed ? 'rgba(255,138,128,0.18)' : 'rgba(240,192,96,0.12)')}; color:${refuelDisabled ? 'rgba(212,168,75,0.4)' : (refuelArmed ? '#FF8A80' : '#F0C060')}; font-family:inherit; font-weight:700; cursor:${refuelDisabled ? 'not-allowed' : 'pointer'}; text-transform:uppercase; font-size:11px;">${refuelLabel}</button>
         ${refuelNote}
       </div>
@@ -4652,7 +4669,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         const same = seen === shipSeen;
         shipSeen = seen;
         if (same && readFlightRecord().status === 'free-flight') {
-          if (panel) writeFuelGauge(panel, fuel, capacity);
+          if (panel) writeFuelGauges(panel, fuel, capacity, propellantGauges(shipTanks()));
           return;
         }
         refuelArmed = false;

@@ -143,7 +143,7 @@ import { doorHeldBy } from './moduleBuildDoc';
 import { readHullTanks } from './exteriorDoc';
 import { aFitting, inRun } from './hullFitting';
 import { doorRefusedByHull, fittingsToBe, sideTaken } from './hullJob';
-import { keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
+import { keptPartRefusal, keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
 
@@ -1095,7 +1095,7 @@ export function validateCupolaWall(wall: CupolaWall): CupolaVerdict {
   }
   const outside = fittingsToBe().find((f) => !inRun(f, [lo, hi]));
   if (outside) {
-    return { ok: false, reason: `take off ${aFitting(outside).replace(/^a /, 'the ')} outside that reaches to the ${wall} end first` };
+    return { ok: false, reason: `take off ${aFitting(outside).replace(/^an? /, 'the ')} outside that reaches to the ${wall} end first` };
   }
   return { ok: true };
 }
@@ -2769,10 +2769,7 @@ class RoomEditController {
     const going = new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]);
     const kept = keptRoutePartTaken(itemId, FURNITURE, going, routeRuns);
     if (kept) {
-      // 🛢️ The long tanks round the hull are others too.
-      showHint(kept.others || (kept.name === 'fuel tank' && readHullTanks().length > 0)
-        ? `CAN'T REMOVE — the ship's route is running and keeps this ${kept.name} aboard. Remove another ${kept.name}, or stop the route at the helm first.`
-        : `CAN'T REMOVE — the ship's route is running and this is its last ${kept.name}. Stop the route at the helm first.`, 3200);
+      showHint(`CAN'T REMOVE — ${keptPartRefusal(kept, readHullTanks())}.`, 3200);
       return;
     }
     // ⛽ …and while the timetable flies the ship, no tank comes off at all.

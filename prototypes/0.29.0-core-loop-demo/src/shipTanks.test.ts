@@ -5,7 +5,9 @@ import { bindExteriorDoc, takeOffHull, putOnHull, readHullTanks } from './exteri
 import { FURNITURE, type FurnitureItem } from './furniture';
 import type { HullTank } from './hullTank';
 import { noMaterials } from './moduleBuild';
-import { capacityOf, shipTanks, tanksBySize } from './shipTanks';
+import { capacityOf } from './propellants';
+import { bindShipDoc, readFuelLevel, writeFuelLevel } from './shipDoc';
+import { propellantGauges, shipTanks, tanksBySize } from './shipTanks';
 
 // devices.ts hangs debug handles on window as it loads.
 vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
@@ -23,6 +25,7 @@ beforeEach(() => {
   saved = FURNITURE.splice(0, FURNITURE.length);
   doc = new Y.Doc();
   bindExteriorDoc(doc);
+  bindShipDoc(doc);
 });
 afterEach(() => { FURNITURE.splice(0, FURNITURE.length, ...saved); });
 
@@ -33,7 +36,7 @@ describe("a module's fuel tanks", () => {
     mount(THIN);
     mount({ ...THIN, side: 'ridge', across: 6 });
     mount({ ...THIN, side: 'roof-pos' });
-    expect(shipTanks()).toEqual([100, 100, 2400, 9600, 2400]);
+    expect(shipTanks()).toEqual([100, 100, 2400, 9600, 2400].map((holds) => ({ kind: 'fuel', holds })));
     expect(capacityOf(shipTanks())).toBe(14_600);
     expect(tanksBySize(shipTanks())).toBe('2 × 100 + 2 × 2,400 + 1 × 9,600');
   });
@@ -46,5 +49,32 @@ describe("a module's fuel tanks", () => {
     takeOffHull(doc, readHullTanks()[0]);
     fit('fuel-tank');
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 100]);
+  });
+});
+
+describe('⚗️ tanks for hydrogen and for oxygen', () => {
+  it('make a ship of it once there is some for either', () => {
+    fit('engine-block', 'helm-console');
+    mount({ ...THIN, kind: 'hydrogen' });
+    expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([false, 0]);
+    mount({ ...THIN, side: 'roof-pos', kind: 'oxygen' });
+    expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 4800]);
+    expect(tanksBySize(shipTanks())).toBe('hydrogen 1 × 4,800, oxygen 1 × 9,600');
+  });
+
+  it('have a gauge each, with what the tanks for both hold of it', () => {
+    fit('fuel-tank');
+    mount(THIN);
+    writeFuelLevel(900, 2500);
+    expect(propellantGauges(shipTanks())).toEqual([]);
+    mount({ ...THIN, side: 'roof-pos', kind: 'oxygen' });
+    // (Nothing says yet that there is more of one.)
+    expect(propellantGauges(shipTanks())).toEqual([{ one: 'hydrogen', level: 900, holds: 2500 }, { one: 'oxygen', level: 900, holds: 12_100 }]);
+    mount({ ...THIN, side: 'wall-neg', kind: 'hydrogen' });
+    writeFuelLevel(7000, 7300);
+    expect(readFuelLevel(7300)).toBe(7000);
+    expect(propellantGauges(shipTanks())).toEqual([{ one: 'hydrogen', level: 7000, holds: 7300 }, { one: 'oxygen', level: 7000, holds: 12_100 }]);
+    doc.getMap('ship').set('fuel', { level: 2500, settled: { onTop: { hydrogen: 700, oxygen: 8000 } } });
+    expect(propellantGauges(shipTanks())).toEqual([{ one: 'hydrogen', level: 3200, holds: 7300 }, { one: 'oxygen', level: 10_500, holds: 12_100 }]);
   });
 });

@@ -14,7 +14,7 @@ import {
   panelSlabs, sheetsOf, widestOn, type HullPanel, type PanelSize,
 } from './hullPanel';
 import { SURFACES, computeOctagonProfile, middleOfSide, type HullSurface } from './hullSection';
-import { TANK_ACROSS, thickestOn } from './hullTank';
+import { TANK_ACROSS, thickestOn, type TankSize } from './hullTank';
 
 const module = (across: number, long = across) => computeOctagonProfile({ halfX: across / 2, halfZ: long / 2 });
 const TWELVE = module(12);
@@ -79,6 +79,9 @@ describe('the sizes there are', () => {
       .toEqual(['1 solar panel', '2 solar wings', '2 solar panels', '0 solar panels']);
     expect(fittingCount([{ across: 3, long: 12 }, flat('ridge')])).toBe('1 fuel tank and 1 solar panel');
     expect([wing('ridge'), flat('ridge')].map(aFitting)).toEqual(['a solar wing', 'a solar panel']);
+    const [fuel, hydrogen, oxygen] = [undefined, 'hydrogen', 'oxygen'].map((kind) => ({ across: 3, long: 12, ...(kind && { kind }) }) as TankSize);
+    expect([fuel, hydrogen, oxygen].map(aFitting)).toEqual(['a fuel tank', 'a hydrogen tank', 'an oxygen tank']);
+    expect(fittingCount([oxygen, flat('ridge'), hydrogen, fuel, hydrogen])).toBe('1 fuel tank, 2 hydrogen tanks, 1 oxygen tank and 1 solar panel');
   });
 });
 

@@ -4,7 +4,7 @@
  * metres of cells those that are there have.
  */
 
-import { FittingSection, GOLD, LINK, byId, dress, sectionHtml, type FittingSectionDeps } from './hullFittingSection';
+import { FittingSection, kindsHtml, onKindPress, paintKinds, sectionHtml, type FittingSectionDeps, type Kinds } from './hullFittingSection';
 import { isPanel, type HullFitting, type HullPlan } from './hullFitting';
 import { startPanels, startPanelsOff } from './hullJob';
 import {
@@ -15,14 +15,12 @@ import { SURFACES } from './hullSection';
 import { TANK_GAP, longestIn } from './hullTank';
 import { onSizePress, paintMetres, sizeControl } from './sizeControl';
 
-const KINDS: ReadonlyArray<readonly [kind: PanelKind, name: string, title: string]> = [
+const KINDS: Kinds<PanelKind> = [
   ['flat', 'ALONG THE HULL', 'Framed panels that lie along a side of the module.'],
   ['wing', 'WINGS', 'Long wings that reach out from a wall, the roof or the underside.'],
 ];
 
-export const PANEL_SECTION_HTML = sectionHtml('panel', '☀️ SOLAR PANELS OUTSIDE', `<div style="display:flex; gap:6px;">
-              ${KINDS.map(([kind, name, title]) => `<button id="docking-panels-${kind}" type="button" title="${title}" style="${LINK}">${name}</button>`).join('\n              ')}
-            </div>
+export const PANEL_SECTION_HTML = sectionHtml('panel', '☀️ SOLAR PANELS OUTSIDE', `${kindsHtml('panel', KINDS)}
             <div style="display:flex; align-items:center; gap:4px; font-size:10px;">
               ${sizeControl('wide', 'WIDE', 'How wide the solar panels to be built are.')}
               <span style="flex:1;"></span>
@@ -70,22 +68,14 @@ export class PanelSection extends FittingSection<PanelSize> {
     const most = mostOn(plan, kind);
     paintMetres('wide', wide, PANEL_WIDE[kind][0], most.wide);
     paintMetres('panel', long, PANEL_LONG_MIN, most.long);
-    for (const [one] of KINDS) {
-      const on = one === kind;
-      dress(`docking-panels-${one}`, {
-        'aria-pressed': String(on),
-        style: `${LINK} ${on ? `border-color:${GOLD}; background:rgba(212,168,75,0.35); color:${GOLD};` : 'opacity:0.7;'}`,
-      });
-    }
+    paintKinds('panel', KINDS, kind);
   }
 
   protected wireSizes(): void {
-    for (const [kind] of KINDS) {
-      byId(`docking-panels-${kind}`)?.addEventListener('click', () => {
-        this.kind = kind;
-        this.repaint();
-      });
-    }
+    onKindPress('panel', KINDS, (kind) => {
+      this.kind = kind;
+      this.repaint();
+    });
     const press = (change: (size: PanelSize, by: 1 | -1) => { wide: number; long: number }) => (by: 1 | -1) => {
       if (this.read) this.sizes[this.kind] = change(this.read.size, by);
       this.repaint();

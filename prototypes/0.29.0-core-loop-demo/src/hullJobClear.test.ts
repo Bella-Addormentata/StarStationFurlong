@@ -66,7 +66,7 @@ describe('where a fuel tank is', () => {
     expect([validateDoorPlacement('x+', 2), validateDoorPlacement('x-', -4), validateDoorPlacement('y+', 0)]).toEqual([OK, OK, OK]);
     // A fat one on the slope above the other wall hangs over the whole of it.
     there('roof-neg', 6, 6, 9);
-    expect(validateDoorPlacement('x-', -8)).toEqual(no('the fuel tanks outside leave no room for a module at this wall'));
+    expect(validateDoorPlacement('x-', -8)).toEqual(no('the tanks outside leave no room for a module at this wall'));
     expect(validateDoorPlacement('y+', 0)).toEqual(OK);
   });
 
@@ -119,7 +119,7 @@ describe('where a fuel tank is', () => {
     expect(startTanks('hub', ['wall-pos', 'roof-neg'], { across: 6, long: 12 })).toBeNull();
     expect(fittingsToBe()).toHaveLength(2);
     expect(validateDoorPlacement('x+', 0)).toEqual(no('a fuel tank is on the outside there'));
-    expect(validateDoorPlacement('x-', 0)).toEqual(no('the fuel tanks outside leave no room for a module at this wall'));
+    expect(validateDoorPlacement('x-', 0)).toEqual(no('the tanks outside leave no room for a module at this wall'));
     expect(validateWindowPlacement('roof-neg', 0, 1.6, 2, 1.4)).toEqual(no('a fuel tank is on the outside there'));
   });
 });

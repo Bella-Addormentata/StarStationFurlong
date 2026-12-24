@@ -16,12 +16,12 @@ import { DEFAULT_DIMS, readCupolaWalls, readRoomDims, roomHalfExtents, type Room
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import { EXT_DOOR_BAND, ROT_WALL, chainBoxes, exteriorItemBoxes } from './hull';
 import {
-  SIDE_NAMES, aFitting, bodiesMeet, bodiesOf, doorAhead, doorBy, fittingBlocker, fittingBy, fittingsOf, hullBody, isPanel, placeFitting,
+  SIDE_NAMES, aFitting, bodiesMeet, bodiesOf, doorAhead, doorBy, fittingBlocker, fittingBy, fittingCount, fittingsOf, hullBody, isPanel, placeFitting,
   planOf, sideOfWall, type Hits, type HullFitting, type HullPlan, type HullSpan,
 } from './hullFitting';
 import { panelCount, type HullPanel, type PanelSize } from './hullPanel';
 import { computeOctagonProfile, type HullSurface, type OctagonProfile } from './hullSection';
-import { tankCount, type HullTank, type TankSize } from './hullTank';
+import { plainTank, type HullTank, type TankSize } from './hullTank';
 import { addMaterialsTo, goesUp, jobIdOf, type HullBuild } from './moduleBuild';
 import { doorsBuilding, finishModuleBuild, hullBuilds, inHand, startModuleBuild } from './moduleBuildDoc';
 import { hullOffSteps, hullSteps } from './moduleSize';
@@ -37,9 +37,10 @@ const TUBE_HIGH = 3.65;
 
 /** The same without what else its record has: how it was paid for, and by
  *  which job. */
-function bare<F extends HullFitting>(f: F): HullFitting {
-  const { side, along, long } = f;
-  return isPanel(f) ? { side, kind: f.kind, wide: f.wide, long, along } : { side, across: (f as HullTank).across, long, along };
+function bare(f: HullFitting): HullFitting {
+  if (!isPanel(f)) return plainTank(f);
+  const { side, kind, wide, long, along } = f;
+  return { side, kind, wide, long, along };
 }
 
 /** What is on this module, and what the robots are putting there. */
@@ -161,7 +162,7 @@ export function startTanks(roomId: string, sides: readonly HullSurface[], size: 
   const places = placesOn<HullTank>(roomId, sides, size);
   if ('refusal' in places) return places.refusal;
   const tanks = places.at;
-  return startModuleBuild({ kind: 'tanks', roomId, name: tankCount(tanks.length), dims: readRoomDims(), tanks, steps: hullSteps(tanks) });
+  return startModuleBuild({ kind: 'tanks', roomId, name: fittingCount(tanks), dims: readRoomDims(), tanks, steps: hullSteps(tanks) });
 }
 
 /** The same with a solar panel of this size. */
@@ -185,7 +186,7 @@ export function startTanksOff(roomId: string, sides: readonly HullSurface[]): st
   const there = readFittings().filter((f) => sides.includes(f.side) && !isPanel(f));
   if (there.length === 0) return 'there is no tank there';
   const tanks = there.map(withJob) as Array<HullTank & { job: string }>;
-  return startModuleBuild({ ...offJob(roomId, there), kind: 'tanksOff', name: tankCount(there.length), tanks });
+  return startModuleBuild({ ...offJob(roomId, there), kind: 'tanksOff', name: fittingCount(there), tanks });
 }
 
 /** The same with the solar panels there. */

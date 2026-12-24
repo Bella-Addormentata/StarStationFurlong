@@ -43,7 +43,8 @@ import { ORBIT_TIME_SCALE, circularOrbit, toPlanetFrame, transferPointAt } from 
 import type { FramePoint, OrbitPoint } from './orbits';
 import { clampFuelToCapacity, readFuelLevel, shipDocBound } from './shipDoc';
 import { resolveShipFlight } from './shipRoute';
-import { capacityOf, shipTanks } from './shipTanks';
+import { capacityOf } from './propellants';
+import { propellantGauges, shipTanks } from './shipTanks';
 import { readAtlas } from './stationAtlas';
 import { findStation, flightCapable, followsFlightRecord } from './stationDirectory';
 import { digSite } from './digSites';
@@ -306,6 +307,7 @@ function readFigures(source: FarSource | null, here: OrbitPoint | null, speedKms
     fuel: clampFuelToCapacity(readFuelLevel(capacity), capacity),
     capacity,
     tanks,
+    propellants: propellantGauges(tanks),
     engines: countFunction('engine'),
   };
   if (mode === 'station') {

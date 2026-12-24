@@ -30,6 +30,8 @@ import { DISPLAY_APPS, DISPLAY_FLIGHT, displayWhere } from './crtSettingsApp';
 import { DEFAULT_PLACES, type DeskPlaces } from './deskItems';
 import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W } from './crtDeskScreen';
 import type { GoggleHudData } from './goggleHud';
+import { drawPixelText } from './pixelFont';
+import type { Tank } from './propellants';
 
 /** A small monitor's picture, under its bar (crtScreen2.ts). */
 const RECT = { x: 2, y: 13, w: 252, h: 177 };
@@ -53,6 +55,12 @@ function expectInside(rects: ReturnType<typeof recorder>['rects'], r = RECT): vo
   }
 }
 
+const fuelTanks = (...holds: number[]): Tank[] => holds.map((n) => ({ kind: 'fuel', holds: n }));
+/** As much as goes round a hull: four tanks for hydrogen, three for oxygen. */
+const APART: Tank[] = [
+  ...Array.from({ length: 4 }, (): Tank => ({ kind: 'hydrogen', holds: 48_000 })), ...Array.from({ length: 3 }, (): Tank => ({ kind: 'oxygen', holds: 96_000 })),
+];
+
 const figures = (over: Partial<GoggleHudData> = {}): GoggleHudData => ({
   craft: 'FERRY OF THE LONG WAY ROUND THE OUTER STATIONS',
   mode: 'transfer',
@@ -63,7 +71,7 @@ const figures = (over: Partial<GoggleHudData> = {}): GoggleHudData => ({
   periodS: 7020,
   fuel: 140,
   capacity: 300,
-  tanks: [100, 100, 100],
+  tanks: fuelTanks(100, 100, 100),
   engines: 2,
   trim: { dRadiusKm: 1.25, dPhaseDeg: -0.4 },
   burn: 'RAISE',
@@ -89,13 +97,23 @@ const track = (over: Partial<FlightTrack> = {}): FlightTrack => ({
 
 describe('the flight displays', () => {
   it('fills the tanks in order', () => {
-    expect(tankShares(150, [100, 100, 100])).toEqual([1, 0.5, 0]);
-    expect(tankShares(400, [100, 100, 100])).toEqual([1, 1, 1]);
-    expect(tankShares(-5, [100, 100])).toEqual([0, 0]);
-    expect(tankShares(Number.NaN, [100, 100])).toEqual([0, 0]);
+    expect(tankShares(150, fuelTanks(100, 100, 100))).toEqual([1, 0.5, 0]);
+    expect(tankShares(400, fuelTanks(100, 100, 100))).toEqual([1, 1, 1]);
+    expect(tankShares(-5, fuelTanks(100, 100))).toEqual([0, 0]);
+    expect(tankShares(Number.NaN, fuelTanks(100, 100))).toEqual([0, 0]);
     expect(tankShares(50, [])).toEqual([]);
     // 🛢️ One round the hull takes as much as it holds.
-    expect(tankShares(1300, [100, 2400, 2400])).toEqual([1, 0.5, 0]);
+    expect(tankShares(1300, fuelTanks(100, 2400, 2400))).toEqual([1, 0.5, 0]);
+  });
+
+  it('fills those for hydrogen or oxygen with what the ones for both have no room for', () => {
+    const tanks: Tank[] = [...fuelTanks(100, 300), { kind: 'hydrogen', holds: 1200 }, { kind: 'oxygen', holds: 1200 }, { kind: 'oxygen', holds: 2400 }];
+    const shares = (fuel: number, hydrogen: number, oxygen: number): number[] =>
+      tankShares(fuel, tanks, [{ one: 'hydrogen', level: hydrogen, holds: 1600 }, { one: 'oxygen', level: oxygen, holds: 4000 }]);
+    expect(shares(250, 250, 250)).toEqual([1, 0.5, 0, 0, 0]);
+    expect(shares(1000, 1000, 2800)).toEqual([1, 1, 0.5, 1, 0.5]);
+    // All there is of the one is in its own, when there is none of the other.
+    expect(shares(0, 600, 0)).toEqual([0, 0, 0.5, 0, 0]);
   });
 
   it("the radar's range holds the three nearest, with a little room", () => {
@@ -144,7 +162,7 @@ describe('the flight displays', () => {
 
   it('paints inside the picture, with figures, with none, and with no tanks', () => {
     const now = Date.UTC(2026, 11, 21, 2, 0, 0);
-    for (const d of [figures(), figures({ fuel: 5, burn: null, free: null, flight: null, plan: null, note: null, trim: null }), figures({ tanks: Array(9).fill(100), fuel: 450, capacity: 900 }), figures({ tanks: Array(8).fill(24_000), fuel: 190_000, capacity: 192_000 }), figures({ tanks: [], fuel: 0, capacity: 0 }), null]) {
+    for (const d of [figures(), figures({ fuel: 5, burn: null, free: null, flight: null, plan: null, note: null, trim: null }), figures({ tanks: fuelTanks(...Array(9).fill(100)), fuel: 450, capacity: 900 }), figures({ tanks: fuelTanks(...Array(8).fill(24_000)), fuel: 190_000, capacity: 192_000 }), figures({ tanks: APART, propellants: [{ one: 'hydrogen', level: 190_000, holds: 192_000 }, { one: 'oxygen', level: 290_000, holds: 288_000 }], fuel: 190_000, capacity: 192_000 }), figures({ tanks: [], fuel: 0, capacity: 0 }), null]) {
       for (const t of [now, now + 500]) {
         const fuel = recorder();
         paintFuelDisplay(fuel.surface, RECT, d, t);
@@ -162,6 +180,47 @@ describe('the flight displays', () => {
       expectInside(radar.rects);
       expect(radar.rects.length).toBeGreaterThan(10);
     }
+  });
+
+  it("FUEL has each tank's letter under its gauge, and a line for hydrogen and for oxygen", () => {
+    /** Whether a picture has these words anywhere. */
+    const reads = (over: Partial<GoggleHudData>) => {
+      const picture = recorder();
+      paintFuelDisplay(picture.surface, RECT, figures({ burn: null, ...over }), 0);
+      const has = new Set(picture.rects.map(({ x, y, w, h }) => `${x} ${y} ${w} ${h}`));
+      return (words: string): boolean => {
+        const written = recorder();
+        drawPixelText(written.surface, words, 0, 0, AMBER.mid);
+        const [first, ...rest] = written.rects;
+        return picture.rects.some((at) => at.w === first.w && at.h === first.h
+          && rest.every(({ x, y, w, h }) => has.has(`${at.x + x - first.x} ${at.y + y - first.y} ${w} ${h}`)));
+      };
+    };
+    const both = reads({ tanks: fuelTanks(100, 100, 100) });
+    expect(['T1', 'T2', 'T3', 'H2', 'O3', 'H 1', 'O 2'].filter(both)).toEqual(['T1', 'T2', 'T3']);
+    const apart = reads({
+      tanks: [...fuelTanks(100), { kind: 'hydrogen', holds: 1200 }, { kind: 'oxygen', holds: 2400 }], fuel: 700, capacity: 1300,
+      propellants: [{ one: 'hydrogen', level: 700, holds: 1300 }, { one: 'oxygen', level: 1900, holds: 2500 }],
+    });
+    expect(['T1', 'T2', 'T3', 'H2', 'O3', 'H 700 / 1300', 'O 1900 / 2500'].filter(apart)).toEqual(['T1', 'H2', 'O3', 'H 700 / 1300', 'O 1900 / 2500']);
+  });
+
+  it('FUEL goes by all the tanks, also those past the ones it draws', () => {
+    // Five small tanks, one for hydrogen, and past these a fuel tank and one for oxygen.
+    const tanks: Tank[] = [...fuelTanks(...Array(5).fill(100)), { kind: 'hydrogen', holds: 1200 }, ...fuelTanks(2400), { kind: 'oxygen', holds: 1200 }];
+    /** How high each gauge is filled. */
+    const fills = (level: number): number[] => {
+      const { surface, rects } = recorder();
+      paintFuelDisplay(surface, RECT, figures({
+        tanks, fuel: level, capacity: 4100, burn: null, propellants: [{ one: 'hydrogen', level, holds: 4100 }, { one: 'oxygen', level, holds: 4100 }],
+      }), 0);
+      return rects.filter(({ w, h, fill }) => w === 10 && h > 1 && fill !== AMBER.deep).map(({ h }) => h);
+    };
+    const [full] = fills(4100);
+    expect(fills(4100)).toEqual(Array(6).fill(full));
+    expect(fills(3500)).toEqual([...Array(5).fill(full), full / 2]);
+    // Up to 2,900 there is room in those for both.
+    expect(fills(2900)).toEqual(Array(5).fill(full));
   });
 
   it('FUEL shows less in a tank with less in it', () => {

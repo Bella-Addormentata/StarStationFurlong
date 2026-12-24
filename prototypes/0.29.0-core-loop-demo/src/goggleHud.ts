@@ -16,6 +16,7 @@
  */
 
 import type { ViewerFrom } from './farOrbitView';
+import type { PropellantGauge, Tank } from './propellants';
 
 /** What the craft is doing, as the HUD names it. */
 export type GoggleMode =
@@ -75,8 +76,10 @@ export interface GoggleHudData {
   periodS: number | null;
   fuel: number;
   capacity: number;
-  /** What each fuel tank holds (shipTanks.ts). */
-  tanks: readonly number[];
+  /** All its tanks (shipTanks.ts), ⚗️ and what there is of hydrogen and of
+   *  oxygen where one of them is for one alone. */
+  tanks: readonly Tank[];
+  propellants?: readonly PropellantGauge[];
   engines: number;
   /** A station's trim against its slot. */
   trim?: { dRadiusKm: number; dPhaseDeg: number } | null;

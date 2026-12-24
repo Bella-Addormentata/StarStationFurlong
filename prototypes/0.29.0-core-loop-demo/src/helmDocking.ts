@@ -372,8 +372,8 @@ export interface LeaveCheck {
 
 /** What stands between the ship and leaving, one line each. DEPART and UNDOCK
  *  & FLY make their own checks: these name the ones a pilot can see to. */
-export function leaveChecks(s: { engines: number; tanks: number; fuel: number; capacity: number; gangways: number; docks: number }): LeaveCheck[] {
-  const lacks = [...(s.engines < 1 ? ['AN ENGINE'] : []), ...(s.tanks < 1 ? ['A FUEL TANK'] : [])];
+export function leaveChecks(s: { engines: number; fuel: number; capacity: number; gangways: number; docks: number }): LeaveCheck[] {
+  const lacks = [...(s.engines < 1 ? ['AN ENGINE'] : []), ...(s.capacity > 0 ? [] : ['A FUEL TANK'])];
   return [
     lacks.length > 0
       ? { ok: false, text: `NEEDS ${lacks.join(' AND ')} TO FLY` }

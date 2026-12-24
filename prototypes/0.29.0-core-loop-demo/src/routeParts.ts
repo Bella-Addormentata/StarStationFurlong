@@ -14,6 +14,7 @@
 
 import { FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem } from './furniture';
+import { tankKind, type HullTank } from './hullTank';
 
 const ROUTE_PARTS: ReadonlyArray<{ fn: string; name: string }> = [
   { fn: 'helm', name: 'helm' },
@@ -62,6 +63,14 @@ export function keptRoutePartTaken(
   return null;
 }
 
+/** Why one of them can't be taken off (edit mode). 🛢️ The fuel tanks round the
+ *  hull (`there`) are others of the kind too, ⚗️ those for one alone are not. */
+export function keptPartRefusal({ name, others }: { name: string; others: boolean }, there: ReadonlyArray<Pick<HullTank, 'kind'>>): string {
+  return others || (name === 'fuel tank' && there.some((t) => tankKind(t) === 'fuel'))
+    ? `the ship's route is running and keeps this ${name} aboard. Remove another ${name}, or stop the route at the helm first`
+    : `the ship's route is running and this is its last ${name}. Stop the route at the helm first`;
+}
+
 const isTank = (i: FurnitureItem) => isPart(i, 'fuelTank');
 
 /** ⛽ Why a tank can't be fitted or taken off (edit mode and the DEV menu). */
@@ -91,17 +100,26 @@ export function tanksLockedByRoute(
  * on the sides `off` (hullTankJob.ts), or null. As with the tanks in the room
  * (`items`), none comes or goes while the timetable flies the ship, and while
  * a route runs, a paused one included, one stays aboard. Where the room has
- * none, that is the first of those round the hull (`there`, in the order of
+ * none, that is the first fuel tank round the hull (`there`, in the order of
  * the sides): the same one in every game, so that two jobs ended at once never
- * take the last.
+ * take the last. ⚗️ Without any it is the first for hydrogen and the first for
+ * oxygen: an engine needs both.
  */
-export function hullTanksRefusal<S>(
-  items: readonly FurnitureItem[], there: readonly S[], off: readonly S[], routeRuns: boolean, timetableRules: boolean,
+export function hullTanksRefusal(
+  items: readonly FurnitureItem[], there: ReadonlyArray<Pick<HullTank, 'side' | 'kind'>>, off: ReadonlyArray<HullTank['side']>,
+  routeRuns: boolean, timetableRules: boolean,
 ): string | null {
   if (timetableRules) return TANKS_LOCK_REFUSAL;
-  if (!routeRuns || items.some(isTank) || !off.includes(there[0])) return null;
-  return there.length > 1 ? "the ship's route is running and keeps one of these tanks. Take off another one, or stop the route at the helm first"
-    : "the ship's route is running and this is its last fuel tank. Stop the route at the helm first";
+  if (!routeRuns || items.some(isTank)) return null;
+  const kinds = there.map(tankKind);
+  for (const kind of kinds.includes('fuel') ? ['fuel'] as const : ['hydrogen', 'oxygen'] as const) {
+    const alike = there.filter((_, i) => kinds[i] === kind);
+    if (alike.length === 0 || !off.includes(alike[0].side)) continue;
+    return alike.length > 1
+      ? `the ship's route is running and keeps one of these tanks. Take off another one${kind === 'fuel' ? '' : ` for ${kind}`}, or stop the route at the helm first`
+      : `the ship's route is running and this is its last ${kind} tank. Stop the route at the helm first`;
+  }
+  return null;
 }
 
 /** 🏗️ Why the DEV menu's PLACE can't put a template in the room now. */

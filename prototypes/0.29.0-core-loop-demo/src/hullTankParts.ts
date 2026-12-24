@@ -11,8 +11,8 @@
 
 import * as THREE from 'three';
 import { SURFACE_BY_EDGE, type NarrowAxis } from './hullSection';
-import { TANK_GAP, strapsOn, type HullTank, type TankSize } from './hullTank';
-import { endStraight, flangeDeep, flangeRadius, pipeRadius, pipeReach, pipeTakes, strapWidth } from './hullTankShapes';
+import { TANK_GAP, strapsOn, tankKind, type HullTank, type TankSize } from './hullTank';
+import { endStraight, flangeDeep, flangeRadius, pipeRadius, pipeReach, pipeTakes, strapWidth, tankLook } from './hullTankShapes';
 import { OFF_WALL, type BuildPart, type Foot } from './moduleBuildParts';
 import { OUT, lay, lengthwise, onSide, type Barrel, type Piece } from './moduleHullParts';
 
@@ -23,9 +23,9 @@ export interface BarrelTank extends TankSize {
   z: number;
 }
 
-export function onBarrel(narrowAxis: NarrowAxis, { side, along, across, long }: HullTank): BarrelTank {
+export function onBarrel(narrowAxis: NarrowAxis, { side, along, across, long, kind }: HullTank): BarrelTank {
   const i = SURFACE_BY_EDGE.indexOf(side);
-  return { side: narrowAxis === 'x' ? i : (12 - i) % 8, z: along, across, long };
+  return { side: narrowAxis === 'x' ? i : (12 - i) % 8, z: along, across, long, kind };
 }
 
 /** Where along a tank everything is, in metres from its middle. */
@@ -116,9 +116,9 @@ function piecesOf(b: Barrel, t: BarrelTank): Record<'brackets' | 'shell' | 'foil
   // The first end is held against the brackets by an arm where the next length
   // goes. From then on the arms stand on what is up already.
   const shell = skin(() => 0, (joint, i) => (i === 0 ? onHull(joint + 2) : onTank(joint - 1.3)));
-  const foil = skin((i) => 1 + ((i * 3 + t.side) % 4), (joint) => onTank(joint + (joint > 0 ? -1.5 : 1.5)));
+  const foil = skin((i) => tankLook(tankKind(t), 1 + ((i * 3 + t.side) % 4)), (joint) => onTank(joint + (joint > 0 ? -1.5 : 1.5)));
 
-  const strapped = straps.map((x) => piece('strap', 0, lying(x, 1, [strapWidth(across), across, across]), out, {
+  const strapped = straps.map((x) => piece('strap', tankLook(tankKind(t), 0), lying(x, 1, [strapWidth(across), across, across]), out, {
     seam: true, welds: arc(x, 0.95), feet: [onTank(x - 1.7 * off(x))],
   }));
 

@@ -1,19 +1,35 @@
 /**
- * 🛢️ FUEL TANKS OUTSIDE, on a door's panel (hullFittingSection.ts): how thick
- * and how long the tanks are to be, and what those that are there hold.
+ * 🛢️ TANKS OUTSIDE, on a door's panel (hullFittingSection.ts): what the tanks
+ * are to be for, how thick and how long, and what those that are there hold.
  */
 
-import { FittingSection, sectionHtml, type FittingSectionDeps } from './hullFittingSection';
-import type { HullFitting, HullPlan } from './hullFitting';
+import { FittingSection, kindsHtml, onKindPress, paintKinds, say, sectionHtml, type FittingSectionDeps, type Kinds } from './hullFittingSection';
+import { aFitting, listed, type HullFitting, type HullPlan } from './hullFitting';
 import { startTanks, startTanksOff } from './hullJob';
 import {
-  TANK_ACROSS, TANK_LONG_MIN, TANK_LONG_STEP, longestIn, tankCount, tankHolds, tankSizeText, tanksReach, thickestOn, type HullTank,
-  type TankSize,
+  APART, TANK_ACROSS, TANK_LONG_MIN, TANK_LONG_STEP, asTank, longestIn, tankCounts, tankHolds, tankKind, tankSizeText, tanksReach, thickestOn,
+  type HullTank, type TankSize,
 } from './hullTank';
-import { fuelText } from './moduleBuildPanel';
+import { fuelRoomText, roomText, type TankKind } from './propellants';
+import { smallTanks } from './shipTanks';
 import { onSizePress, paintMetres, sizeControl } from './sizeControl';
 
-export const TANK_SECTION_HTML = sectionHtml('tank', '🛢️ FUEL TANKS OUTSIDE', `<div style="display:flex; align-items:center; gap:4px; font-size:10px;">
+const KINDS: Kinds<TankKind> = [
+  ['fuel', 'FUEL', 'Tanks with hydrogen and oxygen in them, all that an engine needs.'],
+  ['hydrogen', 'HYDROGEN', 'Tanks for hydrogen alone. An engine needs oxygen with it.'],
+  ['oxygen', 'OXYGEN', 'Tanks for oxygen alone. An engine needs hydrogen with it.'],
+];
+
+/** What there is to say of each kind, for one who picks. */
+const ABOUT: Record<TankKind, string> = {
+  fuel: 'A fuel tank has hydrogen and oxygen in it, all that an engine burns.',
+  hydrogen: `For hydrogen alone, ${APART.hydrogen} times as much as a fuel tank has room for. An engine burns as much oxygen: two of these go with one oxygen tank of their size.`,
+  oxygen: `For oxygen alone, ${APART.oxygen} times as much as a fuel tank has room for. An engine burns as much hydrogen: one of these goes with two hydrogen tanks of its size.`,
+};
+
+export const TANK_SECTION_HTML = sectionHtml('tank', '🛢️ TANKS OUTSIDE', `${kindsHtml('tank', KINDS)}
+            <div id="docking-tanks-about"></div>
+            <div style="display:flex; align-items:center; gap:4px; font-size:10px;">
               ${sizeControl('thick', 'THICK', 'How thick the tanks to be built are, half as thick as the module at most.')}
               <span style="flex:1;"></span>
               ${sizeControl('tank', 'LONG', 'How long the tanks to be built are, never longer than the module.')}
@@ -24,6 +40,7 @@ export const TANK_SECTION_HTML = sectionHtml('tank', '🛢️ FUEL TANKS OUTSIDE
 const longestOn = ({ run }: HullPlan): number => Math.max(TANK_LONG_MIN, longestIn(run[1] - run[0]));
 
 export class TankSection extends FittingSection<TankSize> {
+  private kind: TankKind = 'fuel';
   private size: { across: number; long?: number } = { across: 3 };
 
   constructor(deps: FittingSectionDeps) {
@@ -31,19 +48,29 @@ export class TankSection extends FittingSection<TankSize> {
   }
 
   protected sizeOn(plan: HullPlan): TankSize {
-    return { across: Math.min(this.size.across, thickestOn(plan.profile)), long: Math.min(this.size.long ?? Infinity, longestOn(plan)) };
+    const { kind, size } = this;
+    return {
+      across: Math.min(size.across, thickestOn(plan.profile)), long: Math.min(size.long ?? Infinity, longestOn(plan)), ...(kind !== 'fuel' && { kind }),
+    };
   }
 
   protected unpick(): void {
+    this.kind = 'fuel';
     this.size = { across: 3 };
   }
 
-  protected paintSizes(plan: HullPlan, { across, long }: TankSize): void {
-    paintMetres('thick', across, TANK_ACROSS[0], thickestOn(plan.profile));
-    paintMetres('tank', long, TANK_LONG_MIN, longestOn(plan));
+  protected paintSizes(plan: HullPlan, size: TankSize): void {
+    paintMetres('thick', size.across, TANK_ACROSS[0], thickestOn(plan.profile));
+    paintMetres('tank', size.long, TANK_LONG_MIN, longestOn(plan));
+    paintKinds('tank', KINDS, tankKind(size));
+    say('docking-tanks-about', ABOUT[tankKind(size)]);
   }
 
   protected wireSizes(): void {
+    onKindPress('tank', KINDS, (kind) => {
+      this.kind = kind;
+      this.repaint();
+    });
     onSizePress('thick', (by) => {
       const across = TANK_ACROSS[TANK_ACROSS.indexOf(this.read?.size.across ?? 0) + by];
       if (across) this.size.across = across;
@@ -64,16 +91,23 @@ export class TankSection extends FittingSection<TankSize> {
   }
 
   protected tally(there: readonly HullFitting[]): string {
-    return `FOR ${fuelText((there as HullTank[]).reduce((sum, tank) => sum + tankHolds(tank), 0)).toUpperCase()}`;
+    return `FOR ${roomText((there as HullTank[]).map(asTank)).toUpperCase()}`;
   }
 
   protected count(of: readonly HullFitting[]): string {
-    return tankCount(of.length);
+    return listed(tankCounts(of as HullTank[]));
   }
 
   protected tell(one: HullFitting, short: boolean): string {
     const tank = one as HullTank;
-    return `a tank ${tankSizeText(tank)}${short ? '' : `, for ${fuelText(tankHolds(tank))}`}`;
+    return `${aFitting(tank)} ${tankSizeText(tank)}${short ? '' : `, for ${tankHolds(tank).toLocaleString('en-US')} units`}`;
+  }
+
+  /** ⚗️ How much of it an engine has a use for, where some are for one of the
+   *  two alone. */
+  protected inAll(of: readonly HullFitting[]): string {
+    const tanks = (of as HullTank[]).map(asTank);
+    return tanks.every(({ kind }) => kind === 'fuel') ? '' : `The module then has ${fuelRoomText([...smallTanks(), ...tanks])}.`;
   }
 
   protected reach({ profile }: HullPlan): number {

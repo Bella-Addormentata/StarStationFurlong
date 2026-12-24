@@ -92,7 +92,7 @@ describe('fuel made of ice', () => {
     // Neither does what there is no room for: it would be written every time.
     noteIceFuel('ann', 600);
     readyFuel(601, CAP);
-    expect(readFuelAboard(CAP)).toEqual({ level: 600, own: 600, added: 100, waiting: 100, away: 0, owing: 0, tookIn: 500, takesIn: 500 });
+    expect(readFuelAboard(CAP)).toEqual({ level: 600, own: 600, seen: 600, added: 100, waiting: 100, drawn: 0, owing: 0, tookIn: 500, takesIn: 500 });
     const stored = play(new Y.Doc()).getMap('ship');
     writeFuelLevel(CAP, CAP);
     noteIceFuel('ann', 20);

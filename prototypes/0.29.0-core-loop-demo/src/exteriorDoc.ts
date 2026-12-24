@@ -19,7 +19,7 @@ import { placeNow, withMeasure } from './floorPlanDoc';
 import { isPanel } from './hullFitting';
 import { isHullPanel, type HullPanel } from './hullPanel';
 import { SURFACES, type HullSurface } from './hullSection';
-import { isHullTank, type HullTank } from './hullTank';
+import { fromKept, isHullTank, toKept, type HullTank } from './hullTank';
 import { isMaterials, type Materials } from './moduleBuild';
 import { movedWindow } from './roomShift';
 
@@ -79,7 +79,7 @@ function isMounted(v: unknown): v is Mounted {
 export function fittingsIn(doc: Y.Doc): Mounted[] {
   const map = doc.getMap('exterior');
   return SURFACES.flatMap((side) => {
-    const kept = map.get(sideKey(side));
+    const kept = fromKept(map.get(sideKey(side)));
     return isMounted(kept) && kept.side === side ? [placeNow(doc, kept, movedWindow)] : [];
   });
 }
@@ -99,12 +99,12 @@ export const readHullTanks = (): MountedTank[] => (docAlive() ? tanksIn(boundDoc
 export const readHullPanels = (): MountedPanel[] => readFittings().filter((f): f is MountedPanel => isPanel(f));
 
 export function putOnHull(doc: Y.Doc, mounted: Mounted): void {
-  doc.getMap('exterior').set(sideKey(mounted.side), withMeasure(doc, mounted));
+  doc.getMap('exterior').set(sideKey(mounted.side), withMeasure(doc, isPanel(mounted) ? mounted : toKept(mounted)));
 }
 
 /** Take this one off its side, and no other one that is there by now. */
 export function takeOffHull(doc: Y.Doc, { side, job }: Pick<Mounted, 'side' | 'job'>): void {
   const map = doc.getMap('exterior');
-  const kept = map.get(sideKey(side));
+  const kept = fromKept(map.get(sideKey(side)));
   if (isMounted(kept) && kept.job === job) map.delete(sideKey(side));
 }

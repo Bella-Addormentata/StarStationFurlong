@@ -13,7 +13,8 @@
  *      keeping's trim burns draw from the same tanks through a meter over
  *      their own records (setFuelDrawMeter), so a burn never races a REFUEL or
  *      DEPART for it, and each level write settles the burns it has seen
- *      (FuelDrawMeter.settle).
+ *      (FuelDrawMeter.settle). Hydrogen and oxygen can have tanks of their
+ *      own, and what is in those is kept beside it (ON_TOP).
  *   - `flight`     — the state machine (docked / undocking / in-flight /
  *      redocking) that spaceship-conversion-plan.md §1.4 rules is "a record,
  *      not a simulation": passengers travel with the module for free because
@@ -89,6 +90,7 @@ import {
   type StationDestination,
 } from './stationDirectory';
 import { digSite } from './digSites';
+import { PROPELLANTS, lesser, ofEach, type OfEach } from './propellants';
 
 // ── Constants (plan §5) ──────────────────────────────────────────────────────
 
@@ -417,6 +419,14 @@ function sanitizeFlightRecord(r: FlightRecord): FlightRecord {
 // that was dropped in one game may count for all in the end. Whichever count,
 // each is paid for once.)
 //
+// ⚗️ Hydrogen and oxygen can have tanks of their own too (shipTanks.ts), which a
+// build from before those doesn't know of. So the level is no more than what the
+// tanks for both hold, and what there is of each on top of that is among the
+// settlements (ON_TOP). Such a build hands those on that it doesn't know, so the
+// level it writes always has with it what was on top of the one it read. Fuel is
+// both at once, so there is as much of it as of the one there is less of. Of the
+// other one the rest just stays: fuel goes in and is burnt as both alike.
+//
 // A build from before the meters writes the level alone (`{ level }`), which
 // drops every reading and settlement from the record: for station keeping,
 // the only account left of burns whose entries were cleared. So each level
@@ -616,6 +626,45 @@ export function readFuelMade(): number {
   return 0;
 }
 
+/** ⚗️ The name of the settlement that says what there is of hydrogen and of oxygen
+ *  on top of the level, on a module that has tanks for one of them alone. It is no
+ *  meter's. */
+const ON_TOP = 'onTop';
+
+/** ⚗️ What a fuel record has of each on top of its level. */
+function topOf(rec: FuelRecord): OfEach {
+  const top = settlementsOf(rec).get(ON_TOP) as Partial<OfEach> | null | undefined;
+  return ofEach((one) => meterValue(top?.[one]));
+}
+
+/** ⚗️ What there is of both on top of the level the record has, which a build that
+ *  knows of no tanks for one alone doesn't see. */
+export function readFuelOnTop(): number {
+  const rec = fuelRecord();
+  return rec ? lesser(topOf(rec)) : 0;
+}
+
+/** All the fuel a record has: what is on top of its level too. */
+const storedIn = (rec: FuelRecord): number => rec.level + lesser(topOf(rec));
+
+/** ⚗️ What this module's tanks for only one of the two hold (setOwnTanks). */
+let ownTanks: () => OfEach = () => ofEach(() => 0);
+
+/** Who knows the module's tanks (shipTanks.ts) says how much of each those hold
+ *  that are for that one alone. A `capacity` in this file has them in it as far
+ *  as they hold both. */
+export function setOwnTanks(read: () => OfEach): void {
+  ownTanks = read;
+}
+
+/** ⚗️ The room there is in tanks of `capacity`: for each of the two, and for both
+ *  in those that take both. */
+export function tankRoom(capacity: number): OfEach & { both: number } {
+  const own = ownTanks();
+  const both = capacity >= 0 ? Math.max(0, capacity - lesser(own)) : 0;
+  return { both, ...ofEach((one) => both + own[one]) };
+}
+
 /** Tanks that nobody has written a level for. */
 const EMPTY_TANKS: FuelRecord = { level: 0 };
 
@@ -649,13 +698,14 @@ export interface FuelAboard {
   /** What is left of the stored level (🚏 or of the route's own) after every
    *  draw since. */
   own: number;
+  /** ⚗️ As much of that as a build sees that knows of no tanks for one alone. */
+  seen: number;
   /** 🧊⛽ What came in since (FuelDrawMeter.adds), on top of it. */
   added: number;
   /** How much of that the tanks have no room for yet. */
   waiting: number;
-  /** What is left of the stored level in tanks that were taken off: it is there
-   *  again once they are. */
-  away: number;
+  /** Every draw since the level was written. */
+  drawn: number;
   /** What was drawn past all there was: by two at once who each had enough. What
    *  comes in next pays for that first. */
   owing: number;
@@ -668,11 +718,11 @@ export interface FuelAboard {
 /** The gauge, and what it is made up of. Never below zero, whatever a peer
  *  wrote. */
 export function readFuelAboard(capacity = Number.POSITIVE_INFINITY): FuelAboard {
-  if (!docAlive()) return { level: 0, own: 0, added: 0, waiting: 0, away: 0, owing: 0, tookIn: 0, takesIn: 0 };
+  if (!docAlive()) return { level: 0, own: 0, seen: 0, added: 0, waiting: 0, drawn: 0, owing: 0, tookIn: 0, takesIn: 0 };
   const room = capacity >= 0 ? capacity : 0;
   const rec = fuelRecord() ?? EMPTY_TANKS;
   // (Below zero where something was owing: refoldFuel.)
-  const stored = rec.level;
+  const stored = storedIn(rec);
   // 🚏 An owed meter (the route's debt) comes off on top, never through a
   // reading the level was written against.
   const drawn = drawnSince(rec) + owedReading();
@@ -680,34 +730,66 @@ export function readFuelAboard(capacity = Number.POSITIVE_INFINITY): FuelAboard 
   // fuel stranded by a removed tank. What was drawn past ALL that was stored was
   // paid with what came in (its fold gave way); what a removed tank held was not.
   const own = Math.max(0, Math.min(stored, room) - drawn);
-  const away = Math.max(0, stored - drawn) - own;
+  const seen = Math.max(0, Math.min(rec.level, tankRoom(capacity).both) - drawn);
   const { all, tookIn } = cameIn(rec);
   const came = Math.max(0, all - tookIn);
   const past = Math.max(0, drawn - stored);
   const added = Math.max(0, came - past);
   const level = Math.min(room, own + added);
   const waiting = own + added - level;
-  return { level, own, added, waiting, away, owing: Math.max(0, past - came), tookIn, takesIn: Math.max(tookIn, all - waiting) };
+  return { level, own, seen, added, waiting, drawn, owing: Math.max(0, past - came), tookIn, takesIn: Math.max(tookIn, all - waiting) };
 }
 
-/** 🧊⛽ A fold (see setFuelDrawMeter). What is in tanks that were taken off is
- *  stored past all that those left have room for, and as much of the draws is
- *  left to come off as there is room free in these: so each gauge says what it
- *  did, with those tanks off and with them on again, and in an older game too. */
-function foldFuel(capacity: number): void {
-  const { level, away, takesIn } = readFuelAboard(capacity);
-  const held = away > 0 ? capacity : level;
-  writeFuelLevel(held + away, capacity + away, { meters: metersNow(takesIn, held - level), fold: true });
+/** ⚗️ What there is of each of the two in tanks of `capacity`: the gauge
+ *  (readFuelLevel), and of one of them what there is more. */
+export function readPropellants(capacity = Number.POSITIVE_INFINITY): OfEach {
+  const { now } = eachAboard(capacity);
+  return ofEach((one) => Math.max(0, now[one]));
+}
+
+/** The same, and below zero what is owing of one. `all`: with what is in tanks
+ *  that were taken off, which is there again once they are, and what there was no
+ *  room for of the one there is more of. `takesIn`: see FuelAboard. */
+function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach & { both: number }; takesIn: number } {
+  const room = tankRoom(capacity);
+  if (!docAlive()) return { now: ofEach(() => 0), all: ofEach(() => 0), room, takesIn: 0 };
+  const rec = fuelRecord() ?? EMPTY_TANKS;
+  const { drawn, tookIn, takesIn } = readFuelAboard(capacity);
+  const took = takesIn - tookIn;
+  const top = topOf(rec);
+  const stored = ofEach((one) => rec.level + top[one]);
+  return {
+    now: ofEach((one) => Math.min(room[one], Math.max(0, Math.min(stored[one], room[one]) - drawn) + took - Math.max(0, drawn - stored[one]))),
+    all: ofEach((one) => stored[one] - drawn + took),
+    room,
+    takesIn,
+  };
+}
+
+/** 🧊⛽ A fold (see setFuelDrawMeter), before a `draw` that is to come out of the
+ *  level: ⚗️ all of it, for a build that knows of nothing on top of that, which
+ *  takes the draw as paid then. What is in tanks that were taken off is stored
+ *  past all that those left have room for, and as much of the draws is left to
+ *  come off as there is room free in these: so the gauges say what they did, with
+ *  those tanks off and with them on again, and in an older game too. (Where some
+ *  of both is in tanks that are off, that of the one there is more of may say
+ *  more.) */
+function foldFuel(capacity: number, draw = 0): void {
+  const { now, all, room, takesIn } = eachAboard(capacity);
+  const off = PROPELLANTS.filter((one) => all[one] > now[one]);
+  const left = off.length > 0 ? Math.min(...off.map((one) => room[one] - now[one])) : 0;
+  storeFuel(ofEach((one) => all[one] + left), Math.max(room.both, left + draw), { meters: metersNow(takesIn, left), fold: true });
 }
 
 /** 🧊⛽ To be called before a draw of `amount` through a meter, in the same
- *  transaction: when the level alone has less, it takes in what came in since,
- *  as far as the tanks hold it. (🚏 A ferry's timetable takes it in by itself:
+ *  transaction: when the level alone has less, it takes in what came in since, as
+ *  far as the tanks hold it, ⚗️ and what is on top of it as far as the draw takes
+ *  that. (🚏 A ferry's timetable takes it in by itself:
  *  shipRoute.takeIceFuelOnRoute.) */
 export function readyFuel(amount: number, capacity: number): void {
   if (timetable()) return;
-  const { own, added, waiting } = readFuelAboard(capacity);
-  if (own < amount && added > waiting) foldFuel(capacity);
+  const { level, seen } = readFuelAboard(capacity);
+  if (seen < amount && level > seen) foldFuel(capacity, amount);
 }
 
 /** 🧊⛽ Put right the record where a fold stands that gave way, for the builds that
@@ -748,7 +830,7 @@ export function fuelCeiling(name: string, capacity = Number.POSITIVE_INFINITY, m
   const rec = fuelRecord();
   if (!rec) return 0;
   const { all, tookIn } = cameIn(rec);
-  const held = (capacity >= 0 ? Math.min(rec.level, capacity) : 0) + Math.max(0, Math.min(made, all) - tookIn);
+  const held = (capacity >= 0 ? Math.min(storedIn(rec), capacity) : 0) + Math.max(0, Math.min(made, all) - tookIn);
   const recorded = recordedMeters(rec);
   let others = 0;
   for (const [other, { meter }] of drawMeters) {
@@ -789,12 +871,13 @@ export function readFuelLevel(capacity = Number.POSITIVE_INFINITY): number {
   return readFuelAboard(capacity).level;
 }
 
-/** 🚏 The level the fuel record stores, before any draw meter comes off (0
- *  when there is none or it is malformed). A meter whose consumer derives
- *  its own level (shipRoute.ts's route meter) reads how far below this the
- *  tank should stand; everything else reads readFuelLevel. */
+/** 🚏 The fuel the record stores, before any draw meter comes off (0 when there
+ *  is none or it is malformed). A meter whose consumer derives its own level
+ *  (shipRoute.ts's route meter) reads how far below this the tank should
+ *  stand; everything else reads readFuelLevel. */
 export function readStoredFuelLevel(): number {
-  return Math.max(0, fuelRecord()?.level ?? 0);
+  const rec = fuelRecord();
+  return rec ? Math.max(0, storedIn(rec)) : 0;
 }
 
 /** 🚏 Raise the stored level to `level` (clamped to `capacity`), keeping
@@ -803,11 +886,12 @@ export function readStoredFuelLevel(): number {
  *  its own this would add fuel: it is for the ferry route's CEILING
  *  (shipRoute.raiseRouteFuelCeiling), where the route's owed meter, a debt
  *  against this level, takes the raise back until the route's own level
- *  climbs. Returns whether it wrote. */
+ *  climbs. (⚗️ Never past what the tanks for both hold: it is there for builds
+ *  that know of no others.) Returns whether it wrote. */
 export function raiseStoredFuelLevel(level: number, capacity: number): boolean {
   const rec = fuelRecord();
   if (!rec) return false;
-  const safe = clampFuelToCapacity(level, capacity);
+  const safe = clampFuelToCapacity(level, tankRoom(capacity).both);
   if (!(safe > rec.level)) return false;
   boundDoc!.transact(() => {
     shipMap!.set('fuel', { ...rec, level: safe });
@@ -870,14 +954,30 @@ export function metersNow(tookIn: number, left = 0): Meters {
  *  UI). The write is idempotent: the same level twice leaves the same
  *  record.
  *  🧊⛽ A `fold` is a write that only took in what came in: it gives way to any
- *  other, and forgives nothing that is owing (see setFuelDrawMeter). */
-export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean } = {}): void {
+ *  other (see setFuelDrawMeter).
+ *  ⚗️ What was burnt comes off the hydrogen and the oxygen alike, and a REFUEL
+ *  brings each of them to `level` at least. `was` is what there was of each before
+ *  (readPropellants), 🚏 for one who has just taken the ship off its route: what the
+ *  route had of them is not to be read any more. */
+export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean; was?: OfEach } = {}): void {
   if (!docAlive()) return;
   const safe = clampFuelToCapacity(level, capacity);
-  const aboard = readFuelAboard(capacity);
-  const recorded = o.meters ?? metersNow(aboard.takesIn);
+  const { now, room, takesIn } = eachAboard(capacity);
+  const was = o.was ?? now;
+  const burnt = Math.max(0, lesser(was) - safe);
+  storeFuel(ofEach((one) => Math.max(was[one] - burnt, safe)), room.both, { meters: o.meters ?? metersNow(takesIn), fold: o.fold === true });
+}
+
+/** ⚗️ Write that so much is `stored` of the hydrogen and of the oxygen. What there
+ *  is as much of either is the record's level, which is all that an older game
+ *  goes by: no more of it than `most` where the module has tanks for one of them
+ *  alone, or had some. */
+function storeFuel(stored: OfEach, most: number, { meters: recorded, fold }: { meters: Meters; fold: boolean }): void {
   const rec = fuelRecord();
   const settledBefore = rec && settlementsOf(rec);
+  const apart = ownTanks();
+  const alone = apart.hydrogen > 0 || apart.oxygen > 0 || settledBefore?.has(ON_TOP) === true;
+  const level = Math.min(lesser(stored), alone ? most : Infinity);
   const settled: Record<string, unknown> = {};
   let settledCount = 0;
   const keep = (name: string, settlement: unknown): void => {
@@ -885,18 +985,21 @@ export function writeFuelLevel(level: number, capacity: number, o: { meters?: Me
     settled[name] = settlement;
     settledCount += 1;
   };
-  for (const [name, { meter }] of drawMeters) keep(name, meter.settle?.(o.fold === true) ?? settledBefore?.get(name));
-  for (const [name, settlement] of settledBefore ?? []) if (!drawMeters.has(name)) keep(name, settlement);
+  // (Also where there is nothing on top by now: a record with no settlement at all
+  // can be read with another write's.)
+  if (alone) keep(ON_TOP, ofEach((one) => stored[one] - level));
+  for (const [name, { meter }] of drawMeters) keep(name, meter.settle?.(fold) ?? settledBefore?.get(name));
+  for (const [name, settlement] of settledBefore ?? []) if (name !== ON_TOP && !drawMeters.has(name)) keep(name, settlement);
   const meters = Object.fromEntries(recorded);
   let sum = 0;
   for (const [name, reading] of recorded) if (!drawMeters.get(name)?.meter.adds) sum += reading;
   const parts: FuelParts = recorded.size > 0 ? { meters, meter: sum } : {};
   if (settledCount > 0) parts.settled = settled;
   boundDoc!.transact(() => {
-    shipMap!.set('fuel', o.fold ? { level: safe - aboard.owing, ...parts, after: lastFuelWrite()?.name ?? '' } : { level: safe, ...parts });
+    shipMap!.set('fuel', { level, ...parts, ...(fold ? { after: lastFuelWrite()?.name ?? '' } : {}) });
     shipMap!.set(FUEL_COPY, parts);
     // (With `meters` even when there are none: it is never read with the copy.)
-    if (!o.fold) shipMap!.set(FUEL_WRITE, { name: `${boundDoc!.clientID}:${++fuelWrites}`, fuel: { level: safe, meters, ...parts } });
+    if (!fold) shipMap!.set(FUEL_WRITE, { name: `${boundDoc!.clientID}:${++fuelWrites}`, fuel: { level, meters, ...parts } });
   });
 }
 

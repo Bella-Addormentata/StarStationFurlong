@@ -282,9 +282,9 @@ describe('where the ship is with its docking', () => {
 
   it('says what keeps a ship from leaving, one line each', () => {
     const lines = (over: Partial<Parameters<typeof leaveChecks>[0]> = {}) =>
-      leaveChecks({ engines: 1, tanks: 1, fuel: 40.7, capacity: 100, gangways: 0, docks: 1, ...over }).map((c) => `${c.ok ? '+' : '-'} ${c.text}`);
+      leaveChecks({ engines: 1, fuel: 40.7, capacity: 100, gangways: 0, docks: 1, ...over }).map((c) => `${c.ok ? '+' : '-'} ${c.text}`);
     expect(lines()).toEqual(['+ ENGINE, TANK AND HELM FITTED', '+ FUEL 40 OF 100', '+ 1 DOCK TO LET GO, NO GANGWAY']);
-    expect(lines({ engines: 0, tanks: 0, fuel: 0, capacity: 0, gangways: 1 })).toEqual([
+    expect(lines({ engines: 0, fuel: 0, capacity: 0, gangways: 1 })).toEqual([
       '- NEEDS AN ENGINE AND A FUEL TANK TO FLY', '- 1 GANGWAY HOLDS IT: TAKE IT DOWN AT THE DOOR',
     ]);
     expect(lines({ fuel: 0, gangways: 2, docks: 0 }).slice(1)).toEqual([

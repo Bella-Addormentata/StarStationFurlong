@@ -3238,7 +3238,7 @@ export class DoorDockingPortSystem {
    *  the sides `off`, or null. */
   private tankRefusal(off: readonly HullSurface[] = []): string | null {
     return this.moduleRefusal()
-      ?? hullTanksRefusal(FURNITURE, readHullTanks().map(({ side }) => side), off, isRouteRunning(readShipRoute()), routeRulesFlightNow());
+      ?? hullTanksRefusal(FURNITURE, readHullTanks(), off, isRouteRunning(readShipRoute()), routeRulesFlightNow());
   }
 
   /** ↔️ Why nothing can be changed on this module itself now through this

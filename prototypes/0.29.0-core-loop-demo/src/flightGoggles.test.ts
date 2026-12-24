@@ -238,7 +238,7 @@ describe('the HUD', () => {
     periodS: 5555,
     fuel: 150,
     capacity: 200,
-    tanks: [100, 100],
+    tanks: [{ kind: 'fuel', holds: 100 }, { kind: 'fuel', holds: 100 }],
     engines: 1,
     ...over,
   });

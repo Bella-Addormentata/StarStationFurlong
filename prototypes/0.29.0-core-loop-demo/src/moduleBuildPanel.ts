@@ -15,13 +15,14 @@ import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
 import { SIDE_NAMES, fittingCount, isPanel, listed, type HullFitting } from './hullFitting';
 import { cellsText, panelSizeText } from './hullPanel';
-import { tankHolds, tankSizeText } from './hullTank';
+import { asTank, tankKind, tankSizeText } from './hullTank';
 import { laborMsFor } from './labor';
 import {
   MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
   type BuildStepCost, type HullBuild, type LengthBuild, type Materials, type ModuleBuild,
 } from './moduleBuild';
 import { apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
+import { roomText } from './propellants';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -127,22 +128,23 @@ export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild,
     ${jobNeedsHtml(room, lengthSteps(dims, to))}`}`;
 }
 
-/** "2,400 units of fuel". */
-export const fuelText = (fuel: number): string => `${fuel.toLocaleString('en-US')} units of fuel`;
-
-/** What these are good for: the fuel the tanks among them hold, or else the
- *  cells of the panels. */
+/** What these are good for: what the tanks among them hold, or else the cells of
+ *  the panels. */
 function goodFor(fittings: readonly HullFitting[]): string {
-  const fuel = fittings.reduce((sum, f) => (isPanel(f) ? sum : sum + tankHolds(f)), 0);
-  return fuel > 0 ? `room for ${fuelText(fuel)}` : cellsText(fittings.flatMap((f) => (isPanel(f) ? [f] : [])));
+  const tanks = fittings.flatMap((f) => (isPanel(f) ? [] : [asTank(f)]));
+  return tanks.length > 0 ? `room for ${roomText(tanks)}` : cellsText(fittings.flatMap((f) => (isPanel(f) ? [f] : [])));
 }
 
-/** The sizes of these, each once, with what there is to say of the ones that
- *  have it. */
+/** The sizes of these, each once, ⚗️ and of each kind of tanks for itself, with
+ *  what there is to say of the ones that have it. */
 function bySize(fittings: readonly HullFitting[], say: (alike: HullFitting[], size: string) => string): string {
   const sizeOf = (f: HullFitting): string => (isPanel(f) ? panelSizeText(f) : tankSizeText(f));
-  const sizes = [...new Set(fittings.map(sizeOf))];
-  return sizes.map((size) => say(fittings.filter((f) => sizeOf(f) === size), size)).join('; ');
+  const alike = new Map<string, HullFitting[]>();
+  for (const f of fittings) {
+    const key = `${sizeOf(f)} ${isPanel(f) ? '' : tankKind(f)}`;
+    alike.set(key, [...(alike.get(key) ?? []), f]);
+  }
+  return [...alike.values()].map((of) => say(of, sizeOf(of[0]))).join('; ');
 }
 
 const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
@@ -150,24 +152,26 @@ const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
 /** Which tanks or panels outside a job is on, for one who looks at the end of
  *  the module the players call `end`. */
 export function hullText(job: HullBuild, end: string): string {
-  const which = bySize(fittingsOn(job), (alike, size) => `${size}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
+  const which = bySize(fittingsOn(job), (alike, size) =>
+    `${size}${isPanel(alike[0]) || tankKind(alike[0]) === 'fuel' ? '' : `, for ${tankKind(alike[0])}`}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
   return `${which}, as seen from ${end}. ${capital(goodFor(fittingsOn(job)))}.`;
 }
 
 const cantBe = (blocked: string): string => `<div style="color:${SHORT};">That can't be done now: ${esc(blocked)}.</div>`;
 
-/** Under FUEL TANKS OUTSIDE and SOLAR PANELS OUTSIDE: what those picked to be
- *  built are good for and what they take, or what stands in the way of that. */
-export function hullUpHtml(room: BuildRoom, fittings: readonly HullFitting[], blocked: string | null): string {
+/** Under TANKS OUTSIDE and SOLAR PANELS OUTSIDE: what those picked to be built
+ *  are good for and what they take, or what stands in the way of that. `inAll`:
+ *  what more there is to say of the module once they are there. */
+export function hullUpHtml(room: BuildRoom, fittings: readonly HullFitting[], blocked: string | null, inAll = ''): string {
   return `
-    <div><b style="color:#f0c060;">${bySize(fittings, (alike, size) => `${fittingCount(alike)}, ${size}`)}</b>: ${goodFor(fittings)}.</div>
+    <div><b style="color:#f0c060;">${bySize(fittings, (alike, size) => `${fittingCount(alike)}, ${size}`)}</b>: ${goodFor(fittings)}. ${inAll}</div>
     ${blocked ? cantBe(blocked) : jobNeedsHtml(room, hullSteps(fittings))}`;
 }
 
 /** The same of those picked to come off, and what they give back. */
-export function hullOffHtml(room: BuildRoom, fittings: readonly HullFitting[], blocked: string | null): string {
+export function hullOffHtml(room: BuildRoom, fittings: readonly HullFitting[], blocked: string | null, inAll = ''): string {
   return `
-    <div><b style="color:#ff8a80;">${fittingCount(fittings)} to come off</b>: ${goodFor(fittings)} less.</div>
+    <div><b style="color:#ff8a80;">${fittingCount(fittings)} to come off</b>: ${goodFor(fittings)} less. ${inAll}</div>
     ${blocked ? cantBe(blocked) : `
     <div>${materialList(hullBill(fittings))} come back to this room.</div>
     ${jobNeedsHtml(room, hullOffSteps(fittings))}`}`;

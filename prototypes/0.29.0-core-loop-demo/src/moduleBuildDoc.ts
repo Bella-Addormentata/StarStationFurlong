@@ -46,7 +46,7 @@ import { isRoomDims, placeNow, withMeasure } from './floorPlanDoc';
 import type { HullFitting } from './hullFitting';
 import { isHullPanel } from './hullPanel';
 import { SURFACES } from './hullSection';
-import { isHullTank } from './hullTank';
+import { fromKept, isHullTank, plainTank, toKept } from './hullTank';
 import { getPlayerId } from './identity';
 import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
@@ -201,10 +201,10 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
     record = { ...job, kind: b.kind, end, to: next };
   } else if (b.kind === 'tanks' || b.kind === 'tanksOff') {
     const { tanks, measure } = b;
-    if (!oneToASide(tanks, isHullTank, b.kind === 'tanksOff')) return null;
+    if (!oneToASide(tanks, (t) => isHullTank(fromKept(t)), b.kind === 'tanksOff')) return null;
     const kept = {
       ...job, kind: b.kind, measure,
-      tanks: tanks.map(({ side, across, long, along, job: by }) => ({ side, across, long, along, ...(b.kind === 'tanksOff' && { job: by }) })),
+      tanks: tanks.map((t) => ({ ...plainTank(fromKept(t)), ...(b.kind === 'tanksOff' && { job: t.job }) })),
     } as TankBuild;
     record = placeNow(doc, kept, (r, by) => ({ ...r, tanks: r.tanks.map((t) => movedWindow(t, by)) }) as TankBuild);
   } else if (b.kind === 'panels' || b.kind === 'panelsOff') {
@@ -218,6 +218,9 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
   } else return null;
   return buildKey(jobIdOf(record)) === key ? record : null;
 }
+
+/** A job on the hull as the doc keeps it. */
+const keptJob = (b: HullBuild): object => ('tanks' in b ? { ...b, tanks: b.tanks.map(toKept) } : b);
 
 /** What only one job at a time can have: a door, a module at one, the room's
  *  own ends, and each side of its hull, which its length has to itself. None
@@ -642,7 +645,7 @@ export type NewBuild = Omit<DoorBuild, 'startedAt' | 'waived'> | Omit<LengthBuil
 /** Why a job can't have what this one has. */
 function heldText(by: ModuleBuildRecord): string {
   if (atEnd(by)) return 'an end cap is off already';
-  if (onHull(by)) return `the robots have work to do on the ${'tanks' in by ? 'fuel tanks' : 'solar panels'} outside first`;
+  if (onHull(by)) return `the robots have work to do on the ${'tanks' in by ? 'tanks' : 'solar panels'} outside first`;
   return `a module is already being ${by.kind === 'new' ? 'built' : 'taken apart'} at this door`;
 }
 
@@ -655,7 +658,7 @@ export function startModuleBuild(build: NewBuild, now = Date.now()): string | nu
     const other = index.builds.find((b) => placesOf(b, index.outside).some((p) => places.includes(p)));
     if (index.partial) refusal = "this room's building records can't all be read; it has too many";
     else if (other) refusal = heldText(other);
-    else map.set(buildKey(jobIdOf(record)), onHull(record) ? withMeasure(map.doc!, record) : record);
+    else map.set(buildKey(jobIdOf(record)), onHull(record) ? withMeasure(map.doc!, keptJob(record)) : record);
   });
   return refusal;
 }

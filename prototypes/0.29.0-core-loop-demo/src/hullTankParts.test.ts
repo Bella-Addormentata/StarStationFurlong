@@ -9,10 +9,13 @@ import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection
 import { tankLine } from './hullFitting';
 import { TANK_ACROSS, TANK_GAP, thickestOn, type HullTank } from './hullTank';
 import { formOf, onBarrel, tankBox, tankParts, tankPieces } from './hullTankParts';
+import { tankLook, tankShape } from './hullTankShapes';
 import { STEP_WORDS } from './moduleBuild';
+import { PATCHES, TANK_SKINS, onPatch, type PatchName } from './moduleBuildPaint';
 import { OFF_WALL } from './moduleBuildParts';
 import { mergedPieces } from './moduleBuildView';
 import { OUT, barrelOf, onSide } from './moduleHullParts';
+import type { TankKind } from './propellants';
 
 /** Modules of every kind: small, long one way or the other, and the largest. */
 const HALVES = [{ halfX: 3, halfZ: 6 }, { halfX: 6, halfZ: 15 }, { halfX: 15, halfZ: 6 }, { halfX: 15, halfZ: 15 }];
@@ -119,6 +122,77 @@ describe('the pieces of a fuel tank', () => {
     const up = (p: (typeof parts)[number]) => SURFACES.findIndex((_, i) => p.from.distanceTo(OUT[i]) < 1e-6);
     const order = bare.map(up);
     expect(order.filter((side, i) => side !== order[i - 1])).toHaveLength(sides.length);
+  });
+
+  describe('⚗️ by what the tank is for', () => {
+    const KINDS: readonly TankKind[] = ['fuel', 'hydrogen', 'oxygen'];
+    /** The patches a piece is painted with. */
+    const patchesOf = (g: THREE.BufferGeometry): Set<PatchName> => {
+      const uv = g.getAttribute('uv');
+      const boxes = (Object.keys(PATCHES) as PatchName[]).map((name) => [name, onPatch(name, 0, 0), onPatch(name, 1, 1)] as const);
+      return new Set(Array.from({ length: uv.count }, (_, i) =>
+        boxes.find(([, [u0, v0], [u1, v1]]) => uv.getX(i) > u0 - 1e-6 && uv.getX(i) < u1 + 1e-6 && uv.getY(i) > v0 - 1e-6 && uv.getY(i) < v1 + 1e-6)![0]));
+    };
+    const painted = (shape: 'tankSkin' | 'tankEnd' | 'strap', across: number, look: number): Set<PatchName> =>
+      patchesOf(tankShape(shape, new THREE.Vector3(shape === 'tankEnd' ? across * 0.5 : 0.5, across, across), look));
+
+    it('have foil of a color of its own, and all else alike', () => {
+      const b = barrelOf(6, 9);
+      const [fuel, ...others] = KINDS.map((kind) => tankParts(b, [onBarrel('x', { side: 'ridge', across: 3, long: 12, along: 0, ...(kind !== 'fuel' && { kind }) })]));
+      const inFoil = (p: (typeof fuel)[number]) => p.step === 2;
+      expect(fuel.filter(inFoil).length).toBeGreaterThan(4);
+      for (const parts of others) {
+        expect(parts.map(({ look: _, ...p }) => p)).toEqual(fuel.map(({ look: _, ...p }) => p));
+        parts.forEach((p, i) => expect(p.look === fuel[i].look, `${p.shape} in step ${p.step}`).toBe(!inFoil(p)));
+      }
+      for (const across of TANK_ACROSS) {
+        for (const kind of KINDS) {
+          const { foil, smooth, pleats, end, label } = TANK_SKINS[kind];
+          const fat = across > 4;
+          for (const lay of [1, 2, 3, 4]) {
+            expect([...painted('tankSkin', across, tankLook(kind, lay))]).toEqual([fat ? foil : smooth]);
+            expect([...painted('tankEnd', across, tankLook(kind, lay))]).toEqual([fat ? pleats : end]);
+          }
+          expect([...painted('tankSkin', across, tankLook(kind, 0))]).toEqual(['plate']);
+          // A fat fuel tank has plain gold straps, as in the pictures.
+          const says = [...painted('strap', across, tankLook(kind, 0))].filter((name) => name.startsWith('label'));
+          expect(says, `${kind}, ${across} m`).toEqual(fat && kind === 'fuel' ? [] : [label]);
+        }
+      }
+    });
+
+    it('is painted on patches that keep out of each other', () => {
+      const all = Object.entries(PATCHES);
+      expect(new Set(KINDS.flatMap((kind) => Object.values(TANK_SKINS[kind]))).size).toBe(15);
+      all.forEach(([name, [x, y, w, h]], i) => {
+        expect([x + w <= 1024, y + h <= 3072], name).toEqual([true, true]);
+        for (const [other, [ox, oy, ow, oh]] of all.slice(i + 1)) {
+          expect(x < ox + ow && ox < x + w && y < oy + oh && oy < y + h, `${name} and ${other}`).toBe(false);
+        }
+      });
+    });
+
+    it('has its label between the buckles, clear of them, on the strap and not in it', () => {
+      for (const across of TANK_ACROSS) {
+        const g = tankShape('strap', new THREE.Vector3(0.5, across, across), tankLook('oxygen', 0));
+        const [uv, at] = [g.getAttribute('uv'), g.getAttribute('position')];
+        const [[u0, v0], [u1, v1]] = [onPatch('labelO2', 0, 0), onPatch('labelO2', 1, 1)];
+        const turns: number[] = [];
+        // (As far out as it is on its lower half, where there is no buckle.)
+        const strap = Math.max(...cornersOf(g).filter(({ y }) => y < -0.01).map(({ y, z }) => Math.hypot(y, z)));
+        for (let i = 0; i < uv.count; i++) {
+          if (uv.getX(i) < u0 - 1e-6 || uv.getX(i) > u1 + 1e-6 || uv.getY(i) < v0 - 1e-6 || uv.getY(i) > v1 + 1e-6) continue;
+          turns.push(Math.atan2(at.getZ(i), at.getY(i)));
+          expect(Math.hypot(at.getY(i), at.getZ(i)), `${across}`).toBeGreaterThan(strap);
+        }
+        expect(turns.length).toBeGreaterThan(0);
+        const buckle = across > 4 ? 0.95 - 0.35 / strap : 1.3 - 0.18 / strap;
+        expect(Math.max(...turns.map(Math.abs)), `${across}`).toBeLessThan(buckle);
+        // The strap has a corner wherever the label has one.
+        const segments = across < 2 ? 12 : across < 4 ? 16 : 24;
+        for (const turn of turns) expect((turn / (2 * Math.PI)) * segments).toBeCloseTo(Math.round((turn / (2 * Math.PI)) * segments), 4);
+      }
+    });
   });
 
   it('leave an arm somewhere to stand for every weld, on the hull or on the tank', () => {

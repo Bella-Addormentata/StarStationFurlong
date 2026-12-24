@@ -144,7 +144,7 @@ describe('the door panel', () => {
       const text = words(buildBoxHtml(build(5, { record, progress: progressAt(record.steps, 5) }), { about }));
       expect(text).toContain('🏗️ BUILDING 3 fuel tanks');
       expect(text).toContain('as seen from the end with &lt;POOL>.');
-      expect(text).toMatch(/✓ BRACKETS\n▸ SHELL\n· FOIL AND STRAPS\n· FUEL PIPES/u);
+      expect(text).toMatch(/✓ BRACKETS\n▸ SHELL\n· FOIL AND STRAPS\n· PIPES/u);
       expect(hullText(job([tank('ridge', 6, 30), tank('floor')]), 'the bare end'))
         .toBe('6 m thick, 30 m long: roof; 3 m thick, 12 m long: underside, as seen from the bare end. Room for 26,400 units of fuel.');
     });
@@ -157,6 +157,16 @@ describe('the door panel', () => {
       const not = words(hullUpHtml(room, ROUND, 'a <b> is off'));
       expect(not).toContain("That can't be done now: a &lt;b> is off.");
       expect(not).not.toMatch(/One robot|🔩/u);
+    });
+
+    it('⚗️ tells those for hydrogen or oxygen alone from the others', () => {
+      const four: HullTank[] = [{ ...tank('ridge'), kind: 'hydrogen' }, tank('floor'), { ...tank('wall-neg'), kind: 'oxygen' }, { ...tank('roof-pos'), kind: 'hydrogen' }];
+      expect(hullText(job(four), 'the bare end')).toBe('3 m thick, 12 m long, for hydrogen: roof and upper right; 3 m thick, 12 m long: underside; '
+        + '3 m thick, 12 m long, for oxygen: left wall, as seen from the bare end. Room for 2,400 units of fuel, 9,600 of hydrogen and 9,600 of oxygen.');
+      expect(words(hullUpHtml(room, four, null, 'The module then has <b>.'))).toContain(
+        '2 hydrogen tanks, 3 m thick, 12 m long; 1 fuel tank, 3 m thick, 12 m long; 1 oxygen tank, 3 m thick, 12 m long\n'
+        + ': room for 2,400 units of fuel, 9,600 of hydrogen and 9,600 of oxygen. The module then has');
+      expect(words(hullOffHtml(room, [four[2]], null, 'The module then has less.'))).toContain('1 oxygen tank to come off\n: room for 9,600 units of oxygen less. The module then has less.');
     });
 
     it('says what comes back of those taken off', () => {
