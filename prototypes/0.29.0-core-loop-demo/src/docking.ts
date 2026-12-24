@@ -106,7 +106,10 @@ import {
   type ConstructionMode,
   type DockPortAt,
   type DoorPolicyRecord,
+  writeShorePower,
 } from "./doorPolicy";
+import { shoreText } from "./powerPanel";
+import { gridHere } from "./powerState";
 import { ASK_ACT_ANSWER, ASK_ACT_WORDS, answerDockAsk, askRows, readDockAsks, type AskAct } from "./dockAsks";
 import type { GateAsked, GateToAsk } from "./gateAsk";
 import { getIdentityPub } from "./keypair";
@@ -2411,6 +2414,11 @@ export class DoorDockingPortSystem {
         if (!policy.adapter) return;
         const { autoFerry: _f, ...rest } = policy;
         writeDoorPolicy(doorId, policy.autoFerry ? rest : { ...rest, autoFerry: true });
+      } else if (el.dataset.dockAction === "shore-power") {
+        // ⚡ The owner joins this dock's power to the ship's, or cuts it off
+        // (stationPower.ts): ON ⇄ OFF. Owner only, like the access.
+        if (!this.isRoomOwner()) return;
+        writeShorePower(doorId, readDoorPolicy(doorId).shoreOff === true);
       } else if (el.dataset.dockAction === "ask") {
         // 🛂 The owner answers a ship that asks for this gate, or takes a
         // clearance back (dockAsks.ts). Owner only, like the access.
@@ -4485,6 +4493,12 @@ export class DoorDockingPortSystem {
     const autoBtn = owner
       ? `<button type="button" data-dock-action="gate-auto-ferry" title="Dock scheduled ferries automatically: when a route ferry calls at this gate with nobody aboard, a game in this module docks it on arrival and casts it off at its departure. The ferry must have docked in this module once with someone aboard." aria-label="Dock scheduled ferries automatically" aria-pressed="${policyNow.autoFerry ? "true" : "false"}" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:${policyNow.autoFerry ? "#00e676" : "#f2efe6"}; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${autoLabel}</button>`
       : `<span>${autoLabel}</span>`;
+    // ⚡ SHORE POWER: what goes over this dock, and the owner's switch.
+    const shoreLabel = policyNow.shoreOff ? "OFF" : "ON";
+    const shoreBtn = owner
+      ? `<button type="button" data-dock-action="shore-power" title="Shore power: a ship docked here and this station help each other out when either is short of power. Switched off, nothing goes over this dock." aria-label="Shore power" aria-pressed="${policyNow.shoreOff ? "false" : "true"}" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:${policyNow.shoreOff ? "#f2efe6" : "#00e676"}; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${shoreLabel}</button>`
+      : `<span>${shoreLabel}</span>`;
+    const shore = gridHere()?.shore.find(({ here }) => here.roomId === roomId && here.doorId === doorId);
     const autoShut = policyNow.autoFerry && (policyNow.gateAccess === "pass" || policyNow.gateAccess === "closed");
     const gateLine = readDoorPolicy(doorId).adapter
       ? `<div style="display:flex; align-items:center; gap:6px; font-size:9.5px; color:#f2efe6; flex-wrap:wrap;">
@@ -4492,6 +4506,8 @@ export class DoorDockingPortSystem {
           ${owner ? gateBtn("down", "−") + gateBtn("up", "+") : ""}
           <span style="color:rgba(242,239,230,0.6);">DOCKING:</span> ${accessBtn}
           <span style="color:rgba(242,239,230,0.6);">AUTO-DOCK FERRIES:</span> ${autoBtn}
+          <span style="color:rgba(242,239,230,0.6);">⚡ SHORE POWER:</span> ${shoreBtn}
+          ${shore && port.kind === "docked" ? `<span>${shoreText(shore)}</span>` : ""}
           ${clash ? `<span style="color:#ffb300;">⚠ another port in this station is also gate ${gate}</span>` : ""}
           ${autoShut ? `<span style="color:#ffb300;">⚠ an empty ferry docks only at a gate open to all or reserved for it</span>` : ""}
         </div>`

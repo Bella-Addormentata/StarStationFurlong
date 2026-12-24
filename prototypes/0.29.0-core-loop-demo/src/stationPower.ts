@@ -66,10 +66,10 @@ interface Grid {
 const own = (atlas: Record<string, AtlasEntry>, roomId: string): AtlasEntry | undefined =>
   (Object.prototype.hasOwnProperty.call(atlas, roomId) ? atlas[roomId] : undefined);
 
-function gridOf(atlas: Record<string, AtlasEntry>, rooms: Iterable<string>): Grid {
+function gridOf(rooms: Iterable<string>, newsOf: (roomId: string) => PowerNews | null): Grid {
   const grid: Grid = { rooms: [...rooms], use: 0, make: 0, heard: false, left: 0 };
   for (const roomId of grid.rooms) {
-    const news = cleanPower(own(atlas, roomId)?.power);
+    const news = newsOf(roomId);
     if (!news) continue;
     grid.heard = true;
     grid.use += news.use;
@@ -82,13 +82,20 @@ function gridOf(atlas: Record<string, AtlasEntry>, rooms: Iterable<string>): Gri
 const keyOf = ({ roomId, doorId }: BerthEnd): string => JSON.stringify([roomId, doorId]);
 
 /** The power of the grid `roomId` is part of, or null where the atlas has no
- *  such room. */
-export function gridPowerAt(atlas: Record<string, AtlasEntry>, roomId: string): GridPower | null {
+ *  such room. Whatever else a station's modules make, use up and share the same
+ *  way can be asked for too: `told` is what a module says of it. */
+export function gridPowerAt(
+  atlas: Record<string, AtlasEntry>, roomId: string, told: (entry: AtlasEntry) => PowerNews | undefined = ({ power }) => cleanPower(power),
+): GridPower | null {
   if (!own(atlas, roomId)) return null;
-  const grids = atlasComponents(atlas).map((rooms) => gridOf(atlas, rooms));
+  const newsOf = (id: string): PowerNews | null => {
+    const entry = own(atlas, id);
+    return (entry && told(entry)) ?? null;
+  };
+  const grids = atlasComponents(atlas).map((rooms) => gridOf(rooms, newsOf));
   const at = new Map(grids.flatMap((grid) => grid.rooms.map((id) => [id, grid] as const)));
   const mine = at.get(roomId)!;
-  const off = ({ roomId: id, doorId }: BerthEnd): boolean => cleanPower(own(atlas, id)?.power)?.shoreOff?.includes(doorId) === true;
+  const off = ({ roomId: id, doorId }: BerthEnd): boolean => newsOf(id)?.shoreOff?.includes(doorId) === true;
   const nameOf = (id: string): string => own(atlas, id)?.name || 'Module';
   const shore: ShoreLink[] = [];
   const flows: Array<{ ends: [BerthEnd, BerthEnd]; grids: [Grid, Grid]; key: string }> = [];
@@ -100,7 +107,7 @@ export function gridPowerAt(atlas: Record<string, AtlasEntry>, roomId: string): 
       const [here] = berth.ends;
       const there = own(atlas, berth.names);
       if (at.get(here.roomId) !== mine || at.get(berth.names) === mine) continue;
-      if (there?.power && there.lastSeen > own(atlas, here.roomId)!.lastSeen) continue;
+      if (there && newsOf(there.roomId) && there.lastSeen > own(atlas, here.roomId)!.lastSeen) continue;
       shore.push({ here, far: { roomId: berth.names, name: nameOf(berth.names) }, state: off(here) ? 'offHere' : 'unheard', comes: 0 });
       continue;
     }
@@ -131,7 +138,7 @@ export function gridPowerAt(atlas: Record<string, AtlasEntry>, roomId: string): 
   }
 
   return {
-    modules: mine.rooms.map((id) => ({ roomId: id, name: nameOf(id), news: cleanPower(own(atlas, id)?.power) ?? null }))
+    modules: mine.rooms.map((id) => ({ roomId: id, name: nameOf(id), news: newsOf(id) }))
       .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1)),
     use: mine.use, make: mine.make,
     shore: shore.sort((a, b) => (keyOf(a.here) < keyOf(b.here) ? -1 : 1)),

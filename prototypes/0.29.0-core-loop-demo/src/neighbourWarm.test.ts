@@ -84,6 +84,19 @@ describe('createNeighbourWarmer', () => {
     expect(warmer.seedDoc(new Y.Doc(), 'elsewhere')).toBe(false);
   });
 
+  it('lets the open rooms next door be read, and no keyed or closed one', async () => {
+    const { warmer, dials } = harness();
+    warmer.setNeighbours([n('a'), n('b')], 'here');
+    expect(warmer.warmDocs()).toEqual([]);
+    const [a, b] = [fakeSession('a'), fakeSession('b')];
+    await dials[0].answer(a);
+    await dials[1].answer(b);
+    expect(warmer.warmDocs()).toEqual([{ roomId: 'a', doc: a.doc }, { roomId: 'b', doc: b.doc }]);
+    a.close();
+    b.doc.getMap('roomInfo').set('accessMode', 'keyed');
+    expect(warmer.warmDocs()).toEqual([]);
+  });
+
   it('hangs up a room that is no longer next door, including one still dialling', async () => {
     const { warmer, dials } = harness();
     warmer.setNeighbours([n('a'), n('b')], 'here');

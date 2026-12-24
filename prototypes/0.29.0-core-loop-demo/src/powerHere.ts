@@ -11,13 +11,12 @@ import { readShorePorts } from './doorPolicy';
 import { readHullPanels } from './exteriorDoc';
 import { readRoomDims } from './floorPlanDoc';
 import { readAllFurniture } from './furnitureDoc';
-import { cellsOn } from './hullPanel';
+import { cellArea } from './hullPanel';
 import { modulePower, type ModulePower, type PowerNews } from './power';
 
 /** What this room uses and makes, line by line. */
 export function powerHere(): ModulePower {
-  const cells = readHullPanels().reduce((sum, panel) => sum + cellsOn(panel), 0);
-  return modulePower(readRoomDims(), [...readAllFurniture().values()].map(({ kind }) => kind), cells);
+  return modulePower(readRoomDims(), [...readAllFurniture().values()].map(({ kind }) => kind), cellArea(readHullPanels()));
 }
 
 /** What the station hears of it. */

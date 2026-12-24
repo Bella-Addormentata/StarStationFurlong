@@ -9,8 +9,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
-  atlasComponent, atlasLayout, atlasPoses, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOnDoor, moduleOverlapAt,
-  modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults,
+  atlasComponent, atlasLayout, atlasPoses, berthsIn, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOnDoor, moduleOverlapAt,
+  modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults, withSharedAtlasOf,
 } from './stationAtlas';
 import type { BundledAtlasEntry } from './stationAtlas';
 import type { HullPanel } from './hullPanel';
@@ -934,6 +934,76 @@ describe('🏗️ what a module is building travels with the atlas', () => {
     expect(readAtlas()['module-a'].builds).toEqual([news]);
     expect(readAtlas()['module-b']).toBeUndefined();
     expect(readAtlas()['module-c']).toBeUndefined();
+  });
+});
+
+describe('⚡ what a module uses and makes of power travels with the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  const power = { use: 9000, make: 16000, shoreOff: ['e'] };
+  const copy = (over: object, ahead: number) => ({
+    roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + ahead, ...over,
+  });
+
+  it('is harvested, published and read elsewhere, and the later word counts', () => {
+    bind('module-a');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [door] });
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-a');
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('module-a', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+    expect(readAtlas()['module-a'].power).toEqual(power);
+    peer.getMap('atlas').set('module-a', copy({ power: { use: 20000, make: 16000 } }, 1000));
+    expect(readAtlas()['module-a'].power).toEqual({ use: 20000, make: 16000 });
+    // An older game in that room says nothing of it, and nonsense says no more.
+    for (const over of [{}, { power: { use: -5, make: 'x' } }]) {
+      peer.getMap('atlas').set('module-a', copy(over, 2000));
+      expect(readAtlas()['module-a'].power).toEqual({ use: 20000, make: 16000 });
+    }
+  });
+
+  it('is not published over a newer word of it', () => {
+    bind('module-self');
+    doc.getMap('atlas').set('module-a', copy({ power }, 0));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 5000);
+    harvestIntoAtlas({
+      roomId: 'module-a', name: 'A', power: { use: 1, make: 1 }, doors: [door, { doorId: 's', targetSeed: 'ssf://room#room=module-gone' }],
+    });
+    clock.mockRestore();
+    pushAtlasToDoc();
+    expect(doc.getMap('atlas').get('module-a')).toMatchObject({ power });
+  });
+
+  it.each([
+    ['the newer copy of a room next door', 1000, { use: 5, make: 6 }],
+    ['ours, where that is the newer one', -5000, { use: 9000, make: 16000, shoreOff: ['e'] }],
+  ])("a room kept loaded next door: %s counts", (_, ahead, counts) => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
+    doc.getMap('atlas').set('module-a', copy({ power: { use: 5, make: 6 } }, ahead));
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].power).toEqual(counts);
+  });
+
+  it('and one we never heard of is learned from it', () => {
+    doc.getMap('atlas').set('module-a', copy({ power }, 0));
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].power).toEqual(power);
+  });
+});
+
+describe('⚓ berths', () => {
+  const ship = (transient: boolean, farDoor?: string) => ({ doorId: 'e', targetSeed: 'ssf://room#room=ship', transient, ...(farDoor && { farDoor }) });
+
+  it('a docking both rooms tell of is one, a ship that only one tells of is half, and a gangway is none', () => {
+    harvestIntoAtlas({ roomId: 'hub', name: 'Hub', doors: [ship(true, 'w'), { doorId: 'n', targetSeed: 'ssf://room#room=lab' }] });
+    harvestIntoAtlas({ roomId: 'lab', name: 'Lab', doors: [{ doorId: 's', targetSeed: 'ssf://room#room=hub' }] });
+    expect(berthsIn(readAtlas())).toEqual([{ both: false, ends: [{ roomId: 'hub', doorId: 'e' }], names: 'ship' }]);
+    harvestIntoAtlas({ roomId: 'ship', name: 'Ship', doors: [{ doorId: 'w', targetSeed: 'ssf://room#room=hub', transient: true, farDoor: 'e' }] });
+    const berths = berthsIn(readAtlas());
+    expect(berths).toHaveLength(1);
+    expect(berths[0].both).toBe(true);
+    expect(berths[0].ends).toEqual(expect.arrayContaining([{ roomId: 'hub', doorId: 'e' }, { roomId: 'ship', doorId: 'w' }]));
   });
 });
 

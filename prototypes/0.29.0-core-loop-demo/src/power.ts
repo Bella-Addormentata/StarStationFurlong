@@ -122,9 +122,9 @@ export function modulePower({ cols, rows }: RoomDims, kinds: readonly FurnitureK
   const tiles = cols * rows;
   const things = new Map<string, PowerLine>();
   for (const kind of kinds) {
-    // A kind only a newer game knows is worth nothing here.
-    const watts = POWER_USE[kind] ?? 0;
-    if (watts === 0) continue;
+    const watts = POWER_USE[kind];
+    // (A kind only a newer game knows is worth nothing here.)
+    if (typeof watts !== 'number' || watts === 0) continue;
     const name = powerName(kind);
     const line = things.get(name) ?? { name, count: 0, watts: 0 };
     things.set(name, { name, count: line.count + 1, watts: line.watts + watts });
