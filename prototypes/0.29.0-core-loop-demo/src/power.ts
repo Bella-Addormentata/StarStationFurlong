@@ -155,8 +155,8 @@ export interface PowerNews {
   make: number;
   /** The dock ports (door ids) with their shore power switched off. */
   shoreOff?: string[];
-  /** What its machines give of air, and whether it is crowded (air.ts). Absent:
-   *  neither. */
+  /** What its machines give of air, and how many players are in it (air.ts).
+   *  Absent: neither any. */
   air?: AirNews;
   /** When a game inside the module found it so, in ms: of two words on a
    *  module's power the later one counts, whichever way it came round. */

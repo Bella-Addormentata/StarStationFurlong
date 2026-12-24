@@ -43,7 +43,7 @@ import { SURFACES } from './hullSection';
 import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
-import { crowdToTell } from './air';
+import { playersToTell } from './air';
 import { cleanPower, laterPower, type PowerNews } from './power';
 import { seedWithoutCards } from './network/roomCap';
 
@@ -2084,13 +2084,13 @@ function heardPower(news: unknown): PowerNews | undefined {
 }
 
 /** ⚡ A module's power as just found inside it: as old as the word we have
- *  where that says the same, else later than it. (That it is crowded has to be
- *  said again from time to time, or it no longer counts: air.ts.) */
+ *  where that says the same, else later than it. (Who is in it has to be said
+ *  again from time to time, or it no longer counts: air.ts.) */
 function powerFound(found: PowerNews, known: PowerNews | undefined): PowerNews {
   const said = ({ use, make, shoreOff = [], air }: PowerNews): string =>
-    JSON.stringify([use, make, [...shoreOff].sort(), air && [air.oxygen, air.scrubs, air.extra]]);
+    JSON.stringify([use, make, [...shoreOff].sort(), air && [air.oxygen, air.scrubs, air.players]]);
   const now = Date.now();
-  if (known?.at !== undefined && said(known) === said(found) && !(found.air?.extra && crowdToTell(known.at, now))) return known;
+  if (known?.at !== undefined && said(known) === said(found) && !(found.air?.players && playersToTell(known.at, now))) return known;
   return { ...found, at: Math.min(Math.max(now, (known?.at ?? 0) + 1), now + MAX_GOSSIP_SKEW_MS) };
 }
 

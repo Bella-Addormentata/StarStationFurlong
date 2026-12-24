@@ -6,7 +6,8 @@ import { AIR_LOW, airSectionHtml, screenAir } from './airPanel';
 import { POWER_RED } from './powerPanel';
 import type { AirHere } from './stationAir';
 
-const air = (over: Partial<AirHere> = {}): AirHere => ({ players: 1, enoughFor: 2, builtIn: 2, oxygen: 0, scrubs: 0, lack: 0, takes: 0, ...over });
+const air = (over: Partial<AirHere> = {}): AirHere =>
+  ({ players: 1, here: 1, modules: 1, enoughFor: 2, builtIn: 2, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0, ...over });
 const text = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 it('nothing while it is not known', () => {
@@ -14,27 +15,33 @@ it('nothing while it is not known', () => {
   expect(screenAir(null)).toBeUndefined();
 });
 
-it('enough: how many it is for and how many are here, and no word of a warning', () => {
-  expect(text(airSectionHtml(air()))).toBe('AIR for 2 players, 1 is here. The module itself has air for 2.');
-  expect(text(airSectionHtml(air({ players: 5, enoughFor: 6, oxygen: 4, scrubs: 8, takes: 2250 }))))
-    .toBe('AIR for 6 players, 5 are here. The module itself has air for 2, the machines for 4 more.');
-  // (A ship without any, at a station that has them.)
-  expect(text(airSectionHtml(air({ players: 5, enoughFor: 5, takes: 2250 })))).toContain('The module itself has air for 2, the machines for 3 more.');
+it('enough: how many it is for, how many are here and where it comes from, and no word of a warning', () => {
+  expect(text(airSectionHtml(air()))).toBe('AIR for 2 players, 1 is here. The module comes with air for 2.');
+  expect(text(airSectionHtml(air({ players: 5, here: 5, enoughFor: 6, machines: 4, takes: 2250 }))))
+    .toBe('AIR for 6 players, 5 are here. The module comes with air for 2, the machines make it for 4 more.');
   expect(airSectionHtml(air({ players: 5, enoughFor: 6 }))).not.toContain(POWER_RED);
-  expect(screenAir(air())).toEqual({ low: false, text: 'FOR 2, 1 HERE' });
+  expect(screenAir(air())).toEqual({ low: false, text: 'FOR 2, 1 ABOARD' });
+});
+
+it("a station's modules share it, and so do those at its docks", () => {
+  const station = air({ players: 5, here: 3, modules: 9, enoughFor: 22, builtIn: 18, machines: 4 });
+  expect(text(airSectionHtml(station)))
+    .toBe('AIR for 22 players, 5 are aboard, 3 in this module. The 9 modules that share it come with air for 18, the machines make it for 4 more.');
+  expect(text(airSectionHtml(air({ ...station, enoughFor: 24 })))).toContain('for 4 more, air for 2 comes over a dock.');
+  expect(text(airSectionHtml(air({ ...station, enoughFor: 19 })))).toContain('for 4 more, air for 3 goes out over a dock.');
 });
 
 it('AIR LOW in red, what it does, that it harms nobody, and what helps', () => {
-  const short = air({ players: 4, lack: 2, takes: 4000 });
+  const short = air({ players: 4, here: 4, lack: 2, takes: 4000 });
   const html = airSectionHtml(short);
   expect(html).toContain(`color:${POWER_RED};">${AIR_LOW}</div>`);
-  expect(text(html)).toMatch(/^AIR LOW Nobody is harmed: for the 2 too many, life support works harder\. It takes 4 kW more and gets that before anything else does\. An electrolysis machine and an air scrubber together/);
+  expect(text(html)).toMatch(/^AIR LOW Nobody is harmed\. With 2 too many aboard, life support works harder: it takes 4 kW more for the crowd, and gets that before anything else does\. An electrolysis machine and an air scrubber together/);
   expect(text(html)).toContain('AIR for 2 players, 4 are here.');
-  expect(screenAir(short)).toEqual({ low: true, text: 'FOR 2, 4 HERE' });
+  expect(screenAir(short)).toEqual({ low: true, text: 'FOR 2, 4 ABOARD' });
 });
 
-it('with one of the two machines it says which is missing', () => {
-  const short = { players: 4, lack: 2, takes: 4000 };
-  expect(text(airSectionHtml(air({ ...short, oxygen: 4 })))).toContain('Your electrolysis machine needs an air scrubber to go with it.');
-  expect(text(airSectionHtml(air({ ...short, scrubs: 4 })))).toContain('Your air scrubber needs an electrolysis machine to go with it.');
+it('with more of one of the two machines it says which is missing', () => {
+  const short = { players: 4, here: 4, lack: 2, takes: 4000 };
+  expect(text(airSectionHtml(air({ ...short, scarcer: 'scrubs' })))).toContain('another scrubber would help.');
+  expect(text(airSectionHtml(air({ ...short, scarcer: 'oxygen' })))).toContain('There is an air scrubber with no electrolysis machine to go with it: another of those');
 });

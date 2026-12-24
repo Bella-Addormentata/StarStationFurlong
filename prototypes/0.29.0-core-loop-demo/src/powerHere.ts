@@ -21,18 +21,19 @@ const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({
 const own = (): ModulePower => modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));
 
 /** What this room uses and makes, line by line, first of all what the air for a
- *  crowd takes (stationAir.ts). */
+ *  crowd takes, where that falls on this room (stationAir.ts). */
 export function powerHere(): ModulePower {
   const power = own();
-  const watts = airHere()?.takes ?? 0;
+  const watts = airHere()?.takesHere ?? 0;
   return watts === 0 ? power : { ...power, uses: [{ name: 'air for a crowd', count: 1, watts }, ...power.uses], use: power.use + watts };
 }
 
-/** What the station hears of it, and of its air. (Not what a crowd takes: each
- *  game works that out by itself.) */
-export function powerNewsHere(): PowerNews {
+/** What the station hears of it, and of its air and players. (Not what a crowd
+ *  takes: each game works that out by itself.) `said`: how many players it last
+ *  heard were here (airState.ts playersHere). */
+export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
-  const air = airNews(readRoomDims(), kindsHere(), playersHere());
+  const air = airNews(kindsHere(), playersHere(said));
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
   return { use, make, ...(shoreOff.length > 0 && { shoreOff }), ...(air && { air }) };
 }

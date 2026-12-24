@@ -9,11 +9,11 @@
  * gets first priority".
  *
  * So air is a balance, as power is (power.ts), and no tank that runs empty: a
- * module comes with air for a few players, and two machines together make it
- * enough for more, wherever on the station they stand. One makes the oxygen,
- * the other takes the carbon out, and players need both. Nobody is ever harmed.
- * Where the air is not enough, life support works harder, and that takes power.
- * stationAir.ts has how a station's modules share.
+ * module comes with air for a few players, a station's modules share it, and two
+ * machines together make it enough for more, wherever on the station they stand.
+ * One makes the oxygen, the other takes the carbon out, and players need both.
+ * Nobody is ever harmed. Where the air is not enough, life support works harder,
+ * and that takes power. stationAir.ts has how a station's modules share.
  *
  * Pure, and of the game's other files it takes types only: power.ts loads it
  * for the news a module gives of itself. Pinned by air.test.ts.
@@ -21,16 +21,17 @@
 
 import type { RoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
+import type { PowerNews } from './power';
 
 /** What the two machines take for each player they make air for, past what they
  *  use standing idle (power.ts POWER_USE)… */
 export const SERVED_W = 750;
-/** …and what a module's own life support takes for each one it has no air for,
- *  about twice as much. */
+/** …and what life support takes for each one there is no air for, more than
+ *  twice as much. */
 export const STRAIN_W = 2000;
 
-/** How many players a module of this size has air for by itself: two in a
- *  standard one of 2 by 2 tiles and in anything smaller. */
+/** How many players a module of this size comes with air for: two in a standard
+ *  one of 2 by 2 tiles and in anything smaller. */
 export const builtInAir = ({ cols, rows }: RoomDims): number => Math.max(2, Math.floor((cols * rows) / 2));
 
 /** The two halves of it. */
@@ -44,25 +45,25 @@ const GIVES: Partial<Record<FurnitureKind, Partial<Record<AirPart, number>>>> = 
 
 /** What a module says of its air. */
 export interface AirNews {
-  /** How many players past those with air of their own its machines make oxygen
-   *  for… */
+  /** How many players its machines make oxygen for, on top of the air modules
+   *  come with… */
   oxygen: number;
   /** …and take the carbon of. */
   scrubs: number;
-  /** How many players are in it past those it has air for by itself. */
-  extra: number;
+  /** How many players are in it. */
+  players: number;
 }
 
-/** What a module of this size has, with these things and so many players in it;
- *  undefined where there is nothing to tell. */
-export function airNews(dims: RoomDims, kinds: readonly FurnitureKind[], players: number): AirNews | undefined {
-  const air: AirNews = { oxygen: 0, scrubs: 0, extra: Math.max(0, players - builtInAir(dims)) };
+/** What a module with these things and so many players in it says; undefined
+ *  where there is nothing to tell. */
+export function airNews(kinds: readonly FurnitureKind[], players: number): AirNews | undefined {
+  const air: AirNews = { oxygen: 0, scrubs: 0, players };
   for (const kind of kinds) {
     if (!Object.prototype.hasOwnProperty.call(GIVES, kind)) continue;
     air.oxygen += GIVES[kind]!.oxygen ?? 0;
     air.scrubs += GIVES[kind]!.scrubs ?? 0;
   }
-  return air.oxygen + air.scrubs + air.extra > 0 ? air : undefined;
+  return air.oxygen + air.scrubs + air.players > 0 ? air : undefined;
 }
 
 /** More players than any module holds. */
@@ -74,22 +75,23 @@ const isPlayers = (v: unknown): v is number => typeof v === 'number' && Number.i
  *  sense. */
 export function cleanAir(v: unknown): AirNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { oxygen, scrubs, extra } = v as Partial<AirNews>;
-  return isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(extra) ? { oxygen, scrubs, extra } : undefined;
+  const { oxygen, scrubs, players } = v as Partial<AirNews>;
+  return isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(players) ? { oxygen, scrubs, players } : undefined;
 }
 
-// ── A crowd ──────────────────────────────────────────────────────────────────
+// ── Who is there ─────────────────────────────────────────────────────────────
 
-/** Machines stay where they are, and players leave, all at once perhaps, with
- *  nobody there to say so. So a module says again and again that it is crowded,
+/** Machines stay where they are, and players go, also by closing the game, with
+ *  nobody there to say so. So a module says again and again how many are in it,
  *  this often… */
-export const CROWD_TOLD_EVERY_MS = 4 * 60_000;
+export const PLAYERS_TOLD_EVERY_MS = 4 * 60_000;
 /** …and its word on that counts for this long. */
-export const CROWD_COUNTS_MS = 10 * 60_000;
+export const PLAYERS_COUNT_MS = 10 * 60_000;
 
-/** Does a word on a crowd given at `at` still count? (One dated ahead by a clock
- *  that is wrong counts for as long as one that is late.) */
-export const crowdCounts = (at: number | undefined, now: number): boolean => at !== undefined && Math.abs(now - at) < CROWD_COUNTS_MS;
+/** How many players are in a module by its last word, as long as that counts.
+ *  (One dated ahead by a clock that is wrong counts as long as one that is late.) */
+export const playersSaid = (news: Pick<PowerNews, 'air' | 'at'> | undefined, now: number): number =>
+  (news?.air && news.at !== undefined && Math.abs(now - news.at) < PLAYERS_COUNT_MS ? news.air.players : 0);
 
-/** …and is it time to say it again? */
-export const crowdToTell = (at: number, now: number): boolean => Math.abs(now - at) >= CROWD_TOLD_EVERY_MS / 2;
+/** Is it time to give it again? */
+export const playersToTell = (at: number, now: number): boolean => Math.abs(now - at) >= PLAYERS_TOLD_EVERY_MS / 2;
