@@ -78,6 +78,12 @@ describe('the news a module gives of it', () => {
     for (const none of [null, 'x', { ...air, players: -1 }]) expect(cleanPower({ use: 1, make: 1, air: none })).toEqual({ use: 1, make: 1 });
   });
 
+  it('takes along what it says of its water likewise', () => {
+    const water = { brought: 12, pools: [{ needs: 30, at: 7 }] };
+    expect(cleanPower({ use: 1, make: 1, water })).toEqual({ use: 1, make: 1, water });
+    for (const none of [null, 'x', { ...water, brought: -1 }]) expect(cleanPower({ use: 1, make: 1, water: none })).toEqual({ use: 1, make: 1 });
+  });
+
   it.each([
     null, 'x', {}, { use: 1 }, { use: -1, make: 1 }, { use: 1.5, make: 1 }, { use: NaN, make: 1 }, { use: 1, make: Infinity }, { use: 1e12, make: 1 },
   ])('%j makes no sense', (v) => {
