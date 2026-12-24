@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use yrs::{
     encoding::write::Write,
     updates::decoder::Decode,
-    updates::encoder::{Encoder, EncoderV1},
+    updates::encoder::{Encode, Encoder, EncoderV1},
     Doc, StateVector, Transact, Update,
     ReadTxn,
 };
@@ -258,6 +258,17 @@ fn node_proof(secret: &SecretKey, room: &str, seq: u32, payload: &[u8]) -> NodeP
         .unwrap_or(0);
     let sig = secret.sign(&node_state_sign_bytes(room, seq, at, payload));
     NodeProof { at, sig: base64::Engine::encode(&base64::prelude::BASE64_STANDARD, sig.to_bytes()) }
+}
+
+/// The node that proved that it built this frame, if one did. When it signed
+/// is left to the page (nodeProof.ts nodeProofSigner).
+fn proved_by(frame: &SsfEnvelope) -> Option<PublicKey> {
+    let proof = frame.node_proof.as_ref()?;
+    let node: PublicKey = frame.iroh_node_id.as_ref()?.parse().ok()?;
+    let sig = base64::Engine::decode(&base64::prelude::BASE64_STANDARD, &proof.sig).ok()?;
+    let sig = iroh::Signature::from_bytes(&sig.try_into().ok()?);
+    let signed = node_state_sign_bytes(&frame.room, frame.seq, proof.at, &frame.payload);
+    node.verify(&signed, &sig).is_ok().then_some(node)
 }
 
 /// One member's dial hints from the room bootstrap (M4). Field names match the
@@ -660,6 +671,35 @@ pub const D_CIRCLE: usize = 4;
 const SAYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 /// So many links of another computer are kept in mind.
 const LINKS_HEARD: usize = 1_024;
+/// So many computers are dialed at a time because another one named them
+/// ([`meet`]).
+const MEET_MOST: usize = 64;
+/// A new link is asked for what this computer lacks of the room after so long
+/// ([`MemberEntry::due`]): a page that waits for the room asks it right away.
+const ASK_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+/// One that has not said by then that it asks by itself is given the room.
+const GIVE_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
+/// And by then it is given what there is, if the room has not come here. In a
+/// chat or a call it never does, and what is said there is all there is.
+const GIVE_ANYWAY: std::time::Duration = std::time::Duration::from_secs(10);
+/// So many computers of a room are asked at a time for what this one lacks of
+/// it, the next ones when they have answered. Each sends all that is lacking,
+/// and to somebody who comes into the room that is the whole of it.
+const ASKED_AT_ONCE: usize = 2;
+/// One that has not answered by then may never do so, and counts no longer.
+const ANSWERS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+/// For so long after a link came up, a page's question is about that link.
+const NEW_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+/// Once the links of a room have stood for so long, one is asked again.
+const LINKS_STAND: std::time::Duration = std::time::Duration::from_secs(10);
+/// And one more every so often, whatever the links do.
+const ASK_ONE_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
+/// A page that has asked for the room asks again within this time as long as
+/// it waits, but not sooner than every two seconds. A question that comes
+/// after less than the first of the two is of the same asking: a page asks at
+/// every connection that comes up, and two computers that dial each other have
+/// two of them.
+const PAGE_ASKS_AGAIN: std::ops::Range<std::time::Duration> = std::time::Duration::from_secs(1)..std::time::Duration::from_secs(60);
 /// M5.2: initial TTL of a tick and of a call's sound frame (down-counted per
 /// hop). Each node hands a frame on once, by its dedup cache ([`TICKS_SEEN`]),
 /// so the TTL ends no flood as long as that cache does its work: it only has to
@@ -708,14 +748,33 @@ pub struct MemberEntry {
     pub last_seen: std::time::Instant,
     pub tier: u8,
     pub in_mesh: bool,
-    /// 🤝 No page has asked the peer for the room's state since it is linked:
-    /// the next such question goes to it, whether it has a place in the
-    /// neighbor set or not. It may have what the neighbors lack.
+    /// 🤝 No page has asked the peer for the room's state since it is linked,
+    /// or since it was to be asked again ([`ask_one_again`]): one of the next
+    /// such questions goes to it, whether it has a place in the neighbor set
+    /// or not. It may have what the neighbors lack.
     pub to_ask: bool,
-    /// 🤝 Whom the peer is linked with in the room, as it last said
-    /// ([`Links`]), and whom this computer last told it that it is itself.
+    /// 🤝 This computer has asked the peer for what it lacks by itself
+    /// ([`MemberEntry::due`]).
+    settled: bool,
+    /// When a page here or this computer itself last asked the peer, and
+    /// whether it has answered since.
+    asked: Option<std::time::Instant>,
+    answered: bool,
+    /// When a page at the other end, or beyond it, asked for the room's state,
+    /// the first of the questions that are of one asking ([`PAGE_ASKS_AGAIN`]).
+    page_asked: Option<std::time::Instant>,
+    /// The key of a player there whose page waits for an answer of another
+    /// player's page, or of a computer that is on the room's record
+    /// ([`ask_the_pages`]).
+    waits: Option<Vec<u8>>,
+    /// The peer asked for the room when it was here, or was given what there is
+    /// of it. What other computers answer this one is handed on to it from then
+    /// on ([`hand_on_to`]): before, it gets that with the rest.
+    has_ours: bool,
+    /// 🤝 Whom the peer is linked with in the room and what it has of it, as
+    /// it last said ([`Links`]), and what this computer last told it of both.
     says: Option<Links>,
-    told: Option<Vec<u64>>,
+    told: Option<(Vec<u64>, Option<bool>)>,
     since: std::time::Instant,
     pub hints: PeerHints,
     /// #231 P6a: our contact card went out on this connection (once per
@@ -732,6 +791,12 @@ impl MemberEntry {
             tier,
             in_mesh: false,
             to_ask: true,
+            settled: false,
+            asked: None,
+            answered: false,
+            page_asked: None,
+            waits: None,
+            has_ours: false,
             says: None,
             told: None,
             since: std::time::Instant::now(),
@@ -743,12 +808,90 @@ impl MemberEntry {
 }
 
 impl MemberEntry {
-    /// What to tell the peer: this computer is linked `with` these.
-    fn tell(&mut self, with: Vec<u64>) -> Links {
+    /// What to tell the peer: this computer is linked `with` these, and has
+    /// this `copy` of the room.
+    fn tell(&mut self, with: Vec<u64>, copy: Option<bool>) -> Links {
         static TOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        self.told = Some(with.clone());
-        Links { n: TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed), with, heard: self.says.is_some() }
+        self.told = Some((with.clone(), copy));
+        Links { n: TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed), with, heard: self.says.is_some(), copy }
     }
+
+    /// A page at the other end, or beyond it, asks for the room's state. Has it
+    /// asked before, and waits still ([`PAGE_ASKS_AGAIN`])?
+    fn page_asks(&mut self) -> bool {
+        let since = self.page_asked.map(|asked| asked.elapsed());
+        if since.is_none_or(|since| since >= PAGE_ASKS_AGAIN.end) {
+            self.page_asked = Some(std::time::Instant::now());
+        }
+        since.is_some_and(|since| PAGE_ASKS_AGAIN.contains(&since))
+    }
+
+    /// An answer that will do is here, made by `player`'s page (nobody's: by a
+    /// computer that is on the room's record). Does a page at the other end
+    /// wait for it? Then it does so no longer. A page does not go by what its
+    /// own player's page at another computer says.
+    fn waits_for(&mut self, player: &[u8]) -> bool {
+        self.waits.take_if(|waits| waits != player).is_some()
+    }
+
+    /// Does the peer say that it has the room ([`Links::copy`])?
+    fn copy(&self) -> Option<bool> {
+        self.says.as_ref()?.copy
+    }
+
+    /// The peer is asked now.
+    fn ask(&mut self) {
+        (self.asked, self.answered) = (Some(std::time::Instant::now()), false);
+    }
+
+    /// Is an answer of the peer still to come?
+    fn is_to_answer(&self) -> bool {
+        !self.answered && self.asked.is_some_and(|at| at.elapsed() < ANSWERS_WITHIN)
+    }
+
+    /// What this computer, which has the room or not (`we_have`) and `may_ask`
+    /// for what it lacks or not ([`Room::may_ask`]), is to do about the link
+    /// now.
+    ///
+    /// 🤝 Two computers that are linked in a room have the same of it: each
+    /// asks the other for what it lacks, once, and hands on from then on what
+    /// is new ([`hand_on_to`]). So nobody needs to be told what is in the room
+    /// already, whoever comes.
+    fn due(&mut self, we_have: bool, may_ask: bool) -> Option<Due> {
+        let up = self.since.elapsed();
+        let may_ask = may_ask && !self.settled && !self.is_to_answer();
+        let give_after = if we_have { GIVE_AFTER } else { GIVE_ANYWAY };
+        let due = match self.copy() {
+            // As long as the room is not here, one that a page has asked sends
+            // all of it already. One that has not got it either is asked too:
+            // in a chat nobody ever has more than what is said there.
+            Some(has) if may_ask && up >= ASK_AFTER && (has == we_have || has && self.to_ask) => Due::Question,
+            // One that asks nobody by itself does not say what it has: a
+            // version before v0.59.0, or a computer that no page has been to
+            // the room on. It is asked unless a page here has done that, and
+            // given the room unless a page there has asked for it.
+            None if may_ask && up >= GIVE_AFTER && self.to_ask => Due::Question,
+            None if up >= give_after && !self.has_ours => Due::Room,
+            _ => return None,
+        };
+        match due {
+            Due::Question => {
+                self.ask();
+                self.settled = true;
+            }
+            Due::Room => self.has_ours = true,
+        }
+        Some(due)
+    }
+}
+
+/// What a link is owed ([`MemberEntry::due`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Due {
+    /// A question for what this computer lacks of the room.
+    Question,
+    /// All that this computer has of it.
+    Room,
 }
 
 /// A KNOWN peer we are NOT yet connected to (learned from member hints, gossip,
@@ -808,6 +951,53 @@ pub struct Room {
     /// from remote peers — the room stays alive after the browser closes. A room
     /// this node only ever relayed for (visitor pass-through) stays un-served.
     pub served: bool,
+    /// The room itself has come into `doc` ([`the_room_is_in`]).
+    pub is_here: bool,
+    /// When its links last changed, until a neighbor is asked again because of
+    /// that, and when one last was ([`ask_one_again`]).
+    links_changed: Option<std::time::Instant>,
+    asked_one: std::time::Instant,
+}
+
+impl Room {
+    /// A room nobody is in yet, and that has not come to this node.
+    fn new() -> Self {
+        Self {
+            doc: Doc::new(),
+            local_connections: HashMap::new(),
+            remote_peers: HashMap::new(),
+            candidates: HashMap::new(),
+            retained: RetainStore::new(),
+            served: false,
+            is_here: false,
+            links_changed: None,
+            asked_one: std::time::Instant::now(),
+        }
+    }
+
+    /// Has this computer the room, as it says it to others ([`Links::copy`])?
+    fn copy(&self) -> Option<bool> {
+        self.served.then_some(self.is_here)
+    }
+
+    /// The room is in `doc` ([`the_room_is_in`]). What anybody was given of it
+    /// before ([`GIVE_ANYWAY`]) was not the room yet.
+    fn comes_in(&mut self) {
+        if !std::mem::replace(&mut self.is_here, true) {
+            self.remote_peers.values_mut().for_each(|member| member.has_ours = false);
+        }
+    }
+
+    /// Is one of the neighbors to be asked again now ([`ask_one_again`])?
+    fn asks_one_again(&self) -> bool {
+        self.links_changed.is_some_and(|at| at.elapsed() >= LINKS_STAND) || self.asked_one.elapsed() >= ASK_ONE_EVERY
+    }
+
+    /// How many more may be asked now for what this computer lacks
+    /// ([`ASKED_AT_ONCE`]).
+    fn may_ask(&self) -> usize {
+        ASKED_AT_ONCE.saturating_sub(self.remote_peers.values().filter(|member| member.is_to_answer()).count())
+    }
 }
 
 pub struct HubState {
@@ -1409,6 +1599,13 @@ mod node_proof_tests {
         let proved = SsfEnvelope { node_proof: Some(proof), ..env };
         let back: SsfEnvelope = serde_json::from_str(&serde_json::to_string(&proved).unwrap()).unwrap();
         assert!(back.node_proof.is_some());
+
+        // Whom it names is the one that proved it, or nobody has.
+        let names = |by: Option<&PublicKey>, seq| SsfEnvelope { iroh_node_id: by.map(PublicKey::to_string), seq, ..back.clone() };
+        assert_eq!(proved_by(&names(Some(&node), 9)), Some(node));
+        let another = SecretKey::from_bytes(&[4; 32]).public();
+        let unproved = SsfEnvelope { node_proof: None, ..names(Some(&node), 9) };
+        assert_eq!([names(Some(&another), 9), names(Some(&node), 10), names(None, 9), unproved].map(|frame| proved_by(&frame)), [None; 4]);
     }
 }
 
@@ -3001,14 +3198,9 @@ async fn node_main() -> Result<()> {
                     eprintln!("💾 room persist: corrupt snapshot for {room_id} — starting fresh (file kept for inspection)");
                     continue;
                 }
-                rooms.entry(room_id.clone()).or_insert_with(|| Room {
-                    doc,
-                    local_connections: HashMap::new(),
-                    remote_peers: HashMap::new(),
-                    candidates: HashMap::new(),
-                    retained: RetainStore::new(),
-                    served: true, // a persisted room was served when saved — keep serving
-                });
+                // A persisted room was served when saved — keep serving.
+                let is_here = the_room_is_in(&doc.transact());
+                rooms.entry(room_id.clone()).or_insert_with(|| Room { doc, served: true, is_here, ..Room::new() });
                 ok += 1;
             }
             if ok > 0 {
@@ -3351,14 +3543,7 @@ async fn handle_wt_connection_inner(
                             let mut rooms = hub_clone.rooms.lock().unwrap();
                             let room = rooms.entry(envelope.room.clone()).or_insert_with(|| {
                                 println!("🎨 Registering new room document: {}", envelope.room);
-                                Room {
-                                    doc: Doc::new(),
-                                    local_connections: HashMap::new(),
-                                    remote_peers: HashMap::new(),
-                                    candidates: HashMap::new(),
-                                    retained: RetainStore::new(),
-                                    served: false,
-                                }
+                                Room::new()
                             });
                             room.local_connections.insert(remote_addr_inner, connection_clone.clone());
                             // C2 (room durability): a LOCAL browser bound this room, so this
@@ -3366,6 +3551,9 @@ async fn handle_wt_connection_inner(
                             // so after the browser closes (the "owner left the browser but
                             // not the machine" fix). Sticky by design.
                             room.served = true;
+                            // 🤝 Whoever loads the game again may do it because something is
+                            // missing.
+                            ask_one_again(room);
                         }
 
                         // ChiaHub C1 Slice 3: a `cap` envelope from the LOCAL browser
@@ -3639,15 +3827,20 @@ async fn handle_wt_connection_inner(
                             continue;
                         }
 
+                        // What a page says of the room's state is merged into this node's
+                        // copy first: whom it goes to depends on whether it is news.
+                        let room_id = room_id_inner.as_ref().unwrap();
+                        let step = sync_step(&envelope);
+                        let news = merge_state(&hub_clone, room_id, &envelope).await;
+                        // This node answers its page as well (below). Does that do?
+                        let answered = step == Some(Step::Question) && holds_the_room(&hub_clone, room_id, &iroh_clone.id().to_string()).await;
+
                         // Relayer/Bridge Pipeline: Forward stream updates over Iroh P2P to
                         // the bounded NEIGHBOR set (M5.3 in_mesh) — was ALL remote_peers.
-                        // At N ≤ D_HIGH every peer is in_mesh, so small rooms are unchanged.
-                        let room_id = room_id_inner.as_ref().unwrap();
-                        // A question for the room's state also goes to whoever is owed one.
-                        let question = envelope.kind == "ysync" && is_ysync_question(&envelope.payload);
+                        // At N ≤ D_HIGH every peer is in_mesh.
                         let peers: Vec<iroh::endpoint::Connection> = {
                             let mut rooms = hub_clone.rooms.lock().unwrap();
-                            rooms.get_mut(room_id).map(|room| page_frame_targets(room, question)).unwrap_or_default()
+                            rooms.get_mut(room_id).map(|room| page_frame_targets(room, &envelope.author, step, news, answered)).unwrap_or_default()
                         };
                         let local_direct_hints = {
                             let fp = hub_clone.fingerprint.lock().unwrap();
@@ -3710,44 +3903,23 @@ async fn handle_wt_connection_inner(
                         // node doc — never to other tabs on the SAME node. So two
                         // tabs / two players on one machine synced movement (the tick
                         // lane fans out to local_connections) but NOT room state
-                        // (chat, players, games, furniture). Forward the ORIGINAL
-                        // envelope to every local connection except the sender; the
+                        // (chat, players, games, furniture). The ORIGINAL envelope
+                        // goes to every local connection except the sender; the
                         // receiver applies it as a server-origin update and never
                         // re-emits, so there is no echo. Only UPDATE/SyncStep2 frames
                         // are forwarded — a SyncStep1 is a per-tab handshake request
                         // and forwarding it would make siblings answer it spuriously.
-                        if envelope.kind == "ysync" && is_ysync_state_frame(&envelope.payload) {
-                            let siblings: Vec<Connection> = {
-                                let rooms = hub_clone.rooms.lock().unwrap();
-                                rooms
-                                    .get(room_id)
-                                    .map(|r| {
-                                        r.local_connections
-                                            .iter()
-                                            .filter(|(&addr, _)| addr != remote_addr_inner)
-                                            .map(|(_, conn)| conn.clone())
-                                            .collect()
-                                    })
-                                    .unwrap_or_default()
-                            };
-                            for wt_conn in siblings {
-                                let payload_bytes = serde_json::to_vec(&envelope).unwrap();
-                                let l_bytes = (payload_bytes.len() as u32).to_le_bytes();
-                                tokio::spawn(async move {
-                                    if let Ok(opening) = wt_conn.open_bi().await {
-                                        if let Ok((mut send_stream, _recv_stream)) = opening.await {
-                                            let _ = send_stream.write_all(&l_bytes).await;
-                                            let _ = send_stream.write_all(&payload_bytes).await;
-                                        }
-                                    }
-                                });
-                            }
+                        if matches!(step, Some(Step::Answer | Step::Change)) {
+                            send_to_pages(&hub_clone, room_id, &envelope, Some(remote_addr_inner));
                         }
 
-                        // Merge locally
-                        if envelope.kind == "ysync" {
-                            let mut s = send.lock().await;
-                            let _ = handle_ysync_message(&hub_clone, room_id, &envelope, &mut *s).await;
+                        // This node answers its page too, from its own copy.
+                        if step == Some(Step::Question) {
+                            if let Some(answer) = answer(&hub_clone, room_id, &envelope, false).await {
+                                let mut s = send.lock().await;
+                                let _ = s.write_all(&(answer.len() as u32).to_le_bytes()).await;
+                                let _ = s.write_all(&answer).await;
+                            }
                         }
                     }
                 });
@@ -5128,17 +5300,8 @@ fn handle_iroh_connection(
                             room_id_inner = Some(envelope.room.clone());
                             *chosen_room_inner.lock().unwrap() = room_id_inner.clone();
                             let mut rooms = hub_clone.rooms.lock().unwrap();
-                            let room = rooms.entry(envelope.room.clone()).or_insert_with(|| {
-                                Room {
-                                    doc: Doc::new(),
-                                    local_connections: HashMap::new(),
-                                    remote_peers: HashMap::new(),
-                                    candidates: HashMap::new(),
-                                    retained: RetainStore::new(),
-                                    // iroh-created room: relay-only until a local browser binds it.
-                                    served: false,
-                                }
-                            });
+                            // iroh-created room: relay-only until a local browser binds it.
+                            let room = rooms.entry(envelope.room.clone()).or_insert_with(Room::new);
                             link_peer(&self_id_inner, room, remote_id, MemberEntry::new(connection_clone.clone(), TIER_UNVETTED, PeerHints::default()));
                         }
 
@@ -5185,7 +5348,7 @@ fn handle_iroh_connection(
 
                         if is_control_kind(&envelope.kind) {
                             if control_should_admit(&envelope) {
-                                dispatch_control(&hub_clone, room_id, remote_id, &envelope).await;
+                                dispatch_control(&hub_clone, &iroh_clone, room_id, remote_id, &envelope).await;
                             } else {
                                 eprintln!(
                                     "🔒 CTRL-DROP {} (unsigned/invalid sig) from {}",
@@ -5251,203 +5414,51 @@ fn handle_iroh_connection(
                         //   • route through dial_peer_with_retry (bounded backoff, room-bind,
                         //     bridge status via broadcast since there's no single tab stream).
                         // The gossip-learned peer is also recorded as an INTRODUCED-tier graft
-                        // candidate (M5.3) whether or not we dial right now.
+                        // candidate (M5.3) whether or not we dial right now. The signature
+                        // covers the payload + author, NOT the iroh_node_id / direct_addrs: a
+                        // relaying node can swap those, so it is dialed by its id alone (`meet`).
                         if let Ok(origin_key) = origin_id_str.parse::<PublicKey>() {
-                            // IPv6 self-healing mesh: BOTH sides dial (the old
-                            // `self_id < origin_key` smaller-id rule elected only ONE
-                            // dialer to avoid glare). But a stateful IPv6 firewall only
-                            // opens for a flow the device itself started — so a one-
-                            // sided dial is dropped as unsolicited inbound and never
-                            // connects two firewalled spokes. Both peers dialing (each
-                            // sends an outbound probe to the DHT-resolved node route)
-                            // opens BOTH pinholes; iroh dedups the resulting connection
-                            // by node id, and hub.dialing single-flights each side, so
-                            // the double-dial is bounded, not a storm. Still node-id
-                            // ONLY with EMPTY hints (below) — the DHT resolves the
-                            // route, no relay can aim the handshake (reflection stays
-                            // closed).
-                            if origin_key != self_id_inner
-                                && origin_key != remote_id
-                                && verify_envelope_sig(&envelope) == SigVerdict::Valid
-                            {
-                                // SECURITY (review HIGH): the signature covers the payload +
-                                // author, NOT the iroh_node_id / direct_addrs — a relaying node
-                                // can swap those. So a gossip-learned peer is dialed by NODE ID
-                                // ONLY, with EMPTY address hints: iroh resolves the real route
-                                // via the sovereign Mainline DHT + mDNS. This denies a malicious
-                                // relay the ability to aim our QUIC handshake at an arbitrary IP
-                                // (reflection/amplification). The trusted, browser-supplied
-                                // roster (M4 member hints on the WT lane) still carries addrs —
-                                // that path is our own machine, not a relayed third party.
-                                let hints = PeerHints::default();
-                                let needs_dial = {
-                                    let mut rooms = hub_clone.rooms.lock().unwrap();
-                                    match rooms.get_mut(room_id) {
-                                        Some(room) if !room.remote_peers.contains_key(&origin_key) => {
-                                            insert_candidate_bounded(
-                                                room,
-                                                origin_key,
-                                                Candidate { tier: TIER_INTRODUCED, hints: hints.clone(), cooldown_until: None },
-                                            );
-                                            true
-                                        }
-                                        _ => false,
-                                    }
-                                };
-                                let claimed = needs_dial
-                                    && hub_clone.dialing.lock().unwrap().insert(origin_key);
-                                if claimed {
-                                    println!("📇 Gossip-learned peer {} — signed mesh-upgrade dial", origin_id_str);
-                                    let hub_g = hub_clone.clone();
-                                    let iroh_g = iroh_clone.clone();
-                                    let room_g = room_id.clone();
-                                    let target_g = origin_id_str.clone();
-                                    tokio::spawn(async move {
-                                        dial_peer_with_retry(
-                                            hub_g,
-                                            iroh_g,
-                                            room_g,
-                                            origin_key,
-                                            target_g,
-                                            hints.relay_urls,
-                                            hints.direct_addrs,
-                                            TIER_INTRODUCED,
-                                            None,
-                                        )
-                                        .await;
-                                    });
-                                }
+                            if origin_key != remote_id && verify_envelope_sig(&envelope) == SigVerdict::Valid {
+                                meet(&hub_clone, &iroh_clone, room_id, origin_key);
                             }
                         }
 
-                        // Relayer/Bridge Pipeline: Forward stream updates down to local browser tab
-                        let clients: Vec<Connection> = {
-                            let rooms = hub_clone.rooms.lock().unwrap();
-                            rooms.get(room_id).map(|r| r.local_connections.values().cloned().collect()).unwrap_or_default()
-                        };
-
-                        for wt_conn in clients {
-                            let payload_bytes = serde_json::to_vec(&envelope).unwrap();
-                            let l_bytes = (payload_bytes.len() as u32).to_le_bytes();
-
-                            tokio::spawn(async move {
-                                if let Ok(opening) = wt_conn.open_bi().await {
-                                    if let Ok((mut send_stream, _recv_stream)) = opening.await {
-                                        let _ = send_stream.write_all(&l_bytes).await;
-                                        let _ = send_stream.write_all(&payload_bytes).await;
-                                    }
-                                }
-                            });
+                        // 🤝 A question for the room's state ends here as a rule if a page has
+                        // been to the room on this computer: the node answers it from its own
+                        // copy, whether the game is still open here or not (C2, room
+                        // durability). A computer that was only on the way hands it on.
+                        let step = sync_step(&envelope);
+                        if step == Some(Step::Question) && room_doc(&hub_clone.rooms, room_id, true).is_some() {
+                            let goes_on = ask_the_pages(&hub_clone, room_id, &remote_id, &envelope).await;
+                            if let Some(answer) = answer(&hub_clone, room_id, &envelope, true).await {
+                                let conn = connection_clone.clone();
+                                tokio::spawn(async move { send_framed(&conn, &answer).await });
+                            }
+                            if !goes_on {
+                                continue;
+                            }
+                        } else {
+                            // Relayer/Bridge Pipeline: Forward stream updates down to local browser tab
+                            send_to_pages(&hub_clone, room_id, &envelope, None);
                         }
 
                         // 🌐 Hub relay (0.18.0): forward to the room's OTHER remote peers so
                         // spokes see each other through a reachable member. The envelope is
                         // relayed UNCHANGED — the origin's identity and dial hints survive
                         // (that's the membership gossip). Dedup above stops echo loops.
-                        let relay_targets: Vec<(PublicKey, iroh::endpoint::Connection)> = {
-                            let rooms = hub_clone.rooms.lock().unwrap();
-                            rooms
-                                .get(room_id)
-                                .map(|r| {
-                                    r.remote_peers
-                                        .iter()
-                                        // M5.3: eager-forward only to the bounded NEIGHBOR set
-                                        // (in_mesh), never the sender or the origin. At N ≤
-                                        // D_HIGH every peer is in_mesh (unchanged); above it,
-                                        // only those of `choose_neighbors` carry eager copies.
-                                        .filter(|(peer_id, m)| {
-                                            m.in_mesh
-                                                && **peer_id != remote_id
-                                                && peer_id.to_string() != origin_id_str
-                                        })
-                                        .map(|(id, m)| (*id, m.conn.clone()))
-                                        .collect()
-                                })
-                                .unwrap_or_default()
+                        // 🤝 What it says of the room's state is merged into this node's copy
+                        // first, and handed on only if it is news to it (`hand_on_to`).
+                        let news = merge_state(&hub_clone, room_id, &envelope).await;
+                        let does = step == Some(Step::Answer) && does_one_that_waits(&hub_clone, room_id, &envelope).await;
+                        let relay_targets = {
+                            let mut rooms = hub_clone.rooms.lock().unwrap();
+                            rooms.get_mut(room_id).map(|room| hand_on_to(room, &remote_id, &origin_id_str, &envelope.author, step, news, does)).unwrap_or_default()
                         };
-                        for (_, peer_conn) in relay_targets {
-                            let payload_bytes = serde_json::to_vec(&envelope).unwrap();
-                            let l_bytes = (payload_bytes.len() as u32).to_le_bytes();
-                            tokio::spawn(async move {
-                                if let Ok((mut send_stream, _recv_stream)) = peer_conn.open_bi().await {
-                                    let _ = send_stream.write_all(&l_bytes).await;
-                                    let _ = send_stream.write_all(&payload_bytes).await;
-                                    let _ = send_stream.finish();       // graceful FIN, not RESET (host->joiner fix)
-                                }
-                            });
-                        }
-
-                        // Sync natively — C2 (room durability): parse the y-sync SUB-TYPE
-                        // instead of blind-decoding everything as an Update. A relayed
-                        // SyncStep1 (subtype 0) used to fail Update::decode and be SILENTLY
-                        // DROPPED — the single asymmetry that made a room die once its
-                        // browsers closed even though this node still held the doc. A room a
-                        // local browser participated in (`served`) now ANSWERS it with
-                        // SyncStep2 built from the node's own doc (mirror of
-                        // handle_ysync_message), sent point-to-point back down the RECEIVING
-                        // connection — never the relay fan-out (echo risk). Un-served rooms
-                        // and state frames behave exactly as before (also fixes the old
-                        // `.unwrap()` panic on malformed ysync payloads).
-                        if envelope.kind == "ysync" {
-                            let sub = read_var_uint(&envelope.payload, 0).ok().and_then(|(mt, n1)| {
-                                read_var_uint(&envelope.payload, n1)
-                                    .ok()
-                                    .map(|(st, n2)| (mt, st, n1 + n2))
-                            });
-                            match sub {
-                                Some((0, 0, cursor)) => {
-                                    // Relayed SyncStep1: answer from our doc when served
-                                    // (read with the rooms lock let go: room_diff).
-                                    let client_sv = read_length_and_buf(&envelope.payload, cursor)
-                                        .ok()
-                                        .and_then(|(sv_bytes, _)| StateVector::decode_v1(&sv_bytes).ok());
-                                    let diff = match client_sv {
-                                        Some(sv) => room_diff(&hub_clone.rooms, room_id, sv, true).await,
-                                        None => None,
-                                    };
-                                    if let Some(diff) = diff {
-                                        let mut encoder = EncoderV1::new();
-                                        encoder.write_var(0u32); // messageType = Sync
-                                        encoder.write_var(1u32); // syncSubType = SyncStep2
-                                        encoder.write_buf(&diff);
-                                        let payload = encoder.to_vec();
-                                        let seq = envelope.seq.wrapping_add(1);
-                                        // 🤝 C3: signed as built by this node, so a visitor's
-                                        // tab can count it as the room's own state when the
-                                        // room lists this node among its holders.
-                                        let proof = node_proof(&hub_clone.secret_key, room_id, seq, &payload);
-                                        let reply_env = SsfEnvelope {
-                                            v: 1,
-                                            room: room_id.clone(),
-                                            kind: "ysync".to_string(),
-                                            seq,
-                                            author: vec![],
-                                            payload,
-                                            sig: None,
-                                            iroh_node_id: Some(self_id_inner.to_string()),
-                                            iroh_relay_urls: None,
-                                            iroh_direct_addrs: None,
-                                            trust_tier: None,
-                                            iroh_member_hints: None,
-                                            node_proof: Some(proof),
-                                        };
-                                        if let Ok(bytes) = serde_json::to_vec(&reply_env) {
-                                            let reply_conn = connection_clone.clone();
-                                            tokio::spawn(async move {
-                                                send_framed(&reply_conn, &bytes).await;
-                                            });
-                                        }
-                                    }
-                                }
-                                Some((0, 1, cursor)) | Some((0, 2, cursor)) => {
-                                    // SyncStep2 / Update: merge into our replica (as before).
-                                    if let Ok((update_bytes, _)) = read_length_and_buf(&envelope.payload, cursor) {
-                                        if let Ok(update) = Update::decode_v1(&update_bytes) {
-                                            let _ = apply_to_room(&hub_clone.rooms, room_id, update).await;
-                                        }
-                                    }
-                                }
-                                _ => {} // unknown framing — ignore, never panic
+                        if !relay_targets.is_empty() {
+                            let frame = serde_json::to_vec(&envelope).unwrap();
+                            for conn in relay_targets {
+                                let frame = frame.clone();
+                                tokio::spawn(async move { send_framed(&conn, &frame).await });
                             }
                         }
                     }
@@ -5620,10 +5631,235 @@ async fn room_diff(rooms: &Mutex<HashMap<String, Room>>, room_id: &str, sv: Stat
     off_runtime(move || doc.transact().encode_diff_v1(&sv)).await
 }
 
-/// `update` merged into room `room_id`'s doc, the same way (None: no such room).
-async fn apply_to_room(rooms: &Mutex<HashMap<String, Room>>, room_id: &str, update: Update) -> Option<Result<(), yrs::error::UpdateError>> {
+/// `update` merged into room `room_id`'s doc, the same way (None: no such
+/// room), and whether it was news to it ([`merged`]).
+async fn apply_to_room(rooms: &Mutex<HashMap<String, Room>>, room_id: &str, update: Update) -> Option<Result<bool, yrs::error::UpdateError>> {
     let doc = room_doc(rooms, room_id, false)?;
-    off_runtime(move || doc.transact_mut().apply_update(update)).await
+    let (merged, is_here) = off_runtime(move || (merged(&doc, update), the_room_is_in(&doc.transact()))).await?;
+    if let Some(room) = rooms.lock().unwrap().get_mut(room_id).filter(|_| is_here) {
+        room.comes_in();
+    }
+    Some(merged)
+}
+
+/// Is the room itself in the doc that `txn` reads? Then whose it is and what
+/// it is called is on record, which a page goes by too (src/roomHolders.ts
+/// `roomStateIn`). Something is there before that: a page that comes in writes
+/// down its player and the rooms it knows. And a chat or a call, which goes
+/// through the nodes as a room does, never has such a record.
+fn the_room_is_in(txn: &impl yrs::ReadTxn) -> bool {
+    use yrs::{Any, Map, Out};
+    txn.get_map("roomInfo").is_some_and(|info| {
+        matches!(info.get(txn, "owner"), Some(Out::Any(Any::String(owner))) if !owner.is_empty()) && info.get(txn, "name").is_some()
+    })
+}
+
+/// `update` merged into `doc`. True if it brought anything that was not there:
+/// something written, something deleted, or a part that waits for another one
+/// that has not come yet. The state vector does not tell: it stops at a gap,
+/// and what comes from behind one is taken in all the same.
+fn merged(doc: &Doc, update: Update) -> Result<bool, yrs::error::UpdateError> {
+    fn waiting(txn: &yrs::TransactionMut) -> (Option<(yrs::IdSet, yrs::IdSet)>, Option<yrs::IdSet>) {
+        let store = txn.store();
+        let parts = store.pending_update().map(|waits| (waits.update.insertions(true), waits.update.delete_set().clone()));
+        (parts, store.pending_ds().cloned())
+    }
+    let mut txn = doc.transact_mut();
+    let before = waiting(&txn);
+    txn.apply_update(update)?;
+    Ok(!txn.insert_set().is_empty() || !txn.delete_set().is_empty() || waiting(&txn) != before)
+}
+
+/// Merge what a sync frame says of the room's state into this node's copy.
+/// True if it was news to it, and for any other frame.
+async fn merge_state(hub: &SharedHub, room_id: &str, envelope: &SsfEnvelope) -> bool {
+    if !matches!(sync_step(envelope), Some(Step::Answer | Step::Change)) {
+        return true;
+    }
+    let Some(bytes) = sync_bytes(&envelope.payload) else { return true };
+    // 🛑 Belt: never decode an update a page would refuse (the ingress
+    // lanes drop it first, but this is the one shared merge path).
+    if let Some(reason) = ingest_parity::pages_refuse(bytes) {
+        REFUSED_INGEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        eprintln!("🛑 INGEST-DROP merge: {reason:?} for room {room_id} (a v1 update every page refuses)");
+        return false;
+    }
+    let Ok(update) = Update::decode_v1(bytes) else { return true };
+    match apply_to_room(&hub.rooms, room_id, update).await {
+        Some(Ok(news)) => news,
+        // What cannot be merged here may be merged elsewhere.
+        _ => true,
+    }
+}
+
+/// The y-sync steps: ask for the room's state, answer that, and tell of a
+/// change to it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    /// SyncStep1: a state vector.
+    Question = 0,
+    /// SyncStep2: what the one that asked lacks.
+    Answer = 1,
+    /// Update.
+    Change = 2,
+}
+
+/// The step of a sync frame (None: another kind of frame, or none known).
+fn sync_step(envelope: &SsfEnvelope) -> Option<Step> {
+    if envelope.kind != "ysync" {
+        return None;
+    }
+    let (0, at) = read_var_uint(&envelope.payload, 0).ok()? else { return None };
+    match read_var_uint(&envelope.payload, at).ok()?.0 {
+        0 => Some(Step::Question),
+        1 => Some(Step::Answer),
+        2 => Some(Step::Change),
+        _ => None,
+    }
+}
+
+/// The state vector or the update in a sync frame.
+fn sync_bytes(payload: &[u8]) -> Option<&[u8]> {
+    let (_, kind) = read_var_uint(payload, 0).ok()?;
+    let (_, step) = read_var_uint(payload, kind).ok()?;
+    Some(read_length_and_slice(payload, kind + step).ok()?.0)
+}
+
+/// A sync frame that this node makes itself, ready to send. It has no player's
+/// key, so the frame names no author. An answer it signs as built by this node
+/// (🤝 C3, [`NodeProof`]): a visitor's page counts it as the room's own state
+/// when the room lists this node among its holders, and so does a page here
+/// with nobody else online. A node that only registered the room proves an
+/// empty copy, which no page counts.
+fn sync_frame(hub: &SharedHub, room_id: &str, seq: u32, step: Step, bytes: &[u8]) -> serde_json::Result<Vec<u8>> {
+    let mut encoder = EncoderV1::new();
+    encoder.write_var(0u32); // messageType = Sync
+    encoder.write_var(step as u32);
+    encoder.write_buf(bytes);
+    let payload = encoder.to_vec();
+    serde_json::to_vec(&SsfEnvelope {
+        v: 1,
+        room: room_id.to_string(),
+        kind: "ysync".to_string(),
+        seq,
+        author: vec![],
+        node_proof: (step == Step::Answer).then(|| node_proof(&hub.secret_key, room_id, seq, &payload)),
+        payload,
+        sig: None,
+        iroh_node_id: Some(hub.secret_key.public().to_string()),
+        iroh_relay_urls: None,
+        iroh_direct_addrs: None,
+        trust_tier: None,
+        iroh_member_hints: None,
+    })
+}
+
+/// A `question` came `from` another computer. This node answers it from its own
+/// copy ([`answer`]), and gives it to the pages here where that may not do.
+/// True if it is to be handed on to the neighbors too.
+///
+/// A node asks for what its copy lacks, and that is in the answer. A page asks
+/// besides because it waits for the room, and takes it for the room's own only
+/// from a computer that is on the room's record of its holders, or from another
+/// page (src/network/YjsSync.ts `whenLinkedSynced`). So the pages here are
+/// given its question where this computer is not on that record. And where it
+/// asks again: then the answer was not enough, whatever the record says, as for
+/// a page that does not go by it yet. And where the question was handed on: the
+/// one that asks gets to know this computer by a page's answer, and dials it
+/// ([`meet`]).
+///
+/// One that asks again may be linked with no computer that will do. So where no
+/// page is here that could answer, or none did that will do since it last
+/// asked, its question goes on until it gets to one: past the next computer as
+/// well, if that will not do either.
+async fn ask_the_pages(hub: &SharedHub, room_id: &str, from: &PublicKey, question: &SsfEnvelope) -> bool {
+    let by_page = !question.author.is_empty();
+    let handed_on = question.iroh_node_id.as_ref().is_some_and(|origin| *origin != from.to_string());
+    let again = {
+        let mut rooms = hub.rooms.lock().unwrap();
+        let Some(room) = rooms.get_mut(room_id) else { return false };
+        let is_here = room.is_here;
+        let Some(member) = room.remote_peers.get_mut(from) else { return false };
+        // From here on it is handed what does not come with the answer.
+        member.has_ours |= is_here && !handed_on;
+        by_page && member.page_asks()
+    };
+    if !by_page {
+        return false;
+    }
+    let holds = holds_the_room(hub, room_id, &hub.secret_key.public().to_string()).await;
+    if holds && !again && !handed_on {
+        return false;
+    }
+    let (a_page_is_here, waited) = {
+        let mut rooms = hub.rooms.lock().unwrap();
+        let Some(room) = rooms.get_mut(room_id) else { return false };
+        let waited = room.remote_peers.get_mut(from).and_then(|member| member.waits.replace(question.author.clone()));
+        (!room.local_connections.is_empty(), waited.is_some())
+    };
+    send_to_pages(hub, room_id, question, None);
+    if a_page_is_here { again && waited } else { again || !holds && handed_on }
+}
+
+/// Does a page elsewhere wait for an answer that came here by way of another
+/// computer, and will this one do? It does if a page made it, or a computer
+/// that is on the room's record ([`ask_the_pages`]).
+async fn does_one_that_waits(hub: &SharedHub, room_id: &str, answer: &SsfEnvelope) -> bool {
+    if !hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| room.remote_peers.values().any(|member| member.waits.is_some())) {
+        return false;
+    }
+    match proved_by(answer) {
+        Some(node) => holds_the_room(hub, room_id, &node.to_string()).await,
+        None => verify_envelope_sig(answer) == SigVerdict::Valid,
+    }
+}
+
+/// Is the computer whose node id is `node` on the record of the room, as this
+/// computer has it, as one that holds it?
+#[cfg(feature = "chia-read")]
+async fn holds_the_room(hub: &SharedHub, room_id: &str, node: &str) -> bool {
+    let Some(doc) = room_doc(&hub.rooms, room_id, false) else { return false };
+    let node = node.to_string();
+    off_runtime(move || room_list::holds(&doc, &node)).await.unwrap_or(false)
+}
+
+/// A build without the rooms' lists does not read that record.
+#[cfg(not(feature = "chia-read"))]
+async fn holds_the_room(_hub: &SharedHub, _room_id: &str, _node: &str) -> bool {
+    false
+}
+
+/// Give a frame to the pages that have the room open here, but not to the one
+/// at the address `except`.
+fn send_to_pages(hub: &SharedHub, room_id: &str, envelope: &SsfEnvelope, except: Option<SocketAddr>) {
+    let pages: Vec<Connection> = {
+        let rooms = hub.rooms.lock().unwrap();
+        let Some(room) = rooms.get(room_id) else { return };
+        room.local_connections.iter().filter(|(at, _)| Some(**at) != except).map(|(_, page)| page.clone()).collect()
+    };
+    if pages.is_empty() {
+        return;
+    }
+    let frame = serde_json::to_vec(envelope).unwrap();
+    for page in pages {
+        let frame = frame.clone();
+        tokio::spawn(async move {
+            if let Ok(opening) = page.open_bi().await {
+                if let Ok((mut send_stream, _recv_stream)) = opening.await {
+                    let _ = send_stream.write_all(&(frame.len() as u32).to_le_bytes()).await;
+                    let _ = send_stream.write_all(&frame).await;
+                }
+            }
+        });
+    }
+}
+
+/// This node's answer to a `question` for the room's state, from its own copy
+/// (`served_only`: if a page has been to the room here).
+async fn answer(hub: &SharedHub, room_id: &str, question: &SsfEnvelope, served_only: bool) -> Option<Vec<u8>> {
+    let has = StateVector::decode_v1(sync_bytes(&question.payload)?).ok()?;
+    let lacks = room_diff(&hub.rooms, room_id, has, served_only).await?;
+    sync_frame(hub, room_id, question.seq.wrapping_add(1), Step::Answer, &lacks).ok()
 }
 
 /// Every served room's whole doc, for the disk, the same way.
@@ -5730,14 +5966,7 @@ mod page_frame_tests {
     }
 
     fn an_empty_room() -> Room {
-        Room {
-            doc: Doc::new(),
-            local_connections: HashMap::new(),
-            remote_peers: HashMap::new(),
-            candidates: HashMap::new(),
-            retained: RetainStore::new(),
-            served: true,
-        }
+        Room { served: true, ..Room::new() }
     }
 
     /// The node ids of `count` computers, in no order.
@@ -5760,7 +5989,7 @@ mod page_frame_tests {
     async fn a_new_link_is_asked_once_where_the_neighbor_set_is_full() {
         let dialer = loopback().await;
         let ((_named, named), (_late, late)) = tokio::join!(linked(&dialer), linked(&dialer));
-        let mut room = an_empty_room();
+        let mut room = Room { is_here: true, ..an_empty_room() };
         // The late one stands across the circle from this computer, where no
         // neighbor is chosen for its place there.
         let mut peers = computers(D_HIGH + 2);
@@ -5768,10 +5997,11 @@ mod page_frame_tests {
         let me = peers.remove(0);
         let late_one = peers.remove(D_HIGH / 2);
         let link = |room: &mut Room, peer, conn, tier| link_peer(&me, room, peer, silent(conn, tier));
-        // To how many of the named ones a page's frame goes, and to how many
-        // times the late one.
+        // To how many of the named ones a page's question or a change goes,
+        // and to how many times the late one. Who is asked answers.
         let goes_to = |room: &mut Room, question: bool| {
-            let targets = page_frame_targets(room, question);
+            let targets = page_frame_targets(room, &[], Some(if question { Step::Question } else { Step::Change }), true, false);
+            room.remote_peers.values_mut().for_each(|member| member.asked = None);
             [&named, &late].map(|link| targets.iter().filter(|to| to.remote_id() == link.remote_id()).count())
         };
         link(&mut room, late_one, &late, TIER_INTRODUCED);
@@ -5794,6 +6024,404 @@ mod page_frame_tests {
             assert_eq!(goes_to(&mut room, true), [D_HIGH, 1], "the question to the late one too");
             assert_eq!(goes_to(&mut room, true), [D_HIGH, 0], "and once");
         }
+        // A page asks as soon as it hears of a link: that link is meant.
+        room.remote_peers.get_mut(&late_one).expect("linked").since = std::time::Instant::now();
+        room.remote_peers.get_mut(&late_one).expect("linked").to_ask = true;
+        assert_eq!(goes_to(&mut room, true), [0, 1], "the others were asked before");
+        assert_eq!(goes_to(&mut room, true), [D_HIGH, 0], "a page that still waits asks them all");
+    }
+
+    /// 🤝 All who are asked for a room send the whole of it to somebody who
+    /// comes in. So two are asked, and others when these have answered or do
+    /// not, whether a page here asks or the node.
+    #[tokio::test]
+    async fn a_room_is_asked_of_two_at_a_time() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let link_with = |room: &mut Room, count: usize| {
+            for peer in computers(count) {
+                link_peer(&dialer.id(), room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
+            }
+        };
+        let page_asks = |room: &mut Room| page_frame_targets(room, &[], Some(Step::Question), true, false).len();
+        // So many of those that were asked answer, without having the room: the
+        // last of them, for the first would be asked twice if one was.
+        let answer = |room: &mut Room, many: usize| {
+            let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
+            for one in &asked[asked.len() - many..] {
+                hand_on_to(room, one, &one.to_string(), &[], Some(Step::Answer), false, false);
+            }
+        };
+        let later = |room: &mut Room, by: std::time::Duration| {
+            for member in room.remote_peers.values_mut() {
+                let back = |at: std::time::Instant| at.checked_sub(by).expect("this machine is up for longer");
+                (member.since, member.asked) = (back(member.since), member.asked.map(back));
+            }
+        };
+
+        // A page asks at each link that comes up, and while it waits. The only
+        // one there is to ask is not asked twice either.
+        let mut room = an_empty_room();
+        link_with(&mut room, 1);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [1, 0]);
+        let mut room = an_empty_room();
+        link_with(&mut room, 6);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [2, 0]);
+        answer(&mut room, 1);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [1, 0]);
+        later(&mut room, ANSWERS_WITHIN);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [2, 0]);
+        // Once the room is here and all have answered, it asks everybody.
+        room.is_here = true;
+        answer(&mut room, 1);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [1, 0]);
+        answer(&mut room, 2);
+        assert_eq!([(); 2].map(|()| page_asks(&mut room)), [6, 0]);
+
+        // The node asks each of them, once.
+        for member in room.remote_peers.values_mut() {
+            member.says = Some(Links { copy: Some(true), ..Links::default() });
+        }
+        assert_eq!(due_now(&mut room).len(), 0);
+        answer(&mut room, 6);
+        for asks in [2, 2, 2, 0] {
+            assert_eq!([(); 2].map(|()| due_now(&mut room).len()), [asks, 0]);
+            answer(&mut room, asks);
+        }
+        // One that is asked and is linked once more is still to answer.
+        assert_eq!(page_asks(&mut room), 6);
+        link_with(&mut room, 6);
+        assert_eq!(page_asks(&mut room), 0);
+    }
+
+    /// 🤝 A page that waits for the room asks them all in turn, whether those
+    /// it has asked do not answer or have nothing of it, and whether the links
+    /// are new or not: it may be the last one that has the room.
+    #[tokio::test]
+    async fn a_page_that_waits_asks_everybody_in_turn() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        for (they_answer, are_new) in [(false, false), (true, false), (true, true)] {
+            let mut room = an_empty_room();
+            for peer in computers(6) {
+                let new = MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default());
+                link_peer(&dialer.id(), &mut room, peer, if are_new { new } else { silent(&conn, TIER_ROOM) });
+            }
+            let mut asks = || {
+                page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
+                let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
+                for one in asked.iter().filter(|_| they_answer) {
+                    hand_on_to(&mut room, one, &one.to_string(), &[], Some(Step::Answer), false, false);
+                }
+                for member in room.remote_peers.values_mut().filter(|_| !they_answer) {
+                    member.asked = member.asked.and_then(|at| at.checked_sub(ANSWERS_WITHIN));
+                }
+                asked
+            };
+            for round in 0..2 {
+                let asked: std::collections::HashSet<PublicKey> = (0..3).flat_map(|_| asks()).collect();
+                assert_eq!(asked.len(), 6, "round {round}, they answer: {they_answer}, the links are new: {are_new}");
+            }
+        }
+    }
+
+    /// 🤝 A page whose own computer has the room asks nobody else who says what
+    /// they have, however often it asks. The node does that by itself.
+    #[tokio::test]
+    async fn a_page_that_is_answered_here_asks_few_besides() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let mut room = Room { is_here: true, ..an_empty_room() };
+        for (at, peer) in computers(6).into_iter().enumerate() {
+            let mut member = MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default());
+            member.says = (at < 3).then(|| Links { copy: Some(true), ..Links::default() });
+            link_peer(&dialer.id(), &mut room, peer, member);
+        }
+        let mut asks = |answered| {
+            let asked = page_frame_targets(&mut room, &[], Some(Step::Question), true, answered).len();
+            let silent = room.remote_peers.values().filter(|member| member.is_to_answer() && member.says.is_none()).count();
+            room.remote_peers.values_mut().for_each(|member| member.asked = None);
+            (asked, silent)
+        };
+        // Three that say nothing are asked, two at a time and once.
+        assert_eq!([(); 3].map(|()| asks(true)), [(2, 2), (1, 1), (0, 0)]);
+        // Where this node's answer does not do, the others are asked too.
+        assert_eq!([(); 3].map(|()| asks(false)), [(2, 0), (1, 0), (6, 3)]);
+    }
+
+    /// 🤝 What is news to this computer goes to its neighbors, whether a page
+    /// here says it or another computer. What is not they have already. An
+    /// answer besides goes to whoever waits for one.
+    #[tokio::test]
+    async fn a_frame_goes_to_those_it_has_something_for() {
+        let dialer = loopback().await;
+        let ((_a, a), (_b, b), (_c, c), (_d, d)) = tokio::join!(linked(&dialer), linked(&dialer), linked(&dialer), linked(&dialer));
+        let links = [a, b, c, d];
+        let ids = links.each_ref().map(|link| link.remote_id());
+        let mut room = an_empty_room();
+        for link in &links {
+            link_peer(&dialer.id(), &mut room, link.remote_id(), silent(link, TIER_ROOM));
+        }
+        // `b` has asked this computer for the room, or was given it. `d` is no
+        // neighbor.
+        room.remote_peers.get_mut(&ids[1]).expect("linked").has_ours = true;
+        room.remote_peers.get_mut(&ids[3]).expect("linked").in_mesh = false;
+        let named = |targets: Vec<iroh::endpoint::Connection>| {
+            let at = |to: &iroh::endpoint::Connection| ids.iter().position(|id| *id == to.remote_id()).expect("one of the four");
+            let mut at: Vec<char> = targets.iter().map(|to| ['a', 'b', 'c', 'd'][at(to)]).collect();
+            at.sort();
+            at.into_iter().collect::<String>()
+        };
+
+        use Step::{Answer, Change};
+        // The players of the pages at `c` and `d` that wait for an answer.
+        let players = [b"c", b"d"];
+        let mut from_a_page = |step, news| {
+            for (id, player) in ids[2..].iter().zip(players) {
+                room.remote_peers.get_mut(id).expect("linked").waits = Some(player.to_vec());
+            }
+            [(); 2].map(|()| named(page_frame_targets(&mut room, b"a page here", step, news, false)))
+        };
+        assert_eq!(from_a_page(Some(Change), true), ["abc", "abc"]);
+        assert_eq!(from_a_page(Some(Change), false), ["", ""]);
+        // They get one, and wait no longer.
+        assert_eq!(from_a_page(Some(Answer), true), ["abcd", "abc"]);
+        assert_eq!(from_a_page(Some(Answer), false), ["cd", ""]);
+        assert_eq!(from_a_page(None, true), ["abc", "abc"]);
+
+        // From `a`, which made it itself or has it from `c`.
+        let from_a = |room: &mut Room, origin: usize, step, news, does| named(hand_on_to(room, &ids[0], &ids[origin].to_string(), &[], step, news, does));
+        for (step, news, origin, to) in [
+            (Some(Change), true, 0, "bc"),
+            (Some(Change), true, 2, "b"),
+            (Some(Change), false, 0, ""),
+            (Some(Answer), true, 0, "b"),
+            (Some(Answer), false, 0, ""),
+            (None, true, 0, "bc"),
+        ] {
+            assert_eq!(from_a(&mut room, origin, step, news, false), to, "{step:?}, news: {news}, made by {origin}");
+        }
+        // The pages at `c` and `d` wait still, for an answer that does. One of
+        // their own player's page does not, whether it is here or elsewhere.
+        assert_eq!(named(page_frame_targets(&mut room, players[0], Some(Answer), false, false)), "d");
+        assert_eq!(named(hand_on_to(&mut room, &ids[0], &ids[0].to_string(), players[0], Some(Answer), false, true)), "");
+        assert_eq!([(); 2].map(|()| from_a(&mut room, 0, Some(Answer), false, true)), ["c", ""]);
+        // And when `c` has nothing of the room, it is handed what others answer.
+        room.remote_peers.get_mut(&ids[2]).expect("linked").says = Some(Links { copy: Some(false), ..Links::default() });
+        assert_eq!([true, false].map(|news| from_a(&mut room, 0, Some(Answer), news, false)), ["bc", ""]);
+        // A computer that no page has been to the room on tells nobody what it
+        // has, so it cannot say what the others lack.
+        room.served = false;
+        for step in [Some(Step::Question), Some(Answer), Some(Change), None] {
+            assert_eq!([from_a(&mut room, 0, step, false, false), from_a(&mut room, 2, step, true, false)], ["bc", "b"], "{step:?}");
+        }
+    }
+
+    /// 🤝 A page that asks again waits still. It asks at each connection that
+    /// comes up besides, and those questions are one.
+    #[tokio::test]
+    async fn a_page_that_waits_asks_again() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let mut member = silent(&conn, TIER_ROOM);
+        let asks_after = |secs| {
+            member.page_asked = member.page_asked.and_then(|at| at.checked_sub(std::time::Duration::from_secs(secs)));
+            member.page_asks()
+        };
+        assert_eq!([0, 0, 2, 2, 57, 0, 2].map(asks_after), [false, false, true, true, false, false, true]);
+    }
+
+    /// 🤝 Each new link is asked for the room once, or given it, and again when
+    /// the computer at its other end starts anew.
+    #[tokio::test]
+    async fn two_linked_computers_have_the_same_of_the_room() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let peer = conn.remote_id();
+        let mut room = an_empty_room();
+        let up_for = |room: &mut Room, up: std::time::Duration| {
+            let mut entry = MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default());
+            entry.since = entry.since.checked_sub(up).expect("this machine is up for longer");
+            room.remote_peers.insert(peer, entry);
+        };
+        let mut n = 0;
+        let mut says = |room: &mut Room, copy: Option<bool>, heard: bool| {
+            n += 1;
+            hear_links(&dialer.id(), room, peer, Links { n, with: vec![], heard, copy });
+        };
+        let due = |room: &mut Room, we_have: bool| {
+            let member = room.remote_peers.get_mut(&peer).expect("linked");
+            (member.due(we_have, true), member.has_ours)
+        };
+        let answers = |room: &mut Room| room.remote_peers.get_mut(&peer).expect("linked").answered = true;
+
+        // One that has the room is asked, after a second.
+        up_for(&mut room, std::time::Duration::ZERO);
+        says(&mut room, Some(true), false);
+        assert_eq!(due(&mut room, true), (None, false));
+        up_for(&mut room, ASK_AFTER);
+        assert_eq!(due(&mut room, true), (None, false), "it has not said that it has it");
+        says(&mut room, Some(false), false);
+        assert_eq!(due(&mut room, true), (None, false), "nor now");
+        says(&mut room, Some(true), true);
+        assert_eq!(due(&mut room, true), (Some(Due::Question), false));
+        says(&mut room, Some(true), true);
+        assert_eq!(due(&mut room, true), (None, false), "and once");
+        // It has dropped this computer as silent and hears it again. It is asked
+        // then, but not as long as an answer may still come.
+        says(&mut room, Some(true), false);
+        assert_eq!(due(&mut room, true), (None, false));
+        answers(&mut room);
+        assert_eq!(due(&mut room, true), (Some(Due::Question), false));
+
+        // As long as the room is not here, what a page asked for is enough.
+        up_for(&mut room, ASK_AFTER);
+        says(&mut room, Some(true), false);
+        assert_eq!(page_frame_targets(&mut room, &[], Some(Step::Question), true, false).len(), 1);
+        answers(&mut room);
+        assert_eq!((due(&mut room, false), due(&mut room, true)), ((None, false), (Some(Due::Question), false)));
+        // Not where that one has answered without having it.
+        up_for(&mut room, ASK_AFTER);
+        says(&mut room, Some(true), false);
+        page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
+        hand_on_to(&mut room, &peer, &peer.to_string(), &[], Some(Step::Answer), false, false);
+        assert_eq!(due(&mut room, false), (Some(Due::Question), false));
+        up_for(&mut room, ASK_AFTER);
+        says(&mut room, Some(true), false);
+        assert_eq!(due(&mut room, false), (Some(Due::Question), false));
+
+        // In a chat none of the two ever has more than what is said there.
+        up_for(&mut room, ASK_AFTER);
+        says(&mut room, Some(false), false);
+        page_frame_targets(&mut room, &[], Some(Step::Question), true, false);
+        answers(&mut room);
+        assert_eq!((due(&mut room, false), due(&mut room, false)), ((Some(Due::Question), false), (None, false)));
+        // And if it is a room after all, it is asked again when it has it.
+        answers(&mut room);
+        says(&mut room, Some(true), true);
+        assert_eq!((due(&mut room, false), due(&mut room, true)), ((None, false), (Some(Due::Question), false)));
+
+        // An older version is asked, and is given the room once it is here.
+        up_for(&mut room, ASK_AFTER);
+        assert_eq!(due(&mut room, true), (None, false));
+        up_for(&mut room, GIVE_AFTER);
+        says(&mut room, None, true);
+        let dues = [false, false, true, true].map(|we_have| due(&mut room, we_have));
+        assert_eq!(dues, [(Some(Due::Question), false), (None, false), (Some(Due::Room), true), (None, true)]);
+        // Not where a page has asked, here or there: by that they have it.
+        up_for(&mut room, GIVE_AFTER);
+        room.remote_peers.get_mut(&peer).expect("linked").to_ask = false;
+        assert_eq!([true, true].map(|we_have| due(&mut room, we_have)), [(Some(Due::Room), true), (None, true)]);
+        up_for(&mut room, GIVE_AFTER);
+        room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
+        assert_eq!([true, true].map(|we_have| due(&mut room, we_have)), [(Some(Due::Question), true), (None, true)]);
+        // In a chat, where the room never is here, it is given what there is,
+        // whether a page there has asked or not: what others answer later is
+        // handed on to it from then on.
+        up_for(&mut room, GIVE_ANYWAY);
+        let member = room.remote_peers.get_mut(&peer).expect("linked");
+        member.to_ask = false;
+        member.page_asks();
+        assert_eq!([(); 2].map(|()| due(&mut room, false)), [(Some(Due::Room), true), (None, true)]);
+        // And if it is a room after all, it is given that when it is here.
+        let dues = [(); 2].map(|()| {
+            room.comes_in();
+            due(&mut room, true)
+        });
+        assert_eq!(dues, [(Some(Due::Room), true), (None, true)]);
+        up_for(&mut room, GIVE_AFTER);
+        room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
+        // One that a page has now opened the room on asks by itself from then on.
+        says(&mut room, Some(false), true);
+        assert_eq!(due(&mut room, true), (None, true));
+        says(&mut room, Some(true), true);
+        assert_eq!((due(&mut room, true), due(&mut room, true)), ((Some(Due::Question), true), (None, true)));
+
+        // What it was given counts for a second connection to it as well, but
+        // not for one that comes a while later: it may be there anew.
+        for (up, has_ours) in [(std::time::Duration::ZERO, true), (NEW_FOR, false)] {
+            up_for(&mut room, up);
+            room.remote_peers.get_mut(&peer).expect("linked").has_ours = true;
+            link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
+            assert_eq!(due(&mut room, true), (None, has_ours));
+        }
+    }
+
+    /// 🤝 A computer may miss something while the links change, and so may
+    /// others. So it asks one of its neighbors again once they have stood for a
+    /// while, and from then on one after the other every few minutes: sooner or
+    /// later it asks one that has it.
+    #[tokio::test]
+    async fn the_neighbors_are_asked_again_in_turn() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let ids = computers(6);
+        // Three that have the room, one that is only on the way between others,
+        // one that has not got it, and an older version, which says nothing.
+        let a_room = |is_here: bool| {
+            let mut room = Room { is_here, ..an_empty_room() };
+            for (n, peer) in ids.iter().enumerate() {
+                link_peer(&dialer.id(), &mut room, *peer, silent(&conn, TIER_ROOM));
+                let copy = [Some(true), Some(true), Some(true), None, Some(false), None][n];
+                if n != 5 {
+                    hear_links(&dialer.id(), &mut room, *peer, Links { n: 1, heard: true, copy, ..Links::default() });
+                }
+            }
+            room
+        };
+        // Who is asked in one turn and the next, and answers.
+        let asks = |room: &mut Room| {
+            [(); 2].map(|()| {
+                if room.asks_one_again() {
+                    ask_one_again(room);
+                }
+                due_now(room);
+                let asked: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.is_to_answer()).map(|(id, _)| *id).collect();
+                for one in &asked {
+                    hand_on_to(room, one, &one.to_string(), &[], Some(Step::Answer), false, false);
+                }
+                asked
+            })
+        };
+        let ago = |time: std::time::Duration| std::time::Instant::now().checked_sub(time).expect("this machine is up for longer");
+        let many = |asked: [Vec<PublicKey>; 2]| asked.map(|asked| asked.len());
+        let mut room = a_room(true);
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[2, 2], [1, 0]], "all but the one that has not got it");
+        room.links_changed = Some(ago(LINKS_STAND));
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[1, 0], [0, 0]]);
+
+        // Who is asked in the next `turns`, one in each, by their number. A
+        // page here has asked them all before, and the links have just changed:
+        // that does not hold it up, nor is it forgotten.
+        let in_turn = |room: &mut Room, turns: usize| {
+            let mut asked = Vec::new();
+            for _ in 0..turns {
+                room.remote_peers.values_mut().for_each(|member| member.to_ask = false);
+                room.links_changed = Some(std::time::Instant::now());
+                room.asked_one = ago(ASK_ONE_EVERY);
+                let now = asks(room);
+                assert_eq!((now.each_ref().map(Vec::len), room.links_changed.is_some()), ([1, 0], true));
+                asked.extend(now.iter().flatten().filter_map(|id| ids.iter().position(|one| one == id)));
+            }
+            asked.sort_unstable();
+            asked
+        };
+        assert_eq!(in_turn(&mut room, 8), [0, 0, 1, 1, 2, 2, 3, 3]);
+        // An older version is asked where there is nobody else. One whose
+        // answer is still to come is asked after that.
+        ids[..4].iter().for_each(|one| drop(room.remote_peers.remove(one)));
+        assert_eq!(in_turn(&mut room, 2), [5, 5]);
+        room.remote_peers.get_mut(&ids[5]).expect("linked").ask();
+        ask_one_again(&mut room);
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[1, 1], [0, 0]], "the one it was asked before, and then this one");
+
+        // As long as the room is not here, those that have it are asked, and
+        // where there are none, everybody.
+        let mut room = a_room(false);
+        assert_eq!([(); 2].map(|()| many(asks(&mut room))), [[2, 2], [2, 0]]);
+        assert_eq!(in_turn(&mut room, 6), [0, 0, 1, 1, 2, 2]);
+        ids[..3].iter().for_each(|one| drop(room.remote_peers.remove(one)));
+        assert_eq!(in_turn(&mut room, 6), [3, 3, 4, 4, 5, 5]);
     }
 
     /// A room of `count` computers where each has linked with those that were
@@ -5817,14 +6445,16 @@ mod page_frame_tests {
         rooms
     }
 
-    /// Everybody in `rooms` tells those it is linked with whom it is linked
-    /// with.
-    fn all_say_so(rooms: &mut [(PublicKey, Room)]) {
+    /// Everybody in `rooms` but the `older` ones tells those it is linked with
+    /// whom it is linked with.
+    fn all_say_so(rooms: &mut [(PublicKey, Room)], older: impl Fn(usize) -> bool) {
         let said: Vec<(PublicKey, PublicKey, Links)> = rooms
             .iter_mut()
-            .flat_map(|(id, room)| {
+            .enumerate()
+            .filter(|(n, _)| !older(*n))
+            .flat_map(|(_, (id, room))| {
                 let (id, with) = (*id, links_of(room));
-                room.remote_peers.iter_mut().map(move |(to, member)| (id, *to, member.tell(with.clone()))).collect::<Vec<_>>()
+                room.remote_peers.iter_mut().map(move |(to, member)| (id, *to, member.tell(with.clone(), None))).collect::<Vec<_>>()
             })
             .collect();
         for (from, to, links) in said {
@@ -5877,7 +6507,7 @@ mod page_frame_tests {
                 let mut rooms = a_room_of(count, &conn, |_, _| true, trust);
                 for they_say_so in [false, true] {
                     if they_say_so {
-                        all_say_so(&mut rooms);
+                        all_say_so(&mut rooms, |_| false);
                     }
                     let many = rooms.iter().map(|(_, room)| neighbors(room).len());
                     assert!(many.clone().all(|n| n == D_HIGH.min(count - 1)), "{count} computers: {:?}", many.collect::<Vec<_>>());
@@ -5906,11 +6536,31 @@ mod page_frame_tests {
             for trust in [&(|_, _| TIER_UNVETTED) as &dyn Fn(usize, usize) -> u8, &|a, b| (a.abs_diff(b) % 3) as u8] {
                 let mut rooms = a_room_of(count, &conn, can, trust);
                 assert_ne!(left_out(&rooms), [], "of {count} computers that do not say with whom they are linked");
-                all_say_so(&mut rooms);
+                all_say_so(&mut rooms, |_| false);
                 assert_eq!(left_out(&rooms), [], "of {count} computers");
                 let many: Vec<usize> = rooms.iter().map(|(_, room)| neighbors(room).len()).collect();
                 assert!(many.iter().all(|n| *n <= most), "{count} computers: {many:?}");
             }
+        }
+    }
+
+    /// 🤝 An older version hands on to the first eight that came, whoever else
+    /// needs it. What one with this version says gets to all others that have
+    /// it, even where the older ones hand on nothing.
+    #[tokio::test]
+    async fn what_one_says_gets_past_older_versions() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let older: [fn(usize) -> bool; 3] = [|n| n % 2 == 1, |n| n < 10, |n| n % 9 > 0];
+        for (count, older) in [12, 20, 40].into_iter().flat_map(|count| older.map(|older| (count, older))) {
+            let mut rooms = a_room_of(count, &conn, |_, _| true, |_, _| TIER_UNVETTED);
+            all_say_so(&mut rooms, older);
+            for (_, (_, room)) in rooms.iter_mut().enumerate().filter(|(n, _)| older(*n)) {
+                room.remote_peers.values_mut().for_each(|member| member.in_mesh = false);
+            }
+            let mut out = left_out(&rooms);
+            out.retain(|(speaker, listener)| !older(*speaker) && !older(*listener));
+            assert_eq!(out, [], "of {count} computers");
         }
     }
 
@@ -5929,9 +6579,10 @@ mod page_frame_tests {
         let mut room = an_empty_room();
         for peer in &peers {
             link_peer(&me, &mut room, *peer, silent(&conn, TIER_ROOM));
+            hear_links(&me, &mut room, *peer, Links { n: 1, with: all.clone(), heard: true, copy: None });
         }
         let hears = |room: &mut Room, n, with: &[u64], heard| {
-            hear_links(&me, room, late_one, Links { n, with: with.to_vec(), heard });
+            hear_links(&me, room, late_one, Links { n, with: with.to_vec(), heard, copy: None });
             neighbors(room).contains(&late_one)
         };
         link_peer(&me, &mut room, late_one, MemberEntry::new(conn.clone(), TIER_UNVETTED, PeerHints::default()));
@@ -5948,15 +6599,25 @@ mod page_frame_tests {
         assert_eq!(room.remote_peers[&late_one].says.as_ref().map(|says| says.n), Some(8));
 
         // It is told once with whom this computer is linked, and again when it
-        // does not know.
+        // does not know. The node ids of those it was not told of come with it.
         let with = links_of(&room);
         assert!(with.len() == D_HIGH + 1 && with.contains(&place(&late_one)) && !with.contains(&place(&me)));
-        let first = room.remote_peers.get_mut(&late_one).expect("linked").tell(with.clone());
-        let next = room.remote_peers.get_mut(&late_one).expect("linked").tell(with.clone());
+        let tell = |room: &mut Room, with: &[u64]| {
+            let told = links_told(room, &late_one, with).expect("linked");
+            assert!(told.members.iter().all(|member| member.relay_urls.is_empty() && member.direct_addrs.is_empty()));
+            (told.links.expect("whom it is linked with"), told.members.into_iter().map(|member| member.pubkey).collect::<Vec<_>>())
+        };
+        let one_less: Vec<u64> = with.iter().copied().filter(|link| *link != place(&peers[3])).collect();
+        let (first, mut named) = tell(&mut room, &one_less);
+        let (next, named_next) = tell(&mut room, &with);
         assert!(first.n < next.n && first.heard && next.with == with);
-        for (n, heard, told) in [(9, true, Some(&with)), (10, false, None)] {
+        named.sort();
+        assert_eq!(named, { let mut all: Vec<String> = peers.iter().map(|peer| peer.to_string()).collect(); all.sort(); all });
+        assert_eq!(named_next, [peers[3].to_string()]);
+        assert_eq!(tell(&mut room, &with).1, [""; 0]);
+        for (n, heard, told) in [(9, true, Some((with, Some(false)))), (10, false, None)] {
             hears(&mut room, n, &all, heard);
-            assert_eq!(room.remote_peers[&late_one].told.as_ref(), told);
+            assert_eq!(room.remote_peers[&late_one].told, told);
         }
     }
 
@@ -6040,9 +6701,73 @@ mod page_frame_tests {
 
     #[test]
     fn a_question_is_a_sync_frame_of_the_first_step() {
-        assert!(is_ysync_question(&[0, 0, 1, 0]));
+        let step = |payload: &[u8]| sync_step(&SsfEnvelope { payload: payload.to_vec(), ..a_sync_frame() });
+        assert_eq!(step(&[0, 0, 1, 0]), Some(Step::Question));
         // An answer, an update, another kind of frame, and less than one.
-        assert!([&[0u8, 1, 1, 0][..], &[0, 2, 1, 0], &[1, 0], &[0], &[]].iter().all(|payload| !is_ysync_question(payload)));
+        assert_eq!([&[0u8, 1, 1, 0][..], &[0, 2, 1, 0], &[1, 0], &[0], &[]].map(step), [Some(Step::Answer), Some(Step::Change), None, None, None]);
+        assert_eq!(sync_step(&SsfEnvelope { kind: "cap".to_string(), ..a_sync_frame() }), None);
+    }
+
+    /// A page's question, from a page that has nothing of the room.
+    fn a_sync_frame() -> SsfEnvelope {
+        SsfEnvelope {
+            v: 1,
+            room: "r".to_string(),
+            kind: "ysync".to_string(),
+            seq: 0,
+            author: vec![0; 32],
+            payload: vec![0, 0, 1, 0],
+            sig: None,
+            iroh_node_id: None,
+            iroh_relay_urls: None,
+            iroh_direct_addrs: None,
+            trust_tier: None,
+            iroh_member_hints: None,
+            node_proof: None,
+        }
+    }
+
+    /// 🤝 What comes is news the first time, whichever way it comes: as the
+    /// change itself, in all that somebody has of the room, before what was
+    /// said earlier, or before what it hangs on.
+    #[test]
+    fn a_change_is_news_once() {
+        use yrs::Map;
+        let all_of = |doc: &Doc| doc.transact().encode_state_as_update_v1(&StateVector::default());
+        let author = Doc::new();
+        let map = author.get_or_insert_map("m");
+        let change = |by: &Doc, what: &dyn Fn(&mut yrs::TransactionMut)| {
+            let mut txn = by.transact_mut();
+            what(&mut txn);
+            txn.encode_update_v1()
+        };
+        let writes = |key: &'static str| change(&author, &|txn| drop(map.insert(txn, key, 1.0)));
+        let [first, second, third] = ["a", "b", "c"].map(writes);
+        let up_to_three = all_of(&author);
+        let deletes = change(&author, &|txn| drop(map.remove(txn, "a")));
+        // Another player writes over the author's third.
+        let other = Doc::new();
+        let others_map = other.get_or_insert_map("m");
+        assert!(merged(&other, Update::decode_v1(&all_of(&author)).expect("an update")).expect("it is merged"));
+        let over = change(&other, &|txn| drop(others_map.insert(txn, "c", 2.0)));
+        let all = all_of(&other);
+
+        let runs: [&[(&Vec<u8>, bool)]; 4] = [
+            &[(&first, true), (&first, false), (&second, true), (&third, true), (&up_to_three, false), (&over, true), (&deletes, true), (&all, false)],
+            // The third comes before the second, and is taken in.
+            &[(&first, true), (&third, true), (&third, false), (&second, true), (&up_to_three, false), (&deletes, true), (&deletes, false), (&over, true)],
+            // What it is written over, or what is deleted, is not here yet.
+            &[(&over, true), (&over, false), (&deletes, true), (&deletes, false), (&up_to_three, true), (&over, false), (&deletes, false)],
+            &[(&all, true), (&all, false), (&over, false), (&deletes, false), (&up_to_three, false), (&vec![0, 0], false)],
+        ];
+        for (run, frames) in runs.into_iter().enumerate() {
+            let copy = Doc::new();
+            for (at, (frame, is_news)) in frames.iter().enumerate() {
+                let news = merged(&copy, Update::decode_v1(frame).expect("an update")).expect("it is merged");
+                assert_eq!(news, *is_news, "run {run}, frame {at}");
+            }
+            assert!(!merged(&copy, Update::decode_v1(&all).expect("an update")).expect("it is merged"), "run {run}: it has all of it");
+        }
     }
 }
 
@@ -6053,14 +6778,28 @@ mod room_lock_tests {
     use yrs::Map;
 
     fn room(doc: &Doc) -> Room {
-        Room {
-            doc: doc.clone(),
-            local_connections: HashMap::new(),
-            remote_peers: HashMap::new(),
-            candidates: HashMap::new(),
-            retained: RetainStore::new(),
-            served: true,
+        Room { doc: doc.clone(), served: true, ..Room::new() }
+    }
+
+    /// 🤝 What a page writes as it comes into a room does not make it the
+    /// room. That comes with the record of whose it is and what it is called.
+    #[tokio::test]
+    async fn the_room_is_here_when_its_own_state_is() {
+        let doc = Doc::new();
+        let rooms = Mutex::new(HashMap::from([("a".to_string(), room(&doc))]));
+        let mut said = Vec::new();
+        for (map, key) in [("players", "me"), ("atlas", "home"), ("roomInfo", "name"), ("roomInfo", "owner"), ("furniture", "desk")] {
+            let update = {
+                let page = Doc::new();
+                let map = page.get_or_insert_map(map);
+                let mut txn = page.transact_mut();
+                map.insert(&mut txn, key, "somebody");
+                txn.encode_update_v1()
+            };
+            assert!(matches!(apply_to_room(&rooms, "a", Update::decode_v1(&update).unwrap()).await, Some(Ok(true))), "{key}");
+            said.push(rooms.lock().unwrap()["a"].copy());
         }
+        assert_eq!(said, [false, false, false, true, true].map(Some));
     }
 
     /// 🏠 A room's doc held (the house's pass, a big room's diff): every sync
@@ -6098,7 +6837,7 @@ mod room_lock_tests {
             },
             {
                 let (rooms, update) = (rooms.clone(), update.clone());
-                tokio::spawn(async move { matches!(apply_to_room(&rooms, "a", Update::decode_v1(&update).unwrap()).await, Some(Ok(()))) })
+                tokio::spawn(async move { matches!(apply_to_room(&rooms, "a", Update::decode_v1(&update).unwrap()).await, Some(Ok(true))) })
             },
             {
                 let rooms = rooms.clone();
@@ -6110,7 +6849,7 @@ mod room_lock_tests {
         assert!(waiting.iter().all(|w| !w.is_finished()), "each waits on room a's doc");
         assert!(rooms.try_lock().is_ok(), "with the rooms lock let go");
         assert!(room_diff(&rooms, "b", StateVector::default(), true).await.is_some());
-        assert!(matches!(apply_to_room(&rooms, "b", Update::decode_v1(&update).unwrap()).await, Some(Ok(()))));
+        assert!(matches!(apply_to_room(&rooms, "b", Update::decode_v1(&update).unwrap()).await, Some(Ok(true))));
         assert!(t.elapsed() < Duration::from_millis(400), "room b's sync goes on");
         for w in waiting {
             assert!(w.await.unwrap());
@@ -6657,6 +7396,11 @@ struct Links {
     /// not, that one says so again: a peer that was dropped as silent and is
     /// heard once more starts anew.
     heard: bool,
+    /// The sender has the room (`true`), or not yet ([`Room::is_here`]), and
+    /// asks each computer it is linked with for what it lacks
+    /// ([`MemberEntry::due`]). One that says neither asks nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<bool>,
 }
 /// `ihave` / `iwant` payload: hex-encoded `MsgId`s.
 #[derive(Serialize, Deserialize, Default)]
@@ -6721,7 +7465,10 @@ fn choose_neighbors(me: &PublicKey, room: &mut Room) {
     let mut chosen: Vec<PublicKey> = room.remote_peers.keys().copied().collect();
     if chosen.len() > D_HIGH {
         let mut first: std::collections::HashSet<PublicKey> = on_the_circle(me, room).into();
-        let linked: std::collections::HashSet<u64> = chosen.iter().map(place).collect();
+        // An older version, which does not say with whom it is linked, does not
+        // choose like this either: it is nobody's better way.
+        let linked: std::collections::HashSet<u64> =
+            room.remote_peers.iter().filter(|(_, member)| member.says.is_some()).map(|(peer, _)| place(peer)).collect();
         first.extend(room.remote_peers.iter().filter(|(peer, member)| needs(peer, member, me, &linked)).map(|(peer, _)| *peer));
         chosen.sort_by_key(|peer| {
             let member = &room.remote_peers[peer];
@@ -6759,9 +7506,9 @@ fn place(node: &PublicKey) -> u64 {
 }
 
 /// Has `peer` no better way to hear what is said in the room than from this
-/// computer, `me`, which is `linked` with these? It has one where a computer
-/// that both are linked with stands nearer to each of them on the circle than
-/// they stand to each other.
+/// computer, `me`? It has one where a computer that both are `linked` with,
+/// and that goes by this rule too, stands nearer to each of them on the circle
+/// than they stand to each other.
 ///
 /// Not everybody can be linked with everybody: many a router lets nobody in,
 /// and those behind one have only the computers they can reach. Whatever links
@@ -6781,10 +7528,16 @@ fn needs(peer: &PublicKey, member: &MemberEntry, me: &PublicKey, linked: &std::c
 /// the neighbors are chosen with it among them.
 fn link_peer(me: &PublicKey, room: &mut Room, peer: PublicKey, mut entry: MemberEntry) {
     // A second connection to a computer that is linked, as where each of the
-    // two dials the other: it stays a neighbor and is trusted as far as before.
-    if let Some(before) = room.remote_peers.get(&peer) {
+    // two dials the other: it stays a neighbor, and is trusted as far as
+    // before. It has what it was given, if it was linked only just now. After a
+    // while it may be there anew instead, its first connection long dead, and
+    // have missed what was sent on that.
+    if let Some(before) = room.remote_peers.get_mut(&peer) {
         entry.in_mesh = before.in_mesh;
         entry.tier = entry.tier.max(before.tier);
+        (entry.asked, entry.answered) = (before.asked, before.answered);
+        entry.waits = before.waits.take();
+        entry.has_ours = before.has_ours && before.since.elapsed() < NEW_FOR;
     }
     room.remote_peers.insert(peer, entry);
     room.candidates.remove(&peer);
@@ -6801,6 +7554,10 @@ fn links_of(room: &Room) -> Vec<u64> {
 /// `peer` said with whom it is linked: the neighbors are chosen by that.
 fn hear_links(me: &PublicKey, room: &mut Room, peer: PublicKey, mut links: Links) {
     let Some(member) = room.remote_peers.get_mut(&peer) else { return };
+    // It starts anew with this computer, or has more of the room than it had.
+    if !links.heard || links.copy > member.copy() {
+        member.settled = false;
+    }
     if !links.heard {
         member.told = None;
     }
@@ -6811,11 +7568,28 @@ fn hear_links(me: &PublicKey, room: &mut Room, peer: PublicKey, mut links: Links
     }
 }
 
+/// What to tell `peer` of the room's links, `with` whom they are: all of them
+/// by their [`place`], and the node ids of those that it was not told of yet.
+///
+/// That is how the computers of a room get to know each other: the one that
+/// comes in hears whom the first computer it reaches is linked with, and those
+/// hear of it at the same time, so that each side dials the other ([`meet`]).
+/// No address goes with an id.
+fn links_told(room: &mut Room, peer: &PublicKey, with: &[u64]) -> Option<RosterPayload> {
+    let told = room.remote_peers.get(peer)?.told.as_ref().map(|(told, _)| told.clone()).unwrap_or_default();
+    let new = room.remote_peers.keys().filter(|link| *link != peer && told.binary_search(&place(link)).is_err());
+    let member = |link: &PublicKey| RosterMember { pubkey: link.to_string(), tier: TIER_INTRODUCED, relay_urls: vec![], direct_addrs: vec![] };
+    let members = new.map(member).collect();
+    let copy = room.copy();
+    let links = room.remote_peers.get_mut(peer)?.tell(with.to_vec(), copy);
+    Some(RosterPayload { members, links: Some(links) })
+}
+
 /// Say on `conn` which room it is for, and with whom this computer is linked
-/// there: a `mesh-join` that hands out no address.
-fn say_links(hub: &SharedHub, conn: iroh::endpoint::Connection, room_id: &str, links: Links) {
+/// there: a `mesh-join`.
+fn say_links(hub: &SharedHub, conn: iroh::endpoint::Connection, room_id: &str, links: RosterPayload) {
     let (hub, room_id) = (hub.clone(), room_id.to_string());
-    let payload = serde_json::to_vec(&RosterPayload { links: Some(links), ..Default::default() }).unwrap_or_default();
+    let payload = serde_json::to_vec(&links).unwrap_or_default();
     tokio::spawn(async move { send_control(&hub, &conn, &room_id, "mesh-join", 0, payload).await });
 }
 
@@ -6829,43 +7603,240 @@ fn say_links(hub: &SharedHub, conn: iroh::endpoint::Connection, room_id: &str, l
 fn name_the_room(hub: &SharedHub, conn: &iroh::endpoint::Connection, room_id: &str) {
     let links = hub.rooms.lock().unwrap().get_mut(room_id).and_then(|room| {
         let with = links_of(room);
-        room.remote_peers.get_mut(&conn.remote_id()).map(|member| member.tell(with))
+        links_told(room, &conn.remote_id(), &with)
     });
     say_links(hub, conn.clone(), room_id, links.unwrap_or_default());
 }
 
+/// What linked computers say to each other by themselves, looked after every
+/// second, so that a computer that comes into a room and makes many links at
+/// once does it for all of them in one go.
+///
 /// Where the links of a room have changed, every peer in it is told, so that
-/// each knows whether it is needed ([`needs`]). A second at the most passes
-/// first: a computer that comes into a room makes many links at once.
+/// each knows whether it is needed ([`needs`]) and whom else to dial
+/// ([`links_told`]). And what is due on a link is done ([`MemberEntry::due`]).
+///
+/// Each computer chooses its neighbors anew when the links change, for itself.
+/// What is said in that moment may go past one of them, with every other
+/// computer taking it for somebody else's neighbor. So once the links have
+/// stood for a while, each asks one neighbor again, and from then on one after
+/// the other every few minutes ([`Room::asks_one_again`]): whatever a computer
+/// has missed, it does not lack it for good.
 async fn tell_links_loop(hub: SharedHub) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        let mut news = Vec::new();
+        let (mut news, mut dues) = (Vec::new(), Vec::new());
         for (room_id, room) in hub.rooms.lock().unwrap().iter_mut() {
-            let with = links_of(room);
-            for member in room.remote_peers.values_mut().filter(|member| member.told.as_ref() != Some(&with)) {
-                news.push((member.conn.clone(), room_id.clone(), member.tell(with.clone())));
+            let now = Some((links_of(room), room.copy()));
+            let untold: Vec<PublicKey> = room.remote_peers.iter().filter(|(_, member)| member.told != now).map(|(peer, _)| *peer).collect();
+            let (with, _) = now.unwrap_or_default();
+            if !untold.is_empty() {
+                room.links_changed = Some(std::time::Instant::now());
             }
+            if room.asks_one_again() {
+                ask_one_again(room);
+            }
+            for peer in untold {
+                let conn = room.remote_peers[&peer].conn.clone();
+                news.extend(links_told(room, &peer, &with).map(|links| (conn, room_id.clone(), links)));
+            }
+            dues.extend(due_now(room).into_iter().map(|(conn, due)| (conn, room_id.clone(), due)));
         }
         for (conn, room_id, links) in news {
             say_links(&hub, conn, &room_id, links);
         }
+        for (conn, room_id, due) in dues {
+            tokio::spawn(settle(hub.clone(), conn, room_id, due));
+        }
     }
 }
 
-/// Whom a frame of one of the room's pages goes to: the neighbors, and with a
-/// `question` for the room's state also those that are owed one, which they
-/// are no longer then ([`MemberEntry::to_ask`]).
-fn page_frame_targets(room: &mut Room, question: bool) -> Vec<iroh::endpoint::Connection> {
-    let mut targets = Vec::new();
+/// What is due on the links of `room` now ([`MemberEntry::due`]).
+fn due_now(room: &mut Room) -> Vec<(iroh::endpoint::Connection, Due)> {
+    let Some(we_have) = room.copy() else { return Vec::new() };
+    let mut may_ask = room.may_ask();
+    let mut dues = Vec::new();
     for member in room.remote_peers.values_mut() {
-        let owed = question && std::mem::take(&mut member.to_ask);
-        if member.in_mesh || owed {
+        let Some(due) = member.due(we_have, may_ask > 0) else { continue };
+        may_ask -= usize::from(due == Due::Question);
+        dues.push((member.conn.clone(), due));
+    }
+    dues
+}
+
+/// One of the room's neighbors is asked for what this computer lacks, at the
+/// next turn: the one that was asked longest ago.
+///
+/// As long as the room is not here, those that say they have it come first.
+/// Once it is, one that says it has not got it is left out, and an older
+/// version comes last: it hands the question on to everybody, and each of them
+/// answers.
+fn ask_one_again(room: &mut Room) {
+    let is_here = room.is_here;
+    room.asked_one = std::time::Instant::now();
+    room.links_changed.take_if(|at| at.elapsed() >= LINKS_STAND);
+    let comes_last = |member: &MemberEntry| if is_here { member.says.is_none() } else { member.copy() != Some(true) };
+    let has_nothing = |member: &MemberEntry| is_here && member.copy() == Some(false);
+    let neighbors = room.remote_peers.values_mut().filter(|member| member.in_mesh && !has_nothing(member));
+    if let Some(member) = neighbors.min_by_key(|member| (comes_last(member), member.asked)) {
+        (member.settled, member.to_ask) = (false, true);
+    }
+}
+
+/// Do what is `due` on a link of a room.
+async fn settle(hub: SharedHub, conn: iroh::endpoint::Connection, room_id: String, due: Due) {
+    let frame = match due {
+        // A computer knows a frame again that it had before, so two questions
+        // that ask the same differ by their time.
+        Due::Question => {
+            let Some(doc) = room_doc(&hub.rooms, &room_id, true) else { return };
+            let Some(has) = off_runtime(move || doc.transact().state_vector().encode_v1()).await else { return };
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|at| at.as_millis() as u32).unwrap_or(0);
+            sync_frame(&hub, &room_id, at, Step::Question, &has)
+        }
+        // A version that hands everything on to everybody does so once.
+        Due::Room => {
+            let Some(all) = room_diff(&hub.rooms, &room_id, StateVector::default(), true).await else { return };
+            sync_frame(&hub, &room_id, 0, Step::Answer, &all)
+        }
+    };
+    if let Ok(frame) = frame {
+        send_framed(&conn, &frame).await;
+    }
+}
+
+/// Whom a frame of one of the room's pages goes to. Its y-sync `step`, if it
+/// is a sync frame, and whether it brought `news` to this computer's copy:
+///
+/// - **a question** goes to the neighbors, and to those that no page has asked
+///   since they are linked ([`MemberEntry::to_ask`]). Where such a link has
+///   only just come up, to those alone: a page asks when it hears of a link,
+///   and the others were asked before. It goes to a few at a time
+///   ([`ASKED_AT_ONCE`]), to each in turn, and to all of them only once the
+///   room is here and everybody has answered who was asked: a page that asks
+///   then waits still for an answer that will do ([`ask_the_pages`]). The node
+///   itself asks those that are left out ([`MemberEntry::due`]).
+///   Where this node's own answer does (`answered`), the page needs no other:
+///   one that comes back to a room asks for it every two seconds for half a
+///   minute, whatever it has of it (src/main.ts `backfillTick`). Then only
+///   links that do not say what they have are asked, once, for the node does
+///   not ask those by itself;
+/// - **an answer** goes to the computers where another player's page than the
+///   one that made it (`by`) waits for one, once ([`ask_the_pages`]);
+/// - **a change** goes to the neighbors if it is news. A page sends all that
+///   it has of the room with each question, and that is hardly ever news.
+///
+/// An answer that is news goes to the neighbors too, and so does anything
+/// that is no sync frame.
+fn page_frame_targets(room: &mut Room, by: &[u8], step: Option<Step>, news: bool, answered: bool) -> Vec<iroh::endpoint::Connection> {
+    let new = |member: &MemberEntry| member.to_ask && member.since.elapsed() < NEW_FOR;
+    let one_is_new = room.remote_peers.values().any(new);
+    let mut may_ask = room.may_ask();
+    let all = room.is_here && !one_is_new && may_ask == ASKED_AT_ONCE;
+    let mut targets = Vec::new();
+    // First come those that nobody here has asked yet, then the one that was
+    // asked longest ago: it may be the last of them that has the room.
+    let mut members: Vec<&mut MemberEntry> = room.remote_peers.values_mut().collect();
+    members.sort_by_key(|member| member.asked);
+    for member in members {
+        let goes = match step {
+            Some(Step::Question) if answered => member.to_ask && member.copy().is_none() && may_ask > 0 && !member.is_to_answer(),
+            Some(Step::Question) if one_is_new && !new(member) => false,
+            Some(Step::Question) => (member.in_mesh || member.to_ask) && (all || may_ask > 0 && !member.is_to_answer()),
+            Some(Step::Answer) => member.waits_for(by) || news && member.in_mesh,
+            Some(Step::Change) => news && member.in_mesh,
+            None => member.in_mesh,
+        };
+        if !goes {
+            continue;
+        }
+        if step == Some(Step::Question) {
+            member.to_ask = false;
+            member.ask();
+            may_ask = may_ask.saturating_sub(1);
+        }
+        targets.push(member.conn.clone());
+    }
+    targets
+}
+
+/// Whom a frame is handed on to that came `from` one computer of the room and
+/// was made at `origin`, `by` a player's page there if it has an author: the
+/// neighbors but those two. A frame with something of the room's state in it
+/// only if it brought `news` to this computer's copy. If it did not, they have
+/// it: they were handed it when it was news, or got it with the answer to
+/// their question.
+///
+/// What is in an answer was said some time ago, so of those that have the room
+/// one that has not asked for it here yet need not be handed it either
+/// ([`MemberEntry::has_ours`]). Whoever comes into a room gets all of it as
+/// news, and would hand it to everybody there. An answer goes besides, if it
+/// `does`, to those whose pages wait for one ([`does_one_that_waits`]).
+///
+/// A computer that no page has been to the room on is only on the way between
+/// others. It asks and answers nobody, and hands everything on.
+fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, by: &[u8], step: Option<Step>, news: bool, does: bool) -> Vec<iroh::endpoint::Connection> {
+    let all = !room.served || matches!(step, None | Some(Step::Question));
+    if let Some(member) = room.remote_peers.get_mut(from).filter(|_| step == Some(Step::Answer)) {
+        member.answered = true;
+        // One that has answered without the room is asked again when it has it
+        // ([`MemberEntry::due`]).
+        member.to_ask |= !room.is_here;
+    }
+    let mut targets = Vec::new();
+    for (peer, member) in &mut room.remote_peers {
+        if peer == from || peer.to_string() == origin {
+            continue;
+        }
+        let lacks_it = step == Some(Step::Change) || member.has_ours || member.copy() == Some(false);
+        let waited = does && member.waits_for(by);
+        if member.in_mesh && (all || news && lacks_it) || waited {
             targets.push(member.conn.clone());
         }
     }
     targets
+}
+
+/// 📇 `peer` is in the room too, as another computer of it said. It becomes a
+/// graft candidate, trusted no further than one that was introduced, and is
+/// dialed right away.
+///
+/// BOTH sides dial, whichever has the smaller id: a stateful IPv6 firewall
+/// opens only for a flow the device itself started, so a one-sided dial is
+/// dropped as unsolicited, and two firewalled computers never connect. Both
+/// dialing opens both pinholes. iroh dedups the connection by node id and
+/// `hub.dialing` single-flights each side, so that is bounded, not a storm.
+///
+/// SECURITY (review HIGH): by NODE ID ONLY, with EMPTY address hints: iroh
+/// resolves the real route via the sovereign Mainline DHT + mDNS. Whoever
+/// names a computer here could otherwise aim our QUIC handshake at an
+/// arbitrary IP (reflection/amplification). The browser-supplied roster (M4
+/// member hints on the WT lane) still carries addrs: that path is our own
+/// machine, not a third party.
+fn meet(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, peer: PublicKey) {
+    if peer == iroh_ep.id() {
+        return;
+    }
+    {
+        let mut rooms = hub.rooms.lock().unwrap();
+        let Some(room) = rooms.get_mut(room_id).filter(|room| !room.remote_peers.contains_key(&peer)) else { return };
+        if !room.candidates.contains_key(&peer) {
+            insert_candidate_bounded(room, peer, Candidate { tier: TIER_INTRODUCED, hints: PeerHints::default(), cooldown_until: None });
+        }
+    }
+    {
+        let mut dialing = hub.dialing.lock().unwrap();
+        if dialing.len() >= MEET_MOST || !dialing.insert(peer) {
+            return;
+        }
+    }
+    println!("📇 Peer {peer} is in the room too: mesh-upgrade dial");
+    let (hub, iroh_ep, room_id) = (hub.clone(), iroh_ep.clone(), room_id.to_string());
+    tokio::spawn(async move {
+        dial_peer_with_retry(hub, iroh_ep, room_id, peer, peer.to_string(), vec![], vec![], TIER_INTRODUCED, None).await;
+    });
 }
 
 fn msg_id_hex(id: &MsgId) -> String {
@@ -6939,19 +7910,19 @@ const IWANT_MAX_SERVE: usize = 64;
 /// M5.0 dispatch for an ADMITTED (sig-Valid) control envelope. Locks are taken
 /// briefly and DROPPED before any `.await` (send) — the classic lock-across-await
 /// deadlock is the sharpest hazard on these new paths.
-async fn dispatch_control(hub: &SharedHub, room_id: &str, remote_id: PublicKey, env: &SsfEnvelope) {
+async fn dispatch_control(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, remote_id: PublicKey, env: &SsfEnvelope) {
     match env.kind.as_str() {
         // M5.3 candidate learning. A roster/px/join member is only a HINT: it is
         // recorded as a graft candidate (tier capped at introduced — a claim can't
-        // mint direct trust) and must still re-pass the sig-Valid dial gate before
-        // we ever connect to it.
+        // mint direct trust).
         "roster" | "px" | "mesh-join" => {
             if let Ok(p) = serde_json::from_slice::<RosterPayload>(&env.payload) {
-                let mut rooms = hub.rooms.lock().unwrap();
-                if let Some(room) = rooms.get_mut(room_id) {
-                    // Whom a computer is linked with it says itself, like a
-                    // graft or a prune.
-                    if let Some(links) = p.links.filter(|_| env.author.as_slice() == remote_id.as_bytes()) {
+                // Whom a computer is linked with it says itself, like a graft or a
+                // prune. Those it names are in the room now, and are dialed.
+                let direct = env.author.as_slice() == remote_id.as_bytes();
+                let mut linked = Vec::new();
+                if let Some(room) = hub.rooms.lock().unwrap().get_mut(room_id) {
+                    if let Some(links) = p.links.filter(|_| direct) {
                         hear_links(&hub.secret_key.public(), room, remote_id, links);
                     }
                     for m in p.members {
@@ -6969,9 +7940,13 @@ async fn dispatch_control(hub: &SharedHub, room_id: &str, remote_id: PublicKey, 
                                         cooldown_until: None,
                                     },
                                 );
+                                linked.push(k);
                             }
                         }
                     }
+                }
+                for peer in linked.into_iter().filter(|_| direct) {
+                    meet(hub, iroh_ep, room_id, peer);
                 }
             }
         }
@@ -7676,106 +8651,6 @@ fn ysync_ingest_drop(envelope: &SsfEnvelope, lane: &str, remote: &str) -> bool {
     }
 }
 
-/// True when a ysync payload is a STATE-bearing frame (SyncStep2 or Update) —
-/// it carries doc changes to apply — versus a SyncStep1 handshake request.
-/// Used to decide which browser-originated frames to fan out to sibling tabs.
-fn is_ysync_state_frame(payload: &[u8]) -> bool {
-    if let Ok((msg_type, n1)) = read_var_uint(payload, 0) {
-        if msg_type == 0 {
-            if let Ok((sub_type, _)) = read_var_uint(payload, n1) {
-                return sub_type == 1 || sub_type == 2;
-            }
-        }
-    }
-    false
-}
-
-/// True when a ysync payload asks for the room's state (SyncStep1).
-fn is_ysync_question(payload: &[u8]) -> bool {
-    matches!(read_var_uint(payload, 0), Ok((0, at)) if matches!(read_var_uint(payload, at), Ok((0, _))))
-}
-
-async fn handle_ysync_message<W: AsyncWriteExt + Unpin>(
-    hub: &SharedHub,
-    room_id: &str,
-    envelope: &SsfEnvelope,
-    writer: &mut W,
-) -> Result<()> {    let payload = &envelope.payload;
-    if payload.is_empty() {
-        return Ok(());
-    }
-
-    let mut cursor = 0;
-    let (msg_type, bytes_read) = read_var_uint(payload, cursor)?;
-    cursor += bytes_read;
-
-    if msg_type == 0 {
-        let (sync_sub_type, bytes_read) = read_var_uint(payload, cursor)?;
-        cursor += bytes_read;
-
-        if sync_sub_type == 0 {
-            let (client_sv_bytes, _) = read_length_and_buf(payload, cursor)?;
-            let client_sv = StateVector::decode_v1(&client_sv_bytes)
-                .map_err(|e| anyhow!("Failed decoding client state vector: {:?}", e))?;
-
-            let mut encoder = EncoderV1::new();
-            encoder.write_var(0u32); // messageType = Sync
-            encoder.write_var(1u32); // syncSubType = SyncStep2
-
-            let missing_diff = room_diff(&hub.rooms, room_id, client_sv, false).await.ok_or_else(|| anyhow!("no room {room_id}"))?;
-            encoder.write_buf(&missing_diff);
-
-            // 🤝 C3 (#338 review): signed as built by this node, as for a
-            // peer, so a tab whose own node holds the room (its player
-            // filed it among the room's holders) counts this copy as the
-            // room's state with nobody else online. A node that only
-            // registered the room proves an empty copy, which no tab counts.
-            let payload = encoder.to_vec();
-            let seq = envelope.seq.wrapping_add(1);
-            let proof = node_proof(&hub.secret_key, room_id, seq, &payload);
-            let reply_env = SsfEnvelope {
-                v: 1,
-                room: room_id.to_string(),
-                kind: "ysync".to_string(),
-                seq,
-                author: vec![],
-                payload,
-                sig: None,
-                iroh_node_id: Some(hub.secret_key.public().to_string()),
-                iroh_relay_urls: None,
-                iroh_direct_addrs: None,
-                trust_tier: None,
-                iroh_member_hints: None,
-                node_proof: Some(proof),
-            };
-
-            let reply_bytes = serde_json::to_vec(&reply_env)?;
-            let len_bytes = (reply_bytes.len() as u32).to_le_bytes();
-            writer.write_all(&len_bytes).await?;
-            writer.write_all(&reply_bytes).await?;
-
-        } else if sync_sub_type == 1 || sync_sub_type == 2 {
-            let (update_bytes, _) = read_length_and_buf(payload, cursor)?;
-            // 🛑 Belt: never decode an update a page would refuse (the ingress
-            // lanes drop it first, but this is the one shared merge path).
-            if let Some(reason) = ingest_parity::pages_refuse(&update_bytes) {
-                REFUSED_INGEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                eprintln!("🛑 INGEST-DROP merge: {reason:?} for room {room_id} (a v1 update every page refuses)");
-                return Ok(());
-            }
-            let update = Update::decode_v1(&update_bytes)
-                .map_err(|e| anyhow!("Failed decoding update block: {:?}", e))?;
-
-            apply_to_room(&hub.rooms, room_id, update)
-                .await
-                .ok_or_else(|| anyhow!("no room {room_id}"))?
-                .map_err(|e| anyhow!("Failed to apply browser update: {:?}", e))?;
-        }
-    }
-
-    Ok(())
-}
-
 fn read_var_uint(bytes: &[u8], mut cursor: usize) -> Result<(u32, usize)> {
     let mut value: u32 = 0;
     let mut shift = 0;
@@ -7798,21 +8673,10 @@ fn read_var_uint(bytes: &[u8], mut cursor: usize) -> Result<(u32, usize)> {
     Ok((value, cursor - start))
 }
 
-fn read_length_and_buf(bytes: &[u8], mut cursor: usize) -> Result<(Vec<u8>, usize)> {
-    let (len, bytes_read) = read_var_uint(bytes, cursor)?;
-    cursor += bytes_read;
-    let len = len as usize;
-    if cursor + len > bytes.len() {
-        return Err(anyhow!("Unexpected EOF reading buffer payload with size {}", len));
-    }
-    let buf = bytes[cursor..cursor + len].to_vec();
-    Ok((buf, bytes_read + len))
-}
-
-/// Like [`read_length_and_buf`] but **borrows** the payload slice instead of
-/// copying it. The parity guard reads the update bytes read-only and returns
+/// The bytes at `cursor` that their length stands before, **borrowed**, and how
+/// many both take. The parity guard reads the update bytes read-only and returns
 /// before the borrow ends, so an ingress frame — including a mesh duplicate the
-/// dedup gate later drops — is no longer copied in full just to be checked.
+/// dedup gate later drops — is not copied in full just to be checked.
 fn read_length_and_slice(bytes: &[u8], mut cursor: usize) -> Result<(&[u8], usize)> {
     let (len, bytes_read) = read_var_uint(bytes, cursor)?;
     cursor += bytes_read;

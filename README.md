@@ -174,9 +174,18 @@ room. Your own game still does: it keeps a note on this computer of the rooms it
 has loaded (which room, on which node; never sent to anyone), so a room your
 computer holds still opens for you with nobody else online, listed or not.
 
+The computers in a room get to know each other from the ones they are linked
+with, and dial each other. As soon as two are linked, each asks the other for
+what its own copy lacks, and from then on they hand on only what is new. Every
+few minutes each asks one of the others again, in turn, so that nothing it has
+missed is missing for good. A visitor's computer, which lacks all of the room,
+asks only two at a time. So an arrival costs two of the others a copy of the
+room, and the rest about 100 kilobytes each, with nine players there or with
+nineteen.
+
 What it does not promise: a holder's copy may be old, and nothing yet proves a
 copy is complete or unaltered. Copies merge, so an old one is brought up to
-date by the first fresher holder that answers.
+date by the first fresher holder it is linked with.
 
 ## Whose a room is
 
