@@ -112,6 +112,7 @@ import {
   flightArrived,
   flightProgress,
   flightWritePath,
+  metersNow,
   readFlightRecord,
   readFuelAboard,
   shipDocHandle,
@@ -1066,12 +1067,13 @@ export function pauseRouteFromHelm(o: { now: number; capacity: number; apply?: (
   const f = readRouteFlight(o.now);
   if (!routeRulesFlight(f) || f.status !== 'docked') return null;
   const { level, own, tookIn } = readFuelAboard(o.capacity);
+  const meters = metersNow(tookIn);
   const here: FlightRecord = { status: 'docked', locationId: localStationId(route.stops[f.stopIndex].stationId) };
   // Off the route from here: the stored level rules, the route's share
   // folded in (🧊 what was made of ice since is still on top of it), and the
   // stored flight at this stop.
   const leave = () => {
-    writeFuelLevel(own, o.capacity, { tookIn });
+    writeFuelLevel(own, o.capacity, { meters });
     for (const r of flightWritePath(readFlightRecord(), here)) writeFlightRecord(r);
     o.apply?.(level);
   };
@@ -1104,12 +1106,13 @@ export function resumeRouteFromHelm(o: { now: number; capacity: number; stopInde
   const k = nextStayAtStop(route, f.legSeq + 1, o.stopIndex);
   if (k < 0) return false;
   const { level, takesIn } = readFuelAboard(o.capacity);
+  const meters = metersNow(takesIn);
   const dock = dockCheckpoint(route, k, { at: o.now, pilot: route.robotDockId ? 'robot' : 'person', resume: true });
-  const fuel = fuelCheckpoint(route, k, { at: o.now, fuel: level, ice: takesIn });
+  const fuel = fuelCheckpoint(route, k, { at: o.now, fuel: level, meters });
   if (!dock || !writable(route, dock) || !writable(route, fuel)) return false;
   let wrote = false;
   h.doc.transact(() => {
-    writeFuelLevel(route.homeRefuel ? o.capacity : level, o.capacity);
+    writeFuelLevel(route.homeRefuel ? o.capacity : level, o.capacity, { meters });
     wrote = writeRouteCheckpoint(route.startedAt, dock, o.now) && writeRouteCheckpoint(route.startedAt, fuel, o.now);
   });
   return wrote;

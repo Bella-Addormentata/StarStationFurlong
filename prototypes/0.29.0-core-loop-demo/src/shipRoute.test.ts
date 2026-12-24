@@ -86,7 +86,7 @@ import {
   writeRouteCheckpointIn,
   writeShipRoute,
 } from './shipRoute';
-import type { RouteCheckpoint, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
+import type { FuelCheckpoint, RouteCheckpoint, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
 import type { RouteFlightPlace } from './pilotRoute';
 import { setRoomStateArrivedCheck } from './croupier';
 import { FURNITURE, type FurnitureItem } from './furniture';
@@ -328,8 +328,8 @@ describe('checkpoint guards', () => {
       holdCheckpoint(route, 1, { at: T0 + HOUR }),
       pauseCheckpoint(route, 1, { at: T0 + HOUR }),
       fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42 }),
-      fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42, ice: 0 }),
-      startCheckpoint(route, { at: T0, pilot: 'robot', fuel: 42, ice: 20 })!,
+      fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42, meters: new Map() }),
+      startCheckpoint(route, { at: T0, pilot: 'robot', fuel: 42, meters: new Map([['ice', 20], ['stationKeeping', 3]]) })!,
       { kind: 'helm', legSeq: 1, at: T0, stationId: 'st-1', pilot: 'person' },
       { kind: 'go', legSeq: 1, at: T0, stationId: 'st-1', stayStart: T0, departAt: T0 + MIN, arriveAt: T0 + 2 * MIN },
     ];
@@ -366,10 +366,16 @@ describe('checkpoint guards', () => {
       ['pause', 1, null],
     ];
     for (const [kind, legSeq, v] of bad) expect(checkpointFromWire(kind, legSeq, v)).toBeNull();
-    // 🧊 A REFUEL is one all the same where the ice it speaks of is nonsense.
-    const refuel = fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42 });
-    for (const ice of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1e13, '20', null, {}]) {
-      expect(checkpointFromWire('fuel', 1, { ...checkpointToWire(refuel), ice })).toStrictEqual(checkpointFromWire('fuel', 1, checkpointToWire(refuel)));
+    // A REFUEL is one all the same where the readings with it are nonsense.
+    const refuel = checkpointToWire(fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42 }));
+    for (const meters of [-1, '20', null, [20]]) {
+      expect(checkpointFromWire('fuel', 1, { ...refuel, meters })).toStrictEqual(checkpointFromWire('fuel', 1, refuel));
+    }
+    const nonsense = { a: -1, b: Number.NaN, c: Number.POSITIVE_INFINITY, d: 1e13, e: '20', f: null, 'g h': 20 };
+    const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`m${i}`, 1]));
+    for (const [meters, read] of [[{ ice: 20, ...nonsense }, 1], [nonsense, 0], [many, 16]] as const) {
+      const e = checkpointFromWire('fuel', 1, { ...refuel, meters }) as FuelCheckpoint;
+      expect(e.meters!.size).toBe(read);
     }
   });
 });
@@ -1083,13 +1089,13 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
   });
 
   it('a total that went back neither refunds fuel nor frees the next draw while the route owes fuel', () => {
+    otherDraws(10);
     const { route, start } = started(saved(), 70);
     installRouteFuelMeter({ capacity: () => CAP, clock: () => clock });
     const cost = routeLegFuel(route, 0, 1)!;
     clock = onTime(route, start, 1)[0].depart + SEC;
-    // The level was written after 10 fuel of other draws; then an older
-    // record (4 drawn) won a merge. The route owes `cost` on top.
-    map().set('fuel', { level: 70, meters: { [OTHER]: 10 } });
+    // The ferry set out after 10 fuel of other draws; then an older record
+    // (4 drawn) won a merge. The route owes `cost` on top.
     drawn = 4;
     expect(fuelDrawDeficit(OTHER)).toBe(6);
     expect(readFuelLevel(CAP)).toBe(70 - cost);
@@ -1204,7 +1210,7 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
       noteIceFuel('ann', 700);
       expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
       const ice = BIG - (70 - cost - 5);
-      expect(readRouteFlight(clock)).toMatchObject({ fuel: BIG, ice });
+      expect(readRouteFlight(clock)).toMatchObject({ fuel: BIG, meters: new Map([['ice', ice], [OTHER, 5]]) });
       expect(map().get('fuel')).toMatchObject({ level: BIG, meters: { ice, [OTHER]: 5 } });
     });
 

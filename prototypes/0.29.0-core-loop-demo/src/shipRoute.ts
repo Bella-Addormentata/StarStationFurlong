@@ -50,9 +50,11 @@
  * route has taken the tank, stored − derived. So a leg on time writes no
  * fuel, the home refill writes none either (the meter falls back to 0 on
  * arrival), and every existing fuel reader (the helm's gauge, canDepart,
- * tows) sees the route's level with no change of its own. 🧊 Fuel made of ice
- * is on top of it, as of a stored level: the entries that set the route's
- * level say how much of that they have in it (FuelCheckpoint.ice).
+ * tows) sees the route's level with no change of its own. The entries that set
+ * the route's level keep the readings that go with it, as a fuel record does
+ * (FuelCheckpoint.meters): of two REFUELs at once the timetable may go by one
+ * while the ship's own record is the other's. 🧊 Fuel made of ice is on top of
+ * the route's level, as of a stored one.
  *
  *   ⛽ PR 173's meter rules, and why this one is OWED. PR 173's meters are
  *   running totals that only climb; a level write records the reading it
@@ -113,8 +115,9 @@ import {
 } from './pilotRoute';
 import type { LiveDockAt, RouteFlight, RouteFlightPlace, RouteFlightPlaces, RouteSettleAction } from './pilotRoute';
 import {
-  FUEL_METER_MAX,
+  asMeters,
   clampFuelToCapacity,
+  metersNow,
   raiseStoredFuelLevel,
   readFlightRecord,
   readFuelAboard,
@@ -125,7 +128,7 @@ import {
   writeFlightRecord,
   writeFuelLevel,
 } from './shipDoc';
-import type { FlightRecord } from './shipDoc';
+import type { FlightRecord, Meters } from './shipDoc';
 import { isUsableOrbit } from './orbits';
 import { localStationId } from './stationDirectory';
 import { MAX_ORBIT_SLOTS, planetById } from './stations';
@@ -218,8 +221,8 @@ export interface StartCheckpoint extends CheckpointCommon {
   arriveAt: number;
   pilot: RoutePilot;
   fuel: number;
-  /** 🧊 FuelCheckpoint.ice. */
-  ice?: number;
+  /** FuelCheckpoint.meters. */
+  meters?: Meters;
 }
 /** The berth refused: the ferry holds (renewed each minute; a renewal keeps
  *  `at` and moves `seenAt`). `since` is `at`. */
@@ -282,9 +285,10 @@ export interface PauseCheckpoint extends CheckpointCommon {
 export interface FuelCheckpoint extends CheckpointCommon {
   kind: 'fuel';
   fuel: number;
-  /** 🧊⛽ How much of all the fuel ever made of ice here is in `fuel`
-   *  (iceFuelDoc.ts). None: an older game's, and the fuel record says it. */
-  ice?: number;
+  /** The readings of the tanks' other meters that go with `fuel`: which draws
+   *  it has paid for, and how much of the 🧊 fuel ever made of ice here is in it
+   *  (shipDoc.metersNow). None: an older game's, and the fuel record has them. */
+  meters?: Meters;
 }
 export type RouteCheckpoint =
   | StartCheckpoint
@@ -489,7 +493,7 @@ export function parseCheckpointKey(key: string): { run: number; legSeq: number; 
 export function checkpointToWire(e: RouteCheckpoint): Record<string, unknown> {
   const { kind: _k, legSeq: _l, ...fields } = e;
   const out: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(fields)) if (value !== undefined) out[name] = value;
+  for (const [name, value] of Object.entries(fields)) if (value !== undefined) out[name] = value instanceof Map ? Object.fromEntries(value) : value;
   return out;
 }
 
@@ -501,13 +505,14 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
   if (!isTime(v.at) || !isId(v.stationId)) return null;
   const common = { legSeq, at: v.at, stationId: v.stationId };
   const times = () => isTime(v.departAt) && isTime(v.arriveAt) && v.arriveAt > v.departAt;
-  const ice = typeof v.ice === 'number' && v.ice >= 0 && v.ice <= FUEL_METER_MAX ? { ice: v.ice } : {};
+  const read = asMeters(v.meters);
+  const meters = read ? { meters: read } : {};
   switch (kind) {
     case 'start': {
       if (!isTime(v.stayStart) || !times() || !isPilot(v.pilot)) return null;
       if (!(typeof v.fuel === 'number' && Number.isFinite(v.fuel) && v.fuel >= 0 && v.fuel <= MAX_FUEL)) return null;
       if (legSeq !== 0) return null;
-      return { kind, ...common, stayStart: v.stayStart, departAt: v.departAt as number, arriveAt: v.arriveAt as number, pilot: v.pilot, fuel: v.fuel, ...ice };
+      return { kind, ...common, stayStart: v.stayStart, departAt: v.departAt as number, arriveAt: v.arriveAt as number, pilot: v.pilot, fuel: v.fuel, ...meters };
     }
     case 'hold': {
       if (!isTime(v.since) || !isTime(v.seenAt)) return null;
@@ -549,7 +554,7 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
       return { kind, ...common };
     case 'fuel': {
       if (!(typeof v.fuel === 'number' && Number.isFinite(v.fuel) && v.fuel >= 0 && v.fuel <= MAX_FUEL)) return null;
-      return { kind, ...common, fuel: v.fuel, ...ice };
+      return { kind, ...common, fuel: v.fuel, ...meters };
     }
   }
 }
@@ -918,11 +923,12 @@ export function startShipRoute(o: RouteStartInput): number | null {
   }
   const running: ShipRoute = { ...routeWithoutRun(route), startedAt, startStop: o.startStop };
   const fuel = clampFuelToCapacity(o.fuel, o.capacity);
-  const entry = startCheckpoint(running, { at: startedAt, pilot: o.pilot, fuel, ice: readFuelAboard(o.capacity).takesIn });
+  const meters = metersNow(readFuelAboard(o.capacity).takesIn);
+  const entry = startCheckpoint(running, { at: startedAt, pilot: o.pilot, fuel, meters });
   if (!entry) return null;
   h.doc.transact(() => {
     // 1. The level first, while no route runs and its meter reads 0.
-    writeFuelLevel(route.homeRefuel ? o.capacity : fuel, o.capacity);
+    writeFuelLevel(route.homeRefuel ? o.capacity : fuel, o.capacity, { meters });
     // 2. The run, its anchor, its own copy of the route (laterRuns), and no
     // other run's keys.
     h.map.set('route', routeToWire(running));
@@ -1148,7 +1154,7 @@ export function installRouteFuelMeter(deps: RouteFuelMeterDeps): () => void {
     },
     rules: () => {
       const r = ruling();
-      return r && { tookIn: r.flight.ice };
+      return r && { meters: r.flight.meters };
     },
     // Never subscribeShip here: the ship doc's own notify would call back
     // into itself.
@@ -1361,9 +1367,10 @@ export function settleRouteFlight(o: RouteSettleOptions = {}): RouteSettleAction
     // 🧊 What was made of ice since stays on top of it.
     const { own, tookIn } = readFuelAboard(capacity);
     const level = Math.min(action.fuel, own);
+    const meters = metersNow(tookIn);
     const finished = finishShipRoute(() => {
       for (const rec of action.writes) writeFlightRecord(rec);
-      writeFuelLevel(level, capacity, { tookIn });
+      writeFuelLevel(level, capacity, { meters });
     });
     if (!finished) return null;
     o.finished?.(end);
@@ -1426,14 +1433,14 @@ function fillShipRoute(capacity: number, now: number | undefined, to: number, fo
   if (stay === null) return false;
   const level = clampFuelToCapacity(to, capacity);
   // (Read before the checkpoint is there: from then on the level is that one's.)
-  const { takesIn } = readFuelAboard(capacity);
+  const meters = metersNow(readFuelAboard(capacity).takesIn);
   // 🕰️ Whoever wrote the entries before it may have a clock ahead of this game's,
   // and one stamped before those would say nothing.
   const after = readRouteCheckpoints(at).reduce((t, e) => (e.at <= at + CLOCK_AHEAD_MS ? Math.max(t, e.at + 1) : t), at);
   let wrote = false;
   h.doc.transact(() => {
-    wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at: after, fuel: level, ice: takesIn }), at);
-    if (wrote) writeFuelLevel(route.homeRefuel ? capacity : level, capacity, { tookIn: takesIn, fold });
+    wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at: after, fuel: level, meters }), at);
+    if (wrote) writeFuelLevel(route.homeRefuel ? capacity : level, capacity, { meters, fold });
   });
   return wrote;
 }

@@ -394,8 +394,9 @@ function sanitizeFlightRecord(r: FlightRecord): FlightRecord {
 // moment, as to any other level write.)
 //
 // 🚏 While a ferry flies its route the level is the one its timetable works out,
-// whichever record stands here, and the timetable's own entries say how much of
-// what came in has gone into that (FuelDrawMeter.rules).
+// whichever record stands here. So the timetable's own entries keep the readings
+// that go with it (FuelDrawMeter.rules): with those of a record that another game
+// wrote at the same moment, a draw would come off twice, or not at all.
 //
 // Two draws that each fit the gauge can still overdraw it together: two tabs
 // spending the last unit at once, or a draw beside a DEPART that takes the
@@ -437,6 +438,9 @@ const METER_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
  *  meters first, then any another build draws through. */
 const MAX_METERS = 16;
 
+/** The readings a level goes with, by meter name (metersNow). */
+export type Meters = ReadonlyMap<string, number>;
+
 /** One consumer's running total of the fuel it has drawn, kept in its own
  *  record. `settle`, when the meter has one, hands each level write (🧊 or
  *  `fold`: see above) what to keep beside the meter's reading
@@ -452,10 +456,10 @@ export interface FuelDrawMeter {
   /** 🧊⛽ A running total of fuel that comes IN: it goes on top of the level
    *  instead of coming off it (see above). At most one meter does. */
   adds?: boolean;
-  /** 🚏🧊 On an owed meter, while the level is the one it works out (null
-   *  otherwise): how much of all that ever came in has gone into that, if its
-   *  own records say so (see above). */
-  rules?(): { tookIn?: number } | null;
+  /** 🚏 On an owed meter, while the level is the one it works out (null
+   *  otherwise): the other meters' readings that go with that, if its own
+   *  records have them (see above). */
+  rules?(): { meters?: Meters } | null;
   settle?(fold: boolean): unknown;
 }
 
@@ -505,7 +509,7 @@ function owedReading(): number {
 }
 
 /** 🚏 What the ferry's timetable says of its level, while it flies the ship. */
-function timetable(): { tookIn?: number } | null {
+function timetable(): { meters?: Meters } | null {
   for (const { meter } of drawMeters.values()) {
     const rules = meter.rules?.();
     if (rules) return rules;
@@ -527,6 +531,13 @@ function firstEntries(raw: unknown): Array<[string, unknown]> | null {
   return out;
 }
 
+/** Readings off the wire, names and values checked, among the first MAX_METERS
+ *  keys; not an object, null. */
+export function asMeters(raw: unknown): Meters | null {
+  const meters = firstEntries(raw)?.map(([name, v]) => [name, meterValue(v)] as const);
+  return meters ? new Map(meters.filter(([name, value]) => value > 0 && METER_NAME.test(name))) : null;
+}
+
 /** A fuel record's readings and settlements: all of it but the level. */
 type FuelParts = Omit<FuelRecord, 'level'>;
 
@@ -546,7 +557,7 @@ function fuelParts(rec: FuelRecord): FuelParts {
 }
 
 interface ParsedFuelRecord {
-  recorded: Map<string, number> | null;
+  recorded: Meters | null;
   settled: Map<string, unknown>;
 }
 
@@ -560,29 +571,20 @@ function parseFuelRecord(rec: FuelRecord): ParsedFuelRecord {
   const parts = fuelParts(rec);
   let parsed = parsedRecords.get(parts);
   if (parsed) return parsed;
-  const meters = firstEntries(parts.meters);
-  let recorded: Map<string, number> | null = null;
-  if (meters) {
-    recorded = new Map();
-    for (const [name, v] of meters) {
-      const value = meterValue(v);
-      if (value > 0 && METER_NAME.test(name)) recorded.set(name, value);
-    }
-  }
   const settled = new Map<string, unknown>();
   for (const [name, v] of firstEntries(parts.settled) ?? []) {
     if (METER_NAME.test(name) && v !== undefined) settled.set(name, v);
   }
-  parsed = { recorded, settled };
+  parsed = { recorded: asMeters(parts.meters), settled };
   parsedRecords.set(parts, parsed);
   return parsed;
 }
 
 /** The readings a fuel record was written against, by meter name, or null
- *  for a record from before per-meter readings. Names and values are checked
- *  as they come off the wire, among the first MAX_METERS keys. */
-function recordedMeters(rec: FuelRecord): Map<string, number> | null {
-  return parseFuelRecord(rec).recorded;
+ *  for a record from before per-meter readings. 🚏 The timetable's level comes
+ *  with its own, whichever record stands there. */
+function recordedMeters(rec: FuelRecord): Meters | null {
+  return timetable()?.meters ?? parseFuelRecord(rec).recorded;
 }
 
 /** What the meters have drawn since the level was written: each meter past
@@ -602,7 +604,7 @@ function drawnSince(rec: FuelRecord): number {
  *  the level has in it. */
 function cameIn(rec: FuelRecord): { all: number; tookIn: number } {
   for (const [name, { meter }] of drawMeters) {
-    if (meter.adds) return { all: meterValue(meter.read()), tookIn: timetable()?.tookIn ?? recordedMeters(rec)?.get(name) ?? 0 };
+    if (meter.adds) return { all: meterValue(meter.read()), tookIn: recordedMeters(rec)?.get(name) ?? 0 };
   }
   return { all: 0, tookIn: 0 };
 }
@@ -819,52 +821,56 @@ export function readFlightRecord(): FlightRecord {
 
 // ── Writes (owner-gated at the CALLER; single-writer per key/phase) ──────────
 
+/** The readings that go with a level which is what the gauge says now: each draw
+ *  meter's, never below the one recorded before, and `tookIn` of all that ever
+ *  came in. A meter only another build draws through keeps its recorded reading. */
+export function metersNow(tookIn: number): Meters {
+  const rec = fuelRecord();
+  const before = rec && recordedMeters(rec);
+  const meters = new Map<string, number>();
+  const record = (name: string, reading: number): void => {
+    if (reading > 0 && meters.size < MAX_METERS) meters.set(name, reading);
+  };
+  for (const [name, { meter }] of drawMeters) {
+    if (!meter.owed) record(name, meter.adds ? tookIn : Math.max(meterValue(meter.read()), before?.get(name) ?? 0));
+  }
+  for (const [name, reading] of before ?? []) if (!drawMeters.has(name)) record(name, reading);
+  return meters;
+}
+
 /** Publish the fuel level after clamping to the current derived capacity.
- *  `level` is what the gauge should read now; the record keeps each draw
- *  meter's reading beside it, never below the one it recorded before, so
- *  the draws this writer has seen stay counted once (see setFuelDrawMeter),
- *  and each meter's settlement (FuelDrawMeter.settle) with it. A meter only
- *  another build draws through keeps its recorded reading and settlement.
+ *  `level` is what the gauge should read now; the record keeps the readings
+ *  that go with it, `meters`, so the draws this writer has seen stay counted
+ *  once (see setFuelDrawMeter), and each meter's settlement
+ *  (FuelDrawMeter.settle) with it. When they aren't given, they are those of
+ *  now (metersNow), 🧊⛽ with as much of what came in as the tanks have room for.
+ *  A meter only another build draws through keeps its recorded settlement.
  *  Both are copied under FUEL_COPY in the same write, for a build from
  *  before them that writes the level alone. Owner-gated at the caller (helm
  *  UI). The write is idempotent: the same level twice leaves the same
  *  record.
- *  🧊⛽ `tookIn` is how much of all that ever came in is in `level`: as much as
- *  the tanks have room for, when it isn't given. A `fold` is a write that only
- *  took that in: it gives way to any other, and forgives nothing that is owing
- *  (see setFuelDrawMeter). */
-export function writeFuelLevel(level: number, capacity: number, o: { tookIn?: number; fold?: boolean } = {}): void {
+ *  🧊⛽ A `fold` is a write that only took in what came in: it gives way to any
+ *  other, and forgives nothing that is owing (see setFuelDrawMeter). */
+export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean } = {}): void {
   if (!docAlive()) return;
   const safe = clampFuelToCapacity(level, capacity);
   const aboard = readFuelAboard(capacity);
-  const tookIn = o.tookIn ?? aboard.takesIn;
+  const recorded = o.meters ?? metersNow(aboard.takesIn);
   const rec = fuelRecord();
-  const before = rec && recordedMeters(rec);
   const settledBefore = rec && settlementsOf(rec);
-  const meters: Record<string, number> = {};
   const settled: Record<string, unknown> = {};
-  let count = 0;
-  let sum = 0;
   let settledCount = 0;
-  const record = (name: string, reading: number, draws = true): void => {
-    if (reading <= 0 || count >= MAX_METERS) return;
-    meters[name] = reading;
-    count += 1;
-    if (draws) sum += reading;
-  };
   const keep = (name: string, settlement: unknown): void => {
     if (settlement === undefined || settledCount >= MAX_METERS) return;
     settled[name] = settlement;
     settledCount += 1;
   };
-  for (const [name, { meter }] of drawMeters) {
-    if (meter.adds) record(name, tookIn, false);
-    else if (!meter.owed) record(name, Math.max(meterValue(meter.read()), before?.get(name) ?? 0));
-    keep(name, meter.settle?.(o.fold === true) ?? settledBefore?.get(name));
-  }
-  for (const [name, reading] of before ?? []) if (!drawMeters.has(name)) record(name, reading);
+  for (const [name, { meter }] of drawMeters) keep(name, meter.settle?.(o.fold === true) ?? settledBefore?.get(name));
   for (const [name, settlement] of settledBefore ?? []) if (!drawMeters.has(name)) keep(name, settlement);
-  const parts: FuelParts = count > 0 ? { meters, meter: sum } : {};
+  const meters = Object.fromEntries(recorded);
+  let sum = 0;
+  for (const [name, reading] of recorded) if (!drawMeters.get(name)?.meter.adds) sum += reading;
+  const parts: FuelParts = recorded.size > 0 ? { meters, meter: sum } : {};
   if (settledCount > 0) parts.settled = settled;
   boundDoc!.transact(() => {
     shipMap!.set('fuel', o.fold ? { level: safe - aboard.owing, ...parts, after: lastFuelWrite()?.name ?? '' } : { level: safe, ...parts });

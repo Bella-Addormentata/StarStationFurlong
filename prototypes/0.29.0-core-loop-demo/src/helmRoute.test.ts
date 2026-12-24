@@ -1116,6 +1116,28 @@ describe.each([
     expect(levels()).toEqual([left, left]);
   });
 
+  it.each([['the rider', false], ['the helm', true]])('a trim burn that only %s knew of comes off once, whichever checkpoint stands', (_who, atHelm) => {
+    setFuelDrawMeter('test-trim', { read: () => shipDocHandle()!.doc.getMap('burns').size, subscribe: () => () => {} });
+    (atHelm ? helm : rider).getMap('burns').set('one', true);
+    play(rider);
+    noteIceFuel('ann', ICE_FUEL);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    play(helm);
+    expect(refuelShipRoute(BIG, clock, 100)).toBe(true);
+    sync();
+    // (One that the helm knew of is from before its REFUEL.)
+    const left = ids[0] > ids[1] ? 100 + ICE_FUEL - (atHelm ? 0 : 1) : level + ICE_FUEL - 1;
+    expect(levels()).toEqual([left, left]);
+    takeIceFuelOnRoute(BIG, clock);
+    sync();
+    expect(levels()).toEqual([left, left]);
+    play(helm);
+    departOffRoute();
+    sync();
+    expect(levels()).toEqual([left - 35, left - 35]);
+    setFuelDrawMeter('test-trim', null);
+  });
+
   it('REFUEL two stops on, by a game that has not heard of the ice yet, counts, and the ice with it', () => {
     play(helm);
     expect(refuelShipRoute(BIG, clock, 300)).toBe(true);
@@ -1173,15 +1195,16 @@ describe.each([
     expect([readRouteFlight(clock)!.fuel, all()]).toEqual([level + ICE_FUEL, level + ICE_FUEL]);
   });
 
-  it('REFUEL by a game from before this says nothing of ice, so the fuel record does', () => {
+  it('REFUEL by a game from before this has no readings in its checkpoint, so the fuel record has them', () => {
     takeIn();
     sync();
     play(helm);
+    setFuelDrawMeter('test-trim', { read: () => 5, subscribe: () => () => {} });
     // (That game keeps the reading of a meter it does not know as it was.)
     const route = readShipRoute()!;
     helm.transact(() => {
       expect(writeRouteCheckpoint(route.startedAt!, fuelCheckpoint(route, 1, { at: clock, fuel: 300 }), clock)).toBe(true);
-      helm.getMap('ship').set('fuel', { level: homeRefuel ? BIG : 300, meters: { ice: ICE_FUEL }, meter: 0 });
+      helm.getMap('ship').set('fuel', { level: homeRefuel ? BIG : 300, meters: { ice: ICE_FUEL, 'test-trim': 5 }, meter: 5 });
     });
     sync();
     expect(levels()).toEqual([300, 300]);
@@ -1192,6 +1215,7 @@ describe.each([
     expect(readFuelLevel(BIG)).toBe(360);
     expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
     expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([360, 360]);
+    setFuelDrawMeter('test-trim', null);
   });
 
   it('ice of two riders at once counts from both', () => {

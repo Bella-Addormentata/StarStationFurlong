@@ -785,22 +785,23 @@ describe('route fuel', () => {
     expect(f).toMatchObject({ legSeq: 2, fuel: 100, ended: null });
   });
 
-  it('🧊 says how much of the fuel made of ice is in it, as the entry it is counted from does', () => {
+  it('comes with the readings of the entry it is counted from', () => {
     const r = running(FERRY_SLOTS);
-    const s = startCheckpoint(r, { at: T0, pilot: 'robot', fuel: 500, ice: 40 })!;
+    const [first, second] = [new Map([['ice', 40]]), new Map([['ice', 140], ['stationKeeping', 3]])];
+    const s = startCheckpoint(r, { at: T0, pilot: 'robot', fuel: 500, meters: first })!;
     const on = onTimeChain(r, s, 6);
-    const refuel = fuelCheckpoint(r, 2, { at: on[1].arrive + SEC, fuel: 400, ice: 140 });
+    const refuel = fuelCheckpoint(r, 2, { at: on[1].arrive + SEC, fuel: 400, meters: second });
     const dock = dockCheckpoint(r, 4, { at: on[3].arrive + 10 * SEC, pilot: 'robot' })!;
-    const ice = (now: number, ...since: RouteCheckpoint[]) => at(r, [s, ...since], now).ice;
+    const meters = (now: number, ...since: RouteCheckpoint[]) => at(r, [s, ...since], now).meters;
     for (const now of [T0 + SEC, on[0].depart + SEC, on[0].arrive + SEC, on[1].depart + SEC]) {
-      expect(ice(now, refuel)).toBe(40);
+      expect(meters(now, refuel)).toEqual(first);
     }
-    for (const now of [refuel.at, on[2].depart + SEC, on[2].arrive + SEC, on[3].depart + SEC]) expect(ice(now, refuel)).toBe(140);
+    for (const now of [refuel.at, on[2].depart + SEC, on[2].arrive + SEC, on[3].depart + SEC]) expect(meters(now, refuel)).toEqual(second);
     // … wherever the timetable goes on from since.
-    expect(ice(dock.at + SEC, refuel, dock)).toBe(140);
-    expect(ice(dock.departAt + SEC, refuel, dock)).toBe(140);
-    // An older game's does not say.
-    expect(ice(dock.at + SEC, refuel, dock, fuelCheckpoint(r, 4, { at: dock.at, fuel: 300 }))).toBeUndefined();
+    expect(meters(dock.at + SEC, refuel, dock)).toEqual(second);
+    expect(meters(dock.departAt + SEC, refuel, dock)).toEqual(second);
+    // An older game's has none.
+    expect(meters(dock.at + SEC, refuel, dock, fuelCheckpoint(r, 4, { at: dock.at, fuel: 300 }))).toBeUndefined();
   });
 
   it('fuel is clamped to the tanks fitted now', () => {

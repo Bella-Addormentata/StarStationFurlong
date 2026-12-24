@@ -2649,6 +2649,9 @@ describe('another consumer drawing through its own meter (a station move, say)',
     doc.getMap('other').set('drawn', 4);
     expect(readFuelLevel()).toBe(40);
     expect(fuelDrawDeficit(OTHER)).toBe(10 - 4);
+    // … nor when the level is written in the meantime.
+    writeFuelLevel(readFuelLevel(), 100);
+    expect(fuelDrawDeficit(OTHER)).toBe(10 - 4);
     otherDraws(doc, 7);
     expect(readFuelLevel()).toBe(40 - 7);
     expect(fuelDrawDeficit(OTHER)).toBe(0);

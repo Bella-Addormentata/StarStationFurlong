@@ -87,6 +87,13 @@ class Crew {
 }
 
 const METER = 'test-draws';
+/** What each player has drawn, through a meter of its own. */
+function drawsOf(crew: Crew): () => Y.Map<number> {
+  const drawn = (): Y.Map<number> => crew.ship.getMap('draws');
+  setFuelDrawMeter(METER, { read: () => sumOf(drawn().values()), subscribe: () => () => {} });
+  return drawn;
+}
+const sumOf = (of: Iterable<number>): number => [...of].reduce((a, b) => a + b, 0);
 /** All there is, with what the tanks have no room for yet, or less than nothing
  *  where that is owing. */
 const aboard = (capacity: number): number => { const { own, added, owing } = readFuelAboard(capacity); return own + added - owing; };
@@ -103,9 +110,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
     for (let seed = 1; seed <= RUNS; seed++) {
       const crew = new Crew(seed);
       const { pick, log } = crew;
-      /** What each player has drawn. */
-      const drawn = (): Y.Map<number> => crew.ship.getMap('draws');
-      setFuelDrawMeter(METER, { read: () => [...drawn().values()].reduce((a, b) => a + b, 0), subscribe: () => () => {} });
+      const drawn = drawsOf(crew);
       const capacity = [100, 300, 1000][pick(3)];
       let all = pick(100);
       crew.play(0);
@@ -160,7 +165,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         crew.play(who);
         // A game from before the ice goes by the record as it stands.
         const { level, meters } = crew.ship.getMap('ship').get('fuel') as FuelRecord;
-        const since = [...drawn().values()].reduce((a, b) => a + b, 0) - (meters?.[METER] ?? 0);
+        const since = sumOf(drawn().values()) - (meters?.[METER] ?? 0);
         expect([aboard(capacity), Math.max(0, level - since)], log.join('\n')).toEqual([all, readFuelAboard(capacity).own]);
       }
       crew.putIn(2, 40);
@@ -262,6 +267,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
     for (let seed = 1; seed <= RUNS; seed++) {
       const crew = new Crew(seed);
       const { pick, log } = crew;
+      const drawn = drawsOf(crew);
       // No two clocks more than a minute apart, as far as the timetable goes along with that.
       const clocks = [0, 0, 0].map(() => pick(2) * 1000 * (pick(60) - 30));
       let clock = START;
@@ -283,7 +289,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         crew.play(who);
         const flight = readRouteFlight(now)!;
         const where = `${flight.status} ${flight.legSeq}${flight.paused ? ' off the route' : ''}`;
-        switch (pick(9)) {
+        switch (pick(10)) {
           case 0: case 1: case 2: {
             const fuel = 20 * pick(6);
             crew.putIn(who, fuel);
@@ -301,6 +307,10 @@ describe('🧊⛽ three players who lose touch now and then', () => {
           case 4: case 5:
             clock += 1000 * (20 + pick(400));
             log.push(`${(clock - START) / 1000} s`);
+            break;
+          case 7:
+            drawn().set(`${who}`, (drawn().get(`${who}`) ?? 0) + fuelDrawDeficit(METER) + 1);
+            log.push(`${who} draws 1, ${where}`);
             break;
           case 6:
             if (who > 0) break;
@@ -325,7 +335,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         crew.play(who);
         const flight = readRouteFlight(now)!;
         const legs = flight.legSeq + (flight.status === 'in-flight' || flight.paused ? 1 : 0);
-        return aboard(CAPACITY) + legs * leg - FIRST - crew.made.reduce((a, b) => a + b, 0);
+        return aboard(CAPACITY) + legs * leg + sumOf(drawn().values()) - FIRST - sumOf(crew.made);
       });
       // Nothing but REFUELs. (One of those is lost to a rider's entry at the same moment, and pressed again.)
       const sums = refuels.reduce((all, more) => [...all, ...all.map((sum) => sum + more)], [0]);
