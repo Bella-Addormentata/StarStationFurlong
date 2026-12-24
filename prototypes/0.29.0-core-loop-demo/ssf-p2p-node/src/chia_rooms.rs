@@ -148,6 +148,10 @@ struct RoomCapPayload {
     /// ([`cap_lists_computer`]). Absent from a page that predates it.
     #[serde(default)]
     listed: Option<bool>,
+    /// The player waits for this room ([`cap_awaited`]). Absent from a
+    /// page that predates it, and from every cap that does not say so.
+    #[serde(default)]
+    awaited: bool,
 }
 
 fn default_true() -> bool {
@@ -229,6 +233,21 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
 pub fn cap_lists_computer(payload: &[u8]) -> Option<(bool, u64)> {
     let parsed: RoomCapPayload = serde_json::from_slice(payload).ok()?;
     parsed.listed.filter(|_| !parsed.prefetch).map(|on| (on, parsed.seq))
+}
+
+/// Whether a `cap` payload says that the player waits for its room: they
+/// have just asked for it, by pasting its pass or opening its link, and
+/// stand in front of a room that has not answered (the page's
+/// `roomAsked.ts`). It is a
+/// word about the moment, not about the room, so it is no part of the cap
+/// the node keeps ([`ChiaRoomCap`]): the node notes the time it heard it
+/// (`chia_knock::KnockAsks::ask`), and a knock for the room within the half
+/// hour after goes ahead of the node's other writes. A background
+/// prefetch's cap may say it too: USE PASS warms the room in the
+/// background, and that is the session a player waits on. `false` for a
+/// payload that cannot be read.
+pub fn cap_awaited(payload: &[u8]) -> bool {
+    serde_json::from_slice::<RoomCapPayload>(payload).is_ok_and(|parsed| parsed.awaited)
 }
 
 /// #231 P6b: file the member cards a `cap` payload carries into the address
@@ -686,6 +705,22 @@ mod tests {
         assert_eq!(cap_lists_computer(b"garbage"), None);
         // It is no part of the room's own cap.
         assert_eq!(parse_room_cap(&payload(key, ",\"listed\":false")), parse_room_cap(&payload(key, "")));
+    }
+
+    /// A cap says when the player waits for its room. It is a word about
+    /// the moment, which a pass prefetch's cap gives too: USE PASS warms the
+    /// room in the background, and that is what the player waits on. A page
+    /// that does not say it, an older page among them, says nothing. It is
+    /// no part of the room's own cap.
+    #[test]
+    fn a_cap_says_when_the_player_waits_for_its_room() {
+        let key = [6u8; 32];
+        assert!(cap_awaited(&payload(key, ",\"awaited\":true")));
+        assert!(cap_awaited(&payload(key, ",\"awaited\":true,\"prefetch\":true,\"seq\":7")), "a pass prefetch's cap says it too");
+        assert!(!cap_awaited(&payload(key, ",\"awaited\":false")));
+        assert!(!cap_awaited(&payload(key, ",\"seq\":7")), "a page that does not say it");
+        assert!(!cap_awaited(b"garbage"));
+        assert_eq!(parse_room_cap(&payload(key, ",\"awaited\":true")), parse_room_cap(&payload(key, "")));
     }
 
     #[test]

@@ -7,11 +7,17 @@
  * `picks` counts what was asked for and called off. A trip that has to look
  * something up before it leaves reads it before and after: another number means
  * that the player chose something else meanwhile.
+ *
+ * `asked` hears of each room as it is asked for (roomAsked.ts keeps those for
+ * the node, for longer than this wait lasts: a room that does not answer is
+ * given up here after seconds, and the player still wants in).
  */
 export class RoomWait {
   private wait: { roomId: string; forVat: boolean; limit?: ReturnType<typeof setTimeout> } | null = null;
 
   picks = 0;
+
+  constructor(private readonly asked: (roomId: string) => void = () => {}) {}
 
   /** The room waited for, or null. */
   get roomId(): string | null {
@@ -58,5 +64,6 @@ export class RoomWait {
     this.picks++;
     clearTimeout(this.wait?.limit);
     this.wait = next;
+    if (next) this.asked(next.roomId);
   }
 }

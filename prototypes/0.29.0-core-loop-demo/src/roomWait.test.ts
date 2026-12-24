@@ -64,4 +64,21 @@ describe('RoomWait', () => {
     expect(silent).not.toHaveBeenCalled();
     expect(wait.roomId).toBe('home');
   });
+
+  it('says which room the player asked for at each ask, and nothing when a wait is over', () => {
+    const asked = vi.fn();
+    const wait = new RoomWait(asked);
+    wait.forPass('far-room');
+    wait.forHome('home', 30_000, vi.fn());
+    expect(asked.mock.calls).toEqual([['far-room'], ['home']]);
+    // Given up, called off or entered: no ask, and the earlier one stands
+    // with whoever keeps it (roomAsked.ts), since the player still wants in.
+    vi.advanceTimersByTime(30_000);
+    wait.clear();
+    wait.endLook();
+    expect(asked).toHaveBeenCalledTimes(2);
+    // The same pass pasted again is asked for again.
+    wait.forPass('far-room');
+    expect(asked.mock.calls).toEqual([['far-room'], ['home'], ['far-room']]);
+  });
 });

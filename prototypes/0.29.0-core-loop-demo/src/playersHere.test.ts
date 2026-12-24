@@ -25,6 +25,7 @@ vi.stubGlobal('window', { addEventListener: (kind: string, hear: (typeof windows
 vi.mock('./network/NetworkProvider', () => ({
   NetworkProvider: class {
     markPassPrefetch(): void {}
+    setAwaitedProbe(): void {}
     connect = (): Promise<void> => new Promise(() => {});
     async disconnect(): Promise<void> {}
   },
