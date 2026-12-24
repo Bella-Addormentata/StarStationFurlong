@@ -4534,6 +4534,45 @@ fn knock_paced(wait: Option<Instant>, now: Instant) -> bool {
     wait.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(HEARTBEAT_RETRY_SECS))
 }
 
+/// 🚪 When the knock arm last rested ([`knock_paced`]), kept apart for
+/// the knocks the player waits for (`crate::knock_awaited`) and for all
+/// the others. Most of a node's knocks are the background's, for the
+/// rooms it keeps warm, and one of them that only waited, as a rule for a
+/// coin of the lobby dish, rests the arm for [`HEARTBEAT_RETRY_SECS`].
+/// A knock the player has just asked for is not held by that rest, in
+/// which the listing could take the coin it needs: it is tried at its
+/// first tick, and the arm rests for it only after a wait of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct KnockRests {
+    /// Since a knock the player waits for only waited.
+    awaited: Option<Instant>,
+    /// Since any other knock only waited.
+    others: Option<Instant>,
+}
+
+impl KnockRests {
+    /// The rest the arm goes by at a tick: the awaited knocks' own while
+    /// one of them is queued and would be written (`awaited`,
+    /// [`awaited_rooms`]), the arm then trying those alone
+    /// (`chia_knock::next_request`); else the others'.
+    fn of(&self, awaited: bool) -> Option<Instant> {
+        if awaited {
+            self.awaited
+        } else {
+            self.others
+        }
+    }
+
+    /// The same rest, for the try of a knock of that kind to begin or end.
+    fn of_mut(&mut self, awaited: bool) -> &mut Option<Instant> {
+        if awaited {
+            &mut self.awaited
+        } else {
+            &mut self.others
+        }
+    }
+}
+
 /// What the knock arm does with `req` once its knock failed with `e` at
 /// `now`, on the heartbeat's own `queue` and `wait` (stage 4 design §5.2).
 /// A wait ([`knock_attempt_counts`]) keeps its attempts and goes back in
@@ -4650,6 +4689,50 @@ impl ChainKnocked {
 /// own key ([`ChainKnocked`]). Either way it is per host, whatever the room.
 fn knock_skipped(book: &KnockBook, found: &ChainKnocked, host: &str, era: u64) -> bool {
     book.knocked_this_era(host, era) || found.holds(host, era)
+}
+
+/// Why the knock arm drops a queued request without trying it
+/// ([`knock_drop`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KnockDrop {
+    /// The room no longer uses cards: its toggle was turned, or the
+    /// browser declared the room public.
+    NoCards,
+    /// The host was knocked on this era already ([`knock_skipped`]).
+    Knocked,
+    /// The two are linked in the room meanwhile: a link by any path
+    /// cancels the knock.
+    Linked,
+}
+
+/// What the knock arm asks of a queued request before it tries it (stage
+/// 4 design §5.2): the room still uses cards (`uses_cards`), the host was
+/// not knocked on this era already (`knocked`), and the two are not
+/// linked meanwhile (`linked`). The first of the three that fails is why
+/// the request is dropped; `None` for a request that stands.
+fn knock_drop(uses_cards: bool, knocked: bool, linked: bool) -> Option<KnockDrop> {
+    match (uses_cards, knocked, linked) {
+        (false, _, _) => Some(KnockDrop::NoCards),
+        (true, true, _) => Some(KnockDrop::Knocked),
+        (true, false, true) => Some(KnockDrop::Linked),
+        (true, false, false) => None,
+    }
+}
+
+/// [`knock_drop`] of `req` in `era`, on the hub's word of the moment
+/// (`found`: [`ChainKnocked`]), and for a request that stands the key of
+/// its room, which its knock is written under. Asked by the knock arm of
+/// the request it takes, and of every queued request by [`awaited_rooms`],
+/// so that a knock the arm would drop is given no tick ahead of the
+/// listing. Each of the hub's locks is taken and given back in its turn.
+fn knock_stands(hub: &crate::SharedHub, found: &ChainKnocked, req: &KnockRequest, era: u64) -> Result<[u8; 32], KnockDrop> {
+    let cap = hub.chia_rooms.lock().unwrap().get(&req.room).cloned().filter(|c| c.may_use_cards());
+    let knocked = knock_skipped(&hub.knocks.lock().unwrap(), found, &req.host, era);
+    let linked = req.host.parse::<iroh::PublicKey>().is_ok_and(|pk| crate::linked_in_room(hub, &req.room, &pk));
+    match (knock_drop(cap.is_some(), knocked, linked), cap) {
+        (None, Some(cap)) => Ok(cap.room_key),
+        (why, _) => Err(why.unwrap_or(KnockDrop::NoCards)),
+    }
 }
 
 /// What the knock arm does with `req` once its knock in `era` was not
@@ -5470,20 +5553,27 @@ fn knock_arm_open(waiting: bool, peak: u32, paced: bool, paused: Option<Paused>)
 
 /// 🚪 The rooms of the queued knocks that the player waits for
 /// (`crate::knock_awaited`: a page said so in the last half hour, and this
-/// node is linked to nobody in the room yet). A knock for one of them is
-/// tried before the queue's other knocks (`chia_knock::next_request`) and
-/// before the listing's write of the tick ([`knock_goes_first`]), and is
-/// spaced from the beacon's and the SSF wallet's spends alone
-/// ([`knock_on_path`]). The queue is read first and its lock given back,
-/// so none is held while the hub's other locks are taken.
-fn awaited_rooms(hub: &crate::SharedHub, now: Instant) -> std::collections::HashSet<String> {
-    let rooms: Vec<String> = hub.knock_queue.lock().unwrap().iter().map(|req| req.room.clone()).collect();
-    rooms.into_iter().filter(|room| crate::knock_awaited(hub, room, now)).collect()
+/// node is linked to nobody in the room yet), and that the knock arm
+/// would still write in `era` ([`knock_stands`], with `found`). A knock
+/// for one of them is tried before the queue's other knocks
+/// (`chia_knock::next_request`) and before the listing's write of the
+/// tick ([`knock_goes_first`]), on a rest of its own ([`KnockRests`]),
+/// and is spaced from the beacon's and the SSF wallet's spends alone
+/// ([`knock_on_path`]). A request the arm would drop untried, its host
+/// knocked on this era already or its room no longer one that uses
+/// cards, names no room here: the listing is not held for it, and the
+/// arm takes the others in their turn. The queue is read first and its
+/// lock given back, so none is held while the hub's other locks are
+/// taken.
+fn awaited_rooms(hub: &crate::SharedHub, found: &ChainKnocked, era: u64, now: Instant) -> HashSet<String> {
+    let queued: Vec<KnockRequest> = hub.knock_queue.lock().unwrap().iter().cloned().collect();
+    queued.into_iter().filter(|req| knock_stands(hub, found, req, era).is_ok() && crate::knock_awaited(hub, &req.room, now)).map(|req| req.room).collect()
 }
 
 /// Whether the knock arm has this tick ahead of the listing's write: a
-/// knock the player waits for is queued (`awaited`), and the arm would take
-/// the tick (`arm_open`, [`knock_arm_open`]). One spend goes out per tick,
+/// knock the player waits for is queued and would be written (`awaited`,
+/// [`awaited_rooms`]), and the arm would take the tick (`arm_open`,
+/// [`knock_arm_open`]). One spend goes out per tick,
 /// in the order listing, knock, beacon, and each of a node's writes is
 /// held 32 to 64 blocks behind the one before it (§4.3 T4); the lobby dish
 /// gives each of its coins once in 32 blocks besides. So a listing that
@@ -5492,8 +5582,9 @@ fn awaited_rooms(hub: &crate::SharedHub, now: Instant) -> std::collections::Hash
 /// a room somebody is standing in front of. The listing is written at a
 /// later tick, behind the knock, as it would be behind any other write.
 ///
-/// While the arm rests after a knock that waited ([`knock_paced`]) it is
-/// not open, and the listing has those ticks. A knock that fails uses an
+/// While the arm rests after such a knock only waited ([`KnockRests`]) it
+/// is not open, and the listing has those ticks; the rest that another
+/// knock's wait began holds neither of the two. A knock that fails uses an
 /// attempt, and is dropped after [`MAX_KNOCK_ATTEMPTS`]. The one
 /// wait that takes every tick is T4's, behind the beacon's or the wallet's
 /// spend ([`spaced`]), and the rule holds the listing behind that spend as
@@ -6607,8 +6698,9 @@ pub async fn heartbeat_loop(
     // prints once ([`beacon_guard_note`]).
     let mut beacon_guard_said: Option<String> = None;
     // When the last knock only waited (`knock_failed`): the knock arm
-    // rests for the retry cadence from then (`knock_paced`).
-    let mut knock_wait: Option<Instant> = None;
+    // rests for the retry cadence from then (`knock_paced`), the knocks
+    // the player waits for on a rest of their own (`KnockRests`).
+    let mut knock_wait = KnockRests::default();
     // The line of each arm's last try, if that met T4's wait (§4.3,
     // `spaced`), so it is said once for a run of such ticks (`said_once`).
     let mut listing_said: Option<String> = None;
@@ -6940,8 +7032,10 @@ pub async fn heartbeat_loop(
                 let paused = paused_now(&mut foreign_pause, Some(era), now_unix);
                 // 🚪 A knock the player waits for has this tick, where its
                 // arm would take it ([`knock_goes_first`]); the listing is
-                // written at a later one, behind it.
-                let knock_first = knock_goes_first(!awaited_rooms(&hub, Instant::now()).is_empty(), knock_arm_open(knock_waiting, peak, knock_paced(knock_wait, Instant::now()), paused));
+                // written at a later one, behind it. The arm asks the same
+                // of the queue below, at its turn.
+                let awaited = !awaited_rooms(&hub, &chain_knocked, era, Instant::now()).is_empty();
+                let knock_first = knock_goes_first(awaited, knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));
                 let due = listing_due(step, retry_ok, paused) && !knock_first;
                 // Due, and the peak not aged out during the lookups above.
                 if due && !peak_aged("presence") {
@@ -7046,35 +7140,31 @@ pub async fn heartbeat_loop(
         // host was not knocked on this era already (the book's word, or this
         // run's finding that the knock's own key wrote: `knock_skipped`), and
         // the two are not linked meanwhile (a link by any path cancels the
-        // knock). Era-bound like presence: no write without a peak, inside
-        // the era's guard blocks, or on a peak the presence lookups above let
-        // age out.
+        // knock): `knock_stands`. Era-bound like presence: no write without
+        // a peak, inside the era's guard blocks, or on a peak the presence
+        // lookups above let age out.
         // The pause for another copy of this station (§10) holds the knocks
         // too: a request stays queued and goes out once the pause is over.
         // 📖 And the arm opens only with LIST ME's word for this tick, which
-        // its writer is handed: asked first, so with it off nothing is read
-        // or said for a knock.
+        // its writer is handed: with it off the queue was emptied above, so
+        // nothing is read or said for a knock.
         let knock_paused = paused_now(&mut foreign_pause, (peak > 0).then(|| chia_lane::era_of(peak)), now_unix);
-        let knock_open = listed.as_ref().filter(|_| knock_arm_open(knock_waiting, peak, knock_paced(knock_wait, Instant::now()), knock_paused) && !peak_aged("knock"));
+        // 🚪 The knocks the player waits for are tried first, and alone
+        // while one of them is queued, on a rest of their own
+        // ([`awaited_rooms`], [`KnockRests`]): the rest that a background
+        // knock's wait began does not hold them, and the writer is told
+        // which kind it writes.
+        let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());
+        let knock_open = listed.as_ref().filter(|_| knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(!waited_for.is_empty()), Instant::now()), knock_paused) && !peak_aged("knock"));
         if let Some(listed) = knock_open {
             let era = chia_lane::era_of(peak);
-            // 🚪 A knock for a room the player waits for is tried first,
-            // and the writer is told that it is one ([`awaited_rooms`]).
-            let waited_for = awaited_rooms(&hub, Instant::now());
             let next = loop {
-                let Some((req, awaited)) = crate::chia_knock::next_request(&mut hub.knock_queue.lock().unwrap(), |req| waited_for.contains(&req.room)) else { break None };
-                let cap = hub.chia_rooms.lock().unwrap().get(&req.room).cloned();
-                let Some(cap) = cap.filter(|c| c.may_use_cards()) else {
-                    println!("⛓️ ChiaHub knock: not knocking on {} for room {} — the room no longer uses cards", short(&req.host), req.room);
-                    continue;
-                };
-                if knock_skipped(&hub.knocks.lock().unwrap(), &chain_knocked, &req.host, era) {
-                    continue;
+                let Some((req, awaited)) = crate::chia_knock::next_request(&mut hub.knock_queue.lock().unwrap(), |req| waited_for.contains(&req.room), waited_for.is_empty()) else { break None };
+                match knock_stands(&hub, &chain_knocked, &req, era) {
+                    Ok(room_key) => break Some((req, room_key, awaited)),
+                    Err(KnockDrop::NoCards) => println!("⛓️ ChiaHub knock: not knocking on {} for room {} — the room no longer uses cards", short(&req.host), req.room),
+                    Err(KnockDrop::Knocked | KnockDrop::Linked) => {}
                 }
-                if req.host.parse::<iroh::PublicKey>().is_ok_and(|pk| crate::linked_in_room(&hub, &req.room, &pk)) {
-                    continue;
-                }
-                break Some((req, cap.room_key, awaited));
             };
             // No knock to try: none waits its turn, so the next wait is said.
             if next.is_none() {
@@ -7143,7 +7233,7 @@ pub async fn heartbeat_loop(
                         }
                     }
                     Ok(KnockDone::Written { hint, write }) => {
-                        knock_wait = None;
+                        *knock_wait.of_mut(awaited) = None;
                         println!("{}", knock_sent_line(write.acked, &req.host, &req.room, era, hint));
                         // 🚪 Said for the sign-off review (§10 row 8): this
                         // knock may stand beside the listing or another knock.
@@ -7172,7 +7262,7 @@ pub async fn heartbeat_loop(
                     // with its line, said below once for a run of such
                     // ticks (`said_once`).
                     Err(e) => {
-                        waits_its_turn = knock_not_written(req, &e, era, Instant::now(), &mut hub.knock_queue.lock().unwrap(), &mut knock_wait, &mut chain_knocked);
+                        waits_its_turn = knock_not_written(req, &e, era, Instant::now(), &mut hub.knock_queue.lock().unwrap(), knock_wait.of_mut(awaited), &mut chain_knocked);
                     }
                 }
                 if let Some(line) = audit_line {
@@ -11162,6 +11252,59 @@ mod tests {
         assert!(!open(true, 0, true, None), "no peak agreed");
         assert!(!open(true, ERA_BLOCKS - 1, true, None), "inside the era's guard");
         assert!(!open(true, mid_era, false, None), "the arm rests after a knock that waited: the listing has the tick");
+    }
+
+    /// The knock arm's rest is kept by kind ([`KnockRests`]). A background
+    /// knock that only waited, as most do for a coin of the lobby dish,
+    /// rests the arm for the others and not for a knock the player waits
+    /// for: that one is tried at its first tick, and has the tick ahead of
+    /// the listing. The arm rests for it by a wait of its own, and the
+    /// listing has those ticks; and once it is written, the others' rest
+    /// is where it stood.
+    #[test]
+    fn a_knock_the_player_waits_for_is_not_held_by_the_rest_another_knocks_wait_began() {
+        let t0 = Instant::now();
+        let mid_era = ERA_BLOCKS + 100;
+        let later = |secs: u64| t0 + Duration::from_secs(secs);
+        let open = |rests: &KnockRests, awaited: bool, now: Instant| knock_arm_open(true, mid_era, knock_paced(rests.of(awaited), now), None);
+        let mut rests = KnockRests::default();
+        assert!(open(&rests, false, t0) && open(&rests, true, t0), "nothing waited yet");
+
+        // A background knock only waits: the arm rests, for the others.
+        *rests.of_mut(false) = Some(t0);
+        assert!(!open(&rests, false, later(60)), "the others rest for the retry cadence");
+        assert!(open(&rests, true, later(60)), "a knock the player asks for a minute later is tried at its first tick");
+        assert!(knock_goes_first(true, open(&rests, true, later(60))), "and has that tick ahead of the listing");
+        assert!(!knock_goes_first(false, open(&rests, false, later(60))), "with no such knock the listing goes first, as ever");
+
+        // It waits in its turn: the arm rests for it by its own clock, and
+        // the listing has those ticks.
+        *rests.of_mut(true) = Some(later(60));
+        assert!(!knock_goes_first(true, open(&rests, true, later(120))), "the listing is not held while the arm rests");
+        assert!(!open(&rests, true, later(60 + HEARTBEAT_RETRY_SECS - 1)));
+        assert!(open(&rests, true, later(60 + HEARTBEAT_RETRY_SECS)), "tried again once its own rest has run");
+        assert!(!open(&rests, false, later(HEARTBEAT_RETRY_SECS - 1)));
+        assert!(open(&rests, false, later(HEARTBEAT_RETRY_SECS)), "the others' rest runs from their own wait");
+
+        // Written: its rest ends, and the others' is left as it stood.
+        *rests.of_mut(true) = None;
+        assert_eq!(rests, KnockRests { awaited: None, others: Some(t0) });
+    }
+
+    /// What the knock arm asks of a queued request before it tries it
+    /// ([`knock_drop`]), in the order the arm always asked: the room's
+    /// cards, the era's one knock for the host, the link. A request that
+    /// fails one is dropped untried, and names no room the player waits
+    /// for ([`awaited_rooms`]), so the listing's write is not held for it.
+    #[test]
+    fn a_queued_knock_stands_while_its_room_uses_cards_its_host_was_not_knocked_on_and_the_two_are_not_linked() {
+        assert_eq!(knock_drop(true, false, false), None, "it stands");
+        for (knocked, linked) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(knock_drop(false, knocked, linked), Some(KnockDrop::NoCards), "the room's word first: {knocked} {linked}");
+        }
+        assert_eq!(knock_drop(true, true, false), Some(KnockDrop::Knocked));
+        assert_eq!(knock_drop(true, true, true), Some(KnockDrop::Knocked), "the era's knock before the link");
+        assert_eq!(knock_drop(true, false, true), Some(KnockDrop::Linked));
     }
 
     /// The chain's second word on a spend the peers refused for good

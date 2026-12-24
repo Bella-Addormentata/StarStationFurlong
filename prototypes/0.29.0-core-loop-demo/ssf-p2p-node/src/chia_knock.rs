@@ -162,13 +162,18 @@ pub fn enqueue(queue: &mut VecDeque<KnockRequest>, req: KnockRequest) -> bool {
 }
 
 /// The request the knock arm tries next, and whether the player waits for
-/// it: the first queued one `awaited` says so of, else the first. The rest
-/// keep their order. Only a build that writes has a knock arm to ask.
+/// it: the first queued one `awaited` says so of; else the first, where
+/// the arm takes the others at this tick (`others`), and none where it
+/// does not. The rest keep their order. While a knock the player waits
+/// for is queued the arm tries those alone, on a rest of their own
+/// (`chia_publish::KnockRests`), so `others` is off then. Only a build
+/// that writes has a knock arm to ask.
 #[cfg(feature = "chia-publish")]
-pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockRequest) -> bool) -> Option<(KnockRequest, bool)> {
+pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockRequest) -> bool, others: bool) -> Option<(KnockRequest, bool)> {
     match queue.iter().position(awaited) {
         Some(at) => queue.remove(at).map(|req| (req, true)),
-        None => queue.pop_front().map(|req| (req, false)),
+        None if others => queue.pop_front().map(|req| (req, false)),
+        None => None,
     }
 }
 
@@ -1116,21 +1121,25 @@ mod tests {
             assert!(enqueue(&mut q, req(room, "H")));
         }
         // Nobody waits: the first, as the queue always gave it.
-        assert_eq!(next_request(&mut q, |_| false), Some((req("a", "H"), false)));
+        assert_eq!(next_request(&mut q, |_| false, true), Some((req("a", "H"), false)));
         assert_eq!(rooms(&q), ["b", "c", "d"]);
         // The player waits for c and d: the first of those, wherever it
         // stands, and the rest keep their order.
         let waits = |k: &KnockRequest| k.room == "c" || k.room == "d";
-        assert_eq!(next_request(&mut q, waits), Some((req("c", "H"), true)));
+        assert_eq!(next_request(&mut q, waits, false), Some((req("c", "H"), true)));
         assert_eq!(rooms(&q), ["b", "d"]);
-        assert_eq!(next_request(&mut q, waits), Some((req("d", "H"), true)));
-        assert_eq!(next_request(&mut q, waits), Some((req("b", "H"), false)), "then the others, in turn");
-        assert_eq!(next_request(&mut q, waits), None);
+        assert_eq!(next_request(&mut q, waits, false), Some((req("d", "H"), true)));
+        // The arm open to the awaited knocks alone takes no other: the
+        // rest stay queued, in their order, for a tick that takes them.
+        assert_eq!(next_request(&mut q, waits, false), None, "none of the others while the arm is theirs alone");
+        assert_eq!(rooms(&q), ["b"]);
+        assert_eq!(next_request(&mut q, waits, true), Some((req("b", "H"), false)), "then the others, in turn");
+        assert_eq!(next_request(&mut q, waits, true), None);
         // One that failed and went back to the end is still the first
         // tried while its room is waited for.
         q.push_back(req("b", "H"));
         q.push_back(req("c", "H"));
-        assert_eq!(next_request(&mut q, waits).map(|(k, awaited)| (k.room, awaited)), Some(("c".into(), true)));
+        assert_eq!(next_request(&mut q, waits, false).map(|(k, awaited)| (k.room, awaited)), Some(("c".into(), true)));
     }
 
     #[test]
