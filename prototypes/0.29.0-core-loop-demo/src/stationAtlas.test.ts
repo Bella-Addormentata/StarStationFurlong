@@ -1117,6 +1117,8 @@ describe('⚡ what a module uses and makes of power travels with the atlas', () 
     expect(at(later + 2000, crowd)).toBe(later + 1000);
     expect(at(2 * later, crowd)).toBe(2 * later);
     expect(at(2 * later + 1000, machines)).toBe(2 * later + 1000);
+    // Plants make as much as the machines did.
+    expect(at(2 * later + 2000, { ...machines, plants: 4 })).toBe(2 * later + 2000);
     clock.mockRestore();
   });
 });

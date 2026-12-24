@@ -51,6 +51,12 @@ export function waterIn(itemId: string): { has: number; needs: number; wants: nu
   return i < 0 ? null : { ...pools[i], has: waterHere().has[i], wants: waterHere().wants[i] };
 }
 
+/** What this player's pack brought here is in the module's record. */
+function noteBrought(): void {
+  const brought = meltedFor(buildRoomId());
+  if (brought) noteMelted(brought.pack, brought.all);
+}
+
 /** Melt ice out of the player's pack here, as much as there is and `most` at
  *  most, asked when it is this one's turn at the pack: how much that was; or why
  *  it could not be done. */
@@ -59,8 +65,10 @@ export async function meltIce(most = (): number => Infinity): Promise<number | '
   const roomId = buildRoomId();
   return withPack(() => {
     // Another tab may have been first, or the player have left.
+    if (buildRoomId() !== roomId) return 0;
+    noteBrought();
     const units = Math.min(most(), readPack().ice);
-    if (units < 1 || buildRoomId() !== roomId) return 0;
+    if (units < 1) return 0;
     const brought = spendIce(units, roomId, meltedOf);
     if (!brought) return 'unsaved';
     noteMelted(brought.pack, brought.all);
@@ -75,13 +83,12 @@ export function isWatered(itemId: string): boolean {
   return !water || water.has >= water.needs;
 }
 
-/** What this player's pack brought here is in the module's record, and so is
- *  when the plants got their water: looked at once a second (main.ts
- *  tendBuilds), as settleMade does for the workshop. */
+/** The module's record has what was brought, and when the plants got their
+ *  water: looked at once a second (main.ts tendBuilds), as settleMade does for
+ *  the workshop. */
 export function settleWater(): void {
   if (!roomStateHere()) return;
-  const brought = meltedFor(buildRoomId());
-  if (brought) noteMelted(brought.pack, brought.all);
+  noteBrought();
   const { ids, pools } = ownWater();
   noteSown(ids.filter((id, i) => pools[i].first && isWatered(id)));
 }

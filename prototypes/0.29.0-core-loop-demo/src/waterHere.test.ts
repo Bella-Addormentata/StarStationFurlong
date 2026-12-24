@@ -69,6 +69,18 @@ describe('ice out of the pack', () => {
     expect(readPack().ice).toBe(15);
   });
 
+  it('is no more than that either where the other click came in another tab, whose room has not said so yet', async () => {
+    put('p', 'lazy-pool');
+    carry(45);
+    await meltIce(wanted('p'));
+    // The room as this tab still has it, with the pack they share.
+    enter(new Y.Doc());
+    put('p', 'lazy-pool');
+    expect(waterIn('p')).toMatchObject({ has: 0, wants: 30 });
+    expect(await meltIce(wanted('p'))).toBe(0);
+    expect([readPack().ice, waterIn('p')!.has]).toEqual([15, 30]);
+  });
+
   it('is no more than there is of it, and stays in a pack that cannot be saved, or while the room is coming in', async () => {
     expect(await meltIce()).toBe(0);
     carry(5);
