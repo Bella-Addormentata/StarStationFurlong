@@ -107,6 +107,6 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, play
       const news = cleanPower(entry.power);
       const more = crowds.get(entry.roomId)?.takes ?? 0;
       return news && more > 0 ? { ...news, use: news.use + more } : news;
-    }),
+    }, now),
   };
 }
