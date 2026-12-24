@@ -13,6 +13,7 @@ import {
 } from './shipDoc';
 import { installRouteFlight, readRouteFlight, refuelShipRoute, takeIceFuelOnRoute } from './shipRoute';
 import type { ShipRoute } from './shipRoute';
+import { TRIM_FUEL, TRIM_STEP_KM, bindStationKeepingDoc, readFuelDrawn, readOrbitTrim, writeTrimBurn } from './stationKeeping';
 
 /** How many random runs each test makes, and how long it may take. */
 const RUNS = 150;
@@ -144,6 +145,69 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       for (const who of [0, 1, 2]) {
         crew.play(who);
         expect([aboard(capacity), readFuelLevel(capacity)], log.join('\n')).toEqual([all, Math.min(all, capacity)]);
+      }
+    }
+  }, LIMIT_MS);
+
+  it('fire trim burns and put ice in: no burn is lost, and each that counts is paid for', () => {
+    const capacity = 100;
+    const START = Date.UTC(2026, 8, 27, 14);
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const crew = new Crew(seed);
+      const { pick, log } = crew;
+      const play = (who: number): void => {
+        crew.play(who);
+        bindStationKeepingDoc(crew.ship);
+      };
+      // Where there is always enough, every burn counts.
+      const plenty = pick(2) === 1;
+      const least = plenty ? STEPS + 1 : 0;
+      let all = least + pick(3);
+      let fired = 0;
+      let steps = 0;
+      play(0);
+      writeFuelLevel(all, capacity);
+      crew.meetAll();
+      log.push(`${all} in the tanks`);
+      for (let step = 0; step < STEPS; step++) {
+        const who = pick(3);
+        play(who);
+        const level = readFuelLevel(capacity);
+        switch (pick(plenty ? 7 : 6)) {
+          case 0: {
+            const fuel = 1 + pick(3);
+            crew.putIn(who, fuel);
+            all += fuel;
+            log.push(`${who} puts ${fuel} in`);
+            break;
+          }
+          case 1: case 2: case 3:
+            if (level < TRIM_FUEL) break;
+            fired += 1;
+            steps += fired % 2 ? 1 : -1;
+            expect(writeTrimBurn({
+              planetId: 'planet-sovereign', slot: 0, dir: fired % 2 ? 'raise' : 'lower', at: START + 1000 * step, fuel: TRIM_FUEL, cap: capacity,
+            })).toBe(true);
+            log.push(`${who} burns 1 of ${level}`);
+            break;
+          case 6:
+            if (who > 0) break;
+            all += 60 - aboard(capacity);
+            writeFuelLevel(60, capacity);
+            log.push(`the helm puts 60 in for ${level}`);
+            break;
+          default:
+            crew.someMeet(who);
+        }
+      }
+      crew.meetAll();
+      const [count, up] = [readFuelDrawn() / TRIM_FUEL, (readOrbitTrim()?.dRadiusKm ?? 0) / TRIM_STEP_KM];
+      if (plenty) expect([count, up], log.join('\n')).toEqual([fired, steps]);
+      else expect(count, log.join('\n')).toBeLessThanOrEqual(fired);
+      for (const who of [0, 1, 2]) {
+        play(who);
+        const trim = (readOrbitTrim()?.dRadiusKm ?? 0) / TRIM_STEP_KM;
+        expect([readFuelDrawn(), trim, aboard(capacity)], log.join('\n')).toEqual([count * TRIM_FUEL, up, all - count * TRIM_FUEL]);
       }
     }
   }, LIMIT_MS);

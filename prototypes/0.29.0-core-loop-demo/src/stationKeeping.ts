@@ -65,7 +65,9 @@
  * lockout keeps the burn firing at the write. The replay starts from the
  * settlement, a dropped burn stays dropped whatever the next REFUEL brings,
  * and the next burn clears the entries it covered. So the log holds only the
- * burns since the last level write. A burn that reaches us after a level
+ * burns since the last level write (🧊 or since the last that did more than take
+ * in fuel made of ice: a REFUEL whose writer never heard of that one may take
+ * its place, and then the burns it settled count again). A burn that reaches us after a level
  * write settled later ones cannot be replayed before them: it applies, and
  * fires, at the time of the last one. The level is still one value: a stale
  * level write that wins the merge (from a tab offline across other level
@@ -112,7 +114,9 @@ import * as Y from 'yjs';
 import type { DoorRecord } from './doorsDoc';
 import { ORBIT_EPOCH_MS, ORBIT_TIME_SCALE, baseOrbit, circularOrbit, isUsableOrbit, orbitalSeconds, wrapAngle } from './orbits';
 import type { CircularOrbit } from './orbits';
-import { FUEL_METER_MAX, fuelCeiling, isFuelFolded, readFuelSettlement, readyFuel, setFuelDrawMeter, shipVersion, subscribeShip } from './shipDoc';
+import {
+  FUEL_METER_MAX, fuelCeiling, isFuelFolded, readFuelMade, readFuelSettlement, readyFuel, setFuelDrawMeter, shipVersion, subscribeShip,
+} from './shipDoc';
 import { berthDoorIds, isBerthDoor, readAtlas, roomIdFromSeed } from './stationAtlas';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import { MAX_ORBIT_SLOTS, isStationRoom, orbitAfterMove, planetById } from './stations';
@@ -319,6 +323,10 @@ export interface TrimBurn {
    *  could draw on (shipDoc.fuelCeiling). Left out (a burn from before), the
    *  level as written. */
   cap?: number;
+  /** 🧊 How much fuel made of ice had ever come in by then, as far as its game
+   *  knew (shipDoc.readFuelMade): that could pay for it too, and what came in
+   *  later brings back no burn that was dropped. Left out, none. */
+  ice?: number;
   /** The station's shared trim this burn went on from, on the same orbit,
    *  when it was newer than this room's own (another of the station's helm
    *  rooms burned since: readSharedTrim, isNewerTrim). The replay starts the
@@ -496,7 +504,7 @@ export function isTrimBurn(v: unknown): v is TrimBurn {
     && isDirection(r.dir)
     && isBurnTime(r.at)
     && typeof r.fuel === 'number' && r.fuel > 0 && r.fuel <= MAX_BURN_FUEL
-    && (r.cap === undefined || (typeof r.cap === 'number' && r.cap >= 0 && r.cap <= FUEL_METER_MAX))
+    && [r.cap, r.ice].every((v) => v === undefined || (typeof v === 'number' && v >= 0 && v <= FUEL_METER_MAX))
     && (r.from === undefined || (isOrbitTrim(r.from) && r.from.planetId === r.planetId && r.from.slot === r.slot))
     && (r.order === undefined
       || (typeof r.order === 'number' && r.order > (r.at as number) && r.order <= MAX_ORDER));
@@ -505,10 +513,6 @@ export function isTrimBurn(v: unknown): v is TrimBurn {
 /** A settlement names at most this many log keys: every burn since the last
  *  one, and any it covered that no burn has cleared since. */
 const MAX_SETTLED_BURNS = 2 * MAX_LOG;
-/** 🧊⛽ Burns that a fold settled (shipDoc.ts) stay in the log until there are
- *  this many: a REFUEL or a DEPART whose writer never heard of them may take
- *  the fold's place, and then they count again. */
-const MAX_FOLDED_BURNS = 64;
 /** A log key is `burn:`, a client id and a time: well under this. */
 const MAX_BURN_KEY_LEN = 64;
 
@@ -605,6 +609,7 @@ function lastFiredPerOrbit(fired: readonly FiredBurn[]): FiredBurn[] {
 function cleanBurn(b: TrimBurn): TrimBurn {
   const out: TrimBurn = { ...basisFields(b), dir: b.dir, at: b.at, fuel: b.fuel };
   if (b.cap !== undefined) out.cap = b.cap;
+  if (b.ice !== undefined) out.ice = b.ice;
   if (b.from !== undefined) out.from = cleanTrim(b.from);
   if (b.order !== undefined) out.order = b.order;
   return out;
@@ -810,8 +815,9 @@ export interface BurnRun {
 }
 
 /** The fuel a run of burns may draw up to, by the capacity a burn was made
- *  against (TrimBurn.cap; Infinity for one that carries none). */
-export type BurnCeiling = (capacity: number) => number;
+ *  against (TrimBurn.cap; Infinity for one that carries none) and the fuel made
+ *  of ice it knew of (TrimBurn.ice; else 0). */
+export type BurnCeiling = (capacity: number, ice: number) => number;
 
 /** The orbit a trim or a burn names, as a key: its planet and slot, and
  *  🎚️ the altitude base it trims (OrbitTrim.base), as lastFiredPerOrbit keys
@@ -858,7 +864,7 @@ function runBurns(
   for (const [i, burn] of sorted.entries()) {
     // Never past what a meter reading can hold: a reading past it counts as
     // none, which would refund every burn before it.
-    const limit = Math.min(FUEL_METER_MAX, ceiling(burn.cap ?? Number.POSITIVE_INFINITY));
+    const limit = Math.min(FUEL_METER_MAX, ceiling(burn.cap ?? Number.POSITIVE_INFINITY, burn.ice ?? 0));
     if (fuelDrawn + burn.fuel > limit) continue;
     fuelDrawn += burn.fuel;
     const at = burn.at < frontier ? frontier : burn.at;
@@ -1122,7 +1128,8 @@ interface RoomReplay {
   covered: ReadonlySet<string>;
   /** Those of them still in the map: the next burn clears them. */
   settledKeys: string[];
-  /** Burns in the log the settlement does not cover yet. */
+  /** Burns in the log the settlement does not cover yet, and those it covers
+   *  as long as only a fold says so (shipDoc.isFuelFolded): they stay. */
   pending: number;
   /** The latest place among them (placeOf) and along the trims the replay
    *  leaves (OrbitTrim.place), or -Infinity: a burn written now replays
@@ -1323,7 +1330,7 @@ function replayLog(ceiling: BurnCeiling): RoomReplay {
     fired,
     covered,
     settledKeys,
-    pending: waiting,
+    pending: waiting + (isFuelFolded() ? settledKeys.length : 0),
     place: Math.max(
       inOrder.length ? placeOf(inOrder[inOrder.length - 1].burn) : Number.NEGATIVE_INFINITY,
       ...run.trims.map(trimPlace),
@@ -1364,14 +1371,15 @@ function replayRoom(): RoomReplay {
   }
   replaying = true;
   try {
-    // One ceiling per capacity the burns were made against: most rooms
-    // have one or two.
-    const ceilings = new Map<number, number>();
-    const replay = replayLog((capacity) => {
-      let ceiling = ceilings.get(capacity);
+    // One ceiling per capacity the burns were made against, and 🧊 fuel they
+    // knew of: most rooms have one or two.
+    const ceilings = new Map<string, number>();
+    const replay = replayLog((capacity, ice) => {
+      const key = `${capacity} ${ice}`;
+      let ceiling = ceilings.get(key);
       if (ceiling === undefined) {
-        ceiling = fuelCeiling(METER, capacity);
-        ceilings.set(capacity, ceiling);
+        ceiling = fuelCeiling(METER, capacity, ice);
+        ceilings.set(key, ceiling);
       }
       return ceiling;
     });
@@ -1496,8 +1504,7 @@ export function isBurnLogFull(): boolean {
  * the same moment keeps its cost too (see shipDoc.setFuelDrawMeter); only
  * when the level alone cannot pay for it, the level takes in what was made of
  * ice since first (shipDoc.readyFuel). The same write clears the entries the
- * last level write settled, but those that only such a taking in did stay a
- * while (MAX_FOLDED_BURNS). The burn
+ * last level write settled, unless that was only such a taking in. The burn
  * replays after every burn the log holds as it is written, and every burn
  * along the trim it carries (TrimBurn.order, OrbitTrim.place), so the trim
  * it went on from is the trim it applies to. Owner-gated
@@ -1520,7 +1527,9 @@ export function writeTrimBurn(burn: TrimBurn): boolean {
   // wherever that burn was written (TrimBurn.order, OrbitTrim.place).
   const seen = Math.max(place, trimPlace(clean.from ?? null));
   if (seen >= placeOf(clean)) clean.order = Math.min(MAX_ORDER, seen + 1);
-  const settledForGood = !isFuelFolded() || settledKeys.length >= MAX_FOLDED_BURNS;
+  const settledForGood = !isFuelFolded();
+  const made = readFuelMade();
+  if (made > 0) clean.ice = made;
   boundDoc!.transact(() => {
     if (clean.cap !== undefined) readyFuel(clean.fuel, clean.cap);
     if (settledForGood) for (const settledKey of settledKeys) keepMap!.delete(settledKey);

@@ -403,8 +403,14 @@ function sanitizeFlightRecord(r: FlightRecord): FlightRecord {
 // those calls: the meter hands it a settlement (FuelDrawMeter.settle), kept
 // beside the meter's reading, naming what the level has paid for and what was
 // dropped. A later REFUEL that raises the ceiling brings nothing dropped back,
-// and the consumer can clear what was settled from its own records. (Ice on top
-// raises no ceiling, so it brings nothing back either, whoever put it in.)
+// and the consumer can clear what was settled from its own records. Nor does ice
+// on top bring anything back, whoever put it in: a draw says how much of it its
+// own game knew of, and only that raises the ceiling it is held against. (What a
+// fold settled counts as long as the fold does, so those draws stay in the
+// consumer's records till a full level write settles them. And of two folds at
+// once one stands, like of any two level writes: where each knew of draws that
+// the other didn't, one that was dropped in one game may count for all in the
+// end. Whichever count, each is paid for once.)
 //
 // A build from before the meters writes the level alone (`{ level }`), which
 // drops every reading and settlement from the record: for station keeping,
@@ -597,6 +603,13 @@ function cameIn(rec: FuelRecord): { all: number; tookIn: number } {
   return { all: 0, tookIn: 0 };
 }
 
+/** 🧊⛽ All the fuel that ever came in through the meter that adds, for a draw
+ *  that says how much of it its game knew of (fuelCeiling). */
+export function readFuelMade(): number {
+  for (const { meter } of drawMeters.values()) if (meter.adds) return meterValue(meter.read());
+  return 0;
+}
+
 /** Tanks that nobody has written a level for. */
 const EMPTY_TANKS: FuelRecord = { level: 0 };
 
@@ -700,11 +713,13 @@ export function fuelDrawDeficit(name: string): number {
  *  it passes the capacity each draw was made against, so a later change of
  *  tanks never takes back a draw it paid for. A record from before
  *  per-meter readings is read against their sum. No record, no fuel: 0.
- *  What is on top of the level pays for nothing yet (readyFuel). */
-export function fuelCeiling(name: string, capacity = Number.POSITIVE_INFINITY): number {
+ *  🧊 `made` is how much of what came in on top of the level its game knew of
+ *  when it made the draw (readFuelMade): that pays for it as well, and no more. */
+export function fuelCeiling(name: string, capacity = Number.POSITIVE_INFINITY, made = 0): number {
   const rec = fuelRecord();
   if (!rec) return 0;
-  const held = capacity >= 0 ? Math.min(rec.level, capacity) : 0;
+  const { all, tookIn } = cameIn(rec);
+  const held = (capacity >= 0 ? Math.min(rec.level, capacity) : 0) + Math.max(0, Math.min(made, all) - tookIn);
   const recorded = recordedMeters(rec);
   let others = 0;
   for (const [other, { meter }] of drawMeters) {

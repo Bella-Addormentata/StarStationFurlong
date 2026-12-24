@@ -19,6 +19,7 @@ import {
   fuelDrawDeficit,
   readFuelAboard,
   readFuelLevel,
+  readyFuel,
   readFuelSettlement,
   setFuelDrawMeter,
   subscribeShip,
@@ -2815,45 +2816,98 @@ describe('🧊⛽ fuel made of ice (iceFuelDoc.ts) beside the trims', () => {
     }
   });
 
-  it.each([[900, 100], [100, 900]])('loses no burn to a REFUEL that heard of none of them (clients %i, %i)', (first, second) => {
+  it.each([[900, 100, 3], [100, 900, 3], [900, 100, 91], [100, 900, 91]])('loses no burn to a REFUEL that heard of none of them (clients %i, %i, %i burns)', (first, second, burns) => {
     const [a, b] = [first, second].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
     bind(a);
     writeFuelLevel(TRIM_FUEL, 100);
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
     // The level pays for the first burn, the ice for the others. The second
     // settles the first, and the third would clear it.
+    const at = (n: number): number => T0 + n * BURN_MS;
     fire('raise', T0);
-    noteIceFuel('ann', 20);
-    for (const n of [1, 2]) fire('raise', T0 + n * BURN_MS);
-    expect(logged(a)).toBe(3);
+    noteIceFuel('ann', 100);
+    for (let n = 1; n < burns; n++) fire(n % 2 ? 'lower' : 'raise', at(n));
+    expect(logged(a)).toBe(burns);
     bind(b);
     writeFuelLevel(50, 100);
     sync(a, b);
     for (const doc of [a, b]) {
       bind(doc);
-      expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 3 * TRIM_STEP_KM });
-      expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([3 * TRIM_FUEL, 70 - 3 * TRIM_FUEL]);
+      expect(readOrbitTrim()).toMatchObject({ dRadiusKm: TRIM_STEP_KM, seq: burns });
+      expect([readFuelDrawn(), readFuelAboard(100).level]).toEqual([burns * TRIM_FUEL, Math.min(100, 150 - burns * TRIM_FUEL)]);
     }
     // The next level write settles them for good, and the next burn clears them.
     writeFuelLevel(readFuelLevel(100), 100);
-    fire('raise', T0 + 3 * BURN_MS);
+    fire('raise', at(burns));
     expect(logged(b)).toBe(1);
-    expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 4 * TRIM_STEP_KM });
+    expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 2 * TRIM_STEP_KM, seq: burns + 1 });
   });
 
-  it('clears the burns it paid for all the same once there are many', () => {
+  it('pays for no more burns than it is enough for, whatever they say of it', () => {
     const doc = bind(new Y.Doc());
-    let now = T0;
-    const burns = (n: number): void => { for (let i = 0; i < n; i++) fire(i % 2 ? 'lower' : 'raise', (now += BURN_MS)); };
-    noteIceFuel('ann', 80);
-    burns(80);
-    noteIceFuel('ann', 180);
-    burns(1);
-    expect(logged(doc)).toBe(81);
-    burns(1);
-    expect(logged(doc)).toBe(2);
-    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([82 * TRIM_FUEL, 180 - 82 * TRIM_FUEL]);
-    expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 2 * TRIM_STEP_KM });
+    const at = (n: number): number => T0 + n * BURN_MS;
+    writeFuelLevel(TRIM_FUEL, 100);
+    noteIceFuel('ann', TRIM_FUEL);
+    doc.transact(() => {
+      for (const n of [0, 1, 2]) doc.getMap('stationKeeping').set(`burn:7:${at(n)}`, burnAt(at(n), 'raise', { cap: 100, ice: 1_000 }));
+    });
+    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([2 * TRIM_FUEL, 0]);
+    for (const ice of [-1, Number.NaN, 2 * FUEL_METER_MAX, '20', null]) {
+      expect(isTrimBurn({ ...burnAt(T0, 'raise'), ice }), String(ice)).toBe(false);
+    }
+    expect(isTrimBurn(burnAt(T0, 'raise', { ice: 0 }))).toBe(true);
+  });
+
+  it('settles no burn for good, however many: a full log waits for a REFUEL', () => {
+    const doc = bind(new Y.Doc());
+    const at = (n: number): number => T0 + n * BURN_MS;
+    const cap = 5_000;
+    noteIceFuel('ann', 1_500);
+    readyFuel(1, cap);
+    doc.transact(() => {
+      for (let n = 1; n < MAX_LOG; n++) doc.getMap('stationKeeping').set(`burn:${doc.clientID}:${at(n)}`, burnAt(at(n), n % 2 ? 'raise' : 'lower', { cap, ice: 1_500 }));
+    });
+    noteIceFuel('ann', 3_000);
+    readyFuel(3_000 - MAX_LOG, cap);
+    expect((stored(doc) as FuelRecord).level).toBe(3_000 - (MAX_LOG - 1));
+    expect([logged(doc), isBurnLogFull()]).toEqual([MAX_LOG - 1, false]);
+    expect(writeTrimBurn(burnAt(at(MAX_LOG), 'raise', { cap }))).toBe(true);
+    expect([logged(doc), isBurnLogFull()]).toEqual([MAX_LOG, true]);
+    expect(writeTrimBurn(burnAt(at(MAX_LOG + 1), 'raise', { cap }))).toBe(false);
+    writeFuelLevel(readFuelLevel(cap), cap);
+    expect(isBurnLogFull()).toBe(false);
+    expect(writeTrimBurn(burnAt(at(MAX_LOG + 1), 'raise', { cap }))).toBe(true);
+    expect(logged(doc)).toBe(1);
+    expect([readFuelDrawn(), readFuelLevel(cap)]).toEqual([MAX_LOG + 1, 3_000 - (MAX_LOG + 1)]);
+  });
+
+  it.each([[900, 100], [100, 900]])('that two games take in at once, each with burns the other had not heard of, pays for each burn that counts (clients %i, %i)', (first, second) => {
+    const [a, b] = [first, second].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
+    bind(a);
+    writeFuelLevel(TRIM_FUEL, 100);
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    // Both spend the last there is. `a` hears of it, and drops the later one.
+    fire('raise', T0);
+    bind(b);
+    fire('lower', T0 + 40);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    bind(a);
+    expect([readFuelDrawn(), readOrbitTrim()!.dRadiusKm]).toEqual([TRIM_FUEL, TRIM_STEP_KM]);
+    // Before `b` hears anything, ice goes in here and there, and pays for a burn.
+    noteIceFuel('ann', 20);
+    fire('raise', T0 + 2 * BURN_MS);
+    bind(b);
+    noteIceFuel('ben', 30);
+    fire('raise', T0 + 2 * BURN_MS + 40);
+    sync(a, b);
+    // The word of one of them stands. By that of `b` its first burn counts, and
+    // the ice pays for the first of `a` too.
+    const [count, up] = second > first ? [4, 2] : [3, 3];
+    for (const doc of [a, b]) {
+      bind(doc);
+      expect([readFuelDrawn(), readOrbitTrim()!.dRadiusKm]).toEqual([count * TRIM_FUEL, up * TRIM_STEP_KM]);
+      expect(readFuelLevel(100)).toBe(TRIM_FUEL + 50 - count * TRIM_FUEL);
+    }
   });
 });
 
