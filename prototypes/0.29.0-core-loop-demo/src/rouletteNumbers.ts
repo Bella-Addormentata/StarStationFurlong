@@ -19,6 +19,8 @@
  * after it have pushed it off.
  */
 
+import { isFairOnlyInc } from './computedFairOnly';
+
 /** How many numbers are kept, and shown. */
 export const NUMBERS_KEPT = 12;
 
@@ -27,8 +29,8 @@ export const NUMBERS_KEPT = 12;
  *  to the owner's robot, or back to the players, is a new incarnation, whose
  *  rounds count from 1 again.) By those names a page tells one number from
  *  another, and by `nth`, the count of the table's removals before it, which
- *  incarnation is the later one: whatever it hears of first, that the wheel
- *  changed hands or a list some other page has written since. */
+ *  incarnation is the later one (latestFirst): whatever it hears of first,
+ *  that the wheel changed hands or a list some other page has written since. */
 export type KeptNumbers = ReadonlyArray<{
   readonly inc: string;
   readonly nth: number;
@@ -84,6 +86,14 @@ export function numbersOf(k: KeptNumbers | null): number[] {
 
 type Part = KeptNumbers[number];
 
+/** The order of two incarnations, the later one first. Each ends with its
+ *  removal's mark before the next one opens, so the later one has more of them
+ *  before it. Only a FAIR ONLY game ends without (casinoDoc computedIncEnded):
+ *  the one after it has as many, so of two with as many the FAIR ONLY one is
+ *  the earlier. */
+const latestFirst = (a: Omit<Part, 'n'>, b: Omit<Part, 'n'>): number =>
+  b.nth - a.nth || Number(isFairOnlyInc(a.inc)) - Number(isFairOnlyInc(b.inc));
+
 /** What a list has of incarnation `inc`. */
 const partOf = (k: KeptNumbers | null, inc: string): Part | undefined => k?.find((part) => part.inc === inc);
 
@@ -97,7 +107,7 @@ const inOrder = (n: Iterable<readonly [number, number]>): Part['n'] => [...new M
 /** The last `count` numbers of some incarnations. */
 function lastOf(parts: KeptNumbers, count: number): KeptNumbers {
   let left = count;
-  return [...parts].sort((a, b) => b.nth - a.nth).map(({ inc, nth, n }) => {
+  return [...parts].sort(latestFirst).map(({ inc, nth, n }) => {
     const some = n.slice(0, left);
     left -= some.length;
     return { inc, nth, n: some };
@@ -131,7 +141,7 @@ export function withRounds(k: KeptNumbers, w: WheelRounds): KeptNumbers {
   const n = inOrder([...(was?.n ?? []).filter(([r]) => r <= w.from), ...w.known]);
   const own: Part = { inc: w.inc, nth: Math.max(w.nth, was?.nth ?? 0), n };
   const goesOn = newestOf(own) > newestOf(was);
-  return lastOf([own, ...k.filter((part) => part !== was && !(goesOn && part.nth > own.nth))], KNOWN_MAX);
+  return lastOf([own, ...k.filter((part) => part !== was && !(goesOn && latestFirst(part, own) < 0))], KNOWN_MAX);
 }
 
 /** What the room's list should say, by all this page knows: the last numbers,
@@ -142,8 +152,8 @@ export function listDue(all: KeptNumbers, w: WheelRounds | null): KeptNumbers {
 
 /** The numbers that show: those, up to the incarnation this page's wheel is in. */
 export function numbersSeen(all: KeptNumbers, w: WheelRounds | null): number[] {
-  const nth = w ? Math.max(w.nth, partOf(all, w.inc)?.nth ?? 0) : Infinity;
-  return numbersOf(listDue(all.filter((part) => part.nth <= nth), w));
+  const own = w && { inc: w.inc, nth: Math.max(w.nth, partOf(all, w.inc)?.nth ?? 0) };
+  return numbersOf(listDue(own ? all.filter((part) => latestFirst(part, own) >= 0) : all, w));
 }
 
 /** Does the room's list lack something of what it should say (`due`)? Not

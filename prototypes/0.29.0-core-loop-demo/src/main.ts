@@ -571,6 +571,7 @@ import {
   writeDhtNote,
 } from "./lastRoomKeeper";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
+import { playerAskedFor, playerIsIn, playerWaitsFor } from "./roomAsked";
 import { RoomWait } from "./roomWait";
 import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
@@ -908,6 +909,10 @@ function roomIsPublicSpaceNow(roomId: string): boolean {
 const roomPostureNow = roomPostureProbe(postureSources);
 networkProvider.setPublicRoomProbe(roomPostureNow);
 networkProvider.setListedProbe(() => listsMyComputer());
+// 🚪 A room the player has just asked for: its cap tells the node that they
+// wait, so a knock for it is not held behind the node's own listing or its
+// other knocks.
+networkProvider.setAwaitedProbe(playerWaitsFor);
 subscribeDoorPolicy(() => {
   void networkProvider.refreshRoomCap();
   refreshWarmNeighbours(); // 🚪🔥 a door made public or private
@@ -4230,6 +4235,7 @@ async function joinRoomAtEpoch(
     noteLastRoom(activeBootstrap, getDefaultRoomId());
     noteBoundReached(sync);
     noteEntered();
+    playerIsIn(activeBootstrap.roomId); // 🚪 the ask for it is answered (roomAsked.ts)
   });
   fileHomePass();
   if (boot.roomId === savedHome(getIdentityPub())?.roomId) {
@@ -5505,6 +5511,8 @@ function mountReturningTitle(open: () => void): TitleStart | null {
     looking: stillLooks,
     goHome: () => {
       setBound(home && { ...home, why: "home" });
+      // 🚪 One that was not made on this computer is waited for here.
+      if (home && !roomHostedHere(home.roomId)) playerAskedFor(home.roomId);
       void startAfresh();
     },
     goAhead: () => {
@@ -12728,6 +12736,9 @@ function setupNetworkDetailsPanel() {
       // bootstrapNetworking awaits `urlSeedImport` to dial the bridged form.
       pendingBootstrapOverride = imported;
       suppliedUrlPass = { roomId: imported.roomId, seed: urlSeed };
+      // 🚪 An invite link is an ask for its room: the player is taken
+      // straight in, and waits there for whoever answers.
+      playerAskedFor(imported.roomId);
       urlSeedImport = resolveBridgeBootstrap(imported)
         .then((resolved) => {
           // Another room was chosen while this one was looked up.
@@ -13581,7 +13592,21 @@ function gossipIntroductions(session: DmSession): void {
  *  streamlined "join now" flow), or the home the phone looks for (🧬
  *  backToMyVat). Cleared on enter, on OFFLINE timeout, or when the user makes
  *  a manual choice (ENTER/JUMP another room). */
-const roomWait = new RoomWait();
+const roomWait = new RoomWait(askForRoom);
+
+/** 🚪 The player asked for `roomId` just now (roomAsked.ts). A room that is
+ *  warmed or joined for the ask tells this computer's node so in the cap it
+ *  sends by itself. The room they stand in sends none when they paste its
+ *  pass again, as they may while nobody there has answered, so its session
+ *  sends one here: a knock queued for it counts as waited for from then on.
+ *  Where the room itself is here already, from a copy of it, that one cap is
+ *  the whole of it: they are in, and the ask is answered as at a join. */
+function askForRoom(roomId: string): void {
+  playerAskedFor(roomId);
+  if (activeBootstrap?.roomId !== roomId) return;
+  void networkProvider.refreshRoomCap(); // it reads the ask as it is called
+  if (yjsSync?.roomId === roomId && roomIsHere(yjsSync)) playerIsIn(roomId);
+}
 
 /** Enter a room from its pass — the ACCESS beam, now fast because a READY
  *  room is already warm on the node (no minutes-long re-dial). Also the DEV
@@ -13886,6 +13911,9 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
     jump.setAttribute("aria-label", `DEV jump to ${e.name} now`);
     jump.addEventListener("click", () => {
       roomWait.clear();
+      // 🚪 A jump into a room that has not answered is an ask for it, like
+      // the paste that put it on this list. One that is ready is there.
+      if (e.state !== "ready") playerAskedFor(e.roomId);
       void enterRoomFromPass(e.seed);
     });
     actions.append(jump);

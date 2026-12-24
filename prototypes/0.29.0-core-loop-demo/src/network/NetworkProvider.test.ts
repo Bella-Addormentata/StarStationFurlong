@@ -450,6 +450,60 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     expect(caps(warming)[0]).not.toHaveProperty('listed');
     await prefetch.disconnect();
   });
+
+  it('says that the player waits for the room, as it stands at each send and by a prefetch too, and nothing where nobody waits', async () => {
+    const wt = new FakeTransport();
+    wt.acceptHandshake();
+    queueTransports(wt);
+    const provider = new NetworkProvider();
+    const asked: string[] = [];
+    let waits = true;
+    provider.setPublicRoomProbe(() => false);
+    provider.setAwaitedProbe((roomId) => {
+      asked.push(roomId);
+      return waits;
+    });
+    await provider.connect(PASS);
+    await vi.waitFor(() => expect(caps(wt)).toHaveLength(1));
+    waits = false; // half an hour on: the cap sent again no longer says it
+    await provider.refreshRoomCap();
+    expect(caps(wt)[0].awaited).toBe(true);
+    expect(caps(wt)[1]).not.toHaveProperty('awaited');
+    expect(asked).toEqual([PASS.roomId, PASS.roomId]); // asked of this room, at each send
+    // Read as the cap is asked for: an ask that is answered right after the call is still said, once.
+    waits = true;
+    const said = provider.refreshRoomCap();
+    waits = false;
+    await said;
+    expect(caps(wt)[2].awaited).toBe(true);
+    await provider.disconnect();
+
+    // USE PASS warms the room on a prefetch: that is the session the player
+    // waits on, so its cap says it, beside what a prefetch's cap always says.
+    const warming = new FakeTransport();
+    warming.acceptHandshake();
+    queueTransports(warming);
+    const prefetch = new NetworkProvider();
+    prefetch.markPassPrefetch();
+    prefetch.setAwaitedProbe(() => true);
+    await prefetch.connect(PASS);
+    await vi.waitFor(() => expect(caps(warming)).toHaveLength(1));
+    expect(caps(warming)[0]).toEqual({
+      roomKeyB64: 'a2V5', publicRoom: null, seq: expect.any(Number), shareCard: true, prefetch: true, memberCards: [card], passPrivate: true, awaited: true,
+    });
+    await prefetch.disconnect();
+
+    // No probe: nothing said, as from every session before this word existed.
+    const quiet = new FakeTransport();
+    quiet.acceptHandshake();
+    queueTransports(quiet);
+    const plain = new NetworkProvider();
+    plain.setPublicRoomProbe(() => false);
+    await plain.connect(PASS);
+    await vi.waitFor(() => expect(caps(quiet)).toHaveLength(1));
+    expect(caps(quiet)[0]).not.toHaveProperty('awaited');
+    await plain.disconnect();
+  });
 });
 
 describe('NetworkProvider — the faucet request stream', () => {
