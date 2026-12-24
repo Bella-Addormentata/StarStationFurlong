@@ -7,15 +7,14 @@
  * Pinned by hydrogenHere.test.ts.
  */
 
-import { hydrogenWords, type HydrogenWord } from './hydrogen';
+import { SAID_AGAIN_MS, hydrogenWords, type HydrogenWord } from './hydrogen';
 import type { GridPower } from './stationPower';
 
-/** One game puts no two words there sooner after each other than this… */
+/** One game puts no two words there sooner after each other than this. And it
+ *  says the same again only when that is due anyway, also where another game put
+ *  something else in its place: the two don't agree (one of them may be older),
+ *  and would go on for good. */
 const APART_MS = 10_000;
-/** …and does not say the same again until this long after, where another game
- *  put something else in its place: the two don't agree (one of them may be
- *  older), and would go on for good. */
-const AGAIN_MS = 600_000;
 
 let last: { said: string; at: number } | null = null;
 
@@ -29,7 +28,7 @@ export function hydrogenToTell(
   const words = Object.entries(hydrogenWords(tanks, rate, now));
   if (words.length === 0) return null;
   const said = JSON.stringify([rate, tanks.map(({ roomId, hold }) => [roomId, hold])]);
-  if (last && clock - last.at < (said === last.said ? AGAIN_MS : APART_MS)) return null;
+  if (last && clock - last.at < (said === last.said ? SAID_AGAIN_MS : APART_MS)) return null;
   last = { said, at: clock };
   return Object.fromEntries(words.map(([roomId, hydrogen]) => [roomId, { hydrogen }]));
 }

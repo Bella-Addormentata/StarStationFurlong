@@ -3,7 +3,8 @@
  * panel.
  *
  * Dorkmo (2026-12-24): "the warning should just be in red on the module wall
- * computer. Maybe "LOW POWER"". So this is the one place that warns.
+ * computer. Maybe "LOW POWER"". So this is the one place that warns. The air
+ * has its lines in the same place (airPanel.ts).
  *
  * Pure: strings in, HTML out. Pinned by powerPanel.test.ts.
  */
@@ -21,6 +22,15 @@ const GOLD = '#D4A84B';
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const lines = (of: readonly PowerLine[]): string => of.map((line) => `${lineName(line)} ${kw(line.watts)}`).join(', ');
+
+/** One line of the wall computer's panel. */
+export const panelRow = (label: string, text: string, color = DIM): string =>
+  `<div style="font-size:10px; line-height:1.5; color:${color};"><b style="color:${GOLD};">${label}</b> ${text}</div>`;
+
+/** …and a warning on it, with what it means. */
+export const panelWarning = (warning: string, text: string): string =>
+  `<div role="status" style="font-size:20px; font-weight:900; letter-spacing:2px; color:${POWER_RED};">${warning}</div>`
+  + `<div style="font-size:10px; line-height:1.5; color:${POWER_RED};">${text}</div>`;
 
 /** What goes over a dock now, in a few words. */
 export function shoreText({ state, comes }: Pick<ShoreLink, 'state' | 'comes'>): string {
@@ -63,34 +73,33 @@ export function hydrogenSays({ held, hold, gives, most, takes, rate }: GridHydro
 /** The wall computer's POWER section: this module, line by line, and the
  *  station it shares with. `grid` is null until it is worked out. */
 export function powerSectionHtml(own: ModulePower, grid: GridPower | null, roomId: string, low: boolean): string {
-  const row = (label: string, text: string, color = DIM): string =>
-    `<div style="font-size:10px; line-height:1.5; color:${color};"><b style="color:${GOLD};">${label}</b> ${text}</div>`;
   const out: string[] = [];
   if (low) {
-    out.push(`<div role="status" style="font-size:20px; font-weight:900; letter-spacing:2px; color:${POWER_RED};">${LOW_POWER}</div>`);
-    out.push(`<div style="font-size:10px; line-height:1.5; color:${POWER_RED};">${kw(grid?.short ?? 0)} more is needed. Until then the lights are dim and the machines are off. Take something out with EDIT ROOM, or have solar panels put up from a door's panel.</div>`);
+    out.push(panelWarning(LOW_POWER, `${kw(grid?.short ?? 0)} more is needed. Until then the lights are dim and the machines are off. Take something out with EDIT ROOM, or have solar panels put up from a door's panel.`));
   }
-  out.push(row('USES', `${kw(own.use)}: ${lines(own.uses)}`));
-  out.push(row('MAKES', `${kw(own.make)}: ${lines(own.makes)}`));
+  out.push(panelRow('USES', `${kw(own.use)}: ${lines(own.uses)}`));
+  out.push(panelRow('MAKES', `${kw(own.make)}: ${lines(own.makes)}`));
   if (grid && grid.modules.length > 1) {
-    out.push(row(`SHARED BY ${grid.modules.length} MODULES`, `${kw(grid.use)} used, ${kw(grid.make)} made`, grid.short > 0 ? POWER_RED : GREEN));
+    out.push(panelRow(`SHARED BY ${grid.modules.length} MODULES`, `${kw(grid.use)} used, ${kw(grid.make)} made`, grid.short > 0 ? POWER_RED : GREEN));
     for (const { roomId: id, name, news } of grid.modules) {
       out.push(`<div style="font-size:9px; line-height:1.5; color:${DIM}; padding-left:10px;">${esc(name)}${id === roomId ? ' (here)' : ''}: ${news ? `uses ${kw(news.use)}, makes ${kw(news.make)}` : 'nothing heard yet'}</div>`);
     }
   }
   if (grid?.hydrogen) {
     const { percent, doing, more } = hydrogenSays(grid.hydrogen, grid.short);
-    out.push(row('HYDROGEN', `${percent === null ? '' : `${percent}% of ${kw(grid.hydrogen.hold)}h: `}${doing}, ${more}`));
+    out.push(panelRow('HYDROGEN', `${percent === null ? '' : `${percent}% of ${kw(grid.hydrogen.hold)}h: `}${doing}, ${more}`));
   }
   for (const link of grid?.shore ?? []) {
     const at = grid!.modules.find(({ roomId: id }) => id === link.here.roomId)?.name ?? 'Module';
-    out.push(row('SHORE POWER', `${esc(link.far.name)}${link.here.roomId === roomId ? '' : ` at ${esc(at)}`}: ${shoreText(link)}`));
+    out.push(panelRow('SHORE POWER', `${esc(link.far.name)}${link.here.roomId === roomId ? '' : ` at ${esc(at)}`}: ${shoreText(link)}`));
   }
   return out.join('');
 }
 
-/** What the wall computer's own screen, seen across the room, has of it. */
-export interface ScreenPower {
+/** What the wall computer's own screen, seen across the room, has of the power,
+ *  and of the air (airPanel.ts). */
+export interface ScreenLine {
+  /** Too little: this is a warning. */
   low: boolean;
   /** "11.1 kW OF 16 kW" of the whole grid. */
   text: string;
@@ -98,7 +107,7 @@ export interface ScreenPower {
   hydrogen?: string;
 }
 
-export function screenPower(grid: GridPower | null, low: boolean): ScreenPower | undefined {
+export function screenPower(grid: GridPower | null, low: boolean): ScreenLine | undefined {
   if (!grid) return undefined;
   const percent = grid.hydrogen && hydrogenSays(grid.hydrogen, grid.short).percent;
   const got = grid.make + Math.max(0, grid.comes) + (grid.hydrogen?.gives ?? 0);

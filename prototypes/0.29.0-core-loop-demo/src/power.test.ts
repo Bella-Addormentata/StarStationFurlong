@@ -57,6 +57,10 @@ describe('what goes on when there is too little', () => {
     for (const kind of ['wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm'] as const) expect(whenShort(kind)).toBe('on');
   });
 
+  it('life support comes first', () => {
+    for (const kind of ['electrolysis-machine', 'air-scrubber'] as const) expect(whenShort(kind)).toBe('on');
+  });
+
   it('what takes no power never minds', () => {
     for (const [kind, watts] of Object.entries(POWER_USE)) if (watts === 0) expect(whenShort(kind as FurnitureKind)).toBe('on');
   });
@@ -66,6 +70,12 @@ describe('the news a module gives of it', () => {
   it('is read back as written', () => {
     expect(cleanPower({ use: 100, make: 200 })).toEqual({ use: 100, make: 200 });
     expect(cleanPower({ use: 100, make: 200, shoreOff: ['east'], more: 1 })).toEqual({ use: 100, make: 200, shoreOff: ['east'] });
+  });
+
+  it('takes along what it says of its air, and is not held up by nonsense there', () => {
+    const air = { oxygen: 4, scrubs: 0, extra: 2 };
+    expect(cleanPower({ use: 1, make: 1, air, at: 5 })).toEqual({ use: 1, make: 1, air, at: 5 });
+    for (const none of [null, 'x', { ...air, extra: -1 }]) expect(cleanPower({ use: 1, make: 1, air: none })).toEqual({ use: 1, make: 1 });
   });
 
   it.each([

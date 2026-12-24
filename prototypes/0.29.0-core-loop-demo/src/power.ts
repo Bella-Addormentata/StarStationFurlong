@@ -11,13 +11,15 @@
  * size, and comes with a power cell that makes more than that; what stands in it
  * adds to what it uses, and solar panels outside (hullPanel.ts) to what it
  * makes. How a station's modules share, and what goes over a dock, is in
- * stationPower.ts; powerHere.ts reads the room the player is in.
+ * stationPower.ts; powerHere.ts reads the room the player is in. How many players
+ * the air is enough for is in air.ts.
  *
- * Pure, and of the game's other files it takes types only (hydrogen.ts, which
- * takes nothing, aside): the station's atlas loads it for the news a module
- * gives of itself. Pinned by power.test.ts.
+ * Pure, and of the game's other files it takes types, air.ts and hydrogen.ts
+ * only: the station's atlas loads it for the news a module gives of itself.
+ * Pinned by power.test.ts.
  */
 
+import { cleanAir, type AirNews } from './air';
 import type { RoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
 import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
@@ -56,8 +58,10 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
   'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
+  // Air, with nobody to make it for (air.ts has the rest).
+  'electrolysis-machine': 500, 'air-scrubber': 500,
   // (What it takes for hydrogen is only what is to spare: stationPower.ts.)
-  'electrolysis-machine': 500, 'fuel-cell': 0,
+  'fuel-cell': 0,
   // These take none.
   'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
   'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
@@ -80,9 +84,10 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
 /** …and these go on, so nobody is stuck in the dark: the computer that says
  *  what is wrong and lets the owner take things out, the robots that put solar
  *  panels up, the tank a player comes back in, a ship's helm, and the cashier
- *  who holds the players' chips. */
+ *  who holds the players' chips. And life support, "which gets first
+ *  priority" (Dorkmo 2026-12-24). */
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-machine',
+  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-machine', 'air-scrubber',
 ]);
 
 /** What becomes of a thing while there is too little power. */
@@ -172,6 +177,9 @@ export interface PowerNews {
   tank?: number;
   /** The dock ports (door ids) with their shore power switched off. */
   shoreOff?: string[];
+  /** What its machines give of air, and whether it is crowded (air.ts). Absent:
+   *  neither. */
+  air?: AirNews;
   /** When a game inside the module found it so, in ms: of two words on a
    *  module's power the later one counts, whichever way it came round. */
   at?: number;
@@ -191,17 +199,19 @@ const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isI
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, fuelCells, split, tank, shoreOff, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, air: said, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
     : [];
+  const air = cleanAir(said);
   return {
     use, make,
     ...(isWatts(fuelCells) && fuelCells > 0 && { fuelCells }),
     ...(isWatts(split) && split > 0 && { split }),
     ...(isWatts(tank) && tank > 0 && { tank }),
     ...(off.length > 0 && { shoreOff: off }),
+    ...(air && { air }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };
 }

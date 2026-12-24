@@ -12,10 +12,12 @@
  *
  * What a tank holds is worked out from the clock, never counted down: a word on
  * a module's store says how much it held at a time and how fast that changed,
- * so it fills and empties with nobody there too. The word is on the module's
- * entry in the station atlas (stationAtlas.ts), dated like its power: the later
- * one counts, whichever way it came round. Any game on the station that finds a
- * word no longer right puts a new one there (main.ts tendPower).
+ * so it fills with nobody there too. It empties only while somebody is on the
+ * station: a word on that counts for some minutes, and is said again for as long
+ * as it lasts. The word is on the module's entry in the station atlas
+ * (stationAtlas.ts), dated like its power: the later one counts, whichever way it
+ * came round. Any game on the station that finds a word no longer right puts a
+ * new one there (hydrogenHere.ts).
  *
  * Pure, and it imports nothing: the station's atlas loads it. Pinned by
  * hydrogen.test.ts.
@@ -45,10 +47,18 @@ export interface HydrogenWord {
 
 const HOUR_MS = 3_600_000;
 
+/** Players leave, all at once perhaps, with nobody there to say that the power
+ *  they needed isn't needed any more. So a word on tanks that empty counts for
+ *  this long… */
+export const EMPTIES_FOR_MS = 10 * 60_000;
+/** …and is said again this often. */
+export const SAID_AGAIN_MS = 5 * 60_000;
+
 /** What the tanks hold at `now`. (Before the word's own time, on a clock that
  *  is behind: what they held then.) */
 export function heldAt({ held, hold, rate, at }: HydrogenWord, now: number): number {
-  return Math.min(hold, Math.max(0, held + (rate * Math.max(0, now - at)) / HOUR_MS));
+  const ms = Math.min(Math.max(0, now - at), rate < 0 ? EMPTIES_FOR_MS : Infinity);
+  return Math.min(hold, Math.max(0, held + (rate * ms) / HOUR_MS));
 }
 
 /** The later of two words on one module's hydrogen, `a` where neither is. */
@@ -85,13 +95,17 @@ export interface Tank {
  *  out. */
 export const inTank = ({ hold, word }: Tank, now: number): number => (word ? Math.min(hold, heldAt(word, now)) : 0);
 
-/** How fast that changes by the last word on it: not at all once it is full, or
- *  empty. */
+/** How fast that changes by the last word on it: not at all once it is full or
+ *  empty, or the word no longer counts. */
 function flowOf(tank: Tank, now: number): number {
-  const rate = tank.word?.rate ?? 0;
+  const { rate, at } = tank.word ?? { rate: 0, at: now };
   const held = inTank(tank, now);
-  return (rate > 0 && held >= tank.hold) || (rate < 0 && held <= 0) ? 0 : rate;
+  if (rate < 0) return held > 0 && now - at < EMPTIES_FOR_MS ? rate : 0;
+  return held < tank.hold ? rate : 0;
 }
+
+/** Is it time to say again that this one empties? */
+const toSayAgain = (tank: Tank, now: number): boolean => flowOf(tank, now) < 0 && now - tank.word!.at >= SAID_AGAIN_MS;
 
 /**
  * The new words it takes for these tanks to fill at `rate` watts together (less
@@ -102,7 +116,7 @@ function flowOf(tank: Tank, now: number): number {
 export function hydrogenWords(tanks: readonly Tank[], rate: number, now: number): Record<string, HydrogenWord> {
   const flow = tanks.reduce((sum, tank) => sum + flowOf(tank, now), 0);
   // (The shares are whole watts: together they can be off by a few.)
-  const right = Math.abs(flow - rate) <= tanks.length;
+  const right = Math.abs(flow - rate) <= tanks.length && !tanks.some((tank) => toSayAgain(tank, now));
   const share = (tank: Tank): number => (rate < 0 ? inTank(tank, now) : tank.hold - inTank(tank, now));
   const all = tanks.reduce((sum, tank) => sum + share(tank), 0);
   const words: Record<string, HydrogenWord> = {};

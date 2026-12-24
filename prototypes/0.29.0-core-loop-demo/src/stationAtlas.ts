@@ -43,6 +43,7 @@ import { SURFACES } from './hullSection';
 import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
+import { crowdToTell } from './air';
 import { cleanHydrogen, laterHydrogen, type HydrogenWord } from './hydrogen';
 import { cleanPower, laterPower, type PowerNews } from './power';
 import { seedWithoutCards } from './network/roomCap';
@@ -2112,12 +2113,13 @@ function takeLaterWords(entry: AtlasEntry, theirs: DatedWords | undefined): bool
 }
 
 /** ⚡ A module's power as just found inside it: as old as the word we have
- *  where that says the same, else later than it. */
+ *  where that says the same, else later than it. (That it is crowded has to be
+ *  said again from time to time, or it no longer counts: air.ts.) */
 function powerFound(found: PowerNews, known: PowerNews | undefined): PowerNews {
   const said = ({ at: _, shoreOff = [], ...rest }: PowerNews): string =>
     JSON.stringify([[...shoreOff].sort(), Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))]);
-  if (known?.at !== undefined && said(known) === said(found)) return known;
   const now = Date.now();
+  if (known?.at !== undefined && said(known) === said(found) && !(found.air?.extra && crowdToTell(known.at, now))) return known;
   return { ...found, at: Math.min(Math.max(now, (known?.at ?? 0) + 1), now + MAX_GOSSIP_SKEW_MS) };
 }
 

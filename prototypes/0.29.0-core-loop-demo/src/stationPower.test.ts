@@ -176,11 +176,11 @@ describe('🔋 hydrogen', () => {
 
   it('the fuel cells of one module make up for the whole station, until it is empty', () => {
     const atlas = atlasOf(
-      holds(room('hub', { ...kW(20, 16), ...machine }, { n: to('lab', 's') }), 6000, -6000), room('lab', { ...kW(8, 6), ...cell }, { s: to('hub', 'n') }),
+      holds(room('hub', { ...kW(20, 16), ...machine }, { n: to('lab', 's') }), 500, -6000), room('lab', { ...kW(8, 6), ...cell }, { s: to('hub', 'n') }),
     );
-    for (const id of ['hub', 'lab']) expect(at(atlas, id)).toMatchObject({ short: 0, hydrogen: { held: 6000, gives: 6000, most: 10_000, rate: -6000 } });
-    expect(at(atlas, 'hub', T + 0.99 * HOUR).short).toBe(0);
-    expect(at(atlas, 'hub', T + HOUR)).toMatchObject({ short: 6000, hydrogen: { held: 0, gives: 0, rate: 0 } });
+    for (const id of ['hub', 'lab']) expect(at(atlas, id)).toMatchObject({ short: 0, hydrogen: { held: 500, gives: 6000, most: 10_000, rate: -6000 } });
+    expect(at(atlas, 'hub', T + 0.08 * HOUR).short).toBe(0);
+    expect(at(atlas, 'hub', T + 0.084 * HOUR)).toMatchObject({ short: 6000, hydrogen: { held: 0, gives: 0, rate: 0 } });
   });
 
   it('they do not start for nothing: what is lacking has to be within what they can give', () => {

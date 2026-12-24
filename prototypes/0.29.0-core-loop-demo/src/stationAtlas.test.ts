@@ -16,6 +16,7 @@ import type { BundledAtlasEntry } from './stationAtlas';
 import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
+import { CROWD_TOLD_EVERY_MS, type AirNews } from './air';
 
 /** vitest runs in node here, so the atlas's localStorage needs a shim. */
 const store = new Map<string, string>();
@@ -1094,6 +1095,29 @@ describe('⚡ what a module uses and makes of power travels with the atlas', () 
     clock.mockRestore();
     doc.getMap('atlas').set('module-a', copy({ power: { use: 1, make: 1, at: Date.now() + 1e12 } }, 1000));
     expect(readAtlas()['module-a'].power).toMatchObject({ use: 7000 });
+  });
+
+  it('and so does what it says of its air, but that it is crowded it says again', () => {
+    bind('module-a');
+    const clock = vi.spyOn(Date, 'now');
+    const at = (now: number, air?: AirNews) => {
+      clock.mockReturnValue(now);
+      harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { use: 9000, make: 16000, ...(air && { air }) }, doors: [door] });
+      const { at: when, air: said } = readAtlas()['module-a'].power!;
+      expect(said).toEqual(air);
+      return when;
+    };
+    const machines = { oxygen: 4, scrubs: 4, extra: 0 };
+    const crowd = { ...machines, extra: 2 };
+    const later = 10_000 + CROWD_TOLD_EVERY_MS;
+    expect(at(5000)).toBe(5000);
+    expect(at(10_000, machines)).toBe(10_000);
+    expect(at(later, machines)).toBe(10_000);
+    expect(at(later + 1000, crowd)).toBe(later + 1000);
+    expect(at(later + 2000, crowd)).toBe(later + 1000);
+    expect(at(2 * later, crowd)).toBe(2 * later);
+    expect(at(2 * later + 1000, machines)).toBe(2 * later + 1000);
+    clock.mockRestore();
   });
 });
 

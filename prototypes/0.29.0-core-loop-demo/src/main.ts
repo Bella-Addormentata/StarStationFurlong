@@ -603,8 +603,10 @@ import {
 } from "./stationAtlas";
 import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
+import { CROWD_TOLD_EVERY_MS } from "./air";
+import { countPlayers, leaveAir, playersHere, setAirHere } from "./airState";
+import { airAndPowerAt } from "./stationAir";
 import { hydrogenToTell } from "./hydrogenHere";
-import { gridPowerAt } from "./stationPower";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
   DEFAULT_STATION,
@@ -2749,9 +2751,10 @@ function tendBuilds(): void {
 let powerTold = "";
 let powerBeat = 0;
 
-/** ⚡ Keep up with the station's power, once a second: tell of this room's when
- *  it changed (something was put in or taken out, a solar panel, a dock's
- *  switch), and work out what the grid it is part of has, and what its hydrogen
+/** ⚡🫧 Keep up with the station's power and air, once a second: tell of this
+ *  room's when it changed (something was put in or taken out, a solar panel, a
+ *  dock's switch, a crowd come or gone, which is said again while it is
+ *  there), and work out what the grid it is part of has, and what its hydrogen
  *  does (hydrogenHere.ts). The rooms kept loaded
  *  next door, a docked ship among them, are asked for the latest they know,
  *  and this room's atlas passes it on to the rooms on its other sides. */
@@ -2759,19 +2762,23 @@ function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
   try {
-    const news = JSON.stringify([roomId, powerNewsHere()]);
+    countPlayers(1 + (world?.remotePlayers.size ?? 0));
+    const told = powerNewsHere();
+    const news = JSON.stringify([roomId, told, told.air?.extra ? Math.floor(Date.now() / CROWD_TOLD_EVERY_MS) : 0]);
     if (news !== powerTold) {
       powerTold = news;
       harvestStationAtlas();
     } else if (++powerBeat % 3 !== 0) return;
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
     notePowerInAtlas(atlas);
-    const before = JSON.stringify(gridHere());
-    const grid = gridPowerAt(atlas, roomId);
-    setGridHere(grid);
-    const hydrogen = hydrogenToTell(grid);
+    const before = JSON.stringify(gridHere()?.shore);
+    const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(), Date.now());
+    setAirHere(air);
+    setGridHere(power);
+    const hydrogen = hydrogenToTell(power);
     if (hydrogen) notePowerInAtlas(hydrogen);
-    if (JSON.stringify(gridHere()) !== before) world?.dockingSystem?.refreshPolicyUI();
+    // (What the docks' panels show of it.)
+    if (JSON.stringify(gridHere()?.shore) !== before) world?.dockingSystem?.refreshPolicyUI();
   } catch (err) {
     console.warn("[power] tending the power failed:", err);
   }
@@ -7299,6 +7306,7 @@ export function setAtlasHarvestArmed(on: boolean): void {
   gatesReadIn = null;
   powerTold = "";
   setGridHere(null);
+  leaveAir();
 }
 /** ⚓🚦 The room whose gates this visit has read (its harvest, once the
  *  room's state landed): until then the planet summary does not take the

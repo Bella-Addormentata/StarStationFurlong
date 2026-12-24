@@ -2,7 +2,7 @@
  * 🔋 What the hydrogen tanks of a station hold, by the clock (hydrogen.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { cleanHydrogen, heldAt, hydrogenWords, inTank, laterHydrogen, type HydrogenWord, type Tank } from './hydrogen';
+import { EMPTIES_FOR_MS, SAID_AGAIN_MS, cleanHydrogen, heldAt, hydrogenWords, inTank, laterHydrogen, type HydrogenWord, type Tank } from './hydrogen';
 
 const HOUR = 3_600_000;
 const T = 1_000 * HOUR;
@@ -12,13 +12,29 @@ const tank = (roomId: string, held: number, rate: number, hold = 10_000): Tank =
 const told = (tanks: readonly Tank[], words: Record<string, HydrogenWord>): Tank[] =>
   tanks.map((t) => (words[t.roomId] ? { ...t, word: words[t.roomId] } : t));
 const all = (tanks: readonly Tank[], now: number): number => tanks.reduce((sum, t) => sum + inTank(t, now), 0);
+/** The tanks after so many ms at `rate`, with a player there all the time, who
+ *  looks every two minutes. */
+const after = (tanks: readonly Tank[], rate: number, from: number, ms: number): Tank[] => {
+  let is = [...tanks];
+  for (let now = from; now < from + ms; now += 120_000) {
+    const [held, hold] = [all(is, now), is.reduce((sum, t) => sum + t.hold, 0)];
+    is = told(is, hydrogenWords(is, (rate > 0 && held >= hold) || (rate < 0 && held <= 0) ? 0 : rate, now));
+  }
+  return is;
+};
 
 describe('what a tank holds', () => {
   it('fills and empties with the clock, up to the brim and down to nothing', () => {
     expect(heldAt(word(1000, 2000), T + HOUR / 2)).toBe(2000);
     expect(heldAt(word(1000, 2000), T + 100 * HOUR)).toBe(10_000);
-    expect(heldAt(word(5000, -2000), T + HOUR)).toBe(3000);
-    expect(heldAt(word(5000, -2000), T + 100 * HOUR)).toBe(0);
+    expect(heldAt(word(5000, -2000), T + 0.1 * HOUR)).toBe(4800);
+    expect(heldAt(word(200, -2000), T + 100 * HOUR)).toBe(0);
+  });
+
+  it('empties for some minutes after the last word on it, with nobody there to give another', () => {
+    const left = heldAt(word(5000, -3000), T + EMPTIES_FOR_MS);
+    expect(left).toBe(4500);
+    expect(heldAt(word(5000, -3000), T + 100 * HOUR)).toBe(left);
   });
 
   it('a clock that is behind takes nothing out and puts nothing in', () => {
@@ -64,7 +80,16 @@ describe('the words it takes', () => {
   it('none while the ones there still say so, also once it is full or empty', () => {
     expect(hydrogenWords([tank('a', 1000, 2000)], 2000, T + HOUR)).toEqual({});
     expect(hydrogenWords([tank('a', 9000, 2000)], 0, T + 9 * HOUR)).toEqual({});
-    expect(hydrogenWords([tank('a', 1000, -2000)], 0, T + 9 * HOUR)).toEqual({});
+    expect(hydrogenWords([tank('a', 100, -2000)], 0, T + 9 * HOUR)).toEqual({});
+  });
+
+  it('that it empties is said again while it lasts, and where the last word on it is long ago', () => {
+    const emptying = [tank('a', 5000, -3000)];
+    expect(hydrogenWords(emptying, -3000, T + SAID_AGAIN_MS - 1)).toEqual({});
+    expect(hydrogenWords(emptying, -3000, T + SAID_AGAIN_MS)).toEqual({ a: word(4750, -3000, 10_000, T + SAID_AGAIN_MS) });
+    expect(hydrogenWords(emptying, -3000, T + 9 * HOUR)).toEqual({ a: word(4500, -3000, 10_000, T + 9 * HOUR) });
+    // Nobody came back to a station that lacks power: nothing to put right.
+    expect(hydrogenWords(emptying, 0, T + 9 * HOUR)).toEqual({});
   });
 
   it('a new one goes on from what is in there by then', () => {
@@ -83,8 +108,9 @@ describe('the words it takes', () => {
     expect(filling.map((t) => inTank(t, T + 11 * HOUR))).toEqual([10_000, 20_000, 10_000]);
     const emptying = told(filling, hydrogenWords(filling, -4000, T + 11 * HOUR));
     expect(emptying.map(({ word: w }) => w!.rate)).toEqual([-1000, -2000, -1000]);
-    expect(all(emptying, T + 20.9 * HOUR)).toBeGreaterThan(0);
-    expect(all(emptying, T + 21 * HOUR)).toBe(0);
+    const later = after(emptying, -4000, T + 11 * HOUR, 9.5 * HOUR);
+    for (const t of later) expect(inTank(t, T + 20.5 * HOUR) / t.hold).toBeCloseTo(0.05, 3);
+    expect(all(after(later, -4000, T + 20.5 * HOUR, 0.6 * HOUR), T + 21.1 * HOUR)).toBe(0);
   });
 
   it('a machine taken out takes along what was in it, and one put in later is empty', () => {
@@ -119,12 +145,11 @@ describe('the words it takes', () => {
         writes += Object.keys(words).length;
         tanks = told(tanks, words);
         expect(hydrogenWords(tanks, rate, now)).toEqual({});
-        const took = rand(HOUR);
+        const took = rand(SAID_AGAIN_MS);
         now += took;
         held = Math.min(hold, Math.max(0, held + (rate * took) / HOUR));
-        // (Whole watts, four tanks and an hour: a few watt-hours a step; and
-        // one that runs out a little early is made up for at the next look.)
-        expect(Math.abs(all(tanks, now) - held)).toBeLessThan(40);
+        // (The shares are whole watts.)
+        expect(Math.abs(all(tanks, now) - held)).toBeLessThan(2);
         held = all(tanks, now);
       }
       expect(writes).toBeLessThan(40 * tanks.length + 1);

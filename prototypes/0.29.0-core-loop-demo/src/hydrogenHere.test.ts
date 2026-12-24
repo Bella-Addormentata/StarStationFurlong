@@ -32,6 +32,6 @@ it('a change is told at once, the next one no sooner than ten seconds later', ()
 
 it('two games that see it differently do not go on correcting each other', () => {
   expect(tell(grid(2000), NOW, 0)).not.toBeNull();
-  for (let s = 3; s < 600; s += 3) expect(tell(grid(2000), NOW, s * 1000)).toBeNull();
-  expect(tell(grid(2000), NOW, 600_000)).not.toBeNull();
+  for (let s = 3; s < 300; s += 3) expect(tell(grid(2000), NOW, s * 1000)).toBeNull();
+  expect(tell(grid(2000), NOW, 300_000)).not.toBeNull();
 });
