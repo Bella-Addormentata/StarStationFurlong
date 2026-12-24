@@ -30,6 +30,7 @@ it('with water, it says how far each shelf is, and what is ripe can be picked', 
   expect(rackPanelHtml(rack(), now)).toMatch(/width:20\.8%.*width:50\.0%.*width:100\.0%/s);
   expect(buttons()).toEqual(['pick:lettuce']);
   expect(buttons({ sown: since(90, 90, 90) })).toEqual(['pick:tomatoes', 'pick:basil', 'pick:lettuce']);
+  expect(words({ refused: 'Not now.' })).toContain('PICK AND EAT THE LETTUCE Not now. Its lights');
   // (Just in: nobody has noted yet that they are sown.)
   expect(words({ sown: {} })).toBe(`🌱 PLANT RACK Its plants make air for 1 more player. ${LIGHTS}`);
 });

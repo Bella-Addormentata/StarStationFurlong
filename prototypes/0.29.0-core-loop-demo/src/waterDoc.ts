@@ -166,11 +166,14 @@ const shelvesOf = (id: string): string[] => SHELVES.map(({ name }) => `${id}:${n
  *  Part of the change's own transaction (furnitureDoc.ts). */
 export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>, after: ReadonlyMap<string, FurnitureKind>, written: Iterable<string>, now = Date.now()): void {
   const map = doc.getMap('water');
+  const uproot = (id: string): void => {
+    for (const key of [`sown:${id}`, ...shelvesOf(id).flatMap((shelf) => [`sown:${shelf}`, `kept:${shelf}`])]) if (map.has(key)) map.delete(key);
+  };
   for (const [id, kind] of before) {
     if (after.get(id) === kind || iceToFill(kind) === 0) continue;
     if (map.has(`pool:${id}`)) map.delete(`pool:${id}`);
     else map.set(`was:${id}`, iceToFill(kind));
-    for (const key of [`sown:${id}`, ...shelvesOf(id).flatMap((shelf) => [`sown:${shelf}`, `kept:${shelf}`])]) if (map.has(key)) map.delete(key);
+    uproot(id);
   }
   // One moved while somebody else takes it out stays, and so does this: what is written
   // again is not gone with it.
@@ -183,5 +186,10 @@ export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>
       if (at !== undefined) map.set(`kept:${shelf}`, at);
     }
   }
-  for (const [id, kind] of after) if (before.get(id) !== kind && iceToFill(kind) > 0) map.set(`pool:${id}`, now);
+  for (const [id, kind] of after) {
+    if (before.get(id) === kind || iceToFill(kind) === 0) continue;
+    map.set(`pool:${id}`, now);
+    // (Somebody may have picked at the last one of this name just as it was taken out.)
+    uproot(id);
+  }
 }

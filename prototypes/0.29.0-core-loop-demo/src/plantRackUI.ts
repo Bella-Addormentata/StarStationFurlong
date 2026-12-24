@@ -24,14 +24,12 @@ export function createPlantRackUI(itemId: string, onPicked: (crop: CropName) => 
     id: 'device-plant-rack',
     html: () => rackPanelHtml({ wants: waterIn(itemId)?.wants ?? 0, sown: sownOn(itemId), ice: readPack().ice, co2: co2Here(), refused }, Date.now()),
     async press(what) {
-      if (what === 'co2') return feedPlants(itemId);
       const crop = SHELVES.find(({ name }) => what === `pick:${name}`);
-      if (crop) {
-        if (pickCrop(itemId, crop.name)) onPicked(crop.name);
-        return;
-      }
-      const put = await meltIce(() => waterIn(itemId)?.wants ?? 0);
-      refused = typeof put === 'string' ? meltRefusal(put) : '';
+      const did = crop ? pickCrop(itemId, crop.name)
+        : what === 'co2' ? feedPlants(itemId)
+        : await meltIce(() => waterIn(itemId)?.wants ?? 0);
+      refused = typeof did === 'string' ? meltRefusal(did) : '';
+      if (crop && did === true) onPicked(crop.name);
     },
   });
 }

@@ -21,16 +21,15 @@ export interface RackState {
   /** 🌫️ The whole units of CO₂ in the station's tanks; null: it has none for it;
    *  undefined: not known. */
   co2?: number | null;
-  /** Why it did not melt, when it was last tried. */
+  /** Why nothing came of the last button, if so. */
   refused: string;
 }
 
-const waits = ({ wants, ice, refused }: RackState): string => [
+const waits = ({ wants, ice }: RackState): string => [
   panelLine(`It is dry. ${wants === 1 ? 'One ice is all it takes' : `It takes ${wants} ice, as the racks put in before it get theirs first`}: the water goes round and round.`),
   ice > 0
     ? panelButton(`PUT IN ${Math.min(ice, wants)} ICE`)
     : panelLine(`Ice is dug ${whereToDig('ice')}. Bring it here in your pack.`),
-  ...(refused ? [panelLine(refused, PANEL_BAD)] : []),
 ].join('');
 
 /** Each shelf with how far it is, and a button once there is something to pick. */
@@ -56,7 +55,7 @@ function feeding({ sown, co2 }: RackState, now: number): string {
 
 /** All of it. */
 export function rackPanelHtml(rack: RackState, now: number): string {
-  const { wants, sown } = rack;
+  const { wants, sown, refused } = rack;
   const gives = `air for ${PLANTS_GIVE} more player`;
   return [
     panelTitle('🌱 PLANT RACK'),
@@ -64,6 +63,7 @@ export function rackPanelHtml(rack: RackState, now: number): string {
     wants > 0 ? waits(rack) : '',
     ...shelves(sown, now),
     feeding(rack, now),
+    refused ? panelLine(refused, PANEL_BAD) : '',
     panelLine(`Its lights take ${kw(POWER_USE['plant-rack'])}, also while the station is short of power. The plants grow while you are away, they never die, and what is picked grows again.`),
   ].join('');
 }

@@ -17,12 +17,14 @@ import * as Y from 'yjs';
 import { airHere, setAirHere, setAirLook } from './airState';
 import { CO2_UNIT } from './co2';
 import { co2Here, co2ToTell } from './co2Here';
+import { setRoomStateArrivedCheck } from './croupier';
 import type { GasWord } from './gasWords';
 import { SHELVES, hoursLeft } from './plants';
+import { createPlantRackUI } from './plantRackUI';
 import { feedPlants, pickCrop } from './plantsHere';
 import { dismantleInAtlas, harvestIntoAtlas, notePowerInAtlas, readAtlas } from './stationAtlas';
 import { airAndPowerAt } from './stationAir';
-import { bindWaterDoc, noteSown, sownOn } from './waterDoc';
+import { bindWaterDoc, noteShelves, noteSown, sownOn } from './waterDoc';
 
 const HOUR = 3_600_000;
 const NOW = 1_800_000_000_000;
@@ -45,6 +47,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   setAirHere(null);
   setAirLook(lookAgain);
+  setRoomStateArrivedCheck(() => true);
   bindWaterDoc(doc = new Y.Doc());
   noteSown(['r'], NOW - 5 * HOUR);
 });
@@ -56,6 +59,29 @@ describe('picking', () => {
     vi.setSystemTime(NOW + 5 * HOUR);
     expect([pickCrop('r', 'basil'), pickCrop('r', 'lettuce')]).toEqual([true, true]);
     expect(left()).toEqual([14, 7, 4]);
+  });
+
+  it('waits, as giving CO₂ does, until the room says what somebody else did there meanwhile', () => {
+    // The room's own document: the lettuce was picked an hour ago. Here is the copy from before.
+    const host = new Y.Doc();
+    Y.applyUpdate(host, Y.encodeStateAsUpdate(doc));
+    bindWaterDoc(host);
+    noteShelves('r', { lettuce: NOW - HOUR });
+    bindWaterDoc(doc);
+    let arrived = false;
+    setRoomStateArrivedCheck(() => arrived);
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12) } });
+    lookAgain();
+    const wrote = vi.fn();
+    doc.on('update', wrote);
+    expect([pickCrop('r', 'lettuce'), feedPlants('r')]).toEqual(['coming', 'coming']);
+    expect([wrote.mock.calls.length, co2Here()]).toEqual([0, 12]);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(host));
+    arrived = true;
+    expect(pickCrop('r', 'lettuce')).toBe(false);
+    expect(left()).toEqual([19, 5, 3]);
+    expect([feedPlants('r'), left(), co2Here()]).toEqual([true, [16, 2, 0], 9]);
   });
 
   it('is nothing at a rack that is still dry', () => {
@@ -190,5 +216,46 @@ describe('the CO₂ of the station', () => {
     lookAgain();
     expect(airHere()!.co2!).toMatchObject({ rate: 2 * CO2_UNIT });
     expect(airHere()!.co2!.held).toBeCloseTo(43 * CO2_UNIT + (2 * CO2_UNIT * 5) / 60, 3);
+  });
+});
+
+describe('the panel of the rack', () => {
+  /** It, as far as it needs a document, and what was picked at it. */
+  function atRack() {
+    const picked: string[] = [];
+    let press: ((e: unknown) => Promise<void>) | undefined;
+    const panel = { style: {}, innerHTML: '', addEventListener: (_: string, on: typeof press) => { press = on; }, querySelector: () => null, remove: () => undefined };
+    vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
+    createPlantRackUI('r', (crop) => picked.push(crop)).mount({ appendChild: () => undefined } as unknown as HTMLElement);
+    return { panel, picked, press: (what: string) => press!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
+  }
+
+  it('has a crop eaten that was picked, and no other', async () => {
+    const { panel, picked, press } = atRack();
+    expect(panel.innerHTML).toContain('PICK AND EAT THE LETTUCE');
+    await press('pick:lettuce');
+    await press('pick:lettuce');
+    expect([picked, left()]).toEqual([['lettuce'], [19, 5, 4]]);
+    expect(panel.innerHTML).not.toContain('PICK AND EAT');
+  });
+
+  it('says why nothing comes of a button while the room is coming in, and no longer than that', async () => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12) } });
+    lookAgain();
+    const WHY = 'This room is still coming in: try again in a moment.';
+    const { panel, picked, press } = atRack();
+    expect(panel.innerHTML).not.toContain(WHY);
+    for (const what of ['pick:lettuce', 'co2']) {
+      setRoomStateArrivedCheck(() => false);
+      await press(what);
+      expect(panel.innerHTML).toContain(WHY);
+      expect([picked, left(), co2Here()]).toEqual([[], [19, 5, 0], 12]);
+      setRoomStateArrivedCheck(() => true);
+      await press('pick:basil');
+      expect(panel.innerHTML).not.toContain(WHY);
+    }
+    await press('co2');
+    expect([picked, left(), co2Here()]).toEqual([[], [14, 0, 0], 7]);
   });
 });

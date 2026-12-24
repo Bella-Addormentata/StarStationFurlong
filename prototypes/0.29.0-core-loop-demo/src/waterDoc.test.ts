@@ -161,6 +161,21 @@ describe('a plant rack', () => {
     expect(sownOn('r')).toEqual({ tomatoes: 3000, basil: 5000, lettuce: 3000 });
   });
 
+  it('starts anew under the name of one that somebody picked at while it was taken out', () => {
+    writeFurnitureItem(item('r', 'plant-rack'));
+    noteSown(['r'], 3000);
+    const [mine, other] = [doc, copyOf(doc)];
+    deleteFurnitureItem('r');
+    enter(other);
+    noteShelves('r', { lettuce: 9000 });
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(other));
+    enter(mine);
+    expect(sownOn('r')).toEqual({});
+    writeFurnitureItem(item('r', 'plant-rack'));
+    noteSown(['r'], 20000);
+    expect(sownOn('r')).toEqual({ tomatoes: 20000, basil: 20000, lettuce: 20000 });
+  });
+
   it.each([[1, 2], [2, 1]])('says what somebody picked there while it was moved (client %i moves it, %i picks)', (moves, picks) => {
     writeFurnitureItem(item('r', 'plant-rack'));
     noteSown(['r'], 3000);
