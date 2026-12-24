@@ -15,10 +15,13 @@ import { readRoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
 import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
-import { ownWater } from './waterDoc';
 import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
+import { ownWater } from './waterDoc';
+import { isWatered } from './waterHere';
 
 const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
+/** 🌱 How many racks here have plants with water. */
+const racksHere = (): number => [...readAllFurniture()].filter(([id, { kind }]) => kind === 'plant-rack' && isWatered(id)).length;
 const own = (): ModulePower => modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));
 
 /** What this room uses and makes, line by line, first of all what the air for a
@@ -39,7 +42,7 @@ export function powerNewsHere(said = 0): PowerNews {
   const { brought, pools } = ownWater();
   return {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
-    air: airNews(readRoomDims(), kinds, playersHere(said)),
+    air: airNews(readRoomDims(), kinds, racksHere(), playersHere(said)),
     ...((brought > 0 || pools.length > 0) && { water: { brought, pools } }),
   };
 }

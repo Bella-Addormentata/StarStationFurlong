@@ -10,6 +10,7 @@ const module = (roomId: string, brought: number, ...pools: Array<[needs: number,
 it('a pool takes thirty ice and a hot tub four; a river has its water, and a sofa none', () => {
   expect((['lazy-pool', 'classic-pool', 'hot-tub', 'classic-hot-tub', 'beach-river', 'infinity-pool', 'sofa-front'] as const).map(iceToFill)).toEqual([30, 30, 4, 4, 0, 0, 0]);
   expect(iceToFill('constructor' as never)).toBe(0);
+  expect(iceToFill('plant-rack')).toBe(1);
 });
 
 describe('the water of a module', () => {
@@ -44,6 +45,15 @@ describe('the water of a station', () => {
     }
   });
 
+  it('goes to plants before any pool, wherever they stand, and however late they come', () => {
+    const green = { roomId: 'green', water: { brought: 0, pools: [{ needs: 1, at: 500, first: true as const }, { needs: 1, at: 400, first: true as const }] } };
+    expect(shareWater([lab, spa, green], 'green')).toMatchObject({ has: [1, 1], wants: [0, 0] });
+    expect(shareWater([lab, spa, green], 'spa')).toMatchObject({ has: [30, 3], lacks: 1 });
+    // The older rack first.
+    expect(shareWater([module('lab', 1), spa, green], 'green').wants).toEqual([0, 0]);
+    expect(shareWater([{ ...green, water: { ...green.water, brought: 1 } }], 'green')).toMatchObject({ has: [0, 1], wants: [1, 0] });
+  });
+
   it('two put in at the same moment are told apart alike in every game', () => {
     const [a, b] = [module('a', 10, [30, 100]), module('b', 0, [30, 100])];
     for (const order of [[a, b], [b, a]]) expect([shareWater(order, 'a').has, shareWater(order, 'b').has]).toEqual([[10], [0]]);
@@ -55,5 +65,7 @@ it('takes no word that makes no sense', () => {
   expect(cleanWater({ ...good, more: 1 })).toEqual(good);
   for (const bad of [null, 3, {}, { brought: -1, pools: [] }, { brought: 1.5, pools: [] }, { brought: 3 }, { brought: 1e9, pools: [] }]) expect(cleanWater(bad)).toBeUndefined();
   expect(cleanWater({ brought: 3, pools: [null, { needs: 'x', at: 1 }, { needs: 4, at: -1 }, good.pools[0]] })).toEqual(good);
-  expect(cleanWater({ brought: 0, pools: Array(500).fill(good.pools[0]) })!.pools).toHaveLength(64);
+  const rack = { needs: 1, at: 5, first: true };
+  expect(cleanWater({ brought: 0, pools: [rack, { ...rack, first: 'yes' }] })!.pools).toEqual([rack, { needs: 1, at: 5 }]);
+  expect(cleanWater({ brought: 0, pools: Array(900).fill(good.pools[0]) })!.pools).toHaveLength(500);
 });

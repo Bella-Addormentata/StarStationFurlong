@@ -129,6 +129,7 @@ import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
+import { buildPlantRack } from "./plantRackBuild";
 import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -219,6 +220,8 @@ export type FurnitureKind =
   | "air-scrubber"
   // 🔋 Power of the hydrogen that machine keeps (hydrogen.ts).
   | "fuel-cell"
+  // 🌱 Air again: plants on a rack under grow lights (plants.ts).
+  | "plant-rack"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -5435,6 +5438,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
   "electrolysis-machine": { kind: "electrolysis-machine", build: buildElectrolysisMachine, footprint: { w: 1, d: 1 } },
   "air-scrubber": { kind: "air-scrubber", build: buildAirScrubber, footprint: { w: 1, d: 1 } },
+  // 🌱 Plants that make air for one more, by their lights (plants.ts).
+  "plant-rack": {
+    kind: "plant-rack",
+    build: buildPlantRack,
+    footprint: { w: 2, d: 1 },
+    functions: ["plantRack"],
+    device: {
+      kind: "plantRack",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left.)
+      eye: { x: 0.42, y: 1.5, z: -2.2 },
+      anchor: { x: 0.38, y: 1.02, z: 0 },
+    },
+  },
   // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is
   // short (hydrogen.ts, stationPower.ts). It works by itself.
   "fuel-cell": {

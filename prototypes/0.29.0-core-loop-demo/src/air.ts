@@ -12,6 +12,7 @@
  * module comes with air for a few players, a station's modules share it, and two
  * machines together make it enough for more, wherever on the station they stand.
  * One makes the oxygen, the other takes the carbon out, and players need both.
+ * Plants do both at once, on racks under lights, as long as they have water.
  * Nobody is ever harmed. Where the air is not enough, life support works harder,
  * and that takes power. stationAir.ts has how a station's modules share.
  *
@@ -43,21 +44,29 @@ const GIVES: Partial<Record<FurnitureKind, Partial<Record<AirPart, number>>>> = 
   'air-scrubber': { scrubs: 4 },
 };
 
+/** How many more players the plants on one rack make air for, all by
+ *  themselves. What that takes of the power is what the rack uses anyway. */
+export const PLANTS_GIVE = 1;
+
 /** What a module says of its air. */
 export interface AirNews {
   /** How many players it comes with air for (builtInAir). */
   builtIn: number;
-  /** How many players its machines make oxygen for, on top of that… */
+  /** How many players its machines and plants make oxygen for, on top of that… */
   oxygen: number;
   /** …and take the carbon of. */
   scrubs: number;
+  /** How many of those its plants make it for, both halves of it. */
+  plants: number;
   /** How many players are in it. */
   players: number;
 }
 
-/** What a module of this size says, with these things and so many players in it. */
-export function airNews(dims: RoomDims, kinds: readonly FurnitureKind[], players: number): AirNews {
-  const air: AirNews = { builtIn: builtInAir(dims), oxygen: 0, scrubs: 0, players };
+/** What a module of this size says, with these things in it, so many racks whose
+ *  plants have water, and so many players. */
+export function airNews(dims: RoomDims, kinds: readonly FurnitureKind[], racks: number, players: number): AirNews {
+  const plants = racks * PLANTS_GIVE;
+  const air: AirNews = { builtIn: builtInAir(dims), oxygen: plants, scrubs: plants, plants, players };
   for (const kind of kinds) {
     if (!Object.prototype.hasOwnProperty.call(GIVES, kind)) continue;
     air.oxygen += GIVES[kind]!.oxygen ?? 0;
@@ -75,8 +84,9 @@ const isPlayers = (v: unknown): v is number => typeof v === 'number' && Number.i
  *  sense. */
 export function cleanAir(v: unknown): AirNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { builtIn, oxygen, scrubs, players } = v as Partial<AirNews>;
-  return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(players) ? { builtIn, oxygen, scrubs, players } : undefined;
+  const { builtIn, oxygen, scrubs, plants = 0, players } = v as Partial<AirNews>;
+  return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players)
+    ? { builtIn, oxygen, scrubs, plants, players } : undefined;
 }
 
 // ── Who is there ─────────────────────────────────────────────────────────────

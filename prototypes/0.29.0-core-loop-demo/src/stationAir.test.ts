@@ -21,7 +21,7 @@ const to = (targetRoomId: string, farDoor: string, ship = false): AtlasDoor => (
 /** A standard module that uses 6 kW and makes 16. */
 const room = (roomId: string, air: Partial<AirNews> | null = null, doors: Record<string, AtlasDoor> = {}, power: object = {}): AtlasEntry => ({
   roomId, name: roomId, doors, lastSeen: NOW, dims: DIMS,
-  power: { use: 6000, make: 16000, at: NOW, ...(air && { air: { builtIn: 2, oxygen: 0, scrubs: 0, players: 0, ...air } }), ...power },
+  power: { use: 6000, make: 16000, at: NOW, ...(air && { air: { builtIn: 2, oxygen: 0, scrubs: 0, plants: 0, players: 0, ...air } }), ...power },
 });
 /** …that nobody has been in yet. */
 const unheard = (entry: AtlasEntry): AtlasEntry => ({ ...entry, power: undefined });
@@ -37,7 +37,7 @@ describe('a module by itself', () => {
   it('has air for two, and one or two take nothing more for it', () => {
     for (const players of [1, 2]) {
       const { air, power } = at(atlasOf(room('hub')), 'hub', players);
-      expect(air).toEqual({ players, here: players, modules: 1, enoughFor: 2, builtIn: 2, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0 });
+      expect(air).toEqual({ players, here: players, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0 });
       expect(power).toMatchObject({ use: 6000, make: 16000, short: 0 });
     }
   });
@@ -70,6 +70,18 @@ describe('a module by itself', () => {
       expect(at(atlasOf(room('hub', half)), 'hub', 1).air).toMatchObject({ enoughFor: 2, machines: 0, scarcer });
       expect(at(atlasOf(room('hub', half)), 'hub', 4).air).toMatchObject({ enoughFor: 2, lack: 2, scarcer, takes: 2 * STRAIN_W });
     }
+  });
+
+  it('plants make air for more without taking any power for it, and the machines come after them', () => {
+    const plants = { oxygen: 2, scrubs: 2, plants: 2 };
+    expect(at(atlasOf(room('hub', plants)), 'hub', 4).air).toMatchObject({ enoughFor: 4, builtIn: 2, plants: 2, machines: 0, lack: 0, takes: 0 });
+    expect(at(atlasOf(room('hub', plants)), 'hub', 5).air).toMatchObject({ lack: 1, takes: STRAIN_W });
+    const both = { oxygen: 6, scrubs: 6, plants: 2 };
+    expect(at(atlasOf(room('hub', both)), 'hub', 5).air).toMatchObject({ enoughFor: 8, plants: 2, machines: 4, takes: SERVED_W });
+    // A scrubber alone is still short of its other half.
+    expect(at(atlasOf(room('hub', { oxygen: 1, scrubs: 5, plants: 1 })), 'hub', 1).air).toMatchObject({ enoughFor: 3, plants: 1, machines: 0, scarcer: 'oxygen' });
+    // Those of all the modules count.
+    expect(at(pair(plants, plants), 'hub', 8).air).toMatchObject({ enoughFor: 8, builtIn: 4, plants: 4, takes: 0 });
   });
 
   it('goes by its size and who is here now, not by what was told of it', () => {
@@ -140,7 +152,7 @@ describe('over a dock', () => {
 
   it('a crowded ship gets what the station has to spare, its shore power switched off or not', () => {
     for (const power of [{}, { shoreOff: ['e'] }]) {
-      expect(at(docked(PAIR, null, power), 'ship', 5).air).toMatchObject({ modules: 1, enoughFor: 8, builtIn: 2, machines: 0, lack: 0, takes: 3 * SERVED_W });
+      expect(at(docked(PAIR, null, power), 'ship', 5).air).toMatchObject({ modules: 1, enoughFor: 8, builtIn: 2, plants: 0, machines: 0, lack: 0, takes: 3 * SERVED_W });
     }
     // Seen from the station there is as much less.
     expect(at(docked(PAIR, { players: 5 }), 'hub', 1).air).toMatchObject({ players: 1, enoughFor: 3, lack: 0 });

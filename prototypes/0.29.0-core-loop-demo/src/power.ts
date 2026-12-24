@@ -59,8 +59,9 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
   'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
-  // Air, with nobody to make it for (air.ts has the rest).
-  'electrolysis-machine': 500, 'air-scrubber': 500,
+  // Air, with nobody to make it for (air.ts has the rest), and the lights that
+  // plants make it by.
+  'electrolysis-machine': 500, 'air-scrubber': 500, 'plant-rack': 1500,
   // (What it takes for hydrogen is only what is to spare: stationPower.ts.)
   'fuel-cell': 0,
   // These take none.
@@ -89,6 +90,7 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
  *  priority" (Dorkmo 2026-12-24). */
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
   'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-machine', 'air-scrubber',
+  'plant-rack',
 ]);
 
 /** What becomes of a thing while there is too little power. */

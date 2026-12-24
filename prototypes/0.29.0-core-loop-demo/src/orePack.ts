@@ -11,7 +11,7 @@
  * together with the ore it took, so the one is never kept without the other,
  * and the room's own records follow it (workshopSession.ts settleMade,
  * robotDigDoc.ts). 🧊 Of the ice it remembers how much melted in which room,
- * the same way (waterHere.ts settleMelted).
+ * the same way (waterHere.ts settleWater).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.

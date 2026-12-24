@@ -3,15 +3,16 @@
  *
  * Dorkmo (2026-12-24): "the whole station can share life support resources
  * similar to electricity". So the modules joined for good, a station's or a
- * ship's, have their air together, what they come with and what their machines
- * make, for all the players in them. What they don't need themselves goes over
- * the docks to whoever is short of it there, as shore power does
- * (stationPower.ts), only that nobody can switch it off.
+ * ship's, have their air together, what they come with and what their plants
+ * and machines make, for all the players in them. What they don't need
+ * themselves goes over the docks to whoever is short of it there, as shore
+ * power does (stationPower.ts), only that nobody can switch it off.
  *
- * The air the modules come with takes no more than their base need. Each player
- * past that takes power: SERVED_W where there is air for them, and STRAIN_W
- * where there is none. That comes on top of what the modules say they use, here,
- * in every game alike, and is never written down: it is gone with the crowd.
+ * The air the modules come with takes no more than their base need, and that of
+ * plants no more than the racks use anyway. Each player past those takes power:
+ * SERVED_W where there is air for them, and STRAIN_W where there is none. That
+ * comes on top of what the modules say they use, here, in every game alike, and
+ * is never written down: it is gone with the crowd.
  *
  * A module nobody has been in yet counts too, by the size the station has it at.
  * (Of its power nothing is known until somebody has.)
@@ -34,15 +35,16 @@ export interface AirHere {
   modules: number;
   /** How many players it is enough for… */
   enoughFor: number;
-  /** …of whom its modules come with air for so many, and its machines make it
-   *  for so many. (The rest comes over a dock.) */
+  /** …of whom its modules come with air for so many, and its plants and its
+   *  machines make it for so many. (The rest comes over a dock.) */
   builtIn: number;
+  plants: number;
   machines: number;
   /** How many of those aboard there is no air for… */
   lack: number;
   /** …and what there is less of than of the other, if so. */
   scarcer: AirPart | null;
-  /** What life support takes for the players past `builtIn`, in watts… */
+  /** What life support takes for the players past `builtIn` and `plants`, in watts… */
   takes: number;
   /** …and how much of that falls on the module the player is in. */
   takesHere: number;
@@ -55,6 +57,7 @@ interface Hull {
   rooms: AtlasEntry[];
   players: number;
   builtIn: number;
+  plants: number;
   /** How many players there is each half of the air for. */
   has: Record<AirPart, number>;
   /** How many of its players get none. */
@@ -79,8 +82,8 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
     const rooms = [...ids].sort().flatMap((id) => entryOf(id) ?? []);
     if (rooms.length === 0) return [];
     const builtIn = sum(rooms, (entry) => (entry.roomId === roomId ? builtInAir(dims) : newsOf(entry)?.air?.builtIn ?? builtInAir(entry.dims ?? STANDARD)));
-    const made = (part: AirPart): number => sum(rooms, (entry) => newsOf(entry)?.air?.[part] ?? 0);
-    return [{ rooms, players: sum(rooms, playersIn), builtIn, has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
+    const made = (part: AirPart | 'plants'): number => sum(rooms, (entry) => newsOf(entry)?.air?.[part] ?? 0);
+    return [{ rooms, players: sum(rooms, playersIn), builtIn, plants: made('plants'), has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
   });
 
   // Those that hang together by their docks.
@@ -112,7 +115,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
   const spares = new Map([...new Set(fleetOf.values())].map((fleet) => [fleet, spareIn(fleet)] as const));
 
   // What a crowd takes falls on the fullest of its modules.
-  const takesOf = ({ players, builtIn, lack }: Hull): number => Math.max(0, players - builtIn - lack) * SERVED_W + lack * STRAIN_W;
+  const takesOf = ({ players, builtIn, plants, lack }: Hull): number => Math.max(0, players - builtIn - plants - lack) * SERVED_W + lack * STRAIN_W;
   const takes = new Map<string, number>();
   for (const hull of hulls) {
     const told = hull.rooms.filter(newsOf);
@@ -121,13 +124,13 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
   }
 
   const airOf = (hull: Hull): AirHere => {
-    const { rooms, players, builtIn, has, lack } = hull;
+    const { rooms, players, builtIn, plants, has, lack } = hull;
     const spare = spares.get(fleetOf.get(hull)!)!;
     return {
-      players, here, builtIn, lack,
+      players, here, builtIn, plants, lack,
       modules: rooms.length,
       enoughFor: players - lack + (lack > 0 ? 0 : least(spare)),
-      machines: least(has) - builtIn,
+      machines: least(has) - builtIn - plants,
       scarcer: spare.oxygen === spare.scrubs ? null : spare.oxygen < spare.scrubs ? 'oxygen' : 'scrubs',
       takes: takesOf(hull),
       takesHere: takes.get(roomId) ?? 0,

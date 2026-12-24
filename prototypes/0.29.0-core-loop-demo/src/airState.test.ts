@@ -48,7 +48,7 @@ it('one who leaves counts those that stay, nobody too, whatever was counted or h
 
 it('the next room starts anew', () => {
   count(...times(COUNTS_NEEDED, 6));
-  setAirHere({ players: 6, here: 6, modules: 1, enoughFor: 2, builtIn: 2, machines: 0, lack: 4, scarcer: null, takes: 8000, takesHere: 8000 });
+  setAirHere({ players: 6, here: 6, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 4, scarcer: null, takes: 8000, takesHere: 8000 });
   leaveAir();
   expect(playersHere()).toBe(1);
   expect(airHere()).toBeNull();

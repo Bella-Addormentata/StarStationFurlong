@@ -1107,7 +1107,7 @@ describe('⚡ what a module uses and makes of power travels with the atlas', () 
       expect(said).toEqual(air);
       return when;
     };
-    const machines = { builtIn: 2, oxygen: 4, scrubs: 4, players: 0 };
+    const machines = { builtIn: 2, oxygen: 4, scrubs: 4, plants: 0, players: 0 };
     const crowd = { ...machines, players: 2 };
     const later = 10_000 + PLAYERS_TOLD_EVERY_MS;
     expect(at(5000)).toBe(5000);
