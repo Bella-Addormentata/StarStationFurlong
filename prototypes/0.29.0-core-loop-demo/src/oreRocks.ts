@@ -123,7 +123,7 @@ export const ROCKS_A_DAY = MAKES.length;
  *  (water.ts), and that is about what one of them has. They come from the 27th
  *  of December 2026 on. A game from before has the others just as this one does,
  *  since these are drawn apart. */
-const ICE_DAY = 20_814;
+export const ICE_DAY = 20_814;
 const ICE_MAKES: Makes = [4, 3].map((seams) => Array.from({ length: seams }, () => 'ice' as const));
 /** What sets their lots apart from those of any site or rock. */
 const ICE_LOTS = 100;

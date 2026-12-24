@@ -14,8 +14,8 @@ it('dry, it says where the ice is, and with some in the pack it has a button', (
   const dry = { wants: 1, sown: undefined };
   expect(words(dry)).toBe(`🌱 PLANT RACK With water its plants make air for 1 more player. It is dry. One ice is all it takes: the water goes round and round. Ice is dug at the Silent Ring. Bring it here in your pack. ${LIGHTS}`);
   expect(words({ ...dry, ice: 7 })).toContain('round and round. PUT IN 1 ICE Its lights');
-  expect(rackPanelHtml(rack({ ...dry, ice: 7 }), now)).toContain('data-water');
-  expect(rackPanelHtml(rack(dry), now)).not.toContain('data-water');
+  expect(rackPanelHtml(rack({ ...dry, ice: 7 }), now)).toContain('data-press');
+  expect(rackPanelHtml(rack(dry), now)).not.toContain('data-press');
   expect(words({ ...dry, ice: 7, refused: 'Not now.' })).toContain('PUT IN 1 ICE Not now.');
 });
 

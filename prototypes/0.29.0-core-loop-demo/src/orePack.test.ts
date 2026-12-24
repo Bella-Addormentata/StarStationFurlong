@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, fuelFor, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -146,6 +146,18 @@ describe('the ore pack', () => {
     full = true;
     expect(spendIce(1, 'home', known)).toBeNull();
     expect(readPack().ice).toBe(7);
+  });
+
+  it('counts the fuel that was made of its ice by room too, apart from what melted', () => {
+    store.set(KEY, JSON.stringify({ ice: 20, id: 'a1', melted: { home: 3 }, fuel: { home: 40, barn: 0.5 } }));
+    const known = vi.fn(() => 0);
+    expect(spendIce(5, 'home', known, 20)).toEqual({ pack: 'a1', all: 140 });
+    expect(spendIce(1, 'barn', () => 60, 20)).toEqual({ pack: 'a1', all: 80 });
+    expect(spendIce(2, 'home', known)).toEqual({ pack: 'a1', all: 5 });
+    expect(spendIce(13, 'home', known, 20)).toBeNull();
+    expect([fuelFor('home'), fuelFor('barn'), fuelFor('annex')]).toEqual([{ pack: 'a1', all: 140 }, { pack: 'a1', all: 80 }, null]);
+    expect([meltedFor('home'), meltedFor('barn')]).toEqual([{ pack: 'a1', all: 5 }, null]);
+    expect(readPack().ice).toBe(12);
   });
 
   it('says so when a change cannot be kept', () => {

@@ -16,7 +16,8 @@ import {
 } from './planetSummary';
 import { AU_KM, planPlanetTransfer, planetSunPointAt } from './solarOrbits';
 import { FUEL_PER_KMS, planRecordHop } from './stationDirectory';
-import { FUEL_METER_MAX, bindShipDoc, fuelDrawDeficit, readFuelLevel, writeFuelLevel } from './shipDoc';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { FUEL_METER_MAX, bindShipDoc, fuelDrawDeficit, readFuelLevel, setFuelDrawMeter, writeFuelLevel } from './shipDoc';
 import { TRIM_FUEL, bindStationKeepingDoc, planTrim, readOrbitTrim, writeTrimBurn } from './stationKeeping';
 import {
   TUG_ACCEL_KMS2,
@@ -36,6 +37,7 @@ import {
   freeSlotAround,
   isTowing,
   moveTransitPointAt,
+  describeMoveRefusal,
   describeTowRefusal,
   planStationTow,
   planTow,
@@ -167,6 +169,34 @@ describe('planning a thruster move', () => {
     expect(dry.ok ? null : dry.quote?.fuel).toBeGreaterThan(5);
     const busy = { ...ctx().station!, move: moveTo() };
     expect(planStationMove(ctx({ station: busy }), ARIS)).toMatchObject({ ok: false, refusal: 'moving' });
+  });
+
+  it('🧊⛽ says where so much fuel comes from: REFUEL, and from the day there is ice, that', () => {
+    const { station, stations } = ctx();
+    const move = quoteMove(station, stations, ARIS, 3, NOW)!;
+    const tow = quoteTow(station, stations, ARIS, 3, NOW)!;
+    expect(Math.min(move.fuel, tow.fuel)).toBeGreaterThan(100);
+    const says = (now: number): string[] => {
+      vi.useFakeTimers({ toFake: ['Date'], now });
+      try {
+        return [
+          describeMoveRefusal('no-fuel', move, 5),
+          describeTowRefusal('no-fuel', tow, 5),
+          describeTowRefusal('no-fuel', { ...tow, fuel: 90 }, 5),
+        ];
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    const refuel = 'Fit more FUEL TANKs and refuel.';
+    const ice = 'REFUEL gives 100 at most. For more, put ice into an ELECTROLYSIS MACHINE in this module, and fit FUEL TANKs to hold it.';
+    const all = (much: string): string[] => [
+      `Needs ${move.fuel} fuel for both burns; 5 aboard. ${much} Or wait for a tug.`,
+      `Needs ${tow.fuel} fuel; 5 aboard. ${much}`,
+      `Needs 90 fuel; 5 aboard. ${refuel}`,
+    ];
+    expect(says(Date.UTC(2026, 11, 27) - 1)).toEqual(all(refuel));
+    expect(says(Date.UTC(2026, 11, 27))).toEqual(all(ice));
   });
 
   it('asks for the lowest free orbit at the destination', () => {
@@ -834,6 +864,30 @@ describe('the record in the room doc and on this install', () => {
     writeStationMove(move);
     expect(readMoveFuelDrawn()).toBe(move.fuel);
     expect(readFuelLevel()).toBe(9_000 - move.fuel);
+  });
+
+  it('🧊⛽ a move that fuel made of ice pays for takes back no trim that was paid for before it', () => {
+    const doc = new Y.Doc();
+    bindShipDoc(doc);
+    bindStationKeepingDoc(doc);
+    bindStationMoveDoc(doc);
+    bindIceFuelDoc(doc);
+    writeFuelLevel(TRIM_FUEL, 10_000);
+    const trim = planTrim({
+      bolted: true, station: ctx().station, trim: null, commander: true, engines: 1, fuel: TRIM_FUEL, capacity: 10_000, now: NOW,
+    }, 'raise');
+    if (!trim.ok) throw new Error(trim.refusal);
+    writeTrimBurn(trim.burn);
+    const flown = readOrbitTrim();
+    noteIceFuel('ann', 5_000);
+    const move = { ...moveTo(), fuelDrawn: moveTo().fuel };
+    writeStationMove(move, 10_000);
+    // The same goes for a game from before the ice, which has no such meter.
+    for (const forget of [() => undefined, () => setFuelDrawMeter('ice', null)]) {
+      forget();
+      expect(readOrbitTrim()).toEqual(flown);
+      expect(readFuelLevel(10_000)).toBe(5_000 - move.fuel);
+    }
   });
 
   it('a trim burn and a move started at once from two tabs both pay, whichever tab Yjs favours', () => {

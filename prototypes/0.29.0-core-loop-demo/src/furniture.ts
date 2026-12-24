@@ -5436,7 +5436,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     },
   },
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
-  "electrolysis-machine": { kind: "electrolysis-machine", build: buildElectrolysisMachine, footprint: { w: 1, d: 1 } },
+  // ⛽ One of them makes fuel of ice, too, for the tanks of its module.
+  "electrolysis-machine": {
+    kind: "electrolysis-machine",
+    build: buildElectrolysisMachine,
+    footprint: { w: 1, d: 1 },
+    functions: ["electrolysis"],
+    device: {
+      kind: "electrolysis",
+      front: { x: 0, z: -1.0 },
+      faceAngle: 0,
+      // (Its panel is at the left.)
+      eye: { x: 0.42, y: 1.5, z: -2.0 },
+      anchor: { x: 0.38, y: 0.95, z: 0 },
+    },
+  },
   "air-scrubber": { kind: "air-scrubber", build: buildAirScrubber, footprint: { w: 1, d: 1 } },
   // 🌱 Plants that make air for one more, by their lights (plants.ts).
   "plant-rack": {

@@ -30,7 +30,7 @@ function sources({ modules, builtIn, plants, machines, enoughFor }: AirHere): st
 
 /** What would help. One of the two machines without the other does nothing. */
 const HELPS = {
-  scrubs: 'There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing: add a scrubber.',
+  scrubs: 'There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing for the air: add a scrubber.',
   oxygen: 'There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing: add one.',
   both: 'An electrolysis machine and an air scrubber together give air for 4 more, in whichever module they stand, and a plant rack for 1 more.',
 };

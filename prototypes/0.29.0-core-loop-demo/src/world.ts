@@ -313,6 +313,7 @@ import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
 import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
+import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
 import { SWIM_FROM, iceToFill } from "./water";
 import { ownWater, waterVisit } from "./waterDoc";
@@ -8189,6 +8190,11 @@ export class World {
 
     if (device.kind === "plantRack") {
       deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId));
+      return;
+    }
+
+    if (device.kind === "electrolysis") {
+      deviceFocus.beginFocus(this.player, device, createElectrolysisUI());
       return;
     }
 

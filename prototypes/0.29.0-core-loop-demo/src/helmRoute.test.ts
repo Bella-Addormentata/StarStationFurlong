@@ -9,19 +9,25 @@
  * TAKE / HAND / KEEP / SKIP), the checklist and FLIGHT PLAN lines, and the
  * writers over a real ship doc: START in one transaction, a person's DEPART
  * (go + in-flight), DEPART off route pausing (fuel and flight copied), RESUME
- * (the ceiling first), the handover, SKIP and STOP.
+ * (the ceiling first), the handover, SKIP and STOP, and each of them at the
+ * same moment as a rider's game that takes in fuel made of ice.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { GUARD_BAND_MS, ROBOT_TAKEOVER_MS, STOP_GUARD_MS, helmCheckpoint, routeLegFuel, stopPairWindow } from './pilotRoute';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { GUARD_BAND_MS, ROBOT_TAKEOVER_MS, STOP_GUARD_MS, fuelCheckpoint, helmCheckpoint, routeLegFuel, stopPairWindow } from './pilotRoute';
 import type { RouteFlight } from './pilotRoute';
-import { bindShipDoc, readFlightRecord, readFuelLevel, setFuelDrawMeter, shipDocHandle, writeFlightRecord, writeFuelLevel } from './shipDoc';
+import { bindShipDoc, readFlightRecord, readFuelAboard, readFuelLevel, readyFuel, setFuelDrawMeter, shipDocHandle, writeFlightRecord, writeFuelLevel } from './shipDoc';
 import {
   ROUTE_FUEL_METER,
   installRouteFlight,
   readRouteCheckpoints,
   readRouteFlight,
   readShipRoute,
+  refuelShipRoute,
+  settleRouteFlight,
+  takeIceFuelOnRoute,
+  writeRouteCheckpoint,
 } from './shipRoute';
 import type { RouteStop, ShipRoute } from './shipRoute';
 import { adriftAt } from './stationDirectory';
@@ -83,6 +89,8 @@ const T0 = Date.UTC(2026, 8, 27, 14, 0, 0);
 const SEC = 1000;
 const MIN = 60 * SEC;
 const CAP = 100;
+/** The first day with ice at the Silent Ring: from then on REFUEL gives 100. */
+const ICE = Date.UTC(2026, 11, 27);
 
 function stop(i: number, slot: number, over: Partial<RouteStop> = {}): RouteStop {
   return {
@@ -486,6 +494,19 @@ describe('START refusals', () => {
     expect(describeRouteStartRefusal('not-at-stop', { stops: [{ name: 'A' }, { name: 'B' }] })).toBe("Dock at one of the route's stops (A, B) to START there.");
   });
 
+  it('🧊⛽ a first leg that takes more than REFUEL gives takes ice, from the day there is some', () => {
+    const says = (now: number): string => {
+      vi.useFakeTimers({ toFake: ['Date'], now });
+      try {
+        return describeRouteStartRefusal('no-fuel', { stops: [], firstLegFuel: 106, fuel: 100 });
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(says(ICE - 1)).toBe('Not enough fuel for the first leg (106 needed, 100 aboard). REFUEL first.');
+    expect(says(ICE)).toMatch(/^Not enough fuel for the first leg \(106 needed, 100 aboard\)\. REFUEL gives 100 at most\. For more, put ice into an ELECTROLYSIS MACHINE/);
+  });
+
   it('finds the stop the ship is at (through the alias), and RESUME the soonest visit', () => {
     const r = saved([0, 1, 2]);
     expect(routeStopIndexAt(r.stops, 'st-2')).toBe(2);
@@ -604,6 +625,15 @@ describe('the ROUTE and FLIGHT PLAN lines', () => {
     expect(routeStatusLine(running, flight({ ended: 'fuel' }), T0)).toEqual({ text: 'OUT OF FUEL AT Stop 0 · REFUEL or STOP', tone: 'warn' });
     expect(routeStatusLine(running, flight({ pilot: 'robot', skipped: true, stopping: true }), T0).text)
       .toBe(`Stop 0→Stop 1→Stop 0 · robot · departs ${clk(W)} for Stop 1 · passing without docking · the route ends at the next stop`);
+  });
+
+  it('🧊⛽ out of fuel, it says REFUEL while that gives enough for the leg, and else ice', () => {
+    const far = saved([0, 4], { startedAt: T0 });
+    expect(routeLegFuel(far, 0, 1)).toBeGreaterThan(100);
+    const says = (route: ShipRoute, now: number) => routeStatusLine(route, flight({ ended: 'fuel' }), now).text;
+    expect(says(far, ICE - 1)).toBe('OUT OF FUEL AT Stop 0 · REFUEL or STOP');
+    expect(says(far, ICE)).toBe('OUT OF FUEL AT Stop 0 · PUT IN ICE or STOP');
+    expect(says(running, ICE)).toBe('OUT OF FUEL AT Stop 0 · REFUEL or STOP');
   });
 
   it('the FLIGHT PLAN line says when to depart, and what DEPART does when late', () => {
@@ -938,5 +968,266 @@ describe('the helm writers', () => {
     expect(readRouteCheckpoints()).toEqual([]);
     expect(shipDocHandle()!.map.has('route')).toBe(true);
     expect(stopRouteFromHelm({ now: T0 + 7 * SEC })).toBeNull();
+  });
+});
+
+// Which of two writes under one key Yjs keeps goes by the games' numbers.
+describe.each([
+  { ids: [1, 2], homeRefuel: true }, { ids: [2, 1], homeRefuel: true },
+  { ids: [1, 2], homeRefuel: false }, { ids: [2, 1], homeRefuel: false },
+])('🧊⛽ the helm and a rider who puts ice in, at the same moment (games $ids, home refill $homeRefuel)', ({ ids, homeRefuel }) => {
+  const BIG = 600;
+  const ICE_FUEL = 200;
+  let off: () => void;
+  let helm: Y.Doc;
+  let rider: Y.Doc;
+  /** The level aboard at the second stop, where the ferry is docked. */
+  let level: number;
+
+  /** The game with this copy of the ship is the one at work from here on. */
+  const play = (copy: Y.Doc): void => { bindShipDoc(copy); bindIceFuelDoc(copy); };
+  const sync = (): void => {
+    Y.applyUpdate(rider, Y.encodeStateAsUpdate(helm));
+    Y.applyUpdate(helm, Y.encodeStateAsUpdate(rider));
+  };
+  const levels = (): number[] => [helm, rider].map((copy) => { play(copy); return readFuelLevel(BIG); });
+  /** All there is, with what the tanks have no room for yet. */
+  const all = (): number => { const { own, added } = readFuelAboard(BIG); return own + added; };
+  /** The rider's ice, and what their game does about it once a second. */
+  const takeIn = (): void => {
+    play(rider);
+    noteIceFuel('ann', ICE_FUEL);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    expect(readFuelLevel(BIG)).toBe(level + ICE_FUEL);
+  };
+  /** On to the next time the ferry is docked at the second stop. */
+  const twoStopsOn = (): void => {
+    for (let i = 0; i < 2; i++) clock = readRouteFlight(clock)!.arrivesAt! + SEC;
+    expect(readRouteFlight(clock)).toMatchObject({ status: 'docked', stopIndex: 1 });
+  };
+  const resume = (): void => {
+    expect(pauseRouteFromHelm({ now: clock, capacity: BIG })).toBe('paused');
+    clock += SEC;
+    expect(resumeRouteFromHelm({ now: clock, capacity: BIG, stopIndex: 1 })).toBe(true);
+  };
+  const departOffRoute = (): void => {
+    expect(pauseRouteFromHelm({ now: clock, capacity: BIG, apply: (aboard) => writeFuelLevel(aboard - 35, BIG) })).toBe('paused');
+  };
+
+  beforeEach(() => {
+    off = installRouteFlight({ capacity: () => BIG, clock: () => clock });
+    [helm, rider] = ids.map((clientID) => Object.assign(new Y.Doc(), { clientID }));
+    play(helm);
+    writeFlightRecord({ status: 'docked', locationId: 'st-0' });
+    writeFuelLevel(70, BIG);
+    const route = saved([0, 1], { homeRefuel });
+    expect(startRouteFromHelm({ route, now: T0, startStop: 0, fuel: 70, capacity: BIG })).not.toBeNull();
+    const start = readRouteCheckpoints().find((e) => e.kind === 'start') as { arriveAt: number };
+    clock = start.arriveAt + 5 * SEC;
+    level = 70 - routeLegFuel(route, 0, 1)!;
+    sync();
+    expect(levels()).toEqual([level, level]);
+  });
+  afterEach(() => {
+    off();
+    setFuelDrawMeter('ice', null);
+  });
+
+  it('DEPART off the route is paid for, and the ice counts', () => {
+    takeIn();
+    play(helm);
+    departOffRoute();
+    sync();
+    expect(levels()).toEqual([level - 35 + ICE_FUEL, level - 35 + ICE_FUEL]);
+    expect(readRouteFlight(clock)).toMatchObject({ paused: true });
+  });
+
+  it('nor is it any other where the helm had the ice in its gauge already', () => {
+    play(rider);
+    noteIceFuel('ann', ICE_FUEL);
+    sync();
+    takeIn();
+    play(helm);
+    expect(readFuelLevel(BIG)).toBe(level + ICE_FUEL);
+    departOffRoute();
+    expect(readFuelLevel(BIG)).toBe(level + ICE_FUEL - 35);
+    sync();
+    expect(levels()).toEqual([level - 35 + ICE_FUEL, level - 35 + ICE_FUEL]);
+  });
+
+  it('the end after STOP keeps what the ferry flew on, and the ice counts', () => {
+    play(helm);
+    expect(stopRouteFromHelm({ now: clock })).toBe('stopping');
+    sync();
+    takeIn();
+    play(helm);
+    expect(settleRouteFlight({ now: clock })).toBe('finish');
+    sync();
+    expect(levels()).toEqual([level + ICE_FUEL, level + ICE_FUEL]);
+    expect(readShipRoute()!.startedAt).toBeUndefined();
+  });
+
+  it('what a rider put in just before the end is not left out of it, and pays for no trim burn of before', () => {
+    play(helm);
+    expect(stopRouteFromHelm({ now: clock })).toBe('stopping');
+    setFuelDrawMeter('test-trim', { read: () => 5, subscribe: () => () => {} });
+    noteIceFuel('ann', ICE_FUEL);
+    expect(settleRouteFlight({ now: clock })).toBe('finish');
+    expect(readFuelLevel(BIG)).toBe(level - 5 + ICE_FUEL);
+    setFuelDrawMeter('test-trim', null);
+  });
+
+  it('what there was no room for is as much after DEPART off the route as before', () => {
+    play(helm);
+    noteIceFuel('ann', 2 * BIG);
+    expect(all()).toBe(level + 2 * BIG);
+    departOffRoute();
+    expect(all()).toBe(level + 2 * BIG - 35);
+  });
+
+  it('REFUEL counts, or else the ice in its place; never the ice twice, and it is never lost', () => {
+    takeIn();
+    play(helm);
+    expect(refuelShipRoute(BIG, clock, 100)).toBe(true);
+    sync();
+    // One checkpoint of the two stands. The other's REFUEL is pressed again.
+    const left = ids[0] > ids[1] ? 100 + ICE_FUEL : level + ICE_FUEL;
+    expect(levels()).toEqual([left, left]);
+    takeIceFuelOnRoute(BIG, clock);
+    expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([left, left]);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
+    departOffRoute();
+    sync();
+    expect(levels()).toEqual([left - 35, left - 35]);
+  });
+
+  it('nor is that any other where ice was taken in at a stop before', () => {
+    takeIn();
+    sync();
+    twoStopsOn();
+    play(rider);
+    level = readFuelLevel(BIG);
+    noteIceFuel('ann', ICE_FUEL + 20);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    play(helm);
+    expect(refuelShipRoute(BIG, clock, level + 10)).toBe(true);
+    sync();
+    const left = ids[0] > ids[1] ? level + 10 + 20 : level + 20;
+    expect(levels()).toEqual([left, left]);
+  });
+
+  it.each([['the rider', false], ['the helm', true]])('a trim burn that only %s knew of comes off once, whichever checkpoint stands', (_who, atHelm) => {
+    setFuelDrawMeter('test-trim', { read: () => shipDocHandle()!.doc.getMap('burns').size, subscribe: () => () => {} });
+    (atHelm ? helm : rider).getMap('burns').set('one', true);
+    play(rider);
+    noteIceFuel('ann', ICE_FUEL);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    play(helm);
+    expect(refuelShipRoute(BIG, clock, 100)).toBe(true);
+    sync();
+    // (One that the helm knew of is from before its REFUEL.)
+    const left = ids[0] > ids[1] ? 100 + ICE_FUEL - (atHelm ? 0 : 1) : level + ICE_FUEL - 1;
+    expect(levels()).toEqual([left, left]);
+    takeIceFuelOnRoute(BIG, clock);
+    sync();
+    expect(levels()).toEqual([left, left]);
+    play(helm);
+    departOffRoute();
+    sync();
+    expect(levels()).toEqual([left - 35, left - 35]);
+    setFuelDrawMeter('test-trim', null);
+  });
+
+  it('REFUEL two stops on, by a game that has not heard of the ice yet, counts, and the ice with it', () => {
+    play(helm);
+    expect(refuelShipRoute(BIG, clock, 300)).toBe(true);
+    sync();
+    level = 300;
+    takeIn();
+    play(helm);
+    twoStopsOn();
+    level = readFuelLevel(BIG);
+    expect(refuelShipRoute(BIG, clock, level + 10)).toBe(true);
+    sync();
+    const left = Math.min(BIG, level + 10 + ICE_FUEL);
+    expect(levels()).toEqual([left, left]);
+  });
+
+  it.each([
+    ['START', () => {}],
+    ['RESUME', () => resume()],
+    ['REFUEL', () => { expect(refuelShipRoute(BIG, clock, level + 10)).toBe(true); }],
+  ])('ice taken in at the next stop, by a rider whose clock is ahead, is all in the gauge here meanwhile (after %s)', (_what, before) => {
+    play(helm);
+    before();
+    sync();
+    play(rider);
+    // (The home refill leaves no room for any at the first stop.)
+    for (let i = 0; i < (homeRefuel ? 2 : 1); i++) clock = readRouteFlight(clock)!.arrivesAt! + SEC;
+    noteIceFuel('ann', ICE_FUEL);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    clock -= 20 * SEC;
+    play(helm);
+    const without = all();
+    expect(readRouteFlight(clock)!.status).toBe('in-flight');
+    sync();
+    for (const copy of [helm, rider]) {
+      play(copy);
+      expect(all()).toBe(without + ICE_FUEL);
+    }
+  });
+
+  it.each([
+    ['START', () => { clock = T0; }],
+    ['RESUME', () => resume()],
+  ])('ice goes into the timetable right after %s too, from a rider whose clock is behind', (_what, entry) => {
+    play(helm);
+    entry();
+    level = readFuelLevel(BIG);
+    // (What a clock that is far off has written counts for nothing yet.)
+    const route = readShipRoute()!;
+    const far = helmCheckpoint(route, readRouteFlight(clock)!.legSeq, { at: clock + 10 * MIN, pilot: 'person' })!;
+    expect(writeRouteCheckpoint(route.startedAt!, far, clock)).toBe(true);
+    sync();
+    clock -= 10 * SEC;
+    takeIn();
+    clock += 10 * SEC;
+    expect([readRouteFlight(clock)!.fuel, all()]).toEqual([level + ICE_FUEL, level + ICE_FUEL]);
+  });
+
+  it('REFUEL by a game from before this has no readings in its checkpoint, so the fuel record has them', () => {
+    takeIn();
+    sync();
+    play(helm);
+    setFuelDrawMeter('test-trim', { read: () => 5, subscribe: () => () => {} });
+    // (That game keeps the reading of a meter it does not know as it was.)
+    const route = readShipRoute()!;
+    helm.transact(() => {
+      expect(writeRouteCheckpoint(route.startedAt!, fuelCheckpoint(route, 1, { at: clock, fuel: 300 }), clock)).toBe(true);
+      helm.getMap('ship').set('fuel', { level: homeRefuel ? BIG : 300, meters: { ice: ICE_FUEL, 'test-trim': 5 }, meter: 5 });
+    });
+    sync();
+    expect(levels()).toEqual([300, 300]);
+    noteIceFuel('ann', ICE_FUEL + 60);
+    expect(readFuelLevel(BIG)).toBe(360);
+    // A draw through a meter leaves it to the timetable to take that in.
+    readyFuel(350, BIG);
+    expect(readFuelLevel(BIG)).toBe(360);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([360, 360]);
+    setFuelDrawMeter('test-trim', null);
+  });
+
+  it('ice of two riders at once counts from both', () => {
+    takeIn();
+    play(helm);
+    noteIceFuel('ben', 100);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    sync();
+    const all = level + ICE_FUEL + 100;
+    expect(levels()).toEqual([all, all]);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+    expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([all, all]);
+    expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
   });
 });

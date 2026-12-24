@@ -378,7 +378,8 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       }
       const src = flightHost.querySelector<HTMLButtonElement>(sel);
       followButton(b, src);
-      // Full tanks need no button here: the fuel line above says as much.
+      // With no more to give it needs no button here: the fuel line above says
+      // how much there is.
       if (sel === '#helm-refuel-btn' && src?.disabled) b.hidden = true;
     }
     acts.hidden = undocks.size === 0 && [...flightBtns.values()].every((b) => b.hidden);

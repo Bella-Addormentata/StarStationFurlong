@@ -155,7 +155,7 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
   };
   const packFull = (): string => {
     const pack = readPack();
-    const to = [oreTotal(pack) > pack.ice && 'to a workshop', pack.ice > 0 && 'to melt the ice at a wall computer'].filter(Boolean);
+    const to = [oreTotal(pack) > pack.ice && 'to a workshop', pack.ice > 0 && 'to melt the ice at a wall computer or make fuel of it at an electrolysis machine'].filter(Boolean);
     return `Your pack is full: ${oreList(pack)}. Take it home ${to.join(', and ')}.`;
   };
   const guide = (): string => (byKeys

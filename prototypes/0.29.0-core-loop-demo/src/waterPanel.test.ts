@@ -20,7 +20,7 @@ describe("the wall computer's line", () => {
     [{ brought: 30, needs: 30 }, 0, 'WATER Every pool, hot tub and plant rack here is full.'],
     [{ brought: 35, needs: 30, left: 5 }, 0, 'WATER Every pool, hot tub and plant rack here is full, and 5 ice more has melted for the next.'],
     [{ brought: 5, left: 5 }, 0, 'WATER 5 ice has melted here, and waits for something to fill. A pool takes 30 ice, a hot tub 4 and a plant rack 1.'],
-    [{}, 9, 'WATER None here yet. A pool takes 30 ice, a hot tub 4 and a plant rack 1. MELT THE 9 ICE IN YOUR PACK'],
+    [{}, 9, 'WATER None here yet. A pool takes 30 ice, a hot tub 4 and a plant rack 1. An electrolysis machine makes fuel of ice, too. MELT THE 9 ICE IN YOUR PACK'],
   ] as const)('%o, with %i ice in the pack', (over, ice, says) => {
     expect(words(over, ice)).toBe(says);
   });
@@ -28,7 +28,7 @@ describe("the wall computer's line", () => {
   it('has a button for the ice in the pack, and says why it did not melt', () => {
     expect(waterSectionHtml(water(), 9)).toContain('data-melt-ice');
     expect(waterSectionHtml(water({ brought: 5, left: 5 }), 0)).not.toContain('data-melt-ice');
-    expect(words({}, 9, meltRefusal('coming'))).toContain('a plant rack 1. This room is still coming in: try again in a moment. MELT');
+    expect(words({}, 9, meltRefusal('coming'))).toContain('makes fuel of ice, too. This room is still coming in: try again in a moment. MELT');
   });
 });
 

@@ -14,15 +14,19 @@ import {
   bindDoorsDoc, buildDoorPairing, buildDoorTombstone, readDoor, writeDoorPairing, writeDoorRecordTo,
   type DoorRecord,
 } from './doorsDoc';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { bindOreDoc } from './oreDoc';
 import { bindRobotDigDoc, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
-import { CAST_OFF_HOLD_MS, bindShipDoc, readCastOffHold, readFlightRecord, writeFlightRecord, writeFuelLevel } from './shipDoc';
-import { installRouteFlight, readRouteCheckpoints, type RouteStop } from './shipRoute';
+import {
+  CAST_OFF_HOLD_MS, bindShipDoc, readCastOffHold, readFlightRecord, readFuelLevel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel,
+} from './shipDoc';
+import { installRouteFlight, readRouteCheckpoints, readRouteFlight, type RouteStop } from './shipRoute';
 import { startRouteFromHelm } from './helmRoute';
 import {
   DEFAULT_STATIONS, TRAVEL_MS_MIN, directoryFromStationRecords, setStationDirectory, setStationRoomCheck,
 } from './stationDirectory';
+import { BURN_MS, MAX_LOG, TRIM_FUEL, bindStationKeepingDoc, isBurnLogFull, readFuelDrawn } from './stationKeeping';
 import { DEFAULT_PLANET_ID, registerStation, setStationRoomSource } from './stations';
 import type { HelmDockingDeps } from './devices';
 
@@ -232,6 +236,122 @@ describe("a ship's mining robots", () => {
       vi.advanceTimersByTime(3 * 60_000);
       expect(row.innerHTML).toContain('1 robot · 3 of 100 units of ore');
     });
+  });
+});
+
+describe('🧊⛽ REFUEL at the helm, and ice at the Silent Ring from a day on', () => {
+  const ICE = Date.UTC(2026, 11, 27);
+  const CAP = 600;
+  const clock = (now: number) => vi.useFakeTimers({ toFake: ['Date'], now });
+  const button = (p: typeof panel) => {
+    const [, off, label] = /id="helm-refuel-btn"( disabled)?[^>]*>([^<]*)</.exec(p.innerHTML)!;
+    return `${label}${off ? ' (off)' : ''}`;
+  };
+  /** The button, what it says while it asks again, what it says after, and the
+   *  fuel then. */
+  const refuel = () => withHelm((p) => {
+    const said = [button(p)];
+    for (let press = 0; press < 2; press++) {
+      p.click('#helm-refuel-btn');
+      said.push(button(p));
+    }
+    return [...said, readFuelLevel(CAP)];
+  });
+  beforeEach(() => {
+    for (let n = 1; n < CAP / 100; n++) FURNITURE.push(fitting('fuel-tank'));
+    bindStationKeepingDoc(doc);
+    bindIceFuelDoc(doc);
+    writeFuelLevel(30, CAP);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setFuelDrawMeter('ice', null);
+    setFuelDrawMeter('stationKeeping', null);
+  });
+
+  it('fills any tank until then', () => {
+    clock(ICE - 1);
+    expect(renderHelm()).not.toContain('ELECTROLYSIS');
+    expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'TANKS FULL (off)', 600]);
+  });
+
+  it('gives 100 from then on, and the helm says where more comes from', () => {
+    clock(ICE);
+    const more = 'An ELECTROLYSIS MACHINE in this module makes more, 20 out of each ice.';
+    expect(renderHelm()).toContain(`🧊 REFUEL is free up to 100. ${more}`);
+    expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'REFUEL IS FREE UP TO 100 (off)', 100]);
+    expect(renderHelm()).toContain(`🧊 ${more}`); // (the button says the rest)
+    noteIceFuel('ann', 500);
+    expect(withHelm(button)).toBe('TANKS FULL (off)');
+    expect(renderHelm()).not.toContain('ELECTROLYSIS');
+  });
+
+  it('fills one small tank as it always did', () => {
+    clock(ICE);
+    while (FURNITURE.filter((i) => i.kind === 'fuel-tank').length > 1) FURNITURE.pop();
+    expect(renderHelm()).not.toContain('ELECTROLYSIS');
+    expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'TANKS FULL (off)', 100]);
+  });
+
+  it('asks no more once somebody put that much in, and never takes any out', () => {
+    clock(ICE);
+    withHelm((p) => {
+      p.click('#helm-refuel-btn');
+      expect(button(p)).toBe('CONFIRM REFUEL');
+      noteIceFuel('ann', 240);
+      expect(button(p)).toBe('REFUEL IS FREE UP TO 100 (off)');
+    });
+    expect(refuel()).toEqual([...Array(3).fill('REFUEL IS FREE UP TO 100 (off)'), 270]);
+  });
+
+  it('gives a ferry on its route as much, at a stop', () => {
+    clock(ICE);
+    const off = installRouteFlight({ capacity: () => CAP, clock: () => Date.now() });
+    try {
+      writeFlightRecord({ status: 'docked', locationId: 'st-0' });
+      const stops = [0, 1].map((i): RouteStop => ({
+        stationId: `st-${i}`, name: `Stop ${i}`, planetId: DEFAULT_PLANET_ID, orbitSlot: i,
+        berth: { roomId: `room-${i}`, farDoor: 'x+', anyGate: true }, waitSecs: 60,
+      }));
+      const route = { stops, shape: 'backAndForth' as const, shipPort: 'x-', homeRefuel: true };
+      expect(startRouteFromHelm({ route, now: ICE, startStop: 0, fuel: 40, capacity: CAP })).not.toBeNull();
+      vi.setSystemTime(ICE + 1000);
+      expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'REFUEL IS FREE UP TO 100 (off)', 100]);
+      expect(readRouteFlight(ICE + 1000)).toMatchObject({ status: 'docked', fuel: 100 });
+    } finally {
+      off();
+    }
+  });
+
+  it('is there for a full log of trim burns, however much fuel there is', () => {
+    clock(ICE);
+    const full = MAX_LOG * TRIM_FUEL + CAP;
+    for (let n = 0; n < full / 100; n++) FURNITURE.push(fitting('fuel-tank'));
+    writeFuelLevel(full, full);
+    doc.transact(() => {
+      for (let i = 0; i < MAX_LOG; i++) {
+        doc.getMap('stationKeeping').set(`burn:peer:${i}`, { planetId: DEFAULT_PLANET_ID, slot: 0, dir: 'ahead', at: ICE + i * BURN_MS, fuel: TRIM_FUEL });
+      }
+    });
+    expect([isBurnLogFull(), readFuelDrawn()]).toEqual([true, MAX_LOG * TRIM_FUEL]);
+    expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'REFUEL IS FREE UP TO 100 (off)', CAP]);
+    expect(isBurnLogFull()).toBe(false);
+  });
+
+  it('is what a hop beyond the fuel aboard is told to do, or to put ice in', () => {
+    const far = (fuelCost: number) => setStationDirectory({
+      stations: () => [DEFAULT_STATIONS[0], { id: 'far', name: 'FAR', planetId: DEFAULT_PLANET_ID, fuelCost, travelMs: TRAVEL_MS_MIN }],
+    });
+    const says = (now: number, fuelCost: number): string => {
+      clock(now);
+      far(fuelCost);
+      return /Insufficient fuel — [^<]*/.exec(renderHelm())![0].trim();
+    };
+    const ice = 'REFUEL gives 100 at most. For more, put ice into an ELECTROLYSIS MACHINE in this module, and fit FUEL TANKs to hold it.';
+    expect(says(ICE, 90)).toBe('Insufficient fuel — this hop needs 90, tanks hold 30. REFUEL first.');
+    expect(says(ICE - 1, 160)).toBe('Insufficient fuel — this hop needs 160, tanks hold 30. REFUEL first.');
+    expect(says(ICE, 160)).toBe(`Insufficient fuel — this hop needs 160, tanks hold 30. ${ice}`);
+    expect(says(ICE - 1, 700)).toBe('Insufficient fuel — this hop needs 700, tanks hold 30. Fit more FUEL TANKs.');
   });
 });
 

@@ -17,10 +17,13 @@ import { bindDoorLayoutDoc, seedDoorLayoutSingle } from './doorLayoutDoc';
 import { bindDoorsDoc, buildDoorPairing, readAllDoors, writeDoorPairing, writeDoorRecordTo } from './doorsDoc';
 import { FURNITURE, buildItemGroup, type FurnitureItem } from './furniture';
 import { registerFurnitureHandles, type FurnitureHandleSinks } from './furnitureHandles';
-import { bindShipDoc, writeFlightRecord, writeFuelLevel } from './shipDoc';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { bindShipDoc, readFuelAboard, readFuelLevel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel } from './shipDoc';
 import { createStationHelmUI, setStationHelmCommanderCheck } from './stationHelm';
-import { TRIM_FUEL, TRIM_STEP_KM, applyBurn, bindStationKeepingDoc, readOrbitTrim, setSharedTrimSource, writeTrimBurn } from './stationKeeping';
+import { TRIM_FUEL, TRIM_STEP_KM, applyBurn, bindStationKeepingDoc, readFuelDrawn, readOrbitTrim, setSharedTrimSource, writeTrimBurn } from './stationKeeping';
 import type { OrbitTrim, TrimBurn } from './stationKeeping';
+import { harvestIntoAtlas } from './stationAtlas';
+import { bindStationMoveDoc } from './stationMove';
 import { DEFAULT_PLANET_ID, DEFAULT_STATION_RECORD, listStations, planetById, registerStation, setStationRoomSource } from './stations';
 
 const HELM = 'helm-1';
@@ -591,6 +594,49 @@ describe('the helm dashboard\'s faces', () => {
       ui.unmount();
       for (const part of parts) FURNITURE.splice(FURNITURE.indexOf(part), 1);
       setStationHelmCommanderCheck(null);
+    }
+  });
+
+  it('🧊⛽ flies on fuel made of ice: the stick, ENGAGE and MOVE each see it into the level first', () => {
+    const doc = new Y.Doc();
+    for (const bind of [bindShipDoc, bindStationKeepingDoc, bindStationMoveDoc, bindIceFuelDoc]) bind(doc);
+    setStationHelmCommanderCheck(() => true);
+    stubSavedRecords();
+    harvestIntoAtlas({ roomId: DEFAULT_STATION_RECORD.welcomeRoomId, name: 'WELCOME', doors: [] });
+    const part = (kind: 'engine-block' | 'fuel-tank', i: number): FurnitureItem => ({ id: `sk-${kind}-${i}`, kind, pos: { x: i, z: 0 }, rot: 0, movable: true });
+    const parts = [part('engine-block', 0), ...Array.from({ length: 50 }, (_, i) => part('fuel-tank', i))];
+    FURNITURE.push(...parts);
+    const { shipFace } = shipFaces();
+    const ui = createStationHelmUI({ bolted: () => true, station: () => DEFAULT_STATION_RECORD, shipFace });
+    const host = new FakeElement('host');
+    try {
+      ui.mount(host as unknown as HTMLElement);
+      const face = keepFace(host)!;
+      const press = (sel: string, dataset: Record<string, string> = {}) => face.dispatch('click', {
+        stopPropagation: () => {}, target: { closest: (asked: string) => (asked === sel ? { dataset } : null) },
+      });
+      const moves = () => doc.getMap('stationMoves').size;
+      const spends: Array<[string, () => void, () => void]> = [
+        ['the stick', () => face.querySelector('#sk-well').dispatch('keydown', arrowUp), () => expect(readFuelDrawn()).toBe(TRIM_FUEL)],
+        ['ENGAGE', () => { press('[data-alt-step]', { altStep: '2:1' }); press('#sk-alt-engage'); }, () => expect(moves()).toBe(1)],
+        ['MOVE', () => press('[data-sk-move]', { skMove: 'planet-aris' }), () => expect(moves()).toBe(2)],
+      ];
+      let ice = 0;
+      for (const [name, spend, done] of spends) {
+        writeFuelLevel(0, 5000);
+        noteIceFuel('ann', (ice += 1500));
+        expect(readFuelAboard(5000), name).toMatchObject({ own: 0, added: 1500 });
+        spend();
+        done();
+        expect(readFuelAboard(5000), name).toMatchObject({ added: 0 });
+        expect(readFuelLevel(5000), name).toBeLessThan(1500);
+        expect(readFuelLevel(5000), name).toBeGreaterThan(0);
+      }
+    } finally {
+      ui.unmount();
+      for (const item of parts) FURNITURE.splice(FURNITURE.indexOf(item), 1);
+      setStationHelmCommanderCheck(null);
+      setFuelDrawMeter('ice', null);
     }
   });
 

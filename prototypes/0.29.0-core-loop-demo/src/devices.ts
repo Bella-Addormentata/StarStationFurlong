@@ -131,7 +131,8 @@ import {
 } from './freeFlightPilot';
 import { planStationPark } from './freeStation';
 import { MIN_ORBIT_SEPARATION_KM } from './stations';
-import { isBoltedIntoStation } from './stationKeeping';
+import { isBoltedIntoStation, isBurnLogFull } from './stationKeeping';
+import { FUEL_PER_ICE, fuelAdvice, refuelsTo } from './iceFuel';
 import { readStick, releaseStickKeys, stickKeysTaken, stickPadName, takeStickKeys } from './freeFlightStick';
 import { drawFreeRadar, freePanelKey, renderFreeFlightPanel, writeFreeFigures } from './helmFreeFlight';
 // #30 SH3: the helm enumerates the room's paired doors so canDepart can
@@ -325,7 +326,7 @@ function stationFliesFree(stationId: string, now: number): boolean {
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -2808,16 +2809,23 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     // 🚏 On a running route REFUEL sets the level at the stay the ship is
     // docked at; in flight it waits for the next stop (routeRefuelStay).
     const refuelWaits = routeFlight !== null && routeFlight.status !== 'docked';
-    const refuelDisabled = !commander || capacity === 0 || fuel >= capacity || refuelWaits;
+    // 🧊⛽ It goes so far for free; what else the tanks hold is made of ice. (A
+    // full log of trim burns waits for it however much there is.)
+    const freeTo = refuelsTo(capacity, now);
+    const refuelDone = fuel >= freeTo && !isBurnLogFull();
+    const refuelDisabled = !commander || capacity === 0 || refuelDone || refuelWaits;
     const refuelLabel = !commander
       ? 'COMMANDER ONLY'
       : capacity === 0
         ? 'INSTALL A TANK'
-        : fuel >= capacity
-          ? 'TANKS FULL'
+        : refuelDone
+          ? fuel >= capacity ? 'TANKS FULL' : `REFUEL IS FREE UP TO ${freeTo}`
           : refuelWaits
             ? 'REFUEL AT THE NEXT STOP'
             : refuelArmed ? 'CONFIRM REFUEL' : 'REFUEL';
+    const refuelNote = freeTo < capacity && fuel < capacity
+      ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">🧊 ${commander && refuelDone ? '' : `REFUEL is free up to ${freeTo}. `}An ELECTROLYSIS MACHINE in this module makes more, ${FUEL_PER_ICE} out of each ice.</div>`
+      : '';
 
     // ── Flight panel (status-driven) ────────────────────────────────────────
     let flightPanel = '';
@@ -2868,7 +2876,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           }
           case 'not-docked': return 'Ship is not at rest — cannot depart from mid-flight.';
           case 'chained-berth': return chainedCopy(refusal.chainedDoors.length);
-          case 'insufficient-fuel': return `Insufficient fuel — this hop needs ${refusal.needed}, tanks hold ${refusal.have}.`;
+          case 'insufficient-fuel': return `Insufficient fuel — this hop needs ${refusal.needed}, tanks hold ${refusal.have}. ${fuelAdvice(refusal.needed, refusal.needed > capacity ? 'Fit more FUEL TANKs.' : 'REFUEL first.', now)}`;
           case 'already-here': return 'The ship is already here.';
           case 'other-planet': return 'That station orbits another planet — out of range.';
           case 'no-transfer': return stationInTransit(listStationRecordsNow().find((st) => st.id === location.id) ?? {}, now)
@@ -3084,6 +3092,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           <div data-helm-fuel="bar" style="width:${barPct}%; height:100%; background:${barColor}; transition:width 0.25s linear;"></div>
         </div>
         <button id="helm-refuel-btn"${refuelDisabled ? ' disabled' : ''} style="width:100%; margin-top:8px; padding:6px; border-radius:6px; border:1px solid ${refuelDisabled ? 'rgba(212,168,75,0.2)' : (refuelArmed ? '#FF8A80' : '#F0C060')}; background:${refuelDisabled ? 'rgba(80,80,80,0.12)' : (refuelArmed ? 'rgba(255,138,128,0.18)' : 'rgba(240,192,96,0.12)')}; color:${refuelDisabled ? 'rgba(212,168,75,0.4)' : (refuelArmed ? '#FF8A80' : '#F0C060')}; font-family:inherit; font-weight:700; cursor:${refuelDisabled ? 'not-allowed' : 'pointer'}; text-transform:uppercase; font-size:11px;">${refuelLabel}</button>
+        ${refuelNote}
       </div>
       ${flight.status === 'docked' ? `<div style="margin-top:10px; padding:10px 12px; border:1px solid rgba(212,168,75,0.2); border-radius:8px; font-size:10px; line-height:1.6; color:${ready ? '#00E676' : 'rgba(212,168,75,0.7)'};">
         ${message}
@@ -3124,15 +3133,16 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       if (!helmIsCommander()) return;              // dev-phase owner gate
       if (capacity === 0) return;
       if (!refuelArmed) { refuelArmed = true; render(); return; }
-      // Dev-phase full-fill: real parts-economy metering is a later slice.
+      // As far as it is free (🧊⛽ iceFuel.ts), and never down to there.
       // writeFuelLevel clamps to CURRENT capacity, so removing a tank between
       // arm + confirm cannot over-fill.
+      const to = Math.max(readFuelLevel(capacity), refuelsTo(capacity));
       // 🚏 While a route rules the flight its checkpoint goes first, then the
       // level, in one transaction (refuelShipRoute); in flight it waits.
       if (routeRulesFlightNow()) {
-        refuelShipRoute(capacity);
+        refuelShipRoute(capacity, undefined, to);
       } else {
-        writeFuelLevel(capacity, capacity);
+        writeFuelLevel(to, capacity);
       }
       refuelArmed = false;
     });
@@ -4262,7 +4272,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       }, 5_050);
     } else if (readResolvedFlight(now).status === 'docked') {
       towFlash = null;
-      writeStationMove(plan.move);
+      writeStationMove(plan.move, capacity);
     }
     render();
   };
@@ -4632,13 +4642,13 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       // 🕹️ Flying free, a pose write (every 500 ms at the stick) is drawn in
       // place by the frame loop: only the flight record or the fuel level
       // redraws the panel then.
-      // The fuel level is drawn in place too; only REFUEL's full-tank state
+      // The fuel level is drawn in place too; only whether REFUEL gives more
       // rides the key (PARK's affordability is the frame loop's freePanelKey).
       let shipSeen = '';
       unsubs.push(subscribeShip(() => {
         const capacity = shipFuelCapacity();
         const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
-        const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= capacity}`;
+        const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= refuelsTo(capacity)}|${fuel >= capacity}`;
         const same = seen === shipSeen;
         shipSeen = seen;
         if (same && readFlightRecord().status === 'free-flight') {

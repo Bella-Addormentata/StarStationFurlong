@@ -90,6 +90,7 @@
 
 import { gateAdmits } from './dockRules';
 import type { DoorWall } from './doorLayoutDoc';
+import { fuelAdvice, refuelsTo } from './iceFuel';
 import {
   GUARD_BAND_MS,
   dockCheckpoint,
@@ -99,6 +100,7 @@ import {
   isRouteRunning,
   nextStayAtStop,
   pauseCheckpoint,
+  routeLegFuel,
   routeLegPairs,
   routeRulesFlight,
   skipCheckpoint,
@@ -107,12 +109,12 @@ import {
 } from './pilotRoute';
 import type { LegWindow, RouteFlight } from './pilotRoute';
 import {
-  clampFuelToCapacity,
   flightArrived,
   flightProgress,
   flightWritePath,
+  metersNow,
   readFlightRecord,
-  readFuelLevel,
+  readFuelAboard,
   shipDocHandle,
   writeFlightRecord,
   writeFuelLevel,
@@ -746,7 +748,7 @@ export function describeRouteStartRefusal(r: RouteStartRefusal, o: { stops: Read
     case 'not-at-stop': return `Dock at one of the route's stops (${o.stops.map((s) => s.name).join(', ')}) to START there.`;
     case 'chained': return 'Chained to a permanent connector — take the gangway down first (chained modules cannot fly).';
     case 'towing': return 'Towing a station — the tug stays docked until it arrives.';
-    case 'no-fuel': return `Not enough fuel for the first leg (${o.firstLegFuel ?? '?'} needed, ${o.fuel ?? '?'} aboard). REFUEL first.`;
+    case 'no-fuel': return `Not enough fuel for the first leg (${o.firstLegFuel ?? '?'} needed, ${o.fuel ?? '?'} aboard). ${fuelAdvice(o.firstLegFuel ?? 0, 'REFUEL first.')}`;
   }
 }
 
@@ -866,7 +868,10 @@ export function routeStatusLine(route: ShipRoute | null, f: RouteFlight | null, 
   const stop = route.stops[f.stopIndex]?.name ?? '?';
   const next = route.stops[f.nextStopIndex]?.name ?? '?';
   if (f.ended === 'stop') return { text: `STOPPING AT ${stop}`, tone: 'dim' };
-  if (f.ended === 'fuel') return { text: `OUT OF FUEL AT ${stop} · REFUEL or STOP`, tone: 'warn' };
+  if (f.ended === 'fuel') {
+    const needs = routeLegFuel(route, f.stopIndex, f.nextStopIndex) ?? 0;
+    return { text: `OUT OF FUEL AT ${stop} · ${refuelsTo(needs, now) < needs ? 'PUT IN ICE' : 'REFUEL'} or STOP`, tone: 'warn' };
+  }
   if (f.ended === 'blocked') return { text: `ROUTE BLOCKED · ${goneWords(route, f)} · STOP to end`, tone: 'warn' };
   const who = f.pilot === 'robot' ? 'robot' : 'person';
   if (f.status !== 'docked') {
@@ -1061,12 +1066,14 @@ export function pauseRouteFromHelm(o: { now: number; capacity: number; apply?: (
   if (!h || !isRouteRunning(route)) return null;
   const f = readRouteFlight(o.now);
   if (!routeRulesFlight(f) || f.status !== 'docked') return null;
-  const level = clampFuelToCapacity(readFuelLevel(o.capacity), o.capacity);
+  const { level, own, tookIn } = readFuelAboard(o.capacity);
+  const meters = metersNow(tookIn);
   const here: FlightRecord = { status: 'docked', locationId: localStationId(route.stops[f.stopIndex].stationId) };
   // Off the route from here: the stored level rules, the route's share
-  // folded in, and the stored flight at this stop.
+  // folded in (🧊 what was made of ice since is still on top of it), and the
+  // stored flight at this stop.
   const leave = () => {
-    writeFuelLevel(level, o.capacity);
+    writeFuelLevel(own, o.capacity, { meters });
     for (const r of flightWritePath(readFlightRecord(), here)) writeFlightRecord(r);
     o.apply?.(level);
   };
@@ -1098,13 +1105,14 @@ export function resumeRouteFromHelm(o: { now: number; capacity: number; stopInde
   if (!f || !f.paused) return false;
   const k = nextStayAtStop(route, f.legSeq + 1, o.stopIndex);
   if (k < 0) return false;
-  const level = clampFuelToCapacity(readFuelLevel(o.capacity), o.capacity);
+  const { level, takesIn } = readFuelAboard(o.capacity);
+  const meters = metersNow(takesIn);
   const dock = dockCheckpoint(route, k, { at: o.now, pilot: route.robotDockId ? 'robot' : 'person', resume: true });
-  const fuel = fuelCheckpoint(route, k, { at: o.now, fuel: level });
+  const fuel = fuelCheckpoint(route, k, { at: o.now, fuel: level, meters });
   if (!dock || !writable(route, dock) || !writable(route, fuel)) return false;
   let wrote = false;
   h.doc.transact(() => {
-    writeFuelLevel(route.homeRefuel ? o.capacity : level, o.capacity);
+    writeFuelLevel(route.homeRefuel ? o.capacity : level, o.capacity, { meters });
     wrote = writeRouteCheckpoint(route.startedAt, dock, o.now) && writeRouteCheckpoint(route.startedAt, fuel, o.now);
   });
   return wrote;
