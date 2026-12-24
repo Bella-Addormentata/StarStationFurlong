@@ -3,7 +3,8 @@
  * something blocks it, furniture may block a door, and who comes in by a
  * blocked door is put in front of the panel (Dorkmo, 2026-12-22).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // editMode reads the URL flags off `window` at import time and pulls in the
 // device-focus controller, which listens on it.
@@ -19,11 +20,13 @@ import { DOORS } from './doors';
 import { bindDoorLayoutDoc, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { poseFromWall } from './doorLayout';
 import {
-  forgetRoomPanels, roomEdit, setEditWorldProvider, setRoomEditPermission, settleRoomPanels, validateDoorPlacement, validatePlacement,
+  MODULE_COMPUTER_ID, forgetRoomPanels, roomEdit, setEditWorldProvider, setRoomEditPermission, settleRoomPanels, validateDoorPlacement, validatePlacement,
 } from './editMode';
 import { bindFloorPlan, insideRoomWalk, writeCupolaWalls } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE, type FurnitureItem, type FurnitureKind, type Rot } from './furniture';
-import { bindFurnitureDoc, readAllFurniture, replaceAllFurniture } from './furnitureDoc';
+import {
+  bindFurnitureDoc, deleteFurnitureItem, migrateDefaultLayout, readAllFurniture, replaceAllFurniture, subscribeFurniture,
+} from './furnitureDoc';
 import { PLAYER_R, rebuildObstacles } from './obstacles';
 import { doorwayOf, floorFrom, insideBlockedDoor, walkInEnd, wallStops } from './panelSpot';
 import { canWalkTo, rebakeWalkableGrid } from './pathfinding';
@@ -221,6 +224,80 @@ describe('a blocked control panel', () => {
     throughDoor = 'd:0';
     expect(settleRoomPanels()).toBeNull();
     expect(panel().pos).toEqual(PANEL.pos);
+  });
+});
+
+// The player's game puts on screen what the doc holds (World.reconcileFurniture).
+const shown = () => {
+  const records = readAllFurniture();
+  FURNITURE.splice(0, FURNITURE.length, ...[...records].map(([id, r]) => piece(id, r.kind, r.x, r.z, r.rot)));
+  rebuildDevices();
+};
+
+describe('a module without a computer (Dorkmo, 2026-12-24: "Every module has a module computer mounted on the wall by default")', () => {
+  let stop: () => void;
+  beforeEach(() => { stop = subscribeFurniture(shown); });
+  afterEach(() => stop());
+
+  it('gets one, on the south wall where the room sets have theirs, for everybody in it', () => {
+    furnish(chair('chair', 0, 2));
+    expect(settleRoomPanels()).toBe('This module had no computer. One hangs on the south wall now.');
+    expect(readAllFurniture().get(MODULE_COMPUTER_ID)).toMatchObject({ kind: 'wall-computer', x: 2, z: 5.97, rot: 2, movable: true });
+    expect(panel().id).toBe(MODULE_COMPUTER_ID);
+    expect(canWalkTo(me, front())).toBe(true);
+    expect(settleRoomPanels()).toBe('');
+    expect(readAllFurniture().size).toBe(2);
+  });
+
+  it('gets it where a player can walk up to it, clear of doors and furniture', () => {
+    doors('y+');
+    furnish(...row(3));
+    expect(settleRoomPanels()).toMatch(/^This module had no computer\. One hangs on the (west|east|north) wall now\.$/);
+    expect(canWalkTo(me, front())).toBe(true);
+    expect(settleRoomPanels()).toBe('');
+  });
+
+  it('gets it again where it went while somebody was there', () => {
+    furnish(PANEL, chair('chair', 0, 2));
+    expect(settleRoomPanels()).toBe('');
+    deleteFurnitureItem(PANEL.id);
+    expect(settleRoomPanels()).toMatch(/^This module had no computer/);
+    expect(panel().id).toBe(MODULE_COMPUTER_ID);
+  });
+
+  it('gets it from a player who may edit the room, and not before it is furnished', () => {
+    setRoomEditPermission(() => ({ ok: false, reason: 'not yours' }));
+    furnish(chair('chair', 0, 2));
+    expect(settleRoomPanels()).toBe('');
+    expect(readAllFurniture().size).toBe(1);
+    setRoomEditPermission(() => ({ ok: true }));
+    replaceAllFurniture([]); // its maker's first visit furnishes it: that goes by the empty layout
+    expect(settleRoomPanels()).toBe('');
+    expect(readAllFurniture().size).toBe(0);
+  });
+
+  it('says so once where no wall has room for one, and hangs it when there is room', () => {
+    const shutIn = [...[-2, 2].flatMap((z) => [-1.5, 1.5].map((x) => piece(`a${x}${z}`, 'sofa-back', x, z))),
+      ...[-3.5, 3.5].map((x) => piece(`b${x}`, 'sofa-back', x, 0, 1))];
+    furnish(...shutIn);
+    expect(settleRoomPanels()).toMatch(/no wall has room for one/);
+    expect(settleRoomPanels()).toBe('');
+    furnish(...shutIn.slice(1));
+    expect(settleRoomPanels()).toMatch(/^This module had no computer/);
+  });
+
+  it('is none of those built now: every room set brings one, and just one', () => {
+    for (const set of ROOM_TEMPLATES) {
+      expect(templateItemsFor(set).filter((i) => i.kind === 'wall-computer').length, set.name).toBe(1);
+    }
+    expect(DEFAULT_LOBBY_FURNITURE.filter((i) => i.kind === 'wall-computer').length).toBe(1);
+  });
+
+  it('keeps the one it has: the game takes none out, and an old lobby put in order gets no second', () => {
+    expect(readFileSync(new URL('./main.ts', import.meta.url), 'utf8')).not.toMatch(/deleteFurnitureItem\(["']wall-computer["']\)/);
+    furnish(PANEL, chair('chair', 0, 2));
+    migrateDefaultLayout();
+    expect([...readAllFurniture().values()].filter((r) => r.kind === 'wall-computer')).toHaveLength(1);
   });
 });
 

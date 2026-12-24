@@ -788,12 +788,31 @@ export function forgetRoomPanels(): void {
   panelsLookedAt = { room: '', hung: '' };
 }
 
+/** Two players who hang one at the same time write one and the same item. Not
+ *  the id "wall-computer": versions up to v0.59.0 take that out of the room of
+ *  whoever hosts it, at every start. */
+export const MODULE_COMPUTER_ID = 'module-computer';
+
+/** 🖥️ The computer for a module that has none: on the south wall beside the
+ *  middle, where the room sets have theirs, or as near to that as a player can
+ *  walk up to. Null when the walls have no room for it. */
+function missingPanel(floor: Floor): FurnitureItem | null {
+  const { halfX, halfZ } = roomHalfExtents();
+  const usual = { x: Math.min(1.8, Math.max(0, halfX - 1)), z: halfZ - 0.03 };
+  const panel: FurnitureItem = { id: MODULE_COMPUTER_ID, kind: 'wall-computer', pos: usual, rot: 2, movable: true };
+  const spot = panelSpot(panel, FURNITURE, floor);
+  return spot && { ...panel, pos: { x: spot.x, z: spot.z }, rot: spot.rot };
+}
+
 /**
- * 🖥️ Hang the room's control panel elsewhere when something blocks it: a
- * piece put in front of it, a room set, a door, another player's change. Run
- * after a drop (commitCarry), after any change to the furniture, the doors or
- * the shape of the room, and on the way in. Only a player who may edit the
- * room moves it, to the nearest place they can walk up to.
+ * 🖥️ Every module has its computer on the wall, one that can be moved and not
+ * removed (Dorkmo, 2026-12-24). A room without one, from before that was the
+ * rule, gets one here. And where something blocks the one there is (a piece
+ * put in front of it, a room set, a door, another player's change), it is hung
+ * elsewhere. Run after a drop (commitCarry), after any change to the
+ * furniture, the doors or the shape of the room, and on the way in. Only a
+ * player who may edit the room does either, at the nearest place they can walk
+ * up to.
  *
  * Returns what to tell the player ('' when there is nothing to tell), or null
  * when it is too early to say: a piece is in hand, the player isn't in the
@@ -801,7 +820,7 @@ export function forgetRoomPanels(): void {
  */
 export function settleRoomPanels(): string | null {
   const world = worldProvider?.();
-  if (!world || !canEditRoom().ok || !roomPanels().length) return '';
+  if (!world || !canEditRoom().ok) return '';
   const records = readAllFurniture();
   // An unseeded room has no layout of its own to write to.
   if (records.size === 0) return '';
@@ -822,13 +841,21 @@ export function settleRoomPanels(): string | null {
   const hung = () => JSON.stringify(roomPanels().map((o) => [o.id, o.pos, o.rot]));
   if (room === panelsLookedAt.room) {
     if (hung() === panelsLookedAt.hung) return '';
-    // Only a panel moved. One that nothing stands in front of stays there: two
+    // Only a panel moved, or went. One that nothing stands in front of stays there: two
     // players who may both edit, each in a part of the room the other can't
     // get to, would otherwise go on moving it to their own side.
-    if (roomPanels().every((panel) => panelIsClear(panel, FURNITURE, ANY_FLOOR))) return '';
+    const panels = roomPanels();
+    if (panels.length && panels.every((panel) => panelIsClear(panel, FURNITURE, ANY_FLOOR))) return '';
   }
 
   let said = '';
+  if (!roomPanels().length) {
+    const panel = missingPanel(floor);
+    if (panel) writeFurnitureItem(panel); // on screen by the doc, as another player's would be
+    said = panel
+      ? `This module had no computer. One hangs on the ${WALL_NAMES[wallOfMountRot(panel.rot)]} wall now.`
+      : 'This module has no computer, and no wall has room for one. Move something out of the way.';
+  }
   for (const panel of roomPanels()) {
     if (panelIsClear(panel, FURNITURE, floor)) continue;
     const spot = panelSpot(panel, FURNITURE, floor);

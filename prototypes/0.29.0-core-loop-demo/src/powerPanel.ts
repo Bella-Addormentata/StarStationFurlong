@@ -10,7 +10,7 @@
  */
 
 import { kw, lineName, type ModulePower, type PowerLine } from './power';
-import type { GridPower, ShoreLink } from './stationPower';
+import type { GridHydrogen, GridPower, ShoreLink } from './stationPower';
 
 export const LOW_POWER = 'LOW POWER';
 export const POWER_RED = '#FF1744';
@@ -41,6 +41,35 @@ export function shoreText({ state, comes }: Pick<ShoreLink, 'state' | 'comes'>):
   return comes > 0 ? `${kw(comes)} comes in` : `${kw(-comes)} goes out`;
 }
 
+/** "3 h 20 min", "45 min", "1 min" for less. */
+export function howLong(hours: number): string {
+  const minutes = Math.max(1, Math.round(hours * 60));
+  const [h, min] = [Math.floor(minutes / 60), minutes % 60];
+  return [h > 0 && `${h.toLocaleString('en-US')} h`, (min > 0 || h === 0) && `${min} min`].filter(Boolean).join(' ');
+}
+
+export interface HydrogenSays {
+  /** How full the tanks are, in whole percent; null: there are none. */
+  percent: number | null;
+  /** What becomes of it now, and until when or why. */
+  doing: string;
+  more: string;
+}
+
+/** 🔋 A station's hydrogen in a few words, for its fuel cells' screens and the
+ *  wall computer. `short`: what the station lacks all the same. */
+export function hydrogenSays({ held, hold, gives, most, takes, rate }: GridHydrogen, short: number): HydrogenSays {
+  if (hold === 0) return { percent: null, doing: 'no hydrogen', more: 'an electrolysis machine makes it' };
+  // (Full and empty are said only of tanks that are.)
+  const percent = held >= hold ? 100 : held <= 0 ? 0 : Math.min(99, Math.max(1, Math.round((held / hold) * 100)));
+  if (gives > 0) return { percent, doing: `gives ${kw(gives)}`, more: `empty in ${howLong(held / gives)}` };
+  if (takes > 0) return { percent, doing: `takes ${kw(takes)} of spare power`, more: `full in ${howLong((hold - held) / rate)}` };
+  if (most === 0 && held > 0) return { percent, doing: held >= hold ? 'full' : 'waits', more: 'a fuel cell makes power of it' };
+  if (short > 0 && held > 0) return { percent, doing: `gives ${kw(most)} at most`, more: `${kw(short)} is missing` };
+  if (held >= hold) return { percent, doing: 'full', more: 'ready for when power is short' };
+  return { percent, doing: held > 0 ? 'waits' : 'empty', more: 'no power to spare for more' };
+}
+
 /** The wall computer's POWER section: this module, line by line, and the
  *  station it shares with. `grid` is null until it is worked out. */
 export function powerSectionHtml(own: ModulePower, grid: GridPower | null, roomId: string, low: boolean): string {
@@ -56,6 +85,10 @@ export function powerSectionHtml(own: ModulePower, grid: GridPower | null, roomI
       out.push(`<div style="font-size:9px; line-height:1.5; color:${DIM}; padding-left:10px;">${esc(name)}${id === roomId ? ' (here)' : ''}: ${news ? `uses ${kw(news.use)}, makes ${kw(news.make)}` : 'nothing heard yet'}</div>`);
     }
   }
+  if (grid?.hydrogen) {
+    const { percent, doing, more } = hydrogenSays(grid.hydrogen, grid.short);
+    out.push(panelRow('HYDROGEN', `${percent === null ? '' : `${percent}% of ${kw(grid.hydrogen.hold)}h: `}${doing}, ${more}`));
+  }
   for (const link of grid?.shore ?? []) {
     const at = grid!.modules.find(({ roomId: id }) => id === link.here.roomId)?.name ?? 'Module';
     out.push(panelRow('SHORE POWER', `${esc(link.far.name)}${link.here.roomId === roomId ? '' : ` at ${esc(at)}`}: ${shoreText(link)}`));
@@ -68,10 +101,18 @@ export function powerSectionHtml(own: ModulePower, grid: GridPower | null, roomI
 export interface ScreenLine {
   /** Too little: this is a warning. */
   low: boolean;
+  /** "11.1 kW OF 16 kW" of the whole grid. */
   text: string;
+  /** "HYDROGEN 42%", where it has a tank. */
+  hydrogen?: string;
 }
 
 export function screenPower(grid: GridPower | null, low: boolean): ScreenLine | undefined {
   if (!grid) return undefined;
-  return { low, text: low ? `${kw(grid.short)} MORE NEEDED` : `${kw(grid.use)} OF ${kw(grid.make + Math.max(0, grid.comes))}` };
+  const percent = grid.hydrogen && hydrogenSays(grid.hydrogen, grid.short).percent;
+  const got = grid.make + Math.max(0, grid.comes) + (grid.hydrogen?.gives ?? 0);
+  return {
+    low, text: low ? `${kw(grid.short)} MORE NEEDED` : `${kw(grid.use)} OF ${kw(got)}`,
+    ...(typeof percent === 'number' && { hydrogen: `HYDROGEN ${percent}%` }),
+  };
 }

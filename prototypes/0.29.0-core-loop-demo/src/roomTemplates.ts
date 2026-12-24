@@ -488,12 +488,10 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
     // Doors are structural (always present); the wall-computer is the in-world
     // edit-mode entry, so an empty room stays furnishable.
     items: [
-      // NOT the id "wall-computer": main.ts purges that reserved default id
-      // from every already-seeded doc on load (the retired lobby terminal), and
-      // this template's terminal is the room's ONLY item — losing it leaves no
-      // in-world way back into EDIT ROOM. Latent before, reachable now that the
-      // panel is movable and therefore written to the doc under its own id.
-      // The deck-1 template already avoids the collision the same way.
+      // NOT the id "wall-computer": versions up to v0.59.0 take that id out of
+      // the room of whoever hosts it at every start, and this template's
+      // terminal is the room's ONLY item, the way back into EDIT ROOM. The
+      // deck-1 template avoids it the same way.
       { id: "empty-computer", kind: "wall-computer", pos: { x: 1.8, z: 5.97 }, rot: 2, movable: true },
     ],
 

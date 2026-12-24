@@ -12,10 +12,10 @@ import { airHere, playersHere } from './airState';
 import { readShorePorts } from './doorPolicy';
 import { readHullPanels } from './exteriorDoc';
 import { readRoomDims } from './floorPlanDoc';
-import { readAllFurniture } from './furnitureDoc';
 import type { FurnitureKind } from './furniture';
+import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
-import { modulePower, type ModulePower, type PowerNews } from './power';
+import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
 
 const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
 const own = (): ModulePower => modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));
@@ -34,5 +34,9 @@ export function powerHere(): ModulePower {
 export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
-  return { use, make, ...(shoreOff.length > 0 && { shoreOff }), air: airNews(readRoomDims(), kindsHere(), playersHere(said)) };
+  const kinds = kindsHere();
+  return {
+    use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
+    air: airNews(readRoomDims(), kinds, playersHere(said)),
+  };
 }

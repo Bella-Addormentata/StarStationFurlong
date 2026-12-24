@@ -35,7 +35,7 @@ function clear<M extends THREE.Material>(material: M, opacity: number): M {
 }
 
 /** The big words of a screen that nobody works at. */
-function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, enough: string): void {
+function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, enough: string, more = ''): void {
   paintFrame(c2d, name);
   c2d.textAlign = 'center';
   c2d.fillStyle = INK.bright;
@@ -43,7 +43,10 @@ function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, e
   c2d.fillText(does, SCREEN_W / 2, SCREEN_H * 0.42, SCREEN_W - 30);
   c2d.fillStyle = INK.good;
   c2d.font = 'bold 40px monospace';
-  c2d.fillText(enough, SCREEN_W / 2, SCREEN_H * 0.7, SCREEN_W - 30);
+  c2d.fillText(enough, SCREEN_W / 2, SCREEN_H * 0.66, SCREEN_W - 30);
+  c2d.fillStyle = '#ff8a5c';
+  c2d.font = 'bold 32px monospace';
+  c2d.fillText(more, SCREEN_W / 2, SCREEN_H * 0.88, SCREEN_W - 30);
 }
 
 // ── The electrolysis machine ─────────────────────────────────────────────────
@@ -60,7 +63,7 @@ export function buildElectrolysisMachine(ctx: BuildCtx): void {
   place(new THREE.BoxGeometry(0.94, 0.08, 0.86), dark(), 0, 0.04, 0);
   place(new THREE.BoxGeometry(0.88, 0.46, 0.74), steel(), 0, 0.31, 0.02);
   place(new THREE.BoxGeometry(0.9, 0.05, 0.76), amber(), 0, 0.555, 0.02);
-  placeScreen(ctx, 0.5, 0, 0.32, -0.362, 0).paint((c2d) => paintWords(c2d, 'ELECTROLYSIS', 'WATER → OXYGEN', 'FOR 4 PLAYERS'));
+  placeScreen(ctx, 0.5, 0, 0.32, -0.362, 0).paint((c2d) => paintWords(c2d, 'ELECTROLYSIS', 'WATER → OXYGEN', 'FOR 4 PLAYERS', 'STORES HYDROGEN'));
 
   // A tank for each gas, standing on the cabinet, with a dome and a valve.
   for (const [x, color] of [[-0.3, OXYGEN], [0.3, HYDROGEN]] as const) {
@@ -73,7 +76,7 @@ export function buildElectrolysisMachine(ctx: BuildCtx): void {
     pipe.rotation.z = Math.PI / 2;
   }
   // How much hydrogen there is: a clear tube up its tank. (What stands in it is
-  // empty for now, 1 m tall by its scale: it is there for the fuel cell.)
+  // 1 m tall by its scale: world.ts updateHydrogen sets that.)
   const tube = { x: 0.3, z: -0.035, from: 0.68, tall: 0.62 };
   place(new THREE.CylinderGeometry(0.026, 0.026, tube.tall, 12, 1, true), clear(m(0xcfe9f5, 0.1, 0.1), 0.3), tube.x, tube.from + tube.tall / 2, tube.z);
   for (const y of [tube.from, tube.from + tube.tall]) place(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 12), dark(), tube.x, y, tube.z);

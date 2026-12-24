@@ -141,6 +141,6 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
       const news = newsOf(entry);
       const more = takes.get(entry.roomId) ?? 0;
       return news && more > 0 ? { ...news, use: news.use + more } : news;
-    }),
+    }, now),
   };
 }

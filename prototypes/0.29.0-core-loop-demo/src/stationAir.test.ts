@@ -50,6 +50,13 @@ describe('a module by itself', () => {
     expect(at(atlasOf(room('hub')), 'hub', 2 + 6).power).toMatchObject({ use: 18_000, short: 2000 });
   });
 
+  it('a fuel cell makes the power a crowd takes, of what is in the tank by then', () => {
+    const hub = room('hub', { players: 8 }, {}, { fuelCells: 10_000, split: 0, tank: 10_000 });
+    hub.hydrogen = { held: 5000, hold: 10_000, rate: 2000, at: NOW };
+    const { power } = at(atlasOf(hub), 'hub', 2 + 6, NOW + 3_600_000);
+    expect(power).toMatchObject({ use: 18_000, short: 0, hydrogen: { held: 7000, gives: 2000 } });
+  });
+
   it('the two machines make it enough for four more, at less than half the power', () => {
     const atlas = atlasOf(room('hub', PAIR));
     expect(at(atlas, 'hub', 1).air).toMatchObject({ enoughFor: 6, builtIn: 2, machines: 4, lack: 0, takes: 0 });

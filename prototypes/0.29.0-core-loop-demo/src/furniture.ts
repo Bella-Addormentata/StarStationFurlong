@@ -128,6 +128,7 @@ import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
+import { buildFuelCell } from "./fuelCellBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -215,6 +216,8 @@ export type FurnitureKind =
   // 🫧 Air for more players than the module has it for (air.ts).
   | "electrolysis-machine"
   | "air-scrubber"
+  // 🔋 Power of the hydrogen that machine keeps (hydrogen.ts).
+  | "fuel-cell"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -2010,6 +2013,7 @@ const buildWallComputer = (ctx: BuildCtx) => {
     if (low.length === 0) {
       c2d.fillStyle = "#8FA3B8";
       for (const [i, { name, line }] of lines.entries()) if (line) c2d.fillText(`${name} ${line.text}`, 14, 142 + 16 * i, 130);
+      if (status.power?.hydrogen) c2d.fillText(status.power.hydrogen, 14, 104, 130);
       c2d.fillStyle = "#33404E";
       c2d.font = "10px monospace";
       c2d.fillText("SSF ROOM TERMINAL v1", 14, 178);
@@ -5428,6 +5432,13 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
   "electrolysis-machine": { kind: "electrolysis-machine", build: buildElectrolysisMachine, footprint: { w: 1, d: 1 } },
   "air-scrubber": { kind: "air-scrubber", build: buildAirScrubber, footprint: { w: 1, d: 1 } },
+  // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is
+  // short (hydrogen.ts, stationPower.ts). It works by itself.
+  "fuel-cell": {
+    kind: "fuel-cell",
+    build: buildFuelCell,
+    footprint: { w: 1, d: 1 },
+  },
   // 🖼️ #80 S6: the old freestanding brick-wall / window-wall SEGMENTS retired —
   // the octagon hull is the wall now, re-skinnable via the wallpaper editor
   // (their brick look lives on as the `brick` wallpaper preset). See wallpaper.ts.
