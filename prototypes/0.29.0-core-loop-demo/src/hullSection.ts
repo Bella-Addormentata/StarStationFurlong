@@ -262,6 +262,15 @@ export const SURFACE_BY_EDGE: readonly HullSurface[] = [
   'basement-neg', // 7 basement-chamfer (−a)
 ];
 
+/** The middle of a side in the module's cross-section, the way out of it, and
+ *  how wide the side is. */
+export function middleOfSide({ outline }: Pick<OctagonProfile, 'outline'>, side: HullSurface): { at: SectionPoint; out: SectionPoint; wide: number } {
+  const i = SURFACE_BY_EDGE.indexOf(side);
+  const [p, q] = [outline[i], outline[(i + 1) % outline.length]];
+  const wide = Math.hypot(q.a - p.a, q.y - p.y);
+  return { at: { a: (p.a + q.a) / 2, y: (p.y + q.y) / 2 }, out: { a: -(q.y - p.y) / wide, y: (q.a - p.a) / wide }, wide };
+}
+
 /** A hull surface's cross-section edge, oriented for the `across` coordinate. */
 export interface StripEdge {
   /** Reference origin in the cross-section (a, y): `across`=0 sits here. */

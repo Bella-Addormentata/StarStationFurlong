@@ -13,13 +13,14 @@
 
 import * as THREE from 'three';
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
-import type { HullTank } from './hullTank';
-import { onBarrel, tankParts } from './hullTankParts';
+import type { HullFitting } from './hullFitting';
+import { fittingParts } from './hullFittingParts';
+import { panelShape } from './hullPanelShapes';
 import { tankShape } from './hullTankShapes';
 import type { RoomHalf } from './isoSurroundings';
-import { MAX_ARMS, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
+import { MAX_ARMS, OFF_WALL, SET_DOWN, modulePieces, pieceDone, torchAt, type BuildPart } from './moduleBuildParts';
 import {
-  AXIS_Y, RING_INNER, RING_OUTER, barrelOf, turnedDoor, type Barrel, type HullDoor, type PartShape, type Piece, type TankPart,
+  AXIS_Y, OUT, RING_INNER, RING_OUTER, barrelOf, onSide, turnedDoor, type Barrel, type HullDoor, type PanelPart, type PartShape, type Piece, type TankPart,
 } from './moduleHullParts';
 import { buildPicture, haloPicture, type PatchName } from './moduleBuildPaint';
 import { Quads, WHOLE, allOver, bar, bentPath, box, joined, paintFlat, placed, tube, turned, type Range, type Vec } from './paintedGeometry';
@@ -177,6 +178,16 @@ function shapeOf(p: Piece): THREE.BufferGeometry {
     case 'flange':
     case 'elbow':
       return tankShape(p.shape, size, look);
+    case 'panelStand':
+    case 'panelFrame':
+    case 'panelCells':
+    case 'panelLead':
+    case 'wingJoint':
+    case 'wingBar':
+    case 'wingBoom':
+    case 'wingSheet':
+    case 'wingTie':
+      return panelShape(p.shape, size, look);
     default:
       return UNIT[p.shape]!(look);
   }
@@ -253,6 +264,15 @@ const SHOULDER = 0.56;
 const TORCH = 0.5;
 const X = new THREE.Vector3(1, 0, 0);
 
+/** Does the straight way between two places outside a barrel go into it? */
+function crosses(b: Barrel, from: THREE.Vector3, to: THREE.Vector3): boolean {
+  const off = OUT.map((out, side) => {
+    const wall = onSide(b, side, 0, 0).dot(out);
+    return [from.dot(out) - wall, to.dot(out) - wall];
+  });
+  return [0.1, 0.3, 0.5, 0.7, 0.9].some((t) => off.every(([a, z]) => a + (z - a) * t < OFF_WALL - 0.01));
+}
+
 class Arm {
   readonly group = new THREE.Group();
   private readonly foot: THREE.Mesh;
@@ -306,12 +326,13 @@ class Arm {
     this.group.add(this.sparks, this.halo);
   }
 
-  /** Reach from `at` (its way up `up`) to `torch`. Outside a `closed` module
-   *  it is set down anew on each side: the straight way there goes through the
-   *  room. */
-  reach(dt: number, at: THREE.Vector3, up: THREE.Vector3, torch: THREE.Vector3, welding: boolean, closed: boolean): void {
+  /** Reach from `at` (its way up `up`) to `torch`. `barrel`: of a module that
+   *  people are in. The arm is set down anew then where it has to turn to
+   *  stand there, or the straight way goes through the room. */
+  reach(dt: number, at: THREE.Vector3, up: THREE.Vector3, torch: THREE.Vector3, welding: boolean, barrel: Barrel | null): void {
     this.time += dt;
-    const ease = this.placed && !(closed && this.up.dot(up) < 0.9) ? 1 - Math.exp(-dt * 4) : 1;
+    const anew = !this.placed || (barrel && (this.up.dot(up) < 0.99 || crosses(barrel, this.base, at)));
+    const ease = anew ? 1 : 1 - Math.exp(-dt * 4);
     this.placed = true;
     this.base.lerp(at, ease);
     this.up.lerp(up, ease).normalize();
@@ -392,9 +413,13 @@ interface Drawn {
   done: number;
 }
 
-/** A fuel tank's pieces: as many alike as there are tanks being built. */
-const TANK_PARTS: ReadonlySet<PartShape> = new Set<TankPart>(['tankSkin', 'tankEnd', 'strap', 'foot', 'flange', 'elbow']);
-const isOneOfMany = ({ shape }: Piece): boolean => UNIT[shape] !== undefined || TANK_PARTS.has(shape);
+/** A fuel tank's pieces, and a solar panel's: as many alike as there are of
+ *  them being built. */
+const FITTING_PARTS: ReadonlySet<PartShape> = new Set<TankPart | PanelPart>([
+  'tankSkin', 'tankEnd', 'strap', 'foot', 'flange', 'elbow',
+  'panelStand', 'panelFrame', 'panelCells', 'panelLead', 'wingJoint', 'wingBar', 'wingBoom', 'wingSheet', 'wingTie',
+]);
+const isOneOfMany = ({ shape }: Piece): boolean => UNIT[shape] !== undefined || FITTING_PARTS.has(shape);
 
 /** Pieces of one kind are instances of one mesh: a unit piece stretched to
  *  their sizes, or one at the size they all have. */
@@ -423,19 +448,19 @@ export function barrelIn({ halfX, halfZ }: RoomHalf, cupolas: readonly CupolaWal
 }
 
 /** A module of this half-size, hanging on its door `birth`. One that is taken
- *  apart may have had a cupola since, and fuel tanks put on its outside, which
- *  come off before anything else does. */
-export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = [], tanks: readonly HullTank[] = []): Site {
+ *  apart may have had a cupola since, and tanks and panels put on its outside,
+ *  which come off before anything else does. */
+export function moduleSite(half: RoomHalf, birth: HullDoor, cupolas: readonly CupolaWall[] = [], outside: readonly HullFitting[] = []): Site {
   const { barrel, turned } = barrelIn(half, cupolas);
   const pieces = modulePieces(barrel, turned ? turnedDoor(birth) : birth);
   const last = Math.max(...pieces.map(({ step }) => step));
-  return { barrel, turned, parts: [...pieces, ...tankSite(half, cupolas, tanks).parts.map((part) => ({ ...part, step: last }))] };
+  return { barrel, turned, parts: [...pieces, ...hullSite(half, cupolas, outside).parts.map((part) => ({ ...part, step: last }))] };
 }
 
-/** Fuel tanks on the outside of a module of this half-size. */
-export function tankSite(half: RoomHalf, cupolas: readonly CupolaWall[], tanks: readonly HullTank[]): Site {
+/** Fuel tanks or solar panels on the outside of a module of this half-size. */
+export function hullSite(half: RoomHalf, cupolas: readonly CupolaWall[], outside: readonly HullFitting[]): Site {
   const { barrel, turned } = barrelIn(half, cupolas);
-  return { barrel, turned, closed: true, parts: tankParts(barrel, tanks.map((tank) => onBarrel(turned ? 'z' : 'x', tank))) };
+  return { barrel, turned, closed: true, parts: fittingParts(barrel, turned ? 'z' : 'x', outside) };
 }
 
 export class ModuleBuildView {
@@ -449,14 +474,15 @@ export class ModuleBuildView {
   private hands = 1;
   /** Its barrel lies along the module, which may lie along x. */
   private readonly turn: number;
-  private readonly closed: boolean;
+  /** Of a module that people are in. */
+  private readonly inside: Barrel | null;
 
   constructor({ parts, barrel, turned, closed = false }: Site) {
     this.group.name = 'moduleBuild';
     this.steel = buildSteel();
     this.steel.alphaTest = 0.5; // the floor's grating
     this.turn = turned ? Math.PI / 2 : 0;
-    this.closed = closed;
+    this.inside = closed ? barrel : null;
     // All of it, with the room its bellows and antennas take: what the camera
     // must see to draw any of it.
     const whole = new THREE.Sphere(
@@ -571,7 +597,7 @@ export class ModuleBuildView {
         return;
       }
       const { foot, welding } = torchAt(at.part, at.done, torch);
-      arm.reach(dt, foot.at, foot.up, torch, working && welding, this.closed);
+      arm.reach(dt, foot.at, foot.up, torch, working && welding, this.inside);
     });
   }
 

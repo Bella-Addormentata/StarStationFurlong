@@ -141,8 +141,8 @@ import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
 import { readHullTanks } from './exteriorDoc';
-import { tankInRun } from './hullTank';
-import { doorRefusedByTanks, sideHasTank, tanksToBe } from './hullTankJob';
+import { aFitting, inRun } from './hullFitting';
+import { doorRefusedByHull, fittingsToBe, sideTaken } from './hullJob';
 import { keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
@@ -911,7 +911,8 @@ export type DoorPlacementVerdict = { ok: true } | { ok: false; reason: string };
  *     the door-side mirror of world.windowClearsDoors (same 0.4 m margin),
  *     which only guards the WINDOW placement path; without this an added or
  *     moved door could slide under an existing window's cut;
- *  5. 🛢️ the long fuel tanks outside leave room for what comes to it.
+ *  5. 🛢️ the long fuel tanks and ☀️ solar panels outside leave room for what
+ *     comes to it.
  * Pure; drives the ADD gate and the S6c move drag's red/green tint. #28 S6b/S6c.
  */
 export function validateDoorPlacement(
@@ -1015,10 +1016,10 @@ export function validateDoorPlacement(
     }
   }
 
-  // 5. 🛢️ No long fuel tank outside, there or so far out over the wall that no
-  //    module could come to the door.
-  const tank = doorRefusedByTanks(wall, lateral);
-  return tank ? { ok: false, reason: tank } : { ok: true };
+  // 5. 🛢️ No long fuel tank and ☀️ no solar panel outside, there or so far out
+  //    over the wall that no module could come to the door.
+  const outside = doorRefusedByHull(wall, lateral);
+  return outside ? { ok: false, reason: outside } : { ok: true };
 }
 
 // ── 🔭 Cupola end wall (cupola.ts) ──────────────────────────────────────────
@@ -1040,7 +1041,8 @@ export type CupolaVerdict = { ok: true } | { ok: false; reason: string };
  *  3. no side-wall door reaching into the taper;
  *  4. no furniture standing in the corners the cupola cuts off, and no wall
  *     panel hung past where it starts tapering;
- *  5. no hull window reaching into the taper, and 🛢️ no long fuel tank.
+ *  5. no hull window reaching into the taper, and nothing the robots put on
+ *     the hull, 🛢️ long fuel tanks and ☀️ solar panels.
  */
 export function validateCupolaWall(wall: CupolaWall): CupolaVerdict {
   const { halfX, halfZ } = roomHalfExtents();
@@ -1064,8 +1066,9 @@ export function validateCupolaWall(wall: CupolaWall): CupolaVerdict {
   if ([...readAllWindowLayout().values()].some((rec) => !windowInRun(rec, [lo, hi]))) {
     return { ok: false, reason: `move the window near the ${wall} end first` };
   }
-  if (tanksToBe().some((tank) => !tankInRun(tank, [lo, hi]))) {
-    return { ok: false, reason: `take off the fuel tank outside that reaches to the ${wall} end first` };
+  const outside = fittingsToBe().find((f) => !inRun(f, [lo, hi]));
+  if (outside) {
+    return { ok: false, reason: `take off ${aFitting(outside).replace(/^a /, 'the ')} outside that reaches to the ${wall} end first` };
   }
   return { ok: true };
 }
@@ -1139,7 +1142,7 @@ const WALLPAPER_SURFACE_LABEL: Record<WallpaperSurface, string> = {
  * can now stack on tall strips. `excludeId` skips the window being edited. The
  * run/edge clamps are applied by the caller before this, and octagonHull clamps
  * again when it cuts the hole. Furniture is irrelevant, but 🛢️ a long fuel tank
- * outside would lie over the glass. Pure; drives both the ADD gate and the
+ * or ☀️ a solar panel outside would lie over the glass. Pure; drives both the ADD gate and the
  * ghost's red/green.
  */
 export function validateWindowPlacement(
@@ -1183,7 +1186,8 @@ export function validateWindowPlacement(
       }
     }
   }
-  return sideHasTank(surface, along, w / 2) ? { ok: false, reason: 'a fuel tank is on the outside there' } : { ok: true };
+  const outside = sideTaken(surface, along, w / 2);
+  return outside ? { ok: false, reason: `${outside} is on the outside there` } : { ok: true };
 }
 
 /** Clear margin between a window cut and a wall-mounted panel (metres) — the

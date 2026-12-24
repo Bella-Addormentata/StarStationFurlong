@@ -6,11 +6,12 @@
 import { describe, expect, it } from 'vitest';
 import { cupolaEndWalls } from './cupola';
 import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
+import { PANEL_WIDE, type PanelSize } from './hullPanel';
 import { TANK_ACROSS } from './hullTank';
 import { addMaterialsTo, billOf, eachKind, isBuildSteps, materialList, noMaterials, totalHours } from './moduleBuild';
 import {
   acrossOf, apartBill, apartSteps, buildSteps, dealtOut, endWallsOf, lengthOf, lengthSteps, lengthened, moduleBill, newModuleDims, ringsBill, sizeText,
-  tankSteps, tanksBill, tanksOffSteps,
+  hullSteps, hullBill, hullOffSteps,
 } from './moduleSize';
 
 /** Every size a new module can have. */
@@ -121,14 +122,14 @@ describe('what fuel tanks take', () => {
   const EVERY = TANK_ACROSS.flatMap((across) => [6, 8, 12, 18, 30].map((long) => ({ across, long })));
 
   it('builds one in four steps, each with materials of its own', () => {
-    const steps = tankSteps([{ across: 3, long: 12 }]);
+    const steps = hullSteps([{ across: 3, long: 12 }]);
     expect(steps.map(({ needs }) => materialList(needs))).toEqual(['4 steel beams', '7 hull plates', '2 insulation blankets', '2 copper pipes']);
     expect(totalHours(steps)).toBeCloseTo(7.5);
-    for (const size of EVERY) expect(isBuildSteps(tankSteps([size])), JSON.stringify(size)).toBe(true);
+    for (const size of EVERY) expect(isBuildSteps(hullSteps([size])), JSON.stringify(size)).toBe(true);
   });
 
   it('takes more the bigger it is, whichever way it grows, and never as much as a module', () => {
-    const work = (across: number, long: number) => totalHours(tankSteps([{ across, long }]));
+    const work = (across: number, long: number) => totalHours(hullSteps([{ across, long }]));
     for (const { across, long } of EVERY) {
       if (long < 30) expect(work(across, long + 2)).toBeGreaterThanOrEqual(work(across, long));
       const next = TANK_ACROSS[TANK_ACROSS.indexOf(across) + 1];
@@ -139,13 +140,13 @@ describe('what fuel tanks take', () => {
 
   it('adds up over several, and takes them off in half the time for nothing', () => {
     const sizes = [{ across: 3, long: 12 }, { across: 3, long: 12 }, { across: 6, long: 8 }];
-    expect(tanksBill(sizes)).toEqual(sizes.map((s) => tanksBill([s])).reduce(addMaterialsTo));
-    expect(billOf(tankSteps(sizes))).toEqual(tanksBill(sizes));
-    const off = tanksOffSteps(sizes);
+    expect(hullBill(sizes)).toEqual(sizes.map((s) => hullBill([s])).reduce(addMaterialsTo));
+    expect(billOf(hullSteps(sizes))).toEqual(hullBill(sizes));
+    const off = hullOffSteps(sizes);
     expect(isBuildSteps(off)).toBe(true);
-    expect(totalHours(off)).toBeCloseTo(totalHours(tankSteps(sizes)) / 2);
+    expect(totalHours(off)).toBeCloseTo(totalHours(hullSteps(sizes)) / 2);
     expect(billOf(off)).toEqual(noMaterials());
-    expect(tanksBill([])).toEqual(noMaterials());
+    expect(hullBill([])).toEqual(noMaterials());
   });
 
   it('comes back with the module they are on, for the work of taking them off', () => {
@@ -153,17 +154,50 @@ describe('what fuel tanks take', () => {
     const [plain, fuelled] = [apartSteps(DEFAULT_DIMS), apartSteps(DEFAULT_DIMS, sizes)];
     expect(isBuildSteps(fuelled)).toBe(true);
     expect(fuelled.slice(1)).toEqual(plain.slice(1));
-    expect(totalHours(fuelled) - totalHours(plain)).toBeCloseTo(totalHours(tanksOffSteps(sizes)));
-    expect(apartBill(DEFAULT_DIMS, sizes)).toEqual(addMaterialsTo(moduleBill(), tanksBill(sizes)));
+    expect(totalHours(fuelled) - totalHours(plain)).toBeCloseTo(totalHours(hullOffSteps(sizes)));
+    expect(apartBill(DEFAULT_DIMS, sizes)).toEqual(addMaterialsTo(moduleBill(), hullBill(sizes)));
     expect(apartBill(DEFAULT_DIMS)).toEqual(moduleBill());
     // As many of them, and as fat, as the largest module there is can have.
     expect(isBuildSteps(apartSteps({ cols: 5, rows: 5 }, Array(8).fill({ across: 6, long: 30 })))).toBe(true);
   });
 
-  it('deals out what a job took among its tanks, to the last plate', () => {
+  it('deals out what a job took among what it built, to the last plate', () => {
     const all = { beam: 13, plate: 7, insulation: 3, copper: 0 };
     const shares = dealtOut(all, 4);
     expect(shares.reduce(addMaterialsTo)).toEqual(all);
     expect(shares.map((s) => s.beam)).toEqual([4, 3, 3, 3]);
+  });
+});
+
+describe('what solar panels take', () => {
+  const EVERY = (['flat', 'wing'] as const).flatMap((kind) => PANEL_WIDE[kind].flatMap((wide) => [6, 12, 18, 30].map((long) => ({ kind, wide, long }))));
+  const work = (size: PanelSize) => totalHours(hullSteps([size]));
+  const needs = (size: PanelSize) => hullSteps([size]).map((step) => materialList(step.needs));
+
+  it('builds one in four steps, each with materials of its own', () => {
+    expect(needs({ kind: 'flat', wide: 3, long: 12 })).toEqual(['4 steel beams', '3 hull plates', '1 insulation blanket and 2 copper pipes', '2 copper pipes']);
+    expect(needs({ kind: 'wing', wide: 12, long: 18 })).toEqual([
+      '2 steel beams and 3 hull plates', '10 steel beams', '4 insulation blankets and 8 copper pipes', '2 copper pipes',
+    ]);
+    for (const size of EVERY) expect(isBuildSteps(hullSteps([size])), JSON.stringify(size)).toBe(true);
+  });
+
+  it('takes more the bigger it is, whichever way it grows, and a wing more than a panel on the hull', () => {
+    for (const size of EVERY) {
+      const more = PANEL_WIDE[size.kind][PANEL_WIDE[size.kind].indexOf(size.wide) + 1];
+      if (more) expect(work({ ...size, wide: more }), JSON.stringify(size)).toBeGreaterThan(work(size));
+      if (size.long < 30) expect(work({ ...size, long: size.long + 6 }), JSON.stringify(size)).toBeGreaterThan(work(size));
+    }
+    expect(work({ kind: 'wing', wide: 6, long: 12 })).toBeGreaterThan(work({ kind: 'flat', wide: 3, long: 12 }));
+  });
+
+  it('comes off in half the time, and with the module it is on, beside its tanks', () => {
+    const sizes = [EVERY[0], EVERY[20], { across: 3, long: 12 }];
+    expect(hullBill(sizes)).toEqual(sizes.map((s) => hullBill([s])).reduce(addMaterialsTo));
+    expect(totalHours(hullOffSteps(sizes))).toBeCloseTo(totalHours(hullSteps(sizes)) / 2);
+    expect(apartBill(DEFAULT_DIMS, sizes)).toEqual(addMaterialsTo(moduleBill(), hullBill(sizes)));
+    // As many of them, and as large, as the largest module there is can have.
+    const most = [...Array(4).fill({ kind: 'wing', wide: 12, long: 30 }), ...Array(4).fill({ kind: 'flat', wide: 6, long: 30 })];
+    expect(isBuildSteps(apartSteps({ cols: 5, rows: 5 }, most))).toBe(true);
   });
 });

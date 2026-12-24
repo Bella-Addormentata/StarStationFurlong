@@ -1,6 +1,6 @@
 /**
- * 🛢️ What can't go where a fuel tank lies along the outside of a module, or
- * where the robots are putting one: a door, a window, a cupola, an engine or a
+ * 🛢️ ☀️ What can't go where a fuel tank lies along the outside of a module or a
+ * solar panel is, or where the robots are putting one: a door, a window, a cupola, an engine or a
  * small tank; and the end of the module, as long as one reaches into it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,13 +21,14 @@ import { bindDoorLayoutDoc, readAllDoorLayout, writeDoorLayout } from './doorLay
 import { setDoorRecords } from './doorLayout';
 import { bindDoorsDoc } from './doorsDoc';
 import { validateCupolaWall, validateDoorPlacement, validateWindowPlacement } from './editMode';
-import { bindExteriorDoc, putTankIn } from './exteriorDoc';
+import { bindExteriorDoc, putOnHull } from './exteriorDoc';
 import { bindFloorPlan, roomPlanArrived, writeRoomDims } from './floorPlanDoc';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc } from './furnitureDoc';
-import { findFreeExteriorSpot, setChainBoxProvider, setTankCheck, snapExteriorPos, validateExteriorPlacement } from './hull';
+import { findFreeExteriorSpot, setChainBoxProvider, setOutsideCheck, snapExteriorPos, validateExteriorPlacement } from './hull';
+import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
-import { startTanks, tanksToBe, wallHasTank } from './hullTankJob';
+import { fittingsToBe, startTanks, wallTaken } from './hullJob';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { lengthBlocker } from './moduleLengthDoc';
@@ -38,7 +39,7 @@ let doc: Y.Doc;
 const OK = { ok: true };
 const no = (reason: string) => ({ ok: false, reason });
 const there = (side: HullTank['side'], across: number, long: number, along: number) =>
-  putTankIn(doc, { side, across, long, along, took: noMaterials(), job: `hub@${side}` });
+  putOnHull(doc, { side, across, long, along, took: noMaterials(), job: `hub@${side}` });
 
 /** A module 12 by 24 m along z, with a door in one end. */
 beforeEach(() => {
@@ -50,10 +51,10 @@ beforeEach(() => {
   writeRoomDims(2, 4);
   FURNITURE.length = 0;
   setChainBoxProvider(() => []);
-  setTankCheck(wallHasTank);
+  setOutsideCheck(wallTaken);
   writeDoorLayout({ id: 'end', wall: 'y-', lateral: 0, size: 'large', placed: true });
   setDoorRecords(readAllDoorLayout());
-  return () => setTankCheck(null);
+  return () => setOutsideCheck(null);
 });
 
 describe('where a fuel tank is', () => {
@@ -78,11 +79,11 @@ describe('where a fuel tank is', () => {
 
     const under = snapExteriorPos('engine-block', 8, -9);
     const engine: FurnitureItem = { id: 'e', kind: 'engine-block', pos: under, rot: under.rot, movable: true };
-    expect(validateExteriorPlacement(engine, under, under.rot)).toEqual(no('a long fuel tank is there'));
+    expect(validateExteriorPlacement(engine, under, under.rot)).toEqual(no('a fuel tank is on the hull there'));
     const spot = findFreeExteriorSpot('engine-block', engine, under)!;
     expect(validateExteriorPlacement(engine, spot, spot.rot)).toEqual(OK);
     // On the ends of the module there is none in the way.
-    expect(wallHasTank('y+', 0, 6)).toBe(false);
+    expect(wallTaken('y+', 0, 6)).toBeNull();
   });
 
   it('goes no cupola, as long as it reaches to that end', () => {
@@ -98,9 +99,25 @@ describe('where a fuel tank is', () => {
     expect(lengthBlocker('hub', 'y+', { cols: 2, rows: 2 })).toBe('a fuel tank outside reaches into the part that would go: take it off first');
   });
 
+  it('goes the same for a solar panel, and a wing keeps no more of its wall than its mount but from doors', () => {
+    const panel = (over: Pick<HullPanel, 'side' | 'kind' | 'wide' | 'long' | 'along'>) => putOnHull(doc, { ...over, took: noMaterials(), job: `hub@${over.side}` });
+    panel({ side: 'ridge', kind: 'flat', wide: 3, long: 12, along: 0 });
+    panel({ side: 'wall-pos', kind: 'wing', wide: 12, long: 18, along: 6 });
+    const pane = (side: HullPanel['side'], along: number) => validateWindowPlacement(side, along, 2, 2, 1.4);
+    expect([pane('ridge', 6), pane('ridge', 8), pane('wall-pos', 6), pane('wall-pos', 2)])
+      .toEqual([no('a solar panel is on the outside there'), OK, no('a solar wing is on the outside there'), OK]);
+    expect([validateDoorPlacement('x+', 0), validateDoorPlacement('x-', 0)])
+      .toEqual([no('the solar wing on that wall leaves no room for a module there'), OK]);
+    expect(validateDoorPlacement('x+', -8)).toEqual(OK);
+    // What stands out of the hull is in the way of all of its sheets.
+    expect([wallTaken('x+', 1, 0.5), wallTaken('x+', -2, 0.5)]).toEqual(['a solar wing', null]);
+    expect(validateCupolaWall('y+')).toEqual(no('take off the solar wing outside that reaches to the y+ end first'));
+    expect(lengthBlocker('hub', 'y+', { cols: 2, rows: 3 })).toBe('a solar wing outside reaches into the part that would go: take it off first');
+  });
+
   it('is where it is going to be, too', () => {
     expect(startTanks('hub', ['wall-pos', 'roof-neg'], { across: 6, long: 12 })).toBeNull();
-    expect(tanksToBe()).toHaveLength(2);
+    expect(fittingsToBe()).toHaveLength(2);
     expect(validateDoorPlacement('x+', 0)).toEqual(no('a fuel tank is on the outside there'));
     expect(validateDoorPlacement('x-', 0)).toEqual(no('the fuel tanks outside leave no room for a module at this wall'));
     expect(validateWindowPlacement('roof-neg', 0, 1.6, 2, 1.4)).toEqual(no('a fuel tank is on the outside there'));

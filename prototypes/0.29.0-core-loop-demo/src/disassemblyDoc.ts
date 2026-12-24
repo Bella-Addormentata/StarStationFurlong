@@ -50,7 +50,7 @@ export function startTakingApart(hereRoomId: string, roomId: string, at?: string
   const doorId = module?.doorIds.find((id) => id === at) ?? module?.doorId;
   const record = doorId ? readDoor(doorId) : undefined;
   if (!module || !doorId || !record?.paired) return 'it is not joined to this room any more';
-  const { name, dims, tanks, blocked } = module;
+  const { name, dims, outside, blocked } = module;
   if (blocked) return blocked;
   // Where it stands is kept as the station's list has it now, for whoever
   // draws it coming down.
@@ -58,7 +58,7 @@ export function startTakingApart(hereRoomId: string, roomId: string, at?: string
   return startModuleBuild({
     kind: 'apart', roomId, name, dims, doorId,
     pairing: { ...record, ...(farWall && { farWall, farLateral }), farDims: dims },
-    steps: apartSteps(dims, tanks), back: apartBill(dims, tanks),
+    steps: apartSteps(dims, outside), back: apartBill(dims, outside),
   });
 }
 
@@ -90,12 +90,12 @@ export function endTakingApart(hereRoomId: string, job: DoorBuild): string | nul
   const input = inputAt(hereRoomId);
   const blocker = removalBlocker(input, job.roomId);
   if (blocker) return blocker;
-  // Its own robots may have given it another length, or more tanks, before word
+  // Its own robots may have given it another length, or more outside, before word
   // of this job got there: what comes back is what it was built of by now.
   const module = disassemblyCandidates(input).find(({ roomId }) => roomId === job.roomId);
   transactDoorWrites(() => {
     for (const d of doorsJoinedTo(input, job.roomId)) writeDoorTombstone(d.doorId, d.address);
-    finishModuleBuild(jobIdOf(job), Date.now(), module && apartBill(module.dims, module.tanks));
+    finishModuleBuild(jobIdOf(job), Date.now(), module && apartBill(module.dims, module.outside));
     dismantleInAtlas(job.roomId, Date.now());
   });
   return null;

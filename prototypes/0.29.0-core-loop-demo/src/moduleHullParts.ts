@@ -20,6 +20,12 @@ import { DEFAULT_WALL_HEIGHT, computeOctagonProfile, type SectionPoint } from '.
  *  on the hull, and at each end the flange and the pipe into the hull. */
 export type TankPart = 'tankSkin' | 'tankEnd' | 'strap' | 'foot' | 'flange' | 'elbow';
 
+/** A solar panel along the hull: what it stands on, its frame and its cells in
+ *  lengths, and the pipe its cables go into the hull by. And a wing: the joint
+ *  it turns on, its two crossbars, its boom and its sheets of cells in lengths,
+ *  and what runs between two of those. */
+export type PanelPart = 'panelStand' | 'panelFrame' | 'panelCells' | 'panelLead' | 'wingJoint' | 'wingBar' | 'wingBoom' | 'wingSheet' | 'wingTie';
+
 export type PartShape =
   // Many alike, drawn as instances of one box.
   | 'beam' | 'grate' | 'blanket' | 'plate'
@@ -27,6 +33,8 @@ export type PartShape =
   | 'pipe' | 'port' | 'truss' | 'ring' | 'cap' | 'cable' | 'conduit' | 'porthole' | 'panel' | 'antenna' | 'sidedoor' | 'bellows' | 'window'
   // A fuel tank's (hullTankShapes.ts).
   | TankPart
+  // A solar panel's (hullPanelShapes.ts).
+  | PanelPart
   // Nothing by itself: where an end cap is cut off or welded on.
   | 'seam';
 

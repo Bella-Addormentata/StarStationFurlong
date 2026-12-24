@@ -1,8 +1,9 @@
 /**
  * 🏗️ What the screens say about the work on a module (moduleBuild.ts): a door
  * panel shows the steps of the job under way there, or what a new module of
- * the size picked would take, or another length of this one, or fuel tanks on
- * its outside, and a construction robot's console what its room is at.
+ * the size picked would take, or another length of this one, or fuel tanks and
+ * solar panels on its outside, and a construction robot's console what its room
+ * is at.
  * The markup only: the door panel's buttons and gates are docking.ts's, the
  * console is devices.ts's.
  *
@@ -12,13 +13,15 @@
 import { whereToDig } from './digSites';
 import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
-import { SIDE_NAMES, listed, tankCount, tankHolds, tankSizeText, type TankSize } from './hullTank';
+import { SIDE_NAMES, fittingCount, isPanel, listed, type HullFitting } from './hullFitting';
+import { cellsText, panelSizeText } from './hullPanel';
+import { tankHolds, tankSizeText } from './hullTank';
 import { laborMsFor } from './labor';
 import {
-  MATERIALS, billOf, buildStatusText, busyWith, jobTitle, materialList, percentDone, stepName, totalHours,
-  type BuildStepCost, type LengthBuild, type Materials, type ModuleBuild, type TankBuild,
+  MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
+  type BuildStepCost, type HullBuild, type LengthBuild, type Materials, type ModuleBuild,
 } from './moduleBuild';
-import { apartBill, apartSteps, buildSteps, lengthOf, lengthSteps, ringsBill, sizeText, tankSteps, tanksBill, tanksOffSteps } from './moduleSize';
+import { apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -72,7 +75,7 @@ interface BuildRoom {
   robots: readonly string[];
 }
 
-type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'tanks' | 'blocked'>;
+type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'outside' | 'blocked'>;
 
 /** What a job of `steps` takes, and what of it the room has. */
 export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): string {
@@ -99,8 +102,8 @@ export function apartNeedsHtml(room: BuildRoom, m: Joined): string {
   return `
     <div><b style="color:#f0c060;">🔧 ${esc(m.name)}</b>, ${sizeText(m.dims)}</div>
     ${m.blocked ? `<div style="color:${SHORT};">It can't be taken apart now: ${esc(m.blocked)}.</div>` : `
-    <div>The robots can take it apart. Its ${materialList(apartBill(m.dims, m.tanks))} come back to this room${m.tanks.length > 0 ? `, those of the ${tankCount(m.tanks.length)} on it too` : ''}, and what is inside goes with it.</div>
-    ${jobNeedsHtml(room, apartSteps(m.dims, m.tanks))}`}`;
+    <div>The robots can take it apart. Its ${materialList(apartBill(m.dims, m.outside))} come back to this room${m.outside.length > 0 ? `, those of the ${fittingCount(m.outside)} on it too` : ''}, and what is inside goes with it.</div>
+    ${jobNeedsHtml(room, apartSteps(m.dims, m.outside))}`}`;
 }
 
 const metres = (tiles: number): string => `${tiles * TILE_SIZE} m`;
@@ -127,39 +130,47 @@ export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild,
 /** "2,400 units of fuel". */
 export const fuelText = (fuel: number): string => `${fuel.toLocaleString('en-US')} units of fuel`;
 
-const fuelIn = (tanks: readonly TankSize[]): string => fuelText(tanks.reduce((sum, tank) => sum + tankHolds(tank), 0));
-
-/** The sizes of these tanks, each once, with what there is to say of the ones
- *  that have it. */
-function bySize<T extends TankSize>(tanks: readonly T[], say: (alike: T[], size: string) => string): string {
-  const sizes = [...new Set(tanks.map(tankSizeText))];
-  return sizes.map((size) => say(tanks.filter((t) => tankSizeText(t) === size), size)).join('; ');
+/** What these are good for: the fuel the tanks among them hold, or else the
+ *  cells of the panels. */
+function goodFor(fittings: readonly HullFitting[]): string {
+  const fuel = fittings.reduce((sum, f) => (isPanel(f) ? sum : sum + tankHolds(f)), 0);
+  return fuel > 0 ? `room for ${fuelText(fuel)}` : cellsText(fittings.flatMap((f) => (isPanel(f) ? [f] : [])));
 }
 
-/** Which tanks outside a job is on, for one who looks at the end of the module
- *  the players call `end`. */
-export function tanksText({ tanks }: Pick<TankBuild, 'tanks'>, end: string): string {
-  const which = bySize(tanks, (alike, size) => `${size}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
-  return `${which}, as seen from ${end}. Room for ${fuelIn(tanks)}.`;
+/** The sizes of these, each once, with what there is to say of the ones that
+ *  have it. */
+function bySize(fittings: readonly HullFitting[], say: (alike: HullFitting[], size: string) => string): string {
+  const sizeOf = (f: HullFitting): string => (isPanel(f) ? panelSizeText(f) : tankSizeText(f));
+  const sizes = [...new Set(fittings.map(sizeOf))];
+  return sizes.map((size) => say(fittings.filter((f) => sizeOf(f) === size), size)).join('; ');
+}
+
+const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
+
+/** Which tanks or panels outside a job is on, for one who looks at the end of
+ *  the module the players call `end`. */
+export function hullText(job: HullBuild, end: string): string {
+  const which = bySize(fittingsOn(job), (alike, size) => `${size}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
+  return `${which}, as seen from ${end}. ${capital(goodFor(fittingsOn(job)))}.`;
 }
 
 const cantBe = (blocked: string): string => `<div style="color:${SHORT};">That can't be done now: ${esc(blocked)}.</div>`;
 
-/** Under FUEL TANKS OUTSIDE: what those picked to be built hold and take, or
- *  what stands in the way of that. */
-export function tanksUpHtml(room: BuildRoom, tanks: readonly TankSize[], blocked: string | null): string {
+/** Under FUEL TANKS OUTSIDE and SOLAR PANELS OUTSIDE: what those picked to be
+ *  built are good for and what they take, or what stands in the way of that. */
+export function hullUpHtml(room: BuildRoom, fittings: readonly HullFitting[], blocked: string | null): string {
   return `
-    <div><b style="color:#f0c060;">${bySize(tanks, (alike, size) => `${tankCount(alike.length)}, ${size}`)}</b>: room for ${fuelIn(tanks)}.</div>
-    ${blocked ? cantBe(blocked) : jobNeedsHtml(room, tankSteps(tanks))}`;
+    <div><b style="color:#f0c060;">${bySize(fittings, (alike, size) => `${fittingCount(alike)}, ${size}`)}</b>: ${goodFor(fittings)}.</div>
+    ${blocked ? cantBe(blocked) : jobNeedsHtml(room, hullSteps(fittings))}`;
 }
 
 /** The same of those picked to come off, and what they give back. */
-export function tanksOffHtml(room: BuildRoom, tanks: readonly TankSize[], blocked: string | null): string {
+export function hullOffHtml(room: BuildRoom, fittings: readonly HullFitting[], blocked: string | null): string {
   return `
-    <div><b style="color:#ff8a80;">${tankCount(tanks.length)} to come off</b>: ${fuelIn(tanks)} less to hold.</div>
+    <div><b style="color:#ff8a80;">${fittingCount(fittings)} to come off</b>: ${goodFor(fittings)} less.</div>
     ${blocked ? cantBe(blocked) : `
-    <div>${materialList(tanksBill(tanks))} come back to this room.</div>
-    ${jobNeedsHtml(room, tanksOffSteps(tanks))}`}`;
+    <div>${materialList(hullBill(fittings))} come back to this room.</div>
+    ${jobNeedsHtml(room, hullOffSteps(fittings))}`}`;
 }
 
 /** A line of text on a robot's console. */
@@ -171,7 +182,7 @@ export const line = (text: string, color = '#2fe6a0'): string => `<div style="fo
 export function takeApartHtml({ builds, robots }: Pick<BuildRoom, 'robots'> & { builds: readonly ModuleBuild[] }, modules: ReadonlyArray<Joined & { roomId: string }>, pressed: string | null): string {
   return modules.filter((m) => !builds.some((b) => b.record.roomId === m.roomId)).map((m) => {
     const sure = pressed === m.roomId;
-    const min = minutesFor(apartSteps(m.dims, m.tanks), Math.max(1, robots.length));
+    const min = minutesFor(apartSteps(m.dims, m.outside), Math.max(1, robots.length));
     const button = `<button data-take-apart="${esc(m.roomId)}" type="button" style="flex-shrink:0; border-radius:6px; border:1px solid #ff8a80; background:rgba(255,138,128,${sure ? 0.25 : 0.08}); color:#ff8a80; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${sure ? 'PRESS AGAIN' : 'TAKE APART'}</button>`;
     return row(`${line(`🔧 ${esc(m.name)}, ${sizeText(m.dims)}${m.blocked ? `: can't be taken apart now, ${esc(m.blocked)}.` : `, about ${min} min to take apart.${sure ? " It can't be put back afterwards, and what is inside goes with it." : ''}`}`, '#d4a84b')}${m.blocked ? '' : button}`);
   }).join('');

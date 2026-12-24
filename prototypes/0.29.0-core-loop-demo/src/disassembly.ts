@@ -16,7 +16,8 @@ import { MAX_DOORS_PER_ENTRY, berthDoorIds, dimsBehind, ownValue, roomIdFromSeed
 import type { DoorPairing, DoorRecord } from './doorsDoc';
 import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
 import { isDockChain } from './adapter';
-import type { HullTank } from './hullTank';
+import { fittingsOf, type HullFitting } from './hullFitting';
+import type { BuildKind } from './moduleBuild';
 import { isMadeRoomId, type Deed } from './roomDeed';
 import { isDeedHolder, legacyOwnerMarker } from './roomOwner';
 
@@ -33,8 +34,9 @@ export interface DisassemblyCandidate {
   doorIds: string[];
   /** Its size; the standard one while nobody knows it. */
   dims: RoomDims;
-  /** The fuel tanks on its outside, as far as known: they come off with it. */
-  tanks: readonly HullTank[];
+  /** The fuel tanks and solar panels on its outside, as far as known: they
+   *  come off with it. */
+  outside: readonly HullFitting[];
   /** Why it can't be taken apart now, or null. */
   blocked: string | null;
 }
@@ -117,6 +119,12 @@ export function ownerIsMe(owner: AtlasOwner, me: { playerId: string; identityPub
   });
 }
 
+/** What the robots of a module are at on its own outside. */
+const AT_ITSELF: Partial<Record<BuildKind, string>> = {
+  tanks: 'fuel tanks are being built on it', tanksOff: 'its fuel tanks are being taken off',
+  panels: 'solar panels are being built on it', panelsOff: 'its solar panels are being taken off',
+};
+
 /**
  * Why `roomId` can't come off the station now, or null. Checked when the
  * robots are put to it and again when their labor is done:
@@ -163,7 +171,7 @@ export function removalBlocker(input: CandidateInput, roomId: string): string | 
   if (deed && deed.owner !== input.identityPub) return 'it belongs to someone else';
   // What its own robots are at on the module itself.
   const own = entry.builds?.find((b) => b.roomId === roomId);
-  if (own) return own.kind === 'tanks' ? 'fuel tanks are being built on it' : own.kind === 'tanksOff' ? 'its fuel tanks are being taken off' : 'its end cap is off';
+  if (own) return AT_ITSELF[own.kind] ?? 'its end cap is off';
   // A door to it left out of a capped read would stay unsealed.
   if (input.doorsPartial) return "this room's doors can't all be read; it has too many door records";
   if (input.jobsPartial) return "this room's building records can't all be read; it has too many";
@@ -217,7 +225,7 @@ export function disassemblyCandidates(input: CandidateInput): DisassemblyCandida
       doorId,
       doorIds: doors.map((d) => d.doorId),
       dims: isRoomDims(dims) ? { cols: dims.cols, rows: dims.rows } : DEFAULT_DIMS,
-      tanks: entry?.tanks ?? [],
+      outside: fittingsOf(entry ?? {}),
       blocked: removalBlocker(input, roomId),
     });
   }
