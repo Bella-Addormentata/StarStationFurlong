@@ -12,6 +12,8 @@ import { cutterShot } from "./cutterView";
 import { tickDigField } from "./digField";
 import { bindOreDoc } from "./oreDoc";
 import { settleMade } from "./workshopSession";
+import { bindWaterDoc } from "./waterDoc";
+import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
 import type { DoorId } from "./doors";
 import type { InputManager } from "./input";
@@ -3175,12 +3177,14 @@ function tellOwnerOfAsks(): void {
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
  *  that was called off gets its parts back. 🏭 What was made here of this
- *  player's ore is in the stock, ⛏️ and the ship's robots dig for as long as it
- *  is among the rocks. Never from a stale replica. */
+ *  player's ore is in the stock, 💧 and what melted here of their ice is in the
+ *  water, ⛏️ and the ship's robots dig for as long as it is among the rocks.
+ *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     settleMade();
+    settleWater();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3210,10 +3214,11 @@ const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[room
 /** ⚡🫧 Keep up with the station's power and air, once a second: tell of this
  *  room's when it changed (something was put in or taken out, a solar panel, a
  *  dock's switch, a player come or gone; who is here is said again from time to
- *  time), and work out what the grid it is part of has, and what its hydrogen
- *  does (hydrogenHere.ts). The rooms kept loaded
- *  next door, a docked ship among them, are asked for the latest they know,
- *  and this room's atlas passes it on to the rooms on its other sides. */
+ *  time), and work out what the grid it is part of has, what its hydrogen does
+ *  (hydrogenHere.ts), and what the others have of water (waterHere.ts). The
+ *  rooms kept loaded next door, a docked ship among them, are asked for the
+ *  latest they know, and this room's atlas passes it on to the rooms on its
+ *  other sides. */
 function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
@@ -3231,6 +3236,7 @@ function tendPower(): void {
     const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(said), Date.now());
     setAirHere(air);
     setGridHere(power);
+    setWaterBeside(waterBeside(atlas, roomId));
     const hydrogen = hydrogenToTell(power);
     if (hydrogen) notePowerInAtlas(hydrogen);
     // (What the docks' panels show of it.)
@@ -3885,6 +3891,7 @@ async function joinRoomAtEpoch(
   // sync burst that gives a joiner the host's arrangement). Rebinds per join
   // like players/games/roomInfo (T0 seam).
   forgetRoomPanels(); // before the furniture lands, which queues a look at them
+  bindWaterDoc(sync.doc); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)
@@ -7782,6 +7789,7 @@ export function setAtlasHarvestArmed(on: boolean): void {
   powerTold = "";
   setGridHere(null);
   leaveAir();
+  setWaterBeside([]);
 }
 /** ⚓🚦 The room whose gates this visit has read (its harvest, once the
  *  room's state landed): until then the planet summary does not take the

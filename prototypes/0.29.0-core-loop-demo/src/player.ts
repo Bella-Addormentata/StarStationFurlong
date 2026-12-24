@@ -86,6 +86,7 @@ import {
 } from "./vatGauge";
 import {
   POOL_WATER_Y,
+  POOL_FLOOR_Y,
   POOL_SWIM_Y,
   HOT_TUB_WATER_Y,
   DIVE_TIME,
@@ -205,6 +206,10 @@ export class Player {
   private diveFrom: { x: number; y: number; z: number } | null = null;
   /** 0→1 progress through the dive arc. */
   private diveAnim = 0;
+  /** 💧 Wired by World: how much higher the water in the pool at this spot has
+   *  to rise until it is full, in meters. Whoever is in it then (it was put in
+   *  around them) stands on its floor until the water lifts them. */
+  public poolLacks: ((x: number, z: number) => number) | null = null;
   /** 🏊 Wired by World: splash burst at water entry (big = dive, small = slide-in). */
   public onWaterEntry:
     | ((x: number, y: number, z: number, big: boolean) => void)
@@ -1430,7 +1435,7 @@ export class Player {
         (!island || !this._insidePoolIsland(pos.x, pos.z, island))
       ) {
         this.swimMode = true;
-        this.onWaterEntry?.(pos.x, POOL_WATER_Y, pos.z, false);
+        if (!this.poolLacks?.(pos.x, pos.z)) this.onWaterEntry?.(pos.x, POOL_WATER_Y, pos.z, false);
       }
     }
 
@@ -1468,8 +1473,7 @@ export class Player {
         pos.x = resolved.x;
         pos.z = resolved.z;
       }
-      pos.y = POOL_SWIM_Y;
-      this.character.setState("swim", this.logicalAngle);
+      this._keepAfloat(moving);
       return;
     }
 
@@ -1533,10 +1537,8 @@ export class Player {
         this.deviceStuck = 0;
         return;
       }
-      this.character.setState(
-        this.swimMode ? "swim" : "idle",
-        this.logicalAngle,
-      );
+      if (this.swimMode) this._keepAfloat(false);
+      else this.character.setState("idle", this.logicalAngle);
       this._clearPath();
       return;
     }
@@ -1592,8 +1594,7 @@ export class Player {
         );
         pos.x = resolved.x;
         pos.z = resolved.z;
-        pos.y = POOL_SWIM_Y;
-        this.character.setState("swim", this.logicalAngle);
+        this._keepAfloat(true);
         return;
       }
 
@@ -1827,6 +1828,15 @@ export class Player {
         this._enterSwimMode();
       }
     }
+  }
+
+  /** 🏊 In a pool: afloat, or on its floor where there is too little water. */
+  private _keepAfloat(moving: boolean): void {
+    const pos = this.mesh.position;
+    const afloatY = POOL_SWIM_Y - (this.poolLacks?.(pos.x, pos.z) ?? 0);
+    pos.y = Math.max(POOL_FLOOR_Y, afloatY);
+    const swims = afloatY > POOL_FLOOR_Y;
+    this.character.setState(swims ? "swim" : moving ? "walk" : "idle", this.logicalAngle);
   }
 
   /** 🏊 Water entries (slide-in / dive) end in free-swim, not a seat. */

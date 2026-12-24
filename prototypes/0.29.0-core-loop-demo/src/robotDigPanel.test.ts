@@ -23,13 +23,13 @@ describe("a mining robot's console", () => {
       '◆ 14 iron ore', 'TAKE 14', '◆ 9 silica', 'TAKE 9',
       '🎒 Your pack holds 12 of 50.',
       'Ship: 38 of 100 units of ore in all its hoppers.',
-      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE',
+      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE', 'ICE',
     ].join('\n'));
     expect(show()).toContain('width:46%');
     expect(buttons()).toEqual([
       'data-take-ore="iron" TAKE 14', 'data-take-ore="silica" TAKE 9',
       'data-dig-ore="" ANY ORE', 'data-dig-ore="iron" IRON ORE', 'data-dig-ore="silica" SILICA', 'data-dig-ore="copper" COPPER ORE',
-      'data-dig-ore="anorthite" ANORTHITE',
+      'data-dig-ore="anorthite" ANORTHITE', 'data-dig-ore="ice" ICE',
     ]);
   });
 
@@ -38,14 +38,15 @@ describe("a mining robot's console", () => {
     const full = { pack: oreOf({ iron: 40, silica: 10 }) };
     expect(buttons(full).filter((b) => b.includes('take'))).toEqual([]);
     expect(words(full)).toContain('Your pack is full. Make something of its ore at a workshop first.');
+    expect(words({ pack: oreOf({ iron: 40, ice: 10 }) })).toContain('Your pack is full. Melt its ice at a wall computer, or make something');
   });
 
   it.each([
     ['full', {}, 'Its hopper is full'],
     ['laden', {}, 'The ship can carry no more. Take ore out of its robots\' hoppers, and they can dig on. A bigger ship carries more.'],
-    ['bare', { site: 'ring' }, 'Every rock is dug out for today. There are new ones at midnight UTC.'],
-    ['bare', { site: 'ring', ore: 'silica' }, 'There is no more silica to dig today. There are new ones at midnight UTC.'],
-    ['bare', { site: 'moon', ore: 'anorthite' }, 'There is no more anorthite to dig today. There are new ones at midnight UTC.'],
+    ['bare', { site: 'ring' }, 'There is no more ore to dig today. There are new rocks at midnight UTC.'],
+    ['bare', { site: 'ring', ore: 'silica' }, 'There is no more silica to dig today. There are new rocks at midnight UTC.'],
+    ['bare', { site: 'moon', ore: 'anorthite' }, 'There is no more anorthite to dig today. There are new rocks at midnight UTC.'],
     ['bare', { site: 'moon', ore: 'silica' }, 'There is no silica on Half Crown. It is dug at the Silent Ring.'],
     ['bare', { site: 'ring', ore: 'anorthite' }, 'There is no anorthite at the Silent Ring. It is dug on Half Crown.'],
     ['coming', { site: 'moon' }, 'as soon as the ship is there'],
@@ -66,7 +67,7 @@ describe("a mining robot's console", () => {
     expect(text).not.toContain('Your pack');
     expect(buttons({ owner: false })).toEqual([
       'data-dig-ore="" off ANY ORE', 'data-dig-ore="iron" off IRON ORE', 'data-dig-ore="silica" off SILICA', 'data-dig-ore="copper" off COPPER ORE',
-      'data-dig-ore="anorthite" off ANORTHITE',
+      'data-dig-ore="anorthite" off ANORTHITE', 'data-dig-ore="ice" off ICE',
     ]);
   });
 

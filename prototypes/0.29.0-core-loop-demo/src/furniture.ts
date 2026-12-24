@@ -129,6 +129,8 @@ import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
+import { buildPlantRack } from "./plantRackBuild";
+import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -218,6 +220,8 @@ export type FurnitureKind =
   | "air-scrubber"
   // 🔋 Power of the hydrogen that machine keeps (hydrogen.ts).
   | "fuel-cell"
+  // 🌱 Air again: plants on a rack under grow lights (plants.ts).
+  | "plant-rack"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -3536,6 +3540,8 @@ export const BUNK_TOP_Y = 1.32; // top mattress top surface (avatar root)
 // floor plane in the outdoor room and lets the pool's deck slabs be the flooring.
 export const POOL_WATER_Y = -0.35; // water surface (splash spawn height)
 export const POOL_SWIM_Y = -0.52; // avatar-root y while swimming (head above water)
+export const POOL_FLOOR_Y = -0.92; // …and while standing in one with no water in it
+export const POOL_RISE = 0.58; // how far the water rises from there until it is full
 export const DIVE_TIME = 0.9; // seconds board-tip → water
 export const DIVE_ARC_LIFT = 0.55; // parabola apex above the straight chord
 
@@ -5432,6 +5438,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
   "electrolysis-machine": { kind: "electrolysis-machine", build: buildElectrolysisMachine, footprint: { w: 1, d: 1 } },
   "air-scrubber": { kind: "air-scrubber", build: buildAirScrubber, footprint: { w: 1, d: 1 } },
+  // 🌱 Plants that make air for one more, by their lights (plants.ts).
+  "plant-rack": {
+    kind: "plant-rack",
+    build: buildPlantRack,
+    footprint: { w: 2, d: 1 },
+    functions: ["plantRack"],
+    device: {
+      kind: "plantRack",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left.)
+      eye: { x: 0.42, y: 1.5, z: -2.2 },
+      anchor: { x: 0.38, y: 1.02, z: 0 },
+    },
+  },
   // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is
   // short (hydrogen.ts, stationPower.ts). It works by itself.
   "fuel-cell": {
@@ -6468,6 +6489,9 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
     HZ = POOL_WATER_HALFZ;
   const WATER_Y = -0.35; // keep == POOL_WATER_Y
   const EDGE_BOT = -0.95; // tiled deck-edge wall reaches below the water
+  // 💧 What is in the water goes down with it, to the floor when it is empty.
+  const afloat = inWater(place, POOL_RISE);
+  const surface = inWater(place, POOL_RISE, 0.01);
 
   // 🌊 The water is ASYMMETRIC: it spans from the tiled east wall all the way
   // WEST to the room edge (the west deck IS water), meeting TWO infinity
@@ -6711,13 +6735,14 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
   // legacy hidden-floor pool is unchanged (skip it). Sits just under the
   // organic lazy-river tint, which the rect can't reach in the corners.
   if (OCTAGON_HULL) {
-    place(
+    const bottom = place(
       new THREE.BoxGeometry(WX + HX, 0.08, HZ * 2),
       m(0x0e3244, 0.98, 0.02),
       (HX - WX) / 2,
       EDGE_BOT - 0.02,
       0,
     );
+    dries(bottom, DRY_POOL);
   }
 
   // 🏖️ #80: sand BEACH filling the strip between the organic water and the deck
@@ -6749,10 +6774,11 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
   tintGeo.rotateX(-Math.PI / 2);
   const tint = place(tintGeo, flat(0x1c5a74), 0, EDGE_BOT + 0.01, 0);
   (tint.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.95;
+  dries(tint, DRY_POOL);
 
   const waterGeo = new THREE.ShapeGeometry(makeLazyRiver(), 48);
   waterGeo.rotateX(-Math.PI / 2);
-  const water = place(
+  const water = surface(
     waterGeo,
     gradientMat(["#7CD8DF", "#3FA9BC", "#1F6E88"]),
     0,
@@ -6798,7 +6824,7 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
   }
 
   // Habbo pool-party floaties: striped ring, beach ball and green raft.
-  const ring = place(
+  const ring = afloat(
     new THREE.TorusGeometry(0.42, 0.14, 8, 16),
     m(0xe84e55, 0.6, 0.03),
     -2.85,
@@ -6806,7 +6832,7 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
     -1.75,
   );
   ring.rotation.x = Math.PI / 2;
-  const ball = place(
+  const ball = afloat(
     new THREE.SphereGeometry(0.34, 10, 8),
     m(0xf5d94e, 0.55, 0.03),
     1.8,
@@ -6814,7 +6840,7 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
     -1.35,
   );
   ball.rotation.z = 0.35;
-  const raft = place(
+  const raft = afloat(
     new THREE.CapsuleGeometry(0.32, 1.35, 5, 10),
     m(0x67bd4c, 0.65, 0.02),
     0.25,
@@ -6824,7 +6850,7 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
   raft.rotation.z = Math.PI / 2;
   raft.rotation.y = -0.25;
   for (const eyeX of [-0.34, 0.34]) {
-    place(
+    afloat(
       new THREE.SphereGeometry(0.08, 7, 5),
       flat(0xf5f7e9),
       0.9 + eyeX,
@@ -6857,14 +6883,14 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
   for (const [sx, sz] of sparkles) {
     const fleckGeo = new THREE.PlaneGeometry(0.09, 0.09);
     fleckGeo.rotateX(-Math.PI / 2);
-    const fleck = place(fleckGeo, flat(0xffffff), sx, WATER_Y + 0.01, sz);
+    const fleck = surface(fleckGeo, flat(0xffffff), sx, WATER_Y + 0.01, sz);
     (fleck.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.8;
   }
 
   // Buoy lines with little red flags meandering across the water (Habbo Lido
   // marks its swim lanes with flagged buoy strings, not straight lane ropes).
   for (const z of [-0.95, 1.05]) {
-    const rope = place(
+    const rope = afloat(
       new THREE.BoxGeometry(WX + HX - 0.4, 0.03, 0.03),
       flat(0xf4fbff),
       (HX - WX) / 2,
@@ -6875,7 +6901,7 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
     let idx = 0;
     for (let x = -4.8; x <= 3.0; x += 0.6) {
       const c = idx % 2 === 0 ? 0xe04040 : 0xf6fafc;
-      const buoy = place(
+      const buoy = afloat(
         new THREE.SphereGeometry(0.06, 8, 6),
         m(c, 0.56, 0.04),
         x,
@@ -6885,14 +6911,14 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
       buoy.scale.y = 0.6;
       // 🚩 Every 5th buoy carries a red flag on a tiny mast.
       if (idx % 5 === 0) {
-        place(
+        afloat(
           new THREE.CylinderGeometry(0.008, 0.008, 0.18, 4),
           m(0xb9c4cc, 0.6, 0.2),
           x,
           WATER_Y + 0.12,
           z,
         );
-        place(
+        afloat(
           new THREE.BoxGeometry(0.1, 0.06, 0.012),
           m(0xe03030, 0.8, 0.02),
           x + 0.06,
@@ -7263,6 +7289,17 @@ function buildLazyPool({ m, flat, place, addLight }: BuildCtx) {
   addLight(new THREE.PointLight(0xa8e5ff, 0, 4.2), towerX, 3.2, towerZ, 3.8);
 }
 
+/** The floor of a pool with no water on it. */
+const DRY_POOL = 0xa9cdd6;
+
+/** The floor of a hot tub, over the stones it may stand on, and what places its
+ *  water, down to there when it is empty, and what only a full one has. */
+function inTub(place: BuildCtx["place"]): Record<"surface" | "churn", BuildCtx["place"]> {
+  const r = HOT_TUB_R.drum - 0.02;
+  place(new THREE.CylinderGeometry(r, r, 0.02, 36), poolTileMat(2 * r, 2 * r), 0, 0.31, 0);
+  return { surface: inWater(place, 0.22, 0.01), churn: inWater(place, 0.22, 1) };
+}
+
 function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   // ♨️ Calippo-Lido spa, SCULPTED for depth: stepped white-tile pedestal
   // tiers lift a taller drum off the deck, a dark shadow ring reads as the
@@ -7271,6 +7308,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   // no planting, nothing on the rim (foxes sit IN it).
   const TRIM = 0xfafdfe,
     GLOW = 0x69ceff;
+  const { surface, churn } = inTub(place);
 
   // Stepped pedestal + drum — clad in the SAME pale-blue tile as the dive
   // tower (poolTileMat blue variant; repeat ≈ circumference × height).
@@ -7299,7 +7337,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   capRing.rotation.x = Math.PI / 2;
 
   // Dark shadow disc just under the waterline — the basin falling away.
-  const shadow = place(
+  const shadow = surface(
     new THREE.CylinderGeometry(HOT_TUB_R.shadow, HOT_TUB_R.shadow, 0.012, 36),
     flat(0x0f4a60),
     0,
@@ -7311,7 +7349,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   // 🌊 Water: ONE smooth radial-gradient disc — deep centre melting to a
   // light rim, the same colour stops as the main pool's water. Continuous
   // like real water, no ring banding.
-  const water = place(
+  const water = surface(
     new THREE.CylinderGeometry(HOT_TUB_R.water, HOT_TUB_R.water, 0.014, 36),
     radialWaterMat(["#082E44", "#0E5872", "#2D8EA5"]),
     0,
@@ -7322,7 +7360,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   // ♨️ CHURN — what makes it read "hot tub" and not "pond": a boiling mound
   // at the centre, scattered surface bubbles, and white jet swirls where the
   // nozzles churn the wall. All sit ON the layered water.
-  const boil = place(
+  const boil = churn(
     new THREE.SphereGeometry(0.22, 12, 8),
     m(0xf2fbfd, 0.9, 0.0),
     0,
@@ -7346,7 +7384,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
     [-0.8, -0.5, 0.035],
   ];
   for (const [bx, bz, br] of bubbles) {
-    const bub = place(
+    const bub = churn(
       new THREE.SphereGeometry(br, 8, 6),
       m(0xf6fdff, 0.85, 0.0),
       bx * HOT_TUB_BUBBLE_SPREAD,
@@ -7358,7 +7396,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   }
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.3;
-    const swirl = place(
+    const swirl = churn(
       new THREE.SphereGeometry(0.12, 8, 6),
       m(0xeffcff, 0.85, 0.0),
       Math.cos(a) * HOT_TUB_R.jets,
@@ -7371,7 +7409,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
   }
 
   // Foam ring hugging the rim + cyan LED line beneath the cap.
-  const foam = place(
+  const foam = churn(
     new THREE.TorusGeometry(HOT_TUB_R.foam, 0.04, 6, 36),
     flat(0xeffcff),
     0,
@@ -7396,7 +7434,7 @@ function buildHotTub({ m, flat, place, addLight }: BuildCtx) {
     [0.18, 0.93, 0.15, 0.1],
     [0.06, 0.83, -0.22, 0.09],
   ] as [number, number, number, number][]) {
-    const puff = place(
+    const puff = churn(
       new THREE.SphereGeometry(sc, 10, 8),
       m(0xeaf5fb, 0.9, 0.0),
       sx,
@@ -13689,6 +13727,9 @@ function buildClassicPool({ m, flat, place, addLight }: BuildCtx) {
     HZ = 2.9;
   const WATER_Y = -0.35; // keep == POOL_WATER_Y
   const EDGE_BOT = -0.95; // tiled deck-edge wall reaches below the water
+  // 💧 What is in the water goes down with it, to the floor when it is empty.
+  const afloat = inWater(place, POOL_RISE);
+  const surface = inWater(place, POOL_RISE, 0.01);
   const WX = POOL_WATER_WEST; // west waterline (near the room bound)
 
   // ── Deck slabs: north + south full width, east only (no west deck).
@@ -13736,13 +13777,14 @@ function buildClassicPool({ m, flat, place, addLight }: BuildCtx) {
   // water is a full rect, so this rect bottom backs it completely (no organic
   // corners to leak — no extra tint fill needed beyond the existing plane).
   if (OCTAGON_HULL) {
-    place(
+    const bottom = place(
       new THREE.BoxGeometry(WX + HX, 0.08, HZ * 2),
       m(0x0e3244, 0.98, 0.02),
       (HX - WX) / 2,
       EDGE_BOT - 0.02,
       0,
     );
+    dries(bottom, DRY_POOL);
   }
 
   // ── Basin floor + depth-graded water.
@@ -13750,9 +13792,10 @@ function buildClassicPool({ m, flat, place, addLight }: BuildCtx) {
   tintGeo.rotateX(-Math.PI / 2);
   const tint = place(tintGeo, flat(0x1c5a74), (HX - WX) / 2, EDGE_BOT + 0.01, 0);
   (tint.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.95;
+  dries(tint, DRY_POOL);
   const waterGeo = new THREE.PlaneGeometry(WX + HX + 0.02, HZ * 2 + 0.1);
   waterGeo.rotateX(-Math.PI / 2);
-  const water = place(waterGeo, gradientMat(["#7CD8DF", "#3FA9BC", "#1F6E88"]), (HX - WX) / 2 - 0.02, WATER_Y, 0.05);
+  const water = surface(waterGeo, gradientMat(["#7CD8DF", "#3FA9BC", "#1F6E88"]), (HX - WX) / 2 - 0.02, WATER_Y, 0.05);
   (water.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.85;
 
   // Sparkle flecks.
@@ -13765,22 +13808,22 @@ function buildClassicPool({ m, flat, place, addLight }: BuildCtx) {
   for (const [sx, sz] of sparkles) {
     const fleckGeo = new THREE.PlaneGeometry(0.09, 0.09);
     fleckGeo.rotateX(-Math.PI / 2);
-    const fleck = place(fleckGeo, flat(0xffffff), sx, WATER_Y + 0.01, sz);
+    const fleck = surface(fleckGeo, flat(0xffffff), sx, WATER_Y + 0.01, sz);
     (fleck.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.8;
   }
 
   // Buoy lines with red flags.
   for (const z of [-0.95, 1.05]) {
-    const rope = place(new THREE.BoxGeometry(WX + HX - 0.4, 0.03, 0.03), flat(0xf4fbff), (HX - WX) / 2, WATER_Y + 0.02, z);
+    const rope = afloat(new THREE.BoxGeometry(WX + HX - 0.4, 0.03, 0.03), flat(0xf4fbff), (HX - WX) / 2, WATER_Y + 0.02, z);
     (rope.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.9;
     let idx = 0;
     for (let x = -4.8; x <= 3.0; x += 0.6) {
       const cc = idx % 2 === 0 ? 0xe04040 : 0xf6fafc;
-      const buoy = place(new THREE.SphereGeometry(0.06, 8, 6), m(cc, 0.56, 0.04), x, WATER_Y + 0.03, z);
+      const buoy = afloat(new THREE.SphereGeometry(0.06, 8, 6), m(cc, 0.56, 0.04), x, WATER_Y + 0.03, z);
       buoy.scale.y = 0.6;
       if (idx % 5 === 0) {
-        place(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 4), m(0xb9c4cc, 0.6, 0.2), x, WATER_Y + 0.12, z);
-        place(new THREE.BoxGeometry(0.1, 0.06, 0.012), m(0xe03030, 0.8, 0.02), x + 0.06, WATER_Y + 0.17, z);
+        afloat(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 4), m(0xb9c4cc, 0.6, 0.2), x, WATER_Y + 0.12, z);
+        afloat(new THREE.BoxGeometry(0.1, 0.06, 0.012), m(0xe03030, 0.8, 0.02), x + 0.06, WATER_Y + 0.17, z);
       }
       idx++;
     }
@@ -13886,15 +13929,16 @@ function buildClassicPool({ m, flat, place, addLight }: BuildCtx) {
 function buildClassicHotTub({ m, flat, place, addLight }: BuildCtx) {
   const TRIM = 0xfafdfe,
     GLOW = 0x69ceff;
+  const { surface, churn } = inTub(place);
   place(new THREE.CylinderGeometry(HOT_TUB_R.pedestal, HOT_TUB_R.pedestal, 0.14, 36), poolTileMat(2 * Math.PI * HOT_TUB_R.pedestal, 0.3, true), 0, 0.07, 0);
-  place(new THREE.CylinderGeometry(HOT_TUB_R.drum, HOT_TUB_R.drum, 0.46, 36), poolTileMat(2 * Math.PI * HOT_TUB_R.drum, 0.46, true), 0, 0.35, 0);
+  place(new THREE.CylinderGeometry(HOT_TUB_R.drum, HOT_TUB_R.drum, 0.46, 36, 1, true), poolTileMat(2 * Math.PI * HOT_TUB_R.drum, 0.46, true), 0, 0.35, 0);
   const capRing = place(new THREE.TorusGeometry(HOT_TUB_R.cap, HOT_TUB_R.capTube, 8, 36), m(TRIM, 0.7, 0.08), 0, 0.62, 0);
   capRing.rotation.x = Math.PI / 2;
-  const shadow = place(new THREE.CylinderGeometry(HOT_TUB_R.shadow, HOT_TUB_R.shadow, 0.012, 36), flat(0x0f4a60), 0, 0.552, 0);
+  const shadow = surface(new THREE.CylinderGeometry(HOT_TUB_R.shadow, HOT_TUB_R.shadow, 0.012, 36), flat(0x0f4a60), 0, 0.552, 0);
   (shadow.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.92;
-  const water = place(new THREE.CylinderGeometry(HOT_TUB_R.water, HOT_TUB_R.water, 0.014, 36), radialWaterMat(["#1F6E88", "#3FA9BC", "#7CD8DF"]), 0, 0.565, 0);
+  const water = surface(new THREE.CylinderGeometry(HOT_TUB_R.water, HOT_TUB_R.water, 0.014, 36), radialWaterMat(["#1F6E88", "#3FA9BC", "#7CD8DF"]), 0, 0.565, 0);
   (water.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.94;
-  const boil = place(new THREE.SphereGeometry(0.22, 12, 8), m(0xf2fbfd, 0.9, 0.0), 0, 0.585, 0);
+  const boil = churn(new THREE.SphereGeometry(0.22, 12, 8), m(0xf2fbfd, 0.9, 0.0), 0, 0.585, 0);
   boil.scale.y = 0.32;
   (boil.material as THREE.MeshStandardMaterial).userData.baseOpacity = 0.85;
   const bubbles: Array<[number, number, number]> = [
@@ -13903,25 +13947,25 @@ function buildClassicHotTub({ m, flat, place, addLight }: BuildCtx) {
     [0.1, 0.28, 0.035], [-0.31, -0.65, 0.04], [0.85, 0.25, 0.04], [-0.8, -0.5, 0.035],
   ];
   for (const [bx, bz, br] of bubbles) {
-    const bub = place(new THREE.SphereGeometry(br, 8, 6), m(0xf6fdff, 0.85, 0.0), bx * HOT_TUB_BUBBLE_SPREAD, 0.59, bz * HOT_TUB_BUBBLE_SPREAD);
+    const bub = churn(new THREE.SphereGeometry(br, 8, 6), m(0xf6fdff, 0.85, 0.0), bx * HOT_TUB_BUBBLE_SPREAD, 0.59, bz * HOT_TUB_BUBBLE_SPREAD);
     bub.scale.y = 0.4;
     (bub.material as THREE.MeshStandardMaterial).userData.baseOpacity = 0.8;
   }
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.3;
-    const swirl = place(new THREE.SphereGeometry(0.12, 8, 6), m(0xeffcff, 0.85, 0.0), Math.cos(a) * HOT_TUB_R.jets, 0.585, Math.sin(a) * HOT_TUB_R.jets);
+    const swirl = churn(new THREE.SphereGeometry(0.12, 8, 6), m(0xeffcff, 0.85, 0.0), Math.cos(a) * HOT_TUB_R.jets, 0.585, Math.sin(a) * HOT_TUB_R.jets);
     swirl.scale.set(1.2, 0.28, 0.6);
     swirl.rotation.y = -a;
     (swirl.material as THREE.MeshStandardMaterial).userData.baseOpacity = 0.75;
   }
-  const foam = place(new THREE.TorusGeometry(HOT_TUB_R.foam, 0.04, 6, 36), flat(0xeffcff), 0, 0.575, 0);
+  const foam = churn(new THREE.TorusGeometry(HOT_TUB_R.foam, 0.04, 6, 36), flat(0xeffcff), 0, 0.575, 0);
   foam.rotation.x = Math.PI / 2;
   (foam.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.85;
   const rim = place(new THREE.TorusGeometry(HOT_TUB_R.glow, 0.04, 6, 36), flat(GLOW), 0, 0.5, 0);
   rim.rotation.x = Math.PI / 2;
   (rim.material as THREE.MeshBasicMaterial).userData.baseOpacity = 0.92;
   for (const [sx, sy, sz, sc] of [[-0.22, 0.87, -0.1, 0.11], [0.18, 0.93, 0.15, 0.1], [0.06, 0.83, -0.22, 0.09]] as [number, number, number, number][]) {
-    const puff = place(new THREE.SphereGeometry(sc, 10, 8), m(0xeaf5fb, 0.9, 0.0), sx, sy, sz);
+    const puff = churn(new THREE.SphereGeometry(sc, 10, 8), m(0xeaf5fb, 0.9, 0.0), sx, sy, sz);
     (puff.material as THREE.MeshStandardMaterial).userData.baseOpacity = 0.32;
   }
   addLight(new THREE.PointLight(0x69ceff, 0, 3.6), 0, 0.5, 0, 3.2);

@@ -17,10 +17,11 @@ const players = (n: number): string => `${n} player${n === 1 ? '' : 's'}`;
 const are = (n: number): string => `${n} ${n === 1 ? 'is' : 'are'}`;
 
 /** Where the air comes from. */
-function sources({ modules, builtIn, machines, enoughFor }: AirHere): string {
-  const dock = enoughFor - builtIn - machines;
+function sources({ modules, builtIn, plants, machines, enoughFor }: AirHere): string {
+  const dock = enoughFor - builtIn - plants - machines;
   return [
     modules === 1 ? `The module comes with air for ${builtIn}` : `The ${modules} modules that share it come with air for ${builtIn}`,
+    ...(plants > 0 ? [`the plants make it for ${plants} more`] : []),
     ...(machines > 0 ? [`the machines make it for ${machines} more`] : []),
     ...(dock > 0 ? [`air for ${dock} comes over a dock`] : []),
     ...(dock < 0 ? [`air for ${-dock} goes out over a dock`] : []),
@@ -31,7 +32,7 @@ function sources({ modules, builtIn, machines, enoughFor }: AirHere): string {
 const HELPS = {
   scrubs: 'There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing: add a scrubber.',
   oxygen: 'There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing: add one.',
-  both: 'An electrolysis machine and an air scrubber together give air for 4 more, in whichever module they stand.',
+  both: 'An electrolysis machine and an air scrubber together give air for 4 more, in whichever module they stand, and a plant rack for 1 more.',
 };
 
 /** The wall computer's lines on the air, over those on the power. */

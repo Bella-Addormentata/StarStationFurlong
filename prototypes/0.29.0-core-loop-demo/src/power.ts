@@ -14,15 +14,16 @@
  * stationPower.ts; powerHere.ts reads the room the player is in. How many players
  * the air is enough for is in air.ts.
  *
- * Pure, and of the game's other files it takes types, air.ts and hydrogen.ts
- * only: the station's atlas loads it for the news a module gives of itself.
- * Pinned by power.test.ts.
+ * Pure, and of the game's other files it takes types, air.ts, hydrogen.ts and
+ * water.ts only: the station's atlas loads it for the news a module gives of
+ * itself. Pinned by power.test.ts.
  */
 
 import { cleanAir, type AirNews } from './air';
 import type { RoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
 import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
+import { cleanWater, type WaterNews } from './water';
 
 /** What a module needs for each of its 6 by 6 m tiles before anything stands in
  *  it. */
@@ -58,8 +59,9 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
   'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
-  // Air, with nobody to make it for (air.ts has the rest).
-  'electrolysis-machine': 500, 'air-scrubber': 500,
+  // Air, with nobody to make it for (air.ts has the rest), and the lights that
+  // plants make it by.
+  'electrolysis-machine': 500, 'air-scrubber': 500, 'plant-rack': 1500,
   // (What it takes for hydrogen is only what is to spare: stationPower.ts.)
   'fuel-cell': 0,
   // These take none.
@@ -88,6 +90,7 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
  *  priority" (Dorkmo 2026-12-24). */
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
   'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-machine', 'air-scrubber',
+  'plant-rack',
 ]);
 
 /** What becomes of a thing while there is too little power. */
@@ -179,6 +182,8 @@ export interface PowerNews {
   shoreOff?: string[];
   /** What it has of air, and how many players are in it (air.ts). */
   air?: AirNews;
+  /** 💧 The ice that was brought to it, and its pools (water.ts). */
+  water?: WaterNews;
   /** When a game inside the module found it so, in ms: of two words on a
    *  module's power the later one counts, whichever way it came round. */
   at?: number;
@@ -198,12 +203,13 @@ const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isI
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, fuelCells, split, tank, shoreOff, air: said, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, air: said, water: held, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
     : [];
   const air = cleanAir(said);
+  const water = cleanWater(held);
   return {
     use, make,
     ...(isWatts(fuelCells) && fuelCells > 0 && { fuelCells }),
@@ -211,6 +217,7 @@ export function cleanPower(v: unknown): PowerNews | undefined {
     ...(isWatts(tank) && tank > 0 && { tank }),
     ...(off.length > 0 && { shoreOff: off }),
     ...(air && { air }),
+    ...(water && { water }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };
 }

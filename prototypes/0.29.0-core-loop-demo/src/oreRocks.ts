@@ -4,10 +4,11 @@
  *
  * Nobody hands the rocks out and nobody keeps them. Every game works them out
  * from the day's number alone, so all of them see the same six rocks at a
- * place, with the same seams of the same size, tumbling the same way on the
- * same clock. Only what was dug is ever written down (oreDoc.ts), and a new day
- * (UTC) brings new rocks: at the Ring others drift in, and on the moon, which
- * its planet pulls at, others are shaken up out of the ground.
+ * place, and two of ice besides at the Ring, with the same seams of the same
+ * size, tumbling the same way on the same clock. Only what was dug is ever
+ * written down (oreDoc.ts), and a new day (UTC) brings new rocks: at the Ring
+ * others drift in, and on the moon, which its planet pulls at, others are
+ * shaken up out of the ground.
  *
  * A rock is a lumpy ball: its surface is a distance from its centre in each
  * direction (surfaceAt). A seam is a course over that surface, one stretch of
@@ -118,6 +119,19 @@ const MAKES_BEFORE: Makes = [
 ];
 export const ROCKS_A_DAY = MAKES.length;
 
+/** 🧊 Rocks of ice, at the Ring besides those: a pool takes 30 units of it
+ *  (water.ts), and that is about what one of them has. They come from the 27th
+ *  of December 2026 on. A game from before has the others just as this one does,
+ *  since these are drawn apart. */
+const ICE_DAY = 20_814;
+const ICE_MAKES: Makes = [4, 3].map((seams) => Array.from({ length: seams }, () => 'ice' as const));
+/** What sets their lots apart from those of any site or rock. */
+const ICE_LOTS = 100;
+const ICE_NAMES = [
+  'Snow Cone', 'Frozen Pea', 'Brain Freeze', 'Cold Feet', 'The Popsicle', 'Slush Fund', 'Fridge Magnet', 'Ice Cream Van',
+  'Lost Mitten', 'Penguin Egg', 'The Sorbet', 'Cold Potato',
+] as const;
+
 /** On the moon: always anorthite, enough for the plates of two modules or so
  *  (32 of 3). The more seams a rock has, the larger it is. */
 const MOON_MAKES: Makes = [5, 5, 4, 4, 3, 3].map((seams) => Array.from({ length: seams }, () => 'anorthite' as const));
@@ -215,16 +229,23 @@ interface Contents {
   seams: SeamOre[];
 }
 
-/** That of a site's rocks on a day: the amounts first, from a stream of their
+/** Rocks numbered from `first` on: the amounts first, from a stream of their
  *  own. */
-function contentsOf(day: number, site: DigSite): Contents[] {
-  const amounts = lots(seedOf(day, FIRST[site]));
-  const makes = site === 'moon' ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
+function filled(first: number, makes: Makes, names: readonly string[], amounts: () => number): Contents[] {
   const seams = shuffled(makes, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
-    id: `${FIRST[site] + rock}:${seam}`, ore, units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1),
+    id: `${first + rock}:${seam}`, ore, units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1),
   })));
-  const names = shuffled(NAMES[site], amounts);
-  return seams.map((of, rock) => ({ index: FIRST[site] + rock, name: names[rock], seams: of }));
+  const named = shuffled(names, amounts);
+  return seams.map((of, rock) => ({ index: first + rock, name: named[rock], seams: of }));
+}
+
+/** That of a site's rocks on a day. */
+function contentsOf(day: number, site: DigSite): Contents[] {
+  const makes = site === 'moon' ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
+  const rocks = filled(FIRST[site], makes, NAMES[site], lots(seedOf(day, FIRST[site])));
+  return site === 'ring' && day >= ICE_DAY
+    ? [...rocks, ...filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS)))]
+    : rocks;
 }
 
 /** The day's seams at a site without their rocks' shapes, which are most of the
@@ -283,10 +304,14 @@ function around(index: number, nearest: number, { between }: Draws): { x: number
   return { x: away * Math.cos(bearing), z: away * Math.sin(bearing) };
 }
 
+/** …and of a rock of ice: farther out, in the gap between two of the others,
+ *  one on either side of the ship. */
+const beyond = (index: number, draw: Draws): { x: number; z: number } => around(1.5 + ((index - ROCKS_A_DAY) * ROCKS_A_DAY) / ICE_MAKES.length, 56, draw);
+
 /** One of the Ring's. */
 function rockOf({ index, name, seams }: Contents, draw: Draws): OreRock {
   const { lot, between, anyway } = draw;
-  const { x, z } = around(index, 36, draw);
+  const { x, z } = index < ROCKS_A_DAY ? around(index, 36, draw) : beyond(index, draw);
   const rock: OreRock = {
     index,
     name,

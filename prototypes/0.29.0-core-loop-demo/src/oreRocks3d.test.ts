@@ -18,8 +18,10 @@ describe('a rock, drawn', () => {
   });
 
   it('has a stone for every crystal, each ore its own kind', () => {
-    // The first rock ever that is mostly copper, and one on the moon.
-    const kinds = [[rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28]]] as const;
+    // The first rock ever that is mostly copper, one on the moon, and the first of ice.
+    const kinds = [
+      [rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28, 0]], [rocksOfDay(20_814, 'ring')[6], [0, 0, 0, 0, 35]],
+    ] as const;
     const shapes = kinds.flatMap(([rock, units]) => {
       expect(ORES.map(({ kind }) => rock.seams.filter((s) => s.ore === kind).reduce((n, s) => n + s.units, 0))).toEqual(units);
       const model = buildRock(rock);

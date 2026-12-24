@@ -1,5 +1,5 @@
 /**
- * 🪨 The rocks with ore around this ship: the day's six, standing in the scene
+ * 🪨 The rocks with ore around this ship: the day's, standing in the scene
  * while the ship is at the Silent Ring or on the moon (digSites.rocksNear). The
  * Ring's close in as it arrives and draw off as it leaves. The moon's stand on
  * the ground (moonGround.ts), and all of the moon grows under a ship on its way
@@ -72,7 +72,7 @@ export interface DigField {
   readonly group: THREE.Group;
   readonly site: DigSite;
   readonly day: number;
-  /** All six, once built: a rock a frame. */
+  /** All of them, once built: a rock a frame. */
   readonly models: readonly RockModel[];
   /** Is the ship among them, and are all of them in their places? */
   readonly settled: boolean;

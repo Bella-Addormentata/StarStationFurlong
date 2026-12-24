@@ -73,9 +73,15 @@ describe('the news a module gives of it', () => {
   });
 
   it('takes along what it says of its air, and is not held up by nonsense there', () => {
-    const air = { builtIn: 2, oxygen: 4, scrubs: 0, players: 2 };
+    const air = { builtIn: 2, oxygen: 4, scrubs: 0, plants: 0, players: 2 };
     expect(cleanPower({ use: 1, make: 1, air, at: 5 })).toEqual({ use: 1, make: 1, air, at: 5 });
     for (const none of [null, 'x', { ...air, players: -1 }]) expect(cleanPower({ use: 1, make: 1, air: none })).toEqual({ use: 1, make: 1 });
+  });
+
+  it('takes along what it says of its water likewise', () => {
+    const water = { brought: 12, pools: [{ needs: 30, at: 7 }] };
+    expect(cleanPower({ use: 1, make: 1, water })).toEqual({ use: 1, make: 1, water });
+    for (const none of [null, 'x', { ...water, brought: -1 }]) expect(cleanPower({ use: 1, make: 1, water: none })).toEqual({ use: 1, make: 1 });
   });
 
   it.each([

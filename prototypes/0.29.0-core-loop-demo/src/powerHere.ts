@@ -16,8 +16,12 @@ import type { FurnitureKind } from './furniture';
 import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
 import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
+import { ownWater } from './waterDoc';
+import { isWatered } from './waterHere';
 
 const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
+/** 🌱 How many racks here have plants with water. */
+const racksHere = (): number => [...readAllFurniture()].filter(([id, { kind }]) => kind === 'plant-rack' && isWatered(id)).length;
 const own = (): ModulePower => modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));
 
 /** What this room uses and makes, line by line, first of all what the air for a
@@ -28,15 +32,17 @@ export function powerHere(): ModulePower {
   return watts === 0 ? power : { ...power, uses: [{ name: 'air for a crowd', count: 1, watts }, ...power.uses], use: power.use + watts };
 }
 
-/** What the station hears of it, and of its air and players. (Not what a crowd
- *  takes: each game works that out by itself.) `said`: how many players it last
- *  heard were here (airState.ts playersHere). */
+/** What the station hears of it, and of its air, players and water. (Not what a
+ *  crowd takes: each game works that out by itself.) `said`: how many players it
+ *  last heard were here (airState.ts playersHere). */
 export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
   const kinds = kindsHere();
+  const { brought, pools } = ownWater();
   return {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
-    air: airNews(readRoomDims(), kinds, playersHere(said)),
+    air: airNews(readRoomDims(), kinds, racksHere(), playersHere(said)),
+    ...((brought > 0 || pools.length > 0) && { water: { brought, pools } }),
   };
 }

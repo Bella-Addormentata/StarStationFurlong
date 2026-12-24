@@ -75,7 +75,7 @@ function doingLine({ parked, doing, ore, at, site }: DigConsole): string {
     case 'laden': return line('⛏️ The ship can carry no more. Take ore out of its robots\' hoppers, and they can dig on. A bigger ship carries more.', WAITS);
     case 'bare': {
       if (elsewhere(ore, site)) return line(`⛏️ There is no ${oreInfo(ore!).name} ${siteWords(site!)}. It is dug ${whereToDig(ore)}.`, WAITS);
-      return line(`⛏️ ${ore ? `There is no more ${oreInfo(ore).name} to dig today` : 'Every rock is dug out for today'}. There are new ones at midnight UTC.`, WAITS);
+      return line(`⛏️ There is no more ${ore ? oreInfo(ore).name : 'ore'} to dig today. There are new rocks at midnight UTC.`, WAITS);
     }
     case 'coming': return line('⛏️ It starts to dig as soon as the ship is there.');
     case 'away': return line(`⛏️ It digs ${whereToDig(ore)}. Set course at the helm: it starts by itself.`, WAITS);
@@ -100,7 +100,7 @@ export function digConsoleHtml(c: DigConsole): string {
   });
   const pack = !c.owner || held === 0 ? ''
     : room > 0 ? line(`🎒 Your pack holds ${packed} of ${PACK_LIMIT}.`, GOLD)
-      : line('🎒 Your pack is full. Make something of its ore at a workshop first.', WAITS);
+      : line(`🎒 Your pack is full. ${c.pack.ice > 0 ? 'Melt its ice at a wall computer, or make' : 'Make'} something of its ore at a workshop first.`, WAITS);
   const goesAfter = c.mines
     ? row(line('Digs', GOLD) + `<span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;">${
       button('data-dig-ore=""', 'ANY ORE', !c.ore, c.owner)}${

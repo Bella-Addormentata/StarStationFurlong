@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, madeFor, packRoom, readPack, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -124,6 +124,28 @@ describe('the ore pack', () => {
     for (const hopper of ['h0', 'new']) stowFrom(hopper, oreOf({ iron: 1 }), noOre);
     const { took } = tookAll();
     expect([took.size, took.get('h0')?.iron, took.has('h1'), took.get('h2')?.iron, took.get('new')?.iron]).toEqual([1024, 1, false, 2, 1]);
+  });
+
+  it('gives out ice, as much as is asked for or none, and keeps count of what melted in which room', () => {
+    store.set(KEY, JSON.stringify({ iron: 2, ice: 20, id: 'a1', melted: { annex: 6, barn: 'lots' } }));
+    const known = vi.fn(() => 0);
+    expect(spendIce(21, 'home', known)).toBeNull();
+    expect(meltedFor('home')).toBeNull();
+    expect(spendIce(5, 'home', known)).toEqual({ pack: 'a1', all: 5 });
+    expect(spendIce(5, 'home', known)).toEqual({ pack: 'a1', all: 10 });
+    expect(spendIce(1, 'annex', known)).toEqual({ pack: 'a1', all: 7 });
+    // The room knows of more than the pack does.
+    expect(spendIce(1, 'barn', () => 30)).toEqual({ pack: 'a1', all: 31 });
+    // In no room that lasts there is nothing to keep count of.
+    expect(spendIce(1, '', known)).toEqual({ pack: 'a1', all: 1 });
+    expect([meltedFor(''), meltedFor('home'), meltedFor('annex')]).toEqual([null, { pack: 'a1', all: 10 }, { pack: 'a1', all: 7 }]);
+    expect(readPack()).toEqual(oreOf({ iron: 2, ice: 7 }));
+    // And what else is done with the pack leaves the count alone.
+    spendOre(oreOf({ iron: 2 }), beams(1), 'home');
+    expect(meltedFor('home')).toEqual({ pack: 'a1', all: 10 });
+    full = true;
+    expect(spendIce(1, 'home', known)).toBeNull();
+    expect(readPack().ice).toBe(7);
   });
 
   it('says so when a change cannot be kept', () => {

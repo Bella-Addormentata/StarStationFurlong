@@ -1,7 +1,9 @@
 /**
  * ⛏️ Ore — what players dig out of the rocks of the Silent Ring and the moon
  * (oreRocks.ts), carry in their pack (orePack.ts) and make building materials
- * from (workshop.ts).
+ * from (workshop.ts). 🧊 Ice is counted with them, as it comes out of the same
+ * rocks into the same pack, but it is no ore: nothing is built from it, it
+ * melts into a module's water (water.ts).
  *
  * Kept apart from the building materials themselves (moduleBuild.ts): those
  * are counted in a room's own records, whose reader refuses a kind it does not
@@ -12,7 +14,7 @@
 
 import type { DigSite } from './stations';
 
-export type OreKind = 'iron' | 'silica' | 'copper' | 'anorthite';
+export type OreKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice';
 
 /** A count of each ore. */
 export type OreCount = Record<OreKind, number>;
@@ -32,6 +34,7 @@ export const ORES: readonly OreInfo[] = [
   { kind: 'silica', name: 'silica', color: 0x9fe8ff, css: '#aeeaff', site: 'ring' },
   { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6', site: 'ring' },
   { kind: 'anorthite', name: 'anorthite', color: 0xb48cff, css: '#cdb4ff', site: 'moon' },
+  { kind: 'ice', name: 'ice', color: 0x6fb4ff, css: '#f2faff', site: 'ring' },
 ];
 
 export function oreInfo(kind: OreKind): OreInfo {
@@ -39,7 +42,7 @@ export function oreInfo(kind: OreKind): OreInfo {
 }
 
 export function noOre(): OreCount {
-  return { iron: 0, silica: 0, copper: 0, anorthite: 0 };
+  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0 };
 }
 
 /** A count of just these. */

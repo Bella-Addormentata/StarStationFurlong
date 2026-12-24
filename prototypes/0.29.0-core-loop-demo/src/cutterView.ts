@@ -126,7 +126,7 @@ export class CutterView {
   private readonly sparks = new Sparks();
   private readonly chunkShapes: Record<OreKind, THREE.BufferGeometry> = {
     iron: new THREE.DodecahedronGeometry(0.16, 0), silica: new THREE.OctahedronGeometry(0.15, 0), copper: new THREE.BoxGeometry(0.22, 0.22, 0.22),
-    anorthite: new THREE.CylinderGeometry(0.17, 0.17, 0.1, 6),
+    anorthite: new THREE.CylinderGeometry(0.17, 0.17, 0.1, 6), ice: new THREE.IcosahedronGeometry(0.17, 0),
   };
   private chunks: Chunk[] = [];
   private marks: Mark[] = [];

@@ -7,7 +7,7 @@ import { POWER_RED } from './powerPanel';
 import type { AirHere } from './stationAir';
 
 const air = (over: Partial<AirHere> = {}): AirHere =>
-  ({ players: 1, here: 1, modules: 1, enoughFor: 2, builtIn: 2, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0, ...over });
+  ({ players: 1, here: 1, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0, ...over });
 const text = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 it('nothing while it is not known', () => {
@@ -21,6 +21,11 @@ it('enough: how many it is for, how many are here and where it comes from, and n
     .toBe('AIR for 6 players, 5 are here. The module comes with air for 2, the machines make it for 4 more.');
   expect(airSectionHtml(air({ players: 5, enoughFor: 6 }))).not.toContain(POWER_RED);
   expect(screenAir(air())).toEqual({ low: false, text: 'FOR 2, 1 ABOARD' });
+});
+
+it('plants have a word of their own', () => {
+  expect(text(airSectionHtml(air({ players: 3, here: 3, enoughFor: 8, plants: 2, machines: 4 }))))
+    .toBe('AIR for 8 players, 3 are here. The module comes with air for 2, the plants make it for 2 more, the machines make it for 4 more.');
 });
 
 it("a station's modules share it, and so do those at its docks", () => {

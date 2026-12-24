@@ -1,0 +1,116 @@
+/**
+ * 💧 Water: what pools, hot tubs and plant racks take, and where it comes from.
+ *
+ * Dorkmo (2026-12-24): "The pool would require a certain amount of resources to
+ * fill up", and "the whole station can share life support resources similar to
+ * electricity".
+ *
+ * Water comes to a module as ice, which is dug at the Silent Ring (oreRocks.ts)
+ * and melts there. One unit of ice is a cubic metre of it. Nobody pours it from
+ * one place into another: all that was ever brought to the modules of a station
+ * is one lot, and it stands in their pools, the one that was put in first
+ * filled first. What is over waits for the next. Only plants come before every
+ * pool: they make air (plants.ts), and life support "gets first priority". A
+ * pool taken out leaves its water behind for the others, and one from before
+ * there was any ice is full and has no part in all this (waterDoc.ts has how
+ * they are told apart).
+ *
+ * So it follows from what was brought and which pools stand there, and every
+ * game with the same station atlas gets the same answer.
+ *
+ * Pure, and of the game's other files it takes types only: power.ts loads it
+ * for the news a module gives of itself. Pinned by water.test.ts.
+ */
+
+import type { FurnitureKind } from './furniture';
+
+/** The ice it takes to fill one. (A pool's water is 8.5 by 5.8 m and 0.6 m
+ *  deep. A rack's goes round and round.) A river or a sea is scenery, and never
+ *  empty. */
+const TAKES: Partial<Record<FurnitureKind, number>> = {
+  'lazy-pool': 30, 'classic-pool': 30, 'hot-tub': 4, 'classic-hot-tub': 4, 'plant-rack': 1,
+};
+
+/** So full a pool is good to swim in, 0 to 1: a few racks more on the station
+ *  take none of the fun. */
+export const SWIM_FROM = 0.8;
+
+/** How much ice a thing takes to fill; 0: it holds no water, or always has it. */
+export const iceToFill = (kind: FurnitureKind): number => (Object.prototype.hasOwnProperty.call(TAKES, kind) ? TAKES[kind]! : 0);
+
+/** Does it get its water before every pool? */
+export const comesFirst = (kind: FurnitureKind): boolean => kind === 'plant-rack';
+
+/** A pool, a hot tub or a rack that stood empty when it was put in. */
+export interface PoolNews {
+  needs: number;
+  /** When it was put in, in ms. */
+  at: number;
+  /** Set for plants (comesFirst). */
+  first?: true;
+}
+
+/** What a module says of its water: all the ice that ever melted in it, and its
+ *  pools in the order they were put in. */
+export interface WaterNews {
+  brought: number;
+  pools: PoolNews[];
+}
+
+/** The water of a station, or a ship, as the player's own module has it. */
+export interface WaterHere {
+  modules: number;
+  brought: number;
+  /** What all the pools take that stood empty once… */
+  needs: number;
+  /** …how much is missing for that, and how much is left over. */
+  lacks: number;
+  left: number;
+  /** How much is in each of the pools of the player's own module, in the order
+   *  its news has them… */
+  has: number[];
+  /** …and how much ice there is still to come until it is full, with what goes
+   *  into the older ones before it. */
+  wants: number[];
+}
+
+/** The water of these modules, which are joined for good, and of them the one
+ *  with this id. */
+export function shareWater(modules: ReadonlyArray<{ roomId: string; water: WaterNews }>, roomId: string): WaterHere {
+  const brought = modules.reduce((sum, { water }) => sum + water.brought, 0);
+  const pools = modules.flatMap(({ roomId: id, water }) => water.pools.map((pool, index) => ({ ...pool, id, index })))
+    .sort((a, b) => Number(b.first ?? false) - Number(a.first ?? false) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.index - b.index));
+  const has: number[] = [];
+  const wants: number[] = [];
+  let left = brought;
+  let missing = 0;
+  for (const { needs, id, index } of pools) {
+    const gets = Math.min(needs, left);
+    left -= gets;
+    missing += needs - gets;
+    if (id === roomId) [has[index], wants[index]] = [gets, missing];
+  }
+  const needs = pools.reduce((sum, pool) => sum + pool.needs, 0);
+  return { modules: modules.length, brought, needs, lacks: missing, left, has, wants };
+}
+
+/** More than anybody will ever bring to a module, and more than fit in one:
+ *  450 racks, wall to wall, in the biggest. */
+const MAX_ICE = 1_000_000;
+const MAX_POOLS = 500;
+
+export const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+export const isWhen = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** A module's word on its water as read off the wire, or undefined if it makes
+ *  no sense. */
+export function cleanWater(v: unknown): WaterNews | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const { brought, pools } = v as Partial<WaterNews>;
+  if (!isIce(brought) || !Array.isArray(pools)) return undefined;
+  return {
+    brought,
+    pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
+      pool && isIce(pool.needs) && isWhen(pool.at) ? [{ needs: pool.needs, at: pool.at, ...(pool.first === true && { first: true as const }) }] : [])),
+  };
+}
