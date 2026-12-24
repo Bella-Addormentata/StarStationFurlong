@@ -139,6 +139,8 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'computer-desk': '🖥 RETRO COMPUTER DESK',
   'ore-cutter': '🔦 ORE CUTTER (SHIP, FOR ROCKS WITH ORE)',
   'workshop': '🏭 WORKSHOP (ORE INTO BUILDING MATERIALS)',
+  'electrolysis-machine': '🫧 ELECTROLYSIS MACHINE (WATER INTO OXYGEN)',
+  'air-scrubber': '🌀 AIR SCRUBBER (TAKES CARBON OUT)',
   'air-hockey-table': '🏒 AIR HOCKEY TABLE',
   'alligators-table': '🐊 INSATIABLE ALLIGATORS',
   'smiley-bouquet': '😊 SMILEY BOUQUET',

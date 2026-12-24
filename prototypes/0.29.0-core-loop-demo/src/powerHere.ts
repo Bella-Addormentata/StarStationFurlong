@@ -3,25 +3,36 @@
  * stands in it, its size, the solar panels on its outside and its docks'
  * switches. main.ts tells the station of it, and asks what the whole grid has.
  *
- * The sums are in power.ts and stationPower.ts, and powerState.ts keeps the
- * answer. Pinned by powerHere.test.ts.
+ * The sums are in power.ts and stationPower.ts, and for the air in air.ts and
+ * stationAir.ts; powerState.ts and airState.ts keep the answers. Pinned by powerHere.test.ts.
  */
 
+import { airNews } from './air';
+import { airHere, playersHere } from './airState';
 import { readShorePorts } from './doorPolicy';
 import { readHullPanels } from './exteriorDoc';
 import { readRoomDims } from './floorPlanDoc';
 import { readAllFurniture } from './furnitureDoc';
+import type { FurnitureKind } from './furniture';
 import { cellArea } from './hullPanel';
 import { modulePower, type ModulePower, type PowerNews } from './power';
 
-/** What this room uses and makes, line by line. */
+const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
+const own = (): ModulePower => modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));
+
+/** What this room uses and makes, line by line, first of all what the air for a
+ *  crowd takes, where that falls on this room (stationAir.ts). */
 export function powerHere(): ModulePower {
-  return modulePower(readRoomDims(), [...readAllFurniture().values()].map(({ kind }) => kind), cellArea(readHullPanels()));
+  const power = own();
+  const watts = airHere()?.takesHere ?? 0;
+  return watts === 0 ? power : { ...power, uses: [{ name: 'air for a crowd', count: 1, watts }, ...power.uses], use: power.use + watts };
 }
 
-/** What the station hears of it. */
-export function powerNewsHere(): PowerNews {
-  const { use, make } = powerHere();
+/** What the station hears of it, and of its air and players. (Not what a crowd
+ *  takes: each game works that out by itself.) `said`: how many players it last
+ *  heard were here (airState.ts playersHere). */
+export function powerNewsHere(said = 0): PowerNews {
+  const { use, make } = own();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
-  return { use, make, ...(shoreOff.length > 0 && { shoreOff }) };
+  return { use, make, ...(shoreOff.length > 0 && { shoreOff }), air: airNews(readRoomDims(), kindsHere(), playersHere(said)) };
 }

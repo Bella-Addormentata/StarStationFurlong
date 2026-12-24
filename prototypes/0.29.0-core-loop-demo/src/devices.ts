@@ -263,7 +263,9 @@ import {
   type HelmAnnouncer,
 } from './shipPilot';
 import { powerHere } from './powerHere';
-import { powerSectionHtml, screenPower, type ScreenPower } from './powerPanel';
+import { airSectionHtml, screenAir } from './airPanel';
+import { airHere } from './airState';
+import { powerSectionHtml, screenPower, type ScreenLine } from './powerPanel';
 import { gridHere, lowPower } from './powerState';
 import { rowText } from './departuresBoard';
 import type { BoardView } from './departuresBoard';
@@ -411,7 +413,10 @@ export interface WallComputerStatus {
   nodeOnline: boolean;
   /** ⚡ The station's power, and LOW POWER while there is too little of it;
    *  absent while it is not known. */
-  power?: ScreenPower;
+  power?: ScreenLine;
+  /** 🫧 How many players the air is enough for, and AIR LOW while more are
+   *  here; absent likewise. */
+  air?: ScreenLine;
   /** 🚏📋 A departures board's rows (build notes A6): World fills them per
    *  screen, for the screens that ask (WallScreenHandle.departures); the
    *  plain terminal ignores them. */
@@ -793,7 +798,8 @@ export function readLiveRoomStatus(): WallComputerStatus {
   const peers = parseInt(document.getElementById('net-peers-seen')?.textContent ?? '', 10) || 0;
   const nodeOnline = (document.getElementById('node-status')?.textContent ?? '').includes('ONLINE');
   const power = screenPower(gridHere(), lowPower());
-  return { roomName, peers, nodeOnline, ...(power && { power }) };
+  const air = screenAir(airHere());
+  return { roomName, peers, nodeOnline, ...(power && { power }), ...(air && { air }) };
 }
 
 /** Live P2P link status text ('CONNECTED' / 'OFFLINE') from the HUD row. */
@@ -901,10 +907,11 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       p2pEl.style.color = p2p.includes('CONNECTED') ? '#00E676' : '#FF1744';
     }
 
-    // ⚡ What the module uses and makes, and LOW POWER in red.
+    // 🫧⚡ How many players the air is enough for, what the module uses and
+    // makes, and AIR LOW and LOW POWER in red.
     const powerEl = panel.querySelector<HTMLElement>('#device-terminal-power');
     if (powerEl) {
-      const html = powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
+      const html = airSectionHtml(airHere()) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
       if (powerEl.dataset.shown !== html) {
         powerEl.dataset.shown = html;
         powerEl.innerHTML = html;
