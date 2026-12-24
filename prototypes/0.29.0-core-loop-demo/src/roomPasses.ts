@@ -70,8 +70,8 @@ interface Prefetch {
 export interface RoomPassDeps {
   /** Decode a pasted pass / link into a RoomBootstrap (null if unreadable). */
   decode: (seed: string) => RoomBootstrap | null;
-  /** Rewrite an imported bootstrap onto the LOCAL node (wtUrl + cert) while
-   *  keeping the room key + host memberHints — resolveBridgeBootstrap. */
+  /** Rewrite an imported bootstrap onto the LOCAL node (wtUrl + cert), with its
+   *  host memberHints and the key to ask for its room by — resolveBridgeBootstrap. */
   resolve: (boot: RoomBootstrap) => Promise<RoomBootstrap>;
 }
 

@@ -24,7 +24,7 @@ const otherWindow = (key: string | null): void => { for (const fn of heard) fn({
 
 const { getIdentityPub, hasStoredIdentity, importRecoveryKey, previewRecoveryKey, signIdentity } = await import('./keypair');
 const {
-  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, keyByDeed, ownerKeyIn, plainOwnerKey, takeDeed,
+  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, keyByDeed, ownerKeyIn, plainOwnerKey, provenKey, takeDeed,
 } = await import('./roomDeedDoc');
 const { deedLineId, firstDeedLine, madeRoomId, nextDeedLine, roomSalt, signDeedLine } = await import('./roomDeed');
 const {
@@ -540,6 +540,24 @@ describe('what a game remembers', () => {
     beginDeed(room(false), OLD, ROOM_KEY);
     expect(keptDeed(OLD)?.owner).toBe(ann.pub);
     expect(told(ann, OLD)).toEqual([null, null, null, null]);
+  });
+
+  it('finds the room\'s own key among those at hand', () => {
+    const [MADE_UP, MADE_UP_TOO] = [8, 9].map((n) => Buffer.alloc(32, n).toString('base64url'));
+    const found = (who: Player, keys: (string | undefined)[], roomId = MADE) => {
+      who.plays();
+      return provenKey(roomId, keys, who.pub);
+    };
+    seenBy(cat, room());
+    // By the deed for whoever has been there, by the room's id on any computer of whoever made it.
+    for (const who of [cat, annsLaptop]) {
+      expect(found(who, [undefined, MADE_UP, ROOM_KEY, MADE_UP_TOO])).toBe(ROOM_KEY);
+      expect(found(who, [MADE_UP, undefined, MADE_UP_TOO])).toBeUndefined();
+    }
+    // Nothing tells it to anybody else, before the player has a key of their own, or of a home, whose deed says nothing of its key.
+    expect(found(ben, [ROOM_KEY])).toBeUndefined();
+    expect(provenKey(MADE, [ROOM_KEY], '')).toBeUndefined();
+    expect(found(ann, [ROOM_KEY], 'home-a1b2c3')).toBeUndefined();
   });
 
   it('holds for this session where the storage takes nothing', () => {

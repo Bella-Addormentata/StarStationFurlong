@@ -151,6 +151,11 @@ export function keyByDeed(roomId: string, roomKeyB64: string | undefined, other:
   return made(roomKeyB64) || (made(other) ? false : null);
 }
 
+/** The one of `keys` that is proven to be the room's own (keyByDeed), if any is. */
+export function provenKey(roomId: string, keys: readonly (string | undefined)[], me: string): string | undefined {
+  return keys.find((key) => !!key && keyByDeed(roomId, key, '', me) === true);
+}
+
 /** Anybody could sign a first line for a room from before deeds. So where this
  *  game remembers none, one counts only if it leads to who the plain line names. */
 function believed(deed: Deed | null, known: Remembered | undefined, plain: string | undefined): Deed | null {

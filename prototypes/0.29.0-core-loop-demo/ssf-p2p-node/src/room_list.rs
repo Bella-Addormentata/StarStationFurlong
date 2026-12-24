@@ -205,9 +205,9 @@ impl Listed {
 }
 
 /// What all keys of the lists of the room `id` are worked out from. The room's
-/// key alone would not do: a pass that came without one is given the key of
-/// this computer's own room (src/main.ts `resolveBridgeBootstrap`), and the two
-/// rooms would share a list.
+/// key alone would not do: up to v0.59.0 the page gave a pass that came without
+/// one the key of another room (src/main.ts `resolveBridgeBootstrap`), and the
+/// two rooms would share a list.
 pub(crate) fn lists_key(id: &str, room_key: &[u8; 32]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new_derive_key("StarStationFurlong 2026-12-23 DHT room lists v1");
     hasher.update(room_key);

@@ -24,6 +24,7 @@ import type {
 } from './protocol.ts';
 import { TICK_BYTES, ADDRESSED_TICK_BYTES, MEDIA_FIRST_BYTE, MEDIA_MIN_BYTES, MEDIA_MAX_BYTES } from './protocol.ts';
 import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard, withPassCards, withPassRoutes } from './roomCap.ts';
+import { sessionOnOwnNode } from '../roomHolders.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
 
 export interface NetworkDebugInfo {
@@ -313,6 +314,11 @@ export class NetworkProvider implements NetworkProviderPort {
    *  framing the node reads on every browser->node stream. */
   async sendRoomCap(roomId: string, roomKeyB64: string): Promise<void> {
     if (!this.#wt || this.#mode === 'offline') return;
+    // 🔒 This computer's own node alone is told. A page with no node beside it
+    // runs its session through the one that its pass names: that node drops a
+    // cap from another computer, and the room's key may be one that this
+    // computer knows and the pass did not bring (main.ts roomKeyFor).
+    if (!sessionOnOwnNode(this.#boot?.wtUrl)) return;
     // N8: only a provider that can vouch for the room's posture speaks for
     // it. The background providers (far-door and departure writes, direct
     // messages, room sessions) have no probe; a cap from one of them would
