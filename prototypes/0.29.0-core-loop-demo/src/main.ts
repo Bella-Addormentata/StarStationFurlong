@@ -597,7 +597,11 @@ import {
   pushAtlasToDoc,
   subscribeSharedAtlas,
   seedAtlasDefaults,
+  withSharedAtlasOf,
 } from "./stationAtlas";
+import { powerNewsHere } from "./powerHere";
+import { gridHere, setGridHere } from "./powerState";
+import { gridPowerAt } from "./stationPower";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
   DEFAULT_STATION,
@@ -2734,6 +2738,32 @@ function tendBuilds(): void {
   }
 }
 
+/** ⚡ What the station was last told of this room's power; "" before that. */
+let powerTold = "";
+let powerBeat = 0;
+
+/** ⚡ Keep up with the station's power, once a second: tell of this room's when
+ *  it changed (something was put in or taken out, a solar panel, a dock's
+ *  switch), and work out what the grid it is part of has. The rooms kept loaded
+ *  next door, a docked ship among them, are asked for the latest of theirs. */
+function tendPower(): void {
+  const roomId = activeBootstrap?.roomId;
+  if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
+  try {
+    const news = JSON.stringify([roomId, powerNewsHere()]);
+    if (news !== powerTold) {
+      powerTold = news;
+      harvestStationAtlas();
+    } else if (++powerBeat % 3 !== 0) return;
+    const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
+    const before = JSON.stringify(gridHere());
+    setGridHere(gridPowerAt(atlas, roomId));
+    if (JSON.stringify(gridHere()) !== before) world?.dockingSystem?.refreshPolicyUI();
+  } catch (err) {
+    console.warn("[power] tending the power failed:", err);
+  }
+}
+
 /** 📡 What the station hears of the builds here, or undefined when their
  *  records can't all be read. */
 function buildNewsHere(): BuildNews[] | undefined {
@@ -4081,6 +4111,7 @@ async function joinRoomAtEpoch(
     }
     tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
     tendBuilds();
+    tendPower();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
     // route fields) at a departure or an arrival. Publish when what this
@@ -7248,7 +7279,10 @@ function renderPhonePlayersList(): void {
 let atlasHarvestArmed = false;
 export function setAtlasHarvestArmed(on: boolean): void {
   atlasHarvestArmed = on;
-  if (!on) gatesReadIn = null;
+  if (on) return;
+  gatesReadIn = null;
+  powerTold = "";
+  setGridHere(null);
 }
 /** ⚓🚦 The room whose gates this visit has read (its harvest, once the
  *  room's state landed): until then the planet summary does not take the
@@ -7364,7 +7398,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), doors,
+    builds: buildNewsHere(), power: powerNewsHere(), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

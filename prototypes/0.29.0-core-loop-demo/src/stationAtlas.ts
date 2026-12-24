@@ -43,6 +43,7 @@ import { SURFACES } from './hullSection';
 import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
+import { cleanPower, type PowerNews } from './power';
 import { seedWithoutCards } from './network/roomCap';
 
 export interface AtlasDoor {
@@ -104,6 +105,9 @@ export interface AtlasEntry {
   /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
    *  BUILD app elsewhere on the station. Empty: none; absent: not known. */
   builds?: BuildNews[];
+  /** ⚡ What the module uses and makes of power, and which of its docks have
+   *  their shore power off (power.ts). Absent: not known. */
+  power?: PowerNews;
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -593,6 +597,8 @@ export function harvestIntoAtlas(entry: {
   panels?: readonly HullPanel[];
   /** 🏗️ The modules being built here; absent when unread, likewise. */
   builds?: readonly BuildNews[];
+  /** ⚡ What it uses and makes of power; absent when unread, likewise. */
+  power?: PowerNews;
   doors: Array<{
     doorId: string; targetSeed: string; segments?: ConnectorSegment[];
     farDoor?: string; farWall?: DoorWall; farLateral?: number; farDims?: RoomDims; farYawDeg?: 0 | 45;
@@ -672,6 +678,7 @@ export function harvestIntoAtlas(entry: {
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
     ...outsideSpread({ tanks: entry.tanks ?? prior?.tanks, panels: entry.panels ?? prior?.panels }),
     ...buildsSpread(entry.builds ?? prior?.builds),
+    ...powerSpread(entry.power ?? prior?.power),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -1175,6 +1182,7 @@ export function withSharedAtlasOf(
           name: value.name || 'Module',
           doors,
           ...(gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true as const } : {}),
+          ...powerSpread(value.power),
           lastSeen: value.updatedAt,
         };
       } else {
@@ -1192,6 +1200,8 @@ export function withSharedAtlasOf(
         const merged: AtlasEntry = {
           ...prior,
           doors: newer ? (whole ? withSeeds : { ...prior.doors, ...withSeeds }) : { ...doors, ...prior.doors },
+          // ⚡ The later word on its power, as pullSharedAtlas takes it.
+          ...powerSpread(newer ? cleanPower(value.power) ?? prior.power : prior.power ?? value.power),
         };
         // Gates as pullSharedAtlas takes them: the doc's list, or its word
         // that they are not known, when the doc's copy decides them.
@@ -1381,6 +1391,32 @@ export function farOnlyRecords(
         list.push({ fromRoomId: owners[i], doorId: r.doorId, door: r.door });
         out.set(named, list);
       }
+    }
+  }
+  return out;
+}
+
+/** ⚓ One end of a berth: a door of a room. */
+export interface BerthEnd {
+  roomId: string;
+  doorId: string;
+}
+
+/** ⚓ A docking as the atlas has it: both rooms' records of it, or the one
+ *  record there is and the room it names. */
+export type Berth = { both: true; ends: [BerthEnd, BerthEnd] } | { both: false; ends: [BerthEnd]; names: string };
+
+/** ⚓ Every berth in the atlas (berthDoorIds, a docking each). A ship that left
+ *  with nobody there to hear of it can leave a record that names it: one that
+ *  stands alone. */
+export function berthsIn(atlas: Record<string, AtlasEntry>): Berth[] {
+  const out: Berth[] = [];
+  for (const { owners, sides, partners } of pairAtlasRecords(atlas)) {
+    const partnered = new Set<PairEnd>(partners.flat());
+    const end = (i: 0 | 1, { doorId }: PairEnd): BerthEnd => ({ roomId: owners[i], doorId });
+    for (const [a, b] of partners) if (isBerthDoor(a.door) || isBerthDoor(b.door)) out.push({ both: true, ends: [end(0, a), end(1, b)] });
+    for (const i of [0, 1] as const) {
+      for (const r of sides[i]) if (!partnered.has(r) && isBerthDoor(r.door)) out.push({ both: false, ends: [end(i, r)], names: owners[1 - i] });
     }
   }
   return out;
@@ -1851,6 +1887,8 @@ interface SharedAtlasEntry {
   panels?: HullPanel[];
   /** 🏗️ The modules being built at its doors (AtlasEntry.builds). */
   builds?: BuildNews[];
+  /** ⚡ What it uses and makes of power (AtlasEntry.power). */
+  power?: PowerNews;
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -1996,6 +2034,13 @@ const lacksOutside = (copy: { dismantledAt?: number; tanks?: unknown; panels?: u
  *  as much of it as makes sense; else nothing. */
 function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: BuildNews[] } {
   return builds !== undefined ? { builds: cleanNews(builds) } : {};
+}
+
+/** `{ power }` when a module's use and supply are known and make sense, else
+ *  nothing. */
+function powerSpread(news: unknown): { power?: PowerNews } {
+  const power = cleanPower(news);
+  return power ? { power } : {};
 }
 
 /** 🚪 Where tubes and docks meet a module's hull: its own paired doors, and
@@ -2210,6 +2255,7 @@ function pullSharedAtlas(): void {
         ? {
           ...outsideSpread({ tanks: later(value.tanks, prior?.tanks), panels: later(value.panels, prior?.panels) }),
           ...buildsSpread(later(value.builds, prior?.builds)),
+          ...powerSpread(later(cleanPower(value.power), prior?.power)),
         }
         : {}),
       doors,
@@ -2393,6 +2439,7 @@ export function pushAtlasToDoc(): void {
         // them where that is as new as ours.
         ...outsideSpread(!isOwn && knownAsNew ? { ...outsideSpread(entry), ...outsideSpread(known) } : entry),
         ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
+        ...powerSpread(!isOwn && knownAsNew ? cleanPower(known!.power) ?? entry.power : entry.power),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),
