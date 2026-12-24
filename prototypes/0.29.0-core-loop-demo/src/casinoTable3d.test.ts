@@ -212,7 +212,7 @@ describe('the print on the felt', () => {
       const plaqueAlong = along();
       const plaqueAt = lying.position.clone();
 
-      h.setPrintTurned(true);
+      h.turnTo({ x: 0, z: 1 });
       const turned = [...felt.captions];
       expect(turned.map((c) => c.text)).toEqual(asPrinted.map((c) => c.text));
       // Each line has gone half round the middle of its own box (the table's
@@ -238,9 +238,13 @@ describe('the print on the felt', () => {
       h.setFocusRegion('none-such');
       expect(felt.captions.map((c) => c.angle)).toEqual(turned.map((c) => c.angle));
 
-      h.setPrintTurned(false);
-      expect(felt.captions).toEqual(asPrinted);
-      expect(along().dot(plaqueAlong)).toBe(1);
+      // For the near rail, an end or nobody it is as printed.
+      for (const toward of [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: -1, z: 0 }, null]) {
+        h.turnTo({ x: 0, z: 1 });
+        h.turnTo(toward);
+        expect(felt.captions).toEqual(asPrinted);
+        expect(along().dot(plaqueAlong)).toBe(1);
+      }
     });
   }
 });

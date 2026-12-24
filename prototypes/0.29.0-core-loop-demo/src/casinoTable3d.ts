@@ -24,12 +24,13 @@
 import * as THREE from 'three';
 import { CHIP_STYLE } from './chipDisplay';
 import {
-  captionRect, CHIP_RADIUS, CRAPS_DICE_SPOT, crapsPuckSpot, CRAPS_LAYOUT, ROULETTE_LAYOUT, ROULETTE_WHEEL,
+  captionRect, CHIP_RADIUS, CRAPS_DICE_SPOT, crapsPuckSpot, CRAPS_LAYOUT, ROULETTE_CRT, ROULETTE_LAYOUT, ROULETTE_WHEEL,
 } from './games/casinoLayout';
 import type {
   CrapsSpot, FeltLayout, FeltPoint, FeltRect, FeltRegion, RouletteSpot,
 } from './games/casinoLayout';
 import { pocketColor, WHEEL_ORDER } from './games/roulette';
+import { buildNumberCrt, type NumberCrt } from './rouletteCrt';
 
 // ── Public handle ────────────────────────────────────────────────────────────
 
@@ -160,12 +161,16 @@ export interface CasinoTableVisualHandle {
   /** Ball resting in `result` (null: ball off the wheel, betting open). */
   wheelRest(result: number | null): void;
   wheelSpinning(): boolean;
+  /** 🖥 The wheel's last numbers on the screen in the table, newest first. */
+  setNumbers(numbers: readonly number[]): void;
   /** Keyboard play's selected box, ringed on the felt (null: none). */
   setFocusRegion(id: string | null): void;
-  /** Turn the captions half round in their boxes, for a local player at the
-   *  +z rail, to whom the print would read upside down. Local, as your rail
-   *  is: everyone sees the felt their own way up. */
-  setPrintTurned(turned: boolean): void;
+  /** Turn the table to a local player who stands `toward` that side of it (a
+   *  unit vector along x or z; null: nobody). The number screen turns to any
+   *  side; the print to the +z rail alone, from where it would read upside
+   *  down: its captions go half round in their boxes. Local, as your rail is:
+   *  everyone sees the table their own way up. */
+  turnTo(toward: FeltPoint | null): void;
   /** Where a felt point appears on screen, in normalised device coords
    *  (x right, y up, both −1..1), or null when the table isn't placed. */
   toScreen(p: FeltPoint, camera: THREE.Camera): { x: number; y: number } | null;
@@ -241,7 +246,7 @@ interface FeltCanvas {
  *  (the far rail as seen from the −z side); canvas-left is +x, which is the
  *  left hand of a player on the −z rail facing +z. Captions so read the right
  *  way round, not mirrored, for the players on the −z rail (`turned`: for
- *  one on the +z rail, setPrintTurned). */
+ *  one on the +z rail, turnTo). */
 function feltToPx(f: FeltRect, W: number, H: number, x: number, z: number): [number, number] {
   return [((f.x1 - x) / (f.x1 - f.x0)) * W, ((f.z1 - z) / (f.z1 - f.z0)) * H];
 }
@@ -1635,6 +1640,7 @@ class TableHandle implements CasinoTableVisualHandle {
     private readonly dice: DicePair | null,
     private readonly pucks: Puck[],
     private readonly wheel: RouletteWheel | null,
+    private readonly crt: NumberCrt | null = null,
   ) {}
 
   private group(): THREE.Object3D | null {
@@ -1733,7 +1739,9 @@ class TableHandle implements CasinoTableVisualHandle {
     this.repaintFelt();
   }
 
-  setPrintTurned(turned: boolean): void {
+  turnTo(toward: FeltPoint | null): void {
+    this.crt?.turnTo(toward);
+    const turned = toward !== null && toward.z > 0;
     if (turned === this.printTurned) return;
     this.printTurned = turned;
     this.c.plaque.turn(turned);
@@ -1850,6 +1858,10 @@ class TableHandle implements CasinoTableVisualHandle {
     return this.wheel?.busy() ?? false;
   }
 
+  setNumbers(numbers: readonly number[]): void {
+    this.crt?.set(numbers);
+  }
+
   private rebuildChips(): void {
     const pools = this.c.pools;
     pools.begin();
@@ -1923,7 +1935,8 @@ export function buildCrapsPieces(ctx: PiecesCtx, halfX: number, halfZ: number): 
 export function buildRoulettePieces(ctx: PiecesCtx, halfX: number, halfZ: number): CasinoTableVisualHandle {
   const c = buildCommon(ctx, ROULETTE_LAYOUT as FeltLayout<RouletteSpot>, halfX, halfZ, rouletteDecor, 'front', true);
   const wheel = new RouletteWheel(ctx);
-  const handle = new TableHandle('roulette', halfX, halfZ, c, null, [], wheel);
+  const crt = buildNumberCrt(ctx, ROULETTE_CRT, FELT_Y);
+  const handle = new TableHandle('roulette', halfX, halfZ, c, null, [], wheel, crt);
   c.feltMesh.userData.casinoTable = handle;
   return handle;
 }

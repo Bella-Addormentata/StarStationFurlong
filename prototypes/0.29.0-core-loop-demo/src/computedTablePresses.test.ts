@@ -1162,6 +1162,25 @@ describe('a finger on the felt', () => {
 });
 
 describe('the wheel at a computed table', () => {
+  it("the I key reads out the wheel's last numbers, as the screen in its table has them (rouletteNumbers)", () => {
+    switchOn(a);
+    at(a, T0);
+    if (!a.furniture.FURNITURE.some((i) => i.id === TABLE)) {
+      a.furniture.FURNITURE.push({ id: TABLE, kind: 'roulette-table', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    }
+    const wheel = fakeTable();
+    const draw = (): void => a.session.casinoTablesFrame(1 / 60, new Map([[TABLE, wheel.h]]));
+    const t = atTable(a);
+    draw();
+    t.key('i');
+    expect(t.said()).toMatch(/PLACE YOUR BETS.*You have 1000 chips\. Your hand is empty\.$/);
+    a.casino.writeWheelNumbers(TABLE, [{ inc: 'c1', nth: 0, n: [[2, 17], [1, 0]] }, { inc: 'c0', nth: 0, n: [[9, 32]] }]);
+    draw();
+    t.key('i');
+    expect(t.said()).toMatch(/Your hand is empty\. The last numbers, newest first: 17, 0, 32\.$/);
+    t.unmount();
+  });
+
   it('spins once per spin key: not for a result showing as the page walks up, again for a rewrite', () => {
     switchOn(a);
     at(a, T0);
@@ -1303,27 +1322,31 @@ describe('the wheel at a computed table', () => {
   });
 });
 
-describe("the felt's print", () => {
+describe("the felt's print and the number screen", () => {
   for (const game of ['roulette', 'craps'] as const) {
-    it(`${game}: turns for a player at the far (+z) rail for as long as they are at the table, and for nobody else`, () => {
+    it(`${game}: turn to the side their player stands at, for as long as they are at the table`, () => {
       const stands = a.furniture.FURNITURE_DEFS[game === 'craps' ? 'craps-table' : 'roulette-table'].stands!;
       const { h } = fakeTable();
-      let turned = false;
+      let toward: { x: number; z: number } | null = { x: 9, z: 9 };
       const table = new Proxy(h, {
-        get: (at, key) => (key === 'setPrintTurned' ? (on: boolean) => { turned = on; } : Reflect.get(at, key)),
+        get: (at, key) => (key === 'turnTo' ? (to: typeof toward) => { toward = to; } : Reflect.get(at, key)),
       });
-      const seen: Record<string, boolean[]> = { near: [], far: [], end: [] };
+      const sides = new Set<string>();
       for (const stand of [...stands.keys(), null]) {
         const ui = a.session.createCasinoTableUI({ itemId: TABLE, game, isHouse: () => false, stand, visual: table });
         ui.mount(new FakeEl() as unknown as HTMLElement);
-        const z = stand === null ? 0 : stands[stand].stand.z;
-        seen[Math.abs(z) <= table.halfZ ? 'end' : z > 0 ? 'far' : 'near'].push(turned);
+        if (stand === null) {
+          expect(toward).toBeNull();
+        } else {
+          const { x, z } = stands[stand].stand;
+          const side = Math.abs(z) <= table.halfZ ? { x: Math.sign(x), z: 0 } : { x: 0, z: Math.sign(z) };
+          expect(toward, `stand ${stand}`).toEqual(side);
+          sides.add(JSON.stringify(side));
+        }
         ui.unmount();
-        expect(turned).toBe(false);
+        expect(toward).toBeNull();
       }
-      expect(new Set(seen.far)).toEqual(new Set([true]));
-      expect(new Set([...seen.near, ...seen.end])).toEqual(new Set([false]));
-      expect(seen.near.length).toBeGreaterThan(0);
+      expect(sides.size).toBeGreaterThan(2); // both long sides and an end
     });
   }
 });
