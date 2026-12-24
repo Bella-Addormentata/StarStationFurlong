@@ -33,7 +33,7 @@
 // says, and runs the two turns in their order, so all of it is tested without
 // main.ts. The requests themselves are bankWallet.ts's and listMe.ts's.
 
-import { BACKUP_WINDOW_LABEL, BACKUP_WINDOW_LINES } from './bankBackup';
+import { backupMode, BACKUP_WINDOW_LABEL, BACKUP_WINDOW_LINES } from './bankBackup';
 import { mintsOnlyInApp, type TurnResult } from './bankWallet';
 import type { ChiaNetwork } from './chiaNetwork';
 import { listMeStands, type ListMeTarget } from './listMe';
@@ -194,10 +194,13 @@ const WALLET_WHERE = `the SpacePhone's ${BANK}`;
 const WORDS_WHERE = `${BACKUP_WINDOW_LABEL} in ${WALLET_WHERE}`;
 
 /** Whether the SSF wallet that is on has 24 words the player has not marked
- *  saved, and the desktop app is there to show them (`shell`). */
+ *  saved, and the Bank has the button that shows them (bankBackup.ts
+ *  `backupMode`): the page runs in the desktop app (`shell`), and the app
+ *  started the node. For a node it did not start the Bank has no such button,
+ *  and says itself what to do. */
 export function wordsOwed(fp: LocalFingerprint | null | undefined, shell: boolean): boolean {
   const w = fp?.chia_wallet;
-  return shell && w?.state === 'on' && w.mnemonic === true && w.backed_up !== true;
+  return w?.state === 'on' && w.mnemonic === true && w.backed_up !== true && backupMode(fp, shell) === 'native';
 }
 
 /** A reason in this app's own words. The node, the Bank and LIST ME say
@@ -316,8 +319,10 @@ export function markFindMeAsked(store: Pick<Storage, 'setItem'> | null | undefin
 
 /** The page's refusal of a CONFIRM that stands for nothing: the node that
  *  answers is not the one whose warning was read, or the offer no longer
- *  stands for it. */
-export const FIND_ME_NOT_CONFIRMED = 'That was not confirmed for the node that answers now and its network, or it is no longer needed: nothing was turned on. Tap LET FRIENDS FIND ME again.';
+ *  stands for it. Like every line of a failure it names no button of the
+ *  offer: while the offer stands they are right under the line, and once it
+ *  is gone the line is ACCESS's to keep, with no such button. */
+export const FIND_ME_NOT_CONFIRMED = 'That was not confirmed for the node that answers now and its network, or it is no longer needed: nothing was turned on.';
 
 /** The page's own words for a request that never reached the node. */
 const NO_ANSWER = 'the node on your computer could not be reached';
@@ -332,7 +337,7 @@ export const findMeListFailed = (why: string): string => `LIST ME could not be t
 /** The wallet came on and LIST ME did not: the wallet stays, and its words
  *  want writing down ([`findMeFailureText`]). */
 export const findMeListFailedAfterWallet = (why: string): string =>
-  `Your SSF wallet is made, but LIST ME could not be turned on: ${plainly(why)}. Turn it on in ${LIST_ME_WHERE}, or tap LET FRIENDS FIND ME again.`;
+  `Your SSF wallet is made, but LIST ME could not be turned on: ${plainly(why)}. Turn it on in ${LIST_ME_WHERE}.`;
 /** No node answered after LIST ME's turn: it may be on. */
 export const findMeListUnknown = (madeWallet: boolean): string =>
   `Your computer stopped answering, so it is not known yet whether LIST ME came on: look in ${LIST_ME_WHERE} in a minute.${madeWallet ? ` Your SSF wallet is made: write down its 24 words (${WORDS_WHERE}).` : ''}`;

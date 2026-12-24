@@ -12246,8 +12246,8 @@ function setupSpacePhoneOverlay() {
     } else if (state === "offline") {
       roomWait.clear();
       setAccessFeedback(
-        `Couldn't reach that room yet — it may be offline or still hole-punching. ` +
-          `It's saved in your list; tap ENTER to retry.`,
+        `Couldn't reach that room yet: it may be offline, or your computer is still looking for a way through. ` +
+          `It stays in your list and your computer keeps trying: once it reads READY, ENTER takes you in.`,
       );
     } else if (state === "current") {
       roomWait.clear(); // already there

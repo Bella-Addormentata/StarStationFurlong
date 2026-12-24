@@ -2,7 +2,8 @@
  * 🚪 The rooms the player has just asked for: a pass pasted into ACCESS, a
  * JUMP into a room of that list before it is ready, an invite link the game
  * was opened with, START AT HOME on the title for a home that was not made on
- * this computer, the home the SpacePhone looks for.
+ * this computer, the home the SpacePhone looks for, and the one that LET
+ * FRIENDS FIND ME has just turned LIST ME on for (findMe.ts).
  * For half an hour from the ask, or until they are in the room and the room
  * itself is here, the player counts as waiting for it, and the room's cap says
  * so to this computer's node (`awaited`, roomCap.ts).
@@ -73,7 +74,8 @@ export class RoomAsks {
 const asks = new RoomAsks();
 
 /** The player asked for `roomId` just now (main.ts: USE PASS, JUMP, an invite
- *  link, START AT HOME, the SpacePhone's look for the home). */
+ *  link, START AT HOME, the SpacePhone's look for the home, LET FRIENDS FIND
+ *  ME once LIST ME is on). */
 export function playerAskedFor(roomId: string): void {
   asks.ask(roomId);
 }

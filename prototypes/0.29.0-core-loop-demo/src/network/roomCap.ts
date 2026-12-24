@@ -65,8 +65,8 @@ export interface RoomCapPayload {
    *  session that cannot say; the node lists nothing until a page has said on. */
   listed?: boolean;
   /** 🚪 The player waits for this room: they have just pasted its pass, jumped
-   *  into it, opened its link, started at home or sent the SpacePhone looking
-   *  for it (roomAsked.ts). It is a word about the moment, not about the room,
+   *  into it, opened its link, started at home, sent the SpacePhone looking for
+   *  it or let friends find them for it (roomAsked.ts). It is a word about the moment, not about the room,
    *  so the node keeps it beside the cap and not in it. For half an hour from
    *  the cap that says it, and while a page has the room open and the node is
    *  linked to nobody in it, a knock through Chia for this room is written

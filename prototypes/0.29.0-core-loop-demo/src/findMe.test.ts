@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BACKUP_WINDOW_LABEL } from './bankBackup';
+import { BACKUP_IDLE, BACKUP_WINDOW_LABEL, bankBackupView } from './bankBackup';
 import { turnSsfWallet, type TurnResult } from './bankWallet';
 import { MAINNET, TESTNET11 } from './chiaNetwork';
 import {
@@ -388,15 +388,29 @@ describe('what ACCESS says afterwards', () => {
     // The same question decides what is said when LIST ME came on beside a wallet that this step did not make.
     expect([fp({ chia_wallet: WALLET_ON }), fp({ chia_wallet: { ...WALLET_ON, backed_up: true } }), fp(), null].map((now) => wordsOwed(now, true))).toEqual([true, false, false, false]);
     expect(wordsOwed(fp({ chia_wallet: WALLET_ON }), false)).toBe(false);
+    // A node the app did not start: the Bank has no OPEN BACKUP WINDOW for it, so none is named.
+    const chia_address = 'xch1' + 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'.repeat(2).slice(0, 58);
+    const window = (now: LocalFingerprint) => bankBackupView(now, BACKUP_IDLE, 'app', true)?.window;
+    expect(window(fp({ chia_wallet: WALLET_ON, chia_address }))).toEqual({ label: BACKUP_WINDOW_LABEL, busy: false });
+    for (const backup of ['none', undefined] as const) {
+      const elsewhere = fp({ chia_wallet: { ...WALLET_ON, backup }, chia_address });
+      expect(window(elsewhere)).toBeNull();
+      expect(wordsOwed(elsewhere, true)).toBe(false);
+      expect(findMeLater(elsewhere, true)).toBe(listMe);
+    }
   });
 
   it('words each failure by what is on now and what is still to do', () => {
     expect(findMeWalletFailed('why')).toBe('Your SSF wallet could not be made: why. LIST ME was left off.');
     expect(findMeListFailed('why')).toBe('LIST ME could not be turned on: why.');
-    expect(findMeListFailedAfterWallet('why')).toBe('Your SSF wallet is made, but LIST ME could not be turned on: why. Turn it on in ⚙️ SETTINGS → 🌐 NETWORK, or tap LET FRIENDS FIND ME again.');
+    expect(findMeListFailedAfterWallet('why')).toBe('Your SSF wallet is made, but LIST ME could not be turned on: why. Turn it on in ⚙️ SETTINGS → 🌐 NETWORK.');
     expect(FIND_ME_WALLET_UNSEEN).toContain('so LIST ME was left off');
     expect(FIND_ME_WALLET_UNSEEN).toContain('write down its 24 words (OPEN BACKUP WINDOW)');
     expect(FIND_ME_NOT_CONFIRMED).toContain('nothing was turned on');
+    // None names a button of the offer: the line outlives the panel they stand in.
+    for (const line of [FIND_ME_NOT_CONFIRMED, FIND_ME_WALLET_UNSEEN, FIND_ME_WALLET_UNKNOWN, findMeWalletFailed('why'), findMeListFailed('why'), findMeListFailedAfterWallet('why'), findMeListUnknown(true)]) {
+      expect(line).not.toMatch(/LET FRIENDS FIND ME|NOT NOW|CONFIRM/);
+    }
     // With no node to ask, what came on is not known, and that is what is said.
     expect(FIND_ME_WALLET_UNKNOWN).toBe("Your computer stopped answering, so it is not known yet whether it made your SSF wallet. LIST ME was left off. Look in the SpacePhone's 🏦 BANK in a minute: if a wallet is on there, write down its 24 words (OPEN BACKUP WINDOW).");
     expect(findMeListUnknown(false)).toBe('Your computer stopped answering, so it is not known yet whether LIST ME came on: look in ⚙️ SETTINGS → 🌐 NETWORK in a minute.');
