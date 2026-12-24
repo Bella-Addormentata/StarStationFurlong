@@ -13,12 +13,14 @@
  * makes. How a station's modules share, and what goes over a dock, is in
  * stationPower.ts; powerHere.ts reads the room the player is in.
  *
- * Pure, and of the game's other files it takes types only: the station's atlas
- * loads it for the news a module gives of itself. Pinned by power.test.ts.
+ * Pure, and of the game's other files it takes types only (hydrogen.ts, which
+ * takes nothing, aside): the station's atlas loads it for the news a module
+ * gives of itself. Pinned by power.test.ts.
  */
 
 import type { RoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
+import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
 
 /** What a module needs for each of its 6 by 6 m tiles before anything stands in
  *  it. */
@@ -54,6 +56,8 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
   'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
+  // (What it takes for hydrogen is only what is to spare: stationPower.ts.)
+  'electrolysis-machine': 500, 'fuel-cell': 0,
   // These take none.
   'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
   'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
@@ -78,7 +82,7 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
  *  panels up, the tank a player comes back in, a ship's helm, and the cashier
  *  who holds the players' chips. */
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm',
+  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-machine',
 ]);
 
 /** What becomes of a thing while there is too little power. */
@@ -141,6 +145,19 @@ export function modulePower({ cols, rows }: RoomDims, kinds: readonly FurnitureK
   return { uses, makes, use: total(uses), make: total(makes) };
 }
 
+// ── 🔋 Hydrogen ──────────────────────────────────────────────────────────────
+
+/** What a module can do with hydrogen, with these things in it. */
+export function hydrogenGear(kinds: readonly FurnitureKind[]): Pick<PowerNews, 'fuelCells' | 'split' | 'tank'> {
+  const count = (kind: FurnitureKind): number => kinds.filter((k) => k === kind).length;
+  const cells = count('fuel-cell');
+  const machines = count('electrolysis-machine');
+  return {
+    ...(cells > 0 && { fuelCells: cells * FUEL_CELL_W }),
+    ...(machines > 0 && { split: machines * SPLIT_W, tank: machines * TANK_WH }),
+  };
+}
+
 // ── What a module tells of itself ────────────────────────────────────────────
 
 /** What the rest of the station, and the ships docked at it, hear of a module's
@@ -148,6 +165,11 @@ export function modulePower({ cols, rows }: RoomDims, kinds: readonly FurnitureK
 export interface PowerNews {
   use: number;
   make: number;
+  /** 🔋 The watts its fuel cells can give, the watts its electrolysis machines
+   *  can take for hydrogen, and the watt-hours their tanks hold (hydrogen.ts). */
+  fuelCells?: number;
+  split?: number;
+  tank?: number;
   /** The dock ports (door ids) with their shore power switched off. */
   shoreOff?: string[];
   /** When a game inside the module found it so, in ms: of two words on a
@@ -169,13 +191,16 @@ const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isI
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, shoreOff, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
     : [];
   return {
     use, make,
+    ...(isWatts(fuelCells) && fuelCells > 0 && { fuelCells }),
+    ...(isWatts(split) && split > 0 && { split }),
+    ...(isWatts(tank) && tank > 0 && { tank }),
     ...(off.length > 0 && { shoreOff: off }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };

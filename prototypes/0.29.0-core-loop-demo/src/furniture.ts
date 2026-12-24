@@ -126,6 +126,7 @@ import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
+import { buildFuelCell } from "./fuelCellBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -210,6 +211,8 @@ export type FurnitureKind =
   | "cashier-atm"
   | "ore-cutter"
   | "workshop"
+  | "fuel-cell"
+  | "electrolysis-machine"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -2017,6 +2020,7 @@ const buildWallComputer = (ctx: BuildCtx) => {
       c2d.fillStyle = "#8FA3B8";
       c2d.fillText("POWER", 14, 142);
       c2d.fillText(status.power.text, 14, 158, 130);
+      if (status.power.hydrogen) c2d.fillText(status.power.hydrogen, 14, 104, 130);
     }
     c2d.fillStyle = "#33404E";
     c2d.font = "10px monospace";
@@ -5414,6 +5418,26 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       eye: { x: 0, y: 1.66, z: -1.12 },
       anchor: { x: 0, y: 1.38, z: 0 },
     },
+  },
+  // STAND-IN until the air branch brings the real one.
+  "electrolysis-machine": {
+    kind: "electrolysis-machine",
+    build: ({ m, flat, place }) => {
+      place(new THREE.BoxGeometry(0.9, 0.5, 0.8), m(0x4a5568, 0.55, 0.5), 0, 0.25, 0);
+      place(new THREE.CylinderGeometry(0.16, 0.16, 0.9, 16), m(0xc8402f, 0.4, 0.4), 0.22, 0.95, 0.1);
+      place(new THREE.CylinderGeometry(0.16, 0.16, 0.9, 16), m(0xd9dee6, 0.4, 0.4), -0.22, 0.95, 0.1);
+      const level = place(new THREE.CylinderGeometry(0.03, 0.03, 1, 10).translate(0, 0.5, 0), flat(0xff6b5e), 0.22, 0.55, -0.1);
+      level.userData.hydrogenLevel = true;
+      level.userData.tall = 0.8;
+    },
+    footprint: { w: 1, d: 1 },
+  },
+  // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is
+  // short (hydrogen.ts, stationPower.ts). It works by itself.
+  "fuel-cell": {
+    kind: "fuel-cell",
+    build: buildFuelCell,
+    footprint: { w: 1, d: 1 },
   },
   // 🖼️ #80 S6: the old freestanding brick-wall / window-wall SEGMENTS retired —
   // the octagon hull is the wall now, re-skinnable via the wallpaper editor

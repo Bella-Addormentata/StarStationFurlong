@@ -1,0 +1,122 @@
+/**
+ * 🔋 Hydrogen, a station's battery.
+ *
+ * Dorkmo's ask (2026-12-24): "Perhaps we could add a furniture machine for a
+ * fuel cell system. This would allow for hydrogen to be used as a battery.
+ * Paired with an electrolosis machine".
+ *
+ * An electrolysis machine takes power its station has to spare, splits water
+ * with it and keeps the hydrogen in its tank; while the station is short, its
+ * fuel cells make power of that hydrogen. Half of what goes in comes back.
+ * Where the power goes, and when, is in stationPower.ts.
+ *
+ * What a tank holds is worked out from the clock, never counted down: a word on
+ * a module's store says how much it held at a time and how fast that changed,
+ * so it fills and empties with nobody there too. The word is on the module's
+ * entry in the station atlas (stationAtlas.ts), dated like its power: the later
+ * one counts, whichever way it came round. Any game on the station that finds a
+ * word no longer right puts a new one there (main.ts tendPower).
+ *
+ * Pure, and it imports nothing: the station's atlas loads it. Pinned by
+ * hydrogen.test.ts.
+ */
+
+/** The most power one electrolysis machine takes for hydrogen, in watts. */
+export const SPLIT_W = 4000;
+/** What a fuel cell makes of hydrogen for each watt that went into it. */
+export const GIVES_BACK = 0.5;
+/** What the tank of one electrolysis machine holds, in the watt-hours a fuel
+ *  cell makes of it: five hours to fill, and an evening's worth. */
+export const TANK_WH = 10_000;
+/** The most power one fuel cell gives, in watts. */
+export const FUEL_CELL_W = 10_000;
+
+/** What one module's tanks held at a time, and how that changes since. */
+export interface HydrogenWord {
+  /** Watt-hours at `at`. */
+  held: number;
+  /** The most they hold. */
+  hold: number;
+  /** Watts: what goes in, less than nothing for what goes out. */
+  rate: number;
+  /** In ms, like PowerNews.at. */
+  at: number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** What the tanks hold at `now`. (Before the word's own time, on a clock that
+ *  is behind: what they held then.) */
+export function heldAt({ held, hold, rate, at }: HydrogenWord, now: number): number {
+  return Math.min(hold, Math.max(0, held + (rate * Math.max(0, now - at)) / HOUR_MS));
+}
+
+/** The later of two words on one module's hydrogen, `a` where neither is. */
+export const laterHydrogen = (a: HydrogenWord | undefined, b: HydrogenWord | undefined): HydrogenWord | undefined =>
+  (a && (!b || b.at <= a.at) ? a : b);
+
+/** More than any module has. */
+const MAX = 1_000_000_000;
+
+/** A word as read off the wire, or undefined if it makes no sense. */
+export function cleanHydrogen(v: unknown): HydrogenWord | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const { held, hold, rate, at } = v as Partial<HydrogenWord>;
+  const amount = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= MAX;
+  if (!amount(held) || !amount(hold) || held > hold) return undefined;
+  if (typeof rate !== 'number' || !Number.isInteger(rate) || Math.abs(rate) > MAX) return undefined;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return undefined;
+  return { held, hold, rate, at };
+}
+
+// ── The tanks of a station together ──────────────────────────────────────────
+
+/** One module's tanks. */
+export interface Tank {
+  roomId: string;
+  /** The most they hold now, by what stands in the module. */
+  hold: number;
+  /** The last word on what they held; undefined: nothing yet, so nothing is in
+   *  them. */
+  word?: HydrogenWord;
+}
+
+/** What is in them now: never more than they hold since something was taken
+ *  out. */
+export const inTank = ({ hold, word }: Tank, now: number): number => (word ? Math.min(hold, heldAt(word, now)) : 0);
+
+/** How fast that changes by the last word on it: not at all once it is full, or
+ *  empty. */
+function flowOf(tank: Tank, now: number): number {
+  const rate = tank.word?.rate ?? 0;
+  const held = inTank(tank, now);
+  return (rate > 0 && held >= tank.hold) || (rate < 0 && held <= 0) ? 0 : rate;
+}
+
+/**
+ * The new words it takes for these tanks to fill at `rate` watts together (less
+ * than nothing: to empty), by room; none while the words there are still say
+ * so. What goes in is shared by the room there is in each, and what goes out by
+ * what is in it, so they are all full, and all empty, at about the same time.
+ */
+export function hydrogenWords(tanks: readonly Tank[], rate: number, now: number): Record<string, HydrogenWord> {
+  const flow = tanks.reduce((sum, tank) => sum + flowOf(tank, now), 0);
+  // (The shares are whole watts: together they can be off by a few.)
+  const right = Math.abs(flow - rate) <= tanks.length;
+  const share = (tank: Tank): number => (rate < 0 ? inTank(tank, now) : tank.hold - inTank(tank, now));
+  const all = tanks.reduce((sum, tank) => sum + share(tank), 0);
+  const words: Record<string, HydrogenWord> = {};
+  for (const tank of tanks) {
+    const { roomId, hold, word } = tank;
+    // One that says something of other tanks than there are now (one was put
+    // in, or taken out with what was in it) is put right in any case.
+    if (right && (!word || word.hold === hold)) continue;
+    const next = right ? flowOf(tank, now) : all > 0 ? Math.round((rate * share(tank)) / all) || 0 : 0;
+    if (!word && next === 0) continue;
+    Object.defineProperty(words, roomId, {
+      value: { held: inTank(tank, now), hold, rate: next, at: Math.max(now, (word?.at ?? 0) + 1) },
+      enumerable: true, configurable: true, writable: true,
+    });
+  }
+  return words;
+}

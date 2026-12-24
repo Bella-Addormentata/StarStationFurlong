@@ -3,7 +3,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { FURNITURE, FURNITURE_DEFS, type FurnitureKind } from './furniture';
-import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, kw, lineName, modulePower, powerName, whenShort } from './power';
+import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
+import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, hydrogenGear, kw, lineName, modulePower, powerName, whenShort } from './power';
 import { ROOM_TEMPLATES } from './roomTemplates';
 
 const DIMS = { cols: 2, rows: 2 };
@@ -79,6 +80,24 @@ describe('the news a module gives of it', () => {
     expect(cleanPower({ use: 1, make: 1, shoreOff: 'east' })).toEqual({ use: 1, make: 1 });
     expect(cleanPower({ use: 1, make: 1, at: 5 })).toEqual({ use: 1, make: 1, at: 5 });
     for (const at of [-5, NaN, Infinity, 'x']) expect(cleanPower({ use: 1, make: 1, at })).toEqual({ use: 1, make: 1 });
+  });
+});
+
+describe('🔋 what a module can do with hydrogen', () => {
+  it('goes by its fuel cells and its electrolysis machines, and is told of only where it has any', () => {
+    expect(hydrogenGear(['slot-machine', 'workshop'])).toEqual({});
+    expect(hydrogenGear(['fuel-cell', 'slot-machine', 'fuel-cell'])).toEqual({ fuelCells: 2 * FUEL_CELL_W });
+    expect(hydrogenGear(['electrolysis-machine', 'fuel-cell', 'electrolysis-machine'])).toEqual({ fuelCells: FUEL_CELL_W, split: 2 * SPLIT_W, tank: 2 * TANK_WH });
+  });
+
+  it('is read back as written, and left out where it makes no sense', () => {
+    const news = { use: 1, make: 1, fuelCells: 10_000, split: 4000, tank: 10_000 };
+    expect(cleanPower(news)).toEqual(news);
+    for (const v of [0, -1, 1.5, NaN, '5', null]) expect(cleanPower({ use: 1, make: 1, fuelCells: v, split: v, tank: v })).toEqual({ use: 1, make: 1 });
+  });
+
+  it('neither machine goes off with the lights: they are what helps', () => {
+    for (const kind of ['fuel-cell', 'electrolysis-machine'] as const) expect(whenShort(kind)).toBe('on');
   });
 });
 

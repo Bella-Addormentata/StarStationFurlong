@@ -2,6 +2,7 @@
  * ⚡ Power across a station, and over its docks (stationPower.ts).
  */
 import { describe, expect, it } from 'vitest';
+import type { HydrogenWord } from './hydrogen';
 import type { PowerNews } from './power';
 import { gridPowerAt } from './stationPower';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
@@ -144,5 +145,63 @@ describe('shore power', () => {
         if (grid.comes > 0) expect(grid.make + grid.comes).toBeLessThanOrEqual(grid.use);
       }
     }
+  });
+});
+
+describe('🔋 hydrogen', () => {
+  const T = 1_800_000_000_000;
+  const HOUR = 3_600_000;
+  const cell = { fuelCells: 10_000 };
+  const machine = { split: 4000, tank: 10_000 };
+  const holds = (entry: AtlasEntry, held: number, rate = 0, hold = 10_000): AtlasEntry =>
+    ({ ...entry, hydrogen: { held, hold, rate, at: T } satisfies HydrogenWord });
+  const at = (atlas: Record<string, AtlasEntry>, id: string, now = T) => gridPowerAt(atlas, id, undefined, now)!;
+
+  it('is not spoken of where there is none', () => {
+    expect(at(atlasOf(room('hub', kW(6, 16))), 'hub')).not.toHaveProperty('hydrogen');
+    // …nor where the machine was taken out long ago.
+    expect(at(atlasOf(holds(room('hub', kW(6, 16)), 0, 0, 0)), 'hub')).not.toHaveProperty('hydrogen');
+  });
+
+  it('what is to spare goes in, as much as the machines take, and half comes back', () => {
+    const hub = (use: number) => atlasOf(room('hub', { ...kW(use, 16), ...machine }));
+    expect(at(hub(6), 'hub')).toMatchObject({ short: 0, hydrogen: { held: 0, hold: 10_000, takes: 4000, rate: 2000, gives: 0 } });
+    expect(at(hub(15), 'hub').hydrogen).toMatchObject({ takes: 1000, rate: 500 });
+    expect(at(hub(16), 'hub').hydrogen).toMatchObject({ takes: 0, rate: 0 });
+  });
+
+  it('a full tank takes no more', () => {
+    expect(at(atlasOf(holds(room('hub', { ...kW(6, 16), ...machine }), 9000, 2000)), 'hub', T + HOUR).hydrogen).toMatchObject({ held: 10_000, takes: 0, rate: 0 });
+  });
+
+  it('the fuel cells of one module make up for the whole station, until it is empty', () => {
+    const atlas = atlasOf(
+      holds(room('hub', { ...kW(20, 16), ...machine }, { n: to('lab', 's') }), 6000, -6000), room('lab', { ...kW(8, 6), ...cell }, { s: to('hub', 'n') }),
+    );
+    for (const id of ['hub', 'lab']) expect(at(atlas, id)).toMatchObject({ short: 0, hydrogen: { held: 6000, gives: 6000, most: 10_000, rate: -6000 } });
+    expect(at(atlas, 'hub', T + 0.99 * HOUR).short).toBe(0);
+    expect(at(atlas, 'hub', T + HOUR)).toMatchObject({ short: 6000, hydrogen: { held: 0, gives: 0, rate: 0 } });
+  });
+
+  it('they do not start for nothing: what is lacking has to be within what they can give', () => {
+    const hub = (use: number) => at(atlasOf(holds(room('hub', { ...kW(use, 16), ...machine, ...cell }), 6000)), 'hub');
+    expect(hub(26)).toMatchObject({ short: 0, hydrogen: { gives: 10_000 } });
+    expect(hub(27)).toMatchObject({ short: 11_000, hydrogen: { gives: 0, rate: 0 } });
+  });
+
+  it('shore power comes first, and hydrogen goes over no dock', () => {
+    const [ship, station] = [{ ...kW(12, 8), ...machine, ...cell }, { ...kW(6, 7), ...machine, ...cell }];
+    const atlas = docked(station, kW(6, 6), ship);
+    atlas.ship = holds(atlas.ship, 5000);
+    atlas.hub = holds(atlas.hub, 5000);
+    expect(at(atlas, 'ship')).toMatchObject({ comes: 1000, short: 0, hydrogen: { held: 5000, gives: 3000 } });
+    expect(at(atlas, 'hub')).toMatchObject({ comes: -1000, short: 0, hydrogen: { held: 5000, gives: 0, takes: 0 } });
+    // …and a ship with none of its own is not helped out with the station's.
+    expect(at(docked(station, kW(6, 6), kW(12, 8)), 'ship')).toMatchObject({ comes: 1000, short: 3000 });
+  });
+
+  it('a module not heard from keeps what was last said of its tanks', () => {
+    const atlas = atlasOf(room('hub', { ...kW(6, 16), ...machine }, { n: to('lab', 's') }), holds(room('lab', undefined, { s: to('hub', 'n') }), 5000));
+    expect(at(atlas, 'hub').hydrogen).toMatchObject({ hold: 10_000, tanks: [{ roomId: 'hub' }] });
   });
 });

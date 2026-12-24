@@ -603,6 +603,7 @@ import {
 } from "./stationAtlas";
 import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
+import { hydrogenToTell } from "./hydrogenHere";
 import { gridPowerAt } from "./stationPower";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
@@ -2750,7 +2751,8 @@ let powerBeat = 0;
 
 /** ⚡ Keep up with the station's power, once a second: tell of this room's when
  *  it changed (something was put in or taken out, a solar panel, a dock's
- *  switch), and work out what the grid it is part of has. The rooms kept loaded
+ *  switch), and work out what the grid it is part of has, and what its hydrogen
+ *  does (hydrogenHere.ts). The rooms kept loaded
  *  next door, a docked ship among them, are asked for the latest they know,
  *  and this room's atlas passes it on to the rooms on its other sides. */
 function tendPower(): void {
@@ -2765,7 +2767,10 @@ function tendPower(): void {
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
     notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere());
-    setGridHere(gridPowerAt(atlas, roomId));
+    const grid = gridPowerAt(atlas, roomId);
+    setGridHere(grid);
+    const hydrogen = hydrogenToTell(grid);
+    if (hydrogen) notePowerInAtlas(hydrogen);
     if (JSON.stringify(gridHere()) !== before) world?.dockingSystem?.refreshPolicyUI();
   } catch (err) {
     console.warn("[power] tending the power failed:", err);

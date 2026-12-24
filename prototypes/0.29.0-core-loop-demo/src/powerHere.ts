@@ -10,18 +10,21 @@
 import { readShorePorts } from './doorPolicy';
 import { readHullPanels } from './exteriorDoc';
 import { readRoomDims } from './floorPlanDoc';
+import type { FurnitureKind } from './furniture';
 import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
-import { modulePower, type ModulePower, type PowerNews } from './power';
+import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
 
 /** What this room uses and makes, line by line. */
 export function powerHere(): ModulePower {
-  return modulePower(readRoomDims(), [...readAllFurniture().values()].map(({ kind }) => kind), cellArea(readHullPanels()));
+  return modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));
 }
+
+const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
 
 /** What the station hears of it. */
 export function powerNewsHere(): PowerNews {
   const { use, make } = powerHere();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
-  return { use, make, ...(shoreOff.length > 0 && { shoreOff }) };
+  return { use, make, ...hydrogenGear(kindsHere()), ...(shoreOff.length > 0 && { shoreOff }) };
 }
