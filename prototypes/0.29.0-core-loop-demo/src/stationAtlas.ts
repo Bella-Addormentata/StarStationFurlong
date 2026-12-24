@@ -43,7 +43,7 @@ import { SURFACES } from './hullSection';
 import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
-import { cleanPower, type PowerNews } from './power';
+import { cleanPower, laterPower, type PowerNews } from './power';
 import { seedWithoutCards } from './network/roomCap';
 
 export interface AtlasDoor {
@@ -678,7 +678,7 @@ export function harvestIntoAtlas(entry: {
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
     ...outsideSpread({ tanks: entry.tanks ?? prior?.tanks, panels: entry.panels ?? prior?.panels }),
     ...buildsSpread(entry.builds ?? prior?.builds),
-    ...powerSpread(entry.power ?? prior?.power),
+    ...powerSpread(entry.power ? powerFound(entry.power, prior?.power) : prior?.power),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -749,6 +749,28 @@ export function noteGatesInAtlas(
   else delete entry.gateAccess;
   delete entry.gatesUnknown;
   entry.lastSeen = Math.min(entry.lastSeen + 1, Date.now() + MAX_GOSSIP_SKEW_MS);
+  writeAtlas(atlas);
+  pushAtlasToDoc();
+}
+
+/**
+ * ⚡ What was heard of the modules' power in the rooms next door, whose
+ * documents are kept loaded (main.ts tendPower): our copies take each later
+ * word, and so does the shared atlas of the room we are in, so it goes on to
+ * the rooms beyond it. It keeps its own date (PowerNews.at), and the rest of a
+ * copy stays as it is. A module this list does not hold is not added.
+ */
+export function notePowerInAtlas(heard: Readonly<Record<string, AtlasEntry>>): void {
+  const atlas = readStoredAtlas();
+  let news = false;
+  for (const entry of Object.values(atlas)) {
+    if (entry.dismantledAt !== undefined) continue;
+    const power = laterPower(entry.power, ownValue(heard, entry.roomId)?.power);
+    if (power === entry.power) continue;
+    entry.power = power;
+    news = true;
+  }
+  if (!news) return;
   writeAtlas(atlas);
   pushAtlasToDoc();
 }
@@ -1200,8 +1222,11 @@ export function withSharedAtlasOf(
         const merged: AtlasEntry = {
           ...prior,
           doors: newer ? (whole ? withSeeds : { ...prior.doors, ...withSeeds }) : { ...doors, ...prior.doors },
-          // ⚡ The later word on its power, as pullSharedAtlas takes it.
-          ...powerSpread(newer ? cleanPower(value.power) ?? prior.power : prior.power ?? value.power),
+          // ⚡ The later word on its power, whichever copy brings it.
+          ...powerSpread(laterPower(prior.power, heardPower(value.power))),
+          // (As new as what it took in: of several docs read one after
+          // another, an older one's copy does not undo a newer one's.)
+          lastSeen: Math.max(prior.lastSeen, value.updatedAt),
         };
         // Gates as pullSharedAtlas takes them: the doc's list, or its word
         // that they are not known, when the doc's copy decides them.
@@ -2043,8 +2068,27 @@ function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: Buil
 /** `{ power }` when a module's use and supply are known and make sense, else
  *  nothing. */
 function powerSpread(news: unknown): { power?: PowerNews } {
-  const power = cleanPower(news);
+  const power = heardPower(news);
   return power ? { power } : {};
+}
+
+/** ⚡ A module's power as a peer or the store has it. (One dated further ahead
+ *  than any honest clock counts as the oldest there is, or no later word of
+ *  the module's own would ever replace it.) */
+function heardPower(news: unknown): PowerNews | undefined {
+  const power = cleanPower(news);
+  if (!power || power.at === undefined || isGossipTime(power.at)) return power;
+  const { at: _, ...undated } = power;
+  return undated;
+}
+
+/** ⚡ A module's power as just found inside it: as old as the word we have
+ *  where that says the same, else later than it. */
+function powerFound(found: PowerNews, known: PowerNews | undefined): PowerNews {
+  const said = ({ use, make, shoreOff = [] }: PowerNews): string => JSON.stringify([use, make, [...shoreOff].sort()]);
+  if (known?.at !== undefined && said(known) === said(found)) return known;
+  const now = Date.now();
+  return { ...found, at: Math.min(Math.max(now, (known?.at ?? 0) + 1), now + MAX_GOSSIP_SKEW_MS) };
 }
 
 /** 🚪 Where tubes and docks meet a module's hull: its own paired doors, and
@@ -2175,6 +2219,12 @@ function pullSharedAtlas(): void {
         prior.cupola = cleanCupola(value.cupola);
         changed = true;
       }
+      // ⚡ …and a later word on its power, however old the rest of that copy.
+      const power = laterPower(prior.power, heardPower(value.power));
+      if (power !== prior.power && prior.dismantledAt === undefined) {
+        prior.power = power;
+        changed = true;
+      }
       // 🛢️☀️ …and the fuel tanks and solar panels on it.
       if (lacksOutside(prior, value)) {
         Object.assign(prior, outsideSpread({ ...value, ...outsideSpread(prior) }));
@@ -2259,7 +2309,7 @@ function pullSharedAtlas(): void {
         ? {
           ...outsideSpread({ tanks: later(value.tanks, prior?.tanks), panels: later(value.panels, prior?.panels) }),
           ...buildsSpread(later(value.builds, prior?.builds)),
-          ...powerSpread(later(cleanPower(value.power), prior?.power)),
+          ...powerSpread(laterPower(prior?.power, heardPower(value.power))),
         }
         : {}),
       doors,
@@ -2391,12 +2441,17 @@ export function pushAtlasToDoc(): void {
         const domed = known.dismantledAt === undefined && known.cupola === undefined && entry.cupola !== undefined;
         // 🛢️☀️ …and the fuel tanks and solar panels.
         const fitted = lacksOutside(known, entry);
-        if (flagged || owned || domed || fitted) {
+        // ⚡ …and a later word on its power, wherever we heard it.
+        const docPower = heardPower(known.power);
+        const power = laterPower(docPower, entry.power);
+        const powered = known.dismantledAt === undefined && power !== docPower;
+        if (flagged || owned || domed || fitted || powered) {
           sharedMap!.set(entry.roomId, {
             ...(flagged ?? known),
             ...(owned ? { owner } : {}),
             ...(domed ? cupolaSpread(entry.cupola) : {}),
             ...(fitted ? outsideSpread({ ...entry, ...outsideSpread(known) }) : {}),
+            ...(powered ? powerSpread(power) : {}),
             updatedAt: Math.min(known.updatedAt + 1, Date.now() + MAX_GOSSIP_SKEW_MS),
           });
         }
@@ -2443,7 +2498,7 @@ export function pushAtlasToDoc(): void {
         // them where that is as new as ours.
         ...outsideSpread(!isOwn && knownAsNew ? { ...outsideSpread(entry), ...outsideSpread(known) } : entry),
         ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
-        ...powerSpread(!isOwn && knownAsNew ? cleanPower(known!.power) ?? entry.power : entry.power),
+        ...powerSpread(laterPower(entry.power, heardPower(known?.power))),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),

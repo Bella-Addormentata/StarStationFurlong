@@ -650,6 +650,8 @@ export interface SlotMachineVisualHandle {
   showMessage(message: string): void;
   /** Animate the physical axle/arm through one pull-and-return cycle. */
   pullLever(): void;
+  /** Are the lever or the reels still moving, as of the last update? */
+  busy(): boolean;
 }
 
 /**
@@ -670,6 +672,8 @@ export interface CoinPusherVisualHandle {
   /** A short light pulse at a hole that fades back out. The cabinet fires it
    *  itself for every settled drop, so spectators see drops too. */
   triggerDropFx(hole: 0 | 1 | 2): void;
+  /** Is anyone's coin still on its way down, as of the last update? */
+  busy(): boolean;
   /** Free the chip geometry and both chip materials. They exist before any
    *  chip is drawn, and each chip mesh holds only one material, so a
    *  traversal of the cabinet can't reach them all. World calls this once,
@@ -6058,6 +6062,11 @@ export function createSlotMachineUI(
   };
 
   const pullLever = async (): Promise<void> => {
+    // ⚡ The last spin goes on without power; another one does not start.
+    if (lowPower()) {
+      tell('NO POWER', 'The slot machine has no power.');
+      return;
+    }
     deps.onPull?.();
     if (pullStopped()) return;
     const key = pendingSlotKey(deps.itemId, myId);
@@ -6522,7 +6531,9 @@ export function createCoinPusherUI(deps: CoinPusherUIDeps): DeviceUI {
   const insert = (): void => {
     const state = readCoinPusherState(deps.itemId);
     const operator = coinPusherOperatorState();
-    if (!state || operator !== 'ready') {
+    if (lowPower()) {
+      say('NO POWER');
+    } else if (!state || operator !== 'ready') {
       // A drop made while the operator is still starting up would reach it
       // too late to keep its timing.
       say(operator === 'starting'

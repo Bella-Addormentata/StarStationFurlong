@@ -594,6 +594,7 @@ import {
   atlasComponent,
   bindStationAtlasDoc,
   noteGatesInAtlas,
+  notePowerInAtlas,
   pushAtlasToDoc,
   subscribeSharedAtlas,
   seedAtlasDefaults,
@@ -2745,7 +2746,8 @@ let powerBeat = 0;
 /** ⚡ Keep up with the station's power, once a second: tell of this room's when
  *  it changed (something was put in or taken out, a solar panel, a dock's
  *  switch), and work out what the grid it is part of has. The rooms kept loaded
- *  next door, a docked ship among them, are asked for the latest of theirs. */
+ *  next door, a docked ship among them, are asked for the latest they know,
+ *  and this room's atlas passes it on to the rooms on its other sides. */
 function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
@@ -2756,6 +2758,7 @@ function tendPower(): void {
       harvestStationAtlas();
     } else if (++powerBeat % 3 !== 0) return;
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
+    notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere());
     setGridHere(gridPowerAt(atlas, roomId));
     if (JSON.stringify(gridHere()) !== before) world?.dockingSystem?.refreshPolicyUI();

@@ -150,7 +150,14 @@ export interface PowerNews {
   make: number;
   /** The dock ports (door ids) with their shore power switched off. */
   shoreOff?: string[];
+  /** When a game inside the module found it so, in ms: of two words on a
+   *  module's power the later one counts, whichever way it came round. */
+  at?: number;
 }
+
+/** The later of two words on one module's power, `a` where neither is. */
+export const laterPower = (a: PowerNews | undefined, b: PowerNews | undefined): PowerNews | undefined =>
+  (a && (!b || (b.at ?? 0) <= (a.at ?? 0)) ? a : b);
 
 /** The most one module can use or make: more than any there is. */
 const MAX_W = 10_000_000;
@@ -162,12 +169,16 @@ const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isI
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, shoreOff } = v as Partial<PowerNews>;
+  const { use, make, shoreOff, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
     : [];
-  return { use, make, ...(off.length > 0 && { shoreOff: off }) };
+  return {
+    use, make,
+    ...(off.length > 0 && { shoreOff: off }),
+    ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
+  };
 }
 
 // ── Words ────────────────────────────────────────────────────────────────────

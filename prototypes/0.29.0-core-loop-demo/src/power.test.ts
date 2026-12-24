@@ -77,6 +77,8 @@ describe('the news a module gives of it', () => {
     expect(cleanPower({ use: 1, make: 1, shoreOff: ['', 3, 'x'.repeat(500), 'e'] })).toEqual({ use: 1, make: 1, shoreOff: ['e'] });
     expect(cleanPower({ use: 1, make: 1, shoreOff: Array.from({ length: 1000 }, (_, i) => `d${i}`) })?.shoreOff).toHaveLength(64);
     expect(cleanPower({ use: 1, make: 1, shoreOff: 'east' })).toEqual({ use: 1, make: 1 });
+    expect(cleanPower({ use: 1, make: 1, at: 5 })).toEqual({ use: 1, make: 1, at: 5 });
+    for (const at of [-5, NaN, Infinity, 'x']) expect(cleanPower({ use: 1, make: 1, at })).toEqual({ use: 1, make: 1 });
   });
 });
 

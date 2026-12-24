@@ -188,3 +188,30 @@ describe('coin pusher cabinet removal', () => {
     expect(handleDispose).toBeLessThan(body.indexOf('group.traverse('));
   });
 });
+
+it("a coin on its way down keeps the cabinet busy, whoever's it is, until it lies still", () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+  try {
+    const { handle } = buildCabinet();
+    const before = machineWith(3);
+    writeCoinPusherState(MACHINE, before);
+    handle.update(0.016);
+    expect(handle.busy()).toBe(false);
+    // (As the operator writes it down: pusherCroupier.ts.)
+    const drop = processInsert(before, 'somebody', 1, 0.4, 77);
+    writeCoinPusherState(MACHINE, {
+      ...drop.state, recentDrops: [{ chipId: drop.chipId, hole: 1, phase: 0.4, atMs: Date.now(), seed: 77 }],
+    });
+    handle.update(0.016);
+    expect(handle.busy()).toBe(true);
+    let s = 0;
+    for (; handle.busy() && s < 60; s += 0.1) {
+      vi.setSystemTime(Date.now() + 100);
+      handle.update(0.1);
+    }
+    expect(s).toBeGreaterThan(1);
+    expect(s).toBeLessThan(30);
+  } finally {
+    vi.useRealTimers();
+  }
+});

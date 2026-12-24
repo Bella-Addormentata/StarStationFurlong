@@ -8497,6 +8497,8 @@ function buildSlotMachine({
     pullLever(): void {
       leverPullElapsed = 0;
     },
+    busy: () => leverPullElapsed >= 0 || spinningRequest !== null
+      || (landingRequest !== null && landingElapsed < reelLandingSeconds[2]),
     update(deltaTime: number): void {
       const state = readSlotMachineState(itemId);
       const elapsed = Math.max(0, deltaTime);
@@ -9289,6 +9291,7 @@ function buildCoinPusher({ itemId, m, place: addPlace, addLight: addPointLight, 
       fxLeft[hole] = DROP_FX_S;
       paintHoles();
     },
+    busy: () => replays.length > 0,
     dispose(): void {
       // The chip meshes come out of the cabinet first, so the removal's
       // traversal doesn't free their geometry and materials a second time.
