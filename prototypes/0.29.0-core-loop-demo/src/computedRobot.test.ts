@@ -499,35 +499,39 @@ describe('each call once (built views, frame by frame)', () => {
 
 describe("a result call at a table the owner's robot runs", () => {
   const t0 = 5_000_000;
-  const waits = (t: string, beat: string, at: number, moving = true, game: 'roulette' | 'craps' = 'roulette'): boolean =>
-    robot.ownerResultWaits(t, game, beat, moving, t0 + at);
+  const waits = (t: string, round: number, at: number, more: { still?: boolean; kind?: 'craps'; inc?: string } = {}): boolean =>
+    robot.ownerResultWaits(t, { kind: more.kind ?? 'roulette', inc: more.inc ?? 'o1', round }, !more.still, t0 + at);
+  const { roulette: ball, craps: roll } = robot.RESULT_HOLD_MAX_MS;
 
   it('waits while the ball rolls, at most 8 seconds (the dice: 5), each round and each table for itself', () => {
-    const { roulette: ball, craps: roll } = robot.RESULT_HOLD_MAX_MS;
-    expect(waits('a', '1:settle', 0, false)).toBe(false);
-    expect(waits('a', '2:settle', 0)).toBe(true);
-    expect(waits('a', '2:settle', ball - 1)).toBe(true);
-    expect(waits('b', '2:settle', ball - 1)).toBe(true);
-    expect(waits('a', '2:settle', ball)).toBe(false);
-    expect(waits('b', '2:settle', ball)).toBe(true);
-    expect([0, roll - 1, roll].map((at) => waits('dice', '2:settle', at, true, 'craps'))).toEqual([true, true, false]);
+    expect(waits('a', 1, 0, { still: true })).toBe(false);
+    expect(waits('a', 2, 0)).toBe(true);
+    expect(waits('a', 2, ball - 1)).toBe(true);
+    expect(waits('b', 2, ball - 1)).toBe(true);
+    expect(waits('a', 2, ball)).toBe(false);
+    expect(waits('b', 2, ball)).toBe(true);
+    expect([0, roll - 1, roll].map((at) => waits('dice', 2, at, { kind: 'craps' }))).toEqual([true, true, false]);
     // The next round's, whose ball lies sooner; and a clock gone back.
-    expect(waits('a', '3:settle', 20_000)).toBe(true);
-    expect(waits('a', '3:settle', 25_000, false)).toBe(false);
-    expect(waits('a', '3:settle', 29_000)).toBe(true);
-    expect(waits('a', '3:settle', 6_000)).toBe(true);
-    expect(waits('a', '3:settle', 13_999)).toBe(true);
-    expect(waits('a', '3:settle', 14_000)).toBe(false);
+    expect(waits('a', 3, 20_000)).toBe(true);
+    expect(waits('a', 3, 25_000, { still: true })).toBe(false);
+    expect(waits('a', 3, 29_000)).toBe(true);
+    expect(waits('a', 3, 6_000)).toBe(true);
+    expect(waits('a', 3, 13_999)).toBe(true);
+    expect(waits('a', 3, 14_000)).toBe(false);
   });
 
-  it('waits afresh in another room, and at a table set down anew, whatever the round before by that name', async () => {
+  it('waits afresh with a first round after the last game\'s first ran out of time: back from the players, in another room, at a table set down anew', async () => {
     const { bindCasinoDoc } = await import('./casinoDoc');
     const { Doc } = await import('yjs');
-    const over = robot.RESULT_HOLD_MAX_MS.roulette;
-    for (const [t, anew] of [['one', () => bindCasinoDoc(new Doc())], ['two', () => robot.forgetComputedTable('two')]] as const) {
-      expect([0, over].map((at) => waits(t, '1:settle', at))).toEqual([true, false]);
-      anew();
-      expect(waits(t, '1:settle', over + 50)).toBe(true);
+    const ways = {
+      back: () => {},
+      room: () => bindCasinoDoc(new Doc()),
+      anew: () => robot.forgetComputedTable('anew'),
+    };
+    for (const [t, go] of Object.entries(ways)) {
+      expect([0, ball].map((at) => waits(t, 1, at)), t).toEqual([true, false]);
+      go();
+      expect(waits(t, 1, ball + 50, t === 'back' ? { inc: 'o2' } : {}), t).toBe(true);
     }
   });
 });

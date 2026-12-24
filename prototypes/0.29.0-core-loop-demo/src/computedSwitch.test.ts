@@ -1935,10 +1935,9 @@ describe("World's frame (world.ts updateCroupier)", () => {
     expect(branch).not.toMatch(/readCrapsTableState|readTableState|BeatLine|isCroupierLive/);
     // The owner-run lines, their results held for the wheel and the dice too.
     for (const line of [
-      'beat = s ? crapsBeatLine(s) : null;',
-      'beat = s ? croupierBeatLine(s) : null;',
+      'const beat = s && (s.kind === "craps" ? crapsBeatLine(s) : croupierBeatLine(s));',
       'if (!beat || this.croupierNarrated.get(t.id) === beat.key) continue;',
-      'if (beat.key.endsWith(":settle") && drawn && ownerResultWaits(t.id, gameOf(t), beat.key, tableInMotion(t.id, drawn), frameNow)) continue;',
+      'if (s.phase === "settled" && drawn && ownerResultWaits(t.id, s, tableInMotion(t.id, drawn), frameNow)) continue;',
       'this.croupierNarrated.set(t.id, beat.key);',
     ]) expect(narration.slice(owners)).toContain(line);
     expect(body).toContain('const robot = autoCroupier || isCroupierLive(t.id);');

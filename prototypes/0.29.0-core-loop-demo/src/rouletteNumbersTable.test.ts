@@ -20,7 +20,7 @@ import {
 import type { Page } from './computedPageKit';
 import { black, ComputedKit, red, testIdentity } from './computedTestKit';
 import type { RouletteBet } from './games/roulette';
-import { NUMBERS_TURN_MS } from './rouletteNumbers';
+import { NUMBERS_TURN_MS, numbersOf } from './rouletteNumbers';
 
 vi.stubGlobal('window', { location: { search: '' }, addEventListener: () => {}, removeEventListener: () => {} });
 
@@ -84,10 +84,9 @@ async function seatOf(name: string, clientID: number, rollMs = 5_000): Promise<S
 }
 
 const pagesOf = (seats: Seat[]): Page[] => seats.map((s) => s.p);
-const keptIn = (p: Page): number[] => {
-  const k = p.casino.readWheelNumbers(TABLE);
-  return k ? [...k.n.map(([, pocket]) => pocket), ...(k.old ?? [])] : [];
-};
+const keptIn = (p: Page): number[] => numbersOf(p.casino.readWheelNumbers(TABLE));
+/** What a list has of incarnation `inc` of a table nothing was ever removed of. */
+const fellIn = (inc: string, ...n: (readonly [round: number, pocket: number])[]) => ({ inc, nth: 0, n });
 
 /** Count the writes of the list each page makes. */
 function countWrites(seats: Seat[]): number[] {
@@ -239,7 +238,7 @@ describe('at a players\' table', () => {
     }
     expect(keptIn(a.p)).toEqual([]);
     const before = fell.slice(3 - listed);
-    if (listed) a.p.casino.writeWheelNumbers(TABLE, { inc: CTX.inc, n: [[1, fell[2]]] });
+    if (listed) a.p.casino.writeWheelNumbers(TABLE, [fellIn(CTX.inc, [1, fell[2]])]);
     // This build's page looks, and the session is trimmed right then, before its turn to write.
     a.p.croupier.noteTablesRunning(clockOf(a.p, T));
     a.draw();
@@ -303,7 +302,7 @@ describe('at a players\' table', () => {
     on(4_000);
     expect(a.p.casino.computedFoldOf(TABLE)!.rounds.map((r) => r.pocket)).toEqual([null]);
     expect(a.screen()).toEqual([]);
-    expect(a.p.casino.readWheelNumbers(TABLE)).toEqual({ inc: CTX.inc, n: [] });
+    expect(a.p.casino.readWheelNumbers(TABLE)).toEqual([]);
   });
 
   it('whatever a changed client writes, the rounds the room has records of show their own numbers; and no page goes on writing over it', async () => {
@@ -315,17 +314,17 @@ describe('at a players\' table', () => {
     const wrong = (pocket + 1) % 37;
     const inc = seats[0].p.casino.computedIncOf(TABLE)!;
     const foe = await seatOf('Foe', 7);
-    for (const junk of [{ inc, n: [[1, wrong]] }, 'junk', { inc, n: [[1, 99]] }]) {
+    for (const junk of [[fellIn(inc, [1, wrong])], 'junk', [fellIn(inc, [1, 99])]]) {
       // (It writes its own back whenever the list is another.)
-      T = room([...seats, foe], T, T + 10_000, undefined, (s) => {
+      T = room([...seats, foe], T, T + 15_000, undefined, (s) => {
         if (s === foe) foe.p.doc.getMap('casino').set(KEY, junk);
         else expect(s.screen()).toEqual([pocket]);
       });
     }
-    // (Each page puts it right once, the one that had written it before not again.)
-    expect(writes[0] + writes[1]).toBeLessThanOrEqual(2);
+    // (Each page puts it right a few times, and lets it be then.)
+    for (const n of writes) expect(n).toBeLessThanOrEqual(3);
     // Of the numbers before those rounds the list alone tells, and says what it says until they are off the screen.
-    foe.p.doc.getMap('casino').set(KEY, { inc, n: [], old: [1, 2, 3] });
+    foe.p.doc.getMap('casino').set(KEY, [fellIn('c0', [3, 1], [2, 2], [1, 3])]);
     sync(T, ...pagesOf(seats), foe.p);
     room(seats, T, T + 3_000);
     for (const s of seats) expect(s.screen()).toEqual([pocket, 1, 2, 3]);
@@ -334,13 +333,14 @@ describe('at a players\' table', () => {
   it('keeps what it shows while the room\'s data holds part of an update, and writes nothing then', async () => {
     const [a, b] = await seated(1_000, 1_000);
     const inc = a.p.casino.computedIncOf(TABLE)!;
-    a.p.casino.writeWheelNumbers(TABLE, { inc: 'c0', n: [[9, 5], [8, 6]], old: [7] });
+    const before = fellIn('c00', [1, 7]);
+    a.p.casino.writeWheelNumbers(TABLE, [fellIn('c0', [9, 5], [8, 6]), before]);
     let T = room([a, b], T0, T0 + 1_000);
     expect(b.screen()).toEqual([5, 6, 7]);
     // A write elsewhere, then the list rewritten: b hears the second alone, which takes the old list off and can't put the new one up yet.
     const updates = updatesOf(a.p, () => {
       a.p.doc.getMap('elsewhere').set('x', 1);
-      a.p.casino.writeWheelNumbers(TABLE, { inc: 'c0', n: [[10, 4], [9, 5], [8, 6]], old: [7] });
+      a.p.casino.writeWheelNumbers(TABLE, [fellIn('c0', [10, 4], [9, 5], [8, 6]), before]);
     });
     expect(updates).toHaveLength(2);
     clockOf(b.p, T);
@@ -370,7 +370,7 @@ describe('at a players\' table', () => {
     Y.applyUpdate(b.p.doc, parts[0]);
     room([b], T, T + 1_000);
     expect(writes).toEqual([1]);
-    expect(b.p.casino.readWheelNumbers(TABLE)).toMatchObject({ inc, n: [[1, b.spins[0]]], old: [4, 5, 6, 7] });
+    expect(b.p.casino.readWheelNumbers(TABLE)).toEqual([fellIn(inc, [1, b.spins[0]]), fellIn('c0', [10, 4], [9, 5], [8, 6]), before]);
   });
 
   it('a number is known though its round is trimmed away while the ball rolls, whatever the list says of it', async () => {
@@ -386,7 +386,7 @@ describe('at a players\' table', () => {
       return keptIn(a.p).length === 1;
     });
     const inc = a.p.casino.computedIncOf(TABLE)!;
-    a.p.casino.writeWheelNumbers(TABLE, { inc, n: [[1, (a.spins[0] + 1) % 37]] });
+    a.p.casino.writeWheelNumbers(TABLE, [fellIn(inc, [1, (a.spins[0] + 1) % 37])]);
     room([a], T, T + 1_000);
     expect(a.screen()).toEqual(a.spins);
   });
@@ -425,7 +425,7 @@ describe('at a players\' table', () => {
     // …as does one that has heard the game's name so far, and nothing of it.
     const c = await seatOf('C', 3);
     c.p.doc.getMap('casino').set(`cfg:computed:${TABLE}`, { v: 1, inc: 'c' + '7'.repeat(24) });
-    c.p.casino.writeWheelNumbers(TABLE, { inc: 'c0', n: [[4, 9]] });
+    c.p.casino.writeWheelNumbers(TABLE, [fellIn('c0', [4, 9])]);
     c.draw();
     expect(viewOf(c.p)).toBeNull();
     expect(c.screen()).toEqual([9]);
@@ -599,6 +599,116 @@ describe('at an owner-run table', () => {
     });
   }
 
+  it('a full screen stays full while a ball rolls, though the list has that number already and has let go of the oldest', async () => {
+    const seats = await seated(1_000, 5_000); // (the guest's page is slower)
+    const [a, b] = seats;
+    const before = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+    clockOf(a.p, T0);
+    a.p.casino.writeWheelNumbers(TABLE, [fellIn('c0', ...before.map((pocket, i) => [before.length - i, pocket] as const))]);
+    sync(T0, a.p, b.p);
+    let ahead = 0;
+    await play(seats, T0, b, (s) => {
+      const fell = s.spins.length > 0 && !s.rolling();
+      expect(s.screen()).toEqual(fell ? [s.spins[0], ...before.slice(0, -1)] : before);
+      if (s.rolling() && keptIn(s.p)[0] === s.spins[0]) ahead += 1;
+    });
+    expect(ahead).toBeGreaterThan(0);
+    for (const s of seats) expect(keptIn(s.p)).toEqual([a.spins[0], ...before.slice(0, -1)]);
+  });
+
+  it('a list written by a page that had yet to hear of the newest number takes it away for a moment only', async () => {
+    const seats = await seated(1_000, 1_000);
+    const [a, b] = seats;
+    const settle = (result: number): void => a.p.casino.writeSettledState(TABLE, { ...stateOf(a.p)!, phase: 'settled', result, resultAt: Date.now(), payouts: {} });
+    const drawn = (s: Seat, from: number, ms = 4_000): void => {
+      for (let T = from; T < from + ms; T += STEP) {
+        s.p.croupier.noteTablesRunning(clockOf(s.p, T));
+        s.draw();
+      }
+    };
+    settle(5);
+    sync(T0, a.p, b.p);
+    // Both put the first number in the list, neither knowing it of the other; and one more falls before the guest's word,
+    // the one that counts (Yjs), is there: its last, for the guest has left.
+    drawn(b, T0);
+    drawn(a, T0);
+    expect([keptIn(a.p), keptIn(b.p)]).toEqual([[5], [5]]);
+    a.p.croupier.openBetting(TABLE, 2);
+    settle(17);
+    drawn(a, T0 + 4_000);
+    expect(keptIn(a.p)).toEqual([17, 5]);
+    Y.applyUpdate(a.p.doc, Y.encodeStateAsUpdate(b.p.doc));
+    expect(keptIn(a.p)).toEqual([5]);
+    // (Not at once: others of its last words may be on their way.)
+    drawn(a, T0 + 8_000);
+    expect([keptIn(a.p), a.screen()]).toEqual([[5], [17, 5]]);
+    drawn(a, T0 + 12_000);
+    expect([keptIn(a.p), a.screen()]).toEqual([[17, 5], [17, 5]]);
+  });
+
+  it('every page comes to the same numbers, each once and in their order, however late and in whatever order it hears of the others', async () => {
+    const seats = await seated(1_000, 3_000, 6_000);
+    const [a] = seats;
+    let seed = 5;
+    const random = (upTo: number): number => (seed = (seed * 48_271) % 2_147_483_647) % upTo;
+    let T = T0;
+    // What a page writes comes to each of the others in the order it was written: soon, or up to 12 seconds later, another
+    // way with every game.
+    const post = seats.flatMap(({ p: from }) => seats.filter((s) => s.p !== from).map(({ p: to }) => {
+      const way = { to, late: 0, on: [] as { at: number; u: Uint8Array }[] };
+      from.doc.on('update', (u: Uint8Array, _origin: unknown, _doc: unknown, tr: Y.Transaction) => {
+        if (tr.local) way.on.push({ at: Math.max(way.on.at(-1)?.at ?? 0, T + random(way.late)), u });
+      });
+      return way;
+    }));
+    // (No pocket falls again before all the others have.)
+    const fell: number[] = [];
+    const full = new Set<Seat>();
+    const pass = (ms: number): void => {
+      for (const until = T + ms; T < until; T += STEP) {
+        for (const s of seats) {
+          s.p.croupier.noteTablesRunning(clockOf(s.p, T));
+          for (const { to, on } of post) while (to === s.p && on.length > 0 && on[0].at <= T) Y.applyUpdate(to.doc, on.shift()!.u);
+          s.draw();
+          const order = s.screen().map((n) => fell.lastIndexOf(n));
+          expect(order.every((at, i) => at >= 0 && (i === 0 || at < order[i - 1])), `${s.p.name} shows ${s.screen()} of ${fell}`).toBe(true);
+          if (order.length === 12) full.add(s);
+          expect(order).toHaveLength(full.has(s) ? 12 : order.length);
+          const result = stateOf(s.p)?.result ?? -1;
+          if (s.rolling() && s.spins.at(-1) === result) expect(s.screen()).not.toContain(result);
+        }
+      }
+      clockOf(a.p, T);
+    };
+    // (The owner's page does nothing while it has part of an update.)
+    const open = (r: number): void => {
+      while (stateOf(a.p)?.phase !== 'betting') {
+        a.p.croupier.openBetting(TABLE, r);
+        pass(STEP);
+      }
+    };
+    for (let game = 1; game <= 12; game++) {
+      for (const way of post) way.late = random(3) ? 600 : 12_000;
+      for (let r = 1, rounds = random(5); r <= rounds; r++) {
+        if (r > 1) open(r);
+        pass(random(4_000));
+        fell.push((fell.length * 7) % 37);
+        a.p.casino.writeSettledState(TABLE, { ...stateOf(a.p)!, phase: 'settled', result: fell.at(-1)!, resultAt: T, payouts: {} });
+        pass(STEP + random(8_000));
+      }
+      // To the players and back.
+      while (a.p.table.switchComputedOn(TABLE, 'roulette', clockOf(a.p, T)) !== 'ok') pass(STEP);
+      pass(random(3_000));
+      while (a.p.table.switchComputedOff(TABLE, clockOf(a.p, T)) !== 'ok') pass(STEP);
+      pass(random(3_000));
+      open(1);
+      if (game % 3 > 0) continue;
+      pass(30_000);
+      const last = fell.slice(-12).reverse();
+      for (const s of seats) expect([s.screen(), keptIn(s.p)], `${s.p.name}, game ${game}`).toEqual([last, last]);
+    }
+  });
+
   it('goes on across RUN WITHOUT THE OWNER and BACK TO THE OWNER, and goes with a table taken out of the room', async () => {
     const seats = await seated(1_000, 1_000);
     const [a, b] = seats;
@@ -606,8 +716,13 @@ describe('at an owner-run table', () => {
     T = await play(seats, T, b);
     const owners = [...a.spins].reverse();
     for (const s of seats) expect(s.screen()).toEqual(owners);
+    // (By the table's removals, one more with each change, the pages know which game came later.)
+    const removals = (): number[] => seats.map((s) => s.p.casino.tableRemovals(TABLE));
+    a.p.doc.getMap('casino').set('gone:another-table:c0', 1);
+    expect(removals()).toEqual([0, 0]);
     expect(a.p.table.switchComputedOn(TABLE, 'roulette', clockOf(a.p, T))).toBe('ok');
     sync(T, a.p, b.p);
+    expect(removals()).toEqual([2, 2]); // (the first marks the table too)
     T = room(seats, T, T + 2_000, undefined, (s) => expect(s.screen()).toEqual(owners));
     const { pocket, at } = playRound(seats, T, b);
     for (const s of seats) expect(s.screen()).toEqual([pocket, ...owners]);
@@ -615,6 +730,7 @@ describe('at an owner-run table', () => {
     T = at + 1_000;
     a.p.croupier.noteTablesRunning(clockOf(a.p, T));
     expect(a.p.table.switchComputedOff(TABLE, T)).toBe('ok');
+    expect(removals()).toEqual([3, 2]); // (the guest has yet to hear)
     expect(stateOf(a.p)).toBeNull(); // (no game up)
     a.draw();
     expect(a.screen()).toEqual([pocket, ...owners]);

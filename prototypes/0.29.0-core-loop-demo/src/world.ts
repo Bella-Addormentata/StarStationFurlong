@@ -7410,19 +7410,13 @@ export class World {
         this.croupierNarrated.delete(t.id);
         continue;
       }
-      let beat: { key: string; text: string } | null = null;
-      if (t.kind === "craps-table") {
-        const s = readCrapsTableState(t.id);
-        beat = s ? crapsBeatLine(s) : null;
-      } else {
-        const s = readTableState(t.id);
-        beat = s ? croupierBeatLine(s) : null;
-      }
+      const s = t.kind === "craps-table" ? readCrapsTableState(t.id) : readTableState(t.id);
+      const beat = s && (s.kind === "craps" ? crapsBeatLine(s) : croupierBeatLine(s));
       if (!beat || this.croupierNarrated.get(t.id) === beat.key) continue;
       // A result is called once the ball lies or the dice rest here, as at a
       // players' table.
       const drawn = this.casinoTableVisuals.get(t.id);
-      if (beat.key.endsWith(":settle") && drawn && ownerResultWaits(t.id, gameOf(t), beat.key, tableInMotion(t.id, drawn), frameNow)) continue;
+      if (s.phase === "settled" && drawn && ownerResultWaits(t.id, s, tableInMotion(t.id, drawn), frameNow)) continue;
       const head = standsForItem(t.id).find((x) => x.role != null);
       if (!head) continue;
       // 🔇 Record the beat only once it is actually delivered — a beat first

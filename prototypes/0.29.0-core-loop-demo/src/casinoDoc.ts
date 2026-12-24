@@ -1266,6 +1266,16 @@ export function tableIncRemoved(tableId: string, inc: string): boolean {
   return ensureMap().has(goneKey(tableId, inc));
 }
 
+/** How many removals of a table's incarnations the doc holds marks of. Each
+ *  incarnation ends with its mark before the next one opens, so a later one
+ *  is one with more of them. */
+export function tableRemovals(tableId: string): number {
+  const prefix = goneKey(tableId, '');
+  let n = 0;
+  for (const key of ensureMap().keys()) if (key.startsWith(prefix)) n += 1;
+  return n;
+}
+
 /** Mark incarnation `inc` of a table ended, and the table removed once. */
 function markRemoved(map: Y.Map<unknown>, tableId: string, inc: string): void {
   map.set(goneKey(tableId, inc), 1);

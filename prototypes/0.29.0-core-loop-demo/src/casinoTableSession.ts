@@ -55,7 +55,7 @@ import {
   computedThrowSeenAt, computedIncOf, isComputedFor, readAllBets,
   readAllCrapsBets, readChips, readSeedRecord, readCrapsBackendPref, readCrapsFairnessPref, readCrapsTableState,
   readDiceThrow, readMyBets, readMyCrapsBets, readSeat, readSeats, readTableBook, readTableState, readWheelNumbers,
-  subscribeCasino, tableIncOf, writeCrapsBackendPref, writeCrapsFairnessPref,
+  subscribeCasino, tableIncOf, tableRemovals, writeCrapsBackendPref, writeCrapsFairnessPref,
   writeDiceThrow, writeMyBets, writeMyCrapsBets, writeMySeat, writeTableState, writeWheelNumbers,
 } from './casinoDoc';
 import type { DiceThrow, TableSeat } from './casinoDoc';
@@ -110,7 +110,7 @@ import { escapeHtml } from './htmlEscape';
 import { showHint } from './hud';
 import type { RouletteBet, RouletteTableState } from './games/roulette';
 import { getPlayerId } from './identity';
-import { listLacks, numbersOf, numbersSeen, numbersTurn } from './rouletteNumbers';
+import { listDue, listLacks, merged, numbersSeen, numbersTurn, withRounds } from './rouletteNumbers';
 import type { KeptNumbers, WheelRounds } from './rouletteNumbers';
 
 // ── Tunables ─────────────────────────────────────────────────────────────────
@@ -362,13 +362,22 @@ interface NumberScreen {
   numbers: readonly number[];
   /** All this page makes of that list with its own rounds, one whose ball
    *  still rolls here too. */
-  all: KeptNumbers | null;
+  all: KeptNumbers;
   /** The room's list with what it lacked of them, and when this page's turn
    *  to write that comes… */
   owed: { list: KeptNumbers; text: string; at: number } | null;
-  /** …and the last one it wrote. */
+  /** …and the last one it wrote, and how often. */
   wrote: string;
+  times: number;
 }
+
+/** 🖥 How often a page writes the same list of numbers: when two write at once
+ *  the room keeps one of the lists, and the other's page writes again; two
+ *  that read a round differently don't write over each other for ever. */
+const LIST_WRITES_MAX = 3;
+/** …and how much longer it waits each time, so that what others wrote before
+ *  they heard of it is there by then. */
+const LIST_AGAIN_MS = 5_000;
 
 const runtimes = new Map<string, TableRuntime>();
 let unsubscribeDoc: (() => void) | null = null;
@@ -378,7 +387,7 @@ function runtime(tableId: string): TableRuntime {
   if (!rt || rt.epoch !== casinoDocEpoch()) {
     rt = {
       epoch: casinoDocEpoch(), primed: false, thrownSeed: null, landedRound: 0, spunRound: 0,
-      screen: { kept: null, key: '', src: null, numbers: [], all: null, owed: null, wrote: '' }, rollingPay: 0, computed: null, counted: false,
+      screen: { kept: null, key: '', src: null, numbers: [], all: [], owed: null, wrote: '', times: 0 }, rollingPay: 0, computed: null, counted: false,
       spun: new Map(), flight: null, landed: new Map(), openShow: null, reopened: null, played: new Map(), decidedTo: 0, paid: new Set(),
       inPlay: false, railCap: null, railSeen: 0, resultOn: 0, ownerInc: null,
       dirty: true,
@@ -1223,7 +1232,7 @@ function driveRoulette(id: string, h: CasinoTableVisualHandle, rt: TableRuntime,
   showNumbers(id, h, rt, me, `${inc}|${upTo}|${s.round}|${s.phase}|${s.result}`, last, () => {
     const known = new Map<number, number>();
     for (const x of [last, s]) if (x?.kind === 'roulette' && x.phase === 'settled' && x.result !== null) known.set(x.round, x.result);
-    return { inc, known, from: s.round - 1, upTo };
+    return { inc, nth: tableRemovals(id), known, from: s.round - 1, upTo };
   });
 }
 
@@ -1236,8 +1245,7 @@ function lastFallen(s: RouletteTableState, rt: TableRuntime, rolling: boolean): 
 /** 🖥 Put the wheel's last numbers on the screen in table `id`: those the room
  *  keeps, with this page's own rounds laid over them (rouletteNumbers.ts).
  *  What the room's list lacks of them this page adds when its turn comes, if
- *  no other page has by then. It writes each list once only, so two pages
- *  that read a round differently don't write over each other for ever.
+ *  no other page has by then (LIST_WRITES_MAX).
  *  `rounds` is what this page can tell of the wheel itself (null: nothing
  *  yet, so the numbers stay as they are), and is asked only when that list,
  *  `key` or `src` has changed. */
@@ -1249,25 +1257,25 @@ function showNumbers(
   // (Not off a doc holding part of an update, where a list rewritten reads
   // as gone: what the screen shows stays until the rest comes.)
   if ((kept !== sc.kept || key !== sc.key || src !== sc.src) && casinoWhole(id)) {
+    // (All the page has made of the list stands until that changes, and goes
+    // into the new one: the room lets go of a round, or of a whole
+    // incarnation as the wheel changes hands, before its number is listed.)
+    const base = kept === sc.kept ? sc.all : merged(kept, sc.all);
     const w = rounds();
-    // (What this page still owes the list stands in it: a trim can take the
-    // rounds it was read from meanwhile. When the wheel changes hands, all of
-    // them go at once, and what this page had made of them stands in for the
-    // list: that may lack the last one yet, or still hold one undone since.)
-    let base = kept;
-    if (kept === sc.kept) base = (w && w.inc === kept?.inc ? sc.owed?.list : sc.all) ?? kept;
-    const seen = w ? numbersSeen(base, w) : base;
-    sc.numbers = numbersOf(seen);
-    const text = seen && listLacks(kept, seen, w?.upTo ?? Infinity) ? JSON.stringify(seen) : '';
-    if (text === '' || text === sc.wrote) sc.owed = null;
-    else if (text !== sc.owed?.text) sc.owed = { list: seen!, text, at: Date.now() + numbersTurn(me, seen!.inc, seen!.n[0]?.[0] ?? 0) };
-    sc.all = w ? numbersSeen(base, { ...w, upTo: Infinity }) : base;
+    sc.all = w ? withRounds(base, w) : base;
+    sc.numbers = numbersSeen(sc.all, w);
+    const list = listDue(sc.all, w);
+    const text = listLacks(kept, list, w) ? JSON.stringify(list) : '';
+    const times = text === sc.wrote ? sc.times : 0;
+    if (text === '' || times >= LIST_WRITES_MAX) sc.owed = null;
+    else if (text !== sc.owed?.text) sc.owed = { list, text, at: Date.now() + numbersTurn(me, text) + times * LIST_AGAIN_MS };
     sc.kept = kept;
     sc.key = key;
     sc.src = src;
   }
   h.setNumbers(sc.numbers);
   if (sc.owed && Date.now() >= sc.owed.at && casinoWhole(id) && tablesAwake()) {
+    sc.times = sc.owed.text === sc.wrote ? sc.times + 1 : 1;
     sc.wrote = sc.owed.text;
     writeWheelNumbers(id, sc.owed.list);
     sc.owed = null;
@@ -1366,7 +1374,7 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
     const known = new Map<number, number>();
     for (const r of res.rounds) if (r.pocket !== null) known.set(r.r, r.pocket);
     if (k) known.set(k.round, k.pocket);
-    return { inc: s.inc, known, from: res.base.u, upTo };
+    return { inc: s.inc, nth: tableRemovals(id), known, from: res.base.u, upTo };
   });
 }
 

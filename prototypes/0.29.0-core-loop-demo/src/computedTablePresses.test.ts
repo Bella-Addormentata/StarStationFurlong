@@ -1174,7 +1174,7 @@ describe('the wheel at a computed table', () => {
     draw();
     t.key('i');
     expect(t.said()).toMatch(/PLACE YOUR BETS.*You have 1000 chips\. Your hand is empty\.$/);
-    a.casino.writeWheelNumbers(TABLE, { inc: 'c0', n: [[2, 17], [1, 0]], old: [32] });
+    a.casino.writeWheelNumbers(TABLE, [{ inc: 'c1', nth: 0, n: [[2, 17], [1, 0]] }, { inc: 'c0', nth: 0, n: [[9, 32]] }]);
     draw();
     t.key('i');
     expect(t.said()).toMatch(/Your hand is empty\. The last numbers, newest first: 17, 0, 32\.$/);
