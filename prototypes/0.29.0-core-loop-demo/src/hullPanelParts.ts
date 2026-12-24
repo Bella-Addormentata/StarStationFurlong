@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { SURFACE_BY_EDGE, type NarrowAxis } from './hullSection';
 import {
-  BOOM, CROSSBAR, FLAT_HIGH, FOOT_SLIM, FRAME_THICK, TILT, WING_CELLS, WING_MOUNT, WING_ROOT, footOn, hubAt, sheetsOf, standsUnder, type HullPanel, type PanelSize,
+  BOOM, CROSSBAR, FLAT_HIGH, FOOT_SLIM, FRAME_THICK, TILT, WING_CELLS, WING_MOUNT, WING_ROOT, cableAt, footOn, sheetsOf, standsUnder, type HullPanel, type PanelSize,
 } from './hullPanel';
 import { OFF_WALL, type BuildPart, type Foot } from './moduleBuildParts';
 import { OUT, lay, lengthwise, onSide, type Barrel, type PanelPart, type Piece } from './moduleHullParts';
@@ -124,8 +124,9 @@ function wingOf({ wide, long }: BarrelPanel, at: At, piece: MakePiece, out: THRE
       seam: true, welds: [-1, 0, 1].map((t) => at(s * (x - sheets.size / 2), y + (t * size) / 2.2)), feet: [onBoom(y)],
     },
   ))));
-  const ties = sheets.at.length < 2 ? [] : lengths.flatMap((y) => ways.map((s) => piece('wingTie', 0, at(s * hubAt(wide), y), [0.42, size, 0.05], face, {
-    seam: true, welds: [-1, 1].map((t) => at(s * hubAt(wide), y + (t * size) / 2.2)), feet: [onBoom(y)],
+  const cable = cableAt(wide);
+  const ties = lengths.flatMap((y) => ways.map((s) => piece('wingTie', 0, at(s * cable, y), [0.42, size, 0.05], face, {
+    seam: true, welds: [-1, 1].map((t) => at(s * cable, y + (t * size) / 2.2)), feet: [onBoom(y)],
   })));
   return [[joint], [crossbar(WING_ROOT, onHull(1.6)), ...booms, crossbar(to + 0.05, onBoom(to - 1))], cells, ties];
 }

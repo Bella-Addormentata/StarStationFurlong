@@ -107,6 +107,16 @@ describe('the pieces of a solar panel', () => {
     expect(parts).toHaveLength(panels.reduce((sum, p) => sum + panelPieces(b, panelOnBarrel('x', p)).length, 0));
   });
 
+  it('give the robots something to put up in every step, whatever the size', () => {
+    for (const half of HALVES) {
+      const { narrowAxis } = profileOf(half);
+      for (const panel of panelsOn(half)) {
+        const steps = new Set(panelParts(barrelFor(half), [panelOnBarrel(narrowAxis, panel)]).map((p) => p.step));
+        expect([...steps], JSON.stringify(panel)).toEqual(STEP_WORDS.panels.map((_, step) => step));
+      }
+    }
+  });
+
   it('leave an arm somewhere to stand for every weld, off the hull or on the panel', () => {
     for (const half of HALVES) {
       const b = barrelFor(half);

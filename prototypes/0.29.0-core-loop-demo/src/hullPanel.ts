@@ -134,6 +134,10 @@ export function sheetsOf(wide: number): { at: number[]; size: number } {
   return { at: Array.from({ length: n }, (_, i) => MIDDLE + size / 2 + i * (size + BETWEEN)), size };
 }
 
+/** Where the cable runs on one side of the boom, from there: between the two
+ *  sheets, or between the boom and the only one. */
+export const cableAt = (wide: number): number => (sheetsOf(wide).at.length > 1 ? hubAt(wide) : (BOOM / 2 + MIDDLE) / 2);
+
 /** How many square metres of cells a panel has. */
 export function cellsOn({ kind, wide, long }: PanelSize): number {
   const across = kind === 'flat' ? wide : 2 * sheetsOf(wide).at.length * sheetsOf(wide).size;
