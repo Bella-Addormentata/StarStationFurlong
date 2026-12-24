@@ -173,6 +173,32 @@ export function joined(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return g;
 }
 
+/** What there is of a geometry on the side of `plane` that this looks to. A
+ *  solid is open where it is cut. */
+export function cutOff(g: THREE.BufferGeometry, plane: THREE.Plane): THREE.BufferGeometry {
+  const at = g.getAttribute('position');
+  const off = Array.from({ length: at.count }, (_, i) => plane.distanceToPoint(new THREE.Vector3().fromBufferAttribute(at, i)));
+  // Each corner that is left: how far on the way from one of the old to the next.
+  const corners: Array<readonly [from: number, to: number, way: number]> = [];
+  for (let i = 0; i < at.count; i += 3) {
+    const left = [0, 1, 2].flatMap((k): typeof corners => {
+      const [a, b] = [i + k, i + ((k + 1) % 3)];
+      const crosses = (off[a] > 0) !== (off[b] > 0);
+      return [...(off[a] > 0 ? [[a, a, 0] as const] : []), ...(crosses ? [[a, b, off[a] / (off[a] - off[b])] as const] : [])];
+    });
+    for (let k = 1; k + 1 < left.length; k++) corners.push(left[0], left[k], left[k + 1]);
+  }
+  const cut = new THREE.BufferGeometry();
+  for (const [name, was] of Object.entries(g.attributes)) {
+    const parts = Array.from({ length: was.itemSize }, (_, n) => n);
+    cut.setAttribute(name, new THREE.Float32BufferAttribute(
+      corners.flatMap(([a, b, way]) => parts.map((n) => THREE.MathUtils.lerp(was.getComponent(a, n), was.getComponent(b, n), way))), was.itemSize,
+    ));
+  }
+  g.dispose();
+  return cut;
+}
+
 export function placed(g: THREE.BufferGeometry, x: number, y: number, z: number, turn?: (g: THREE.BufferGeometry) => void): THREE.BufferGeometry {
   turn?.(g);
   return g.translate(x, y, z);

@@ -44,7 +44,7 @@ const UNIT: Partial<Record<PartShape, (look: number) => THREE.BufferGeometry>> =
 };
 
 /** The docking ring: a bolted flange with a lip round the opening. */
-const RING_PROFILE: readonly Range[] = [
+export const RING_PROFILE: readonly Range[] = [
   [RING_INNER, -0.25], [RING_INNER, 0.5], [RING_INNER + 0.24, 0.5], [RING_INNER + 0.24, 0.25],
   [RING_OUTER, 0.25], [RING_OUTER, -0.25], [RING_INNER, -0.25],
 ];

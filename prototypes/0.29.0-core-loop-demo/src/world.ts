@@ -360,7 +360,7 @@ export interface PeerDressParts {
   phone?: boolean;
 }
 import { buildOctagonHull } from "./octagonHull";
-import { atlasHulls, fittingAlone, mountedGroup, ownModule } from "./platedHull";
+import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
 import { ROT_WALL, exteriorItems } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
@@ -570,6 +570,8 @@ export class World {
   /** 🚪 #159: what the live hull's door apertures were cut from (see
    *  hullDoorSignature) — lets a refresh skip an identical rebuild. */
   private octagonHullDoorSig = "";
+  /** 🛰️ The hull's plates under the floor, over that barrel, for the room view. */
+  private underside: { shell: ReturnType<typeof buildUnderside>; key: string } | null = null;
   /** 📐 shapeSignature() when reconcileRoomShape last followed the room, and
    *  the size the platform stands at. */
   private shapeSig = "";
@@ -1477,6 +1479,25 @@ export class World {
     // window-slice rebuild that preserves the current selection by id (mirrors
     // reconcileDoorLayout → onDoorLayoutChanged); a no-op outside edit mode.
     if (roomEdit.isEditModeActive()) roomEdit.onWindowLayoutChanged();
+    this.refreshUnderside();
+  }
+
+  /** 🛰️ Lay the plates under the floor over the barrel again, once they are to
+   *  lie another way: with the barrel, and twice a second (refreshBuilds), as
+   *  a docking ring moves when a door comes into use, and an end cap comes off
+   *  as the module gets longer. */
+  private refreshUnderside(): void {
+    if (!OCTAGON_HULL) return;
+    const { halfX, halfZ, cupolas, doors, windows } = ownModule();
+    const cap = this.endCapOff();
+    const hull = { halfX, halfZ, cupolas, doors, windows, ...(cap && { off: { cap: false as const, ...cap } }) };
+    const key = JSON.stringify(hull);
+    if (this.underside?.key === key) return;
+    this.underside?.shell.dispose();
+    const shell = buildUnderside(hull);
+    shell.group.visible = false; // until the next frame
+    this.platformGroup.add(shell.group);
+    this.underside = { shell, key };
   }
 
   /**
@@ -4530,6 +4551,9 @@ export class World {
       });
     }
 
+    // 🛰️ From inside, in first person, there is only the barrel to be seen.
+    if (this.underside) this.underside.shell.group.visible = zoomLevel === 2 && !this.hullEditView;
+
     // 🛑📐 Placement-view sync: the room-shell aid shows only in the iso
     // room view, and the wide framing re-arms on return to it (it releases
     // before the exterior view snapshots its own zoom baseline).
@@ -7073,6 +7097,7 @@ export class World {
     this.lengthJob = room.builds.find(isLengthBuild) ?? null;
     this.refreshLengthSite();
     this.refreshOutside(room.builds.filter(isHullBuild));
+    this.refreshUnderside();
     return room;
   }
 
