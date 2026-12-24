@@ -1,0 +1,122 @@
+/**
+ * 🍅 Picking what is ripe on a plant rack, and giving the rest CO₂ out of the station's
+ * tanks (plantsHere.ts, co2Here.ts), as the room and the station have it then.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  const store = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+  };
+});
+
+import * as Y from 'yjs';
+import { airHere, setAirHere } from './airState';
+import { CO2_UNIT } from './co2';
+import { co2Here } from './co2Here';
+import type { GasWord } from './gasWords';
+import { SHELVES, hoursLeft } from './plants';
+import { feedPlants, pickCrop } from './plantsHere';
+import { harvestIntoAtlas, notePowerInAtlas, readAtlas } from './stationAtlas';
+import { airAndPowerAt } from './stationAir';
+import { bindWaterDoc, noteSown, sownOn } from './waterDoc';
+
+const HOUR = 3_600_000;
+const NOW = 1_800_000_000_000;
+const power = { use: 0, make: 0, air: { builtIn: 2, oxygen: 0, scrubs: 4, plants: 0, players: 2 } };
+const word = (units: number, over: Partial<GasWord> = {}): GasWord => ({ held: units * CO2_UNIT, hold: 48 * CO2_UNIT, rate: 0, at: Date.now(), ...over });
+
+/** What main.ts does once a second. */
+const lookAgain = (): void => setAirHere(airAndPowerAt(readAtlas(), 'module-a', { cols: 2, rows: 2 }, 2, Date.now()).air);
+const hold = (tank?: number): void => {
+  harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { ...power, ...(tank && { co2Tank: tank * CO2_UNIT }) }, doors: [] });
+  lookAgain();
+};
+const left = (): number[] => SHELVES.map((crop) => hoursLeft(crop, sownOn('r')[crop.name]!, Date.now()));
+
+let doc: Y.Doc;
+beforeEach(() => {
+  localStorage.removeItem('ssf-station-atlas');
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  setAirHere(null);
+  bindWaterDoc(doc = new Y.Doc());
+  noteSown(['r'], NOW - 5 * HOUR);
+});
+
+describe('picking', () => {
+  it('takes what is ripe, once, and that grows again', () => {
+    expect([pickCrop('r', 'lettuce'), pickCrop('r', 'lettuce'), pickCrop('r', 'basil')]).toEqual([true, false, false]);
+    expect(left()).toEqual([19, 5, 4]);
+    vi.setSystemTime(NOW + 5 * HOUR);
+    expect([pickCrop('r', 'basil'), pickCrop('r', 'lettuce')]).toEqual([true, true]);
+    expect(left()).toEqual([14, 7, 4]);
+  });
+
+  it('is nothing at a rack that is still dry', () => {
+    expect(pickCrop('dry', 'lettuce')).toBe(false);
+    expect([...doc.getMap('water').keys()]).toEqual(['sown:r']);
+  });
+});
+
+describe('the CO₂ of the station', () => {
+  it('is none to give while the air is not known, or without a tank for it', () => {
+    expect(co2Here()).toBeUndefined();
+    hold();
+    expect(co2Here()).toBeNull();
+    feedPlants('r');
+    expect(left()).toEqual([19, 5, 0]);
+    // Nor once the robots have taken off the last one.
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12) } });
+    lookAgain();
+    expect(co2Here()).toBe(12);
+    vi.setSystemTime(NOW + 1000);
+    hold();
+    expect(co2Here()).toBeNull();
+  });
+
+  it('puts the plants ahead and is gone from the tanks at once, for the others too', () => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12.5) } });
+    lookAgain();
+    expect(co2Here()).toBe(12);
+    feedPlants('r');
+    expect(left()).toEqual([14, 0, 0]);
+    expect(co2Here()).toBe(7);
+    lookAgain();
+    expect(airHere()!.co2!.held).toBeCloseTo(7500, 3);
+    // The next to be ripe are the tomatoes, which take more than there is.
+    feedPlants('r');
+    expect([left(), co2Here()]).toEqual([[7, 0, 0], 0]);
+    feedPlants('r');
+    expect([left(), co2Here()]).toEqual([[7, 0, 0], 0]);
+  });
+
+  it('that somebody else has just used up is not there twice', () => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12) } });
+    lookAgain();
+    notePowerInAtlas({ 'module-a': { co2: word(2, { at: NOW + 1 }) } });
+    feedPlants('r');
+    expect([left(), co2Here()]).toEqual([[19, 5, 0], 2]);
+    feedPlants('r');
+    expect([left(), co2Here()]).toEqual([[17, 3, 0], 0]);
+  });
+
+  it('goes on filling as it did', () => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(48, { rate: 2 * CO2_UNIT }) } });
+    lookAgain();
+    expect(airHere()!.co2!.rate).toBe(0);
+    vi.setSystemTime(NOW + 60_000);
+    feedPlants('r');
+    vi.setSystemTime(NOW + 6 * 60_000);
+    lookAgain();
+    expect(airHere()!.co2!).toMatchObject({ rate: 2 * CO2_UNIT });
+    expect(airHere()!.co2!.held).toBeCloseTo(43 * CO2_UNIT + (2 * CO2_UNIT * 5) / 60, 3);
+  });
+});

@@ -618,6 +618,7 @@ import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
 import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
 import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from "./airState";
+import { SNACK_S, type SnackKind } from "./snack";
 import { airAndPowerAt } from "./stationAir";
 import { co2ToTell } from "./co2Here";
 import { hydrogenToTell } from "./hydrogenHere";
@@ -7578,6 +7579,8 @@ interface PlayerEntry {
   look?: FoxLook;
   /** 📞 On a phone call: the fox holds a phone to its ear (peerLooks.ts). */
   phone?: boolean;
+  /** 🍅 What the fox is eating, while it does (snack.ts). */
+  snack?: SnackKind;
 }
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
@@ -7602,6 +7605,15 @@ function applyOwnLook(raw: unknown): FoxLook {
  *  our players entry says so for the room's other pages. */
 let onPhoneCall = false;
 
+/** 🍅 What our fox is eating: our players entry says so for as long as it
+ *  takes, and the room's other pages have it eat there too. */
+let eating: { kind: SnackKind; until: number } | null = null;
+function tellOfEating(kind: SnackKind): void {
+  window.clearTimeout(eating?.until);
+  eating = { kind, until: window.setTimeout(() => { eating = null; updateLocalPlayerEntry(); }, SNACK_S * 1000) };
+  updateLocalPlayerEntry();
+}
+
 function updateLocalPlayerEntry(): void {
   const sync = yjsSync;
   // (The id is still that of the player who leaves then, and the key is not.)
@@ -7622,6 +7634,7 @@ function updateLocalPlayerEntry(): void {
     ...(myTickLane ? { lane: myTickLane } : {}),
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
+    ...(eating ? { snack: eating.kind } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -15074,8 +15087,10 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    return outfit || look || found.phone ? { outfit, look, ...(found.phone ? { phone: true } : {}) } : null;
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}) };
+    return outfit || look || found.phone || found.snack ? { outfit, look, ...does } : null;
   });
+  world.onEat = tellOfEating;
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and

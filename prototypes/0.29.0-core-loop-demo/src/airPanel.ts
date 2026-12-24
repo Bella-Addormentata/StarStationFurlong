@@ -8,7 +8,7 @@
  * Pure: strings in, HTML out. Pinned by airPanel.test.ts.
  */
 
-import { CO2_UNIT } from './co2';
+import { wholeCo2 } from './co2';
 import { kw } from './power';
 import { panelRow, panelWarning, type ScreenLine } from './powerPanel';
 import type { AirHere } from './stationAir';
@@ -41,7 +41,7 @@ const HELPS = {
 function co2Row({ players: aboard, co2 }: AirHere): string {
   if (!co2) return '';
   const { held, hold, scrubs, rate } = co2;
-  const units = (n: number): string => Math.floor(n / CO2_UNIT).toLocaleString('en-US');
+  const units = (n: number): string => wholeCo2(n).toLocaleString('en-US');
   const who = scrubs < aboard ? `${scrubs} of the ${aboard} aboard breathe` : aboard === 1 ? 'the one player aboard breathes' : `the ${aboard} players aboard breathe`;
   const fills = rate > 0
     ? `The air scrubbers put in what ${who} out: ${units(rate)} an hour`

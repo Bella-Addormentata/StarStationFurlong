@@ -9,6 +9,8 @@
  *   `pool:<item>` → when it was put in, in ms
  *   `was:<item>`  → what was in one that stood full and was taken out
  *   `sown:<item>` → when a plant rack first had its water, in ms (plants.ts)
+ *   `sown:<item>:<crop>` → from when one of its shelves counts as sown since then: it
+ *                   was picked, or had CO₂
  *
  * How full a pool is, is never written. One without a `pool:` entry is full: it
  * stood there before there was ice, or a game from before put it in. Taken out,
@@ -32,12 +34,14 @@ import * as Y from 'yjs';
 import { tanksIn } from './exteriorDoc';
 import type { FurnitureKind } from './furniture';
 import { waterRoom } from './hullTank';
+import { SHELVES, type Sown } from './plants';
 import { comesFirst, iceToFill, isTally, isWhen, type PoolNews, type WaterNews } from './water';
 
 export interface OwnWater extends WaterNews {
   /** The pools by item id, in the same order. */
   ids: string[];
-  /** When the plants of each rack were sown, by item id. */
+  /** When the plants of each rack were sown, by item id, and those of one shelf since
+   *  (sownOn). */
   sown: ReadonlyMap<string, number>;
 }
 
@@ -137,6 +141,24 @@ export function noteSown(ids: readonly string[], now = Date.now()): void {
   for (const id of ids) if (!sown.has(id)) ensureMap().set(`sown:${id}`, now);
 }
 
+/** From when what is on each shelf of a rack counts as sown; nothing until it has its
+ *  water. */
+export function sownOn(rack: string): Sown {
+  const { sown } = ownWater();
+  const first = sown.get(rack);
+  return first === undefined ? {} : Object.fromEntries(SHELVES.map(({ name }) => [name, sown.get(`${rack}:${name}`) ?? first]));
+}
+
+/** These of its shelves count as sown from then on. */
+export function noteShelves(rack: string, sown: Sown): void {
+  const map = ensureMap();
+  map.doc!.transact(() => {
+    for (const [name, at] of Object.entries(sown)) map.set(`sown:${rack}:${name}`, at);
+  });
+}
+
+const sownKeys = (id: string): string[] => [`sown:${id}`, ...SHELVES.map(({ name }) => `sown:${id}:${name}`)];
+
 /** What stood in a layout before a change and after it, and which pieces were
  *  written: what takes water and came is empty, and what went leaves its water.
  *  Part of the change's own transaction (furnitureDoc.ts). */
@@ -146,12 +168,12 @@ export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>
     if (after.get(id) === kind || iceToFill(kind) === 0) continue;
     if (map.has(`pool:${id}`)) map.delete(`pool:${id}`);
     else map.set(`was:${id}`, iceToFill(kind));
-    if (map.has(`sown:${id}`)) map.delete(`sown:${id}`);
+    for (const key of sownKeys(id)) if (map.has(key)) map.delete(key);
   }
   // One moved while somebody else takes it out stays, and so does this.
   for (const id of written) {
     if (before.get(id) !== after.get(id)) continue;
-    for (const key of [`pool:${id}`, `sown:${id}`]) if (map.has(key)) map.set(key, map.get(key));
+    for (const key of [`pool:${id}`, ...sownKeys(id)]) if (map.has(key)) map.set(key, map.get(key));
   }
   for (const [id, kind] of after) if (before.get(id) !== kind && iceToFill(kind) > 0) map.set(`pool:${id}`, now);
 }

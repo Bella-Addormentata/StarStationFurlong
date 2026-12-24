@@ -67,6 +67,7 @@ import { InputManager } from "./input";
 import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
+import type { SnackKind } from "./snack";
 import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
 import { roomWalkBounds, clampToRoomWalk } from "./floorPlanDoc";
@@ -1187,6 +1188,11 @@ export class Player {
    *  forward, 1 = raised to the muzzle; null = release). */
   public setDrinkHold(raise: number | null): void {
     this.character.setDrinkHold(raise);
+  }
+
+  /** 🍅 The fox eats something out of its paw (snack.ts). */
+  public eat(kind: SnackKind): void {
+    this.character.eat(kind);
   }
 
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */

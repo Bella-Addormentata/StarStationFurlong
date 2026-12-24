@@ -2,8 +2,8 @@
  * 🌫️ What the CO₂ tanks of a station hold, by the clock (co2.ts, gasWords.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { co2Words, inCo2Tank } from './co2';
-import { COUNTS_FOR_MS, SAID_AGAIN_MS, type GasTank, type GasWord } from './gasWords';
+import { co2Out, co2Words, inCo2Tank, wholeCo2 } from './co2';
+import { COUNTS_FOR_MS, SAID_AGAIN_MS, cleanWord, type GasTank, type GasWord } from './gasWords';
 
 const HOUR = 3_600_000;
 const MIN = 60_000;
@@ -25,6 +25,25 @@ describe('what a CO₂ tank holds', () => {
   it('is full at some time, and loses nothing', () => {
     expect(inCo2Tank(tank('a', HOLD - 100, 6000), T + 5 * MIN)).toBe(HOLD);
     expect(inCo2Tank(tank('a', 1000, 0), T + 1e6 * HOUR)).toBe(1000);
+  });
+});
+
+describe('taking some out', () => {
+  it('leaves each tank as full as the others, and it fills on', () => {
+    const tanks = [tank('a', 24_000, 1000), tank('b', 12_000, 0, 24_000), { roomId: 'c', hold: HOLD }];
+    expect(co2Out(tanks, 18, T)).toEqual({ a: word(12_000, 1000, HOLD, T + 1), b: word(6000, 0, 24_000, T + 1) });
+    // (Also one that was full, once there is room again.)
+    expect(co2Out([tank('a', HOLD, 3000)], 12, T + 5 * MIN)).toEqual({ a: word(36_000, 3000, HOLD, T + 5 * MIN) });
+    expect(co2Out([tank('a', HOLD, 3000)], 12, T + HOUR)).toEqual({ a: word(36_000, 0, HOLD, T + HOUR) });
+  });
+
+  it('is all of it or nothing, and it counts by whole units', () => {
+    const two = [tank('a', 1999.5, 0), tank('b', 1000, 0)];
+    expect([all(two, T), 3000, 2999.999, 0].map(wholeCo2)).toEqual([2, 3, 3, 0]);
+    expect([co2Out(two, 3, T), co2Out([], 1, T)]).toEqual([null, null]);
+    expect(all(told(two, co2Out(two, 2, T)!), T + 1)).toBeCloseTo(999.5, 6);
+    // (A hair short of the last one is as good, and leaves a word that makes sense.)
+    expect(cleanWord(co2Out([tank('a', 2999.9999, 0)], 3, T)!.a)).toEqual(word(0, 0, HOLD, T + 1));
   });
 });
 
@@ -55,7 +74,7 @@ describe('the words it takes', () => {
     expect(inCo2Tank(half, T + 100 * HOUR)).toBeCloseTo((8000 + 1000 / 6) / 2, 6);
   });
 
-  it('with players coming and going for days, it holds what they breathed out while aboard', () => {
+  it('with players coming and going for days, it holds what they breathed out while aboard, and nobody takes more', () => {
     let seed = 5;
     const rand = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
     for (let round = 0; round < 40; round++) {
@@ -71,6 +90,15 @@ describe('the words it takes', () => {
         }
         held = Math.min(hold, held + (players * 1000 * (now - from)) / HOUR);
         // (The shares are whole numbers, and each of them is told anew.)
+        expect(Math.abs(all(tanks, now) - held)).toBeLessThan(5);
+        // Some of it is used, where there is as much.
+        const units = rand(8);
+        const words = co2Out(tanks, units, now);
+        if (Math.abs(held - units * 1000) > 5) expect(words !== null).toBe(held > units * 1000);
+        if (words) {
+          tanks = told(tanks, words);
+          held = Math.max(0, held - units * 1000);
+        }
         expect(Math.abs(all(tanks, now) - held)).toBeLessThan(5);
         // The game is closed without a word, and somebody comes back later.
         const away = rand(2) * rand(50 * HOUR);

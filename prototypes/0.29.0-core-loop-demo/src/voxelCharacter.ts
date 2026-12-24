@@ -68,6 +68,7 @@ export interface CallFace {
   smile: number;
 }
 import type { EyeShape, FoxLookParts } from './foxLook';
+import { Snack, type Bite, type SnackKind } from './snack';
 import { vatPallorHex } from './vatGauge';
 
 export type CharacterState = 'idle' | 'walk' | 'sit_chair' | 'sit_ground' | 'sleep' | 'swim' | 'dive';
@@ -2075,6 +2076,35 @@ export class VoxelCharacter {
     this.drinkHold = raise;
   }
 
+  /** 🍅 What it is eating out of its right paw, and how far out that arm hung
+   *  before. */
+  private snack: Snack | null = null;
+  private armHung = 0;
+
+  public eat(kind: SnackKind): void {
+    if (this.snack) this.snack.dispose();
+    else this.armHung = this.rightArm.rotation.z;
+    this.snack = new Snack(kind);
+    // (In the fingers, upright while the arm is up.)
+    this.snack.group.position.set(-0.02, -0.56, 0.08);
+    this.snack.group.rotation.x = Math.PI / 2;
+    this.rightArm.add(this.snack.group);
+  }
+
+  /** Where the paw is with it; null while it eats nothing. */
+  private stepSnack(delta: number): Bite | null {
+    if (!this.snack) return null;
+    const bite = this.snack.step(delta);
+    // (With a phone or a drink in that paw there is nothing to be seen of it.)
+    const seen = !this.phoneToEar && this.drinkHold === null;
+    this.snack.group.visible = seen;
+    if (bite) return seen ? bite : null;
+    this.snack.dispose();
+    this.snack = null;
+    if (!this.phoneToEar) this.rightArm.rotation.z = this.armHung;
+    return null;
+  }
+
   /** 📞 On a phone call: a small phone held to the ear, the paw raised. */
   private phoneToEar: THREE.Group | null = null;
 
@@ -2151,6 +2181,7 @@ export class VoxelCharacter {
     const state = STATES[this.currentState];
 
     const lerpSpeed = Math.min(10 * delta, 1);
+    const armWas = this.rightArm.rotation.x;
 
     // ── 1. Root height interpolation (for sitting states) ────────────────────
     this.torso.position.y = THREE.MathUtils.lerp(
@@ -2247,12 +2278,14 @@ export class VoxelCharacter {
       : this.currentState === 'idle' || this.currentState === 'swim'
         ? Math.sin(time * 1.4) * 0.02
         : 0;
+    // 🍅 It bends its head to each bite.
+    const bite = this.stepSnack(delta);
     const headLifeZ = this.currentState === 'walk'
       ? Math.sin(time * 4) * 0.04
       : this.currentState === 'idle' || this.currentState === 'swim'
         ? Math.sin(time * 0.9) * 0.03
         : 0;
-    this.head.rotation.x = THREE.MathUtils.lerp(this.head.rotation.x, headLifeX, lerpSpeed);
+    this.head.rotation.x = THREE.MathUtils.lerp(this.head.rotation.x, headLifeX + (bite?.raise ?? 0) * 0.16, lerpSpeed);
     this.head.rotation.z = THREE.MathUtils.lerp(this.head.rotation.z, headLifeZ, lerpSpeed);
     if (this.callFace) this._applyCallHead(this.callFace);
 
@@ -2289,6 +2322,11 @@ export class VoxelCharacter {
         target,
         Math.min(14 * delta, 1),
       );
+    } else if (bite) {
+      // 🍅 Held out, and in to the muzzle for each bite, whatever the state had
+      // the arm do.
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(armWas, -0.9 * (bite.out + bite.raise), Math.min(14 * delta, 1));
+      this.rightArm.rotation.z = this.armHung - bite.raise * (this.armHung + 0.48);
     }
 
     // Face expression — blink + smile. Asleep ⇒ eyes held fully closed (the

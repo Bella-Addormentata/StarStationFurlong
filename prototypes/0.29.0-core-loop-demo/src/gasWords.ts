@@ -84,14 +84,19 @@ export function inTank({ hold, word }: GasTank, now: number, manned: Manned): nu
   return hold < word.hold ? (held * hold) / word.hold : held;
 }
 
-/** How fast that changes by the last word on it: not at all once it is full or
- *  empty, or the word no longer counts. */
+/** How fast that is to change by the last word on it: not at all once the word no
+ *  longer counts… */
+const rateOf = ({ word }: GasTank, now: number, manned: Manned): number =>
+  (word && !(isManned(word.rate, manned) && now - word.at >= COUNTS_FOR_MS) ? word.rate : 0);
+
+/** …and how fast it does: not at all once it is full, or empty. */
 function flowOf(tank: GasTank, now: number, manned: Manned): number {
-  const { rate, at } = tank.word ?? { rate: 0, at: now };
-  const held = inTank(tank, now, manned);
-  const goesOn = rate < 0 ? held > 0 : held < tank.hold;
-  return goesOn && !(isManned(rate, manned) && now - at >= COUNTS_FOR_MS) ? rate : 0;
+  const [rate, held] = [rateOf(tank, now, manned), inTank(tank, now, manned)];
+  return (rate < 0 ? held > 0 : held < tank.hold) ? rate : 0;
 }
+
+/** A new word on one: later than the last, whatever the clock here says. */
+const wordOn = ({ hold, word }: GasTank, held: number, rate: number, now: number): GasWord => ({ held, hold, rate, at: Math.max(now, (word?.at ?? 0) + 1) });
 
 /**
  * The new words it takes for these tanks to fill at `rate` together (less than
@@ -116,15 +121,16 @@ export function gasWords(tanks: readonly GasTank[], rate: number, now: number, m
     || (flowIn(tank) === 0 && shareOf(tank) !== 0);
   // (The shares are whole numbers: together they can be off by a few.)
   if (Math.abs(flow - rate) <= tanks.length && !tanks.some(wrong)) return {};
-  const words: Record<string, GasWord> = {};
-  for (const tank of tanks) {
-    const { roomId, hold, word } = tank;
-    const next = shareOf(tank);
-    if (!word && next === 0) continue;
-    Object.defineProperty(words, roomId, {
-      value: { held: inside(tank), hold, rate: next, at: Math.max(now, (word?.at ?? 0) + 1) },
-      enumerable: true, configurable: true, writable: true,
-    });
-  }
-  return words;
+  return Object.fromEntries(tanks.filter((tank) => tank.word || shareOf(tank) !== 0).map((tank) => [tank.roomId, wordOn(tank, inside(tank), shareOf(tank), now)]));
+}
+
+/** The new words by which so much is gone out of these tanks at once, the same part of
+ *  what is in each, and all else goes on; null where there is not as much. */
+export function takenOut(tanks: readonly GasTank[], amount: number, now: number, manned: Manned): Record<string, GasWord> | null {
+  const all = tanks.reduce((sum, tank) => sum + inTank(tank, now, manned), 0);
+  // (What is in them is worked out by the millisecond, and rounded.)
+  if (amount > all + 0.001) return null;
+  const stays = Math.max(0, 1 - amount / all);
+  return Object.fromEntries(tanks.map((tank) => [tank, inTank(tank, now, manned)] as const).filter(([, held]) => held > 0)
+    .map(([tank, held]) => [tank.roomId, wordOn(tank, held * stays, rateOf(tank, now, manned), now)]));
 }

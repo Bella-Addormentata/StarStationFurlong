@@ -10,8 +10,9 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BASIL, GREEN_LETTUCE, TOMATO, basilLeaves, lettuceLeaves, stem, whorl } from './cropShapes';
 import type { BuildCtx } from './furniture';
-import { SHELVES, grownBy } from './plants';
+import { FRUIT_FROM, SHELVES, grownBy, type Sown } from './plants';
 import { rises } from './poolWater';
 
 /** The rack, m. */
@@ -28,35 +29,8 @@ const BACK_TALL = BOARD_OVER + 0.055;
 /** The rows of plants on a shelf. */
 const ROWS = [-0.16, 0.16] as const;
 
-/** A leaf from the origin out along +x: up to its middle, and over to its tip. */
-function leaf(long: number, wide: number, up: number, tip: number): THREE.BufferGeometry {
-  const [mid, half] = [long * 0.55, wide / 2];
-  const corners = [
-    [0, 0, 0], [mid, up, half], [mid, up, -half],
-    [mid, up, half], [long, tip, 0], [mid, up, -half],
-  ];
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(corners.flat(), 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/** So many leaves round a stem at this height, the first at an angle. */
-const whorl = (count: number, y: number, first: number, of: [long: number, wide: number, up: number, tip: number]): THREE.BufferGeometry[] => (
-  Array.from({ length: count }, (_, i) => leaf(...of).rotateY(first + (i / count) * Math.PI * 2).translate(0, y, 0)));
-
-const stem = (tall: number): THREE.BufferGeometry => {
-  const geometry = new THREE.CylinderGeometry(0.006, 0.01, tall, 5).translate(0, tall / 2, 0).toNonIndexed();
-  geometry.deleteAttribute('uv');
-  return geometry;
-};
-
-const lettuce = (): THREE.BufferGeometry => mergeGeometries([
-  ...whorl(7, 0, 0, [0.14, 0.11, 0.05, 0.035]), ...whorl(6, 0.01, 0.4, [0.1, 0.09, 0.08, 0.09]), ...whorl(4, 0.02, 0.2, [0.05, 0.06, 0.09, 0.12]),
-]);
-const basil = (): THREE.BufferGeometry => mergeGeometries([
-  stem(0.22), ...[0.04, 0.09, 0.14, 0.19].flatMap((y, i) => whorl(4, y, i * 0.8, [0.1 - i * 0.012, 0.06, 0.025, 0.005])), ...whorl(4, 0.22, 0.3, [0.045, 0.035, 0.02, 0.02]),
-]);
+const lettuce = (): THREE.BufferGeometry => mergeGeometries(lettuceLeaves().flat());
+const basil = (): THREE.BufferGeometry => mergeGeometries([stem(0.22), ...basilLeaves().flat()]);
 const tomatoes = (): THREE.BufferGeometry => mergeGeometries([
   stem(0.33), ...[0.07, 0.14, 0.2, 0.26, 0.32].flatMap((y, i) => whorl(4, y, i * 0.7, [0.13 - i * 0.014, 0.055, 0.03, -0.015])),
 ]);
@@ -70,16 +44,19 @@ interface Grows {
   size(grown: number): number;
   at: readonly THREE.Vector3[];
   whole: Float32Array;
-  shown: number;
+  /** The size they are shown in; undefined until they have been. */
+  shown?: number;
 }
 
 /** From seedlings to full size. */
 const SEEDLING = 0.14;
 const leafy = (grown: number): number => SEEDLING + (1 - SEEDLING) * Math.sqrt(grown);
 /** Fruit comes last. */
-const fruity = (grown: number): number => Math.max(0, (grown - 0.6) / 0.4);
+const fruity = (grown: number): number => Math.max(0, (grown - FRUIT_FROM) / (1 - FRUIT_FROM));
 /** Fewer steps than anybody sees, each of which moves every leaf. */
 const STEPS = 200;
+/** What is picked, or had CO₂, takes this long from nothing to full size, s. */
+const GOES_IN_S = 0.9;
 
 function resize(mesh: THREE.Mesh, { at, whole }: Grows, size: number): void {
   const position = mesh.geometry.attributes.position as THREE.BufferAttribute;
@@ -142,33 +119,41 @@ export function buildPlantRack(ctx: BuildCtx): void {
       material.side = THREE.DoubleSide;
       const mesh = place(geometry, material, 0, 0, 0);
       geometry.computeBoundingSphere();
-      const grows: Grows = { shelf, size, at, whole: Float32Array.from(geometry.attributes.position.array), shown: 1 };
+      const grows: Grows = { shelf, size, at, whole: Float32Array.from(geometry.attributes.position.array) };
       mesh.userData.grows = grows;
-      resize(mesh, grows, (grows.shown = 0));
+      resize(mesh, grows, 0);
     };
     // (Lit from right above: they shine a little by themselves.)
     if (shelf === 0) {
       grow(tomatoes, spots, m(0x4f9a3d, 0.75, 0, 0x2f6a24, 0.3), leafy);
-      grow(fruits, spots, m(0xe23c28, 0.35, 0, 0xa01c10, 0.35), fruity);
+      grow(fruits, spots, m(TOMATO[0], 0.35, 0, TOMATO[1], 0.35), fruity);
     } else if (shelf === 1) {
-      grow(basil, spots, m(0x3d8a45, 0.6, 0, 0x1f5a2c, 0.3), leafy);
+      grow(basil, spots, m(BASIL[0], 0.6, 0, BASIL[1], 0.3), leafy);
     } else {
       // Green heads and red ones by turns.
-      grow(lettuce, spots.filter((_, i) => i % 2 === 0), m(0x8ccb4e, 0.75, 0, 0x4d8a22, 0.3), leafy);
+      grow(lettuce, spots.filter((_, i) => i % 2 === 0), m(GREEN_LETTUCE[0], 0.75, 0, GREEN_LETTUCE[1], 0.3), leafy);
       grow(lettuce, spots.filter((_, i) => i % 2 === 1), m(0x9a3f58, 0.7, 0, 0x5f1f34, 0.3), leafy);
     }
   }
 }
 
-/** Show the plants of a rack as they are by now: nothing until they were sown. */
-export function showPlants(rack: THREE.Object3D, sown: number | undefined, now: number): void {
+/** Show the plants of a rack as they are by now: nothing until they were sown. Those
+ *  that are another size than `dt` seconds ago go there little by little: true while
+ *  some still do. */
+export function showPlants(rack: THREE.Object3D, sown: Sown, now: number, dt = Infinity): boolean {
+  let going = false;
   rack.traverse((part) => {
     const grows = part.userData.grows as Grows | undefined;
     if (!grows) return;
-    const grown = sown === undefined ? 0 : Math.round(grownBy(SHELVES[grows.shelf], sown, now) * STEPS) / STEPS;
-    const size = sown === undefined ? 0 : grows.size(grown);
+    const crop = SHELVES[grows.shelf];
+    const from = sown[crop.name];
+    const to = from === undefined ? 0 : grows.size(Math.round(grownBy(crop, from, now) * STEPS) / STEPS);
+    const [was, step] = [grows.shown ?? to, dt / GOES_IN_S];
+    const size = Math.min(was + step, Math.max(was - step, to));
+    if (size !== to) going = true;
     if (size === grows.shown) return;
     grows.shown = size;
     resize(part as THREE.Mesh, grows, size);
   });
+  return going;
 }

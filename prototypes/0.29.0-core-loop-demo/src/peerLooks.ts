@@ -23,6 +23,7 @@
  */
 
 import { cleanLook, type FoxLook } from './foxLook';
+import { isSnack, type SnackKind } from './snack';
 
 /** A lane id as the page reads it off an addressed tick: 8 bytes, 16 hex. */
 const LANE_HEX = /^[0-9a-f]{16}$/;
@@ -76,6 +77,8 @@ export interface PeerDress {
   look: FoxLook | null;
   /** 📞 On a phone call (the entry's `phone`): the fox holds a phone to its ear. */
   phone?: boolean;
+  /** 🍅 What it is eating, while it does. */
+  snack?: SnackKind;
 }
 
 /** `outfitsByLane` with each entry's look beside its outfit: the same
@@ -85,10 +88,10 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
   const claimedTwice = new Set<string>();
   for (const [, raw] of entries) {
     if (!raw || typeof raw !== 'object') continue;
-    const { lane, outfitId, look, phone } = raw as { lane?: unknown; outfitId?: unknown; look?: unknown; phone?: unknown };
+    const { lane, outfitId, look, phone, snack } = raw as Record<string, unknown>;
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(isSnack(snack) ? { snack } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;
