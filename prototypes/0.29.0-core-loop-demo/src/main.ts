@@ -603,8 +603,8 @@ import {
 } from "./stationAtlas";
 import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
-import { CROWD_TOLD_EVERY_MS } from "./air";
-import { countPlayers, leaveAir, playersHere, setAirHere } from "./airState";
+import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
+import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from "./airState";
 import { airAndPowerAt } from "./stationAir";
 import { hydrogenToTell } from "./hydrogenHere";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
@@ -2751,10 +2751,18 @@ function tendBuilds(): void {
 let powerTold = "";
 let powerBeat = 0;
 
+/** How many others are in the room. (Those gone quiet are taken out of it as it
+ *  is drawn, and a tab in the background draws nothing.) */
+const othersHere = (): number =>
+  [...remoteLastSeen.values()].filter((at) => performance.now() - at < REMOTE_PEER_TIMEOUT_MS).length;
+
+/** How many players the station last heard were in this room, itself included. */
+const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[roomId]?.power, Date.now());
+
 /** ⚡🫧 Keep up with the station's power and air, once a second: tell of this
  *  room's when it changed (something was put in or taken out, a solar panel, a
- *  dock's switch, a crowd come or gone, which is said again while it is
- *  there), and work out what the grid it is part of has, and what its hydrogen
+ *  dock's switch, a player come or gone; who is here is said again from time to
+ *  time), and work out what the grid it is part of has, and what its hydrogen
  *  does (hydrogenHere.ts). The rooms kept loaded
  *  next door, a docked ship among them, are asked for the latest they know,
  *  and this room's atlas passes it on to the rooms on its other sides. */
@@ -2762,9 +2770,9 @@ function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
   try {
-    countPlayers(1 + (world?.remotePlayers.size ?? 0));
-    const told = powerNewsHere();
-    const news = JSON.stringify([roomId, told, told.air?.extra ? Math.floor(Date.now() / CROWD_TOLD_EVERY_MS) : 0]);
+    countPlayers(1 + othersHere());
+    const said = playersSaidHere(roomId);
+    const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS)]);
     if (news !== powerTold) {
       powerTold = news;
       harvestStationAtlas();
@@ -2772,7 +2780,7 @@ function tendPower(): void {
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
     notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere()?.shore);
-    const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(), Date.now());
+    const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(said), Date.now());
     setAirHere(air);
     setGridHere(power);
     const hydrogen = hydrogenToTell(power);
@@ -4925,6 +4933,14 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
     if (yjsSync) tendMiners();
   } catch (err) {
     console.warn("[robots] what they dug till now is not written down:", err);
+  }
+  // 🫧 The station hears that there is one player less in here, or it would count
+  // them here and in the next module.
+  try {
+    onlyStay(othersHere());
+    harvestStationAtlas();
+  } catch (err) {
+    console.warn("[air] the station was not told who stays:", err);
   }
   if (shipFlightWatch !== null) {
     window.clearInterval(shipFlightWatch);
@@ -7422,7 +7438,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), power: powerNewsHere(), doors,
+    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

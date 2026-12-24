@@ -21,7 +21,7 @@ import { addFurniture, bindFurnitureDoc } from './furnitureDoc';
 import type { FurnitureItem } from './furniture';
 import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from './power';
 import { powerHere, powerNewsHere } from './powerHere';
-import { countPlayers, leaveAir, setAirHere } from './airState';
+import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
 
 let doc: Y.Doc;
 const port = (doorId: string, gate?: number) => writeDoorPolicy(doorId, { passage: 'public', construction: 'owner', adapter: true, ...(gate && { gate }) });
@@ -38,18 +38,22 @@ beforeEach(() => {
 
 it('goes by its size and what stands in it', () => {
   writeRoomDims(2, 3);
-  expect(powerNewsHere()).toEqual({ use: 6 * (AIR_W + LIGHTS_W), make: 6 * CELL_W });
+  expect(powerNewsHere()).toMatchObject({ use: 6 * (AIR_W + LIGHTS_W), make: 6 * CELL_W });
   addFurniture([{ id: 'w', kind: 'workshop', pos: { x: 0, z: 0 }, rot: 0, movable: true } as FurnitureItem]);
   expect(powerNewsHere().use).toBe(6 * (AIR_W + LIGHTS_W) + POWER_USE.workshop);
   expect(powerHere().uses.at(-1)).toEqual({ name: 'workshop', count: 1, watts: POWER_USE.workshop });
 });
 
-it('the station hears what its machines give of air and that it is crowded, and not what a crowd takes', () => {
+it('the station hears what its machines give of air and how many are in it, and not what a crowd takes', () => {
   addFurniture(['electrolysis-machine', 'air-scrubber'].map((kind, i) => ({ id: kind, kind, pos: { x: 2 * i, z: 0 }, rot: 0, movable: true }) as FurnitureItem));
-  countPlayers(5);
-  const { use, air } = powerNewsHere();
-  expect(air).toEqual({ oxygen: 4, scrubs: 4, extra: 3 });
-  setAirHere({ players: 5, enoughFor: 6, builtIn: 2, oxygen: 4, scrubs: 4, lack: 0, takes: 2250 });
+  // Until they have been counted it is as many as it last heard, and oneself.
+  expect(powerNewsHere().air).toEqual({ oxygen: 4, scrubs: 4, players: 1 });
+  expect(powerNewsHere(3).air).toEqual({ oxygen: 4, scrubs: 4, players: 3 });
+  for (let i = 0; i < COUNTS_NEEDED; i++) countPlayers(5);
+  const { use, air } = powerNewsHere(3);
+  expect(air).toEqual({ oxygen: 4, scrubs: 4, players: 5 });
+  // Of what the crowd of a whole station takes, this room has the part that falls on it.
+  setAirHere({ players: 9, here: 5, modules: 2, enoughFor: 8, builtIn: 4, machines: 4, lack: 1, scarcer: null, takes: 5000, takesHere: 2250 });
   expect(powerNewsHere().use).toBe(use);
   expect(powerHere().use).toBe(use + 2250);
   expect(powerHere().uses[0]).toEqual({ name: 'air for a crowd', count: 1, watts: 2250 });
