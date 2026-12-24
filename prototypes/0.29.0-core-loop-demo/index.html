@@ -475,6 +475,20 @@
             <div id="access-rooms-list" role="list" aria-label="Your rooms, grouped by owner"></div>
           </div>
           <div id="access-feedback"></div>
+          <!-- 🤝 LET FRIENDS FIND ME (src/findMe.ts): offered once, when a
+               private invite the player pasted went unanswered and their
+               computer can write no Chia knock yet. main.ts renderFindMe
+               fills it with textContent; hidden until then. -->
+          <div class="phone-access-section" id="access-find-me" hidden>
+            <div class="phone-access-header">LET FRIENDS FIND ME</div>
+            <div id="find-me-text"></div>
+            <div id="find-me-warning" hidden></div>
+            <div id="find-me-error" role="status" hidden></div>
+            <div class="find-me-buttons">
+              <button type="button" id="find-me-switch" aria-describedby="find-me-text find-me-warning"></button>
+              <button type="button" id="find-me-later" aria-label="Not now: turn nothing on, and do not offer this again">NOT NOW</button>
+            </div>
+          </div>
         </div>
 
         <!-- ⚙️ Settings app view — sub-menu into NETWORK / STATS. The actual

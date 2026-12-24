@@ -71,7 +71,7 @@ describe('the rooms the player has just asked for', () => {
     const ask = main.slice(at, main.indexOf('\n}\n', at));
     // Asked first, so that the cap the active session then sends says so.
     const asked = ask.indexOf('playerAskedFor(roomId);');
-    const cap = ask.indexOf('if (activeBootstrap?.roomId === roomId) void networkProvider.refreshRoomCap();');
+    const cap = ask.indexOf('if (activeBootstrap?.roomId !== roomId) return;\n  void networkProvider.refreshRoomCap();');
     expect(asked).toBeGreaterThan(0);
     expect(cap).toBeGreaterThan(asked);
   });

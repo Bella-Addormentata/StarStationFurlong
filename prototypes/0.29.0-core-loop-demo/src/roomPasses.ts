@@ -74,7 +74,8 @@ export interface RoomPassDeps {
 
 const STORAGE_KEY = 'ssf-room-passes';
 const READY_TICK_MS = 250; // roomInfo poll cadence while a prefetch loads
-const LOAD_TIMEOUT_MS = 25_000; // loading → offline if the host never delivers state
+/** loading → offline if the host never delivers state: how long a room is given to answer */
+export const LOAD_TIMEOUT_MS = 25_000;
 const BACKFILL_RESYNC_MS = 2_000; // re-issue SyncStep1 at most this often while loading (v0.29.7)
 
 let deps: RoomPassDeps | null = null;
@@ -211,6 +212,20 @@ export function addPass(
   notify();
   if (!byItself) tell(roomId, pass);
   return { ok: true, roomId };
+}
+
+/** 🤝 The player asked for this room again without pasting its pass anew:
+ *  they have just let friends find them, for this invite (findMe.ts). Its
+ *  cap goes to the node again, which now says that the room is waited for
+ *  (roomAsked.ts), and the room is asked for again, which starts a dial to
+ *  its computers where none is running; a dial that is still trying is left
+ *  alone. Nothing for a room that is not being warmed: the active room's
+ *  own session owns it. */
+export function askAgain(roomId: string): void {
+  const pf = prefetches.get(roomId);
+  if (!pf) return;
+  void pf.provider.refreshRoomCap().catch(() => { /* the next cap says it */ });
+  pf.sync?.resync();
 }
 
 export function removePass(roomId: string): void {

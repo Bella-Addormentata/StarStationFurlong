@@ -1,0 +1,356 @@
+// 🤝 LET FRIENDS FIND ME in the SpacePhone's 🚪 ACCESS (the timing review of
+// 2026-12-22; the owner's word of 2026-12-23: "Sure, please study your
+// suggestions further then implement").
+//
+// A private invite carries the contact card of the computer that made it.
+// When no direct path to that computer opens, the player's own can still
+// knock on it through Chia: the other reads the knock and calls back. On a
+// network whose coins are real money a knock is written only while LIST ME
+// is on (listMe.ts) and an SSF wallet is on (bankWallet.ts), and a newcomer
+// has neither: LIST ME starts off there, and no wallet is made until the
+// player says so. The two switches are in two other apps of the phone, and
+// nothing at the door said that they are what is missing.
+//
+// So when a private invite the player has just pasted has not answered
+// (roomPasses.ts ends its wait after 25 s; the node keeps trying), or they
+// jumped into its room and nobody there has answered as long, ACCESS offers
+// both in one step: LET FRIENDS FIND ME, then ⚠ CONFIRM under one warning
+// that says of each of the two what the Bank's CREATE and LIST ME say of
+// it, in fewer words. Nothing is turned on before that CONFIRM, the
+// answer is asked for once on this computer (NOT NOW is an answer), and
+// both switches stay where they were, to turn off again.
+//
+// It is offered only where it can do the whole of it: on a network of real
+// coins, to a player who never chose for or against LIST ME, with a wallet
+// that is on already or one the desktop app can make and show the 24 words
+// of in its own window. Everything else is the Bank's and the Network
+// rows' to say: a wallet from before that is switched off, one the node's
+// environment holds off, an older node, Chia off on this computer.
+//
+// This module decides when the offer stands and what it says, and runs the
+// two turns in their order, so all of it is tested without main.ts. The
+// requests themselves are bankWallet.ts's and listMe.ts's.
+
+import { mintsOnlyInApp, type TurnResult } from './bankWallet';
+import type { ChiaNetwork } from './chiaNetwork';
+import { listMeStands, type ListMeTarget } from './listMe';
+import type { LocalFingerprint } from './nodeFingerprint';
+import { memberCardsOf } from './network/roomCap';
+
+/** The offer's panel in ACCESS, its switch and its NOT NOW. One button from
+ *  LET FRIENDS FIND ME to CONFIRM to the turn, so focus stays on it. */
+export const FIND_ME_PANEL_ID = 'access-find-me';
+export const FIND_ME_BUTTON_ID = 'find-me-switch';
+export const FIND_ME_LATER_ID = 'find-me-later';
+
+/** Where the player's answer is kept, in this computer's own storage: the
+ *  offer is made once, whatever the answer was. */
+export const FIND_ME_ASKED_KEY = 'ssf-find-me-asked';
+
+/** What the offer would turn on: an SSF wallet and LIST ME, or LIST ME
+ *  alone beside a wallet that is on already. */
+export type FindMeNeeds = 'wallet' | 'listing';
+
+/** The step of a turn in flight: the wallet being made, then LIST ME. */
+export type FindMeStep = 'wallet' | 'listing';
+
+/** Whether a pass is a private invite: it carries the contact card of at
+ *  least one of its room's computers, which is what a knock is sealed to.
+ *  A pass to a public room carries none. */
+export function invitesByCard(boot: { memberHints?: Parameters<typeof memberCardsOf>[0] } | null | undefined): boolean {
+  return memberCardsOf(boot?.memberHints).length > 0;
+}
+
+/** What the offer would turn on for the node that answers, or none where it
+ *  is not offered. `shell`: the page runs in the desktop app
+ *  (nativeShell.ts `hasNativeShell`), whose window shows a new wallet's 24
+ *  words.
+ *
+ *  None on a test network (LIST ME starts on there, and the node keeps a
+ *  wallet by itself), with Chia off on this computer, and on a network or
+ *  from a node this page cannot read. None once the player chose: a LIST ME
+ *  that is on needs nothing, and one they turned off stays off. None for a
+ *  switch that could not be read, which the Network rows mend. And none for
+ *  a wallet that this step should not bring on by itself: one from before
+ *  that is switched off, a raw key from before the 24 words, one the node's
+ *  environment holds off, a build that only reads the chain, an older node,
+ *  or a new one with no desktop app to show its words. */
+export function findMeNeeds(fp: LocalFingerprint | null | undefined, shell: boolean): FindMeNeeds | null {
+  if (!fp) return null;
+  const net = fp.chia_net;
+  const listing = fp.chia_listing;
+  const w = fp.chia_wallet;
+  if (!net || net.test || fp.chia_lane?.off || !listing || !w) return null;
+  if (listing.on || listing.chosen || listing.damaged) return null;
+  if (w.state === 'on') return 'listing';
+  if (w.state !== 'ready' || w.seed || w.legacy || w.mnemonic !== true) return null;
+  if (!shell || mintsOnlyInApp(net, w)) return null;
+  return 'wallet';
+}
+
+/** A turn in flight: what was confirmed, and the step it is at. */
+export interface FindMeTurn {
+  needs: FindMeNeeds;
+  step: FindMeStep;
+}
+
+/** The page's own part: the offer stands for a room, CONFIRM is armed, a
+ *  turn is in flight, and the last turn's failure. */
+export interface FindMeUi {
+  offered: boolean;
+  armed: boolean;
+  turning: FindMeTurn | null;
+  error: string | null;
+}
+
+/** What the switch does when tapped: `arm` shows the warning and CONFIRM,
+ *  `confirm` turns both on. */
+export type FindMeAct = 'arm' | 'confirm';
+
+export interface FindMeView {
+  /** Why it is offered and what it does. None under CONFIRM, where the
+   *  warning stands in its place: the player read it before the tap, and
+   *  the two together are taller than the phone's screen. */
+  text: string | null;
+  /** What it turns on and what that shows the world, before CONFIRM. */
+  warning: string | null;
+  /** Why the last turn failed. */
+  error: string | null;
+  /** The switch. None: the panel is not shown. `busy` marks it inert while
+   *  a turn is in flight (it keeps focus, unlike `disabled`). */
+  button: { act: FindMeAct; label: string; danger: boolean; busy: boolean } | null;
+  /** Whether NOT NOW stands beside it: not while a turn is in flight. */
+  later: boolean;
+}
+
+const LIST_ME_WHERE = '⚙️ SETTINGS → 🌐 NETWORK';
+const BANK = '🏦 BANK';
+const WALLET_WHERE = `the SpacePhone's ${BANK}`;
+
+/** Why the offer stands, and what the button does. */
+export function findMeOffer(needs: FindMeNeeds): string {
+  const reach = 'That room has not answered yet. The computer that invited you may sit behind a router that yours cannot get through by itself. Your computer keeps trying, and it can also knock on that computer through Chia, so that it calls yours back.';
+  return needs === 'wallet'
+    ? `${reach} A knock is written only once you have an SSF wallet and LIST ME is on. LET FRIENDS FIND ME sets up both in one step.`
+    : `${reach} A knock is written only while LIST ME is on. LET FRIENDS FIND ME turns it on.`;
+}
+
+/** What LIST ME writes and shows: what its own warning says (listMe.ts
+ *  `listMeWarning`) for a network of real coins, in fewer words. */
+const listed = (held: boolean): string =>
+  `your computer writes its Phone Book listing on the chain about once a week, and a knock on a computer it cannot reach, as for this invite. Each is from a key of its own, paid by the lobby dish and never by your SSF wallet. Only holders of your contact card, and a computer yours knocks on, can read your addresses. Anyone can see that some Star Station computer wrote, and when; the Chia full nodes your computer talks to see its IP address; and what is written stays on the chain.${
+    held ? " While SSF_CHIA_FINDABLE=0 in your computer's environment holds its listing off, only the knocks are written." : ''
+  }`;
+
+/** What CONFIRM turns on and what that shows the world, a paragraph for
+ *  each (index-inline.css keeps the line breaks). It carries what the
+ *  Bank's CREATE says of a new wallet (bankWallet.ts) and what LIST ME says
+ *  of the listing and the knocks (listMe.ts), and where each is turned off
+ *  again, short enough to stand on the phone's screen whole with its
+ *  switch. `held`: the node's environment holds the listing off
+ *  (`SSF_CHIA_FINDABLE=0`), so only the knocks are written. */
+export function findMeWarning(net: ChiaNetwork, needs: FindMeNeeds, held = false): string {
+  const ask = `Let friends find you on ${net.name}? This turns`;
+  if (needs === 'listing') {
+    return `${ask} LIST ME on: ${listed(held)}\nTurn it off again in ${LIST_ME_WHERE}. Tap CONFIRM.`;
+  }
+  return [
+    `${ask} two things on.`,
+    '1. An SSF wallet: your computer makes a new key from 24 words, keeps them on this computer, and opens a window with the words for you to write down. Whoever has those words has the wallet. It starts empty and needs no coin.',
+    `2. LIST ME: ${listed(held)}`,
+    `Turn LIST ME off again in ${LIST_ME_WHERE}, the wallet in ${BANK}. Tap CONFIRM.`,
+  ].join('\n');
+}
+
+const NONE: FindMeView = { text: null, warning: null, error: null, button: null, later: false };
+
+/** What the panel under ACCESS's feedback line shows. Nothing while no
+ *  invite went unanswered, and nothing where the offer does not stand for
+ *  the node that answers ([`findMeNeeds`]). A turn in flight keeps its busy
+ *  button whatever the fingerprint reads meanwhile: the wallet it has just
+ *  made must not take the panel from under the second step. */
+export function findMeView(fp: LocalFingerprint | null | undefined, shell: boolean, ui: FindMeUi): FindMeView {
+  if (!ui.offered) return NONE;
+  if (ui.turning) {
+    return {
+      text: findMeOffer(ui.turning.needs),
+      warning: null,
+      error: null,
+      button: { act: 'confirm', label: ui.turning.step === 'wallet' ? 'MAKING YOUR WALLET…' : 'LISTING…', danger: false, busy: true },
+      later: false,
+    };
+  }
+  const needs = findMeNeeds(fp, shell);
+  const net = fp?.chia_net;
+  if (!needs || !net) return NONE;
+  const error = ui.error ?? null;
+  if (ui.armed) {
+    return {
+      text: null,
+      warning: findMeWarning(net, needs, fp?.chia_listing?.held === true),
+      error,
+      button: { act: 'confirm', label: '⚠ CONFIRM', danger: true, busy: false },
+      later: true,
+    };
+  }
+  return { text: findMeOffer(needs), warning: null, error, button: { act: 'arm', label: 'LET FRIENDS FIND ME', danger: false, busy: false }, later: true };
+}
+
+/** The strip of ACCESS left above a panel that is shown from its top. */
+export const FIND_ME_EDGE = 6;
+
+/** Where ACCESS scrolls to for the offer. `top` and `height` are the
+ *  panel's within the view's content, `view` is the height of the view
+ *  itself. A panel that fits is shown whole, in the middle, with the
+ *  feedback line above it; one that does not, as CONFIRM's warning may not,
+ *  is shown from its top, so the warning is read from its start down to the
+ *  switch. The view's own scroll takes the answer and clamps it. */
+export function findMeScrollTop(top: number, height: number, view: number): number {
+  const fits = height <= view;
+  return Math.max(0, Math.round(fits ? top - (view - height) / 2 : top - FIND_ME_EDGE));
+}
+
+/** Whether the player answered the offer before on this computer. A
+ *  storage that cannot be read counts as not asked. */
+export function findMeAsked(store: Pick<Storage, 'getItem'> | null | undefined): boolean {
+  try {
+    return store?.getItem(FIND_ME_ASKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Keep the player's answer, so the offer is not made again here. A storage
+ *  that refuses the write keeps nothing: the page's own memory holds for
+ *  the run. */
+export function markFindMeAsked(store: Pick<Storage, 'setItem'> | null | undefined): void {
+  try {
+    store?.setItem(FIND_ME_ASKED_KEY, '1');
+  } catch {
+    // privacy mode, a full quota: asked again in another run
+  }
+}
+
+/** The page's refusal of a CONFIRM that stands for nothing: the node that
+ *  answers is not the one whose warning was read, or the offer no longer
+ *  stands for it. */
+export const FIND_ME_NOT_CONFIRMED = 'That was not confirmed for the node that answers now and its network, or it is no longer needed: nothing was turned on. Tap LET FRIENDS FIND ME again.';
+
+/** The page's own words for a request that never reached the node. */
+const NO_ANSWER = 'the node on your computer could not be reached';
+
+export const findMeWalletFailed = (why: string): string => `Your SSF wallet could not be made: ${why}. LIST ME was left off.`;
+/** The node answered that the wallet is on, and its fingerprint does not
+ *  show one: LIST ME is not asked for, and the Bank says what is there. */
+export const FIND_ME_WALLET_UNSEEN = `Your computer answered that it made the SSF wallet, but it does not show one on now, so LIST ME was left off. Look in ${WALLET_WHERE}: if a wallet is on there, write down its 24 words (BACK UP), then turn LIST ME on in ${LIST_ME_WHERE}.`;
+export const findMeListFailed = (why: string): string => `LIST ME could not be turned on: ${why}.`;
+/** The wallet came on and LIST ME did not: the wallet stays, and its words
+ *  still want writing down. */
+export const findMeListFailedAfterWallet = (why: string): string =>
+  `Your SSF wallet is made, but LIST ME could not be turned on: ${why}. Write down the wallet's 24 words (${WALLET_WHERE}, BACK UP), and turn LIST ME on in ${LIST_ME_WHERE}.`;
+
+/** What ACCESS says once both are on. `madeWallet`: this step made the
+ *  wallet, so its words want writing down; `window`: the desktop app's
+ *  window with them was opened; `inside`: the player jumped into the room
+ *  and waits there, so there is no ENTER to tap. */
+export function findMeDone(net: ChiaNetwork, { madeWallet, window = false, inside = false }: { madeWallet: boolean; window?: boolean; inside?: boolean }): string {
+  const words = !madeWallet
+    ? ''
+    : window
+      ? ` Write down the 24 words in the window that opened; you find them again in ${WALLET_WHERE} under BACK UP.`
+      : ` Write down the wallet's 24 words: ${WALLET_WHERE}, BACK UP.`;
+  return (
+    `${madeWallet ? 'Your SSF wallet is made and LIST ME is on' : 'LIST ME is on'} for ${net.name}.${words} ` +
+    `Your computer knocks on that room through Chia once its direct tries have run out. If the computer that invited you is running the game, that usually takes ten to twenty minutes, so keep the game open: ${
+      inside ? 'when the room answers, it comes up around you.' : 'when the room answers it reads READY under ROOMS, and ENTER takes you in.'
+    }`
+  );
+}
+
+/** What ACCESS says after NOT NOW. */
+export const FIND_ME_LATER = `Nothing was turned on, and this is not offered again. The two switches are where they were: LIST ME in ${LIST_ME_WHERE}, the SSF wallet in ${WALLET_WHERE}.`;
+
+/** The hint shown over the room when the offer is made while ACCESS is not
+ *  on screen. */
+export const FIND_ME_HINT = 'That room has not answered yet. Open 🚪 ACCESS on your SpacePhone for a way to let it find you.';
+
+/** The hint shown over the room when a turn ends while ACCESS is not on
+ *  screen, where its line could not be read: a new wallet's words want
+ *  writing down, and a turn that did not finish says why in ACCESS. */
+export function findMeEndHint(ok: boolean, madeWallet: boolean): string {
+  if (!ok) return 'LET FRIENDS FIND ME did not finish. Open 🚪 ACCESS on your SpacePhone to see what happened.';
+  return madeWallet
+    ? `LIST ME is on. Write down your new SSF wallet's 24 words: ${WALLET_WHERE}, BACK UP.`
+    : 'LIST ME is on. Your computer knocks on that room through Chia if it cannot reach it directly.';
+}
+
+/** What a CONFIRM needs from its page. `armedFor` is what the warning was
+ *  read for; `turnWallet` and `turnListMe` are bankWallet.ts's and
+ *  listMe.ts's requests to the node; `refresh` reads the node's fingerprint
+ *  again, which `fingerprint` then returns; `step` is told as each turn
+ *  starts, for the button. */
+export interface FindMeDeps {
+  armedFor: ListMeTarget | null;
+  shell: boolean;
+  fingerprint(): LocalFingerprint | null | undefined;
+  turnWallet(): Promise<TurnResult>;
+  turnListMe(target: ListMeTarget): Promise<TurnResult>;
+  refresh(): Promise<unknown>;
+  step?(step: FindMeStep): void;
+}
+
+/** How a CONFIRM ended. `madeWallet`: this step brought an SSF wallet on,
+ *  or the node answered that it did, whether or not LIST ME followed: its
+ *  words want writing down. */
+export type FindMeResult = { ok: true; madeWallet: boolean } | { ok: false; madeWallet: boolean; error: string };
+
+/** CONFIRM, start to end: the wallet first where there is none, then LIST
+ *  ME, for the node and the network the warning was read for and no other.
+ *  The fingerprint is read again after each turn, and what the node then
+ *  holds decides, not what the request answered: a turn that timed out and
+ *  went through all the same counts as done, and one that answered yes on
+ *  another node does not. LIST ME is not asked for unless the wallet is on.
+ *  Never throws. */
+export async function letFriendsFindMe(d: FindMeDeps): Promise<FindMeResult> {
+  const armedFor = d.armedFor;
+  const needs = findMeNeeds(d.fingerprint(), d.shell);
+  if (!needs || !armedFor || !listMeStands(armedFor, d.fingerprint())) {
+    return { ok: false, madeWallet: false, error: FIND_ME_NOT_CONFIRMED };
+  }
+  const reread = async (): Promise<LocalFingerprint | null | undefined> => {
+    try {
+      await d.refresh();
+    } catch {
+      // the next fingerprint round reads it
+    }
+    return d.fingerprint();
+  };
+  let madeWallet = false;
+  if (needs === 'wallet') {
+    d.step?.('wallet');
+    let turned: TurnResult;
+    try {
+      turned = await d.turnWallet();
+    } catch {
+      turned = { ok: false, error: NO_ANSWER };
+    }
+    const after = await reread();
+    madeWallet = listMeStands(armedFor, after) && after?.chia_wallet?.state === 'on';
+    if (!madeWallet) {
+      // A yes that the fingerprint does not bear out may still have made a
+      // wallet: said so, and the page looks for its words to show.
+      return turned.ok ? { ok: false, madeWallet: true, error: FIND_ME_WALLET_UNSEEN } : { ok: false, madeWallet: false, error: findMeWalletFailed(turned.error) };
+    }
+  }
+  d.step?.('listing');
+  let turned: TurnResult;
+  try {
+    turned = await d.turnListMe(armedFor);
+  } catch {
+    turned = { ok: false, error: NO_ANSWER };
+  }
+  const after = await reread();
+  if (listMeStands(armedFor, after) && after?.chia_listing?.on === true) return { ok: true, madeWallet };
+  const why = turned.ok ? 'the node on your computer does not show it on' : turned.error;
+  return { ok: false, madeWallet, error: madeWallet ? findMeListFailedAfterWallet(why) : findMeListFailed(why) };
+}

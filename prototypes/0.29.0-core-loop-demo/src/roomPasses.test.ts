@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
 import { playerAskedFor } from './roomAsked';
-import { addPass, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
+import { addPass, askAgain, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
 class FakeBiStream {
   written: Uint8Array[] = [];
@@ -173,4 +173,33 @@ describe('USE PASS prefetch (#231 P6b)', () => {
     removePass('asked-for');
     removePass('kept-warm');
   });
+
+  it('asks for a warmed room again once the player has let friends find them: its cap now says that they wait, and its state is asked for anew', async () => {
+    initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
+    const pass = btoa(JSON.stringify({ v: 2, roomId: 'unanswered', wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5', memberHints: [{ irohNodeId: 'host' }] }));
+    /** What the page has sent the node for the room, of one kind, in order. */
+    const sent = (kind: string) => transports.flatMap((t) => t.opened.flatMap((s) => unframe(s.written))).filter((env) => env.kind === kind && env.room === 'unanswered');
+    const capAt = (i: number) => JSON.parse(atob(sent('cap')[i].payload as string)) as Record<string, unknown>;
+    // Filed by the game itself, so that nobody waits for it yet.
+    expect(addPass(pass, '', { byItself: true })).toEqual({ ok: true, roomId: 'unanswered' });
+    await vi.waitFor(() => expect(sent('cap')).toHaveLength(1));
+    expect(capAt(0)).not.toHaveProperty('awaited');
+    // The prefetch asks for the room's state when it starts and again as it
+    // loads, two seconds apart at the least. With that second question out,
+    // the next one of its own is two seconds away.
+    await vi.waitFor(() => expect(sent('ysync').length).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    const asked = sent('ysync').length;
+    // A room that is not being warmed is asked for nothing.
+    askAgain('nowhere');
+    expect(sent('cap')).toHaveLength(1);
+    // LET FRIENDS FIND ME, confirmed: main.ts notes the ask and asks again.
+    playerAskedFor('unanswered');
+    askAgain('unanswered');
+    await vi.waitFor(() => expect(sent('cap')).toHaveLength(2));
+    expect(capAt(1).awaited).toBe(true);
+    expect(capAt(1).seq as number).toBeGreaterThan(capAt(0).seq as number);
+    expect(capAt(1).memberCards).toEqual(capAt(0).memberCards);
+    await vi.waitFor(() => expect(sent('ysync').length).toBeGreaterThan(asked), { timeout: 1000 });
+    removePass('unanswered');
+  }, 10_000);
 });
