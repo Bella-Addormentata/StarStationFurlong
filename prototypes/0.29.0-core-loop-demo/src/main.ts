@@ -13596,7 +13596,17 @@ function gossipIntroductions(session: DmSession): void {
  *  streamlined "join now" flow), or the home the phone looks for (🧬
  *  backToMyVat). Cleared on enter, on OFFLINE timeout, or when the user makes
  *  a manual choice (ENTER/JUMP another room). */
-const roomWait = new RoomWait(playerAskedFor);
+const roomWait = new RoomWait(askForRoom);
+
+/** 🚪 The player asked for `roomId` just now (roomAsked.ts). A room that is
+ *  warmed or joined for the ask tells this computer's node so in the cap it
+ *  sends by itself. The room they stand in sends none when they paste its
+ *  pass again, as they may while nobody there has answered, so its session
+ *  sends one here: a knock queued for it counts as waited for from then on. */
+function askForRoom(roomId: string): void {
+  playerAskedFor(roomId);
+  if (activeBootstrap?.roomId === roomId) void networkProvider.refreshRoomCap();
+}
 
 /** Enter a room from its pass — the ACCESS beam, now fast because a READY
  *  room is already warm on the node (no minutes-long re-dial). Also the DEV

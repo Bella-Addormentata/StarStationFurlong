@@ -1,4 +1,6 @@
 /** 🚪 The rooms the player has just asked for: waited for for half an hour, and no others. */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { RoomAsks, WAITED_FOR_MS, playerAskedFor, playerWaitsFor } from './roomAsked';
 
@@ -58,5 +60,19 @@ describe('the rooms the player has just asked for', () => {
     playerAskedFor('pasted-by-the-player');
     expect(playerWaitsFor('pasted-by-the-player')).toBe(true);
     expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+  });
+
+  it('reach the node from the room the player stands in too, which no pasted pass warms or joins', () => {
+    const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
+    // Every room that is waited for goes through the one ask: a pasted pass, and the phone's look for the home.
+    expect(main).toContain('const roomWait = new RoomWait(askForRoom);');
+    const at = main.indexOf('function askForRoom(roomId: string): void {');
+    expect(at).toBeGreaterThan(0);
+    const ask = main.slice(at, main.indexOf('\n}\n', at));
+    // Asked first, so that the cap the active session then sends says so.
+    const asked = ask.indexOf('playerAskedFor(roomId);');
+    const cap = ask.indexOf('if (activeBootstrap?.roomId === roomId) void networkProvider.refreshRoomCap();');
+    expect(asked).toBeGreaterThan(0);
+    expect(cap).toBeGreaterThan(asked);
   });
 });
