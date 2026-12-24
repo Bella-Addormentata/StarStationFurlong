@@ -58,7 +58,7 @@ export interface Digger {
   /** Its dock isn't aboard any more, and nor is what is in its hopper, till the
    *  dock is back. */
   gone?: boolean;
-  /** The one ore it digs; any, without. */
+  /** The one ore it digs; any, without. Ice only when told to: it is no ore. */
   ore?: OreKind;
   /** The seam its last unit was from, by id, unless it has stopped since: the
    *  next one is from there too, while there is any left. */
@@ -199,7 +199,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
   /** Is there ore for a robot in a seam? */
   const hasOre = (r: Robot, id: string | undefined): boolean => {
     const s = rocks.seams.get(id ?? '');
-    return s !== undefined && (!r.ore || s.ore === r.ore) && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
+    return s !== undefined && (r.ore ? s.ore === r.ore : s.ore !== 'ice') && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
   };
   /** The seam for a robot's next unit: the same as before, while there is any
    *  left in it, or else where the fewest others are, then on the same rock, then

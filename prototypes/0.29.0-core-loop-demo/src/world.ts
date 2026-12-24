@@ -101,9 +101,11 @@ import {
   buildItemGroup,
   furnitureVisualYaw,
   BUNK_TOP_Y,
+  POOL_RISE,
   POOL_SWIM_Y,
   POOL_WATER_Y,
   isPoolKind,
+  poolWaterContains,
   DIVE_TIME,
   DIVE_ARC_LIFT,
   bridgeDeckY,
@@ -307,6 +309,10 @@ import { deviceFocus } from "./deviceFocus";
 import { FADE_S, Dimmer, LAMP_LEFT, MACHINE_LEFT, ROOM_LEFT } from "./powerDim";
 import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
+import { FILLS_IN_S, showWater } from "./poolWater";
+import { iceToFill } from "./water";
+import { meltIce, waterIn } from "./waterHere";
+import { fillingLine, meltRefusal } from "./waterPanel";
 import { inTank } from "./hydrogen";
 import type { GridPower } from "./stationPower";
 import { roomEdit, canEditRoom } from "./editMode";
@@ -855,6 +861,11 @@ export class World {
 
     // 💦 Pool water entry → splash burst at the surface (big = dive landing).
     this.player.onWaterEntry = (x, y, z, big) => this.spawnSplash(x, y, z, big);
+    this.player.poolLacks = (x, z) => {
+      const pool = FURNITURE.find((item) => iceToFill(item.kind) > 0 && poolWaterContains([item], x, z));
+      const group = pool && this.furnitureGroups.get(pool.id);
+      return group ? POOL_RISE * (1 - (this.waterShown.get(group) ?? 1)) : 0;
+    };
     this.player.onSeatSettled = (seat) => {
       if (seat.firstPerson) this.onFirstPersonSeat?.(seat.faceAngle);
     };
@@ -4856,6 +4867,7 @@ export class World {
     // ⚡ After everything that sets a light or a screen this frame.
     this.updatePower(deltaTime, zoomLevel);
     this.updateHydrogen();
+    this.updateWater(deltaTime);
   }
 
   // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc
@@ -4953,6 +4965,28 @@ export class World {
       this.furnitureGroups.get(id)?.traverse((part) => {
         if (part.userData.hydrogenLevel === true) part.scale.y = Math.max(0.001, full * (part.userData.tall as number));
       });
+    }
+  }
+
+  /** 💧 How full each pool and hot tub is shown, 0 to 1, by what stands there. */
+  private waterShown = new WeakMap<THREE.Group, number>();
+
+  /** 💧 The water in them rises, or goes down, to where it is by now
+   *  (waterHere.ts). One that was there before the player is as it is at once. */
+  private updateWater(deltaTime: number): void {
+    for (const { id, kind } of FURNITURE) {
+      const group = iceToFill(kind) > 0 ? this.furnitureGroups.get(id) : undefined;
+      if (!group) continue;
+      const pool = waterIn(id);
+      const to = pool ? pool.has / pool.needs : 1;
+      const was = this.waterShown.get(group);
+      const isNew = was === undefined && pool !== null && Math.abs(Date.now() - pool.at) < 5000;
+      const from = was ?? (isNew ? 0 : to);
+      const step = deltaTime / FILLS_IN_S;
+      const now = Math.min(from + step, Math.max(from - step, to));
+      if (now === was) continue;
+      this.waterShown.set(group, now);
+      showWater(group, now);
     }
   }
 
@@ -5489,9 +5523,35 @@ export class World {
   }
 
   private takeSeat(seat: Seat): void {
+    if (this.notFilled(seat)) return;
     const free = this.freeSeatForLocal(seat);
     if (free) this.player.navigateToSeat(free);
     else showHint(World.seatTakenHint(seat));
+  }
+
+  /** 💧 Is there all the water in this pool or hot tub, and has it risen? */
+  private isFilled(itemId: string): boolean {
+    const group = this.furnitureGroups.get(itemId);
+    return !waterIn(itemId) || (group !== undefined && this.waterShown.get(group) === 1);
+  }
+
+  /** 💧 A place in a pool or hot tub that is not full yet: the player walks up
+   *  to it and puts in the ice they have, as much as it takes until this one is
+   *  full, and it says how it stands. False: there is water, or the place is
+   *  not in any. */
+  private notFilled(seat: Seat): boolean {
+    const item = FURNITURE.find(({ id }) => seat.id.startsWith(`${id}:`));
+    // (A pool has seats on its deck too.)
+    if (!item || iceToFill(item.kind) === 0 || (isPoolKind(item.kind) && !seat.swim)) return false;
+    const { id, kind } = item;
+    if (this.isFilled(id)) return false;
+    this.player.navigateTo(seat.sit.x, seat.sit.z);
+    void meltIce(waterIn(id)!.wants).then((put) => {
+      const pool = waterIn(id);
+      if (typeof put === "string") showHint(meltRefusal(put));
+      else if (pool) showHint(fillingLine(kind, put, pool));
+    });
+    return true;
   }
 
   /** Where to stand before a door: at its front, or in the nearest spot with

@@ -24,6 +24,7 @@ import { placeNow, withMeasure } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { pieceNow } from './moduleLength';
+import { notePools } from './waterDoc';
 
 /** Serializable placement — one per furniture item id. Plain JSON (no nested
  *  Y types), the same discipline as the players/games maps. */
@@ -212,28 +213,38 @@ function toRecord(item: FurnitureItem): FurnitureRecord {
   return withMeasure(boundDoc!, rec);
 }
 
-/** Publish one item's placement (spawn / move). Owner-only in practice. */
-export function writeFurnitureItem(item: FurnitureItem): void {
+/** Everything in the layout by id, whatever place it is in. */
+function kindsNow(): Map<string, FurnitureKind> {
+  return new Map([...furnitureMap!].flatMap(([id, value]) => (isFurnitureRecord(value) ? [[id, value.kind] as const] : [])));
+}
+
+/** Change the layout, in one transaction, and note the pools that came or went
+ *  with it: a new one is empty (waterDoc.ts). */
+function changeLayout(change: (map: Y.Map<unknown>) => void): void {
   if (!docAlive()) return;
   boundDoc!.transact(() => {
-    furnitureMap!.set(item.id, toRecord(item));
+    const before = kindsNow();
+    change(furnitureMap!);
+    notePools(boundDoc!, before, kindsNow());
   });
+}
+
+/** Publish one item's placement (spawn / move). Owner-only in practice. */
+export function writeFurnitureItem(item: FurnitureItem): void {
+  changeLayout((map) => map.set(item.id, toRecord(item)));
 }
 
 /** Remove one item from the shared layout (edit-mode ✕ REMOVE). */
 export function deleteFurnitureItem(id: string): void {
-  if (!docAlive()) return;
-  boundDoc!.transact(() => {
-    furnitureMap!.delete(id);
-  });
+  changeLayout((map) => map.delete(id));
 }
 
 /** Remove several items in ONE transaction (a losing + ADD batch, see
  *  roomTemplates.reconcileConcurrentAdds) — one reconcile, not one per item. */
 export function deleteFurnitureItems(ids: readonly string[]): void {
-  if (!docAlive() || ids.length === 0) return;
-  boundDoc!.transact(() => {
-    for (const id of ids) furnitureMap!.delete(id);
+  if (ids.length === 0) return;
+  changeLayout((map) => {
+    for (const id of ids) map.delete(id);
   });
 }
 
@@ -283,23 +294,22 @@ export function addFurniture(items: FurnitureItem[]): string[] {
   if (!docAlive()) return [];
   const taken = new Set(furnitureMap!.keys());
   const written: string[] = [];
-  boundDoc!.transact(() => {
+  changeLayout((map) => {
     for (const item of items) {
       let id = item.id;
       for (let n = 2; taken.has(id); n++) id = `${item.id}-${n}`;
       taken.add(id);
       written.push(id);
-      furnitureMap!.set(id, toRecord({ ...item, id }));
+      map.set(id, toRecord({ ...item, id }));
     }
   });
   return written;
 }
 
 export function replaceAllFurniture(items: FurnitureItem[]): void {
-  if (!docAlive()) return;
-  boundDoc!.transact(() => {
-    for (const id of [...furnitureMap!.keys()]) furnitureMap!.delete(id);
-    for (const item of items) furnitureMap!.set(item.id, toRecord(item));
+  changeLayout((map) => {
+    for (const id of [...map.keys()]) map.delete(id);
+    for (const item of items) map.set(item.id, toRecord(item));
   });
 }
 

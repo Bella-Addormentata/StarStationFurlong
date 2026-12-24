@@ -15,6 +15,7 @@ import { readRoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
 import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
+import { ownWater } from './waterDoc';
 import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
 
 const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
@@ -28,15 +29,17 @@ export function powerHere(): ModulePower {
   return watts === 0 ? power : { ...power, uses: [{ name: 'air for a crowd', count: 1, watts }, ...power.uses], use: power.use + watts };
 }
 
-/** What the station hears of it, and of its air and players. (Not what a crowd
- *  takes: each game works that out by itself.) `said`: how many players it last
- *  heard were here (airState.ts playersHere). */
+/** What the station hears of it, and of its air, players and water. (Not what a
+ *  crowd takes: each game works that out by itself.) `said`: how many players it
+ *  last heard were here (airState.ts playersHere). */
 export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
   const kinds = kindsHere();
+  const { brought, pools } = ownWater();
   return {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
     air: airNews(readRoomDims(), kinds, playersHere(said)),
+    ...((brought > 0 || pools.length > 0) && { water: { brought, pools } }),
   };
 }

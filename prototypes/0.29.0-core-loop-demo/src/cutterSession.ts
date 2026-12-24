@@ -153,7 +153,11 @@ export function createOreCutterUI(deps: CutterUIDeps): DeviceUI {
     parts.live.textContent = text;
     sayUntil = now + SAY_MS;
   };
-  const packFull = (): string => `Your pack is full: ${oreList(readPack())}. Take it home to a workshop.`;
+  const packFull = (): string => {
+    const pack = readPack();
+    const to = [oreTotal(pack) > pack.ice && 'to a workshop', pack.ice > 0 && 'to melt the ice at a wall computer'].filter(Boolean);
+    return `Your pack is full: ${oreList(pack)}. Take it home ${to.join(', and ')}.`;
+  };
   const guide = (): string => (byKeys
     ? 'WASD to swing round, Space to cut at the middle. Follow the crystals.'
     : 'Hold on a ringed seam and follow the crystals. Drag anywhere else to swing round.');

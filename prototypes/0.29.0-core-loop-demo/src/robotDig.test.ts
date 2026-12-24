@@ -15,9 +15,10 @@ const DAY = 20_820;
 /** Noon, so that a while passes before new rocks come. */
 const NOW = DAY * ROCK_DAY_MS + ROCK_DAY_MS / 2;
 const MIN = 60_000;
-const seams = seamsOfDay(DAY, 'ring');
+const seams = seamsOfDay(DAY, 'ring').filter((s) => s.ore !== 'ice');
+/** All the ore there is, or all of one: ice is dug only when asked for. */
 const oreIn = (day: number, ore?: OreKind): number =>
-  seamsOfDay(day, 'ring').filter((s) => !ore || s.ore === ore).reduce((n, s) => n + s.units, 0);
+  seamsOfDay(day, 'ring').filter((s) => (ore ? s.ore === ore : s.ore !== 'ice')).reduce((n, s) => n + s.units, 0);
 
 /** Nothing cut by hand, nothing taken out. */
 const alone: DigWorld = { taken: noOre, byHand: () => new Map() };
@@ -101,8 +102,16 @@ describe('a robot among the rocks', () => {
     const { book: end, dug: all } = digOn(book, NOW + 120 * MIN, alone);
     expect(total(all)).toBe(oreIn(DAY));
     for (const { kind: ore } of ORES) {
-      expect(Object.values(end.robots).reduce((n, r) => n + r.got[ore], 0)).toBe(oreIn(DAY, ore));
+      expect(Object.values(end.robots).reduce((n, r) => n + r.got[ore], 0)).toBe(ore === 'ice' ? 0 : oreIn(DAY, ore));
     }
+  });
+
+  it('digs ice when it is told to, and nothing else then', () => {
+    const { book: end, dug: all } = digOn(write(null, NOW, new Map([['a', 'ice'], ['b', 'ice']])), NOW + 120 * MIN, alone);
+    expect(oreIn(DAY, 'ice')).toBeLessThan(2 * HOPPER_LIMIT);
+    expect(total(all)).toBe(oreIn(DAY, 'ice'));
+    expect(end.robots.a.got).toEqual(oreOf({ ice: end.robots.a.got.ice }));
+    expect(end.robots.a.got.ice).toBeGreaterThan(0);
   });
 
   it('is seen at the seam that its next unit comes from', () => {

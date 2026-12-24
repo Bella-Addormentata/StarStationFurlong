@@ -22,6 +22,7 @@ import type { FurnitureItem } from './furniture';
 import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from './power';
 import { powerHere, powerNewsHere } from './powerHere';
 import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
+import { bindWaterDoc, noteMelted } from './waterDoc';
 
 let doc: Y.Doc;
 const port = (doorId: string, gate?: number) => writeDoorPolicy(doorId, { passage: 'public', construction: 'owner', adapter: true, ...(gate && { gate }) });
@@ -30,6 +31,7 @@ beforeEach(() => {
   leaveAir();
   doc = new Y.Doc();
   bindFloorPlan(doc);
+  bindWaterDoc(doc);
   bindFurnitureDoc(doc);
   bindExteriorDoc(doc);
   bindDoorPolicy(doc);
@@ -59,6 +61,14 @@ it('the station hears what its machines give of air and how many are in it, and 
   expect(powerHere().uses[0]).toEqual({ name: 'air for a crowd', count: 1, watts: 2250 });
   leaveAir();
   expect(powerHere().use).toBe(use);
+});
+
+it('tells of its water where it has a pool to fill, or any ice was brought', () => {
+  expect(powerNewsHere().water).toBeUndefined();
+  noteMelted('a', 3);
+  expect(powerNewsHere().water).toEqual({ brought: 3, pools: [] });
+  addFurniture([{ id: 'p', kind: 'classic-pool', pos: { x: 0, z: 0 }, rot: 0, movable: true }]);
+  expect(powerNewsHere().water).toEqual({ brought: 3, pools: [{ needs: 30, at: expect.any(Number) }] });
 });
 
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {

@@ -12,7 +12,9 @@ import type { DigSite } from './stations';
 
 /** The 24th of December 2026. */
 const LAST_BEFORE_COPPER = 20_811;
-const DAYS = [0, 1, 20_810, LAST_BEFORE_COPPER, LAST_BEFORE_COPPER + 1, 25_000];
+/** The 27th. */
+const FIRST_ICE = 20_814;
+const DAYS = [0, 1, 20_810, LAST_BEFORE_COPPER, LAST_BEFORE_COPPER + 1, FIRST_ICE, 25_000];
 const SITES: DigSite[] = ['ring', 'moon'];
 const total = (seams: ReturnType<typeof seamsOfDay>): number => seams.reduce((n, s) => n + s.units, 0);
 /** At the Ring. */
@@ -87,6 +89,37 @@ describe("the day's rocks", () => {
     `);
   });
 
+  it('have two of ice at the Ring besides from the 27th of December 2026 on, and the others are as they would be without', () => {
+    expect(rockDay(Date.UTC(2026, 11, 27))).toBe(FIRST_ICE);
+    expect(inThem(FIRST_ICE - 1, 'ring').join()).not.toContain('ice');
+    expect(inThem(FIRST_ICE, 'moon').join()).not.toContain('ice');
+    // (The six as v0.59.0 has them.)
+    expect(inThem(FIRST_ICE, 'ring')).toMatchInlineSnapshot(`
+      [
+        "Half a Ham: copper 8, silica 10, iron 10, copper 7, copper 6",
+        "Bent Spoon: silica 7, iron 6, iron 10, silica 10, iron 7",
+        "Sad Turtle: copper 8, silica 9, iron 8, iron 7, iron 12",
+        "Stale Loaf: silica 10, silica 6, copper 12, iron 10, silica 6",
+        "The Pillow: silica 9, iron 10, iron 6, iron 12, iron 10",
+        "Burnt Biscuit: iron 6, silica 7, iron 7, iron 10, iron 12",
+        "Lost Mitten: ice 8, ice 10, ice 7, ice 10",
+        "The Popsicle: ice 11, ice 9, ice 12",
+      ]
+    `);
+    const days = 3653;
+    let ice = 0;
+    for (let day = FIRST_ICE; day < FIRST_ICE + days; day++) {
+      const seams = seamsOfDay(day, 'ring');
+      expect(seams.filter((s) => s.ore === 'ice').map((s) => s.id)).toEqual(seams.slice(-7).map((s) => s.id));
+      expect(new Set(seams.slice(-7).map((s) => s.id.split(':')[0]))).toEqual(new Set(['6', '7']));
+      // A pool takes 30.
+      expect(yieldOf(day, 'ice')).toBeGreaterThan(40);
+      ice += yieldOf(day, 'ice');
+    }
+    expect(ice / days).toBeGreaterThan(60);
+    expect(ice / days).toBeLessThan(66);
+  });
+
   it('begin at midnight UTC', () => {
     const noon = Date.UTC(2026, 11, 22, 12);
     expect(rockDay(noon)).toBe(noon / ROCK_DAY_MS - 0.5);
@@ -97,7 +130,7 @@ describe("the day's rocks", () => {
 
   it.each([['ring', [5, 5, 5, 5, 5, 5]], ['moon', [3, 3, 4, 4, 5, 5]]] as const)('hold so many seams, of whole units, under ids of their own: %s %o', (site, many) => {
     for (const day of DAYS) {
-      const rocks = rocksOfDay(day, site);
+      const rocks = rocksOfDay(day, site).filter((r) => r.seams[0].ore !== 'ice');
       expect(rocks).toHaveLength(ROCKS_A_DAY);
       expect(new Set(rocks.map((r) => r.name)).size).toBe(ROCKS_A_DAY);
       expect(rocks.map((r) => r.seams.length).sort()).toEqual(many);

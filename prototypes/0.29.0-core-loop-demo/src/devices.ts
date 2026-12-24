@@ -267,6 +267,8 @@ import { airSectionHtml, screenAir } from './airPanel';
 import { airHere } from './airState';
 import { powerSectionHtml, screenPower, type ScreenLine } from './powerPanel';
 import { gridHere, lowPower } from './powerState';
+import { meltIce, waterHere } from './waterHere';
+import { meltRefusal, waterSectionHtml } from './waterPanel';
 import { rowText } from './departuresBoard';
 import type { BoardView } from './departuresBoard';
 import { readBoardSetting, subscribeDepartures, writeBoardSetting } from './departuresDoc';
@@ -883,6 +885,8 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
   let panel: HTMLDivElement | null = null;
   let canvas: HTMLCanvasElement | null = null;
   let refreshTimer = 0;
+  /** 💧 Why the ice did not melt, when it was last tried. */
+  let noMelt = '';
 
   const CANVAS_CSS = 290;   // CSS px (square)
   const CANVAS_RES = 580;   // backing-store px (2x for crisp lines)
@@ -907,11 +911,11 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       p2pEl.style.color = p2p.includes('CONNECTED') ? '#00E676' : '#FF1744';
     }
 
-    // 🫧⚡ How many players the air is enough for, what the module uses and
-    // makes, and AIR LOW and LOW POWER in red.
+    // 🫧💧⚡ How many players the air is enough for, the water, what the module
+    // uses and makes, and AIR LOW and LOW POWER in red.
     const powerEl = panel.querySelector<HTMLElement>('#device-terminal-power');
     if (powerEl) {
-      const html = airSectionHtml(airHere()) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
+      const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), readPack().ice, noMelt) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
       if (powerEl.dataset.shown !== html) {
         powerEl.dataset.shown = html;
         powerEl.innerHTML = html;
@@ -1281,6 +1285,16 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       // Input capture (plan §D0.3): clicks inside the device UI never reach
       // the canvas handler — clicks that DO reach it release the focus.
       panel.addEventListener('click', (e) => e.stopPropagation());
+      // 💧 The button goes with the ice: whoever pressed it by the keyboard
+      // goes on from the first of the others.
+      panel.querySelector('#device-terminal-power')!.addEventListener('click', async (e) => {
+        if (!(e.target as HTMLElement).closest('[data-melt-ice]')) return;
+        const put = await meltIce();
+        noMelt = typeof put === 'string' ? meltRefusal(put) : '';
+        const byKey = document.activeElement?.matches('[data-melt-ice]') === true;
+        refresh();
+        if (byKey) panel?.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true });
+      });
       host.appendChild(panel);
       canvas = panel.querySelector<HTMLCanvasElement>('#device-terminal-map');
       // EDIT ROOM (#33 M2): release the focus first, THEN enter edit mode —
