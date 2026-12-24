@@ -61,6 +61,11 @@ export interface GridPower {
   short: number;
   /** 🔋 Its hydrogen; absent where it has no tank and no fuel cell. */
   hydrogen?: GridHydrogen;
+  /** …and that of the others at its docks, and at theirs, except where fuel
+   *  cells are at work: with nobody there, nobody else sees that this grid
+   *  draws what their tanks were filling with. Those that empty are left to
+   *  whoever is there (hydrogen.ts EMPTIES_FOR_MS). Absent where there is none. */
+  docked?: GridHydrogen[];
 }
 
 export interface GridHydrogen {
@@ -167,7 +172,16 @@ export function gridPowerAt(
 
   const modules = mine.rooms.map((id) => ({ roomId: id, name: nameOf(id), news: newsOf(id) }))
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1));
-  const hydrogen = hydrogenOf(modules, mine.left, (id) => own(atlas, id)?.hydrogen, now);
+  const wordOf = (id: string): HydrogenWord | undefined => cleanHydrogen(own(atlas, id)?.hydrogen);
+  const hydrogen = hydrogenOf(modules, mine.left, wordOf, now);
+  const linked = new Set([mine]);
+  for (let before = 0; before < linked.size;) {
+    before = linked.size;
+    for (const { grids: pair } of flows) if (pair.some((grid) => linked.has(grid))) for (const grid of pair) linked.add(grid);
+  }
+  const docked = [...linked].filter((grid) => grid !== mine)
+    .flatMap(({ rooms, left }) => hydrogenOf(rooms.map((id) => ({ roomId: id, news: newsOf(id) })), left, wordOf, now) ?? [])
+    .filter(({ gives, tanks }) => gives === 0 && tanks.length > 0);
   return {
     modules,
     use: mine.use, make: mine.make,
@@ -175,16 +189,17 @@ export function gridPowerAt(
     comes: shore.reduce((sum, { comes }) => sum + comes, 0),
     short: Math.max(0, -mine.left - (hydrogen?.gives ?? 0)),
     ...(hydrogen && { hydrogen }),
+    ...(docked.length > 0 && { docked }),
   };
 }
 
 /** 🔋 What a grid does with its hydrogen, with so many watts left over (less
  *  than nothing: lacking). */
 function hydrogenOf(
-  modules: readonly PoweredModule[], left: number, wordOf: (roomId: string) => HydrogenWord | undefined, now: number,
+  modules: ReadonlyArray<Omit<PoweredModule, 'name'>>, left: number, wordOf: (roomId: string) => HydrogenWord | undefined, now: number,
 ): GridHydrogen | undefined {
   // (A module not heard from may have tanks: what was said of them stands.)
-  const heard = modules.flatMap(({ roomId, news }) => (news ? [{ roomId, news, word: cleanHydrogen(wordOf(roomId)) }] : []));
+  const heard = modules.flatMap(({ roomId, news }) => (news ? [{ roomId, news, word: wordOf(roomId) }] : []));
   const tanks: Tank[] = heard.filter(({ news, word }) => news.tank || word?.hold)
     .map(({ roomId, news, word }) => ({ roomId, hold: news.tank ?? 0, ...(word && { word }) }));
   const most = heard.reduce((sum, { news }) => sum + (news.fuelCells ?? 0), 0);

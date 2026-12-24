@@ -30,6 +30,13 @@ it('a change is told at once, the next one no sooner than ten seconds later', ()
   expect(tell(grid(-3000), NOW, 10_000)).toMatchObject({ a: { hydrogen: { rate: -3000 } } });
 });
 
+it('the tanks across a dock are told of too, also from a ship that has none', () => {
+  const { hydrogen } = grid(1500);
+  const across = { ...hydrogen!, tanks: [{ roomId: 'b', hold: 10_000, word: { held: 5000, hold: 10_000, rate: 2000, at: NOW } }] };
+  expect(tell({ ...grid(0), hydrogen: undefined, docked: [across] }, NOW, 0)).toEqual({ b: { hydrogen: { held: 5000, hold: 10_000, rate: 1500, at: NOW + 1 } } });
+  expect(tell({ ...grid(2000), docked: [across] }, NOW, 10_000)).toMatchObject({ a: { hydrogen: { rate: 2000 } }, b: { hydrogen: { rate: 1500 } } });
+});
+
 it('two games that see it differently do not go on correcting each other', () => {
   expect(tell(grid(2000), NOW, 0)).not.toBeNull();
   for (let s = 3; s < 300; s += 3) expect(tell(grid(2000), NOW, s * 1000)).toBeNull();

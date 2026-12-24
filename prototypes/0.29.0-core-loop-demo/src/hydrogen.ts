@@ -91,9 +91,13 @@ export interface Tank {
   word?: HydrogenWord;
 }
 
-/** What is in them now: never more than they hold since something was taken
- *  out. */
-export const inTank = ({ hold, word }: Tank, now: number): number => (word ? Math.min(hold, heldAt(word, now)) : 0);
+/** What is in them now. They are all as full as each other, so where some were
+ *  taken out since the last word, their part of it went with them. */
+export function inTank({ hold, word }: Tank, now: number): number {
+  if (!word) return 0;
+  const held = heldAt(word, now);
+  return hold < word.hold ? (held * hold) / word.hold : held;
+}
 
 /** How fast that changes by the last word on it: not at all once it is full or
  *  empty, or the word no longer counts. */
@@ -114,18 +118,22 @@ const toSayAgain = (tank: Tank, now: number): boolean => flowOf(tank, now) < 0 &
  * what is in it, so they are all full, and all empty, at about the same time.
  */
 export function hydrogenWords(tanks: readonly Tank[], rate: number, now: number): Record<string, HydrogenWord> {
+  const room = (tank: Tank): number => (rate < 0 ? inTank(tank, now) : tank.hold - inTank(tank, now));
+  const all = tanks.reduce((sum, tank) => sum + room(tank), 0);
+  const shareOf = (tank: Tank): number => (all > 0 ? Math.round((rate * room(tank)) / all) || 0 : 0);
   const flow = tanks.reduce((sum, tank) => sum + flowOf(tank, now), 0);
+  // A word is wrong that says something of other tanks than there are now (one
+  // was put in, or taken out), and so is one by which a tank does nothing that
+  // has its share: it may be new here, and the others would get all of it.
+  const wrong = (tank: Tank): boolean => toSayAgain(tank, now)
+    || (tank.word !== undefined && tank.word.hold !== tank.hold)
+    || (flowOf(tank, now) === 0 && shareOf(tank) !== 0);
   // (The shares are whole watts: together they can be off by a few.)
-  const right = Math.abs(flow - rate) <= tanks.length && !tanks.some((tank) => toSayAgain(tank, now));
-  const share = (tank: Tank): number => (rate < 0 ? inTank(tank, now) : tank.hold - inTank(tank, now));
-  const all = tanks.reduce((sum, tank) => sum + share(tank), 0);
+  if (Math.abs(flow - rate) <= tanks.length && !tanks.some(wrong)) return {};
   const words: Record<string, HydrogenWord> = {};
   for (const tank of tanks) {
     const { roomId, hold, word } = tank;
-    // One that says something of other tanks than there are now (one was put
-    // in, or taken out with what was in it) is put right in any case.
-    if (right && (!word || word.hold === hold)) continue;
-    const next = right ? flowOf(tank, now) : all > 0 ? Math.round((rate * share(tank)) / all) || 0 : 0;
+    const next = shareOf(tank);
     if (!word && next === 0) continue;
     Object.defineProperty(words, roomId, {
       value: { held: inTank(tank, now), hold, rate: next, at: Math.max(now, (word?.at ?? 0) + 1) },

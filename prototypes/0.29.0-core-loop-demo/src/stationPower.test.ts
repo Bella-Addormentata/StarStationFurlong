@@ -200,6 +200,32 @@ describe('🔋 hydrogen', () => {
     expect(at(docked(station, kW(6, 6), kW(12, 8)), 'ship')).toMatchObject({ comes: 1000, short: 3000 });
   });
 
+  it('tells also of the tanks across its docks, which fill with less while it draws on them', () => {
+    const atlas = docked({ ...kW(6, 10), ...machine }, kW(6, 6), kW(9, 8));
+    atlas.hub = holds(atlas.hub, 1000, 2000); // from when it had 4 kW to spare
+    expect(at(atlas, 'ship')).toMatchObject({ comes: 1000, docked: [{ held: 1000, takes: 3000, rate: 1500, tanks: [{ roomId: 'hub' }] }] });
+    expect(at(atlas, 'hub')).not.toHaveProperty('docked'); // the ship has no tanks
+    expect(at(atlas, 'hub').hydrogen).toMatchObject({ rate: 1500 });
+  });
+
+  it('…and of those a ship further on draws on, but not of stations it has nothing to do with', () => {
+    const atlas = docked({ ...kW(6, 6) }, kW(6, 6), { ...kW(6, 10), ...machine });
+    atlas.hub.doors.w = to('tug', 'e', true);
+    atlas.tug = room('tug', kW(8, 6), { e: to('hub', 'w', true) });
+    atlas.far = room('far', { ...kW(6, 10), ...machine }, { n: to('pod', 's', true) });
+    atlas.pod = room('pod', kW(8, 6), { s: to('far', 'n', true) });
+    expect(at(atlas, 'tug').docked?.map(({ tanks }) => tanks[0].roomId)).toEqual(['ship']);
+  });
+
+  it('…but not where fuel cells are at work, nor where the shore power is off', () => {
+    const short = docked({ ...kW(9, 6), ...machine, ...cell }, kW(6, 6), kW(6, 6));
+    short.hub = holds(short.hub, 5000);
+    expect(at(short, 'hub').hydrogen).toMatchObject({ gives: 3000 });
+    expect(at(short, 'ship')).not.toHaveProperty('docked');
+    const off = docked({ ...kW(6, 10), ...machine, shoreOff: ['e'] }, kW(6, 6), kW(9, 8));
+    expect(at(off, 'ship')).not.toHaveProperty('docked');
+  });
+
   it('where the last machine was taken out, what was in it is still to be written off', () => {
     const { hydrogen } = at(atlasOf(holds(room('hub', kW(6, 16)), 5000, 2000)), 'hub');
     expect(hydrogen).toMatchObject({ held: 0, hold: 0, gives: 0, takes: 0, rate: 0, tanks: [{ roomId: 'hub', hold: 0, word: { held: 5000 } }] });

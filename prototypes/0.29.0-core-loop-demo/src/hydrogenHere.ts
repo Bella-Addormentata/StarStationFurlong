@@ -1,8 +1,13 @@
 /**
  * 🔋 Keeps the words on the station's hydrogen right (hydrogen.ts), from the
  * room the player is in: every game on a station does, and they agree, since
- * they work it out from the same atlas. main.ts asks this about every three
- * seconds, and puts what it says in the atlas.
+ * they work it out from the same atlas. So does one on a ship at its dock, which
+ * may be drawing the power the station's tanks were filling with. main.ts asks
+ * this about every three seconds, and puts what it says in the atlas.
+ *
+ * (A machine that is swapped for another before the next word on it goes on
+ * with what was in the tank: the module has as many as before, and no more
+ * hydrogen.)
  *
  * Pinned by hydrogenHere.test.ts.
  */
@@ -23,11 +28,10 @@ let last: { said: string; at: number } | null = null;
 export function hydrogenToTell(
   grid: GridPower | null, now = Date.now(), clock = performance.now(),
 ): Record<string, { hydrogen: HydrogenWord }> | null {
-  if (!grid?.hydrogen) return null;
-  const { tanks, rate } = grid.hydrogen;
-  const words = Object.entries(hydrogenWords(tanks, rate, now));
+  const stores = grid ? [...(grid.hydrogen ? [grid.hydrogen] : []), ...(grid.docked ?? [])] : [];
+  const words = stores.flatMap(({ tanks, rate }) => Object.entries(hydrogenWords(tanks, rate, now)));
   if (words.length === 0) return null;
-  const said = JSON.stringify([rate, tanks.map(({ roomId, hold }) => [roomId, hold])]);
+  const said = JSON.stringify(stores.map(({ tanks, rate }) => [rate, tanks.map(({ roomId, hold }) => [roomId, hold])]));
   if (last && clock - last.at < (said === last.said ? SAID_AGAIN_MS : APART_MS)) return null;
   last = { said, at: clock };
   return Object.fromEntries(words.map(([roomId, hydrogen]) => [roomId, { hydrogen }]));

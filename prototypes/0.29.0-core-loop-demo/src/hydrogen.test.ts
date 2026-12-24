@@ -41,8 +41,8 @@ describe('what a tank holds', () => {
     expect(heldAt(word(5000, -2000), T - HOUR)).toBe(5000);
   });
 
-  it('is no more than there is room for since a machine was taken out', () => {
-    expect(inTank({ roomId: 'a', hold: 10_000, word: word(18_000, 0, 20_000) }, T)).toBe(10_000);
+  it('is as full as before once one of its machines is taken out', () => {
+    expect(inTank({ roomId: 'a', hold: 10_000, word: word(18_000, 0, 20_000) }, T)).toBe(9000);
     expect(inTank({ roomId: 'a', hold: 10_000 }, T)).toBe(0);
   });
 });
@@ -119,6 +119,23 @@ describe('the words it takes', () => {
     expect(words).toEqual({ a: word(0, 0, 0, T + HOUR) });
     const [again] = told([{ ...gone, hold: 10_000 }], words);
     expect(inTank(again, T + 50 * HOUR)).toBe(0);
+  });
+
+  it('one of two that is taken out takes its half along, and the other is as full as it was', () => {
+    const one: Tank = { roomId: 'a', hold: 10_000, word: word(10_000, 0, 20_000) };
+    expect(inTank(one, T)).toBe(5000);
+    expect(hydrogenWords([one], 0, T + HOUR)).toEqual({ a: word(5000, 0, 10_000, T + HOUR) });
+  });
+
+  it('a tank that is new on the station gets its share at once, also where the others take all there is', () => {
+    const rates = (tanks: Tank[], rate: number) => Object.fromEntries(Object.entries(hydrogenWords(tanks, rate, T)).map(([id, w]) => [id, w.rate]));
+    expect(rates([tank('a', 5000, 2000), { roomId: 'b', hold: 10_000 }], 2000)).toEqual({ a: 667, b: 1333 });
+    // …and so does one that came with something in it, and a second machine beside the first.
+    expect(rates([tank('a', 5000, 2000), tank('b', 5000, 0)], 2000)).toEqual({ a: 1000, b: 1000 });
+    expect(rates([tank('a', 5000, 1000), { roomId: 'b', hold: 20_000, word: word(5000, 1000) }], 2000)).toEqual({ a: 500, b: 1500 });
+    // One that is all but full, or empty while they empty, has none to get.
+    expect(rates([tank('a', 0, 2000), { roomId: 'b', hold: 1, word: word(0.5, 0, 1) }], 2000)).toEqual({});
+    expect(rates([tank('a', 5000, -2000), tank('b', 0, 0)], -2000)).toEqual({});
   });
 
   it('a second machine is empty too, though the first was full for long', () => {
