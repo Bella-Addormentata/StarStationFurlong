@@ -141,6 +141,14 @@ export function roomSalt(roomKeyB64: string): string {
   return base64Url(sha256(text.encode(`ssf-room-salt:v1\n${roomKeyB64}`)).subarray(0, 16));
 }
 
+/** Is `roomKeyB64` the room's own key, as far as its deed tells? A room that was
+ *  made with a deed has the salt of that key on its first line, and its id was
+ *  worked out from it. Null where these lines don't tell: the room is from before
+ *  deeds, or its deed is so long that a game remembers it without the first one. */
+export function fitsRoomKey({ lines: [first] }: Pick<Deed, 'lines'>, roomKeyB64: string | undefined): boolean | null {
+  return first?.k === 'made' ? roomKeyB64 !== undefined && first.salt === roomSalt(roomKeyB64) : null;
+}
+
 /** Is this the id of a room that was made with a deed? Then no plain line says
  *  whose it is. */
 export const isMadeRoomId = (roomId: string): boolean => MADE_ID.test(roomId);

@@ -18,9 +18,12 @@
 //! TURN OFF holds from the next start, as for any wallet. Without a wallet a
 //! station can read the Phone Book but cannot list itself or knock, and since
 //! stage 4 PR 12 the wallet pays for neither. Off a test network nothing
-//! changes: a wallet there is made by the Bank's CREATE, in the desktop app.
-//! A raw seed from before the words is left to the Bank's CREATE too, with
-//! its warning: replacing a wallet is never done unasked.
+//! changes: a wallet there is made at the player's word in the desktop app, by
+//! the Bank's CREATE or by ACCESS's LET FRIENDS FIND ME (the page's findMe.ts),
+//! which asks the same switch and names the node and the network it was
+//! confirmed for ([`turn_gate`]). A raw seed from before the words is left to
+//! the Bank's CREATE alone, with its warning: replacing a wallet is never done
+//! unasked.
 //!
 //! The environment still decides first. `SSF_CHIA_LANE=1` holds the wallet on
 //! for that run (and is not remembered); any other non-empty value holds it
@@ -290,7 +293,8 @@ pub fn chosen_at_start(path: &Path, strict: bool) -> Result<Option<SwitchFile>, 
 /// words (`legacy_only`): turning on would retire it for a new wallet at a
 /// new address, which the Bank's CREATE does with a warning and a start
 /// does not do unasked. Off a test network a wallet is made only for the
-/// desktop app that can show its words ([`may_mint`]), by the Bank's CREATE.
+/// desktop app that can show its words ([`may_mint`]), at the player's word: by
+/// the Bank's CREATE or by ACCESS's LET FRIENDS FIND ME.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))]
 pub fn starts_unasked(test_net: bool, strict: bool, env: EnvSwitch, chosen: Option<&SwitchFile>, legacy_only: bool) -> bool {
     test_net && !strict && env == EnvSwitch::Unset && chosen.is_none() && !legacy_only
@@ -684,16 +688,69 @@ pub fn view(built: bool, env: EnvSwitch, loaded: bool, memo: &SwitchMemo, facts:
     }
 }
 
+/// What the page asks of the route: the turn, and where it names them, the
+/// network its player confirmed an on for, by its id
+/// (`chia_network::ChiaNet::id`), and the node, by its iroh node id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TurnAsk<'a> {
+    pub on: bool,
+    pub confirmed_for: Option<(&'a str, &'a str)>,
+}
+
 /// The route's query: `on=1` turns the wallet on, `on=0` off, nothing else.
-pub fn turn_asked(target: &str) -> Option<bool> {
+/// An on may name what it was confirmed for, as LIST ME's does
+/// (`on=1&net=<network id>&node=<iroh node id>`): both, in this order. The
+/// step LET FRIENDS FIND ME in the SpacePhone's ACCESS names them (the page's
+/// findMe.ts), whose one CONFIRM makes a wallet and then turns LIST ME on. The
+/// Bank's own TURN ON does not.
+pub fn turn_asked(target: &str) -> Option<TurnAsk<'_>> {
     let (path, query) = target.split_once('?')?;
     if path != "/api/chia/wallet" {
         return None;
     }
     match query {
-        "on=1" => Some(true),
-        "on=0" => Some(false),
-        _ => None,
+        "on=1" => Some(TurnAsk { on: true, confirmed_for: None }),
+        "on=0" => Some(TurnAsk { on: false, confirmed_for: None }),
+        _ => {
+            let (net, node) = query.strip_prefix("on=1&net=")?.split_once("&node=")?;
+            let one_value = |value: &str| !value.contains(['&', '=']);
+            (one_value(net) && one_value(node)).then_some(TurnAsk { on: true, confirmed_for: Some((net, node)) })
+        }
+    }
+}
+
+/// The route's refusal for a request from anything but this computer's own
+/// game page ([`local_page`]).
+pub const TURN_PAGE_ONLY: &str = "only this computer's own Star Station page can turn the SSF wallet";
+/// The route's refusal for a query it does not know.
+pub const TURN_BAD_ASK: &str = "ask with on=1 or on=0";
+/// The route's refusal of an on confirmed for another node. ACCESS says this,
+/// and the next one, after "Your SSF wallet could not be made:".
+pub const TURN_OTHER_NODE: &str = "it was confirmed for another node than the one that answers now";
+/// The route's refusal of an on confirmed for another network than this node
+/// runs on.
+pub fn turn_other_network(net: crate::chia_network::ChiaNet) -> String {
+    format!("it was confirmed for another network than the one the node on your computer runs on now ({})", net.name())
+}
+
+/// The route's gate and query: `Ok(on)` for a turn to make, or the refusal's
+/// status and body. `local` is [`local_page`]. An on that names the network
+/// and the node its player read the warning of is taken only by that node on
+/// that network (`net`, `node_id`: this node's own): one started at the same
+/// port meanwhile, or on another network, makes no wallet nobody confirmed
+/// there. An off, and the Bank's on, name neither.
+pub fn turn_gate(local: bool, target: &str, net: crate::chia_network::ChiaNet, node_id: &str) -> Result<bool, (&'static str, serde_json::Value)> {
+    let refused = |status: &'static str, error: &str| Err((status, serde_json::json!({ "ok": false, "error": error })));
+    if !local {
+        return refused("403 Forbidden", TURN_PAGE_ONLY);
+    }
+    let Some(ask) = turn_asked(target) else {
+        return refused("400 Bad Request", TURN_BAD_ASK);
+    };
+    match ask.confirmed_for {
+        Some((asked, _)) if asked != net.id() => refused("409 Conflict", &turn_other_network(net)),
+        Some((_, asked)) if asked != node_id => refused("409 Conflict", TURN_OTHER_NODE),
+        _ => Ok(ask.on),
     }
 }
 
@@ -1262,7 +1319,7 @@ mod tests {
 
     /// 🆕 With no choice saved, a test-network node turns its wallet on by
     /// itself, and nothing else does: a saved off or on is a choice, Chia off
-    /// and `SSF_CHIA_LANE` decide first, mainnet waits for the Bank's CREATE,
+    /// and `SSF_CHIA_LANE` decide first, mainnet waits for the player's word,
     /// and a raw seed from before the 24 words is never replaced unasked.
     #[test]
     fn a_wallet_nobody_chose_starts_by_itself_on_a_test_network_only() {
@@ -1271,7 +1328,7 @@ mod tests {
         let on = SwitchFile { on: true, at: 1, auto: false };
         let unasked = SwitchFile { on: true, at: 1, auto: true };
         assert!(starts_unasked(true, false, Unset, None, false), "testnet11, Chia on, nothing set, nothing saved");
-        assert!(!starts_unasked(false, false, Unset, None, false), "mainnet: only the Bank's CREATE makes a wallet");
+        assert!(!starts_unasked(false, false, Unset, None, false), "mainnet: a wallet is made at the player's word alone");
         assert!(!starts_unasked(true, true, Unset, None, false), "Chia off on this computer wins");
         assert!(!starts_unasked(true, false, Off, None, false), "SSF_CHIA_LANE=0 holds it off");
         assert!(!starts_unasked(true, false, On, None, false), "SSF_CHIA_LANE=1 is the operator's own on, and saves nothing");
@@ -1742,10 +1799,57 @@ mod tests {
 
     #[test]
     fn the_route_takes_on_or_off_and_nothing_else() {
-        assert_eq!(turn_asked("/api/chia/wallet?on=1"), Some(true));
-        assert_eq!(turn_asked("/api/chia/wallet?on=0"), Some(false));
-        for bad in ["/api/chia/wallet", "/api/chia/wallet?", "/api/chia/wallet?on=true", "/api/chia/wallet?on=1&x=2", "/api/chia/walletx?on=1", "/api/chia/wallet/?on=1"] {
+        let bare = |on| Some(TurnAsk { on, confirmed_for: None });
+        assert_eq!(turn_asked("/api/chia/wallet?on=1"), bare(true));
+        assert_eq!(turn_asked("/api/chia/wallet?on=0"), bare(false));
+        assert_eq!(turn_asked("/api/chia/wallet?on=1&net=mainnet&node=abc"), Some(TurnAsk { on: true, confirmed_for: Some(("mainnet", "abc")) }));
+        for bad in [
+            "/api/chia/wallet",
+            "/api/chia/wallet?",
+            "/api/chia/wallet?on=true",
+            "/api/chia/wallet?on=1&x=2",
+            "/api/chia/walletx?on=1",
+            "/api/chia/wallet/?on=1",
+            // One of the two alone, a third beside them, either twice, and an off.
+            "/api/chia/wallet?on=1&net=mainnet",
+            "/api/chia/wallet?on=1&node=abc",
+            "/api/chia/wallet?on=1&net=mainnet&node=abc&x=2",
+            "/api/chia/wallet?on=1&net=mainnet&net=testnet11&node=abc",
+            "/api/chia/wallet?on=1&net=mainnet&node=abc&node=abd",
+            "/api/chia/wallet?on=0&net=mainnet&node=abc",
+            "/api/chia/listing?on=1&net=mainnet&node=abc",
+        ] {
             assert_eq!(turn_asked(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_on_that_says_what_it_was_confirmed_for_is_taken_only_there() {
+        use crate::chia_network::ChiaNet;
+        // The player read the warning of one node on one network and tapped
+        // CONFIRM. The node that answers may be another by then, started at
+        // the same port, or this one on another network: it makes no wallet.
+        let refused = |status: &'static str, error: &str| Err((status, serde_json::json!({ "ok": false, "error": error })));
+        for net in ChiaNet::ALL {
+            let on = |net: ChiaNet, node: &str| format!("/api/chia/wallet?on=1&net={}&node={node}", net.id());
+            assert_eq!(turn_gate(true, &on(net, "abc"), net, "abc"), Ok(true), "{net:?}");
+            for other in ChiaNet::ALL.into_iter().filter(|other| *other != net) {
+                assert_eq!(turn_gate(true, &on(other, "abc"), net, "abc"), refused("409 Conflict", &turn_other_network(net)), "{other:?} asked of {net:?}");
+            }
+            for node in ["another", ""] {
+                assert_eq!(turn_gate(true, &on(net, node), net, "abc"), refused("409 Conflict", TURN_OTHER_NODE), "{node:?}");
+            }
+            // The network is judged first: its words name where the node runs.
+            assert_eq!(turn_gate(true, "/api/chia/wallet?on=1&net=nowhere&node=another", net, "abc"), refused("409 Conflict", &turn_other_network(net)));
+            // The Bank's turns name neither.
+            assert_eq!(turn_gate(true, "/api/chia/wallet?on=1", net, "abc"), Ok(true));
+            assert_eq!(turn_gate(true, "/api/chia/wallet?on=0", net, "abc"), Ok(false));
+            // Not this computer's page: refused before the query is read.
+            for target in [on(net, "abc").as_str(), "/api/chia/wallet?on=0", "/api/chia/wallet?on=9"] {
+                assert_eq!(turn_gate(false, target, net, "abc"), refused("403 Forbidden", TURN_PAGE_ONLY));
+            }
+            assert_eq!(turn_gate(true, "/api/chia/wallet?on=9", net, "abc"), refused("400 Bad Request", TURN_BAD_ASK));
+            assert!(turn_other_network(net).contains(net.name()));
         }
     }
 

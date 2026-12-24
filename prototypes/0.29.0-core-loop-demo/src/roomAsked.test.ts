@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { RoomAsks, WAITED_FOR_MS, playerAskedFor, playerIsIn, playerWaitsFor } from './roomAsked';
+import { RoomAsks, WAITED_FOR_MS, playerAskedAt, playerAskedFor, playerIsIn, playerWaitsFor } from './roomAsked';
 
 describe('the rooms the player has just asked for', () => {
   it('are waited for for half an hour from the ask, each by its own', () => {
@@ -89,18 +89,49 @@ describe('the rooms the player has just asked for', () => {
     expect(asks.waitsFor('far-room')).toBe(true);
   });
 
+  it('say when each was asked for, for as long as it is waited for', () => {
+    let wall = 1_700_000_000_000;
+    let steady = 1_000;
+    const asks = new RoomAsks(() => wall, () => steady);
+    const pass = (ms: number): void => {
+      wall += ms;
+      steady += ms;
+    };
+    expect(asks.askedAt('far-room')).toBeNull();
+    asks.ask('far-room');
+    pass(4_000);
+    asks.ask('other-room');
+    pass(1_000);
+    // By the steady clock, whatever happened to the other one since.
+    wall -= 3_000;
+    expect([asks.askedAt('far-room'), asks.askedAt('other-room')]).toEqual([1_000, 5_000]);
+    asks.ask('far-room'); // asked again: from the later ask
+    expect(asks.askedAt('far-room')).toBe(6_000);
+    pass(WAITED_FOR_MS - 1_000);
+    expect([asks.askedAt('far-room'), asks.askedAt('other-room')]).toEqual([6_000, null]);
+    // Answered, it is waited for no more.
+    asks.answered('far-room');
+    expect(asks.askedAt('far-room')).toBeNull();
+  });
+
   it("are kept for the page by one list, which a room the game warms by itself is not on", () => {
     expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+    const before = performance.now();
     playerAskedFor('pasted-by-the-player');
     expect(playerWaitsFor('pasted-by-the-player')).toBe(true);
+    expect(playerAskedAt('pasted-by-the-player')).toBeGreaterThanOrEqual(before);
+    expect(playerAskedAt('pasted-by-the-player')).toBeLessThanOrEqual(performance.now());
     expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+    expect(playerAskedAt('warmed-by-the-game')).toBeNull();
     playerIsIn('pasted-by-the-player');
     expect(playerWaitsFor('pasted-by-the-player')).toBe(false);
+    expect(playerAskedAt('pasted-by-the-player')).toBeNull();
   });
 
   it('reach the node from the room the player stands in too, which no pasted pass warms or joins', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
-    // Every room that is waited for goes through the one ask: a pasted pass, and the phone's look for the home.
+    // Every room that is waited for goes through the one ask: a pasted pass, the phone's look for the home, and a room that
+    // LET FRIENDS FIND ME has turned LIST ME on for.
     expect(main).toContain('const roomWait = new RoomWait(askForRoom);');
     const at = main.indexOf('function askForRoom(roomId: string): void {');
     expect(at).toBeGreaterThan(0);
@@ -126,7 +157,7 @@ describe('the rooms the player has just asked for', () => {
       'if (home && !roomHostedHere(home.roomId)) playerAskedFor(home.roomId);',
       // The invite link the page was opened with.
       'playerAskedFor(imported.roomId);',
-      // A pasted pass, and the SpacePhone's look for the home (askForRoom).
+      // A pasted pass, the SpacePhone's look for the home, and LET FRIENDS FIND ME once LIST ME is on (askForRoom).
       'playerAskedFor(roomId);',
       // JUMP into a room that is not ready: where it is, the player is in at once.
       'if (e.state !== "ready") playerAskedFor(e.roomId);',

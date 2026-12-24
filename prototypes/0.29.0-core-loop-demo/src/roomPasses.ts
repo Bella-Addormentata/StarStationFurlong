@@ -59,6 +59,9 @@ interface Prefetch {
   provider: NetworkProvider;
   sync: YjsSync | null;
   state: PassState;
+  /** Its connection has closed under it: the node went away. Nothing here
+   *  reconnects by itself (NetworkProvider.ts whenLinkLost). */
+  cut: boolean;
   /** Bumped on every (re)start so a stale async resolve can't touch a newer
    *  prefetch of the same room (teardown/restart races). */
   epoch: number;
@@ -74,7 +77,8 @@ export interface RoomPassDeps {
 
 const STORAGE_KEY = 'ssf-room-passes';
 const READY_TICK_MS = 250; // roomInfo poll cadence while a prefetch loads
-const LOAD_TIMEOUT_MS = 25_000; // loading → offline if the host never delivers state
+/** loading → offline if the host never delivers state: how long a room is given to answer */
+export const LOAD_TIMEOUT_MS = 25_000;
 const BACKFILL_RESYNC_MS = 2_000; // re-issue SyncStep1 at most this often while loading (v0.29.7)
 
 let deps: RoomPassDeps | null = null;
@@ -213,6 +217,27 @@ export function addPass(
   return { ok: true, roomId };
 }
 
+/** 🤝 The player asked for this room again without pasting its pass anew:
+ *  they have just let friends find them, for this invite (findMe.ts). Its
+ *  cap goes to the node again, which now says that the room is waited for
+ *  (roomAsked.ts), and the room is asked for again, which starts a dial to
+ *  its computers where none is running; a dial that is still trying is left
+ *  alone. Where the node was away when the room was last warmed, or went away
+ *  since, there is no connection to ask on, and it is warmed anew: the cap
+ *  its new connection begins with says the same. Nothing for a room that is
+ *  not being warmed: the active room's own session owns it. */
+export function askAgain(roomId: string): void {
+  const pf = prefetches.get(roomId);
+  if (!pf) return;
+  if (pf.cut || (pf.state === 'offline' && !pf.sync)) {
+    const pass = passes.find((p) => p.roomId === roomId);
+    if (pass) startPrefetch(pass);
+    return;
+  }
+  void pf.provider.refreshRoomCap().catch(() => { /* the next cap says it */ });
+  pf.sync?.resync();
+}
+
 export function removePass(roomId: string): void {
   stopPrefetch(roomId);
   passes = passes.filter((p) => p.roomId !== roomId);
@@ -303,7 +328,7 @@ function startPrefetch(pass: RoomPass): void {
   // nothing, unless the player asked for that room in the last half hour and
   // has not got there yet.
   provider.setAwaitedProbe(playerWaitsFor);
-  const pf: Prefetch = { provider, sync: null, state: 'connecting', epoch };
+  const pf: Prefetch = { provider, sync: null, state: 'connecting', cut: false, epoch };
   prefetches.set(pass.roomId, pf);
   notify();
 
@@ -324,6 +349,7 @@ async function warm(pass: RoomPass, pf: Prefetch): Promise<void> {
 
   await pf.provider.connect(boot); // throws → caught by caller → 'offline'
   if (!alive()) { void pf.provider.disconnect(); return; }
+  void pf.provider.whenLinkLost().then(() => { pf.cut = true; });
 
   const channel = await pf.provider.openChannel('ysync');
   if (!alive()) { try { await channel.writable.close(); } catch {} return; }

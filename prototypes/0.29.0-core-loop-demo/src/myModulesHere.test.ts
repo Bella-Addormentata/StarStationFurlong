@@ -26,7 +26,7 @@ const { deedsLedger, stampDeeds, upsertDeed } = await import('./deeds');
 const { getIdentityPub, importRecoveryKey } = await import('./keypair');
 const { dropMint, keepMint, keptMint, keptMints } = await import('./mintedModules');
 const { hearOfModules, myModule, myModules, sayOfModule } = await import('./myModules');
-const { becameTheirs, copyIsCurrent, giveUp, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, theirsByList, withListedRoutes } =
+const { becameTheirs, copyIsCurrent, giveUp, hasDeedHere, learnModules, listWhatIsHere, listedSeed, moduleOf, myDeeds, nodesHere, theirsByList, withListedRoutes } =
   await import('./myModulesHere');
 const { collectMemberHints } = await import('./network/roomCap');
 const { dismantleInAtlas } = await import('./stationAtlas');
@@ -81,6 +81,21 @@ describe('the deeds of the player who is here', () => {
     expect(fresh.listedSeed('den', NOW)).toBeNull();
     expect([...here().keys()]).toEqual([]);
     expect((await import('./keypair')).hasStoredIdentity()).toBe(false);
+  });
+});
+
+describe('a room of the player\'s own', () => {
+  it('is one by its deed, also where another computer of theirs made it, and until it is given up', () => {
+    addToLedger('den', 'seed');
+    upsertDeed(deedOf('den'));
+    over('desktop', 'laptop');
+    // The laptop hosts nothing: it knows the module by the list alone, and has its key from there.
+    expect(moduleLedger()).toEqual([]);
+    expect(['den', 'kims'].map(hasDeedHere)).toEqual([true, false]);
+    giveUp('den', NOW + 5);
+    expect(hasDeedHere('den')).toBe(false);
+    upsertDeed(deedOf('kims', { pub: 'another-key' }));
+    expect(hasDeedHere('kims')).toBe(false);
   });
 });
 
@@ -639,7 +654,10 @@ describe('the modules in the game (main.ts)', () => {
   });
 
   it('goes through a door by every computer that keeps the module', () => {
-    expect(bodyOf('async function performRoomSwap(')).toContain('resolveBridgeBootstrap(withListedRoutes(imported, Date.now()))');
+    // …and by the pass their ACCESS list holds for it, whose contact card a door's address does not carry: the node would drop the
+    // knock that the pass asked for (chia_rooms.rs may_use_cards), or write it under a key its reader does not look under. An address with
+    // the room's own key keeps it against another: a guest's pass may hold one of their own making (keepsRoomKey).
+    expect(bodyOf('async function performRoomSwap(')).toContain('const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");\n    const joined = held ? (keepsRoomKey(imported.roomId, imported.roomKeyB64, held.roomKeyB64) ? withPassRoutes : withPassCards)(imported, held) : imported;\n    const target = await resolveBridgeBootstrap(withListedRoutes(joined, Date.now()));');
   });
 
   it('shows the player\'s own deeds alone, wherever it shows any', () => {

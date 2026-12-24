@@ -123,10 +123,12 @@ describe('the last room in the game (main.ts)', () => {
   });
 
   it('counts a room once its own state is here, and no sooner', () => {
-    expect(main.match(/\bnoteLastRoom\(/g)).toHaveLength(1);
+    expect(main.match(/\bnoteLastRoom\(/g)).toHaveLength(2);
     expect(between('async function joinRoomAtEpoch(', '\n}\n')).toMatch(
       /onRoomHere\(sync, \(\) => \{\s+if \(yjsSync !== sync \|\| !activeBootstrap\) return;\s+noteLastRoom\(activeBootstrap, getDefaultRoomId\(\)\);/,
     );
+    // …and anew, by the same rule, when a pass pasted in the room itself has brought more ways into it.
+    expect(main).toContain('if (roomIsHere(yjsSync)) noteLastRoom(activeBootstrap, getDefaultRoomId());');
   });
 
   it('takes no empty copy for the home or the welcome room, which another computer that waits for it too can hand over', () => {

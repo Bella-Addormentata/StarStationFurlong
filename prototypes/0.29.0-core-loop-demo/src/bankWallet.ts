@@ -51,6 +51,7 @@
 
 import { chiaBackOn, chiaOffWhy } from './chiaLane';
 import type { ChiaNetwork } from './chiaNetwork';
+import type { ListMeTarget } from './listMe';
 import type { ChiaLane, ChiaListing, ChiaWalletSwitch, LocalFingerprint } from './nodeFingerprint';
 
 /** The page's own part: CREATE armed and waiting for CONFIRM, a request in
@@ -378,23 +379,31 @@ export function bankWalletView(fp: LocalFingerprint | null | undefined, ui: Bank
   }
 }
 
-export type TurnResult = { ok: true } | { ok: false; error: string };
+/** How a turn asked of the node ended. `late`: the page gave up waiting for
+ *  the answer, and the node may still finish the turn. Said by the SSF
+ *  wallet's turn, which can leave a wallet whose words want writing down. */
+export type TurnResult = { ok: true } | { ok: false; error: string; late?: true };
 
-/** Ask the node at `origin` to turn its SSF wallet on or off. Never throws:
- *  a refusal comes back in the node's words, anything else in the page's. */
+/** Ask the node at `origin` to turn its SSF wallet on or off. An on may name
+ *  the network and the node it was confirmed for (`target`: LET FRIENDS FIND
+ *  ME's CONFIRM, findMe.ts), and is then taken only by that node on that
+ *  network. Never throws: a refusal comes back in the node's words, anything
+ *  else in the page's. */
 export async function turnSsfWallet(
   origin: string,
   on: boolean,
+  target: ListMeTarget | null = null,
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = TURN_TIMEOUT_MS,
 ): Promise<TurnResult> {
   if (!origin) return { ok: false, error: 'your station node is not answering' };
+  const query = on && target ? `on=1&net=${encodeURIComponent(target.net)}&node=${encodeURIComponent(target.node)}` : `on=${on ? 1 : 0}`;
   const ctl = new AbortController();
   const deadline = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     // No redirect: the answer must be the node's own (the fingerprint probe's
     // rule). No body and no custom header: a simple request, no preflight.
-    const res = await fetchImpl(`${origin}/api/chia/wallet?on=${on ? 1 : 0}`, { method: 'POST', signal: ctl.signal, redirect: 'error' });
+    const res = await fetchImpl(`${origin}/api/chia/wallet?${query}`, { method: 'POST', signal: ctl.signal, redirect: 'error' });
     if (res.status === 404) {
       return { ok: false, error: "your station node is older than the Bank's wallet switch: update Star Station" };
     }
@@ -412,12 +421,9 @@ export async function turnSsfWallet(
     const said = typeof r.error === 'string' && r.error.trim() ? r.error.trim().slice(0, 400) : '';
     return { ok: false, error: said || `your station node answered ${res.status}` };
   } catch {
-    return {
-      ok: false,
-      error: ctl.signal.aborted
-        ? 'your station node did not answer in time; it may still be turning the wallet, so look again in a moment'
-        : 'your station node could not be reached',
-    };
+    return ctl.signal.aborted
+      ? { ok: false, error: 'your station node did not answer in time; it may still be turning the wallet, so look again in a moment', late: true }
+      : { ok: false, error: 'your station node could not be reached' };
   } finally {
     clearTimeout(deadline);
   }

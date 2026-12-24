@@ -27,7 +27,8 @@
 //! outlives the app) makes no wallet whose words nothing can show. Nor does
 //! a node at startup: its wallet loads before the thread starts, while the
 //! channel is not live yet, so off a test network only a wallet already on
-//! disk loads there, and a new one waits for the Bank's CREATE.
+//! disk loads there, and a new one waits for the player's word (the Bank's
+//! CREATE, or LET FRIENDS FIND ME in ACCESS).
 //!
 //! While it is on, stdout carries only frames: the crate's `println!`
 //! (main.rs, before the first `mod`) writes to stderr instead.

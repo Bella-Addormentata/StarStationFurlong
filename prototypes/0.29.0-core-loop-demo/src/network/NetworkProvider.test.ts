@@ -8,9 +8,11 @@
  * a fake WebTransport whose datagram sink can be held shut, which is exactly
  * that window.
  */
+import * as ed from '@noble/ed25519';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NetworkProvider } from './NetworkProvider';
 import type { RoomBootstrap } from './protocol';
+import { contactCardSignBytes } from './roomCap';
 
 // No roomKeyB64 ⇒ connect() skips the `cap` stream (and localStorage with it).
 const BOOT: RoomBootstrap = { v: 2, roomId: 'room-test', wtUrl: 'https://127.0.0.1:4443', certHashesB64: ['AAAA'] };
@@ -503,6 +505,45 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     await vi.waitFor(() => expect(caps(quiet)).toHaveLength(1));
     expect(caps(quiet)[0]).not.toHaveProperty('awaited');
     await plain.disconnect();
+  });
+
+  it("takes on the computers of another pass to the room it is in, and of no other room's: the next cap carries their cards", async () => {
+    /** A computer's hint in a pass, with the card it signed: a card that is not its own is dropped where two passes meet. */
+    const hintOf = (addr: string) => {
+      const key = ed.utils.randomPrivateKey();
+      const unsigned = { ...card, nodeId: ed.etc.bytesToHex(ed.getPublicKey(key)) };
+      return { irohNodeId: unsigned.nodeId, irohDirectAddrs: [addr], nodeCard: { ...unsigned, sig: ed.etc.bytesToHex(ed.sign(contactCardSignBytes(unsigned), key)) } };
+    };
+    const [first, second, elsewhere] = ['198.51.100.7:4444', '198.51.100.8:4444', '198.51.100.9:4444'].map(hintOf);
+    const joined: RoomBootstrap = { ...PASS, memberHints: [first] };
+    const wt = new FakeTransport();
+    wt.acceptHandshake();
+    queueTransports(wt);
+    const provider = new NetworkProvider();
+    expect(provider.takePassRoutes(joined, false)).toBeNull(); // no session yet
+    provider.setPublicRoomProbe(() => false);
+    await provider.connect(joined);
+    await vi.waitFor(() => expect(caps(wt)).toHaveLength(1));
+    expect(caps(wt)[0].memberCards).toEqual([first.nodeCard]);
+    // Pasted while the session goes by the room's own key, as far as this computer can tell: key and bridge stay the session's.
+    const record = provider.takePassRoutes({ ...PASS, roomKeyB64: 'b3RoZXI=', wtUrl: 'https://192.0.2.7:4443', memberHints: [second] }, true);
+    expect(record).toBe(provider.getBootRecord());
+    expect(record).toEqual({ ...joined, memberHints: [first, second] });
+    await provider.refreshRoomCap();
+    expect(caps(wt)[1]).toMatchObject({ roomKeyB64: 'a2V5', memberCards: [first.nodeCard, second.nodeCard] });
+    // A pass to another room adds nothing here.
+    for (const keepsKey of [true, false]) expect(provider.takePassRoutes({ ...PASS, roomId: 'elsewhere', memberHints: [elsewhere] }, keepsKey)).toBe(record);
+    await provider.refreshRoomCap();
+    expect(caps(wt)[2].memberCards).toEqual([first.nodeCard, second.nodeCard]);
+    // Where it may be another key, the session goes by the one those cards came with, and names their computers first, its bridge its own still.
+    const theirs = provider.takePassRoutes({ ...PASS, roomKeyB64: 'b3RoZXI=', wtUrl: 'https://192.0.2.7:4443', memberHints: [second] }, false);
+    expect(theirs).toEqual({ ...record, roomKeyB64: 'b3RoZXI=', memberHints: [second, first] });
+    await provider.refreshRoomCap();
+    expect(caps(wt)[3]).toMatchObject({ roomKeyB64: 'b3RoZXI=', memberCards: [second.nodeCard, first.nodeCard] });
+    // With the key that it goes by already there is none to keep: the computers of the pass pasted last come first.
+    const same = provider.takePassRoutes({ ...PASS, roomKeyB64: 'b3RoZXI=', memberHints: [first] }, false);
+    expect(same).toEqual({ ...theirs, memberHints: [first, second] });
+    await provider.disconnect();
   });
 });
 

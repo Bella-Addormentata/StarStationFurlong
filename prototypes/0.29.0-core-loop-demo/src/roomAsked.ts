@@ -2,7 +2,9 @@
  * 🚪 The rooms the player has just asked for: a pass pasted into ACCESS, a
  * JUMP into a room of that list before it is ready, an invite link the game
  * was opened with, START AT HOME on the title for a home that was not made on
- * this computer, the home the SpacePhone looks for.
+ * this computer, the home the SpacePhone looks for, and the one that LET
+ * FRIENDS FIND ME stood for when LIST ME came on, by its CONFIRM or in the
+ * Network rows (findMe.ts).
  * For half an hour from the ask, or until they are in the room and the room
  * itself is here, the player counts as waiting for it, and the room's cap says
  * so to this computer's node (`awaited`, roomCap.ts).
@@ -57,6 +59,12 @@ export class RoomAsks {
     return false;
   }
 
+  /** When the player asked for `roomId`, on the steady clock, while they wait
+   *  for it; null once they do not. */
+  askedAt(roomId: string): number | null {
+    return this.waitsFor(roomId) ? this.at.get(roomId)?.steady ?? null : null;
+  }
+
   /** The player is in `roomId`, and the room itself is here: that ask is
    *  answered. Left again, the room is one the game keeps warm by itself. */
   answered(roomId: string): void {
@@ -67,7 +75,8 @@ export class RoomAsks {
 const asks = new RoomAsks();
 
 /** The player asked for `roomId` just now (main.ts: USE PASS, JUMP, an invite
- *  link, START AT HOME, the SpacePhone's look for the home). */
+ *  link, START AT HOME, the SpacePhone's look for the home, LET FRIENDS FIND
+ *  ME once LIST ME is on). */
 export function playerAskedFor(roomId: string): void {
   asks.ask(roomId);
 }
@@ -82,4 +91,11 @@ export function playerIsIn(roomId: string): void {
  *  sends for that room (NetworkProvider `setAwaitedProbe`). */
 export function playerWaitsFor(roomId: string): boolean {
   return asks.waitsFor(roomId);
+}
+
+/** When the player asked for `roomId` (ms, `performance.now`, which times a
+ *  room's way in too: roomPasses.ts), while they wait for it; null once they do
+ *  not (main.ts: LET FRIENDS FIND ME). */
+export function playerAskedAt(roomId: string): number | null {
+  return asks.askedAt(roomId);
 }

@@ -58,7 +58,11 @@
 //! any node id into the list, take one off until its computer writes itself in
 //! again, or fill the list with made-up ones. An entry is only a route, though:
 //! iroh connects by key, so nobody can answer for another computer, and what a
-//! room's state is worth is settled as for any member (roomHolders.ts).
+//! room's state is worth is settled as for any member (roomHolders.ts). The
+//! entry of a computer whose contact card is held here can draw more: where it
+//! says that the computer has a room the player waits for, and nobody answers
+//! there, this node asks the chain about it and may write it a knock, one a week
+//! at most, which the lobby dish pays for (`rooms_to_knock_in` in main.rs).
 //!
 //! The one switch "List my computer in the rooms it holds" keeps a computer
 //! off every list ([`ListSwitch`]); it still reads them, as those on them do.
@@ -138,7 +142,7 @@ const PICKS_NEXT: usize = 2;
 /// Dials toward listed computers that run at once for one room, at most.
 const DIALS_AT_ONCE: usize = 8;
 /// A computer that was dialed is not picked again for this long, a little
-/// more than such a dial lasts,
+/// more than such a dial lasts where it ends without the chain,
 const TRIED_FOR: Duration = Duration::from_secs(5 * 60);
 /// and for this long it comes after those that were not dialed yet: more than
 /// it takes to dial everybody on a full list where nobody answers.
@@ -1177,9 +1181,9 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
     if !here {
         return;
     }
+    let has_it = |node: &PublicKey| found.iter().any(|entry| entry.holds && entry.node == *node.as_bytes());
     if turn.seeking.is_some() {
-        let holds = |node: &PublicKey| found.iter().any(|entry| entry.holds && entry.node == *node.as_bytes());
-        let holders: Vec<PublicKey> = linked.iter().copied().filter(holds).collect();
+        let holders: Vec<PublicKey> = linked.iter().copied().filter(has_it).collect();
         let (hub, room) = (hub.clone(), room.to_string());
         tokio::spawn(async move { crate::report_unasked(&hub, &room, &holders).await });
     }
@@ -1191,21 +1195,27 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
     println!("🤝 Room list: room {room}: {} computer(s) on the list; dialing {}", found.len(), picked.len());
     for node in picked {
         dialing.insert(node);
-        tokio::spawn(dial(hub.clone(), endpoint.clone(), room.to_string(), node));
+        tokio::spawn(dial(hub.clone(), endpoint.clone(), room.to_string(), node, has_it(&node)));
     }
 }
 
 /// Dial `node` for `room`, by its id alone: its addresses come from the DHT,
-/// and it is knocked on there. The caller made the claim (`hub.dialing`).
+/// and it is knocked on there. The caller made the claim (`hub.dialing`), and
+/// says whether the computer has the room, by its entry on the list (`has_it`).
+///
 /// Where nothing answers the dial ends: the list has others, so nothing of
-/// Chia is read or written for one of them. The room's list introduced it, as
-/// the room's gossip does others, and the link ranks with theirs. Where that
-/// makes it no neighbor of this computer ([`crate::choose_neighbors`]), it is
-/// asked for the room's state all the same, as any new link is
-/// ([`crate::MemberEntry::to_ask`]).
-async fn dial(hub: SharedHub, endpoint: IrohEndpoint, room: String, node: PublicKey) {
+/// Chia is read or written for one of them. Save where the player waits, in two
+/// cases (`rooms_to_knock_in` in main.rs): for this room, where the computer has
+/// it and its card is held here, and for any room whose pass names the computer
+/// by its card. The dial then goes on to the chain as one of the page's own.
+///
+/// The room's list introduced it, as the room's gossip does others, and the
+/// link ranks with theirs. Where that makes it no neighbor of this computer
+/// ([`crate::choose_neighbors`]), it is asked for the room's state all the same,
+/// as any new link is ([`crate::MemberEntry::to_ask`]).
+async fn dial(hub: SharedHub, endpoint: IrohEndpoint, room: String, node: PublicKey, has_it: bool) {
     let relays = hub.configured_relays.clone();
-    crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_INTRODUCED, None, true).await;
+    crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_INTRODUCED, None, Some(has_it)).await;
     crate::release_dial(&hub, node);
 }
 

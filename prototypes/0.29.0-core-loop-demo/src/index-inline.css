@@ -1406,6 +1406,58 @@
         color: rgba(212, 168, 75, 0.8);
         min-height: 12px;
         line-height: 1.4;
+        /* The view is a flex column that scrolls, and min-height above takes
+           the place of the automatic one: without this the line is shrunk
+           to 12px and its second and later lines run over what follows. */
+        flex-shrink: 0;
+      }
+
+      /* 🤝 LET FRIENDS FIND ME (findMe.ts): the offer under ACCESS's
+         feedback line. The section is a flex column, which would show a
+         hidden one; its lines are sentences to read, not labels. */
+      #access-find-me[hidden],
+      #access-find-me [hidden] {
+        display: none;
+      }
+
+      #find-me-text,
+      #find-me-warning,
+      #find-me-error {
+        font-size: 9.5px;
+        line-height: 1.4;
+      }
+
+      #find-me-text {
+        color: rgba(224, 226, 238, 0.75);
+      }
+
+      #find-me-warning {
+        color: #ffb300;
+        white-space: pre-line; /* a paragraph for each thing it turns on */
+      }
+
+      #find-me-error {
+        color: #f0a060;
+      }
+
+      .find-me-buttons {
+        display: flex;
+        gap: 8px;
+      }
+
+      #find-me-switch {
+        flex: 1 1 auto;
+      }
+
+      #find-me-switch[data-danger="true"] {
+        background: rgba(255, 23, 68, 0.10);
+        border-color: rgba(255, 23, 68, 0.35);
+        color: #ff8a80;
+      }
+
+      #find-me-switch[aria-busy="true"] {
+        cursor: progress;
+        opacity: 0.7;
       }
 
       /* 👥 Contacts app rows */
