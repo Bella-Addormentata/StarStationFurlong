@@ -624,6 +624,12 @@ impl Copy {
     }
 }
 
+/// Is the computer whose node id is `me` on the record of the room `doc` as one
+/// that holds it ([`Copy::holds`])?
+pub(crate) fn holds(doc: &yrs::Doc, me: &str) -> bool {
+    copy_of(doc, me, &[], crate::chia_resolve::unix_now()).holds()
+}
+
 /// Read [`Copy`] of `doc` at the unix second `now`, for the computer whose
 /// node id is `me` and which is linked with `links`.
 ///
@@ -635,10 +641,7 @@ impl Copy {
 fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
     use yrs::{Any, Map, Out, ReadTxn, Transact};
     let txn = doc.transact();
-    let state = txn.get_map("roomInfo").is_some_and(|info| {
-        matches!(info.get(&txn, "owner"), Some(Out::Any(Any::String(owner))) if !owner.is_empty()) && info.get(&txn, "name").is_some()
-    });
-    let mut copy = Copy { state, ..Copy::default() };
+    let mut copy = Copy { state: crate::the_room_is_in(&txn), ..Copy::default() };
     let Some(filed) = txn.get_map("coHostNodes") else { return copy };
     let owner = crate::board_bundles::owner_pub(&txn);
     let mut records = Vec::new();
