@@ -111,6 +111,7 @@ import {
   isFloorCutKind,
   isRoomSizedKind,
   rotXZ,
+  tableStandView,
   type Rot,
 } from "./furniture";
 import type { FurnitureItem, RoomTheme } from "./furniture";
@@ -8007,31 +8008,17 @@ export class World {
           }
         });
       }
-      const tmpl =
-        item && standIdx !== null
-          ? FURNITURE_DEFS[item.kind].stands?.[standIdx]
-          : undefined;
-      let target: DeviceTarget = stand
-        ? { ...device, front: stand.front, faceAngle: stand.faceAngle }
-        : device;
-      if (item && tmpl) {
-        const local = (x: number, y: number, z: number) => {
-          const r = rotXZ(x, z, item.rot);
-          return new THREE.Vector3(item.pos.x + r.x, y, item.pos.z + r.z);
-        };
-        const sx = tmpl.stand.x;
-        const sz = tmpl.stand.z;
-        target = {
-          ...target,
-          eye: local(sx * 0.85, 1.9, sz * 0.85),
-          anchor: local(sx * 0.35, 0.8, sz * 0.15),
-        };
-      }
+      const view = item && standIdx !== null ? tableStandView(item, standIdx) : null;
+      const target: DeviceTarget = {
+        ...device,
+        ...(stand ? { front: stand.front, faceAngle: stand.faceAngle } : {}),
+        ...view,
+      };
       const ui = createCasinoTableUI({
         itemId: deviceId,
         game: device.kind,
         isHouse: () => canEditRoom().ok,
-        stand: tmpl ? standIdx : null,
+        stand: view ? standIdx : null,
         visual: this.casinoTableVisuals.get(deviceId) ?? null,
       });
       deviceFocus.beginFocus(this.player, target, ui);
