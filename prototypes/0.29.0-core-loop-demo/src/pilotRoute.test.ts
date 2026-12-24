@@ -785,6 +785,24 @@ describe('route fuel', () => {
     expect(f).toMatchObject({ legSeq: 2, fuel: 100, ended: null });
   });
 
+  it('🧊 says how much of the fuel made of ice is in it, as the entry it is counted from does', () => {
+    const r = running(FERRY_SLOTS);
+    const s = startCheckpoint(r, { at: T0, pilot: 'robot', fuel: 500, ice: 40 })!;
+    const on = onTimeChain(r, s, 6);
+    const refuel = fuelCheckpoint(r, 2, { at: on[1].arrive + SEC, fuel: 400, ice: 140 });
+    const dock = dockCheckpoint(r, 4, { at: on[3].arrive + 10 * SEC, pilot: 'robot' })!;
+    const ice = (now: number, ...since: RouteCheckpoint[]) => at(r, [s, ...since], now).ice;
+    for (const now of [T0 + SEC, on[0].depart + SEC, on[0].arrive + SEC, on[1].depart + SEC]) {
+      expect(ice(now, refuel)).toBe(40);
+    }
+    for (const now of [refuel.at, on[2].depart + SEC, on[2].arrive + SEC, on[3].depart + SEC]) expect(ice(now, refuel)).toBe(140);
+    // … wherever the timetable goes on from since.
+    expect(ice(dock.at + SEC, refuel, dock)).toBe(140);
+    expect(ice(dock.departAt + SEC, refuel, dock)).toBe(140);
+    // An older game's does not say.
+    expect(ice(dock.at + SEC, refuel, dock, fuelCheckpoint(r, 4, { at: dock.at, fuel: 300 }))).toBeUndefined();
+  });
+
   it('fuel is clamped to the tanks fitted now', () => {
     const r = running(FERRY_SLOTS);
     const s = start(r, { fuel: 100 });
@@ -890,8 +908,12 @@ describe('pruning keeps what the reader still needs (review fixes)', () => {
     for (let k = 1; k < 30; k++) all.push(fuelCheckpoint(r, k, { at: on[k - 1].arrive + 10 * SEC, fuel: 40 }));
     const now = on[28].arrive + 20 * SEC; // docked at stay 29, after its REFUEL
     expect(validateCheckpoints(r, all, now).rejected).toEqual([]);
-    const pruned = new Set(checkpointsToPrune(r, all, now));
-    const kept = all.filter((e) => !pruned.has(e));
+    const keptAt = (t: number) => { const pruned = new Set(checkpointsToPrune(r, all, t)); return all.filter((e) => !pruned.has(e)); };
+    // 🕰️ (Two for the newest one's first minute: by a clock that runs behind it is on its way there still.)
+    const early = keptAt(now);
+    expect(early).toEqual([s, all[28], all[29]]);
+    for (const t of [on[27].arrive + 10 * SEC, on[28].depart + SEC, now]) expect(at(r, early, t)).toEqual(at(r, all, t));
+    const kept = keptAt(all[29].at + 60 * SEC);
     expect(kept).toEqual([s, all[29]]);
     for (const t of [now, on[29].depart + SEC, on[29].arrive + SEC]) {
       expect(at(r, kept, t)).toEqual(at(r, all, t));

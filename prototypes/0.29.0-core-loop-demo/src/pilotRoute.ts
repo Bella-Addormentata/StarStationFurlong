@@ -706,14 +706,14 @@ function common(legs: Legs, legSeq: number, at: number) {
 /** START (stay 0): leaves at the first window after the minimum wait. */
 export function startCheckpoint(
   route: ShipRoute,
-  o: { at: number; pilot: RoutePilot; fuel: number },
+  o: { at: number; pilot: RoutePilot; fuel: number; ice?: number },
 ): StartCheckpoint | null {
   const legs = new Legs(route);
   const w = legs.windowAfter(0, o.at + legs.waitMs(0));
   if (!w) return null;
   return {
     kind: 'start', ...common(legs, 0, o.at), stayStart: o.at,
-    departAt: w.departAt, arriveAt: w.arriveAt, pilot: o.pilot, fuel: o.fuel,
+    departAt: w.departAt, arriveAt: w.arriveAt, pilot: o.pilot, fuel: o.fuel, ice: o.ice,
   };
 }
 
@@ -796,9 +796,10 @@ export function pauseCheckpoint(route: ShipRoute, legSeq: number, o: { at: numbe
   return { kind: 'pause', ...common(new Legs(route), legSeq, o.at) };
 }
 
-/** REFUEL: the tank's level at this stay (before its leg). */
-export function fuelCheckpoint(route: ShipRoute, legSeq: number, o: { at: number; fuel: number }): FuelCheckpoint {
-  return { kind: 'fuel', ...common(new Legs(route), legSeq, o.at), fuel: o.fuel };
+/** REFUEL: the tank's level at this stay (before its leg), 🧊 and how much of
+ *  the fuel made of ice is in it. */
+export function fuelCheckpoint(route: ShipRoute, legSeq: number, o: { at: number; fuel: number; ice?: number }): FuelCheckpoint {
+  return { kind: 'fuel', ...common(new Legs(route), legSeq, o.at), fuel: o.fuel, ice: o.ice };
 }
 
 // ── Pruning (A2) ─────────────────────────────────────────────────────────────
@@ -823,7 +824,9 @@ export function fuelCheckpoint(route: ShipRoute, legSeq: number, o: { at: number
  *    REFUEL sets the level outright, and a later REFUEL proves the ferry flew
  *    on to it (the timetable never ends a route for fuel before its newest
  *    REFUEL), so the older ones say nothing any more. A ferry refuelled at
- *    every stop, on time, writing nothing else, keeps one key for it.
+ *    every stop, on time, writing nothing else, keeps one key for it. 🕰️ (And
+ *    the one before it for its first minute: a rider's game whose clock runs
+ *    behind has the ferry on its way there still, on that one's fuel.)
  *  - Entries at or above the floor are kept; junk below it goes.
  */
 export function checkpointsToPrune(
@@ -834,7 +837,9 @@ export function checkpointsToPrune(
   const v = validateCheckpoints(route, checkpoints, now);
   const legs = new Legs(route);
   const validSet = new Set(v.entries);
-  const newestFuel = newestOf(v.entries.filter((e) => e.kind === 'fuel'));
+  const fuels = v.entries.filter((e) => e.kind === 'fuel');
+  const newestFuel = newestOf(fuels);
+  const fuelBefore = newestFuel && newestFuel.at > now - CLOCK_AHEAD_MS ? newestOf(fuels.filter((e) => e !== newestFuel)) : null;
   const stable = newestOf(v.entries.filter((e) => isTimedCheckpoint(e) && e.kind !== 'helm'));
   const floor = stable ? stable.legSeq : Number.NEGATIVE_INFINITY;
   const below = v.entries.filter((e) => e.legSeq < floor);
@@ -852,7 +857,7 @@ export function checkpointsToPrune(
   }
   return normalize(checkpoints).filter((e) => {
     if (!validSet.has(e)) return e.legSeq < floor; // junk below the floor
-    if (e.kind === 'fuel') return e !== newestFuel;
+    if (e.kind === 'fuel') return e !== newestFuel && e !== fuelBefore;
     if (e.legSeq >= floor) return false;
     return !keep.has(e);
   });
@@ -964,6 +969,9 @@ export interface RouteFlight extends FlightRecord {
   pilot: RoutePilot;
   /** Fuel aboard by the route's accounting (after the leg's burn in flight). */
   fuel: number;
+  /** 🧊 How much of all the fuel ever made of ice here has gone into that, if
+   *  the entry it is counted from says so (FuelCheckpoint.ice). */
+  ice?: number;
   paused: boolean;
   /** STOP was pressed: the route ends at stopIndex, or the next stop. */
   stopping: boolean;
@@ -980,6 +988,8 @@ interface StayCursor {
   arrival: number | null;
   /** Fuel on arriving (after the refill), before this stay's own entries. */
   fuel: number;
+  /** 🧊 RouteFlight.ice, as `fuel`. */
+  ice?: number;
   /** Pilot entering this stay, before this stay's own entries. */
   pilot: RoutePilot;
 }
@@ -1150,7 +1160,7 @@ function anchorCursor(route: ShipRoute, p: Prepared, capacity: number): StayCurs
       if (fuel <= 0 && !route.homeRefuel) break;
     }
   }
-  return { legSeq: a, arrival: null, fuel, pilot: allowedPilot(route, pilot) };
+  return { legSeq: a, arrival: null, fuel, ice: src?.ice, pilot: allowedPilot(route, pilot) };
 }
 
 type Step = { done: true; flight: RouteFlight } | { done: false; next: StayCursor };
@@ -1178,10 +1188,10 @@ function stepStay(
   const dockable = route.stops.length - goneStops.length;
 
   // This stay's REFUEL (or START) sets the level; its helm entries the pilot.
-  let fuel = cur.fuel;
+  let { fuel, ice } = cur;
   const fuelSrc = [s?.start, s?.fuel].filter((e): e is StartCheckpoint | FuelCheckpoint => e !== undefined)
     .reduce<StartCheckpoint | FuelCheckpoint | null>((best, e) => (!best || newer(e, best) ? e : best), null);
-  if (fuelSrc) fuel = fuelSrc.fuel;
+  if (fuelSrc) ({ fuel, ice } = fuelSrc);
   fuel = clampFuelToCapacity(fuel, capacity);
   const pilot = allowedPilot(route, pilotAfterStay(cur.pilot, s));
 
@@ -1208,6 +1218,7 @@ function stepStay(
     takeoverAt: null,
     pilot,
     fuel,
+    ice,
     paused: false,
     ended: null,
     ...o,
@@ -1343,6 +1354,7 @@ function stepStay(
         takeoverAt,
         pilot: goAt !== null ? 'person' : legPilot,
         fuel: flying,
+        ice,
         paused: false,
         ended: null,
       },
@@ -1354,6 +1366,7 @@ function stepStay(
       legSeq: k + 1,
       arrival: arrive!,
       fuel: arriveWith(route, fuel, leg.fuelCost, next, capacity),
+      ice,
       pilot: goAt !== null ? 'person' : legPilot,
     },
   };

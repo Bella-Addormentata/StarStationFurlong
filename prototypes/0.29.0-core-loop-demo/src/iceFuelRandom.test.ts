@@ -1,0 +1,248 @@
+/** 🧊⛽ Fuel made of ice (iceFuelDoc.ts) aboard with three players whose games
+ *  lose touch with each other now and then. In a random order they put ice in,
+ *  draw fuel, write the level and see to a ferry. Once they have all heard from
+ *  each other, every unit has counted once, and each game reads the same. */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { pauseRouteFromHelm, resumeRouteFromHelm, startRouteFromHelm } from './helmRoute';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { routeLegFuel } from './pilotRoute';
+import {
+  bindShipDoc, fuelDrawDeficit, readFuelAboard, readFuelLevel, readyFuel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel,
+} from './shipDoc';
+import { installRouteFlight, readRouteFlight, refuelShipRoute, takeIceFuelOnRoute } from './shipRoute';
+import type { ShipRoute } from './shipRoute';
+
+/** How many random runs each test makes, and how long it may take. */
+const RUNS = 150;
+const LIMIT_MS = 30_000;
+const STEPS = 24;
+
+/** Numbers in [0, 1) that a seed gives, the same each time. */
+function draws(seed: number): () => number {
+  let s = seed;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** Three games' copies of one ship. Which of two writes at once Yjs keeps goes
+ *  by the games' numbers, so those are in a random order. */
+class Crew {
+  readonly pick: (n: number) => number;
+  readonly ships: Y.Doc[];
+  /** The ship of the player whose game is at work. */
+  ship: Y.Doc;
+  /** All the fuel each player ever made of ice. */
+  readonly made = [0, 0, 0];
+  readonly log: string[];
+
+  constructor(readonly seed: number) {
+    const draw = draws(seed);
+    this.pick = (n) => Math.floor(draw() * n);
+    const ids = [11, 22, 33];
+    this.ships = [3, 2, 1].map((left) => Object.assign(new Y.Doc(), { clientID: ids.splice(this.pick(left), 1)[0] }));
+    this.ship = this.ships[0];
+    this.log = [`seed ${seed}, games ${this.ships.map((ship) => ship.clientID)}`];
+  }
+
+  /** Player `who`'s game is the one at work from here on. */
+  play(who: number): void {
+    this.ship = this.ships[who];
+    bindShipDoc(this.ship);
+    bindIceFuelDoc(this.ship);
+  }
+  putIn(who: number, fuel: number): void {
+    this.made[who] += fuel;
+    noteIceFuel(`pack-${who}`, this.made[who]);
+  }
+  meet(a: number, b: number): void {
+    Y.applyUpdate(this.ships[b], Y.encodeStateAsUpdate(this.ships[a]));
+    Y.applyUpdate(this.ships[a], Y.encodeStateAsUpdate(this.ships[b]));
+  }
+  meetAll(): void {
+    this.meet(0, 1);
+    this.meet(1, 2);
+    this.meet(0, 1);
+  }
+  /** Player `who` hears from one other, or from both. */
+  someMeet(who: number): void {
+    const other = this.pick(5);
+    if (other > 1) this.meetAll();
+    else this.meet(who, (who + 1 + other) % 3);
+    this.log.push(other > 1 ? 'all meet' : `${who} meets ${(who + 1 + other) % 3}`);
+  }
+}
+
+const METER = 'test-draws';
+/** All there is, with what the tanks have no room for yet. */
+const aboard = (capacity: number): number => { const { own, added } = readFuelAboard(capacity); return own + added; };
+
+describe('🧊⛽ three players who lose touch now and then', () => {
+  let off = (): void => {};
+  afterEach(() => {
+    off();
+    setFuelDrawMeter(METER, null);
+    setFuelDrawMeter('ice', null);
+  });
+
+  it('put ice in, draw fuel and write the level: each counts once', () => {
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const crew = new Crew(seed);
+      const { pick, log } = crew;
+      /** What each player has drawn. */
+      const drawn = (): Y.Map<number> => crew.ship.getMap('draws');
+      setFuelDrawMeter(METER, { read: () => [...drawn().values()].reduce((a, b) => a + b, 0), subscribe: () => () => {} });
+      const capacity = [100, 300, 1000][pick(3)];
+      let all = pick(100);
+      crew.play(0);
+      writeFuelLevel(all, capacity);
+      crew.meetAll();
+      log.push(`tanks for ${capacity}, ${all} in them`);
+      for (let step = 0; step < STEPS; step++) {
+        const who = pick(3);
+        crew.play(who);
+        const level = readFuelLevel(capacity);
+        const amount = 1 + pick(60);
+        // (No more than there is with what the others have done meanwhile, which `who` may not know.)
+        const pays = amount <= level && amount <= all;
+        switch (pick(6)) {
+          case 0:
+            crew.putIn(who, 20 * amount);
+            all += 20 * amount;
+            log.push(`${who} puts ${20 * amount} in`);
+            break;
+          case 1: case 2:
+            if (!pays) break;
+            readyFuel(amount, capacity);
+            drawn().set(`${who}`, (drawn().get(`${who}`) ?? 0) + fuelDrawDeficit(METER) + amount);
+            all -= amount;
+            log.push(`${who} draws ${amount} of ${level}`);
+            break;
+          case 3:
+            if (who > 0 || !pays) break;
+            writeFuelLevel(level - amount, capacity);
+            all -= amount;
+            log.push(`the helm flies off for ${amount} of ${level}`);
+            break;
+          case 4:
+            // (At 0 more may have been drawn than there was, which a level write forgives.)
+            if (who > 0 || level === 0 || level >= 100) break;
+            all += 100 - aboard(capacity);
+            writeFuelLevel(100, capacity);
+            log.push(`the helm refuels from ${level}`);
+            break;
+          default:
+            crew.someMeet(who);
+        }
+      }
+      crew.meetAll();
+      for (const who of [0, 1, 2]) {
+        crew.play(who);
+        expect([aboard(capacity), readFuelLevel(capacity)], log.join('\n')).toEqual([all, Math.min(all, capacity)]);
+      }
+    }
+  }, LIMIT_MS);
+
+  it('ride a ferry and put ice in: it counts once, whatever the helm does', () => {
+    const CAPACITY = 2000;
+    const FIRST = 300;
+    const START = Date.UTC(2026, 8, 27, 14);
+    const route: ShipRoute = {
+      stops: [0, 1].map((slot) => ({
+        stationId: `st-${slot}`, name: `Stop ${slot}`, planetId: 'planet-sovereign', orbitSlot: slot,
+        berth: { roomId: `room-${slot}`, farDoor: 'x+', anyGate: true }, waitSecs: 60,
+      })),
+      shape: 'backAndForth', shipPort: 'x-', robotDockId: 'dock-1', homeRefuel: false,
+    };
+    const leg = routeLegFuel(route, 0, 1)!;
+    expect(routeLegFuel(route, 1, 0)).toBe(leg);
+    /** The clock of the game at work. */
+    let now = START;
+    off = installRouteFlight({ capacity: () => CAPACITY, clock: () => now });
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const crew = new Crew(seed);
+      const { pick, log } = crew;
+      // No two clocks more than a minute apart, as far as the timetable goes along with that.
+      const clocks = [0, 0, 0].map(() => pick(2) * 1000 * (pick(60) - 30));
+      let clock = START;
+      now = clock + clocks[0];
+      crew.play(0);
+      writeFlightRecord({ status: 'docked', locationId: 'st-0' });
+      writeFuelLevel(FIRST, CAPACITY);
+      crew.putIn(0, 40 * pick(2));
+      expect(startRouteFromHelm({ route, now, startStop: 0, fuel: readFuelLevel(CAPACITY), capacity: CAPACITY })).not.toBeNull();
+      crew.meetAll();
+      log.push(`clocks off by ${clocks.map((ms) => ms / 1000)} s, ${FIRST + crew.made[0]} aboard`);
+      /** What REFUEL put in, each amount told from any sum of the others. */
+      const refuels: number[] = [];
+      /** The stop where the helm took the ship off the route. */
+      let paused: number | null = null;
+      for (let step = 0; step < STEPS; step++) {
+        const who = pick(3);
+        now = clock + clocks[who];
+        crew.play(who);
+        const flight = readRouteFlight(now)!;
+        const where = `${flight.status} ${flight.legSeq}${flight.paused ? ' off the route' : ''}`;
+        switch (pick(9)) {
+          case 0: case 1: case 2: {
+            const fuel = 20 * pick(6);
+            crew.putIn(who, fuel);
+            log.push(`${who} puts ${fuel} in, ${where}, into the timetable: ${takeIceFuelOnRoute(CAPACITY, now)}`);
+            break;
+          }
+          case 3: {
+            const more = [1000.5, 100.25, 10.125][refuels.length];
+            if (who > 0 || !(aboard(CAPACITY) + more <= CAPACITY)) break;
+            if (!refuelShipRoute(CAPACITY, now, aboard(CAPACITY) + more)) break;
+            refuels.push(more);
+            log.push(`the helm puts ${more} in, ${where}`);
+            break;
+          }
+          case 4: case 5:
+            clock += 1000 * (20 + pick(400));
+            log.push(`${(clock - START) / 1000} s`);
+            break;
+          case 6:
+            if (who > 0) break;
+            if (paused === null && flight.status === 'docked' && step > STEPS / 3) {
+              // By hand to the next stop, for as much as the ferry burns: for a rider who has not heard of it, it
+              // flies there by its timetable, and what they write at a later stop may be what counts.
+              expect(pauseRouteFromHelm({ now, capacity: CAPACITY, apply: (level) => writeFuelLevel(level - leg, CAPACITY) })).toBe('paused');
+              paused = flight.legSeq;
+              log.push(`the helm flies on by hand, ${where}`);
+            } else if (flight.paused) {
+              expect(resumeRouteFromHelm({ now, capacity: CAPACITY, stopIndex: (flight.legSeq + 1) % 2 })).toBe(true);
+              log.push(`the helm goes on with the route, ${readRouteFlight(now)!.legSeq}`);
+            }
+            break;
+          default:
+            crew.someMeet(who);
+        }
+      }
+      crew.meetAll();
+      now = clock;
+      const extra = [0, 1, 2].map((who) => {
+        crew.play(who);
+        const flight = readRouteFlight(now)!;
+        const legs = flight.legSeq + (flight.status === 'in-flight' || flight.paused ? 1 : 0);
+        return aboard(CAPACITY) + legs * leg - FIRST - crew.made.reduce((a, b) => a + b, 0);
+      });
+      // Nothing but REFUELs. (One of those is lost to a rider's entry at the same moment, and pressed again.)
+      const sums = refuels.reduce((all, more) => [...all, ...all.map((sum) => sum + more)], [0]);
+      expect(extra, log.join('\n')).toEqual([extra[0], extra[0], extra[0]]);
+      expect(sums, log.join('\n')).toContain(extra[0]);
+      // The timetable has it all once the ferry is at a stop.
+      const flight = readRouteFlight(now)!;
+      if (flight.paused) continue;
+      if (flight.status !== 'docked') now = flight.arrivesAt! + 1000;
+      takeIceFuelOnRoute(CAPACITY, now);
+      const { added, waiting } = readFuelAboard(CAPACITY);
+      expect(added, log.join('\n')).toBe(waiting);
+    }
+  }, LIMIT_MS);
+});

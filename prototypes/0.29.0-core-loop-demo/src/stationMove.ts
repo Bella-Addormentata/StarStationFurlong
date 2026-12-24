@@ -54,7 +54,7 @@ import {
 } from './orbits';
 import type { CircularOrbit, OrbitChangePlan, OrbitPoint } from './orbits';
 import { fuelAdvice } from './iceFuel';
-import { FUEL_METER_MAX, foldAddedFuel, setFuelDrawMeter } from './shipDoc';
+import { FUEL_METER_MAX, readyFuel, setFuelDrawMeter } from './shipDoc';
 import { interplanetaryPointAt, planPlanetTransfer, planetSunPointAt } from './solarOrbits';
 import type { InterplanetaryPlan } from './solarOrbits';
 import { FUEL_PER_KMS } from './stationDirectory';
@@ -2350,8 +2350,9 @@ function sweepLater(): void {
 }
 
 /** Publish a move (owner-gated at the caller), one that burns fuel with what
- *  this module's tanks hold at most: what was made of ice since the level was
- *  written goes into that first, to pay for it. Returns whether it wrote. */
+ *  this module's tanks hold at most: when the level alone has less than it
+ *  needs, it takes in what was made of ice since first (shipDoc.readyFuel).
+ *  Returns whether it wrote. */
 export function writeStationMove(move: StationMove, capacity?: number): boolean {
   if (!docAlive()) return false;
   const clean = cleanMove(move);
@@ -2361,7 +2362,7 @@ export function writeStationMove(move: StationMove, capacity?: number): boolean 
   }
   let sweep = { complete: true, progress: false };
   boundDoc!.transact(() => {
-    if (capacity !== undefined) foldAddedFuel(capacity);
+    if (capacity !== undefined) readyFuel(clean.fuel, capacity);
     sweep = sweepLog(Date.now());
     pruneMoveLog(Date.now());
     // One key per move: a writer's moves of two stations can leave at once.

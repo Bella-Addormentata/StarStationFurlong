@@ -109,12 +109,11 @@ import {
 } from './pilotRoute';
 import type { LegWindow, RouteFlight } from './pilotRoute';
 import {
-  clampFuelToCapacity,
   flightArrived,
   flightProgress,
   flightWritePath,
   readFlightRecord,
-  readFuelLevel,
+  readFuelAboard,
   shipDocHandle,
   writeFlightRecord,
   writeFuelLevel,
@@ -1066,12 +1065,13 @@ export function pauseRouteFromHelm(o: { now: number; capacity: number; apply?: (
   if (!h || !isRouteRunning(route)) return null;
   const f = readRouteFlight(o.now);
   if (!routeRulesFlight(f) || f.status !== 'docked') return null;
-  const level = clampFuelToCapacity(readFuelLevel(o.capacity), o.capacity);
+  const { level, own, tookIn } = readFuelAboard(o.capacity);
   const here: FlightRecord = { status: 'docked', locationId: localStationId(route.stops[f.stopIndex].stationId) };
   // Off the route from here: the stored level rules, the route's share
-  // folded in, and the stored flight at this stop.
+  // folded in (🧊 what was made of ice since is still on top of it), and the
+  // stored flight at this stop.
   const leave = () => {
-    writeFuelLevel(level, o.capacity);
+    writeFuelLevel(own, o.capacity, { tookIn });
     for (const r of flightWritePath(readFlightRecord(), here)) writeFlightRecord(r);
     o.apply?.(level);
   };
@@ -1103,9 +1103,9 @@ export function resumeRouteFromHelm(o: { now: number; capacity: number; stopInde
   if (!f || !f.paused) return false;
   const k = nextStayAtStop(route, f.legSeq + 1, o.stopIndex);
   if (k < 0) return false;
-  const level = clampFuelToCapacity(readFuelLevel(o.capacity), o.capacity);
+  const { level, takesIn } = readFuelAboard(o.capacity);
   const dock = dockCheckpoint(route, k, { at: o.now, pilot: route.robotDockId ? 'robot' : 'person', resume: true });
-  const fuel = fuelCheckpoint(route, k, { at: o.now, fuel: level });
+  const fuel = fuelCheckpoint(route, k, { at: o.now, fuel: level, ice: takesIn });
   if (!dock || !writable(route, dock) || !writable(route, fuel)) return false;
   let wrote = false;
   h.doc.transact(() => {

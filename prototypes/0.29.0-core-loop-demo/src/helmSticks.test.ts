@@ -18,7 +18,7 @@ import { bindDoorsDoc, buildDoorPairing, readAllDoors, writeDoorPairing, writeDo
 import { FURNITURE, buildItemGroup, type FurnitureItem } from './furniture';
 import { registerFurnitureHandles, type FurnitureHandleSinks } from './furnitureHandles';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
-import { bindShipDoc, readAddedFuel, readFuelLevel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel } from './shipDoc';
+import { bindShipDoc, readFuelAboard, readFuelLevel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel } from './shipDoc';
 import { createStationHelmUI, setStationHelmCommanderCheck } from './stationHelm';
 import { TRIM_FUEL, TRIM_STEP_KM, applyBurn, bindStationKeepingDoc, readFuelDrawn, readOrbitTrim, setSharedTrimSource, writeTrimBurn } from './stationKeeping';
 import type { OrbitTrim, TrimBurn } from './stationKeeping';
@@ -623,13 +623,14 @@ describe('the helm dashboard\'s faces', () => {
       ];
       let ice = 0;
       for (const [name, spend, done] of spends) {
+        writeFuelLevel(0, 5000);
         noteIceFuel('ann', (ice += 1500));
-        expect(readAddedFuel(), name).toBe(1500);
-        const before = readFuelLevel(5000);
+        expect(readFuelAboard(5000), name).toMatchObject({ own: 0, added: 1500 });
         spend();
         done();
-        expect(readAddedFuel(), name).toBe(0);
-        expect(readFuelLevel(5000), name).toBeLessThan(before);
+        expect(readFuelAboard(5000), name).toMatchObject({ added: 0 });
+        expect(readFuelLevel(5000), name).toBeLessThan(1500);
+        expect(readFuelLevel(5000), name).toBeGreaterThan(0);
       }
     } finally {
       ui.unmount();

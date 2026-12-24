@@ -171,6 +171,13 @@ describe('shipDoc fuel', () => {
     doc.destroy();
   });
 
+  it('tanks that hold nothing, or no number at all, read 0', () => {
+    const doc = freshDoc();
+    writeFuelLevel(50, TANK_CAPACITY);
+    for (const capacity of [0, -5, Number.NaN]) expect(readFuelLevel(capacity)).toBe(0);
+    doc.destroy();
+  });
+
   it('hostile fuel record — wrong shape reads as 0', () => {
     const doc = freshDoc();
     hostileSetFuel(doc, 'not an object');

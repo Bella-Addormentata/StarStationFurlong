@@ -47,10 +47,12 @@
  * DRAW METER, 'route' (installRouteFuelMeter, registered through
  * shipDoc.setFuelDrawMeter the way stationKeeping.ts registers
  * 'stationKeeping'): the meter reads how far below the STORED level the
- * route has taken the tank, max(0, stored − derived). So a leg on time
- * writes no fuel, the home refill writes none either (the meter falls back
- * to 0 on arrival), and every existing fuel reader (the helm's gauge,
- * canDepart, tows) sees the route's level with no change of its own.
+ * route has taken the tank, stored − derived. So a leg on time writes no
+ * fuel, the home refill writes none either (the meter falls back to 0 on
+ * arrival), and every existing fuel reader (the helm's gauge, canDepart,
+ * tows) sees the route's level with no change of its own. 🧊 Fuel made of ice
+ * is on top of it, as of a stored level: the entries that set the route's
+ * level say how much of that they have in it (FuelCheckpoint.ice).
  *
  *   ⛽ PR 173's meter rules, and why this one is OWED. PR 173's meters are
  *   running totals that only climb; a level write records the reading it
@@ -66,14 +68,14 @@
  *      route fuel write goes through writeFuelLevel (START's ceiling, REFUEL,
  *      PAUSE, RESUME, the finish after STOP), each in one transaction with
  *      its checkpoint, and either order reads the same.
- *   While a route runs the tank reads min(stored, derived): a level write
- *   above the route's level shows only once the route's own checkpoint says
- *   so (REFUEL writes a `fuel` entry; START and RESUME write the CEILING,
- *   the capacity with the home refill, else the level aboard, so the
- *   derived level can climb back to it with no write; a tank fitted mid-run
- *   raises it, raiseRouteFuelCeiling). A PAUSED route's
- *   meter reads 0: the stored level rules while paused, so PAUSE writes the
- *   derived level with its pause entry.
+ *   While a route runs the tank reads the derived level, whatever is stored:
+ *   a level write shows only once the route's own checkpoint says so (REFUEL
+ *   writes a `fuel` entry). A build from before 🧊 fuel made of ice reads
+ *   min(stored, derived). So START and RESUME write the CEILING, the capacity
+ *   with the home refill, else the level aboard, which the derived level can
+ *   climb back to with no write; a tank fitted mid-run raises it,
+ *   raiseRouteFuelCeiling. A PAUSED route's meter reads 0: the stored level
+ *   rules while paused, so PAUSE writes the derived level with its pause entry.
  *   An old client ignores the meter: it reads the ceiling, a stale level, and
  *   its REFUEL or DEPART writes fold nothing of the route's (degrade, not
  *   corrupt). Routes should ship once clients have updated (A4).
@@ -93,6 +95,7 @@ import type { DoorWall } from './doorLayoutDoc';
 import { isGateNumber } from './doorPolicy';
 import { isAcceptableDoorKey } from './doorsDoc';
 import {
+  CLOCK_AHEAD_MS,
   MAX_LEG_SEQ,
   checkpointsToPrune,
   createRouteWalkCache,
@@ -110,11 +113,11 @@ import {
 } from './pilotRoute';
 import type { LiveDockAt, RouteFlight, RouteFlightPlace, RouteFlightPlaces, RouteSettleAction } from './pilotRoute';
 import {
+  FUEL_METER_MAX,
   clampFuelToCapacity,
   raiseStoredFuelLevel,
-  readAddedFuel,
   readFlightRecord,
-  readFuelLevel,
+  readFuelAboard,
   readStoredFuelLevel,
   setFuelDrawMeter,
   shipDocHandle,
@@ -215,6 +218,8 @@ export interface StartCheckpoint extends CheckpointCommon {
   arriveAt: number;
   pilot: RoutePilot;
   fuel: number;
+  /** 🧊 FuelCheckpoint.ice. */
+  ice?: number;
 }
 /** The berth refused: the ferry holds (renewed each minute; a renewal keeps
  *  `at` and moves `seenAt`). `since` is `at`. */
@@ -277,6 +282,9 @@ export interface PauseCheckpoint extends CheckpointCommon {
 export interface FuelCheckpoint extends CheckpointCommon {
   kind: 'fuel';
   fuel: number;
+  /** 🧊⛽ How much of all the fuel ever made of ice here is in `fuel`
+   *  (iceFuelDoc.ts). None: an older game's, and the fuel record says it. */
+  ice?: number;
 }
 export type RouteCheckpoint =
   | StartCheckpoint
@@ -493,12 +501,13 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
   if (!isTime(v.at) || !isId(v.stationId)) return null;
   const common = { legSeq, at: v.at, stationId: v.stationId };
   const times = () => isTime(v.departAt) && isTime(v.arriveAt) && v.arriveAt > v.departAt;
+  const ice = typeof v.ice === 'number' && v.ice >= 0 && v.ice <= FUEL_METER_MAX ? { ice: v.ice } : {};
   switch (kind) {
     case 'start': {
       if (!isTime(v.stayStart) || !times() || !isPilot(v.pilot)) return null;
       if (!(typeof v.fuel === 'number' && Number.isFinite(v.fuel) && v.fuel >= 0 && v.fuel <= MAX_FUEL)) return null;
       if (legSeq !== 0) return null;
-      return { kind, ...common, stayStart: v.stayStart, departAt: v.departAt as number, arriveAt: v.arriveAt as number, pilot: v.pilot, fuel: v.fuel };
+      return { kind, ...common, stayStart: v.stayStart, departAt: v.departAt as number, arriveAt: v.arriveAt as number, pilot: v.pilot, fuel: v.fuel, ...ice };
     }
     case 'hold': {
       if (!isTime(v.since) || !isTime(v.seenAt)) return null;
@@ -540,7 +549,7 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
       return { kind, ...common };
     case 'fuel': {
       if (!(typeof v.fuel === 'number' && Number.isFinite(v.fuel) && v.fuel >= 0 && v.fuel <= MAX_FUEL)) return null;
-      return { kind, ...common, fuel: v.fuel };
+      return { kind, ...common, fuel: v.fuel, ...ice };
     }
   }
 }
@@ -909,7 +918,7 @@ export function startShipRoute(o: RouteStartInput): number | null {
   }
   const running: ShipRoute = { ...routeWithoutRun(route), startedAt, startStop: o.startStop };
   const fuel = clampFuelToCapacity(o.fuel, o.capacity);
-  const entry = startCheckpoint(running, { at: startedAt, pilot: o.pilot, fuel });
+  const entry = startCheckpoint(running, { at: startedAt, pilot: o.pilot, fuel, ice: readFuelAboard(o.capacity).takesIn });
   if (!entry) return null;
   h.doc.transact(() => {
     // 1. The level first, while no route runs and its meter reads 0.
@@ -1088,10 +1097,11 @@ function newestRunStartIn(map: Y.Map<unknown>, now: number): number | undefined 
 export const ROUTE_FUEL_METER = 'route';
 
 /** How far below the stored level the route has taken the tank: the route
- *  meter's reading. Never negative, never past the capacity. */
+ *  meter's reading. Below 0 when less is stored than the route has: of two
+ *  level writes at once Yjs keeps one, whichever the timetable goes by. */
 export function routeFuelDebt(storedLevel: number, capacity: number, routeFuel: number): number {
   if (!(capacity > 0) || !Number.isFinite(storedLevel) || !Number.isFinite(routeFuel)) return 0;
-  return Math.max(0, Math.min(Math.max(0, storedLevel), capacity) - Math.max(0, routeFuel));
+  return clampFuelToCapacity(storedLevel, capacity) - clampFuelToCapacity(routeFuel, capacity);
 }
 
 /** What the route meter needs from the game: the tanks' capacity, the
@@ -1113,24 +1123,32 @@ export interface RouteFuelMeterDeps {
 export function installRouteFuelMeter(deps: RouteFuelMeterDeps): () => void {
   const cache = createRouteWalkCache();
   const clock = deps.clock ?? Date.now;
+  /** The tanks and the flight, while the level is the route's own. */
+  const ruling = (): { capacity: number; flight: RouteFlight } | null => {
+    try {
+      const now = clock();
+      const s = current(now);
+      if (!isRouteRunning(s.route)) return null;
+      const capacity = deps.capacity();
+      if (!(capacity > 0)) return null;
+      const flight = routeFlightAt(s.route, s.checkpoints, deps.liveDock?.() ?? null, now, capacity, cache);
+      return flight && !flight.paused ? { capacity, flight } : null;
+    } catch (err) {
+      console.error('[route] fuel meter read failed:', err);
+      return null;
+    }
+  };
   setFuelDrawMeter(ROUTE_FUEL_METER, {
     // A debt against the stored level that the home refill takes back to 0,
     // not a running total: PR 173's floor and deficit leave it out.
     owed: true,
     read: () => {
-      try {
-        const now = clock();
-        const s = current(now);
-        if (!isRouteRunning(s.route)) return 0;
-        const capacity = deps.capacity();
-        if (!(capacity > 0)) return 0;
-        const flight = routeFlightAt(s.route, s.checkpoints, deps.liveDock?.() ?? null, now, capacity, cache);
-        if (!flight || flight.paused) return 0;
-        return routeFuelDebt(readStoredFuelLevel(), capacity, flight.fuel);
-      } catch (err) {
-        console.error('[route] fuel meter read failed:', err);
-        return 0;
-      }
+      const r = ruling();
+      return r ? routeFuelDebt(readStoredFuelLevel(), r.capacity, r.flight.fuel) : 0;
+    },
+    rules: () => {
+      const r = ruling();
+      return r && { tookIn: r.flight.ice };
     },
     // Never subscribeShip here: the ship doc's own notify would call back
     // into itself.
@@ -1340,10 +1358,12 @@ export function settleRouteFlight(o: RouteSettleOptions = {}): RouteSettleAction
     // ⛽ What the tank reads now, with the route's meter still on: the
     // route's level less any other consumer's draw since the level was
     // written (a trim burn), which the route's own accounting never saw.
-    const level = Math.min(action.fuel, readFuelLevel(capacity));
+    // 🧊 What was made of ice since stays on top of it.
+    const { own, tookIn } = readFuelAboard(capacity);
+    const level = Math.min(action.fuel, own);
     const finished = finishShipRoute(() => {
       for (const rec of action.writes) writeFlightRecord(rec);
-      writeFuelLevel(level, capacity);
+      writeFuelLevel(level, capacity, { tookIn });
     });
     if (!finished) return null;
     o.finished?.(end);
@@ -1357,21 +1377,21 @@ export function settleRouteFlight(o: RouteSettleOptions = {}): RouteSettleAction
 
 /**
  * ⛽ A tank fitted while a home-refill route runs. The timetable fills the
- * tanks to the capacity they have NOW at each home arrival, but the gauge
- * reads the lower of the route's level and the CEILING START (or RESUME)
- * stored, the capacity then: past it, a refill could never show, and the
- * copy-back after STOP would cut the level down to it. So the ceiling
- * follows the tanks up: the stored level is raised to the capacity, every
- * other meter's recorded reading kept (shipDoc.raiseStoredFuelLevel), and
- * the route's own debt takes the raise, so the gauge does not move until
- * the route's level does. Only while the route rules the flight: paused,
- * the stored level is the tank's own, and RESUME writes the ceiling anew.
- * Never lowers it (taking a tank off, the gauge clamps to the tanks). Edit
- * mode and the DEV menu refuse a tank change while the timetable flies the
- * ship (routeParts.tanksLockedByRoute: the timetable replays every home
- * refill at the capacity now), so this only meets one made by a game that had
- * not yet seen the route. The helm-gated game calls it (main.ts's watch).
- * Returns whether it wrote.
+ * tanks to the capacity they have NOW at each home arrival, but the gauge of a
+ * build from before 🧊 fuel made of ice reads the lower of the route's level and
+ * the CEILING START (or RESUME) stored, the capacity then: past it, a refill
+ * could never show there, and the copy-back after STOP would cut the level
+ * down to it. So the ceiling follows the tanks up: the stored level is raised
+ * to the capacity, every other meter's recorded reading kept
+ * (shipDoc.raiseStoredFuelLevel), and the route's own debt takes the raise, so
+ * the gauge does not move until the route's level does. Only while the route
+ * rules the flight: paused, the stored level is the tank's own, and RESUME
+ * writes the ceiling anew. Never lowers it (taking a tank off, the gauge
+ * clamps to the tanks). Edit mode and the DEV menu refuse a tank change while
+ * the timetable flies the ship (routeParts.tanksLockedByRoute: the timetable
+ * replays every home refill at the capacity now), so this only meets one made
+ * by a game that had not yet seen the route. The helm-gated game calls it
+ * (main.ts's watch). Returns whether it wrote.
  */
 export function raiseRouteFuelCeiling(capacity: number, now = Date.now()): boolean {
   const route = readShipRoute(now);
@@ -1389,6 +1409,12 @@ export function raiseRouteFuelCeiling(capacity: number, now = Date.now()): boole
  * flight (REFUEL waits for the next stop: routeRefuelStay).
  */
 export function refuelShipRoute(capacity: number, now?: number, to = capacity): boolean {
+  return fillShipRoute(capacity, now, to, false);
+}
+
+/** refuelShipRoute, or with `fold` what only takes in fuel made of ice: the
+ *  level it writes gives way to a DEPART at the same moment (shipDoc.ts). */
+function fillShipRoute(capacity: number, now: number | undefined, to: number, fold: boolean): boolean {
   const h = shipDocHandle();
   const route = readShipRoute();
   const d = flightDeps;
@@ -1399,10 +1425,15 @@ export function refuelShipRoute(capacity: number, now?: number, to = capacity): 
   const stay = routeRefuelStay(f);
   if (stay === null) return false;
   const level = clampFuelToCapacity(to, capacity);
+  // (Read before the checkpoint is there: from then on the level is that one's.)
+  const { takesIn } = readFuelAboard(capacity);
+  // 🕰️ Whoever wrote the entries before it may have a clock ahead of this game's,
+  // and one stamped before those would say nothing.
+  const after = readRouteCheckpoints(at).reduce((t, e) => (e.at <= at + CLOCK_AHEAD_MS ? Math.max(t, e.at + 1) : t), at);
   let wrote = false;
   h.doc.transact(() => {
-    wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at, fuel: level }), at);
-    if (wrote) writeFuelLevel(route.homeRefuel ? capacity : level, capacity);
+    wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at: after, fuel: level, ice: takesIn }), at);
+    if (wrote) writeFuelLevel(route.homeRefuel ? capacity : level, capacity, { tookIn: takesIn, fold });
   });
   return wrote;
 }
@@ -1412,8 +1443,10 @@ export function refuelShipRoute(capacity: number, now?: number, to = capacity): 
  * has it at once, but the timetable goes by the level its own entries give, so
  * it gets one that says what the gauge reads: at the stop the ship is docked
  * at, or else at the next. Every rider's game calls it (iceFuelHere.ts
- * settleIceFuel), as anybody aboard may put ice in. Returns whether it wrote.
+ * settleIceFuel), as anybody aboard may put ice in, so it gives way to what the
+ * helm writes at the same moment (fillShipRoute). Returns whether it wrote.
  */
 export function takeIceFuelOnRoute(capacity: number, now?: number): boolean {
-  return readAddedFuel() > 0 && refuelShipRoute(capacity, now, readFuelLevel(capacity));
+  const { level, added, waiting } = readFuelAboard(capacity);
+  return added > waiting && fillShipRoute(capacity, now, level, true);
 }

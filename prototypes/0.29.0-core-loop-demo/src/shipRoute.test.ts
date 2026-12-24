@@ -30,6 +30,7 @@ import {
   bindShipDoc,
   fuelDrawDeficit,
   readFlightRecord,
+  readFuelAboard,
   readFuelLevel,
   readRestPlace,
   readStoredFuelLevel,
@@ -327,6 +328,8 @@ describe('checkpoint guards', () => {
       holdCheckpoint(route, 1, { at: T0 + HOUR }),
       pauseCheckpoint(route, 1, { at: T0 + HOUR }),
       fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42 }),
+      fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42, ice: 0 }),
+      startCheckpoint(route, { at: T0, pilot: 'robot', fuel: 42, ice: 20 })!,
       { kind: 'helm', legSeq: 1, at: T0, stationId: 'st-1', pilot: 'person' },
       { kind: 'go', legSeq: 1, at: T0, stationId: 'st-1', stayStart: T0, departAt: T0 + MIN, arriveAt: T0 + 2 * MIN },
     ];
@@ -363,6 +366,11 @@ describe('checkpoint guards', () => {
       ['pause', 1, null],
     ];
     for (const [kind, legSeq, v] of bad) expect(checkpointFromWire(kind, legSeq, v)).toBeNull();
+    // 🧊 A REFUEL is one all the same where the ice it speaks of is nonsense.
+    const refuel = fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42 });
+    for (const ice of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1e13, '20', null, {}]) {
+      expect(checkpointFromWire('fuel', 1, { ...checkpointToWire(refuel), ice })).toStrictEqual(checkpointFromWire('fuel', 1, checkpointToWire(refuel)));
+    }
   });
 });
 
@@ -1173,6 +1181,39 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
       expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([level - cost, level - cost]);
       clock = on[1].arrive + SEC; // home again
       expect(readFuelLevel(BIG)).toBe(homeRefuel ? BIG : level - cost);
+    });
+
+    it('that the tanks have no room for waits, and goes into the timetable when they do', () => {
+      const { cost, on } = ferry();
+      clock = on[0].arrive + 20 * SEC;
+      noteIceFuel('ann', 700);
+      const all = 70 - cost + 700;
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      expect([readRouteFlight(clock)!.fuel, readFuelLevel(BIG), readFuelAboard(BIG).waiting]).toEqual([BIG, BIG, all - BIG]);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
+      clock = on[1].arrive + 20 * SEC;
+      expect([readRouteFlight(clock)!.fuel, readFuelLevel(BIG), readFuelAboard(BIG).waiting]).toEqual([BIG - cost, BIG, all - cost - BIG]);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      expect([readRouteFlight(clock)!.fuel, readFuelLevel(BIG), readFuelAboard(BIG).waiting]).toEqual([BIG, BIG, all - cost - BIG]);
+    });
+
+    it('is as much in the fuel record as in the timetable, for a game from before this', () => {
+      const { cost, on } = ferry();
+      clock = on[0].arrive + 20 * SEC;
+      otherDraws(5);
+      noteIceFuel('ann', 700);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      const ice = BIG - (70 - cost - 5);
+      expect(readRouteFlight(clock)).toMatchObject({ fuel: BIG, ice });
+      expect(map().get('fuel')).toMatchObject({ level: BIG, meters: { ice, [OTHER]: 5 } });
+    });
+
+    it('is in what REFUEL fills the tanks up to, and not on top of it', () => {
+      const { on } = ferry();
+      clock = on[0].arrive + 20 * SEC;
+      noteIceFuel('ann', 200);
+      expect(refuelShipRoute(BIG, clock)).toBe(true);
+      expect([readFuelLevel(BIG), readFuelAboard(BIG).added]).toEqual([BIG, 0]);
     });
 
     it('put in on the way, it waits for the next stop', () => {

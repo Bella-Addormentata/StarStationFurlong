@@ -5,23 +5,41 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { bindIceFuelDoc, iceFuelMade, iceFuelOf, noteIceFuel } from './iceFuelDoc';
-import { FUEL_METER_MAX, bindShipDoc, foldAddedFuel, fuelCeiling, readAddedFuel, readFuelLevel, setFuelDrawMeter, subscribeShip, writeFuelLevel } from './shipDoc';
+import {
+  FUEL_METER_MAX, bindShipDoc, fuelCeiling, isFuelFolded, raiseStoredFuelLevel, readFuelAboard, readFuelLevel, readyFuel, setFuelDrawMeter,
+  subscribeShip, writeFuelLevel,
+} from './shipDoc';
 
 const CAP = 600;
 
-/** The game with this copy of the room is the one at work from here on. */
+/** The game with this copy of the room is the one at work from here on. (What
+ *  its trims and moves burn is a count of each game's here.) */
 function play(doc: Y.Doc): Y.Doc {
   bindShipDoc(doc);
   bindIceFuelDoc(doc);
+  const burnt = doc.getMap<number>('burnt');
+  setFuelDrawMeter('burnt', {
+    read: () => [...burnt.values()].reduce((sum, n) => sum + n, 0),
+    subscribe: (listener) => { burnt.observe(listener); return () => burnt.unobserve(listener); },
+  });
   return doc;
 }
 const levelIn = (doc: Y.Doc, capacity = CAP): number => { play(doc); return readFuelLevel(capacity); };
+const added = (): number => readFuelAboard(CAP).added;
+/** A draw through a meter, as a trim burn or a move is one. */
+const burn = (doc: Y.Doc, amount: number, capacity = CAP): void => doc.transact(() => {
+  readyFuel(amount, capacity);
+  const burnt = doc.getMap<number>('burnt');
+  burnt.set(String(doc.clientID), (burnt.get(String(doc.clientID)) ?? 0) + amount);
+});
+const depart = (cost = 35, capacity = CAP): void => writeFuelLevel(readFuelLevel(capacity) - cost, capacity);
 
 /** Two games in one room, and all that either has goes to the other. */
-function two(ids: readonly [number, number]): [Y.Doc, Y.Doc] {
+function two(ids: readonly [number, number], level = 100, ice = 0): [Y.Doc, Y.Doc] {
   const docs = ids.map((clientID) => Object.assign(new Y.Doc(), { clientID })) as [Y.Doc, Y.Doc];
   play(docs[0]);
-  writeFuelLevel(100, CAP);
+  writeFuelLevel(level, CAP);
+  if (ice > 0) noteIceFuel('ann', ice);
   sync(docs);
   return docs;
 }
@@ -36,25 +54,57 @@ describe('fuel made of ice', () => {
   it('is on top of the level until that is next written, and in it from then on', () => {
     writeFuelLevel(100, CAP);
     noteIceFuel('ann', 240);
-    expect([readFuelLevel(CAP), readAddedFuel()]).toEqual([340, 240]);
-    writeFuelLevel(readFuelLevel(CAP) - 35, CAP); // DEPART
-    expect([readFuelLevel(CAP), readAddedFuel()]).toEqual([305, 0]);
+    expect([readFuelLevel(CAP), added()]).toEqual([340, 240]);
+    depart();
+    expect([readFuelLevel(CAP), added()]).toEqual([305, 0]);
     noteIceFuel('ann', 300);
     noteIceFuel('ben', 40);
-    expect([readFuelLevel(CAP), readAddedFuel(), iceFuelMade()]).toEqual([405, 100, 340]);
+    expect([readFuelLevel(CAP), added(), iceFuelMade()]).toEqual([405, 100, 340]);
   });
 
-  it('goes into the level before it pays for a draw through a meter', () => {
+  it('goes into the level when that alone cannot pay for a draw through a meter', () => {
     writeFuelLevel(100, CAP);
     noteIceFuel('ann', 240);
-    expect(fuelCeiling('someone', CAP)).toBe(100);
-    foldAddedFuel(CAP);
-    expect([fuelCeiling('someone', CAP), readFuelLevel(CAP), readAddedFuel()]).toEqual([340, 340, 0]);
     let heard = 0;
     const stop = subscribeShip(() => { heard++; });
-    foldAddedFuel(CAP); // (nothing is on top)
+    readyFuel(100, CAP); // (the level can)
+    expect([heard, isFuelFolded(), fuelCeiling('someone', CAP)]).toEqual([0, false, 100]);
+    readyFuel(101, CAP);
+    expect([isFuelFolded(), fuelCeiling('someone', CAP), readFuelLevel(CAP), added()]).toEqual([true, 340, 340, 0]);
+    heard = 0;
+    readyFuel(500, CAP); // (nothing is on top)
     expect(heard).toBe(0);
     stop();
+    // Neither does what there is no room for: it would be written every time.
+    noteIceFuel('ann', 600);
+    readyFuel(601, CAP);
+    expect(readFuelAboard(CAP)).toEqual({ level: 600, own: 600, added: 100, waiting: 100, tookIn: 500, takesIn: 500 });
+    const stored = play(new Y.Doc()).getMap('ship');
+    writeFuelLevel(CAP, CAP);
+    noteIceFuel('ann', 20);
+    const full = stored.get('fuel');
+    readyFuel(601, CAP);
+    expect(stored.get('fuel')).toBe(full);
+  });
+
+  it('in the level is a level like any other from then on, for whoever writes it next', () => {
+    writeFuelLevel(10, CAP);
+    noteIceFuel('ann', 100);
+    readyFuel(50, CAP);
+    raiseStoredFuelLevel(300, CAP);
+    expect([isFuelFolded(), readFuelLevel(CAP)]).toEqual([true, 300]);
+    depart();
+    expect([isFuelFolded(), readFuelLevel(CAP)]).toEqual([false, 265]);
+  });
+
+  it('in the level stands, whatever else is written where the last level write is kept', () => {
+    const doc = play(new Y.Doc());
+    noteIceFuel('ann', 100);
+    readyFuel(50, CAP);
+    for (const junk of [null, 'x', 7, [], {}, { name: 5, fuel: { level: 1 } }, { name: 'x' }, { name: 'x', fuel: { level: 'full' } }]) {
+      doc.getMap('ship').set('fuelWrite', junk);
+      expect([isFuelFolded(), readFuelLevel(CAP)]).toEqual([true, 100]);
+    }
   });
 
   it('is in tanks that nobody ever filled', () => {
@@ -76,12 +126,31 @@ describe('fuel made of ice', () => {
     expect([iceFuelOf('ann'), iceFuelOf('ben'), readFuelLevel(CAP)]).toEqual([100, 0, 100]);
   });
 
-  it('that the tanks have no room for is left out when the level is next written', () => {
+  it('that the tanks have no room for waits until they do, whatever is written', () => {
+    const doc = play(new Y.Doc());
     writeFuelLevel(80, 100);
     noteIceFuel('ann', 60);
-    expect([readFuelLevel(100), readFuelLevel()]).toEqual([100, 140]);
-    writeFuelLevel(readFuelLevel(100) - 35, 100);
-    expect(readFuelLevel()).toBe(65);
+    expect([readFuelLevel(100), readFuelAboard(100).waiting, readFuelLevel()]).toEqual([100, 40, 140]);
+    writeFuelLevel(100, 100); // REFUEL
+    expect([readFuelLevel(100), readFuelAboard(100).waiting]).toEqual([100, 40]);
+    depart(35, 100);
+    expect([readFuelLevel(100), readFuelAboard(100).waiting]).toEqual([100, 5]);
+    burn(doc, 98, 100);
+    expect([readFuelLevel(100), readFuelAboard(100).waiting]).toEqual([7, 0]);
+    // A pack that says less than it did, for a moment, brings nothing twice.
+    doc.getMap('iceFuel').set('pack:ann', 20);
+    depart(1, 100);
+    doc.getMap('iceFuel').set('pack:ann', 60);
+    expect(readFuelLevel(100)).toBe(6);
+  });
+
+  it('is not what draws of before a tank came off are paid with', () => {
+    const doc = play(new Y.Doc());
+    writeFuelLevel(150, CAP);
+    burn(doc, 120);
+    expect([readFuelLevel(CAP), readFuelLevel(100)]).toEqual([30, 0]);
+    noteIceFuel('ann', 20);
+    expect([readFuelLevel(CAP), readFuelLevel(100)]).toEqual([50, 20]);
   });
 
   it('is told to whoever shows the tanks, once a change', () => {
@@ -143,13 +212,79 @@ describe.each([[[1, 2]], [[2, 1]]] as const)('two games that did not know of eac
     play(docs[0]);
     noteIceFuel('ann', 40);
     play(docs[1]);
-    writeFuelLevel(readFuelLevel(CAP) - 35, CAP);
+    depart();
     sync(docs);
     expect(docs.map((doc) => levelIn(doc))).toEqual([105, 105]);
     // …and once more, now that they know.
-    writeFuelLevel(readFuelLevel(CAP) - 35, CAP);
+    depart();
     sync(docs);
     expect(docs.map((doc) => levelIn(doc))).toEqual([70, 70]);
+  });
+
+  it('both put in what there was room for once: the rest waits for the next flight', () => {
+    const docs = two(ids, 80);
+    play(docs[0]);
+    noteIceFuel('ann', 20);
+    play(docs[1]);
+    noteIceFuel('ben', 20);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc, 100))).toEqual([100, 100]);
+    depart(35, 100);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc, 100))).toEqual([85, 85]);
+  });
+
+  it.each([
+    ['flies off', () => depart(), 110 - 50 - 35],
+    ['refuels', () => writeFuelLevel(300, CAP), 300 - 50],
+  ])('one burns what was made of ice and the other %s: both count', (_, act, left) => {
+    const docs = two(ids, 10, 100);
+    play(docs[0]);
+    burn(docs[0], 50);
+    expect([isFuelFolded(), readFuelLevel(CAP)]).toEqual([true, 60]);
+    play(docs[1]);
+    act();
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([left, left]);
+    // The next to burn some goes on from there.
+    noteIceFuel('ben', 200);
+    burn(docs[1], left + 100);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([100, 100]);
+    expect(isFuelFolded()).toBe(true);
+  });
+
+  it('one burns what was made of ice and the other flies off before it heard of that: both are paid for', () => {
+    const docs = two(ids);
+    play(docs[0]);
+    noteIceFuel('ann', 300);
+    burn(docs[0], 335);
+    expect(readFuelLevel(CAP)).toBe(65);
+    play(docs[1]);
+    depart();
+    expect(readFuelLevel(CAP)).toBe(65);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([30, 30]);
+    depart(30);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([0, 0]);
+    // Nothing of it is owed any more.
+    noteIceFuel('ann', 320);
+    expect(readFuelLevel(CAP)).toBe(20);
+  });
+
+  it('both burn what was made of ice: both count', () => {
+    const docs = two(ids, 10, 100);
+    play(docs[0]);
+    burn(docs[0], 50);
+    play(docs[1]);
+    noteIceFuel('ben', 20);
+    burn(docs[1], 40);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([40, 40]);
+    depart(40);
+    sync(docs);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([0, 0]);
   });
 
   it('two tabs of one player, who share a pack: the higher of their counts is all there was', () => {

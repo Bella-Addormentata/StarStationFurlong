@@ -112,7 +112,7 @@ import * as Y from 'yjs';
 import type { DoorRecord } from './doorsDoc';
 import { ORBIT_EPOCH_MS, ORBIT_TIME_SCALE, baseOrbit, circularOrbit, isUsableOrbit, orbitalSeconds, wrapAngle } from './orbits';
 import type { CircularOrbit } from './orbits';
-import { FUEL_METER_MAX, foldAddedFuel, fuelCeiling, readFuelSettlement, setFuelDrawMeter, shipVersion, subscribeShip } from './shipDoc';
+import { FUEL_METER_MAX, fuelCeiling, isFuelFolded, readFuelSettlement, readyFuel, setFuelDrawMeter, shipVersion, subscribeShip } from './shipDoc';
 import { berthDoorIds, isBerthDoor, readAtlas, roomIdFromSeed } from './stationAtlas';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import { MAX_ORBIT_SLOTS, isStationRoom, orbitAfterMove, planetById } from './stations';
@@ -505,6 +505,10 @@ export function isTrimBurn(v: unknown): v is TrimBurn {
 /** A settlement names at most this many log keys: every burn since the last
  *  one, and any it covered that no burn has cleared since. */
 const MAX_SETTLED_BURNS = 2 * MAX_LOG;
+/** 🧊⛽ Burns that a fold settled (shipDoc.ts) stay in the log until there are
+ *  this many: a REFUEL or a DEPART whose writer never heard of them may take
+ *  the fold's place, and then they count again. */
+const MAX_FOLDED_BURNS = 64;
 /** A log key is `burn:`, a client id and a time: well under this. */
 const MAX_BURN_KEY_LEN = 64;
 
@@ -1490,8 +1494,10 @@ export function isBurnLogFull(): boolean {
  * never see one without the other, and the meter it adds to only grows. The
  * burn never writes the fuel level itself, so a REFUEL or DEPART fired at
  * the same moment keeps its cost too (see shipDoc.setFuelDrawMeter); only
- * what was made of ice since goes into the level first, to pay for it. The
- * same write clears the entries the last level write settled. The burn
+ * when the level alone cannot pay for it, the level takes in what was made of
+ * ice since first (shipDoc.readyFuel). The same write clears the entries the
+ * last level write settled, but those that only such a taking in did stay a
+ * while (MAX_FOLDED_BURNS). The burn
  * replays after every burn the log holds as it is written, and every burn
  * along the trim it carries (TrimBurn.order, OrbitTrim.place), so the trim
  * it went on from is the trim it applies to. Owner-gated
@@ -1514,9 +1520,10 @@ export function writeTrimBurn(burn: TrimBurn): boolean {
   // wherever that burn was written (TrimBurn.order, OrbitTrim.place).
   const seen = Math.max(place, trimPlace(clean.from ?? null));
   if (seen >= placeOf(clean)) clean.order = Math.min(MAX_ORDER, seen + 1);
+  const settledForGood = !isFuelFolded() || settledKeys.length >= MAX_FOLDED_BURNS;
   boundDoc!.transact(() => {
-    if (clean.cap !== undefined) foldAddedFuel(clean.cap);
-    for (const settledKey of settledKeys) keepMap!.delete(settledKey);
+    if (clean.cap !== undefined) readyFuel(clean.fuel, clean.cap);
+    if (settledForGood) for (const settledKey of settledKeys) keepMap!.delete(settledKey);
     keepMap!.set(key, clean);
   });
   return true;
