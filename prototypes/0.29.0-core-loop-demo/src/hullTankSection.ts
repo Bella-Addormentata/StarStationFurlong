@@ -6,7 +6,6 @@
 import { FittingSection, sectionHtml, type FittingSectionDeps } from './hullFittingSection';
 import type { HullFitting, HullPlan } from './hullFitting';
 import { startTanks, startTanksOff } from './hullJob';
-import type { OctagonProfile } from './hullSection';
 import {
   TANK_ACROSS, TANK_LONG_MIN, TANK_LONG_STEP, longestIn, tankCount, tankHolds, tankSizeText, tanksReach, thickestOn, type HullTank,
   type TankSize,
@@ -77,7 +76,7 @@ export class TankSection extends FittingSection<TankSize> {
     return `a tank ${tankSizeText(tank)}${short ? '' : `, for ${fuelText(tankHolds(tank))}`}`;
   }
 
-  protected reach(profile: OctagonProfile): number {
+  protected reach({ profile }: HullPlan): number {
     return tanksReach(profile);
   }
 }

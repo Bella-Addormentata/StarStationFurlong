@@ -5,14 +5,14 @@
  */
 
 import { FittingSection, GOLD, LINK, byId, dress, sectionHtml, type FittingSectionDeps } from './hullFittingSection';
-import type { HullFitting, HullPlan } from './hullFitting';
+import { isPanel, type HullFitting, type HullPlan } from './hullFitting';
 import { startPanels, startPanelsOff } from './hullJob';
 import {
-  PANEL_LONG_MAX, PANEL_LONG_MIN, PANEL_LONG_STEP, PANEL_WIDE, cellsText, panelCount, panelSizeText, widestOn,
+  PANEL_LONG_MAX, PANEL_LONG_MIN, PANEL_LONG_STEP, PANEL_WIDE, cellsText, panelCount, panelReach, panelSizeText, widestOn,
   type HullPanel, type PanelKind, type PanelSize,
 } from './hullPanel';
-import { SURFACES, type OctagonProfile } from './hullSection';
-import { longestIn, tanksReach } from './hullTank';
+import { SURFACES } from './hullSection';
+import { TANK_GAP, longestIn } from './hullTank';
 import { onSizePress, paintMetres, sizeControl } from './sizeControl';
 
 const KINDS: ReadonlyArray<readonly [kind: PanelKind, name: string, title: string]> = [
@@ -28,6 +28,11 @@ export const PANEL_SECTION_HTML = sectionHtml('panel', '☀️ SOLAR PANELS OUTS
               <span style="flex:1;"></span>
               ${sizeControl('panel', 'LONG', 'How long the solar panels to be built are.')}
             </div>`);
+
+/** How much of a wing the picture shows, and what it keeps free past a flat
+ *  panel for a word on it. */
+const WING_SEEN = 5.5;
+const FOR_WORDS = 0.8;
 
 /** What is picked to begin with. */
 const FIRST: Record<PanelKind, { wide: number; long: number }> = { flat: { wide: 3, long: PANEL_LONG_MAX }, wing: { wide: 12, long: 18 } };
@@ -110,8 +115,12 @@ export class PanelSection extends FittingSection<PanelSize> {
     return `a ${panel.kind === 'wing' ? 'wing' : 'panel'} ${panelSizeText(panel)}${short ? '' : `, with ${cellsText([panel])}`}`;
   }
 
-  /** As far as a wing's joint, and the beginning of its sheets. */
-  protected reach(profile: OctagonProfile): number {
-    return Math.max(5.5, tanksReach(profile));
+  /** Past what can lie along this hull and the tanks on it, and of a wing as
+   *  far as its joint and the beginning of its sheets. */
+  protected reach(plan: HullPlan, { kind }: PanelSize): number {
+    const { fittings } = plan;
+    const flat = panelReach({ kind: 'flat', wide: mostOn(plan, 'flat').wide, long: PANEL_LONG_MIN }) + FOR_WORDS;
+    const wing = kind === 'wing' || fittings.some((f) => isPanel(f) && f.kind === 'wing') ? WING_SEEN : 0;
+    return Math.max(flat, wing, ...fittings.flatMap((f) => (isPanel(f) ? [] : [TANK_GAP + f.across])));
   }
 }

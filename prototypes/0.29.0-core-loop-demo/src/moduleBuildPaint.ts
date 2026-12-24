@@ -3,8 +3,9 @@
  * with a patch for each kind of surface, after Dorkmo's four pictures
  * (2026-12-22): grey riveted steel with dark seams and rust, tan insulation,
  * copper pipes, floor grating. Under them is the gold foil of the fuel tanks
- * outside, after the three pictures of issue 500. moduleBuildView.ts and
- * hullTankShapes.ts map their pieces onto the patches, so the whole site is
+ * outside, after the three pictures of issue 500, and the solar panels', after
+ * three more (2026-12-24). moduleBuildView.ts, hullTankShapes.ts and
+ * hullPanelShapes.ts map their pieces onto the patches, so the whole site is
  * one material.
  *
  * Painted once, the same on every client (its own seeded noise).
