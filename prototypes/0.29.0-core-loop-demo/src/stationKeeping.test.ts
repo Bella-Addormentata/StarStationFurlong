@@ -510,7 +510,7 @@ describe('replaying the burns', () => {
   it('is each burn in time order, and the fuel of them all', () => {
     let t: OrbitTrim | null = null;
     for (const b of run) t = applyBurn(t, b);
-    expect(replayBurns(run)).toEqual({ trim: t, trims: [t], fuelDrawn: run.length * TRIM_FUEL, fired: run });
+    expect(replayBurns(run)).toEqual({ trim: t, trims: [t], fuelDrawn: run.length * TRIM_FUEL, fired: run, dropped: [] });
     expect(t).toMatchObject({ dRadiusKm: TRIM_STEP_KM, at: T0 + 2 * HOUR, last: 'lower' });
   });
 
@@ -566,12 +566,13 @@ describe('replaying the burns', () => {
   it('drops the burns the tanks cannot cover: they neither move the orbit nor take fuel', () => {
     const out = replayBurns(run, null, 0, 3 * TRIM_FUEL);
     expect(out.fired).toEqual(run.slice(0, 3));
+    expect(out.dropped).toEqual(run.slice(3).map((_, i) => 3 + i));
     expect(out.fuelDrawn).toBe(3 * TRIM_FUEL);
     expect(out.trim).toEqual(replayBurns(run.slice(0, 3)).trim);
     // The fuel drawn before the run counts against the ceiling too, and a
     // burn that fits after a dropped one still fires.
     const big = burnAt(T0 + 10 * 60_000, 'raise', { fuel: 5 });
-    expect(replayBurns([run[0], big, run[1]], null, 2, 4).fired).toEqual([run[0], run[1]]);
+    expect(replayBurns([run[0], big, run[1]], null, 2, 4)).toMatchObject({ fired: [run[0], run[1]], dropped: [1] });
   });
 
   it('a burn stamped before the start applies at the start\'s last burn, with no jump there', () => {
@@ -2775,7 +2776,9 @@ describe('🧊⛽ fuel made of ice (iceFuelDoc.ts) beside the trims', () => {
     noteIceFuel('ann', 20);
     expect(stored(doc)).toBe(before);
     fire('raise', T0 + BURN_MS);
-    expect(stored(doc)).toMatchObject({ level: 20, meters: { ice: 20, [SK]: TRIM_FUEL }, settled: { [SK]: { burns: [keyOf(doc, first)] } } });
+    // (It is paid for, and stays in the log all the same: see the REFUELs below.)
+    expect(stored(doc)).toMatchObject({ level: 20, meters: { ice: 20, [SK]: TRIM_FUEL }, settled: { [SK]: { trim: null, fuelDrawn: 0, burns: [] } } });
+    expect(doc.getMap('stationKeeping').has(keyOf(doc, first))).toBe(true);
     expect([readFuelAboard(100).added, readFuelLevel(100)]).toEqual([0, 20 - TRIM_FUEL]);
     // From then on the level has it, and a burn writes nothing but itself.
     const folded = stored(doc);
@@ -2816,17 +2819,46 @@ describe('🧊⛽ fuel made of ice (iceFuelDoc.ts) beside the trims', () => {
     }
   });
 
+  it.each([['from before the log', false], ['that a REFUEL settled', true]])('leaves the trim %s as it was, and what was dropped out of it', (_, settled) => {
+    const doc = bind(new Y.Doc());
+    const log = doc.getMap('stationKeeping');
+    log.set('trim', trim({ dRadiusKm: 3 * TRIM_STEP_KM, dPhase: 0.1, fuelDrawn: 7 }));
+    writeFuelLevel(TRIM_FUEL, 100);
+    if (settled) fire('raise', T0 + HOUR);
+    writeFuelLevel(2 * TRIM_FUEL, 100);
+    // Somebody else's three burns: the level pays for two of them.
+    const theirs = [2, 3, 4].map((n) => `burn:7:${T0 + n * HOUR}`);
+    theirs.forEach((key, i) => log.set(key, burnAt(T0 + (2 + i) * HOUR, 'raise', { cap: 100 })));
+    const was = [readFuelDrawn(), orbitOf(readOrbitTrim())];
+    expect([was[0], readFuelLevel(100)]).toEqual([7 + (settled ? 3 : 2) * TRIM_FUEL, 0]);
+    noteIceFuel('ann', 20);
+    readyFuel(TRIM_FUEL, 100);
+    expect([readFuelDrawn(), orbitOf(readOrbitTrim()), readFuelLevel(100)]).toEqual([...was, 20]);
+    // The next burn clears the one that was dropped, and what the REFUEL settled.
+    const next = keyOf(doc, fire('lower', T0 + 5 * HOUR));
+    expect([...log.keys()].filter((key) => key.startsWith('burn:')).sort()).toEqual([theirs[0], theirs[1], next].sort());
+    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([was[0] as number + TRIM_FUEL, 20 - TRIM_FUEL]);
+  });
+
+  /** A burn in a game from before the ice clears all that the record as it stands says is settled. */
+  const clearedBefore = (doc: Y.Doc): void => {
+    const settled = (stored(doc) as FuelRecord).settled?.[SK] as { burns: string[] } | undefined;
+    for (const key of settled?.burns ?? []) doc.getMap('stationKeeping').delete(key);
+  };
+
   it.each([[900, 100, 3], [100, 900, 3], [900, 100, 91], [100, 900, 91]])('loses no burn to a REFUEL that heard of none of them (clients %i, %i, %i burns)', (first, second, burns) => {
     const [a, b] = [first, second].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
     bind(a);
     writeFuelLevel(TRIM_FUEL, 100);
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    // The level pays for the first burn, the ice for the others. The second
-    // settles the first, and the third would clear it.
+    // The level pays for the first burn, the ice for the others.
     const at = (n: number): number => T0 + n * BURN_MS;
     fire('raise', T0);
     noteIceFuel('ann', 100);
-    for (let n = 1; n < burns; n++) fire(n % 2 ? 'lower' : 'raise', at(n));
+    for (let n = 1; n < burns; n++) {
+      fire(n % 2 ? 'lower' : 'raise', at(n));
+      clearedBefore(a);
+    }
     expect(logged(a)).toBe(burns);
     bind(b);
     writeFuelLevel(50, 100);

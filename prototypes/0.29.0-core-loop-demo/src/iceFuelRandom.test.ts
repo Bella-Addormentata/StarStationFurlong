@@ -87,8 +87,9 @@ class Crew {
 }
 
 const METER = 'test-draws';
-/** All there is, with what the tanks have no room for yet. */
-const aboard = (capacity: number): number => { const { own, added } = readFuelAboard(capacity); return own + added; };
+/** All there is, with what the tanks have no room for yet, or less than nothing
+ *  where that is owing. */
+const aboard = (capacity: number): number => { const { own, added, owing } = readFuelAboard(capacity); return own + added - owing; };
 
 describe('🧊⛽ three players who lose touch now and then', () => {
   let off = (): void => {};
@@ -116,8 +117,8 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         crew.play(who);
         const level = readFuelLevel(capacity);
         const amount = 1 + pick(60);
-        // (No more than there is with what the others have done meanwhile, which `who` may not know.)
-        const pays = amount <= level && amount <= all;
+        // (With what the others have done meanwhile, which `who` may not know, it may be more than there is.)
+        const pays = amount <= level;
         switch (pick(6)) {
           case 0:
             crew.putIn(who, 20 * amount);
@@ -138,7 +139,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             log.push(`the helm flies off for ${amount} of ${level}`);
             break;
           case 4:
-            // (At 0 more may have been drawn than there was, which a level write forgives.)
+            // (At 0 something may be owing, which a REFUEL forgives.)
             if (who > 0 || level === 0 || level >= 100) break;
             all += 100 - aboard(capacity);
             writeFuelLevel(100, capacity);
@@ -151,18 +152,19 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       crew.meetAll();
       for (const who of [0, 1, 2]) {
         crew.play(who);
-        expect([aboard(capacity), readFuelLevel(capacity)], log.join('\n')).toEqual([all, Math.min(all, capacity)]);
+        expect([aboard(capacity), readFuelLevel(capacity)], log.join('\n')).toEqual([all, Math.max(0, Math.min(all, capacity))]);
         refoldFuel(capacity);
       }
       crew.meetAll();
       for (const who of [0, 1, 2]) {
         crew.play(who);
-        const { own, added } = readFuelAboard(capacity);
         // A game from before the ice goes by the record as it stands.
         const { level, meters } = crew.ship.getMap('ship').get('fuel') as FuelRecord;
         const since = [...drawn().values()].reduce((a, b) => a + b, 0) - (meters?.[METER] ?? 0);
-        expect([own + added, Math.max(0, level - since)], log.join('\n')).toEqual([all, own]);
+        expect([aboard(capacity), Math.max(0, level - since)], log.join('\n')).toEqual([all, readFuelAboard(capacity).own]);
       }
+      crew.putIn(2, 40);
+      expect(aboard(capacity), log.join('\n')).toBe(all + 40);
     }
   }, LIMIT_MS);
 
@@ -175,6 +177,12 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       const play = (who: number): void => {
         crew.play(who);
         bindStationKeepingDoc(crew.ship);
+      };
+      /** A burn in a game from before the ice clears all that the record as it stands says is settled. */
+      const clear = (): void => {
+        const { settled } = crew.ship.getMap('ship').get('fuel') as FuelRecord;
+        const { burns } = (settled?.stationKeeping ?? { burns: [] }) as { burns: string[] };
+        for (const key of burns) crew.ship.getMap('stationKeeping').delete(key);
       };
       // Where there is always enough, every burn counts.
       const plenty = pick(2) === 1;
@@ -190,7 +198,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         const who = pick(3);
         play(who);
         const level = readFuelLevel(capacity);
-        switch (pick(plenty ? 7 : 6)) {
+        switch (pick(plenty ? 9 : 6)) {
           case 0: {
             const fuel = 1 + pick(3);
             crew.putIn(who, fuel);
@@ -202,6 +210,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             if (level < TRIM_FUEL) break;
             fired += 1;
             steps += fired % 2 ? 1 : -1;
+            if (pick(2) === 0) clear();
             expect(writeTrimBurn({
               planetId: 'planet-sovereign', slot: 0, dir: fired % 2 ? 'raise' : 'lower', at: START + 1000 * step, fuel: TRIM_FUEL, cap: capacity,
             })).toBe(true);
@@ -212,6 +221,11 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             all += 60 - aboard(capacity);
             writeFuelLevel(60, capacity);
             log.push(`the helm puts 60 in for ${level}`);
+            break;
+          case 7: case 8:
+            // As before a draw that only the ice could pay for.
+            readyFuel(capacity, capacity);
+            log.push(`${who} has it all in the level`);
             break;
           default:
             crew.someMeet(who, capacity, play);

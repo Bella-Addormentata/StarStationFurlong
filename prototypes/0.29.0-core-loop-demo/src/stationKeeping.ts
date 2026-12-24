@@ -65,9 +65,9 @@
  * lockout keeps the burn firing at the write. The replay starts from the
  * settlement, a dropped burn stays dropped whatever the next REFUEL brings,
  * and the next burn clears the entries it covered. So the log holds only the
- * burns since the last level write (🧊 or since the last that did more than take
- * in fuel made of ice: a REFUEL whose writer never heard of that one may take
- * its place, and then the burns it settled count again). A burn that reaches us after a level
+ * burns since the last level write (🧊 not one that only takes in fuel made of
+ * ice: that settles just the burns that were dropped, since a REFUEL whose writer
+ * never heard of it may take its place). A burn that reaches us after a level
  * write settled later ones cannot be replayed before them: it applies, and
  * fires, at the time of the last one. The level is still one value: a stale
  * level write that wins the merge (from a tab offline across other level
@@ -115,7 +115,7 @@ import type { DoorRecord } from './doorsDoc';
 import { ORBIT_EPOCH_MS, ORBIT_TIME_SCALE, baseOrbit, circularOrbit, isUsableOrbit, orbitalSeconds, wrapAngle } from './orbits';
 import type { CircularOrbit } from './orbits';
 import {
-  FUEL_METER_MAX, fuelCeiling, isFuelFolded, readFuelMade, readFuelSettlement, readyFuel, setFuelDrawMeter, shipVersion, subscribeShip,
+  FUEL_METER_MAX, fuelCeiling, readFuelMade, readFuelSettlement, readyFuel, setFuelDrawMeter, shipVersion, subscribeShip,
 } from './shipDoc';
 import { berthDoorIds, isBerthDoor, readAtlas, roomIdFromSeed } from './stationAtlas';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
@@ -812,6 +812,8 @@ export interface BurnRun {
   trims: OrbitTrim[];
   fuelDrawn: number;
   fired: TrimBurn[];
+  /** Which of them the fuel could not cover, by their places in the run. */
+  dropped: number[];
 }
 
 /** The fuel a run of burns may draw up to, by the capacity a burn was made
@@ -858,6 +860,7 @@ function runBurns(
   }
   let fuelDrawn = startFuel;
   const fired: TrimBurn[] = [];
+  const dropped: number[] = [];
   // The burns folded into `start` cannot be replayed around a burn stamped
   // before them, so it applies at the time of their last one.
   const frontier = trim ? trim.at : Number.NEGATIVE_INFINITY;
@@ -865,7 +868,10 @@ function runBurns(
     // Never past what a meter reading can hold: a reading past it counts as
     // none, which would refund every burn before it.
     const limit = Math.min(FUEL_METER_MAX, ceiling(burn.cap ?? Number.POSITIVE_INFINITY, burn.ice ?? 0));
-    if (fuelDrawn + burn.fuel > limit) continue;
+    if (fuelDrawn + burn.fuel > limit) {
+      dropped.push(i);
+      continue;
+    }
     fuelDrawn += burn.fuel;
     const at = burn.at < frontier ? frontier : burn.at;
     const applied = at === burn.at ? burn : { ...burn, at };
@@ -913,7 +919,7 @@ function runBurns(
     // time as the orbit.
     fired.push(applied);
   }
-  return { trim, trims: [...trims.values()], fuelDrawn, fired };
+  return { trim, trims: [...trims.values()], fuelDrawn, fired, dropped };
 }
 
 /** The orbit a trim flies, dated from a later burn that changed nothing (it
@@ -1128,8 +1134,7 @@ interface RoomReplay {
   covered: ReadonlySet<string>;
   /** Those of them still in the map: the next burn clears them. */
   settledKeys: string[];
-  /** Burns in the log the settlement does not cover yet, and those it covers
-   *  as long as only a fold says so (shipDoc.isFuelFolded): they stay. */
+  /** Burns in the log the settlement does not cover yet. */
   pending: number;
   /** The latest place among them (placeOf) and along the trims the replay
    *  leaves (OrbitTrim.place), or -Infinity: a burn written now replays
@@ -1137,7 +1142,7 @@ interface RoomReplay {
   place: number;
   /** What a level write at `now`, by its writer's clock, keeps (settleLog),
    *  or undefined. */
-  settle: (now: number) => KeepingSettlement | undefined;
+  settle: (now: number, fold: boolean) => KeepingSettlement | undefined;
 }
 
 const NO_REPLAY: RoomReplay = {
@@ -1330,13 +1335,19 @@ function replayLog(ceiling: BurnCeiling): RoomReplay {
     fired,
     covered,
     settledKeys,
-    pending: waiting + (isFuelFolded() ? settledKeys.length : 0),
+    pending: waiting,
     place: Math.max(
       inOrder.length ? placeOf(inOrder[inOrder.length - 1].burn) : Number.NEGATIVE_INFINITY,
       ...run.trims.map(trimPlace),
     ),
-    settle: (now) => {
+    settle: (now, fold) => {
       if (!settled && keys.length === 0) return undefined;
+      // 🧊 One that only takes in fuel covers the burns that were dropped, which
+      // that fuel would bring back, and leaves the rest in the log (see above).
+      if (fold) {
+        const last = settled ?? { trim: before && cleanTrim(before), fuelDrawn: startFuel };
+        return { ...last, burns: [...settledKeys, ...run.dropped.map((i) => taken[i].key)] };
+      }
       // Nothing a settlement keeps is dated past its write, by the writer's
       // clock. A trim dated ahead of it (a peer's burn stamped ahead) is
       // re-dated to the write on the same orbit: left ahead, every burn
@@ -1393,9 +1404,9 @@ function replayRoom(): RoomReplay {
 /** What a level write keeps of the log now, by this writer's clock: the
  *  meter's settle (KeepingSettlement). Nothing while the log has never held
  *  a burn. */
-function settleLog(): KeepingSettlement | undefined {
+function settleLog(fold: boolean): KeepingSettlement | undefined {
   if (!docAlive()) return undefined;
-  return replayRoom().settle(Date.now());
+  return replayRoom().settle(Date.now(), fold);
 }
 
 /** The room's trim (its burns replayed), or null: none, unbound, or nothing
@@ -1503,8 +1514,8 @@ export function isBurnLogFull(): boolean {
  * burn never writes the fuel level itself, so a REFUEL or DEPART fired at
  * the same moment keeps its cost too (see shipDoc.setFuelDrawMeter); only
  * when the level alone cannot pay for it, the level takes in what was made of
- * ice since first (shipDoc.readyFuel). The same write clears the entries the
- * last level write settled, unless that was only such a taking in. The burn
+ * ice since first (shipDoc.readyFuel). The
+ * same write clears the entries the last level write settled. The burn
  * replays after every burn the log holds as it is written, and every burn
  * along the trim it carries (TrimBurn.order, OrbitTrim.place), so the trim
  * it went on from is the trim it applies to. Owner-gated
@@ -1527,12 +1538,11 @@ export function writeTrimBurn(burn: TrimBurn): boolean {
   // wherever that burn was written (TrimBurn.order, OrbitTrim.place).
   const seen = Math.max(place, trimPlace(clean.from ?? null));
   if (seen >= placeOf(clean)) clean.order = Math.min(MAX_ORDER, seen + 1);
-  const settledForGood = !isFuelFolded();
   const made = readFuelMade();
   if (made > 0) clean.ice = made;
   boundDoc!.transact(() => {
     if (clean.cap !== undefined) readyFuel(clean.fuel, clean.cap);
-    if (settledForGood) for (const settledKey of settledKeys) keepMap!.delete(settledKey);
+    for (const settledKey of settledKeys) keepMap!.delete(settledKey);
     keepMap!.set(key, clean);
   });
   return true;
