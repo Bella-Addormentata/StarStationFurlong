@@ -23,7 +23,7 @@ import type {
   TransportMode,
 } from './protocol.ts';
 import { TICK_BYTES, ADDRESSED_TICK_BYTES, MEDIA_FIRST_BYTE, MEDIA_MIN_BYTES, MEDIA_MAX_BYTES } from './protocol.ts';
-import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard } from './roomCap.ts';
+import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard, withPassCards, withPassRoutes } from './roomCap.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
 
 export interface NetworkDebugInfo {
@@ -230,6 +230,21 @@ export class NetworkProvider implements NetworkProviderPort {
     return this.#boot;
   }
 
+  /** 🚪 Another pass to the room this session is in, pasted while the player
+   *  stands there. The computers it names are the session's from now on, beside
+   *  those it joined with (roomCap.ts withPassRoutes): the next cap carries
+   *  their cards, and each sync envelope has the node dial them. The session
+   *  goes by the room key those cards came with too, and names their computers
+   *  first (withPassCards), as the next way in from the player's list does: one
+   *  that came by a door may hold another key. Not where that is another key and
+   *  the session has the room's own, as far as this computer can tell
+   *  (`keepsKey`, main.ts keepsRoomKey). Nothing for a pass to another room.
+   *  Returns the record the session goes by. */
+  takePassRoutes(pass: RoomBootstrap, keepsKey: boolean): RoomBootstrap | null {
+    if (this.#boot) this.#boot = (keepsKey ? withPassRoutes : withPassCards)(this.#boot, pass);
+    return this.#boot;
+  }
+
   /** Settles once the transport of the session live at this call has closed
    *  by itself: the node it reached went away. Never for our own
    *  disconnect(), and pending for good when no session is live. */
@@ -309,8 +324,9 @@ export class NetworkProvider implements NetworkProviderPort {
     // the room here, in the background, and the primary session joins only
     // once that is READY — which, with every live route to the host failing,
     // takes the knock the pass's cards allow. Its cap says the posture is
-    // unknown and carries the pass's cards, and the node never
-    // lets it replace a cap the primary session sent.
+    // unknown and carries the pass's cards, and the node lets it replace no
+    // cap the primary session sent, save one that came under another room
+    // key and never learnt the posture (`gives_way` in chia_rooms.rs).
     const prefetch = this.#passPrefetch;
     if (!this.#publicRoomProbe && !prefetch) return;
     try {

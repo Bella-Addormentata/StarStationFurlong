@@ -37,6 +37,13 @@ export function myDeeds(): DeedEntry[] {
   return kept.filter((d) => !gone.has(d.roomId));
 }
 
+/** Has the player a deed of the room on this computer: they were in it here as
+ *  its owner, or another computer of theirs said that it is theirs
+ *  ({@link learnModules})? */
+export function hasDeedHere(roomId: string): boolean {
+  return myDeeds().some((d) => d.roomId === roomId);
+}
+
 // ── What this computer knows, for the list ──────────────────────────────────
 
 /** What a deed says. */

@@ -3,6 +3,7 @@
  * addresses are listed, grey once a listing has gone stale, hidden while the
  * node does not publish presence at all.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MAINNET, TESTNET11 } from './chiaNetwork';
 import type { ChiaLane, ChiaListing, ChiaPresence, ChiaWalletSwitch, LocalFingerprint } from './nodeFingerprint';
@@ -217,6 +218,24 @@ describe('phoneBookIndicator', () => {
       expect(unlisted.row.value).toBe(unlisted.title);
       expect(unlisted.opens).toBe('setnet');
     }
+  });
+
+  it('says that a listing waits for a knock the player waits for, and what becomes of it, whatever it says of the listing before it', () => {
+    // As the node words it (chia_publish.rs `behind_a_knock_words`), read there, so that the two stay one.
+    const node = readFileSync(new URL('../ssf-p2p-node/src/chia_publish.rs', import.meta.url), 'utf8');
+    const [words, still, again] = ['', '_STILL', '_AGAIN'].map((which) => node.match(new RegExp(`const LISTING_BEHIND_A_KNOCK${which}_WORDS: &str = "([^"]+)";`))![1]);
+    expect(words).toBe('a knock for a room you asked for goes first; your listing goes out in its turn after it');
+    expect(still).toBe(`${words}, and last week's listing still works`);
+    const first = phoneBookIndicator(withPresence({ state: 'unlisted', listed_era: 0, last_at: 0, confirmed: false, current: false, error: words }));
+    expect(first.title).toBe(`Not in the Phone Book yet: ${words}`);
+    expect(first.row.value).toBe(first.title);
+    expect(first.opens).toBe('setnet');
+    expect(phoneBookIndicator(withPresence({ state: 'outdated', current: false, error: words })).title).toBe(`Phone Book listing outdated: your addresses changed · ${words}`);
+    expect(phoneBookIndicator(withPresence({ state: 'outdated', era: 8, listed_era: 7, current: false, error: still })).title)
+      .toBe(`Phone Book listing outdated: it is from edition 7 and this is edition 8 · ${still}`);
+    // One that reads as sent is sent again: its write was lost.
+    expect(again).toContain('your listing is sent again');
+    expect(phoneBookIndicator(withPresence({ state: 'sent', confirmed: false, error: again })).title).toBe(`Listing sent to the Phone Book, awaiting confirmation from the chain · ${again}`);
   });
 
   it('keeps the tooltip to one line: whitespace flattened, a long error cut', () => {

@@ -184,7 +184,7 @@ describe.each([TESTNET11, MAINNET])('listMeRow on $name', (net) => {
 
 describe('the LIST ME texts, whole', () => {
   it('reads so on mainnet, where LIST ME starts off', () => {
-    expect(listMeDefaultOffNote(MAINNET)).toBe('LIST ME is off for Chia mainnet, where it starts off: your station writes no Phone Book listing and no knock there until you turn it on here.');
+    expect(listMeDefaultOffNote(MAINNET)).toBe('LIST ME is off for Chia mainnet, where it starts off: your station writes no Phone Book listing and no knock there until you turn it on.');
     expect(listMeWarning(MAINNET)).toBe(
       'List this station in the Phone Book on Chia mainnet? Your node then writes its listing there once an edition (about a week), and a knock on a host it holds a card for and cannot reach. Each is written from a key of its own that the lobby dish pays for, never from your SSF wallet. Only holders of your contact card, and a host your node knocks on, can read your addresses. Anyone can see that some Star Station node wrote, and when; the Chia full nodes your node talks to see its IP address; and what is written stays on the chain. Tap CONFIRM.',
     );

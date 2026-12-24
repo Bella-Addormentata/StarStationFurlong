@@ -6,8 +6,8 @@
 // network whose coins are real money neither is paid by the SSF wallet and
 // neither names it. Even so a write shows that some Star Station node wrote,
 // and when, and the Chia full nodes the station talks to see its IP address.
-// So there the station writes neither until its player says so, here. On a
-// test network the switch starts on, as the listing always was there, and
+// So there the station writes neither until its player says so, here or with
+// LET FRIENDS FIND ME in ACCESS (findMe.ts). On a test network the switch starts on, as the listing always was there, and
 // the player can turn it off.
 //
 // The node keeps the switch per network (`chia_listing.json`), so a LIST ME
@@ -133,7 +133,7 @@ export const listMeHeldNote = (net: ChiaNetwork | null, walletWaits = false): st
 
 /** Off where the player never turned it: only where the coins are real. */
 export const listMeDefaultOffNote = (net: ChiaNetwork | null): string =>
-  `LIST ME is off for ${where(net)}, where it starts off: your station writes no Phone Book listing and no knock there until you turn it on here.`;
+  `LIST ME is off for ${where(net)}, where it starts off: your station writes no Phone Book listing and no knock there until you turn it on.`;
 
 export const listMeOffNote = (net: ChiaNetwork | null): string =>
   `LIST ME is off for ${where(net)}: your station writes no Phone Book listing and no knock there. What it wrote before stays on the chain; readers stop finding a listing once its edition and the next have passed.`;

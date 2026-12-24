@@ -87,8 +87,12 @@ pub struct ChiaRoomCap {
     /// the host knocked on — the knock is what makes an unreachable room's
     /// prefetch ready at all), and the bundled key is known for the beacon
     /// fall-through; no card of ours is handed out.
-    /// It never replaces a cap the primary session sent in this process, and
-    /// any cap of the primary session replaces it (`seq` 0). Never persisted.
+    /// Any cap of the primary session replaces it (`seq` 0), and it replaces
+    /// none that session sent in this process, save one that came under
+    /// another room key and never learnt the posture, which gives way to a
+    /// prefetch whose pass brings cards. In that one's place it goes by the
+    /// session's `seq` and Share Card. Under the same key the pass's cards
+    /// count beside such a cap ([`ingest_room_cap`]). Never persisted.
     pub prefetch: bool,
 }
 
@@ -206,7 +210,8 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
     let room_key = decode_room_key(&parsed.room_key_b64)?;
     // A pass prefetch cannot read the room's posture, whatever it sent (#272
     // review round 9); the bundled key is public space all the
-    // same. Its `seq` is 0 so any cap of the primary session replaces it.
+    // same. Its `seq` is 0 so any cap of the primary session replaces it, save
+    // where it stands in the place of one (ingest_room_cap).
     let public_room = if is_bundled_room_key(&room_key) {
         Some(true)
     } else if parsed.prefetch {
@@ -225,6 +230,12 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
     })
 }
 
+/// The page's sequence number of a `cap` payload, whichever session sent it: 0
+/// where it gave none. The page numbers all of its caps by one clock.
+fn cap_number(payload: &[u8]) -> u64 {
+    serde_json::from_slice::<RoomCapPayload>(payload).map_or(0, |parsed| parsed.seq)
+}
+
 /// What a `cap` payload says of the player's switch "List my computer in the
 /// rooms it holds", with the cap's sequence number (room_list.rs
 /// `ListSwitch`). It is one switch for the computer: a cap is how the page
@@ -235,19 +246,35 @@ pub fn cap_lists_computer(payload: &[u8]) -> Option<(bool, u64)> {
     parsed.listed.filter(|_| !parsed.prefetch).map(|on| (on, parsed.seq))
 }
 
-/// Whether a `cap` payload says that the player waits for its room: they
-/// have just asked for it, by pasting its pass or opening its link, and
-/// stand in front of a room that has not answered (the page's
-/// `roomAsked.ts`). It is a
-/// word about the moment, not about the room, so it is no part of the cap
-/// the node keeps ([`ChiaRoomCap`]): the node notes the time it heard it
-/// (`chia_knock::KnockAsks::ask`), and a knock for the room within the half
-/// hour after goes ahead of the node's other writes. A background
-/// prefetch's cap may say it too: USE PASS warms the room in the
-/// background, and that is the session a player waits on. `false` for a
-/// payload that cannot be read.
-pub fn cap_awaited(payload: &[u8]) -> bool {
-    serde_json::from_slice::<RoomCapPayload>(payload).is_ok_and(|parsed| parsed.awaited)
+/// Computers a `cap` payload names for a knock, at most ([`cap_awaited`]): as
+/// many cards as a page puts in one (`MAX_CAP_MEMBER_CARDS` in its
+/// `roomCap.ts`).
+const MAX_NAMED: usize = 64;
+
+/// What a `cap` payload says where the player waits for its room: the
+/// computers that the room's pass names by their contact cards, by node id
+/// and in the pass's order, which begins with the one it was made on. Empty
+/// where the pass names none, and `None` where nobody waits, or for a payload
+/// that cannot be read.
+///
+/// They wait when they have just asked for the room, by pasting its pass or
+/// opening its link, and stand in front of one that has not answered (the
+/// page's `roomAsked.ts`). It is a word about the moment, not about the room,
+/// so it is no part of the cap the node keeps ([`ChiaRoomCap`]): the node
+/// notes the time it heard it, and whom the pass names
+/// (`chia_knock::KnockAsks::ask`). A knock for the room within the half hour
+/// after goes ahead of the node's other writes, and among those the one on
+/// the computer named first. A background prefetch's cap may say it too: USE
+/// PASS warms the room in the background, and that is the session a player
+/// waits on.
+///
+/// `accepted` is what [`ingest_room_cap`] made of the cap. One it dropped, a
+/// straggler that came in after a later one, is not heard: it would put the
+/// pass the page has gone on from in the place of the one it goes by now.
+pub fn cap_awaited(accepted: Option<&ChiaRoomCap>, payload: &[u8]) -> Option<Vec<String>> {
+    accepted?;
+    let parsed: RoomCapPayload = serde_json::from_slice(payload).ok()?;
+    parsed.awaited.then(|| parsed.member_cards.into_iter().map(|card| card.node_id).take(MAX_NAMED).collect())
 }
 
 /// #231 P6b: file the member cards a `cap` payload carries into the address
@@ -293,7 +320,9 @@ pub fn file_member_cards(
 /// Ingest a `cap` payload the local browser sent for `room`: store the room key
 /// and flags, log the room's current lookup hint when something changed (a
 /// re-sent cap on reconnect is quiet). A cap with a LOWER sequence number than
-/// the one held is a straggler from an earlier send and is dropped.
+/// the primary session's last is a straggler from an earlier send and is
+/// dropped, a prefetch's as well as the session's own: the pass that the list
+/// had then is not the one that the player has gone on by.
 ///
 /// `then` runs on an accepted cap WHILE the room map is still locked. The
 /// persist hook goes there so the files land in acceptance order: the browser's
@@ -305,17 +334,35 @@ pub fn file_member_cards(
 /// A pass prefetch's cap ([`ChiaRoomCap::prefetch`], #272 review round 9)
 /// fills a room the primary session has not spoken for in this process — no
 /// cap held, one restored from disk (which uses no cards anyway), or an
-/// earlier prefetch's — and never replaces one it has: the primary session's
-/// posture and switches stand, and the cap returned is the one held, so the
-/// caller files the prefetch's cards under it where it allows cards. `then`
-/// does not run for a prefetch's cap: its word is for this process alone.
+/// earlier prefetch's — and replaces one it has in one case alone, named
+/// below: the primary session's posture and switches stand, and the cap
+/// returned is the one held, so the caller files the prefetch's cards under it
+/// where it allows cards. A session
+/// that left without learning the posture may have come by a pass that carried
+/// no card (a door's address, a pass from when the room was public). Then what
+/// the prefetch's pass says of its own cards is added to the cap held, under
+/// the same room key: they count as on a first visit by that pass. Where that
+/// session came under another key, as by a door whose address was made on a
+/// computer that had not the room's own at hand, or by an invite that was made
+/// under such a key, nobody answered under it, and a prefetch whose pass brings
+/// cards takes its place: its computers are the ones dialed from then on, and
+/// their cards are good for the key they came with. That pass is the one the
+/// player pasted last. An invite they opened by its link is not in the list,
+/// and an older one there wins over it: a room has one key, so one of the two
+/// was made under a wrong one, and its age does not say which. The room's Share
+/// Card stays off there where the session had it off: that is the player's
+/// switch, whichever key the room goes by, and a prefetch's cap may have been
+/// sent before it was turned. So may the next prefetch's, which finds the switch
+/// and the session's `seq` kept: until a session's cap says ON it stays off, and
+/// an earlier cap of the session is a straggler still. `then` does not run for a
+/// prefetch's cap: its word is for this process alone.
 pub fn ingest_room_cap(
     rooms: &Mutex<HashMap<String, ChiaRoomCap>>,
     room: &str,
     payload: &[u8],
     then: impl FnOnce(&str, &ChiaRoomCap),
 ) -> Option<ChiaRoomCap> {
-    let cap = match parse_room_cap(payload) {
+    let mut cap = match parse_room_cap(payload) {
         Some(c) => c,
         None => {
             eprintln!("⛓️ ChiaHub lane: ignoring malformed room cap for {room}");
@@ -324,8 +371,28 @@ pub fn ingest_room_cap(
     };
     if cap.prefetch {
         let mut map = rooms.lock().unwrap();
-        if let Some(prev) = map.get(room).filter(|prev| !prev.restored && !prev.prefetch) {
-            return Some(prev.clone());
+        if let Some(prev) = map.get_mut(room).filter(|prev| !prev.restored) {
+            let sent = cap_number(payload);
+            if sent != 0 && sent < prev.seq {
+                eprintln!("⛓️ ChiaHub lane: dropping a pass prefetch's stale room cap for {room} (seq {sent} < held {})", prev.seq);
+                return None;
+            }
+            if !prev.prefetch {
+                let unanswered = prev.public_room.is_none();
+                if unanswered && prev.room_key == cap.room_key {
+                    prev.pass_private |= cap.pass_private;
+                }
+                let gives_way = unanswered && prev.room_key != cap.room_key && cap.pass_private;
+                if !gives_way {
+                    return Some(prev.clone());
+                }
+            }
+            // The session's switch and number stay, in whatever cap stands in
+            // its place: this one, or the next prefetch's after it (`seq` tells).
+            if !prev.prefetch || prev.seq > 0 {
+                cap.share_card &= prev.share_card;
+                cap.seq = prev.seq;
+            }
         }
         let changed = !map.get(room).is_some_and(|prev| prev.same_posture(&cap));
         map.insert(room.to_string(), cap.clone());
@@ -707,20 +774,42 @@ mod tests {
         assert_eq!(parse_room_cap(&payload(key, ",\"listed\":false")), parse_room_cap(&payload(key, "")));
     }
 
-    /// A cap says when the player waits for its room. It is a word about
-    /// the moment, which a pass prefetch's cap gives too: USE PASS warms the
-    /// room in the background, and that is what the player waits on. A page
-    /// that does not say it, an older page among them, says nothing. It is
-    /// no part of the room's own cap.
+    /// A cap says when the player waits for its room, and whom its pass names
+    /// then, in the pass's order. It is a word about the moment, which a pass
+    /// prefetch's cap gives too: USE PASS warms the room in the background,
+    /// and that is what the player waits on. A page that does not say it, an
+    /// older page among them, says nothing. It is no part of the room's own
+    /// cap.
     #[test]
     fn a_cap_says_when_the_player_waits_for_its_room() {
         let key = [6u8; 32];
-        assert!(cap_awaited(&payload(key, ",\"awaited\":true")));
-        assert!(cap_awaited(&payload(key, ",\"awaited\":true,\"prefetch\":true,\"seq\":7")), "a pass prefetch's cap says it too");
-        assert!(!cap_awaited(&payload(key, ",\"awaited\":false")));
-        assert!(!cap_awaited(&payload(key, ",\"seq\":7")), "a page that does not say it");
-        assert!(!cap_awaited(b"garbage"));
+        let nobody: Option<Vec<String>> = Some(Vec::new());
+        let says = |payload: &[u8]| cap_awaited(parse_room_cap(payload).as_ref(), payload);
+        assert_eq!(says(&payload(key, ",\"awaited\":true")), nobody);
+        assert_eq!(says(&payload(key, ",\"awaited\":true,\"prefetch\":true,\"seq\":7")), nobody, "a pass prefetch's cap says it too");
+        assert_eq!(says(&payload(key, ",\"awaited\":false")), None);
+        assert_eq!(says(&payload(key, ",\"seq\":7")), None, "a page that does not say it");
+        assert_eq!(says(b"garbage"), None);
         assert_eq!(parse_room_cap(&payload(key, ",\"awaited\":true")), parse_room_cap(&payload(key, "")));
+
+        let cards = |nodes: &[String]| {
+            let cards = nodes.iter().map(|node| format!("{{\"nodeId\":\"{node}\",\"ck\":\"Y2s=\",\"kxPk\":\"ab\",\"issuedAt\":1,\"sig\":\"ff\"}}"));
+            format!(",\"memberCards\":[{}]", cards.collect::<Vec<_>>().join(","))
+        };
+        let named = ["the friend who made it".to_string(), "the room's owner".to_string()];
+        assert_eq!(says(&payload(key, &format!(",\"awaited\":true{}", cards(&named)))).as_deref(), Some(&named[..]), "in the pass's order");
+        assert_eq!(says(&payload(key, &cards(&named))), None, "cards alone do not say that anybody waits");
+        let many: Vec<String> = (0..MAX_NAMED + 5).map(|n| n.to_string()).collect();
+        assert_eq!(says(&payload(key, &format!(",\"awaited\":true{}", cards(&many)))).as_deref(), Some(&many[..MAX_NAMED]), "the first of them, where there are more");
+
+        // The caps of a session ride a stream each. The one it sent first, by
+        // the invite it had then, comes in last: the later one's names stand.
+        let rooms = Mutex::new(HashMap::new());
+        let heard = |payload: &[u8]| cap_awaited(ingest_room_cap(&rooms, "r", payload, |_, _| {}).as_ref(), payload);
+        let sent = |seq: u64, name: &str| payload(key, &format!(",\"awaited\":true,\"seq\":{seq}{}", cards(&[name.to_string()])));
+        assert_eq!(heard(&sent(8, "the second invite's")), Some(vec!["the second invite's".to_string()]));
+        assert_eq!(heard(&sent(7, "the first one's")), None);
+        assert_eq!(heard(&sent(9, "the second invite's")), Some(vec!["the second invite's".to_string()]));
     }
 
     #[test]
@@ -844,8 +933,9 @@ mod tests {
         // provider that cannot read the room's posture — and the primary
         // session joins only once that prefetch is ready, which, with every
         // live route to the host failing, takes a knock. The prefetch's cap
-        // carries the pass's cards with no posture, never
-        // overrides a cap the primary session sent, and yields to any.
+        // carries the pass's cards with no posture, yields to any cap the
+        // primary session sends, and overrides none it sent, save as the next
+        // test says.
         let key = [4u8; 32];
         let card = "{\"nodeId\":\"n\",\"ck\":\"Y2s=\",\"kxPk\":\"ab\",\"issuedAt\":1,\"sig\":\"ff\"}";
         let prefetch_payload = payload(key, &format!(",\"prefetch\":true,\"chiaMode\":true,\"publicRoom\":false,\"seq\":900,\"passPrivate\":true,\"memberCards\":[{card}]"));
@@ -889,6 +979,104 @@ mod tests {
         let again = ingest_room_cap(&rooms, "s", &payload(key, &format!(",\"prefetch\":true,\"shareCard\":false,\"passPrivate\":true,\"memberCards\":[{card}]")), hook).unwrap();
         assert!(again.prefetch && !again.share_card && !again.may_use_cards());
         assert_eq!(persisted.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_private_invite_counts_beside_a_session_that_came_without_a_card() {
+        // The player walked into the room by a door, whose address carries no
+        // card, or jumped into it by a pass from when it was public. Nobody
+        // answered, so the session left without learning the posture. The
+        // private invite in their list is warmed after that: its cards count,
+        // or the node would never knock on the computer they name.
+        let key = [4u8; 32];
+        let card = "{\"nodeId\":\"n\",\"ck\":\"Y2s=\",\"kxPk\":\"ab\",\"issuedAt\":1,\"sig\":\"ff\"}";
+        let invite = |key: [u8; 32]| payload(key, &format!(",\"prefetch\":true,\"passPrivate\":true,\"memberCards\":[{card}]"));
+        let rooms = Mutex::new(HashMap::new());
+        let persisted = std::sync::Mutex::new(0);
+        let hook = |_: &str, _: &ChiaRoomCap| *persisted.lock().unwrap() += 1;
+        let ingest = |room: &str, payload: &[u8]| ingest_room_cap(&rooms, room, payload, hook).unwrap();
+
+        let session = ingest("r", &payload(key, ",\"publicRoom\":null,\"seq\":7"));
+        assert!(!session.may_use_cards(), "no card came with it, and it cannot say the posture");
+        // A pass to a public room, which carries no card, adds nothing.
+        assert_eq!(ingest("r", &payload(key, ",\"prefetch\":true")), session);
+        let with = ingest("r", &invite(key));
+        assert!(with.may_use_cards(), "the invite's cards are filed, and its host knocked on");
+        assert!(!with.may_share_card() && !with.hands_out_own_card(true, true), "ours still waits for the posture");
+        assert_eq!(with, ChiaRoomCap { pass_private: true, ..session.clone() }, "all else the session said stands");
+        assert_eq!(rooms.lock().unwrap()["r"], with);
+        // The session's next cap has the last word, as before.
+        let public = ingest("r", &payload(key, ",\"publicRoom\":true,\"seq\":8"));
+        assert!(!public.may_use_cards());
+        assert_eq!(ingest("r", &invite(key)), public, "known to be public: no card is used, whatever a pass says");
+        assert!(!ingest("off", &payload(key, ",\"publicRoom\":null,\"shareCard\":false,\"seq\":9")).share_card);
+        assert!(!ingest("off", &invite(key)).may_use_cards(), "nor against the room's own switch");
+        // Under another key than the invite's, as by a door whose address was
+        // made on a computer that had not the room's own at hand: nobody
+        // answered under that one, and the invite's cards are good for the
+        // invite's. A pass without a card is no better word than the session's.
+        let other = [5u8; 32];
+        let keyed = ingest("k", &payload(key, ",\"publicRoom\":null,\"seq\":10"));
+        assert_eq!(ingest("k", &payload(other, ",\"prefetch\":true")), keyed);
+        let by_invite = ingest("k", &invite(other));
+        assert!(by_invite.prefetch && by_invite.room_key == other && by_invite.may_use_cards());
+        assert_eq!(rooms.lock().unwrap()["k"], by_invite);
+        // The session's next cap has the last word there too.
+        assert_eq!(ingest("k", &payload(key, ",\"publicRoom\":false,\"seq\":11")).room_key, key);
+        // One that knows the posture stands. One that came by an earlier invite,
+        // with its card, does not: the list's is the one the player was given
+        // last, say the owner's own after a guest's.
+        let known = ingest("k", &payload(key, ",\"publicRoom\":false,\"seq\":12"));
+        assert_eq!(ingest("k", &invite(other)), known);
+        let carded = ingest("c", &payload(key, &format!(",\"publicRoom\":null,\"passPrivate\":true,\"memberCards\":[{card}],\"seq\":13")));
+        assert!(carded.may_use_cards());
+        assert_eq!(ingest("c", &payload(other, ",\"prefetch\":true")), carded, "a pass without a card is no better word than that");
+        let newest = ingest("c", &invite(other));
+        assert!(newest.prefetch && newest.room_key == other && newest.may_use_cards());
+        // The key goes to the invite's, and Share Card stays off as the session
+        // had it: the list's cap may be from before the player turned it.
+        assert!(!ingest("m", &payload(key, ",\"publicRoom\":null,\"shareCard\":false,\"seq\":14")).share_card);
+        let muted = ingest("m", &invite(other));
+        assert!(muted.prefetch && muted.room_key == other);
+        assert!(!muted.share_card && !muted.may_use_cards(), "no card is used, and nobody is knocked on, against the room's own switch");
+        assert_eq!(rooms.lock().unwrap()["m"], muted);
+        // It stays off for the list's next cap, which may be from before the
+        // switch was turned as well, whichever key that brings.
+        for key in [other, [6u8; 32], key] {
+            let next = ingest("m", &invite(key));
+            assert!(next.prefetch && next.room_key == key && !next.share_card && !next.may_use_cards());
+        }
+        // And an earlier cap of the session is a straggler still: dropped, with
+        // the switch as it was then, its key, and whom it says it waits for.
+        let held = rooms.lock().unwrap()["m"].clone();
+        let waits = format!(",\"publicRoom\":null,\"seq\":13,\"awaited\":true,\"passPrivate\":true,\"memberCards\":[{card}]");
+        let straggler = payload(key, &waits);
+        let dropped = ingest_room_cap(&rooms, "m", &straggler, hook);
+        assert!(dropped.is_none() && cap_awaited(dropped.as_ref(), &straggler).is_none());
+        assert_eq!(rooms.lock().unwrap()["m"], held);
+        // The session's next cap turns it on again, and the list's after that.
+        assert!(ingest("m", &payload(key, ",\"publicRoom\":null,\"seq\":15")).share_card);
+        assert!(ingest("m", &invite(other)).may_use_cards());
+        assert_eq!(*persisted.lock().unwrap(), 9, "each of the sessions' own caps, and none of the list's");
+        // The list's cap is a straggler as well where it was sent before the
+        // session's: neither its key nor whom it names for a knock counts, by
+        // the session's key or another, nor once a later one of the list's
+        // stands in the session's place.
+        let listed = |key: [u8; 32], node: &str, seq: u64| {
+            let card = card.replace("\"n\"", &format!("\"{node}\""));
+            payload(key, &format!(",\"prefetch\":true,\"seq\":{seq},\"awaited\":true,\"passPrivate\":true,\"memberCards\":[{card}]"))
+        };
+        let names = |room: &str, payload: &[u8]| cap_awaited(ingest_room_cap(&rooms, room, payload, hook).as_ref(), payload);
+        let newer = ingest("late", &payload(key, ",\"publicRoom\":null,\"seq\":20"));
+        for key in [key, other] {
+            assert_eq!(names("late", &listed(key, "earlier", 19)), None);
+            assert_eq!(rooms.lock().unwrap()["late"], newer);
+        }
+        assert_eq!(names("late", &listed(other, "list", 21)), Some(vec!["list".to_string()]));
+        let stands = rooms.lock().unwrap()["late"].clone();
+        assert!(stands.prefetch && stands.room_key == other);
+        assert_eq!(names("late", &listed(key, "earlier", 19)), None);
+        assert_eq!(rooms.lock().unwrap()["late"], stands);
     }
 
     #[test]

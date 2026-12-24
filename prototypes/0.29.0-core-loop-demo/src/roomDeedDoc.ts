@@ -18,7 +18,7 @@ import { getIdentityPub, hasStoredIdentity, signIdentity, verifyIdentityStrict }
 import type { TransferOffer } from './offerBytes';
 import { legacyOwnerMarker } from './roomOwner';
 import {
-  deedLineId, firstDeedLine, isDeedKey, isMadeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, signDeedLine, toRemember,
+  deedLineId, firstDeedLine, fitsRoomKey, isDeedKey, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, roomSalt, signDeedLine, toRemember,
   type Deed, type DeedDraft, type DeedLine, type DeedMemory,
 } from './roomDeed';
 
@@ -137,6 +137,18 @@ export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
 export function keptDeed(roomId: string): Deed | null {
   const known = keptOf(roomId);
   return known ? readDeed(roomId, [], { known, verify: verifyOnce }) : null;
+}
+
+/** Two ways into a room bring different keys, `roomKeyB64` and `other`. Is the
+ *  first the room's own, as far as this game can tell: by the deed it remembers of
+ *  the room (fitsRoomKey), or else by the room's id, which that of a module `me`
+ *  made was worked out from? Null where neither says. */
+export function keyByDeed(roomId: string, roomKeyB64: string | undefined, other: string, me: string): boolean | null {
+  const deed = keptDeed(roomId);
+  const fits = deed && fitsRoomKey(deed, roomKeyB64);
+  if (fits !== null) return fits;
+  const made = (key: string | undefined): boolean => !!key && madeRoomId(me, roomSalt(key)) === roomId;
+  return made(roomKeyB64) || (made(other) ? false : null);
 }
 
 /** Anybody could sign a first line for a room from before deeds. So where this

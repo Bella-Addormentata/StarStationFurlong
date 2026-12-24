@@ -24,7 +24,7 @@ const otherWindow = (key: string | null): void => { for (const fn of heard) fn({
 
 const { getIdentityPub, hasStoredIdentity, importRecoveryKey, previewRecoveryKey, signIdentity } = await import('./keypair');
 const {
-  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, ownerKeyIn, plainOwnerKey, takeDeed,
+  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, keyByDeed, ownerKeyIn, plainOwnerKey, takeDeed,
 } = await import('./roomDeedDoc');
 const { deedLineId, firstDeedLine, madeRoomId, nextDeedLine, roomSalt, signDeedLine } = await import('./roomDeed');
 const {
@@ -488,6 +488,9 @@ describe('what a game remembers', () => {
     const cats = seenBy(cat, doc);
     expect(JSON.stringify(kept()[0].lines).length).toBeGreaterThan(15_000);
     expect(JSON.stringify(kept()[0]).length).toBeLessThan(17_000);
+    // It begins after the first line, which alone tells the room's own key.
+    expect(kept()[0].from).toBeDefined();
+    expect(keyByDeed(MADE, ROOM_KEY, Buffer.alloc(32, 8).toString('base64url'), cat.pub)).toBeNull();
     annsLaptop.plays();
     takeDeed(before, MADE, offer);
     expect(ownerKeyIn(before, MADE)).toBe(ann.pub);
@@ -514,6 +517,29 @@ describe('what a game remembers', () => {
     expect(keptDeed(OLD)).toBeNull();
     cat.plays();
     expect(keptDeed(MADE)).toBeNull();
+  });
+
+  it('tells the room’s own key from one that somebody made up, in a room that was made with a deed', () => {
+    const [MADE_UP, MADE_UP_TOO] = [8, 9].map((n) => Buffer.alloc(32, n).toString('base64url'));
+    /** For who is at the game: with the room's own key in hand beside a made-up one, the other way round, with none in hand, and with neither right. */
+    const ways: [key: string | undefined, other: string][] = [[ROOM_KEY, MADE_UP], [MADE_UP, ROOM_KEY], [undefined, ROOM_KEY], [MADE_UP, MADE_UP_TOO]];
+    const told = (who: Player, roomId = MADE) => {
+      who.plays();
+      return ways.map(([key, other]) => keyByDeed(roomId, key, other, who.pub));
+    };
+    const doc = room();
+    expect(told(ann)).toEqual([true, false, false, false]);
+    // For whoever has been there, and whoever has the room by now.
+    giveDeed(doc, MADE, ben.pub);
+    seenBy(cat, doc);
+    expect(told(cat)).toEqual([true, false, false, false]);
+    // On another computer of whoever made it, which has not seen its deed, the room's id tells: it was worked out from their key and the room's.
+    expect(told(annsLaptop)).toEqual([true, false, false, null]);
+    // It tells nobody else, and a room from before deeds has nothing that does.
+    expect(told(ben)).toEqual([null, null, null, null]);
+    beginDeed(room(false), OLD, ROOM_KEY);
+    expect(keptDeed(OLD)?.owner).toBe(ann.pub);
+    expect(told(ann, OLD)).toEqual([null, null, null, null]);
   });
 
   it('holds for this session where the storage takes nothing', () => {
