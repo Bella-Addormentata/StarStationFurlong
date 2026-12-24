@@ -155,7 +155,8 @@ describe('the ice', () => {
     let updates = 0;
     doc.on('update', () => { updates++; });
     noteFuelled('a', 5, () => doc.getMap('iceFuel').set('x', 1));
-    noteFuelled('a', 2, () => doc.getMap('iceFuel').set('x', 2));
+    noteFuelled('a', 7, () => doc.getMap('iceFuel').set('x', 2));
+    noteFuelled('a', 6, () => {});
     noteFuelled('b', 1, () => {});
     expect([updates, ownWater().brought, doc.getMap('water').get('fuel:a'), doc.getMap('water').get('fuel:b')]).toEqual([3, 4, 7, 1]);
   });

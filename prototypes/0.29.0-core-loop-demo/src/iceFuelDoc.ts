@@ -12,8 +12,8 @@
  * It counts the fuel and not the ice, so that a version that makes more or less
  * of the ice changes nothing about what is in the tanks. A player's own pack
  * keeps the count of what it brought where, and `pack:` follows it
- * (iceFuelHere.ts), as with the water (waterDoc.ts). 💧 What was made of the water
- * has no other count than this and the one of the water itself, written together.
+ * (iceFuelHere.ts), as with the water (waterDoc.ts). 💧 So does what its player made
+ * of the water, which is written together with how much water that was.
  *
  * Rebinds per join from main.ts, right after shipDoc, whose tanks it fills.
  */

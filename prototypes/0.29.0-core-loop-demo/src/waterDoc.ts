@@ -16,11 +16,12 @@
  * not while it stands there full after all, as somebody else moved it at the
  * same moment.
  *
- * A player's own pack keeps the count of what it brought where and took from
- * where, and `pack:` and `took:` follow it (waterHere.ts), as the workshop's
- * materials do. So no two games ever write over each other's. ⛽ `fuel:` is always
- * written together with the fuel itself (iceFuelDoc.ts), so that whichever of two
- * copies of this room counts in the end, it has both.
+ * A player's own pack keeps the count of what it brought where, took from where and
+ * made fuel of where, and these follow it (waterHere.ts), as the workshop's materials
+ * do. So no two games ever write over each other's, and what one of a player's tabs
+ * wrote over the other's comes back. ⛽ `fuel:` is always written together with the
+ * fuel itself (iceFuelDoc.ts), so that whichever of two copies of this room counts in
+ * the end, it has both.
  *
  * What the water tanks outside hold follows from which there are (exteriorDoc.ts).
  *
@@ -121,11 +122,14 @@ export const tookOf = (pack: string): number => counted(`took:${pack}`);
 /** …and note all that ever did, as the pack has it. */
 export const noteTook = (pack: string, all: number): void => count(`took:${pack}`, all);
 
-/** ⛽ Note that this pack's player has made fuel of so much ice more, and of the
- *  fuel what `also` does, both at once. */
-export function noteFuelled(pack: string, units: number, also: () => void): void {
+/** ⛽ How much ice the module has down whose water that pack's player made fuel of… */
+export const fuelledOf = (pack: string): number => counted(`fuel:${pack}`);
+
+/** …and note all that ever was, as the pack has it, and of the fuel what `also`
+ *  does, both at once. */
+export function noteFuelled(pack: string, all: number, also: () => void): void {
   ensureMap().doc!.transact(() => {
-    count(`fuel:${pack}`, counted(`fuel:${pack}`) + units);
+    count(`fuel:${pack}`, all);
     also();
   });
 }

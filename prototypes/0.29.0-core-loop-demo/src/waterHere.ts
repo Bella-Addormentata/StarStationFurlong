@@ -9,13 +9,14 @@
  */
 
 import { roomStateHere } from './croupier';
+import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
 import { oreOf } from './ore';
-import { meltedFor, packRoom, readPack, spendIce, stowFrom, tookAll, withPack } from './orePack';
+import { meltedFor, packRoom, readPack, spendIce, splitFor, stowFrom, tookAll, withPack, type SplitWater } from './orePack';
 import { cleanPower } from './power';
 import { atlasComponents, type AtlasEntry } from './stationAtlas';
 import { shareWater, type ModuleWater, type WaterHere } from './water';
-import { meltedOf, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
+import { fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
 
 let others: readonly ModuleWater[] = [];
 let last: { own: OwnWater; others: readonly ModuleWater[]; is: WaterHere } | null = null;
@@ -54,14 +55,28 @@ export function waterIn(itemId: string): { has: number; needs: number; wants: nu
 /** By what name a pack knows a room's water among all that it took ore from. */
 const waterOf = (roomId: string): string => `water:${roomId}`;
 
-/** What this player's pack brought here, and what it took, is in the module's
- *  record: also what another tab did, before this one hears it from the room. */
+/** …and by what name the module's tanks know the fuel that this pack's player made of
+ *  its water: beside what came out of the pack itself, in the same map, which every
+ *  game that knows of fuel out of ice adds up (iceFuelDoc.ts). */
+const fuelOf = (pack: string): string => `${pack}.water`;
+
+/** ⛽ The water that this pack's player made fuel of here, as the module has it… */
+export const splitOf = (pack: string): SplitWater => ({ ice: fuelledOf(pack), fuel: iceFuelOf(fuelOf(pack)) });
+
+/** …and all of it, as the pack has it. */
+export const noteSplit = (pack: string, { ice, fuel }: SplitWater): void => noteFuelled(pack, ice, () => noteIceFuel(fuelOf(pack), fuel));
+
+/** What this player's pack brought here, what it took, and what its player made fuel
+ *  of is in the module's record: also what another tab did, before this one hears it
+ *  from the room. */
 export function noteWaterOfPack(): void {
   const roomId = buildRoomId();
   const brought = meltedFor(roomId);
   if (brought) noteMelted(brought.pack, brought.all);
   const { pack, took } = tookAll();
   noteTook(pack, took.get(waterOf(roomId))?.ice ?? 0);
+  const split = splitFor(roomId);
+  if (split) noteSplit(split.pack, split.all);
 }
 
 /** Melt ice out of the player's pack here, as much as there is and `most` at

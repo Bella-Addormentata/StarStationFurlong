@@ -181,7 +181,7 @@ describe('💧 fuel of the water in the tanks', () => {
   });
 
   /** One player's two tabs in a room with the water of 14 ice, and so much ice in
-   *  the pack. The second hears nothing of what the first does. */
+   *  the pack. Neither hears of what the other does, until they meet. */
   const twoTabs = (ice: number, fuel: number): Y.Doc[] => {
     const tabs = [7, 8].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
     board(tabs[0]);
@@ -192,6 +192,10 @@ describe('💧 fuel of the water in the tanks', () => {
     store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), id: 'mine' }));
     Y.applyUpdate(tabs[1], Y.encodeStateAsUpdate(tabs[0]));
     return tabs;
+  };
+
+  const meet = (tabs: readonly Y.Doc[]): void => {
+    for (const [a, b] of [[0, 1], [1, 0]]) Y.applyUpdate(tabs[b], Y.encodeStateAsUpdate(tabs[a]));
   };
 
   it('is of none that another tab has taken out already, whose room has not said so yet', async () => {
@@ -211,17 +215,64 @@ describe('💧 fuel of the water in the tanks', () => {
     expect([await fuelFromWater(owner), tanksHere().fuel, ownWater().brought]).toEqual([2, 300, 12]);
   });
 
-  it('is there with the water gone, or not with the water still there, where one player made some in two tabs that did not hear of each other', async () => {
-    const tabs = twoTabs(0, 0);
-    writeFuelLevel(200, 300);
+  it('is made of all the water once, also in two tabs that did not hear of each other', async () => {
+    const tabs = twoTabs(0, 200);
     expect(await fuelFromWater(owner)).toBe(5);
     board(tabs[1]);
-    expect(await fuelFromWater(owner)).toBe(14);
-    for (const [a, b] of [[0, 1], [1, 0]]) Y.applyUpdate(tabs[b], Y.encodeStateAsUpdate(tabs[a]));
+    writeFuelLevel(0, 300);
+    expect([await fuelFromWater(owner), tanksHere().fuel]).toEqual([9, 280]);
+    meet(tabs);
     for (const tab of tabs) {
       board(tab);
-      expect(iceFuelMade()).toBe(20 * (14 - ownWater().brought));
-      expect([0, 9]).toContain(ownWater().brought);
+      expect([iceFuelMade(), ownWater().brought]).toEqual([280, 0]);
+    }
+  });
+
+  it('is there once in a room that is as it was before, too, as the pack keeps count of it, and in no other room', async () => {
+    const tabs = twoTabs(0, 100);
+    expect(await fuelFromWater(owner)).toBe(10);
+    board(tabs[1]);
+    settleIceFuel();
+    settleIceFuel();
+    expect([tanksHere().fuel, iceFuelMade(), ownWater().brought]).toEqual([300, 200, 4]);
+    board(new Y.Doc(), 'other');
+    settleIceFuel();
+    expect(iceFuelMade()).toBe(0);
+  });
+
+  it('goes on from what the room has down of it once an older version of the game wrote the pack, and lost its count', async () => {
+    noteMelted('a', 14);
+    expect(await fuelFromWater(owner)).toBe(10);
+    const { split, ...older } = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
+    expect(split).toEqual({ ship: { ice: 10, fuel: 200 } });
+    store.set(KEY, JSON.stringify(older));
+    writeFuelLevel(0, 300);
+    expect([await fuelFromWater(owner), tanksHere().fuel, ownWater().brought]).toEqual([4, 80, 0]);
+  });
+
+  it('stays water where the pack cannot be kept', async () => {
+    noteMelted('a', 14);
+    store.set('full', '1');
+    expect(await fuelFromWater(owner)).toBe('unsaved');
+    expect([tanksHere().fuel, ownWater().brought]).toEqual([100, 14]);
+  });
+
+  it('is not there again with the water of it, once burnt, where another tab made less', async () => {
+    const tabs = twoTabs(0, 240);
+    // The first flies on what it makes…
+    expect(await fuelFromWater(owner)).toBe(3);
+    writeFuelLevel(200, 300);
+    expect(await fuelFromWater(owner)).toBe(5);
+    writeFuelLevel(100, 300);
+    // …of which the room of the other has not heard, whose word on it is the one that is kept.
+    board(tabs[1]);
+    expect([tanksHere().fuel, ownWater().brought]).toEqual([240, 14]);
+    expect(await fuelFromWater(owner)).toBe(0);
+    meet(tabs);
+    for (const tab of tabs) {
+      board(tab);
+      settleIceFuel();
+      expect([tanksHere().fuel, ownWater().brought]).toEqual([100, 6]);
     }
   });
 });

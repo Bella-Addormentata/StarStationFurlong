@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, fuelFor, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, fuelFor, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -158,6 +158,22 @@ describe('the ore pack', () => {
     expect([fuelFor('home'), fuelFor('barn'), fuelFor('annex')]).toEqual([{ pack: 'a1', all: 140 }, { pack: 'a1', all: 80 }, null]);
     expect([meltedFor('home'), meltedFor('barn')]).toEqual([{ pack: 'a1', all: 5 }, null]);
     expect(readPack().ice).toBe(12);
+  });
+
+  it('counts the water that its player made fuel of by room as well, and gives out nothing for it', () => {
+    store.set(KEY, JSON.stringify({ ice: 20, id: 'a1', split: { home: { ice: 2, fuel: 40 }, barn: { ice: 3 }, shed: { ice: 0, fuel: 20 }, attic: null, loft: 5 } }));
+    const known = vi.fn(() => ({ ice: 0, fuel: 0 }));
+    expect(splitWater(5, 'home', known, 20)).toEqual({ pack: 'a1', all: { ice: 7, fuel: 140 } });
+    expect(known).toHaveBeenCalledWith('a1');
+    // The room knows of more than the pack does.
+    expect(splitWater(1, 'barn', () => ({ ice: 4, fuel: 80 }), 20)).toEqual({ pack: 'a1', all: { ice: 5, fuel: 100 } });
+    expect(splitWater(1, '', known, 20)).toEqual({ pack: 'a1', all: { ice: 1, fuel: 20 } });
+    expect(readPack().ice).toBe(20);
+    spendIce(20, 'home', () => 0);
+    expect(['', 'home', 'barn', 'shed', 'attic', 'loft', 'annex'].map(splitFor))
+      .toEqual([null, { pack: 'a1', all: { ice: 7, fuel: 140 } }, { pack: 'a1', all: { ice: 5, fuel: 100 } }, null, null, null, null]);
+    full = true;
+    expect(splitWater(1, 'home', known, 20)).toBeNull();
   });
 
   it('says so when a change cannot be kept', () => {

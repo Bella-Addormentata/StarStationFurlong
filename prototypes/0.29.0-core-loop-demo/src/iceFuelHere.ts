@@ -9,13 +9,12 @@ import { roomStateHere } from './croupier';
 import { FUEL_PER_ICE, iceThatFits } from './iceFuel';
 import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
-import { fuelFor, readPack, spendIce, tookAll, withPack } from './orePack';
+import { fuelFor, readPack, spendIce, splitWater, withPack } from './orePack';
 import { capacityOf, type PropellantGauge } from './propellants';
 import { readFuelLevel, refoldFuel } from './shipDoc';
 import { takeIceFuelOnRoute } from './shipRoute';
 import { propellantGauges, shipTanks } from './shipTanks';
-import { noteFuelled } from './waterDoc';
-import { noteWaterOfPack, waterHere } from './waterHere';
+import { noteSplit, noteWaterOfPack, splitOf, waterHere } from './waterHere';
 
 /** What is in this module's tanks, and what they hold: as fuel, ⚗️ and of
  *  hydrogen and oxygen where a tank is for one alone. */
@@ -25,10 +24,12 @@ export function tanksHere(): { fuel: number; capacity: number; propellants: Prop
   return { fuel: readFuelLevel(capacity), capacity, propellants: propellantGauges(tanks) };
 }
 
-/** What this player's pack brought here is in the module's record. */
+/** What this player's pack brought here is in the module's record, 💧 and what its
+ *  player made of the water. */
 function noteBrought(): void {
   const brought = fuelFor(buildRoomId());
   if (brought) noteIceFuel(brought.pack, brought.all);
+  noteWaterOfPack();
 }
 
 /** Make fuel of the ice in the player's pack, as much as there is and there is
@@ -52,23 +53,19 @@ export async function fuelFromIce(): Promise<number | 'coming' | 'unsaved'> {
 
 /** 💧 …or of the water that no pool needs, of as much as went in here (water.ts)
  *  and there is room for. `may`: whether the player may, asked when it is this
- *  one's turn at the pack: its name is what the record goes by. */
-export async function fuelFromWater(may: () => boolean): Promise<number | 'coming'> {
+ *  one's turn at the pack, which keeps count of it. */
+export async function fuelFromWater(may: () => boolean): Promise<number | 'coming' | 'unsaved'> {
   if (!roomStateHere()) return 'coming';
   const roomId = buildRoomId();
   return withPack(() => {
     if (buildRoomId() !== roomId || !may()) return 0;
-    // Another tab may have taken ice out, or put some in.
-    noteWaterOfPack();
     noteBrought();
     const { fuel, capacity } = tanksHere();
     const units = Math.min(iceThatFits(fuel, capacity), waterHere().own);
     if (units < 1) return 0;
-    const { pack } = tookAll();
-    // (Beside what came out of the pack itself, and in the same map, which every
-    // game that knows of fuel out of ice adds up.)
-    const from = `${pack}.water`;
-    noteFuelled(pack, units, () => noteIceFuel(from, iceFuelOf(from) + units * FUEL_PER_ICE));
+    const made = splitWater(units, roomId, splitOf, FUEL_PER_ICE);
+    if (!made) return 'unsaved';
+    noteSplit(made.pack, made.all);
     return units;
   });
 }

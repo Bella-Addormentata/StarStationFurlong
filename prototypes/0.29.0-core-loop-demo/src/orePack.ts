@@ -11,8 +11,8 @@
  * together with the ore it took, so the one is never kept without the other,
  * and the room's own records follow it (workshopSession.ts settleMade,
  * robotDigDoc.ts). 🧊 Of the ice it remembers how much melted in which room,
- * ⛽ and how much fuel was made of it in which, the same way (waterHere.ts
- * settleWater, iceFuelHere.ts settleIceFuel).
+ * ⛽ how much fuel was made of it in which, 💧 and how much its player made there of
+ * the water, the same way (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -32,6 +32,12 @@ const MAX_HOPPERS = 1024;
 
 const KEY = 'ssf-ore-pack';
 
+/** 💧 Water that fuel was made of: the ice it had been, and the fuel. */
+export interface SplitWater {
+  ice: number;
+  fuel: number;
+}
+
 interface Pack {
   ore: OreCount;
   /** Its own name, which the rooms know it by. */
@@ -44,6 +50,8 @@ interface Pack {
   melted: ReadonlyMap<string, number>;
   /** All the fuel that was ever made of its ice, by room. */
   fuel: ReadonlyMap<string, number>;
+  /** All the water that its player ever made fuel of, by room. */
+  split: ReadonlyMap<string, SplitWater>;
 }
 
 const listeners = new Set<() => void>();
@@ -72,15 +80,18 @@ function heard(e: StorageEvent): void {
   if (e.key === KEY || e.key === null) notify();
 }
 
-/** Whole numbers by room, as they were stored. */
-function byRoom(value: unknown): Map<string, number> {
-  return new Map(Object.entries((value ?? {}) as object).filter((m): m is [string, number] => Number.isInteger(m[1]) && m[1] > 0));
+const isCount = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0;
+const isSplit = (v: unknown): v is SplitWater => isCount((v as SplitWater | null)?.ice) && isCount((v as SplitWater).fuel);
+
+/** What a room's part makes sense of, by room, as it was stored. */
+function byRoom<T>(value: unknown, makesSense: (v: unknown) => v is T): Map<string, T> {
+  return new Map(Object.entries((value ?? {}) as object).filter((m): m is [string, T] => makesSense(m[1])));
 }
 
 function read(): Pack {
   const ore = noOre();
   try {
-    const { id, made: from, took: out, melted, fuel, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, fuel, split, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -92,23 +103,23 @@ function read(): Pack {
     }
     // What was made, or taken, is counted under the name it was by, or not at all.
     if (typeof id === 'string' && /^\w{1,16}$/.test(id)) {
-      const made = Object.entries((from ?? {}) as object).filter((m): m is [string, Materials] => isMaterials(m[1]));
       const took = Object.entries((out ?? {}) as object).flatMap(([hopper, all]): Array<[string, OreCount]> => {
         const count = asOreCount(all);
         return count ? [[hopper, count]] : [];
       });
-      return { ore, id, made: new Map(made), took: new Map(took), melted: byRoom(melted), fuel: byRoom(fuel) };
+      return { ore, id, made: byRoom(from, isMaterials), took: new Map(took), melted: byRoom(melted, isCount), fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit) };
     }
   } catch {
     /* no storage, or not ours: an empty pack */
   }
-  return { ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), fuel: new Map() };
+  return { ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), fuel: new Map(), split: new Map() };
 }
 
-function write({ ore, id, made, took, melted, fuel }: Pack): boolean {
+function write({ ore, id, made, took, melted, fuel, split }: Pack): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), fuel: Object.fromEntries(fuel),
+      split: Object.fromEntries(split),
     }));
   } catch {
     return false;
@@ -220,3 +231,23 @@ export const meltedFor = (roomId: string): { pack: string; all: number } | null 
 
 /** …and all the fuel that was ever made there of it. */
 export const fuelFor = (roomId: string): { pack: string; all: number } | null => broughtTo(roomId, 'fuel');
+
+/** 💧 Note that the player makes fuel of the water of so much ice in a room, `fuelEach`
+ *  out of each, inside withPack. Nothing comes out of the pack for it, but all tabs
+ *  go by its count. All that ever was there by now, or null when it cannot be kept.
+ *  `known`: as for stowFrom. */
+export function splitWater(units: number, roomId: string, known: (pack: string) => SplitWater, fuelEach: number): { pack: string; all: SplitWater } | null {
+  const pack = read();
+  const [room, own] = [known(pack.id), pack.split.get(roomId) ?? { ice: 0, fuel: 0 }];
+  const all = { ice: Math.max(room.ice, own.ice) + units, fuel: Math.max(room.fuel, own.fuel) + units * fuelEach };
+  const split = new Map(pack.split);
+  if (roomId) split.set(roomId, all);
+  return write({ ...pack, split }) ? { pack: pack.id, all } : null;
+}
+
+/** …and all that ever was, with the pack's own name; null for none. */
+export function splitFor(roomId: string): { pack: string; all: SplitWater } | null {
+  const pack = read();
+  const all = pack.split.get(roomId);
+  return all ? { pack: pack.id, all } : null;
+}
