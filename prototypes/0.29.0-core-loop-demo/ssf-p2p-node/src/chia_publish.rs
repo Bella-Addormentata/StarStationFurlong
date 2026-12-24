@@ -7033,9 +7033,13 @@ pub async fn heartbeat_loop(
                 // 🚪 A knock the player waits for has this tick, where its
                 // arm would take it ([`knock_goes_first`]); the listing is
                 // written at a later one, behind it. The arm asks the same
-                // of the queue below, at its turn.
+                // of the queue below, at its turn. The queue is read here
+                // and not at the tick's start (`knock_waiting`): the lookups
+                // above take seconds, and a knock a dial asked for during
+                // them waits as any other does. A room is named only for a
+                // request that is queued, so one that is named waits.
                 let awaited = !awaited_rooms(&hub, &chain_knocked, era, Instant::now()).is_empty();
-                let knock_first = knock_goes_first(awaited, knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));
+                let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));
                 let due = listing_due(step, retry_ok, paused) && !knock_first;
                 // Due, and the peak not aged out during the lookups above.
                 if due && !peak_aged("presence") {
@@ -7155,7 +7159,10 @@ pub async fn heartbeat_loop(
         // knock's wait began does not hold them, and the writer is told
         // which kind it writes.
         let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());
-        let knock_open = listed.as_ref().filter(|_| knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(!waited_for.is_empty()), Instant::now()), knock_paused) && !peak_aged("knock"));
+        // The queue as it stands now, not at the tick's start: a request a
+        // dial queued during this tick's lookups is this tick's to try.
+        let queued_now = !hub.knock_queue.lock().unwrap().is_empty();
+        let knock_open = listed.as_ref().filter(|_| knock_arm_open(queued_now, peak, knock_paced(knock_wait.of(!waited_for.is_empty()), Instant::now()), knock_paused) && !peak_aged("knock"));
         if let Some(listed) = knock_open {
             let era = chia_lane::era_of(peak);
             let next = loop {

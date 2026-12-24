@@ -505,7 +505,7 @@ mod tests {
         // once a tick, and every read of its word. The listing's arm opens
         // on the tick's findable, which is made from it; the knock's arm
         // on the word itself; and each of the two writers is handed it.
-        let knock_arm = "let knock_open = listed.as_ref().filter(|_| knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(!waited_for.is_empty()), Instant::now()), knock_paused) && !peak_aged(\"knock\"));";
+        let knock_arm = "let knock_open = listed.as_ref().filter(|_| knock_arm_open(queued_now, peak, knock_paced(knock_wait.of(!waited_for.is_empty()), Instant::now()), knock_paused) && !peak_aged(\"knock\"));";
         let knock_writer = "let done = publish_knock(net, &keys, &iroh_sk, &hub.card_gate, leave, &req, &room_key, era, now_unix, awaited, listed).await;";
         let listing_writer = "let written = publish_burner_presence(net, root, keys.money_payer(), &iroh_sk, &hub.contact_key, era, &entries, now_unix, listed).await;";
         let beacon_writer = "let done = publish_beacon(net, &keys, &iroh_sk, era, now_unix).await;";
@@ -572,12 +572,12 @@ mod tests {
             "let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());",
         ]);
         assert_eq!(code_lines(heartbeat, "knock_first"), [
-            "let knock_first = knock_goes_first(awaited, knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));",
+            "let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));",
             "let due = listing_due(step, retry_ok, paused) && !knock_first;",
         ]);
         assert_eq!(code_lines(heartbeat, "awaited"), [
             "let awaited = !awaited_rooms(&hub, &chain_knocked, era, Instant::now()).is_empty();",
-            "let knock_first = knock_goes_first(awaited, knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));",
+            "let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));",
             "let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());",
             "let Some((req, awaited)) = crate::chia_knock::next_request(&mut hub.knock_queue.lock().unwrap(), |req| waited_for.contains(&req.room), waited_for.is_empty()) else { break None };",
             "Ok(room_key) => break Some((req, room_key, awaited)),",
@@ -600,8 +600,18 @@ mod tests {
         ]);
         assert_eq!(code_lines(heartbeat, "may_use_cards").len(), 0, "the room's word is asked by `knock_stands`, and at spend time by the writer's `leave`");
         assert_eq!(code_lines(heartbeat, "knock_wait.").len(), 4);
-        assert_eq!(code_lines(heartbeat, "knock_wait."), ["let knock_first = knock_goes_first(awaited, knock_arm_open(knock_waiting, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));", knock_arm, "*knock_wait.of_mut(awaited) = None;", "waits_its_turn = knock_not_written(req, &e, era, Instant::now(), &mut hub.knock_queue.lock().unwrap(), knock_wait.of_mut(awaited), &mut chain_knocked);"]);
+        assert_eq!(code_lines(heartbeat, "knock_wait."), ["let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));", knock_arm, "*knock_wait.of_mut(awaited) = None;", "waits_its_turn = knock_not_written(req, &e, era, Instant::now(), &mut hub.knock_queue.lock().unwrap(), knock_wait.of_mut(awaited), &mut chain_knocked);"]);
         assert_eq!(code_lines(heartbeat, "KnockRests"), ["let mut knock_wait = KnockRests::default();"]);
+        // The queue's state at the tick's start decides only whether a peak
+        // is asked for. Each arm reads the queue again where it decides:
+        // the listing's through `awaited_rooms`, the knock's by itself, so a
+        // request a dial queued during the tick's lookups counts in both.
+        assert_eq!(code_lines(heartbeat, "knock_waiting"), [
+            "let knock_waiting = !hub.knock_queue.lock().unwrap().is_empty();",
+            "if peak == 0 && (findable.is_some() || knock_waiting || beacon_on) {",
+        ]);
+        assert_eq!(code_lines(heartbeat, "queued_now"), ["let queued_now = !hub.knock_queue.lock().unwrap().is_empty();", knock_arm]);
+        assert_eq!(code_lines(heartbeat, "knock_arm_open("), ["let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));", knock_arm]);
         assert_eq!(code_lines(heartbeat, "queue_kept_knocks("), ["let kept = queue_kept_knocks(&hub, Instant::now());"]);
         assert!(heartbeat.contains("if listed.is_none() {\n            hub.knock_queue.lock().unwrap().clear();\n        } else {\n"), "queued under LIST ME's word alone");
         assert_eq!(code_lines(publish, ".take_kept("), ["let kept = hub.knock_asks.lock().unwrap().take_kept(now);"]);
@@ -610,6 +620,7 @@ mod tests {
             [
                 "hub.knock_queue.lock().unwrap().clear();",
                 "let knock_waiting = !hub.knock_queue.lock().unwrap().is_empty();",
+                "let queued_now = !hub.knock_queue.lock().unwrap().is_empty();",
                 "let Some((req, awaited)) = crate::chia_knock::next_request(&mut hub.knock_queue.lock().unwrap(), |req| waited_for.contains(&req.room), waited_for.is_empty()) else { break None };",
                 "waits_its_turn = knock_not_written(req, &e, era, Instant::now(), &mut hub.knock_queue.lock().unwrap(), knock_wait.of_mut(awaited), &mut chain_knocked);",
             ],
