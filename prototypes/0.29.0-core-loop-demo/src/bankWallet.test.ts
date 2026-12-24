@@ -618,7 +618,7 @@ describe('turnSsfWallet', () => {
       init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
     });
     const late = await turnSsfWallet('http://127.0.0.1:8080', true, hangs as unknown as typeof fetch, 20);
-    expect(late.ok).toBe(false);
+    expect(late).toMatchObject({ ok: false, late: true });
     expect((late as { error: string }).error).toContain('did not answer in time');
     // Headers in time, the body not: still a timeout, not "answered 200".
     const trickles = async (_url: string, init?: RequestInit) => ({
@@ -629,6 +629,7 @@ describe('turnSsfWallet', () => {
       }),
     }) as unknown as Response;
     const slowBody = await turnSsfWallet('http://127.0.0.1:8080', true, trickles as unknown as typeof fetch, 20);
+    expect(slowBody).toMatchObject({ ok: false, late: true });
     expect((slowBody as { error: string }).error).toContain('did not answer in time');
   });
 });

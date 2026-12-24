@@ -29,6 +29,7 @@ import {
   roomPosture,
   roomPostureProbe,
   routeHint,
+  withPassCards,
   withPassRoutes,
   setShareCard,
   type PostureSources,
@@ -527,6 +528,43 @@ describe('a held pass with another pass\'s routes beside it (withPassRoutes)', (
     expect(withPassRoutes(held, { ...bundled, roomId: 'X' })).toBe(held);
     const once = withPassRoutes(held, bundled);
     expect(withPassRoutes(once, bundled).memberHints).toEqual(once.memberHints);
+  });
+});
+
+describe('an address with the pass held to that room beside it (withPassCards)', () => {
+  /** A door's address: no card, and a room key that may have been made up where the room's own was not at hand. */
+  const door = {
+    v: 2 as const, roomId: 'R', roomKeyB64: 'ZG9vcg==', wtUrl: 'https://127.0.0.1:4443', certHashesB64: ['local'],
+    memberHints: [{ irohNodeId: nodeOf('next door'), irohDirectAddrs: ['198.51.100.7:4000'] }],
+  };
+  const invite = {
+    v: 2 as const, roomId: 'R', roomKeyB64: 'aW52aXRl', wtUrl: 'https://host.example:4443', certHashesB64: ['host'],
+    memberHints: [{ irohNodeId: nodeOf('friend'), irohDirectAddrs: ['203.0.113.4:4000'], nodeCard: signed('friend') }],
+  };
+
+  it("brings the invite's cards, and the room key they are good for", () => {
+    const out = withPassCards(door, invite);
+    // The way in stays the address's own: its bridge, and its computers first.
+    expect(out).toMatchObject({ roomId: 'R', wtUrl: 'https://127.0.0.1:4443', certHashesB64: ['local'] });
+    expect(out.memberHints).toEqual(withPassRoutes(door, invite).memberHints);
+    expect(memberCardsOf(out.memberHints)).toEqual([signed('friend')]);
+    expect(out.roomKeyB64).toBe('aW52aXRl');
+    expect(door.roomKeyB64).toBe('ZG9vcg=='); // nothing written to the address handed in
+  });
+
+  it("keeps the address's own key beside a pass that brings no card, or that names no key", () => {
+    const cardless = { ...invite, memberHints: [{ irohNodeId: nodeOf('friend'), irohDirectAddrs: ['203.0.113.4:4000'] }] };
+    expect(withPassCards(door, cardless)).toEqual(withPassRoutes(door, cardless));
+    expect(withPassCards(door, cardless).roomKeyB64).toBe('ZG9vcg==');
+    // A card that its computer did not sign is no card.
+    const forged = { ...invite, memberHints: [{ irohNodeId: nodeOf('friend'), nodeCard: { ...signed('friend'), sig: 'ff'.repeat(64) } }] };
+    expect(withPassCards(door, forged).roomKeyB64).toBe('ZG9vcg==');
+    const { roomKeyB64: _none, ...keyless } = invite;
+    expect(withPassCards(door, keyless)).toEqual(withPassRoutes(door, invite));
+  });
+
+  it('takes nothing from a pass to another room', () => {
+    expect(withPassCards(door, { ...invite, roomId: 'elsewhere' })).toBe(door);
   });
 });
 

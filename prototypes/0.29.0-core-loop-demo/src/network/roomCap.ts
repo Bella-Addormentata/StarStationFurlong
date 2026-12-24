@@ -367,6 +367,19 @@ export function withPassRoutes(held: RoomBootstrap, extra: RoomBootstrap): RoomB
   return { ...held, memberHints: mergeMemberHints(collectMemberHints(held), collectMemberHints(extra)) };
 }
 
+/** 🎫 An address to a room with the pass the player holds to that room beside
+ *  it, as [`withPassRoutes`] joins them, for an address that is no pass to it
+ *  itself: a door's, or a session's that came by one. Where the held pass
+ *  brings a contact card, the room key it came with goes along. The computer
+ *  the card names reads its knocks under that key, and an address may hold
+ *  another: one that was made up on a computer that did not have the room's
+ *  own at hand. */
+export function withPassCards(address: RoomBootstrap, held: RoomBootstrap): RoomBootstrap {
+  const joined = withPassRoutes(address, held);
+  const byCard = held.roomId === address.roomId && memberCardsOf(collectMemberHints(held)).length > 0;
+  return byCard && held.roomKeyB64 ? { ...joined, roomKeyB64: held.roomKeyB64 } : joined;
+}
+
 /** 🏠 A room on this computer's own node, as the record a pass to it holds:
  *  the node by loopback, and the routes everyone else dials it by. For a dock
  *  (main.ts ownHomeSeed), so no contact card: a ship's door carries the pass

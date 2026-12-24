@@ -38,6 +38,7 @@ import {
   routeHint,
   setShareCard,
   type PostureSources,
+  withPassCards,
   withPassRoutes,
   writeNodeCard,
 } from "./network/roomCap.ts";
@@ -306,6 +307,7 @@ import { setBlobLaneNode, setBlobLaneRoom } from "./blobLane";
 import { parseNodeFingerprint } from "./nodeFingerprint";
 import type { LocalFingerprint } from "./nodeFingerprint";
 import { BANK_WALLET_BUTTON_ID, bankWalletView, receiveNote, registryChiaLine, turnSsfWallet } from "./bankWallet";
+import type { ChiaNetwork } from "./chiaNetwork";
 import {
   BACKUP_COPY_ID, BACKUP_GRID_ID, BACKUP_ID, BACKUP_IDLE, BACKUP_LATER_ID, BACKUP_SAVED_ID, BACKUP_SHOW_ID,
   BACKUP_WINDOW_ID,
@@ -320,8 +322,8 @@ import { phoneBookIconSvg, phoneBookIndicator } from "./phoneBook";
 import { CHIA_LANE_BUTTON_ID, chiaLaneRow, laneKeyRepeat, laneTurnOf, shareCardFeedback, turnChiaLane } from "./chiaLane";
 import { LIST_ME_BUTTON_ID, listMeRow, listMeStands, listMeTarget, listMeTurnOf, turnListMe, type ListMeTarget } from "./listMe";
 import {
-  FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint, findMeFailureStands,
-  findMeFailureText, findMeLater, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed,
+  FIND_ME_ASK_AGAIN_MS, FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint, findMeFailureStands,
+  findMeFailureText, findMeLater, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, findMeWordsLeft, invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed,
   type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeTurn, type FindMeWords,
 } from "./findMe";
 import { BEACON_BUTTON_ID, beaconRow, beaconStands, beaconTarget, beaconTurnOf, turnBeacon, type BeaconTarget } from "./beaconSwitch";
@@ -2044,15 +2046,30 @@ function findMeRooms(): FindMeRoom[] {
  *  Card is off there), and gone when there is none. Made only where the step
  *  would do something for the node that answers (findMe.ts `findMeNeeds`),
  *  and until the player has answered it once on this computer, in this window
- *  of the browser or another: one that stands here goes then too. Looked at
- *  whenever one of these may have changed. Offering turns nothing on, and a
- *  turn in flight is left to end. */
+ *  of the browser or another: one that stands here goes then too. LIST ME
+ *  turned in the Network rows while it stands is an answer as well: on, with
+ *  a wallet, it is what CONFIRM does. Looked at whenever one of these may
+ *  have changed. Offering turns nothing on, and a turn in flight is left to
+ *  end. */
 function considerFindMe(): void {
   if (findMeTurning) return;
   const fp = localNodeLive ? localFingerprint : null;
   const asked = findMeAnswered || findMeAsked(findMeStore());
   if (findMeFor === null && (asked || !findMeNeeds(fp, hasNativeShell()))) return;
-  const room = asked ? null : findMeRoom(findMeFor, findMeRooms());
+  const listing = fp?.chia_listing;
+  if (findMeFor !== null && listing?.on && fp?.chia_wallet?.state === "on") {
+    // Turned on by the player where a turn that failed sent them, or by that
+    // turn itself, which the page had given up waiting for.
+    const words: FindMeWords = wordsOwed(fp, hasNativeShell()) ? "owed" : "none";
+    findMeArmed = null;
+    findMeFailed = null;
+    findMeIsOn(findMeFor, fp.chia_net ?? null, words);
+    renderFindMe();
+    if (!accessViewOnScreen()) showHint(findMeEndHint(true, words), 8000);
+    return;
+  }
+  const chose = listing?.on === true || listing?.chosen === true;
+  const room = asked || chose ? null : findMeRoom(findMeFor, findMeRooms());
   if (room !== null && findMeNeeds(fp, hasNativeShell()) === "wallet") askAppForWords(fp);
   if (findMeFor === null) {
     if (room === null || !findMeNeeds(fp, findMeShell())) return;
@@ -2067,11 +2084,17 @@ function considerFindMe(): void {
   // a node and a network and no room, and a failure is not lost.
   findMeFor = room;
   if (room === null) {
-    // A failure whose words hold goes to the feedback line with the offer: it
-    // may say that a wallet was made, whose 24 words want writing down.
-    if (findMeFailed) sayInAccess(findMeFailureText(findMeFailed, fp, hasNativeShell()));
+    // What the panel said that still holds goes to the feedback line: why a
+    // turn failed, and that a wallet's 24 words want writing down. The room
+    // that answered may be taking the player in, the phone put away and the
+    // line soon written over: a hint over the room says it then.
+    const left = findMeFailed && !chose ? findMeFailureText(findMeFailed, fp, hasNativeShell()) : findMeWordsLeft(fp, hasNativeShell());
     findMeArmed = null;
     findMeFailed = null;
+    if (left) {
+      sayInAccess(left);
+      if (!accessViewOnScreen()) showHint(left, 8000);
+    }
   }
   renderFindMe();
 }
@@ -2086,13 +2109,14 @@ function considerFindMeInTime(): void {
  *  again on this computer. */
 function declineFindMe(): void {
   if (findMeTurning || findMeFor === null) return;
+  const failed = findMeFailed;
   findMeAnswered = true;
   markFindMeAsked(findMeStore());
   findMeFor = null;
   findMeArmed = null;
   findMeFailed = null;
   renderFindMe();
-  sayInAccess(findMeLater(localNodeLive ? localFingerprint : null, hasNativeShell()));
+  sayInAccess(findMeLater(localNodeLive ? localFingerprint : null, hasNativeShell(), failed));
 }
 
 /** 🤝 Where the room of the invite stands, for what ACCESS says of it once
@@ -2102,6 +2126,33 @@ function findMeRoomNow(roomId: string): FindMeRoomNow {
   const inside = passState(roomId) === "current";
   if (roomHasAnswered(roomId)) return inside ? "here" : "ready";
   return inside ? "inside" : "listed";
+}
+
+/** 🤝 LIST ME is on for the room the offer stood for, by its CONFIRM or by the
+ *  player in the Network rows: the offer is answered. The player waits for that
+ *  room anew, by this: its cap says so to the node, and the room is asked for
+ *  again, by the session that warms it (roomPasses.ts askAgain) or by the one
+ *  the player stands in, and once more a little later (FIND_ME_ASK_AGAIN_MS).
+ *  Not one that has answered meanwhile, or whose pass is gone. Returns what
+ *  ACCESS says of it, `words` as for findMe.ts `findMeDone`. */
+function findMeIsOn(roomId: string, net: ChiaNetwork | null, words: FindMeWords): string {
+  findMeAnswered = true;
+  markFindMeAsked(findMeStore());
+  findMeFor = null;
+  const ask = (): void => {
+    const now = findMeRoomNow(roomId);
+    if (now === "listed") askAgain(roomId);
+    else if (now === "inside") yjsSync?.resync();
+  };
+  const now = findMeRoomNow(roomId);
+  if (now === "listed" || now === "inside") {
+    askForRoom(roomId);
+    ask();
+    window.setTimeout(ask, FIND_ME_ASK_AGAIN_MS);
+  }
+  const said = net ? findMeDone(net, now, words) : "";
+  if (said) sayInAccess(said);
+  return said;
 }
 
 /** 🤝 CONFIRM (findMe.ts `letFriendsFindMe`): the SSF wallet where there is
@@ -2162,22 +2213,7 @@ async function turnFindMe(): Promise<void> {
   const words: FindMeWords = result.madeWallet ? (opens ? "open" : "bank") : wordsOwed(after, hasNativeShell()) ? "owed" : "none";
   let said = "";
   if (result.ok) {
-    findMeAnswered = true;
-    markFindMeAsked(findMeStore());
-    findMeFor = null;
-    const now = findMeRoomNow(roomId);
-    if (now === "listed" || now === "inside") {
-      // The player asked for that room again, by this: its cap says so to
-      // the node, and the room is asked for again, by the session that warms
-      // it (roomPasses.ts askAgain) or by the one the player stands in.
-      askForRoom(roomId);
-      askAgain(roomId);
-      if (now === "inside") yjsSync?.resync();
-    }
-    if (net) {
-      said = findMeDone(net, now, words);
-      sayInAccess(said);
-    }
+    said = findMeIsOn(roomId, net, words);
   } else {
     findMeFailed = result;
     // The panel says why for as long as the offer stands for what the node
@@ -2191,8 +2227,9 @@ async function turnFindMe(): Promise<void> {
   renderListMeRow();
   if (document.getElementById("phone-app-bank")?.classList.contains("active")) renderBankApp();
   // With ACCESS out of sight its line goes unread: a hint over the room
-  // says how the turn ended, and where a new wallet's words are.
-  if (!accessViewOnScreen()) showHint(findMeEndHint(result.ok, words), 8000);
+  // says how the turn ended, and where a new wallet's words are. An offer
+  // that went with the turn's failure has said so itself.
+  if (!accessViewOnScreen() && (result.ok || findMeFor !== null)) showHint(findMeEndHint(result.ok, words), 8000);
   if (!opens) return;
   // The window has the last word on the words: it closed with them marked
   // saved or not, or it would not open. A line that ACCESS has written over
@@ -6439,11 +6476,12 @@ async function performRoomSwap(
       throw new Error("Unreadable room seed");
     }
     // 🚪 A door's address carries no contact card (doorsDoc.ts). Where the
-    // player's list holds a pass to that room, what it names goes along: the
-    // node knocks on a computer through Chia only with its card, and goes by
-    // the session of the room the player stands in.
+    // player's list holds a pass to that room, what it names goes along, with
+    // the room key its cards are good for (roomCap.ts withPassCards): the node
+    // knocks on a computer through Chia only with its card, and goes by the
+    // session of the room the player stands in.
     const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");
-    const target = await resolveBridgeBootstrap(withListedRoutes(held ? withPassRoutes(imported, held) : imported, Date.now()));
+    const target = await resolveBridgeBootstrap(withListedRoutes(held ? withPassCards(imported, held) : imported, Date.now()));
     // Rooms WE minted (PROVISION NEW MODULE, or one our robots built, maybe
     // before a reload) are first-entries into a fresh unowned room — claim
     // the defaults; everything else joins.
@@ -12140,7 +12178,7 @@ function setupSpacePhoneOverlay() {
       // with them (NetworkProvider takePassRoutes), and asks them at once.
       if (yjsSync && result.roomId === activeBootstrap?.roomId) {
         const pass = decodeBootstrapInput(raw);
-        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass) ?? activeBootstrap;
+        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomIsHere(yjsSync)) ?? activeBootstrap;
         yjsSync.resync();
         roomWait.forPass(result.roomId);
         setAccessFeedback(
@@ -12253,8 +12291,11 @@ function setupSpacePhoneOverlay() {
     } else if (state === "offline") {
       roomWait.clear();
       setAccessFeedback(
-        `Couldn't reach that room yet: it may be offline, or your computer is still looking for a way through. ` +
-          `It stays in your list and your computer keeps trying: once it reads READY, ENTER takes you in.`,
+        localNodeLive
+          ? `Couldn't reach that room yet: it may be offline, or your computer is still looking for a way through. ` +
+            `It stays in your list and your computer keeps trying: once it reads READY, ENTER takes you in.`
+          : `The node on your computer is not answering, so that room could not be asked for. ` +
+            `Its pass stays in your list: paste it again once the node runs.`,
       );
     } else if (state === "current") {
       roomWait.clear(); // already there

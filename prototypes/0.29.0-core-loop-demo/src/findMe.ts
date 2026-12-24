@@ -141,12 +141,14 @@ export interface FindMeTurn {
 /** A turn that did not finish: the step it ended at, whether this step made
  *  an SSF wallet (or the node answered that it did), and what there is to
  *  say. `unknown`: no node answered afterwards, so what came on is not known,
- *  which is over once one answers again. */
+ *  which is over once one answers again. `late`: the page gave up waiting for
+ *  the wallet's turn, and the node may still finish it. */
 export interface FindMeFailure {
   at: FindMeStep;
   madeWallet: boolean;
   error: string;
   unknown?: true;
+  late?: true;
 }
 
 /** Whether the words of a turn that did not finish still hold for the node
@@ -337,8 +339,9 @@ export const findMeWalletFailed = (why: string): string => `Your SSF wallet coul
 /** The node answered that the wallet is on, and its fingerprint does not
  *  show one: LIST ME is not asked for, and the Bank says what is there. */
 export const FIND_ME_WALLET_UNSEEN = `Your computer answered that it made the SSF wallet, but it does not show one on now, so LIST ME was left off. Look in ${WALLET_WHERE}: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}), then turn LIST ME on in ${LIST_ME_WHERE}.`;
-/** No node answered after the wallet's turn: it may have made one. */
-export const FIND_ME_WALLET_UNKNOWN = `Your computer stopped answering, so it is not known yet whether it made your SSF wallet. LIST ME was left off. Look in ${WALLET_WHERE} in a minute: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}).`;
+/** No node answered after the wallet's turn, or none in time for the page
+ *  (`late`): it may have made one, or be making one still. */
+export const FIND_ME_WALLET_UNKNOWN = `Your computer has not said whether it made your SSF wallet, so LIST ME was left off. Look in ${WALLET_WHERE} in a minute: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}).`;
 export const findMeListFailed = (why: string): string => `LIST ME could not be turned on: ${plainly(why)}.`;
 /** The wallet came on and LIST ME did not: the wallet stays, and its words
  *  want writing down ([`findMeFailureText`]). */
@@ -367,11 +370,20 @@ function wordsLine(words: FindMeWords): string {
 }
 
 /** What ACCESS's feedback line says of a turn that did not finish, once the
- *  panel is gone or does not stand: the words of a wallet it made are asked
- *  for with it until they are marked saved. The panel shows the failure alone,
- *  since its offer asks for the words ([`findMeOffer`]). */
+ *  panel is gone or does not stand: the words of the wallet that is on, made
+ *  by it or before it, are asked for with it until they are marked saved. The
+ *  panel shows the failure alone, since its offer asks for the words
+ *  ([`findMeOffer`]). */
 export function findMeFailureText(failed: FindMeFailure, fp: LocalFingerprint | null | undefined, shell: boolean): string {
-  return failed.at === 'listing' && failed.madeWallet && wordsOwed(fp, shell) ? `${failed.error}${wordsLine('bank')}` : failed.error;
+  return failed.at === 'listing' && wordsOwed(fp, shell) ? `${failed.error}${wordsLine(failed.madeWallet ? 'bank' : 'owed')}` : failed.error;
+}
+
+/** What is left to say of an SSF wallet whose 24 words want writing down
+ *  ([`wordsOwed`]) where the offer, which asked for them, stands no longer:
+ *  after NOT NOW, and when it goes by itself, the room having answered, say.
+ *  Nothing where none do. */
+export function findMeWordsLeft(fp: LocalFingerprint | null | undefined, shell: boolean): string {
+  return wordsOwed(fp, shell) ? `Your SSF wallet is on: write down its 24 words (${WORDS_WHERE}).` : '';
 }
 
 /** Where the room of the invite stands when the turn is done: the list waits
@@ -388,21 +400,25 @@ const ROOM_NEXT: Record<FindMeRoomNow, string> = {
 };
 
 /** What ACCESS says once both are on. `words`: where the wallet's words
- *  stand, this step having made it or not ([`FindMeWords`]). */
+ *  stand, this step having made it or not ([`FindMeWords`]). The computer
+ *  that is knocked on reads the knocks for the rooms its own player has been
+ *  in since they started the game (chia_watch.rs, by each room's live cap). */
 export function findMeDone(net: ChiaNetwork, room: FindMeRoomNow, words: FindMeWords = 'none'): string {
   const on = `${words === 'none' || words === 'owed' ? 'LIST ME is on' : 'Your SSF wallet is made and LIST ME is on'} for ${net.name}.${wordsLine(words)}`;
   if (room !== 'listed' && room !== 'inside') return `${on}${ROOM_NEXT[room]}`;
-  return `${on} Your computer knocks on that room through Chia once its direct tries have run out. If the computer that invited you is running the game, that usually takes ten to twenty minutes, so keep the game open: ${ROOM_NEXT[room]}`;
+  return `${on} Your computer knocks on that room through Chia once its direct tries have run out. If whoever invited you has the game running, and has been in that room since they started it, that usually takes ten to twenty minutes, so keep yours open: ${ROOM_NEXT[room]}`;
 }
 
 /** What ACCESS says after NOT NOW, by what the node holds: a turn that ended
  *  half-way may have left a wallet on, whose words want writing down. Of a
  *  wallet that does not show on it says where it is turned on, and not that
- *  nothing was: a turn the page has given up may still be making one. */
-export function findMeLater(fp: LocalFingerprint | null | undefined, shell: boolean): string {
+ *  nothing was. Where the turn before NOT NOW (`failed`) may have made one
+ *  all the same, or may be making one still, it asks for its words too. */
+export function findMeLater(fp: LocalFingerprint | null | undefined, shell: boolean, failed: FindMeFailure | null = null): string {
   const off = `LIST ME stays off, and this is not offered again. Its switch is in ${LIST_ME_WHERE}`;
-  if (fp?.chia_wallet?.state !== 'on') return `${off}, the SSF wallet's in ${WALLET_WHERE}.`;
-  return `${off}.${wordsOwed(fp, shell) ? ` Your SSF wallet is on: write down its 24 words (${WORDS_WHERE}).` : ''}`;
+  if (fp?.chia_wallet?.state === 'on') return `${off}. ${findMeWordsLeft(fp, shell)}`.trimEnd();
+  const maybe = failed?.at === 'wallet' && (failed.late || failed.unknown || failed.madeWallet);
+  return `${off}, the SSF wallet's in ${WALLET_WHERE}.${maybe ? ` If a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}).` : ''}`;
 }
 
 /** The hint shown over the room when the offer is made while ACCESS is not
@@ -418,6 +434,15 @@ export function findMeEndHint(ok: boolean, words: FindMeWords = 'none'): string 
   if (words === 'none') return 'LIST ME is on. Your computer can now knock through Chia on a room it cannot reach directly.';
   return words === 'owed' ? `LIST ME is on.${wordsLine(words)}` : `LIST ME is on. Write down your new SSF wallet's 24 words: ${WORDS_WHERE}.`;
 }
+
+/** When the room of the invite is asked for once more after LIST ME came on.
+ *  A computer is dialed once at a time, so the ask at the turn's end starts no
+ *  dial while the node dials that computer by itself. A dial off the room's
+ *  list goes on to the knock all the same (`list_dial_asks_the_chain` in the
+ *  node's main.rs). The three minutes it holds to an address it has read on
+ *  the chain (`HOLD_WINDOW` in chia_watch.rs) end without one, so the second
+ *  ask comes after those. */
+export const FIND_ME_ASK_AGAIN_MS = 200_000;
 
 /** How often, and how far apart, the fingerprint is read after a turn while
  *  no node answers: one read that was missed does not decide what is said. */
@@ -485,6 +510,9 @@ export async function letFriendsFindMe(d: FindMeDeps): Promise<FindMeResult> {
     madeWallet = listMeStands(armedFor, after) && after?.chia_wallet?.state === 'on';
     if (!madeWallet) {
       if (!after) return { ok: false, at: 'wallet', madeWallet: turned.ok, error: FIND_ME_WALLET_UNKNOWN, unknown: true };
+      // Given up by the page, and the node may still finish it: not that it
+      // could not be made.
+      if (!turned.ok && turned.late) return { ok: false, at: 'wallet', madeWallet: false, error: FIND_ME_WALLET_UNKNOWN, late: true };
       // A yes that the fingerprint does not bear out may still have made a
       // wallet: said so, and the page looks for its words to show.
       return { ok: false, at: 'wallet', madeWallet: turned.ok, error: turned.ok ? FIND_ME_WALLET_UNSEEN : findMeWalletFailed(turned.error) };

@@ -378,7 +378,10 @@ export function bankWalletView(fp: LocalFingerprint | null | undefined, ui: Bank
   }
 }
 
-export type TurnResult = { ok: true } | { ok: false; error: string };
+/** How a turn asked of the node ended. `late`: the page gave up waiting for
+ *  the answer, and the node may still finish the turn. Said by the SSF
+ *  wallet's turn, which can leave a wallet whose words want writing down. */
+export type TurnResult = { ok: true } | { ok: false; error: string; late?: true };
 
 /** Ask the node at `origin` to turn its SSF wallet on or off. Never throws:
  *  a refusal comes back in the node's words, anything else in the page's. */
@@ -412,12 +415,9 @@ export async function turnSsfWallet(
     const said = typeof r.error === 'string' && r.error.trim() ? r.error.trim().slice(0, 400) : '';
     return { ok: false, error: said || `your station node answered ${res.status}` };
   } catch {
-    return {
-      ok: false,
-      error: ctl.signal.aborted
-        ? 'your station node did not answer in time; it may still be turning the wallet, so look again in a moment'
-        : 'your station node could not be reached',
-    };
+    return ctl.signal.aborted
+      ? { ok: false, error: 'your station node did not answer in time; it may still be turning the wallet, so look again in a moment', late: true }
+      : { ok: false, error: 'your station node could not be reached' };
   } finally {
     clearTimeout(deadline);
   }
