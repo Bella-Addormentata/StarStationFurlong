@@ -23,6 +23,7 @@ const PLATE_WORKS = new THREE.Color(0x7fe3ff);
 
 const sentence = (words = ''): string => words.charAt(0).toUpperCase() + words.slice(1);
 
+/** `says` is null until the station's power is worked out. */
 export function paintFuelCell(c2d: CanvasRenderingContext2D, says: HydrogenSays | null, works: boolean): void {
   paintFrame(c2d, 'FUEL CELL', works ? 'MAKES POWER' : 'STANDS BY');
   const [x, y, w, h] = [32, 82, SCREEN_W - 64, 96];
@@ -37,7 +38,8 @@ export function paintFuelCell(c2d: CanvasRenderingContext2D, says: HydrogenSays 
   c2d.textAlign = 'center';
   c2d.font = 'bold 40px monospace';
   c2d.fillStyle = '#ffffff';
-  c2d.fillText(typeof says?.percent === 'number' ? `HYDROGEN ${percent}%` : 'NO HYDROGEN TANK', SCREEN_W / 2, y + h / 2 + 2, w - 24);
+  const label = !says ? 'HYDROGEN' : says.percent === null ? 'NO HYDROGEN TANK' : `HYDROGEN ${percent}%`;
+  c2d.fillText(label, SCREEN_W / 2, y + h / 2 + 2, w - 24);
   c2d.font = 'bold 32px monospace';
   c2d.fillStyle = works ? INK.good : INK.bright;
   c2d.fillText(sentence(says?.doing), SCREEN_W / 2, 238, w);

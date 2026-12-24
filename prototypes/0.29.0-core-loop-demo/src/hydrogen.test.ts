@@ -51,6 +51,10 @@ describe('a word off the wire', () => {
 });
 
 describe('the words it takes', () => {
+  it('none for an empty tank nothing was ever said of, while another one empties', () => {
+    expect(Object.keys(hydrogenWords([tank('a', 5000, 0), { roomId: 'b', hold: 10_000 }], -1000, T))).toEqual(['a']);
+  });
+
   it('a first machine starts empty, and is told of once something goes in', () => {
     const empty: Tank = { roomId: 'a', hold: 10_000 };
     expect(hydrogenWords([empty], 0, T)).toEqual({});

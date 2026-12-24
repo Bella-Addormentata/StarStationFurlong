@@ -58,6 +58,15 @@ describe('the fuel cell', () => {
     expect(box.max.y).toBeLessThan(1.8);
   });
 
+  it('says nothing of the hydrogen before the station\'s power is known', () => {
+    setGridHere(grid({ hold: 0, held: 0 }));
+    anim.update(0.1);
+    written.length = 0;
+    setGridHere(null);
+    anim.update(0.1);
+    expect(written).toEqual(['FUEL CELL', 'STANDS BY', 'HYDROGEN', '', '']);
+  });
+
   it("says how much the station has, and what becomes of it, only when that changes", () => {
     setGridHere(grid({ gives: 5000, rate: -5000 }));
     anim.update(0.1);

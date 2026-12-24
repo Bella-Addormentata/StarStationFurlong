@@ -1117,6 +1117,7 @@ describe('🔋 the last word on a module\'s hydrogen travels with the atlas', ()
     expect(readAtlas()['module-unheard-of']).toBeUndefined();
     expect(published().hydrogen).toEqual(said);
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { ...power, use: 1000 }, doors: [door] });
+    expect(readAtlas()['module-a'].hydrogen).toEqual(said);
     pushAtlasToDoc();
     expect(published()).toMatchObject({ power: { use: 1000 }, hydrogen: said });
   });

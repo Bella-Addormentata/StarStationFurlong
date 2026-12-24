@@ -4943,9 +4943,10 @@ export class World {
    *  after one is put in. */
   private updateHydrogen(): void {
     const grid = gridHere();
-    if (grid === this.hydrogenShown) return;
+    // (Not known: on the way out of a room, or into one. They stay as they are.)
+    if (!grid || grid === this.hydrogenShown) return;
     this.hydrogenShown = grid;
-    const tank = grid?.hydrogen?.tanks.find(({ roomId }) => roomId === World.activeRoomId());
+    const tank = grid.hydrogen?.tanks.find(({ roomId }) => roomId === World.activeRoomId());
     const full = tank && tank.hold > 0 ? inTank(tank, Date.now()) / tank.hold : 0;
     for (const { id, kind } of FURNITURE) {
       if (kind !== "electrolysis-machine") continue;

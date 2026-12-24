@@ -200,6 +200,11 @@ describe('🔋 hydrogen', () => {
     expect(at(docked(station, kW(6, 6), kW(12, 8)), 'ship')).toMatchObject({ comes: 1000, short: 3000 });
   });
 
+  it('where the last machine was taken out, what was in it is still to be written off', () => {
+    const { hydrogen } = at(atlasOf(holds(room('hub', kW(6, 16)), 5000, 2000)), 'hub');
+    expect(hydrogen).toMatchObject({ held: 0, hold: 0, gives: 0, takes: 0, rate: 0, tanks: [{ roomId: 'hub', hold: 0, word: { held: 5000 } }] });
+  });
+
   it('a module not heard from keeps what was last said of its tanks', () => {
     const atlas = atlasOf(room('hub', { ...kW(6, 16), ...machine }, { n: to('lab', 's') }), holds(room('lab', undefined, { s: to('hub', 'n') }), 5000));
     expect(at(atlas, 'hub').hydrogen).toMatchObject({ hold: 10_000, tanks: [{ roomId: 'hub' }] });
