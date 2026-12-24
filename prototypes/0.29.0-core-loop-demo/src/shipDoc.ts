@@ -387,8 +387,10 @@ function sanitizeFlightRecord(r: FlightRecord): FlightRecord {
 // other level write is kept under a key of its own as well, with a name
 // (FUEL_WRITE), and a fold names the last one it knew. Once that is no longer the
 // last, the record is the one under that key, and what the fold took in is on top
-// again. (A build from before this keeps no such copy: its DEPART can lose to a
-// fold made at the same moment, as to any other level write.)
+// again. A build from before this reads the fold all the same, so whoever sees one
+// that gave way folds again, on top of the write that counts (refoldFuel). (Such a
+// build keeps no copy either: its DEPART can lose to a fold made at the same
+// moment, as to any other level write.)
 //
 // 🚏 While a ferry flies its route the level is the one its timetable works out,
 // whichever record stands here, and the timetable's own entries say how much of
@@ -688,6 +690,15 @@ export function readyFuel(amount: number, capacity: number): void {
   if (timetable()) return;
   const { level, own, added, waiting } = readFuelAboard(capacity);
   if (own < amount && added > waiting) writeFuelLevel(level, capacity, { fold: true });
+}
+
+/** 🧊⛽ Put right the record where a fold stands that gave way, for the builds that
+ *  go by it: the fold is made again, on top of the write that counts. Every game
+ *  looks once a second (iceFuelHere.settleIceFuel). (Not with less room than there
+ *  is fuel: what a tank took off has in it stays, for when it comes back.) */
+export function refoldFuel(capacity: number): void {
+  const rec = timetable() ? null : fuelRecord();
+  if (rec && rec !== shipMap!.get('fuel') && rec.level <= capacity) writeFuelLevel(readFuelLevel(capacity), capacity, { fold: true });
 }
 
 /** How far meter `name` has fallen below its reading when the level was

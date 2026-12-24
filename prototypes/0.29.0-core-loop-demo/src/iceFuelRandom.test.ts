@@ -9,7 +9,8 @@ import { pauseRouteFromHelm, resumeRouteFromHelm, startRouteFromHelm } from './h
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { routeLegFuel } from './pilotRoute';
 import {
-  bindShipDoc, fuelDrawDeficit, readFuelAboard, readFuelLevel, readyFuel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel,
+  bindShipDoc, fuelDrawDeficit, readFuelAboard, readFuelLevel, readyFuel, refoldFuel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel,
+  type FuelRecord,
 } from './shipDoc';
 import { installRouteFlight, readRouteFlight, refuelShipRoute, takeIceFuelOnRoute } from './shipRoute';
 import type { ShipRoute } from './shipRoute';
@@ -70,12 +71,18 @@ class Crew {
     this.meet(1, 2);
     this.meet(0, 1);
   }
-  /** Player `who` hears from one other, or from both. */
-  someMeet(who: number): void {
+  /** Player `who` hears from one other, or from both, and some of the games look
+   *  after the tanks' record. */
+  someMeet(who: number, capacity: number, play = (one: number): void => this.play(one)): void {
     const other = this.pick(5);
     if (other > 1) this.meetAll();
     else this.meet(who, (who + 1 + other) % 3);
-    this.log.push(other > 1 ? 'all meet' : `${who} meets ${(who + 1 + other) % 3}`);
+    const look = [0, 1, 2].filter(() => this.pick(2) === 0);
+    for (const one of look) {
+      play(one);
+      refoldFuel(capacity);
+    }
+    this.log.push(`${other > 1 ? 'all meet' : `${who} meets ${(who + 1 + other) % 3}`}, and ${look} look`);
   }
 }
 
@@ -138,13 +145,23 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             log.push(`the helm refuels from ${level}`);
             break;
           default:
-            crew.someMeet(who);
+            crew.someMeet(who, capacity);
         }
       }
       crew.meetAll();
       for (const who of [0, 1, 2]) {
         crew.play(who);
         expect([aboard(capacity), readFuelLevel(capacity)], log.join('\n')).toEqual([all, Math.min(all, capacity)]);
+        refoldFuel(capacity);
+      }
+      crew.meetAll();
+      for (const who of [0, 1, 2]) {
+        crew.play(who);
+        const { own, added } = readFuelAboard(capacity);
+        // A game from before the ice goes by the record as it stands.
+        const { level, meters } = crew.ship.getMap('ship').get('fuel') as FuelRecord;
+        const since = [...drawn().values()].reduce((a, b) => a + b, 0) - (meters?.[METER] ?? 0);
+        expect([own + added, Math.max(0, level - since)], log.join('\n')).toEqual([all, own]);
       }
     }
   }, LIMIT_MS);
@@ -197,7 +214,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             log.push(`the helm puts 60 in for ${level}`);
             break;
           default:
-            crew.someMeet(who);
+            crew.someMeet(who, capacity, play);
         }
       }
       crew.meetAll();
@@ -285,7 +302,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             }
             break;
           default:
-            crew.someMeet(who);
+            crew.someMeet(who, CAPACITY);
         }
       }
       crew.meetAll();

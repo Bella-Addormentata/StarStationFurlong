@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { bindIceFuelDoc, iceFuelMade, iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import {
-  FUEL_METER_MAX, bindShipDoc, fuelCeiling, isFuelFolded, raiseStoredFuelLevel, readFuelAboard, readFuelLevel, readyFuel, setFuelDrawMeter,
-  subscribeShip, writeFuelLevel,
+  FUEL_METER_MAX, bindShipDoc, fuelCeiling, isFuelFolded, raiseStoredFuelLevel, readFuelAboard, readFuelLevel, readyFuel, refoldFuel,
+  setFuelDrawMeter, subscribeShip, writeFuelLevel,
 } from './shipDoc';
 
 const CAP = 600;
@@ -33,6 +33,15 @@ const burn = (doc: Y.Doc, amount: number, capacity = CAP): void => doc.transact(
   burnt.set(String(doc.clientID), (burnt.get(String(doc.clientID)) ?? 0) + amount);
 });
 const depart = (cost = 35, capacity = CAP): void => writeFuelLevel(readFuelLevel(capacity) - cost, capacity);
+
+/** What a game from before the ice reads there: the record as it stands, less
+ *  what was burnt since. */
+function seenBefore(doc: Y.Doc): number {
+  const alone = new Y.Doc();
+  alone.getMap('ship').set('fuel', doc.getMap('ship').get('fuel'));
+  doc.getMap<number>('burnt').forEach((n, game) => alone.getMap<number>('burnt').set(game, n));
+  return levelIn(alone);
+}
 
 /** Two games in one room, and all that either has goes to the other. */
 function two(ids: readonly [number, number], level = 100, ice = 0): [Y.Doc, Y.Doc] {
@@ -246,12 +255,47 @@ describe.each([[[1, 2]], [[2, 1]]] as const)('two games that did not know of eac
     act();
     sync(docs);
     expect(docs.map((doc) => levelIn(doc))).toEqual([left, left]);
+    // For a game that goes by the record as it stands, both look after that.
+    for (const doc of docs) {
+      play(doc);
+      refoldFuel(CAP);
+    }
+    sync(docs);
+    expect(docs.map(seenBefore)).toEqual([left, left]);
+    expect(docs.map((doc) => levelIn(doc))).toEqual([left, left]);
     // The next to burn some goes on from there.
     noteIceFuel('ben', 200);
     burn(docs[1], left + 100);
     sync(docs);
     expect(docs.map((doc) => levelIn(doc))).toEqual([100, 100]);
     expect(isFuelFolded()).toBe(true);
+  });
+
+  it('the record is written again only where a fold stands that gave way, and never with less room than there is fuel', () => {
+    const docs = two(ids, 10, 100);
+    const [folds, flies] = ids[0] > ids[1] ? docs : [...docs].reverse();
+    const stored = (): unknown => folds.getMap('ship').get('fuel');
+    const stays = (capacity = CAP): void => {
+      play(folds);
+      const was = stored();
+      refoldFuel(capacity);
+      expect(stored()).toBe(was);
+    };
+    stays();
+    burn(folds, 50);
+    stays();
+    play(flies);
+    depart();
+    sync(docs);
+    expect(seenBefore(folds)).toBe(60);
+    stays(74); // it was 75 after DEPART: a tank came off since
+    setFuelDrawMeter('route', { read: () => 0, subscribe: () => () => {}, owed: true, rules: () => ({}) });
+    stays(); // 🚏 a ferry's level is its timetable's
+    setFuelDrawMeter('route', null);
+    play(folds);
+    refoldFuel(CAP);
+    expect([isFuelFolded(), seenBefore(folds), levelIn(folds)]).toEqual([true, 25, 25]);
+    stays();
   });
 
   it('one burns what was made of ice and the other flies off before it heard of that: both are paid for', () => {

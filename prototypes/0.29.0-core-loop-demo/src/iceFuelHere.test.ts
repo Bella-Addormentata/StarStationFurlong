@@ -17,12 +17,12 @@ const store = vi.hoisted(() => {
 import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { FURNITURE, type FurnitureItem } from './furniture';
-import { bindIceFuelDoc, iceFuelMade } from './iceFuelDoc';
+import { bindIceFuelDoc, iceFuelMade, noteIceFuel } from './iceFuelDoc';
 import { fuelFromIce, settleIceFuel, tanksHere } from './iceFuelHere';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreOf } from './ore';
 import { meltedFor, readPack } from './orePack';
-import { bindShipDoc, writeFuelLevel } from './shipDoc';
+import { bindShipDoc, readFuelLevel, readyFuel, writeFuelLevel, type FuelRecord } from './shipDoc';
 
 const KEY = 'ssf-ore-pack';
 const carry = (ice: number): void => { store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY) ?? '{}'), iron: 3, ice })); };
@@ -91,6 +91,27 @@ it('the ship gets it later where its records missed it, and each ship its own', 
   carry(1);
   await fuelFromIce();
   expect(iceFuelMade()).toBe(20);
+});
+
+it('a move paid with it beside a DEPART is in the record soon, where an older version reads it', () => {
+  const [flies, moves] = [1, 2].map((clientID) => board(Object.assign(new Y.Doc(), { clientID })));
+  const sync = (): void => { for (const [a, b] of [[flies, moves], [moves, flies]]) Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); };
+  writeFuelLevel(100, 300);
+  noteIceFuel('pack', 200);
+  sync();
+  readyFuel(150, 300);
+  board(flies);
+  writeFuelLevel(readFuelLevel(300) - 35, 300);
+  sync();
+  const recorded = (): unknown => (moves.getMap('ship').get('fuel') as FuelRecord).level;
+  expect([recorded(), tanksHere().fuel]).toEqual([300, 265]);
+  setRoomStateArrivedCheck(() => false);
+  settleIceFuel();
+  expect(flies.getMap('ship').get('fuel')).toEqual(moves.getMap('ship').get('fuel'));
+  setRoomStateArrivedCheck(() => true);
+  settleIceFuel();
+  sync();
+  expect([recorded(), tanksHere().fuel]).toEqual([265, 265]);
 });
 
 it('a pack written by an older version has lost count of it, and the ship has not', async () => {

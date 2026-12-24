@@ -9,7 +9,7 @@ import { FUEL_PER_ICE, iceThatFits } from './iceFuel';
 import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
 import { fuelFor, readPack, spendIce, withPack } from './orePack';
-import { readFuelLevel } from './shipDoc';
+import { readFuelLevel, refoldFuel } from './shipDoc';
 import { takeIceFuelOnRoute } from './shipRoute';
 import { capacityOf, shipTanks } from './shipTanks';
 
@@ -51,5 +51,7 @@ export async function fuelFromIce(): Promise<number | 'coming' | 'unsaved'> {
 export function settleIceFuel(): void {
   if (!roomStateHere()) return;
   noteBrought();
-  takeIceFuelOnRoute(tanksHere().capacity);
+  const { capacity } = tanksHere();
+  refoldFuel(capacity);
+  takeIceFuelOnRoute(capacity);
 }
