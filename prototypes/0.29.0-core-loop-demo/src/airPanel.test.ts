@@ -40,8 +40,10 @@ it('AIR LOW in red, what it does, that it harms nobody, and what helps', () => {
   expect(screenAir(short)).toEqual({ low: true, text: 'FOR 2, 4 ABOARD' });
 });
 
-it('with more of one of the two machines it says which is missing', () => {
+it('with more of one of the two machines it says which is missing, also while there is air enough', () => {
+  expect(text(airSectionHtml(air({ scarcer: 'scrubs' })))).toBe(
+    'AIR for 2 players, 1 is here. The module comes with air for 2. There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing: add a scrubber.');
   const short = { players: 4, here: 4, lack: 2, takes: 4000 };
-  expect(text(airSectionHtml(air({ ...short, scarcer: 'scrubs' })))).toContain('another scrubber would help.');
-  expect(text(airSectionHtml(air({ ...short, scarcer: 'oxygen' })))).toContain('There is an air scrubber with no electrolysis machine to go with it: another of those');
+  expect(text(airSectionHtml(air({ ...short, scarcer: 'scrubs' })))).toMatch(/alone it does nothing: add a scrubber\. AIR for 2 players, 4 are here\. The module comes with air for 2\.$/);
+  expect(text(airSectionHtml(air({ ...short, scarcer: 'oxygen' })))).toContain('There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing: add one.');
 });

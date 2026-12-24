@@ -21,7 +21,7 @@ const to = (targetRoomId: string, farDoor: string, ship = false): AtlasDoor => (
 /** A standard module that uses 6 kW and makes 16. */
 const room = (roomId: string, air: Partial<AirNews> | null = null, doors: Record<string, AtlasDoor> = {}, power: object = {}): AtlasEntry => ({
   roomId, name: roomId, doors, lastSeen: NOW, dims: DIMS,
-  power: { use: 6000, make: 16000, at: NOW, ...(air && { air: { oxygen: 0, scrubs: 0, players: 0, ...air } }), ...power },
+  power: { use: 6000, make: 16000, at: NOW, ...(air && { air: { builtIn: 2, oxygen: 0, scrubs: 0, players: 0, ...air } }), ...power },
 });
 /** …that nobody has been in yet. */
 const unheard = (entry: AtlasEntry): AtlasEntry => ({ ...entry, power: undefined });
@@ -87,6 +87,11 @@ describe('a station', () => {
     expect(at(atlas, 'hub', 4).air).toMatchObject({ enoughFor: 7, builtIn: 7 });
     delete atlas.lab.dims;
     expect(at(atlas, 'hub', 4).air).toMatchObject({ enoughFor: 4, builtIn: 4 });
+  });
+
+  it('what a module says of itself goes over the size the station had it at', () => {
+    // (Made longer since, with its new size not heard of yet.)
+    expect(at(pair(null, { builtIn: 5 }), 'hub', 4).air).toMatchObject({ enoughFor: 7, builtIn: 7 });
   });
 
   it('it is for the players in all of them together', () => {

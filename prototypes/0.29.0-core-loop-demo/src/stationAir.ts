@@ -13,8 +13,8 @@
  * where there is none. That comes on top of what the modules say they use, here,
  * in every game alike, and is never written down: it is gone with the crowd.
  *
- * What a module comes with is known by its size, so one that nobody has been in
- * for long counts too. (Of its power nothing is known until somebody has.)
+ * A module nobody has been in yet counts too, by the size the station has it at.
+ * (Of its power nothing is known until somebody has.)
  *
  * Pure: pinned by stationAir.test.ts.
  */
@@ -78,7 +78,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
   const hulls = atlasComponents(atlas).flatMap((ids): Hull[] => {
     const rooms = [...ids].sort().flatMap((id) => entryOf(id) ?? []);
     if (rooms.length === 0) return [];
-    const builtIn = sum(rooms, (entry) => builtInAir(entry.roomId === roomId ? dims : entry.dims ?? STANDARD));
+    const builtIn = sum(rooms, (entry) => (entry.roomId === roomId ? builtInAir(dims) : newsOf(entry)?.air?.builtIn ?? builtInAir(entry.dims ?? STANDARD)));
     const made = (part: AirPart): number => sum(rooms, (entry) => newsOf(entry)?.air?.[part] ?? 0);
     return [{ rooms, players: sum(rooms, playersIn), builtIn, has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
   });

@@ -8,6 +8,7 @@ import {
 } from './air';
 import type { FurnitureKind } from './furniture';
 
+const DIMS = { cols: 2, rows: 2 };
 const PAIR: FurnitureKind[] = ['electrolysis-machine', 'air-scrubber'];
 
 it('a standard module comes with air for two, a smaller one too, and a bigger one with more', () => {
@@ -19,37 +20,37 @@ it('a player the machines serve costs less than one that nothing makes air for',
 });
 
 describe('what a module says of its air', () => {
-  it('nothing, while it has no machines and nobody in it', () => {
-    expect(airNews(['armchair-left', 'wall-computer'], 0)).toBeUndefined();
+  it('what it comes with, by its size', () => {
+    expect(airNews(DIMS, ['armchair-left', 'wall-computer'], 0)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, players: 0 });
+    expect(airNews({ cols: 2, rows: 5 }, [], 0)).toEqual({ builtIn: 5, oxygen: 0, scrubs: 0, players: 0 });
   });
 
   it('how many are there', () => {
-    expect(airNews([], 1)).toEqual({ oxygen: 0, scrubs: 0, players: 1 });
-    expect(airNews(['armchair-left'], 5)).toEqual({ oxygen: 0, scrubs: 0, players: 5 });
+    expect(airNews(DIMS, [], 1)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, players: 1 });
+    expect(airNews(DIMS, ['armchair-left'], 5)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, players: 5 });
   });
 
   it('and what its machines give, each its own half', () => {
-    expect(airNews(['electrolysis-machine'], 0)).toEqual({ oxygen: 4, scrubs: 0, players: 0 });
-    expect(airNews(['air-scrubber'], 1)).toEqual({ oxygen: 0, scrubs: 4, players: 1 });
-    expect(airNews([...PAIR, ...PAIR, 'sofa-back'], 4)).toEqual({ oxygen: 8, scrubs: 8, players: 4 });
+    expect(airNews(DIMS, ['electrolysis-machine'], 0)).toEqual({ builtIn: 2, oxygen: 4, scrubs: 0, players: 0 });
+    expect(airNews(DIMS, ['air-scrubber'], 1)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 4, players: 1 });
+    expect(airNews(DIMS, [...PAIR, ...PAIR, 'sofa-back'], 4)).toEqual({ builtIn: 2, oxygen: 8, scrubs: 8, players: 4 });
   });
 
   it('a kind only a newer game knows gives none', () => {
-    expect(airNews(['warp-core' as FurnitureKind, 'constructor' as FurnitureKind], 0)).toBeUndefined();
+    expect(airNews(DIMS, ['warp-core' as FurnitureKind, 'constructor' as FurnitureKind], 0)).toMatchObject({ oxygen: 0, scrubs: 0 });
   });
 
   it('is read back as written, and nonsense is nothing', () => {
-    expect(cleanAir({ oxygen: 4, scrubs: 0, players: 3, more: 'x' })).toEqual({ oxygen: 4, scrubs: 0, players: 3 });
-    for (const v of [
-      undefined, null, 'x', {}, { oxygen: 4, scrubs: 4 }, { oxygen: -1, scrubs: 0, players: 0 }, { oxygen: 1.5, scrubs: 0, players: 0 },
-      { oxygen: 0, scrubs: '4', players: 0 }, { oxygen: 0, scrubs: 0, players: Infinity }, { oxygen: 0, scrubs: 0, players: 1e9 },
-    ]) expect(cleanAir(v)).toBeUndefined();
+    const good = { builtIn: 2, oxygen: 4, scrubs: 0, players: 3 };
+    expect(cleanAir({ ...good, more: 'x' })).toEqual(good);
+    for (const part of Object.keys(good)) for (const bad of [undefined, -1, 1.5, '4', Infinity, 1e9]) expect(cleanAir({ ...good, [part]: bad })).toBeUndefined();
+    for (const v of [undefined, null, 'x', {}]) expect(cleanAir(v)).toBeUndefined();
   });
 });
 
 describe('the word on who is there', () => {
   const now = 1e12;
-  const five = { oxygen: 0, scrubs: 0, players: 5 };
+  const five = { builtIn: 2, oxygen: 0, scrubs: 0, players: 5 };
 
   it('counts for ten minutes, also one dated ahead by a wrong clock, and no longer', () => {
     for (const ago of [0, PLAYERS_COUNT_MS - 1, 1 - PLAYERS_COUNT_MS]) expect(playersSaid({ air: five, at: now - ago }, now)).toBe(5);

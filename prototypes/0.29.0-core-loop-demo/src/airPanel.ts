@@ -29,8 +29,8 @@ function sources({ modules, builtIn, machines, enoughFor }: AirHere): string {
 
 /** What would help. One of the two machines without the other does nothing. */
 const HELPS = {
-  scrubs: 'There is an electrolysis machine with no air scrubber to go with it: another scrubber would help.',
-  oxygen: 'There is an air scrubber with no electrolysis machine to go with it: another of those would help.',
+  scrubs: 'There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing: add a scrubber.',
+  oxygen: 'There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing: add one.',
   both: 'An electrolysis machine and an air scrubber together give air for 4 more, in whichever module they stand.',
 };
 
@@ -38,7 +38,7 @@ const HELPS = {
 export function airSectionHtml(air: AirHere | null): string {
   if (!air) return '';
   const who = air.modules === 1 ? `${are(air.players)} here` : `${are(air.players)} aboard, ${air.here} in this module`;
-  const line = panelRow('AIR', `for ${players(air.enoughFor)}, ${who}. ${sources(air)}.`);
+  const line = panelRow('AIR', `for ${players(air.enoughFor)}, ${who}. ${sources(air)}.${air.lack === 0 && air.scarcer ? ` ${HELPS[air.scarcer]}` : ''}`);
   if (air.lack === 0) return line;
   return panelWarning(AIR_LOW, `Nobody is harmed. With ${air.lack} too many aboard, life support works harder: it takes ${
     kw(air.takes)} more for the crowd, and gets that before anything else does. ${HELPS[air.scarcer ?? 'both']}`) + line;

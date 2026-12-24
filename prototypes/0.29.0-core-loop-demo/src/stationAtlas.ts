@@ -2088,7 +2088,7 @@ function heardPower(news: unknown): PowerNews | undefined {
  *  again from time to time, or it no longer counts: air.ts.) */
 function powerFound(found: PowerNews, known: PowerNews | undefined): PowerNews {
   const said = ({ use, make, shoreOff = [], air }: PowerNews): string =>
-    JSON.stringify([use, make, [...shoreOff].sort(), air && [air.oxygen, air.scrubs, air.players]]);
+    JSON.stringify([use, make, [...shoreOff].sort(), air && [air.builtIn, air.oxygen, air.scrubs, air.players]]);
   const now = Date.now();
   if (known?.at !== undefined && said(known) === said(found) && !(found.air?.players && playersToTell(known.at, now))) return known;
   return { ...found, at: Math.min(Math.max(now, (known?.at ?? 0) + 1), now + MAX_GOSSIP_SKEW_MS) };

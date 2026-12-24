@@ -72,7 +72,7 @@ describe('the news a module gives of it', () => {
   });
 
   it('takes along what it says of its air, and is not held up by nonsense there', () => {
-    const air = { oxygen: 4, scrubs: 0, players: 2 };
+    const air = { builtIn: 2, oxygen: 4, scrubs: 0, players: 2 };
     expect(cleanPower({ use: 1, make: 1, air, at: 5 })).toEqual({ use: 1, make: 1, air, at: 5 });
     for (const none of [null, 'x', { ...air, players: -1 }]) expect(cleanPower({ use: 1, make: 1, air: none })).toEqual({ use: 1, make: 1 });
   });
