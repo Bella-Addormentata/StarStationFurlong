@@ -1198,7 +1198,9 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
 /// Dial `node` for `room`, by its id alone: its addresses come from the DHT,
 /// and it is knocked on there. The caller made the claim (`hub.dialing`).
 /// Where nothing answers the dial ends: the list has others, so nothing of
-/// Chia is read or written for one of them. The room's list introduced it, as
+/// Chia is read or written for one of them, save for a computer whose card is
+/// held in a room the player waits for (`list_dial_asks_the_chain` in
+/// main.rs). The room's list introduced it, as
 /// the room's gossip does others, and the link ranks with theirs. Where that
 /// makes it no neighbor of this computer ([`crate::choose_neighbors`]), it is
 /// asked for the room's state all the same, as any new link is

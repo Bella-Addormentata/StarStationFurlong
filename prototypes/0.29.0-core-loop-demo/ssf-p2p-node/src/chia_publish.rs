@@ -5603,8 +5603,56 @@ fn awaited_rooms(hub: &crate::SharedHub, found: &ChainKnocked, era: u64) -> Hash
 /// ([`spaced`]), and the rule holds the listing behind that spend as well;
 /// the listing is then written after the knock, in its turn behind it. The hold ends at the latest with the half hour a room is waited
 /// for (`chia_knock::AWAITED_FOR_SECS`).
+///
+/// A knock is queued only once its dial has run out of routes. Until then
+/// [`awaited_knock_to_come`] holds the listing for it.
 fn knock_goes_first(awaited: bool, arm_open: bool) -> bool {
     awaited && arm_open
+}
+
+/// 🚪 The knocks that the dials still running may ask for once they have run
+/// out of routes (rung 6 of `crate::dial_peer_inner`): one for each computer
+/// in `dialing` whose card `book` holds, in each room the two were met in or
+/// a pass named it for, save those that wait in `queue` already.
+fn knocks_to_come(dialing: &HashSet<iroh::PublicKey>, book: &crate::chia_contact::PeerBook, queue: &std::collections::VecDeque<KnockRequest>) -> Vec<KnockRequest> {
+    let queued = |room: &str, host: &str| queue.iter().any(|req| req.room == room && req.host == host);
+    let mut to_come = Vec::new();
+    for host in dialing.iter().map(|peer| peer.to_string()) {
+        let (Some((ck_host, kx_host)), Some(entry)) = (book.card_keys_of(&host), book.peers.get(&host)) else { continue };
+        for room in entry.rooms.iter().filter(|room| !queued(room.as_str(), &host)) {
+            to_come.push(KnockRequest { room: room.clone(), host: host.clone(), ck_host, kx_host, attempts: 0 });
+        }
+    }
+    to_come
+}
+
+/// 🚪 Whether a dial that still runs may end in a knock the player waits
+/// for: one for a room they wait for (`crate::knock_awaited`) that the knock
+/// arm would write in `era` ([`knock_stands`], with `found`). While it may,
+/// neither the listing nor the beacon is written.
+///
+/// A dial that nobody answers takes about five minutes to run out of routes,
+/// and asks for its knock only then, so [`knock_goes_first`] does not see it
+/// before. A newcomer's listing is due at the publisher's first tick after
+/// LIST ME was turned on, and LET FRIENDS FIND ME (the page's findMe.ts)
+/// offers to turn it on half a minute after an invite was pasted: the listing
+/// took the lobby dish's one coin in the middle of that dial, and the knock
+/// went about ten minutes behind it. A beacon would hold the knock by T4 as
+/// well, which it waits behind like every other write ([`SpacedFrom::Only`]).
+///
+/// With the watcher off no knock is queued (`crate::start_publisher`), so
+/// nothing is held for one. The hold ends with the dial, or where the knock is
+/// queued with that knock's turn, and at the latest with the half hour a room
+/// is waited for (`chia_knock::AWAITED_FOR_SECS`).
+fn awaited_knock_to_come(hub: &crate::SharedHub, found: &ChainKnocked, era: u64) -> bool {
+    if !hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    // Each lock is given back before the next is taken, as in `awaited_rooms`.
+    let dialing = hub.dialing.lock().unwrap().clone();
+    let queue = hub.knock_queue.lock().unwrap().clone();
+    let to_come = knocks_to_come(&dialing, &hub.peers.lock().unwrap(), &queue);
+    to_come.iter().any(|req| knock_stands(hub, found, req, era).is_ok() && crate::knock_awaited(hub, &req.room))
 }
 
 /// 🚪 Queue the knocks a dial asked for while this node could write none,
@@ -7057,7 +7105,9 @@ pub async fn heartbeat_loop(
                 // request that is queued, so one that is named waits.
                 let awaited = !awaited_rooms(&hub, &chain_knocked, era).is_empty();
                 let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));
-                let due = listing_due(step, retry_ok, paused) && !knock_first;
+                // Nor is it written while a dial still runs that may end in
+                // such a knock.
+                let due = listing_due(step, retry_ok, paused) && !knock_first && !awaited_knock_to_come(&hub, &chain_knocked, era);
                 // Due, and the peak not aged out during the lookups above.
                 if due && !peak_aged("presence") {
                     let tried = Instant::now();
@@ -7392,6 +7442,10 @@ pub async fn heartbeat_loop(
                 node_id: &self_id,
             };
             let due = beacon_arm_due(&mut beacon_clock, &facts, &mut rand::rngs::OsRng);
+            // 🚪 Not while a dial still runs that may end in a knock the player
+            // waits for: the knock would wait behind the beacon. With LIST ME
+            // off none is written, and the beacon waits for none.
+            let due = due && !(listed.is_some() && awaited_knock_to_come(&hub, &chain_knocked, era));
             // What this look found, for the page (the fingerprint's
             // `chia_beacon`): why a lit beacon is or is not written yet.
             *hub.beacon_status.lock().unwrap() = Some(beacon_status(era, reachable, serves_welcome, beacon_mark.as_ref(), &self_id));
@@ -11347,6 +11401,35 @@ mod tests {
         // Written: its rest ends, and the others' is left as it stood.
         *rests.of_mut(true) = None;
         assert_eq!(rests, KnockRests { awaited: None, others: Some(t0) });
+    }
+
+    /// The knocks a running dial may ask for once it has run out of routes
+    /// ([`knocks_to_come`]): on a computer that is being dialed and whose
+    /// card is held, in each room it was met in, until the knock is queued.
+    /// One that is dialed with no card is never knocked on, one whose key came
+    /// with a knock of its own has no card to seal ours to, and one that
+    /// nobody dials has none coming.
+    #[test]
+    fn a_dial_that_still_runs_may_ask_for_a_knock_on_a_computer_whose_card_is_held() {
+        use crate::chia_contact::{PeerBook, VerifiedCard};
+        let computer = |n: u8| iroh::SecretKey::from_bytes(&[n; 32]).public();
+        let (friend, stranger, knocker, idle) = (computer(1), computer(2), computer(3), computer(4));
+        let mut book = PeerBook::default();
+        for (node_id, room) in [(friend, "home-friend"), (friend, "module-lounge"), (idle, "home-idle")] {
+            assert!(book.record_card(&VerifiedCard { node_id, ck: [7; 32], kx_pk: [8; 32], issued_at: 1 }, room));
+        }
+        assert!(book.record_knock(&knocker.to_string(), &[9; 32], "home-mine", 1, 1));
+        let knock = |room: &str| KnockRequest { room: room.into(), host: friend.to_string(), ck_host: [7; 32], kx_host: [8; 32], attempts: 0 };
+        let none = std::collections::VecDeque::new();
+
+        assert_eq!(knocks_to_come(&HashSet::new(), &book, &none), [], "nobody is dialed");
+        assert_eq!(knocks_to_come(&HashSet::from([stranger, knocker]), &book, &none), [], "no card of either is held");
+        assert_eq!(knocks_to_come(&HashSet::from([stranger, friend]), &book, &none), [knock("home-friend"), knock("module-lounge")]);
+        // Queued, it is `awaited_rooms`' to see, with the attempts it used.
+        let queue = std::collections::VecDeque::from([KnockRequest { attempts: 1, ..knock("home-friend") }]);
+        assert_eq!(knocks_to_come(&HashSet::from([friend]), &book, &queue), [knock("module-lounge")]);
+        let another_host = std::collections::VecDeque::from([KnockRequest { host: idle.to_string(), ..knock("home-friend") }]);
+        assert_eq!(knocks_to_come(&HashSet::from([friend]), &book, &another_host).len(), 2, "a knock on another computer is another knock");
     }
 
     /// What the knock arm asks of a queued request before it tries it

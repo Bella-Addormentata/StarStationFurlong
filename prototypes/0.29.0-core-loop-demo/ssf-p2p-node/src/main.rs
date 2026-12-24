@@ -4444,8 +4444,9 @@ fn no_knock_reason(net: chia_network::ChiaNet, publishing: bool) -> (String, Str
 /// members is the background's work again, with its turn and its spacing.
 /// Asked by the publisher of each queued knock at each tick
 /// (`chia_publish::awaited_rooms`), so the answer is the tick's, not the
-/// dial's.
-#[cfg(feature = "chia-publish")]
+/// dial's. And by a dial the room's list began, once nobody answered it
+/// ([`list_dial_asks_the_chain`]).
+#[cfg(feature = "chia-read")]
 pub(crate) fn knock_awaited(hub: &HubState, room: &str) -> bool {
     if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {
         return false;
@@ -4460,9 +4461,30 @@ pub(crate) fn knock_awaited(hub: &HubState, room: &str) -> bool {
 /// of its own, such as one next door (`neighbourWarm.ts`) or their home.
 /// Once the game is closed, nothing is. By its address, as a `cap` is
 /// believed: other computers' pages are among `local_connections` too.
-#[cfg(feature = "chia-publish")]
+#[cfg(feature = "chia-read")]
 fn a_page_has_open(room: &Room) -> bool {
     room.local_connections.keys().any(chia_rooms::cap_source_is_local)
+}
+
+/// 🚪 Whether a dial that the room's list began (room_list.rs) asks the chain
+/// too once nobody answered it (rung 6 of [`dial_peer_inner`]), as a page's
+/// own dial does: in a room the player waits for ([`knock_awaited`]) that uses
+/// cards, toward a computer whose card is held, so that it can be looked up
+/// and knocked on. The list's other dials end without it, since the list has
+/// others to try.
+///
+/// A computer is dialed once at a time (`hub.dialing`), so a page that asks
+/// for one while such a dial runs begins no dial of its own. In a room with no
+/// way in one runs most of the time: the list is read again at least once a
+/// minute, a computer on it is dialed again after five, and a dial that nobody
+/// answers takes about four and a half. A player who asked for the room again
+/// then, or turned LIST ME on for it with LET FRIENDS FIND ME (the page's
+/// findMe.ts), was left with no knock by a dial that ended here.
+#[cfg(feature = "chia-read")]
+fn list_dial_asks_the_chain(hub: &HubState, room: &str, target: &str) -> bool {
+    knock_awaited(hub, room)
+        && hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards())
+        && hub.peers.lock().unwrap().card_keys_of(target).is_some()
 }
 
 /// 🚪 The rooms a page has open ([`a_page_has_open`]), for the knocks that
@@ -4536,8 +4558,10 @@ mod no_knock_reason_tests {
 /// every attempt so a peer another path already linked is left alone.
 /// `from_list`: the target is one of those on the room's list (room_list.rs).
 /// Nobody answering, such a dial ends without asking the chain (rung 6): the
-/// list has others. And the room's pages hear that one began or gave up only
-/// while the room has no way in.
+/// list has others. It goes on to it only where the player waits for the room
+/// and the target's card is held (`list_dial_asks_the_chain`). And the room's
+/// pages hear that one began, or gave up on the list's own account, only while
+/// the room has no way in.
 async fn dial_peer_inner(
     hub: SharedHub,
     iroh_ep: IrohEndpoint,
@@ -4674,7 +4698,13 @@ async fn dial_peer_inner(
         }
     }
 
-    if from_list {
+    // 🚪 One of those on the room's list ends here, save where the player
+    // waits for the room and the chain may know the way.
+    #[cfg(feature = "chia-read")]
+    let ends_here = from_list && !list_dial_asks_the_chain(&hub, &room_id, &target_str);
+    #[cfg(not(feature = "chia-read"))]
+    let ends_here = from_list;
+    if ends_here {
         if !has_a_link() {
             report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&format!("no route after {MAX_DIAL_ATTEMPTS} attempts"))).await;
         }

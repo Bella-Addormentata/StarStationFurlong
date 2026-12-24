@@ -313,8 +313,12 @@ pub fn file_member_cards(
 /// that left without learning the posture may have come by a pass that carried
 /// no card (a door's address, a pass from when the room was public). Then what
 /// the prefetch's pass says of its own cards is added to the cap held, under
-/// the same room key: they count as on a first visit by that pass. `then` does
-/// not run for a prefetch's cap: its word is for this process alone.
+/// the same room key: they count as on a first visit by that pass. Where that
+/// session came under another key and brought no card at all, as by a door
+/// whose address was made on a computer that had not the room's own at hand,
+/// nobody answered under it, and a prefetch whose pass brings cards takes its
+/// place: they are good for the key they came with. `then` does not run for a
+/// prefetch's cap: its word is for this process alone.
 pub fn ingest_room_cap(
     rooms: &Mutex<HashMap<String, ChiaRoomCap>>,
     room: &str,
@@ -331,10 +335,14 @@ pub fn ingest_room_cap(
     if cap.prefetch {
         let mut map = rooms.lock().unwrap();
         if let Some(prev) = map.get_mut(room).filter(|prev| !prev.restored && !prev.prefetch) {
-            if prev.public_room.is_none() && prev.room_key == cap.room_key {
+            let unanswered = prev.public_room.is_none();
+            if unanswered && prev.room_key == cap.room_key {
                 prev.pass_private |= cap.pass_private;
             }
-            return Some(prev.clone());
+            let gives_way = unanswered && prev.room_key != cap.room_key && !prev.pass_private && cap.pass_private;
+            if !gives_way {
+                return Some(prev.clone());
+            }
         }
         let changed = !map.get(room).is_some_and(|prev| prev.same_posture(&cap));
         map.insert(room.to_string(), cap.clone());
@@ -930,10 +938,26 @@ mod tests {
         assert_eq!(ingest("r", &invite(key)), public, "known to be public: no card is used, whatever a pass says");
         assert!(!ingest("off", &payload(key, ",\"publicRoom\":null,\"shareCard\":false,\"seq\":9")).share_card);
         assert!(!ingest("off", &invite(key)).may_use_cards(), "nor against the room's own switch");
-        // An invite that names the room and not its key is not that room's.
+        // Under another key than the invite's, as by a door whose address was
+        // made on a computer that had not the room's own at hand: nobody
+        // answered under that one, and the invite's cards are good for the
+        // invite's. A pass without a card is no better word than the session's.
+        let other = [5u8; 32];
         let keyed = ingest("k", &payload(key, ",\"publicRoom\":null,\"seq\":10"));
-        assert_eq!(ingest("k", &invite([5u8; 32])), keyed);
-        assert_eq!(*persisted.lock().unwrap(), 4, "each of the sessions' own caps, and none of the list's");
+        assert_eq!(ingest("k", &payload(other, ",\"prefetch\":true")), keyed);
+        let by_invite = ingest("k", &invite(other));
+        assert!(by_invite.prefetch && by_invite.room_key == other && by_invite.may_use_cards());
+        assert_eq!(rooms.lock().unwrap()["k"], by_invite);
+        // The session's next cap has the last word there too.
+        assert_eq!(ingest("k", &payload(key, ",\"publicRoom\":false,\"seq\":11")).room_key, key);
+        // One that knows the posture stands, and so does one that came with
+        // cards of its own.
+        let known = ingest("k", &payload(key, ",\"publicRoom\":false,\"seq\":12"));
+        assert_eq!(ingest("k", &invite(other)), known);
+        let carded = ingest("c", &payload(key, &format!(",\"publicRoom\":null,\"passPrivate\":true,\"memberCards\":[{card}],\"seq\":13")));
+        assert!(carded.may_use_cards());
+        assert_eq!(ingest("c", &invite(other)), carded);
+        assert_eq!(*persisted.lock().unwrap(), 7, "each of the sessions' own caps, and none of the list's");
     }
 
     #[test]

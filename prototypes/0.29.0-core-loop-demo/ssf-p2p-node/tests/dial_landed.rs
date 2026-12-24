@@ -104,6 +104,14 @@
 //! to know each other from that one. In all but the last of the five the test
 //! plays the other computers itself.
 //!
+//! The last test holds that a dial which the room's list began asks the chain
+//! too, once nobody answered it, where the player waits for the room. A computer
+//! is dialed once at a time, so a page that asks for the one its invite names
+//! while such a dial runs begins none of its own, and a dial that ended without
+//! the chain left it with no knock. There, a friend's computer is on the list
+//! and has gone off, and two others were invited to its room: on one of them
+//! the player waits for it, on the other they do not.
+//!
 //! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
 //! no Mainline DHT (where one node looks for another by its id, as in the tests
 //! of the list, they join one made of eight nodes in the test itself), no
@@ -118,12 +126,14 @@
 //! file at a time, and this file's tests run one after the other
 //! (`ONE_AT_A_TIME`). The third, the sixth and the seventh take a few seconds,
 //! the eighth to the tenth a quarter of a minute each, in the second look a
-//! node takes at what it wrote into the list, the last five twelve seconds at
-//! most, and the others about half a minute: the first most of it in the wait
-//! of (3), the second in the waits between a dial's eight attempts, the fourth
-//! in such second looks and the fifth in the wait for the next look at the
-//! list. So they run once per CI run, in the default feature set, which the
-//! cfg below names: what they guard is the same code in every feature set.
+//! node takes at what it wrote into the list, the five about what a room's
+//! computers tell each other twelve seconds at most, and the others about half a
+//! minute: the first most of it in the wait of (3), the second in the waits
+//! between a dial's eight attempts, the fourth in such second looks, the fifth
+//! in the wait for the next look at the list, and the last, three quarters of a
+//! minute, in a second look and a dial's waits. So they run once per CI run, in
+//! the default feature set, which the cfg below names: what they guard is the
+//! same code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
 // A node without this has no list (src/room_list.rs), and the tests of it are
 // left out.
@@ -587,14 +597,20 @@ impl Page {
     /// in the rooms it holds", as the game's page does when it connects and at
     /// a tap on the switch (src/network/roomCap.ts): on a stream of its own.
     async fn hand_cap(&mut self, room_key: &[u8; 32], listed: bool) {
+        self.hand(room_key, json!({ "publicRoom": true, "listed": listed })).await
+    }
+
+    /// [`Page::hand_cap`] with what the page `says` of the room beside its key.
+    async fn hand(&mut self, room_key: &[u8; 32], says: Value) {
         self.seq += 1;
-        let cap = json!({
+        let mut cap = json!({
             "roomKeyB64": BASE64_STANDARD.encode(room_key),
-            "publicRoom": true,
             "seq": self.clock + u64::from(self.seq),
             "shareCard": true,
-            "listed": listed,
         });
+        for (name, value) in says.as_object().expect("the cap's fields") {
+            cap[name] = value.clone();
+        }
         let envelope = json!({ "v": 1, "room": ROOM, "kind": "cap", "seq": 0, "author": "", "payload": BASE64_STANDARD.encode(cap.to_string()) });
         let (mut send, _recv) = self.connection.open_bi().await.expect("a stream is asked for").await.expect("a stream for the cap");
         send.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the cap was not written: {e}", self.who));
@@ -2041,6 +2057,95 @@ fn computers_that_are_not_listed_find_those_that_are() {
         );
         assert!(!unlisted_dir.text().contains(ON_THE_LIST), "{}", failure("the switch is off, and the computer listed itself"));
         for (node, scratch) in [(&mut friend, &friend_dir), (&mut unlisted, &unlisted_dir), (&mut listed, &listed_dir)] {
+            node.must_run(scratch);
+        }
+    });
+}
+
+/// 🚪 A page asks for the computer its invite names while the node dials that
+/// one off the room's list: a computer is dialed once at a time, so no dial of
+/// the page's own begins. Where the player waits for the room, the list's dial
+/// goes on to the chain once nobody answered, as the page's would have, for a
+/// computer whose card the invite carries (`list_dial_asks_the_chain` in
+/// src/main.rs). Where they do not it ends without it: the list has others.
+///
+/// Chia is off here, so the chain is asked nothing: the node says so at the
+/// place where it would ask.
+#[cfg(feature = "chia-read")]
+#[test]
+fn a_dial_of_the_list_goes_on_to_the_chain_where_the_player_waits_for_the_room() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let room_key = [0x5f; 32];
+    let (friend_dir, waiting_dir, other_dir) = (Scratch::new("friend"), Scratch::new("waiting"), Scratch::new("other"));
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+
+        // The friend's room is private, so their node hands their page its
+        // contact card, which their invites carry.
+        let mut friend = Node::start_on(&friend_dir, "the friend's node", way_in);
+        let friend_fp = fingerprint(friend.http_port(&friend_dir), "the friend's node");
+        let mut friend_page = Page::open("the friend's page", &friend_fp).await;
+        friend_page.ask(None).await;
+        friend_page.hand(&room_key, json!({ "publicRoom": false, "listed": true })).await;
+        let card = friend_page.hear(LINK_BOUND, |h| h.kind() == "card").await;
+        let card: Value = card.and_then(|heard| serde_json::from_slice(&heard.payload()).ok()).unwrap_or_else(|| {
+            panic!("the friend's page was not handed its computer's card. It heard:\n{}\n── the friend's node, last lines ──\n{}", friend_page.passed(), tail(&friend_dir.log()))
+        });
+        friend_page.write(state_of_a_room_called(NAME)).await;
+        friend_page.write(holder_record(&friend_fp.node_id, Duration::ZERO)).await;
+        friend.says(&friend_dir, ON_THE_LIST, LIST_BOUND);
+
+        // Their computer goes off. Its entry on the list stands, and so does
+        // its address on the DHT, where another program turns everybody away
+        // now: each attempt at it ends at once, where one that nobody answers
+        // takes half a minute.
+        let port = friend.iroh_port;
+        drop(friend);
+        let not_them = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .expect("the friend's address")
+            .bind()
+            .await
+            .expect("another program at the friend's address");
+        tokio::spawn(async move {
+            while let Some(caller) = not_them.accept().await {
+                caller.refuse();
+            }
+        });
+
+        let mut invited = Vec::new();
+        for (who, scratch, waits) in [("the page of the one who waits", &waiting_dir, true), ("the other one's page", &other_dir, false)] {
+            let mut node = Node::start_on(scratch, "the invited computer's node", way_in);
+            let fp = fingerprint(node.http_port(scratch), "the invited computer's node");
+            let mut page = Page::open(who, &fp).await;
+            page.ask(None).await;
+            // Whether the room is private is not known before its state is in:
+            // the card in the invite says so. Neither is listed, so that they
+            // do not find each other.
+            let by_invite = json!({ "publicRoom": null, "memberCards": [card], "passPrivate": true, "listed": false });
+            page.hand(&room_key, by_invite.clone()).await;
+            node.says(scratch, &format!("Room list: room {ROOM}: 1 computer(s) on the list; dialing 1"), WAY_IN_BOUND);
+
+            // While that dial runs the player asks for the room, or a page
+            // does by itself, and names the friend's computer.
+            let mut asks = by_invite;
+            asks["awaited"] = json!(waits);
+            page.hand(&room_key, asks).await;
+            page.ask_naming(Some((friend_fp.node_id.as_str(), &[]))).await;
+            invited.push((node, scratch, page, waits));
+        }
+        for (node, scratch, page, waits) in &mut invited {
+            let failed = |h: &Heard| h.dial_status().is_some_and(|(status, target)| status == "failed" && target == friend_fp.node_id);
+            let told = page.hear(GIVE_UP_BOUND, failed).await.is_some();
+            let log = scratch.text();
+            let end = tail(&scratch.log());
+            assert!(told, "{} heard no `failed` for the friend's computer within {GIVE_UP_BOUND:?}. Its node's log ends:\n{end}", page.who);
+            assert!(!log.contains("Dispatching Iroh Dial"), "{}: a dial of the page's own began beside the list's, so this says nothing of the list's:\n{end}", page.who);
+            let asked = log.contains(&format!("ChiaHub rung-6: {} unreachable by every direct path", friend_fp.node_id));
+            assert_eq!(asked, *waits, "{}: whether the list's dial went on to the chain. Its node's log ends:\n{end}", page.who);
             node.must_run(scratch);
         }
     });
