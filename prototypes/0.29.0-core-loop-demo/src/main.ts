@@ -1386,8 +1386,9 @@ function generateRoomKeyB64(): string {
   return toBase64Url(bytes);
 }
 
-/** The key this computer keeps for a room, if it has one. Good for its own rooms
- *  alone: of another's it may be one that a game made up. */
+/** The key this computer keeps for a room, if it has one. By itself it is good for
+ *  the player's home here alone: of any other room it may be one that a game made
+ *  up. */
 function keptRoomKey(roomId: string): string | undefined {
   try {
     return localStorage.getItem(`${ROOM_KEY_STORAGE_PREFIX}${roomId}`) ?? undefined;
@@ -2881,18 +2882,21 @@ function keepsRoomKey(roomId: string, roomKeyB64: string | undefined, passKeyB64
  *  key there too, and a module that was made here may be somebody else's by now. */
 function roomKeyFor(roomId: string, offered: string | undefined, withCards = false): string | undefined {
   const keyIn = (seed: string | null | undefined): string | undefined => (seed ? decodeBootstrapInput(seed)?.roomKeyB64 : undefined);
+  const byMaker = !withCards || hasDeedHere(roomId);
   const known =
     roomId === DEFAULT_STATION.welcomeRoomId
       ? keyIn(DEFAULT_STATION.welcomeRoomLink)
       : roomId === getDefaultRoomId()
         ? keptRoomKey(roomId)
-        : withCards && !hasDeedHere(roomId)
-          ? undefined
-          : keyIn(moduleLedger().find((e) => e.roomId === roomId)?.seed);
+        : byMaker
+          ? keyIn(moduleLedger().find((e) => e.roomId === roomId)?.seed)
+          : undefined;
   if (known) return known;
+  // The ledger lets go of a module that was first entered on another computer; the key it was made with is kept.
+  const made = byMaker ? keptRoomKey(roomId) : undefined;
   const session = activeBootstrap?.roomId === roomId ? activeBootstrap.roomKeyB64 : undefined;
   const [listed, held, cameBy] = [listedSeed(roomId, Date.now()), passSeed(roomId), cameBySeed(roomId)].map(keyIn);
-  const atHand = [listed, ...(withCards ? [] : [session, held, cameBy])];
+  const atHand = [listed, made, ...(withCards ? [] : [session, held, cameBy])];
   return provenKey(roomId, atHand, hasStoredIdentity() ? getIdentityPub() : "") ?? offered;
 }
 

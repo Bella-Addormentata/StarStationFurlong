@@ -670,9 +670,9 @@ describe('the modules in the game (main.ts)', () => {
       '      ? keyIn(DEFAULT_STATION.welcomeRoomLink)',
       '      : roomId === getDefaultRoomId()',
       '        ? keptRoomKey(roomId)',
-      '        : withCards && !hasDeedHere(roomId)', // who made it may have sold it since: the invite is another player's then
-      '          ? undefined',
-      '          : keyIn(moduleLedger().find((e) => e.roomId === roomId)?.seed);',
+      '        : byMaker',
+      '          ? keyIn(moduleLedger().find((e) => e.roomId === roomId)?.seed)',
+      '          : undefined;',
       '  if (known) return known;',
     ].join('\n'));
     expect(best).not.toContain('getOrCreateRoomKeyB64('); // looked up: where nothing can be kept, each asking would make another
@@ -681,7 +681,11 @@ describe('the modules in the game (main.ts)', () => {
     // the player's modules alone.
     expect(best).toContain('const session = activeBootstrap?.roomId === roomId ? activeBootstrap.roomKeyB64 : undefined;');
     expect(best).toContain('const [listed, held, cameBy] = [listedSeed(roomId, Date.now()), passSeed(roomId), cameBySeed(roomId)].map(keyIn);');
-    expect(best).toContain('const atHand = [listed, ...(withCards ? [] : [session, held, cameBy])];');
+    expect(best).toContain('const atHand = [listed, made, ...(withCards ? [] : [session, held, cameBy])];');
+    // The ledger lets go of a module that was first entered on another computer (learnModules): the key it was made with is kept, and proven by
+    // the module's id. Beside an invite's cards neither counts once the module is somebody else's: whoever made it may have sold it since.
+    expect(best).toContain('const made = byMaker ? keptRoomKey(roomId) : undefined;');
+    expect(best).toContain('const byMaker = !withCards || hasDeedHere(roomId);');
     expect(best).toContain('return provenKey(roomId, atHand, hasStoredIdentity() ? getIdentityPub() : "") ?? offered;');
     // An invite's contact cards are good for its own key: whoever made it reads the knocks written under that one alone.
     const pass = bodyOf('function byRoomKey(');
