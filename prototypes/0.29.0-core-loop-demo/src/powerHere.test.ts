@@ -21,11 +21,13 @@ import { addFurniture, bindFurnitureDoc } from './furnitureDoc';
 import type { FurnitureItem } from './furniture';
 import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from './power';
 import { powerHere, powerNewsHere } from './powerHere';
+import { countPlayers, leaveAir, setAirHere } from './airState';
 
 let doc: Y.Doc;
 const port = (doorId: string, gate?: number) => writeDoorPolicy(doorId, { passage: 'public', construction: 'owner', adapter: true, ...(gate && { gate }) });
 
 beforeEach(() => {
+  leaveAir();
   doc = new Y.Doc();
   bindFloorPlan(doc);
   bindFurnitureDoc(doc);
@@ -40,6 +42,19 @@ it('goes by its size and what stands in it', () => {
   addFurniture([{ id: 'w', kind: 'workshop', pos: { x: 0, z: 0 }, rot: 0, movable: true } as FurnitureItem]);
   expect(powerNewsHere().use).toBe(6 * (AIR_W + LIGHTS_W) + POWER_USE.workshop);
   expect(powerHere().uses.at(-1)).toEqual({ name: 'workshop', count: 1, watts: POWER_USE.workshop });
+});
+
+it('the station hears what its machines give of air and that it is crowded, and not what a crowd takes', () => {
+  addFurniture(['electrolysis-machine', 'air-scrubber'].map((kind, i) => ({ id: kind, kind, pos: { x: 2 * i, z: 0 }, rot: 0, movable: true }) as FurnitureItem));
+  countPlayers(5);
+  const { use, air } = powerNewsHere();
+  expect(air).toEqual({ oxygen: 4, scrubs: 4, extra: 3 });
+  setAirHere({ players: 5, enoughFor: 6, builtIn: 2, oxygen: 4, scrubs: 4, lack: 0, takes: 2250 });
+  expect(powerNewsHere().use).toBe(use);
+  expect(powerHere().use).toBe(use + 2250);
+  expect(powerHere().uses[0]).toEqual({ name: 'air for a crowd', count: 1, watts: 2250 });
+  leaveAir();
+  expect(powerHere().use).toBe(use);
 });
 
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {
