@@ -1268,7 +1268,8 @@ export function tableIncRemoved(tableId: string, inc: string): boolean {
 
 /** How many removals of a table's incarnations the doc holds marks of. Each
  *  incarnation ends with its mark before the next one opens, so a later one
- *  is one with more of them. */
+ *  is one with more of them; but a FAIR ONLY game ends without, and the one
+ *  after it has as many (rouletteNumbers latestFirst). */
 export function tableRemovals(tableId: string): number {
   const prefix = goneKey(tableId, '');
   let n = 0;
