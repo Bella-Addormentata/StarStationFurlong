@@ -278,7 +278,7 @@ export function buildUnderside({ halfX, halfZ, cupolas, doors, windows = {}, off
   const frames = cupolaPanes(plans.filter(({ sign }) => capped(sign))).map(({ frame }) => frame.applyMatrix4(barrelFrame(turned))
     .scale(1 + OFF / barrel.wide, 1 + OFF / profile.basementDepth, 1 + OFF / barrel.long));
   const { steel, glass } = mergedPieces([
-    ...lining(larger(PLATE + 0.04)),
+    ...lining(larger(PLATE + 0.04)).map(thin),
     ...hullCells(larger(OFF)).map(({ plate }) => thin(plate)),
     ...ends.flatMap((end) => [...endPanels(larger(OFF, 0.04 + OFF), end), thin(ringPlate(larger(0, 0.36 + OFF / 2), end))]),
     ...windowPieces(profile, windows, [barrel.from, barrel.to]).filter(({ from }) => from.y < -0.1).map(outside),
@@ -293,7 +293,7 @@ export function buildUnderside({ halfX, halfZ, cupolas, doors, windows = {}, off
       const cut = new THREE.Shape(RING_PROFILE.map(([r, high]) => new THREE.Vector2(side * aside(r), end.sign * high)));
       return new THREE.ShapeGeometry(cut).rotateX(Math.PI / 2).translate(middle.x, -0.001, middle.z);
     });
-    return cutOff(mergedPieces([ring], lids).steel, new THREE.Plane(new THREE.Vector3(0, 0, end.sign), -barrel.long));
+    return cutOff(mergedPieces([ring], lids).steel, new THREE.Plane(new THREE.Vector3(0, 0, end.sign), -barrel.long - 0.01));
   });
   const floor = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
   const group = new THREE.Group();

@@ -404,7 +404,7 @@ describe("the plates under a room's floor", () => {
           expect(at.y).toBeLessThan(1e-6);
           if (m.cupolas.length) continue; // (it tapers to those)
           const off = Math.max(Math.abs(along) - longHalf, -at.y - basementDepth, (Math.abs(across) - at.y - narrowHalf) * Math.SQRT1_2);
-          expect(off, at.toArray().join()).toBeGreaterThan(-0.001);
+          expect(off, at.toArray().join()).toBeGreaterThan(0.005);
           expect(off).toBeLessThan(0.4);
         }
       }
