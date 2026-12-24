@@ -562,8 +562,8 @@ describe('the fuel tanks and solar panels on its outside', () => {
     docking['seeThroughHull'] = docking['faintShell']; // no canvas to paint it on
     docking['updateProvisionGhost']('east');
     const ghosts = docking['provisionGhost']!;
-    // The panel and what is under it; the wing's mount and its sheets.
-    expect([ghosts.name, ghosts.children.length]).toEqual(['hull-ghosts', 4]);
+    // The panel and what is under it; the wing's foot, its mount and its sheets.
+    expect([ghosts.name, ghosts.children.length]).toEqual(['hull-ghosts', 5]);
     const box = new THREE.Box3().setFromObject(ghosts);
     expect(box.max.y).toBeGreaterThan(22);
     expect(box.min.y).toBeLessThan(-1.5);

@@ -869,6 +869,15 @@ it("☀️ a v0.58.0 game's copy, which has the tanks and not the panels, does n
   expect(doc.getMap('atlas').get('module-a')).toMatchObject({ tanks: [], panels: [panel('ridge')] });
 });
 
+it("☀️ …unless it has built a tank there: a side has one or the other", () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  harvestIntoAtlas({ roomId: 'module-a', name: 'A', tanks: [], panels: [panel('ridge'), panel('floor')], doors: [door] });
+  doc.getMap('atlas').set('module-a', { roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, tanks: [tank('ridge')], updatedAt: Date.now() + 1000 });
+  bind('module-self');
+  expect(readAtlas()['module-a']).toMatchObject({ tanks: [tank('ridge')], panels: [panel('floor')] });
+  expect(doc.getMap('atlas').get('module-a')).toMatchObject({ tanks: [tank('ridge')], panels: [panel('floor')] });
+});
+
 describe('🏗️ what a module is building travels with the atlas', () => {
   const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
   const news: BuildNews = { kind: 'new', roomId: 'module-new', name: 'Lab', doorId: 'e', steps: [12, 8], done: 3, reach: 20, crew: 2, asOf: 1000 };

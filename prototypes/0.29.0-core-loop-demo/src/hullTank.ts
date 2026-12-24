@@ -48,8 +48,9 @@ export function isTankSize({ across, long }: Partial<TankSize>): boolean {
     && long! >= TANK_LONG_MIN && long! <= TANK_LONG_MAX && long! % TANK_LONG_STEP === 0;
 }
 
+/** What has a kind is a panel (hullFitting.ts isPanel), or nothing at all. */
 export function isHullTank(v: unknown): v is HullTank {
-  if (typeof v !== 'object' || v === null) return false;
+  if (typeof v !== 'object' || v === null || 'kind' in v) return false;
   const t = v as Partial<HullTank>;
   return isTankSize(t) && SURFACES.includes(t.side!) && typeof t.along === 'number' && Math.abs(t.along) <= TANK_LONG_MAX;
 }

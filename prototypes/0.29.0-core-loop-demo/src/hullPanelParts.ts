@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { SURFACE_BY_EDGE, type NarrowAxis } from './hullSection';
 import {
-  BOOM, CROSSBAR, FLAT_HIGH, FRAME_THICK, TILT, WING_CELLS, WING_MOUNT, WING_ROOT, hubAt, sheetsOf, standsUnder, type HullPanel, type PanelSize,
+  BOOM, CROSSBAR, FLAT_HIGH, FOOT_SLIM, FRAME_THICK, TILT, WING_CELLS, WING_MOUNT, WING_ROOT, footOn, hubAt, sheetsOf, standsUnder, type HullPanel, type PanelSize,
 } from './hullPanel';
 import { OFF_WALL, type BuildPart, type Foot } from './moduleBuildParts';
 import { OUT, lay, lengthwise, onSide, type Barrel, type PanelPart, type Piece } from './moduleHullParts';
@@ -40,6 +40,12 @@ function split(from: number, to: number, n: number): { at: number[]; size: numbe
   return { at: Array.from({ length: n }, (_, i) => from + (i + 0.5) * size), size };
 }
 
+/** How wide a side of the barrel is. */
+function sideWide({ outline }: Barrel, side: number): number {
+  const [p, q] = [outline[side], outline[(side + 1) % 8]];
+  return Math.hypot(q.a - p.a, q.y - p.y);
+}
+
 function piecesOf(b: Barrel, p: BarrelPanel): Steps {
   const out = OUT[p.side];
   const along = lengthwise(out);
@@ -49,7 +55,7 @@ function piecesOf(b: Barrel, p: BarrelPanel): Steps {
   const at = (x: number, y: number, z = 0) => onSide(b, p.side, 0, p.z, y).addScaledVector(along, x).addScaledVector(aside, z);
   const piece = (shape: PanelPart, look: number, where: THREE.Vector3, size: readonly [number, number, number], from: THREE.Vector3, work: Work, x = along): Part =>
     ({ shape, look, place: lay(where, x, out, size), from: from.clone(), seam: false, ...work });
-  if (p.kind === 'wing') return wingOf(p, at, piece, out, aside);
+  if (p.kind === 'wing') return wingOf(p, at, piece, out, aside, sideWide(b, p.side));
   // On a slope it is turned up to the light, off the hull at its lower edge.
   const slope = Math.abs(out.x) > 0.1 && Math.abs(out.y) > 0.1;
   const lower = !slope ? 0 : aside.y < 0 ? 1 : -1;
@@ -91,7 +97,7 @@ function flatOf({ wide, long }: BarrelPanel, at: At, over: At, piece: MakePiece,
   return [stands, frames, cells, wiring];
 }
 
-function wingOf({ wide, long }: BarrelPanel, at: At, piece: MakePiece, out: THREE.Vector3, face: THREE.Vector3): Steps {
+function wingOf({ wide, long }: BarrelPanel, at: At, piece: MakePiece, out: THREE.Vector3, face: THREE.Vector3, sideIs: number): Steps {
   const LENGTH = 6;
   const [from, to] = [WING_CELLS, WING_CELLS + long];
   const { at: lengths, size } = split(from, to, Math.max(1, Math.round(long / LENGTH)));
@@ -102,8 +108,9 @@ function wingOf({ wide, long }: BarrelPanel, at: At, piece: MakePiece, out: THRE
   const onBoom = (y: number): Foot => ({ at: at(0, y, BOOM / 2), up: face.clone() });
   const ways = [-1, 1] as const;
 
-  const joint = piece('wingJoint', upright ? 1 : 0, at(0, 0), [1, 1, 1], out, {
-    welds: ways.flatMap((s) => ways.map((t) => at(s * 1.1, OFF_WALL + 0.1, t * 1.1))), feet: ways.flatMap(() => [onHull(2.2), onHull(-2.2)]),
+  const foot = footOn(sideIs, upright);
+  const joint = piece('wingJoint', !upright ? 0 : foot > FOOT_SLIM ? 1 : 2, at(0, 0), [1, 1, 1], out, {
+    welds: ways.flatMap((s) => ways.map((t) => at(s * foot * 0.6, OFF_WALL + 0.1, t * foot * 0.6))), feet: ways.flatMap(() => [onHull(2.2), onHull(-2.2)]),
   });
   const crossbar = (y: number, foot: Foot) => piece('wingBar', sheets.at.length, at(0, y), [wide, CROSSBAR, CROSSBAR], face, {
     welds: ways.map((s) => at(s * 0.6, y, CROSSBAR / 2)), feet: [foot, foot],
@@ -125,7 +132,7 @@ function wingOf({ wide, long }: BarrelPanel, at: At, piece: MakePiece, out: THRE
 
 /** The space a panel takes by the hull. */
 export function panelBox(b: Barrel, { side, z, kind, wide, long }: BarrelPanel): THREE.Box3 {
-  const [reach, half] = kind === 'flat' ? [wide / 2 - 0.2, long / 2 - 0.05] : [1.75, WING_MOUNT + 0.05];
+  const [reach, half] = kind === 'flat' ? [wide / 2 - 0.2, long / 2 - 0.05] : [footOn(sideWide(b, side), Math.abs(OUT[side].y) > 0.5) + 0.05, WING_MOUNT + 0.05];
   return new THREE.Box3().setFromPoints([-1, 1].flatMap((s) => [-1, 1].flatMap((t) => [0, FLAT_HIGH].map((y) => onSide(b, side, s * reach, z + t * half, y)))));
 }
 

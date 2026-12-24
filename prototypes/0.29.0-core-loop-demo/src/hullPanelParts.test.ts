@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { WING_SIDES, PANEL_WIDE, panelReach, panelSlabs, standsUnder, widestOn, type HullPanel } from './hullPanel';
+import { WING_SIDES, PANEL_WIDE, panelReach, panelSlabs, standsUnder, widestOn, type HullPanel, type Slab } from './hullPanel';
 import { panelOnBarrel, panelParts, panelPieces } from './hullPanelParts';
 import { SURFACES, computeOctagonProfile, middleOfSide, sectionToWorld } from './hullSection';
 import { STEP_WORDS } from './moduleBuild';
@@ -39,6 +39,19 @@ const drawn = (half: Half, panel: HullPanel): THREE.Vector3[] => {
   return cornersOf(mergedPieces(panelPieces(barrelFor(half), panelOnBarrel(narrowAxis, panel))).steel.rotateY(narrowAxis === 'z' ? Math.PI / 2 : 0));
 };
 
+/** Tells whether a spot is in a slab, or no further than `by` from it. */
+const roomOf = ({ outline, from, to }: Slab, by: number): ((a: number, y: number, z: number) => boolean) => {
+  const next = (i: number) => outline[(i + 1) % outline.length];
+  const turn = Math.sign(outline.reduce((sum, p, i) => sum + p.a * next(i).y - next(i).a * p.y, 0));
+  // Each edge as the way in from it, and where that begins.
+  const edges = outline.map((p, i) => {
+    const [da, dy] = [next(i).a - p.a, next(i).y - p.y];
+    const long = turn * Math.hypot(da, dy);
+    return [-dy / long, da / long, (da * p.y - dy * p.a) / long - by];
+  });
+  return (a, y, z) => z >= from - by && z <= to + by && edges.every(([ia, iy, least]) => ia * a + iy * y >= least);
+};
+
 describe('the pieces of a solar panel', () => {
   it('lie in the room the rules give it, whichever way the module does, and fill that', () => {
     for (const half of HALVES) {
@@ -50,7 +63,8 @@ describe('the pieces of a solar panel', () => {
         const outwards = sectionToWorld(narrowAxis, out.a, out.y, 0);
         const foot = sectionToWorld(narrowAxis, at.a, at.y, 0);
         const [off, along]: [number[], number[]] = [[], []];
-        for (const p of drawn(half, panel)) {
+        const corners = drawn(half, panel);
+        for (const p of corners) {
           off.push((p.x - foot.x) * outwards.x + (p.y - foot.y) * outwards.y + (p.z - foot.z) * outwards.z);
           along.push((narrowAxis === 'x' ? p.z : p.x) - panel.along);
         }
@@ -60,6 +74,11 @@ describe('the pieces of a solar panel', () => {
         expect(Math.min(...off), what).toBeGreaterThan(-0.01);
         expect(Math.min(...off), what).toBeLessThan(0.1);
         expect(Math.abs(Math.max(...off) - reach), what).toBeLessThan(0.2);
+        // None of it is anywhere else, but for a clamp or a pipe: something on
+        // the next side could be there. (Across, a long one is as a short one.)
+        const rooms = slabs.map((slab) => roomOf(slab, 0.28));
+        const outside = panel.long > 8 ? [] : corners.filter(({ x, y, z }) => !rooms.some((has) => (narrowAxis === 'x' ? has(x, y, z) : has(z, y, x))));
+        expect(outside, what).toEqual([]);
         const halfAlong = Math.max(...slabs.map(({ to }) => to - panel.along));
         for (const end of [Math.max(...along), -Math.min(...along)]) {
           expect(end, what).toBeLessThan(halfAlong + 0.12);
@@ -68,7 +87,7 @@ describe('the pieces of a solar panel', () => {
         expect(Math.max(...off), what).toBeLessThan(panelReach(panel) + 0.2);
       }
     }
-  });
+  }, 20_000);
 
   it('go up in the steps the robots work: mounts, frames, cells and wiring, one panel after the other in each', () => {
     const b = barrelOf(6, 6);

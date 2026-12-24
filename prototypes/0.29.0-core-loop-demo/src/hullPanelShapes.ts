@@ -11,7 +11,7 @@
  */
 
 import * as THREE from 'three';
-import { BOOM, TILT, WING_ROOT, hubAt } from './hullPanel';
+import { BOOM, FOOT_SLIM, FOOT_WIDE, TILT, WING_ROOT, hubAt } from './hullPanel';
 import type { PanelPart } from './moduleHullParts';
 import type { PatchName } from './moduleBuildPaint';
 import { Quads, allOver, bar, bentPath, box, joined, tube, turned, type Range, type Vec } from './paintedGeometry';
@@ -128,7 +128,7 @@ function lead({ x: reach, y: high, z: wide }: THREE.Vector3): THREE.BufferGeomet
 // ── A wing ───────────────────────────────────────────────────────────────────
 
 /** The joint a wing turns on. `look` 0 is bolted to a wall, 1 stands on the
- *  roof or hangs from the underside. */
+ *  roof or hangs from the underside, 2 does so on a slim foot. */
 function joint(look: number): THREE.BufferGeometry {
   const collar = turned(
     [[0, WING_ROOT - 0.75], [0.62, WING_ROOT - 0.75], [0.74, WING_ROOT - 0.68], [0.74, WING_ROOT + 0.52], [0.66, WING_ROOT + 0.58], [0.5, WING_ROOT + 0.58], [0.5, WING_ROOT + 0.3], [0, WING_ROOT + 0.3]],
@@ -158,8 +158,9 @@ function joint(look: number): THREE.BufferGeometry {
     const hub = turned([[0, 0.1], [0.26, 0.1], [0.26, -0.1]], ['bolt', 'steelStrap'], 12).rotateZ(-s * Math.PI / 2).translate(s * 0.7, 1.95, 0);
     return joined([q.geometry(), hub]);
   };
+  const rim = look === 1 ? [FOOT_WIDE, 1.42, 1.32] : [FOOT_SLIM, 1.08, 1.05];
   return joined([
-    turned([[0, CLEAR], [1.85, CLEAR], [1.85, 0.34], [1.42, 0.34], [1.42, 0.46], [1.32, 0.72], [1.02, 0.72], [1.02, 0.98], [0, 0.98]],
+    turned([[0, CLEAR], [rim[0], CLEAR], [rim[0], 0.34], [rim[1], 0.34], [rim[1], 0.46], [rim[2], 0.72], [1.02, 0.72], [1.02, 0.98], [0, 0.98]],
       ['dark', 'steelStrap', 'bolt', 'dark', 'steelLight', 'steel', 'steelStrap', 'steel'], 22),
     cheek(-1), cheek(1),
     box([0.86, 0.9, 0.7], [0, 1.95, 0], allOver('steel')),

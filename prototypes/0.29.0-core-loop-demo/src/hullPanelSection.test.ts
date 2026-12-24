@@ -161,7 +161,7 @@ describe('SOLAR PANELS OUTSIDE', () => {
     press('panels-wing');
     for (const side of ['ridge', 'wall-pos', 'floor', 'wall-neg'] as const) {
       const spots = [...outline(side).matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)]);
-      expect(spots).toHaveLength(8);
+      expect(spots).toHaveLength(12);
       for (const [x, y] of spots) expect(Math.abs(x) <= 160 && Math.abs(y) <= 116, side).toBe(true);
       // Cut at the edge, and that far out.
       expect(Math.max(...spots.map(([x, y]) => Math.max(Math.abs(x) / 160, Math.abs(y) / 116))), side).toBe(1);
