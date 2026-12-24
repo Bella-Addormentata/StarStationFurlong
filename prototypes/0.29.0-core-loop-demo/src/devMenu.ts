@@ -671,12 +671,12 @@ function skipHourOfDigging(): void {
  * DEV rescue: restore the room's wall computer — the edit-mode entry point —
  * at its canonical south-wall flush mount (roomTemplates.ts). One per room and
  * wall-mounted, so the generic floor spawner deliberately excludes it
- * (NON_SPAWNABLE); without this button a room that lost its computer has no
- * way back into EDIT ROOM. (Once placed it IS movable — edit mode wall-snaps
- * it to any wall — but never removable.) A unique id is
- * essential: main.ts purges the DEFAULT id "wall-computer" from seeded docs on
- * every load (the retired south-wall terminal), so restoring under that id
- * would vanish on the next reload.
+ * (NON_SPAWNABLE). A room without one gets it by itself when somebody who may
+ * edit it is there (editMode.settleRoomPanels); this is for when that didn't
+ * do. (Once placed it IS movable — edit mode wall-snaps it to any wall — but
+ * never removable.) A unique id is essential: versions up to v0.59.0 take the
+ * DEFAULT id "wall-computer" out of the room of whoever hosts it at every
+ * start.
  */
 /**
  * 🌹 ROSE WALLS (owner request 2026-09-25): hang climbing roses shoulder to

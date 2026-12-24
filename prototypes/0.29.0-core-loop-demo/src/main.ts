@@ -3850,9 +3850,10 @@ async function joinRoomAtEpoch(
     subscribeExterior(queueCupolaSettle);
     queueCupolaSettle(); // …and a clash already in the docs on join
     // 🖥️ The room's control panel moves by itself when something comes to
-    // block it, and on the way into a room where it is blocked. A moment
-    // after the last change, so a room set lands whole; the room's owner
-    // first, and others who may edit only if it is still blocked then.
+    // block it, and on the way into a room where it is blocked. A room that
+    // has none gets one. A moment after the last change, so a room set lands
+    // whole; the room's owner first, and others who may edit only if it is
+    // still needed then.
     let panelSettle = 0;
     const queuePanelSettle = (wait = holdsRoomDeed() ? 800 : 2500) => {
       window.clearTimeout(panelSettle);
@@ -4448,11 +4449,10 @@ async function joinRoomAtEpoch(
       // Purge the DEFAULT id from already-seeded docs — DEV-spawned hearths
       // use unique ids and are untouched (id-only, harmless when absent).
       deleteFurnitureItem("fireplace-wall");
-      // ♟️ Retired defaults: the checker table and the south-wall status
-      // terminal left the lobby too (owner request — the terminal read as a
-      // useless dark panel on the now-open south edge).
+      // ♟️ Retired default: the checker table left the lobby too. (The wall
+      // computer did as well, once. Every module has one now, and a room that
+      // lost it then gets it back: editMode.settleRoomPanels.)
       deleteFurnitureItem("game-table");
-      deleteFurnitureItem("wall-computer");
       // 🛋️ One-time migration to the door-clear floor plan: reposition
       // DEFAULT-id furniture in already-seeded lobbies (marker-gated so a
       // player's later edits persist). V5: upserts MISSING defaults too — old

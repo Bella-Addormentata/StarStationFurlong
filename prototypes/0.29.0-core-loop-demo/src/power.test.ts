@@ -40,7 +40,7 @@ describe('what a module uses and makes', () => {
     for (const watts of Object.values(POWER_USE)) expect(Number.isInteger(watts) && watts >= 0).toBe(true);
   });
 
-  it('a new home, and every room there is to pick, has enough of its own', () => {
+  it('the standard room, and every room there is to pick, has enough of its own', () => {
     for (const { id, items } of [{ id: 'home', items: FURNITURE }, ...ROOM_TEMPLATES]) {
       const { use, make } = modulePower(DIMS, items.map(({ kind }) => kind), 0);
       expect(use, id).toBeLessThan(make);
