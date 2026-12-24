@@ -50,16 +50,16 @@ export async function fuelFromIce(): Promise<number | 'coming' | 'unsaved'> {
   });
 }
 
-/** 💧 …or of the water that no pool here needs, of as much as there is and there
- *  is room for. `may`: whether the player may, asked when it is this one's turn at
- *  the pack: its name is what the record goes by. */
+/** 💧 …or of the water that no pool needs, of as much as went in here (water.ts)
+ *  and there is room for. `may`: whether the player may, asked when it is this
+ *  one's turn at the pack: its name is what the record goes by. */
 export async function fuelFromWater(may: () => boolean): Promise<number | 'coming'> {
   if (!roomStateHere()) return 'coming';
   const roomId = buildRoomId();
   return withPack(() => {
     if (buildRoomId() !== roomId || !may()) return 0;
     const { fuel, capacity } = tanksHere();
-    const units = Math.min(iceThatFits(fuel, capacity), waterHere().left);
+    const units = Math.min(iceThatFits(fuel, capacity), waterHere().own);
     if (units < 1) return 0;
     const { pack } = tookAll();
     // (Beside what came out of the pack itself, and in the same map, which every

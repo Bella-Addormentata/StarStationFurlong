@@ -220,10 +220,13 @@ describe('💧 ice out of the water', () => {
     expect(await takeIce(owner)).toBe(20);
   });
 
-  it('comes out of what is in the other modules too', async () => {
+  it('is none that a pool of another module needs, nor more than went in here', async () => {
+    setWaterBeside([{ roomId: 'lab', water: { brought: 25, pools: [{ needs: 30, at: 1 }] } }]);
+    expect([await takeIce(owner), ownWater().brought]).toEqual([15, 5]);
     setWaterBeside([{ roomId: 'lab', water: { brought: 25, pools: [] } }]);
-    expect(await takeIce(owner)).toBe(45);
-    expect([ownWater(), waterHere()]).toEqual([expect.objectContaining({ brought: 0, owes: 25 }), expect.objectContaining({ brought: 0, left: 0, lacks: 0 })]);
+    expect([await takeIce(owner), await takeIce(owner)]).toEqual([5, 0]);
+    expect([ownWater().brought, waterHere()]).toEqual([0, expect.objectContaining({ brought: 25, left: 25, own: 0, elsewhere: ['Module'] })]);
+    expect(ownWater()).not.toHaveProperty('owes');
   });
 });
 
@@ -247,7 +250,7 @@ it('plants are sown once their rack has its water, and not while the room is com
 describe("the station's water", () => {
   const to = (targetRoomId: string, farDoor: string, ship = false): AtlasDoor => ({ targetRoomId, targetSeed: '', farDoor, ...(ship && { transient: true }) }) as AtlasDoor;
   const room = (roomId: string, water: WaterNews | null, doors: Record<string, AtlasDoor> = {}): AtlasEntry => (
-    { roomId, name: roomId, doors, lastSeen: 1, ...(water && { power: { use: 1, make: 1, at: 1, water } }) });
+    { roomId, name: roomId.toUpperCase(), doors, lastSeen: 1, ...(water && { power: { use: 1, make: 1, at: 1, water } }) });
   const atlasOf = (...rooms: AtlasEntry[]): Record<string, AtlasEntry> => Object.fromEntries(rooms.map((r) => [r.roomId, r]));
 
   it('is that of the modules joined for good, and not of a ship at a dock', () => {
@@ -259,7 +262,9 @@ describe("the station's water", () => {
       room('far', { brought: 50, pools: [] }),
     );
     const beside = waterBeside(atlas, 'spa');
-    expect(beside).toEqual([{ roomId: 'lab', water: { brought: 30, pools: [{ needs: 4, at: 7 }] } }, { roomId: 'new', water: { brought: 0, pools: [] } }]);
+    expect(beside).toEqual([
+      { roomId: 'lab', name: 'LAB', water: { brought: 30, pools: [{ needs: 4, at: 7 }] } }, { roomId: 'new', name: 'NEW', water: { brought: 0, pools: [] } },
+    ]);
     // (Its own word is what its document says, not what the station last heard.)
     put('p', 'lazy-pool');
     setWaterBeside(beside);

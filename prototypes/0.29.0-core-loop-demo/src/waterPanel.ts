@@ -7,8 +7,9 @@
  */
 
 import { whereToDig } from './digSites';
+import { listed } from './hullFitting';
 import { powerName } from './power';
-import { panelRow } from './powerPanel';
+import { esc, panelRow } from './powerPanel';
 import { iceToFill, type WaterHere } from './water';
 import type { FurnitureKind } from './furniture';
 
@@ -38,17 +39,24 @@ function standing({ modules, brought, needs, lacks, left, tanks }: WaterHere): s
   ];
 }
 
+/** What of the water does not come out in the player's own module; '' where all of
+ *  it does. */
+export const elsewhereText = ({ left, own, elsewhere }: Pick<WaterHere, 'left' | 'own' | 'elsewhere'>): string => (own < left
+  ? `${left - own} ice of the water went in at ${esc(listed(elsewhere))}, and comes out again only there` : '');
+
 /** The wall computer's line on the water; '' while there is nothing to say of
  *  it. Its buttons are `data-ice`, to melt ice and to take some out again;
  *  `refused`: why that could not be done just now. */
 export function waterSectionHtml(here: WaterHere, pack: PackHere, refused = ''): string {
-  const { brought, needs, left, tanks, room } = here;
+  const { brought, needs, own, tanks, room } = here;
   if (brought === 0 && needs === 0 && tanks === 0 && pack.ice === 0) return '';
   const melts = Math.min(pack.ice, room);
-  const takes = pack.may ? Math.min(left, pack.room) : 0;
+  const takes = pack.may ? Math.min(own, pack.room) : 0;
+  const not = pack.may ? elsewhereText(here) : '';
   const noRoom = melts > 0 ? 'no room for all of your ice' : `no ${brought + tanks + needs > 0 ? 'more ' : ''}room for your ice`;
   const text = [
     ...standing(here),
+    ...(not ? [not] : []),
     ...(pack.ice > melts ? [`There is ${noRoom}: ${tanks > 0 ? 'another' : 'a'} water tank outside keeps it for later`] : []),
     ...(pack.ice > 0 ? ['An electrolysis machine makes fuel of ice, too'] : []),
   ].map((sentence) => `${sentence}.`).join(' ');

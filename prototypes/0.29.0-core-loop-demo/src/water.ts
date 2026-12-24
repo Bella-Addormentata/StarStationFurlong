@@ -15,10 +15,13 @@
  * and one from before there was any ice is full and has no part in all this
  * (waterDoc.ts has how they are told apart).
  *
- * Out of the tanks it comes as ice again, or as fuel (waterHere.ts, iceFuelHere.ts).
  * No more ice melts than there is room for in the pools and the tanks. What had
  * room once is never lost, though: a tank or a pool that is taken off leaves more
  * than the others hold.
+ *
+ * Out of the tanks it comes as ice again, or as fuel (waterHere.ts, iceFuelHere.ts),
+ * but only in the module where it went in. Two modules that part keep what came to
+ * each of them: what one had taken of the other's would be there twice.
  *
  * So it follows from what was brought, what was taken out and which pools stand
  * there, and every game with the same station atlas gets the same answer.
@@ -60,8 +63,8 @@ export interface PoolNews {
 export interface WaterNews {
   brought: number;
   pools: PoolNews[];
-  /** How much more was taken out there than ever melted there: it had come to the
-   *  others. */
+  /** How much more was taken out there than ever melted there: two took the same
+   *  out at once. */
   owes?: number;
   /** How much the module's water tanks hold. */
   tanks?: number;
@@ -80,6 +83,10 @@ export interface WaterHere {
   tanks: number;
   /** …and how much ice can melt before everything is full. */
   room: number;
+  /** How much of what is left can be taken out in the player's own module… */
+  own: number;
+  /** …and the names of the others where the rest of it can. */
+  elsewhere: string[];
   /** How much is in each of the pools of the player's own module, in the order
    *  its news has them… */
   has: number[];
@@ -88,11 +95,18 @@ export interface WaterHere {
   wants: number[];
 }
 
+/** What a module says of its water, and its name, where that is known. */
+export interface ModuleWater {
+  roomId: string;
+  name?: string;
+  water: WaterNews;
+}
+
 /** The water of these modules, which are joined for good, and of them the one
  *  with this id. */
-export function shareWater(modules: ReadonlyArray<{ roomId: string; water: WaterNews }>, roomId: string): WaterHere {
+export function shareWater(modules: readonly ModuleWater[], roomId: string): WaterHere {
   const sum = (of: (water: WaterNews) => number): number => modules.reduce((all, { water }) => all + of(water), 0);
-  // Two who take the same water out at once owe the next ice that comes.
+  // Where two took the same out at once, the next ice that comes makes it good.
   const all = sum(({ brought, owes = 0 }) => brought - owes);
   const brought = Math.max(0, all);
   const pools = modules.flatMap(({ roomId: id, water }) => water.pools.map((pool, index) => ({ ...pool, id, index })))
@@ -109,7 +123,9 @@ export function shareWater(modules: ReadonlyArray<{ roomId: string; water: Water
   }
   const needs = pools.reduce((total, pool) => total + pool.needs, 0);
   const tanks = sum((water) => water.tanks ?? 0);
-  return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), has, wants };
+  const own = Math.min(left, modules.find((m) => m.roomId === roomId)?.water.brought ?? 0);
+  const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && m.water.brought > 0).map(({ name }) => name || 'Module') : [];
+  return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), own, elsewhere, has, wants };
 }
 
 /** More than anybody will ever bring to a module, and more than fit in one:

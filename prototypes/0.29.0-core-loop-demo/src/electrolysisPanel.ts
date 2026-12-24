@@ -10,6 +10,8 @@ import { TANK_COLOR } from './hullTank';
 import { FUEL_PER_ICE, iceThatFits, refuelsTo } from './iceFuel';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelLine, panelTitle } from './machinePanel';
 import type { PropellantGauge } from './propellants';
+import type { WaterHere } from './water';
+import { elsewhereText } from './waterPanel';
 
 export interface ElectrolysisState {
   /** What is in the module's tanks, and what they hold: 0 without a tank. */
@@ -19,9 +21,8 @@ export interface ElectrolysisState {
   propellants?: readonly PropellantGauge[];
   /** The ice in the player's pack. */
   ice: number;
-  /** 💧 How much ice has melted that no pool needs, how much of it the water tanks
-   *  hold, and whether the player may make fuel of it. */
-  water?: { left: number; tanks: number; may: boolean };
+  /** 💧 The water that no pool needs, and whether the player may make fuel of it. */
+  water?: Pick<WaterHere, 'left' | 'tanks' | 'own' | 'elsewhere'> & { may: boolean };
   /** How much ice went in when it was last tried, or why it did not. */
   last: number | string;
 }
@@ -35,13 +36,16 @@ function fullText({ fuel, capacity, propellants = [] }: ElectrolysisState): stri
   return full.length === 1 ? `There is no more room for ${full[0].one}, and as much of it comes out of ice as of the other.` : 'The tanks are full.';
 }
 
+const NO_WATER = { left: 0, tanks: 0, own: 0, elsewhere: [], may: false };
+
 /** The tanks, and the buttons for the ice in the pack and the water. */
 function tanks(state: ElectrolysisState, now: number): string {
-  const { fuel, capacity, propellants = [], ice, water = { left: 0, tanks: 0, may: false }, last } = state;
+  const { fuel, capacity, propellants = [], ice, water = NO_WATER, last } = state;
   const free = refuelsTo(capacity, now);
   const fits = iceThatFits(fuel, capacity);
   const put = Math.min(fits, ice);
-  const split = water.may ? Math.min(fits, water.left) : 0;
+  const split = water.may ? Math.min(fits, water.own) : 0;
+  const not = water.may ? elsewhereText(water) : water.left > 0 ? 'Fuel out of the water there is here is for those who may change this module' : '';
   // ⚗️ It is fuel that there is room for. Of what there is more of already, the
   // tanks may not hold as much again.
   const over = propellants.find(({ level, holds }) => level + Math.max(put, split) * FUEL_PER_ICE > holds);
@@ -58,7 +62,7 @@ function tanks(state: ElectrolysisState, now: number): string {
         ...(put > 0 ? [panelButton(`PUT IN ${put} ICE FOR ${units(put * FUEL_PER_ICE)} FUEL`)] : []),
         ...(split > 0 ? [panelButton(`SPLIT THE WATER OF ${units(split)} ICE FOR ${units(split * FUEL_PER_ICE)} FUEL`, 'water')] : []),
         ...(put + split === 0 ? [panelLine(`${units(fits)} ice would fill the tanks. It is dug ${whereToDig('ice')}. Bring it here in your pack.`)] : []),
-        ...(water.left > 0 && !water.may ? [panelLine('Fuel out of the water there is here is for those who may change this module.')] : []),
+        ...(not ? [panelLine(`${not}.`)] : []),
       ]),
   ].join('');
 }

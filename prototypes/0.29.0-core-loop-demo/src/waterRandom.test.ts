@@ -141,9 +141,10 @@ class Station {
         break;
       }
       case 4: case 5: {
+        const full = packRoom();
         const took = await takeIce(() => true);
         did(`takes ${took}`);
-        if (this.inTouch) expect([waterHere().left, waterHere().has], log.join('\n')).toEqual([had.left - (took as number), had.has]);
+        if (this.inTouch) expect([took, waterHere().left, waterHere().has], log.join('\n')).toEqual([Math.min(had.own, full), had.left - (took as number), had.has]);
         break;
       }
       case 6: did(`makes fuel of the water of ${await fuelFromWater(() => true)}`); break;
@@ -209,9 +210,9 @@ class Station {
 
 const sumOf = (of: readonly number[]): number => of.reduce((a, b) => a + b, 0);
 /** None of the figures is more or less than it can be. */
-const makesSense = ({ brought, needs, lacks, left, tanks, room, has, wants }: WaterHere): boolean =>
-  [brought, needs, lacks, left, tanks, room, ...has, ...wants].every((n) => Number.isInteger(n) && n >= 0)
-  && (left === 0 || lacks === 0) && has.every((n) => n <= needs);
+const makesSense = ({ brought, needs, lacks, left, tanks, room, own, elsewhere, has, wants }: WaterHere): boolean =>
+  [brought, needs, lacks, left, tanks, room, own, ...has, ...wants].every((n) => Number.isInteger(n) && n >= 0)
+  && (left === 0 || lacks === 0) && has.every((n) => n <= needs) && own <= left && (own === left) === (elsewhere.length === 0);
 
 const before = FURNITURE.splice(0);
 afterAll(() => { FURNITURE.splice(0, FURNITURE.length, ...before); });
@@ -240,20 +241,20 @@ describe('💧 the water of a station and a ship', () => {
         expect(makesSense(waterHere()), log).toBe(true);
       }
       seen.melted += Math.max(0, ...all.water);
-      seen.owing += Number(all.water[0] + all.water[1] < 0 || all.water[2] < 0);
+      seen.owing += Number(all.water.some((n) => n < 0));
       seen.fuel += sumOf(all.fuel);
     }
     // All that can happen did, two who took the same water out among it.
     expect(Object.values(seen).every((n) => n > 0), JSON.stringify(seen)).toBe(true);
   }, LIMIT_MS);
 
-  it('never gives out more than there is, nor takes in more than has room, while all are in touch', async () => {
+  it('never gives out more than went in there, nor takes in more than has room, while all are in touch', async () => {
     for (let seed = 1; seed <= RUNS; seed++) {
       const station = new Station(seed, true);
       for (let i = 0; i < STEPS; i++) {
         await station.step();
-        const { water: [hub, lab, ship] } = station.where(i % 4);
-        expect([hub + lab >= 0, ship >= 0], station.log.join('\n')).toEqual([true, true]);
+        // (So no module owes any, and two that part have no more than before.)
+        expect(station.where(i % 4).water.every((n) => n >= 0), station.log.join('\n')).toBe(true);
       }
       station.settle();
       const all = station.where(0);

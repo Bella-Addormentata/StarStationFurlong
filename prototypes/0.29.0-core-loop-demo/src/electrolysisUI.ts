@@ -19,10 +19,7 @@ export function createElectrolysisUI(mayChange: () => boolean): DeviceUI {
   let last: number | string = 0;
   return createMachinePanel({
     id: 'device-electrolysis',
-    html: () => {
-      const { left, tanks } = waterHere();
-      return electrolysisPanelHtml({ ...tanksHere(), ice: readPack().ice, water: { left, tanks, may: mayChange() }, last }, Date.now());
-    },
+    html: () => electrolysisPanelHtml({ ...tanksHere(), ice: readPack().ice, water: { ...waterHere(), may: mayChange() }, last }, Date.now()),
     async press(what) {
       const put = await (what === 'water' ? fuelFromWater(mayChange) : fuelFromIce());
       last = typeof put === 'string' ? meltRefusal(put) : put;

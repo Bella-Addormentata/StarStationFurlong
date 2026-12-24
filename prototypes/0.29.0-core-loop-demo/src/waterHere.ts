@@ -14,10 +14,8 @@ import { oreOf } from './ore';
 import { meltedFor, packRoom, readPack, spendIce, stowFrom, tookAll, withPack } from './orePack';
 import { cleanPower } from './power';
 import { atlasComponents, type AtlasEntry } from './stationAtlas';
-import { shareWater, type WaterHere, type WaterNews } from './water';
+import { shareWater, type ModuleWater, type WaterHere } from './water';
 import { meltedOf, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
-
-interface ModuleWater { roomId: string; water: WaterNews }
 
 let others: readonly ModuleWater[] = [];
 let last: { own: OwnWater; others: readonly ModuleWater[]; is: WaterHere } | null = null;
@@ -27,7 +25,7 @@ let last: { own: OwnWater; others: readonly ModuleWater[]; is: WaterHere } | nul
 export function waterBeside(atlas: Record<string, AtlasEntry>, roomId: string): ModuleWater[] {
   const hull = atlasComponents(atlas).find((rooms) => rooms.has(roomId)) ?? new Set<string>();
   return [...hull].filter((id) => id !== roomId).sort()
-    .map((id) => ({ roomId: id, water: cleanPower(atlas[id]?.power)?.water ?? { brought: 0, pools: [] } }));
+    .map((id) => ({ roomId: id, name: atlas[id]?.name, water: cleanPower(atlas[id]?.power)?.water ?? { brought: 0, pools: [] } }));
 }
 
 /** …as last read; none out of a room. */
@@ -85,8 +83,9 @@ export async function meltIce(most = (): number => waterHere().room): Promise<nu
   });
 }
 
-/** Take ice out of what no pool here needs, as much as there is and the player's
- *  pack has room for. `may`: whether they may, asked when it is this one's turn. */
+/** Take ice out of what no pool needs, as much as went in here (water.ts) and the
+ *  player's pack has room for. `may`: whether they may, asked when it is this one's
+ *  turn. */
 export async function takeIce(may: () => boolean): Promise<number | 'coming' | 'unsaved'> {
   if (!roomStateHere()) return 'coming';
   const roomId = buildRoomId();
@@ -94,7 +93,7 @@ export async function takeIce(may: () => boolean): Promise<number | 'coming' | '
     // (Out of a room with no name it could never be told what came from which.)
     if (roomId === '' || buildRoomId() !== roomId || !may()) return 0;
     notePack();
-    const units = Math.min(waterHere().left, packRoom());
+    const units = Math.min(waterHere().own, packRoom());
     if (units < 1) return 0;
     if (!stowFrom(waterOf(roomId), oreOf({ ice: units }), (pack) => oreOf({ ice: tookOf(pack) }))) return 'unsaved';
     notePack();

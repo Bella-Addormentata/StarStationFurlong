@@ -54,6 +54,15 @@ describe("the wall computer's line", () => {
     expect(words(water(75, [30], 80), { may: true, ice: 30, room: 20 })).toMatch(/too\. MELT THE 30 ICE IN YOUR PACK TAKE 20 ICE INTO YOUR PACK$/);
   });
 
+  it('says of what went in at another module that it comes out again only there', () => {
+    const lab = { roomId: 'lab', name: 'Lab <3', water: { brought: 40, tanks: 80, pools: [] } };
+    const both = (id: string) => shareWater([{ roomId: 'hub', name: 'Hub', water: { brought: 25, pools: [{ needs: 30, at: 1 }] } }, lab], id);
+    const all = 'WATER Every pool, hot tub and plant rack in the 2 modules that share it is full. 35 of 80 ice is in the water tanks.';
+    expect(words(both('hub'), { may: true })).toBe(`${all} 10 ice of the water went in at Lab &lt;3, and comes out again only there. TAKE 25 ICE INTO YOUR PACK`);
+    expect(words(both('lab'), { may: true })).toBe(`${all} TAKE 35 ICE INTO YOUR PACK`);
+    expect(words(both('hub'))).toBe(all);
+  });
+
   it('says why nothing came of it', () => {
     expect(words(water(0, [], 80), { ice: 9 }, meltRefusal('coming'))).toContain('makes fuel of ice, too. This room is still coming in: try again in a moment. MELT');
     expect(words(water(9, [], 80), { may: true }, meltRefusal('unsaved'))).toContain('the ice stays where it is. TAKE');

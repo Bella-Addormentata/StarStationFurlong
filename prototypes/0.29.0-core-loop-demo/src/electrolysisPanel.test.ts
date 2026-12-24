@@ -65,7 +65,8 @@ it('says what came of the last try', () => {
 });
 
 describe('💧 with water in the tanks', () => {
-  const water = (left: number, may = true, tanks = 80) => ({ left, tanks, may });
+  /** So much is left, and all of it went in here, or as much as `own` says. */
+  const water = (left: number, may = true, tanks = 80, own = left) => ({ left, tanks, own, elsewhere: own < left ? ['Hub', 'Lab <3'] : [], may });
 
   it('makes fuel of that too, by a button of its own', () => {
     expect(words({ water: water(12) })).toBe('FUEL 100 of 600 WATER 12 of 80 ice SPLIT THE WATER OF 12 ICE FOR 240 FUEL');
@@ -87,6 +88,13 @@ describe('💧 with water in the tanks', () => {
     expect(words({ water: water(12, false), ice: 5 })).toBe(`FUEL 100 of 600 WATER 12 of 80 ice PUT IN 5 ICE FOR 100 FUEL ${not}`);
     expect(words({ water: water(12, false) })).toMatch(/25 ice would fill the tanks\. .* Bring it here in your pack\. Fuel out of the water there is here/);
     expect(words({ water: water(0, false) })).not.toContain(not);
+  });
+
+  it('makes none of what went in elsewhere, and says where that is', () => {
+    expect(words({ water: water(12, true, 80, 5) })).toBe('FUEL 100 of 600 WATER 12 of 80 ice SPLIT THE WATER OF 5 ICE FOR 100 FUEL 7 ice of the water went in at Hub and Lab &lt;3, and comes out again only there.');
+    expect(words({ water: water(12, true, 80, 0) })).toBe('FUEL 100 of 600 WATER 12 of 80 ice 25 ice would fill the tanks. It is dug at the Silent Ring. Bring it here in your pack. 12 ice of the water went in at Hub and Lab &lt;3, and comes out again only there.');
+    expect(words({ water: water(12, false, 80, 5) })).not.toContain('Hub');
+    expect(words({ water: water(12, true, 80, 5), fuel: 600 })).not.toContain('Hub');
   });
 
   it('⚗️ says so where the water makes more of one than there is room for', () => {

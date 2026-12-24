@@ -171,10 +171,12 @@ describe('💧 fuel of the water in the tanks', () => {
     expect([ownWater().brought, iceFuelMade()]).toEqual([14, 0]);
   });
 
-  it('may be of what came to another module that shares it', async () => {
-    setWaterBeside([{ roomId: 'lab', water: { brought: 6, pools: [] } }]);
-    expect(await fuelFromWater(owner)).toBe(6);
-    expect([ownWater(), tanksHere().fuel]).toEqual([expect.objectContaining({ brought: 0, owes: 6 }), 220]);
+  it('is of none that a pool needs, nor of what came to another module', async () => {
+    noteMelted('a', 5);
+    setWaterBeside([{ roomId: 'lab', water: { brought: 6, pools: [{ needs: 8, at: 1 }] } }]);
+    expect([await fuelFromWater(owner), ownWater().brought, tanksHere().fuel]).toEqual([3, 2, 160]);
+    setWaterBeside([{ roomId: 'lab', water: { brought: 60, pools: [] } }]);
+    expect([await fuelFromWater(owner), await fuelFromWater(owner), tanksHere().fuel]).toEqual([2, 0, 200]);
     setWaterBeside([]);
   });
 
