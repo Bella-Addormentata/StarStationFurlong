@@ -574,7 +574,7 @@ export class StationPlanView {
         row(`${percentDone(job)}% done. ${buildStatusText(job, { blocked: candidate?.blocked })}`, '#ff8a50'),
       );
     } else if (candidate) {
-      const min = minutesFor(apartSteps(candidate.dims, candidate.tanks), 1);
+      const min = minutesFor(apartSteps(candidate.dims, candidate.outside), 1);
       card.append(
         heading('Take apart'),
         row(candidate.blocked

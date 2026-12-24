@@ -11,7 +11,8 @@
  * ↔️ This module made longer: through whoever may change the room, and with
  * room left for it beside what else is built.
  *
- * 🛢️ Fuel tanks on its outside: likewise, and with nothing put where they are.
+ * 🛢️ ☀️ Fuel tanks and solar panels on its outside: likewise, and with nothing
+ * put where they are.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,7 +27,7 @@ const game = vi.hoisted(() => {
   };
   const window = {
     __ssfRoomId: 'hub', addEventListener() {}, removeEventListener() {}, setInterval, clearInterval, setTimeout, clearTimeout,
-    location: { search: '', hash: '' }, localStorage: g.localStorage,
+    location: { search: '', hash: '' }, localStorage: g.localStorage, innerWidth: 1600, innerHeight: 900,
   };
   g.window = window;
   g.document = { getElementById: () => null };
@@ -42,17 +43,17 @@ import { bindDoorLayoutDoc, defaultDoorLayoutRecords } from './doorLayoutDoc';
 import { bindDoorPolicy, writeDoorPolicy } from './doorPolicy';
 import { bindDoorsDoc, readDoor, writeDoorPairing, writeDoorTombstone } from './doorsDoc';
 import { setRoomDeedCheck, setRoomEditPermission } from './editMode';
-import { bindExteriorDoc, putTankIn, readHullTanks } from './exteriorDoc';
+import { bindExteriorDoc, putOnHull, readHullPanels, readHullTanks } from './exteriorDoc';
 import { DEFAULT_DIMS, bindFloorPlan, readRoomDims, roomPlanArrived, writeRoomDims } from './floorPlanDoc';
 import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { snapExteriorPos, validateExteriorPlacement } from './hull';
-import { startTanks, startTanksOff } from './hullTankJob';
+import { startPanels, startPanelsOff, startTanks, startTanksOff } from './hullJob';
 import { getPlayerId } from './identity';
 import { dropMint, keepMint, keptMint } from './mintedModules';
 import { jobIdOf, noMaterials } from './moduleBuild';
 import {
-  bindModuleBuildDoc, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tankBuilds, tendModuleBuilds, type NewBuild,
+  bindModuleBuildDoc, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, hullBuilds, tendModuleBuilds, type NewBuild,
 } from './moduleBuildDoc';
 import { startLengthJob } from './moduleLengthDoc';
 import { buildSteps, moduleBill } from './moduleSize';
@@ -458,11 +459,11 @@ describe("this module's own length", () => {
   });
 });
 
-describe('the fuel tanks on its outside', () => {
+describe('the fuel tanks and solar panels on its outside', () => {
   const FAT = { across: 6, long: 12 };
   let docking: DoorDockingPortSystem;
   let mayChange: boolean;
-  const job = () => jobIdOf(tankBuilds()[0].record);
+  const job = () => jobIdOf(hullBuilds()[0].record);
   const sides = () => readHullTanks().map(({ side }) => side);
 
   beforeEach(() => {
@@ -488,14 +489,14 @@ describe('the fuel tanks on its outside', () => {
   it('are there at the end of the work, through someone who may change the room', () => {
     expect(startTanks('hub', ['ridge', 'floor'], FAT)).toBeNull();
     docking.endBuilds();
-    expect([tankBuilds().length, sides()]).toEqual([1, []]);
+    expect([hullBuilds().length, sides()]).toEqual([1, []]);
     skipToTheEnd();
     mayChange = false;
     docking.endBuilds();
     expect([docking.buildBlocker(job()), docking.mayCancelBuild(job()), sides()]).toEqual(['that takes someone who may change this room', false, []]);
     mayChange = true;
     docking.endBuilds();
-    expect([tankBuilds(), sides()]).toEqual([[], ['ridge', 'floor']]);
+    expect([hullBuilds(), sides()]).toEqual([[], ['ridge', 'floor']]);
   });
 
   it('wait for the end of a flight, like those that come off', () => {
@@ -513,7 +514,7 @@ describe('the fuel tanks on its outside', () => {
     startTanks('hub', ['ridge'], FAT);
     skipBuildStep();
     docking.cancelBuild(job());
-    expect([tankBuilds(), sides()]).toEqual([[], []]);
+    expect([hullBuilds(), sides()]).toEqual([[], []]);
   });
 
   it('are not taken off when they are gone by then', () => {
@@ -523,7 +524,7 @@ describe('the fuel tanks on its outside', () => {
     startTanksOff('hub', ['ridge']);
     game.doc!.getMap('exterior').delete('tank:ridge');
     docking.endBuilds();
-    expect(tankBuilds()).toEqual([]);
+    expect(hullBuilds()).toEqual([]);
   });
 
   it('are what the view shows while they are looked at, and another length picked is after that', () => {
@@ -531,10 +532,45 @@ describe('the fuel tanks on its outside', () => {
     const looked = vi.spyOn(docking['ownTanks'], 'picked').mockReturnValue({ up: [{ side: 'ridge', ...FAT, along: 0 }], off: [] });
     docking['seeThroughHull'] = docking['faintShell']; // no canvas to paint it on
     docking['updateProvisionGhost']('east');
-    expect(docking['provisionGhost']!.name).toBe('tank-ghosts');
+    expect(docking['provisionGhost']!.name).toBe('hull-ghosts');
     looked.mockReturnValue(null);
     docking['updateProvisionGhost']('east');
     expect(docking['provisionGhost']!.name).toBe('length-ghost');
+  });
+
+  it('have the view on them wide enough for a solar wing, picked or there', () => {
+    const wing = { kind: 'wing', side: 'ridge', wide: 12, long: 18, along: 0 } as const;
+    const plain = docking['viewOfOutside']();
+    expect(plain).toBeGreaterThan(24);
+    expect(docking['viewOfOutside']([{ side: 'ridge', ...FAT, along: 0 }])).toBe(plain);
+    expect(docking['viewOfOutside']([wing])).toBeGreaterThan(1.4 * plain);
+    expect(docking['viewOfOutside']([{ ...wing, side: 'wall-pos' }])).toBeLessThan(docking['viewOfOutside']([wing]));
+    putOnHull(game.doc!, { ...wing, took: noMaterials(), job: 'hub@1' });
+    expect(docking['viewOfOutside']()).toBe(docking['viewOfOutside']([wing]));
+  });
+
+  it('go up and come off again, solar panels like tanks, and are what the view shows', () => {
+    expect(startPanels('hub', ['ridge'], { kind: 'wing', wide: 12, long: 18 })).toBeNull();
+    skipToTheEnd();
+    mayChange = false;
+    docking.endBuilds();
+    expect([docking.buildBlocker(job()), readHullPanels()]).toEqual(['that takes someone who may change this room', []]);
+    mayChange = true;
+    docking.endBuilds();
+    expect(readHullPanels()).toMatchObject([{ side: 'ridge', kind: 'wing' }]);
+    vi.spyOn(docking['ownPanels'], 'picked').mockReturnValue({ up: [{ kind: 'flat', side: 'floor', wide: 3, long: 12, along: 0 }], off: [readHullPanels()[0]] });
+    docking['seeThroughHull'] = docking['faintShell']; // no canvas to paint it on
+    docking['updateProvisionGhost']('east');
+    const ghosts = docking['provisionGhost']!;
+    // The panel and what is under it; the wing's mount and its sheets.
+    expect([ghosts.name, ghosts.children.length]).toEqual(['hull-ghosts', 4]);
+    const box = new THREE.Box3().setFromObject(ghosts);
+    expect(box.max.y).toBeGreaterThan(22);
+    expect(box.min.y).toBeLessThan(-1.5);
+    expect(startPanelsOff('hub', ['ridge'])).toBeNull();
+    skipToTheEnd();
+    docking.endBuilds();
+    expect([hullBuilds(), readHullPanels()]).toEqual([[], []]);
   });
 
   it('leave no room for a module or an engine where they lie', () => {
@@ -548,7 +584,7 @@ describe('the fuel tanks on its outside', () => {
     const engine: FurnitureItem = { id: 'e', kind: 'engine-block', pos: at, rot: at.rot, movable: true };
     const fits = () => validateExteriorPlacement(engine, at, at.rot).ok;
     expect([clash(2), clash(5), fits()]).toEqual([null, null, true]);
-    putTankIn(game.doc!, { side: 'wall-pos', across: 4.5, long: 8, along: -8, took: noMaterials(), job: 'hub@1' });
+    putOnHull(game.doc!, { side: 'wall-pos', across: 4.5, long: 8, along: -8, took: noMaterials(), job: 'hub@1' });
     expect([clash(2), clash(5), fits()]).toEqual([null, 'a fuel tank on this module', false]);
   });
 });

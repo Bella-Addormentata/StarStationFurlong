@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection';
-import { TANK_ACROSS, TANK_GAP, tankLine, thickestOn, type HullTank } from './hullTank';
+import { tankLine } from './hullFitting';
+import { TANK_ACROSS, TANK_GAP, thickestOn, type HullTank } from './hullTank';
 import { formOf, onBarrel, tankBox, tankParts, tankPieces } from './hullTankParts';
 import { STEP_WORDS } from './moduleBuild';
 import { OFF_WALL } from './moduleBuildParts';

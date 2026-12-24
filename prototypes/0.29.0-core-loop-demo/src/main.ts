@@ -336,7 +336,7 @@ import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
 import {
-  bindModuleBuildDoc, doorHeldBy, doorsHeld, readRoomBuilds, subscribeModuleBuilds, tankBuilds, tendModuleBuilds,
+  bindModuleBuildDoc, doorHeldBy, doorsHeld, hullBuilds, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
 import { newsOf, type BuildNews } from "./moduleBuildNews";
 import { dropMint, keepMint, keptMint, keptMints, stampMints, type MintedModule } from "./mintedModules";
@@ -431,7 +431,7 @@ import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAs
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
 import { answerSays } from "./helmDocking";
-import { bindExteriorDoc, readHullTanks, subscribeExterior } from "./exteriorDoc";
+import { bindExteriorDoc, readFittings, readHullPanels, readHullTanks, subscribeExterior } from "./exteriorDoc";
 import {
   bindFloorPlan, roomPlanArrived, subscribeFloorPlan, readRoomDims, writeRoomDims, endCupolaWalls, lateralBefore, roomHalfExtents, type RoomDims,
 } from "./floorPlanDoc";
@@ -575,7 +575,6 @@ import { RoomWait } from "./roomWait";
 import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
   refreshExteriorView,
-  setExteriorOwnerCheck,
   setExteriorRoomId,
   setPlacementFramingRelease,
   showEnterRoomBubble,
@@ -3747,8 +3746,8 @@ async function joinRoomAtEpoch(
     subscribeDoorPolicyRecords(() => harvestStationAtlas());
     // 🏗️ The modules being built here: World draws them, the rest of the
     // station hears of them, and as one is begun, called off or joined, its
-    // door's gate closes or opens (doorPolicy.ts). 🛢️ A fuel tank in hand is
-    // World's to draw, and until then or after that the hull's.
+    // door's gate closes or opens (doorPolicy.ts). 🛢️☀️ A fuel tank or a solar
+    // panel in hand is World's to draw, and until then or after that the hull's.
     let builtAt = "";
     let newsTold = "";
     subscribeModuleBuilds(() => {
@@ -3758,7 +3757,7 @@ async function joinRoomAtEpoch(
         newsTold = news;
         harvestStationAtlas();
       }
-      const held = JSON.stringify([[...doorsHeld().keys()], tankBuilds().map(({ record }) => jobIdOf(record))]);
+      const held = JSON.stringify([[...doorsHeld().keys()], hullBuilds().map(({ record }) => jobIdOf(record))]);
       if (held === builtAt) return;
       builtAt = held;
       world?.dockingSystem?.refreshPolicyUI();
@@ -3961,15 +3960,14 @@ async function joinRoomAtEpoch(
     // 🚀 The same rule gates the helm: a station room never departs, and never
     // takes its location from the ship's flight record.
     setStationRoomCheck(() => stationRoomCause(activeBootstrap?.roomId ?? "", readPhysicalDoors().values()));
-    // 🛰️ #65: solar-panel changes (any client) rebuild an ACTIVE exterior view,
-    // and the toolbar's ADD button follows ownership of the current room.
-    // 🛢️ So does a fuel tank put up on the hull or taken off it, which the
-    // rest of the station hears of as well.
-    let tanksTold = "";
+    // 🛰️🛢️☀️ A fuel tank or a solar panel put up on the hull or taken off it
+    // (by any player's game) rebuilds an ACTIVE exterior view, and the rest of
+    // the station hears of it as well.
+    let outsideTold = "";
     subscribeExterior(() => {
-      const tanks = JSON.stringify(readHullTanks());
-      if (tanks !== tanksTold) {
-        tanksTold = tanks;
+      const outside = JSON.stringify(readFittings());
+      if (outside !== outsideTold) {
+        outsideTold = outside;
         world?.refreshBuilds();
         world?.dockingSystem?.refreshPolicyUI();
         harvestStationAtlas();
@@ -3996,15 +3994,9 @@ async function joinRoomAtEpoch(
       // 🛑🛰️ #80 S5: … and the station-through-the-window shells fill in with it.
       world?.refreshFpNeighbourShells();
     });
-    setExteriorOwnerCheck(() => {
-      const ownerVal =
-        (yjsSync?.doc.getMap("roomInfo").get("owner") as string | undefined) ??
-        "";
-      return isLocalPlayerRoomOwner(ownerVal);
-    });
-    // 🚀 #30 SH2/SH3: the helm's writes are owner-gated at the UI. Same seam
-    // as the exterior owner check — dev-phase honest-client posture (signed
-    // enforcement lives in a later slice, plan §7 SH5).
+    // 🚀 #30 SH2/SH3: the helm's writes are owner-gated at the UI — dev-phase
+    // honest-client posture (signed enforcement lives in a later slice, plan §7
+    // SH5).
     // 🖥 The flight computer's PIN lends the helm (isLocalHelmPilot).
     setHelmOwnerCheck(isLocalHelmPilot);
     setStationHelmCommanderCheck(isLocalHelmPilot);
@@ -7052,7 +7044,6 @@ function resolveOwnerLabel(owner: string): string {
  *    · docking + door policy .. dockingSystem.onOwnerCheck (the ships that ask
  *      for a gate too: tellOwnerOfAsks)
  *    · the room-NAME editor ... the roomInfo 'name' write
- *    · the exterior view ...... setExteriorOwnerCheck
  *    · the ship's helm ........ setHelmOwnerCheck (REFUEL / DEPART / arrival —
  *      "if you could rearrange the furniture, you can fly the ship", plan §6)
  *    · the station helm ....... setStationHelmCommanderCheck (trim burns — the
@@ -7372,7 +7363,8 @@ function harvestStationAtlas(): void {
   const deedOwner = deedOwnerIn(sync.doc, roomId);
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
-    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), builds: buildNewsHere(), doors,
+    roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
+    builds: buildNewsHere(), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

@@ -1,13 +1,14 @@
 /**
  * 📐 A size on a door's panel, ◀ 12 m ▶: the diameter and the length of a new
- * module, the length of the room's own, and how thick and how long the fuel
- * tanks on its outside are to be.
+ * module, the length of the room's own, and the sizes of the fuel tanks and
+ * solar panels to go on its outside.
  */
 
 import { ROOM_TILE_MAX, TILE_SIZE } from './floorPlanDoc';
 
-/** `own`: this module's length. `thick`, `tank`: a fuel tank's two sizes. */
-export type SizeWay = 'across' | 'long' | 'own' | 'thick' | 'tank';
+/** `own`: this module's length. `thick`, `tank`: a fuel tank's two sizes.
+ *  `wide`, `panel`: a solar panel's. */
+export type SizeWay = 'across' | 'long' | 'own' | 'thick' | 'tank' | 'wide' | 'panel';
 
 export function sizeControl(way: SizeWay, label: string, title: string): string {
   const button = (end: 'less' | 'more', sign: string) =>

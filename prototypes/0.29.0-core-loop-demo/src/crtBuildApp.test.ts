@@ -5,7 +5,7 @@ import { DEFAULT_DIMS } from './floorPlanDoc';
 import type { HullTank } from './hullTank';
 import { noMaterials, progressAt, reachOf, type ModuleBuild } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
-import { apartSteps, buildSteps, lengthSteps, moduleBill, tankSteps } from './moduleSize';
+import { apartSteps, buildSteps, lengthSteps, moduleBill, hullSteps } from './moduleSize';
 import type { AtlasEntry } from './stationAtlas';
 
 const build = (roomId: string, name: string, doorId: string, over: Partial<ModuleBuild> = {}): ModuleBuild => ({
@@ -64,7 +64,7 @@ describe('BUILD on the computer desk', () => {
 
   it('lists the tanks going up outside this module, and at another one', () => {
     const tanks: HullTank[] = [{ side: 'ridge', across: 3, long: 12, along: 0 }, { side: 'floor', across: 3, long: 12, along: 0 }];
-    const steps = tankSteps(tanks);
+    const steps = hullSteps(tanks);
     const outside: ModuleBuild = {
       ...build('hub', 'Hub', ''), progress: progressAt(steps, 0), hours: 0, crew: [], state: 'materials',
       record: { kind: 'tanks', roomId: 'hub', name: '2 fuel tanks', dims: DEFAULT_DIMS, tanks, steps, startedAt: 9 },

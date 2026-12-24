@@ -23,7 +23,7 @@ import {
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
 import { ROT_WALL, isExteriorItem } from './hull';
-import { tankCount, tankInRun, type HullTank } from './hullTank';
+import { aFitting, fittingCount, inRun, type HullFitting } from './hullFitting';
 import { endWallsOf, lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
@@ -38,8 +38,8 @@ export interface RoomLayout {
   furniture: ReadonlyMap<string, FurnitureRecord>;
   doors: ReadonlyMap<string, DoorLayoutRecord>;
   windows: ReadonlyMap<string, WindowLayoutRecord>;
-  /** The fuel tanks outside, those being put there too. */
-  tanks: readonly HullTank[];
+  /** The fuel tanks and solar panels outside, those being put there too. */
+  outside: readonly HullFitting[];
   cupolas: readonly CupolaWall[];
   /** The robots' routines, by charging dock: a script walks to places. */
   robots: ReadonlyMap<string, RobotConfig>;
@@ -114,7 +114,7 @@ export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): Chang
       // A door on an end wall goes with its wall, and stays where it is on it.
       doors: mapped(room.doors, (d) => movedDoor(d, shift)),
       windows: mapped(room.windows, (w) => movedWindow(w, shift)),
-      tanks: room.tanks.map((t) => movedWindow(t, shift)),
+      outside: room.outside.map((f) => movedWindow(f, shift)),
       robots: mapped(room.robots, (r) => (!r.script ? r : {
         ...r, script: movedScript(r.script, shift).map((step) => (step.kind === 'goto' ? { ...step, ...onFloor(step) } : step)),
       })),
@@ -148,8 +148,9 @@ export function inTheWay(room: RoomLayout, end: DoorWall, to: RoomDims, doorName
   const { room: next, withCap } = withLength(room, end, to);
   if (lengthOf(to) < lengthOf(room.dims)) {
     const run = straightRun(next);
-    const tanks = next.tanks.filter((t) => !tankInRun(t, run)).length;
-    if (tanks > 0) return `${tanks === 1 ? 'a fuel tank' : tankCount(tanks)} outside ${tanks === 1 ? 'reaches' : 'reach'} into the part that would go: take ${tanks === 1 ? 'it' : 'them'} off first`;
+    const past = next.outside.filter((f) => !inRun(f, run));
+    const one = past.length === 1;
+    if (past.length > 0) return `${one ? aFitting(past[0]) : fittingCount(past)} outside ${one ? 'reaches' : 'reach'} into the part that would go: take ${one ? 'it' : 'them'} off first`;
     const gone = inPartThatGoes(room, next, withCap, end, doorName);
     if (gone.length > 0) return `${listed(gone)} ${gone.length === 1 ? 'is' : 'are'} in the part that would go: move ${gone.length === 1 ? 'it' : 'them'} first`;
   }

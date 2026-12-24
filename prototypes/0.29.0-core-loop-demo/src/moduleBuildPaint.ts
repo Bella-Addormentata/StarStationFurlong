@@ -14,7 +14,7 @@ import * as THREE from 'three';
 
 /** The painted picture's size, pixels. */
 const WIDE = 1024;
-const HIGH = 1536;
+const HIGH = 2048;
 
 /** A patch: left, top, width, height in pixels. */
 type Patch = readonly [number, number, number, number];
@@ -60,6 +60,17 @@ export const PATCHES = {
   brass: [896, 1408, 64, 64],
   brassBolt: [960, 1408, 64, 64],
   fuelPipe: [768, 1472, 256, 32],
+  // The solar panels: a field of eight cells by four, and six metres of a
+  // wing's sheet, with pale lines between its cells and with orange ones.
+  cells: [0, 1536, 512, 256],
+  sheet: [512, 1536, 512, 256],
+  sheetGold: [0, 1792, 512, 256],
+  goldRail: [512, 1792, 64, 256],
+  darkRail: [576, 1792, 256, 64],
+  steelLight: [576, 1856, 64, 64],
+  gusset: [640, 1856, 64, 64],
+  pale: [704, 1856, 64, 64],
+  boom: [768, 1856, 64, 64],
 } as const satisfies Record<string, Patch>;
 
 export type PatchName = keyof typeof PATCHES;
@@ -400,6 +411,7 @@ function paint(ctx: Ctx): void {
   for (let k = 0; k < 4; k++) ctx.fillRect(p.vent[0] + 22, p.vent[1] + 24 + k * 22, 84, 10);
 
   paintGold(ctx);
+  paintSolar(ctx);
 }
 
 // ── Gold foil ────────────────────────────────────────────────────────────────
@@ -643,6 +655,155 @@ function paintGold(ctx: Ctx): void {
     ctx.fillRect(x, y + h - 5, w, 5);
     disc(ctx, x + w / 2, y + h / 2, 10, '#e2c78d', 4);
   }
+}
+
+// ── Solar cells ──────────────────────────────────────────────────────────────
+
+const CELL = '#32315a';
+const CELL_DARK = '#28274a';
+const CELL_LIGHT = '#6483b0';
+const PALE = '#c3cad3';
+const HEM = '#c98a4e';
+
+/** Where the sky shines on the cells: soft patches of light, on the slant. */
+function sheen(ctx: Ctx, [x, y, w, h]: Patch, spots: ReadonlyArray<readonly [x: number, y: number, r: number, strong: number]>): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  for (const [sx, sy, r, strong] of spots) {
+    ctx.save();
+    ctx.translate(x + sx * w, y + sy * h);
+    ctx.rotate(-0.5);
+    ctx.scale(1.5, 1);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r * h);
+    g.addColorStop(0, CELL_LIGHT);
+    g.addColorStop(1, 'rgba(100,131,176,0)');
+    ctx.globalAlpha = strong;
+    ctx.fillStyle = g;
+    ctx.fillRect(-r * h, -r * h, 2 * r * h, 2 * r * h);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function paintSolar(ctx: Ctx): void {
+  const rnd = noise(1224);
+  const p = PATCHES;
+
+  // A field of square cells with their corners cut off, three thin wires down
+  // each, on a pale sheet.
+  {
+    const [x, y, w, h] = p.cells;
+    ctx.fillStyle = PALE;
+    ctx.fillRect(x, y, w, h);
+    const [cols, rows] = [8, 4];
+    // As onPatch has it: the cells are where the gutter ends.
+    const [cw, ch] = [(w - GUTTER) / cols, (h - GUTTER) / rows];
+    const shape = (i: number, k: number): Point[] => {
+      const [l, t] = [x + GUTTER / 2 + i * cw + 1.4, y + GUTTER / 2 + k * ch + 1.4];
+      const [r, b, cut] = [l + cw - 2.8, t + ch - 2.8, 6];
+      return [[l + cut, t], [r - cut, t], [r, t + cut], [r, b - cut], [r - cut, b], [l + cut, b], [l, b - cut], [l, t + cut]];
+    };
+    const every = Array.from({ length: rows * cols }, (_, n) => shape(n % cols, Math.floor(n / cols)));
+    for (const cell of every) fillPolygon(ctx, cell, rnd() < 0.3 ? CELL_DARK : CELL, 1);
+    ctx.save();
+    ctx.beginPath();
+    for (const cell of every) cell.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.clip();
+    sheen(ctx, p.cells, [[0.36, 0.55, 0.62, 0.8], [0.9, 0.3, 0.5, 0.55]]);
+    for (const cell of every) {
+      const [left, top] = [cell[7][0], cell[0][1]];
+      for (const at of [0.27, 0.5, 0.73]) line(ctx, [[left + at * (cw - 2.8), top], [left + at * (cw - 2.8), top + ch]], '#8f9dbb', 1.5, 0.6);
+    }
+    ctx.restore();
+  }
+
+  // A wing's sheet: small cells, a stronger line round every four by four, and
+  // an orange hem along both sides.
+  for (const [patch, strong, faint] of [[p.sheet, '#a9b4c8', '#66719a'], [p.sheetGold, '#b98550', '#66719a']] as const) {
+    const [x, y, w, h] = patch;
+    ctx.fillStyle = CELL;
+    ctx.fillRect(x, y, w, h);
+    const HEMMED = 17;
+    const [cols, rows] = [20, 8];
+    const [cw, ch] = [w / cols, (h - 2 * HEMMED) / rows];
+    for (let i = 0; i < cols; i++) {
+      for (let k = 0; k < rows; k++) {
+        if (rnd() < 0.7) continue;
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = CELL_DARK;
+        ctx.fillRect(x + i * cw, y + HEMMED + k * ch, cw, ch);
+      }
+    }
+    ctx.globalAlpha = 1;
+    // Light at one end, on the slant: two lengths meet there.
+    {
+      const g = ctx.createLinearGradient(x + w * 0.38, y + h * 0.95, x + w, y + h * 0.5);
+      g.addColorStop(0, 'rgba(100,131,176,0)');
+      g.addColorStop(0.55, 'rgba(100,131,176,0.35)');
+      g.addColorStop(1, 'rgba(100,131,176,0.95)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+    }
+    const down = (i: number, color: string, width: number) => line(ctx, [[x + i * cw, y], [x + i * cw, y + h]], color, width);
+    const over = (k: number, color: string, width: number) => line(ctx, [[x, y + HEMMED + k * ch], [x + w, y + HEMMED + k * ch]], color, width);
+    for (let i = 0; i <= cols; i++) if (i % 4 !== 0) down(i, faint, 2);
+    for (let k = 1; k < rows; k++) if (k !== 4) over(k, faint, 2);
+    const wide = patch === p.sheet ? 3.2 : 4.4;
+    for (let i = 0; i <= cols; i += 4) down(i, strong, wide);
+    over(4, strong, wide);
+    for (const [top, inner] of [[y, y + HEMMED], [y + h - HEMMED, y + h - HEMMED]]) {
+      ctx.fillStyle = HEM;
+      ctx.fillRect(x, top, w, HEMMED);
+      for (let i = 0; i < 26; i++) {
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = rnd() < 0.5 ? '#e6ae74' : '#97602f';
+        ctx.fillRect(x + rnd() * (w - 26), top + rnd() * (HEMMED - 4), 10 + rnd() * 16, 3);
+      }
+      ctx.globalAlpha = 1;
+      line(ctx, [[x, inner], [x + w, inner]], '#4c321d', 2);
+    }
+  }
+
+  // The gold rail between two lengths of a panel, and the dark side of its
+  // frame.
+  {
+    const [x, y, w, h] = p.goldRail;
+    ctx.fillStyle = '#c9a463';
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 16; i++) {
+      ctx.globalAlpha = 0.35 + rnd() * 0.3;
+      ctx.fillStyle = rnd() < 0.5 ? '#ecd49a' : '#8a6836';
+      ctx.fillRect(x + 6 + rnd() * 30, y + rnd() * (h - 30), 8 + rnd() * 16, 10 + rnd() * 24);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = GOLD_INK;
+    ctx.fillRect(x, y, 9, h);
+    ctx.fillRect(x + w - 9, y, 9, h);
+    for (const at of [0.2, 0.5, 0.8]) ctx.fillRect(x, y + at * h, w, 4);
+  }
+  {
+    const [x, y, w, h] = p.darkRail;
+    steel(ctx, p.darkRail, rnd, '#4a535c');
+    ctx.fillStyle = INK;
+    ctx.fillRect(x, y, w, 9);
+    ctx.fillRect(x, y + h - 9, w, 9);
+  }
+  steel(ctx, p.steelLight, rnd, '#9aa4aa');
+  steel(ctx, p.boom, rnd, '#737b7d');
+  {
+    const [x, y, w, h] = p.gusset;
+    ctx.fillStyle = '#a06a33';
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#c58f4e';
+    ctx.fillRect(x + 12, y + 10, 26, 34);
+    ctx.globalAlpha = 1;
+    outline(ctx, p.gusset, 5, GOLD_INK);
+  }
+  ctx.fillStyle = PALE;
+  ctx.fillRect(...p.pale);
 }
 
 let picture: THREE.CanvasTexture | null = null;

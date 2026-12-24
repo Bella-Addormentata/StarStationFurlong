@@ -1,7 +1,7 @@
 /** ⛽ What a module's fuel tanks hold, the small ones and those round its hull. */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { bindExteriorDoc, dropTankIn, putTankIn, readHullTanks } from './exteriorDoc';
+import { bindExteriorDoc, takeOffHull, putOnHull, readHullTanks } from './exteriorDoc';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import type { HullTank } from './hullTank';
 import { noMaterials } from './moduleBuild';
@@ -16,7 +16,7 @@ let doc: Y.Doc;
 let saved: FurnitureItem[] = [];
 const fit = (...kinds: string[]) => FURNITURE.push(...kinds.map((kind, i): FurnitureItem =>
   ({ id: `${kind}-${i}`, kind: kind as FurnitureItem['kind'], pos: { x: 0, z: 0 }, rot: 0, movable: true })));
-const mount = (tank: HullTank) => putTankIn(doc, { ...tank, took: noMaterials(), job: 'hub@1' });
+const mount = (tank: HullTank) => putOnHull(doc, { ...tank, took: noMaterials(), job: 'hub@1' });
 const THIN: HullTank = { side: 'roof-neg', across: 3, long: 12, along: 0 };
 
 beforeEach(() => {
@@ -43,7 +43,7 @@ describe("a module's fuel tanks", () => {
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([false, 0]);
     mount(THIN);
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 2400]);
-    dropTankIn(doc, readHullTanks()[0]);
+    takeOffHull(doc, readHullTanks()[0]);
     fit('fuel-tank');
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 100]);
   });

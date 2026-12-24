@@ -6,29 +6,13 @@ import { describe, expect, it } from 'vitest';
 import { cupolaPlans, cupolaStripRun } from './cupola';
 import { DOCK_HALF_LEN } from './adapter';
 import type { DoorWall } from './doorLayoutDoc';
-import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection';
 import {
-  TANK_ACROSS,
-  clearOfDoors,
-  doorByTank,
-  isHullTank,
-  isTankSize,
-  longestIn,
-  middleOfSide,
-  pastWall,
-  placeTank,
-  planOf,
-  runsInto,
-  sideOfWall,
-  tankBlocker,
-  tankHolds,
-  tankLine,
-  tankMiddle,
-  tanksMeet,
-  thickestOn,
-  type HullPlan,
+  bodiesMeet, clearOfDoors, doorBy, fittingBlocker, hullBody, pastWall, placeFitting, planOf, sideOfWall, tankLine, type Hits, type HullPlan,
   type HullSpan,
-  type HullTank,
+} from './hullFitting';
+import { SURFACES, computeOctagonProfile, middleOfSide, type HullSurface } from './hullSection';
+import {
+  TANK_ACROSS, isHullTank, isTankSize, longestIn, tankHolds, tankMiddle, thickestOn, type HullTank, type TankSize,
 } from './hullTank';
 import { TANK_CAPACITY } from './shipDoc';
 
@@ -38,8 +22,9 @@ const tank = (side: HullSurface, across: number, long = 12, along = 0): HullTank
 
 const plan = (over: Partial<HullPlan> = {}): HullPlan => {
   const profile = over.profile ?? TWELVE;
-  return { profile, run: [-profile.longHalf, profile.longHalf], taken: [], tanks: [], ...over };
+  return { profile, run: [-profile.longHalf, profile.longHalf], taken: [], fittings: [], ...over };
 };
+const placeTank = (on: HullPlan, side: HullSurface, size: TankSize, hits: Hits) => placeFitting<HullTank>(on, { side, ...size }, hits);
 const nothing = () => null;
 const door = (side: HullSurface, at: number, name = 'DOOR 2'): HullSpan => ({ side, from: at - 1.8, to: at + 1.8, name, door: true });
 
@@ -91,9 +76,9 @@ describe('where a tank lies', () => {
       for (const across of TANK_ACROSS.filter((t) => t <= thickestOn(profile))) {
         const lines = SURFACES.map((side) => tankLine(profile, tank(side, across, 6)));
         lines.forEach((line, i) => {
-          expect(runsInto(line, profile, here), `${across} on ${w}, ${SURFACES[i]}`).toBe(false);
+          expect(bodiesMeet(line, hullBody(profile, here)), `${across} on ${w}, ${SURFACES[i]}`).toBe(false);
           lines.slice(i + 1).forEach((other, k) => {
-            expect(tanksMeet(line, other), `${across} on ${w}, ${SURFACES[i]} and ${SURFACES[i + 1 + k]}`).toBe(false);
+            expect(bodiesMeet(line, other), `${across} on ${w}, ${SURFACES[i]} and ${SURFACES[i + 1 + k]}`).toBe(false);
           });
         });
       }
@@ -121,9 +106,9 @@ describe('where a tank lies', () => {
 describe('what fits on a side', () => {
   it('takes a tank to a side, lying in the middle', () => {
     for (const side of SURFACES) {
-      expect(placeTank(plan(), side, { across: 6, long: 12 }, nothing)).toEqual({ tank: tank(side, 6) });
+      expect(placeTank(plan(), side, { across: 6, long: 12 }, nothing)).toEqual({ at: tank(side, 6) });
     }
-    expect(placeTank(plan({ tanks: [tank('ridge', 3)] }), 'ridge', { across: 3, long: 6 }, nothing))
+    expect(placeTank(plan({ fittings: [tank('ridge', 3)] }), 'ridge', { across: 3, long: 6 }, nothing))
       .toEqual({ refusal: 'there is a fuel tank already' });
   });
 
@@ -136,11 +121,11 @@ describe('what fits on a side', () => {
 
   it('goes beside a door or a window in its wall, or not at all', () => {
     const long = plan({ profile: module(12, 24), taken: [door('wall-pos', 0)] });
-    expect(placeTank(long, 'wall-pos', { across: 6, long: 10 }, nothing)).toEqual({ tank: tank('wall-pos', 6, 10, -6.8) });
+    expect(placeTank(long, 'wall-pos', { across: 6, long: 10 }, nothing)).toEqual({ at: tank('wall-pos', 6, 10, -6.8) });
     expect(placeTank(long, 'wall-pos', { across: 6, long: 12 }, nothing))
       .toEqual({ refusal: 'DOOR 2 is in the way: 10 m is the longest that fits' });
     const window = plan({ taken: [{ side: 'roof-neg', from: 1, to: 4, name: 'a window' }] });
-    expect(placeTank(window, 'roof-neg', { across: 3, long: 6 }, nothing)).toEqual({ tank: tank('roof-neg', 3, 6, -2) });
+    expect(placeTank(window, 'roof-neg', { across: 3, long: 6 }, nothing)).toEqual({ at: tank('roof-neg', 3, 6, -2) });
     expect(placeTank(window, 'roof-neg', { across: 3, long: 8 }, nothing))
       .toEqual({ refusal: 'a window is in the way: 6 m is the longest that fits' });
     const both = plan({ taken: [door('wall-pos', 0), { side: 'wall-pos', from: -5, to: -2, name: 'a window' }] });
@@ -152,8 +137,8 @@ describe('what fits on a side', () => {
     const run = cupolaStripRun(cupolaPlans({ halfX: 6, halfZ: 9 }, ['y+']), 9);
     expect(run[1]).toBeLessThan(9);
     const res = placeTank(plan({ profile, run }), 'ridge', { across: 3, long: 10 }, nothing);
-    if (!('tank' in res)) throw new Error(res.refusal);
-    expect(res.tank.along + 5).toBeLessThanOrEqual(run[1] + 1e-6);
+    if (!('at' in res)) throw new Error(res.refusal);
+    expect(res.at.along + 5).toBeLessThanOrEqual(run[1] + 1e-6);
     expect(placeTank(plan({ profile, run }), 'ridge', { across: 3, long: 18 }, nothing))
       .toEqual({ refusal: expect.stringMatching(/^the cupola is in the way: \d+ m is the longest that fits$/) });
   });
@@ -161,31 +146,31 @@ describe('what fits on a side', () => {
   it('looks for a place where it runs into nothing', () => {
     const far = plan({ profile: module(12, 30) });
     // Something past the middle.
-    const hits = (t: HullTank) => (t.along + t.long / 2 > 2.5 ? 'Workshop' : null);
+    const hits: Hits = (t) => (t.along + t.long / 2 > 2.5 ? 'Workshop' : null);
     const res = placeTank(far, 'wall-neg', { across: 3, long: 12 }, hits);
-    expect(res).toEqual({ tank: tank('wall-neg', 3, 12, -4) });
+    expect(res).toEqual({ at: tank('wall-neg', 3, 12, -4) });
     expect(placeTank(far, 'wall-neg', { across: 3, long: 30 }, hits)).toEqual({ refusal: 'it would run into Workshop' });
   });
 
   it('answers for a tank where it is as for one still to be placed', () => {
-    expect(tankBlocker(plan(), tank('ridge', 3), nothing)).toBeNull();
-    expect(tankBlocker(plan(), tank('ridge', 3, 12, 1), nothing)).toBe('it would reach past the end of the straight sides');
-    expect(tankBlocker(plan({ taken: [door('ridge', 0)] }), tank('ridge', 3, 6), nothing)).toBe('DOOR 2 is in the way');
-    expect(tankBlocker(plan(), tank('ridge', 3), () => 'Workshop')).toBe('it would run into Workshop');
+    expect(fittingBlocker(plan(), tank('ridge', 3), nothing)).toBeNull();
+    expect(fittingBlocker(plan(), tank('ridge', 3, 12, 1), nothing)).toBe('it would reach past the end of the straight sides');
+    expect(fittingBlocker(plan({ taken: [door('ridge', 0)] }), tank('ridge', 3, 6), nothing)).toBe('DOOR 2 is in the way');
+    expect(fittingBlocker(plan(), tank('ridge', 3), () => 'Workshop')).toBe('it would run into Workshop');
     // Beside it there is room.
-    expect(tankBlocker(plan({ profile: module(12, 24), taken: [door('ridge', 0)] }), tank('ridge', 3, 6, 4.8), nothing)).toBeNull();
+    expect(fittingBlocker(plan({ profile: module(12, 24), taken: [door('ridge', 0)] }), tank('ridge', 3, 6, 4.8), nothing)).toBeNull();
   });
 });
 
 describe('a module joined at a door beside the tanks', () => {
   it('keeps the thin ones over and under a door in a long wall, not the fat ones', () => {
     const doors = plan({ taken: [door('wall-pos', 0)] });
-    expect(placeTank(doors, 'roof-pos', { across: 3, long: 12 }, nothing)).toEqual({ tank: tank('roof-pos', 3) });
+    expect(placeTank(doors, 'roof-pos', { across: 3, long: 12 }, nothing)).toEqual({ at: tank('roof-pos', 3) });
     expect(placeTank(doors, 'roof-pos', { across: 6, long: 12 }, nothing)).toEqual({
       refusal: 'DOOR 2 is in the wall next to it, and a module there would hit it: 3 m thick is the most',
     });
-    expect(placeTank(doors, 'roof-neg', { across: 6, long: 12 }, nothing)).toEqual({ tank: tank('roof-neg', 6) });
-    expect(placeTank(doors, 'ridge', { across: 6, long: 12 }, nothing)).toEqual({ tank: tank('ridge', 6) });
+    expect(placeTank(doors, 'roof-neg', { across: 6, long: 12 }, nothing)).toEqual({ at: tank('roof-neg', 6) });
+    expect(placeTank(doors, 'ridge', { across: 6, long: 12 }, nothing)).toEqual({ at: tank('ridge', 6) });
     expect(TANK_ACROSS.map((across) => clearOfDoors(TWELVE, tank('roof-pos', across), 'wall-pos'))).toEqual([true, true, false, false]);
   });
 
@@ -199,19 +184,19 @@ describe('a module joined at a door beside the tanks', () => {
         // The next module, on a dock: its near wall two halves of one away.
         const next = { x: w + 2 * DOCK_HALF_LEN + 0.6, z: 0, rotY: 0 };
         const ours = tankLine(profile, tank('roof-pos', across, 6));
-        expect(runsInto(ours, profile, next), `${across} on ${w}`).toBe(false);
-        expect(tanksMeet(ours, tankLine(profile, tank('roof-neg', across, 6), next)), `${across} on ${w}`).toBe(false);
+        expect(bodiesMeet(ours, hullBody(profile, next)), `${across} on ${w}`).toBe(false);
+        expect(bodiesMeet(ours, tankLine(profile, tank('roof-neg', across, 6), next)), `${across} on ${w}`).toBe(false);
       }
     }
   });
 
   it('keeps a new door off a tank, and out from between fat ones', () => {
-    const at = (tanks: HullTank[], lateral = 0) => doorByTank(TWELVE, tanks, 'wall-pos', lateral, 1.8);
+    const at = (tanks: HullTank[], lateral = 0) => doorBy(TWELVE, tanks, 'wall-pos', lateral, 1.8);
     expect(at([])).toBeNull();
     expect(at([tank('wall-neg', 6), tank('ridge', 6), tank('roof-pos', 3)])).toBeNull();
     expect(at([tank('wall-pos', 1.5, 6)])).toBe('a fuel tank is on the outside there');
     expect(at([tank('basement-pos', 6)])).toBe('the fuel tanks outside leave no room for a module at this wall');
-    expect(doorByTank(module(12, 24), [tank('wall-pos', 3, 6, -5)], 'wall-pos', 0, 1.8)).toBeNull();
+    expect(doorBy(module(12, 24), [tank('wall-pos', 3, 6, -5)], 'wall-pos', 0, 1.8)).toBeNull();
   });
 });
 
@@ -220,24 +205,24 @@ describe('what else is out there', () => {
   const roof = tankLine(TWELVE, tank('roof-pos', 3));
 
   it('finds a module it runs into, however that one is turned', () => {
-    expect(runsInto(wall, TWELVE, { x: 15, z: 0, rotY: 0 })).toBe(true);
-    expect(runsInto(wall, TWELVE, { x: 18.2, z: 0, rotY: 0 })).toBe(false);
+    expect(bodiesMeet(wall, hullBody(TWELVE, { x: 15, z: 0, rotY: 0 }))).toBe(true);
+    expect(bodiesMeet(wall, hullBody(TWELVE, { x: 18.2, z: 0, rotY: 0 }))).toBe(false);
     // On its corner the same module reaches further.
-    expect(runsInto(wall, TWELVE, { x: 18.2, z: 0, rotY: Math.PI / 4 })).toBe(true);
+    expect(bodiesMeet(wall, hullBody(TWELVE, { x: 18.2, z: 0, rotY: Math.PI / 4 }))).toBe(true);
     // Past the end of the tank there is room.
-    expect(runsInto(wall, TWELVE, { x: 9, z: 12.2, rotY: 0 })).toBe(false);
+    expect(bodiesMeet(wall, hullBody(TWELVE, { x: 9, z: 12.2, rotY: 0 }))).toBe(false);
   });
 
   it('goes by the shape of the hull, not by the box round it', () => {
     // The other module's slope leans away: what is up there has more room.
-    expect(runsInto(roof, TWELVE, { x: 13, z: 0, rotY: 0 })).toBe(false);
-    expect(runsInto({ ...roof, from: { ...roof.from, y: 2 }, to: { ...roof.to, y: 2 } }, TWELVE, { x: 12.8, z: 0, rotY: 0 })).toBe(true);
+    expect(bodiesMeet(roof, hullBody(TWELVE, { x: 13, z: 0, rotY: 0 }))).toBe(false);
+    expect(bodiesMeet({ ...roof, from: { ...roof.from, y: 2 }, to: { ...roof.to, y: 2 } }, hullBody(TWELVE, { x: 12.8, z: 0, rotY: 0 }))).toBe(true);
   });
 
   it('finds the other tanks', () => {
     const other = (x: number) => tankLine(TWELVE, tank('wall-neg', 6), { x, z: 0, rotY: 0 });
-    expect(tanksMeet(wall, other(24))).toBe(true);
-    expect(tanksMeet(wall, other(24.4))).toBe(false);
+    expect(bodiesMeet(wall, other(24))).toBe(true);
+    expect(bodiesMeet(wall, other(24.4))).toBe(false);
   });
 
   it('is on the floor plan of a tube only if it hangs as low', () => {
