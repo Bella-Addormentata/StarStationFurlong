@@ -320,7 +320,7 @@ export function mountHelmDocking(host: HTMLElement, deps: HelmDockingAppDeps): H
       ship, ports, phase, figures, free, title: titleText, sub: subText,
       checks: phase === 'docked' || phase === 'beside' || phase === 'adrift'
         ? leaveChecks({
-          engines: ship.engines, tanks: ship.tanks, fuel: ship.fuel, capacity: ship.capacity,
+          engines: ship.engines, fuel: ship.fuel, capacity: ship.capacity,
           gangways: ship.gangways, docks: ports.filter((p) => p.state.kind === 'docked').length,
         })
         : [],

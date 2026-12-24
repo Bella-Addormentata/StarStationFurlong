@@ -1,6 +1,6 @@
 /**
  * 🛢️ Fuel tanks on the outside of a module (issue 500): the sizes there are,
- * where one lies, what is in its way, and what it holds.
+ * where one lies, what is in its way, and what it holds. ⚗️ And what it is for.
  */
 import { describe, expect, it } from 'vitest';
 import { cupolaPlans, cupolaStripRun } from './cupola';
@@ -12,7 +12,8 @@ import {
 } from './hullFitting';
 import { SURFACES, computeOctagonProfile, middleOfSide, type HullSurface } from './hullSection';
 import {
-  TANK_ACROSS, isHullTank, isTankSize, longestIn, tankHolds, tankMiddle, thickestOn, type HullTank, type TankSize,
+  TANK_ACROSS, asTank, cleanTanks, fromKept, isHullTank, isTankSize, longestIn, plainTank, tankCounts, tankHolds, tankMiddle, thickestOn, toKept,
+  type HullTank, type TankSize,
 } from './hullTank';
 import { TANK_CAPACITY } from './shipDoc';
 
@@ -39,6 +40,31 @@ describe('the sizes there are', () => {
     for (const bad of [null, 5, {}, { ...tank('ridge', 3), side: 'end' }, { ...tank('ridge', 3), along: Infinity }, { ...tank('ridge', 3), along: '0' }, { ...tank('ridge', 3), kind: 'flat' }]) {
       expect(isHullTank(bad), JSON.stringify(bad)).toBe(false);
     }
+  });
+
+  it('⚗️ is for hydrogen or oxygen alone, or says nothing and is for both', () => {
+    const [plain, hydrogen, oxygen] = [tank('ridge', 3), { ...tank('floor', 3), kind: 'hydrogen' }, { ...tank('wall-pos', 3), kind: 'oxygen' }] as HullTank[];
+    for (const kind of ['hydrogen', 'oxygen', undefined] as const) expect(isTankSize({ across: 3, long: 12, kind })).toBe(true);
+    for (const kind of ['fuel', 'water', '', null, 1, 'toString']) {
+      expect(isTankSize({ across: 3, long: 12, kind } as TankSize), `${kind}`).toBe(false);
+    }
+    // As a peer tells of them, one to a side whatever it is for.
+    expect(cleanTanks([plain, { ...hydrogen, took: 1, job: 'x' }, oxygen, { ...oxygen, side: 'ridge' }, { ...oxygen, kind: 'water', side: 'wall-neg' }]))
+      .toEqual([plain, hydrogen, oxygen]);
+    expect(Object.keys(plainTank(plain))).not.toContain('kind');
+    expect([plain, hydrogen, oxygen].map(asTank)).toEqual([{ kind: 'fuel', holds: 2400 }, { kind: 'hydrogen', holds: 4800 }, { kind: 'oxygen', holds: 9600 }]);
+    expect(tankCounts([oxygen, hydrogen, plain, hydrogen])).toEqual(['1 fuel tank', '2 hydrogen tanks', '1 oxygen tank']);
+    expect(tankCounts([])).toEqual([]);
+  });
+
+  it('⚗️ is kept by another name for its thickness, if it is for one of the two alone', () => {
+    const [plain, hydrogen, oxygen] = [tank('ridge', 3), { ...tank('floor', 3), kind: 'hydrogen' }, { ...tank('wall-pos', 3), kind: 'oxygen' }] as HullTank[];
+    expect(toKept(plain)).toBe(plain);
+    expect(toKept({ ...hydrogen, job: 'x' })).toEqual({ side: 'floor', thick: 3, long: 12, along: 0, kind: 'hydrogen', job: 'x' });
+    for (const one of [plain, hydrogen, oxygen]) expect(fromKept(toKept(one))).toEqual(one);
+    // By any other it is no tank.
+    for (const none of [hydrogen, { ...toKept(hydrogen), kind: undefined }, { ...toKept(hydrogen), thick: 2 }]) expect(isHullTank(fromKept(none))).toBe(false);
+    for (const other of [null, undefined, 5, 'x', { kind: 'flat', wide: 3 }, []]) expect(fromKept(other)).toBe(other);
   });
 
   it('goes up to half as thick as the module', () => {
@@ -110,6 +136,9 @@ describe('what fits on a side', () => {
     }
     expect(placeTank(plan({ fittings: [tank('ridge', 3)] }), 'ridge', { across: 3, long: 6 }, nothing))
       .toEqual({ refusal: 'there is a fuel tank already' });
+    expect(placeTank(plan({ fittings: [{ ...tank('ridge', 3), kind: 'oxygen' }] }), 'ridge', { across: 3, long: 6 }, nothing))
+      .toEqual({ refusal: 'there is an oxygen tank already' });
+    expect(placeTank(plan(), 'floor', { across: 6, long: 12, kind: 'hydrogen' }, nothing)).toEqual({ at: { ...tank('floor', 6), kind: 'hydrogen' } });
   });
 
   it('says how thick and how long one can be', () => {
@@ -195,7 +224,7 @@ describe('a module joined at a door beside the tanks', () => {
     expect(at([])).toBeNull();
     expect(at([tank('wall-neg', 6), tank('ridge', 6), tank('roof-pos', 3)])).toBeNull();
     expect(at([tank('wall-pos', 1.5, 6)])).toBe('a fuel tank is on the outside there');
-    expect(at([tank('basement-pos', 6)])).toBe('the fuel tanks outside leave no room for a module at this wall');
+    expect(at([tank('basement-pos', 6)])).toBe('the tanks outside leave no room for a module at this wall');
     expect(doorBy(module(12, 24), [tank('wall-pos', 3, 6, -5)], 'wall-pos', 0, 1.8)).toBeNull();
   });
 });

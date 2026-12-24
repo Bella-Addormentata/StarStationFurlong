@@ -261,7 +261,7 @@ describe("the helm's cradle", () => {
 describe("the goggles' HUD with a plan loaded", () => {
   const data = (extra: Partial<GoggleHudData> = {}): GoggleHudData => ({
     craft: 'Yard', mode: 'docked', planet: 'Sovereign II', altitudeKm: 400, speedKms: 7.67, headingDeg: 90,
-    periodS: 5556, fuel: 100, capacity: 100, tanks: [100], engines: 1, ...extra,
+    periodS: 5556, fuel: 100, capacity: 100, tanks: [{ kind: 'fuel', holds: 100 }], engines: 1, ...extra,
   });
 
   it('names where DEPART will fly, until a flight is under way', () => {

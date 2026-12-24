@@ -1,34 +1,45 @@
 /**
- * ⛽ The fuel tanks this module has, of both kinds: the small ones a player
- * mounts in EDIT ROOM or EDIT HULL (furniture.ts, TANK_CAPACITY each), and the
- * long ones the construction robots put round the hull, which hold the more
- * the bigger they are (exteriorDoc.ts, hullTank.ts). Every screen that counts
- * tanks, and all that draws on them, asks here, so that no two disagree.
- * ferryDoc.ts counts those of another module from its own doc.
+ * ⛽ The tanks this module has, of both kinds: the small ones a player mounts in
+ * EDIT ROOM or EDIT HULL (furniture.ts, TANK_CAPACITY each), and the long ones
+ * the construction robots put round the hull, which hold the more the bigger
+ * they are (exteriorDoc.ts, hullTank.ts), ⚗️ fuel or hydrogen or oxygen alone.
+ * Every screen that counts tanks, and all that draws on them, asks here, so that
+ * no two disagree. ferryDoc.ts counts those of another module from its own doc.
  */
 
 import { readHullTanks } from './exteriorDoc';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
-import { tankHolds } from './hullTank';
-import { TANK_CAPACITY } from './shipDoc';
+import { asTank } from './hullTank';
+import { PROPELLANTS, apartIn, capacityOf, type PropellantGauge, type Tank, type TankKind } from './propellants';
+import { TANK_CAPACITY, readPropellants, setOwnTanks, tankRoom } from './shipDoc';
 
-/** What each of them holds, the small ones first. Fuel fills them in this
- *  order (crtFlightDisplays.ts draws it so). */
-export function shipTanks(): number[] {
-  return [
-    ...FURNITURE.filter((i) => FURNITURE_DEFS[i.kind]?.functions?.includes('fuelTank')).map(() => TANK_CAPACITY),
-    ...readHullTanks().map(tankHolds),
-  ];
+/** The small ones. */
+export const smallTanks = (): Tank[] =>
+  FURNITURE.filter((i) => FURNITURE_DEFS[i.kind]?.functions?.includes('fuelTank')).map(() => ({ kind: 'fuel', holds: TANK_CAPACITY }));
+
+/** All of them, the small ones first. Fuel fills them in this order
+ *  (crtFlightDisplays.ts draws it so). */
+export const shipTanks = (): Tank[] => [...smallTanks(), ...readHullTanks().map(asTank)];
+
+setOwnTanks(() => apartIn(readHullTanks().map(asTank)));
+
+/** ⚗️ A gauge for each of the two. None on a ship whose tanks are all for both:
+ *  there is as much of one as of the other, and the fuel gauge says it. */
+export function propellantGauges(tanks: readonly Tank[]): PropellantGauge[] {
+  if (tanks.every(({ kind }) => kind === 'fuel')) return [];
+  const capacity = capacityOf(tanks);
+  const [level, room] = [readPropellants(capacity), tankRoom(capacity)];
+  return PROPELLANTS.map((one) => ({ one, level: level[one], holds: room[one] }));
 }
 
-/** What they hold together. */
-export function capacityOf(tanks: readonly number[]): number {
-  return tanks.reduce((sum, holds) => sum + holds, 0);
-}
-
-/** "2 × 100 + 6 × 2,400": how many there are of each size. */
-export function tanksBySize(tanks: readonly number[]): string {
-  return [...new Set(tanks)].sort((a, b) => a - b)
-    .map((holds) => `${tanks.filter((t) => t === holds).length} × ${holds.toLocaleString('en-US')}`)
-    .join(' + ');
+/** "2 × 100 + 6 × 2,400": how many there are of each size, ⚗️ and "hydrogen
+ *  2 × 4,800, oxygen 1 × 9,600" after that. */
+export function tanksBySize(tanks: readonly Tank[]): string {
+  const sizes = (kind: TankKind): string => {
+    const holds = tanks.filter((t) => t.kind === kind).map((t) => t.holds);
+    return [...new Set(holds)].sort((a, b) => a - b)
+      .map((size) => `${holds.filter((h) => h === size).length} × ${size.toLocaleString('en-US')}`)
+      .join(' + ');
+  };
+  return [sizes('fuel'), ...PROPELLANTS.map((one) => sizes(one) && `${one} ${sizes(one)}`)].filter(Boolean).join(', ');
 }

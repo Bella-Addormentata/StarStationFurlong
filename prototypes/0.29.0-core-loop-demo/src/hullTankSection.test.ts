@@ -1,6 +1,6 @@
 /**
- * 🛢️ FUEL TANKS OUTSIDE on a door panel: what a tap on a side of the module
- * picks, what the section says of it, and the jobs it starts.
+ * 🛢️ TANKS OUTSIDE on a door panel: what a tap on a side of the module picks,
+ * what the section says of it, and the jobs it starts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -16,7 +16,7 @@ import { SURFACES, type HullSurface } from './hullSection';
 import { SIDE_NAMES } from './hullFitting';
 import type { HullPicks } from './hullFittingSection';
 import { endHullJob, startTanksOff } from './hullJob';
-import type { HullTank } from './hullTank';
+import { tankHolds, type HullTank } from './hullTank';
 import { TANK_SECTION_HTML, TankSection } from './hullTankSection';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc, readRoomBuilds, skipBuildStep, hullBuilds } from './moduleBuildDoc';
@@ -88,7 +88,7 @@ beforeEach(() => {
   return () => vi.unstubAllGlobals();
 });
 
-describe('FUEL TANKS OUTSIDE', () => {
+describe('TANKS OUTSIDE', () => {
   it('shows nothing until it is unfolded, and then the module from one end with eight sides to tap', () => {
     paint();
     expect([section.picked(), picks, shown('tanks')]).toEqual([null, [], true]);
@@ -123,9 +123,9 @@ describe('FUEL TANKS OUTSIDE', () => {
     press('tanks-start');
     expect(hullBuilds()[0].record).toMatchObject({ kind: 'tanks', name: '1 fuel tank', tanks: [{ side: 'ridge', across: 3, long: 18, along: 0 }] });
     expect(section.picked()).toEqual({ up: [], off: [] });
-    expect(said('ridge')).toBe('Roof: a tank 3 m thick, 18 m long is being built, 0% done');
+    expect(said('ridge')).toBe('Roof: a fuel tank 3 m thick, 18 m long is being built, 0% done');
     worked();
-    expect(said('ridge')).toBe('Roof: a tank 3 m thick, 18 m long, for 3,600 units of fuel');
+    expect(said('ridge')).toBe('Roof: a fuel tank 3 m thick, 18 m long, for 3,600 units');
     expect(part('tanks-there').textContent).toBe('1, FOR 3,600 UNITS OF FUEL');
   });
 
@@ -162,6 +162,80 @@ describe('FUEL TANKS OUTSIDE', () => {
     expect(section.picked()!.up).toHaveLength(7);
     press('tanks-all');
     expect(section.picked()!.up).toEqual([]);
+  });
+
+  describe('⚗️ for hydrogen or oxygen alone', () => {
+    const KINDS = ['fuel', 'hydrogen', 'oxygen'] as const;
+    const pressed = () => KINDS.filter((kind) => part(`tanks-${kind}`).attributes.get('aria-pressed') === 'true');
+    const about = () => part('tanks-about').textContent;
+
+    it('begins with tanks for both, and says what each kind is good for', () => {
+      open();
+      expect([pressed(), about()]).toEqual([['fuel'], 'A fuel tank has hydrogen and oxygen in it, all that an engine burns.']);
+      press('tanks-hydrogen');
+      expect(pressed()).toEqual(['hydrogen']);
+      expect(about()).toBe('For hydrogen alone, 2 times as much as a fuel tank has room for. An engine burns as much oxygen: two of these go with one oxygen tank of their size.');
+      press('tanks-oxygen');
+      expect(pressed()).toEqual(['oxygen']);
+      expect(about()).toBe('For oxygen alone, 4 times as much as a fuel tank has room for. An engine burns as much hydrogen: one of these goes with two hydrogen tanks of its size.');
+      // As big as those that go with it, so that the two kinds hold as much.
+      const holds = (kind?: 'hydrogen' | 'oxygen') => tankHolds({ across: 3, long: 12, kind });
+      expect([2 * holds('hydrogen'), holds('oxygen')]).toEqual([4 * holds(), 4 * holds()]);
+    });
+
+    it('builds one, and says how much fuel the module has room for with it', () => {
+      FURNITURE.push({ id: 'small', kind: 'fuel-tank', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+      open();
+      press('tanks-hydrogen');
+      press('size-thick-more');
+      press('size-thick-less');
+      tap('ridge');
+      tap('floor');
+      // The picks are of the kind and the size there is a word on.
+      expect(section.picked()!.up).toEqual([{ side: 'ridge', across: 3, long: 18, along: 0, kind: 'hydrogen' }, { side: 'floor', across: 3, long: 18, along: 0, kind: 'hydrogen' }]);
+      expect(part('tanks-start').textContent).toBe('🏗️ BUILD 2 HYDROGEN TANKS');
+      expect(words('tanks-up')).toContain('2 hydrogen tanks, 3 m thick, 18 m long : room for 14,400 units of hydrogen. '
+        + 'The module then has room for 100 units of fuel in all, and for 14,400 of hydrogen with no oxygen to burn it with.');
+      press('tanks-start');
+      expect(hullBuilds()[0].record).toMatchObject({ kind: 'tanks', name: '2 hydrogen tanks', tanks: [{ side: 'ridge', kind: 'hydrogen' }, { side: 'floor', kind: 'hydrogen' }] });
+      expect(said('ridge')).toBe('Roof: a hydrogen tank 3 m thick, 18 m long is being built, 0% done');
+      // Those on their way count.
+      press('tanks-oxygen');
+      tap('wall-neg');
+      expect(part('tanks-start').textContent).toBe('🏗️ BUILD 1 OXYGEN TANK');
+      expect(words('tanks-up')).toContain('room for 14,400 units of oxygen. The module then has room for 14,500 units of fuel in all.');
+      worked();
+      expect(said('ridge')).toBe('Roof: a hydrogen tank 3 m thick, 18 m long, for 7,200 units');
+      expect(part('tanks-there').textContent).toBe('2, FOR 14,400 UNITS OF HYDROGEN');
+    });
+
+    it('says what is left of it when one is to come off', () => {
+      const put = (side: HullSurface, kind?: 'hydrogen' | 'oxygen') =>
+        putOnHull(doc, { side, across: 3, long: 12, along: 0, ...(kind && { kind }), took: noMaterials(), job: 'hub@1' });
+      put('ridge');
+      put('floor', 'hydrogen');
+      put('wall-neg', 'oxygen');
+      open();
+      expect(part('tanks-there').textContent).toBe('3, FOR 2,400 UNITS OF FUEL, 4,800 OF HYDROGEN AND 9,600 OF OXYGEN');
+      tap('floor');
+      tap('ridge');
+      expect(part('tanks-take').textContent).toBe('🔧 TAKE OFF 1 FUEL TANK AND 1 HYDROGEN TANK');
+      expect(words('tanks-off')).toContain('room for 2,400 units of fuel and 4,800 of hydrogen less. '
+        + 'The module then has room for 0 units of fuel in all, and for 9,600 of oxygen with no hydrogen to burn it with.');
+      tap('wall-neg');
+      expect(words('tanks-off')).toContain('9,600 of oxygen less.');
+      expect(words('tanks-off')).not.toContain('The module then');
+      press('tanks-take');
+      expect(hullBuilds()[0].record).toMatchObject({ kind: 'tanksOff', name: '1 fuel tank, 1 hydrogen tank and 1 oxygen tank' });
+    });
+
+    it('goes back to tanks for both when the panel closes', () => {
+      open();
+      press('tanks-oxygen');
+      section.drop();
+      open();
+      expect(pressed()).toEqual(['fuel']);
+    });
   });
 
   it('says why a side takes none, and what to do about a door', () => {
@@ -201,7 +275,7 @@ describe('FUEL TANKS OUTSIDE', () => {
     tank('ridge', 'hub@2');
     open();
     expect([said('ridge'), said('floor')]).toEqual([
-      'Roof: a tank 3 m thick, 12 m long, for 2,400 units of fuel', 'Underside: its tank is coming off, 0% done',
+      'Roof: a fuel tank 3 m thick, 12 m long, for 2,400 units', 'Underside: its tank is coming off, 0% done',
     ]);
     tap('ridge');
     expect(section.picked()).toMatchObject({ up: [], off: [{ side: 'ridge' }] });

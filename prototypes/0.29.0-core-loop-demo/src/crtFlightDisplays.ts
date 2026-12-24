@@ -17,6 +17,7 @@
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import { fuelGauge, hudPeriod, hudRange, hudSpeed, modeLabel, type GoggleHudData } from './goggleHud';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
+import { holding, type PropellantGauge, type Tank, type TankKind } from './propellants';
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -103,13 +104,14 @@ function signed(n: number, digits = 0): string {
 
 // ── FUEL ─────────────────────────────────────────────────────────────────────
 
-/** How full each tank is, 0..1, filled in order (the first tank first).
- *  `tanks`: what each holds. */
-export function tankShares(fuel: number, tanks: readonly number[]): number[] {
-  let left = Math.max(0, Number.isFinite(fuel) ? fuel : 0);
-  return tanks.map((holds) => {
-    const take = Math.min(holds, left);
-    left -= take;
+/** How full each tank is, 0..1, filled in order (the first tank first): ⚗️ those
+ *  for both with fuel, and the others with what there is more of theirs. */
+export function tankShares(fuel: number, tanks: readonly Tank[], propellants: readonly PropellantGauge[] = []): number[] {
+  const left: Record<TankKind, number> = { fuel: Math.min(Math.max(0, Number.isFinite(fuel) ? fuel : 0), holding(tanks, 'fuel')), hydrogen: 0, oxygen: 0 };
+  for (const { one, level } of propellants) left[one] = Math.max(0, level - left.fuel);
+  return tanks.map(({ kind, holds }) => {
+    const take = Math.min(holds, left[kind]);
+    left[kind] -= take;
     return holds > 0 ? take / holds : 0;
   });
 }
@@ -117,7 +119,11 @@ export function tankShares(fuel: number, tanks: readonly number[]): number[] {
 /** The most tanks FUEL draws one by one; past that it says how many more. */
 const TANKS_SHOWN = 6;
 
-/** FUEL: each tank's gauge, the reserve, the engines, a low-fuel warning. */
+/** The letter of each kind under its gauges. */
+const TANK_LETTER: Record<TankKind, string> = { fuel: 'T', hydrogen: 'H', oxygen: 'O' };
+
+/** FUEL: each tank's gauge, the reserve, the engines, a low-fuel warning, ⚗️ and
+ *  how much hydrogen and oxygen there is where a tank is for one alone. */
 export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHudData | null, now = Date.now()): void {
   if (!d) {
     say(ctx, rect, ['NO FLIGHT DATA', 'THE HELM HAS NOT', 'REPORTED YET']);
@@ -134,7 +140,7 @@ export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHud
     return;
   }
   const g = fuelGauge(d.fuel, d.capacity);
-  const shares = tankShares(d.fuel, d.tanks.slice(0, TANKS_SHOWN));
+  const shares = tankShares(d.fuel, d.tanks, d.propellants).slice(0, TANKS_SHOWN);
   // The tanks: upright gauges, ticked every quarter.
   const tw = 14;
   const gap = 6;
@@ -148,7 +154,7 @@ export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHud
     if (fill > 0) ctx.fillRect(tx + 2, ty + th - 2 - fill, tw - 4, fill);
     ctx.fillStyle = AMBER.deep;
     for (let q = 1; q < 4; q++) ctx.fillRect(tx + 2, ty + Math.round((th * q) / 4), tw - 4, 1);
-    text(ctx, `T${i + 1}`, tx + 1, ty + th + 2, AMBER.mid);
+    text(ctx, `${TANK_LETTER[d.tanks[i].kind]}${i + 1}`, tx + 1, ty + th + 2, AMBER.mid);
   });
   if (d.tanks.length > TANKS_SHOWN) text(ctx, `+${d.tanks.length - TANKS_SHOWN}`, x + 2 + TANKS_SHOWN * (tw + gap), ty + th - 8, AMBER.mid);
   // The figures, right of the tanks.
@@ -160,7 +166,12 @@ export function paintFuelDisplay(ctx: CrtScreenSurface, rect: Rect, d: GoggleHud
   text(ctx, `${Math.round(Math.max(0, d.fuel))} / ${Math.round(d.capacity)}`, fx, ty + 46, AMBER.white, fw);
   text(ctx, `TANKS ${d.tanks.length}`, fx, ty + 62, AMBER.mid, fw);
   text(ctx, `ENGINES ${d.engines}`, fx, ty + 74, AMBER.mid, fw);
-  if (d.burn && lit(now)) text(ctx, `BURN ${d.burn.toUpperCase()}`, fx, ty + 86, AMBER.white, fw);
+  let next = ty + 86;
+  for (const { one, level, holds } of d.propellants ?? []) {
+    text(ctx, `${TANK_LETTER[one]} ${Math.round(level)} / ${Math.round(holds)}`, fx, next, AMBER.mid, fw);
+    next += 12;
+  }
+  if (d.burn && lit(now)) text(ctx, `BURN ${d.burn.toUpperCase()}`, fx, next, AMBER.white, fw);
   // The whole reserve along the foot, and the warning.
   const by = rect.y + rect.h - 20;
   const bw = rect.w - 8;

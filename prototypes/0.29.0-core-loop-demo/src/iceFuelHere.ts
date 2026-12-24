@@ -9,14 +9,17 @@ import { FUEL_PER_ICE, iceThatFits } from './iceFuel';
 import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
 import { fuelFor, readPack, spendIce, withPack } from './orePack';
+import { capacityOf, type PropellantGauge } from './propellants';
 import { readFuelLevel, refoldFuel } from './shipDoc';
 import { takeIceFuelOnRoute } from './shipRoute';
-import { capacityOf, shipTanks } from './shipTanks';
+import { propellantGauges, shipTanks } from './shipTanks';
 
-/** What is in this module's tanks, and what they hold. */
-export function tanksHere(): { fuel: number; capacity: number } {
-  const capacity = capacityOf(shipTanks());
-  return { fuel: readFuelLevel(capacity), capacity };
+/** What is in this module's tanks, and what they hold: as fuel, ⚗️ and of
+ *  hydrogen and oxygen where a tank is for one alone. */
+export function tanksHere(): { fuel: number; capacity: number; propellants: PropellantGauge[] } {
+  const tanks = shipTanks();
+  const capacity = capacityOf(tanks);
+  return { fuel: readFuelLevel(capacity), capacity, propellants: propellantGauges(tanks) };
 }
 
 /** What this player's pack brought here is in the module's record. */

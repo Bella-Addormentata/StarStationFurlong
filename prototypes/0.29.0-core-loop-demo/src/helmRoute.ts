@@ -135,6 +135,7 @@ import {
   startShipRoute,
   stopShipRoute,
   writeRouteCheckpoint,
+  writeRouteFuelLevel,
   writeShipRoute,
 } from './shipRoute';
 import type {
@@ -1112,7 +1113,7 @@ export function resumeRouteFromHelm(o: { now: number; capacity: number; stopInde
   if (!dock || !writable(route, dock) || !writable(route, fuel)) return false;
   let wrote = false;
   h.doc.transact(() => {
-    writeFuelLevel(route.homeRefuel ? o.capacity : level, o.capacity, { meters });
+    writeRouteFuelLevel(route, level, o.capacity, { meters });
     wrote = writeRouteCheckpoint(route.startedAt, dock, o.now) && writeRouteCheckpoint(route.startedAt, fuel, o.now);
   });
   return wrote;

@@ -15,7 +15,8 @@ import { MAX_PAIRINGS, readDoorFrom, type DoorRecord } from './doorsDoc';
 import { tanksIn } from './exteriorDoc';
 import { FURNITURE_DEFS } from './furniture';
 import { isFurnitureRecord } from './furnitureDoc';
-import { tankHolds } from './hullTank';
+import { asTank } from './hullTank';
+import { capacityOf } from './propellants';
 import {
   isRouteRunning,
   liveDockFrom,
@@ -81,8 +82,7 @@ export function tankCapacityIn(doc: Y.Doc): number {
     if (++scanned > MAX_FURNITURE_SCANNED) break;
     if (isFurnitureRecord(value) && FURNITURE_DEFS[value.kind]?.functions?.includes('fuelTank') === true) tanks++;
   }
-  const outside = tanksIn(doc).reduce((sum, tank) => sum + tankHolds(tank), 0);
-  return Math.min(tanks * TANK_CAPACITY + outside, MAX_CAPACITY);
+  return Math.min(tanks * TANK_CAPACITY + capacityOf(tanksIn(doc).map(asTank)), MAX_CAPACITY);
 }
 
 /** Most keys ferryDoorsIn looks at in the ferry's doors map, junk included

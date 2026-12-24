@@ -14,7 +14,10 @@ import {
   bindDoorsDoc, buildDoorPairing, buildDoorTombstone, readDoor, writeDoorPairing, writeDoorRecordTo,
   type DoorRecord,
 } from './doorsDoc';
+import { bindExteriorDoc, putOnHull } from './exteriorDoc';
+import type { HullTank } from './hullTank';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
+import { noMaterials } from './moduleBuild';
 import { bindOreDoc } from './oreDoc';
 import { bindRobotDigDoc, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
@@ -42,9 +45,12 @@ beforeAll(async () => {
 
 /** The helm's panel: its markup as a string. An element exists when its id
  *  is in the markup, and the listeners render() wires are kept by selector,
- *  so a test can click them. */
+ *  so a test can click them. `inPlace`: what was written into the parts of the
+ *  fuel gauges since, by their names. */
 function fakePanel() {
   const wired = new Map<string, () => void>();
+  const inPlace: Record<string, { textContent: string; style: { width?: string } }> = {};
+  const gaugePart = (name: string) => (p.innerHTML.includes(`data-helm-fuel="${name}"`) ? (inPlace[name] ??= { textContent: '', style: {} }) : null);
   const p = {
     id: '',
     style: { cssText: '' },
@@ -53,10 +59,12 @@ function fakePanel() {
     contains: () => false,
     remove: () => {},
     querySelectorAll: () => [],
-    querySelector: (sel: string) => p.innerHTML.includes(`id="${sel.slice(1)}"`)
-      ? { addEventListener: (_type: string, fn: () => void) => { wired.set(sel, fn); }, getContext: () => null }
-      : null,
+    querySelector: (sel: string): unknown => sel.startsWith('[data-helm-fuel=') ? gaugePart(sel.slice(17, -2))
+      : p.innerHTML.includes(`id="${sel.slice(1)}"`)
+        ? { addEventListener: (_type: string, fn: () => void) => { wired.set(sel, fn); }, getContext: () => null }
+        : null,
     click: (sel: string) => wired.get(sel)?.(),
+    inPlace,
   };
   return p;
 }
@@ -352,6 +360,63 @@ describe('🧊⛽ REFUEL at the helm, and ice at the Silent Ring from a day on',
     expect(says(ICE - 1, 160)).toBe('Insufficient fuel — this hop needs 160, tanks hold 30. REFUEL first.');
     expect(says(ICE, 160)).toBe(`Insufficient fuel — this hop needs 160, tanks hold 30. ${ice}`);
     expect(says(ICE - 1, 700)).toBe('Insufficient fuel — this hop needs 700, tanks hold 30. Fit more FUEL TANKs.');
+  });
+});
+
+describe('⚗️ hydrogen and oxygen at the helm', () => {
+  const mount = (side: HullTank['side'], kind?: HullTank['kind']) =>
+    putOnHull(doc, { side, across: 3, long: 12, along: 0, ...(kind && { kind }), took: noMaterials(), job: `${side}@1` });
+  /** Each gauge the panel has: its figures, and how far it is filled. */
+  const gauges = (html: string): string[] =>
+    [...html.matchAll(/data-helm-fuel="(\w+)-text"[^>]*>([^<]*)<[^]*?data-helm-fuel="\1-bar" style="width:(\d+%)/g)].map(([, id, says, full]) => `${id} ${says} ${full}`);
+  const LINE = 'An engine burns as much of one as of the other.';
+  const parts = (html: string) => /<span[^>]*>FUEL TANKS<\/span><span>(.*?)<\/span>\s*<\/div>/.exec(html)![1].replace(/<[^>]*>/g, '');
+  beforeEach(() => bindExteriorDoc(doc));
+
+  it('have no gauges of their own on a ship whose tanks are all for both', () => {
+    mount('roof-neg');
+    writeFuelLevel(1000, 2500);
+    const html = renderHelm();
+    expect([gauges(html), html.includes(LINE), parts(html)]).toEqual([['fuel 1,000 / 2,500 40%'], false, '✔ 1 × 100 + 1 × 2,400']);
+  });
+
+  it('have one each where a tank is for one of them alone', () => {
+    mount('roof-neg', 'hydrogen');
+    mount('roof-pos', 'oxygen');
+    doc.getMap('ship').set('fuel', { level: 100, settled: { onTop: { hydrogen: 1125, oxygen: 4750 } } });
+    const html = renderHelm();
+    expect([gauges(html), html.includes(LINE), parts(html)]).toEqual([
+      ['fuel 1,225 / 4,900 25%', 'hydrogen 1,225 / 4,900 25%', 'oxygen 4,850 / 9,700 50%'], true, '✔ 1 × 100, hydrogen 1 × 4,800, oxygen 1 × 9,600',
+    ]);
+  });
+
+  it('hydrogen alone flies no ship', () => {
+    FURNITURE.splice(FURNITURE.findIndex((i) => i.kind === 'fuel-tank'), 1);
+    mount('roof-neg', 'hydrogen');
+    const html = renderHelm();
+    expect([gauges(html)[0], parts(html), html.includes('NOT SPACEWORTHY YET')]).toEqual(['fuel — NO TANK 0%', '✗ hydrogen 1 × 4,800', true]);
+    mount('roof-pos', 'oxygen');
+    const flies = renderHelm();
+    // (The 100 it had went into the tank that was taken off.)
+    expect([gauges(flies)[0], parts(flies), flies.includes('ALL SYSTEMS FITTED')]).toEqual(['fuel 100 / 4,800 2%', '✔ hydrogen 1 × 4,800, oxygen 1 × 9,600', true]);
+  });
+
+  it('are kept up in place while the ship flies free', () => {
+    mount('roof-neg', 'hydrogen');
+    mount('roof-pos', 'oxygen');
+    writeFuelLevel(2450, 4900);
+    writeFlightRecord({ status: 'free-flight', locationId: DEFAULT_STATIONS[0].id });
+    withHelm((p) => {
+      writeFuelLevel(2400, 4900); // (The first draws the panel anew.)
+      const drawn = p.innerHTML;
+      doc.getMap('ship').set('fuel', { level: 100, settled: { onTop: { hydrogen: 390, oxygen: 1840 } } });
+      expect([p.innerHTML === drawn, p.inPlace]).toEqual([true, Object.fromEntries([
+        ['fuel', '490 / 4,900', '10%'], ['hydrogen', '490 / 4,900', '10%'], ['oxygen', '1,940 / 9,700', '20%'],
+      ].flatMap(([id, says, full]) => [
+        [`${id}-text`, { textContent: says, style: { color: expect.any(String) } }],
+        [`${id}-bar`, { textContent: '', style: { width: full, background: expect.any(String) } }],
+      ]))]);
+    });
   });
 });
 

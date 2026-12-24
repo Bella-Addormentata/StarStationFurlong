@@ -166,7 +166,7 @@ export const STEP_WORDS: Record<BuildKind, readonly StepWords[]> = {
     { name: 'BRACKETS', does: 'welding brackets to the hull' },
     { name: 'SHELL', does: 'bringing the tank out ring by ring and welding it up' },
     { name: 'FOIL AND STRAPS', does: 'wrapping the tank in foil and pulling its straps tight' },
-    { name: 'FUEL PIPES', does: 'running the pipes from the tank into the hull' },
+    { name: 'PIPES', does: 'running the pipes from the tank into the hull' },
   ],
   tanksOff: [
     { name: 'PIPES OFF', does: 'draining the pipes and taking them off' },

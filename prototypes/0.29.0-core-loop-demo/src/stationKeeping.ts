@@ -1048,9 +1048,9 @@ export function describeDrift(perHour: number): string {
   return `drifting ${perHour > 0 ? 'ahead' : 'back'} ${deg.toFixed(1)}°/h`;
 }
 
-/** Why the stick will not fire, in the dashboard's words. `tanks` picks
- *  between "fit a tank" and "refuel it". */
-export function describeRefusal(refusal: TrimRefusal, tanks: number, dRadiusKm = 0): string {
+/** Why the stick will not fire, in the dashboard's words. What the tanks hold,
+ *  `capacity`, picks between "fit a tank" and "refuel it". */
+export function describeRefusal(refusal: TrimRefusal, capacity: number, dRadiusKm = 0): string {
   switch (refusal) {
     case 'not-bolted':
       return 'This module is no longer bolted into a station, so it flies as a ship now. Its helm is on the FUEL & DOCKING tab.';
@@ -1061,7 +1061,7 @@ export function describeRefusal(refusal: TrimRefusal, tanks: number, dRadiusKm =
     case 'no-thrusters':
       return 'No thrusters. Mount an ENGINE BLOCK on this module\'s hull (edit mode) to fire trim burns.';
     case 'no-fuel':
-      return tanks > 0
+      return capacity > 0
         ? `The tanks are dry. Refuel on the FUEL & DOCKING tab; each burn takes ${TRIM_FUEL} fuel.`
         : `No propellant. Fit a FUEL TANK to this module; each burn takes ${TRIM_FUEL} fuel.`;
     case 'log-full':

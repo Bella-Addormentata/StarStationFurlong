@@ -121,7 +121,7 @@ export function ownerIsMe(owner: AtlasOwner, me: { playerId: string; identityPub
 
 /** What the robots of a module are at on its own outside. */
 const AT_ITSELF: Partial<Record<BuildKind, string>> = {
-  tanks: 'fuel tanks are being built on it', tanksOff: 'its fuel tanks are being taken off',
+  tanks: 'tanks are being built on it', tanksOff: 'its tanks are being taken off',
   panels: 'solar panels are being built on it', panelsOff: 'its solar panels are being taken off',
 };
 

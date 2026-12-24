@@ -1,5 +1,5 @@
 /**
- * 🧲 FUEL TANKS OUTSIDE and SOLAR PANELS OUTSIDE, on the panel of any of this
+ * 🧲 TANKS OUTSIDE and SOLAR PANELS OUTSIDE, on the panel of any of this
  * module's doors: the module seen from one end with its eight sides to tap,
  * the size of what is to be built there, and what that takes or gives back
  * (hullJob.ts has the job). Folded in like the module's length, for whoever may
@@ -17,11 +17,12 @@ import { panelReach, panelSlabs, type PanelSize } from './hullPanel';
 import {
   DEFAULT_WALL_HEIGHT, SURFACES, SURFACE_BY_EDGE, middleOfSide, type HullSurface, type OctagonProfile, type SectionPoint,
 } from './hullSection';
-import { tankMiddle, type TankSize } from './hullTank';
+import { tankKind, tankMiddle, type TankSize } from './hullTank';
 import { goesUp, percentDone } from './moduleBuild';
 import { hullBuilds, inHand, type RoomBuilds } from './moduleBuildDoc';
 import { hullOffHtml, hullUpHtml } from './moduleBuildPanel';
 import { endName } from './moduleLengthDoc';
+import { TANK_COLOR } from './propellants';
 
 export interface FittingSectionDeps {
   roomId(): string;
@@ -39,12 +40,12 @@ export interface HullPicks {
   off: HullFitting[];
 }
 
-export const GOLD = '#f0c060';
+const GOLD = '#f0c060';
 const FAINT = 'rgba(212,168,75,0.45)';
 const RED = '#ff8a80';
 const GREEN = '#00e676';
 const SHORT = '#ffb300';
-export const LINK = 'border:1px solid rgba(212,168,75,0.3); border-radius:5px; background:rgba(212,168,75,0.10); color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;';
+const LINK = 'border:1px solid rgba(212,168,75,0.3); border-radius:5px; background:rgba(212,168,75,0.10); color:#d4a84b; font-size:9px; font-weight:700; padding:3px 8px; cursor:pointer;';
 const START = 'align-self:flex-start; border-radius:6px; font-size:10px; font-weight:800; padding:5px 12px; cursor:pointer;';
 
 /** A spot on the picture, from its middle. */
@@ -92,6 +93,28 @@ export const sectionHtml = (ware: Ware, title: string, sizes: string): string =>
           </div>
         </details>`;
 
+/** The kinds there are of what a section builds, one of them picked: a row of
+ *  buttons. */
+export type Kinds<K extends string> = ReadonlyArray<readonly [kind: K, name: string, title: string]>;
+
+export const kindsHtml = (ware: Ware, kinds: Kinds<string>): string => `<div style="display:flex; gap:6px;">
+              ${kinds.map(([kind, name, title]) => `<button id="docking-${ware}s-${kind}" type="button" title="${title}" style="${LINK}">${name}</button>`).join('\n              ')}
+            </div>`;
+
+export function paintKinds<K extends string>(ware: Ware, kinds: Kinds<K>, picked: K): void {
+  for (const [kind] of kinds) {
+    const on = kind === picked;
+    dress(`docking-${ware}s-${kind}`, {
+      'aria-pressed': String(on),
+      style: `${LINK} ${on ? `border-color:${GOLD}; background:rgba(212,168,75,0.35); color:${GOLD};` : 'opacity:0.7;'}`,
+    });
+  }
+}
+
+export function onKindPress<K extends string>(ware: Ware, kinds: Kinds<K>, press: (kind: K) => void): void {
+  for (const [kind] of kinds) byId(`docking-${ware}s-${kind}`)?.addEventListener('click', () => press(kind));
+}
+
 export const byId = <T extends Element = HTMLElement>(id: string): T | null => document.getElementById(id) as unknown as T | null;
 
 /** Give an element these values. Only what is new is written: the panel paints
@@ -101,7 +124,7 @@ export function dress(id: string, as: Record<string, string>): void {
   if (el) for (const [name, value] of Object.entries(as)) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
-function say(id: string, text: string): void {
+export function say(id: string, text: string): void {
   const el = byId(id);
   if (el && el.textContent !== text) el.textContent = text;
 }
@@ -140,9 +163,14 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
   /** What there is on the module, in capitals; "4 FUEL TANKS". */
   protected abstract tally(there: readonly HullFitting[]): string;
   protected abstract count(of: readonly HullFitting[]): string;
-  /** "a tank 3 m thick, 12 m long, for 2,400 units of fuel"; `short` for one
-   *  that is not there yet. */
+  /** "a fuel tank 3 m thick, 12 m long, for 2,400 units"; `short` for one that
+   *  is not there yet. */
   protected abstract tell(one: HullFitting, short: boolean): string;
+  /** What more there is to say of a module that is to have just these in the
+   *  end, of the section's own. */
+  protected inAll(_of: readonly HullFitting[]): string {
+    return '';
+  }
   /** How far round the hull the picture reaches, in metres. */
   protected abstract reach(plan: HullPlan, size: S): number;
 
@@ -248,8 +276,9 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
 
     const blocked = [up.length > 0 ? this.deps.refusal([]) : null, off.length > 0 ? this.deps.refusal(off.map(({ side }) => side)) : null];
     paint(this.id('side'), this.sideHtml(plan, sides));
-    paint(this.id('up'), up.length > 0 ? hullUpHtml(room, up, blocked[0]) : '');
-    paint(this.id('off'), off.length > 0 ? hullOffHtml(room, off, blocked[1]) : '');
+    const stay = sides.flatMap((s) => (s.is === 'there' || s.is === 'building' ? [s.at] : []));
+    paint(this.id('up'), up.length > 0 ? hullUpHtml(room, up, blocked[0], this.inAll([...stay, ...up])) : '');
+    paint(this.id('off'), off.length > 0 ? hullOffHtml(room, off, blocked[1], this.inAll(stay.filter((f) => !off.includes(f)))) : '');
     for (const [id, picked, why, text] of [
       ['start', up, blocked[0], '🏗️ BUILD'], ['take', off, blocked[1], '🔧 TAKE OFF'],
     ] as const) {
@@ -306,7 +335,7 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
       const picked = this.picks.has(s.side);
       const one = s.is === 'shut' ? ({ ...this.read!.size, side: s.side, along: 0 } as unknown as HullFitting) : s.at;
       const id = `docking-${this.ware}-${s.side}`;
-      const { fill, stroke, dash, mark } = lookOf(s, picked, isPanel(one) ? '#35508f' : '#c99538');
+      const { fill, stroke, dash, mark } = lookOf(s, picked, isPanel(one) ? '#35508f' : TANK_COLOR[tankKind(one)]);
       const paint = { fill, stroke, 'stroke-dasharray': dash };
       dress(id, { 'aria-label': `${capital(SIDE_NAMES[s.side])}: ${this.wordsOf(s)}`, 'aria-pressed': String(picked) });
       dress(`${id}-slice`, { points: points(slice(at(edges[s.side][0]), at(edges[s.side][1]))) });

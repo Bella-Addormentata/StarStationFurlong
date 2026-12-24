@@ -1,5 +1,5 @@
 /**
- * 🧲 What the construction robots put on the outside of a module: fuel tanks
+ * 🧲 What the construction robots put on the outside of a module: tanks
  * (hullTank.ts) and solar panels (hullPanel.ts). Each of the octagon's eight
  * sides takes one of either. Decided here is where one can go, what on the
  * module is in its way, and what beyond it one would run into.
@@ -15,27 +15,30 @@ import { sectionToWorld, type HullSurface, type NarrowAxis, type OctagonProfile,
 import {
   PANEL_WIDE, WING_MOUNT, WING_SIDES, panelCount, panelSlabs, widestOn, type HullPanel, type PanelSize, type Slab,
 } from './hullPanel';
-import { TANK_ACROSS, longestIn, tankCount, tankMiddle, thickestOn, type HullTank, type TankSize } from './hullTank';
+import { TANK_ACROSS, longestIn, tankCounts, tankKind, tankMiddle, thickestOn, type HullTank, type TankSize } from './hullTank';
 
 export type HullFitting = HullTank | HullPanel;
 
 /** One on a side of the hull, wherever along the module. */
 type OnSide = (TankSize | PanelSize) & { side: HullSurface };
 
-export const isPanel = (f: TankSize | PanelSize): f is PanelSize => 'kind' in f;
+export const isPanel = (f: TankSize | PanelSize): f is PanelSize => 'wide' in f;
 
 /** All there is on a module, whichever it is. */
 export const fittingsOf = ({ tanks = [], panels = [] }: { tanks?: readonly HullTank[]; panels?: readonly HullPanel[] }): HullFitting[] =>
   [...tanks, ...panels];
 
-/** "a fuel tank", "a solar panel", "a solar wing". */
-export const aFitting = (f: TankSize | PanelSize): string => (!isPanel(f) ? 'a fuel tank' : f.kind === 'wing' ? 'a solar wing' : 'a solar panel');
+/** "a fuel tank", "an oxygen tank", "a solar panel", "a solar wing". */
+export function aFitting(f: TankSize | PanelSize): string {
+  if (isPanel(f)) return f.kind === 'wing' ? 'a solar wing' : 'a solar panel';
+  return `${f.kind === 'oxygen' ? 'an' : 'a'} ${tankKind(f)} tank`;
+}
 
 /** "2 fuel tanks and 3 solar panels". */
 export function fittingCount(fittings: readonly (TankSize | PanelSize)[]): string {
   const panels = fittings.filter(isPanel);
-  const tanks = fittings.length - panels.length;
-  return listed([...(tanks > 0 ? [tankCount(tanks)] : []), ...(panels.length > 0 ? [panelCount(panels)] : [])]);
+  const tanks = fittings.flatMap((f) => (isPanel(f) ? [] : [f]));
+  return listed([...tankCounts(tanks), ...(panels.length > 0 ? [panelCount(panels)] : [])]);
 }
 
 /** "roof", "roof and underside", "roof, underside and left wall". */
@@ -111,7 +114,7 @@ export interface HullPlan {
   fittings: readonly HullFitting[];
 }
 
-const isWing = (f: TankSize | PanelSize): f is PanelSize => isPanel(f) && f.kind === 'wing';
+const isWing = (f: TankSize | PanelSize): f is PanelSize & { kind: 'wing' } => isPanel(f) && f.kind === 'wing';
 
 /** Half of the module's length that one takes: of its side, and in all. */
 const onSideHalf = (f: TankSize | PanelSize): number => (isWing(f) ? WING_MOUNT : f.long / 2);
@@ -239,7 +242,7 @@ export function doorBy(profile: OctagonProfile, fittings: readonly HullFitting[]
   const there = fittingBy(fittings, { side: wall, from: lateral - lane, to: lateral + lane, ahead: doorAhead(lane) });
   if (there) return isWing(there) ? 'the solar wing on that wall leaves no room for a module there' : `${aFitting(there)} is on the outside there`;
   const beside = fittings.find((f) => !clearOfDoors(profile, f, wall));
-  return beside ? `the ${isPanel(beside) ? 'solar panels' : 'fuel tanks'} outside leave no room for a module at this wall` : null;
+  return beside ? `the ${isPanel(beside) ? 'solar panels' : 'tanks'} outside leave no room for a module at this wall` : null;
 }
 
 // ── What else is out there ───────────────────────────────────────────────────

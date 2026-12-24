@@ -55,7 +55,8 @@ import { subscribeFurniture } from './furnitureDoc';
 import { MIN_ALTITUDE_KM, MIN_ORBIT_SEPARATION_KM, maxAltitudeKm, realMsFor } from './orbits';
 import type { CircularOrbit } from './orbits';
 import { clampFuelToCapacity, fuelDrawDeficit, readFlightRecord, readFuelLevel, subscribeShip } from './shipDoc';
-import { capacityOf, shipTanks } from './shipTanks';
+import { capacityOf } from './propellants';
+import { shipTanks } from './shipTanks';
 import { subscribePlanetSummary } from './planetSummary';
 import type { StationRecord } from './stations';
 import {
@@ -406,9 +407,8 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
   const check = (ok: boolean) => ok ? `<span style="color:${GREEN};">✔</span>` : '<span style="color:#FF8A80;">✗</span>';
 
   /** Everything a burn decision reads, fresh. */
-  const readContext = (): TrimContext & { station: StationRecord | null; tanks: number; capacity: number } => {
-    const tanks = shipTanks();
-    const capacity = capacityOf(tanks);
+  const readContext = (): TrimContext & { station: StationRecord | null; capacity: number } => {
+    const capacity = capacityOf(shipTanks());
     const now = Date.now();
     const station = deps.station();
     return {
@@ -422,7 +422,6 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       firing: readBurnFiring(now, station),
       logFull: isBurnLogFull(),
       shared: readSharedTrim(station),
-      tanks: tanks.length,
       capacity,
     };
   };
@@ -684,7 +683,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       let text: string;
       let tone: string;
       if (stickRefusal) {
-        text = describeRefusal(stickRefusal, c.tanks);
+        text = describeRefusal(stickRefusal, c.capacity);
         tone = WARN;
       } else if (flash && c.now < flash.until) {
         text = flash.text;
@@ -696,7 +695,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
         text = describeTrimStatus(view.base, trim, c.now, firingNow(c.now));
         tone = text.startsWith('ON STATION') ? GREEN : text.startsWith('BURNING') ? AMBER : GOLD;
       } else {
-        text = describeRefusal('no-station', c.tanks);
+        text = describeRefusal('no-station', c.capacity);
         tone = WARN;
       }
       if (msg.textContent !== text) msg.textContent = text;
@@ -721,7 +720,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
     }
     const plan = planTrim(c, dir);
     if (!plan.ok) {
-      flash = { text: describeRefusal(plan.refusal, c.tanks, helmTrim(c.station, c.trim, c.shared)?.dRadiusKm ?? 0), until: c.now + FLASH_MS };
+      flash = { text: describeRefusal(plan.refusal, c.capacity, helmTrim(c.station, c.trim, c.shared)?.dRadiusKm ?? 0), until: c.now + FLASH_MS };
       refresh();
       return;
     }

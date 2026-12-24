@@ -485,7 +485,7 @@ describe('taking a module apart', () => {
       });
       return startTakingApart('room-a', 'room-b');
     };
-    expect([at('longer'), at('tanks'), at('tanksOff')]).toEqual(['its end cap is off', 'fuel tanks are being built on it', 'its fuel tanks are being taken off']);
+    expect([at('longer'), at('tanks'), at('tanksOff')]).toEqual(['its end cap is off', 'tanks are being built on it', 'its tanks are being taken off']);
   });
 
   it('is told to whoever would change that module meanwhile', () => {

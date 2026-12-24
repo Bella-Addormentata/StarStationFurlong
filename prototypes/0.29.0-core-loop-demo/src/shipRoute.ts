@@ -121,6 +121,7 @@ import {
   raiseStoredFuelLevel,
   readFlightRecord,
   readFuelAboard,
+  readFuelOnTop,
   readStoredFuelLevel,
   setFuelDrawMeter,
   shipDocHandle,
@@ -287,7 +288,8 @@ export interface FuelCheckpoint extends CheckpointCommon {
   fuel: number;
   /** The readings of the tanks' other meters that go with `fuel`: which draws
    *  it has paid for, and how much of the 🧊 fuel ever made of ice here is in it
-   *  (shipDoc.metersNow). None: an older game's, and the fuel record has them. */
+   *  (shipDoc.metersNow). None: an older game's, and the fuel record has them.
+   *  ⚗️ `fuel` is then the level alone, without what is on top of it (levelOn). */
   meters?: Meters;
 }
 export type RouteCheckpoint =
@@ -489,11 +491,13 @@ export function parseCheckpointKey(key: string): { run: number; legSeq: number; 
   return { run, legSeq, kind: kindText as CheckpointKind };
 }
 
-/** A checkpoint as stored: its fields, without the key's own (kind, stay). */
+/** A checkpoint as stored: its fields, without the key's own (kind, stay). ⚗️ One
+ *  with readings says that its level has in it what is on top of the tanks' (`top`). */
 export function checkpointToWire(e: RouteCheckpoint): Record<string, unknown> {
   const { kind: _k, legSeq: _l, ...fields } = e;
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(fields)) if (value !== undefined) out[name] = value instanceof Map ? Object.fromEntries(value) : value;
+  if (out.meters) out.top = true;
   return out;
 }
 
@@ -505,7 +509,7 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
   if (!isTime(v.at) || !isId(v.stationId)) return null;
   const common = { legSeq, at: v.at, stationId: v.stationId };
   const times = () => isTime(v.departAt) && isTime(v.arriveAt) && v.arriveAt > v.departAt;
-  const read = asMeters(v.meters);
+  const read = v.top === true ? asMeters(v.meters) : null;
   const meters = read ? { meters: read } : {};
   switch (kind) {
     case 'start': {
@@ -885,6 +889,13 @@ export function raisedMinClient(current: unknown, need: string): string | null {
   return null;
 }
 
+/** The level a route goes on from, for the records of the tanks: with the home
+ *  refill the ceiling over it too, for older builds (raiseRouteFuelCeiling). */
+export function writeRouteFuelLevel(route: ShipRoute, level: number, capacity: number, o?: Parameters<typeof writeFuelLevel>[2]): void {
+  writeFuelLevel(level, capacity, o);
+  if (route.homeRefuel) raiseStoredFuelLevel(capacity, capacity);
+}
+
 /** What START needs from the helm. */
 export interface RouteStartInput {
   now: number;
@@ -928,7 +939,7 @@ export function startShipRoute(o: RouteStartInput): number | null {
   if (!entry) return null;
   h.doc.transact(() => {
     // 1. The level first, while no route runs and its meter reads 0.
-    writeFuelLevel(route.homeRefuel ? o.capacity : fuel, o.capacity, { meters });
+    writeRouteFuelLevel(route, fuel, o.capacity, { meters });
     // 2. The run, its anchor, its own copy of the route (laterRuns), and no
     // other run's keys.
     h.map.set('route', routeToWire(running));
@@ -1110,6 +1121,10 @@ export function routeFuelDebt(storedLevel: number, capacity: number, routeFuel: 
   return clampFuelToCapacity(storedLevel, capacity) - clampFuelToCapacity(routeFuel, capacity);
 }
 
+/** ⚗️ What there is aboard by the timetable, with what is on top of the tanks' level
+ *  too if a build wrote the entry that knows of nothing there (FuelCheckpoint.meters). */
+const levelOn = ({ fuel, meters }: RouteFlight): number => (meters ? fuel : fuel + readFuelOnTop());
+
 /** What the route meter needs from the game: the tanks' capacity, the
  *  ship's live docks (so a ferry stuck at a berth burns nothing), and a
  *  clock (tests). */
@@ -1150,7 +1165,7 @@ export function installRouteFuelMeter(deps: RouteFuelMeterDeps): () => void {
     owed: true,
     read: () => {
       const r = ruling();
-      return r ? routeFuelDebt(readStoredFuelLevel(), r.capacity, r.flight.fuel) : 0;
+      return r ? routeFuelDebt(readStoredFuelLevel(), r.capacity, levelOn(r.flight)) : 0;
     },
     rules: () => {
       const r = ruling();
@@ -1366,7 +1381,7 @@ export function settleRouteFlight(o: RouteSettleOptions = {}): RouteSettleAction
     // written (a trim burn), which the route's own accounting never saw.
     // 🧊 What was made of ice since stays on top of it.
     const { own, tookIn } = readFuelAboard(capacity);
-    const level = Math.min(action.fuel, own);
+    const level = Math.min(levelOn(route), own);
     const meters = metersNow(tookIn);
     const finished = finishShipRoute(() => {
       for (const rec of action.writes) writeFlightRecord(rec);
@@ -1440,7 +1455,7 @@ function fillShipRoute(capacity: number, now: number | undefined, to: number, fo
   let wrote = false;
   h.doc.transact(() => {
     wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at: after, fuel: level, meters }), at);
-    if (wrote) writeFuelLevel(route.homeRefuel ? capacity : level, capacity, { meters, fold });
+    if (wrote) writeRouteFuelLevel(route, level, capacity, { meters, fold });
   });
   return wrote;
 }
@@ -1453,9 +1468,11 @@ function fillShipRoute(capacity: number, now: number | undefined, to: number, fo
  * settleIceFuel), as anybody aboard may put ice in, so it gives way to what the
  * helm writes at the same moment (fillShipRoute). (A timetable knows of one level
  * and no more: what tanks that were taken off have in them is forgotten with it,
- * as with a REFUEL.) Returns whether it wrote.
+ * as with a REFUEL.) ⚗️ So is what an older game's entry doesn't know of (levelOn).
+ * Returns whether it wrote.
  */
 export function takeIceFuelOnRoute(capacity: number, now?: number): boolean {
   const { level, added, waiting } = readFuelAboard(capacity);
-  return added > waiting && fillShipRoute(capacity, now, level, true);
+  const flight = readRouteFlight(now);
+  return (added > waiting || (flight !== null && levelOn(flight) > flight.fuel)) && fillShipRoute(capacity, now, level, true);
 }

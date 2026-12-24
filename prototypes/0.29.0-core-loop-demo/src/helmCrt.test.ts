@@ -55,7 +55,7 @@ const hud = (over: Partial<GoggleHudData> = {}): GoggleHudData => ({
   periodS: 5_400,
   fuel: 50,
   capacity: 100,
-  tanks: [50, 50],
+  tanks: [{ kind: 'fuel', holds: 50 }, { kind: 'fuel', holds: 50 }],
   engines: 1,
   ...over,
 });

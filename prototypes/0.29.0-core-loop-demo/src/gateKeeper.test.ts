@@ -576,6 +576,11 @@ describe("the ferry's own view, and what the gate does with its keeper's step", 
     putOnHull(doc, { ...outside, side: 'ridge' });
     putOnHull(doc, { ...outside, side: 'floor', across: 100 });
     expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400);
+    // ⚗️ Of those for one of the two alone, as much as there is room for the other one.
+    putOnHull(doc, { ...outside, side: 'wall-neg', kind: 'hydrogen' });
+    expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400);
+    putOnHull(doc, { ...outside, side: 'wall-pos', kind: 'oxygen' });
+    expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400 + 4800);
   });
 
   // Copilot (PR 204): that map is any peer's to write, and each session

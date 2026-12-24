@@ -3,7 +3,8 @@
  * pictures of issue 500: a fat one is a cushion of crumpled gold foil under
  * gold straps on lattice brackets, its ends gathered in pleats round a brass
  * flange; a thin one is smooth, on grey steel straps and feet. A copper pipe
- * goes from each end into the hull.
+ * goes from each end into the hull. ⚗️ One for hydrogen alone is in silver foil,
+ * and one for oxygen in blue.
  *
  * Each shape is made for the size of its piece, in the piece's own frame: x
  * along the module, y out of the hull. hullTankParts.ts has the pieces.
@@ -13,8 +14,16 @@
 
 import * as THREE from 'three';
 import { TANK_GAP } from './hullTank';
+import { TANK_SKINS, type TankSkin } from './moduleBuildPaint';
 import type { TankPart } from './moduleHullParts';
 import { Quads, allOver, bar, bentPath, box, joined, skin, tube, turned, type Range, type Vec } from './paintedGeometry';
+import { PROPELLANTS, type TankKind } from './propellants';
+
+/** A piece's look says what its tank is for, and how the foil is laid on it: 0
+ *  is a bare shell, which is the same on all of them. */
+const KINDS: readonly TankKind[] = ['fuel', ...PROPELLANTS];
+const LAYS = 8;
+export const tankLook = (kind: TankKind, lay: number): number => KINDS.indexOf(kind) * LAYS + lay;
 
 /** From this thickness on a tank is one of the fat ones. */
 export const isFat = (across: number): boolean => across > 4;
@@ -56,23 +65,22 @@ const BARE = 0.985;
  *  (world.ts): anything as deep as they are would show through them. */
 const CLEAR = 0.02;
 
-/** A length of a tank's skin: bare steel, or foil, laid on another way for
- *  each look. */
-function lengthOfSkin({ x: long, y: across }: THREE.Vector3, look: number): THREE.BufferGeometry {
+/** A length of a tank's skin: bare steel, or foil, each `lay` another way. */
+function lengthOfSkin({ x: long, y: across }: THREE.Vector3, { foil, smooth }: TankSkin, lay: number): THREE.BufferGeometry {
   const r = across / 2;
   const rings = [0, 0.06, 0.2, 0.5, 0.8, 0.94, 1].map((u): Range => {
     const cushion = Math.sqrt(1 - (2 * u - 1) ** 2);
-    return [(u - 0.5) * long, r * (look === 0 ? BARE : 1) * (1 - pinched(across) * (1 - cushion))];
+    return [(u - 0.5) * long, r * (lay === 0 ? BARE : 1) * (1 - pinched(across) * (1 - cushion))];
   });
   const segments = segmentsOf(across);
-  if (look === 0) return skin(rings, 'plate', segments, segments / 4);
+  if (lay === 0) return skin(rings, 'plate', segments, segments / 4);
   // A length of foil is as wide as the slimmest tank is round.
-  return skin(rings, isFat(across) ? 'foil' : 'foilSmooth', segments, Math.round(across / 1.5), look * 2 + 1, look % 2 === 0);
+  return skin(rings, isFat(across) ? foil : smooth, segments, Math.round(across / 1.5), lay * 2 + 1, lay % 2 === 0);
 }
 
 /** An end of a tank, from the middle of its last strap to its flange. */
-function endOfTank({ x: long, y: across }: THREE.Vector3, look: number): THREE.BufferGeometry {
-  const r = (across / 2) * (look === 0 ? BARE : 1);
+function endOfTank({ x: long, y: across }: THREE.Vector3, { pleats, end }: TankSkin, lay: number): THREE.BufferGeometry {
+  const r = (across / 2) * (lay === 0 ? BARE : 1);
   const straight = endStraight(across);
   /** A cushion's end is fuller than a ball's. */
   const FULL = 0.85;
@@ -83,23 +91,25 @@ function endOfTank({ x: long, y: across }: THREE.Vector3, look: number): THREE.B
     ...[0.2, 0.4, 0.6, 0.8, 1].map((t): Range => [straight + deep * Math.sin(t * shut) ** FULL, r * Math.cos(t * shut) ** FULL]),
   ];
   const segments = segmentsOf(across);
-  if (look === 0) return skin(rings, 'plate', segments, segments / 4);
-  return isFat(across) ? skin(rings, 'pleats', segments, 2, look * 3) : skin(rings, 'goldEnd', segments, across < 2 ? 2 : 4, look);
+  if (lay === 0) return skin(rings, 'plate', segments, segments / 4);
+  return isFat(across) ? skin(rings, pleats, segments, 2, lay * 3) : skin(rings, end, segments, across < 2 ? 2 : 4, lay);
 }
 
-/** A strap with its buckles, one to each side. A steel one says what is in the
- *  tank. */
-function strap({ x: wide, y: across }: THREE.Vector3): THREE.BufferGeometry {
+/** A strap with its buckles, one to each side. It says what is in the tank,
+ *  but for the gold ones on a fat fuel tank. */
+function strap({ x: wide, y: across }: THREE.Vector3, { label: says }: TankSkin): THREE.BufferGeometry {
   const fat = isFat(across);
   const r = strapRadius(across);
   const segments = segmentsOf(across);
   const label = new Quads();
-  for (const from of fat ? [] : [1, -3].map((s) => (s * segments) / 16)) {
+  const labeled = !fat || says !== TANK_SKINS.fuel.label;
+  // Between the buckles, and on whole segments, or it would go into the strap.
+  for (const from of !labeled ? [] : segments < 16 ? [-1] : [1, -3]) {
     const at = (i: number, x: number): Vec => {
       const turn = ((from + i) / segments) * 2 * Math.PI;
       return [x, Math.cos(turn) * (r + 0.01), Math.sin(turn) * (r + 0.01)];
     };
-    for (const i of [0, 1]) label.quad(at(i, -wide / 2), at(i + 1, -wide / 2), at(i + 1, wide / 2), at(i, wide / 2), 'label', [i / 2, (i + 1) / 2]);
+    for (const i of [0, 1]) label.quad(at(i, -wide / 2), at(i + 1, -wide / 2), at(i + 1, wide / 2), at(i, wide / 2), says, [i / 2, (i + 1) / 2]);
   }
   const [band, edge] = fat ? (['goldStrap', 'brass'] as const) : (['steelStrap', 'dark'] as const);
   const [near, far] = [-wide / 2, wide / 2];
@@ -119,7 +129,7 @@ function strap({ x: wide, y: across }: THREE.Vector3): THREE.BufferGeometry {
     skin([[near, r], [far, r]], band, segments, segments / 4),
     skin([[near, r - 2 * STRAP], [near, r]], edge, segments, segments),
     skin([[far, r], [far, r - 2 * STRAP]], edge, segments, segments),
-    buckle(1), buckle(-1), ...(fat ? [] : [label.geometry()]),
+    buckle(1), buckle(-1), ...(labeled ? [label.geometry()] : []),
   ]);
 }
 
@@ -189,13 +199,13 @@ function elbow({ x: reach, y: down, z: wide }: THREE.Vector3): THREE.BufferGeome
   ]);
 }
 
-/** A tank's piece at its true size; `look` 0 is its bare shell, the others lay
- *  the foil on it another way. */
+/** A tank's piece at its true size, by its look (tankLook). */
 export function tankShape(shape: TankPart, size: THREE.Vector3, look: number): THREE.BufferGeometry {
+  const [paint, lay] = [TANK_SKINS[KINDS[Math.floor(look / LAYS)]], look % LAYS];
   switch (shape) {
-    case 'tankSkin': return lengthOfSkin(size, look);
-    case 'tankEnd': return endOfTank(size, look);
-    case 'strap': return strap(size);
+    case 'tankSkin': return lengthOfSkin(size, paint, lay);
+    case 'tankEnd': return endOfTank(size, paint, lay);
+    case 'strap': return strap(size, paint);
     case 'foot': return foot(size).translate(0, CLEAR, 0);
     case 'flange': return flange(size);
     case 'elbow': return elbow(size);

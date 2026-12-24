@@ -369,13 +369,15 @@ describe('checkpoint guards', () => {
     // A REFUEL is one all the same where the readings with it are nonsense.
     const refuel = checkpointToWire(fuelCheckpoint(route, 1, { at: T0 + HOUR, fuel: 42 }));
     for (const meters of [-1, '20', null, [20]]) {
-      expect(checkpointFromWire('fuel', 1, { ...refuel, meters })).toStrictEqual(checkpointFromWire('fuel', 1, refuel));
+      expect(checkpointFromWire('fuel', 1, { ...refuel, top: true, meters })).toStrictEqual(checkpointFromWire('fuel', 1, refuel));
     }
     const nonsense = { a: -1, b: Number.NaN, c: Number.POSITIVE_INFINITY, d: 1e13, e: '20', f: null, 'g h': 20 };
     const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`m${i}`, 1]));
     for (const [meters, read] of [[{ ice: 20, ...nonsense }, 1], [nonsense, 0], [many, 16]] as const) {
-      const e = checkpointFromWire('fuel', 1, { ...refuel, meters }) as FuelCheckpoint;
+      const e = checkpointFromWire('fuel', 1, { ...refuel, top: true, meters }) as FuelCheckpoint;
       expect(e.meters!.size).toBe(read);
+      // ⚗️ Those of a build that knows of nothing on top of the tanks' level go for none.
+      for (const top of [undefined, false, 1]) expect(checkpointFromWire('fuel', 1, { ...refuel, top, meters })).toStrictEqual(checkpointFromWire('fuel', 1, refuel));
     }
   });
 });
@@ -1284,6 +1286,16 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
       expect(readFuelLevel(BIG)).toBe(100 - cost);
       clock = on[1].arrive + SEC;
       expect(readFuelLevel(BIG)).toBe(BIG);
+    });
+
+    it('is in the record as it is in the timetable, also what waits for room in tanks somebody took one off', () => {
+      const { on } = ferry({ homeRefuel: true });
+      clock = on[0].arrive + 20 * SEC;
+      noteIceFuel('ann', BIG);
+      expect(takeIceFuelOnRoute(CAP, clock)).toBe(true);
+      const [{ meters }] = readRouteCheckpoints(clock).filter((e) => e.kind === 'fuel');
+      expect([readFuelLevel(CAP), readFuelAboard(CAP).waiting > 0]).toEqual([CAP, true]);
+      expect(map().get('fuel')).toMatchObject({ meters: Object.fromEntries(meters!) });
     });
 
     it('with no route nothing is written for it', () => {
