@@ -158,10 +158,10 @@ export function listLacks(kept: KeptNumbers | null, due: KeptNumbers, w: WheelRo
  *  long, so that one of them does it and the others find it done. */
 export const NUMBERS_TURN_MS = 2_000;
 
-/** When player `me`'s turn to write `list` comes, from the moment the newest
- *  ball in it lies still there. */
-export function numbersTurn(me: string, list: string): number {
+/** When player `me`'s turn at the newest round of `list` comes, from the
+ *  moment its ball lies still there. */
+export function numbersTurn(me: string, list: KeptNumbers): number {
   let h = 2166136261;
-  for (const ch of `${list}|${me}`) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
+  for (const ch of `${newestOf(list[0])}|${list[0]?.inc}|${me}`) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
   return (h >>> 0) % NUMBERS_TURN_MS;
 }

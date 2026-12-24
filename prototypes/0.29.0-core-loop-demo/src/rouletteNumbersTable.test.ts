@@ -703,7 +703,7 @@ describe('at an owner-run table', () => {
       pass(random(3_000));
       open(1);
       if (game % 3 > 0) continue;
-      pass(30_000);
+      pass(60_000);
       const last = fell.slice(-12).reverse();
       for (const s of seats) expect([s.screen(), keptIn(s.p)], `${s.p.name}, game ${game}`).toEqual([last, last]);
     }

@@ -1268,7 +1268,7 @@ function showNumbers(
     const text = listLacks(kept, list, w) ? JSON.stringify(list) : '';
     const times = text === sc.wrote ? sc.times : 0;
     if (text === '' || times >= LIST_WRITES_MAX) sc.owed = null;
-    else if (text !== sc.owed?.text) sc.owed = { list, text, at: Date.now() + numbersTurn(me, text) + times * LIST_AGAIN_MS };
+    else if (text !== sc.owed?.text) sc.owed = { list, text, at: Date.now() + numbersTurn(me, list) + times * LIST_AGAIN_MS };
     sc.kept = kept;
     sc.key = key;
     sc.src = src;

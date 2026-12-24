@@ -176,7 +176,7 @@ describe('the list as anyone in the room can write it', () => {
 
 describe('the turn a page takes to add a number', () => {
   it('is the same each time, inside the time for them all, and spread over it', () => {
-    const list = (r: number): string => JSON.stringify([c1([r, 7])]);
+    const list = (r: number): KeptNumbers => [c1([r, 7], [r - 1, 8]), c0([9, 9])];
     const turns = Array.from({ length: 200 }, (_, i) => numbersTurn(`player-${i}`, list(7)));
     expect(turns).toEqual(Array.from({ length: 200 }, (_, i) => numbersTurn(`player-${i}`, list(7))));
     for (const t of turns) {
