@@ -22,7 +22,7 @@ export type HullFitting = HullTank | HullPanel;
 /** One on a side of the hull, wherever along the module. */
 type OnSide = (TankSize | PanelSize) & { side: HullSurface };
 
-export const isPanel = (f: TankSize | PanelSize): f is PanelSize => 'wide' in f;
+export const isPanel = (f: TankSize | PanelSize): f is PanelSize => f.kind === 'flat' || f.kind === 'wing';
 
 /** All there is on a module, whichever it is. */
 export const fittingsOf = ({ tanks = [], panels = [] }: { tanks?: readonly HullTank[]; panels?: readonly HullPanel[] }): HullFitting[] =>

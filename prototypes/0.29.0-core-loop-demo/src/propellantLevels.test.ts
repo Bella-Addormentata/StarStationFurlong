@@ -124,6 +124,15 @@ describe('hydrogen and oxygen in the tanks', () => {
     expect([readFuelLevel(CAP), each()]).toEqual([0, [0, 0]]);
   });
 
+  it('come out of ice as far as there is room for fuel: what there is more of has no room, and goes', () => {
+    ship().set('fuel', topped(100, { hydrogen: 0, oxygen: 400 }));
+    expect([readFuelLevel(CAP), each()]).toEqual([100, [100, 500]]);
+    noteIceFuel('ann', 200);
+    expect([readFuelLevel(CAP), each(), readFuelAboard(CAP).waiting]).toEqual([300, [300, 500], 0]);
+    writeFuelLevel(250, CAP);
+    expect([readFuelLevel(CAP), each()]).toEqual([250, [250, 450]]);
+  });
+
   it('are there again when a tank that was taken off comes back, less what was burnt meanwhile', () => {
     writeFuelLevel(300, CAP);
     own = { hydrogen: 0, oxygen: 400 };
@@ -394,6 +403,21 @@ describe('a ferry', () => {
     now += 1000;
     expect(resumeRouteFromHelm({ now, capacity: CAP, stopIndex: 0 })).toBe(true);
     expect([readFuelLevel(CAP), each()]).toEqual([60, [60, 150]]);
+    stop();
+  });
+
+  it.each(['paused', 'finish'])('keeps what its gauges say as it is taken off its route after a refill at home (%s)', (end) => {
+    ship().set('fuel', topped(80, { hydrogen: 0, oxygen: 90 }));
+    let now = START;
+    const stop = installRouteFlight({ capacity: () => CAP, clock: () => now });
+    writeFlightRecord({ status: 'docked', locationId: 'st-0' });
+    expect(startRouteFromHelm({ route: route(true), now, startStop: 0, fuel: 80, capacity: CAP })).not.toBeNull();
+    while (readRouteFlight(now)!.legSeq < 2 && now < START + 3_600_000) now += 5000;
+    expect([readFuelLevel(CAP), each()]).toEqual([300, [300, 390]]);
+    if (end === 'paused') expect(pauseRouteFromHelm({ now, capacity: CAP, apply: (level) => writeFuelLevel(level - 20, CAP) })).toBe('paused');
+    else expect([stopRouteFromHelm({ now }), settleRouteFlight({ now })]).toEqual(['stopping', 'finish']);
+    const burnt = end === 'paused' ? 20 : 0;
+    expect([readFuelLevel(CAP), each()]).toEqual([300 - burnt, [300 - burnt, 390 - burnt]]);
     stop();
   });
 

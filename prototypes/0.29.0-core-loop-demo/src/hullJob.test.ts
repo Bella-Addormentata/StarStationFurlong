@@ -19,7 +19,7 @@ import {
   startTanksOff,
 } from './hullJob';
 import type { PanelSize } from './hullPanel';
-import { isHullTank, type TankSize } from './hullTank';
+import { fromKept, isHullTank, toKept, type HullTank, type TankSize } from './hullTank';
 import { addMaterialsTo, fittingsOn, jobIdOf, noMaterials, type HullBuild, type TankBuild, type TanksUp } from './moduleBuild';
 import {
   addMaterials, bindModuleBuildDoc, cancelModuleBuild, doorsHeld, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, hullBuilds,
@@ -592,5 +592,11 @@ describe('two players at it before they hear of each other', () => {
     }
     map.set('tank:ridge', good);
     expect(readHullTanks()).toEqual([good]);
+    // What else there is in it makes no solar panel of it.
+    for (const tank of [good, { ...good, kind: 'oxygen' }] as HullTank[]) {
+      const kept = { ...toKept(tank), wide: 'x' };
+      map.set('tank:ridge', kept);
+      expect([readHullTanks(), readHullPanels()], JSON.stringify(kept)).toEqual([[fromKept(kept)], []]);
+    }
   });
 });

@@ -37,6 +37,9 @@ function tanks(state: ElectrolysisState, now: number): string {
   const free = refuelsTo(capacity, now);
   const fits = iceThatFits(fuel, capacity);
   const put = Math.min(fits, ice);
+  // ⚗️ It is fuel that there is room for. Of what there is more of already, the
+  // tanks may not hold as much again.
+  const over = propellants.find(({ level, holds }) => level + put * FUEL_PER_ICE > holds);
   return [
     panelBar('FUEL', `${units(fuel)} of ${units(capacity)}`, fuel / capacity, TANK_COLOR.fuel),
     ...propellants.map(({ one, level, holds }) => panelBar(one.toUpperCase(), `${units(level)} of ${units(holds)}`, level / holds, TANK_COLOR[one])),
@@ -45,6 +48,7 @@ function tanks(state: ElectrolysisState, now: number): string {
       ? [panelLine(fullText(state))]
       : [
         ...(fuel < free ? [panelLine(free < capacity ? `REFUEL at the helm first: it is free up to ${free}.` : 'REFUEL at the helm fills the tanks for free.')] : []),
+        ...(over ? [panelLine(`There is not that much room for ${over.one}: the rest of it goes out into space.`)] : []),
         put > 0
           ? panelButton(`PUT IN ${put} ICE FOR ${units(put * FUEL_PER_ICE)} FUEL`)
           : panelLine(`${units(fits)} ice would fill the tanks. It is dug ${whereToDig('ice')}. Bring it here in your pack.`),

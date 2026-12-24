@@ -44,6 +44,13 @@ it('⚗️ says how full the tanks are of each where some are for one alone', ()
     [{ one: 'hydrogen', level: hydrogen[0], holds: hydrogen[1] }, { one: 'oxygen', level: oxygen[0], holds: oxygen[1] }];
   expect(words({ capacity: 4900, fuel: 300, ice: 5, propellants: gauges([300, 4900], [1200, 9700]) }))
     .toBe('FUEL 300 of 4,900 HYDROGEN 300 of 4,900 OXYGEN 1,200 of 9,700 PUT IN 5 ICE FOR 100 FUEL');
+  // The oxygen tanks are full, or will be: it is hydrogen that there is too little of to fly.
+  for (const oxygen of [500, 401]) {
+    expect(words({ capacity: 300, fuel: 100, ice: 5, propellants: gauges([100, 300], [oxygen, 500]) }))
+      .toBe(`FUEL 100 of 300 HYDROGEN 100 of 300 OXYGEN ${oxygen} of 500 There is not that much room for oxygen: the rest of it goes out into space. PUT IN 5 ICE FOR 100 FUEL`);
+  }
+  expect(words({ capacity: 300, fuel: 100, ice: 5, propellants: gauges([100, 300], [400, 500]) })).toContain('OXYGEN 400 of 500 PUT IN 5 ICE');
+  expect(words({ capacity: 300, fuel: 100, propellants: gauges([100, 300], [500, 500]) })).toContain('OXYGEN 500 of 500 10 ice would fill the tanks.');
   // Full of the one there is less room for.
   expect(words({ capacity: 100, fuel: 100, ice: 5, propellants: gauges([100, 4900], [100, 100]) }))
     .toBe('FUEL 100 of 100 HYDROGEN 100 of 4,900 OXYGEN 100 of 100 There is no more room for oxygen, and as much of it comes out of ice as of the other.');

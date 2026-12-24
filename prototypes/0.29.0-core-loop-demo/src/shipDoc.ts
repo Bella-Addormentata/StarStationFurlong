@@ -956,13 +956,16 @@ export function metersNow(tookIn: number, left = 0): Meters {
  *  🧊⛽ A `fold` is a write that only took in what came in: it gives way to any
  *  other (see setFuelDrawMeter).
  *  ⚗️ What was burnt comes off the hydrogen and the oxygen alike, and a REFUEL
- *  brings each of them to `level` at least. */
-export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean } = {}): void {
+ *  brings each of them to `level` at least. `was` is what there was of each before
+ *  (readPropellants), 🚏 for one who has just taken the ship off its route: what the
+ *  route had of them is not to be read any more. */
+export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean; was?: OfEach } = {}): void {
   if (!docAlive()) return;
   const safe = clampFuelToCapacity(level, capacity);
   const { now, room, takesIn } = eachAboard(capacity);
-  const burnt = Math.max(0, readFuelLevel(capacity) - safe);
-  storeFuel(ofEach((one) => Math.max(now[one] - burnt, safe)), room.both, { meters: o.meters ?? metersNow(takesIn), fold: o.fold === true });
+  const was = o.was ?? now;
+  const burnt = Math.max(0, lesser(was) - safe);
+  storeFuel(ofEach((one) => Math.max(was[one] - burnt, safe)), room.both, { meters: o.meters ?? metersNow(takesIn), fold: o.fold === true });
 }
 
 /** ⚗️ Write that so much is `stored` of the hydrogen and of the oxygen. What there

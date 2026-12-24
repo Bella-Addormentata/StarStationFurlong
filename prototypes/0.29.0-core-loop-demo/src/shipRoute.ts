@@ -122,6 +122,7 @@ import {
   readFlightRecord,
   readFuelAboard,
   readFuelOnTop,
+  readPropellants,
   readStoredFuelLevel,
   setFuelDrawMeter,
   shipDocHandle,
@@ -1382,10 +1383,10 @@ export function settleRouteFlight(o: RouteSettleOptions = {}): RouteSettleAction
     // 🧊 What was made of ice since stays on top of it.
     const { own, tookIn } = readFuelAboard(capacity);
     const level = Math.min(levelOn(route), own);
-    const meters = metersNow(tookIn);
+    const [meters, was] = [metersNow(tookIn), readPropellants(capacity)];
     const finished = finishShipRoute(() => {
       for (const rec of action.writes) writeFlightRecord(rec);
-      writeFuelLevel(level, capacity, { meters });
+      writeFuelLevel(level, capacity, { meters, was });
     });
     if (!finished) return null;
     o.finished?.(end);

@@ -115,6 +115,7 @@ import {
   metersNow,
   readFlightRecord,
   readFuelAboard,
+  readPropellants,
   shipDocHandle,
   writeFlightRecord,
   writeFuelLevel,
@@ -1068,13 +1069,13 @@ export function pauseRouteFromHelm(o: { now: number; capacity: number; apply?: (
   const f = readRouteFlight(o.now);
   if (!routeRulesFlight(f) || f.status !== 'docked') return null;
   const { level, own, tookIn } = readFuelAboard(o.capacity);
-  const meters = metersNow(tookIn);
+  const [meters, was] = [metersNow(tookIn), readPropellants(o.capacity)];
   const here: FlightRecord = { status: 'docked', locationId: localStationId(route.stops[f.stopIndex].stationId) };
   // Off the route from here: the stored level rules, the route's share
   // folded in (🧊 what was made of ice since is still on top of it), and the
   // stored flight at this stop.
   const leave = () => {
-    writeFuelLevel(own, o.capacity, { meters });
+    writeFuelLevel(own, o.capacity, { meters, was });
     for (const r of flightWritePath(readFlightRecord(), here)) writeFlightRecord(r);
     o.apply?.(level);
   };
