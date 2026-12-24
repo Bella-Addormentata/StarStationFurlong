@@ -127,6 +127,15 @@ describe('a plant rack', () => {
 });
 
 describe('the ice', () => {
+  it('is counted whole, however many entries there are: what was taken out is nowhere left over', () => {
+    doc.transact(() => {
+      for (let i = 0; i < 5000; i++) noteMelted(`p${i}`, 1);
+    });
+    noteTook('me', 4000);
+    noteFuelled('me', 900, () => {});
+    expect(ownWater().brought).toBe(100);
+  });
+
   it("is counted by each pack's own word, which never goes down", () => {
     noteMelted('a', 5);
     noteMelted('b', 7);

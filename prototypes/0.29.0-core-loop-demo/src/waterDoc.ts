@@ -34,9 +34,6 @@ import type { FurnitureKind } from './furniture';
 import { waterRoom } from './hullTank';
 import { comesFirst, iceToFill, isIce, isWhen, type PoolNews, type WaterNews } from './water';
 
-/** Most entries one read walks, junk included. */
-const MAX_SCAN = 4096;
-
 export interface OwnWater extends WaterNews {
   /** The pools by item id, in the same order. */
   ids: string[];
@@ -69,7 +66,9 @@ function ensureMap(): Y.Map<unknown> {
   return boundDoc!.getMap('water');
 }
 
-/** This module's water, the same object for as long as nothing changes. */
+/** This module's water, the same object for as long as nothing changes. Every entry is
+ *  walked: a walk that left off somewhere would leave out what was taken out again, and
+ *  something else in another game, which has them in another order. */
 export function ownWater(): OwnWater {
   if (!docAlive()) return NONE;
   if (own) return own;
@@ -79,9 +78,7 @@ export function ownWater(): OwnWater {
   let all = 0;
   const pools: Array<PoolNews & { id: string }> = [];
   const sown = new Map<string, number>();
-  let seen = 0;
   for (const [key, value] of water.entries()) {
-    if (++seen > MAX_SCAN) break;
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     const isLeft = what === 'was' && (iceToFill(kindOf(id)) === 0 || water.has(`pool:${id}`));
     if ((what === 'pack' || isLeft) && isIce(value)) all += value;
