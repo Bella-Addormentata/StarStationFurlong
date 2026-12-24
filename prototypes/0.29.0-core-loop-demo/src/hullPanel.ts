@@ -103,6 +103,19 @@ export const BOOM = 0.8;
  *  the clamps round it too. */
 export const WING_MOUNT = 1.9;
 const MOUNT_ACROSS = 1.45;
+/** How far past the inner crossbar its collar holds the boom. */
+const COLLAR = 0.6;
+
+/** The foot a wing's mount has on the hull: how high it is, and half of how
+ *  wide. On the roof and the underside it is round, and slim where the side is
+ *  too narrow for the wide one. */
+const FOOT_HIGH = 0.5;
+const FOOT_ON_WALL = 1.95;
+export const FOOT_WIDE = 1.85;
+export const FOOT_SLIM = 1.14;
+
+/** …on a side this wide; `upright`: on the roof or the underside. */
+export const footOn = (sideWide: number, upright: boolean): number => (!upright ? FOOT_ON_WALL : sideWide / 2 > FOOT_WIDE ? FOOT_WIDE : FOOT_SLIM);
 
 /** Half the width the boom has to itself, and the gap between two sheets. */
 const MIDDLE = 0.85;
@@ -145,7 +158,7 @@ export interface Slab {
 /** What a panel takes of the space by its module, in the module's own
  *  measure. */
 export function panelSlabs(profile: OctagonProfile, { side, along, kind, wide, long }: HullPanel): Slab[] {
-  const { at, out } = middleOfSide(profile, side);
+  const { at, out, wide: sideWide } = middleOfSide(profile, side);
   // Up the side, where it has a way up.
   const sign = out.a < 0 ? -1 : 1;
   const up: SectionPoint = { a: -out.y * sign, y: out.a * sign };
@@ -155,7 +168,8 @@ export function panelSlabs(profile: OctagonProfile, { side, along, kind, wide, l
   const box = (half: number, from: number, to: number) => [spot(-half, from), spot(half, from), spot(half, to), spot(-half, to)];
   if (kind === 'wing') {
     return [
-      slab(box(MOUNT_ACROSS, 0, WING_ROOT), WING_MOUNT),
+      slab(box(footOn(sideWide, Math.abs(out.y) > 0.5), 0, FOOT_HIGH), WING_MOUNT),
+      slab(box(MOUNT_ACROSS, 0, WING_ROOT + COLLAR), WING_MOUNT),
       slab(box(BOOM / 2, WING_ROOT - CROSSBAR / 2, wingEnd(long)), wide / 2),
     ];
   }

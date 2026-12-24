@@ -260,7 +260,7 @@ describe('what else is out there', () => {
   it('is on the floor plan of a tube only as low as that is', () => {
     const plans = (f: HullFitting) => bodiesOf(TWELVE, f).map((body) => planOf(body, 0, 3));
     expect(plans(wing('wall-pos')).every((p) => p !== null)).toBe(true);
-    expect(plans(wing('ridge'))).toEqual([null, null]);
+    expect(plans(wing('ridge'))).toEqual([null, null, null]);
     expect(plans(flat('floor')).every((p) => p === null)).toBe(true);
   });
 });

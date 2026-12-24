@@ -36,7 +36,7 @@ describe('the sizes there are', () => {
       expect(isTankSize(bad), JSON.stringify(bad)).toBe(false);
     }
     expect(isHullTank(tank('ridge', 3))).toBe(true);
-    for (const bad of [null, 5, {}, { ...tank('ridge', 3), side: 'end' }, { ...tank('ridge', 3), along: Infinity }, { ...tank('ridge', 3), along: '0' }]) {
+    for (const bad of [null, 5, {}, { ...tank('ridge', 3), side: 'end' }, { ...tank('ridge', 3), along: Infinity }, { ...tank('ridge', 3), along: '0' }, { ...tank('ridge', 3), kind: 'flat' }]) {
       expect(isHullTank(bad), JSON.stringify(bad)).toBe(false);
     }
   });

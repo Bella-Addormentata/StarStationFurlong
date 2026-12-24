@@ -1982,9 +1982,13 @@ function cupolaSpread(cupola: readonly CupolaWall[] | undefined): { cupola?: Cup
 }
 
 /** `{ tanks }` when the fuel tanks outside are known (none included), and
- *  `{ panels }` when the solar panels are, as far as they make sense. */
+ *  `{ panels }` when the solar panels are, as far as they make sense. A side
+ *  has one of the two: where a tank is, a panel told of there is old news. A
+ *  game that knows of tanks alone (v0.59.0) can have built over it, and says
+ *  nothing of that. */
 function outsideSpread({ tanks, panels }: { tanks?: readonly HullTank[]; panels?: readonly HullPanel[] } = {}): { tanks?: HullTank[]; panels?: HullPanel[] } {
-  return { ...(tanks !== undefined && { tanks: cleanTanks(tanks) }), ...(panels !== undefined && { panels: cleanPanels(panels) }) };
+  const [t, p] = [tanks && cleanTanks(tanks), panels && cleanPanels(panels)];
+  return { ...(t && { tanks: t }), ...(p && { panels: p.filter(({ side }) => !t?.some((tank) => tank.side === side)) }) };
 }
 
 /** Does this copy of a module that still stands not know of the tanks or the
