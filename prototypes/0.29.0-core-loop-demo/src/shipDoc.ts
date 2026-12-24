@@ -653,6 +653,9 @@ export interface FuelAboard {
   added: number;
   /** How much of that the tanks have no room for yet. */
   waiting: number;
+  /** What is left of the stored level in tanks that were taken off: it is there
+   *  again once they are. */
+  away: number;
   /** What was drawn past all there was: by two at once who each had enough. What
    *  comes in next pays for that first. */
   owing: number;
@@ -665,7 +668,7 @@ export interface FuelAboard {
 /** The gauge, and what it is made up of. Never below zero, whatever a peer
  *  wrote. */
 export function readFuelAboard(capacity = Number.POSITIVE_INFINITY): FuelAboard {
-  if (!docAlive()) return { level: 0, own: 0, added: 0, waiting: 0, owing: 0, tookIn: 0, takesIn: 0 };
+  if (!docAlive()) return { level: 0, own: 0, added: 0, waiting: 0, away: 0, owing: 0, tookIn: 0, takesIn: 0 };
   const room = capacity >= 0 ? capacity : 0;
   const rec = fuelRecord() ?? EMPTY_TANKS;
   // (Below zero where something was owing: refoldFuel.)
@@ -677,13 +680,24 @@ export function readFuelAboard(capacity = Number.POSITIVE_INFINITY): FuelAboard 
   // fuel stranded by a removed tank. What was drawn past ALL that was stored was
   // paid with what came in (its fold gave way); what a removed tank held was not.
   const own = Math.max(0, Math.min(stored, room) - drawn);
+  const away = Math.max(0, stored - drawn) - own;
   const { all, tookIn } = cameIn(rec);
   const came = Math.max(0, all - tookIn);
   const past = Math.max(0, drawn - stored);
   const added = Math.max(0, came - past);
   const level = Math.min(room, own + added);
   const waiting = own + added - level;
-  return { level, own, added, waiting, owing: Math.max(0, past - came), tookIn, takesIn: Math.max(tookIn, all - waiting) };
+  return { level, own, added, waiting, away, owing: Math.max(0, past - came), tookIn, takesIn: Math.max(tookIn, all - waiting) };
+}
+
+/** 🧊⛽ A fold (see setFuelDrawMeter). What is in tanks that were taken off is
+ *  stored past all that those left have room for, and as much of the draws is
+ *  left to come off as there is room free in these: so each gauge says what it
+ *  did, with those tanks off and with them on again, and in an older game too. */
+function foldFuel(capacity: number): void {
+  const { level, away, takesIn } = readFuelAboard(capacity);
+  const held = away > 0 ? capacity : level;
+  writeFuelLevel(held + away, capacity + away, { meters: metersNow(takesIn, held - level), fold: true });
 }
 
 /** 🧊⛽ To be called before a draw of `amount` through a meter, in the same
@@ -692,18 +706,17 @@ export function readFuelAboard(capacity = Number.POSITIVE_INFINITY): FuelAboard 
  *  shipRoute.takeIceFuelOnRoute.) */
 export function readyFuel(amount: number, capacity: number): void {
   if (timetable()) return;
-  const { level, own, added, waiting } = readFuelAboard(capacity);
-  if (own < amount && added > waiting) writeFuelLevel(level, capacity, { fold: true });
+  const { own, added, waiting } = readFuelAboard(capacity);
+  if (own < amount && added > waiting) foldFuel(capacity);
 }
 
 /** 🧊⛽ Put right the record where a fold stands that gave way, for the builds that
  *  go by it: the fold is made again, on top of the write that counts. Every game
- *  looks once a second (iceFuelHere.settleIceFuel). (Not with less room than there
- *  is fuel: what a tank took off has in it stays, for when it comes back. And what
- *  was owing stays so: the level is that much below zero.) */
+ *  looks once a second (iceFuelHere.settleIceFuel). (What was owing stays so: the
+ *  level is that much below zero.) */
 export function refoldFuel(capacity: number): void {
   const rec = timetable() ? null : fuelRecord();
-  if (rec && rec !== shipMap!.get('fuel') && rec.level <= capacity) writeFuelLevel(readFuelLevel(capacity), capacity, { fold: true });
+  if (rec && rec !== shipMap!.get('fuel')) foldFuel(capacity);
 }
 
 /** How far meter `name` has fallen below its reading when the level was
@@ -823,8 +836,10 @@ export function readFlightRecord(): FlightRecord {
 
 /** The readings that go with a level which is what the gauge says now: each draw
  *  meter's, never below the one recorded before, and `tookIn` of all that ever
- *  came in. A meter only another build draws through keeps its recorded reading. */
-export function metersNow(tookIn: number): Meters {
+ *  came in. A meter only another build draws through keeps its recorded reading.
+ *  With so much `left` of what was drawn since the level was last written, that is
+ *  still to come off this one. */
+export function metersNow(tookIn: number, left = 0): Meters {
   const rec = fuelRecord();
   const before = rec && recordedMeters(rec);
   const meters = new Map<string, number>();
@@ -832,7 +847,12 @@ export function metersNow(tookIn: number): Meters {
     if (reading > 0 && meters.size < MAX_METERS) meters.set(name, reading);
   };
   for (const [name, { meter }] of drawMeters) {
-    if (!meter.owed) record(name, meter.adds ? tookIn : Math.max(meterValue(meter.read()), before?.get(name) ?? 0));
+    if (meter.owed) continue;
+    const was = before?.get(name) ?? 0;
+    const now = meter.adds ? tookIn : Math.max(meterValue(meter.read()), was);
+    const rest = meter.adds ? 0 : Math.min(left, now - was);
+    left -= rest;
+    record(name, now - rest);
   }
   for (const [name, reading] of before ?? []) if (!drawMeters.has(name)) record(name, reading);
   return meters;

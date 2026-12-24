@@ -111,12 +111,15 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       const crew = new Crew(seed);
       const { pick, log } = crew;
       const drawn = drawsOf(crew);
-      const capacity = [100, 300, 1000][pick(3)];
-      let all = pick(100);
+      const full = [100, 300, 1000][pick(3)];
+      let capacity = full;
+      let all = pick(full);
       crew.play(0);
       writeFuelLevel(all, capacity);
       crew.meetAll();
       log.push(`tanks for ${capacity}, ${all} in them`);
+      /** What the helm forgets with a level write: what tanks that were taken off have in them. */
+      const away = (): number => aboard(full) - aboard(capacity);
       for (let step = 0; step < STEPS; step++) {
         const who = pick(3);
         crew.play(who);
@@ -124,7 +127,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         const amount = 1 + pick(60);
         // (With what the others have done meanwhile, which `who` may not know, it may be more than there is.)
         const pays = amount <= level;
-        switch (pick(6)) {
+        switch (pick(7)) {
           case 0:
             crew.putIn(who, 20 * amount);
             all += 20 * amount;
@@ -139,16 +142,20 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             break;
           case 3:
             if (who > 0 || !pays) break;
+            all -= amount + away();
             writeFuelLevel(level - amount, capacity);
-            all -= amount;
             log.push(`the helm flies off for ${amount} of ${level}`);
             break;
           case 4:
             // (At 0 something may be owing, which a REFUEL forgives.)
-            if (who > 0 || level === 0 || level >= 100) break;
-            all += 100 - aboard(capacity);
+            if (who > 0 || level === 0 || level >= Math.min(100, capacity)) break;
+            all += Math.min(100, capacity) - aboard(full);
             writeFuelLevel(100, capacity);
             log.push(`the helm refuels from ${level}`);
+            break;
+          case 5:
+            capacity = pick(2) === 0 ? full : (full * pick(4)) / 4;
+            log.push(`tanks for ${capacity} are on`);
             break;
           default:
             crew.someMeet(who, capacity);
@@ -157,9 +164,10 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       crew.meetAll();
       for (const who of [0, 1, 2]) {
         crew.play(who);
-        expect([aboard(capacity), readFuelLevel(capacity)], log.join('\n')).toEqual([all, Math.max(0, Math.min(all, capacity))]);
+        expect([aboard(full), readFuelLevel(full)], log.join('\n')).toEqual([all, Math.max(0, Math.min(all, full))]);
         refoldFuel(capacity);
       }
+      capacity = full;
       crew.meetAll();
       for (const who of [0, 1, 2]) {
         crew.play(who);
@@ -174,7 +182,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
   }, LIMIT_MS);
 
   it('fire trim burns and put ice in: no burn is lost, and each that counts is paid for', () => {
-    const capacity = 100;
+    const FULL = 100;
     const START = Date.UTC(2026, 8, 27, 14);
     for (let seed = 1; seed <= RUNS; seed++) {
       const crew = new Crew(seed);
@@ -195,6 +203,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       let all = least + pick(3);
       let fired = 0;
       let steps = 0;
+      let capacity = FULL;
       play(0);
       writeFuelLevel(all, capacity);
       crew.meetAll();
@@ -203,7 +212,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
         const who = pick(3);
         play(who);
         const level = readFuelLevel(capacity);
-        switch (pick(plenty ? 9 : 6)) {
+        switch (pick(plenty ? 10 : 7)) {
           case 0: {
             const fuel = 1 + pick(3);
             crew.putIn(who, fuel);
@@ -222,12 +231,17 @@ describe('🧊⛽ three players who lose touch now and then', () => {
             log.push(`${who} burns 1 of ${level}`);
             break;
           case 6:
+            capacity = pick(2) === 0 ? FULL : plenty ? 50 : pick(6);
+            log.push(`tanks for ${capacity} are on`);
+            break;
+          case 7:
             if (who > 0) break;
-            all += 60 - aboard(capacity);
+            // (What there is no room for stays on top.)
+            all += Math.min(60, capacity) + readFuelAboard(capacity).waiting - aboard(FULL);
             writeFuelLevel(60, capacity);
             log.push(`the helm puts 60 in for ${level}`);
             break;
-          case 7: case 8:
+          case 8: case 9:
             // As before a draw that only the ice could pay for.
             readyFuel(capacity, capacity);
             log.push(`${who} has it all in the level`);
@@ -243,7 +257,7 @@ describe('🧊⛽ three players who lose touch now and then', () => {
       for (const who of [0, 1, 2]) {
         play(who);
         const trim = (readOrbitTrim()?.dRadiusKm ?? 0) / TRIM_STEP_KM;
-        expect([readFuelDrawn(), trim, aboard(capacity)], log.join('\n')).toEqual([count * TRIM_FUEL, up, all - count * TRIM_FUEL]);
+        expect([readFuelDrawn(), trim, aboard(FULL)], log.join('\n')).toEqual([count * TRIM_FUEL, up, all - count * TRIM_FUEL]);
       }
     }
   }, LIMIT_MS);

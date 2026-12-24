@@ -1451,7 +1451,9 @@ function fillShipRoute(capacity: number, now: number | undefined, to: number, fo
  * it gets one that says what the gauge reads: at the stop the ship is docked
  * at, or else at the next. Every rider's game calls it (iceFuelHere.ts
  * settleIceFuel), as anybody aboard may put ice in, so it gives way to what the
- * helm writes at the same moment (fillShipRoute). Returns whether it wrote.
+ * helm writes at the same moment (fillShipRoute). (A timetable knows of one level
+ * and no more: what tanks that were taken off have in them is forgotten with it,
+ * as with a REFUEL.) Returns whether it wrote.
  */
 export function takeIceFuelOnRoute(capacity: number, now?: number): boolean {
   const { level, added, waiting } = readFuelAboard(capacity);
