@@ -1266,15 +1266,13 @@ export function tableIncRemoved(tableId: string, inc: string): boolean {
   return ensureMap().has(goneKey(tableId, inc));
 }
 
-/** How many times the doc says an incarnation of a table ended: its removals'
- *  marks, and its FAIR ONLY games that are over, which leave none
- *  (computedIncEnded). Each incarnation ends before the next one opens, so a
- *  later one is one with more of them. */
-export function tableEndings(tableId: string): number {
+/** How many removals of a table's incarnations the doc holds marks of. Each
+ *  incarnation ends with its mark before the next one opens, so a later one
+ *  is one with more of them. */
+export function tableRemovals(tableId: string): number {
   const prefix = goneKey(tableId, '');
   let n = 0;
   for (const key of ensureMap().keys()) if (key.startsWith(prefix)) n += 1;
-  for (const inc of computedIncsOf.get(tableId) ?? []) if (isFairOnlyInc(inc) && computedIncEnded(tableId, inc)) n += 1;
   return n;
 }
 

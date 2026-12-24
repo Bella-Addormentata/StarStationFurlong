@@ -26,7 +26,7 @@ export const NUMBERS_KEPT = 12;
  *  each with its round there; the newest first in both. (A wheel handed over
  *  to the owner's robot, or back to the players, is a new incarnation, whose
  *  rounds count from 1 again.) By those names a page tells one number from
- *  another, and by `nth`, how many of the table's had ended before it, which
+ *  another, and by `nth`, the count of the table's removals before it, which
  *  incarnation is the later one: whatever it hears of first, that the wheel
  *  changed hands or a list some other page has written since. */
 export type KeptNumbers = ReadonlyArray<{

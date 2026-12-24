@@ -716,13 +716,13 @@ describe('at an owner-run table', () => {
     T = await play(seats, T, b);
     const owners = [...a.spins].reverse();
     for (const s of seats) expect(s.screen()).toEqual(owners);
-    // (By how many of the table's have ended, one more with each change, the pages know which game came later.)
-    const endings = (): number[] => seats.map((s) => s.p.casino.tableEndings(TABLE));
+    // (By the table's removals, one more with each change, the pages know which game came later.)
+    const removals = (): number[] => seats.map((s) => s.p.casino.tableRemovals(TABLE));
     a.p.doc.getMap('casino').set('gone:another-table:c0', 1);
-    expect(endings()).toEqual([0, 0]);
+    expect(removals()).toEqual([0, 0]);
     expect(a.p.table.switchComputedOn(TABLE, 'roulette', clockOf(a.p, T))).toBe('ok');
     sync(T, a.p, b.p);
-    expect(endings()).toEqual([2, 2]); // (the first marks the table too)
+    expect(removals()).toEqual([2, 2]); // (the first marks the table too)
     T = room(seats, T, T + 2_000, undefined, (s) => expect(s.screen()).toEqual(owners));
     const { pocket, at } = playRound(seats, T, b);
     for (const s of seats) expect(s.screen()).toEqual([pocket, ...owners]);
@@ -730,7 +730,7 @@ describe('at an owner-run table', () => {
     T = at + 1_000;
     a.p.croupier.noteTablesRunning(clockOf(a.p, T));
     expect(a.p.table.switchComputedOff(TABLE, T)).toBe('ok');
-    expect(endings()).toEqual([3, 2]); // (the guest has yet to hear)
+    expect(removals()).toEqual([3, 2]); // (the guest has yet to hear)
     expect(stateOf(a.p)).toBeNull(); // (no game up)
     a.draw();
     expect(a.screen()).toEqual([pocket, ...owners]);

@@ -55,7 +55,7 @@ import {
   computedThrowSeenAt, computedIncOf, isComputedFor, readAllBets,
   readAllCrapsBets, readChips, readSeedRecord, readCrapsBackendPref, readCrapsFairnessPref, readCrapsTableState,
   readDiceThrow, readMyBets, readMyCrapsBets, readSeat, readSeats, readTableBook, readTableState, readWheelNumbers,
-  subscribeCasino, tableEndings, tableIncOf, writeCrapsBackendPref, writeCrapsFairnessPref,
+  subscribeCasino, tableIncOf, tableRemovals, writeCrapsBackendPref, writeCrapsFairnessPref,
   writeDiceThrow, writeMyBets, writeMyCrapsBets, writeMySeat, writeTableState, writeWheelNumbers,
 } from './casinoDoc';
 import type { DiceThrow, TableSeat } from './casinoDoc';
@@ -1232,7 +1232,7 @@ function driveRoulette(id: string, h: CasinoTableVisualHandle, rt: TableRuntime,
   showNumbers(id, h, rt, me, `${inc}|${upTo}|${s.round}|${s.phase}|${s.result}`, last, () => {
     const known = new Map<number, number>();
     for (const x of [last, s]) if (x?.kind === 'roulette' && x.phase === 'settled' && x.result !== null) known.set(x.round, x.result);
-    return { inc, nth: tableEndings(id), known, from: s.round - 1, upTo };
+    return { inc, nth: tableRemovals(id), known, from: s.round - 1, upTo };
   });
 }
 
@@ -1374,7 +1374,7 @@ function driveComputedRoulette(id: string, h: CasinoTableVisualHandle, rt: Table
     const known = new Map<number, number>();
     for (const r of res.rounds) if (r.pocket !== null) known.set(r.r, r.pocket);
     if (k) known.set(k.round, k.pocket);
-    return { inc: s.inc, nth: tableEndings(id), known, from: res.base.u, upTo };
+    return { inc: s.inc, nth: tableRemovals(id), known, from: res.base.u, upTo };
   });
 }
 
