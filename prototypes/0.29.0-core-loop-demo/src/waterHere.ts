@@ -55,8 +55,8 @@ export function waterIn(itemId: string): { has: number; needs: number; wants: nu
 const waterOf = (roomId: string): string => `water:${roomId}`;
 
 /** What this player's pack brought here, and what it took, is in the module's
- *  record. */
-function notePack(): void {
+ *  record: also what another tab did, before this one hears it from the room. */
+export function noteWaterOfPack(): void {
   const roomId = buildRoomId();
   const brought = meltedFor(roomId);
   if (brought) noteMelted(brought.pack, brought.all);
@@ -73,7 +73,7 @@ export async function meltIce(most = (): number => waterHere().room): Promise<nu
   return withPack(() => {
     // Another tab may have been first, or the player have left.
     if (buildRoomId() !== roomId) return 0;
-    notePack();
+    noteWaterOfPack();
     const units = Math.min(most(), readPack().ice);
     if (units < 1) return 0;
     const brought = spendIce(units, roomId, meltedOf);
@@ -92,11 +92,11 @@ export async function takeIce(may: () => boolean): Promise<number | 'coming' | '
   return withPack(() => {
     // (Out of a room with no name it could never be told what came from which.)
     if (roomId === '' || buildRoomId() !== roomId || !may()) return 0;
-    notePack();
+    noteWaterOfPack();
     const units = Math.min(waterHere().own, packRoom());
     if (units < 1) return 0;
     if (!stowFrom(waterOf(roomId), oreOf({ ice: units }), (pack) => oreOf({ ice: tookOf(pack) }))) return 'unsaved';
-    notePack();
+    noteWaterOfPack();
     return units;
   });
 }
@@ -113,7 +113,7 @@ export function isWatered(itemId: string): boolean {
  *  for the workshop. */
 export function settleWater(): void {
   if (!roomStateHere()) return;
-  notePack();
+  noteWaterOfPack();
   const { ids, pools } = ownWater();
   noteSown(ids.filter((id, i) => pools[i].first && isWatered(id)));
 }

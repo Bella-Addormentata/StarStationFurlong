@@ -15,7 +15,7 @@ import { readFuelLevel, refoldFuel } from './shipDoc';
 import { takeIceFuelOnRoute } from './shipRoute';
 import { propellantGauges, shipTanks } from './shipTanks';
 import { noteFuelled } from './waterDoc';
-import { waterHere } from './waterHere';
+import { noteWaterOfPack, waterHere } from './waterHere';
 
 /** What is in this module's tanks, and what they hold: as fuel, ⚗️ and of
  *  hydrogen and oxygen where a tank is for one alone. */
@@ -58,6 +58,9 @@ export async function fuelFromWater(may: () => boolean): Promise<number | 'comin
   const roomId = buildRoomId();
   return withPack(() => {
     if (buildRoomId() !== roomId || !may()) return 0;
+    // Another tab may have taken ice out, or put some in.
+    noteWaterOfPack();
+    noteBrought();
     const { fuel, capacity } = tanksHere();
     const units = Math.min(iceThatFits(fuel, capacity), waterHere().own);
     if (units < 1) return 0;

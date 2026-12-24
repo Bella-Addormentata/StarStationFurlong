@@ -24,7 +24,7 @@ import { oreOf } from './ore';
 import { meltedFor, readPack } from './orePack';
 import { bindShipDoc, readFuelLevel, readyFuel, writeFuelLevel, type FuelRecord } from './shipDoc';
 import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
-import { setWaterBeside } from './waterHere';
+import { setWaterBeside, takeIce } from './waterHere';
 
 const KEY = 'ssf-ore-pack';
 const carry = (ice: number): void => { store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY) ?? '{}'), iron: 3, ice })); };
@@ -180,15 +180,39 @@ describe('💧 fuel of the water in the tanks', () => {
     setWaterBeside([]);
   });
 
-  it('is there with the water gone, or not with the water still there, where one player made some in two tabs that did not hear of each other', async () => {
+  /** One player's two tabs in a room with the water of 14 ice, and so much ice in
+   *  the pack. The second hears nothing of what the first does. */
+  const twoTabs = (ice: number, fuel: number): Y.Doc[] => {
     const tabs = [7, 8].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
     board(tabs[0]);
-    writeFuelLevel(0, 300);
+    writeFuelLevel(fuel, 300);
     noteMelted('a', 14);
     // (A pack that is not saved yet has another name each time.)
-    carry(0);
+    carry(ice);
     store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), id: 'mine' }));
     Y.applyUpdate(tabs[1], Y.encodeStateAsUpdate(tabs[0]));
+    return tabs;
+  };
+
+  it('is of none that another tab has taken out already, whose room has not said so yet', async () => {
+    const tabs = twoTabs(0, 100);
+    expect([await takeIce(owner), readPack().ice]).toEqual([14, 14]);
+    board(tabs[1]);
+    expect(ownWater().brought).toBe(14);
+    expect([await fuelFromWater(owner), iceFuelMade(), ownWater()]).toEqual([0, 0, expect.objectContaining({ brought: 0 })]);
+    expect(ownWater()).not.toHaveProperty('owes');
+  });
+
+  it('is no more than there is room for after what another tab has put in, whose room has not said so yet', async () => {
+    const tabs = twoTabs(8, 100);
+    expect([await fuelFromIce(), tanksHere().fuel]).toEqual([8, 260]);
+    board(tabs[1]);
+    expect(tanksHere().fuel).toBe(100);
+    expect([await fuelFromWater(owner), tanksHere().fuel, ownWater().brought]).toEqual([2, 300, 12]);
+  });
+
+  it('is there with the water gone, or not with the water still there, where one player made some in two tabs that did not hear of each other', async () => {
+    const tabs = twoTabs(0, 0);
     writeFuelLevel(200, 300);
     expect(await fuelFromWater(owner)).toBe(5);
     board(tabs[1]);

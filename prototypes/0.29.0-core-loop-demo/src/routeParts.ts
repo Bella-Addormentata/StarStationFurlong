@@ -102,7 +102,8 @@ type OnHull = { side: HullTank['side']; kind?: string };
  * 🛢️ Why the robots can't put up these tanks round the hull now, or take these
  * off (hullJob.ts), or null. As with the tanks in the room (`items`), none comes
  * or goes while the timetable flies the ship, 💧 but for those with water, which
- * no engine burns. And while a route runs, a paused one included, one stays
+ * no engine burns: they may at its stops (between them nothing does, see
+ * docking.ts moduleRefusal). And while a route runs, a paused one included, one stays
  * aboard. Where the room has none, that is the first fuel tank round the hull
  * (`there`, in the order of the sides): the same one in every game, so that two
  * jobs ended at once never take the last. ⚗️ Without any it is the first for
