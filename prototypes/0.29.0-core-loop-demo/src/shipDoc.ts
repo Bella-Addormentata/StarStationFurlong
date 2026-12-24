@@ -666,7 +666,7 @@ export function readFuelLevel(capacity = Number.POSITIVE_INFINITY): number {
   // capacity clamp is a caller responsibility (see clampFuelToCapacity).
   // 🚏 An owed meter (the route's debt) comes off on top, never through a
   // reading the level was written against.
-  return Math.min(capacity, Math.max(0, heldIn(raw, capacity) - drawnSince(raw) - owedReading()));
+  return Math.max(0, Math.min(capacity, heldIn(raw, capacity) - drawnSince(raw) - owedReading()));
 }
 
 /** 🚏 The level the fuel record stores, before any draw meter comes off (0
