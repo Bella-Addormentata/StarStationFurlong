@@ -220,7 +220,11 @@ describe('planning an altitude change', () => {
     expect(planStationAltitude(ctx({ engines: 0 }), 1_000)).toMatchObject({ ok: false, refusal: 'no-thrusters' });
     const broke = planStationAltitude(ctx({ fuel: 1 }), 1_000);
     expect(broke).toMatchObject({ ok: false, refusal: 'no-fuel' });
-    if (!broke.ok) expect(broke.quote?.fuel).toBeGreaterThan(1);
+    if (!broke.ok) {
+      expect(broke.quote?.fuel).toBeGreaterThan(1);
+      expect(describeAltitudeRefusal('no-fuel', { ...broke.quote!, fuel: 90 }, 1, null))
+        .toBe('Needs 90 fuel for both burns; 1 aboard. Fit more FUEL TANKs and refuel.');
+    }
     // A move already under way holds it.
     const climbing = climbTo(1_000);
     const station = { ...ctx().station!, move: climbing };

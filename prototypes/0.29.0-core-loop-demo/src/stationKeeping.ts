@@ -1184,7 +1184,12 @@ export function bindStationKeepingDoc(doc: Y.Doc): void {
   // The fuel record settles the log, and the level and the other draws
   // decide which of the burns since it the level covers.
   unhearShip = subscribeShip(() => announce(false));
-  setFuelDrawMeter(METER, { read: readFuelDrawn, subscribe: subscribeStationKeeping, settle: settleLog });
+  setFuelDrawMeter(METER, {
+    read: readFuelDrawn,
+    subscribe: subscribeStationKeeping,
+    settle: settleLog,
+    unsettled: () => docAlive() && replayRoom().pending > 0,
+  });
   heard = null;
   announce(true);
 }

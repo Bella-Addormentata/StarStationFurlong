@@ -83,6 +83,8 @@ const T0 = Date.UTC(2026, 8, 27, 14, 0, 0);
 const SEC = 1000;
 const MIN = 60 * SEC;
 const CAP = 100;
+/** The first day with ice at the Silent Ring: from then on REFUEL gives 100. */
+const ICE = Date.UTC(2026, 11, 27);
 
 function stop(i: number, slot: number, over: Partial<RouteStop> = {}): RouteStop {
   return {
@@ -486,6 +488,19 @@ describe('START refusals', () => {
     expect(describeRouteStartRefusal('not-at-stop', { stops: [{ name: 'A' }, { name: 'B' }] })).toBe("Dock at one of the route's stops (A, B) to START there.");
   });
 
+  it('🧊⛽ a first leg that takes more than REFUEL gives takes ice, from the day there is some', () => {
+    const says = (now: number): string => {
+      vi.useFakeTimers({ toFake: ['Date'], now });
+      try {
+        return describeRouteStartRefusal('no-fuel', { stops: [], firstLegFuel: 106, fuel: 100 });
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(says(ICE - 1)).toBe('Not enough fuel for the first leg (106 needed, 100 aboard). REFUEL first.');
+    expect(says(ICE)).toMatch(/^Not enough fuel for the first leg \(106 needed, 100 aboard\)\. REFUEL gives 100 at most\. For more, put ice into an ELECTROLYSIS MACHINE/);
+  });
+
   it('finds the stop the ship is at (through the alias), and RESUME the soonest visit', () => {
     const r = saved([0, 1, 2]);
     expect(routeStopIndexAt(r.stops, 'st-2')).toBe(2);
@@ -604,6 +619,15 @@ describe('the ROUTE and FLIGHT PLAN lines', () => {
     expect(routeStatusLine(running, flight({ ended: 'fuel' }), T0)).toEqual({ text: 'OUT OF FUEL AT Stop 0 · REFUEL or STOP', tone: 'warn' });
     expect(routeStatusLine(running, flight({ pilot: 'robot', skipped: true, stopping: true }), T0).text)
       .toBe(`Stop 0→Stop 1→Stop 0 · robot · departs ${clk(W)} for Stop 1 · passing without docking · the route ends at the next stop`);
+  });
+
+  it('🧊⛽ out of fuel, it says REFUEL while that gives enough for the leg, and else ice', () => {
+    const far = saved([0, 4], { startedAt: T0 });
+    expect(routeLegFuel(far, 0, 1)).toBeGreaterThan(100);
+    const says = (route: ShipRoute, now: number) => routeStatusLine(route, flight({ ended: 'fuel' }), now).text;
+    expect(says(far, ICE - 1)).toBe('OUT OF FUEL AT Stop 0 · REFUEL or STOP');
+    expect(says(far, ICE)).toBe('OUT OF FUEL AT Stop 0 · PUT IN ICE or STOP');
+    expect(says(running, ICE)).toBe('OUT OF FUEL AT Stop 0 · REFUEL or STOP');
   });
 
   it('the FLIGHT PLAN line says when to depart, and what DEPART does when late', () => {

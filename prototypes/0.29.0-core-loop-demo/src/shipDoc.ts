@@ -370,6 +370,13 @@ function sanitizeFlightRecord(r: FlightRecord): FlightRecord {
 // recorded reading, and the route's next burns would be swallowed): an
 // `owed` meter comes off the level in full, every time.
 //
+// 🧊⛽ And one meter ADDS: fuel made of ice (iceFuelDoc.ts), counted for good by
+// whoever put the ice in. What it has gained since the level was written is on
+// top of it, before the draws come off; the next level write folds it in. So
+// nobody writes the level to put fuel in: ice beside a DEPART from another tab
+// both count, and so does ice from two players at once. What did not fit the
+// tanks stays on top until a level write leaves it out.
+//
 // Two draws that each fit the gauge can still overdraw it together: two tabs
 // spending the last unit at once, or a draw beside a DEPART that takes the
 // rest. A consumer that can drop a draw after the fact (a trim burn only
@@ -414,7 +421,13 @@ export interface FuelDrawMeter {
    *  the level in full, and no level write records its reading (see
    *  above). */
   owed?: boolean;
+  /** 🧊⛽ A running total of fuel that comes IN: it goes on top of the level
+   *  instead of coming off it (see above). */
+  adds?: boolean;
   settle?(): unknown;
+  /** Has it drawn, or dropped a draw, since the last level write settled it?
+   *  (settleFuelDraws) */
+  unsettled?(): boolean;
 }
 
 const drawMeters = new Map<string, { meter: FuelDrawMeter; unsubscribe: () => void }>();
@@ -442,11 +455,11 @@ function meterValue(v: unknown): number {
   return typeof v === 'number' && v > 0 && v <= FUEL_METER_MAX ? v : 0;
 }
 
-/** Every running total, added up (owed meters apart: owedReading): what a
- *  record from before per-meter readings was written against. */
+/** Every running total of draws, added up (owed meters apart: owedReading):
+ *  what a record from before per-meter readings was written against. */
 function meterReading(): number {
   let total = 0;
-  for (const { meter } of drawMeters.values()) if (!meter.owed) total += meterValue(meter.read());
+  for (const { meter } of drawMeters.values()) if (!meter.owed && !meter.adds) total += meterValue(meter.read());
   return total;
 }
 
@@ -537,9 +550,48 @@ function drawnSince(rec: FuelRecord): number {
   if (!recorded) return Math.max(0, meterReading() - meterValue(rec.meter));
   let drawn = 0;
   for (const [name, { meter }] of drawMeters) {
-    if (!meter.owed) drawn += Math.max(0, meterValue(meter.read()) - (recorded.get(name) ?? 0));
+    if (!meter.owed && !meter.adds) drawn += Math.max(0, meterValue(meter.read()) - (recorded.get(name) ?? 0));
   }
   return drawn;
+}
+
+/** 🧊⛽ What came in through the meters that add since the level was written. */
+function addedSince(rec: FuelRecord): number {
+  const recorded = recordedMeters(rec);
+  let added = 0;
+  for (const [name, { meter }] of drawMeters) {
+    if (meter.adds) added += Math.max(0, meterValue(meter.read()) - (recorded?.get(name) ?? 0));
+  }
+  return added;
+}
+
+/** Tanks that nobody has written a level for. */
+const EMPTY_TANKS: FuelRecord = { level: 0 };
+
+/** The bound ship's fuel record; empty tanks for none, or a malformed one. */
+function fuelRecord(): FuelRecord {
+  const raw = docAlive() ? shipMap!.get('fuel') : undefined;
+  return isFuelRecord(raw) ? raw : EMPTY_TANKS;
+}
+
+/** What tanks of `capacity` hold before any draw comes off: as much of the
+ *  stored level as fits them, and what came in since. */
+function heldIn(rec: FuelRecord, capacity: number): number {
+  return capacity > 0 ? Math.max(0, Math.min(rec.level, capacity)) + addedSince(rec) : 0;
+}
+
+/** 🧊⛽ Fuel on top of the stored level that no level write has folded in yet
+ *  (FuelDrawMeter.adds). */
+export function readAddedFuel(): number {
+  return docAlive() ? addedSince(fuelRecord()) : 0;
+}
+
+/** 🧊⛽ To be called before more fuel comes in by a meter that adds, in the same
+ *  transaction: a draw the fuel could not cover was dropped, and stays so, so
+ *  the draws up to now are settled first (FuelDrawMeter.settle), at the level
+ *  they left. Writes nothing while no meter has any to settle. */
+export function settleFuelDraws(capacity: number): void {
+  if ([...drawMeters.values()].some(({ meter }) => meter.unsettled?.())) writeFuelLevel(readFuelLevel(capacity), capacity);
 }
 
 /** How far meter `name` has fallen below its reading when the level was
@@ -565,15 +617,16 @@ export function fuelDrawDeficit(name: string): number {
  *  that would take its meter past this, so it yields to every other draw;
  *  it passes the capacity each draw was made against, so a later change of
  *  tanks never takes back a draw it paid for. A record from before
- *  per-meter readings is read against their sum. No record, no fuel: 0. */
+ *  per-meter readings is read against their sum. No record, no fuel but
+ *  what came in since (FuelDrawMeter.adds). */
 export function fuelCeiling(name: string, capacity = Number.POSITIVE_INFINITY): number {
-  const raw = docAlive() ? shipMap!.get('fuel') : undefined;
-  if (!isFuelRecord(raw)) return 0;
-  const held = capacity >= 0 ? Math.min(raw.level, capacity) : 0;
+  if (!docAlive()) return 0;
+  const raw = fuelRecord();
+  const held = heldIn(raw, capacity);
   const recorded = recordedMeters(raw);
   let others = 0;
   for (const [other, { meter }] of drawMeters) {
-    if (other === name) continue;
+    if (other === name || meter.adds) continue;
     const reading = meterValue(meter.read());
     // 🚏 An owed meter (the route's debt) comes off the level in full.
     others += recorded && !meter.owed ? Math.max(0, reading - (recorded.get(other) ?? 0)) : reading;
@@ -598,23 +651,22 @@ export function readFuelSettlement(name: string): unknown {
 
 // ── Reads (untrusted; every path degrades to defaults, never throws) ─────────
 
-/** Fuel level from the doc, less any draws through the meter since it was
- *  written. Pass the tanks' CURRENT capacity: a draw comes out of what the
- *  fitted tanks hold, never out of fuel stranded by a removed tank (which
- *  comes back if the tank does). The capacity clamp itself happens in the
+/** Fuel level from the doc, less any draws through the meters since it was
+ *  written, and with what came in since. Pass the tanks' CURRENT capacity: a
+ *  draw comes out of what the fitted tanks hold, never out of fuel stranded
+ *  by a removed tank (which comes back if the tank does), and what comes in
+ *  fills them to that at most. The capacity clamp itself happens in the
  *  caller (owner-only REFUEL write already clamps to the CURRENT capacity —
  *  see writeFuelLevel). */
 export function readFuelLevel(capacity = Number.POSITIVE_INFINITY): number {
   if (!docAlive()) return 0;
-  const raw = shipMap!.get('fuel');
-  if (!isFuelRecord(raw)) return 0;
-  const held = capacity >= 0 ? Math.min(raw.level, capacity) : 0;
+  const raw = fuelRecord();
   // Negative-fuel guard belongs here too — a peer could write -Infinity and
   // every reader would fail-open otherwise. Clamp to [0, +∞) at the boundary;
   // capacity clamp is a caller responsibility (see clampFuelToCapacity).
   // 🚏 An owed meter (the route's debt) comes off on top, never through a
   // reading the level was written against.
-  return Math.max(0, held - drawnSince(raw) - owedReading());
+  return Math.min(capacity, Math.max(0, heldIn(raw, capacity) - drawnSince(raw) - owedReading()));
 }
 
 /** 🚏 The level the fuel record stores, before any draw meter comes off (0
@@ -686,11 +738,11 @@ export function writeFuelLevel(level: number, capacity: number): void {
   let count = 0;
   let sum = 0;
   let settledCount = 0;
-  const record = (name: string, reading: number): void => {
+  const record = (name: string, reading: number, draws = true): void => {
     if (reading <= 0 || count >= MAX_METERS) return;
     meters[name] = reading;
     count += 1;
-    sum += reading;
+    if (draws) sum += reading;
   };
   const keep = (name: string, settlement: unknown): void => {
     if (settlement === undefined || settledCount >= MAX_METERS) return;
@@ -698,7 +750,7 @@ export function writeFuelLevel(level: number, capacity: number): void {
     settledCount += 1;
   };
   for (const [name, { meter }] of drawMeters) {
-    if (!meter.owed) record(name, Math.max(meterValue(meter.read()), before?.get(name) ?? 0));
+    if (!meter.owed) record(name, Math.max(meterValue(meter.read()), before?.get(name) ?? 0), !meter.adds);
     keep(name, meter.settle?.() ?? settledBefore?.get(name));
   }
   for (const [name, reading] of before ?? []) if (!drawMeters.has(name)) record(name, reading);

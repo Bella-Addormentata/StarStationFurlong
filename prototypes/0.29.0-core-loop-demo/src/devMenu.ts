@@ -35,7 +35,8 @@
  *  - BUILDING  : building materials for this room, construction robots (a
  *                charging dock whose robot builds modules), and a way to
  *                finish the building step under way (moduleBuildDoc.ts).
- *  - MINING    : mining robots for the ship, and an hour going by for them
+ *  - MINING    : mining robots for the ship, and an hour going by for them; ice
+ *                for the player's pack, and full tanks
  *                (robotDigDoc.ts).
  *  - VESTIBULE : toggle the PR-A adapter vestibule preview outside the east
  *                door (cosmetic — same as the ?vestibule=east flag).
@@ -65,7 +66,8 @@ import {
   ROOM_TEMPLATES, applyRoomTemplate, addRoomTemplateItems, exportCurrentRoomAsTemplate,
   findTemplate,
 } from './roomTemplates';
-import { readShipRoute, routeRulesFlightNow } from './shipRoute';
+import { readShipRoute, refuelShipRoute, routeRulesFlightNow } from './shipRoute';
+import { subscribeShip, writeFuelLevel } from './shipDoc';
 import { tanksLockedByRoute, templateSwapLockedByRoute, TANKS_LOCK_REFUSAL, TEMPLATE_SWAP_REFUSAL } from './routeParts';
 import { getDefaultRoomId } from './identity';
 import { isDeviceFocusActive } from './deviceFocus';
@@ -107,6 +109,8 @@ import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds, typ
 import { moduleBill } from './moduleSize';
 import { whereToDig } from './digSites';
 import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
+import { readPack, stowOre, subscribePack, withPack } from './orePack';
+import { tanksHere } from './iceFuelHere';
 import { writeRobotConfig } from './robotDoc';
 import { showHint } from './hud';
 import type { World } from './world';
@@ -139,7 +143,7 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'computer-desk': '🖥 RETRO COMPUTER DESK',
   'ore-cutter': '🔦 ORE CUTTER (SHIP, FOR ROCKS WITH ORE)',
   'workshop': '🏭 WORKSHOP (ORE INTO BUILDING MATERIALS)',
-  'electrolysis-machine': '🫧 ELECTROLYSIS MACHINE (OXYGEN, AND HYDROGEN TO STORE)',
+  'electrolysis-machine': '🫧 ELECTROLYSIS MACHINE (OXYGEN, HYDROGEN TO STORE, FUEL OF ICE)',
   'air-scrubber': '🌀 AIR SCRUBBER (TAKES CARBON OUT)',
   'plant-rack': '🌱 PLANT RACK (AIR FOR 1 MORE)',
   'fuel-cell': '🔋 FUEL CELL (POWER OF HYDROGEN)',
@@ -668,6 +672,36 @@ function skipHourOfDigging(): void {
     : 'DEV: no robot is digging from here just now.');
 }
 
+/** 🧊 Units per press, as many of them as the pack has room for. */
+const ICE_BUNDLE = 10;
+
+async function addIce(): Promise<void> {
+  const added = await withPack(() => {
+    let n = 0;
+    while (n < ICE_BUNDLE && stowOre('ice')) n++;
+    return n;
+  });
+  showHint(added > 0 ? `DEV: 🧊 ${added} ice in your pack.` : 'DEV: your pack is full.');
+}
+
+/** ⛽ This module's tanks full, for nothing. */
+function fillTanks(): void {
+  const { capacity } = tanksHere();
+  if (capacity === 0) {
+    showHint('DEV: there is no fuel tank in this module.');
+    return;
+  }
+  // 🚏 A ferry on its route has a level of its own, which it gets at a stop.
+  if (!refuelShipRoute(capacity)) {
+    if (routeRulesFlightNow()) {
+      showHint('DEV: the ferry is under way. Fill it at its next stop.');
+      return;
+    }
+    writeFuelLevel(capacity, capacity);
+  }
+  showHint('DEV: ⛽ the tanks are full.');
+}
+
 /**
  * DEV rescue: restore the room's wall computer — the edit-mode entry point —
  * at its canonical south-wall flush mount (roomTemplates.ts). One per room and
@@ -1100,7 +1134,7 @@ function buildPanel(): HTMLDivElement {
       ${sectionHtml('CLONE', 'respawn at the vat (🧬)', [cloneRow])}
       ${sectionHtml('MODULES', null, [moduleRow, stationRow])}
       ${sectionHtml('BUILDING', 'new modules, in this room', ['<div id="dev-build-rows"></div>'])}
-      ${sectionHtml('MINING', 'ore, from this ship', ['<div id="dev-dig-rows"></div>'])}
+      ${sectionHtml('MINING', 'ore, ice and fuel', ['<div id="dev-dig-rows"></div>'])}
       ${sectionHtml('PARTS', 'station construction (#62)', ['<div id="dev-parts-rows"></div>'])}
       ${sectionHtml('VESTIBULE', null, [vestibuleRow])}
       ${sectionHtml('NAVIGATION', 'lost? beam straight home', [`
@@ -1234,6 +1268,8 @@ function buildPanel(): HTMLDivElement {
       case 'skip-build-step': finishBuildStep(); break;
       case 'add-mining-robot': addMiningRobot(); break;
       case 'skip-dig-hour': skipHourOfDigging(); break;
+      case 'add-ice': void addIce(); break;
+      case 'fill-tanks': fillTanks(); break;
       // ── #62 P4 PARTS actions ──
       case 'add-flex': addParts('flex', 4); refreshPartsRows(); break;
       case 'add-ext': addParts('ext', 2); refreshPartsRows(); break;
@@ -1383,13 +1419,17 @@ function refreshBuildRows(): void {
   ].join('');
 }
 
-/** ⛏️ Rebuild the MINING rows: the robots that dig from this ship, and an hour
- *  going by for them. */
+/** ⛏️ Rebuild the MINING rows: the robots that dig from this ship and an hour
+ *  going by for them, 🧊 the ice in the player's pack, ⛽ and what is in the
+ *  tanks. Only when they say something new: a ship flown by hand burns fuel all
+ *  the time. */
+let digRows = '';
 function refreshDigRows(): void {
   const host = panel?.querySelector<HTMLElement>('#dev-dig-rows');
   if (!host) return;
   const robots = Object.values(digNow()?.book.robots ?? {}).filter((r) => r.works);
-  host.innerHTML = [
+  const { fuel, capacity } = tanksHere();
+  const rows = [
     rowOf(
       `⛏️ MINING ROBOT ${countOf(robots.length)}`,
       `<button type="button" data-dev-action="add-mining-robot" title="A robot dock set to Mining" style="${BTN_STYLE}">+1</button>`,
@@ -1398,7 +1438,18 @@ function refreshDigRows(): void {
       robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : `<span style="color:rgba(255,179,0,0.4);">none is digging: they do ${whereToDig()}</span>`,
       robotsDigging().size > 0 ? `<button type="button" data-dev-action="skip-dig-hour" style="${BTN_STYLE}">SKIP</button>` : '',
     ),
+    rowOf(
+      `🧊 ICE IN YOUR PACK ${countOf(readPack().ice)}`,
+      `<button type="button" data-dev-action="add-ice" style="${BTN_STYLE}">+${ICE_BUNDLE}</button>`,
+    ),
+    rowOf(
+      capacity > 0 ? `⛽ FUEL ${countOf(Math.floor(fuel))}` : '<span style="color:rgba(255,179,0,0.4);">no fuel tank in this module</span>',
+      capacity > 0 ? `<button type="button" data-dev-action="fill-tanks" style="${BTN_STYLE}">FILL</button>` : '',
+    ),
   ].join('');
+  if (rows === digRows && host.firstChild) return;
+  digRows = rows;
+  host.innerHTML = rows;
 }
 
 /** Rows whose state depends on the live environment (module handle, preview). */
@@ -1457,7 +1508,7 @@ export function initDevMenu(getWorldRef: GetWorld): void {
   // when provisioning from the docking pane; counts change as chips consume).
   subscribeStationParts(() => { if (isOpen()) refreshPartsRows(); });
   subscribeModuleBuilds(() => { if (isOpen()) refreshBuildRows(); });
-  subscribeRobotDig(() => { if (isOpen()) refreshDigRows(); });
+  for (const subscribe of [subscribeRobotDig, subscribePack, subscribeShip]) subscribe(() => { if (isOpen()) refreshDigRows(); });
 
   // North-door unlock survives reloads — re-assert the live flag at init.
   if (northDoorUnlocked()) {

@@ -13,6 +13,8 @@ import { tickDigField } from "./digField";
 import { bindOreDoc } from "./oreDoc";
 import { settleMade } from "./workshopSession";
 import { bindWaterDoc } from "./waterDoc";
+import { bindIceFuelDoc } from "./iceFuelDoc";
+import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
 import type { DoorId } from "./doors";
@@ -209,6 +211,7 @@ import {
   resolveShipFlight,
   routeRulesFlightNow,
   settleRouteFlight,
+  takeIceFuelOnRoute,
 } from "./shipRoute";
 import { isRouteRunning, liveDockFrom, type LiveDockAt, type RouteWalkCache } from "./pilotRoute";
 // 🚏📋 Departures boards (build notes A6, A9 item 7): each stop's berth room
@@ -2735,14 +2738,16 @@ function tellOwnerOfAsks(): void {
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
  *  that was called off gets its parts back. 🏭 What was made here of this
- *  player's ore is in the stock, 💧 and what melted here of their ice is in the
- *  water, ⛏️ and the ship's robots dig for as long as it is among the rocks.
+ *  player's ore is in the stock, 💧 what melted here of their ice is in the
+ *  water, ⛽ and the fuel made here of it in the tanks, ⛏️ and the ship's robots
+ *  dig for as long as it is among the rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     settleMade();
     settleWater();
+    settleIceFuel();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3471,6 +3476,7 @@ async function joinRoomAtEpoch(
   clearShipArrivalNote(); // the last ship's arrival is not this room's
   bindStationKeepingDoc(sync.doc);
   bindStationMoveDoc(sync.doc);
+  bindIceFuelDoc(sync.doc); // 🧊⛽ and what its tanks got out of ice
 
   // Bind the shared door-pairing map (issue #64): keyed by door id, drives
   // world.reconcileDoors so a module another user docks to a door becomes visible
@@ -4205,6 +4211,7 @@ async function joinRoomAtEpoch(
         // refuse one while the timetable flies the ship, so only from a game
         // that had not yet seen the route): the home refill's ceiling follows.
         raiseRouteFuelCeiling(shipFuelCapacity());
+        takeIceFuelOnRoute(shipFuelCapacity()); // 🧊⛽ what was made of ice, too
         // 🚚 Handed back to its stored record at its end stop, the ship rests
         // there, docked or not, as an arrival's settle records it: a rest
         // kept from an earlier stop never outlives the route. With no dock,

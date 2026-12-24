@@ -53,6 +53,7 @@ import {
   orbitChangePointAt, orbitalSeconds, planOrbitChange, realMsFor, stationOrbit, stationPointAt, wrapAngle,
 } from './orbits';
 import type { CircularOrbit, OrbitChangePlan, OrbitPoint } from './orbits';
+import { fuelAdvice } from './iceFuel';
 import { FUEL_METER_MAX, setFuelDrawMeter } from './shipDoc';
 import { interplanetaryPointAt, planPlanetTransfer, planetSunPointAt } from './solarOrbits';
 import type { InterplanetaryPlan } from './solarOrbits';
@@ -684,7 +685,7 @@ export function describeAltitudeRefusal(
     case 'moving': return 'A move or altitude change is already scheduled or under way.';
     case 'moves-unknown': return 'This room holds more move records than the helm can read, so a move may be under way. ENGAGE waits until they are cleared.';
     case 'no-thrusters': return 'Fit an ENGINE BLOCK to this module to change the station\'s altitude.';
-    case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel for both burns; ${Math.floor(fuel)} aboard. Fit more FUEL TANKs and refuel.`;
+    case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel for both burns; ${Math.floor(fuel)} aboard. ${fuelAdvice(quote?.fuel ?? 0, 'Fit more FUEL TANKs and refuel.')}`;
     default: return describeMoveRefusal(refusal, null, fuel);
   }
 }
@@ -920,7 +921,7 @@ export function describeTowRefusal(refusal: TowRefusal, quote: TowQuote | null, 
     case 'no-slot': return 'Every orbit around that planet is taken.';
     case 'too-weak': return `A tug needs at least ${TUG_MIN_ENGINES} ENGINE BLOCKs.`;
     case 'unknown-layout': return 'This ship does not know the station\'s layout yet, so the tow cannot be priced.';
-    case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel; ${Math.floor(fuel)} aboard. Fit more FUEL TANKs and refuel.`;
+    case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel; ${Math.floor(fuel)} aboard. ${fuelAdvice(quote?.fuel ?? 0, 'Fit more FUEL TANKs and refuel.')}`;
   }
 }
 
@@ -1288,7 +1289,7 @@ export function describeMoveRefusal(refusal: MoveRefusal, quote: MoveQuote | nul
     case 'no-slot': return 'Every orbit around that planet is taken.';
     case 'unknown-layout': return 'This helm does not know the station\'s layout yet, so the move cannot be priced.';
     case 'no-thrusters': return 'Fit an ENGINE BLOCK to this module to burn for another planet.';
-    case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel for both burns; ${Math.floor(fuel)} aboard. Fit more FUEL TANKs and refuel, or wait for a tug.`;
+    case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel for both burns; ${Math.floor(fuel)} aboard. ${fuelAdvice(quote?.fuel ?? 0, 'Fit more FUEL TANKs and refuel.')} Or wait for a tug.`;
   }
 }
 

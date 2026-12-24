@@ -112,6 +112,7 @@ import type { LiveDockAt, RouteFlight, RouteFlightPlace, RouteFlightPlaces, Rout
 import {
   clampFuelToCapacity,
   raiseStoredFuelLevel,
+  readAddedFuel,
   readFlightRecord,
   readFuelLevel,
   readStoredFuelLevel,
@@ -1382,12 +1383,12 @@ export function raiseRouteFuelCeiling(capacity: number, now = Date.now()): boole
 /**
  * REFUEL on a running route (helm gate; A2's `fuel`): in one transaction,
  * the `fuel` checkpoint at the stay the ship is docked at FIRST (the derived
- * level jumps to full and the route meter reads 0), then the level (see the
- * header). False when the timetable does not rule the flight (the caller
- * refuels as PR 172 does) or has the ship in flight (REFUEL waits for the
- * next stop: routeRefuelStay).
+ * level jumps to `to`, full if it isn't given), then the level, or with the
+ * home refill its ceiling (see the header). False when the timetable does not
+ * rule the flight (the caller refuels as PR 172 does) or has the ship in
+ * flight (REFUEL waits for the next stop: routeRefuelStay).
  */
-export function refuelShipRoute(capacity: number, now?: number): boolean {
+export function refuelShipRoute(capacity: number, now?: number, to = capacity): boolean {
   const h = shipDocHandle();
   const route = readShipRoute();
   const d = flightDeps;
@@ -1397,11 +1398,22 @@ export function refuelShipRoute(capacity: number, now?: number): boolean {
   if (!routeRulesFlight(f)) return false;
   const stay = routeRefuelStay(f);
   if (stay === null) return false;
-  const full = clampFuelToCapacity(capacity, capacity);
+  const level = clampFuelToCapacity(to, capacity);
   let wrote = false;
   h.doc.transact(() => {
-    wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at, fuel: full }), at);
-    if (wrote) writeFuelLevel(full, capacity);
+    wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at, fuel: level }), at);
+    if (wrote) writeFuelLevel(route.homeRefuel ? capacity : level, capacity);
   });
   return wrote;
+}
+
+/**
+ * 🧊⛽ Fuel made of ice while a route flies the ship (iceFuelDoc.ts). The gauge
+ * has it at once, but the timetable goes by the level its own entries give, so
+ * it gets one that says what the gauge reads: at the stop the ship is docked
+ * at, or else at the next. The helm-gated game calls it (main.ts's watch).
+ * Returns whether it wrote.
+ */
+export function takeIceFuelOnRoute(capacity: number, now?: number): boolean {
+  return readAddedFuel() > 0 && refuelShipRoute(capacity, now, readFuelLevel(capacity));
 }

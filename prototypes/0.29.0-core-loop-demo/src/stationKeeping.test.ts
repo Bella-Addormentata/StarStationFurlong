@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { DoorPairing, DoorRecord } from './doorsDoc';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { ORBIT_EPOCH_MS, angleAt, orbitForSlot, setStationTrimResolver, stationOrbit, wrapAngle } from './orbits';
 import {
   FUEL_METER_MAX,
@@ -16,6 +17,7 @@ import {
   clampFuelToCapacity,
   fuelCeiling,
   fuelDrawDeficit,
+  readAddedFuel,
   readFuelLevel,
   readFuelSettlement,
   setFuelDrawMeter,
@@ -2736,6 +2738,77 @@ describe('an owed meter (the ferry route\'s debt) beside the trims', () => {
     map.set('owed', 4);
     expect(readFuelLevel()).toBe(10 - 4 - 2 * TRIM_FUEL);
     expect(fuelCeiling(SK)).toBe(10 - 4);
+  });
+});
+
+describe('🧊⛽ fuel made of ice (iceFuelDoc.ts) beside the trims', () => {
+  const bind = (doc: Y.Doc): Y.Doc => {
+    bindRoom(doc);
+    bindIceFuelDoc(doc);
+    return doc;
+  };
+  const stored = (doc: Y.Doc) => doc.getMap('ship').get('fuel');
+  afterEach(() => setFuelDrawMeter('ice', null));
+
+  it('pays for the burns that come after it', () => {
+    bind(new Y.Doc());
+    writeFuelLevel(TRIM_FUEL, 100);
+    press('raise', T0);
+    expect(() => press('raise', T0 + BURN_MS)).toThrow('refused: no-fuel');
+    noteIceFuel('ann', 20, 100);
+    press('raise', T0 + BURN_MS);
+    expect(readOrbitTrim()).toMatchObject({ dRadiusKm: 2 * TRIM_STEP_KM });
+    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([2 * TRIM_FUEL, 20 - TRIM_FUEL]);
+  });
+
+  it('never brings back a burn that was dropped for want of it', () => {
+    for (const [first, second] of [[900, 100], [100, 900]]) {
+      const [a, b] = [first, second].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
+      bind(a);
+      writeFuelLevel(TRIM_FUEL, 100);
+      Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+      const fired = press('raise', T0);
+      bind(b);
+      press('ahead', T0 + 40);
+      sync(a, b);
+      noteIceFuel('ben', 20, 100);
+      sync(a, b);
+      for (const doc of [a, b]) {
+        bind(doc);
+        expect(orbitOf(readOrbitTrim())).toEqual(applyBurn(null, fired));
+        expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([TRIM_FUEL, 20]);
+      }
+    }
+  });
+
+  it('writes the level only when there are burns to settle', () => {
+    const doc = bind(new Y.Doc());
+    writeFuelLevel(50, 100);
+    const before = stored(doc);
+    noteIceFuel('ann', 20, 100);
+    expect(stored(doc)).toBe(before);
+    const burn = press('raise', T0);
+    noteIceFuel('ann', 40, 100);
+    expect(stored(doc)).toMatchObject({ level: 70 - TRIM_FUEL, settled: { [SK]: { burns: [keyOf(doc, burn)] } } });
+    expect([readAddedFuel(), readFuelLevel(100)]).toEqual([20, 90 - TRIM_FUEL]);
+    const settled = stored(doc);
+    noteIceFuel('ann', 60, 100);
+    expect(stored(doc)).toBe(settled);
+  });
+
+  it('settles a full log, so that the stick works again', () => {
+    const doc = bind(new Y.Doc());
+    writeFuelLevel(5_000, 5_400);
+    doc.transact(() => {
+      for (let i = 0; i < MAX_LOG; i++) doc.getMap('stationKeeping').set(`burn:peer:${i}`, burnAt(T0 + i * BURN_MS, i % 2 ? 'ahead' : 'back'));
+    });
+    const now = T0 + MAX_LOG * BURN_MS;
+    expect(() => press('raise', now)).toThrow('refused: log-full');
+    const trimmed = readOrbitTrim();
+    noteIceFuel('ann', 20, 5_400);
+    expect(readOrbitTrim()).toEqual(trimmed);
+    press('raise', now);
+    expect(readFuelLevel(5_400)).toBe(5_020 - (MAX_LOG + 1) * TRIM_FUEL);
   });
 });
 

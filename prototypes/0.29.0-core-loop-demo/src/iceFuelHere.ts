@@ -1,0 +1,50 @@
+/**
+ * 🧊⛽ Ice out of the player's own pack (orePack.ts) into the tanks of the
+ * module they are in, as the fuel an electrolysis machine makes of it
+ * (iceFuel.ts). Pinned by iceFuelHere.test.ts.
+ */
+
+import { roomStateHere } from './croupier';
+import { FUEL_PER_ICE, iceThatFits } from './iceFuel';
+import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
+import { buildRoomId } from './moduleBuildDoc';
+import { fuelFor, readPack, spendIce, withPack } from './orePack';
+import { readFuelLevel } from './shipDoc';
+import { capacityOf, shipTanks } from './shipTanks';
+
+/** What is in this module's tanks, and what they hold. */
+export function tanksHere(): { fuel: number; capacity: number } {
+  const capacity = capacityOf(shipTanks());
+  return { fuel: readFuelLevel(capacity), capacity };
+}
+
+/** What this player's pack brought here is in the module's record. */
+function noteBrought(): void {
+  const brought = fuelFor(buildRoomId());
+  if (brought) noteIceFuel(brought.pack, brought.all, tanksHere().capacity);
+}
+
+/** Make fuel of the ice in the player's pack, as much as there is and there is
+ *  room for in the tanks: how much ice that was; or why it could not be done. */
+export async function fuelFromIce(): Promise<number | 'coming' | 'unsaved'> {
+  if (!roomStateHere()) return 'coming';
+  const roomId = buildRoomId();
+  return withPack(() => {
+    // Another tab may have been first, or the player have left.
+    if (buildRoomId() !== roomId) return 0;
+    noteBrought();
+    const { fuel, capacity } = tanksHere();
+    const units = Math.min(iceThatFits(fuel, capacity), readPack().ice);
+    if (units < 1) return 0;
+    const brought = spendIce(units, roomId, iceFuelOf, FUEL_PER_ICE);
+    if (!brought) return 'unsaved';
+    noteIceFuel(brought.pack, brought.all, capacity);
+    return units;
+  });
+}
+
+/** The module's record has what was brought: looked at once a second (main.ts
+ *  tendBuilds), like the water (waterHere.ts settleWater). */
+export function settleIceFuel(): void {
+  if (roomStateHere()) noteBrought();
+}

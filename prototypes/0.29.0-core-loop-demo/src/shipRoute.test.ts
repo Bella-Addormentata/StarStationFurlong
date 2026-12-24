@@ -80,12 +80,14 @@ import {
   shipRouteFromWire,
   startShipRoute,
   stopShipRoute,
+  takeIceFuelOnRoute,
   writeRouteCheckpoint,
   writeRouteCheckpointIn,
   writeShipRoute,
 } from './shipRoute';
 import type { RouteCheckpoint, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
 import type { RouteFlightPlace } from './pilotRoute';
+import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { tanksLockedByRoute, templateSwapLockedByRoute } from './routeParts';
 import type { FurnitureItem } from './furniture';
 
@@ -1131,6 +1133,99 @@ describe("PR 173's meter rules (the route's meter is owed)", () => {
     } finally {
       off?.();
     }
+  });
+
+  describe('🧊⛽ fuel made of ice (iceFuelDoc.ts)', () => {
+    const BIG = 600;
+    let off: () => void;
+    beforeEach(() => {
+      bindIceFuelDoc(doc);
+      off = installRouteFlight({ capacity: () => BIG, clock: () => clock });
+    });
+    afterEach(() => {
+      off();
+      setFuelDrawMeter('ice', null);
+    });
+    /** A run of the ferry with 70 aboard and tanks for 600. */
+    const ferry = (over: Partial<ShipRoute> = {}) => {
+      expect(writeShipRoute(saved([0, 1], over))).toBe(true);
+      writeFuelLevel(70, BIG);
+      expect(startShipRoute({ now: T0, startStop: 0, pilot: 'robot', fuel: 70, capacity: BIG })).toBe(T0);
+      const route = readShipRoute()!;
+      const start = readRouteCheckpoints().find((e): e is StartCheckpoint => e.kind === 'start')!;
+      return { cost: routeLegFuel(route, 0, 1)!, on: onTime(route, start, 4) };
+    };
+
+    it.each([[false], [true]])('is in the gauge at once, and in the timetable from the stop on where the ship is docked (home refill: %s)', (homeRefuel) => {
+      const { cost, on } = ferry({ homeRefuel });
+      clock = on[0].arrive + 20 * SEC;
+      otherDraws(2);
+      noteIceFuel('ann', 200, BIG);
+      const level = 70 - cost - 2 + 200;
+      expect(readFuelLevel(BIG)).toBe(level);
+      expect(readRouteFlight(clock)!.fuel).toBe(70 - cost);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([level, level]);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
+      clock = on[1].depart + SEC;
+      expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([level - cost, level - cost]);
+      clock = on[1].arrive + SEC; // home again
+      expect(readFuelLevel(BIG)).toBe(homeRefuel ? BIG : level - cost);
+    });
+
+    it('put in on the way, it waits for the next stop', () => {
+      const { cost, on } = ferry();
+      clock = on[0].depart + SEC;
+      noteIceFuel('ann', 200, BIG);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
+      expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel]).toEqual([270 - cost, 70 - cost]);
+      clock = on[0].arrive + SEC;
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      expect(readRouteFlight(clock)!.fuel).toBe(270 - cost);
+    });
+
+    it('gets a ferry going again that ran out', () => {
+      const { cost, on } = ferry();
+      clock = on[1].arrive + 20 * SEC;
+      const left = 70 - 2 * cost;
+      expect(readRouteFlight(clock)).toMatchObject({ status: 'docked', ended: 'fuel', fuel: left });
+      noteIceFuel('ann', 200, BIG);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      expect(readRouteFlight(clock)).toMatchObject({ status: 'docked', ended: null, fuel: left + 200 });
+      clock = on[2].depart + SEC;
+      expect(readRouteFlight(clock)).toMatchObject({ status: 'in-flight', fuel: left + 200 - cost });
+    });
+
+    it('is still there when the route ends', () => {
+      const { cost, on } = ferry();
+      clock = on[0].arrive + 20 * SEC;
+      expect(stopShipRoute(clock)).toBe(true);
+      noteIceFuel('ann', 200, BIG);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(true);
+      clock = on[1].arrive + SEC;
+      expect(settleRouteFlight({ now: clock })).toBe('finish');
+      expect(readShipRoute()!.startedAt).toBeUndefined();
+      expect([readFuelLevel(BIG), readStoredFuelLevel()]).toEqual([270 - cost, 270 - cost]);
+    });
+
+    it('REFUEL gives as much as it is asked for, and the home refill still fills the tanks', () => {
+      const { cost, on } = ferry({ homeRefuel: true });
+      clock = on[0].arrive + 20 * SEC;
+      expect(refuelShipRoute(BIG, clock, 100)).toBe(true);
+      expect([readFuelLevel(BIG), readRouteFlight(clock)!.fuel, readStoredFuelLevel()]).toEqual([100, 100, BIG]);
+      clock = on[1].depart + SEC;
+      expect(readFuelLevel(BIG)).toBe(100 - cost);
+      clock = on[1].arrive + SEC;
+      expect(readFuelLevel(BIG)).toBe(BIG);
+    });
+
+    it('with no route nothing is written for it', () => {
+      noteIceFuel('ann', 200, BIG);
+      const updates = countUpdates(doc);
+      expect(takeIceFuelOnRoute(BIG, clock)).toBe(false);
+      expect(updates.n).toBe(0);
+      expect(readFuelLevel(BIG)).toBe(200);
+    });
   });
 
   it('only shipDoc.writeFuelLevel writes the fuel record', () => {

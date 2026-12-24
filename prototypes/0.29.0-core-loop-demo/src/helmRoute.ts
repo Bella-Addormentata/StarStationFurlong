@@ -90,6 +90,7 @@
 
 import { gateAdmits } from './dockRules';
 import type { DoorWall } from './doorLayoutDoc';
+import { fuelAdvice, refuelsTo } from './iceFuel';
 import {
   GUARD_BAND_MS,
   dockCheckpoint,
@@ -99,6 +100,7 @@ import {
   isRouteRunning,
   nextStayAtStop,
   pauseCheckpoint,
+  routeLegFuel,
   routeLegPairs,
   routeRulesFlight,
   skipCheckpoint,
@@ -746,7 +748,7 @@ export function describeRouteStartRefusal(r: RouteStartRefusal, o: { stops: Read
     case 'not-at-stop': return `Dock at one of the route's stops (${o.stops.map((s) => s.name).join(', ')}) to START there.`;
     case 'chained': return 'Chained to a permanent connector — take the gangway down first (chained modules cannot fly).';
     case 'towing': return 'Towing a station — the tug stays docked until it arrives.';
-    case 'no-fuel': return `Not enough fuel for the first leg (${o.firstLegFuel ?? '?'} needed, ${o.fuel ?? '?'} aboard). REFUEL first.`;
+    case 'no-fuel': return `Not enough fuel for the first leg (${o.firstLegFuel ?? '?'} needed, ${o.fuel ?? '?'} aboard). ${fuelAdvice(o.firstLegFuel ?? 0, 'REFUEL first.')}`;
   }
 }
 
@@ -866,7 +868,10 @@ export function routeStatusLine(route: ShipRoute | null, f: RouteFlight | null, 
   const stop = route.stops[f.stopIndex]?.name ?? '?';
   const next = route.stops[f.nextStopIndex]?.name ?? '?';
   if (f.ended === 'stop') return { text: `STOPPING AT ${stop}`, tone: 'dim' };
-  if (f.ended === 'fuel') return { text: `OUT OF FUEL AT ${stop} · REFUEL or STOP`, tone: 'warn' };
+  if (f.ended === 'fuel') {
+    const needs = routeLegFuel(route, f.stopIndex, f.nextStopIndex) ?? 0;
+    return { text: `OUT OF FUEL AT ${stop} · ${refuelsTo(needs, now) < needs ? 'PUT IN ICE' : 'REFUEL'} or STOP`, tone: 'warn' };
+  }
   if (f.ended === 'blocked') return { text: `ROUTE BLOCKED · ${goneWords(route, f)} · STOP to end`, tone: 'warn' };
   const who = f.pilot === 'robot' ? 'robot' : 'person';
   if (f.status !== 'docked') {

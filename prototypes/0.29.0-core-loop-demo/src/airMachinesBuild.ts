@@ -4,8 +4,9 @@
  * The electrolysis machine splits water: in the glass cell in its middle the
  * gases bubble up, half as much oxygen as hydrogen, and go over into the tall
  * tank at either side, the white one for the oxygen and the red one for the
- * hydrogen. The air scrubber draws the room's air in at the front and takes the
- * carbon out in its two filters.
+ * hydrogen. (⛽ The two together are fuel for the module's tanks: iceFuel.ts.)
+ * The air scrubber draws the room's air in at the front and takes the carbon
+ * out in its two filters.
  *
  * Local frame (rot 0): the front is at −z, as at every machine.
  */
@@ -34,19 +35,21 @@ function clear<M extends THREE.Material>(material: M, opacity: number): M {
   return material;
 }
 
-/** The big words of a screen that nobody works at. */
-function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, enough: string, more = ''): void {
+/** The big words of a screen that nobody works at: what it does and for how
+ *  many, and what else. */
+function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, enough: string, more: readonly string[] = []): void {
   paintFrame(c2d, name);
   c2d.textAlign = 'center';
+  const [first, second] = more.length > 0 ? [0.31, 0.51] : [0.42, 0.66];
   c2d.fillStyle = INK.bright;
   c2d.font = 'bold 50px monospace';
-  c2d.fillText(does, SCREEN_W / 2, SCREEN_H * 0.42, SCREEN_W - 30);
+  c2d.fillText(does, SCREEN_W / 2, SCREEN_H * first, SCREEN_W - 30);
   c2d.fillStyle = INK.good;
   c2d.font = 'bold 40px monospace';
-  c2d.fillText(enough, SCREEN_W / 2, SCREEN_H * 0.66, SCREEN_W - 30);
+  c2d.fillText(enough, SCREEN_W / 2, SCREEN_H * second, SCREEN_W - 30);
   c2d.fillStyle = '#ff8a5c';
-  c2d.font = 'bold 32px monospace';
-  c2d.fillText(more, SCREEN_W / 2, SCREEN_H * 0.88, SCREEN_W - 30);
+  c2d.font = 'bold 34px monospace';
+  more.forEach((words, i) => c2d.fillText(words, SCREEN_W / 2, SCREEN_H * (0.71 + 0.17 * i), SCREEN_W - 30));
 }
 
 // ── The electrolysis machine ─────────────────────────────────────────────────
@@ -63,7 +66,7 @@ export function buildElectrolysisMachine(ctx: BuildCtx): void {
   place(new THREE.BoxGeometry(0.94, 0.08, 0.86), dark(), 0, 0.04, 0);
   place(new THREE.BoxGeometry(0.88, 0.46, 0.74), steel(), 0, 0.31, 0.02);
   place(new THREE.BoxGeometry(0.9, 0.05, 0.76), amber(), 0, 0.555, 0.02);
-  placeScreen(ctx, 0.5, 0, 0.32, -0.362, 0).paint((c2d) => paintWords(c2d, 'ELECTROLYSIS', 'WATER → OXYGEN', 'FOR 4 PLAYERS', 'STORES HYDROGEN'));
+  placeScreen(ctx, 0.5, 0, 0.32, -0.362, 0).paint((c2d) => paintWords(c2d, 'ELECTROLYSIS', 'WATER → OXYGEN', 'FOR 4 PLAYERS', ['STORES HYDROGEN', 'ICE → ROCKET FUEL']));
 
   // A tank for each gas, standing on the cabinet, with a dome and a valve.
   for (const [x, color] of [[-0.3, OXYGEN], [0.3, HYDROGEN]] as const) {

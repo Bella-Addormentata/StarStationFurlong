@@ -36,6 +36,7 @@ import {
   freeSlotAround,
   isTowing,
   moveTransitPointAt,
+  describeMoveRefusal,
   describeTowRefusal,
   planStationTow,
   planTow,
@@ -167,6 +168,34 @@ describe('planning a thruster move', () => {
     expect(dry.ok ? null : dry.quote?.fuel).toBeGreaterThan(5);
     const busy = { ...ctx().station!, move: moveTo() };
     expect(planStationMove(ctx({ station: busy }), ARIS)).toMatchObject({ ok: false, refusal: 'moving' });
+  });
+
+  it('🧊⛽ says where so much fuel comes from: REFUEL, and from the day there is ice, that', () => {
+    const { station, stations } = ctx();
+    const move = quoteMove(station, stations, ARIS, 3, NOW)!;
+    const tow = quoteTow(station, stations, ARIS, 3, NOW)!;
+    expect(Math.min(move.fuel, tow.fuel)).toBeGreaterThan(100);
+    const says = (now: number): string[] => {
+      vi.useFakeTimers({ toFake: ['Date'], now });
+      try {
+        return [
+          describeMoveRefusal('no-fuel', move, 5),
+          describeTowRefusal('no-fuel', tow, 5),
+          describeTowRefusal('no-fuel', { ...tow, fuel: 90 }, 5),
+        ];
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    const refuel = 'Fit more FUEL TANKs and refuel.';
+    const ice = 'REFUEL gives 100 at most. For more, put ice into an ELECTROLYSIS MACHINE in this module, and fit FUEL TANKs to hold it.';
+    const all = (much: string): string[] => [
+      `Needs ${move.fuel} fuel for both burns; 5 aboard. ${much} Or wait for a tug.`,
+      `Needs ${tow.fuel} fuel; 5 aboard. ${much}`,
+      `Needs 90 fuel; 5 aboard. ${refuel}`,
+    ];
+    expect(says(Date.UTC(2026, 11, 27) - 1)).toEqual(all(refuel));
+    expect(says(Date.UTC(2026, 11, 27))).toEqual(all(ice));
   });
 
   it('asks for the lowest free orbit at the destination', () => {
