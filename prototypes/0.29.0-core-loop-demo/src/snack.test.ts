@@ -149,8 +149,10 @@ describe('the wiring', () => {
 
   it('what our fox eats is in our players entry for as long as that takes', () => {
     expect(main).toContain('world.onEat = tellOfEating;');
-    expect(main).toContain('...(eating ? { snack: eating.kind } : {}),');
+    expect(main).toContain('...(eating ? { snack: eating.snack } : {}),');
     const tell = main.slice(main.indexOf('function tellOfEating('), main.indexOf('function updateLocalPlayerEntry('));
+    expect(tell).toContain('window.clearTimeout(eating?.until);');
+    expect(tell).toContain('snack: { kind, at: Date.now() },');
     expect(tell).toContain('window.setTimeout(() => { eating = null; updateLocalPlayerEntry(); }, SNACK_S * 1000)');
   });
 
@@ -160,9 +162,9 @@ describe('the wiring', () => {
     expect(eat).toContain('const cam = isoCameraDir(getCameraYaw());\n        this.player.faceToward(x + cam.x, z + cam.z);');
   });
 
-  it('a remote fox eats what its entry says, once', () => {
+  it('a remote fox eats what its entry says, once, and again what the next of its kind says', () => {
     const dress = world.indexOf('private dressPeer(avatar: RemoteAvatar, id: string): void {');
     const body = world.slice(dress, world.indexOf('if (avatar.look === look) return;', dress));
-    expect(body).toContain('if (dress?.snack && dress.snack !== avatar.snack) avatar.rig.eat(dress.snack);\n    avatar.snack = dress?.snack;');
+    expect(body).toContain('if (dress?.snack && dress.snack.at !== avatar.ateAt) avatar.rig.eat(dress.snack.kind);\n    avatar.ateAt = dress?.snack?.at;');
   });
 });

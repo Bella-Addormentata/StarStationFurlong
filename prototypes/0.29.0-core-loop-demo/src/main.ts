@@ -617,8 +617,8 @@ import {
 import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
 import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
-import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from "./airState";
-import { SNACK_S, type SnackKind } from "./snack";
+import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook } from "./airState";
+import { SNACK_S, type Eating, type SnackKind } from "./snack";
 import { airAndPowerAt } from "./stationAir";
 import { co2ToTell } from "./co2Here";
 import { hydrogenToTell } from "./hydrogenHere";
@@ -3280,18 +3280,19 @@ const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[room
  *  (hydrogenHere.ts), 🌫️ how its CO₂ tanks fill (co2Here.ts), and what the others
  *  have of water (waterHere.ts). The rooms kept loaded next door, a docked ship
  *  among them, are asked for the latest they know, and this room's atlas passes it
- *  on to the rooms on its other sides. */
-function tendPower(): void {
+ *  on to the rooms on its other sides. `atOnce`: between two of those times
+ *  (airState.ts airNow). */
+function tendPower(atOnce = false): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
   try {
-    countPlayers(selfHere() + othersHere());
+    if (!atOnce) countPlayers(selfHere() + othersHere());
     const said = playersSaidHere(roomId);
     const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS)]);
     if (news !== powerTold) {
       powerTold = news;
       harvestStationAtlas();
-    } else if (++powerBeat % 3 !== 0) return;
+    } else if (!atOnce && ++powerBeat % 3 !== 0) return;
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
     notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere()?.shore);
@@ -3306,6 +3307,7 @@ function tendPower(): void {
     console.warn("[power] tending the power failed:", err);
   }
 }
+setAirLook(() => tendPower(true));
 
 /** 📡 What the station hears of the builds here, or undefined when their
  *  records can't all be read. */
@@ -7580,7 +7582,7 @@ interface PlayerEntry {
   /** 📞 On a phone call: the fox holds a phone to its ear (peerLooks.ts). */
   phone?: boolean;
   /** 🍅 What the fox is eating, while it does (snack.ts). */
-  snack?: SnackKind;
+  snack?: Eating;
 }
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
@@ -7607,10 +7609,13 @@ let onPhoneCall = false;
 
 /** 🍅 What our fox is eating: our players entry says so for as long as it
  *  takes, and the room's other pages have it eat there too. */
-let eating: { kind: SnackKind; until: number } | null = null;
+let eating: { snack: Eating; until: number } | null = null;
 function tellOfEating(kind: SnackKind): void {
   window.clearTimeout(eating?.until);
-  eating = { kind, until: window.setTimeout(() => { eating = null; updateLocalPlayerEntry(); }, SNACK_S * 1000) };
+  eating = {
+    snack: { kind, at: Date.now() },
+    until: window.setTimeout(() => { eating = null; updateLocalPlayerEntry(); }, SNACK_S * 1000),
+  };
   updateLocalPlayerEntry();
 }
 
@@ -7634,7 +7639,7 @@ function updateLocalPlayerEntry(): void {
     ...(myTickLane ? { lane: myTickLane } : {}),
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
-    ...(eating ? { snack: eating.kind } : {}),
+    ...(eating ? { snack: eating.snack } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);

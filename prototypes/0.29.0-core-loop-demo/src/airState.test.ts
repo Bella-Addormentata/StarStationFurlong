@@ -1,11 +1,15 @@
 /**
  * 🫧 How many players are here, and the air as last worked out (airState.ts).
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, expect, it } from 'vitest';
-import { COUNTS, COUNTS_NEEDED, airHere, countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from './airState';
+import { COUNTS, COUNTS_NEEDED, airHere, airNow, countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook } from './airState';
+import type { AirHere } from './stationAir';
 
 const count = (...of: number[]): void => of.forEach(countPlayers);
 const times = (many: number, n: number): number[] => Array<number>(many).fill(n);
+const crowd: AirHere = { players: 6, here: 6, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 4, scarcer: null, takes: 8000, takesHere: 8000 };
 
 beforeEach(leaveAir);
 
@@ -48,8 +52,23 @@ it('one who leaves counts those that stay, nobody too, whatever was counted or h
 
 it('the next room starts anew', () => {
   count(...times(COUNTS_NEEDED, 6));
-  setAirHere({ players: 6, here: 6, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 4, scarcer: null, takes: 8000, takesHere: 8000 });
+  setAirHere(crowd);
   leaveAir();
   expect(playersHere()).toBe(1);
   expect(airHere()).toBeNull();
+});
+
+it('is worked out at once for whoever asks for it as it is now', () => {
+  setAirHere(crowd);
+  const less = { ...crowd, players: 5 };
+  setAirLook(() => setAirHere(less));
+  expect(airHere()).toBe(crowd);
+  expect(airNow()).toBe(less);
+  expect(airHere()).toBe(less);
+  // main.ts does it as it does every few seconds, but counts nobody a second time.
+  const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
+  expect(main).toContain('\nsetAirLook(() => tendPower(true));\n');
+  const tend = main.slice(main.indexOf('function tendPower(atOnce = false): void {'), main.indexOf('setAirLook('));
+  expect(tend).toContain('if (!atOnce) countPlayers(');
+  expect(tend).toContain('} else if (!atOnce && ++powerBeat % 3 !== 0) return;');
 });

@@ -24,6 +24,19 @@ export const TASTES: Record<SnackKind, string> = {
 
 export const isSnack = (v: unknown): v is SnackKind => typeof v === 'string' && Object.prototype.hasOwnProperty.call(TASTES, v);
 
+/** What a player's entry in the room says of it, while they eat. */
+export interface Eating {
+  kind: SnackKind;
+  /** When they began, in ms: it tells one from the next of its kind. */
+  at: number;
+}
+
+/** That as read from an entry, or undefined if it makes no sense. */
+export function cleanEating(v: unknown): Eating | undefined {
+  const { kind, at } = (v ?? {}) as Partial<Eating>;
+  return isSnack(kind) && typeof at === 'number' && Number.isFinite(at) ? { kind, at } : undefined;
+}
+
 /** So long the paw only holds it out, s, and so long each bite takes. */
 const SHOWN_S = 0.6;
 const BITE_S = 1.4;

@@ -5,8 +5,8 @@
  * Pinned by co2Here.test.ts.
  */
 
-import { airHere, setAirHere } from './airState';
-import { co2Out, co2Words, inCo2Tank, wholeCo2 } from './co2';
+import { airHere, airNow } from './airState';
+import { co2Out, co2Words, wholeCo2 } from './co2';
 import { gasTeller } from './gasTeller';
 import { laterWord, type GasWord } from './gasWords';
 import type { AirHere } from './stationAir';
@@ -34,16 +34,14 @@ export function co2Here(): number | null | undefined {
 
 /** Take so many units out of them: all of that, or none (false). */
 export function takeCo2(units: number, now = Date.now()): boolean {
-  const air = airHere();
-  if (!air?.co2) return false;
-  // Somebody else may have been first, since that was worked out.
+  // Somebody else may have been first since that was last worked out, or have taken a
+  // tank off. (And working it out can put a new word on a tank.)
+  const air = airNow();
   const atlas = readAtlas();
-  let tanks = air.co2.tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.co2) }));
+  const tanks = air?.co2?.tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.co2) })) ?? [];
   const words = co2Out(tanks, units, now);
-  if (words) {
-    notePowerInAtlas(byRoom(words));
-    tanks = tanks.map((tank) => ({ ...tank, word: words[tank.roomId] ?? tank.word }));
-  }
-  setAirHere({ ...air, co2: { ...air.co2, tanks, held: tanks.reduce((sum, tank) => sum + inCo2Tank(tank, now), 0) } });
-  return words !== null;
+  if (!words) return false;
+  notePowerInAtlas(byRoom(words));
+  airNow();
+  return true;
 }

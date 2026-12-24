@@ -14,13 +14,13 @@ vi.hoisted(() => {
 });
 
 import * as Y from 'yjs';
-import { airHere, setAirHere } from './airState';
+import { airHere, setAirHere, setAirLook } from './airState';
 import { CO2_UNIT } from './co2';
 import { co2Here } from './co2Here';
 import type { GasWord } from './gasWords';
 import { SHELVES, hoursLeft } from './plants';
 import { feedPlants, pickCrop } from './plantsHere';
-import { harvestIntoAtlas, notePowerInAtlas, readAtlas } from './stationAtlas';
+import { dismantleInAtlas, harvestIntoAtlas, notePowerInAtlas, readAtlas } from './stationAtlas';
 import { airAndPowerAt } from './stationAir';
 import { bindWaterDoc, noteSown, sownOn } from './waterDoc';
 
@@ -29,10 +29,11 @@ const NOW = 1_800_000_000_000;
 const power = { use: 0, make: 0, air: { builtIn: 2, oxygen: 0, scrubs: 4, plants: 0, players: 2 } };
 const word = (units: number, over: Partial<GasWord> = {}): GasWord => ({ held: units * CO2_UNIT, hold: 48 * CO2_UNIT, rate: 0, at: Date.now(), ...over });
 
-/** What main.ts does once a second. */
+/** What main.ts does every few seconds, and at once before anything is taken out. */
 const lookAgain = (): void => setAirHere(airAndPowerAt(readAtlas(), 'module-a', { cols: 2, rows: 2 }, 2, Date.now()).air);
+const tell = (tank?: number): void => harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { ...power, ...(tank && { co2Tank: tank * CO2_UNIT }) }, doors: [] });
 const hold = (tank?: number): void => {
-  harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { ...power, ...(tank && { co2Tank: tank * CO2_UNIT }) }, doors: [] });
+  tell(tank);
   lookAgain();
 };
 const left = (): number[] => SHELVES.map((crop) => hoursLeft(crop, sownOn('r')[crop.name]!, Date.now()));
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   setAirHere(null);
+  setAirLook(lookAgain);
   bindWaterDoc(doc = new Y.Doc());
   noteSown(['r'], NOW - 5 * HOUR);
 });
@@ -105,6 +107,47 @@ describe('the CO₂ of the station', () => {
     expect([left(), co2Here()]).toEqual([[19, 5, 0], 2]);
     feedPlants('r');
     expect([left(), co2Here()]).toEqual([[17, 3, 0], 0]);
+  });
+
+  it('that has just gone with its tank, or with its module, is not there any more', () => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12) } });
+    lookAgain();
+    // Robots put one half as big in its place, and nobody has looked again since.
+    vi.setSystemTime(NOW + 1000);
+    tell(24);
+    feedPlants('r');
+    expect(co2Here()).toBe(1);
+    tell();
+    feedPlants('r');
+    expect(co2Here()).toBeNull();
+    expect(left().map(Math.round)).toEqual([14, 0, 0]);
+    // The tank of a module next door, joined for good, which is taken apart.
+    const door = (targetRoomId: string, farDoor: string) => ({ targetRoomId, targetSeed: '', farDoor });
+    const entry = (roomId: string, doors: object, over: object = {}) => ({ roomId, name: roomId, lastSeen: NOW, power: { ...power, at: Date.now(), ...over }, doors });
+    localStorage.setItem('ssf-station-atlas', JSON.stringify({
+      'module-a': entry('module-a', { n: door('module-b', 's') }),
+      'module-b': { ...entry('module-b', { s: door('module-a', 'n') }, { co2Tank: 48 * CO2_UNIT }), co2: word(12) },
+    }));
+    lookAgain();
+    expect(co2Here()).toBe(12);
+    dismantleInAtlas('module-b', Date.now());
+    feedPlants('r');
+    expect(co2Here()).toBeNull();
+    expect(left().map(Math.round)).toEqual([14, 0, 0]);
+  });
+
+  it('is taken from what working the air out anew has just said of a tank', () => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(12) } });
+    lookAgain();
+    // (As main.ts does then, in the same millisecond.)
+    vi.setSystemTime(NOW + 1000);
+    setAirLook(() => { lookAgain(); notePowerInAtlas({ 'module-a': { co2: word(12, { at: NOW + 1000 }) } }); });
+    feedPlants('r');
+    expect(left().map(Math.round)).toEqual([14, 0, 0]);
+    expect(readAtlas()['module-a'].co2!.held).toBeCloseTo(7 * CO2_UNIT, 6);
+    expect(co2Here()).toBe(7);
   });
 
   it('goes on filling as it did', () => {

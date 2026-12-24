@@ -313,7 +313,7 @@ import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
 import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
-import { TASTES, type SnackKind } from "./snack";
+import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
 import { SWIM_FROM, iceToFill } from "./water";
@@ -360,7 +360,7 @@ export interface PeerDressParts {
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
   phone?: boolean;
   /** 🍅 What it is eating, while it does (snack.ts). */
-  snack?: SnackKind;
+  snack?: Eating;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -460,8 +460,8 @@ interface RemoteAvatar {
    *  names (peerLooks.ts), null for the hue tint, undefined before it is
    *  dressed. */
   look?: string | null;
-  /** 🍅 What it was last seen to begin eating, while its entry says so. */
-  snack?: SnackKind;
+  /** 🍅 When it began to eat what its entry says, while that says so. */
+  ateAt?: number;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -5081,8 +5081,8 @@ export class World {
    *  the one it already wears. */
   private dressPeer(avatar: RemoteAvatar, id: string): void {
     const dress = this.peerLook(id);
-    if (dress?.snack && dress.snack !== avatar.snack) avatar.rig.eat(dress.snack);
-    avatar.snack = dress?.snack;
+    if (dress?.snack && dress.snack.at !== avatar.ateAt) avatar.rig.eat(dress.snack.kind);
+    avatar.ateAt = dress?.snack?.at;
     const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
     if (avatar.look === look) return;
     avatar.look = look;
