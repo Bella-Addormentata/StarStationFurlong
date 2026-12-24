@@ -14,7 +14,7 @@ import {
   FIND_ME_WALLET_UNKNOWN, FIND_ME_WALLET_UNSEEN,
   findMeAsked, findMeDone, findMeEndHint, findMeFailureStands, findMeFailureText, findMeLater, findMeListFailed, findMeListFailedAfterWallet, findMeListUnknown, findMeNeeds,
   findMeOffer, findMeRoom, findMeScrollTop, findMeView, findMeWalletFailed, findMeWarning,
-  invitesByCard, letFriendsFindMe, markFindMeAsked, type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeStep, type FindMeUi, type FindMeWords,
+  invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed, type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeStep, type FindMeUi, type FindMeWords,
 } from './findMe';
 import { turnListMe, type ListMeTarget } from './listMe';
 import { NATIVE_BACKUP_ANSWERS } from './nativeShell';
@@ -315,7 +315,7 @@ describe('the answer, kept on this computer', () => {
 
 describe('what ACCESS says afterwards', () => {
   const ENDS: FindMeRoomNow[] = ['listed', 'inside', 'ready', 'here', 'gone'];
-  const WORDS: FindMeWords[] = ['none', 'open', 'bank', ...NATIVE_BACKUP_ANSWERS, 'unavailable'];
+  const WORDS: FindMeWords[] = ['none', 'owed', 'open', 'bank', ...NATIVE_BACKUP_ANSWERS, 'unavailable'];
   const IN_BANK = "OPEN BACKUP WINDOW in the SpacePhone's 🏦 BANK";
 
   it('says what is on, where the words are, and what happens next', () => {
@@ -326,6 +326,8 @@ describe('what ACCESS says afterwards', () => {
       `Your SSF wallet is made and LIST ME is on for Chia mainnet. Write down the 24 words in the window that opened. Once you mark them saved there, they are not shown again; until then, ${IN_BANK} opens it again. ${next}`,
     );
     expect(findMeDone(MAINNET, 'listed', 'bank')).toBe(`Your SSF wallet is made and LIST ME is on for Chia mainnet. Write down the wallet's 24 words: ${IN_BANK}. ${next}`);
+    // LIST ME turned on beside a wallet of an earlier try, whose words are not marked saved: made by no step of now.
+    expect(findMeDone(MAINNET, 'listed', 'owed')).toBe(`LIST ME is on for Chia mainnet. Your SSF wallet's 24 words still want writing down: ${IN_BANK}. ${next}`);
     // A player who jumped into the room has no ENTER to tap.
     const inside = findMeDone(MAINNET, 'inside');
     expect(inside.endsWith('so keep the game open: when the room answers, it comes up around you.')).toBe(true);
@@ -383,6 +385,9 @@ describe('what ACCESS says afterwards', () => {
     expect(findMeLater(fp({ chia_wallet: { ...WALLET_ON, backed_up: true } }), true)).toBe(listMe);
     expect(findMeLater(fp({ chia_wallet: { state: 'on' } }), true)).toBe(listMe);
     expect(findMeLater(fp({ chia_wallet: WALLET_ON }), false)).toBe(listMe);
+    // The same question decides what is said when LIST ME came on beside a wallet that this step did not make.
+    expect([fp({ chia_wallet: WALLET_ON }), fp({ chia_wallet: { ...WALLET_ON, backed_up: true } }), fp(), null].map((now) => wordsOwed(now, true))).toEqual([true, false, false, false]);
+    expect(wordsOwed(fp({ chia_wallet: WALLET_ON }), false)).toBe(false);
   });
 
   it('words each failure by what is on now and what is still to do', () => {
@@ -899,7 +904,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     // By the session that warms the room, or by the one the player stands in; not where it has answered meanwhile or its pass is gone.
     expect(ok).toContain('const now = findMeRoomNow(roomId);\n    if (now === "listed" || now === "inside") {');
     expect(ok).toContain('askForRoom(roomId);\n      askAgain(roomId);\n      if (now === "inside") yjsSync?.resync();\n    }');
-    expect(ok).toContain('said = findMeDone(net, now, !result.madeWallet ? "none" : opens ? "open" : "bank");\n      sayInAccess(said);');
+    expect(ok).toContain('said = findMeDone(net, now, result.madeWallet ? (opens ? "open" : "bank") : wordsOwed(after, hasNativeShell()) ? "owed" : "none");\n      sayInAccess(said);');
     const roomNow = body('function findMeRoomNow(roomId: string): FindMeRoomNow {');
     expect(roomNow).toContain('if (passSeed(roomId) === null) return "gone";\n  const inside = passState(roomId) === "current";\n  if (roomHasAnswered(roomId)) return inside ? "here" : "ready";\n  return inside ? "inside" : "listed";');
     // Out of sight, a hint says how it ended.

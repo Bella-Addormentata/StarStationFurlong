@@ -195,7 +195,7 @@ const WORDS_WHERE = `${BACKUP_WINDOW_LABEL} in ${WALLET_WHERE}`;
 
 /** Whether the SSF wallet that is on has 24 words the player has not marked
  *  saved, and the desktop app is there to show them (`shell`). */
-function wordsOwed(fp: LocalFingerprint | null | undefined, shell: boolean): boolean {
+export function wordsOwed(fp: LocalFingerprint | null | undefined, shell: boolean): boolean {
   const w = fp?.chia_wallet;
   return shell && w?.state === 'on' && w.mnemonic === true && w.backed_up !== true;
 }
@@ -337,14 +337,18 @@ export const findMeListFailedAfterWallet = (why: string): string =>
 export const findMeListUnknown = (madeWallet: boolean): string =>
   `Your computer stopped answering, so it is not known yet whether LIST ME came on: look in ${LIST_ME_WHERE} in a minute.${madeWallet ? ` Your SSF wallet is made: write down its 24 words (${WORDS_WHERE}).` : ''}`;
 
-/** Where a new wallet's 24 words stand as ACCESS speaks of them. `none`: this
- *  step made no wallet. `open`: the desktop app's window with them is out.
- *  `bank`: the player opens it from the Bank. Otherwise what the window
- *  answered, once it closed or would not open (nativeShell.ts). */
-export type FindMeWords = 'none' | 'open' | 'bank' | NativeBackupAnswer;
+/** Where a wallet's 24 words stand as ACCESS speaks of them. `none`: this
+ *  step made no wallet, and there is nothing to say. `owed`: it made none,
+ *  and the words of the one that is on are not marked saved ([`wordsOwed`]),
+ *  as after a first try that ended with the wallet. `open`: the desktop
+ *  app's window with a new wallet's words is out. `bank`: the player opens
+ *  it from the Bank. Otherwise what the window answered, once it closed or
+ *  would not open (nativeShell.ts). */
+export type FindMeWords = 'none' | 'owed' | 'open' | 'bank' | NativeBackupAnswer;
 
 function wordsLine(words: FindMeWords): string {
   if (words === 'none') return '';
+  if (words === 'owed') return ` Your SSF wallet's 24 words still want writing down: ${WORDS_WHERE}.`;
   if (words === 'open') return ` Write down the 24 words in the window that opened. Once you mark them saved there, they are not shown again; until then, ${WORDS_WHERE} opens it again.`;
   if (words === 'saved' || words === 'already_saved') return ' Its 24 words are marked saved.';
   if (words === 'bank' || words === 'closed') return ` Write down the wallet's 24 words: ${WORDS_WHERE}.`;
@@ -370,10 +374,10 @@ const ROOM_NEXT: Record<FindMeRoomNow, string> = {
   gone: '',
 };
 
-/** What ACCESS says once both are on. `words`: this step made the wallet, so
- *  its words want writing down ([`FindMeWords`]). */
+/** What ACCESS says once both are on. `words`: where the wallet's words
+ *  stand, this step having made it or not ([`FindMeWords`]). */
 export function findMeDone(net: ChiaNetwork, room: FindMeRoomNow, words: FindMeWords = 'none'): string {
-  const on = `${words === 'none' ? 'LIST ME is on' : 'Your SSF wallet is made and LIST ME is on'} for ${net.name}.${wordsLine(words)}`;
+  const on = `${words === 'none' || words === 'owed' ? 'LIST ME is on' : 'Your SSF wallet is made and LIST ME is on'} for ${net.name}.${wordsLine(words)}`;
   if (room !== 'listed' && room !== 'inside') return `${on}${ROOM_NEXT[room]}`;
   return `${on} Your computer knocks on that room through Chia once its direct tries have run out. If the computer that invited you is running the game, that usually takes ten to twenty minutes, so keep the game open: ${ROOM_NEXT[room]}`;
 }

@@ -321,7 +321,7 @@ import { CHIA_LANE_BUTTON_ID, chiaLaneRow, laneKeyRepeat, laneTurnOf, shareCardF
 import { LIST_ME_BUTTON_ID, listMeRow, listMeStands, listMeTarget, listMeTurnOf, turnListMe, type ListMeTarget } from "./listMe";
 import {
   FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint, findMeFailureStands,
-  findMeFailureText, findMeLater, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, invitesByCard, letFriendsFindMe, markFindMeAsked,
+  findMeFailureText, findMeLater, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed,
   type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeTurn,
 } from "./findMe";
 import { BEACON_BUTTON_ID, beaconRow, beaconStands, beaconTarget, beaconTurnOf, turnBeacon, type BeaconTarget } from "./beaconSwitch";
@@ -2165,7 +2165,7 @@ async function turnFindMe(): Promise<void> {
       if (now === "inside") yjsSync?.resync();
     }
     if (net) {
-      said = findMeDone(net, now, !result.madeWallet ? "none" : opens ? "open" : "bank");
+      said = findMeDone(net, now, result.madeWallet ? (opens ? "open" : "bank") : wordsOwed(after, hasNativeShell()) ? "owed" : "none");
       sayInAccess(said);
     }
   } else {
