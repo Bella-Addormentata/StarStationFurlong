@@ -917,8 +917,12 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
     if (powerEl) {
       const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), readPack().ice, noMelt) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
       if (powerEl.dataset.shown !== html) {
+        // 💧 The button for the ice goes with it: who was on it by the keyboard
+        // is on the new one, or goes on from the first of the others.
+        const byKey = powerEl.contains(document.activeElement);
         powerEl.dataset.shown = html;
         powerEl.innerHTML = html;
+        if (byKey) (powerEl.querySelector<HTMLElement>('[data-melt-ice]') ?? panel.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true });
       }
     }
 
@@ -1285,15 +1289,11 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       // Input capture (plan §D0.3): clicks inside the device UI never reach
       // the canvas handler — clicks that DO reach it release the focus.
       panel.addEventListener('click', (e) => e.stopPropagation());
-      // 💧 The button goes with the ice: whoever pressed it by the keyboard
-      // goes on from the first of the others.
       panel.querySelector('#device-terminal-power')!.addEventListener('click', async (e) => {
         if (!(e.target as HTMLElement).closest('[data-melt-ice]')) return;
         const put = await meltIce();
         noMelt = typeof put === 'string' ? meltRefusal(put) : '';
-        const byKey = document.activeElement?.matches('[data-melt-ice]') === true;
         refresh();
-        if (byKey) panel?.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true });
       });
       host.appendChild(panel);
       canvas = panel.querySelector<HTMLCanvasElement>('#device-terminal-map');

@@ -8,7 +8,9 @@
  *
  * How full a pool is, is never written. One without a `pool:` entry is full: it
  * stood there before there was ice, or a game from before put it in. Taken out,
- * it leaves its water to the module, once, whoever says so and how often.
+ * it leaves its water to the module, once, whoever says so and how often; and
+ * not while it stands there full after all, as somebody else moved it at the
+ * same moment.
  *
  * A player's own pack keeps the count of what it brought where, and `pack:`
  * follows it (waterHere.ts), as the workshop's materials do. So no two games
@@ -33,16 +35,21 @@ const NONE: OwnWater = { brought: 0, pools: [], ids: [] };
 
 let boundDoc: Y.Doc | null = null;
 let own: OwnWater | null = null;
+let visit = 0;
 
 const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
 
 export function bindWaterDoc(doc: Y.Doc): void {
   boundDoc = doc;
   own = null;
+  visit++;
   const old = (): void => { own = null; };
   doc.getMap('water').observe(old);
   doc.getMap('furniture').observe(old);
 }
+
+/** Which room, or visit to one, this is the water of: another number each time. */
+export const waterVisit = (): number => visit;
 
 /** Bound map, lazily falling back to a page-local doc (offline). */
 function ensureMap(): Y.Map<unknown> {
@@ -55,16 +62,17 @@ export function ownWater(): OwnWater {
   if (!docAlive()) return NONE;
   if (own) return own;
   const layout = boundDoc!.getMap('furniture');
+  const water = boundDoc!.getMap('water');
+  const takes = (id: string): number => iceToFill((layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind));
   let brought = 0;
   const pools: Array<PoolNews & { id: string }> = [];
   let seen = 0;
-  for (const [key, value] of boundDoc!.getMap('water').entries()) {
+  for (const [key, value] of water.entries()) {
     if (++seen > MAX_SCAN) break;
-    if (key.startsWith('pack:') || key.startsWith('was:')) brought += isIce(value) ? value : 0;
-    if (!key.startsWith('pool:') || !isWhen(value)) continue;
-    const id = key.slice('pool:'.length);
-    const needs = iceToFill((layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind));
-    if (needs > 0) pools.push({ id, needs, at: value });
+    const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    const isLeft = what === 'was' && (takes(id) === 0 || water.has(`pool:${id}`));
+    if ((what === 'pack' || isLeft) && isIce(value)) brought += value;
+    if (what === 'pool' && isWhen(value) && takes(id) > 0) pools.push({ id, needs: takes(id), at: value });
   }
   pools.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   own = { brought, pools: pools.map(({ needs, at }) => ({ needs, at })), ids: pools.map(({ id }) => id) };
@@ -83,15 +91,17 @@ export function noteMelted(pack: string, all: number): void {
   if (all > meltedOf(pack)) ensureMap().set(`pack:${pack}`, all);
 }
 
-/** What stood in a layout before a change and after it: pools and hot tubs that
- *  came are empty, and those that went leave their water. Part of the change's
- *  own transaction (furnitureDoc.ts). */
-export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>, after: ReadonlyMap<string, FurnitureKind>, now = Date.now()): void {
+/** What stood in a layout before a change and after it, and which pieces were
+ *  written: pools and hot tubs that came are empty, and those that went leave
+ *  their water. Part of the change's own transaction (furnitureDoc.ts). */
+export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>, after: ReadonlyMap<string, FurnitureKind>, written: Iterable<string>, now = Date.now()): void {
   const map = doc.getMap('water');
   for (const [id, kind] of before) {
     if (after.get(id) === kind || iceToFill(kind) === 0) continue;
     if (map.has(`pool:${id}`)) map.delete(`pool:${id}`);
     else map.set(`was:${id}`, iceToFill(kind));
   }
+  // A pool moved while somebody else takes it out stays, and so does this.
+  for (const id of written) if (before.get(id) === after.get(id) && map.has(`pool:${id}`)) map.set(`pool:${id}`, map.get(`pool:${id}`));
   for (const [id, kind] of after) if (before.get(id) !== kind && iceToFill(kind) > 0) map.set(`pool:${id}`, now);
 }

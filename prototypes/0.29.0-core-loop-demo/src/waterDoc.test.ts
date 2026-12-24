@@ -73,6 +73,24 @@ describe('a pool', () => {
     expect(ownWater().brought).toBe(30);
   });
 
+  it('is as empty, or as full, as it was where one moves it while another takes it out', () => {
+    asBefore('full', 'lazy-pool');
+    writeFurnitureItem(item('p', 'lazy-pool'));
+    const other = copyOf(doc);
+    const mine = doc;
+    deleteFurnitureItems(['p', 'full']);
+    enter(other);
+    vi.setSystemTime(2000);
+    writeFurnitureItem(item('p', 'lazy-pool', 3));
+    writeFurnitureItem(item('full', 'lazy-pool', 3));
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(mine));
+    // Both stay, and none of it is water for nothing.
+    expect([...doc.getMap('furniture').keys()].sort()).toEqual(['full', 'p']);
+    expect(ownWater()).toEqual({ brought: 0, ids: ['p'], pools: [{ needs: 30, at: 1000 }] });
+    deleteFurnitureItems(['p', 'full']);
+    expect(ownWater()).toEqual({ brought: 30, ids: [], pools: [] });
+  });
+
   it('stays as it is where the same set is laid out again, and another set takes over its water', () => {
     asBefore('p', 'lazy-pool');
     replaceAllFurniture([item('p', 'lazy-pool'), item('s', 'sofa-front')]);

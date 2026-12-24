@@ -38,6 +38,7 @@ import {
   HEARTBEAT_MS,
   isCroupierLive,
   noteTablesRunning,
+  roomStateHere,
   takeTableTurn,
   tickAutoCroupier,
 } from "./croupier";
@@ -101,6 +102,7 @@ import {
   buildItemGroup,
   furnitureVisualYaw,
   BUNK_TOP_Y,
+  POOL_FLOOR_Y,
   POOL_RISE,
   POOL_SWIM_Y,
   POOL_WATER_Y,
@@ -311,6 +313,7 @@ import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
 import { FILLS_IN_S, showWater } from "./poolWater";
 import { iceToFill } from "./water";
+import { waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
 import { fillingLine, meltRefusal } from "./waterPanel";
 import { inTank } from "./hydrogen";
@@ -861,11 +864,7 @@ export class World {
 
     // 💦 Pool water entry → splash burst at the surface (big = dive landing).
     this.player.onWaterEntry = (x, y, z, big) => this.spawnSplash(x, y, z, big);
-    this.player.poolLacks = (x, z) => {
-      const pool = FURNITURE.find((item) => iceToFill(item.kind) > 0 && poolWaterContains([item], x, z));
-      const group = pool && this.furnitureGroups.get(pool.id);
-      return group ? POOL_RISE * (1 - (this.waterShown.get(group) ?? 1)) : 0;
-    };
+    this.player.poolLacks = (x, z) => this.poolLacks(x, z);
     this.player.onSeatSettled = (seat) => {
       if (seat.firstPerson) this.onFirstPersonSeat?.(seat.faceAngle);
     };
@@ -4970,10 +4969,24 @@ export class World {
 
   /** 💧 How full each pool and hot tub is shown, 0 to 1, by what stands there. */
   private waterShown = new WeakMap<THREE.Group, number>();
+  /** …on this visit to the room: the next one may have the same pools. */
+  private waterShownOn = -1;
+
+  /** 💧 How far under where it is when full the water of the pool here is, m. */
+  private poolLacks(x: number, z: number): number {
+    const pool = FURNITURE.find((item) => iceToFill(item.kind) > 0 && poolWaterContains([item], x, z));
+    const group = pool && this.furnitureGroups.get(pool.id);
+    return group ? POOL_RISE * (1 - (this.waterShown.get(group) ?? 1)) : 0;
+  }
 
   /** 💧 The water in them rises, or goes down, to where it is by now
    *  (waterHere.ts). One that was there before the player is as it is at once. */
   private updateWater(deltaTime: number): void {
+    if (this.waterShownOn !== waterVisit()) {
+      this.waterShownOn = waterVisit();
+      this.waterShown = new WeakMap();
+    }
+    if (!roomStateHere()) return;
     for (const { id, kind } of FURNITURE) {
       const group = iceToFill(kind) > 0 ? this.furnitureGroups.get(id) : undefined;
       if (!group) continue;
@@ -5337,9 +5350,11 @@ export class World {
       // 🌉 A walking peer on the hot-tub footbridge arcs up the deck height,
       // derived locally from its xz — the movement tick carries no y.
       const groundY = bridgeDeckY(FURNITURE, pos.x, pos.z) ?? 0;
+      // 💧 In a pool that is not full, as deep as its water, or on its floor.
+      const afloatY = avatar.swimming ? POOL_SWIM_Y - this.poolLacks(pos.x, pos.z) : 0;
       pos.y = THREE.MathUtils.lerp(
         pos.y,
-        avatar.seated ? avatar.elevY : avatar.swimming ? POOL_SWIM_Y : groundY,
+        avatar.seated ? avatar.elevY : avatar.swimming ? Math.max(POOL_FLOOR_Y, afloatY) : groundY,
         factor,
       );
 
@@ -5394,7 +5409,7 @@ export class World {
 
       // 🏊 Free-swimming peers paddle in place / glide — never 'walk' on water.
       avatar.rig.setState(
-        avatar.swimming ? "swim" : moving ? "walk" : "idle",
+        avatar.swimming && afloatY > POOL_FLOOR_Y ? "swim" : moving ? "walk" : "idle",
         avatar.heading,
       );
       avatar.rig.update(); // exactly once per frame per rig (per-instance clock)

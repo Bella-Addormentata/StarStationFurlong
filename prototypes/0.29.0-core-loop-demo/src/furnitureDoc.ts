@@ -222,10 +222,11 @@ function kindsNow(): Map<string, FurnitureKind> {
  *  with it: a new one is empty (waterDoc.ts). */
 function changeLayout(change: (map: Y.Map<unknown>) => void): void {
   if (!docAlive()) return;
-  boundDoc!.transact(() => {
+  boundDoc!.transact((made) => {
     const before = kindsNow();
     change(furnitureMap!);
-    notePools(boundDoc!, before, kindsNow());
+    const written = (made.changed as ReadonlyMap<unknown, ReadonlySet<string | null>>).get(furnitureMap) ?? [];
+    notePools(boundDoc!, before, kindsNow(), [...written].filter((id) => id !== null));
   });
 }
 
