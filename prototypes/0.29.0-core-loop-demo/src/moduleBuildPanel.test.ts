@@ -180,6 +180,13 @@ describe('the door panel', () => {
       expect(words(hullOffHtml(room, [water], null))).toContain('1 water tank to come off\n: room for the water of 800 ice less.');
     });
 
+    it('🌫️ calls CO₂ by its name', () => {
+      const co2: HullTank = { ...tank('ridge', 6, 30), kind: 'co2' };
+      expect(hullText(job([co2, tank('floor'), { ...tank('wall-neg'), kind: 'water' }]), 'the bare end')).toBe('6 m thick, 30 m long, for CO₂: roof; '
+        + '3 m thick, 12 m long: underside; 3 m thick, 12 m long, for water: left wall, as seen from the bare end. '
+        + 'Room for 2,400 units of fuel, the water of 80 ice and 480 CO₂.');
+    });
+
     it('says what comes back of those taken off', () => {
       const off = words(hullOffHtml(room, [tank('ridge')], null));
       expect(off).toContain('1 fuel tank');

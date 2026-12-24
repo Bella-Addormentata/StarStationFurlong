@@ -4,7 +4,7 @@
  * gold straps on lattice brackets, its ends gathered in pleats round a brass
  * flange; a thin one is smooth, on grey steel straps and feet. A copper pipe
  * goes from each end into the hull. ⚗️ One for hydrogen alone is in silver foil,
- * one for oxygen in blue, 💧 and one for water in green.
+ * one for oxygen in blue, 💧 one for water in green, 🌫️ and one for CO₂ in violet.
  *
  * Each shape is made for the size of its piece, in the piece's own frame: x
  * along the module, y out of the hull. hullTankParts.ts has the pieces.

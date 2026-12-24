@@ -182,6 +182,8 @@ export interface PowerNews {
   shoreOff?: string[];
   /** What it has of air, and how many players are in it (air.ts). */
   air?: AirNews;
+  /** 🌫️ How much its CO₂ tanks hold, in thousandths of a unit (co2.ts). */
+  co2Tank?: number;
   /** 💧 The ice that was brought to it, and its pools (water.ts). */
   water?: WaterNews;
   /** When a game inside the module found it so, in ms: of two words on a
@@ -203,7 +205,7 @@ const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isI
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, fuelCells, split, tank, shoreOff, air: said, water: held, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
@@ -217,6 +219,7 @@ export function cleanPower(v: unknown): PowerNews | undefined {
     ...(isWatts(tank) && tank > 0 && { tank }),
     ...(off.length > 0 && { shoreOff: off }),
     ...(air && { air }),
+    ...(isWatts(co2Tank) && co2Tank > 0 && { co2Tank }),
     ...(water && { water }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };

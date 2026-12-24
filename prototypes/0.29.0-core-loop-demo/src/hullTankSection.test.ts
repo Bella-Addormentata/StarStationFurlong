@@ -253,6 +253,25 @@ describe('TANKS OUTSIDE', () => {
       expect(words('tanks-off')).not.toContain('The module then');
     });
 
+    it('🌫️ builds one for CO₂, which is no matter of the fuel either', () => {
+      open();
+      press('tanks-co2');
+      expect(pressed()).toEqual(['co2']);
+      expect(about()).toMatch(/^For CO₂: an air scrubber fills it/);
+      tap('ridge');
+      expect(section.picked()!.up).toEqual([{ side: 'ridge', across: 3, long: 18, along: 0, kind: 'co2' }]);
+      expect(part('tanks-start').textContent).toBe('🏗️ BUILD 1 CO₂ TANK');
+      expect(words('tanks-up')).toContain('1 CO₂ tank, 3 m thick, 18 m long : room for 72 CO₂.');
+      expect(words('tanks-up')).not.toContain('The module then');
+      press('tanks-start');
+      expect(hullBuilds()[0].record).toMatchObject({ kind: 'tanks', name: '1 CO₂ tank', tanks: [{ side: 'ridge', kind: 'co2' }] });
+      worked();
+      expect(said('ridge')).toBe('Roof: a CO₂ tank 3 m thick, 18 m long, for 72 CO₂');
+      expect(part('tanks-there').textContent).toBe('1, FOR 72 CO₂');
+      tap('ridge');
+      expect(words('tanks-off')).toContain('1 CO₂ tank to come off : room for 72 CO₂ less.');
+    });
+
     it('💧 is told what it wants to do, so that it can be refused for what it is', () => {
       putOnHull(doc, { side: 'floor', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
       const asked: Array<Partial<HullPicks>> = [];

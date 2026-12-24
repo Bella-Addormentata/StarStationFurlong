@@ -84,6 +84,11 @@ describe('the news a module gives of it', () => {
     for (const none of [null, 'x', { ...water, brought: -1 }]) expect(cleanPower({ use: 1, make: 1, water: none })).toEqual({ use: 1, make: 1 });
   });
 
+  it('takes along how much CO₂ its tanks hold, if any', () => {
+    expect(cleanPower({ use: 1, make: 1, co2Tank: 48_000 })).toEqual({ use: 1, make: 1, co2Tank: 48_000 });
+    for (const co2Tank of [0, -1, 1.5, NaN, '5', null]) expect(cleanPower({ use: 1, make: 1, co2Tank })).toEqual({ use: 1, make: 1 });
+  });
+
   it.each([
     null, 'x', {}, { use: 1 }, { use: -1, make: 1 }, { use: 1.5, make: 1 }, { use: NaN, make: 1 }, { use: 1, make: Infinity }, { use: 1e12, make: 1 },
   ])('%j makes no sense', (v) => {

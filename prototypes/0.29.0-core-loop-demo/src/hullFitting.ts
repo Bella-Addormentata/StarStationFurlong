@@ -16,7 +16,7 @@ import {
   PANEL_WIDE, WING_MOUNT, WING_SIDES, panelCount, panelSlabs, widestOn, type HullPanel, type PanelSize, type Slab,
 } from './hullPanel';
 import {
-  TANK_ACROSS, engineTanks, longestIn, tankCounts, tankKind, tankMiddle, thickestOn, waterRoom, type HullTank, type TankSize,
+  TANK_ACROSS, TANK_NAMES, co2Room, engineTanks, longestIn, tankCounts, tankKind, tankMiddle, thickestOn, waterRoom, type HullTank, type TankSize,
 } from './hullTank';
 import { roomParts } from './propellants';
 
@@ -34,7 +34,7 @@ export const fittingsOf = ({ tanks = [], panels = [] }: { tanks?: readonly HullT
 /** "a fuel tank", "an oxygen tank", "a solar panel", "a solar wing". */
 export function aFitting(f: TankSize | PanelSize): string {
   if (isPanel(f)) return f.kind === 'wing' ? 'a solar wing' : 'a solar panel';
-  return `${f.kind === 'oxygen' ? 'an' : 'a'} ${tankKind(f)} tank`;
+  return `${f.kind === 'oxygen' ? 'an' : 'a'} ${TANK_NAMES[tankKind(f)]} tank`;
 }
 
 /** "2 fuel tanks and 3 solar panels". */
@@ -48,10 +48,13 @@ export function fittingCount(fittings: readonly (TankSize | PanelSize)[]): strin
 export const listed = (names: readonly string[]): string =>
   (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-/** What these tanks hold: "2,400 units of fuel and the water of 80 ice". */
+/** What these tanks hold: "2,400 units of fuel, the water of 80 ice and 48 CO₂". */
 export function holdText(tanks: readonly TankSize[]): string {
-  const water = waterRoom(tanks);
-  return listed([...roomParts(engineTanks(tanks)), ...(water > 0 ? [`the water of ${water.toLocaleString('en-US')} ice`] : [])]);
+  const [water, co2] = [waterRoom(tanks), co2Room(tanks)];
+  return listed([
+    ...roomParts(engineTanks(tanks)),
+    ...(water > 0 ? [`the water of ${water.toLocaleString('en-US')} ice`] : []), ...(co2 > 0 ? [`${co2.toLocaleString('en-US')} CO₂`] : []),
+  ]);
 }
 
 const each = <T>(of: Iterable<T>): T[] => [...new Set(of)];

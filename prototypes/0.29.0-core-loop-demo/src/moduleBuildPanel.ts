@@ -15,7 +15,7 @@ import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
 import { SIDE_NAMES, fittingCount, holdText, isPanel, listed, type HullFitting } from './hullFitting';
 import { cellsText, panelSizeText } from './hullPanel';
-import { tankKind, tankSizeText } from './hullTank';
+import { TANK_NAMES, tankKind, tankSizeText } from './hullTank';
 import { laborMsFor } from './labor';
 import {
   MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
@@ -152,7 +152,7 @@ const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
  *  the module the players call `end`. */
 export function hullText(job: HullBuild, end: string): string {
   const which = bySize(fittingsOn(job), (alike, size) =>
-    `${size}${isPanel(alike[0]) || tankKind(alike[0]) === 'fuel' ? '' : `, for ${tankKind(alike[0])}`}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
+    `${size}${isPanel(alike[0]) || tankKind(alike[0]) === 'fuel' ? '' : `, for ${TANK_NAMES[tankKind(alike[0])]}`}: ${listed(alike.map(({ side }) => SIDE_NAMES[side]))}`);
   return `${which}, as seen from ${end}. ${capital(goodFor(fittingsOn(job)))}.`;
 }
 

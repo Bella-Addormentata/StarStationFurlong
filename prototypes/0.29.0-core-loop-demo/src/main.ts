@@ -619,6 +619,7 @@ import { gridHere, setGridHere } from "./powerState";
 import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
 import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from "./airState";
 import { airAndPowerAt } from "./stationAir";
+import { co2ToTell } from "./co2Here";
 import { hydrogenToTell } from "./hydrogenHere";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
@@ -3275,10 +3276,10 @@ const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[room
  *  room's when it changed (something was put in or taken out, a solar panel, a
  *  dock's switch, a player come or gone; who is here is said again from time to
  *  time), and work out what the grid it is part of has, what its hydrogen does
- *  (hydrogenHere.ts), and what the others have of water (waterHere.ts). The
- *  rooms kept loaded next door, a docked ship among them, are asked for the
- *  latest they know, and this room's atlas passes it on to the rooms on its
- *  other sides. */
+ *  (hydrogenHere.ts), 🌫️ how its CO₂ tanks fill (co2Here.ts), and what the others
+ *  have of water (waterHere.ts). The rooms kept loaded next door, a docked ship
+ *  among them, are asked for the latest they know, and this room's atlas passes it
+ *  on to the rooms on its other sides. */
 function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
@@ -3297,8 +3298,7 @@ function tendPower(): void {
     setAirHere(air);
     setGridHere(power);
     setWaterBeside(waterBeside(atlas, roomId));
-    const hydrogen = hydrogenToTell(power);
-    if (hydrogen) notePowerInAtlas(hydrogen);
+    for (const gas of [hydrogenToTell(power), co2ToTell(air)]) if (gas) notePowerInAtlas(gas);
     // (What the docks' panels show of it.)
     if (JSON.stringify(gridHere()?.shore) !== before) world?.dockingSystem?.refreshPolicyUI();
   } catch (err) {

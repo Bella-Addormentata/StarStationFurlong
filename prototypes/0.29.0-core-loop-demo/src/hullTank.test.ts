@@ -12,8 +12,8 @@ import {
 } from './hullFitting';
 import { SURFACES, computeOctagonProfile, middleOfSide, type HullSurface } from './hullSection';
 import {
-  TANK_ACROSS, cleanTanks, engineTanks, fromKept, isHullTank, isTankSize, longestIn, plainTank, tankCounts, tankHolds, tankMiddle, thickestOn,
-  toKept, waterRoom,
+  TANK_ACROSS, cleanTanks, co2Room, engineTanks, fromKept, isForLife, isHullTank, isTankSize, longestIn, plainTank, tankCounts, tankHolds, tankMiddle,
+  thickestOn, toKept, waterRoom,
   type HullTank, type TankSize,
 } from './hullTank';
 import { TANK_CAPACITY } from './shipDoc';
@@ -43,33 +43,36 @@ describe('the sizes there are', () => {
     }
   });
 
-  const [plain, hydrogen, oxygen, water] = [
+  const [plain, hydrogen, oxygen, water, co2] = [
     tank('ridge', 3), { ...tank('floor', 3), kind: 'hydrogen' }, { ...tank('wall-pos', 3), kind: 'oxygen' }, { ...tank('roof-neg', 3), kind: 'water' },
+    { ...tank('roof-pos', 3), kind: 'co2' },
   ] as HullTank[];
 
-  it('⚗️ is for hydrogen, for oxygen or for water alone, or says nothing and is for fuel', () => {
-    for (const kind of ['hydrogen', 'oxygen', 'water', undefined] as const) expect(isTankSize({ across: 3, long: 12, kind })).toBe(true);
+  it('⚗️ is for hydrogen, oxygen, water or CO₂ alone, or says nothing and is for fuel', () => {
+    for (const kind of ['hydrogen', 'oxygen', 'water', 'co2', undefined] as const) expect(isTankSize({ across: 3, long: 12, kind })).toBe(true);
     for (const kind of ['fuel', 'ice', '', null, 1, 'toString']) {
       expect(isTankSize({ across: 3, long: 12, kind } as TankSize), `${kind}`).toBe(false);
     }
     // As a peer tells of them, one to a side whatever it is for.
-    expect(cleanTanks([plain, { ...hydrogen, took: 1, job: 'x' }, oxygen, water, { ...oxygen, side: 'ridge' }, { ...oxygen, kind: 'ice', side: 'wall-neg' }]))
-      .toEqual([plain, hydrogen, oxygen, water]);
+    expect(cleanTanks([plain, { ...hydrogen, took: 1, job: 'x' }, oxygen, water, co2, { ...oxygen, side: 'ridge' }, { ...oxygen, kind: 'ice', side: 'wall-neg' }]))
+      .toEqual([plain, hydrogen, oxygen, water, co2]);
     expect(Object.keys(plainTank(plain))).not.toContain('kind');
-    expect(tankCounts([water, oxygen, hydrogen, plain, hydrogen])).toEqual(['1 fuel tank', '2 hydrogen tanks', '1 oxygen tank', '1 water tank']);
+    expect(tankCounts([co2, water, oxygen, hydrogen, plain, hydrogen, co2])).toEqual(['1 fuel tank', '2 hydrogen tanks', '1 oxygen tank', '1 water tank', '2 CO₂ tanks']);
     expect(tankCounts([])).toEqual([]);
   });
 
-  it('💧 gives an engine what it burns and no water, and the water its own', () => {
-    const all = [water, plain, hydrogen, { ...water, across: 1.5, long: 6 }, oxygen];
+  it('💧🌫️ gives an engine what it burns and nothing else, and the water and the CO₂ their own', () => {
+    const all = [water, plain, hydrogen, { ...water, across: 1.5, long: 6 }, oxygen, co2, { ...co2, across: 1.5, long: 6 }];
     expect(engineTanks(all)).toEqual([{ kind: 'fuel', holds: 2400 }, { kind: 'hydrogen', holds: 4800 }, { kind: 'oxygen', holds: 9600 }]);
-    expect([all, [water], [plain, hydrogen], []].map(waterRoom)).toEqual([90, 80, 0, 0]);
+    expect([all, [water], [plain, hydrogen, co2], []].map(waterRoom)).toEqual([90, 80, 0, 0]);
+    expect([all, [co2], [plain, hydrogen, water], []].map(co2Room)).toEqual([54, 48, 0, 0]);
+    expect(['water', 'co2', 'fuel', 'hydrogen', 'oxygen', undefined].map(isForLife)).toEqual([true, true, false, false, false, false]);
   });
 
   it('⚗️ is kept by another name for its thickness, if it is for something else than fuel', () => {
     expect(toKept(plain)).toBe(plain);
     expect(toKept({ ...hydrogen, job: 'x' })).toEqual({ side: 'floor', thick: 3, long: 12, along: 0, kind: 'hydrogen', job: 'x' });
-    for (const one of [plain, hydrogen, oxygen]) expect(fromKept(toKept(one))).toEqual(one);
+    for (const one of [plain, hydrogen, oxygen, water, co2]) expect(fromKept(toKept(one))).toEqual(one);
     // By any other it is no tank.
     for (const none of [hydrogen, { ...toKept(hydrogen), kind: undefined }, { ...toKept(hydrogen), thick: 2 }]) expect(isHullTank(fromKept(none))).toBe(false);
     for (const other of [null, undefined, 5, 'x', { kind: 'flat', wide: 3 }, []]) expect(fromKept(other)).toBe(other);
@@ -281,5 +284,10 @@ describe('what a tank holds', () => {
     const holds = (across: number, long: number) => tankHolds({ across, long, kind: 'water' });
     expect([holds(1.5, 6), holds(3, 12), holds(6, 12), holds(6, 30)]).toEqual([10, 80, 320, 800]);
     for (const across of TANK_ACROSS) for (let long = 6; long <= 30; long += 2) expect(Number.isInteger(holds(across, long))).toBe(true);
+  });
+
+  it('🌫️ is what players breathe out in so many hours for one with CO₂: two of them in a day', () => {
+    const holds = (across: number, long: number) => tankHolds({ across, long, kind: 'co2' });
+    expect([holds(1.5, 6), holds(3, 12), holds(6, 12), holds(6, 30)]).toEqual([6, 48, 192, 480]);
   });
 });

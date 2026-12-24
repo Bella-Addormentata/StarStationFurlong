@@ -25,7 +25,8 @@
  * Pure: pinned by stationPower.test.ts.
  */
 
-import { GIVES_BACK, cleanHydrogen, inTank, type HydrogenWord, type Tank } from './hydrogen';
+import { cleanWord } from './gasWords';
+import { GIVES_BACK, inTank, type HydrogenWord, type Tank } from './hydrogen';
 import { cleanPower, type PowerNews } from './power';
 import { atlasComponents, berthsIn, type AtlasEntry, type BerthEnd } from './stationAtlas';
 
@@ -64,7 +65,7 @@ export interface GridPower {
   /** …and that of the others at its docks, and at theirs, except where fuel
    *  cells are at work: with nobody there, nobody else sees that this grid
    *  draws what their tanks were filling with. Those that empty are left to
-   *  whoever is there (hydrogen.ts EMPTIES_FOR_MS). Absent where there is none. */
+   *  whoever is there (gasWords.ts COUNTS_FOR_MS). Absent where there is none. */
   docked?: GridHydrogen[];
 }
 
@@ -172,7 +173,7 @@ export function gridPowerAt(
 
   const modules = mine.rooms.map((id) => ({ roomId: id, name: nameOf(id), news: newsOf(id) }))
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1));
-  const wordOf = (id: string): HydrogenWord | undefined => cleanHydrogen(own(atlas, id)?.hydrogen);
+  const wordOf = (id: string): HydrogenWord | undefined => cleanWord(own(atlas, id)?.hydrogen);
   const hydrogen = hydrogenOf(modules, mine.left, wordOf, now);
   const linked = new Set([mine]);
   for (let before = 0; before < linked.size;) {

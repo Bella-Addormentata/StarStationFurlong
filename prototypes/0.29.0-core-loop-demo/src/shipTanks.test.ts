@@ -51,9 +51,9 @@ describe("a module's fuel tanks", () => {
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 100]);
   });
 
-  it('💧 are not those with water', () => {
+  it.each(['water', 'co2'] as const)('💧🌫️ are not those with %s', (kind) => {
     fit('engine-block', 'helm-console');
-    mount({ ...THIN, kind: 'water' });
+    mount({ ...THIN, kind });
     expect([shipTanks(), devices.isShipReady(), devices.shipFuelCapacity(), propellantGauges(shipTanks())]).toEqual([[], false, 0, []]);
     mount({ ...THIN, side: 'roof-pos' });
     expect([shipTanks(), tankRoom(2400)]).toEqual([[{ kind: 'fuel', holds: 2400 }], { both: 2400, hydrogen: 2400, oxygen: 2400 }]);

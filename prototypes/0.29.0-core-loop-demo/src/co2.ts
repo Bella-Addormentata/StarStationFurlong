@@ -1,0 +1,25 @@
+/**
+ * 🌫️ CO₂: what the players breathe out, and an air scrubber takes out of the air
+ * (air.ts).
+ *
+ * Dorkmo's idea (2026-12-24): "Perhaps we should split fuel tanks into different
+ * elements? Hydrogen, oxygen, and maybe a tank for co2? Perhaps a water tank?"
+ *
+ * Without a tank for it all of it goes out into space. The CO₂ tanks outside
+ * (hullTank.ts) keep it, those of all the modules joined for good together. One
+ * unit of it is what a player breathes out in an hour.
+ *
+ * What a tank holds is worked out from the clock (gasWords.ts). It fills only while
+ * somebody is aboard. co2Here.ts keeps the words on it right.
+ *
+ * Pure. Pinned by co2.test.ts.
+ */
+
+import { gasWords, inTank, type GasTank, type GasWord } from './gasWords';
+
+/** A unit in the figures of the tanks: they are whole numbers, and several tanks
+ *  share what one player breathes out. */
+export const CO2_UNIT = 1000;
+
+export const inCo2Tank = (tank: GasTank, now: number): number => inTank(tank, now, 'in');
+export const co2Words = (tanks: readonly GasTank[], rate: number, now: number): Record<string, GasWord> => gasWords(tanks, rate, now, 'in');

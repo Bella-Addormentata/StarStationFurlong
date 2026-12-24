@@ -44,7 +44,7 @@ import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
 import { playersToTell } from './air';
-import { cleanHydrogen, laterHydrogen, type HydrogenWord } from './hydrogen';
+import { cleanWord, laterWord, type GasWord } from './gasWords';
 import { cleanPower, laterPower, type PowerNews } from './power';
 import { seedWithoutCards } from './network/roomCap';
 
@@ -110,9 +110,10 @@ export interface AtlasEntry {
   /** ⚡ What the module uses and makes of power, and which of its docks have
    *  their shore power off (power.ts). Absent: not known. */
   power?: PowerNews;
-  /** 🔋 The last word on the hydrogen in its tanks (hydrogen.ts). Absent: none
-   *  yet. */
-  hydrogen?: HydrogenWord;
+  /** 🔋🌫️ The last word on the hydrogen in its tanks, and on the CO₂ (gasWords.ts).
+   *  Absent: none yet. */
+  hydrogen?: GasWord;
+  co2?: GasWord;
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -683,7 +684,7 @@ export function harvestIntoAtlas(entry: {
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
     ...outsideSpread({ tanks: entry.tanks ?? prior?.tanks, panels: entry.panels ?? prior?.panels }),
     ...buildsSpread(entry.builds ?? prior?.builds),
-    ...laterWords({ power: entry.power ? powerFound(entry.power, prior?.power) : prior?.power, hydrogen: prior?.hydrogen }),
+    ...laterWords({ power: entry.power ? powerFound(entry.power, prior?.power) : prior?.power, hydrogen: prior?.hydrogen, co2: prior?.co2 }),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -759,14 +760,14 @@ export function noteGatesInAtlas(
 }
 
 /**
- * ⚡🔋 What was heard of the modules' power and hydrogen in the rooms next door,
+ * ⚡🔋 What was heard of the modules' power, hydrogen and CO₂ in the rooms next door,
  * whose documents are kept loaded, or was just worked out here (main.ts
  * tendPower): our copies take each later word, and so does the shared atlas of
  * the room we are in, so it goes on to the rooms beyond it. It keeps its own
- * date (PowerNews.at, HydrogenWord.at), and the rest of a copy stays as it is.
+ * date (PowerNews.at, GasWord.at), and the rest of a copy stays as it is.
  * A module this list does not hold is not added.
  */
-export function notePowerInAtlas(heard: Readonly<Record<string, Pick<AtlasEntry, 'power' | 'hydrogen'>>>): void {
+export function notePowerInAtlas(heard: Readonly<Record<string, DatedNews>>): void {
   const atlas = readStoredAtlas();
   let news = false;
   for (const entry of Object.values(atlas)) {
@@ -1225,7 +1226,7 @@ export function withSharedAtlasOf(
         const merged: AtlasEntry = {
           ...prior,
           doors: newer ? (whole ? withSeeds : { ...prior.doors, ...withSeeds }) : { ...doors, ...prior.doors },
-          // ⚡🔋 The later word on its power and hydrogen, whichever copy
+          // ⚡🔋 The later word on its power and its gases, whichever copy
           // brings it.
           ...laterWords(prior, value),
           // (As new as what it took in: of several docs read one after
@@ -1918,8 +1919,9 @@ interface SharedAtlasEntry {
   builds?: BuildNews[];
   /** ⚡ What it uses and makes of power (AtlasEntry.power). */
   power?: PowerNews;
-  /** 🔋 The last word on its hydrogen (AtlasEntry.hydrogen). */
-  hydrogen?: HydrogenWord;
+  /** 🔋🌫️ The last word on its hydrogen and its CO₂ (AtlasEntry.hydrogen, co2). */
+  hydrogen?: GasWord;
+  co2?: GasWord;
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -2081,9 +2083,9 @@ function heardPower(news: unknown): PowerNews | undefined {
   return undated;
 }
 
-/** 🔋 …and the last word on its hydrogen, likewise. */
-function heardHydrogen(news: unknown): HydrogenWord | undefined {
-  const word = cleanHydrogen(news);
+/** 🔋🌫️ …and the last word on one of its gases, likewise. */
+function heardGas(news: unknown): GasWord | undefined {
+  const word = cleanWord(news);
   return word && isGossipTime(word.at) ? word : undefined;
 }
 
@@ -2091,25 +2093,40 @@ function heardHydrogen(news: unknown): HydrogenWord | undefined {
 interface DatedWords {
   power?: unknown;
   hydrogen?: unknown;
+  co2?: unknown;
 }
 
-/** ⚡🔋 Of what one or two copies of a module say of its power, and of its
- *  hydrogen, the later that makes sense, `ours` where neither is; nothing where
+/** …as much of it as makes sense. */
+type DatedNews = Pick<AtlasEntry, 'power' | 'hydrogen' | 'co2'>;
+const GASES = ['hydrogen', 'co2'] as const;
+
+/** ⚡🔋 Of what one or two copies of a module say of its power, and of each of its
+ *  gases, the later that makes sense, `ours` where neither is; nothing where
  *  neither copy knows. */
-function laterWords(ours: DatedWords | undefined, theirs?: DatedWords): { power?: PowerNews; hydrogen?: HydrogenWord } {
+function laterWords(ours: DatedWords | undefined, theirs?: DatedWords): DatedNews {
+  const words: DatedNews = {};
   const power = laterPower(heardPower(ours?.power), heardPower(theirs?.power));
-  const hydrogen = laterHydrogen(heardHydrogen(ours?.hydrogen), heardHydrogen(theirs?.hydrogen));
-  return { ...(power && { power }), ...(hydrogen && { hydrogen }) };
+  if (power) words.power = power;
+  for (const gas of GASES) {
+    const word = laterWord(heardGas(ours?.[gas]), heardGas(theirs?.[gas]));
+    if (word) words[gas] = word;
+  }
+  return words;
 }
 
 /** Our copy of a module takes such a word where the other copy has a later one.
  *  True: it did. */
 function takeLaterWords(entry: AtlasEntry, theirs: DatedWords | undefined): boolean {
-  const [power, hydrogen] = [heardPower(theirs?.power), heardHydrogen(theirs?.hydrogen)];
-  const [newPower, newHydrogen] = [laterPower(entry.power, power) !== entry.power, laterHydrogen(entry.hydrogen, hydrogen) !== entry.hydrogen];
-  if (newPower) entry.power = power;
-  if (newHydrogen) entry.hydrogen = hydrogen;
-  return newPower || newHydrogen;
+  const power = heardPower(theirs?.power);
+  let took = laterPower(entry.power, power) !== entry.power;
+  if (took) entry.power = power;
+  for (const gas of GASES) {
+    const word = heardGas(theirs?.[gas]);
+    if (laterWord(entry[gas], word) === entry[gas]) continue;
+    entry[gas] = word;
+    took = true;
+  }
+  return took;
 }
 
 /** ⚡ A module's power as just found inside it: as old as the word we have
@@ -2253,7 +2270,7 @@ function pullSharedAtlas(): void {
         prior.cupola = cleanCupola(value.cupola);
         changed = true;
       }
-      // ⚡🔋 …and a later word on its power or its hydrogen, however old the
+      // ⚡🔋 …and a later word on its power or one of its gases, however old the
       // rest of that copy.
       if (prior.dismantledAt === undefined && takeLaterWords(prior, value)) changed = true;
       // 🛢️☀️ …and the fuel tanks and solar panels on it.
@@ -2472,7 +2489,7 @@ export function pushAtlasToDoc(): void {
         const domed = known.dismantledAt === undefined && known.cupola === undefined && entry.cupola !== undefined;
         // 🛢️☀️ …and the fuel tanks and solar panels.
         const fitted = lacksOutside(known, entry);
-        // ⚡🔋 …and a later word on its power or its hydrogen, wherever we
+        // ⚡🔋 …and a later word on its power or one of its gases, wherever we
         // heard it.
         const words = laterWords(known, entry);
         const powered = known.dismantledAt === undefined && JSON.stringify(words) !== JSON.stringify(laterWords(known));

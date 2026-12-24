@@ -14,6 +14,7 @@ vi.hoisted(() => {
 });
 
 import * as Y from 'yjs';
+import { CO2_UNIT } from './co2';
 import { bindDoorPolicy, readDoorPolicy, readShorePorts, writeDoorPolicy, writeShorePower } from './doorPolicy';
 import { bindExteriorDoc, putOnHull } from './exteriorDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
@@ -87,6 +88,14 @@ it('💧 …or a water tank for it, or some was taken out that had come to anoth
   expect(powerNewsHere().water).toBeUndefined();
   putOnHull(doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
   expect(powerNewsHere().water).toEqual({ brought: 0, tanks: 80, pools: [] });
+});
+
+it('🌫️ tells of the CO₂ tanks it has', () => {
+  expect(powerNewsHere()).not.toHaveProperty('co2Tank');
+  putOnHull(doc, { side: 'floor', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
+  expect(powerNewsHere()).not.toHaveProperty('co2Tank');
+  putOnHull(doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'co2', took: noMaterials(), job: 'hub@2' });
+  expect(powerNewsHere().co2Tank).toBe(48 * CO2_UNIT);
 });
 
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {

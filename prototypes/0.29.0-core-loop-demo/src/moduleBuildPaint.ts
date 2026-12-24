@@ -5,9 +5,9 @@
  * copper pipes, floor grating. Under them is the gold foil of the fuel tanks
  * outside, after the three pictures of issue 500, and the solar panels', after
  * three more (2026-12-24). ⚗️ A tank for hydrogen is in silver, one for oxygen
- * in blue, 💧 and one for water in the green of the sea. moduleBuildView.ts,
- * hullTankShapes.ts and hullPanelShapes.ts map their pieces onto the patches, so
- * the whole site is one material.
+ * in blue, 💧 one for water in the green of the sea, 🌫️ and one for CO₂ in violet.
+ * moduleBuildView.ts, hullTankShapes.ts and hullPanelShapes.ts map their pieces
+ * onto the patches, so the whole site is one material.
  *
  * Painted once, the same on every client (its own seeded noise).
  */
@@ -17,7 +17,7 @@ import { TANK_COLOR, type HullTankKind } from './hullTank';
 
 /** The painted picture's size, pixels. */
 const WIDE = 1024;
-const HIGH = 3584;
+const HIGH = 4096;
 
 /** A patch: left, top, width, height in pixels. */
 type Patch = readonly [number, number, number, number];
@@ -74,8 +74,8 @@ export const PATCHES = {
   gusset: [640, 1856, 64, 64],
   pale: [704, 1856, 64, 64],
   boom: [768, 1856, 64, 64],
-  // The foil again, ⚗️ for tanks for hydrogen and for oxygen alone, 💧 and for
-  // water.
+  // The foil again, ⚗️ for tanks for hydrogen and for oxygen alone, 💧 for water
+  // 🌫️ and for CO₂.
   silver: [0, 2048, 512, 256],
   silverSmooth: [512, 2048, 512, 256],
   silverPleats: [0, 2304, 512, 256],
@@ -87,10 +87,15 @@ export const PATCHES = {
   bluePleats: [0, 2816, 512, 256],
   blueEnd: [512, 2816, 256, 256],
   labelH2O: [768, 2816, 128, 64],
+  labelCO2: [896, 2816, 128, 64],
   green: [0, 3072, 512, 256],
   greenSmooth: [512, 3072, 512, 256],
   greenPleats: [0, 3328, 512, 256],
   greenEnd: [512, 3328, 256, 256],
+  violet: [0, 3584, 512, 256],
+  violetSmooth: [512, 3584, 512, 256],
+  violetPleats: [0, 3840, 512, 256],
+  violetEnd: [512, 3840, 256, 256],
 } as const satisfies Record<string, Patch>;
 
 export type PatchName = keyof typeof PATCHES;
@@ -110,6 +115,7 @@ export const TANK_SKINS: Record<HullTankKind, TankSkin> = {
   hydrogen: { foil: 'silver', smooth: 'silverSmooth', pleats: 'silverPleats', end: 'silverEnd', label: 'labelH2' },
   oxygen: { foil: 'blue', smooth: 'blueSmooth', pleats: 'bluePleats', end: 'blueEnd', label: 'labelO2' },
   water: { foil: 'green', smooth: 'greenSmooth', pleats: 'greenPleats', end: 'greenEnd', label: 'labelH2O' },
+  co2: { foil: 'violet', smooth: 'violetSmooth', pleats: 'violetPleats', end: 'violetEnd', label: 'labelCO2' },
 };
 
 /** Where (u, v), each 0 to 1 over a patch from its bottom left, is in the
@@ -469,6 +475,7 @@ const FOILS: Record<HullTankKind, Foil> = {
   hydrogen: { base: TANK_COLOR.hydrogen, light: '#cfd7dd', dark: '#8a949f', deep: '#5f6973', shine: '#fafdff', ink: '#1d242c' },
   oxygen: { base: TANK_COLOR.oxygen, light: '#86b8df', dark: '#4376a5', deep: '#2c527a', shine: '#d2ecfb', ink: '#10233a' },
   water: { base: TANK_COLOR.water, light: '#6fc7ba', dark: '#2d7a74', deep: '#1c5552', shine: '#d3f7ee', ink: '#0c2b2b' },
+  co2: { base: TANK_COLOR.co2, light: '#b5a0d6', dark: '#6b5692', deep: '#4a3a69', shine: '#ebe1fb', ink: '#1f172e' },
 };
 
 type Point = readonly [number, number];
@@ -726,9 +733,11 @@ function paintTanks(ctx: Ctx): void {
   paintFoil(ctx, 'hydrogen', noise(501));
   paintFoil(ctx, 'oxygen', noise(502));
   paintFoil(ctx, 'water', noise(503));
+  paintFoil(ctx, 'co2', noise(504));
   label(p.labelH2, 'H2', '#2a333c');
   label(p.labelO2, 'O2', '#1f4f82');
   label(p.labelH2O, 'H2O', '#14605b');
+  label(p.labelCO2, 'CO2', '#4f3a7a');
 }
 
 // ── Solar cells ──────────────────────────────────────────────────────────────

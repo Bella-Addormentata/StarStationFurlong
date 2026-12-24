@@ -161,9 +161,9 @@ describe('the pieces of a fuel tank', () => {
 
     it('is painted on patches that keep out of each other', () => {
       const all = Object.entries(PATCHES);
-      expect(new Set(TANK_KINDS.flatMap((kind) => Object.values(TANK_SKINS[kind]))).size).toBe(20);
+      expect(new Set(TANK_KINDS.flatMap((kind) => Object.values(TANK_SKINS[kind]))).size).toBe(25);
       all.forEach(([name, [x, y, w, h]], i) => {
-        expect([x + w <= 1024, y + h <= 3584], name).toEqual([true, true]);
+        expect([x + w <= 1024, y + h <= 4096], name).toEqual([true, true]);
         for (const [other, [ox, oy, ow, oh]] of all.slice(i + 1)) {
           expect(x < ox + ow && ox < x + w && y < oy + oh && oy < y + h, `${name} and ${other}`).toBe(false);
         }
