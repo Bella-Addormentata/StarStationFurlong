@@ -22,7 +22,7 @@ describe('the numbers a page shows', () => {
     const seen = numbersSeen(list, wheel([[4, 17], [5, 12], [6, 8]], 3, 6));
     expect(seen).toEqual(kept([[6, 8], [5, 12], [4, 17], [3, 31]]));
     expect(numbersOf(seen)).toEqual([8, 12, 17, 31]);
-    expect(listLacks(list, wheel([[4, 17], [5, 12], [6, 8]], 3, 6), seen)).toBe(true);
+    expect(listLacks(list, seen, 6)).toBe(true);
   });
 
   it('leave out a round whose ball rolls yet, whoever tells of it', () => {
@@ -31,7 +31,7 @@ describe('the numbers a page shows', () => {
     const seen = numbersSeen(list, w);
     expect(numbersOf(seen)).toEqual([12]);
     // …and the list, ahead of this page, lacks nothing.
-    expect(listLacks(list, w, seen)).toBe(false);
+    expect(listLacks(list, seen, w.upTo)).toBe(false);
   });
 
   it('drop a round of the page\'s own records that has no number: undone, or void', () => {
@@ -39,7 +39,12 @@ describe('the numbers a page shows', () => {
     const w = wheel([[5, 12], [7, 3]], 4, 7);
     const seen = numbersSeen(list, w);
     expect(seen).toEqual(kept([[7, 3], [5, 12]]));
-    expect(listLacks(list, w, seen)).toBe(true);
+    expect(listLacks(list, seen, w.upTo)).toBe(true);
+    // Also the only one there was.
+    const none = numbersSeen(kept([[7, 3]]), wheel([], 0, 7));
+    expect(none).toEqual(kept([]));
+    expect(listLacks(kept([[7, 3]]), none, 7)).toBe(true);
+    expect(listLacks(kept([]), none, 7)).toBe(false);
   });
 
   it('go on across a change of hands, whose rounds count from 1 again', () => {
@@ -47,11 +52,15 @@ describe('the numbers a page shows', () => {
     // Nothing of the new game's yet: the old numbers show, and nothing is owed.
     const before = wheel([], 0, 0, 'c2');
     expect(numbersOf(numbersSeen(owners, before))).toEqual([9, 22, 7, 7]);
-    expect(listLacks(owners, before, numbersSeen(owners, before))).toBe(false);
+    expect(listLacks(owners, numbersSeen(owners, before), before.upTo)).toBe(false);
     const first = wheel([[1, 30]], 0, 1, 'c2');
     const seen = numbersSeen(owners, first);
     expect(seen).toEqual(kept([[1, 30]], [9, 22, 7, 7], 'c2'));
-    expect(listLacks(owners, first, seen)).toBe(true);
+    expect(listLacks(owners, seen, first.upTo)).toBe(true);
+    // One that fell last and isn't in the list yet goes over with them, and one undone since does not.
+    for (const mine of [kept([[42, 14], [41, 9], [40, 22]], [7, 7]), kept([[40, 22]], [7, 7])]) {
+      expect(listLacks(owners, numbersSeen(mine, before), before.upTo)).toBe(true);
+    }
     // The next one goes on from there.
     expect(numbersOf(numbersSeen(seen, wheel([[1, 30], [2, 0]], 0, 2, 'c2')))).toEqual([0, 30, 9, 22, 7, 7]);
   });
@@ -69,11 +78,11 @@ describe('the numbers a page shows', () => {
   it('start a list where there is none', () => {
     const w = wheel([[1, 0]], 0, 1);
     expect(numbersOf(null)).toEqual([]);
-    expect(listLacks(null, wheel([], 0, 0), numbersSeen(null, wheel([], 0, 0)))).toBe(false);
+    expect(listLacks(null, numbersSeen(null, wheel([], 0, 0)), 0)).toBe(false);
     expect(numbersSeen(null, w)).toEqual(kept([[1, 0]]));
-    expect(listLacks(null, w, numbersSeen(null, w))).toBe(true);
+    expect(listLacks(null, numbersSeen(null, w), w.upTo)).toBe(true);
     // …and leave alone one that has it all.
-    expect(listLacks(kept([[1, 0]]), w, numbersSeen(kept([[1, 0]]), w))).toBe(false);
+    expect(listLacks(kept([[1, 0]]), numbersSeen(kept([[1, 0]]), w), w.upTo)).toBe(false);
   });
 });
 

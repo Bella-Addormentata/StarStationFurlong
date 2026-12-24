@@ -80,13 +80,14 @@ export function numbersSeen(kept: KeptNumbers | null, w: WheelRounds): KeptNumbe
   return { inc: w.inc, n, ...(old.length > 0 ? { old } : {}) };
 }
 
-/** Does the room's list lack what this page shows (`seen`, numbersSeen of
- *  the two)? Not when the list is ahead: another page's ball lay still
- *  first. Nor before the incarnation has a number of its own. */
-export function listLacks(kept: KeptNumbers | null, w: WheelRounds, seen: KeptNumbers): boolean {
-  if (seen.n.length === 0) return false;
-  if (kept?.inc === w.inc && kept.n.length > 0 && kept.n[0][0] > w.upTo) return false;
-  return JSON.stringify([kept?.inc, kept?.n, kept?.old]) !== JSON.stringify([seen.inc, seen.n, seen.old]);
+/** Does the room's list lack what this page shows (`seen`), up to round
+ *  `upTo`? Not when the list is ahead: another page's ball lay still first.
+ *  Nor when the same numbers would only go over to an incarnation that has
+ *  none of its own yet. */
+export function listLacks(kept: KeptNumbers | null, seen: KeptNumbers, upTo: number): boolean {
+  if (kept?.inc !== seen.inc) return seen.n.length > 0 || numbersOf(kept).join() !== numbersOf(seen).join();
+  if (kept.n.length > 0 && kept.n[0][0] > upTo) return false;
+  return JSON.stringify([kept.n, kept.old]) !== JSON.stringify([seen.n, seen.old]);
 }
 
 /** The pages in the room take turns at adding a round's number, over this

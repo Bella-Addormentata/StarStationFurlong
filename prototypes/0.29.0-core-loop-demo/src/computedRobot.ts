@@ -56,22 +56,25 @@ import { pocketColor } from './games/roulette';
 import { PLAYER_NAME_MAX_LENGTH } from './identity';
 import type { RobotRoutine } from './robotDoc';
 
-/** The longest a result call waits for this page's wheel or dice to stop. */
-export const RESULT_HOLD_MAX_MS = 8_000;
+/** The longest a result call waits for this page's wheel or dice to stop: not
+ *  as long as the result is on show (croupier.ts SHOW_MS, CRAPS_SHOW_MS),
+ *  since once the next round is open it isn't called any more. */
+export const RESULT_HOLD_MAX_MS: Readonly<Record<GameName, number>> = { roulette: 8_000, craps: 5_000 };
 /** The result call each owner-run table waits with, and since when. */
 const ownerHolds = new Map<string, { beat: string; at: number }>();
 /** 🤖 Whether owner-run table `t`'s result call `beat` still waits this frame:
  *  while the wheel or dice move here (`moving`), and as long as a players'
  *  table's call at most. On a page too slow for its own ball the round would
  *  be over before the ball lies, and its result never called. */
-export function ownerResultWaits(t: string, beat: string, moving: boolean, now = Date.now()): boolean {
+export function ownerResultWaits(t: string, game: GameName, beat: string, moving: boolean, now = Date.now()): boolean {
+  sameDoc();
   if (!moving) {
     ownerHolds.delete(t);
     return false;
   }
   let hold = ownerHolds.get(t);
   if (hold?.beat !== beat || now < hold.at) ownerHolds.set(t, (hold = { beat, at: now }));
-  return now - hold.at < RESULT_HOLD_MAX_MS;
+  return now - hold.at < RESULT_HOLD_MAX_MS[game];
 }
 /** Rounds whose result call a page remembers per table (the felt's own
  *  memory of what it spun or threw keeps as many). */
@@ -390,7 +393,7 @@ export function nextCall(game: GameName, v: TableView, m: CallMemory, ctx: CallC
       // show moves: an earlier one's faces turn at rest, never in the air.)
       const waits = game === 'craps' && !onShow ? false : since === null
         ? ctx.moving || ctx.drawn
-        : ctx.now - since < RESULT_HOLD_MAX_MS && (ctx.moving || (ctx.drawn && ctx.now <= since));
+        : ctx.now - since < RESULT_HOLD_MAX_MS[game] && (ctx.moving || (ctx.drawn && ctx.now <= since));
       if (waits) {
         if (since === null) m.hold = { id, at: ctx.now };
       } else {
@@ -618,6 +621,7 @@ function sameDoc(): void {
   calls.clear();
   live.clear();
   tosses.clear();
+  ownerHolds.clear();
 }
 
 /** A wake (tablesWakeCount), or a clock gone back a second or more, forgets
@@ -753,4 +757,5 @@ export function forgetComputedTable(t: string): void {
   calls.delete(t);
   live.delete(t);
   tosses.delete(t);
+  ownerHolds.delete(t);
 }

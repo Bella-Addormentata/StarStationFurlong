@@ -360,6 +360,9 @@ interface NumberScreen {
   src: unknown;
   /** The numbers on it, newest first. */
   numbers: readonly number[];
+  /** All this page makes of that list with its own rounds, one whose ball
+   *  still rolls here too. */
+  all: KeptNumbers | null;
   /** The room's list with what it lacked of them, and when this page's turn
    *  to write that comes… */
   owed: { list: KeptNumbers; text: string; at: number } | null;
@@ -375,7 +378,7 @@ function runtime(tableId: string): TableRuntime {
   if (!rt || rt.epoch !== casinoDocEpoch()) {
     rt = {
       epoch: casinoDocEpoch(), primed: false, thrownSeed: null, landedRound: 0, spunRound: 0,
-      screen: { kept: null, key: '', src: null, numbers: [], owed: null, wrote: '' }, rollingPay: 0, computed: null, counted: false,
+      screen: { kept: null, key: '', src: null, numbers: [], all: null, owed: null, wrote: '' }, rollingPay: 0, computed: null, counted: false,
       spun: new Map(), flight: null, landed: new Map(), openShow: null, reopened: null, played: new Map(), decidedTo: 0, paid: new Set(),
       inPlay: false, railCap: null, railSeen: 0, resultOn: 0, ownerInc: null,
       dirty: true,
@@ -1236,7 +1239,7 @@ function lastFallen(s: RouletteTableState, rt: TableRuntime, rolling: boolean): 
  *  no other page has by then. It writes each list once only, so two pages
  *  that read a round differently don't write over each other for ever.
  *  `rounds` is what this page can tell of the wheel itself (null: nothing
- *  yet, so the room's list shows as it is), and is asked only when that list,
+ *  yet, so the numbers stay as they are), and is asked only when that list,
  *  `key` or `src` has changed. */
 function showNumbers(
   id: string, h: CasinoTableVisualHandle, rt: TableRuntime, me: string, key: string, src: unknown, rounds: () => WheelRounds | null,
@@ -1248,12 +1251,17 @@ function showNumbers(
   if ((kept !== sc.kept || key !== sc.key || src !== sc.src) && casinoWhole(id)) {
     const w = rounds();
     // (What this page still owes the list stands in it: a trim can take the
-    // rounds it was read from meanwhile.)
-    const seen = w && numbersSeen(sc.owed && kept === sc.kept ? sc.owed.list : kept, w);
-    sc.numbers = numbersOf(seen ?? kept);
-    const text = w && seen && listLacks(kept, w, seen) ? JSON.stringify(seen) : '';
+    // rounds it was read from meanwhile. When the wheel changes hands, all of
+    // them go at once, and what this page had made of them stands in for the
+    // list: that may lack the last one yet, or still hold one undone since.)
+    let base = kept;
+    if (kept === sc.kept) base = (w && w.inc === kept?.inc ? sc.owed?.list : sc.all) ?? kept;
+    const seen = w ? numbersSeen(base, w) : base;
+    sc.numbers = numbersOf(seen);
+    const text = seen && listLacks(kept, seen, w?.upTo ?? Infinity) ? JSON.stringify(seen) : '';
     if (text === '' || text === sc.wrote) sc.owed = null;
-    else if (text !== sc.owed?.text) sc.owed = { list: seen!, text, at: Date.now() + numbersTurn(me, w!.inc, seen!.n[0][0]) };
+    else if (text !== sc.owed?.text) sc.owed = { list: seen!, text, at: Date.now() + numbersTurn(me, seen!.inc, seen!.n[0]?.[0] ?? 0) };
+    sc.all = w ? numbersSeen(base, { ...w, upTo: Infinity }) : base;
     sc.kept = kept;
     sc.key = key;
     sc.src = src;

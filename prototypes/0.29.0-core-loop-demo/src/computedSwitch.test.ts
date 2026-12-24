@@ -1938,7 +1938,7 @@ describe("World's frame (world.ts updateCroupier)", () => {
       'beat = s ? crapsBeatLine(s) : null;',
       'beat = s ? croupierBeatLine(s) : null;',
       'if (!beat || this.croupierNarrated.get(t.id) === beat.key) continue;',
-      'if (beat.key.endsWith(":settle") && drawn && ownerResultWaits(t.id, beat.key, tableInMotion(t.id, drawn), frameNow)) continue;',
+      'if (beat.key.endsWith(":settle") && drawn && ownerResultWaits(t.id, gameOf(t), beat.key, tableInMotion(t.id, drawn), frameNow)) continue;',
       'this.croupierNarrated.set(t.id, beat.key);',
     ]) expect(narration.slice(owners)).toContain(line);
     expect(body).toContain('const robot = autoCroupier || isCroupierLive(t.id);');

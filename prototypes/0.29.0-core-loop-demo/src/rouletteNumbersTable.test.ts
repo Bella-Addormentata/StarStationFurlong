@@ -139,6 +139,31 @@ describe('at a players\' table', () => {
     return seats;
   }
 
+  /** One page at a table nothing moves but what is written there by hand: it
+   *  is drawn and awake, and does no duties. Of two players more, W's close
+   *  of round 1 ranks above L's. */
+  async function byHand() {
+    const [a] = await seated(1_000);
+    const [W, L] = [testIdentity('bob', 'player-Bob'), testIdentity('cat', 'player-Cat')]
+      .sort((x, y) => (a.p.fold.dutyRank('close', CTX, 1, x.pub) < a.p.fold.dutyRank('close', CTX, 1, y.pub) ? -1 : 1));
+    a.p.doc.transact(() => {
+      for (const id of [W, L]) a.p.doc.getMap('players').set(id.pid, { keyB64: id.pub, name: id.pid });
+    });
+    let T = T0;
+    const on = (ms: number, look?: () => void): void => {
+      for (const until = T + ms; T < until; T += STEP) {
+        a.p.croupier.noteTablesRunning(clockOf(a.p, T));
+        a.draw();
+        look?.();
+      }
+    };
+    const put = (...recs: { key: string; rec: unknown }[]): void => {
+      clockOf(a.p, T);
+      putIn(a.p, recs.map((r): [string, unknown] => [r.key, r.rec]));
+    };
+    return { a, kit: new ComputedKit(CTX), W, L, on, put, now: () => T };
+  }
+
   it('each page shows a number once its own ball lies still, never before, and the room\'s list gets it once', async () => {
     const seats = await seated(5_000, 8_600, 5_000);
     const writes = countWrites(seats);
@@ -197,13 +222,13 @@ describe('at a players\' table', () => {
     for (const s of [a, b, c]) expect(s.screen()).toEqual([pocket, ...fell]);
   });
 
-  it('a room played in by builds without the screen gets its list from the first page with one, before its records are trimmed', async () => {
+  for (const listed of [0, 1]) it(`a room played in by builds without the screen, ${listed ? 'its list two rounds behind' : 'no list begun'}, gets it from the first page with one, before its records are trimmed`, async () => {
     const seats = await seated(5_000, 5_000);
     const [a, b] = seats;
     let T = T0;
     const fell: number[] = [];
     // (Older pages: duties, and nothing drawn that writes the list.)
-    for (let r = 1; r <= 2; r++) {
+    for (let r = 1; r <= 3; r++) {
       a.p.table.writeComputedSlip(TABLE, [red(5)] as RouletteBet[], clockOf(a.p, T));
       for (const until = T + 60_000; T < until; T += STEP) {
         sync(T, a.p, b.p);
@@ -213,41 +238,24 @@ describe('at a players\' table', () => {
       fell.unshift(a.p.casino.computedFoldOf(TABLE)!.rounds[r - 1].pocket!);
     }
     expect(keptIn(a.p)).toEqual([]);
+    const before = fell.slice(3 - listed);
+    if (listed) a.p.casino.writeWheelNumbers(TABLE, { inc: CTX.inc, n: [[1, fell[2]]] });
     // This build's page looks, and the session is trimmed right then, before its turn to write.
     a.p.croupier.noteTablesRunning(clockOf(a.p, T));
     a.draw();
     expect(a.screen()).toEqual(fell);
-    expect(keptIn(a.p)).toEqual([]);
+    expect(keptIn(a.p)).toEqual(before);
     const BOB = testIdentity('bob', 'player-Bob');
     a.p.doc.transact(() => a.p.doc.getMap('players').set(BOB.pid, { keyB64: BOB.pub, name: 'Bob' }));
     trimByHand(a.p, BOB);
-    expect(a.p.casino.computedFoldOf(TABLE)!.base.u).toBe(2);
+    expect(a.p.casino.computedFoldOf(TABLE)!.base.u).toBe(3);
     room([a], T + STEP, T + STEP + NUMBERS_TURN_MS);
     expect(a.screen()).toEqual(fell);
     expect(keptIn(a.p)).toEqual(fell);
   });
 
   it('a round decided another way shows its new number once the ball has rolled again, and the list is mended; one undone goes', async () => {
-    const [a] = await seated(1_000);
-    const kit = new ComputedKit(CTX);
-    const [W, L] = [testIdentity('bob', 'player-Bob'), testIdentity('cat', 'player-Cat')]
-      .sort((x, y) => (a.p.fold.dutyRank('close', CTX, 1, x.pub) < a.p.fold.dutyRank('close', CTX, 1, y.pub) ? -1 : 1));
-    a.p.doc.transact(() => {
-      for (const id of [W, L]) a.p.doc.getMap('players').set(id.pid, { keyB64: id.pub, name: id.pid });
-    });
-    let T = T0;
-    // (Drawn and awake, no duties: nothing moves the round but what is written here.)
-    const on = (ms: number, look?: () => void): void => {
-      for (const until = T + ms; T < until; T += STEP) {
-        a.p.croupier.noteTablesRunning(clockOf(a.p, T));
-        a.draw();
-        look?.();
-      }
-    };
-    const put = (...recs: { key: string; rec: unknown }[]): void => {
-      clockOf(a.p, T);
-      putIn(a.p, recs.map((r): [string, unknown] => [r.key, r.rec]));
-    };
+    const { a, kit, W, L, on, put, now } = await byHand();
     const numberNow = (): number => a.p.casino.computedFoldOf(TABLE)!.rounds[0].pocket!;
     const sw = kit.slip(W, 1, [red(10)]);
     const sl = kit.slip(L, 1, [black(10)]);
@@ -272,6 +280,30 @@ describe('at a players\' table', () => {
     on(3_000);
     expect(a.p.casino.computedFoldOf(TABLE)!.rounds).toEqual([]);
     expect(a.screen()).toEqual([]);
+    // (It stands in the list until the round has a number again: the list is ahead, for all this page can tell.)
+    expect(keptIn(a.p)).toEqual([second]);
+    // Nor does it come back with the wheel handed over to the owner.
+    expect(a.p.table.switchComputedOff(TABLE, clockOf(a.p, now()))).toBe('ok');
+    on(3_000, () => expect(a.screen()).toEqual([]));
+    expect(keptIn(a.p)).toEqual([]);
+  });
+
+  it('a round that comes out void after all leaves the list, the only one in it too', async () => {
+    const { a, kit, W, L, on, put } = await byHand();
+    const [sw, sl] = [kit.slip(W, 1, [red(10)]), kit.slip(L, 1, [black(10)])];
+    put(sw, sl);
+    on(19_000);
+    put(kit.close(L, 1, kit.sidAfter(null), [sl]), kit.reveal(1, L.pid));
+    on(4_000);
+    expect(keptIn(a.p)).toEqual(a.spins);
+    expect(a.screen()).toHaveLength(1);
+    // W's close ranks above it, and is given up with no reveal.
+    const cw = kit.close(W, 1, kit.sidAfter(null), [sw, sl]);
+    put(cw, kit.abandon(W, 1, cw.hash));
+    on(4_000);
+    expect(a.p.casino.computedFoldOf(TABLE)!.rounds.map((r) => r.pocket)).toEqual([null]);
+    expect(a.screen()).toEqual([]);
+    expect(a.p.casino.readWheelNumbers(TABLE)).toEqual({ inc: CTX.inc, n: [] });
   });
 
   it('whatever a changed client writes, the rounds the room has records of show their own numbers; and no page goes on writing over it', async () => {
@@ -512,6 +544,60 @@ describe('at an owner-run table', () => {
     a.draw();
     expect(a.screen()).toEqual([29]);
   });
+
+  for (const [when, rollMs] of [['as its ball comes to rest', 1_000], ['while its ball rolls', 5_000]] as const) {
+    it(`a wheel that changes hands ${when} keeps that number too, back and forth`, async () => {
+      const seats = await seated(rollMs, rollMs);
+      const [a, b] = seats;
+      let T = await play(seats, T0, b);
+      T = await robot(seats, T, () => keptIn(b.p).length === 1);
+      const [first] = a.spins;
+      // Handed over before anybody has put the second number in the list.
+      const due = (): boolean => a.spins.length === 2 && b.spins.length === 2 && (rollMs > 1_000 || seats.every((s) => s.screen().length === 2));
+      clockOf(b.p, T);
+      b.p.casino.writeMyBets(TABLE, b.p.pid, 2, [{ type: 'red', amount: 5 }]);
+      T = await robot(seats, T, due);
+      const second = a.spins[1];
+      expect(keptIn(a.p)).toEqual([first]);
+      expect(seats.map((s) => s.rolling())).toEqual(rollMs > 1_000 ? [true, true] : [false, false]);
+      expect(a.p.table.switchComputedOn(TABLE, 'roulette', clockOf(a.p, T))).toBe('ok');
+      sync(T, a.p, b.p);
+      T = room(seats, T, T + 3_000, undefined, (s) => expect(s.screen()).toEqual([second, first]));
+      expect(keptIn(b.p)).toEqual([second, first]);
+      // And back to the owner.
+      const had = a.spins.length;
+      expect(b.p.table.writeComputedSlip(TABLE, [red(5)] as RouletteBet[], clockOf(b.p, T))).toBe('ok');
+      T = room(seats, T, T + 60_000, () => seats.every((s) => s.spins.length > had && (rollMs > 1_000 || s.screen().length === 3)));
+      const third = a.spins.at(-1)!;
+      expect(keptIn(a.p)).toEqual([second, first]);
+      expect(a.p.table.switchComputedOff(TABLE, clockOf(a.p, T))).toBe('ok');
+      sync(T, a.p, b.p);
+      const drawn = (ms: number): void => {
+        for (const until = T + ms; T < until; T += STEP) {
+          for (const s of seats) {
+            s.p.croupier.noteTablesRunning(clockOf(s.p, T));
+            s.draw();
+            expect(s.screen()).toEqual([third, second, first]);
+            sync(T, a.p, b.p);
+          }
+        }
+      };
+      // Its robot may open the next game before anybody has put the third number in the list, or take its time.
+      const soon = rollMs > 1_000;
+      drawn(soon ? STEP : 3_000);
+      expect(stateOf(a.p)).toBeNull();
+      if (soon) {
+        expect(keptIn(a.p)).toEqual([second, first]);
+        a.p.croupier.openBetting(TABLE, 1);
+        sync(T, a.p, b.p);
+        drawn(3_000);
+      }
+      const c = await seatOf('C', 9);
+      sync(T, a.p, b.p, c.p);
+      c.draw();
+      expect(c.screen()).toEqual([third, second, first]);
+    });
+  }
 
   it('goes on across RUN WITHOUT THE OWNER and BACK TO THE OWNER, and goes with a table taken out of the room', async () => {
     const seats = await seated(1_000, 1_000);
