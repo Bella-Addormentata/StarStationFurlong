@@ -38,7 +38,7 @@ describe("a mining robot's console", () => {
     const full = { pack: oreOf({ iron: 40, silica: 10 }) };
     expect(buttons(full).filter((b) => b.includes('take'))).toEqual([]);
     expect(words(full)).toContain('Your pack is full. Make something of its ore at a workshop first.');
-    expect(words({ pack: oreOf({ iron: 40, ice: 10 }) })).toContain('Your pack is full. Melt its ice at a wall computer, or make something');
+    expect(words({ pack: oreOf({ iron: 40, ice: 10 }) })).toContain('Your pack is full. Make fuel of its ice at an electrolysis machine or melt it at a wall computer, or make something');
   });
 
   it.each([

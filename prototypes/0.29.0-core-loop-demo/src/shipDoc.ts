@@ -425,9 +425,9 @@ export interface FuelDrawMeter {
    *  instead of coming off it (see above). */
   adds?: boolean;
   settle?(): unknown;
-  /** Has it drawn, or dropped a draw, since the last level write settled it?
+  /** Has it dropped a draw that no level write has settled yet?
    *  (settleFuelDraws) */
-  unsettled?(): boolean;
+  dropped?(): boolean;
 }
 
 const drawMeters = new Map<string, { meter: FuelDrawMeter; unsubscribe: () => void }>();
@@ -587,11 +587,11 @@ export function readAddedFuel(): number {
 }
 
 /** 🧊⛽ To be called before more fuel comes in by a meter that adds, in the same
- *  transaction: a draw the fuel could not cover was dropped, and stays so, so
- *  the draws up to now are settled first (FuelDrawMeter.settle), at the level
- *  they left. Writes nothing while no meter has any to settle. */
+ *  transaction. A draw that the fuel did not cover was dropped, and stays so:
+ *  where there is one, the draws up to now are settled first
+ *  (FuelDrawMeter.settle), at the level they left. */
 export function settleFuelDraws(capacity: number): void {
-  if ([...drawMeters.values()].some(({ meter }) => meter.unsettled?.())) writeFuelLevel(readFuelLevel(capacity), capacity);
+  if ([...drawMeters.values()].some(({ meter }) => meter.dropped?.())) writeFuelLevel(readFuelLevel(capacity), capacity);
 }
 
 /** How far meter `name` has fallen below its reading when the level was

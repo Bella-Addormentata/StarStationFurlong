@@ -24,7 +24,9 @@ export function waterSectionHtml({ modules, brought, needs, lacks, left }: Water
       ? `${brought} of ${needs} ice is in for the pools, hot tubs and plant racks ${of}. ${lacks} more fills them. It is dug ${whereToDig('ice')}`
       : `Every pool, hot tub and plant rack ${of} is full${left > 0 ? `, and ${left} ice more has melted for the next` : ''}`;
   const melt = ice === 0 ? '' : `<button type="button" data-melt-ice style="margin:4px 0 6px; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">MELT THE ${ice} ICE IN YOUR PACK</button>`;
-  return panelRow('WATER', `${text}.${refused && ` ${refused}`}`) + melt;
+  // ⛽ Melted ice makes no fuel any more.
+  const fuel = ice === 0 ? '' : ' An electrolysis machine makes fuel of ice, too.';
+  return panelRow('WATER', `${text}.${fuel}${refused && ` ${refused}`}`) + melt;
 }
 
 /** What came of a try to melt ice (waterHere.ts meltIce), where nothing did. */

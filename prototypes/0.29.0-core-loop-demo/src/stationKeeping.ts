@@ -1120,6 +1120,8 @@ interface RoomReplay {
   settledKeys: string[];
   /** Burns in the log the settlement does not cover yet. */
   pending: number;
+  /** Did the fuel not cover one of those the replay took? */
+  dropped: boolean;
   /** The latest place among them (placeOf) and along the trims the replay
    *  leaves (OrbitTrim.place), or -Infinity: a burn written now replays
    *  after it (TrimBurn.order). */
@@ -1130,7 +1132,7 @@ interface RoomReplay {
 }
 
 const NO_REPLAY: RoomReplay = {
-  trim: null, trims: [], fuelDrawn: 0, fired: [], covered: new Set(), settledKeys: [], pending: 0,
+  trim: null, trims: [], fuelDrawn: 0, fired: [], covered: new Set(), settledKeys: [], pending: 0, dropped: false,
   place: Number.NEGATIVE_INFINITY, settle: () => undefined,
 };
 
@@ -1188,7 +1190,7 @@ export function bindStationKeepingDoc(doc: Y.Doc): void {
     read: readFuelDrawn,
     subscribe: subscribeStationKeeping,
     settle: settleLog,
-    unsettled: () => docAlive() && replayRoom().pending > 0,
+    dropped: () => docAlive() && replayRoom().dropped,
   });
   heard = null;
   announce(true);
@@ -1325,6 +1327,7 @@ function replayLog(ceiling: BurnCeiling): RoomReplay {
     covered,
     settledKeys,
     pending: waiting,
+    dropped: run.fired.length < taken.length,
     place: Math.max(
       inOrder.length ? placeOf(inOrder[inOrder.length - 1].burn) : Number.NEGATIVE_INFINITY,
       ...run.trims.map(trimPlace),

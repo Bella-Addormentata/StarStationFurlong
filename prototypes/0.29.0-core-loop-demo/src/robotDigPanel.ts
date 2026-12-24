@@ -100,7 +100,7 @@ export function digConsoleHtml(c: DigConsole): string {
   });
   const pack = !c.owner || held === 0 ? ''
     : room > 0 ? line(`🎒 Your pack holds ${packed} of ${PACK_LIMIT}.`, GOLD)
-      : line(`🎒 Your pack is full. ${c.pack.ice > 0 ? 'Melt its ice at a wall computer, or make' : 'Make'} something of its ore at a workshop first.`, WAITS);
+      : line(`🎒 Your pack is full. ${c.pack.ice > 0 ? 'Make fuel of its ice at an electrolysis machine or melt it at a wall computer, or make' : 'Make'} something of its ore at a workshop first.`, WAITS);
   const goesAfter = c.mines
     ? row(line('Digs', GOLD) + `<span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;">${
       button('data-dig-ore=""', 'ANY ORE', !c.ore, c.owner)}${

@@ -2781,34 +2781,24 @@ describe('🧊⛽ fuel made of ice (iceFuelDoc.ts) beside the trims', () => {
     }
   });
 
-  it('writes the level only when there are burns to settle', () => {
+  it('writes the level only where a burn was dropped', () => {
     const doc = bind(new Y.Doc());
-    writeFuelLevel(50, 100);
+    writeFuelLevel(TRIM_FUEL, 100);
+    const fired = press('raise', T0);
     const before = stored(doc);
     noteIceFuel('ann', 20, 100);
     expect(stored(doc)).toBe(before);
-    const burn = press('raise', T0);
+    // A peer burns, and flies off with all of the fuel at the same moment.
+    const dropped = burnAt(T0 + BURN_MS, 'ahead');
+    doc.getMap('stationKeeping').set('burn:peer:1', dropped);
+    doc.getMap('ship').set('fuel', { level: 0, meters: { ice: 20, [SK]: TRIM_FUEL }, meter: TRIM_FUEL });
+    expect([readFuelDrawn(), readFuelLevel(100)]).toEqual([TRIM_FUEL, 0]);
     noteIceFuel('ann', 40, 100);
-    expect(stored(doc)).toMatchObject({ level: 70 - TRIM_FUEL, settled: { [SK]: { burns: [keyOf(doc, burn)] } } });
-    expect([readAddedFuel(), readFuelLevel(100)]).toEqual([20, 90 - TRIM_FUEL]);
+    expect(stored(doc)).toMatchObject({ level: 0, settled: { [SK]: { burns: [keyOf(doc, fired), 'burn:peer:1'] } } });
+    expect([readAddedFuel(), readFuelLevel(100)]).toEqual([20, 20]);
     const settled = stored(doc);
     noteIceFuel('ann', 60, 100);
     expect(stored(doc)).toBe(settled);
-  });
-
-  it('settles a full log, so that the stick works again', () => {
-    const doc = bind(new Y.Doc());
-    writeFuelLevel(5_000, 5_400);
-    doc.transact(() => {
-      for (let i = 0; i < MAX_LOG; i++) doc.getMap('stationKeeping').set(`burn:peer:${i}`, burnAt(T0 + i * BURN_MS, i % 2 ? 'ahead' : 'back'));
-    });
-    const now = T0 + MAX_LOG * BURN_MS;
-    expect(() => press('raise', now)).toThrow('refused: log-full');
-    const trimmed = readOrbitTrim();
-    noteIceFuel('ann', 20, 5_400);
-    expect(readOrbitTrim()).toEqual(trimmed);
-    press('raise', now);
-    expect(readFuelLevel(5_400)).toBe(5_020 - (MAX_LOG + 1) * TRIM_FUEL);
   });
 });
 

@@ -277,14 +277,20 @@ describe('🧊⛽ REFUEL at the helm, and ice at the Silent Ring from a day on',
 
   it('gives 100 from then on, and the helm says where more comes from', () => {
     clock(ICE);
-    expect(renderHelm()).toContain('REFUEL is free up to 100. An ELECTROLYSIS MACHINE in this module makes more, 20 out of each ice.');
+    const more = 'An ELECTROLYSIS MACHINE in this module makes more, 20 out of each ice.';
+    expect(renderHelm()).toContain(`🧊 REFUEL is free up to 100. ${more}`);
     expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'REFUEL IS FREE UP TO 100 (off)', 100]);
+    expect(renderHelm()).toContain(`🧊 ${more}`); // (the button says the rest)
     noteIceFuel('ann', 500, CAP);
     expect(withHelm(button)).toBe('TANKS FULL (off)');
-    // With one small tank it is as it always was.
-    while (FURNITURE.filter((i) => i.kind === 'fuel-tank').length > 1) FURNITURE.pop();
-    expect(withHelm(button)).toBe('TANKS FULL (off)');
     expect(renderHelm()).not.toContain('ELECTROLYSIS');
+  });
+
+  it('fills one small tank as it always did', () => {
+    clock(ICE);
+    while (FURNITURE.filter((i) => i.kind === 'fuel-tank').length > 1) FURNITURE.pop();
+    expect(renderHelm()).not.toContain('ELECTROLYSIS');
+    expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'TANKS FULL (off)', 100]);
   });
 
   it('asks no more once somebody put that much in, and never takes any out', () => {
