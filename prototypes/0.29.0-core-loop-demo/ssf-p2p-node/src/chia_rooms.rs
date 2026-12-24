@@ -230,6 +230,12 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
     })
 }
 
+/// The page's sequence number of a `cap` payload, whichever session sent it: 0
+/// where it gave none. The page numbers all of its caps by one clock.
+fn cap_number(payload: &[u8]) -> u64 {
+    serde_json::from_slice::<RoomCapPayload>(payload).map_or(0, |parsed| parsed.seq)
+}
+
 /// What a `cap` payload says of the player's switch "List my computer in the
 /// rooms it holds", with the cap's sequence number (room_list.rs
 /// `ListSwitch`). It is one switch for the computer: a cap is how the page
@@ -314,7 +320,9 @@ pub fn file_member_cards(
 /// Ingest a `cap` payload the local browser sent for `room`: store the room key
 /// and flags, log the room's current lookup hint when something changed (a
 /// re-sent cap on reconnect is quiet). A cap with a LOWER sequence number than
-/// the one held is a straggler from an earlier send and is dropped.
+/// the primary session's last is a straggler from an earlier send and is
+/// dropped, a prefetch's as well as the session's own: the pass that the list
+/// had then is not the one that the player has gone on by.
 ///
 /// `then` runs on an accepted cap WHILE the room map is still locked. The
 /// persist hook goes there so the files land in acceptance order: the browser's
@@ -364,6 +372,11 @@ pub fn ingest_room_cap(
     if cap.prefetch {
         let mut map = rooms.lock().unwrap();
         if let Some(prev) = map.get_mut(room).filter(|prev| !prev.restored) {
+            let sent = cap_number(payload);
+            if sent != 0 && sent < prev.seq {
+                eprintln!("⛓️ ChiaHub lane: dropping a pass prefetch's stale room cap for {room} (seq {sent} < held {})", prev.seq);
+                return None;
+            }
             if !prev.prefetch {
                 let unanswered = prev.public_room.is_none();
                 if unanswered && prev.room_key == cap.room_key {
@@ -1045,6 +1058,25 @@ mod tests {
         assert!(ingest("m", &payload(key, ",\"publicRoom\":null,\"seq\":15")).share_card);
         assert!(ingest("m", &invite(other)).may_use_cards());
         assert_eq!(*persisted.lock().unwrap(), 9, "each of the sessions' own caps, and none of the list's");
+        // The list's cap is a straggler as well where it was sent before the
+        // session's: neither its key nor whom it names for a knock counts, by
+        // the session's key or another, nor once a later one of the list's
+        // stands in the session's place.
+        let listed = |key: [u8; 32], node: &str, seq: u64| {
+            let card = card.replace("\"n\"", &format!("\"{node}\""));
+            payload(key, &format!(",\"prefetch\":true,\"seq\":{seq},\"awaited\":true,\"passPrivate\":true,\"memberCards\":[{card}]"))
+        };
+        let names = |room: &str, payload: &[u8]| cap_awaited(ingest_room_cap(&rooms, room, payload, hook).as_ref(), payload);
+        let newer = ingest("late", &payload(key, ",\"publicRoom\":null,\"seq\":20"));
+        for key in [key, other] {
+            assert_eq!(names("late", &listed(key, "earlier", 19)), None);
+            assert_eq!(rooms.lock().unwrap()["late"], newer);
+        }
+        assert_eq!(names("late", &listed(other, "list", 21)), Some(vec!["list".to_string()]));
+        let stands = rooms.lock().unwrap()["late"].clone();
+        assert!(stands.prefetch && stands.room_key == other);
+        assert_eq!(names("late", &listed(key, "earlier", 19)), None);
+        assert_eq!(rooms.lock().unwrap()["late"], stands);
     }
 
     #[test]
