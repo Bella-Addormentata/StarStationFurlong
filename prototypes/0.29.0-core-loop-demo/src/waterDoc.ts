@@ -32,7 +32,7 @@ import * as Y from 'yjs';
 import { tanksIn } from './exteriorDoc';
 import type { FurnitureKind } from './furniture';
 import { waterRoom } from './hullTank';
-import { comesFirst, iceToFill, isIce, isWhen, type PoolNews, type WaterNews } from './water';
+import { comesFirst, iceToFill, isTally, isWhen, type PoolNews, type WaterNews } from './water';
 
 export interface OwnWater extends WaterNews {
   /** The pools by item id, in the same order. */
@@ -81,8 +81,8 @@ export function ownWater(): OwnWater {
   for (const [key, value] of water.entries()) {
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     const isLeft = what === 'was' && (iceToFill(kindOf(id)) === 0 || water.has(`pool:${id}`));
-    if ((what === 'pack' || isLeft) && isIce(value)) all += value;
-    if ((what === 'took' || what === 'fuel') && isIce(value)) all -= value;
+    if ((what === 'pack' || isLeft) && isTally(value)) all += value;
+    if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
     if (!isWhen(value)) continue;
     if (what === 'sown') sown.set(id, value);
     const kind = kindOf(id);
@@ -99,7 +99,7 @@ export function ownWater(): OwnWater {
 
 function counted(key: string): number {
   const all = docAlive() ? boundDoc!.getMap('water').get(key) : 0;
-  return isIce(all) ? all : 0;
+  return isTally(all) ? all : 0;
 }
 
 /** …written when the module has it down as less. */

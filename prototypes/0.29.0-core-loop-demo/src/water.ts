@@ -128,12 +128,15 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string): Wat
   return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), own, elsewhere, has, wants };
 }
 
-/** More than anybody will ever bring to a module, and more than fit in one:
- *  450 racks, wall to wall, in the biggest. */
+/** More than there ever is in one module: 450 racks, wall to wall, in the biggest,
+ *  and tanks all over the outside. */
 const MAX_ICE = 1_000_000;
 const MAX_POOLS = 500;
 
-export const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+/** All that ever went in, or came out. There is no end to it: the same ice may go in
+ *  and out again as often as anybody likes. */
+export const isTally = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 export const isWhen = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /** A module's word on its water as read off the wire, or undefined if it makes

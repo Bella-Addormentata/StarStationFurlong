@@ -8,7 +8,7 @@ import { putOnHull, takeOffHull, type MountedTank } from './exteriorDoc';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { addFurniture, bindFurnitureDoc, deleteFurnitureItem, deleteFurnitureItems, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { noMaterials } from './moduleBuild';
-import { bindWaterDoc, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf } from './waterDoc';
+import { bindWaterDoc, fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf } from './waterDoc';
 
 let doc: Y.Doc;
 const enter = (next: Y.Doc): void => {
@@ -136,6 +136,15 @@ describe('the ice', () => {
     expect(ownWater().brought).toBe(100);
   });
 
+  it('is counted on past any number: the same fifty may go in and come out as often as anybody likes', () => {
+    noteMelted('a', 3_000_050);
+    noteTook('a', 2_000_020);
+    noteFuelled('a', 1_000_010, () => {});
+    expect([ownWater().brought, meltedOf('a'), tookOf('a'), fuelledOf('a')]).toEqual([20, 3_000_050, 2_000_020, 1_000_010]);
+    noteMelted('a', 50);
+    expect(ownWater().brought).toBe(20);
+  });
+
   it("is counted by each pack's own word, which never goes down", () => {
     noteMelted('a', 5);
     noteMelted('b', 7);
@@ -171,7 +180,7 @@ describe('the ice', () => {
   });
 
   it('is left out where the record makes no sense', () => {
-    for (const [key, value] of [['pack:x', -3], ['pack:y', 'lots'], ['took:x', -3], ['took:y', 'lots'], ['fuel:z', 0.5], ['pool:q', 5], ['pool:s', 5], ['pool:p', 'then'], ['', 9]] as const) doc.getMap('water').set(key, value);
+    for (const [key, value] of [['pack:x', -3], ['pack:y', 'lots'], ['took:x', -3], ['took:y', 'lots'], ['fuel:z', 0.5], ['pack:v', Infinity], ['took:w', 1e300], ['pool:q', 5], ['pool:s', 5], ['pool:p', 'then'], ['', 9]] as const) doc.getMap('water').set(key, value);
     asBefore('s', 'sofa-front');
     asBefore('p', 'lazy-pool');
     expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [], sown: new Map() });

@@ -23,7 +23,7 @@ import type { HullSurface } from './hullSection';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
-import { readPack } from './orePack';
+import { readPack, stowFrom, tookAll } from './orePack';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import type { WaterNews } from './water';
 import { bindWaterDoc, ownWater } from './waterDoc';
@@ -205,9 +205,37 @@ describe('💧 ice out of the water', () => {
     expect(ownWater()).not.toHaveProperty('owes');
   });
 
+  it('is not there twice then either, once the pack took ore out of more hoppers than it keeps count of', async () => {
+    const before = new Y.Doc();
+    Y.applyUpdate(before, Y.encodeStateAsUpdate(room));
+    await takeIce(owner);
+    const pack = JSON.parse(store.get('ssf-ore-pack')!);
+    const robots = Object.fromEntries(Array.from({ length: 1023 }, (_, i) => [`robot-${i}`, oreOf({ iron: 1 })]));
+    store.set('ssf-ore-pack', JSON.stringify({ ...pack, took: { ...pack.took, ...robots } }));
+    for (const hopper of ['one', 'more']) stowFrom(hopper, oreOf({ iron: 1 }), noOre);
+    expect([...tookAll().took.keys()].slice(-2)).toEqual(['one', 'more']);
+    enter(before);
+    settleWater();
+    expect([ownWater().brought, await takeIce(owner), readPack().ice]).toEqual([0, 0, 20]);
+  });
+
+  it('is as much as went in, though it went in and out a million times before', async () => {
+    const { id } = JSON.parse(store.get('ssf-ore-pack')!);
+    // What went in and came out again until now is all by the room's word.
+    store.set('ssf-ore-pack', JSON.stringify({ id, ice: 30 }));
+    room.getMap('water').set(`pack:${id}`, 999_980);
+    room.getMap('water').set(`took:${id}`, 999_960);
+    for (let round = 0; round < 3; round++) {
+      expect([await meltIce(), ownWater().brought, readPack().ice]).toEqual([round === 0 ? 30 : 50, 50, 0]);
+      expect([await takeIce(owner), ownWater().brought, readPack().ice]).toEqual([50, 0, 50]);
+    }
+    expect(ownWater()).not.toHaveProperty('owes');
+  });
+
   it("goes on from the room's word where the pack has lost its own", async () => {
     await takeIce(owner);
-    const { took: _, ...rest } = JSON.parse(store.get('ssf-ore-pack')!);
+    const { drawn, ...rest } = JSON.parse(store.get('ssf-ore-pack')!);
+    expect(drawn).toEqual({ spa: 20 });
     store.set('ssf-ore-pack', JSON.stringify(rest));
     await meltIce();
     expect([ownWater().brought, await takeIce(owner), ownWater().brought, readPack().ice]).toEqual([20, 20, 0, 20]);

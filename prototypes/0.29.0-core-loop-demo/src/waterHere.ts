@@ -11,8 +11,7 @@
 import { roomStateHere } from './croupier';
 import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
-import { oreOf } from './ore';
-import { meltedFor, packRoom, readPack, spendIce, splitFor, stowFrom, tookAll, withPack, type SplitWater } from './orePack';
+import { drawIce, drawnFor, meltedFor, packRoom, readPack, spendIce, splitFor, withPack, type SplitWater } from './orePack';
 import { cleanPower } from './power';
 import { atlasComponents, type AtlasEntry } from './stationAtlas';
 import { shareWater, type ModuleWater, type WaterHere } from './water';
@@ -52,12 +51,9 @@ export function waterIn(itemId: string): { has: number; needs: number; wants: nu
   return i < 0 ? null : { ...pools[i], has: waterHere().has[i], wants: waterHere().wants[i] };
 }
 
-/** By what name a pack knows a room's water among all that it took ore from. */
-const waterOf = (roomId: string): string => `water:${roomId}`;
-
-/** …and by what name the module's tanks know the fuel that this pack's player made of
- *  its water: beside what came out of the pack itself, in the same map, which every
- *  game that knows of fuel out of ice adds up (iceFuelDoc.ts). */
+/** By what name the module's tanks know the fuel that this pack's player made of its
+ *  water: beside what came out of the pack itself, in the same map, which every game
+ *  that knows of fuel out of ice adds up (iceFuelDoc.ts). */
 const fuelOf = (pack: string): string => `${pack}.water`;
 
 /** ⛽ The water that this pack's player made fuel of here, as the module has it… */
@@ -73,8 +69,8 @@ export function noteWaterOfPack(): void {
   const roomId = buildRoomId();
   const brought = meltedFor(roomId);
   if (brought) noteMelted(brought.pack, brought.all);
-  const { pack, took } = tookAll();
-  noteTook(pack, took.get(waterOf(roomId))?.ice ?? 0);
+  const drawn = drawnFor(roomId);
+  if (drawn) noteTook(drawn.pack, drawn.all);
   const split = splitFor(roomId);
   if (split) noteSplit(split.pack, split.all);
 }
@@ -110,8 +106,9 @@ export async function takeIce(may: () => boolean): Promise<number | 'coming' | '
     noteWaterOfPack();
     const units = Math.min(waterHere().own, packRoom());
     if (units < 1) return 0;
-    if (!stowFrom(waterOf(roomId), oreOf({ ice: units }), (pack) => oreOf({ ice: tookOf(pack) }))) return 'unsaved';
-    noteWaterOfPack();
+    const drawn = drawIce(units, roomId, tookOf);
+    if (!drawn) return 'unsaved';
+    noteTook(drawn.pack, drawn.all);
     return units;
   });
 }
