@@ -45,19 +45,45 @@
  * table's; then quiet tables, from the free ones.
  */
 
-import { casinoDocEpoch, casinoWhole, computedSettled, computedSwitchLost, isComputedFor, isComputedTable } from './casinoDoc';
+import { casinoDocEpoch, casinoWhole, computedSettled, computedSwitchLost, isComputedFor, isComputedTable, tableIncOf } from './casinoDoc';
 import { computedDecidedTo, readComputedCraps, readComputedRoulette, STAGGER_MS } from './computedTable';
 import type { ComputedCrapsState, ComputedRouletteState } from './computedTable';
 import type { GameName } from './computedFold';
 import { croupierBeatLine, TABLE_CLOCK_SLACK_MS, tablesWakeCount } from './croupier';
 import { crapsBeatLine } from './crapsCalls';
+import type { CrapsTableState } from './games/craps';
 import { readPlayerDisplayName } from './games/gamesDoc';
 import { pocketColor } from './games/roulette';
+import type { RouletteTableState } from './games/roulette';
 import { PLAYER_NAME_MAX_LENGTH } from './identity';
 import type { RobotRoutine } from './robotDoc';
 
-/** The longest a result call waits for this page's wheel or dice to stop. */
-export const RESULT_HOLD_MAX_MS = 8_000;
+/** The longest a result call waits for this page's wheel or dice to stop: not
+ *  as long as the result is on show (croupier.ts SHOW_MS, CRAPS_SHOW_MS),
+ *  since once the next round is open it isn't called any more. */
+export const RESULT_HOLD_MAX_MS: Readonly<Record<GameName, number>> = { roulette: 8_000, craps: 5_000 };
+/** The round each owner-run table's result call waits with (its incarnation's:
+ *  after a while with the players the rounds count from 1 again), and since
+ *  when. */
+const ownerHolds = new Map<string, { round: string; at: number }>();
+/** 🤖 Whether the call of owner-run table `t`'s result, as its state `s` has
+ *  it, still waits this frame: while the wheel or dice move here (`moving`),
+ *  and as long as a players' table's call at most. On a page too slow for its
+ *  own ball the round would be over before the ball lies, and its result
+ *  never called. */
+export function ownerResultWaits(
+  t: string, s: Pick<RouletteTableState | CrapsTableState, 'kind' | 'inc' | 'round'>, moving: boolean, now = Date.now(),
+): boolean {
+  sameDoc();
+  if (!moving) {
+    ownerHolds.delete(t);
+    return false;
+  }
+  const round = `${tableIncOf(t, s)}|${s.round}`;
+  let hold = ownerHolds.get(t);
+  if (hold?.round !== round || now < hold.at) ownerHolds.set(t, (hold = { round, at: now }));
+  return now - hold.at < RESULT_HOLD_MAX_MS[s.kind];
+}
 /** Rounds whose result call a page remembers per table (the felt's own
  *  memory of what it spun or threw keeps as many). */
 export const CALLED_ROUNDS = 64;
@@ -375,7 +401,7 @@ export function nextCall(game: GameName, v: TableView, m: CallMemory, ctx: CallC
       // show moves: an earlier one's faces turn at rest, never in the air.)
       const waits = game === 'craps' && !onShow ? false : since === null
         ? ctx.moving || ctx.drawn
-        : ctx.now - since < RESULT_HOLD_MAX_MS && (ctx.moving || (ctx.drawn && ctx.now <= since));
+        : ctx.now - since < RESULT_HOLD_MAX_MS[game] && (ctx.moving || (ctx.drawn && ctx.now <= since));
       if (waits) {
         if (since === null) m.hold = { id, at: ctx.now };
       } else {
@@ -603,6 +629,7 @@ function sameDoc(): void {
   calls.clear();
   live.clear();
   tosses.clear();
+  ownerHolds.clear();
 }
 
 /** A wake (tablesWakeCount), or a clock gone back a second or more, forgets
@@ -738,4 +765,5 @@ export function forgetComputedTable(t: string): void {
   calls.delete(t);
   live.delete(t);
   tosses.delete(t);
+  ownerHolds.delete(t);
 }

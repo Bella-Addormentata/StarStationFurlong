@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.stubGlobal('window', { location: { search: '' } });
 
 const robot = await import('./computedRobot');
-const { croupierBeatLine } = await import('./croupier');
+const { CRAPS_SHOW_MS, croupierBeatLine, SHOW_MS } = await import('./croupier');
 const { crapsBeatLine } = await import('./crapsCroupier');
 const { PLAYER_NAME_MAX_LENGTH } = await import('./identity');
 type ComputedCrapsState = import('./computedTable').ComputedCrapsState;
@@ -381,7 +381,21 @@ describe('each call once (built views, frame by frame)', () => {
       const c = robot.nextCall('roulette', shown(5, 17), m, { now, moving: true, drawn: false, toss: null, name });
       if (c) { said.push(now - T); robot.callSaid(m, c); }
     }
-    expect(said).toEqual([robot.RESULT_HOLD_MAX_MS]);
+    expect(said).toEqual([robot.RESULT_HOLD_MAX_MS.roulette]);
+  });
+
+  it('holds a roll while the dice fly, at most 5 seconds: it is on show for 6', () => {
+    const m = Object.assign(robot.newCallMemory('k1'), { primed: true });
+    const said: number[] = [];
+    for (let now = T; now < T + CRAPS_SHOW_MS; now += 50) {
+      robot.observeCalls(m, roll(3, 5), now);
+      const c = robot.nextCall('craps', roll(3, 5), m, { now, moving: true, drawn: false, toss: null, name });
+      if (c) { said.push(now - T); robot.callSaid(m, c); }
+    }
+    expect(said).toEqual([robot.RESULT_HOLD_MAX_MS.craps]);
+    // (Either with a second to spare, for a page that hears of the result late.)
+    expect(robot.RESULT_HOLD_MAX_MS.craps).toBeLessThanOrEqual(CRAPS_SHOW_MS - 1_000);
+    expect(robot.RESULT_HOLD_MAX_MS.roulette).toBeLessThanOrEqual(SHOW_MS - 1_000);
   });
 
   it('a rewrite that left the screen and comes back waits for the wheel afresh, not on its first hold', () => {
@@ -480,6 +494,45 @@ describe('each call once (built views, frame by frame)', () => {
     expect(close.said).toEqual(['✋ No more bets!', '🎡 3 RED — house wins']);
     const gone = play([{ v: voided(5), ms: 1_000 }]);
     expect(gone.said).toEqual([]);
+  });
+});
+
+describe("a result call at a table the owner's robot runs", () => {
+  const t0 = 5_000_000;
+  const waits = (t: string, round: number, at: number, more: { still?: boolean; kind?: 'craps'; inc?: string } = {}): boolean =>
+    robot.ownerResultWaits(t, { kind: more.kind ?? 'roulette', inc: more.inc ?? 'o1', round }, !more.still, t0 + at);
+  const { roulette: ball, craps: roll } = robot.RESULT_HOLD_MAX_MS;
+
+  it('waits while the ball rolls, at most 8 seconds (the dice: 5), each round and each table for itself', () => {
+    expect(waits('a', 1, 0, { still: true })).toBe(false);
+    expect(waits('a', 2, 0)).toBe(true);
+    expect(waits('a', 2, ball - 1)).toBe(true);
+    expect(waits('b', 2, ball - 1)).toBe(true);
+    expect(waits('a', 2, ball)).toBe(false);
+    expect(waits('b', 2, ball)).toBe(true);
+    expect([0, roll - 1, roll].map((at) => waits('dice', 2, at, { kind: 'craps' }))).toEqual([true, true, false]);
+    // The next round's, whose ball lies sooner; and a clock gone back.
+    expect(waits('a', 3, 20_000)).toBe(true);
+    expect(waits('a', 3, 25_000, { still: true })).toBe(false);
+    expect(waits('a', 3, 29_000)).toBe(true);
+    expect(waits('a', 3, 6_000)).toBe(true);
+    expect(waits('a', 3, 13_999)).toBe(true);
+    expect(waits('a', 3, 14_000)).toBe(false);
+  });
+
+  it('waits afresh with a first round after the last game\'s first ran out of time: back from the players, in another room, at a table set down anew', async () => {
+    const { bindCasinoDoc } = await import('./casinoDoc');
+    const { Doc } = await import('yjs');
+    const ways = {
+      back: () => {},
+      room: () => bindCasinoDoc(new Doc()),
+      anew: () => robot.forgetComputedTable('anew'),
+    };
+    for (const [t, go] of Object.entries(ways)) {
+      expect([0, ball].map((at) => waits(t, 1, at)), t).toEqual([true, false]);
+      go();
+      expect(waits(t, 1, ball + 50, t === 'back' ? { inc: 'o2' } : {}), t).toBe(true);
+    }
   });
 });
 

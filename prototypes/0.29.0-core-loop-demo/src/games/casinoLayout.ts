@@ -413,9 +413,9 @@ export const ROULETTE_FELT: FeltRect = rect(-0.92, -0.42, 0.92, 0.42);
 export const ROULETTE_WHEEL = { x: -0.58, z: 0, r: 0.34 };
 
 const RL = {
-  zeroX0: -0.17,
-  gridX0: -0.08,
-  cellW: 0.07,
+  zeroX0: -0.125,
+  gridX0: -0.04,
+  cellW: 0.068,
   rowZ0: -0.08,
   rowH: 0.14,
   dozenZ0: -0.2,
@@ -452,7 +452,7 @@ function rouletteRegions(): FeltRegion<RouletteSpot>[] {
   }
   const gridX1 = RL.gridX0 + 12 * RL.cellW;
   for (let c = 0; c < 3; c++) {
-    const r = rect(gridX1, RL.rowZ0 + c * RL.rowH, gridX1 + 0.11, RL.rowZ0 + (c + 1) * RL.rowH);
+    const r = rect(gridX1, RL.rowZ0 + c * RL.rowH, gridX1 + 0.095, RL.rowZ0 + (c + 1) * RL.rowH);
     out.push({
       id: `column:${c}`, bet: { type: 'column', pick: c }, rects: [r], label: '2 TO 1',
       fill: null, textSize: 0.022, side: 0, chipRect: r,
@@ -486,10 +486,14 @@ function rouletteRegions(): FeltRegion<RouletteSpot>[] {
 export const ROULETTE_LAYOUT: FeltLayout<RouletteSpot> = {
   felt: ROULETTE_FELT,
   regions: rouletteRegions(),
-  // Beside the wheel, on the player side of the layout — in front of the
-  // croupier's wheel head.
-  settings: { x: -0.16, z: -0.25, r: 0.045 },
+  // Between the wheel and the layout, behind the number screen.
+  settings: { x: -0.137, z: -0.137, r: 0.04 },
 };
+
+/** 🖥 The number screen (rouletteCrt.ts), its bezel's outline: flat in the
+ *  table top between the wheel and the outside bets, by the −z rail, where no
+ *  player's chips stand between it and their eyes. */
+export const ROULETTE_CRT: FeltRect = rect(-0.262, -0.367, -0.052, -0.233);
 
 // ── Chip placement ───────────────────────────────────────────────────────────
 
