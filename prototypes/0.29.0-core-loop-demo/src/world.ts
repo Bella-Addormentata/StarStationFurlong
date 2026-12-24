@@ -25,7 +25,7 @@ import { InputManager } from "./input";
 import { findSeatAt, rebuildSeats, SEATS, seatNearest, type Seat } from "./seats";
 import { freeSeatFor, keepsSeat, seatClaimedBy } from "./seatOccupancy";
 import { STANDS, rebuildStands, standsForItem } from "./stands";
-import { isComputedTable, readTableState, readCrapsTableState } from "./casinoDoc";
+import { isComputedTable, readCoinPusherRequests, readCrapsTableState, readSlotMachineState, readSlotPlayRequests, readTableState } from "./casinoDoc";
 import type { TableClosing } from "./casinoDoc";
 import { autoSwitchComputed, tableFrame, tickComputedTables } from "./computedTable";
 import type { ComputedTableRef } from "./computedTable";
@@ -122,6 +122,7 @@ import {
   createCasinoTableUI,
   forgetCasinoTable,
   tableInMotion,
+  tableRoundOn,
 } from "./casinoTableSession";
 import type { CasinoTableVisualHandle } from "./casinoTable3d";
 import { mirrorSegments, northDoorUnlocked } from "./stationParts";
@@ -256,7 +257,7 @@ import type {
   DeviceUI,
   DeviceTarget,
 } from "./devices";
-import { subscribeGames, readTable, clearTable } from "./games/gamesDoc";
+import { subscribeGames, readAirHockey, readAlligators, readTable, clearTable } from "./games/gamesDoc";
 import { seatOf, standIndexFor } from "./games/checkersTable";
 import { chessSeatOf, chessStandIndexFor } from "./games/chessTable";
 import { createCheckersTableLayer } from "./checkersSession";
@@ -303,6 +304,9 @@ import { workshopHandleOf } from "./workshopBuild";
 import { createWorkshopUI } from "./workshopSession";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
+import { FADE_S, Dimmer, LAMP_LEFT, MACHINE_LEFT, ROOM_LEFT } from "./powerDim";
+import { powerName, whenShort } from "./power";
+import { lastRounds, lowPower } from "./powerState";
 import { roomEdit, canEditRoom } from "./editMode";
 import { showHint } from "./hud";
 // 🎉 Party props: the focused panels and the doc the moment lives in.
@@ -758,6 +762,12 @@ export class World {
   private particleMat: THREE.PointsMaterial | null = null;
   /** The cool light along the -x wall. */
   private wallFill: THREE.PointLight | null = null;
+  // ⚡ Too little power (powerState.ts)
+  private readonly dimmer = new Dimmer();
+  /** How far the lights are down: 0 not at all, 1 all the way. */
+  private darkness = 0;
+  /** The machines that went off for it, by item id (updateDead). */
+  private dead: ReadonlySet<string> = new Set();
   // ── 💦 One-shot splash bursts (pool water entry) ──────────────────────────
   private splashes: Array<{
     points: THREE.Points;
@@ -4609,11 +4619,12 @@ export class World {
     for (const vat of this.cloneVats.values()) vat.update(deltaTime);
 
     // 🎰 Keep physical cabinet reels synchronized for nearby spectators.
-    for (const slot of this.slotMachineVisuals.values()) slot.update(deltaTime);
+    // ⚡ (Not while they have no power.)
+    for (const [id, slot] of this.slotMachineVisuals) if (!this.dead.has(id)) slot.update(deltaTime);
     // 🪙 Coin-pusher cabinets — animate the sweep bar + rebuild piles every
     // frame from the shared state. update(dt) is idempotent per-frame so it
     // is safe to drive from the same loop regardless of focus / DOM UI.
-    for (const pusher of this.coinPusherVisuals.values()) pusher.update(deltaTime);
+    for (const [id, pusher] of this.coinPusherVisuals) if (!this.dead.has(id)) pusher.update(deltaTime);
 
     // 🧍 Tell the props whether the local player is IN the room, and where —
     // the party speaker strikes up on the fox walking in and fades with
@@ -4632,9 +4643,9 @@ export class World {
     // 🖍 Chalkboards paint what changed on them (theirs or the room's marks).
     for (const board of this.chalkboards.values()) board.update(deltaTime);
     // 🖥 Desks blink their prompt and keep their clock.
-    for (const desk of this.crtDesks.values()) desk.update(deltaTime);
+    for (const [id, desk] of this.crtDesks) if (!this.dead.has(id)) desk.update(deltaTime);
     // 🔮 #251: the map table's hologram turns and keeps to the shared clock.
-    for (const holo of this.mapHolograms.values()) holo.update(deltaTime);
+    for (const [id, holo] of this.mapHolograms) if (!this.dead.has(id)) holo.update(deltaTime);
     // 🧹 #327: and the room's splat renderer draws only while one of them
     // shows its plot — never a picture left from a table that is gone.
     commitRoomSplatsFrame();
@@ -4650,6 +4661,8 @@ export class World {
     // 🎲🎡 #226: lay every craps / roulette table's synced state onto its 3D
     // pieces (chips, dice, pucks, wheel) — for every client, focused or not.
     casinoTablesFrame(deltaTime, this.casinoTableVisuals);
+    // ⚡ Once every machine has seen where its round stands.
+    this.updateDead();
 
     // 🤖 Service/croupier robots: each patrols/serves/docks; local ambience.
     // To the robots a player is "there" only INSIDE the room (iso room view
@@ -4797,7 +4810,10 @@ export class World {
           screen.draw({ ...tvScreenView(id), ...(menu ? { menu } : {}), ...(ask ? { ask } : {}) });
         }
         tickTvRoom(tvIds);
-        updateTvPicture(tvIds);
+        // ⚡ A set without power shows and plays nothing; its programme goes on
+        // for the room, and is back with the power.
+        if (tvIds.some((id) => this.dead.has(id) && isTvTheatreOpen(id))) closeTvTheatre();
+        updateTvPicture(tvIds.filter((id) => !this.dead.has(id)));
         // 🕹 #193: the cabinets on the same beat — the attract card blinks, a
         // P1 page renews its seat — with an empty list too, and under the
         // same flag: a seat is not renewed into a room being left either.
@@ -4832,7 +4848,87 @@ export class World {
     // flat (geometry rotateX), so a plain rotation.y increment spins it about
     // the world-up axis.
     for (const { mesh, speed } of this.holoSpinners) {
-      mesh.rotation.y += speed * deltaTime;
+      if (this.dead.size === 0) mesh.rotation.y += speed * deltaTime;
+    }
+
+    // ⚡ After everything that sets a light or a screen this frame.
+    this.updatePower(deltaTime, zoomLevel);
+  }
+
+  // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc
+  //    stop working. But the warning should just be in red on the module wall
+  //    computer") ─────────────────────────────────────────────────────────────
+
+  /** Which machines are off now: all that need power, but for one whose round
+   *  has been on since before the power went. One that is off stays off until
+   *  the power is back. */
+  private updateDead(): void {
+    if (!lowPower()) {
+      if (this.dead.size > 0) this.dead = new Set();
+      return;
+    }
+    const goesOn = (id: string): boolean => !this.dead.has(id) && lastRounds() && this.roundOn(id);
+    this.dead = new Set(FURNITURE.filter(({ id, kind }) => whenShort(kind) === "off" && !goesOn(id)).map(({ id }) => id));
+  }
+
+  /** May someone step up to it? A machine without power says so to whoever
+   *  pressed it, and does nothing. */
+  private hasPower(itemId: string): boolean {
+    const kind = FURNITURE.find(({ id }) => id === itemId)?.kind;
+    if (!kind || !lowPower() || whenShort(kind) !== "off") return true;
+    showHint(`The ${powerName(kind)} has no power.`);
+    return false;
+  }
+
+  /** Is a round on at this machine, anyone's: asked for, being played, or its
+   *  outcome still to be seen? */
+  private roundOn(itemId: string): boolean {
+    const table = this.casinoTableVisuals.get(itemId);
+    switch (findDevice(itemId)?.kind) {
+      case "slotMachine":
+        return readSlotMachineState(itemId)?.phase === "spinning" || readSlotPlayRequests(itemId).length > 0
+          || this.slotMachineVisuals.get(itemId)?.busy() === true;
+      case "coinPusher":
+        return readCoinPusherRequests(itemId, 1).length > 0 || this.coinPusherVisuals.get(itemId)?.busy() === true;
+      case "roulette":
+      case "craps": return !!table && tableRoundOn(itemId, table);
+      case "airHockey": return readAirHockey(itemId)?.status === "playing";
+      case "alligators": return readAlligators(itemId)?.status === "playing";
+      // A cabinet can't tell how far its game is: whoever is at it plays on.
+      // (A cartridge of its owner's plays in a stage of its own.)
+      case "arcade": return deviceFocus.getActiveDeviceId() === itemId || isArcadeStageOpen(itemId);
+      default: return false;
+    }
+  }
+
+  /** Lights down or up again, machines dark, and whoever is at one that went
+   *  off steps back. */
+  private updatePower(deltaTime: number, zoomLevel: number): void {
+    const { dead } = this;
+    const at = deviceFocus.getActiveDeviceId();
+    if (at !== null && dead.has(at)) deviceFocus.release();
+    if ([...dead].some((id) => isArcadeStageOpen(id))) closeArcadeStage();
+
+    const was = this.darkness;
+    const to = lowPower() ? 1 : 0;
+    this.darkness = to > was ? Math.min(to, was + deltaTime / FADE_S) : Math.max(to, was - deltaTime / FADE_S);
+    if (was === 0 && this.darkness === 0) return;
+    const left = (least: number): number => 1 - (1 - least) * this.darkness;
+    // Seen from outside, the station is in the sun, as an open deck is.
+    const room = zoomLevel <= 2 && !this.isOutdoorDeck ? left(ROOM_LEFT) : 1;
+    for (const name of ["light-ambient", "light-sun", "light-hemi"]) {
+      const light = this.scene.getObjectByName(name);
+      if (light instanceof THREE.Light) this.dimmer.light(light, room);
+    }
+    if (this.wallFill) this.dimmer.light(this.wallFill, room);
+    if (this.casinoDecor) this.dimmer.thing(this.casinoDecor, left(LAMP_LEFT));
+    for (const { id, kind } of FURNITURE) {
+      const group = this.furnitureGroups.get(id);
+      const becomes = whenShort(kind);
+      if (!group || becomes === "on") continue;
+      const least = becomes === "dim" ? LAMP_LEFT : MACHINE_LEFT;
+      // (A machine with its last round on is lit until that is over.)
+      this.dimmer.thing(group, becomes === "off" && lowPower() && !dead.has(id) ? 1 : left(least));
     }
   }
 
@@ -7593,6 +7689,7 @@ export class World {
   public handleArcadeControl(deviceId: string, control: "settings"): boolean {
     const device = findDevice(deviceId);
     if (!device || device.kind !== "arcade" || control !== "settings" || !this.isPlayerActive()) return false;
+    if (!this.hasPower(deviceId)) return true;
     const ui = this.arcadeCabinetUI(deviceId, "settings");
     if (deviceFocus.getActiveDeviceId() === deviceId && deviceFocus.replaceFocusedUI(ui)) return true;
     deviceFocus.beginFocus(this.player, device, ui);
@@ -7606,6 +7703,7 @@ export class World {
   ): boolean {
     const device = findDevice(deviceId);
     if (!device || device.kind !== "slotMachine" || !this.isPlayerActive()) return false;
+    if (!this.hasPower(deviceId)) return true;
     const deps = this.slotMachineUIDeps(deviceId);
     // ⚙️ (kick panel) opens the machine's card for anyone, read-only unless
     // they can edit the room; the marquee's service key stays owner-only.
@@ -7679,7 +7777,8 @@ export class World {
     const itemId = separator >= 0 ? seatId!.slice(0, separator) : null;
     const seatedOnSlot = itemId !== null
       && FURNITURE.find((item) => item.id === itemId)?.kind === "slot-machine";
-    if (!seatedOnSlot || deviceFocus.isActive()) {
+    const dead = seatedOnSlot && this.dead.has(itemId);
+    if (!seatedOnSlot || dead || deviceFocus.isActive()) {
       this.seatedSlotSession?.ui.unmount();
       this.seatedSlotSession = null;
       return;
@@ -7707,7 +7806,7 @@ export class World {
     click?: { point: { x: number; z: number }; object: { userData: Record<string, unknown> } },
   ): void {
     const device = findDevice(deviceId);
-    if (!device || !this.isPlayerActive()) return;
+    if (!device || !this.isPlayerActive() || !this.hasPower(deviceId)) return;
 
     if (device.kind === "roomTerminal") {
       const screen = this.wallScreens.get(deviceId) ?? null;

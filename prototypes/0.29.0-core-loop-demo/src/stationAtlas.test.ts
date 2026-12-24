@@ -9,8 +9,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
-  atlasComponent, atlasLayout, atlasPoses, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOnDoor, moduleOverlapAt,
-  modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults,
+  atlasComponent, atlasLayout, atlasPoses, berthsIn, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOnDoor, moduleOverlapAt, notePowerInAtlas,
+  modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults, withSharedAtlasOf,
 } from './stationAtlas';
 import type { BundledAtlasEntry } from './stationAtlas';
 import type { HullPanel } from './hullPanel';
@@ -943,6 +943,172 @@ describe('🏗️ what a module is building travels with the atlas', () => {
     expect(readAtlas()['module-a'].builds).toEqual([news]);
     expect(readAtlas()['module-b']).toBeUndefined();
     expect(readAtlas()['module-c']).toBeUndefined();
+  });
+});
+
+describe('⚡ what a module uses and makes of power travels with the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  const power = { use: 9000, make: 16000, shoreOff: ['e'] };
+  const copy = (over: object, ahead: number) => ({
+    roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + ahead, ...over,
+  });
+
+  it('is harvested, published and read elsewhere, and the later word counts', () => {
+    bind('module-a');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [door] });
+    pushAtlasToDoc();
+    const published = doc.getMap('atlas').get('module-a');
+    store.clear();
+    const peer = new Y.Doc();
+    peer.getMap('atlas').set('module-a', published);
+    bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+    expect(readAtlas()['module-a'].power).toEqual({ ...power, at: expect.any(Number) });
+    const later = { use: 20000, make: 16000, at: Date.now() + 1000 };
+    peer.getMap('atlas').set('module-a', copy({ power: later }, 1000));
+    expect(readAtlas()['module-a'].power).toEqual(later);
+    // An older game in that room says nothing of it, and nonsense says no more.
+    for (const over of [{}, { power: { use: -5, make: 'x' } }]) {
+      peer.getMap('atlas').set('module-a', copy(over, 2000));
+      expect(readAtlas()['module-a'].power).toEqual(later);
+    }
+  });
+
+  it('is not published over a newer word of it', () => {
+    bind('module-self');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 5000);
+    harvestIntoAtlas({
+      roomId: 'module-a', name: 'A', power: { use: 1, make: 1 }, doors: [door, { doorId: 's', targetSeed: 'ssf://room#room=module-gone' }],
+    });
+    clock.mockRestore();
+    const older = [...store];
+    doc.getMap('atlas').set('module-a', copy({ power: { ...power, at: now } }, 0));
+    // (A game whose own list missed that.)
+    for (const [k, v] of older) store.set(k, v);
+    expect(readAtlas()['module-a'].power?.use).toBe(1);
+    pushAtlasToDoc();
+    expect(doc.getMap('atlas').get('module-a')).toMatchObject({ power });
+  });
+
+  it.each([
+    ['the later word, from a room next door', 1000, { use: 5, make: 6 }],
+    ['ours, where that is the later one', -5000, power],
+  ])("a room kept loaded next door: %s counts", (_, ahead, counts) => {
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
+    doc.getMap('atlas').set('module-a', copy({ power: { use: 5, make: 6, at: Date.now() + ahead } }, ahead));
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].power).toMatchObject(counts);
+  });
+
+  it('and one we never heard of is learned from it', () => {
+    doc.getMap('atlas').set('module-a', copy({ power }, 0));
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].power).toEqual(power);
+  });
+
+  /** A station A–B–C, as a player in B has it, and C's own document. */
+  const inTheMiddle = () => {
+    const doors = (...rooms: string[]) => rooms.map((roomId) => ({ doorId: roomId, targetSeed: `ssf://room#room=${roomId}` }));
+    harvestIntoAtlas({ roomId: 'module-c', name: 'C', power, doors: doors('module-b') });
+    bind('module-b');
+    harvestIntoAtlas({ roomId: 'module-b', name: 'B', power, doors: doors('module-a', 'module-c') });
+    pushAtlasToDoc();
+    const c = new Y.Doc();
+    const says = (told: object, ahead: number) => c.getMap('atlas').set('module-c', {
+      roomId: 'module-c', name: 'C', doors: { 'module-b': { targetRoomId: 'module-b' } }, updatedAt: Date.now() + ahead, power: told,
+    });
+    const listen = () => notePowerInAtlas(withSharedAtlasOf(c, readAtlas(), 'module-c'));
+    const inB = () => doc.getMap('atlas').get('module-c') as { power: unknown; updatedAt: number };
+    return { says, listen, inB };
+  };
+
+  it('goes on from the room next door to the one beyond, with the date it had there, once', () => {
+    const { says, listen, inB } = inTheMiddle();
+    const told = { use: 25000, make: 16000, at: Date.now() + 2000 };
+    says(told, 2000);
+    listen();
+    expect(inB().power).toEqual(told);
+    expect(readAtlas()['module-c'].power).toEqual(told);
+    const writes = vi.fn();
+    doc.getMap('atlas').observe(writes);
+    listen();
+    expect(writes).not.toHaveBeenCalled();
+    // A reads it off B's document, and its own older copy of C does not count.
+    const { updatedAt } = inB();
+    store.clear();
+    const a = new Y.Doc();
+    a.getMap('atlas').set('module-c', copy({ roomId: 'module-c', power: { ...power, at: 1000 } }, 0));
+    bindStationAtlasDoc(a, { roomId: 'module-a', isPassagePublic: () => false });
+    expect(updatedAt).toBeLessThan(Date.now() + 2000);
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-b')['module-c'].power).toEqual(told);
+  });
+
+  it('is told on by a copy that is older in all else, and never by an older word in a newer copy', () => {
+    const { says, listen, inB } = inTheMiddle();
+    const told = { use: 25000, make: 16000, at: Date.now() + 2000 };
+    says(told, -60_000);
+    listen();
+    expect(inB().power).toEqual(told);
+    says({ use: 1, make: 1, at: 1000 }, 5000);
+    listen();
+    expect(inB().power).toEqual(told);
+  });
+
+  it('a later word in the room\'s atlas counts, even in a copy older than ours', () => {
+    bind('module-self');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
+    const told = { use: 25000, make: 16000, at: Date.now() + 2000 };
+    doc.getMap('atlas').set('module-a', copy({ name: 'Old', power: told }, -60_000));
+    expect(readAtlas()['module-a']).toMatchObject({ name: 'A', power: told });
+  });
+
+  it('several rooms next door may be asked in any order', () => {
+    inTheMiddle();
+    const copies = [[25000, 300], [9000, 200]].map(([use, ahead]) => {
+      const next = new Y.Doc();
+      next.getMap('atlas').set('module-c', {
+        roomId: 'module-c', name: 'C', updatedAt: Date.now() + ahead, power: { use, make: 16000, at: Date.now() + ahead },
+        doors: { 'module-b': { targetRoomId: 'module-b' }, ...(ahead === 300 && { x: { targetRoomId: 'module-x' } }) },
+      });
+      return next;
+    });
+    for (const order of [copies, [...copies].reverse()]) {
+      const seen = order.reduce((known, next) => withSharedAtlasOf(next, known, 'module-c'), readAtlas());
+      expect(seen['module-c'].power?.use).toBe(25000);
+      expect(Object.keys(seen['module-c'].doors)).toEqual(['module-b', 'x']);
+    }
+  });
+
+  it('keeps its date while it stays the same, and one from a clock far ahead holds nothing up', () => {
+    bind('module-a');
+    const clock = vi.spyOn(Date, 'now');
+    const at = (now: number, use: number) => {
+      clock.mockReturnValue(now);
+      harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { use, make: 16000 }, doors: [door] });
+      return readAtlas()['module-a'].power?.at;
+    };
+    expect(at(10_000, 9000)).toBe(10_000);
+    expect(at(20_000, 9000)).toBe(10_000);
+    expect(at(30_000, 8000)).toBe(30_000);
+    // (A clock set back.)
+    expect(at(25_000, 7000)).toBe(30_001);
+    clock.mockRestore();
+    doc.getMap('atlas').set('module-a', copy({ power: { use: 1, make: 1, at: Date.now() + 1e12 } }, 1000));
+    expect(readAtlas()['module-a'].power).toMatchObject({ use: 7000 });
+  });
+});
+
+describe('⚓ berths', () => {
+  const ship = (transient: boolean, farDoor?: string) => ({ doorId: 'e', targetSeed: 'ssf://room#room=ship', transient, ...(farDoor && { farDoor }) });
+
+  it('a docking both rooms tell of is one, a ship that only one tells of is half, and a gangway is none', () => {
+    harvestIntoAtlas({ roomId: 'hub', name: 'Hub', doors: [ship(true, 'w'), { doorId: 'n', targetSeed: 'ssf://room#room=lab' }] });
+    harvestIntoAtlas({ roomId: 'lab', name: 'Lab', doors: [{ doorId: 's', targetSeed: 'ssf://room#room=hub' }] });
+    expect(berthsIn(readAtlas())).toEqual([{ both: false, ends: [{ roomId: 'hub', doorId: 'e' }], names: 'ship' }]);
+    harvestIntoAtlas({ roomId: 'ship', name: 'Ship', doors: [{ doorId: 'w', targetSeed: 'ssf://room#room=hub', transient: true, farDoor: 'e' }] });
+    const berths = berthsIn(readAtlas());
+    expect(berths).toHaveLength(1);
+    expect(berths[0].both).toBe(true);
+    expect(berths[0].ends).toEqual(expect.arrayContaining([{ roomId: 'hub', doorId: 'e' }, { roomId: 'ship', doorId: 'w' }]));
   });
 });
 

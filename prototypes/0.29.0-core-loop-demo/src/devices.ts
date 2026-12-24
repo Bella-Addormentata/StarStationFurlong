@@ -262,6 +262,9 @@ import {
   skipLine,
   type HelmAnnouncer,
 } from './shipPilot';
+import { powerHere } from './powerHere';
+import { powerSectionHtml, screenPower, type ScreenPower } from './powerPanel';
+import { gridHere, lowPower } from './powerState';
 import { rowText } from './departuresBoard';
 import type { BoardView } from './departuresBoard';
 import { readBoardSetting, subscribeDepartures, writeBoardSetting } from './departuresDoc';
@@ -406,6 +409,9 @@ export interface WallComputerStatus {
   roomName: string;
   peers: number;
   nodeOnline: boolean;
+  /** ⚡ The station's power, and LOW POWER while there is too little of it;
+   *  absent while it is not known. */
+  power?: ScreenPower;
   /** 🚏📋 A departures board's rows (build notes A6): World fills them per
    *  screen, for the screens that ask (WallScreenHandle.departures); the
    *  plain terminal ignores them. */
@@ -644,6 +650,8 @@ export interface SlotMachineVisualHandle {
   showMessage(message: string): void;
   /** Animate the physical axle/arm through one pull-and-return cycle. */
   pullLever(): void;
+  /** Are the lever or the reels still moving, as of the last update? */
+  busy(): boolean;
 }
 
 /**
@@ -664,6 +672,8 @@ export interface CoinPusherVisualHandle {
   /** A short light pulse at a hole that fades back out. The cabinet fires it
    *  itself for every settled drop, so spectators see drops too. */
   triggerDropFx(hole: 0 | 1 | 2): void;
+  /** Is anyone's coin still on its way down, as of the last update? */
+  busy(): boolean;
   /** Free the chip geometry and both chip materials. They exist before any
    *  chip is drawn, and each chip mesh holds only one material, so a
    *  traversal of the cabinet can't reach them all. World calls this once,
@@ -782,7 +792,8 @@ export function readLiveRoomStatus(): WallComputerStatus {
     ?? document.getElementById('room-name-display'))?.textContent?.trim() || 'FURLONG LOBBY';
   const peers = parseInt(document.getElementById('net-peers-seen')?.textContent ?? '', 10) || 0;
   const nodeOnline = (document.getElementById('node-status')?.textContent ?? '').includes('ONLINE');
-  return { roomName, peers, nodeOnline };
+  const power = screenPower(gridHere(), lowPower());
+  return { roomName, peers, nodeOnline, ...(power && { power }) };
 }
 
 /** Live P2P link status text ('CONNECTED' / 'OFFLINE') from the HUD row. */
@@ -888,6 +899,16 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
     if (p2pEl) {
       p2pEl.textContent = p2p;
       p2pEl.style.color = p2p.includes('CONNECTED') ? '#00E676' : '#FF1744';
+    }
+
+    // ⚡ What the module uses and makes, and LOW POWER in red.
+    const powerEl = panel.querySelector<HTMLElement>('#device-terminal-power');
+    if (powerEl) {
+      const html = powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
+      if (powerEl.dataset.shown !== html) {
+        powerEl.dataset.shown = html;
+        powerEl.innerHTML = html;
+      }
     }
 
     // Adjacent-module line: v1 has no doorPairings/multi-module telemetry —
@@ -1188,6 +1209,7 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
           <span>NODE: <span id="device-terminal-node" style="font-weight:bold;">--</span></span>
           <span>P2P: <span id="device-terminal-p2p" style="font-weight:bold;">--</span></span>
         </div>
+        <div id="device-terminal-power" style="border:1px solid rgba(212,168,75,0.18); border-radius:6px; padding:8px 10px;"></div>
         <canvas id="device-terminal-map" width="${CANVAS_RES}" height="${CANVAS_RES}"
           style="width:${CANVAS_CSS}px; height:${CANVAS_CSS}px; align-self:center; border:1px solid rgba(62,146,184,0.35); border-radius:6px;"></canvas>
         ${deps.editRoom ? `
@@ -6040,6 +6062,11 @@ export function createSlotMachineUI(
   };
 
   const pullLever = async (): Promise<void> => {
+    // ⚡ The last spin goes on without power; another one does not start.
+    if (lowPower()) {
+      tell('NO POWER', 'The slot machine has no power.');
+      return;
+    }
     deps.onPull?.();
     if (pullStopped()) return;
     const key = pendingSlotKey(deps.itemId, myId);
@@ -6504,7 +6531,9 @@ export function createCoinPusherUI(deps: CoinPusherUIDeps): DeviceUI {
   const insert = (): void => {
     const state = readCoinPusherState(deps.itemId);
     const operator = coinPusherOperatorState();
-    if (!state || operator !== 'ready') {
+    if (lowPower()) {
+      say('NO POWER');
+    } else if (!state || operator !== 'ready') {
       // A drop made while the operator is still starting up would reach it
       // too late to keep its timing.
       say(operator === 'starting'

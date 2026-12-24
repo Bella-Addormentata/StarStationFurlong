@@ -1,0 +1,91 @@
+/**
+ * ⚡ What a module uses and makes (power.ts).
+ */
+import { describe, expect, it } from 'vitest';
+import { FURNITURE, FURNITURE_DEFS, type FurnitureKind } from './furniture';
+import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, kw, lineName, modulePower, powerName, whenShort } from './power';
+import { ROOM_TEMPLATES } from './roomTemplates';
+
+const DIMS = { cols: 2, rows: 2 };
+
+describe('what a module uses and makes', () => {
+  it('an empty one: air and lights by its size, against its own cell', () => {
+    expect(modulePower({ cols: 2, rows: 3 }, [], 0)).toEqual({
+      uses: [{ name: 'air', count: 1, watts: 6 * AIR_W }, { name: 'lights', count: 1, watts: 6 * LIGHTS_W }],
+      makes: [{ name: 'power cell', count: 1, watts: 6 * CELL_W }],
+      use: 6 * (AIR_W + LIGHTS_W),
+      make: 6 * CELL_W,
+    });
+  });
+
+  it('each thing adds its own, told together by name with the most first; what takes none is not told of', () => {
+    const { uses, use } = modulePower(DIMS, ['slot-machine', 'armchair-left', 'workshop', 'slot-machine', 'smart-tv', 'tv-stand'], 0);
+    expect(uses.slice(2)).toEqual([
+      { name: 'workshop', count: 1, watts: 5000 }, { name: 'slot machine', count: 2, watts: 600 }, { name: 'TV', count: 2, watts: 600 },
+    ]);
+    expect(use).toBe(4 * (AIR_W + LIGHTS_W) + 6200);
+  });
+
+  it('solar cells add by the square metre', () => {
+    expect(modulePower(DIMS, [], 72).makes[1]).toEqual({ name: 'solar panels', count: 1, watts: 72 * SOLAR_W });
+  });
+
+  it('a kind only a newer game knows is worth nothing', () => {
+    expect(modulePower(DIMS, ['warp-core' as FurnitureKind, 'constructor' as FurnitureKind], 0).use).toBe(modulePower(DIMS, [], 0).use);
+  });
+
+  it('every kind of furniture says what it takes, in whole watts', () => {
+    expect(Object.keys(POWER_USE).sort()).toEqual(Object.keys(FURNITURE_DEFS).sort());
+    for (const watts of Object.values(POWER_USE)) expect(Number.isInteger(watts) && watts >= 0).toBe(true);
+  });
+
+  it('a new home, and every room there is to pick, has enough of its own', () => {
+    for (const { id, items } of [{ id: 'home', items: FURNITURE }, ...ROOM_TEMPLATES]) {
+      const { use, make } = modulePower(DIMS, items.map(({ kind }) => kind), 0);
+      expect(use, id).toBeLessThan(make);
+    }
+  });
+});
+
+describe('what goes on when there is too little', () => {
+  it('lights burn low, machines and games stop, and what gets a player out of it goes on', () => {
+    for (const kind of ['chandelier', 'lamp-table', 'neon-ring'] as const) expect(whenShort(kind)).toBe('dim');
+    for (const kind of ['slot-machine', 'arcade-cabinet', 'computer-desk', 'smart-tv', 'workshop', 'ore-cutter', 'map-table'] as const) {
+      expect(whenShort(kind)).toBe('off');
+    }
+    for (const kind of ['wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm'] as const) expect(whenShort(kind)).toBe('on');
+  });
+
+  it('what takes no power never minds', () => {
+    for (const [kind, watts] of Object.entries(POWER_USE)) if (watts === 0) expect(whenShort(kind as FurnitureKind)).toBe('on');
+  });
+});
+
+describe('the news a module gives of it', () => {
+  it('is read back as written', () => {
+    expect(cleanPower({ use: 100, make: 200 })).toEqual({ use: 100, make: 200 });
+    expect(cleanPower({ use: 100, make: 200, shoreOff: ['east'], more: 1 })).toEqual({ use: 100, make: 200, shoreOff: ['east'] });
+  });
+
+  it.each([
+    null, 'x', {}, { use: 1 }, { use: -1, make: 1 }, { use: 1.5, make: 1 }, { use: NaN, make: 1 }, { use: 1, make: Infinity }, { use: 1e12, make: 1 },
+  ])('%j makes no sense', (v) => {
+    expect(cleanPower(v)).toBeUndefined();
+  });
+
+  it('keeps no door ids that are none, and no endless list of them', () => {
+    expect(cleanPower({ use: 1, make: 1, shoreOff: ['', 3, 'x'.repeat(500), 'e'] })).toEqual({ use: 1, make: 1, shoreOff: ['e'] });
+    expect(cleanPower({ use: 1, make: 1, shoreOff: Array.from({ length: 1000 }, (_, i) => `d${i}`) })?.shoreOff).toHaveLength(64);
+    expect(cleanPower({ use: 1, make: 1, shoreOff: 'east' })).toEqual({ use: 1, make: 1 });
+    expect(cleanPower({ use: 1, make: 1, at: 5 })).toEqual({ use: 1, make: 1, at: 5 });
+    for (const at of [-5, NaN, Infinity, 'x']) expect(cleanPower({ use: 1, make: 1, at })).toEqual({ use: 1, make: 1 });
+  });
+});
+
+it('in words', () => {
+  expect([0, 300, 12_000, 12_549, 1_234_000].map(kw)).toEqual(['0 kW', '0.3 kW', '12 kW', '12.5 kW', '1,234 kW']);
+  expect(powerName('ore-cutter')).toBe('ore cutter');
+  expect(powerName('charging-dock')).toBe('robot dock');
+  expect(lineName({ name: 'slot machine', count: 4 })).toBe('4 × slot machine');
+  expect(lineName({ name: 'helm', count: 1 })).toBe('helm');
+});

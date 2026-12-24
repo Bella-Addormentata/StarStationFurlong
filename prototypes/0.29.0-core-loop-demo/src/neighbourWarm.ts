@@ -44,6 +44,8 @@ export interface NeighbourWarmer {
   seedDoc(doc: Y.Doc, roomId: string): boolean;
   /** The rooms with an open session (diagnostics, tests). */
   warmRoomIds(): string[];
+  /** Those rooms' own documents, to read what they tell of their stations. */
+  warmDocs(): Array<{ roomId: string; doc: Y.Doc }>;
   /** Hang up everything. */
   closeAll(): void;
 }
@@ -211,6 +213,10 @@ export function createNeighbourWarmer(deps: NeighbourWarmerDeps, max = MAX_WARM_
 
     warmRoomIds() {
       return [...entries.values()].filter((e) => e.session && !e.session.closed).map((e) => e.roomId);
+    },
+
+    warmDocs() {
+      return [...entries.values()].flatMap(({ roomId, session }) => (session && !session.closed && !isKeyed(session.doc) ? [{ roomId, doc: session.doc }] : []));
     },
 
     closeAll() {
