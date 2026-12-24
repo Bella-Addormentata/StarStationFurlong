@@ -165,10 +165,10 @@ pub fn enqueue(queue: &mut VecDeque<KnockRequest>, req: KnockRequest) -> bool {
 /// The request the knock arm tries next, and whether the player waits for
 /// it: the first queued one `awaited` says so of; else the first, where
 /// the arm takes the others at this tick (`others`), and none where it
-/// does not. The rest keep their order. While a knock the player waits
-/// for is queued the arm tries those alone, on a rest of their own
-/// (`chia_publish::KnockRests`), so `others` is off then. Only a build
-/// that writes has a knock arm to ask.
+/// does not. The rest keep their order. While the player waits for a knock
+/// the arm tries that one alone, on a rest of its own
+/// (`chia_publish::AwaitedKnocks`, `chia_publish::KnockRests`), so `others`
+/// is off then. Only a build that writes has a knock arm to ask.
 #[cfg(feature = "chia-publish")]
 pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockRequest) -> bool, others: bool) -> Option<(KnockRequest, bool)> {
     match queue.iter().position(awaited) {
@@ -192,6 +192,14 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
 /// waits out is the chain's time and not the node's own turns. Every other
 /// knock keeps its turn and its spacing.
 ///
+/// **Whom the pass names.** The same cap says which computers the room's
+/// pass names by their contact cards, in the pass's order. The first is the
+/// one it was made on, as a rule the friend's who has just sent it, and so
+/// the one most likely to be on: where knocks on several of them are asked
+/// for, theirs goes first ([`KnockAsks::place`]). A dial to any of them asks
+/// for the knock, whatever room it was begun for
+/// ([`KnockAsks::rooms_naming`], `crate::rooms_waiting_on`).
+///
 /// **Kept.** A dial that ends with every path failed while LIST ME is off,
 /// or while no publisher runs, queues no knock: a knock is a Phone Book
 /// write, and the player's switch covers it. Its request is kept here
@@ -207,8 +215,16 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
 /// own half hour.
 #[derive(Debug, Default)]
 pub struct KnockAsks {
-    asked: HashMap<String, Moment>,
+    asked: HashMap<String, Asked>,
     kept: VecDeque<(KnockRequest, Moment)>,
+}
+
+/// What a page said last of a room the player waits for: when, and whom the
+/// room's pass names (`chia_rooms::cap_awaited`).
+#[derive(Debug)]
+struct Asked {
+    at: Moment,
+    named: Vec<String>,
 }
 
 /// A moment by two clocks, of which the one that says more counts
@@ -237,23 +253,47 @@ impl Moment {
 }
 
 impl KnockAsks {
-    /// A page said at `now` that the player waits for `room`. Bounded:
-    /// what was said longer than [`AWAITED_FOR_SECS`] ago goes, and past
+    /// A page said at `now` that the player waits for `room`, whose pass
+    /// names the computers `named`. A cap that names none, as of a session
+    /// that came by a door, leaves those an earlier one named. Bounded: what
+    /// was said longer than [`AWAITED_FOR_SECS`] ago goes, and past
     /// [`MAX_AWAITED_ROOMS`] the room said longest ago.
-    pub fn ask(&mut self, room: &str, now: Moment) {
-        self.asked.retain(|_, at| at.within(now, AWAITED_FOR_SECS));
+    pub fn ask(&mut self, room: &str, named: Vec<String>, now: Moment) {
+        self.asked.retain(|_, asked| asked.at.within(now, AWAITED_FOR_SECS));
         if self.asked.len() >= MAX_AWAITED_ROOMS && !self.asked.contains_key(room) {
-            if let Some(oldest) = self.asked.iter().min_by_key(|(room, at)| (at.steady, (*room).clone())).map(|(room, _)| room.clone()) {
+            if let Some(oldest) = self.asked.iter().min_by_key(|(room, asked)| (asked.at.steady, (*room).clone())).map(|(room, _)| room.clone()) {
                 self.asked.remove(&oldest);
             }
         }
-        self.asked.insert(room.to_string(), now);
+        let asked = self.asked.entry(room.to_string()).or_insert_with(|| Asked { at: now, named: Vec::new() });
+        asked.at = now;
+        if !named.is_empty() {
+            asked.named = named;
+        }
     }
 
     /// Whether a page said within [`AWAITED_FOR_SECS`] before `now` that the
     /// player waits for `room`.
     pub fn awaited(&self, room: &str, now: Moment) -> bool {
-        self.asked.get(room).is_some_and(|at| at.within(now, AWAITED_FOR_SECS))
+        self.asked.get(room).is_some_and(|asked| asked.at.within(now, AWAITED_FOR_SECS))
+    }
+
+    /// The rooms a page said within [`AWAITED_FOR_SECS`] before `now` that the
+    /// player waits for, and whose pass names the computer `host`: the one
+    /// asked for last first.
+    pub fn rooms_naming(&self, host: &str, now: Moment) -> Vec<String> {
+        let mut rooms: Vec<(&String, &Asked)> =
+            self.asked.iter().filter(|(_, asked)| asked.at.within(now, AWAITED_FOR_SECS) && asked.named.iter().any(|named| named == host)).collect();
+        rooms.sort_by_key(|(room, asked)| (std::cmp::Reverse(asked.at.steady), room.as_str()));
+        rooms.into_iter().map(|(room, _)| room.clone()).collect()
+    }
+
+    /// Where `host` stands among the computers that the pass of `room` names,
+    /// counted from 0, and `usize::MAX` for one it does not name: the order the
+    /// knocks the player waits for go out in (`chia_publish::AwaitedKnocks`).
+    #[cfg(feature = "chia-publish")]
+    pub fn place(&self, room: &str, host: &str) -> usize {
+        self.asked.get(room).and_then(|asked| asked.named.iter().position(|named| named == host)).unwrap_or(usize::MAX)
     }
 
     /// Keep `req`, which a dial asked for at `now` and this node could not
@@ -1189,14 +1229,14 @@ mod tests {
         let t = |secs: u64| clocks(secs, secs);
         let mut asks = KnockAsks::default();
         assert!(!asks.awaited("r", t(0)), "nothing said, nothing waited for");
-        asks.ask("r", t(0));
+        asks.ask("r", Vec::new(), t(0));
         assert!(asks.awaited("r", t(0)));
         assert!(!asks.awaited("s", t(0)), "another room is not");
         assert!(asks.awaited("r", t(1799)));
         assert!(!asks.awaited("r", t(1800)), "half an hour on, no longer");
         assert!(!asks.awaited("r", clocks(9 * 3600, 60)), "nor in the morning: the wall clock went on while the computer slept, and that is enough");
         // Said again, the time counts from the later word.
-        asks.ask("r", t(600));
+        asks.ask("r", Vec::new(), t(600));
         assert!(asks.awaited("r", t(1800)));
         assert!(!asks.awaited("r", t(600 + 1800)));
         // The wall clock was put right by two minutes, a minute after the
@@ -1206,7 +1246,7 @@ mod tests {
         // Set back by hours, it gets to the word again hours later: over.
         assert!(!asks.awaited("r", clocks(600, 600 + 5 * 3600)) && !asks.awaited("r", clocks(601, 601 + 5 * 3600)));
         // And a word said by then finds none of it left.
-        asks.ask("s", clocks(599, 599 + 5 * 3600));
+        asks.ask("s", Vec::new(), clocks(599, 599 + 5 * 3600));
         assert_eq!(asks.asked.len(), 1);
         assert!(asks.awaited("s", clocks(600, 600 + 5 * 3600)));
 
@@ -1214,16 +1254,47 @@ mod tests {
         // ran out goes at the next word whatever the count.
         let mut many = KnockAsks::default();
         for i in 0..MAX_AWAITED_ROOMS {
-            many.ask(&format!("room-{i}"), t(i as u64));
+            many.ask(&format!("room-{i}"), Vec::new(), t(i as u64));
         }
-        many.ask("room-0", t(100));
+        many.ask("room-0", Vec::new(), t(100));
         assert_eq!(many.asked.len(), MAX_AWAITED_ROOMS, "one already there takes no new place");
-        many.ask("one-more", t(101));
+        many.ask("one-more", Vec::new(), t(101));
         assert_eq!(many.asked.len(), MAX_AWAITED_ROOMS);
         assert!(!many.awaited("room-1", t(101)), "the one said longest ago went");
         assert!(many.awaited("room-0", t(101)) && many.awaited("one-more", t(101)));
-        many.ask("late", t(AWAITED_FOR_SECS + 50));
+        many.ask("late", Vec::new(), t(AWAITED_FOR_SECS + 50));
         assert_eq!(many.asked.len(), 3, "room-0, one-more and late: the rest ran out");
+    }
+
+    /// Whom the pass of a room names is kept with the ask, in the pass's
+    /// order: a dial to one of them finds the rooms that wait for it, the one
+    /// asked for last first, for as long as the ask counts.
+    #[test]
+    fn the_computers_a_rooms_pass_names_are_kept_with_the_ask() {
+        let clocks = clocks();
+        let t = |secs: u64| clocks(secs, secs);
+        let named = |hosts: &[&str]| hosts.iter().map(|host| host.to_string()).collect::<Vec<_>>();
+        let mut asks = KnockAsks::default();
+        asks.ask("r", named(&["friend", "owner"]), t(0));
+        asks.ask("s", named(&["owner"]), t(10));
+        asks.ask("by-a-door", Vec::new(), t(20));
+        assert_eq!(asks.rooms_naming("friend", t(20)), ["r"]);
+        assert_eq!(asks.rooms_naming("owner", t(20)), ["s", "r"], "the one asked for last first");
+        assert!(asks.rooms_naming("somebody else", t(20)).is_empty());
+        assert_eq!(asks.rooms_naming("owner", t(1800)), ["s"], "for half an hour from the page's word");
+        #[cfg(feature = "chia-publish")]
+        {
+            assert_eq!((asks.place("r", "friend"), asks.place("r", "owner"), asks.place("s", "owner")), (0, 1, 0));
+            assert_eq!((asks.place("r", "somebody else"), asks.place("t", "owner")), (usize::MAX, usize::MAX), "one it does not name comes last");
+        }
+        // Said again without a card, those named before stand; another pass's
+        // take their place.
+        asks.ask("r", Vec::new(), t(30));
+        assert_eq!(asks.rooms_naming("owner", t(30)), ["r", "s"]);
+        asks.ask("r", named(&["another friend"]), t(40));
+        assert_eq!(asks.rooms_naming("another friend", t(40)), ["r"]);
+        assert!(asks.rooms_naming("friend", t(40)).is_empty());
+        assert_eq!(asks.rooms_naming("owner", t(40)), ["s"]);
     }
 
     #[test]

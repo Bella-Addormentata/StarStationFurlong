@@ -2,7 +2,8 @@
  * 🧭 The room the player was last in, where every start goes back to (owner,
  * 2026-12-22: "The player should always load at their last known location").
  *
- * Kept on this computer, as the way in that the last visit had:
+ * Kept on this computer, as the way in that the last visit had, with what a
+ * pass pasted there has added to it:
  *
  *  - A room counts once its own state has been here (main.ts joinRoomAtEpoch).
  *    The empty copy of a room that never answered is no place to go back to.

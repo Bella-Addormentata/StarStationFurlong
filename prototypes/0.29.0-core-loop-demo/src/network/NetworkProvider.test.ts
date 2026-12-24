@@ -525,21 +525,21 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     await provider.connect(joined);
     await vi.waitFor(() => expect(caps(wt)).toHaveLength(1));
     expect(caps(wt)[0].memberCards).toEqual([first.nodeCard]);
-    // Pasted while the player stands in the room, which has answered: its key and its bridge stay the session's own.
+    // Pasted while the player stands in a room whose key this computer has at first hand: key and bridge stay the session's own.
     const record = provider.takePassRoutes({ ...PASS, roomKeyB64: 'b3RoZXI=', wtUrl: 'https://192.0.2.7:4443', memberHints: [second] }, true);
     expect(record).toBe(provider.getBootRecord());
     expect(record).toEqual({ ...joined, memberHints: [first, second] });
     await provider.refreshRoomCap();
     expect(caps(wt)[1]).toMatchObject({ roomKeyB64: 'a2V5', memberCards: [first.nodeCard, second.nodeCard] });
     // A pass to another room adds nothing here.
-    for (const answered of [true, false]) expect(provider.takePassRoutes({ ...PASS, roomId: 'elsewhere', memberHints: [elsewhere] }, answered)).toBe(record);
+    for (const keepsKey of [true, false]) expect(provider.takePassRoutes({ ...PASS, roomId: 'elsewhere', memberHints: [elsewhere] }, keepsKey)).toBe(record);
     await provider.refreshRoomCap();
     expect(caps(wt)[2].memberCards).toEqual([first.nodeCard, second.nodeCard]);
-    // Nobody has answered: the session goes by the key those cards came with, its bridge its own still.
-    const unanswered = provider.takePassRoutes({ ...PASS, roomKeyB64: 'b3RoZXI=', wtUrl: 'https://192.0.2.7:4443', memberHints: [second] }, false);
-    expect(unanswered).toEqual({ ...record, roomKeyB64: 'b3RoZXI=' });
+    // In any other room the session goes by the key those cards came with, and names their computers first, its bridge its own still.
+    const theirs = provider.takePassRoutes({ ...PASS, roomKeyB64: 'b3RoZXI=', wtUrl: 'https://192.0.2.7:4443', memberHints: [second] }, false);
+    expect(theirs).toEqual({ ...record, roomKeyB64: 'b3RoZXI=', memberHints: [second, first] });
     await provider.refreshRoomCap();
-    expect(caps(wt)[3]).toMatchObject({ roomKeyB64: 'b3RoZXI=', memberCards: [first.nodeCard, second.nodeCard] });
+    expect(caps(wt)[3]).toMatchObject({ roomKeyB64: 'b3RoZXI=', memberCards: [second.nodeCard, first.nodeCard] });
     await provider.disconnect();
   });
 });

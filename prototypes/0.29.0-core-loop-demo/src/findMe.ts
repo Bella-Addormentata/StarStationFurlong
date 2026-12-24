@@ -341,7 +341,7 @@ export const findMeWalletFailed = (why: string): string => `Your SSF wallet coul
 export const FIND_ME_WALLET_UNSEEN = `Your computer answered that it made the SSF wallet, but it does not show one on now, so LIST ME was left off. Look in ${WALLET_WHERE}: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}), then turn LIST ME on in ${LIST_ME_WHERE}.`;
 /** No node answered after the wallet's turn, or none in time for the page
  *  (`late`): it may have made one, or be making one still. */
-export const FIND_ME_WALLET_UNKNOWN = `Your computer has not said whether it made your SSF wallet, so LIST ME was left off. Look in ${WALLET_WHERE} in a minute: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}).`;
+export const FIND_ME_WALLET_UNKNOWN = `It is not known yet whether your SSF wallet was made, so LIST ME was left off. Look in ${WALLET_WHERE} in a minute: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}).`;
 export const findMeListFailed = (why: string): string => `LIST ME could not be turned on: ${plainly(why)}.`;
 /** The wallet came on and LIST ME did not: the wallet stays, and its words
  *  want writing down ([`findMeFailureText`]). */
@@ -437,11 +437,12 @@ export function findMeEndHint(ok: boolean, words: FindMeWords = 'none'): string 
 
 /** When the room of the invite is asked for once more after LIST ME came on.
  *  A computer is dialed once at a time, so the ask at the turn's end starts no
- *  dial while the node dials that computer by itself. A dial off the room's
- *  list goes on to the knock all the same (`list_dial_asks_the_chain` in the
- *  node's main.rs). The three minutes it holds to an address it has read on
- *  the chain (`HOLD_WINDOW` in chia_watch.rs) end without one, so the second
- *  ask comes after those. */
+ *  dial while the node dials that computer already. A dial that nobody answers
+ *  ends in the knock all the same, whatever room it was begun for
+ *  (`rooms_waiting_on` in the node's main.rs). Only the three minutes for which
+ *  the node's watcher holds to an address it has read on the chain
+ *  (`HOLD_WINDOW` in chia_watch.rs) end without one, so the second ask comes
+ *  after those. */
 export const FIND_ME_ASK_AGAIN_MS = 200_000;
 
 /** How often, and how far apart, the fingerprint is read after a turn while

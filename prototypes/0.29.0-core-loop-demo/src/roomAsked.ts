@@ -3,7 +3,8 @@
  * JUMP into a room of that list before it is ready, an invite link the game
  * was opened with, START AT HOME on the title for a home that was not made on
  * this computer, the home the SpacePhone looks for, and the one that LET
- * FRIENDS FIND ME has just turned LIST ME on for (findMe.ts).
+ * FRIENDS FIND ME stood for when LIST ME came on, by its CONFIRM or in the
+ * Network rows (findMe.ts).
  * For half an hour from the ask, or until they are in the room and the room
  * itself is here, the player counts as waiting for it, and the room's cap says
  * so to this computer's node (`awaited`, roomCap.ts).

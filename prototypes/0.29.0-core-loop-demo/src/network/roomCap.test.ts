@@ -544,9 +544,9 @@ describe('an address with the pass held to that room beside it (withPassCards)',
 
   it("brings the invite's cards, and the room key they are good for", () => {
     const out = withPassCards(door, invite);
-    // The way in stays the address's own: its bridge, and its computers first.
+    // The bridge stays the address's own.
     expect(out).toMatchObject({ roomId: 'R', wtUrl: 'https://127.0.0.1:4443', certHashesB64: ['local'] });
-    expect(out.memberHints).toEqual(withPassRoutes(door, invite).memberHints);
+    expect(out.memberHints).toEqual([...invite.memberHints, ...door.memberHints].map((hint) => expect.objectContaining(hint)));
     expect(memberCardsOf(out.memberHints)).toEqual([signed('friend')]);
     expect(out.roomKeyB64).toBe('aW52aXRl');
     expect(door.roomKeyB64).toBe('ZG9vcg=='); // nothing written to the address handed in
@@ -560,7 +560,20 @@ describe('an address with the pass held to that room beside it (withPassCards)',
     const forged = { ...invite, memberHints: [{ irohNodeId: nodeOf('friend'), nodeCard: { ...signed('friend'), sig: 'ff'.repeat(64) } }] };
     expect(withPassCards(door, forged).roomKeyB64).toBe('ZG9vcg==');
     const { roomKeyB64: _none, ...keyless } = invite;
-    expect(withPassCards(door, keyless)).toEqual(withPassRoutes(door, invite));
+    expect(withPassCards(door, keyless)).toEqual({ ...withPassCards(door, invite), roomKeyB64: 'ZG9vcg==' });
+  });
+
+  it("puts the pass's computers first, in its own order: the one it was made on is knocked on first", () => {
+    // The door names the owner's computer, which the friend's invite names after their own.
+    const owned = { ...door, memberHints: [{ irohNodeId: nodeOf('owner'), irohDirectAddrs: ['198.51.100.7:4000'] }, ...door.memberHints] };
+    const both = { ...invite, memberHints: [...invite.memberHints, { irohNodeId: nodeOf('owner'), nodeCard: signed('owner') }] };
+    const out = withPassCards(owned, both);
+    expect(out.memberHints?.map((hint) => hint.irohNodeId)).toEqual(['friend', 'owner', 'next door'].map(nodeOf));
+    expect(out.memberHints?.[1].irohDirectAddrs).toEqual(['198.51.100.7:4000']); // the door's route to them goes along
+    expect(memberCardsOf(out.memberHints)).toEqual([signed('friend'), signed('owner')]);
+    // A pass with no card keeps the address's order: nobody is knocked on by it.
+    const cardless = { ...both, memberHints: both.memberHints.map(({ irohNodeId }) => ({ irohNodeId })) };
+    expect(withPassCards(owned, cardless).memberHints?.map((hint) => hint.irohNodeId)).toEqual(['owner', 'next door', 'friend'].map(nodeOf));
   });
 
   it('takes nothing from a pass to another room', () => {

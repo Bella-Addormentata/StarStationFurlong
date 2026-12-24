@@ -640,8 +640,9 @@ describe('the modules in the game (main.ts)', () => {
 
   it('goes through a door by every computer that keeps the module', () => {
     // …and by the pass their ACCESS list holds for it, whose contact card a door's address does not carry: the node would drop the
-    // knock that the pass asked for (chia_rooms.rs may_use_cards), or write it under a key its reader does not look under.
-    expect(bodyOf('async function performRoomSwap(')).toContain('const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");\n    const target = await resolveBridgeBootstrap(withListedRoutes(held ? withPassCards(imported, held) : imported, Date.now()));');
+    // knock that the pass asked for (chia_rooms.rs may_use_cards), or write it under a key its reader does not look under. That key is
+    // no better than the door's in a room this computer hosts, or in the welcome room: a guest's pass may hold one of their own making.
+    expect(bodyOf('async function performRoomSwap(')).toContain('const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");\n    const joined = held ? (roomKeyHeldHere(imported.roomId) ? withPassRoutes : withPassCards)(imported, held) : imported;\n    const target = await resolveBridgeBootstrap(withListedRoutes(joined, Date.now()));');
   });
 
   it('shows the player\'s own deeds alone, wherever it shows any', () => {

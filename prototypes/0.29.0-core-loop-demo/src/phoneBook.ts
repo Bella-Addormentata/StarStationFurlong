@@ -196,9 +196,10 @@ function listedTitle(p: ChiaPresence): string {
  *  node that writes its listing from burner keys says in its own words what
  *  its listing waits for: when this edition's goes out (at a random time in
  *  its first day, within about an hour, or within about 20 minutes of a
- *  change), that the chain is busy or the lobby dish has no mojo ready (and,
- *  where it holds, that last week's listing still works), or that the hint
- *  rule holds a rewrite until the next edition. The promise shows only when
+ *  change), that a knock for a room the player asked for goes first, that the
+ *  chain is busy or the lobby dish has no mojo ready (and, where it holds, that
+ *  last week's listing still works), or that the hint rule holds a rewrite
+ *  until the next edition. The promise shows only when
  *  the node reports nothing in the way, which on that path means the write
  *  is due now. */
 function outdatedReason(p: ChiaPresence, error: string | undefined): string {

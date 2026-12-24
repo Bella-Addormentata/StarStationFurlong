@@ -446,7 +446,7 @@ describe('what ACCESS says afterwards', () => {
       expect(line).not.toMatch(/LET FRIENDS FIND ME|NOT NOW|CONFIRM/);
     }
     // With no answer, or no node to ask, what came on is not known, and that is what is said.
-    expect(FIND_ME_WALLET_UNKNOWN).toBe("Your computer has not said whether it made your SSF wallet, so LIST ME was left off. Look in the SpacePhone's 🏦 BANK in a minute: if a wallet is on there, write down its 24 words (OPEN BACKUP WINDOW).");
+    expect(FIND_ME_WALLET_UNKNOWN).toBe("It is not known yet whether your SSF wallet was made, so LIST ME was left off. Look in the SpacePhone's 🏦 BANK in a minute: if a wallet is on there, write down its 24 words (OPEN BACKUP WINDOW).");
     expect(findMeListUnknown(false)).toBe('Your computer stopped answering, so it is not known yet whether LIST ME came on: look in ⚙️ SETTINGS → 🌐 NETWORK in a minute.');
     expect(findMeListUnknown(true)).toBe(`${findMeListUnknown(false)} Your SSF wallet is made: write down its 24 words (${IN_BANK}).`);
   });
@@ -870,10 +870,16 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     const on = consider.indexOf('if (findMeFor !== null && listing?.on && fp?.chia_wallet?.state === "on") {');
     expect(on).toBeGreaterThan(consider.indexOf('if (findMeFor === null && (asked || '));
     expect(consider.slice(on, consider.indexOf('const chose = '))).toContain('const words: FindMeWords = wordsOwed(fp, hasNativeShell()) ? "owed" : "none";\n    findMeArmed = null;\n    findMeFailed = null;\n    findMeIsOn(findMeFor, fp.chia_net ?? null, words);\n    renderFindMe();\n    if (!accessViewOnScreen()) showHint(findMeEndHint(true, words), 8000);\n    return;\n  }');
-    // Turned off again, or on with no wallet that could write a knock: the offer has nothing left to ask, and goes.
-    expect(consider).toContain('const chose = listing?.on === true || listing?.chosen === true;\n  const room = asked || chose ? null : ');
+    // Turned off again: the offer has nothing left to ask, and goes.
+    expect(consider).toContain('const chose = listing?.chosen === true && !listing.on;\n  const room = asked || chose ? null : ');
+    // On with no wallet yet that could write a knock: it stands on with nothing to show, and is answered once a wallet made in the Bank is on too.
+    const early = fp({ chia_listing: LISTED });
+    expect(findMeView(early, true, IDLE)).toEqual(NONE);
+    expect(findMeView(early, true, { ...IDLE, armed: true, failed: failed() })).toEqual(NONE);
     // Neither is so while it could still be made.
-    for (const listing of [LISTED, { ...LISTED, on: false }]) expect(findMeNeeds(fp({ chia_wallet: WALLET_ON, chia_listing: listing }), true)).toBeNull();
+    for (const wallet of [NO_WALLET, WALLET_ON]) {
+      for (const listing of [LISTED, { ...LISTED, on: false }]) expect(findMeNeeds(fp({ chia_wallet: wallet, chia_listing: listing }), true)).toBeNull();
+    }
   });
 
   it('looks again whenever something it goes by may have changed', () => {
@@ -1037,20 +1043,24 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     const paste = main.indexOf('// ADD PASS (issue #60 staged room-list)');
     expect(paste).toBeGreaterThan(0);
     const add = main.slice(paste, main.indexOf('// 🛰️ DEFAULT STATION (defaultStation.ts)', paste));
-    // Before the ask, whose cap then carries their cards; then a handshake, whose record has the node dial them.
-    expect(add).toContain('if (yjsSync && result.roomId === activeBootstrap?.roomId) {\n        const pass = decodeBootstrapInput(raw);\n        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomIsHere(yjsSync)) ?? activeBootstrap;\n        yjsSync.resync();\n        roomWait.forPass(result.roomId);');
+    // Before the ask, whose cap then carries their cards and goes by their key; then a handshake, whose record has the node dial them.
+    // A room this computer hosts keeps its key, and one shown from the kept copy takes the pass's: the invite is the later word.
+    expect(add).toContain('if (yjsSync && result.roomId === activeBootstrap?.roomId) {\n        const pass = decodeBootstrapInput(raw);\n        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomKeyHeldHere(result.roomId)) ?? activeBootstrap;\n        if (roomIsHere(yjsSync)) noteLastRoom(activeBootstrap, getDefaultRoomId());\n        yjsSync.resync();\n        roomWait.forPass(result.roomId);');
+    expect(body('function roomKeyHeldHere(roomId: string): boolean {')).toContain('return roomHostedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId;');
     // The welcome room's own branch comes first: its passes are read by the record itself.
     expect(add.indexOf('result.roomId === DEFAULT_STATION.welcomeRoomId &&')).toBeGreaterThan(0);
     expect(add.indexOf('result.roomId === DEFAULT_STATION.welcomeRoomId &&')).toBeLessThan(add.indexOf('takePassRoutes('));
   });
 
-  it('says that a room could not be asked for, where the node does not answer: nothing keeps trying then', () => {
+  it('says that a room has not been reached where the node does not answer, and how to ask for it again: nothing keeps trying then', () => {
     const driver = main.slice(main.indexOf('// Auto-enter driver: when the just-added pass finishes warming'), main.indexOf('subscribePasses(considerFindMe);'));
     const silent = driver.indexOf('localNodeLive\n          ? `Couldn\'t reach that room yet: ');
     expect(silent).toBeGreaterThan(0);
     const [live, away] = driver.slice(silent).split('          : `');
     expect(live).toContain('your computer keeps trying: once it reads READY, ENTER takes you in.');
-    expect(away).toContain('The node on your computer is not answering, so that room could not be asked for. ` +\n            `Its pass stays in your list: paste it again once the node runs.`');
+    // The welcome room was asked for by its own button, and there is no pass of it to paste.
+    expect(away).toContain('The node on your computer is not answering, so that room has not been reached. ` +\n            `It stays in your list: ${rid === DEFAULT_STATION.welcomeRoomId ? `tap GO TO ${DEFAULT_STATION.name} again` : "paste its pass again"} once the node runs.`');
+    expect(main).toContain('accessDefaultBtn.textContent = `🛰️ GO TO ${DEFAULT_STATION.name}`;');
   });
 
   it('starts each visit to ACCESS disarmed, with the offer in sight and its last failure still there', () => {

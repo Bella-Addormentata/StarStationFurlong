@@ -2056,9 +2056,11 @@ function findMeRooms(): FindMeRoom[] {
  *  and until the player has answered it once on this computer, in this window
  *  of the browser or another: one that stands here goes then too. LIST ME
  *  turned in the Network rows while it stands is an answer as well: on, with
- *  a wallet, it is what CONFIRM does. Looked at whenever one of these may
- *  have changed. Offering turns nothing on, and a turn in flight is left to
- *  end. */
+ *  a wallet, it is what CONFIRM does. On before there is a wallet it is half of
+ *  that: the offer has nothing to show then (`findMeNeeds`) and stands on
+ *  unseen, until a wallet is on too or LIST ME is off again. Looked at whenever
+ *  one of these may have changed. Offering turns nothing on, and a turn in
+ *  flight is left to end. */
 function considerFindMe(): void {
   if (findMeTurning) return;
   const fp = localNodeLive ? localFingerprint : null;
@@ -2076,7 +2078,7 @@ function considerFindMe(): void {
     if (!accessViewOnScreen()) showHint(findMeEndHint(true, words), 8000);
     return;
   }
-  const chose = listing?.on === true || listing?.chosen === true;
+  const chose = listing?.chosen === true && !listing.on;
   const room = asked || chose ? null : findMeRoom(findMeFor, findMeRooms());
   if (room !== null && findMeNeeds(fp, hasNativeShell()) === "wallet") askAppForWords(fp);
   if (findMeFor === null) {
@@ -2803,6 +2805,14 @@ function shipRouteLiveDock(): LiveDockAt {
  *  host elsewhere. */
 function roomHostedHere(roomId: string): boolean {
   return roomId === getDefaultRoomId() || moduleLedger().some((e) => e.roomId === roomId);
+}
+
+/** 🔑 Does this computer have the key of `roomId` at first hand: it hosts the
+ *  room, or it is the welcome room, whose key ships with the game? No pass
+ *  brings a better one there. A guest's may hold one that a computer without
+ *  the room's own made up, and the node goes by one key a room. */
+function roomKeyHeldHere(roomId: string): boolean {
+  return roomHostedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId;
 }
 
 /** 🛰️ Has the active room's shared state arrived (routeKeeper.routeRoomReady)?
@@ -6547,9 +6557,11 @@ async function performRoomSwap(
     // player's list holds a pass to that room, what it names goes along, with
     // the room key its cards are good for (roomCap.ts withPassCards): the node
     // knocks on a computer through Chia only with its card, and goes by the
-    // session of the room the player stands in.
+    // session of the room the player stands in. Where this computer has the
+    // room's key at first hand the address keeps its own.
     const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");
-    const target = await resolveBridgeBootstrap(withListedRoutes(held ? withPassCards(imported, held) : imported, Date.now()));
+    const joined = held ? (roomKeyHeldHere(imported.roomId) ? withPassRoutes : withPassCards)(imported, held) : imported;
+    const target = await resolveBridgeBootstrap(withListedRoutes(joined, Date.now()));
     // Rooms WE minted (PROVISION NEW MODULE, or one our robots built, maybe
     // before a reload) are first-entries into a fresh unowned room — claim
     // the defaults; everything else joins.
@@ -12246,11 +12258,14 @@ function setupSpacePhoneOverlay() {
       // sync-before-enter gate, #60) before swapping, so you never land in a
       // half-loaded room, but you no longer have to notice + click ENTER.
       // 🚪 A pass to the room the player stands in warms nothing: it is the
-      // live session that takes on the computers it names, and their cards
-      // with them (NetworkProvider takePassRoutes), and asks them at once.
+      // live session that takes on the computers it names, their cards and the
+      // key those are good for (NetworkProvider takePassRoutes), and asks them
+      // at once. So does the record the next start goes by (lastRoom.ts): that
+      // of a room which is here already was written before this pass came.
       if (yjsSync && result.roomId === activeBootstrap?.roomId) {
         const pass = decodeBootstrapInput(raw);
-        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomIsHere(yjsSync)) ?? activeBootstrap;
+        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomKeyHeldHere(result.roomId)) ?? activeBootstrap;
+        if (roomIsHere(yjsSync)) noteLastRoom(activeBootstrap, getDefaultRoomId());
         yjsSync.resync();
         roomWait.forPass(result.roomId);
         setAccessFeedback(
@@ -12366,8 +12381,8 @@ function setupSpacePhoneOverlay() {
         localNodeLive
           ? `Couldn't reach that room yet: it may be offline, or your computer is still looking for a way through. ` +
             `It stays in your list and your computer keeps trying: once it reads READY, ENTER takes you in.`
-          : `The node on your computer is not answering, so that room could not be asked for. ` +
-            `Its pass stays in your list: paste it again once the node runs.`,
+          : `The node on your computer is not answering, so that room has not been reached. ` +
+            `It stays in your list: ${rid === DEFAULT_STATION.welcomeRoomId ? `tap GO TO ${DEFAULT_STATION.name} again` : "paste its pass again"} once the node runs.`,
       );
     } else if (state === "current") {
       roomWait.clear(); // already there

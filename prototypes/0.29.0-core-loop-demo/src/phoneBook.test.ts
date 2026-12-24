@@ -219,6 +219,16 @@ describe('phoneBookIndicator', () => {
     }
   });
 
+  it('says that a listing waits for a knock the player waits for, a first one and a changed one alike', () => {
+    // chia_publish.rs LISTING_BEHIND_A_KNOCK_WORDS.
+    const words = 'a knock for a room you asked for goes first; your listing goes out in its turn after it';
+    const first = phoneBookIndicator(withPresence({ state: 'unlisted', listed_era: 0, last_at: 0, confirmed: false, current: false, error: words }));
+    expect(first.title).toBe(`Not in the Phone Book yet: ${words}`);
+    expect(first.row.value).toBe(first.title);
+    expect(first.opens).toBe('setnet');
+    expect(phoneBookIndicator(withPresence({ state: 'outdated', current: false, error: words })).title).toBe(`Phone Book listing outdated: your addresses changed · ${words}`);
+  });
+
   it('keeps the tooltip to one line: whitespace flattened, a long error cut', () => {
     const long = 'x'.repeat(400);
     const ind = phoneBookIndicator(withPresence({ state: 'unlisted', error: `  spend\n failed:  ${long}` }));

@@ -56,9 +56,10 @@ export interface RoomCapPayload {
    *  them, knock on the host when every live route fails, which is what makes
    *  an unreachable room's prefetch ready at all — and knows the room's key
    *  (the bundled one, for the welcome room's beacon fall-through); it
-   *  hands out no card of ours. The node never lets it
-   *  replace a cap the primary session sent: where that session could not say
-   *  the room's posture either, the pass's cards count beside it. */
+   *  hands out no card of ours. The node lets it replace no cap that the
+   *  primary session sent, save one that came under another room key and never
+   *  learnt the posture (`gives_way` in chia_rooms.rs). Under the same key the
+   *  pass's cards count beside such a cap. */
   prefetch?: boolean;
   /** 📋 The one switch "List my computer in the rooms it holds" (roomHolders.ts)
    *  for the node, which writes the lists a newcomer finds a room by
@@ -67,15 +68,17 @@ export interface RoomCapPayload {
   listed?: boolean;
   /** 🚪 The player waits for this room: they have just pasted its pass, jumped
    *  into it, opened its link, started at home, sent the SpacePhone looking for
-   *  it or let friends find them for it (roomAsked.ts). It is a word about the
-   *  moment, not about the room, so the node keeps it beside the cap and not in
-   *  it. For half an hour from the cap that says it, and while a page has the
-   *  room open and the node is linked to nobody in it, a knock through Chia for
-   *  this room is written ahead of the node's other Chia writes
-   *  (`chia_knock.rs` KnockAsks). A pass prefetch says it too: that is the
-   *  session such a player waits on. Left out where nobody waits, as in the
-   *  caps of the rooms the game keeps warm by itself; a cap without it takes
-   *  nothing back. */
+   *  it or let friends find them for it, by LET FRIENDS FIND ME or by LIST ME
+   *  in the Network rows (roomAsked.ts). It is a word about the moment, not
+   *  about the room, so the node keeps it beside the cap and not in it, with the
+   *  computers that `memberCards` names: the first of them, the one the pass was
+   *  made on, is knocked on first. For half an hour from the cap that says it,
+   *  and while a page has the room open and the node is linked to nobody in it,
+   *  a knock through Chia for this room is written ahead of the node's other
+   *  Chia writes (`chia_knock.rs` KnockAsks). A pass prefetch says it too: that
+   *  is the session such a player waits on. Left out where nobody waits, as in
+   *  the caps of the rooms the game keeps warm by itself; a cap without it
+   *  takes nothing back. */
   awaited?: boolean;
 }
 
@@ -373,11 +376,14 @@ export function withPassRoutes(held: RoomBootstrap, extra: RoomBootstrap): RoomB
  *  brings a contact card, the room key it came with goes along. The computer
  *  the card names reads its knocks under that key, and an address may hold
  *  another: one that was made up on a computer that did not have the room's
- *  own at hand. */
+ *  own at hand. And its computers come first then, in its own order: the node
+ *  knocks on them in the order of the cap's cards, and the one the pass was
+ *  made on is the likeliest to be on (chia_knock.rs KnockAsks). */
 export function withPassCards(address: RoomBootstrap, held: RoomBootstrap): RoomBootstrap {
-  const joined = withPassRoutes(address, held);
-  const byCard = held.roomId === address.roomId && memberCardsOf(collectMemberHints(held)).length > 0;
-  return byCard && held.roomKeyB64 ? { ...joined, roomKeyB64: held.roomKeyB64 } : joined;
+  const theirs = collectMemberHints(held);
+  if (held.roomId !== address.roomId || memberCardsOf(theirs).length === 0) return withPassRoutes(address, held);
+  const memberHints = mergeMemberHints(theirs, collectMemberHints(address));
+  return { ...address, ...(held.roomKeyB64 ? { roomKeyB64: held.roomKeyB64 } : {}), memberHints };
 }
 
 /** 🏠 A room on this computer's own node, as the record a pass to it holds:
