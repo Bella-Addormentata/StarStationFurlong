@@ -1176,6 +1176,11 @@ describe('after the end of a FAIR ONLY game the table is the owner\'s again', ()
       }
       const [a] = pages;
       const chips = pages.map((p) => a.casino.readChips(p.pid));
+      // (The game that ended counts among the table's endings, though no mark says so: the wheel's screen tells
+      // by them which game's numbers came later.)
+      const endings = () => pages.map((p) => p.casino.tableEndings(TABLE));
+      const marks = () => pages.map((p) => [...casinoOf(p).keys()].filter((k) => k.startsWith(`gone:${TABLE}:`)).length);
+      expect(endings()).toEqual(marks().map((n) => n + 1));
       for (const p of pages) {
         expect(p.casino.computedResolutionOf(TABLE, inc)).toMatchObject({ live: false });
         expect(p.casino.isComputedTable(TABLE)).toBe(false);
@@ -1209,6 +1214,8 @@ describe('after the end of a FAIR ONLY game the table is the owner\'s again', ()
         expect(p.casino.computedResolutionOf(TABLE, inc)).toMatchObject({ live: false });
         expect(pages.map((q) => p.casino.readChips(q.pid))).toEqual(chips);
       }
+      // (The one on now has yet to end.)
+      expect(endings()).toEqual(marks().map((n) => n + 1));
     });
   }
 });

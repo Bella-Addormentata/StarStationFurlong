@@ -87,7 +87,7 @@ describe('the numbers a page shows', () => {
       .toMatchObject({ seen: [30, 7, 8, 1], list: [c1([4, 30], [3, 7], [2, 8]), c0([5, 1])], lacks: true });
   });
 
-  it('go by the name of the game where two have as many removals before them', () => {
+  it('go by the name of the game where two have as many endings before them', () => {
     const other = { ...c1([1, 6]), inc: 'other' };
     expect(page([other, c1([4, 9])], wheel([[5, 2]], 4, 5))).toMatchObject({ seen: [2, 9, 6], list: [c1([5, 2], [4, 9]), other] });
     // Of one game counted differently the higher count stands, whoever has it.
