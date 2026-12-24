@@ -90,7 +90,8 @@ pub struct ChiaRoomCap {
     /// Any cap of the primary session replaces it (`seq` 0), and it replaces
     /// none that session sent in this process, save one that came under
     /// another room key and never learnt the posture, which gives way to a
-    /// prefetch whose pass brings cards. Under the same key the pass's cards
+    /// prefetch whose pass brings cards. In that one's place it goes by the
+    /// session's `seq` and Share Card. Under the same key the pass's cards
     /// count beside such a cap ([`ingest_room_cap`]). Never persisted.
     pub prefetch: bool,
 }
@@ -209,7 +210,8 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
     let room_key = decode_room_key(&parsed.room_key_b64)?;
     // A pass prefetch cannot read the room's posture, whatever it sent (#272
     // review round 9); the bundled key is public space all the
-    // same. Its `seq` is 0 so any cap of the primary session replaces it.
+    // same. Its `seq` is 0 so any cap of the primary session replaces it, save
+    // where it stands in the place of one (ingest_room_cap).
     let public_room = if is_bundled_room_key(&room_key) {
         Some(true)
     } else if parsed.prefetch {
@@ -342,8 +344,10 @@ pub fn file_member_cards(
 /// was made under a wrong one, and its age does not say which. The room's Share
 /// Card stays off there where the session had it off: that is the player's
 /// switch, whichever key the room goes by, and a prefetch's cap may have been
-/// sent before it was turned. `then` does not run for a prefetch's cap: its
-/// word is for this process alone.
+/// sent before it was turned. So may the next prefetch's, which finds the switch
+/// and the session's `seq` kept: until a session's cap says ON it stays off, and
+/// an earlier cap of the session is a straggler still. `then` does not run for a
+/// prefetch's cap: its word is for this process alone.
 pub fn ingest_room_cap(
     rooms: &Mutex<HashMap<String, ChiaRoomCap>>,
     room: &str,
@@ -359,16 +363,23 @@ pub fn ingest_room_cap(
     };
     if cap.prefetch {
         let mut map = rooms.lock().unwrap();
-        if let Some(prev) = map.get_mut(room).filter(|prev| !prev.restored && !prev.prefetch) {
-            let unanswered = prev.public_room.is_none();
-            if unanswered && prev.room_key == cap.room_key {
-                prev.pass_private |= cap.pass_private;
+        if let Some(prev) = map.get_mut(room).filter(|prev| !prev.restored) {
+            if !prev.prefetch {
+                let unanswered = prev.public_room.is_none();
+                if unanswered && prev.room_key == cap.room_key {
+                    prev.pass_private |= cap.pass_private;
+                }
+                let gives_way = unanswered && prev.room_key != cap.room_key && cap.pass_private;
+                if !gives_way {
+                    return Some(prev.clone());
+                }
             }
-            let gives_way = unanswered && prev.room_key != cap.room_key && cap.pass_private;
-            if !gives_way {
-                return Some(prev.clone());
+            // The session's switch and number stay, in whatever cap stands in
+            // its place: this one, or the next prefetch's after it (`seq` tells).
+            if !prev.prefetch || prev.seq > 0 {
+                cap.share_card &= prev.share_card;
+                cap.seq = prev.seq;
             }
-            cap.share_card &= prev.share_card;
         }
         let changed = !map.get(room).is_some_and(|prev| prev.same_posture(&cap));
         map.insert(room.to_string(), cap.clone());
@@ -1016,7 +1027,24 @@ mod tests {
         assert!(muted.prefetch && muted.room_key == other);
         assert!(!muted.share_card && !muted.may_use_cards(), "no card is used, and nobody is knocked on, against the room's own switch");
         assert_eq!(rooms.lock().unwrap()["m"], muted);
-        assert_eq!(*persisted.lock().unwrap(), 8, "each of the sessions' own caps, and none of the list's");
+        // It stays off for the list's next cap, which may be from before the
+        // switch was turned as well, whichever key that brings.
+        for key in [other, [6u8; 32], key] {
+            let next = ingest("m", &invite(key));
+            assert!(next.prefetch && next.room_key == key && !next.share_card && !next.may_use_cards());
+        }
+        // And an earlier cap of the session is a straggler still: dropped, with
+        // the switch as it was then, its key, and whom it says it waits for.
+        let held = rooms.lock().unwrap()["m"].clone();
+        let waits = format!(",\"publicRoom\":null,\"seq\":13,\"awaited\":true,\"passPrivate\":true,\"memberCards\":[{card}]");
+        let straggler = payload(key, &waits);
+        let dropped = ingest_room_cap(&rooms, "m", &straggler, hook);
+        assert!(dropped.is_none() && cap_awaited(dropped.as_ref(), &straggler).is_none());
+        assert_eq!(rooms.lock().unwrap()["m"], held);
+        // The session's next cap turns it on again, and the list's after that.
+        assert!(ingest("m", &payload(key, ",\"publicRoom\":null,\"seq\":15")).share_card);
+        assert!(ingest("m", &invite(other)).may_use_cards());
+        assert_eq!(*persisted.lock().unwrap(), 9, "each of the sessions' own caps, and none of the list's");
     }
 
     #[test]
