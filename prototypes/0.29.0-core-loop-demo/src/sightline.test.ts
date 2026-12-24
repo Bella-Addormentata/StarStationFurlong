@@ -3,6 +3,8 @@
  * wider than the 0.4 m between the cabinet's panels, so its stands are a
  * metre apart (closing up at the panels only where the floor is short), and
  * while you play, a fox across your line of sight to the screens is hidden.
+ * And the casino's own layout: no piece of it stands between a player and the
+ * table they play at.
  */
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
@@ -25,7 +27,9 @@ function fakeCanvas() {
 }
 vi.stubGlobal('document', { createElement: fakeCanvas });
 vi.stubGlobal('window', { location: { search: '' } });
-const { ARCADE_WIDE_STAND_GAP, FURNITURE_DEFS, arcadeSeatEye, arcadeWidePanels, buildStandList } = await import('./furniture');
+const {
+  ARCADE_WIDE_STAND_GAP, CASINO_FURNITURE, FURNITURE_DEFS, arcadeSeatEye, arcadeWidePanels, buildItemGroup, buildStandList, tableStandView,
+} = await import('./furniture');
 const { VoxelCharacter } = await import('./voxelCharacter');
 const { PLAYER_R, playerFitsAt } = await import('./obstacles');
 const { standCrowded } = await import('./arcadeStations');
@@ -271,4 +275,52 @@ describe('nobody stands in your view of an arcade screen (#345)', () => {
       });
     }
   }
+});
+
+describe("the casino's wheels and craps table", () => {
+  const tables = CASINO_FURNITURE.filter((i) => i.kind === 'roulette-table' || i.kind === 'craps-table');
+
+  it('show whole from every place at them: no other piece of the room stands in front', () => {
+    const pieces = CASINO_FURNITURE.map((item) => {
+      const group = buildItemGroup(item);
+      group.updateMatrixWorld(true);
+      return group;
+    });
+    expect(tables.map((t) => t.kind).sort()).toEqual(['craps-table', 'roulette-table', 'roulette-table']);
+    const ray = new THREE.Raycaster();
+    const hidden: string[] = [];
+    for (const table of tables) {
+      const { stands, footprint } = FURNITURE_DEFS[table.kind];
+      const others = pieces.filter((g) => g.name !== table.id);
+      stands!.forEach((_, n) => {
+        const { eye } = tableStandView(table, n)!;
+        const inFront = new Set<string>();
+        // (The table's top, edge to edge, its rail of chips too.)
+        for (let i = -8; i <= 8; i++) {
+          for (let j = -4; j <= 4; j++) {
+            const to = new THREE.Vector3(table.pos.x + (i / 16) * footprint!.w, 0.88, table.pos.z + (j / 8) * footprint!.d);
+            ray.set(eye, to.clone().sub(eye).normalize());
+            ray.far = eye.distanceTo(to);
+            for (const g of others) if (ray.intersectObject(g, true).length > 0) inFront.add(g.name);
+          }
+        }
+        for (const id of inFront) hidden.push(`${table.id} stand ${n}: ${id}`);
+      });
+    }
+    expect(hidden).toEqual([]);
+  });
+
+  it('are looked at from behind the player, over their own rail, whichever way the table is turned', () => {
+    const [table] = tables;
+    const at = { ...table!, pos: { x: 2, z: 3 } };
+    // The far side's left stand (0.7 m off the middle, 1.5 m back), and the same with the table a quarter turned.
+    const { eye, anchor } = tableStandView({ ...at, rot: 0 }, 4)!;
+    expect(eye.toArray().map((v) => +v.toFixed(3))).toEqual([1.405, 1.9, 4.275]);
+    expect(anchor.toArray().map((v) => +v.toFixed(3))).toEqual([1.755, 0.8, 3.225]);
+    const turned = tableStandView({ ...at, rot: 1 }, 4)!;
+    expect(turned.eye.toArray().map((v) => +v.toFixed(3))).toEqual([3.275, 1.9, 3.595]);
+    expect(turned.anchor.toArray().map((v) => +v.toFixed(3))).toEqual([2.225, 0.8, 3.245]);
+    expect(tableStandView(at, 6)).toBeNull();
+    expect(tableStandView({ ...at, kind: 'casino-orb-lamp' }, 0)).toBeNull();
+  });
 });

@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
+import { playerAskedFor } from './roomAsked';
 import { addPass, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
 class FakeBiStream {
@@ -146,5 +147,30 @@ describe('USE PASS prefetch (#231 P6b)', () => {
     expect(envelopes.some((env) => env.kind === 'ysync')).toBe(true); // the prefetch's own sync went on as before
     expect(passState('far-room')).toBe('loading'); // not ready: nothing more is claimed for the room
     removePass('far-room');
+  });
+
+  it('tells the node that the player waits for a room they have just asked for, and nothing of one the game warms by itself', async () => {
+    initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
+    const pass = (roomId: string) =>
+      btoa(JSON.stringify({ v: 2, roomId, wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5', memberHints: [{ irohNodeId: 'host' }] }));
+    /** The cap of the prefetch that warms `roomId`, as the node reads it. */
+    const capOf = async (roomId: string) => {
+      const cap = await vi.waitFor(() => {
+        const found = transports.flatMap((t) => t.opened.flatMap((s) => unframe(s.written))).filter((env) => env.kind === 'cap' && env.room === roomId);
+        expect(found).toHaveLength(1);
+        return found[0];
+      });
+      return JSON.parse(atob(cap.payload as string)) as Record<string, unknown>;
+    };
+    // USE PASS: main.ts files the pass and notes the ask in the same step, so
+    // the prefetch's cap, which goes out once the node has answered, says it.
+    expect(addPass(pass('asked-for'))).toEqual({ ok: true, roomId: 'asked-for' });
+    playerAskedFor('asked-for');
+    // The game files a pass by itself (a room found by a door, a home kept in step).
+    expect(addPass(pass('kept-warm'), '', { byItself: true })).toEqual({ ok: true, roomId: 'kept-warm' });
+    expect((await capOf('asked-for')).awaited).toBe(true);
+    expect(await capOf('kept-warm')).not.toHaveProperty('awaited');
+    removePass('asked-for');
+    removePass('kept-warm');
   });
 });

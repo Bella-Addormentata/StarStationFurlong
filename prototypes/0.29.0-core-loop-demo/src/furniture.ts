@@ -4138,6 +4138,28 @@ export function arcadeSeatEye(
   return new THREE.Vector3(item.pos.x + r.x, eye.y, item.pos.z + r.z);
 }
 
+/**
+ * 🎲🎡 Where the player at stand `n` of a roulette or craps table looks from,
+ * and at what: from behind their own stand over the felt, so the rail in front
+ * of them (their chips) sits at the bottom of the view. Null for a stand the
+ * table has not got.
+ */
+export function tableStandView(
+  item: Pick<FurnitureItem, "kind" | "pos" | "rot">,
+  n: number,
+): { eye: THREE.Vector3; anchor: THREE.Vector3 } | null {
+  const stand = FURNITURE_DEFS[item.kind].stands?.[n]?.stand;
+  if (!stand) return null;
+  const at = (x: number, y: number, z: number) => {
+    const r = rotXZ(x, z, item.rot);
+    return new THREE.Vector3(item.pos.x + r.x, y, item.pos.z + r.z);
+  };
+  return {
+    eye: at(stand.x * 0.85, 1.9, stand.z * 0.85),
+    anchor: at(stand.x * 0.35, 0.8, stand.z * 0.15),
+  };
+}
+
 // ── 🏒 Air-hockey table builder (#115) ───────────────────────────────────────
 // A 1.7×2.7 m cabinet inside the 2×3 footprint, playfield sized exactly by the
 // engine constants, rails with real goal gaps, colour-keyed ends (side 'a'
@@ -13572,9 +13594,11 @@ export const CASINO_FURNITURE: FurnitureItem[] = [
     movable: false,
   },
   {
+    // By the west wall, between the cashier and the sofa: between the two
+    // wheels it stood right in front of one player's eyes at the first.
     id: "casino-orb-0",
     kind: "casino-orb-lamp",
-    pos: { x: -2.2, z: -2.2 },
+    pos: { x: -5, z: -2.4 },
     rot: 0,
     movable: true,
   },

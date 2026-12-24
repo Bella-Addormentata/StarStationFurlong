@@ -69,7 +69,7 @@ use clvm_utils::{tree_hash, CurriedProgram};
 use clvmr::{Allocator, NodePtr};
 use serde::{Deserialize, Serialize};
 
-use super::{push_parked_as, MemoWrite, ParkedInput, Payer, PushError, Resend, Spacing, WalletLease, WALLET_LEASE};
+use super::{push_parked_as, MemoWrite, ParkedInput, Payer, PushError, Resend, SpacedFrom, Spacing, WalletLease, WALLET_LEASE};
 use crate::chia_burner::BurnerKey;
 use crate::chia_chain::{ChainAccess, CoinRecord, PuzzleAndSolution};
 use crate::chia_faucet::{claim_to, records_at, unspent_at, ClaimToError, CoinLookupFailed, DishClaim, FaucetParams, FAUCET_MOD_HASH, GIFT_MOJOS, MAX_FAUCET_PAGES};
@@ -509,8 +509,12 @@ enum Slot {
     Listing,
     /// A knock's: K(h) writes once and is never spent again (the knock row),
     /// and never beside a write of the SSF wallet's, `money`, under its hint
-    /// (§8.3).
-    Once { money: Payer },
+    /// (§8.3). `ahead` is the beacon's payer for a knock the player waits
+    /// for, and none for every other: such a knock does not wait behind the
+    /// node's own listing and its other knocks, and waits behind every
+    /// other spend, the beacon's and the SSF wallet's first
+    /// ([`Slot::spaced_from`]).
+    Once { money: Payer, ahead: Option<Payer> },
 }
 
 impl Slot {
@@ -522,6 +526,17 @@ impl Slot {
         match self {
             Slot::Rewritten => Resend::Always,
             Slot::Listing | Slot::Once { .. } => Resend::WhileListed,
+        }
+    }
+
+    /// Which of the node's other payers a write under this rule waits
+    /// behind (stage 4 design §4.3 T4, [`SpacedFrom`]): every one of them,
+    /// except for a knock the player waits for, which does not wait behind
+    /// the node's own listing and its other knocks.
+    fn spaced_from(self) -> SpacedFrom {
+        match self {
+            Slot::Once { money, ahead: Some(beacon) } => SpacedFrom::Only { money, beacon },
+            Slot::Rewritten | Slot::Listing | Slot::Once { .. } => SpacedFrom::Every,
         }
     }
 }
@@ -1001,6 +1016,13 @@ pub(crate) async fn beacon_write_with<R: rand::Rng + ?Sized + Send>(
 /// neither sees the other's bundle and both can land: two gifts for one key
 /// and two coins at K(h), each opening only for the host. That is accepted,
 /// as §9 accepts one extra bundle.
+///
+/// `ahead` is given for a knock the player waits for, and is the beacon's
+/// payer: the knock then waits its turn behind the beacon's spends,
+/// `money`'s and every other but those of the node's own listing and its
+/// other knocks ([`Slot::spaced_from`], `SpacedFrom::Only`). With none it
+/// waits behind every other payer of the node, as each burner's write
+/// does.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn knock_write_with<R: rand::Rng + ?Sized + Send>(
     lease: &WalletLease,
@@ -1015,8 +1037,9 @@ pub(crate) async fn knock_write_with<R: rand::Rng + ?Sized + Send>(
     body: impl FnOnce(Bytes32) -> Result<Vec<u8>>,
     rng: &mut R,
     money: Payer,
+    ahead: Option<Payer>,
 ) -> Result<MemoWrite> {
-    write_slot(lease, fuse, net, client, now, key, era, hint, gate, body, rng, "knock", None, Slot::Once { money }).await
+    write_slot(lease, fuse, net, client, now, key, era, hint, gate, body, rng, "knock", None, Slot::Once { money, ahead }).await
 }
 
 /// Has a knock's key never written? The knock slot's own question (stage 4
@@ -1059,7 +1082,9 @@ fn knock_key_unwritten(records: &[CoinRecord], partial: bool) -> Result<()> {
 /// [`beacon_write_with`] and [`knock_write_with`]: every step their docs
 /// give, with `slot` the rule the key writes under. Every slot is spaced
 /// from the other payers' spends after the `Held` check
-/// ([`BurnerWait::Spaced`]). The knock's slot ([`Slot::Once`]) adds two
+/// ([`BurnerWait::Spaced`]): from all of them, or, for a knock the player
+/// waits for, from all but the node's own listings and knocks
+/// ([`Slot::spaced_from`]). The knock's slot ([`Slot::Once`]) adds two
 /// steps before the gift rules: no
 /// write of the SSF wallet's held under its hint
 /// ([`BurnerWait::MoneyUnderHint`]), then its own question
@@ -1092,7 +1117,8 @@ async fn write_slot<R: rand::Rng + ?Sized + Send>(
     if lease.outgoing_pending_for(payer) || lease.parks_spend_at(burner_ph) {
         return Err(BurnerWait::Held.into());
     }
-    match lease.spacing(payer, burner_ph, now, rng) {
+    let from = slot.spaced_from();
+    match lease.spacing_from(payer, burner_ph, from, now, rng) {
         Spacing::Clear => {}
         Spacing::InFlight => return Err(BurnerWait::Spaced.into()),
         Spacing::Due(block) => {
@@ -1102,7 +1128,7 @@ async fn write_slot<R: rand::Rng + ?Sized + Send>(
             }
             // Met: the key's later writes are not asked the peak for this
             // wait again.
-            lease.spacing_met(payer, block);
+            lease.spacing_met_from(payer, from, block);
         }
     }
     let (records, partial) = records_at(client, burner_ph).await?;
@@ -1123,7 +1149,7 @@ async fn write_slot<R: rand::Rng + ?Sized + Send>(
             return Err(ForeignSpend { coin }.into());
         }
     }
-    if let Slot::Once { money: wallet } = slot {
+    if let Slot::Once { money: wallet, .. } = slot {
         // The lease as this write is made, under the gate taken above, so
         // read through the form for a holder of the gate:
         // `WalletLease::held_writes_under` would wait on it forever.
@@ -2074,7 +2100,7 @@ mod tests {
     async fn knock_on_lease_at(lease: &WalletLease, chain: &crate::chia_chain::testing::Scripted, fuse: &Mutex<GiftFuse>, key: &BurnerKey, now: Instant) -> Result<MemoWrite> {
         use rand::SeedableRng;
         let mut rng = rand::rngs::StdRng::seed_from_u64(1);
-        knock_write_with(lease, fuse, ChiaNet::Testnet11, chain, now, key, 0, Bytes32::new(HINT), None, |_| Ok(BODY.to_vec()), &mut rng, ssf_wallet()).await
+        knock_write_with(lease, fuse, ChiaNet::Testnet11, chain, now, key, 0, Bytes32::new(HINT), None, |_| Ok(BODY.to_vec()), &mut rng, ssf_wallet(), None).await
     }
 
     /// The instant a spend parked now has been in flight for as long as T4

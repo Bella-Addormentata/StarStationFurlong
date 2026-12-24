@@ -1110,6 +1110,13 @@ pub struct HubState {
     /// re-decided by the next dial anyway.
     #[cfg(feature = "chia-read")]
     pub knock_queue: Mutex<std::collections::VecDeque<chia_knock::KnockRequest>>,
+    /// 🚪 The rooms a page said the player waits for, whose knock goes ahead
+    /// of this node's other writes, and the knocks a dial asked for while
+    /// LIST ME or the publisher was off, queued when LIST ME is on and a
+    /// page has the room open (`chia_knock::KnockAsks`). RAM only, like the
+    /// queue.
+    #[cfg(feature = "chia-read")]
+    pub knock_asks: Mutex<chia_knock::KnockAsks>,
     /// #231 P6b: the knock queue has a consumer — the heartbeat loop was
     /// spawned (the publish build with the SSF wallet on) — and
     /// the watcher runs (`SSF_CHIA_WATCH` not 0), which judges a sent knock
@@ -3097,6 +3104,8 @@ async fn node_main() -> Result<()> {
         #[cfg(feature = "chia-read")]
         knock_queue: Mutex::new(std::collections::VecDeque::new()),
         #[cfg(feature = "chia-read")]
+        knock_asks: Mutex::new(chia_knock::KnockAsks::default()),
+        #[cfg(feature = "chia-read")]
         knock_publishing: std::sync::atomic::AtomicBool::new(false),
         #[cfg(feature = "chia-publish")]
         list_me,
@@ -3586,6 +3595,12 @@ async fn handle_wt_connection_inner(
                                     if let Some((on, seq)) = chia_rooms::cap_lists_computer(&envelope.payload) {
                                         hub_clone.room_list.heard(&page_caps_inner, on, seq);
                                         room_list::nudge();
+                                    }
+                                    // 🚪 The player waits for this room, the page says:
+                                    // for half an hour a knock for it goes ahead of this
+                                    // node's other writes (`chia_knock::KnockAsks`).
+                                    if chia_rooms::cap_awaited(&envelope.payload) {
+                                        hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, chia_knock::Moment::now());
                                     }
                                     // 📌 A room key arrived: its board can be sealed and
                                     // its tabs handed what others sealed, now. 🤝 And the
@@ -4421,6 +4436,60 @@ fn no_knock_reason(net: chia_network::ChiaNet, publishing: bool) -> (String, Str
     }
 }
 
+/// 🚪 Whether the player waits for `room`: a page said so within the last
+/// half hour (`chia_knock::KnockAsks::ask`), a page
+/// still has the room open ([`a_page_has_open`]), and this node is linked
+/// to nobody in the room. Linked to anybody there, the room's copy comes
+/// through them and the player is let in, so a knock on another of its
+/// members is the background's work again, with its turn and its spacing.
+/// Asked by the publisher of each queued knock at each tick
+/// (`chia_publish::awaited_rooms`), so the answer is the tick's, not the
+/// dial's.
+#[cfg(feature = "chia-publish")]
+pub(crate) fn knock_awaited(hub: &HubState, room: &str) -> bool {
+    if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {
+        return false;
+    }
+    hub.rooms.lock().unwrap().get(room).is_some_and(|room| room.remote_peers.is_empty() && a_page_has_open(room))
+}
+
+/// 🚪 Whether a page of the game on this computer has `room` open: it
+/// stands in the room, or keeps its pass warm, as it does for every pass on
+/// the ACCESS list. A pass the player took off that list is open no longer,
+/// unless they stand in its room or the game opens that room for a reason
+/// of its own, such as one next door (`neighbourWarm.ts`) or their home.
+/// Once the game is closed, nothing is. By its address, as a `cap` is
+/// believed: other computers' pages are among `local_connections` too.
+#[cfg(feature = "chia-publish")]
+fn a_page_has_open(room: &Room) -> bool {
+    room.local_connections.keys().any(chia_rooms::cap_source_is_local)
+}
+
+/// 🚪 The rooms a page has open ([`a_page_has_open`]), for the knocks that
+/// were kept for a turn of LIST ME (`chia_publish::queue_kept_knocks`).
+#[cfg(feature = "chia-publish")]
+pub(crate) fn rooms_open_here(hub: &HubState) -> std::collections::HashSet<String> {
+    hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()
+}
+
+/// 🚪 Keep a knock rung 6 could not queue, LIST ME or the SSF wallet being
+/// off, for the publisher's first tick with both on and the room open in
+/// the game (`chia_knock::KnockAsks::keep`,
+/// `chia_publish::queue_kept_knocks`), and what the log says of it. Only where this run can come to write a knock:
+/// a build that only reads the chain never does, and neither does a run
+/// with the watcher off (`SSF_CHIA_WATCH=0`), which is set for the whole
+/// run. There the request is dropped, as it always was.
+#[cfg(feature = "chia-read")]
+fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> &'static str {
+    #[cfg(feature = "chia-publish")]
+    if chia_watch::watch_enabled() {
+        hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());
+        return "not queued; kept for half an hour, and queued once LIST ME and the SSF wallet are on while the game has that room open";
+    }
+    let _ = (hub, req);
+    "not queued"
+}
+
 /// 📖 Whether LIST ME is on for the process's network (chia_listing.rs),
 /// asked by rung 6 at each dial. A build that only reads the chain has no
 /// switch, and no publisher either, which rung 6 says first.
@@ -4783,14 +4852,6 @@ async fn dial_peer_inner(
                     // (chia_listing.rs): a knock is a Phone Book write, so
                     // the player's switch covers it, asked at each dial.
                     let publishing = hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed);
-                    if !publishing || !list_me_on(&hub) {
-                        let (why, detail) = no_knock_reason(chia_network::net(), publishing);
-                        println!(
-                            "⛓️ ChiaHub rung-6: {target_str} unreachable by every path — a knock through the chain would reach it, but this node cannot write one: {why} (not queued)"
-                        );
-                        report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&detail)).await;
-                        return;
-                    }
                     let req = chia_knock::KnockRequest {
                         room: room_id.clone(),
                         host: target_str.clone(),
@@ -4798,6 +4859,20 @@ async fn dial_peer_inner(
                         kx_host: kx,
                         attempts: 0,
                     };
+                    if !publishing || !list_me_on(&hub) {
+                        let (why, detail) = no_knock_reason(chia_network::net(), publishing);
+                        // 🚪 Kept for half an hour where this run can come
+                        // to write one (`keep_knock`), so a player who turns
+                        // LIST ME on after this dial need not wait for a
+                        // later dial to fail as well. Nothing is written
+                        // while it is off.
+                        let kept = keep_knock(&hub, req);
+                        println!(
+                            "⛓️ ChiaHub rung-6: {target_str} unreachable by every path — a knock through the chain would reach it, but this node cannot write one: {why} ({kept})"
+                        );
+                        report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&detail)).await;
+                        return;
+                    }
                     if chia_knock::enqueue(&mut hub.knock_queue.lock().unwrap(), req) {
                         println!(
                             "⛓️ ChiaHub rung-6: {target_str} unreachable by every path — a knock is queued (written once per era; both sides dial on its confirmation height)"
@@ -9333,8 +9408,9 @@ async fn turn_lane(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Valu
 /// 📖 One turn of LIST ME for the SpacePhone's Network settings
 /// (chia_listing.rs): the switch saves it and answers, and the node says its
 /// line. Turned off, the knocks rung 6 queued and the publisher has not yet
-/// written are dropped: the player's word covers them too, and a later dial
-/// decides anew (the queue is in memory only). A build that only reads the
+/// written are dropped, and so are those it kept for a turn of this switch
+/// (`chia_knock::KnockAsks`): the player's word covers them too, and a later
+/// dial decides anew (both are in memory only). A build that only reads the
 /// chain has no switch.
 fn turn_listing(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Value) {
     #[cfg(feature = "chia-publish")]
@@ -9347,6 +9423,11 @@ fn turn_listing(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Value) 
         }
         if !hub.list_me.on() {
             hub.knock_queue.lock().unwrap().clear();
+        }
+        // Turned off by the player: the kept ones go too. A turn to on
+        // that failed leaves them for the next one.
+        if !on {
+            hub.knock_asks.lock().unwrap().forget_kept();
         }
         (turned.status, turned.body)
     }

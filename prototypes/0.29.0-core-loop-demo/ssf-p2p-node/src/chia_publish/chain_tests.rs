@@ -592,7 +592,7 @@ impl Setup {
         let (root, gate) = (root(wallet), tokio::sync::Mutex::new(()));
         let mut rng = StdRng::seed_from_u64(seed);
         let leave = move || leave().map(KnockCarry::from);
-        sendable(publish_knock_with(&self.lease, &self.fuse, NET, &self.money, at, &root, Payer::of(&self::wallet(wallet)), node, &gate, leave, req, &ROOM_KEY, era, unix_now(), &mut rng)).await
+        sendable(publish_knock_with(&self.lease, &self.fuse, NET, &self.money, at, &root, Payer::of(&self::wallet(wallet)), None, node, &gate, leave, req, &ROOM_KEY, era, unix_now(), &mut rng)).await
     }
 
     /// `node`'s knock for `req` in `era`, paid for by the wallet key `payer`
@@ -646,7 +646,8 @@ impl Setup {
     /// request it does not skip. Its keys are test wallet `wallet_n`'s on
     /// the test's network ([`keys`]): their root's K(h) writes, and they
     /// hold no wallet key. Its future is checked to be `Send`, as the
-    /// heartbeat's task needs it to be.
+    /// heartbeat's task needs it to be. The knock is one the player does
+    /// not wait for ([`Self::arm_knock_as`] takes that word).
     #[allow(clippy::too_many_arguments)]
     async fn arm_knock(
         &mut self,
@@ -658,11 +659,28 @@ impl Setup {
         now_unix: u64,
         seed: u64,
     ) -> Result<KnockDone> {
+        self.arm_knock_as(wallet_n, node, req, era, leave, now_unix, false, seed).await
+    }
+
+    /// [`Self::arm_knock`], with the word the heartbeat hands the step:
+    /// whether the player waits for the knock's room (`awaited`).
+    #[allow(clippy::too_many_arguments)]
+    async fn arm_knock_as(
+        &mut self,
+        wallet_n: u8,
+        node: &iroh::SecretKey,
+        req: &KnockRequest,
+        era: u64,
+        leave: impl FnOnce() -> Result<Option<[u8; 32]>, Withdrawn> + Send,
+        now_unix: u64,
+        awaited: bool,
+        seed: u64,
+    ) -> Result<KnockDone> {
         let at = self.later();
         let (keys, gate) = (keys(wallet_n), tokio::sync::Mutex::new(()));
         let mut rng = StdRng::seed_from_u64(seed);
         let leave = move || leave().map(KnockCarry::from);
-        sendable(knock_on_path(&self.lease, &self.fuse, NET, &self.money, move || at, &keys, node, &gate, leave, req, &ROOM_KEY, era, now_unix, &mut rng)).await
+        sendable(knock_on_path(&self.lease, &self.fuse, NET, &self.money, move || at, &keys, node, &gate, leave, req, &ROOM_KEY, era, now_unix, awaited, &mut rng)).await
     }
 
     /// `node`'s beacon for `era`, dated `now_unix`, written from B, the
@@ -5235,7 +5253,7 @@ async fn a_knock_with_a_burner_root_of_another_network_is_refused_and_writes_not
         let root = BurnerRoot::of(&MoneyKey::new(w.clone()), other);
         let at = s.later();
         let mut rng = StdRng::seed_from_u64(1);
-        let refused = publish_knock_with(&s.lease, &s.fuse, NET, &s.money, at, &root, Payer::of(&w), &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, unix_now(), &mut rng)
+        let refused = publish_knock_with(&s.lease, &s.fuse, NET, &s.money, at, &root, Payer::of(&w), None, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, unix_now(), &mut rng)
             .await
             .err()
             .expect("a root of another network is refused");
@@ -5579,7 +5597,7 @@ async fn a_knock_the_ssf_wallet_parks_under_the_hint_after_the_steps_read_holds_
             lease.park_with_bundle_at([(coin.coin_id(), made)], Some((&theirs, money)), at).expect("W's knock, parked between the step's read and the writer's");
             at + reads
         };
-        let done = knock_on_path(lease, &s.fuse, NET, &s.money, parks, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, unix_now(), &mut rng).await;
+        let done = knock_on_path(lease, &s.fuse, NET, &s.money, parks, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, unix_now(), false, &mut rng).await;
         let e = done.as_ref().err().expect("K(h) does not write beside W's knock");
         assert_eq!(e.downcast_ref::<BurnerWait>(), Some(&wait), "{what}: {e:#}");
         assert!(is_typed_wait(e), "a wait: no attempt used");
@@ -5898,6 +5916,81 @@ async fn a_spaced_knock_and_beacon_wait_in_their_arms_with_no_attempt_used_and_g
     let beaconed = s.chain.farm().await;
     assert_eq!(s.chain.record(beacon.coins.parked).and_then(|r| r.2), Some(beaconed));
     assert!(beaconed - knocked > SPACING_MIN_BLOCKS && knocked - listed > SPACING_MIN_BLOCKS, "more than 32 blocks apart");
+    assert!(s.chain.unanswered().is_empty());
+}
+
+/// Stage 4 design §4.3 T4 for a knock the player waits for
+/// ([`knock_on_path`] with `awaited`, `SpacedFrom::Only`). A node lists from
+/// P(0). While that write is in flight its knock waits its turn, as long as
+/// nobody waits for it. Once the player waits for its room the same knock
+/// goes out at once, beside the listing in flight, with a lobby coin and a
+/// gift of its own; a second such knock, on another host, goes out behind
+/// the first in flight, and the three land in one block. A third goes out a
+/// block after they landed. The beacon keeps the rule: it is held behind
+/// that last landing and written at the block drawn for it. And a knock the
+/// player waits for keeps the rule behind the beacon: it is held while the
+/// beacon's write is in flight, a typed wait that uses no attempt, and once
+/// that has landed until the block drawn from its landing, 32 to 64 blocks
+/// on, where it goes out.
+#[tokio::test]
+async fn a_knock_the_player_waits_for_goes_out_beside_the_listing_and_other_knocks_and_waits_its_turn_behind_the_beacon() {
+    let mut s = setup().await;
+    let (w, node, empty) = (wallet(140), iroh::SecretKey::generate(), empty_data_folder());
+    let [(req, _), (second, _), (third, _), (fourth, _)] = [0x40u8, 0x41, 0x42, 0x43].map(|n| host_card([n; 32]));
+    let (dish, _) = ready_dishes(&s, &[1, 1, 1, 1, 1, 1]).await;
+    let claimed = |s: &Setup| dish.iter().filter(|c| s.lease.is_taken(&c.coin_id()) || s.chain.record(c.coin_id()).is_some_and(|r| r.2.is_some())).count();
+    let spent_at = |s: &Setup, write: &MemoWrite| s.chain.record(write.coins.parked).and_then(|r| r.2);
+    let at = unix_now();
+
+    let (_, listing) = s.listing(&w, &node, 0, &entries(), at, 1).await.expect("nothing holds the first write");
+    let sent = s.sent();
+    let held = s.arm_knock(140, &node, &req, 0, || Ok(None), at, 2).await;
+    assert!(held.as_ref().err().is_some_and(spaced), "nobody waits for it: behind the listing in flight");
+    assert_eq!((s.sent(), claimed(&s), s.gifts(0)), (sent, 1, 1), "nothing sent, claimed or counted for it");
+
+    // The player waits for its room: out at once, and a second one too.
+    let (_, knock) = arm_wrote(s.arm_knock_as(140, &node, &req, 0, || Ok(None), at, true, 3).await);
+    assert_eq!(knock.payer, Payer::of_burner(&knock_key(140, &req, 0)));
+    let (_, knock2) = arm_wrote(s.arm_knock_as(140, &node, &second, 0, || Ok(None), at, true, 4).await);
+    assert_eq!(knock2.payer, Payer::of_burner(&knock_key(140, &second, 0)));
+    assert_eq!((claimed(&s), s.gifts(0)), (3, 3), "a lobby coin and a gift each");
+    let landed = s.chain.farm().await;
+    assert_eq!([&listing, &knock, &knock2].map(|write| spent_at(&s, write)), [Some(landed); 3], "the three land in one block");
+
+    // Landed a block ago: neither the listing nor the knocks hold a third.
+    let (_, knock3) = arm_wrote(s.arm_knock_as(140, &node, &third, 0, || Ok(None), at, true, 5).await);
+    let third_landed = s.chain.farm().await;
+    assert_eq!((spent_at(&s, &knock3), third_landed), (Some(landed + 1), landed + 1));
+
+    // The beacon keeps the rule: its turn is drawn from the last landing.
+    let held = s.arm_beacon(140, &node, 0, &empty, at, 6).await;
+    assert_eq!(beacon_waited(&held), Some(BurnerWait::Spaced));
+    let beacon_due = third_landed + spaced_by(6);
+    s.at_block(beacon_due).await;
+    let (_, beacon) = beacon_wrote(s.arm_beacon(140, &node, 0, &empty, at, 7).await);
+    assert_eq!(beacon.payer, Payer::of_burner(&beacon_key(140)));
+
+    // And a knock the player waits for keeps the rule behind the beacon.
+    let sent = s.sent();
+    let held = s.arm_knock_as(140, &node, &fourth, 0, || Ok(None), at, true, 8).await;
+    let e = held.as_ref().err().expect("behind the beacon in flight");
+    assert!(spaced(e) && is_typed_wait(e) && !knock_attempt_counts(e), "{e:#}");
+    let beaconed = s.chain.farm().await;
+    assert_eq!(spent_at(&s, &beacon), Some(beaconed));
+    let drawn = s.arm_knock_as(140, &node, &fourth, 0, || Ok(None), at, true, 9).await;
+    assert!(drawn.as_ref().err().is_some_and(spaced), "the beacon landed a block ago");
+    let knock_due = beaconed + spaced_by(9);
+    s.at_block(knock_due - 1).await;
+    let early = s.arm_knock_as(140, &node, &fourth, 0, || Ok(None), at, true, 10).await;
+    assert!(early.as_ref().err().is_some_and(spaced), "one block before its turn");
+    assert_eq!((s.sent(), claimed(&s), s.gifts(0)), (sent, 5, 5), "nothing sent, claimed or counted for it yet");
+    assert_eq!(s.chain.farm().await, knock_due);
+    let (_, knock4) = arm_wrote(s.arm_knock_as(140, &node, &fourth, 0, || Ok(None), at, true, 11).await);
+    assert_eq!(knock4.payer, Payer::of_burner(&knock_key(140, &fourth, 0)));
+    let knocked = s.chain.farm().await;
+    assert_eq!(spent_at(&s, &knock4), Some(knocked));
+    assert!((SPACING_MIN_BLOCKS + 1..=SPACING_MAX_BLOCKS + 1).contains(&(knocked - beaconed)), "{beaconed} then {knocked}: more than 32 blocks behind the beacon");
+    assert_eq!((claimed(&s), s.gifts(0)), (6, 6));
     assert!(s.chain.unanswered().is_empty());
 }
 
@@ -6883,7 +6976,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     let dry = publish_node_presence_with(&s.lease, &s.fuse, Mainnet, &s.money, at, root, money, &node, &CK, 0, &entries(), unix_now(), &mut rng).await.map(|(_, write)| write);
     assert_eq!(waited(&dry), Some(BurnerWait::NoCoinReady), "the listing waits for a coin in mainnet's lobby dish");
     let (at, gate) = (s.later(), tokio::sync::Mutex::new(()));
-    let dry = knock_on_path(&s.lease, &s.fuse, Mainnet, &s.money, move || at, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, unix_now(), &mut rng).await;
+    let dry = knock_on_path(&s.lease, &s.fuse, Mainnet, &s.money, move || at, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, unix_now(), false, &mut rng).await;
     let e = dry.err().expect("the knock waits too");
     assert_eq!(e.downcast_ref::<BurnerWait>(), Some(&BurnerWait::NoCoinReady), "{e:#}");
     assert!(is_typed_wait(&e), "a wait: no knock attempt used");
@@ -6913,7 +7006,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     // The knock, from K(h), by the step the heartbeat's arm takes.
     let (at, gate) = (s.later(), tokio::sync::Mutex::new(()));
     let (knock_hint_now, knock) =
-        arm_wrote(knock_on_path(&s.lease, &s.fuse, Mainnet, &s.money, move || at, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, now, &mut rng).await);
+        arm_wrote(knock_on_path(&s.lease, &s.fuse, Mainnet, &s.money, move || at, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, now, false, &mut rng).await);
     assert_eq!(knock_hint_now, knock_hint(Mainnet, &req, &ROOM_KEY, 0), "the host's inbox hint on mainnet");
     assert_ne!(knock_hint_now, knock_hint(NET, &req, &ROOM_KEY, 0), "which is not testnet11's");
     assert_eq!(knock.payer, Payer::of_burner(&k), "K(h) pays");
@@ -6933,7 +7026,7 @@ async fn a_mainnet_listing_and_knock_are_written_from_keys_of_their_own_and_fund
     restore(&s.lease, &path, &w);
     assert!(s.lease.outgoing_pending_for(knock.payer) && s.lease.outgoing_pending_for(listing.payer), "both spends restored, parked");
     let (at, gate) = (s.later(), tokio::sync::Mutex::new(()));
-    let again = knock_on_path(&s.lease, &s.fuse, Mainnet, &s.money, move || at, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, now, &mut rng).await;
+    let again = knock_on_path(&s.lease, &s.fuse, Mainnet, &s.money, move || at, &keys, &node, &gate, || Ok(KnockCarry::default()), &req, &ROOM_KEY, 0, now, false, &mut rng).await;
     let filed = arm_refiled(&again).expect("the knock the lease still holds is filed again");
     assert_eq!(
         (filed.host.as_str(), filed.era, filed.coin_id, filed.parked, filed.payer),

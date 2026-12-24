@@ -1153,10 +1153,12 @@ describe('after the end of a FAIR ONLY game the table is the owner\'s again', ()
 
   for (const by of ['the holder\'s page', 'the house'] as const) {
     it(`ended by ${by}: owner-run, not switched on again by itself, and the owner's own switch makes it a players' table under a fresh name; FAIR ONLY again opens another game`, async () => {
-      let pages: Page[]; let inc: string; let T: number;
+      let pages: Page[]; let inc: string; let T: number; let during: number[];
+      const removals = () => pages.map((p) => p.casino.tableRemovals(TABLE));
       if (by === 'the house') {
         const room = await endingRoom();
         ({ pages, inc } = room);
+        during = removals();
         const [a, b] = pages;
         house(b, room.kit.houseReveal(H, 1, [room.closeHash], frozenOf(room.close), { c: null }));
         sync(room.at, ...pages);
@@ -1168,6 +1170,7 @@ describe('after the end of a FAIR ONLY game the table is the owner\'s again', ()
       } else {
         const room = await gameRoom(['A', 'B']);
         ({ pages, inc } = room);
+        during = removals();
         const played = houseRound(pages, room.kit, 1, room.at);
         expect(off(pages[0], played.at)).toBe('ok');
         sync(played.at, ...pages);
@@ -1181,6 +1184,9 @@ describe('after the end of a FAIR ONLY game the table is the owner\'s again', ()
         expect(p.casino.isComputedTable(TABLE)).toBe(false);
         expect(p.casino.ownerRunChosen(TABLE)).toBe(true);
       }
+      // (No removal: the game after it has as many before it, by which the wheel's screen tells which fell later:
+      // rouletteNumbers latestFirst.)
+      expect(removals()).toEqual(during);
       // The driving page leaves it owner-run.
       clockOf(a, T);
       expect(a.table.autoSwitchComputed(TABLE, 'roulette', T)).toBe(false);
@@ -1209,6 +1215,8 @@ describe('after the end of a FAIR ONLY game the table is the owner\'s again', ()
         expect(p.casino.computedResolutionOf(TABLE, inc)).toMatchObject({ live: false });
         expect(pages.map((q) => p.casino.readChips(q.pid))).toEqual(chips);
       }
+      // (Any other game ends with one as the next opens.)
+      removals().forEach((n, i) => expect(n).toBeGreaterThan(during[i]));
     });
   }
 });
