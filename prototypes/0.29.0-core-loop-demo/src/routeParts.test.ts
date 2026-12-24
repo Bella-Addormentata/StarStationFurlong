@@ -148,14 +148,14 @@ describe('the long tanks round the hull', () => {
     }
   });
 
-  it('💧 but for those with water, which no engine burns', () => {
-    const [water, tank] = [{ side: 'floor' as const, kind: 'water' }, { side: 'ridge' as const }];
+  it.each(['water', 'co2'] as const)('💧🌫️ but for those with %s, which no engine burns', (kind) => {
+    const [other, tank] = [{ side: 'floor' as const, kind }, { side: 'ridge' as const }];
     for (const items of [small, noTank]) {
-      expect(hullTanksRefusal(items, [tank, { side: 'floor', kind: 'water' }], { up: [{ ...water, side: 'wall-neg' }], off: [water] }, true, true)).toBeNull();
+      expect(hullTanksRefusal(items, [tank, other], { up: [{ ...other, side: 'wall-neg' }], off: [other] }, true, true)).toBeNull();
     }
-    expect(hullTanksRefusal(small, [tank], { up: [water, { side: 'wall-neg' }] }, true, true)).toBe(TANKS_LOCK_REFUSAL);
+    expect(hullTanksRefusal(small, [tank], { up: [other, { side: 'wall-neg' }] }, true, true)).toBe(TANKS_LOCK_REFUSAL);
     // It is not one that a route could keep to fly on.
-    expect(hullTanksRefusal(noTank, [tank, { side: 'floor', kind: 'water' }], { off: [tank] }, true, false)).toMatch(/its last fuel tank/);
+    expect(hullTanksRefusal(noTank, [tank, other], { off: [tank] }, true, false)).toMatch(/its last fuel tank/);
   });
 
   it('leave a running route one tank to fly on, the same one in every game', () => {

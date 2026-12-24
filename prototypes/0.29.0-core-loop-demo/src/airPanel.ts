@@ -1,5 +1,6 @@
 /**
- * 🫧 Air in words: the wall computer's AIR lines and its warning.
+ * 🫧 Air in words: the wall computer's AIR lines and its warning, 🌫️ and its line on
+ * the CO₂.
  *
  * Dorkmo (2026-12-24): "Yes let's just have an air low warning". It is where
  * LOW POWER is (powerPanel.ts), and nowhere else.
@@ -7,6 +8,7 @@
  * Pure: strings in, HTML out. Pinned by airPanel.test.ts.
  */
 
+import { wholeCo2 } from './co2';
 import { kw } from './power';
 import { panelRow, panelWarning, type ScreenLine } from './powerPanel';
 import type { AirHere } from './stationAir';
@@ -31,15 +33,27 @@ function sources({ modules, builtIn, plants, machines, enoughFor }: AirHere): st
 /** What would help. One of the two machines without the other does nothing. */
 const HELPS = {
   scrubs: 'There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing for the air: add a scrubber.',
-  oxygen: 'There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing: add one.',
+  oxygen: 'There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing for the air: add one.',
   both: 'An electrolysis machine and an air scrubber together give air for 4 more, in whichever module they stand, and a plant rack for 1 more.',
 };
+
+/** 🌫️ The line on the CO₂ of a station or a ship that has a tank for it. */
+function co2Row({ players: aboard, co2 }: AirHere): string {
+  if (!co2) return '';
+  const { held, hold, scrubs, rate } = co2;
+  const units = (n: number): string => wholeCo2(n).toLocaleString('en-US');
+  const who = scrubs < aboard ? `${scrubs} of the ${aboard} aboard breathe` : aboard === 1 ? 'the one player aboard breathes' : `the ${aboard} players aboard breathe`;
+  const fills = rate > 0
+    ? `The air scrubbers put in what ${who} out: ${units(rate)} an hour`
+    : held >= hold ? 'No more goes in' : 'An air scrubber fills them with what the players aboard breathe out, and there is none';
+  return panelRow('CO₂', `${units(held)} of ${units(hold)} is in the tanks. ${fills}.`);
+}
 
 /** The wall computer's lines on the air, over those on the power. */
 export function airSectionHtml(air: AirHere | null): string {
   if (!air) return '';
   const who = air.modules === 1 ? `${are(air.players)} here` : `${are(air.players)} aboard, ${air.here} in this module`;
-  const line = panelRow('AIR', `for ${players(air.enoughFor)}, ${who}. ${sources(air)}.${air.lack === 0 && air.scarcer ? ` ${HELPS[air.scarcer]}` : ''}`);
+  const line = panelRow('AIR', `for ${players(air.enoughFor)}, ${who}. ${sources(air)}.${air.lack === 0 && air.scarcer ? ` ${HELPS[air.scarcer]}` : ''}`) + co2Row(air);
   if (air.lack === 0) return line;
   return panelWarning(AIR_LOW, `Nobody is harmed. With ${air.lack} too many aboard, life support works harder: it takes ${
     kw(air.takes)} more for the crowd, and gets that before anything else does. ${HELPS[air.scarcer ?? 'both']}`) + line;

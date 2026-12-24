@@ -5,8 +5,8 @@
  * eight fat ones all the way round, five fat ones on some of its sides, "should
  * have different size options". A tank lies along the module, on brackets, one
  * to each of the octagon's eight sides, as thick and as long as was picked.
- * ⚗️ It is for fuel, or for hydrogen or oxygen alone (propellants.ts), 💧 or for
- * water (water.ts).
+ * ⚗️ It is for fuel, or for hydrogen or oxygen alone (propellants.ts), 💧 for water
+ * (water.ts), 🌫️ or for CO₂ (co2.ts).
  *
  * The sizes there are and what a tank holds are here; where one can go is
  * decided in hullFitting.ts, and what one takes to build is in moduleSize.ts.
@@ -22,8 +22,8 @@ import { SURFACES, middleOfSide, type HullSurface, type OctagonProfile, type Sec
 import { PROPELLANTS, type Propellant, type Tank, type TankKind } from './propellants';
 
 /** What a tank can be for alone. */
-export type TankFor = Propellant | 'water';
-const FOR_ONE: readonly TankFor[] = [...PROPELLANTS, 'water'];
+export type TankFor = Propellant | 'water' | 'co2';
+const FOR_ONE: readonly TankFor[] = [...PROPELLANTS, 'water', 'co2'];
 
 /** All the kinds there are outside, in the order they are told of. */
 export type HullTankKind = 'fuel' | TankFor;
@@ -31,7 +31,10 @@ export const TANK_KINDS: readonly HullTankKind[] = ['fuel', ...FOR_ONE];
 
 /** The color of a tank's foil (moduleBuildPaint.ts), and wherever it is told from
  *  the others by one. */
-export const TANK_COLOR: Record<HullTankKind, string> = { fuel: '#c99538', hydrogen: '#aeb7bf', oxygen: '#5a93c4', water: '#3f9f95' };
+export const TANK_COLOR: Record<HullTankKind, string> = { fuel: '#c99538', hydrogen: '#aeb7bf', oxygen: '#5a93c4', water: '#3f9f95', co2: '#8c74b4' };
+
+/** What is in it, as it is written. */
+export const TANK_NAMES: Record<HullTankKind, string> = { fuel: 'fuel', hydrogen: 'hydrogen', oxygen: 'oxygen', water: 'water', co2: 'CO₂' };
 
 export interface TankSize {
   /** How thick it is, in metres. */
@@ -138,22 +141,34 @@ export const APART: Record<TankKind, number> = { fuel: 1, hydrogen: 2, oxygen: 4
 /** What a tank takes: by its size, 100 units of fuel (as much as a small tank
  *  inside a room: shipDoc.ts TANK_CAPACITY) to two metres of the slimmest. 💧 Of
  *  water it is as many cubic metres as there is room for, each of them one ice
- *  (water.ts): five to three metres of the slimmest. */
+ *  (water.ts): five to three metres of the slimmest. 🌫️ Of CO₂ a metre of the
+ *  slimmest takes what a player breathes out in an hour (co2.ts). */
 export function tankHolds(size: TankSize): number {
   const kind = tankKind(size);
   const metres = slims(size) ** 2 * size.long;
-  return kind === 'water' ? Math.floor((metres * 5) / 3) : 50 * metres * APART[kind];
+  switch (kind) {
+    case 'water': return Math.floor((metres * 5) / 3);
+    case 'co2': return metres;
+    default: return 50 * metres * APART[kind];
+  }
 }
 
-/** What an engine has of these: those that are not for water. */
+/** Those that no engine burns anything out of. */
+export const isForLife = (kind: string | undefined): kind is 'water' | 'co2' => kind === 'water' || kind === 'co2';
+
+/** What an engine has of these. */
 export const engineTanks = (tanks: readonly TankSize[]): Tank[] => tanks.flatMap((t) => {
   const kind = tankKind(t);
-  return kind === 'water' ? [] : [{ kind, holds: tankHolds(t) }];
+  return isForLife(kind) ? [] : [{ kind, holds: tankHolds(t) }];
 });
 
-/** 💧 How much ice those for water keep the water of. */
-export const waterRoom = (tanks: readonly TankSize[]): number =>
-  tanks.reduce((sum, t) => (tankKind(t) === 'water' ? sum + tankHolds(t) : sum), 0);
+const roomFor = (kind: 'water' | 'co2') => (tanks: readonly TankSize[]): number =>
+  tanks.reduce((sum, t) => (tankKind(t) === kind ? sum + tankHolds(t) : sum), 0);
+
+/** 💧 How much ice those for water keep the water of… */
+export const waterRoom = roomFor('water');
+/** 🌫️ …and how much those for CO₂ hold. */
+export const co2Room = roomFor('co2');
 
 /** The straps that hold a tank to its brackets, two at the least. */
 export function strapsOn({ long }: Pick<TankSize, 'long'>): number {
@@ -169,6 +184,6 @@ export function tankSizeText({ across, long }: TankSize): string {
 export function tankCounts(tanks: ReadonlyArray<Pick<TankSize, 'kind'>>): string[] {
   return TANK_KINDS.flatMap((kind) => {
     const n = tanks.filter((t) => tankKind(t) === kind).length;
-    return n > 0 ? [`${n} ${kind} tank${n === 1 ? '' : 's'}`] : [];
+    return n > 0 ? [`${n} ${TANK_NAMES[kind]} tank${n === 1 ? '' : 's'}`] : [];
   });
 }

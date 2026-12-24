@@ -1132,46 +1132,48 @@ describe('⚡ what a module uses and makes of power travels with the atlas', () 
   });
 });
 
-describe('🔋 the last word on a module\'s hydrogen travels with the atlas', () => {
+describe.each(['hydrogen', 'co2'] as const)('🔋🌫️ the last word on a module\'s %s travels with the atlas', (gas) => {
   const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
   const power = { use: 9000, make: 16000, split: 4000, tank: 10_000 };
   const word = (rate: number, ago = 1000) => ({ held: 5000, hold: 10_000, rate, at: Date.now() - ago });
   const copy = (over: object, ahead: number) => ({
     roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + ahead, ...over,
   });
-  const published = () => doc.getMap('atlas').get('module-a') as { hydrogen?: unknown; power?: unknown };
+  const published = () => doc.getMap('atlas').get('module-a') as { hydrogen?: unknown; co2?: unknown; power?: unknown };
+  const other = gas === 'co2' ? 'hydrogen' : 'co2';
 
   it('what a game works out is in its own list, in the room, and stays there through the next harvest', () => {
     bind('module-a');
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
     pushAtlasToDoc();
-    expect(published()).not.toHaveProperty('hydrogen');
+    expect(published()).not.toHaveProperty(gas);
     const said = word(2000);
-    notePowerInAtlas({ 'module-a': { hydrogen: said }, 'module-unheard-of': { hydrogen: said } });
-    expect(readAtlas()['module-a']).toMatchObject({ power, hydrogen: said });
+    notePowerInAtlas({ 'module-a': { [gas]: said }, 'module-unheard-of': { [gas]: said } });
+    expect(readAtlas()['module-a']).toMatchObject({ power, [gas]: said });
+    expect(readAtlas()['module-a']).not.toHaveProperty(other);
     expect(readAtlas()['module-unheard-of']).toBeUndefined();
-    expect(published().hydrogen).toEqual(said);
+    expect(published()[gas]).toEqual(said);
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', power: { ...power, use: 1000 }, doors: [door] });
-    expect(readAtlas()['module-a'].hydrogen).toEqual(said);
+    expect(readAtlas()['module-a'][gas]).toEqual(said);
     pushAtlasToDoc();
-    expect(published()).toMatchObject({ power: { use: 1000 }, hydrogen: said });
+    expect(published()).toMatchObject({ power: { use: 1000 }, [gas]: said });
   });
 
   it.each([['a newer copy', 1000], ['an older copy', -60_000]])('of two the later counts, whichever copy has it: %s', (_, ahead) => {
     bind('module-self');
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
     const [first, later] = [word(2000, 5000), word(-3000, 1000)];
-    doc.getMap('atlas').set('module-a', copy({ hydrogen: later }, ahead));
-    expect(readAtlas()['module-a'].hydrogen).toEqual(later);
-    doc.getMap('atlas').set('module-a', copy({ hydrogen: first }, ahead + 1000));
-    expect(readAtlas()['module-a'].hydrogen).toEqual(later);
-    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].hydrogen).toEqual(later);
+    doc.getMap('atlas').set('module-a', copy({ [gas]: later }, ahead));
+    expect(readAtlas()['module-a'][gas]).toEqual(later);
+    doc.getMap('atlas').set('module-a', copy({ [gas]: first }, ahead + 1000));
+    expect(readAtlas()['module-a'][gas]).toEqual(later);
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'][gas]).toEqual(later);
     pushAtlasToDoc();
-    expect(published().hydrogen).toEqual(later);
+    expect(published()[gas]).toEqual(later);
     // Said again, it is no news.
     const writes = vi.fn();
     doc.getMap('atlas').observe(writes);
-    notePowerInAtlas({ 'module-a': { hydrogen: first } });
+    notePowerInAtlas({ 'module-a': { [gas]: first } });
     pushAtlasToDoc();
     expect(writes).not.toHaveBeenCalled();
   });
@@ -1179,11 +1181,26 @@ describe('🔋 the last word on a module\'s hydrogen travels with the atlas', ()
   it('nonsense, and one from a clock far ahead, are not taken', () => {
     bind('module-self');
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
-    for (const hydrogen of ['full', { ...word(1), held: -5 }, { ...word(1), at: Date.now() + 1e12 }]) {
-      doc.getMap('atlas').set('module-a', copy({ hydrogen }, 1000));
-      expect(readAtlas()['module-a'].hydrogen).toBeUndefined();
+    for (const nonsense of ['full', { ...word(1), held: -5 }, { ...word(1), at: Date.now() + 1e12 }]) {
+      doc.getMap('atlas').set('module-a', copy({ [gas]: nonsense }, 1000));
+      expect(readAtlas()['module-a'][gas]).toBeUndefined();
     }
   });
+
+  it('a word on one of them says nothing of the other', () => {
+    bind('module-a');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', power, doors: [door] });
+    const [first, later] = [word(2000, 5000), word(-3000, 1000)];
+    notePowerInAtlas({ 'module-a': { [gas]: first } });
+    notePowerInAtlas({ 'module-a': { [other]: later } });
+    expect(readAtlas()['module-a']).toMatchObject({ [gas]: first, [other]: later });
+    expect(published()).toMatchObject({ [gas]: first, [other]: later });
+  });
+});
+
+describe('🔋 what a module can do with hydrogen, in the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  const power = { use: 9000, make: 16000, split: 4000, tank: 10_000 };
 
   it('a fuel cell put in is news of the module\'s power', () => {
     bind('module-a');

@@ -137,7 +137,7 @@ export function buildAirScrubber(ctx: BuildCtx): void {
   place(new THREE.TorusGeometry(0.29, 0.03, 10, 36), amber(), 0, 0.72, front - 0.03);
   place(mergeGeometries([0.1, 0.19].map((r) => new THREE.TorusGeometry(r, 0.006, 6, 32))), dark(), 0, 0.72, front - 0.085);
   for (const turn of [0, Math.PI / 2]) place(new THREE.BoxGeometry(0.58, 0.012, 0.012).rotateZ(turn), dark(), 0, 0.72, front - 0.085);
-  placeScreen(ctx, 0.3, 0, 0.24, front - 0.004, 0).paint((c2d) => paintWords(c2d, 'AIR SCRUBBER', 'CARBON OUT', 'FOR 4 PLAYERS'));
+  placeScreen(ctx, 0.3, 0, 0.24, front - 0.004, 0).paint((c2d) => paintWords(c2d, 'AIR SCRUBBER', 'CARBON OUT', 'FOR 4 PLAYERS', ['FILLS CO₂ TANKS']));
 
   // The two filters the carbon stays in, and the pipe from one to the other.
   for (const x of [-0.22, 0.22]) {

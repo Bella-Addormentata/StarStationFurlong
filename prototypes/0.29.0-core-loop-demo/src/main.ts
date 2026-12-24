@@ -617,8 +617,10 @@ import {
 import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
 import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
-import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from "./airState";
+import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook } from "./airState";
+import { SNACK_S, type Eating, type SnackKind } from "./snack";
 import { airAndPowerAt } from "./stationAir";
+import { co2ToTell } from "./co2Here";
 import { hydrogenToTell } from "./hydrogenHere";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
@@ -3275,21 +3277,22 @@ const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[room
  *  room's when it changed (something was put in or taken out, a solar panel, a
  *  dock's switch, a player come or gone; who is here is said again from time to
  *  time), and work out what the grid it is part of has, what its hydrogen does
- *  (hydrogenHere.ts), and what the others have of water (waterHere.ts). The
- *  rooms kept loaded next door, a docked ship among them, are asked for the
- *  latest they know, and this room's atlas passes it on to the rooms on its
- *  other sides. */
-function tendPower(): void {
+ *  (hydrogenHere.ts), 🌫️ how its CO₂ tanks fill (co2Here.ts), and what the others
+ *  have of water (waterHere.ts). The rooms kept loaded next door, a docked ship
+ *  among them, are asked for the latest they know, and this room's atlas passes it
+ *  on to the rooms on its other sides. `atOnce`: between two of those times
+ *  (airState.ts airNow). */
+function tendPower(atOnce = false): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
   try {
-    countPlayers(selfHere() + othersHere());
+    if (!atOnce) countPlayers(selfHere() + othersHere());
     const said = playersSaidHere(roomId);
     const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS)]);
     if (news !== powerTold) {
       powerTold = news;
       harvestStationAtlas();
-    } else if (++powerBeat % 3 !== 0) return;
+    } else if (!atOnce && ++powerBeat % 3 !== 0) return;
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
     notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere()?.shore);
@@ -3297,14 +3300,14 @@ function tendPower(): void {
     setAirHere(air);
     setGridHere(power);
     setWaterBeside(waterBeside(atlas, roomId));
-    const hydrogen = hydrogenToTell(power);
-    if (hydrogen) notePowerInAtlas(hydrogen);
+    for (const gas of [hydrogenToTell(power), co2ToTell(air)]) if (gas) notePowerInAtlas(gas);
     // (What the docks' panels show of it.)
     if (JSON.stringify(gridHere()?.shore) !== before) world?.dockingSystem?.refreshPolicyUI();
   } catch (err) {
     console.warn("[power] tending the power failed:", err);
   }
 }
+setAirLook(() => tendPower(true));
 
 /** 📡 What the station hears of the builds here, or undefined when their
  *  records can't all be read. */
@@ -7578,6 +7581,8 @@ interface PlayerEntry {
   look?: FoxLook;
   /** 📞 On a phone call: the fox holds a phone to its ear (peerLooks.ts). */
   phone?: boolean;
+  /** 🍅 What the fox is eating, while it does (snack.ts). */
+  snack?: Eating;
 }
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
@@ -7602,6 +7607,18 @@ function applyOwnLook(raw: unknown): FoxLook {
  *  our players entry says so for the room's other pages. */
 let onPhoneCall = false;
 
+/** 🍅 What our fox is eating: our players entry says so for as long as it
+ *  takes, and the room's other pages have it eat there too. */
+let eating: { snack: Eating; until: number } | null = null;
+function tellOfEating(kind: SnackKind): void {
+  window.clearTimeout(eating?.until);
+  eating = {
+    snack: { kind, at: Date.now() },
+    until: window.setTimeout(() => { eating = null; updateLocalPlayerEntry(); }, SNACK_S * 1000),
+  };
+  updateLocalPlayerEntry();
+}
+
 function updateLocalPlayerEntry(): void {
   const sync = yjsSync;
   // (The id is still that of the player who leaves then, and the key is not.)
@@ -7622,6 +7639,7 @@ function updateLocalPlayerEntry(): void {
     ...(myTickLane ? { lane: myTickLane } : {}),
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
+    ...(eating ? { snack: eating.snack } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -15074,8 +15092,10 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    return outfit || look || found.phone ? { outfit, look, ...(found.phone ? { phone: true } : {}) } : null;
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}) };
+    return outfit || look || found.phone || found.snack ? { outfit, look, ...does } : null;
   });
+  world.onEat = tellOfEating;
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and

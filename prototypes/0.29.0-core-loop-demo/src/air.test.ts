@@ -50,6 +50,8 @@ describe('what a module says of its air', () => {
     expect(cleanAir({ ...good, more: 'x' })).toEqual(good);
     for (const part of Object.keys(good)) for (const bad of [-1, 1.5, '4', Infinity, 1e9]) expect(cleanAir({ ...good, [part]: bad })).toBeUndefined();
     for (const part of ['builtIn', 'oxygen', 'scrubs', 'players']) expect(cleanAir({ ...good, [part]: undefined })).toBeUndefined();
+    // (Its plants' part of either half is more than all of that.)
+    for (const part of ['oxygen', 'scrubs']) expect(cleanAir({ ...good, [part]: 1 })).toBeUndefined();
     // A game from before there were plants says nothing of any.
     expect(cleanAir({ ...good, plants: undefined })).toEqual({ ...good, plants: 0 });
     for (const v of [undefined, null, 'x', {}]) expect(cleanAir(v)).toBeUndefined();

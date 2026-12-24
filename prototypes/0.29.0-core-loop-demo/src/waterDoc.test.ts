@@ -8,7 +8,7 @@ import { putOnHull, takeOffHull, type MountedTank } from './exteriorDoc';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { addFurniture, bindFurnitureDoc, deleteFurnitureItem, deleteFurnitureItems, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { noMaterials } from './moduleBuild';
-import { bindWaterDoc, fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf } from './waterDoc';
+import { bindWaterDoc, fuelledOf, meltedOf, noteFuelled, noteMelted, noteShelves, noteSown, noteTook, ownWater, sownOn, tookOf } from './waterDoc';
 
 let doc: Y.Doc;
 const enter = (next: Y.Doc): void => {
@@ -36,7 +36,7 @@ describe('a pool', () => {
     writeFurnitureItem(item('p', 'lazy-pool'));
     vi.setSystemTime(2000);
     addFurniture([item('t', 'hot-tub'), item('s', 'sofa-front'), item('p', 'classic-pool')]);
-    expect(ownWater()).toEqual({ brought: 0, ids: ['p', 'p-2', 't'], pools: [{ needs: 30, at: 1000 }, { needs: 30, at: 2000 }, { needs: 4, at: 2000 }], sown: new Map() });
+    expect(ownWater()).toEqual({ brought: 0, ids: ['p', 'p-2', 't'], pools: [{ needs: 30, at: 1000 }, { needs: 30, at: 2000 }, { needs: 4, at: 2000 }] });
   });
 
   it('keeps its place in the line when it is moved', () => {
@@ -49,14 +49,14 @@ describe('a pool', () => {
   it('that stood there before there was ice is full, also once it is moved', () => {
     asBefore('p', 'lazy-pool');
     writeFurnitureItem(item('p', 'lazy-pool', 3));
-    expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [], sown: new Map() });
+    expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [] });
   });
 
   it('that is taken out leaves its water, once, and one that was empty leaves none', () => {
     asBefore('p', 'lazy-pool');
     asBefore('t', 'hot-tub');
     deleteFurnitureItems(['p', 't']);
-    expect(ownWater()).toEqual({ brought: 34, ids: [], pools: [], sown: new Map() });
+    expect(ownWater()).toEqual({ brought: 34, ids: [], pools: [] });
     // It is put back: that is a new one, for the same water.
     writeFurnitureItem(item('p', 'lazy-pool'));
     expect(ownWater()).toMatchObject({ brought: 34, ids: ['p'] });
@@ -96,7 +96,7 @@ describe('a pool', () => {
   it('stays as it is where the same set is laid out again, and another set takes over its water', () => {
     asBefore('p', 'lazy-pool');
     replaceAllFurniture([item('p', 'lazy-pool'), item('s', 'sofa-front')]);
-    expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [], sown: new Map() });
+    expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [] });
     replaceAllFurniture([item('p', 'classic-pool')]);
     expect(ownWater()).toMatchObject({ brought: 30, ids: ['p'] });
   });
@@ -110,19 +110,110 @@ describe('a pool', () => {
 });
 
 describe('a plant rack', () => {
+  const since = (at: number) => ({ tomatoes: at, basil: at, lettuce: at });
+
   it('has its plants sown once, and says so until it is taken out', () => {
     addFurniture([item('r', 'plant-rack'), item('p', 'lazy-pool')]);
-    expect(ownWater()).toEqual({ brought: 0, ids: ['p', 'r'], pools: [{ needs: 30, at: 1000 }, { needs: 1, at: 1000, first: true }], sown: new Map() });
+    expect(ownWater()).toEqual({ brought: 0, ids: ['p', 'r'], pools: [{ needs: 30, at: 1000 }, { needs: 1, at: 1000, first: true }] });
+    expect(sownOn('r')).toEqual({});
     noteSown(['r'], 3000);
     noteSown(['r'], 4000);
-    expect(ownWater().sown).toEqual(new Map([['r', 3000]]));
+    expect(sownOn('r')).toEqual(since(3000));
     writeFurnitureItem(item('r', 'plant-rack', 3));
-    expect(ownWater().sown.get('r')).toBe(3000);
+    expect(sownOn('r')).toEqual(since(3000));
     // (What was in it was its share of the station's water, which stays.)
     deleteFurnitureItem('r');
-    expect(ownWater()).toMatchObject({ brought: 0, ids: ['p'], sown: new Map() });
+    expect(ownWater()).toMatchObject({ brought: 0, ids: ['p'] });
+    expect(sownOn('r')).toEqual({});
+    vi.setSystemTime(20000);
     writeFurnitureItem(item('r', 'plant-rack'));
-    expect(ownWater().sown.size).toBe(0);
+    expect(sownOn('r')).toEqual({});
+    noteSown(['r'], 30000);
+    expect(sownOn('r')).toEqual(since(30000));
+  });
+
+  it('has each shelf sown with it, until that one is noted as sown at another time', () => {
+    addFurniture([item('r', 'plant-rack'), item('r2', 'plant-rack')]);
+    noteShelves('r', { basil: 5000 });
+    expect(sownOn('r')).toEqual({});
+    noteSown(['r', 'r2'], 3000);
+    expect([sownOn('r'), sownOn('r2')]).toEqual([{ ...since(3000), basil: 5000 }, since(3000)]);
+    const told = vi.fn();
+    doc.getMap('water').observe(told);
+    noteShelves('r', { tomatoes: 1000, lettuce: 2000 });
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(sownOn('r')).toEqual({ tomatoes: 1000, basil: 5000, lettuce: 2000 });
+  });
+
+  it('does not go by a time that makes no sense', () => {
+    writeFurnitureItem(item('r', 'plant-rack'));
+    doc.getMap('water').set('sown:r:1000', 'then');
+    expect(sownOn('r')).toEqual({});
+    noteSown(['r'], 3000);
+    doc.getMap('water').set('sown:r:1000:basil', -5);
+    expect(sownOn('r')).toEqual(since(3000));
+  });
+
+  it('keeps that where it is moved while somebody else takes it out, also twice in a row', () => {
+    writeFurnitureItem(item('r', 'plant-rack'));
+    noteSown(['r'], 3000);
+    noteShelves('r', { basil: 5000 });
+    for (const x of [3, 4]) {
+      const [mine, other] = [doc, copyOf(doc)];
+      deleteFurnitureItem('r');
+      expect(sownOn('r')).toEqual({});
+      enter(other);
+      writeFurnitureItem(item('r', 'plant-rack', x));
+      Y.applyUpdate(other, Y.encodeStateAsUpdate(mine));
+      expect(sownOn('r')).toEqual({ ...since(3000), basil: 5000 });
+    }
+  });
+
+  it.each([
+    ['picks there', 1, 2, false], ['picks there', 2, 1, false], ['picks there and then takes it out', 1, 2, true], ['picks there and then takes it out', 2, 1, true],
+  ])('that is moved while somebody else %s says so (client %i moves it, %i does that)', (_, moves, picks, goes) => {
+    writeFurnitureItem(item('r', 'plant-rack'));
+    noteSown(['r'], 3000);
+    noteShelves('r', { basil: 5000 });
+    const [mine, other] = [doc, copyOf(doc)];
+    [mine.clientID, other.clientID] = [moves, picks];
+    writeFurnitureItem(item('r', 'plant-rack', 3));
+    enter(other);
+    // (It picks the basil, and CO₂ puts the lettuce ahead.)
+    noteShelves('r', { basil: 9000, lettuce: 1000 });
+    if (goes) deleteFurnitureItem('r');
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(mine));
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(other));
+    for (const each of [mine, other]) {
+      enter(each);
+      expect(doc.getMap('furniture').get('r')).toMatchObject({ x: 3 });
+      expect(sownOn('r')).toEqual({ tomatoes: 3000, basil: 9000, lettuce: 1000 });
+    }
+  });
+
+  it.each([
+    ['notes', 1, 2, false], ['notes', 2, 1, false], ['notes, as it moves the old one,', 1, 2, true], ['notes, as it moves the old one,', 2, 1, true],
+  ])('starts anew under the name of one just taken out, whatever another game still %s of that (client %i puts it in, %i does this)', (_, puts, notes, moves) => {
+    writeFurnitureItem(item('r', 'plant-rack'));
+    const [mine, other] = [doc, copyOf(doc)];
+    [mine.clientID, other.clientID] = [puts, notes];
+    deleteFurnitureItem('r');
+    vi.setSystemTime(20000);
+    writeFurnitureItem(item('r', 'plant-rack'));
+    noteSown(['r'], 30000);
+    enter(other);
+    noteSown(['r'], 3000);
+    noteShelves('r', { basil: 9000, lettuce: 1000 });
+    if (moves) writeFurnitureItem(item('r', 'plant-rack', 3));
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(mine));
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(other));
+    // (Of a new one and one that was moved, one stays, with plants of its own.)
+    const isOld = moves && notes > puts;
+    for (const each of [mine, other]) {
+      enter(each);
+      expect(doc.getMap('furniture').get('r')).toMatchObject({ x: isOld ? 3 : 0 });
+      expect(sownOn('r')).toEqual(isOld ? { tomatoes: 3000, basil: 9000, lettuce: 1000 } : since(30000));
+    }
   });
 });
 
@@ -180,10 +271,10 @@ describe('the ice', () => {
   });
 
   it('is left out where the record makes no sense', () => {
-    for (const [key, value] of [['pack:x', -3], ['pack:y', 'lots'], ['took:x', -3], ['took:y', 'lots'], ['fuel:z', 0.5], ['pack:v', Infinity], ['took:w', 1e300], ['pool:q', 5], ['pool:s', 5], ['pool:p', 'then'], ['', 9]] as const) doc.getMap('water').set(key, value);
+    for (const [key, value] of [['pack:x', -3], ['pack:y', 'lots'], ['took:x', -7], ['took:y', 'lots'], ['fuel:z', 0.5], ['pack:v', Infinity], ['took:w', 1e300], ['pool:q', 5], ['pool:s', 5], ['pool:p', 'then'], ['', 9]] as const) doc.getMap('water').set(key, value);
     asBefore('s', 'sofa-front');
     asBefore('p', 'lazy-pool');
-    expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [], sown: new Map() });
+    expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [] });
   });
 
   it('is told of as the same thing until something changes', () => {

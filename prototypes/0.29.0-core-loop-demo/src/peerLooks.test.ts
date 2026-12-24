@@ -113,6 +113,14 @@ describe('the looks by lane', () => {
     expect(found.get(LANE_B)).toEqual({ outfitId: 'default', look: null });
   });
 
+  it('carries what a fox does beside it: a phone at its ear, something to eat in its paw', () => {
+    const doing = (over: object) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, ...over }]]).get(LANE_A);
+    const basil = { kind: 'basil', at: 5 };
+    expect(doing({ phone: true, snack: { ...basil, of: 'mine' } })).toEqual({ outfitId: 'ember', look: null, phone: true, snack: basil });
+    const wrong = [null, 7, 'basil', { ...basil, kind: 'stones' }, { ...basil, kind: 'toString' }, { kind: 'basil' }, { ...basil, at: '5' }, { ...basil, at: NaN }];
+    for (const snack of wrong) expect(doing({ phone: 1, snack })).toEqual({ outfitId: 'ember', look: null });
+  });
+
   it('cleans a look it cannot read into the default, and leaves out the same entries the outfits do', () => {
     const entries: [string, unknown][] = [
       ['p1', { outfitId: 'ember', lane: LANE_A, look: 'not a look' }],

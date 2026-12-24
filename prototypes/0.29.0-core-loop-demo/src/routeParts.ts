@@ -14,7 +14,7 @@
 
 import { FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem } from './furniture';
-import { tankKind, type HullTank } from './hullTank';
+import { isForLife, tankKind, type HullTank } from './hullTank';
 
 const ROUTE_PARTS: ReadonlyArray<{ fn: string; name: string }> = [
   { fn: 'helm', name: 'helm' },
@@ -101,8 +101,8 @@ type OnHull = { side: HullTank['side']; kind?: string };
 /**
  * 🛢️ Why the robots can't put up these tanks round the hull now, or take these
  * off (hullJob.ts), or null. As with the tanks in the room (`items`), none comes
- * or goes while the timetable flies the ship, 💧 but for those with water, which
- * no engine burns: they may at its stops (between them nothing does, see
+ * or goes while the timetable flies the ship, 💧 but for those with water or CO₂,
+ * which no engine burns: they may at its stops (between them nothing does, see
  * docking.ts moduleRefusal). And while a route runs, a paused one included, one stays
  * aboard. Where the room has none, that is the first fuel tank round the hull
  * (`there`, in the order of the sides): the same one in every game, so that two
@@ -113,7 +113,7 @@ export function hullTanksRefusal(
   items: readonly FurnitureItem[], there: ReadonlyArray<Pick<HullTank, 'side' | 'kind'>>, { up = [], off = [] }: { up?: readonly OnHull[]; off?: readonly OnHull[] },
   routeRuns: boolean, timetableRules: boolean,
 ): string | null {
-  if ([...up, ...off].every(({ kind }) => kind === 'water')) return null;
+  if ([...up, ...off].every(({ kind }) => isForLife(kind))) return null;
   if (timetableRules) return TANKS_LOCK_REFUSAL;
   if (!routeRuns || items.some(isTank)) return null;
   const kinds = there.map(tankKind);

@@ -433,10 +433,11 @@ describe('the wiring', () => {
 
   it('dresses a remote fox in the look its entry names, with or without an outfit this game knows', () => {
     const resolver = main.indexOf('world.setPeerLooks((peerId) => {');
-    const body = main.slice(resolver, resolver + 400);
+    const body = main.slice(resolver, resolver + 600);
     expect(body).toContain('const look = found.look ? lookParts(found.look) : null;');
-    // A fox on a phone call (calls.ts) holds its phone to its ear, even in no outfit or look.
-    expect(body).toContain('return outfit || look || found.phone ? { outfit, look, ...(found.phone ? { phone: true } : {}) } : null;');
+    // A fox on a phone call (calls.ts) holds its phone to its ear, and one that eats does, even in no outfit or look.
+    expect(body).toContain('const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}) };');
+    expect(body).toContain('return outfit || look || found.phone || found.snack ? { outfit, look, ...does } : null;');
     const dress = world.indexOf('private dressPeer(avatar: RemoteAvatar, id: string): void {');
     const dressed = world.slice(dress, world.indexOf('\n  }\n', dress));
     expect(dressed).toContain('avatar.rig.setLook(dress.look);');

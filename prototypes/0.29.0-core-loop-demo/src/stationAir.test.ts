@@ -194,3 +194,57 @@ describe('over a dock', () => {
     expect(power).toMatchObject({ use: 6000 + 6 * STRAIN_W, make: 16_000, comes: 2000, short: 0 });
   });
 });
+
+describe('🌫️ the CO₂ of a station or a ship', () => {
+  const HOUR = 3_600_000;
+  const TANK = { co2Tank: 48_000 };
+  const word = (held: number, rate = 0, hold = 48_000, time = NOW) => ({ held, hold, rate, at: time });
+  const withWord = (entry: AtlasEntry, co2: unknown): AtlasEntry => ({ ...entry, co2 }) as AtlasEntry;
+
+  it('is no matter where there is no tank for it', () => {
+    expect(at(atlasOf(room('hub', PAIR)), 'hub', 3).air).not.toHaveProperty('co2');
+  });
+
+  it('goes into the tank as fast as the players aboard breathe it out, as far as there are scrubbers', () => {
+    const atlas = atlasOf(room('hub', { scrubs: 4 }, {}, TANK));
+    expect(at(atlas, 'hub', 3).air!.co2).toEqual({ tanks: [{ roomId: 'hub', hold: 48_000 }], held: 0, hold: 48_000, scrubs: 4, rate: 3000 });
+    expect(at(atlas, 'hub', 9).air!.co2).toMatchObject({ scrubs: 4, rate: 4000 });
+    // What the module comes with, and plants, put none in.
+    expect(at(atlasOf(room('hub', { builtIn: 2, plants: 3, scrubs: 3, oxygen: 3 }, {}, TANK)), 'hub', 2).air!.co2).toMatchObject({ scrubs: 0, rate: 0 });
+  });
+
+  it('…and no more of it once the tank is full', () => {
+    const hub = withWord(room('hub', { scrubs: 4 }, {}, TANK), word(47_990, 3000));
+    expect(at(atlasOf(hub), 'hub', 3).air!.co2).toMatchObject({ held: 47_990, rate: 3000 });
+    expect(at(atlasOf(hub), 'hub', 3, NOW + 60_000).air!.co2).toMatchObject({ held: 48_000, rate: 0 });
+  });
+
+  it('is that of all its modules together, wherever the scrubber stands and the players are', () => {
+    const atlas = atlasOf(
+      room('hub', { scrubs: 8, players: 2 }, { n: to('lab', 's'), e: to('ship', 'w', true) }),
+      withWord(room('lab', { players: 3 }, { s: to('hub', 'n') }, TANK), word(6000)),
+      withWord(room('ship', { players: 5, scrubs: 4 }, { w: to('hub', 'e', true) }, { co2Tank: 6000 }), word(1000, 0, 6000)),
+    );
+    for (const [roomId, here] of [['hub', 2], ['lab', 3]] as const) {
+      expect(at(atlas, roomId, here).air!.co2).toMatchObject({ held: 6000, hold: 48_000, scrubs: 8, rate: 5000, tanks: [{ roomId: 'lab' }] });
+    }
+    // A docked ship has its own.
+    expect(at(atlas, 'ship', 5).air!.co2).toMatchObject({ held: 1000, hold: 6000, scrubs: 4, rate: 4000, tanks: [{ roomId: 'ship' }] });
+  });
+
+  it('has nothing left of a tank that was taken off, and that is told', () => {
+    const off = withWord(room('hub', { scrubs: 4 }), word(9000, 1000));
+    expect(at(atlasOf(off), 'hub', 1).air!.co2).toEqual({ tanks: [{ roomId: 'hub', hold: 0, word: word(9000, 1000) }], held: 0, hold: 0, scrubs: 4, rate: 0 });
+    expect(at(atlasOf(withWord(off, word(0, 0, 0))), 'hub', 1).air).not.toHaveProperty('co2');
+    // (Of a module that has said nothing of itself nothing is known.)
+    expect(at(atlasOf(room('hub', null, { n: to('lab', 's') }), withWord(unheard(room('lab', null, { s: to('hub', 'n') })), word(9000))), 'hub', 1).air).not.toHaveProperty('co2');
+  });
+
+  it('is not held up by a word that makes no sense', () => {
+    const odd = withWord(room('hub', { plants: 1 }, {}, TANK), word(9000));
+    expect(at(atlasOf(odd), 'hub', 2).air!.co2).toMatchObject({ held: 9000, scrubs: 0, rate: 0 });
+    for (const co2 of ['full', { ...word(1), held: -5 }, null]) {
+      expect(at(atlasOf(withWord(room('hub', {}, {}, TANK), co2)), 'hub', 1, NOW + HOUR).air!.co2).toMatchObject({ held: 0, hold: 48_000 });
+    }
+  });
+});

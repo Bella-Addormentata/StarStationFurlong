@@ -19,6 +19,7 @@ const KINDS: Kinds<HullTankKind> = [
   ['hydrogen', 'HYDROGEN', 'Tanks for hydrogen alone. An engine needs oxygen with it.'],
   ['oxygen', 'OXYGEN', 'Tanks for oxygen alone. An engine needs hydrogen with it.'],
   ['water', 'WATER', 'Tanks for the water that ice melts to.'],
+  ['co2', 'CO₂', 'Tanks for the CO₂ that an air scrubber takes out of the air.'],
 ];
 
 /** What there is to say of each kind, for one who picks. */
@@ -27,6 +28,7 @@ const ABOUT: Record<HullTankKind, string> = {
   hydrogen: `For hydrogen alone, ${APART.hydrogen} times as much as a fuel tank has room for. An engine burns as much oxygen: two of these go with one oxygen tank of their size.`,
   oxygen: `For oxygen alone, ${APART.oxygen} times as much as a fuel tank has room for. An engine burns as much hydrogen: one of these goes with two hydrogen tanks of its size.`,
   water: 'For water: ice melts into it at the wall computer. It waits there for a pool, a hot tub or a plant rack, or an electrolysis machine makes fuel of it. It can be taken out as ice again, so a ship with one brings home more than fits in a pack.',
+  co2: 'For CO₂: an air scrubber fills it with what the players on the station breathe out, and the crops of a plant rack ripen sooner with it.',
 };
 
 export const TANK_SECTION_HTML = sectionHtml('tank', '🛢️ TANKS OUTSIDE', `${kindsHtml('tank', KINDS)}

@@ -1,8 +1,10 @@
 /**
- * 🔋 What the hydrogen tanks of a station hold, by the clock (hydrogen.ts).
+ * 🔋 What the hydrogen tanks of a station hold, by the clock (hydrogen.ts,
+ * gasWords.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { EMPTIES_FOR_MS, SAID_AGAIN_MS, cleanHydrogen, heldAt, hydrogenWords, inTank, laterHydrogen, type HydrogenWord, type Tank } from './hydrogen';
+import { COUNTS_FOR_MS, SAID_AGAIN_MS, cleanWord, laterWord } from './gasWords';
+import { heldAt, hydrogenWords, inTank, type HydrogenWord, type Tank } from './hydrogen';
 
 const HOUR = 3_600_000;
 const T = 1_000 * HOUR;
@@ -32,7 +34,7 @@ describe('what a tank holds', () => {
   });
 
   it('empties for some minutes after the last word on it, with nobody there to give another', () => {
-    const left = heldAt(word(5000, -3000), T + EMPTIES_FOR_MS);
+    const left = heldAt(word(5000, -3000), T + COUNTS_FOR_MS);
     expect(left).toBe(4500);
     expect(heldAt(word(5000, -3000), T + 100 * HOUR)).toBe(left);
   });
@@ -49,20 +51,20 @@ describe('what a tank holds', () => {
 
 describe('a word off the wire', () => {
   it('is taken as it is, and nothing with it', () => {
-    expect(cleanHydrogen({ ...word(12.5, -300), more: 1 })).toEqual(word(12.5, -300));
+    expect(cleanWord({ ...word(12.5, -300), more: 1 })).toEqual(word(12.5, -300));
   });
 
   it.each([
     [null], ['x'], [{}], [{ ...word(1, 1), held: -1 }], [{ ...word(1, 1), held: 11_000 }], [{ ...word(1, 1), rate: 0.5 }], [{ ...word(1, 1), rate: 1e12 }],
     [{ ...word(1, 1), held: NaN }], [{ ...word(1, 1), hold: Infinity }], [{ ...word(1, 1), at: 0 }], [{ ...word(1, 1), at: NaN }], [{ ...word(1, 1), at: 'now' }],
-  ])('%j makes no sense', (v) => expect(cleanHydrogen(v)).toBeUndefined());
+  ])('%j makes no sense', (v) => expect(cleanWord(v)).toBeUndefined());
 
   it('of two the later counts, and ours where neither is', () => {
     const [a, b] = [word(1, 1), word(2, 2)];
-    expect(laterHydrogen(a, b)).toBe(a);
-    expect(laterHydrogen(a, { ...b, at: T + 1 })).toMatchObject({ held: 2 });
-    expect(laterHydrogen(undefined, b)).toBe(b);
-    expect(laterHydrogen(a, undefined)).toBe(a);
+    expect(laterWord(a, b)).toBe(a);
+    expect(laterWord(a, { ...b, at: T + 1 })).toMatchObject({ held: 2 });
+    expect(laterWord(undefined, b)).toBe(b);
+    expect(laterWord(a, undefined)).toBe(a);
   });
 });
 

@@ -26,6 +26,20 @@ export function setAirHere(next: AirHere | null): void {
   air = next;
 }
 
+let look = (): void => {};
+
+/** How main.ts works it out. */
+export function setAirLook(how: () => void): void {
+  look = how;
+}
+
+/** The air as it is now, and not some seconds ago: for what is about to take
+ *  something out of it. */
+export function airNow(): AirHere | null {
+  look();
+  return air;
+}
+
 /** So many players are in the room now, oneself among them. */
 export function countPlayers(n: number): void {
   seen = [...seen.slice(1 - COUNTS), n];

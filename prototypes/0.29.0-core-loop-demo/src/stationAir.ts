@@ -17,11 +17,18 @@
  * A module nobody has been in yet counts too, by the size the station has it at.
  * (Of its power nothing is known until somebody has.)
  *
+ * 🌫️ What the players breathe out goes into the CO₂ tanks of the same modules
+ * (co2.ts), as much of it as their air scrubbers take: they work for the first of
+ * the players already.
+ *
  * Pure: pinned by stationAir.test.ts.
  */
 
 import { SERVED_W, STRAIN_W, builtInAir, playersSaid, type AirPart } from './air';
+import { CO2_UNIT, inCo2Tank } from './co2';
 import type { RoomDims } from './floorPlanDoc';
+import { cleanWord, type GasTank } from './gasWords';
+import type { GasStore } from './gasTeller';
 import { cleanPower, type PowerNews } from './power';
 import { atlasComponents, berthsIn, type AtlasEntry } from './stationAtlas';
 import { gridPowerAt, type GridPower } from './stationPower';
@@ -48,6 +55,18 @@ export interface AirHere {
   takes: number;
   /** …and how much of that falls on the module the player is in. */
   takesHere: number;
+  /** 🌫️ Its CO₂; absent where it has no tank for it. */
+  co2?: Co2Here;
+}
+
+/** 🌫️ The CO₂ tanks of a station or a ship: `rate` is what goes in within an hour. All
+ *  in thousandths of a unit. */
+export interface Co2Here extends GasStore {
+  /** What is in them, and the most they hold. */
+  held: number;
+  hold: number;
+  /** How many players the air scrubbers take the carbon of, at the most. */
+  scrubs: number;
 }
 
 type Atlas = Record<string, AtlasEntry>;
@@ -123,9 +142,21 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
     takes.set(told.reduce((most, entry) => (playersIn(entry) > playersIn(most) ? entry : most)).roomId, takesOf(hull));
   }
 
+  const co2Of = ({ rooms, players, builtIn, plants, has }: Hull): Co2Here | undefined => {
+    const tanks = rooms.flatMap((entry): GasTank[] => {
+      const [news, word] = [newsOf(entry), cleanWord(entry.co2)];
+      return news && (news.co2Tank || word?.hold) ? [{ roomId: entry.roomId, hold: news.co2Tank ?? 0, ...(word && { word }) }] : [];
+    });
+    if (tanks.length === 0) return undefined;
+    const [held, hold] = [sum(tanks, (tank) => inCo2Tank(tank, now)), sum(tanks, (tank) => tank.hold)];
+    const scrubs = has.scrubs - builtIn - plants;
+    return { tanks, held, hold, scrubs, rate: held < hold ? Math.min(players, scrubs) * CO2_UNIT : 0 };
+  };
+
   const airOf = (hull: Hull): AirHere => {
     const { rooms, players, builtIn, plants, has, lack } = hull;
     const spare = spares.get(fleetOf.get(hull)!)!;
+    const co2 = co2Of(hull);
     return {
       players, here, builtIn, plants, lack,
       modules: rooms.length,
@@ -134,6 +165,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
       scarcer: spare.oxygen === spare.scrubs ? null : spare.oxygen < spare.scrubs ? 'oxygen' : 'scrubs',
       takes: takesOf(hull),
       takesHere: takes.get(roomId) ?? 0,
+      ...(co2 && { co2 }),
     };
   };
 

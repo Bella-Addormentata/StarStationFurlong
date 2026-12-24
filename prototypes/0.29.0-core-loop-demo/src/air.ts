@@ -85,7 +85,7 @@ const isPlayers = (v: unknown): v is number => typeof v === 'number' && Number.i
 export function cleanAir(v: unknown): AirNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const { builtIn, oxygen, scrubs, plants = 0, players } = v as Partial<AirNews>;
-  return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players)
+  return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players) && plants <= Math.min(oxygen, scrubs)
     ? { builtIn, oxygen, scrubs, plants, players } : undefined;
 }
 

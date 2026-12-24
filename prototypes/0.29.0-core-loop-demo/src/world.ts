@@ -313,10 +313,11 @@ import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
 import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
+import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
 import { SWIM_FROM, iceToFill } from "./water";
-import { ownWater, waterVisit } from "./waterDoc";
+import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
 import { fillingLine, meltRefusal } from "./waterPanel";
 import { inTank } from "./hydrogen";
@@ -358,6 +359,8 @@ export interface PeerDressParts {
   look: FoxLookParts | null;
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
   phone?: boolean;
+  /** 🍅 What it is eating, while it does (snack.ts). */
+  snack?: Eating;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -457,6 +460,8 @@ interface RemoteAvatar {
    *  names (peerLooks.ts), null for the hue tint, undefined before it is
    *  dressed. */
   look?: string | null;
+  /** 🍅 When it began to eat what its entry says, while that says so. */
+  ateAt?: number;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -705,6 +710,8 @@ export class World {
   /** ⛓️🥣 main.ts installs the node request path (NetworkProvider.requestFaucet)
    *  so the dish screen can ask for status / take / give. */
   public onFaucetRequest: ((op: FaucetOp, amount?: number) => FaucetRequestTicket) | null = null;
+  /** 🍅 main.ts tells the others in the room what our fox eats. */
+  public onEat: ((kind: SnackKind) => void) | null = null;
   /** ⛓️ main.ts installs the network the local node's fingerprint resolved
    *  (`chia_net`; `undefined` before any fingerprint was read), so the dish
    *  screen shows a status's network only when the fingerprint agrees. */
@@ -4894,7 +4901,7 @@ export class World {
     this.updatePower(deltaTime, zoomLevel);
     this.updateHydrogen();
     this.updateWater(deltaTime);
-    this.updatePlants();
+    this.updatePlants(deltaTime);
   }
 
   // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc
@@ -5031,15 +5038,18 @@ export class World {
     }
   }
 
-  /** 🌱 The plants of each rack grow by the clock, looked at now and then. */
+  /** 🌱 The plants of each rack grow by the clock, looked at now and then, and in
+   *  every frame while some that were picked, or had CO₂, go to their new size. */
   private plantsShownAt = 0;
-  private updatePlants(): void {
+  private plantsGo = false;
+  private updatePlants(deltaTime: number): void {
     const now = Date.now();
-    if (Math.abs(now - this.plantsShownAt) < 500) return;
+    if (!this.plantsGo && Math.abs(now - this.plantsShownAt) < 500) return;
     this.plantsShownAt = now;
+    this.plantsGo = false;
     for (const { id, kind } of FURNITURE) {
       const rack = kind === "plant-rack" ? this.furnitureGroups.get(id) : undefined;
-      if (rack) showPlants(rack, ownWater().sown.get(id), now);
+      if (rack && showPlants(rack, sownOn(id), now, deltaTime)) this.plantsGo = true;
     }
   }
 
@@ -5071,6 +5081,14 @@ export class World {
    *  the one it already wears. */
   private dressPeer(avatar: RemoteAvatar, id: string): void {
     const dress = this.peerLook(id);
+    const snack = dress?.snack;
+    if (snack?.at !== avatar.ateAt) {
+      // One that comes into view eating is as far with it as the clocks say. For who sees
+      // it begin it begins now: two clocks can be further apart than all of it takes.
+      const gone = snack && avatar.look === undefined ? (Date.now() - snack.at) / 1000 : 0;
+      avatar.rig.eat(snack?.kind ?? null, gone);
+      avatar.ateAt = snack?.at;
+    }
     const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
     if (avatar.look === look) return;
     avatar.look = look;
@@ -7887,6 +7905,22 @@ export class World {
     };
   }
 
+  /** 🍅 What the player has just taken is eaten on the spot, back in the view of
+   *  the room, for everybody to see. */
+  private eat(kind: SnackKind): void {
+    deviceFocus.releaseThen(() => {
+      if (!this.isFirstPersonView()) {
+        // Turned round to whoever looks: from behind there is little to be seen of it.
+        const { x, z } = this.player.getPosition();
+        const cam = isoCameraDir(getCameraYaw());
+        this.player.faceToward(x + cam.x, z + cam.z);
+      }
+      this.player.eat(kind);
+      this.onEat?.(kind);
+      showHint(TASTES[kind]);
+    });
+  }
+
   /** 🏧 A cashier kiosk's live screen (its builder stows the handle on the
    *  screen mesh), or null. */
   private cashierScreen(itemId: string): CashierScreenHandle | null {
@@ -8214,7 +8248,7 @@ export class World {
     }
 
     if (device.kind === "plantRack") {
-      deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId));
+      deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId, (crop) => this.eat(crop)));
       return;
     }
 
@@ -8325,13 +8359,7 @@ export class World {
           { pub: getIdentityPub(), name: `${getPlayerName()} (me)` },
           ...listContacts().map((c) => ({ pub: c.pub, name: c.name })),
         ],
-        // 🍰 A slice is carried in the same paw the waiter-bot's drinks use.
-        // The slice MESH is still to come; the pose and the line are what make
-        // a crowd read as guests, and they are the cheap half.
-        onSlice: () => {
-          this.player.setDrinkHold(1);
-          showHint("🍰 A slice of birthday cake.");
-        },
+        onSlice: () => this.eat("cake"),
       };
       const ui =
         device.kind === "cakeTable"
