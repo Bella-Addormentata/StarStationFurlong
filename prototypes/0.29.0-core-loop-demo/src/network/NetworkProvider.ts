@@ -236,9 +236,10 @@ export class NetworkProvider implements NetworkProviderPort {
    *  their cards, and each sync envelope has the node dial them. The session
    *  goes by the room key those cards came with too, and names their computers
    *  first (withPassCards), as the next way in from the player's list does: one
-   *  that came by a door may hold another key. Not in a room whose key this
-   *  computer has at first hand (`keepsKey`). Nothing for a pass to another
-   *  room. Returns the record the session goes by. */
+   *  that came by a door may hold another key. Not where that is another key and
+   *  the session has the room's own, as far as this computer can tell
+   *  (`keepsKey`, main.ts keepsRoomKey). Nothing for a pass to another room.
+   *  Returns the record the session goes by. */
   takePassRoutes(pass: RoomBootstrap, keepsKey: boolean): RoomBootstrap | null {
     if (this.#boot) this.#boot = (keepsKey ? withPassRoutes : withPassCards)(this.#boot, pass);
     return this.#boot;

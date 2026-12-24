@@ -73,12 +73,12 @@ export interface RoomCapPayload {
    *  about the room, so the node keeps it beside the cap and not in it, with the
    *  computers that `memberCards` names: the first of them, the one the pass was
    *  made on, is knocked on first. For half an hour from the cap that says it,
-   *  and while a page has the room open and the node is linked to nobody in it,
-   *  a knock through Chia for this room is written ahead of the node's other
-   *  Chia writes (`chia_knock.rs` KnockAsks). A pass prefetch says it too: that
-   *  is the session such a player waits on. Left out where nobody waits, as in
-   *  the caps of the rooms the game keeps warm by itself; a cap without it
-   *  takes nothing back. */
+   *  and while a page has the room open and nobody whom the node is linked to
+   *  there has brought it, a knock through Chia for this room is written ahead
+   *  of the node's other Chia writes (`chia_knock.rs` KnockAsks). A pass prefetch
+   *  says it too: that is the session such a player waits on. Left out where
+   *  nobody waits, as in the caps of the rooms the game keeps warm by itself; a
+   *  cap without it takes nothing back. */
   awaited?: boolean;
 }
 

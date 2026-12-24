@@ -322,8 +322,8 @@ import { phoneBookIconSvg, phoneBookIndicator } from "./phoneBook";
 import { CHIA_LANE_BUTTON_ID, chiaLaneRow, laneKeyRepeat, laneTurnOf, shareCardFeedback, turnChiaLane } from "./chiaLane";
 import { LIST_ME_BUTTON_ID, listMeRow, listMeStands, listMeTarget, listMeTurnOf, turnListMe, type ListMeTarget } from "./listMe";
 import {
-  FIND_ME_ASK_AGAIN_MS, FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint, findMeFailureStands,
-  findMeFailureText, findMeLater, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, findMeWordsLeft, invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed,
+  FIND_ME_ASK_AGAIN_MS, FIND_ME_ASKED_KEY, FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint, findMeFailureStands,
+  findMeLater, findMeLeft, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, findMeWordsLeft, invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed,
   type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeTurn, type FindMeWords,
 } from "./findMe";
 import { BEACON_BUTTON_ID, beaconRow, beaconStands, beaconTarget, beaconTurnOf, turnBeacon, type BeaconTarget } from "./beaconSwitch";
@@ -498,7 +498,7 @@ import {
   ownerGateRefusal as ownerGateRefusalText,
 } from "./roomOwner";
 import { isDeedKey, isMadeRoomId, madeRoomId, plainRoomName, roomSalt } from "./roomDeed";
-import { DEED_MAP, beginDeed, deedIn, deedMender, deedOwnerIn, giveDeed, ownerKeyIn, plainOwnerKey } from "./roomDeedDoc";
+import { DEED_MAP, beginDeed, deedIn, deedMender, deedOwnerIn, giveDeed, keyByDeed, ownerKeyIn, plainOwnerKey } from "./roomDeedDoc";
 import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
 import { createListExchange } from "./listTravel";
 import { MODULES, arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
@@ -510,6 +510,7 @@ import {
   becameTheirs,
   copyIsCurrent,
   giveUp,
+  hasDeedHere,
   learnModules,
   listWhatIsHere,
   listedPass,
@@ -1882,6 +1883,10 @@ let findMeAnswered = false;
  *  wallet's 24 words (askAppForWords), and for which node and network; null
  *  while it has not answered yet. */
 let findMeApp: { asked: ListMeTarget; answer: NativeBackupAnswer | null } | null = null;
+/** What ACCESS said last of LET FRIENDS FIND ME (sayOfFindMe), and how it says
+ *  that anew: the window with the wallet's 24 words has the last word on those
+ *  in it (openBankBackupWindow). */
+let findMeSaid: { line: string; anew: (answer: NativeBackupAnswer | null) => string } | null = null;
 /** When the switch last changed what it does (LIST ME's rule: a tap within
  *  BANK_SETTLE_MS of that is no decision). */
 let findMeChangedAt = 0;
@@ -1906,6 +1911,31 @@ function accessViewOnScreen(): boolean {
 function sayInAccess(msg: string): void {
   const el = document.getElementById("access-feedback");
   if (el) el.textContent = msg;
+}
+
+/** 🤝 A line of LET FRIENDS FIND ME's in ACCESS. `anew` words it again by what
+ *  the desktop app's window with the wallet's 24 words answers while the line
+ *  stands there. */
+function sayOfFindMe(line: string, anew: (answer: NativeBackupAnswer | null) => string): void {
+  findMeSaid = { line, anew };
+  sayInAccess(line);
+}
+
+/** 🤝 One that goes by what the node holds (`say`), and asks for a wallet's 24
+ *  words for as long as they are not marked saved. A window that closed without
+ *  that leaves it as it stands; with them `saved`, it is said anew. Returns the
+ *  line; nothing is said where there is none. */
+function sayByNode(say: (fp: LocalFingerprint | null, saved: boolean) => string): string {
+  const now = (saved: boolean): string => say(localNodeLive ? localFingerprint : null, saved);
+  const line = now(false);
+  let stands = line;
+  if (line) {
+    sayOfFindMe(line, (answer) => {
+      if (answer === "saved" || answer === "already_saved") stands = now(true);
+      return stands;
+    });
+  }
+  return line;
 }
 
 /** 🤝 The offer under ACCESS's feedback line, from the node that answered
@@ -2098,15 +2128,20 @@ function considerFindMe(): void {
     // turn failed, and that a wallet's 24 words want writing down. The room
     // that answered may be taking the player in, the phone put away and the
     // line soon written over: a hint over the room says it then.
-    const left = findMeFailed && !chose ? findMeFailureText(findMeFailed, fp, hasNativeShell()) : findMeWordsLeft(fp, hasNativeShell());
+    const failed = findMeFailed;
     findMeArmed = null;
     findMeFailed = null;
-    if (left) {
-      sayInAccess(left);
-      if (!accessViewOnScreen()) showHint(left, 8000);
-    }
+    const left = sayByNode((now, saved) => findMeLeft(failed, chose, now, hasNativeShell(), saved));
+    if (left && !accessViewOnScreen()) showHint(left, 8000);
   }
   renderFindMe();
+}
+
+/** 🤝 The same from what the node says now: the offer was answered in another
+ *  window of the browser, and this one's last look at the node may be from
+ *  before what was turned on there. */
+function considerFindMeAfresh(): void {
+  void refreshLocalFingerprint().then(considerFindMe, considerFindMe);
 }
 
 /** 🤝 The same once the room the player has just asked for has had its time,
@@ -2126,7 +2161,7 @@ function declineFindMe(): void {
   findMeArmed = null;
   findMeFailed = null;
   renderFindMe();
-  sayInAccess(findMeLater(localNodeLive ? localFingerprint : null, hasNativeShell(), failed));
+  sayByNode((now) => findMeLater(now, hasNativeShell(), failed));
 }
 
 /** 🤝 Where the room of the invite stands, for what ACCESS says of it once
@@ -2143,9 +2178,9 @@ function findMeRoomNow(roomId: string): FindMeRoomNow {
  *  room anew, by this: its cap says so to the node, and the room is asked for
  *  again, by the session that warms it (roomPasses.ts askAgain) or by the one
  *  the player stands in, and once more a little later (FIND_ME_ASK_AGAIN_MS).
- *  Not one that has answered meanwhile, or whose pass is gone. Returns what
- *  ACCESS says of it, `words` as for findMe.ts `findMeDone`. */
-function findMeIsOn(roomId: string, net: ChiaNetwork | null, words: FindMeWords): string {
+ *  Not one that has answered meanwhile, or whose pass is gone. ACCESS says so,
+ *  `words` as for findMe.ts `findMeDone`. */
+function findMeIsOn(roomId: string, net: ChiaNetwork | null, words: FindMeWords): void {
   findMeAnswered = true;
   markFindMeAsked(findMeStore());
   findMeFor = null;
@@ -2160,16 +2195,22 @@ function findMeIsOn(roomId: string, net: ChiaNetwork | null, words: FindMeWords)
     ask();
     window.setTimeout(ask, FIND_ME_ASK_AGAIN_MS);
   }
-  const said = net ? findMeDone(net, now, words) : "";
-  if (said) sayInAccess(said);
-  return said;
+  if (!net) return;
+  sayOfFindMe(findMeDone(net, now, words), (answer) => {
+    // Turned off by hand before the window closed, LIST ME is not said to be
+    // on: what is left to say is of the words.
+    const fp = localNodeLive ? localFingerprint : null;
+    return fp?.chia_listing?.on === false ? findMeWordsLeft(fp, hasNativeShell()) : findMeDone(net, findMeRoomNow(roomId), answer ?? "bank");
+  });
 }
 
 /** 🤝 CONFIRM (findMe.ts `letFriendsFindMe`): the SSF wallet where there is
  *  none, then LIST ME, for the node and the network the warning was read
- *  for. The Bank's and the Network rows' own switches are inert meanwhile
- *  (their turn flags), and each app is repainted from the fingerprint read
- *  after each turn, so it shows what the node now holds. */
+ *  for. The Bank's own switch and the Network rows' are each inert while its
+ *  request is out (their turn flags), and a LIST ME that the player turns
+ *  there while the wallet is being made is theirs to turn. Each app is
+ *  repainted from the fingerprint read after each turn, so it shows what the
+ *  node now holds. */
 async function turnFindMe(): Promise<void> {
   if (findMeTurning || bankWalletTurning || listMeTurning) return;
   const roomId = findMeFor;
@@ -2186,11 +2227,11 @@ async function turnFindMe(): Promise<void> {
     armedFor,
     shell,
     fingerprint: () => (localNodeLive ? localFingerprint : null),
-    turnWallet: async () => {
+    turnWallet: async (target) => {
       bankWalletTurning = true;
       bankWalletArmed = false;
       try {
-        return await turnSsfWallet(localNodeOrigin, true);
+        return await turnSsfWallet(localNodeOrigin, true, target);
       } finally {
         bankWalletTurning = false;
         bankWalletChangedAt = performance.now();
@@ -2221,15 +2262,14 @@ async function turnFindMe(): Promise<void> {
   // has walked on finds the words in the Bank, and is told so.
   const opens = result.madeWallet && accessViewOnScreen() && backupMode(after, hasNativeShell()) === "native" && opensAfterTurnOn(before, after, bankBackupPage, hasNativeShell());
   const words: FindMeWords = result.madeWallet ? (opens ? "open" : "bank") : wordsOwed(after, hasNativeShell()) ? "owed" : "none";
-  let said = "";
   if (result.ok) {
-    said = findMeIsOn(roomId, net, words);
+    findMeIsOn(roomId, net, words);
   } else {
     findMeFailed = result;
     // The panel says why for as long as the offer stands for what the node
     // now holds. Where it does not, or no node answers, the feedback line
     // says it.
-    if (!findMeNeeds(after, findMeShell())) sayInAccess(findMeFailureText(result, after, hasNativeShell()));
+    if (!findMeNeeds(after, findMeShell())) sayByNode((now, saved) => findMeLeft(result, false, now, hasNativeShell(), saved));
     // The room may have answered while the turn ran: then the offer goes.
     considerFindMe();
   }
@@ -2240,14 +2280,7 @@ async function turnFindMe(): Promise<void> {
   // says how the turn ended, and where a new wallet's words are. An offer
   // that went with the turn's failure has said so itself.
   if (!accessViewOnScreen() && (result.ok || findMeFor !== null)) showHint(findMeEndHint(result.ok, words), 8000);
-  if (!opens) return;
-  // The window has the last word on the words: it closed with them marked
-  // saved or not, or it would not open. A line that ACCESS has written over
-  // since is left alone.
-  const answer = await openBankBackupWindow();
-  if (net && said && document.getElementById("access-feedback")?.textContent === said) {
-    sayInAccess(findMeDone(net, findMeRoomNow(roomId), answer ?? "bank"));
-  }
+  if (opens) await openBankBackupWindow();
 }
 
 /** 🔦 Ask the node to light its beacon or put it out for its network, then
@@ -2807,12 +2840,20 @@ function roomHostedHere(roomId: string): boolean {
   return roomId === getDefaultRoomId() || moduleLedger().some((e) => e.roomId === roomId);
 }
 
-/** 🔑 Does this computer have the key of `roomId` at first hand: it hosts the
- *  room, or it is the welcome room, whose key ships with the game? No pass
- *  brings a better one there. A guest's may hold one that a computer without
- *  the room's own made up, and the node goes by one key a room. */
-function roomKeyHeldHere(roomId: string): boolean {
-  return roomHostedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId;
+/** 🔑 Does a way into `roomId` that goes by `roomKeyB64` keep that key against
+ *  another one, `passKeyB64`, that a pass to the room brings? With the same key,
+ *  or none, there is nothing to keep, and the pass's computers come first
+ *  (roomCap.ts withPassCards). Otherwise the room's deed says so, or its id,
+ *  where they can tell the room's own key (roomDeedDoc.ts keyByDeed). Elsewhere
+ *  it does where this computer has the key at first hand: it hosts the room, or
+ *  the room is the player's own and another computer of theirs hosts it, or it is
+ *  the welcome room, whose key ships with the game. A guest's pass may hold one
+ *  that a computer without the room's own made up, and the node goes by one key a
+ *  room; from a module of the player's it would travel on to all of their
+ *  computers (listRoomHere). */
+function keepsRoomKey(roomId: string, roomKeyB64: string | undefined, passKeyB64: string | undefined): boolean {
+  if (!passKeyB64 || passKeyB64 === roomKeyB64) return false;
+  return keyByDeed(roomId, roomKeyB64, passKeyB64, getIdentityPub()) ?? (roomHostedHere(roomId) || hasDeedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId);
 }
 
 /** 🛰️ Has the active room's shared state arrived (routeKeeper.routeRoomReady)?
@@ -6557,10 +6598,12 @@ async function performRoomSwap(
     // player's list holds a pass to that room, what it names goes along, with
     // the room key its cards are good for (roomCap.ts withPassCards): the node
     // knocks on a computer through Chia only with its card, and goes by the
-    // session of the room the player stands in. Where this computer has the
-    // room's key at first hand the address keeps its own.
+    // session of the room the player stands in. An address that has the room's
+    // own key, as far as this computer can tell, keeps it against another
+    // (keepsRoomKey), and its own computers stay first then: whoever made that
+    // pass reads the knocks written under its key alone.
     const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");
-    const joined = held ? (roomKeyHeldHere(imported.roomId) ? withPassRoutes : withPassCards)(imported, held) : imported;
+    const joined = held ? (keepsRoomKey(imported.roomId, imported.roomKeyB64, held.roomKeyB64) ? withPassRoutes : withPassCards)(imported, held) : imported;
     const target = await resolveBridgeBootstrap(withListedRoutes(joined, Date.now()));
     // Rooms WE minted (PROVISION NEW MODULE, or one our robots built, maybe
     // before a reload) are first-entries into a fresh unowned room — claim
@@ -8095,6 +8138,13 @@ async function openBankBackupWindow(): Promise<NativeBackupAnswer | null> {
     now: () => performance.now(),
   });
   renderBankApp();
+  // 🤝 The window has the last word on the words in what ACCESS says of LET
+  // FRIENDS FIND ME too, opened from there, by the Bank's CREATE or by BACK UP:
+  // it closed with them marked saved or not, or it would not open. A line that
+  // ACCESS has written over since is left alone.
+  if (findMeSaid && document.getElementById("access-feedback")?.textContent === findMeSaid.line) {
+    sayOfFindMe(findMeSaid.anew(answer), findMeSaid.anew);
+  }
   return answer;
 }
 
@@ -12264,10 +12314,15 @@ function setupSpacePhoneOverlay() {
       // of a room which is here already was written before this pass came.
       if (yjsSync && result.roomId === activeBootstrap?.roomId) {
         const pass = decodeBootstrapInput(raw);
-        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomKeyHeldHere(result.roomId)) ?? activeBootstrap;
+        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, keepsRoomKey(result.roomId, activeBootstrap.roomKeyB64, pass.roomKeyB64)) ?? activeBootstrap;
+        // And so does a start tried again meanwhile (Retry-node, a lost link).
+        if (pendingBootstrapOverride?.roomId === result.roomId) pendingBootstrapOverride = activeBootstrap;
         if (roomIsHere(yjsSync)) noteLastRoom(activeBootstrap, getDefaultRoomId());
         yjsSync.resync();
-        roomWait.forPass(result.roomId);
+        // They are in it: the room is asked for, and nothing takes them in. A
+        // wait for it would, once they have left again by a door.
+        roomWait.clear();
+        askForRoom(result.roomId);
         setAccessFeedback(
           roomIsHere(yjsSync)
             ? "You are in that room already. The pass is kept in your list."
@@ -12382,7 +12437,7 @@ function setupSpacePhoneOverlay() {
           ? `Couldn't reach that room yet: it may be offline, or your computer is still looking for a way through. ` +
             `It stays in your list and your computer keeps trying: once it reads READY, ENTER takes you in.`
           : `The node on your computer is not answering, so that room has not been reached. ` +
-            `It stays in your list: ${rid === DEFAULT_STATION.welcomeRoomId ? `tap GO TO ${DEFAULT_STATION.name} again` : "paste its pass again"} once the node runs.`,
+            `It stays in your list: ${passSeed(rid) === DEFAULT_STATION.welcomeRoomLink ? `tap GO TO ${DEFAULT_STATION.name} again` : "paste its pass again"} once the node runs.`,
       );
     } else if (state === "current") {
       roomWait.clear(); // already there
@@ -12394,6 +12449,10 @@ function setupSpacePhoneOverlay() {
   // ME's rules: the switch arms CONFIRM, and CONFIRM takes a fresh tap, as
   // does NOT NOW, which is an answer.
   subscribePasses(considerFindMe);
+  // An answer given in another window of the browser is one here as well.
+  window.addEventListener("storage", (e) => {
+    if (e.key === FIND_ME_ASKED_KEY) considerFindMeAfresh();
+  });
   const findMeBtn = document.getElementById(FIND_ME_BUTTON_ID) as HTMLButtonElement | null;
   if (findMeBtn) {
     findMeBtn.addEventListener("click", (e) => {
@@ -12404,6 +12463,12 @@ function setupSpacePhoneOverlay() {
       // warning out of sight. An armed CONFIRM is dropped with the tap.
       if (!accessViewOnScreen()) {
         disarmFindMe();
+        return;
+      }
+      // Answered in another window, whose word may reach this one after the
+      // tap: the offer goes, and nothing is armed or turned on.
+      if (findMeAsked(findMeStore())) {
+        considerFindMeAfresh();
         return;
       }
       const act = findMeBtn.dataset.act;

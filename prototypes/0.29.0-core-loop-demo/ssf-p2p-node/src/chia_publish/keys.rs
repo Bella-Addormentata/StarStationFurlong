@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(code_lines(heartbeat, "behind_a_knock"), [
             "let mut behind_a_knock = false;",
             "behind_a_knock = waited_for.any;",
-            "let last_try = if step == ListingStep::Write && behind_a_knock { Some(LISTING_BEHIND_A_KNOCK_WORDS) } else { node_last_error.as_deref() };",
+            "(Some(era), Some(hint)) if step == ListingStep::Write && behind_a_knock => Some(behind_a_knock_words(node_mark.as_ref(), era, hint, &last_hint, &self_id, &sig)),",
         ]);
         assert_eq!(code_lines(heartbeat, "listing_readout("), ["listing_readout(step, void, last_try, budget_spent, spend_live),"]);
         // What counts as one: a queued request, or the knock a running dial
@@ -622,6 +622,13 @@ mod tests {
             ".filter(|req| crate::knock_awaited(hub, &req.room) && stands(&req.room, &req.host))",
             ".flat_map(|host| crate::rooms_waiting_on(hub, host).into_iter().map(move |room| (room, host)))",
         ]);
+        // Each with its place in the pass of its room, both lists handed on.
+        assert_eq!(code_lines(knocks, "place("), [
+            "let place = |room: &str, host: &str| hub.knock_asks.lock().unwrap().place(room, host);",
+            ".map(|req| (place(&req.room, &req.host), req.room, req.host))",
+            ".map(|(room, host)| place(&room, host))",
+        ]);
+        assert_eq!(code_lines(knocks, "AwaitedKnocks::of("), ["AwaitedKnocks::of(&queued, &to_come)"]);
         // The arm's three questions of a queued request are asked in one
         // place (`knock_stands`): of the request the arm takes, and of the
         // queue and of the dials still running for the tick's order, so that
@@ -687,44 +694,65 @@ mod tests {
         // The page's word is noted for a cap that says it, and for no other:
         // one that says nothing is a room the game keeps warm by itself.
         // And the word stands while a page of this computer has the room
-        // open and the node is linked to nobody in it.
+        // open and nobody the node is linked to there has brought it.
         let main_lines: Vec<&str> = main.lines().map(str::trim).collect();
-        assert_eq!(code_lines(&main, "cap_awaited("), ["if let Some(named) = chia_rooms::cap_awaited(&envelope.payload) {"]);
+        assert_eq!(code_lines(&main, "cap_awaited("), ["if let Some(named) = chia_rooms::cap_awaited(accepted.as_ref(), &envelope.payload) {"]);
         assert!(
-            main_lines.windows(2).any(|pair| pair == ["if let Some(named) = chia_rooms::cap_awaited(&envelope.payload) {", "hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, named, chia_knock::Moment::now());"]),
+            main_lines.windows(2).any(|pair| pair == ["if let Some(named) = chia_rooms::cap_awaited(accepted.as_ref(), &envelope.payload) {", "hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, named, chia_knock::Moment::now());"]),
             "the word is noted under that question"
         );
         assert_eq!(code_lines(item(&main, "\npub(crate) fn knock_awaited("), "hub."), [
             "if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {",
-            "hub.rooms.lock().unwrap().get(room).is_some_and(|room| room.remote_peers.is_empty() && a_page_has_open(room))",
+            "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",
         ]);
         assert_eq!(code_lines(item(&main, "\nfn a_page_has_open("), "local_connections"), ["room.local_connections.keys().any(chia_rooms::cap_source_is_local)"], "a page of this computer, not another's");
         // A computer is dialed once at a time, whatever the room, so a dial
         // that nobody answered looks for the rooms that wait for a knock on
         // it: waited for still, using cards, and with a card of the computer
         // held. One that a room's list began ends there without any, and goes
-        // on to the chain for one of them otherwise. Every dial asks for its
-        // knocks by one helper, in the rooms that one rule names
-        // (`rooms_to_knock_in`), before a page is told of one.
+        // on to the chain otherwise, for its own room where the player waits
+        // there and the computer has it by its entry on the list, whether or
+        // not the pass names it. One rule names those rooms
+        // (`rooms_to_knock_in`), at the end of the dial's attempts and for its
+        // knocks alike, and one helper asks for each knock, before a page is
+        // told of one.
+        assert_eq!(code_lines(item(&main, "\nfn waits_for_a_knock_on("), "hub"), [
+            "fn waits_for_a_knock_on(hub: &HubState, room: &str, target: &str) -> bool {",
+            "knock_awaited(hub, room)",
+            "&& hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards())",
+            "&& hub.peers.lock().unwrap().card_keys_of(target).is_some()",
+        ]);
         assert_eq!(code_lines(item(&main, "\npub(crate) fn rooms_waiting_on("), "hub"), [
             "pub(crate) fn rooms_waiting_on(hub: &HubState, target: &str) -> Vec<String> {",
             "let mut rooms = hub.knock_asks.lock().unwrap().rooms_naming(target, chia_knock::Moment::now());",
-            "rooms.retain(|room| knock_awaited(hub, room) && hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards()));",
-            "if rooms.is_empty() || hub.peers.lock().unwrap().card_keys_of(target).is_none() {",
+            "rooms.retain(|room| waits_for_a_knock_on(hub, room, target));",
+        ]);
+        assert_eq!(code_lines(&main, "waits_for_a_knock_on(").len(), 3, "the function, and what the two rules ask it");
+        assert_eq!(code_lines(&main, "rooms_waiting_on(").len(), 2, "the function, and the rule's question");
+        assert_eq!(code_lines(item(&main, "\nfn rooms_to_ask_for("), "hub"), [
+            "fn rooms_to_ask_for(hub: &HubState, own: &str, target: &str, from_list: Option<bool>) -> Vec<String> {",
+            "rooms_to_knock_in(rooms_waiting_on(hub, target), own, from_list, waits_for_a_knock_on(hub, own, target))",
         ]);
         let dial = item(&main, "\nasync fn dial_peer_inner(");
-        assert_eq!(code_lines(&main, "rooms_waiting_on(").len(), 3, "the function, and the dial's two questions");
-        assert_eq!(code_lines(dial, "rooms_waiting_on("), [
-            "let waiting = rooms_waiting_on(&hub, &target_str);",
-            "let asked: Vec<(String, String)> = rooms_to_knock_in(rooms_waiting_on(&hub, &target_str), &room_id, from_list)",
+        assert_eq!(code_lines(dial, "rooms_to_ask_for("), [
+            "let ask_for = rooms_to_ask_for(&hub, &room_id, &target_str, from_list);",
+            "let asked: Vec<(String, String)> = rooms_to_ask_for(&hub, &room_id, &target_str, from_list)",
         ]);
-        assert_eq!(code_lines(dial, "waiting."), ["let room_id = if from_list && !waiting.contains(&room_id) {", "match waiting.into_iter().next() {"]);
+        assert_eq!(code_lines(dial, " ask_for."), ["let (room_id, from_list) = if ask_for.contains(&room_id) {", "match ask_for.into_iter().next() {"]);
+        assert_eq!(code_lines(dial, "waited_for"), ["Some(waited_for) => (waited_for, Some(false)),"], "of another room the list says nothing");
+        // And the list hands each entry's own word along.
+        let list = lf(include_str!("../room_list.rs"));
+        let list = code(&list);
+        assert_eq!(code_lines(list, "entry.holds &&"), ["let has_it = |node: &PublicKey| found.iter().any(|entry| entry.holds && entry.node == *node.as_bytes());"]);
+        assert_eq!(code_lines(list, "spawn(dial("), ["tokio::spawn(dial(hub.clone(), endpoint.clone(), room.to_string(), node, has_it(&node)));"]);
+        assert_eq!(code_lines(list, "dial_peer_inner(").len(), 1);
+        assert!(code_lines(list, "dial_peer_inner(")[0].ends_with("None, Some(has_it)).await;"), "and it is the dial's");
         assert_eq!(code_lines(&main, "ask_for_knock("), [
             "fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {",
             ".filter_map(|room| ask_for_knock(&hub, &room, &target_str).map(|said| (room, said)))",
         ]);
         assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
-            "hub.rooms.lock().unwrap().get(room).is_some_and(|room| room.remote_peers.is_empty() && a_page_has_open(room))",
+            "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",
             "hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()",
         ]);
         // The word reaches the lease's rule: the arm's writer hands it to

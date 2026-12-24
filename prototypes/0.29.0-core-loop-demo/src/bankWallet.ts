@@ -51,6 +51,7 @@
 
 import { chiaBackOn, chiaOffWhy } from './chiaLane';
 import type { ChiaNetwork } from './chiaNetwork';
+import type { ListMeTarget } from './listMe';
 import type { ChiaLane, ChiaListing, ChiaWalletSwitch, LocalFingerprint } from './nodeFingerprint';
 
 /** The page's own part: CREATE armed and waiting for CONFIRM, a request in
@@ -383,21 +384,26 @@ export function bankWalletView(fp: LocalFingerprint | null | undefined, ui: Bank
  *  wallet's turn, which can leave a wallet whose words want writing down. */
 export type TurnResult = { ok: true } | { ok: false; error: string; late?: true };
 
-/** Ask the node at `origin` to turn its SSF wallet on or off. Never throws:
- *  a refusal comes back in the node's words, anything else in the page's. */
+/** Ask the node at `origin` to turn its SSF wallet on or off. An on may name
+ *  the network and the node it was confirmed for (`target`: LET FRIENDS FIND
+ *  ME's CONFIRM, findMe.ts), and is then taken only by that node on that
+ *  network. Never throws: a refusal comes back in the node's words, anything
+ *  else in the page's. */
 export async function turnSsfWallet(
   origin: string,
   on: boolean,
+  target: ListMeTarget | null = null,
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = TURN_TIMEOUT_MS,
 ): Promise<TurnResult> {
   if (!origin) return { ok: false, error: 'your station node is not answering' };
+  const query = on && target ? `on=1&net=${encodeURIComponent(target.net)}&node=${encodeURIComponent(target.node)}` : `on=${on ? 1 : 0}`;
   const ctl = new AbortController();
   const deadline = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     // No redirect: the answer must be the node's own (the fingerprint probe's
     // rule). No body and no custom header: a simple request, no preflight.
-    const res = await fetchImpl(`${origin}/api/chia/wallet?on=${on ? 1 : 0}`, { method: 'POST', signal: ctl.signal, redirect: 'error' });
+    const res = await fetchImpl(`${origin}/api/chia/wallet?${query}`, { method: 'POST', signal: ctl.signal, redirect: 'error' });
     if (res.status === 404) {
       return { ok: false, error: "your station node is older than the Bank's wallet switch: update Star Station" };
     }

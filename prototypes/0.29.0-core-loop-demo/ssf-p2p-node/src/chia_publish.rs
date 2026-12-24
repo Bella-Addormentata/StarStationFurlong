@@ -2923,8 +2923,13 @@ const LISTING_LATE_WORDS: &str = "this edition's listing goes out at a random ti
 /// more.
 const LISTING_CHANGE_WORDS: &str = "the new listing goes out at a random time within about 20 minutes";
 /// The words while a listing that is due waits for a knock the player waits
-/// for ([`AwaitedKnocks`]): at most the half hour a room is waited for.
+/// for ([`AwaitedKnocks`]): at most the half hour a room is waited for. Which
+/// of the three, [`behind_a_knock_words`] says.
 const LISTING_BEHIND_A_KNOCK_WORDS: &str = "a knock for a room you asked for goes first; your listing goes out in its turn after it";
+/// The same while friends still find last week's listing.
+const LISTING_BEHIND_A_KNOCK_STILL_WORDS: &str = "a knock for a room you asked for goes first; your listing goes out in its turn after it, and last week's listing still works";
+/// The same for one that was sent and is due again, its write being lost.
+const LISTING_BEHIND_A_KNOCK_AGAIN_WORDS: &str = "a knock for a room you asked for goes first; your listing is sent again in its turn after it";
 /// Why the readout gives no new listing although the address set changed:
 /// the era's write budget ([`MAX_NODE_WRITES_PER_ERA`]) is spent. The next
 /// era's first write goes out at its slot, not as the era begins (§4.3).
@@ -3747,10 +3752,10 @@ fn unlanded_hold_words(by: PaidBy) -> &'static str {
 /// waits or is held ([`listing_wait_words`], or [`unlanded_hold_words`] for
 /// a hold on a void listing, `void`), the last failed attempt's words
 /// (`node_last_error`; in their place, while a write that is due is held for a
-/// knock the player waits for, [`LISTING_BEHIND_A_KNOCK_WORDS`]), the era's
-/// write budget spent although the address
-/// set changed (`budget_spent`), and the lease still holding the spend of a
-/// listing pending past its timeout (`spend_live`).
+/// knock the player waits for, [`behind_a_knock_words`]), the era's write
+/// budget spent although the address set changed (`budget_spent`), and the
+/// lease still holding the spend of a listing pending past its timeout
+/// (`spend_live`).
 ///
 /// Last era's listing reads as listed ([`ListingHold::LastEra`]) while the
 /// era's first write waits for its slot or its late start (T1, T2). The
@@ -3775,6 +3780,24 @@ pub(crate) fn listing_readout(step: ListingStep, void: bool, node_last_error: Op
         _ => ListingHold::Nothing,
     };
     (why_not.map(str::to_owned), hold)
+}
+
+/// The Phone Book's words for a listing that is due while a knock the player
+/// waits for goes before it ([`AwaitedKnocks`]), as they fit beside the state
+/// that the readout gives such a listing. One on record that reads *sent*
+/// ([`presence_state`]) is due again because its write was lost, so it is not
+/// said to go out only now. And where friends still find last week's listing
+/// ([`last_week_still_works`]) that is said, as [`listing_failure_words`] says
+/// it: the state reads *outdated* meanwhile.
+fn behind_a_knock_words(mark: Option<&NodePublishMark>, era: u64, hint: &str, last_hint: &str, node_id: &str, sig: &str) -> &'static str {
+    let ours = mark.is_some_and(|m| mark_is_ours(m, hint, node_id));
+    if presence_state(mark, ours, Some(era), sig) == crate::ChiaPresenceState::Sent {
+        LISTING_BEHIND_A_KNOCK_AGAIN_WORDS
+    } else if last_week_still_works(mark, era, last_hint, node_id, sig) {
+        LISTING_BEHIND_A_KNOCK_STILL_WORDS
+    } else {
+        LISTING_BEHIND_A_KNOCK_WORDS
+    }
 }
 
 /// The address set a presence record carries: the node's live addresses
@@ -5570,8 +5593,8 @@ fn knock_arm_open(waiting: bool, peak: u32, paced: bool, paused: Option<Paused>)
 
 /// 🚪 The knocks the player waits for, as the heartbeat finds them at a tick
 /// ([`awaited_knocks`]): those for a room a page said they wait for in the
-/// last half hour, which a page has open and in which this node is linked to
-/// nobody yet (`crate::knock_awaited`).
+/// last half hour, which a page has open and which nobody this node is linked
+/// to there has brought yet (`crate::knock_awaited`).
 ///
 /// While there is one, queued or still to come from a dial that runs, it is
 /// the one thing written: neither the listing goes out, nor the beacon (which
@@ -5585,7 +5608,7 @@ fn knock_arm_open(waiting: bool, peak: u32, paced: bool, paused: Option<Paused>)
 /// another room would be that host's one knock of the era. The listing goes
 /// out at a later tick, 32 to 64 blocks behind the knock, as it would behind
 /// any other write, and the Phone Book says so meanwhile
-/// ([`LISTING_BEHIND_A_KNOCK_WORDS`]).
+/// ([`behind_a_knock_words`]).
 ///
 /// **Still to come.** A dial that nobody answers takes about five minutes to
 /// run out of routes, and up to eight where the chain knows addresses to try,
@@ -5599,7 +5622,9 @@ fn knock_arm_open(waiting: bool, peak: u32, paced: bool, paused: Option<Paused>)
 /// one most likely to be on (`chia_knock::KnockAsks::place`). One that comes
 /// later in it waits while a dial still runs to one before it. A computer that
 /// the pass does not name comes last, and holds nothing before its knock is
-/// queued.
+/// queued. Where the player waits for two rooms the places of the two passes
+/// count alike, since one coin pays for one knock in ten minutes: whoever made
+/// either invite is likelier to be on than somebody it names besides.
 ///
 /// Every hold ends with the knock's writing, with the third failed try of it
 /// ([`MAX_KNOCK_ATTEMPTS`]), and at the latest with the half hour
@@ -7194,7 +7219,10 @@ pub async fn heartbeat_loop(
             // ([`listing_readout`]).
             // While the pause for another copy of this station holds (§10),
             // its words are the text ([`paused_readout`]).
-            let last_try = if step == ListingStep::Write && behind_a_knock { Some(LISTING_BEHIND_A_KNOCK_WORDS) } else { node_last_error.as_deref() };
+            let last_try = match (era_now, hint_now.as_deref()) {
+                (Some(era), Some(hint)) if step == ListingStep::Write && behind_a_knock => Some(behind_a_knock_words(node_mark.as_ref(), era, hint, &last_hint, &self_id, &sig)),
+                _ => node_last_error.as_deref(),
+            };
             let (why_not, hold) = paused_readout(
                 paused_now(&mut foreign_pause, era_now, now_unix),
                 listing_readout(step, void, last_try, budget_spent, spend_live),
@@ -8500,7 +8528,8 @@ mod tests {
         for by in [PaidBy::Other, PaidBy::Burner] {
             assert!(held(by).contains("paid by another key"), "{by:?}");
         }
-        let mut all = vec![LISTING_SLOT_WORDS, LISTING_LATE_WORDS, LISTING_CHANGE_WORDS, LISTING_BEHIND_A_KNOCK_WORDS, BURNER_BUDGET_SPENT_WORDS, BURNER_SPEND_LIVE_WORDS];
+        let mut all = vec![LISTING_SLOT_WORDS, LISTING_LATE_WORDS, LISTING_CHANGE_WORDS, BURNER_BUDGET_SPENT_WORDS, BURNER_SPEND_LIVE_WORDS];
+        all.extend([LISTING_BEHIND_A_KNOCK_WORDS, LISTING_BEHIND_A_KNOCK_STILL_WORDS, LISTING_BEHIND_A_KNOCK_AGAIN_WORDS]);
         for by in [PaidBy::Money, PaidBy::Burner, PaidBy::Other] {
             assert!(held(by).ends_with("the next edition's listing goes out from its own key"), "{by:?}");
             assert!(unlanded_hold_words(by).ends_with("the next edition's goes out from its own key"), "{by:?}");
@@ -8614,6 +8643,40 @@ mod tests {
         assert_eq!(other.error.as_deref(), Some("chia wallet unfunded"));
         let changed = presence_status(Some(&pending), Some("h"), "n", Some(5), "b", 3, None);
         assert_eq!((changed.state, changed.current, changed.confirmed, changed.public_addrs), (Outdated, false, false, 3));
+    }
+
+    /// 📖 The words of a listing that is due while a knock the player waits for
+    /// goes first fit the state they stand beside. A first listing, and one
+    /// whose addresses changed, go out after the knock. One whose write was
+    /// lost reads as sent, so it is sent again. And last edition's, which reads
+    /// as outdated by then, still works where friends find these addresses in
+    /// it: the inbound flag the new edition cleared is no change.
+    #[test]
+    fn a_listing_behind_a_knock_says_what_becomes_of_it() {
+        use crate::ChiaPresenceState::*;
+        let mark = NodePublishMark {
+            era: 7,
+            writes: 1,
+            addrs_sig: "a:1/1".into(),
+            last_at: 1_791_700_000,
+            hint: "h7".into(),
+            confirmed: true,
+            chain_seen: true,
+            node_id: Some("n".into()),
+            ..NodePublishMark::default()
+        };
+        let row = |mark: Option<&NodePublishMark>, era: u64, node_id: &str, sig: &str| {
+            let (hint, last_hint) = (format!("h{era}"), format!("h{}", era - 1));
+            let words = behind_a_knock_words(mark, era, &hint, &last_hint, node_id, sig);
+            (presence_status(mark, Some(&hint), node_id, Some(era), sig, 1, Some(words)).state, words)
+        };
+        assert_eq!(row(None, 7, "n", "a:1/1"), (Unlisted, LISTING_BEHIND_A_KNOCK_WORDS), "never listed");
+        assert_eq!(row(Some(&mark), 7, "another", "a:1/1"), (Unlisted, LISTING_BEHIND_A_KNOCK_WORDS), "another node's mark is no listing of ours");
+        assert_eq!(row(Some(&mark), 7, "n", "b:1/1"), (Outdated, LISTING_BEHIND_A_KNOCK_WORDS), "the addresses changed");
+        assert_eq!(row(Some(&mark.voided()), 7, "n", "a:1/1"), (Sent, LISTING_BEHIND_A_KNOCK_AGAIN_WORDS), "its write was lost");
+        assert_eq!(row(Some(&mark), 8, "n", "a:1/0"), (Outdated, LISTING_BEHIND_A_KNOCK_STILL_WORDS), "last week's is still found");
+        assert_eq!(row(Some(&mark), 8, "n", "b:1/0"), (Outdated, LISTING_BEHIND_A_KNOCK_WORDS), "last week's, with addresses that are gone");
+        assert_eq!(row(Some(&mark), 9, "n", "a:1/0"), (Outdated, LISTING_BEHIND_A_KNOCK_WORDS), "nobody looks two weeks back");
     }
 
     /// 📖 Last edition's listing read back from the

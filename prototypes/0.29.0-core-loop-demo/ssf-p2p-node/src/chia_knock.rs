@@ -185,12 +185,12 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
 /// just asked for that room, by pasting its pass or opening its link
 /// (`chia_rooms::cap_awaited`; the page's `roomAsked.ts` names every such
 /// ask). For [`AWAITED_FOR_SECS`] from the last cap that says it, and while
-/// a page of the game has the room open and this node is linked to nobody
-/// in it (`crate::knock_awaited`), a knock for that room is tried before
-/// the node's other writes and does not wait behind its own listing or its
-/// other knocks (`chia_publish::SpacedFrom::Only`), so what the player
-/// waits out is the chain's time and not the node's own turns. Every other
-/// knock keeps its turn and its spacing.
+/// a page of the game has the room open and nobody whom this node is linked
+/// to there has brought it (`crate::knock_awaited`), a knock for that room is
+/// tried before the node's other writes and does not wait behind its own
+/// listing or its other knocks (`chia_publish::SpacedFrom::Only`), so what the
+/// player waits out is the chain's time and not the node's own turns. Every
+/// other knock keeps its turn and its spacing.
 ///
 /// **Whom the pass names.** The same cap says which computers the room's
 /// pass names by their contact cards, in the pass's order. The first is the

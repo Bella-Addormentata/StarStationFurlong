@@ -586,19 +586,29 @@ const answer = (status: number, body: unknown): Response =>
 describe('turnSsfWallet', () => {
   it('POSTs a simple request to the node\'s own origin, refusing redirects', async () => {
     const fetchImpl = vi.fn(async () => answer(200, { ok: true, wallet: { state: 'on' } }));
-    await expect(turnSsfWallet('http://127.0.0.1:8081', true, fetchImpl as unknown as typeof fetch)).resolves.toEqual({ ok: true });
+    await expect(turnSsfWallet('http://127.0.0.1:8081', true, null, fetchImpl as unknown as typeof fetch)).resolves.toEqual({ ok: true });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('http://127.0.0.1:8081/api/chia/wallet?on=1');
     expect(init).toMatchObject({ method: 'POST', redirect: 'error' });
     expect(init.body).toBeUndefined();
     expect(init.headers).toBeUndefined();
-    await turnSsfWallet('http://127.0.0.1:8080', false, fetchImpl as unknown as typeof fetch);
+    await turnSsfWallet('http://127.0.0.1:8080', false, null, fetchImpl as unknown as typeof fetch);
     expect((fetchImpl.mock.calls[1] as unknown as [string])[0]).toBe('http://127.0.0.1:8080/api/chia/wallet?on=0');
   });
 
+  it('names the network and the node an on was confirmed for, where its page says them', async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string) => { asked.push(url); return answer(200, { ok: true }); }) as unknown as typeof fetch;
+    const target = { net: 'mainnet', node: 'node a&b' };
+    expect(await turnSsfWallet('http://127.0.0.1:8080', true, target, fetchImpl)).toEqual({ ok: true });
+    // An off is taken by whichever node answers: it names neither.
+    expect(await turnSsfWallet('http://127.0.0.1:8080', false, target, fetchImpl)).toEqual({ ok: true });
+    expect(asked).toEqual(['http://127.0.0.1:8080/api/chia/wallet?on=1&net=mainnet&node=node%20a%26b', 'http://127.0.0.1:8080/api/chia/wallet?on=0']);
+  });
+
   it('brings back the node\'s own refusal, or words what the page saw', async () => {
-    const said = async (res: Response) => turnSsfWallet('http://127.0.0.1:8080', true, (async () => res) as unknown as typeof fetch);
+    const said = async (res: Response) => turnSsfWallet('http://127.0.0.1:8080', true, null, (async () => res) as unknown as typeof fetch);
     expect(await said(answer(409, { ok: false, error: '  the SSF wallet is switched off  ' }))).toEqual({ ok: false, error: 'the SSF wallet is switched off' });
     expect(await said(answer(403, { ok: false }))).toEqual({ ok: false, error: 'your station node answered 403' });
     expect(await said(answer(500, 'not json'))).toEqual({ ok: false, error: 'your station node answered 500' });
@@ -610,14 +620,14 @@ describe('turnSsfWallet', () => {
 
   it('never throws: no origin, an unreachable node, or no answer in time', async () => {
     const never = vi.fn();
-    expect(await turnSsfWallet('', true, never as unknown as typeof fetch)).toEqual({ ok: false, error: 'your station node is not answering' });
+    expect(await turnSsfWallet('', true, null, never as unknown as typeof fetch)).toEqual({ ok: false, error: 'your station node is not answering' });
     expect(never).not.toHaveBeenCalled();
     const unreachable = async () => { throw new TypeError('Failed to fetch'); };
-    expect(await turnSsfWallet('http://127.0.0.1:8080', true, unreachable as unknown as typeof fetch)).toEqual({ ok: false, error: 'your station node could not be reached' });
+    expect(await turnSsfWallet('http://127.0.0.1:8080', true, null, unreachable as unknown as typeof fetch)).toEqual({ ok: false, error: 'your station node could not be reached' });
     const hangs = (_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
       init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
     });
-    const late = await turnSsfWallet('http://127.0.0.1:8080', true, hangs as unknown as typeof fetch, 20);
+    const late = await turnSsfWallet('http://127.0.0.1:8080', true, null, hangs as unknown as typeof fetch, 20);
     expect(late).toMatchObject({ ok: false, late: true });
     expect((late as { error: string }).error).toContain('did not answer in time');
     // Headers in time, the body not: still a timeout, not "answered 200".
@@ -628,7 +638,7 @@ describe('turnSsfWallet', () => {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
       }),
     }) as unknown as Response;
-    const slowBody = await turnSsfWallet('http://127.0.0.1:8080', true, trickles as unknown as typeof fetch, 20);
+    const slowBody = await turnSsfWallet('http://127.0.0.1:8080', true, null, trickles as unknown as typeof fetch, 20);
     expect(slowBody).toMatchObject({ ok: false, late: true });
     expect((slowBody as { error: string }).error).toContain('did not answer in time');
   });

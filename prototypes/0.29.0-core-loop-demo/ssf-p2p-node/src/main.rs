@@ -980,6 +980,15 @@ impl Room {
         self.served.then_some(self.is_here)
     }
 
+    /// Is there a way in that has brought the room itself: this node is linked
+    /// to somebody there, and has the room? Two players who were both invited
+    /// find each other by the room's list (`room_list.rs`) while they wait for
+    /// it, and neither brings the other in.
+    #[cfg(feature = "chia-read")]
+    fn is_brought(&self) -> bool {
+        self.is_here && !self.remote_peers.is_empty()
+    }
+
     /// The room is in `doc` ([`the_room_is_in`]). What anybody was given of it
     /// before ([`GIVE_ANYWAY`]) was not the room yet.
     fn comes_in(&mut self) {
@@ -2681,7 +2690,8 @@ async fn node_main() -> Result<()> {
     // Off a test network a load with no identity on disk mints one only
     // while the desktop app's channel is live (`load_wallet`), which it
     // never is at this startup load: there a new wallet waits for the
-    // Bank's CREATE, and one already on disk loads.
+    // player's word (the Bank's CREATE, or LET FRIENDS FIND ME in ACCESS), and
+    // one already on disk loads.
     // ⛓️ Chia off on this computer at the start (chia_strict.rs:
     // `SSF_NO_CHIA_LANE`, or the in-game switch's file) wins over all of it,
     // read on purpose as it was at the start: the lane is built closed, no
@@ -3600,7 +3610,7 @@ async fn handle_wt_connection_inner(
                                     // for half an hour a knock for it goes ahead of this
                                     // node's other writes, first the one on the computer
                                     // its pass names first (`chia_knock::KnockAsks`).
-                                    if let Some(named) = chia_rooms::cap_awaited(&envelope.payload) {
+                                    if let Some(named) = chia_rooms::cap_awaited(accepted.as_ref(), &envelope.payload) {
                                         hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, named, chia_knock::Moment::now());
                                     }
                                     // 📌 A room key arrived: its board can be sealed and
@@ -4162,7 +4172,7 @@ async fn dial_peer_with_retry(
         direct_hints,
         dial_tier,
         send,
-        false,
+        None,
     )
     .await;
     release_dial(&hub, target_pub_key);
@@ -4438,21 +4448,21 @@ fn no_knock_reason(net: chia_network::ChiaNet, publishing: bool) -> (String, Str
 }
 
 /// 🚪 Whether the player waits for `room`: a page said so within the last
-/// half hour (`chia_knock::KnockAsks::ask`), a page
-/// still has the room open ([`a_page_has_open`]), and this node is linked
-/// to nobody in the room. Linked to anybody there, the room's copy comes
-/// through them and the player is let in, so a knock on another of its
-/// members is the background's work again, with its turn and its spacing.
+/// half hour (`chia_knock::KnockAsks::ask`), a page still has the room open
+/// ([`a_page_has_open`]), and nobody whom this node is linked to there has
+/// brought the room itself ([`Room::is_brought`]). Once somebody has, the
+/// player is let in, so a knock on another of its members is the background's
+/// work again, with its turn and its spacing.
 /// Asked by the publisher of each queued knock at each tick
 /// (`chia_publish::awaited_knocks`), so the answer is the tick's, not the
-/// dial's. And of the rooms whose pass names a computer that is being dialed
-/// ([`rooms_waiting_on`]).
+/// dial's. And of the rooms that a dial may ask for a knock in
+/// ([`waits_for_a_knock_on`]).
 #[cfg(feature = "chia-read")]
 pub(crate) fn knock_awaited(hub: &HubState, room: &str) -> bool {
     if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {
         return false;
     }
-    hub.rooms.lock().unwrap().get(room).is_some_and(|room| room.remote_peers.is_empty() && a_page_has_open(room))
+    hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))
 }
 
 /// 🚪 Whether a page of the game on this computer has `room` open: it
@@ -4467,44 +4477,68 @@ fn a_page_has_open(room: &Room) -> bool {
     room.local_connections.keys().any(chia_rooms::cap_source_is_local)
 }
 
-/// 🚪 The rooms the player waits for ([`knock_awaited`]) whose pass names the
-/// computer `target` by its contact card, the one asked for last first. Only
-/// those that use cards, and none while the target's card is not held: a knock
-/// is sealed to it.
+/// 🚪 Whether the player waits for `room` ([`knock_awaited`]) and the computer
+/// `target` can be knocked on there: the room uses cards, and the target's is
+/// held, since a knock is sealed to it.
+#[cfg(feature = "chia-read")]
+fn waits_for_a_knock_on(hub: &HubState, room: &str, target: &str) -> bool {
+    knock_awaited(hub, room)
+        && hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards())
+        && hub.peers.lock().unwrap().card_keys_of(target).is_some()
+}
+
+/// 🚪 The rooms the player waits for whose pass names the computer `target` by
+/// its contact card, the one asked for last first. Only those where it can be
+/// knocked on ([`waits_for_a_knock_on`]).
 ///
 /// A dial to `target` that nobody answers asks for a knock in each of them
 /// ([`rooms_to_knock_in`]), whatever room it was begun for, and one that a
 /// room's list began goes on to the chain for them ([`dial_peer_inner`]). For
 /// a computer is dialed once at a time, for all rooms together
 /// (`hub.dialing`), so a page that asks for one while a dial to it runs begins
-/// no dial of its own. In a room with no way in one runs most of the time: the
-/// room's list is read again at least once a minute, a computer on it is
-/// dialed again after five, and a dial that nobody answers takes about four
-/// and a half. And two friends who are both in a third one's room have their
-/// computers dial each other for that room, again and again while no way
-/// between them is found. A player who asked for the friend's own room then,
-/// or turned LIST ME on for it with LET FRIENDS FIND ME (the page's
-/// findMe.ts), would get no knock from a dial that ended with its own room.
+/// no dial of its own. In a room with no way in one runs much of the time: a
+/// room's list is read again every minute, or every ten where this computer
+/// has a copy of the room, a computer on it is dialed again after five, and a
+/// dial that nobody answers takes about four and a half. And two friends who
+/// are both in a third one's room have their computers dial each other for
+/// that room, again and again while no way between them is found. A player who
+/// asked for the friend's own room then, or turned LIST ME on for it with LET
+/// FRIENDS FIND ME (the page's findMe.ts), would get no knock from a dial that
+/// ended with its own room.
 #[cfg(feature = "chia-read")]
 pub(crate) fn rooms_waiting_on(hub: &HubState, target: &str) -> Vec<String> {
     let mut rooms = hub.knock_asks.lock().unwrap().rooms_naming(target, chia_knock::Moment::now());
-    rooms.retain(|room| knock_awaited(hub, room) && hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards()));
-    if rooms.is_empty() || hub.peers.lock().unwrap().card_keys_of(target).is_none() {
-        return Vec::new();
-    }
+    rooms.retain(|room| waits_for_a_knock_on(hub, room, target));
     rooms
 }
 
-/// 🚪 The rooms that a dial which nobody answered asks for a knock in
-/// ([`ask_for_knock`]): those the player waits for whose pass names the
-/// computer (`waiting`, [`rooms_waiting_on`]), and the dial's own (`own`),
-/// unless a room's list began it (`from_list`), which has others to try.
+/// 🚪 The rooms that a dial which nobody answered asks the chain for, and for a
+/// knock in ([`ask_for_knock`]): those the player waits for whose pass names the
+/// computer (`waiting`, [`rooms_waiting_on`]), and last the dial's own (`own`).
+///
+/// That one is left out where a room's list began the dial (`from_list`), which
+/// has others to try, unless the player waits there (`here`,
+/// [`waits_for_a_knock_on`]) and the computer has the room, by its entry on the
+/// list (`from_list` says whether). Their pass need not name the computer then:
+/// one that the game made itself, to a room they have been in before, names its
+/// computers without their cards, which came over a link at the time. One that
+/// is on the list because it waits for the room as well has nothing to let them
+/// in with, and a knock on it would cost a coin of the lobby dish, and the one
+/// knock a week that this computer sends it.
 #[cfg(feature = "chia-read")]
-fn rooms_to_knock_in(mut waiting: Vec<String>, own: &str, from_list: bool) -> Vec<String> {
-    if !from_list && !waiting.iter().any(|room| room == own) {
+fn rooms_to_knock_in(mut waiting: Vec<String>, own: &str, from_list: Option<bool>, here: bool) -> Vec<String> {
+    let own_too = from_list.is_none_or(|has_the_room| has_the_room && here);
+    if own_too && !waiting.iter().any(|room| room == own) {
         waiting.push(own.to_string());
     }
     waiting
+}
+
+/// 🚪 [`rooms_to_knock_in`] as things stand, for a dial of `target` that was
+/// begun for `own`.
+#[cfg(feature = "chia-read")]
+fn rooms_to_ask_for(hub: &HubState, own: &str, target: &str, from_list: Option<bool>) -> Vec<String> {
+    rooms_to_knock_in(rooms_waiting_on(hub, target), own, from_list, waits_for_a_knock_on(hub, own, target))
 }
 
 /// 🚪 The rooms a page has open ([`a_page_has_open`]), for the knocks that
@@ -4599,17 +4633,24 @@ mod rooms_to_knock_in_tests {
     /// waits for whose pass names the computer, whatever room it was for: a
     /// computer is dialed once at a time, so the ask of such a room's page
     /// began no dial of its own. In its own room too, once, as it always did;
-    /// save where a room's list began it, and the player does not wait there.
+    /// save where a room's list began it, and the player does not wait there,
+    /// or the computer waits for that room as they do.
     #[test]
     fn a_dial_asks_for_the_knock_wherever_the_player_waits_for_the_computer() {
         let rooms = |rooms: &[&str]| rooms.iter().map(|room| room.to_string()).collect::<Vec<_>>();
-        for from_list in [false, true] {
-            assert_eq!(rooms_to_knock_in(rooms(&["asked last", "asked before"]), "asked before", from_list), ["asked last", "asked before"]);
+        // No list began it, or one says whether the computer has the room.
+        let (no_list, has_it, waits_too) = (None, Some(true), Some(false));
+        for from_list in [no_list, has_it] {
+            assert_eq!(rooms_to_knock_in(rooms(&["asked last", "asked before"]), "asked before", from_list, true), ["asked last", "asked before"]);
+            assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "waited for too", from_list, true), ["waited for", "waited for too"], "a pass that names it goes first");
+            assert_eq!(rooms_to_knock_in(rooms(&[]), "waited for", from_list, true), ["waited for"], "and none need name it");
         }
-        assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "shared", false), ["waited for", "shared"]);
-        assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "shared", true), ["waited for"]);
-        assert_eq!(rooms_to_knock_in(rooms(&[]), "shared", false), ["shared"], "nobody waits: the dial's own room, as ever");
-        assert!(rooms_to_knock_in(rooms(&[]), "shared", true).is_empty(), "and none for one of a list, which has others");
+        assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "shared", no_list, false), ["waited for", "shared"]);
+        assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "shared", has_it, false), ["waited for"]);
+        assert_eq!(rooms_to_knock_in(rooms(&[]), "shared", no_list, false), ["shared"], "nobody waits: the dial's own room, as ever");
+        assert!(rooms_to_knock_in(rooms(&[]), "shared", has_it, false).is_empty(), "and none for one of a list, which has others");
+        assert!(rooms_to_knock_in(rooms(&[]), "waited for", waits_too, true).is_empty(), "nor for one that waits there itself");
+        assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "waited for", waits_too, true), ["waited for"], "unless a pass names it");
     }
 }
 
@@ -4641,11 +4682,12 @@ mod no_knock_reason_tests {
 /// symptom 4), report dialing/connected/failed to the browser, rebuild the
 /// EndpointAddr from the hints each attempt, and re-check remote_peers before
 /// every attempt so a peer another path already linked is left alone.
-/// `from_list`: the target is one of those on the room's list (room_list.rs).
-/// Nobody answering, such a dial ends without asking the chain (rung 6): the
-/// list has others. It goes on to it only for a room the player waits for,
-/// this one or another, whose pass names the target by its card
-/// (`rooms_waiting_on`). And the room's pages hear that one began, or gave up,
+/// `from_list`: the target is one of those on the room's list (room_list.rs),
+/// and whether it has the room, by its entry there. Nobody answering, such a
+/// dial ends without asking the chain (rung 6): the list has others. It goes on
+/// to it only for a room the player waits for (`rooms_to_knock_in`): this one,
+/// where the target has it and can be knocked on, or one whose pass names the
+/// target by its card. And the room's pages hear that one began, or gave up,
 /// only while the room has no way in.
 async fn dial_peer_inner(
     hub: SharedHub,
@@ -4657,10 +4699,10 @@ async fn dial_peer_inner(
     direct_hints: Vec<String>,
     dial_tier: u8,
     send: Option<std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>>,
-    from_list: bool,
+    from_list: Option<bool>,
 ) {
     let has_a_link = |room: &str| hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.remote_peers.is_empty());
-    if !(from_list && has_a_link(&room_id)) {
+    if !(from_list.is_some() && has_a_link(&room_id)) {
         report_dial_status(&hub, &send, &room_id, &target_str, "dialing", None).await;
     }
     // 🚪 While this dial runs, a knock through the DHT (dht_knock.rs): a
@@ -4686,7 +4728,7 @@ async fn dial_peer_inner(
         if !still_needs {
             // Already linked by another path. One of the room's list was
             // dialed for what it has of the room.
-            if from_list {
+            if from_list.is_some() {
                 report_unasked(&hub, &room_id, &[target_pub_key]).await;
             }
             return;
@@ -4784,23 +4826,25 @@ async fn dial_peer_inner(
     }
 
     // 🚪 One of those on the room's list ends here, save where the player
-    // waits for a room whose pass names it, and the chain may know the way.
-    // Where that is another room than this one the dial goes on for that one.
+    // waits for this room and the target has it, or for one whose pass names
+    // the target, and the chain may know the way (`rooms_to_knock_in`). For
+    // another room the dial goes on in its name; the list says nothing of the
+    // target there.
     let no_route = format!("no route after {MAX_DIAL_ATTEMPTS} attempts");
     #[cfg(feature = "chia-read")]
-    let waiting = rooms_waiting_on(&hub, &target_str);
+    let ask_for = rooms_to_ask_for(&hub, &room_id, &target_str, from_list);
     #[cfg(not(feature = "chia-read"))]
-    let waiting: Vec<String> = Vec::new();
-    let room_id = if from_list && !waiting.contains(&room_id) {
+    let ask_for = if from_list.is_none() { vec![room_id.clone()] } else { Vec::new() };
+    let (room_id, from_list) = if ask_for.contains(&room_id) {
+        (room_id, from_list)
+    } else {
         if !has_a_link(&room_id) {
             report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&no_route)).await;
         }
-        match waiting.into_iter().next() {
-            Some(waited_for) => waited_for,
+        match ask_for.into_iter().next() {
+            Some(waited_for) => (waited_for, Some(false)),
             None => return,
         }
-    } else {
-        room_id
     };
 
     // [ChiaHub rung-6 fall-through] (Slice 5b, hold window since #231 P1). The
@@ -4958,7 +5002,7 @@ async fn dial_peer_inner(
         // pass names the target, whatever room this dial was for. All of them
         // are asked for before a page is told of one, since that waits on the
         // page's stream.
-        let asked: Vec<(String, String)> = rooms_to_knock_in(rooms_waiting_on(&hub, &target_str), &room_id, from_list)
+        let asked: Vec<(String, String)> = rooms_to_ask_for(&hub, &room_id, &target_str, from_list)
             .into_iter()
             .filter_map(|room| ask_for_knock(&hub, &room, &target_str).map(|said| (room, said)))
             .collect();
@@ -4986,7 +5030,7 @@ async fn dial_peer_inner(
         }
     }
 
-    if !(from_list && has_a_link(&room_id)) {
+    if !(from_list.is_some() && has_a_link(&room_id)) {
         report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&no_route)).await;
     }
 }
@@ -6448,6 +6492,24 @@ mod page_frame_tests {
             link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
             assert_eq!(due(&mut room, true), (None, has_ours));
         }
+    }
+
+    /// 🚪 A player waits for a room until a way in has brought it: a link to
+    /// another who waits for it too has not, and neither has the copy that is
+    /// here from an earlier visit while nobody answers.
+    #[cfg(feature = "chia-read")]
+    #[tokio::test]
+    async fn a_link_to_another_who_waits_brings_nothing() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let mut room = an_empty_room();
+        assert!(!room.is_brought(), "nobody there, and no room");
+        link_peer(&dialer.id(), &mut room, computers(1)[0], silent(&conn, TIER_ROOM));
+        assert!(!room.is_brought(), "somebody there, and no room");
+        room.comes_in();
+        assert!(room.is_brought());
+        room.remote_peers.clear();
+        assert!(!room.is_brought(), "the room from before, and nobody there");
     }
 
     /// 🤝 A computer may miss something while the links change, and so may
@@ -9071,9 +9133,9 @@ fn bank_can_turn_on(net: chia_network::ChiaNet) -> bool {
 /// except on the desktop app's own node (its channel will serve) when the
 /// load only refused to mint off a test network. The startup load never
 /// mints there, since the channel is not live until its thread has answered
-/// the app; a new wallet comes from the Bank's CREATE, so the Bank shows
-/// CREATE and no error. A headless node keeps the refusal, which says only
-/// the desktop app makes one.
+/// the app; a new wallet comes at the player's word (the Bank's CREATE, or LET
+/// FRIENDS FIND ME in ACCESS), so the Bank shows CREATE and no error. A headless
+/// node keeps the refusal, which says only the desktop app makes one.
 #[cfg(feature = "chia-publish")]
 fn startup_load_error(error: &str, app_channel_serves: bool) -> Option<String> {
     if app_channel_serves && error == chia_wallet::MINT_NEEDS_APP {
@@ -10023,19 +10085,22 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
                 // sent to a loopback Host on this port (no re-bound name).
                 let target = req.split_whitespace().nth(1).unwrap_or("");
                 let host_header = header_value(&req, "host");
-                let (status, body) = if !chia_wallet_switch::local_page(origin_header.as_deref(), host_header.as_deref(), bound_port) {
-                    ("403 Forbidden", serde_json::json!({ "ok": false, "error": "only this computer's own Star Station page can turn the SSF wallet" }))
-                } else if let Some(on) = chia_wallet_switch::turn_asked(target) {
-                    #[cfg(feature = "chia-publish")]
-                    let turned = turn_wallet(&hub_clone, &iroh_snapshot, on).await;
-                    #[cfg(not(feature = "chia-publish"))]
-                    let turned: Result<(), String> = {
-                        let _ = on;
-                        Err(chia_wallet_switch::UNBUILT_WORDS.to_string())
-                    };
-                    chia_wallet_switch::turn_answer(turned, &wallet_switch_view(&hub_clone).0)
-                } else {
-                    ("400 Bad Request", serde_json::json!({ "ok": false, "error": "ask with on=1 or on=0" }))
+                let local = chia_wallet_switch::local_page(origin_header.as_deref(), host_header.as_deref(), bound_port);
+                // An on that names the network and the node it was confirmed
+                // for is taken only by that node on that network.
+                let node_id = hub_clone.fingerprint.lock().unwrap().iroh_node_id.clone();
+                let (status, body) = match chia_wallet_switch::turn_gate(local, target, chia_network::net(), &node_id) {
+                    Ok(on) => {
+                        #[cfg(feature = "chia-publish")]
+                        let turned = turn_wallet(&hub_clone, &iroh_snapshot, on).await;
+                        #[cfg(not(feature = "chia-publish"))]
+                        let turned: Result<(), String> = {
+                            let _ = on;
+                            Err(chia_wallet_switch::UNBUILT_WORDS.to_string())
+                        };
+                        chia_wallet_switch::turn_answer(turned, &wallet_switch_view(&hub_clone).0)
+                    }
+                    Err(refused) => refused,
                 };
                 let body = body.to_string();
                 let response = format!(

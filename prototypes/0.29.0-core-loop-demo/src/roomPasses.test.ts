@@ -25,9 +25,12 @@ class FakeBiStream {
   });
 }
 
-/** A node that accepts the handshake and every stream, and says nothing back. */
+/** A node that accepts the handshake and every stream, and says nothing back,
+ *  until it goes away. */
 class SilentTransport {
   ready = Promise.resolve();
+  goAway: () => void = () => {};
+  closed = new Promise<void>((resolve) => { this.goAway = resolve; });
   opened: FakeBiStream[] = [];
   datagrams = { writable: new WritableStream<Uint8Array>({ write() {} }), readable: new ReadableStream<Uint8Array>({}) };
   incomingBidirectionalStreams = new ReadableStream<FakeBiStream>({});
@@ -204,4 +207,58 @@ describe('USE PASS prefetch (#231 P6b)', () => {
     await vi.waitFor(() => expect(sent('ysync').length).toBeGreaterThan(asked), { timeout: 1000 });
     removePass('unanswered');
   }, 10_000);
+
+  it('warms a room anew when it is asked for again with its connection gone: the node was away then, or went away since', async () => {
+    initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
+    const pass = (roomId: string) =>
+      btoa(JSON.stringify({ v: 2, roomId, wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5', memberHints: [{ irohNodeId: 'host' }] }));
+    /** The caps the node was sent for the room, on whichever connection. */
+    const caps = (roomId: string) =>
+      transports.flatMap((t) => t.opened.flatMap((s) => unframe(s.written))).filter((env) => env.kind === 'cap' && env.room === roomId).map((env) => JSON.parse(atob(env.payload as string)) as Record<string, unknown>);
+    // No node answers when the pass is filed.
+    const reached = g.WebTransport;
+    g.WebTransport = function () {
+      const next = new SilentTransport();
+      next.ready = Promise.reject(new Error('no node'));
+      next.ready.catch(() => {});
+      return next;
+    };
+    expect(addPass(pass('node-was-away'), '', { byItself: true })).toEqual({ ok: true, roomId: 'node-was-away' });
+    await vi.waitFor(() => expect(passState('node-was-away')).toBe('offline'));
+    g.WebTransport = reached;
+    playerAskedFor('node-was-away');
+    askAgain('node-was-away');
+    await vi.waitFor(() => expect(caps('node-was-away')).toHaveLength(1));
+    expect(caps('node-was-away')[0].awaited).toBe(true);
+    // The same once the node has gone away under a room that was being warmed.
+    expect(addPass(pass('node-went-away'), '', { byItself: true })).toEqual({ ok: true, roomId: 'node-went-away' });
+    await vi.waitFor(() => expect(caps('node-went-away')).toHaveLength(1));
+    const before = transports.length;
+    transports[before - 1].goAway();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(transports).toHaveLength(before); // nothing here reconnects by itself
+    playerAskedFor('node-went-away');
+    askAgain('node-went-away');
+    await vi.waitFor(() => expect(caps('node-went-away')).toHaveLength(2));
+    expect(transports).toHaveLength(before + 1);
+    expect(caps('node-went-away')[1].awaited).toBe(true);
+    // One that is still connecting is left alone: its first cap says it.
+    let connected: () => void = () => {};
+    g.WebTransport = function () {
+      const next = new SilentTransport();
+      next.ready = new Promise<void>((resolve) => { connected = resolve; });
+      transports.push(next);
+      return next;
+    };
+    const starts = transports.length;
+    expect(addPass(pass('just-pasted'))).toEqual({ ok: true, roomId: 'just-pasted' });
+    await vi.waitFor(() => expect(transports).toHaveLength(starts + 1));
+    playerAskedFor('just-pasted');
+    askAgain('just-pasted');
+    connected();
+    await vi.waitFor(() => expect(caps('just-pasted')).toHaveLength(1), { timeout: 3000 });
+    expect(caps('just-pasted')[0].awaited).toBe(true);
+    expect(transports).toHaveLength(starts + 1);
+    for (const roomId of ['node-was-away', 'node-went-away', 'just-pasted']) removePass(roomId);
+  });
 });

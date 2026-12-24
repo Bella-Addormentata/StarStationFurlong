@@ -10,9 +10,9 @@ import { BACKUP_IDLE, BACKUP_WINDOW_LABEL, bankBackupView } from './bankBackup';
 import { turnSsfWallet, type TurnResult } from './bankWallet';
 import { MAINNET, TESTNET11 } from './chiaNetwork';
 import {
-  FIND_ME_ASKED_KEY, FIND_ME_ASK_AGAIN_MS, FIND_ME_BUTTON_ID, FIND_ME_EDGE, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_NOT_CONFIRMED, FIND_ME_PANEL_ID, FIND_ME_READ_AGAIN_MS, FIND_ME_READS,
+  FIND_ME_ASKED_KEY, FIND_ME_ASK_AGAIN_MS, FIND_ME_BUTTON_ID, FIND_ME_EDGE, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_LEFT_OFF, FIND_ME_NOT_CONFIRMED, FIND_ME_PANEL_ID, FIND_ME_READ_AGAIN_MS, FIND_ME_READS,
   FIND_ME_WALLET_UNKNOWN, FIND_ME_WALLET_UNSEEN,
-  findMeAsked, findMeDone, findMeEndHint, findMeFailureStands, findMeFailureText, findMeLater, findMeListFailed, findMeListFailedAfterWallet, findMeListUnknown, findMeNeeds,
+  findMeAsked, findMeDone, findMeEndHint, findMeFailureStands, findMeFailureText, findMeLater, findMeLeft, findMeListFailed, findMeListFailedAfterWallet, findMeListUnknown, findMeNeeds,
   findMeOffer, findMeRoom, findMeScrollTop, findMeView, findMeWalletFailed, findMeWarning, findMeWordsLeft,
   invitesByCard, letFriendsFindMe, markFindMeAsked, wordsOwed, type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeStep, type FindMeUi, type FindMeWords,
 } from './findMe';
@@ -435,18 +435,22 @@ describe('what ACCESS says afterwards', () => {
   });
 
   it('words each failure by what is on now and what is still to do', () => {
-    expect(findMeWalletFailed('why')).toBe('Your SSF wallet could not be made: why. LIST ME was left off.');
+    expect(findMeWalletFailed('why')).toBe('Your SSF wallet could not be made: why. LIST ME was left as it was.');
     expect(findMeListFailed('why')).toBe('LIST ME could not be turned on: why.');
     expect(findMeListFailedAfterWallet('why')).toBe('Your SSF wallet is made, but LIST ME could not be turned on: why. Turn it on in ⚙️ SETTINGS → 🌐 NETWORK.');
-    expect(FIND_ME_WALLET_UNSEEN).toContain('so LIST ME was left off');
-    expect(FIND_ME_WALLET_UNSEEN).toContain('write down its 24 words (OPEN BACKUP WINDOW)');
+    expect(FIND_ME_WALLET_UNSEEN).toBe("Your computer answered that it made the SSF wallet, but it does not show one on now, so LIST ME was left as it was. Look in the SpacePhone's 🏦 BANK: if a wallet is on there, write down its 24 words (OPEN BACKUP WINDOW). LIST ME's switch is in ⚙️ SETTINGS → 🌐 NETWORK.");
+    // The player may have turned LIST ME on by hand while the wallet's turn ran: none of the three says that it is off.
+    for (const line of [findMeWalletFailed('why'), FIND_ME_WALLET_UNSEEN, FIND_ME_WALLET_UNKNOWN]) {
+      expect(line).toContain('LIST ME was left as it was.');
+      expect(line).not.toMatch(/left off|turn LIST ME on/);
+    }
     expect(FIND_ME_NOT_CONFIRMED).toContain('nothing was turned on');
     // None names a button of the offer: the line outlives the panel they stand in.
-    for (const line of [FIND_ME_NOT_CONFIRMED, FIND_ME_WALLET_UNSEEN, FIND_ME_WALLET_UNKNOWN, findMeWalletFailed('why'), findMeListFailed('why'), findMeListFailedAfterWallet('why'), findMeListUnknown(true)]) {
+    for (const line of [FIND_ME_NOT_CONFIRMED, FIND_ME_LEFT_OFF, FIND_ME_WALLET_UNSEEN, FIND_ME_WALLET_UNKNOWN, findMeWalletFailed('why'), findMeListFailed('why'), findMeListFailedAfterWallet('why'), findMeListUnknown(true)]) {
       expect(line).not.toMatch(/LET FRIENDS FIND ME|NOT NOW|CONFIRM/);
     }
     // With no answer, or no node to ask, what came on is not known, and that is what is said.
-    expect(FIND_ME_WALLET_UNKNOWN).toBe("It is not known yet whether your SSF wallet was made, so LIST ME was left off. Look in the SpacePhone's 🏦 BANK in a minute: if a wallet is on there, write down its 24 words (OPEN BACKUP WINDOW).");
+    expect(FIND_ME_WALLET_UNKNOWN).toBe("It is not known yet whether your SSF wallet was made, so LIST ME was left as it was. Look in the SpacePhone's 🏦 BANK in a minute: if a wallet is on there, write down its 24 words (OPEN BACKUP WINDOW).");
     expect(findMeListUnknown(false)).toBe('Your computer stopped answering, so it is not known yet whether LIST ME came on: look in ⚙️ SETTINGS → 🌐 NETWORK in a minute.');
     expect(findMeListUnknown(true)).toBe(`${findMeListUnknown(false)} Your SSF wallet is made: write down its 24 words (${IN_BANK}).`);
   });
@@ -473,6 +477,34 @@ describe('what ACCESS says afterwards', () => {
     for (const [now, shell] of [[fp({ chia_wallet: SAVED }), true], [fp({ chia_wallet: WALLET_ON }), false], [fp(), true], [null, true]] as const) expect(findMeWordsLeft(now, shell)).toBe('');
   });
 
+  it('leaves it why the turn before failed too, for as long as that is news to the player', () => {
+    const on = fp({ chia_wallet: WALLET_ON });
+    const refused = failed({ madeWallet: true, error: findMeListFailedAfterWallet('why') });
+    expect(findMeLeft(refused, false, on, true)).toBe(findMeFailureText(refused, on, true));
+    expect(findMeLeft(null, false, on, true)).toBe(findMeWordsLeft(on, true));
+    // LIST ME turned off by hand since: it is not to be turned on any more.
+    expect(findMeLeft(refused, true, on, true)).toBe(findMeWordsLeft(on, true));
+    // Off by hand while the wallet was being made, and left off for it: that is what the player is told.
+    const leftOff = failed({ madeWallet: true, error: FIND_ME_LEFT_OFF });
+    expect(findMeLeft(leftOff, true, on, true)).toBe(`${FIND_ME_LEFT_OFF} Write down the wallet's 24 words: ${IN_BANK}.`);
+    expect(findMeLeft(leftOff, true, fp({ chia_wallet: SAVED }), true)).toBe(FIND_ME_LEFT_OFF);
+  });
+
+  it('says it anew without a failure that is over by then', () => {
+    // CREATE in the Bank after a wallet's turn that was refused: once its words are marked saved, nothing says that it could not be made.
+    const refused = failed({ at: 'wallet', error: findMeWalletFailed('why') });
+    expect(findMeLeft(refused, false, fp({ chia_wallet: SAVED }), true, true)).toBe('');
+    // At the first saying it is news, also beside a LIST ME that the player has turned on meanwhile.
+    expect(findMeLeft(refused, false, fp({ chia_listing: LISTED }), true)).toBe(refused.error);
+    // LIST ME is still off: why it could not be turned on holds. No node to ask: as it was.
+    const list = failed({ madeWallet: true, error: findMeListFailedAfterWallet('why') });
+    expect(findMeLeft(list, false, fp({ chia_wallet: SAVED }), true, true)).toBe(list.error);
+    expect(findMeLeft(list, false, fp({ chia_wallet: SAVED, chia_listing: LISTED }), true, true)).toBe('');
+    expect(findMeLeft(refused, false, null, true, true)).toBe(refused.error);
+    // After NOT NOW: LIST ME turned on by hand since.
+    expect(findMeLater(fp({ chia_wallet: SAVED, chia_listing: LISTED }), true)).toBe('LIST ME is on, and this is not offered again. Its switch is in ⚙️ SETTINGS → 🌐 NETWORK.');
+  });
+
   it('forgets a failure once it is so no longer', () => {
     const wallet = failed({ at: 'wallet', error: findMeWalletFailed('why') });
     const listing = failed({ at: 'listing', madeWallet: true });
@@ -494,7 +526,7 @@ describe('what ACCESS says afterwards', () => {
     const hangs = ((_: string, init: RequestInit) => new Promise((_ok, no) => init.signal?.addEventListener('abort', () => no(new Error('aborted'))))) as unknown as typeof fetch;
     const reasons: string[] = [];
     for (const [impl, ms] of [[refuses, 1000], [hangs, 5], [answers(404, {}), 1000], [answers(500, {}), 1000], [answers(409, { ok: false, error: 'Another station node answers here now.' }), 1000]] as const) {
-      const wallet = await turnSsfWallet('http://127.0.0.1:8080', true, impl, ms);
+      const wallet = await turnSsfWallet('http://127.0.0.1:8080', true, FOR_MAINNET, impl, ms);
       const list = await turnListMe('http://127.0.0.1:8080', true, FOR_MAINNET, impl, ms);
       for (const turned of [wallet, list]) if (!turned.ok) reasons.push(turned.error);
     }
@@ -509,7 +541,7 @@ describe('what ACCESS says afterwards', () => {
         expect(said, why).toMatch(/the node on your computer|another node/i);
       }
     }
-    expect(findMeWalletFailed('your station node could not be reached')).toBe('Your SSF wallet could not be made: the node on your computer could not be reached. LIST ME was left off.');
+    expect(findMeWalletFailed('your station node could not be reached')).toBe('Your SSF wallet could not be made: the node on your computer could not be reached. LIST ME was left as it was.');
     expect(findMeListFailed('Another station node answers here now.')).toBe('LIST ME could not be turned on: Another node answers here now.');
   });
 
@@ -539,7 +571,7 @@ describe('letFriendsFindMe', () => {
       wallet: (async (): Promise<TurnResult> => {
         w.held = w.held && { ...w.held, chia_wallet: WALLET_ON };
         return { ok: true };
-      }) as () => Promise<TurnResult>,
+      }) as (target: ListMeTarget) => Promise<TurnResult>,
       list: (async (): Promise<TurnResult> => {
         w.held = w.held && { ...w.held, chia_listing: LISTED };
         return { ok: true };
@@ -557,9 +589,9 @@ describe('letFriendsFindMe', () => {
       armedFor,
       shell,
       fingerprint: () => w.now,
-      turnWallet: () => {
-        w.asked.push('wallet');
-        return w.wallet();
+      turnWallet: (target) => {
+        w.asked.push(`wallet:${target.net}:${target.node}`);
+        return w.wallet(target);
       },
       turnListMe: (target) => {
         w.asked.push(`list:${target.net}:${target.node}`);
@@ -578,7 +610,7 @@ describe('letFriendsFindMe', () => {
   it('makes the wallet, then turns LIST ME on, reading the fingerprint again after each', async () => {
     const w = world(fp());
     expect(await run(w)).toEqual({ ok: true, madeWallet: true });
-    expect(w.asked).toEqual(['wallet', 'refresh', 'list:mainnet:node-a', 'refresh']);
+    expect(w.asked).toEqual(['wallet:mainnet:node-a', 'refresh', 'list:mainnet:node-a', 'refresh']);
     expect(w.steps).toEqual(['wallet', 'listing']);
     expect(w.pauses).toEqual([]);
   });
@@ -610,13 +642,13 @@ describe('letFriendsFindMe', () => {
     const w = world(fp());
     w.wallet = async () => ({ ok: false, error: 'the disk is full' });
     expect(await run(w)).toEqual({ ok: false, at: 'wallet', madeWallet: false, error: findMeWalletFailed('the disk is full') });
-    expect(w.asked).toEqual(['wallet', 'refresh']);
+    expect(w.asked).toEqual(['wallet:mainnet:node-a', 'refresh']);
     expect(w.steps).toEqual(['wallet']);
     // A request that never reached the node is worded by the page.
     const lost = world(fp());
     lost.wallet = async () => { throw new TypeError('Failed to fetch'); };
     expect(await run(lost)).toEqual({ ok: false, at: 'wallet', madeWallet: false, error: findMeWalletFailed('the node on your computer could not be reached') });
-    expect(lost.asked).toEqual(['wallet', 'refresh']);
+    expect(lost.asked).toEqual(['wallet:mainnet:node-a', 'refresh']);
   });
 
   it('says that a wallet may be on the way where the node did not answer in time', async () => {
@@ -624,7 +656,7 @@ describe('letFriendsFindMe', () => {
     w.wallet = async () => ({ ok: false, error: 'your station node did not answer in time', late: true });
     // Not that it could not be made: the node goes on with a turn the page gave up.
     expect(await run(w)).toEqual({ ok: false, at: 'wallet', madeWallet: false, error: FIND_ME_WALLET_UNKNOWN, late: true });
-    expect(w.asked).toEqual(['wallet', 'refresh']);
+    expect(w.asked).toEqual(['wallet:mainnet:node-a', 'refresh']);
   });
 
   it('goes by what the node holds after the turn, not by what the request answered', async () => {
@@ -635,12 +667,12 @@ describe('letFriendsFindMe', () => {
       return { ok: false, error: 'your station node did not answer in time', late: true };
     };
     expect(await run(slow)).toEqual({ ok: true, madeWallet: true });
-    expect(slow.asked).toEqual(['wallet', 'refresh', 'list:mainnet:node-a', 'refresh']);
+    expect(slow.asked).toEqual(['wallet:mainnet:node-a', 'refresh', 'list:mainnet:node-a', 'refresh']);
     // Answered yes, and shows no wallet: LIST ME is not asked for, and the Bank is named for the words.
     const unseen = world(fp());
     unseen.wallet = async () => ({ ok: true });
     expect(await run(unseen)).toEqual({ ok: false, at: 'wallet', madeWallet: true, error: FIND_ME_WALLET_UNSEEN });
-    expect(unseen.asked).toEqual(['wallet', 'refresh']);
+    expect(unseen.asked).toEqual(['wallet:mainnet:node-a', 'refresh']);
     // Another node answers after the turn: its wallet is not the one confirmed for.
     const swapped = world(fp());
     swapped.wallet = async () => {
@@ -648,7 +680,31 @@ describe('letFriendsFindMe', () => {
       return { ok: true };
     };
     expect(await run(swapped)).toEqual({ ok: false, at: 'wallet', madeWallet: true, error: FIND_ME_WALLET_UNSEEN });
-    expect(swapped.asked).toEqual(['wallet', 'refresh']);
+    expect(swapped.asked).toEqual(['wallet:mainnet:node-a', 'refresh']);
+  });
+
+  it("leaves LIST ME as the player turned it while the wallet was being made", async () => {
+    // In the Network rows, whose switch is inert only while LIST ME's own request is out, or in another window.
+    const meanwhile = (listing: ChiaListing) => {
+      const w = world(fp());
+      const make = w.wallet;
+      w.wallet = async (target) => {
+        w.held = fp({ chia_listing: listing });
+        return make(target);
+      };
+      return w;
+    };
+    // On: there is nothing left to do.
+    const on = meanwhile(LISTED);
+    expect(await run(on)).toEqual({ ok: true, madeWallet: true });
+    // On and off again: off is the last word.
+    const off = meanwhile({ ...LISTED, on: false });
+    expect(await run(off)).toEqual({ ok: false, at: 'listing', madeWallet: true, error: FIND_ME_LEFT_OFF });
+    expect(FIND_ME_LEFT_OFF).toBe('Your SSF wallet is made. LIST ME was turned off in ⚙️ SETTINGS → 🌐 NETWORK meanwhile, so it was left off.');
+    for (const w of [on, off]) {
+      expect(w.asked).toEqual(['wallet:mainnet:node-a', 'refresh']);
+      expect(w.steps).toEqual(['wallet']);
+    }
   });
 
   it('says so when LIST ME did not come on, and that a wallet it made stays', async () => {
@@ -697,7 +753,7 @@ describe('letFriendsFindMe', () => {
       return read();
     };
     expect(await run(w)).toEqual({ ok: true, madeWallet: true });
-    expect(w.asked).toEqual(['wallet', 'refresh', 'refresh', 'refresh', 'list:mainnet:node-a', 'refresh']);
+    expect(w.asked).toEqual(['wallet:mainnet:node-a', 'refresh', 'refresh', 'refresh', 'list:mainnet:node-a', 'refresh']);
     expect(w.pauses).toEqual([FIND_ME_READ_AGAIN_MS, FIND_ME_READ_AGAIN_MS]);
   });
 
@@ -712,7 +768,7 @@ describe('letFriendsFindMe', () => {
       w.wallet = async () => answer;
       w.refresh = silent(w);
       expect(await run(w)).toEqual({ ok: false, at: 'wallet', madeWallet: answer.ok, error: FIND_ME_WALLET_UNKNOWN, unknown: true });
-      expect(w.asked).toEqual(['wallet', 'refresh', 'refresh', 'refresh']);
+      expect(w.asked).toEqual(['wallet:mainnet:node-a', 'refresh', 'refresh', 'refresh']);
       expect(w.pauses).toHaveLength(2);
     }
     // After LIST ME's: with a wallet of this step's, or beside one that was on.
@@ -858,7 +914,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(on.slice(0, gone)).not.toMatch(/findMeArmed = |findMeFailed = /);
     // What the panel said that still holds is not lost with it: why a turn failed, and the words of a wallet that is on. The room that
     // answered may have put the phone away to take the player in, and the line is written over then: a hint over the room says it.
-    expect(on.slice(gone)).toContain('const left = findMeFailed && !chose ? findMeFailureText(findMeFailed, fp, hasNativeShell()) : findMeWordsLeft(fp, hasNativeShell());\n    findMeArmed = null;\n    findMeFailed = null;\n    if (left) {\n      sayInAccess(left);\n      if (!accessViewOnScreen()) showHint(left, 8000);\n    }\n  }\n  renderFindMe();');
+    expect(on.slice(gone)).toContain('const failed = findMeFailed;\n    findMeArmed = null;\n    findMeFailed = null;\n    const left = sayByNode((now, saved) => findMeLeft(failed, chose, now, hasNativeShell(), saved));\n    if (left && !accessViewOnScreen()) showHint(left, 8000);\n  }\n  renderFindMe();');
     // That is no answer: it may be offered for a later invite.
     expect(consider).not.toContain('markFindMeAsked');
     expect(consider).not.toContain('findMeAnswered = ');
@@ -900,6 +956,11 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(main.split('considerFindMeInTime()').length - 1).toBe(3); // the function, and these two
     // Share Card, turned for the room the player is in.
     expect(main).toContain('if (roomId) setShareCard(roomId, on);\n      void networkProvider.refreshRoomCap();\n      considerFindMe();');
+    // An answer given in another window of the browser: at once, not at this one's next look at the node.
+    expect(main).toContain('subscribePasses(considerFindMe);\n  // An answer given in another window of the browser is one here as well.\n  window.addEventListener("storage", (e) => {\n    if (e.key === FIND_ME_ASKED_KEY) considerFindMeAfresh();\n  });');
+    // By what the node says then: what was turned on there may be news here, where the last look at the node was up to a minute ago.
+    expect(body('function considerFindMeAfresh(): void {')).toContain('void refreshLocalFingerprint().then(considerFindMe, considerFindMe);');
+    expect(main.split('considerFindMeAfresh();').length - 1).toBe(2); // that, and a tap that comes before its word
     // And the app's answer, a turn's end and the fingerprint, below and above.
     expect(main.split('considerFindMe();').length - 1).toBe(5);
   });
@@ -925,12 +986,15 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     const wiring = main.slice(at, main.indexOf('// Room access mode selector', at));
     const inert = wiring.indexOf('if (findMeBtn.getAttribute("aria-disabled") === "true") return;');
     const away = wiring.indexOf('if (!accessViewOnScreen()) {');
+    const elsewhere = wiring.indexOf('if (findMeAsked(findMeStore())) {\n        considerFindMeAfresh();\n        return;\n      }');
     const fresh = wiring.indexOf('if (act !== "arm" && !freshTap((e as MouseEvent).detail, performance.now(), findMeChangedAt)) return;');
     const arm = wiring.indexOf('if (act === "arm") {');
     const confirm = wiring.indexOf('if (act === "confirm") void turnFindMe();');
     expect(inert).toBeGreaterThan(0);
     expect(away).toBeGreaterThan(inert);
-    expect(fresh).toBeGreaterThan(away);
+    // Answered in another window of the browser: no CONFIRM is armed or taken here any more.
+    expect(elsewhere).toBeGreaterThan(away);
+    expect(fresh).toBeGreaterThan(elsewhere);
     expect(arm).toBeGreaterThan(fresh);
     expect(confirm).toBeGreaterThan(arm);
     // Put away, an armed CONFIRM is dropped with the tap, and nothing is asked of the node.
@@ -946,7 +1010,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     const decline = body('function declineFindMe(): void {');
     expect(decline).toContain('if (findMeTurning || findMeFor === null) return;');
     // The answer is kept, the offer goes with all that belongs to it, and what is said goes by what the node holds.
-    expect(decline).toContain('const failed = findMeFailed;\n  findMeAnswered = true;\n  markFindMeAsked(findMeStore());\n  findMeFor = null;\n  findMeArmed = null;\n  findMeFailed = null;\n  renderFindMe();\n  sayInAccess(findMeLater(localNodeLive ? localFingerprint : null, hasNativeShell(), failed));');
+    expect(decline).toContain('const failed = findMeFailed;\n  findMeAnswered = true;\n  markFindMeAsked(findMeStore());\n  findMeFor = null;\n  findMeArmed = null;\n  findMeFailed = null;\n  renderFindMe();\n  sayByNode((now) => findMeLater(now, hasNativeShell(), failed));');
     expect(decline).not.toMatch(/turnSsfWallet|turnListMe|turnFindMe/);
   });
 
@@ -976,7 +1040,8 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(turn.indexOf('const armedFor = findMeArmed;')).toBeLessThan(turn.indexOf('findMeArmed = null;'));
     expect(turn).toContain('const result = await letFriendsFindMe({');
     // The same two requests, to the same node.
-    expect(turn).toContain('return await turnSsfWallet(localNodeOrigin, true);');
+    expect(turn).toContain('turnWallet: async (target) => {');
+    expect(turn).toContain('return await turnSsfWallet(localNodeOrigin, true, target);');
     expect(turn).toContain('return await turnListMe(localNodeOrigin, true, target);');
     expect(turn).toContain('refresh: refreshLocalFingerprint,');
     expect(turn).toContain('fingerprint: () => (localNodeLive ? localFingerprint : null),');
@@ -996,14 +1061,16 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(turn).toContain('findMeTurning = null;\n  findMeChangedAt = performance.now();');
     expect(turn).toContain('const opens = result.madeWallet && accessViewOnScreen() && backupMode(after, hasNativeShell()) === "native" && opensAfterTurnOn(before, after, bankBackupPage, hasNativeShell());');
     const ok = turn.slice(turn.indexOf('if (result.ok) {'), turn.indexOf('} else {\n    findMeFailed = result;'));
-    expect(ok).toContain('said = findMeIsOn(roomId, net, words);');
+    expect(ok).toContain('findMeIsOn(roomId, net, words);');
     expect(turn).toContain('const words: FindMeWords = result.madeWallet ? (opens ? "open" : "bank") : wordsOwed(after, hasNativeShell()) ? "owed" : "none";');
-    const isOn = body('function findMeIsOn(roomId: string, net: ChiaNetwork | null, words: FindMeWords): string {');
+    const isOn = body('function findMeIsOn(roomId: string, net: ChiaNetwork | null, words: FindMeWords): void {');
     expect(isOn).toContain('findMeAnswered = true;\n  markFindMeAsked(findMeStore());\n  findMeFor = null;');
     // By the session that warms the room, or by the one the player stands in; not where it has answered meanwhile or its pass is gone.
     expect(isOn).toContain('const ask = (): void => {\n    const now = findMeRoomNow(roomId);\n    if (now === "listed") askAgain(roomId);\n    else if (now === "inside") yjsSync?.resync();\n  };');
     expect(isOn).toContain('if (now === "listed" || now === "inside") {\n    askForRoom(roomId);\n    ask();\n    window.setTimeout(ask, FIND_ME_ASK_AGAIN_MS);\n  }');
-    expect(isOn).toContain('const said = net ? findMeDone(net, now, words) : "";\n  if (said) sayInAccess(said);\n  return said;');
+    expect(isOn).toContain('if (!net) return;\n  sayOfFindMe(findMeDone(net, now, words), (answer) => {');
+    // Said anew when the window closes, it does not say that LIST ME is on where the player has turned it off since.
+    expect(isOn).toContain('const fp = localNodeLive ? localFingerprint : null;\n    return fp?.chia_listing?.on === false ? findMeWordsLeft(fp, hasNativeShell()) : findMeDone(net, findMeRoomNow(roomId), answer ?? "bank");\n  });');
     // The second ask comes after the longest dial of the node's own that ends without a knock.
     const hold = read('../ssf-p2p-node/src/chia_watch.rs').match(/pub const HOLD_WINDOW: Duration = Duration::from_secs\((\d+)\);/);
     expect(FIND_ME_ASK_AGAIN_MS).toBeGreaterThan(Number(hold![1]) * 1000);
@@ -1017,12 +1084,41 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
 
   it("puts the window's own answer in the line ACCESS shows, where that line still stands", () => {
     const turn = body('async function turnFindMe(): Promise<void> {');
-    const window = turn.indexOf('if (!opens) return;');
+    const window = turn.indexOf('if (opens) await openBankBackupWindow();');
     expect(window).toBeGreaterThan(turn.indexOf('showHint(findMeEndHint('));
-    expect(turn.slice(window)).toContain('const answer = await openBankBackupWindow();\n  if (net && said && document.getElementById("access-feedback")?.textContent === said) {\n    sayInAccess(findMeDone(net, findMeRoomNow(roomId), answer ?? "bank"));\n  }');
+    // Whoever opened it: a wallet that the Bank's CREATE makes answers the offer too, where LIST ME was on first, and the Bank then opens
+    // the window by itself. The line it leaves asks for the words, and would go on doing so once they are marked saved.
     const open = body('async function openBankBackupWindow(): Promise<NativeBackupAnswer | null> {');
-    expect(open).toContain('const answer = await runBackupWindow({');
-    expect(open).toContain('return answer;');
+    const answered = open.indexOf('const answer = await runBackupWindow({');
+    expect(answered).toBeGreaterThan(0);
+    expect(open.slice(answered)).toContain('if (findMeSaid && document.getElementById("access-feedback")?.textContent === findMeSaid.line) {\n    sayOfFindMe(findMeSaid.anew(answer), findMeSaid.anew);\n  }\n  return answer;');
+    expect(body('function sayOfFindMe(line: string, anew: (answer: NativeBackupAnswer | null) => string): void {')).toContain('findMeSaid = { line, anew };\n  sayInAccess(line);');
+    // The lines that go by what the node holds, after NOT NOW, a failed turn or an offer that went by itself, ask for the words as well.
+    // Marked saved, they are asked for no more. A window that closed without that leaves the line as it stood: the node may be silent just
+    // then, and a wallet that does not show asks for nothing.
+    const byNode = body('function sayByNode(say: (fp: LocalFingerprint | null, saved: boolean) => string): string {');
+    expect(byNode).toContain('const now = (saved: boolean): string => say(localNodeLive ? localFingerprint : null, saved);\n  const line = now(false);\n  let stands = line;\n  if (line) {\n    sayOfFindMe(line, (answer) => {\n      if (answer === "saved" || answer === "already_saved") stands = now(true);\n      return stands;\n    });\n  }\n  return line;');
+    expect(main.split(/sayByNode\(\(now(?:, saved)?\) => /).length - 1).toBe(3);
+    // Nothing of the offer's is said past them, or the window would not find it: the function, and its one call.
+    expect(main.split('sayInAccess(').length - 1).toBe(2);
+    const saved = fp({ chia_wallet: { ...WALLET_ON, backed_up: true } });
+    const owed = failed({ madeWallet: true, error: FIND_ME_LEFT_OFF });
+    for (const [asks, done] of [
+      [findMeLater(fp({ chia_wallet: WALLET_ON }), true), findMeLater(saved, true)],
+      ...[null, owed].map((one) => [findMeLeft(one, false, fp({ chia_wallet: WALLET_ON }), true), findMeLeft(one, false, saved, true, true)]),
+      // These ask for the words themselves, of a wallet that was not known to be on. It is by now, so they are over.
+      ...[
+        failed({ at: 'wallet', madeWallet: true, error: FIND_ME_WALLET_UNSEEN }),
+        failed({ at: 'wallet', late: true, error: FIND_ME_WALLET_UNKNOWN }),
+        failed({ at: 'wallet', unknown: true, error: FIND_ME_WALLET_UNKNOWN }),
+        failed({ unknown: true, madeWallet: true, error: findMeListUnknown(true) }),
+      ].map((one) => [findMeLeft(one, false, null, true), findMeLeft(one, false, saved, true, true)]),
+    ]) {
+      expect(asks).toContain('24 words');
+      expect(done).not.toContain('24 words');
+    }
+    expect(body('async function turnBankWallet(on: boolean): Promise<void> {')).toContain('if (native) void openBankBackupWindow();');
+    expect(main.match(/\bopenBankBackupWindow\(\);/g)).toHaveLength(3);
   });
 
   it('says why a turn failed where the player can read it, and keeps the offer', () => {
@@ -1030,7 +1126,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     const failure = turn.slice(turn.indexOf('} else {\n    findMeFailed = result;'));
     const branch = failure.slice(0, failure.indexOf('\n  }\n'));
     // The panel does not stand for a node that is silent, or for one that has LIST ME on by now: ACCESS's own line says it then.
-    const line = branch.indexOf('if (!findMeNeeds(after, findMeShell())) sayInAccess(findMeFailureText(result, after, hasNativeShell()));');
+    const line = branch.indexOf('if (!findMeNeeds(after, findMeShell())) sayByNode((now, saved) => findMeLeft(result, false, now, hasNativeShell(), saved));');
     expect(line).toBeGreaterThan(0);
     // A failed turn is no answer, so the offer stays, unless the room answered while the turn ran, the turn's flag being down by then.
     expect(branch).not.toContain('markFindMeAsked');
@@ -1044,9 +1140,14 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(paste).toBeGreaterThan(0);
     const add = main.slice(paste, main.indexOf('// 🛰️ DEFAULT STATION (defaultStation.ts)', paste));
     // Before the ask, whose cap then carries their cards and goes by their key; then a handshake, whose record has the node dial them.
-    // A room this computer hosts keeps its key, and one shown from the kept copy takes the pass's: the invite is the later word.
-    expect(add).toContain('if (yjsSync && result.roomId === activeBootstrap?.roomId) {\n        const pass = decodeBootstrapInput(raw);\n        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, roomKeyHeldHere(result.roomId)) ?? activeBootstrap;\n        if (roomIsHere(yjsSync)) noteLastRoom(activeBootstrap, getDefaultRoomId());\n        yjsSync.resync();\n        roomWait.forPass(result.roomId);');
-    expect(body('function roomKeyHeldHere(roomId: string): boolean {')).toContain('return roomHostedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId;');
+    // A session that has the room's own key by its deed keeps it, and so does one in a room of the player's own, whichever computer of
+    // theirs made it, or in the welcome room, where no deed tells. Any other takes the pass's, also where the room is shown from the kept copy.
+    expect(add).toContain('if (yjsSync && result.roomId === activeBootstrap?.roomId) {\n        const pass = decodeBootstrapInput(raw);\n        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass, keepsRoomKey(result.roomId, activeBootstrap.roomKeyB64, pass.roomKeyB64)) ?? activeBootstrap;\n        // And so does a start tried again meanwhile (Retry-node, a lost link).\n        if (pendingBootstrapOverride?.roomId === result.roomId) pendingBootstrapOverride = activeBootstrap;\n        if (roomIsHere(yjsSync)) noteLastRoom(activeBootstrap, getDefaultRoomId());\n        yjsSync.resync();');
+    // Asked for, and not waited for: a wait would bring them back once they have left by a door and the list's row reads READY.
+    expect(add).toContain('roomWait.clear();\n        askForRoom(result.roomId);\n        setAccessFeedback(\n          roomIsHere(yjsSync)\n');
+    expect(add.split('roomWait.forPass(result.roomId);')).toHaveLength(2);
+    // With the same key there is none to keep, and the pass's computers come first: whoever made it is knocked on before the others.
+    expect(body('function keepsRoomKey(roomId: string, roomKeyB64: string | undefined, passKeyB64: string | undefined): boolean {')).toContain('if (!passKeyB64 || passKeyB64 === roomKeyB64) return false;\n  return keyByDeed(roomId, roomKeyB64, passKeyB64, getIdentityPub()) ?? (roomHostedHere(roomId) || hasDeedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId);');
     // The welcome room's own branch comes first: its passes are read by the record itself.
     expect(add.indexOf('result.roomId === DEFAULT_STATION.welcomeRoomId &&')).toBeGreaterThan(0);
     expect(add.indexOf('result.roomId === DEFAULT_STATION.welcomeRoomId &&')).toBeLessThan(add.indexOf('takePassRoutes('));
@@ -1058,8 +1159,9 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(silent).toBeGreaterThan(0);
     const [live, away] = driver.slice(silent).split('          : `');
     expect(live).toContain('your computer keeps trying: once it reads READY, ENTER takes you in.');
-    // The welcome room was asked for by its own button, and there is no pass of it to paste.
-    expect(away).toContain('The node on your computer is not answering, so that room has not been reached. ` +\n            `It stays in your list: ${rid === DEFAULT_STATION.welcomeRoomId ? `tap GO TO ${DEFAULT_STATION.name} again` : "paste its pass again"} once the node runs.`');
+    // The welcome room may have been asked for by its own button, with no pass of it to paste. A pass to it that the player did paste may
+    // name a friend's computer, which the button's own does not: that one is pasted again.
+    expect(away).toContain('The node on your computer is not answering, so that room has not been reached. ` +\n            `It stays in your list: ${passSeed(rid) === DEFAULT_STATION.welcomeRoomLink ? `tap GO TO ${DEFAULT_STATION.name} again` : "paste its pass again"} once the node runs.`');
     expect(main).toContain('accessDefaultBtn.textContent = `🛰️ GO TO ${DEFAULT_STATION.name}`;');
   });
 

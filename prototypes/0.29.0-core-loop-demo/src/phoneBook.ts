@@ -197,11 +197,10 @@ function listedTitle(p: ChiaPresence): string {
  *  its listing waits for: when this edition's goes out (at a random time in
  *  its first day, within about an hour, or within about 20 minutes of a
  *  change), that a knock for a room the player asked for goes first, that the
- *  chain is busy or the lobby dish has no mojo ready (and, where it holds, that
- *  last week's listing still works), or that the hint rule holds a rewrite
- *  until the next edition. The promise shows only when
- *  the node reports nothing in the way, which on that path means the write
- *  is due now. */
+ *  chain is busy or the lobby dish has no mojo ready (each with the word that
+ *  last week's listing still works, where it does), or that the hint rule holds
+ *  a rewrite until the next edition. The promise shows only when the node
+ *  reports nothing in the way, which on that path means the write is due now. */
 function outdatedReason(p: ChiaPresence, error: string | undefined): string {
   if (p.unlanded) return error ?? "this edition's listing did not make it into the book";
   if (p.era === 0) return "no chain peak agreed yet, so this week's edition is unknown" + (error ? ` · ${error}` : '');
