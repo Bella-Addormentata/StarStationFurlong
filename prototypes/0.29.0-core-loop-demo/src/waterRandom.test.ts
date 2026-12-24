@@ -95,7 +95,7 @@ class Station {
     this.at[who] = room;
     const beside = room > 1 ? [] : [1 - room].map((other) => {
       bindWaterDoc(this.docs[who][other]);
-      const { ids: _, sown: __, ...water } = ownWater();
+      const { ids: _, ...water } = ownWater();
       return { roomId: ROOMS[other], water };
     });
     const doc = this.docs[who][room];

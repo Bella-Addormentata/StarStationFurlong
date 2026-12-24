@@ -41,7 +41,7 @@ export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
   const kinds = kindsHere();
-  const { ids: _, sown: __, ...water } = ownWater();
+  const { ids: _, ...water } = ownWater();
   const co2Tank = co2Room(readHullTanks()) * CO2_UNIT;
   return {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),

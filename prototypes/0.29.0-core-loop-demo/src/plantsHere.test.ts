@@ -49,6 +49,7 @@ beforeEach(() => {
   setAirLook(lookAgain);
   setRoomStateArrivedCheck(() => true);
   bindWaterDoc(doc = new Y.Doc());
+  doc.getMap('water').set('pool:r', NOW - 6 * HOUR);
   noteSown(['r'], NOW - 5 * HOUR);
 });
 
@@ -85,8 +86,10 @@ describe('picking', () => {
   });
 
   it('is nothing at a rack that is still dry', () => {
+    const wrote = vi.fn();
+    doc.on('update', wrote);
     expect(pickCrop('dry', 'lettuce')).toBe(false);
-    expect([...doc.getMap('water').keys()]).toEqual(['sown:r']);
+    expect(wrote).not.toHaveBeenCalled();
   });
 });
 

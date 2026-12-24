@@ -8,16 +8,21 @@
  *   `fuel:<pack>` → all the ice whose water that player made fuel of here
  *   `pool:<item>` → when it was put in, in ms
  *   `was:<item>`  → what was in one that stood full and was taken out
- *   `sown:<item>` → when a plant rack first had its water, in ms (plants.ts)
- *   `sown:<item>:<crop>` → from when one of its shelves counts as sown since then: it
- *                   was picked, or had CO₂. Without the other it says nothing, and it is
- *                   still there when the rack is gone (notePools)
+ *   `sown:<item>:<at>` → when a plant rack first had its water, in ms (plants.ts); `at`
+ *                   is when it was put in, as its `pool:` says
+ *   `sown:<item>:<at>:<crop>` → from when one of its shelves counts as sown since then:
+ *                   it was picked, or had CO₂
  *
  * How full a pool is, is never written. One without a `pool:` entry is full: it
  * stood there before there was ice, or a game from before put it in. Taken out,
  * it leaves its water to the module, once, whoever says so and how often; and
  * not while it stands there full after all, as somebody else moved it at the
  * same moment.
+ *
+ * What is noted of a rack's plants is neither cleared nor written again as racks move, go
+ * and come: it counts only while the one stands there that was put in at that time. So
+ * nothing is lost where somebody picks at one while another player moves it or takes it
+ * out, and a new one that gets its name starts anew, whenever all that comes in.
  *
  * A player's own pack keeps the count of what it brought where, took from where and
  * made fuel of where, and these follow it (waterHere.ts), as the workshop's materials
@@ -41,12 +46,9 @@ import { comesFirst, iceToFill, isTally, isWhen, type PoolNews, type WaterNews }
 export interface OwnWater extends WaterNews {
   /** The pools by item id, in the same order. */
   ids: string[];
-  /** When the plants of each rack were sown, by item id, and those of one shelf since
-   *  (sownOn). */
-  sown: ReadonlyMap<string, number>;
 }
 
-const NONE: OwnWater = { brought: 0, pools: [], ids: [], sown: new Map() };
+const NONE: OwnWater = { brought: 0, pools: [], ids: [] };
 
 let boundDoc: Y.Doc | null = null;
 let own: OwnWater | null = null;
@@ -82,22 +84,19 @@ export function ownWater(): OwnWater {
   const kindOf = (id: string): FurnitureKind => (layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind);
   let all = 0;
   const pools: Array<PoolNews & { id: string }> = [];
-  const sown = new Map<string, number>();
   for (const [key, value] of water.entries()) {
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     const isLeft = what === 'was' && (iceToFill(kindOf(id)) === 0 || water.has(`pool:${id}`));
     if ((what === 'pack' || isLeft) && isTally(value)) all += value;
     if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
-    if (!isWhen(value)) continue;
-    if (what === 'sown') sown.set(id, value);
     const kind = kindOf(id);
-    if (what === 'pool' && iceToFill(kind) > 0) pools.push({ id, needs: iceToFill(kind), at: value, ...(comesFirst(kind) && { first: true }) });
+    if (what === 'pool' && isWhen(value) && iceToFill(kind) > 0) pools.push({ id, needs: iceToFill(kind), at: value, ...(comesFirst(kind) && { first: true }) });
   }
   pools.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   const tanks = waterRoom(tanksIn(boundDoc!));
   own = {
     brought: Math.max(0, all), pools: pools.map(({ id: _, ...pool }) => pool), ...(all < 0 && { owes: -all }), ...(tanks > 0 && { tanks }),
-    ids: pools.map(({ id }) => id), sown,
+    ids: pools.map(({ id }) => id),
   };
   return own;
 }
@@ -136,25 +135,32 @@ export function noteFuelled(pack: string, all: number, also: () => void): void {
   });
 }
 
+function whenOf(key: string): number | undefined {
+  const at = docAlive() ? boundDoc!.getMap('water').get(key) : undefined;
+  return isWhen(at) ? at : undefined;
+}
+
+/** What the plants of the rack that stands there now go by. */
+const plantsOf = (rack: string): string => `sown:${rack}:${whenOf(`pool:${rack}`) ?? 0}`;
+
 /** These racks have their water: note when their plants were sown, once. */
-export function noteSown(ids: readonly string[], now = Date.now()): void {
-  const { sown } = ownWater();
-  for (const id of ids) if (!sown.has(id)) ensureMap().set(`sown:${id}`, now);
+export function noteSown(racks: readonly string[], now = Date.now()): void {
+  for (const plants of racks.map(plantsOf)) if (whenOf(plants) === undefined) ensureMap().set(plants, now);
 }
 
 /** From when what is on each shelf of a rack counts as sown; nothing until it has its
  *  water. */
 export function sownOn(rack: string): Sown {
-  const { sown } = ownWater();
-  const first = sown.get(rack);
-  return first === undefined ? {} : Object.fromEntries(SHELVES.map(({ name }) => [name, sown.get(`${rack}:${name}`) ?? first]));
+  const plants = plantsOf(rack);
+  const first = whenOf(plants);
+  return first === undefined ? {} : Object.fromEntries(SHELVES.map(({ name }) => [name, whenOf(`${plants}:${name}`) ?? first]));
 }
 
 /** These of its shelves count as sown from then on. */
 export function noteShelves(rack: string, sown: Sown): void {
-  const map = ensureMap();
+  const [map, plants] = [ensureMap(), plantsOf(rack)];
   map.doc!.transact(() => {
-    for (const [name, at] of Object.entries(sown)) map.set(`sown:${rack}:${name}`, at);
+    for (const [name, at] of Object.entries(sown)) map.set(`${plants}:${name}`, at);
   });
 }
 
@@ -167,19 +173,8 @@ export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>
     if (after.get(id) === kind || iceToFill(kind) === 0) continue;
     if (map.has(`pool:${id}`)) map.delete(`pool:${id}`);
     else map.set(`was:${id}`, iceToFill(kind));
-    if (map.has(`sown:${id}`)) map.delete(`sown:${id}`);
   }
-  // One moved while somebody else takes it out stays, and so does this. What its shelves
-  // say is neither written again here nor deleted above: somebody may be picking there
-  // in that moment, and that counts.
-  for (const id of written) {
-    if (before.get(id) !== after.get(id)) continue;
-    for (const key of [`pool:${id}`, `sown:${id}`]) if (map.has(key)) map.set(key, map.get(key));
-  }
-  for (const [id, kind] of after) {
-    if (before.get(id) === kind || iceToFill(kind) === 0) continue;
-    map.set(`pool:${id}`, now);
-    // What was left by one of the same name is not its own.
-    for (const key of [`sown:${id}`, ...SHELVES.map(({ name }) => `sown:${id}:${name}`)]) if (map.has(key)) map.delete(key);
-  }
+  // One moved while somebody else takes it out stays, and so does this.
+  for (const id of written) if (before.get(id) === after.get(id) && map.has(`pool:${id}`)) map.set(`pool:${id}`, map.get(`pool:${id}`));
+  for (const [id, kind] of after) if (before.get(id) !== kind && iceToFill(kind) > 0) map.set(`pool:${id}`, now);
 }

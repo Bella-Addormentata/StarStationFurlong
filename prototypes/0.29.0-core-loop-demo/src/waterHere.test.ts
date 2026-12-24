@@ -26,7 +26,7 @@ import { noOre, oreOf } from './ore';
 import { readPack, stowFrom, tookAll } from './orePack';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import type { WaterNews } from './water';
-import { bindWaterDoc, ownWater } from './waterDoc';
+import { bindWaterDoc, ownWater, sownOn } from './waterDoc';
 import { isWatered, meltIce, setWaterBeside, settleWater, takeIce, waterBeside, waterHere, waterIn } from './waterHere';
 
 const carry = (ice: number): void => { store.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(store.get('ssf-ore-pack') ?? '{}'), iron: 3, ice })); };
@@ -262,17 +262,17 @@ it('plants are sown once their rack has its water, and not while the room is com
   put('p', 'lazy-pool');
   put('r', 'plant-rack');
   settleWater();
-  expect([isWatered('r'), isWatered('p'), ownWater().sown.size]).toEqual([false, false, 0]);
+  expect([isWatered('r'), isWatered('p'), sownOn('r')]).toEqual([false, false, {}]);
   carry(5);
   expect(waterIn('r')).toMatchObject({ has: 0, wants: 1 });
   await meltIce(wanted('r'));
   expect([isWatered('r'), isWatered('p')]).toEqual([true, false]);
   setRoomStateArrivedCheck(() => false);
   settleWater();
-  expect(ownWater().sown.size).toBe(0);
+  expect(sownOn('r')).toEqual({});
   setRoomStateArrivedCheck(() => true);
   settleWater();
-  expect([...ownWater().sown.keys()]).toEqual(['r']);
+  expect([Object.keys(sownOn('r')), sownOn('p')]).toEqual([['tomatoes', 'basil', 'lettuce'], {}]);
 });
 
 describe("the station's water", () => {
