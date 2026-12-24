@@ -94,9 +94,19 @@
 //! the room. There, two friends who are not on the list have a third player
 //! find them, who cannot see them there: one of them dials that one.
 //!
+//! Five more tests hold what the computers of a room tell each other of it, so
+//! that somebody who comes in costs the others little. What is said goes to
+//! those it is news to, and to nobody else. A node asks the others by itself
+//! for what it lacks, and gives the room to an older version, which would not
+//! ask. One that is asked before it has the room hands it on when it comes. A
+//! question goes on from a computer whose answer the page that asks does not
+//! take for the room. And two computers that have each dialed a third one get
+//! to know each other from that one. In all but the last of the five the test
+//! plays the other computers itself.
+//!
 //! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
-//! no Mainline DHT (the nodes of the tests of the list, the fourth, the fifth
-//! and the last three, join one made of eight nodes in the test itself), no
+//! no Mainline DHT (where one node looks for another by its id, as in the tests
+//! of the list, they join one made of eight nodes in the test itself), no
 //! mDNS, no public-address echo and no relay, and the dial's one address is
 //! loopback. iroh's port mapper stays on, since no `SSF_*` variable turns it
 //! off: when the endpoint binds, it asks the local network's gateway for a
@@ -107,13 +117,13 @@
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
 //! file at a time, and this file's tests run one after the other
 //! (`ONE_AT_A_TIME`). The third, the sixth and the seventh take a few seconds,
-//! the last three a quarter of a minute each, in the second look a node takes
-//! at what it wrote into the list, and the others about half a minute: the
-//! first most of it in the wait of (3), the second in the waits between a
-//! dial's eight attempts, the fourth in such second looks and the fifth in the
-//! wait for the next look at the list. So they run once per CI run, in the
-//! default feature set, which the cfg below names: what they guard is the same
-//! code in every feature set.
+//! the eighth to the tenth a quarter of a minute each, in the second look a
+//! node takes at what it wrote into the list, the last five twelve seconds at
+//! most, and the others about half a minute: the first most of it in the wait
+//! of (3), the second in the waits between a dial's eight attempts, the fourth
+//! in such second looks and the fifth in the wait for the next look at the
+//! list. So they run once per CI run, in the default feature set, which the
+//! cfg below names: what they guard is the same code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
 // A node without this has no list (src/room_list.rs), and the tests of it are
 // left out.
@@ -495,6 +505,8 @@ struct Page {
     /// The clock of the page's computer when it was opened, in milliseconds: a
     /// cap is numbered by it, as the game's page does.
     clock: u64,
+    /// The key of its player.
+    player: [u8; 32],
 }
 
 impl Page {
@@ -520,7 +532,7 @@ impl Page {
                 tokio::spawn(read_stream(recv, false, tx.clone()));
             }
         });
-        Self { who, _endpoint: endpoint, connection, own, heard, passed: Vec::new(), seq: 0, clock: unix_ms() }
+        Self { who, _endpoint: endpoint, connection, own, heard, passed: Vec::new(), seq: 0, clock: unix_ms(), player: [0; 32] }
     }
 
     /// Ask the room for its state (SyncStep1) on the page's own stream, with
@@ -591,16 +603,21 @@ impl Page {
 
     /// Send the room a change to its doc: a sync frame of subtype 2.
     async fn write(&mut self, change: Vec<u8>) {
+        self.send(SyncMessage::Update(change)).await
+    }
+
+    /// Send the room a sync frame.
+    async fn send(&mut self, message: SyncMessage) {
         self.seq += 1;
         let envelope = json!({
             "v": 1,
             "room": ROOM,
             "kind": "ysync",
             "seq": self.seq,
-            "author": BASE64_STANDARD.encode([0u8; 32]),
-            "payload": BASE64_STANDARD.encode(Message::Sync(SyncMessage::Update(change)).encode_v1()),
+            "author": BASE64_STANDARD.encode(self.player),
+            "payload": BASE64_STANDARD.encode(Message::Sync(message).encode_v1()),
         });
-        self.own.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the change was not written: {e}", self.who));
+        self.own.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the frame was not written: {e}", self.who));
     }
 
     /// Close the page: its player leaves, and the computer's node stays on.
@@ -1219,11 +1236,13 @@ fn a_dialed_link_is_the_rooms_before_a_page_says_a_word() {
 }
 
 /// A player's computer behind a router that lets nobody in, as far as the
-/// network goes: it has dialed the one node it can reach.
+/// network goes: it has dialed the one node it can reach. It is played by the
+/// test, says what the test has it say, and keeps what it hears.
 struct Behind {
     key: iroh::SecretKey,
     _endpoint: iroh::Endpoint,
     link: iroh::endpoint::Connection,
+    heard: mpsc::UnboundedReceiver<Heard>,
     said: u64,
 }
 
@@ -1232,7 +1251,21 @@ impl Behind {
         let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.expect("an endpoint");
         let at = iroh::EndpointAddr::new(node_id.parse().expect("a node id")).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], node.iroh_port)));
         let link = endpoint.connect(at, b"ssf").await.expect("the dial lands");
-        Self { key: endpoint.secret_key().clone(), _endpoint: endpoint, link, said: 0 }
+        let (tx, heard) = mpsc::unbounded_channel();
+        let accepting = link.clone();
+        tokio::spawn(async move {
+            // A node opens a stream for each frame.
+            while let Ok((_send, mut recv)) = accepting.accept_bi().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let frame = recv.read_to_end(1 << 20).await.unwrap_or_default();
+                    if let Some(Ok(envelope)) = frame.get(4..).map(serde_json::from_slice) {
+                        let _ = tx.send(Heard { own: false, envelope });
+                    }
+                });
+            }
+        });
+        Self { key: endpoint.secret_key().clone(), _endpoint: endpoint, link, heard, said: 0 }
     }
 
     fn place(&self) -> u64 {
@@ -1242,13 +1275,18 @@ impl Behind {
     /// Say which room the link is for, and with whom this computer is linked
     /// there (`say_links` in src/main.rs), which older versions do not.
     async fn says(&mut self, with: Option<&[u64]>) {
+        self.says_it_has(with, None).await
+    }
+
+    /// [`Behind::says`], and whether this computer has the room (`Links::copy`
+    /// in src/main.rs), which older versions do not.
+    async fn says_it_has(&mut self, with: Option<&[u64]>, copy: Option<bool>) {
         self.said += 1;
         let payload = match with {
-            Some(with) => json!({ "members": [], "links": { "n": self.said, "with": with, "heard": true } }),
+            Some(with) => json!({ "members": [], "links": { "n": self.said, "with": with, "heard": true, "copy": copy } }),
             None => json!({ "members": [] }),
         };
         let payload = serde_json::to_vec(&payload).expect("a payload");
-        let signed = blake3::hash(&[format!("ssf-env:v1\n1\n{ROOM}\nmesh-join\n0\n").as_bytes(), &payload].concat());
         let envelope = json!({
             "v": 1,
             "room": ROOM,
@@ -1256,22 +1294,54 @@ impl Behind {
             "seq": 0,
             "author": BASE64_STANDARD.encode(self.key.public().as_bytes()),
             "payload": BASE64_STANDARD.encode(&payload),
-            "sig": BASE64_STANDARD.encode(self.key.sign(signed.as_bytes()).to_bytes()),
+            "sig": self.signs(&[&sign_bytes("mesh-join", 0, &payload)]),
         });
+        self.send(&envelope).await;
+    }
+
+    fn signs(&self, bytes: &[&[u8]]) -> String {
+        BASE64_STANDARD.encode(self.key.sign(&bytes.concat()).to_bytes())
+    }
+
+    /// Send a sync frame that a page at the computer `origin` made, or its node
+    /// by itself: this computer, or another one that it hands it on for. The
+    /// page signs it, as the game's do, and a node an answer
+    /// (`NodeProof` in src/main.rs).
+    async fn syncs(&mut self, origin: iroh::PublicKey, by_page: bool, message: SyncMessage) {
+        self.said += 1;
+        let payload = Message::Sync(message).encode_v1();
+        let signed = sign_bytes("ysync", self.said, &payload);
+        let mut envelope = json!({
+            "v": 1,
+            "room": ROOM,
+            "kind": "ysync",
+            "seq": self.said,
+            "author": "",
+            "payload": BASE64_STANDARD.encode(&payload),
+            "iroh_node_id": origin.to_string(),
+        });
+        if by_page {
+            envelope["author"] = json!(BASE64_STANDARD.encode(self.key.public().as_bytes()));
+            envelope["sig"] = json!(self.signs(&[&signed]));
+        } else if payload[1] == 1 {
+            let at = unix_ms();
+            envelope["node_proof"] = json!({ "at": at, "sig": self.signs(&[format!("ssf-node-state:v1\n{at}\n").as_bytes(), &signed]) });
+        }
+        self.send(&envelope).await;
+    }
+
+    async fn send(&self, envelope: &Value) {
         let (mut send, _recv) = self.link.open_bi().await.expect("a stream");
-        send.write_all(&framed(&envelope)).await.expect("the frame is sent");
+        send.write_all(&framed(envelope)).await.expect("the frame is sent");
         send.finish().expect("the stream ends");
     }
 
     /// Is this computer told within `bound` that the node is linked with the
     /// one at `place`?
-    async fn is_told_of(&self, place: u64, bound: Duration) -> bool {
+    async fn is_told_of(&mut self, place: u64, bound: Duration) -> bool {
         let told = async {
             loop {
-                let (_send, mut recv) = self.link.accept_bi().await.expect("the link stays up");
-                let frame = recv.read_to_end(1 << 20).await.expect("a whole frame");
-                let envelope = serde_json::from_slice(&frame[4..]).expect("an envelope");
-                let heard = Heard { own: false, envelope };
+                let heard = self.heard.recv().await.expect("the link stays up");
                 let said: Value = serde_json::from_slice(&heard.payload()).unwrap_or_default();
                 if heard.kind() == "mesh-join" && said["links"]["with"].as_array().is_some_and(|with| with.contains(&json!(place))) {
                     return;
@@ -1286,6 +1356,11 @@ impl Behind {
         let heard = async { while !self.link.read_datagram().await.expect("the link stays up").ends_with(tick) {} };
         tokio::time::timeout(Duration::from_millis(500), heard).await.is_ok()
     }
+}
+
+/// What the signature on a frame of the room is over (src/network/signBytes.ts).
+fn sign_bytes(kind: &str, seq: u64, payload: &[u8]) -> [u8; 32] {
+    *blake3::hash(&[format!("ssf-env:v1\n1\n{ROOM}\n{kind}\n{seq}\n").as_bytes(), payload].concat()).as_bytes()
 }
 
 /// Where a computer stands on the circle of a room's (`place` in src/main.rs).
@@ -1355,6 +1430,468 @@ fn a_computer_hands_on_to_everybody_who_has_nobody_else() {
         assert!(late.is_told_of(others[0].place(), LINK_BOUND).await, "{}", tail(&dir.log()));
         assert!(others[0].is_told_of(late.place(), LINK_BOUND).await, "{}", tail(&dir.log()));
         node.must_run(&dir);
+    });
+}
+
+/// A change to the room: a thing of this name is in it now.
+fn a_thing(name: &str) -> Vec<u8> {
+    use yrs::{Map, Transact};
+    let doc = yrs::Doc::new();
+    let things = doc.get_or_insert_map("things");
+    things.insert(&mut doc.transact_mut(), name, true);
+    whole(&doc)
+}
+
+/// The question for all of the room's state.
+fn all_of_it() -> SyncMessage {
+    SyncMessage::SyncStep1(yrs::StateVector::default())
+}
+
+/// What a sync frame says, in words: whether a page made it or a node by
+/// itself, and the things that are in what it tells of the room.
+fn in_words(heard: &Heard) -> Option<String> {
+    use yrs::{Map, ReadTxn, Transact, Update};
+    if heard.kind() != "ysync" {
+        return None;
+    }
+    let who = if heard.envelope["author"] == "" { "a node" } else { "a page" };
+    let (does, update) = match Message::decode_v1(&heard.payload()) {
+        Ok(Message::Sync(SyncMessage::SyncStep1(_))) => return Some(format!("{who} asks")),
+        Ok(Message::Sync(SyncMessage::SyncStep2(update))) => ("answers", update),
+        Ok(Message::Sync(SyncMessage::Update(update))) => ("says", update),
+        _ => return None,
+    };
+    let doc = yrs::Doc::new();
+    doc.transact_mut().apply_update(Update::decode_v1(&update).ok()?).ok()?;
+    let txn = doc.transact();
+    let mut things: Vec<&str> = [("roomInfo", "the room"), ("coHostNodes", "a holder")]
+        .into_iter()
+        .filter(|(map, _)| txn.get_map(*map).is_some_and(|map| map.len(&txn) > 0))
+        .map(|(_, thing)| thing)
+        .collect();
+    let map = txn.get_map("things");
+    things.extend(map.iter().flat_map(|map| map.keys(&txn)));
+    things.sort_unstable();
+    Some(format!("{who} {does} {}", if things.is_empty() { "nothing".to_string() } else { things.join(", ") }))
+}
+
+/// What each of them hears of the room now, in words and in the order of the
+/// alphabet: all that comes until they have heard `frames` between them, and
+/// for a little longer, so that what should not come is seen too. A page's own
+/// questions are answered on its own stream: that is left out.
+async fn all_that_they_hear<const N: usize>(mut ears: [&mut mpsc::UnboundedReceiver<Heard>; N], frames: usize) -> [String; N] {
+    let mut words: [Vec<String>; N] = std::array::from_fn(|_| Vec::new());
+    let (since, mut enough_since) = (Instant::now(), None);
+    loop {
+        for (ear, words) in ears.iter_mut().zip(&mut words) {
+            while let Ok(heard) = ear.try_recv() {
+                words.extend(in_words(&heard).filter(|_| !heard.own));
+            }
+        }
+        if words.iter().map(Vec::len).sum::<usize>() >= frames {
+            enough_since.get_or_insert_with(Instant::now);
+        }
+        if since.elapsed() > LINK_BOUND || enough_since.is_some_and(|since| since.elapsed() > Duration::from_millis(400)) {
+            return words.map(|mut words| {
+                words.sort();
+                words.join("; ")
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 🤝 What the players of a room say to each other of its state goes to those
+/// that it does something for, and to nobody else. The node here is linked
+/// with three computers that the test plays, who hear nothing but by it.
+#[cfg(feature = "chia-read")]
+#[test]
+fn what_is_said_of_a_room_goes_to_those_it_is_news_to() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("news");
+    let mut node = Node::start(&dir, "the node");
+    let fp = fingerprint(node.http_port(&dir), "the node");
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        // They do not have the room yet, and say so: the node does not ask
+        // them.
+        let mut a = Behind::dial(&node, &fp.node_id).await;
+        let mut b = Behind::dial(&node, &fp.node_id).await;
+        a.says_it_has(Some(&[]), Some(false)).await;
+        b.says_it_has(Some(&[]), Some(false)).await;
+        assert!(a.is_told_of(b.place(), LINK_BOUND).await, "{}", tail(&dir.log()));
+        assert!(b.is_told_of(a.place(), LINK_BOUND).await, "{}", tail(&dir.log()));
+        let (at_a, at_b) = (a.key.public(), b.key.public());
+
+        // Nobody has been to the room on the node's computer. It is on the way
+        // between the two, and hands on all that they say.
+        let chair = a_thing("a chair");
+        a.syncs(at_a, true, all_of_it()).await;
+        a.syncs(at_a, true, SyncMessage::Update(chair.clone())).await;
+        a.syncs(at_a, true, SyncMessage::Update(chair.clone())).await;
+        let heard = all_that_they_hear([&mut a.heard, &mut b.heard], 3).await;
+        assert_eq!(heard, ["", "a page asks; a page says a chair; a page says a chair"]);
+
+        // Now somebody opens it there, and brings the room's state.
+        let mut page = Page::open("the page", &fp).await;
+        page.ask(None).await;
+        page.write(state_of_a_room_called(NAME)).await;
+        let news = "a page asks; a page says the room";
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard], 4).await, [news, news]);
+        let nothing = || SyncMessage::SyncStep2(whole(&yrs::Doc::new()));
+        for one in [&mut a, &mut b] {
+            one.syncs(one.key.public(), false, nothing()).await;
+        }
+        assert_eq!(all_that_they_hear([&mut page.heard], 2).await, ["a node answers nothing; a node answers nothing"]);
+
+        // One comes in, and its page asks. The node answers it, and nobody
+        // else hears of it but the page here: this computer is not on the
+        // room's record as one that holds it, and so a page that waits for
+        // the room goes by what another page says.
+        let mut c = Behind::dial(&node, &fp.node_id).await;
+        c.says_it_has(Some(&[]), Some(false)).await;
+        assert!(c.is_told_of(a.place(), LINK_BOUND).await, "{}", tail(&dir.log()));
+        let at_c = c.key.public();
+        c.syncs(at_c, true, all_of_it()).await;
+        let the_answer = "a node answers a chair, the room";
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 2).await, ["", "", the_answer, "a page asks"]);
+        // What the page answers goes to the one that waits, once.
+        page.send(SyncMessage::SyncStep2(chair.clone())).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 1).await, ["", "", "a page answers a chair"]);
+        page.send(SyncMessage::SyncStep2(chair.clone())).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 0).await, [""; 3]);
+        // What a node asks by itself is for the node here alone.
+        c.syncs(at_c, false, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 1).await, ["", "", the_answer, ""]);
+
+        // The page here goes by what others answer as well, for the same
+        // reason. It asks the one that is new, and when it waits still, all.
+        page.ask(None).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 1).await, ["", "", "a page asks"]);
+        c.syncs(at_c, false, nothing()).await;
+        assert_eq!(all_that_they_hear([&mut page.heard], 1).await, ["a node answers nothing"]);
+        page.ask(None).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 3).await, ["a page asks"; 3]);
+        for one in [&mut a, &mut b, &mut c] {
+            one.syncs(one.key.public(), false, nothing()).await;
+        }
+        assert_eq!(all_that_they_hear([&mut page.heard], 3).await, [["a node answers nothing"; 3].join("; ")]);
+
+        // With this computer on the record the node's answer does a page too,
+        page.write(holder_record(&fp.node_id, Duration::ZERO)).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 3).await, ["a page says a holder"; 3]);
+        let the_answer = "a node answers a chair, a holder, the room";
+        a.syncs(at_a, true, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 1).await, [the_answer, "", "", ""]);
+        // and the page here,
+        page.ask(None).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 0).await, [""; 3]);
+        // until one that has asked asks again: then it waits still.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        a.syncs(at_a, true, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 2).await, [the_answer, "", "", "a page asks"]);
+
+        // A change goes to everybody. Said again, it is no news.
+        let table = SyncMessage::Update(a_thing("a table"));
+        b.syncs(at_b, true, table.clone()).await;
+        let says = "a page says a table";
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 3).await, [says, "", says, says]);
+        b.syncs(at_b, true, table).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 1).await, ["", "", "", says]);
+        let lamp = a_thing("a lamp");
+        page.write(lamp.clone()).await;
+        let says = "a page says a lamp";
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 3).await, [says; 3]);
+        page.write(lamp).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 0).await, [""; 3]);
+
+        // One more is linked. That is so that the links have not stood for long
+        // from here on, or the node would ask one of the two again some time.
+        let mut d = Behind::dial(&node, &fp.node_id).await;
+        d.says_it_has(Some(&[]), Some(false)).await;
+        assert!(d.is_told_of(a.place(), LINK_BOUND).await, "{}", tail(&dir.log()));
+
+        // The two others have the room now, and say so: the node asks them.
+        b.says_it_has(Some(&[]), Some(true)).await;
+        c.says_it_has(Some(&[]), Some(true)).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard], 2).await, ["", "a node asks", "a node asks"]);
+        // What is news in an answer goes to the one of them that has asked, and
+        // to the new one, which lacks the room,
+        a.syncs(at_a, false, SyncMessage::SyncStep2(a_thing("a rug"))).await;
+        let answers = "a node answers a rug";
+        let heard = all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut d.heard, &mut page.heard], 3).await;
+        assert_eq!(heard, ["", "", answers, answers, answers]);
+        // and the other has it with the rest, when it asks.
+        let the_answer = "a node answers a chair, a holder, a lamp, a rug, a table, the room";
+        b.syncs(at_b, false, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut a.heard, &mut b.heard, &mut c.heard, &mut page.heard], 1).await, ["", the_answer, "", ""]);
+        // An older version hands on what a page elsewhere asks. That page gets
+        // to know this computer by its page's answer.
+        let elsewhere = iroh::SecretKey::from_bytes(&[7; 32]).public();
+        d.syncs(elsewhere, true, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut d.heard, &mut b.heard, &mut c.heard, &mut page.heard], 2).await, [the_answer, "", "", "a page asks"]);
+        node.must_run(&dir);
+    });
+}
+
+/// 🤝 Two computers that are linked have the same of the room, whether a page
+/// asks or not: the node asks each one that says it has the room, and an older
+/// version, which it gives the room besides, since that one would not ask. Once
+/// the links have stood for a while it asks one of them again, and when the game
+/// is loaded again too.
+#[test]
+fn a_node_asks_for_what_it_lacks_by_itself() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("asks");
+    let mut node = Node::start(&dir, "the node");
+    let fp = fingerprint(node.http_port(&dir), "the node");
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut page = bring_the_room("the page", &fp, &[0x60; 32], Duration::ZERO).await;
+        // The node has it all, before anybody is linked with it, once it
+        // answers what the page asks after that.
+        page.ask(None).await;
+        assert!(page.hear(LINK_BOUND, |h| h.own && room_name_in(h).as_deref() == Some(NAME)).await.is_some(), "{}", tail(&dir.log()));
+        let mut has = Behind::dial(&node, &fp.node_id).await;
+        let mut old = Behind::dial(&node, &fp.node_id).await;
+        let mut new = Behind::dial(&node, &fp.node_id).await;
+        has.says_it_has(Some(&[]), Some(true)).await;
+        old.says(None).await;
+        new.says_it_has(Some(&[]), Some(false)).await;
+        // The old one hands on what a page elsewhere asks. That page lacks what
+        // it says, and nothing is known of what the old one lacks itself.
+        old.syncs(iroh::SecretKey::from_bytes(&[7; 32]).public(), true, all_of_it()).await;
+        let heard = all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard, &mut page.heard], 5).await;
+        let both = "a node answers a holder, the room; a node answers a holder, the room; a node asks";
+        assert_eq!(heard, ["a node asks", both, "", "a page asks"], "{}", tail(&dir.log()));
+
+        // What it is answered goes on to the one it gave the room to, and to the
+        // one that does not have it yet.
+        has.syncs(has.key.public(), false, SyncMessage::SyncStep2(a_thing("a chair"))).await;
+        let answers = "a node answers a chair";
+        let heard = all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard, &mut page.heard], 3).await;
+        assert_eq!(heard, ["", answers, answers, answers], "{}", tail(&dir.log()));
+
+        // Some ten seconds after the last link it asks again, and the one that
+        // has the room now is asked at once.
+        assert_eq!(all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard], 1).await, ["a node asks", "", ""], "{}", tail(&dir.log()));
+        new.says_it_has(Some(&[]), Some(true)).await;
+        assert_eq!(all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard], 1).await, ["", "", "a node asks"], "{}", tail(&dir.log()));
+        // When the game is loaded there once more it asks one of the two again.
+        for one in [&mut has, &mut new] {
+            one.syncs(one.key.public(), false, SyncMessage::SyncStep2(whole(&yrs::Doc::new()))).await;
+        }
+        let mut another = Page::open("another page", &fp).await;
+        another.hand_cap(&[0x61; 32], false).await;
+        let [asked, not_this_one, or_asked] = all_that_they_hear([&mut has.heard, &mut old.heard, &mut new.heard], 1).await;
+        assert_eq!((asked + &or_asked, not_this_one), ("a node asks".to_string(), String::new()), "{}", tail(&dir.log()));
+        node.must_run(&dir);
+    });
+}
+
+/// 🤝 A player comes to a room by way of one who came only just before, and does
+/// not have it yet. That one is asked too early, and so is the one it waits for
+/// itself. Once the room is there, everybody has it who did not, and nobody
+/// else is sent it. What a page writes down as it comes in, its player for one,
+/// is not the room.
+#[test]
+fn one_that_asks_too_early_has_the_room_as_soon_as_it_is_there() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("early");
+    let mut node = Node::start(&dir, "the node");
+    let fp = fingerprint(node.http_port(&dir), "the node");
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut page = Page::open("the page", &fp).await;
+        page.ask(None).await;
+        assert!(page.hear(LINK_BOUND, |h| h.own && h.sync_subtype() == Some(1)).await.is_some(), "{}", tail(&dir.log()));
+        page.write(a_thing("a player")).await;
+        let mut first = Behind::dial(&node, &fp.node_id).await;
+        let mut late = Behind::dial(&node, &fp.node_id).await;
+        for one in [&mut first, &mut late] {
+            one.says_it_has(Some(&[]), Some(false)).await;
+        }
+        // The late one asks this computer, and that one asks the first. The
+        // node asks both by itself as well, once.
+        let nothing = || SyncMessage::SyncStep2(whole(&yrs::Doc::new()));
+        assert_eq!(all_that_they_hear([&mut first.heard, &mut late.heard], 2).await, ["a node asks"; 2], "{}", tail(&dir.log()));
+        for one in [&mut first, &mut late] {
+            one.syncs(one.key.public(), false, nothing()).await;
+        }
+        late.syncs(late.key.public(), true, all_of_it()).await;
+        let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut page.heard], 4).await;
+        let answers = "a node answers nothing; a node answers nothing; a page asks";
+        assert_eq!(heard, ["", "a node answers a player", answers], "{}", tail(&dir.log()));
+        page.ask(None).await;
+        assert_eq!(all_that_they_hear([&mut first.heard, &mut late.heard], 2).await, ["a page asks"; 2], "{}", tail(&dir.log()));
+        for one in [&mut first, &mut late] {
+            one.syncs(one.key.public(), false, nothing()).await;
+        }
+        assert_eq!(all_that_they_hear([&mut page.heard], 2).await, ["a node answers nothing; a node answers nothing"], "{}", tail(&dir.log()));
+
+        // One that has been in the room for long is linked too, and asked. Its
+        // answer takes a while, and it asks as well.
+        let mut there = Behind::dial(&node, &fp.node_id).await;
+        there.says_it_has(Some(&[]), Some(true)).await;
+        there.syncs(there.key.public(), true, all_of_it()).await;
+        let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut there.heard, &mut page.heard], 3).await;
+        assert_eq!(heard, ["", "", "a node answers a player; a node asks", "a page asks"], "{}", tail(&dir.log()));
+        // No answer comes, so some ten seconds later it is asked again: it is
+        // the one that has the room.
+        let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut there.heard], 1).await;
+        assert_eq!(heard, ["", "", "a node asks"], "{}", tail(&dir.log()));
+        // The first one has the room now. It is asked again, by the node, and
+        // what it answers goes on to the late one alone.
+        first.says_it_has(Some(&[]), Some(true)).await;
+        let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut there.heard], 1).await;
+        assert_eq!(heard, ["a node asks", "", ""], "{}", tail(&dir.log()));
+        first.syncs(first.key.public(), false, SyncMessage::SyncStep2(state_of_a_room_called(NAME))).await;
+        let answers = "a node answers the room";
+        let heard = all_that_they_hear([&mut first.heard, &mut late.heard, &mut there.heard, &mut page.heard], 2).await;
+        assert_eq!(heard, ["", answers, "", answers], "{}", tail(&dir.log()));
+        node.must_run(&dir);
+    });
+}
+
+/// 🤝 The one computer that a player can reach has the room, but is not on its
+/// record as one that holds it, and has no page open. So the player's page
+/// does not take what that one answers for the room, and asks again. Then its
+/// question goes on, and it gets the first answer that does: one of a page, or
+/// of a computer on the record. So it does where a page is open there after
+/// all, but the same player's, who has two computers: the game does not go by
+/// what that one says.
+#[cfg(feature = "chia-read")]
+#[test]
+fn a_question_goes_on_to_those_whose_answer_does() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("goes-on");
+    let mut node = Node::start(&dir, "the node");
+    let fp = fingerprint(node.http_port(&dir), "the node");
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut waits = Behind::dial(&node, &fp.node_id).await;
+        let mut listed = Behind::dial(&node, &fp.node_id).await;
+        let mut plays = Behind::dial(&node, &fp.node_id).await;
+        let [at_waits, at_listed, at_plays] = [&waits, &listed, &plays].map(|one| one.key.public());
+        let mut page = Page::open("the page", &fp).await;
+        page.write(state_of_a_room_called(NAME)).await;
+        page.write(holder_record(&at_listed.to_string(), Duration::ZERO)).await;
+        page.ask(None).await;
+        assert!(page.hear(LINK_BOUND, |h| h.own && room_name_in(h).as_deref() == Some(NAME)).await.is_some(), "{}", tail(&dir.log()));
+        page.leave();
+        node.says(&dir, "Local peer connection closed", LINK_BOUND);
+        for one in [&mut waits, &mut listed, &mut plays] {
+            one.says_it_has(Some(&[]), Some(false)).await;
+        }
+        for (one, other) in [(&mut waits, at_listed), (&mut listed, at_plays), (&mut plays, at_waits)] {
+            assert!(one.is_told_of(place(&other), LINK_BOUND).await, "{}", tail(&dir.log()));
+        }
+
+        // At first its question ends here.
+        let the_answer = "a node answers a holder, the room";
+        waits.syncs(at_waits, true, all_of_it()).await;
+        assert_eq!(all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard], 1).await, [the_answer, "", ""], "{}", tail(&dir.log()));
+        let nothing = || SyncMessage::SyncStep2(whole(&yrs::Doc::new()));
+        for by_page in [true, false] {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            waits.syncs(at_waits, true, all_of_it()).await;
+            assert_eq!(
+                all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard], 3).await,
+                [the_answer, "a page asks", "a page asks"],
+                "{}",
+                tail(&dir.log())
+            );
+            // A node that is not on the record says nothing new. That will not
+            // do, and is not handed on.
+            plays.syncs(at_plays, false, nothing()).await;
+            assert_eq!(all_that_they_hear([&mut waits.heard, &mut listed.heard], 0).await, ["", ""], "{}", tail(&dir.log()));
+            let answers = if by_page {
+                plays.syncs(at_plays, true, nothing()).await;
+                "a page answers nothing"
+            } else {
+                listed.syncs(at_listed, false, nothing()).await;
+                "a node answers nothing"
+            };
+            assert_eq!(all_that_they_hear([&mut waits.heard], 1).await, [answers], "{}", tail(&dir.log()));
+            // It waits no longer.
+            listed.syncs(at_listed, false, nothing()).await;
+            assert_eq!(all_that_they_hear([&mut waits.heard, &mut plays.heard], 0).await, ["", ""], "{}", tail(&dir.log()));
+        }
+
+        // Somebody opens the room there. What that page answers does, and the
+        // question ends here again. So it is for one that is handed on for a
+        // computer further away.
+        let mut page = Page::open("another page", &fp).await;
+        page.hand_cap(&[0x62; 32], false).await;
+        for asks in [at_waits, iroh::SecretKey::from_bytes(&[7; 32]).public()] {
+            for (player, does) in [([0; 32], true), (*at_waits.as_bytes(), false)] {
+                waits.syncs(asks, true, all_of_it()).await;
+                let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 2).await;
+                assert_eq!(heard, [the_answer, "", "", "a page asks"], "{}", tail(&dir.log()));
+                page.player = player;
+                page.send(nothing()).await;
+                let answers = if does { "a page answers nothing" } else { "" };
+                assert_eq!(all_that_they_hear([&mut waits.heard], usize::from(does)).await, [answers], "{}", tail(&dir.log()));
+            }
+            // The player's own page has answered: the next one goes on.
+            waits.syncs(asks, true, all_of_it()).await;
+            let heard = all_that_they_hear([&mut waits.heard, &mut listed.heard, &mut plays.heard, &mut page.heard], 4).await;
+            assert_eq!(heard, [the_answer, "a page asks", "a page asks", "a page asks"], "{}", tail(&dir.log()));
+            plays.syncs(at_plays, true, nothing()).await;
+            assert_eq!(all_that_they_hear([&mut waits.heard, &mut page.heard], 2).await, ["a page answers nothing"; 2], "{}", tail(&dir.log()));
+        }
+        node.must_run(&dir);
+    });
+}
+
+/// 🤝 Two computers that have each dialed a third one get to know each other
+/// from that one alone (`links_told` in src/main.rs), and link with each other
+/// before anybody in the room has said a word. Then the third one can go.
+#[test]
+fn two_that_dialed_the_same_computer_are_linked_with_each_other() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (middle_dir, one_dir, other_dir) = (Scratch::new("middle"), Scratch::new("one"), Scratch::new("other"));
+    let failure = |what: &str| -> String {
+        format!("{what}\n── the one's node, last lines ──\n{}\n── the other's, last lines ──\n{}", tail(&one_dir.log()), tail(&other_dir.log()))
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+        // The third computer has no page, so it starts after the two that do:
+        // they need the HTTP API, which has ports for two.
+        let middle_id = fingerprint(Node::start_on(&middle_dir, "the third node", way_in).http_port(&middle_dir), "the third node").node_id;
+        let mut one = Node::start_on(&one_dir, "the one's node", way_in);
+        let one_fp = fingerprint(one.http_port(&one_dir), "the one's node");
+        let mut other = Node::start_on(&other_dir, "the other's node", way_in);
+        let other_fp = fingerprint(other.http_port(&other_dir), "the other's node");
+        let mut middle = Node::start_on(&middle_dir, "the third node", way_in);
+        middle.says(&middle_dir, LISTENING, START_BOUND);
+
+        let mut one_page = Page::open("the one's page", &one_fp).await;
+        let mut other_page = Page::open("the other's page", &other_fp).await;
+        for page in [&mut one_page, &mut other_page] {
+            page.ask(Some((&middle_id, format!("127.0.0.1:{}", middle.iroh_port)))).await;
+        }
+        for (page, id) in [(&mut one_page, &other_fp.node_id), (&mut other_page, &one_fp.node_id)] {
+            let told = page.hear(WAY_IN_BOUND, |h| h.dial_status().is_some_and(|(status, target)| status == "connected" && target == *id)).await;
+            assert!(told.is_some(), "{}", failure(&format!("{} heard of no link with the other within {WAY_IN_BOUND:?}. It heard:\n{}", page.who, page.passed())));
+        }
+        drop(middle);
+        // What one does now, the other sees by that link alone.
+        let since = Instant::now();
+        for step in 0u16.. {
+            assert!(since.elapsed() < LINK_BOUND, "{}", failure(&format!("no movement of one page reached the other's within {LINK_BOUND:?}")));
+            let [high, low] = step.to_be_bytes();
+            let tick = [7, high, low, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+            one_page.tick(&tick);
+            if other_page.hear_datagram(POLL).await.is_some_and(|heard| heard[8..] == tick) {
+                break;
+            }
+        }
+        one.must_run(&one_dir);
+        other.must_run(&other_dir);
     });
 }
 
