@@ -311,9 +311,11 @@ import { deviceFocus } from "./deviceFocus";
 import { FADE_S, Dimmer, LAMP_LEFT, MACHINE_LEFT, ROOM_LEFT } from "./powerDim";
 import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
+import { showPlants } from "./plantRackBuild";
+import { createPlantRackUI } from "./plantRackUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
-import { iceToFill } from "./water";
-import { waterVisit } from "./waterDoc";
+import { SWIM_FROM, iceToFill } from "./water";
+import { ownWater, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
 import { fillingLine, meltRefusal } from "./waterPanel";
 import { inTank } from "./hydrogen";
@@ -4867,6 +4869,7 @@ export class World {
     this.updatePower(deltaTime, zoomLevel);
     this.updateHydrogen();
     this.updateWater(deltaTime);
+    this.updatePlants();
   }
 
   // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc
@@ -5000,6 +5003,18 @@ export class World {
       if (now === was) continue;
       this.waterShown.set(group, now);
       showWater(group, now);
+    }
+  }
+
+  /** 🌱 The plants of each rack grow by the clock, looked at now and then. */
+  private plantsShownAt = 0;
+  private updatePlants(): void {
+    const now = Date.now();
+    if (Math.abs(now - this.plantsShownAt) < 500) return;
+    this.plantsShownAt = now;
+    for (const { id, kind } of FURNITURE) {
+      const rack = kind === "plant-rack" ? this.furnitureGroups.get(id) : undefined;
+      if (rack) showPlants(rack, ownWater().sown.get(id), now);
     }
   }
 
@@ -5544,24 +5559,24 @@ export class World {
     else showHint(World.seatTakenHint(seat));
   }
 
-  /** 💧 Is there all the water in this pool or hot tub, and has it risen? */
+  /** 💧 Is there water enough in this pool or hot tub, and has it risen? */
   private isFilled(itemId: string): boolean {
     const group = this.furnitureGroups.get(itemId);
-    return !waterIn(itemId) || (group !== undefined && this.waterShown.get(group) === 1);
+    return !waterIn(itemId) || (group !== undefined && (this.waterShown.get(group) ?? 0) >= SWIM_FROM);
   }
 
-  /** 💧 A place in a pool or hot tub that is not full yet: the player walks up
-   *  to it and puts in the ice they have, as much as it takes until this one is
-   *  full, and it says how it stands. False: there is water, or the place is
-   *  not in any. */
+  /** 💧 A place in a pool or hot tub with too little water in it: the player
+   *  walks up to it and puts in the ice they have, as much as it takes until
+   *  this one is full, and it says how it stands. False: there is water, or the
+   *  place is not in any. */
   private notFilled(seat: Seat): boolean {
     const item = FURNITURE.find(({ id }) => seat.id.startsWith(`${id}:`));
     // (A pool has seats on its deck too.)
     if (!item || iceToFill(item.kind) === 0 || (isPoolKind(item.kind) && !seat.swim)) return false;
     const { id, kind } = item;
     if (this.isFilled(id)) return false;
-    this.player.navigateTo(seat.sit.x, seat.sit.z);
-    void meltIce(waterIn(id)!.wants).then((put) => {
+    this.player.navigateTo(seat.front.x, seat.front.z);
+    void meltIce(() => waterIn(id)?.wants ?? 0).then((put) => {
       const pool = waterIn(id);
       if (typeof put === "string") showHint(meltRefusal(put));
       else if (pool) showHint(fillingLine(kind, put, pool));
@@ -8169,6 +8184,11 @@ export class World {
         itemId: deviceId,
         screen: machineScreenOf(this.furnitureGroups.get(deviceId)),
       }));
+      return;
+    }
+
+    if (device.kind === "plantRack") {
+      deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId));
       return;
     }
 

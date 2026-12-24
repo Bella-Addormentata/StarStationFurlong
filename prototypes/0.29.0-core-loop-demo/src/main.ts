@@ -13,7 +13,7 @@ import { tickDigField } from "./digField";
 import { bindOreDoc } from "./oreDoc";
 import { settleMade } from "./workshopSession";
 import { bindWaterDoc } from "./waterDoc";
-import { setWaterBeside, settleMelted, waterBeside } from "./waterHere";
+import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
 import type { DoorId } from "./doors";
 import type { InputManager } from "./input";
@@ -2742,7 +2742,7 @@ function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
     settleMade();
-    settleMelted();
+    settleWater();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();

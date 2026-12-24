@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
 import type { BuildCtx } from './furniture';
-import { dries, inWater, showWater } from './poolWater';
+import { dries, inWater, rises, showWater } from './poolWater';
 
 const pool = new THREE.Group();
 const place: BuildCtx['place'] = (geo, mat, x, y, z) => {
@@ -34,4 +34,13 @@ it('its water and what floats in it go up and down, what only a full one has com
   expect(now(1)).toEqual([0, -0.35, -0.1, -0.3]);
   expect(shade()).toBe(0);
   expect(now(0)).toEqual([0, null, -0.7, null]);
+});
+
+it("a tank's water rises from its foot", () => {
+  const water = place(...thing(), 0, 0.3, 0);
+  rises(water);
+  showWater(pool, 0);
+  expect(water.layers.mask).toBe(0);
+  showWater(pool, 0.5);
+  expect([water.layers.mask, water.scale.y, water.position.y]).toEqual([1, 0.5, 0.3]);
 });

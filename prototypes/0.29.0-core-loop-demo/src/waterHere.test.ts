@@ -24,7 +24,7 @@ import { readPack } from './orePack';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import type { WaterNews } from './water';
 import { bindWaterDoc, ownWater } from './waterDoc';
-import { meltIce, setWaterBeside, settleMelted, waterBeside, waterHere, waterIn } from './waterHere';
+import { isWatered, meltIce, setWaterBeside, settleWater, waterBeside, waterHere, waterIn } from './waterHere';
 
 const carry = (ice: number): void => { store.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(store.get('ssf-ore-pack') ?? '{}'), iron: 3, ice })); };
 const enter = (doc: Y.Doc, roomId = 'spa'): Y.Doc => {
@@ -34,6 +34,9 @@ const enter = (doc: Y.Doc, roomId = 'spa'): Y.Doc => {
   return doc;
 };
 const put = (id: string, kind: FurnitureKind): void => writeFurnitureItem({ id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
+
+/** What a pool wants by the time it gets it. */
+const wanted = (id: string) => (): number => waterIn(id)!.wants;
 
 beforeEach(() => {
   store.clear();
@@ -47,16 +50,35 @@ describe('ice out of the pack', () => {
   it('goes into the pool, no more than is asked for, and the rest stays', async () => {
     put('p', 'lazy-pool');
     carry(12);
-    expect(await meltIce(waterIn('p')!.wants)).toBe(12);
+    expect(await meltIce(wanted('p'))).toBe(12);
     expect(waterIn('p')).toMatchObject({ has: 12, needs: 30, wants: 18 });
     carry(40);
-    expect(await meltIce(waterIn('p')!.wants)).toBe(18);
+    expect(await meltIce(wanted('p'))).toBe(18);
     expect(readPack()).toEqual(oreOf({ iron: 3, ice: 22 }));
     expect(waterIn('p')).toMatchObject({ has: 30, needs: 30, wants: 0 });
-    expect(await meltIce(waterIn('p')!.wants)).toBe(0);
+    expect(await meltIce(wanted('p'))).toBe(0);
     // At the wall computer all of it goes in, for the next pool.
     expect(await meltIce()).toBe(22);
     expect(waterHere()).toMatchObject({ brought: 52, left: 22 });
+  });
+
+  it('is no more than the pool still wants where two clicks came at once', async () => {
+    put('p', 'lazy-pool');
+    carry(45);
+    expect(await Promise.all([meltIce(wanted('p')), meltIce(wanted('p'))])).toEqual([30, 0]);
+    expect(readPack().ice).toBe(15);
+  });
+
+  it('is no more than that either where the other click came in another tab, whose room has not said so yet', async () => {
+    put('p', 'lazy-pool');
+    carry(45);
+    await meltIce(wanted('p'));
+    // The room as this tab still has it, with the pack they share.
+    enter(new Y.Doc());
+    put('p', 'lazy-pool');
+    expect(waterIn('p')).toMatchObject({ has: 0, wants: 30 });
+    expect(await meltIce(wanted('p'))).toBe(0);
+    expect([readPack().ice, waterIn('p')!.has]).toEqual([15, 30]);
   });
 
   it('is no more than there is of it, and stays in a pack that cannot be saved, or while the room is coming in', async () => {
@@ -72,14 +94,14 @@ describe('ice out of the pack', () => {
 
   it('is not lost with a copy of the room that never got through: the pack knows what it brought where', async () => {
     carry(9);
-    await meltIce(4);
+    await meltIce(() => 4);
     enter(new Y.Doc(), 'gym');
-    settleMelted();
+    settleWater();
     expect(ownWater().brought).toBe(0);
     enter(new Y.Doc());
     expect(ownWater().brought).toBe(0);
-    settleMelted();
-    settleMelted();
+    settleWater();
+    settleWater();
     expect(ownWater().brought).toBe(4);
     await meltIce();
     expect(ownWater().brought).toBe(9);
@@ -87,13 +109,30 @@ describe('ice out of the pack', () => {
 
   it("goes on from the room's word where the pack has lost its own", async () => {
     carry(9);
-    await meltIce(4);
+    await meltIce(() => 4);
     const { melted: _, ...rest } = JSON.parse(store.get('ssf-ore-pack')!);
     store.set('ssf-ore-pack', JSON.stringify(rest));
     await meltIce();
     expect(ownWater().brought).toBe(9);
     expect(readPack()).toEqual({ ...noOre(), iron: 3 });
   });
+});
+
+it('plants are sown once their rack has its water, and not while the room is coming in', async () => {
+  put('p', 'lazy-pool');
+  put('r', 'plant-rack');
+  settleWater();
+  expect([isWatered('r'), isWatered('p'), ownWater().sown.size]).toEqual([false, false, 0]);
+  carry(5);
+  expect(waterIn('r')).toMatchObject({ has: 0, wants: 1 });
+  await meltIce(wanted('r'));
+  expect([isWatered('r'), isWatered('p')]).toEqual([true, false]);
+  setRoomStateArrivedCheck(() => false);
+  settleWater();
+  expect(ownWater().sown.size).toBe(0);
+  setRoomStateArrivedCheck(() => true);
+  settleWater();
+  expect([...ownWater().sown.keys()]).toEqual(['r']);
 });
 
 describe("the station's water", () => {

@@ -21,36 +21,44 @@ it('a player the machines serve costs less than one that nothing makes air for',
 
 describe('what a module says of its air', () => {
   it('what it comes with, by its size', () => {
-    expect(airNews(DIMS, ['armchair-left', 'wall-computer'], 0)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, players: 0 });
-    expect(airNews({ cols: 2, rows: 5 }, [], 0)).toEqual({ builtIn: 5, oxygen: 0, scrubs: 0, players: 0 });
+    expect(airNews(DIMS, ['armchair-left', 'wall-computer'], 0, 0)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, plants: 0, players: 0 });
+    expect(airNews({ cols: 2, rows: 5 }, [], 0, 0)).toEqual({ builtIn: 5, oxygen: 0, scrubs: 0, plants: 0, players: 0 });
   });
 
   it('how many are there', () => {
-    expect(airNews(DIMS, [], 1)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, players: 1 });
-    expect(airNews(DIMS, ['armchair-left'], 5)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, players: 5 });
+    expect(airNews(DIMS, [], 0, 1)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, plants: 0, players: 1 });
+    expect(airNews(DIMS, ['armchair-left'], 0, 5)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 0, plants: 0, players: 5 });
   });
 
   it('and what its machines give, each its own half', () => {
-    expect(airNews(DIMS, ['electrolysis-machine'], 0)).toEqual({ builtIn: 2, oxygen: 4, scrubs: 0, players: 0 });
-    expect(airNews(DIMS, ['air-scrubber'], 1)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 4, players: 1 });
-    expect(airNews(DIMS, [...PAIR, ...PAIR, 'sofa-back'], 4)).toEqual({ builtIn: 2, oxygen: 8, scrubs: 8, players: 4 });
+    expect(airNews(DIMS, ['electrolysis-machine'], 0, 0)).toEqual({ builtIn: 2, oxygen: 4, scrubs: 0, plants: 0, players: 0 });
+    expect(airNews(DIMS, ['air-scrubber'], 0, 1)).toEqual({ builtIn: 2, oxygen: 0, scrubs: 4, plants: 0, players: 1 });
+    expect(airNews(DIMS, [...PAIR, ...PAIR, 'sofa-back'], 0, 4)).toEqual({ builtIn: 2, oxygen: 8, scrubs: 8, plants: 0, players: 4 });
+  });
+
+  it('the plants of each rack that has water give both halves for one more, on top of those', () => {
+    expect(airNews(DIMS, ['plant-rack', 'plant-rack', 'air-scrubber'], 0, 0)).toMatchObject({ oxygen: 0, scrubs: 4, plants: 0 });
+    expect(airNews(DIMS, ['plant-rack', 'plant-rack', 'air-scrubber'], 2, 0)).toMatchObject({ oxygen: 2, scrubs: 6, plants: 2 });
   });
 
   it('a kind only a newer game knows gives none', () => {
-    expect(airNews(DIMS, ['warp-core' as FurnitureKind, 'constructor' as FurnitureKind], 0)).toMatchObject({ oxygen: 0, scrubs: 0 });
+    expect(airNews(DIMS, ['warp-core' as FurnitureKind, 'constructor' as FurnitureKind], 0, 0)).toMatchObject({ oxygen: 0, scrubs: 0 });
   });
 
   it('is read back as written, and nonsense is nothing', () => {
-    const good = { builtIn: 2, oxygen: 4, scrubs: 0, players: 3 };
+    const good = { builtIn: 2, oxygen: 4, scrubs: 2, plants: 2, players: 3 };
     expect(cleanAir({ ...good, more: 'x' })).toEqual(good);
-    for (const part of Object.keys(good)) for (const bad of [undefined, -1, 1.5, '4', Infinity, 1e9]) expect(cleanAir({ ...good, [part]: bad })).toBeUndefined();
+    for (const part of Object.keys(good)) for (const bad of [-1, 1.5, '4', Infinity, 1e9]) expect(cleanAir({ ...good, [part]: bad })).toBeUndefined();
+    for (const part of ['builtIn', 'oxygen', 'scrubs', 'players']) expect(cleanAir({ ...good, [part]: undefined })).toBeUndefined();
+    // A game from before there were plants says nothing of any.
+    expect(cleanAir({ ...good, plants: undefined })).toEqual({ ...good, plants: 0 });
     for (const v of [undefined, null, 'x', {}]) expect(cleanAir(v)).toBeUndefined();
   });
 });
 
 describe('the word on who is there', () => {
   const now = 1e12;
-  const five = { builtIn: 2, oxygen: 0, scrubs: 0, players: 5 };
+  const five = { builtIn: 2, oxygen: 0, scrubs: 0, plants: 0, players: 5 };
 
   it('counts for ten minutes, also one dated ahead by a wrong clock, and no longer', () => {
     for (const ago of [0, PLAYERS_COUNT_MS - 1, 1 - PLAYERS_COUNT_MS]) expect(playersSaid({ air: five, at: now - ago }, now)).toBe(5);

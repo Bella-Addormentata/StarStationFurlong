@@ -33,6 +33,12 @@ export const inWater = (place: Place, drop: number, from = 0): Place => (...args
   return mesh;
 };
 
+/** What fills something from its foot up, a tank's water, with its foot at the
+ *  geometry's origin. */
+export function rises(water: THREE.Mesh): void {
+  water.userData.rises = true;
+}
+
 /** The floor, dark under water as it was built, and of this colour dry. */
 export function dries(floor: THREE.Mesh, dry: number): void {
   floor.userData.dries = { wet: (floor.material as Coloured).color.clone(), dry: new THREE.Color(dry) };
@@ -46,6 +52,10 @@ export function showWater(pool: THREE.Object3D, full: number): void {
       part.position.y = is.y - is.drop * (1 - full);
       // (World shows and hides whole pieces by `visible`.)
       part.layers.mask = full >= is.from ? 1 : 0;
+    }
+    if (part.userData.rises) {
+      part.scale.y = Math.max(0.001, full);
+      part.layers.mask = full > 0 ? 1 : 0;
     }
     const floor = part.userData.dries as { wet: THREE.Color; dry: THREE.Color } | undefined;
     // Dark as soon as there is some depth to it.

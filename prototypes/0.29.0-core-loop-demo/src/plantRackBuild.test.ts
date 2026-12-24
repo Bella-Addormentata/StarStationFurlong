@@ -1,0 +1,77 @@
+/**
+ * 🌱 The rack stands in its place, and its plants grow (plantRackBuild.ts).
+ */
+import * as THREE from 'three';
+import { beforeEach, expect, it } from 'vitest';
+import type { BuildCtx } from './furniture';
+import { buildPlantRack, showPlants } from './plantRackBuild';
+import { showWater } from './poolWater';
+
+const HOUR = 3_600_000;
+const sown = 1e12;
+let rack: THREE.Group;
+beforeEach(() => {
+  rack = new THREE.Group();
+  buildPlantRack({
+    itemId: 'r',
+    m: (color: number) => new THREE.MeshStandardMaterial({ color }),
+    flat: (color: number) => new THREE.MeshBasicMaterial({ color }),
+    place: (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, ry = 0) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.rotation.y = ry;
+      rack.add(mesh);
+      return mesh;
+    },
+  } as unknown as BuildCtx);
+});
+
+const plants = (): THREE.Mesh[] => rack.children.filter((part) => part.userData.grows) as THREE.Mesh[];
+/** How tall what grows is by now, all kinds together from the top shelf down. */
+const heights = (): number[] => plants().map((mesh) => new THREE.Box3().setFromObject(mesh, true)).map(({ min, max }) => max.y - min.y);
+
+it('stands on its two tiles, grown full too, and nothing grows through the lights above', () => {
+  showPlants(rack, sown, sown + 100 * HOUR);
+  const box = new THREE.Box3().setFromObject(rack, true);
+  expect(box.min.y).toBeCloseTo(0);
+  expect(box.max.y).toBeLessThan(2.2);
+  for (const x of [-box.min.x, box.max.x]) expect(x).toBeLessThanOrEqual(1);
+  for (const z of [-box.min.z, box.max.z]) expect(z).toBeLessThanOrEqual(0.5);
+  for (const height of heights()) expect(height).toBeLessThan(0.42);
+});
+
+it('shows nothing until it is sown, then seedlings that grow, tomatoes last', () => {
+  showPlants(rack, undefined, sown);
+  for (const height of heights()) expect(height).toBeCloseTo(0);
+  showPlants(rack, sown, sown);
+  const [plant, fruit, basil, green, red] = heights();
+  expect(fruit).toBeCloseTo(0);
+  for (const seedling of [plant, basil, green, red]) expect(seedling).toBeGreaterThan(0.01);
+  showPlants(rack, sown, sown + 4 * HOUR);
+  const after4 = heights();
+  for (const i of [0, 2, 3, 4]) expect(after4[i]).toBeGreaterThan([plant, fruit, basil, green, red][i] * 1.5);
+  expect(after4[1]).toBeCloseTo(0);
+  showPlants(rack, sown, sown + 100 * HOUR);
+  const grown = heights();
+  expect(grown[3]).toBeCloseTo(after4[3]);
+  expect(grown[0]).toBeGreaterThan(after4[0]);
+  expect(grown[1]).toBeGreaterThan(0.1);
+});
+
+it('moves no leaf while nothing is to be seen of it', () => {
+  showPlants(rack, sown, sown + HOUR);
+  const versions = (): number[] => plants().map((mesh) => (mesh.geometry.attributes.position as THREE.BufferAttribute).version);
+  const before = versions();
+  showPlants(rack, sown, sown + HOUR + 500);
+  expect(versions()).toEqual(before);
+  showPlants(rack, sown, sown + 2 * HOUR);
+  expect(versions()).not.toEqual(before);
+});
+
+it('has its tank fill up', () => {
+  const water = rack.children.find((part) => part.userData.rises)!;
+  showWater(rack, 0);
+  expect(water.layers.mask).toBe(0);
+  showWater(rack, 1);
+  expect([water.layers.mask, water.scale.y]).toEqual([1, 1]);
+});

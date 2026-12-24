@@ -15,12 +15,12 @@ describe("the wall computer's line", () => {
   });
 
   it.each([
-    [{ needs: 34, lacks: 34 }, 0, 'WATER 0 of 34 ice is in for the pools and hot tubs here. 34 more fills them. It is dug at the Silent Ring.'],
-    [{ brought: 12, needs: 34, lacks: 22, modules: 3 }, 0, 'WATER 12 of 34 ice is in for the pools and hot tubs in the 3 modules that share it. 22 more fills them. It is dug at the Silent Ring.'],
-    [{ brought: 30, needs: 30 }, 0, 'WATER Every pool and hot tub here is full.'],
-    [{ brought: 35, needs: 30, left: 5 }, 0, 'WATER Every pool and hot tub here is full, and 5 ice more has melted for the next.'],
-    [{ brought: 5, left: 5 }, 0, 'WATER 5 ice has melted here, and waits for a pool or a hot tub. A pool takes 30 ice and a hot tub 4.'],
-    [{}, 9, 'WATER None here yet. A pool takes 30 ice and a hot tub 4. MELT THE 9 ICE IN YOUR PACK'],
+    [{ needs: 34, lacks: 34 }, 0, 'WATER 0 of 34 ice is in for the pools, hot tubs and plant racks here. 34 more fills them. It is dug at the Silent Ring.'],
+    [{ brought: 12, needs: 34, lacks: 22, modules: 3 }, 0, 'WATER 12 of 34 ice is in for the pools, hot tubs and plant racks in the 3 modules that share it. 22 more fills them. It is dug at the Silent Ring.'],
+    [{ brought: 30, needs: 30 }, 0, 'WATER Every pool, hot tub and plant rack here is full.'],
+    [{ brought: 35, needs: 30, left: 5 }, 0, 'WATER Every pool, hot tub and plant rack here is full, and 5 ice more has melted for the next.'],
+    [{ brought: 5, left: 5 }, 0, 'WATER 5 ice has melted here, and waits for something to fill. A pool takes 30 ice, a hot tub 4 and a plant rack 1.'],
+    [{}, 9, 'WATER None here yet. A pool takes 30 ice, a hot tub 4 and a plant rack 1. MELT THE 9 ICE IN YOUR PACK'],
   ] as const)('%o, with %i ice in the pack', (over, ice, says) => {
     expect(words(over, ice)).toBe(says);
   });
@@ -28,16 +28,16 @@ describe("the wall computer's line", () => {
   it('has a button for the ice in the pack, and says why it did not melt', () => {
     expect(waterSectionHtml(water(), 9)).toContain('data-melt-ice');
     expect(waterSectionHtml(water({ brought: 5, left: 5 }), 0)).not.toContain('data-melt-ice');
-    expect(words({}, 9, meltRefusal('coming'))).toContain('a hot tub 4. This room is still coming in: try again in a moment. MELT');
+    expect(words({}, 9, meltRefusal('coming'))).toContain('a plant rack 1. This room is still coming in: try again in a moment. MELT');
   });
 });
 
 it.each([
   ['lazy-pool', 0, 0, 30, 30, 'The pool is empty. It takes 30 ice, which is dug at the Silent Ring. Bring it here in your pack.'],
   ['lazy-pool', 0, 12, 30, 18, 'The pool is not full yet. It takes 18 more ice, which is dug at the Silent Ring. Bring it here in your pack.'],
-  ['hot-tub', 0, 0, 4, 22, 'The hot tub is empty. Older ones fill first, so it takes 22 ice, which is dug at the Silent Ring. Bring it here in your pack.'],
+  ['hot-tub', 0, 0, 4, 22, 'The hot tub is empty. Plants and older pools get theirs first, so it takes 22 ice, which is dug at the Silent Ring. Bring it here in your pack.'],
   ['classic-pool', 12, 12, 30, 18, '12 ice melts. The pool has 12 of the 30 it takes.'],
-  ['hot-tub', 12, 0, 4, 10, '12 ice melts. Older pools and hot tubs fill first: 10 more ice until this one is full.'],
+  ['hot-tub', 12, 0, 4, 10, '12 ice melts. Plants and older pools get theirs first: 10 more ice until this one is full.'],
   ['hot-tub', 4, 4, 4, 0, '4 ice goes in and melts. The hot tub fills up: one moment.'],
   ['classic-hot-tub', 0, 4, 4, 0, 'The hot tub fills up: one moment.'],
 ] as const)('a %s with %i ice just put in, %i of %i in it and %i to come says so', (kind, put, has, needs, wants, says) => {
