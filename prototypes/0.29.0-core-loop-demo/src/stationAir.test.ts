@@ -241,6 +241,8 @@ describe('🌫️ the CO₂ of a station or a ship', () => {
   });
 
   it('is not held up by a word that makes no sense', () => {
+    const odd = withWord(room('hub', { plants: 1 }, {}, TANK), word(9000));
+    expect(at(atlasOf(odd), 'hub', 2).air!.co2).toMatchObject({ held: 9000, scrubs: 0, rate: 0 });
     for (const co2 of ['full', { ...word(1), held: -5 }, null]) {
       expect(at(atlasOf(withWord(room('hub', {}, {}, TANK), co2)), 'hub', 1, NOW + HOUR).air!.co2).toMatchObject({ held: 0, hold: 48_000 });
     }
