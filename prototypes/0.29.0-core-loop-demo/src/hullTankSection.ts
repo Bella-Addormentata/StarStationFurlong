@@ -4,27 +4,29 @@
  */
 
 import { FittingSection, kindsHtml, onKindPress, paintKinds, say, sectionHtml, type FittingSectionDeps, type Kinds } from './hullFittingSection';
-import { aFitting, listed, type HullFitting, type HullPlan } from './hullFitting';
+import { aFitting, holdText, listed, type HullFitting, type HullPlan } from './hullFitting';
 import { startTanks, startTanksOff } from './hullJob';
 import {
-  APART, TANK_ACROSS, TANK_LONG_MIN, TANK_LONG_STEP, asTank, longestIn, tankCounts, tankHolds, tankKind, tankSizeText, tanksReach, thickestOn,
-  type HullTank, type TankSize,
+  APART, TANK_ACROSS, TANK_LONG_MIN, TANK_LONG_STEP, engineTanks, longestIn, tankCounts, tankKind, tankSizeText, tanksReach, thickestOn,
+  type HullTank, type HullTankKind, type TankSize,
 } from './hullTank';
-import { fuelRoomText, roomText, type TankKind } from './propellants';
+import { fuelRoomText } from './propellants';
 import { smallTanks } from './shipTanks';
 import { onSizePress, paintMetres, sizeControl } from './sizeControl';
 
-const KINDS: Kinds<TankKind> = [
+const KINDS: Kinds<HullTankKind> = [
   ['fuel', 'FUEL', 'Tanks with hydrogen and oxygen in them, all that an engine needs.'],
   ['hydrogen', 'HYDROGEN', 'Tanks for hydrogen alone. An engine needs oxygen with it.'],
   ['oxygen', 'OXYGEN', 'Tanks for oxygen alone. An engine needs hydrogen with it.'],
+  ['water', 'WATER', 'Tanks for the water that ice melts to.'],
 ];
 
 /** What there is to say of each kind, for one who picks. */
-const ABOUT: Record<TankKind, string> = {
+const ABOUT: Record<HullTankKind, string> = {
   fuel: 'A fuel tank has hydrogen and oxygen in it, all that an engine burns.',
   hydrogen: `For hydrogen alone, ${APART.hydrogen} times as much as a fuel tank has room for. An engine burns as much oxygen: two of these go with one oxygen tank of their size.`,
   oxygen: `For oxygen alone, ${APART.oxygen} times as much as a fuel tank has room for. An engine burns as much hydrogen: one of these goes with two hydrogen tanks of its size.`,
+  water: 'For water: ice melts into it at the wall computer. It waits there for a pool, a hot tub or a plant rack, or an electrolysis machine makes fuel of it. It can be taken out as ice again, so a ship with one brings home more than fits in a pack.',
 };
 
 export const TANK_SECTION_HTML = sectionHtml('tank', '🛢️ TANKS OUTSIDE', `${kindsHtml('tank', KINDS)}
@@ -40,7 +42,7 @@ export const TANK_SECTION_HTML = sectionHtml('tank', '🛢️ TANKS OUTSIDE', `$
 const longestOn = ({ run }: HullPlan): number => Math.max(TANK_LONG_MIN, longestIn(run[1] - run[0]));
 
 export class TankSection extends FittingSection<TankSize> {
-  private kind: TankKind = 'fuel';
+  private kind: HullTankKind = 'fuel';
   private size: { across: number; long?: number } = { across: 3 };
 
   constructor(deps: FittingSectionDeps) {
@@ -91,7 +93,7 @@ export class TankSection extends FittingSection<TankSize> {
   }
 
   protected tally(there: readonly HullFitting[]): string {
-    return `FOR ${roomText((there as HullTank[]).map(asTank)).toUpperCase()}`;
+    return `FOR ${holdText(there as HullTank[]).toUpperCase()}`;
   }
 
   protected count(of: readonly HullFitting[]): string {
@@ -100,14 +102,15 @@ export class TankSection extends FittingSection<TankSize> {
 
   protected tell(one: HullFitting, short: boolean): string {
     const tank = one as HullTank;
-    return `${aFitting(tank)} ${tankSizeText(tank)}${short ? '' : `, for ${tankHolds(tank).toLocaleString('en-US')} units`}`;
+    return `${aFitting(tank)} ${tankSizeText(tank)}${short ? '' : `, for ${holdText([tank])}`}`;
   }
 
   /** ⚗️ How much of it an engine has a use for, where some are for one of the
    *  two alone. */
-  protected inAll(of: readonly HullFitting[]): string {
-    const tanks = (of as HullTank[]).map(asTank);
-    return tanks.every(({ kind }) => kind === 'fuel') ? '' : `The module then has ${fuelRoomText([...smallTanks(), ...tanks])}.`;
+  protected inAll(of: readonly HullFitting[], change: readonly HullFitting[]): string {
+    const tanks = engineTanks(of as HullTank[]);
+    if (tanks.every(({ kind }) => kind === 'fuel') || engineTanks(change as HullTank[]).length === 0) return '';
+    return `The module then has ${fuelRoomText([...smallTanks(), ...tanks])}.`;
   }
 
   protected reach({ profile }: HullPlan): number {

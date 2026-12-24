@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, fuelFor, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, drawIce, drawnFor, fuelFor, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -158,6 +158,44 @@ describe('the ore pack', () => {
     expect([fuelFor('home'), fuelFor('barn'), fuelFor('annex')]).toEqual([{ pack: 'a1', all: 140 }, { pack: 'a1', all: 80 }, null]);
     expect([meltedFor('home'), meltedFor('barn')]).toEqual([{ pack: 'a1', all: 5 }, null]);
     expect(readPack().ice).toBe(12);
+  });
+
+  it('takes ice back out of the water, all of it or nothing, and keeps count of that by room, for good', () => {
+    const hoppers = Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [`h${i}`, oreOf({ iron: 1 })]));
+    store.set(KEY, JSON.stringify({ iron: 2, ice: 20, id: 'a1', took: hoppers, melted: { home: 30 }, drawn: { annex: 1_000_000, barn: 'lots' } }));
+    const known = vi.fn(() => 0);
+    expect(drawIce(29, 'home', known)).toBeNull();
+    expect(drawnFor('home')).toBeNull();
+    expect(drawIce(5, 'home', known)).toEqual({ pack: 'a1', all: 5 });
+    expect(known).toHaveBeenCalledWith('a1');
+    expect(drawIce(5, 'home', known)).toEqual({ pack: 'a1', all: 10 });
+    expect(drawIce(5, 'annex', known)).toEqual({ pack: 'a1', all: 1_000_005 });
+    // The room knows of more than the pack does.
+    expect(drawIce(1, 'barn', () => 30)).toEqual({ pack: 'a1', all: 31 });
+    // It is no hopper, so none is forgotten for it, and it for none.
+    expect(tookAll().took.size).toBe(1024);
+    stowFrom('new', oreOf({ iron: 1 }), noOre);
+    expect(['home', 'annex', 'barn', 'shed'].map((room) => drawnFor(room)?.all)).toEqual([10, 1_000_005, 31, undefined]);
+    expect([meltedFor('home')?.all, readPack()]).toEqual([30, oreOf({ iron: 3, ice: 36 })]);
+    full = true;
+    expect(drawIce(1, 'home', known)).toBeNull();
+    expect([readPack().ice, drawnFor('home')?.all]).toEqual([36, 10]);
+  });
+
+  it('counts the water that its player made fuel of by room as well, and gives out nothing for it', () => {
+    store.set(KEY, JSON.stringify({ ice: 20, id: 'a1', split: { home: { ice: 2, fuel: 40 }, barn: { ice: 3 }, shed: { ice: 0, fuel: 20 }, attic: null, loft: 5 } }));
+    const known = vi.fn(() => ({ ice: 0, fuel: 0 }));
+    expect(splitWater(5, 'home', known, 20)).toEqual({ pack: 'a1', all: { ice: 7, fuel: 140 } });
+    expect(known).toHaveBeenCalledWith('a1');
+    // The room knows of more than the pack does.
+    expect(splitWater(1, 'barn', () => ({ ice: 4, fuel: 80 }), 20)).toEqual({ pack: 'a1', all: { ice: 5, fuel: 100 } });
+    expect(splitWater(1, '', known, 20)).toEqual({ pack: 'a1', all: { ice: 1, fuel: 20 } });
+    expect(readPack().ice).toBe(20);
+    spendIce(20, 'home', () => 0);
+    expect(['', 'home', 'barn', 'shed', 'attic', 'loft', 'annex'].map(splitFor))
+      .toEqual([null, { pack: 'a1', all: { ice: 7, fuel: 140 } }, { pack: 'a1', all: { ice: 5, fuel: 100 } }, null, null, null, null]);
+    full = true;
+    expect(splitWater(1, 'home', known, 20)).toBeNull();
   });
 
   it('says so when a change cannot be kept', () => {

@@ -15,7 +15,10 @@ import { sectionToWorld, type HullSurface, type NarrowAxis, type OctagonProfile,
 import {
   PANEL_WIDE, WING_MOUNT, WING_SIDES, panelCount, panelSlabs, widestOn, type HullPanel, type PanelSize, type Slab,
 } from './hullPanel';
-import { TANK_ACROSS, longestIn, tankCounts, tankKind, tankMiddle, thickestOn, type HullTank, type TankSize } from './hullTank';
+import {
+  TANK_ACROSS, engineTanks, longestIn, tankCounts, tankKind, tankMiddle, thickestOn, waterRoom, type HullTank, type TankSize,
+} from './hullTank';
+import { roomParts } from './propellants';
 
 export type HullFitting = HullTank | HullPanel;
 
@@ -44,6 +47,12 @@ export function fittingCount(fittings: readonly (TankSize | PanelSize)[]): strin
 /** "roof", "roof and underside", "roof, underside and left wall". */
 export const listed = (names: readonly string[]): string =>
   (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** What these tanks hold: "2,400 units of fuel and the water of 80 ice". */
+export function holdText(tanks: readonly TankSize[]): string {
+  const water = waterRoom(tanks);
+  return listed([...roomParts(engineTanks(tanks)), ...(water > 0 ? [`the water of ${water.toLocaleString('en-US')} ice`] : [])]);
+}
 
 const each = <T>(of: Iterable<T>): T[] => [...new Set(of)];
 

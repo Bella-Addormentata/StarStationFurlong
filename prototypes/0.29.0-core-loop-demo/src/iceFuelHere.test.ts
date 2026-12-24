@@ -2,7 +2,7 @@
  * 🧊⛽ Ice out of the player's pack into the tanks where they are, as fuel
  * (iceFuelHere.ts).
  */
-import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => {
   const kept = new Map<string, string>();
@@ -18,11 +18,13 @@ import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindIceFuelDoc, iceFuelMade, noteIceFuel } from './iceFuelDoc';
-import { fuelFromIce, settleIceFuel, tanksHere } from './iceFuelHere';
+import { fuelFromIce, fuelFromWater, settleIceFuel, tanksHere } from './iceFuelHere';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreOf } from './ore';
 import { meltedFor, readPack } from './orePack';
 import { bindShipDoc, readFuelLevel, readyFuel, writeFuelLevel, type FuelRecord } from './shipDoc';
+import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
+import { setWaterBeside, takeIce } from './waterHere';
 
 const KEY = 'ssf-ore-pack';
 const carry = (ice: number): void => { store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY) ?? '{}'), iron: 3, ice })); };
@@ -30,6 +32,7 @@ const board = (doc: Y.Doc, roomId = 'ship'): Y.Doc => {
   bindModuleBuildDoc(doc, roomId);
   bindShipDoc(doc);
   bindIceFuelDoc(doc);
+  bindWaterDoc(doc);
   return doc;
 };
 const tank = (i: number): FurnitureItem => ({ id: `tank-${i}`, kind: 'fuel-tank', pos: { x: 0, z: 0 }, rot: 0, movable: true });
@@ -138,4 +141,138 @@ it('says why it could not be done, with the ice still in the pack', async () => 
   store.set('full', '');
   expect(await fuelFromIce()).toBe('unsaved');
   expect([tanksHere().fuel, readPack().ice]).toEqual([100, 5]);
+});
+
+describe('💧 fuel of the water in the tanks', () => {
+  const owner = () => true;
+
+  it('is made of as much as there is, and as there is room for the fuel of', async () => {
+    noteMelted('a', 14);
+    expect(await fuelFromWater(owner)).toBe(10);
+    expect([tanksHere().fuel, ownWater().brought, await fuelFromWater(owner)]).toEqual([300, 4, 0]);
+    writeFuelLevel(0, 300);
+    expect(await Promise.all([fuelFromWater(owner), fuelFromWater(owner)])).toEqual([4, 0]);
+    expect([tanksHere().fuel, ownWater().brought]).toEqual([80, 0]);
+    // The ice in the pack is no part of it.
+    carry(3);
+    expect([await fuelFromWater(owner), readPack().ice]).toEqual([0, 3]);
+    expect(await fuelFromIce()).toBe(3);
+    expect([tanksHere().fuel, iceFuelMade()]).toEqual([140, 340]);
+  });
+
+  it('is for those who may change the module, once it has come in, and while they are there', async () => {
+    noteMelted('a', 14);
+    expect(await fuelFromWater(() => false)).toBe(0);
+    setRoomStateArrivedCheck(() => false);
+    expect(await fuelFromWater(owner)).toBe('coming');
+    setRoomStateArrivedCheck(() => true);
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, turn: () => unknown) => { bindModuleBuildDoc(new Y.Doc(), 'other'); return turn(); } } });
+    expect(await fuelFromWater(owner)).toBe(0);
+    expect([ownWater().brought, iceFuelMade()]).toEqual([14, 0]);
+  });
+
+  it('is of none that a pool needs, nor of what came to another module', async () => {
+    noteMelted('a', 5);
+    setWaterBeside([{ roomId: 'lab', water: { brought: 6, pools: [{ needs: 8, at: 1 }] } }]);
+    expect([await fuelFromWater(owner), ownWater().brought, tanksHere().fuel]).toEqual([3, 2, 160]);
+    setWaterBeside([{ roomId: 'lab', water: { brought: 60, pools: [] } }]);
+    expect([await fuelFromWater(owner), await fuelFromWater(owner), tanksHere().fuel]).toEqual([2, 0, 200]);
+    setWaterBeside([]);
+  });
+
+  /** One player's two tabs in a room with the water of 14 ice, and so much ice in
+   *  the pack. Neither hears of what the other does, until they meet. */
+  const twoTabs = (ice: number, fuel: number): Y.Doc[] => {
+    const tabs = [7, 8].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
+    board(tabs[0]);
+    writeFuelLevel(fuel, 300);
+    noteMelted('a', 14);
+    // (A pack that is not saved yet has another name each time.)
+    carry(ice);
+    store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), id: 'mine' }));
+    Y.applyUpdate(tabs[1], Y.encodeStateAsUpdate(tabs[0]));
+    return tabs;
+  };
+
+  const meet = (tabs: readonly Y.Doc[]): void => {
+    for (const [a, b] of [[0, 1], [1, 0]]) Y.applyUpdate(tabs[b], Y.encodeStateAsUpdate(tabs[a]));
+  };
+
+  it('is of none that another tab has taken out already, whose room has not said so yet', async () => {
+    const tabs = twoTabs(0, 100);
+    expect([await takeIce(owner), readPack().ice]).toEqual([14, 14]);
+    board(tabs[1]);
+    expect(ownWater().brought).toBe(14);
+    expect([await fuelFromWater(owner), iceFuelMade(), ownWater()]).toEqual([0, 0, expect.objectContaining({ brought: 0 })]);
+    expect(ownWater()).not.toHaveProperty('owes');
+  });
+
+  it('is no more than there is room for after what another tab has put in, whose room has not said so yet', async () => {
+    const tabs = twoTabs(8, 100);
+    expect([await fuelFromIce(), tanksHere().fuel]).toEqual([8, 260]);
+    board(tabs[1]);
+    expect(tanksHere().fuel).toBe(100);
+    expect([await fuelFromWater(owner), tanksHere().fuel, ownWater().brought]).toEqual([2, 300, 12]);
+  });
+
+  it('is made of all the water once, also in two tabs that did not hear of each other', async () => {
+    const tabs = twoTabs(0, 200);
+    expect(await fuelFromWater(owner)).toBe(5);
+    board(tabs[1]);
+    writeFuelLevel(0, 300);
+    expect([await fuelFromWater(owner), tanksHere().fuel]).toEqual([9, 280]);
+    meet(tabs);
+    for (const tab of tabs) {
+      board(tab);
+      expect([iceFuelMade(), ownWater().brought]).toEqual([280, 0]);
+    }
+  });
+
+  it('is there once in a room that is as it was before, too, as the pack keeps count of it, and in no other room', async () => {
+    const tabs = twoTabs(0, 100);
+    expect(await fuelFromWater(owner)).toBe(10);
+    board(tabs[1]);
+    settleIceFuel();
+    settleIceFuel();
+    expect([tanksHere().fuel, iceFuelMade(), ownWater().brought]).toEqual([300, 200, 4]);
+    board(new Y.Doc(), 'other');
+    settleIceFuel();
+    expect(iceFuelMade()).toBe(0);
+  });
+
+  it('goes on from what the room has down of it once an older version of the game wrote the pack, and lost its count', async () => {
+    noteMelted('a', 14);
+    expect(await fuelFromWater(owner)).toBe(10);
+    const { split, ...older } = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
+    expect(split).toEqual({ ship: { ice: 10, fuel: 200 } });
+    store.set(KEY, JSON.stringify(older));
+    writeFuelLevel(0, 300);
+    expect([await fuelFromWater(owner), tanksHere().fuel, ownWater().brought]).toEqual([4, 80, 0]);
+  });
+
+  it('stays water where the pack cannot be kept', async () => {
+    noteMelted('a', 14);
+    store.set('full', '1');
+    expect(await fuelFromWater(owner)).toBe('unsaved');
+    expect([tanksHere().fuel, ownWater().brought]).toEqual([100, 14]);
+  });
+
+  it('is not there again with the water of it, once burnt, where another tab made less', async () => {
+    const tabs = twoTabs(0, 240);
+    // The first flies on what it makes…
+    expect(await fuelFromWater(owner)).toBe(3);
+    writeFuelLevel(200, 300);
+    expect(await fuelFromWater(owner)).toBe(5);
+    writeFuelLevel(100, 300);
+    // …of which the room of the other has not heard, whose word on it is the one that is kept.
+    board(tabs[1]);
+    expect([tanksHere().fuel, ownWater().brought]).toEqual([240, 14]);
+    expect(await fuelFromWater(owner)).toBe(0);
+    meet(tabs);
+    for (const tab of tabs) {
+      board(tab);
+      settleIceFuel();
+      expect([tanksHere().fuel, ownWater().brought]).toEqual([100, 6]);
+    }
+  });
 });

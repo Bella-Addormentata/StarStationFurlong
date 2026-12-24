@@ -39,10 +39,10 @@ export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
   const kinds = kindsHere();
-  const { brought, pools } = ownWater();
+  const { ids: _, sown: __, ...water } = ownWater();
   return {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
     air: airNews(readRoomDims(), kinds, racksHere(), playersHere(said)),
-    ...((brought > 0 || pools.length > 0) && { water: { brought, pools } }),
+    ...((water.brought > 0 || water.pools.length > 0 || water.owes || water.tanks) && { water }),
   };
 }

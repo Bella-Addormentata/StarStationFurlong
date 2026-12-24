@@ -18,6 +18,7 @@ import { DEFAULT_DIMS, isRoomDims, type RoomDims } from './floorPlanDoc';
 import { isDockChain } from './adapter';
 import { fittingsOf, type HullFitting } from './hullFitting';
 import type { BuildKind } from './moduleBuild';
+import { cleanPower } from './power';
 import { isMadeRoomId, type Deed } from './roomDeed';
 import { isDeedHolder, legacyOwnerMarker } from './roomOwner';
 
@@ -37,6 +38,9 @@ export interface DisassemblyCandidate {
   /** The fuel tanks and solar panels on its outside, as far as known: they
    *  come off with it. */
   outside: readonly HullFitting[];
+  /** 💧 How much ice went in there whose water has not been taken out again
+   *  (water.ts), as far as known: that goes with it. */
+  ice: number;
   /** Why it can't be taken apart now, or null. */
   blocked: string | null;
 }
@@ -226,6 +230,7 @@ export function disassemblyCandidates(input: CandidateInput): DisassemblyCandida
       doorIds: doors.map((d) => d.doorId),
       dims: isRoomDims(dims) ? { cols: dims.cols, rows: dims.rows } : DEFAULT_DIMS,
       outside: fittingsOf(entry ?? {}),
+      ice: cleanPower(entry?.power)?.water?.brought ?? 0,
       blocked: removalBlocker(input, roomId),
     });
   }

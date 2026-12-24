@@ -143,18 +143,31 @@ describe('the long tanks round the hull', () => {
   const on = (...sides: HullSurface[]) => sides.map((side) => ({ side }));
 
   it('stay as they are while the timetable flies the ship, and none is added', () => {
-    for (const off of [['roof-pos'], []] as HullSurface[][]) expect(hullTanksRefusal(small, on(...there), off, true, true)).toBe(TANKS_LOCK_REFUSAL);
+    for (const change of [{ off: on('roof-pos') }, { up: on('wall-neg') }]) {
+      expect(hullTanksRefusal(small, on(...there), change, true, true)).toBe(TANKS_LOCK_REFUSAL);
+    }
+  });
+
+  it('💧 but for those with water, which no engine burns', () => {
+    const [water, tank] = [{ side: 'floor' as const, kind: 'water' }, { side: 'ridge' as const }];
+    for (const items of [small, noTank]) {
+      expect(hullTanksRefusal(items, [tank, { side: 'floor', kind: 'water' }], { up: [{ ...water, side: 'wall-neg' }], off: [water] }, true, true)).toBeNull();
+    }
+    expect(hullTanksRefusal(small, [tank], { up: [water, { side: 'wall-neg' }] }, true, true)).toBe(TANKS_LOCK_REFUSAL);
+    // It is not one that a route could keep to fly on.
+    expect(hullTanksRefusal(noTank, [tank, { side: 'floor', kind: 'water' }], { off: [tank] }, true, false)).toMatch(/its last fuel tank/);
   });
 
   it('leave a running route one tank to fly on, the same one in every game', () => {
-    const refusal = (off: HullSurface[], runs = true, items = noTank) => hullTanksRefusal(items, on(...there), off, runs, false);
+    const refusal = (off: HullSurface[], runs = true, items = noTank) => hullTanksRefusal(items, on(...there), { off: on(...off) }, runs, false);
     expect(refusal(['roof-pos', 'floor'])).toBeNull();
     expect(refusal(['ridge'])).toMatch(/keeps one of these tanks\. Take off another one/);
     expect(refusal(there)).toMatch(/keeps one of these tanks/);
-    expect(hullTanksRefusal(noTank, on('floor'), ['floor'], true, false)).toMatch(/its last fuel tank/);
+    expect(hullTanksRefusal(noTank, on('floor'), { off: on('floor') }, true, false)).toMatch(/its last fuel tank/);
     // Building more is no trouble, nor is any of it with the route stopped, or
     // with a small tank aboard.
-    expect([refusal([]), refusal(there, false), refusal(there, true, small)]).toEqual([null, null, null]);
+    const more = hullTanksRefusal(noTank, on(...there), { up: on('wall-neg') }, true, false);
+    expect([more, refusal(there, false), refusal(there, true, small)]).toEqual([null, null, null]);
     // Two games that each take another one off leave the one both keep.
     const left = there.filter((side) => !([['roof-pos'], ['floor']] as HullSurface[][]).some((off) => refusal(off) === null && off.includes(side)));
     expect(left).toEqual(['ridge']);
@@ -164,7 +177,7 @@ describe('the long tanks round the hull', () => {
     const apart: Array<{ side: HullSurface; kind?: Propellant }> = [
       { side: 'ridge', kind: 'hydrogen' }, { side: 'roof-pos', kind: 'oxygen' }, { side: 'floor', kind: 'hydrogen' },
     ];
-    const refusal = (off: HullSurface[], tanks = apart) => hullTanksRefusal(noTank, tanks, off, true, false);
+    const refusal = (off: HullSurface[], tanks = apart) => hullTanksRefusal(noTank, tanks, { off: on(...off) }, true, false);
     expect(refusal(['floor'])).toBeNull();
     expect(refusal(['ridge'])).toBe("the ship's route is running and keeps one of these tanks. Take off another one for hydrogen, or stop the route at the helm first");
     expect(refusal(['roof-pos', 'floor'])).toBe("the ship's route is running and this is its last oxygen tank. Stop the route at the helm first");

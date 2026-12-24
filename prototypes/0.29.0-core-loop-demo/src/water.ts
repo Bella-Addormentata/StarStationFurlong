@@ -9,14 +9,22 @@
  * and melts there. One unit of ice is a cubic metre of it. Nobody pours it from
  * one place into another: all that was ever brought to the modules of a station
  * is one lot, and it stands in their pools, the one that was put in first
- * filled first. What is over waits for the next. Only plants come before every
- * pool: they make air (plants.ts), and life support "gets first priority". A
- * pool taken out leaves its water behind for the others, and one from before
- * there was any ice is full and has no part in all this (waterDoc.ts has how
- * they are told apart).
+ * filled first. What is over is in the water tanks outside (hullTank.ts). Only
+ * plants come before every pool: they make air (plants.ts), and life support
+ * "gets first priority". A pool taken out leaves its water behind for the others,
+ * and one from before there was any ice is full and has no part in all this
+ * (waterDoc.ts has how they are told apart).
  *
- * So it follows from what was brought and which pools stand there, and every
- * game with the same station atlas gets the same answer.
+ * No more ice melts than there is room for in the pools and the tanks. What had
+ * room once is never lost, though: a tank or a pool that is taken off leaves more
+ * than the others hold.
+ *
+ * Out of the tanks it comes as ice again, or as fuel (waterHere.ts, iceFuelHere.ts),
+ * but only in the module where it went in. Two modules that part keep what came to
+ * each of them: what one had taken of the other's would be there twice.
+ *
+ * So it follows from what was brought, what was taken out and which pools stand
+ * there, and every game with the same station atlas gets the same answer.
  *
  * Pure, and of the game's other files it takes types only: power.ts loads it
  * for the news a module gives of itself. Pinned by water.test.ts.
@@ -50,11 +58,16 @@ export interface PoolNews {
   first?: true;
 }
 
-/** What a module says of its water: all the ice that ever melted in it, and its
- *  pools in the order they were put in. */
+/** What a module says of its water: all the ice that ever melted in it, less what
+ *  was taken out there, and its pools in the order they were put in. */
 export interface WaterNews {
   brought: number;
   pools: PoolNews[];
+  /** How much more was taken out there than ever melted there: two took the same
+   *  out at once. */
+  owes?: number;
+  /** How much the module's water tanks hold. */
+  tanks?: number;
 }
 
 /** The water of a station, or a ship, as the player's own module has it. */
@@ -66,6 +79,14 @@ export interface WaterHere {
   /** …how much is missing for that, and how much is left over. */
   lacks: number;
   left: number;
+  /** How much of what is left the water tanks hold… */
+  tanks: number;
+  /** …and how much ice can melt before everything is full. */
+  room: number;
+  /** How much of what is left can be taken out in the player's own module… */
+  own: number;
+  /** …and the names of the others where the rest of it can. */
+  elsewhere: string[];
   /** How much is in each of the pools of the player's own module, in the order
    *  its news has them… */
   has: number[];
@@ -74,42 +95,60 @@ export interface WaterHere {
   wants: number[];
 }
 
+/** What a module says of its water, and its name, where that is known. */
+export interface ModuleWater {
+  roomId: string;
+  name?: string;
+  water: WaterNews;
+}
+
 /** The water of these modules, which are joined for good, and of them the one
  *  with this id. */
-export function shareWater(modules: ReadonlyArray<{ roomId: string; water: WaterNews }>, roomId: string): WaterHere {
-  const brought = modules.reduce((sum, { water }) => sum + water.brought, 0);
+export function shareWater(modules: readonly ModuleWater[], roomId: string): WaterHere {
+  const sum = (of: (water: WaterNews) => number): number => modules.reduce((all, { water }) => all + of(water), 0);
+  // Where two took the same out at once, the next ice that comes makes it good.
+  const all = sum(({ brought, owes = 0 }) => brought - owes);
+  const brought = Math.max(0, all);
   const pools = modules.flatMap(({ roomId: id, water }) => water.pools.map((pool, index) => ({ ...pool, id, index })))
     .sort((a, b) => Number(b.first ?? false) - Number(a.first ?? false) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.index - b.index));
   const has: number[] = [];
   const wants: number[] = [];
   let left = brought;
-  let missing = 0;
+  let missing = brought - all;
   for (const { needs, id, index } of pools) {
     const gets = Math.min(needs, left);
     left -= gets;
     missing += needs - gets;
     if (id === roomId) [has[index], wants[index]] = [gets, missing];
   }
-  const needs = pools.reduce((sum, pool) => sum + pool.needs, 0);
-  return { modules: modules.length, brought, needs, lacks: missing, left, has, wants };
+  const needs = pools.reduce((total, pool) => total + pool.needs, 0);
+  const tanks = sum((water) => water.tanks ?? 0);
+  const own = Math.min(left, modules.find((m) => m.roomId === roomId)?.water.brought ?? 0);
+  const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && m.water.brought > 0).map(({ name }) => name || 'Module') : [];
+  return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), own, elsewhere, has, wants };
 }
 
-/** More than anybody will ever bring to a module, and more than fit in one:
- *  450 racks, wall to wall, in the biggest. */
+/** More than there ever is in one module: 450 racks, wall to wall, in the biggest,
+ *  and tanks all over the outside. */
 const MAX_ICE = 1_000_000;
 const MAX_POOLS = 500;
 
-export const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+/** All that ever went in, or came out. There is no end to it: the same ice may go in
+ *  and out again as often as anybody likes. */
+export const isTally = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 export const isWhen = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /** A module's word on its water as read off the wire, or undefined if it makes
  *  no sense. */
 export function cleanWater(v: unknown): WaterNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { brought, pools } = v as Partial<WaterNews>;
+  const { brought, owes, tanks, pools } = v as Partial<WaterNews>;
   if (!isIce(brought) || !Array.isArray(pools)) return undefined;
   return {
     brought,
+    ...(isIce(owes) && owes > 0 && { owes }),
+    ...(isIce(tanks) && tanks > 0 && { tanks }),
     pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
       pool && isIce(pool.needs) && isWhen(pool.at) ? [{ needs: pool.needs, at: pool.at, ...(pool.first === true && { first: true as const }) }] : [])),
   };

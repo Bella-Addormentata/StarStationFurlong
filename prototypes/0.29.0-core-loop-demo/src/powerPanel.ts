@@ -19,7 +19,7 @@ const DIM = '#8FA3B8';
 const GOLD = '#D4A84B';
 
 /** Names of modules and ships are what their owners typed. */
-const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const lines = (of: readonly PowerLine[]): string => of.map((line) => `${lineName(line)} ${kw(line.watts)}`).join(', ');
 

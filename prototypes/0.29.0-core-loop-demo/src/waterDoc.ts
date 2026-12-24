@@ -1,9 +1,11 @@
 /**
- * 💧 `water` map binding — the ice that was brought to this module, and which of
- * its pools, hot tubs and plant racks stood empty when they were put in
- * (water.ts).
+ * 💧 `water` map binding — the ice that was brought to this module and what was
+ * taken out of its water again, and which of its pools, hot tubs and plant racks
+ * stood empty when they were put in (water.ts).
  *
  *   `pack:<pack>` → all the ice that ever came out of that player's pack here
+ *   `took:<pack>` → all that ever went back into it here
+ *   `fuel:<pack>` → all the ice whose water that player made fuel of here
  *   `pool:<item>` → when it was put in, in ms
  *   `was:<item>`  → what was in one that stood full and was taken out
  *   `sown:<item>` → when a plant rack first had its water, in ms (plants.ts)
@@ -14,19 +16,23 @@
  * not while it stands there full after all, as somebody else moved it at the
  * same moment.
  *
- * A player's own pack keeps the count of what it brought where, and `pack:`
- * follows it (waterHere.ts), as the workshop's materials do. So no two games
- * ever write over each other's.
+ * A player's own pack keeps the count of what it brought where, took from where and
+ * made fuel of where, and these follow it (waterHere.ts), as the workshop's materials
+ * do. So no two games ever write over each other's, and what one of a player's tabs
+ * wrote over the other's comes back. ⛽ `fuel:` is always written together with the
+ * fuel itself (iceFuelDoc.ts), so that whichever of two copies of this room counts in
+ * the end, it has both.
+ *
+ * What the water tanks outside hold follows from which there are (exteriorDoc.ts).
  *
  * Rebinds per join from main.ts, like furnitureDoc, which tells of the pools.
  */
 
 import * as Y from 'yjs';
+import { tanksIn } from './exteriorDoc';
 import type { FurnitureKind } from './furniture';
-import { comesFirst, iceToFill, isIce, isWhen, type PoolNews, type WaterNews } from './water';
-
-/** Most entries one read walks, junk included. */
-const MAX_SCAN = 4096;
+import { waterRoom } from './hullTank';
+import { comesFirst, iceToFill, isTally, isWhen, type PoolNews, type WaterNews } from './water';
 
 export interface OwnWater extends WaterNews {
   /** The pools by item id, in the same order. */
@@ -48,8 +54,7 @@ export function bindWaterDoc(doc: Y.Doc): void {
   own = null;
   visit++;
   const old = (): void => { own = null; };
-  doc.getMap('water').observe(old);
-  doc.getMap('furniture').observe(old);
+  for (const of of ['water', 'furniture', 'exterior']) doc.getMap(of).observe(old);
 }
 
 /** Which room, or visit to one, this is the water of: another number each time. */
@@ -61,42 +66,69 @@ function ensureMap(): Y.Map<unknown> {
   return boundDoc!.getMap('water');
 }
 
-/** This module's water, the same object for as long as nothing changes. */
+/** This module's water, the same object for as long as nothing changes. Every entry is
+ *  walked: a walk that left off somewhere would leave out what was taken out again, and
+ *  something else in another game, which has them in another order. */
 export function ownWater(): OwnWater {
   if (!docAlive()) return NONE;
   if (own) return own;
   const layout = boundDoc!.getMap('furniture');
   const water = boundDoc!.getMap('water');
   const kindOf = (id: string): FurnitureKind => (layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind);
-  let brought = 0;
+  let all = 0;
   const pools: Array<PoolNews & { id: string }> = [];
   const sown = new Map<string, number>();
-  let seen = 0;
   for (const [key, value] of water.entries()) {
-    if (++seen > MAX_SCAN) break;
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     const isLeft = what === 'was' && (iceToFill(kindOf(id)) === 0 || water.has(`pool:${id}`));
-    if ((what === 'pack' || isLeft) && isIce(value)) brought += value;
+    if ((what === 'pack' || isLeft) && isTally(value)) all += value;
+    if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
     if (!isWhen(value)) continue;
     if (what === 'sown') sown.set(id, value);
     const kind = kindOf(id);
     if (what === 'pool' && iceToFill(kind) > 0) pools.push({ id, needs: iceToFill(kind), at: value, ...(comesFirst(kind) && { first: true }) });
   }
   pools.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
-  own = { brought, pools: pools.map(({ id: _, ...pool }) => pool), ids: pools.map(({ id }) => id), sown };
+  const tanks = waterRoom(tanksIn(boundDoc!));
+  own = {
+    brought: Math.max(0, all), pools: pools.map(({ id: _, ...pool }) => pool), ...(all < 0 && { owes: -all }), ...(tanks > 0 && { tanks }),
+    ids: pools.map(({ id }) => id), sown,
+  };
   return own;
 }
 
-/** How much ice of one pack the module has down. */
-export function meltedOf(pack: string): number {
-  const all = docAlive() ? boundDoc!.getMap('water').get(`pack:${pack}`) : 0;
-  return isIce(all) ? all : 0;
+function counted(key: string): number {
+  const all = docAlive() ? boundDoc!.getMap('water').get(key) : 0;
+  return isTally(all) ? all : 0;
 }
 
-/** Note all the ice that ever came here out of one pack, as the pack has it:
- *  written when the module has it down as less. */
-export function noteMelted(pack: string, all: number): void {
-  if (all > meltedOf(pack)) ensureMap().set(`pack:${pack}`, all);
+/** …written when the module has it down as less. */
+function count(key: string, all: number): void {
+  if (all > counted(key)) ensureMap().set(key, all);
+}
+
+/** How much ice of one pack the module has down… */
+export const meltedOf = (pack: string): number => counted(`pack:${pack}`);
+
+/** …and note all that ever came here out of it, as the pack has it. */
+export const noteMelted = (pack: string, all: number): void => count(`pack:${pack}`, all);
+
+/** How much the module has down that went back into one pack… */
+export const tookOf = (pack: string): number => counted(`took:${pack}`);
+
+/** …and note all that ever did, as the pack has it. */
+export const noteTook = (pack: string, all: number): void => count(`took:${pack}`, all);
+
+/** ⛽ How much ice the module has down whose water that pack's player made fuel of… */
+export const fuelledOf = (pack: string): number => counted(`fuel:${pack}`);
+
+/** …and note all that ever was, as the pack has it, and of the fuel what `also`
+ *  does, both at once. */
+export function noteFuelled(pack: string, all: number, also: () => void): void {
+  ensureMap().doc!.transact(() => {
+    count(`fuel:${pack}`, all);
+    also();
+  });
 }
 
 /** These racks have their water: note when their plants were sown, once. */

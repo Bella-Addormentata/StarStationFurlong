@@ -4,9 +4,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { putOnHull, takeOffHull, type MountedTank } from './exteriorDoc';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { addFurniture, bindFurnitureDoc, deleteFurnitureItem, deleteFurnitureItems, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { bindWaterDoc, meltedOf, noteMelted, noteSown, ownWater } from './waterDoc';
+import { noMaterials } from './moduleBuild';
+import { bindWaterDoc, fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf } from './waterDoc';
 
 let doc: Y.Doc;
 const enter = (next: Y.Doc): void => {
@@ -125,6 +127,24 @@ describe('a plant rack', () => {
 });
 
 describe('the ice', () => {
+  it('is counted whole, however many entries there are: what was taken out is nowhere left over', () => {
+    doc.transact(() => {
+      for (let i = 0; i < 5000; i++) noteMelted(`p${i}`, 1);
+    });
+    noteTook('me', 4000);
+    noteFuelled('me', 900, () => {});
+    expect(ownWater().brought).toBe(100);
+  });
+
+  it('is counted on past any number: the same fifty may go in and come out as often as anybody likes', () => {
+    noteMelted('a', 3_000_050);
+    noteTook('a', 2_000_020);
+    noteFuelled('a', 1_000_010, () => {});
+    expect([ownWater().brought, meltedOf('a'), tookOf('a'), fuelledOf('a')]).toEqual([20, 3_000_050, 2_000_020, 1_000_010]);
+    noteMelted('a', 50);
+    expect(ownWater().brought).toBe(20);
+  });
+
   it("is counted by each pack's own word, which never goes down", () => {
     noteMelted('a', 5);
     noteMelted('b', 7);
@@ -132,8 +152,35 @@ describe('the ice', () => {
     expect([ownWater().brought, meltedOf('a'), meltedOf('b'), meltedOf('c')]).toEqual([12, 5, 7, 0]);
   });
 
+  it('💧 that was taken out again is gone, and counted by each pack\'s own word likewise', () => {
+    noteMelted('a', 12);
+    noteTook('a', 5);
+    noteTook('b', 3);
+    noteTook('a', 4);
+    noteTook('c', 0);
+    expect([ownWater().brought, tookOf('a'), tookOf('b'), tookOf('c')]).toEqual([4, 5, 3, 0]);
+    expect([...doc.getMap('water').keys()].sort()).toEqual(['pack:a', 'took:a', 'took:b']);
+    expect(ownWater()).not.toHaveProperty('owes');
+    // It had come to another module: this one has given out more than it got.
+    noteTook('b', 9);
+    expect(ownWater()).toMatchObject({ brought: 0, owes: 2 });
+    noteMelted('b', 1);
+    expect(ownWater()).toMatchObject({ brought: 0, owes: 1 });
+  });
+
+  it('💧⛽ that fuel was made of is gone too, in one go with what else is noted of it', () => {
+    noteMelted('a', 12);
+    let updates = 0;
+    doc.on('update', () => { updates++; });
+    noteFuelled('a', 5, () => doc.getMap('iceFuel').set('x', 1));
+    noteFuelled('a', 7, () => doc.getMap('iceFuel').set('x', 2));
+    noteFuelled('a', 6, () => {});
+    noteFuelled('b', 1, () => {});
+    expect([updates, ownWater().brought, doc.getMap('water').get('fuel:a'), doc.getMap('water').get('fuel:b')]).toEqual([3, 4, 7, 1]);
+  });
+
   it('is left out where the record makes no sense', () => {
-    for (const [key, value] of [['pack:x', -3], ['pack:y', 'lots'], ['pool:q', 5], ['pool:s', 5], ['pool:p', 'then'], ['', 9]] as const) doc.getMap('water').set(key, value);
+    for (const [key, value] of [['pack:x', -3], ['pack:y', 'lots'], ['took:x', -3], ['took:y', 'lots'], ['fuel:z', 0.5], ['pack:v', Infinity], ['took:w', 1e300], ['pool:q', 5], ['pool:s', 5], ['pool:p', 'then'], ['', 9]] as const) doc.getMap('water').set(key, value);
     asBefore('s', 'sofa-front');
     asBefore('p', 'lazy-pool');
     expect(ownWater()).toEqual({ brought: 0, ids: [], pools: [], sown: new Map() });
@@ -145,4 +192,17 @@ describe('the ice', () => {
     noteMelted('a', 1);
     expect(ownWater()).not.toBe(before);
   });
+});
+
+it('💧 the water tanks outside are told of with the water, those for fuel are not', () => {
+  const tank = (side: MountedTank['side'], kind?: MountedTank['kind']): MountedTank => (
+    { side, across: 3, long: 12, along: 0, ...(kind && { kind }), took: noMaterials(), job: 'hub@1' });
+  putOnHull(doc, tank('ridge'));
+  putOnHull(doc, tank('wall-neg', 'oxygen'));
+  expect(ownWater()).not.toHaveProperty('tanks');
+  putOnHull(doc, tank('floor', 'water'));
+  putOnHull(doc, { ...tank('roof-pos', 'water'), across: 1.5, long: 6 });
+  expect(ownWater().tanks).toBe(90);
+  takeOffHull(doc, tank('floor'));
+  expect(ownWater().tanks).toBe(10);
 });

@@ -581,6 +581,9 @@ describe("the ferry's own view, and what the gate does with its keeper's step", 
     expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400);
     putOnHull(doc, { ...outside, side: 'wall-pos', kind: 'oxygen' });
     expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400 + 4800);
+    // 💧 None in those for water.
+    putOnHull(doc, { ...outside, side: 'roof-pos', kind: 'water' });
+    expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400 + 4800);
   });
 
   // Copilot (PR 204): that map is any peer's to write, and each session

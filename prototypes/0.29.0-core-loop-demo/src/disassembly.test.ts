@@ -477,6 +477,17 @@ describe('taking a module apart', () => {
     expect(readRoomBuilds().stock).toEqual(apartBill(GARDEN, both));
   });
 
+  it('says how much ice went in there whose water goes with it', () => {
+    const garden = (power?: object) => harvestIntoAtlas({
+      roomId: 'room-b', name: 'GARDEN', dims: GARDEN, doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }], owner: { id: getPlayerId() },
+      ...(power && { power: { use: 1, make: 1, ...power } }),
+    });
+    garden();
+    expect(modulesToTakeApart('room-a')[0].ice).toBe(0);
+    garden({ water: { brought: 34, pools: [] } });
+    expect(modulesToTakeApart('room-a')[0].ice).toBe(34);
+  });
+
   it('waits for what its own robots are at', () => {
     const at = (kind: BuildNews['kind']) => {
       harvestIntoAtlas({

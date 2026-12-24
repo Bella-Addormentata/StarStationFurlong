@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection';
 import { tankLine } from './hullFitting';
-import { TANK_ACROSS, TANK_GAP, thickestOn, type HullTank } from './hullTank';
+import { TANK_ACROSS, TANK_GAP, TANK_KINDS, thickestOn, type HullTank } from './hullTank';
 import { formOf, onBarrel, tankBox, tankParts, tankPieces } from './hullTankParts';
 import { tankLook, tankShape } from './hullTankShapes';
 import { STEP_WORDS } from './moduleBuild';
@@ -15,7 +15,6 @@ import { PATCHES, TANK_SKINS, onPatch, type PatchName } from './moduleBuildPaint
 import { OFF_WALL } from './moduleBuildParts';
 import { mergedPieces } from './moduleBuildView';
 import { OUT, barrelOf, onSide } from './moduleHullParts';
-import type { TankKind } from './propellants';
 
 /** Modules of every kind: small, long one way or the other, and the largest. */
 const HALVES = [{ halfX: 3, halfZ: 6 }, { halfX: 6, halfZ: 15 }, { halfX: 15, halfZ: 6 }, { halfX: 15, halfZ: 15 }];
@@ -125,7 +124,6 @@ describe('the pieces of a fuel tank', () => {
   });
 
   describe('⚗️ by what the tank is for', () => {
-    const KINDS: readonly TankKind[] = ['fuel', 'hydrogen', 'oxygen'];
     /** The patches a piece is painted with. */
     const patchesOf = (g: THREE.BufferGeometry): Set<PatchName> => {
       const uv = g.getAttribute('uv');
@@ -138,7 +136,7 @@ describe('the pieces of a fuel tank', () => {
 
     it('have foil of a color of its own, and all else alike', () => {
       const b = barrelOf(6, 9);
-      const [fuel, ...others] = KINDS.map((kind) => tankParts(b, [onBarrel('x', { side: 'ridge', across: 3, long: 12, along: 0, ...(kind !== 'fuel' && { kind }) })]));
+      const [fuel, ...others] = TANK_KINDS.map((kind) => tankParts(b, [onBarrel('x', { side: 'ridge', across: 3, long: 12, along: 0, ...(kind !== 'fuel' && { kind }) })]));
       const inFoil = (p: (typeof fuel)[number]) => p.step === 2;
       expect(fuel.filter(inFoil).length).toBeGreaterThan(4);
       for (const parts of others) {
@@ -146,7 +144,7 @@ describe('the pieces of a fuel tank', () => {
         parts.forEach((p, i) => expect(p.look === fuel[i].look, `${p.shape} in step ${p.step}`).toBe(!inFoil(p)));
       }
       for (const across of TANK_ACROSS) {
-        for (const kind of KINDS) {
+        for (const kind of TANK_KINDS) {
           const { foil, smooth, pleats, end, label } = TANK_SKINS[kind];
           const fat = across > 4;
           for (const lay of [1, 2, 3, 4]) {
@@ -163,9 +161,9 @@ describe('the pieces of a fuel tank', () => {
 
     it('is painted on patches that keep out of each other', () => {
       const all = Object.entries(PATCHES);
-      expect(new Set(KINDS.flatMap((kind) => Object.values(TANK_SKINS[kind]))).size).toBe(15);
+      expect(new Set(TANK_KINDS.flatMap((kind) => Object.values(TANK_SKINS[kind]))).size).toBe(20);
       all.forEach(([name, [x, y, w, h]], i) => {
-        expect([x + w <= 1024, y + h <= 3072], name).toEqual([true, true]);
+        expect([x + w <= 1024, y + h <= 3584], name).toEqual([true, true]);
         for (const [other, [ox, oy, ow, oh]] of all.slice(i + 1)) {
           expect(x < ox + ow && ox < x + w && y < oy + oh && oy < y + h, `${name} and ${other}`).toBe(false);
         }

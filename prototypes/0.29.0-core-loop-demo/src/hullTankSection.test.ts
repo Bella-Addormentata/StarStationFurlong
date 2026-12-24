@@ -16,7 +16,7 @@ import { SURFACES, type HullSurface } from './hullSection';
 import { SIDE_NAMES } from './hullFitting';
 import type { HullPicks } from './hullFittingSection';
 import { endHullJob, startTanksOff } from './hullJob';
-import { tankHolds, type HullTank } from './hullTank';
+import { TANK_KINDS, tankHolds, type HullTank } from './hullTank';
 import { TANK_SECTION_HTML, TankSection } from './hullTankSection';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc, readRoomBuilds, skipBuildStep, hullBuilds } from './moduleBuildDoc';
@@ -43,7 +43,7 @@ class Part {
 let doc: Y.Doc;
 let parts: Map<string, Part>;
 let section: TankSection;
-let refusal: (off: readonly HullSurface[]) => string | null;
+let refusal: (change: Partial<HullPicks>) => string | null;
 let mayChange: boolean;
 let picks: Array<HullPicks | null>;
 const part = (id: string): Part => parts.get(`docking-${id}`)!;
@@ -83,7 +83,7 @@ beforeEach(() => {
   vi.stubGlobal('document', { getElementById: (id: string) => parts.get(id) ?? null });
   vi.stubGlobal('alert', (text: string) => { throw new Error(text); });
   [refusal, mayChange, picks] = [() => null, true, []];
-  section = new TankSection({ roomId: () => 'hub', refusal: (off) => refusal(off), onPick: () => picks.push(section.picked()), repaint: paint });
+  section = new TankSection({ roomId: () => 'hub', refusal: (change) => refusal(change), onPick: () => picks.push(section.picked()), repaint: paint });
   section.wire();
   return () => vi.unstubAllGlobals();
 });
@@ -125,7 +125,7 @@ describe('TANKS OUTSIDE', () => {
     expect(section.picked()).toEqual({ up: [], off: [] });
     expect(said('ridge')).toBe('Roof: a fuel tank 3 m thick, 18 m long is being built, 0% done');
     worked();
-    expect(said('ridge')).toBe('Roof: a fuel tank 3 m thick, 18 m long, for 3,600 units');
+    expect(said('ridge')).toBe('Roof: a fuel tank 3 m thick, 18 m long, for 3,600 units of fuel');
     expect(part('tanks-there').textContent).toBe('1, FOR 3,600 UNITS OF FUEL');
   });
 
@@ -165,8 +165,7 @@ describe('TANKS OUTSIDE', () => {
   });
 
   describe('⚗️ for hydrogen or oxygen alone', () => {
-    const KINDS = ['fuel', 'hydrogen', 'oxygen'] as const;
-    const pressed = () => KINDS.filter((kind) => part(`tanks-${kind}`).attributes.get('aria-pressed') === 'true');
+    const pressed = () => TANK_KINDS.filter((kind) => part(`tanks-${kind}`).attributes.get('aria-pressed') === 'true');
     const about = () => part('tanks-about').textContent;
 
     it('begins with tanks for both, and says what each kind is good for', () => {
@@ -205,7 +204,7 @@ describe('TANKS OUTSIDE', () => {
       expect(part('tanks-start').textContent).toBe('🏗️ BUILD 1 OXYGEN TANK');
       expect(words('tanks-up')).toContain('room for 14,400 units of oxygen. The module then has room for 14,500 units of fuel in all.');
       worked();
-      expect(said('ridge')).toBe('Roof: a hydrogen tank 3 m thick, 18 m long, for 7,200 units');
+      expect(said('ridge')).toBe('Roof: a hydrogen tank 3 m thick, 18 m long, for 7,200 units of hydrogen');
       expect(part('tanks-there').textContent).toBe('2, FOR 14,400 UNITS OF HYDROGEN');
     });
 
@@ -227,6 +226,48 @@ describe('TANKS OUTSIDE', () => {
       expect(words('tanks-off')).not.toContain('The module then');
       press('tanks-take');
       expect(hullBuilds()[0].record).toMatchObject({ kind: 'tanksOff', name: '1 fuel tank, 1 hydrogen tank and 1 oxygen tank' });
+    });
+
+    it('💧 builds one for water, which is no matter of the fuel there is room for', () => {
+      putOnHull(doc, { side: 'floor', across: 3, long: 12, along: 0, kind: 'oxygen', took: noMaterials(), job: 'hub@1' });
+      open();
+      press('tanks-water');
+      expect(pressed()).toEqual(['water']);
+      expect(about()).toMatch(/^For water: ice melts into it at the wall computer\./);
+      tap('ridge');
+      expect(section.picked()!.up).toEqual([{ side: 'ridge', across: 3, long: 18, along: 0, kind: 'water' }]);
+      expect(part('tanks-start').textContent).toBe('🏗️ BUILD 1 WATER TANK');
+      expect(words('tanks-up')).toContain('1 water tank, 3 m thick, 18 m long : room for the water of 120 ice.');
+      expect(words('tanks-up')).not.toContain('The module then');
+      press('tanks-start');
+      press('tanks-hydrogen');
+      tap('wall-neg');
+      expect(words('tanks-up')).toContain('The module then has room for 7,200 units of fuel in all, and for 2,400 of oxygen');
+      tap('wall-neg');
+      expect(hullBuilds()[0].record).toMatchObject({ kind: 'tanks', name: '1 water tank', tanks: [{ side: 'ridge', kind: 'water' }] });
+      worked();
+      expect(said('ridge')).toBe('Roof: a water tank 3 m thick, 18 m long, for the water of 120 ice');
+      expect(part('tanks-there').textContent).toBe('2, FOR 9,600 UNITS OF OXYGEN AND THE WATER OF 120 ICE');
+      tap('ridge');
+      expect(words('tanks-off')).toContain('1 water tank to come off : room for the water of 120 ice less.');
+      expect(words('tanks-off')).not.toContain('The module then');
+    });
+
+    it('💧 is told what it wants to do, so that it can be refused for what it is', () => {
+      putOnHull(doc, { side: 'floor', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
+      const asked: Array<Partial<HullPicks>> = [];
+      refusal = (change) => { asked.push(change); return null; };
+      open();
+      tap('floor');
+      tap('ridge');
+      const [up, off] = [[expect.objectContaining({ side: 'ridge' })], [expect.objectContaining({ side: 'floor', kind: 'water' })]];
+      expect(asked).toEqual([{ off }, { up }, { off }]);
+      asked.length = 0;
+      press('tanks-take');
+      expect(asked[0]).toEqual({ off });
+      asked.length = 0;
+      press('tanks-start');
+      expect(asked[0]).toEqual({ up });
     });
 
     it('goes back to tanks for both when the panel closes', () => {
@@ -275,7 +316,7 @@ describe('TANKS OUTSIDE', () => {
     tank('ridge', 'hub@2');
     open();
     expect([said('ridge'), said('floor')]).toEqual([
-      'Roof: a fuel tank 3 m thick, 12 m long, for 2,400 units', 'Underside: its tank is coming off, 0% done',
+      'Roof: a fuel tank 3 m thick, 12 m long, for 2,400 units of fuel', 'Underside: its tank is coming off, 0% done',
     ]);
     tap('ridge');
     expect(section.picked()).toMatchObject({ up: [], off: [{ side: 'ridge' }] });
@@ -288,7 +329,7 @@ describe('TANKS OUTSIDE', () => {
     open();
     tap('ridge');
     tap('floor');
-    refusal = (off) => (off.length > 0 ? 'the route needs <it>' : null);
+    refusal = ({ off }) => (off?.length ? 'the route needs <it>' : null);
     paint();
     expect([shown('tanks-start'), shown('tanks-take')]).toEqual([true, false]);
     expect(part('tanks-off').html).toContain("That can't be done now: the route needs &lt;it>.");

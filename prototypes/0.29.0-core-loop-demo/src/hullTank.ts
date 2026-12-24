@@ -5,7 +5,8 @@
  * eight fat ones all the way round, five fat ones on some of its sides, "should
  * have different size options". A tank lies along the module, on brackets, one
  * to each of the octagon's eight sides, as thick and as long as was picked.
- * ⚗️ It is for fuel, or for hydrogen or oxygen alone (propellants.ts).
+ * ⚗️ It is for fuel, or for hydrogen or oxygen alone (propellants.ts), 💧 or for
+ * water (water.ts).
  *
  * The sizes there are and what a tank holds are here; where one can go is
  * decided in hullFitting.ts, and what one takes to build is in moduleSize.ts.
@@ -20,14 +21,26 @@ import { ROOM_TILE_MAX, TILE_SIZE } from './floorPlanDoc';
 import { SURFACES, middleOfSide, type HullSurface, type OctagonProfile, type SectionPoint } from './hullSection';
 import { PROPELLANTS, type Propellant, type Tank, type TankKind } from './propellants';
 
+/** What a tank can be for alone. */
+export type TankFor = Propellant | 'water';
+const FOR_ONE: readonly TankFor[] = [...PROPELLANTS, 'water'];
+
+/** All the kinds there are outside, in the order they are told of. */
+export type HullTankKind = 'fuel' | TankFor;
+export const TANK_KINDS: readonly HullTankKind[] = ['fuel', ...FOR_ONE];
+
+/** The color of a tank's foil (moduleBuildPaint.ts), and wherever it is told from
+ *  the others by one. */
+export const TANK_COLOR: Record<HullTankKind, string> = { fuel: '#c99538', hydrogen: '#aeb7bf', oxygen: '#5a93c4', water: '#3f9f95' };
+
 export interface TankSize {
   /** How thick it is, in metres. */
   across: number;
   /** How much of the module it takes, in metres: the pipes at its ends are in
    *  that. */
   long: number;
-  /** ⚗️ Which one of the two it is for alone. A fuel tank has none. */
-  kind?: Propellant;
+  /** ⚗️ What it is for alone. A fuel tank has none. */
+  kind?: TankFor;
 }
 
 export interface HullTank extends TankSize {
@@ -46,13 +59,13 @@ export const TANK_LONG_MIN = 6;
 export const TANK_LONG_MAX = ROOM_TILE_MAX * TILE_SIZE;
 export const TANK_LONG_STEP = 2;
 
-export const tankKind = ({ kind }: Pick<TankSize, 'kind'>): TankKind => kind ?? 'fuel';
+export const tankKind = ({ kind }: Pick<TankSize, 'kind'>): HullTankKind => kind ?? 'fuel';
 
 /** Shape guard: a tank's size as a peer wrote it. */
 export function isTankSize({ across, long, kind }: Partial<TankSize>): boolean {
   return TANK_ACROSS.includes(across!) && Number.isInteger(long)
     && long! >= TANK_LONG_MIN && long! <= TANK_LONG_MAX && long! % TANK_LONG_STEP === 0
-    && (kind === undefined || PROPELLANTS.includes(kind));
+    && (kind === undefined || FOR_ONE.includes(kind));
 }
 
 export function isHullTank(v: unknown): v is HullTank {
@@ -64,9 +77,9 @@ export function isHullTank(v: unknown): v is HullTank {
 /** A tank without what else its record has. */
 export const plainTank = ({ side, across, long, along, kind }: HullTank): HullTank => ({ side, across, long, along, ...(kind && { kind }) });
 
-/** ⚗️ A tank as its room's doc keeps it: one for hydrogen or oxygen alone has its
- *  thickness by another name. v0.59.0 looks at no kind, so it would take one for a
- *  fuel tank and fill it with fuel. This way it finds no tank there. */
+/** ⚗️ A tank as its room's doc keeps it: one that is for something else than fuel
+ *  has its thickness by another name. v0.59.0 looks at no kind, so it would take one
+ *  for a fuel tank and fill it with fuel. This way it finds no tank there. */
 export function toKept<T extends HullTank>(tank: T): object {
   const { across, ...rest } = tank;
   return tank.kind ? { ...rest, thick: across } : tank;
@@ -74,8 +87,8 @@ export function toKept<T extends HullTank>(tank: T): object {
 
 /** …and a kept one as the game has it. Anything else stays what it is. */
 export function fromKept<T>(v: T): T {
-  const { thick, ...rest } = (v ?? {}) as { kind?: Propellant; thick?: unknown };
-  return rest.kind && PROPELLANTS.includes(rest.kind) ? ({ ...rest, across: thick } as T) : v;
+  const { thick, ...rest } = (v ?? {}) as { kind?: TankFor; thick?: unknown };
+  return rest.kind && FOR_ONE.includes(rest.kind) ? ({ ...rest, across: thick } as T) : v;
 }
 
 /** The tanks of a module as a peer tells of them: those that make sense, one
@@ -123,12 +136,24 @@ export const slims = ({ across }: Pick<TankSize, 'across'>): number => across / 
 export const APART: Record<TankKind, number> = { fuel: 1, hydrogen: 2, oxygen: 4 };
 
 /** What a tank takes: by its size, 100 units of fuel (as much as a small tank
- *  inside a room: shipDoc.ts TANK_CAPACITY) to two metres of the slimmest. */
+ *  inside a room: shipDoc.ts TANK_CAPACITY) to two metres of the slimmest. 💧 Of
+ *  water it is as many cubic metres as there is room for, each of them one ice
+ *  (water.ts): five to three metres of the slimmest. */
 export function tankHolds(size: TankSize): number {
-  return 50 * slims(size) ** 2 * size.long * APART[tankKind(size)];
+  const kind = tankKind(size);
+  const metres = slims(size) ** 2 * size.long;
+  return kind === 'water' ? Math.floor((metres * 5) / 3) : 50 * metres * APART[kind];
 }
 
-export const asTank = (size: TankSize): Tank => ({ kind: tankKind(size), holds: tankHolds(size) });
+/** What an engine has of these: those that are not for water. */
+export const engineTanks = (tanks: readonly TankSize[]): Tank[] => tanks.flatMap((t) => {
+  const kind = tankKind(t);
+  return kind === 'water' ? [] : [{ kind, holds: tankHolds(t) }];
+});
+
+/** 💧 How much ice those for water keep the water of. */
+export const waterRoom = (tanks: readonly TankSize[]): number =>
+  tanks.reduce((sum, t) => (tankKind(t) === 'water' ? sum + tankHolds(t) : sum), 0);
 
 /** The straps that hold a tank to its brackets, two at the least. */
 export function strapsOn({ long }: Pick<TankSize, 'long'>): number {
@@ -142,7 +167,7 @@ export function tankSizeText({ across, long }: TankSize): string {
 
 /** "4 fuel tanks", and "1 oxygen tank" beside them. */
 export function tankCounts(tanks: ReadonlyArray<Pick<TankSize, 'kind'>>): string[] {
-  return (['fuel', ...PROPELLANTS] as const).flatMap((kind) => {
+  return TANK_KINDS.flatMap((kind) => {
     const n = tanks.filter((t) => tankKind(t) === kind).length;
     return n > 0 ? [`${n} ${kind} tank${n === 1 ? '' : 's'}`] : [];
   });

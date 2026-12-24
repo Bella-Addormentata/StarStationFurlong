@@ -84,7 +84,7 @@ describe('the door panel', () => {
 
   it('says of the module joined there what taking it apart gives back, or why it stays', () => {
     const room = { spare: noMaterials(), robots: ['a', 'b'] };
-    const garden = { name: 'Garden <3', dims: DEFAULT_DIMS, outside: [], blocked: null };
+    const garden = { name: 'Garden <3', dims: DEFAULT_DIMS, outside: [], ice: 0, blocked: null };
     const text = words(apartNeedsHtml(room, garden));
     expect(text).toContain('🔧 Garden &lt;3\n, 12 m across, 12 m long');
     expect(text).toContain('Its 24 steel beams, 32 hull plates, 8 insulation blankets and 16 copper pipes come back to this room, and what is inside goes with it.');
@@ -97,6 +97,10 @@ describe('the door panel', () => {
     const fuelled = words(apartNeedsHtml(room, { ...garden, outside: [tank, { ...tank, side: 'floor' }] }));
     expect(fuelled).toContain('Its 32 steel beams, 46 hull plates, 12 insulation blankets and 20 copper pipes come back to this room, those of the 2 fuel tanks on it too, and');
     expect(fuelled).toContain('One robot takes 32 min');
+    // …and the water in it.
+    expect(words(apartNeedsHtml(room, { ...garden, ice: 1200 })))
+      .toContain('and what is inside goes with it. So does the water of the 1,200 ice that went in there, unless that is taken out there first.');
+    expect(text).not.toContain('water');
   });
 
   it("says what another length of this module takes or gives back, or why it can't have it", () => {
@@ -169,6 +173,13 @@ describe('the door panel', () => {
       expect(words(hullOffHtml(room, [four[2]], null, 'The module then has less.'))).toContain('1 oxygen tank to come off\n: room for 9,600 units of oxygen less. The module then has less.');
     });
 
+    it('💧 counts what those for water have room for by the ice', () => {
+      const water: HullTank = { ...tank('ridge', 6, 30), kind: 'water' };
+      expect(hullText(job([water, tank('floor')]), 'the bare end')).toBe('6 m thick, 30 m long, for water: roof; 3 m thick, 12 m long: underside, '
+        + 'as seen from the bare end. Room for 2,400 units of fuel and the water of 800 ice.');
+      expect(words(hullOffHtml(room, [water], null))).toContain('1 water tank to come off\n: room for the water of 800 ice less.');
+    });
+
     it('says what comes back of those taken off', () => {
       const off = words(hullOffHtml(room, [tank('ridge')], null));
       expect(off).toContain('1 fuel tank');
@@ -210,7 +221,7 @@ describe("a construction robot's console", () => {
   });
 
   it('offers the modules joined here to be taken apart, and asks once more', () => {
-    const lab = { roomId: 'lab"1', name: 'Lab', dims: { cols: 2, rows: 3 }, outside: [], blocked: null };
+    const lab = { roomId: 'lab"1', name: 'Lab', dims: { cols: 2, rows: 3 }, outside: [], ice: 0, blocked: null };
     const room = { builds: [build(24)], robots: ['a', 'b'] };
     const offer = takeApartHtml(room, [lab, { ...lab, roomId: 'pool', name: 'Pool', blocked: 'it belongs to Sam' }], null);
     expect(words(offer)).toBe([

@@ -27,17 +27,14 @@ export const lesser = ({ hydrogen, oxygen }: OfEach): number => Math.min(hydroge
 
 // ── Tanks ────────────────────────────────────────────────────────────────────
 
-/** What a tank is for: fuel, which is both at once, or one of the two alone. */
+/** What an engine's tank is for: fuel, which is both at once, or one of the two
+ *  alone. */
 export type TankKind = 'fuel' | Propellant;
 
 export interface Tank {
   kind: TankKind;
   holds: number;
 }
-
-/** The color of its foil (moduleBuildPaint.ts), and wherever it is told from the
- *  others by one. */
-export const TANK_COLOR: Record<TankKind, string> = { fuel: '#c99538', hydrogen: '#aeb7bf', oxygen: '#5a93c4' };
 
 /** What those of a kind hold. */
 export const holding = (tanks: readonly Tank[], kind: TankKind): number => tanks.reduce((sum, t) => (t.kind === kind ? sum + t.holds : sum), 0);
@@ -57,13 +54,10 @@ export interface PropellantGauge {
   holds: number;
 }
 
-/** "2,400 units of fuel", "600 units of fuel, 1,200 of hydrogen and 2,400 of
- *  oxygen": what the tanks hold, each kind of them for itself. */
-export function roomText(tanks: readonly Tank[]): string {
-  const parts = (['fuel', ...PROPELLANTS] as const).filter((kind) => tanks.some((t) => t.kind === kind))
-    .map((kind, i) => `${holding(tanks, kind).toLocaleString('en-US')} ${i === 0 ? 'units ' : ''}of ${kind}`);
-  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-}
+/** "600 units of fuel", "1,200 of hydrogen", "2,400 of oxygen": what the tanks
+ *  hold, each kind of them for itself. */
+export const roomParts = (tanks: readonly Tank[]): string[] => (['fuel', ...PROPELLANTS] as const).filter((kind) => tanks.some((t) => t.kind === kind))
+  .map((kind, i) => `${holding(tanks, kind).toLocaleString('en-US')} ${i === 0 ? 'units ' : ''}of ${kind}`);
 
 /** "room for 9,700 units of fuel in all", "room for 100 units of fuel in all,
  *  and for 9,600 of hydrogen with no oxygen to burn it with": what they are good
