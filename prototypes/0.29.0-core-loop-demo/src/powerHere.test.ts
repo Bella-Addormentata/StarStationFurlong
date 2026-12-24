@@ -47,11 +47,11 @@ it('goes by its size and what stands in it', () => {
 it('the station hears what its machines give of air and how many are in it, and not what a crowd takes', () => {
   addFurniture(['electrolysis-machine', 'air-scrubber'].map((kind, i) => ({ id: kind, kind, pos: { x: 2 * i, z: 0 }, rot: 0, movable: true }) as FurnitureItem));
   // Until they have been counted it is as many as it last heard, and oneself.
-  expect(powerNewsHere().air).toEqual({ oxygen: 4, scrubs: 4, players: 1 });
-  expect(powerNewsHere(3).air).toEqual({ oxygen: 4, scrubs: 4, players: 3 });
+  expect(powerNewsHere().air).toEqual({ builtIn: 2, oxygen: 4, scrubs: 4, players: 1 });
+  expect(powerNewsHere(3).air).toEqual({ builtIn: 2, oxygen: 4, scrubs: 4, players: 3 });
   for (let i = 0; i < COUNTS_NEEDED; i++) countPlayers(5);
   const { use, air } = powerNewsHere(3);
-  expect(air).toEqual({ oxygen: 4, scrubs: 4, players: 5 });
+  expect(air).toEqual({ builtIn: 2, oxygen: 4, scrubs: 4, players: 5 });
   // Of what the crowd of a whole station takes, this room has the part that falls on it.
   setAirHere({ players: 9, here: 5, modules: 2, enoughFor: 8, builtIn: 4, machines: 4, lack: 1, scarcer: null, takes: 5000, takesHere: 2250 });
   expect(powerNewsHere().use).toBe(use);

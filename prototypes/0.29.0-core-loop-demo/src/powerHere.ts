@@ -33,7 +33,10 @@ export function powerHere(): ModulePower {
  *  heard were here (airState.ts playersHere). */
 export function powerNewsHere(said = 0): PowerNews {
   const { use, make } = own();
-  const air = airNews(kindsHere(), playersHere(said));
   const shoreOff = readShorePorts().filter(({ off }) => off).map(({ doorId }) => doorId);
-  return { use, make, ...hydrogenGear(kindsHere()), ...(shoreOff.length > 0 && { shoreOff }), ...(air && { air }) };
+  const kinds = kindsHere();
+  return {
+    use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
+    air: airNews(readRoomDims(), kinds, playersHere(said)),
+  };
 }

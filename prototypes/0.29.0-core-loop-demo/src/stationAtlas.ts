@@ -2117,7 +2117,7 @@ function takeLaterWords(entry: AtlasEntry, theirs: DatedWords | undefined): bool
  *  again from time to time, or it no longer counts: air.ts.) */
 function powerFound(found: PowerNews, known: PowerNews | undefined): PowerNews {
   const said = ({ at: _, shoreOff = [], air, ...rest }: PowerNews): string => JSON.stringify([
-    [...shoreOff].sort(), air && [air.oxygen, air.scrubs, air.players],
+    [...shoreOff].sort(), air && [air.builtIn, air.oxygen, air.scrubs, air.players],
     Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)),
   ]);
   const now = Date.now();

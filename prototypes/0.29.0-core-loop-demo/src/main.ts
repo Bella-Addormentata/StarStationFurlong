@@ -2751,10 +2751,16 @@ function tendBuilds(): void {
 let powerTold = "";
 let powerBeat = 0;
 
-/** How many others are in the room. (Those gone quiet are taken out of it as it
- *  is drawn, and a tab in the background draws nothing.) */
-const othersHere = (): number =>
-  [...remoteLastSeen.values()].filter((at) => performance.now() - at < REMOTE_PEER_TIMEOUT_MS).length;
+/** Players count for the air for as long as their game moves them, which it says
+ *  many times a second: one gone quiet for this long has left, or has the game
+ *  in the background. (Their figure stays for some seconds more, and for good in
+ *  a tab that draws nothing.) */
+const PLAYER_QUIET_MS = 3_000;
+const heardOf = (at: number): boolean => performance.now() - at < PLAYER_QUIET_MS;
+/** How many others are in the room… */
+const othersHere = (): number => [...remoteLastSeen.values()].filter(heardOf).length;
+/** …and oneself, as the others count: every game is to say the same. */
+const selfHere = (): number => (networkProvider.mode() === "offline" || heardOf(lastTickSent) ? 1 : 0);
 
 /** How many players the station last heard were in this room, itself included. */
 const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[roomId]?.power, Date.now());
@@ -2770,7 +2776,7 @@ function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
   try {
-    countPlayers(1 + othersHere());
+    countPlayers(selfHere() + othersHere());
     const said = playersSaidHere(roomId);
     const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS)]);
     if (news !== powerTold) {

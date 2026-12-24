@@ -45,8 +45,9 @@ const GIVES: Partial<Record<FurnitureKind, Partial<Record<AirPart, number>>>> = 
 
 /** What a module says of its air. */
 export interface AirNews {
-  /** How many players its machines make oxygen for, on top of the air modules
-   *  come with… */
+  /** How many players it comes with air for (builtInAir). */
+  builtIn: number;
+  /** How many players its machines make oxygen for, on top of that… */
   oxygen: number;
   /** …and take the carbon of. */
   scrubs: number;
@@ -54,16 +55,15 @@ export interface AirNews {
   players: number;
 }
 
-/** What a module with these things and so many players in it says; undefined
- *  where there is nothing to tell. */
-export function airNews(kinds: readonly FurnitureKind[], players: number): AirNews | undefined {
-  const air: AirNews = { oxygen: 0, scrubs: 0, players };
+/** What a module of this size says, with these things and so many players in it. */
+export function airNews(dims: RoomDims, kinds: readonly FurnitureKind[], players: number): AirNews {
+  const air: AirNews = { builtIn: builtInAir(dims), oxygen: 0, scrubs: 0, players };
   for (const kind of kinds) {
     if (!Object.prototype.hasOwnProperty.call(GIVES, kind)) continue;
     air.oxygen += GIVES[kind]!.oxygen ?? 0;
     air.scrubs += GIVES[kind]!.scrubs ?? 0;
   }
-  return air.oxygen + air.scrubs + air.players > 0 ? air : undefined;
+  return air;
 }
 
 /** More players than any module holds. */
@@ -75,8 +75,8 @@ const isPlayers = (v: unknown): v is number => typeof v === 'number' && Number.i
  *  sense. */
 export function cleanAir(v: unknown): AirNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { oxygen, scrubs, players } = v as Partial<AirNews>;
-  return isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(players) ? { oxygen, scrubs, players } : undefined;
+  const { builtIn, oxygen, scrubs, players } = v as Partial<AirNews>;
+  return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(players) ? { builtIn, oxygen, scrubs, players } : undefined;
 }
 
 // ── Who is there ─────────────────────────────────────────────────────────────
