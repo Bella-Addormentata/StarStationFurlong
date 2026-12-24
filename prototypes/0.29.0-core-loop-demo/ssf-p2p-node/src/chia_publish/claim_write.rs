@@ -510,9 +510,10 @@ enum Slot {
     /// A knock's: K(h) writes once and is never spent again (the knock row),
     /// and never beside a write of the SSF wallet's, `money`, under its hint
     /// (§8.3). `ahead` is the beacon's payer for a knock the player waits
-    /// for, and none for every other: such a knock is spaced from the
-    /// beacon's spends and the SSF wallet's alone, and goes ahead of the
-    /// node's own listing and its other knocks ([`Slot::spaced_from`]).
+    /// for, and none for every other: such a knock does not wait behind the
+    /// node's own listing and its other knocks, and waits behind every
+    /// other spend, the beacon's and the SSF wallet's first
+    /// ([`Slot::spaced_from`]).
     Once { money: Payer, ahead: Option<Payer> },
 }
 
@@ -530,8 +531,8 @@ impl Slot {
 
     /// Which of the node's other payers a write under this rule waits
     /// behind (stage 4 design §4.3 T4, [`SpacedFrom`]): every one of them,
-    /// except for a knock the player waits for, which waits behind the
-    /// SSF wallet's spends and the beacon's alone.
+    /// except for a knock the player waits for, which does not wait behind
+    /// the node's own listing and its other knocks.
     fn spaced_from(self) -> SpacedFrom {
         match self {
             Slot::Once { money, ahead: Some(beacon) } => SpacedFrom::Only { money, beacon },
@@ -1017,9 +1018,9 @@ pub(crate) async fn beacon_write_with<R: rand::Rng + ?Sized + Send>(
 /// as §9 accepts one extra bundle.
 ///
 /// `ahead` is given for a knock the player waits for, and is the beacon's
-/// payer: the knock then waits its turn behind the beacon's spends and
-/// `money`'s alone, and not behind the node's own listing or another of
-/// its knocks ([`Slot::spaced_from`], `SpacedFrom::Only`). With none it
+/// payer: the knock then waits its turn behind the beacon's spends,
+/// `money`'s and every other but those of the node's own listing and its
+/// other knocks ([`Slot::spaced_from`], `SpacedFrom::Only`). With none it
 /// waits behind every other payer of the node, as each burner's write
 /// does.
 #[allow(clippy::too_many_arguments)]
@@ -1082,7 +1083,7 @@ fn knock_key_unwritten(records: &[CoinRecord], partial: bool) -> Result<()> {
 /// give, with `slot` the rule the key writes under. Every slot is spaced
 /// from the other payers' spends after the `Held` check
 /// ([`BurnerWait::Spaced`]): from all of them, or, for a knock the player
-/// waits for, from the SSF wallet's and the beacon's alone
+/// waits for, from all but the node's own listings and knocks
 /// ([`Slot::spaced_from`]). The knock's slot ([`Slot::Once`]) adds two
 /// steps before the gift rules: no
 /// write of the SSF wallet's held under its hint

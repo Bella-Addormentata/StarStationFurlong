@@ -568,17 +568,17 @@ mod tests {
         // off are queued in the branch LIST ME's word opens, and nowhere
         // else.
         assert_eq!(code_lines(heartbeat, "awaited_rooms("), [
-            "let awaited = !awaited_rooms(&hub, &chain_knocked, era, Instant::now()).is_empty();",
-            "let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());",
+            "let awaited = !awaited_rooms(&hub, &chain_knocked, era).is_empty();",
+            "let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak));",
         ]);
         assert_eq!(code_lines(heartbeat, "knock_first"), [
             "let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));",
             "let due = listing_due(step, retry_ok, paused) && !knock_first;",
         ]);
         assert_eq!(code_lines(heartbeat, "awaited"), [
-            "let awaited = !awaited_rooms(&hub, &chain_knocked, era, Instant::now()).is_empty();",
+            "let awaited = !awaited_rooms(&hub, &chain_knocked, era).is_empty();",
             "let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));",
-            "let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());",
+            "let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak));",
             "let Some((req, awaited)) = crate::chia_knock::next_request(&mut hub.knock_queue.lock().unwrap(), |req| waited_for.contains(&req.room), waited_for.is_empty()) else { break None };",
             "Ok(room_key) => break Some((req, room_key, awaited)),",
             "if let Some((req, room_key, awaited)) = next {",
@@ -595,7 +595,7 @@ mod tests {
         // reads is the one the knock's arm goes by.
         assert_eq!(code_lines(publish, "knock_stands("), [
             "fn knock_stands(hub: &crate::SharedHub, found: &ChainKnocked, req: &KnockRequest, era: u64) -> Result<[u8; 32], KnockDrop> {",
-            "queued.into_iter().filter(|req| knock_stands(hub, found, req, era).is_ok() && crate::knock_awaited(hub, &req.room, now)).map(|req| req.room).collect()",
+            "queued.into_iter().filter(|req| knock_stands(hub, found, req, era).is_ok() && crate::knock_awaited(hub, &req.room)).map(|req| req.room).collect()",
             "match knock_stands(&hub, &chain_knocked, &req, era) {",
         ]);
         assert_eq!(code_lines(heartbeat, "may_use_cards").len(), 0, "the room's word is asked by `knock_stands`, and at spend time by the writer's `leave`");
@@ -612,9 +612,13 @@ mod tests {
         ]);
         assert_eq!(code_lines(heartbeat, "queued_now"), ["let queued_now = !hub.knock_queue.lock().unwrap().is_empty();", knock_arm]);
         assert_eq!(code_lines(heartbeat, "knock_arm_open("), ["let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));", knock_arm]);
-        assert_eq!(code_lines(heartbeat, "queue_kept_knocks("), ["let kept = queue_kept_knocks(&hub, Instant::now());"]);
+        assert_eq!(code_lines(heartbeat, "queue_kept_knocks("), ["let kept = queue_kept_knocks(&hub);"]);
         assert!(heartbeat.contains("if listed.is_none() {\n            hub.knock_queue.lock().unwrap().clear();\n        } else {\n"), "queued under LIST ME's word alone");
-        assert_eq!(code_lines(publish, ".take_kept("), ["let kept = hub.knock_asks.lock().unwrap().take_kept(now);"]);
+        assert_eq!(code_lines(publish, ".take_kept("), ["let kept = hub.knock_asks.lock().unwrap().take_kept(crate::chia_knock::Moment::now(), |room| open.contains(room));"]);
+        assert_eq!(code_lines(item(publish, "\nfn queue_kept_knocks("), "open"), [
+            "let open = crate::rooms_open_here(hub);",
+            "let kept = hub.knock_asks.lock().unwrap().take_kept(crate::chia_knock::Moment::now(), |room| open.contains(room));",
+        ], "only for a room a page still has open");
         assert_eq!(
             code_lines(heartbeat, "knock_queue"),
             [
@@ -635,14 +639,38 @@ mod tests {
         assert_eq!(code_lines(&main, "knock_asks"), [
             "pub knock_asks: Mutex<chia_knock::KnockAsks>,",
             "knock_asks: Mutex::new(chia_knock::KnockAsks::default()),",
-            "hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, std::time::Instant::now());",
-            "if !hub.knock_asks.lock().unwrap().awaited(room, now) {",
-            "hub.knock_asks.lock().unwrap().keep(req, std::time::Instant::now());",
+            "hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, chia_knock::Moment::now());",
+            "if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {",
+            "hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());",
             "hub.knock_asks.lock().unwrap().forget_kept();",
+        ]);
+        // The page's word is noted for a cap that says it, and for no other:
+        // one that says nothing is a room the game keeps warm by itself.
+        // And the word stands while a page of this computer has the room
+        // open and the node is linked to nobody in it.
+        let main_lines: Vec<&str> = main.lines().map(str::trim).collect();
+        assert_eq!(code_lines(&main, "cap_awaited("), ["if chia_rooms::cap_awaited(&envelope.payload) {"]);
+        assert!(
+            main_lines.windows(2).any(|pair| pair == ["if chia_rooms::cap_awaited(&envelope.payload) {", "hub_clone.knock_asks.lock().unwrap().ask(&envelope.room, chia_knock::Moment::now());"]),
+            "the word is noted under that question"
+        );
+        assert_eq!(code_lines(item(&main, "\npub(crate) fn knock_awaited("), "hub."), [
+            "if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {",
+            "hub.rooms.lock().unwrap().get(room).is_some_and(|room| room.remote_peers.is_empty() && a_page_has_open(room))",
+        ]);
+        assert_eq!(code_lines(item(&main, "\nfn a_page_has_open("), "local_connections"), ["room.local_connections.keys().any(chia_rooms::cap_source_is_local)"], "a page of this computer, not another's");
+        assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
+            "hub.rooms.lock().unwrap().get(room).is_some_and(|room| room.remote_peers.is_empty() && a_page_has_open(room))",
+            "hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()",
+        ]);
+        // The word reaches the lease's rule: the arm's writer hands it to
+        // the seam as it was given it.
+        assert_eq!(code_lines(publish, "knock_on_path(&WALLET_LEASE"), [
+            "knock_on_path(&WALLET_LEASE, &claim_write::GIFT_FUSE, net, &client, Instant::now, keys, iroh_sk, gate, leave, req, room_key, era, now, awaited, &mut rand::rngs::OsRng).await",
         ]);
         assert_eq!(code_lines(&main, "keep_knock("), ["fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> &'static str {", "let kept = keep_knock(&hub, req);"]);
         assert!(
-            main.contains("    #[cfg(feature = \"chia-publish\")]\n    if chia_watch::watch_enabled() {\n        hub.knock_asks.lock().unwrap().keep(req, std::time::Instant::now());\n"),
+            main.contains("    #[cfg(feature = \"chia-publish\")]\n    if chia_watch::watch_enabled() {\n        hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());\n"),
             "kept only where a knock can come to be written"
         );
         assert!(main.contains("        if !on {\n            hub.knock_asks.lock().unwrap().forget_kept();\n        }\n"), "forgotten at the player's word, off");

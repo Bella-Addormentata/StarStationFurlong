@@ -470,6 +470,12 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     expect(caps(wt)[0].awaited).toBe(true);
     expect(caps(wt)[1]).not.toHaveProperty('awaited');
     expect(asked).toEqual([PASS.roomId, PASS.roomId]); // asked of this room, at each send
+    // Read as the cap is asked for: an ask that is answered right after the call is still said, once.
+    waits = true;
+    const said = provider.refreshRoomCap();
+    waits = false;
+    await said;
+    expect(caps(wt)[2].awaited).toBe(true);
     await provider.disconnect();
 
     // USE PASS warms the room on a prefetch: that is the session the player
