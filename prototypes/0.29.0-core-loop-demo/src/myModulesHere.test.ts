@@ -660,6 +660,66 @@ describe('the modules in the game (main.ts)', () => {
     expect(bodyOf('async function performRoomSwap(')).toContain('const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");\n    const joined = held ? (keepsRoomKey(imported.roomId, imported.roomKeyB64, held.roomKeyB64) ? withPassRoutes : withPassCards)(imported, held) : imported;\n    const target = await resolveBridgeBootstrap(withListedRoutes(joined, Date.now()));');
   });
 
+  it('asks for a room by its own key, whatever a door brings', () => {
+    // A computer without it at hand may have made that one up, and what goes by a room's key is not found by it.
+    const best = bodyOf('function roomKeyFor(');
+    // Known here: the welcome room's ships with the game, and this computer keeps those of its own room and of the modules it made.
+    expect(best).toContain([
+      'const known =',
+      '    roomId === DEFAULT_STATION.welcomeRoomId',
+      '      ? keyIn(DEFAULT_STATION.welcomeRoomLink)',
+      '      : roomId === getDefaultRoomId()',
+      '        ? keptRoomKey(roomId)',
+      '        : byMaker',
+      '          ? keyIn(moduleLedger().find((e) => e.roomId === roomId)?.seed)',
+      '          : undefined;',
+      '  if (known) return known;',
+    ].join('\n'));
+    expect(best).not.toContain('getOrCreateRoomKeyB64('); // looked up: where nothing can be kept, each asking would make another
+    expect(bodyOf('function keptRoomKey(')).toContain('return localStorage.getItem(`${ROOM_KEY_STORAGE_PREFIX}${roomId}`) ?? undefined;');
+    // Of any other: one at hand that is proven to be the room's own, and else the one that the way in brings. Their list has the keys of
+    // the player's modules alone.
+    expect(best).toContain('const session = activeBootstrap?.roomId === roomId ? activeBootstrap.roomKeyB64 : undefined;');
+    expect(best).toContain('const [listed, held, cameBy] = [listedSeed(roomId, Date.now()), passSeed(roomId), cameBySeed(roomId)].map(keyIn);');
+    expect(best).toContain('const atHand = [listed, made, ...(withCards ? [] : [session, held, cameBy])];');
+    // The ledger lets go of a module that was first entered on another computer (learnModules): the key it was made with is kept, and proven by
+    // the module's id. Beside an invite's cards neither counts once the module is somebody else's: whoever made it may have sold it since.
+    expect(best).toContain('const made = byMaker ? keptRoomKey(roomId) : undefined;');
+    expect(best).toContain('const byMaker = !withCards || hasDeedHere(roomId);');
+    expect(best).toContain('return provenKey(roomId, atHand, hasStoredIdentity() ? getIdentityPub() : "") ?? offered;');
+    // An invite's contact cards are good for its own key: whoever made it reads the knocks written under that one alone.
+    const pass = bodyOf('function byRoomKey(');
+    expect(pass).toContain('withCards = collectMemberHints(pass).some((h) => h.nodeCard)');
+    expect(pass).toContain('const key = roomKeyFor(pass.roomId, pass.roomKeyB64, withCards);\n  return key && key !== pass.roomKeyB64 ? { ...pass, roomKeyB64: key } : pass;');
+    // Every way in by a pass or a door goes through here, also while no node answers yet.
+    const wayIn = bodyOf('async function resolveBridgeBootstrap(');
+    expect(wayIn).toContain('const imported = byRoomKey(given);\n  if (!localBoot) {\n    return imported;');
+    // …and a pass without a key gets none of another room's.
+    expect(wayIn).toContain('roomKeyB64:\n      imported.roomKeyB64 ||\n      (localBoot.roomId === roomId ? localBoot.roomKeyB64 : undefined) ||');
+    // And so do the ways in that are written down: in a backup, in a door, which leaves the cards out, and in the player's list.
+    expect(bodyOf('async function homePassNow(')).toContain('const held = onFile && byRoomKey(onFile);');
+    expect(bodyOf('function doorAddress(')).toContain('const address = byRoomKey(pass, false);\n  return address === pass ? seed : passLink(address);');
+    expect(bodyOf('async function listRoomHere(')).toContain('key: roomKeyFor(deed.roomId, here.pass.roomKeyB64),');
+    // The list goes to all of the player's computers: a key is made up for it on the one that keeps the module, and nowhere else.
+    expect(bodyOf('function moduleWay(')).toContain('key: roomKeyFor(roomId, held?.roomKeyB64) ?? (here ? getOrCreateRoomKeyB64(roomId) : undefined),');
+  });
+
+  it('writes no key that it made up into a door', () => {
+    // The room the player stands in has its key in the session; of the others only this computer's own is made a link to. Before all of
+    // them: one entered through another player's computer, which reads the door, and is told no better key than the pass on file has.
+    const own = bodyOf('async function resolveOwnRoomAddress(');
+    const steps = ['if (activeBootstrap?.roomId === roomId && !sessionOnOwnNode(activeBootstrap.wtUrl)) return heldSeed(roomId);', 'const known = heldSeed(roomId);\n  if (known) return doorAddress(known);', 'if (activeBootstrap?.roomId === roomId) {', 'await mintBootstrapLink()', 'if (link && boot?.roomId === roomId) return doorAddress(link);', 'if (roomHostedHere(roomId)) return (await mintBootstrapLink(undefined, roomId)).link ?? null;', 'const way = cameBySeed(roomId) ?? listedSeed(roomId, Date.now());\n  return way && doorAddress(way);'].map((step) => own.indexOf(step));
+    expect(steps[0]).toBeGreaterThan(0);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(own.match(/mintBootstrapLink\(undefined, /g)).toHaveLength(1);
+    // Through a door: asked for while the session is still that of the room the player leaves.
+    const walk = bodyOf('async function transitTo(');
+    expect(walk.indexOf('await resolveOwnRoomAddress(depRoomId)')).toBeGreaterThan(0);
+    expect(walk.indexOf('await resolveOwnRoomAddress(depRoomId)')).toBeLessThan(walk.indexOf('await performRoomSwap('));
+    // A DOCK is taken back after the player has left the room: by the address it went out with.
+    expect(bodyOf('async function farDockWrite(')).toContain('const address = (roomId !== activeBootstrap?.roomId && dockedFrom.get(roomId)) || (await resolveOwnRoomAddress(roomId));\n  if (!address) return { ok: false, reason: "no-address" };\n  dockedFrom.set(roomId, address);');
+  });
+
   it('shows the player\'s own deeds alone, wherever it shows any', () => {
     // What is left of the ledger as a whole: a module was made here at all, the
     // home's own look at whose they are, a name for a room, and the change of player.

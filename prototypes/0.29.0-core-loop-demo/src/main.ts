@@ -27,6 +27,7 @@ import {
   bridgeMemberHints,
   cardsForPass,
   collectMemberHints,
+  latin1Json,
   mergeMemberHints,
   nodeSharesCard,
   normalizeMemberHint,
@@ -500,7 +501,7 @@ import {
   ownerGateRefusal as ownerGateRefusalText,
 } from "./roomOwner";
 import { isDeedKey, isMadeRoomId, madeRoomId, plainRoomName, roomSalt } from "./roomDeed";
-import { DEED_MAP, beginDeed, deedIn, deedMender, deedOwnerIn, giveDeed, keyByDeed, ownerKeyIn, plainOwnerKey } from "./roomDeedDoc";
+import { DEED_MAP, beginDeed, deedIn, deedMender, deedOwnerIn, giveDeed, keyByDeed, ownerKeyIn, plainOwnerKey, provenKey } from "./roomDeedDoc";
 import { deedsLedger, upsertDeed, stampDeeds, type DeedEntry } from "./deeds";
 import { createListExchange } from "./listTravel";
 import { MODULES, arrivedLine, changedHands, myModule, sayOfModule, type MyModule } from "./myModules";
@@ -1383,6 +1384,17 @@ function generateRoomKeyB64(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return toBase64Url(bytes);
+}
+
+/** The key this computer keeps for a room, if it has one. By itself it is good for
+ *  the player's home here alone: of any other room it may be one that a game made
+ *  up. */
+function keptRoomKey(roomId: string): string | undefined {
+  try {
+    return localStorage.getItem(`${ROOM_KEY_STORAGE_PREFIX}${roomId}`) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function getOrCreateRoomKeyB64(roomId: string, fresh = generateRoomKeyB64()): string {
@@ -2851,11 +2863,55 @@ function roomHostedHere(roomId: string): boolean {
  *  the room is the player's own and another computer of theirs hosts it, or it is
  *  the welcome room, whose key ships with the game. A guest's pass may hold one
  *  that a computer without the room's own made up, and the node goes by one key a
- *  room; from a module of the player's it would travel on to all of their
- *  computers (listRoomHere). */
+ *  room. */
 function keepsRoomKey(roomId: string, roomKeyB64: string | undefined, passKeyB64: string | undefined): boolean {
   if (!passKeyB64 || passKeyB64 === roomKeyB64) return false;
   return keyByDeed(roomId, roomKeyB64, passKeyB64, getIdentityPub()) ?? (roomHostedHere(roomId) || hasDeedHere(roomId) || roomId === DEFAULT_STATION.welcomeRoomId);
+}
+
+/** 🔑 The key to ask for `roomId` by, where a door, a pass or a session brings
+ *  `offered`. A game that had not the room's own at hand may have made that one up,
+ *  and what goes by a room's key is not found by it: the room's list on the DHT,
+ *  what a hub keeps for it, a knock. The player's home here and a module that was
+ *  made here go by the key that is here, and the welcome room by the one that
+ *  ships with the game. For any other, one at hand counts where it is proven to be
+ *  the room's own (roomDeedDoc.ts provenKey). The player's list of modules proves
+ *  nothing by itself: a door's key can be on it. And an invite's contact cards are
+ *  good for the key they came with (`withCards`), since whoever made it reads the
+ *  knocks written under that one: only a room of the player's own goes by its own
+ *  key there too, and a module that was made here may be somebody else's by now. */
+function roomKeyFor(roomId: string, offered: string | undefined, withCards = false): string | undefined {
+  const keyIn = (seed: string | null | undefined): string | undefined => (seed ? decodeBootstrapInput(seed)?.roomKeyB64 : undefined);
+  const byMaker = !withCards || hasDeedHere(roomId);
+  const known =
+    roomId === DEFAULT_STATION.welcomeRoomId
+      ? keyIn(DEFAULT_STATION.welcomeRoomLink)
+      : roomId === getDefaultRoomId()
+        ? keptRoomKey(roomId)
+        : byMaker
+          ? keyIn(moduleLedger().find((e) => e.roomId === roomId)?.seed)
+          : undefined;
+  if (known) return known;
+  // The ledger lets go of a module that was first entered on another computer; the key it was made with is kept.
+  const made = byMaker ? keptRoomKey(roomId) : undefined;
+  const session = activeBootstrap?.roomId === roomId ? activeBootstrap.roomKeyB64 : undefined;
+  const [listed, held, cameBy] = [listedSeed(roomId, Date.now()), passSeed(roomId), cameBySeed(roomId)].map(keyIn);
+  const atHand = [listed, made, ...(withCards ? [] : [session, held, cameBy])];
+  return provenKey(roomId, atHand, hasStoredIdentity() ? getIdentityPub() : "") ?? offered;
+}
+
+/** A pass with the key to ask for its room by (roomKeyFor). */
+function byRoomKey(pass: RoomBootstrap, withCards = collectMemberHints(pass).some((h) => h.nodeCard)): RoomBootstrap {
+  const key = roomKeyFor(pass.roomId, pass.roomKeyB64, withCards);
+  return key && key !== pass.roomKeyB64 ? { ...pass, roomKeyB64: key } : pass;
+}
+
+/** 🎫 A pass as it goes into a door, which leaves its cards out (doorsDoc.ts). */
+function doorAddress(seed: string): string {
+  const pass = decodeBootstrapInput(seed);
+  if (!pass) return seed;
+  const address = byRoomKey(pass, false);
+  return address === pass ? seed : passLink(address);
 }
 
 /** 🛰️ Has the active room's shared state arrived (routeKeeper.routeRoomReady)?
@@ -6146,7 +6202,8 @@ function makeThisHome(roomId: string, way: string | null): void {
  *  out a pass to it now, with the computers the pass on file names beside.
  *  Null while there is no way to tell (the node is off, and nothing on file). */
 async function homePassNow(home: PlayerHome): Promise<HomePass | null> {
-  const held = home.pass ? decodeBootstrapInput(home.pass) : null;
+  const onFile = home.pass ? decodeBootstrapInput(home.pass) : null;
+  const held = onFile && byRoomKey(onFile);
   let fresh: RoomBootstrap | null = null;
   if (activeBootstrap?.roomId === home.roomId) {
     // The player may walk on while it is made: it is then the other room's.
@@ -6316,7 +6373,7 @@ function moduleWay(roomId: string): ModuleWay {
   const here = roomHostedHere(roomId) ? localFingerprint?.iroh_node_id : undefined;
   const nodes = nodesHere([], here, collectMemberHints(held).map((h) => h.irohNodeId));
   return {
-    key: held?.roomKeyB64 ?? (here ? getOrCreateRoomKeyB64(roomId) : undefined),
+    key: roomKeyFor(roomId, held?.roomKeyB64) ?? (here ? getOrCreateRoomKeyB64(roomId) : undefined),
     ...(nodes.length > 0 ? { nodes } : {}),
   };
 }
@@ -6332,7 +6389,7 @@ async function listRoomHere(): Promise<void> {
     if (!mintedRoomIds.has(deed.roomId) && keptMint(deed.roomId)) forgetMinted(deed.roomId);
     const known = myModule(getIdentityPub(), deed.roomId, Date.now())?.nodes ?? [];
     const others = (here.pass.memberHints ?? []).map((h) => h.irohNodeId);
-    listModule({ ...moduleOf(deed), key: here.pass.roomKeyB64, nodes: nodesHere(known, localFingerprint?.iroh_node_id, others) });
+    listModule({ ...moduleOf(deed), key: roomKeyFor(deed.roomId, here.pass.roomKeyB64), nodes: nodesHere(known, localFingerprint?.iroh_node_id, others) });
   }
   moduleExchange.once();
   thingsExchange.once();
@@ -6834,24 +6891,41 @@ function ownHomeSeed(): string | undefined {
 
 /**
  * An address OTHER rooms can reach `roomId` by — what a mirror record, or a
- * far room's end of a dock, must point back at. The walker's own rooms are
- * exactly the rooms never in their own pass list, so: pass list → minted-
- * module ledger → mint a fresh link against the local node. Null only when
- * all three fail (no node).
+ * far room's end of a dock, must point back at. The rooms that this computer
+ * hosts are as a rule not in its pass list, so: pass list → minted-module ledger
+ * → a link made here, for the room the player stands in and for this computer's
+ * own (`home-…`) → the way they came in by → the list of their modules.
+ *
+ * 🔑 Never one under a key made up here: whoever goes in by it asks for the
+ * room under a key that those who are in it do not have. In a room that is
+ * neither the player's nor in their list, it is the session that has the key.
+ *
+ * 🔒 A page with no node beside it can be in the room through another player's
+ * computer (sessionOnOwnNode), which reads what is written there: a pass on file
+ * goes out as it is then, and no better key than it has.
  */
 async function resolveOwnRoomAddress(roomId: string): Promise<string | null> {
-  const known =
-    passSeed(roomId) ??
-    moduleLedger().find((e) => e.roomId === roomId)?.seed ??
-    null;
-  if (known) return known;
+  if (activeBootstrap?.roomId === roomId && !sessionOnOwnNode(activeBootstrap.wtUrl)) return heldSeed(roomId);
+  const known = heldSeed(roomId);
+  if (known) return doorAddress(known);
   try {
-    return (await mintBootstrapLink(undefined, roomId)).link ?? null;
+    if (activeBootstrap?.roomId === roomId) {
+      const { link, boot } = await mintBootstrapLink();
+      // The player may walk on while it is made: it is then the next room's.
+      if (link && boot?.roomId === roomId) return doorAddress(link);
+    }
+    if (roomHostedHere(roomId)) return (await mintBootstrapLink(undefined, roomId)).link ?? null;
   } catch (e) {
     console.warn(`🪞 Could not mint a link for ${roomId}:`, e);
-    return null;
   }
+  const way = cameBySeed(roomId) ?? listedSeed(roomId, Date.now());
+  return way && doorAddress(way);
 }
+
+/** ⚓ The address each room's last DOCK or UNDOCK went out with. A DOCK may be
+ *  taken back after the player has walked on, and of a room that they only visited
+ *  this computer may know no way in by then, or a poorer one. */
+const dockedFrom = new Map<string, string>();
 
 /**
  * ⚓ #163: DOCK / UNDOCK's far end — the docking system asks, we answer with a
@@ -6867,8 +6941,9 @@ async function farDockWrite(req: FarDockRequest): Promise<FarDockResult> {
   if (req.kind === "dock" && mintedRoomIds.has(roomIdFromSeed(req.farAddress))) {
     return { ok: false, reason: "unreachable", unclaimed: true };
   }
-  const address = await resolveOwnRoomAddress(roomId);
+  const address = (roomId !== activeBootstrap?.roomId && dockedFrom.get(roomId)) || (await resolveOwnRoomAddress(roomId));
   if (!address) return { ok: false, reason: "no-address" };
+  dockedFrom.set(roomId, address);
   return writeFarDock(req, {
     roomId,
     address,
@@ -6937,11 +7012,10 @@ async function transitTo(
       ? sessionReturnRoute
       : null;
 
-  // Vestibule-findings fix (root cause 2): the walker's own rooms are exactly
-  // the rooms NEVER in their own pass list, so passSeed alone silently killed
-  // most mirrors. Resolution ladder (resolveOwnRoomAddress): pass list →
-  // minted-module ledger → mint a fresh link (local node op; done PRE-swap
-  // while the departure room's state is definitely alive).
+  // Vestibule-findings fix (root cause 2): the rooms that this computer hosts are
+  // as a rule not in its pass list, so passSeed alone silently killed most
+  // mirrors. resolveOwnRoomAddress has the ladder; it is asked PRE-swap, while the
+  // departure room's session, which alone may have its key, is still this one.
   const depAddress = depRoomId
     ? depPaired
       ? await resolveOwnRoomAddress(depRoomId)
@@ -13053,9 +13127,12 @@ async function testOwnReachability(): Promise<{
 }
 
 async function resolveBridgeBootstrap(
-  imported: RoomBootstrap,
+  given: RoomBootstrap,
 ): Promise<RoomBootstrap> {
   const localBoot = await fetchDefaultBootstrap();
+  // 🔑 By the room's own key, whatever a door says, where this computer can tell
+  // which one that is.
+  const imported = byRoomKey(given);
   if (!localBoot) {
     return imported;
   }
@@ -13074,7 +13151,7 @@ async function resolveBridgeBootstrap(
     roomId,
     roomKeyB64:
       imported.roomKeyB64 ||
-      localBoot.roomKeyB64 ||
+      (localBoot.roomId === roomId ? localBoot.roomKeyB64 : undefined) || // that of another room is not this one's
       getOrCreateRoomKeyB64(roomId),
     challenge: imported.challenge ?? localBoot.challenge,
     memberHints: mergedHints.length ? mergedHints : undefined,
@@ -14663,7 +14740,7 @@ function renderPassesList(): void {
 }
 
 function encodeBootstrapSeed(boot: RoomBootstrap): string {
-  return btoa(JSON.stringify(boot));
+  return btoa(latin1Json(boot));
 }
 
 function decodeBootstrapSeed(seed: string): RoomBootstrap | null {

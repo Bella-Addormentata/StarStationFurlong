@@ -32,7 +32,7 @@ import { roomStateArrived, withTimeout } from './farDoorWrite';
 export interface RoomSessionDeps {
   /** Decode a pass / link into a bootstrap (null if unreadable). */
   decode: (seed: string) => RoomBootstrap | null;
-  /** Rewrite it onto the LOCAL node, keeping the room key + host hints. */
+  /** Rewrite it onto the LOCAL node, with its host hints and the key to ask for its room by. */
   resolve: (boot: RoomBootstrap) => Promise<RoomBootstrap>;
   /** Is this room hosted by THIS machine's node? */
   hostedHere: (roomId: string) => boolean;

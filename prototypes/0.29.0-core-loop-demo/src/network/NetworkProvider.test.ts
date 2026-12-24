@@ -425,6 +425,25 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     await prefetch.disconnect();
   });
 
+  it("tells a room's key to this computer's own node, and to no other computer's", async () => {
+    // A page with no node beside it joins through the one that its pass names, and may know the room's key better than that pass does.
+    for (const [wtUrl, told] of [['https://192.0.2.7:4443', 0], ['https://host.example:4443', 0], ['https://localhost:4443', 2], ['https://[::1]:4443', 2]] as const) {
+      for (const warms of [false, true]) {
+        const wt = new FakeTransport();
+        wt.acceptHandshake();
+        queueTransports(wt);
+        const provider = new NetworkProvider();
+        if (warms) provider.markPassPrefetch();
+        else provider.setPublicRoomProbe(() => false);
+        await provider.connect({ ...PASS, wtUrl });
+        await provider.refreshRoomCap();
+        await settle();
+        expect(caps(wt), wtUrl).toHaveLength(told);
+        await provider.disconnect();
+      }
+    }
+  });
+
   it('carries the "List my computer" switch, as it stands at each send, and a prefetch never speaks for it', async () => {
     const wt = new FakeTransport();
     wt.acceptHandshake();
