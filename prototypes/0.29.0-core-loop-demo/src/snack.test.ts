@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SHELVES } from './plants';
 import { BITES, SNACK_S, Snack, TASTES, biteAt, isSnack, type SnackKind } from './snack';
 
@@ -26,6 +26,13 @@ function fakeCanvas() {
 vi.stubGlobal('document', { createElement: fakeCanvas });
 vi.stubGlobal('window', { location: { search: '' } });
 const { VoxelCharacter } = await import('./voxelCharacter');
+
+/** The clock, in ms, which goes on only where a test says so. */
+let clock = 0;
+beforeEach(() => {
+  clock = 5000;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+});
 
 const KINDS = Object.keys(TASTES) as SnackKind[];
 const seen = (snack: Snack): number => snack.group.children.filter((part) => part.visible).length;
@@ -56,9 +63,18 @@ describe('a snack', () => {
     const size = new THREE.Box3().setFromObject(snack.group).getSize(new THREE.Vector3());
     for (const side of size.toArray()) expect([side > 0.1, side < 0.42]).toEqual([true, true]);
     const counts = new Set<number>();
-    while (snack.step(0.05) !== null) counts.add(seen(snack));
+    for (; snack.step() !== null; clock += 50) counts.add(seen(snack));
     expect(counts.size).toBe(BITES + 1);
     expect(seen(snack)).toBe(0);
+  });
+
+  it('goes on where they are with it who have begun already, and at its start for a clock that is behind', () => {
+    for (const gone of [0, 2.7, SNACK_S - 0.01, SNACK_S, 3600]) expect(new Snack('basil', gone).step()).toEqual(biteAt(gone));
+    const ahead = new Snack('basil', -30.1);
+    for (const t of [0, 0.3, 2.7, SNACK_S]) {
+      clock = 5000 + t * 1000;
+      expect(ahead.step()).toEqual(biteAt(t));
+    }
   });
 
   it('lets go of all it is made of', () => {
@@ -77,14 +93,19 @@ describe('a snack', () => {
 
 describe('the fox that eats', () => {
   type Rig = InstanceType<typeof VoxelCharacter>;
-  const rig = (): { fox: Rig; arm: THREE.Group; head: THREE.Group; run(seconds: number, look?: () => void): void } => {
+  const rig = (): { fox: Rig; arm: THREE.Group; head: THREE.Group; run(seconds: number, look?: () => void, frame?: number): void } => {
     const fox = new VoxelCharacter(new THREE.Scene());
-    let time = 0;
-    Object.assign(fox, { clock: { getDelta: () => 0.05, getElapsedTime: () => (time += 0.05) } });
     fox.setState('idle', 0);
+    fox.update();
     return {
       fox, arm: (fox as unknown as { rightArm: THREE.Group }).rightArm, head: (fox as unknown as { head: THREE.Group }).head,
-      run(seconds, look) { for (let t = 0; t < seconds; t += 0.05) { fox.update(); look?.(); } },
+      run(seconds, look, frame = 0.05) {
+        for (const end = clock + seconds * 1000; clock < end;) {
+          clock += frame * 1000;
+          fox.update();
+          look?.();
+        }
+      },
     };
   };
 
@@ -108,6 +129,38 @@ describe('the fox that eats', () => {
     expect(head.rotation.x).toBeLessThan(0.03);
     expect([arm.children.length, arm.rotation.z]).toEqual([parts, hung]);
     expect(arm.rotation.x).toBeCloseTo(down, 1);
+  });
+
+  it.each([0.02, 0.2, 1, SNACK_S])('is done with it after as long when each frame takes %f s', (frame) => {
+    const { fox, arm, run } = rig();
+    const [hung, parts] = [arm.rotation.z, arm.children.length];
+    fox.eat('lettuce');
+    let done = 0;
+    run(2 * SNACK_S, () => { done ||= arm.children.length === parts ? clock : 0; }, frame);
+    expect((done - 5000) / 1000).toBeGreaterThan(SNACK_S - 0.001);
+    expect((done - 5000) / 1000).toBeLessThan(SNACK_S + frame + 0.001);
+    expect(arm.rotation.z).toBe(hung);
+  });
+
+  it('stops in the middle of it when told to, and begins there, for whoever hears of it late', () => {
+    const { fox, arm, run } = rig();
+    const [hung, parts] = [arm.rotation.z, arm.children.length];
+    fox.eat(null);
+    expect([arm.children.length, arm.rotation.z]).toEqual([parts, hung]);
+    fox.eat('tomatoes');
+    run(1.3);
+    expect(arm.rotation.z).toBeLessThan(hung - 0.3);
+    fox.eat(null);
+    expect([arm.children.length, arm.rotation.z]).toEqual([parts, hung]);
+    fox.eat('tomatoes', SNACK_S - 1);
+    run(0.9);
+    expect(arm.children.length).toBe(parts + 1);
+    run(0.2);
+    expect(arm.children.length).toBe(parts);
+    // It was all gone before that was heard of.
+    fox.eat('tomatoes', 3600);
+    run(0.05);
+    expect(arm.children.length).toBe(parts);
   });
 
   it('has one thing in its paw at a time: another snack in its place, and none while it holds a phone or a drink', () => {
@@ -162,9 +215,10 @@ describe('the wiring', () => {
     expect(eat).toContain('const cam = isoCameraDir(getCameraYaw());\n        this.player.faceToward(x + cam.x, z + cam.z);');
   });
 
-  it('a remote fox eats what its entry says, once, and again what the next of its kind says', () => {
+  it('a remote fox eats what its entry says, once, for as long as that says it, and again what the next of its kind says', () => {
     const dress = world.indexOf('private dressPeer(avatar: RemoteAvatar, id: string): void {');
     const body = world.slice(dress, world.indexOf('if (avatar.look === look) return;', dress));
-    expect(body).toContain('if (dress?.snack && dress.snack.at !== avatar.ateAt) avatar.rig.eat(dress.snack.kind);\n    avatar.ateAt = dress?.snack?.at;');
+    expect(body).toContain('if (snack?.at !== avatar.ateAt) {');
+    expect(body).toContain('const gone = snack && avatar.look === undefined ? (Date.now() - snack.at) / 1000 : 0;\n      avatar.rig.eat(snack?.kind ?? null, gone);\n      avatar.ateAt = snack?.at;');
   });
 });

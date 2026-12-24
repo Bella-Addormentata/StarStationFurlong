@@ -145,12 +145,41 @@ describe('a plant rack', () => {
     const other = copyOf(doc);
     const mine = doc;
     deleteFurnitureItem('r');
-    expect([...mine.getMap('water').keys()].filter((key) => key.startsWith('sown'))).toEqual([]);
+    expect([...mine.getMap('water').keys()]).toEqual([]);
     enter(other);
     vi.setSystemTime(2000);
     writeFurnitureItem(item('r', 'plant-rack', 3));
     Y.applyUpdate(other, Y.encodeStateAsUpdate(mine));
     expect(sownOn('r')).toEqual({ tomatoes: 3000, basil: 5000, lettuce: 3000 });
+    // And once more, before anybody has picked there again.
+    const third = copyOf(other);
+    deleteFurnitureItem('r');
+    expect([...other.getMap('water').keys()]).toEqual([]);
+    enter(third);
+    writeFurnitureItem(item('r', 'plant-rack', 1));
+    Y.applyUpdate(third, Y.encodeStateAsUpdate(other));
+    expect(sownOn('r')).toEqual({ tomatoes: 3000, basil: 5000, lettuce: 3000 });
+  });
+
+  it.each([[1, 2], [2, 1]])('says what somebody picked there while it was moved (client %i moves it, %i picks)', (moves, picks) => {
+    writeFurnitureItem(item('r', 'plant-rack'));
+    noteSown(['r'], 3000);
+    noteShelves('r', { basil: 5000 });
+    const [mine, other] = [doc, copyOf(doc)];
+    [mine.clientID, other.clientID] = [moves, picks];
+    writeFurnitureItem(item('r', 'plant-rack', 3));
+    enter(other);
+    noteShelves('r', { basil: 9000, lettuce: 1000 });
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(mine));
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(other));
+    for (const each of [mine, other]) {
+      enter(each);
+      expect(sownOn('r')).toEqual({ tomatoes: 3000, basil: 9000, lettuce: 1000 });
+    }
+    // The next move takes that along.
+    writeFurnitureItem(item('r', 'plant-rack', 4));
+    noteShelves('r', { basil: 9500 });
+    expect(sownOn('r')).toEqual({ tomatoes: 3000, basil: 9500, lettuce: 1000 });
   });
 });
 

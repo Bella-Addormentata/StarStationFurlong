@@ -100,19 +100,22 @@ const PIECES: Record<SnackKind, () => THREE.Mesh[][]> = {
 export class Snack {
   public readonly group = new THREE.Group();
   private readonly pieces: THREE.Mesh[][];
-  private t = 0;
+  /** As performance.now() has it. (It takes no longer where the frames do, or where there
+   *  are none, in a tab that is hidden.) */
+  private readonly began: number;
 
-  constructor(kind: SnackKind) {
+  /** `gone`: for how long they have been at it, s. */
+  constructor(kind: SnackKind, gone = 0) {
+    this.began = performance.now() - Math.max(0, gone) * 1000;
     this.pieces = PIECES[kind]();
     this.group.add(...this.pieces.flat());
     // (Big enough to be seen across a room.)
     this.group.scale.setScalar(1.25);
   }
 
-  /** So many seconds later: where the paw is now, or null once it is eaten up. */
-  public step(dt: number): Bite | null {
-    this.t += dt;
-    const at = biteAt(this.t);
+  /** Where the paw is now, or null once it is eaten up. */
+  public step(): Bite | null {
+    const at = biteAt((performance.now() - this.began) / 1000);
     this.pieces.forEach((piece, i) => { for (const part of piece) part.visible = at !== null && i >= at.gone; });
     return at;
   }

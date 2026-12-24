@@ -11,6 +11,8 @@
  *   `sown:<item>` → when a plant rack first had its water, in ms (plants.ts)
  *   `sown:<item>:<crop>` → from when one of its shelves counts as sown since then: it
  *                   was picked, or had CO₂
+ *   `kept:<item>:<crop>` → the same, as it was when somebody last moved the rack. It
+ *                   counts where the other is gone (notePools)
  *
  * How full a pool is, is never written. One without a `pool:` entry is full: it
  * stood there before there was ice, or a game from before put it in. Taken out,
@@ -88,7 +90,7 @@ export function ownWater(): OwnWater {
     if ((what === 'pack' || isLeft) && isTally(value)) all += value;
     if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
     if (!isWhen(value)) continue;
-    if (what === 'sown') sown.set(id, value);
+    if (what === 'sown' || (what === 'kept' && !water.has(`sown:${id}`))) sown.set(id, value);
     const kind = kindOf(id);
     if (what === 'pool' && iceToFill(kind) > 0) pools.push({ id, needs: iceToFill(kind), at: value, ...(comesFirst(kind) && { first: true }) });
   }
@@ -157,7 +159,7 @@ export function noteShelves(rack: string, sown: Sown): void {
   });
 }
 
-const sownKeys = (id: string): string[] => [`sown:${id}`, ...SHELVES.map(({ name }) => `sown:${id}:${name}`)];
+const shelvesOf = (id: string): string[] => SHELVES.map(({ name }) => `${id}:${name}`);
 
 /** What stood in a layout before a change and after it, and which pieces were
  *  written: what takes water and came is empty, and what went leaves its water.
@@ -168,12 +170,18 @@ export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>
     if (after.get(id) === kind || iceToFill(kind) === 0) continue;
     if (map.has(`pool:${id}`)) map.delete(`pool:${id}`);
     else map.set(`was:${id}`, iceToFill(kind));
-    for (const key of sownKeys(id)) if (map.has(key)) map.delete(key);
+    for (const key of [`sown:${id}`, ...shelvesOf(id).flatMap((shelf) => [`sown:${shelf}`, `kept:${shelf}`])]) if (map.has(key)) map.delete(key);
   }
-  // One moved while somebody else takes it out stays, and so does this.
+  // One moved while somebody else takes it out stays, and so does this: what is written
+  // again is not gone with it.
   for (const id of written) {
     if (before.get(id) !== after.get(id)) continue;
-    for (const key of [`pool:${id}`, ...sownKeys(id)]) if (map.has(key)) map.set(key, map.get(key));
+    for (const key of [`pool:${id}`, `sown:${id}`]) if (map.has(key)) map.set(key, map.get(key));
+    // (What its shelves say is written beside it: somebody may be picking there just now.)
+    for (const shelf of shelvesOf(id)) {
+      const at = map.get(`sown:${shelf}`) ?? map.get(`kept:${shelf}`);
+      if (at !== undefined) map.set(`kept:${shelf}`, at);
+    }
   }
   for (const [id, kind] of after) if (before.get(id) !== kind && iceToFill(kind) > 0) map.set(`pool:${id}`, now);
 }

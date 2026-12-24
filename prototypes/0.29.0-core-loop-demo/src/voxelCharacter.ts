@@ -2081,27 +2081,34 @@ export class VoxelCharacter {
   private snack: Snack | null = null;
   private armHung = 0;
 
-  public eat(kind: SnackKind): void {
+  /** It eats this, and has done so for `gone` seconds; or, with null, nothing any more. */
+  public eat(kind: SnackKind | null, gone = 0): void {
+    if (!kind) return this.endSnack();
     if (this.snack) this.snack.dispose();
     else this.armHung = this.rightArm.rotation.z;
-    this.snack = new Snack(kind);
+    this.snack = new Snack(kind, gone);
     // (In the fingers, upright while the arm is up.)
     this.snack.group.position.set(-0.02, -0.56, 0.08);
     this.snack.group.rotation.x = Math.PI / 2;
     this.rightArm.add(this.snack.group);
   }
 
+  private endSnack(): void {
+    if (!this.snack) return;
+    this.snack.dispose();
+    this.snack = null;
+    if (!this.phoneToEar) this.rightArm.rotation.z = this.armHung;
+  }
+
   /** Where the paw is with it; null while it eats nothing. */
-  private stepSnack(delta: number): Bite | null {
+  private stepSnack(): Bite | null {
     if (!this.snack) return null;
-    const bite = this.snack.step(delta);
+    const bite = this.snack.step();
     // (With a phone or a drink in that paw there is nothing to be seen of it.)
     const seen = !this.phoneToEar && this.drinkHold === null;
     this.snack.group.visible = seen;
     if (bite) return seen ? bite : null;
-    this.snack.dispose();
-    this.snack = null;
-    if (!this.phoneToEar) this.rightArm.rotation.z = this.armHung;
+    this.endSnack();
     return null;
   }
 
@@ -2279,7 +2286,7 @@ export class VoxelCharacter {
         ? Math.sin(time * 1.4) * 0.02
         : 0;
     // 🍅 It bends its head to each bite.
-    const bite = this.stepSnack(delta);
+    const bite = this.stepSnack();
     const headLifeZ = this.currentState === 'walk'
       ? Math.sin(time * 4) * 0.04
       : this.currentState === 'idle' || this.currentState === 'swim'

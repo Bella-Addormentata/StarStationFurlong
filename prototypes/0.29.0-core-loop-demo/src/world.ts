@@ -5081,8 +5081,14 @@ export class World {
    *  the one it already wears. */
   private dressPeer(avatar: RemoteAvatar, id: string): void {
     const dress = this.peerLook(id);
-    if (dress?.snack && dress.snack.at !== avatar.ateAt) avatar.rig.eat(dress.snack.kind);
-    avatar.ateAt = dress?.snack?.at;
+    const snack = dress?.snack;
+    if (snack?.at !== avatar.ateAt) {
+      // One that comes into view eating is as far with it as the clocks say. For who sees
+      // it begin it begins now: two clocks can be further apart than all of it takes.
+      const gone = snack && avatar.look === undefined ? (Date.now() - snack.at) / 1000 : 0;
+      avatar.rig.eat(snack?.kind ?? null, gone);
+      avatar.ateAt = snack?.at;
+    }
     const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
     if (avatar.look === look) return;
     avatar.look = look;

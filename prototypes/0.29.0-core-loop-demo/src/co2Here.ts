@@ -12,7 +12,7 @@ import { laterWord, type GasWord } from './gasWords';
 import type { AirHere } from './stationAir';
 import { notePowerInAtlas, readAtlas } from './stationAtlas';
 
-const tell = gasTeller(co2Words);
+let tell = gasTeller(co2Words);
 
 const byRoom = (words: Record<string, GasWord>): Record<string, { co2: GasWord }> =>
   Object.fromEntries(Object.entries(words).map(([roomId, co2]) => [roomId, { co2 }]));
@@ -42,6 +42,9 @@ export function takeCo2(units: number, now = Date.now()): boolean {
   const words = co2Out(tanks, units, now);
   if (!words) return false;
   notePowerInAtlas(byRoom(words));
+  // One that was full has room again and gets its share of what comes in, now and not
+  // when a word on that is next due.
+  tell = gasTeller(co2Words);
   airNow();
   return true;
 }

@@ -16,7 +16,7 @@ vi.hoisted(() => {
 import * as Y from 'yjs';
 import { airHere, setAirHere, setAirLook } from './airState';
 import { CO2_UNIT } from './co2';
-import { co2Here } from './co2Here';
+import { co2Here, co2ToTell } from './co2Here';
 import type { GasWord } from './gasWords';
 import { SHELVES, hoursLeft } from './plants';
 import { feedPlants, pickCrop } from './plantsHere';
@@ -148,6 +148,35 @@ describe('the CO₂ of the station', () => {
     expect(left().map(Math.round)).toEqual([14, 0, 0]);
     expect(readAtlas()['module-a'].co2!.held).toBeCloseTo(7 * CO2_UNIT, 6);
     expect(co2Here()).toBe(7);
+  });
+
+  it('goes into every tank that has room again, at once', () => {
+    const door = (targetRoomId: string, farDoor: string) => ({ targetRoomId, targetSeed: '', farDoor });
+    const entry = (roomId: string, doors: object, units: number) => ({ roomId, name: roomId, lastSeen: NOW, power: { ...power, at: NOW, co2Tank: 48 * CO2_UNIT }, doors, co2: word(units) });
+    // A module with a full tank has just been joined to one whose tank is half full.
+    localStorage.setItem('ssf-station-atlas', JSON.stringify({
+      'module-a': entry('module-a', { n: door('module-b', 's') }, 48),
+      'module-b': entry('module-b', { s: door('module-a', 'n') }, 24),
+    }));
+    const rates = (): number[] => ['module-a', 'module-b'].map((id) => readAtlas()[id].co2!.rate);
+    // (As main.ts does.)
+    const look = (): void => {
+      lookAgain();
+      notePowerInAtlas(co2ToTell(airHere()) ?? {});
+    };
+    setAirLook(look);
+    look();
+    expect(rates()).toEqual([0, airHere()!.co2!.rate]);
+    vi.setSystemTime(NOW + 60_000);
+    feedPlants('r');
+    // 5 of 72 are gone, the same part of each: the first has room for 3.3 now, and the other for 25.6.
+    const [first, other] = rates();
+    expect(first + other).toBe(airHere()!.co2!.rate);
+    expect(first / other).toBeCloseTo(3.33 / 25.6, 2);
+    // What somebody else says after that is not put right at once.
+    notePowerInAtlas({ 'module-a': { co2: word(44, { at: Date.now() + 5 }) } });
+    look();
+    expect(rates()).toEqual([0, other]);
   });
 
   it('goes on filling as it did', () => {
