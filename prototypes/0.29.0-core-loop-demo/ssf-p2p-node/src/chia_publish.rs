@@ -539,10 +539,15 @@ pub(crate) enum SpacedFrom {
     /// Every other payer of the node: the rule (stage 4 design §4.3), and
     /// what [`WalletLease::spacing`] asks.
     Every,
-    /// The SSF wallet (`money`) and the beacon's key (`beacon`) alone, and
-    /// a spend with no payer on file, which may be either's: a knock the
-    /// player waits for (`crate::chia_knock::KnockAsks`). It does not wait
-    /// behind the node's own listing or another knock of its own. Beside
+    /// Every other payer's spend but the node's own listing's and its
+    /// knocks', which are LIST ME's by the lease's mark: a knock the player
+    /// waits for (`crate::chia_knock::KnockAsks`). So the SSF wallet's
+    /// (`money`) and the beacon's key's (`beacon`) hold it, which are named
+    /// here for a lease file that kept no marks and holds every spend as
+    /// LIST ME's; so does a spend with no payer on file, which may be
+    /// either's; and so does a beacon that another wallet's key wrote,
+    /// before that wallet was replaced under the same lease file. It does
+    /// not wait behind the node's own listing or another knock of its own. Beside
     /// one of those it shows that the two writes are one computer's, which
     /// the owner accepted for this knock (2026-12-23). Beside the beacon
     /// it would show whose: the beacon writes the node id in the clear, so
@@ -554,11 +559,13 @@ pub(crate) enum SpacedFrom {
 
 impl SpacedFrom {
     /// Whether a spend `paid_by` paid for (none: no payer is on file for
-    /// it) holds a push that is spaced this way.
-    fn counts(self, paid_by: Option<Payer>) -> bool {
+    /// it) holds a push that is spaced this way. `list_mes`: the lease
+    /// holds it as LIST ME's, a listing's write or a knock's
+    /// ([`Resend::WhileListed`]).
+    fn counts(self, paid_by: Option<Payer>, list_mes: bool) -> bool {
         match self {
             SpacedFrom::Every => true,
-            SpacedFrom::Only { money, beacon } => paid_by.is_none_or(|payer| payer == money || payer == beacon),
+            SpacedFrom::Only { money, beacon } => !list_mes || paid_by.is_none_or(|payer| payer == money || payer == beacon),
         }
     }
 
@@ -1286,23 +1293,26 @@ impl WalletLease {
         self.other_spends_from(payer, puzzle_hash, SpacedFrom::Every, now)
     }
 
-    /// [`WalletLease::other_spends`] of the payers `from` names
+    /// [`WalletLease::other_spends`] of the spends `from` names
     /// ([`SpacedFrom`]): every other payer's for the rule, and for a knock
-    /// the player waits for only the SSF wallet's, the beacon's and those
-    /// with no payer on file. A spend that is `payer`'s own is never
-    /// counted, whichever way.
+    /// the player waits for all of them but the node's own listings and
+    /// knocks. A spend that is `payer`'s own is never counted, whichever
+    /// way.
     pub(crate) fn other_spends_from(&self, payer: Payer, puzzle_hash: Bytes32, from: SpacedFrom, now: Instant) -> OtherSpends {
+        // Read first and its lock given back, so none is held while the
+        // others are taken. A spend parked since is not in it, and holds.
+        let list_mes = self.listed.lock().unwrap().clone();
         let own = |paid_by: Option<Payer>, bundle: Option<&SpendBundle>| paid_by == Some(payer) || bundle.is_some_and(|b| spends_at(b, puzzle_hash));
-        let counts = |paid_by: Option<Payer>, bundle: Option<&SpendBundle>| !own(paid_by, bundle) && from.counts(paid_by);
+        let counts = |spend: u64, paid_by: Option<Payer>, bundle: Option<&SpendBundle>| !own(paid_by, bundle) && from.counts(paid_by, list_mes.contains(&spend));
         let in_flight = {
             let pending = self.pending.lock().unwrap();
             let pushed = self.bundles.lock().unwrap();
             pending.values().any(|parked| {
                 let spend = pushed.get(&parked.spend);
-                counts(spend.and_then(|p| p.payer), spend.map(|p| &p.bundle)) && now.saturating_duration_since(parked.at) < SPACING_IN_FLIGHT_HOLD
+                counts(parked.spend, spend.and_then(|p| p.payer), spend.map(|p| &p.bundle)) && now.saturating_duration_since(parked.at) < SPACING_IN_FLIGHT_HOLD
             })
         };
-        let landed = self.settling.lock().unwrap().values().filter(|s| counts(s.payer, Some(&s.bundle))).map(|s| s.spent_at).max();
+        let landed = self.settling.lock().unwrap().iter().filter(|(spend, s)| counts(**spend, s.payer, Some(&s.bundle))).map(|(_, s)| s.spent_at).max();
         OtherSpends { in_flight, landed }
     }
 
@@ -1324,7 +1334,7 @@ impl WalletLease {
         self.spacing_from(payer, puzzle_hash, SpacedFrom::Every, now, rng)
     }
 
-    /// [`WalletLease::spacing`] from the payers `from` names
+    /// [`WalletLease::spacing`] from the spends `from` names
     /// ([`SpacedFrom`], [`WalletLease::other_spends_from`]). The wait kept
     /// for a payer is kept per way: a wait drawn behind a landing that
     /// this way does not count holds nothing this way, so a knock that
@@ -1367,7 +1377,7 @@ impl WalletLease {
     }
 
     /// [`WalletLease::spacing_met`] for the wait [`WalletLease::spacing_from`]
-    /// gave `payer` from the payers `from` names.
+    /// gave `payer` from the spends `from` names.
     pub(crate) fn spacing_met_from(&self, payer: Payer, from: SpacedFrom, block: u32) {
         if let Some(kept) = self.spacing.lock().unwrap().get_mut(&(payer.0, from.only())) {
             if kept.due <= block {
@@ -4480,8 +4490,9 @@ fn knock_attempt_counts(e: &anyhow::Error) -> bool {
 /// it a quarter as much again past that block.
 ///
 /// So while one burner's write waits its turn, the arms after it get no
-/// tick: neither the knocks behind a waiting listing, nor the beacon and
-/// its mark's judging. The wait is the
+/// tick: neither the knocks behind a waiting listing, but for one the
+/// player waits for, which is tried before it ([`knock_goes_first`]), nor
+/// the beacon and its mark's judging. The wait is the
 /// other spend's time in flight, at most [`SPACING_IN_FLIGHT_HOLD`], and
 /// then 32 to 64 blocks, so about 40 minutes at the longest behind one
 /// spend, and each write queued behind it waits its own turn after it:
@@ -5552,45 +5563,46 @@ fn knock_arm_open(waiting: bool, peak: u32, paced: bool, paused: Option<Paused>)
 }
 
 /// 🚪 The rooms of the queued knocks that the player waits for
-/// (`crate::knock_awaited`: a page said so in the last half hour, and this
-/// node is linked to nobody in the room yet), and that the knock arm
-/// would still write in `era` ([`knock_stands`], with `found`). A knock
-/// for one of them is tried before the queue's other knocks
-/// (`chia_knock::next_request`) and before the listing's write of the
-/// tick ([`knock_goes_first`]), on a rest of its own ([`KnockRests`]),
-/// and is spaced from the beacon's and the SSF wallet's spends alone
+/// (`crate::knock_awaited`: a page said so in the last half hour and has
+/// the room open, and this node is linked to nobody in it yet), and that
+/// the knock arm would still write in `era` ([`knock_stands`], with
+/// `found`). A knock for one of them is tried before the queue's other
+/// knocks (`chia_knock::next_request`) and before the listing's write of
+/// the tick ([`knock_goes_first`]), on a rest of its own ([`KnockRests`]),
+/// and does not wait behind the node's own listing or its other knocks
 /// ([`knock_on_path`]). A request the arm would drop untried, its host
 /// knocked on this era already or its room no longer one that uses
 /// cards, names no room here: the listing is not held for it, and the
 /// arm takes the others in their turn. The queue is read first and its
 /// lock given back, so none is held while the hub's other locks are
 /// taken.
-fn awaited_rooms(hub: &crate::SharedHub, found: &ChainKnocked, era: u64, now: Instant) -> HashSet<String> {
+fn awaited_rooms(hub: &crate::SharedHub, found: &ChainKnocked, era: u64) -> HashSet<String> {
     let queued: Vec<KnockRequest> = hub.knock_queue.lock().unwrap().iter().cloned().collect();
-    queued.into_iter().filter(|req| knock_stands(hub, found, req, era).is_ok() && crate::knock_awaited(hub, &req.room, now)).map(|req| req.room).collect()
+    queued.into_iter().filter(|req| knock_stands(hub, found, req, era).is_ok() && crate::knock_awaited(hub, &req.room)).map(|req| req.room).collect()
 }
 
 /// Whether the knock arm has this tick ahead of the listing's write: a
 /// knock the player waits for is queued and would be written (`awaited`,
 /// [`awaited_rooms`]), and the arm would take the tick (`arm_open`,
 /// [`knock_arm_open`]). One spend goes out per tick,
-/// in the order listing, knock, beacon, and each of a node's writes is
-/// held 32 to 64 blocks behind the one before it (§4.3 T4); the lobby dish
-/// gives each of its coins once in 32 blocks besides. So a listing that
-/// is due at the same tick, as a newcomer's is at the tick after LIST ME
-/// is turned on, would put the knock a quarter of an hour behind it, for
-/// a room somebody is standing in front of. The listing is written at a
-/// later tick, behind the knock, as it would be behind any other write.
+/// in the order listing, knock, beacon, and the lobby dish gives each of
+/// its coins once in 32 blocks. T4 does not hold such a knock behind the
+/// listing (§4.3, [`SpacedFrom::Only`]), but a listing that is due at the
+/// same tick, as a newcomer's is at the tick after LIST ME is turned on,
+/// would take the dish's coin: with one coin in the dish the knock would
+/// go about ten minutes behind it, for a room somebody is standing in
+/// front of. The listing is written at a later tick, 32 to 64 blocks
+/// behind the knock, as it would be behind any other write.
 ///
 /// While the arm rests after such a knock only waited ([`KnockRests`]) it
 /// is not open, and the listing has those ticks; the rest that another
 /// knock's wait began holds neither of the two. A knock that fails uses an
 /// attempt, and is dropped after [`MAX_KNOCK_ATTEMPTS`]. The one
-/// wait that takes every tick is T4's, behind the beacon's or the wallet's
-/// spend ([`spaced`]), and the rule holds the listing behind that spend as
-/// well; the listing is then written after the knock, in its turn behind
-/// it. The hold ends at the latest with the half hour a room is waited
-/// for (`chia_knock::AWAITED_FOR`).
+/// wait that takes every tick is T4's, behind a spend that is neither the
+/// node's own listing nor a knock of its own, such as the beacon's
+/// ([`spaced`]), and the rule holds the listing behind that spend as well;
+/// the listing is then written after the knock, in its turn behind it. The hold ends at the latest with the half hour a room is waited
+/// for (`chia_knock::AWAITED_FOR_SECS`).
 fn knock_goes_first(awaited: bool, arm_open: bool) -> bool {
     awaited && arm_open
 }
@@ -5599,12 +5611,16 @@ fn knock_goes_first(awaited: bool, arm_open: bool) -> bool {
 /// LIST ME or the SSF wallet being off (`chia_knock::KnockAsks::keep`):
 /// called by the heartbeat at a tick with LIST ME on, so the first tick
 /// after the player turns it on, or after the publisher starts with it
-/// on. Only those asked for in the last half hour are queued; the knock
-/// arm then asks of each what it asks of any request (the room still
-/// uses cards, the host was not knocked on this era, the two are not
-/// linked meanwhile). `now` is the tick's instant. The count queued.
-fn queue_kept_knocks(hub: &crate::SharedHub, now: Instant) -> usize {
-    let kept = hub.knock_asks.lock().unwrap().take_kept(now);
+/// on. Only those asked for in the last half hour are queued, and only
+/// for a room a page has open now (`crate::rooms_open_here`): the player
+/// may have taken the pass off the list since, and LIST ME turned on for
+/// another reason is no word for that room. The knock arm then asks of
+/// each what it asks of any request (the room still uses cards, the host
+/// was not knocked on this era, the two are not linked meanwhile). The
+/// count queued.
+fn queue_kept_knocks(hub: &crate::SharedHub) -> usize {
+    let open = crate::rooms_open_here(hub);
+    let kept = hub.knock_asks.lock().unwrap().take_kept(crate::chia_knock::Moment::now(), |room| open.contains(room));
     // Without the watcher a written knock is never judged or dialed on,
     // so none is queued (`crate::start_publisher`), a kept one neither.
     if !hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed) {
@@ -5909,8 +5925,8 @@ pub fn knock_reply_addrs(live_addrs: &[String]) -> Vec<std::net::SocketAddr> {
 /// the word of the player's LIST ME (`_listed`, `chia_listing::Listed`,
 /// stage 4 design §4.5 (6)), which only a switch that is on gives.
 /// `awaited`: the player waits for the knock's room ([`awaited_rooms`]),
-/// so the knock is spaced from the beacon's and the SSF wallet's spends
-/// alone ([`knock_on_path`]).
+/// so the knock does not wait behind the node's own listing or its other
+/// knocks ([`knock_on_path`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn publish_knock(
     net: crate::chia_network::ChiaNet,
@@ -5965,11 +5981,11 @@ pub(crate) enum KnockDone {
 /// An error comes back as the writer gave it, for [`knock_not_written`].
 ///
 /// `awaited`: the player waits for the knock's room. Such a knock is
-/// spaced from the spends of the SSF wallet and of the beacon's key alone
-/// (§4.3 T4, [`SpacedFrom::Only`]): the writer is handed the beacon's
-/// payer, a puzzle hash, and with it waits behind neither the node's own
-/// listing nor another knock of its own. Every other knock is handed
-/// none, and waits behind every other payer of the node.
+/// spaced from every other spend but the node's own listings and knocks,
+/// so from the SSF wallet's and the beacon key's (§4.3 T4,
+/// [`SpacedFrom::Only`]): the writer is handed the beacon's payer, a
+/// puzzle hash, and that word with it. Every other knock is handed none,
+/// and waits behind every other payer of the node.
 #[allow(clippy::too_many_arguments)]
 async fn knock_on_path<R: rand::Rng + ?Sized + Send>(
     lease: &WalletLease,
@@ -6024,8 +6040,9 @@ async fn knock_on_path<R: rand::Rng + ?Sized + Send>(
 /// on any other payer's of this node, for its turn (§4.3 T4,
 /// `claim_write::BurnerWait::Spaced`), and its payer `money` is asked of the
 /// knock's hint alone (below). With `ahead`, the beacon's payer, it waits
-/// for its turn behind the SSF wallet's spends and the beacon's alone: a
-/// knock the player waits for ([`knock_on_path`]).
+/// for its turn behind every spend but the node's own listings and knocks
+/// ([`SpacedFrom::Only`]): a knock the player waits for
+/// ([`knock_on_path`]).
 ///
 /// `root` must be `net`'s ([`crate::chia_burner::BurnerRoot::net`]): K(h)
 /// is derived from the inbox hint of the root's network and the knock is
@@ -6773,9 +6790,9 @@ pub async fn heartbeat_loop(
             hub.knock_queue.lock().unwrap().clear();
         } else {
             // 🚪 On, and this run writes: the knocks a dial asked for while
-            // it was off, or while no publisher ran, are queued now
-            // ([`queue_kept_knocks`]).
-            let kept = queue_kept_knocks(&hub, Instant::now());
+            // it was off, or while no publisher ran, are queued now, for
+            // the rooms the game has open ([`queue_kept_knocks`]).
+            let kept = queue_kept_knocks(&hub);
             if kept > 0 {
                 println!("⛓️ ChiaHub knock: {kept} knock(s) a dial asked for before this node could write one are queued now");
             }
@@ -7038,7 +7055,7 @@ pub async fn heartbeat_loop(
                 // above take seconds, and a knock a dial asked for during
                 // them waits as any other does. A room is named only for a
                 // request that is queued, so one that is named waits.
-                let awaited = !awaited_rooms(&hub, &chain_knocked, era, Instant::now()).is_empty();
+                let awaited = !awaited_rooms(&hub, &chain_knocked, era).is_empty();
                 let knock_first = knock_goes_first(awaited, knock_arm_open(awaited, peak, knock_paced(knock_wait.of(awaited), Instant::now()), paused));
                 let due = listing_due(step, retry_ok, paused) && !knock_first;
                 // Due, and the peak not aged out during the lookups above.
@@ -7158,7 +7175,7 @@ pub async fn heartbeat_loop(
         // ([`awaited_rooms`], [`KnockRests`]): the rest that a background
         // knock's wait began does not hold them, and the writer is told
         // which kind it writes.
-        let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak), Instant::now());
+        let waited_for = awaited_rooms(&hub, &chain_knocked, chia_lane::era_of(peak));
         // The queue as it stands now, not at the tick's start: a request a
         // dial queued during this tick's lookups is this tick's to try.
         let queued_now = !hub.knock_queue.lock().unwrap().is_empty();
@@ -7245,7 +7262,7 @@ pub async fn heartbeat_loop(
                         // 🚪 Said for the sign-off review (§10 row 8): this
                         // knock may stand beside the listing or another knock.
                         if awaited {
-                            println!("⛓️ ChiaHub knock: the player waits for room {}: that knock was written ahead of this node's other writes, spaced from its beacon and its wallet alone", req.room);
+                            println!("⛓️ ChiaHub knock: the player waits for room {}: that knock did not wait behind this node's own listing or its other knocks, only behind its other spends", req.room);
                         }
                         // Filed whether or not the push was answered: an
                         // unanswered knock may be in a mempool with its coin
@@ -11148,16 +11165,18 @@ mod tests {
     }
 
     /// T4 for a knock the player waits for ([`SpacedFrom::Only`]). The
-    /// node's own listing and its other knocks hold it neither in flight
-    /// nor landed. The SSF wallet's spends, the beacon's and one with no
-    /// payer on file hold it as they hold any push. The wait drawn for it
+    /// node's own listing and its other knocks, LIST ME's by the lease's
+    /// mark, hold it neither in flight nor landed. Every other spend holds
+    /// it as it holds any push: the SSF wallet's, the beacon's, one with no
+    /// payer on file, and the beacon of a wallet that was replaced since,
+    /// whose key is neither of the two it is handed. The wait drawn for it
     /// is kept apart from the rule's wait for the same key: one the key
     /// drew behind a listing, before the player asked for its room, holds
     /// nothing once they have, and behind the beacon's landing a wait is
     /// drawn of its own, 32 to 64 blocks. Met, it is asked no more, and
     /// the rule's wait is met by its own block alone.
     #[test]
-    fn a_knock_the_player_waits_for_is_spaced_from_the_wallet_and_the_beacon_alone() {
+    fn a_knock_the_player_waits_for_is_spaced_from_every_spend_but_the_listings_and_the_knocks() {
         use rand::RngCore;
         let dir = std::env::temp_dir().join(format!("ssf-lease-awaited-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -11170,17 +11189,30 @@ mod tests {
         let same = |a: &StdRng, b: &StdRng| a.clone().next_u64() == b.clone().next_u64();
         let mut rng = seeded(1);
 
-        // Which spends hold a push.
-        assert!(SpacedFrom::Every.counts(Some(listing)) && SpacedFrom::Every.counts(Some(beacon())) && SpacedFrom::Every.counts(None));
-        assert!(!only.counts(Some(listing)) && !only.counts(Some(knock)), "the node's own listing and its other knocks do not");
-        assert!(only.counts(Some(money())) && only.counts(Some(beacon())), "the SSF wallet's and the beacon's do");
-        assert!(only.counts(None), "and one with no payer on file, which may be either's");
+        // The beacon's key of the wallet this node had before, whose spend
+        // the lease file still holds.
+        let before = Payer(Bytes32::new([0xd2; 32]));
+
+        // Which spends hold a push: marked as LIST ME's, and not.
+        for list_mes in [true, false] {
+            assert!([Some(listing), Some(beacon()), None].iter().all(|paid_by| SpacedFrom::Every.counts(*paid_by, list_mes)));
+            assert!(only.counts(Some(money()), list_mes) && only.counts(Some(beacon()), list_mes), "the SSF wallet's and the beacon's do, in a file that kept no marks too");
+            assert!(only.counts(None, list_mes), "and one with no payer on file, which may be either's");
+        }
+        assert!(!only.counts(Some(listing), true) && !only.counts(Some(knock), true), "the node's own listing and its other knocks do not");
+        assert!(only.counts(Some(before), false), "the beacon of a wallet that was replaced since does");
         assert!(only.only() && !SpacedFrom::Every.only());
 
-        // In flight.
-        for (name, payer, held) in [("the listing", listing, false), ("another knock", knock, false), ("the SSF wallet", money(), true), ("the beacon", beacon(), true)] {
+        // In flight, each parked as its writer parks it.
+        for (name, payer, resend, held) in [
+            ("the listing", listing, Resend::WhileListed, false),
+            ("another knock", knock, Resend::WhileListed, false),
+            ("the SSF wallet", money(), Resend::Always, true),
+            ("the beacon", beacon(), Resend::Always, true),
+            ("the beacon of the wallet before", before, Resend::Always, true),
+        ] {
             let lease = restored_in(&dir, "flying");
-            lease.park_with_bundle_at([Bytes32::new([1; 32])], Some((&plain, payer)), t0).unwrap();
+            lease.park_pushed_at([Bytes32::new([1; 32])], Some((&plain, payer)), resend, t0).unwrap();
             assert_eq!(lease.other_spends_from(me, me.0, only, t0).in_flight, held, "a spend {name} pays for");
             assert_eq!(lease.spacing_from(me, me.0, only, t0, &mut rng), if held { Spacing::InFlight } else { Spacing::Clear }, "{name}");
             assert_eq!(lease.spacing(me, me.0, t0, &mut rng), Spacing::InFlight, "by the rule {name} holds it");
@@ -11233,6 +11265,25 @@ mod tests {
         assert_eq!(wallets.other_spends_from(me, me.0, only, t0).landed, Some(2000));
         let unnamed = settling_lease(&dir, "unnamed", &[(3000, None, &plain), (3010, Some(knock), &plain)]);
         assert_eq!(unnamed.other_spends_from(me, me.0, only, t0).landed, Some(3000), "fail closed");
+
+        // The landing of a beacon the wallet before wrote, in a lease file
+        // that names the listing alone as LIST ME's, as this version's
+        // does: read by the new wallet's node, it holds the knock.
+        let marked = {
+            settling_lease(&dir, "marked", &[(5000, Some(before), &plain), (5010, Some(listing), &plain)]);
+            let path = dir.join("marked.json");
+            let file = std::fs::read_to_string(&path).unwrap();
+            let mut file: serde_json::Value = serde_json::from_str(&file).unwrap();
+            file["list_me"] = serde_json::json!([2]);
+            std::fs::write(&path, file.to_string()).unwrap();
+            let lease = WalletLease::new();
+            lease.restore(&path, money());
+            assert!(lease.ensure_open().is_ok(), "the file loads");
+            lease
+        };
+        assert_eq!(marked.other_spends_from(me, me.0, only, t0).landed, Some(5000));
+        let Spacing::Due(due) = marked.spacing_from(me, me.0, only, t0, &mut rng) else { panic!("due at a block") };
+        assert!((5032..=5064).contains(&due), "{due}");
 
         // The asker's own spend is never counted, either way.
         let mine = settling_lease(&dir, "mine", &[(4000, Some(me), &plain)]);

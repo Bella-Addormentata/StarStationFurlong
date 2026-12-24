@@ -315,7 +315,8 @@ function startPrefetch(pass: RoomPass): void {
   // 🚪 And whether the player waits for this room: a pass they have just
   // pasted is warmed here, and its cap tells the node so (roomAsked.ts). A
   // pass the game warms by itself, at start or after a room change, says
-  // nothing, unless the player asked for that room in the last half hour.
+  // nothing, unless the player asked for that room in the last half hour and
+  // has not got there yet.
   provider.setAwaitedProbe(playerWaitsFor);
   const pf: Prefetch = { provider, sync: null, state: 'connecting', epoch };
   prefetches.set(pass.roomId, pf);

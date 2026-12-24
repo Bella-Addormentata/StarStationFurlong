@@ -29,7 +29,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,17 +60,18 @@ pub const MAX_INBOX: usize = 256;
 /// Knocks waiting for the publisher at once.
 pub const MAX_QUEUE: usize = 64;
 /// How long the player counts as waiting for a room after a page said so
-/// ([`KnockAsks::ask`]): half an hour. A dial has to fail by every path
-/// first, which takes about five minutes, and the lobby dish gives each of
-/// its coins once in ten, so a shorter time could end before the knock it
-/// is for can be written.
-pub const AWAITED_FOR: Duration = Duration::from_secs(30 * 60);
+/// ([`KnockAsks::ask`]), in seconds: half an hour. A dial has to fail by
+/// every path first, which takes about five minutes, and the lobby dish
+/// gives each of its coins once in ten, so a shorter time could end before
+/// the knock it is for can be written.
+pub const AWAITED_FOR_SECS: u64 = 30 * 60;
 /// Rooms remembered as waited for at once; past it the one said longest ago
 /// is forgotten.
 pub const MAX_AWAITED_ROOMS: usize = 32;
 /// How long a knock a dial asked for is kept for a turn of LIST ME
-/// ([`KnockAsks::keep`]), and how many are kept at once, the oldest dropped.
-pub const KEPT_FOR: Duration = AWAITED_FOR;
+/// ([`KnockAsks::keep`]), in seconds, and how many are kept at once, the
+/// oldest dropped.
+pub const KEPT_FOR_SECS: u64 = AWAITED_FOR_SECS;
 pub const MAX_KEPT: usize = 16;
 
 /// #231 P6b (#272 review round 14): may rung 6 queue a knock? Only while BOTH
@@ -183,55 +184,82 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
 /// **Waited for.** A page says so on a room's `cap` when the player has
 /// just asked for that room, by pasting its pass or opening its link
 /// (`chia_rooms::cap_awaited`; the page's `roomAsked.ts` names every such
-/// ask). For [`AWAITED_FOR`] from the last cap that says it, and while
-/// this node is linked to nobody in the room (`crate::knock_awaited`), a
-/// knock for that room is tried before the node's other writes and is
-/// spaced from its beacon's and its wallet's spends alone
-/// (`chia_publish::SpacedFrom::Only`), so what the player waits out is the
-/// chain's time and not the node's own turns. Every other knock, for a
-/// room the game keeps warm in the background, keeps its turn and its
-/// spacing.
+/// ask). For [`AWAITED_FOR_SECS`] from the last cap that says it, and while
+/// a page of the game has the room open and this node is linked to nobody
+/// in it (`crate::knock_awaited`), a knock for that room is tried before
+/// the node's other writes and does not wait behind its own listing or its
+/// other knocks (`chia_publish::SpacedFrom::Only`), so what the player
+/// waits out is the chain's time and not the node's own turns. Every other
+/// knock keeps its turn and its spacing.
 ///
 /// **Kept.** A dial that ends with every path failed while LIST ME is off,
 /// or while no publisher runs, queues no knock: a knock is a Phone Book
 /// write, and the player's switch covers it. Its request is kept here
-/// instead, for [`KEPT_FOR`], and queued by the publisher at its first
-/// tick with LIST ME on (`chia_publish::queue_kept_knocks`). Without that
-/// a player who turned LIST ME on after the dial had failed, which is
-/// where a node on a network of real coins starts, got no knock until
-/// some later dial failed again. Kept, a request writes nothing and is
-/// shown to nobody; LIST ME turned off by the player forgets it
-/// ([`KnockAsks::forget_kept`]).
+/// instead, for [`KEPT_FOR_SECS`], and queued by the publisher at its first
+/// tick with LIST ME on (`chia_publish::queue_kept_knocks`), where a page
+/// still has the room open. Without that a player who turned LIST ME on
+/// after the dial had failed, which is where a node on a network of real
+/// coins starts, got no knock until some later dial failed again. Kept, a
+/// request writes nothing and is shown to nobody; LIST ME turned off by
+/// the player forgets it ([`KnockAsks::forget_kept`]).
+///
+/// Both times are kept by two clocks ([`Moment`]), as the page keeps its
+/// own half hour.
 #[derive(Debug, Default)]
 pub struct KnockAsks {
-    asked: HashMap<String, Instant>,
-    kept: VecDeque<(KnockRequest, Instant)>,
+    asked: HashMap<String, Moment>,
+    kept: VecDeque<(KnockRequest, Moment)>,
+}
+
+/// A moment by two clocks, of which the one that says more counts
+/// ([`Moment::within`]). The wall clock runs on while the computer sleeps,
+/// which an `Instant` does not do on Linux and macOS: an ask of last
+/// night's is over when the lid is opened in the morning. And an `Instant`
+/// is never set back: an ask does not count again hours later, when a wall
+/// clock that was set back gets to it once more.
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    wall: u64,
+    steady: Instant,
+}
+
+impl Moment {
+    pub fn now() -> Self {
+        Self { wall: crate::chia_resolve::unix_now(), steady: Instant::now() }
+    }
+
+    /// Whether fewer than `secs` seconds have passed at `now` since this
+    /// moment, by both clocks. A wall clock that stands before it was set
+    /// back since and says nothing: the other one decides.
+    fn within(&self, now: Moment, secs: u64) -> bool {
+        now.wall.saturating_sub(self.wall) < secs && now.steady.saturating_duration_since(self.steady).as_secs() < secs
+    }
 }
 
 impl KnockAsks {
     /// A page said at `now` that the player waits for `room`. Bounded:
-    /// what was said longer than [`AWAITED_FOR`] ago goes, and past
+    /// what was said longer than [`AWAITED_FOR_SECS`] ago goes, and past
     /// [`MAX_AWAITED_ROOMS`] the room said longest ago.
-    pub fn ask(&mut self, room: &str, now: Instant) {
-        self.asked.retain(|_, at| now.saturating_duration_since(*at) < AWAITED_FOR);
+    pub fn ask(&mut self, room: &str, now: Moment) {
+        self.asked.retain(|_, at| at.within(now, AWAITED_FOR_SECS));
         if self.asked.len() >= MAX_AWAITED_ROOMS && !self.asked.contains_key(room) {
-            if let Some(oldest) = self.asked.iter().min_by_key(|(room, at)| (**at, (*room).clone())).map(|(room, _)| room.clone()) {
+            if let Some(oldest) = self.asked.iter().min_by_key(|(room, at)| (at.steady, (*room).clone())).map(|(room, _)| room.clone()) {
                 self.asked.remove(&oldest);
             }
         }
         self.asked.insert(room.to_string(), now);
     }
 
-    /// Whether a page said within [`AWAITED_FOR`] before `now` that the
+    /// Whether a page said within [`AWAITED_FOR_SECS`] before `now` that the
     /// player waits for `room`.
-    pub fn awaited(&self, room: &str, now: Instant) -> bool {
-        self.asked.get(room).is_some_and(|at| now.saturating_duration_since(*at) < AWAITED_FOR)
+    pub fn awaited(&self, room: &str, now: Moment) -> bool {
+        self.asked.get(room).is_some_and(|at| at.within(now, AWAITED_FOR_SECS))
     }
 
     /// Keep `req`, which a dial asked for at `now` and this node could not
     /// queue. Once per (room, host): a later dial's request takes the
     /// earlier one's place, with its own time. Bounded, the oldest dropped.
-    pub fn keep(&mut self, req: KnockRequest, now: Instant) {
+    pub fn keep(&mut self, req: KnockRequest, now: Moment) {
         self.kept.retain(|(kept, _)| !(kept.room == req.room && kept.host == req.host));
         while self.kept.len() >= MAX_KEPT {
             self.kept.pop_front();
@@ -239,11 +267,16 @@ impl KnockAsks {
         self.kept.push_back((req, now));
     }
 
-    /// The kept requests that were asked for within [`KEPT_FOR`] before
-    /// `now`, oldest first. None is kept afterwards: the older ones are
-    /// dropped, and a later dial decides anew.
-    pub fn take_kept(&mut self, now: Instant) -> Vec<KnockRequest> {
-        self.kept.drain(..).filter(|(_, at)| now.saturating_duration_since(*at) < KEPT_FOR).map(|(req, _)| req).collect()
+    /// The kept requests that were asked for within [`KEPT_FOR_SECS`] before
+    /// `now` and whose room a page has open (`open`), oldest first, taken
+    /// out of the list. The older ones are dropped, and a later dial
+    /// decides anew. One whose room no page has open, its pass taken off
+    /// the list or the game closed, is not wanted now: it stays for the
+    /// rest of its time, in case the room is opened again.
+    pub fn take_kept(&mut self, now: Moment, open: impl Fn(&str) -> bool) -> Vec<KnockRequest> {
+        let (wanted, left): (VecDeque<_>, VecDeque<_>) = self.kept.drain(..).filter(|(_, at)| at.within(now, KEPT_FOR_SECS)).partition(|(req, _)| open(&req.room));
+        self.kept = left;
+        wanted.into_iter().map(|(req, _)| req).collect()
     }
 
     /// Forget the kept requests: the player turned LIST ME off, and that
@@ -721,6 +754,7 @@ impl KnockBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn a_knock_needs_the_publisher_and_the_watcher_both() {
@@ -1142,70 +1176,108 @@ mod tests {
         assert_eq!(next_request(&mut q, waits, false).map(|(k, awaited)| (k.room, awaited)), Some(("c".into(), true)));
     }
 
+    /// Moments after a common start: by so many seconds on the wall clock,
+    /// and by so many on the one that is never set back.
+    fn clocks() -> impl Fn(u64, u64) -> Moment + Copy {
+        let steady = Instant::now();
+        move |wall, on| Moment { wall: 1_800_000_000 + wall, steady: steady + Duration::from_secs(on) }
+    }
+
     #[test]
     fn a_room_is_waited_for_for_half_an_hour_from_the_pages_word() {
-        let t0 = Instant::now();
+        let clocks = clocks();
+        let t = |secs: u64| clocks(secs, secs);
         let mut asks = KnockAsks::default();
-        assert!(!asks.awaited("r", t0), "nothing said, nothing waited for");
-        asks.ask("r", t0);
-        assert!(asks.awaited("r", t0));
-        assert!(!asks.awaited("s", t0), "another room is not");
-        assert!(asks.awaited("r", t0 + AWAITED_FOR - Duration::from_secs(1)));
-        assert!(!asks.awaited("r", t0 + AWAITED_FOR), "half an hour on, no longer");
+        assert!(!asks.awaited("r", t(0)), "nothing said, nothing waited for");
+        asks.ask("r", t(0));
+        assert!(asks.awaited("r", t(0)));
+        assert!(!asks.awaited("s", t(0)), "another room is not");
+        assert!(asks.awaited("r", t(1799)));
+        assert!(!asks.awaited("r", t(1800)), "half an hour on, no longer");
+        assert!(!asks.awaited("r", clocks(9 * 3600, 60)), "nor in the morning: the wall clock went on while the computer slept, and that is enough");
         // Said again, the time counts from the later word.
-        asks.ask("r", t0 + Duration::from_secs(600));
-        assert!(asks.awaited("r", t0 + AWAITED_FOR));
-        assert!(!asks.awaited("r", t0 + Duration::from_secs(600) + AWAITED_FOR));
-        // A word from before the first one's time is no word yet.
-        assert!(asks.awaited("r", t0), "a clock read before the word says nothing against it");
+        asks.ask("r", t(600));
+        assert!(asks.awaited("r", t(1800)));
+        assert!(!asks.awaited("r", t(600 + 1800)));
+        // The wall clock was put right by two minutes, a minute after the
+        // word: still waited for, and until half an hour has passed.
+        assert!(asks.awaited("r", clocks(540, 660)) && asks.awaited("r", clocks(600 + 1679, 600 + 1799)));
+        assert!(!asks.awaited("r", clocks(600 + 1680, 600 + 1800)));
+        // Set back by hours, it gets to the word again hours later: over.
+        assert!(!asks.awaited("r", clocks(600, 600 + 5 * 3600)) && !asks.awaited("r", clocks(601, 601 + 5 * 3600)));
+        // And a word said by then finds none of it left.
+        asks.ask("s", clocks(599, 599 + 5 * 3600));
+        assert_eq!(asks.asked.len(), 1);
+        assert!(asks.awaited("s", clocks(600, 600 + 5 * 3600)));
 
         // Bounded: past the limit the room said longest ago goes, and what
         // ran out goes at the next word whatever the count.
         let mut many = KnockAsks::default();
         for i in 0..MAX_AWAITED_ROOMS {
-            many.ask(&format!("room-{i}"), t0 + Duration::from_secs(i as u64));
+            many.ask(&format!("room-{i}"), t(i as u64));
         }
-        many.ask("room-0", t0 + Duration::from_secs(100));
+        many.ask("room-0", t(100));
         assert_eq!(many.asked.len(), MAX_AWAITED_ROOMS, "one already there takes no new place");
-        many.ask("one-more", t0 + Duration::from_secs(101));
+        many.ask("one-more", t(101));
         assert_eq!(many.asked.len(), MAX_AWAITED_ROOMS);
-        assert!(!many.awaited("room-1", t0 + Duration::from_secs(101)), "the one said longest ago went");
-        assert!(many.awaited("room-0", t0 + Duration::from_secs(101)) && many.awaited("one-more", t0 + Duration::from_secs(101)));
-        many.ask("late", t0 + AWAITED_FOR + Duration::from_secs(50));
+        assert!(!many.awaited("room-1", t(101)), "the one said longest ago went");
+        assert!(many.awaited("room-0", t(101)) && many.awaited("one-more", t(101)));
+        many.ask("late", t(AWAITED_FOR_SECS + 50));
         assert_eq!(many.asked.len(), 3, "room-0, one-more and late: the rest ran out");
     }
 
     #[test]
     fn a_knock_a_dial_asked_for_is_kept_for_a_turn_of_list_me() {
-        let t0 = Instant::now();
+        let clocks = clocks();
+        let t = |secs: u64| clocks(secs, secs);
+        let open = |_: &str| true;
         let req = |room: &str, host: &str, attempts: u8| KnockRequest { room: room.into(), host: host.into(), ck_host: [1; 32], kx_host: [2; 32], attempts };
         let mut asks = KnockAsks::default();
-        assert_eq!(asks.take_kept(t0), vec![], "nothing kept, nothing to queue");
-        asks.keep(req("r", "H", 0), t0);
-        asks.keep(req("s", "G", 0), t0 + Duration::from_secs(60));
+        assert_eq!(asks.take_kept(t(0), open), vec![], "nothing kept, nothing to queue");
+        asks.keep(req("r", "H", 0), t(0));
+        asks.keep(req("s", "G", 0), t(60));
         // The same room and host again: the later dial's request, once.
-        asks.keep(req("r", "H", 1), t0 + Duration::from_secs(120));
+        asks.keep(req("r", "H", 1), t(120));
         assert_eq!(asks.kept.len(), 2);
         // Taken within the time: both, oldest first, and none is kept on.
         let mut early = KnockAsks::default();
-        early.keep(req("r", "H", 0), t0);
-        early.keep(req("s", "G", 0), t0 + Duration::from_secs(60));
-        assert_eq!(early.take_kept(t0 + Duration::from_secs(61)), vec![req("r", "H", 0), req("s", "G", 0)]);
-        assert_eq!((early.kept.len(), early.take_kept(t0 + Duration::from_secs(62))), (0, vec![]));
+        early.keep(req("r", "H", 0), t(0));
+        early.keep(req("s", "G", 0), t(60));
+        assert_eq!(early.take_kept(t(61), open), vec![req("r", "H", 0), req("s", "G", 0)]);
+        assert_eq!((early.kept.len(), early.take_kept(t(62), open)), (0, vec![]));
         // Taken when one has run out: only the other, and the one that ran
         // out is dropped all the same.
-        assert_eq!(asks.take_kept(t0 + Duration::from_secs(60) + KEPT_FOR), vec![req("r", "H", 1)], "s was asked for half an hour ago");
+        assert_eq!(asks.take_kept(t(60 + KEPT_FOR_SECS), open), vec![req("r", "H", 1)], "s was asked for half an hour ago");
         assert_eq!(asks.kept.len(), 0);
+        // Kept over a night in which the computer slept: dropped. So is one
+        // whose dial failed hours before a clock that was set back got
+        // there again, and one is still taken by a clock put right a little.
+        asks.keep(req("r", "H", 0), t(0));
+        assert_eq!((asks.take_kept(clocks(9 * 3600, 1), open), asks.kept.len()), (vec![], 0));
+        asks.keep(req("r", "H", 0), t(600));
+        assert_eq!((asks.take_kept(clocks(601, 601 + 5 * 3600), open), asks.kept.len()), (vec![], 0));
+        asks.keep(req("r", "H", 0), t(600));
+        assert_eq!(asks.take_kept(clocks(540, 660), open), vec![req("r", "H", 0)]);
+        // Only for a room a page has open. One whose pass was removed is
+        // left alone for the rest of its time: taken once a page opens the
+        // room again within it, and dropped when it is over.
+        asks.keep(req("r", "H", 0), t(0));
+        asks.keep(req("s", "G", 0), t(1));
+        asks.keep(req("t", "F", 0), t(2));
+        assert_eq!(asks.take_kept(t(60), |room| room == "s"), vec![req("s", "G", 0)]);
+        assert_eq!(asks.take_kept(t(120), |_| false), vec![]);
+        assert_eq!(asks.take_kept(t(180), |room| room == "r"), vec![req("r", "H", 0)]);
+        assert_eq!((asks.kept.len(), asks.take_kept(t(2 + KEPT_FOR_SECS), open), asks.kept.len()), (1, vec![], 0));
         // LIST ME turned off forgets them.
-        asks.keep(req("r", "H", 0), t0);
+        asks.keep(req("r", "H", 0), t(0));
         asks.forget_kept();
-        assert_eq!(asks.take_kept(t0), vec![]);
+        assert_eq!(asks.take_kept(t(0), open), vec![]);
         // Bounded, the oldest dropped.
         for i in 0..MAX_KEPT + 3 {
-            asks.keep(req(&format!("t{i}"), "H", 0), t0);
+            asks.keep(req(&format!("t{i}"), "H", 0), t(0));
         }
         assert_eq!(asks.kept.len(), MAX_KEPT);
-        let rooms: Vec<String> = asks.take_kept(t0).into_iter().map(|k| k.room).collect();
+        let rooms: Vec<String> = asks.take_kept(t(0), open).into_iter().map(|k| k.room).collect();
         assert_eq!((rooms.first().map(String::as_str), rooms.last().map(String::as_str)), (Some("t3"), Some(format!("t{}", MAX_KEPT + 2).as_str())));
     }
 

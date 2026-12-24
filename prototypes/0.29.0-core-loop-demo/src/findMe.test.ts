@@ -736,7 +736,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(rooms).toContain('return listPasses().map(({ roomId, seed }) => {');
     expect(rooms).toContain('const asked = playerAskedAt(roomId);');
     // No list gives up a room the player stands in: it has had its time after as long as a room of the list is given.
-    expect(rooms).toContain('late: asked !== null && Date.now() - asked >= LOAD_TIMEOUT_MS && (state === "offline" || state === "current"),');
+    expect(rooms).toContain('late: asked !== null && performance.now() - asked >= LOAD_TIMEOUT_MS && (state === "offline" || state === "current"),');
     expect(passes).toContain('export const LOAD_TIMEOUT_MS = 25_000;');
     expect(passes).toContain('const deadline = performance.now() + LOAD_TIMEOUT_MS;');
     expect(rooms).toContain('answered: roomHasAnswered(roomId),');
@@ -800,7 +800,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     // Each ask, once that room has had its time: a paste, a JUMP. Counted from the ask, and a little over, so the clocks need not agree.
     expect(body('function considerFindMeInTime(): void {')).toContain('window.setTimeout(considerFindMe, LOAD_TIMEOUT_MS + 500);');
     expect(body('function askForRoom(roomId: string): void {')).toContain('playerAskedFor(roomId);\n  considerFindMeInTime();\n');
-    expect(main).toContain('playerAskedFor(e.roomId);\n      considerFindMeInTime();\n      void enterRoomFromPass(e.seed);');
+    expect(main).toContain('if (e.state !== "ready") playerAskedFor(e.roomId);\n      considerFindMeInTime();\n      void enterRoomFromPass(e.seed);');
     expect(main.split('considerFindMeInTime()').length - 1).toBe(3); // the function, and these two
     // Share Card, turned for the room the player is in.
     expect(main).toContain('if (roomId) setShareCard(roomId, on);\n      void networkProvider.refreshRoomCap();\n      considerFindMe();');

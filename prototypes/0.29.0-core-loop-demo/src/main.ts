@@ -576,7 +576,7 @@ import {
   writeDhtNote,
 } from "./lastRoomKeeper";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
-import { playerAskedAt, playerAskedFor, playerWaitsFor } from "./roomAsked";
+import { playerAskedAt, playerAskedFor, playerIsIn, playerWaitsFor } from "./roomAsked";
 import { RoomWait } from "./roomWait";
 import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
@@ -918,7 +918,8 @@ const roomPostureNow = roomPostureProbe(postureSources);
 networkProvider.setPublicRoomProbe(roomPostureNow);
 networkProvider.setListedProbe(() => listsMyComputer());
 // 🚪 A room the player has just asked for: its cap tells the node that they
-// wait, so a knock for it is not held behind the node's other Chia writes.
+// wait, so a knock for it is not held behind the node's own listing or its
+// other knocks.
 networkProvider.setAwaitedProbe(playerWaitsFor);
 subscribeDoorPolicy(() => {
   void networkProvider.refreshRoomCap();
@@ -2022,7 +2023,7 @@ function findMeRooms(): FindMeRoom[] {
     return {
       roomId,
       asked,
-      late: asked !== null && Date.now() - asked >= LOAD_TIMEOUT_MS && (state === "offline" || state === "current"),
+      late: asked !== null && performance.now() - asked >= LOAD_TIMEOUT_MS && (state === "offline" || state === "current"),
       answered: roomHasAnswered(roomId),
       home: roomId === home,
       shares: readShareCard(roomId),
@@ -4586,6 +4587,7 @@ async function joinRoomAtEpoch(
     noteLastRoom(activeBootstrap, getDefaultRoomId());
     noteBoundReached(sync);
     noteEntered();
+    playerIsIn(activeBootstrap.roomId); // 🚪 the ask for it is answered (roomAsked.ts)
     considerFindMe(); // 🤝 LET FRIENDS FIND ME may have stood for this room, which has now answered
   });
   fileHomePass();
@@ -5862,6 +5864,8 @@ function mountReturningTitle(open: () => void): TitleStart | null {
     looking: stillLooks,
     goHome: () => {
       setBound(home && { ...home, why: "home" });
+      // 🚪 One that was not made on this computer is waited for here.
+      if (home && !roomHostedHere(home.roomId)) playerAskedFor(home.roomId);
       void startAfresh();
     },
     goAhead: () => {
@@ -14039,12 +14043,15 @@ const roomWait = new RoomWait(askForRoom);
  *  warmed or joined for the ask tells this computer's node so in the cap it
  *  sends by itself. The room they stand in sends none when they paste its
  *  pass again, as they may while nobody there has answered, so its session
- *  sends one here: a knock queued for it counts as waited for from then on. */
+ *  sends one here: a knock queued for it counts as waited for from then on.
+ *  Where the room itself is here already, from a copy of it, that one cap is
+ *  the whole of it: they are in, and the ask is answered as at a join. */
 function askForRoom(roomId: string): void {
   playerAskedFor(roomId);
   considerFindMeInTime();
   if (activeBootstrap?.roomId !== roomId) return;
-  void networkProvider.refreshRoomCap();
+  void networkProvider.refreshRoomCap(); // it reads the ask as it is called
+  if (yjsSync?.roomId === roomId && roomIsHere(yjsSync)) playerIsIn(roomId);
 }
 
 /** Enter a room from its pass — the ACCESS beam, now fast because a READY
@@ -14351,8 +14358,8 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
     jump.addEventListener("click", () => {
       roomWait.clear();
       // 🚪 A jump into a room that has not answered is an ask for it, like
-      // the paste that put it on this list.
-      playerAskedFor(e.roomId);
+      // the paste that put it on this list. One that is ready is there.
+      if (e.state !== "ready") playerAskedFor(e.roomId);
       considerFindMeInTime();
       void enterRoomFromPass(e.seed);
     });
