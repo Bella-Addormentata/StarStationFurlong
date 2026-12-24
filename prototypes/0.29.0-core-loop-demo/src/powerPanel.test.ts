@@ -66,7 +66,7 @@ describe('🔋 hydrogen in words', () => {
 
   it.each<[string, Partial<GridHydrogen>, number, string]>([
     ['making power', { gives: 5000, rate: -5000 }, 0, '42: gives 5 kW, empty in 50 min'],
-    ['filling', { takes: 4000, rate: 2000 }, 0, '42: takes 4 kW that is to spare, full in 2 h 54 min'],
+    ['filling', { takes: 4000, rate: 2000 }, 0, '42: takes 4 kW of spare power, full in 2 h 54 min'],
     ['nothing to spare, nothing lacking', {}, 0, '42: waits, no power to spare for more'],
     ['full', { held: 10_000 }, 0, '100: full, ready for when power is short'],
     ['full, and nothing to use it', { held: 10_000, most: 0 }, 0, '100: full, a fuel cell makes power of it'],

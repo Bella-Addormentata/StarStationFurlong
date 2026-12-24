@@ -53,7 +53,7 @@ export function hydrogenSays({ held, hold, gives, most, takes, rate }: GridHydro
   // (Full and empty are said only of tanks that are.)
   const percent = held >= hold ? 100 : held <= 0 ? 0 : Math.min(99, Math.max(1, Math.round((held / hold) * 100)));
   if (gives > 0) return { percent, doing: `gives ${kw(gives)}`, more: `empty in ${howLong(held / gives)}` };
-  if (takes > 0) return { percent, doing: `takes ${kw(takes)} that is to spare`, more: `full in ${howLong((hold - held) / rate)}` };
+  if (takes > 0) return { percent, doing: `takes ${kw(takes)} of spare power`, more: `full in ${howLong((hold - held) / rate)}` };
   if (most === 0 && held > 0) return { percent, doing: held >= hold ? 'full' : 'waits', more: 'a fuel cell makes power of it' };
   if (short > 0 && held > 0) return { percent, doing: `gives ${kw(most)} at most`, more: `${kw(short)} is missing` };
   if (held >= hold) return { percent, doing: 'full', more: 'ready for when power is short' };

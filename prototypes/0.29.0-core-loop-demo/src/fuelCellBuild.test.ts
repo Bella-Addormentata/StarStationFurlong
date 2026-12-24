@@ -61,13 +61,13 @@ describe('the fuel cell', () => {
   it("says how much the station has, and what becomes of it, only when that changes", () => {
     setGridHere(grid({ gives: 5000, rate: -5000 }));
     anim.update(0.1);
-    expect(written).toEqual(['FUEL CELL', 'MAKES POWER', 'HYDROGEN 42%', 'GIVES 5 KW', 'EMPTY IN 50 MIN']);
+    expect(written).toEqual(['FUEL CELL', 'MAKES POWER', 'HYDROGEN 42%', 'Gives 5 kW', 'Empty in 50 min']);
     setGridHere(grid({ gives: 5000, rate: -5000, held: 4199 }));
     anim.update(0.1);
     expect(written).toHaveLength(5);
     setGridHere(grid({ hold: 0, held: 0 }));
     anim.update(0.1);
-    expect(written.slice(5)).toEqual(['FUEL CELL', 'STANDS BY', 'NO HYDROGEN TANK', 'NO HYDROGEN', 'AN ELECTROLYSIS MACHINE MAKES IT']);
+    expect(written.slice(5)).toEqual(['FUEL CELL', 'STANDS BY', 'NO HYDROGEN TANK', 'No hydrogen', 'An electrolysis machine makes it']);
   });
 
   it('glows while it makes power, and goes out after', () => {
