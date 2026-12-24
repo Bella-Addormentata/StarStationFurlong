@@ -23,7 +23,7 @@ import type {
   TransportMode,
 } from './protocol.ts';
 import { TICK_BYTES, ADDRESSED_TICK_BYTES, MEDIA_FIRST_BYTE, MEDIA_MIN_BYTES, MEDIA_MAX_BYTES } from './protocol.ts';
-import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard } from './roomCap.ts';
+import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard, withPassRoutes } from './roomCap.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
 
 export interface NetworkDebugInfo {
@@ -227,6 +227,16 @@ export class NetworkProvider implements NetworkProviderPort {
   }
 
   getBootRecord(): RoomBootstrap | null {
+    return this.#boot;
+  }
+
+  /** 🚪 Another pass to the room this session is in, pasted while the player
+   *  stands there. The computers it names are the session's from now on, beside
+   *  those it joined with (roomCap.ts withPassRoutes): the next cap carries
+   *  their cards, and each sync envelope has the node dial them. Nothing for a
+   *  pass to another room. Returns the record the session goes by. */
+  takePassRoutes(pass: RoomBootstrap): RoomBootstrap | null {
+    if (this.#boot) this.#boot = withPassRoutes(this.#boot, pass);
     return this.#boot;
   }
 

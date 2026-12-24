@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { RoomAsks, WAITED_FOR_MS, playerAskedFor, playerWaitsFor } from './roomAsked';
+import { RoomAsks, WAITED_FOR_MS, playerAskedAt, playerAskedFor, playerWaitsFor } from './roomAsked';
 
 describe('the rooms the player has just asked for', () => {
   it('are waited for for half an hour from the ask, each by its own', () => {
@@ -55,11 +55,30 @@ describe('the rooms the player has just asked for', () => {
     expect([asks.waitsFor('far-room'), asks.waitsFor('other-room')]).toEqual([false, true]);
   });
 
+  it('say when each was asked for, for as long as it is waited for', () => {
+    let now = 1_000;
+    const asks = new RoomAsks(() => now);
+    expect(asks.askedAt('far-room')).toBeNull();
+    asks.ask('far-room');
+    now = 5_000;
+    asks.ask('other-room');
+    now = 6_000;
+    expect([asks.askedAt('far-room'), asks.askedAt('other-room')]).toEqual([1_000, 5_000]);
+    asks.ask('far-room'); // asked again: from the later ask
+    expect(asks.askedAt('far-room')).toBe(6_000);
+    now = 5_000 + WAITED_FOR_MS;
+    expect([asks.askedAt('far-room'), asks.askedAt('other-room')]).toEqual([6_000, null]);
+  });
+
   it("are kept for the page by one list, which a room the game warms by itself is not on", () => {
     expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+    const before = Date.now();
     playerAskedFor('pasted-by-the-player');
     expect(playerWaitsFor('pasted-by-the-player')).toBe(true);
+    expect(playerAskedAt('pasted-by-the-player')).toBeGreaterThanOrEqual(before);
+    expect(playerAskedAt('pasted-by-the-player')).toBeLessThanOrEqual(Date.now());
     expect(playerWaitsFor('warmed-by-the-game')).toBe(false);
+    expect(playerAskedAt('warmed-by-the-game')).toBeNull();
   });
 
   it('reach the node from the room the player stands in too, which no pasted pass warms or joins', () => {

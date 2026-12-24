@@ -176,7 +176,8 @@ describe('USE PASS prefetch (#231 P6b)', () => {
 
   it('asks for a warmed room again once the player has let friends find them: its cap now says that they wait, and its state is asked for anew', async () => {
     initRoomPasses({ decode: (seed) => JSON.parse(atob(seed)) as RoomBootstrap, resolve: async (boot) => boot });
-    const pass = btoa(JSON.stringify({ v: 2, roomId: 'unanswered', wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5', memberHints: [{ irohNodeId: 'host' }] }));
+    const card = { nodeId: 'host', ck: 'Y2s=', kxPk: 'ab', issuedAt: 100, sig: 'ff' };
+    const pass = btoa(JSON.stringify({ v: 2, roomId: 'unanswered', wtUrl: 'https://127.0.0.1:4443/ssf', certHashesB64: ['AAAA'], roomKeyB64: 'a2V5', memberHints: [{ irohNodeId: 'host', nodeCard: card }] }));
     /** What the page has sent the node for the room, of one kind, in order. */
     const sent = (kind: string) => transports.flatMap((t) => t.opened.flatMap((s) => unframe(s.written))).filter((env) => env.kind === kind && env.room === 'unanswered');
     const capAt = (i: number) => JSON.parse(atob(sent('cap')[i].payload as string)) as Record<string, unknown>;
@@ -198,7 +199,8 @@ describe('USE PASS prefetch (#231 P6b)', () => {
     await vi.waitFor(() => expect(sent('cap')).toHaveLength(2));
     expect(capAt(1).awaited).toBe(true);
     expect(capAt(1).seq as number).toBeGreaterThan(capAt(0).seq as number);
-    expect(capAt(1).memberCards).toEqual(capAt(0).memberCards);
+    // With the card the knock is sealed to, as in the first.
+    for (const cap of [capAt(0), capAt(1)]) expect(cap).toMatchObject({ memberCards: [card], passPrivate: true });
     await vi.waitFor(() => expect(sent('ysync').length).toBeGreaterThan(asked), { timeout: 1000 });
     removePass('unanswered');
   }, 10_000);

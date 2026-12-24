@@ -315,13 +315,14 @@ import {
   startReveal, startSave, wipeClipboard, wipeWanted, wordsExpireIn, CLIPBOARD_WIPE_MS,
 } from "./bankBackup";
 import type { BankBackupUi } from "./bankBackup";
-import { hasNativeShell, openBackup } from "./nativeShell";
+import { hasNativeShell, openBackup, type NativeBackupAnswer } from "./nativeShell";
 import { phoneBookIconSvg, phoneBookIndicator } from "./phoneBook";
 import { CHIA_LANE_BUTTON_ID, chiaLaneRow, laneKeyRepeat, laneTurnOf, shareCardFeedback, turnChiaLane } from "./chiaLane";
 import { LIST_ME_BUTTON_ID, listMeRow, listMeStands, listMeTarget, listMeTurnOf, turnListMe, type ListMeTarget } from "./listMe";
 import {
-  FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint,
-  findMeNeeds, findMeScrollTop, findMeView, invitesByCard, letFriendsFindMe, markFindMeAsked, type FindMeTurn,
+  FIND_ME_BUTTON_ID, FIND_ME_HINT, FIND_ME_LATER_ID, FIND_ME_PANEL_ID, findMeAsked, findMeDone, findMeEndHint, findMeFailureStands,
+  findMeFailureText, findMeLater, findMeNeeds, findMeRoom, findMeScrollTop, findMeView, invitesByCard, letFriendsFindMe, markFindMeAsked,
+  type FindMeFailure, type FindMeRoom, type FindMeRoomNow, type FindMeTurn,
 } from "./findMe";
 import { BEACON_BUTTON_ID, beaconRow, beaconStands, beaconTarget, beaconTurnOf, turnBeacon, type BeaconTarget } from "./beaconSwitch";
 import { FAIR_ONLY_BUTTON_ID, fairOnlyArm, fairOnlyArmOf, fairOnlyRow, fairOnlyStands, fairOnlyTurnOf, FAIR_ONLY_NOT_CONFIRMED, turnFairOnly, type FairOnlyArmed } from "./fairOnlySwitch";
@@ -575,7 +576,7 @@ import {
   writeDhtNote,
 } from "./lastRoomKeeper";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
-import { playerAskedFor, playerWaitsFor } from "./roomAsked";
+import { playerAskedAt, playerAskedFor, playerWaitsFor } from "./roomAsked";
 import { RoomWait } from "./roomWait";
 import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
@@ -1859,14 +1860,18 @@ async function turnListMeSwitch(on: boolean): Promise<void> {
  *  invite went unanswered, which the offer stands for; armed and waiting
  *  for CONFIRM (for the network and the node whose warning was read, and no
  *  other: a fingerprint that names another disarms it); a turn in flight;
- *  and the last turn's failure. The player's answer is kept in this
- *  computer's storage, and in `findMeAnswered` for the run where that
- *  storage keeps nothing. */
+ *  and the last turn's failure, while its words hold. The player's answer is
+ *  kept in this computer's storage, and in `findMeAnswered` for the run where
+ *  that storage keeps nothing. */
 let findMeFor: string | null = null;
 let findMeArmed: ListMeTarget | null = null;
 let findMeTurning: FindMeTurn | null = null;
-let findMeError: string | null = null;
+let findMeFailed: FindMeFailure | null = null;
 let findMeAnswered = false;
+/** What the desktop app answered when it was asked whether it can show a new
+ *  wallet's 24 words (askAppForWords), and for which node and network; null
+ *  while it has not answered yet. */
+let findMeApp: { asked: ListMeTarget; answer: NativeBackupAnswer | null } | null = null;
 /** When the switch last changed what it does (LIST ME's rule: a tap within
  *  BANK_SETTLE_MS of that is no decision). */
 let findMeChangedAt = 0;
@@ -1900,7 +1905,7 @@ function sayInAccess(msg: string): void {
  *  ME to CONFIRM to the turn. */
 function renderFindMe(): void {
   const fp = localNodeLive ? localFingerprint : null;
-  const view = findMeView(fp, hasNativeShell(), { offered: findMeFor !== null, armed: listMeStands(findMeArmed, fp), turning: findMeTurning, error: findMeError });
+  const view = findMeView(fp, findMeShell(), { offered: findMeFor !== null, armed: listMeStands(findMeArmed, fp), turning: findMeTurning, failed: findMeFailed });
   const panel = document.getElementById(FIND_ME_PANEL_ID);
   if (!panel) return;
   const line = (id: string, text: string | null): void => {
@@ -1945,8 +1950,9 @@ function renderFindMe(): void {
   const later = document.getElementById(FIND_ME_LATER_ID);
   if (later) later.hidden = !view.later;
   // When the switch comes to do something else (the offer first shown,
-  // CONFIRM under its warning), it and the words above it are in sight.
-  if (changed && b && accessViewOnScreen()) bringFindMeIntoView();
+  // CONFIRM under its warning), it and the words above it are in sight, on a
+  // phone that is out of sight for the moment too.
+  if (changed && b) bringFindMeIntoView();
 }
 
 /** 🤝 The offer stands far down ACCESS, below the room list, and its
@@ -1978,48 +1984,93 @@ function roomHasAnswered(roomId: string): boolean {
   return state === "ready" || (state === "current" && yjsSync?.roomId === roomId && roomIsHere(yjsSync));
 }
 
-/** 🤝 Offer LET FRIENDS FIND ME for `roomId`, whose pass the player pasted
- *  and which has not answered: the list has given it up for now, or they
- *  stand in it and it is not here. Only for a private invite, whose pass
- *  carries a card to knock on; only where the step would do something for
- *  the node that answers (findMe.ts `findMeNeeds`); and only until the
- *  player has answered it once on this computer. With ACCESS not on screen
- *  a hint over the room says where it is. */
-function offerFindMe(roomId: string): void {
-  if (findMeAnswered || findMeAsked(findMeStore())) return;
-  const state = passState(roomId);
-  if (state !== "offline" && (state !== "current" || roomHasAnswered(roomId))) return;
-  const seed = passSeed(roomId);
-  if (!seed || !invitesByCard(decodeBootstrapInput(seed))) return;
-  if (!findMeNeeds(localNodeLive ? localFingerprint : null, hasNativeShell())) return;
-  if (findMeFor !== roomId) {
-    findMeFor = roomId;
+/** 🤝 Whether a new wallet's 24 words can be shown here: the page runs in
+ *  the desktop app, and the app has said so for the node that answers. */
+function findMeShell(): boolean {
+  return hasNativeShell() && findMeApp?.answer === "not_on" && listMeStands(findMeApp.asked, localNodeLive ? localFingerprint : null);
+}
+
+/** 🤝 Ask the desktop app whether it could show a new wallet's 24 words,
+ *  before an offer that would make one. By BACK UP's own command, the one
+ *  the page has: with no wallet on it opens no window, and answers `not_on`
+ *  where the app holds the channel to this node and is on its network, or
+ *  why it could not (src-tauri reveal.rs `hello_gate`). A node the app did
+ *  not start would not make the wallet at all. Once for a node; an answer
+ *  that may pass is asked for again at the next fingerprint round. Not while
+ *  the Bank makes a wallet, whose window is the Bank's to open. */
+function askAppForWords(fp: LocalFingerprint | null): void {
+  const target = listMeTarget(fp);
+  if (!target || bankWalletTurning || (findMeApp && listMeStands(findMeApp.asked, fp))) return;
+  const asking = { asked: target, answer: null as NativeBackupAnswer | null };
+  findMeApp = asking;
+  void openBackup().then((answer) => {
+    if (findMeApp !== asking) return;
+    asking.answer = answer;
+    renderFindMe();
+    considerFindMe();
+  });
+}
+
+/** 🤝 The rooms of the player's list as the offer sees them (findMe.ts
+ *  `findMeRoom`). No list gives up a room the player stands in, so that one
+ *  has had its time after as long as a room of the list is given. */
+function findMeRooms(): FindMeRoom[] {
+  const home = homeAtVat()?.roomId;
+  return listPasses().map(({ roomId, seed }) => {
+    const asked = playerAskedAt(roomId);
+    const state = passState(roomId);
+    return {
+      roomId,
+      asked,
+      late: asked !== null && Date.now() - asked >= LOAD_TIMEOUT_MS && (state === "offline" || state === "current"),
+      answered: roomHasAnswered(roomId),
+      home: roomId === home,
+      shares: readShareCard(roomId),
+      byCard: () => invitesByCard(decodeBootstrapInput(seed)),
+    };
+  });
+}
+
+/** 🤝 LET FRIENDS FIND ME as things stand: made for a room the player asked
+ *  for whose private invite has not answered, handed on to another such room
+ *  when that one needs it no longer (it answered, its pass was removed, Share
+ *  Card is off there), and gone when there is none. Made only where the step
+ *  would do something for the node that answers (findMe.ts `findMeNeeds`),
+ *  and until the player has answered it once on this computer. Looked at
+ *  whenever one of these may have changed. Offering turns nothing on, and a
+ *  turn in flight is left to end. */
+function considerFindMe(): void {
+  if (findMeTurning) return;
+  const fp = localNodeLive ? localFingerprint : null;
+  if (findMeFor === null && (findMeAnswered || findMeAsked(findMeStore()) || !findMeNeeds(fp, hasNativeShell()))) return;
+  const room = findMeRoom(findMeFor, findMeRooms());
+  if (room !== null && findMeNeeds(fp, hasNativeShell()) === "wallet") askAppForWords(fp);
+  if (findMeFor === null) {
+    if (room === null || !findMeNeeds(fp, findMeShell())) return;
+    findMeFor = room;
+    renderFindMe();
+    // With ACCESS not on screen a hint over the room says where it is.
+    if (!accessViewOnScreen()) showHint(FIND_ME_HINT, 8000);
+    return;
+  }
+  if (room === findMeFor) return;
+  // Handed on, it stands as it stood: the CONFIRM the player is reading names
+  // a node and a network and no room, and a failure is not lost.
+  findMeFor = room;
+  if (room === null) {
+    // A failure whose words hold goes to the feedback line with the offer: it
+    // may say that a wallet was made, whose 24 words want writing down.
+    if (findMeFailed) sayInAccess(findMeFailureText(findMeFailed, fp, hasNativeShell()));
     findMeArmed = null;
-    findMeError = null;
+    findMeFailed = null;
   }
   renderFindMe();
-  if (!accessViewOnScreen()) showHint(FIND_ME_HINT, 8000);
 }
 
-/** 🤝 The same offer for a room the player has asked for and stands in, or
- *  is on the way into. No list gives that one up, so it is offered here,
- *  after as long as a room of the list is given to answer. */
-function offerFindMeInside(roomId: string): void {
-  window.setTimeout(() => offerFindMe(roomId), LOAD_TIMEOUT_MS);
-}
-
-/** 🤝 The offer goes when its room no longer needs it: the room answered,
- *  or its pass was removed. A turn in flight is left to end. */
-function reconcileFindMe(): void {
-  if (findMeFor === null || findMeTurning) return;
-  if (passSeed(findMeFor) !== null && !roomHasAnswered(findMeFor)) return;
-  // A failure that still stands goes to the feedback line with the offer:
-  // it may say that a wallet was made, whose words want writing down.
-  if (findMeError) sayInAccess(findMeError);
-  findMeFor = null;
-  findMeArmed = null;
-  findMeError = null;
-  renderFindMe();
+/** 🤝 The same once the room the player has just asked for has had its time,
+ *  and a little: a room they stand in is given up by no list. */
+function considerFindMeInTime(): void {
+  window.setTimeout(considerFindMe, LOAD_TIMEOUT_MS + 500);
 }
 
 /** 🤝 NOT NOW is an answer: nothing is turned on, and the offer is not made
@@ -2030,9 +2081,18 @@ function declineFindMe(): void {
   markFindMeAsked(findMeStore());
   findMeFor = null;
   findMeArmed = null;
-  findMeError = null;
+  findMeFailed = null;
   renderFindMe();
-  sayInAccess(FIND_ME_LATER);
+  sayInAccess(findMeLater(localNodeLive ? localFingerprint : null, hasNativeShell()));
+}
+
+/** 🤝 Where the room of the invite stands, for what ACCESS says of it once
+ *  the turn is done (findMe.ts `findMeDone`). */
+function findMeRoomNow(roomId: string): FindMeRoomNow {
+  if (passSeed(roomId) === null) return "gone";
+  const inside = passState(roomId) === "current";
+  if (roomHasAnswered(roomId)) return inside ? "here" : "ready";
+  return inside ? "inside" : "listed";
 }
 
 /** 🤝 CONFIRM (findMe.ts `letFriendsFindMe`): the SSF wallet where there is
@@ -2044,13 +2104,13 @@ async function turnFindMe(): Promise<void> {
   if (findMeTurning || bankWalletTurning || listMeTurning) return;
   const roomId = findMeFor;
   const armedFor = findMeArmed;
-  const shell = hasNativeShell();
+  const shell = findMeShell();
   const before = localNodeLive ? localFingerprint : null;
   const needs = findMeNeeds(before, shell);
   if (!roomId || !needs) return;
   findMeTurning = { needs, step: needs };
   findMeArmed = null;
-  findMeError = null;
+  findMeFailed = null;
   renderFindMe();
   const result = await letFriendsFindMe({
     armedFor,
@@ -2084,28 +2144,38 @@ async function turnFindMe(): Promise<void> {
   findMeTurning = null;
   findMeChangedAt = performance.now();
   const after = localNodeLive ? localFingerprint : null;
+  const net = after?.chia_net ?? null;
   // 🏦 A wallet this step made shows its 24 words in the desktop app's own
   // window, masked, with SHOW behind a fresh click of its own (the Bank's
   // rule after CREATE). Only with the offer still on screen: a player who
-  // has walked on finds the words in the Bank's BACK UP, and is told so.
-  const opens = result.madeWallet && accessViewOnScreen() && backupMode(after, shell) === "native" && opensAfterTurnOn(before, after, bankBackupPage, shell);
+  // has walked on finds the words in the Bank, and is told so.
+  const opens = result.madeWallet && accessViewOnScreen() && backupMode(after, hasNativeShell()) === "native" && opensAfterTurnOn(before, after, bankBackupPage, hasNativeShell());
+  let said = "";
   if (result.ok) {
     findMeAnswered = true;
     markFindMeAsked(findMeStore());
     findMeFor = null;
-    // The player asked for that room again, by this: its cap says so to
-    // the node, and the room is asked for again, by the session that warms
-    // it (roomPasses.ts askAgain) or by the one the player stands in.
-    const inside = passState(roomId) === "current";
-    askForRoom(roomId);
-    askAgain(roomId);
-    if (inside) yjsSync?.resync();
-    if (after?.chia_net) sayInAccess(findMeDone(after.chia_net, { madeWallet: result.madeWallet, window: opens, inside }));
+    const now = findMeRoomNow(roomId);
+    if (now === "listed" || now === "inside") {
+      // The player asked for that room again, by this: its cap says so to
+      // the node, and the room is asked for again, by the session that warms
+      // it (roomPasses.ts askAgain) or by the one the player stands in.
+      askForRoom(roomId);
+      askAgain(roomId);
+      if (now === "inside") yjsSync?.resync();
+    }
+    if (net) {
+      said = findMeDone(net, now, !result.madeWallet ? "none" : opens ? "open" : "bank");
+      sayInAccess(said);
+    }
   } else {
-    findMeError = result.error;
-    // The room may have answered while the turn ran: then the offer goes,
-    // and why the turn failed stands in the feedback line.
-    reconcileFindMe();
+    findMeFailed = result;
+    // The panel says why for as long as the offer stands for what the node
+    // now holds. Where it does not, or no node answers, the feedback line
+    // says it.
+    if (!findMeNeeds(after, findMeShell())) sayInAccess(findMeFailureText(result, after, hasNativeShell()));
+    // The room may have answered while the turn ran: then the offer goes.
+    considerFindMe();
   }
   renderFindMe();
   renderListMeRow();
@@ -2113,7 +2183,14 @@ async function turnFindMe(): Promise<void> {
   // With ACCESS out of sight its line goes unread: a hint over the room
   // says how the turn ended, and where a new wallet's words are.
   if (!accessViewOnScreen()) showHint(findMeEndHint(result.ok, result.madeWallet), 8000);
-  if (opens) void openBankBackupWindow();
+  if (!opens) return;
+  // The window has the last word on the words: it closed with them marked
+  // saved or not, or it would not open. A line that ACCESS has written over
+  // since is left alone.
+  const answer = await openBankBackupWindow();
+  if (net && said && document.getElementById("access-feedback")?.textContent === said) {
+    sayInAccess(findMeDone(net, findMeRoomNow(roomId), answer ?? "bank"));
+  }
 }
 
 /** 🔦 Ask the node to light its beacon or put it out for its network, then
@@ -4509,7 +4586,7 @@ async function joinRoomAtEpoch(
     noteLastRoom(activeBootstrap, getDefaultRoomId());
     noteBoundReached(sync);
     noteEntered();
-    reconcileFindMe(); // 🤝 LET FRIENDS FIND ME stood for a room that has now answered
+    considerFindMe(); // 🤝 LET FRIENDS FIND ME may have stood for this room, which has now answered
   });
   fileHomePass();
   if (boot.roomId === savedHome(getIdentityPub())?.roomId) {
@@ -7870,9 +7947,10 @@ async function copyBankBackup(): Promise<void> {
 /** 🖥️ OPEN BACKUP WINDOW (bankBackup.ts `runBackupWindow`): the desktop
  *  app shows the 24 words in a window of its own, and answers only how it
  *  closed; the page sends the node nothing about the words. One at a time:
- *  a tap while the window is out does nothing. */
-async function openBankBackupWindow(): Promise<void> {
-  await runBackupWindow({
+ *  a tap while the window is out does nothing. Returns that answer, or null
+ *  where it was not asked. */
+async function openBankBackupWindow(): Promise<NativeBackupAnswer | null> {
+  const answer = await runBackupWindow({
     get: () => bankBackup,
     set: (next) => {
       if (setBankBackup(next)) renderBankApp();
@@ -7884,6 +7962,7 @@ async function openBankBackupWindow(): Promise<void> {
     now: () => performance.now(),
   });
   renderBankApp();
+  return answer;
 }
 
 /** ⛓️ A balance read that came due while the Bank was off screen, and waits
@@ -12045,6 +12124,21 @@ function setupSpacePhoneOverlay() {
       // so arm an auto-enter — we still wait for it to warm to READY (the
       // sync-before-enter gate, #60) before swapping, so you never land in a
       // half-loaded room, but you no longer have to notice + click ENTER.
+      // 🚪 A pass to the room the player stands in warms nothing: it is the
+      // live session that takes on the computers it names, and their cards
+      // with them (NetworkProvider takePassRoutes), and asks them at once.
+      if (yjsSync && result.roomId === activeBootstrap?.roomId) {
+        const pass = decodeBootstrapInput(raw);
+        if (pass) activeBootstrap = networkProvider.takePassRoutes(pass) ?? activeBootstrap;
+        yjsSync.resync();
+        roomWait.forPass(result.roomId);
+        setAccessFeedback(
+          roomIsHere(yjsSync)
+            ? "You are in that room already. The pass is kept in your list."
+            : "🛰️ You are in that room already, and it has not answered yet. The computers this pass names are asked too, and the room comes up around you once one of them answers.",
+        );
+        return;
+      }
       roomWait.forPass(result.roomId);
       setAccessFeedback(
         `🛰️ Connecting to that room — you'll be taken in automatically once it's ready. ` +
@@ -12151,17 +12245,16 @@ function setupSpacePhoneOverlay() {
         `Couldn't reach that room yet — it may be offline or still hole-punching. ` +
           `It's saved in your list; tap ENTER to retry.`,
       );
-      // 🤝 A private invite that went unanswered: where this computer can
-      // write no Chia knock yet, the way to one is offered here (findMe.ts).
-      offerFindMe(rid);
     } else if (state === "current") {
       roomWait.clear(); // already there
     }
   });
-  // 🤝 LET FRIENDS FIND ME (findMe.ts), LIST ME's rules: the switch arms
-  // CONFIRM, CONFIRM takes a fresh tap, and NOT NOW is an answer. The offer
-  // goes once its room has answered or its pass is removed.
-  subscribePasses(reconcileFindMe);
+  // 🤝 LET FRIENDS FIND ME (findMe.ts): a private invite that went unanswered,
+  // whichever room is waited for above. Where this computer can write no Chia
+  // knock yet, the way to one is offered under the line just written. LIST
+  // ME's rules: the switch arms CONFIRM, and CONFIRM takes a fresh tap, as
+  // does NOT NOW, which is an answer.
+  subscribePasses(considerFindMe);
   const findMeBtn = document.getElementById(FIND_ME_BUTTON_ID) as HTMLButtonElement | null;
   if (findMeBtn) {
     findMeBtn.addEventListener("click", (e) => {
@@ -12178,7 +12271,7 @@ function setupSpacePhoneOverlay() {
       if (act !== "arm" && !freshTap((e as MouseEvent).detail, performance.now(), findMeChangedAt)) return;
       if (act === "arm") {
         findMeArmed = listMeTarget(localNodeLive ? localFingerprint : null);
-        findMeError = null;
+        findMeFailed = null;
         findMeChangedAt = performance.now();
         renderFindMe();
         return;
@@ -12190,9 +12283,11 @@ function setupSpacePhoneOverlay() {
       if (laneKeyRepeat(e)) e.preventDefault();
     });
   }
-  // NOT NOW is an answer for good, so it is taken only where it can be read.
-  document.getElementById(FIND_ME_LATER_ID)?.addEventListener("click", () => {
-    if (accessViewOnScreen()) declineFindMe();
+  // NOT NOW is an answer for good, so it is taken only where it can be read,
+  // and from a tap that was meant for it: the view scrolls to the offer by
+  // itself, under a finger that may have been on its way to something else.
+  document.getElementById(FIND_ME_LATER_ID)?.addEventListener("click", (e) => {
+    if (accessViewOnScreen() && freshTap((e as MouseEvent).detail, performance.now(), findMeChangedAt)) declineFindMe();
   });
 
   // Room access mode selector (public-doors): the DEED HOLDER sets
@@ -12290,9 +12385,13 @@ const FINGERPRINT_PROBE_MS = 3_000;
 /** The newest probe: an older one still in flight when a newer one has
  *  decided must not restore the trust the newer one withdrew. */
 let fingerprintProbeGen = 0;
+/** Settles once the newest probe has decided. */
+let fingerprintDecided: Promise<void> = Promise.resolve();
 
 async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   const gen = ++fingerprintProbeGen;
+  let decided: (by?: Promise<void>) => void = () => {};
+  fingerprintDecided = new Promise<void>((done) => { decided = done; });
   let fingerprint: LocalFingerprint | null = null;
   let nodeOrigin = "";
   // The node's HTTP origin as this page finds it: 8080, or 8081 when 8080
@@ -12327,10 +12426,18 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
       window.clearTimeout(deadline);
     }
   }
-  // A newer probe decided meanwhile (the panel's interval, a startup retry):
+  // A newer probe began meanwhile (the panel's interval, a startup retry):
   // its verdict stands, and this older one changes nothing — least of all
-  // the trust the newer one withdrew.
-  if (gen !== fingerprintProbeGen) return localFingerprint;
+  // the trust the newer one withdrew. It waits for that verdict: whoever
+  // asked after turning a switch would otherwise be handed the fingerprint
+  // from before the turn, and take the turn for one that failed.
+  if (gen !== fingerprintProbeGen) {
+    const newer = fingerprintDecided;
+    decided(newer);
+    await newer;
+    return localFingerprint;
+  }
+  decided();
   // Media from the node's origin plays in the theatre without asking
   // (tvConsent.ts) — ONLY while the node answers as ours, with a fingerprint
   // that meets its contract, not merely on a loopback port. The trust is
@@ -12365,6 +12472,7 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
       beaconArmed = null;
       fairOnlyArmed = null;
       findMeArmed = null;
+      findMeApp = null; // the app is asked anew once a node answers
     }
     if (backupMoved || (wasLive && document.getElementById("phone-app-bank")?.classList.contains("active"))) renderBankApp();
     // 🛰️ The title's steps say so too (firstRunSteps.ts): a node that stopped
@@ -12401,8 +12509,13 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   if (!beaconStands(beaconArmed, fingerprint)) beaconArmed = null;
   // 🔒 And for a FAIR ONLY turn armed on another node.
   if (!fairOnlyStands(fairOnlyArmed, fingerprint)) fairOnlyArmed = null;
-  // 🤝 And for a LET FRIENDS FIND ME armed on another node or network.
+  // 🤝 And for a LET FRIENDS FIND ME armed on another node or network. What
+  // its last turn failed at goes once it is so no longer (LIST ME turned on
+  // in the Network rows, say), and an app that could not show a new wallet's
+  // words is asked again.
   if (!listMeStands(findMeArmed, fingerprint)) findMeArmed = null;
+  if (findMeFailed && !findMeFailureStands(findMeFailed, fingerprint)) findMeFailed = null;
+  if (findMeApp?.answer && findMeApp.answer !== "not_on") findMeApp = null;
   localNodeOrigin = nodeOrigin;
   localNodeLive = true;
   // 🛰️ The title's steps read the node, the Phone Book and the wallet from
@@ -12439,6 +12552,7 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   renderBeaconRow();
   renderFairOnlyRow();
   renderFindMe();
+  considerFindMe();
   refileHolderNode(); // 🤝 this computer's node, or its routes, may have changed
   return fingerprint;
 }
@@ -13036,6 +13150,7 @@ function setupNetworkDetailsPanel() {
       // reading the stored ON and the node keeps handing our card out.
       if (roomId) setShareCard(roomId, on);
       void networkProvider.refreshRoomCap();
+      considerFindMe(); // 🤝 no knock is written for a room where it is off
       if (feedback) {
         // ⛓️ chiaLane.ts words it, and says so while Chia is off.
         feedback.textContent = shareCardFeedback(on, localNodeLive ? localFingerprint?.chia_lane : undefined);
@@ -13927,9 +14042,9 @@ const roomWait = new RoomWait(askForRoom);
  *  sends one here: a knock queued for it counts as waited for from then on. */
 function askForRoom(roomId: string): void {
   playerAskedFor(roomId);
+  considerFindMeInTime();
   if (activeBootstrap?.roomId !== roomId) return;
   void networkProvider.refreshRoomCap();
-  offerFindMeInside(roomId);
 }
 
 /** Enter a room from its pass — the ACCESS beam, now fast because a READY
@@ -14238,7 +14353,7 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
       // 🚪 A jump into a room that has not answered is an ask for it, like
       // the paste that put it on this list.
       playerAskedFor(e.roomId);
-      offerFindMeInside(e.roomId);
+      considerFindMeInTime();
       void enterRoomFromPass(e.seed);
     });
     actions.append(jump);

@@ -49,6 +49,12 @@ export class RoomAsks {
     this.at.delete(roomId);
     return false;
   }
+
+  /** When the player asked for `roomId`, on this list's clock, while they wait
+   *  for it; null once they do not. */
+  askedAt(roomId: string): number | null {
+    return this.waitsFor(roomId) ? this.at.get(roomId) ?? null : null;
+  }
 }
 
 const asks = new RoomAsks();
@@ -63,4 +69,10 @@ export function playerAskedFor(roomId: string): void {
  *  sends for that room (NetworkProvider `setAwaitedProbe`). */
 export function playerWaitsFor(roomId: string): boolean {
   return asks.waitsFor(roomId);
+}
+
+/** When the player asked for `roomId` (ms, `Date.now`), while they wait for
+ *  it; null once they do not (main.ts: LET FRIENDS FIND ME). */
+export function playerAskedAt(roomId: string): number | null {
+  return asks.askedAt(roomId);
 }

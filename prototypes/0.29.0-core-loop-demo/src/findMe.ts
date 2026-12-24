@@ -11,29 +11,33 @@
 // player says so. The two switches are in two other apps of the phone, and
 // nothing at the door said that they are what is missing.
 //
-// So when a private invite the player has just pasted has not answered
-// (roomPasses.ts ends its wait after 25 s; the node keeps trying), or they
-// jumped into its room and nobody there has answered as long, ACCESS offers
-// both in one step: LET FRIENDS FIND ME, then ⚠ CONFIRM under one warning
-// that says of each of the two what the Bank's CREATE and LIST ME say of
-// it, in fewer words. Nothing is turned on before that CONFIRM, the
-// answer is asked for once on this computer (NOT NOW is an answer), and
-// both switches stay where they were, to turn off again.
+// So when the room of a private invite the player asked for has not answered
+// (roomPasses.ts ends its wait after 25 s, the node keeps trying; a room they
+// jumped into is given as long), ACCESS offers both in one step: LET FRIENDS
+// FIND ME, then ⚠ CONFIRM under one warning that says of each of the two what
+// the Bank's CREATE and LIST ME say of it, in fewer words. Nothing is turned
+// on before that CONFIRM, the answer is asked for once on this computer (NOT
+// NOW is an answer), and both switches stay where they were, to turn off
+// again.
 //
 // It is offered only where it can do the whole of it: on a network of real
 // coins, to a player who never chose for or against LIST ME, with a wallet
 // that is on already or one the desktop app can make and show the 24 words
-// of in its own window. Everything else is the Bank's and the Network
-// rows' to say: a wallet from before that is switched off, one the node's
-// environment holds off, an older node, Chia off on this computer.
+// of in its own window (the app is asked first), for a room where their
+// Share Card is on, without which the node knocks on nobody there. Everything
+// else is the Bank's and the Network rows' to say: a wallet from before that
+// is switched off, one the node's environment holds off, an older node, Chia
+// off on this computer.
 //
-// This module decides when the offer stands and what it says, and runs the
-// two turns in their order, so all of it is tested without main.ts. The
-// requests themselves are bankWallet.ts's and listMe.ts's.
+// This module decides when the offer stands, for which room, and what it
+// says, and runs the two turns in their order, so all of it is tested without
+// main.ts. The requests themselves are bankWallet.ts's and listMe.ts's.
 
+import { BACKUP_WINDOW_LABEL, BACKUP_WINDOW_LINES } from './bankBackup';
 import { mintsOnlyInApp, type TurnResult } from './bankWallet';
 import type { ChiaNetwork } from './chiaNetwork';
 import { listMeStands, type ListMeTarget } from './listMe';
+import type { NativeBackupAnswer } from './nativeShell';
 import type { LocalFingerprint } from './nodeFingerprint';
 import { memberCardsOf } from './network/roomCap';
 
@@ -61,10 +65,50 @@ export function invitesByCard(boot: { memberHints?: Parameters<typeof memberCard
   return memberCardsOf(boot?.memberHints).length > 0;
 }
 
+/** A room of the player's list, as the offer sees it. */
+export interface FindMeRoom {
+  roomId: string;
+  /** When the player last asked for it (roomAsked.ts), or null where they do
+   *  not wait for it. */
+  asked: number | null;
+  /** It has had its time to answer: the list gave it up for now, or the
+   *  player has waited in it for as long. */
+  late: boolean;
+  /** It has answered: READY in the list, or here around the player. */
+  answered: boolean;
+  /** The player's own home, whose silence has words of its own (vatTrip.ts). */
+  home: boolean;
+  /** Their Share Card is on there. Off, the node knocks on nobody for it. */
+  shares: boolean;
+  /** Its pass is a private invite ([`invitesByCard`]). Asked last: it reads
+   *  the pass. */
+  byCard(): boolean;
+}
+
+/** The room the offer stands for, out of the player's list. The one it
+ *  stands for already (`standing`) keeps it for as long as a knock could help
+ *  there, a wait that began anew included. Otherwise it goes to the room they
+ *  asked for last among those that have had their time: an invite pasted
+ *  meanwhile, or a room entered, takes it from none of them. None: there is
+ *  nothing to offer it for, and one that stood goes. */
+export function findMeRoom(standing: string | null, rooms: readonly FindMeRoom[]): string | null {
+  const helps = (r: FindMeRoom): boolean => !r.answered && r.shares && r.byCard();
+  const now = rooms.find((r) => r.roomId === standing);
+  if (now && helps(now)) return now.roomId;
+  let room: string | null = null;
+  let last = -Infinity;
+  for (const r of rooms) {
+    if (r.asked === null || r.asked <= last || !r.late || r.home || !helps(r)) continue;
+    room = r.roomId;
+    last = r.asked;
+  }
+  return room;
+}
+
 /** What the offer would turn on for the node that answers, or none where it
- *  is not offered. `shell`: the page runs in the desktop app
- *  (nativeShell.ts `hasNativeShell`), whose window shows a new wallet's 24
- *  words.
+ *  is not offered. `shell`: the page runs in the desktop app, and the app has
+ *  said that its window can show a new wallet's 24 words (main.ts asks it
+ *  before the offer is made).
  *
  *  None on a test network (LIST ME starts on there, and the node keeps a
  *  wallet by itself), with Chia off on this computer, and on a network or
@@ -94,13 +138,33 @@ export interface FindMeTurn {
   step: FindMeStep;
 }
 
+/** A turn that did not finish: the step it ended at, whether this step made
+ *  an SSF wallet (or the node answered that it did), and what there is to
+ *  say. `unknown`: no node answered afterwards, so what came on is not known,
+ *  which is over once one answers again. */
+export interface FindMeFailure {
+  at: FindMeStep;
+  madeWallet: boolean;
+  error: string;
+  unknown?: true;
+}
+
+/** Whether the words of a turn that did not finish still hold for the node
+ *  that answers now: not once LIST ME is on there, whoever turned it on; not
+ *  that the wallet could not be made, beside one that is on; and not that it
+ *  is unknown what came on. */
+export function findMeFailureStands(failed: FindMeFailure, fp: LocalFingerprint): boolean {
+  if (failed.unknown || fp.chia_listing?.on) return false;
+  return !(failed.at === 'wallet' && fp.chia_wallet?.state === 'on');
+}
+
 /** The page's own part: the offer stands for a room, CONFIRM is armed, a
  *  turn is in flight, and the last turn's failure. */
 export interface FindMeUi {
   offered: boolean;
   armed: boolean;
   turning: FindMeTurn | null;
-  error: string | null;
+  failed: FindMeFailure | null;
 }
 
 /** What the switch does when tapped: `arm` shows the warning and CONFIRM,
@@ -126,10 +190,29 @@ export interface FindMeView {
 const LIST_ME_WHERE = '⚙️ SETTINGS → 🌐 NETWORK';
 const BANK = '🏦 BANK';
 const WALLET_WHERE = `the SpacePhone's ${BANK}`;
+/** The one control that shows a wallet's 24 words here, and where it is. */
+const WORDS_WHERE = `${BACKUP_WINDOW_LABEL} in ${WALLET_WHERE}`;
+
+/** Whether the SSF wallet that is on has 24 words the player has not marked
+ *  saved, and the desktop app is there to show them (`shell`). */
+function wordsOwed(fp: LocalFingerprint | null | undefined, shell: boolean): boolean {
+  const w = fp?.chia_wallet;
+  return shell && w?.state === 'on' && w.mnemonic === true && w.backed_up !== true;
+}
+
+/** A reason in this app's own words. The node, the Bank and LIST ME say
+ *  "your station node"; here that is the node on the player's computer, the
+ *  station being the one they are all in. The full stop goes: the sentence
+ *  around it has one. */
+const plainly = (why: string): string =>
+  why
+    .replace(/\b(your|this) station node\b/gi, (said) => (/^[A-Z]/.test(said) ? 'The node on your computer' : 'the node on your computer'))
+    .replace(/\bstation node\b/gi, 'node')
+    .replace(/[\s.]+$/, '');
 
 /** Why the offer stands, and what the button does. */
 export function findMeOffer(needs: FindMeNeeds): string {
-  const reach = 'That room has not answered yet. The computer that invited you may sit behind a router that yours cannot get through by itself. Your computer keeps trying, and it can also knock on that computer through Chia, so that it calls yours back.';
+  const reach = 'A room you asked for has not answered yet. The computer that invited you may sit behind a router that yours cannot get through by itself. Your computer keeps trying, and it can also knock on that computer through Chia, so that it calls yours back.';
   return needs === 'wallet'
     ? `${reach} A knock is written only once you have an SSF wallet and LIST ME is on. LET FRIENDS FIND ME sets up both in one step.`
     : `${reach} A knock is written only while LIST ME is on. LET FRIENDS FIND ME turns it on.`;
@@ -183,7 +266,7 @@ export function findMeView(fp: LocalFingerprint | null | undefined, shell: boole
   const needs = findMeNeeds(fp, shell);
   const net = fp?.chia_net;
   if (!needs || !net) return NONE;
-  const error = ui.error ?? null;
+  const error = ui.failed && findMeFailureText(ui.failed, fp, shell);
   if (ui.armed) {
     return {
       text: null,
@@ -239,40 +322,75 @@ export const FIND_ME_NOT_CONFIRMED = 'That was not confirmed for the node that a
 /** The page's own words for a request that never reached the node. */
 const NO_ANSWER = 'the node on your computer could not be reached';
 
-export const findMeWalletFailed = (why: string): string => `Your SSF wallet could not be made: ${why}. LIST ME was left off.`;
+export const findMeWalletFailed = (why: string): string => `Your SSF wallet could not be made: ${plainly(why)}. LIST ME was left off.`;
 /** The node answered that the wallet is on, and its fingerprint does not
  *  show one: LIST ME is not asked for, and the Bank says what is there. */
-export const FIND_ME_WALLET_UNSEEN = `Your computer answered that it made the SSF wallet, but it does not show one on now, so LIST ME was left off. Look in ${WALLET_WHERE}: if a wallet is on there, write down its 24 words (BACK UP), then turn LIST ME on in ${LIST_ME_WHERE}.`;
-export const findMeListFailed = (why: string): string => `LIST ME could not be turned on: ${why}.`;
+export const FIND_ME_WALLET_UNSEEN = `Your computer answered that it made the SSF wallet, but it does not show one on now, so LIST ME was left off. Look in ${WALLET_WHERE}: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}), then turn LIST ME on in ${LIST_ME_WHERE}.`;
+/** No node answered after the wallet's turn: it may have made one. */
+export const FIND_ME_WALLET_UNKNOWN = `Your computer stopped answering, so it is not known yet whether it made your SSF wallet. LIST ME was left off. Look in ${WALLET_WHERE} in a minute: if a wallet is on there, write down its 24 words (${BACKUP_WINDOW_LABEL}).`;
+export const findMeListFailed = (why: string): string => `LIST ME could not be turned on: ${plainly(why)}.`;
 /** The wallet came on and LIST ME did not: the wallet stays, and its words
- *  still want writing down. */
+ *  want writing down ([`findMeFailureText`]). */
 export const findMeListFailedAfterWallet = (why: string): string =>
-  `Your SSF wallet is made, but LIST ME could not be turned on: ${why}. Write down the wallet's 24 words (${WALLET_WHERE}, BACK UP), and turn LIST ME on in ${LIST_ME_WHERE}.`;
+  `Your SSF wallet is made, but LIST ME could not be turned on: ${plainly(why)}. Turn it on in ${LIST_ME_WHERE}, or tap LET FRIENDS FIND ME again.`;
+/** No node answered after LIST ME's turn: it may be on. */
+export const findMeListUnknown = (madeWallet: boolean): string =>
+  `Your computer stopped answering, so it is not known yet whether LIST ME came on: look in ${LIST_ME_WHERE} in a minute.${madeWallet ? ` Your SSF wallet is made: write down its 24 words (${WORDS_WHERE}).` : ''}`;
 
-/** What ACCESS says once both are on. `madeWallet`: this step made the
- *  wallet, so its words want writing down; `window`: the desktop app's
- *  window with them was opened; `inside`: the player jumped into the room
- *  and waits there, so there is no ENTER to tap. */
-export function findMeDone(net: ChiaNetwork, { madeWallet, window = false, inside = false }: { madeWallet: boolean; window?: boolean; inside?: boolean }): string {
-  const words = !madeWallet
-    ? ''
-    : window
-      ? ` Write down the 24 words in the window that opened; you find them again in ${WALLET_WHERE} under BACK UP.`
-      : ` Write down the wallet's 24 words: ${WALLET_WHERE}, BACK UP.`;
-  return (
-    `${madeWallet ? 'Your SSF wallet is made and LIST ME is on' : 'LIST ME is on'} for ${net.name}.${words} ` +
-    `Your computer knocks on that room through Chia once its direct tries have run out. If the computer that invited you is running the game, that usually takes ten to twenty minutes, so keep the game open: ${
-      inside ? 'when the room answers, it comes up around you.' : 'when the room answers it reads READY under ROOMS, and ENTER takes you in.'
-    }`
-  );
+/** Where a new wallet's 24 words stand as ACCESS speaks of them. `none`: this
+ *  step made no wallet. `open`: the desktop app's window with them is out.
+ *  `bank`: the player opens it from the Bank. Otherwise what the window
+ *  answered, once it closed or would not open (nativeShell.ts). */
+export type FindMeWords = 'none' | 'open' | 'bank' | NativeBackupAnswer;
+
+function wordsLine(words: FindMeWords): string {
+  if (words === 'none') return '';
+  if (words === 'open') return ` Write down the 24 words in the window that opened. Once you mark them saved there, they are not shown again; until then, ${WORDS_WHERE} opens it again.`;
+  if (words === 'saved' || words === 'already_saved') return ' Its 24 words are marked saved.';
+  if (words === 'bank' || words === 'closed') return ` Write down the wallet's 24 words: ${WORDS_WHERE}.`;
+  return ` ${plainly(BACKUP_WINDOW_LINES[words])}. The wallet's 24 words still want writing down: ${WORDS_WHERE}.`;
 }
 
-/** What ACCESS says after NOT NOW. */
-export const FIND_ME_LATER = `Nothing was turned on, and this is not offered again. The two switches are where they were: LIST ME in ${LIST_ME_WHERE}, the SSF wallet in ${WALLET_WHERE}.`;
+/** What is said of a turn that did not finish, by what the node holds now:
+ *  the words of a wallet it made are asked for until they are marked saved. */
+export function findMeFailureText(failed: FindMeFailure, fp: LocalFingerprint | null | undefined, shell: boolean): string {
+  return failed.at === 'listing' && failed.madeWallet && wordsOwed(fp, shell) ? `${failed.error}${wordsLine('bank')}` : failed.error;
+}
+
+/** Where the room of the invite stands when the turn is done: the list waits
+ *  for it, the player waits in it, or it has answered meanwhile, there or
+ *  around them. `gone`: its pass was removed. */
+export type FindMeRoomNow = 'listed' | 'inside' | 'ready' | 'here' | 'gone';
+
+const ROOM_NEXT: Record<FindMeRoomNow, string> = {
+  listed: 'when the room answers it reads READY under ROOMS, and ENTER takes you in.',
+  inside: 'when the room answers, it comes up around you.',
+  ready: ' The room you asked for has answered meanwhile: it reads READY under ROOMS, and ENTER takes you in.',
+  here: ' The room you asked for has answered meanwhile.',
+  gone: '',
+};
+
+/** What ACCESS says once both are on. `words`: this step made the wallet, so
+ *  its words want writing down ([`FindMeWords`]). */
+export function findMeDone(net: ChiaNetwork, room: FindMeRoomNow, words: FindMeWords = 'none'): string {
+  const on = `${words === 'none' ? 'LIST ME is on' : 'Your SSF wallet is made and LIST ME is on'} for ${net.name}.${wordsLine(words)}`;
+  if (room !== 'listed' && room !== 'inside') return `${on}${ROOM_NEXT[room]}`;
+  return `${on} Your computer knocks on that room through Chia once its direct tries have run out. If the computer that invited you is running the game, that usually takes ten to twenty minutes, so keep the game open: ${ROOM_NEXT[room]}`;
+}
+
+/** What ACCESS says after NOT NOW, by what the node holds: a turn that ended
+ *  half-way may have left a wallet on, whose words want writing down. */
+export function findMeLater(fp: LocalFingerprint | null | undefined, shell: boolean): string {
+  if (fp?.chia_wallet?.state !== 'on') {
+    return `Nothing was turned on, and this is not offered again. The two switches are where they were: LIST ME in ${LIST_ME_WHERE}, the SSF wallet in ${WALLET_WHERE}.`;
+  }
+  const owed = wordsOwed(fp, shell) ? ` Your SSF wallet is on: write down its 24 words (${WORDS_WHERE}).` : '';
+  return `LIST ME stays off, and this is not offered again. Its switch is in ${LIST_ME_WHERE}.${owed}`;
+}
 
 /** The hint shown over the room when the offer is made while ACCESS is not
  *  on screen. */
-export const FIND_ME_HINT = 'That room has not answered yet. Open 🚪 ACCESS on your SpacePhone for a way to let it find you.';
+export const FIND_ME_HINT = 'A room you asked for has not answered yet. Open 🚪 ACCESS on your SpacePhone for a way to let it find you.';
 
 /** The hint shown over the room when a turn ends while ACCESS is not on
  *  screen, where its line could not be read: a new wallet's words want
@@ -280,15 +398,20 @@ export const FIND_ME_HINT = 'That room has not answered yet. Open 🚪 ACCESS on
 export function findMeEndHint(ok: boolean, madeWallet: boolean): string {
   if (!ok) return 'LET FRIENDS FIND ME did not finish. Open 🚪 ACCESS on your SpacePhone to see what happened.';
   return madeWallet
-    ? `LIST ME is on. Write down your new SSF wallet's 24 words: ${WALLET_WHERE}, BACK UP.`
-    : 'LIST ME is on. Your computer knocks on that room through Chia if it cannot reach it directly.';
+    ? `LIST ME is on. Write down your new SSF wallet's 24 words: ${WORDS_WHERE}.`
+    : 'LIST ME is on. Your computer can now knock through Chia on a room it cannot reach directly.';
 }
+
+/** How often, and how far apart, the fingerprint is read after a turn while
+ *  no node answers: one read that was missed does not decide what is said. */
+export const FIND_ME_READS = 3;
+export const FIND_ME_READ_AGAIN_MS = 3_000;
 
 /** What a CONFIRM needs from its page. `armedFor` is what the warning was
  *  read for; `turnWallet` and `turnListMe` are bankWallet.ts's and
  *  listMe.ts's requests to the node; `refresh` reads the node's fingerprint
  *  again, which `fingerprint` then returns; `step` is told as each turn
- *  starts, for the button. */
+ *  starts, for the button; `pause` waits between two reads. */
 export interface FindMeDeps {
   armedFor: ListMeTarget | null;
   shell: boolean;
@@ -297,33 +420,40 @@ export interface FindMeDeps {
   turnListMe(target: ListMeTarget): Promise<TurnResult>;
   refresh(): Promise<unknown>;
   step?(step: FindMeStep): void;
+  pause?(ms: number): Promise<unknown>;
 }
 
 /** How a CONFIRM ended. `madeWallet`: this step brought an SSF wallet on,
  *  or the node answered that it did, whether or not LIST ME followed: its
  *  words want writing down. */
-export type FindMeResult = { ok: true; madeWallet: boolean } | { ok: false; madeWallet: boolean; error: string };
+export type FindMeResult = { ok: true; madeWallet: boolean } | ({ ok: false } & FindMeFailure);
 
 /** CONFIRM, start to end: the wallet first where there is none, then LIST
  *  ME, for the node and the network the warning was read for and no other.
  *  The fingerprint is read again after each turn, and what the node then
  *  holds decides, not what the request answered: a turn that timed out and
  *  went through all the same counts as done, and one that answered yes on
- *  another node does not. LIST ME is not asked for unless the wallet is on.
- *  Never throws. */
+ *  another node does not. A node that does not answer is read again a few
+ *  times, and one that stays silent leaves what came on unknown, and said
+ *  so. LIST ME is not asked for unless the wallet is on. Never throws. */
 export async function letFriendsFindMe(d: FindMeDeps): Promise<FindMeResult> {
   const armedFor = d.armedFor;
   const needs = findMeNeeds(d.fingerprint(), d.shell);
   if (!needs || !armedFor || !listMeStands(armedFor, d.fingerprint())) {
-    return { ok: false, madeWallet: false, error: FIND_ME_NOT_CONFIRMED };
+    return { ok: false, at: needs ?? 'listing', madeWallet: false, error: FIND_ME_NOT_CONFIRMED };
   }
+  const pause = d.pause ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const reread = async (): Promise<LocalFingerprint | null | undefined> => {
-    try {
-      await d.refresh();
-    } catch {
-      // the next fingerprint round reads it
+    for (let reads = 1; ; reads++) {
+      try {
+        await d.refresh();
+      } catch {
+        // the next read, or the next fingerprint round
+      }
+      const fp = d.fingerprint();
+      if (fp || reads >= FIND_ME_READS) return fp;
+      await pause(FIND_ME_READ_AGAIN_MS);
     }
-    return d.fingerprint();
   };
   let madeWallet = false;
   if (needs === 'wallet') {
@@ -337,9 +467,10 @@ export async function letFriendsFindMe(d: FindMeDeps): Promise<FindMeResult> {
     const after = await reread();
     madeWallet = listMeStands(armedFor, after) && after?.chia_wallet?.state === 'on';
     if (!madeWallet) {
+      if (!after) return { ok: false, at: 'wallet', madeWallet: turned.ok, error: FIND_ME_WALLET_UNKNOWN, unknown: true };
       // A yes that the fingerprint does not bear out may still have made a
       // wallet: said so, and the page looks for its words to show.
-      return turned.ok ? { ok: false, madeWallet: true, error: FIND_ME_WALLET_UNSEEN } : { ok: false, madeWallet: false, error: findMeWalletFailed(turned.error) };
+      return { ok: false, at: 'wallet', madeWallet: turned.ok, error: turned.ok ? FIND_ME_WALLET_UNSEEN : findMeWalletFailed(turned.error) };
     }
   }
   d.step?.('listing');
@@ -351,6 +482,7 @@ export async function letFriendsFindMe(d: FindMeDeps): Promise<FindMeResult> {
   }
   const after = await reread();
   if (listMeStands(armedFor, after) && after?.chia_listing?.on === true) return { ok: true, madeWallet };
+  if (!after) return { ok: false, at: 'listing', madeWallet, error: findMeListUnknown(madeWallet), unknown: true };
   const why = turned.ok ? 'the node on your computer does not show it on' : turned.error;
-  return { ok: false, madeWallet, error: madeWallet ? findMeListFailedAfterWallet(why) : findMeListFailed(why) };
+  return { ok: false, at: 'listing', madeWallet, error: madeWallet ? findMeListFailedAfterWallet(why) : findMeListFailed(why) };
 }
