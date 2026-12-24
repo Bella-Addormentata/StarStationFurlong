@@ -12,27 +12,56 @@ import { panelRow } from './powerPanel';
 import { iceToFill, type WaterHere } from './water';
 import type { FurnitureKind } from './furniture';
 
-/** The wall computer's line on the water; '' while there is nothing to say of
- *  it. `ice`: what the player has in their pack, melted at `data-melt-ice`;
- *  `refused`: why that could not be done just now. */
-export function waterSectionHtml({ modules, brought, needs, lacks, left }: WaterHere, ice: number, refused = ''): string {
-  if (brought === 0 && needs === 0 && ice === 0) return '';
-  const of = modules === 1 ? 'here' : `in the ${modules} modules that share it`;
-  const text = needs === 0
-    ? `${left > 0 ? `${left} ice has melted ${of}, and waits for something to fill` : `None ${of} yet`}. A pool takes ${iceToFill('lazy-pool')} ice, a hot tub ${iceToFill('hot-tub')} and a plant rack ${iceToFill('plant-rack')}`
-    : lacks > 0
-      ? `${brought} of ${needs} ice is in for the pools, hot tubs and plant racks ${of}. ${lacks} more fills them. It is dug ${whereToDig('ice')}`
-      : `Every pool, hot tub and plant rack ${of} is full${left > 0 ? `, and ${left} ice more has melted for the next` : ''}`;
-  const melt = ice === 0 ? '' : `<button type="button" data-melt-ice style="margin:4px 0 6px; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">MELT THE ${ice} ICE IN YOUR PACK</button>`;
-  // ⛽ Melted ice makes no fuel any more.
-  const fuel = ice === 0 ? '' : ' An electrolysis machine makes fuel of ice, too.';
-  return panelRow('WATER', `${text}.${fuel}${refused && ` ${refused}`}`) + melt;
+/** The player's pack, at the water: the ice in it, how much more it takes, and
+ *  whether the player may take any out. */
+export interface PackHere {
+  ice: number;
+  room: number;
+  may: boolean;
 }
 
-/** What came of a try to melt ice (waterHere.ts meltIce), where nothing did. */
+const button = (what: 'melt' | 'take', text: string): string => `<button type="button" data-ice="${what}" style="margin:4px 6px 6px 0; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">${text}</button>`;
+
+/** What there is in the pools and tanks of these modules, sentence by sentence. */
+function standing({ modules, brought, needs, lacks, left, tanks }: WaterHere): string[] {
+  const of = modules === 1 ? 'here' : `in the ${modules} modules that share it`;
+  const inTanks = Math.min(left, tanks);
+  const over = left - inTanks;
+  return [
+    ...(needs === 0 ? [] : [lacks > 0
+      ? `${brought} of ${needs} ice is in for the pools, hot tubs and plant racks ${of}. ${lacks} more fills them. It is dug ${whereToDig('ice')}`
+      : `Every pool, hot tub and plant rack ${of} is full`]),
+    ...(tanks > 0 ? [`${inTanks} of ${tanks} ice is in the water tanks${needs === 0 ? ` ${of}` : ''}`] : []),
+    ...(over > 0 ? [`${over} ice ${tanks > 0 ? 'more ' : ''}has melted ${of}, and waits for something to fill`] : []),
+    ...(needs === 0 && left === 0 && tanks === 0 ? [`None ${of} yet`] : []),
+    ...(needs === 0 ? [`A pool takes ${iceToFill('lazy-pool')} ice, a hot tub ${iceToFill('hot-tub')} and a plant rack ${iceToFill('plant-rack')}`] : []),
+  ];
+}
+
+/** The wall computer's line on the water; '' while there is nothing to say of
+ *  it. Its buttons are `data-ice`, to melt ice and to take some out again;
+ *  `refused`: why that could not be done just now. */
+export function waterSectionHtml(here: WaterHere, pack: PackHere, refused = ''): string {
+  const { brought, needs, left, tanks, room } = here;
+  if (brought === 0 && needs === 0 && tanks === 0 && pack.ice === 0) return '';
+  const melts = Math.min(pack.ice, room);
+  const takes = pack.may ? Math.min(left, pack.room) : 0;
+  const noRoom = melts > 0 ? 'no room for all of your ice' : `no ${brought + tanks + needs > 0 ? 'more ' : ''}room for your ice`;
+  const text = [
+    ...standing(here),
+    ...(pack.ice > melts ? [`There is ${noRoom}: ${tanks > 0 ? 'another' : 'a'} water tank outside keeps it for later`] : []),
+    ...(pack.ice > 0 ? ['An electrolysis machine makes fuel of ice, too'] : []),
+  ].map((sentence) => `${sentence}.`).join(' ');
+  return panelRow('WATER', `${text}${refused && ` ${refused}`}`)
+    + (melts > 0 ? button('melt', `MELT ${melts < pack.ice ? `${melts} OF ` : ''}THE ${pack.ice} ICE IN YOUR PACK`) : '')
+    + (takes > 0 ? button('take', `TAKE ${takes} ICE INTO YOUR PACK`) : '');
+}
+
+/** What came of a try to melt ice or to take some (waterHere.ts meltIce, takeIce),
+ *  where nothing did. */
 export const meltRefusal = (why: 'coming' | 'unsaved'): string => (why === 'coming'
   ? 'This room is still coming in: try again in a moment.'
-  : 'Your pack cannot be saved in this browser, so the ice stays in it.');
+  : 'Your pack cannot be saved in this browser, so the ice stays where it is.');
 
 /** A pool or hot tub that was clicked before there was enough water in it, with
  *  so much ice just put in out of the player's pack. */

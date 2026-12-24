@@ -2,7 +2,7 @@
  * 🧊⛽ Ice out of the player's pack into the tanks where they are, as fuel
  * (iceFuelHere.ts).
  */
-import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => {
   const kept = new Map<string, string>();
@@ -18,11 +18,13 @@ import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindIceFuelDoc, iceFuelMade, noteIceFuel } from './iceFuelDoc';
-import { fuelFromIce, settleIceFuel, tanksHere } from './iceFuelHere';
+import { fuelFromIce, fuelFromWater, settleIceFuel, tanksHere } from './iceFuelHere';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreOf } from './ore';
 import { meltedFor, readPack } from './orePack';
 import { bindShipDoc, readFuelLevel, readyFuel, writeFuelLevel, type FuelRecord } from './shipDoc';
+import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
+import { setWaterBeside } from './waterHere';
 
 const KEY = 'ssf-ore-pack';
 const carry = (ice: number): void => { store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY) ?? '{}'), iron: 3, ice })); };
@@ -30,6 +32,7 @@ const board = (doc: Y.Doc, roomId = 'ship'): Y.Doc => {
   bindModuleBuildDoc(doc, roomId);
   bindShipDoc(doc);
   bindIceFuelDoc(doc);
+  bindWaterDoc(doc);
   return doc;
 };
 const tank = (i: number): FurnitureItem => ({ id: `tank-${i}`, kind: 'fuel-tank', pos: { x: 0, z: 0 }, rot: 0, movable: true });
@@ -138,4 +141,61 @@ it('says why it could not be done, with the ice still in the pack', async () => 
   store.set('full', '');
   expect(await fuelFromIce()).toBe('unsaved');
   expect([tanksHere().fuel, readPack().ice]).toEqual([100, 5]);
+});
+
+describe('💧 fuel of the water in the tanks', () => {
+  const owner = () => true;
+
+  it('is made of as much as there is, and as there is room for the fuel of', async () => {
+    noteMelted('a', 14);
+    expect(await fuelFromWater(owner)).toBe(10);
+    expect([tanksHere().fuel, ownWater().brought, await fuelFromWater(owner)]).toEqual([300, 4, 0]);
+    writeFuelLevel(0, 300);
+    expect(await Promise.all([fuelFromWater(owner), fuelFromWater(owner)])).toEqual([4, 0]);
+    expect([tanksHere().fuel, ownWater().brought]).toEqual([80, 0]);
+    // The ice in the pack is no part of it.
+    carry(3);
+    expect([await fuelFromWater(owner), readPack().ice]).toEqual([0, 3]);
+    expect(await fuelFromIce()).toBe(3);
+    expect([tanksHere().fuel, iceFuelMade()]).toEqual([140, 340]);
+  });
+
+  it('is for those who may change the module, once it has come in, and while they are there', async () => {
+    noteMelted('a', 14);
+    expect(await fuelFromWater(() => false)).toBe(0);
+    setRoomStateArrivedCheck(() => false);
+    expect(await fuelFromWater(owner)).toBe('coming');
+    setRoomStateArrivedCheck(() => true);
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, turn: () => unknown) => { bindModuleBuildDoc(new Y.Doc(), 'other'); return turn(); } } });
+    expect(await fuelFromWater(owner)).toBe(0);
+    expect([ownWater().brought, iceFuelMade()]).toEqual([14, 0]);
+  });
+
+  it('may be of what came to another module that shares it', async () => {
+    setWaterBeside([{ roomId: 'lab', water: { brought: 6, pools: [] } }]);
+    expect(await fuelFromWater(owner)).toBe(6);
+    expect([ownWater(), tanksHere().fuel]).toEqual([expect.objectContaining({ brought: 0, owes: 6 }), 220]);
+    setWaterBeside([]);
+  });
+
+  it('is there with the water gone, or not with the water still there, where one player made some in two tabs that did not hear of each other', async () => {
+    const tabs = [7, 8].map((clientID) => Object.assign(new Y.Doc(), { clientID }));
+    board(tabs[0]);
+    writeFuelLevel(0, 300);
+    noteMelted('a', 14);
+    // (A pack that is not saved yet has another name each time.)
+    carry(0);
+    store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), id: 'mine' }));
+    Y.applyUpdate(tabs[1], Y.encodeStateAsUpdate(tabs[0]));
+    writeFuelLevel(200, 300);
+    expect(await fuelFromWater(owner)).toBe(5);
+    board(tabs[1]);
+    expect(await fuelFromWater(owner)).toBe(14);
+    for (const [a, b] of [[0, 1], [1, 0]]) Y.applyUpdate(tabs[b], Y.encodeStateAsUpdate(tabs[a]));
+    for (const tab of tabs) {
+      board(tab);
+      expect(iceFuelMade()).toBe(20 * (14 - ownWater().brought));
+      expect([0, 9]).toContain(ownWater().brought);
+    }
+  });
 });

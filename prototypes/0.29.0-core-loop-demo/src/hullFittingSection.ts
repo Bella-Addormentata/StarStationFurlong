@@ -17,18 +17,17 @@ import { panelReach, panelSlabs, type PanelSize } from './hullPanel';
 import {
   DEFAULT_WALL_HEIGHT, SURFACES, SURFACE_BY_EDGE, middleOfSide, type HullSurface, type OctagonProfile, type SectionPoint,
 } from './hullSection';
-import { tankKind, tankMiddle, type TankSize } from './hullTank';
+import { TANK_COLOR, tankKind, tankMiddle, type TankSize } from './hullTank';
 import { goesUp, percentDone } from './moduleBuild';
 import { hullBuilds, inHand, type RoomBuilds } from './moduleBuildDoc';
 import { hullOffHtml, hullUpHtml } from './moduleBuildPanel';
 import { endName } from './moduleLengthDoc';
-import { TANK_COLOR } from './propellants';
 
 export interface FittingSectionDeps {
   roomId(): string;
-  /** Why what is outside can't change now through the local player, or null.
-   *  `off`: the sides that something comes off. */
-  refusal(off: readonly HullSurface[]): string | null;
+  /** Why what is outside can't change like this now through the local player, or
+   *  null. */
+  refusal(change: Partial<HullPicks>): string | null;
   /** There is something else to be seen outside, or nothing any more (picked). */
   onPick(): void;
   repaint(): void;
@@ -36,8 +35,8 @@ export interface FittingSectionDeps {
 
 /** What is picked: to be built, and to come off. */
 export interface HullPicks {
-  up: HullFitting[];
-  off: HullFitting[];
+  up: readonly HullFitting[];
+  off: readonly HullFitting[];
 }
 
 const GOLD = '#f0c060';
@@ -97,7 +96,7 @@ export const sectionHtml = (ware: Ware, title: string, sizes: string): string =>
  *  buttons. */
 export type Kinds<K extends string> = ReadonlyArray<readonly [kind: K, name: string, title: string]>;
 
-export const kindsHtml = (ware: Ware, kinds: Kinds<string>): string => `<div style="display:flex; gap:6px;">
+export const kindsHtml = (ware: Ware, kinds: Kinds<string>): string => `<div style="display:flex; flex-wrap:wrap; gap:6px;">
               ${kinds.map(([kind, name, title]) => `<button id="docking-${ware}s-${kind}" type="button" title="${title}" style="${LINK}">${name}</button>`).join('\n              ')}
             </div>`;
 
@@ -167,8 +166,8 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
    *  is not there yet. */
   protected abstract tell(one: HullFitting, short: boolean): string;
   /** What more there is to say of a module that is to have just these in the
-   *  end, of the section's own. */
-  protected inAll(_of: readonly HullFitting[]): string {
+   *  end, of the section's own. `change`: those to be built, or to come off. */
+  protected inAll(_of: readonly HullFitting[], _change: readonly HullFitting[]): string {
     return '';
   }
   /** How far round the hull the picture reaches, in metres. */
@@ -201,12 +200,14 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
     });
     byId(this.id('start'))?.addEventListener('click', () => {
       const { size } = this.read ?? {};
-      const sides = (this.shown?.up ?? []).map(({ side }) => side);
-      if (size) this.start(sides, this.deps.refusal([]) ?? this.startUp(this.deps.roomId(), sides, size));
+      const up = this.shown?.up ?? [];
+      const sides = up.map(({ side }) => side);
+      if (size) this.start(sides, this.deps.refusal({ up }) ?? this.startUp(this.deps.roomId(), sides, size));
     });
     byId(this.id('take'))?.addEventListener('click', () => {
-      const sides = (this.shown?.off ?? []).map(({ side }) => side);
-      this.start(sides, this.deps.refusal(sides) ?? this.startOff(this.deps.roomId(), sides));
+      const off = this.shown?.off ?? [];
+      const sides = off.map(({ side }) => side);
+      this.start(sides, this.deps.refusal({ off }) ?? this.startOff(this.deps.roomId(), sides));
     });
   }
 
@@ -274,11 +275,11 @@ export abstract class FittingSection<S extends TankSize | PanelSize> {
     if (all) all.style.display = free.length > 0 ? '' : 'none';
     say(this.id('all'), free.every((side) => this.picks.has(side)) ? 'PICK NONE' : 'PICK ALL THAT FIT');
 
-    const blocked = [up.length > 0 ? this.deps.refusal([]) : null, off.length > 0 ? this.deps.refusal(off.map(({ side }) => side)) : null];
+    const blocked = [up.length > 0 ? this.deps.refusal({ up }) : null, off.length > 0 ? this.deps.refusal({ off }) : null];
     paint(this.id('side'), this.sideHtml(plan, sides));
     const stay = sides.flatMap((s) => (s.is === 'there' || s.is === 'building' ? [s.at] : []));
-    paint(this.id('up'), up.length > 0 ? hullUpHtml(room, up, blocked[0], this.inAll([...stay, ...up])) : '');
-    paint(this.id('off'), off.length > 0 ? hullOffHtml(room, off, blocked[1], this.inAll(stay.filter((f) => !off.includes(f)))) : '');
+    paint(this.id('up'), up.length > 0 ? hullUpHtml(room, up, blocked[0], this.inAll([...stay, ...up], up)) : '');
+    paint(this.id('off'), off.length > 0 ? hullOffHtml(room, off, blocked[1], this.inAll(stay.filter((f) => !off.includes(f)), off)) : '');
     for (const [id, picked, why, text] of [
       ['start', up, blocked[0], '🏗️ BUILD'], ['take', off, blocked[1], '🔧 TAKE OFF'],
     ] as const) {

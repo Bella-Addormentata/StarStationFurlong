@@ -12,7 +12,8 @@ import {
 } from './hullFitting';
 import { SURFACES, computeOctagonProfile, middleOfSide, type HullSurface } from './hullSection';
 import {
-  TANK_ACROSS, asTank, cleanTanks, fromKept, isHullTank, isTankSize, longestIn, plainTank, tankCounts, tankHolds, tankMiddle, thickestOn, toKept,
+  TANK_ACROSS, cleanTanks, engineTanks, fromKept, isHullTank, isTankSize, longestIn, plainTank, tankCounts, tankHolds, tankMiddle, thickestOn,
+  toKept, waterRoom,
   type HullTank, type TankSize,
 } from './hullTank';
 import { TANK_CAPACITY } from './shipDoc';
@@ -42,23 +43,30 @@ describe('the sizes there are', () => {
     }
   });
 
-  it('⚗️ is for hydrogen or oxygen alone, or says nothing and is for both', () => {
-    const [plain, hydrogen, oxygen] = [tank('ridge', 3), { ...tank('floor', 3), kind: 'hydrogen' }, { ...tank('wall-pos', 3), kind: 'oxygen' }] as HullTank[];
-    for (const kind of ['hydrogen', 'oxygen', undefined] as const) expect(isTankSize({ across: 3, long: 12, kind })).toBe(true);
-    for (const kind of ['fuel', 'water', '', null, 1, 'toString']) {
+  const [plain, hydrogen, oxygen, water] = [
+    tank('ridge', 3), { ...tank('floor', 3), kind: 'hydrogen' }, { ...tank('wall-pos', 3), kind: 'oxygen' }, { ...tank('roof-neg', 3), kind: 'water' },
+  ] as HullTank[];
+
+  it('⚗️ is for hydrogen, for oxygen or for water alone, or says nothing and is for fuel', () => {
+    for (const kind of ['hydrogen', 'oxygen', 'water', undefined] as const) expect(isTankSize({ across: 3, long: 12, kind })).toBe(true);
+    for (const kind of ['fuel', 'ice', '', null, 1, 'toString']) {
       expect(isTankSize({ across: 3, long: 12, kind } as TankSize), `${kind}`).toBe(false);
     }
     // As a peer tells of them, one to a side whatever it is for.
-    expect(cleanTanks([plain, { ...hydrogen, took: 1, job: 'x' }, oxygen, { ...oxygen, side: 'ridge' }, { ...oxygen, kind: 'water', side: 'wall-neg' }]))
-      .toEqual([plain, hydrogen, oxygen]);
+    expect(cleanTanks([plain, { ...hydrogen, took: 1, job: 'x' }, oxygen, water, { ...oxygen, side: 'ridge' }, { ...oxygen, kind: 'ice', side: 'wall-neg' }]))
+      .toEqual([plain, hydrogen, oxygen, water]);
     expect(Object.keys(plainTank(plain))).not.toContain('kind');
-    expect([plain, hydrogen, oxygen].map(asTank)).toEqual([{ kind: 'fuel', holds: 2400 }, { kind: 'hydrogen', holds: 4800 }, { kind: 'oxygen', holds: 9600 }]);
-    expect(tankCounts([oxygen, hydrogen, plain, hydrogen])).toEqual(['1 fuel tank', '2 hydrogen tanks', '1 oxygen tank']);
+    expect(tankCounts([water, oxygen, hydrogen, plain, hydrogen])).toEqual(['1 fuel tank', '2 hydrogen tanks', '1 oxygen tank', '1 water tank']);
     expect(tankCounts([])).toEqual([]);
   });
 
-  it('⚗️ is kept by another name for its thickness, if it is for one of the two alone', () => {
-    const [plain, hydrogen, oxygen] = [tank('ridge', 3), { ...tank('floor', 3), kind: 'hydrogen' }, { ...tank('wall-pos', 3), kind: 'oxygen' }] as HullTank[];
+  it('💧 gives an engine what it burns and no water, and the water its own', () => {
+    const all = [water, plain, hydrogen, { ...water, across: 1.5, long: 6 }, oxygen];
+    expect(engineTanks(all)).toEqual([{ kind: 'fuel', holds: 2400 }, { kind: 'hydrogen', holds: 4800 }, { kind: 'oxygen', holds: 9600 }]);
+    expect([all, [water], [plain, hydrogen], []].map(waterRoom)).toEqual([90, 80, 0, 0]);
+  });
+
+  it('⚗️ is kept by another name for its thickness, if it is for something else than fuel', () => {
     expect(toKept(plain)).toBe(plain);
     expect(toKept({ ...hydrogen, job: 'x' })).toEqual({ side: 'floor', thick: 3, long: 12, along: 0, kind: 'hydrogen', job: 'x' });
     for (const one of [plain, hydrogen, oxygen]) expect(fromKept(toKept(one))).toEqual(one);
@@ -267,5 +275,11 @@ describe('what a tank holds', () => {
     expect(tankHolds({ across: 3, long: 12 })).toBe(2400);
     expect(tankHolds({ across: 6, long: 12 })).toBe(9600);
     expect(tankHolds({ across: 6, long: 30 })).toBe(24000);
+  });
+
+  it('💧 is so much ice for one with water, a round number, and the smallest fills two hot tubs', () => {
+    const holds = (across: number, long: number) => tankHolds({ across, long, kind: 'water' });
+    expect([holds(1.5, 6), holds(3, 12), holds(6, 12), holds(6, 30)]).toEqual([10, 80, 320, 800]);
+    for (const across of TANK_ACROSS) for (let long = 6; long <= 30; long += 2) expect(Number.isInteger(holds(across, long))).toBe(true);
   });
 });

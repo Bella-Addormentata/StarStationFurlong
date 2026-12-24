@@ -8194,7 +8194,7 @@ export class World {
     }
 
     if (device.kind === "electrolysis") {
-      deviceFocus.beginFocus(this.player, device, createElectrolysisUI());
+      deviceFocus.beginFocus(this.player, device, createElectrolysisUI(() => canEditRoom().ok));
       return;
     }
 

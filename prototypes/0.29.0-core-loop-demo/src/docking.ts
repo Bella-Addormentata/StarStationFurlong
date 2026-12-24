@@ -144,7 +144,7 @@ import {
   roomCupolas,
   type RoomDims,
 } from "./floorPlanDoc";
-import { computeOctagonProfile, narrowAxisFor, type HullSurface } from "./hullSection";
+import { computeOctagonProfile, narrowAxisFor } from "./hullSection";
 import type { CupolaWall } from "./cupola";
 import {
   readAtlas, atlasLayout, dimsBehind, farDoorBack, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
@@ -3028,7 +3028,7 @@ export class DoorDockingPortSystem {
   /** 🛢️ The fuel tanks on its outside, on the same panels… */
   private readonly ownTanks = new TankSection({
     ...this.outsideDeps,
-    refusal: (off) => this.tankRefusal(off) ?? takenApartFrom(this.roomNow()),
+    refusal: (change) => this.tankRefusal(change) ?? takenApartFrom(this.roomNow()),
   });
   /** ☀️ …and the solar panels. No ship flies on those, so no route minds. */
   private readonly ownPanels = new PanelSection({
@@ -3227,18 +3227,18 @@ export class DoorDockingPortSystem {
       case "apart": return this.takeOffBlocker(job.roomId) ?? endTakingApart(this.roomNow(), job);
       case "longer":
       case "shorter": return this.moduleRefusal() ?? endLengthJob(this.roomNow(), job);
-      case "tanks": return this.tankRefusal() ?? endHullJob(this.roomNow(), job);
-      case "tanksOff": return this.tankRefusal(inHand(job).map(({ side }) => side)) ?? endHullJob(this.roomNow(), job);
+      case "tanks": return this.tankRefusal({ up: inHand(job) }) ?? endHullJob(this.roomNow(), job);
+      case "tanksOff": return this.tankRefusal({ off: inHand(job) }) ?? endHullJob(this.roomNow(), job);
       case "panels":
       case "panelsOff": return this.moduleRefusal() ?? endHullJob(this.roomNow(), job);
     }
   }
 
-  /** 🛢️ Why no tank can go up outside now through this player, or come off
-   *  the sides `off`, or null. */
-  private tankRefusal(off: readonly HullSurface[] = []): string | null {
+  /** 🛢️ Why these tanks can't go up outside now through this player, or come
+   *  off, or null. */
+  private tankRefusal(change: Partial<HullPicks>): string | null {
     return this.moduleRefusal()
-      ?? hullTanksRefusal(FURNITURE, readHullTanks(), off, isRouteRunning(readShipRoute()), routeRulesFlightNow());
+      ?? hullTanksRefusal(FURNITURE, readHullTanks(), change, isRouteRunning(readShipRoute()), routeRulesFlightNow());
   }
 
   /** ↔️ Why nothing can be changed on this module itself now through this

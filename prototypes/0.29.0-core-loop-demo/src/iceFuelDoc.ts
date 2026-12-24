@@ -2,7 +2,8 @@
  * 🧊⛽ `iceFuel` map binding — the fuel that was made of ice for this module's
  * tanks (iceFuel.ts).
  *
- *   `pack:<pack>` → all the fuel ever made here of ice out of that player's pack
+ *   `pack:<pack>`       → all the fuel ever made here of ice out of that player's pack
+ *   `pack:<pack>.water` → 💧 …and that this player made of the water in the tanks
  *
  * It is a meter of the tanks that adds (shipDoc.ts FuelDrawMeter): the level is
  * never written to put it in. So ice from two players at once both counts, and so
@@ -11,7 +12,8 @@
  * It counts the fuel and not the ice, so that a version that makes more or less
  * of the ice changes nothing about what is in the tanks. A player's own pack
  * keeps the count of what it brought where, and `pack:` follows it
- * (iceFuelHere.ts), as with the water (waterDoc.ts).
+ * (iceFuelHere.ts), as with the water (waterDoc.ts). 💧 What was made of the water
+ * has no other count than this and the one of the water itself, written together.
  *
  * Rebinds per join from main.ts, right after shipDoc, whose tanks it fills.
  */

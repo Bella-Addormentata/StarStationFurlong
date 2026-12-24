@@ -1,7 +1,7 @@
 /**
  * 🫧 What the panel of an electrolysis machine says (electrolysisPanel.ts).
  */
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { electrolysisPanelHtml, type ElectrolysisState } from './electrolysisPanel';
 import { meltRefusal } from './waterPanel';
 
@@ -61,5 +61,38 @@ it('⚗️ says how full the tanks are of each where some are for one alone', ()
 
 it('says what came of the last try', () => {
   expect(words({ fuel: 340, last: 12 })).toBe('FUEL 340 of 600 12 ice went in: 240 fuel. 13 ice would fill the tanks. It is dug at the Silent Ring. Bring it here in your pack.');
-  expect(words({ ice: 2, last: meltRefusal('unsaved') })).toBe('FUEL 100 of 600 Your pack cannot be saved in this browser, so the ice stays in it. PUT IN 2 ICE FOR 40 FUEL');
+  expect(words({ ice: 2, last: meltRefusal('unsaved') })).toBe('FUEL 100 of 600 Your pack cannot be saved in this browser, so the ice stays where it is. PUT IN 2 ICE FOR 40 FUEL');
+});
+
+describe('💧 with water in the tanks', () => {
+  const water = (left: number, may = true, tanks = 80) => ({ left, tanks, may });
+
+  it('makes fuel of that too, by a button of its own', () => {
+    expect(words({ water: water(12) })).toBe('FUEL 100 of 600 WATER 12 of 80 ice SPLIT THE WATER OF 12 ICE FOR 240 FUEL');
+    expect(html({ water: water(12) })).toMatch(/width:15\.0%.*data-press="water"/s);
+    expect(words({ water: water(45), ice: 5 })).toBe('FUEL 100 of 600 WATER 45 of 80 ice PUT IN 5 ICE FOR 100 FUEL SPLIT THE WATER OF 25 ICE FOR 500 FUEL');
+    expect(html({ water: water(45), ice: 5 })).toMatch(/data-press="".*data-press="water"/s);
+  });
+
+  it('…also of what the tanks have no room for, and where there is no tank for it any more', () => {
+    expect(words({ water: water(90) })).toContain('WATER 90 of 80 ice SPLIT');
+    expect(html({ water: water(90) })).toContain('width:100.0%');
+    expect(words({ water: water(12, true, 0) })).toBe('FUEL 100 of 600 SPLIT THE WATER OF 12 ICE FOR 240 FUEL');
+  });
+
+  it('has none where there is no water, no room for the fuel, or it is not for this player', () => {
+    expect(words({ water: water(0) })).toBe('FUEL 100 of 600 WATER 0 of 80 ice 25 ice would fill the tanks. It is dug at the Silent Ring. Bring it here in your pack.');
+    expect(words({ water: water(12), fuel: 600 })).toBe('FUEL 600 of 600 WATER 12 of 80 ice The tanks are full.');
+    const not = 'Fuel out of the water there is here is for those who may change this module.';
+    expect(words({ water: water(12, false), ice: 5 })).toBe(`FUEL 100 of 600 WATER 12 of 80 ice PUT IN 5 ICE FOR 100 FUEL ${not}`);
+    expect(words({ water: water(12, false) })).toMatch(/25 ice would fill the tanks\. .* Bring it here in your pack\. Fuel out of the water there is here/);
+    expect(words({ water: water(0, false) })).not.toContain(not);
+  });
+
+  it('⚗️ says so where the water makes more of one than there is room for', () => {
+    const propellants = [{ one: 'hydrogen' as const, level: 100, holds: 300 }, { one: 'oxygen' as const, level: 390, holds: 500 }];
+    expect(words({ capacity: 300, propellants, ice: 5, water: water(5) })).not.toContain('goes out into space');
+    expect(words({ capacity: 300, propellants, ice: 5, water: water(6) })).toContain('There is not that much room for oxygen: the rest of it goes out into space.');
+    expect(words({ capacity: 300, propellants, ice: 5, water: water(6, false) })).not.toContain('goes out into space');
+  });
 });

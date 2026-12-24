@@ -4,20 +4,20 @@
  * (2026-12-22): grey riveted steel with dark seams and rust, tan insulation,
  * copper pipes, floor grating. Under them is the gold foil of the fuel tanks
  * outside, after the three pictures of issue 500, and the solar panels', after
- * three more (2026-12-24). ⚗️ A tank for hydrogen is in silver, and one for
- * oxygen in blue. moduleBuildView.ts, hullTankShapes.ts and
- * hullPanelShapes.ts map their pieces onto the patches, so the whole site is
- * one material.
+ * three more (2026-12-24). ⚗️ A tank for hydrogen is in silver, one for oxygen
+ * in blue, 💧 and one for water in the green of the sea. moduleBuildView.ts,
+ * hullTankShapes.ts and hullPanelShapes.ts map their pieces onto the patches, so
+ * the whole site is one material.
  *
  * Painted once, the same on every client (its own seeded noise).
  */
 
 import * as THREE from 'three';
-import { TANK_COLOR, type TankKind } from './propellants';
+import { TANK_COLOR, type HullTankKind } from './hullTank';
 
 /** The painted picture's size, pixels. */
 const WIDE = 1024;
-const HIGH = 3072;
+const HIGH = 3584;
 
 /** A patch: left, top, width, height in pixels. */
 type Patch = readonly [number, number, number, number];
@@ -74,7 +74,8 @@ export const PATCHES = {
   gusset: [640, 1856, 64, 64],
   pale: [704, 1856, 64, 64],
   boom: [768, 1856, 64, 64],
-  // ⚗️ The foil again, for tanks for hydrogen and for oxygen alone.
+  // The foil again, ⚗️ for tanks for hydrogen and for oxygen alone, 💧 and for
+  // water.
   silver: [0, 2048, 512, 256],
   silverSmooth: [512, 2048, 512, 256],
   silverPleats: [0, 2304, 512, 256],
@@ -85,6 +86,11 @@ export const PATCHES = {
   blueSmooth: [512, 2560, 512, 256],
   bluePleats: [0, 2816, 512, 256],
   blueEnd: [512, 2816, 256, 256],
+  labelH2O: [768, 2816, 128, 64],
+  green: [0, 3072, 512, 256],
+  greenSmooth: [512, 3072, 512, 256],
+  greenPleats: [0, 3328, 512, 256],
+  greenEnd: [512, 3328, 256, 256],
 } as const satisfies Record<string, Patch>;
 
 export type PatchName = keyof typeof PATCHES;
@@ -99,10 +105,11 @@ export interface TankSkin {
   label: PatchName;
 }
 
-export const TANK_SKINS: Record<TankKind, TankSkin> = {
+export const TANK_SKINS: Record<HullTankKind, TankSkin> = {
   fuel: { foil: 'foil', smooth: 'foilSmooth', pleats: 'pleats', end: 'goldEnd', label: 'label' },
   hydrogen: { foil: 'silver', smooth: 'silverSmooth', pleats: 'silverPleats', end: 'silverEnd', label: 'labelH2' },
   oxygen: { foil: 'blue', smooth: 'blueSmooth', pleats: 'bluePleats', end: 'blueEnd', label: 'labelO2' },
+  water: { foil: 'green', smooth: 'greenSmooth', pleats: 'greenPleats', end: 'greenEnd', label: 'labelH2O' },
 };
 
 /** Where (u, v), each 0 to 1 over a patch from its bottom left, is in the
@@ -457,10 +464,11 @@ interface Foil {
 }
 
 const GOLD_INK = '#36200d';
-const FOILS: Record<TankKind, Foil> = {
+const FOILS: Record<HullTankKind, Foil> = {
   fuel: { base: TANK_COLOR.fuel, light: '#e4b652', dark: '#a8742c', deep: '#7a5022', shine: '#fbdf86', ink: GOLD_INK },
   hydrogen: { base: TANK_COLOR.hydrogen, light: '#cfd7dd', dark: '#8a949f', deep: '#5f6973', shine: '#fafdff', ink: '#1d242c' },
   oxygen: { base: TANK_COLOR.oxygen, light: '#86b8df', dark: '#4376a5', deep: '#2c527a', shine: '#d2ecfb', ink: '#10233a' },
+  water: { base: TANK_COLOR.water, light: '#6fc7ba', dark: '#2d7a74', deep: '#1c5552', shine: '#d3f7ee', ink: '#0c2b2b' },
 };
 
 type Point = readonly [number, number];
@@ -567,7 +575,7 @@ const allOf = (color: string) => (ctx: Ctx) => {
   ctx.fillRect(0, 0, 512, 256);
 };
 
-function paintFoil(ctx: Ctx, kind: TankKind, rnd: () => number): void {
+function paintFoil(ctx: Ctx, kind: HullTankKind, rnd: () => number): void {
   const color = FOILS[kind];
   const { base, light, dark, deep, shine, ink } = color;
   const [wrapped, smooth, pleats, end] = (['foil', 'smooth', 'pleats', 'end'] as const).map((part): Patch => PATCHES[TANK_SKINS[kind][part]]);
@@ -674,19 +682,25 @@ function paintTanks(ctx: Ctx): void {
   };
   strap(p.goldStrap, '#5b4026', '#9c7848', '#e2c791');
   strap(p.steelStrap, '#4b545c', STEEL, '#bcc5ca');
-  /** What is in the tank, on a steel strap, with a small figure after it. */
-  const label = (patch: Patch, text: string, color: string, small = '') => {
+  /** What is in the tank, on a steel strap. A figure in it is a small one. */
+  const label = (patch: Patch, text: string, color: string) => {
     strap(patch, '#4b545c', STEEL, '#bcc5ca');
     const [x, y, w, h] = patch;
     ctx.fillStyle = color;
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const off = small ? h * 0.13 : 0;
-    ctx.font = `bold ${h * (small ? 0.56 : 0.44)}px monospace`;
-    ctx.fillText(text, x + w / 2 - off, y + h / 2 + 1);
-    if (!small) return;
-    ctx.font = `bold ${h * 0.34}px monospace`;
-    ctx.fillText(small, x + w / 2 + 1.6 * off, y + h * 0.64);
+    const letters = [...text].map((letter) => {
+      const small = /\d/.test(letter);
+      const font = `bold ${h * (small ? 0.34 : text.length > 3 ? 0.44 : 0.56)}px monospace`;
+      ctx.font = font;
+      return { letter, small, font, wide: ctx.measureText(letter).width };
+    });
+    let at = x + (w - letters.reduce((sum, { wide }) => sum + wide, 0)) / 2;
+    for (const { letter, small, font, wide } of letters) {
+      ctx.font = font;
+      ctx.fillText(letter, at, small ? y + h * 0.64 : y + h / 2 + 1);
+      at += wide;
+    }
   };
   label(p.label, 'FUEL', '#8a4b2c');
 
@@ -711,8 +725,10 @@ function paintTanks(ctx: Ctx): void {
 
   paintFoil(ctx, 'hydrogen', noise(501));
   paintFoil(ctx, 'oxygen', noise(502));
-  label(p.labelH2, 'H', '#2a333c', '2');
-  label(p.labelO2, 'O', '#1f4f82', '2');
+  paintFoil(ctx, 'water', noise(503));
+  label(p.labelH2, 'H2', '#2a333c');
+  label(p.labelO2, 'O2', '#1f4f82');
+  label(p.labelH2O, 'H2O', '#14605b');
 }
 
 // ── Solar cells ──────────────────────────────────────────────────────────────

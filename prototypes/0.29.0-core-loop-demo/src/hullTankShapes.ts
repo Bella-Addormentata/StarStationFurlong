@@ -4,7 +4,7 @@
  * gold straps on lattice brackets, its ends gathered in pleats round a brass
  * flange; a thin one is smooth, on grey steel straps and feet. A copper pipe
  * goes from each end into the hull. ⚗️ One for hydrogen alone is in silver foil,
- * and one for oxygen in blue.
+ * one for oxygen in blue, 💧 and one for water in green.
  *
  * Each shape is made for the size of its piece, in the piece's own frame: x
  * along the module, y out of the hull. hullTankParts.ts has the pieces.
@@ -13,17 +13,15 @@
  */
 
 import * as THREE from 'three';
-import { TANK_GAP } from './hullTank';
+import { TANK_GAP, TANK_KINDS, type HullTankKind } from './hullTank';
 import { TANK_SKINS, type TankSkin } from './moduleBuildPaint';
 import type { TankPart } from './moduleHullParts';
 import { Quads, allOver, bar, bentPath, box, joined, skin, tube, turned, type Range, type Vec } from './paintedGeometry';
-import { PROPELLANTS, type TankKind } from './propellants';
 
 /** A piece's look says what its tank is for, and how the foil is laid on it: 0
  *  is a bare shell, which is the same on all of them. */
-const KINDS: readonly TankKind[] = ['fuel', ...PROPELLANTS];
 const LAYS = 8;
-export const tankLook = (kind: TankKind, lay: number): number => KINDS.indexOf(kind) * LAYS + lay;
+export const tankLook = (kind: HullTankKind, lay: number): number => TANK_KINDS.indexOf(kind) * LAYS + lay;
 
 /** From this thickness on a tank is one of the fat ones. */
 export const isFat = (across: number): boolean => across > 4;
@@ -201,7 +199,7 @@ function elbow({ x: reach, y: down, z: wide }: THREE.Vector3): THREE.BufferGeome
 
 /** A tank's piece at its true size, by its look (tankLook). */
 export function tankShape(shape: TankPart, size: THREE.Vector3, look: number): THREE.BufferGeometry {
-  const [paint, lay] = [TANK_SKINS[KINDS[Math.floor(look / LAYS)]], look % LAYS];
+  const [paint, lay] = [TANK_SKINS[TANK_KINDS[Math.floor(look / LAYS)]], look % LAYS];
   switch (shape) {
     case 'tankSkin': return lengthOfSkin(size, paint, lay);
     case 'tankEnd': return endOfTank(size, paint, lay);

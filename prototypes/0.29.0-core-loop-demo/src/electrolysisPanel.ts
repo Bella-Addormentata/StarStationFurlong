@@ -1,14 +1,15 @@
 /**
  * 🫧 An electrolysis machine in words: what its panel says of the fuel it makes
- * of ice (electrolysisUI.ts).
+ * of ice, 💧 and of the water in the tanks (electrolysisUI.ts).
  *
  * Pure: strings in, HTML out. Pinned by electrolysisPanel.test.ts.
  */
 
 import { whereToDig } from './digSites';
+import { TANK_COLOR } from './hullTank';
 import { FUEL_PER_ICE, iceThatFits, refuelsTo } from './iceFuel';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelLine, panelTitle } from './machinePanel';
-import { TANK_COLOR, type PropellantGauge } from './propellants';
+import type { PropellantGauge } from './propellants';
 
 export interface ElectrolysisState {
   /** What is in the module's tanks, and what they hold: 0 without a tank. */
@@ -18,6 +19,9 @@ export interface ElectrolysisState {
   propellants?: readonly PropellantGauge[];
   /** The ice in the player's pack. */
   ice: number;
+  /** 💧 How much ice has melted that no pool needs, how much of it the water tanks
+   *  hold, and whether the player may make fuel of it. */
+  water?: { left: number; tanks: number; may: boolean };
   /** How much ice went in when it was last tried, or why it did not. */
   last: number | string;
 }
@@ -31,27 +35,30 @@ function fullText({ fuel, capacity, propellants = [] }: ElectrolysisState): stri
   return full.length === 1 ? `There is no more room for ${full[0].one}, and as much of it comes out of ice as of the other.` : 'The tanks are full.';
 }
 
-/** The tanks, and the button for the ice in the pack. */
+/** The tanks, and the buttons for the ice in the pack and the water. */
 function tanks(state: ElectrolysisState, now: number): string {
-  const { fuel, capacity, propellants = [], ice, last } = state;
+  const { fuel, capacity, propellants = [], ice, water = { left: 0, tanks: 0, may: false }, last } = state;
   const free = refuelsTo(capacity, now);
   const fits = iceThatFits(fuel, capacity);
   const put = Math.min(fits, ice);
+  const split = water.may ? Math.min(fits, water.left) : 0;
   // ⚗️ It is fuel that there is room for. Of what there is more of already, the
   // tanks may not hold as much again.
-  const over = propellants.find(({ level, holds }) => level + put * FUEL_PER_ICE > holds);
+  const over = propellants.find(({ level, holds }) => level + Math.max(put, split) * FUEL_PER_ICE > holds);
   return [
     panelBar('FUEL', `${units(fuel)} of ${units(capacity)}`, fuel / capacity, TANK_COLOR.fuel),
     ...propellants.map(({ one, level, holds }) => panelBar(one.toUpperCase(), `${units(level)} of ${units(holds)}`, level / holds, TANK_COLOR[one])),
+    ...(water.tanks > 0 ? [panelBar('WATER', `${units(water.left)} of ${units(water.tanks)} ice`, Math.min(1, water.left / water.tanks), TANK_COLOR.water)] : []),
     ...(typeof last === 'string' ? [panelLine(last, PANEL_BAD)] : last > 0 ? [panelLine(`${last} ice went in: ${units(last * FUEL_PER_ICE)} fuel.`, PANEL_GOOD)] : []),
     ...(fits === 0
       ? [panelLine(fullText(state))]
       : [
         ...(fuel < free ? [panelLine(free < capacity ? `REFUEL at the helm first: it is free up to ${free}.` : 'REFUEL at the helm fills the tanks for free.')] : []),
         ...(over ? [panelLine(`There is not that much room for ${over.one}: the rest of it goes out into space.`)] : []),
-        put > 0
-          ? panelButton(`PUT IN ${put} ICE FOR ${units(put * FUEL_PER_ICE)} FUEL`)
-          : panelLine(`${units(fits)} ice would fill the tanks. It is dug ${whereToDig('ice')}. Bring it here in your pack.`),
+        ...(put > 0 ? [panelButton(`PUT IN ${put} ICE FOR ${units(put * FUEL_PER_ICE)} FUEL`)] : []),
+        ...(split > 0 ? [panelButton(`SPLIT THE WATER OF ${units(split)} ICE FOR ${units(split * FUEL_PER_ICE)} FUEL`, 'water')] : []),
+        ...(put + split === 0 ? [panelLine(`${units(fits)} ice would fill the tanks. It is dug ${whereToDig('ice')}. Bring it here in your pack.`)] : []),
+        ...(water.left > 0 && !water.may ? [panelLine('Fuel out of the water there is here is for those who may change this module.')] : []),
       ]),
   ].join('');
 }

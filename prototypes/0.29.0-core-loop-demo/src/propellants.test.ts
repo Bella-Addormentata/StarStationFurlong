@@ -1,6 +1,6 @@
 /** ⚗️ What tanks for hydrogen, for oxygen and for both are good for together. */
 import { describe, expect, it } from 'vitest';
-import { apartIn, capacityOf, fuelRoomText, holding, lesser, ofEach, roomText, type Tank, type TankKind } from './propellants';
+import { apartIn, capacityOf, fuelRoomText, holding, lesser, ofEach, roomParts, type Tank, type TankKind } from './propellants';
 
 const tank = (kind: TankKind, holds: number): Tank => ({ kind, holds });
 const [FUEL, HYDROGEN, OXYGEN] = [tank('fuel', 2400), tank('hydrogen', 4800), tank('oxygen', 9600)];
@@ -24,10 +24,10 @@ describe('tanks', () => {
 
 describe('what is said of them', () => {
   it('has each kind for itself, fuel first', () => {
-    expect(roomText([FUEL])).toBe('2,400 units of fuel');
-    expect(roomText([OXYGEN, HYDROGEN])).toBe('4,800 units of hydrogen and 9,600 of oxygen');
-    expect(roomText([OXYGEN, HYDROGEN, FUEL, FUEL])).toBe('4,800 units of fuel, 4,800 of hydrogen and 9,600 of oxygen');
-    expect(roomText([])).toBe('');
+    expect(roomParts([FUEL])).toEqual(['2,400 units of fuel']);
+    expect(roomParts([OXYGEN, HYDROGEN])).toEqual(['4,800 units of hydrogen', '9,600 of oxygen']);
+    expect(roomParts([OXYGEN, HYDROGEN, FUEL, FUEL])).toEqual(['4,800 units of fuel', '4,800 of hydrogen', '9,600 of oxygen']);
+    expect(roomParts([])).toEqual([]);
   });
 
   it('or how much an engine has of them, and what is of no use to it', () => {

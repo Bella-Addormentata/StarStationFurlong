@@ -95,26 +95,30 @@ export function tanksLockedByRoute(
   return timetableRules && before.filter(isTank).length !== after.filter(isTank).length;
 }
 
+/** One on a side of the hull, by what it is for. */
+type OnHull = { side: HullTank['side']; kind?: string };
+
 /**
- * 🛢️ Why the robots can't put up tanks round the hull now, or take off those
- * on the sides `off` (hullTankJob.ts), or null. As with the tanks in the room
- * (`items`), none comes or goes while the timetable flies the ship, and while
- * a route runs, a paused one included, one stays aboard. Where the room has
- * none, that is the first fuel tank round the hull (`there`, in the order of
- * the sides): the same one in every game, so that two jobs ended at once never
- * take the last. ⚗️ Without any it is the first for hydrogen and the first for
- * oxygen: an engine needs both.
+ * 🛢️ Why the robots can't put up these tanks round the hull now, or take these
+ * off (hullJob.ts), or null. As with the tanks in the room (`items`), none comes
+ * or goes while the timetable flies the ship, 💧 but for those with water, which
+ * no engine burns. And while a route runs, a paused one included, one stays
+ * aboard. Where the room has none, that is the first fuel tank round the hull
+ * (`there`, in the order of the sides): the same one in every game, so that two
+ * jobs ended at once never take the last. ⚗️ Without any it is the first for
+ * hydrogen and the first for oxygen: an engine needs both.
  */
 export function hullTanksRefusal(
-  items: readonly FurnitureItem[], there: ReadonlyArray<Pick<HullTank, 'side' | 'kind'>>, off: ReadonlyArray<HullTank['side']>,
+  items: readonly FurnitureItem[], there: ReadonlyArray<Pick<HullTank, 'side' | 'kind'>>, { up = [], off = [] }: { up?: readonly OnHull[]; off?: readonly OnHull[] },
   routeRuns: boolean, timetableRules: boolean,
 ): string | null {
+  if ([...up, ...off].every(({ kind }) => kind === 'water')) return null;
   if (timetableRules) return TANKS_LOCK_REFUSAL;
   if (!routeRuns || items.some(isTank)) return null;
   const kinds = there.map(tankKind);
   for (const kind of kinds.includes('fuel') ? ['fuel'] as const : ['hydrogen', 'oxygen'] as const) {
     const alike = there.filter((_, i) => kinds[i] === kind);
-    if (alike.length === 0 || !off.includes(alike[0].side)) continue;
+    if (alike.length === 0 || !off.some(({ side }) => side === alike[0].side)) continue;
     return alike.length > 1
       ? `the ship's route is running and keeps one of these tanks. Take off another one${kind === 'fuel' ? '' : ` for ${kind}`}, or stop the route at the helm first`
       : `the ship's route is running and this is its last ${kind} tank. Stop the route at the helm first`;

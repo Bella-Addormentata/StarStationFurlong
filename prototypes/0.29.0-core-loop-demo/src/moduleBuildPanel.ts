@@ -13,16 +13,15 @@
 import { whereToDig } from './digSites';
 import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
-import { SIDE_NAMES, fittingCount, isPanel, listed, type HullFitting } from './hullFitting';
+import { SIDE_NAMES, fittingCount, holdText, isPanel, listed, type HullFitting } from './hullFitting';
 import { cellsText, panelSizeText } from './hullPanel';
-import { asTank, tankKind, tankSizeText } from './hullTank';
+import { tankKind, tankSizeText } from './hullTank';
 import { laborMsFor } from './labor';
 import {
   MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
   type BuildStepCost, type HullBuild, type LengthBuild, type Materials, type ModuleBuild,
 } from './moduleBuild';
 import { apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
-import { roomText } from './propellants';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -131,8 +130,8 @@ export function lengthNeedsHtml(room: BuildRoom, { dims, to }: Pick<LengthBuild,
 /** What these are good for: what the tanks among them hold, or else the cells of
  *  the panels. */
 function goodFor(fittings: readonly HullFitting[]): string {
-  const tanks = fittings.flatMap((f) => (isPanel(f) ? [] : [asTank(f)]));
-  return tanks.length > 0 ? `room for ${roomText(tanks)}` : cellsText(fittings.flatMap((f) => (isPanel(f) ? [f] : [])));
+  const tanks = fittings.flatMap((f) => (isPanel(f) ? [] : [f]));
+  return tanks.length > 0 ? `room for ${holdText(tanks)}` : cellsText(fittings.flatMap((f) => (isPanel(f) ? [f] : [])));
 }
 
 /** The sizes of these, each once, ⚗️ and of each kind of tanks for itself, with

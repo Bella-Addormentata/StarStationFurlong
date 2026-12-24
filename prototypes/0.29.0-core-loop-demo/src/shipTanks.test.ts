@@ -6,7 +6,7 @@ import { FURNITURE, type FurnitureItem } from './furniture';
 import type { HullTank } from './hullTank';
 import { noMaterials } from './moduleBuild';
 import { capacityOf } from './propellants';
-import { bindShipDoc, readFuelLevel, writeFuelLevel } from './shipDoc';
+import { bindShipDoc, readFuelLevel, tankRoom, writeFuelLevel } from './shipDoc';
 import { propellantGauges, shipTanks, tanksBySize } from './shipTanks';
 
 // devices.ts hangs debug handles on window as it loads.
@@ -49,6 +49,14 @@ describe("a module's fuel tanks", () => {
     takeOffHull(doc, readHullTanks()[0]);
     fit('fuel-tank');
     expect([devices.isShipReady(), devices.shipFuelCapacity()]).toEqual([true, 100]);
+  });
+
+  it('💧 are not those with water', () => {
+    fit('engine-block', 'helm-console');
+    mount({ ...THIN, kind: 'water' });
+    expect([shipTanks(), devices.isShipReady(), devices.shipFuelCapacity(), propellantGauges(shipTanks())]).toEqual([[], false, 0, []]);
+    mount({ ...THIN, side: 'roof-pos' });
+    expect([shipTanks(), tankRoom(2400)]).toEqual([[{ kind: 'fuel', holds: 2400 }], { both: 2400, hydrogen: 2400, oxygen: 2400 }]);
   });
 });
 

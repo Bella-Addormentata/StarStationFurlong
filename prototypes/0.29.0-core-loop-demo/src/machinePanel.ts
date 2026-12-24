@@ -1,6 +1,6 @@
 /**
  * 🧰 The small panel beside a machine: what the machine does, how it stands,
- * and at most one button, for what is in the player's pack. For the plant rack
+ * and buttons, for what is in the player's pack and the like. For the plant rack
  * (plantRackUI.ts) and the electrolysis machine (electrolysisUI.ts); what they
  * say is their own (plantRackPanel.ts, electrolysisPanel.ts).
  */
@@ -27,14 +27,15 @@ export const panelBar = (name: string, says: string, full: number, color: string
   <div style="height:6px; margin-top:4px; border-radius:3px; background:rgba(212,168,75,0.14); overflow:hidden;"><div style="height:100%; width:${(100 * full).toFixed(1)}%; background:${color};"></div></div>
 </div>`;
 
-export const panelButton = (text: string): string => `<button type="button" data-press style="padding:11px 12px; border:1px solid rgba(47,230,160,0.75); border-radius:7px; background:rgba(47,230,160,0.14); color:#F0C060; font-family:inherit; font-size:12px; font-weight:800; cursor:pointer;">${text}</button>`;
+/** `what`: which button it is, where there are more than one. */
+export const panelButton = (text: string, what = ''): string => `<button type="button" data-press="${what}" style="padding:11px 12px; border:1px solid rgba(47,230,160,0.75); border-radius:7px; background:rgba(47,230,160,0.14); color:#F0C060; font-family:inherit; font-size:12px; font-weight:800; cursor:pointer;">${text}</button>`;
 
 export interface MachinePanel {
   id: string;
   /** All of it, as things are now. */
   html(): string;
-  /** Its button was pressed. */
-  press(): Promise<void>;
+  /** A button of it was pressed: `what` it is (panelButton). */
+  press(what: string): Promise<void>;
 }
 
 export function createMachinePanel({ id, html, press }: MachinePanel): DeviceUI {
@@ -45,10 +46,11 @@ export function createMachinePanel({ id, html, press }: MachinePanel): DeviceUI 
     if (!panel) return;
     const next = html();
     if (next === shown) return;
-    const byKey = document.activeElement?.matches('[data-press]') === true;
+    const on = document.activeElement?.getAttribute('data-press') ?? null;
     shown = next;
     panel.innerHTML = next;
-    if (byKey) panel.querySelector<HTMLElement>('[data-press]')?.focus({ preventScroll: true });
+    // Who was on a button by the keyboard is on the new one, or on what is left.
+    if (on !== null) (panel.querySelector<HTMLElement>(`[data-press="${on}"]`) ?? panel.querySelector<HTMLElement>('[data-press]'))?.focus({ preventScroll: true });
   };
 
   return {
@@ -58,8 +60,9 @@ export function createMachinePanel({ id, html, press }: MachinePanel): DeviceUI 
       panel.style.cssText = PANEL_CSS;
       panel.addEventListener('click', async (e) => {
         e.stopPropagation();
-        if (!(e.target as HTMLElement).closest('[data-press]')) return;
-        await press();
+        const button = (e.target as HTMLElement).closest('[data-press]');
+        if (!button) return;
+        await press(button.getAttribute('data-press')!);
         show();
       });
       host.appendChild(panel);

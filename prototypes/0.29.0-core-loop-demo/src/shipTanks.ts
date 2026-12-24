@@ -9,7 +9,7 @@
 
 import { readHullTanks } from './exteriorDoc';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
-import { asTank } from './hullTank';
+import { engineTanks } from './hullTank';
 import { PROPELLANTS, apartIn, capacityOf, type PropellantGauge, type Tank, type TankKind } from './propellants';
 import { TANK_CAPACITY, readPropellants, setOwnTanks, tankRoom } from './shipDoc';
 
@@ -17,11 +17,11 @@ import { TANK_CAPACITY, readPropellants, setOwnTanks, tankRoom } from './shipDoc
 export const smallTanks = (): Tank[] =>
   FURNITURE.filter((i) => FURNITURE_DEFS[i.kind]?.functions?.includes('fuelTank')).map(() => ({ kind: 'fuel', holds: TANK_CAPACITY }));
 
-/** All of them, the small ones first. Fuel fills them in this order
- *  (crtFlightDisplays.ts draws it so). */
-export const shipTanks = (): Tank[] => [...smallTanks(), ...readHullTanks().map(asTank)];
+/** All of them that an engine has something of, the small ones first. Fuel fills
+ *  them in this order (crtFlightDisplays.ts draws it so). */
+export const shipTanks = (): Tank[] => [...smallTanks(), ...engineTanks(readHullTanks())];
 
-setOwnTanks(() => apartIn(readHullTanks().map(asTank)));
+setOwnTanks(() => apartIn(engineTanks(readHullTanks())));
 
 /** ⚗️ A gauge for each of the two. None on a ship whose tanks are all for both:
  *  there is as much of one as of the other, and the fuel gauge says it. */

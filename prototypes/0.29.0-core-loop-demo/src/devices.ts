@@ -246,7 +246,7 @@ import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 import { noOre, oreTotal, oresAt } from './ore';
 import type { OreKind } from './ore';
 import { emptyHopper } from './oreHaul';
-import { readPack, subscribePack } from './orePack';
+import { packRoom, readPack, subscribePack } from './orePack';
 import { rockDay, seamOn } from './oreRocks';
 import type { ShipStay } from './robotDig';
 import { diggerAt, fullAt, shipLoad, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
@@ -269,7 +269,7 @@ import { airSectionHtml, screenAir } from './airPanel';
 import { airHere } from './airState';
 import { powerSectionHtml, screenPower, type ScreenLine } from './powerPanel';
 import { gridHere, lowPower } from './powerState';
-import { meltIce, waterHere } from './waterHere';
+import { meltIce, takeIce, waterHere } from './waterHere';
 import { meltRefusal, waterSectionHtml } from './waterPanel';
 import { rowText } from './departuresBoard';
 import type { BoardView } from './departuresBoard';
@@ -911,8 +911,10 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
   let panel: HTMLDivElement | null = null;
   let canvas: HTMLCanvasElement | null = null;
   let refreshTimer = 0;
-  /** 💧 Why the ice did not melt, when it was last tried. */
+  /** 💧 Why the ice did not melt, or was not taken, when it was last tried. */
   let noMelt = '';
+  /** 💧 May the player take any of the water there is here? */
+  const mayChange = (): boolean => deps.editRoom?.permission().ok === true;
 
   const CANVAS_CSS = 290;   // CSS px (square)
   const CANVAS_RES = 580;   // backing-store px (2x for crisp lines)
@@ -941,14 +943,14 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
     // uses and makes, and AIR LOW and LOW POWER in red.
     const powerEl = panel.querySelector<HTMLElement>('#device-terminal-power');
     if (powerEl) {
-      const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), readPack().ice, noMelt) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
+      const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), { ice: readPack().ice, room: packRoom(), may: mayChange() }, noMelt) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
       if (powerEl.dataset.shown !== html) {
-        // 💧 The button for the ice goes with it: who was on it by the keyboard
+        // 💧 The buttons for the ice go with it: who was on one by the keyboard
         // is on the new one, or goes on from the first of the others.
-        const byKey = powerEl.contains(document.activeElement);
+        const on = powerEl.contains(document.activeElement) ? document.activeElement!.getAttribute('data-ice') : null;
         powerEl.dataset.shown = html;
         powerEl.innerHTML = html;
-        if (byKey) (powerEl.querySelector<HTMLElement>('[data-melt-ice]') ?? panel.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true });
+        if (on) (powerEl.querySelector<HTMLElement>(`[data-ice="${on}"]`) ?? powerEl.querySelector<HTMLElement>('[data-ice]') ?? panel.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true });
       }
     }
 
@@ -1316,8 +1318,9 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       // the canvas handler — clicks that DO reach it release the focus.
       panel.addEventListener('click', (e) => e.stopPropagation());
       panel.querySelector('#device-terminal-power')!.addEventListener('click', async (e) => {
-        if (!(e.target as HTMLElement).closest('[data-melt-ice]')) return;
-        const put = await meltIce();
+        const pressed = (e.target as HTMLElement).closest('[data-ice]')?.getAttribute('data-ice');
+        if (!pressed) return;
+        const put = await (pressed === 'take' ? takeIce(mayChange) : meltIce());
         noMelt = typeof put === 'string' ? meltRefusal(put) : '';
         refresh();
       });

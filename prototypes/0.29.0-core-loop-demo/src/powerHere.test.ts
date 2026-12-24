@@ -15,14 +15,15 @@ vi.hoisted(() => {
 
 import * as Y from 'yjs';
 import { bindDoorPolicy, readDoorPolicy, readShorePorts, writeDoorPolicy, writeShorePower } from './doorPolicy';
-import { bindExteriorDoc } from './exteriorDoc';
+import { bindExteriorDoc, putOnHull } from './exteriorDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { addFurniture, bindFurnitureDoc } from './furnitureDoc';
 import type { FurnitureItem } from './furniture';
 import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from './power';
 import { powerHere, powerNewsHere } from './powerHere';
 import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
-import { bindWaterDoc, noteMelted } from './waterDoc';
+import { noMaterials } from './moduleBuild';
+import { bindWaterDoc, noteMelted, noteTook } from './waterDoc';
 
 let doc: Y.Doc;
 const port = (doorId: string, gate?: number) => writeDoorPolicy(doorId, { passage: 'public', construction: 'owner', adapter: true, ...(gate && { gate }) });
@@ -77,6 +78,15 @@ it('tells of its water where it has a pool to fill, or any ice was brought', () 
   expect(powerNewsHere().water).toEqual({ brought: 3, pools: [] });
   addFurniture([{ id: 'p', kind: 'classic-pool', pos: { x: 0, z: 0 }, rot: 0, movable: true }]);
   expect(powerNewsHere().water).toEqual({ brought: 3, pools: [{ needs: 30, at: expect.any(Number) }] });
+});
+
+it('💧 …or a water tank for it, or some was taken out that had come to another module', () => {
+  noteTook('a', 3);
+  expect(powerNewsHere().water).toEqual({ brought: 0, owes: 3, pools: [] });
+  noteMelted('a', 3);
+  expect(powerNewsHere().water).toBeUndefined();
+  putOnHull(doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
+  expect(powerNewsHere().water).toEqual({ brought: 0, tanks: 80, pools: [] });
 });
 
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {

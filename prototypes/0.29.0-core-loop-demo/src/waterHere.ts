@@ -1,6 +1,7 @@
 /**
  * 💧 The water of the station the player is on, for whatever shows it or tells
- * of it, and ice out of the player's own pack (orePack.ts) into it.
+ * of it, and ice out of the player's own pack (orePack.ts) into it, and out of it
+ * again.
  *
  * The module's own is read from its document as it is now, and main.ts leaves
  * here, once a second, what the station atlas has of the others. Pinned by
@@ -9,11 +10,12 @@
 
 import { roomStateHere } from './croupier';
 import { buildRoomId } from './moduleBuildDoc';
-import { meltedFor, readPack, spendIce, withPack } from './orePack';
+import { oreOf } from './ore';
+import { meltedFor, packRoom, readPack, spendIce, stowFrom, tookAll, withPack } from './orePack';
 import { cleanPower } from './power';
 import { atlasComponents, type AtlasEntry } from './stationAtlas';
 import { shareWater, type WaterHere, type WaterNews } from './water';
-import { meltedOf, noteMelted, noteSown, ownWater, type OwnWater } from './waterDoc';
+import { meltedOf, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
 
 interface ModuleWater { roomId: string; water: WaterNews }
 
@@ -51,27 +53,51 @@ export function waterIn(itemId: string): { has: number; needs: number; wants: nu
   return i < 0 ? null : { ...pools[i], has: waterHere().has[i], wants: waterHere().wants[i] };
 }
 
-/** What this player's pack brought here is in the module's record. */
-function noteBrought(): void {
-  const brought = meltedFor(buildRoomId());
+/** By what name a pack knows a room's water among all that it took ore from. */
+const waterOf = (roomId: string): string => `water:${roomId}`;
+
+/** What this player's pack brought here, and what it took, is in the module's
+ *  record. */
+function notePack(): void {
+  const roomId = buildRoomId();
+  const brought = meltedFor(roomId);
   if (brought) noteMelted(brought.pack, brought.all);
+  const { pack, took } = tookAll();
+  noteTook(pack, took.get(waterOf(roomId))?.ice ?? 0);
 }
 
 /** Melt ice out of the player's pack here, as much as there is and `most` at
  *  most, asked when it is this one's turn at the pack: how much that was; or why
  *  it could not be done. */
-export async function meltIce(most = (): number => Infinity): Promise<number | 'coming' | 'unsaved'> {
+export async function meltIce(most = (): number => waterHere().room): Promise<number | 'coming' | 'unsaved'> {
   if (!roomStateHere()) return 'coming';
   const roomId = buildRoomId();
   return withPack(() => {
     // Another tab may have been first, or the player have left.
     if (buildRoomId() !== roomId) return 0;
-    noteBrought();
+    notePack();
     const units = Math.min(most(), readPack().ice);
     if (units < 1) return 0;
     const brought = spendIce(units, roomId, meltedOf);
     if (!brought) return 'unsaved';
     noteMelted(brought.pack, brought.all);
+    return units;
+  });
+}
+
+/** Take ice out of what no pool here needs, as much as there is and the player's
+ *  pack has room for. `may`: whether they may, asked when it is this one's turn. */
+export async function takeIce(may: () => boolean): Promise<number | 'coming' | 'unsaved'> {
+  if (!roomStateHere()) return 'coming';
+  const roomId = buildRoomId();
+  return withPack(() => {
+    // (Out of a room with no name it could never be told what came from which.)
+    if (roomId === '' || buildRoomId() !== roomId || !may()) return 0;
+    notePack();
+    const units = Math.min(waterHere().left, packRoom());
+    if (units < 1) return 0;
+    if (!stowFrom(waterOf(roomId), oreOf({ ice: units }), (pack) => oreOf({ ice: tookOf(pack) }))) return 'unsaved';
+    notePack();
     return units;
   });
 }
@@ -83,12 +109,12 @@ export function isWatered(itemId: string): boolean {
   return !water || water.has >= water.needs;
 }
 
-/** The module's record has what was brought, and when the plants got their
- *  water: looked at once a second (main.ts tendBuilds), as settleMade does for
- *  the workshop. */
+/** The module's record has what was brought and taken, and when the plants got
+ *  their water: looked at once a second (main.ts tendBuilds), as settleMade does
+ *  for the workshop. */
 export function settleWater(): void {
   if (!roomStateHere()) return;
-  noteBrought();
+  notePack();
   const { ids, pools } = ownWater();
   noteSown(ids.filter((id, i) => pools[i].first && isWatered(id)));
 }
