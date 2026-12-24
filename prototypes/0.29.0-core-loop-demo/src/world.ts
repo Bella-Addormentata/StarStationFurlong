@@ -306,7 +306,9 @@ import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
 import { FADE_S, Dimmer, LAMP_LEFT, MACHINE_LEFT, ROOM_LEFT } from "./powerDim";
 import { powerName, whenShort } from "./power";
-import { lastRounds, lowPower } from "./powerState";
+import { gridHere, lastRounds, lowPower } from "./powerState";
+import { inTank } from "./hydrogen";
+import type { GridPower } from "./stationPower";
 import { roomEdit, canEditRoom } from "./editMode";
 import { showHint } from "./hud";
 // 🎉 Party props: the focused panels and the doc the moment lives in.
@@ -4853,6 +4855,7 @@ export class World {
 
     // ⚡ After everything that sets a light or a screen this frame.
     this.updatePower(deltaTime, zoomLevel);
+    this.updateHydrogen();
   }
 
   // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc
@@ -4929,6 +4932,27 @@ export class World {
       const least = becomes === "dim" ? LAMP_LEFT : MACHINE_LEFT;
       // (A machine with its last round on is lit until that is over.)
       this.dimmer.thing(group, becomes === "off" && lowPower() && !dead.has(id) ? 1 : left(least));
+    }
+  }
+
+  /** 🔋 What the hydrogen in the tubes was last shown by. */
+  private hydrogenShown: GridPower | null = null;
+
+  /** How full this room's hydrogen tanks are, in the tube on each electrolysis
+   *  machine: every time the station's power was worked out anew, so also soon
+   *  after one is put in. */
+  private updateHydrogen(): void {
+    const grid = gridHere();
+    // (Not known: on the way out of a room, or into one. They stay as they are.)
+    if (!grid || grid === this.hydrogenShown) return;
+    this.hydrogenShown = grid;
+    const tank = grid.hydrogen?.tanks.find(({ roomId }) => roomId === World.activeRoomId());
+    const full = tank && tank.hold > 0 ? inTank(tank, Date.now()) / tank.hold : 0;
+    for (const { id, kind } of FURNITURE) {
+      if (kind !== "electrolysis-machine") continue;
+      this.furnitureGroups.get(id)?.traverse((part) => {
+        if (part.userData.hydrogenLevel === true) part.scale.y = Math.max(0.001, full * (part.userData.tall as number));
+      });
     }
   }
 

@@ -116,6 +116,8 @@ import {
 import { insideRoomWalk, roomHalfExtents, roomWalkBounds } from "./floorPlanDoc";
 import { isLocalPlayerInRoom, localPlayerXZ } from "./localPresence";
 import { createSpeakerVoice, isSpeakerPlaying } from "./partyAudio";
+import { AIR_LOW } from "./airPanel";
+import { buildAirScrubber, buildElectrolysisMachine } from "./airMachinesBuild";
 import { LOW_POWER, POWER_RED } from "./powerPanel";
 import { lowPower } from "./powerState";
 // 📺 #186: the TV screen draws the view World derives from the room record.
@@ -126,6 +128,7 @@ import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
+import { buildFuelCell } from "./fuelCellBuild";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -210,6 +213,11 @@ export type FurnitureKind =
   | "cashier-atm"
   | "ore-cutter"
   | "workshop"
+  // 🫧 Air for more players than the module has it for (air.ts).
+  | "electrolysis-machine"
+  | "air-scrubber"
+  // 🔋 Power of the hydrogen that machine keeps (hydrogen.ts).
+  | "fuel-cell"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -1997,30 +2005,36 @@ const buildWallComputer = (ctx: BuildCtx) => {
     c2d.fillStyle = "#4A5560";
     c2d.font = "12px monospace";
     c2d.fillText("FUEL — NO SENSOR", 14, 120);
-    // ⚡ The station's power, and the one warning there is of too little: big
-    // and red, to be read across the room (Dorkmo 2026-12-24).
-    if (status.power?.low) {
+    // 🫧⚡ The module's air and the station's power, and the warnings there are
+    // of too little: big and red, to be read across the room (Dorkmo
+    // 2026-12-24). Two stand one over the other, the air first.
+    const lines = [{ name: "AIR", warning: AIR_LOW, line: status.air }, { name: "POWER", warning: LOW_POWER, line: status.power }];
+    const low = lines.filter(({ line }) => line?.low);
+    if (low.length === 0) {
+      c2d.fillStyle = "#8FA3B8";
+      for (const [i, { name, line }] of lines.entries()) if (line) c2d.fillText(`${name} ${line.text}`, 14, 142 + 16 * i, 130);
+      if (status.power?.hydrogen) c2d.fillText(status.power.hydrogen, 14, 104, 130);
+      c2d.fillStyle = "#33404E";
+      c2d.font = "10px monospace";
+      c2d.fillText("SSF ROOM TERMINAL v1", 14, 178);
+    }
+    const [tall, big, bigY, small, smallY] = low.length > 1 ? [44, 22, 22, 11, 36] : [76, 38, 41, 13, 62];
+    for (const [i, { warning, line }] of low.entries()) {
+      const top = 95 + i * (tall + 1);
       c2d.fillStyle = "#2A0508";
-      c2d.fillRect(10, 95, 236, 76);
+      c2d.fillRect(10, top, 236, tall);
       c2d.strokeStyle = POWER_RED;
       c2d.lineWidth = 3;
-      c2d.strokeRect(11.5, 96.5, 233, 73);
+      c2d.strokeRect(11.5, top + 1.5, 233, tall - 3);
       c2d.lineWidth = 1;
       c2d.fillStyle = POWER_RED;
       c2d.textAlign = "center";
-      c2d.font = "bold 38px monospace";
-      c2d.fillText(LOW_POWER, 128, 136, 220);
-      c2d.font = "bold 13px monospace";
-      c2d.fillText(status.power.text, 128, 157, 220);
+      c2d.font = `bold ${big}px monospace`;
+      c2d.fillText(warning, 128, top + bigY, 220);
+      c2d.font = `bold ${small}px monospace`;
+      c2d.fillText(line!.text, 128, top + smallY, 220);
       c2d.textAlign = "left";
-    } else if (status.power) {
-      c2d.fillStyle = "#8FA3B8";
-      c2d.fillText("POWER", 14, 142);
-      c2d.fillText(status.power.text, 14, 158, 130);
     }
-    c2d.fillStyle = "#33404E";
-    c2d.font = "10px monospace";
-    c2d.fillText("SSF ROOM TERMINAL v1", 14, 178);
     screenTex.needsUpdate = true;
   };
 
@@ -5414,6 +5428,16 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       eye: { x: 0, y: 1.66, z: -1.12 },
       anchor: { x: 0, y: 1.38, z: 0 },
     },
+  },
+  // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
+  "electrolysis-machine": { kind: "electrolysis-machine", build: buildElectrolysisMachine, footprint: { w: 1, d: 1 } },
+  "air-scrubber": { kind: "air-scrubber", build: buildAirScrubber, footprint: { w: 1, d: 1 } },
+  // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is
+  // short (hydrogen.ts, stationPower.ts). It works by itself.
+  "fuel-cell": {
+    kind: "fuel-cell",
+    build: buildFuelCell,
+    footprint: { w: 1, d: 1 },
   },
   // 🖼️ #80 S6: the old freestanding brick-wall / window-wall SEGMENTS retired —
   // the octagon hull is the wall now, re-skinnable via the wallpaper editor

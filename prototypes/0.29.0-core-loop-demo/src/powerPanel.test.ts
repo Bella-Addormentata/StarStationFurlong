@@ -3,8 +3,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { modulePower } from './power';
-import { LOW_POWER, POWER_RED, powerSectionHtml, screenPower, shoreText } from './powerPanel';
-import type { GridPower, ShoreLink } from './stationPower';
+import { LOW_POWER, POWER_RED, howLong, hydrogenSays, powerSectionHtml, screenPower, shoreText } from './powerPanel';
+import type { GridHydrogen, GridPower, ShoreLink } from './stationPower';
 
 const own = modulePower({ cols: 2, rows: 2 }, ['slot-machine', 'slot-machine'], 0);
 const link = (over: Partial<ShoreLink>): ShoreLink =>
@@ -59,4 +59,35 @@ it("the computer's own screen: the grid's, or what is lacking", () => {
   expect(screenPower(grid({ comes: -1000 }), false)).toEqual({ low: false, text: '6.6 kW OF 16 kW' });
   expect(screenPower(grid({ use: 20000, comes: 4000 }), false)).toEqual({ low: false, text: '20 kW OF 20 kW' });
   expect(screenPower(grid({ short: 3200 }), true)).toEqual({ low: true, text: '3.2 kW MORE NEEDED' });
+});
+
+describe('🔋 hydrogen in words', () => {
+  const h = (over: Partial<GridHydrogen>): GridHydrogen => ({ held: 4200, hold: 10_000, gives: 0, most: 10_000, takes: 0, rate: 0, tanks: [], ...over });
+
+  it.each<[string, Partial<GridHydrogen>, number, string]>([
+    ['making power', { gives: 5000, rate: -5000 }, 0, '42: gives 5 kW, empty in 50 min'],
+    ['filling', { takes: 4000, rate: 2000 }, 0, '42: takes 4 kW of spare power, full in 2 h 54 min'],
+    ['nothing to spare, nothing lacking', {}, 0, '42: waits, no power to spare for more'],
+    ['full', { held: 10_000 }, 0, '100: full, ready for when power is short'],
+    ['full, and nothing to use it', { held: 10_000, most: 0 }, 0, '100: full, a fuel cell makes power of it'],
+    ['some, and nothing to use it', { most: 0 }, 3000, '42: waits, a fuel cell makes power of it'],
+    ['more lacking than they can give', {}, 12_000, '42: gives 10 kW at most, 12 kW is missing'],
+    ['used up', { held: 0 }, 3000, '0: empty, no power to spare for more'],
+    ['a fuel cell and no tank', { held: 0, hold: 0 }, 3000, 'null: no hydrogen, an electrolysis machine makes it'],
+    ['nearly full is not full', { held: 9999 }, 0, '99: waits, no power to spare for more'],
+    ['nearly empty is not empty', { held: 1 }, 0, '1: waits, no power to spare for more'],
+  ])('%s', (_, over, short, said) => {
+    const { percent, doing, more } = hydrogenSays(h(over), short);
+    expect(`${percent}: ${doing}, ${more}`).toBe(said);
+  });
+
+  it('is a line on the wall computer, and one on its screen', () => {
+    const running = grid({ use: 21_000, hydrogen: h({ gives: 5000, rate: -5000 }) });
+    expect(text(powerSectionHtml(own, running, 'hub', false))).toContain('HYDROGEN 42% of 10 kWh: gives 5 kW, empty in 50 min');
+    expect(screenPower(running, false)).toEqual({ low: false, text: '21 kW OF 21 kW', hydrogen: 'HYDROGEN 42%' });
+    expect(text(powerSectionHtml(own, grid({ hydrogen: h({ hold: 0, held: 0 }) }), 'hub', false))).toContain('HYDROGEN no hydrogen, an electrolysis machine makes it');
+    expect(screenPower(grid({ hydrogen: h({ hold: 0, held: 0 }) }), false)).not.toHaveProperty('hydrogen');
+  });
+
+  it.each([[0.001, '1 min'], [0.75, '45 min'], [1, '1 h'], [3.34, '3 h 20 min'], [0.9999, '1 h']])('%d hours: %s', (hours, said) => expect(howLong(hours)).toBe(said));
 });

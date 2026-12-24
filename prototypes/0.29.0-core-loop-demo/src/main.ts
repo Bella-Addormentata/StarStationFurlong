@@ -610,7 +610,10 @@ import {
 } from "./stationAtlas";
 import { powerNewsHere } from "./powerHere";
 import { gridHere, setGridHere } from "./powerState";
-import { gridPowerAt } from "./stationPower";
+import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
+import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere } from "./airState";
+import { airAndPowerAt } from "./stationAir";
+import { hydrogenToTell } from "./hydrogenHere";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
   DEFAULT_STATION,
@@ -3139,25 +3142,48 @@ function tendBuilds(): void {
 let powerTold = "";
 let powerBeat = 0;
 
-/** ⚡ Keep up with the station's power, once a second: tell of this room's when
- *  it changed (something was put in or taken out, a solar panel, a dock's
- *  switch), and work out what the grid it is part of has. The rooms kept loaded
+/** Players count for the air for as long as their game moves them, which it says
+ *  many times a second: one gone quiet for this long has left, or has the game
+ *  in the background. (Their figure stays for some seconds more, and for good in
+ *  a tab that draws nothing.) */
+const PLAYER_QUIET_MS = 3_000;
+const heardOf = (at: number): boolean => performance.now() - at < PLAYER_QUIET_MS;
+/** How many others are in the room… */
+const othersHere = (): number => [...remoteLastSeen.values()].filter(heardOf).length;
+/** …and oneself, as the others count: every game is to say the same. */
+const selfHere = (): number => (networkProvider.mode() === "offline" || heardOf(lastTickSent) ? 1 : 0);
+
+/** How many players the station last heard were in this room, itself included. */
+const playersSaidHere = (roomId: string): number => playersSaid(readAtlas()[roomId]?.power, Date.now());
+
+/** ⚡🫧 Keep up with the station's power and air, once a second: tell of this
+ *  room's when it changed (something was put in or taken out, a solar panel, a
+ *  dock's switch, a player come or gone; who is here is said again from time to
+ *  time), and work out what the grid it is part of has, and what its hydrogen
+ *  does (hydrogenHere.ts). The rooms kept loaded
  *  next door, a docked ship among them, are asked for the latest they know,
  *  and this room's atlas passes it on to the rooms on its other sides. */
 function tendPower(): void {
   const roomId = activeBootstrap?.roomId;
   if (!roomId || !atlasHarvestArmed || !roomStateArrivedNow()) return;
   try {
-    const news = JSON.stringify([roomId, powerNewsHere()]);
+    countPlayers(selfHere() + othersHere());
+    const said = playersSaidHere(roomId);
+    const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS)]);
     if (news !== powerTold) {
       powerTold = news;
       harvestStationAtlas();
     } else if (++powerBeat % 3 !== 0) return;
     const atlas = neighbourWarmer.warmDocs().reduce((known, next) => withSharedAtlasOf(next.doc, known, next.roomId), readAtlas());
     notePowerInAtlas(atlas);
-    const before = JSON.stringify(gridHere());
-    setGridHere(gridPowerAt(atlas, roomId));
-    if (JSON.stringify(gridHere()) !== before) world?.dockingSystem?.refreshPolicyUI();
+    const before = JSON.stringify(gridHere()?.shore);
+    const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(said), Date.now());
+    setAirHere(air);
+    setGridHere(power);
+    const hydrogen = hydrogenToTell(power);
+    if (hydrogen) notePowerInAtlas(hydrogen);
+    // (What the docks' panels show of it.)
+    if (JSON.stringify(gridHere()?.shore) !== before) world?.dockingSystem?.refreshPolicyUI();
   } catch (err) {
     console.warn("[power] tending the power failed:", err);
   }
@@ -4229,9 +4255,10 @@ async function joinRoomAtEpoch(
     subscribeExterior(queueCupolaSettle);
     queueCupolaSettle(); // …and a clash already in the docs on join
     // 🖥️ The room's control panel moves by itself when something comes to
-    // block it, and on the way into a room where it is blocked. A moment
-    // after the last change, so a room set lands whole; the room's owner
-    // first, and others who may edit only if it is still blocked then.
+    // block it, and on the way into a room where it is blocked. A room that
+    // has none gets one. A moment after the last change, so a room set lands
+    // whole; the room's owner first, and others who may edit only if it is
+    // still needed then.
     let panelSettle = 0;
     const queuePanelSettle = (wait = holdsRoomDeed() ? 800 : 2500) => {
       window.clearTimeout(panelSettle);
@@ -4828,11 +4855,10 @@ async function joinRoomAtEpoch(
       // Purge the DEFAULT id from already-seeded docs — DEV-spawned hearths
       // use unique ids and are untouched (id-only, harmless when absent).
       deleteFurnitureItem("fireplace-wall");
-      // ♟️ Retired defaults: the checker table and the south-wall status
-      // terminal left the lobby too (owner request — the terminal read as a
-      // useless dark panel on the now-open south edge).
+      // ♟️ Retired default: the checker table left the lobby too. (The wall
+      // computer did as well, once. Every module has one now, and a room that
+      // lost it then gets it back: editMode.settleRoomPanels.)
       deleteFurnitureItem("game-table");
-      deleteFurnitureItem("wall-computer");
       // 🛋️ One-time migration to the door-clear floor plan: reposition
       // DEFAULT-id furniture in already-seeded lobbies (marker-gated so a
       // player's later edits persist). V5: upserts MISSING defaults too — old
@@ -5305,6 +5331,14 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
     if (yjsSync) tendMiners();
   } catch (err) {
     console.warn("[robots] what they dug till now is not written down:", err);
+  }
+  // 🫧 The station hears that there is one player less in here, or it would count
+  // them here and in the next module.
+  try {
+    onlyStay(othersHere());
+    harvestStationAtlas();
+  } catch (err) {
+    console.warn("[air] the station was not told who stays:", err);
   }
   if (shipFlightWatch !== null) {
     window.clearInterval(shipFlightWatch);
@@ -7692,6 +7726,7 @@ export function setAtlasHarvestArmed(on: boolean): void {
   gatesReadIn = null;
   powerTold = "";
   setGridHere(null);
+  leaveAir();
 }
 /** ⚓🚦 The room whose gates this visit has read (its harvest, once the
  *  room's state landed): until then the planet summary does not take the
@@ -7807,7 +7842,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), power: powerNewsHere(), doors,
+    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

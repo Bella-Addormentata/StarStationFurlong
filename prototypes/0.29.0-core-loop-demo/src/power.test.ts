@@ -3,7 +3,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { FURNITURE, FURNITURE_DEFS, type FurnitureKind } from './furniture';
-import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, kw, lineName, modulePower, powerName, whenShort } from './power';
+import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
+import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, hydrogenGear, kw, lineName, modulePower, powerName, whenShort } from './power';
 import { ROOM_TEMPLATES } from './roomTemplates';
 
 const DIMS = { cols: 2, rows: 2 };
@@ -39,7 +40,7 @@ describe('what a module uses and makes', () => {
     for (const watts of Object.values(POWER_USE)) expect(Number.isInteger(watts) && watts >= 0).toBe(true);
   });
 
-  it('a new home, and every room there is to pick, has enough of its own', () => {
+  it('the standard room, and every room there is to pick, has enough of its own', () => {
     for (const { id, items } of [{ id: 'home', items: FURNITURE }, ...ROOM_TEMPLATES]) {
       const { use, make } = modulePower(DIMS, items.map(({ kind }) => kind), 0);
       expect(use, id).toBeLessThan(make);
@@ -56,6 +57,10 @@ describe('what goes on when there is too little', () => {
     for (const kind of ['wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm'] as const) expect(whenShort(kind)).toBe('on');
   });
 
+  it('life support comes first', () => {
+    for (const kind of ['electrolysis-machine', 'air-scrubber'] as const) expect(whenShort(kind)).toBe('on');
+  });
+
   it('what takes no power never minds', () => {
     for (const [kind, watts] of Object.entries(POWER_USE)) if (watts === 0) expect(whenShort(kind as FurnitureKind)).toBe('on');
   });
@@ -65,6 +70,12 @@ describe('the news a module gives of it', () => {
   it('is read back as written', () => {
     expect(cleanPower({ use: 100, make: 200 })).toEqual({ use: 100, make: 200 });
     expect(cleanPower({ use: 100, make: 200, shoreOff: ['east'], more: 1 })).toEqual({ use: 100, make: 200, shoreOff: ['east'] });
+  });
+
+  it('takes along what it says of its air, and is not held up by nonsense there', () => {
+    const air = { builtIn: 2, oxygen: 4, scrubs: 0, players: 2 };
+    expect(cleanPower({ use: 1, make: 1, air, at: 5 })).toEqual({ use: 1, make: 1, air, at: 5 });
+    for (const none of [null, 'x', { ...air, players: -1 }]) expect(cleanPower({ use: 1, make: 1, air: none })).toEqual({ use: 1, make: 1 });
   });
 
   it.each([
@@ -79,6 +90,24 @@ describe('the news a module gives of it', () => {
     expect(cleanPower({ use: 1, make: 1, shoreOff: 'east' })).toEqual({ use: 1, make: 1 });
     expect(cleanPower({ use: 1, make: 1, at: 5 })).toEqual({ use: 1, make: 1, at: 5 });
     for (const at of [-5, NaN, Infinity, 'x']) expect(cleanPower({ use: 1, make: 1, at })).toEqual({ use: 1, make: 1 });
+  });
+});
+
+describe('🔋 what a module can do with hydrogen', () => {
+  it('goes by its fuel cells and its electrolysis machines, and is told of only where it has any', () => {
+    expect(hydrogenGear(['slot-machine', 'workshop'])).toEqual({});
+    expect(hydrogenGear(['fuel-cell', 'slot-machine', 'fuel-cell'])).toEqual({ fuelCells: 2 * FUEL_CELL_W });
+    expect(hydrogenGear(['electrolysis-machine', 'fuel-cell', 'electrolysis-machine'])).toEqual({ fuelCells: FUEL_CELL_W, split: 2 * SPLIT_W, tank: 2 * TANK_WH });
+  });
+
+  it('is read back as written, and left out where it makes no sense', () => {
+    const news = { use: 1, make: 1, fuelCells: 10_000, split: 4000, tank: 10_000 };
+    expect(cleanPower(news)).toEqual(news);
+    for (const v of [0, -1, 1.5, NaN, '5', null]) expect(cleanPower({ use: 1, make: 1, fuelCells: v, split: v, tank: v })).toEqual({ use: 1, make: 1 });
+  });
+
+  it('neither machine goes off with the lights: they are what helps', () => {
+    for (const kind of ['fuel-cell', 'electrolysis-machine'] as const) expect(whenShort(kind)).toBe('on');
   });
 });
 

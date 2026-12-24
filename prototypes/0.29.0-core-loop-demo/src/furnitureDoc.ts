@@ -316,13 +316,14 @@ export function replaceAllFurniture(items: FurnitureItem[]): void {
  * the owner's lobby predated the clone vat, so the fox's spawn tube was
  * absent). Caller gates it with a roomInfo marker so it runs ONCE per room;
  * user-spawned items (unique ids) are untouched, and retired defaults are
- * purged separately right after (main.ts).
+ * purged separately right after (main.ts). Not the wall computer: the room may
+ * have one under another id, and one without gets it from settleRoomPanels.
  */
 export function migrateDefaultLayout(): void {
   if (!docAlive()) return;
   boundDoc!.transact(() => {
     for (const item of DEFAULT_LOBBY_FURNITURE) {
-      furnitureMap!.set(item.id, toRecord(item));
+      if (item.kind !== 'wall-computer') furnitureMap!.set(item.id, toRecord(item));
     }
   });
 }
