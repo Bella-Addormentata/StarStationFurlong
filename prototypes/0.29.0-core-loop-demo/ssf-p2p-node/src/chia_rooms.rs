@@ -88,7 +88,9 @@ pub struct ChiaRoomCap {
     /// prefetch ready at all), and the bundled key is known for the beacon
     /// fall-through; no card of ours is handed out.
     /// It never replaces a cap the primary session sent in this process, and
-    /// any cap of the primary session replaces it (`seq` 0). Never persisted.
+    /// any cap of the primary session replaces it (`seq` 0). Where that session
+    /// could not say the posture either, the pass's cards count beside its cap
+    /// ([`ingest_room_cap`]). Never persisted.
     pub prefetch: bool,
 }
 
@@ -307,8 +309,12 @@ pub fn file_member_cards(
 /// cap held, one restored from disk (which uses no cards anyway), or an
 /// earlier prefetch's — and never replaces one it has: the primary session's
 /// posture and switches stand, and the cap returned is the one held, so the
-/// caller files the prefetch's cards under it where it allows cards. `then`
-/// does not run for a prefetch's cap: its word is for this process alone.
+/// caller files the prefetch's cards under it where it allows cards. A session
+/// that left without learning the posture may have come by a pass that carried
+/// no card (a door's address, a pass from when the room was public). Then what
+/// the prefetch's pass says of its own cards is added to the cap held, under
+/// the same room key: they count as on a first visit by that pass. `then` does
+/// not run for a prefetch's cap: its word is for this process alone.
 pub fn ingest_room_cap(
     rooms: &Mutex<HashMap<String, ChiaRoomCap>>,
     room: &str,
@@ -324,7 +330,10 @@ pub fn ingest_room_cap(
     };
     if cap.prefetch {
         let mut map = rooms.lock().unwrap();
-        if let Some(prev) = map.get(room).filter(|prev| !prev.restored && !prev.prefetch) {
+        if let Some(prev) = map.get_mut(room).filter(|prev| !prev.restored && !prev.prefetch) {
+            if prev.public_room.is_none() && prev.room_key == cap.room_key {
+                prev.pass_private |= cap.pass_private;
+            }
             return Some(prev.clone());
         }
         let changed = !map.get(room).is_some_and(|prev| prev.same_posture(&cap));
@@ -889,6 +898,42 @@ mod tests {
         let again = ingest_room_cap(&rooms, "s", &payload(key, &format!(",\"prefetch\":true,\"shareCard\":false,\"passPrivate\":true,\"memberCards\":[{card}]")), hook).unwrap();
         assert!(again.prefetch && !again.share_card && !again.may_use_cards());
         assert_eq!(persisted.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_private_invite_counts_beside_a_session_that_came_without_a_card() {
+        // The player walked into the room by a door, whose address carries no
+        // card, or jumped into it by a pass from when it was public. Nobody
+        // answered, so the session left without learning the posture. The
+        // private invite in their list is warmed after that: its cards count,
+        // or the node would never knock on the computer they name.
+        let key = [4u8; 32];
+        let card = "{\"nodeId\":\"n\",\"ck\":\"Y2s=\",\"kxPk\":\"ab\",\"issuedAt\":1,\"sig\":\"ff\"}";
+        let invite = |key: [u8; 32]| payload(key, &format!(",\"prefetch\":true,\"passPrivate\":true,\"memberCards\":[{card}]"));
+        let rooms = Mutex::new(HashMap::new());
+        let persisted = std::sync::Mutex::new(0);
+        let hook = |_: &str, _: &ChiaRoomCap| *persisted.lock().unwrap() += 1;
+        let ingest = |room: &str, payload: &[u8]| ingest_room_cap(&rooms, room, payload, hook).unwrap();
+
+        let session = ingest("r", &payload(key, ",\"publicRoom\":null,\"seq\":7"));
+        assert!(!session.may_use_cards(), "no card came with it, and it cannot say the posture");
+        // A pass to a public room, which carries no card, adds nothing.
+        assert_eq!(ingest("r", &payload(key, ",\"prefetch\":true")), session);
+        let with = ingest("r", &invite(key));
+        assert!(with.may_use_cards(), "the invite's cards are filed, and its host knocked on");
+        assert!(!with.may_share_card() && !with.hands_out_own_card(true, true), "ours still waits for the posture");
+        assert_eq!(with, ChiaRoomCap { pass_private: true, ..session.clone() }, "all else the session said stands");
+        assert_eq!(rooms.lock().unwrap()["r"], with);
+        // The session's next cap has the last word, as before.
+        let public = ingest("r", &payload(key, ",\"publicRoom\":true,\"seq\":8"));
+        assert!(!public.may_use_cards());
+        assert_eq!(ingest("r", &invite(key)), public, "known to be public: no card is used, whatever a pass says");
+        assert!(!ingest("off", &payload(key, ",\"publicRoom\":null,\"shareCard\":false,\"seq\":9")).share_card);
+        assert!(!ingest("off", &invite(key)).may_use_cards(), "nor against the room's own switch");
+        // An invite that names the room and not its key is not that room's.
+        let keyed = ingest("k", &payload(key, ",\"publicRoom\":null,\"seq\":10"));
+        assert_eq!(ingest("k", &invite([5u8; 32])), keyed);
+        assert_eq!(*persisted.lock().unwrap(), 4, "each of the sessions' own caps, and none of the list's");
     }
 
     #[test]

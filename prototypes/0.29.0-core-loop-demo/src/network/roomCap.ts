@@ -57,7 +57,8 @@ export interface RoomCapPayload {
    *  an unreachable room's prefetch ready at all — and knows the room's key
    *  (the bundled one, for the welcome room's beacon fall-through); it
    *  hands out no card of ours. The node never lets it
-   *  replace a cap the primary session sent. */
+   *  replace a cap the primary session sent: where that session could not say
+   *  the room's posture either, the pass's cards count beside it. */
   prefetch?: boolean;
   /** 📋 The one switch "List my computer in the rooms it holds" (roomHolders.ts)
    *  for the node, which writes the lists a newcomer finds a room by
@@ -66,14 +67,15 @@ export interface RoomCapPayload {
   listed?: boolean;
   /** 🚪 The player waits for this room: they have just pasted its pass, jumped
    *  into it, opened its link, started at home, sent the SpacePhone looking for
-   *  it or let friends find them for it (roomAsked.ts). It is a word about the moment, not about the room,
-   *  so the node keeps it beside the cap and not in it. For half an hour from
-   *  the cap that says it, and while a page has the room open and the node is
-   *  linked to nobody in it, a knock through Chia for this room is written
-   *  ahead of the node's other Chia writes (`chia_knock.rs` KnockAsks). A pass
-   *  prefetch says it too: that is the session such a player waits on. Left out
-   *  where nobody waits, as in the caps of the rooms the game keeps warm by
-   *  itself; a cap without it takes nothing back. */
+   *  it or let friends find them for it (roomAsked.ts). It is a word about the
+   *  moment, not about the room, so the node keeps it beside the cap and not in
+   *  it. For half an hour from the cap that says it, and while a page has the
+   *  room open and the node is linked to nobody in it, a knock through Chia for
+   *  this room is written ahead of the node's other Chia writes
+   *  (`chia_knock.rs` KnockAsks). A pass prefetch says it too: that is the
+   *  session such a player waits on. Left out where nobody waits, as in the
+   *  caps of the rooms the game keeps warm by itself; a cap without it takes
+   *  nothing back. */
   awaited?: boolean;
 }
 

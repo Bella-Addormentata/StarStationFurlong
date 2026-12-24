@@ -130,7 +130,8 @@ describe('the rooms the player has just asked for', () => {
 
   it('reach the node from the room the player stands in too, which no pasted pass warms or joins', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
-    // Every room that is waited for goes through the one ask: a pasted pass, and the phone's look for the home.
+    // Every room that is waited for goes through the one ask: a pasted pass, the phone's look for the home, and a room that
+    // LET FRIENDS FIND ME has turned LIST ME on for.
     expect(main).toContain('const roomWait = new RoomWait(askForRoom);');
     const at = main.indexOf('function askForRoom(roomId: string): void {');
     expect(at).toBeGreaterThan(0);
@@ -156,7 +157,7 @@ describe('the rooms the player has just asked for', () => {
       'if (home && !roomHostedHere(home.roomId)) playerAskedFor(home.roomId);',
       // The invite link the page was opened with.
       'playerAskedFor(imported.roomId);',
-      // A pasted pass, and the SpacePhone's look for the home (askForRoom).
+      // A pasted pass, the SpacePhone's look for the home, and LET FRIENDS FIND ME once LIST ME is on (askForRoom).
       'playerAskedFor(roomId);',
       // JUMP into a room that is not ready: where it is, the player is in at once.
       'if (e.state !== "ready") playerAskedFor(e.roomId);',

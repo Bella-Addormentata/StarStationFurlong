@@ -639,7 +639,9 @@ describe('the modules in the game (main.ts)', () => {
   });
 
   it('goes through a door by every computer that keeps the module', () => {
-    expect(bodyOf('async function performRoomSwap(')).toContain('resolveBridgeBootstrap(withListedRoutes(imported, Date.now()))');
+    // …and by the pass their ACCESS list holds for it, whose contact card a door's address does not carry: the node would drop the
+    // knock that the pass asked for (chia_rooms.rs may_use_cards).
+    expect(bodyOf('async function performRoomSwap(')).toContain('const held = decodeBootstrapInput(passSeed(imported.roomId) ?? "");\n    const target = await resolveBridgeBootstrap(withListedRoutes(held ? withPassRoutes(imported, held) : imported, Date.now()));');
   });
 
   it('shows the player\'s own deeds alone, wherever it shows any', () => {
