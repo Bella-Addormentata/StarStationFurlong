@@ -17,6 +17,9 @@ type Rounds = [round: number, pocket: number][];
 const c0 = (...n: Rounds) => ({ inc: 'c0', nth: 0, n });
 const c1 = (...n: Rounds) => ({ inc: 'c1', nth: 2, n });
 const c2 = (...n: Rounds) => ({ inc: 'c2', nth: 3, n });
+/** A FAIR ONLY game's, which fell between c0's and c1's: it ended without a
+ *  removal, so c1 has no more of them before it. */
+const fair = (...n: Rounds) => ({ inc: `p${'5'.repeat(24)}`, nth: 2, n });
 /** The page's own rounds of an incarnation (c1's): `known` as [round, pocket]. */
 const wheel = (known: Rounds, from: number, upTo: number, { inc, nth } = c1()): WheelRounds =>
   ({ inc, nth, known: new Map(known), from, upTo });
@@ -95,6 +98,25 @@ describe('the numbers a page shows', () => {
     expect(page(counted(1), wheel([[4, 9]], 3, 4))).toMatchObject({ seen: [9], list: counted(2), lacks: true });
     expect(page(counted(3), wheel([[4, 9]], 3, 4))).toMatchObject({ seen: [9], list: counted(3), lacks: false });
     for (const [kept, before] of [[1, 3], [3, 1]]) expect(merged(counted(kept), counted(before))).toEqual(counted(3));
+  });
+
+  it('of a FAIR ONLY game come before those of the game after it, though as many removals do', () => {
+    const list = [c2([1, 9]), c1([2, 4], [1, 20]), fair([3, 7], [2, 8]), c0([5, 1])];
+    const [z, y, f, e] = list;
+    const seen = [9, 4, 20, 7, 8, 1];
+    // To a page that slept through all of the later one, too, whose own of the FAIR ONLY game it knew first.
+    for (const before of [[], [y], [f, e], [f, y]]) {
+      expect(page(list, wheel([[1, 9]], 0, 1, c2()), before)).toMatchObject({ seen, list, lacks: false });
+      expect(page(list, null, before)).toMatchObject({ seen, list, lacks: false });
+    }
+    // Where such a page of an earlier version wrote them the other way round, they are put right.
+    expect(page([z, f, y, e], wheel([[1, 9]], 0, 1, c2()))).toMatchObject({ seen, list, lacks: true });
+    // In the later game its own come first; in the FAIR ONLY one the later one's have yet to come.
+    expect(page([f, e], wheel([[2, 4], [1, 20]], 0, 2))).toMatchObject({ seen: [4, 20, 7, 8, 1], list: [y, f, e], lacks: true });
+    expect(page([y, f, e], wheel([[3, 7]], 2, 3, fair()))).toMatchObject({ seen: [7, 8, 1], list: [y, f, e], lacks: false });
+    // If that goes on, none came after it.
+    expect(page([y, f, e], wheel([[3, 7], [4, 30]], 2, 4, fair())))
+      .toMatchObject({ seen: [30, 7, 8, 1], list: [fair([4, 30], [3, 7], [2, 8]), e], lacks: true });
   });
 
   it(`are the last ${NUMBERS_KEPT}, the older game's giving way first`, () => {
