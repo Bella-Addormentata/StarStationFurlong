@@ -40,7 +40,7 @@ import {
   writeDoorRecordTo,
   type DoorRecord,
 } from './doorsDoc';
-import { putTankIn } from './exteriorDoc';
+import { putOnHull } from './exteriorDoc';
 import { MAX_DOOR_ADDRESS_LEN, MAX_FERRY_DOOR_KEYS, MAX_FURNITURE_SCANNED, tankCapacityIn } from './ferryDoc';
 import {
   GATE_CAST_OFF_DEFER_MS,
@@ -573,8 +573,8 @@ describe("the ferry's own view, and what the gate does with its keeper's step", 
     expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY);
     // 🛢️ And those round its hull, by their size; again not a bent one.
     const outside = { across: 3, long: 12, along: 0, took: noMaterials(), job: 'ferry@1' };
-    putTankIn(doc, { ...outside, side: 'ridge' });
-    putTankIn(doc, { ...outside, side: 'floor', across: 100 });
+    putOnHull(doc, { ...outside, side: 'ridge' });
+    putOnHull(doc, { ...outside, side: 'floor', across: 100 });
     expect(tankCapacityIn(doc)).toBe(3 * TANK_CAPACITY + 2400);
   });
 

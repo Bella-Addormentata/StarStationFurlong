@@ -7,10 +7,12 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { CupolaWall } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
-import { TANK_ACROSS, tankLine, type HullTank } from './hullTank';
-import { SURFACES, computeOctagonProfile } from './hullSection';
+import { tankLine, type HullFitting } from './hullFitting';
+import { PANEL_WIDE, WING_SIDES, widestOn, type PanelSize } from './hullPanel';
+import { TANK_ACROSS, type HullTank, type TankSize } from './hullTank';
+import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection';
 import { MAX_ARMS, modulePieces } from './moduleBuildParts';
-import { ModuleBuildView, moduleSite, tankSite } from './moduleBuildView';
+import { ModuleBuildView, moduleSite, hullSite } from './moduleBuildView';
 import { OUT, STANDARD, barrelOf, onSide } from './moduleHullParts';
 
 /** How many pieces stand (instances with a size, objects shown); the arms
@@ -159,7 +161,7 @@ describe('fuel tanks being put on a module, as drawn', () => {
 
   it('go up step by step where they will be, along x as well', () => {
     for (const half of [{ halfX: 6, halfZ: 9 }, { halfX: 9, halfZ: 6 }]) {
-      const site = tankSite(half, [], tanks);
+      const site = hullSite(half, [], tanks);
       const view = new ModuleBuildView(site);
       for (const step of [0, 1, 2, 3]) {
         view.update(0.1, step + 1, 1, false);
@@ -188,44 +190,51 @@ describe('fuel tanks being put on a module, as drawn', () => {
     }
   });
 
-  it('stay off the walls of the room inside, and so do the arms at them', () => {
+  // Every size on the sides that take it.
+  const profile = computeOctagonProfile({ halfX: 6, halfZ: 9 });
+  const all = (on: readonly HullSurface[], size: TankSize | PanelSize) => on.map((side) => ({ side, ...size, along: 0 }) as HullFitting);
+  it.each([
+    ...TANK_ACROSS.map((across) => [`tanks ${across} m thick`, all(SURFACES, { across, long: 18 })] as const),
+    ...PANEL_WIDE.flat.slice(0, 3).map((wide) => [
+      `panels ${wide} m wide`, all(SURFACES.filter((side) => widestOn(profile, side) >= wide), { kind: 'flat', wide, long: 18 }),
+    ] as const),
+    ...PANEL_WIDE.wing.map((wide) => [`wings ${wide} m wide`, all(WING_SIDES, { kind: 'wing', wide, long: 12 })] as const),
+  ])('%s stay off the walls of the room inside, and so do the arms at them', (name, fittings) => {
     // The room is drawn with them and without its hull, and its walls are in
     // the hull's plane: what is as deep as that shows through.
     const b = barrelOf(6, 9);
     const walls = OUT.map((out, side) => ({ out, at: out.dot(onSide(b, side, 0, 0)) }));
-    for (const across of TANK_ACROSS) {
-      const view = new ModuleBuildView(tankSite({ halfX: 6, halfZ: 9 }, [], SURFACES.map((side) => ({ side, across, long: 18, along: 0 }))));
-      let near = Infinity;
-      const p = new THREE.Vector3();
-      const look = ({ geometry }: THREE.Mesh, place: THREE.Matrix4) => {
-        const at = geometry.getAttribute('position');
-        for (let i = 0; i < at.count; i++) {
-          p.fromBufferAttribute(at, i).applyMatrix4(place);
-          near = Math.min(near, Math.max(...walls.map(({ out, at }) => out.dot(p) - at)));
-        }
-      };
-      for (let done = 0.02; done < 4; done += 0.09) {
-        view.update(0.1, done, MAX_ARMS, true);
-        view.group.updateMatrixWorld(true);
-        for (const arm of view.group.children) if (arm.type === 'Group' && arm.visible) arm.traverse((o) => { if (o instanceof THREE.Mesh) look(o, o.matrixWorld); });
+    const view = new ModuleBuildView(hullSite({ halfX: 6, halfZ: 9 }, [], fittings));
+    let near = Infinity;
+    const p = new THREE.Vector3();
+    const look = ({ geometry }: THREE.Mesh, place: THREE.Matrix4) => {
+      const at = geometry.getAttribute('position');
+      for (let i = 0; i < at.count; i++) {
+        p.fromBufferAttribute(at, i).applyMatrix4(place);
+        near = Math.min(near, Math.max(...walls.map(({ out, at }) => out.dot(p) - at)));
       }
-      expect(near, `arms at tanks ${across} m thick`).toBeGreaterThan(0.01);
-      const m = new THREE.Matrix4();
-      view.update(0.1, 4, 0, false);
-      for (const child of view.group.children) {
-        if (!(child instanceof THREE.InstancedMesh)) continue;
-        for (let i = 0; i < child.count; i++) {
-          child.getMatrixAt(i, m);
-          look(child, m);
-        }
-      }
-      expect(near, `tanks ${across} m thick`).toBeGreaterThan(0.01);
-      view.dispose();
+    };
+    for (let done = 0.02; done < 4; done += 0.09) {
+      view.update(0.1, done, MAX_ARMS, true);
+      view.group.updateMatrixWorld(true);
+      for (const arm of view.group.children) if (arm.type === 'Group' && arm.visible) arm.traverse((o) => { if (o instanceof THREE.Mesh) look(o, o.matrixWorld); });
     }
+    expect(near, `arms at ${name}`).toBeGreaterThan(0.01);
+    const m = new THREE.Matrix4();
+    view.update(0.1, 4, 0, false);
+    for (const child of view.group.children) {
+      if (!(child instanceof THREE.InstancedMesh)) continue;
+      for (let i = 0; i < child.count; i++) {
+        child.getMatrixAt(i, m);
+        look(child, m);
+      }
+    }
+    expect(near, name).toBeGreaterThan(0.01);
+    view.dispose();
   });
 
   it('are clear of a cupola, on what the module has of straight sides', () => {
-    const { barrel } = tankSite({ halfX: 6, halfZ: 9 }, ['y+'], tanks);
+    const { barrel } = hullSite({ halfX: 6, halfZ: 9 }, ['y+'], tanks);
     expect([barrel.from, barrel.to]).toEqual([-9, expect.closeTo(7, 0)]);
   });
 });

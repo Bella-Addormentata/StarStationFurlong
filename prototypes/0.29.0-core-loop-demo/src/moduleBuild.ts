@@ -9,11 +9,12 @@
  * the hull plates over insulation and pipes, and the finished module. Taking
  * a module apart is the same steps undone, and its materials come back. In
  * between, with an end cap off, a module can be made longer or shorter, and
- * fuel tanks can be put on its outside (hullTank.ts). moduleSize.ts has the
- * sizes and what each job costs.
+ * fuel tanks and solar panels can be put on its outside (hullTank.ts,
+ * hullPanel.ts). moduleSize.ts has the sizes and what each job costs.
  *
  * A module goes up, or comes down, at a door of the room it hangs on, and the
- * job belongs to that room; its length and its tanks are changed from inside.
+ * job belongs to that room; its length and what is on its outside are changed
+ * from inside.
  * The record, the room's materials and its robots' labor are in the room's own
  * doc (moduleBuildDoc.ts). Each robot keeps its own labor record, one labor
  * hour is one real minute of one robot's work on the orbital clock (labor.ts),
@@ -31,6 +32,8 @@ import type { DoorWall } from './doorLayoutDoc';
 import type { DoorPairing } from './doorsDoc';
 import type { RoomDims } from './floorPlanDoc';
 import { SURFACES, type HullSurface } from './hullSection';
+import type { HullFitting } from './hullFitting';
+import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
 
@@ -112,9 +115,10 @@ export interface BuildStepCost {
  *  - `new`: a new module at one of the room's doors;
  *  - `apart`: a finished one at a door, taken apart;
  *  - `longer`, `shorter`: the room's own module, at one of its ends;
- *  - `tanks`, `tanksOff`: fuel tanks on the outside of the room's own module.
+ *  - `tanks`, `tanksOff`: fuel tanks on the outside of the room's own module;
+ *  - `panels`, `panelsOff`: solar panels there.
  */
-export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff';
+export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff' | 'panels' | 'panelsOff';
 
 export interface StepWords {
   name: string;
@@ -170,6 +174,18 @@ export const STEP_WORDS: Record<BuildKind, readonly StepWords[]> = {
     { name: 'SHELL OFF', does: 'cutting the tank loose ring by ring' },
     { name: 'BRACKETS OFF', does: 'cutting the brackets off the hull' },
   ],
+  panels: [
+    { name: 'MOUNTS', does: 'bolting the mounts to the hull' },
+    { name: 'FRAMES', does: 'bringing the frames out and joining them up' },
+    { name: 'SOLAR CELLS', does: 'laying the solar cells in' },
+    { name: 'WIRING', does: 'running the cables into the hull' },
+  ],
+  panelsOff: [
+    { name: 'WIRING OFF', does: 'pulling the cables out' },
+    { name: 'SOLAR CELLS OFF', does: 'lifting the solar cells out' },
+    { name: 'FRAMES OFF', does: 'taking the frames apart' },
+    { name: 'MOUNTS OFF', does: 'unbolting the mounts from the hull' },
+  ],
 };
 
 export function stepName(kind: BuildKind, step: number): string {
@@ -180,11 +196,13 @@ export function stepName(kind: BuildKind, step: number): string {
 export function jobTitle(kind: BuildKind, name: string): string {
   switch (kind) {
     case 'new':
-    case 'tanks': return `BUILDING ${name}`;
+    case 'tanks':
+    case 'panels': return `BUILDING ${name}`;
     case 'apart': return `TAKING ${name} APART`;
     case 'longer': return `MAKING ${name} LONGER`;
     case 'shorter': return `MAKING ${name} SHORTER`;
-    case 'tanksOff': return `TAKING OFF ${name}`;
+    case 'tanksOff':
+    case 'panelsOff': return `TAKING OFF ${name}`;
   }
 }
 
@@ -196,6 +214,8 @@ export const CANCEL_WORDS: Record<BuildKind, { press: string; sure: string }> = 
   shorter: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE LENGTH STAYS' },
   tanks: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
   tanksOff: { press: 'LEAVE THEM ON', sure: 'PRESS AGAIN: THE WORK IS LOST, THE TANKS STAY' },
+  panels: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
+  panelsOff: { press: 'LEAVE THEM ON', sure: 'PRESS AGAIN: THE WORK IS LOST, THE PANELS STAY' },
 };
 
 export function totalHours(steps: readonly Pick<BuildStepCost, 'hours'>[]): number {
@@ -274,32 +294,58 @@ export interface TanksOff extends JobRecord {
   tanks: Array<HullTank & { job: string }>;
 }
 
+/** Solar panels put on the outside of the room's own module… */
+export interface PanelsUp extends JobRecord {
+  kind: 'panels';
+  /** One to a side. */
+  panels: HullPanel[];
+}
+
+/** …or taken off it. */
+export interface PanelsOff extends JobRecord {
+  kind: 'panelsOff';
+  /** One to a side, each with the job that put it there. */
+  panels: Array<HullPanel & { job: string }>;
+}
+
 export type TankBuild = TanksUp | TanksOff;
+export type PanelBuild = PanelsUp | PanelsOff;
+
+/** A job on what is on the outside of the module. */
+export type HullBuild = TankBuild | PanelBuild;
 
 /** The jobs that hold doors of the room while they are on (holdText). */
 export type HoldingBuild = DoorBuild | LengthBuild;
 
 /** An open job of the construction robots, as the room doc keeps it. */
-export type ModuleBuildRecord = HoldingBuild | TankBuild;
+export type ModuleBuildRecord = HoldingBuild | HullBuild;
 
 export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
 export const atEnd = (b: ModuleBuildRecord): b is LengthBuild => b.kind === 'longer' || b.kind === 'shorter';
-export const onHull = (b: ModuleBuildRecord): b is TankBuild => b.kind === 'tanks' || b.kind === 'tanksOff';
+export const onHull = (b: ModuleBuildRecord): b is HullBuild => 'tanks' in b || 'panels' in b;
 
-/** The tanks a job has in hand, `there` being those on the hull: the ones it
- *  puts up at sides that are still free, or those it takes off that are still
- *  there. On the others another player's game was quicker, and what that has
- *  put there stays. */
-export function inHandOf(b: TankBuild, there: ReadonlyArray<{ side: HullSurface; job: string }>): readonly HullTank[] {
+/** Does a job put them on the hull, and not take them off? */
+export const goesUp = (b: HullBuild): b is TanksUp | PanelsUp => b.kind === 'tanks' || b.kind === 'panels';
+
+/** The tanks or the panels a job was started for. */
+export const fittingsOn = (b: HullBuild): ReadonlyArray<HullFitting & { job?: string }> => ('tanks' in b ? b.tanks : b.panels);
+
+/** Those of them it has in hand, `there` being what is on the hull: the ones
+ *  it puts up at sides that are still free, or those it takes off that are
+ *  still there. On the others another player's game was quicker, and what that
+ *  has put there stays. */
+export function inHandOf(b: HullBuild, there: ReadonlyArray<{ side: HullSurface; job: string }>): readonly HullFitting[] {
   const by = new Map(there.map(({ side, job }) => [side, job]));
-  return b.kind === 'tanks' ? b.tanks.filter(({ side }) => !by.has(side)) : b.tanks.filter(({ side, job }) => by.get(side) === job);
+  return fittingsOn(b).filter(({ side, job }) => (goesUp(b) ? !by.has(side) : by.get(side) === job));
 }
 
-/** What a job is at, as its records name it: a module, and for tanks the
- *  numbers of the sides they are on. Two players who are out of touch may each
- *  begin one in the same millisecond, and what is at different sides is two. */
+/** What a job is at, as its records name it: a module, and for what goes on
+ *  its hull or off it the numbers of the sides, after a p for panels. Two
+ *  players who are out of touch may each begin one in the same millisecond,
+ *  and what is at different sides is two. */
 export function siteOf(b: ModuleBuildRecord): string {
-  return onHull(b) ? `${b.roomId}#${b.tanks.map(({ side }) => SURFACES.indexOf(side)).sort().join('')}` : b.roomId;
+  if (!onHull(b)) return b.roomId;
+  return `${b.roomId}#${'panels' in b ? 'p' : ''}${fittingsOn(b).map(({ side }) => SURFACES.indexOf(side)).sort().join('')}`;
 }
 
 /** What a job's records are filed under. A module is built once, and its room
@@ -403,7 +449,7 @@ export function progressAt(steps: readonly Pick<BuildStepCost, 'hours'>[], hours
  *  - `queued`: the room's robots are on another build;
  *  - `built`: all its labor is done, and what it was for is still to happen:
  *    the new module joined to its door, the one taken apart off the station,
- *    the room its new size, the tanks theirs or gone. */
+ *    the room its new size, the tanks or panels theirs or gone. */
 export type BuildState = 'working' | 'materials' | 'robots' | 'queued' | 'built';
 
 /** A build as read at one moment. */
@@ -426,8 +472,8 @@ export interface ModuleBuild<R extends ModuleBuildRecord = ModuleBuildRecord> {
 export const isDoorBuild = (b: ModuleBuild): b is ModuleBuild<DoorBuild> => atDoor(b.record);
 /** The room's own module getting longer or shorter. */
 export const isLengthBuild = (b: ModuleBuild): b is ModuleBuild<LengthBuild> => atEnd(b.record);
-/** Fuel tanks going up on the room's own module, or coming off it. */
-export const isTankBuild = (b: ModuleBuild): b is ModuleBuild<TankBuild> => onHull(b.record);
+/** Tanks or panels going up on the room's own module, or coming off it. */
+export const isHullBuild = (b: ModuleBuild): b is ModuleBuild<HullBuild> => onHull(b.record);
 
 export interface BuildFacts {
   have: Materials;
@@ -477,6 +523,8 @@ const ENDS: Record<BuildKind, { done: string; next: string; not: string }> = {
   shorter: { done: 'The end cap is back on.', next: 'Closing up.', not: "It can't be closed up yet" },
   tanks: { done: 'Built.', next: 'Letting the fuel in.', not: "They can't be used yet" },
   tanksOff: { done: 'Off the hull.', next: 'Clearing up.', not: "They can't be cleared away yet" },
+  panels: { done: 'Built.', next: 'Turning them to the light.', not: "They can't be finished yet" },
+  panelsOff: { done: 'Off the hull.', next: 'Clearing up.', not: "They can't be cleared away yet" },
 };
 
 /** The build a room's robots are on, for the ones waiting their turn. */

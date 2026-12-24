@@ -466,7 +466,7 @@ describe('taking a module apart', () => {
       roomId: 'room-b', name: 'GARDEN', dims: GARDEN, doors: [{ doorId: 'west', targetSeed: seed('room-a'), transient: false }], owner: { id: getPlayerId() }, ...over,
     });
     garden({ tanks: [tank] });
-    expect(modulesToTakeApart('room-a')[0].tanks).toEqual([tank]);
+    expect(modulesToTakeApart('room-a')[0].outside).toEqual([tank]);
     startTakingApart('room-a', 'room-b');
     expect(job()).toMatchObject({ steps: apartSteps(GARDEN, [tank]), back: apartBill(GARDEN, [tank]) });
     // Someone in there had one more put on before word of it came.

@@ -23,7 +23,7 @@
  *  - CHAIN OCCUPANCY: docking.ts registers a folded-chain box provider so
  *    mounts can never be placed through a built vestibule (and the assembly
  *    UI warns the other way — see docking.ts). 🛢️ It registers the long fuel
- *    tanks round the hull too (hullTankJob.ts).
+ *    tanks and solar panels round the hull too (hullJob.ts).
  *
  * Stacking rules (owner request, kept deliberately strict for v1):
  *  - a child is CENTRED on its parent (straight-outward stacks, no 2-D
@@ -180,15 +180,15 @@ export const chainBoxes: ChainBoxes = (but) => {
   }
 };
 
-/** 🛢️ Does a long fuel tank lie outside this wall, anywhere in the `half` metres
- *  either way from `along`? */
-type TankCheck = (side: WallSide, along: number, half: number) => boolean;
+/** 🛢️ What the robots put outside this wall, anywhere in the `half` metres
+ *  either way from `along`: "a fuel tank", ☀️ "a solar panel", or null. */
+type OutsideCheck = (side: WallSide, along: number, half: number) => string | null;
 
-let tankCheck: TankCheck | null = null;
+let outsideCheck: OutsideCheck | null = null;
 
 /** docking.ts calls this once too. */
-export function setTankCheck(fn: TankCheck | null): void {
-  tankCheck = fn;
+export function setOutsideCheck(fn: OutsideCheck | null): void {
+  outsideCheck = fn;
 }
 
 /** Footprint boxes of every hull-mounted item (docking's warning check). */
@@ -358,8 +358,9 @@ export function validateExteriorPlacement(
   for (const cb of chainBoxes()) {
     if (overlaps(cb)) return { ok: false, reason: 'a vestibule chain runs through this spot' };
   }
-  // 🛢️ …and the long fuel tanks.
-  if (tankCheck?.(side, along, halfW)) return { ok: false, reason: 'a long fuel tank is there' };
+  // 🛢️ …and the long fuel tanks and ☀️ solar panels.
+  const outside = outsideCheck?.(side, along, halfW);
+  if (outside) return { ok: false, reason: `${outside} is on the hull there` };
   return { ok: true };
 }
 

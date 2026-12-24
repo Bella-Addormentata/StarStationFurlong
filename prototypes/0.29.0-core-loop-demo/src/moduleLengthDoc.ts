@@ -14,7 +14,7 @@ import { readDoor, transactDoorWrites } from './doorsDoc';
 import { TILE_SIZE, clearDoorSlide, readCupolaWalls, readRoomDims, writeRoomLength, type RoomDims } from './floorPlanDoc';
 import { readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { chainBoxes } from './hull';
-import { tankInWay, tanksToBe } from './hullTankJob';
+import { fittingInWay, fittingsToBe } from './hullJob';
 import { jobIdOf, type LengthBuild } from './moduleBuild';
 import { doorsHeld, finishModuleBuild, startModuleBuild } from './moduleBuildDoc';
 import { inTheWay, itemOf, newMiddle, withLength, type RoomLayout } from './moduleLength';
@@ -62,7 +62,7 @@ function layoutNow(): RoomLayout {
     furniture,
     doors: doorsOfRoom(),
     windows: readAllWindowLayout(),
-    tanks: tanksToBe(),
+    outside: fittingsToBe(),
     cupolas: readCupolaWalls(),
     robots,
   };
@@ -84,8 +84,8 @@ function grownInto(roomId: string, job: Pick<LengthBuild, 'dims' | 'end' | 'to'>
   const grown = changedModule(job);
   const joined = atlasLayout(roomId, 8).find((m) => modulesOverlap(grown, m));
   if (joined) return joined.name;
-  const tank = tankInWay(roomId, grown);
-  if (tank) return tank;
+  const outside = fittingInWay(roomId, grown);
+  if (outside) return outside;
   for (const b of doorsHeld().values()) {
     if (b.kind === 'new' && modulesOverlap(grown, moduleOnDoor(b.doorId, b.pairing, b.dims))) return `${b.name}, which is being built`;
   }

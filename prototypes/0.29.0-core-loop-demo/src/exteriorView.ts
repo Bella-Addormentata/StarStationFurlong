@@ -9,9 +9,9 @@
  * and the view is INTERACTIVE:
  *  - click a bellows (flex) joint → a floating BEND editor rewrites that
  *    segment through the same publish path the keypad chips use (every
- *    client's geometry diff rebuilds the chain);
- *  - ☀️ solar panels mount in four roof slots (exteriorDoc, synced) — owners
- *    add from the toolbar and click a panel to dismount it.
+ *    client's geometry diff rebuilds the chain).
+ * What is on a module's outside, engines, 🛢️ fuel tanks and ☀️ solar panels, is
+ * drawn with its hull (platedHull.ts).
  *
  * Integration style matches zoom.ts: window.gameRenderer / window.world are
  * read lazily (no import cycles); zoom.ts calls setExteriorActive on level
@@ -20,14 +20,16 @@
  */
 
 import * as THREE from "three";
-import { readExterior, writeExteriorSlot } from "./exteriorDoc";
 import { doorDisplayName } from "./doorLayoutDoc";
+import { moduleHalves } from "./doorMatch";
 import type { DoorWall } from "./doorLayoutDoc";
 import { physicalDoorPoseOrNull } from "./doorLayout";
 import { doorsBuilding } from "./moduleBuildDoc";
 // 🛰️ Hull unification: the space view renders REAL exterior items (see the
 // hull-equipment block below) instead of the retired fittings dress.
 import { ROT_WALL, exteriorItems } from "./hull";
+import { fittingsOf, furthest } from "./hullFitting";
+import { computeOctagonProfile } from "./hullSection";
 import { atlasHulls, buildPlatedHull, mountedGroup, ownModule } from "./platedHull";
 import { atlasLayout, moduleOnDoor, readAtlas, tubeAnchor } from "./stationAtlas";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
@@ -49,7 +51,6 @@ const HULL = 0x39445a;
 const HULL_DARK = 0x2a3444;
 const SEAM = 0x1c262e;
 const ACCENT = 0xd4a84b;
-const PANEL_BLUE = 0x16294a;
 
 type GameRenderer = {
   scene?: THREE.Scene;
@@ -85,11 +86,13 @@ let group: THREE.Group | null = null;
 let capOff: EndCapOff | null = null;
 let toolbar: HTMLDivElement | null = null;
 let editor: HTMLDivElement | null = null;
-let ownerCheck: () => boolean = () => false;
 let roomIdGetter: () => string = () => "";
 let savedZoom: number | null = null;
-/** Farthest known-station module (world units) — drives camera framing. */
+/** Farthest known-station module (world units) — drives camera framing. ☀️ So
+ *  does the tip of a solar wing, that much nearer: a module has its own half
+ *  round its middle, and a tip nothing. */
 let lastStationExtent = 0;
+const TIP_NEARER = 12;
 /** 🪨 How near the rocks with ore are, 0 to 1 (digField.ts), and how far out
  *  the frame reaches to hold them all. */
 let rocksAre = 0;
@@ -148,10 +151,6 @@ export function setExteriorRoomId(cb: () => string): void {
 }
 const raycaster = new THREE.Raycaster();
 
-export function setExteriorOwnerCheck(cb: () => boolean): void {
-  ownerCheck = cb;
-}
-
 /** 🔭 Injected release for the docking pane's placement framing (same
  *  injection idiom as the getters above). MUST run before this view
  *  snapshots `camera.zoom`: the pane deliberately survives into the space
@@ -190,7 +189,7 @@ function buildGroup(): THREE.Group {
   capOff = worldRef().endCapOff?.() ?? null;
 
   // 🛑📐 #80: FROM SPACE the current module reads as an OCTAGON shell when the
-  // preview flag is on. We skip the flat roof plating + dome/antennas/solar
+  // preview flag is on. We skip the flat roof plating + dome/antennas
   // dress (all authored for a flat 4.14 roof); the real exterior items below
   // stay put (dock ports are the world's own vestibules now — ⚓ #163).
   if (OCTAGON_HULL) {
@@ -249,46 +248,6 @@ function buildGroup(): THREE.Group {
   dish.position.set(3.2, 5.0, -3.2);
   dish.rotation.z = Math.PI / 3.2;
   g.add(dish);
-
-  // ☀️ Solar panels from the synced slots (roof corners; pylon + tilted array).
-  const slotPos: Record<string, { x: number; z: number }> = {
-    "0": { x: -4.2, z: -4.2 },
-    "1": { x: 4.2, z: -4.2 },
-    "2": { x: -4.2, z: 4.2 },
-    "3": { x: 4.2, z: 4.2 },
-  };
-  for (const [slot] of readExterior()) {
-    const p = slotPos[slot];
-    if (!p) continue;
-    const panel = new THREE.Group();
-    panel.name = "solarPanel";
-    panel.userData = { isSolarPanel: true, slot };
-    box(panel, 0.14, 0.9, 0.14, HULL_DARK, 0, 0.45, 0); // pylon
-    const array = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.08, 1.6),
-      new THREE.MeshStandardMaterial({
-        color: PANEL_BLUE,
-        roughness: 0.35,
-        metalness: 0.7,
-        emissive: 0x0a1c3a,
-        emissiveIntensity: 0.6,
-      }),
-    );
-    array.position.set(0, 1.0, 0);
-    array.rotation.z = 0.35; // sun tilt
-    panel.add(array);
-    for (const gx of [-0.85, 0, 0.85]) {
-      const rib = new THREE.Mesh(
-        new THREE.BoxGeometry(0.04, 0.1, 1.62),
-        new THREE.MeshStandardMaterial({ color: HULL_DARK }),
-      );
-      rib.position.set(gx, 1.0, 0);
-      rib.rotation.z = 0.35;
-      panel.add(rib);
-    }
-    panel.position.set(p.x, 4.28, p.z);
-    g.add(panel);
-  }
   } // end !OCTAGON_HULL current-module dress
 
   // ⚓ #163: the IDA-style docking collar that used to hang here — on the
@@ -313,7 +272,8 @@ function buildGroup(): THREE.Group {
   // projections use — walk the octagon once and all eight render from space.
   // Clicking one fills an open keypad's address box (close-the-ring flow).
   const currentRoomId = roomIdGetter();
-  lastStationExtent = 0;
+  const { outside = [], inHand = [], ...own } = ownModule();
+  lastStationExtent = Math.max(0, furthest(computeOctagonProfile(own), [...outside, ...inHand]) - TIP_NEARER);
   if (currentRoomId) {
     // atlasLayout composes its own hop geometry now — near poses from each
     // room's gossiped wall+lateral, far rotation from the record's farWall.
@@ -332,6 +292,7 @@ function buildGroup(): THREE.Group {
       lastStationExtent = Math.max(
         lastStationExtent,
         Math.hypot(pose.x, pose.z),
+        furthest(computeOctagonProfile(moduleHalves(pose.dims)), fittingsOf(pose), pose) - TIP_NEARER,
       );
       const mod = new THREE.Group();
       mod.name = `atlasModule-${pose.roomId}`;
@@ -484,10 +445,8 @@ function ensureToolbar(): HTMLDivElement {
 function renderToolbar(): void {
   const t = ensureToolbar();
   // Owner request: the "🛰️ EXTERIOR VIEW · click a bellows joint…" bubble is
-  // GONE, and so (#223, for now) is the owner's ☀️ ADD SOLAR PANEL button —
-  // it needs a home somewhere else. Adding a panel is still
-  // exteriorDoc.nextFreeExteriorSlot + writeExteriorSlot(slot, { kind:
-  // "solar" }), and an owner still removes one by clicking it. The bar is left
+  // GONE, and so (#223) is the owner's ☀️ ADD SOLAR PANEL button: solar panels
+  // are built from a door's panel now (hullPanelSection.ts). The bar is left
   // holding only the transient click-to-connect message (showToolbarHint), so
   // it shows while that message does.
   if (!document.getElementById("exterior-toolbar-hint")) {
@@ -605,8 +564,7 @@ function onClickCapture(e: MouseEvent): void {
     return;
   }
 
-  // Walk up from the hit mesh looking for a solar panel, an atlas module,
-  // or a flex part.
+  // Walk up from the hit mesh looking for an atlas module or a flex part.
   let node: THREE.Object3D | null = hits[0].object;
   let flexPart: THREE.Object3D | null = null;
   let chainRoot: THREE.Object3D | null = null;
@@ -636,13 +594,6 @@ function onClickCapture(e: MouseEvent): void {
             ? `${label}: open a door keypad first, then click me to fill its address`
             : `${label}: no address known yet — visit it once`,
         );
-      }
-      return;
-    }
-    if (node.userData?.isSolarPanel) {
-      if (ownerCheck()) {
-        writeExteriorSlot(node.userData.slot as string, null);
-        renderToolbar();
       }
       return;
     }
@@ -721,7 +672,7 @@ export function showEnterRoomBubble(onEnter: () => void): void {
 
 // ── Activation ───────────────────────────────────────────────────────────────
 
-/** Rebuild the exterior dress (solar slots changed / room swapped). */
+/** Rebuild the exterior dress (something on a hull changed / room swapped). */
 export function refreshExteriorView(): void {
   if (!active) return;
   const scene = gr().scene;

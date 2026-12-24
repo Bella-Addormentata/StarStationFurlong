@@ -16,7 +16,7 @@ import {
   doorsHeldIn, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
-import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill, tankSteps, tanksOffSteps } from './moduleSize';
+import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill, hullSteps, hullOffSteps } from './moduleSize';
 import { bindRobotDoc, clearRobotConfig, releaseOrphanedDocks, writeRobotConfig } from './robotDoc';
 
 const store = new Map<string, string>();
@@ -49,12 +49,14 @@ const longer = (over: Partial<LengthBuild> = {}): LengthBuild => ({
 const shorter = (over: Partial<LengthBuild> = {}): LengthBuild =>
   longer({ kind: 'shorter', dims: LONG, to: SIZE, steps: lengthSteps(LONG, SIZE), back: ringsBill(LONG, SIZE), ...over });
 const TANK = { across: 3, long: 12 };
+const PANEL = { kind: 'wing', wide: 12, long: 18 } as const;
 
 describe('what a job takes', () => {
   it('has a word for every step of every job', () => {
     const steps: Record<BuildKind, number> = {
       new: buildSteps().length, apart: apartSteps(SIZE).length, longer: lengthSteps(SIZE, LONG).length, shorter: lengthSteps(LONG, SIZE).length,
-      tanks: tankSteps([TANK]).length, tanksOff: tanksOffSteps([TANK]).length,
+      tanks: hullSteps([TANK]).length, tanksOff: hullOffSteps([TANK]).length,
+      panels: hullSteps([PANEL]).length, panelsOff: hullOffSteps([PANEL]).length,
     };
     for (const kind of Object.keys(steps) as BuildKind[]) expect(STEP_WORDS[kind], kind).toHaveLength(steps[kind]);
   });

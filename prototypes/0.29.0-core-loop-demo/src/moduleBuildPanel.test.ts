@@ -1,13 +1,14 @@
 /** 🏗️ What the door panel and a construction robot's console show of a build. */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_DIMS } from './floorPlanDoc';
+import { cellsOn, type HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
-import { noMaterials, progressAt, reachOf, type DoorBuild, type Materials, type ModuleBuild } from './moduleBuild';
+import { noMaterials, progressAt, reachOf, type DoorBuild, type Materials, type ModuleBuild, type PanelsUp, type TanksUp } from './moduleBuild';
 import {
-  apartNeedsHtml, buildBoxHtml, buildNeedsHtml, jobNeedsHtml, lengthNeedsHtml, lengthText, robotBuildHtml, takeApartHtml, tanksOffHtml, tanksText,
-  tanksUpHtml,
+  apartNeedsHtml, buildBoxHtml, buildNeedsHtml, jobNeedsHtml, lengthNeedsHtml, lengthText, robotBuildHtml, takeApartHtml, hullOffHtml, hullText,
+  hullUpHtml,
 } from './moduleBuildPanel';
-import { apartSteps, buildSteps, lengthSteps, moduleBill, tankSteps } from './moduleSize';
+import { apartSteps, buildSteps, lengthSteps, moduleBill, hullSteps } from './moduleSize';
 
 const mats = (m: Partial<Materials>): Materials => ({ ...noMaterials(), ...m });
 const record = (over: Partial<DoorBuild> = {}): DoorBuild => ({
@@ -83,7 +84,7 @@ describe('the door panel', () => {
 
   it('says of the module joined there what taking it apart gives back, or why it stays', () => {
     const room = { spare: noMaterials(), robots: ['a', 'b'] };
-    const garden = { name: 'Garden <3', dims: DEFAULT_DIMS, tanks: [], blocked: null };
+    const garden = { name: 'Garden <3', dims: DEFAULT_DIMS, outside: [], blocked: null };
     const text = words(apartNeedsHtml(room, garden));
     expect(text).toContain('🔧 Garden &lt;3\n, 12 m across, 12 m long');
     expect(text).toContain('Its 24 steel beams, 32 hull plates, 8 insulation blankets and 16 copper pipes come back to this room, and what is inside goes with it.');
@@ -93,7 +94,7 @@ describe('the door panel', () => {
     expect(stays).not.toContain('come back to this room');
     // …and what is on its outside.
     const tank = { side: 'ridge', across: 3, long: 12, along: 0 } as const;
-    const fuelled = words(apartNeedsHtml(room, { ...garden, tanks: [tank, { ...tank, side: 'floor' }] }));
+    const fuelled = words(apartNeedsHtml(room, { ...garden, outside: [tank, { ...tank, side: 'floor' }] }));
     expect(fuelled).toContain('Its 32 steel beams, 46 hull plates, 12 insulation blankets and 20 copper pipes come back to this room, those of the 2 fuel tanks on it too, and');
     expect(fuelled).toContain('One robot takes 32 min');
   });
@@ -132,38 +133,58 @@ describe('the door panel', () => {
     const tank = (side: HullTank['side'], across = 3, long = 12): HullTank => ({ side, across, long, along: 0 });
     const ROUND = [tank('ridge'), tank('roof-pos'), tank('floor')];
     const room = { spare: noMaterials(), robots: ['a', 'b'] };
+    const job = (tanks: HullTank[]): TanksUp => ({
+      kind: 'tanks', roomId: 'hub', name: `${tanks.length} fuel tanks`, dims: DEFAULT_DIMS, tanks, steps: hullSteps(tanks), startedAt: 0,
+    });
 
     it('says where they go, by the names the picture has, and what they will hold', () => {
-      const about = tanksText({ tanks: ROUND }, 'the end with <POOL>');
+      const about = hullText(job(ROUND), 'the end with <POOL>');
       expect(about).toBe('3 m thick, 12 m long: roof, upper right and underside, as seen from the end with <POOL>. Room for 7,200 units of fuel.');
-      const steps = tankSteps(ROUND);
-      const text = words(buildBoxHtml(build(5, {
-        record: { kind: 'tanks', roomId: 'hub', name: '3 fuel tanks', dims: DEFAULT_DIMS, tanks: ROUND, steps, startedAt: 0 }, progress: progressAt(steps, 5),
-      }), { about }));
+      const record = job(ROUND);
+      const text = words(buildBoxHtml(build(5, { record, progress: progressAt(record.steps, 5) }), { about }));
       expect(text).toContain('🏗️ BUILDING 3 fuel tanks');
       expect(text).toContain('as seen from the end with &lt;POOL>.');
       expect(text).toMatch(/✓ BRACKETS\n▸ SHELL\n· FOIL AND STRAPS\n· FUEL PIPES/u);
-      expect(tanksText({ tanks: [tank('ridge', 6, 30), tank('floor')] }, 'the bare end'))
+      expect(hullText(job([tank('ridge', 6, 30), tank('floor')]), 'the bare end'))
         .toBe('6 m thick, 30 m long: roof; 3 m thick, 12 m long: underside, as seen from the bare end. Room for 26,400 units of fuel.');
     });
 
     it('says what those picked hold and take, or what is in the way of them', () => {
-      const up = words(tanksUpHtml(room, ROUND, null));
+      const up = words(hullUpHtml(room, ROUND, null));
       expect(up).toContain('3 fuel tanks, 3 m thick, 12 m long\n: room for 7,200 units of fuel.');
       expect(up).toContain('🔩 0/12');
       expect(up).toContain('One robot takes 23 min, four take 6.');
-      const not = words(tanksUpHtml(room, ROUND, 'a <b> is off'));
+      const not = words(hullUpHtml(room, ROUND, 'a <b> is off'));
       expect(not).toContain("That can't be done now: a &lt;b> is off.");
       expect(not).not.toMatch(/One robot|🔩/u);
     });
 
     it('says what comes back of those taken off', () => {
-      const off = words(tanksOffHtml(room, [tank('ridge')], null));
+      const off = words(hullOffHtml(room, [tank('ridge')], null));
       expect(off).toContain('1 fuel tank');
       expect(off).toContain('4 steel beams, 7 hull plates, 2 insulation blankets and 2 copper pipes come back to this room');
       expect(off).toContain('One robot takes 4 min');
-      expect(words(tanksOffHtml(room, [tank('ridge')], 'the route needs it'))).not.toContain('come back');
+      expect(words(hullOffHtml(room, [tank('ridge')], 'the route needs it'))).not.toContain('come back');
     });
+  });
+
+  it('of solar panels outside says how many square metres of cells there are to be', () => {
+    const room = { spare: noMaterials(), robots: ['a', 'b'] };
+    const flat = (side: HullPanel['side']): HullPanel => ({ kind: 'flat', side, wide: 3, long: 12, along: 0 });
+    const wing: HullPanel = { kind: 'wing', side: 'ridge', wide: 12, long: 18, along: 0 };
+    const panels = [flat('roof-neg'), flat('roof-pos'), wing];
+    const record: PanelsUp = { kind: 'panels', roomId: 'hub', name: '3 solar panels', dims: DEFAULT_DIMS, panels, steps: hullSteps(panels), startedAt: 0 };
+    const about = hullText(record, 'the bare end');
+    expect(about).toBe(
+      `3 m wide, 12 m long: upper left and upper right; 12 m wide, 18 m long: roof, as seen from the bare end. ${72 + cellsOn(wing)} m² of solar cells.`,
+    );
+    const text = words(buildBoxHtml(build(1, { record, progress: progressAt(record.steps, 1) }), { about }));
+    expect(text).toContain('🏗️ BUILDING 3 solar panels');
+    expect(text).toMatch(/▸ MOUNTS\n· FRAMES\n· SOLAR CELLS\n· WIRING/u);
+    expect(words(hullUpHtml(room, panels, null))).toContain(
+      `2 solar panels, 3 m wide, 12 m long; 1 solar wing, 12 m wide, 18 m long\n: ${72 + cellsOn(wing)} m² of solar cells.`,
+    );
+    expect(words(hullOffHtml(room, [wing], null))).toContain('1 solar wing to come off');
   });
 });
 
@@ -179,7 +200,7 @@ describe("a construction robot's console", () => {
   });
 
   it('offers the modules joined here to be taken apart, and asks once more', () => {
-    const lab = { roomId: 'lab"1', name: 'Lab', dims: { cols: 2, rows: 3 }, tanks: [], blocked: null };
+    const lab = { roomId: 'lab"1', name: 'Lab', dims: { cols: 2, rows: 3 }, outside: [], blocked: null };
     const room = { builds: [build(24)], robots: ['a', 'b'] };
     const offer = takeApartHtml(room, [lab, { ...lab, roomId: 'pool', name: 'Pool', blocked: 'it belongs to Sam' }], null);
     expect(words(offer)).toBe([

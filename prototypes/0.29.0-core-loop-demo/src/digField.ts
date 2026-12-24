@@ -19,7 +19,7 @@ import { frameDigField } from './exteriorView';
 import { roomHalfExtents } from './floorPlanDoc';
 import { exteriorItemBoxes } from './hull';
 import { computeOctagonProfile } from './hullSection';
-import { tanksStanding } from './hullTankJob';
+import { fittingsStanding } from './hullJob';
 import { roomViewHeight } from './isoSurroundings';
 import { buildBeam, buildCutterDrone, NOZZLE } from './cutterDrone';
 import type { CutterBeam } from './cutterDrone';
@@ -137,7 +137,7 @@ function rocksOf(day: number, site: DigSite): OreRock[] {
 /** Put the moon under the ship: again for a new day's rocks, and another one
  *  once the hull has grown, or has more on it. */
 function putMoon(planetId: string): void {
-  const hull = JSON.stringify([roomHalfExtents(), tanksStanding(), exteriorItemBoxes().map(({ box }) => box)]);
+  const hull = JSON.stringify([roomHalfExtents(), fittingsStanding(), exteriorItemBoxes().map(({ box }) => box)]);
   if (moon?.hull !== hull) {
     const outside = ownHull();
     const lowest = new THREE.Box3().setFromObject(outside.group).min.y;

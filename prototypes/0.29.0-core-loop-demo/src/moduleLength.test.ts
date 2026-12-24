@@ -19,12 +19,12 @@ const pane = (id: string, along: number): WindowLayoutRecord => ({ id, surface: 
 
 const room = (dims: RoomDims, over: {
   furniture?: Record<string, FurnitureRecord>; doors?: DoorLayoutRecord[]; windows?: WindowLayoutRecord[];
-} & Pick<Partial<RoomLayout>, 'tanks' | 'cupolas' | 'robots'> = {}): RoomLayout => ({
+} & Pick<Partial<RoomLayout>, 'outside' | 'cupolas' | 'robots'> = {}): RoomLayout => ({
   dims,
   furniture: new Map(Object.entries(over.furniture ?? {})),
   doors: new Map((over.doors ?? []).map((d) => [d.id, d])),
   windows: new Map((over.windows ?? []).map((w) => [w.id, w])),
-  tanks: over.tanks ?? [],
+  outside: over.outside ?? [],
   cupolas: over.cupolas ?? [],
   robots: over.robots ?? new Map(),
 });
@@ -50,7 +50,7 @@ describe('where everything comes to', () => {
     },
     doors: [door('a', 'y+', 2), door('b', 'y-'), door('c', 'x+', -3)],
     windows: [pane('w1', 2)],
-    tanks: [{ side: 'ridge', across: 6, long: 10, along: 1 }],
+    outside: [{ side: 'ridge', across: 6, long: 10, along: 1 }],
     robots: new Map([
       ['stool', { routine: 'custom', script: [{ kind: 'goto', x: 1, z: 5 }, { kind: 'say', text: 'hi' }] }],
       ['idle', { routine: 'idle' }],
@@ -79,7 +79,7 @@ describe('where everything comes to', () => {
     const { room: next } = withLength(full, 'y+', LONG);
     expect([...next.doors.values()].map((d) => [d.id, d.wall, d.lateral])).toEqual([['a', 'y+', 2], ['b', 'y-', 0], ['c', 'x+', -6]]);
     expect(next.windows.get('w1')!.along).toBe(-1);
-    expect(next.tanks).toEqual([{ side: 'ridge', across: 6, long: 10, along: -2 }]);
+    expect(next.outside).toEqual([{ side: 'ridge', across: 6, long: 10, along: -2 }]);
   });
 
   it("moves the places a robot's script walks to, and keeps them on the floor", () => {
@@ -184,7 +184,7 @@ describe('what is in the way', () => {
 
   it('a fuel tank outside that reaches into it', () => {
     const tank = (long: number, along: number, side: HullTank['side'] = 'ridge') => ({ side, across: 3, long, along });
-    const only = (tanks: HullTank[], over: Parameters<typeof room>[1] = {}) => ask(room(LONG, { tanks, ...over }), 'y+', SQUARE);
+    const only = (outside: HullTank[], over: Parameters<typeof room>[1] = {}) => ask(room(LONG, { outside, ...over }), 'y+', SQUARE);
     expect(only([tank(12, -3)])).toBeNull();
     expect(only([tank(12, -2.5)])).toBe('a fuel tank outside reaches into the part that would go: take it off first');
     expect(only([tank(18, 0), tank(12, -3, 'floor'), tank(6, 6, 'roof-neg')], { furniture: { table: piece('lamp-table', 0.5, 3.5) } }))
@@ -193,8 +193,8 @@ describe('what is in the way', () => {
     expect(only([tank(12, -3)], { cupolas: ['y+'] })).toContain('a fuel tank outside');
     expect(only([tank(8, -5)], { cupolas: ['y+'] })).toBeNull();
     // The other end can go, and any length may be added.
-    expect(ask(room(LONG, { tanks: [tank(12, 3)] }), 'y-', SQUARE)).toBeNull();
-    expect(ask(room(LONG, { tanks: [tank(18, 0)] }), 'y+', LONGER)).toBeNull();
+    expect(ask(room(LONG, { outside: [tank(12, 3)] }), 'y-', SQUARE)).toBeNull();
+    expect(ask(room(LONG, { outside: [tank(18, 0)] }), 'y+', LONGER)).toBeNull();
   });
 
   it('what stays and what comes along with the end cap', () => {

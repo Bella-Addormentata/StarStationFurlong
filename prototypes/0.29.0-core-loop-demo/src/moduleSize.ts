@@ -1,6 +1,6 @@
 /**
  * 📐 A module's size, and what it takes to build it, take it apart, make it
- * longer or shorter, or put fuel tanks on its outside.
+ * longer or shorter, or put fuel tanks and solar panels on its outside.
  *
  * Dorkmo's ask (2026-12-22): the size is picked as a build starts and then
  * "somewhat baked in like a cake". The octagon's diameter is permanent; only
@@ -17,6 +17,8 @@
 import { cupolaEndWalls } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
 import { DEFAULT_DIMS, ROOM_TILE_MAX, ROOM_TILE_MIN, TILE_SIZE, type RoomDims } from './floorPlanDoc';
+import { isPanel } from './hullFitting';
+import { cellsOn, standsUnder, type PanelSize } from './hullPanel';
 import { slims, strapsOn, type TankSize } from './hullTank';
 import { addMaterialsTo, eachKind, noMaterials, type BuildStepCost, type Materials } from './moduleBuild';
 
@@ -96,11 +98,11 @@ export function buildSteps(d: RoomDims = DEFAULT_DIMS): BuildStepCost[] {
   return rings.map((s, i) => ({ hours: s.hours + caps[i].hours, needs: addMaterialsTo(s.needs, caps[i].needs) }));
 }
 
-/** Taking it apart: the same steps undone, last first. The fuel tanks on its
- *  outside come off with its fittings. */
-export function apartSteps(d: RoomDims, tanks: readonly TankSize[] = []): BuildStepCost[] {
+/** Taking it apart: the same steps undone, last first. The tanks and panels on
+ *  its outside come off with its fittings. */
+export function apartSteps(d: RoomDims, outside: readonly FittingSize[] = []): BuildStepCost[] {
   const [fittings, ...rest] = undone(buildSteps(d));
-  return [cost(fittings.hours + hoursOf(undone(tanks.flatMap(tankOf))), {}), ...rest];
+  return [cost(fittings.hours + hoursOf(undone(outside.flatMap(partsOf))), {}), ...rest];
 }
 
 /** Another length: one end cap off, rings put in or taken out, and the cap on
@@ -119,9 +121,10 @@ export function moduleBill(d: RoomDims = DEFAULT_DIMS): Materials {
   return billOf(buildSteps(d));
 }
 
-/** All it gives back when it is taken apart, and the tanks on it with it. */
-export function apartBill(d: RoomDims, tanks: readonly TankSize[] = []): Materials {
-  return addMaterialsTo(moduleBill(d), tanksBill(tanks));
+/** All it gives back when it is taken apart, and what is on its outside with
+ *  it. */
+export function apartBill(d: RoomDims, outside: readonly FittingSize[] = []): Materials {
+  return addMaterialsTo(moduleBill(d), hullBill(outside));
 }
 
 /** What is left over when it is made shorter. */
@@ -129,7 +132,9 @@ export function ringsBill(from: RoomDims, to: RoomDims): Materials {
   return billOf(times(ringOf(acrossOf(from)), Math.abs(lengthOf(to) - lengthOf(from))));
 }
 
-// ── Fuel tanks on its outside (hullTank.ts) ──────────────────────────────────
+// ── Fuel tanks and solar panels on its outside (hullTank.ts, hullPanel.ts) ───
+
+type FittingSize = TankSize | PanelSize;
 
 /** What a hull plate and an insulation blanket cover of a tank, in square
  *  metres: about as much as they do of a module. */
@@ -146,26 +151,50 @@ function tankOf(size: TankSize): BuildStepCost[] {
   return [cost(beam * 0.25, { beam }), cost(plate * 0.5, { plate }), cost(insulation, { insulation }), cost(copper * 0.5, { copper })];
 }
 
-/** The four steps of building tanks: the brackets of them all, then all their
- *  shells, and so on. */
-export function tankSteps(sizes: readonly TankSize[]): BuildStepCost[] {
-  return sizes.map(tankOf).reduce((sum, one) => sum.map((s, i) => ({
+/** How many square metres of a panel's cells lie on one blanket, and have one
+ *  copper pipe's worth of wire in them. */
+const CELLS_ON_BLANKET = 40;
+const CELLS_TO_COPPER = 20;
+
+/** One solar panel: its mounts, its frame, its cells and its cables. */
+function panelOf(size: PanelSize): BuildStepCost[] {
+  const { kind, wide, long } = size;
+  const insulation = Math.max(1, Math.round(cellsOn(size) / CELLS_ON_BLANKET));
+  const copper = Math.max(1, Math.round(cellsOn(size) / CELLS_TO_COPPER));
+  const cells = cost((insulation + copper) * 0.5, { insulation, copper });
+  const cables = cost(1, { copper: 2 });
+  if (kind === 'wing') {
+    // Its joint, and then the boom with a crossbar at both ends.
+    const beam = Math.round((long + wide) / 3);
+    return [cost(2, { beam: 2, plate: 3 }), cost(beam * 0.25, { beam }), cells, cables];
+  }
+  const beam = Math.round((standsUnder(size) * wide) / 3);
+  const plate = Math.max(1, Math.round((wide * long) / 12));
+  return [cost(beam * 0.25, { beam }), cost(plate * 0.5, { plate }), cells, cables];
+}
+
+const partsOf = (size: FittingSize): BuildStepCost[] => (isPanel(size) ? panelOf(size) : tankOf(size));
+
+/** The four steps of building tanks or panels: the brackets of them all, then
+ *  all their shells, and so on. */
+export function hullSteps(sizes: readonly FittingSize[]): BuildStepCost[] {
+  return sizes.map(partsOf).reduce((sum, one) => sum.map((s, i) => ({
     hours: s.hours + one[i].hours, needs: addMaterialsTo(s.needs, one[i].needs),
   })));
 }
 
 /** Taking them off again. */
-export function tanksOffSteps(sizes: readonly TankSize[]): BuildStepCost[] {
-  return undone(tankSteps(sizes));
+export function hullOffSteps(sizes: readonly FittingSize[]): BuildStepCost[] {
+  return undone(hullSteps(sizes));
 }
 
-/** All that these tanks are built of. */
-export function tanksBill(sizes: readonly TankSize[]): Materials {
-  return billOf(sizes.flatMap(tankOf));
+/** All that these are built of. */
+export function hullBill(sizes: readonly FittingSize[]): Materials {
+  return billOf(sizes.flatMap(partsOf));
 }
 
-/** What went into each of `n` tanks that took `all` between them: as much into
- *  one as into the next, and nothing left over. */
+/** What went into each of `n` things that took `all` between them: as much
+ *  into one as into the next, and nothing left over. */
 export function dealtOut(all: Materials, n: number): Materials[] {
   return Array.from({ length: n }, (_, i) => eachKind((k) => Math.floor(all[k] / n) + (i < all[k] % n ? 1 : 0)));
 }
