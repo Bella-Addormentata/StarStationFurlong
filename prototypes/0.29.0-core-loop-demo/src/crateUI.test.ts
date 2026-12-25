@@ -119,11 +119,11 @@ it('gives back what somebody has just put in, until they leave', async () => {
   let turn = (): void => undefined;
   const wait = new Promise<void>((go) => { turn = go; });
   vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
-  const pressed = first.press('out:iron');
+  const pressed = ['in:iron', 'out:iron', 'in:iron'].map((what) => first.press(what));
   first.ui.unmount();
   expect(first.panel.remove).toHaveBeenCalled();
   turn();
-  await pressed;
+  await Promise.all(pressed);
   expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([12, 1]);
   await atCrate().press('out:iron');
   expect(crateOf(id)!.ore.iron).toBe(12);

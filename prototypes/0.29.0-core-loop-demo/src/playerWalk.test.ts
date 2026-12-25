@@ -238,6 +238,22 @@ describe('a walk past furniture', () => {
     expect(player.mesh.position.z).toBeCloseTo(1.38, 1); // as near as it gets
   });
 
+  it('ends as what they walk up to is moved or taken away, or 🗄️ what that is a part of', () => {
+    furnish([]);
+    const going = (id: string, moved?: string): boolean => {
+      standAt({ x: 0, z: 4 });
+      let arrived = false;
+      const at = { id, kind: 'bunkDrawer' as const, front: { x: 0, z: -4 }, faceAngle: 0, eye: new THREE.Vector3(), anchor: new THREE.Vector3() };
+      player.navigateToDevice(at, { onArrived: () => { arrived = true; }, requestRelease: () => {} });
+      for (let i = 0; i < 30; i++) player.update(1 / 60, IDLE);
+      player.onObstaclesChanged(moved);
+      walks(() => {}, () => arrived);
+      player.releaseDevice();
+      return arrived;
+    };
+    expect([going('bunk/1'), going('bunk/1', 'bunk'), going('bunk', 'bunk'), going('bunk/1', 'bunk-2'), going('bunk/1', 'bun')]).toEqual([true, false, false, true, true]);
+  });
+
   it('gives a new walk its own time, however long the last one was held', () => {
     block({ x0: -6, z0: -1, x1: 0, z1: 1 }, { x0: 0.5, z0: -1, x1: 6, z1: 1 });
     for (const held of [1.5, 1.7, 1.9, 1.98]) {

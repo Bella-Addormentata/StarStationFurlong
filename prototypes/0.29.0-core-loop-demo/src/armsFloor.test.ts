@@ -106,6 +106,14 @@ describe('where a fox stands to pick something up', () => {
     furnish(chair, ...walls);
     expect(standBy(pieceBox(chair), { x: 4, z: 0 })).toBeNull();
   });
+
+  it('is only where it is good for what it does there, if that says so', () => {
+    furnish(chair);
+    const near = { x: 1.3, z: 0.2 };
+    expect(standBy(pieceBox(chair), near)).toMatchObject(near);
+    const left = standBy(pieceBox(chair), near, ({ x }) => x < -0.5)!;
+    expect([left.x < -0.5, canWalkTo(near, left), standBy(pieceBox(chair), near, () => false)]).toEqual([true, true, null]);
+  });
 });
 
 describe('where a piece goes that is set down', () => {

@@ -6,6 +6,7 @@
  */
 
 import type { DeviceUI } from './devices';
+import { escapeHtml as esc } from './htmlEscape';
 
 const PANEL_CSS = `
   position:absolute; top:50%; left:24px; transform:translateY(-50%); width:290px; max-width:calc(100vw - 48px); max-height:90vh; overflow-y:auto;
@@ -27,14 +28,15 @@ export const panelBar = (name: string, says: string, full: number, color: string
   <div style="height:6px; margin-top:4px; border-radius:3px; background:rgba(212,168,75,0.14); overflow:hidden;"><div style="height:100%; width:${(100 * full).toFixed(1)}%; background:${color};"></div></div>
 </div>`;
 
-/** `what`: which button it is, where there are more than one. */
-export const panelButton = (text: string, what = ''): string => `<button type="button" data-press="${what}" style="padding:11px 12px; border:1px solid rgba(47,230,160,0.75); border-radius:7px; background:rgba(47,230,160,0.14); color:#F0C060; font-family:inherit; font-size:12px; font-weight:800; cursor:pointer;">${text}</button>`;
+/** `what`: which button it is, where there are more than one. (Plain text: it may be a name out
+ *  of a room's records, which others write. The words on it are HTML.) */
+export const panelButton = (text: string, what = ''): string => `<button type="button" data-press="${esc(what)}" style="padding:11px 12px; border:1px solid rgba(47,230,160,0.75); border-radius:7px; background:rgba(47,230,160,0.14); color:#F0C060; font-family:inherit; font-size:12px; font-weight:800; cursor:pointer;">${text}</button>`;
 
 /** Smaller buttons, side by side. */
 export const panelChips = (chips: readonly string[]): string => `<div style="display:flex; flex-wrap:wrap; gap:6px;">${chips.join('')}</div>`;
 
 /** One of them; `on` says whether it is what holds now, where one of them does. */
-export const panelChip = (text: string, what: string, on?: boolean, color = '#d4a84b'): string => `<button type="button" data-press="${what}"${on === undefined ? '' : ` aria-pressed="${on}"`} style="min-height:36px; padding:6px 10px; border:1px solid ${on ? 'rgba(47,230,160,0.9)' : 'rgba(212,168,75,0.4)'}; border-radius:7px; background:${on ? 'rgba(47,230,160,0.18)' : 'rgba(212,168,75,0.08)'}; color:${on ? '#2fe6a0' : color}; font:inherit; font-size:11px; font-weight:800; letter-spacing:0.4px; cursor:pointer;">${text}</button>`;
+export const panelChip = (text: string, what: string, on?: boolean, color = '#d4a84b'): string => `<button type="button" data-press="${esc(what)}"${on === undefined ? '' : ` aria-pressed="${on}"`} style="min-height:36px; padding:6px 10px; border:1px solid ${on ? 'rgba(47,230,160,0.9)' : 'rgba(212,168,75,0.4)'}; border-radius:7px; background:${on ? 'rgba(47,230,160,0.18)' : 'rgba(212,168,75,0.08)'}; color:${on ? '#2fe6a0' : color}; font:inherit; font-size:11px; font-weight:800; letter-spacing:0.4px; cursor:pointer;">${text}</button>`;
 
 export interface LivePanel {
   /** All of it, as things are now. */
@@ -54,7 +56,9 @@ export function showLive(host: HTMLElement, { html, press }: LivePanel): () => v
     shown = next;
     host.innerHTML = next;
     // Who was on a button by the keyboard is on the new one, or on what is left.
-    if (on !== null) (host.querySelector<HTMLElement>(`[data-press="${on}"]`) ?? host.querySelector<HTMLElement>('[data-press]'))?.focus({ preventScroll: true });
+    if (on === null) return;
+    const buttons = [...host.querySelectorAll<HTMLElement>('[data-press]')];
+    (buttons.find((button) => button.getAttribute('data-press') === on) ?? buttons.at(0))?.focus({ preventScroll: true });
   };
   host.addEventListener('click', async (e) => {
     e.stopPropagation();

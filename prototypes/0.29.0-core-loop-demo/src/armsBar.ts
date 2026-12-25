@@ -32,6 +32,7 @@ export const staysWords = (why: Stays): string => ({
   heavy: `That crate is too heavy for your arms, with more than ${ARMS_UNITS} units in it. ${JACK_CAN}`,
   shut: 'That crate is not yours to open, so it stays here.',
   'not yours': 'Only who may edit this room can pick up its furniture.',
+  drawers: 'There is something in a drawer under that bed, so it stays here.',
   last: 'Something has to stay in every room, and here it is this one.',
   'in use': 'Somebody is sitting there.',
   route: 'The route of this ship needs that aboard. Stop the route at the helm first.',

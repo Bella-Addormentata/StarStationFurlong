@@ -15,7 +15,7 @@ import { ARMS_UNITS, JACK, cargo, isLight, isLiftable } from './arms';
 import type { Carried, Move } from './arms';
 import { hasArms } from './armsTab';
 import { mayOpen } from './crates';
-import { crateCountOf, crateOf, isFullOfCrates, noteCrateCount } from './cratesDoc';
+import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount } from './cratesDoc';
 import { settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -48,9 +48,9 @@ export interface Around {
  *  another tab has the player's arms, or those are full, or their jack is loaded, or it is a
  *  second one, somebody else has it by now, it is nothing that anybody moves, or too big for
  *  one's arms, or a crate that is too heavy for those, or not theirs to open, the room is not
- *  theirs to change, something has to stay in it, somebody sits on it, the ship's route needs
- *  it, or the pack can't be kept. */
-export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'last' | 'in use' | 'route' | 'unsaved';
+ *  theirs to change, there is something in a drawer under it, something has to stay in the
+ *  room, somebody sits on it, the ship's route needs it, or the pack can't be kept. */
+export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'drawers' | 'last' | 'in use' | 'route' | 'unsaved';
 
 /** 🛒 The pallet jack that the player has by the handle, or null. */
 export function jackInHand(held = inArms()): Carried | null {
@@ -91,6 +91,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
     if (!crate || !mayOpen(crate.label, getIdentityPub())) return 'shut';
     if (!jack && oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
   } else if (!editsRoom()) return 'not yours';
+  else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }

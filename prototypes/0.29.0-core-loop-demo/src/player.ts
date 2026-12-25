@@ -1395,7 +1395,8 @@ export class Player {
         this.devicePhase === "FINE" ||
         this.devicePhase === "TURN") &&
       this.deviceTarget &&
-      this.deviceTarget.id === movedItemId
+      // (🗄️ Or it is one of the drawers under it: world.ts goToDrawer.)
+      `${this.deviceTarget.id}/`.startsWith(`${movedItemId}/`)
     ) {
       this._cancelDeviceApproach();
       this.navMode = "MANUAL";

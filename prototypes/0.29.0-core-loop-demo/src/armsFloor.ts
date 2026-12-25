@@ -44,11 +44,12 @@ export const farFrom = ({ x, z }: Spot, { x0, x1, z0, z1 }: Box): number => Math
 
 /** Where a fox that is at `from` stands to pick up what is in this box, and which way it
  *  looks then: right where it is if it reaches it from there and isn't sitting on something,
- *  or else the spot by it with the shortest way. Null when furniture leaves none. */
-export function standBy(box: Box, from: Spot): (Spot & { faceAngle: number }) | null {
+ *  or else the spot by it with the shortest way. Null when furniture leaves none, or none that
+ *  is `good`. */
+export function standBy(box: Box, from: Spot, good: (at: Spot) => boolean = () => true): (Spot & { faceAngle: number }) | null {
   const middle = { x: (box.x0 + box.x1) / 2, z: (box.z0 + box.z1) / 2 };
   const facing = (at: Spot) => ({ ...at, faceAngle: Math.atan2(middle.x - at.x, middle.z - at.z) });
-  if (farFrom(from, box) <= REACH && playerFitsAt(from.x, from.z)) return facing({ x: from.x, z: from.z });
+  if (farFrom(from, box) <= REACH && playerFitsAt(from.x, from.z) && good(from)) return facing({ x: from.x, z: from.z });
   const spots: Array<Spot & { way: number }> = [];
   const steps = Math.ceil(REACH / CELL_SIZE);
   for (let row = worldToRow(box.z0) - steps; row <= worldToRow(box.z1) + steps; row++) {
@@ -58,7 +59,7 @@ export function standBy(box: Box, from: Spot): (Spot & { faceAngle: number }) | 
       // (As close to the middle of that cell as the furniture around it lets a fox stand.)
       const at = resolveObstacles(x, z);
       const far = farFrom(at, box);
-      if (far < CLOSE || far > REACH) continue;
+      if (far < CLOSE || far > REACH || !good(at)) continue;
       spots.push({ ...at, way: Math.hypot(at.x - from.x, at.z - from.z) + far });
     }
   }

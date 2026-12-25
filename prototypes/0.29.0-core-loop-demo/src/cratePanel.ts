@@ -1,14 +1,14 @@
 /**
  * 📦 A crate in words: what its panel says (crateUI.ts), and the plate on it
- * (crateBuild.ts).
+ * (crateBuild.ts). What goes in and comes out is the same for 🗄️ a drawer (drawers.ts).
  *
  * Pure: strings in, HTML out. Pinned by cratePanel.test.ts.
  */
 
 import { ARMS_UNITS } from './arms';
 import { CARGO, cargoList, cargoName, unitsOf } from './cargo';
-import type { CargoInfo, CargoKind } from './cargo';
-import { CRATE_LIMIT, MAX_NAMED, isSack, mayOpen } from './crates';
+import type { Cargo, CargoInfo, CargoKind } from './cargo';
+import { CRATE_LIMIT, MAX_NAMED, isDrawer, isSack, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
@@ -25,7 +25,8 @@ export type Amount = 1 | 10 | 'all';
 export const AMOUNTS: readonly Amount[] = [1, 10, 'all'];
 export const amountChips = (amount: Amount): string => panelChips(AMOUNTS.map((n) => panelChip(n === 'all' ? 'ALL' : `${n}`, `amount:${n}`, n === amount)));
 
-export interface CrateState {
+/** What there is to know of it for whoever moves something in or out. */
+export interface MovingState {
   crate: Crate;
   /** The player's key. */
   me: string;
@@ -39,6 +40,11 @@ export interface CrateState {
   /** Units that the ship around it can still carry. */
   left: number;
   amount: Amount;
+  /** Why nothing came of the last button, if so. */
+  refused: string;
+}
+
+export interface CrateState extends MovingState {
   /** The players to pick from who else may open it. */
   people: readonly Named[];
   /** Can the player pick it up as it is (arms.ts), or 🛒 lift it with the pallet jack that they
@@ -46,8 +52,6 @@ export interface CrateState {
   lift: boolean | 'jack' | 'heavy';
   /** May the player take the crate away? */
   away: boolean;
-  /** Why nothing came of the last button, if so. */
-  refused: string;
 }
 
 /** What the plate on it says: whose it is, and who else it is for. */
@@ -87,7 +91,7 @@ export const moveRefusal = (why: 'coming' | 'unsaved'): string => (why === 'comi
   : 'Your pack cannot be saved in this browser, so everything stays where it is.');
 
 /** The buttons that move something one way: ore, or building materials. */
-const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits }: CrateState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
+const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits }: MovingState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
   const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
   return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}`, `${way}:${info.kind}`, undefined, info.css)] : [];
 });
@@ -96,13 +100,13 @@ const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits }: CrateStat
 const recordsFull = (whose: string, kinds: readonly CargoInfo[], way: string): string => (kinds.length > 0
   ? panelLine(`${whose} ${listed(kinds.map((info) => cargoName(info, 2)))} cannot ${way}: there is no more space in this room’s building records.`, PANEL_BAD) : '');
 
-function puttingIn(state: CrateState): string {
+function puttingIn(state: MovingState): string {
   const { crate, pack, spare, stuck, left } = state;
   const [held, parts] = [oreTotal(pack), anyMaterials(spare)];
   const stay = recordsFull('This room’s', CARGO.filter(({ part }) => part && spare[part] === 0 && stuck[part] > 0), 'go in');
   if (held === 0 && !parts) return panelLine(`Your pack is empty. Ore is dug ${whereToDig()}.`) + stay;
   const [ore, own] = [chipsFor('in', false, state), chipsFor('in', true, state)];
-  const full = panelLine('The crate is full.', PANEL_BAD);
+  const full = panelLine(`The ${isDrawer(crate.id) ? 'drawer' : 'crate'} is full.`, PANEL_BAD);
   const heavy = panelLine('The ship can carry no more ore: that is all it can take in its crates, its robots’ hoppers and its building materials together.', PANEL_BAD);
   return [
     held > 0 ? panelLine(`PUT IN, out of your pack (${held} / ${PACK_LIMIT})`) + (ore.length > 0 ? panelChips(ore) : oreTotal(crate.ore) >= CRATE_LIMIT || left > 0 ? full : heavy) : '',
@@ -111,7 +115,7 @@ function puttingIn(state: CrateState): string {
   ].join('');
 }
 
-function takingOut(state: CrateState): string {
+function takingOut(state: MovingState): string {
   const { crate: { label, ore }, me, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
   if (!mayOpen(label, me)) return some.length + parts.length > 0 ? panelLine('TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
@@ -121,6 +125,24 @@ function takingOut(state: CrateState): string {
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
     parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts) : '',
     recordsFull('The crate’s', stay, 'come out here'),
+  ].join('');
+}
+
+/** How full it is, … */
+export const fullBar = (ore: Cargo): string => panelBar(oreTotal(ore) === 0 ? 'IT IS EMPTY' : 'IN IT', `${oreTotal(ore)} / ${CRATE_LIMIT}`, Math.min(1, oreTotal(ore) / CRATE_LIMIT), '#e8760a');
+/** …what is in it, … */
+export const insideLines = (ore: Cargo): string => CARGO.map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
+  .map(({ units, ...info }) => panelLine(`◆ ${units} ${cargoName(info, units)}`, `color:${info.css};`)).join('');
+
+/** …and what goes in and comes out. */
+export function movingPart(state: MovingState): string {
+  const { crate, pack, spare, amount, refused } = state;
+  return [
+    owesLine(crate),
+    oreTotal(crate.ore) + oreTotal(pack) > 0 || anyMaterials(spare) ? amountChips(amount) : '',
+    puttingIn(state),
+    takingOut(state),
+    refused ? panelLine(refused, PANEL_BAD) : '',
   ].join('');
 }
 
@@ -145,21 +167,13 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, pack, spare, amount, lift, away, refused } = state;
-  const { label, ore } = crate;
-  const held = oreTotal(ore);
-  const moves = held + oreTotal(pack) > 0 || anyMaterials(spare);
+  const { crate: { label, ore }, me, lift, away } = state;
   return [
     panelTitle(`📦 ${esc(crateTitle(label, me))}`),
     panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
-    panelBar(held === 0 ? 'IT IS EMPTY' : 'IN IT', `${held} / ${CRATE_LIMIT}`, Math.min(1, held / CRATE_LIMIT), '#e8760a'),
-    ...CARGO.map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
-      .map(({ units, ...info }) => panelLine(`◆ ${units} ${cargoName(info, units)}`, `color:${info.css};`)),
-    owesLine(crate),
-    moves ? amountChips(amount) : '',
-    puttingIn(state),
-    takingOut(state),
-    refused ? panelLine(refused, PANEL_BAD) : '',
+    fullBar(ore),
+    insideLines(ore),
+    movingPart(state),
     letting(state),
     lifting(lift),
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',
