@@ -63,9 +63,11 @@ const groups = new Map<string, THREE.Group>();
 
 const piece = (id: string, kind: FurnitureKind, x: number, z: number, rot: Rot = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable: true });
 
-/** The room's furniture as its records have it, as World.reconcileFurniture does. */
+/** The room's furniture as its records have it, as World.reconcileFurniture does: what was there
+ *  already is still the same object. */
 function follow(): void {
-  const items = [...readAllFurniture()].map(([id, { kind, x, z, rot, movable, bay }]): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable, ...(bay !== undefined && { bay }) }));
+  const items = [...readAllFurniture()].map(([id, { kind, x, z, rot, movable, bay }]): FurnitureItem =>
+    Object.assign(FURNITURE.find((one) => one.id === id && one.kind === kind) ?? {}, { id, kind, pos: { x, z }, rot, movable, bay }));
   FURNITURE.splice(0, FURNITURE.length, ...items);
   rebuildObstacles();
   rebakeWalkableGrid();
@@ -1116,6 +1118,11 @@ describe('🏬 a rack', () => {
       // (A step to the side is nothing.)
       expect(await late(() => stand(0.9, -1.4, 1))).toEqual([undefined, 'rack:0', undefined]);
       deleteFurnitureItem('crate-x');
+      // Nor does it go where somebody else has taken the rack meanwhile, or turned it.
+      for (const moved of [{ pos: { x: 3, z: 0 } }, { pos: { x: 0, z: 3 } }, { pos: { x: 1, z: 0 }, rot: 2 as const }]) {
+        expect(await late(() => writeFurnitureItem({ ...rack, ...moved }))).toEqual(['crate-x', undefined, 'Somebody else was faster.']);
+        writeFurnitureItem(rack);
+      }
       const parasol = (): void => { store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'parasol', id: 'parasol', room: 'home' } })); };
       expect([await late(parasol), readAllFurniture().has('parasol')]).toEqual([['parasol', undefined, 'Somebody else was faster.'], false]);
       // On the floor it is set down wherever the fox is by then.
@@ -1258,7 +1265,7 @@ describe('🏬 a rack', () => {
     });
 
     it('goes on having it if the player calls that off, or walks off, or somebody else is faster', async () => {
-      for (const ends of ['its button', 'Esc', 'walks off', 'taken', 'gone'] as const) {
+      for (const ends of ['its button', 'Esc', 'walks off', 'taken', 'gone', 'moved'] as const) {
         store.clear();
         otherTab({ key: null });
         enter('home', rack, piece('sofa', 'sofa-back', 0, -5));
@@ -1273,10 +1280,45 @@ describe('🏬 a rack', () => {
         else if (ends === 'Esc') expect(arms.cancel()).toBe(true);
         else if (ends === 'walks off') player.releaseDevice();
         else if (ends === 'taken') crate('crate-y', 0);
+        else if (ends === 'moved') writeFurnitureItem({ ...rack, pos: { x: 3, z: 3 } });
         else deleteFurnitureItem('rack');
+        await run(0.1);
+        expect([ends, last()]).toEqual([ends, ['taken', 'gone', 'moved'].includes(ends) ? 'Somebody else was faster.' : undefined]);
         await run(8);
-        expect([ends, onIt(), bayNow(), last(), player.getDevicePhase()]).toEqual([ends, 'crate-x', undefined, ends === 'taken' || ends === 'gone' ? 'Somebody else was faster.' : undefined, 'NONE']);
+        expect([ends, onIt(), bayNow(), last(), player.getDevicePhase()]).toEqual([ends, 'crate-x', undefined, undefined, 'NONE']);
         expect(says()).toMatch(/^🛒 On your pallet jack: a crate with 3 iron ore\./);
+      }
+    });
+
+    it('lifts nothing that somebody else moves in the meantime, nor out of a rack that they do', async () => {
+      const elsewhere = [
+        ['crate-a', { ...rack, pos: { x: -3, z: 3 } }, [-2.5, 1.1, 3]], ['sofa', piece('sofa', 'sofa-back', 3, 4), [3, 0, 4]], ['sofa', piece('sofa', 'sofa-back', 0, -5, 2), [0, 0, -5]],
+      ] as const;
+      for (const [id, item, there] of elsewhere) {
+        for (const until of ['it is up a little', 'the pack is theirs'] as const) {
+          store.clear();
+          otherTab({ key: null });
+          enter('home', rack, piece('sofa', 'sofa-back', 0, -5));
+          crate('crate-a', 2);
+          await arms.getJack();
+          await run(0.1);
+          stand(3, -3);
+          const queue: Array<() => void> = [];
+          vi.stubGlobal('navigator', { locks: { request: (_: string, then: () => unknown) => new Promise((done) => { queue.push(() => done(then())); }) } });
+          try {
+            const was = place(id);
+            arms.pick(id);
+            await run(12, () => (until === 'the pack is theirs' ? queue.length > 0 : place(id).some((n, i) => Math.abs(n - was[i]) > 0.03)));
+            writeFurnitureItem(item);
+            queue[0]?.();
+            await run(0.2);
+            expect([item, until, onIt(), last(), says()]).toEqual([item, until, undefined, 'Somebody else was faster.', '🛒 You have a pallet jack. LET GO LIFT SOMETHING']);
+            await run(1);
+            expect([item, until, place(id), player.getDevicePhase(), queue.length]).toEqual([item, until, there, 'NONE', until === 'the pack is theirs' ? 1 : 0]);
+          } finally {
+            vi.stubGlobal('navigator', {});
+          }
+        }
       }
     });
 
@@ -1312,6 +1354,15 @@ describe('🏬 a rack', () => {
         queue[0]();
         await run(0.2);
         expect([onIt(), bayNow(), last()]).toEqual(['crate-x', undefined, undefined]);
+        // Nor once somebody else has moved the rack.
+        stand(0.5, -1.3, 0);
+        await run(0.6);
+        void arms.setItDown();
+        await run(12, () => queue.length > 1);
+        writeFurnitureItem({ ...rack, pos: { x: 3, z: 3 } });
+        queue[1]();
+        await run(0.2);
+        expect([onIt(), bayNow(), last(), player.getDevicePhase()]).toEqual(['crate-x', undefined, 'Somebody else was faster.', 'NONE']);
       } finally {
         vi.stubGlobal('navigator', {});
       }

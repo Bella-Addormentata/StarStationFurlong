@@ -248,14 +248,20 @@ describe('where a fox has to be able to get to', () => {
       furnish(of, crate(0), piece('table', 'game-table', -4, 4));
       const [before, behind] = [at(of, 0, -1.05), at(of, 0, 1.05)];
       const near = (a: { x: number; z: number }) => (b: { x: number; z: number }): boolean => Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
-      const [all, first, second] = [neededFor('rack', before, () => true), neededFor('rack', before, near(before)), neededFor('rack', behind, near(behind))];
-      expect([all.length, near(before)(all[0]), near(behind)(all[0].or!)], `rot ${rot}`).toEqual([1, true, true]);
-      expect([first.length, near(before)(first[0]), first[0].or], `rot ${rot}`).toEqual([1, true, undefined]);
-      expect([second.length, near(behind)(second[0]), second[0].or], `rot ${rot}`).toEqual([1, true, undefined]);
+      // (Either will do, as long as it gets to one of them now: what shuts the other may go.)
+      for (const reached of [() => true, near(before), near(behind)]) {
+        const all = neededFor('rack', before, reached);
+        expect([all.length, near(before)(all[0]), near(behind)(all[0].or!)], `rot ${rot}`).toEqual([1, true, true]);
+      }
       expect(neededFor('rack', before, () => false)).toEqual([]);
       // Where it can stand on neither, it is where it gets to the rack now, and only there.
       expect(neededFor('rack', { x: 2.4, z: -1 }, near({ x: 2.4, z: -1 }))).toEqual([{ x: 2.4, z: -1 }]);
       expect(neededFor('crate-rack0', before, () => true)).toEqual([]);
+      // It takes room to stand there, and not only a way past it.
+      furnish(of, ...[-1.55 - 0.38, 1.55 + 0.38].map((z, i) => ({ ...rack(0, 0, rot, `wall${i}`), pos: at(of, 0, z) })));
+      expect(neededFor('rack', { x: 9, z: 9 }, near(before)), `rot ${rot}`).toEqual([]);
+      furnish(of, ...[-1.55 - 0.45, 1.55 + 0.38].map((z, i) => ({ ...rack(0, 0, rot, `wall${i}`), pos: at(of, 0, z) })));
+      expect([neededFor('rack', before, near(before)).length, neededFor('rack', { x: 9, z: 9 }, near(behind))], `rot ${rot}`).toEqual([1, []]);
     }
     // Everything else has the one place that it had.
     expect([neededFor('table', { x: 1, z: 2 }, () => true), neededFor('table', { x: 1, z: 2 }, () => false), neededFor('nothing', { x: 1, z: 2 }, () => true)]).toEqual([[{ x: 1, z: 2 }], [], [{ x: 1, z: 2 }]]);

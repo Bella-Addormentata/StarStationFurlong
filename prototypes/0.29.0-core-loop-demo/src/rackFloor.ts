@@ -7,12 +7,13 @@
  */
 
 import * as THREE from 'three';
-import { boxAt, standBy } from './armsFloor';
+import { boxAt, standBy, standsIn } from './armsFloor';
 import type { Spot } from './armsFloor';
 import { pickPiece } from './firstPersonPick';
 import { roomHalfExtents } from './floorPlanDoc';
 import { FURNITURE, rotXZ } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
+import { OBSTACLES } from './obstacles';
 import { RACK, asBay, bayLeft, bayPlace, highOf } from './racks';
 import type { Bay, Place } from './racks';
 import { freeBays } from './racksHere';
@@ -93,17 +94,21 @@ export interface Needed extends Spot {
 /** So far before a rack, and behind it, a fox stands in the middle of it, m. */
 const MIDDLE = 1.05;
 
+/** These two places, of a rack that stands like this. */
+export const sidesOf = ({ x, z, rot }: Place): Spot[] => [-MIDDLE, MIDDLE].map((out) => {
+  const at = rotXZ(0, out, rot);
+  return { x: x + at.x, z: z + at.z };
+});
+
 /** Where a fox has to get to for this piece, if it does now: to its `front`, 🏬 but to a rack
- *  from either side of it, as long as it can. What stands in one is reached from there, too,
- *  and needs no place of its own. */
+ *  from either side of it, as long as it can. (From the one that is shut now, too: what stands
+ *  before that may be what is moved.) What stands in a rack is reached from there, and needs no
+ *  place of its own. */
 export function neededFor(id: string, front: Spot, isReachable: (at: Spot) => boolean): Needed[] {
   const item = FURNITURE.find((one) => one.id === id);
   if (item?.bay !== undefined) return [];
-  const [side, or] = (item?.kind === RACK ? [-MIDDLE, MIDDLE] : []).map((out) => {
-    const at = rotXZ(0, out, item!.rot);
-    return { x: item!.pos.x + at.x, z: item!.pos.z + at.z };
-  }).filter(isReachable);
-  if (side) return [{ ...side, ...(or && { or }) }];
+  const sides = item?.kind === RACK ? sidesOf({ ...item.pos, rot: item.rot }) : [];
+  if (sides.some((at) => isReachable(at) && !OBSTACLES.some((box) => standsIn(box, at)))) return [{ ...sides[0], or: sides[1] }];
   return isReachable(front) ? [{ x: front.x, z: front.z }] : [];
 }
 

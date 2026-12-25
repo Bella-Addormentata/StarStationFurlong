@@ -18,8 +18,9 @@ const sofa: FurnitureItem = { id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 1 }
 function setUp(item = sofa, to = { x: 1, z: 2, a: 0 }) {
   const piece = new THREE.Group();
   const jack = { under: null, up: null, stroke: 0, swings: true, swingTo: vi.fn() };
-  const lift = new JackLift(jack as unknown as View, item, 1, to, () => piece);
-  return { jack: jack as unknown as { under: unknown; up: number | null; stroke: number; swings: boolean; swingTo: ReturnType<typeof vi.fn> }, piece, lift, to };
+  const there: { item: FurnitureItem | undefined } = { item };
+  const lift = new JackLift(jack as unknown as View, item, 1, to, () => [there.item, piece]);
+  return { there, jack: jack as unknown as { under: unknown; up: number | null; stroke: number; swings: boolean; swingTo: ReturnType<typeof vi.fn> }, piece, lift, to };
 }
 
 describe('a piece that is lifted', () => {
@@ -67,7 +68,7 @@ describe('a piece that is lifted', () => {
 
   it('may be gone from the room by then', () => {
     const jack = { swingTo: vi.fn() } as unknown as View;
-    const lift = new JackLift(jack, sofa, 0, { x: 0, z: 0, a: 0 }, () => undefined);
+    const lift = new JackLift(jack, sofa, 0, { x: 0, z: 0, a: 0 }, () => [undefined, undefined]);
     lift.drop();
     expect(lift.step(1)).toBe('over');
   });
@@ -118,6 +119,26 @@ describe('a crate in a rack', () => {
     lift.drop();
     while (lift.step(STEP) !== 'over');
     expect([at(piece), Math.cos(piece.rotation.y - Math.PI / 2)]).toEqual([[bay.x, bay.y, bay.z], 1]);
+  });
+
+  it('goes back in where the rack is by then, if somebody has moved that', () => {
+    const { jack, piece, lift, there } = setUp(crate, to);
+    jack.swings = false;
+    for (let i = 0; i < 40; i++) lift.step(STEP);
+    there.item = { ...crate, pos: { x: -3, z: 4 }, rot: 2 };
+    lift.drop();
+    while (lift.step(STEP) !== 'over');
+    expect([at(piece), Math.cos(piece.rotation.y - Math.PI)]).toEqual([[-3, bay.y, 4], 1]);
+    // Or on the floor, if the rack is gone.
+    const { bay: _, ...onFloor } = crate;
+    there.item = onFloor;
+    lift.end();
+    expect(at(piece)).toEqual([bay.x, 0, bay.z]);
+    // And whoever has it by then has it where they like.
+    there.item = undefined;
+    piece.position.set(7, 0, 7);
+    lift.end();
+    expect([piece.position.x, piece.position.z]).toEqual([7, 7]);
   });
 
   it('goes up first, and then in, as it is put there', () => {

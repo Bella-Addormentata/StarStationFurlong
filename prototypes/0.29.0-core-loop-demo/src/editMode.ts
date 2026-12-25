@@ -144,9 +144,10 @@ import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
-import { inRackAt, neededFor } from './rackFloor';
+import { standsIn } from './armsFloor';
+import { inRackAt, neededFor, sidesOf } from './rackFloor';
 import type { Needed } from './rackFloor';
-import { highOf } from './racks';
+import { RACK, highOf } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -260,6 +261,9 @@ export type PlacementVerdict = { ok: true } | { ok: false; reason: string };
  *  5. connectivity: flood-fill a scratch grid with the moved footprint
  *     applied — every requiredReachable point must stay reachable from the
  *     local player's cell
+ *  5a. 🏬 a rack must be open on one of its two sides itself: it may stand
+ *     back to back with another, but nothing gets in or out of one that is
+ *     shut in
  *  6. 🖥️ self-approach, WALL MOUNTS ONLY: a hung panel must keep a stand-point
  *     of its own. Its front is excluded from requiredReachable (it gets rebaked
  *     at the new spot), so without this the room terminal could be hung where
@@ -392,13 +396,6 @@ export function validatePlacement(
     if (!wallVerdict.ok) return wallVerdict;
   }
 
-  // (Where somebody stands is as far from a box as check 4 says.)
-  const standsIn = (b: Box, at: { x: number; z: number }): boolean => {
-    const STAND_R = PLAYER_R + 0.06;
-    return at.x > b.x0 - STAND_R && at.x < b.x1 + STAND_R && at.z > b.z0 - STAND_R && at.z < b.z1 + STAND_R;
-  };
-  const standsClear = (at: { x: number; z: number }): boolean => !blocking.some((b) => standsIn(b, at));
-
   for (const b of blocking) {
     // 2. Overlap with every other item's CURRENT blocked area.
     for (const other of FURNITURE) {
@@ -460,11 +457,16 @@ export function validatePlacement(
     const col = worldToCol(x);
     return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
   };
-  const staysOpen = (at: { x: number; z: number }): boolean => standsClear(at) && isReachable(at.x, at.z);
+  // 🏬 (At a rack anything may stand in one of the two.)
+  const isOpen = (at: { x: number; z: number }): boolean => isReachable(at.x, at.z) && !scratch.some((b) => standsIn(b, at));
   for (const pt of ctx.requiredReachable) {
-    if (!(staysOpen(pt) || (pt.or && staysOpen(pt.or)))) {
+    if (!(pt.or ? isOpen(pt) || isOpen(pt.or) : isReachable(pt.x, pt.z))) {
       return { ok: false, reason: 'would seal off part of the room' };
     }
+  }
+  // 5a. 🏬 …and a rack itself is open on one of its sides, or nothing gets in there.
+  if (item.kind === RACK && !sidesOf({ ...pos, rot }).some(isOpen)) {
+    return { ok: false, reason: 'nobody could get to it there' };
   }
 
   // 6. 🖥️ A WALL MOUNT's own stand-point must stay reachable. Its front is

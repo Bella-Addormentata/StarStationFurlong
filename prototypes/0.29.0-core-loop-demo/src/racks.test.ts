@@ -92,7 +92,30 @@ describe('who has which bay', () => {
     expect(['a', 'b', 'c', 'd', 'e'].map((id) => once[id].bay)).toEqual(['r:0', 'r:2', 'r:4', 'r:6', 'r:1']);
     expect(settled(once)).toEqual(once);
     // A number out of nowhere is one of the four.
-    expect(settled({ a: crate(bayOf('r', 7)), r: rack() }).a.bay).toBe('r:3');
-    expect(settled({ a: crate(bayOf('r', 998)), r: rack() }).a.bay).toBe('r:2');
+    expect(settled({ a: crate(bayOf('r', 7)), r: rack() }).a.bay).toBe('r:1');
+    expect(settled({ a: crate(bayOf('r', 998)), r: rack() }).a.bay).toBe('r:0');
+  });
+
+  it('comes to the same then whoever they are, and nobody who is in a bay by right goes out of it', () => {
+    const [ids, numbers] = [['a', 'b', 'c', 'd'], [0, 1, 2, 4, 6, 9]];
+    const bays = (all: Record<string, Piece>): number[] => ids.map((id) => asBay(all[id].bay)!.no);
+    let mixed = 0;
+    for (let n = 0; n < numbers.length ** ids.length; n++) {
+      const nos = ids.map((_, i) => numbers[Math.floor(n / numbers.length ** i) % numbers.length]);
+      const once = settled({ r: rack(), ...Object.fromEntries(ids.map((id, i) => [id, crate(bayOf('r', nos[i]))])) });
+      expect(settled(once), nos.join(' ')).toEqual(once);
+      const now = bays(once);
+      const under = (no: number, all: readonly number[]): boolean => no < 4 || Array.from({ length: Math.floor(no / 2) }, (_, i) => no - 2 * (i + 1)).every((one) => all.includes(one));
+      // (Nor is anybody moved who has a bay, or stands on top of a full side.)
+      if (new Set(nos).size === ids.length && nos.every((no) => under(no, nos))) expect(now, nos.join(' ')).toEqual(nos);
+      expect(new Set(now).size, nos.join(' ')).toBe(ids.length);
+      for (const [i, no] of nos.entries()) {
+        if (no < 4 && nos.indexOf(no) === i) expect(now[i], nos.join(' ')).toBe(no);
+        // Whoever is on top has a full side of the rack under it.
+        expect(under(now[i], now), nos.join(' ')).toBe(true);
+      }
+      if (now.includes(4) && new Set(nos).size < ids.length) mixed++;
+    }
+    expect(mixed).toBeGreaterThan(100);
   });
 });

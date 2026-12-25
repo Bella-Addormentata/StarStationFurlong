@@ -34,33 +34,35 @@ const RACK_S = 0.9;
 
 const smooth = (part: number): number => part * part * (3 - 2 * part);
 
-/** A piece as it is seen in the room, while there is one. */
-type Seen = () => Pick<THREE.Object3D, 'position' | 'rotation'> | undefined;
+/** A piece as it is seen in the room… */
+type Piece = Pick<THREE.Object3D, 'position' | 'rotation'>;
+/** …and as it stands there now, while there is one. */
+type There = () => readonly [item: FurnitureItem | undefined, piece: Piece | undefined];
 
 /** Where a piece is that stands in the room. */
 const standing = (item: FurnitureItem): Drawn => ({ ...item.pos, y: highOf(item), yaw: furnitureVisualYaw(item) });
 
 /** Have it on its way from one place to another: so much of the height, and of the turn, and of the rest. */
-function put(piece: Pick<THREE.Object3D, 'position' | 'rotation'>, from: Drawn, to: Drawn, up: number, on: number): void {
+function put(piece: Piece, from: Drawn, to: Drawn, up: number, on: number): void {
   piece.position.set(from.x + (to.x - from.x) * on, from.y + (to.y - from.y) * up, from.z + (to.z - from.z) * on);
   piece.rotation.y = to.yaw + wrap(from.yaw - to.yaw) * (1 - up);
 }
 
 /** 🏬 The same between the forks and the bay of a rack: up and round first, and then in between its posts. */
-const putInRack = (piece: Pick<THREE.Object3D, 'position' | 'rotation'>, forks: Drawn, bay: Drawn, part: number): void =>
+const putInRack = (piece: Piece, forks: Drawn, bay: Drawn, part: number): void =>
   put(piece, forks, bay, smooth(Math.min(1, 2 * part)), smooth(Math.max(0, 2 * part - 1)));
 
 export class JackLift {
   private s = 0;
   private up = 0;
   private drops = false;
-  /** 🏬 Where the crate is on the forks that comes out of a rack, and where it is in that. */
-  private readonly out: [forks: Drawn, bay: Drawn] | null;
+  /** 🏬 Where the crate is on the forks that comes out of a rack. */
+  private readonly forks: Drawn | null;
 
   /** `turn`: how the piece will lie on the forks, `to`: where the jack is then. */
-  constructor(private readonly jack: JackView, item: FurnitureItem, turn: Rot, to: JackPose, private readonly piece: Seen) {
+  constructor(private readonly jack: JackView, item: FurnitureItem, turn: Rot, to: JackPose, private readonly there: There) {
     const what: Held = { kind: item.kind, turn };
-    this.out = item.bay === undefined ? null : [{ ...underLoad(to, item.kind, turn), y: RAISED, yaw: to.a + (turn * Math.PI) / 2 }, standing(item)];
+    this.forks = item.bay === undefined ? null : { ...underLoad(to, item.kind, turn), y: RAISED, yaw: to.a + (turn * Math.PI) / 2 };
     jack.under = what;
     jack.up = 0;
     jack.swingTo(to);
@@ -88,10 +90,11 @@ export class JackLift {
     return 'over';
   }
 
-  /** The piece as far up as the forks are; 🏬 or, for so much of the time, out of its rack. */
+  /** The piece as far up as the forks are; 🏬 or, for so much of the time, out of its rack,
+   *  wherever that is by now. */
   private show(part: number): void {
-    const piece = this.piece();
-    if (piece && this.out) putInRack(piece, ...this.out, 1 - part);
+    const [item, piece] = this.there();
+    if (item && piece && this.forks) putInRack(piece, this.forks, standing(item), 1 - part);
     else if (piece) piece.position.y = this.up * RAISED;
   }
 
@@ -110,7 +113,7 @@ export class Glide {
   constructor(readonly id: string, private readonly from: Drawn) {}
 
   /** A step on. True once it stands where the room has it. */
-  step(delta: number, item: FurnitureItem | undefined, piece: ReturnType<Seen>): boolean {
+  step(delta: number, item: FurnitureItem | undefined, piece: Piece | undefined): boolean {
     if (!item || !piece) return true;
     this.s += delta;
     const inRack = item.bay !== undefined;

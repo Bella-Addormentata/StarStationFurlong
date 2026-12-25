@@ -8,7 +8,8 @@
  * no such rack any more, the crate stands on the floor, where the bay was as it was put there.
  *
  * Two players may put a crate in the same bay, not having heard of each other. One of the two
- * has the bay then, the same one for everybody, and the other is on top, until there is room.
+ * has the bay then, the same one for everybody. The other is in the one over that, or under it,
+ * or on top of the rack until there is room.
  *
  * Pure: no DOM, no docs. Pinned by racks.test.ts.
  */
@@ -64,31 +65,36 @@ export function highOf({ bay }: { bay?: string }): number {
 }
 
 /** Of all the pieces in a room, have those in a rack be where that is, and none in one that
- *  isn't there. */
+ *  isn't there. (Whoever writes them down as they come out changes nothing with that.) */
 export function settleBays<T extends Place & { kind: string; bay?: string }>(all: Map<string, T>): void {
   const taken = new Set<string>();
-  const wait: Array<[string, T, Bay]> = [];
+  const inRacks: Array<[string, T, Bay]> = [];
+  for (const [id, piece] of all) {
+    if (piece.bay === undefined) continue;
+    const at = piece.kind === 'cargo-crate' ? asBay(piece.bay) : null;
+    if (at && all.get(at.rack)?.kind === RACK) {
+      inRacks.push([id, piece, at]);
+      continue;
+    }
+    const { bay: _, ...onFloor } = piece;
+    all.set(id, onFloor as T);
+  }
   const put = (id: string, piece: T, { rack, no }: Bay): void => {
     const bay = bayOf(rack, no);
     taken.add(bay);
     all.set(id, { ...piece, ...bayPlace(all.get(rack)!, no), bay });
   };
   // (The one whose name comes first has the bay. In a record is no more to go by.)
-  for (const [id, piece] of [...all].filter(([, { bay }]) => bay !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const at = piece.kind === 'cargo-crate' ? asBay(piece.bay) : null;
-    if (!at || all.get(at.rack)?.kind !== RACK) {
-      const { bay: _, ...onFloor } = piece;
-      all.set(id, onFloor as T);
-      continue;
-    }
-    // (One that was on top as somebody wrote it down goes back into the bays below that.)
-    const bay = { rack: at.rack, no: at.no % BAYS.length };
-    if (taken.has(bayOf(bay.rack, bay.no))) wait.push([id, piece, bay]);
-    else put(id, piece, bay);
-  }
-  for (const [id, piece, { rack, no }] of wait) {
-    let over = no;
-    while (taken.has(bayOf(rack, over))) over += 2;
-    put(id, piece, { rack, no: over });
+  const wait = inRacks.sort(([a], [b]) => (a < b ? -1 : 1)).filter(([id, piece, at]) => {
+    if (at.no >= BAYS.length || taken.has(bayOf(at.rack, at.no))) return true;
+    put(id, piece, at);
+    return false;
+  });
+  // The others are where there is still room on that side of the rack, or else on top of it: of
+  // those that somebody wrote down as on top the lowest first.
+  for (const [id, piece, { rack, no }] of wait.sort(([, , a], [, , b]) => a.no - b.no)) {
+    let free = no % 2;
+    while (taken.has(bayOf(rack, free))) free += 2;
+    put(id, piece, { rack, no: free });
   }
 }

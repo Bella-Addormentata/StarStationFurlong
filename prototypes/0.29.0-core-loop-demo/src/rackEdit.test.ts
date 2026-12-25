@@ -169,13 +169,54 @@ describe('a warehouse', () => {
     stand(piece('rack', 'cargo-rack', 0, 0), piece('behind', 'cargo-rack', 0, 1));
     crate('crate-a', 'rack', 0);
     follow();
-    expect([goes(next(-1)), goes(next(-2.5)), goes(next(2)), goes(next(3.5))]).toEqual(['would block a stand-point', true, 'would block a stand-point', true]);
+    expect([goes(next(-1)), goes(next(-2.5)), goes(next(2)), goes(next(3.5))]).toEqual(['would seal off part of the room', true, 'would seal off part of the room', true]);
     // Nor may the way to that side be shut.
     const wall = [-5, -3, 3, 5].map((x) => piece(`wall${x}`, 'cargo-rack', x, 0));
     stand(piece('rack', 'cargo-rack', 0, 0), piece('before', 'cargo-rack', 0, -1), ...wall, piece('left', 'cargo-rack', -1.5, 0, 1));
     expect(goes(piece('next', 'cargo-rack', 1.5, 0, 1))).toBe('would seal off part of the room');
     // (From in there it is the other side that has to stay open, which it does.)
     expect(goes(piece('next', 'cargo-rack', 1.5, 0, 1), { x: -4, z: 4 })).toBe('would seal off part of the room');
+  });
+
+  it('lets one of them go to the other side of the next, which is open on the first side then', () => {
+    stand(piece('rack', 'cargo-rack', 0, 0), piece('behind', 'cargo-rack', 0, 1));
+    const from = { x: -4, z: -4 };
+    const moved = (z: number): unknown => {
+      edit.beginCarry('behind');
+      const { requiredReachable } = edit.carrying!;
+      const item = FURNITURE.find(({ id }) => id === 'behind')!;
+      const said = validatePlacement(item, { x: 0, z }, 0, { playerPositions: [from], floodFrom: from, requiredReachable });
+      edit.cancelCarry('user');
+      return said.ok || said.reason;
+    };
+    expect([moved(-1), moved(1.5), moved(4)]).toEqual([true, true, true]);
+    // But not where something else is on that side by then, or too near to it for a fox.
+    for (const [z, shut] of [[1.6, true], [1.95, true], [2, false]] as const) {
+      stand(piece('rack', 'cargo-rack', 0, 0), piece('behind', 'cargo-rack', 0, 1), { ...piece('third', 'cargo-rack', 0, 0), pos: { x: 0, z } });
+      expect([z, moved(-1)]).toEqual([z, shut ? 'would seal off part of the room' : true]);
+    }
+  });
+
+  it('has none that nobody could get to', () => {
+    const around = [piece('a', 'cargo-rack', 0, -1), piece('b', 'cargo-rack', 0, 1), piece('c', 'cargo-rack', -1.5, 0, 1), piece('d', 'cargo-rack', 1.5, 0, 1)];
+    stand(...around);
+    expect(goes(next(0))).toBe('nobody could get to it there');
+    // Nor from one end only.
+    stand(...around.slice(0, 3));
+    expect(goes(next(0))).toBe('nobody could get to it there');
+    // (Nothing but a rack has to be open like that.)
+    stand(...around.slice(0, 2));
+    expect([goes(next(0)), goes(piece('next', 'sofa-back', 0, 0))]).toEqual(['nobody could get to it there', true]);
+    // One side will do, and it goes by how it is turned.
+    stand(...around.slice(1));
+    expect([goes(next(0)), goes(piece('next', 'cargo-rack', 0, -0.5, 1))]).toEqual([true, 'nobody could get to it there']);
+    stand(around[1], piece('e', 'cargo-rack', 0, -2.2));
+    expect([goes(next(0)), goes(next(-0.2)), goes(next(-0.3))]).toEqual([true, true, 'nobody could get to it there']);
+    // Nor does one come there from a pallet jack, or the DEV menu.
+    stand(...around);
+    const player = { getPosition: () => new THREE.Vector3(-4, 0, -4), getSeatedSeatId: () => null };
+    const spot = (within: number) => findSpawnSpot({ ...world, getPlayer: () => player } as unknown as World, next(0), [{ margin: 0, within }], { near: { x: 0, z: 0 } });
+    expect([spot(0.6), spot(9)]).toEqual([null, expect.anything()]);
   });
 
   it('has nothing stand so near to the last free side of a rack that nobody gets there any more', () => {

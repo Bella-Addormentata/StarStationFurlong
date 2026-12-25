@@ -87,6 +87,7 @@ type Stand = Spot & { faceAngle: number } & Partial<Pick<AtJack, 'jack'> & Pick<
 
 /** What a player walks up to, to pick it up, and what their fox was sent there with. */
 interface Way {
+  /** (As it was when they set out.) */
   item: FurnitureItem;
   hooks: DeviceFocusHooks;
   /** 🏬 Or the bay of a rack that they put in what is on their jack, once that has swung round
@@ -103,6 +104,13 @@ type Down = SpawnSpot & { rot: Rot; bay?: string };
 function standAtBay(item: FurnitureItem, from: Spot): Stand | null {
   const view = item.bay === undefined ? null : bayView(item, from);
   return view && { ...view.front, faceAngle: view.faceAngle };
+}
+
+/** Is this still there, where it was? Somebody else may have moved it, or have it by now, 🏬 or
+ *  have moved the rack that it is in, or have put something in the bay that it is. */
+function isThere({ item, into }: Pick<Way, 'item' | 'into'>): boolean {
+  const is = into === undefined ? FURNITURE.find(({ id }) => id === item.id) : crateInBay(into);
+  return is !== undefined && is.pos.x === item.pos.x && is.pos.z === item.pos.z && is.rot === item.rot;
 }
 
 /** 🏬 …and how it stands in there. Null once something else does. */
@@ -206,6 +214,10 @@ export class ArmsUI {
       this.lifted = false;
     }
     this.holding.jack?.step(player.getPosition(), player.getDrawnFacing(), player.mesh.rotation.y, player.getDrawnSize(), delta);
+    if (this.way && !this.busy && !isThere(this.way)) {
+      this.stop();
+      showHint(staysWords('gone'));
+    }
     // (Whoever turns away on the way there has something else in mind.)
     if (this.way && !player.isBoundFor(this.way.hooks)) this.stop();
     if (this.choosing && !this.deps.atHand()) this.stop();
@@ -235,7 +247,8 @@ export class ArmsUI {
   pick(id: string): void {
     const why = whyStays(id, this.deps.around);
     if (why) return showHint(staysWords(why));
-    const item = FURNITURE.find((one) => one.id === id);
+    const found = FURNITURE.find((one) => one.id === id);
+    const item = found && { ...found };
     const [player, jack] = [this.deps.world.getPlayer(), jackInHand()];
     const from = player.getPosition();
     const stand: Stand | null = !item ? null : jack ? standToLift(item, from) ?? standAtBay(item, from)
@@ -271,7 +284,7 @@ export class ArmsUI {
     const { jack } = this.holding;
     if (!jack || !to || turn === undefined) return false;
     this.lift?.by.end();
-    this.lift = { turn, by: new JackLift(jack, item, turn, to, () => this.deps.world.furnitureGroups.get(item.id)) };
+    this.lift = { turn, by: new JackLift(jack, item, turn, to, () => [FURNITURE.find(({ id }) => id === item.id), this.deps.world.furnitureGroups.get(item.id)]) };
     return true;
   }
 
@@ -292,12 +305,12 @@ export class ArmsUI {
   /** The fox is there, and what it lifts with a jack is up: it has it now, or it stays. */
   private async arrived(way: Way): Promise<void> {
     // (Another tab may be at the pack, and the player off to something else meanwhile.)
-    const still = (): boolean => this.deps.world.getPlayer().isBoundFor(way.hooks);
+    const bound = (): boolean => this.deps.world.getPlayer().isBoundFor(way.hooks);
     this.busy = true;
     try {
-      const got = await pickUp(way.item.id, this.deps.around, still);
+      const got = await pickUp(way.item.id, this.deps.around, () => bound() && isThere(way));
       if (typeof got === 'string') {
-        if (still()) showHint(staysWords(got));
+        if (bound()) showHint(staysWords(got));
       } else {
         this.lookAtPack(this.lift?.turn);
         this.lifted = this.lift !== null;
@@ -366,16 +379,17 @@ export class ArmsUI {
   }
 
   /** `way`: the fox went there for it. (Another tab may have the pack for a while. In a rack it
-   *  goes only while the player is still there for that.) */
+   *  goes only while the player is still there for that, and so is the rack.) */
   private async putDown(bay: string | undefined, way?: Way): Promise<void> {
     const player = this.deps.world.getPlayer();
     const { x, z } = player.getPosition();
     const still = (): boolean => (way ? player.isBoundFor(way.hooks) : bay === undefined || Math.hypot(player.getPosition().x - x, player.getPosition().z - z) < STAYS);
+    const item = bay === undefined ? undefined : crateInBay(bay);
     this.busy = true;
     try {
       const was = this.holding.jack?.drawn();
       const down = await setDown(({ kind }) => {
-        const spot = still() ? this.ahead(kind, bay) : null;
+        const spot = still() && (!item || isThere({ item, into: bay })) ? this.ahead(kind, bay) : null;
         if (spot && !was) player.faceToward(spot.x, spot.z);
         return spot;
       }, this.deps.around);
